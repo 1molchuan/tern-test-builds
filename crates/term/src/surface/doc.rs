@@ -29,10 +29,15 @@
 //! and below, at most `MAX_PART_CARDS` per node, derived again on every
 //! `set` of `folds` like the node's own card.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+	collections::{HashMap, HashSet},
+	sync::Arc,
+};
 
 use serde_json::{Map, Value};
 use xutf::Text as _;
+
+use super::part;
 
 /// Most nodes a surface holds; further `add`s are rejected
 /// (`docs/src/protocol/operations.md`, limits).
@@ -256,6 +261,11 @@ impl Node {
 		self.props.get(key)
 	}
 
+	/// Whether the node has a blocking overlay role, regardless of visibility.
+	fn blocking_overlay(&self) -> bool {
+		self.prop("role").is_some_and(part::blocking_overlay_role)
+	}
+
 	/// The primary text (the `text` prop when it is a string, else empty).
 	#[must_use]
 	pub fn text(&self) -> &str {
@@ -461,6 +471,8 @@ pub struct Document {
 	root:      Arc<str>,
 	/// Every node by id.
 	nodes:     Index,
+	/// Program nodes with a blocking overlay role, whether shown or hidden.
+	overlays:  HashSet<Arc<str>, foldhash::fast::RandomState>,
 	/// Every card node by id (see the module docs).
 	cards:     Index,
 	/// The focused node.
@@ -508,6 +520,7 @@ impl Document {
 		Self {
 			root,
 			nodes,
+			overlays: HashSet::default(),
 			cards: Index::default(),
 			focus: None,
 			suspended: false,
@@ -541,6 +554,25 @@ impl Document {
 			&self.nodes
 		};
 		node.children.iter().filter_map(|id| index.get(id))
+	}
+
+	/// Whether a question or permission overlay is shown in the program's
+	/// tree. Starting from the indexed roles, only those nodes and their
+	/// ancestors need a visibility check, regardless of transcript edits.
+	#[must_use]
+	pub fn has_blocking_overlay(&self) -> bool {
+		self.overlays.iter().any(|id| {
+			let mut node = &self.nodes[id];
+			loop {
+				if node.prop("hidden").and_then(Value::as_bool) == Some(true) {
+					return false;
+				}
+				let Some(parent) = &node.parent else {
+					return true;
+				};
+				node = &self.nodes[parent];
+			}
+		})
 	}
 
 	/// The node that owns the caret and IME, if any.
@@ -776,8 +808,10 @@ impl Document {
 				assert_eq!(self.nodes[child].parent.as_deref(), Some(node.id()), "parent of {child}");
 			}
 			assert!(node.subtree >= node.version, "{} stamps", node.id);
+			assert_eq!(self.overlays.contains(&node.id), node.blocking_overlay());
 		});
 		assert_eq!(reached, self.nodes.len(), "every node is reachable from the root");
+		assert!(self.overlays.iter().all(|id| self.nodes.contains_key(id)));
 		let mut carded = 0;
 		for host in self.nodes.values() {
 			assert!(host.card.is_none() || host.props.contains_key(CARD), "{} card", host.id);
@@ -888,12 +922,23 @@ impl Document {
 				};
 				let node = self.nodes.get_mut(&id).expect("looked up");
 				for (key, value) in props {
-					if value.is_null() {
-						let old = node.props.shift_remove(key);
-						node.stamp(key, old.as_ref(), now);
+					let old = if value.is_null() {
+						node.props.shift_remove(key)
 					} else {
-						let old = node.props.insert(key.clone(), value.clone());
-						node.stamp(key, old.as_ref(), now);
+						node.props.insert(key.clone(), value.clone())
+					};
+					node.stamp(key, old.as_ref(), now);
+					if key == "role" {
+						let was_blocking = old.as_ref().is_some_and(part::blocking_overlay_role);
+						match (was_blocking, part::blocking_overlay_role(value)) {
+							(false, true) => {
+								self.overlays.insert(Arc::clone(&id));
+							},
+							(true, false) => {
+								self.overlays.remove(&id);
+							},
+							_ => {},
+						}
 					}
 				}
 				self.reweigh(&id);
@@ -1103,6 +1148,9 @@ impl Document {
 			node.version = stamp;
 			node.subtree = stamp;
 			self.weight += node.weight;
+			if node.blocking_overlay() {
+				self.overlays.insert(Arc::clone(&node.id));
+			}
 			self.nodes.insert(Arc::clone(&node.id), node);
 		}
 		for host in &hosts {
@@ -1394,6 +1442,9 @@ impl Document {
 			return;
 		};
 		self.weight -= node.weight;
+		if !self.overlays.is_empty() && node.blocking_overlay() {
+			self.overlays.remove(id);
+		}
 		if node.settled {
 			self.settled -= 1;
 		}

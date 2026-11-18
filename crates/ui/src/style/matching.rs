@@ -27,11 +27,14 @@ pub(super) struct CompiledSelector {
 	pub specificity:    u32,
 }
 
-/// Bloom hashes of the features a selector's ancestor compounds require: an
-/// element whose ancestors lack one cannot match, which [`Self::admits`]
-/// tells from the walk's [`Bloom`] without touching the selector.
+/// Bloom hashes of the features a selector's ancestor compounds require:
+/// each clause needs at least one feature present. All but the last hash of
+/// a disjunctive clause carry [`MORE_HASHES`]; most clauses are one hash.
 #[derive(Clone, Debug, Default)]
 pub(super) struct AncestorFilter(SmallVec<[u32; 4]>);
+
+/// A clause continues with the next hash. `Bloom` uses only the low 24 bits.
+const MORE_HASHES: u32 = 1 << 31;
 
 impl AncestorFilter {
 	/// The required features of the compounds of `parts` that are ancestors
@@ -39,20 +42,30 @@ impl AncestorFilter {
 	/// child or descendant step. A compound before a `+` is a sibling, of
 	/// the last one's element or of one of its ancestors, and siblings share
 	/// their ancestors: it is skipped, what stands before it counts.
-	fn of(parts: &[(Combinator, CompiledCompound)]) -> Self {
+	fn of(parts: &[(Combinator, CompiledCompound)], values: &mut BloomValues) -> Self {
 		let mut hashes = SmallVec::new();
 		for i in (0..parts.len().saturating_sub(1)).rev() {
 			if parts[i + 1].0 != Combinator::NextSibling {
-				parts[i].1.required_hashes(&mut hashes);
+				parts[i].1.required_hashes(&mut hashes, values);
 			}
 		}
 		Self(hashes)
 	}
 
-	/// Whether every required feature may be on an ancestor in `bloom`, which
-	/// must hold every ancestor of the element tested.
+	/// Whether every clause has a possible witness in `bloom`, which must
+	/// hold every ancestor of the element tested.
 	pub(super) fn admits(&self, bloom: &Bloom) -> bool {
-		self.0.iter().all(|&h| bloom.may_contain(h))
+		let mut witnessed = false;
+		for &hash in &self.0 {
+			witnessed = witnessed || bloom.may_contain(hash);
+			if hash & MORE_HASHES == 0 {
+				if !witnessed {
+					return false;
+				}
+				witnessed = false;
+			}
+		}
+		true
 	}
 }
 
@@ -351,9 +364,9 @@ struct Prefix {
 
 impl Prefix {
 	/// The relaxed `parts`.
-	fn new(parts: &[(Combinator, CompiledCompound)]) -> Self {
+	fn new(parts: &[(Combinator, CompiledCompound)], values: &mut BloomValues) -> Self {
 		let parts = relaxed_prefix(parts);
-		let filter = AncestorFilter::of(&parts);
+		let filter = AncestorFilter::of(&parts, values);
 		Self { parts, filter }
 	}
 
@@ -811,7 +824,7 @@ impl HasArgs {
 		let mut groups = 0;
 		let mut test = |list: &[(CompiledCompound, u32)]| {
 			for (compound, group) in list {
-				if (groups & *group) != *group && cx.compound_matches(compound, id) {
+				if (groups & *group) != *group && cx.compound_matches(compound, id, n) {
 					groups |= *group;
 				}
 			}
@@ -899,6 +912,8 @@ pub(super) struct AncestorDeps {
 	/// changing another attribute of an SVG element cannot change what it
 	/// matches, so [`super::attr_changed`] skips the re-match.
 	pub selector_attrs:  FxHashSet<Atom>,
+	/// Attribute names with an exact value tested by an ancestor filter.
+	pub bloom_values:    BloomValues,
 	/// Selector prefixes up to a subject or ancestor compound that tests the
 	/// element's position among its siblings (`:nth-*`, `:first-child`…),
 	/// and up to an ancestor compound that follows a `+` step (an element
@@ -1090,7 +1105,7 @@ impl AncestorDeps {
 				return 0;
 			};
 			index.hash(&mut hasher);
-			cx.compound_matches(test, node).hash(&mut hasher);
+			cx.compound_matches(test, node, n).hash(&mut hasher);
 		}
 		hasher.finish() | 1
 	}
@@ -1269,7 +1284,7 @@ impl AncestorDeps {
 			return;
 		}
 		self.placed = self.placed.with(tests);
-		let prefix = Prefix::new(parts);
+		let prefix = Prefix::new(parts, &mut self.bloom_values);
 		self
 			.prefixes
 			.file(SiblingPrefix { prefix, tests, adjacent: false, ancestor });
@@ -1280,7 +1295,7 @@ impl AncestorDeps {
 	fn record_adjacent(&mut self, parts: &[(Combinator, CompiledCompound)]) {
 		self.adjacent_below = true;
 		self.prefixes.file(SiblingPrefix {
-			prefix:   Prefix::new(parts),
+			prefix:   Prefix::new(parts, &mut self.bloom_values),
 			tests:    Placement::default(),
 			adjacent: true,
 			ancestor: true,
@@ -1437,8 +1452,8 @@ impl CompiledSelector {
 	}
 
 	/// The bloom hashes the selector's ancestor compounds require.
-	pub(super) fn ancestor_filter(&self) -> AncestorFilter {
-		AncestorFilter::of(&self.parts)
+	pub(super) fn ancestor_filter(&self, values: &mut BloomValues) -> AncestorFilter {
+		AncestorFilter::of(&self.parts, values)
 	}
 
 	/// Whether the selector uses `:first-child` / `:last-child` /
@@ -1919,8 +1934,8 @@ impl CompiledCompound {
 		}
 	}
 
-	/// Bloom hashes of features an element must have to match.
-	fn required_hashes(&self, out: &mut SmallVec<[u32; 4]>) {
+	/// Bloom clauses for the features an element must have to match.
+	fn required_hashes(&self, out: &mut SmallVec<[u32; 4]>, values: &mut BloomValues) {
 		if let Some(tag) = self.tag {
 			out.push(feature_hash(0, tag));
 		}
@@ -1928,7 +1943,66 @@ impl CompiledCompound {
 			out.push(feature_hash(1, &**id));
 		}
 		out.extend(self.classes.iter().map(|&c| feature_hash(2, c)));
-		out.extend(self.attrs.iter().map(|(name, _)| feature_hash(3, *name)));
+		out.extend(
+			self
+				.attrs
+				.iter()
+				.map(|(name, attr)| values.require(*name, attr)),
+		);
+		for pseudo in &self.pseudo {
+			if let CompiledPseudo::Is(list) = pseudo
+				&& Self::alternative_hashes(list, out, values)
+			{
+				// One such clause is enough to reject unrelated subtrees.
+				break;
+			}
+		}
+	}
+
+	/// Adds a disjunctive clause when every possible alternative requires
+	/// a named feature. Only the alternative's own compound is known to
+	/// stand on an ancestor: its context might test a previous sibling.
+	fn alternative_hashes(
+		list: &[Alternative],
+		out: &mut SmallVec<[u32; 4]>,
+		values: &mut BloomValues,
+	) -> bool {
+		let start = out.len();
+		for alt in list {
+			if !alt.never() && !alt.own().witness_hashes(out, values) {
+				out.truncate(start);
+				return false;
+			}
+		}
+		if out.len() == start {
+			return false;
+		}
+		let end = out.len() - 1;
+		for hash in &mut out[start..end] {
+			*hash |= MORE_HASHES;
+		}
+		out[end] &= !MORE_HASHES;
+		true
+	}
+
+	/// Adds one necessary feature, or a necessary disjunction for a nested
+	/// list. Prefers more selective features over a tag.
+	fn witness_hashes(&self, out: &mut SmallVec<[u32; 4]>, values: &mut BloomValues) -> bool {
+		let hash = if let Some(id) = &self.id {
+			feature_hash(1, &**id)
+		} else if let Some(&class) = self.classes.first() {
+			feature_hash(2, class)
+		} else if let Some((name, attr)) = self.attrs.first() {
+			values.require(*name, attr)
+		} else if let Some(tag) = self.tag {
+			feature_hash(0, tag)
+		} else {
+			return self.pseudo.iter().any(
+				|p| matches!(p, CompiledPseudo::Is(list) if Self::alternative_hashes(list, out, values)),
+			);
+		};
+		out.push(hash);
+		true
 	}
 
 	/// Whether a pseudo-class tested on the compound's own element (inside
@@ -2056,20 +2130,21 @@ impl MatchCx<'_> {
 		node: NodeId,
 		scope: Scope,
 	) -> bool {
-		if !self.compound_matches(&parts[i].1, node) {
+		let n = &self.doc.nodes[node];
+		if !self.compound_matches(&parts[i].1, node, n) {
 			return false;
 		}
-		let mut at = self.doc.nodes[node].parent;
 		if i == 0 {
 			return match (scope, parts[0].0) {
-				(Scope::Subject(root), Combinator::Child) => at == Some(root),
-				(Scope::Has { anchor, .. }, Combinator::Child) => at == Some(anchor),
+				(Scope::Subject(root), Combinator::Child) => n.parent == Some(root),
+				(Scope::Has { anchor, .. }, Combinator::Child) => n.parent == Some(anchor),
 				(Scope::Has { anchor, .. }, Combinator::NextSibling) => {
 					prev_element_sibling(self.doc, node) == Some(anchor)
 				},
 				_ => true,
 			};
 		}
+		let mut at = n.parent;
 		let stop = match scope {
 			Scope::Has { stop, .. } => Some(stop),
 			Scope::Document | Scope::Subject(_) => None,
@@ -2081,6 +2156,19 @@ impl MatchCx<'_> {
 			Combinator::NextSibling => prev_element_sibling(self.doc, node)
 				.is_some_and(|s| self.matches_at(parts, i - 1, s, scope)),
 			Combinator::Descendant => {
+				// For an ordinary selector's leftmost compound there is
+				// nothing left to backtrack, nor an anchor to check.
+				if i == 1 && matches!(scope, Scope::Document) {
+					let compound = &parts[0].1;
+					while let Some(p) = at {
+						let ancestor = &self.doc.nodes[p];
+						if self.compound_matches(compound, p, ancestor) {
+							return true;
+						}
+						at = ancestor.parent;
+					}
+					return false;
+				}
 				while let Some(p) = at
 					&& Some(p) != stop
 				{
@@ -2162,13 +2250,15 @@ impl MatchCx<'_> {
 	}
 
 	/// Whether element `id` is the subject of `alt`.
-	fn alternative_matches(&self, alt: &Alternative, id: NodeId) -> bool {
-		self.matches_at(&alt.0, alt.0.len() - 1, id, Scope::Document)
+	fn alternative_matches(&self, alt: &Alternative, id: NodeId, node: &Node) -> bool {
+		match &*alt.0 {
+			[(_, own)] => self.compound_matches(own, id, node),
+			parts => self.matches_at(parts, parts.len() - 1, id, Scope::Document),
+		}
 	}
 
 	/// Whether one compound matches element `id`.
-	fn compound_matches(&self, compound: &CompiledCompound, id: NodeId) -> bool {
-		let node = &self.doc.nodes[id];
+	fn compound_matches(&self, compound: &CompiledCompound, id: NodeId, node: &Node) -> bool {
 		let Some(tag) = node.tag() else { return false };
 		if compound.never || compound.tag.is_some_and(|t| t != tag) {
 			return false;
@@ -2196,8 +2286,10 @@ impl MatchCx<'_> {
 			CompiledPseudo::OnlyChild => is_first_child(self.doc, id) && is_last_child(self.doc, id),
 			CompiledPseudo::NthChild { nth, last, of } => {
 				let counts = |s: NodeId| {
-					of.as_ref()
-						.is_none_or(|list| list.iter().any(|c| self.compound_matches(c, s)))
+					of.as_ref().is_none_or(|list| {
+						let sibling = &self.doc.nodes[s];
+						list.iter().any(|c| self.compound_matches(c, s, sibling))
+					})
 				};
 				counts(id) && nth.matches(self.index(id, *last, counts))
 			},
@@ -2207,8 +2299,12 @@ impl MatchCx<'_> {
 			},
 			CompiledPseudo::Root => id == self.doc.root(),
 			CompiledPseudo::Empty => super::is_empty(self.doc, id),
-			CompiledPseudo::Not(list) => !list.iter().any(|alt| self.alternative_matches(alt, id)),
-			CompiledPseudo::Is(list) => list.iter().any(|alt| self.alternative_matches(alt, id)),
+			CompiledPseudo::Not(list) => !list
+				.iter()
+				.any(|alt| self.alternative_matches(alt, id, node)),
+			CompiledPseudo::Is(list) => list
+				.iter()
+				.any(|alt| self.alternative_matches(alt, id, node)),
 			CompiledPseudo::Has(list) => list.iter().any(|rel| self.has(rel, id)),
 		})
 	}
@@ -2309,11 +2405,49 @@ fn feature_hash(kind: u8, value: impl Hash) -> u32 {
 	let h = hasher.finish();
 	#[expect(clippy::cast_possible_truncation, reason = "folding a 64-bit hash to 32 bits")]
 	let folded = (h ^ (h >> 32)) as u32;
-	folded
+	folded & !MORE_HASHES
+}
+
+/// Long attribute values use presence alone: adding a feature never hashes
+/// arbitrary amounts of attribute text as the walk enters or leaves a node.
+const BLOOM_VALUE_BYTES: usize = 64;
+
+/// A fixed set of attribute-name hash bits. A collision may add an unneeded
+/// value witness, never omit a needed one. A dropped sheet's bits can stay set.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct BloomValues([u64; 4]);
+
+impl BloomValues {
+	/// The bit of an attribute name's feature hash.
+	const fn bit(hash: u32) -> (usize, u64) {
+		(((hash >> 6) & 3) as usize, 1 << (hash & 63))
+	}
+
+	/// Whether to add a value feature for an attribute with this name hash.
+	fn contains(&self, hash: u32) -> bool {
+		let (word, bit) = Self::bit(hash);
+		self.0[word] & bit != 0
+	}
+
+	/// A feature every element matching `attr` has: its exact value when
+	/// case-sensitive and short, otherwise just its name.
+	fn require(&mut self, name: Atom, attr: &AttrSelector) -> u32 {
+		let hash = feature_hash(3, name);
+		if attr.op == css::AttrOp::Equals
+			&& !attr.case_insensitive
+			&& attr.value.len() <= BLOOM_VALUE_BYTES
+		{
+			let (word, bit) = Self::bit(hash);
+			self.0[word] |= bit;
+			feature_hash(4, (name, attr.value.as_str()))
+		} else {
+			hash
+		}
+	}
 }
 
 /// Calls `f` with the bloom hash of every feature of element `node`.
-fn element_features(node: &Node, mut f: impl FnMut(u32)) {
+fn element_features(node: &Node, values: &BloomValues, mut f: impl FnMut(u32)) {
 	if let Some(tag) = node.tag() {
 		f(feature_hash(0, tag));
 	}
@@ -2326,7 +2460,14 @@ fn element_features(node: &Node, mut f: impl FnMut(u32)) {
 		{
 			f(feature_hash(1, &*text));
 		}
-		f(feature_hash(3, *name));
+		let hash = feature_hash(3, *name);
+		f(hash);
+		if values.contains(hash)
+			&& let Some(text) = value.text()
+			&& text.len() <= BLOOM_VALUE_BYTES
+		{
+			f(feature_hash(4, (*name, &*text)));
+		}
 	}
 	for &class in &node.classes {
 		f(feature_hash(2, class));
@@ -2344,11 +2485,14 @@ const BLOOM_MASK: u32 = 4095;
 pub(super) struct Bloom {
 	/// Counters, two per feature (empty until [`Bloom::ensure`]).
 	counts: Vec<u16>,
+	/// Which attribute values need to be represented in the counters.
+	values: BloomValues,
 }
 
 impl Bloom {
 	/// Allocates the counters (once) and clears them.
-	pub(super) fn ensure(&mut self) {
+	pub(super) fn ensure(&mut self, values: BloomValues) {
+		self.values = values;
 		if self.counts.len() == BLOOM_SLOTS {
 			self.counts.fill(0);
 		} else {
@@ -2363,13 +2507,14 @@ impl Bloom {
 
 	/// Whether a feature may be present.
 	fn may_contain(&self, hash: u32) -> bool {
-		Self::slots(hash).iter().all(|&s| self.counts[s] > 0)
+		let [a, b] = Self::slots(hash);
+		self.counts[a] != 0 && self.counts[b] != 0
 	}
 
 	/// Adds an element's features (entering its subtree).
 	pub(super) fn push(&mut self, node: &Node) {
 		let counts = &mut self.counts;
-		element_features(node, |h| {
+		element_features(node, &self.values, |h| {
 			for s in Self::slots(h) {
 				counts[s] = counts[s].saturating_add(1);
 			}
@@ -2380,9 +2525,13 @@ impl Bloom {
 	/// [`Bloom::push`] of the same, unchanged node.
 	pub(super) fn pop(&mut self, node: &Node) {
 		let counts = &mut self.counts;
-		element_features(node, |h| {
+		element_features(node, &self.values, |h| {
 			for s in Self::slots(h) {
-				counts[s] = counts[s].saturating_sub(1);
+				// A saturated count no longer knows its depth. Keep it a
+				// possible match until the walk resets the filter.
+				if counts[s] != u16::MAX {
+					counts[s] = counts[s].saturating_sub(1);
+				}
 			}
 		});
 	}

@@ -1940,13 +1940,13 @@ fn convert_node(doc: &mut Document, n: NodeId, pass: u64) {
 	data.input = None;
 }
 
-/// Appends `n`'s children to `out`, flattening `display: contents`.
-fn flatten(doc: &Document, n: NodeId, out: &mut Vec<NodeId>) {
+/// Visits `n`'s children, flattening `display: contents`.
+fn flatten(doc: &Document, n: NodeId, visit: &mut impl FnMut(NodeId)) {
 	for &c in &doc.nodes[n].children {
 		if doc.nodes[c].layout.data.kind == Kind::Contents {
-			flatten(doc, c, out);
+			flatten(doc, c, visit);
 		} else {
-			out.push(c);
+			visit(c);
 		}
 	}
 }
@@ -2015,6 +2015,19 @@ enum Entry {
 	Box(NodeId),
 	/// A run of inline-level content.
 	Run(Vec<NodeId>),
+	/// Floats with only collapsed white space around them: boxes of their own.
+	Floats(Vec<NodeId>),
+}
+
+impl Entry {
+	/// Classifies a completed run for the container's white-space policy.
+	fn run(doc: &Document, nodes: Vec<NodeId>, preserve: bool) -> Self {
+		if !preserve && floats_only(doc, &nodes) {
+			Self::Floats(nodes)
+		} else {
+			Self::Run(nodes)
+		}
+	}
 }
 
 /// Rebuilds `n`'s layout children, anonymous boxes and out-of-flow list.
@@ -2027,7 +2040,6 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 	children.clear();
 	out_of_flow.clear();
 	let mut anons = Vec::new();
-	let mut items = Vec::new();
 	match kind {
 		Kind::Skipped => {
 			let count = doc.nodes[n].children.len();
@@ -2037,20 +2049,23 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 			}
 		},
 		Kind::Table | Kind::Group | Kind::Row => {
-			flatten(doc, n, &mut items);
-			for c in items {
+			flatten(doc, n, &mut |c| {
 				if !matches!(doc.nodes[c].layout.data.kind, Kind::Hidden | Kind::Text | Kind::Marker) {
 					children.push(tid(c));
 				}
-			}
+			});
 		},
 		Kind::Block | Kind::Flex | Kind::Grid => {
-			flatten(doc, n, &mut items);
 			let flex_like = kind != Kind::Block;
+			let preserve = matches!(
+				doc.nodes[n].style.computed.keyword(P::WhiteSpace),
+				Some(K::Pre | K::PreWrap | K::BreakSpaces)
+			);
 			let mut entries = Vec::new();
 			let mut absolute = Vec::new();
 			let mut run = Vec::new();
-			for c in items {
+			let mut order_changed = false;
+			flatten(doc, n, &mut |c| {
 				let d = &doc.nodes[c].layout.data;
 				match d.kind {
 					Kind::Hidden => {},
@@ -2067,16 +2082,21 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 					// its lines; one beside block boxes alone is a box of its own.
 					_ if (d.atomic || is_float(d)) && !flex_like => run.push(c),
 					_ => {
-						if !run.is_empty() {
-							entries.push(Entry::Run(std::mem::take(&mut run)));
+						order_changed |= flex_like && d.order != 0;
+						if run.is_empty() && entries.is_empty() {
+							// A prefix of boxes needs no staging: only inline
+							// runs need to know what surrounds them.
+							children.push(tid(c));
+						} else {
+							if !run.is_empty() {
+								entries.push(Entry::run(doc, std::mem::take(&mut run), preserve));
+							}
+							entries.push(Entry::Box(c));
 						}
-						entries.push(Entry::Box(c));
 					},
 				}
-			}
-			if !run.is_empty() {
-				entries.push(Entry::Run(run));
-			}
+			});
+			let trailing_run = (!run.is_empty()).then(|| Entry::run(doc, run, preserve));
 			if !establishes_containing_block(doc, n) || doc.virtuals.contains_key(&n) {
 				// A positioned ancestor further up (or the initial containing
 				// block) is resolved after flow. Virtual containers also defer:
@@ -2085,34 +2105,24 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 				// containing block ([`Tree::containing_block`]).
 				out_of_flow.append(&mut absolute);
 			}
-			let preserve = matches!(
-				doc.nodes[n].style.computed.keyword(P::WhiteSpace),
-				Some(K::Pre | K::PreWrap | K::BreakSpaces)
-			);
-			// Floats with no inline content but collapsible white space around
-			// them are block-level boxes of their own.
-			if !preserve
-				&& entries
+			let has_boxes = flex_like
+				|| !children.is_empty()
+				|| entries
 					.iter()
-					.any(|entry| matches!(entry, Entry::Run(run) if floats_only(doc, run)))
-			{
-				entries = entries
-					.into_iter()
-					.flat_map(|entry| match entry {
-						Entry::Run(run) if floats_only(doc, &run) => run
-							.into_iter()
-							.filter(|&c| is_float(&doc.nodes[c].layout.data))
-							.map(Entry::Box)
-							.collect(),
-						entry => vec![entry],
-					})
-					.collect();
-			}
-			let has_boxes = flex_like || entries.iter().any(|e| matches!(e, Entry::Box(_)));
-			let mut ordered: Vec<(i32, engine::NodeId)> = Vec::new();
-			for entry in entries {
+					.chain(&trailing_run)
+					.any(|entry| matches!(entry, Entry::Box(_) | Entry::Floats(_)));
+			for entry in entries.into_iter().chain(trailing_run) {
 				match entry {
-					Entry::Box(c) => ordered.push((doc.nodes[c].layout.data.order, tid(c))),
+					Entry::Box(c) => children.push(tid(c)),
+					Entry::Floats(run) => {
+						for c in run {
+							let data = &doc.nodes[c].layout.data;
+							if is_float(data) {
+								order_changed |= flex_like && data.order != 0;
+								children.push(tid(c));
+							}
+						}
+					},
 					Entry::Run(run) => {
 						if has_boxes && !preserve && whitespace_only(doc, &run) {
 							continue;
@@ -2139,14 +2149,16 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 							doc.layout.anon.insert(AnonBox::new(n, run, flex_like))
 						};
 						anons.push(key);
-						ordered.push((0, aid(key)));
+						children.push(aid(key));
 					},
 				}
 			}
-			if flex_like {
-				ordered.sort_by_key(|&(order, _)| order);
+			if order_changed {
+				children.sort_by_key(|&id| match decode(id) {
+					Ref::Node(c) => doc.nodes[c].layout.data.order,
+					Ref::Anon(_) => 0,
+				});
 			}
-			children.extend(ordered.into_iter().map(|(_, id)| id));
 			children.extend(absolute.into_iter().map(tid));
 		},
 		_ => {},
@@ -2781,6 +2793,7 @@ pub(super) fn run(doc: &mut Document) {
 #[cfg(test)]
 #[allow(clippy::literal_string_with_formatting_args, reason = "test CSS contains braces")]
 mod tests {
+	use super::{RunMode, Size, Tree, flex, request, tid};
 	use crate::{Document, NodeId, Tag};
 
 	/// A chat pane: a column of a log (it takes the height the dock leaves
@@ -3002,6 +3015,41 @@ mod tests {
 		assert_current(&mut d, "two texts grew after the append");
 		d.remove(c.message);
 		assert_current(&mut d, "a message was removed");
+	}
+
+	#[test]
+	fn measuring_a_flex_row_with_a_known_cross_size_does_not_measure_child_baselines() {
+		let mut d = doc(concat!(
+			".row{display:flex;align-items:baseline;gap:10px;max-height:40px}",
+			".item{width:50px;min-width:0;font:14px/20px sans-serif}",
+		));
+		let body = d.body();
+		let row = el(&mut d, body, Tag::Div, "row");
+		for text in ["one", "two"] {
+			let item = el(&mut d, row, Tag::Div, "item");
+			d.append_text(item, text);
+		}
+		d.flush();
+		d.take_flush_times();
+
+		let input = request(
+			RunMode::ComputeSize,
+			Size { width: None, height: Some(60.0) },
+			Size::NONE,
+			Size::MAX_CONTENT,
+		);
+		let layout = |doc: &mut Document, run_mode| {
+			flex::layout(&mut Tree { doc, escapes: false }, tid(row), super::LayoutInput {
+				run_mode,
+				..input
+			})
+		};
+		let measured = layout(&mut d, RunMode::ComputeSize);
+		assert_eq!(measured.size, Size { width: 110.0, height: 40.0 });
+		assert_eq!(d.take_flush_times().laid_out, 0);
+		let placed = layout(&mut d, RunMode::PerformLayout);
+		assert_eq!(placed.size, measured.size);
+		assert!(placed.baselines.first.is_some());
 	}
 
 	#[test]

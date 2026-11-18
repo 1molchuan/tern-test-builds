@@ -1421,6 +1421,50 @@ fn shell_streaming_command_keeps_full_ink_and_follows_its_write_head() {
 }
 
 #[test]
+fn shell_streaming_row_splices_preserve_source_spans_and_selection() {
+	let mut presentation = shell_presentation(1);
+	presentation["preferences"]["split"] = json!(false);
+	presentation["running"] = json!(false);
+	presentation["rows"] = shell_rows(&[(0, "echo retained"), (0, "obsolete"), (0, "later")]);
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "cmd", "k": "shell", "p": {
+		"presentation": presentation, "stream": true
+	}})]);
+	pane.sync();
+	let visual = |pane: &Pane| all(pane, ".sf-shell-visual > .sf-shell-row");
+	let rows = visual(&pane);
+	let segment = all(&pane, "[data-row='visual/r0'] .sf-shell-segment")[0];
+	let rect = pane.app.ui.rect(segment);
+	let start = (rect.x + 0.5, rect.y + rect.h / 2.0);
+	let end = (rect.x + rect.w - 0.5, start.1);
+	pane.press(start, 1);
+	pane.move_to(end);
+	pane.release(end);
+	let selected = stencil_ui::input::selection_text(&pane.app.ui);
+	assert!(!selected.is_empty());
+
+	let values = presentation["rows"].as_array_mut().expect("rows");
+	values.push(json!({"id": "r3", "segments": [{"text": "appended"}]}));
+	values[0]["annotations"] = json!([{"name": "WATCH", "value": "new"}]);
+	values[0]["state"] = json!("ok");
+	pane.frame(json!([["set", "cmd", {"presentation": presentation}]]));
+	pane.sync();
+	let extended = visual(&pane);
+	assert_eq!(extended[..3], rows);
+	assert_eq!(all(&pane, "[data-row='visual/r0'] .sf-shell-segment"), [segment]);
+	assert_eq!(only_text(&pane, "[data-row='visual/r0'] [data-watch='WATCH']"), "WATCH = new");
+
+	let values = presentation["rows"].as_array_mut().expect("rows");
+	values.swap(2, 3);
+	values.remove(1);
+	pane.frame(json!([["set", "cmd", {"presentation": presentation}]]));
+	pane.sync();
+	assert_eq!(visual(&pane), [rows[0], extended[3], rows[2]]);
+	assert!(!pane.app.ui.contains(rows[1]));
+	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), selected);
+}
+
+#[test]
 fn shell_running_command_follows_its_playhead_under_at_most_two_pinned_heads() {
 	let mut presentation = shell_presentation(1);
 	presentation["preferences"]["split"] = json!(false);

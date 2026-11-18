@@ -15,7 +15,7 @@
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
-use super::{convert, emit, look::Look};
+use super::{WalkStamp, convert, emit, look::Look};
 use crate::{Document, NodeId, css::Property, gfx, layout, retention::Recording, visibility};
 
 /// Largest border-box area (CSS px²) promoted.
@@ -66,6 +66,8 @@ pub(super) struct Promotion {
 	assessed:    Option<(u64, u64)>,
 	/// Cached targets under each enclosing root.
 	groups:      Vec<Group>,
+	/// Repaint walk boundaries from the same assessment as `groups`.
+	stops:       FxHashMap<NodeId, Stop>,
 	/// Number of assessments, for tests pinning reuse across effect ticks.
 	#[cfg(test)]
 	assessments: usize,
@@ -152,9 +154,46 @@ struct Group {
 	targets: SmallVec<[NodeId; 4]>,
 	/// Some endless effect under it cannot be isolated.
 	failed:  bool,
+	/// A repaint of the surrounding recording in the previous build.
+	busy:    bool,
+}
+
+impl Group {
+	fn can_promote(&self) -> bool {
+		!self.failed && self.targets.len() <= MAX_PER_ROOT
+	}
+}
+
+/// Where a repaint walk stops, apart from live fragment barriers.
+enum Stop {
+	/// A promotion target or an enclosing root that cannot promote.
+	Cutoff,
+	/// An enclosing root whose repaints count toward its load.
+	Count(usize),
 }
 
 impl Promotion {
+	/// Indexes cutoffs once per assessment, keeping targets ahead of roots.
+	fn index_groups(&mut self) {
+		self.stops.clear();
+		if !self.groups.iter().any(Group::can_promote) {
+			return;
+		}
+		for (i, group) in self.groups.iter().enumerate() {
+			let stop = if group.can_promote() {
+				Stop::Count(i)
+			} else {
+				Stop::Cutoff
+			};
+			self.stops.insert(group.root, stop);
+		}
+		for group in &self.groups {
+			for &target in &group.targets {
+				self.stops.insert(target, Stop::Cutoff);
+			}
+		}
+	}
+
 	/// The app set `node`'s retention: promotion leaves it alone.
 	pub(super) fn claim(&mut self, node: NodeId) {
 		if self.promoted.remove(&node).is_some() {
@@ -304,6 +343,7 @@ pub(super) fn sync(doc: &mut Document, frame: u64) {
 	if next.is_empty() && p.promoted.is_empty() {
 		p.sources.clear();
 		p.groups.clear();
+		p.stops.clear();
 		p.loads.clear();
 		p.due = None;
 		p.next = next;
@@ -316,6 +356,7 @@ pub(super) fn sync(doc: &mut Document, frame: u64) {
 		assess_groups(doc, &p, &next, &mut groups);
 		p.loads.retain(|root, _| groups.iter().any(|g| g.root == *root));
 		p.groups = groups;
+		p.index_groups();
 		p.assessed = Some(key);
 		std::mem::swap(&mut p.sources, &mut next);
 		#[cfg(test)]
@@ -324,15 +365,15 @@ pub(super) fn sync(doc: &mut Document, frame: u64) {
 		}
 	}
 	p.next = next;
-	let repainted = repainted(doc, &p.groups);
+	repainted(doc, &mut p, frame);
 	let mut wanted: SmallVec<[NodeId; 16]> = SmallVec::new();
 	// Promoted roots under a root that records every build anyway.
 	let mut shed: SmallVec<[NodeId; 4]> = SmallVec::new();
-	for (g, &busy) in p.groups.iter().zip(&repainted) {
-		if g.failed || g.targets.len() > MAX_PER_ROOT {
+	for g in &p.groups {
+		if !g.can_promote() {
 			// Nothing to promote under it: its load starts over when there is.
 			p.loads.remove(&g.root);
-		} else if p.loads.entry(g.root).or_default().note(busy, now) {
+		} else if p.loads.entry(g.root).or_default().note(g.busy, now) {
 			shed.extend(
 				g.targets
 					.iter()
@@ -399,7 +440,7 @@ fn assess_groups(doc: &Document, p: &Promotion, sources: &[Source], groups: &mut
 			.iter()
 			.position(|g| g.root == root)
 			.unwrap_or_else(|| {
-				groups.push(Group { root, targets: SmallVec::new(), failed: false });
+				groups.push(Group { root, targets: SmallVec::new(), failed: false, busy: false });
 				groups.len() - 1
 			});
 		let g = &mut groups[at];
@@ -416,38 +457,51 @@ fn assess_groups(doc: &Document, p: &Promotion, sources: &[Source], groups: &mut
 	}
 }
 
-/// Per group, whether the last build repainted something its root records
-/// that no promotion under it would isolate: a repainted node
-/// ([`super::PaintState::dirty_nodes`]) whose way up to the root passes no
-/// target of any group and no barrier root (a change under either records
-/// that one alone, or would once promoted).
-fn repainted(doc: &Document, groups: &[Group]) -> SmallVec<[bool; 4]> {
-	let mut busy: SmallVec<[bool; 4]> = SmallVec::from_elem(false, groups.len());
-	if groups.is_empty() {
-		return busy;
+/// Marks the groups for which the last build repainted something the root
+/// records that no promotion would isolate. A target stops the walk even
+/// in a failed group, and an enclosing root counts its own repaints but
+/// stops the walk to roots above it, even if it isn't itself a barrier.
+fn repainted(doc: &mut Document, p: &mut Promotion, frame: u64) {
+	let mut remaining = 0;
+	for group in &mut p.groups {
+		group.busy = false;
+		remaining += usize::from(group.can_promote());
 	}
-	let fragments = doc.paint.fragments.borrow();
+	if remaining == 0 {
+		return;
+	}
+	let stamp = WalkStamp::promotion(frame);
+	let fragments = doc.paint.fragments.get_mut();
 	for &node in &doc.paint.dirty_nodes {
-		if !doc.contains(node) {
-			continue;
-		}
-		for at in doc.inclusive_ancestors(node) {
-			if groups.iter().any(|g| g.targets.contains(&at)) {
+		let mut at = Some(node);
+		while let Some(id) = at {
+			let Some(n) = doc.nodes.get_mut(id) else {
+				break;
+			};
+			// Parents and actual fragment barriers can change between builds.
+			// Only share overlapping walks within this pass.
+			if n.paint.walked == stamp {
 				break;
 			}
-			if let Some(group) = groups.iter().position(|g| g.root == at) {
-				busy[group] = true;
+			n.paint.walked = stamp;
+			match p.stops.get(&id) {
+				Some(Stop::Count(group)) => {
+					p.groups[*group].busy = true;
+					remaining -= 1;
+					if remaining == 0 {
+						return;
+					}
+					break;
+				},
+				Some(Stop::Cutoff) => break,
+				None => {},
+			}
+			if fragments.get(&id).is_some_and(|s| s.barrier.is_some()) {
 				break;
 			}
-			if fragments.get(&at).is_some_and(|s| s.barrier.is_some()) {
-				break;
-			}
-		}
-		if busy.iter().all(|&b| b) {
-			break;
+			at = n.parent;
 		}
 	}
-	busy
 }
 
 /// Whether `e` or an ancestor is not rendered, or a strict ancestor skips
@@ -615,7 +669,50 @@ fn overlaps_sibling(doc: &Document, t: NodeId) -> bool {
 mod tests {
 	use std::sync::Arc;
 
+	use smallvec::smallvec;
+
+	use super::{Group, Promotion, repainted};
 	use crate::{Document, NodeId, Retention, Tag, css::Property, gfx};
+
+	/// Moving a node between builds must use its new ancestry, and its old
+	/// dirty ID must stop counting when the node is removed.
+	#[test]
+	fn repaint_load_uses_the_current_tree() {
+		let mut doc = Document::new();
+		let [outer, other, target, other_target, failed, dirty] =
+			std::array::from_fn(|_| doc.create(Tag::Div));
+		doc.append(doc.body(), outer);
+		doc.append(doc.body(), other);
+		doc.append(outer, target);
+		doc.append(outer, failed);
+		doc.append(other, other_target);
+		doc.append(target, dirty);
+		let mut p = Promotion {
+			groups: vec![
+				Group { root: outer, targets: smallvec![target], failed: false, busy: false },
+				Group {
+					root:    other,
+					targets: smallvec![other_target],
+					failed:  false,
+					busy:    false,
+				},
+				Group { root: failed, targets: smallvec![], failed: true, busy: false },
+			],
+			..Promotion::default()
+		};
+		p.index_groups();
+		doc.paint.dirty_nodes = vec![dirty, failed];
+		repainted(&mut doc, &mut p, 1);
+		assert!(p.groups.iter().all(|g| !g.busy), "a target and a failed root both stop the walk");
+
+		doc.append(other, dirty);
+		repainted(&mut doc, &mut p, 2);
+		assert!(p.groups[1].busy, "the repaint now counts for the new parent");
+		assert!(!p.groups[0].busy);
+		doc.remove(dirty);
+		repainted(&mut doc, &mut p, 3);
+		assert!(p.groups.iter().all(|g| !g.busy), "the old dirty ID no longer counts");
+	}
 
 	/// A pane at `(10, 20)` of 400×300 px holding ten text rows and a holder
 	/// after them; returns the pane and the holder. `extra` is more CSS.

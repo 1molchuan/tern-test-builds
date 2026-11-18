@@ -1184,7 +1184,7 @@ fn restyle_for(doc: &mut Document, resolve: Option<NodeId>) {
 		// New sheets: the kept results' rules are gone; let them go.
 		walk.forget_shared();
 	}
-	walk.bloom.ensure();
+	walk.bloom.ensure(doc.styles.deps.bloom_values);
 	walk.subjects.clear();
 	walk.resolve = resolve;
 	let root = doc.root();

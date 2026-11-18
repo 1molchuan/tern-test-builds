@@ -345,6 +345,15 @@ fn compute_preliminary(
 		available_space,
 	);
 
+	let measure_main_only =
+		run_mode == RunMode::ComputeSize && main_axis_is_requested_axis(constants.dir, input.axis);
+	if measure_main_only && let Some(inner_main_size) = constants.node_inner_size.main(constants.dir)
+	{
+		let outer_main_size =
+			inner_main_size + constants.content_box_inset.main_axis_sum(constants.dir);
+		return LayoutOutput::from_outer_size(Size::ZERO.with_main(constants.dir, outer_main_size));
+	}
+
 	// A container with no children has no flex items or lines: its size follows
 	// from its own style and the available space.
 	if tree.children(node).is_empty() {
@@ -407,12 +416,20 @@ fn compute_preliminary(
 		constants.gap.set_main(constants.dir, new_gap);
 	}
 
-	// If only the container's main size has been requested then we are done, as
-	// nothing below changes it. This avoids measuring the cross size of every
-	// item.
-	if run_mode == RunMode::ComputeSize && main_axis_is_requested_axis(constants.dir, input.axis) {
-		let size = Size::ZERO.with_main(constants.dir, constants.container_size.main(constants.dir));
-		return LayoutOutput::from_outer_size(size);
+	// Once the main size is settled, only an automatic cross size can
+	// depend on the cross measurements and baselines of the items.
+	if run_mode == RunMode::ComputeSize {
+		let dir = constants.dir;
+		if measure_main_only {
+			let size = Size::ZERO.with_main(dir, constants.container_size.main(dir));
+			return LayoutOutput::from_outer_size(size);
+		}
+		if let Some(cross_size) = known_dimensions.cross(dir) {
+			let size = constants
+				.container_size
+				.with_cross(dir, clamp_cross_size(cross_size, &constants));
+			return LayoutOutput::from_outer_size(size);
+		}
 	}
 
 	// 6. Resolve the flexible lengths of all the flex items to find their used
@@ -2303,13 +2320,10 @@ fn determine_container_cross_size(
 	let total_line_cross_size: f32 = flex_lines.iter().map(|line| line.cross_size).sum::<f32>();
 
 	let padding_border_sum = constants.content_box_inset.cross_axis_sum(constants.dir);
-	let min_cross_size = constants.min_size.cross(constants.dir);
-	let max_cross_size = constants.max_size.cross(constants.dir);
-	let outer_container_size = node_size
+	let cross_size = node_size
 		.cross(constants.dir)
-		.unwrap_or(total_line_cross_size + total_cross_axis_gap + padding_border_sum)
-		.maybe_clamp(min_cross_size, max_cross_size)
-		.max(padding_border_sum);
+		.unwrap_or(total_line_cross_size + total_cross_axis_gap + padding_border_sum);
+	let outer_container_size = clamp_cross_size(cross_size, constants);
 	let inner_container_size = (outer_container_size - padding_border_sum).max(0.0);
 
 	constants
@@ -2320,6 +2334,14 @@ fn determine_container_cross_size(
 		.set_cross(constants.dir, inner_container_size);
 
 	total_line_cross_size
+}
+
+/// Bounds the cross size by the container's min/max and padding plus border.
+fn clamp_cross_size(size: f32, constants: &AlgoConstants) -> f32 {
+	let dir = constants.dir;
+	size
+		.maybe_clamp(constants.min_size.cross(dir), constants.max_size.cross(dir))
+		.max(constants.content_box_inset.cross_axis_sum(dir))
 }
 
 /// Align all flex lines per `align-content`.

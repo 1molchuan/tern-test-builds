@@ -42,6 +42,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Browser blocks omp was using go back to normal when omp quits or crashes: their dialogs and new windows work again
+- Long agent chats scroll more smoothly while a command streams output or Carly waits for the agent to finish
 
 ## 0.9.28
 

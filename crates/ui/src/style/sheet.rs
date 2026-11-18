@@ -13,7 +13,7 @@ use super::{
 	Longhands, Styles,
 	cascade::WORDS,
 	has_longhand,
-	matching::{AncestorFilter, Bloom, BucketKey, CompiledSelector, Filing},
+	matching::{AncestorFilter, Bloom, BloomValues, BucketKey, CompiledSelector, Filing},
 };
 use crate::{
 	Atom, AttrValue, Document, NodeId, Tag,
@@ -556,9 +556,9 @@ pub(super) struct RuleIndex {
 
 impl RuleIndex {
 	/// Files one selector of `rule` where [`CompiledSelector::filing`] says.
-	fn insert(&mut self, rule: &Rc<Rule>, selector: u16) {
+	fn insert(&mut self, rule: &Rc<Rule>, selector: u16, values: &mut BloomValues) {
 		let compiled = &rule.selectors[usize::from(selector)];
-		let filter = compiled.ancestor_filter();
+		let filter = compiled.ancestor_filter(values);
 		let entry = || Entry { filter: filter.clone(), rule: Rc::clone(rule), selector };
 		match compiled.filing() {
 			Filing::Subject(keys) => keys.into_iter().for_each(|key| self.own.file(key, entry())),
@@ -679,7 +679,9 @@ fn add_parsed<D>(
 				continue;
 			}
 			let i = u16::try_from(i).expect("fewer than 65536 selectors in a rule");
-			styles.index.insert(&compiled, i);
+			styles
+				.index
+				.insert(&compiled, i, &mut styles.deps.bloom_values);
 		}
 		record.rules.push(compiled);
 	}

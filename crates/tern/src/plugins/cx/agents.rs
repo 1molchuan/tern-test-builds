@@ -193,23 +193,18 @@ pub fn state(pane: &Pane) -> &'static str {
 	if exited(pane) {
 		return "exited";
 	}
-	if pane.agent_error.is_some()
-		|| pane.state() == Some(State::Blocked)
-		|| chat(pane).is_some_and(|surface| {
-			let doc = surface.doc();
-			find(doc, doc.root(), &|node| {
-				role(node).starts_with("omp.overlay.ask")
-					|| role(node).starts_with("omp.overlay.permission")
-			})
-			.is_some()
-		}) {
+	if pane.agent_error.is_some() || pane.state() == Some(State::Blocked) {
+		return "waiting_input";
+	}
+	let chat = chat(pane);
+	if chat.is_some_and(|surface| surface.doc().has_blocking_overlay()) {
 		return "waiting_input";
 	}
 	if pane.agent_prompt.is_some()
 		|| pane.agent_pending
 		|| pane.working()
 		|| (!pane.reports
-			&& chat(pane).is_none()
+			&& chat.is_none()
 			&& pane.command.as_deref().is_some_and(|command| {
 				crate::program::Program::of_line(command) != crate::program::Program::Omp
 			})
@@ -1097,12 +1092,24 @@ mod tests {
 			.unwrap();
 		let frame = json!({
 			"sf": surface.id(), "s": surface.seq() + 1,
-			"ops": [["add", "new-reply", "main", null, {
-				"id": "new-reply", "k": "card", "p": {"role": "omp.assistant"},
-				"c": [{"id": "new-reply.text", "k": "md", "p": {"text": "new reply"}}]
-			}]]
+			"ops": [
+				["add", "new-reply", "main", null, {
+					"id": "new-reply", "k": "card", "p": {"role": "omp.assistant"},
+					"c": [{"id": "new-reply.text", "k": "md", "p": {"text": "new reply"}}]
+				}],
+				["add", "agent-wait.ask", surface.id(), null, {
+					"id": "agent-wait.ask", "k": "col", "p": {"role": "omp.overlay.ask.question"}
+				}]
+			]
+		});
+		let hide = json!({
+			"sf": surface.id(), "s": surface.seq() + 2,
+			"ops": [["set", "agent-wait.ask", {"hidden": true}]]
 		});
 		feed(&mut app.session, pane, format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+		crate::plugins::pending::poll(&mut app);
+		assert!(vm.outcome(id).is_none(), "an open question blocks completion of the new reply");
+		feed(&mut app.session, pane, format!("\x1b_tsp;f;{hide}\x1b\\").as_bytes());
 		crate::plugins::pending::poll(&mut app);
 		let Value::String(answer) = vm.outcome(id).expect("settled").expect("idle") else {
 			panic!("assistant message")

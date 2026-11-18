@@ -637,7 +637,7 @@ impl Document {
 /// An ancestor bloom filter holding `ancestors` (nearest first).
 fn bloom(doc: &Document, ancestors: &[NodeId]) -> Bloom {
 	let mut bloom = Bloom::default();
-	bloom.ensure();
+	bloom.ensure(doc.styles.deps.bloom_values);
 	for &a in ancestors.iter().rev() {
 		bloom.push(&doc.nodes[a]);
 	}

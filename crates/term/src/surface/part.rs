@@ -31,6 +31,13 @@ fn text<'n>(node: &'n Node, key: &str) -> Option<&'n str> {
 	node.prop(key).and_then(Value::as_str)
 }
 
+/// Whether omp's `role` value names a question or permission overlay.
+pub(super) fn blocking_overlay_role(value: &Value) -> bool {
+	value.as_str().is_some_and(|role| {
+		role.starts_with("omp.overlay.ask") || role.starts_with("omp.overlay.permission")
+	})
+}
+
 /// `node`'s composer capability: its `composerPart`, else what its omp role
 /// means.
 ///

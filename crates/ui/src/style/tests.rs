@@ -1138,6 +1138,69 @@ fn complex_is_where_and_not_arguments_follow_their_context() {
 }
 
 #[test]
+fn ancestor_filter_rejects_unrelated_chat_roles_but_rematches_dynamic_ones() {
+	use super::matching::{AncestorDeps, Bloom, CompiledSelector};
+
+	const SELECTOR: &str =
+		".reader :is([data-role='send'], :is([data-role='stop'], .live:has(> .on:hover))) *";
+	let mut doc = doc_with(&format!("{SELECTOR}{{margin-left:4px}}"));
+	let body = doc.body();
+	let reader = el(&mut doc, body, Tag::Div, "reader");
+	let composer = el(&mut doc, reader, Tag::Div, "");
+	let child = el(&mut doc, composer, Tag::Span, "on");
+	doc.set_attr(composer, "data-role", "message");
+
+	let mut deps = AncestorDeps::default();
+	let list = crate::css::parse_selectors(SELECTOR).unwrap();
+	let selector = CompiledSelector::new(&list[0], &mut deps);
+	let filter = selector.ancestor_filter(&mut deps.bloom_values);
+	let mut bloom = Bloom::default();
+	bloom.ensure(deps.bloom_values);
+	bloom.push(doc.node(reader));
+	bloom.push(doc.node(composer));
+	assert!(!filter.admits(&bloom), "an unrelated role is not a witness");
+	bloom.pop(doc.node(composer));
+
+	for (role, left) in [("send", 4.0), ("stop", 4.0), ("message", 0.0)] {
+		doc.set_attr(composer, "data-role", role);
+		bloom.push(doc.node(composer));
+		assert_eq!(filter.admits(&bloom), left != 0.0);
+		bloom.pop(doc.node(composer));
+		assert_eq!(px(&style(&mut doc, child), Property::MarginLeft), left);
+	}
+
+	doc.add_class(composer, "live");
+	assert_eq!(px(&style(&mut doc, child), Property::MarginLeft), 0.0);
+	for (hover, left) in [(true, 4.0), (false, 0.0)] {
+		doc.node_mut(child)
+			.element_state
+			.set(ElementState::HOVER, hover);
+		doc.mark_style(child);
+		assert_eq!(px(&style(&mut doc, child), Property::MarginLeft), left);
+	}
+}
+
+#[test]
+fn ancestor_filter_does_not_require_a_sibling_or_case_sensitive_value() {
+	let mut doc = doc_with(
+		":is(.side + *, .unused) > .probe{margin-left:2px}
+		 :where([data-role='ready' i], [data-role='stop']) > .probe{margin-top:3px}",
+	);
+	let body = doc.body();
+	let beside = el(&mut doc, body, Tag::Div, "side");
+	let parent = el(&mut doc, body, Tag::Div, "");
+	let probe = el(&mut doc, parent, Tag::Span, "probe");
+	doc.set_attr(parent, "data-role", "READY");
+	let before = style(&mut doc, probe);
+	assert_eq!(px(&before, Property::MarginLeft), 2.0);
+	assert_eq!(px(&before, Property::MarginTop), 3.0);
+	doc.remove(beside);
+	let after = style(&mut doc, probe);
+	assert_eq!(px(&after, Property::MarginLeft), 0.0);
+	assert_eq!(px(&after, Property::MarginTop), 3.0);
+}
+
+#[test]
 fn has_matches_relative_to_its_anchor() {
 	let mut doc = doc_with("");
 	let body = doc.body();

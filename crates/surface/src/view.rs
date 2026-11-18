@@ -1674,6 +1674,8 @@ struct Blocks {
 	prompts:  Vec<bool>,
 	/// The blocks' elements mounted in `main`, in order.
 	order:    Vec<NodeId>,
+	/// Scratch for the next window, reused across sync and fit.
+	next:     Vec<NodeId>,
 	/// The blocks ever mounted: one mounted again scrolled back into view.
 	listed:   FxHashSet<Arc<str>>,
 }
@@ -1690,6 +1692,7 @@ impl Blocks {
 			sigs:     Vec::new(),
 			prompts:  Vec::new(),
 			order:    Vec::new(),
+			next:     Vec::new(),
 			listed:   FxHashSet::default(),
 		}
 	}
@@ -5534,7 +5537,9 @@ fn mount_main<A: HasUi>(
 			}
 		}
 	}
-	let mut els = Vec::with_capacity(window.len());
+	let mut els = std::mem::take(&mut cx.st.blocks.next);
+	els.clear();
+	els.reserve(window.len());
 	for id in window {
 		// A block mounted before scrolls back into the window rather than
 		// arriving: `.sf-back` skips its arrival animations, which would
@@ -5556,11 +5561,12 @@ fn mount_main<A: HasUi>(
 	}
 	let range = wanted.start..wanted.start + els.len();
 	if els == cx.st.blocks.order && cx.ui.mounted_items(main) == range {
+		cx.st.blocks.next = els;
 		return false;
 	}
 	place(cx.ui, main, &els);
 	cx.ui.set_mounted_items(main, range.start, &els);
-	cx.st.blocks.order = els;
+	cx.st.blocks.next = std::mem::replace(&mut cx.st.blocks.order, els);
 	true
 }
 
@@ -5648,21 +5654,21 @@ fn end_fill<A: HasUi>(cx: &mut Cx<'_, A>) {
 /// Elements move as by [`stencil_ui::Document::lift`]: one placed again by
 /// the next update, here or under another slot, keeps its motion.
 pub(crate) fn place<A: 'static>(ui: &mut Ui<A>, slot: NodeId, els: &[NodeId]) {
-	let mut cur: Vec<NodeId> = ui
-		.children(slot)
-		.iter()
-		.copied()
-		.filter(|&c| {
-			let node = ui.node(c);
-			node.pseudo.is_none()
-				&& !matches!(node.kind, NodeKind::Text(_))
-				&& !ui.has_class(c, "sf-deco")
-				&& !ui.has_class(c, "sf-ghost")
-		})
-		.collect();
-	if cur == els {
+	let kids = ui.children(slot);
+	if kids == els {
 		return;
 	}
+	let items = kids.iter().copied().filter(|&c| {
+		let node = ui.node(c);
+		node.pseudo.is_none()
+			&& !matches!(node.kind, NodeKind::Text(_))
+			&& !ui.has_class(c, "sf-deco")
+			&& !ui.has_class(c, "sf-ghost")
+	});
+	if items.clone().eq(els.iter().copied()) {
+		return;
+	}
+	let mut cur: Vec<NodeId> = items.collect();
 	for stale in cur.iter().copied().filter(|c| !els.contains(c)) {
 		ui.lift(stale);
 	}
@@ -5683,6 +5689,20 @@ pub(crate) fn place<A: 'static>(ui: &mut Ui<A>, slot: NodeId, els: &[NodeId]) {
 /// Reconciles `node`'s children into `slot`.
 fn reconcile<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, slot: NodeId) {
 	let ids = node.children();
+	if m.kids.len() == ids.len() && m.kids.iter().zip(ids).all(|(a, b)| **a == **b) {
+		// Descendant props changed, not membership: reuse the tracked ids.
+		// A changed child can still replace its element, so place its result.
+		let mut els = Vec::with_capacity(ids.len());
+		m.kids.retain(|id| {
+			let Some(el) = sync_node(cx, id) else {
+				return false;
+			};
+			els.push(el);
+			true
+		});
+		place(cx.ui, slot, &els);
+		return;
+	}
 	for old in std::mem::take(&mut m.kids) {
 		if !ids.iter().any(|id| **id == *old) {
 			release(cx.ui, cx.st, cx.surface.doc(), &old, node.id());

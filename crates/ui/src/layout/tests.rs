@@ -70,6 +70,31 @@ fn flex_row_gap_grow_and_ellipsis() {
 }
 
 #[test]
+fn flex_order_is_stable_across_flattened_children_and_anonymous_runs() {
+	let mut d = doc(concat!(
+		".flow{display:flex;flex-direction:column;font:14px/20px sans-serif}",
+		".item{flex:none;height:10px}.contents{display:contents}.first{order:-1}",
+	));
+	let body = d.body();
+	let flow = el(&mut d, body, Tag::Div, "flow");
+	let before = el(&mut d, flow, Tag::Div, "item");
+	let contents = el(&mut d, flow, Tag::Div, "contents");
+	let text = d.append_text(contents, "one line");
+	let after = el(&mut d, contents, Tag::Div, "item");
+	d.flush();
+	assert_eq!(rect(&d, before)[1], 0.0);
+	assert_eq!(rect(&d, after)[1], 30.0);
+
+	d.add_class(after, "first");
+	d.flush();
+	assert_eq!(rect(&d, after)[1], 0.0);
+	assert_eq!(rect(&d, before)[1], 10.0);
+	let run = &d.node(flow).layout.anonymous[0];
+	assert!(run.spans.contains(&text));
+	assert_eq!(run.origin[1], 20.0);
+}
+
+#[test]
 fn calc_lengths_follow_restyles_removals_and_new_boxes() {
 	// `calc()` lengths live in a table behind handles each box owns: a
 	// restyle that adds, swaps or drops expressions, and a freed box whose

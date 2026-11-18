@@ -468,6 +468,22 @@ type SizedRadii = Cell<Option<([f32; 2], gfx::Radii)>>;
 /// A computed style newer than the cached one with its look.
 type Memo = Option<Box<(Rc<ComputedStyle>, look::Look)>>;
 
+/// The ancestor walks for promotion and recording invalidation each walk
+/// past a node only once. Share a per-node stamp, with a distinct phase for
+/// each pass: promotion finishes before recording invalidation starts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct WalkStamp(u64);
+
+impl WalkStamp {
+	const fn promotion(frame: u64) -> Self {
+		Self((frame << 1) | 1)
+	}
+
+	const fn stale(frame: u64) -> Self {
+		Self(frame << 1)
+	}
+}
+
 /// Per-node paint bookkeeping.
 ///
 /// What only some nodes populate (filter and shape resources, paragraph
@@ -483,9 +499,8 @@ pub struct NodePaint {
 	pub generation:    u64,
 	/// The paint that last bumped `generation` ([`PaintState::frame`]).
 	bumped:            u64,
-	/// The paint whose walk up from a repainted node last passed it marking
-	/// fragment recordings stale (`stale_from`).
-	staled:            u64,
+	/// The last repaint ancestor walk to visit this node.
+	walked:            WalkStamp,
 	/// Listed for a paint-order update, independently of display-list paint
 	/// invalidation: hit testing and web placement can consume it first.
 	order_pending:     Cell<bool>,
@@ -1501,6 +1516,7 @@ fn invalidate(doc: &mut Document, frame: u64) {
 	doc.paint.barriers.clear();
 	let recordings =
 		!doc.paint.fragments.get_mut().is_empty() || !doc.paint.lists.get_mut().is_empty();
+	let stamp = WalkStamp::stale(frame);
 	for &id in &dirty {
 		let Some(n) = doc.nodes.get_mut(id) else {
 			continue;
@@ -1523,7 +1539,7 @@ fn invalidate(doc: &mut Document, frame: u64) {
 			at = pn.parent;
 		}
 		if recordings {
-			stale_from(doc, id, content, frame);
+			stale_from(doc, id, content, stamp);
 		}
 	}
 	doc.paint.dirty_nodes = dirty;
@@ -1541,7 +1557,7 @@ fn invalidate(doc: &mut Document, frame: u64) {
 /// repaints that box itself (its own recording, when it is a root, is marked
 /// for then). Walks from several nodes meet once: above a node one walked
 /// past, the others' would mark the same.
-fn stale_from(doc: &mut Document, id: NodeId, content: bool, frame: u64) {
+fn stale_from(doc: &mut Document, id: NodeId, content: bool, stamp: WalkStamp) {
 	let PaintState { fragments, lists, barriers, .. } = &mut doc.paint;
 	let fragments = fragments.get_mut();
 	let lists = lists.get_mut();
@@ -1562,10 +1578,10 @@ fn stale_from(doc: &mut Document, id: NodeId, content: bool, frame: u64) {
 			}
 		}
 		let n = &mut doc.nodes[node];
-		if (node != id && convert::display_none(&n.style.computed)) || n.paint.staled == frame {
+		if (node != id && convert::display_none(&n.style.computed)) || n.paint.walked == stamp {
 			return;
 		}
-		n.paint.staled = frame;
+		n.paint.walked = stamp;
 		at = n.parent;
 	}
 }

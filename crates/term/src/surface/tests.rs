@@ -378,6 +378,71 @@ fn random_op_streams_never_panic_and_keep_the_tree_consistent() {
 }
 
 #[test]
+fn blocking_overlays_follow_roles_visibility_and_subtree_removal() {
+	let mut doc = Document::new("s1");
+	let apply = |doc: &mut Document, ops: Value, shown: bool| {
+		assert!(doc.apply_frame(ops.as_array().expect("ops"), 0).is_empty());
+		doc.check();
+		assert_eq!(doc.has_blocking_overlay(), shown, "{ops}");
+	};
+	apply(
+		&mut doc,
+		json!([
+			["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+				{"id": "turn", "k": "col", "p": {
+					"hovercard": {"k": "text", "p": {"role": "omp.overlay.ask"}}
+				}, "c": [{"id": "item", "k": "text", "p": {"role": "omp.overlay.spotlight"}}]}
+			]}],
+			["add", "layer", "s1", null, {"id": "layer", "k": "col", "p": {"hidden": true}}]
+		]),
+		false,
+	);
+	apply(&mut doc, json!([["set", "item", {"role": "omp.overlay.ask.question"}]]), true);
+	apply(
+		&mut doc,
+		json!([
+			["add", "stream", "main", null, {"id": "stream", "k": "text"}],
+			["text", "stream", "append", "more"]
+		]),
+		true,
+	);
+	apply(&mut doc, json!([["move", "item", "layer", null]]), false);
+	apply(&mut doc, json!([["set", "layer", {"hidden": "true"}]]), true);
+	apply(&mut doc, json!([["set", "s1", {"hidden": true}]]), false);
+	apply(&mut doc, json!([["set", "s1", {"hidden": null}]]), true);
+	apply(&mut doc, json!([["set", "item", {"hidden": true}]]), false);
+	apply(
+		&mut doc,
+		json!([["set", "item", {"hidden": false, "role": "omp.overlay.permission.pending"}]]),
+		true,
+	);
+	apply(&mut doc, json!([["set", "item", {"role": null}]]), false);
+	apply(&mut doc, json!([["set", "item", {"role": "omp.overlay.permission"}]]), true);
+	doc.close();
+	doc.check();
+	assert!(!doc.has_blocking_overlay(), "closing drops the layer");
+
+	let rejected = [json!(["add", "new", "turn", null, {
+		"id": "new", "k": "text", "p": {"role": "omp.overlay.ask"},
+		"c": [{"id": "turn", "k": "col"}]
+	}])];
+	assert_eq!(doc.apply_frame(&rejected, 0).len(), 1);
+	doc.check();
+	assert!(!doc.has_blocking_overlay(), "rejected subtrees never enter the index");
+	apply(
+		&mut doc,
+		json!([
+			["add", "item", "turn", null, {"id": "item", "k": "text", "p": {"role": "omp.overlay.ask"}}],
+			["settle", "turn"]
+		]),
+		true,
+	);
+	assert_eq!(doc.evict_settled().as_deref(), Some("turn"));
+	doc.check();
+	assert!(!doc.has_blocking_overlay(), "retention drops descendants of the evicted turn");
+}
+
+#[test]
 fn scroll_requests_count_up_and_reject_unknown_amounts() {
 	let mut s = screen(30, 6, 50, 1 << 16);
 	s.feed(&msg("o", &json!({"id": "s1"})));

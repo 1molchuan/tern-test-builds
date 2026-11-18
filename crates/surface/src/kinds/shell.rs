@@ -46,7 +46,7 @@ use super::{chips, layout, menu};
 use crate::{
 	props::Props,
 	text,
-	view::{Cx, FitWhen, Mounted, Pass, State},
+	view::{Cx, FitWhen, Mounted, Pass, State, place},
 };
 
 /// Presentation layers the options menu toggles, with their labels.
@@ -142,6 +142,18 @@ impl Reference {
 				.as_array()
 				.and_then(|r| Some((r.first()?.as_u64()?, r.get(1)?.as_u64()?))),
 		}
+	}
+
+	/// A span or note can name its own node/range, else inherits the row's.
+	fn within(v: &Value, row: &Self) -> Self {
+		let mut reference = Self::read(v);
+		if reference.node.is_none() {
+			reference.node.clone_from(&row.node);
+		}
+		if reference.range.is_none() && reference.node == row.node {
+			reference.range = row.range;
+		}
+		reference
 	}
 
 	fn matches(&self, other: &Self) -> bool {
@@ -254,7 +266,6 @@ mod tests {
 
 struct Link {
 	el:        NodeId,
-	owner:     NodeId,
 	reference: Reference,
 	original:  bool,
 }
@@ -300,6 +311,24 @@ struct Inspector {
 	output:  NodeId,
 }
 
+/// The fixed parts of a row. A snapshot can change execution state, notes or
+/// metadata without changing its selectable source spans.
+struct DrawnRow {
+	el:      NodeId,
+	gutter:  NodeId,
+	marker:  Option<NodeId>,
+	effects: NodeId,
+	line:    NodeId,
+	text:    NodeId,
+	notes:   NodeId,
+	meta:    NodeId,
+	value:   Value,
+	seen:    bool,
+	/// An explicit replay seek needs to sample trail anchors again.
+	rebase:  bool,
+	cell:    f32,
+}
+
 #[derive(Default)]
 struct Shell {
 	local:        Rc<RefCell<Local>>,
@@ -314,10 +343,16 @@ struct Shell {
 	inspector:    Option<Inspector>,
 	/// Inspector replay buttons and their action values.
 	buttons:      Vec<(NodeId, String)>,
-	rows:         FxHashMap<String, (NodeId, Value)>,
-	markers:      Vec<(NodeId, NodeId)>,
+	rows:         FxHashMap<String, DrawnRow>,
+	row_key:      String,
+	panes:        [Option<NodeId>; 2],
+	titles:       [Option<NodeId>; 2],
+	/// Reused scratch for the DOM order, including the optional pane title.
+	order:        [Vec<NodeId>; 2],
+	seen:         bool,
+	playhead:     Option<NodeId>,
 	trails:       Trails,
-	shape:        Value,
+	shape:        Option<(bool, bool)>,
 	selection:    Option<String>,
 	/// The first visual row's trailing spacer: the switch and menu's room,
 	/// a flex item so the row's code, notes and meta all stop before them.
@@ -359,10 +394,12 @@ impl Shell {
 			.lead
 			.as_ref()
 			.and_then(|key| self.rows.get(key))
-			.map(|(row, _)| *row)
+			.map(|row| row.el)
 			.or_else(|| {
-				let (visual, _) = self.rows.get("visual")?;
-				ui.children(*visual).first().copied()
+				ui.children(self.panes[1]?)
+					.iter()
+					.copied()
+					.find(|&el| ui.has_class(el, "sf-shell-row"))
 			})
 	}
 }
@@ -411,6 +448,17 @@ fn crosslink<A: 'static>(ui: &mut Ui<A>, local: &Local) {
 	}
 }
 
+/// Drop bindings to replaced parts before applying selection and split hover.
+fn refresh_links<A: 'static>(ui: &mut Ui<A>, local: &mut Local) {
+	local.links.retain(|link| ui.contains(link.el));
+	local.hovered.retain(|(el, ..)| ui.contains(*el));
+	local.hover = local
+		.hovered
+		.last()
+		.map(|(_, reference, _)| reference.clone());
+	crosslink(ui, local);
+}
+
 fn select<A: 'static>(
 	st: &mut State,
 	ui: &mut Ui<A>,
@@ -440,7 +488,7 @@ fn select<A: 'static>(
 fn link<A: HasUi>(
 	cx: &mut Cx<'_, A>,
 	element: NodeId,
-	owner: NodeId,
+	original: bool,
 	reference: Reference,
 	local: &Rc<RefCell<Local>>,
 	id: &str,
@@ -464,23 +512,10 @@ fn link<A: HasUi>(
 			let _ = write!(detail, "Source UTF-16 [{lo}, {hi})");
 		}
 	}
-	for kind in
-		[EventKind::PointerEnter, EventKind::PointerLeave, EventKind::Click, EventKind::KeyDown]
-	{
-		cx.ui.off(element, kind);
-	}
-	let original = cx
-		.ui
-		.node(owner)
-		.attr("data-row".into())
-		.and_then(|value| value.text())
-		.is_some_and(|key| key.starts_with("original/"));
-	local.borrow_mut().links.push(Link {
-		el: element,
-		owner,
-		reference: reference.clone(),
-		original,
-	});
+	local
+		.borrow_mut()
+		.links
+		.push(Link { el: element, reference: reference.clone(), original });
 	if activation.is_some() {
 		cx.ui.set_attr(element, "tabindex", "0");
 		cx.ui.set_attr(element, "role", "button");
@@ -741,8 +776,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		return;
 	};
 	s.fold = fold;
-	let panes = PANES.map(|key| s.rows.get(key).map(|(pane, _)| *pane));
-	let rows = panes.map(|pane| pane.map_or_default(|pane| placed(cx.ui, pane, &s.rows)));
+	let panes = s.panes;
 	// The panes' content keeps its natural height under the clamp: measured
 	// as if unscrolled.
 	let (mut top, mut bottom) = (f32::INFINITY, f32::NEG_INFINITY);
@@ -767,6 +801,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	s.clamped = shut.is_some();
 	let split = cx.ui.has_class(body, "split");
 	let next = shut.map_or_default(|budget| {
+		let rows = panes.map(|pane| pane.map_or_default(|pane| placed(cx.ui, pane, &s.rows)));
 		let cap = if split { 0 } else { s.preview.unwrap_or(0) / 3 };
 		window(&rows, &s.window, s.follow, budget, line, cap)
 	});
@@ -791,6 +826,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 				.obj("presentation")
 				.map_or(&[][..], |p| p.arr("rows"));
 			draw_pins(cx, s, node.id(), presented);
+			refresh_links(cx.ui, &mut s.local.borrow_mut());
 		}
 		let lead = s.lead(cx.ui, split);
 		reserve_tools(cx.ui, s, lead);
@@ -934,14 +970,14 @@ fn pinned(rows: &[Placed], off: f32, cap: usize) -> Vec<usize> {
 fn placed<A: 'static>(
 	ui: &mut Ui<A>,
 	pane: NodeId,
-	rows: &FxHashMap<String, (NodeId, Value)>,
+	rows: &FxHashMap<String, DrawnRow>,
 ) -> Vec<Placed> {
 	let origin = ui.rect(pane).y;
 	ui.children(pane)
 		.iter()
 		.filter_map(|&row| {
 			let key = ui.node(row).attr("data-row".into())?.text()?.into_owned();
-			let depth = rows.get(&key)?.1["depth"].as_u64().unwrap_or(0);
+			let depth = rows.get(&key)?.value["depth"].as_u64().unwrap_or(0);
 			let rect = ui.rect_now(row);
 			let scope = ["head", "mid", "tail"]
 				.iter()
@@ -960,10 +996,10 @@ fn placed<A: 'static>(
 
 /// Scrolls each pane to its [`Window::off`].
 fn scroll_panes<A: HasUi>(cx: &mut Cx<'_, A>, s: &Shell) {
-	for (key, off) in PANES.into_iter().zip(s.window.off) {
-		if let Some((pane, _)) = s.rows.get(key) {
+	for (pane, off) in s.panes.into_iter().zip(s.window.off) {
+		if let Some(pane) = pane {
 			cx.ui
-				.style(*pane)
+				.style(pane)
 				.var("--sv-off", Length::Px(cx.st.css(-off)));
 		}
 	}
@@ -991,11 +1027,6 @@ fn unpin<A: 'static>(ui: &mut Ui<A>, s: &mut Shell) {
 	};
 	ui.clear_children(pins);
 	s.rows.retain(|key, _| !key.starts_with("pin/"));
-	s.markers.retain(|(row, _)| ui.contains(*row));
-	s.local
-		.borrow_mut()
-		.links
-		.retain(|link| ui.contains(link.owner));
 }
 
 /// Draws the options menu's rows for the current view, split and layers.
@@ -1177,7 +1208,7 @@ fn execution_trail<A: HasUi>(
 fn segments<A: HasUi>(
 	cx: &mut Cx<'_, A>,
 	parent: NodeId,
-	owner: NodeId,
+	original: bool,
 	values: &[Value],
 	local: &Rc<RefCell<Local>>,
 	id: &str,
@@ -1185,6 +1216,7 @@ fn segments<A: HasUi>(
 	trails: &mut Trails,
 ) {
 	let mut failed = Vec::new();
+	let row_reference = Reference::read(row);
 	let last_text = values.iter().rposition(|segment| {
 		segment["text"]
 			.as_str()
@@ -1212,6 +1244,7 @@ fn segments<A: HasUi>(
 		};
 		cx.ui.set_text(span, text);
 		execution_trail(cx, span, segment, row, trails, local);
+		let mut chip = false;
 		for style in segment["style"]
 			.as_str()
 			.unwrap_or_default()
@@ -1226,13 +1259,14 @@ fn segments<A: HasUi>(
 				"op" | "redir" => "tk-operator",
 				"num" => "tk-number",
 				"comment" => "tk-comment",
+				"chip" => "sv-chip",
+				"badge" => "sv-badge",
+				"secret" => "sv-secret",
 				_ => "",
 			};
+			chip |= matches!(style, "chip" | "badge");
 			if !token.is_empty() {
 				cx.ui.add_class(span, token);
-			}
-			if matches!(style, "chip" | "badge" | "secret") {
-				cx.ui.add_class(span, &format!("sv-{style}"));
 			}
 		}
 		cx.ui
@@ -1245,21 +1279,8 @@ fn segments<A: HasUi>(
 		let expanded = segment["expanded"].as_str();
 		let detail = expanded
 			.or_else(|| segment["tip"].as_str())
-			.or_else(|| row["detail"].as_str())
 			.unwrap_or_default();
-		let mut reference = Reference::read(segment);
-		let row_reference = Reference::read(row);
-		if reference.node.is_none() {
-			reference.node = row_reference.node.clone();
-		}
-		if reference.range.is_none() && reference.node == row_reference.node {
-			reference.range = row_reference.range;
-		}
-		let chip = segment["style"].as_str().is_some_and(|style| {
-			style
-				.split_whitespace()
-				.any(|token| matches!(token, "chip" | "badge"))
-		});
+		let reference = Reference::within(segment, &row_reference);
 		let activation = if chip && expanded.is_some() {
 			Some(true)
 		} else if chip && segment["tip"].is_string() {
@@ -1270,7 +1291,7 @@ fn segments<A: HasUi>(
 		link(
 			cx,
 			span,
-			owner,
+			original,
 			reference,
 			local,
 			id,
@@ -1284,6 +1305,18 @@ fn segments<A: HasUi>(
 	}
 }
 
+fn row_values<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+	value[key].as_array().map_or(&[], Vec::as_slice)
+}
+
+fn row_failure(value: &Value) -> bool {
+	value["state"] == "fail"
+		&& !matches!(value["role"].as_str(), Some("head" | "mid" | "tail"))
+		&& !row_values(value, "segments")
+			.iter()
+			.any(|segment| segment["state"] == "fail")
+}
+
 fn draw_row<A: HasUi>(
 	cx: &mut Cx<'_, A>,
 	parent: NodeId,
@@ -1291,88 +1324,150 @@ fn draw_row<A: HasUi>(
 	shell: &mut Shell,
 	id: &str,
 	prefix: &str,
-) {
-	let key = format!("{prefix}/{}", value["id"].as_str().unwrap_or_default());
-	let row = if let Some((row, old)) = shell.rows.get(&key) {
-		if old == value {
-			return;
-		}
-		let row = *row;
-		cx.ui.clear_children(row);
-		shell
-			.local
-			.borrow_mut()
-			.links
-			.retain(|link| link.owner != row);
-		row
-	} else {
-		el(cx.ui, parent, Tag::Div, "sf-shell-row")
-	};
+) -> (NodeId, bool) {
+	let key = &mut shell.row_key;
+	key.clear();
+	key.push_str(prefix);
+	key.push('/');
+	key.push_str(value["id"].as_str().unwrap_or_default());
+	let original = prefix == "original";
+	let seen = shell.seen;
+	if let Some(drawn) = shell.rows.get_mut(key.as_str()) {
+		let first = drawn.seen != seen;
+		drawn.seen = seen;
+		patch_row(cx, drawn, value, &shell.local, &mut shell.trails, id, original);
+		return (drawn.el, first);
+	}
+	let row = el(cx.ui, parent, Tag::Div, "sf-shell-row");
 	cx.ui.set_attr(row, "data-row", key.clone());
-	let role = value["role"].as_str().unwrap_or("stmt");
-	for r in ["stmt", "head", "mid", "tail", "raw", "context", "document"] {
-		cx.ui.toggle_class(row, r, r == role);
-	}
-	let state = value["state"].as_str().unwrap_or("pending");
-	for st in ["pending", "running", "ok", "fail", "skipped"] {
-		cx.ui.toggle_class(row, &format!("st-{st}"), state == st);
-	}
-	cx.ui
-		.toggle_class(row, "active", value["active"].as_bool().unwrap_or(false));
-	cx.ui.toggle_class(
-		row,
-		"has-active-segment",
-		value["segments"].as_array().is_some_and(|segments| {
-			segments
-				.iter()
-				.any(|segment| segment["active"].as_bool().unwrap_or(false))
-		}),
-	);
 	let gutter = el(cx.ui, row, Tag::Span, "sf-shell-g");
-	let scope = matches!(role, "head" | "mid" | "tail");
-	let segment_failure = value["segments"]
-		.as_array()
-		.is_some_and(|segments| segments.iter().any(|segment| segment["state"] == "fail"));
-	cx.ui.set_text(
-		gutter,
-		if state == "fail" && !segment_failure && !scope {
-			"×"
-		} else {
-			""
-		},
-	);
-	// Every row keeps a marker slot; only the executing row's is the playhead.
-	let marker = el(cx.ui, gutter, Tag::Span, "sf-shell-mark");
-	cx.ui.set_attr(marker, "aria-hidden", "true");
-	shell.markers.retain(|(owner, _)| *owner != row);
-	shell.markers.push((row, marker));
-	if prefix != "original" {
-		let inspect = el(cx.ui, gutter, Tag::Button, "sf-shell-node-select");
-		cx.ui.set_attr(inspect, "type", "button");
-		cx.ui.set_attr(inspect, "aria-label", "Inspect command");
-		link(
-			cx,
-			inspect,
-			row,
-			Reference::read(value),
-			&shell.local,
-			id,
-			value["detail"].as_str().unwrap_or_default().to_owned(),
-			Some(false),
-		);
-	}
 	let effects = el(cx.ui, row, Tag::Span, "sf-shell-effects");
-	if let Some(values) = value["effects"].as_array() {
-		for effect in values {
-			let chip = el(cx.ui, effects, Tag::Span, "sf-shell-effect");
+	// The line fills the space between effects and right-aligned meta;
+	// notes can wrap under the code rather than narrow it.
+	let line = el(cx.ui, row, Tag::Span, "sf-shell-line");
+	let text = el(cx.ui, line, Tag::Span, "sf-shell-t");
+	let notes = el(cx.ui, line, Tag::Span, "sf-shell-annotations");
+	let meta = el(cx.ui, row, Tag::Span, "sf-shell-m");
+	let mut drawn = DrawnRow {
+		el: row,
+		gutter,
+		marker: None,
+		effects,
+		line,
+		text,
+		notes,
+		meta,
+		value: Value::Null,
+		seen,
+		rebase: false,
+		cell: 0.0,
+	};
+	patch_row(cx, &mut drawn, value, &shell.local, &mut shell.trails, id, original);
+	shell.rows.insert(key.clone(), drawn);
+	(row, true)
+}
+
+fn patch_row<A: HasUi>(
+	cx: &mut Cx<'_, A>,
+	drawn: &mut DrawnRow,
+	value: &Value,
+	local: &Rc<RefCell<Local>>,
+	trails: &mut Trails,
+	id: &str,
+	original: bool,
+) {
+	let row = drawn.el;
+	let fresh = drawn.marker.is_none();
+	let cell = cx.st.css(cx.env.cell.0);
+	let note_resize =
+		!original && drawn.cell != cell && !row_values(value, "annotations").is_empty();
+	let equal = &drawn.value == value;
+	if !fresh && !drawn.rebase && !note_resize && equal {
+		return;
+	}
+	let old = &drawn.value;
+	let changed = |key: &str| fresh || old[key] != value[key];
+	let role = value["role"].as_str().unwrap_or("stmt");
+	if changed("role") {
+		for r in ["stmt", "head", "mid", "tail", "raw", "context", "document"] {
+			cx.ui.toggle_class(row, r, r == role);
+		}
+	}
+	if changed("state") {
+		let state = value["state"].as_str().unwrap_or("pending");
+		for (st, class) in [
+			("pending", "st-pending"),
+			("running", "st-running"),
+			("ok", "st-ok"),
+			("fail", "st-fail"),
+			("skipped", "st-skipped"),
+		] {
+			cx.ui.toggle_class(row, class, state == st);
+		}
+	}
+	if changed("active") {
+		cx.ui
+			.toggle_class(row, "active", value["active"].as_bool().unwrap_or(false));
+	}
+	let code_changed = changed("segments");
+	let code = row_values(value, "segments");
+	if code_changed {
+		cx.ui
+			.toggle_class(row, "has-active-segment", code.iter().any(|s| s["active"] == true));
+	}
+	let refs = changed("node") || changed("range");
+	if refs && !fresh {
+		// The row itself survives, but the old binding's closures and source
+		// attributes describe a different token.
+		for kind in [EventKind::PointerEnter, EventKind::PointerLeave] {
+			cx.ui.off(row, kind);
+		}
+		for attr in ["data-node", "data-range"] {
+			cx.ui.remove_attr(row, attr);
+		}
+		let mut local = local.borrow_mut();
+		local.links.retain(|link| link.el != row);
+		local.hovered.retain(|(el, ..)| *el != row);
+		cx.ui.remove_class(row, "linked");
+	}
+	if refs {
+		link(cx, row, original, Reference::read(value), local, id, String::new(), None);
+	}
+	let fail = row_failure(value);
+	if fresh || row_failure(old) != fail || (!original && (refs || changed("detail"))) {
+		cx.ui.set_text(drawn.gutter, if fail { "×" } else { "" });
+		// Every row keeps a marker slot; only the executing one shows it.
+		let marker = el(cx.ui, drawn.gutter, Tag::Span, "sf-shell-mark");
+		cx.ui.set_attr(marker, "aria-hidden", "true");
+		drawn.marker = Some(marker);
+		if !original {
+			let inspect = el(cx.ui, drawn.gutter, Tag::Button, "sf-shell-node-select");
+			cx.ui.set_attr(inspect, "type", "button");
+			cx.ui.set_attr(inspect, "aria-label", "Inspect command");
+			link(
+				cx,
+				inspect,
+				original,
+				Reference::read(value),
+				local,
+				id,
+				value["detail"].as_str().unwrap_or_default().to_owned(),
+				Some(false),
+			);
+		}
+	}
+	if refs || changed("effects") {
+		cx.ui.clear_children(drawn.effects);
+		for effect in row_values(value, "effects") {
+			let chip = el(cx.ui, drawn.effects, Tag::Span, "sf-shell-effect");
 			cx.ui
 				.set_text(chip, effect["glyph"].as_str().unwrap_or_default());
 			link(
 				cx,
 				chip,
-				row,
+				original,
 				Reference::read(value),
-				&shell.local,
+				local,
 				id,
 				format!(
 					"{}: {}",
@@ -1383,112 +1478,116 @@ fn draw_row<A: HasUi>(
 			);
 		}
 	}
-	// The line is every row's filler between the effects and the right-aligned
-	// meta, so the meta never needs an auto margin. It holds the code and its
-	// notes, which wrap under the code rather than narrow it.
-	let line = el(cx.ui, row, Tag::Span, "sf-shell-line");
-	cx.ui
-		.style(line)
-		.var("--sf-shell-d", &value["depth"].as_u64().unwrap_or(0).to_string());
-	let text = el(cx.ui, line, Tag::Span, "sf-shell-t");
-	segments(
-		cx,
-		text,
-		row,
-		value["segments"].as_array().map_or(&[], Vec::as_slice),
-		&shell.local,
-		id,
-		value,
-		&mut shell.trails,
-	);
-	// The notes take the line's free width beside the code while the first
-	// note's prefix fits there, else wrap under the code. Only the
-	// visualization owns annotations; the split original stays exact. Full
-	// row equality includes annotations, so setter moves patch the existing
-	// row elements without depending on a status/text change.
-	let notes = el(cx.ui, line, Tag::Span, "sf-shell-annotations");
-	if prefix != "original"
-		&& let Some(annotations) = value["annotations"].as_array()
-	{
-		let cell = cx.st.css(cx.env.cell.0);
-		// The first note's prefix: its name, separator, value and one rounding
-		// cell. Spacing stays outside so short values do not become ellipses
-		// at the boundary.
-		if let Some(first) = annotations.first() {
-			let value_cells = first["value"]
-				.as_str()
-				.unwrap_or_default()
-				.chars()
-				.count()
-				.clamp(1, 8);
-			let name_cells = text::cells(first["name"].as_str().unwrap_or_default());
-			cx.ui
-				.style(notes)
-				.var("--sv-note-min", Length::Px(cells(cell, name_cells + 4 + value_cells)));
-		}
-		for annotation in annotations {
-			let name = annotation["name"].as_str().unwrap_or_default();
-			let recorded = annotation["value"].as_str().unwrap_or_default();
-			let preview = note_value(recorded);
-			let note = el(cx.ui, notes, Tag::Span, "sf-shell-annotation");
-			// It starts at its name, separator and one cell for the value's
-			// ellipsis and grows to its whole width (CSS `max-width:
-			// max-content` does not bound a flex item), plus a pixel: text
-			// runs measure a fraction wider than their cells.
-			let name_cells = text::cells(name);
-			let whole = name_cells + 3 + text::cells(&preview);
-			cx.ui
-				.style(note)
-				.var("--sv-name-min", Length::Px(cells(cell, name_cells + 4)))
-				.var("--sv-note-max", Length::Px(cells(cell, whole) + 1.0));
-			cx.ui.set_attr(note, "data-watch", name.to_owned());
-			if let Some(scope) = annotation["scopeId"].as_str() {
-				cx.ui.set_attr(note, "data-scope", scope.to_owned());
-			}
-			if let Some(seq) = annotation["setterSeq"].as_u64() {
-				cx.ui.set_attr(note, "data-setter-seq", seq.to_string());
-			}
-			let variable = el(cx.ui, note, Tag::Span, "tk-variable");
-			cx.ui.set_text(variable, name);
-			let equals = el(cx.ui, note, Tag::Span, "tk-operator");
-			cx.ui.set_text(equals, " = ");
-			let literal = el(cx.ui, note, Tag::Span, "tk-string");
-			cx.ui.set_text(literal, &preview);
-			let mut detail = format!("{name} = {recorded}");
-			if let Some(scope) = annotation["scope"].as_str() {
-				let _ = write!(detail, "\nScope: {scope}");
-			}
-			if let Some(scope) = annotation["scopeId"].as_str() {
-				let _ = write!(detail, "\nScope identity: {scope}");
-			}
-			if let Some(length) = annotation["fullLength"].as_u64() {
-				let _ = write!(detail, "\nOriginal length: {length}; recorded value may be truncated");
-			}
-			if let Some(seq) = annotation["setterSeq"].as_u64() {
-				let _ = write!(detail, "\nSetter event: {seq}");
-			}
-			let mut reference = Reference::read(annotation);
-			let row_reference = Reference::read(value);
-			if reference.node.is_none() {
-				reference.node = row_reference.node.clone();
-			}
-			if reference.range.is_none() && reference.node == row_reference.node {
-				reference.range = row_reference.range;
-			}
-			link(cx, note, row, reference, &shell.local, id, detail, Some(false));
-		}
+	if changed("depth") {
+		cx.ui
+			.style(drawn.line)
+			.var("--sf-shell-d", &value["depth"].as_u64().unwrap_or(0).to_string());
 	}
-	let meta = el(cx.ui, row, Tag::Span, "sf-shell-m");
-	cx.ui.set_text(
-		meta,
-		if matches!(role, "mid" | "tail") {
-			""
-		} else {
-			value["meta"].as_str().unwrap_or_default()
-		},
-	);
-	link(cx, row, row, Reference::read(value), &shell.local, id, String::new(), None);
-	shell.rows.insert(key, (row, value.clone()));
+	// Segment crosslinks, line endings and trails also read inherited row
+	// fields: equal segment arrays alone don't prove their DOM is current.
+	if drawn.rebase
+		|| code_changed
+		|| refs
+		|| old.is_object() != value.is_object()
+		|| ["active", "executionSeq", "executedAtNs"]
+			.into_iter()
+			.any(changed)
+	{
+		cx.ui.clear_children(drawn.text);
+		segments(cx, drawn.text, original, code, local, id, value, trails);
+	}
+	// Setter notes can move without retokenizing the source. The original
+	// split pane never shows them.
+	if !original && (refs || changed("annotations") || note_resize) {
+		draw_notes(cx, drawn.notes, value, local, id, cell);
+	}
+	if changed("meta") || changed("role") {
+		cx.ui.set_text(
+			drawn.meta,
+			if matches!(role, "mid" | "tail") {
+				""
+			} else {
+				value["meta"].as_str().unwrap_or_default()
+			},
+		);
+	}
+	drawn.rebase = false;
+	drawn.cell = cell;
+	if !equal {
+		drawn.value = value.clone();
+	}
+}
+
+fn draw_notes<A: HasUi>(
+	cx: &mut Cx<'_, A>,
+	notes: NodeId,
+	value: &Value,
+	local: &Rc<RefCell<Local>>,
+	id: &str,
+	cell: f32,
+) {
+	cx.ui.clear_children(notes);
+	let annotations = row_values(value, "annotations");
+	// The first note's prefix: its name, separator, value and one rounding
+	// cell. Spacing stays outside so short values do not become ellipses
+	// at the boundary.
+	if let Some(first) = annotations.first() {
+		let value_cells = first["value"]
+			.as_str()
+			.unwrap_or_default()
+			.chars()
+			.count()
+			.clamp(1, 8);
+		let name_cells = text::cells(first["name"].as_str().unwrap_or_default());
+		cx.ui
+			.style(notes)
+			.var("--sv-note-min", Length::Px(cells(cell, name_cells + 4 + value_cells)));
+	}
+	let row_reference = Reference::read(value);
+	for annotation in annotations {
+		let name = annotation["name"].as_str().unwrap_or_default();
+		let recorded = annotation["value"].as_str().unwrap_or_default();
+		let preview = note_value(recorded);
+		let note = el(cx.ui, notes, Tag::Span, "sf-shell-annotation");
+		// It starts at its name, separator and one cell for the value's
+		// ellipsis and grows to its whole width (CSS `max-width:
+		// max-content` does not bound a flex item), plus a pixel: text
+		// runs measure a fraction wider than their cells.
+		let name_cells = text::cells(name);
+		let whole = name_cells + 3 + text::cells(&preview);
+		cx.ui
+			.style(note)
+			.var("--sv-name-min", Length::Px(cells(cell, name_cells + 4)))
+			.var("--sv-note-max", Length::Px(cells(cell, whole) + 1.0));
+		cx.ui.set_attr(note, "data-watch", name.to_owned());
+		if let Some(scope) = annotation["scopeId"].as_str() {
+			cx.ui.set_attr(note, "data-scope", scope.to_owned());
+		}
+		if let Some(seq) = annotation["setterSeq"].as_u64() {
+			cx.ui.set_attr(note, "data-setter-seq", seq.to_string());
+		}
+		let variable = el(cx.ui, note, Tag::Span, "tk-variable");
+		cx.ui.set_text(variable, name);
+		let equals = el(cx.ui, note, Tag::Span, "tk-operator");
+		cx.ui.set_text(equals, " = ");
+		let literal = el(cx.ui, note, Tag::Span, "tk-string");
+		cx.ui.set_text(literal, &preview);
+		let mut detail = format!("{name} = {recorded}");
+		if let Some(scope) = annotation["scope"].as_str() {
+			let _ = write!(detail, "\nScope: {scope}");
+		}
+		if let Some(scope) = annotation["scopeId"].as_str() {
+			let _ = write!(detail, "\nScope identity: {scope}");
+		}
+		if let Some(length) = annotation["fullLength"].as_u64() {
+			let _ = write!(detail, "\nOriginal length: {length}; recorded value may be truncated");
+		}
+		if let Some(seq) = annotation["setterSeq"].as_u64() {
+			let _ = write!(detail, "\nSetter event: {seq}");
+		}
+		let reference = Reference::within(annotation, &row_reference);
+		link(cx, note, false, reference, local, id, detail, Some(false));
+	}
 }
 
 /// The most cells a note's value shows.
@@ -1547,16 +1646,37 @@ fn reserve_tools<A: 'static>(ui: &mut Ui<A>, shell: &mut Shell, lead: Option<Nod
 	}
 }
 
-/// The first executing visual row, never its duplicate in the original pane.
-fn executing_row<A: 'static>(ui: &Ui<A>, parent: NodeId) -> Option<NodeId> {
-	if ui.has_class(parent, "sf-shell-row")
-		&& (ui.has_class(parent, "active") || ui.has_class(parent, "has-active-segment"))
-	{
-		return Some(parent);
+/// Reconcile row membership separately from payloads. A streaming tail can
+/// grow, shrink or retokenize without replacing the preceding rows.
+fn sync_rows<A: HasUi>(cx: &mut Cx<'_, A>, shell: &mut Shell, id: &str, values: [&[Value]; 2]) {
+	shell.seen = !shell.seen;
+	let mut order = std::mem::take(&mut shell.order);
+	for (i, rows) in values.into_iter().enumerate() {
+		order[i].clear();
+		if let Some(pane) = shell.panes[i] {
+			order[i].extend(shell.titles[i]);
+			for value in rows {
+				let (row, first) = draw_row(cx, pane, value, shell, id, PANES[i]);
+				if first {
+					order[i].push(row);
+				}
+			}
+		}
 	}
-	ui.children(parent)
-		.iter()
-		.find_map(|child| executing_row(ui, *child))
+	shell.rows.retain(|key, row| {
+		if row.seen == shell.seen || key.starts_with("pin/") {
+			true
+		} else {
+			cx.ui.remove(row.el);
+			false
+		}
+	});
+	for (pane, order) in shell.panes.into_iter().zip(&order) {
+		if let Some(pane) = pane {
+			place(cx.ui, pane, order);
+		}
+	}
+	shell.order = order;
 }
 
 /// Draws Raw/Pseudo semantic rows; parsing and execution remain host-owned.
@@ -1629,7 +1749,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			|| replay != shell.trails.replay
 			|| cursor < shell.trails.cursor
 			|| (epoch.is_none() && replay && !playing && cursor != shell.trails.cursor));
-	if rebase || reduced {
+	if rebase || (reduced && !shell.trails.reduced) {
 		shell.trails.anchors.clear();
 		let old = std::mem::take(&mut shell.local.borrow_mut().active_trails);
 		for span in old {
@@ -1637,9 +1757,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				cx.ui.remove_class(span, "sf-shell-trail");
 			}
 		}
-		for (_, value) in shell.rows.values_mut() {
-			if value.is_object() {
-				*value = Value::Null;
+		if rebase && !reduced {
+			for row in shell.rows.values_mut() {
+				row.rebase = true;
 			}
 		}
 	}
@@ -1764,78 +1884,57 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		}
 		cx.ui.set_text(parts.message, &text);
 	}
-	let rows_shape: Vec<&Value> = p.arr("rows").iter().map(|row| &row["id"]).collect();
-	let original_shape: Vec<&Value> = p.arr("original").iter().map(|row| &row["id"]).collect();
-	let shape = json!([view, split, rows_shape, original_shape]);
-	let rebuild = shell.shape != shape;
+	let shape = (view == "raw", split);
 	let Some(body) = shell.body else {
 		return;
 	};
-	if rebuild {
+	if shell.shape != Some(shape) {
 		cx.ui.clear_children(body);
+		unpin(cx.ui, shell);
 		shell.rows.clear();
-		shell.markers.clear();
-		{
-			let mut local = shell.local.borrow_mut();
-			local.links.clear();
-			local.hovered.clear();
-			local.hover = None;
-		}
-		// The pins copied rows of the old shape: the next fit pins anew.
-		if let Some(pins) = shell.pins {
-			cx.ui.clear_children(pins);
-		}
 		shell.window.pins.clear();
-		shell.shape = shape;
+		shell.window.lead = None;
+		shell.shape = Some(shape);
 		cx.ui.toggle_class(body, "split", split);
-		if split {
-			let original = el(cx.ui, body, Tag::Div, "sf-shell-original");
-			label(cx.ui, original, "sf-shell-pane-title", "Original");
-			shell
-				.rows
-				.insert(String::from("original"), (original, Value::Null));
-		}
+		let original = split.then(|| el(cx.ui, body, Tag::Div, "sf-shell-original"));
 		let visual = el(cx.ui, body, Tag::Div, "sf-shell-visual");
-		if split {
-			label(cx.ui, visual, "sf-shell-pane-title", "Visualization");
-		}
-		shell
-			.rows
-			.insert(String::from("visual"), (visual, Value::Null));
+		shell.panes = [original, Some(visual)];
+		shell.titles = [
+			original.map(|pane| label(cx.ui, pane, "sf-shell-pane-title", "Original")),
+			split.then(|| label(cx.ui, visual, "sf-shell-pane-title", "Visualization")),
+		];
 		scroll_panes(cx, shell);
 	}
-	if split && let Some((original, _)) = shell.rows.get("original") {
-		let original = *original;
-		for row in p.arr("original") {
-			draw_row(cx, original, row, shell, id, "original");
-		}
-	}
-	let Some((visual, _)) = shell.rows.get("visual") else {
-		return;
-	};
-	let visual = *visual;
-	for row in p.arr("rows") {
-		draw_row(cx, visual, row, shell, id, "visual");
-	}
+	sync_rows(cx, shell, id, [p.arr("original"), p.arr("rows")]);
 	draw_pins(cx, shell, id, p.arr("rows"));
 	let lead = shell.lead(cx.ui, split);
 	reserve_tools(cx.ui, shell, lead);
-	let executing = (p.flag("running") || playing)
-		.then(|| executing_row(cx.ui, visual))
-		.flatten();
-	for (row, marker) in &shell.markers {
-		let on = Some(*row) == executing;
-		cx.ui.set_text(*marker, if on { "▸" } else { "" });
-		cx.ui.toggle_class(*marker, "sf-shell-playhead", on);
+	// Only the first executing visual row carries a marker, never its
+	// copies in the original or pinned panes.
+	let marker = if p.flag("running") || playing {
+		shell.order[1]
+			.iter()
+			.copied()
+			.find(|&row| cx.ui.has_class(row, "active") || cx.ui.has_class(row, "has-active-segment"))
+			.and_then(|row| cx.ui.node(row).attr("data-row".into())?.text())
+			.and_then(|key| shell.rows.get(key.as_ref())?.marker)
+	} else {
+		None
+	};
+	if shell.playhead != marker {
+		if let Some(old) = shell.playhead.filter(|&el| cx.ui.contains(el)) {
+			cx.ui.set_text(old, "");
+			cx.ui.remove_class(old, "sf-shell-playhead");
+		}
+		if let Some(new) = marker {
+			cx.ui.set_text(new, "▸");
+			cx.ui.add_class(new, "sf-shell-playhead");
+		}
+		shell.playhead = marker;
 	}
 	let mut local = shell.local.borrow_mut();
 	local.active_trails.retain(|el| cx.ui.contains(*el));
 	cx.ui
 		.toggle_class(root, "sv-trailing", !local.active_trails.is_empty());
-	local.hovered.retain(|(el, ..)| cx.ui.contains(*el));
-	local.hover = local
-		.hovered
-		.last()
-		.map(|(_, reference, _)| reference.clone());
-	crosslink(cx.ui, &local);
+	refresh_links(cx.ui, &mut local);
 }
