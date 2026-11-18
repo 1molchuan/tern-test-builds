@@ -100,10 +100,10 @@
 //! key, ←←) sends `agents.open`. Every other key goes on to the program as
 //! from its composer, focus going back there ([`crate::View::tray_focused`]).
 
+use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
 use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
-use rustc_hash::FxHashMap;
 use stencil_ui::{
 	Event, EventKind, HasUi, Key, NodeId, PointerType, ScrollBehavior, Tag, Ui,
 	anim::{AnimId, Fill, KeyframeSpec, Timing},
@@ -166,6 +166,9 @@ const GLIDE_POLL_MS: f64 = 50.0;
 /// How far inside the tray's sides (CSS px) the context line runs: clear of
 /// its corners.
 const CTX_INSET: f32 = 16.0;
+/// How far the edge tier's bar lifts the context line off the composer's
+/// edge (CSS px): the bar's height and a hairline of air.
+const EDGE_LIFT: f32 = 4.0;
 /// What the transcript keeps under the tray (CSS px).
 pub const TRANSCRIPT: f32 = 200.0;
 /// The full tray's height with its header (CSS px).
@@ -404,8 +407,12 @@ impl Tray {
 	/// that changed, or a new agent's, waits for a reorder from `now`; the
 	/// first time (`first`) only records them.
 	fn note(&mut self, acted: &[(String, f64)], now: f64, first: bool) {
-		self.acted.retain(|id, _| acted.iter().any(|(a, _)| a == id));
-		self.buffer.retain(|id, _| acted.iter().any(|(a, _)| a == id));
+		self
+			.acted
+			.retain(|id, _| acted.iter().any(|(a, _)| a == id));
+		self
+			.buffer
+			.retain(|id, _| acted.iter().any(|(a, _)| a == id));
 		for (id, at) in acted {
 			if self.acted.get(id) == Some(at) {
 				continue;
@@ -762,14 +769,18 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 	cx.on(el, EventKind::PointerLeave, move |st, ui, ev| hover(st, ui, &key, 0, ev, false));
 	let key = id.to_owned();
 	cx.on(strip, EventKind::Click, move |st, ui, ev| {
-		let Some(card) = card_at(ui, ev.target) else { return };
+		let Some(card) = card_at(ui, ev.target) else {
+			return;
+		};
 		ev.stop();
 		let asks = click(st, ui, &key, card);
 		send(st, &key, asks);
 	});
 	let key = id.to_owned();
 	cx.on(strip, EventKind::DblClick, move |st, ui, ev| {
-		let Some(card) = card_at(ui, ev.target) else { return };
+		let Some(card) = card_at(ui, ev.target) else {
+			return;
+		};
 		ev.stop();
 		let r = tray_mut(st, &key).and_then(|t| {
 			let c = t.cards.iter().find(|c| c.el == card)?;
@@ -899,8 +910,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 	let key = id.to_owned();
 	cx.on(float, EventKind::Click, move |st, _ui, ev| {
 		ev.stop();
-		let r = tray_mut(st, &key)
-			.and_then(|t| t.sel_index().map(|i| t.cards[i].r#ref.clone()));
+		let r = tray_mut(st, &key).and_then(|t| t.sel_index().map(|i| t.cards[i].r#ref.clone()));
 		if let Some(r) = r {
 			send(st, &key, vec![Ask::Open(r)]);
 		}
@@ -961,7 +971,9 @@ fn card_at<A: 'static>(ui: &Ui<A>, target: NodeId) -> Option<NodeId> {
 /// look, or closes the look it shows; without room for the panel, opens it.
 fn click<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, card: NodeId) -> Vec<Ask> {
 	let regions = st.regions;
-	let Some(t) = tray_mut(st, id) else { return Vec::new() };
+	let Some(t) = tray_mut(st, id) else {
+		return Vec::new();
+	};
 	let Some(i) = t.cards.iter().position(|c| c.el == card) else {
 		return Vec::new();
 	};
@@ -983,14 +995,18 @@ fn click<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, card: NodeId) -> 
 
 /// The row's keys (see the module docs); the rest go on unhandled.
 fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event) -> Vec<Ask> {
-	let Some(press) = ev.key_press() else { return Vec::new() };
+	let Some(press) = ev.key_press() else {
+		return Vec::new();
+	};
 	let m = press.mods;
 	if m.primary || m.secondary || m.alt {
 		return Vec::new();
 	}
 	let now = ui.now;
 	let regions = st.regions;
-	let Some(t) = tray_mut(st, id) else { return Vec::new() };
+	let Some(t) = tray_mut(st, id) else {
+		return Vec::new();
+	};
 	let n = t.cards.len();
 	let at = t.sel_index();
 	let first_left = t.left_at.take();
@@ -1089,7 +1105,9 @@ fn select<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, i: usize, reveal: Reveal) {
 	let Some(c) = t.cards.get(i) else { return };
 	t.sel = Some(c.id.clone());
 	draw(ui, t);
-	let Some(strip) = t.dom.as_ref().map(|d| d.strip) else { return };
+	let Some(strip) = t.dom.as_ref().map(|d| d.strip) else {
+		return;
+	};
 	if !t.over || t.cw <= 0.0 {
 		return;
 	}
@@ -1108,7 +1126,9 @@ fn select<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, i: usize, reveal: Reveal) {
 			}
 		},
 		Reveal::Center => {
-			let first = i.saturating_sub((t.per.max(1) - 1) / 2).min(t.cards.len().saturating_sub(t.per));
+			let first = i
+				.saturating_sub((t.per.max(1) - 1) / 2)
+				.min(t.cards.len().saturating_sub(t.per));
 			first as f32 * t.cw
 		},
 	};
@@ -1128,7 +1148,9 @@ fn scroll<A: 'static>(ui: &mut Ui<A>, strip: NodeId, left: f32) {
 
 /// Pages the row by `k` cards in `dir`.
 fn page<A: 'static>(ui: &mut Ui<A>, t: &Tray, dir: i32) {
-	let Some(strip) = t.dom.as_ref().map(|d| d.strip) else { return };
+	let Some(strip) = t.dom.as_ref().map(|d| d.strip) else {
+		return;
+	};
 	if t.cw <= 0.0 {
 		return;
 	}
@@ -1146,7 +1168,9 @@ fn page<A: 'static>(ui: &mut Ui<A>, t: &Tray, dir: i32) {
 
 /// The card at the row's left edge.
 fn first_shown<A: 'static>(ui: &Ui<A>, t: &Tray) -> usize {
-	let Some(strip) = t.dom.as_ref().map(|d| d.strip) else { return 0 };
+	let Some(strip) = t.dom.as_ref().map(|d| d.strip) else {
+		return 0;
+	};
 	if t.cw <= 0.0 {
 		return 0;
 	}
@@ -1185,7 +1209,9 @@ fn wheel<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, ev: &mut Event) {
 	}
 	let from = t.wheel.1.unwrap_or_else(|| first_shown(ui, t));
 	let last = t.cards.len().saturating_sub(t.per);
-	let to = from.saturating_add_signed(isize::try_from(steps).unwrap_or(0)).min(last);
+	let to = from
+		.saturating_add_signed(isize::try_from(steps).unwrap_or(0))
+		.min(last);
 	t.wheel.1 = Some(to);
 	if let Some(strip) = t.dom.as_ref().map(|d| d.strip) {
 		#[expect(clippy::cast_precision_loss, reason = "card counts")]
@@ -1226,17 +1252,14 @@ fn roll<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, ev: &mut Event, d: f32) {
 	draw(ui, t);
 }
 
-/// The edge tier's card under window x `x`.
+/// The edge tier's card under window x `x`: the one whose segment lies
+/// there. A finished item draws none (`omp-tray.css`), so it has no place
+/// on the bar.
 fn edge_at<A: 'static>(ui: &Ui<A>, t: &Tray, x: f32) -> Option<usize> {
-	let r = ui.rect_now(t.dom.as_ref()?.esegs);
-	if r.w <= 0.0 || t.cards.is_empty() || x < r.x - 2.0 || x > r.x + r.w + 2.0 {
-		return None;
-	}
-	#[expect(clippy::cast_precision_loss, reason = "card counts")]
-	let n = t.cards.len() as f32;
-	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a card index")]
-	let i = (((x - r.x) / r.w).clamp(0.0, 0.99999) * n) as usize;
-	Some(i)
+	t.esegs.iter().position(|&seg| {
+		let r = ui.rect_now(seg);
+		r.w > 0.0 && x >= r.x - 0.5 && x <= r.x + r.w + 0.5
+	})
 }
 
 /// Where window x `x` falls on the scrubber, in cards (`0..n`).
@@ -1268,8 +1291,12 @@ fn drag_to<A: 'static>(ui: &mut Ui<A>, t: &Tray, x: f32) {
 
 /// Names the card under scrubber x `x` in the label over it.
 fn show_tip<A: 'static>(ui: &mut Ui<A>, t: &Tray, x: f32) {
-	let Some(i) = scrub_index(ui, t, x) else { return };
-	let (Some(d), Some(c)) = (t.dom.as_ref(), t.cards.get(i)) else { return };
+	let Some(i) = scrub_index(ui, t, x) else {
+		return;
+	};
+	let (Some(d), Some(c)) = (t.dom.as_ref(), t.cards.get(i)) else {
+		return;
+	};
 	ui.set_attr(d.dot, "data-status", c.status.clone());
 	ui.set_text(d.name, &c.name);
 	ui.set_text(d.index, &format!("{}/{}", i + 1, t.cards.len()));
@@ -1277,12 +1304,15 @@ fn show_tip<A: 'static>(ui: &mut Ui<A>, t: &Tray, x: f32) {
 	for (k, &seg) in t.segs.iter().enumerate() {
 		ui.toggle_class(seg, "hov", k == i);
 	}
-	let (Some(&seg), box_) = (t.segs.get(i), ui.rect_now(d.cards)) else { return };
+	let (Some(&seg), box_) = (t.segs.get(i), ui.rect_now(d.cards)) else {
+		return;
+	};
 	let s = ui.rect_now(seg);
 	let w = ui.box_size(d.tip).w;
 	let left = (s.x + s.w / 2.0 - box_.x - w / 2.0).clamp(6.0, (box_.w - w - 6.0).max(6.0));
 	let zoom = ui.zoom_of(d.tip);
-	ui.style(d.tip).var("--sf-tray-tip-x", Length::Px(zoom.local(left)));
+	ui.style(d.tip)
+		.var("--sf-tray-tip-x", Length::Px(zoom.local(left)));
 }
 
 /// Hides the scrubber's label.
@@ -1296,7 +1326,9 @@ fn hide_tip<A: 'static>(ui: &mut Ui<A>, t: &Tray) {
 
 /// One scrubber segment per card, in display order, in its state.
 fn sync_segs<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
-	let Some((segs, esegs)) = t.dom.as_ref().map(|d| (d.segs, d.esegs)) else { return };
+	let Some((segs, esegs)) = t.dom.as_ref().map(|d| (d.segs, d.esegs)) else {
+		return;
+	};
 	// The edge tier's bar: the same segments, breathing while they run.
 	while t.esegs.len() > t.cards.len() {
 		if let Some(s) = t.esegs.pop() {
@@ -1385,12 +1417,15 @@ fn seat<A: 'static>(ui: &mut Ui<A>, t: &Tray, sel: Option<usize>) {
 				let els: Vec<NodeId> = t.cards.iter().map(|c| c.el).filter(|&e| e != el).collect();
 				place(ui, d.strip, &els);
 			}
-			let (Some(&seg), bar) = (t.esegs.get(i), ui.rect_now(d.edge)) else { return };
+			let (Some(&seg), bar) = (t.esegs.get(i), ui.rect_now(d.edge)) else {
+				return;
+			};
 			let s = ui.rect_now(seg);
 			let w = ui.box_size(d.float).w;
 			let left = (s.x + s.w / 2.0 - bar.x - w / 2.0).clamp(0.0, (bar.w - w).max(0.0));
 			let zoom = ui.zoom_of(d.float);
-			ui.style(d.float).var("--sf-tray-float-x", Length::Px(zoom.local(left)));
+			ui.style(d.float)
+				.var("--sf-tray-float-x", Length::Px(zoom.local(left)));
 		},
 		None if !seated.is_empty() => {
 			let els: Vec<NodeId> = t.cards.iter().map(|c| c.el).collect();
@@ -1464,7 +1499,11 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let Some((root, strip)) = t.dom.as_ref().map(|d| (d.root, d.strip)) else {
 		return;
 	};
-	let tier = if t.phone { Tier::Full } else { tier(ui, regions, root) };
+	let tier = if t.phone {
+		Tier::Full
+	} else {
+		tier(ui, regions, root)
+	};
 	if tier != t.tier {
 		set_tier(ui, t, tier);
 	}
@@ -1501,17 +1540,19 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	t.per = per;
 	t.over = over;
 	t.cw = cw;
-	ui.style(strip).var("--sf-tray-cw", Length::Px(zoom.local(cw)));
+	ui.style(strip)
+		.var("--sf-tray-cw", Length::Px(zoom.local(cw)));
 	draw(ui, t);
 }
 
 /// The composer's context line rides the tray while it shows: it lies along
 /// the top of the tray's header (the tray's top without one), inside its
-/// corners, instead of the composer's top edge, which the tray covers and
-/// the edge tier's bar takes. The meter stays omp's node in the composer;
-/// the dock carries `.sf-tray-ctx` and where to draw it, from the composer's
-/// box: `--sf-tray-lift` (up to the header's top), `--sf-tray-ctx-l` and
-/// `--sf-tray-ctx-r` (the insets). Read on every fit, so the line follows
+/// corners, instead of the composer's top edge, which the tray covers. In
+/// the edge tier, where there is no tray to top, it stays on the composer,
+/// lifted just over the bar ([`EDGE_LIFT`]). The meter stays omp's node in the
+/// composer; the dock carries `.sf-tray-ctx` and where to draw it, from the
+/// composer's box: `--sf-tray-lift` (up to the header's top), `--sf-tray-ctx-l`
+/// and `--sf-tray-ctx-r` (the insets). Read on every fit, so the line follows
 /// the tray's height as it animates (a tier change, the closer look).
 fn ride<A: 'static>(ui: &mut Ui<A>, t: &Tray, dock: NodeId, editor: Option<NodeId>) {
 	let Some(d) = t.dom.as_ref() else { return };
@@ -1521,12 +1562,29 @@ fn ride<A: 'static>(ui: &mut Ui<A>, t: &Tray, dock: NodeId, editor: Option<NodeI
 		&& ui.node(d.root).layout().has_box;
 	let top = t
 		.head
-		.filter(|&h| ui.contains(h) && (ui.has_class(h, "sf-tray-head") || ui.has_class(h, "sf-tray-unjoined")))
+		.filter(|&h| {
+			ui.contains(h) && (ui.has_class(h, "sf-tray-head") || ui.has_class(h, "sf-tray-unjoined"))
+		})
 		.unwrap_or(d.root);
 	let Some(editor) = editor.filter(|_| shows) else {
 		unride(ui, dock);
 		return;
 	};
+	if t.tier == Tier::Edge {
+		// The bar has the composer's edge: the line stays on the composer,
+		// just over the bar, and on the edge itself while the bar draws
+		// nothing (every item finished).
+		if t.esegs.iter().any(|&seg| ui.rect_now(seg).w > 0.0) {
+			ui.add_class(dock, "sf-tray-ctx");
+			ui.style(dock)
+				.var("--sf-tray-lift", Length::Px(EDGE_LIFT))
+				.clear_var("--sf-tray-ctx-l")
+				.clear_var("--sf-tray-ctx-r");
+		} else {
+			unride(ui, dock);
+		}
+		return;
+	}
 	// The meter is placed against its containing block: the composer's
 	// card in the Reader, the column around it where a skin leaves the card
 	// static (Spine).
@@ -1541,7 +1599,12 @@ fn ride<A: 'static>(ui: &mut Ui<A>, t: &Tray, dock: NodeId, editor: Option<NodeI
 	};
 	let block = ui
 		.ancestors(meter)
-		.find(|&a| !ui.node(a).style().computed.is(Property::Position, Keyword::Static))
+		.find(|&a| {
+			!ui.node(a)
+				.style()
+				.computed
+				.is(Property::Position, Keyword::Static)
+		})
 		.unwrap_or(editor);
 	let (e, h) = (ui.rect_now(block), ui.rect_now(top));
 	let zoom = ui.zoom_of(editor).at_least(0.01);
@@ -1575,13 +1638,19 @@ fn unride<A: 'static>(ui: &mut Ui<A>, dock: NodeId) -> bool {
 /// pane's bottom.
 fn tier<A: 'static>(ui: &mut Ui<A>, regions: [NodeId; 3], root: NodeId) -> Tier {
 	let pane = ui.box_size(regions[2]).h;
-	let Some(parent) = ui.parent(root) else { return Tier::Full };
-	let kids = ui.children(parent);
+	let Some(parent) = ui.parent(root) else {
+		return Tier::Full;
+	};
+	// What follows the tray is the first later sibling that draws: omp keeps
+	// empty containers in the dock (its queue while nothing is queued), and
+	// one without a box has no place to measure from.
+	let kids = ui.children(parent).to_vec();
 	let after = kids
 		.iter()
-		.position(|&k| k == root)
-		.and_then(|i| kids.get(i + 1))
-		.copied();
+		.skip_while(|&&k| k != root)
+		.skip(1)
+		.copied()
+		.find(|&k| ui.rect_now(k).h > 0.0);
 	let (Some(after), true) = (after, pane > 0.0) else {
 		return Tier::Full;
 	};
@@ -1601,7 +1670,11 @@ fn tier<A: 'static>(ui: &mut Ui<A>, regions: [NodeId; 3], root: NodeId) -> Tier 
 			.is(Property::Position, Keyword::Absolute)
 	});
 	let under = l.y + l.h - (d.y + d.h);
-	let inset = if pinned && (0.0..=d.h).contains(&under) { under } else { 0.0 };
+	let inset = if pinned && (0.0..=d.h).contains(&under) {
+		under
+	} else {
+		0.0
+	};
 	let rest = d.y + d.h - ui.rect_now(after).y + 2.0 * inset;
 	let zoom = ui.zoom_of(root).at_least(0.01);
 	Tier::of(zoom.local(pane - rest) - TRANSCRIPT)
@@ -1641,7 +1714,9 @@ fn set_tier<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, tier: Tier) {
 /// follows. True when the DOM changed.
 pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let doc = cx.doc();
-	let tray = doc.get("dock").and_then(|dock| doc.children(dock).find(|n| is_tray(n)));
+	let tray = doc
+		.get("dock")
+		.and_then(|dock| doc.children(dock).find(|n| is_tray(n)));
 	let Some(tray) = tray else {
 		cx.st.tray = None;
 		let dock = cx.st.regions[1];
@@ -1694,7 +1769,15 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 			.and_then(|v| v.text())
 			.is_some_and(|r| r == HEAD)
 	});
-	let next = at.and_then(|i| kids.get(i + 1)).copied();
+	// What follows is the first later sibling that draws something: omp
+	// keeps empty containers in the dock (its queue while nothing is
+	// queued), and the tray tucks behind the composer past those.
+	let next = at.and_then(|i| {
+		kids[i + 1..]
+			.iter()
+			.copied()
+			.find(|&k| !cx.ui.has_class(k, "sf-hidden") && !cx.ui.children(k).is_empty())
+	});
 	let (tier, phone) = tray_mut(cx.st, &id).map_or((Tier::Full, false), |t| (t.tier, t.phone));
 	for &k in &kids {
 		let ours = shown && !phone && Some(k) == head;
@@ -1734,14 +1817,18 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	// The count chips select the next card in their state.
 	let counts: Vec<(String, String)> = head
 		.and_then(|_| {
-			let act = doc.children(doc.get("dock")?).find(|n| Props(n.props()).str("role") == Some(HEAD))?;
+			let act = doc
+				.children(doc.get("dock")?)
+				.find(|n| Props(n.props()).str("role") == Some(HEAD))?;
 			let mut out = Vec::new();
 			collect_counts(doc, act, &mut out);
 			Some(out)
 		})
 		.unwrap_or_default();
 	for (cid, status) in counts {
-		let Some(chip) = cx.st.nodes.get(&cid).map(|m| m.el) else { continue };
+		let Some(chip) = cx.st.nodes.get(&cid).map(|m| m.el) else {
+			continue;
+		};
 		cx.ui.set_attr(chip, "data-status", status);
 		if cx.ui.has_class(chip, "sf-tray-count") {
 			continue;
@@ -1877,12 +1964,16 @@ fn roll_out<A: 'static>(ui: &mut Ui<A>, t: &Tray, order: &[String]) -> Vec<AnimI
 			continue;
 		}
 		for line in lines(ui, c.el) {
-			outs.push(ui.animate(line, vec![frame(&[(Property::Opacity, "1")]), frame(&[(Property::Opacity, "0")])], Timing {
-				duration: OUT_MS,
-				easing: ease_out,
-				fill: Fill::Forwards,
-				..Timing::default()
-			}));
+			outs.push(ui.animate(
+				line,
+				vec![frame(&[(Property::Opacity, "1")]), frame(&[(Property::Opacity, "0")])],
+				Timing {
+					duration: OUT_MS,
+					easing: ease_out,
+					fill: Fill::Forwards,
+					..Timing::default()
+				},
+			));
 		}
 	}
 	outs
@@ -1892,7 +1983,13 @@ fn roll_out<A: 'static>(ui: &mut Ui<A>, t: &Tray, order: &[String]) -> Vec<AnimI
 /// that changed hands the new card's lines come in, left to right; an
 /// agent that just acted settles from just above. Returns when the last
 /// line has landed (ms).
-fn roll_in<A: 'static>(ui: &mut Ui<A>, t: &Tray, before: &[String], promoted: &[String], now: f64) -> f64 {
+fn roll_in<A: 'static>(
+	ui: &mut Ui<A>,
+	t: &Tray,
+	before: &[String],
+	promoted: &[String],
+	now: f64,
+) -> f64 {
 	let mut end = now;
 	let mut n = 0.0;
 	for (slot, c) in t.cards.iter().enumerate().take(shown_slots(t)) {
@@ -1914,7 +2011,13 @@ fn roll_in<A: 'static>(ui: &mut Ui<A>, t: &Tray, before: &[String], promoted: &[
 					frame(&[(Property::Opacity, "0"), (Property::Transform, &from)]),
 					frame(&[(Property::Opacity, "1"), (Property::Transform, "none")]),
 				],
-				Timing { duration, delay, easing: stencil_kit::motion::OUT, fill: Fill::Backwards, ..Timing::default() },
+				Timing {
+					duration,
+					delay,
+					easing: stencil_kit::motion::OUT,
+					fill: Fill::Backwards,
+					..Timing::default()
+				},
 			);
 		}
 		end = end.max(now + delay + duration);

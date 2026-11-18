@@ -48,6 +48,11 @@
 		margin-right: 0;
 	}
 }
+/* the edge tier: the status row keeps its place over the context line's labels, which the bar
+   under the line lifts by its height (tray.rs EDGE_LIFT), over the gap the tray's own box closes */
+.sf-region .sf-row[data-role='omp.hud.activity'].sf-tray-unjoined {
+	margin-bottom: 12px;
+}
 /* the status row as a tray's header, joined or not: the status words never go below 9ch; the
    todo's label gives way first, then (tray.rs: .sf-tray-n640, .sf-tray-n520 by its width) the
    label goes, then the counts but `failed` */
@@ -894,6 +899,12 @@
 		transition: height 0.12s var(--ease);
 		&[data-status='queued'] {
 			background: var(--l4);
+		}
+		/* a finished item needs no watching: it draws no segment, and with every item finished
+		   the bar is gone */
+		&[data-status='done'],
+		&[data-status='stopped'] {
+			display: none;
 		}
 		&[data-status='running'] {
 			animation: sf-tray-breathe 2.8s ease-in-out infinite;

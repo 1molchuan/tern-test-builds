@@ -58,7 +58,8 @@ fn mount(mut p: Pane, props: Value, cards: &[(&str, &str)]) -> Pane {
 }
 
 /// Four cards, the second and the fourth failed.
-const FOUR: [(&str, &str); 4] = [("a", "running"), ("b", "failed"), ("c", "running"), ("d", "failed")];
+const FOUR: [(&str, &str); 4] =
+	[("a", "running"), ("b", "failed"), ("c", "running"), ("d", "failed")];
 
 /// A pane of the [`FOUR`] cards.
 fn four() -> Pane {
@@ -72,7 +73,11 @@ fn selected(p: &Pane) -> Option<String> {
 		.query_all(".sf-tray-card[aria-selected='true']")
 		.expect("selector")
 		.into_iter()
-		.filter_map(|el| ui.attr(el, "data-id").and_then(|v| v.text()).map(|s| s.into_owned()))
+		.filter_map(|el| {
+			ui.attr(el, "data-id")
+				.and_then(|v| v.text())
+				.map(|s| s.into_owned())
+		})
 		.collect();
 	assert!(on.len() <= 1, "one card selected at most: {on:?}");
 	on.into_iter().next()
@@ -160,8 +165,16 @@ fn at_rest_the_first_card_is_selected_and_the_row_is_a_named_listbox() {
 	assert_eq!(ui.attr(s, "role").and_then(|v| v.text()).as_deref(), Some("listbox"));
 	assert_eq!(ui.attr(s, "aria-label").and_then(|v| v.text()).as_deref(), Some("Agents and jobs"));
 	let a = p.el("a").expect("card a");
-	let active = ui.attr(s, "aria-activedescendant").and_then(|v| v.text()).map(|v| v.into_owned());
-	assert_eq!(active, ui.attr(a, "id").and_then(|v| v.text()).map(|v| v.into_owned()));
+	let active = ui
+		.attr(s, "aria-activedescendant")
+		.and_then(|v| v.text())
+		.map(|v| v.into_owned());
+	assert_eq!(
+		active,
+		ui.attr(a, "id")
+			.and_then(|v| v.text())
+			.map(|v| v.into_owned())
+	);
 	assert_eq!(ui.attr(a, "role").and_then(|v| v.text()).as_deref(), Some("option"));
 	assert_eq!(ui.attr(a, "aria-label").and_then(|v| v.text()).as_deref(), Some("a, running"));
 }
@@ -194,12 +207,20 @@ fn a_look_the_program_sends_selects_its_card() {
 fn without_room_for_the_panel_a_click_opens_the_card() {
 	let mut p = four();
 	let layer = p.app.ui.query_all(".sf-layer").expect("selector")[0];
-	let dock = p.app.ui.box_size(p.app.ui.query_all(".sf-dock").expect("selector")[0]).h;
+	let dock = p
+		.app
+		.ui
+		.box_size(p.app.ui.query_all(".sf-dock").expect("selector")[0])
+		.h;
 	// The transcript keeps 100px: under the panel's 152 and the 150 it leaves.
-	p.app.ui.set_style(layer, format!("height:{}px", dock + 100.0));
+	p.app
+		.ui
+		.set_style(layer, format!("height:{}px", dock + 100.0));
 	p.sync();
 	assert_eq!(click(&mut p, "b"), [act("tray.open", "b")]);
-	p.app.ui.set_style(layer, format!("height:{}px", dock + 400.0));
+	p.app
+		.ui
+		.set_style(layer, format!("height:{}px", dock + 400.0));
 	p.sync();
 	assert_eq!(click(&mut p, "c"), [act("tray.peek", "c")]);
 }
@@ -221,7 +242,8 @@ fn a_double_click_opens_the_card() {
 
 #[test]
 fn focus_moves_into_the_row_on_a_new_focus_never_on_the_first() {
-	let mut p = pane_with(json!({"role": "omp.tray", "focus": 3}), &[("a", "running"), ("b", "running")]);
+	let mut p =
+		pane_with(json!({"role": "omp.tray", "focus": 3}), &[("a", "running"), ("b", "running")]);
 	let s = strip(&p);
 	assert_ne!(p.app.ui.focused(), Some(s), "a focus there on first sight is no request");
 	p.frame(json!([["set", "tray", {"aria": "Agents and jobs"}]]));
@@ -247,7 +269,11 @@ fn keys_in_the_row_select_look_closer_open_and_step_back() {
 	assert_eq!(selected(&p).as_deref(), Some("a"));
 	assert_eq!(key(&mut p, Key::Space), [act("tray.peek", "a")]);
 	peek(&mut p, "a");
-	assert_eq!(key(&mut p, Key::Right), [act("tray.peek", "b")], "the open look follows the selection");
+	assert_eq!(
+		key(&mut p, Key::Right),
+		[act("tray.peek", "b")],
+		"the open look follows the selection"
+	);
 	assert_eq!(key(&mut p, Key::Enter), [act("tray.open", "b")]);
 	assert_eq!(key(&mut p, Key::Escape), [act("tray.peek", "")], "Esc closes the look first");
 	p.frame(json!([["del", "tray.peek"], ["set", "tray", {"peek": null}]]));
@@ -263,7 +289,9 @@ fn a_second_left_on_the_first_card_opens_the_agents_hub() {
 	key(&mut p, Key::Right);
 	assert_eq!(key(&mut p, Key::Left), [] as [Value; 0], "a move to the first card is a move");
 	p.now += 100.0;
-	assert_eq!(key(&mut p, Key::Left), [json!({"ev": "action", "id": "tray", "act": "agents.open", "sf": "s1"})]);
+	assert_eq!(key(&mut p, Key::Left), [
+		json!({"ev": "action", "id": "tray", "act": "agents.open", "sf": "s1"})
+	]);
 	p.now += 1000.0;
 	assert_eq!(key(&mut p, Key::Left), [] as [Value; 0], "one ← a while later waits for its second");
 	p.now += 600.0;
@@ -342,6 +370,33 @@ fn the_tier_follows_the_room_the_pane_has_over_the_transcripts_200px() {
 	assert_eq!(tier(&p), "tier-full", "it grows back");
 }
 
+/// The tray tucks behind the composer unless something drawn sits between
+/// them: omp's empty containers do not count, a queued message does.
+#[test]
+fn only_something_drawn_between_closes_the_tray_on_its_own_bottom() {
+	let mut p = four();
+	let tray = p.el("tray").expect("tray drawn");
+	p.frame(json!([["add", "q", "dock", "g", {"id": "q", "k": "col"}]]));
+	p.sync();
+	assert!(!p.app.ui.has_class(tray, "closed"), "an empty container between");
+	p.frame(json!([["add", "q.0", "q", null, {"id": "q.0", "k": "text", "p": {"text": "queued"}}]]));
+	p.sync();
+	assert!(p.app.ui.has_class(tray, "closed"), "a queued message between");
+}
+
+/// omp keeps empty containers in the dock (its queue while nothing waits):
+/// one between the tray and the composer has no box and takes no room.
+#[test]
+fn an_empty_container_after_the_tray_does_not_take_its_room() {
+	let mut p = four();
+	p.frame(json!([["add", "q", "dock", "g", {"id": "q", "k": "col"}]]));
+	p.sync();
+	room(&mut p, tray::FULL_H);
+	assert_eq!(tier(&p), "tier-full");
+	room(&mut p, tray::FULL_H - 1.0);
+	assert_eq!(tier(&p), "tier-row");
+}
+
 #[test]
 fn on_one_line_a_click_and_the_arrows_open_and_roll_through_the_cards() {
 	let mut p = four();
@@ -363,7 +418,9 @@ fn on_the_phone_the_tray_is_the_agents_chip_that_opens_the_hub() {
 	assert_eq!(p.app.ui.text_content(chip), "2 running ›", "the running agents");
 	p.click(chip);
 	p.sync();
-	assert_eq!(events(&mut p), [json!({"ev": "action", "id": "tray", "act": "agents.open", "sf": "s1"})]);
+	assert_eq!(events(&mut p), [
+		json!({"ev": "action", "id": "tray", "act": "agents.open", "sf": "s1"})
+	]);
 	p.frame(json!([["set", "a", {"status": "done"}], ["set", "c", {"status": "done"}]]));
 	p.sync();
 	assert_eq!(p.app.ui.text_content(chip), "Agents ›", "only finished ones");
@@ -377,13 +434,20 @@ fn the_context_line_tops_the_tray_while_it_shows_and_is_back_on_the_composer_aft
 	p.sync();
 	p.sync();
 	let line = |p: &mut Pane| {
-		let track = p.app.ui.query_all("[data-role='omp.composer.context'] .sf-mt-track").expect("selector")[0];
+		let track = p
+			.app
+			.ui
+			.query_all("[data-role='omp.composer.context'] .sf-mt-track")
+			.expect("selector")[0];
 		p.app.ui.rect(track).y
 	};
 	let header = p.el("act").expect("header drawn");
 	let composer = p.el("n").expect("composer drawn");
 	let (head_top, line_top) = (p.app.ui.rect(header).y, line(&mut p));
-	assert!((line_top - head_top).abs() <= 1.0, "on the header's top edge: {line_top} vs {head_top}");
+	assert!(
+		(line_top - head_top).abs() <= 1.0,
+		"on the header's top edge: {line_top} vs {head_top}"
+	);
 	p.frame(json!([["set", "tray", {"hidden": true}]]));
 	p.sync();
 	p.sync();
@@ -422,12 +486,12 @@ fn phone(hud: Option<Value>, cards: Option<&[(&str, &str)]>) -> Pane {
 fn hold(p: &mut Pane, el: NodeId) -> Option<(String, Vec<String>)> {
 	let r = p.app.ui.rect(el);
 	Ui::handle_input(&mut p.app, InputEvent::PointerDown {
-		x: r.x + r.w / 2.0,
-		y: r.y + r.h / 2.0,
-		button: stencil_ui::PointerButton::Secondary,
-		clicks: 1,
+		x:       r.x + r.w / 2.0,
+		y:       r.y + r.h / 2.0,
+		button:  stencil_ui::PointerButton::Secondary,
+		clicks:  1,
 		pointer: stencil_ui::Pointer::default(),
-		mods: Modifiers::default(),
+		mods:    Modifiers::default(),
 	});
 	p.sync();
 	p.view.take().into_iter().find_map(|o| match o {
@@ -466,5 +530,7 @@ fn on_the_phone_omps_pill_still_makes_the_chip() {
 	assert!(acts.contains(&String::from("agents.open")));
 	p.click(seg);
 	p.sync();
-	assert_eq!(events(&mut p), [json!({"ev": "action", "id": "seg", "act": "agents.open", "sf": "s1"})]);
+	assert_eq!(events(&mut p), [
+		json!({"ev": "action", "id": "seg", "act": "agents.open", "sf": "s1"})
+	]);
 }

@@ -84,7 +84,11 @@ fn order(p: &Pane) -> Vec<String> {
 	let strip = ui.query_all(".sf-tray-strip").expect("selector")[0];
 	ui.children(strip)
 		.iter()
-		.filter_map(|&c| ui.attr(c, "data-id").and_then(|v| v.text()).map(|s| s.into_owned()))
+		.filter_map(|&c| {
+			ui.attr(c, "data-id")
+				.and_then(|v| v.text())
+				.map(|s| s.into_owned())
+		})
 		.collect()
 }
 
@@ -93,7 +97,8 @@ fn order(p: &Pane) -> Vec<String> {
 fn slots(p: &mut Pane) -> Vec<[f32; 4]> {
 	let strip = p.app.ui.query_all(".sf-tray-strip").expect("selector")[0];
 	let kids = p.app.ui.children(strip).to_vec();
-	kids.into_iter()
+	kids
+		.into_iter()
 		.map(|k| {
 			let r = p.app.ui.rect(k);
 			[r.x, r.y, r.w, r.h]
@@ -115,7 +120,11 @@ fn the_agent_that_acted_last_comes_first_once_the_buffer_has_passed() {
 	assert_eq!(order(&p), ["a", "b", "c", "j"], "the operation waits a second");
 	run_to(&mut p, 1000.0 + BUFFER_MS + OUT_MS + 16.0);
 	assert_eq!(order(&p), ["c", "a", "b", "j"], "then comes first, the job staying put");
-	let sel = p.app.ui.query_all(".sf-tray-card[aria-selected='true']").expect("selector");
+	let sel = p
+		.app
+		.ui
+		.query_all(".sf-tray-card[aria-selected='true']")
+		.expect("selector");
 	assert_eq!(sel, [p.el("c").expect("c")], "at rest the first card is the selection");
 }
 
@@ -190,7 +199,10 @@ fn a_reorder_moves_nothing_sideways_and_keeps_the_trays_height() {
 	acts(&mut p, "c", 1000.0);
 	let start = 1000.0 + BUFFER_MS;
 	let end = start + OUT_MS + 3.0 * STAGGER_MS + IN_MS + 100.0;
-	let cards: Vec<NodeId> = ["a", "b", "c", "j"].iter().map(|id| p.el(id).expect("card")).collect();
+	let cards: Vec<NodeId> = ["a", "b", "c", "j"]
+		.iter()
+		.map(|id| p.el(id).expect("card"))
+		.collect();
 	let mut seen = 0;
 	while p.now < end {
 		let next = p.now + 8.0;
@@ -206,7 +218,10 @@ fn a_reorder_moves_nothing_sideways_and_keeps_the_trays_height() {
 			let parent = p.app.ui.parent(anim.node).expect("a line");
 			assert!(cards.contains(&parent), "only a card's lines animate");
 			assert!(
-				anim.properties.iter().all(|&q| q == Property::Opacity || q == Property::Transform),
+				anim
+					.properties
+					.iter()
+					.all(|&q| q == Property::Opacity || q == Property::Transform),
 				"only opacity and a translate: {:?}",
 				anim.properties
 			);
@@ -227,7 +242,13 @@ fn under_reduced_motion_the_order_changes_at_once() {
 	acts(&mut p, "c", 1000.0);
 	run_to(&mut p, 1000.0 + BUFFER_MS + 8.0);
 	assert_eq!(order(&p), ["c", "a", "b", "j"]);
-	assert!(p.app.ui.animations().iter().all(|a| a.kind != AnimKind::Waapi));
+	assert!(
+		p.app
+			.ui
+			.animations()
+			.iter()
+			.all(|a| a.kind != AnimKind::Waapi)
+	);
 }
 
 #[test]
@@ -241,7 +262,12 @@ fn the_scrubbers_segments_follow_the_order_shown() {
 	let segs = ui.query_all(".sf-tray-segs > i").expect("selector");
 	let states: Vec<String> = segs
 		.iter()
-		.map(|&s| ui.attr(s, "data-status").and_then(|v| v.text()).map(|v| v.into_owned()).unwrap_or_default())
+		.map(|&s| {
+			ui.attr(s, "data-status")
+				.and_then(|v| v.text())
+				.map(|v| v.into_owned())
+				.unwrap_or_default()
+		})
 		.collect();
 	assert_eq!(order(&p), ["b", "a", "c", "j"]);
 	assert_eq!(states, ["failed", "running", "running", "running"]);
