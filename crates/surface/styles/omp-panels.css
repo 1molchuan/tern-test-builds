@@ -88,7 +88,7 @@
 .sf-overlay[data-role='omp.overlay.permission'] .sf-ov-body > .sf-col > .sf-diff {
 	max-height: min(calc(12 * var(--sf-lh) + 8px), 40vh);
 	overflow-y: auto;
-	overscroll-behavior: contain;
+	overscroll-behavior-y: contain;
 }
 /* a sheet's button says what it does; its key is in its tooltip (`Close  esc`), not repeated on
    it. Sheets: panel overlays, dock sheets (extension input and editor, btw), the ask (docked or
@@ -2041,7 +2041,7 @@
 		flex: 0 1 auto;
 		min-height: 3em;
 		overflow-y: auto;
-		overscroll-behavior: contain;
+		overscroll-behavior-y: contain;
 	}
 	> .sf-md[data-role='omp.ask.question'] {
 		min-height: 1.8em;

@@ -26,7 +26,7 @@
 	overflow-x: hidden;
 	scrollbar-width: thin;
 	scrollbar-color: var(--l3) transparent;
-	overscroll-behavior: contain;
+	overscroll-behavior-y: contain;
 }
 .sf-list-slot {
 	display: flex;
