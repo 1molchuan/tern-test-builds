@@ -1,0 +1,19 @@
+# The latest agent comes first, played at its recorded pace on virtual time: AppleMetal, IntentReview, CapabilityReview and the failing job at rest; CapabilityReview then IntentReview act within a second, and a second later the reorder rolls in place: frozen as the old lines fade out of the first three slots, then as the new ones come in left to right (IntentReview, the most recent, settling from just above), then landed (IntentReview, CapabilityReview, AppleMetal, the job unmoved). AppleMetal acts next and comes back first once three seconds passed since the last reorder.
+size 1280 800
+ready
+surface-play "goldens/fixtures/omp-tray-reorder.jsonl" until 1
+wait 700
+shot omp-tray-reorder
+surface-play "goldens/fixtures/omp-tray-reorder.jsonl" from 1 paced
+wait 1055
+freeze-anims
+shot omp-tray-reorder-out
+thaw
+wait 115
+freeze-anims
+shot omp-tray-reorder-in
+thaw
+wait 600
+shot omp-tray-reorder-landed
+wait 3000
+shot omp-tray-reorder-again

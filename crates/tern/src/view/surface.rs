@@ -68,9 +68,8 @@
 //! document clock ([`Plays`], [`pump`]), whichever pane has focus by then,
 //! so a recorded turn streams in while the script moves elsewhere.
 
-#[cfg(not(target_arch = "wasm32"))]
-use std::collections::VecDeque;
 use std::{
+	collections::VecDeque,
 	fmt,
 	hash::{Hash, Hasher},
 	path::PathBuf,
@@ -158,7 +157,14 @@ pub struct Views {
 	/// document's structure generation they were read at: they move only
 	/// with the DOM.
 	docked:  Option<((SurfaceId, u64, u64), [Option<NodeId>; 3])>,
+	/// The last [`HEARD`] events the views sent the program, oldest first:
+	/// the window's `state` shows the focused pane's (`surface_events`).
+	heard:   VecDeque<Value>,
 }
+
+/// How many of the events sent to a pane's program [`Views`] keeps for
+/// `state`.
+const HEARD: usize = 16;
 
 /// What a pane's views need from the window this frame.
 #[derive(Clone)]
@@ -1030,6 +1036,12 @@ impl Views {
 					s.surface_event(event);
 				}
 			});
+			for event in events {
+				if self.heard.len() == HEARD {
+					self.heard.pop_front();
+				}
+				self.heard.push_back(event);
+			}
 		}
 		for (key, id, at) in reveals {
 			self.reveal(ui, grid, term, key, &id, match at {
@@ -1228,6 +1240,17 @@ impl Views {
 	/// ([`View::web_focused`]).
 	pub fn web_focused(&self, ui: &Ui<Tern>) -> bool {
 		self.mounted.iter().any(|m| m.view.web_focused(ui))
+	}
+
+	/// The last events the views sent the program, oldest first.
+	pub fn heard(&self) -> impl Iterator<Item = &Value> {
+		self.heard.iter()
+	}
+
+	/// Whether a chat tray's cards have the keyboard
+	/// ([`View::tray_focused`]).
+	pub fn tray_focused(&self, ui: &Ui<Tern>) -> bool {
+		self.mounted.iter().any(|m| m.view.tray_focused(ui))
 	}
 
 	/// Takes the keyboard back from the views' focused web page
@@ -1932,6 +1955,29 @@ pub fn escape(app: &mut Tern) -> bool {
 		app.render();
 	}
 	closed
+}
+
+/// A key pressed while the focused pane's chat tray has the keyboard
+/// ([`Views::tray_focused`]): the tray took its own keys before this; the
+/// rest go on to the pane's program as from its composer
+/// ([`stencil_termview::keydown`]), which gets the keyboard back for them.
+/// Whether the key went to the program (or its text input), so the window's
+/// shortcuts stand down; chords the window keeps stay with them, the tray
+/// keeping the keyboard.
+pub fn tray_key(app: &mut Tern, ev: &mut stencil_ui::Event) -> bool {
+	let Some(id) = app.session.focus_id() else {
+		return false;
+	};
+	if !app.stage.surfaces(id).is_some_and(|views| views.tray_focused(&app.ui)) {
+		return false;
+	}
+	stencil_termview::keydown(app, id, ev);
+	if !ev.is_stopped() && !ev.is_prevented() {
+		return false;
+	}
+	app.ui.blur();
+	super::stage::focus_grid(app);
+	ev.is_stopped()
 }
 
 /// Whether a web page in the focused pane's chat has the keyboard (a click

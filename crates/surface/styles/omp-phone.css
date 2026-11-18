@@ -601,11 +601,11 @@ html.tn-phone {
 	   with its chips at one end) what they hold */
 	.tv-dock:has(> .sf-region.sf-dock.sf-chat-reader),
 	.sf-region.sf-dock.sf-chat-reader,
-	.sf-region.sf-dock.sf-chat-reader > :is(.sf-col:not([data-role]), [data-role='omp.hud']) {
+	.sf-region.sf-dock.sf-chat-reader > :is(.sf-col:not([data-role]), [data-role='omp.hud'], [data-role='omp.tray']) {
 		pointer-events: none;
 	}
 	.sf-region.sf-dock.sf-chat-reader > *,
-	.sf-region.sf-dock.sf-chat-reader > :is(.sf-col:not([data-role]), [data-role='omp.hud']) > * {
+	.sf-region.sf-dock.sf-chat-reader > :is(.sf-col:not([data-role]), [data-role='omp.hud'], [data-role='omp.tray']) > * {
 		pointer-events: auto;
 	}
 	/* the status line under the composer: a 44px row, each segment its full height, on the

@@ -4335,7 +4335,12 @@ fn grid_size(w: f32, h: f32, m: Metrics, (pad_x, pad_y): (f32, f32)) -> Option<(
 /// shortcuts don't fire), copies on ⌘C (Ctrl+Shift+C on PCs) and leaves text
 /// to the text input.
 /// Without a running program every key is left to the app.
-fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
+///
+/// A host whose own control inside a surface holds the keyboard over grid
+/// `id` (Tern's chat tray) passes the keys it leaves through here: a key
+/// that went to the program, or to the text input, comes back stopped, and
+/// the host gives the input the keyboard back for what follows.
+pub fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let Some(pressed) = ev.key_press() else {
 		return;
 	};

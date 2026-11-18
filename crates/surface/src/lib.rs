@@ -63,7 +63,8 @@
 //! (one module per family of kinds), [`text`] (spans and the fitting
 //! rules), [`tokens`] (tones, span tokens, omp theme tokens), [`icons`] (the
 //! role/name icon table), [`clock`] (timers and rates), [`hovercard`] (the
-//! floating cards of nodes' `hovercard` trees).
+//! floating cards of nodes' `hovercard` trees), [`tray`] (omp's live cards
+//! over the composer).
 //!
 //! The host owns images a document names but does not carry: an `md` node's
 //! `![alt](src)` images resolve through [`Env::images`], which the host
@@ -104,6 +105,7 @@ pub mod text;
 pub mod thoughts;
 pub mod tokens;
 mod transition;
+pub mod tray;
 pub mod view;
 
 use stencil_ui::{Sheet, sheet};
@@ -174,6 +176,7 @@ pub const SHEETS: &[Sheet] = &[
 	sheet!("omp-agents.css", "../styles/omp-agents.css"),
 	sheet!("omp-panels.css", "../styles/omp-panels.css"),
 	sheet!("omp-apps.css", "../styles/omp-apps.css"),
+	sheet!("omp-tray.css", "../styles/omp-tray.css"),
 	sheet!("omp-chat-reader.css", "../styles/omp-chat-reader.css"),
 	sheet!("omp-chat-spine.css", "../styles/omp-chat-spine.css"),
 	sheet!("omp-chat-console.css", "../styles/omp-chat-console.css"),

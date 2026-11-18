@@ -1,0 +1,392 @@
+//! omp's tray (`omp.tray`, host feature `tray`): what the user's moves send
+//! the program (`tray.peek`, `tray.open`, `agents.open` on the tray node),
+//! and which card is selected when.
+
+use serde_json::{Value, json};
+use stencil_surface::{Output, tray};
+use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Physical, Ui};
+
+mod support;
+
+use support::Pane;
+
+/// A card `id` (ref `id` too) in `status`.
+fn card(id: &str, status: &str) -> Value {
+	json!({"id": id, "k": "col", "p": {"role": "omp.tray.card", "item": "agent", "ref": id,
+		"status": status, "aria": format!("{id}, {status}")}, "c": [
+		{"id": format!("{id}.head"), "k": "row", "p": {"role": "omp.tray.head"}, "c": [
+			{"id": format!("{id}.name"), "k": "text", "p": {"role": "omp.tray.name", "text": id}},
+		]},
+	]})
+}
+
+/// A pane whose dock shows the status row (with a failed and a running
+/// count chip), a tray of `cards` without a `focus` yet, as omp first
+/// sends it, and the composer.
+fn pane(cards: &[(&str, &str)]) -> Pane {
+	pane_with(json!({"role": "omp.tray"}), cards)
+}
+
+/// [`pane`] with the tray's props `props`.
+fn pane_with(props: Value, cards: &[(&str, &str)]) -> Pane {
+	mount(Pane::new(), props, cards)
+}
+
+/// Draws [`pane_with`]'s document in `p`, a host set up before its first sync.
+fn mount(mut p: Pane, props: Value, cards: &[(&str, &str)]) -> Pane {
+	let cards: Vec<Value> = cards.iter().map(|(id, status)| card(id, status)).collect();
+	p.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col"}],
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "act", "k": "row", "p": {"role": "omp.hud.activity"}, "c": [
+				{"id": "counts", "k": "row", "p": {"role": "omp.tray.counts"}, "c": [
+					{"id": "count.failed", "k": "text", "p": {"role": "omp.tray.count", "status": "failed", "text": "2 failed"}},
+					{"id": "count.running", "k": "text", "p": {"role": "omp.tray.count", "status": "running", "text": "2 running"}},
+				]},
+			]},
+			{"id": "tray", "k": "col", "p": props, "c": cards},
+			{"id": "g", "k": "col", "c": [
+				{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+					{"id": "n.input", "k": "editor", "p": {"text": ""}},
+				]},
+			]},
+		]}],
+		["focus", "n.input"],
+	]));
+	p.sync();
+	p
+}
+
+/// Four cards, the second and the fourth failed.
+const FOUR: [(&str, &str); 4] = [("a", "running"), ("b", "failed"), ("c", "running"), ("d", "failed")];
+
+/// A pane of the [`FOUR`] cards.
+fn four() -> Pane {
+	pane(&FOUR)
+}
+
+/// The selected card's id (`aria-selected`), and how many are.
+fn selected(p: &Pane) -> Option<String> {
+	let ui = &p.app.ui;
+	let on: Vec<String> = ui
+		.query_all(".sf-tray-card[aria-selected='true']")
+		.expect("selector")
+		.into_iter()
+		.filter_map(|el| ui.attr(el, "data-id").and_then(|v| v.text()).map(|s| s.into_owned()))
+		.collect();
+	assert!(on.len() <= 1, "one card selected at most: {on:?}");
+	on.into_iter().next()
+}
+
+/// The events sent since the last call.
+fn events(p: &mut Pane) -> Vec<Value> {
+	p.view
+		.take()
+		.into_iter()
+		.filter_map(|o| match o {
+			Output::Event(ev) => Some(ev),
+			_ => None,
+		})
+		.collect()
+}
+
+/// `act` with `value` on the tray node, as sent.
+fn act(act: &str, value: &str) -> Value {
+	json!({"ev": "action", "id": "tray", "act": act, "value": value, "sf": "s1"})
+}
+
+/// Clicks card `id` and syncs; returns what it sent.
+fn click(p: &mut Pane, id: &str) -> Vec<Value> {
+	let el = p.el(id).expect("card drawn");
+	p.click(el);
+	p.sync();
+	events(p)
+}
+
+/// Presses `key` (no modifiers) at the focused element and syncs; returns
+/// what it sent.
+fn key(p: &mut Pane, key: Key) -> Vec<Value> {
+	p.app.ui.update(p.now);
+	Ui::handle_input(&mut p.app, InputEvent::KeyDown {
+		key,
+		mods: Modifiers::default(),
+		repeat: false,
+		physical: Physical::default(),
+	});
+	Ui::handle_input(&mut p.app, InputEvent::KeyUp {
+		key,
+		mods: Modifiers::default(),
+		physical: Physical::default(),
+	});
+	p.sync();
+	events(p)
+}
+
+/// The tray's cards row (the listbox).
+fn strip(p: &Pane) -> NodeId {
+	p.app.ui.query_all(".sf-tray-strip").expect("selector")[0]
+}
+
+/// Bumps the tray's `focus` prop.
+fn bump(p: &mut Pane, focus: u32) {
+	p.frame(json!([["set", "tray", {"focus": focus}]]));
+	p.sync();
+}
+
+/// Adds the closer look at card `r`.
+fn peek(p: &mut Pane, r: &str) {
+	p.frame(json!([
+		["set", "tray", {"peek": r}],
+		["add", "tray.peek", "tray", null, {"id": "tray.peek", "k": "col", "p": {"role": "omp.tray.peek", "ref": r}, "c": [
+			{"id": "tray.peek.task", "k": "text", "p": {"role": "omp.tray.peek.task", "text": "Review the diff"}},
+		]}],
+	]));
+	p.sync();
+}
+
+/// Whether the closer look's panel shows.
+fn panel_open(p: &Pane) -> bool {
+	let ui = &p.app.ui;
+	let tray = p.el("tray").expect("tray drawn");
+	ui.has_class(tray, "peek")
+}
+
+#[test]
+fn at_rest_the_first_card_is_selected_and_the_row_is_a_named_listbox() {
+	let p = four();
+	assert_eq!(selected(&p).as_deref(), Some("a"));
+	let ui = &p.app.ui;
+	let s = strip(&p);
+	assert_eq!(ui.attr(s, "role").and_then(|v| v.text()).as_deref(), Some("listbox"));
+	assert_eq!(ui.attr(s, "aria-label").and_then(|v| v.text()).as_deref(), Some("Agents and jobs"));
+	let a = p.el("a").expect("card a");
+	let active = ui.attr(s, "aria-activedescendant").and_then(|v| v.text()).map(|v| v.into_owned());
+	assert_eq!(active, ui.attr(a, "id").and_then(|v| v.text()).map(|v| v.into_owned()));
+	assert_eq!(ui.attr(a, "role").and_then(|v| v.text()).as_deref(), Some("option"));
+	assert_eq!(ui.attr(a, "aria-label").and_then(|v| v.text()).as_deref(), Some("a, running"));
+}
+
+#[test]
+fn a_click_selects_the_card_and_asks_to_look_closer_and_again_on_its_open_look_closes_it() {
+	let mut p = four();
+	assert_eq!(click(&mut p, "c"), [act("tray.peek", "c")]);
+	assert_eq!(selected(&p).as_deref(), Some("c"));
+	assert!(!panel_open(&p), "the panel waits for the program's look");
+	peek(&mut p, "c");
+	assert!(panel_open(&p));
+	assert_eq!(click(&mut p, "c"), [act("tray.peek", "")], "a click on the open card closes it");
+	assert_eq!(click(&mut p, "b"), [act("tray.peek", "b")], "another card asks for its own look");
+	assert_eq!(selected(&p).as_deref(), Some("b"));
+}
+
+#[test]
+fn a_look_the_program_sends_selects_its_card() {
+	let mut p = four();
+	peek(&mut p, "d");
+	assert!(panel_open(&p));
+	assert_eq!(selected(&p).as_deref(), Some("d"));
+	p.frame(json!([["del", "tray.peek"], ["set", "tray", {"peek": null}]]));
+	p.sync();
+	assert!(!panel_open(&p));
+}
+
+#[test]
+fn without_room_for_the_panel_a_click_opens_the_card() {
+	let mut p = four();
+	let layer = p.app.ui.query_all(".sf-layer").expect("selector")[0];
+	let dock = p.app.ui.box_size(p.app.ui.query_all(".sf-dock").expect("selector")[0]).h;
+	// The transcript keeps 100px: under the panel's 152 and the 150 it leaves.
+	p.app.ui.set_style(layer, format!("height:{}px", dock + 100.0));
+	p.sync();
+	assert_eq!(click(&mut p, "b"), [act("tray.open", "b")]);
+	p.app.ui.set_style(layer, format!("height:{}px", dock + 400.0));
+	p.sync();
+	assert_eq!(click(&mut p, "c"), [act("tray.peek", "c")]);
+}
+
+#[test]
+fn a_double_click_opens_the_card() {
+	let mut p = four();
+	let el = p.el("b").expect("card b");
+	let r = p.app.ui.rect(el);
+	let at = (r.x + 8.0, r.y + r.h / 2.0);
+	p.press(at, 1);
+	p.release(at);
+	p.press(at, 2);
+	p.release(at);
+	p.sync();
+	let sent = events(&mut p);
+	assert_eq!(sent.last(), Some(&act("tray.open", "b")), "{sent:?}");
+}
+
+#[test]
+fn focus_moves_into_the_row_on_a_new_focus_never_on_the_first() {
+	let mut p = pane_with(json!({"role": "omp.tray", "focus": 3}), &[("a", "running"), ("b", "running")]);
+	let s = strip(&p);
+	assert_ne!(p.app.ui.focused(), Some(s), "a focus there on first sight is no request");
+	p.frame(json!([["set", "tray", {"aria": "Agents and jobs"}]]));
+	p.sync();
+	assert_ne!(p.app.ui.focused(), Some(s), "nor a change of other props");
+	bump(&mut p, 4);
+	assert_eq!(p.app.ui.focused(), Some(s));
+	assert!(p.view.tray_focused(&p.app.ui));
+}
+
+#[test]
+fn keys_in_the_row_select_look_closer_open_and_step_back() {
+	let mut p = four();
+	let editor = p.app.ui.focused();
+	bump(&mut p, 1);
+	assert_eq!(key(&mut p, Key::Right), [] as [Value; 0]);
+	assert_eq!(selected(&p).as_deref(), Some("b"));
+	key(&mut p, Key::End);
+	assert_eq!(selected(&p).as_deref(), Some("d"));
+	key(&mut p, Key::Right);
+	assert_eq!(selected(&p).as_deref(), Some("d"), "the last card stops");
+	key(&mut p, Key::Home);
+	assert_eq!(selected(&p).as_deref(), Some("a"));
+	assert_eq!(key(&mut p, Key::Space), [act("tray.peek", "a")]);
+	peek(&mut p, "a");
+	assert_eq!(key(&mut p, Key::Right), [act("tray.peek", "b")], "the open look follows the selection");
+	assert_eq!(key(&mut p, Key::Enter), [act("tray.open", "b")]);
+	assert_eq!(key(&mut p, Key::Escape), [act("tray.peek", "")], "Esc closes the look first");
+	p.frame(json!([["del", "tray.peek"], ["set", "tray", {"peek": null}]]));
+	p.sync();
+	assert_eq!(key(&mut p, Key::Escape), [] as [Value; 0]);
+	assert_eq!(p.app.ui.focused(), editor, "then the keyboard goes back to the composer");
+}
+
+#[test]
+fn a_second_left_on_the_first_card_opens_the_agents_hub() {
+	let mut p = four();
+	bump(&mut p, 1);
+	key(&mut p, Key::Right);
+	assert_eq!(key(&mut p, Key::Left), [] as [Value; 0], "a move to the first card is a move");
+	p.now += 100.0;
+	assert_eq!(key(&mut p, Key::Left), [json!({"ev": "action", "id": "tray", "act": "agents.open", "sf": "s1"})]);
+	p.now += 1000.0;
+	assert_eq!(key(&mut p, Key::Left), [] as [Value; 0], "one ← a while later waits for its second");
+	p.now += 600.0;
+	assert_eq!(key(&mut p, Key::Left), [] as [Value; 0], "too far apart");
+}
+
+#[test]
+fn count_chips_cycle_through_the_cards_in_their_state() {
+	let mut p = four();
+	let failed = p.el("count.failed").expect("chip");
+	let mut seen = Vec::new();
+	for _ in 0..3 {
+		p.click(failed);
+		p.sync();
+		seen.push(selected(&p).unwrap_or_default());
+	}
+	assert_eq!(seen, ["b", "d", "b"]);
+	assert!(events(&mut p).is_empty(), "the chips are Tern's: nothing for the program");
+	let running = p.el("count.running").expect("chip");
+	p.click(running);
+	p.sync();
+	assert_eq!(selected(&p).as_deref(), Some("c"), "the next running card after the selection");
+}
+
+#[test]
+fn the_selection_goes_back_to_the_first_card_once_the_pointer_has_left() {
+	let mut p = four();
+	click(&mut p, "c");
+	assert_eq!(selected(&p).as_deref(), Some("c"));
+	p.move_to((790.0, 590.0));
+	p.now += tray::REST_MS / 2.0;
+	p.sync();
+	p.view.tick(&mut p.app.ui, p.now);
+	assert_eq!(selected(&p).as_deref(), Some("c"), "it stays the user's for a while");
+	p.now += tray::REST_MS;
+	p.sync();
+	p.view.tick(&mut p.app.ui, p.now);
+	assert_eq!(selected(&p).as_deref(), Some("a"));
+}
+
+/// Gives the pane `room` CSS px over what the dock holds from the tray down
+/// and the 200 the transcript keeps, and syncs.
+fn room(p: &mut Pane, room: f32) {
+	let composer = p.el("g").expect("composer drawn");
+	let ui = &mut p.app.ui;
+	let layer = ui.query_all(".sf-layer").expect("selector")[0];
+	let dock = ui.query_all(".sf-dock").expect("selector")[0];
+	let d = ui.rect(dock);
+	let rest = d.y + d.h - ui.rect(composer).y;
+	ui.set_style(layer, format!("height:{}px", rest + tray::TRANSCRIPT + room));
+	p.sync();
+	p.sync();
+}
+
+/// The tray's tier class.
+fn tier(p: &Pane) -> &'static str {
+	let el = p.el("tray").expect("tray drawn");
+	["tier-full", "tier-row", "tier-edge"]
+		.into_iter()
+		.find(|c| p.app.ui.has_class(el, c))
+		.expect("a tier")
+}
+
+#[test]
+fn the_tier_follows_the_room_the_pane_has_over_the_transcripts_200px() {
+	let mut p = four();
+	room(&mut p, tray::FULL_H);
+	assert_eq!(tier(&p), "tier-full");
+	room(&mut p, tray::FULL_H - 1.0);
+	assert_eq!(tier(&p), "tier-row");
+	room(&mut p, tray::ROW_H);
+	assert_eq!(tier(&p), "tier-row");
+	room(&mut p, tray::ROW_H - 1.0);
+	assert_eq!(tier(&p), "tier-edge");
+	room(&mut p, 400.0);
+	assert_eq!(tier(&p), "tier-full", "it grows back");
+}
+
+#[test]
+fn on_one_line_a_click_and_the_arrows_open_and_roll_through_the_cards() {
+	let mut p = four();
+	room(&mut p, 60.0);
+	assert_eq!(click(&mut p, "a"), [act("tray.open", "a")], "a click opens, no closer look");
+	bump(&mut p, 1);
+	key(&mut p, Key::Down);
+	assert_eq!(selected(&p).as_deref(), Some("b"));
+	assert_eq!(key(&mut p, Key::Enter), [act("tray.open", "b")]);
+}
+
+#[test]
+fn on_the_phone_the_tray_is_the_agents_chip_that_opens_the_hub() {
+	// A phone is one from its first sync.
+	let mut phone = Pane::new();
+	phone.phone = true;
+	let mut p = mount(phone, json!({"role": "omp.tray"}), &FOUR);
+	let chip = p.app.ui.query_all(".sf-tray-chip").expect("selector")[0];
+	assert_eq!(p.app.ui.text_content(chip), "2 running ›", "the running agents");
+	p.click(chip);
+	p.sync();
+	assert_eq!(events(&mut p), [json!({"ev": "action", "id": "tray", "act": "agents.open", "sf": "s1"})]);
+	p.frame(json!([["set", "a", {"status": "done"}], ["set", "c", {"status": "done"}]]));
+	p.sync();
+	assert_eq!(p.app.ui.text_content(chip), "Agents ›", "only finished ones");
+}
+
+#[test]
+fn the_context_line_tops_the_tray_while_it_shows_and_is_back_on_the_composer_after() {
+	let mut p = four();
+	p.frame(json!([["add", "n.context", "n", "n.input", {"id": "n.context", "k": "meter", "p": {
+		"role": "omp.composer.context", "value": 0.61, "style": "bar", "label": "61%", "total": "1M"}}]]));
+	p.sync();
+	p.sync();
+	let line = |p: &mut Pane| {
+		let track = p.app.ui.query_all("[data-role='omp.composer.context'] .sf-mt-track").expect("selector")[0];
+		p.app.ui.rect(track).y
+	};
+	let header = p.el("act").expect("header drawn");
+	let composer = p.el("n").expect("composer drawn");
+	let (head_top, line_top) = (p.app.ui.rect(header).y, line(&mut p));
+	assert!((line_top - head_top).abs() <= 1.0, "on the header's top edge: {line_top} vs {head_top}");
+	p.frame(json!([["set", "tray", {"hidden": true}]]));
+	p.sync();
+	p.sync();
+	let (edge, line_top) = (p.app.ui.rect(composer).y, line(&mut p));
+	assert!((line_top - edge).abs() <= 1.0, "back on the composer's edge: {line_top} vs {edge}");
+}

@@ -780,6 +780,11 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	if super::account::is_shown(app) {
 		return;
 	}
+	// A chat tray's cards have the keyboard: what they left goes on to the
+	// program before the window's shortcuts, as from the composer.
+	if super::surface::tray_key(app, ev) {
+		return;
+	}
 	super::termlinks::modifiers(app, ev.mods);
 	if matches!(key, OPTION) {
 		super::pip::option(app, true);

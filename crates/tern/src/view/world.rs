@@ -1734,6 +1734,12 @@ impl Tern {
 				"prompt": p.at_prompt(),
 				"selection": p.term.as_ref().and_then(|t| t.screen().selection_text()),
 				"rail": rail,
+				// What its surfaces lately sent the program (a click's action).
+				"surface_events": self
+					.stage
+					.surfaces(p.id)
+					.map(|views| views.heard().cloned().collect::<Vec<_>>())
+					.unwrap_or_default(),
 			})
 		});
 		let panes: Vec<Value> = stage::sizes(self)

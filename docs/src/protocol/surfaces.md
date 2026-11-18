@@ -288,3 +288,35 @@ pane), the grid rows, `main` and `dock` end beside it, and you get the narrower
 `cols` in a `resize`. The rest of the surface stays live beside the sheet; keys
 go wherever your `focus` says, and a click moves them with a `focus` event.
 Closing the node or the surface gives the width back.
+
+## Tray
+
+With the `tray` feature, a `col` in the `dock` with `role:"omp.tray"` is a
+row of cards joined to the top of the composer, one per piece of running
+work (omp's subagents and background jobs). You send the data and the
+words; Tern owns how they show: the cards' widths and paging, scrolling,
+the selection, the display order and keyboard movement. Send it right after
+the dock's status row (`role:"omp.hud.activity"`), which becomes the tray's
+header, and give it `hidden:true` while it has no cards. In a short pane the
+tray shrinks to one line showing the latest card, then to a segmented bar on
+the composer's edge, so the transcript keeps 200 px; on a phone it is a chip
+that opens the agents hub (`agents.open`) and lists the agents to jump to
+when held.
+
+| Node | Kind | Props and children |
+| --- | --- | --- |
+| `omp.tray` | `col` | `focus` (a number: bump it to move keyboard focus into the cards; the first value is not a request), `peek` (the `ref` of the card the `omp.tray.peek` child belongs to). Children: the cards, then at most one `omp.tray.peek`. |
+| `omp.tray.card` | `col` | `item` (`agent`, `job` or `done`), `ref` (the id the events carry), `status` (`queued`, `running`, `done`, `failed`, `stopped`), `tone`, `acted` (agents: ms since the epoch of the last operation), `aria` (the card's spoken label). Children: `omp.tray.head` (`omp.tray.dot`, `omp.tray.name`, `omp.tray.unread`, `omp.tray.id`, `omp.tray.time`), then an agent's `omp.tray.doing` and `omp.tray.meta` (`omp.tray.model`, `omp.tray.stats`), a job's `omp.tray.glance` row (`omp.hud.glance`, `omp.hud.spark`, `omp.tray.stage`) or `omp.tray.out`, the done card's `omp.tray.doing`. |
+| `omp.tray.peek` | `col` | `ref`. The closer look at one card, sent after `tray.peek` asks for it: `omp.tray.peek.head` (dot, name, `omp.tray.peek.meta`, time, then `button`s), `omp.tray.peek.task`, an agent's `omp.tray.tail` of `omp.tray.ev` rows (`state`: `ok`, `err`, `run`), or a job's widget and `omp.tray.out`. |
+| `omp.tray.count` | `text` | In the status row's `omp.tray.counts`: `status` (`failed`, `running`, `done`). A click selects the next card in that state. |
+
+What the user does arrives as actions on the `omp.tray` node
+(`{"ev":"action","id":…,"act":…,"value":…}`):
+
+| `act` | `value` | When |
+| --- | --- | --- |
+| `tray.peek` | a card's `ref`, or empty | A click on a card, Space on the selection, ←/→ while a closer look is open; empty: Esc or its close button. |
+| `tray.open` | a card's `ref` | A double click, ⏎, or a click when the pane has no room for the closer look. |
+| `agents.open` | | The agents-hub key (double ←) while the cards hold keyboard focus. |
+
+Buttons inside `omp.tray.peek` send their own `actions` as any button does.

@@ -185,7 +185,9 @@ impl Chat {
 /// part, whatever its role. omp's roles map as `omp.user` → prompt,
 /// `omp.assistant` → reply, `omp.thinking…` → thought, `omp.tool.spotlight`
 /// → note, `omp.working`, `omp.hud`, `omp.queue` and `omp.welcome` → their
-/// namesakes, `omp.notice.*` and `omp.status-block` → notice.
+/// namesakes, `omp.tray` (the cards over the composer, on a fill of their
+/// own as the HUD's pills are) → hud, `omp.notice.*` and `omp.status-block`
+/// → notice.
 #[must_use]
 pub fn chat(node: &Node) -> Option<Chat> {
 	if let Some(part) = text(node, "chatPart") {
@@ -197,7 +199,7 @@ pub fn chat(node: &Node) -> Option<Chat> {
 		"omp.assistant" => Chat::Reply,
 		"omp.tool.spotlight" => Chat::Note,
 		"omp.working" => Chat::Working,
-		"omp.hud" => Chat::Hud,
+		"omp.hud" | "omp.tray" => Chat::Hud,
 		"omp.queue" => Chat::Queue,
 		"omp.welcome" => Chat::Welcome,
 		"omp.status-block" => Chat::Notice,

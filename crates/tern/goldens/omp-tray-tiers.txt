@@ -1,0 +1,23 @@
+# The tray as the pane gets shorter (the transcript keeps 200px): full at 800px (the cards row), then one line at 470px under the header following the agent that acted last (dot, name, tool · text, elapsed, its index 1/4), then at 400px no tray surface but a segmented bar on the composer's top edge, one segment per card (the failed job's red), resting on a segment showing its card floating over the composer; then at 300px the same bar; then a narrow 520px window, the header giving way (the todo's label, then the counts but failed) while the status words keep their room. The composer's context line (61% of 1M) rides along the top of the tray's header in every tier.
+size 1280 800
+ready
+surface-play "goldens/fixtures/omp-tray.jsonl" until 1
+wait 700
+shot omp-tray-tier-full
+size 1280 470
+wait 500
+shot omp-tray-tier-row
+size 1280 400
+wait 500
+shot omp-tray-tier-edge
+hover .sf-tray-esegs
+wait 400
+shot omp-tray-tier-edge-hover
+move 640 120
+wait 500
+size 1280 300
+wait 500
+shot omp-tray-tier-short
+size 520 760
+wait 500
+shot omp-tray-tier-narrow

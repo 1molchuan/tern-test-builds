@@ -95,7 +95,8 @@ html.tn-phone {
 		padding: 0;
 		box-shadow: none;
 	}
-	.sf-row[data-role='omp.hud.seg'].ag-chip {
+	/* omp's tray on the phone is the same chip (omp-tray.css lays it out, tray.rs writes its label) */
+	:is(.sf-row[data-role='omp.hud.seg'], .sf-tray-chip).ag-chip {
 		height: 36px;
 		gap: 6px;
 		padding: 0 14px 0 12px;
@@ -111,19 +112,26 @@ html.tn-phone {
 			width: 15px;
 			height: 15px;
 		}
-		&::after {
-			content: 'Agents ›';
-		}
 		&.ag-live {
 			color: var(--live);
 			background-color: rgb(from var(--live) r g b / 12%);
 			box-shadow: inset 0 0 0 1px rgb(from var(--live) r g b / 26%);
-			> .sf-icon {
+			> :is(.sf-icon, .ico) {
 				color: var(--live);
 			}
-			&::after {
-				content: 'running ›';
-			}
+		}
+		> .ico {
+			width: 15px;
+			height: 15px;
+		}
+	}
+	/* the pill's segment says it after its count */
+	.sf-row[data-role='omp.hud.seg'].ag-chip {
+		&::after {
+			content: 'Agents ›';
+		}
+		&.ag-live::after {
+			content: 'running ›';
 		}
 	}
 

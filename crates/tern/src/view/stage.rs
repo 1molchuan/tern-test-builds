@@ -3361,6 +3361,15 @@ pub fn focus_grid(app: &mut Tern) {
 	{
 		return;
 	}
+	// A chat's tray holds the keys once omp moved them there; a key it
+	// leaves hands them back ([`super::surface::tray_key`]).
+	if app
+		.stage
+		.surfaces(id)
+		.is_some_and(|views| views.tray_focused(&app.ui))
+	{
+		return;
+	}
 	// A git block: its commit list takes the keys unless something in the
 	// block holds them.
 	if app.stage.git(id).is_some() {

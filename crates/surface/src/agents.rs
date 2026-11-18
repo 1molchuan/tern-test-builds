@@ -9,7 +9,9 @@
 //!   `agents.open`) is a chip: violet `N running ›` while agents run, gray
 //!   `Agents ›` once every one is done (`.ag-chip[.ag-live]`); holding it lists
 //!   the session's agents to jump to, then the hub and, while a turn runs, Stop
-//!   ([`quick_jump`]).
+//!   ([`quick_jump`]). omp on a host with the `tray` feature sends its tray
+//!   (`omp.tray`) instead, which the phone draws as the same chip
+//!   ([`crate::tray`]): the hub, the hold and the Main chip work from either.
 //! - Two or more levels down, a Main chip (`button.sf-deco.ag-main`) leads the
 //!   HUD row while the composer is folded: one tap to the main session.
 //! - The folded composer's caption names the agent it writes to ([`caption`],
@@ -61,6 +63,8 @@ pub(crate) struct Agents {
 	/// The agents the transcript's Task cards name, in order, and the
 	/// `main` subtree stamp they were read at.
 	roster:   (Option<u64>, Vec<Agent>),
+	/// The agents omp's tray has a card for (`omp.tray`), in its order.
+	carded:   Vec<Agent>,
 	/// Where the last agent menu opened (viewport px): its confirm opens
 	/// there too.
 	at:       (f32, f32),
@@ -201,16 +205,24 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let dock = doc.get("dock");
 	let seg = dock
 		.and_then(|d| first(doc, d, |n| role(n) == Some("omp.hud.seg") && click(n) == Some(HUB_ACT)));
-	ag.hub = seg.map(|n| n.id().to_owned());
+	// omp's tray takes `agents.open` as its pill's segment did.
+	let tray = dock.and_then(|d| doc.children(d).find(|n| crate::tray::is_tray(n)));
+	ag.hub = seg.or(tray).map(|n| n.id().to_owned());
 	if phone && let Some(main) = doc.get("main") {
 		let stamp = main.subtree();
 		if ag.roster.0 != Some(stamp) {
 			ag.roster = (Some(stamp), roster(doc, main));
 		}
 	}
-	let mut changed = sync_seg(cx, seg, phone);
+	let carded = match tray {
+		Some(t) if phone => tray_agents(doc, t),
+		_ => Vec::new(),
+	};
+	cx.st.agents.carded = carded;
+	let mut changed = sync_seg(cx, seg, tray, phone);
 	let hud = dock
 		.and_then(|d| first(doc, d, |n| role(n) == Some("omp.hud")))
+		.or(tray)
 		.filter(|n| !Props(n.props()).flag("hidden"))
 		.and_then(|n| cx.st.nodes.get(n.id()))
 		.map(|m| m.el);
@@ -232,8 +244,15 @@ enum Host {
 
 /// Marks the HUD's agents segment as the phone's chip (`.ag-chip`, and
 /// `.ag-live` while it counts running agents) and listens for a hold on it.
-fn sync_seg<A: HasUi>(cx: &mut Cx<'_, A>, seg: Option<&Node>, phone: bool) -> bool {
+fn sync_seg<A: HasUi>(
+	cx: &mut Cx<'_, A>,
+	seg: Option<&Node>,
+	tray: Option<&Node>,
+	phone: bool,
+) -> bool {
 	let el = seg.and_then(|n| cx.st.nodes.get(n.id())).map(|m| m.el);
+	// The tray's chip draws itself; only its hold is wired here.
+	let held = el.or_else(|| tray.and_then(|t| crate::tray::chip_el(cx.st, cx.ui, t.id())));
 	let live = seg.is_some_and(|n| n.children().iter().any(|c| c.ends_with("count")));
 	if let Some(el) = el {
 		cx.ui.toggle_class(el, "ag-chip", phone);
@@ -248,11 +267,11 @@ fn sync_seg<A: HasUi>(cx: &mut Cx<'_, A>, seg: Option<&Node>, phone: bool) -> bo
 			cx.ui.set_attr(el, "role", "button");
 		}
 	}
-	if cx.st.agents.seg == el || !phone {
+	if cx.st.agents.seg == held || !phone {
 		return false;
 	}
-	cx.st.agents.seg = el;
-	if let Some(el) = el {
+	cx.st.agents.seg = held;
+	if let Some(el) = held {
 		cx.on(el, EventKind::PointerDown, |st: &mut State, ui, ev| quick_jump(st, ui, ev));
 	}
 	false
@@ -348,6 +367,26 @@ fn roster(doc: &Document, main: &Node) -> Vec<Agent> {
 	out
 }
 
+/// The agents omp's tray `tray` has a card for: each card's `ref` (the id
+/// focusing takes), status and what it does.
+fn tray_agents(doc: &Document, tray: &Node) -> Vec<Agent> {
+	doc.children(tray)
+		.filter(|c| {
+			let p = Props(c.props());
+			p.str("role") == Some("omp.tray.card") && p.str("item") == Some("agent")
+		})
+		.filter_map(|c| {
+			let p = Props(c.props());
+			let task = first(doc, c, |n| role(n) == Some("omp.tray.doing")).map_or_default(plain);
+			Some(Agent {
+				id: p.str("ref")?.to_owned(),
+				status: p.str("status").unwrap_or("running").to_owned(),
+				task,
+			})
+		})
+		.collect()
+}
+
 /// The id omp focuses an agent by, from the name its Task card shows
 /// (nesting drawn as `A>B` is `A.B`).
 pub(crate) fn agent_id(name: &str) -> String {
@@ -375,7 +414,8 @@ fn quick_jump<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event) {
 			..MenuItem::new(format!("{LOCAL}main"), "Main")
 		});
 	}
-	for a in &ag.roster.1 {
+	let carded = ag.carded.iter().filter(|c| ag.roster.1.iter().all(|a| a.id != c.id));
+	for a in ag.roster.1.iter().chain(carded) {
 		items.push(MenuItem {
 			icon: Some(status_icon(&a.status).into()),
 			detail: (!a.task.is_empty()).then(|| a.task.clone()),
@@ -384,7 +424,7 @@ fn quick_jump<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event) {
 	}
 	items.push(MenuItem { row: MenuRow::Separator, ..MenuItem::default() });
 	items.push(MenuItem { icon: Some("users".into()), ..MenuItem::new(HUB_ACT, "All agents…") });
-	if ag.running && ag.roster.1.iter().any(|a| a.status == "running") {
+	if ag.running && ag.roster.1.iter().chain(&ag.carded).any(|a| a.status == "running") {
 		items.push(MenuItem {
 			icon: Some("stop".into()),
 			danger: true,

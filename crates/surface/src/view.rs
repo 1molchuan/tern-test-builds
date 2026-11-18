@@ -1196,6 +1196,10 @@ pub struct State {
 	pub(crate) bar:         crate::bar::Bar,
 	/// The phone's rewind controls ([`crate::rewind`]), while drawn.
 	pub(crate) rewind:      crate::rewind::Rewind,
+	/// The dock's tray node, while drawn ([`crate::tray`]).
+	pub(crate) tray:        Option<String>,
+	/// The regions tell the tray of presses outside it ([`crate::tray`]).
+	pub(crate) tray_hooked: bool,
 	/// [`Env::phone`] at the last sync: long presses open the hold menu.
 	pub(crate) phone:       bool,
 	/// A long press waiting for the next sync to open its hold menu
@@ -2257,6 +2261,8 @@ impl View {
 			ask_bar: None,
 			bar: crate::bar::Bar::default(),
 			rewind: crate::rewind::Rewind::default(),
+			tray: None,
+			tray_hooked: false,
 			phone: false,
 			press: None,
 			hold: None,
@@ -2665,6 +2671,8 @@ impl View {
 		changed |= crate::hovercard::sync(&mut cx);
 		cx.st.force = false;
 		let mut decos = sync_caption(&mut cx);
+		// The tray first: the phone's agents controls work from its chip.
+		decos |= crate::tray::sync(&mut cx);
 		decos |= crate::agents::sync(&mut cx);
 		decos |= sync_brand(&mut cx);
 		decos |= sync_attach(&mut cx);
@@ -2967,6 +2975,9 @@ impl View {
 			}
 		}
 		if let Some(t) = crate::hovercard::tick(ui, st, now) {
+			due(t);
+		}
+		if let Some(t) = crate::tray::tick(ui, st, now) {
 			due(t);
 		}
 		next
@@ -3303,6 +3314,13 @@ impl View {
 		let rc = Rc::clone(&self.st);
 		let mut st = rc.borrow_mut();
 		kinds::web::blur(&mut st, ui, &rc)
+	}
+
+	/// Whether keyboard focus is in the tray's cards ([`crate::tray`]): the
+	/// keys they do not take go on to the program as from its composer,
+	/// which the host gives the keyboard back to.
+	pub fn tray_focused<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		crate::tray::focused(&self.st.borrow(), ui)
 	}
 
 	/// Whether one of the view's `doc` nodes is being edited with focus in

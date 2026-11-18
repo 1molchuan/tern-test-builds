@@ -18,6 +18,10 @@ versions (`src/changelog.rs`).
 - **Frame rate limit** (Settings › Advanced › Rendering › Frame rate): cap Tern at 120, 60 or 30 frames a second to use less power on fast displays
 - `tern record` records your window's session (every tab and pane, what each host sends, your scrolls, clicks and keys) into a folder until `tern record stop`, so a slowdown you hit can be played back and measured; it holds every key typed, passwords included
 
+#### omp & agent chats
+
+- **Agents and jobs tray**: omp's running subagents and background jobs show as live cards over the composer, even after the main agent stops. Click a card to look closer, double-click or press ⏎ to open it, click a count such as "2 failed" to jump to those cards, and press ←← to move through them with the keyboard
+
 ### Changed
 
 - **Graphics**: Tern draws with each system's own API directly: Metal on macOS and iOS (frames take less CPU time to draw), Direct3D 11 on Windows in place of Direct3D 12, with Vulkan and then OpenGL where Direct3D 11 has no graphics adapter (without window translucency), Vulkan or OpenGL on Linux and Android
