@@ -15,84 +15,83 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **User guide**: Help & documentation now explains using Tern: tabs and sessions, the terminal, files, Git, agents, blocks, remote hosts and phones, settings, shortcuts and troubleshooting
-- Blade templates (`.blade.php`) are highlighted, with PHP inside echoes, directives and `@php` blocks
+- **User guide**: Help & documentation now covers everyday use, from tabs and Git to agents, remote hosts and phones
+- Syntax highlighting for Laravel Blade templates
 
 #### omp & agent chats
 
-- Send selection to agent (⌥⌘L, Ctrl+Alt+Shift+L) works in Git diffs: select code or pick lines in the gutter, in changes, commits and ranges, and the agent's draft gets the file, the change and a `diff` of just those lines with their line numbers. Nothing is sent or staged
+- Send selection to agent (⌥⌘L, Ctrl+Alt+Shift+L) works in Git diffs
 
 #### Plugins
 
-- Plugin widgets can fill their hover card with rows of labels, links and buttons, like Tern's own widget cards; a button click reaches the plugin as a `widget_action` event
-- **Layout transitions**: canvases and plugin views can animate updates; give a container `transition = "layout"` and cards a `motionKey`, and a card moving between sections glides there in about 200 ms with the headers and siblings it pushes, while new cards fade in and removed ones fade out
+- **Layout transitions**: plugin views and canvases can animate updates, with cards gliding to their new place and fading in and out
+- Plugin widget hover cards can hold labels, links and buttons, like Tern's own
 
 #### Remote
 
-- Open in Default App on a file on another host downloads a copy and opens it; changes stay on this device (macOS, Windows and Linux)
+- Open in Default App works on remote files, opening a local copy
 
 #### iOS & Android
 
-- The key row (esc, tab, ctrl, alt, arrows) shows in omp chats too, each key doing what the hardware key does there
+- The key row (esc, tab, ctrl, arrows) shows in omp chats too
 
 ### Changed
 
-- Explain with AI takes the project's AGENTS.md into account, and a Copy button copies the whole explanation
-- Widget bar meters keep their width as their values change, so the bar no longer jumps when a number grows a digit
+- Explain with AI follows the project's `AGENTS.md` and has a Copy button
+- Widget bar meters keep a steady width, so the bar no longer jumps as numbers change
 
 #### Remote
 
-- When a remote host's key changes, the error names the host and its new fingerprint and gives the exact `tern remote trust` command to run on this device after checking it with `tern remote host-key` on the host
+- A changed host key error shows the new fingerprint and the `tern remote trust` command that accepts it
 
 #### Carly
 
-- Carly's voice can use your own realtime server when omp's `live.endpoint` is set, with no ChatGPT sign-in (needs an omp update)
+- Carly's voice can use your own realtime server (omp's `live.endpoint`) instead of a ChatGPT sign-in (needs an omp update)
 
 #### iOS & Android
 
-- Bars, sheets and the chat composer are opaque on Android rather than frosted: blurring what scrolls under them cost frames once the phone was warm
+- Bars, sheets and the chat composer are opaque instead of frosted on Android, for smoother scrolling
 
 ### Fixed
 
-- The pane drag grip no longer covers the first line of terminal text: it's a slim bar on the pane's top edge that grows into the handle when you point at it
-- The Git panel shows your keyboard's shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+B on Linux and Windows) instead of macOS ones, and follows your key bindings
-- An auto-hidden vertical tab column made wider by a plugin no longer hides while the pointer is still on it
-- Launching Tern no longer does nothing when the running Tern stopped responding or lost its window: the launch opens a window of its own (Linux and Windows)
-- `tern restart` closes a Tern window that stopped responding instead of counting it as restarted, and says so
-- Programs that redraw several lines in place, such as live tables and multi-line progress bars, no longer make the pane jump a row now and then
+- The pane drag grip no longer covers the first line of terminal text
+- The Git panel shows Linux and Windows shortcuts instead of macOS ones, and follows your key bindings
+- Auto-hidden vertical tabs widened by a plugin no longer hide while you point at them
+- Launching Tern no longer does nothing when the running Tern hung or lost its window (Linux and Windows)
+- `tern restart` closes a hung Tern window instead of reporting it restarted
+- Live tables and multi-line progress bars no longer make the pane jump a row
 
 #### Browser blocks
 
-- A browser block whose page crashed reloads itself instead of staying frozen until you reload it
+- A crashed page reloads itself instead of freezing the block
 
 #### Canvas blocks
 
-- Canvas text exported as SVG looks the same in every app instead of showing in another font in GIMP or Quick Look
+- Canvas text exported as SVG keeps its font in other apps
 
 #### Remote
 
-- `tern remote setup` and Set it up over SSH work for Mac hosts, reusing a Tern already in /Applications, instead of failing with "The archive has no tern/tern"
+- `tern remote setup` and Set it up over SSH no longer fail on Mac hosts
 
 #### macOS
 
-- Option+7 types `|` on German and other non-U.S. layouts (and Option+5, 6, 8 and 9 type brackets and braces) instead of switching tabs
+- Option+5 to 9 type `|`, brackets and braces on German and other non-U.S. layouts instead of switching tabs
 
 #### Linux
 
-- Start at login works: the autostart entry is valid again, and a broken one is repaired the next time Tern starts
-- Clicking Open on a notification brings Tern forward again, and notifications no longer leave `notify-send` and `gdbus` processes running after Tern closes
+- Start at login works again
+- Clicking Open on a notification brings Tern forward again, and notifications leave no processes behind
 
 #### Windows
 
-- Video and audio previews in files and chats play when ABKit is installed, instead of saying the page can't show the file
+- Video and audio previews in files and chats play instead of showing an error
 
 #### iOS & Android
 
-- Saved hosts can be forgotten even when not connected (swipe or long press), and a host refused because its key changed offers Trust new key…, showing the new fingerprint first
-- Picking an answer in an omp question on the phone shows Add note again, and omp's Note button stays when there's nowhere to put it
-- Tapping Submit while the keyboard is still composing a word no longer drops it (a one-word password arrived empty), and password fields show that word as dots and bring up the keyboard's password layout
-- A flick scrolls a terminal or a chat on every frame: on a 120 Hz screen it moved on every other one
-- Flicking away from the end of a long chat, or back to it, no longer skips frames
+- Saved hosts can be forgotten while disconnected, and a host whose key changed offers Trust new key…
+- Add note shows again after picking an answer to an omp question
+- Tapping Submit mid-word no longer drops the word, which left one-word passwords empty
+- Flick scrolling in terminals and chats no longer skips frames on 120 Hz screens
 
 ## 0.9.26
 
