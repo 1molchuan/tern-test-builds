@@ -295,7 +295,7 @@ With the `tray` feature, a `col` in the `dock` with `role:"omp.tray"` is a
 row of cards joined to the top of the composer, one per piece of running
 work (omp's subagents and background jobs). You send the data and the
 words; Tern owns how they show: the cards' widths and paging, scrolling,
-the selection, the display order and keyboard movement. Send it right after
+the selection and keyboard movement; the cards show in the order you send them. Send it right after
 the dock's status row (`role:"omp.hud.activity"`), which becomes the tray's
 header, and give it `hidden:true` while it has no cards. Whatever you dock
 between the tray and the composer (a queue of pending messages) shows above
@@ -308,7 +308,7 @@ queued or failed item. Tern lets `main` settle before it switches (a quarter
 second before the cards come in, nearly a second before they fold), and
 the user brings the cards in at any time with your `focus` bump (omp's ←←)
 or a click on the dots; they stay while the user is in them. In a short
-pane the cards shrink to one line showing the latest card, then to the
+pane the cards shrink to one line showing the selected card, then to the
 dots, so the transcript keeps 200 px. On a phone the tray is a chip that
 opens the agents hub (`agents.open`) and lists the agents to jump to when
 held.
@@ -331,7 +331,7 @@ above the agent (`omp.composer.crumb`).
 | Node | Kind | Props and children |
 | --- | --- | --- |
 | `omp.tray` | `col` | `main` (`working`, `waiting`, `idle`: what your main agent does; absent reads as `idle`), `quiet` (`true` while no item is queued, running or failed), `focus` (a number: bump it to move keyboard focus into the cards; the first value is not a request), `peek` (the `ref` of the card the `omp.tray.peek` child belongs to). Children: the cards, then at most one `omp.tray.peek`. |
-| `omp.tray.card` | `col` | `item` (`agent`, `job` or `done`), `ref` (the id the events carry), `status` (`queued`, `running`, `done`, `failed`, `stopped`), `tone`, `acted` (agents: ms since the epoch of the last operation), `look` (`false` when its closer look would add nothing to its face: nothing expands for it and a click opens it), `aria` (the card's spoken label). Children: `omp.tray.head` (`omp.tray.dot`, `omp.tray.name`, `omp.tray.unread`, `omp.tray.id`, `omp.tray.time`, then an agent's `omp.tray.tools` once it has progress: a `row` of a `text` (a dim `/` and the tool count) and an `icon` named `gear`, drawn against the time), then an agent's `omp.tray.doing` and `omp.tray.meta` (`omp.tray.model`, and `omp.tray.stats` with its context share or token count when known), a job's `omp.tray.glance` row (`omp.hud.glance`, `omp.hud.spark`, `omp.tray.stage`) or `omp.tray.out`, the done card's `omp.tray.doing`. |
+| `omp.tray.card` | `col` | `item` (`agent`, `job` or `done`), `ref` (the id the events carry), `status` (`queued`, `running`, `done`, `failed`, `stopped`), `tone`, `acted` (agents: ms since the epoch of the last operation; Tern does not use it), `look` (`false` when its closer look would add nothing to its face: nothing expands for it and a click opens it), `aria` (the card's spoken label). Children: `omp.tray.head` (`omp.tray.dot`, `omp.tray.name`, `omp.tray.unread`, `omp.tray.id`, `omp.tray.time`, then an agent's `omp.tray.tools` once it has progress: a `row` of a `text` (a dim `/` and the tool count) and an `icon` named `gear`, drawn against the time), then an agent's `omp.tray.doing` and `omp.tray.meta` (`omp.tray.model`, and `omp.tray.stats` with its context share or token count when known), a job's `omp.tray.glance` row (`omp.hud.glance`, `omp.hud.spark`, `omp.tray.stage`) or `omp.tray.out`, the done card's `omp.tray.doing`. |
 | `omp.tray.peek` | `col` | `ref`. The closer look at one card, sent after `tray.peek` asks for it: `omp.tray.peek.head` (dot, name, `omp.tray.peek.meta`, time, then `button`s), `omp.tray.peek.task`, an agent's `omp.tray.tail` of `omp.tray.ev` rows (`state`: `ok`, `err`, `run`), a job's widget and `omp.tray.out`, or the done card's `omp.tray.done` list: an `omp.tray.done.item` row per finished agent (`ref`, `status`: `done`, `failed` or `stopped`, which colors its dot, `actions.click` when it can be opened; children a dot, `omp.tray.name`, `omp.tray.line`, `omp.tray.meta`), then an optional `omp.tray.done.more` text. ↑/↓ and ⏎ walk and open its rows. |
 
 What the user does arrives as actions on the `omp.tray` node

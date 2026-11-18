@@ -3,15 +3,12 @@
 //! joined to the top of the composer, one `omp.tray.card` each, under the
 //! dock's status row (`omp.hud.activity`), which becomes its header.
 //!
-//! The program sends the data and the words; the tray owns how they show:
-//! the cards' widths and paging, scrolling, the selection and keyboard
-//! movement, and their display order. `omp.tray` (a `col`) draws its own
-//! children ([`crate::kinds::Children::Own`]): the document's reconciler,
-//! which puts a slot's children back in document order on every sync, never
-//! touches them, and the tray places the cards in its own order
-//! ([`Tray::order`]: the document's, each new card after its document
-//! predecessor), so a local order survives every sync and the DOM (what
-//! assistive technology reads) runs in the order shown.
+//! The program sends the data, the words and the cards' order; the tray
+//! owns how they show: the cards' widths and paging, scrolling, the
+//! selection and keyboard movement. `omp.tray` (a `col`) draws its own
+//! children ([`crate::kinds::Children::Own`]): the cards into its row, in
+//! the document's order (a card's `acted` is not read), its closer look
+//! into the panel.
 //!
 //! DOM: `div.sf-col.sf-tray[data-role=omp.tray][.over][.more-l][.more-r]
 //! [.peek][.free][.closed][.off] > [div.sf-tray-peek (the `omp.tray.peek`
@@ -71,24 +68,8 @@
 //! it is queued or runs, or Dismiss once it settled (`tray.open`,
 //! `tray.stop`, `tray.dismiss` with its `ref`); the done card has none.
 //!
-//! Reorder at rest ([`Tray::note`], [`tick`]): the agent that acted last
-//! comes first. A card's `acted` changing (or a new agent's arriving) is
-//! buffered on the document clock; once [`BUFFER_MS`] passed since the
-//! first buffered change and [`FLOOR_MS`] since the last reorder, every
-//! agent that acted in the last buffered second comes to the front, most
-//! recent first, the rest keeping their order (the done card and the jobs
-//! never move: the agents trade the slots agents hold). Nothing slides:
-//! in each visible slot that changes hands the card's lines fade out where
-//! they stand ([`OUT_MS`]), the order changes, and the new card's lines fade
-//! in ([`IN_MS`]; an agent that just acted settles from [`RISE_PX`] above
-//! over [`ACTOR_MS`]), slots staggered [`STAGGER_MS`] left to right. Only the
-//! lines animate, only opacity and a vertical translate: the cards' boxes,
-//! hairlines and the selection's tint and bar stay put (`.deal` holds their
-//! transitions for the landing). At rest the row is scrolled home; after
-//! an interaction it glides home first. Interacting freezes the
-//! order; a reorder caught mid-fade by one is dropped, its lines restored
-//! and its actors buffered for the next. Under reduced motion the order
-//! changes at once.
+//! At rest the row is scrolled home; after an interaction it glides home
+//! first ([`tick`]).
 //!
 //! When it shows cards: while omp's main agent waits on its agents or jobs
 //! or has yielded (the tray's `main` prop: `waiting`, `idle`, absent), or
@@ -119,9 +100,9 @@
 //! scrubber segment carry `.viewed` (the header's amber, an eye before the
 //! name, a title saying what that means), the selection rests on it and
 //! the row rests on its page; viewing starting or moving selects it and
-//! centres it, and the one-line tier shows it instead of following the
-//! latest agent. While it shows as a card (the full or the one-line tier)
-//! and the header names no levels between it and the main session (no
+//! centres it, the one-line tier's line with it. While it shows as a card
+//! (the full or the one-line tier) and the header names no levels between
+//! it and the main session (no
 //! `omp.composer.crumb`, the only place a nested agent's lineage shows) the
 //! dock carries `.sf-tray-viewed`, which hides the header: the card says
 //! it instead.
@@ -133,9 +114,8 @@
 //! transcript keeps 200px). `full` (`.tier-full`, `room ≥ 102`) is the
 //! above; `row` (`room ≥ 54`) one 28px line under the header showing the
 //! selected card's dot, name, `tool · text`, elapsed and its index
-//! (`.sf-tray-idx`), following the agent that acted last (at most every
-//! [`FLOOR_MS`]) until the user touches it, the wheel and ←/→ rolling
-//! through the cards, a click or ⏎ opening; `dots` no tray surface: the
+//! (`.sf-tray-idx`), the wheel and ←/→ rolling through the cards, a click
+//! or ⏎ opening; `dots` no tray surface: the
 //! composer and its context line as without a tray, and in the status row
 //! (`.sf-tray-dotted`), before its todo,
 //! `span.sf-deco.sf-tray-dots > [i.sf-tray-pip[data-status]…,
@@ -166,14 +146,12 @@
 //! program as from its composer, focus going back there
 //! ([`crate::View::tray_focused`]).
 
-use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
 use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, HasUi, Key, NodeId, PointerType, ScrollBehavior, ScrollBlock, Tag, Ui,
-	anim::{AnimId, Fill, KeyframeSpec, Timing},
-	css::{Keyword, Length, Property, TimingFunction},
+	css::{Keyword, Length, Property},
 };
 
 use crate::{
@@ -217,20 +195,6 @@ pub const REST_MS: f64 = 1200.0;
 pub const TOUCH_MS: f64 = 4000.0;
 /// How long (ms) a run of wheel steps keeps counting from where it began.
 const WHEEL_RUN_MS: f64 = 260.0;
-/// How long (ms) the agents' operations are gathered before a reorder.
-pub const BUFFER_MS: f64 = 1000.0;
-/// The least time (ms) between two reorders.
-pub const FLOOR_MS: f64 = 3000.0;
-/// A reorder's old lines fading out (ms).
-pub const OUT_MS: f64 = 110.0;
-/// A reorder's new lines fading in (ms).
-pub const IN_MS: f64 = 220.0;
-/// An agent that just acted settling in (ms).
-pub const ACTOR_MS: f64 = 280.0;
-/// How far above (px) an agent that just acted settles from.
-pub const RISE_PX: f32 = 5.0;
-/// The delay (ms) between slots rolling in, left to right.
-pub const STAGGER_MS: f64 = 30.0;
 /// How often (ms) the glide home is checked on.
 const GLIDE_POLL_MS: f64 = 50.0;
 /// How far inside the tray's sides (CSS px) the context line runs: clear of
@@ -378,26 +342,12 @@ struct Card {
 	look:   bool,
 }
 
-/// A reorder whose old lines are fading out.
-struct Deal {
-	/// The cards' node ids in the order it lands in.
-	order:    Vec<String>,
-	/// The agents it brings to the front.
-	promoted: Vec<String>,
-	/// When the order changes (ms).
-	at:       f64,
-	/// The fades out, ended when it lands or is dropped.
-	outs:     Vec<AnimId>,
-}
-
 /// A drawn tray (see the module docs).
 #[derive(Default)]
 pub struct Tray {
 	/// What [`build`] made.
 	dom:         Option<Dom>,
-	/// The cards' node ids in display order.
-	order:       Vec<String>,
-	/// The cards, in display order.
+	/// The cards, in the document's order.
 	cards:       Vec<Card>,
 	/// The scrubber's segments, one per card.
 	segs:        Vec<NodeId>,
@@ -433,30 +383,10 @@ pub struct Tray {
 	/// The selection and the row went back to rest since the last
 	/// interaction.
 	rested:      bool,
-	/// Each card's `acted` as last seen.
-	acted:       FxHashMap<String, f64>,
-	/// The agents whose operations wait for a reorder, with when each
-	/// arrived (ms).
-	buffer:      FxHashMap<String, f64>,
-	/// When the first buffered operation arrived (ms).
-	buffered:    Option<f64>,
-	/// When the latest one did (ms).
-	latest:      f64,
-	/// When the order last changed (ms).
-	reflowed:    Option<f64>,
-	/// The reorder under way.
-	dealing:     Option<Deal>,
-	/// Until when a landed reorder's lines roll in (ms): `.deal` holds the
-	/// cards' transitions meanwhile.
-	deal_until:  Option<f64>,
 	/// The row glides home.
 	gliding:     bool,
 	/// The tier the pane has room for ([`fit`]).
 	tier:        Tier,
-	/// The row tier follows the agent that acted last, until the user
-	/// touches it; when it last moved (ms).
-	follow:      bool,
-	followed:    Option<f64>,
 	/// The dots tier's dots, each with its card's index.
 	dotted:      Vec<(NodeId, usize)>,
 	/// Cards past [`MAX_DOTS`] that the `…` stands for.
@@ -632,91 +562,6 @@ impl Tray {
 			.filter(|&t| t > now)
 			.reduce(f64::max)
 	}
-
-	/// Takes the cards' `acted` (`(node id, acted)` for the agents): one
-	/// that changed, or a new agent's, waits for a reorder from `now`; the
-	/// first time (`first`) only records them.
-	fn note(&mut self, acted: &[(String, f64)], now: f64, first: bool) {
-		self
-			.acted
-			.retain(|id, _| acted.iter().any(|(a, _)| a == id));
-		self
-			.buffer
-			.retain(|id, _| acted.iter().any(|(a, _)| a == id));
-		for (id, at) in acted {
-			if self.acted.get(id) == Some(at) {
-				continue;
-			}
-			self.acted.insert(id.clone(), *at);
-			if first {
-				continue;
-			}
-			self.buffered.get_or_insert(now);
-			self.latest = now;
-			self.buffer.insert(id.clone(), now);
-		}
-		if self.buffer.is_empty() {
-			self.buffered = None;
-		}
-	}
-
-	/// When the buffered operations may reorder the cards (ms).
-	fn ready(&self) -> Option<f64> {
-		let at = self.buffered? + BUFFER_MS;
-		Some(self.reflowed.map_or(at, |r| at.max(r + FLOOR_MS)))
-	}
-
-	/// The order the buffered operations ask for: every agent that acted in
-	/// the last buffered second at the front, most recent first, the rest
-	/// keeping theirs; the agents trade the slots agents hold. Also the
-	/// agents brought forward.
-	fn reordered(&self) -> (Vec<String>, Vec<String>) {
-		let cutoff = self.latest - BUFFER_MS;
-		let agents: Vec<&String> = self
-			.order
-			.iter()
-			.filter(|id| self.cards.iter().any(|c| c.agent && c.id == **id))
-			.collect();
-		let mut front: Vec<String> = agents
-			.iter()
-			.filter(|id| self.buffer.get(**id).is_some_and(|&t| t > cutoff))
-			.map(|id| (*id).clone())
-			.collect();
-		let acted = |id: &String| self.acted.get(id).copied().unwrap_or(f64::MIN);
-		front.sort_by(|a, b| acted(b).total_cmp(&acted(a)));
-		let mut agent_order = front.clone();
-		agent_order.extend(agents.into_iter().filter(|id| !front.contains(id)).cloned());
-		let mut next = agent_order.into_iter();
-		let order = self
-			.order
-			.iter()
-			.map(|id| {
-				if self.cards.iter().any(|c| c.agent && c.id == *id) {
-					next.next().unwrap_or_else(|| id.clone())
-				} else {
-					id.clone()
-				}
-			})
-			.collect();
-		(order, front)
-	}
-
-	/// Puts the cards in display order: the ones it knows keep theirs, a new
-	/// one goes after its predecessor in `doc` (first when it has none).
-	fn merge(&mut self, doc: &[String]) {
-		self.order.retain(|id| doc.contains(id));
-		for (i, id) in doc.iter().enumerate() {
-			if self.order.contains(id) {
-				continue;
-			}
-			let at = doc[..i]
-				.iter()
-				.rev()
-				.find_map(|prev| self.order.iter().position(|o| o == prev))
-				.map_or(0, |p| p + 1);
-			self.order.insert(at, id.clone());
-		}
-	}
 }
 
 /// The tray `id`'s state, when drawn.
@@ -728,7 +573,7 @@ fn tray_mut<'s>(st: &'s mut State, id: &str) -> Option<&'s mut Tray> {
 }
 
 /// Builds or patches the tray (see the module docs): places its cards in
-/// display order and its closer look in the panel, keeps the selection
+/// the document's order and its closer look in the panel, keeps the selection
 /// and moves focus into the row on a new `focus`.
 pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let id = node.id().to_owned();
@@ -752,32 +597,26 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		}
 	}
 	let t = m.state::<Tray>();
-	t.merge(&cards);
 	let Some((strip, panel)) = t.dom.as_ref().map(|d| (d.strip, d.peek)) else {
 		return;
 	};
-	let order = t.order.clone();
-	let mut kids = Vec::with_capacity(order.len() + 1);
-	let mut drawn = Vec::with_capacity(order.len());
-	let mut acted = Vec::new();
-	for cid in &order {
-		let Some(el) = cx.child(cid) else { continue };
-		let Some(card) = doc.get(cid) else { continue };
+	let mut kids = Vec::with_capacity(cards.len() + 1);
+	let mut drawn = Vec::with_capacity(cards.len());
+	for cid in cards {
+		let Some(el) = cx.child(&cid) else { continue };
+		let Some(card) = doc.get(&cid) else { continue };
 		let cp = Props(card.props());
 		let agent = cp.str("item").unwrap_or("agent") == "agent";
-		if agent && let Some(at) = cp.num("acted") {
-			acted.push((cid.clone(), at));
-		}
+		kids.push(cid.clone());
 		drawn.push(Card {
-			id: cid.clone(),
-			r#ref: cp.str("ref").unwrap_or(cid).to_owned(),
+			r#ref: cp.str("ref").unwrap_or(&cid).to_owned(),
 			status: cp.str("status").unwrap_or("running").to_owned(),
 			name: card_name(doc, card),
 			el,
 			agent,
 			look: cp.bool("look") != Some(false),
+			id: cid,
 		});
-		kids.push(cid.clone());
 	}
 	let peek_el = peek.and_then(|n| {
 		let el = cx.child(n.id())?;
@@ -831,10 +670,6 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	t.phone = phone;
 	arrange(ui, t, strip);
 	chip(ui, t);
-	t.note(&acted, now, pass.first);
-	if let Some(at) = t.ready() {
-		ui.wake_at(at);
-	}
 	// The closer look the program sent: its card is the selection, and the
 	// panel opens when there is room for it.
 	let peek_ref = peek_el
@@ -1418,9 +1253,6 @@ fn hover<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, which: usize, ev:
 	let Some(t) = tray_mut(st, id) else { return };
 	let was = t.hover.iter().any(|&h| h);
 	t.hover[which] = on;
-	if on && t.tier == Tier::Row {
-		t.follow = false;
-	}
 	if was && !t.hover.iter().any(|&h| h) {
 		t.resume_at = now + REST_MS;
 		ui.wake_at(t.resume_at);
@@ -1520,11 +1352,6 @@ fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event)
 	let n = t.cards.len();
 	let at = t.sel_index();
 	let line = t.tier != Tier::Full;
-	t.follow = false;
-	// The user is picking: a reorder under way must not move the cards
-	// under the selection, even for the frame until the next tick.
-	let now = ui.now;
-	drop_deal(ui, t, now);
 	let key = match press.key {
 		Key::Up if line => Key::Left,
 		Key::Down if line => Key::Right,
@@ -1782,14 +1609,13 @@ fn wheel<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, ev: &mut Event) {
 }
 
 /// A wheel over the row tier's line: it rolls through the cards, one per
-/// [`WHEEL_STEP`] px, and stops following the latest.
+/// [`WHEEL_STEP`] px.
 fn roll<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, ev: &mut Event, d: f32) {
 	if t.cards.is_empty() {
 		return;
 	}
 	ev.prevent();
 	ev.stop();
-	t.follow = false;
 	let now = ui.now;
 	if now - t.wheel.2 > WHEEL_RUN_MS {
 		t.wheel = (0.0, None, now);
@@ -2412,15 +2238,10 @@ fn style_head<A: 'static>(ui: &mut Ui<A>, t: &Tray) {
 }
 
 /// Moves the tray to tier `tier`: the header joins it but in the dots tier,
-/// which draws its dots in the header instead; the row tier starts
-/// following the latest agent; a reorder under way and the floating card
-/// end.
+/// which draws its dots in the header instead; the floating card ends.
 fn set_tier<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, tier: Tier) {
 	let now = ui.now;
-	drop_deal(ui, t, now);
 	t.tier = tier;
-	t.follow = tier == Tier::Row;
-	t.followed = None;
 	t.float_open = false;
 	t.float_close = None;
 	t.rested = false;
@@ -2672,162 +2493,8 @@ fn arrange<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, strip: NodeId) {
 	sync_dots(ui, t);
 }
 
-/// Whether motion is reduced for the tray's element `el`.
-fn still<A: 'static>(ui: &Ui<A>, el: NodeId) -> bool {
-	ui.reduced_motion || ui.ancestors(el).any(|a| ui.has_class(a, "sf-still"))
-}
-
-/// The slots the row shows at rest ([`Tray::home`]): a page, or every card
-/// that fits.
-fn shown_slots(t: &Tray) -> std::ops::Range<usize> {
-	if !t.over {
-		return 0..t.cards.len();
-	}
-	let first = t.viewed_card().map_or(0, |i| centred(t, i));
-	first..(first + t.per.max(1)).min(t.cards.len())
-}
-
-/// A card's lines (the element's children: head, doing, meta…).
-fn lines<A: 'static>(ui: &Ui<A>, el: NodeId) -> Vec<NodeId> {
-	ui.children(el).to_vec()
-}
-
-/// One keyframe of `props`.
-fn frame(props: &[(Property, &str)]) -> KeyframeSpec {
-	KeyframeSpec {
-		offset: None,
-		easing: None,
-		props:  props.iter().map(|(p, v)| (*p, (*v).to_owned())).collect(),
-	}
-}
-
-/// The first half of a reorder to `order`: in every shown slot about to
-/// hold another card, that card's lines fade out where they stand.
-fn roll_out<A: 'static>(ui: &mut Ui<A>, t: &Tray, order: &[String]) -> Vec<AnimId> {
-	let mut outs = Vec::new();
-	let ease_out = TimingFunction::CubicBezier(0.0, 0.0, 0.58, 1.0);
-	for slot in shown_slots(t) {
-		let c = &t.cards[slot];
-		if order.get(slot) == Some(&c.id) {
-			continue;
-		}
-		for line in lines(ui, c.el) {
-			outs.push(ui.animate(
-				line,
-				vec![frame(&[(Property::Opacity, "1")]), frame(&[(Property::Opacity, "0")])],
-				Timing {
-					duration: OUT_MS,
-					easing: ease_out,
-					fill: Fill::Forwards,
-					..Timing::default()
-				},
-			));
-		}
-	}
-	outs
-}
-
-/// The second half: the order changes in place, and in every shown slot
-/// that changed hands the new card's lines come in, left to right; an
-/// agent that just acted settles from just above. Returns when the last
-/// line has landed (ms).
-fn roll_in<A: 'static>(
-	ui: &mut Ui<A>,
-	t: &Tray,
-	before: &[String],
-	promoted: &[String],
-	now: f64,
-) -> f64 {
-	let mut end = now;
-	let mut n = 0.0;
-	for slot in shown_slots(t) {
-		let c = &t.cards[slot];
-		if before.get(slot) == Some(&c.id) {
-			continue;
-		}
-		let actor = promoted.contains(&c.id);
-		let (from, duration) = if actor {
-			(format!("translateY(-{RISE_PX}px)"), ACTOR_MS)
-		} else {
-			(String::from("none"), IN_MS)
-		};
-		let delay = STAGGER_MS * n;
-		n += 1.0;
-		for line in lines(ui, c.el) {
-			ui.animate(
-				line,
-				vec![
-					frame(&[(Property::Opacity, "0"), (Property::Transform, &from)]),
-					frame(&[(Property::Opacity, "1"), (Property::Transform, "none")]),
-				],
-				Timing {
-					duration,
-					delay,
-					easing: stencil_kit::motion::OUT,
-					fill: Fill::Backwards,
-					..Timing::default()
-				},
-			);
-		}
-		end = end.max(now + delay + duration);
-	}
-	end
-}
-
-/// Drops the reorder under way (the user arrived): its lines come back and
-/// its agents wait for the next one.
-fn drop_deal<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, now: f64) {
-	let Some(deal) = t.dealing.take() else { return };
-	for id in deal.outs {
-		ui.anim_cancel(id);
-	}
-	for agent in deal.promoted {
-		t.buffer.insert(agent, t.latest);
-	}
-	t.buffered.get_or_insert(now);
-}
-
-/// Lands the reorder under way: the cards take its order where they stand.
-fn land<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, now: f64) {
-	let Some(deal) = t.dealing.take() else { return };
-	for id in deal.outs {
-		ui.anim_cancel(id);
-	}
-	let before: Vec<String> = t.cards.iter().map(|c| c.id.clone()).collect();
-	reorder(ui, t, deal.order);
-	t.reflowed = Some(now);
-	if still(ui, t.dom.as_ref().map_or(ui.body(), |d| d.root)) {
-		return;
-	}
-	let end = roll_in(ui, t, &before, &deal.promoted, now);
-	if let Some(root) = t.dom.as_ref().map(|d| d.root) {
-		ui.add_class(root, "deal");
-	}
-	t.deal_until = Some(end);
-}
-
-/// Puts the cards in `order` (node ids; any it misses keep theirs, after).
-fn reorder<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, order: Vec<String>) {
-	let mut cards = std::mem::take(&mut t.cards);
-	let mut sorted = Vec::with_capacity(cards.len());
-	for id in &order {
-		if let Some(i) = cards.iter().position(|c| c.id == *id) {
-			sorted.push(cards.remove(i));
-		}
-	}
-	sorted.append(&mut cards);
-	t.order = sorted.iter().map(|c| c.id.clone()).collect();
-	t.cards = sorted;
-	t.sel = t.rest_card();
-	if let Some(strip) = t.dom.as_ref().map(|d| d.strip) {
-		arrange(ui, t, strip);
-	}
-	draw(ui, t);
-}
-
-/// The order at rest (see the module docs): lands or starts a reorder the
-/// buffered operations ask for once the row is home. Returns when it next
-/// needs a call.
+/// The row at rest: it glides home ([`Tray::home`]) once the user left it.
+/// Returns when it next needs a call.
 fn rest<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, now: f64) -> Option<f64> {
 	let strip = t.dom.as_ref()?.strip;
 	let home = t.home().min(ui.max_scroll(strip)[0]);
@@ -2839,37 +2506,13 @@ fn rest<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, now: f64) -> Option<f64> {
 		return Some(now + GLIDE_POLL_MS);
 	}
 	t.gliding = false;
-	if let Some(deal) = &t.dealing {
-		if now < deal.at {
-			return Some(deal.at);
-		}
-		land(ui, t, now);
-		return t.deal_until;
-	}
-	let ready = t.ready()?;
-	if now < ready {
-		return Some(ready);
-	}
-	let (order, promoted) = t.reordered();
-	t.buffer.clear();
-	t.buffered = None;
-	if order == t.order {
-		return None;
-	}
-	if still(ui, strip) || t.tier != Tier::Full {
-		reorder(ui, t, order);
-		t.reflowed = Some(now);
-		return None;
-	}
-	let outs = roll_out(ui, t, &order);
-	let at = now + OUT_MS;
-	t.dealing = Some(Deal { order, promoted, at, outs });
-	Some(at)
+	None
 }
 
-/// Follows the clock: when the interaction ends the selection goes back to
-/// the first card and the row to its start. Returns when it next needs a
-/// call.
+/// Follows the clock: the cards come and fold with the main agent, the
+/// holds end, and when the interaction ends the selection goes back to
+/// where it rests ([`Tray::rest_card`]) and the row home. Returns when it
+/// next needs a call.
 pub fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64> {
 	let id = st.tray.clone()?;
 	let t = tray_mut(st, &id)?;
@@ -2879,16 +2522,6 @@ pub fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64>
 			next = Some(next.map_or(at, |n: f64| n.min(at)));
 		}
 	};
-	if let Some(until) = t.deal_until {
-		if now >= until {
-			t.deal_until = None;
-			if let Some(root) = t.dom.as_ref().map(|d| d.root) {
-				ui.remove_class(root, "deal");
-			}
-		} else {
-			due(Some(until));
-		}
-	}
 	if let Some(at) = t.float_close {
 		if now >= at {
 			t.float_close = None;
@@ -2935,7 +2568,6 @@ pub fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64>
 	}
 	if t.interacting(ui, now) {
 		t.rested = false;
-		drop_deal(ui, t, now);
 		if t.gliding {
 			// The user took the row over: the glide home stops where it is.
 			t.gliding = false;
@@ -2947,13 +2579,6 @@ pub fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64>
 		due(t.rest_at(now));
 		return next;
 	}
-	if t.tier == Tier::Row {
-		// One line follows the latest agent instead of reordering.
-		t.buffer.clear();
-		t.buffered = None;
-		due(follow(ui, t, now));
-		return next;
-	}
 	if !t.rested {
 		t.rested = true;
 		t.sel = t.rest_card();
@@ -2961,64 +2586,6 @@ pub fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64>
 	}
 	due(rest(ui, t, now));
 	next
-}
-
-/// The row tier at rest: its line shows the viewed agent's card while the
-/// user views one, else the agent that acted last, moving at most every
-/// [`FLOOR_MS`], until the user touches it (then the line stays where they
-/// left it). Returns when it next needs a call.
-fn follow<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, now: f64) -> Option<f64> {
-	if !t.follow {
-		if t.sel_index().is_none() {
-			t.sel = t.rest_card();
-			draw(ui, t);
-		}
-		return None;
-	}
-	if let Some(i) = t.viewed_card() {
-		if t.sel_index() != Some(i) {
-			t.sel = Some(t.cards[i].id.clone());
-			draw(ui, t);
-		}
-		return None;
-	}
-	let latest = t
-		.cards
-		.iter()
-		.filter(|c| c.agent)
-		.max_by(|a, b| {
-			let at = |c: &Card| t.acted.get(&c.id).copied().unwrap_or(f64::MIN);
-			at(a).total_cmp(&at(b))
-		})
-		.or_else(|| t.cards.first())
-		.map(|c| c.id.clone());
-	if latest.is_none() || latest == t.sel {
-		return None;
-	}
-	if let Some(at) = t.followed.map(|f| f + FLOOR_MS).filter(|&at| now < at) {
-		return Some(at);
-	}
-	let first = t.followed.is_none();
-	t.followed = Some(now);
-	t.sel = latest;
-	draw(ui, t);
-	// The new line comes in where the old one was, from just below.
-	if !first
-		&& let Some(i) = t.sel_index()
-		&& !still(ui, t.cards[i].el)
-	{
-		for line in lines(ui, t.cards[i].el) {
-			ui.animate(
-				line,
-				vec![
-					frame(&[(Property::Opacity, "0"), (Property::Transform, "translateY(4px)")]),
-					frame(&[(Property::Opacity, "1"), (Property::Transform, "none")]),
-				],
-				Timing { duration: 200.0, easing: stencil_kit::motion::OUT, ..Timing::default() },
-			);
-		}
-	}
-	None
 }
 
 /// Whether keyboard focus is in tray `id`'s row.

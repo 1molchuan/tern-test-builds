@@ -474,10 +474,6 @@
 	.sf-tray-card:not([data-look='false']):is(:hover, [aria-selected='true']) > .sf-tray-cue {
 		opacity: 1;
 	}
-	/* a reorder lands in place: the selection's tint changes card without fading across slots */
-	&.deal .sf-tray-card {
-		transition: none;
-	}
 	.sf-tray-strip:focus-visible .sf-tray-card[aria-selected='true'] {
 		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 50%);
 		&.viewed {

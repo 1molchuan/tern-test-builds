@@ -870,7 +870,7 @@ fn on_one_line_the_viewed_agents_card_stays_on_the_line() {
 	p.frame(json!([["set", "a", {"acted": 5_000.0}], ["set", "b", {"acted": 6_000.0}]]));
 	p.sync();
 	for _ in 0..4 {
-		later(&mut p, tray::FLOOR_MS);
+		later(&mut p, 3000.0);
 	}
 	assert_eq!(selected(&p).as_deref(), Some("c"), "not the agent that acted last");
 }
@@ -1152,4 +1152,60 @@ fn narrow_cards_give_up_their_clocks_second_unit_and_the_gear_before_the_name() 
 	tight.now += 60_000.0;
 	tight.view.tick(&mut tight.app.ui, tight.now);
 	assert_eq!(text(&tight, "t0.time"), "48m", "and it keeps counting in one unit");
+}
+
+/// The cards' ids in the order shown.
+fn order(p: &Pane) -> Vec<String> {
+	let ui = &p.app.ui;
+	ui.children(strip(p))
+		.iter()
+		.filter_map(|&c| {
+			ui.attr(c, "data-id")
+				.and_then(|v| v.text())
+				.map(|s| s.into_owned())
+		})
+		.collect()
+}
+
+/// The scrubber's segments' states, left to right.
+fn segments(p: &Pane) -> Vec<String> {
+	let ui = &p.app.ui;
+	ui.query_all(".sf-tray-segs > i")
+		.expect("selector")
+		.into_iter()
+		.map(|s| {
+			ui.attr(s, "data-status")
+				.and_then(|v| v.text())
+				.map(|v| v.into_owned())
+				.unwrap_or_default()
+		})
+		.collect()
+}
+
+#[test]
+fn the_cards_keep_omps_order_whoever_acted_last() {
+	let mut p = four();
+	room(&mut p, 400.0);
+	p.frame(json!([["set", "d", {"acted": 9_000.0}], ["set", "c", {"acted": 8_000.0}]]));
+	p.sync();
+	for _ in 0..3 {
+		later(&mut p, 2_000.0);
+	}
+	assert_eq!(order(&p), ["a", "b", "c", "d"]);
+	assert_eq!(selected(&p).as_deref(), Some("a"));
+	// A new card shows where omp put it, its segment with it.
+	p.frame(json!([["add", "e", "tray", "b", card("e", "queued")]]));
+	p.sync();
+	p.sync();
+	assert_eq!(order(&p), ["a", "e", "b", "c", "d"]);
+	assert_eq!(segments(&p), ["running", "queued", "failed", "running", "failed"]);
+	// One line: it stays on the selection whoever acts.
+	room(&mut p, 60.0);
+	assert_eq!(tier(&p), "tier-row");
+	p.frame(json!([["set", "c", {"acted": 20_000.0}]]));
+	p.sync();
+	for _ in 0..3 {
+		later(&mut p, 2_000.0);
+	}
+	assert_eq!(selected(&p).as_deref(), Some("a"), "the line does not follow the latest agent");
 }
