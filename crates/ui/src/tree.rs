@@ -378,7 +378,7 @@ impl ElementState {
 
 /// Pending work for a node, consumed by the pipeline stages.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Dirty(u8);
+pub struct Dirty(u16);
 
 impl Dirty {
 	/// Animated values changed: re-apply the animation overlay onto the base
@@ -404,6 +404,8 @@ impl Dirty {
 	/// The node and its subtree need the cascade re-run (classes, attributes,
 	/// state or inline style changed; selectors may depend on ancestors).
 	pub const STYLE: Self = Self(1);
+	/// Text changed; try replacing its shaped paragraph before laying out.
+	pub(crate) const TEXT: Self = Self(1 << 8);
 
 	/// Whether every flag in `flags` is set.
 	pub const fn contains(self, flags: Self) -> bool {
@@ -1407,10 +1409,11 @@ impl Document {
 				{
 					self.mark_style(parent);
 				}
+				self.changed_text(id);
 				if self.is_svg_content(id) {
 					self.mark_paint(id);
 				} else {
-					self.mark_layout(id);
+					self.relayout_text(id);
 				}
 			}
 			return;

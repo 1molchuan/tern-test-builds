@@ -24,6 +24,11 @@
 //! - `scroll_width`/`scroll_height` are the scrollable overflow extents
 //!   (content plus padding) of the padding box.
 //!
+//! A text-only change can replace a lone `nowrap` run without relayout
+//! when intrinsic sizes, line boxes and fragments stay the same. The
+//! text and layout revisions let consumers distinguish glyph changes
+//! from reflow.
+//!
 //! Relayout happens only when [`LayoutState::dirty`] is set; nodes flagged
 //! [`crate::Dirty::LAYOUT`] (found through
 //! [`crate::Dirty::LAYOUT_DESCENDANT`]) rebuild their converted style and
@@ -85,7 +90,7 @@ pub use stencil_layout::AvailableSpace;
 
 use self::inline::AnonBox;
 pub use self::inline::Fragments;
-use crate::{ComputedStyle, Document, NodeId, gfx::Size, text};
+use crate::{ComputedStyle, Dirty, Document, NodeId, gfx::Size, text};
 
 slotmap::new_key_type! {
 	/// Handle to an anonymous inline-formatting box.
@@ -128,6 +133,8 @@ pub struct NodeLayout {
 	/// Last layout pass that changed this node's or a descendant's geometry
 	/// or laid-out availability. Kept even when skipped contents shed state.
 	revision:          u64,
+	/// Last change to source or shaped text in this node's DOM subtree.
+	text_revision:     u64,
 	/// Internal per-node layout state.
 	data:              tree::Slot,
 }
@@ -143,6 +150,12 @@ impl NodeLayout {
 	/// `fixed`). Virtual items retain their natural in-flow measurements.
 	pub(crate) fn out_of_flow(&self) -> bool {
 		self.data.absolute || self.data.fixed
+	}
+
+	/// Whether this box holds positioned descendants whose layout origin
+	/// may be relative to a box outside it.
+	pub fn has_out_of_flow_descendants(&self) -> bool {
+		self.data.escapes
 	}
 
 	/// Resolved margins `[top, right, bottom, left]` as last laid out.
@@ -207,6 +220,16 @@ impl InlineLayout {
 		Self { paragraph, spans, origin, elements, segments, lines, placements }
 	}
 
+	/// Whether line boxes, atomic placements and inline fragments stand.
+	fn same_geometry(&self, other: &Self) -> bool {
+		self.origin == other.origin
+			&& self.spans == other.spans
+			&& self.elements == other.elements
+			&& self.lines == other.lines
+			&& self.segments == other.segments
+			&& same_line_geometry(&self.paragraph, &other.paragraph)
+	}
+
 	/// Fragments `(x, y, w, h)` of a node's inline content relative to the
 	/// owner's border box, one per line it touches, top to bottom: text nodes
 	/// and atomic boxes give their content area; inline elements the union
@@ -227,25 +250,40 @@ impl InlineLayout {
 	}
 }
 
+/// Compares line boxes, not glyphs or caret stops within a fragment.
+fn same_line_geometry(a: &text::Paragraph, b: &text::Paragraph) -> bool {
+	a.width == b.width
+		&& a.height == b.height
+		&& a.lines.len() == b.lines.len()
+		&& a.lines.iter().zip(&b.lines).all(|(a, b)| {
+			(a.y, a.height, a.baseline, a.width) == (b.y, b.height, b.baseline, b.width)
+				&& a.boxes == b.boxes
+		})
+}
+
 /// Document-wide layout state.
 #[derive(Default)]
 pub struct LayoutState {
 	/// Something needs relayout.
-	pub dirty:   bool,
+	pub dirty:     bool,
 	/// Anonymous inline boxes (runs of inline content in block/flex/grid
 	/// containers).
-	anon:        SlotMap<AnonKey, AnonBox>,
+	anon:          SlotMap<AnonKey, AnonBox>,
 	/// Relayout pass counter (stamps visited nodes).
-	pass:        u64,
+	pass:          u64,
 	/// Scratch list of dirty nodes, reused across passes.
-	dirty_nodes: Vec<NodeId>,
+	dirty_nodes:   Vec<NodeId>,
+	/// Pending text-only changes, each listed once until the next layout.
+	text_dirty:    Vec<NodeId>,
+	/// Source and shaped text changes use a separate clock from box layout.
+	text_revision: u64,
 	/// The [`text::FontSystem::cascade_generation`] the text was shaped at.
-	cascade:     u64,
+	cascade:       u64,
 	/// The viewport `[width, height]` the root was last laid out against: a
 	/// pass that finds no dirty node lays nothing out while it stands.
-	viewport:    [f32; 2],
+	viewport:      [f32; 2],
 	/// The `calc()` expressions behind converted styles' handles.
-	calcs:       convert::Calcs,
+	calcs:         convert::Calcs,
 }
 
 impl LayoutState {
@@ -308,7 +346,6 @@ pub(crate) fn sync_fonts(doc: &mut Document) {
 /// Recomputes geometry when anything is dirty; marks paint dirty for
 /// moved/resized boxes.
 pub(crate) fn layout(doc: &mut Document) {
-	doc.layout.dirty = false;
 	tree::run(doc);
 }
 
@@ -344,6 +381,51 @@ impl Document {
 	/// layout; a revision of zero means no layout has been published yet.
 	pub fn layout_revision(&self, node: NodeId) -> u64 {
 		self.nodes[node].layout.revision
+	}
+
+	/// Revision of source text or shaped paragraphs in `node`'s DOM subtree.
+	/// Use with [`Self::layout_revision`] for positions inside text; read
+	/// after flushing so the shapes match the source.
+	pub fn text_revision(&self, node: NodeId) -> u64 {
+		self.nodes[node].layout.text_revision
+	}
+
+	/// Records a source or shaped text change along the DOM ancestor chain.
+	pub(crate) fn changed_text(&mut self, node: NodeId) -> u64 {
+		self.layout.text_revision += 1;
+		let revision = self.layout.text_revision;
+		self.stamp_text(node, revision);
+		revision
+	}
+
+	/// Shares a text revision with all nodes whose inline content changed.
+	fn stamp_text(&mut self, node: NodeId, revision: u64) {
+		let mut at = Some(node);
+		while let Some(n) = at {
+			let node = &mut self.nodes[n];
+			if node.layout.text_revision >= revision {
+				break;
+			}
+			node.layout.text_revision = revision;
+			at = node.parent;
+		}
+	}
+
+	/// Defer a text change until styles are current, to see if shaping it
+	/// again leaves its geometry and the layout caches intact.
+	pub(crate) fn relayout_text(&mut self, node: NodeId) {
+		if !self.nodes[node].layout.data.visible {
+			self.mark_layout(node);
+			return;
+		}
+		self.changed(node);
+		self.mark_repaint(node);
+		let dirty = &mut self.nodes[node].dirty;
+		if !dirty.contains(Dirty::TEXT) {
+			dirty.insert(Dirty::TEXT);
+			self.layout.text_dirty.push(node);
+		}
+		self.layout.dirty = true;
 	}
 
 	/// Whether layout-dependent callbacks can read real content geometry,

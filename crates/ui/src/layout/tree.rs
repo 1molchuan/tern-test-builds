@@ -1366,40 +1366,53 @@ impl Tree<'_> {
 		let a = &mut self.doc.layout.anon[k];
 		let origin = [quantize(a.layout.location.x), quantize(a.layout.location.y + shift)];
 		let fresh = std::mem::take(&mut a.fresh);
-		let reusable = !fresh
-			&& ifcs
-				.get(index)
-				.is_some_and(|old| old.origin == origin && old.spans == a.spans);
-		let changed = !reusable
-			&& !ifcs.get(index).is_some_and(|old| {
-				old.origin == origin && old.spans == a.spans && old.paragraph == a.paragraph
-			});
+		let old = ifcs.get(index);
+		let text_changed = old.is_none_or(|old| {
+			old.spans != a.spans || (fresh && old.paragraph != a.paragraph)
+		});
+		let reusable = !text_changed
+			&& old.is_some_and(|old| old.origin == origin && old.elements == a.elements);
+		let mut changed = false;
 		if !reusable {
 			let ifc =
 				InlineLayout::new(a.paragraph.clone(), a.spans.clone(), origin, a.elements.clone());
+			changed = old.is_none_or(|old| !old.same_geometry(&ifc));
 			if index < ifcs.len() {
 				ifcs[index] = ifc;
 			} else {
 				ifcs.push(ifc);
 			}
-			self.doc.mark_moved(owner);
+			if changed {
+				self.doc.mark_moved(owner);
+				self.doc.changed_layout(owner);
+			} else {
+				self.doc.mark_repaint(owner);
+			}
 		}
-		if changed {
-			self.doc.changed_layout(owner);
-		}
+		let text_revision = text_changed.then(|| self.doc.changed_text(owner));
 		let count = self.doc.layout.anon[k].children.len();
 		for i in 0..count {
 			let c = self.doc.layout.anon[k].children[i];
-			self.emit_inline(c, owner, origin, changed);
+			self.emit_inline(c, owner, origin, changed, text_revision);
 		}
 	}
 
 	/// Output for inline-level content of an IFC owned by `owner`.
-	fn emit_inline(&mut self, c: NodeId, owner: NodeId, origin: [f32; 2], changed: bool) {
+	fn emit_inline(
+		&mut self,
+		c: NodeId,
+		owner: NodeId,
+		origin: [f32; 2],
+		changed: bool,
+		text_revision: Option<u64>,
+	) {
 		let data = &self.doc.nodes[c].layout.data;
 		let (kind, absolute, placed) = (data.kind, data.absolute, data.placed);
 		match kind {
 			Kind::Text | Kind::Inline | Kind::Contents => {
+				if let Some(revision) = text_revision {
+					self.doc.stamp_text(c, revision);
+				}
 				let nl = &mut self.doc.nodes[c].layout;
 				if changed || !nl.data.visible || nl.has_box || nl.parent != Some(owner) {
 					nl.has_box = false;
@@ -1416,7 +1429,7 @@ impl Tree<'_> {
 				let count = self.doc.nodes[c].children.len();
 				for i in 0..count {
 					let child = self.doc.nodes[c].children[i];
-					self.emit_inline(child, owner, origin, changed);
+					self.emit_inline(child, owner, origin, changed, text_revision);
 				}
 			},
 			Kind::Hidden | Kind::Marker => self.hide(c),
@@ -2674,13 +2687,71 @@ impl Tree<'_> {
 	}
 }
 
-/// A relayout pass: dirty chains from the root, then the boundaries they
-/// stopped at, then output.
+/// Whether box geometry needs processing, independently of queued text.
+fn geometry_pending(doc: &Document, viewport: [f32; 2]) -> bool {
+	let root = &doc.nodes[doc.root()];
+	doc.layout.viewport != viewport
+		|| root.layout.data.styled == 0
+		|| root.dirty.intersects(Dirty::LAYOUT | Dirty::LAYOUT_DESCENDANT)
+}
+
+/// Tries to publish new text in its existing formatting context. The
+/// owner's anonymous boxes and published IFCs are in the same order.
+fn swap_text(doc: &mut Document, node: NodeId) -> Option<NodeId> {
+	let owner = doc.nodes[node].layout.parent?;
+	let layout = &doc.nodes.get(owner)?.layout;
+	if !layout.has_box || !doc.is_attached(node) || whitespace_only(doc, &[node]) {
+		return None;
+	}
+	let (index, (&key, before)) = layout
+		.data
+		.anons
+		.iter()
+		.zip(layout.inline.iter().chain(&layout.anonymous))
+		.enumerate()
+		.find(|(_, (_, ifc))| ifc.spans == [owner, node])?;
+	let NodeKind::Text(value) = &doc.nodes[node].kind else {
+		return None;
+	};
+	let paragraph =
+		doc.layout.anon.get_mut(key)?.replace_text(&mut doc.fonts, before, node, value)?;
+	let layout = &mut doc.nodes[owner].layout;
+	let ifc = layout.inline.as_mut().unwrap_or_else(|| &mut layout.anonymous[index]);
+	ifc.paragraph = paragraph;
+	Some(owner)
+}
+
+/// Resolves pending text after restyle, before walking geometry dirt.
+fn prepare_text(doc: &mut Document, geometry_pending: bool) {
+	let mut dirty = std::mem::take(&mut doc.layout.text_dirty);
+	for node in dirty.drain(..) {
+		let Some(n) = doc.nodes.get_mut(node) else {
+			continue;
+		};
+		n.dirty.remove(Dirty::TEXT);
+		if !geometry_pending && let Some(owner) = swap_text(doc, node) {
+			doc.mark_repaint(owner);
+		} else {
+			doc.relayout(node);
+		}
+	}
+	doc.layout.text_dirty = dirty;
+}
+
+/// A relayout pass: text-only swaps, dirty chains from the root, then the
+/// boundaries they stopped at and output.
 pub(super) fn run(doc: &mut Document) {
+	let viewport = [doc.viewport.w, doc.viewport.h];
+	if !doc.layout.text_dirty.is_empty() {
+		prepare_text(doc, geometry_pending(doc, viewport));
+	}
+	doc.layout.dirty = false;
+	if !geometry_pending(doc, viewport) {
+		return;
+	}
 	let pending = prepare(doc);
 	// Nothing to lay out: what was flagged is gone or hidden since, and the
 	// root's layout answers the same viewport.
-	let viewport = [doc.viewport.w, doc.viewport.h];
 	if doc.layout.dirty_nodes.is_empty() && doc.layout.viewport == viewport {
 		return;
 	}
@@ -2816,6 +2887,66 @@ mod tests {
 		}
 		d.flush();
 		assert_eq!(incremental, geometry(d), "{what}: not what a full layout gives");
+	}
+
+	#[test]
+	fn a_tabular_clock_tick_replaces_glyphs_without_layout() {
+		let mut d = doc(concat!(
+			".dock{display:flex}.clock{flex:none;white-space:nowrap;",
+			"font:14px/20px monospace;font-variant-numeric:tabular-nums}",
+		));
+		let body = d.body();
+		let dock = el(&mut d, body, Tag::Div, "dock");
+		let clock = el(&mut d, dock, Tag::Span, "clock");
+		let node = d.append_text(clock, "12.3s");
+		d.flush();
+		d.take_flush_times();
+		let boxes = d.layout_revision(dock);
+		let text = d.text_revision(dock);
+		let old = super::super::inline_layout(&d, node).unwrap().1.paragraph.clone();
+
+		d.set_text(clock, "12.4s");
+		assert!(d.needs_flush());
+		d.flush();
+		let work = d.take_flush_times();
+		assert_eq!((work.laid_out, work.emitted), (0, 0));
+		assert_eq!(d.layout_revision(dock), boxes);
+		assert!(d.text_revision(dock) > text);
+		assert_ne!(super::super::inline_layout(&d, node).unwrap().1.paragraph, old);
+		assert_current(&mut d, "a clock tick swapped its paragraph");
+
+		d.set_text(clock, "9.9s");
+		d.flush();
+		d.take_flush_times();
+		let boxes = d.layout_revision(dock);
+		let size = d.box_size(clock);
+		d.set_text(clock, "10.0s");
+		d.flush();
+		let work = d.take_flush_times();
+		assert!(work.laid_out > 0 && work.emitted > 0);
+		assert!(d.layout_revision(dock) > boxes);
+		assert!(d.box_size(clock).w > size.w);
+		assert_current(&mut d, "a clock tick changed width");
+	}
+
+	#[test]
+	fn a_glyph_change_during_layout_does_not_change_the_geometry_revision() {
+		let mut d = doc(".line{font:14px/20px monospace}");
+		let body = d.body();
+		let line = el(&mut d, body, Tag::Div, "line");
+		let node = d.append_text(line, "12.3s");
+		d.flush();
+		d.take_flush_times();
+		let boxes = d.layout_revision(line);
+		let text = d.text_revision(line);
+
+		// Wrapping paragraphs must go through ordinary layout. Even there,
+		// the geometry revision stays put when the line boxes are identical.
+		d.set_text(node, "12.4s");
+		d.flush();
+		assert!(d.take_flush_times().laid_out > 0);
+		assert_eq!(d.layout_revision(line), boxes);
+		assert!(d.text_revision(line) > text);
 	}
 
 	#[test]

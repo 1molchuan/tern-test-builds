@@ -10,7 +10,7 @@ use stencil_layout::{
 };
 
 use super::{
-	AnonKey, InlineLayout, computed,
+	AnonKey, InlineLayout, computed, same_line_geometry,
 	convert::{BORDER, MARGIN, PADDING, edges},
 	tree::{Kind, Ref, Tree, decode, is_float, request, tid},
 };
@@ -24,7 +24,7 @@ use crate::{
 const MAX_RESULTS: usize = 4;
 
 /// An inline element's span range and box edges inside an IFC.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct InlineElement {
 	/// The element.
 	pub node:         NodeId,
@@ -141,6 +141,8 @@ pub(super) struct AnonBox {
 	pub paragraph: text::Paragraph,
 	/// Whether `paragraph` changed since output was last written.
 	pub fresh:     bool,
+	/// The last full layout flowed around internal or external floats.
+	excluded:      bool,
 }
 
 impl AnonBox {
@@ -309,6 +311,50 @@ impl AnonBox {
 				self.spans.push(c);
 			},
 		}
+	}
+
+	/// Shapes a lone text span in a width-independent, one-line paragraph.
+	/// Only identical intrinsic sizes, baselines and fragment geometry let
+	/// both this box's layout cache and all ancestor layout caches stand.
+	pub(super) fn replace_text(
+		&mut self,
+		fonts: &mut text::FontSystem,
+		old: &InlineLayout,
+		node: NodeId,
+		value: &str,
+	) -> Option<text::Paragraph> {
+		let para = &self.para;
+		if !self.built
+			|| self.excluded
+			|| self.spans != [self.holder, node]
+			|| old.paragraph.lines.len() != 1
+			|| para.white_space != text::WhiteSpace::NoWrap
+			|| para.align != text::Align::Left
+			|| para.ellipsis
+			|| para.line_clamp.is_some()
+			|| para.fit.is_some()
+		{
+			return None;
+		}
+		let [_, text::InlineItem::Text { text, .. }] = self.items.as_mut_slice() else {
+			return None;
+		};
+		value.clone_into(text);
+		let shaped = text::shape(fonts, &self.items, para);
+		let paragraph = text::layout_shaped(fonts, &shaped, &self.items, None, para);
+		self.shaped = Some(shaped);
+		self.results.clear();
+		let before = &old.paragraph;
+		if before.min_content != paragraph.min_content
+			|| before.max_content != paragraph.max_content
+			|| !same_line_geometry(before, &paragraph)
+			|| !old.segments.iter().copied().eq(line_segments(&paragraph, 0))
+		{
+			self.results.push((None, paragraph));
+			return None;
+		}
+		self.paragraph = paragraph.clone();
+		Some(paragraph)
 	}
 
 	/// Index into `results` of the paragraph laid out at width `limit`,
@@ -764,6 +810,7 @@ pub(super) fn measure(
 		})
 	};
 	if inputs.run_mode == RunMode::PerformLayout {
+		a.excluded = around.is_some();
 		if a.paragraph != *p {
 			a.paragraph = p.clone();
 			a.fresh = true;
@@ -836,7 +883,7 @@ pub(super) struct Placement {
 /// The union of a run of consecutive caret stops of one span on one line:
 /// what [`span_rects`] unites per node and line, without visiting every
 /// stop again.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Segment {
 	/// The span.
 	span: u32,
@@ -850,18 +897,25 @@ pub(super) fn segments(paragraph: &text::Paragraph) -> (Vec<Segment>, Vec<u32>) 
 	let mut out: Vec<Segment> = Vec::new();
 	let mut lines = Vec::with_capacity(paragraph.lines.len() + 1);
 	for line in 0..paragraph.lines.len() {
-		let start = out.len();
-		lines.push(index(start));
-		for (span, (x, y, w, h)) in paragraph.stop_boxes(line) {
-			let rect = [x, y, x + w, y + h];
-			match out[start..].last_mut() {
-				Some(last) if last.span == span => last.rect = unite_rects(last.rect, rect),
-				_ => out.push(Segment { span, rect }),
-			}
-		}
+		lines.push(index(out.len()));
+		out.extend(line_segments(paragraph, line));
 	}
 	lines.push(index(out.len()));
 	(out, lines)
+}
+
+/// The geometry of each run of one span on `line`, ignoring its individual
+/// glyph and caret positions.
+fn line_segments(paragraph: &text::Paragraph, line: usize) -> impl Iterator<Item = Segment> + '_ {
+	let mut boxes = paragraph.stop_boxes(line).peekable();
+	std::iter::from_fn(move || {
+		let (span, (x, y, w, h)) = boxes.next()?;
+		let mut rect = [x, y, x + w, y + h];
+		while let Some((_, (x, y, w, h))) = boxes.next_if(|&(next, _)| next == span) {
+			rect = unite_rects(rect, [x, y, x + w, y + h]);
+		}
+		Some(Segment { span, rect })
+	})
 }
 
 /// A segment index as stored.

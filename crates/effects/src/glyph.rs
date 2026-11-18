@@ -290,14 +290,14 @@ struct Glyphs {
 	active:             usize,
 	/// Tick scratch is retained rather than allocating every frame.
 	dirty:              Vec<NodeId>,
+	/// Replacements waiting for the next flush to publish their new glyphs.
+	morphs:             FxHashMap<NodeId, PendingMorph>,
 	/// Sparse CSS owners registered by style finalization.
 	css_nodes:          FxHashSet<NodeId>,
 	/// CSS owners whose style changed since the last publication.
 	css_dirty:          FxHashSet<NodeId>,
-	/// Layout passes so far.
-	layout_epoch:       u64,
-	/// [`Self::layout_epoch`] at the last CSS publication.
-	css_layout:         u64,
+	/// Published document geometry and text at the last CSS publication.
+	css_layout:         [u64; 2],
 	/// Reduced motion at the last CSS publication.
 	css_reduced:        bool,
 	/// Where owners sit for paint's queries, rebuilt lazily (see [`Reach`]).
@@ -305,6 +305,9 @@ struct Glyphs {
 	/// Text replacements that requested pending style resolution.
 	#[cfg(test)]
 	forced_resolutions: std::cell::Cell<usize>,
+	/// Glyph layout fingerprints computed, even if they matched the old one.
+	#[cfg(test)]
+	fingerprints:       std::cell::Cell<usize>,
 }
 
 impl Glyphs {
@@ -317,26 +320,33 @@ impl Glyphs {
 			left: FxHashMap::default(),
 			active: 0,
 			dirty: Vec::new(),
+			morphs: FxHashMap::default(),
 			css_nodes: FxHashSet::default(),
 			css_dirty: FxHashSet::default(),
-			layout_epoch: 0,
-			css_layout: 0,
+			css_layout: [0; 2],
 			css_reduced: false,
 			reach: RefCell::default(),
 			#[cfg(test)]
 			forced_resolutions: std::cell::Cell::new(0),
+			#[cfg(test)]
+			fingerprints: std::cell::Cell::new(0),
 		}
 	}
 
 	/// Sets `node`'s entry, replacing the one it had.
 	fn insert(&mut self, node: NodeId, entry: Entry) {
-		let owned = self.entries.contains_key(&node);
-		self.remove(node);
-		self.active += usize::from(entry.timed());
-		self.entries.insert(node, entry);
-		if !owned {
+		let timed = entry.timed();
+		let reach = (entry.snapshot.anchor, entry.enabled());
+		if let Some(old) = self.entries.insert(node, entry) {
+			self.active -= usize::from(old.timed());
+			if reach != (old.snapshot.anchor, old.enabled()) {
+				self.unreach();
+			}
+		} else {
 			self.reowned();
+			self.unreach();
 		}
+		self.active += usize::from(timed);
 	}
 
 	/// Sets `node`'s entry and tracks `node` while it holds state for it.
@@ -345,13 +355,15 @@ impl Glyphs {
 		doc.track_extension(self.id, node);
 	}
 
-	/// Drops `node`'s entry, and [`Reach`] even without one: every insertion
-	/// removes first.
-	fn remove(&mut self, node: NodeId) {
-		if let Some(entry) = self.entries.remove(&node) {
-			self.active -= usize::from(entry.timed());
-		}
+	/// Drops `node`'s pending or published effect; whether there was one.
+	fn remove(&mut self, node: NodeId) -> bool {
+		let queued = self.morphs.remove(&node).is_some();
+		let Some(entry) = self.entries.remove(&node) else {
+			return queued;
+		};
+		self.active -= usize::from(entry.timed());
 		self.unreach();
+		true
 	}
 
 	/// Notes `node` linked under `parent`. Text in it may have another owner
@@ -468,26 +480,51 @@ impl Glyphs {
 		self.dirty = dirty;
 	}
 
+	/// Captures queued replacements against the layout just published.
+	fn publish_morphs(&mut self, doc: &mut Document) {
+		if self.morphs.is_empty() {
+			return;
+		}
+		let mut morphs = std::mem::take(&mut self.morphs);
+		for (target, morph) in morphs.drain() {
+			if !doc.reduced_motion && doc.contains(target)
+				&& let Some(entry) = morph.publish(self, doc, target)
+			{
+				self.hold(doc, target, entry);
+				invalidate(doc, target);
+			}
+		}
+		self.morphs = morphs;
+	}
+
+	/// Records what a CSS capture reads, after its cheap revision key changed.
+	#[cfg_attr(not(test), expect(clippy::unused_self, reason = "counts work in tests"))]
+	fn fingerprint(&self, doc: &Document, target: NodeId) -> u64 {
+		#[cfg(test)]
+		self.fingerprints.set(self.fingerprints.get() + 1);
+		text_layout(doc, target)
+	}
+
 	/// Publishes CSS-driven glyph state after layout. Only registered owners
 	/// and retained effect entries are visited; static/default documents do
 	/// no work.
 	fn css_tick(&mut self, doc: &mut Document) {
+		if self.css_nodes.is_empty() {
+			return;
+		}
 		let reduced = doc.reduced_motion;
-		let layout_changed = self.css_layout != self.layout_epoch;
+		let layout = revisions(doc, doc.root());
+		let layout_changed = self.css_layout != layout;
 		let preference_changed = self.css_reduced != reduced;
 		if self.css_dirty.is_empty() && !layout_changed && !preference_changed {
 			return;
 		}
-		self.css_layout = self.layout_epoch;
+		self.css_layout = layout;
 		self.css_reduced = reduced;
-		if self.css_nodes.is_empty() {
-			return;
-		}
 		let mut pending = std::mem::take(&mut self.css_dirty);
 		let mut nodes = std::mem::take(&mut self.css_nodes);
 		let mut entries = std::mem::take(&mut self.entries);
 		let mut dirty = std::mem::take(&mut self.dirty);
-		// Owners are only added below, then only dropped (which memos notice).
 		let held = entries.len();
 		nodes.retain(|&node| {
 			if !doc.contains(node) {
@@ -495,11 +532,13 @@ impl Glyphs {
 			}
 			let mode = text_effect(&doc.node(node).style().computed);
 			if mode == TextEffect::Reveal
-				&& !doc.reduced_motion
+				&& !reduced
 				&& !entries.contains_key(&node)
 				&& (pending.contains(&node) || layout_changed || preference_changed)
 			{
-				let config = css_config(doc, node, node, None);
+				let mut config = css_config(doc, node, false, 1.0);
+				config.stamp = TextStamp::of(doc, node, layout[0]);
+				config.fingerprint = self.fingerprint(doc, node);
 				let snapshot = doc.capture_glyphs(node);
 				entries.insert(node, Entry {
 					snapshot,
@@ -518,50 +557,80 @@ impl Glyphs {
 			}
 			mode != TextEffect::None
 		});
-		if entries.len() != held {
+		let mut reach_changed = entries.len() != held;
+		if reach_changed {
 			self.reowned();
 		}
+		let mut active = 0;
 		entries.retain(|&target, entry| {
-			let Some(previous) = entry.motion.as_ref().and_then(|motion| motion.css) else {
+			let Some(previous) = entry.motion.as_ref().and_then(|motion| motion.css.as_ref()) else {
+				active += usize::from(entry.timed());
 				return true;
 			};
-			if !doc.contains(target) || !doc.contains(previous.owner) {
+			let owner = previous.owner;
+			if reduced || !doc.contains(target) || !doc.contains(owner) {
+				reach_changed = true;
+				dirty.push(target);
 				return false;
 			}
-			if !pending.contains(&previous.owner) && !layout_changed && !preference_changed {
+			let size = owner_size(doc, owner);
+			let styled = pending.contains(&owner) || size != previous.size;
+			let stamp = if layout_changed {
+				TextStamp::of(doc, target, layout[0])
+			} else {
+				previous.stamp
+			};
+			if !styled && stamp == previous.stamp {
+				active += usize::from(entry.timed());
 				return true;
 			}
-			let config = css_config(doc, target, previous.owner, Some(previous));
-			if doc.reduced_motion || config.mode != previous.mode {
+			let mut config = if styled {
+				css_config(doc, owner, previous.progress.is_some(), previous.direction)
+			} else {
+				*previous
+			};
+			if config.mode != previous.mode
+				|| (config.mode != TextEffect::Reveal && config.progress == Some(1.0))
+			{
+				reach_changed = true;
 				dirty.push(target);
 				return false;
 			}
-			if config.layout != previous.layout {
+			config.stamp = previous.stamp;
+			config.fingerprint = previous.fingerprint;
+			let changed = config != (CssMotion { size, ..*previous });
+			config.stamp = stamp;
+			if stamp != previous.stamp {
+				config.fingerprint = self.fingerprint(doc, target);
+			}
+			let recapture = config.fingerprint != previous.fingerprint;
+			let updated = config != *previous;
+			let reach = (entry.snapshot.anchor, entry.enabled());
+			if recapture {
 				entry.snapshot = doc.capture_glyphs(target);
-				if let Some(Motion { kind: MotionKind::Morph { old, matched, used, .. }, .. }) =
-					&mut entry.motion
+				if let Some(Motion {
+					kind: MotionKind::Morph { old, live, matched, used, .. }, ..
+				}) = &mut entry.motion
 				{
-					(*matched, *used) = match_clusters(
-						&old.clusters,
-						&entry.snapshot.clusters,
-						config.mode == TextEffect::Numeric,
-					);
+					(*matched, *used) =
+						match_morph(old, *live, &entry.snapshot, config.mode == TextEffect::Numeric);
 				}
 			}
-			if config != previous {
+			if changed || recapture {
 				apply_css(entry, config);
 				dirty.push(target);
+				reach_changed |= reach != (entry.snapshot.anchor, entry.enabled());
+			} else if updated && let Some(motion) = &mut entry.motion {
+				motion.css = Some(config);
 			}
-			if config.mode != TextEffect::Reveal && config.progress == Some(1.0) {
-				dirty.push(target);
-				return false;
-			}
+			active += usize::from(entry.timed());
 			true
 		});
-		self.active = entries.values().filter(|entry| entry.timed()).count();
+		self.active = active;
 		self.entries = entries;
-		// Owners may have been added, dropped, re-anchored or re-enabled.
-		self.unreach();
+		if reach_changed {
+			self.unreach();
+		}
 		self.css_nodes = nodes;
 		for &node in &dirty {
 			invalidate(doc, node);
@@ -598,11 +667,8 @@ impl ElementExtension for Glyphs {
 		self.advance(doc);
 	}
 
-	fn laid_out(&mut self, _doc: &mut Document) {
-		self.layout_epoch = self.layout_epoch.wrapping_add(1);
-	}
-
 	fn flushed(&mut self, doc: &mut Document) {
+		self.publish_morphs(doc);
 		self.css_tick(doc);
 	}
 
@@ -617,7 +683,7 @@ impl ElementExtension for Glyphs {
 	}
 
 	fn active(&self, _doc: &Document) -> bool {
-		self.active != 0
+		self.active != 0 || !self.morphs.is_empty()
 	}
 
 	fn removed(&mut self, _doc: &mut Document, node: NodeId) {
@@ -625,7 +691,7 @@ impl ElementExtension for Glyphs {
 	}
 
 	fn reaches(&self) -> bool {
-		!self.entries.is_empty()
+		!self.entries.is_empty() || !self.morphs.is_empty()
 	}
 
 	/// Culling must not discard ink transformed outside ordinary text
@@ -885,8 +951,7 @@ impl ElementExtension for Glyphs {
 		let mut at = Some(node);
 		while let Some(id) = at {
 			at = doc.parent(id);
-			if self.entries.contains_key(&id) {
-				self.remove(id);
+			if self.remove(id) {
 				invalidate(doc, id);
 			}
 		}
@@ -965,6 +1030,41 @@ impl Reach {
 	}
 }
 
+/// Layout and text revisions, independently of where the box is painted.
+fn revisions(doc: &Document, node: NodeId) -> [u64; 2] {
+	[doc.layout_revision(node), doc.text_revision(node)]
+}
+
+/// Cheap key for the inputs to [`text_layout`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct TextStamp {
+	/// Revisions of the animated DOM subtree.
+	target:   [u64; 2],
+	/// A boxless target's paragraph is laid out with its siblings.
+	holder:   Option<(NodeId, [u64; 2])>,
+	/// An out-of-flow descendant can be positioned outside this subtree.
+	external: u64,
+}
+
+impl TextStamp {
+	fn of(doc: &Document, target: NodeId, document_layout: u64) -> Self {
+		let holder = if doc.node(target).layout().has_box {
+			None
+		} else {
+			layout::layout_parent(doc, target)
+		};
+		let escaped = doc
+			.node(holder.unwrap_or(target))
+			.layout()
+			.has_out_of_flow_descendants();
+		Self {
+			target: revisions(doc, target),
+			holder: holder.map(|holder| (holder, revisions(doc, holder))),
+			external: if escaped { document_layout } else { 0 },
+		}
+	}
+}
+
 /// The CSS configuration of an entry's motion.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct CssMotion {
@@ -980,10 +1080,112 @@ struct CssMotion {
 	from:      gfx::GlyphEffect,
 	/// The automatic clock's duration in ms.
 	duration:  f64,
+	/// The target revisions at which the fingerprint was computed.
+	stamp:       TextStamp,
 	/// [`text_layout`] of the entry's target when its snapshot was captured.
-	layout:    u64,
+	fingerprint: u64,
+	/// The owner's box resolves percentage offsets and blur.
+	size:        [f32; 2],
 	/// Numeric roll direction: 1 rolls up, -1 down.
 	direction: f32,
+}
+
+/// The CSS owner chosen while resolving a text replacement.
+#[derive(Clone, Copy)]
+struct PendingCss {
+	owner:      NodeId,
+	mode:       TextEffect,
+	controlled: bool,
+}
+
+/// What drives a queued replacement.
+#[derive(Clone, Copy)]
+enum MorphDrive {
+	Programmatic(GlyphTransition),
+	Css(PendingCss),
+}
+
+/// Old presentation retained until the replacement text is shaped.
+struct PendingMorph {
+	old:     GlyphSnapshot,
+	origin:  [f32; 2],
+	live:    usize,
+	start:   f64,
+	numeric: Option<f32>,
+	drive:   MorphDrive,
+}
+
+impl PendingMorph {
+	fn publish(mut self, glyphs: &Glyphs, doc: &mut Document, target: NodeId) -> Option<Entry> {
+		let (mut css, duration, stagger, mut offset, scale, blur) = match self.drive {
+			MorphDrive::Programmatic(options) => (
+				None,
+				millis(options.duration_ms),
+				millis(options.stagger_ms),
+				options.offset,
+				[1.0; 2],
+				options.blur,
+			),
+			MorphDrive::Css(pending) => {
+				if !doc.contains(pending.owner) {
+					return None;
+				}
+				let css =
+					css_config(doc, pending.owner, pending.controlled, self.numeric.unwrap_or(1.0));
+				if css.mode != pending.mode
+					|| css.progress == Some(1.0)
+					|| (css.progress.is_none() && doc.now - self.start >= css.duration)
+				{
+					return None;
+				}
+				(Some(css), css.duration, 0.0, css.from.offset, css.from.scale, css.from.blur)
+			},
+		};
+		let snapshot = doc.capture_glyphs(target);
+		let count = snapshot.clusters.len().max(self.old.clusters.len());
+		if count == 0
+			|| (css.is_none()
+				&& doc.now - self.start >= duration + stagger * count.saturating_sub(1) as f64)
+		{
+			return None;
+		}
+		let origin = doc.content_origin(snapshot.anchor);
+		// Keep the old presentation in the new anchor's space (e.g. a
+		// right-aligned label moves its own box when its width changes).
+		let delta = [self.origin[0] - origin[0], self.origin[1] - origin[1]];
+		for glyph in self.old.clusters.iter_mut().flat_map(|cluster| &mut cluster.glyphs) {
+			glyph.at[0] += delta[0];
+			glyph.at[1] += delta[1];
+			glyph.paint_offset[0] += delta[0];
+			glyph.paint_offset[1] += delta[1];
+		}
+		if let Some(config) = &mut css {
+			config.stamp = TextStamp::of(doc, target, doc.layout_revision(doc.root()));
+			config.fingerprint = glyphs.fingerprint(doc, target);
+		}
+		let (matched, used) = match_morph(&self.old, self.live, &snapshot, self.numeric.is_some());
+		if let Some(direction) = self.numeric {
+			offset[1] = numeric_offset(&snapshot, offset[1], direction);
+		}
+		let motion = Motion {
+			start: self.start,
+			duration,
+			stagger,
+			last: doc.now,
+			kind: MotionKind::Morph {
+				old: self.old,
+				live: self.live,
+				matched,
+				used,
+				offset,
+				scale,
+				blur,
+			},
+			ghosts: RefCell::default(),
+			css,
+		};
+		Some(Entry { snapshot, values: Vec::new(), motion: Some(motion) })
+	}
 }
 
 /// An owner's state: what its glyphs looked like and what they do.
@@ -1022,6 +1224,8 @@ enum MotionKind {
 	Morph {
 		/// The text before the change.
 		old:     GlyphSnapshot,
+		/// Number of old clusters before appending retained exits.
+		live:    usize,
 		/// New cluster -> old cluster. Matching sources retain their geometry.
 		matched: Vec<Option<usize>>,
 		/// Matched old clusters are drawn only through the new run.
@@ -1261,10 +1465,10 @@ pub trait DocumentGlyphEffects {
 	/// text.
 	fn reveal_glyphs(&mut self, node: NodeId, options: GlyphReveal);
 
-	/// Replaces text immediately for layout and accessibility, while shared
-	/// shaping clusters move from their old positions and inserted/removed
-	/// clusters enter/exit with alpha and blur. Old fonts, paints and glyphs
-	/// are retained until completion, including replacement with empty text.
+	/// Commits text immediately. When layout flushes, shared shaping clusters
+	/// move from their old positions and inserted/removed clusters enter/exit
+	/// with alpha and blur. Old fonts, paints and glyphs are retained until
+	/// completion, including replacement with empty text.
 	/// Like `set_text`, this replaces children of an element, not just its
 	/// label.
 	fn morph_text(&mut self, node: NodeId, text: &str, options: GlyphTransition);
@@ -1279,9 +1483,15 @@ pub trait DocumentGlyphEffects {
 
 impl DocumentGlyphEffects for Document {
 	fn glyph_effects_active(&self, node: NodeId) -> bool {
-		state(self)
-			.and_then(|glyphs| glyphs.entries.get(&node))
-			.is_some_and(|entry| {
+		state(self).is_some_and(|glyphs| {
+			glyphs.morphs.get(&node).is_some_and(|morph| {
+				!self.reduced_motion && match morph.drive {
+					MorphDrive::Programmatic(_) => true,
+					MorphDrive::Css(css) => !css.controlled
+						|| (css_progress(self, css.owner) < 1.0
+							&& self.anim().running().contains(&css.owner)),
+				}
+			}) || glyphs.entries.get(&node).is_some_and(|entry| {
 				entry.timed()
 					|| entry
 						.motion
@@ -1292,6 +1502,7 @@ impl DocumentGlyphEffects for Document {
 								&& self.anim().running().contains(&css.owner)
 						})
 			})
+		})
 	}
 
 	fn set_glyph_effects(&mut self, node: NodeId, effects: &[gfx::GlyphEffect]) {
@@ -1317,8 +1528,7 @@ impl DocumentGlyphEffects for Document {
 
 	fn clear_glyph_effects(&mut self, node: NodeId) {
 		update(self, |glyphs, doc| {
-			if glyphs.entries.contains_key(&node) {
-				glyphs.remove(node);
+			if glyphs.remove(node) {
 				if glyphs.css_nodes.contains(&node) {
 					glyphs.css_dirty.insert(node);
 				}
@@ -1348,7 +1558,7 @@ impl DocumentGlyphEffects for Document {
 	}
 
 	fn morph_text(&mut self, node: NodeId, text: &str, options: GlyphTransition) {
-		change_glyph_text(self, node, text, options, None);
+		change_glyph_text(self, node, text, None, MorphDrive::Programmatic(options));
 	}
 
 	fn roll_number(&mut self, node: NodeId, value: i64, options: GlyphTransition) {
@@ -1359,7 +1569,13 @@ impl DocumentGlyphEffects for Document {
 			1.0
 		};
 		let mut buf = std::fmt::NumBuffer::new();
-		change_glyph_text(self, node, value.format_into(&mut buf), options, Some(direction));
+		change_glyph_text(
+			self,
+			node,
+			value.format_into(&mut buf),
+			Some(direction),
+			MorphDrive::Programmatic(options),
+		);
 	}
 }
 
@@ -1380,13 +1596,30 @@ fn change_glyph_text(
 	doc: &mut Document,
 	node: NodeId,
 	value: &str,
-	options: GlyphTransition,
 	numeric: Option<f32>,
+	drive: MorphDrive,
 ) {
-	if !doc.contains(node) || doc.text_content(node) == value {
+	if !doc.contains(node)
+		|| (matches!(drive, MorphDrive::Programmatic(_)) && doc.text_content(node) == value)
+	{
 		return;
 	}
-	doc.flush();
+	let instant = match drive {
+		MorphDrive::Programmatic(options) => {
+			millis(options.duration_ms) == 0.0 && millis(options.stagger_ms) == 0.0
+		},
+		MorphDrive::Css(css) => {
+			!css.controlled && css_duration(&doc.node(css.owner).style().computed) <= 0.0
+		},
+	};
+	if doc.reduced_motion || instant || state(doc).is_none() {
+		doc.clear_glyph_effects(node);
+		doc.commit_text(node, value);
+		return;
+	}
+	if doc.needs_flush() {
+		doc.flush();
+	}
 	let mut old = doc.capture_glyphs(node);
 	let old_origin = doc.content_origin(old.anchor);
 	let live_clusters = old.clusters.len();
@@ -1434,57 +1667,17 @@ fn change_glyph_text(
 	}
 	doc.clear_glyph_effects(node);
 	doc.commit_text(node, value);
-	if doc.reduced_motion {
-		return;
-	}
-	doc.flush();
-	let snapshot = doc.capture_glyphs(node);
-	let new_origin = doc.content_origin(snapshot.anchor);
-	// A centered/right-aligned label may move its own box when its text
-	// changes width. Keep the old presentation in the new anchor's space.
-	for glyph in old
-		.clusters
-		.iter_mut()
-		.flat_map(|cluster| &mut cluster.glyphs)
-	{
-		glyph.at[0] += old_origin[0] - new_origin[0];
-		glyph.at[1] += old_origin[1] - new_origin[1];
-		glyph.paint_offset[0] += old_origin[0] - new_origin[0];
-		glyph.paint_offset[1] += old_origin[1] - new_origin[1];
-	}
-	let previous = if numeric.is_some() {
-		&old.clusters[..live_clusters]
-	} else {
-		&old.clusters
-	};
-	let (matched, mut used) = match_clusters(previous, &snapshot.clusters, numeric.is_some());
-	used.resize(old.clusters.len(), false);
-	let mut offset = options.offset;
-	if let Some(direction) = numeric {
-		let em = snapshot
-			.clusters
-			.iter()
-			.flat_map(|c| &c.glyphs)
-			.next()
-			.map_or(16.0, |g| g.size);
-		offset = [
-			offset[0],
-			direction
-				* if offset[1] == 0.0 {
-					em
-				} else {
-					offset[1].abs()
-				},
-		];
-	}
-	start_glyph_motion(
-		doc,
-		node,
-		snapshot,
-		options.duration_ms,
-		options.stagger_ms,
-		MotionKind::Morph { old, matched, used, offset, scale: [1.0; 2], blur: options.blur },
-	);
+	update(doc, |glyphs, doc| {
+		glyphs.morphs.insert(node, PendingMorph {
+			old,
+			origin: old_origin,
+			live: live_clusters,
+			start: doc.now,
+			numeric,
+			drive,
+		});
+		doc.track_extension(glyphs.id, node);
+	});
 }
 
 /// Starts `kind` on `node`'s clusters `snapshot` at the document clock.
@@ -1521,29 +1714,48 @@ fn css_owner(doc: &Document, node: NodeId) -> Option<NodeId> {
 	})
 }
 
-/// The CSS motion `owner` configures for the entry of `target` (an inclusive
-/// descendant of `owner`).
-fn css_config(
-	doc: &Document,
-	target: NodeId,
-	owner: NodeId,
-	previous: Option<CssMotion>,
-) -> CssMotion {
+/// The box that resolves percentages in an effect's CSS settings.
+fn owner_size(doc: &Document, owner: NodeId) -> [f32; 2] {
+	let layout = doc.node(owner).layout();
+	[layout.width, layout.height]
+}
+
+/// The current authored progress, before deciding who drives the motion.
+fn css_progress(doc: &Document, owner: NodeId) -> f32 {
+	doc.node(owner)
+		.style()
+		.computed
+		.number(props::progress())
+		.unwrap_or(1.0)
+		.clamp(0.0, 1.0)
+}
+
+/// Whether CSS displaces the automatic duration clock.
+fn css_controlled(doc: &Document, owner: NodeId, progress: f32) -> bool {
+	progress != 1.0 || doc.node(owner).anim().animates(props::progress())
+}
+
+/// Duration of the automatic CSS clock, in document ms.
+fn css_duration(style: &ComputedStyle) -> f64 {
+	match style.get(properties().duration) {
+		Value::Time(seconds) => f64::from(*seconds) * 1000.0,
+		_ => 300.0,
+	}
+}
+
+/// The CSS motion configured by `owner`; capture keys are filled separately.
+fn css_config(doc: &Document, owner: NodeId, was_controlled: bool, direction: f32) -> CssMotion {
 	let p = properties();
-	let progress_p = props::progress();
-	let n = doc.node(owner);
-	let style = &n.style().computed;
-	let width = n.layout().width;
+	let style = &doc.node(owner).style().computed;
+	let [width, height] = owner_size(doc, owner);
 	let mode = text_effect(style);
-	let progress = style.number(progress_p).unwrap_or(1.0).clamp(0.0, 1.0);
-	let controlled = mode == TextEffect::Reveal
-		|| progress != 1.0
-		|| n.anim().animates(progress_p)
-		|| previous.is_some_and(|css| css.progress.is_some());
+	let progress = css_progress(doc, owner);
+	let controlled =
+		was_controlled || mode == TextEffect::Reveal || css_controlled(doc, owner, progress);
 	let offset = match style.get(p.offset) {
 		Value::LengthPair(lengths) => [
 			lengths[0].resolve(&style.length_context(width)),
-			lengths[1].resolve(&style.length_context(n.layout().height)),
+			lengths[1].resolve(&style.length_context(height)),
 		],
 		_ => [0.0; 2],
 	};
@@ -1551,10 +1763,7 @@ fn css_config(
 		Value::NumberPair(values) => *values,
 		_ => [1.0; 2],
 	};
-	let duration = match style.get(p.duration) {
-		Value::Time(seconds) => f64::from(*seconds) * 1000.0,
-		_ => 300.0,
-	};
+	let duration = css_duration(style);
 	CssMotion {
 		owner,
 		mode,
@@ -1567,8 +1776,10 @@ fn css_config(
 			blur: style.px(p.blur, width).max(0.0),
 		},
 		duration,
-		layout: text_layout(doc, target),
-		direction: previous.map_or(1.0, |css| css.direction),
+		stamp: TextStamp::default(),
+		fingerprint: 0,
+		size: [width, height],
+		direction,
 	}
 }
 
@@ -1681,23 +1892,20 @@ fn apply_css(entry: &mut Entry, css: CssMotion) {
 		MotionKind::Morph { offset, scale, blur, .. } => {
 			*offset = css.from.offset;
 			if css.mode == TextEffect::Numeric {
-				let em = entry
-					.snapshot
-					.clusters
-					.iter()
-					.flat_map(|c| &c.glyphs)
-					.next()
-					.map_or(16.0, |glyph| glyph.size);
-				offset[1] = css.direction
-					* if offset[1] == 0.0 {
-						em
-					} else {
-						offset[1].abs()
-					};
+				offset[1] = numeric_offset(&entry.snapshot, offset[1], css.direction);
 			}
 			*scale = css.from.scale;
 			*blur = css.from.blur;
 		},
+	}
+}
+
+/// One em of travel when no vertical distance was authored.
+fn numeric_offset(snapshot: &GlyphSnapshot, offset: f32, direction: f32) -> f32 {
+	direction * if offset == 0.0 {
+		snapshot.clusters.iter().flat_map(|c| &c.glyphs).next().map_or(16.0, |g| g.size)
+	} else {
+		offset.abs()
 	}
 }
 
@@ -1742,50 +1950,43 @@ fn css_set_text(doc: &mut Document, id: ExtensionId, node: NodeId, value: &str) 
 	let Some(owner) = css_owner(doc, node) else {
 		return false;
 	};
-	let mut config = css_config(doc, node, owner, None);
-	if !matches!(config.mode, TextEffect::Morph | TextEffect::Numeric) {
+	let mode = text_effect(&doc.node(owner).style().computed);
+	if !matches!(mode, TextEffect::Morph | TextEffect::Numeric) {
 		return false;
 	}
 	let previous = doc.text_content(node);
 	if previous == value {
 		return true;
 	}
-	let numeric = (config.mode == TextEffect::Numeric).then(|| {
+	let numeric = (mode == TextEffect::Numeric).then(|| {
 		match (previous.trim().parse::<f64>(), value.trim().parse::<f64>()) {
 			(Ok(old), Ok(new)) if new < old => -1.0,
 			_ => 1.0,
 		}
 	});
-	config.direction = numeric.unwrap_or(1.0);
+	let controlled = css_controlled(doc, owner, css_progress(doc, owner));
 	change_glyph_text(
 		doc,
 		node,
 		value,
-		GlyphTransition {
-			// Explicit CSS progress remains scrubbable even with a zero automatic
-			// duration. The construction clock is replaced below before paint.
-			duration_ms: if config.progress.is_some() {
-				config.duration.max(f64::EPSILON)
-			} else {
-				config.duration
-			},
-			stagger_ms:  0.0,
-			offset:      config.from.offset,
-			blur:        config.from.blur,
-		},
 		numeric,
+		MorphDrive::Css(PendingCss { owner, mode, controlled }),
 	);
-	config = css_config(doc, node, owner, Some(config));
-	doc.with_extension::<Glyphs, _>(id, |glyphs, _| {
-		if let Some(entry) = glyphs.entries.get_mut(&node) {
-			let timed = entry.timed();
-			apply_css(entry, config);
-			if timed && !entry.timed() {
-				glyphs.active -= 1;
-			}
-		}
-	});
 	true
+}
+
+/// Matches the destination to old clusters, excluding retained exits when
+/// aligning decimal places, but retaining those exits for painting.
+fn match_morph(
+	old: &GlyphSnapshot,
+	live: usize,
+	new: &GlyphSnapshot,
+	numeric: bool,
+) -> (Vec<Option<usize>>, Vec<bool>) {
+	let previous = if numeric { &old.clusters[..live] } else { &old.clusters };
+	let (matched, mut used) = match_clusters(previous, &new.clusters, numeric);
+	used.resize(old.clusters.len(), false);
+	(matched, used)
 }
 
 /// Pairs new clusters with old ones showing the same text in the same
@@ -1960,6 +2161,7 @@ mod tests {
 			stagger_ms: 0.0,
 			..Default::default()
 		});
+		doc.flush();
 		let entry = &glyphs(&doc).entries[&node];
 		let motion = entry.motion.as_ref().unwrap();
 		let MotionKind::Morph { old, used, matched, .. } = &motion.kind else {
@@ -1980,6 +2182,7 @@ mod tests {
 		assert!(old.clusters.iter().any(|cluster| cluster.text == "!"));
 		doc.morph_text(node, "", GlyphTransition { stagger_ms: 0.0, ..Default::default() });
 		assert!(doc.glyph_effects_active(node));
+		doc.flush();
 		assert!(glyphs(&doc).anchors_inline(&doc, node), "empty final text still paints old exits");
 		assert_eq!(doc.text_content(node), "");
 		doc.clear_glyph_effects(node);
@@ -1990,6 +2193,7 @@ mod tests {
 	fn numeric_roll_matches_decimal_places_and_direction() {
 		let (mut doc, node) = label("109");
 		doc.roll_number(node, 119, GlyphTransition { stagger_ms: 0.0, ..Default::default() });
+		doc.flush();
 		let entry = &glyphs(&doc).entries[&node];
 		let MotionKind::Morph { matched, offset, .. } = &entry.motion.as_ref().unwrap().kind else {
 			panic!("roll expected");
@@ -1997,6 +2201,7 @@ mod tests {
 		assert_eq!(matched, &[Some(0), None, Some(2)]);
 		assert!(offset[1] > 0.0);
 		doc.roll_number(node, 99, GlyphTransition::default());
+		doc.flush();
 		let entry = &glyphs(&doc).entries[&node];
 		let MotionKind::Morph { offset, .. } = &entry.motion.as_ref().unwrap().kind else {
 			panic!("roll expected");
@@ -2199,6 +2404,7 @@ mod tests {
 		doc.set_text(node, "abc");
 		assert_eq!(glyphs(&doc).forced_resolutions.get(), 1);
 		assert!(doc.glyph_effects_active(node));
+		doc.flush();
 		let entry = &glyphs(&doc).entries[&node];
 		let MotionKind::Morph { old, used, matched, .. } = &entry.motion.as_ref().unwrap().kind
 		else {
@@ -2227,6 +2433,7 @@ mod tests {
 		// before the ordinary DOM mutation captures the old runs.
 		doc.set_text(node, "abc");
 		assert!(doc.glyph_effects_active(node));
+		doc.flush();
 		let entry = &glyphs(&doc).entries[&node];
 		let MotionKind::Morph { used, matched, scale, .. } = &entry.motion.as_ref().unwrap().kind
 		else {
@@ -2248,6 +2455,7 @@ mod tests {
 		doc.flush();
 		doc.add_class(node, "numeric");
 		doc.set_text(node, "119");
+		doc.flush();
 		let entry = &glyphs(&doc).entries[&node];
 		let MotionKind::Morph { matched, offset, .. } = &entry.motion.as_ref().unwrap().kind else {
 			panic!("CSS numeric expected");
@@ -2266,6 +2474,9 @@ mod tests {
 		let node = doc.create(Tag::Div);
 		doc.append(wrapper, node);
 		doc.set_text(node, "12");
+		let other = doc.create(Tag::Div);
+		doc.append(doc.body(), other);
+		doc.set_text(other, "unrelated");
 		let style = |width: u32| {
 			format!(
 				"-stencil-text-effect:numeric;-stencil-text-duration:10s;width:{width}px;text-align:\
@@ -2275,15 +2486,24 @@ mod tests {
 		doc.set_style(node, style(200));
 		doc.flush();
 		doc.set_text(node, "13");
+		doc.flush();
 		let captured = |doc: &Document| {
 			let snapshot = &glyphs(doc).entries[&node].snapshot;
 			(snapshot.clusters.as_ptr(), snapshot.clusters[1].glyphs[0].at)
 		};
 		let (clusters, at) = captured(&doc);
-		let (epoch, before) = (glyphs(&doc).layout_epoch, doc.layout_origin(node));
+		assert!(glyphs(&doc).reach(&doc).is_some());
+		let fingerprints = glyphs(&doc).fingerprints.get();
+		let before = doc.layout_revision(doc.root());
+		doc.set_style(other, "width:300px");
+		doc.flush();
+		assert_ne!(doc.layout_revision(doc.root()), before);
+		assert_eq!(glyphs(&doc).fingerprints.get(), fingerprints);
+		assert!(glyphs(&doc).reach.borrow().built, "unrelated layout leaves the reach cache built");
+		assert_eq!(captured(&doc), (clusters, at));
+		let before = doc.layout_origin(node);
 		doc.set_style(wrapper, "padding-top:40px");
 		doc.flush();
-		assert_ne!(glyphs(&doc).layout_epoch, epoch);
 		assert_ne!(doc.layout_origin(node), before, "the owner moved");
 		assert_eq!(captured(&doc), (clusters, at), "moving an ancestor keeps the capture");
 		doc.set_style(node, style(300));
@@ -2292,7 +2512,36 @@ mod tests {
 		assert_ne!(resized, clusters, "a resized owner re-captures");
 		assert!((resized_at[0] - at[0] - 100.0).abs() < 0.01);
 		doc.set_text(node, "14");
+		doc.flush();
 		assert_eq!(glyphs(&doc).entries[&node].snapshot.clusters[1].text, "4");
+	}
+
+	#[test]
+	fn a_css_numeric_write_publishes_new_glyphs_only_at_flush() {
+		let (mut doc, node) = label("12.3");
+		doc.set_style(node, concat!(
+			"white-space:nowrap;font-family:monospace;",
+			"-stencil-text-effect:numeric;-stencil-text-duration:100ms",
+		));
+		doc.flush();
+		doc.take_flush_times();
+		let boxes = doc.layout_revision(node);
+		let fingerprints = glyphs(&doc).fingerprints.get();
+		let resolutions = glyphs(&doc).forced_resolutions.get();
+
+		doc.set_text(node, "12.4");
+		assert_eq!(doc.text_content(node), "12.4");
+		assert!(doc.glyph_effects_active(node));
+		assert!(glyphs(&doc).entries.is_empty());
+		assert_eq!(doc.take_flush_times().flushes, 0);
+		assert_eq!(glyphs(&doc).fingerprints.get(), fingerprints);
+		assert_eq!(glyphs(&doc).forced_resolutions.get(), resolutions);
+
+		doc.flush();
+		assert_eq!(doc.layout_revision(node), boxes);
+		assert_eq!(doc.take_flush_times().laid_out, 0);
+		assert_eq!(glyphs(&doc).fingerprints.get(), fingerprints + 1);
+		assert_eq!(glyphs(&doc).entries[&node].snapshot.clusters[3].text, "4");
 	}
 
 	#[test]
@@ -2310,6 +2559,7 @@ mod tests {
 				doc.style(child).text(duration_property(), "100ms");
 			}
 			doc.set_text(child, "abc");
+			doc.flush();
 			let entry = &glyphs(&doc).entries[&child];
 			let MotionKind::Morph { old, matched, used, .. } = &entry.motion.as_ref().unwrap().kind
 			else {

@@ -102,9 +102,8 @@ pub struct Found {
 	opened:   Vec<String>,
 	/// Its work run was opened.
 	unfolded: bool,
-	/// What it was last measured from: the node's element, subtree stamp
-	/// and box in `main`.
-	drawn:    Option<(NodeId, u64, [f32; 4])>,
+	/// The source and layout the match was last measured from.
+	drawn:    Option<Drawn>,
 	/// Where it is in `main` (window px from `main`'s top left): the
 	/// occurrence's line boxes, or the ringed node's box; empty while not
 	/// measured.
@@ -113,6 +112,24 @@ pub struct Found {
 	ringed:   Option<NodeId>,
 	/// The `div.sf-deco.sf-find` overlay, once made.
 	layer:    Option<NodeId>,
+}
+
+/// A match's source and geometry, including changes inside its outer box.
+#[derive(Clone, Copy, PartialEq)]
+struct Drawn {
+	el:      NodeId,
+	subtree: u64,
+	rect:    [f32; 4],
+	glyphs:  Option<MatchGlyphs>,
+}
+
+/// The laid-out text and occurrence used to measure a text match.
+#[derive(Clone, Copy, PartialEq)]
+struct MatchGlyphs {
+	target: NodeId,
+	nth:    usize,
+	layout: u64,
+	text:   u64,
 }
 
 impl Found {
@@ -278,7 +295,20 @@ fn mark<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 		None => None,
 	};
 	let r = cx.ui.rect(el);
-	let drawn = (el, subtree, [r.x - origin.x, r.y - origin.y, r.w, r.h]);
+	let drawn = Drawn {
+		el,
+		subtree,
+		rect: [r.x - origin.x, r.y - origin.y, r.w, r.h],
+		glyphs: found.hit.occurrence.as_ref().map(|(_, nth)| {
+			let (target, nth) = prepared.unwrap_or((el, *nth));
+			MatchGlyphs {
+				target,
+				nth,
+				layout: cx.ui.layout_revision(el),
+				text: cx.ui.text_revision(target),
+			}
+		}),
+	};
 	if found.drawn == Some(drawn) {
 		return false;
 	}
@@ -287,9 +317,9 @@ fn mark<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 		.hit
 		.occurrence
 		.as_ref()
-		.map_or_default(|(query, nth)| {
-			let (target, nth) = prepared.unwrap_or((el, *nth));
-			occurrence(cx.ui, target, query, nth)
+		.zip(drawn.glyphs)
+		.map_or_default(|((query, _), glyphs)| {
+			occurrence(cx.ui, glyphs.target, query, glyphs.nth)
 		});
 	found.unmark(cx.ui);
 	if lines.is_empty() {
