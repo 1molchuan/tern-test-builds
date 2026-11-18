@@ -115,7 +115,9 @@
 //! [`crate::agents`] wires its hold and the Main chip as for omp's pill.
 //!
 //! Keyboard: a change of the tray's `focus` prop (never its first value)
-//! moves focus into the row. ←/→ select (Home/End the ends), re-asking for
+//! moves focus into the row. ←/→ select (Home/End the ends), the row
+//! scrolling to the selection at once ([`Reveal::Step`]: a glide would trail
+//! a held arrow), re-asking for
 //! the closer look while it shows; Space looks closer, ⏎ opens, Esc closes
 //! the closer look, then gives focus back to the composer. omp's ←← bumps
 //! `focus`: it brings the keyboard here, and again while here changes
@@ -1234,7 +1236,7 @@ fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event)
 				Key::Home => 0,
 				_ => n - 1,
 			};
-			select(ui, t, to, Reveal::Nearest);
+			select(ui, t, to, Reveal::Step);
 			match &t.open {
 				Some(open) if *open != t.cards[to].id => vec![Ask::Peek(t.cards[to].r#ref.clone())],
 				_ => Vec::new(),
@@ -1299,9 +1301,12 @@ fn send(st: &mut State, id: &str, asks: Vec<Ask>) {
 /// How [`select`] brings the card into view.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reveal {
-	/// By the least movement.
+	/// By the least movement, gliding.
 	Nearest,
-	/// Centred in its page.
+	/// By the least movement, at once: the keyboard's moves, which a glide
+	/// would leave trailing under a held or fast-tapped arrow.
+	Step,
+	/// Centred in its page ([`centred`]), gliding.
 	Center,
 }
 
@@ -1320,7 +1325,7 @@ fn select<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, i: usize, reveal: Reveal) {
 	let w = ui.box_size(strip).w;
 	#[expect(clippy::cast_precision_loss, reason = "card counts")]
 	let to = match reveal {
-		Reveal::Nearest => {
+		Reveal::Nearest | Reveal::Step => {
 			let (l, r) = (i as f32 * t.cw, (i + 1) as f32 * t.cw);
 			if l < s + 1.0 {
 				l
@@ -1330,14 +1335,20 @@ fn select<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, i: usize, reveal: Reveal) {
 				return;
 			}
 		},
-		Reveal::Center => {
-			let first = i
-				.saturating_sub((t.per.max(1) - 1) / 2)
-				.min(t.cards.len().saturating_sub(t.per));
-			first as f32 * t.cw
-		},
+		Reveal::Center => centred(t, i) as f32 * t.cw,
 	};
-	scroll(ui, strip, to);
+	if reveal == Reveal::Step {
+		ui.scroll_to(strip, to, 0.0, ScrollBehavior::Instant);
+	} else {
+		scroll(ui, strip, to);
+	}
+}
+
+/// The first card of the page centred on card `i`, as far as the row's
+/// ends let it.
+fn centred(t: &Tray, i: usize) -> usize {
+	i.saturating_sub((t.per.max(1) - 1) / 2)
+		.min(t.cards.len().saturating_sub(t.per))
 }
 
 /// Scrolls the row to `left` (window px), gliding unless motion is reduced.

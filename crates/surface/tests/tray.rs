@@ -276,6 +276,29 @@ fn left_on_the_first_card_stays_and_omps_next_bump_keeps_the_selection() {
 }
 
 #[test]
+fn the_row_keeps_up_with_arrows_pressed_in_a_row() {
+	let ids: Vec<String> = (0..12).map(|i| format!("x{i}")).collect();
+	let cards: Vec<(&str, &str)> = ids.iter().map(|id| (id.as_str(), "running")).collect();
+	let mut p = pane(&cards);
+	room(&mut p, 400.0);
+	bump(&mut p, 1);
+	// No time passes between the presses: a glide would not have moved yet.
+	for _ in 0..6 {
+		p.key(Key::Right);
+	}
+	p.sync();
+	assert_eq!(selected(&p).as_deref(), Some("x6"));
+	let card = p.el("x6").expect("card drawn");
+	let row = strip(&p);
+	let (row, card) = (p.app.ui.rect(row), p.app.ui.rect(card));
+	assert!(row.w < 12.0 * card.w, "the cards overflow the row: {row:?} {card:?}");
+	assert!(
+		card.x >= row.x - 0.5 && card.x + card.w <= row.x + row.w + 0.5,
+		"the selected card is in the row at once: {card:?} in {row:?}"
+	);
+}
+
+#[test]
 fn count_chips_cycle_through_the_cards_in_their_state() {
 	let mut p = four();
 	let failed = p.el("count.failed").expect("chip");
