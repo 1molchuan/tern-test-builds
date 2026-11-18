@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.28
+
 ### Added
 
 - **Change rail**: a rail beside a file marks its changes, find matches and where you are; click a mark to glide there, drag to scroll
