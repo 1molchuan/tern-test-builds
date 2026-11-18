@@ -2,11 +2,11 @@
 //! temporary socket: scripts' ops reach one window (the focused one, else
 //! the newest; the one a block was opened in once pinned), fail at once
 //! with no window and when the window holding them leaves; a JSON script
-//! (omp's `browser` tool) gets the same answers by id; and a headless
-//! Tern window attached to the daemon runs them: `open` floats a browser
-//! block over the owner without taking focus (with `how`, docks a focused
-//! one by it), `state`, `events` and `close` answer, runtime ops answer the
-//! headless error.
+//! (omp's `browser` tool) gets the same answers by id and hands its pages
+//! back when it disconnects; and a headless Tern window attached to the
+//! daemon runs them: `open` floats a browser block over the owner without
+//! taking focus (with `how`, docks a focused one by it), `state`, `events`
+//! and `close` answer, runtime ops answer the headless error.
 #![cfg(unix)]
 
 mod checkout;
@@ -645,7 +645,7 @@ fn an_open_with_how_docks_a_focused_page_by_the_owner_or_in_its_place_until_it_c
 
 #[cfg(target_os = "macos")]
 #[test]
-fn a_driven_browser_follows_the_user_to_other_tabs_unless_they_hide_it() {
+fn an_agents_page_shows_in_other_tabs_while_it_works_and_the_users_own_stays_put() {
 	use stencil_tern::view::{automation, pip};
 
 	let d = daemon("hidden");
@@ -653,13 +653,25 @@ fn a_driven_browser_follows_the_user_to_other_tabs_unless_they_hide_it() {
 	let (answer, ok) = run(&mut session, &d.socket, &json!({ "op": "open", "owner": shell }));
 	assert!(ok, "{answer}");
 	let block = answer["ok"]["block"].as_u64().expect("the new block");
-	let shown = |session: &mut stencil_harness::Session<stencil_tern::view::Tern>| {
+	// A page of the user's over the same block, which the agent takes over.
+	let app = session.app();
+	let mine = app
+		.session
+		.new_browser_pip("https://example.com/mine")
+		.expect("the user's page");
+	app.render();
+	let take = json!({ "op": "events", "block": mine, "after": 0 });
+	let (answer, ok) = run(&mut session, &d.socket, &take);
+	assert!(ok, "{answer}");
+	assert!(session.app().automation.adopted(mine));
+	let shown = |session: &mut stencil_harness::Session<stencil_tern::view::Tern>, block: u64| {
 		let (state, _) = run(session, &d.socket, &json!({ "op": "state", "block": block }));
 		state["ok"]["shown"].clone()
 	};
 
-	// The user moves to another tab: the agent's page comes along as a
-	// passive card, the focus staying in the tab shown.
+	// The user moves to another tab: while the agent works, its page comes
+	// along as a passive card, the focus staying in the tab shown; the
+	// user's own page stays in its tab.
 	let app = session.app();
 	app.session.new_tab();
 	app.render();
@@ -667,7 +679,8 @@ fn a_driven_browser_follows_the_user_to_other_tabs_unless_they_hide_it() {
 	let goto = json!({ "op": "goto", "block": block, "url": "https://example.com/next" });
 	let (answer, ok) = run(&mut session, &d.socket, &goto);
 	assert!(ok, "{answer}");
-	assert_eq!(shown(&mut session), true, "it shows over the tab the user looks at");
+	assert_eq!(shown(&mut session, block), true, "it shows over the tab the user looks at");
+	assert_eq!(shown(&mut session, mine), false, "the user's own page stays in its tab");
 	let app = session.app();
 	let root = app.stage.pane_root(block).expect("the block's view");
 	assert!(app.ui.has_class(root, "pip-guest") && !app.ui.has_class(root, "off"));
@@ -676,23 +689,65 @@ fn a_driven_browser_follows_the_user_to_other_tabs_unless_they_hide_it() {
 	assert_eq!(slot.url, "https://example.com/next", "the web view loads the new address");
 	assert_ne!(app.session.focus_id(), Some(block), "the focus stays in the tab shown");
 
+	// The agent stops: its card goes a few seconds later, and comes back
+	// with its next op.
+	let (waited, _) = session.control("wait 4100");
+	waited.expect("wait");
+	assert!(!session.app().pip.on_screen(block), "idle, it stays in its own tab");
+	let (answer, ok) = run(&mut session, &d.socket, &json!({ "op": "state", "block": block }));
+	assert!(ok, "{answer}");
+	frames(&mut session, 16);
+	assert!(session.app().pip.on_screen(block), "at work again");
+
 	// ⌃⌥⌘P hides it with the tab's own: out of sight, it stays live.
-	pip::stash_all(app);
-	assert_eq!(shown(&mut session), false);
+	pip::stash_all(session.app());
+	assert_eq!(shown(&mut session, block), false);
 	let app = session.app();
 	// What a window does before it syncs its web views (headless has none).
 	automation::keep_live(app);
 	let slot = app.ui.web_slot(page).expect("its web view");
 	assert_eq!(slot.offstage, Some([1280.0, 800.0]), "out of sight, it stays live at its size");
 	pip::stash_all(app);
-	assert_eq!(shown(&mut session), true, "brought back");
+	assert_eq!(shown(&mut session, block), true, "brought back");
 
 	// Released, it is the user's again: only in its own tab, and it hides.
 	let (released, ok) = run(&mut session, &d.socket, &json!({ "op": "release", "block": block }));
 	assert!(ok, "{released}");
-	assert_eq!(shown(&mut session), false);
+	assert_eq!(shown(&mut session, block), false);
 	let app = session.app();
 	assert_eq!(app.ui.web_slot(page).and_then(|s| s.offstage), None, "released, it hides");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_json_script_disconnecting_hands_its_pages_back() {
+	let d = daemon("session");
+	let (mut session, shell) = window(&d.socket);
+	let socket = d.socket.clone();
+	let opening = stencil_thread::Builder::new("json-script", stencil_thread::Qos::User)
+		.spawn(move || {
+			let (mut script, _) = JsonScript::connect(&socket);
+			script.send(&json!({ "id": 1, "browser": { "op": "open", "owner": shell } }));
+			let opened = script.next();
+			(script, opened)
+		})
+		.expect("spawn");
+	while !opening.is_finished() {
+		frames(&mut session, 16);
+	}
+	let (script, opened) = opening.join().expect("answered");
+	let block = opened["browser"]["ok"]["block"]
+		.as_u64()
+		.expect("the new block");
+	assert!(session.app().automation.drives(block));
+
+	drop(script);
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while session.app().automation.drives(block) {
+		assert!(Instant::now() < deadline, "the page stayed driven after its script left");
+		frames(&mut session, 16);
+	}
+	assert!(session.app().session.pip(block).is_some(), "handed back, the page stays");
 }
 
 #[cfg(target_os = "macos")]

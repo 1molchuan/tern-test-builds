@@ -19,10 +19,11 @@
 //! `calc(<owner edge>% + <px>)`, so window resizes and divider drags move
 //! `PiPs` through CSS alone.
 //!
-//! **Guests.** An agent's page (a browser `PiP` scripts drive) floating in
-//! a tab not shown also shows in the tab shown, stacked behind its own
-//! `PiPs` in its corner of the stage: a passive card that never takes focus,
-//! input or the page's wheel, whose click goes to the agent ([`guests`]).
+//! **Guests.** An agent's page (a browser `PiP` scripts opened) floating in
+//! a tab not shown also shows in the tab shown while the agent is at work
+//! on it, stacked behind its own `PiPs` in its corner of the stage: a
+//! passive card that never takes focus, input or the page's wheel, whose
+//! click goes to the agent ([`guests`]).
 //!
 //! **Motion.** A drag moves the card 1:1 on `transform` alone (one style
 //! write per pointer event, no layout, no render); releasing projects the
@@ -1103,13 +1104,15 @@ fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stashed>) {
 	(placed, tabs)
 }
 
-/// The guests of `tab` (laid out as `rects`): browser `PiPs` scripts drive
-/// (an agent's page) floating in another tab or session, shown here too so
-/// the user sees what the agent does wherever they look. Each is bound to
-/// the leaf at its corner of the stage and stacked behind the tab's own
-/// `PiPs`; it stays a passive card ([`press`] takes the user to its owner).
-/// Returned with the block each floats over in its own tab; none while
-/// ⌃⌥⌘P hides them.
+/// The guests of `tab` (laid out as `rects`): browser `PiPs` scripts opened
+/// (an agent's page) floating in another tab or session, shown here too
+/// while scripts are at work on them
+/// ([`busy`](super::automation::Automation::busy)) so the user sees what
+/// the agent does wherever they look. The user's own pages scripts took
+/// over stay in their tab. Each is bound to the leaf at its corner of the
+/// stage and stacked behind the tab's own `PiPs`; it stays a passive card
+/// ([`press`] takes the user to its owner). Returned with the block each
+/// floats over in its own tab; none while ⌃⌥⌘P hides them.
 fn guests(
 	app: &Tern,
 	tab: &crate::session::Tab,
@@ -1124,7 +1127,10 @@ fn guests(
 		.filter(|t| t.id != tab.id)
 		.flat_map(|t| &t.pips)
 		.filter(|p| {
-			p.stashed.is_none() && app.stage.web(p.pane).is_some() && app.automation.drives(p.pane)
+			p.stashed.is_none()
+				&& app.stage.web(p.pane).is_some()
+				&& app.automation.busy(p.pane, app.ui.now)
+				&& !app.automation.adopted(p.pane)
 		})
 		.filter_map(|p| {
 			let host = leaf_at(rects, p.corner)?;

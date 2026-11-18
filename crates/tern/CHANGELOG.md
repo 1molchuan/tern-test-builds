@@ -23,6 +23,10 @@ versions (`src/changelog.rs`).
 
 - Scrolling and animations use less GPU memory and bandwidth, with multisample anti-aliasing on too
 
+#### omp & agent chats
+
+- The page omp browses shows as a corner card in other tabs only while omp is working in it, and your own browser blocks omp uses stay in their tab
+
 ### Fixed
 
 - Notices with a button (such as Undo) no longer break their title onto two lines and leave a gap beside it; the detail next to it is cut short instead
@@ -30,6 +34,10 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Tab contents no longer get left behind when you swipe the sidebar open or closed
+
+#### omp & agent chats
+
+- Browser blocks omp was using go back to normal when omp quits or crashes: their dialogs and new windows work again
 
 ## 0.9.28
 

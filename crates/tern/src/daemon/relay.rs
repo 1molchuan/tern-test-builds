@@ -8,10 +8,17 @@
 //! window that made it (its answer's `ok.block`) until a `close` of it
 //! succeeds or the window leaves; later ops on it go there. The relay reads
 //! nothing of an op but its `op` and `block`, nor of an answer but an
-//! `open`'s `ok.block` and whether a `close` succeeded; an answer that is
-//! not JSON reaches the script as a `failed` error, so every answer is JSON
-//! (a JSON script's frame embeds it as it is). It never times out: callers
-//! do.
+//! `open`'s `ok.block` and whether a `close` or `release` succeeded; an
+//! answer that is not JSON reaches the script as a `failed` error, so every
+//! answer is JSON (a JSON script's frame embeds it as it is). It never times
+//! out: callers do.
+//!
+//! A JSON script (omp) holds a session ([`Relay::session`]): the blocks its
+//! ops named, or its `open`s made, and did not `close` or `release` go back
+//! to the user when it leaves, as a `release` of each to the window its last
+//! op on it went to (unless another session still holds it), so a script
+//! that died never leaves a page driven. `tern browser` runs one op per
+//! connection: what it drives stays driven until a `release`.
 //!
 //! Beside it, the open relay: a CLI's [`Request::Open`] (`tern open` in a
 //! daemon pane, whose window halves' routes should see it) goes to one
@@ -41,13 +48,17 @@ use serde_json::Value as Json;
 
 use super::{browser_error, wire::Reply};
 
-/// What a relayed op's successful answer does to the pins.
+/// What a relayed op's successful answer does to the pins and to what its
+/// script's session holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pin {
-	/// An `open`: pin the block it answers with to its window.
+	/// An `open`: pin the block it answers with to its window; the session
+	/// holds it.
 	Open,
-	/// A `close` of this block: unpin it.
+	/// A `close` of this block: unpin it; the session holds it no more.
 	Close(u64),
+	/// A `release` of this block: the session holds it no more.
+	Release(u64),
 	/// Nothing.
 	Keep,
 }
@@ -55,8 +66,9 @@ enum Pin {
 /// An op relayed to a window and not answered yet.
 #[derive(Debug)]
 struct Relayed {
-	/// The script's connection.
-	script: u64,
+	/// The script's connection; `None` for the relay's own `release` of a
+	/// block a leaving session held, whose answer goes nowhere.
+	script: Option<u64>,
 	/// The script's id for the answer.
 	id:     u64,
 	/// The window it went to.
@@ -103,6 +115,9 @@ pub(super) struct Relay {
 	last:     u64,
 	/// The window each automated block lives in, by block.
 	pins:     HashMap<u64, u64>,
+	/// What each JSON script's session holds, by connection: the blocks it
+	/// named, each with the window its last op on it went to.
+	sessions: HashMap<u64, HashMap<u64, u64>>,
 }
 
 /// The answer a CLI's open gets when no window takes it.
@@ -112,6 +127,12 @@ const UNROUTED: &str = "{\"unrouted\":true}";
 pub(super) type Frame = (u64, Reply);
 
 impl Relay {
+	/// Script `script` holds a session (a JSON script, omp): the blocks its
+	/// ops name go back to the user when it leaves ([`Self::left`]).
+	pub(super) fn session(&mut self, script: u64) {
+		self.sessions.entry(script).or_default();
+	}
+
 	/// Script `script`'s op `id` (`json`): the frame to send, a
 	/// [`Reply::BrowserCall`] to the window `choose` picks, given the window
 	/// the op's `block` is pinned to (it checks that one is still a local
@@ -139,12 +160,21 @@ impl Relay {
 		let pin = match (op.get("op").and_then(Json::as_str), block) {
 			(Some("open"), _) => Pin::Open,
 			(Some("close"), Some(block)) => Pin::Close(block),
+			(Some("release"), Some(block)) => Pin::Release(block),
 			_ => Pin::Keep,
 		};
-		self.last += 1;
-		let call = self.last;
-		self.calls.insert(call, Relayed { script, id, window, pin });
+		if let (Some(block), Some(held)) = (block, self.sessions.get_mut(&script)) {
+			held.insert(block, window);
+		}
+		let call = self.call(Relayed { script: Some(script), id, window, pin });
 		(window, Reply::BrowserCall { call, json })
+	}
+
+	/// A fresh call id for `relayed`, remembered until answered.
+	fn call(&mut self, relayed: Relayed) -> u64 {
+		self.last += 1;
+		self.calls.insert(self.last, relayed);
+		self.last
 	}
 
 	/// Client `from`'s answer `json` to call `call`: the frame for the
@@ -168,21 +198,33 @@ impl Relay {
 					"malformed browser reply"
 				);
 				let error = browser_error("failed", "the Tern window's answer is not JSON");
-				return Some((relayed.script, Reply::Browser { id: relayed.id, json: error }));
+				return Some((relayed.script?, Reply::Browser { id: relayed.id, json: error }));
 			},
 		};
+		let held = relayed.script.and_then(|s| self.sessions.get_mut(&s));
 		match (relayed.pin, answer.get("ok")) {
 			(Pin::Open, Some(ok)) => {
 				if let Some(block) = ok.get("block").and_then(Json::as_u64) {
 					self.pins.insert(block, from);
+					if let Some(held) = held {
+						held.insert(block, from);
+					}
 				}
 			},
 			(Pin::Close(block), Some(_)) => {
 				self.pins.remove(&block);
+				if let Some(held) = held {
+					held.remove(&block);
+				}
+			},
+			(Pin::Release(block), Some(_)) => {
+				if let Some(held) = held {
+					held.remove(&block);
+				}
 			},
 			_ => {},
 		}
-		Some((relayed.script, Reply::Browser { id: relayed.id, json }))
+		Some((relayed.script?, Reply::Browser { id: relayed.id, json }))
 	}
 
 	/// CLI `cli`'s open `id` (`request`, `open::Request` JSON): the frame
@@ -267,10 +309,29 @@ impl Relay {
 	/// Client `client` left: the calls a window held fail as
 	/// `window_closed`, its opens as `failed` and its control lines with an
 	/// error line (frames for their scripts and CLIs) and its pins go; a
-	/// script's or CLI's calls are forgotten (late answers are dropped).
+	/// script's or CLI's calls are forgotten (late answers are dropped), and
+	/// a session's blocks no other session holds go back to the user (a
+	/// `release` frame to each one's window).
 	pub(super) fn left(&mut self, client: u64) -> Vec<Frame> {
 		self.pins.retain(|_, window| *window != client);
+		for held in self.sessions.values_mut() {
+			held.retain(|_, window| *window != client);
+		}
 		let mut frames = Vec::new();
+		if let Some(held) = self.sessions.remove(&client) {
+			for (block, window) in held {
+				if self
+					.sessions
+					.values()
+					.any(|other| other.contains_key(&block))
+				{
+					continue;
+				}
+				let json = serde_json::json!({ "op": "release", "block": block }).to_string();
+				let call = self.call(Relayed { script: None, id: 0, window, pin: Pin::Keep });
+				frames.push((window, Reply::BrowserCall { call, json }));
+			}
+		}
 		self.controls.retain(|_, controlling| {
 			if controlling.window == client {
 				let reply = control_failed("the Tern window left");
@@ -289,12 +350,14 @@ impl Relay {
 		});
 		self.calls.retain(|_, relayed| {
 			if relayed.window == client {
-				let error =
-					browser_error("window_closed", "the Tern window showing the browser closed");
-				frames.push((relayed.script, Reply::Browser { id: relayed.id, json: error }));
+				if let Some(script) = relayed.script {
+					let error =
+						browser_error("window_closed", "the Tern window showing the browser closed");
+					frames.push((script, Reply::Browser { id: relayed.id, json: error }));
+				}
 				return false;
 			}
-			relayed.script != client
+			relayed.script != Some(client)
 		});
 		frames
 	}
@@ -414,6 +477,63 @@ mod tests {
 		let late = call(relay.ask(script, 6, String::from(r#"{"op":"blocks"}"#), |_| Some(3)), 3);
 		assert!(relay.left(script).is_empty());
 		assert_eq!(relay.answer(3, late, String::from(r#"{"ok":{}}"#)), None, "its script is gone");
+	}
+
+	/// The blocks the `release` calls among `frames` hand back, as (window,
+	/// block, call id), sorted.
+	fn releases(frames: Vec<Frame>) -> Vec<(u64, u64, u64)> {
+		let mut released: Vec<_> = frames
+			.into_iter()
+			.map(|frame| match frame {
+				(window, Reply::BrowserCall { call, json }) => {
+					let op: Json = serde_json::from_str(&json).expect("ops are JSON");
+					assert_eq!(op["op"], "release", "{op}");
+					(window, op["block"].as_u64().expect("a block"), call)
+				},
+				other => panic!("not a call: {other:?}"),
+			})
+			.collect();
+		released.sort_unstable();
+		released
+	}
+
+	#[test]
+	fn a_session_leaving_hands_back_what_it_still_holds_and_a_cli_leaving_nothing() {
+		let mut relay = Relay::default();
+		let (omp, other, cli, window, second) = (1, 2, 3, 10, 11);
+		relay.session(omp);
+		relay.session(other);
+		let op = |relay: &mut Relay, script, json: &str, to: u64, answer: &str| {
+			let call = call(relay.ask(script, 1, String::from(json), |_| Some(to)), to);
+			relay.answer(to, call, String::from(answer));
+		};
+		op(&mut relay, omp, r#"{"op":"open","owner":1}"#, window, r#"{"ok":{"block":4}}"#);
+		op(&mut relay, omp, r#"{"op":"goto","block":5}"#, second, r#"{"ok":{}}"#);
+		op(&mut relay, omp, r#"{"op":"state","block":6}"#, window, r#"{"ok":{}}"#);
+		op(&mut relay, omp, r#"{"op":"close","block":6}"#, window, r#"{"ok":{}}"#);
+		op(&mut relay, omp, r#"{"op":"release","block":7}"#, window, r#"{"ok":{}}"#);
+		op(&mut relay, omp, r#"{"op":"release","block":9}"#, window, &browser_error("failed", ""));
+		op(&mut relay, omp, r#"{"op":"goto","block":8}"#, window, r#"{"ok":{}}"#);
+		op(&mut relay, other, r#"{"op":"state","block":8}"#, window, r#"{"ok":{}}"#);
+		op(&mut relay, cli, r#"{"op":"goto","block":12}"#, window, r#"{"ok":{}}"#);
+
+		assert!(relay.left(cli).is_empty(), "one op per connection: it keeps what it drives");
+		let released = releases(relay.left(omp));
+		assert_eq!(
+			released.iter().map(|&(w, b, _)| (w, b)).collect::<Vec<_>>(),
+			[(window, 4), (window, 9), (second, 5)],
+			"closed and released blocks went already; another session still holds 8"
+		);
+		let (to, _, call) = released[0];
+		assert_eq!(relay.answer(to, call, String::from(r#"{"ok":{}}"#)), None, "nobody waits");
+		let released = releases(relay.left(other));
+		assert_eq!(released.iter().map(|&(w, b, _)| (w, b)).collect::<Vec<_>>(), [(window, 8)]);
+
+		// A window leaving takes its blocks out of what sessions hold.
+		relay.session(omp);
+		op(&mut relay, omp, r#"{"op":"goto","block":5}"#, second, r#"{"ok":{}}"#);
+		assert!(relay.left(second).is_empty());
+		assert!(relay.left(omp).is_empty());
 	}
 
 	/// The call id of a [`Reply::ControlCall`] to `to`, else a panic.

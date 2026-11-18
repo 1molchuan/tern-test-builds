@@ -535,7 +535,9 @@
 //! socket in `TERN_PANE_SOCKET`) sends the same ops in JSON frames instead
 //! (`json.rs`): `{"hello":{}}`, then `{"id":N,"browser":OP}` answered by
 //! `{"id":N,"browser":ANSWER}`. The relay serves it as any other script,
-//! and it depends on no protocol level.
+//! and it depends on no protocol level. Its connection is a session: when
+//! it closes, every block its ops named and it did not `close` or `release`
+//! goes back to the user as if it had sent `release`.
 //!
 //! # Control relay
 //!

@@ -46,7 +46,14 @@
 //! `insecure`), in order, the last of each kind. While a driven block is not
 //! on screen (another tab shows, an overlay covers it) its page stays live
 //! out of sight at its page size ([`keep_live`]), so scripts see the page
-//! laid out and running as the user would; `release` ends all of this.
+//! laid out and running as the user would; `release` ends all of this (the
+//! daemon sends it for a JSON script that disconnects, [`crate::daemon`]).
+//!
+//! Scripts are at work on a driven block ([`Automation::busy`]) while an op
+//! on it is in flight and for [`BUSY_MS`] after one comes or is answered.
+//! Meanwhile a page they opened, not one of the user's they took over
+//! ([`Automation::adopted`]), shows in the tab the user looks at as well
+//! (`super::pip`'s guests).
 //!
 //! Only macOS, Linux and Windows drive pages: elsewhere every op answers
 //! `unsupported`. A headless session shows no pages: `open` answers as soon
@@ -80,6 +87,9 @@ use crate::{
 
 /// How long an `open` waits for its page to take calls (ms).
 const OPEN_MS: f64 = 10_000.0;
+/// How long scripts count as at work on a block after an op on it comes
+/// or is answered (ms): long enough to bridge the steps of one task.
+const BUSY_MS: f64 = 4_000.0;
 /// Events each driven block keeps.
 const RING: usize = 4096;
 /// The page layout size an `open` gives by default (CSS px).
@@ -197,6 +207,11 @@ struct Driven {
 	opened:   bool,
 	/// The size (CSS px) its page last laid out at on screen, docked.
 	size:     Option<(f32, f32)>,
+	/// Scripts took it over from the user (their first op on a block they
+	/// did not `open`).
+	adopted:  bool,
+	/// The document time (ms) it stays busy until ([`touch`]).
+	busy:     f64,
 }
 
 /// What a script's answer to a held dialog or file chooser consumed: held
@@ -265,6 +280,11 @@ enum Waiting {
 }
 
 impl Waiting {
+	/// Whether it answers a script's op (not the window's own call).
+	const fn asked(&self) -> bool {
+		!matches!(self, Self::Arm { .. } | Self::Own { .. })
+	}
+
 	/// The block whose page the call went to.
 	const fn block(&self) -> u64 {
 		match self {
@@ -316,6 +336,27 @@ impl Automation {
 	/// Whether scripts drive browser block `block`.
 	pub fn drives(&self, block: u64) -> bool {
 		self.blocks.iter().any(|d| d.block == block)
+	}
+
+	/// Whether scripts drive block `block` and are at work on it at
+	/// document time `now`: an op on it in flight, or one that came or was
+	/// answered in the last [`BUSY_MS`].
+	pub fn busy(&self, block: u64, now: f64) -> bool {
+		let Some(driven) = self.blocks.iter().find(|d| d.block == block) else {
+			return false;
+		};
+		driven.busy > now
+			|| self.opening.iter().any(|o| o.block == block)
+			|| self
+				.waiting
+				.values()
+				.any(|w| w.asked() && w.block() == block)
+	}
+
+	/// Whether scripts drive block `block` having taken it over from the
+	/// user, rather than opening it.
+	pub fn adopted(&self, block: u64) -> bool {
+		self.blocks.iter().any(|d| d.block == block && d.adopted)
 	}
 }
 
@@ -493,7 +534,11 @@ fn execute(app: &mut Tern, to: &To, op: &Json) -> Option<Answer> {
 		"clipboard" => clipboard(app, to, op),
 		_ => match block_of(app, op) {
 			Err(fail) => Some(Err(fail)),
-			Ok(block) => on_block(app, to, block, name, op),
+			Ok(block) => {
+				let answer = on_block(app, to, block, name, op);
+				touch(app, block);
+				answer
+			},
 		},
 	}
 }
@@ -911,15 +956,15 @@ fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 		app.render();
 		return Err(Fail::new("failed", "the browser block did not mount"));
 	};
-	let mut driven = Driven::new(block, false);
+	let mut driven = Driven::new(block);
 	if !show {
 		// No picture in picture keeps its page size: the block does.
 		driven.size = Some(natural);
 	}
 	app.automation.blocks.push(driven);
-	// Driven, a shown one shows wherever the user looks (`super::pip`'s
-	// guests); a parked one stays in the deck.
-	app.render();
+	// At work on it, a shown one shows wherever the user looks
+	// (`super::pip`'s guests); a parked one stays in the deck.
+	touch(app, block);
 	let arm = app.automation.web.call(node, WebCall::Dialogs(true));
 	app.automation.waiting.insert(arm, Waiting::Arm { block });
 	app.automation
@@ -952,6 +997,7 @@ fn finish_open_with(app: &mut Tern, block: u64, answer: Option<Fail>) {
 	let Opening { to, url, .. } = app.automation.opening.swap_remove(at);
 	let answer = answer.map_or_else(|| Ok(json!({ "block": block, "url": url })), Err);
 	reply(app, &to, answer);
+	touch(app, block);
 }
 
 /// Answers the `open` that made block `block`: its page takes calls.
@@ -1010,17 +1056,16 @@ fn driven(app: &mut Tern, block: u64, node: NodeId) -> &mut Driven {
 	let opened = app.ui.web_slot(node).is_some_and(|s| !s.url.is_empty());
 	let own = app.automation.web.call(node, WebCall::Dialogs(true));
 	app.automation.waiting.insert(own, Waiting::Own { block });
-	app.automation.blocks.push(Driven::new(block, opened));
-	// Driven, a picture in picture shows wherever the user looks
-	// (`super::pip`'s guests).
-	app.render();
+	app.automation
+		.blocks
+		.push(Driven { opened, adopted: true, ..Driven::new(block) });
 	let at = app.automation.blocks.len() - 1;
 	&mut app.automation.blocks[at]
 }
 
 impl Driven {
-	/// Block `block`, driven from now on (`opened`: a native view shows it).
-	const fn new(block: u64, opened: bool) -> Self {
+	/// Block `block`, opened by scripts and driven from now on.
+	const fn new(block: u64) -> Self {
 		Self {
 			block,
 			settings: Vec::new(),
@@ -1029,10 +1074,49 @@ impl Driven {
 			chooser: false,
 			preset: None,
 			ring: Ring::new(),
-			opened,
+			opened: false,
 			size: None,
+			adopted: false,
+			busy: 0.0,
 		}
 	}
+}
+
+/// Scripts are at work on driven block `block`: busy
+/// ([`Automation::busy`]) for [`BUSY_MS`] more. A page they opened, idle
+/// until now, shows in other tabs again (`super::pip`'s guests) until
+/// [`settle`] finds them done.
+fn touch(app: &mut Tern, block: u64) {
+	let now = app.ui.now;
+	let Some(driven) = app.automation.blocks.iter_mut().find(|d| d.block == block) else {
+		return;
+	};
+	let woke = driven.busy <= now && !driven.adopted;
+	driven.busy = now + BUSY_MS;
+	if woke {
+		app.render();
+		app.ui
+			.after(BUSY_MS, move |app: &mut Tern| settle(app, block));
+	}
+}
+
+/// Hides driven block `block` from other tabs once scripts are done with
+/// it ([`touch`]), else looks again when they may be.
+fn settle(app: &mut Tern, block: u64) {
+	let now = app.ui.now;
+	let Some(driven) = app.automation.blocks.iter().find(|d| d.block == block) else {
+		return;
+	};
+	let wait = if driven.busy > now {
+		driven.busy - now
+	} else if app.automation.busy(block, now) {
+		// An op in flight: its answer touches the block again.
+		BUSY_MS
+	} else {
+		app.render();
+		return;
+	};
+	app.ui.after(wait, move |app: &mut Tern| settle(app, block));
 }
 
 /// Keeps the pages scripts drive live while their block is not on screen
@@ -1343,6 +1427,9 @@ fn answered(app: &mut Tern, id: u64, result: Result<webcall::WebAnswer, String>)
 	let Some(waiting) = app.automation.waiting.remove(&id) else {
 		return;
 	};
+	if waiting.asked() {
+		touch(app, waiting.block());
+	}
 	match waiting {
 		Waiting::Relay { to, block, eval, held } => {
 			let driven = app.automation.blocks.iter_mut().find(|d| d.block == block);

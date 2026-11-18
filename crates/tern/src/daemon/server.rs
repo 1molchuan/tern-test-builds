@@ -2924,6 +2924,7 @@ impl Daemon {
 				if let Some(client) = self.clients.get_mut(&id) {
 					client.json = true;
 				}
+				self.relay.session(id);
 				let hello = Request::Hello {
 					version:  wire::VERSION,
 					identity: None,
