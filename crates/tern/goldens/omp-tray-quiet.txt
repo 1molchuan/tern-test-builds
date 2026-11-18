@@ -1,4 +1,4 @@
-# A quiet tray (every agent finished, `quiet: true`, the main agent idle): at rest nothing of it shows, the status row and the composer as with no tray; ←← (omp's focus bump) brings the cards in with the keyboard on the first (AppleMetal and IntentReview done, the done card); Esc folds them away again. Then in a pane too short for cards ←← brings in one line. Then a job fails: no longer quiet, the cards come in on their own, the failed job among them.
+# A quiet tray (every agent finished, `quiet: true`, the main agent idle): at rest nothing of it shows, the status row and the composer as with no tray; ←← (omp's focus bump) brings the cards in with the keyboard on the first: one card per finished agent, nothing grouped (PathProbe failed and was delivered: red, and no reason to show the tray), the scrubber mapping all eight; Esc folds them away again. Then in a pane too short for cards ←← brings in one line. Then a job fails: no longer quiet, the cards come in on their own, the delivered agents folded back into the done card, the failed job among them.
 size 1280 800
 ready
 surface-play "goldens/fixtures/omp-tray-quiet.jsonl" until 1
