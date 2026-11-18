@@ -155,7 +155,8 @@ pub enum Qos {
 	/// The thread drawing frames, and work a frame waits on (planning a
 	/// canvas while the main thread blocks for it). macOS gives an app's main
 	/// thread this class only when Launch Services starts it; started from a
-	/// shell, it must ask ([`set`]).
+	/// shell, it must ask ([`set`]) and lift the cap on its classes
+	/// ([`uncap`]).
 	Interactive,
 	/// Work a user is waiting on: a pseudoterminal's output, typed keys, a
 	/// search, diff, file or request they started, the loops carrying any of
@@ -191,7 +192,9 @@ impl Qos {
 /// For threads this crate did not start: the main thread (the macOS host
 /// raises it to [`Qos::Interactive`]). [`Builder`] and [`pool`] threads set
 /// their class themselves; a dedicated thread may also call it to do a
-/// stretch of work in another class and then return to its own.
+/// stretch of work in another class and then return to its own. In a
+/// process macOS caps, a class above the default takes effect only once
+/// [`uncap`] lifted the cap.
 #[cfg_attr(
 	not(target_os = "macos"),
 	expect(clippy::missing_const_for_fn, reason = "the macOS body sets the QoS class")
@@ -217,6 +220,74 @@ pub fn set(qos: Qos) {
 	}
 	#[cfg(not(target_os = "macos"))]
 	let _ = qos;
+}
+
+/// Lets this process's threads run in the classes they ask for.
+///
+/// A macOS process started by an app rather than by Launch Services or
+/// launchd (Tern's session daemon spawned by a window, an app run from a
+/// terminal) takes the app's type but not its role, and macOS runs every
+/// thread of a role-less app in the default class at most, the class
+/// compilers run in: [`set`] to [`Qos::User`] or [`Qos::Interactive`]
+/// changes nothing, and on a busy machine the thread waits behind a build
+/// for a core. This gives the process the default app role (an app that may
+/// or may not be in front), which has no cap. A role the system gave stays,
+/// and the processes this one starts begin without one, capped as before.
+///
+/// For long-lived processes a user waits on, with the main thread already
+/// in its class: once the cap is gone, a thread whose class was never set
+/// (an app's main thread, threads started outside this crate) may run as
+/// high as [`Qos::Interactive`]. Elsewhere than macOS a no-op.
+#[cfg_attr(
+	not(target_os = "macos"),
+	expect(clippy::missing_const_for_fn, reason = "the macOS body sets the task's role")
+)]
+pub fn uncap() {
+	#[cfg(target_os = "macos")]
+	{
+		/// `TASK_CATEGORY_POLICY`: the task's role, one integer.
+		const CATEGORY: u32 = 1;
+		/// `TASK_UNSPECIFIED`: no role, as every process starts.
+		const UNSPECIFIED: i32 = 0;
+		/// `TASK_DEFAULT_APPLICATION`: an app that may or may not be in front.
+		const DEFAULT_APPLICATION: i32 = 7;
+		unsafe extern "C" {
+			/// The task's own port.
+			static mach_task_self_: libc::mach_port_t;
+			fn task_policy_get(
+				task: libc::mach_port_t,
+				flavor: u32,
+				info: *mut i32,
+				count: *mut u32,
+				get_default: *mut libc::c_int,
+			) -> libc::kern_return_t;
+			fn task_policy_set(
+				task: libc::mach_port_t,
+				flavor: u32,
+				info: *mut i32,
+				count: u32,
+			) -> libc::kern_return_t;
+		}
+		let mut role = UNSPECIFIED;
+		let mut count = 1;
+		// False: the role the task has, not the one it would start with.
+		let mut default = 0;
+		// SAFETY: reads this task's current role into `role`, one integer as
+		// `count` says; the port is this task's own.
+		let status = unsafe {
+			task_policy_get(mach_task_self_, CATEGORY, &raw mut role, &raw mut count, &raw mut default)
+		};
+		if status != libc::KERN_SUCCESS || role != UNSPECIFIED {
+			return;
+		}
+		let mut role = DEFAULT_APPLICATION;
+		// SAFETY: sets this task's own role from one integer; no pointer is
+		// kept past the call.
+		let status = unsafe { task_policy_set(mach_task_self_, CATEGORY, &raw mut role, 1) };
+		if status != libc::KERN_SUCCESS {
+			tracing::debug!(status, "cannot give the task an app role");
+		}
+	}
 }
 
 /// A dedicated named thread in a [`Qos`] class; `std::thread::Builder` with

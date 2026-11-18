@@ -30,6 +30,10 @@ versions (`src/changelog.rs`).
 - New tabs open right of the current tab instead of after the last one
 
 - Delete in an empty cell of a rendered Markdown table no longer removes the cell and shifts the rest of its row under the wrong columns
+#### macOS
+
+- Typing into a pane no longer lags while the Mac is busy (a build running in another pane, say) when Tern's background items are off in System Settings or could not start
+
 ## 0.9.27
 
 ### Added

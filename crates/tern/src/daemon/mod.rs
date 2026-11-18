@@ -904,6 +904,11 @@ pub fn main() -> ExitCode {
 	if let Err(error) = std::env::set_current_dir(crate::session::home_dir()) {
 		tracing::warn!(error = %error, "cannot work from the home directory");
 	}
+	// Typed keys and the output they bring wait on the daemon's threads:
+	// they run in the class they ask for even when a window, not launchd,
+	// started the daemon, instead of with every compiler.
+	stencil_thread::set(stencil_thread::Qos::User);
+	stencil_thread::uncap();
 	match server::serve_process(&socket, handoff.as_deref()) {
 		Ok(None) => ExitCode::SUCCESS,
 		Ok(Some(signal)) => ExitCode::from(u8::try_from(128 + signal).unwrap_or(u8::MAX)),

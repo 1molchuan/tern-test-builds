@@ -155,6 +155,9 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 	let mtm =
 		MainThreadMarker::new().expect("stencil_platform::run must be called on the main thread");
 	stencil_thread::set(stencil_thread::Qos::Interactive);
+	// Started from a terminal, not Launch Services, the app has no role and
+	// macOS keeps its threads in the default class until it takes one.
+	stencil_thread::uncap();
 	let ns_app = NSApplication::sharedApplication(mtm);
 	ns_app.setActivationPolicy(if options.accessory {
 		NSApplicationActivationPolicy::Accessory
