@@ -39,6 +39,7 @@ versions (`src/changelog.rs`).
 - Delete in an empty cell of a rendered Markdown table no longer removes the cell and shifts the rest of its row under the wrong columns
 - Windows no longer wait on "Waiting for the session daemon" after an update stalls the restart of your sessions: within half a minute Tern starts them afresh, restoring panes and agent sessions; programs that were running end (macOS and Linux)
 - A running bash command's output no longer goes blank when you expand its tool to show the whole command
+- Closing the quick terminal's last tab hides it again, a fresh shell ready, instead of leaving "No terminals open" on screen when you have remote hosts
 
 #### macOS
 

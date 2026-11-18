@@ -337,11 +337,12 @@ pub fn sync(app: &mut Tern, host: &mut Host) -> bool {
 	false
 }
 
-/// Puts the quick terminal in window `app` away once its last tab closed
-/// (⌘W, `exit`), a fresh shell waiting for its next show: it never shows
-/// the empty state.
+/// Puts the quick terminal in window `app` away once its session's last tab
+/// closed (⌘W, `exit`), a fresh shell waiting for its next show: it never
+/// shows the empty state, whatever tabs its other sessions keep (each
+/// remote host it attaches gets one of its own).
 fn refill(app: &mut Tern) {
-	if !app.session.tabs.is_empty() {
+	if app.session.tab().is_some() {
 		return;
 	}
 	app.session.new_tab();
@@ -772,17 +773,26 @@ mod tests {
 		app
 	}
 
-	/// Closing its last tab puts it away instead of showing the empty
-	/// state, a fresh shell waiting for its next show.
+	/// Closing its session's last tab puts it away instead of showing the
+	/// empty state, a fresh shell waiting for its next show, also while
+	/// another session (a remote host's) keeps a tab.
 	#[test]
 	fn closing_the_last_tab_hides_it_with_a_fresh_shell() {
 		for command in [Command::ClosePane, Command::CloseTab] {
-			let mut app = shown();
-			command.run(&mut app);
-			assert!(app.session.tabs.is_empty(), "{}", command.id());
-			refill(&mut app);
-			assert_eq!(app.session.tabs.len(), 1, "{}: a fresh shell", command.id());
-			assert_eq!(quick(&app).want, Some(false), "{}: it hides", command.id());
+			for other in [false, true] {
+				let mut app = shown();
+				if other {
+					let space = app.session.space;
+					app.session.new_space(Some(String::from("remote")));
+					app.session.switch_space(space);
+				}
+				let case = format!("{}, other session: {other}", command.id());
+				command.run(&mut app);
+				assert!(app.session.tab().is_none(), "{case}: the empty state");
+				refill(&mut app);
+				assert!(app.session.tab().is_some(), "{case}: a fresh shell");
+				assert_eq!(quick(&app).want, Some(false), "{case}: it hides");
+			}
 		}
 	}
 
