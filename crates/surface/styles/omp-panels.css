@@ -91,13 +91,14 @@
 	overscroll-behavior: contain;
 }
 /* a sheet's button says what it does; its key is in its tooltip (`Close  esc`), not repeated on
-   it. Sheets: panel overlays, dock sheets (extension input and editor, btw), the docked ask and
-   the prefs editor card. A bare keycap button (no label) keeps its key. Every `omp.btn` rule
+   it. Sheets: panel overlays, dock sheets (extension input and editor, btw), the ask (docked or
+   inline) and the prefs editor card. A bare keycap button (no label) keeps its key. Every `omp.btn` rule
    matches both omp's `button` nodes and the rows older omp builds send. */
 :is(
 		.sf-overlay[data-role^='omp.overlay.'],
 		.sf-col[data-role^='omp.overlay.'],
-		.sf-col[data-role^='omp.editor.ask']
+		.sf-col[data-role^='omp.editor.ask'],
+		.sf-col[data-role='omp.ask.card']
 	)
 	:is(.sf-row, .sf-button)[data-role='omp.btn']
 	> :is(.sf-text, .sf-btn-label)
@@ -2206,18 +2207,22 @@
 	letter-spacing: -0.012em;
 	color: var(--t1);
 }
-/* ---------- ask form: an agent-written HTML form in the ask shell (omp's `omp.ask.form`, the one
-   row of the `omp.ask.options` list that scrolls it inside `omp.editor.ask`'s cap; the footer
-   stays). All of it in the UI face: each fieldset a titled group (its legend as the title, in
-   the question's type, no disclosure rail), the context as quiet prose, each field a label over
-   its control — choices as the ask's option rows, text as the login prompt's tinted wells. */
+/* ---------- ask form: an agent-written HTML form, in the ask shell of older omp builds (omp's
+   `omp.ask.form`, the one row of the `omp.ask.options` list that scrolls it inside
+   `omp.editor.ask`'s cap; the footer stays) or the inline ask card (`omp.ask.card`,
+   omp-transcript.css). All of it in the UI face: each fieldset a titled group (its legend as the
+   title, in the question's type, no disclosure rail), the context as quiet prose, each field a
+   label over its control — choices as the ask's option rows, text as the login prompt's tinted
+   wells. */
 .sf-col[data-role='omp.editor.ask'] .sf-col[data-role='omp.ask.form'] {
+	gap: 24px;
+	padding: 6px 12px 4px;
+}
+.sf-col:is([data-role='omp.ask.form'], [data-role='omp.ask.card']) {
 	/* a list marker's column and, of it, the space omp writes after the marker, in the text's
 	   face */
 	--ask-hang: 1.15em;
 	--ask-hang-space: 0.25em;
-	gap: 24px;
-	padding: 6px 12px 4px;
 	font: 13px/19px var(--sans);
 	color: var(--t1);
 	[data-role='omp.ask.section'] {

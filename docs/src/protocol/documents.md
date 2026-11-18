@@ -35,7 +35,9 @@ on its bar. `markdown` on the editor or an ancestor enables Markdown drawing
 (subject to the user's setting); `foldUnfocused` on the container controls
 folding when the host enables it. Both accept booleans. The bar's boolean
 `responsive` controls its responsive folding. The latter two default to true
-for a composer.
+for a composer. Boolean `folded` on the container folds the composer to its
+compact row while it is set, whatever the pane's focus: set it while the keys
+are elsewhere in your document, such as on a question above the composer.
 
 Mark direct composer children `composerPart: "fold-row"` or `"attachments"`
 to fold them on blur; the attachments row also supplies the empty-draft

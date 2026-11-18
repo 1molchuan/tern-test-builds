@@ -1144,11 +1144,13 @@ struct AskBar {
 /// The folded composer's caption as drawn ([`sync_caption`]).
 struct Caption {
 	/// `div.sf-caption`.
-	el:    NodeId,
+	el:     NodeId,
 	/// The name it shows ([`Env::caption`]).
-	name:  String,
+	name:   String,
 	/// The draft preview it shows ([`draft`]).
-	draft: String,
+	draft:  String,
+	/// The composer's editor, which a click on the caption focuses.
+	editor: Option<String>,
 }
 
 /// Everything the view keeps between syncs, shared with its handlers.
@@ -2569,8 +2571,7 @@ impl View {
 		// another program's view looks as its kinds draw, whatever the user's
 		// chat style.
 		let chat_skin = !is_output(surface) && surface.chat_styled();
-		let fold_composer = composer_node(st, surface.doc())
-			.is_some_and(|n| Props(n.props()).bool("foldUnfocused").unwrap_or(true));
+		let folded = composer_folds(env, st, surface.doc());
 		st.fresh = chat_skin
 			&& env.chat.docking() == Docking::Floating
 			&& !env.phone
@@ -2581,7 +2582,7 @@ impl View {
 			ui.toggle_class(el, "sf-still", env.reduce_motion);
 			ui.toggle_class(el, "sf-paused", !env.visible);
 			ui.toggle_class(el, "sf-unfocused", !env.focused);
-			ui.toggle_class(el, "sf-folded", !env.focused && env.fold_unfocused && fold_composer);
+			ui.toggle_class(el, "sf-folded", folded);
 			ui.toggle_class(el, "sf-blurred", !env.window_focused);
 			ui.toggle_class(el, "sf-h-annotated", !env.sized_headings);
 			ui.toggle_class(el, "sf-thoughts-open", env.expand_thoughts);
@@ -4510,13 +4511,23 @@ fn fold_row<A: HasUi>(cx: &mut Cx<'_, A>, row: NodeId, height: f32) {
 	}
 }
 
+/// Whether the dock's composer folds to its one row: the pane lost the keys
+/// ([`Env::focused`]) where the user ([`Env::fold_unfocused`]) and the
+/// composer (`foldUnfocused`) let it fold, or the program folds it itself
+/// (`folded`: its keys are elsewhere in its document, such as on omp's
+/// question above the composer).
+fn composer_folds<A>(env: &Env<'_, A>, st: &State, doc: &Document) -> bool {
+	composer_node(st, doc).is_some_and(|n| {
+		let p = Props(n.props());
+		p.bool("folded").unwrap_or(false)
+			|| (!env.focused && env.fold_unfocused && p.bool("foldUnfocused").unwrap_or(true))
+	})
+}
+
 /// Folds from the last frame's geometry; unfolded rows grow freely once motion
 /// lands.
 fn sync_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
-	let folded = !cx.env.focused
-		&& cx.env.fold_unfocused
-		&& composer_node(cx.st, cx.doc())
-			.is_some_and(|n| Props(n.props()).bool("foldUnfocused").unwrap_or(true));
+	let folded = composer_folds(cx.env, cx.st, cx.doc());
 	let flipped = cx.st.folded != folded;
 	cx.st.folded = folded;
 	let rows = composer_rows(cx);
@@ -4634,6 +4645,9 @@ fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let host = col
 		.filter(|_| !name.is_empty() || !draft.is_empty())
 		.and_then(|_| bar_el(cx));
+	let editor = col
+		.and_then(|col| find(cx.doc(), col, |n| n.kind() == Kind::Editor))
+		.map(|n| n.id().to_owned());
 	let old = cx.st.caption.take().filter(|c| cx.ui.contains(c.el));
 	let Some(host) = host else {
 		let Some(old) = old else {
@@ -4643,12 +4657,26 @@ fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		return true;
 	};
 	let mut changed = false;
-	let mut cap = old.unwrap_or_else(|| {
-		let el = cx.ui.create(Tag::Div);
-		cx.ui.add_class(el, "sf-deco");
-		cx.ui.add_class(el, "sf-caption");
-		Caption { el, name: String::new(), draft: String::new() }
-	});
+	let mut cap = match old {
+		Some(cap) => cap,
+		None => {
+			let el = cx.ui.create(Tag::Div);
+			cx.ui.add_class(el, "sf-deco");
+			cx.ui.add_class(el, "sf-caption");
+			// The folded row stands for the composer: a click on it brings the
+			// keys to its editor, as a click into the editor does. A program
+			// that folds its composer while its keys are elsewhere (`folded`)
+			// unfolds it there.
+			cx.on(el, EventKind::Click, |st, _, _| {
+				let id = st.caption.as_ref().and_then(|c| c.editor.clone());
+				if let Some(id) = id.filter(|id| st.focus.as_ref() != Some(id)) {
+					st.event(json!({ "ev": "focus", "id": id }));
+				}
+			});
+			Caption { el, name: String::new(), draft: String::new(), editor: None }
+		},
+	};
+	cap.editor = editor;
 	if cx.ui.parent(cap.el) != Some(host) {
 		let first = cx.ui.children(host).first().copied();
 		cx.ui.insert_before(host, cap.el, first);

@@ -29,6 +29,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- **Questions in the chat**: omp's questions show as one card at the end of the conversation instead of tabs over the composer. The question you're on is open and the rest fold to your answer or a few options you can click; the composer folds below it (Esc or Shift+Tab move between them), and a message you send from there skips the questions
 - The page omp browses shows as a corner card in other tabs only while omp is working in it, and your own browser blocks omp uses stay in their tab
 
 ### Fixed

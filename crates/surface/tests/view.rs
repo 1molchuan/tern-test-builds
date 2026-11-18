@@ -5007,6 +5007,62 @@ fn an_unfocused_composer_folds_unless_the_host_keeps_it_open() {
 }
 
 #[test]
+fn a_program_folds_its_composer_while_its_keys_are_elsewhere() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			{"id": "n.line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+				{"id": "n.ed", "k": "editor", "p": {"text": "", "cursor": 0, "maxLines": 8}},
+			]},
+			{"id": "n.bar", "k": "row", "p": {"role": "omp.composer.bar"}, "c": [
+				{"id": "n.usage", "k": "text", "p": {"role": "omp.composer.usage", "text": "9%"}},
+			]},
+		]},
+	]}]]));
+	pane.caption = "omp".into();
+	pane.sync();
+	let dock = pane
+		.app
+		.ui
+		.ancestors(pane.el("n").expect("composer drawn"))
+		.find(|&a| pane.app.ui.has_class(a, "sf-dock"))
+		.expect("the dock region");
+	let line = pane.el("n.line").expect("line drawn");
+	assert!(pane.app.ui.box_size(line).h > 0.0);
+	// The pane keeps the keys, and even with the host keeping unfocused
+	// composers open, the program's `folded` folds it.
+	pane.fold = false;
+	pane.frame(json!([["set", "n", {"folded": true}]]));
+	pane.sync();
+	pane.now += 400.0;
+	pane.app.ui.update(pane.now);
+	assert!(!pane.app.ui.has_class(dock, "sf-unfocused"));
+	assert!(pane.app.ui.has_class(dock, "sf-folded"));
+	assert_eq!(pane.app.ui.box_size(line).h, 0.0, "the line folds to nothing");
+	// A click on the folded row asks the program for the keys in its editor.
+	let bar = pane.el("n.bar").expect("bar drawn");
+	let caption = pane
+		.app
+		.ui
+		.children(bar)
+		.iter()
+		.copied()
+		.find(|&c| pane.app.ui.has_class(c, "sf-caption"))
+		.expect("the caption stands in the folded bar");
+	pane.view.take();
+	pane.click(caption);
+	assert_eq!(pane.view.take(), [Output::Event(json!({"ev": "focus", "sf": "s1", "id": "n.ed"}))]);
+	// Cleared, it opens again.
+	pane.frame(json!([["set", "n", {"folded": false}]]));
+	pane.sync();
+	pane.now += 400.0;
+	pane.app.ui.update(pane.now);
+	pane.sync();
+	assert!(!pane.app.ui.has_class(dock, "sf-folded"));
+	assert!(pane.app.ui.box_size(line).h > 0.0, "the line is back");
+}
+
+#[test]
 fn a_completion_waits_out_its_pane_or_window_unfocus() {
 	let mut pane = Pane::new();
 	pane.frame(json!([

@@ -631,6 +631,15 @@ html.tn-phone {
 		padding: 7px 0;
 		margin: -7px 0;
 	}
+	/* the inline ask's option pills: 36px to a finger, 8px apart, drawn a size up */
+	.sf-row[data-role='omp.ask.pills'] > .sf-button:is([data-role='omp.ask.pill'], [data-role='omp.ask.pill.more']) {
+		height: 36px;
+		padding: 0 14px;
+		font-size: 14px;
+	}
+	.sf-row[data-role='omp.ask.pills'] {
+		gap: 8px;
+	}
 	/* an answer's link keeps its hairline under the text, not under the padding */
 	.sf-region.sf-main.sf-chat-reader [data-role^='omp.assistant'] > .sf-md .md a {
 		box-shadow: none;

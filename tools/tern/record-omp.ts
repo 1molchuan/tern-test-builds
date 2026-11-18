@@ -141,6 +141,39 @@ function edit(text: string, edits: [string, string][]) {
 }
 
 /** 214 lines of stylesheet for the untracked file in omp-app-git. */
+/** The omp-ask recipe's form: context, a required textarea, radios, checkboxes, six radios and a loose input. */
+const ASK_FORM = `<form>
+<fieldset><legend>Replay buffer: what should it hold?</legend>
+<h3>What the code already does (branch feat/credit-window)</h3>
+<ul>
+<li><b>Credits:</b> <code>Session::give(n)</code> exists (<code>credits::give</code>, <code>Window::advance</code>, saturating). It tops the window up once per ack, for every stream at once.</li>
+<li><b>Replay:</b> frames past the window are dropped in <code>Session::recv</code>: a <code>Frame::Data</code> with <code>seq &gt; window.end</code> never reaches its stream.</li>
+<li><b>Tests:</b> only <code>tests/credits.rs</code> covers the window; no stalled-reader case in <code>tests/</code>.</li>
+</ul>
+<label>What should a parked frame keep, and when may the buffer let it go? <textarea name="buffer" rows="2" required></textarea></label>
+</fieldset>
+<fieldset><legend>Policy: what happens to frames past the window?</legend>
+<label><input type="radio" name="policy" value="park" checked> Park until credits return</label>
+<label><input type="radio" name="policy" value="drop"> Drop and let the sender retry</label>
+<label><input type="radio" name="policy" value="nack"> NACK so the sender backs off</label>
+<label><input type="radio" name="policy" value="grow"> Grow the window for that stream</label>
+</fieldset>
+<fieldset><legend>Tests: which should land with it?</legend>
+<label><input type="checkbox" name="tests" value="stall"> Stalled reader unblocks after <code>give(n)</code></label>
+<label><input type="checkbox" name="tests" value="saturate"> Window saturates at <code>u32::MAX</code></label>
+<label><input type="checkbox" name="tests" value="reset"> Reset drops parked frames</label>
+</fieldset>
+<fieldset><legend>Rollout: when does it turn on?</legend>
+<label><input type="radio" name="rollout" value="flag"> Behind a flag</label>
+<label><input type="radio" name="rollout" value="default"> Default on</label>
+<label><input type="radio" name="rollout" value="minor"> Next minor release</label>
+<label><input type="radio" name="rollout" value="soak"> After a two-week soak test</label>
+<label><input type="radio" name="rollout" value="never"> Never, keep it opt-in</label>
+<label><input type="radio" name="rollout" value="team"> Ask the team first</label>
+</fieldset>
+<label>Anything I should watch for in review? <input name="review" placeholder="optional"></label>
+</form>`;
+
 function appsCss() {
    const lines = ['/* Native omp apps: git, ps, cleanse. */', ''];
    const parts = ['bar', 'where', 'path', 'stat', 'tools', 'side', 'head', 'title', 'branch', 'changes', 'sechead', 'files', 'summary'];
@@ -369,6 +402,60 @@ const recipes: Record<string, Recipe> = {
          await rig.ctl('click', "[data-role='omp.btw.note.tool'][title^='Fold']");
          await rig.settle(800);
          mark('folded');
+      },
+   },
+
+   // The ask tool's form inline at the transcript's end: the first question (a textarea) open and
+   // typed into, Tab onto the radios (the textarea folds to its answer), a pill on the folded
+   // checkboxes clicked, Tab onto them; then a click on the folded composer and a draft there (the
+   // card warns it would skip the questions), Shift+Tab back to the card, and the draft sent.
+   'omp-ask': {
+      cwd: '/tmp/omp-ask-demo',
+      workspace: '/tmp/omp-ask-demo',
+      size: [1315, 912],
+      title: 'Credit window',
+      script: () => ({
+         "Wire credit-based flow control into the session; frames past the window shouldn't just vanish": [
+            {
+               text: '`ack` now returns the next sequence number, so a peer always knows where it stands. One decision before I wire the flow control into `Session::recv`:',
+               tools: [{ name: 'ask', args: { i: 'Asking about replay', html: ASK_FORM } }],
+            },
+         ],
+         "actually, don't park frames at all, just drop them": [{ text: "Got it: frames past the window drop, and the sender's retry after its ack timeout recovers them." }],
+      }),
+      setup(cwd) {
+         fresh(cwd);
+      },
+      command: () => '--model demo/demo',
+      async drive({ rig, send, finish, mark }) {
+         await send("Wire credit-based flow control into the session; frames past the window shouldn't just vanish");
+         await rig.waitFor('omp.ask.card');
+         await rig.settle(800);
+         mark('asked');
+         await rig.type('the payload and its stream id, until credits come back or the stream resets', 15);
+         await rig.settle(800);
+         mark('typed');
+         await rig.key('Tab', 300);
+         await rig.key('Down', 300);
+         await rig.settle(800);
+         mark('policy');
+         await rig.ctl('click', "[data-role='omp.ask.pill']");
+         await rig.settle(800);
+         mark('picked');
+         await rig.key('Tab', 300);
+         await rig.settle(800);
+         mark('tests');
+         await rig.ctl('click', '.sf-caption');
+         await rig.type("actually, don't park frames at all, just drop them", 15);
+         await rig.settle(800);
+         mark('skip');
+         await rig.key('Shift+Tab', 300);
+         await rig.settle(800);
+         mark('back');
+         await rig.ctl('click', '.sf-caption');
+         await rig.key('Enter', 300);
+         await finish("actually, don't park frames at all, just drop them");
+         mark('sent');
       },
    },
 

@@ -821,6 +821,27 @@
 [data-role='omp.composer.stop']:active {
 	scale: 0.95;
 }
+/* Skip & send: what Enter does while an ask waits above the composer (a draft there skips it),
+   in the warning tone of the `skips ask` chip before the text */
+[data-role='omp.composer.skip'] {
+	display: inline-flex;
+	align-items: center;
+	flex: none;
+	height: 24px;
+	padding: 0 10px;
+	border-radius: 8px;
+	white-space: pre;
+	font: 550 12px/1 var(--sans);
+	color: var(--warn);
+	background: rgb(from var(--sf-warn) r g b/10%);
+	box-shadow: inset 0 0 0 1px rgb(from var(--sf-warn) r g b/26%);
+}
+[data-role='omp.composer.skip']:hover {
+	background: rgb(from var(--sf-warn) r g b/16%);
+}
+[data-role='omp.composer.skip']:active {
+	scale: 0.95;
+}
 /* attachments: a row of 44px tiles above the text, each a preview (the image,
    or a pasted text's leading lines as a tiny page) beside its `#N` token and
    caption (pixel size, line count). omp's card body folds into the tile's grid. */
@@ -892,7 +913,8 @@
 }
 
 /* ---------- folded (.sf-folded: the pane isn't the one being typed in and
-   the host folds unfocused composers, `Env::fold_unfocused`):
+   the host folds unfocused composers, `Env::fold_unfocused`, or the program
+   folds its composer while its keys are elsewhere, `folded`):
    the composer gives its room to the transcript and keeps its bar as one
    row — the host's caption for the session (`.sf-caption`, the view's deco
    first in omp's bar) and the usage. The text rows glide shut on the
@@ -1048,6 +1070,9 @@
 .sf-folded .sf-caption {
 	opacity: 1;
 	transform: none;
+	/* a click on it brings the keys to the composer (view.rs `sync_caption`) */
+	pointer-events: auto;
+	cursor: text;
 	transition:
 		opacity 0.22s var(--ease) 0.1s,
 		transform 0.32s var(--ease);
@@ -1063,6 +1088,7 @@
 		[data-role='omp.composer.extras'],
 		[data-role='omp.composer.send'],
 		[data-role='omp.composer.stop'],
+		[data-role='omp.composer.skip'],
 		.sf-place,
 		.sf-tags
 	) {
@@ -1079,7 +1105,8 @@
 	> :is(
 		[data-role='omp.composer.model'],
 		[data-role='omp.composer.effort'],
-		[data-role='omp.composer.stop']
+		[data-role='omp.composer.stop'],
+		[data-role='omp.composer.skip']
 	):hover {
 	transition:
 		opacity 0.16s var(--ease),
@@ -1094,7 +1121,8 @@
 	> :is(
 		[data-role='omp.composer.model'],
 		[data-role='omp.composer.effort'],
-		[data-role='omp.composer.stop']
+		[data-role='omp.composer.stop'],
+		[data-role='omp.composer.skip']
 	):active {
 	transition:
 		opacity 0.16s var(--ease),
@@ -1114,6 +1142,7 @@
 		[data-role='omp.composer.extras'],
 		[data-role='omp.composer.send'],
 		[data-role='omp.composer.stop'],
+		[data-role='omp.composer.skip'],
 		.sf-place,
 		.sf-tags
 	) {

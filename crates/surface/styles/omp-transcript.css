@@ -811,6 +811,181 @@
 	transition-duration: 0s;
 }
 
+/* ---------- the inline ask: omp's questions at the transcript's end, above the composer (omp's
+   `omp.ask.card`), a /btw note's accent-washed card. `ask` and how many are answered head it;
+   the question being answered is open on the card's raised face, its controls the ask form's
+   (omp-panels.css); every other question folds to one quiet line over its answer or a few option
+   pills a click picks; Cancel and Submit sit under a hairline at its foot. While a composer draft
+   would skip it, its questions dim (`mark: drop`) over a warning line. omp glides questions
+   between folded and open (`transition: layout`). */
+.sf-col[data-role='omp.ask.card'] {
+	--ask-x: 16px;
+	gap: 14px;
+	padding: 12px var(--ask-x) 0;
+	border-radius: 12px;
+	background: rgb(from var(--accent) r g b/5%);
+	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/16%);
+	animation: omp-arrive 0.28s var(--out) backwards;
+}
+.sf-row[data-role='omp.ask.card.head'] {
+	gap: 8px;
+}
+.sf-text[data-role='omp.ask.card.tag'] {
+	font: 600 11px/20px var(--tv-font, var(--mono));
+	letter-spacing: 0.02em;
+}
+.sf-text[data-role='omp.ask.card.progress'] {
+	font: 12px/20px var(--sans);
+	font-variant-numeric: tabular-nums;
+}
+.sf-col[data-role='omp.ask.card.body'] {
+	gap: 6px;
+	transition: opacity 0.15s var(--ease);
+}
+.sf-col[data-role='omp.ask.card.body'][data-mark='drop'] {
+	opacity: 0.45;
+}
+/* the context above every question */
+.sf-col[data-role='omp.ask.intro'] {
+	gap: 10px;
+	padding: 0 0 6px;
+}
+/* the open question: lifted on the raised face; its option rows sit 12px in, so the highlight's
+   fill and gradient edge stay inside it, a preselected answer's too */
+.sf-col[data-role='omp.ask.open'] {
+	gap: 12px;
+	margin: 4px -8px;
+	padding: 14px 18px;
+	border-radius: 10px;
+	background: light-dark(rgb(from var(--pop-bg) r g b / 100%), var(--raise));
+	box-shadow:
+		0 0 0 1px var(--l1),
+		0 1px 2px rgb(0 0 0 / 6%);
+	> [data-role='omp.ask.text'] + [data-role='omp.ask.field'] {
+		margin-top: -4px;
+	}
+}
+.sf-col[data-role='omp.ask.card'] .sf-col[data-role='omp.ask.open'] .sf-list[data-role='omp.ask.options'] {
+	margin: 0 -6px;
+}
+.sf-text[data-role='omp.ask.legend'] {
+	font: 550 15px/20px var(--sans);
+	letter-spacing: -0.012em;
+	color: var(--t1);
+}
+/* a folded question: its mark and question on one line, its answer or pills under the question */
+.sf-col[data-role='omp.ask.fold'] {
+	gap: 4px;
+	margin: 0 -8px;
+	padding: 7px 8px 8px;
+	border-radius: 8px;
+	cursor: pointer;
+	transition: background-color 0.15s var(--ease);
+	> :not(.sf-row[data-role='omp.ask.fold.head']) {
+		margin-left: 22px;
+	}
+}
+.sf-col[data-role='omp.ask.fold']:hover {
+	background-color: rgb(from var(--accent) r g b/6%);
+	transition-duration: 0s;
+}
+/* a fieldset of several fields, folded field by field */
+.sf-col[data-role='omp.ask.group'] {
+	gap: 2px;
+}
+.sf-row[data-role='omp.ask.fold.head'] {
+	gap: 8px;
+	> .sf-text[data-role='omp.ask.fold.mark'] {
+		flex: none;
+		width: 14px;
+		font: 600 12px/20px var(--sans);
+		text-align: center;
+	}
+}
+.sf-text[data-role='omp.ask.fold.question'] {
+	flex: 1 1 auto;
+	min-width: 0;
+	font: 500 13.5px/20px var(--sans);
+	letter-spacing: -0.003em;
+	color: var(--t2);
+}
+.sf-col[data-role='omp.ask.fold']:hover .sf-text[data-role='omp.ask.fold.question'] {
+	color: var(--t1);
+}
+.sf-text[data-role='omp.ask.fold.answer'] {
+	min-width: 0;
+	font: 13px/20px var(--sans);
+}
+.sf-text[data-role='omp.ask.fold.well'] {
+	display: block;
+	height: 30px;
+	padding: 5px 10px;
+	border-radius: 8px;
+	background: var(--l1);
+	font: 13px/20px var(--sans);
+}
+.sf-row[data-role='omp.ask.pills'] {
+	gap: 6px;
+	padding: 2px 0;
+}
+.sf-row[data-role='omp.ask.pills'] > .sf-button:is([data-role='omp.ask.pill'], [data-role='omp.ask.pill.more']) {
+	height: 24px;
+	padding: 0 10px;
+	border-radius: 999px;
+	font: 500 12.5px/1 var(--sans);
+	color: var(--t2);
+	background: transparent;
+	box-shadow: inset 0 0 0 1px var(--l2);
+}
+.sf-row[data-role='omp.ask.pills'] > .sf-button[data-role='omp.ask.pill']:hover {
+	color: var(--t1);
+	background: var(--l1);
+	box-shadow: inset 0 0 0 1px var(--l3);
+}
+/* chosen: pressed, in the accent */
+.sf-row[data-role='omp.ask.pills'] > .sf-button[data-role='omp.ask.pill'].on {
+	color: var(--accent-ink, var(--accent));
+	background: rgb(from var(--accent) r g b/12%);
+	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/36%);
+}
+.sf-row[data-role='omp.ask.pills'] > .sf-button[data-role='omp.ask.pill.more'] {
+	color: var(--t3);
+	background: var(--l1);
+	box-shadow: none;
+}
+.sf-row[data-role='omp.ask.pills'] > .sf-button[data-role='omp.ask.pill.more']:hover {
+	color: var(--t1);
+	background: var(--l2);
+}
+.sf-text[data-role='omp.ask.fold.note'] {
+	min-width: 0;
+	flex: 0 1 auto;
+	font: 12.5px/24px var(--sans);
+	color: var(--t3);
+	.sf-t-em {
+		font-style: normal;
+	}
+}
+.sf-col[data-role='omp.ask.fold'] > .sf-text[data-role='omp.ask.error'] {
+	font: 12.5px/17px var(--sans);
+	color: var(--bad);
+}
+.sf-text[data-role='omp.ask.skip'] {
+	font: 500 12.5px/18px var(--sans);
+}
+/* the footer: full-bleed under a hairline */
+.sf-col[data-role='omp.ask.card'] > .sf-row[data-role='omp.actions'] {
+	gap: 8px;
+	margin: 0 calc(0px - var(--ask-x));
+	padding: 10px var(--ask-x) 12px;
+	box-shadow: inset 0 1px 0 rgb(from var(--accent) r g b/14%);
+	[data-role='omp.ask.summary'] {
+		flex: 1 1 0;
+		min-width: 0;
+		font: 12.5px/20px var(--sans);
+	}
+}
+
 /* ---------- IRC messages between agents: squarer corners than a tool card's */
 .sf-card[data-role^='omp.irc.'] {
 	--r-card: 6px;
