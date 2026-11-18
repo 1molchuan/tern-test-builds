@@ -422,12 +422,43 @@
 			opacity: 0;
 		}
 	}
+	/* the agent the user views (tray.rs `mark`): the viewing header's amber for its face and a
+	   hairline ring, an eye after its dot; selected too, the accent bar tops the amber */
+	.sf-tray-card.viewed {
+		background-color: rgb(from var(--sf-warn) r g b / 7%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--sf-warn) r g b / 34%);
+		&:hover {
+			background-color: rgb(from var(--sf-warn) r g b / 11%);
+		}
+		&::before,
+		& + .sf-tray-card::before {
+			opacity: 0;
+		}
+	}
+	.sf-tray-eye {
+		flex: none;
+		display: inline-grid;
+		place-items: center;
+		width: 12px;
+		height: 12px;
+		margin-right: -2px;
+		color: var(--warn);
+		.ico {
+			width: 12px;
+			height: 12px;
+		}
+	}
 	/* a reorder lands in place: the selection's tint changes card without fading across slots */
 	&.deal .sf-tray-card {
 		transition: none;
 	}
 	.sf-tray-strip:focus-visible .sf-tray-card[aria-selected='true'] {
 		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 50%);
+		&.viewed {
+			box-shadow:
+				inset 0 0 0 1px rgb(from var(--accent) r g b / 50%),
+				inset 0 0 0 2px rgb(from var(--sf-warn) r g b / 34%);
+		}
 	}
 
 	/* line 1: dot, name, elapsed (a job: its id before it) */
@@ -704,6 +735,24 @@
 				height: 5px;
 				opacity: 1;
 			}
+			/* the viewed agent's: an amber cap over it, the selection's dot above that */
+			&.viewed {
+				opacity: 1;
+				&::before {
+					content: '';
+					position: absolute;
+					left: 50%;
+					bottom: 5px;
+					width: 7px;
+					height: 3px;
+					margin-left: -3.5px;
+					border-radius: 1.5px;
+					background: var(--warn);
+				}
+			}
+			&.sel.viewed::after {
+				bottom: 9px;
+			}
 			&.sel {
 				opacity: 1;
 				&::after {
@@ -846,9 +895,19 @@
 			display: none;
 		}
 	}
+	.sf-tray-card.viewed {
+		background-color: rgb(from var(--sf-warn) r g b / 7%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--sf-warn) r g b / 26%);
+	}
 	.sf-tray-strip:focus-visible .sf-tray-card[aria-selected='true'] {
 		background-color: rgb(from var(--accent) r g b / 6%);
 		box-shadow: inset 2px 0 0 var(--accent);
+		&.viewed {
+			background-color: rgb(from var(--sf-warn) r g b / 7%);
+			box-shadow:
+				inset 2px 0 0 var(--accent),
+				inset 0 0 0 1px rgb(from var(--sf-warn) r g b / 26%);
+		}
 	}
 	.sf-tray-scrub,
 	.sf-tray-chev,
@@ -888,6 +947,17 @@
 	&.float-open .sf-tray-float {
 		display: flex;
 	}
+}
+/* a quiet tray nobody opened (tray.rs `off`): nothing at all, the dock as without a tray; it opens
+   from here as from the dots */
+.sf-region.sf-dock .sf-col.sf-tray.tier-dots.off {
+	position: absolute;
+	visibility: hidden;
+	pointer-events: none;
+}
+/* the viewed agent's card says what the composer's viewing header would (tray.rs `mark`) */
+.sf-region.sf-dock.sf-tray-viewed .sf-col[data-role^='omp.editor'] > [data-role='omp.composer.focus'] {
+	display: none;
 }
 .sf-tray-dots {
 	display: inline-flex;

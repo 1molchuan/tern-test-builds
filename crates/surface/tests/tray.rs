@@ -32,21 +32,30 @@ fn pane_with(props: Value, cards: &[(&str, &str)]) -> Pane {
 }
 
 /// Draws [`pane_with`]'s document in `p`, a host set up before its first sync.
-fn mount(mut p: Pane, props: Value, cards: &[(&str, &str)]) -> Pane {
+fn mount(p: Pane, props: Value, cards: &[(&str, &str)]) -> Pane {
 	let cards: Vec<Value> = cards.iter().map(|(id, status)| card(id, status)).collect();
+	dock(p, Some(json!({"id": "tray", "k": "col", "p": props, "c": cards})))
+}
+
+/// A pane whose dock is [`pane`]'s without a tray.
+fn bare() -> Pane {
+	dock(Pane::new(), None)
+}
+
+/// Draws a dock of the status row, `tray` and the composer in `p`.
+fn dock(mut p: Pane, tray: Option<Value>) -> Pane {
+	let mut kids = vec![json!({"id": "act", "k": "row", "p": {"role": "omp.hud.activity"}, "c": [
+		{"id": "act.status", "k": "text", "p": {"text": "Waiting on 4 agents"}},
+	]})];
+	kids.extend(tray);
+	kids.push(json!({"id": "g", "k": "col", "c": [
+		{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			{"id": "n.input", "k": "editor", "p": {"text": ""}},
+		]},
+	]}));
 	p.frame(json!([
 		["add", "main", "s1", null, {"id": "main", "k": "col"}],
-		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
-			{"id": "act", "k": "row", "p": {"role": "omp.hud.activity"}, "c": [
-				{"id": "act.status", "k": "text", "p": {"text": "Waiting on 4 agents"}},
-			]},
-			{"id": "tray", "k": "col", "p": props, "c": cards},
-			{"id": "g", "k": "col", "c": [
-				{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
-					{"id": "n.input", "k": "editor", "p": {"text": ""}},
-				]},
-			]},
-		]}],
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": kids}],
 		["focus", "n.input"],
 	]));
 	p.sync();
@@ -732,4 +741,286 @@ fn on_the_phone_omps_pill_still_makes_the_chip() {
 	assert_eq!(events(&mut p), [
 		json!({"ev": "action", "id": "seg", "act": "agents.open", "sf": "s1"})
 	]);
+}
+
+/// Shows omp's viewing header in the composer for `agent`, the levels
+/// `crumbs` between it and the main session.
+fn view(p: &mut Pane, agent: &str, crumbs: &[&str]) {
+	let mut kids = vec![
+		json!({"id": "n.focus.icon", "k": "icon", "p": {"name": "eye"}}),
+		json!({"id": "n.focus.label", "k": "text", "p": {"text": "Viewing"}}),
+	];
+	for c in crumbs {
+		kids.push(json!({"id": format!("n.focus.crumb:{c}"), "k": "text", "p": {
+			"role": "omp.composer.crumb", "text": c, "actions": {"click": format!("focus:{c}")}}}));
+	}
+	kids.push(json!({"id": "n.focus.agent", "k": "text", "p": {"role": "omp.composer.agent", "text": agent}}));
+	kids.push(json!({"id": "n.focus.exit", "k": "row", "p": {"role": "omp.composer.exit",
+		"actions": {"click": "focus:Main"}}, "c": [
+		{"id": "n.focus.exit.label", "k": "text", "p": {"text": "main"}},
+	]}));
+	p.frame(json!([["add", "n.focus", "n", "n.input", {"id": "n.focus", "k": "row",
+		"p": {"role": "omp.composer.focus"}, "c": kids}]]));
+	p.sync();
+	p.sync();
+}
+
+/// Takes omp's viewing header away: back on the main session.
+fn unview(p: &mut Pane) {
+	p.frame(json!([["del", "n.focus"]]));
+	p.sync();
+	p.sync();
+}
+
+/// The card marked as the one the user views.
+fn viewed(p: &Pane) -> Option<String> {
+	let ui = &p.app.ui;
+	let on: Vec<String> = ui
+		.query_all(".sf-tray-card.viewed")
+		.expect("selector")
+		.into_iter()
+		.filter_map(|el| {
+			ui.attr(el, "data-id")
+				.and_then(|v| v.text())
+				.map(|s| s.into_owned())
+		})
+		.collect();
+	assert!(on.len() <= 1, "one card viewed at most: {on:?}");
+	on.into_iter().next()
+}
+
+/// Whether the composer's viewing header shows (it has a box).
+fn header_shows(p: &mut Pane) -> bool {
+	let header = p.el("n.focus").expect("header drawn");
+	p.app.ui.rect(header).h > 0.0
+}
+
+#[test]
+fn the_viewed_agents_card_is_marked_and_stands_in_for_the_viewing_header() {
+	let mut p = four();
+	room(&mut p, 400.0);
+	let composer = p.el("n").expect("composer drawn");
+	let before = p.app.ui.rect(composer);
+	view(&mut p, "c", &[]);
+	assert_eq!(viewed(&p).as_deref(), Some("c"));
+	assert_eq!(selected(&p).as_deref(), Some("c"), "viewing selects its card");
+	assert!(!header_shows(&mut p), "the card says it: the header gives way");
+	assert_eq!(p.app.ui.rect(composer), before, "the composer as with no header");
+	let card = p.el("c").expect("card c");
+	let title = p
+		.app
+		.ui
+		.attr(card, "title")
+		.and_then(|v| v.text())
+		.map(|v| v.into_owned());
+	assert_eq!(
+		title.as_deref(),
+		Some("Viewing c: what you send goes to it · Esc goes back to Main")
+	);
+	p.frame(json!([["set", "n.focus.agent", {"text": "a"}]]));
+	p.sync();
+	p.sync();
+	assert_eq!(viewed(&p).as_deref(), Some("a"), "the mark moves with the agent viewed");
+	assert_eq!(selected(&p).as_deref(), Some("a"));
+	later(&mut p, tray::REST_MS * 2.0);
+	assert_eq!(selected(&p).as_deref(), Some("a"), "the selection rests on it");
+	unview(&mut p);
+	assert_eq!(viewed(&p), None);
+	assert!(p.app.ui.query_all(".sf-tray-viewed").expect("selector").is_empty());
+}
+
+#[test]
+fn the_viewing_header_stays_without_a_card_to_stand_in_for_it() {
+	// The dots tier: no card shows.
+	let mut p = four();
+	room(&mut p, tray::ROW_H - 1.0);
+	view(&mut p, "c", &[]);
+	assert_eq!(tier(&p), "tier-dots");
+	assert!(header_shows(&mut p), "dots: the header shows");
+	// An agent without a card.
+	let mut p = four();
+	room(&mut p, 400.0);
+	view(&mut p, "elsewhere", &[]);
+	assert_eq!(viewed(&p), None);
+	assert!(header_shows(&mut p));
+	// A nested agent: its lineage shows only in the header's crumbs.
+	let mut p = four();
+	room(&mut p, 400.0);
+	view(&mut p, "c", &["a"]);
+	assert_eq!(viewed(&p).as_deref(), Some("c"), "its card is still marked");
+	assert!(header_shows(&mut p), "the crumbs keep the header");
+}
+
+#[test]
+fn on_one_line_the_viewed_agents_card_stays_on_the_line() {
+	let mut p = four();
+	room(&mut p, 60.0);
+	assert_eq!(tier(&p), "tier-row");
+	view(&mut p, "c", &[]);
+	assert_eq!(selected(&p).as_deref(), Some("c"));
+	assert!(!header_shows(&mut p), "the line says it");
+	p.frame(json!([["set", "a", {"acted": 5_000.0}], ["set", "b", {"acted": 6_000.0}]]));
+	p.sync();
+	for _ in 0..4 {
+		later(&mut p, tray::FLOOR_MS);
+	}
+	assert_eq!(selected(&p).as_deref(), Some("c"), "not the agent that acted last");
+}
+
+/// Whether the tray shows nothing (a quiet tray nobody opened).
+fn off(p: &Pane) -> bool {
+	let el = p.el("tray").expect("tray drawn");
+	p.app.ui.has_class(el, "off")
+}
+
+/// A pane of finished cards, the tray quiet, omp's main agent `main`.
+fn quiet(main: &str) -> Pane {
+	let mut p = pane_with(
+		json!({"role": "omp.tray", "main": main, "quiet": true}),
+		&[("a", "done"), ("b", "done"), ("done", "done")],
+	);
+	room(&mut p, 400.0);
+	p
+}
+
+#[test]
+fn a_quiet_tray_shows_nothing_and_takes_no_room() {
+	let mut p = quiet("idle");
+	let mut b = bare();
+	room(&mut b, 400.0);
+	assert!(off(&p));
+	for id in ["act", "n"] {
+		let (with, without) = (p.el(id).expect("drawn"), b.el(id).expect("drawn"));
+		assert_eq!(p.app.ui.rect(with), b.app.ui.rect(without), "{id} as with no tray");
+	}
+	let act = p.el("act").expect("status row");
+	for class in ["sf-tray-head", "sf-tray-dotted", "sf-tray-low"] {
+		assert!(!p.app.ui.has_class(act, class), "the status row on its own: {class}");
+	}
+	assert!(p.app.ui.query_all(".sf-tray-pip").expect("selector").is_empty());
+}
+
+#[test]
+fn left_left_opens_a_quiet_tray_with_the_keyboard_and_esc_folds_it_away() {
+	let mut p = quiet("idle");
+	bump(&mut p, 1);
+	assert!(!off(&p));
+	assert_eq!(tier(&p), "tier-full");
+	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
+	later(&mut p, tray::HOLD_MS * 2.0);
+	assert_eq!(tier(&p), "tier-full", "it stays while the keyboard is in it");
+	key(&mut p, Key::Escape);
+	assert!(off(&p), "Esc folds it to nothing");
+}
+
+#[test]
+fn an_opened_quiet_tray_folds_away_once_the_pointer_has_left_it() {
+	let mut p = quiet("idle");
+	bump(&mut p, 1);
+	let tray_el = p.el("tray").expect("tray drawn");
+	let r = p.app.ui.rect(tray_el);
+	p.move_to((r.x + r.w / 2.0, r.y + r.h / 2.0));
+	key(&mut p, Key::Escape);
+	later(&mut p, tray::HOLD_MS * 2.0);
+	assert!(!off(&p), "never under the pointer");
+	p.move_to((r.x + r.w / 2.0, 2.0));
+	later(&mut p, tray::HOLD_MS - 1.0);
+	assert!(!off(&p));
+	later(&mut p, 1.0);
+	assert!(off(&p));
+}
+
+#[test]
+fn without_room_for_cards_left_left_opens_a_quiet_tray_on_one_line() {
+	let mut p = quiet("idle");
+	room(&mut p, tray::ROW_H - 1.0);
+	bump(&mut p, 1);
+	assert_eq!(tier(&p), "tier-row", "a quiet tray has no dots to focus");
+	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
+}
+
+#[test]
+fn turning_quiet_folds_the_cards_once_settled_and_never_under_the_pointer() {
+	let mut p = pane_with(json!({"role": "omp.tray", "main": "waiting"}), &FOUR);
+	room(&mut p, 400.0);
+	p.frame(json!([["set", "tray", {"quiet": true}]]));
+	p.sync();
+	later(&mut p, tray::CARDS_OUT_MS - 1.0);
+	assert_eq!(tier(&p), "tier-full");
+	later(&mut p, 1.0);
+	assert!(off(&p));
+	let mut p = pane_with(json!({"role": "omp.tray", "main": "waiting"}), &FOUR);
+	room(&mut p, 400.0);
+	let tray_el = p.el("tray").expect("tray drawn");
+	let r = p.app.ui.rect(tray_el);
+	p.move_to((r.x + r.w / 2.0, r.y + r.h / 2.0));
+	p.frame(json!([["set", "tray", {"quiet": true}]]));
+	p.sync();
+	later(&mut p, tray::CARDS_OUT_MS);
+	later(&mut p, tray::HOLD_MS * 2.0);
+	assert_eq!(tier(&p), "tier-full", "held under the pointer");
+	p.move_to((r.x + r.w / 2.0, 2.0));
+	later(&mut p, tray::HOLD_MS);
+	assert!(off(&p));
+}
+
+#[test]
+fn a_tray_no_longer_quiet_follows_the_main_agent_again() {
+	let mut p = quiet("waiting");
+	p.frame(json!([["set", "tray", {"quiet": false}], ["set", "a", {"status": "running"}]]));
+	p.sync();
+	later(&mut p, tray::CARDS_IN_MS);
+	assert!(!off(&p));
+	assert_eq!(tier(&p), "tier-full");
+	let mut p = quiet("working");
+	p.frame(json!([["set", "tray", {"quiet": false}], ["set", "a", {"status": "running"}]]));
+	p.sync();
+	later(&mut p, tray::CARDS_IN_MS);
+	assert!(!off(&p));
+	assert_eq!(tier(&p), "tier-dots", "working: its dots");
+}
+
+#[test]
+fn viewing_a_subagent_holds_the_cards_open_until_it_ends() {
+	let mut p = pane_with(json!({"role": "omp.tray", "main": "working"}), &FOUR);
+	room(&mut p, 400.0);
+	let editor = p.app.ui.focused();
+	assert_eq!(tier(&p), "tier-dots");
+	view(&mut p, "c", &[]);
+	assert_eq!(tier(&p), "tier-full", "viewing brings the cards in");
+	assert_eq!(p.app.ui.focused(), editor, "without taking the keyboard");
+	assert_eq!(viewed(&p).as_deref(), Some("c"));
+	main_is(&mut p, "waiting");
+	later(&mut p, tray::CARDS_IN_MS);
+	main_is(&mut p, "working");
+	later(&mut p, tray::CARDS_OUT_MS * 2.0);
+	p.frame(json!([["set", "tray", {"quiet": true}]]));
+	p.sync();
+	later(&mut p, tray::CARDS_OUT_MS * 2.0);
+	assert_eq!(tier(&p), "tier-full", "through main's turns and the tray turning quiet");
+	assert!(!header_shows(&mut p));
+	p.frame(json!([["set", "tray", {"quiet": false}]]));
+	p.sync();
+	unview(&mut p);
+	later(&mut p, tray::HOLD_MS - 1.0);
+	assert_eq!(tier(&p), "tier-full");
+	later(&mut p, 1.0);
+	assert_eq!(tier(&p), "tier-dots", "the usual rule once the hold is over");
+}
+
+#[test]
+fn after_viewing_ends_a_quiet_tray_folds_away_and_a_waiting_one_stays() {
+	let mut p = quiet("idle");
+	view(&mut p, "a", &[]);
+	assert!(!off(&p));
+	assert_eq!(viewed(&p).as_deref(), Some("a"));
+	unview(&mut p);
+	later(&mut p, tray::HOLD_MS);
+	assert!(off(&p));
+	let mut p = pane_with(json!({"role": "omp.tray", "main": "waiting"}), &FOUR);
+	room(&mut p, 400.0);
+	view(&mut p, "c", &[]);
+	unview(&mut p);
+	later(&mut p, tray::HOLD_MS * 2.0);
+	assert_eq!(tier(&p), "tier-full");
 }

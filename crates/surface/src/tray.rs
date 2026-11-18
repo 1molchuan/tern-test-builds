@@ -14,12 +14,12 @@
 //! assistive technology reads) runs in the order shown.
 //!
 //! DOM: `div.sf-col.sf-tray[data-role=omp.tray][.over][.more-l][.more-r]
-//! [.peek][.free][.closed] > [div.sf-tray-peek (the `omp.tray.peek` child),
-//! div.sf-tray-cards > [div.sf-tray-strip[role=listbox] (the cards, each
-//! `.sf-tray-card[role=option][aria-selected][data-item][data-status]`),
-//! button.sf-tray-chev.prev, button.sf-tray-chev.next,
+//! [.peek][.free][.closed][.off] > [div.sf-tray-peek (the `omp.tray.peek`
+//! child), div.sf-tray-cards > [div.sf-tray-strip[role=listbox] (the cards,
+//! each `.sf-tray-card[role=option][aria-selected][data-item][data-status]
+//! [.viewed]`), button.sf-tray-chev.prev, button.sf-tray-chev.next,
 //! div.sf-tray-scrub[aria-hidden] > [div.sf-tray-segs > i[data-status]
-//! (.sel, .out, .hov)…, div.sf-tray-win], div.sf-tray-tip[.on] >
+//! (.sel, .out, .hov, .viewed)…, div.sf-tray-win], div.sf-tray-tip[.on] >
 //! [span.sf-tray-dot, b, span]]]`. The status row right before it carries
 //! `.sf-tray-head` while the tray shows ([`sync`]): the two read as one
 //! surface. The tray with its header always joins the composer: what omp
@@ -40,7 +40,9 @@
 //! drag scrolls there live and the release selects and centres it.
 //!
 //! Selection: one card, `aria-selected` (an accent bar on top, a tint). At
-//! rest it is the first card and the row is scrolled to its start; while
+//! rest it is the first card (the viewed agent's while the user views one)
+//! and the row is scrolled home ([`Tray::home`]: its start, or that card's
+//! page); while
 //! the user interacts ([`Tray::interacting`]: the pointer over the tray or
 //! its header and [`REST_MS`] after it leaves, a finger on it and
 //! [`TOUCH_MS`] after (a press elsewhere ends that at once), keyboard focus
@@ -69,8 +71,8 @@
 //! over [`ACTOR_MS`]), slots staggered [`STAGGER_MS`] left to right. Only the
 //! lines animate, only opacity and a vertical translate: the cards' boxes,
 //! hairlines and the selection's tint and bar stay put (`.deal` holds their
-//! transitions for the landing). At rest the row is scrolled to its start;
-//! after an interaction it glides home first. Interacting freezes the
+//! transitions for the landing). At rest the row is scrolled home; after
+//! an interaction it glides home first. Interacting freezes the
 //! order; a reorder caught mid-fade by one is dropped, its lines restored
 //! and its actors buffered for the next. Under reduced motion the order
 //! changes at once.
@@ -85,7 +87,33 @@
 //! keyboard; they stay while the keyboard or the pointer is in them, and
 //! fold [`HOLD_MS`] after both left, or at once on Esc away from the
 //! pointer. Cards the main agent stops wanting while the user is in them
-//! are held the same way. The room then caps what shows:
+//! are held the same way, and so is the tray while the user views a
+//! subagent (omp's composer shows its viewing header, `omp.composer.focus`):
+//! viewing opens the cards when it starts, without the keyboard, and holds
+//! them until it ends. The room then caps what shows.
+//!
+//! Quiet (the tray's `quiet` prop: nothing queued, running or failed, only
+//! finished cards): no cards are wanted, and a quiet tray nobody opened
+//! shows nothing at all (`.off`, [`Tray::off`]): no surface, no dots, the
+//! status row on its own and the context line on the composer, as without
+//! a tray. Becoming quiet folds the cards as `working` does
+//! ([`CARDS_OUT_MS`], held while the user is in them). ←← and viewing a
+//! subagent open it as above, at least as the one-line tier (it has no
+//! dots to show).
+//!
+//! The viewed agent ([`mark`]): while omp's viewing header names an agent
+//! (`omp.composer.agent`, its id) that has a card, that card and its
+//! scrubber segment carry `.viewed` (the header's amber, an eye before the
+//! name, a title saying what that means), the selection rests on it and
+//! the row rests on its page; viewing starting or moving selects it and
+//! centres it, and the one-line tier shows it instead of following the
+//! latest agent. While it shows as a card (the full or the one-line tier)
+//! and the header names no levels between it and the main session (no
+//! `omp.composer.crumb`, the only place a nested agent's lineage shows) the
+//! dock carries `.sf-tray-viewed`, which hides the header: the card says
+//! it instead.
+//!
+//! The room caps what shows:
 //!
 //! Tiers ([`Tier`], [`fit`] on every pass): from the pane's own height,
 //! `room = pane − what the dock holds from the tray down − 200` (the
@@ -387,11 +415,14 @@ pub struct Tray {
 	float_close: Option<f64>,
 	/// The host is a phone: the tray is its agents chip.
 	phone:       bool,
-	/// What omp's main agent does (`main`), and since when (ms).
+	/// What omp's main agent does (`main`).
 	main:        Main,
-	main_since:  f64,
-	/// The cards are wanted: the main agent has been waiting or idle long
-	/// enough ([`CARDS_IN_MS`], [`CARDS_OUT_MS`]).
+	/// Nothing is queued, running or failed (`quiet`).
+	quiet:       bool,
+	/// When [`Tray::want`] last changed (ms).
+	want_since:  f64,
+	/// The cards are wanted: the main agent has been waiting or idle, and
+	/// the tray not quiet, long enough ([`CARDS_IN_MS`], [`CARDS_OUT_MS`]).
 	wants:       bool,
 	/// The user holds the cards open (←←, or in them when omp went back to
 	/// work), and when that ends once they left ([`HOLD_MS`]).
@@ -403,6 +434,18 @@ pub struct Tray {
 	/// and the one ↑/↓ are on.
 	done_rows:   Vec<(NodeId, String)>,
 	done_at:     Option<usize>,
+	/// The agent omp shows (its viewing header's `omp.composer.agent`), and
+	/// whether the header names levels between it and the main session.
+	viewing:     Option<String>,
+	nested:      bool,
+	/// The viewed agent's card as last marked ([`mark`]), and the card
+	/// element its title is on.
+	viewed:      Option<String>,
+	titled:      Option<NodeId>,
+	/// The eye before the viewed card's name.
+	eye:         Option<NodeId>,
+	/// The dock, whose `.sf-tray-viewed` hides the viewing header.
+	dock:        Option<NodeId>,
 }
 
 /// What omp's main agent does, as the tray's `main` prop says.
@@ -469,18 +512,60 @@ impl Tray {
 			|| self.focused(ui)
 	}
 
-	/// Whether the user is in the tray: keyboard focus or the pointer.
+	/// Whether the user is in the tray, or holds it open from elsewhere:
+	/// keyboard focus or the pointer, or viewing a subagent.
 	fn user_in<A: 'static>(&self, ui: &Ui<A>) -> bool {
-		self.hover.iter().any(|&h| h) || self.focused(ui)
+		self.hover.iter().any(|&h| h) || self.focused(ui) || self.viewing.is_some()
 	}
 
-	/// The tier shown: the room's while cards are wanted or held open, else
-	/// dots.
+	/// Whether the cards are asked for on their own: the main agent waits
+	/// or yielded and something is still queued, running or failed.
+	const fn want(&self) -> bool {
+		self.main.cards() && !self.quiet
+	}
+
+	/// A quiet tray nobody opened: nothing of it shows (see the module
+	/// docs).
+	const fn off(&self) -> bool {
+		!self.phone && self.quiet && !self.wants && !self.opened
+	}
+
+	/// The tier shown: the room's while cards are wanted or held open (a
+	/// quiet tray held open at least one line: it has no dots), else dots.
 	const fn shown_tier(&self) -> Tier {
-		if self.phone || self.wants || self.opened {
+		if self.phone || self.wants {
 			self.room
+		} else if self.opened {
+			match self.room {
+				Tier::Dots if self.quiet => Tier::Row,
+				room => room,
+			}
 		} else {
 			Tier::Dots
+		}
+	}
+
+	/// The viewed agent's card ([`Tray::viewing`]).
+	fn viewed_card(&self) -> Option<usize> {
+		let agent = self.viewing.as_deref()?;
+		self.cards.iter().position(|c| c.agent && c.r#ref == agent)
+	}
+
+	/// The card the selection rests on: the viewed agent's, else the first.
+	fn rest_card(&self) -> Option<String> {
+		let i = self
+			.viewed_card()
+			.or_else(|| (!self.cards.is_empty()).then_some(0))?;
+		Some(self.cards[i].id.clone())
+	}
+
+	/// Where the row rests (window px): its start, or the page centred on
+	/// the viewed agent's card.
+	#[expect(clippy::cast_precision_loss, reason = "card counts")]
+	fn home(&self) -> f32 {
+		match self.viewed_card() {
+			Some(i) if self.over => centred(self, i) as f32 * self.cw,
+			_ => 0.0,
 		}
 	}
 
@@ -729,18 +814,24 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		}
 	}
 	if t.sel_index().is_none() || !t.interacting(ui, now) {
-		t.sel = t.cards.first().map(|c| c.id.clone());
+		t.sel = t.rest_card();
 	}
-	// What the main agent does: the cards follow it once settled
-	// ([`tick`]); on first sight at once.
+	// What the main agent does and whether anything is still live: the
+	// cards follow them once settled ([`tick`]); on first sight at once.
 	let main = Main::of(p.str("main"));
+	let quiet = p.flag("quiet");
 	if pass.first {
-		t.wants = main.cards();
 		t.main = main;
+		t.quiet = quiet;
+		t.wants = t.want();
 	}
-	if main != t.main {
+	if (main, quiet) != (t.main, t.quiet) {
+		let was = t.want();
 		t.main = main;
-		t.main_since = now;
+		t.quiet = quiet;
+		if t.want() != was {
+			t.want_since = now;
+		}
 		ui.wake_at(now);
 	}
 	// A new `focus` asks for the keyboard (omp's ←←); its first value does
@@ -794,18 +885,124 @@ fn collect_evs(doc: &Document, node: &Node, f: &mut impl FnMut(&str, &str)) {
 	}
 }
 
+/// The first node under `node` (itself left out) whose role is `role`,
+/// depth first.
+fn find_role<'d>(doc: &'d Document, node: &'d Node, role: &str) -> Option<&'d Node> {
+	doc.children(node).find_map(|kid| {
+		if Props(kid.props()).str("role") == Some(role) {
+			Some(kid)
+		} else {
+			find_role(doc, kid, role)
+		}
+	})
+}
+
+/// The agent omp shows while the user views a subagent: the text of the
+/// viewing header's (`omp.composer.focus`) `omp.composer.agent` in
+/// `composer`, and whether the header names levels between it and the
+/// main session (`omp.composer.crumb`).
+fn viewing(doc: &Document, composer: Option<&Node>) -> (Option<String>, bool) {
+	let Some(header) = composer.and_then(|c| find_role(doc, c, "omp.composer.focus")) else {
+		return (None, false);
+	};
+	let agent = find_role(doc, header, "omp.composer.agent")
+		.map(|a| crate::text::plain(&Props(a.props()).spans_or_text()))
+		.filter(|a| !a.is_empty());
+	(agent, find_role(doc, header, "omp.composer.crumb").is_some())
+}
+
+/// Whether element `el` draws a node of role `role`.
+fn role_is<A: 'static>(ui: &Ui<A>, el: NodeId, role: &str) -> bool {
+	ui.attr(el, "data-role")
+		.and_then(|v| v.text())
+		.is_some_and(|r| r == role)
+}
+
+/// Marks the viewed agent's card (see the module docs): selected and
+/// brought into view when viewing starts or moves to it, titled, an eye
+/// before its name ([`draw`] gives it and its segment `.viewed`), and the
+/// dock's `.sf-tray-viewed` that hides the composer's viewing header while
+/// the card shows in its place.
+fn mark<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
+	let at = t.viewed_card();
+	let id = at.map(|i| t.cards[i].id.clone());
+	if id != t.viewed {
+		t.viewed = id;
+		if let Some(i) = at {
+			t.gliding = false;
+			select(ui, t, i, Reveal::Center);
+		}
+	}
+	let el = at.map(|i| t.cards[i].el);
+	if t.titled != el {
+		if let Some(old) = t.titled.filter(|&e| ui.contains(e)) {
+			ui.remove_attr(old, "title");
+		}
+		if let Some(i) = at {
+			let name = &t.cards[i].name;
+			let title = format!("Viewing {name}: what you send goes to it · Esc goes back to Main");
+			ui.set_attr(t.cards[i].el, "title", title);
+		}
+		t.titled = el;
+	}
+	seat_eye(ui, t, el);
+	let Some(dock) = t.dock.filter(|&d| ui.contains(d)) else {
+		return;
+	};
+	let shown = t
+		.dom
+		.as_ref()
+		.is_some_and(|d| !ui.has_class(d.root, "sf-hidden"));
+	let carded = shown && !t.phone && !t.off() && matches!(t.tier, Tier::Full | Tier::Row);
+	ui.toggle_class(dock, "sf-tray-viewed", carded && at.is_some() && !t.nested);
+}
+
+/// Puts the eye before the name of card element `card` (the viewed
+/// agent's), or takes it away without one.
+fn seat_eye<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, card: Option<NodeId>) {
+	let spot = card.and_then(|card| {
+		let head = ui
+			.children(card)
+			.iter()
+			.copied()
+			.find(|&c| role_is(ui, c, "omp.tray.head"))?;
+		let name = ui
+			.children(head)
+			.iter()
+			.copied()
+			.find(|&c| role_is(ui, c, "omp.tray.name"))?;
+		Some((head, name))
+	});
+	let eye = t.eye.filter(|&e| ui.contains(e));
+	let Some((head, name)) = spot else {
+		if let Some(eye) = eye.filter(|&e| ui.parent(e).is_some()) {
+			ui.lift(eye);
+		}
+		return;
+	};
+	let eye = eye.unwrap_or_else(|| {
+		let eye = ui.create(Tag::Span);
+		ui.add_class(eye, "sf-deco");
+		ui.add_class(eye, "sf-tray-eye");
+		ui.set_attr(eye, "aria-hidden", "true");
+		chips::append_icon(ui, eye, Icon::Eye);
+		eye
+	});
+	t.eye = Some(eye);
+	let kids = ui.children(head);
+	let placed = kids
+		.iter()
+		.position(|&c| c == eye)
+		.is_some_and(|p| kids.get(p + 1) == Some(&name));
+	if !placed {
+		ui.lift(eye);
+		ui.insert_before(head, eye, Some(name));
+	}
+}
+
 /// What the scrubber's label calls card `node`: its `omp.tray.name`.
 fn card_name(doc: &Document, node: &Node) -> String {
-	fn find<'d>(doc: &'d Document, node: &'d Node) -> Option<&'d Node> {
-		doc.children(node).find_map(|kid| {
-			if Props(kid.props()).str("role") == Some("omp.tray.name") {
-				Some(kid)
-			} else {
-				find(doc, kid)
-			}
-		})
-	}
-	let Some(name) = find(doc, node) else {
+	let Some(name) = find_role(doc, node, "omp.tray.name") else {
 		return String::new();
 	};
 	let p = Props(name.props());
@@ -1558,8 +1755,10 @@ fn sync_segs<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 fn draw<A: 'static>(ui: &mut Ui<A>, t: &Tray) {
 	let Some(d) = t.dom.as_ref() else { return };
 	let sel = t.sel_index();
+	let viewed = t.viewed_card();
 	for (i, c) in t.cards.iter().enumerate() {
 		ui.set_attr(c.el, "aria-selected", if Some(i) == sel { "true" } else { "false" });
+		ui.toggle_class(c.el, "viewed", Some(i) == viewed);
 	}
 	match sel {
 		Some(i) => ui.set_attr(d.strip, "aria-activedescendant", card_dom_id(&t.cards[i].id)),
@@ -1571,6 +1770,7 @@ fn draw<A: 'static>(ui: &mut Ui<A>, t: &Tray) {
 	ui.toggle_class(d.root, "empty", t.cards.is_empty());
 	for (i, &seg) in t.segs.iter().enumerate() {
 		ui.toggle_class(seg, "sel", Some(i) == sel);
+		ui.toggle_class(seg, "viewed", Some(i) == viewed);
 	}
 	match sel {
 		Some(i) if t.tier == Tier::Row => ui.set_text(d.idx, &format!("{}/{}", i + 1, t.cards.len())),
@@ -1644,7 +1844,7 @@ fn sync_dots<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 	wanted.extend(
 		(0..t.cards.len()).filter(|&i| matches!(t.cards[i].status.as_str(), "running" | "queued")),
 	);
-	let shown = t.tier == Tier::Dots && !t.phone && !ui.has_class(root, "sf-hidden");
+	let shown = t.tier == Tier::Dots && !t.phone && !t.off() && !ui.has_class(root, "sf-hidden");
 	let total = if shown { wanted.len() } else { 0 };
 	wanted.truncate(MAX_DOTS.min(total));
 	while t.dotted.len() > wanted.len() {
@@ -1860,6 +2060,10 @@ fn ride<A: 'static>(ui: &mut Ui<A>, t: &Tray, dock: NodeId, editor: Option<NodeI
 /// there.
 fn unhook<A: 'static>(ui: &mut Ui<A>, dock: NodeId) -> bool {
 	let mut changed = false;
+	if ui.has_class(dock, "sf-tray-viewed") {
+		ui.remove_class(dock, "sf-tray-viewed");
+		changed = true;
+	}
 	for k in ui.children(dock).to_vec() {
 		if ui.has_class(k, "sf-tray-low") {
 			ui.remove_class(k, "sf-tray-low");
@@ -1962,12 +2166,47 @@ fn open_cards<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, sel: Option<usize>) {
 	draw(ui, t);
 }
 
-/// Shows the tier the room and the main agent ask for ([`Tray::shown_tier`]).
+/// Shows the tier the room and the main agent ask for ([`Tray::shown_tier`]),
+/// or nothing for a quiet tray nobody opened (`.off`), and marks the viewed
+/// agent's card ([`mark`]).
 fn apply<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 	let tier = t.shown_tier();
 	if tier != t.tier {
 		set_tier(ui, t, tier);
 	}
+	let off = t.off();
+	if let Some(root) = t.dom.as_ref().map(|d| d.root)
+		&& ui.has_class(root, "off") != off
+	{
+		ui.toggle_class(root, "off", off);
+		style_head(ui, t);
+		sync_dots(ui, t);
+	}
+	mark(ui, t);
+}
+
+/// The status row before the tray as its header: joined (`.sf-tray-head`)
+/// but in the dots tier, which draws its dots in it (`.sf-tray-dotted`);
+/// neither while the tray shows nothing. [`sync`] sets them on every pass;
+/// this keeps them with a tier the clock changes.
+fn style_head<A: 'static>(ui: &mut Ui<A>, t: &Tray) {
+	let (Some(d), Some(head)) = (t.dom.as_ref(), t.head.filter(|&h| ui.contains(h))) else {
+		return;
+	};
+	let joined = ui.parent(d.root).is_some_and(|p| {
+		let kids = ui.children(p);
+		kids.iter()
+			.position(|&k| k == d.root)
+			.and_then(|i| i.checked_sub(1))
+			.is_some_and(|i| kids[i] == head)
+	});
+	let ours = joined
+		&& !t.phone
+		&& !t.off()
+		&& !t.cards.is_empty()
+		&& !ui.has_class(d.root, "sf-hidden");
+	ui.toggle_class(head, "sf-tray-head", ours && t.tier != Tier::Dots);
+	ui.toggle_class(head, "sf-tray-dotted", ours && t.tier == Tier::Dots);
 }
 
 /// Moves the tray to tier `tier`: the header joins it but in the dots tier,
@@ -1988,13 +2227,7 @@ fn set_tier<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, tier: Tier) {
 			ui.toggle_class(root, each.class(), each == tier);
 		}
 	}
-	if let Some(head) = t.head.filter(|&h| ui.contains(h)) {
-		let ours = ui.has_class(head, "sf-tray-head") || ui.has_class(head, "sf-tray-dotted");
-		if ours {
-			ui.toggle_class(head, "sf-tray-head", tier != Tier::Dots);
-			ui.toggle_class(head, "sf-tray-dotted", tier == Tier::Dots);
-		}
-	}
+	style_head(ui, t);
 	sync_dots(ui, t);
 	draw(ui, t);
 	ui.wake_at(now);
@@ -2046,7 +2279,33 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	}
 	let dock = cx.st.regions[1];
 	let mut changed = false;
-	let shown = !cx.ui.has_class(el, "sf-hidden") && !cx.ui.has_class(el, "empty");
+	// The agent omp shows: viewing it holds the cards open (opening them
+	// when it starts) and marks its card ([`mark`]).
+	let (agent, nested) = viewing(doc, crate::view::composer_node(cx.st, doc));
+	let hid = cx.ui.has_class(dock, "sf-tray-viewed");
+	let now = cx.ui.now;
+	let mut off = false;
+	if let Some(t) = tray_mut(cx.st, &id) {
+		t.dock = Some(dock);
+		if agent.is_some() != t.viewing.is_some() {
+			cx.ui.wake_at(now);
+		}
+		if agent.is_some() && t.viewing.is_none() && !t.phone && !t.wants && !t.opened {
+			t.opened = true;
+			t.close_at = None;
+		}
+		// Its hold ends with it, as the pointer's when it leaves.
+		if agent.is_none() && t.viewing.is_some() && t.opened {
+			t.close_at = Some(now + HOLD_MS);
+			cx.ui.wake_at(now + HOLD_MS);
+		}
+		t.viewing = agent;
+		t.nested = nested;
+		apply(cx.ui, t);
+		off = t.off();
+	}
+	changed |= hid != cx.ui.has_class(dock, "sf-tray-viewed");
+	let shown = !off && !cx.ui.has_class(el, "sf-hidden") && !cx.ui.has_class(el, "empty");
 	// A tray that stops showing has no box to fit: the line comes back here.
 	if !shown || cx.env.phone {
 		changed |= unride(cx.ui, dock);
@@ -2143,7 +2402,7 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 			None => {},
 		}
 	}
-	cx.ui.toggle_class(el, "headed", head.is_some());
+	cx.ui.toggle_class(el, "headed", shown && head.is_some());
 	// The header's hover counts as the tray's.
 	let hooked = tray_mut(cx.st, &id).and_then(|t| t.head);
 	if let Some(h) = head
@@ -2216,9 +2475,14 @@ fn still<A: 'static>(ui: &Ui<A>, el: NodeId) -> bool {
 	ui.reduced_motion || ui.ancestors(el).any(|a| ui.has_class(a, "sf-still"))
 }
 
-/// The slots the row shows at its start: a page, or every card that fits.
-fn shown_slots(t: &Tray) -> usize {
-	if t.over { t.per.max(1) } else { t.cards.len() }
+/// The slots the row shows at rest ([`Tray::home`]): a page, or every card
+/// that fits.
+fn shown_slots(t: &Tray) -> std::ops::Range<usize> {
+	if !t.over {
+		return 0..t.cards.len();
+	}
+	let first = t.viewed_card().map_or(0, |i| centred(t, i));
+	first..(first + t.per.max(1)).min(t.cards.len())
 }
 
 /// A card's lines (the element's children: head, doing, meta…).
@@ -2240,7 +2504,8 @@ fn frame(props: &[(Property, &str)]) -> KeyframeSpec {
 fn roll_out<A: 'static>(ui: &mut Ui<A>, t: &Tray, order: &[String]) -> Vec<AnimId> {
 	let mut outs = Vec::new();
 	let ease_out = TimingFunction::CubicBezier(0.0, 0.0, 0.58, 1.0);
-	for (slot, c) in t.cards.iter().enumerate().take(shown_slots(t)) {
+	for slot in shown_slots(t) {
+		let c = &t.cards[slot];
 		if order.get(slot) == Some(&c.id) {
 			continue;
 		}
@@ -2273,7 +2538,8 @@ fn roll_in<A: 'static>(
 ) -> f64 {
 	let mut end = now;
 	let mut n = 0.0;
-	for (slot, c) in t.cards.iter().enumerate().take(shown_slots(t)) {
+	for slot in shown_slots(t) {
+		let c = &t.cards[slot];
 		if before.get(slot) == Some(&c.id) {
 			continue;
 		}
@@ -2350,7 +2616,7 @@ fn reorder<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, order: Vec<String>) {
 	sorted.append(&mut cards);
 	t.order = sorted.iter().map(|c| c.id.clone()).collect();
 	t.cards = sorted;
-	t.sel = t.cards.first().map(|c| c.id.clone());
+	t.sel = t.rest_card();
 	if let Some(strip) = t.dom.as_ref().map(|d| d.strip) {
 		arrange(ui, t, strip);
 	}
@@ -2362,10 +2628,11 @@ fn reorder<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, order: Vec<String>) {
 /// needs a call.
 fn rest<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, now: f64) -> Option<f64> {
 	let strip = t.dom.as_ref()?.strip;
-	if ui.node(strip).scroll[0] > 0.5 {
+	let home = t.home().min(ui.max_scroll(strip)[0]);
+	if (ui.node(strip).scroll[0] - home).abs() > 0.5 {
 		if !t.gliding {
 			t.gliding = true;
-			scroll(ui, strip, 0.0);
+			scroll(ui, strip, home);
 		}
 		return Some(now + GLIDE_POLL_MS);
 	}
@@ -2432,10 +2699,10 @@ pub fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64>
 	if t.phone {
 		return next;
 	}
-	// The cards follow the main agent once it settled.
-	let want = t.main.cards();
+	// The cards follow the main agent and what is live once they settled.
+	let want = t.want();
 	if want != t.wants {
-		let at = t.main_since + if want { CARDS_IN_MS } else { CARDS_OUT_MS };
+		let at = t.want_since + if want { CARDS_IN_MS } else { CARDS_OUT_MS };
 		if now >= at {
 			t.wants = want;
 			// Folding under the user waits until they leave.
@@ -2487,20 +2754,28 @@ pub fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64>
 	}
 	if !t.rested {
 		t.rested = true;
-		t.sel = t.cards.first().map(|c| c.id.clone());
+		t.sel = t.rest_card();
 		draw(ui, t);
 	}
 	due(rest(ui, t, now));
 	next
 }
 
-/// The row tier at rest: its line shows the agent that acted last, moving
-/// at most every [`FLOOR_MS`], until the user touches it (then the line
-/// stays where they left it). Returns when it next needs a call.
+/// The row tier at rest: its line shows the viewed agent's card while the
+/// user views one, else the agent that acted last, moving at most every
+/// [`FLOOR_MS`], until the user touches it (then the line stays where they
+/// left it). Returns when it next needs a call.
 fn follow<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, now: f64) -> Option<f64> {
 	if !t.follow {
 		if t.sel_index().is_none() {
-			t.sel = t.cards.first().map(|c| c.id.clone());
+			t.sel = t.rest_card();
+			draw(ui, t);
+		}
+		return None;
+	}
+	if let Some(i) = t.viewed_card() {
+		if t.sel_index() != Some(i) {
+			t.sel = Some(t.cards[i].id.clone());
 			draw(ui, t);
 		}
 		return None;
