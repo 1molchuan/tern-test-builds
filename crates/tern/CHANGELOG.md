@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Added
 
 - **Frame rate limit** (Settings › Advanced › Rendering › Frame rate): cap Tern at 120, 60 or 30 frames a second to use less power on fast displays
+- `tern record` records your window's session (every tab and pane, what each host sends, your scrolls, clicks and keys) into a folder until `tern record stop`, so a slowdown you hit can be played back and measured; it holds every key typed, passwords included
 
 ### Changed
 

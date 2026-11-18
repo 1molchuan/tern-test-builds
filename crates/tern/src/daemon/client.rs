@@ -1475,7 +1475,9 @@ impl GitLine {
 		match serde_json::to_string(request) {
 			Ok(json) => {
 				let epoch = self.epoch.load(Ordering::Relaxed);
-				shared.transport.send_git(&Request::Git { id, json }, epoch);
+				let request = Request::Git { id, json };
+				crate::record::request(shared.recording, &request);
+				shared.transport.send_git(&request, epoch);
 			},
 			Err(error) => tracing::warn!(id, %error, "cannot encode a git request"),
 		}
@@ -1762,6 +1764,9 @@ pub(super) struct Shared {
 	/// The daemon said [`Reply::Quit`], or a local connection to it ended
 	/// ([`Client::quit_requested`]).
 	quit:          AtomicBool,
+	/// Its number in a `tern record` recording ([`crate::record`]), kept
+	/// across reconnects.
+	recording:     u64,
 }
 
 impl std::fmt::Debug for Shared {
@@ -1774,6 +1779,7 @@ impl Shared {
 	/// State for a connection whose requests go through `transport`.
 	pub(super) fn new(transport: Box<dyn Transport>) -> Self {
 		Self {
+			recording: crate::record::client_number(),
 			transport,
 			inboxes: Mutex::new(HashMap::new()),
 			pending: Mutex::new(HashMap::new()),
@@ -1848,6 +1854,7 @@ impl Shared {
 
 	/// Sends a request.
 	fn send(&self, request: &Request) {
+		crate::record::request(self.recording, request);
 		self.transport.send(request);
 	}
 
@@ -1861,6 +1868,7 @@ impl Shared {
 			pull.generation()
 		};
 		for request in &out {
+			crate::record::request(self.recording, request);
 			self.transport.send_pull(request, generation);
 		}
 	}
@@ -1983,6 +1991,7 @@ impl Shared {
 
 	/// Applies one message from the daemon.
 	pub(super) fn apply(&self, reply: Reply) {
+		crate::record::reply(self.recording, &reply);
 		let _span = tracing::trace_span!(
 			"daemon_reply",
 			kind = ?std::mem::discriminant(&reply)
@@ -3033,6 +3042,12 @@ impl Client {
 	/// network link reconnects, the new connection's).
 	pub fn conn_id(&self) -> u64 {
 		self.shared.conn.load(Ordering::Relaxed)
+	}
+
+	/// The number its messages carry in a `tern record` recording
+	/// ([`crate::record`]).
+	pub fn recording_number(&self) -> u64 {
+		self.shared.recording
 	}
 
 	/// Routes wakes to a consumer that drains every queue.

@@ -213,6 +213,8 @@ pub struct DocWindow<D: Doc> {
 	input_cpu:              f64,
 	/// An event is being injected by the control channel.
 	injecting:              bool,
+	/// This window's number for the input tap ([`crate::tap`]).
+	tap:                    u64,
 	/// The last pointer event was injected: its cursor shape is not pushed
 	/// to the OS (the real pointer may be anywhere).
 	synthetic_pointer:      bool,
@@ -833,6 +835,7 @@ impl<D: Doc> DocWindow<D> {
 			input_ms: 0.0,
 			input_cpu: 0.0,
 			injecting: false,
+			tap: crate::tap::window(),
 			synthetic_pointer: false,
 			battery: None,
 			input_at: f64::NEG_INFINITY,
@@ -1843,6 +1846,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		if matches!(self.setup, Setup::Refused) {
 			return;
 		}
+		crate::tap::send(self.tap, || crate::tap::Tapped::Resized { w: size.w, h: size.h, scale });
 		self.stale = true;
 		// Drawn for the old size: the next frame draws for the new one.
 		self.held = None;
@@ -2236,6 +2240,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		if matches!(self.setup, Setup::Refused) {
 			return false;
 		}
+		let injected = self.injecting;
+		crate::tap::send(self.tap, || crate::tap::Tapped::Event { event: event.clone(), injected });
 		self.turn(host);
 		self.perf.event();
 		if interactive(&event) {

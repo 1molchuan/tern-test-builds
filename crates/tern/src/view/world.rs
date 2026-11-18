@@ -228,6 +228,14 @@ pub enum World {
 	/// the record in memory.
 	#[op("gpu-hang {adapter...}")]
 	GpuHang(String),
+	/// Starts recording what this window process takes in into the
+	/// directory (default: `recordings/<time>` in the state directory):
+	/// `tern record` ([`crate::record`]).
+	#[op("session-record start [{dir}]")]
+	RecordStart(Option<String>),
+	/// Stops the recording under way (`tern record stop`).
+	#[op("session-record stop")]
+	RecordStop,
 	/// Crashes a pane's surface view through its panic boundary, mounting
 	/// a full-pane view if needed; defaults to the focused pane.
 	/// From a pane's shell, `tern debug crash-pane` targets that invoking
@@ -687,6 +695,31 @@ impl scenario::World for World {
 				info.cpu = false;
 				stencil_window::GpuPolicy::hung(app, &info, 1);
 				return Ok(Settle::After(SETTLED_MS));
+			},
+			Self::RecordStart(dir) => {
+				let failed = |why: String| CommandError::Failed(format!("session-record: {why}"));
+				let dir = match dir {
+					Some(dir) => std::path::PathBuf::from(dir),
+					None => crate::record::default_dir()
+						.ok_or_else(|| failed(String::from("no state directory to record into")))?,
+				};
+				let (hosts, panes) = app.session.recording_start();
+				let s = &app.session;
+				let window = serde_json::json!({
+					"viewport": [app.ui.viewport.w, app.ui.viewport.h],
+					"scale": app.ui.scale,
+					"theme": format!("{:?}", app.theme).to_lowercase(),
+					"active_tab": s.active,
+					"focused": s.focus_id().map(|id| id.to_string()),
+					"settings": serde_json::to_value(&s.settings).map_err(|e| failed(e.to_string()))?,
+				});
+				crate::record::start(&dir, crate::record::Start { window, hosts, panes })
+					.map_err(|e| failed(e.to_string()))?;
+				return Ok(Settle::After(0.0));
+			},
+			Self::RecordStop => {
+				crate::record::stop().map_err(|e| CommandError::Failed(format!("session-record: {e}")))?;
+				return Ok(Settle::After(0.0));
 			},
 			Self::Qol(command) => {
 				command.run(app)?;
@@ -1749,6 +1782,7 @@ impl Tern {
 			"font": s.settings.font_size,
 			"theme": format!("{:?}", self.theme).to_lowercase(),
 			"viewport": [self.ui.viewport.w, self.ui.viewport.h],
+			"recording": crate::record::status(),
 			"csd": self.ui.has_class(self.ui.root(), "csd"),
 			"focused_element": stencil_harness::dump::focused_json(&self.ui),
 			"inbox": super::inbox::state(self),

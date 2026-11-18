@@ -5009,6 +5009,7 @@ pub mod plugin;
 pub mod procs;
 pub mod profiler;
 pub(crate) mod prompt;
+mod record;
 #[cfg(not(target_arch = "wasm32"))]
 mod relaunch;
 pub mod screen;

@@ -30,7 +30,7 @@ use crate::{
 };
 
 /// The commands, as `tern <command>` (`crate::completion` completes each).
-pub(crate) const COMMANDS: [&str; 27] = [
+pub(crate) const COMMANDS: [&str; 28] = [
 	"ls",
 	"inspect",
 	"new",
@@ -58,12 +58,13 @@ pub(crate) const COMMANDS: [&str; 27] = [
 	"copy",
 	"download",
 	"upload",
+	"record",
 ];
 
 /// Every command's syntax, a line each (some take two), as `tern <command>
 /// --help` and a wrong call show them (`crate::completion` completes every
 /// flag they name).
-pub(crate) const SYNTAX: [(&str, &str); 38] = [
+pub(crate) const SYNTAX: [(&str, &str); 40] = [
 	("ls", "tern ls [--json]                          sessions, tabs and blocks"),
 	("inspect", "tern inspect [--json]                     that, every pane and every client"),
 	("new", "tern new session NAME [LAUNCH]            a session with one tab"),
@@ -112,6 +113,8 @@ pub(crate) const SYNTAX: [(&str, &str); 38] = [
 	),
 	("download", "tern download PATH...                     into Downloads where you sit"),
 	("upload", "tern upload [DIR]                         files you pick there into DIR here"),
+	("record", "tern record [DIR]                         records this window's session into DIR"),
+	("record", "tern record stop                          ends the recording, says where it is"),
 ];
 
 /// Which window's sessions a command works on.
@@ -136,7 +139,19 @@ BLOCK is an id, @focused, a title or a program name, as SESSION/BLOCK to
 look in one session. --json prints what a command found or did as JSON.";
 
 /// Details of the commands that have more to say than their syntax.
-const DETAILS: [(&str, &str); 14] = [
+const DETAILS: [(&str, &str); 15] = [
+	(
+		"record",
+		"\
+`tern record` has the Tern window showing this terminal record what it
+takes in until `tern record stop`: everything each daemon sends it and it
+sends them, for every tab, pane and host, each pane as it was when the
+recording started, your input (pointer, clicks, scrolls, keys) and window
+resizes, and the widgets' meters, usage and git facts it measures itself.
+DIR defaults to recordings/<time> in Tern's state directory. The recording
+holds whatever the panes showed and every key typed, passwords included:
+share it only with whom you would show your screen.",
+	),
 	(
 		"move",
 		"\
@@ -965,6 +980,16 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			args.allow(&[])?;
 			restart(json)
 		},
+		("record", ["stop"]) => {
+			args.allow(&[])?;
+			record(args, None, true)
+		},
+		("record", rest) if rest.len() <= 1 => {
+			args.allow(&[])?;
+			let cwd = std::env::current_dir()?;
+			let dir = rest.first().map(|dir| cwd.join(dir));
+			record(args, dir.as_deref(), false)
+		},
 		("quick", []) => {
 			args.allow(&[])?;
 			quick()
@@ -1233,6 +1258,62 @@ fn restart(json: bool) -> Result<ExitCode, Fail> {
 		Some(why) => format!("the session daemon kept its build: {why}"),
 	});
 	out(&said.join("; "));
+	Ok(ExitCode::SUCCESS)
+}
+
+/// `tern record [DIR]` (`stop`: `tern record stop`): starts (or stops) the
+/// recording of the window `--window` names, else the window showing the
+/// pane it runs in, through the daemon's control relay
+/// ([`crate::record`]), and says where it goes.
+fn record(args: &Args, dir: Option<&Path>, stop: bool) -> Result<ExitCode, Fail> {
+	let socket = script::socket().ok_or_else(|| {
+		io::Error::new(io::ErrorKind::NotFound, "no directory for the daemon's socket")
+	})?;
+	let key = args.value("--window").map_or_else(script::window, str::to_owned);
+	let (client, welcome) = Client::connect_as(&socket, ClientKind::Cli, &key)?;
+	if welcome.version < wire::CONTROL_LEVEL {
+		return Err(Fail::Io(io::Error::new(
+			io::ErrorKind::Unsupported,
+			"the session daemon predates `tern record`: run Restart session daemon from Tern's \
+			 palette first",
+		)));
+	}
+	// Each answer is the control protocol's JSON: `ok`, else its `error`.
+	let ask = |line: &str| -> Result<serde_json::Value, Fail> {
+		let reply: serde_json::Value =
+			serde_json::from_str(&client.control(line)?).map_err(io::Error::other)?;
+		if reply["ok"] == true {
+			return Ok(reply);
+		}
+		let why = reply["error"].as_str().unwrap_or("the window refused");
+		Err(Fail::Io(io::Error::other(why.to_owned())))
+	};
+	let recording = |state: &serde_json::Value| state["recording"]["dir"].as_str().map(str::to_owned);
+	if stop {
+		let dir = recording(&ask("state")?);
+		ask("session-record stop")?;
+		let dir = dir.unwrap_or_default();
+		if args.has("--json") {
+			print_json(&serde_json::json!({ "dir": dir }))?;
+		} else {
+			out(&format!("recorded into {dir}"));
+		}
+		return Ok(ExitCode::SUCCESS);
+	}
+	let line = match dir {
+		Some(dir) => format!(
+			"session-record start {}",
+			std::fmt::from_fn(|f| stencil_window::grammar::word(f, &dir.to_string_lossy()))
+		),
+		None => String::from("session-record start"),
+	};
+	ask(&line)?;
+	let dir = recording(&ask("state")?).unwrap_or_default();
+	if args.has("--json") {
+		print_json(&serde_json::json!({ "dir": dir }))?;
+	} else {
+		out(&format!("recording into {dir}; `tern record stop` ends it"));
+	}
 	Ok(ExitCode::SUCCESS)
 }
 

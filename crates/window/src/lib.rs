@@ -226,6 +226,7 @@ mod pane;
 pub mod perf;
 mod resample;
 mod shared;
+pub mod tap;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 mod window;

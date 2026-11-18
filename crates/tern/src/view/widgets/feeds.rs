@@ -505,6 +505,7 @@ pub fn poll(app: &mut Tern) -> bool {
 	let sample = latest(feeds).filter(|sample| sample.seq > after);
 	let news = sample.is_some();
 	if let Some(sample) = sample {
+		crate::record::vitals(feeds.host, &sample);
 		if feeds.vitals.len() == SPAN {
 			feeds.vitals.pop_front();
 		}
@@ -534,6 +535,7 @@ fn poll_usage(feeds: &mut Feeds) -> bool {
 		return false;
 	};
 	feeds.fetched = Some(web_time::Instant::now());
+	crate::record::usage(&outcome);
 	match outcome {
 		Ok(report) => {
 			feeds.usage = Some(report);

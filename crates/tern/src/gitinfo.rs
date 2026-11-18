@@ -317,6 +317,7 @@ impl GitInfo {
 		};
 		let mut changed = false;
 		while let Ok((dir, checkout)) = rx.try_recv() {
+			crate::record::git(&dir, &checkout);
 			changed |= self.known.get(&dir).map(|entry| &entry.checkout) != Some(&checkout);
 			self
 				.known

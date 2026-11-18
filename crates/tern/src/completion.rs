@@ -433,6 +433,11 @@ const COMMANDS: &[Cmd] = &[
 		args: &[Arg::Dir],
 		..cmd("upload", "files of the machine you sit at into a folder of this host")
 	},
+	Cmd {
+		flags: &[JSON, WINDOW],
+		args: &[Arg::Dir],
+		..cmd("record", "record this window's session into a folder (`stop` ends it)")
+	},
 	Cmd { flags: &[JSON], ..cmd("whoami", "the identity chain of this pane") },
 	#[cfg(unix)]
 	Cmd { program: true, ..cmd("ssh", "ssh, carrying Tern's terminfo entry to the host") },
