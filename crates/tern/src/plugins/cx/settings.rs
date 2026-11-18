@@ -193,6 +193,7 @@ mod tests {
 			let description = describe(&app, key).unwrap_or_else(|why| panic!("{key}: {why}"));
 			assert!(!description["type"].as_str().unwrap().is_empty(), "{key}");
 			assert!(!description["doc"].as_str().unwrap().is_empty(), "{key}");
+			assert!(description["side"].is_string(), "{key}");
 			assert_eq!(description["default"], values[key], "{key}");
 		}
 		assert_eq!(describe(&app, "opacity").unwrap()["range"], json!({"min": 0, "max": 100}));
@@ -255,20 +256,21 @@ mod tests {
 			json!({"font_size": 16, "not_a_setting": true}),
 			json!({"layout": "unknown"}),
 		] {
-			assert!(configure(&mut app, &json!({"settings": patch})).is_err(), "{patch}");
+			assert!(configure(&mut app, patch.as_object().unwrap()).is_err(), "{patch}");
 			assert_eq!(app.session.settings, before);
 		}
-		assert!(configure(&mut app, &json!({})).is_err());
 		let changed = configure(
 			&mut app,
-			&json!({"settings": {
+			json!({
 				"theme": "Dark",
 				"terminal.font_size": 16,
 				"frames_queued": 1,
 				"adjust_cell_height": "20%",
 				"carly.model": "@default",
 				"notebook": {"start_on_open": true}
-			}}),
+			})
+			.as_object()
+			.unwrap(),
 		)
 		.expect("full settings update");
 		assert_eq!(changed["font_size"], 16);

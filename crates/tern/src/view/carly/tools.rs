@@ -86,12 +86,10 @@ fn build_registry() -> Vec<Builtin> {
 	});
 	let mut builtins = vec![
 		Builtin {
-			run:  |app, call| {
-				if arg(call, "object") == "processes" {
-					processes(app, &call.args)
-				} else {
-					inspect(app, &call.args).into()
-				}
+			run:  |app, call| match arg(call, "object") {
+				"processes" => processes(app, &call.args),
+				"settings" => settings(app, &call.args),
+				_ => inspect(app, &call.args).into(),
 			},
 			tool: Tool {
 				name:        "inspect".into(),
@@ -100,7 +98,8 @@ fn build_registry() -> Vec<Builtin> {
 					"Inspect structured Tern objects without moving focus: window/current session or \
 					 all sessions, hosts with identity and connection state, tabs with split layouts, \
 					 panes (including agents, files, boards and screen blocks), every setting with its \
-					 value, type, choices, range and description (plus the theme names), or cached \
+					 value, type, choices, range, side and description (plus the theme names; with \
+					 host, the settings a remote host keeps itself, as it saved them), or cached \
 					 process samples from this machine (not remote hosts). For a block's contents use \
 					 object=block or read_block. Processes use the existing background sampler, never \
 					 sample synchronously; the first sample waits up to 10 seconds, later calls can \
@@ -111,6 +110,7 @@ fn build_registry() -> Vec<Builtin> {
 					"properties": {
 						"object": { "type": "string", "enum": ["window","sessions","hosts","tabs","panes","agents","settings","processes","block"], "default": "window" },
 						"all_sessions": { "type": "boolean", "description": "Include tabs/panes from every session; sessions always lists every session." },
+						"host": { "type": ["string","integer"], "description": "object=settings: a remote host by name or id, to list the settings that machine keeps itself (side host or both). Default: this window's settings." },
 						"block": block,
 						"rows": { "type": "integer", "minimum": 1, "maximum": 500 },
 						"from": { "type": "integer", "minimum": 1 },
@@ -122,7 +122,7 @@ fn build_registry() -> Vec<Builtin> {
 			},
 		},
 		Builtin {
-			run:  |app, call| configure(app, &call.args).into(),
+			run:  |app, call| configure(app, &call.args),
 			tool: Tool {
 				name:        "configure".into(),
 				label:       "Configure preferences".into(),
@@ -132,18 +132,24 @@ fn build_registry() -> Vec<Builtin> {
 					 listed type, choices and range, null only where nullable. The whole patch \
 					 validates before applying through Tern's normal save path: an unknown key or \
 					 invalid value rejects all of it. Shell and new-block settings affect future \
-					 blocks; scrollback updates live terminals. Answers with the changed settings' new \
-					 values.",
+					 blocks; scrollback updates live terminals. With host, the patch goes to that \
+					 remote machine's own settings, which its daemon saves: only settings of side host \
+					 or both (inspect object=settings with the same host lists them); its shell, start \
+					 folder and agent settings apply to blocks started there from then on. Answers \
+					 with the changed settings' new values.",
 				),
 				parameters:  json!({
 					"type": "object",
 					"additionalProperties": false,
 					"required": ["settings"],
-					"properties": { "settings": {
-						"type": "object",
-						"description": "Setting keys from inspect object=settings to their new values.",
-						"additionalProperties": true
-					} }
+					"properties": {
+						"settings": {
+							"type": "object",
+							"description": "Setting keys from inspect object=settings to their new values.",
+							"additionalProperties": true
+						},
+						"host": { "type": ["string","integer"], "description": "A remote host by name or id, to change the settings that machine keeps itself. Default: this window's settings." }
+					}
 				}),
 			},
 		},
@@ -499,18 +505,7 @@ fn open_in(app: &mut Tern, call: &Call) -> Result<(), String> {
 		}
 	}
 	if let Some(path) = text("file") {
-		let host = match args.get("host") {
-			None | Some(Value::Null) => app.session.current_host(),
-			Some(spec) => {
-				let found = app.session.hosts().iter().find(|host| match spec {
-					Value::String(name) => host.name == *name || host.id.to_string() == *name,
-					value => value.as_u64() == Some(u64::from(host.id)),
-				});
-				found
-					.map(|host| host.id)
-					.ok_or_else(|| format!("No host {spec}; inspect object=hosts lists them."))?
-			},
-		};
+		let host = host_arg(app, args)?.unwrap_or_else(|| app.session.current_host());
 		let line = args
 			.get("line")
 			.and_then(Value::as_u64)
@@ -686,6 +681,8 @@ pub enum Pending {
 	Lua(super::lua::LuaCall),
 	/// The process monitor's first snapshot.
 	Processes(ProcessWait),
+	/// A remote host's daemon answering for its settings.
+	HostPrefs(ops::settings::HostWait),
 }
 
 impl Pending {
@@ -696,6 +693,7 @@ impl Pending {
 			#[cfg(not(target_arch = "wasm32"))]
 			Self::Lua(call) => super::lua::step(app, call, now),
 			Self::Processes(wait) => wait.step(app, now),
+			Self::HostPrefs(wait) => wait.step(app, now),
 		}
 	}
 
@@ -706,6 +704,7 @@ impl Pending {
 			#[cfg(not(target_arch = "wasm32"))]
 			Self::Lua(call) => call.due(now),
 			Self::Processes(wait) => wait.due(now),
+			Self::HostPrefs(wait) => wait.due(app, now),
 		}
 	}
 
@@ -715,6 +714,7 @@ impl Pending {
 		match self {
 			Self::Term(wait) => deadline(wait),
 			Self::Processes(wait) => wait.deadline(),
+			Self::HostPrefs(wait) => wait.deadline(),
 		}
 	}
 
@@ -725,6 +725,7 @@ impl Pending {
 			Self::Term(wait) => deadline(wait),
 			Self::Lua(call) => call.next(),
 			Self::Processes(wait) => wait.deadline(),
+			Self::HostPrefs(wait) => wait.deadline(),
 		}
 	}
 }
@@ -1062,9 +1063,6 @@ fn inspect(app: &Tern, args: &Value) -> Answer {
 		return super::super::read::read(app, id, &caps)
 			.map_or_else(|| Answer::err(format!("block {id} is gone")), json_answer);
 	}
-	if object == "settings" {
-		return preferences(app).map_or_else(Answer::err, json_answer);
-	}
 	let all = args
 		.get("all_sessions")
 		.and_then(Value::as_bool)
@@ -1131,14 +1129,64 @@ fn preferences(app: &Tern) -> Result<Value, String> {
 	}))
 }
 
-fn configure(app: &mut Tern, args: &Value) -> Answer {
-	match ops::settings::configure(app, args) {
-		Ok(changed) => json_answer(json!({
-			"settings": changed,
-			"ephemeral": app.session.ephemeral(),
-		})),
-		Err(error) => Answer::err(error),
+/// `inspect object="settings"`: the window's, or with `host` a remote
+/// host's own once its daemon answers.
+fn settings(app: &mut Tern, args: &Value) -> Outcome {
+	match remote_host(app, args) {
+		Ok(None) => preferences(app)
+			.map_or_else(Answer::err, json_answer)
+			.into(),
+		Ok(Some(host)) => host_wait(ops::settings::inspect_host(app, host)),
+		Err(why) => Answer::err(why).into(),
 	}
+}
+
+/// `configure`: the window's settings, or with `host` a remote host's own
+/// once its daemon saved them.
+fn configure(app: &mut Tern, args: &Value) -> Outcome {
+	let Some(patch) = args.get("settings").and_then(Value::as_object) else {
+		return Answer::err("configure takes a settings object.").into();
+	};
+	match remote_host(app, args) {
+		Ok(None) => match ops::settings::configure(app, patch) {
+			Ok(changed) => json_answer(json!({
+				"settings": changed,
+				"ephemeral": app.session.ephemeral(),
+			}))
+			.into(),
+			Err(error) => Answer::err(error).into(),
+		},
+		Ok(Some(host)) => host_wait(ops::settings::configure_host(app, host, patch)),
+		Err(why) => Answer::err(why).into(),
+	}
+}
+
+/// Waits for a remote host's daemon, or answers why it can't.
+fn host_wait(wait: Result<ops::settings::HostWait, String>) -> Outcome {
+	wait.map_or_else(|why| Answer::err(why).into(), |wait| Outcome::Wait(Pending::HostPrefs(wait)))
+}
+
+/// The host a call's `host` names (its name or id); `None` without one.
+fn host_arg(app: &Tern, args: &Value) -> Result<Option<hosts::HostId>, String> {
+	let spec = match args.get("host") {
+		None | Some(Value::Null) => return Ok(None),
+		Some(spec) => spec,
+	};
+	app.session
+		.hosts()
+		.iter()
+		.find(|host| match spec {
+			Value::String(name) => host.name == *name || host.id.to_string() == *name,
+			value => value.as_u64() == Some(u64::from(host.id)),
+		})
+		.map(|host| Some(host.id))
+		.ok_or_else(|| format!("No host {spec}; inspect object=hosts lists them."))
+}
+
+/// The remote host a settings call's `host` names; `None` for the window's
+/// own settings (no host, or this machine).
+fn remote_host(app: &Tern, args: &Value) -> Result<Option<hosts::HostId>, String> {
+	Ok(host_arg(app, args)?.filter(|&host| host != hosts::LOCAL))
 }
 
 fn actions(app: &mut Tern, args: &Value) -> Answer {

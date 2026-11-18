@@ -1,15 +1,29 @@
 //! Whole-tree preferences: Carly's `inspect settings` and `configure` tools
 //! and `cx.settings`.
+//!
+//! Both tools act on the window's settings, or on a remote host's own (the
+//! preferences whose [`side`] is the host's, kept in that machine's
+//! `settings.json`) through its daemon: [`inspect_host`], [`configure_host`]
+//! and the [`HostWait`] for its answer.
 
-use std::collections::BTreeMap;
+use std::{
+	collections::{BTreeMap, btree_map::Entry},
+	time::Duration,
+};
 
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use stencil_carly::Answer;
+use web_time::Instant;
 
 use crate::{
-	settings::{Settings, schema},
+	session::{host_prefs::HostPrefs, hosts::HostId},
+	settings::{Settings, schema, side},
 	view::Tern,
 };
+
+/// How long a remote host's daemon gets to answer for its preferences.
+const HOST_WAIT: Duration = Duration::from_secs(10);
 
 /// `key` without the `terminal.` prefix its leaves also answer to.
 pub fn canonical(key: &str) -> &str {
@@ -75,7 +89,15 @@ pub fn catalog(settings: &Settings) -> Result<Map<String, Value>, String> {
 		.collect()
 }
 
-/// A preference's type, choices, effective range, nullability and Rust
+/// [`catalog`]'s entries a machine keeps for itself (side `host` or
+/// `both`): what `inspect object="settings"` lists for a remote host.
+pub fn host_catalog(settings: &Settings) -> Result<Map<String, Value>, String> {
+	let mut entries = catalog(settings)?;
+	entries.retain(|key, _| side::of(key).is_some_and(side::Side::host));
+	Ok(entries)
+}
+
+/// A preference's type, choices, effective range, nullability, side and Rust
 /// documentation, shared by `describe` and [`catalog`]; absent facts are
 /// left out.
 fn meta(key: &str) -> Result<Map<String, Value>, String> {
@@ -116,6 +138,16 @@ fn meta(key: &str) -> Result<Map<String, Value>, String> {
 	}
 	if key == "prompt_parts.char" {
 		meta.insert(String::from("custom"), json!("custom:<one or two columns>"));
+	}
+	if let Some(side) = side::of(key) {
+		// Whose value counts: the window's, the machine running the
+		// programs', or each machine its own.
+		let name = match (side.host(), side.viewer()) {
+			(true, true) => "both",
+			(true, false) => "host",
+			_ => "viewer",
+		};
+		meta.insert(String::from("side"), json!(name));
 	}
 	let field = key.rsplit('.').next().unwrap_or(key);
 	meta.insert(String::from("doc"), json!(schema::doc(shape.owner, field)));
@@ -401,27 +433,35 @@ pub fn bind(app: &mut Tern, chord: &str, actions: Value) -> Result<(), String> {
 	set_many(app, &Map::from_iter([(String::from("keybinds"), keybinds)]))
 }
 
-/// Applies Carly's `configure` patch (`{"settings": {key: value}}`, the keys
-/// [`catalog`] lists, dotted or nested) through [`set_many`] and returns the
-/// patched leaves' new values.
+/// A `configure` patch (the keys [`catalog`] lists, dotted or nested) as
+/// its leaves by canonical dotted key.
 ///
 /// # Errors
 ///
-/// Arguments other than one settings object, a number outside its key's
-/// effective range (which [`set_many`] would clamp instead), or anything
-/// [`set_many`] rejects; nothing applies then.
-pub fn configure(app: &mut Tern, args: &Value) -> Result<Map<String, Value>, String> {
-	let patch = args
-		.as_object()
-		.filter(|args| args.len() == 1)
-		.and_then(|args| args.get("settings"))
-		.and_then(Value::as_object)
-		.ok_or("configure takes one settings object.")?;
+/// A leaf given twice (`font_size` and `terminal.font_size`).
+fn leaves(patch: &Map<String, Value>) -> Result<BTreeMap<String, Value>, String> {
 	let mut leaves = BTreeMap::new();
 	for (key, value) in patch {
-		flatten(value, canonical(key), &mut leaves);
+		let mut these = BTreeMap::new();
+		flatten(value, canonical(key), &mut these);
+		for (leaf, value) in these {
+			match leaves.entry(leaf) {
+				Entry::Vacant(slot) => {
+					slot.insert(value);
+				},
+				Entry::Occupied(slot) => {
+					return Err(format!("Overlapping preference `{}`.", slot.key()));
+				},
+			}
+		}
 	}
-	for (key, value) in &leaves {
+	Ok(leaves)
+}
+
+/// Rejects a number outside its key's effective range, which applying would
+/// clamp instead.
+fn check_ranges(leaves: &BTreeMap<String, Value>) -> Result<(), String> {
+	for (key, value) in leaves {
 		let Some(range) = effective_range(key, schema::shape(key).range)? else {
 			continue;
 		};
@@ -433,6 +473,20 @@ pub fn configure(app: &mut Tern, args: &Value) -> Result<Map<String, Value>, Str
 			return Err(format!("{key} must be {}–{}.", range["min"], range["max"]));
 		}
 	}
+	Ok(())
+}
+
+/// Applies Carly's `configure` patch to the window's settings through
+/// [`set_many`] and returns the patched leaves' new values.
+///
+/// # Errors
+///
+/// A leaf given twice, a number outside its key's effective range (which
+/// [`set_many`] would clamp instead), or anything [`set_many`] rejects;
+/// nothing applies then.
+pub fn configure(app: &mut Tern, patch: &Map<String, Value>) -> Result<Map<String, Value>, String> {
+	let leaves = leaves(patch)?;
+	check_ranges(&leaves)?;
 	set_many(app, patch)?;
 	let tree = tree(&app.session.settings)?;
 	leaves
@@ -442,4 +496,247 @@ pub fn configure(app: &mut Tern, args: &Value) -> Result<Map<String, Value>, Str
 			Ok((key, value))
 		})
 		.collect()
+}
+
+/// What `configure` sends a remote host.
+struct HostPatch {
+	/// The patch in [`side::apply_host`]'s shape.
+	tree:     Map<String, Value>,
+	/// Each patched leaf's value once the host saved it (clamped as it
+	/// clamps).
+	expected: BTreeMap<String, Value>,
+}
+
+/// Checks a `configure` patch for a remote host whose saved settings are
+/// `base` (as it last said them, else the defaults), as [`configure`]
+/// checks the window's.
+///
+/// # Errors
+///
+/// A key that is the window's alone (side `viewer`), an unknown or
+/// overlapping key, a number outside its range, or a value of the wrong
+/// type.
+fn host_patch(base: &Settings, patch: &Map<String, Value>) -> Result<HostPatch, String> {
+	let leaves = leaves(patch)?;
+	for key in leaves.keys() {
+		match side::of(key) {
+			Some(side) if side.host() => {},
+			Some(_) => {
+				return Err(format!(
+					"`{key}` is the window's setting, not the host's: configure it without host."
+				));
+			},
+			None => return Err(format!("Unknown preference `{key}`.")),
+		}
+	}
+	check_ranges(&leaves)?;
+	let mut nested = Map::new();
+	for (key, value) in &leaves {
+		let (path, last) = key.rsplit_once('.').unwrap_or(("", key.as_str()));
+		let mut slot = &mut nested;
+		for part in path.split('.').filter(|part| !part.is_empty()) {
+			slot = slot
+				.entry(part)
+				.or_insert_with(|| Value::Object(Map::new()))
+				.as_object_mut()
+				.ok_or_else(|| format!("Overlapping preference `{key}`."))?;
+		}
+		slot.insert(last.to_owned(), value.clone());
+	}
+	let mut saved = base.clone();
+	side::apply_host(&mut saved, &nested)?;
+	let saved = tree(&saved)?;
+	let expected = leaves
+		.into_keys()
+		.map(|key| {
+			let value = lookup(&saved, &key)?.clone();
+			Ok((key, value))
+		})
+		.collect::<Result<_, String>>()?;
+	Ok(HostPatch { tree: nested, expected })
+}
+
+/// Starts `inspect object="settings"` for remote host `host`: asks its
+/// daemon for its settings afresh.
+///
+/// # Errors
+///
+/// What [`Session::request_host_prefs`] refuses.
+///
+/// [`Session::request_host_prefs`]: crate::session::Session::request_host_prefs
+pub fn inspect_host(app: &mut Tern, host: HostId) -> Result<HostWait, String> {
+	let ticket = app.session.request_host_prefs(host, None)?;
+	Ok(HostWait::new(host, ticket, None))
+}
+
+/// Sends a `configure` patch to remote host `host`, whose daemon applies it
+/// to that machine's `settings.json`: only the settings it keeps for
+/// itself (side `host` or `both`), checked here first.
+///
+/// # Errors
+///
+/// What [`host_patch`] rejects, or what [`Session::request_host_prefs`]
+/// refuses; nothing is sent then.
+///
+/// [`Session::request_host_prefs`]: crate::session::Session::request_host_prefs
+pub fn configure_host(
+	app: &mut Tern,
+	host: HostId,
+	patch: &Map<String, Value>,
+) -> Result<HostWait, String> {
+	let base = app
+		.session
+		.host(host)
+		.and_then(|h| h.prefs.as_ref()?.settings.clone())
+		.unwrap_or_default();
+	let patch = host_patch(&base, patch)?;
+	let json = Value::Object(patch.tree).to_string();
+	let ticket = app.session.request_host_prefs(host, Some(json))?;
+	Ok(HostWait::new(host, ticket, Some(patch.expected)))
+}
+
+/// `inspect object="settings"` or `configure` for a remote host, waiting
+/// for its daemon to answer ([`inspect_host`], [`configure_host`]).
+pub struct HostWait {
+	host:     HostId,
+	/// The answer it waits for: [`HostPrefs::rev`] reaching it.
+	ticket:   u64,
+	/// For `configure`, the patched leaves and the values the host holds
+	/// once it saved them.
+	expected: Option<BTreeMap<String, Value>>,
+	deadline: Instant,
+}
+
+impl HostWait {
+	fn new(host: HostId, ticket: u64, expected: Option<BTreeMap<String, Value>>) -> Self {
+		Self { host, ticket, expected, deadline: Instant::now() + HOST_WAIT }
+	}
+
+	/// The answer once the host answered: its settings for `inspect`, the
+	/// patched leaves as it saved them for `configure` (an error when it
+	/// holds other values). An error past the deadline, or once the host is
+	/// gone or its link dropped (which forgets what it said).
+	pub fn step(&self, app: &Tern, now: Instant) -> Option<Answer> {
+		let Some(h) = app.session.host(self.host) else {
+			return Some(Answer::err("The host is gone."));
+		};
+		let Some(prefs) = &h.prefs else {
+			return Some(Answer::err(format!("{} lost its connection before it answered.", h.name)));
+		};
+		if prefs.rev >= self.ticket {
+			let answer = self.answer(&h.name, prefs);
+			Some(answer.map_or_else(Answer::err, |value| Answer::ok(value.to_string())))
+		} else if now >= self.deadline {
+			Some(Answer::err(format!(
+				"{} did not answer within {} seconds.",
+				h.name,
+				HOST_WAIT.as_secs()
+			)))
+		} else {
+			None
+		}
+	}
+
+	/// Whether [`Self::step`] answers now.
+	pub fn due(&self, app: &Tern, now: Instant) -> bool {
+		now >= self.deadline
+			|| app
+				.session
+				.host(self.host)
+				.and_then(|h| h.prefs.as_ref())
+				.is_none_or(|prefs| prefs.rev >= self.ticket)
+	}
+
+	/// When it gives up on the host.
+	pub const fn deadline(&self) -> Instant {
+		self.deadline
+	}
+
+	/// What host `name` answered (`prefs`, which may already hold later
+	/// answers): a patch counts as saved when the host holds its values.
+	fn answer(&self, name: &str, prefs: &HostPrefs) -> Result<Value, String> {
+		let Some(settings) = &prefs.settings else {
+			return Err(
+				prefs
+					.error
+					.clone()
+					.unwrap_or_else(|| format!("{name} did not say its settings.")),
+			);
+		};
+		let Some(expected) = &self.expected else {
+			return Ok(json!({ "host": name, "settings": host_catalog(settings)? }));
+		};
+		let saved = tree(settings)?;
+		let mut values = Map::new();
+		for (key, want) in expected {
+			let value = lookup(&saved, key)?;
+			if value != want {
+				return Err(prefs.error.clone().unwrap_or_else(|| {
+					format!("{name} kept `{key}` at {value}: its Tern may not know it.")
+				}));
+			}
+			values.insert(key.clone(), value.clone());
+		}
+		Ok(json!({ "host": name, "settings": values }))
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn patch(value: Value) -> Map<String, Value> {
+		value.as_object().expect("an object").clone()
+	}
+
+	#[test]
+	fn host_patch_nests_host_leaves_and_refuses_the_rest() {
+		let sent = host_patch(
+			&Settings::default(),
+			&patch(json!({"agents.auto_acp": true, "shell": "/bin/zsh", "auto_update": false})),
+		)
+		.expect("host leaves");
+		assert_eq!(
+			Value::Object(sent.tree),
+			json!({"agents": {"auto_acp": true}, "shell": "/bin/zsh", "auto_update": false})
+		);
+		assert_eq!(sent.expected["agents.auto_acp"], true);
+		for refused in [
+			json!({"font_size": 20}),
+			json!({"terminal.font_size": 20, "shell": "/bin/zsh"}),
+			json!({"agents": {"notify_turn_finished": true}}),
+			json!({"agents": {"no_such_key": true}}),
+			json!({"agents.auto_acp": true, "agents": {"auto_acp": false}}),
+			json!({"shell": 5}),
+		] {
+			assert!(host_patch(&Settings::default(), &patch(refused.clone())).is_err(), "{refused}");
+		}
+	}
+
+	#[test]
+	fn host_wait_answers_saved_values_or_why_the_host_refused() {
+		let sent = host_patch(&Settings::default(), &patch(json!({"shell": "/bin/zsh"})))
+			.expect("a host leaf");
+		let wait = HostWait::new(1, 1, Some(sent.expected));
+		let saved = Settings { shell: String::from("/bin/zsh"), ..Settings::default() };
+		let prefs = |settings, error: Option<&str>| HostPrefs {
+			settings: Some(settings),
+			error:    error.map(str::to_owned),
+			rev:      1,
+			asked:    1,
+		};
+		assert_eq!(
+			wait.answer("devbox", &prefs(saved, None)),
+			Ok(json!({"host": "devbox", "settings": {"shell": "/bin/zsh"}}))
+		);
+		assert_eq!(
+			wait.answer("devbox", &prefs(Settings::default(), Some("disk full"))),
+			Err(String::from("disk full"))
+		);
+		assert!(
+			wait
+				.answer("devbox", &prefs(Settings::default(), None))
+				.is_err()
+		);
+	}
 }

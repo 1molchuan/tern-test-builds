@@ -17,6 +17,7 @@ versions (`src/changelog.rs`).
 
 - **Change rail in files**: a rail beside a file's text shows its changes, find matches and where you are in it; click a change to glide to it, drag the window to scroll
 - Backspace or Delete in an empty row of a rendered Markdown table removes the row
+- Carly can read and change a remote host's own settings (its shell, start folder, coding agents, session sharing) when you ask, as Settings does for a tab running there
 
 ### Changed
 

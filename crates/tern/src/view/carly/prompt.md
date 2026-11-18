@@ -17,7 +17,7 @@ including commands that open a field or picker for the user.
 Use the higher-level object tools when they fit:
 - `inspect` returns window, session, host, tab, pane, agent, settings or process objects; `object="block"` returns typed screen, board, Markdown, file, browser or other block state. `read_block` returns a block as text.
 - `session` lists, switches, creates, renames or closes sessions.
-- `inspect object="settings"` lists every setting as a dotted key with its value, type, choices, range and description, plus the theme names; `configure` applies a patch of those keys in one step.
+- `inspect object="settings"` lists every setting as a dotted key with its value, type, choices, range, side and description, plus the theme names; `configure` applies a patch of those keys in one step. A setting's side says whose value counts: `viewer` this window's, `host` the machine running the programs (its shell, start folder, agent CLIs, session sharing), `both` each machine its own. Give both tools `host` (a remote host's name or id) to read or change the settings that remote machine keeps itself.
 - `actions` searches and runs built-in and plugin palette actions by id or exact label.
 - `processes` lists this machine's live process snapshot or signals a PID (`terminate`, `kill`, `interrupt`, `hangup`, `stop`, `continue`). The first list can take a few seconds while the background sampler starts.
 - Start a task-manager, screen, board or other block through `actions` (for example `new_task_manager_block`, `new_screen_block`, `new_board_block`), then inspect it with `object="block"`.
@@ -30,6 +30,7 @@ Examples:
 {"object":"hosts"}
 {"operation":"switch","session":"Build"}
 {"settings":{"layout":"Studio","font_size":14,"pane_headers":"split","confirm_close":"never"}}
+{"host":"devbox","settings":{"shell":"/bin/zsh","agents.auto_acp":true}}
 {"query":"screen"}
 {"operation":"signal","pid":42,"signal":"terminate"}
 {"edits":[{"op":"add","type":"rect","x":0,"y":0,"w":160,"h":80,"text":"Client","ref":"a"},{"op":"add","type":"rect","x":320,"y":0,"w":160,"h":80,"text":"Server","ref":"b"},{"op":"add","type":"arrow","from_shape":"a","to_shape":"b","text":"HTTP"},{"op":"style","ids":["a","b"],"fill":"pale slate"}]}

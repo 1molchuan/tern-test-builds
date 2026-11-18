@@ -19,6 +19,9 @@ pub struct HostPrefs {
 	pub error:    Option<String>,
 	/// Bumped with each answer (the Settings screen rebuilds).
 	pub rev:      u64,
+	/// Requests sent to its daemon since it attached. Answers come in
+	/// order, so the answer to the nth brings [`Self::rev`] to n.
+	pub asked:    u64,
 }
 
 impl Session {
@@ -29,20 +32,41 @@ impl Session {
 	///
 	/// [`Host::prefs`]: super::hosts::Host::prefs
 	pub fn ask_host_prefs(&mut self, host: HostId) -> bool {
-		let Some(h) = self.host_mut(host).filter(|h| !h.is_local()) else {
-			return false;
-		};
-		if h.prefs.is_some() {
-			return true;
+		match self.host(host) {
+			Some(h) if !h.is_local() && h.prefs.is_some() => true,
+			_ => self.request_host_prefs(host, None).is_ok(),
 		}
-		let asked = h
+	}
+
+	/// Sends remote host `host`'s daemon `patch` (JSON in
+	/// [`side::host_part`]'s shape, any subset) to apply and save, or with
+	/// none just asks; either way it answers with its host preferences.
+	/// Returns the request's ticket: [`HostPrefs::rev`] reaches it with the
+	/// answer.
+	///
+	/// # Errors
+	///
+	/// No such remote host, one not attached, or one whose Tern is older
+	/// than [`crate::daemon::wire::HOST_SETTINGS_LEVEL`]; nothing is sent.
+	pub fn request_host_prefs(
+		&mut self,
+		host: HostId,
+		patch: Option<String>,
+	) -> Result<u64, String> {
+		let h = self
+			.host_mut(host)
+			.filter(|h| !h.is_local())
+			.ok_or("No such remote host; inspect object=hosts lists them.")?;
+		let client = h
 			.client
 			.as_ref()
-			.is_some_and(|client| client.host_settings(None));
-		if asked {
-			h.prefs = Some(HostPrefs::default());
+			.ok_or_else(|| format!("{} is not connected.", h.name))?;
+		if !client.host_settings(patch) {
+			return Err(format!("{} runs a Tern too old to share its settings.", h.name));
 		}
-		asked
+		let prefs = h.prefs.get_or_insert_default();
+		prefs.asked += 1;
+		Ok(prefs.asked)
 	}
 
 	/// Remote host `host`'s host preferences to edit in place, once its
@@ -55,17 +79,15 @@ impl Session {
 	/// which saves them to its `settings.json` and answers with them as
 	/// saved (or why it refused).
 	pub fn save_host_prefs(&mut self, host: HostId) {
-		let Some(h) = self.host_mut(host) else {
-			return;
-		};
-		let (Some(client), Some(settings)) =
-			(&h.client, h.prefs.as_ref().and_then(|p| p.settings.as_ref()))
+		let Some(settings) = self
+			.host(host)
+			.and_then(|h| h.prefs.as_ref()?.settings.as_ref())
 		else {
 			return;
 		};
 		let patch = Value::Object(side::host_part(settings)).to_string();
-		if !client.host_settings(Some(patch)) {
-			tracing::warn!(host, "host settings unsaved: the daemon is too old");
+		if let Err(why) = self.request_host_prefs(host, Some(patch)) {
+			tracing::warn!(host, why = %why, "host settings unsaved");
 		}
 	}
 
