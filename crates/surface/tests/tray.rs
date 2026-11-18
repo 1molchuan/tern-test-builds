@@ -1,6 +1,6 @@
 //! omp's tray (`omp.tray`, host feature `tray`): what the user's moves send
 //! the program (`tray.peek`, `tray.open`, `agents.open` on the tray node),
-//! and which card is selected when.
+//! which card is selected when, and when the cards show.
 
 use serde_json::{Value, json};
 use stencil_surface::{Output, tray};
@@ -455,13 +455,14 @@ fn a_short_pane_shows_a_dot_per_live_or_failed_item_failed_first() {
 }
 
 #[test]
-fn past_eight_dots_an_ellipsis_names_the_rest_and_opens_the_hub() {
+fn past_eight_dots_a_count_names_the_rest_and_brings_the_cards_in() {
 	let ids: Vec<String> = (0..12).map(|i| format!("x{i}")).collect();
 	let cards: Vec<(&str, &str)> = ids.iter().map(|id| (id.as_str(), "running")).collect();
-	let mut p = pane(&cards);
-	room(&mut p, tray::ROW_H - 1.0);
+	let mut p = pane_with(json!({"role": "omp.tray", "main": "working"}), &cards);
+	room(&mut p, 400.0);
 	assert_eq!(dots(&p).len(), tray::MAX_DOTS);
 	let more = p.app.ui.query_all(".sf-tray-more").expect("selector")[0];
+	assert_eq!(p.app.ui.text_content(more), "+4");
 	assert_eq!(
 		p.app
 			.ui
@@ -472,13 +473,145 @@ fn past_eight_dots_an_ellipsis_names_the_rest_and_opens_the_hub() {
 	);
 	p.click(more);
 	p.sync();
-	assert_eq!(events(&mut p), [
-		json!({"ev": "action", "id": "tray", "act": "agents.open", "sf": "s1"})
-	]);
+	assert!(events(&mut p).is_empty(), "no hub: the cards come in");
+	assert_eq!(tier(&p), "tier-full");
+	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
+}
+
+#[test]
+fn a_dot_brings_the_cards_in_on_its_item_or_without_room_opens_it() {
+	let mut p = pane_with(json!({"role": "omp.tray", "main": "working"}), &FOUR);
+	room(&mut p, 400.0);
 	let dot = p.app.ui.query_all(".sf-tray-pip").expect("selector")[2];
 	p.click(dot);
 	p.sync();
-	assert_eq!(events(&mut p), [act("tray.open", "x2")]);
+	assert!(events(&mut p).is_empty());
+	assert_eq!(tier(&p), "tier-full");
+	assert_eq!(selected(&p).as_deref(), Some("a"), "failed first: the third dot is a");
+	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
+	let mut p = pane_with(json!({"role": "omp.tray", "main": "working"}), &FOUR);
+	room(&mut p, tray::ROW_H - 1.0);
+	let dot = p.app.ui.query_all(".sf-tray-pip").expect("selector")[2];
+	p.click(dot);
+	p.sync();
+	assert_eq!(events(&mut p), [act("tray.open", "a")]);
+}
+
+/// Lets `ms` of the document clock pass, ticking the tray.
+fn later(p: &mut Pane, ms: f64) {
+	p.now += ms;
+	p.sync();
+	p.view.tick(&mut p.app.ui, p.now);
+	p.sync();
+}
+
+/// Sets the tray's `main` prop.
+fn main_is(p: &mut Pane, main: &str) {
+	p.frame(json!([["set", "tray", {"main": main}]]));
+	p.sync();
+}
+
+#[test]
+fn cards_show_while_the_main_agent_waits_or_yielded_and_dots_while_it_works() {
+	for (main, want) in [("working", "tier-dots"), ("waiting", "tier-full"), ("idle", "tier-full")] {
+		let mut p = pane_with(json!({"role": "omp.tray", "main": main}), &FOUR);
+		room(&mut p, 400.0);
+		assert_eq!(tier(&p), want, "{main}");
+		room(&mut p, tray::ROW_H);
+		let short = if main == "working" { "tier-dots" } else { "tier-row" };
+		assert_eq!(tier(&p), short, "{main}: the room still caps it");
+	}
+	let mut p = four();
+	room(&mut p, 400.0);
+	assert_eq!(tier(&p), "tier-full", "an omp without `main` reads as idle");
+}
+
+#[test]
+fn the_cards_wait_for_the_main_agent_to_settle() {
+	let mut p = pane_with(json!({"role": "omp.tray", "main": "working"}), &FOUR);
+	room(&mut p, 400.0);
+	main_is(&mut p, "waiting");
+	later(&mut p, tray::CARDS_IN_MS - 1.0);
+	assert_eq!(tier(&p), "tier-dots");
+	later(&mut p, 1.0);
+	assert_eq!(tier(&p), "tier-full");
+	main_is(&mut p, "working");
+	later(&mut p, tray::CARDS_OUT_MS - 1.0);
+	assert_eq!(tier(&p), "tier-full");
+	later(&mut p, 1.0);
+	assert_eq!(tier(&p), "tier-dots");
+}
+
+#[test]
+fn a_short_spell_of_work_never_folds_the_cards() {
+	let mut p = pane_with(json!({"role": "omp.tray", "main": "waiting"}), &FOUR);
+	room(&mut p, 400.0);
+	main_is(&mut p, "working");
+	later(&mut p, tray::CARDS_OUT_MS - 100.0);
+	main_is(&mut p, "waiting");
+	later(&mut p, 200.0);
+	later(&mut p, tray::CARDS_OUT_MS);
+	assert_eq!(tier(&p), "tier-full");
+}
+
+#[test]
+fn left_left_brings_the_cards_in_at_once_and_esc_folds_them() {
+	let mut p = pane_with(json!({"role": "omp.tray", "main": "working"}), &FOUR);
+	room(&mut p, 400.0);
+	bump(&mut p, 1);
+	assert_eq!(tier(&p), "tier-full");
+	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
+	later(&mut p, tray::HOLD_MS * 2.0);
+	assert_eq!(tier(&p), "tier-full", "they stay while the keyboard is in them");
+	key(&mut p, Key::Escape);
+	assert_eq!(tier(&p), "tier-dots");
+}
+
+#[test]
+fn the_cards_fold_once_the_pointer_has_left_them() {
+	let mut p = pane_with(json!({"role": "omp.tray", "main": "waiting"}), &FOUR);
+	room(&mut p, 400.0);
+	let tray_el = p.el("tray").expect("tray drawn");
+	let r = p.app.ui.rect(tray_el);
+	p.move_to((r.x + r.w / 2.0, r.y + r.h / 2.0));
+	main_is(&mut p, "working");
+	later(&mut p, tray::CARDS_OUT_MS);
+	later(&mut p, tray::HOLD_MS * 2.0);
+	assert_eq!(tier(&p), "tier-full", "never under the pointer");
+	p.move_to((r.x + r.w / 2.0, 2.0));
+	later(&mut p, tray::HOLD_MS - 1.0);
+	assert_eq!(tier(&p), "tier-full");
+	later(&mut p, 1.0);
+	assert_eq!(tier(&p), "tier-dots");
+}
+
+#[test]
+fn a_row_of_the_done_cards_closer_look_opens_its_agent() {
+	let mut p = pane(&[("a", "running"), ("done", "done")]);
+	p.frame(json!([
+		["set", "tray", {"peek": "done"}],
+		["add", "tray.peek", "tray", null, {"id": "tray.peek", "k": "col", "p": {"role": "omp.tray.peek", "ref": "done"}, "c": [
+			{"id": "list", "k": "col", "p": {"role": "omp.tray.done"}, "c": [
+				{"id": "r1", "k": "row", "p": {"role": "omp.tray.done.item", "ref": "x1", "actions": {"click": "tray.open=x1"}}, "c": [
+					{"id": "r1.name", "k": "text", "p": {"role": "omp.tray.name", "text": "x1"}},
+				]},
+				{"id": "r2", "k": "row", "p": {"role": "omp.tray.done.item", "ref": "x2", "actions": {"click": "tray.open=x2"}}, "c": [
+					{"id": "r2.name", "k": "text", "p": {"role": "omp.tray.name", "text": "x2"}},
+				]},
+			]},
+		]}],
+	]));
+	p.sync();
+	let row = p.el("r1").expect("row drawn");
+	p.click(row);
+	p.sync();
+	assert_eq!(events(&mut p), [
+		json!({"ev": "action", "id": "r1", "act": "tray.open", "value": "x1", "sf": "s1"})
+	]);
+	bump(&mut p, 1);
+	key(&mut p, Key::Down);
+	key(&mut p, Key::Down);
+	assert_eq!(key(&mut p, Key::Enter), [act("tray.open", "x2")]);
 }
 
 #[test]

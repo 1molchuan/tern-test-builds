@@ -1,0 +1,15 @@
+# When the tray shows cards, in a tall pane: while omp's main agent works the status row carries the dots (the failed job's red first, three breathing) and the composer and its context line look as with no tray; once it waits on its agents the cards come in, joined to the composer, the line on their top; when it works again they fold back to dots; ←← (omp's focus bump) brings them in at any time, the keyboard on the selected card.
+size 1280 800
+ready
+surface-play "goldens/fixtures/omp-tray-main.jsonl" until 1
+wait 700
+shot omp-tray-main-working
+surface-play "goldens/fixtures/omp-tray-main.jsonl" from 1 until 2
+wait 500
+shot omp-tray-main-waiting
+surface-play "goldens/fixtures/omp-tray-main.jsonl" from 2 until 3
+wait 1200
+shot omp-tray-main-resumed
+surface-play "goldens/fixtures/omp-tray-main.jsonl" from 3 until 4
+wait 400
+shot omp-tray-main-opened

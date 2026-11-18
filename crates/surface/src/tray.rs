@@ -76,6 +76,18 @@
 //! and its actors buffered for the next. Under reduced motion the order
 //! changes at once.
 //!
+//! When it shows cards: while omp's main agent waits on its agents or jobs
+//! or has yielded (the tray's `main` prop: `waiting`, `idle`, absent), or
+//! while the user holds them (below); while it works (`working`) the tray
+//! is dots. The main agent's state settles first ([`CARDS_IN_MS`] before
+//! cards come in, [`CARDS_OUT_MS`] before they fold), so a gap between two
+//! tool calls never flaps them. ←← (a `focus` bump), the dots' `+N` or a
+//! click on a dot brings the cards in at once for the user, with the
+//! keyboard; they stay while the keyboard or the pointer is in them, and
+//! fold [`HOLD_MS`] after both left, or at once on Esc away from the
+//! pointer. Cards the main agent stops wanting while the user is in them
+//! are held the same way. The room then caps what shows:
+//!
 //! Tiers ([`Tier`], [`fit`] on every pass): from the pane's own height,
 //! `room = pane − what the dock holds from the tray down − 200` (the
 //! transcript keeps 200px). `full` (`.tier-full`, `room ≥ 102`) is the
@@ -89,10 +101,11 @@
 //! `span.sf-deco.sf-tray-dots > [i.sf-tray-pip[data-status]…,
 //! button.sf-tray-more]`: a dot per card that runs, waits or failed (failed
 //! first, then in display order; none for finished ones), at most
-//! [`MAX_DOTS`] then `…` (its title how many more, a click `agents.open`);
-//! resting on a dot seats its card in `div.sf-tray-float` over it
-//! (`.float-open`, the dot ringed), a click sends `tray.open`; the keyboard
-//! moves along the dots. A tier change animates the tray's height (CSS).
+//! [`MAX_DOTS`] then a `+N` pill (its title how many more); resting on a dot
+//! seats its card in `div.sf-tray-float` over it (`.float-open`, the dot
+//! ringed); a click on a dot or the pill brings the cards in (the dot's item
+//! selected), or, without room for cards, a dot's click sends `tray.open`;
+//! the keyboard moves along the dots. A tier change animates the tray's height (CSS).
 //!
 //! Phone ([`crate::view::Env::phone`], `.phone`): the tray is the agents
 //! chip (`button.sf-tray-chip.ag-chip[.ag-live]`): violet `N running ›`
@@ -105,8 +118,8 @@
 //! the closer look while it shows; Space looks closer, ⏎ opens, Esc closes
 //! the closer look, then gives focus back to the composer. omp's ←← bumps
 //! `focus`: it brings the keyboard here, and again while here changes
-//! nothing (← on the first card stays there); only the done card and the
-//! dots tier's `…` open the agents hub. Every other key goes on to the program
+//! nothing (← on the first card stays there). Nothing in the tray opens
+//! omp's agents hub but the phone's chip. Every other key goes on to the program
 //! as from its composer, focus going back there
 //! ([`crate::View::tray_focused`]).
 
@@ -115,7 +128,7 @@ use serde_json::{Value, json};
 use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, HasUi, Key, NodeId, PointerType, ScrollBehavior, Tag, Ui,
+	Event, EventKind, HasUi, Key, NodeId, PointerType, ScrollBehavior, ScrollBlock, Tag, Ui,
 	anim::{AnimId, Fill, KeyframeSpec, Timing},
 	css::{Keyword, Length, Property, TimingFunction},
 };
@@ -176,6 +189,15 @@ const GLIDE_POLL_MS: f64 = 50.0;
 const CTX_INSET: f32 = 16.0;
 /// The dock's gap between its children (CSS px, `surface.css`).
 const DOCK_GAP: f32 = 4.0;
+/// How long (ms) omp's main agent must have been waiting or idle before
+/// the cards come in: long enough to skip the gap between two tool calls.
+pub const CARDS_IN_MS: f64 = 250.0;
+/// How long (ms) it must have been working again before the cards fold to
+/// dots: a quick wait and resume never flaps them.
+pub const CARDS_OUT_MS: f64 = 900.0;
+/// How long (ms) cards the user holds (opened with ←←, or under the
+/// pointer or keyboard when omp went back to work) stay after both left.
+pub const HOLD_MS: f64 = 600.0;
 /// What the transcript keeps under the tray (CSS px).
 pub const TRANSCRIPT: f32 = 200.0;
 /// The full tray's height with its header (CSS px).
@@ -364,6 +386,50 @@ pub struct Tray {
 	float_close: Option<f64>,
 	/// The host is a phone: the tray is its agents chip.
 	phone:       bool,
+	/// What omp's main agent does (`main`), and since when (ms).
+	main:        Main,
+	main_since:  f64,
+	/// The cards are wanted: the main agent has been waiting or idle long
+	/// enough ([`CARDS_IN_MS`], [`CARDS_OUT_MS`]).
+	wants:       bool,
+	/// The user holds the cards open (←←, or in them when omp went back to
+	/// work), and when that ends once they left ([`HOLD_MS`]).
+	opened:      bool,
+	close_at:    Option<f64>,
+	/// The tier the pane's room allows ([`fit`]).
+	room:        Tier,
+	/// The done card's closer look: its rows (element, the agent's ref),
+	/// and the one ↑/↓ are on.
+	done_rows:   Vec<(NodeId, String)>,
+	done_at:     Option<usize>,
+}
+
+/// What omp's main agent does, as the tray's `main` prop says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Main {
+	/// A turn runs: the tray is dots.
+	Working,
+	/// It waits on its agents or jobs: cards.
+	Waiting,
+	/// It yielded (or omp does not say): cards.
+	#[default]
+	Idle,
+}
+
+impl Main {
+	/// The `main` prop's value; absent or unknown is idle.
+	fn of(value: Option<&str>) -> Self {
+		match value {
+			Some("working") => Self::Working,
+			Some("waiting") => Self::Waiting,
+			_ => Self::Idle,
+		}
+	}
+
+	/// Whether it wants the cards.
+	const fn cards(self) -> bool {
+		!matches!(self, Self::Working)
+	}
 }
 
 /// What a user's move asks the program for.
@@ -400,6 +466,21 @@ impl Tray {
 			|| self.drag
 			|| self.open.is_some()
 			|| self.focused(ui)
+	}
+
+	/// Whether the user is in the tray: keyboard focus or the pointer.
+	fn user_in<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		self.hover.iter().any(|&h| h) || self.focused(ui)
+	}
+
+	/// The tier shown: the room's while cards are wanted or held open, else
+	/// dots.
+	const fn shown_tier(&self) -> Tier {
+		if self.phone || self.wants || self.opened {
+			self.room
+		} else {
+			Tier::Dots
+		}
 	}
 
 	/// When the interaction under way ends on its own (ms), if it waits on
@@ -562,6 +643,15 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		Some((el, Props(n.props()).str("ref").unwrap_or_default().to_owned()))
 	});
 	place(cx.ui, panel, &peek_el.iter().map(|(el, _)| *el).collect::<Vec<_>>());
+	// The done card's closer look: its rows, for the keyboard.
+	let mut done_rows = Vec::new();
+	if let Some(n) = peek {
+		collect_done(doc, n, &mut |id, r| {
+			if let Some(m) = cx.st.nodes.get(id) {
+				done_rows.push((m.el, r.to_owned()));
+			}
+		});
+	}
 	// The closer look's operations say how they went (`state`).
 	let mut ev_states = Vec::new();
 	if let Some(n) = peek {
@@ -621,6 +711,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	for (el, state) in ev_states {
 		ui.set_attr(el, "data-state", state);
 	}
+	if done_rows.iter().map(|r| r.0).ne(t.done_rows.iter().map(|r| r.0)) {
+		t.done_at = None;
+	}
+	t.done_rows = done_rows;
+	mark_done(ui, t);
 	if t.open.is_some() && t.open != was {
 		t.sel.clone_from(&t.open);
 		if let Some(i) = t.sel_index() {
@@ -630,17 +725,54 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if t.sel_index().is_none() || !t.interacting(ui, now) {
 		t.sel = t.cards.first().map(|c| c.id.clone());
 	}
-	// A new `focus` asks for the keyboard; its first value does not.
+	// What the main agent does: the cards follow it once settled
+	// ([`tick`]); on first sight at once.
+	let main = Main::of(p.str("main"));
+	if pass.first {
+		t.wants = main.cards();
+		t.main = main;
+	}
+	if main != t.main {
+		t.main = main;
+		t.main_since = now;
+		ui.wake_at(now);
+	}
+	// A new `focus` asks for the keyboard (omp's ←←); its first value does
+	// not. While the main agent works it also brings the cards in.
 	let focus = p.num("focus");
 	let ask = t.focus.is_some_and(|seen| seen != focus);
 	t.focus = Some(focus);
 	let shown = !p.flag("hidden") && !t.cards.is_empty();
+	if ask && shown && !t.phone && !t.wants && !t.opened {
+		t.opened = true;
+		t.close_at = None;
+	}
+	apply(ui, t);
 	if ask && shown {
 		take_focus(ui, t);
 	} else if !shown && t.focused(ui) {
 		give_back(ui, t);
 	}
 	draw(ui, t);
+}
+
+/// Calls `f` with every `omp.tray.done.item` under `node` and its `ref`.
+fn collect_done(doc: &Document, node: &Node, f: &mut impl FnMut(&str, &str)) {
+	for kid in doc.children(node) {
+		let p = Props(kid.props());
+		if p.str("role") == Some("omp.tray.done.item") {
+			f(kid.id(), p.str("ref").unwrap_or_default());
+		} else {
+			collect_done(doc, kid, f);
+		}
+	}
+}
+
+/// Marks the done list's row the keyboard is on (`.cur`).
+fn mark_done<A: 'static>(ui: &mut Ui<A>, t: &Tray) {
+	for (i, (el, _)) in t.done_rows.iter().enumerate() {
+		ui.toggle_class(*el, "cur", Some(i) == t.done_at);
+	}
 }
 
 /// Calls `f` with every `omp.tray.ev` under `node` and its `state`.
@@ -745,7 +877,6 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 	ui.set_attr(dots, "aria-label", "Agents and jobs");
 	let more = ui.create(Tag::Button);
 	ui.add_class(more, "sf-tray-more");
-	ui.append_text(more, "…");
 	ui.append(dots, more);
 	let float = div(ui, el, "sf-tray-float", Tag::Div);
 	let hint = div(ui, float, "sf-tray-hint", Tag::Div);
@@ -881,7 +1012,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 		}
 	});
 	// The dots tier: resting on a dot floats its card over the status row,
-	// a click opens it; the `…` opens the agents hub.
+	// a click brings the cards in (or opens it without room for them).
 	let key = id.to_owned();
 	cx.on(dots, EventKind::PointerMove, move |st, ui, ev| {
 		let Some(t) = tray_mut(st, &key) else { return };
@@ -915,20 +1046,23 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 	let key = id.to_owned();
 	cx.on(dots, EventKind::Click, move |st, ui, ev| {
 		ev.stop();
-		let more = tray_mut(st, &key)
-			.and_then(|t| t.dom.as_ref())
+		let Some(t) = tray_mut(st, &key) else { return };
+		let more = t
+			.dom
+			.as_ref()
 			.is_some_and(|d| ui.inclusive_ancestors(ev.target).any(|a| a == d.more));
-		if more {
-			send(st, &key, vec![Ask::Hub]);
+		let dot = dot_at(ui, t, ev.target);
+		if !more && dot.is_none() {
 			return;
 		}
-		let r = tray_mut(st, &key).and_then(|t| {
-			let i = dot_at(ui, t, ev.target)?;
-			Some(t.cards[i].r#ref.clone())
-		});
-		if let Some(r) = r {
-			send(st, &key, vec![Ask::Open(r)]);
+		// The `+N` and a dot bring the cards in, as ←← does (a dot's item
+		// selected); without room for cards a dot opens its item.
+		if t.room == Tier::Dots && !more {
+			let r = dot.map(|i| t.cards[i].r#ref.clone());
+			send(st, &key, r.map(Ask::Open).into_iter().collect());
+			return;
 		}
+		open_cards(ui, t, dot);
 	});
 	let key = id.to_owned();
 	cx.on(float, EventKind::Click, move |st, _ui, ev| {
@@ -981,6 +1115,12 @@ fn hover<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, which: usize, ev:
 	if was && !t.hover.iter().any(|&h| h) {
 		t.resume_at = now + REST_MS;
 		ui.wake_at(t.resume_at);
+		// Cards the user holds fold a moment after the pointer left
+		// ([`tick`] keeps them while the keyboard is in them).
+		if t.opened {
+			t.close_at = Some(now + HOLD_MS);
+			ui.wake_at(now + HOLD_MS);
+		}
 	}
 }
 
@@ -1038,7 +1178,25 @@ fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event)
 		Key::Down if line => Key::Right,
 		k => k,
 	};
+	let rows = t.done_rows.len();
 	let asks = match key {
+		// The done card's closer look: ↑/↓ move along its finished agents,
+		// ⏎ opens the one the keyboard is on.
+		Key::Up | Key::Down if !line && rows > 0 => {
+			let to = match (key, t.done_at) {
+				(Key::Down, Some(i)) => (i + 1).min(rows - 1),
+				(Key::Up, Some(i)) => i.saturating_sub(1),
+				(Key::Down, None) => 0,
+				_ => rows - 1,
+			};
+			t.done_at = Some(to);
+			mark_done(ui, t);
+			ui.scroll_into_view(t.done_rows[to].0, ScrollBlock::Nearest);
+			Vec::new()
+		},
+		Key::Enter if rows > 0 && t.done_at.is_some() => {
+			vec![Ask::Open(t.done_rows[t.done_at.unwrap_or(0)].1.clone())]
+		},
 		Key::Space if line && n > 0 => vec![Ask::Open(t.cards[at.unwrap_or(0)].r#ref.clone())],
 		// The dots tier moves along its dots, the card floating over each.
 		Key::Left | Key::Right | Key::Home | Key::End if t.tier == Tier::Dots => {
@@ -1080,12 +1238,22 @@ fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event)
 				vec![Ask::Open(c.r#ref)]
 			}
 		},
+		// The done card has no agent to open: ⏎ looks closer, as a click.
+		Key::Enter if n > 0 && t.cards[at.unwrap_or(0)].r#ref == "done" => {
+			vec![Ask::Peek(String::from("done"))]
+		},
 		Key::Enter if n > 0 => vec![Ask::Open(t.cards[at.unwrap_or(0)].r#ref.clone())],
 		Key::Escape => {
 			if t.open.is_some() {
 				vec![Ask::Peek(String::new())]
 			} else {
 				give_back(ui, t);
+				// Cards the user opened fold at once, unless under the pointer.
+				if t.opened && !t.hover.iter().any(|&h| h) {
+					t.opened = false;
+					t.close_at = None;
+					apply(ui, t);
+				}
 				if t.focused(ui) {
 					// Nowhere to go back to: the host focuses the composer.
 					ui.blur();
@@ -1481,8 +1649,9 @@ fn sync_dots<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 	}
 	t.hidden = total - wanted.len();
 	ui.toggle_class(more, "sf-hidden", t.hidden == 0);
+	ui.set_text(more, &format!("+{}", t.hidden));
 	ui.set_attr(more, "title", format!("{} more", t.hidden));
-	ui.set_attr(more, "aria-label", format!("{} more: open the agents", t.hidden));
+	ui.set_attr(more, "aria-label", format!("{} more: show the cards", t.hidden));
 	ui.toggle_class(dots, "sf-hidden", total == 0);
 }
 
@@ -1563,14 +1732,12 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		ui.inclusive_ancestors(el)
 			.find(|&a| ui.parent(a) == Some(regions[1]))
 	});
-	let tier = if t.phone {
+	t.room = if t.phone {
 		Tier::Full
 	} else {
 		tier(ui, regions, root, floor)
 	};
-	if tier != t.tier {
-		set_tier(ui, t, tier);
-	}
+	apply(ui, t);
 	ride(ui, t, regions[1], editor);
 	let zoom = ui.zoom_of(strip).at_least(0.01);
 	let w = ui.box_size(strip).w;
@@ -1682,7 +1849,7 @@ fn unhook<A: 'static>(ui: &mut Ui<A>, dock: NodeId) -> bool {
 				changed = true;
 			}
 		}
-		for class in ["sf-tray-head", "sf-tray-dotted"] {
+		for class in ["sf-tray-head", "sf-tray-dotted", "sf-tray-under"] {
 			if ui.has_class(k, class) {
 				ui.remove_class(k, class);
 				changed = true;
@@ -1755,6 +1922,30 @@ fn tier<A: 'static>(
 	let rest = d.y + d.h - ui.rect_now(after).y + 2.0 * inset + between;
 	let zoom = ui.zoom_of(root).at_least(0.01);
 	Tier::of(zoom.local(pane - rest) - TRANSCRIPT)
+}
+
+/// The cards come in for the user (←←, the dots' `+N` or a dot) and take
+/// the keyboard, item `sel` selected (else where the selection rests);
+/// without room for cards the keyboard goes to the dots.
+fn open_cards<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, sel: Option<usize>) {
+	if !t.phone && !t.wants && !t.opened {
+		t.opened = true;
+		t.close_at = None;
+	}
+	apply(ui, t);
+	if let Some(i) = sel.filter(|&i| i < t.cards.len()) {
+		t.sel = Some(t.cards[i].id.clone());
+	}
+	take_focus(ui, t);
+	draw(ui, t);
+}
+
+/// Shows the tier the room and the main agent ask for ([`Tray::shown_tier`]).
+fn apply<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
+	let tier = t.shown_tier();
+	if tier != t.tier {
+		set_tier(ui, t, tier);
+	}
 }
 
 /// Moves the tray to tier `tier`: the header joins it but in the dots tier,
@@ -1875,6 +2066,21 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 			&& (at.is_some_and(|a| i <= a) || floor_at.is_some_and(|f| i >= f));
 		if cx.ui.has_class(k, "sf-tray-low") != low {
 			cx.ui.toggle_class(k, "sf-tray-low", low);
+			changed = true;
+		}
+	}
+	// Something docked right above the joined header (a queue): the header
+	// keeps the context line's labels clear of it.
+	if let Some(h) = head {
+		let above = lift
+			&& kids.iter().any(|&k| {
+				!cx.ui.has_class(k, "sf-tray-low")
+					&& !cx.ui.has_class(k, "sf-hidden")
+					&& !cx.ui.has_class(k, "sf-void")
+					&& !cx.ui.children(k).is_empty()
+			});
+		if cx.ui.has_class(h, "sf-tray-under") != above {
+			cx.ui.toggle_class(h, "sf-tray-under", above);
 			changed = true;
 		}
 	}
@@ -2272,6 +2478,38 @@ pub fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64>
 	}
 	if t.phone {
 		return next;
+	}
+	// The cards follow the main agent once it settled.
+	let want = t.main.cards();
+	if want != t.wants {
+		let at = t.main_since + if want { CARDS_IN_MS } else { CARDS_OUT_MS };
+		if now >= at {
+			t.wants = want;
+			// Folding under the user waits until they leave.
+			if !want && t.user_in(ui) {
+				t.opened = true;
+				t.close_at = None;
+			}
+			apply(ui, t);
+		} else {
+			due(Some(at));
+		}
+	}
+	// Cards the user holds stay while they are in them, and fold a moment
+	// after they left.
+	if t.opened {
+		if t.user_in(ui) {
+			t.close_at = None;
+		} else {
+			let at = *t.close_at.get_or_insert(now + HOLD_MS);
+			if now >= at {
+				t.opened = false;
+				t.close_at = None;
+				apply(ui, t);
+			} else {
+				due(Some(at));
+			}
+		}
 	}
 	if t.interacting(ui, now) {
 		t.rested = false;
