@@ -509,6 +509,41 @@ fn hover_hit_tests_only_where_content_moved() {
 	assert_eq!(frame(&mut app, 96.0), 4, "key again");
 }
 
+#[test]
+fn a_slotted_spinner_away_from_the_pointer_does_not_hit_test() {
+	let mut app = app();
+	let css = "body{margin:0}
+		.pane{position:relative;width:240px;height:140px;overflow:hidden}
+		.spinner{position:absolute;left:100px;top:60px;width:16px;height:16px;
+			animation:spin 1s linear infinite}
+		.spinner i{position:absolute;left:6px;top:0;width:4px;height:4px}
+		@keyframes spin{to{transform:rotate(360deg)}}";
+	assert!(app.ui.add_sheet("spinner.css", css).is_empty());
+	let body = app.ui.body();
+	let pane = el(&mut app, body, Tag::Div);
+	app.ui.add_class(pane, "pane");
+	let spinner = el(&mut app, pane, Tag::Div);
+	app.ui.add_class(spinner, "spinner");
+	let _ = el(&mut app, spinner, Tag::I);
+	app.ui.update(0.0);
+	app.ui.update(16.0);
+	assert!(app.ui.anim.value_slots.forces_space(spinner));
+	let allowance = crate::paint::emit::slot_allowance(&app.ui, spinner);
+	app.ui.anim.value_slots.allow(spinner, allowance);
+	send(&mut app, move_to(), Some(pane));
+
+	let hits = std::cell::Cell::new(0);
+	let probe = |doc: &Document, x, y| {
+		hits.set(hits.get() + 1);
+		crate::paint::hits(doc, x, y)
+	};
+	for t in [50.0, 90.0, 500.0] {
+		app.ui.update(t);
+		assert!(!update_hover(&mut app, &probe));
+	}
+	assert_eq!(hits.get(), 0, "all changes were inside the pane, but away from the pointer");
+}
+
 /// Crossing the scrollbar threshold changes the content of a stationary
 /// port, not the area where the port itself may have moved.
 #[test]

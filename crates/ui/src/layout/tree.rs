@@ -1098,7 +1098,7 @@ impl Tree<'_> {
 		}
 		let scroll_width = quantize(scroll_width);
 		let scroll_height = quantize(scroll_height);
-		let nl = &mut self.doc.nodes[n].layout;
+		let nl = &self.doc.nodes[n].layout;
 		let had_box = nl.has_box;
 		let old_scroll_extent = [nl.scroll_width, nl.scroll_height];
 		let changed = !had_box
@@ -1109,6 +1109,14 @@ impl Tree<'_> {
 			|| nl.parent != parent
 			|| nl.border != border
 			|| nl.padding != padding;
+		let hover = if changed && had_box {
+			self.doc.input.hover_move_end().and_then(|at| {
+				crate::paint::hover_bounds(self.doc, n).map(|before| (at, before))
+			})
+		} else {
+			None
+		};
+		let nl = &mut self.doc.nodes[n].layout;
 		nl.x = x;
 		nl.y = y;
 		nl.width = width;
@@ -1122,6 +1130,11 @@ impl Tree<'_> {
 		nl.data.visible = true;
 		if changed {
 			self.doc.mark_moved(n);
+			if let Some((at, before)) = hover
+				&& let Some(after) = crate::paint::hover_bounds(self.doc, n)
+			{
+				self.doc.input.limit_hover_move(at, before.union(&after));
+			}
 		}
 		let node = &mut self.doc.nodes[n];
 		if kind != Kind::Skipped && remembers(&node.style.computed) {

@@ -74,6 +74,9 @@ pub fn transform(style: &ComputedStyle, w: f32, h: f32) -> Option<Mat4> {
 /// transform space even at rest, matching ordinary CSS transforms' stacking
 /// and containing-block rules.
 pub fn node_transform(doc: &Document, node: NodeId) -> Option<Mat4> {
+	if let Some(transform) = doc.anim.value_slots.transform(node, doc.layout.pass()) {
+		return transform;
+	}
 	let n = doc.node(node);
 	let style = &n.style.computed;
 	let authored = transform(style, n.layout.width, n.layout.height);

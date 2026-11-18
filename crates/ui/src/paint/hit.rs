@@ -445,10 +445,8 @@ impl<'a> Probe<'a> {
 	}
 }
 
-/// Whether viewport point `pos` may show any of the changes `moved`: to the
-/// subtree of a node whose box moved or restyled (`(node, false)`), or to
-/// the descendants of one whose content scrolled or children changed
-/// (`(node, true)`). Descendants paint inside the overflow clip of every
+/// Whether a viewport point may show any of the moves. A known footprint
+/// must cover it, too. Descendants paint inside the overflow clip of every
 /// ancestor box that clips (the paint order clips each box by its DOM
 /// ancestors' clips), so a change can show only inside the border box of
 /// the nearest such box clipping both axes, or anywhere without one; never
@@ -458,15 +456,18 @@ impl<'a> Probe<'a> {
 /// `seen` is scratch: chains that meet a visited node end there, since the
 /// verdict for the rest of that chain is in already (no change shows where
 /// it leads).
-pub fn shows_moves(
+pub(crate) fn shows_moves(
 	doc: &Document,
-	moved: &[(NodeId, bool)],
+	moved: &[crate::input::HoverMove],
 	[x, y]: [f32; 2],
 	seen: &mut FxHashSet<NodeId>,
 ) -> bool {
 	seen.clear();
 	let root = doc.root();
-	moved.iter().any(|&(node, inside)| {
+	moved.iter().any(|&crate::input::HoverMove { node, inside, bounds }| {
+		if bounds.is_some_and(|r| x < r.x || y < r.y || x > r.right() || y > r.bottom()) {
+			return false;
+		}
 		if !doc.contains(node) {
 			// Removed: its parent's children changed when it left.
 			return false;
@@ -491,6 +492,91 @@ pub fn shows_moves(
 		// No clip above: anywhere in the document, unless detached.
 		top == root
 	})
+}
+
+/// Maps a motion footprint to the viewport without discarding projected
+/// corners. A rectangle crossing the projection plane is not bounded.
+pub(crate) fn map_hover_bounds(
+	doc: &Document,
+	space: NodeId,
+	local: &gfx::Rect,
+) -> Option<gfx::Rect> {
+	let m = geometry::to_viewport(doc, space);
+	let local = local.outset(SLACK);
+	if let Some([x, y]) = geometry::as_translation(&m)
+		&& x.is_finite()
+		&& y.is_finite()
+	{
+		return Some(local.translate(x, y).outset(SLACK));
+	}
+	let mut bounds: Option<gfx::Rect> = None;
+	for (x, y) in [
+		(local.x, local.y),
+		(local.right(), local.y),
+		(local.x, local.bottom()),
+		(local.right(), local.bottom()),
+	] {
+		let point = geometry::project(&m, x, y).filter(|p| p.is_finite())?;
+		let point = gfx::Rect::new(point.x, point.y, 0.0, 0.0);
+		bounds = Some(bounds.map_or(point, |r| r.union(&point)));
+	}
+	bounds.map(|r| r.outset(SLACK))
+}
+
+/// Whether a box's own hit is confined to its border, rather than to
+/// projected SVG shapes or inline text (which can hit beyond it).
+fn border_hit(doc: &Document, node: NodeId) -> bool {
+	let n = doc.node(node);
+	n.layout.has_box
+		&& n.tag() != Some(crate::Tag::Svg)
+		&& n.layout.inline.is_none()
+		&& n.layout.anonymous.is_empty()
+}
+
+/// Bounds a leaf, or a box whose clipping confines its non-inline children.
+pub(crate) fn hover_bounds(doc: &Document, node: NodeId) -> Option<gfx::Rect> {
+	let n = doc.node(node);
+	if !border_hit(doc, node) {
+		return None;
+	}
+	let clipped = || {
+		convert::overflow_clip(&n.style.computed) == [true, true]
+			&& n.children.iter().all(|&c| border_hit(doc, c) && {
+				let cs = &doc.node(c).style.computed;
+				!cs.is(Property::Display, Keyword::Inline)
+					&& !cs.is(Property::Display, Keyword::Contents)
+			})
+	};
+	if !n.children.is_empty() && !clipped() {
+		return None;
+	}
+	map_hover_bounds(doc, node, &gfx::Rect::new(0.0, 0.0, n.layout.width, n.layout.height))
+}
+
+/// Whether each hit box is a border box accounted for by the subtree ink
+/// walk. Inline/SVG hits and geometry escaping its DOM parent are excluded.
+pub(crate) fn hit_ink_covers_subtree(doc: &Document, node: NodeId) -> bool {
+	if !border_hit(doc, node) {
+		return false;
+	}
+	let n = doc.node(node);
+	if !convert::filter_list(&n.style.computed, Property::Filter).is_empty() {
+		return false;
+	}
+	if convert::overflow_clip(&n.style.computed) == [true, true] {
+		return true;
+	}
+	if n.children.is_empty() {
+		return true;
+	}
+	geometry::perspective(&n.style.computed, n.layout.width, n.layout.height).is_none()
+		&& n.children.iter().all(|&c| {
+			layout::layout_parent(doc, c) == Some(node)
+				&& geometry::node_transform(doc, c).is_none_or(|m| {
+					m.x_axis.w == 0.0 && m.y_axis.w == 0.0 && m.z_axis.w == 0.0 && m.w_axis.w == 1.0
+				})
+				&& hit_ink_covers_subtree(doc, c)
+		})
 }
 
 /// The IFC holder of an inline element or text node.

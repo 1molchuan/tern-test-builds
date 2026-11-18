@@ -1473,6 +1473,11 @@ pub(crate) fn reveal_skipped(doc: &mut Document, node: NodeId) {
 	request_resolution(doc, node);
 }
 
+/// Whether a hidden boundary's ancestry answers need to be revisited.
+pub(crate) fn hiding_changed_since_park(doc: &Document) -> bool {
+	!doc.styles.hiding_moved.is_empty()
+}
+
 /// Moves into `out` the boundaries that started or stopped hiding
 /// ([`hides`]) since the last call: the answers of [`hidden_boundary_memo`]
 /// hold across passes but for those boundaries' subtrees (and moved ones).
@@ -2905,31 +2910,127 @@ fn enter_generated(doc: &mut Document, node: NodeId, pass: Pass, animated: bool)
 	Some(Frame { node, len, next: 0, entered: false, kind: FrameKind::Generated { pass } })
 }
 
-/// Applies `node`'s animation overlay onto its base without a restyle (value
-/// slots, [`crate::anim`]); text children keep sharing the element's style.
-/// Returns the previous computed style. Touches no dirty flags.
-pub(crate) fn slot_restyle(doc: &mut Document, node: NodeId) -> Rc<ComputedStyle> {
+/// Applies an animation-only change without walking the tree when nothing
+/// it can change reaches descendants, layout or a still pointer.
+pub(crate) fn repaint_overlay(doc: &mut Document, node: NodeId) -> bool {
 	let n = &doc.nodes[node];
-	let mut effective = (*n.style.base).clone();
-	cascade::apply_overlay(&mut effective, n.anim.overlay(), doc.viewport);
-	let new = Rc::new(effective);
-	// The walk numbers list markers only where it knows of a list item.
-	if new.is(Property::Display, Keyword::ListItem)
-		&& let Some(parent) = doc.nodes[node].parent
+	if !n.style.cache.styled
+		|| n.is_text()
+		|| n.dirty.intersects(Dirty::STYLE | Dirty::CASCADE | Dirty::ANIMATED)
+		|| doc.styles_pending(node)
+		|| (!doc.styles.hiding.is_empty() && hidden_boundary(&doc.nodes, node))
 	{
-		doc.nodes[parent].style.cache.lists = true;
+		return false;
 	}
-	let old = std::mem::replace(&mut doc.nodes[node].style.computed, Rc::clone(&new));
+	let explicit = doc.styles.explicit_inherit.get();
+	let eligible = |p: Property| {
+		!p.inherited()
+			&& !has_longhand(&explicit, p)
+			&& matches!(p.invalidation(), Invalidation::Paint | Invalidation::Composite)
+	};
+	let mut candidates = n.style.cache.overlay;
+	for &(p, _) in n.anim.overlay() {
+		let i = p.index();
+		candidates[i / 64] |= 1 << (i % 64);
+	}
+	let mut safe = true;
+	for_each_longhand(&candidates, |p| safe &= eligible(p));
+	// A registered filter may read arbitrary style values to decide whether
+	// it needs a layer. Leave those effects to the full cascade.
+	let filters = [Property::Filter, Property::BackdropFilter].into_iter().any(|p| {
+		matches!(n.style.computed.get(p), Value::Filters(filters)
+			if filters.iter().any(|f| matches!(f, css::FilterFn::Registered { .. })))
+	});
+	if !safe || filters {
+		return false;
+	}
+	if !hit_neutral(&candidates, || {
+		let before = n.style.computed.number(Property::Opacity).unwrap_or(1.0);
+		let effective = n
+			.anim
+			.overlay()
+			.iter()
+			.find_map(|(p, value)| (*p == Property::Opacity).then_some(value))
+			.unwrap_or_else(|| n.style.base.get(Property::Opacity));
+		let after = if let Value::Number(n) = effective { *n } else { 1.0 };
+		(before < 1.0) != (after < 1.0)
+	}) {
+		return false;
+	}
+	let old = Rc::clone(&n.style.computed);
+	if !paint_only_animation(doc, node) {
+		doc.bump();
+	}
+	if finalize(doc, node, false, true, false, VarMask::default()).changed {
+		sync_overlay_text(doc, node, &old);
+		note_viewport(doc, node);
+	}
+	true
+}
+
+/// Brings the direct text children sharing `old` along with the overlay.
+fn sync_overlay_text(doc: &mut Document, node: NodeId, old: &Rc<ComputedStyle>) {
+	let new = Rc::clone(&doc.nodes[node].style.computed);
 	for i in 0..doc.nodes[node].children.len() {
 		let c = doc.nodes[node].children[i];
 		let t = &mut doc.nodes[c];
-		if t.is_text() && Rc::ptr_eq(&t.style.computed, &old) {
+		if t.is_text() && Rc::ptr_eq(&t.style.computed, old) {
 			t.style.base = Rc::clone(&new);
 			t.style.computed = Rc::clone(&new);
 		}
 	}
+}
+
+/// Whether a normally reset slot property is explicitly inherited.
+pub(crate) fn slot_inherited(doc: &Document, properties: &[Property]) -> bool {
+	let explicit = doc.styles.explicit_inherit.get();
+	properties.iter().any(|&p| has_longhand(&explicit, p))
+}
+
+/// Publishes a value slot's computed style for existing CSSOM readers,
+/// mutating its snapshot in place when no caller kept the old one.
+pub(crate) fn slot_restyle(doc: &mut Document, node: NodeId) {
+	let n = &doc.nodes[node];
+	let base = Rc::clone(&n.style.base);
+	let mut computed = std::mem::replace(&mut doc.nodes[node].style.computed, Rc::clone(&base));
+	let mut texts = SmallVec::<[NodeId; 4]>::new();
+	for i in 0..doc.nodes[node].children.len() {
+		let c = doc.nodes[node].children[i];
+		let t = &mut doc.nodes[c];
+		if t.is_text() && Rc::ptr_eq(&t.style.computed, &computed) {
+			t.style.base = Rc::clone(&base);
+			t.style.computed = Rc::clone(&base);
+			texts.push(c);
+		}
+	}
+	let n = &mut doc.nodes[node];
+	let mut held = [0; WORDS];
+	for &(p, _) in n.anim.overlay() {
+		let i = p.index();
+		held[i / 64] |= 1 << (i % 64);
+	}
+	let old_overlay = std::mem::replace(&mut n.style.cache.overlay, held);
+	// The style walk always publishes a new base and its computed style
+	// together. Only values overridden by the previous overlay can differ.
+	if n.anim.overlay().is_empty() {
+		computed = base;
+	} else {
+		let effective = Rc::make_mut(&mut computed);
+		for_each_longhand(&old_overlay, |p| {
+			if !has_longhand(&held, p) {
+				effective.values.copy(p, base.get(p));
+			}
+		});
+		effective.reads_viewport = base.reads_viewport;
+		cascade::apply_overlay(effective, n.anim.overlay(), doc.viewport);
+	}
+	for c in texts {
+		let t = &mut doc.nodes[c];
+		t.style.base = Rc::clone(&computed);
+		t.style.computed = Rc::clone(&computed);
+	}
+	doc.nodes[node].style.computed = computed;
 	note_viewport(doc, node);
-	old
 }
 
 /// Points a text node's style at its parent's computed style.
@@ -3051,6 +3152,10 @@ fn finalize(
 		crate::visibility::styled(doc, node, was, is);
 	}
 	restyled_boundary(doc, node, &old, &computed);
+	if old.get(Property::Perspective) != computed.get(Property::Perspective) {
+		doc.paint.invalidate_slot_environment();
+	}
+	doc.anim.value_slots.invalidate_transform(node);
 	let style = &mut doc.nodes[node].style;
 	style.last_change = invalidation;
 	style.computed = computed;

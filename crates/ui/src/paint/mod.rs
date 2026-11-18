@@ -86,7 +86,10 @@ pub use self::{
 pub(crate) use self::{
 	convert::{accent, radii},
 	geometry::{contains_rounded, has_transform, map_rect, to_parent, to_parent_content},
-	hit::{client_rect, hit_test, shows_moves, to_local},
+	hit::{
+		client_rect, hit_ink_covers_subtree, hit_test, hover_bounds, map_hover_bounds, shows_moves,
+		to_local,
+	},
 };
 use crate::{
 	Atom, ComputedStyle, Dirty, Document, ImageKey, NodeId, css::Property, gfx,
@@ -617,6 +620,10 @@ pub struct PaintState {
 	caches: Caches,
 	/// Builds so far.
 	pub(crate) frame: u64,
+	/// Changes to the ink measured for transform slots.
+	pub(crate) slot_ink_epoch: u64,
+	/// Recording or perspective changes that affect transform slot eligibility.
+	pub(crate) slot_environment_epoch: u64,
 	timed: Vec<NodeId>,
 	/// Painters' repaint times ([`PaintCx::request_frame_at`]), each from the
 	/// last build that ran its painter, until [`wake_due`] flags them.
@@ -857,6 +864,11 @@ impl Placement {
 }
 
 impl PaintState {
+	/// A recording mode or an ancestor's perspective changed.
+	pub(crate) fn invalidate_slot_environment(&mut self) {
+		self.slot_environment_epoch = self.slot_environment_epoch.wrapping_add(1);
+	}
+
 	/// Drops a removed node's paint caches and fragment state; the next
 	/// build drops its renderer canvases.
 	pub(crate) fn forget(&mut self, node: NodeId) {
@@ -1008,6 +1020,7 @@ impl Document {
 		};
 		if changed {
 			self.paint.promotion.invalidate();
+			self.paint.invalidate_slot_environment();
 			self.changed(node);
 			self.flag_paint(node, Dirty::PAINT | Dirty::CONTENT);
 		}
@@ -1141,6 +1154,10 @@ impl Document {
 	/// Flags `id` for repaint with `flags` (which include [`Dirty::PAINT`]),
 	/// listing it for the next build unless it already is.
 	pub(crate) fn flag_paint(&mut self, id: NodeId, flags: Dirty) {
+		// Composite-only filter changes can also change an ink extent.
+		if !self.anim.value_slots.is_empty() {
+			self.paint.slot_ink_epoch = self.paint.slot_ink_epoch.wrapping_add(1);
+		}
 		let n = &mut self.nodes[id];
 		if !n.paint.order_pending.replace(true) {
 			self.paint.order.changed.get_mut().push(id);
@@ -1804,6 +1821,22 @@ pub(crate) fn capture_in(
 		bounds: capture_bounds,
 		dependencies,
 	})
+}
+
+/// Publishes a slot overlay without letting the transient look memo pin
+/// its previous computed snapshot through the copy-on-write update.
+pub(crate) fn retick_slot_style(doc: &mut Document, node: NodeId) {
+	let memo = doc.nodes[node].paint.memo.get_mut().take();
+	if let Some(mut memo) = memo {
+		// Keep the memo's allocation, but let go of the published snapshot.
+		memo.0 = Rc::clone(&doc.nodes[node].style.base);
+		crate::style::slot_restyle(doc, node);
+		let n = &mut doc.nodes[node];
+		*memo = (Rc::clone(&n.style.computed), look::Look::of(&n.style.computed));
+		*n.paint.memo.get_mut() = Some(memo);
+	} else {
+		crate::style::slot_restyle(doc, node);
+	}
 }
 
 /// Lists `node`, whose transform a value slot moved ([`crate::anim::slots`]),

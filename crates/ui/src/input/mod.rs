@@ -973,10 +973,9 @@ pub struct InputState {
 	bar: Option<NodeId>,
 	/// Last pointer position in the window.
 	pointer: Option<[f32; 2]>,
-	/// Nodes whose box or subtree moved or restyled (`false`), or whose
-	/// content scrolled or children changed (`true`), since hover was last
-	/// hit-tested ([`InputState::moved`], [`InputState::moved_inside`]).
-	moved: Vec<(NodeId, bool)>,
+	/// Changes that can affect a still pointer's target since the last hit
+	/// test ([`InputState::moved`], [`InputState::moved_inside`]).
+	moved: Vec<HoverMove>,
 	/// More nodes moved than `moved` keeps: anything under the pointer may
 	/// have.
 	moved_all: bool,
@@ -1555,6 +1554,15 @@ pub(crate) fn callbacks_pending(doc: &Document) -> bool {
 /// the pointer and the wheel there.
 type HitTest<'a> = &'a dyn Fn(&Document, f32, f32) -> Hits;
 
+/// The affected region of a change, when both its old and new footprints
+/// are known in viewport coordinates.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct HoverMove {
+	pub(crate) node: NodeId,
+	pub(crate) inside: bool,
+	pub(crate) bounds: Option<crate::gfx::Rect>,
+}
+
 /// Moved nodes [`InputState::moved`] keeps; beyond, the next hover update
 /// hit-tests wherever the pointer is.
 const MAX_MOVED: usize = 1024;
@@ -1564,18 +1572,37 @@ impl InputState {
 	/// restyled): the next [`Ui::update_hover`] hit-tests again if the
 	/// pointer is where the subtree may paint.
 	pub(crate) fn moved(&mut self, node: NodeId) {
-		self.note((node, false));
+		self.moved_within(node, None);
 	}
 
 	/// What `node` holds moved (its content scrolled or its children
 	/// changed): the next [`Ui::update_hover`] hit-tests again if the pointer
 	/// is where its descendants may paint (inside it when it clips).
 	pub(crate) fn moved_inside(&mut self, node: NodeId) {
-		self.note((node, true));
+		self.note(HoverMove { node, inside: true, bounds: None });
+	}
+
+	/// Records the union of a box's old and new hit bounds, or `None` when
+	/// they cannot be bounded without walking its whole subtree.
+	pub(crate) fn moved_within(&mut self, node: NodeId, bounds: Option<crate::gfx::Rect>) {
+		self.note(HoverMove { node, inside: false, bounds });
+	}
+
+	/// The end of the move log while there is a pointer to track.
+	pub(crate) fn hover_move_end(&self) -> Option<usize> {
+		(self.pointer.is_some() && !self.moved_all).then_some(self.moved.len())
+	}
+
+	/// Narrows a move only if it appended a new note. An earlier unbounded
+	/// change for this node (e.g. a restyle) must stay unbounded.
+	pub(crate) fn limit_hover_move(&mut self, at: usize, bounds: crate::gfx::Rect) {
+		if let Some(note) = self.moved.get_mut(at) {
+			note.bounds = Some(bounds);
+		}
 	}
 
 	/// Notes `change` for the next [`Ui::update_hover`].
-	fn note(&mut self, change: (NodeId, bool)) {
+	fn note(&mut self, change: HoverMove) {
 		if self.moved_all || self.moved.last() == Some(&change) {
 			return;
 		}

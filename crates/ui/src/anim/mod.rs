@@ -279,6 +279,10 @@ pub struct NodeAnim {
 	queued:      bool,
 	/// Listed in [`AnimState::effect_nodes`].
 	indexed:     bool,
+	/// Running CSS effects may park, or CSS effects need their first reveal.
+	parkable:    bool,
+	/// CSS may retarget tracks without changing their effect ids.
+	tracks_epoch: u64,
 	/// CSS animations configured while unrendered, awaiting reveal.
 	pending_css: bool,
 	/// The element did not render at its last style change (`display: none`
@@ -397,6 +401,13 @@ pub struct AnimState {
 	below_hidden:           FxHashMap<NodeId, bool>,
 	/// Reused ancestor path of that walk.
 	path:                   Vec<NodeId>,
+	/// Changed candidates or ancestry since the last deferred parking scan.
+	hide_epoch:             u64,
+	/// Candidate epoch last scanned by [`hide_deferred`].
+	hide_seen:              u64,
+	/// Deferred parking scans that visited the sparse candidate lists.
+	#[cfg(test)]
+	hide_scans:             u64,
 	/// Finished CSS transitions kept for inspection, oldest first, while
 	/// [`Document::anim_retain_finished`] is on (`None` otherwise).
 	retired:                Option<std::collections::VecDeque<(NodeId, Effect)>>,
@@ -410,6 +421,11 @@ pub struct AnimState {
 }
 
 impl AnimState {
+	/// An input of deferred parking changed.
+	fn change_parking(&mut self) {
+		self.hide_epoch = self.hide_epoch.wrapping_add(1);
+	}
+
 	/// Nodes whose effects advance with time (why the document needs frames).
 	pub fn running(&self) -> &[NodeId] {
 		&self.running
@@ -657,6 +673,7 @@ fn restyled<'k>(
 /// every node in it starts without a before-change style, and CSS animations
 /// start afresh once the subtree is back in the document.
 pub(crate) fn disconnected(doc: &mut Document, root: NodeId) {
+	doc.anim.change_parking();
 	let now = doc.now;
 	let mut stack = std::mem::take(&mut doc.anim.stack);
 	stack.push(root);
@@ -691,6 +708,7 @@ pub(crate) fn disconnected(doc: &mut Document, root: NodeId) {
 /// whether it moved ([`landed`]).
 pub(crate) fn lifted(doc: &mut Document, root: NodeId) {
 	let state = &mut doc.anim;
+	state.change_parking();
 	if !state.below_hidden.is_empty() {
 		forget_below(&doc.nodes, &mut state.below_hidden, root, &mut state.stack);
 	}
@@ -703,7 +721,14 @@ pub(crate) fn lifted(doc: &mut Document, root: NodeId) {
 /// moved and keep their effects; the rest are disconnected now.
 fn landed(doc: &mut Document) {
 	for root in std::mem::take(&mut doc.anim.lifted) {
-		if doc.nodes.contains_key(root) && !doc.is_attached(root) {
+		if !doc.contains(root) {
+			continue;
+		}
+		if doc.is_attached(root) {
+			let state = &mut doc.anim;
+			state.change_parking();
+			forget_below(&doc.nodes, &mut state.below_hidden, root, &mut state.stack);
+		} else {
 			disconnected(doc, root);
 		}
 	}
@@ -734,6 +759,8 @@ fn reinserted(doc: &mut Document) {
 		if !doc.is_attached(*root) {
 			return true;
 		}
+		doc.anim.change_parking();
+		forget_below(&doc.nodes, &mut doc.anim.below_hidden, *root, &mut stack);
 		stack.push(*root);
 		while let Some(id) = stack.pop() {
 			let Some(n) = doc.nodes.get(id) else {
@@ -796,10 +823,13 @@ fn update<'k>(
 		return false;
 	};
 	let anim = &mut n.anim;
+	anim.tracks_epoch = anim.tracks_epoch.wrapping_add(1);
 	let was_hidden = std::mem::replace(&mut anim.hidden, !rendered);
 	anim.pending_css = !rendered && !keyframes::no_animations(new);
 	if anim.pending_css {
-		state.pending.insert(node);
+		if state.pending.insert(node) {
+			state.change_parking();
+		}
 	} else {
 		state.pending.remove(&node);
 	}
@@ -892,7 +922,9 @@ pub(crate) fn stop_hidden(doc: &mut Document, roots: &[NodeId]) -> bool {
 		if animations {
 			anim.hidden = true;
 			anim.pending_css = true;
-			doc.anim.pending.insert(node);
+			if doc.anim.pending.insert(node) {
+				doc.anim.change_parking();
+			}
 		}
 		if refresh(&mut doc.nodes, &mut doc.anim, now, node, None).changed {
 			doc.mark_animated(node);
@@ -931,6 +963,15 @@ pub(crate) fn freed(state: &mut AnimState, node: NodeId, anim: &NodeAnim) {
 /// skipped, and the walk for a hidden boundary above visits each ancestor
 /// once while the same boundaries hide and nothing moves, not once per pass.
 pub(crate) fn hide_deferred(doc: &mut Document) {
+	if doc.anim.hide_epoch == doc.anim.hide_seen && !crate::style::hiding_changed_since_park(doc)
+	{
+		return;
+	}
+	doc.anim.hide_seen = doc.anim.hide_epoch;
+	#[cfg(test)]
+	{
+		doc.anim.hide_scans += 1;
+	}
 	let mut stack = std::mem::take(&mut doc.anim.stack);
 	let mut below = std::mem::take(&mut doc.anim.below_hidden);
 	let mut path = std::mem::take(&mut doc.anim.path);
@@ -1145,13 +1186,22 @@ fn refresh(
 	}
 
 	let policy = state.policy;
-	let next = anim
-		.effects
-		.iter()
-		.filter(|e| e.running())
-		.map(|e| e.next_change(now, policy))
-		.reduce(f64::min);
+	let mut next: Option<f64> = None;
+	let mut waapi = false;
+	let mut has_css = false;
+	for e in &anim.effects {
+		has_css |= matches!(e.kind, Kind::Css { .. });
+		if e.running() {
+			waapi |= matches!(e.kind, Kind::Waapi);
+			let at = e.next_change(now, policy);
+			next = Some(next.map_or(at, |held| held.min(at)));
+		}
+	}
 	let running = next.is_some();
+	let parkable = (running && !waapi) || (anim.pending_css && !has_css);
+	if std::mem::replace(&mut anim.parkable, parkable) != parkable {
+		state.change_parking();
+	}
 	if let Some(at) = next {
 		state.changes_at(at);
 	}
@@ -1169,6 +1219,7 @@ fn refresh(
 	if running && !anim.queued {
 		anim.queued = true;
 		state.running.push(node);
+		state.change_parking();
 	}
 	Refresh { running, changed }
 }
