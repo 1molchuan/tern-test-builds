@@ -30,8 +30,10 @@ unsafe extern "C" {
 	) -> libc::c_int;
 }
 
-/// Points `HOME` at the app's internal storage `files` and `TMPDIR` at its
-/// cache beside it.
+/// Points `HOME` at the app's internal storage `files`, and `TMPDIR` and
+/// `XDG_CACHE_HOME` at its cache beside it: what the app can build again
+/// (compiled shaders, thumbnails) goes where Android does not back it up
+/// and may reclaim it when storage runs short.
 ///
 /// # Safety
 /// No other thread may read or write the environment meanwhile.
@@ -41,7 +43,8 @@ pub(super) unsafe fn set_home(files: &Path) {
 	unsafe {
 		std::env::set_var("HOME", files);
 		if let Some(cache) = cache {
-			std::env::set_var("TMPDIR", cache);
+			std::env::set_var("TMPDIR", &cache);
+			std::env::set_var("XDG_CACHE_HOME", cache);
 		}
 	}
 }
