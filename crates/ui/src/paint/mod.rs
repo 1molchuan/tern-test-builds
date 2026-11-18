@@ -582,6 +582,8 @@ pub struct PaintState {
 	lists: RefCell<FxHashMap<NodeId, emit::Listed>>,
 	/// Roots promoted automatically for ambient motion ([`promote`]).
 	promotion: promote::Promotion,
+	/// The focused text field's caret blink slot ([`CaretSlot`]).
+	caret: CaretSlot,
 	/// Former fragment roots turned back to [`Recording::Inline`]: their
 	/// renderer canvas id and last recording version, resumed when they are
 	/// turned on again (the renderer then finds its canvas) and dropped with
@@ -638,6 +640,22 @@ pub struct PaintState {
 	pub uncached: bool,
 }
 
+/// The value slot a blinking text-field caret paints through
+/// (`text::field_overlays`): its layer's opacity is the slot's, so a blink or
+/// fade step pushes the new opacity ([`push_slots`]) instead of recording the
+/// field again.
+#[derive(Default)]
+struct CaretSlot {
+	/// The renderer's slot, made before the first full emit with an element
+	/// focused.
+	id:     Option<gfx::SlotId>,
+	/// The field whose overlays last painted their caret through the slot: its
+	/// layer shows wherever the recording holding it does.
+	shown:  Cell<Option<NodeId>>,
+	/// The opacity last given to the renderer.
+	pushed: Option<f32>,
+}
+
 /// What a fragment recording request yields.
 type FragmentResult = Result<Arc<gfx::Fragment>, crate::snapshot::SnapshotError>;
 
@@ -677,10 +695,10 @@ struct Fragmented {
 	/// each short of what barrier roots inside record themselves
 	/// (`stale_up`).
 	stale:    bool,
-	/// How it was last drawn through its recording, unwindowed, at a
-	/// translation (in a layer of its own or without one): then it is a
-	/// barrier, recording a change inside it alone while the recording
-	/// around it stays (drawing its newest recording,
+	/// How it was last drawn through its recording at a translation (in a
+	/// layer of its own or without one): then it is a barrier, recording a
+	/// change inside it alone while the recording around it stays (drawing
+	/// its newest recording,
 	/// [`gfx::Renderer::publish_fragment`]) as long as it is drawn there
 	/// alike. `None` otherwise.
 	barrier:  Option<Placement>,
@@ -692,9 +710,12 @@ struct Fragmented {
 	/// Records only a window of it around what shows
 	/// ([`Recording::Windowed`]).
 	windowed: bool,
-	/// The part of its border-box space `last` holds: all of its border box
-	/// unless windowed.
-	window:   gfx::Rect,
+	/// The part of its border-box space `last` holds, or `None` for the
+	/// whole border box.
+	window:   Option<gfx::Rect>,
+	/// The shown part of a windowed root, in its border-box space, as
+	/// clipped by the recording that draws it.
+	seen:     Option<gfx::Rect>,
 }
 
 impl Fragmented {
@@ -717,7 +738,8 @@ impl Fragmented {
 			images: Vec::new(),
 			used: 0,
 			windowed: false,
-			window: gfx::Rect::new(0.0, 0.0, 0.0, 0.0),
+			window: None,
+			seen: None,
 		}
 	}
 }
@@ -804,24 +826,31 @@ fn outside_alike(a: &ComputedStyle, b: &ComputedStyle) -> bool {
 #[derive(Debug)]
 struct Placement {
 	/// Its translation in the space around it.
-	at:    [f32; 2],
+	at:       [f32; 2],
 	/// Its border-box size.
-	size:  [f32; 2],
+	size:     [f32; 2],
+	/// Whether the root records into a window instead of always using its
+	/// whole border box.
+	windowed: bool,
+	/// The reference's window in border-box space, if clipped.
+	window:   Option<gfx::Rect>,
 	/// Its computed style.
-	style: Rc<ComputedStyle>,
+	style:    Rc<ComputedStyle>,
 	/// The layer its recording composites in, as derived before its raster
 	/// is settled (`Emitter::root_layer`); `None` for a root drawn straight
 	/// into the layer around it.
-	layer: Option<gfx::Layer>,
+	layer:    Option<gfx::Layer>,
 }
 
 impl Placement {
-	/// Whether `self` and `other` draw the root alike: same place and size,
-	/// the same layer of its own (or none), and its style the same outside
-	/// its border box ([`outside_alike`]).
+	/// Whether `self` and `other` draw the root alike: same place, size and
+	/// window, the same layer of its own (or none), and its style the same
+	/// outside its border box ([`outside_alike`]).
 	fn same(&self, other: &Self) -> bool {
 		self.at == other.at
 			&& self.size == other.size
+			&& self.windowed == other.windowed
+			&& self.window == other.window
 			&& self.layer == other.layer
 			&& (Rc::ptr_eq(&self.style, &other.style) || outside_alike(&self.style, &other.style))
 	}
@@ -847,12 +876,35 @@ impl PaintState {
 	/// painted content was replaced; the next build drops their canvases.
 	pub(crate) fn forget_retained(&mut self, node: NodeId) {
 		self.caches.retained.forget(node);
+		self.promotion.invalidate();
 	}
 
 	/// The app set `node`'s retention: automatic promotion leaves it alone
 	/// from now on.
 	pub(crate) fn claim(&mut self, node: NodeId) {
 		self.promotion.claim(node);
+	}
+
+	/// The slot a blinking caret paints through, once a build made it.
+	pub(crate) const fn caret_slot(&self) -> Option<gfx::SlotId> {
+		self.caret.id
+	}
+
+	/// Notes whether the caret of field `node` was just painted through its
+	/// slot (`slotted`) or otherwise (directly, or not at all).
+	pub(crate) fn caret_painted(&self, node: NodeId, slotted: bool) {
+		let shown = &self.caret.shown;
+		if slotted {
+			shown.set(Some(node));
+		} else if shown.get() == Some(node) {
+			shown.set(None);
+		}
+	}
+
+	/// Whether the caret of field `node` shows through its slot: a change of
+	/// its opacity needs only the slot's value pushed.
+	pub(crate) fn caret_slotted(&self, node: NodeId) -> bool {
+		self.caret.id.is_some() && self.caret.shown.get() == Some(node)
 	}
 
 	/// Whether `node` is a windowed fragment root ([`Recording::Windowed`]).
@@ -872,14 +924,21 @@ impl PaintState {
 		self.flagged.push(id);
 	}
 
+	/// Invalidates cached promotion assessments after a relevant style change.
+	pub(crate) fn invalidate_promotion(&mut self) {
+		self.promotion.invalidate();
+	}
+
 	/// Notes for the paint order that element `child` joined a child list.
 	pub(crate) fn joined(&mut self, child: NodeId) {
 		self.order.plan.get_mut().joined(child);
+		self.promotion.invalidate();
 	}
 
 	/// Notes for the paint order that an element left `parent`'s child list.
 	pub(crate) fn left(&mut self, parent: NodeId) {
 		self.order.plan.get_mut().left(parent);
+		self.promotion.invalidate();
 	}
 }
 
@@ -945,6 +1004,7 @@ impl Document {
 			false
 		};
 		if changed {
+			self.paint.promotion.invalidate();
 			self.changed(node);
 			self.flag_paint(node, Dirty::PAINT | Dirty::CONTENT);
 		}
@@ -1792,6 +1852,16 @@ fn push_slots(doc: &mut Document, plan: Option<&order::Plan>, renderer: &mut gfx
 			slot.pushed = Some(value);
 		}
 	}
+	if let (Some(id), Some(node)) = (doc.paint.caret.id, doc.paint.caret.shown.get())
+		&& doc.contains(node)
+	{
+		let opacity = crate::input::caret_opacity(doc, node);
+		let caret = &mut doc.paint.caret;
+		if caret.pushed != Some(opacity) {
+			renderer.set_slot(id, gfx::SlotValue { opacity: Some(opacity), transform: None });
+			caret.pushed = Some(opacity);
+		}
+	}
 	doc.anim.value_slots.dirty = false;
 }
 
@@ -1849,6 +1919,9 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 			push_slots(doc, None, renderer);
 			return false;
 		}
+	}
+	if doc.input.focused.is_some() {
+		doc.paint.caret.id.get_or_insert_with(gfx::SlotId::next);
 	}
 	let built = doc.paint.order.built.get();
 	let mut scene = std::mem::take(&mut doc.paint.scene);

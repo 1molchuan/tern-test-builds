@@ -2989,6 +2989,9 @@ fn finalize(
 	if !first && Rc::ptr_eq(&old, &computed) {
 		return Change::default();
 	}
+	if base_changed || first || !promotion_neutral(&candidates) {
+		doc.paint.invalidate_promotion();
+	}
 	let (invalidation, inherit, prune) = if first {
 		(Invalidation::Layout, true, None)
 	} else {
@@ -3052,6 +3055,19 @@ fn finalize(
 	style.last_change = invalidation;
 	style.computed = computed;
 	Change { changed: true, vars, inherit, prune }
+}
+
+/// Whether every animated longhand in `candidates` is confined to painting
+/// the background and cannot change promotion eligibility.
+fn promotion_neutral(candidates: &Longhands) -> bool {
+	let mut neutral = true;
+	for_each_longhand(candidates, |p| {
+		neutral &= matches!(
+			p,
+			Property::BackgroundColor | Property::BackgroundPosition | Property::BackgroundSize
+		);
+	});
+	neutral
 }
 
 /// Whether `property` is a registered longhand that only repaints

@@ -119,7 +119,7 @@ use std::{collections::VecDeque, rc::Rc};
 
 pub(crate) use assist::perform as perform_action;
 pub use caret::{CARET_BLINK_TIMEOUT_MS, CaretAnimation};
-pub(crate) use caret::{caret_due, caret_fading, caret_opacity};
+pub(crate) use caret::{caret_due, caret_fading, caret_opacity, caret_paint};
 pub use drag::{DragImage, DragOut};
 pub use edit::{AccessibleText, BeforeInput, EditContext, MAX_ACCESSIBLE_TEXT};
 pub use field::{FieldBehavior, FieldHighlight, FieldMetrics};

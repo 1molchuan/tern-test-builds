@@ -187,8 +187,9 @@ pub fn qualifies(doc: &Document, node: NodeId) -> Option<Drives> {
 }
 
 /// Whether a transform animation of `node` may run in a slot: no perspective
-/// above it, no windowed recording around it, and no value that magnifies
-/// (its layer would raster again at every scale).
+/// above it and no value that magnifies (its layer would raster again at
+/// every scale). The containment check on each tick also guards any
+/// enclosing recording window ([`crate::paint::slot_contained`]).
 fn transform_slot_ok(doc: &Document, node: NodeId) -> bool {
 	let n = &doc.nodes[node];
 	if let Some(parent) = crate::layout::layout_parent(doc, node) {
@@ -198,7 +199,9 @@ fn transform_slot_ok(doc: &Document, node: NodeId) -> bool {
 			return false;
 		}
 	}
-	if doc.inclusive_ancestors(node).any(|a| doc.paint.windowed(a)) {
+	// The root's own slot would put it in a layer and replace its window
+	// with a recording of the whole box. Descendant slots keep the window.
+	if doc.paint.windowed(node) {
 		return false;
 	}
 	let (w, h) = (n.layout.width, n.layout.height);

@@ -164,6 +164,17 @@ pub fn caret_fading(doc: &Document) -> bool {
 	super::focus::focused_field(doc).is_some_and(|node| sample(doc, node).fading)
 }
 
+/// How field `node`'s caret paints now: its opacity, and whether that
+/// changes with time (a blink or fade under way, before the idle timeout);
+/// `None` when it shows nothing at all (unfocused, the window blurred, hidden,
+/// a selection, a transparent `caret-color`).
+pub fn caret_paint(doc: &Document, node: NodeId) -> Option<(f32, bool)> {
+	visible(doc, node).then(|| {
+		let s = sample(doc, node);
+		(s.opacity, s.next.is_some())
+	})
+}
+
 /// The focused field's caret opacity, including visibility and reduced-motion
 /// preferences.
 pub fn caret_opacity(doc: &Document, node: NodeId) -> f32 {
@@ -183,13 +194,18 @@ pub fn caret_due(doc: &Document) -> Option<f64> {
 		.map(|next| doc.node(node).input.field().caret_epoch + next)
 }
 
-/// Invalidates changed caret opacity and requests refresh-rate frames only
-/// inside a fade.
+/// Brings a changed caret opacity to the screen and requests refresh-rate
+/// frames only inside a fade. A caret painted through its value slot takes
+/// the new opacity with the next slot push; any other repaints.
 pub(super) fn tick(doc: &mut Document, node: NodeId) -> bool {
 	let value = sample(doc, node);
 	if value.opacity != doc.input.caret_alpha {
 		doc.input.caret_alpha = value.opacity;
-		doc.mark_repaint(node);
+		if doc.paint.caret_slotted(node) {
+			doc.anim.value_slots.dirty = true;
+		} else {
+			doc.mark_repaint(node);
+		}
 	}
 	value.fading
 }

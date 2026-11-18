@@ -180,6 +180,11 @@ pub trait ElementExtension: Any {
 		false
 	}
 
+	/// While it reaches: visits each owner of clock-driven paint and the
+	/// element anchoring its output. Both must be inside a fragment before
+	/// promotion can isolate the repaint; such paint may spill outside its box.
+	fn visit_timed_paint(&self, _visit: &mut dyn FnMut(NodeId, NodeId)) {}
+
 	/// While it reaches: whether paint must not cull `node` or the text in
 	/// it, as ink the extension displaces may lie inside, above or anchored
 	/// at it.
@@ -646,6 +651,13 @@ pub(crate) fn transform(doc: &Document, node: NodeId, origin: [f32; 2], set: u64
 pub(crate) fn affects_subtree(doc: &Document, node: NodeId) -> bool {
 	let reach = doc.extensions.reach;
 	reach != 0 && bits(reach).any(|i| doc.extensions.slots[i].affects_subtree(doc, node))
+}
+
+/// Visits the owners and anchors of clock-driven paint in reaching extensions.
+pub(crate) fn visit_timed_paint(doc: &Document, mut visit: impl FnMut(NodeId, NodeId)) {
+	for i in bits(doc.extensions.reach) {
+		doc.extensions.slots[i].visit_timed_paint(&mut visit);
+	}
 }
 
 /// `base`, `node`'s ink, grown by the reaching extensions

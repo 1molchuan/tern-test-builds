@@ -1755,6 +1755,7 @@ impl Document {
 	pub(crate) fn mark_scrolled(&mut self, id: NodeId) {
 		self.generation = self.generation.wrapping_add(1);
 		self.scroll_epoch = self.scroll_epoch.wrapping_add(1);
+		self.paint.invalidate_promotion();
 		self.visibility_moved(id);
 		crate::anchor::scrolled(self, id);
 		self.input.moved_inside(id);

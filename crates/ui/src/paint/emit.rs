@@ -868,13 +868,28 @@ impl<'a> Emitter<'a> {
 			self.snap = inner.snap;
 			(inner.origin, inner.space)
 		};
-		if let Some(state) = self.doc.paint.fragments.borrow_mut().get_mut(&node) {
-			state.barrier = if state.windowed { None } else { barrier };
-		}
 		let view = self.view.and_then(|(rect, s)| (s == space).then_some(rect));
 		self.outer_ink(node, origin, view, false);
 		let seen = view.map(|v| v.translate(-origin[0], -origin[1]));
+		let windowed_barrier = {
+			let mut fragments = self.doc.paint.fragments.borrow_mut();
+			let state = fragments.get_mut(&node).expect("fragment roots keep their state");
+			state.seen = seen.filter(|_| state.windowed);
+			state.barrier = barrier.map(|mut placement| {
+				placement.windowed = state.windowed;
+				placement.window = state.window.filter(|_| state.windowed);
+				placement
+			});
+			state.windowed && state.barrier.is_some()
+		};
 		let (fragment, at) = self.record(plan, push, end, seen);
+		if windowed_barrier {
+			let mut fragments = self.doc.paint.fragments.borrow_mut();
+			let state = fragments.get_mut(&node).expect("fragment roots keep their state");
+			if let Some(placement) = &mut state.barrier {
+				placement.window = state.window;
+			}
+		}
 		let [w, h] = fragment.size;
 		self
 			.scene
@@ -929,6 +944,8 @@ impl<'a> Emitter<'a> {
 		Some(super::Placement {
 			at,
 			size: [n.layout.width, n.layout.height],
+			windowed: false,
+			window: None,
 			style: Rc::clone(&n.style.computed),
 			layer: None,
 		})
@@ -941,61 +958,104 @@ impl<'a> Emitter<'a> {
 	/// those recordings stale, up to the first barrier, as a change inside
 	/// them would. A root drawn in a layer of its own is drawn alike while
 	/// the layer derived now equals the one drawn (every field: none may
-	/// change under the recording around it).
+	/// change under the recording around it). A stale windowed barrier must
+	/// also still cover what its enclosing recording shows: descendant ink
+	/// can grow past the window even without a repaint of the root itself.
 	fn check_barriers(&mut self, plan: &Plan) {
 		let doc = self.doc;
-		for &node in &doc.paint.barriers {
-			let at = plan.push(node);
-			let mut now = at.and_then(|at| self.placement(plan, at));
-			let layered = doc
-				.paint
-				.fragments
-				.borrow()
-				.get(&node)
-				.and_then(|state| state.barrier.as_ref())
-				.is_some_and(|was| was.layer.is_some());
-			if layered
-				&& let Some(at) = at
-				&& let Some(now) = now.as_mut()
-			{
-				now.layer = Some(self.root_layer(plan, at));
+		let checks = &doc.paint.barriers;
+		let fragments = &doc.paint.fragments;
+		let mut found: smallvec::SmallVec<[(usize, NodeId); 4]> = {
+			let fragments = fragments.borrow();
+			let windowed = |s: &super::Fragmented| s.windowed && s.barrier.is_some();
+			if checks.is_empty() && !fragments.values().any(|s| windowed(s) && s.stale) {
+				return;
 			}
-			let mut fragments = doc.paint.fragments.borrow_mut();
-			let kept = fragments
-				.get(&node)
-				.and_then(|state| state.barrier.as_ref())
-				.zip(now.as_ref())
-				.is_some_and(|(was, now)| was.same(now));
-			if kept {
-				continue;
-			}
+			checks
+				.iter()
+				.copied()
+				.chain(fragments.iter().filter(|(_, s)| windowed(s)).map(|(&node, _)| node))
+				.filter_map(|node| Some((plan.push(node)?, node)))
+				.collect()
+		};
+		found.sort_unstable();
+		found.dedup();
+		let invalidate = |node| {
+			let mut fragments = fragments.borrow_mut();
 			if let Some(state) = fragments.get_mut(&node) {
 				state.barrier = None;
 			}
 			super::stale_up(&mut fragments, &mut doc.paint.lists.borrow_mut(), doc.ancestors(node));
+		};
+		for &node in checks {
+			if !found.iter().any(|&(_, n)| n == node) {
+				invalidate(node);
+			}
+		}
+		// A failed check can make the next barrier up stale. Check children
+		// first so a windowed ancestor sees that change too.
+		for (at, node) in found.into_iter().rev() {
+			let (windowed, window, seen, scale, layered) = {
+				let fragments = fragments.borrow();
+				let Some(state) = fragments.get(&node) else {
+					continue;
+				};
+				let Some(was) = &state.barrier else {
+					continue;
+				};
+				if !checks.contains(&node) && !state.stale {
+					continue;
+				}
+				(state.windowed, state.window, state.seen, state.scale, was.layer.is_some())
+			};
+			let mut now = self.placement(plan, at);
+			if let Some(now) = &mut now {
+				now.windowed = windowed;
+				now.window = window;
+				if layered {
+					now.layer = Some(self.root_layer(plan, at));
+				}
+			}
+			let kept = fragments
+				.borrow()
+				.get(&node)
+				.and_then(|state| state.barrier.as_ref())
+				.zip(now.as_ref())
+				.is_some_and(|(was, now)| was.same(now));
+			let covers = || {
+				window.is_none_or(|window| {
+					scale == self.device
+						&& seen.is_some_and(|seen| {
+							if within(&seen, &window) {
+								return true;
+							}
+							let want = seen.intersect(&source_ink(doc, node));
+							want.is_empty() || within(&want, &window)
+						})
+				})
+			};
+			if !kept || !covers() {
+				invalidate(node);
+			}
 		}
 	}
 
 	/// After painting: records afresh the barrier roots
 	/// ([`super::Fragmented::barrier`]) still stale, those inside recordings
-	/// the build kept (outermost first: one recorded holds those inside it).
+	/// the build kept (outermost first: a new recording can also record
+	/// barriers inside it).
 	/// Each draws through the reference the kept recording holds, its newest
 	/// recording published to the renderer ([`Self::record`]).
 	fn record_barriers(&mut self, plan: &Plan) {
-		let pending = |doc: &Document, node: NodeId| {
-			doc.paint
-				.fragments
-				.borrow()
-				.get(&node)
-				.is_some_and(|state| state.stale && state.barrier.is_some())
-		};
+		let doc = self.doc;
+		let fragments = &doc.paint.fragments;
 		let mut roots: smallvec::SmallVec<[(usize, NodeId); 4]> = {
-			let fragments = self.doc.paint.fragments.borrow();
-			if !fragments.values().any(|state| state.stale && state.barrier.is_some()) {
+			let fragments = fragments.borrow();
+			if !fragments.values().any(|s| s.stale && s.barrier.is_some()) {
 				return;
 			}
-			// Recording one root may flag a later one. Collect all barrier
-			// positions, then check whether each is still pending at its turn.
+			// Recording one root may flag or settle a later one: collect all
+			// barrier positions, then check each at its turn.
 			fragments
 				.iter()
 				.filter(|(_, state)| state.barrier.is_some())
@@ -1003,15 +1063,17 @@ impl<'a> Emitter<'a> {
 				.collect()
 		};
 		roots.sort_unstable_by_key(|&(at, _)| at);
-		let mut next = 0;
 		for (at, node) in roots {
-			if at >= next
-				&& pending(self.doc, node)
+			let pending = fragments
+				.borrow()
+				.get(&node)
+				.filter(|s| s.stale && s.barrier.is_some())
+				.map(|s| s.seen);
+			if let Some(seen) = pending
 				&& let Some(end) = self.fragment_end(plan, at)
 			{
 				self.top();
-				self.record(plan, at, end, None);
-				next = end + 1;
+				self.record(plan, at, end, seen);
 			}
 		}
 	}
@@ -1057,18 +1119,16 @@ impl<'a> Emitter<'a> {
 		};
 		let n = self.doc.node(node);
 		let whole = gfx::Rect::new(0.0, 0.0, n.layout.width, n.layout.height);
-		let windowed = self
-			.doc
-			.paint
-			.fragments
-			.borrow()
-			.get(&node)
-			.is_some_and(|state| state.windowed);
+		let seen = {
+			let fragments = self.doc.paint.fragments.borrow();
+			let state = &fragments[&node];
+			// A requested recording inside a kept recording shows the same
+			// part the enclosing recording references.
+			if state.windowed { seen.or(state.seen) } else { None }
+		};
 		// What of the root must show: all of its border box, or a windowed
 		// one's ink within the shown part.
-		let ink = seen
-			.filter(|_| windowed)
-			.map(|_| source_ink(self.doc, node));
+		let ink = seen.map(|_| source_ink(self.doc, node));
 		let want = seen.zip(ink).map(|(v, ink)| v.intersect(&ink));
 		let ink = ink.unwrap_or(whole);
 		let held = {
@@ -1077,42 +1137,55 @@ impl<'a> Emitter<'a> {
 				.get_mut(&node)
 				.expect("fragment roots keep their state");
 			state.used = self.frame;
-			let current = !state.stale && state.scale == self.device;
-			let covers =
-				want.map_or(state.window == whole, |w| w.is_empty() || within(&w, &state.window));
+			let same_scale = state.scale == self.device;
+			let current = !state.stale && same_scale;
+			let held_window = state.window.filter(|window| {
+				same_scale && want.is_some_and(|w| w.is_empty() || within(&w, window))
+			});
+			let whole_box = want.is_none() && state.window.is_none();
 			match state.last.take() {
-				Some(last) if current && covers => {
+				Some(last)
+					if current
+						&& (held_window.is_some() || (whole_box && last.size == [whole.w, whole.h])) =>
+				{
 					state.last = Some(Arc::clone(&last));
 					// Kept only while recording build after build.
 					state.spare = None;
-					Ok((last, [state.window.x, state.window.y]))
+					let at = held_window.map_or([0.0; 2], |window| [window.x, window.y]);
+					Ok((last, at))
 				},
 				last => {
 					let images = std::mem::take(&mut state.images);
 					let spare = state.spare.take();
-					Err((state.id, state.version + 1, last, current, images, spare))
+					Err((state.id, state.version + 1, last, current, held_window, images, spare))
 				},
 			}
 		};
-		let (id, version, last, current, mut images, spare) = match held {
+		let (id, version, last, current, held_window, mut images, spare) = match held {
 			Ok(last) => {
 				self.counts.reused += 1;
 				return last;
 			},
 			Err(stale) => stale,
 		};
-		let window = want.map_or(whole, |w| {
-			if w.is_empty() {
-				gfx::Rect::default()
-			} else if current {
-				// Only the shown part moved: room to move on.
-				let m = [w.w.min(WINDOW_MARGIN), w.h.min(WINDOW_MARGIN)];
-				let grown = gfx::Rect::new(w.x - m[0], w.y - m[1], w.w + 2.0 * m[0], w.h + 2.0 * m[1]);
-				on_grid(grown.intersect(&ink), self.device)
-			} else {
-				on_grid(w, self.device)
-			}
+		// A content repaint can keep the same canvas and reference even
+		// when it had extra room around what currently shows.
+		let recorded_window = held_window.or_else(|| {
+			want.map(|w| {
+				if w.is_empty() {
+					gfx::Rect::default()
+				} else if current {
+					// Only the shown part moved: room to move on.
+					let m = [w.w.min(WINDOW_MARGIN), w.h.min(WINDOW_MARGIN)];
+					let grown =
+						gfx::Rect::new(w.x - m[0], w.y - m[1], w.w + 2.0 * m[0], w.h + 2.0 * m[1]);
+					on_grid(grown.intersect(&ink), self.device)
+				} else {
+					on_grid(w, self.device)
+				}
+			})
 		});
+		let window = recorded_window.unwrap_or(whole);
 		let size = [window.w, window.h];
 		// The last recording's buffers, unless something still holds it (the
 		// renderer, until it draws the next); then the spare's, the one before
@@ -1196,10 +1269,14 @@ impl<'a> Emitter<'a> {
 			state.scale = self.device;
 			state.stale = false;
 			state.images = images;
-			state.window = window;
-			// A recording around it may be kept, drawing this one through
-			// its older reference.
-			if state.barrier.is_some() {
+			state.window = recorded_window;
+			// A kept recording can draw the new version through its older
+			// reference, but only if its canvas still lands in the same box.
+			if state.barrier.as_ref().is_some_and(|p| {
+				p.windowed == state.windowed
+					&& p.window == recorded_window
+					&& p.size == [whole.w, whole.h]
+			}) {
 				self.renderer.publish_fragment(&fragment);
 			}
 		}
@@ -2299,13 +2376,32 @@ fn slot_envelope(doc: &Document, c: NodeId, style: &ComputedStyle, to_parent: &M
 
 /// What `node`'s transform slot may draw within without a full emit: the
 /// source ink of the nearest ancestor with a box, which measures it (the
-/// ancestors above it hold what it holds).
+/// ancestors above it hold what it holds). Where an ancestor's window does
+/// not cover the entire view, also stay inside the slot's measured envelope
+/// so the moving ink cannot require a larger window.
 pub fn slot_allowance(doc: &Document, node: NodeId) -> Option<gfx::Rect> {
-	let parent = doc
-		.inclusive_ancestors(node)
-		.skip(1)
-		.find(|&a| doc.node(a).layout.has_box)?;
-	Some(source_ink(doc, parent))
+	let mut ancestors = doc.ancestors(node);
+	let parent = ancestors.find(|&a| doc.node(a).layout.has_box)?;
+	let mut allowance = source_ink(doc, parent);
+	let fragments = doc.paint.fragments.borrow();
+	let clipped = std::iter::once(parent).chain(ancestors).any(|ancestor| {
+		fragments.get(&ancestor).is_some_and(|state| {
+			state.windowed
+				&& state
+					.window
+					.zip(state.seen)
+					.is_some_and(|(window, seen)| !within(&seen, &window))
+		})
+	});
+	if clipped {
+		let (layout_parent, transform) = geometry::to_parent(doc, node);
+		if layout_parent != Some(parent) {
+			return None;
+		}
+		let style = &doc.node(node).style.computed;
+		allowance = allowance.intersect(&slot_envelope(doc, node, style, &transform));
+	}
+	Some(allowance)
 }
 
 /// Whether `node`'s ink, as its transform is now, lies within its slot's
@@ -3590,6 +3686,100 @@ mod tests {
 		fresh.scene(&gpu, &mut fresh_renderer);
 		let theirs = render(&mut fresh, &gpu, &mut fresh_renderer);
 		same(&ours, &theirs, "the moved root shows where a fresh page draws it");
+	}
+
+	/// A windowed transcript narrower than its clipped pane. Its row sits
+	/// below the initial view, and can paint past the transcript's edge.
+	fn windowed_page(doc: &mut Document) -> [NodeId; 3] {
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0;font:14px/20px sans-serif}
+			.pane{position:absolute;width:180px;height:140px;overflow:auto;scrollbar-width:none}
+			.block{position:relative;width:120px;height:1600px;background:#eee}
+			.row{position:absolute;left:10px;top:440px;width:65px;height:20px;background:#ccc}
+			.row.spin{left:100px;top:40px;width:20px;background:#c00;
+				animation:p 1000ms linear infinite}
+			@keyframes p{
+				from{transform:translateX(0px) rotate(0deg)}
+				50%{transform:translateX(0px) rotate(360deg)}
+				to{transform:translateX(60px) rotate(360deg)}
+			}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(200.0, 160.0, 1.0);
+		let body = doc.body();
+		let pane = div(doc, body, "pane");
+		let block = div(doc, pane, "block");
+		let row = div(doc, block, "row");
+		doc.set_retention(pane, Retention::FRAGMENT);
+		doc.set_retention(block, Retention::WINDOWED);
+		[pane, block, row]
+	}
+
+	#[test]
+	fn streaming_in_a_window_keeps_the_pane_until_the_window_changes() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let [pane, block, row] = windowed_page(&mut doc);
+		doc.append_text(row, "before");
+		build(&mut doc, 0.0, &gpu, &mut renderer);
+		doc.set_scroll(pane, 0.0, 400.0);
+		painted(&mut doc, &gpu, &mut renderer);
+		let pane_before = doc.fragment(pane).expect("recorded");
+		let block_before = doc.fragment(block).expect("recorded");
+		let window = doc.paint.fragments.borrow()[&block].window.expect("clipped");
+		assert!(window.y > 0.0 && window.h > 140.0, "scrolling left room: {window:?}");
+		let image_before = render(&mut doc, &gpu, &mut renderer);
+
+		doc.set_text(row, "streamed");
+		assert_eq!(build(&mut doc, 32.0, &gpu, &mut renderer), (1, 1));
+		assert!(std::sync::Arc::ptr_eq(&pane_before, &doc.fragment(pane).expect("kept")));
+		assert_eq!(doc.paint.fragments.borrow()[&block].window, Some(window));
+		let block_after = doc.fragment(block).expect("recorded");
+		assert_eq!(
+			(block_after.id, block_after.version),
+			(block_before.id, block_before.version + 1)
+		);
+		let image = render(&mut doc, &gpu, &mut renderer);
+		assert_ne!(image_before.pixels, image.pixels, "the kept pane draws the streamed text");
+
+		doc.style(row).set(P::Left, 130.0);
+		assert_eq!(build(&mut doc, 48.0, &gpu, &mut renderer), (2, 0));
+		let image = render(&mut doc, &gpu, &mut renderer);
+		assert_eq!(image.pixel(175, 50), Rgba8([204, 204, 204, 255]), "the overflow shows");
+	}
+
+	#[test]
+	fn transform_slots_skip_window_recording_until_their_ink_escapes() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let [pane, block, row] = windowed_page(&mut doc);
+		doc.add_class(row, "spin");
+		for t in [0.0, 16.0] {
+			build(&mut doc, t, &gpu, &mut renderer);
+		}
+		assert!(doc.anim.value_slots.forces_space(row));
+		let window = doc.paint.fragments.borrow()[&block].window.expect("clipped");
+		assert_eq!(build(&mut doc, 100.0, &gpu, &mut renderer), (0, 0), "the turn is slot-only");
+		let slotted = render(&mut doc, &gpu, &mut renderer);
+		doc.mark_repaint(row);
+		assert_eq!(painted(&mut doc, &gpu, &mut renderer), (1, 1));
+		let repainted = render(&mut doc, &gpu, &mut renderer);
+		same(&slotted, &repainted, "the turning slot matches a fresh recording");
+
+		let pane_before = doc.fragment(pane).expect("recorded");
+		assert_eq!(build(&mut doc, 750.0, &gpu, &mut renderer), (2, 0));
+		assert!(!std::sync::Arc::ptr_eq(&pane_before, &doc.fragment(pane).expect("recorded")));
+		let grown = doc.paint.fragments.borrow()[&block].window.expect("clipped");
+		assert!(grown.right() > window.right(), "the translating slot grew the window");
+		let image = render(&mut doc, &gpu, &mut renderer);
+		assert_eq!(image.pixel(140, 50), Rgba8([204, 0, 0, 255]), "the moved box shows");
 	}
 
 	/// A full-width box with a gradient background whose middle stop lies

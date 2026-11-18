@@ -1461,7 +1461,10 @@ fn spelling_marks(
 	}
 }
 
-/// Paints the caret (blinking) and IME underline of a focused text field.
+/// Paints the caret (blinking) and IME underline of a focused text field. A
+/// caret that changes with time paints in a layer of the document's caret
+/// slot ([`super::PaintState::caret_slot`]): its blink and fade steps push
+/// the slot's opacity instead of recording the field again.
 fn field_overlays(
 	e: &mut Emitter<'_>,
 	root: NodeId,
@@ -1490,19 +1493,82 @@ fn field_overlays(
 		}
 		caret += p.cursor.map_or(p.text.len(), |c| c.1);
 	}
-	let opacity = input::caret_opacity(doc, root);
-	if opacity <= 0.0 {
+	let Some((opacity, blinks)) = input::caret_paint(doc, root) else {
+		doc.paint.caret_painted(root, false);
 		return;
-	}
-	let color = input::caret_color(style).fade(opacity);
+	};
+	let slot = doc.paint.caret_slot().filter(|_| blinks);
+	doc.paint.caret_painted(root, slot.is_some());
+	let color = input::caret_color(style);
 	let (x, y, h) = para.caret(0, caret);
 	let r = gfx::Rect::new(e.snap_x(dx + x), dy + y, 1.0, h);
+	let Some(slot) = slot else {
+		if opacity > 0.0 {
+			e.scene
+				.fill(r, gfx::Radii::ZERO, &gfx::Paint::Solid(color.fade(opacity)));
+		}
+		return;
+	};
+	// On the texel grid of the layer around it, so it copies 1:1.
+	let mut layer = gfx::Layer::new(r.outset(1.0));
+	layer.opacity = opacity;
+	layer.slot = Some(slot);
+	layer.raster_scale = Some(e.scale);
+	layer.raster_offset = Some(e.offset);
+	e.scene.push_layer(layer);
 	e.scene.fill(r, gfx::Radii::ZERO, &gfx::Paint::Solid(color));
+	e.scene.pop_layer();
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// A blinking caret's steps push its slot's opacity: no recording or
+	/// emit, and each frame renders like a full paint of the same moment.
+	#[test]
+	fn a_blinking_caret_steps_through_its_slot_without_a_record() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		doc.set_viewport(120.0, 40.0, 1.0);
+		let errors = doc.add_sheet("t.css", "body{margin:0;font:14px/20px sans-serif}");
+		assert!(errors.is_empty(), "{errors:?}");
+		let pane = doc.create(Tag::Div);
+		doc.append(doc.body(), pane);
+		let field = doc.create(Tag::Input);
+		doc.append(pane, field);
+		doc.set_retention(pane, crate::Retention::FRAGMENT);
+		doc.focus(field);
+		let render = |doc: &mut Document, renderer: &mut gfx::Renderer| {
+			let (scene, glyphs) = doc.last_frame();
+			renderer.render_to_image(&gpu, scene, glyphs, 120, 40, 1.0, Rgba::WHITE)
+		};
+		doc.update(0.0);
+		doc.scene(&gpu, &mut renderer);
+		let shown = render(&mut doc, &mut renderer);
+		let mut kept = doc.fragment(pane).expect("the pane is recorded");
+		doc.paint_counts = Default::default();
+		for (t, on) in [(500.0, false), (1000.0, true), (1500.0, false)] {
+			doc.update(t);
+			assert!(doc.paint.flagged.is_empty(), "t={t}: the blink flags nothing");
+			doc.scene(&gpu, &mut renderer);
+			let counts = std::mem::take(&mut doc.paint_counts);
+			assert_eq!((counts.recorded, counts.reused), (0, 0), "t={t}: nothing is emitted");
+			let now = doc.fragment(pane).expect("still recorded");
+			assert!(std::sync::Arc::ptr_eq(&kept, &now), "t={t}: the recording is kept");
+			let slotted = render(&mut doc, &mut renderer);
+			assert_eq!(slotted.pixels == shown.pixels, on, "t={t}: the caret shows {on}");
+			doc.mark_repaint(field);
+			doc.scene(&gpu, &mut renderer);
+			let full = render(&mut doc, &mut renderer);
+			assert_eq!(slotted.pixels, full.pixels, "t={t}: as a full paint of the moment");
+			kept = doc.fragment(pane).expect("recorded again");
+			doc.paint_counts = Default::default();
+		}
+	}
 
 	/// A hit test rebuilding a paragraph's bounds before the next paint
 	/// leaves its retained paint for that paint to judge: a span restyled in

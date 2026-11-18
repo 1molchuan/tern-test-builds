@@ -694,6 +694,16 @@ impl ElementExtension for Glyphs {
 		!self.entries.is_empty() || !self.morphs.is_empty()
 	}
 
+	fn visit_timed_paint(&self, visit: &mut dyn FnMut(NodeId, NodeId)) {
+		if self.active != 0 {
+			for (&owner, entry) in &self.entries {
+				if entry.timed() {
+					visit(owner, entry.snapshot.anchor);
+				}
+			}
+		}
+	}
+
 	/// Culling must not discard ink transformed outside ordinary text
 	/// bounds: whether `node` is inside, above or anchors an enabled owner.
 	fn affects_subtree(&self, doc: &Document, node: NodeId) -> bool {
@@ -2129,6 +2139,40 @@ mod tests {
 		for (i, cluster) in entry.snapshot.clusters.iter().enumerate() {
 			assert_eq!(entry.values[i].opacity, values[cluster.first].opacity);
 		}
+	}
+
+	#[test]
+	fn timed_glyphs_record_only_their_clipping_holder() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let (mut doc, node) = label("Rolling numbers");
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let pane = doc.create(Tag::Div);
+		doc.append(doc.body(), pane);
+		doc.append(pane, node);
+		assert!(
+			doc.add_sheet("pane.css", "#pane{width:400px;height:300px} \
+				#label{width:220px;height:40px;overflow:hidden}")
+				.is_empty()
+		);
+		doc.set_attr(pane, "id", "pane");
+		doc.set_attr(node, "id", "label");
+		doc.set_retention(pane, stencil_ui::Retention::FRAGMENT);
+		doc.update(0.0);
+		doc.reveal_glyphs(node, GlyphReveal {
+			duration_ms: 200.0,
+			stagger_ms: 0.0,
+			..Default::default()
+		});
+		doc.scene(&gpu, &mut renderer);
+		assert_eq!(doc.take_paint_counts().recorded, 2);
+		let kept = doc.fragment(pane).expect("the pane was recorded");
+		doc.update(20.0);
+		doc.scene(&gpu, &mut renderer);
+		let counts = doc.take_paint_counts();
+		assert_eq!((counts.recorded, counts.reused), (1, 1));
+		assert!(std::sync::Arc::ptr_eq(&kept, &doc.fragment(pane).expect("still recorded")));
 	}
 
 	#[test]

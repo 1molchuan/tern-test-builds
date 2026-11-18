@@ -21,7 +21,7 @@ versions (`src/changelog.rs`).
 
 #### iOS & Android
 
-- Scrolling and animations use less GPU memory bandwidth
+- Scrolling and animations use less GPU memory and bandwidth, with multisample anti-aliasing on too
 
 ### Fixed
 

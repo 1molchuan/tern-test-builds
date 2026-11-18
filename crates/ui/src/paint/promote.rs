@@ -1,6 +1,7 @@
-//! Automatic isolation of ambient motion: an element whose endless effect
-//! animates inside a retained fragment root paints into a fragment of its
-//! own (a barrier, see [`super::emit`]), so a tick records it alone and the
+//! Automatic isolation of ambient motion: an element with an endless CSS
+//! effect, timed text or a continuously repainting painter inside a retained
+//! fragment root can paint into a fragment of its own (a barrier, see
+//! [`super::emit`]), so a tick records it alone and the
 //! recording around it is kept. Paint-only effects promote the element;
 //! layer effects (opacity, transforms, filters, shadows), which the
 //! recording around a root draws, promote the smallest box holding it.
@@ -37,6 +38,8 @@ const INK_SLACK: f32 = 0.5;
 /// How many builds in a row may repaint something of a root that no
 /// promotion under it isolates before promotion under it stops.
 const BUSY_BUILDS: u32 = 4;
+/// Consecutive builds a painter must request before it is a motion source.
+const TIMED_BUILDS: u8 = 3;
 /// How long (ms) such a root then goes without such a repaint before
 /// promotion under it starts again.
 const CALM_MS: f64 = 400.0;
@@ -45,17 +48,50 @@ const CALM_MS: f64 = 400.0;
 #[derive(Default)]
 pub(super) struct Promotion {
 	/// Promoted roots.
-	promoted: FxHashMap<NodeId, Promoted>,
+	promoted:    FxHashMap<NodeId, Promoted>,
 	/// Targets not drawn as barriers when promoted, until a document time.
-	refused:  FxHashMap<NodeId, f64>,
+	refused:     FxHashMap<NodeId, f64>,
 	/// The earliest demotion due, while a promoted root idles.
-	due:      Option<f64>,
+	due:         Option<f64>,
 	/// How busy each root with something to promote under it is.
-	loads:    FxHashMap<NodeId, Load>,
-	/// Reused buffer of the nodes with running effects.
-	running:  Vec<NodeId>,
-	/// Reused buffer of the targets under each enclosing root.
-	groups:   Vec<Group>,
+	loads:       FxHashMap<NodeId, Load>,
+	/// Consecutive builds the painters in the last build asked to repaint.
+	timed:       FxHashMap<NodeId, Timed>,
+	/// The running effects at the last assessment.
+	sources:     Vec<Source>,
+	/// Scratch for the running effects in the next build.
+	next:        Vec<Source>,
+	/// Layout revision and reaching extensions at the last assessment.
+	/// Style, scroll and topology changes clear this explicitly.
+	assessed:    Option<(u64, u64)>,
+	/// Cached targets under each enclosing root.
+	groups:      Vec<Group>,
+	/// Number of assessments, for tests pinning reuse across effect ticks.
+	#[cfg(test)]
+	assessments: usize,
+}
+
+/// How a painter asked for the next build.
+#[derive(Default)]
+struct Timed {
+	frame: u64,
+	run:   u8,
+}
+
+/// A repaint source whose ticks may be isolated.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Source {
+	node: NodeId,
+	kind: Motion,
+}
+
+/// The paint a source drives, without the values it takes on each tick.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Motion {
+	Css { inside: bool, moves: bool, other: bool },
+	/// The owner may paint old glyphs in a different formatting context.
+	Text { anchor: NodeId },
+	Painter,
 }
 
 /// A promoted root.
@@ -113,7 +149,9 @@ struct Group {
 impl Promotion {
 	/// The app set `node`'s retention: promotion leaves it alone.
 	pub(super) fn claim(&mut self, node: NodeId) {
-		self.promoted.remove(&node);
+		if self.promoted.remove(&node).is_some() {
+			self.invalidate();
+		}
 	}
 
 	/// Drops a removed node.
@@ -121,6 +159,12 @@ impl Promotion {
 		self.promoted.remove(&node);
 		self.refused.remove(&node);
 		self.loads.remove(&node);
+		self.timed.remove(&node);
+	}
+
+	/// A style or tree change can affect eligibility, even off the target.
+	pub(super) const fn invalidate(&mut self) {
+		self.assessed = None;
 	}
 }
 
@@ -164,16 +208,47 @@ const fn class(property: Property, spill: bool) -> Class {
 	}
 }
 
+impl Source {
+	/// Classifies running endless CSS tracks, ignoring their sampled values
+	/// (other than spill for `color`, which can also tint outer decoration).
+	fn css(doc: &Document, node: NodeId) -> Option<Self> {
+		let n = doc.nodes.get(node)?;
+		if doc.anim.value_slots.get(node).is_some() {
+			return None;
+		}
+		let mut tracks = n.anim.endless_tracks().peekable();
+		tracks.peek()?;
+		let (mut inside, mut moves, mut other) = (true, false, false);
+		for property in tracks {
+			let spill = property == Property::Color && Look::of_node(n).spill != 0;
+			match class(property, spill) {
+				Class::Inside => {},
+				Class::Layer { moves: m } => {
+					inside = false;
+					moves |= m;
+				},
+				Class::Other => {
+					inside = false;
+					other = true;
+				},
+			}
+		}
+		Some(Self { node, kind: Motion::Css { inside, moves, other } })
+	}
+}
+
 /// Brings the promoted roots up to date before build `frame` paints.
 pub(super) fn sync(doc: &mut Document, frame: u64) {
-	if doc.anim.running().is_empty() && doc.paint.promotion.promoted.is_empty() {
-		doc.paint.promotion.due = None;
-		doc.paint.promotion.loads.clear();
+	if doc.paint.fragments.borrow().is_empty() {
 		return;
 	}
 	let mut p = std::mem::take(&mut doc.paint.promotion);
 	let now = doc.now;
+	let refused = p.refused.len();
 	p.refused.retain(|_, until| *until > now);
+	if refused != p.refused.len() {
+		p.invalidate();
+	}
 	// Promoted roots the last build did not draw as barriers isolate nothing.
 	let ineffective: SmallVec<[NodeId; 4]> = {
 		let fragments = doc.paint.fragments.borrow();
@@ -186,44 +261,66 @@ pub(super) fn sync(doc: &mut Document, frame: u64) {
 			.collect()
 	};
 	for &t in &ineffective {
+		p.invalidate();
 		p.refused.insert(t, now + REFUSE_MS);
 		p.promoted.remove(&t);
 		doc.set_recording(t, Recording::Inline);
 		tracing::debug!(?t, "promoted root not drawn as a barrier: refused");
 	}
-	let mut running = std::mem::take(&mut p.running);
-	running.clear();
-	running.extend_from_slice(doc.anim.running());
-	let mut groups = std::mem::take(&mut p.groups);
-	groups.clear();
-	for &e in &running {
-		let Some((root, target)) = assess(doc, &p, e) else {
+	let mut next = std::mem::take(&mut p.next);
+	next.clear();
+	next.extend(doc.anim.running().iter().filter_map(|&n| Source::css(doc, n)));
+	crate::extension::visit_timed_paint(doc, |node, anchor| {
+		next.push(Source { node, kind: Motion::Text { anchor } });
+	});
+	let last = frame - 1;
+	for &node in &doc.paint.timed {
+		if !doc.nodes.get(node).is_some_and(|n| n.painted.is_some()) {
 			continue;
+		}
+		let timed = p.timed.entry(node).or_default();
+		if timed.frame == last {
+			continue;
+		}
+		timed.run = if timed.frame + 1 == last {
+			(timed.run + 1).min(TIMED_BUILDS)
+		} else {
+			1
 		};
-		let at = groups
-			.iter()
-			.position(|g| g.root == root)
-			.unwrap_or_else(|| {
-				groups.push(Group { root, targets: SmallVec::new(), failed: false });
-				groups.len() - 1
-			});
-		let g = &mut groups[at];
-		match target {
-			Some(t) if !g.targets.contains(&t) => g.targets.push(t),
-			Some(_) => {},
-			None => g.failed = true,
+		timed.frame = last;
+		if timed.run == TIMED_BUILDS {
+			next.push(Source { node, kind: Motion::Painter });
 		}
 	}
-	let repainted = repainted(doc, &groups);
-	p.loads
-		.retain(|root, _| groups.iter().any(|g| g.root == *root));
+	p.timed.retain(|_, timed| timed.frame == last);
+	if next.is_empty() && p.promoted.is_empty() {
+		p.sources.clear();
+		p.groups.clear();
+		p.loads.clear();
+		p.due = None;
+		p.next = next;
+		doc.paint.promotion = p;
+		return;
+	}
+	let key = (doc.layout_revision(doc.root()), doc.extensions.reach());
+	if p.assessed != Some(key) || p.sources != next {
+		let mut groups = std::mem::take(&mut p.groups);
+		assess_groups(doc, &p, &next, &mut groups);
+		p.loads.retain(|root, _| groups.iter().any(|g| g.root == *root));
+		p.groups = groups;
+		p.assessed = Some(key);
+		std::mem::swap(&mut p.sources, &mut next);
+		#[cfg(test)]
+		{
+			p.assessments += 1;
+		}
+	}
+	p.next = next;
+	let repainted = repainted(doc, &p.groups);
 	let mut wanted: SmallVec<[NodeId; 16]> = SmallVec::new();
 	// Promoted roots under a root that records every build anyway.
 	let mut shed: SmallVec<[NodeId; 4]> = SmallVec::new();
-	for (g, &busy) in groups.iter_mut().zip(&repainted) {
-		let targets = g.targets.clone();
-		g.targets
-			.retain(|t| !doc.ancestors(*t).any(|a| targets.contains(&a)));
+	for (g, &busy) in p.groups.iter().zip(&repainted) {
 		if g.failed || g.targets.len() > MAX_PER_ROOT {
 			// Nothing to promote under it: its load starts over when there is.
 			p.loads.remove(&g.root);
@@ -278,9 +375,37 @@ pub(super) fn sync(doc: &mut Document, frame: u64) {
 	{
 		doc.wake_at(at);
 	}
-	p.running = running;
-	p.groups = groups;
 	doc.paint.promotion = p;
+}
+
+/// Assesses the motion sources and removes targets already isolated by a
+/// larger target in the same group. Both operations need the tree, not
+/// the current frame's repaint list.
+fn assess_groups(doc: &Document, p: &Promotion, sources: &[Source], groups: &mut Vec<Group>) {
+	groups.clear();
+	for &source in sources {
+		let Some((root, target)) = assess(doc, p, source) else {
+			continue;
+		};
+		let at = groups
+			.iter()
+			.position(|g| g.root == root)
+			.unwrap_or_else(|| {
+				groups.push(Group { root, targets: SmallVec::new(), failed: false });
+				groups.len() - 1
+			});
+		let g = &mut groups[at];
+		match target {
+			Some(t) if !g.targets.contains(&t) => g.targets.push(t),
+			Some(_) => {},
+			None => g.failed = true,
+		}
+	}
+	for g in groups {
+		let targets = g.targets.clone();
+		g.targets
+			.retain(|t| !doc.ancestors(*t).any(|a| targets.contains(&a)));
+	}
 }
 
 /// Per group, whether the last build repainted something its root records
@@ -327,58 +452,36 @@ fn hidden(doc: &Document, e: NodeId) -> bool {
 	})
 }
 
-/// What running endless effect `e` asks of promotion: the root around it
-/// and the node to promote, `None` for that when the effect cannot be
-/// isolated. `None` altogether when it asks nothing: no endless effect, not
-/// shown, no root around it, its target an app root already, or the root
-/// around it small.
-fn assess(doc: &Document, p: &Promotion, e: NodeId) -> Option<(NodeId, Option<NodeId>)> {
-	// A value slot composites the effect without recording anything again
-	// ([`crate::anim::slots`]): a promoted root would only add a canvas.
-	if !doc.contains(e) || doc.anim.value_slots.get(e).is_some() {
+/// What a motion source asks of promotion: its enclosing root and a target
+/// that isolates it, or no target when it needs the enclosing root to paint.
+/// `None` altogether when it asks nothing of a large enclosing root.
+fn assess(doc: &Document, p: &Promotion, source: Source) -> Option<(NodeId, Option<NodeId>)> {
+	let Source { node: e, kind } = source;
+	if !doc.contains(e) || hidden(doc, e) {
 		return None;
 	}
-	let n = doc.node(e);
-	let mut tracks = n.anim.endless_tracks().peekable();
-	tracks.peek()?;
-	if hidden(doc, e) {
-		return None;
-	}
-	let spill = Look::of_node(n).spill != 0;
-	let svg = doc.is_svg_content(e);
-	let (mut inside, mut moves, mut other) = (true, false, false);
-	for property in tracks {
-		match class(property, spill) {
-			Class::Inside => {},
-			Class::Layer { moves: m } => {
-				inside = false;
-				moves |= m || svg;
-			},
-			Class::Other => {
-				inside = false;
-				// SVG content has no CSS box: any such change repaints its
-				// `svg` as a whole, like a layer effect.
-				if svg {
-					moves = true;
-				} else {
-					other = true;
-				}
-			},
-		}
-	}
-	if other {
-		// A change no promotion isolates records the root around the element
-		// again, whatever else is promoted in it.
-		let root = doc
-			.ancestors(e)
-			.find(|&a| doc.paint.is_fragment(a) && !p.promoted.contains_key(&a))?;
-		let r = &doc.node(root).layout;
-		return (r.width * r.height > MIN_ROOT_AREA).then_some((root, None));
-	}
-	let target = if inside && !svg && n.layout.has_box {
-		e
-	} else {
-		doc.ancestors(e).find(|&a| doc.node(a).layout.has_box)?
+	let boxed = |n| doc.node(n).layout.has_box;
+	let (target, moves) = match kind {
+		Motion::Css { inside, moves, other } => {
+			let svg = doc.is_svg_content(e);
+			if other && !svg {
+				// A change no promotion isolates records the root around it
+				// again, whatever else is promoted in it.
+				let root = doc
+					.ancestors(e)
+					.find(|&a| doc.paint.is_fragment(a) && !p.promoted.contains_key(&a))?;
+				let r = &doc.node(root).layout;
+				return (r.width * r.height > MIN_ROOT_AREA).then_some((root, None));
+			}
+			let target = if inside && !svg && boxed(e) {
+				e
+			} else {
+				doc.ancestors(e).find(|&a| boxed(a))?
+			};
+			(target, moves || (!inside && svg))
+		},
+		Motion::Text { anchor } => (clipping_holder(doc, p, e, anchor)?, true),
+		Motion::Painter => (clipping_holder(doc, p, e, e)?, true),
 	};
 	if doc.paint.is_fragment(target) && !p.promoted.contains_key(&target) {
 		return None;
@@ -394,6 +497,19 @@ fn assess(doc: &Document, p: &Promotion, e: NodeId) -> Option<(NodeId, Option<No
 		return Some((root, None));
 	}
 	Some((root, Some(target)))
+}
+
+/// Text and painters can move ink on each tick without a style or layout
+/// change. Find a shared box that already clips it, or an app root already
+/// containing it. The owner and the actual paint anchor may differ.
+fn clipping_holder(doc: &Document, p: &Promotion, owner: NodeId, anchor: NodeId) -> Option<NodeId> {
+	doc.inclusive_ancestors(owner).find(|&a| {
+		let n = doc.node(a);
+		n.layout.has_box
+			&& (Look::of_node(n).clip == [true, true]
+				|| (doc.paint.is_fragment(a) && !p.promoted.contains_key(&a)))
+			&& doc.inclusive_ancestors(anchor).any(|b| a == b)
+	})
 }
 
 /// Whether `t` can be promoted: small, drawn at a plain translation,
@@ -578,6 +694,59 @@ mod tests {
 			let now = doc.fragment(pane).expect("still recorded");
 			assert!(Arc::ptr_eq(&kept, &now), "the pane's recording is kept at {t} ms");
 		}
+	}
+
+	/// An authored change can invalidate the assessment even if it did not
+	/// change the running effects or any box size.
+	#[test]
+	fn promotion_reuses_assessments_across_background_ticks() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut doc = Document::new();
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let [pane, holder] = page(&mut doc, ".muted{background:#aaa}");
+		doc.set_retention(pane, Retention::FRAGMENT);
+		doc.add_class(holder, "glint");
+		doc.add_class(holder, "on");
+		paint(&mut doc, &gpu, &mut renderer, 0.0);
+		paint(&mut doc, &gpu, &mut renderer, 16.0);
+		let assessed = doc.paint.promotion.assessments;
+		for t in [32.0, 48.0, 64.0, 80.0] {
+			assert_eq!(paint(&mut doc, &gpu, &mut renderer, t), (1, 1));
+			assert_eq!(doc.paint.promotion.assessments, assessed);
+		}
+		let sibling = doc.children(pane)[0];
+		doc.add_class(sibling, "muted");
+		paint(&mut doc, &gpu, &mut renderer, 96.0);
+		assert_eq!(doc.paint.promotion.assessments, assessed + 1);
+	}
+
+	#[test]
+	fn a_continuous_clipped_painter_promotes_after_three_builds() {
+		struct Ticker;
+		impl crate::Painted for Ticker {
+			fn paint(&mut self, cx: &mut crate::PaintCx<'_>) {
+				cx.request_frame();
+			}
+		}
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut doc = Document::new();
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let [pane, holder] = page(&mut doc, ".ticker{width:40px;height:10px;overflow:hidden}");
+		doc.set_retention(pane, Retention::FRAGMENT);
+		doc.add_class(holder, "ticker");
+		doc.set_painted(holder, Ticker);
+		for t in [0.0, 16.0, 32.0] {
+			assert_eq!(paint(&mut doc, &gpu, &mut renderer, t), (1, 0));
+			assert_eq!(roots(&doc), vec![pane]);
+		}
+		assert_eq!(paint(&mut doc, &gpu, &mut renderer, 48.0), (2, 0));
+		let kept = doc.fragment(pane).expect("the pane was recorded");
+		assert_eq!(paint(&mut doc, &gpu, &mut renderer, 64.0), (1, 1));
+		assert!(Arc::ptr_eq(&kept, &doc.fragment(pane).expect("still recorded")));
 	}
 
 	/// A promoted element stays one for a second after its effect stops,
