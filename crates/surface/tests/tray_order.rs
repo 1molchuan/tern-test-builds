@@ -5,7 +5,7 @@
 
 use serde_json::{Value, json};
 use stencil_surface::tray::{BUFFER_MS, FLOOR_MS, IN_MS, OUT_MS, REST_MS, STAGGER_MS};
-use stencil_ui::{NodeId, anim::AnimKind, css::Property};
+use stencil_ui::{Key, NodeId, anim::AnimKind, css::Property};
 
 mod support;
 
@@ -76,6 +76,22 @@ fn acts(p: &mut Pane, id: &str, t: f64) {
 	run_to(p, t);
 	p.frame(json!([["set", id, {"acted": 10_000.0 + t}]]));
 	p.sync();
+}
+
+/// Gives the tray the keyboard, as omp's ←← does (a new `focus`).
+fn focus(p: &mut Pane) {
+	p.frame(json!([["set", "tray", {"focus": 1}]]));
+	p.sync();
+}
+
+/// How many of a reorder's fades are running.
+fn fades(p: &Pane) -> usize {
+	p.app
+		.ui
+		.animations()
+		.into_iter()
+		.filter(|a| a.kind == AnimKind::Waapi)
+		.count()
 }
 
 /// The cards' ids in the order shown.
@@ -170,6 +186,36 @@ fn the_order_holds_while_the_pointer_is_over_the_tray_and_catches_up_after_it_le
 }
 
 #[test]
+fn the_order_holds_while_the_keyboard_picks_cards_and_catches_up_after_it_left() {
+	let mut p = pane();
+	focus(&mut p);
+	p.key(Key::Right);
+	p.sync();
+	acts(&mut p, "c", 1000.0);
+	run_to(&mut p, 4000.0);
+	assert_eq!(order(&p), ["a", "b", "c", "j"], "nothing moves under the keyboard");
+	assert_eq!(p.tray_selected().as_deref(), Some("b"), "and the pick stays where the user put it");
+	p.key(Key::Escape);
+	p.sync();
+	run_to(&mut p, 4000.0 + REST_MS + OUT_MS + 24.0);
+	assert_eq!(order(&p), ["c", "a", "b", "j"]);
+}
+
+#[test]
+fn an_arrow_pressed_mid_fade_drops_the_reorder_before_the_next_frame() {
+	let mut p = pane();
+	acts(&mut p, "c", 1000.0);
+	run_to(&mut p, 1000.0 + BUFFER_MS + OUT_MS / 2.0);
+	focus(&mut p);
+	p.key(Key::Right);
+	p.sync();
+	assert_eq!(order(&p), ["a", "b", "c", "j"]);
+	assert_eq!(fades(&p), 0, "the fades out are gone, the lines whole again");
+	run_to(&mut p, 1000.0 + BUFFER_MS + OUT_MS + IN_MS + 200.0);
+	assert_eq!(order(&p), ["a", "b", "c", "j"], "and nothing lands while the keyboard is in it");
+}
+
+#[test]
 fn a_reorder_caught_mid_fade_is_dropped_and_its_lines_come_back() {
 	let mut p = pane();
 	acts(&mut p, "c", 1000.0);
@@ -180,14 +226,7 @@ fn a_reorder_caught_mid_fade_is_dropped_and_its_lines_come_back() {
 	let next = p.now + 8.0;
 	at(&mut p, next);
 	assert_eq!(order(&p), ["a", "b", "c", "j"]);
-	let faded = p
-		.app
-		.ui
-		.animations()
-		.into_iter()
-		.filter(|a| a.kind == AnimKind::Waapi)
-		.count();
-	assert_eq!(faded, 0, "the fades out are gone, the lines whole again");
+	assert_eq!(fades(&p), 0, "the fades out are gone, the lines whole again");
 }
 
 #[test]

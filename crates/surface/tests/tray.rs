@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 use stencil_surface::{Output, tray};
-use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Physical, Ui};
+use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Ui};
 
 mod support;
 
@@ -66,21 +66,9 @@ fn four() -> Pane {
 	pane(&FOUR)
 }
 
-/// The selected card's id (`aria-selected`), and how many are.
+/// The selected card's id.
 fn selected(p: &Pane) -> Option<String> {
-	let ui = &p.app.ui;
-	let on: Vec<String> = ui
-		.query_all(".sf-tray-card[aria-selected='true']")
-		.expect("selector")
-		.into_iter()
-		.filter_map(|el| {
-			ui.attr(el, "data-id")
-				.and_then(|v| v.text())
-				.map(|s| s.into_owned())
-		})
-		.collect();
-	assert!(on.len() <= 1, "one card selected at most: {on:?}");
-	on.into_iter().next()
+	p.tray_selected()
 }
 
 /// The events sent since the last call.
@@ -111,18 +99,7 @@ fn click(p: &mut Pane, id: &str) -> Vec<Value> {
 /// Presses `key` (no modifiers) at the focused element and syncs; returns
 /// what it sent.
 fn key(p: &mut Pane, key: Key) -> Vec<Value> {
-	p.app.ui.update(p.now);
-	Ui::handle_input(&mut p.app, InputEvent::KeyDown {
-		key,
-		mods: Modifiers::default(),
-		repeat: false,
-		physical: Physical::default(),
-	});
-	Ui::handle_input(&mut p.app, InputEvent::KeyUp {
-		key,
-		mods: Modifiers::default(),
-		physical: Physical::default(),
-	});
+	p.key(key);
 	p.sync();
 	events(p)
 }

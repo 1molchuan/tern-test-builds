@@ -1180,6 +1180,10 @@ fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event)
 	let at = t.sel_index();
 	let line = t.tier != Tier::Full;
 	t.follow = false;
+	// The user is picking: a reorder under way must not move the cards
+	// under the selection, even for the frame until the next tick.
+	let now = ui.now;
+	drop_deal(ui, t, now);
 	let key = match press.key {
 		Key::Up if line => Key::Left,
 		Key::Down if line => Key::Right,

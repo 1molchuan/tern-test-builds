@@ -10,7 +10,8 @@ use stencil_surface::{
 use stencil_term::{Config, Screen};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior, Tag, Ui,
+	HasUi, InputEvent, Key, Modifiers, NodeId, Physical, Pointer, PointerButton, ScrollBehavior,
+	Tag, Ui,
 	css::{Keyword, Property},
 };
 
@@ -331,6 +332,40 @@ impl Pane {
 			}
 		}
 		sel
+	}
+
+	/// The id of the tray card drawn selected (`aria-selected`); panics when
+	/// more than one is.
+	pub fn tray_selected(&self) -> Option<String> {
+		let ui = &self.app.ui;
+		let on: Vec<String> = ui
+			.query_all(".sf-tray-card[aria-selected='true']")
+			.expect("selector")
+			.into_iter()
+			.filter_map(|el| {
+				ui.attr(el, "data-id")
+					.and_then(|v| v.text())
+					.map(|s| s.into_owned())
+			})
+			.collect();
+		assert!(on.len() <= 1, "one card selected at most: {on:?}");
+		on.into_iter().next()
+	}
+
+	/// Presses and releases `key` (no modifiers) at the focused element.
+	pub fn key(&mut self, key: Key) {
+		self.app.ui.update(self.now);
+		Ui::handle_input(&mut self.app, InputEvent::KeyDown {
+			key,
+			mods: Modifiers::default(),
+			repeat: false,
+			physical: Physical::default(),
+		});
+		Ui::handle_input(&mut self.app, InputEvent::KeyUp {
+			key,
+			mods: Modifiers::default(),
+			physical: Physical::default(),
+		});
 	}
 
 	/// Presses the primary button at `(x, y)` as press number `clicks` of a
