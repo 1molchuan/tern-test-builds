@@ -1551,12 +1551,18 @@ const STORE_BLOCK_ROWS: usize = 2048;
 const STORE_CURVES: usize = 1024;
 const STORE_SHAPES: usize = 8192;
 
+/// Storage arrays the fragment stage of a primitive pipeline reads with the
+/// store bound: the primitives, the composites, the frame's data rows and
+/// the store's rows.
+const STORE_FRAGMENT_ARRAYS: u32 = 4;
+
 #[derive(Debug)]
 pub(crate) struct PathStore {
-	/// The rows; one unused row where the GPU had no room for them, so the
-	/// primitive pipelines' bindings stay whole and every path is encoded
+	/// The rows, on a device that binds them ([`Self::supported`]): one
+	/// unused row where the GPU had no room for them, so the primitive
+	/// pipelines' bindings stay whole. Without rows every path is encoded
 	/// with the frame that draws it.
-	buffer: gpu::Buffer,
+	buffer: Option<gpu::Buffer>,
 	/// `buffer` holds rows.
 	keeps:  bool,
 	epoch:  u64,
@@ -1569,8 +1575,22 @@ pub(crate) struct PathStore {
 }
 
 impl PathStore {
+	/// Whether `device` binds the store's rows: its fragment stages read
+	/// them beside the three per-frame arrays. Where they read only those
+	/// (some OpenGL ES 3.1 devices), the primitive pipelines' first group
+	/// ends before the rows, their shaders read every path from the frame's
+	/// data (`path_inline.wgsl`), and no store keeps any.
+	pub(crate) fn supported(device: &gpu::Device) -> bool {
+		device.caps().fragment_storage >= STORE_FRAGMENT_ARRAYS
+	}
+
 	pub(crate) fn new(device: &gpu::Device) -> Self {
-		let (buffer, keeps) = Self::allocate(device);
+		let (buffer, keeps) = if Self::supported(device) {
+			let (buffer, keeps) = Self::allocate(device);
+			(Some(buffer), keeps)
+		} else {
+			(None, false)
+		};
 		Self {
 			buffer,
 			keeps,
@@ -1599,13 +1619,19 @@ impl PathStore {
 		}
 	}
 
-	/// The rows, for the last entry of the primitive pipelines' first group.
-	pub(crate) const fn binding(&self) -> gpu::Bind<'_> {
-		gpu::Bind::buffer(&self.buffer, 0, self.buffer.size())
+	/// The rows, for the last entry of the primitive pipelines' first group;
+	/// `None` on a device whose group has no such entry
+	/// ([`Self::supported`]).
+	pub(crate) fn binding(&self) -> Option<gpu::Bind<'_>> {
+		self
+			.buffer
+			.as_ref()
+			.map(|buffer| gpu::Bind::buffer(buffer, 0, buffer.size()))
 	}
 
-	/// Whether paths can be kept: the GPU had room for the rows. Without it
-	/// every path is encoded with the frame that draws it.
+	/// Whether paths can be kept: the device binds the rows and the GPU had
+	/// room for them. Without it every path is encoded with the frame that
+	/// draws it.
 	const fn keeps(&self) -> bool {
 		self.keeps
 	}
@@ -1625,7 +1651,7 @@ impl PathStore {
 			// room.
 			let (buffer, keeps) = Self::allocate(device);
 			if keeps || !self.keeps {
-				self.buffer = buffer;
+				self.buffer = Some(buffer);
 				self.keeps = keeps;
 				self.shapes.clear();
 				self.next = 1;
@@ -1666,7 +1692,8 @@ impl PathStore {
 			return None;
 		}
 		let tiles = &mut self.cache.tiles;
-		let buffer = &self.buffer;
+		// A store that keeps has its rows' buffer.
+		let buffer = self.buffer.as_ref()?;
 		let mut build = || {
 			let transform = Affine2 { translation: Vec2::ZERO, ..transform };
 			let stretch = stretch(transform);
@@ -1937,6 +1964,96 @@ mod tests {
 		store.full = true;
 		store.begin_frame(&gpu.device);
 		assert_eq!((store.epoch(), store.next), (1, 1), "rotation starts a distinct generation");
+	}
+
+	struct NoGlyphs;
+
+	impl crate::GlyphSource for NoGlyphs {
+		fn rasterize(&mut self, _: crate::GlyphKey) -> Option<crate::GlyphImage> {
+			None
+		}
+	}
+
+	/// Paths of every kind a store keeps: one shape filled at three places,
+	/// an even-odd ring, a dashed stroke under a shear, fills under a path
+	/// clip, and a ring running past the right edge, whose grid is cropped
+	/// (encoded with the frame on every device).
+	fn path_scene() -> crate::Scene {
+		let solid = |r, g, b| crate::Paint::Solid(stencil_color::Rgba::new(r, g, b, 1.0));
+		let to = |x, y| Affine2::from_translation(Vec2::new(x, y));
+		let mut scene = crate::Scene::new();
+		let mut blob = PathBuilder::new();
+		blob.move_to(0.0, 8.0);
+		blob.cubic_to(2.0, -4.0, 14.0, -4.0, 16.0, 8.0);
+		blob.quad_to(8.0, 20.0, 0.0, 8.0);
+		blob.close();
+		let blob = blob.finish().unwrap();
+		for (i, x) in [4.0, 27.5, 51.25].into_iter().enumerate() {
+			let paint = solid(0.9, 0.3, 0.2);
+			scene.fill_path(&blob, FillRule::NonZero, to(x, 3.0 + i as f32 * 0.5), &paint);
+		}
+		let mut ring = PathBuilder::new();
+		ring.push_circle(12.0, 12.0, 11.0);
+		ring.push_circle(12.0, 12.0, 6.0);
+		let ring = ring.finish().unwrap();
+		scene.fill_path(&ring, FillRule::EvenOdd, to(76.0, 2.0), &solid(0.2, 0.7, 0.9));
+		let mut wave = PathBuilder::new();
+		wave.move_to(0.0, 0.0);
+		wave.cubic_to(10.0, -12.0, 20.0, 12.0, 30.0, 0.0);
+		let wave = wave.finish().unwrap();
+		let stroke = StrokeStyle {
+			width: 3.0,
+			cap: LineCap::Round,
+			dash: Some((Arc::from([5.0, 3.0]), 1.0)),
+			..StrokeStyle::default()
+		};
+		let sheared =
+			Affine2::from_cols(Vec2::new(1.0, 0.2), Vec2::new(-0.3, 1.0), Vec2::new(10.0, 40.0));
+		scene.stroke_path(&wave, &stroke, sheared, &solid(1.0, 1.0, 1.0));
+		scene.push_path_clip(&ring, FillRule::NonZero, to(50.0, 30.0));
+		let band = Rect::new(50.0, 30.0, 24.0, 12.0);
+		scene.fill(band, crate::Radii::ZERO, &solid(0.4, 0.9, 0.3));
+		scene.fill_path(&blob, FillRule::NonZero, to(54.0, 38.0), &solid(0.9, 0.9, 0.1));
+		scene.pop_clip();
+		scene.fill_path(&ring, FillRule::EvenOdd, to(98.0, 60.0), &solid(0.8, 0.4, 0.9));
+		scene
+	}
+
+	/// A device whose fragment stages read three storage arrays has no
+	/// binding for the store's rows: its main group ends before them, its
+	/// shaders read every path from the frame's data, and it draws
+	/// [`path_scene`] as a device that keeps the paths does.
+	#[test]
+	fn a_device_without_the_stores_binding_draws_paths_the_same() {
+		const WIDTH: u32 = 160;
+		let draw = |gpu: &crate::Gpu| {
+			let mut renderer = crate::Renderer::new(gpu);
+			let clear = stencil_color::Rgba::BLACK;
+			let scene = path_scene();
+			let image = renderer.render_to_image(gpu, &scene, &mut NoGlyphs, WIDTH, 120, 1.5, clear);
+			let rows = renderer.scratch[0].canvas.data.len();
+			let store = &renderer.sh.path_store;
+			(image, rows, store.binding().is_some(), store.keeps(), store.next - 1)
+		};
+		let (kept, kept_rows, _, keeps, stored) = draw(&crate::Gpu::new().unwrap());
+		let (inline, inline_rows, binds, inline_keeps, inline_stored) =
+			draw(&crate::Gpu::without_path_store().unwrap());
+		assert!(!binds && !inline_keeps && inline_stored == 0, "no store without its binding");
+		// A device that itself offers three arrays draws inline both times.
+		if keeps {
+			assert!(stored > 0, "the device with the binding kept the scene's paths");
+			assert!(
+				kept_rows < inline_rows,
+				"a kept path takes two rows of its frame: {kept_rows} rows, {inline_rows} inline"
+			);
+		}
+		let lit = inline.pixels.iter().filter(|p| p.0[..3] != [0; 3]).count();
+		assert!(lit > 1000, "the paths are drawn without the store: {lit} px");
+		for (i, (p, q)) in kept.pixels.iter().zip(&inline.pixels).enumerate() {
+			let off = p.0.iter().zip(q.0).map(|(x, y)| x.abs_diff(y)).max();
+			let (x, y) = (i % WIDTH as usize, i / WIDTH as usize);
+			assert!(off <= Some(1), "pixel {x} {y}: {p:?} vs {q:?}");
+		}
 	}
 
 	#[test]

@@ -189,6 +189,8 @@ impl Device {
 				depth_samples: samples,
 				transient_free: memoryless,
 				max_anisotropy: 16,
+				// Storage arrays are buffers of the stage's argument table.
+				fragment_storage: u32::from(pipeline::MAX_BUFFERS),
 				timestamps: timestamps.is_some(),
 				parallel_pipelines: true,
 			};

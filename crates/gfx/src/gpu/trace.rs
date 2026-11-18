@@ -145,6 +145,7 @@ impl Device<Trace> for TraceDevice {
 			depth_samples:      (1 << 1) | (1 << 4),
 			transient_free:     false,
 			max_anisotropy:     16,
+			fragment_storage:   8,
 			timestamps:         false,
 			parallel_pipelines: true,
 		}

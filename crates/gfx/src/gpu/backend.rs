@@ -130,8 +130,9 @@ pub trait Backend:
 	/// The adapters that run the renderer, the system's preferred one
 	/// first, CPU rasterizers (WARP, lavapipe, llvmpipe) included: those
 	/// offering every capability the contract uses (read-only storage
-	/// buffers in the vertex and fragment stages, four per pipeline). None
-	/// when the API is missing from the machine.
+	/// buffers in the vertex and fragment stages, three per pipeline in
+	/// each; [`Caps::fragment_storage`] is how many the fragment stage
+	/// reads). None when the API is missing from the machine.
 	fn adapters(desc: InstanceDesc) -> Wait<'static, Vec<Self::Adapter>>;
 }
 

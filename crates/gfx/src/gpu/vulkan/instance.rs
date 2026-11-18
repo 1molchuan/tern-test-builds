@@ -46,6 +46,9 @@ pub struct Instance {
 	/// `VK_KHR_xcb_surface`.
 	#[cfg(target_os = "linux")]
 	pub xcb:     Option<khr::xcb_surface::Instance>,
+	/// `VK_KHR_win32_surface`.
+	#[cfg(windows)]
+	pub win32:   Option<khr::win32_surface::Instance>,
 	/// The loader; it outlives the instance.
 	_entry:      ash::Entry,
 }
@@ -126,6 +129,8 @@ impl Instance {
 		wanted.push(khr::android_surface::NAME);
 		#[cfg(target_os = "linux")]
 		wanted.extend([khr::wayland_surface::NAME, khr::xcb_surface::NAME]);
+		#[cfg(windows)]
+		wanted.push(khr::win32_surface::NAME);
 		if debug {
 			wanted.push(ext::debug_utils::NAME);
 		}
@@ -188,6 +193,9 @@ impl Instance {
 			#[cfg(target_os = "linux")]
 			xcb: enabled_has(khr::xcb_surface::NAME)
 				.then(|| khr::xcb_surface::Instance::new(&entry, &raw)),
+			#[cfg(windows)]
+			win32: enabled_has(khr::win32_surface::NAME)
+				.then(|| khr::win32_surface::Instance::new(&entry, &raw)),
 			messenger: messenger.flatten(),
 			debug,
 			version,
@@ -252,7 +260,10 @@ impl Adapter {
 			return None;
 		}
 		let limits = &properties.limits;
-		if limits.max_per_stage_descriptor_storage_buffers < 4
+		// Three storage buffers per stage; a fourth in the fragment stage,
+		// which Vulkan requires of every device, is the device's to say
+		// (`Caps::fragment_storage`).
+		if limits.max_per_stage_descriptor_storage_buffers < 3
 			|| limits.max_bound_descriptor_sets < MAX_GROUPS as u32
 		{
 			tracing::debug!(name, "vulkan device binds too little");
@@ -356,6 +367,23 @@ fn present_support(
 #[cfg(target_os = "android")]
 const fn present_support(_: &Instance, _: vk::PhysicalDevice, _: u32, _: InstanceDesc) -> bool {
 	true
+}
+
+/// Whether queue family `family` of `physical` presents to Win32 windows
+/// (asked of the family alone, no window needed); true where the loader has
+/// no Win32 surfaces, which then draw offscreen only.
+#[cfg(windows)]
+fn present_support(
+	instance: &Instance,
+	physical: vk::PhysicalDevice,
+	family: u32,
+	_: InstanceDesc,
+) -> bool {
+	instance.win32.as_ref().is_none_or(|win32| {
+		// SAFETY: `physical` is a device of the live instance and `family` one
+		// of its queue families.
+		unsafe { win32.get_physical_device_win32_presentation_support(physical, family) }
+	})
 }
 
 /// The root visual of screen `screen` of an XCB connection, from libxcb

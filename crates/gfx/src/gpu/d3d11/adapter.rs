@@ -40,6 +40,7 @@ use super::{
 	Direct3D11,
 	context::Immediate,
 	device::{Device, Shared},
+	hlsl::{Class, REGISTERS},
 };
 use crate::gpu::{
 	backend::{self, Wait},
@@ -371,6 +372,8 @@ impl Adapter {
 			// Direct3D 11 allocates every texture, transient or not.
 			transient_free:     false,
 			max_anisotropy:     16,
+			// Storage arrays are shader resource views, as textures are.
+			fragment_storage:   REGISTERS[Class::Resource as usize],
 			timestamps:         true,
 			parallel_pipelines: true,
 		};

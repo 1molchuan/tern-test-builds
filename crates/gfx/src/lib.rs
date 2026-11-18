@@ -28,9 +28,9 @@
 //! # Adapter and backend
 //!
 //! Each system draws through its own API ([`gpu::Native`]): Metal on macOS
-//! and iOS, Direct3D 11 on Windows (OpenGL where Direct3D 11 lists no
-//! adapter), the browser's WebGPU on the web, and on Linux and Android
-//! Vulkan or OpenGL, whichever the adapter draws better with.
+//! and iOS, Direct3D 11 on Windows (Vulkan, then OpenGL, where Direct3D 11
+//! lists no adapter), the browser's WebGPU on the web, and on Linux and
+//! Android Vulkan or OpenGL, whichever the adapter draws better with.
 //!
 //! [`Gpu::open_with_options`] draws on a GPU wherever one runs the renderer:
 //! a hardware adapter (discrete or integrated) beats a software one
@@ -38,18 +38,29 @@
 //! API. A software adapter draws only when none offers hardware. When the
 //! chosen adapter refuses a device, the next one in line opens instead.
 //!
+//! An adapter runs the renderer when its vertex and fragment shaders each
+//! read three storage buffers (the frame's primitives, composites and data
+//! rows): Metal, Vulkan and Direct3D 11 (feature level `11_0`) always have
+//! them, OpenGL from 4.3 and OpenGL ES from 3.1 where the driver offers
+//! them to vertex shaders too. Where fragment shaders read a fourth
+//! ([`gpu::Caps::fragment_storage`]), the paths a renderer draws again stay
+//! in a buffer on the GPU across frames; elsewhere (some OpenGL ES 3.1
+//! phones) every frame carries the paths it draws, and draws the same
+//! pixels.
+//!
 //! On Linux an Intel integrated GPU (vendor `0x8086`) draws with GL rather
 //! than Vulkan by default: Mesa's Vulkan driver took 100–250 ms of GPU time
 //! per frame on a Gen9 Iris Plus 655 where GL took 3 ms. Vulkan draws where
 //! the GPU has no GL adapter or its GL device fails. NVK on a Kepler GPU gives
 //! way to GL the same way, since it draws text wrong.
 //!
-//! `WGPU_BACKEND` (`vulkan`, `gl`, `dx11`, or several in a comma list)
-//! names the APIs outright on Linux, Android and Windows: none of these
-//! driver defaults, though hardware still beats software among them
-//! (`WGPU_BACKEND=gl` on Windows draws with OpenGL; `dx11`, or no
-//! variable, keeps Direct3D 11). [`GpuChoice`] picks the GPU,
-//! not its API. The log names the adapter, its API and why it was chosen,
+//! `STENCIL_GPU_API` (`d3d11`, `vulkan`, `gl`, or several in a comma list
+//! in order of preference) names the APIs outright on Linux, Android and
+//! Windows: only theirs draw, with none of these driver defaults, though
+//! hardware still beats software among them (`STENCIL_GPU_API=vulkan` on
+//! Windows draws with Vulkan, `gl` with OpenGL; `d3d11`, or no variable,
+//! keeps Direct3D 11). [`GpuChoice`] picks the GPU, not its API. The log
+//! names the adapter, its API and why it was chosen,
 //! at info level.
 
 mod atlas;
@@ -131,8 +142,8 @@ pub fn set_shader_cache(dir: std::path::PathBuf) {
 /// Whether this process's windows can be translucent: whether the device
 /// it will draw with presents through `DirectComposition` (Direct3D 11)
 /// rather than only through a window's redirection surface, which DWM
-/// composites opaque (OpenGL: where `WGPU_BACKEND` names it, or Direct3D
-/// 11 lists no adapter).
+/// composites opaque (Vulkan and OpenGL: where `STENCIL_GPU_API` names
+/// them, or Direct3D 11 lists no adapter).
 ///
 /// Answered before a device exists, for a host creating windows that must
 /// know whether to give them a redirection surface (`stencil-window` sets
@@ -288,7 +299,7 @@ struct Candidate {
 	allow(dead_code, reason = "only `rank` makes most of them, and not on Metal or WebGPU")
 )]
 enum Reason {
-	/// The best adapter among the APIs `WGPU_BACKEND` names.
+	/// The best adapter among the APIs `STENCIL_GPU_API` names.
 	Forced,
 	/// The best hardware adapter.
 	Hardware,
@@ -316,7 +327,7 @@ enum Reason {
 impl std::fmt::Display for Reason {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.write_str(match self {
-			Self::Forced => "WGPU_BACKEND names its backend",
+			Self::Forced => "STENCIL_GPU_API names its api",
 			Self::Hardware => "the preferred hardware adapter",
 			Self::IntelGl => "Intel integrated GPUs draw with OpenGL on Linux",
 			Self::IntelNoGl => "Intel integrated GPU without an OpenGL adapter",
@@ -332,51 +343,72 @@ impl std::fmt::Display for Reason {
 	}
 }
 
-/// A set of graphics APIs.
+/// Graphics APIs in an order of preference: what `STENCIL_GPU_API` names.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Apis(u8);
+struct Apis {
+	/// Per API (by its discriminant): its place in the list from 1, 0 when
+	/// unnamed.
+	places: [u8; 6],
+}
 
 impl Apis {
-	/// `api` alone.
-	const fn of(api: gpu::Api) -> Self {
-		Self(1 << api as u8)
-	}
-
-	/// These and `other`'s.
-	const fn with(self, other: Self) -> Self {
-		Self(self.0 | other.0)
-	}
-
+	/// Whether `api` is among them.
 	const fn contains(self, api: gpu::Api) -> bool {
-		self.0 & Self::of(api).0 != 0
+		self.places[api as usize] != 0
 	}
 
-	/// The APIs `names` lists (`vulkan`, `gl`, `metal`, `dx11`, `webgpu`,
-	/// separated by commas); `None` when it names none.
+	/// The place of `api` in the order (an unnamed one last).
+	#[cfg(any(not(any(target_os = "macos", target_arch = "wasm32")), test))]
+	const fn place(self, api: gpu::Api) -> u8 {
+		match self.places[api as usize] {
+			0 => u8::MAX,
+			place => place,
+		}
+	}
+
+	/// The APIs `names` lists (`d3d11`, `vulkan`, `gl`, `metal`, `webgpu`,
+	/// separated by commas), in its order; `None` when it names none. An
+	/// unknown name is warned of and skipped.
 	fn named(names: &str) -> Option<Self> {
 		let mut apis = Self::default();
+		let mut place = 0;
 		for name in names.split(',') {
-			let named = match name.trim().to_ascii_lowercase().as_str() {
-				"vulkan" | "vk" => Self::of(gpu::Api::Vulkan),
-				"gl" | "gles" | "opengl" => {
-					Self::of(gpu::Api::OpenGl).with(Self::of(gpu::Api::OpenGlEs))
-				},
-				"metal" | "mtl" => Self::of(gpu::Api::Metal),
-				"dx11" | "d3d11" => Self::of(gpu::Api::Direct3D11),
-				"webgpu" => Self::of(gpu::Api::WebGpu),
+			let named: &[gpu::Api] = match name.trim().to_ascii_lowercase().as_str() {
+				"d3d11" => &[gpu::Api::Direct3D11],
+				"vulkan" => &[gpu::Api::Vulkan],
+				"gl" => &[gpu::Api::OpenGl, gpu::Api::OpenGlEs],
+				"metal" => &[gpu::Api::Metal],
+				"webgpu" => &[gpu::Api::WebGpu],
 				"" => continue,
 				other => {
 					tracing::warn!(
 						name = other,
-						"WGPU_BACKEND names a graphics api this build does not draw with"
+						"STENCIL_GPU_API names a graphics api this build does not draw with"
 					);
 					continue;
 				},
 			};
-			apis = apis.with(named);
+			if named.iter().all(|&api| apis.contains(api)) {
+				continue;
+			}
+			place += 1;
+			for &api in named {
+				apis.places[api as usize] = place;
+			}
 		}
-		(apis != Self::default()).then_some(apis)
+		(place != 0).then_some(apis)
 	}
+}
+
+/// The APIs `STENCIL_GPU_API` names (a comma list in order of preference):
+/// read once per process, its unknown names warned of once.
+fn named_apis() -> Option<Apis> {
+	static NAMED: std::sync::LazyLock<Option<Apis>> = std::sync::LazyLock::new(|| {
+		std::env::var("STENCIL_GPU_API")
+			.ok()
+			.and_then(|names| Apis::named(&names))
+	});
+	*NAMED
 }
 
 /// The adapters for `choice` among those an instance of `desc` finds.
@@ -388,12 +420,10 @@ impl Apis {
 	expect(clippy::future_not_send, reason = "WebGPU handles are JS objects of the page's thread")
 )]
 async fn pick(desc: gpu::InstanceDesc, choice: GpuChoice) -> Result<Picked, Error> {
-	// `WGPU_BACKEND=vulkan|gl` (a comma list) picks the APIs outright, with
-	// no driver defaults ([`rank`]): an escape hatch for drivers that open
-	// but draw wrong or slowly.
-	let forced = std::env::var("WGPU_BACKEND")
-		.ok()
-		.and_then(|names| Apis::named(&names));
+	// `STENCIL_GPU_API=vulkan,gl` (a comma list) picks the APIs outright, in
+	// its order, with no driver defaults ([`rank`]): an escape hatch for
+	// drivers that open but draw wrong or slowly.
+	let forced = named_apis();
 	let mut adapters = gpu::Adapter::list(desc).await;
 	if let Some(forced) = forced {
 		adapters.retain(|adapter| forced.contains(adapter.info().api));
@@ -479,7 +509,8 @@ const INTEL: u32 = 0x8086;
 #[cfg(any(not(any(target_os = "macos", target_arch = "wasm32")), test))]
 #[derive(Clone, Copy, Debug, Default)]
 struct Policy {
-	/// `WGPU_BACKEND`'s APIs: only theirs count, without driver defaults.
+	/// `STENCIL_GPU_API`'s APIs: only theirs count, in its order, without
+	/// driver defaults.
 	forced:    Option<Apis>,
 	/// Integrated GPUs before discrete ones ([`GpuChoice::Integrated`]).
 	low_power: bool,
@@ -495,7 +526,8 @@ struct Policy {
 /// discrete GPUs come first (integrated ones with `low_power`), then other
 /// and virtual ones; ties go to the system's own API (Direct3D, Metal),
 /// then Vulkan, then GL, then the order given. With `policy.forced`
-/// (`WGPU_BACKEND`) only adapters of its APIs count, in that order.
+/// (`STENCIL_GPU_API`) only adapters of its APIs count, and ties go to them
+/// in its order.
 /// Otherwise, with `policy.linux`, a first Vulkan adapter on an Intel
 /// integrated GPU gives way to the first hardware GL adapter of an Intel
 /// GPU, and NVK on a Kepler GPU to the first hardware GL adapter; Vulkan
@@ -512,7 +544,10 @@ fn rank(adapters: &[gpu::AdapterInfo], policy: Policy) -> Vec<(usize, Reason)> {
 		.collect();
 	order.sort_by_key(|&at| {
 		let info = &adapters[at];
-		(!hardware(info), device_order(info.kind, policy.low_power), api_order(info.api))
+		let api = policy
+			.forced
+			.map_or_else(|| api_order(info.api), |forced| forced.place(info.api));
+		(!hardware(info), device_order(info.kind, policy.low_power), api)
 	});
 	let Some(&top) = order.first() else {
 		return Vec::new();
@@ -790,7 +825,7 @@ impl Gpu {
 	/// Otherwise a hardware adapter beats a software one (WARP on Windows,
 	/// lavapipe or llvmpipe on Linux) on any API. On Linux an Intel
 	/// integrated GPU and a Kepler GPU under NVK draw with OpenGL rather than
-	/// Vulkan (`rank`), unless `WGPU_BACKEND` names the APIs. When an adapter
+	/// Vulkan (`rank`), unless `STENCIL_GPU_API` names the APIs. When an adapter
 	/// refuses a device, the next one in line opens.
 	///
 	/// # Errors
@@ -910,7 +945,7 @@ impl Gpu {
 				 CPU (on Linux, install Mesa's Vulkan driver for the GPU)"
 			);
 		}
-		// GL in place of Vulkan, where no driver default or `WGPU_BACKEND`
+		// GL in place of Vulkan, where no driver default or `STENCIL_GPU_API`
 		// chose it, is easy to land on by accident (no `libvulkan.so.1` on
 		// the loader's path, as on NixOS).
 		#[cfg(target_os = "linux")]
@@ -958,6 +993,20 @@ impl Gpu {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn with_options(options: GpuOptions) -> Result<Self, Error> {
 		pollster::block_on(Self::open_with_options(options))
+	}
+
+	/// [`Self::new`] on a device held to the three fragment-stage storage
+	/// arrays every adapter offers ([`gpu::Caps::fragment_storage`]), as
+	/// some OpenGL ES 3.1 devices come: its renderers bind no path store
+	/// and encode every path with the frame that draws it.
+	///
+	/// # Errors
+	/// As [`Self::open_with_options`].
+	#[cfg(all(test, not(target_arch = "wasm32")))]
+	pub(crate) fn without_path_store() -> Result<Self, Error> {
+		let mut gpu = Self::new()?;
+		gpu.device.limit_fragment_storage(3);
+		Ok(gpu)
 	}
 
 	/// Metal command buffers that hung the GPU in this process so far (ran
@@ -1016,7 +1065,7 @@ mod tests {
 		is_nvk_kepler, is_software, rank,
 	};
 
-	/// Linux's defaults with no `WGPU_BACKEND`, asking for high performance.
+	/// Linux's defaults with no `STENCIL_GPU_API`, asking for high performance.
 	const LINUX: Policy = Policy { forced: None, low_power: false, linux: true };
 
 	/// What an adapter reports, as [`rank`] reads it.
@@ -1080,11 +1129,24 @@ mod tests {
 		let forced = |names| Policy { forced: Apis::named(names), ..LINUX };
 		assert_eq!(rank(&adapters, forced("vulkan")), [(0, Reason::Forced)]);
 		assert_eq!(rank(&adapters, forced("gl")), [(1, Reason::Forced)]);
-		// Naming both drops the Intel default too.
+		// Naming both drops the Intel default too, and the list's order
+		// decides between the APIs of one GPU.
 		assert_eq!(rank(&adapters, forced("vulkan, gl")), [
 			(0, Reason::Forced),
 			(1, Reason::Fallback)
 		]);
+		assert_eq!(rank(&adapters, forced("gl,vulkan")), [
+			(1, Reason::Forced),
+			(0, Reason::Fallback)
+		]);
+		// The order picks the API, not the GPU: a discrete GPU's Vulkan beats
+		// an integrated GPU's GL named first.
+		let nvidia = adapter(Vulkan, Discrete, 0x10de, "NVIDIA GeForce RTX 5070");
+		let hybrid = [adapters[1].clone(), nvidia];
+		assert_eq!(rank(&hybrid, forced("gl,vulkan"))[0], (1, Reason::Forced));
+		// Only the APIs' own names count.
+		assert_eq!(Apis::named("vk, opengl, dx11, dx12"), None);
+		assert_eq!(Apis::named("d3d11").map(|apis| apis.contains(Direct3D11)), Some(true));
 		// A named API draws even on software.
 		let software = [mesa_software(Vulkan), adapters[1].clone()];
 		assert_eq!(rank(&software, forced("vulkan")), [(0, Reason::Forced)]);

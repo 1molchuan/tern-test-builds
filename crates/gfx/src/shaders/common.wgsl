@@ -3,7 +3,8 @@
 //
 // `SAMPLING` is replaced when the module is built: `center` for
 // single-sample targets, `sample` under MSAA, where the edge-coverage
-// varyings are evaluated (and shaded) per sample.
+// varyings are evaluated (and shaded) per sample. The module ends with
+// path_stored.wgsl or path_inline.wgsl (see `path_cov`).
 
 // Most UI draws clip to rounded rectangles only. The pathless pipelines set
 // both false so retained-path coverage and ShapeSet clips compile out; the
@@ -145,16 +146,6 @@ fn path_inside(winding: i32, evenodd: bool) -> f32 {
 	return select(select(0.0, 1.0, winding != 0), f32(abs(winding) % 2), evenodd);
 }
 
-// Rows of the paths the renderer keeps across frames (its path store); a
-// path encoded for one frame has its rows in `data` instead.
-@group(0) @binding(7) var<storage, read> stored_path_rows: array<vec4f>;
-fn path_row(at: u32, stored: bool) -> vec4f {
-	if stored {
-		return stored_path_rows[at];
-	}
-	return data[at];
-}
-
 // Fixed-size spatial bins bound fragment work to nearby geometry. Empty
 // interior bins require no edge reads at all. Near edges, integrate winding
 // rather than distance: intersecting/overlapping contours have no fake seams.
@@ -164,6 +155,11 @@ fn path_row(at: u32, stored: bool) -> vec4f {
 // one pass finds the nearest edge and the winding at the fragment; only a
 // fragment within reach of an edge goes over them again for the windings at
 // its 4x4 supersample.
+// A path's rows follow its two header rows in `data`, or lie in the
+// renderer's path store when the header names a row there (`info.w`):
+// `path_row` reads either, from the file that follows every module built on
+// this one (path_stored.wgsl, or path_inline.wgsl on a device without the
+// store's binding, where no header names one).
 fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 	let grid = data[base];
 	let info = data[base + 1u];

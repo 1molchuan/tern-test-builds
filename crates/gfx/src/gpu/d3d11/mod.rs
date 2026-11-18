@@ -83,7 +83,7 @@ pub use self::{
 };
 use super::{
 	backend::{Backend, Wait},
-	types::{Handles, InstanceDesc},
+	types::{Api, Handles, InstanceDesc},
 };
 
 /// The Direct3D 11 backend: Windows' [`Native`](super::Native).
@@ -146,14 +146,17 @@ fn adapters(validate: bool) -> Vec<Adapter> {
 
 /// Whether this process will draw with Direct3D 11, whose swapchains
 /// present through `DirectComposition` and so can be translucent, rather
-/// than with its OpenGL fallback, which presents only through a window's
-/// redirection surface (composited opaque): Direct3D 11 lists an adapter
-/// (with `validate`, as the device opening will) and `WGPU_BACKEND` names
-/// no OpenGL. Naming OpenGL beside Direct3D 11 answers no too, since an
-/// OpenGL hardware adapter then beats Direct3D 11's WARP. Answered before
-/// any device exists; the listing is the first device opening's.
+/// than with its Vulkan or OpenGL fallbacks, which present only through a
+/// window's redirection surface (composited opaque; Windows' Vulkan drivers
+/// offer no premultiplied swapchain): Direct3D 11 lists an adapter (with
+/// `validate`, as the device opening will) and `STENCIL_GPU_API` names
+/// neither Vulkan nor OpenGL. Naming one beside Direct3D 11 answers no too,
+/// since its hardware adapter then beats Direct3D 11's WARP. Answered
+/// before any device exists; the listing is the first device opening's.
 pub fn translucent_windows(validate: bool) -> bool {
-	!super::either::gl_named() && !listed(validate).1.is_empty()
+	let fallback_named = crate::named_apis()
+		.is_some_and(|named| named.contains(Api::Vulkan) || named.contains(Api::OpenGl));
+	!fallback_named && !listed(validate).1.is_empty()
 }
 
 /// Where FXC's output is kept between launches, once named.

@@ -1256,6 +1256,7 @@ impl Device {
 			} else {
 				1
 			},
+			fragment_storage: limits.max_per_stage_descriptor_storage_buffers,
 			timestamps: timestamp_bits > 0 && limits.timestamp_period > 0.0,
 			// Drivers compile pipelines on the calling thread, and do so
 			// thread-safely.

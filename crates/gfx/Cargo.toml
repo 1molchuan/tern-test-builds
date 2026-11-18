@@ -57,10 +57,11 @@ workspace = true
 
 [target.'cfg(windows)'.dependencies.naga]
 workspace = true
-features = ["hlsl-out", "glsl-out"]
+features = ["hlsl-out", "glsl-out", "spv-out"]
 
 # The Direct3D 11 backend (`gpu::d3d11`): Direct3D 11, DXGI,
-# DirectComposition and FXC's flags; the OpenGL backend's WGL layer.
+# DirectComposition and FXC's flags; the OpenGL backend's WGL layer; the
+# module handle the Vulkan backend's window surfaces name.
 [target.'cfg(windows)'.dependencies.windows]
 workspace = true
 
@@ -68,9 +69,9 @@ workspace = true
 workspace = true
 features = ["glsl-out", "spv-out"]
 
-# The Vulkan backend (`gpu::vulkan`): Vulkan itself, its loader opened at run
-# time.
-[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies.ash]
+# The Vulkan backend (`gpu::vulkan`): Vulkan itself, its loader
+# (`libvulkan`, `vulkan-1.dll`) opened at run time.
+[target.'cfg(any(target_os = "linux", target_os = "android", windows))'.dependencies.ash]
 workspace = true
 
 # The Vulkan backend: libxcb opened at run time for an X screen's root visual,

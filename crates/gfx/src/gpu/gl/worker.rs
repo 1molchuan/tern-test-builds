@@ -1327,6 +1327,13 @@ unsafe fn probe(gl: &glow::Context, version: Version) -> (Caps, Features) {
 			.get_parameter_i32(glow::MAX_TEXTURE_SIZE)
 			.min(gl.get_parameter_i32(glow::MAX_RENDERBUFFER_SIZE))
 			.max(1) as u32;
+		// The storage blocks a fragment shader reads are among its program's
+		// and each takes a binding point.
+		let fragment_storage = gl
+			.get_parameter_i32(glow::MAX_FRAGMENT_SHADER_STORAGE_BLOCKS)
+			.min(gl.get_parameter_i32(glow::MAX_COMBINED_SHADER_STORAGE_BLOCKS))
+			.min(gl.get_parameter_i32(glow::MAX_SHADER_STORAGE_BUFFER_BINDINGS))
+			.max(0) as u32;
 		let caps = Caps {
 			max_texture_size,
 			max_layers: gl.get_parameter_i32(glow::MAX_ARRAY_TEXTURE_LAYERS).max(1) as u32,
@@ -1337,6 +1344,7 @@ unsafe fn probe(gl: &glow::Context, version: Version) -> (Caps, Features) {
 			// nothing says it does.
 			transient_free: false,
 			max_anisotropy: anisotropy.min(f32::from(u16::MAX)) as u16,
+			fragment_storage,
 			timestamps: timer != Timer::None,
 			parallel_pipelines: false,
 		};

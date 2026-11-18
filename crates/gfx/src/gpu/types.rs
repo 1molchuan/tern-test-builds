@@ -846,6 +846,12 @@ pub struct Caps {
 	pub transient_free:     bool,
 	/// Most anisotropic taps of a sampler (1: none).
 	pub max_anisotropy:     u16,
+	/// Most read-only storage arrays ([`EntryKind::Storage`]) the fragment
+	/// stage of one pipeline reads: at least the three every adapter that
+	/// runs the renderer offers, in both stages. The renderer binds a
+	/// fourth, the rows of the paths it keeps across frames, only where
+	/// there are four.
+	pub fragment_storage:   u32,
 	/// Passes can write timestamps ([`Handles::Stopwatch`]).
 	pub timestamps:         bool,
 	/// Pipelines build faster in parallel than one after another.

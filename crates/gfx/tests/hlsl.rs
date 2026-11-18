@@ -56,18 +56,26 @@ const SPATIAL: &str = concat!(
 	include_str!("../src/shaders/filter_spatial.wgsl"),
 );
 const CUSTOM: &str = include_str!("../src/shaders/filter_custom.wgsl");
+/// What ends a module built on common.wgsl, as the renderer picks it for a
+/// device: `path_row` reading the path store's binding too, or (where
+/// fragment shaders read only three storage buffers) the frame's data alone.
+const PATH_ROWS: [(&str, &str); 2] = [
+	("stored paths", include_str!("../src/shaders/path_stored.wgsl")),
+	("inline paths", include_str!("../src/shaders/path_inline.wgsl")),
+];
 
 /// Every module, named, with its source as its crate builds it: the 2D
 /// renderer's modules (its own, registered paints and filters) start with
-/// its loop caps; `SAMPLING` is still to be replaced.
-fn modules() -> Vec<(&'static str, String)> {
+/// its loop caps, and those built on common.wgsl come once per
+/// [`PATH_ROWS`]; `SAMPLING` is still to be replaced.
+fn modules() -> Vec<(String, String)> {
 	let caps = limits::wgsl();
 	let filter = |head: &str, body: &str| format!("{caps}{head}\n{body}\n{CUSTOM}");
 	let field = format!(
 		"const MAX_FIELD_ANCHORS: u32 = 32u;\n{}",
 		include_str!("../../effects/src/gpu/field.wgsl")
 	);
-	let mut modules = vec![
+	let common = [
 		("prim", format!("{caps}{PRIM}{}", include_str!("../src/shaders/prim_paint.wgsl"))),
 		(
 			"composite",
@@ -77,20 +85,30 @@ fn modules() -> Vec<(&'static str, String)> {
 				include_str!("../src/shaders/composite.wgsl")
 			),
 		),
-		("filter", format!("{caps}{FILTER}\n{}", include_str!("../src/shaders/filter.wgsl"))),
-		("turbulence", include_str!("../src/shaders/turbulence.wgsl").to_owned()),
-		("model", include_str!("../../model/src/shaders/model.wgsl").to_owned()),
-		("model background", include_str!("../../model/src/shaders/background.wgsl").to_owned()),
 		("field paint", format!("{caps}{PRIM}{field}")),
 		("flux paint", format!("{caps}{PRIM}{}", include_str!("../../effects/src/gpu/flux.wgsl"))),
 		(
 			"perimeter paint",
 			format!("{caps}{PRIM}{}", include_str!("../../effects/src/gpu/perimeter.wgsl")),
 		),
+	];
+	let mut modules = Vec::new();
+	for (name, source) in &common {
+		for (rows_name, rows) in PATH_ROWS {
+			modules.push((format!("{name}, {rows_name}"), format!("{source}\n{rows}")));
+		}
+	}
+	for (name, source) in [
+		("filter", format!("{caps}{FILTER}\n{}", include_str!("../src/shaders/filter.wgsl"))),
+		("turbulence", include_str!("../src/shaders/turbulence.wgsl").to_owned()),
+		("model", include_str!("../../model/src/shaders/model.wgsl").to_owned()),
+		("model background", include_str!("../../model/src/shaders/background.wgsl").to_owned()),
 		("melt filter", filter(FILTER, include_str!("../../tern/src/view/melt.wgsl"))),
 		("monochrome filter", filter(FILTER, include_str!("../../tern/src/view/monochrome.wgsl"))),
 		("outline filter", filter(FILTER, include_str!("../../clawdi/src/render/outline.wgsl"))),
-	];
+	] {
+		modules.push((name.to_owned(), source));
+	}
 	for (name, body) in [
 		("lens filter", include_str!("../../effects/src/gpu/lens.wgsl")),
 		("ripple filter", include_str!("../../effects/src/gpu/ripple.wgsl")),
@@ -98,7 +116,7 @@ fn modules() -> Vec<(&'static str, String)> {
 		("warp filter", include_str!("../../effects/src/gpu/warp.wgsl")),
 		("dissolve filter", include_str!("../../effects/src/gpu/dissolve.wgsl")),
 	] {
-		modules.push((name, filter(SPATIAL, body)));
+		modules.push((name.to_owned(), filter(SPATIAL, body)));
 	}
 	modules
 }

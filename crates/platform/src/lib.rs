@@ -537,8 +537,8 @@ pub struct WindowOptions {
 	/// window keeps its redirection surface (no `WS_EX_NOREDIRECTIONBITMAP`),
 	/// which DWM composites opaque, and `background` fills it until the first
 	/// frame; `stencil-window` sets it on every window of a process that
-	/// draws with OpenGL (`stencil_gfx::translucent_windows`), whose
-	/// swapchains present only through that surface. Other hosts read it
+	/// draws with Vulkan or OpenGL (`stencil_gfx::translucent_windows`),
+	/// whose swapchains present only through that surface. Other hosts read it
 	/// only through [`Self::translucent`].
 	pub opaque:           bool,
 	/// Stacking level (macOS; Linux and Windows: see [`Level`]).

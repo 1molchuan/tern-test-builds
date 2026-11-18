@@ -7,6 +7,13 @@
 //! (`platform`): a display opened once per adapter, the context current on
 //! the device's thread, and window surfaces.
 //!
+//! A context runs the renderer when vertex and fragment shaders each read
+//! three storage blocks; OpenGL ES 3.1 leaves the vertex stage's to the
+//! driver. Where fragment shaders read no fourth, as on some OpenGL ES 3.1
+//! phones ([`Caps::fragment_storage`](super::Caps::fragment_storage)), the
+//! renderer encodes every path with the frame that draws it instead of
+//! keeping its rows in a buffer of their own.
+//!
 //! # Shape
 //!
 //! A GL context is current on one thread at a time, and the renderer
@@ -139,11 +146,12 @@ impl GlAdapter {
 			let renderer = gl.get_parameter_string(glow::RENDERER);
 			let version = gl.get_parameter_string(glow::VERSION);
 			let parsed = Version::parse(&version).filter(|v| v.runs_renderer());
-			// Storage arrays: three in the vertex stage and four in the
-			// fragment stage of the main pipelines, four in a program
-			// (OpenGL ES 3.1 guarantees the vertex stage none).
+			// Storage arrays: the main pipelines read three in each stage,
+			// the same three in a program (OpenGL ES 3.1 guarantees the
+			// vertex stage none). Their fragment stage reads a fourth only
+			// where the device has it (`Caps::fragment_storage`).
 			let storage = [
-				gl.get_parameter_i32(glow::MAX_VERTEX_SHADER_STORAGE_BLOCKS) + 1,
+				gl.get_parameter_i32(glow::MAX_VERTEX_SHADER_STORAGE_BLOCKS),
 				gl.get_parameter_i32(glow::MAX_FRAGMENT_SHADER_STORAGE_BLOCKS),
 				gl.get_parameter_i32(glow::MAX_COMBINED_SHADER_STORAGE_BLOCKS),
 				gl.get_parameter_i32(glow::MAX_SHADER_STORAGE_BUFFER_BINDINGS),
@@ -152,7 +160,7 @@ impl GlAdapter {
 			.min()
 			.unwrap_or(0);
 			match parsed {
-				Some(parsed) if storage >= 4 => {
+				Some(parsed) if storage >= 3 => {
 					Some(info::adapter(&vendor, &renderer, &version, parsed.es))
 				},
 				_ => {

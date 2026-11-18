@@ -315,6 +315,9 @@ pub struct Surface {
 	core:      Arc<Core>,
 	handle:    Arc<SurfaceHandle>,
 	swapchain: Option<Arc<Swapchain>>,
+	/// Configured while the window had no area (a minimized Win32 window's
+	/// surface extent is 0 by 0): no swapchain can exist until it has one.
+	hidden:    bool,
 }
 
 impl std::fmt::Debug for Surface {
@@ -367,6 +370,20 @@ pub unsafe fn surface(core: &Arc<Core>, target: SurfaceTarget) -> Result<Surface
 			// SAFETY: the caller keeps the window alive.
 			unsafe { loader.create_android_surface(&info, None) }
 		},
+		#[cfg(windows)]
+		SurfaceTarget::Hwnd(hwnd) => {
+			use windows::{Win32::System::LibraryLoader::GetModuleHandleW, core::PCWSTR};
+			let loader = instance.win32.as_ref().ok_or_else(unsupported)?;
+			// SAFETY: a null name asks for the process's own module, which
+			// lives as long as the process.
+			let module = unsafe { GetModuleHandleW(PCWSTR::null()) }
+				.map_err(|e| Error::CreateSurface(format!("GetModuleHandleW: {e}")))?;
+			let info = vk::Win32SurfaceCreateInfoKHR::default()
+				.hinstance(module.0 as vk::HINSTANCE)
+				.hwnd(hwnd.get());
+			// SAFETY: the caller keeps the window alive.
+			unsafe { loader.create_win32_surface(&info, None) }
+		},
 	}
 	.map_err(|e| Error::CreateSurface(format!("vkCreate*SurfaceKHR: {e}")))?;
 	let handle = Arc::new(SurfaceHandle { core: Arc::clone(core), raw });
@@ -377,7 +394,7 @@ pub unsafe fn surface(core: &Arc<Core>, target: SurfaceTarget) -> Result<Surface
 	if !matches!(supported, Ok(true)) || core.swapchain.is_none() {
 		return Err(Error::CreateSurface("the device's queue cannot present to it".to_owned()));
 	}
-	Ok(Surface { core: Arc::clone(core), handle, swapchain: None })
+	Ok(Surface { core: Arc::clone(core), handle, swapchain: None, hidden: false })
 }
 
 /// The contract's pacing of a present mode.
@@ -415,7 +432,23 @@ pub fn composite_alpha(
 		.unwrap_or(A::OPAQUE)
 }
 
+/// Whether a surface whose largest extent is `max` shows nowhere: a
+/// minimized Win32 window's is 0 by 0, and no swapchain can have it.
+pub const fn hidden(max: vk::Extent2D) -> bool {
+	max.width == 0 || max.height == 0
+}
+
 impl Surface {
+	/// The largest swapchain extent the surface takes now.
+	fn area(&self) -> Option<vk::Extent2D> {
+		let surfaces = self.core.instance.surface.as_ref()?;
+		let (physical, raw) = (self.core.physical, self.handle.raw);
+		// SAFETY: the surface and physical device are live.
+		unsafe { surfaces.get_physical_device_surface_capabilities(physical, raw) }
+			.ok()
+			.map(|capabilities| capabilities.max_image_extent)
+	}
+
 	/// A semaphore for an acquire.
 	fn semaphore(&self, state: &mut SwapState) -> Result<vk::Semaphore, vk::Result> {
 		if let Some(semaphore) = state.free.pop() {
@@ -476,11 +509,16 @@ impl backend::Surface<Vulkan> for Surface {
 				caps.pacings.push(pacing);
 			}
 		}
-		caps.translucent = capabilities.is_ok_and(|capabilities| {
-			capabilities
-				.supported_composite_alpha
-				.contains(vk::CompositeAlphaFlagsKHR::PRE_MULTIPLIED)
-		});
+		// Windows' drivers present through the window's redirection surface,
+		// which DWM composites opaque, and offer only opaque swapchains
+		// there as a rule; the host made the window opaque anyway
+		// (`translucent_windows`), so no driver's claim is taken.
+		caps.translucent = !cfg!(windows)
+			&& capabilities.is_ok_and(|capabilities| {
+				capabilities
+					.supported_composite_alpha
+					.contains(vk::CompositeAlphaFlagsKHR::PRE_MULTIPLIED)
+			});
 		caps
 	}
 
@@ -504,6 +542,17 @@ impl backend::Surface<Vulkan> for Surface {
 			Pacing::Immediate => vk::PresentModeKHR::IMMEDIATE,
 		};
 		let (min, max) = (capabilities.min_image_extent, capabilities.max_image_extent);
+		if hidden(max) {
+			// The window shows nowhere: acquires answer `Occluded` until it
+			// has an area again, then `Outdated` so it is configured anew.
+			if let Some(old) = self.swapchain.take() {
+				let held = old.take_held();
+				core.consume(&old, held);
+			}
+			self.hidden = true;
+			return Ok(());
+		}
+		self.hidden = false;
 		let extent = vk::Extent2D {
 			width:  config.size[0].clamp(min.width, max.width.max(min.width)),
 			height: config.size[1].clamp(min.height, max.height.max(min.height)),
@@ -588,6 +637,13 @@ impl backend::Surface<Vulkan> for Surface {
 	}
 
 	fn acquire(&mut self) -> Acquired<Drawable> {
+		if self.hidden {
+			return if self.area().is_some_and(hidden) {
+				Acquired::Occluded
+			} else {
+				Acquired::Outdated
+			};
+		}
 		let Some(swapchain) = self.swapchain.clone() else {
 			return Acquired::Outdated;
 		};
@@ -671,9 +727,18 @@ impl backend::Surface<Vulkan> for Surface {
 
 #[cfg(test)]
 mod tests {
-	use ash::vk::CompositeAlphaFlagsKHR as A;
+	use ash::vk::{CompositeAlphaFlagsKHR as A, Extent2D};
 
-	use super::{composite_alpha, image_count};
+	use super::{composite_alpha, hidden, image_count};
+
+	#[test]
+	fn a_window_without_area_takes_no_swapchain() {
+		assert!(hidden(Extent2D { width: 0, height: 0 }));
+		assert!(hidden(Extent2D { width: 640, height: 0 }));
+		assert!(!hidden(Extent2D { width: 1, height: 1 }));
+		// Wayland leaves the size to the swapchain, up to the device's limit.
+		assert!(!hidden(Extent2D { width: 16384, height: 16384 }));
+	}
 
 	#[test]
 	fn latency_is_the_images_waiting_beside_the_one_drawn() {

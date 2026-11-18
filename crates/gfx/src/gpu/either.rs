@@ -1,8 +1,10 @@
 //! Two backends behind one: [`Either`] is the backend of targets where the
-//! adapter decides the API (Vulkan or OpenGL on Linux and Android,
-//! Direct3D 11 or OpenGL on Windows). Its adapters are both backends', its
-//! device is the one that opened, and every resource and call goes to that
-//! device's backend.
+//! adapter decides the API (Vulkan or OpenGL on Linux and Android). Pairs
+//! nest: Windows draws with Direct3D 11, Vulkan or OpenGL, a pair whose
+//! second backend is the pair of the other two. Its adapters are both
+//! backends' (on Windows, the fallbacks' only when needed: [`Listing`]),
+//! its device is the one that opened, and every resource and call goes to
+//! that device's backend.
 
 use std::{ops::Range, sync::Arc};
 
@@ -15,6 +17,7 @@ use super::{
 		SurfaceTarget, TextureCopy, TextureDesc, TextureWrite,
 	},
 };
+use crate::{Apis, gpu::Api};
 
 /// A value of one of two backends, or (as a [`Backend`]) the two of them.
 #[derive(Clone, Copy, Debug)]
@@ -25,14 +28,109 @@ pub enum Either<A, B> {
 	B(B),
 }
 
-/// Whether `WGPU_BACKEND` names OpenGL (`gl`, `gles` or `opengl` in its
-/// comma list).
-pub(super) fn gl_named() -> bool {
-	std::env::var("WGPU_BACKEND").is_ok_and(|names| {
-		names
-			.split(',')
-			.any(|name| matches!(name.trim().to_ascii_lowercase().as_str(), "gl" | "gles" | "opengl"))
-	})
+/// The APIs a backend draws with, known before it lists adapters (which
+/// loads drivers): what a pair matches `STENCIL_GPU_API` against.
+pub trait Draws {
+	/// Whether it draws with `api`.
+	fn draws(api: Api) -> bool;
+}
+
+/// A backend that can be either side of an [`Either`].
+pub trait Pairable: Backend + Draws {}
+impl<T: Backend + Draws> Pairable for T {}
+
+impl<A: Draws, B: Draws> Draws for Either<A, B> {
+	fn draws(api: Api) -> bool {
+		A::draws(api) || B::draws(api)
+	}
+}
+
+#[cfg(windows)]
+impl Draws for super::d3d11::Direct3D11 {
+	fn draws(api: Api) -> bool {
+		api == Api::Direct3D11
+	}
+}
+
+#[cfg(any(target_os = "linux", target_os = "android", windows))]
+impl Draws for super::vulkan::Vulkan {
+	fn draws(api: Api) -> bool {
+		api == Api::Vulkan
+	}
+}
+
+#[cfg(any(target_os = "linux", target_os = "android", windows))]
+impl Draws for super::gl::Gl {
+	fn draws(api: Api) -> bool {
+		api.is_gl()
+	}
+}
+
+#[cfg(test)]
+impl Draws for super::trace::Trace {
+	fn draws(_: Api) -> bool {
+		false
+	}
+}
+
+/// Every API, for asking a backend which it draws with.
+const APIS: [Api; 6] =
+	[Api::Metal, Api::Direct3D11, Api::Vulkan, Api::OpenGl, Api::OpenGlEs, Api::WebGpu];
+
+/// Whether `named` (`STENCIL_GPU_API`'s APIs) names an API of a backend
+/// that `draws` with it.
+fn names(named: Option<Apis>, draws: fn(Api) -> bool) -> bool {
+	named.is_some_and(|named| APIS.into_iter().any(|api| draws(api) && named.contains(api)))
+}
+
+/// Which of a pair's two backends list adapters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Listing {
+	/// Both: on Linux and Android the adapter decides the API, and the ranking
+	/// sees every adapter of both.
+	Both,
+	/// The second only where the first lists none: Windows draws with the
+	/// system's own API (Direct3D 11), then Vulkan, then OpenGL, and a launch
+	/// that draws with the first never loads the others' drivers.
+	Fallback,
+	/// Those `STENCIL_GPU_API` names, whether the first and whether the
+	/// second (Windows).
+	Named(bool, bool),
+}
+
+impl Listing {
+	/// The listing of a pair of `first` and `second` (their [`Draws::draws`])
+	/// on Windows (`fallback`) or elsewhere, `named` being the APIs
+	/// `STENCIL_GPU_API` names.
+	fn of(
+		fallback: bool,
+		named: Option<Apis>,
+		first: fn(Api) -> bool,
+		second: fn(Api) -> bool,
+	) -> Self {
+		if !fallback {
+			return Self::Both;
+		}
+		match (names(named, first), names(named, second)) {
+			(false, false) => Self::Fallback,
+			(first, second) => Self::Named(first, second),
+		}
+	}
+
+	/// Whether the first backend lists.
+	const fn first(self) -> bool {
+		!matches!(self, Self::Named(false, _))
+	}
+
+	/// Whether the second backend lists, the first having listed `listed`
+	/// adapters.
+	const fn second(self, listed: usize) -> bool {
+		match self {
+			Self::Both => true,
+			Self::Fallback => listed == 0,
+			Self::Named(_, second) => second,
+		}
+	}
 }
 
 /// Every resource a device is handed was made by that device, so by its
@@ -76,7 +174,7 @@ impl<A: Backend, B: Backend> Handles for Either<A, B> {
 	type Texture = Either<A::Texture, B::Texture>;
 }
 
-impl<A: Backend, B: Backend> Backend for Either<A, B> {
+impl<A: Pairable, B: Pairable> Backend for Either<A, B> {
 	type Adapter = Either<A::Adapter, B::Adapter>;
 	type Bindings = Either<A::Bindings, B::Bindings>;
 	type Commands = Either<A::Commands, B::Commands>;
@@ -85,17 +183,17 @@ impl<A: Backend, B: Backend> Backend for Either<A, B> {
 	type Pipeline = Either<A::Pipeline, B::Pipeline>;
 	type Surface = Either<A::Surface, B::Surface>;
 
-	/// The first backend's adapters, then the second's. On Windows the
-	/// second (OpenGL) is Direct3D 11's fallback: listed only where the
-	/// first lists none or `WGPU_BACKEND` names `gl`, so a launch that draws
-	/// with Direct3D 11 never loads an OpenGL driver. (This module's own
-	/// tests list both.)
+	/// The first backend's adapters, then the second's, as the pair's
+	/// [`Listing`] says. (This module's own tests list both.)
 	fn adapters(desc: InstanceDesc) -> Wait<'static, Vec<Self::Adapter>> {
 		Box::pin(async move {
-			let mut adapters: Vec<Self::Adapter> =
-				A::adapters(desc).await.into_iter().map(Either::A).collect();
-			let fallback_only = cfg!(all(windows, not(test)));
-			if !fallback_only || adapters.is_empty() || gl_named() {
+			let fallback = cfg!(all(windows, not(test)));
+			let listing = Listing::of(fallback, crate::named_apis(), A::draws, B::draws);
+			let mut adapters: Vec<Self::Adapter> = Vec::new();
+			if listing.first() {
+				adapters.extend(A::adapters(desc).await.into_iter().map(Either::A));
+			}
+			if listing.second(adapters.len()) {
 				adapters.extend(B::adapters(desc).await.into_iter().map(Either::B));
 			}
 			adapters
@@ -103,7 +201,7 @@ impl<A: Backend, B: Backend> Backend for Either<A, B> {
 	}
 }
 
-impl<A: Backend, B: Backend> Adapter<Either<A, B>> for Either<A::Adapter, B::Adapter> {
+impl<A: Pairable, B: Pairable> Adapter<Either<A, B>> for Either<A::Adapter, B::Adapter> {
 	fn info(&self) -> &AdapterInfo {
 		match self {
 			Self::A(adapter) => adapter.info(),
@@ -210,7 +308,7 @@ macro_rules! each {
 	};
 }
 
-impl<A: Backend, B: Backend> Device<Either<A, B>> for Either<A::Device, B::Device> {
+impl<A: Pairable, B: Pairable> Device<Either<A, B>> for Either<A::Device, B::Device> {
 	fn caps(&self) -> Caps {
 		each!(self, device => device.caps(), device.caps())
 	}
@@ -384,7 +482,7 @@ impl<A: Backend, B: Backend> Device<Either<A, B>> for Either<A::Device, B::Devic
 	}
 }
 
-impl<A: Backend, B: Backend> Commands<Either<A, B>> for Either<A::Commands, B::Commands> {
+impl<A: Pairable, B: Pairable> Commands<Either<A, B>> for Either<A::Commands, B::Commands> {
 	fn begin_pass(&mut self, desc: &PassDesc<'_, Either<A, B>>) {
 		each!(self, commands =>
 			commands.begin_pass(&pass_a(desc)),
@@ -456,7 +554,7 @@ impl<A: Stopwatch, B: Stopwatch> Stopwatch for Either<A, B> {
 	}
 }
 
-impl<A: Backend, B: Backend> Surface<Either<A, B>> for Either<A::Surface, B::Surface> {
+impl<A: Pairable, B: Pairable> Surface<Either<A, B>> for Either<A::Surface, B::Surface> {
 	fn caps(&self) -> SurfaceCaps {
 		each!(self, surface => surface.caps(), surface.caps())
 	}
@@ -470,7 +568,7 @@ impl<A: Backend, B: Backend> Surface<Either<A, B>> for Either<A::Surface, B::Sur
 	}
 }
 
-impl<A: Backend, B: Backend> Drawable<Either<A, B>> for Either<A::Drawable, B::Drawable> {
+impl<A: Pairable, B: Pairable> Drawable<Either<A, B>> for Either<A::Drawable, B::Drawable> {
 	fn texture(&self) -> Either<A::Texture, B::Texture> {
 		each!(self, drawable => Either::A(drawable.texture()), Either::B(drawable.texture()))
 	}
@@ -478,11 +576,85 @@ impl<A: Backend, B: Backend> Drawable<Either<A, B>> for Either<A::Drawable, B::D
 
 #[cfg(test)]
 mod tests {
-	use super::Either;
-	use crate::gpu::{
-		Adapter, Format, InstanceDesc, Load, PassDesc, TextureDesc, Uses,
-		trace::{Call, Trace},
+	use super::{Draws, Either, Listing};
+	use crate::{
+		Apis,
+		gpu::{
+			Adapter, Api, Format, InstanceDesc, Load, PassDesc, TextureDesc, Uses,
+			trace::{Call, Trace},
+		},
 	};
+
+	/// Stand-ins for Windows' three backends.
+	struct D3d;
+	struct Vk;
+	struct Gl;
+
+	impl Draws for D3d {
+		fn draws(api: Api) -> bool {
+			api == Api::Direct3D11
+		}
+	}
+
+	impl Draws for Vk {
+		fn draws(api: Api) -> bool {
+			api == Api::Vulkan
+		}
+	}
+
+	impl Draws for Gl {
+		fn draws(api: Api) -> bool {
+			api.is_gl()
+		}
+	}
+
+	/// The listings of Windows' outer pair (Direct3D 11 and the fallbacks)
+	/// and inner pair (Vulkan and OpenGL) for `STENCIL_GPU_API=names`.
+	fn windows(names: Option<&str>) -> (Listing, Listing) {
+		let named = names.and_then(Apis::named);
+		(
+			Listing::of(true, named, D3d::draws, Either::<Vk, Gl>::draws),
+			Listing::of(true, named, Vk::draws, Gl::draws),
+		)
+	}
+
+	#[test]
+	fn windows_lists_its_fallbacks_only_where_those_before_list_none() {
+		let (outer, inner) = windows(None);
+		assert!(outer.first() && !outer.second(1) && outer.second(0));
+		// No Direct3D 11 adapter: Vulkan, and OpenGL only without Vulkan.
+		assert!(inner.first() && !inner.second(2) && inner.second(0));
+		// A list naming nothing this system draws with changes nothing.
+		assert_eq!(windows(Some("metal")), (outer, inner));
+	}
+
+	#[test]
+	fn a_named_api_is_listed_alone_and_unnamed_drivers_stay_unloaded() {
+		let (outer, inner) = windows(Some("vulkan"));
+		assert!(!outer.first() && outer.second(0));
+		assert!(inner.first() && !inner.second(0));
+		let (outer, inner) = windows(Some("gl"));
+		assert!(!outer.first() && outer.second(0));
+		assert!(!inner.first() && inner.second(0));
+		// Direct3D 11 beside a fallback: both, whatever Direct3D 11 lists.
+		let (outer, inner) = windows(Some("d3d11,vulkan"));
+		assert!(outer.first() && outer.second(3));
+		assert!(inner.first() && !inner.second(0));
+		let (outer, _) = windows(Some("d3d11"));
+		assert!(outer.first() && !outer.second(0));
+	}
+
+	#[test]
+	fn linux_and_android_list_both_backends_always() {
+		let named = Apis::named("gl");
+		for listing in [
+			Listing::of(false, None, Vk::draws, Gl::draws),
+			Listing::of(false, named, Vk::draws, Gl::draws),
+		] {
+			assert_eq!(listing, Listing::Both);
+			assert!(listing.first() && listing.second(2));
+		}
+	}
 
 	#[test]
 	fn a_device_of_either_backend_takes_every_call_itself() {

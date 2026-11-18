@@ -386,7 +386,7 @@ impl FrameBuf {
 }
 
 fn make_main_bind(device: &gpu::Device, sh: &Shared, buf: &FrameBuf) -> gpu::Bindings {
-	device.bindings(&sh.pipes.main_layout, 0, &[
+	let binds = [
 		buf.binding(Region::Globals, Some(size_of::<Globals>() as u64)),
 		buf.binding(Region::Prims, None),
 		buf.binding(Region::Comps, None),
@@ -394,8 +394,14 @@ fn make_main_bind(device: &gpu::Device, sh: &Shared, buf: &FrameBuf) -> gpu::Bin
 		Bind::Texture(sh.atlas.mono()),
 		Bind::Texture(sh.atlas.color()),
 		Bind::Sampler(&sh.pipes.sampler),
-		sh.path_store.binding(),
-	])
+		// On a device whose group ends before the path store's rows, a
+		// bind that is left out.
+		sh.path_store
+			.binding()
+			.unwrap_or_else(|| buf.binding(Region::Data, None)),
+	];
+	let entries = crate::renderer::main_entries(device);
+	device.bindings(&sh.pipes.main_layout, 0, &binds[..entries])
 }
 
 fn make_filter_bind(device: &gpu::Device, sh: &Shared, buf: &FrameBuf) -> gpu::Bindings {

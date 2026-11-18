@@ -120,13 +120,11 @@ fn adapter(answer: JsValue) -> Option<Adapter> {
 	}
 	let raw: GpuAdapter = answer.unchecked_into();
 	let limits = raw.limits();
-	// The renderer reads four storage arrays in each stage; core WebGPU
-	// offers eight, compatibility-mode adapters split the limit per stage
-	// and may offer none to vertices.
-	let storage = STORAGE_LIMITS
-		.into_iter()
-		.filter_map(|name| limit(&limits, name))
-		.fold(f64::INFINITY, f64::min);
+	// The renderer reads three storage arrays in each stage (a fourth in
+	// the fragment stage where the device has it); core WebGPU offers
+	// eight, compatibility-mode adapters split the limit per stage and may
+	// offer none to vertices.
+	let storage = fewest(&limits, STORAGE_LIMITS);
 	if storage < STORAGE_PER_STAGE {
 		tracing::debug!(storage, "skipping a WebGPU adapter with too few storage buffers");
 		return None;
@@ -179,6 +177,15 @@ fn limit(limits: &Object, name: &str) -> Option<f64> {
 		.and_then(|value| value.as_f64())
 }
 
+/// The least of the limits `names` of `limits` the browser knows; infinite
+/// when it knows none.
+fn fewest<'a>(limits: &Object, names: impl IntoIterator<Item = &'a str>) -> f64 {
+	names
+		.into_iter()
+		.filter_map(|name| limit(limits, name))
+		.fold(f64::INFINITY, f64::min)
+}
+
 /// What a thrown or rejected JavaScript value says.
 fn message(error: &JsValue) -> String {
 	if let Some(error) = error.dyn_ref::<js_sys::Error>() {
@@ -215,16 +222,20 @@ pub struct Adapter {
 }
 
 /// Storage buffers the renderer reads in each of the vertex and fragment
-/// stages.
-const STORAGE_PER_STAGE: f64 = 4.0;
+/// stages on every device; its fragment stages read one more where
+/// [`Caps::fragment_storage`] has room for it.
+const STORAGE_PER_STAGE: f64 = 3.0;
 
 /// The limits on storage buffers per stage: the one of core WebGPU and the
 /// per-stage ones of compatibility mode, where the browser has them.
 const STORAGE_LIMITS: [&str; 3] = [
 	"maxStorageBuffersPerShaderStage",
-	"maxStorageBuffersInVertexStage",
 	"maxStorageBuffersInFragmentStage",
+	"maxStorageBuffersInVertexStage",
 ];
+
+/// The [`STORAGE_LIMITS`] that bound a fragment stage.
+const FRAGMENT_STORAGE_LIMITS: [&str; 2] = [STORAGE_LIMITS[0], STORAGE_LIMITS[1]];
 
 /// The limits the renderer raises from WebGPU's defaults to the adapter's,
 /// besides [`STORAGE_LIMITS`]. Each is requested only where the adapter
@@ -404,6 +415,8 @@ impl Device {
 			// WebGPU has no memoryless attachments.
 			transient_free: false,
 			max_anisotropy: map::MAX_ANISOTROPY,
+			// The device was asked for all its adapter offers.
+			fragment_storage: fewest(&limits, FRAGMENT_STORAGE_LIMITS) as u32,
 			timestamps,
 			parallel_pipelines: false,
 		};

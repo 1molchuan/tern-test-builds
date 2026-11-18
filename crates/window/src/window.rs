@@ -386,8 +386,8 @@ pub fn open_app<A: crate::App>(
 
 /// `options` as this process can show the window: on Windows, a
 /// translucent window (a material, bare chrome) of a process that draws
-/// with OpenGL is [`opaque`](WindowOptions::opaque), since OpenGL presents
-/// only through the window's redirection surface
+/// with Vulkan or OpenGL is [`opaque`](WindowOptions::opaque), since they
+/// present only through the window's redirection surface
 /// ([`stencil_ui::gfx::translucent_windows`]; asked only for translucent
 /// windows, so others never wait for it). Elsewhere, and with Direct3D 11,
 /// as given.
@@ -395,7 +395,7 @@ pub fn open_app<A: crate::App>(
 pub(crate) fn shown(options: &WindowOptions) -> WindowOptions {
 	#[cfg(windows)]
 	if options.translucent() && !stencil_ui::gfx::translucent_windows() {
-		tracing::info!("drawing with OpenGL: the window is opaque, without its material");
+		tracing::info!("drawing with Vulkan or OpenGL: the window is opaque, without its material");
 		return WindowOptions { opaque: true, ..options.clone() };
 	}
 	options.clone()

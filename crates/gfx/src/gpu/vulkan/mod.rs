@@ -1,4 +1,5 @@
-//! The Vulkan backend (Linux and Android), on the system's loader through
+//! The Vulkan backend (Linux, Android, and Windows where Direct3D 11 lists no
+//! adapter or `STENCIL_GPU_API` names it), on the system's loader through
 //! `ash`, shaped for tile-based GPUs first.
 //!
 //! - **Recording is the encoding.** A [`Commands`] owns a command pool and its

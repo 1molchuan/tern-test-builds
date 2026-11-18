@@ -4,12 +4,18 @@
 //! [`Device`] makes resources and takes submissions; [`Commands`] records
 //! passes and copies for it; [`Surface`] hands out the [`Drawable`]s frames
 //! are presented in. Each target draws through one API, [`Native`]: Metal
-//! on Apple systems, Direct3D 11 or OpenGL on Windows, Vulkan or OpenGL on
-//! Linux and Android (picked per adapter, [`Either`]) and WebGPU in the
-//! browser. Each
-//! implements [`backend::Backend`], whose module states the conventions all
-//! of them share. Shaders are WGSL everywhere, translated by naga off the
-//! web ([`shader`]).
+//! on Apple systems, Direct3D 11, Vulkan or OpenGL on Windows, Vulkan or
+//! OpenGL on Linux and Android (picked per adapter, [`Either`]) and WebGPU
+//! in the browser. Each implements [`backend::Backend`], whose module
+//! states the conventions all of them share. Shaders are WGSL everywhere,
+//! translated by naga off the web ([`shader`]).
+//!
+//! A backend lists the adapters with what every pipeline of the renderer
+//! needs: among it, three read-only storage arrays in the vertex and in
+//! the fragment stage. What a device offers beyond that is in its
+//! [`Caps`], such as a fourth storage array in the fragment stage
+//! ([`Caps::fragment_storage`]), which the renderer does without where
+//! there is none.
 //!
 //! # Shape
 //!
@@ -69,7 +75,7 @@ pub mod d3d11;
 pub mod gl;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod metal;
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "android", windows))]
 pub mod vulkan;
 #[cfg(target_arch = "wasm32")]
 pub mod webgpu;
@@ -92,7 +98,7 @@ use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 
 #[cfg(any(target_os = "linux", target_os = "android", windows, test))]
-pub use self::either::Either;
+pub use self::either::{Draws, Either, Pairable};
 #[cfg(target_os = "linux")]
 pub use self::types::NativeDisplay;
 pub use self::{
@@ -110,10 +116,11 @@ pub use self::{
 /// The backend of this target: Metal.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub type Native = metal::Metal;
-/// The backends of this target: Direct3D 11, and OpenGL where Direct3D 11
-/// has no adapter that runs the renderer or `WGPU_BACKEND` asks for it.
+/// The backends of this target: Direct3D 11, then Vulkan, then OpenGL, each
+/// listed only where those before list no adapter that runs the renderer,
+/// unless `STENCIL_GPU_API` names the ones to list.
 #[cfg(windows)]
-pub type Native = Either<d3d11::Direct3D11, gl::Gl>;
+pub type Native = Either<d3d11::Direct3D11, Either<vulkan::Vulkan, gl::Gl>>;
 /// The backends of this target: Vulkan, and OpenGL where an adapter draws
 /// better with it or has no Vulkan driver.
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -221,6 +228,16 @@ impl<B: Backend> Device<B> {
 	#[must_use]
 	pub fn caps(&self) -> &Caps {
 		&self.0.caps
+	}
+
+	/// Holds the device to `most` fragment-stage storage arrays
+	/// ([`Caps::fragment_storage`]), for tests of what the renderer does on
+	/// a device that offers no more. Only a device nothing shares yet takes
+	/// it: what was built on it already went by the count it had.
+	#[cfg(all(test, not(target_arch = "wasm32")))]
+	pub(crate) fn limit_fragment_storage(&mut self, most: u32) {
+		let core = Arc::get_mut(&mut self.0).expect("nothing shares the device yet");
+		core.caps.fragment_storage = core.caps.fragment_storage.min(most);
 	}
 
 	/// The adapter it was opened on.

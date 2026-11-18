@@ -403,8 +403,9 @@ pub struct Raster {
 #[derive(Clone, Debug)]
 pub struct Pipelines {
 	/// The bindings of the primitive and composite pipelines: the pass
-	/// globals, the per-frame arrays, the glyph atlases and the sampler
-	/// ([`MAIN_GROUP`]), then the texture a draw samples
+	/// globals, the per-frame arrays, the glyph atlases, the sampler and,
+	/// where the device binds them, the kept paths' rows ([`MAIN_GROUP`],
+	/// [`main_entries`]), then the texture a draw samples
 	/// ([`TEXTURE_GROUP`]).
 	pub(crate) main_layout:   gpu::Layout,
 	/// The bindings of the filter pipelines: the pass's parameters, the
@@ -673,7 +674,8 @@ fn ms_since(start: web_time::Instant) -> f64 {
 /// Group 0 of the primitive and composite pipelines (`common.wgsl`): the
 /// pass globals at a dynamic offset, the primitive, composite and data
 /// arrays, the glyph atlases, the sampler and the rows of the paths kept
-/// across frames ([`crate::path::PathStore`]).
+/// across frames ([`crate::path::PathStore`]), which a device that does not
+/// bind them leaves out ([`main_entries`]).
 const MAIN_GROUP: [Entry; 8] = [
 	Entry {
 		binding: 0,
@@ -688,6 +690,13 @@ const MAIN_GROUP: [Entry; 8] = [
 	Entry { binding: 6, stages: Stages::Fragment, kind: EntryKind::Sampler },
 	Entry { stages: Stages::Fragment, ..storage(7) },
 ];
+
+/// How many entries of [`MAIN_GROUP`] the group has on `device`: all, or
+/// all but the last where its fragment stages read no storage array beside
+/// the three per-frame ones ([`crate::path::PathStore::supported`]).
+pub(crate) fn main_entries(device: &gpu::Device) -> usize {
+	MAIN_GROUP.len() - usize::from(!crate::path::PathStore::supported(device))
+}
 
 /// A group of one sampled texture: what a draw samples, a filter pass's
 /// source or its auxiliary texture. Every target, image and fragment canvas
@@ -749,10 +758,19 @@ fn shader(device: &gpu::Device, label: &str, src: &str) -> gpu::Shader {
 }
 
 /// A `common.wgsl`-based module for targets of `samples` samples: its
-/// `SAMPLING` interpolation is per sample under MSAA.
+/// `SAMPLING` interpolation is per sample under MSAA. `src` is followed by
+/// the `path_row` of `device`: the one reading the rows of the paths kept
+/// across frames where the main group binds them ([`main_entries`]), else
+/// the one reading every path from the frame's data.
 fn sampled_shader(device: &gpu::Device, label: &str, src: &str, samples: u32) -> gpu::Shader {
 	let sampling = if samples > 1 { "sample" } else { "center" };
-	let src = src.replace("SAMPLING", sampling);
+	let mut src = src.replace("SAMPLING", sampling);
+	src.push('\n');
+	src.push_str(if crate::path::PathStore::supported(device) {
+		include_str!("shaders/path_stored.wgsl")
+	} else {
+		include_str!("shaders/path_inline.wgsl")
+	});
 	shader(device, label, &src)
 }
 
@@ -808,8 +826,17 @@ impl Pipelines {
 	/// [`Self::sync_custom`].
 	pub(crate) fn new(device: &gpu::Device) -> Self {
 		let _span = tracing::debug_span!("pipelines").entered();
-		let main_layout = device
-			.layout(&LayoutDesc { label: "stencil main", groups: &[&MAIN_GROUP, &TEXTURE_GROUP] });
+		if !crate::path::PathStore::supported(device) {
+			tracing::info!(
+				fragment_storage = device.caps().fragment_storage,
+				"fragment shaders read too few storage buffers to keep paths on the gpu; encoding \
+				 them with each frame"
+			);
+		}
+		let main_layout = device.layout(&LayoutDesc {
+			label:  "stencil main",
+			groups: &[&MAIN_GROUP[..main_entries(device)], &TEXTURE_GROUP],
+		});
 		let filter_layout = device.layout(&LayoutDesc {
 			label:  "stencil filter",
 			groups: &[&FILTER_GROUP, &TEXTURE_GROUP, &TEXTURE_GROUP],

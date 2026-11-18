@@ -130,9 +130,9 @@ arrow-select = "60.1.0"
 # stencil-platform (macOS, Linux): `safeStorage` encryption with a key the
 # keychain (Secret Service on Linux) holds.
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
-# stencil-gfx (Linux, Android): the Vulkan backend (`gpu::vulkan`), with the
-# loader opened at run time (`loaded`) so a system without a Vulkan driver
-# still starts and draws with OpenGL.
+# stencil-gfx (Linux, Android, Windows): the Vulkan backend (`gpu::vulkan`),
+# with the loader opened at run time (`loaded`) so a system without a Vulkan
+# driver still starts and draws with another API.
 ash = "0.38.0"
 # stencil-encoding (its SIMD engines; every other member goes through it) and
 # tern-sdk, which stays standalone.

@@ -25,6 +25,13 @@ const SHAPES: &str = concat!(
 	"\n",
 );
 const COMMON: &str = include_str!("../src/shaders/common.wgsl");
+/// What ends a module built on common.wgsl, as the renderer picks it for a
+/// device: `path_row` reading the path store's binding too, or (where
+/// fragment shaders read only three storage buffers) the frame's data alone.
+const PATH_ROWS: [(&str, &str); 2] = [
+	("stored paths", include_str!("../src/shaders/path_stored.wgsl")),
+	("inline paths", include_str!("../src/shaders/path_inline.wgsl")),
+];
 /// The primitive shader with its built-in paints, as the renderer builds it.
 const PRIM: &str = concat!(
 	include_str!("../src/shaders/prim.wgsl"),
@@ -58,27 +65,99 @@ fn specialized_fragment_stages_read_both_overrides() {
 		),
 	];
 	for (name, src, fragments) in &modules {
-		let src = src.replace("SAMPLING", "center");
-		let module =
-			wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&src)));
-		for fs in *fragments {
-			let mut single = module.clone();
-			single
-				.entry_points
-				.retain(|ep| ep.stage == naga::ShaderStage::Fragment && ep.name == *fs);
-			assert_eq!(single.entry_points.len(), 1, "{name} has no fragment stage {fs}");
-			naga::compact::compact(&mut single, naga::compact::KeepUnused::No);
-			let read: Vec<&str> = single
-				.overrides
-				.iter()
-				.filter_map(|(_, o)| o.name.as_deref())
-				.collect();
-			for constant in ["RETAINED_PATHS", "SHAPE_CLIPS"] {
-				assert!(
-					read.contains(&constant),
-					"{name} {fs} doesn't read {constant} (reads {read:?})"
-				);
+		for (rows_name, rows) in PATH_ROWS {
+			let name = format!("{name}, {rows_name}");
+			let src = format!("{}\n{rows}", src.replace("SAMPLING", "center"));
+			let module =
+				wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&src)));
+			for fs in *fragments {
+				let mut single = module.clone();
+				single
+					.entry_points
+					.retain(|ep| ep.stage == naga::ShaderStage::Fragment && ep.name == *fs);
+				assert_eq!(single.entry_points.len(), 1, "{name} has no fragment stage {fs}");
+				naga::compact::compact(&mut single, naga::compact::KeepUnused::No);
+				let read: Vec<&str> = single
+					.overrides
+					.iter()
+					.filter_map(|(_, o)| o.name.as_deref())
+					.collect();
+				for constant in ["RETAINED_PATHS", "SHAPE_CLIPS"] {
+					assert!(
+						read.contains(&constant),
+						"{name} {fs} doesn't read {constant} (reads {read:?})"
+					);
+				}
 			}
+		}
+	}
+}
+
+/// The storage buffers the entry points of `stage` in `module` (named
+/// `name`) read, each by its `(group, binding)`.
+fn storage_read(
+	name: &str,
+	module: &naga::Module,
+	stage: naga::ShaderStage,
+) -> std::collections::BTreeSet<(u32, u32)> {
+	use naga::valid::{Capabilities, ValidationFlags, Validator};
+
+	let info = Validator::new(ValidationFlags::all(), Capabilities::default())
+		.validate(module)
+		.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+	let mut read = std::collections::BTreeSet::new();
+	for (index, point) in module.entry_points.iter().enumerate() {
+		if point.stage != stage {
+			continue;
+		}
+		let uses = info.get_entry_point(index);
+		for (handle, var) in module.global_variables.iter() {
+			if matches!(var.space, naga::AddressSpace::Storage { .. }) && !uses[handle].is_empty() {
+				read.extend(var.binding.as_ref().map(|at| (at.group, at.binding)));
+			}
+		}
+	}
+	read
+}
+
+/// The main modules read the storage buffers their layout binds on either
+/// kind of device: the three per-frame arrays in both stages and, only
+/// when built with the path store's `path_row`, the store's rows in
+/// fragment stages. A module reading those without their binding fails
+/// every pipeline of a device whose fragment shaders read three storage
+/// buffers (some OpenGL ES 3.1 phones).
+#[test]
+fn only_modules_built_with_the_path_store_read_its_binding() {
+	let caps = limits::wgsl();
+	let frame = [(0, 1), (0, 2), (0, 3)];
+	let store = (0, 7);
+	for (stored, (rows_name, rows)) in [true, false].into_iter().zip(PATH_ROWS) {
+		let modules = [
+			("prim", format!("{caps}{SHAPES}{COMMON}\n{PRIM}\n{rows}")),
+			(
+				"composite",
+				format!(
+					"{caps}{SHAPES}{COMMON}\n{}\n{rows}",
+					include_str!("../src/shaders/composite.wgsl")
+				),
+			),
+		];
+		for (name, src) in &modules {
+			let name = format!("{name}, {rows_name}");
+			let src = src.replace("SAMPLING", "center");
+			let module =
+				wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&src)));
+			let vertex = storage_read(&name, &module, naga::ShaderStage::Vertex);
+			let fragment = storage_read(&name, &module, naga::ShaderStage::Fragment);
+			assert!(
+				vertex.iter().all(|at| frame.contains(at)),
+				"{name}: vertex stages read {vertex:?}"
+			);
+			assert_eq!(fragment.contains(&store), stored, "{name}: fragment stages read {fragment:?}");
+			assert!(
+				fragment.iter().all(|at| *at == store || frame.contains(at)),
+				"{name}: fragment stages read {fragment:?}"
+			);
 		}
 	}
 }
@@ -86,15 +165,24 @@ fn specialized_fragment_stages_read_both_overrides() {
 #[test]
 fn every_entry_point_translates_to_glsl() {
 	let caps = limits::wgsl();
-	let modules = [
-		("prim", format!("{caps}{SHAPES}{COMMON}\n{PRIM}")),
+	let mut modules = Vec::new();
+	for (rows_name, rows) in PATH_ROWS {
+		modules.push((
+			format!("prim, {rows_name}"),
+			format!("{caps}{SHAPES}{COMMON}\n{PRIM}\n{rows}"),
+		));
+		modules.push((
+			format!("composite, {rows_name}"),
+			format!(
+				"{caps}{SHAPES}{COMMON}\n{}\n{rows}",
+				include_str!("../src/shaders/composite.wgsl")
+			),
+		));
+	}
+	modules.extend([
+		("filter".to_owned(), format!("{caps}{SHAPES}{FILTER}")),
 		(
-			"composite",
-			format!("{caps}{SHAPES}{COMMON}\n{}", include_str!("../src/shaders/composite.wgsl")),
-		),
-		("filter", format!("{caps}{SHAPES}{FILTER}")),
-		(
-			"custom filter",
+			"custom filter".to_owned(),
 			format!(
 				"{}\n{}\n{}",
 				include_str!("../src/shaders/filter_common.wgsl"),
@@ -102,8 +190,8 @@ fn every_entry_point_translates_to_glsl() {
 				include_str!("../src/shaders/filter_custom.wgsl"),
 			),
 		),
-		("turbulence", include_str!("../src/shaders/turbulence.wgsl").to_owned()),
-	];
+		("turbulence".to_owned(), include_str!("../src/shaders/turbulence.wgsl").to_owned()),
+	]);
 	let mut failures = Vec::new();
 	for (name, src) in &modules {
 		// Both interpolations the renderer substitutes: single-sample and MSAA.
