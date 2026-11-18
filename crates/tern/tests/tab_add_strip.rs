@@ -1,7 +1,7 @@
 //! The New tab button's block strip: a plain click on + opens a terminal
-//! tab; a secondary press stretches the strip out of it (+ turning into ×);
-//! × folds it without opening a tab; a block's icon opens that block in a
-//! tab of its own and folds the strip; dragged onto a pane's edge instead,
+//! tab; a secondary press stretches the strip out of it; a click on + then
+//! still opens a terminal tab, folding it; a block's icon opens that block
+//! in a tab of its own and folds the strip; dragged onto a pane's edge instead,
 //! it opens its block on that side of the pane, in the same tab.
 //!
 //! Headless ([`hermetic::session`]).
@@ -74,14 +74,14 @@ fn the_new_tab_button_opens_terminals_and_its_strip_opens_blocks() {
 	assert_eq!(count(&mut session, ".tb-add.open[aria-expanded=true]"), 1);
 	run(&mut session, "click .tb-add");
 	run(&mut session, "wait 400");
-	assert_eq!(count(&mut session, ".tb-blocks.open"), 0, "× folds the strip");
-	assert_eq!(tabs(&mut session), start + 1, "without opening a tab");
+	assert_eq!(count(&mut session, ".tb-blocks.open"), 0, "a click on + folds the strip");
+	assert_eq!(tabs(&mut session), start + 2, "and opens a tab");
 
 	run(&mut session, "click .tb-add right");
 	run(&mut session, "wait 400");
 	run(&mut session, "click .tb-blk[aria-label=Browser]");
 	run(&mut session, "wait 500");
-	assert_eq!(tabs(&mut session), start + 2, "a block's icon opens a tab");
+	assert_eq!(tabs(&mut session), start + 3, "a block's icon opens a tab");
 	assert_eq!(count(&mut session, ".tb-blocks.open"), 0, "and folds the strip");
 	assert_eq!(
 		count(&mut session, "input[aria-label=Address]"),
@@ -92,7 +92,7 @@ fn the_new_tab_button_opens_terminals_and_its_strip_opens_blocks() {
 	let [x, y, w, h] = rect(&mut session, ".tn-pane.on");
 	run(&mut session, "click .tb-add right");
 	run(&mut session, "wait 400");
-	run(&mut session, "hover .tb-blk[aria-label=Terminal]");
+	run(&mut session, "hover .tb-add");
 	run(&mut session, "down");
 	run(&mut session, &format!("move {} {}", x + w / 2.0, y + h / 2.0));
 	let (left, mid) = (x + w * 0.1, y + h / 2.0);
@@ -102,7 +102,7 @@ fn the_new_tab_button_opens_terminals_and_its_strip_opens_blocks() {
 	assert_eq!(dropped["op"], "copy");
 	run(&mut session, "drag-end copy");
 	run(&mut session, "wait 500");
-	assert_eq!(tabs(&mut session), start + 2, "a block dropped on a pane opens no tab");
+	assert_eq!(tabs(&mut session), start + 3, "a block dropped on a pane opens no tab");
 	assert_eq!(count(&mut session, ".tb-blocks.open"), 0, "and folds the strip");
 	let [term_x, _, term_w, _] = rect(&mut session, ".tn-pane.on");
 	let [address_x, ..] = rect(&mut session, "input[aria-label=Address]");

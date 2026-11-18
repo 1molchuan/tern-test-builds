@@ -103,6 +103,11 @@ html.lay-studio {
 	.tb-add {
 		margin-left: 4px;
 	}
+	/* its bar has no gap for the block strip to take back: overlapping +,
+	   the two halves' fills would double into a seam */
+	#tabbar .tb-blocks {
+		margin-left: 0;
+	}
 	/* Tern's own window controls (html.csd, tabs.css) take the far end */
 	&.csd:not(.tabs-v) #tabbar {
 		padding-right: calc(112px / var(--tn-zoom, 1));

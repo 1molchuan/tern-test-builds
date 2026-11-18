@@ -4,16 +4,17 @@
 //! tab of its own (`panedrag::attach_space`), and files dropped on it open
 //! each in a new tab (`files::drag::attach_new_tab`). Holding it, its
 //! secondary press, resting the pointer on it, or ↓ / → while it has focus
-//! turns the + into × and stretches an icon-only strip out of it: the
-//! blocks a new tab can hold
+//! stretches an icon-only strip out of it: the blocks a new tab can hold
 //! (terminal, browser, note, database, …; no agents), each opening its block
 //! in a tab of its own through that block's own command ([`open_block`]).
-//! An icon dragged onto a pane instead opens its block on the side of that
-//! pane the drop overlay shows ([`land`]; the drag is `panedrag`'s). ×, Esc,
-//! input elsewhere, or (when hovering opened it) the pointer leaving folds
-//! it back. The morph itself is CSS (`styles/layouts.css`, `.tb-add.open`,
-//! `.tb-blocks.open`).
+//! The first, the terminal ([`LEAD`]), is + itself while the strip is out:
+//! it turns into the terminal's icon and opens one. An icon dragged onto a
+//! pane instead opens its block on the side of that pane the drop overlay
+//! shows ([`land`]; the drag is `panedrag`'s). Esc, input elsewhere, or
+//! (when hovering opened it) the pointer leaving folds it back. The morph
+//! itself is CSS (`styles/layouts.css`, `.tb-add.open`, `.tb-blocks.open`).
 
+use stencil_icons::IconHandle;
 use stencil_ui::{Component, Event, EventKind, Key, NodeId, PointerButton, TimerId, Ui, ui};
 
 use super::{
@@ -34,7 +35,7 @@ const HOVER_MS: f64 = 600.0;
 const LEAVE_MS: f64 = 250.0;
 
 /// The blocks the strip offers, in its order: one icon per block type (no
-/// agents).
+/// agents), + standing for the first ([`LEAD`]).
 pub const BLOCKS: [(&str, Command); 10] = [
 	("Terminal", Command::NewShellBlock),
 	("Browser", Command::NewBrowserBlock),
@@ -47,6 +48,10 @@ pub const BLOCKS: [(&str, Command); 10] = [
 	("Screen", Command::NewScreenBlock),
 	("Git", Command::NewGitBlock),
 ];
+
+/// The block + turns into while the strip is out, what a new tab holds by
+/// default: the terminal.
+const LEAD: (&str, Command) = BLOCKS[0];
 
 /// The strip's state.
 #[derive(Default)]
@@ -64,14 +69,17 @@ pub struct AddStrip {
 	over:    bool,
 	/// The New tab button.
 	button:  Option<NodeId>,
+	/// Its icon: + while the strip is folded, [`LEAD`]'s while it is out.
+	icon:    Option<IconHandle>,
 	/// The strip.
 	strip:   Option<NodeId>,
 }
 
-/// Fills `strip` with the blocks' icons and wires New tab button `button`
-/// ([`click`] stays its click handler).
-pub fn mount(ui: &mut Ui<Tern>, button: NodeId, strip: NodeId) -> AddStrip {
-	for (i, (name, command)) in BLOCKS.into_iter().enumerate() {
+/// Fills `strip` with the blocks' icons but [`LEAD`]'s and wires New tab
+/// button `button`, whose icon is `icon` ([`click`] stays its click
+/// handler).
+pub fn mount(ui: &mut Ui<Tern>, button: NodeId, icon: IconHandle, strip: NodeId) -> AddStrip {
+	for (i, &(name, command)) in BLOCKS[1..].iter().enumerate() {
 		let r = ui!(ui, strip =>
 			<button class="icon-btn tb-blk" aria-label={name} title={title(name, command)}
 				on:pointerdown={move |app: &mut Tern, ev: &mut Event| {
@@ -90,13 +98,8 @@ pub fn mount(ui: &mut Ui<Tern>, button: NodeId, strip: NodeId) -> AddStrip {
 	ui.on(button, EventKind::PointerDown, press);
 	ui.on(button, EventKind::PointerUp, |app: &mut Tern, _| stop_timer(app));
 	ui.on(button, EventKind::PointerCancel, |app: &mut Tern, _| stop_timer(app));
-	ui.on(button, EventKind::KeyDown, |app: &mut Tern, ev: &mut Event| {
-		if matches!(ev.key, Some(Key::Down | Key::Right)) {
-			ev.prevent();
-			open(app, false, true);
-		}
-	});
 	for node in [button, strip] {
+		ui.on(node, EventKind::KeyDown, key);
 		ui.on(node, EventKind::PointerEnter, enter);
 		ui.on(node, EventKind::PointerLeave, |app: &mut Tern, _| {
 			app.tabbar.add.over = false;
@@ -104,8 +107,12 @@ pub fn mount(ui: &mut Ui<Tern>, button: NodeId, strip: NodeId) -> AddStrip {
 			leave(app);
 		});
 	}
-	ui.on(strip, EventKind::KeyDown, strip_key);
-	AddStrip { button: Some(button), strip: Some(strip), ..AddStrip::default() }
+	AddStrip {
+		button: Some(button),
+		icon: Some(icon),
+		strip: Some(strip),
+		..AddStrip::default()
+	}
 }
 
 /// Whether the strip is out.
@@ -123,35 +130,41 @@ fn title(name: &str, command: Command) -> String {
 	}
 }
 
-/// A click on +: a new terminal tab; × while the strip is out folds it.
+/// A click on +: a new tab; while the strip is out, + is [`LEAD`]'s icon,
+/// which it opens in a tab of its own.
 pub fn click(app: &mut Tern, _: &mut Event) {
 	if std::mem::take(&mut app.tabbar.add.held) {
 		return;
 	}
 	if app.tabbar.add.open {
-		close(app);
-		return;
+		choose(app, LEAD.1);
+	} else {
+		Command::NewTab.run(app);
 	}
-	Command::NewTab.run(app);
 }
 
 /// A press on +: the secondary button (⌃ on macOS) opens the strip now, the
-/// primary one once held [`HOLD_MS`].
+/// primary one once held [`HOLD_MS`]; with the strip out, it may start
+/// dragging [`LEAD`] as the strip's icons do.
 fn press(app: &mut Tern, ev: &mut Event) {
 	app.tabbar.add.held = false;
 	stop_timer(app);
 	if ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary) {
 		ev.stop();
-		open(app, false, false);
+		open(app, false);
 		return;
 	}
-	if ev.button != PointerButton::Primary || app.tabbar.add.open {
+	if ev.button != PointerButton::Primary {
+		return;
+	}
+	if app.tabbar.add.open {
+		panedrag::arm(app, Dragged::Block(LEAD.1), ev);
 		return;
 	}
 	let timer = app.ui.after(HOLD_MS, |app: &mut Tern| {
 		app.tabbar.add.timer = None;
 		app.tabbar.add.held = true;
-		open(app, false, false);
+		open(app, false);
 	});
 	app.tabbar.add.timer = Some(timer);
 }
@@ -166,7 +179,7 @@ fn enter(app: &mut Tern, _: &mut Event) {
 	let timer = app.ui.after(HOVER_MS, |app: &mut Tern| {
 		app.tabbar.add.timer = None;
 		if app.tabbar.add.over && !app.tabbar.add.open {
-			open(app, true, false);
+			open(app, true);
 		}
 	});
 	app.tabbar.add.timer = Some(timer);
@@ -193,53 +206,53 @@ fn stop_timer(app: &mut Tern) {
 	}
 }
 
-/// The strip's blocks that can open now.
+/// The blocks that can open now, in the strip's order: + ([`LEAD`]), then
+/// the strip's icons.
 fn shown(app: &Tern) -> Vec<NodeId> {
-	let Some(strip) = app.tabbar.add.strip else {
+	let (Some(button), Some(strip)) = (app.tabbar.add.button, app.tabbar.add.strip) else {
 		return Vec::new();
 	};
-	app.ui
-		.children(strip)
-		.iter()
-		.copied()
-		.filter(|&n| !app.ui.has_class(n, "off"))
+	let icons = app.ui.children(strip).iter().copied();
+	std::iter::once(button)
+		.chain(icons.filter(|&n| !app.ui.has_class(n, "off")))
 		.collect()
 }
 
-/// Stretches the strip out of + (`hovered`: by resting the pointer on it;
-/// `focus`: the first block takes keyboard focus). Input outside it and +
-/// (whose click folds it) folds it.
-fn open(app: &mut Tern, hovered: bool, focus: bool) {
+/// Stretches the strip out of + (`hovered`: by resting the pointer on it),
+/// + turning into [`LEAD`]. Input outside it and + folds it.
+fn open(app: &mut Tern, hovered: bool) {
 	stop_timer(app);
-	let (Some(button), Some(strip)) = (app.tabbar.add.button, app.tabbar.add.strip) else {
+	let add = &app.tabbar.add;
+	let (Some(button), Some(icon), Some(strip)) = (add.button, add.icon, add.strip) else {
 		return;
 	};
 	let children = app.ui.children(strip).to_vec();
-	for (&child, (_, command)) in children.iter().zip(BLOCKS) {
+	for (&child, (_, command)) in children.iter().zip(&BLOCKS[1..]) {
 		let available = command.available(app);
 		app.ui.toggle_class(child, "off", !available);
 	}
+	let (name, lead) = LEAD;
+	icon.show(&mut app.ui, lead.icon());
 	app.ui.add_class(button, "open");
 	app.ui.add_class(strip, "open");
 	app.ui.remove_attr(strip, "inert");
 	app.ui.set_attr(button, "aria-expanded", "true");
-	app.ui.set_attr(button, "title", "Close  Esc");
+	app.ui.set_attr(button, "aria-label", name);
+	app.ui.set_attr(button, "title", title(name, lead));
 	app.ui.light_dismiss(strip, Some(button), close);
 	let add = &mut app.tabbar.add;
 	add.open = true;
 	add.hovered = hovered;
-	if focus && let Some(&first) = shown(app).first() {
-		app.ui.focus(first);
-	}
 }
 
 /// Folds the strip back into +, handing focus back to + if it was inside.
 fn close(app: &mut Tern) {
 	stop_timer(app);
-	let (Some(button), Some(strip)) = (app.tabbar.add.button, app.tabbar.add.strip) else {
+	let add = &app.tabbar.add;
+	let (Some(button), Some(icon), Some(strip)) = (add.button, add.icon, add.strip) else {
 		return;
 	};
-	if !app.tabbar.add.open {
+	if !add.open {
 		return;
 	}
 	let had_focus = app
@@ -249,7 +262,9 @@ fn close(app: &mut Tern) {
 	app.ui.remove_class(button, "open");
 	app.ui.remove_class(strip, "open");
 	app.ui.set_attr(strip, "inert", true);
+	icon.show(&mut app.ui, Command::NewTab.icon());
 	app.ui.set_attr(button, "aria-expanded", "false");
+	app.ui.set_attr(button, "aria-label", "New tab");
 	app.ui.set_attr(button, "title", Command::NewTab.title());
 	let add = &mut app.tabbar.add;
 	add.open = false;
@@ -261,8 +276,17 @@ fn close(app: &mut Tern) {
 	super::sidebar::sync(app);
 }
 
-/// Keys in the strip: ← → Home End move between blocks, Esc folds it.
-fn strip_key(app: &mut Tern, ev: &mut Event) {
+/// Keys on + and in the strip: ↓ or → on + opens it, focus staying on +
+/// (now [`LEAD`]); while it is out, ← → Home End move between + and the
+/// strip's icons, Esc folds it.
+fn key(app: &mut Tern, ev: &mut Event) {
+	if !app.tabbar.add.open {
+		if matches!(ev.key, Some(Key::Down | Key::Right)) {
+			ev.prevent();
+			open(app, false);
+		}
+		return;
+	}
 	let items = shown(app);
 	let at = app
 		.ui

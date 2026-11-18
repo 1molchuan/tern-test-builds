@@ -296,25 +296,24 @@ html:is(.lay-tiles, .lay-float):not(.tn-update, .tn-cloud) #tabbar .tb-in > .tn-
 	}
 }
 /* The New tab button's block strip (view/addstrip.rs): held, right-clicked
-   or rested on, + turns into × and an icon pill stretches out of it, the
-   icons arriving one after another; the two halves read as one pill. It
+   or rested on, + turns into the terminal (its first block) and an icon
+   pill stretches out of it, the icons arriving one after another; the two
+   halves read as one neutral well, the tab bar's ink, not the accent. It
    folds back in half the time, its icons together; an icon's tint never
    waits on the stagger */
 #tabbar {
+	--tb-strip-bg: var(--chip-bg);
+	--tb-strip-edge: var(--l2);
 	.tb-add {
-		.ico {
-			transition: transform 0.32s var(--out);
-		}
 		&.open {
-			color: var(--accent-ink);
-			background: rgb(from var(--accent) r g b/12%);
+			background: var(--tb-strip-bg);
 			border-radius: calc(var(--tb-btn) / 2) 0 0 calc(var(--tb-btn) / 2);
 			box-shadow:
-				inset 1px 0 0 rgb(from var(--accent) r g b/30%),
-				inset 0 1px 0 rgb(from var(--accent) r g b/30%),
-				inset 0 -1px 0 rgb(from var(--accent) r g b/30%);
+				inset 1px 0 0 var(--tb-strip-edge),
+				inset 0 1px 0 var(--tb-strip-edge),
+				inset 0 -1px 0 var(--tb-strip-edge);
 			.ico {
-				transform: rotate(45deg);
+				animation: tbLeadIn 0.3s var(--out);
 			}
 		}
 	}
@@ -342,11 +341,11 @@ html:is(.lay-tiles, .lay-float):not(.tn-update, .tn-cloud) #tabbar .tb-in > .tn-
 				max-width 0.36s var(--out),
 				padding 0.36s var(--out),
 				opacity 0.2s var(--ease);
-			background: rgb(from var(--accent) r g b/12%);
+			background: var(--tb-strip-bg);
 			box-shadow:
-				inset -1px 0 0 rgb(from var(--accent) r g b/30%),
-				inset 0 1px 0 rgb(from var(--accent) r g b/30%),
-				inset 0 -1px 0 rgb(from var(--accent) r g b/30%);
+				inset -1px 0 0 var(--tb-strip-edge),
+				inset 0 1px 0 var(--tb-strip-edge),
+				inset 0 -1px 0 var(--tb-strip-edge);
 		}
 		.tb-blk {
 			flex: none;
@@ -375,8 +374,8 @@ html:is(.lay-tiles, .lay-float):not(.tn-update, .tn-cloud) #tabbar .tb-in > .tn-
 				background-color 0.15s var(--ease);
 			&:hover,
 			&:focus-visible {
-				color: var(--accent-ink);
-				background: rgb(from var(--accent) r g b/18%);
+				color: var(--t1);
+				background: var(--l2);
 				transition:
 					transform 0.3s var(--out),
 					opacity 0.22s var(--ease),
@@ -384,7 +383,7 @@ html:is(.lay-tiles, .lay-float):not(.tn-update, .tn-cloud) #tabbar .tb-in > .tn-
 					background-color 0s;
 			}
 			&:active {
-				background: rgb(from var(--accent) r g b/26%);
+				background: var(--l3);
 				transform: scale(0.97);
 				transition:
 					transform 0.1s var(--out),
@@ -400,9 +399,9 @@ html.lay-rail.tabs-h #tabbar {
 	.tb-add.open {
 		border-radius: 10px 10px 0 0;
 		box-shadow:
-			inset 1px 0 0 rgb(from var(--accent) r g b/30%),
-			inset -1px 0 0 rgb(from var(--accent) r g b/30%),
-			inset 0 1px 0 rgb(from var(--accent) r g b/30%);
+			inset 1px 0 0 var(--tb-strip-edge),
+			inset -1px 0 0 var(--tb-strip-edge),
+			inset 0 1px 0 var(--tb-strip-edge);
 	}
 	.tb-blocks {
 		flex-wrap: wrap;
@@ -423,10 +422,17 @@ html.lay-rail.tabs-h #tabbar {
 				padding 0.36s var(--out),
 				opacity 0.2s var(--ease);
 			box-shadow:
-				inset 1px 0 0 rgb(from var(--accent) r g b/30%),
-				inset -1px 0 0 rgb(from var(--accent) r g b/30%),
-				inset 0 -1px 0 rgb(from var(--accent) r g b/30%);
+				inset 1px 0 0 var(--tb-strip-edge),
+				inset -1px 0 0 var(--tb-strip-edge),
+				inset 0 -1px 0 var(--tb-strip-edge);
 		}
+	}
+}
+/* + turning into the terminal: it spins in from a quarter turn back */
+@keyframes tbLeadIn {
+	from {
+		opacity: 0;
+		transform: rotate(-90deg) scale(0.6);
 	}
 }
 /* .tb-row: a tab bar button rail draws as a labeled row of its column (New
@@ -470,7 +476,9 @@ html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
 /* a tab: its blocks' icons (each inked with its pane's state, deck.css),
    its name and its color label; Deck icon, second line and shortcut only
    where a layout has room. The pointer's tint lands at once and eases
-   out; a press tints, never scales (a tab is a row, not a button) */
+   out; a press tints, never scales (a tab is a row, not a button). The
+   open tab takes a faint accent tint, hovered or not, so it reads apart
+   from the one under the pointer */
 .tt {
 	position: relative;
 	gap: 7px;
@@ -491,9 +499,10 @@ html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
 	&:active:not(.on) {
 		background-color: var(--l2);
 	}
-	&.on {
+	&.on,
+	&.on:hover {
 		color: var(--t1);
-		background: var(--l1);
+		background: rgb(from var(--accent) r g b/12%);
 	}
 	> .tn-dk {
 		display: none;

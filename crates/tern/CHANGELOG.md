@@ -25,10 +25,13 @@ versions (`src/changelog.rs`).
 - A git diff shows one scrollbar, its change rail: drag the rail's window to scroll, click a change or find match on it to jump there
 - Stepping to the next or previous change in a file glides there instead of jumping
 - Settings › Appearance › Panes › Dim unfocused panes sets how much unfocused panes dim, from Off to 40 %, and they dim less by default
+- Moving focus between split panes, by click or keys, slides the focused pane's top line over to its new pane again
 
 #### Tabs
 
 - New tabs open right of the current tab instead of after the last one
+- While + shows its blocks it turns into the terminal (click it for a terminal tab) instead of a close button, and the blocks sit on a quieter, uncolored background
+- The open tab stands out from the others with a faint accent tint
 
 #### Remote
 

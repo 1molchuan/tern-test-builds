@@ -691,7 +691,7 @@ pub fn mount(app: &mut Tern) {
 				<div ref=tabs class="tb-tabs"/>
 				<button ref=add class="icon-btn tb-row tb-add" title={Command::NewTab.title()} aria-label="New tab"
 					on:click={super::addstrip::click}>
-					<i:plus/><span class="lbl">"New tab"</span><Kbds keys={&Command::NewTab.keys()}/>
+					<i:plus ref=add_icon/><span class="lbl">"New tab"</span><Kbds keys={&Command::NewTab.keys()}/>
 				</button>
 				<div ref=blocks class="tb-blocks" role="toolbar" aria-label="New tab with"/>
 				<button class="icon-btn tb-row tb-files tn-files-t" title={super::files::toggle_title(files)} aria-label="Files"
@@ -730,7 +730,7 @@ pub fn mount(app: &mut Tern) {
 	// not the bar: float's strip filters its backdrop, which a root draws in
 	// the scene around it.
 	ui.set_retention(r.inner, Retention::FRAGMENT);
-	let add = super::addstrip::mount(ui, r.add, r.blocks);
+	let add = super::addstrip::mount(ui, r.add, r.add_icon, r.blocks);
 	panedrag::attach_space(ui, r.add, None);
 	super::files::drag::attach_new_tab(ui, r.add);
 	tabdrag::attach(ui, r.tabs, List::Bar);
