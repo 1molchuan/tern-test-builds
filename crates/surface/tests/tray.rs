@@ -385,7 +385,10 @@ fn a_queue_shows_above_the_header_and_the_tray_joins_the_composer() {
 	let [q, head, tray, composer] = ["q", "act", "tray", "n"].map(|id| p.el(id).expect("drawn"));
 	let [q, head, tray_r, composer] = [q, head, tray, composer].map(|el| p.app.ui.rect(el));
 	assert!(q.y + q.h <= head.y + 0.5, "the queue over the header: {q:?} {head:?}");
-	assert!(tray_r.y + tray_r.h >= composer.y - 0.5, "the tray meets the composer: {tray_r:?} {composer:?}");
+	assert!(
+		tray_r.y + tray_r.h >= composer.y - 0.5,
+		"the tray meets the composer: {tray_r:?} {composer:?}"
+	);
 	assert!(!p.app.ui.has_class(tray, "closed"));
 }
 
@@ -400,7 +403,8 @@ fn the_tier_counts_a_queue_above_the_header() {
 	]));
 	p.sync();
 	p.sync();
-	let queued = p.app.ui.rect(p.el("q").expect("queue drawn")).h + 4.0;
+	let queue = p.el("q").expect("queue drawn");
+	let queued = p.app.ui.rect(queue).h + 4.0;
 	room(&mut p, tray::FULL_H + queued);
 	assert_eq!(tier(&p), "tier-full");
 	room(&mut p, tray::FULL_H + queued - 1.0);
@@ -426,13 +430,18 @@ fn dots(p: &Pane) -> Vec<String> {
 	ui.query_all(".sf-tray-dots > .sf-tray-pip")
 		.expect("selector")
 		.into_iter()
-		.filter_map(|el| ui.attr(el, "data-status").and_then(|v| v.text()).map(|s| s.into_owned()))
+		.filter_map(|el| {
+			ui.attr(el, "data-status")
+				.and_then(|v| v.text())
+				.map(|s| s.into_owned())
+		})
 		.collect()
 }
 
 #[test]
 fn a_short_pane_shows_a_dot_per_live_or_failed_item_failed_first() {
-	let mut p = pane(&[("a", "running"), ("b", "done"), ("c", "queued"), ("d", "failed"), ("e", "stopped")]);
+	let mut p =
+		pane(&[("a", "running"), ("b", "done"), ("c", "queued"), ("d", "failed"), ("e", "stopped")]);
 	room(&mut p, tray::ROW_H - 1.0);
 	assert_eq!(tier(&p), "tier-dots");
 	assert_eq!(dots(&p), ["failed", "running", "queued"], "none for finished or stopped ones");
@@ -453,10 +462,19 @@ fn past_eight_dots_an_ellipsis_names_the_rest_and_opens_the_hub() {
 	room(&mut p, tray::ROW_H - 1.0);
 	assert_eq!(dots(&p).len(), tray::MAX_DOTS);
 	let more = p.app.ui.query_all(".sf-tray-more").expect("selector")[0];
-	assert_eq!(p.app.ui.attr(more, "title").and_then(|v| v.text()).as_deref(), Some("4 more"));
+	assert_eq!(
+		p.app
+			.ui
+			.attr(more, "title")
+			.and_then(|v| v.text())
+			.as_deref(),
+		Some("4 more")
+	);
 	p.click(more);
 	p.sync();
-	assert_eq!(events(&mut p), [json!({"ev": "action", "id": "tray", "act": "agents.open", "sf": "s1"})]);
+	assert_eq!(events(&mut p), [
+		json!({"ev": "action", "id": "tray", "act": "agents.open", "sf": "s1"})
+	]);
 	let dot = p.app.ui.query_all(".sf-tray-pip").expect("selector")[2];
 	p.click(dot);
 	p.sync();

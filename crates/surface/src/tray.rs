@@ -106,8 +106,9 @@
 //! the closer look, then gives focus back to the composer. omp's ←← bumps
 //! `focus`: it brings the keyboard here, and again while here changes
 //! nothing (← on the first card stays there); only the done card and the
-//! dots tier's `…` open the agents hub. Every other key goes on to the program as
-//! from its composer, focus going back there ([`crate::View::tray_focused`]).
+//! dots tier's `…` open the agents hub. Every other key goes on to the program
+//! as from its composer, focus going back there
+//! ([`crate::View::tray_focused`]).
 
 use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
@@ -291,78 +292,78 @@ struct Deal {
 #[derive(Default)]
 pub struct Tray {
 	/// What [`build`] made.
-	dom:        Option<Dom>,
+	dom:         Option<Dom>,
 	/// The cards' node ids in display order.
-	order:      Vec<String>,
+	order:       Vec<String>,
 	/// The cards, in display order.
-	cards:      Vec<Card>,
+	cards:       Vec<Card>,
 	/// The scrubber's segments, one per card.
-	segs:       Vec<NodeId>,
+	segs:        Vec<NodeId>,
 	/// The selected card's node.
-	sel:        Option<String>,
+	sel:         Option<String>,
 	/// The card whose closer look the panel shows.
-	open:       Option<String>,
+	open:        Option<String>,
 	/// The `focus` prop last seen.
-	focus:      Option<Option<f64>>,
+	focus:       Option<Option<f64>>,
 	/// Where focus was before the row took it.
-	restore:    Option<NodeId>,
+	restore:     Option<NodeId>,
 	/// Cards a page.
-	per:        usize,
+	per:         usize,
 	/// A card's width (window px).
-	cw:         f32,
+	cw:          f32,
 	/// The cards overflow the row.
-	over:       bool,
+	over:        bool,
 	/// The pointer is over the tray, over its header.
-	hover:      [bool; 2],
+	hover:       [bool; 2],
 	/// When the pointer's interaction ends after it left (ms).
-	resume_at:  f64,
+	resume_at:   f64,
 	/// Fingers or pens down on the tray.
-	touches:    u32,
+	touches:     u32,
 	/// When a finger's interaction ends after it lifted (ms).
-	touch_at:   f64,
+	touch_at:    f64,
 	/// The scrubber is being dragged.
-	drag:       bool,
+	drag:        bool,
 	/// The wheel's leftover distance, the card a run of steps is at and when
 	/// its last step came.
-	wheel:      (f32, Option<usize>, f64),
+	wheel:       (f32, Option<usize>, f64),
 	/// The header element hooked for hover.
-	head:       Option<NodeId>,
+	head:        Option<NodeId>,
 	/// The selection and the row went back to rest since the last
 	/// interaction.
-	rested:     bool,
+	rested:      bool,
 	/// Each card's `acted` as last seen.
-	acted:      FxHashMap<String, f64>,
+	acted:       FxHashMap<String, f64>,
 	/// The agents whose operations wait for a reorder, with when each
 	/// arrived (ms).
-	buffer:     FxHashMap<String, f64>,
+	buffer:      FxHashMap<String, f64>,
 	/// When the first buffered operation arrived (ms).
-	buffered:   Option<f64>,
+	buffered:    Option<f64>,
 	/// When the latest one did (ms).
-	latest:     f64,
+	latest:      f64,
 	/// When the order last changed (ms).
-	reflowed:   Option<f64>,
+	reflowed:    Option<f64>,
 	/// The reorder under way.
-	dealing:    Option<Deal>,
+	dealing:     Option<Deal>,
 	/// Until when a landed reorder's lines roll in (ms): `.deal` holds the
 	/// cards' transitions meanwhile.
-	deal_until: Option<f64>,
+	deal_until:  Option<f64>,
 	/// The row glides home.
-	gliding:    bool,
+	gliding:     bool,
 	/// The tier the pane has room for ([`fit`]).
-	tier:       Tier,
+	tier:        Tier,
 	/// The row tier follows the agent that acted last, until the user
 	/// touches it; when it last moved (ms).
-	follow:     bool,
-	followed:   Option<f64>,
+	follow:      bool,
+	followed:    Option<f64>,
 	/// The dots tier's dots, each with its card's index.
-	dotted:     Vec<(NodeId, usize)>,
+	dotted:      Vec<(NodeId, usize)>,
 	/// Cards past [`MAX_DOTS`] that the `…` stands for.
-	hidden:     usize,
+	hidden:      usize,
 	/// The dots tier's card shows; when it goes once the pointer left (ms).
 	float_open:  bool,
 	float_close: Option<f64>,
 	/// The host is a phone: the tray is its agents chip.
-	phone:      bool,
+	phone:       bool,
 }
 
 /// What a user's move asks the program for.
@@ -1710,7 +1711,12 @@ fn unride<A: 'static>(ui: &mut Ui<A>, dock: NodeId) -> bool {
 /// take it from the composer's top to the pane's bottom, and what omp docks
 /// between the tray and the composer (its queue), which shows above the
 /// tray's header ([`sync`]), takes its own height and the dock's gap too.
-fn tier<A: 'static>(ui: &mut Ui<A>, regions: [NodeId; 3], root: NodeId, floor: Option<NodeId>) -> Tier {
+fn tier<A: 'static>(
+	ui: &mut Ui<A>,
+	regions: [NodeId; 3],
+	root: NodeId,
+	floor: Option<NodeId>,
+) -> Tier {
 	let pane = ui.box_size(regions[2]).h;
 	let (Some(parent), Some(after), true) = (ui.parent(root), floor, pane > 0.0) else {
 		return Tier::Full;
@@ -1858,7 +1864,9 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	// between them (its queue) shows above the header instead. The header
 	// (or the tray), the tray, and the composer's child and what follows
 	// it take `order: 1`; the ones in between keep their place before.
-	let low_from = head.or(Some(el)).and_then(|h| kids.iter().position(|&k| k == h));
+	let low_from = head
+		.or(Some(el))
+		.and_then(|h| kids.iter().position(|&k| k == h));
 	let floor_at = floor.and_then(|f| kids.iter().position(|&k| k == f));
 	let lift = shown && !phone && floor_at.is_some();
 	for (i, &k) in kids.iter().enumerate() {
@@ -1877,7 +1885,10 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		changed = true;
 	}
 	// The dots live in the status row, before its todo.
-	if let Some(dots) = tray_mut(cx.st, &id).and_then(|t| t.dom.as_ref()).map(|d| d.dots) {
+	if let Some(dots) = tray_mut(cx.st, &id)
+		.and_then(|t| t.dom.as_ref())
+		.map(|d| d.dots)
+	{
 		match head {
 			Some(h) => {
 				let todo = cx.ui.children(h).iter().copied().find(|&c| {
