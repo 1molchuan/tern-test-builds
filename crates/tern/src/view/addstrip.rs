@@ -130,8 +130,8 @@ fn title(name: &str, command: Command) -> String {
 	}
 }
 
-/// A click on +: a new tab; while the strip is out, + is [`LEAD`]'s icon,
-/// which it opens in a tab of its own.
+/// A click on +: a new tab after the last one; while the strip is out, + is
+/// [`LEAD`]'s icon, which it opens in a tab of its own.
 pub fn click(app: &mut Tern, _: &mut Event) {
 	if std::mem::take(&mut app.tabbar.add.held) {
 		return;
@@ -139,7 +139,7 @@ pub fn click(app: &mut Tern, _: &mut Event) {
 	if app.tabbar.add.open {
 		choose(app, LEAD.1);
 	} else {
-		Command::NewTab.run(app);
+		open_block(app, Command::NewTab, Landing::Tab);
 	}
 }
 
@@ -325,8 +325,8 @@ pub fn land(app: &mut Tern, command: Command, pane: u64, dir: Dir) {
 	open_block(app, command, Landing::Edge(dir));
 }
 
-/// Runs block `command` with the block it opens landing at `landing` rather
-/// than beside the focused pane.
+/// Runs `command` with the block or tab it opens landing at `landing` rather
+/// than beside the focused pane or right of the active tab.
 fn open_block(app: &mut Tern, command: Command, landing: Landing) {
 	app.session.landing = landing;
 	command.run(app);

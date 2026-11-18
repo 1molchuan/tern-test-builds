@@ -105,14 +105,14 @@ pub enum Scroll {
 	Bottom,
 }
 
-/// Where a new block that would open beside the focused pane lands
-/// ([`Session::landing`]).
+/// Where a new block that would open beside the focused pane, or a new tab,
+/// lands ([`Session::landing`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Landing {
 	/// Beside the focused pane, as its command says.
 	#[default]
 	Beside,
-	/// In a tab of its own.
+	/// In a tab of its own, after the last tab (as the tab bar's + adds them).
 	Tab,
 	/// On this side of the focused pane, half and half.
 	Edge(Dir),
@@ -1229,11 +1229,11 @@ pub struct Session {
 	/// The glimpse a tab showed at the last [`Self::touch`], to end it
 	/// should its tab go without it ([`Self::settle_glimpse`]).
 	glimpsed:              Option<u64>,
-	/// Where a new block that would split the focused pane lands instead:
-	/// the New tab button's block strip runs a block's command with it set
-	/// (`view::addstrip::open_block`), for a tab of its own or a pane's side
-	/// the block was dropped on. Blocks that open later (after a dialog or a
-	/// host's answer) still open beside.
+	/// Where a new block that would split the focused pane, or a new tab,
+	/// lands instead: the New tab button and its block strip run a command
+	/// with it set (`view::addstrip::open_block`), for a tab of its own after
+	/// the last or a pane's side the block was dropped on. Blocks that open
+	/// later (after a dialog or a host's answer) still open beside.
 	pub landing:           Landing,
 	/// This machine's home directory ([`home_dir`]) as the environment
 	/// named it when the session started: [`Self::place`] names every
@@ -2404,8 +2404,9 @@ impl Session {
 	}
 
 	/// Adds tab `id` to space `space` with pane `pane` alone in it, right
-	/// after the active tab when that one is in `space` (else after every
-	/// tab), and makes it active.
+	/// after the active tab when that one is in `space` (else, or when
+	/// [`Self::landing`] is [`Landing::Tab`], after every tab), and makes it
+	/// active.
 	fn add_tab(&mut self, id: u64, space: u64, pane: u64) {
 		tracing::debug!(id, space, pane, "tab created");
 		self
@@ -2413,7 +2414,7 @@ impl Session {
 			.push(crate::plugins::Event::TabCreated { tab: id });
 		let at = self
 			.tab()
-			.filter(|t| t.space == space)
+			.filter(|t| t.space == space && self.landing != Landing::Tab)
 			.map_or(self.tabs.len(), |_| self.active + 1);
 		self.tabs.insert(at, Tab {
 			id,
@@ -5386,7 +5387,7 @@ pub(crate) mod tests {
 	}
 
 	#[test]
-	fn a_new_tab_opens_right_of_the_active_one() {
+	fn a_new_tab_opens_right_of_the_active_one_and_the_plus_buttons_last() {
 		let mut s = session();
 		let home = s.space;
 		s.new_tab();
@@ -5401,6 +5402,14 @@ pub(crate) mod tests {
 		let new = s.tab().expect("the new tab").id;
 		assert_eq!(ids(&s), [first, new, second, theirs]);
 		assert_eq!(s.active, 1);
+
+		s.select_tab(0);
+		s.landing = Landing::Tab;
+		s.new_tab();
+		s.landing = Landing::Beside;
+		let plus = s.tab().expect("the + tab").id;
+		assert_eq!(ids(&s), [first, new, second, theirs, plus]);
+		assert_eq!(s.active, 4);
 	}
 
 	#[test]

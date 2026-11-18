@@ -248,7 +248,9 @@ fn launch(app: &mut Tern, dir: Option<PathBuf>, command: Option<String>, in_tab:
 			s.split_at(focus, Dir::Right, launch);
 		},
 		None => {
+			s.landing = Landing::Tab;
 			s.new_tab_with(launch);
+			s.landing = Landing::Beside;
 		},
 	}
 	app.render();

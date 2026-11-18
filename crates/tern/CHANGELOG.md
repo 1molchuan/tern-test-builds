@@ -31,7 +31,7 @@ versions (`src/changelog.rs`).
 
 #### Tabs
 
-- New tabs open right of the current tab
+- New tabs open right of the current tab; the tab bar's + still adds them last
 - While + shows the block list, clicking it opens a terminal tab instead of closing the list
 - The open tab stands out more from a hovered one
 
