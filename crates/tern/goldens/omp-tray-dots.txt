@@ -1,0 +1,18 @@
+# The collapsed tray in a short pane, as its items finish: three running agents and the failing job (the job's red dot first, then three breathing accent dots, before the todo, omp's counts gone, the composer and its context line as without a tray); then one agent left running (one dot); then everything finished (no dots, no gap). Then 64 agents and 3 jobs: eight dots, failed first, then "…" naming the rest.
+size 1280 400
+ready
+surface-play "goldens/fixtures/omp-tray-dots.jsonl" until 1
+wait 700
+shot omp-tray-dots
+surface-play "goldens/fixtures/omp-tray-dots.jsonl" from 1 until 2
+wait 500
+shot omp-tray-dots-one
+surface-play "goldens/fixtures/omp-tray-dots.jsonl" from 2 until 3
+wait 500
+shot omp-tray-dots-none
+surface-play "goldens/fixtures/omp-tray-swarm.jsonl" until 1
+wait 700
+shot omp-tray-dots-swarm
+hover .sf-tray-more
+wait 900
+shot omp-tray-dots-more

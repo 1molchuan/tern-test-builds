@@ -22,9 +22,12 @@
 //! (.sel, .out, .hov)…, div.sf-tray-win], div.sf-tray-tip[.on] >
 //! [span.sf-tray-dot, b, span]]]`. The status row right before it carries
 //! `.sf-tray-head` while the tray shows ([`sync`]): the two read as one
-//! surface; `.closed` when something other than the composer (a queue)
-//! follows the tray, which then closes with its own bottom radius instead
-//! of tucking behind the composer.
+//! surface. The tray with its header always joins the composer: what omp
+//! docks between the tray and the composer (its queue) shows above the
+//! header instead (the header, the tray, the composer's dock child and what
+//! follows it carry `.sf-tray-low`, `order: 1` in the dock's flex column).
+//! `.closed` only without a composer: the tray then closes with its own
+//! bottom radius instead of tucking behind it.
 //!
 //! Widths ([`fit`]): every card is at least [`MIN_CARD`] wide, `k = ⌊row
 //! width / MIN_CARD⌋` cards a page (one under [`NARROW`]); when all fit they
@@ -80,11 +83,16 @@
 //! selected card's dot, name, `tool · text`, elapsed and its index
 //! (`.sf-tray-idx`), following the agent that acted last (at most every
 //! [`FLOOR_MS`]) until the user touches it, the wheel and ←/→ rolling
-//! through the cards, a click or ⏎ opening; `edge` no tray surface, the
-//! header on its own, and `div.sf-tray-edge > div.sf-tray-esegs > i…`: a
-//! 3px bar on the composer's top edge, one segment per card, resting on a
-//! segment seats its card in `div.sf-tray-float` over it (`.edge-open`), a
-//! click opens it. A tier change animates the tray's height (CSS).
+//! through the cards, a click or ⏎ opening; `dots` no tray surface: the
+//! composer and its context line as without a tray, and in the status row
+//! (`.sf-tray-dotted`, omp's counts hidden), before its todo,
+//! `span.sf-deco.sf-tray-dots > [i.sf-tray-pip[data-status]…,
+//! button.sf-tray-more]`: a dot per card that runs, waits or failed (failed
+//! first, then in display order; none for finished ones), at most
+//! [`MAX_DOTS`] then `…` (its title how many more, a click `agents.open`);
+//! resting on a dot seats its card in `div.sf-tray-float` over it
+//! (`.float-open`, the dot ringed), a click sends `tray.open`; the keyboard
+//! moves along the dots. A tier change animates the tray's height (CSS).
 //!
 //! Phone ([`crate::view::Env::phone`], `.phone`): the tray is the agents
 //! chip (`button.sf-tray-chip.ag-chip[.ag-live]`): violet `N running ›`
@@ -95,9 +103,10 @@
 //! Keyboard: a change of the tray's `focus` prop (never its first value)
 //! moves focus into the row. ←/→ select (Home/End the ends), re-asking for
 //! the closer look while it shows; Space looks closer, ⏎ opens, Esc closes
-//! the closer look, then gives focus back to the composer. A second ←
-//! within [`HUB_TAP_MS`] while the first card is selected (omp's agents-hub
-//! key, ←←) sends `agents.open`. Every other key goes on to the program as
+//! the closer look, then gives focus back to the composer. omp's ←← bumps
+//! `focus`: it brings the keyboard here, and again while here changes
+//! nothing (← on the first card stays there); only the done card and the
+//! dots tier's `…` open the agents hub. Every other key goes on to the program as
 //! from its composer, focus going back there ([`crate::View::tray_focused`]).
 
 use rustc_hash::FxHashMap;
@@ -143,8 +152,6 @@ pub const ROOM: f32 = 150.0;
 pub const REST_MS: f64 = 1200.0;
 /// How long (ms) the selection stays the user's after a touch inside.
 pub const TOUCH_MS: f64 = 4000.0;
-/// How soon (ms) a second ← is the agents-hub key.
-pub const HUB_TAP_MS: f64 = 500.0;
 /// How long (ms) a run of wheel steps keeps counting from where it began.
 const WHEEL_RUN_MS: f64 = 260.0;
 /// How long (ms) the agents' operations are gathered before a reorder.
@@ -166,17 +173,18 @@ const GLIDE_POLL_MS: f64 = 50.0;
 /// How far inside the tray's sides (CSS px) the context line runs: clear of
 /// its corners.
 const CTX_INSET: f32 = 16.0;
-/// How far the edge tier's bar lifts the context line off the composer's
-/// edge (CSS px): the bar's height and a hairline of air.
-const EDGE_LIFT: f32 = 4.0;
+/// The dock's gap between its children (CSS px, `surface.css`).
+const DOCK_GAP: f32 = 4.0;
 /// What the transcript keeps under the tray (CSS px).
 pub const TRANSCRIPT: f32 = 200.0;
 /// The full tray's height with its header (CSS px).
 pub const FULL_H: f32 = 102.0;
 /// The row tier's height with its header (CSS px).
 pub const ROW_H: f32 = 54.0;
-/// How long (ms) the edge tier's card stays after the pointer left.
-const EDGE_GRACE_MS: f64 = 280.0;
+/// How long (ms) the dots tier's card stays after the pointer left.
+const FLOAT_GRACE_MS: f64 = 280.0;
+/// The most dots the dots tier draws before its `…`.
+pub const MAX_DOTS: usize = 8;
 
 /// Whether `node` is a tray.
 pub fn is_tray(node: &Node) -> bool {
@@ -203,10 +211,10 @@ struct Dom {
 	index: NodeId,
 	/// The row tier's index (`8/67`).
 	idx:   NodeId,
-	/// The edge tier's bar and its segments' row.
-	edge:  NodeId,
-	esegs: NodeId,
-	/// The edge tier's floating card: the hovered card is seated in it.
+	/// The dots tier's dots (`.sf-deco` in the status row) and its `…`.
+	dots:  NodeId,
+	more:  NodeId,
+	/// The dots tier's floating card: the hovered dot's card is seated in it.
 	float: NodeId,
 	/// The phone's chip and its label.
 	chip:  NodeId,
@@ -223,8 +231,8 @@ pub enum Tier {
 	Full,
 	/// One 28px line under the header (`room ≥ 54`).
 	Row,
-	/// A segmented bar on the composer's top edge.
-	Edge,
+	/// A few dots in the status row, the composer as without a tray.
+	Dots,
 }
 
 impl Tier {
@@ -236,7 +244,7 @@ impl Tier {
 		} else if room >= ROW_H {
 			Self::Row
 		} else {
-			Self::Edge
+			Self::Dots
 		}
 	}
 
@@ -245,7 +253,7 @@ impl Tier {
 		match self {
 			Self::Full => "tier-full",
 			Self::Row => "tier-row",
-			Self::Edge => "tier-edge",
+			Self::Dots => "tier-dots",
 		}
 	}
 }
@@ -317,9 +325,6 @@ pub struct Tray {
 	/// The wheel's leftover distance, the card a run of steps is at and when
 	/// its last step came.
 	wheel:      (f32, Option<usize>, f64),
-	/// When a ← left the first card selected (the agents-hub key's first
-	/// tap).
-	left_at:    Option<f64>,
 	/// The header element hooked for hover.
 	head:       Option<NodeId>,
 	/// The selection and the row went back to rest since the last
@@ -349,11 +354,13 @@ pub struct Tray {
 	/// touches it; when it last moved (ms).
 	follow:     bool,
 	followed:   Option<f64>,
-	/// The edge tier's segments, one per card.
-	esegs:      Vec<NodeId>,
-	/// The edge tier's card shows; when it goes once the pointer left (ms).
-	edge_open:  bool,
-	edge_close: Option<f64>,
+	/// The dots tier's dots, each with its card's index.
+	dotted:     Vec<(NodeId, usize)>,
+	/// Cards past [`MAX_DOTS`] that the `…` stands for.
+	hidden:     usize,
+	/// The dots tier's card shows; when it goes once the pointer left (ms).
+	float_open:  bool,
+	float_close: Option<f64>,
 	/// The host is a phone: the tray is its agents chip.
 	phone:      bool,
 }
@@ -581,8 +588,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ui.set_attr(c.el, "data-item", item.to_owned());
 	}
 	t.cards = drawn;
-	arrange(ui, t, strip);
 	t.phone = phone;
+	arrange(ui, t, strip);
 	chip(ui, t);
 	t.note(&acted, now, pass.first);
 	if let Some(at) = t.ready() {
@@ -728,9 +735,17 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 	let index = div(ui, tip, "sf-tray-tip-index", Tag::Span);
 	let idx = div(ui, cards, "sf-tray-idx", Tag::Span);
 	ui.set_attr(idx, "aria-hidden", "true");
-	let edge = div(ui, el, "sf-tray-edge", Tag::Div);
-	ui.set_attr(edge, "aria-hidden", "true");
-	let esegs = div(ui, edge, "sf-tray-esegs", Tag::Div);
+	// Drawn into the status row by [`sync`].
+	let dots = ui.create(Tag::Span);
+	ui.add_class(dots, "sf-deco");
+	ui.add_class(dots, "sf-tray-dots");
+	ui.add_class(dots, "sf-hidden");
+	ui.set_attr(dots, "role", "group");
+	ui.set_attr(dots, "aria-label", "Agents and jobs");
+	let more = ui.create(Tag::Button);
+	ui.add_class(more, "sf-tray-more");
+	ui.append_text(more, "…");
+	ui.append(dots, more);
 	let float = div(ui, el, "sf-tray-float", Tag::Div);
 	let hint = div(ui, float, "sf-tray-hint", Tag::Div);
 	ui.append_text(hint, "Click to open · ←/→ to move");
@@ -864,43 +879,50 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 			hide_tip(ui, t);
 		}
 	});
-	// The edge tier: hovering a segment shows its card over the composer,
-	// a click opens it.
+	// The dots tier: resting on a dot floats its card over the status row,
+	// a click opens it; the `…` opens the agents hub.
 	let key = id.to_owned();
-	cx.on(edge, EventKind::PointerMove, move |st, ui, ev| {
+	cx.on(dots, EventKind::PointerMove, move |st, ui, ev| {
 		let Some(t) = tray_mut(st, &key) else { return };
-		t.edge_close = None;
-		if let Some(i) = edge_at(ui, t, ev.x)
-			&& (!t.edge_open || t.sel_index() != Some(i))
+		t.float_close = None;
+		if let Some(i) = dot_at(ui, t, ev.target)
+			&& (!t.float_open || t.sel_index() != Some(i))
 		{
 			t.sel = Some(t.cards[i].id.clone());
-			t.edge_open = true;
+			t.float_open = true;
 			draw(ui, t);
 		}
 	});
-	for part in [edge, float] {
+	for part in [dots, float] {
 		let key = id.to_owned();
 		cx.on(part, EventKind::PointerLeave, move |st, ui, _ev| {
 			let now = ui.now;
 			if let Some(t) = tray_mut(st, &key)
-				&& t.edge_open
+				&& t.float_open
 			{
-				t.edge_close = Some(now + EDGE_GRACE_MS);
-				ui.wake_at(now + EDGE_GRACE_MS);
+				t.float_close = Some(now + FLOAT_GRACE_MS);
+				ui.wake_at(now + FLOAT_GRACE_MS);
 			}
 		});
 	}
 	let key = id.to_owned();
 	cx.on(float, EventKind::PointerEnter, move |st, _ui, _ev| {
 		if let Some(t) = tray_mut(st, &key) {
-			t.edge_close = None;
+			t.float_close = None;
 		}
 	});
 	let key = id.to_owned();
-	cx.on(edge, EventKind::Click, move |st, ui, ev| {
+	cx.on(dots, EventKind::Click, move |st, ui, ev| {
 		ev.stop();
+		let more = tray_mut(st, &key)
+			.and_then(|t| t.dom.as_ref())
+			.is_some_and(|d| ui.inclusive_ancestors(ev.target).any(|a| a == d.more));
+		if more {
+			send(st, &key, vec![Ask::Hub]);
+			return;
+		}
 		let r = tray_mut(st, &key).and_then(|t| {
-			let i = edge_at(ui, t, ev.x)?;
+			let i = dot_at(ui, t, ev.target)?;
 			Some(t.cards[i].r#ref.clone())
 		});
 		if let Some(r) = r {
@@ -933,8 +955,8 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 		name,
 		index,
 		idx,
-		edge,
-		esegs,
+		dots,
+		more,
 		float,
 		chip,
 		label,
@@ -1002,14 +1024,12 @@ fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event)
 	if m.primary || m.secondary || m.alt {
 		return Vec::new();
 	}
-	let now = ui.now;
 	let regions = st.regions;
 	let Some(t) = tray_mut(st, id) else {
 		return Vec::new();
 	};
 	let n = t.cards.len();
 	let at = t.sel_index();
-	let first_left = t.left_at.take();
 	let line = t.tier != Tier::Full;
 	t.follow = false;
 	let key = match press.key {
@@ -1019,30 +1039,34 @@ fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event)
 	};
 	let asks = match key {
 		Key::Space if line && n > 0 => vec![Ask::Open(t.cards[at.unwrap_or(0)].r#ref.clone())],
+		// The dots tier moves along its dots, the card floating over each.
+		Key::Left | Key::Right | Key::Home | Key::End if t.tier == Tier::Dots => {
+			let path: Vec<usize> = t.dotted.iter().map(|&(_, i)| i).collect();
+			if let Some(last) = path.len().checked_sub(1) {
+				let pos = at.and_then(|a| path.iter().position(|&i| i == a));
+				let to = match (key, pos) {
+					(Key::Left, Some(p)) => p.saturating_sub(1),
+					(Key::Right, Some(p)) => (p + 1).min(last),
+					(Key::End, _) => last,
+					_ => 0,
+				};
+				t.sel = Some(t.cards[path[to]].id.clone());
+				draw(ui, t);
+			}
+			Vec::new()
+		},
 		Key::Left | Key::Right | Key::Home | Key::End if n > 0 => {
 			let at = at.unwrap_or(0);
-			if key == Key::Left && at == 0 && !m.shift {
-				if first_left.is_some_and(|t0| now - t0 < HUB_TAP_MS) {
-					vec![Ask::Hub]
-				} else {
-					t.left_at = Some(now);
-					Vec::new()
-				}
-			} else {
-				let to = match key {
-					Key::Left => at.saturating_sub(1),
-					Key::Right => (at + 1).min(n - 1),
-					Key::Home => 0,
-					_ => n - 1,
-				};
-				select(ui, t, to, Reveal::Nearest);
-				if to == 0 && key == Key::Left {
-					t.left_at = Some(now);
-				}
-				match &t.open {
-					Some(open) if *open != t.cards[to].id => vec![Ask::Peek(t.cards[to].r#ref.clone())],
-					_ => Vec::new(),
-				}
+			let to = match key {
+				Key::Left => at.saturating_sub(1),
+				Key::Right => (at + 1).min(n - 1),
+				Key::Home => 0,
+				_ => n - 1,
+			};
+			select(ui, t, to, Reveal::Nearest);
+			match &t.open {
+				Some(open) if *open != t.cards[to].id => vec![Ask::Peek(t.cards[to].r#ref.clone())],
+				_ => Vec::new(),
 			}
 		},
 		Key::Space if n > 0 => {
@@ -1252,14 +1276,10 @@ fn roll<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, ev: &mut Event, d: f32) {
 	draw(ui, t);
 }
 
-/// The edge tier's card under window x `x`: the one whose segment lies
-/// there. A finished item draws none (`omp-tray.css`), so it has no place
-/// on the bar.
-fn edge_at<A: 'static>(ui: &Ui<A>, t: &Tray, x: f32) -> Option<usize> {
-	t.esegs.iter().position(|&seg| {
-		let r = ui.rect_now(seg);
-		r.w > 0.0 && x >= r.x - 0.5 && x <= r.x + r.w + 0.5
-	})
+/// The card of the dot `target` is in.
+fn dot_at<A: 'static>(ui: &Ui<A>, t: &Tray, target: NodeId) -> Option<usize> {
+	ui.inclusive_ancestors(target)
+		.find_map(|n| t.dotted.iter().find(|(el, _)| *el == n).map(|&(_, i)| i))
 }
 
 /// Where window x `x` falls on the scrubber, in cards (`0..n`).
@@ -1326,26 +1346,9 @@ fn hide_tip<A: 'static>(ui: &mut Ui<A>, t: &Tray) {
 
 /// One scrubber segment per card, in display order, in its state.
 fn sync_segs<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
-	let Some((segs, esegs)) = t.dom.as_ref().map(|d| (d.segs, d.esegs)) else {
+	let Some(segs) = t.dom.as_ref().map(|d| d.segs) else {
 		return;
 	};
-	// The edge tier's bar: the same segments, breathing while they run.
-	while t.esegs.len() > t.cards.len() {
-		if let Some(s) = t.esegs.pop() {
-			ui.remove(s);
-		}
-	}
-	while t.esegs.len() < t.cards.len() {
-		let s = ui.create(Tag::I);
-		let i = t.esegs.len();
-		#[expect(clippy::cast_precision_loss, reason = "a card index")]
-		ui.style(s).var("--i", i as f32);
-		ui.append(esegs, s);
-		t.esegs.push(s);
-	}
-	for (seg, c) in t.esegs.iter().zip(&t.cards) {
-		ui.set_attr(*seg, "data-status", c.status.clone());
-	}
 	while t.segs.len() > t.cards.len() {
 		if let Some(s) = t.segs.pop() {
 			ui.remove(s);
@@ -1388,15 +1391,17 @@ fn draw<A: 'static>(ui: &mut Ui<A>, t: &Tray) {
 	window(ui, t);
 }
 
-/// The edge tier's floating card: while the pointer rests on a segment, or
-/// the row holds the keyboard, the selected card sits in it over that
-/// segment; else every card is back in the strip.
+/// The dots tier's floating card: while the pointer rests on a dot, or the
+/// row holds the keyboard, the selected card sits in it over its dot (the
+/// dot ringed); else every card is back in the strip.
 fn seat<A: 'static>(ui: &mut Ui<A>, t: &Tray, sel: Option<usize>) {
 	let Some(d) = t.dom.as_ref() else { return };
-	let open = t.tier == Tier::Edge && (t.edge_open || t.focused(ui));
-	ui.toggle_class(d.root, "edge-open", open && sel.is_some());
-	for (i, &seg) in t.esegs.iter().enumerate() {
-		ui.toggle_class(seg, "on", open && Some(i) == sel);
+	let open = t.tier == Tier::Dots && (t.float_open || t.focused(ui));
+	let dot = sel.and_then(|i| t.dotted.iter().find(|&&(_, c)| c == i).map(|&(el, _)| el));
+	let open = open && dot.is_some();
+	ui.toggle_class(d.root, "float-open", open);
+	for &(el, _) in &t.dotted {
+		ui.toggle_class(el, "on", open && Some(el) == dot);
 	}
 	let seated: Vec<NodeId> = ui
 		.children(d.float)
@@ -1404,8 +1409,8 @@ fn seat<A: 'static>(ui: &mut Ui<A>, t: &Tray, sel: Option<usize>) {
 		.copied()
 		.filter(|&c| ui.has_class(c, "sf-tray-card"))
 		.collect();
-	match sel.filter(|_| open) {
-		Some(i) => {
+	match sel.zip(dot).filter(|_| open) {
+		Some((i, dot)) => {
 			let el = t.cards[i].el;
 			if seated != [el] {
 				for c in seated {
@@ -1417,15 +1422,16 @@ fn seat<A: 'static>(ui: &mut Ui<A>, t: &Tray, sel: Option<usize>) {
 				let els: Vec<NodeId> = t.cards.iter().map(|c| c.el).filter(|&e| e != el).collect();
 				place(ui, d.strip, &els);
 			}
-			let (Some(&seg), bar) = (t.esegs.get(i), ui.rect_now(d.edge)) else {
-				return;
-			};
-			let s = ui.rect_now(seg);
+			// Over its dot, inside the pane: the card's bottom 8px over the
+			// dot's top, centred on it as far as the tray's width lets it.
+			let (root, at) = (ui.rect(d.root), ui.rect(dot));
 			let w = ui.box_size(d.float).w;
-			let left = (s.x + s.w / 2.0 - bar.x - w / 2.0).clamp(0.0, (bar.w - w).max(0.0));
+			let left = (at.x + at.w / 2.0 - root.x - w / 2.0).clamp(0.0, (root.w - w).max(0.0));
+			let bottom = root.y + root.h - at.y + 8.0;
 			let zoom = ui.zoom_of(d.float);
 			ui.style(d.float)
-				.var("--sf-tray-float-x", Length::Px(zoom.local(left)));
+				.var("--sf-tray-float-x", Length::Px(zoom.local(left)))
+				.var("--sf-tray-float-b", Length::Px(zoom.local(bottom)));
 		},
 		None if !seated.is_empty() => {
 			let els: Vec<NodeId> = t.cards.iter().map(|c| c.el).collect();
@@ -1433,6 +1439,50 @@ fn seat<A: 'static>(ui: &mut Ui<A>, t: &Tray, sel: Option<usize>) {
 		},
 		None => {},
 	}
+}
+
+/// The dots tier's dots: one per card that runs, waits or failed, failed
+/// first, then in display order; finished and stopped ones none. At most
+/// [`MAX_DOTS`], then `…` naming how many more. Nothing at all without a
+/// dot to draw, or in another tier.
+fn sync_dots<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
+	let Some((root, dots, more)) = t.dom.as_ref().map(|d| (d.root, d.dots, d.more)) else {
+		return;
+	};
+	let mut wanted: Vec<usize> = (0..t.cards.len())
+		.filter(|&i| t.cards[i].status == "failed")
+		.collect();
+	wanted.extend(
+		(0..t.cards.len()).filter(|&i| matches!(t.cards[i].status.as_str(), "running" | "queued")),
+	);
+	let shown = t.tier == Tier::Dots && !t.phone && !ui.has_class(root, "sf-hidden");
+	let total = if shown { wanted.len() } else { 0 };
+	wanted.truncate(MAX_DOTS.min(total));
+	while t.dotted.len() > wanted.len() {
+		if let Some((el, _)) = t.dotted.pop() {
+			ui.remove(el);
+		}
+	}
+	while t.dotted.len() < wanted.len() {
+		let el = ui.create(Tag::I);
+		ui.add_class(el, "sf-tray-pip");
+		#[expect(clippy::cast_precision_loss, reason = "a dot index")]
+		ui.style(el).var("--i", t.dotted.len() as f32);
+		ui.insert_before(dots, el, Some(more));
+		t.dotted.push((el, 0));
+	}
+	for (slot, &i) in t.dotted.iter_mut().zip(&wanted) {
+		slot.1 = i;
+		let c = &t.cards[i];
+		ui.set_attr(slot.0, "data-status", c.status.clone());
+		ui.set_attr(slot.0, "role", "button");
+		ui.set_attr(slot.0, "aria-label", format!("{}, {}", c.name, c.status));
+	}
+	t.hidden = total - wanted.len();
+	ui.toggle_class(more, "sf-hidden", t.hidden == 0);
+	ui.set_attr(more, "title", format!("{} more", t.hidden));
+	ui.set_attr(more, "aria-label", format!("{} more: open the agents", t.hidden));
+	ui.toggle_class(dots, "sf-hidden", total == 0);
 }
 
 /// Follows the row's scroll: the fades and chevrons on the sides that have
@@ -1470,7 +1520,16 @@ fn take_focus<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 	if was.is_none_or(|f| !ui.inclusive_ancestors(f).any(|a| a == root)) {
 		t.restore = was;
 	}
-	ui.focus(strip);
+	if ui.focused() != Some(strip) {
+		ui.focus(strip);
+	}
+	// In the dots tier the keyboard starts on the first dot.
+	if t.tier == Tier::Dots
+		&& let Some(&(_, first)) = t.dotted.first()
+		&& !t.dotted.iter().any(|&(_, i)| Some(i) == t.sel_index())
+	{
+		t.sel = Some(t.cards[first].id.clone());
+	}
 	if let Some(i) = t.sel_index() {
 		select(ui, t, i, Reveal::Nearest);
 	}
@@ -1499,10 +1558,14 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let Some((root, strip)) = t.dom.as_ref().map(|d| (d.root, d.strip)) else {
 		return;
 	};
+	let floor = editor.and_then(|el| {
+		ui.inclusive_ancestors(el)
+			.find(|&a| ui.parent(a) == Some(regions[1]))
+	});
 	let tier = if t.phone {
 		Tier::Full
 	} else {
-		tier(ui, regions, root)
+		tier(ui, regions, root, floor)
 	};
 	if tier != t.tier {
 		set_tier(ui, t, tier);
@@ -1548,43 +1611,27 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 /// The composer's context line rides the tray while it shows: it lies along
 /// the top of the tray's header (the tray's top without one), inside its
 /// corners, instead of the composer's top edge, which the tray covers. In
-/// the edge tier, where there is no tray to top, it stays on the composer,
-/// lifted just over the bar ([`EDGE_LIFT`]). The meter stays omp's node in the
-/// composer; the dock carries `.sf-tray-ctx` and where to draw it, from the
-/// composer's box: `--sf-tray-lift` (up to the header's top), `--sf-tray-ctx-l`
-/// and `--sf-tray-ctx-r` (the insets). Read on every fit, so the line follows
-/// the tray's height as it animates (a tier change, the closer look).
+/// the dots tier there is no tray to top: it stays on the composer. The
+/// meter stays omp's node in the composer; the dock carries `.sf-tray-ctx`
+/// and where to draw it, from the composer's box: `--sf-tray-lift` (up to
+/// the header's top), `--sf-tray-ctx-l` and `--sf-tray-ctx-r` (the insets).
+/// Read on every fit, so the line follows the tray's height as it animates
+/// (a tier change, the closer look).
 fn ride<A: 'static>(ui: &mut Ui<A>, t: &Tray, dock: NodeId, editor: Option<NodeId>) {
 	let Some(d) = t.dom.as_ref() else { return };
 	let shows = !t.phone
+		&& t.tier != Tier::Dots
 		&& !t.cards.is_empty()
 		&& !ui.has_class(d.root, "sf-hidden")
 		&& ui.node(d.root).layout().has_box;
 	let top = t
 		.head
-		.filter(|&h| {
-			ui.contains(h) && (ui.has_class(h, "sf-tray-head") || ui.has_class(h, "sf-tray-unjoined"))
-		})
+		.filter(|&h| ui.contains(h) && ui.has_class(h, "sf-tray-head"))
 		.unwrap_or(d.root);
 	let Some(editor) = editor.filter(|_| shows) else {
 		unride(ui, dock);
 		return;
 	};
-	if t.tier == Tier::Edge {
-		// The bar has the composer's edge: the line stays on the composer,
-		// just over the bar, and on the edge itself while the bar draws
-		// nothing (every item finished).
-		if t.esegs.iter().any(|&seg| ui.rect_now(seg).w > 0.0) {
-			ui.add_class(dock, "sf-tray-ctx");
-			ui.style(dock)
-				.var("--sf-tray-lift", Length::Px(EDGE_LIFT))
-				.clear_var("--sf-tray-ctx-l")
-				.clear_var("--sf-tray-ctx-r");
-		} else {
-			unride(ui, dock);
-		}
-		return;
-	}
 	// The meter is placed against its containing block: the composer's
 	// card in the Reader, the column around it where a skin leaves the card
 	// static (Spine).
@@ -1618,6 +1665,32 @@ fn ride<A: 'static>(ui: &mut Ui<A>, t: &Tray, dock: NodeId, editor: Option<NodeI
 		.var("--sf-tray-ctx-r", Length::Px(right));
 }
 
+/// Takes what a tray that is gone left in the dock: the dock order its
+/// header and composer took, its dots in the status row. Whether any was
+/// there.
+fn unhook<A: 'static>(ui: &mut Ui<A>, dock: NodeId) -> bool {
+	let mut changed = false;
+	for k in ui.children(dock).to_vec() {
+		if ui.has_class(k, "sf-tray-low") {
+			ui.remove_class(k, "sf-tray-low");
+			changed = true;
+		}
+		for c in ui.children(k).to_vec() {
+			if ui.has_class(c, "sf-tray-dots") {
+				ui.remove(c);
+				changed = true;
+			}
+		}
+		for class in ["sf-tray-head", "sf-tray-dotted"] {
+			if ui.has_class(k, class) {
+				ui.remove_class(k, class);
+				changed = true;
+			}
+		}
+	}
+	changed
+}
+
 /// Puts the context line back on the composer's edge ([`ride`]); whether it
 /// was riding the tray.
 fn unride<A: 'static>(ui: &mut Ui<A>, dock: NodeId) -> bool {
@@ -1633,27 +1706,25 @@ fn unride<A: 'static>(ui: &mut Ui<A>, dock: NodeId) -> bool {
 }
 
 /// The tier the pane has room for (see [`Tier`]): the pane is what the
-/// layer covers, and what follows the tray in the dock (a queue, the
-/// composer, the status line) takes it from the composer's top to the
-/// pane's bottom.
-fn tier<A: 'static>(ui: &mut Ui<A>, regions: [NodeId; 3], root: NodeId) -> Tier {
+/// layer covers; the composer's dock child (`floor`) and what follows it
+/// take it from the composer's top to the pane's bottom, and what omp docks
+/// between the tray and the composer (its queue), which shows above the
+/// tray's header ([`sync`]), takes its own height and the dock's gap too.
+fn tier<A: 'static>(ui: &mut Ui<A>, regions: [NodeId; 3], root: NodeId, floor: Option<NodeId>) -> Tier {
 	let pane = ui.box_size(regions[2]).h;
-	let Some(parent) = ui.parent(root) else {
+	let (Some(parent), Some(after), true) = (ui.parent(root), floor, pane > 0.0) else {
 		return Tier::Full;
 	};
-	// What follows the tray is the first later sibling that draws: omp keeps
-	// empty containers in the dock (its queue while nothing is queued), and
-	// one without a box has no place to measure from.
 	let kids = ui.children(parent).to_vec();
-	let after = kids
+	let between: f32 = kids
 		.iter()
 		.skip_while(|&&k| k != root)
 		.skip(1)
-		.copied()
-		.find(|&k| ui.rect_now(k).h > 0.0);
-	let (Some(after), true) = (after, pane > 0.0) else {
-		return Tier::Full;
-	};
+		.take_while(|&&k| k != after)
+		.map(|&k| ui.rect_now(k).h)
+		.filter(|&h| h > 0.0)
+		.map(|h| h + DOCK_GAP)
+		.sum();
 	// What follows the tray takes the dock from the composer's top to its
 	// bottom, whatever the tray's own tier. A host that pins the dock over
 	// the pane's bottom (an absolutely positioned parent, as termview's)
@@ -1675,35 +1746,37 @@ fn tier<A: 'static>(ui: &mut Ui<A>, regions: [NodeId; 3], root: NodeId) -> Tier 
 	} else {
 		0.0
 	};
-	let rest = d.y + d.h - ui.rect_now(after).y + 2.0 * inset;
+	let rest = d.y + d.h - ui.rect_now(after).y + 2.0 * inset + between;
 	let zoom = ui.zoom_of(root).at_least(0.01);
 	Tier::of(zoom.local(pane - rest) - TRANSCRIPT)
 }
 
-/// Moves the tray to tier `tier`: the header joins it but on the edge; the
-/// row tier starts following the latest agent; a reorder under way and the
-/// edge's card end.
+/// Moves the tray to tier `tier`: the header joins it but in the dots tier,
+/// which draws its dots in the header instead; the row tier starts
+/// following the latest agent; a reorder under way and the floating card
+/// end.
 fn set_tier<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, tier: Tier) {
 	let now = ui.now;
 	drop_deal(ui, t, now);
 	t.tier = tier;
 	t.follow = tier == Tier::Row;
 	t.followed = None;
-	t.edge_open = false;
-	t.edge_close = None;
+	t.float_open = false;
+	t.float_close = None;
 	t.rested = false;
 	if let Some(root) = t.dom.as_ref().map(|d| d.root) {
-		for each in [Tier::Full, Tier::Row, Tier::Edge] {
+		for each in [Tier::Full, Tier::Row, Tier::Dots] {
 			ui.toggle_class(root, each.class(), each == tier);
 		}
 	}
 	if let Some(head) = t.head.filter(|&h| ui.contains(h)) {
-		let joined = ui.has_class(head, "sf-tray-head") || ui.has_class(head, "sf-tray-unjoined");
-		if joined {
-			ui.toggle_class(head, "sf-tray-head", tier != Tier::Edge);
-			ui.toggle_class(head, "sf-tray-unjoined", tier == Tier::Edge);
+		let ours = ui.has_class(head, "sf-tray-head") || ui.has_class(head, "sf-tray-dotted");
+		if ours {
+			ui.toggle_class(head, "sf-tray-head", tier != Tier::Dots);
+			ui.toggle_class(head, "sf-tray-dotted", tier == Tier::Dots);
 		}
 	}
+	sync_dots(ui, t);
 	draw(ui, t);
 	ui.wake_at(now);
 }
@@ -1720,7 +1793,7 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let Some(tray) = tray else {
 		cx.st.tray = None;
 		let dock = cx.st.regions[1];
-		return unride(cx.ui, dock);
+		return unride(cx.ui, dock) | unhook(cx.ui, dock);
 	};
 	let id = tray.id().to_owned();
 	let floor = crate::view::composer(cx).and_then(|el| {
@@ -1769,31 +1842,68 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 			.and_then(|v| v.text())
 			.is_some_and(|r| r == HEAD)
 	});
-	// What follows is the first later sibling that draws something: omp
-	// keeps empty containers in the dock (its queue while nothing is
-	// queued), and the tray tucks behind the composer past those.
-	let next = at.and_then(|i| {
-		kids[i + 1..]
-			.iter()
-			.copied()
-			.find(|&k| !cx.ui.has_class(k, "sf-hidden") && !cx.ui.children(k).is_empty())
-	});
 	let (tier, phone) = tray_mut(cx.st, &id).map_or((Tier::Full, false), |t| (t.tier, t.phone));
 	for &k in &kids {
 		let ours = shown && !phone && Some(k) == head;
-		let on = ours && tier != Tier::Edge;
+		let on = ours && tier != Tier::Dots;
 		if cx.ui.has_class(k, "sf-tray-head") != on {
 			cx.ui.toggle_class(k, "sf-tray-head", on);
 			changed = true;
 		}
-		// The edge tier leaves the header on its own; it joins again when
-		// the pane grows.
-		cx.ui.toggle_class(k, "sf-tray-unjoined", ours && !on);
+		// The dots tier leaves the header on its own, its dots in it; it
+		// joins again when the pane grows.
+		cx.ui.toggle_class(k, "sf-tray-dotted", ours && !on);
 	}
-	let closed = next.is_some() && next != floor;
+	// The tray with its header always joins the composer: what omp docks
+	// between them (its queue) shows above the header instead. The header
+	// (or the tray), the tray, and the composer's child and what follows
+	// it take `order: 1`; the ones in between keep their place before.
+	let low_from = head.or(Some(el)).and_then(|h| kids.iter().position(|&k| k == h));
+	let floor_at = floor.and_then(|f| kids.iter().position(|&k| k == f));
+	let lift = shown && !phone && floor_at.is_some();
+	for (i, &k) in kids.iter().enumerate() {
+		let low = lift
+			&& low_from.is_some_and(|from| i >= from)
+			&& (at.is_some_and(|a| i <= a) || floor_at.is_some_and(|f| i >= f));
+		if cx.ui.has_class(k, "sf-tray-low") != low {
+			cx.ui.toggle_class(k, "sf-tray-low", low);
+			changed = true;
+		}
+	}
+	// Without a composer under it the tray closes on its own bottom.
+	let closed = floor.is_none();
 	if cx.ui.has_class(el, "closed") != closed {
 		cx.ui.toggle_class(el, "closed", closed);
 		changed = true;
+	}
+	// The dots live in the status row, before its todo.
+	if let Some(dots) = tray_mut(cx.st, &id).and_then(|t| t.dom.as_ref()).map(|d| d.dots) {
+		match head {
+			Some(h) => {
+				let todo = cx.ui.children(h).iter().copied().find(|&c| {
+					cx.ui
+						.attr(c, "data-role")
+						.and_then(|v| v.text())
+						.is_some_and(|r| r == "omp.hud.todo")
+				});
+				let placed = cx.ui.parent(dots) == Some(h)
+					&& todo.is_none_or(|t| {
+						let row = cx.ui.children(h);
+						row.iter().position(|&c| c == dots).map(|p| p + 1)
+							== row.iter().position(|&c| c == t)
+					});
+				if !placed {
+					cx.ui.lift(dots);
+					cx.ui.insert_before(h, dots, todo);
+					changed = true;
+				}
+			},
+			None if cx.ui.parent(dots).is_some() => {
+				cx.ui.lift(dots);
+				changed = true;
+			},
+			None => {},
+		}
 	}
 	cx.ui.toggle_class(el, "headed", head.is_some());
 	// The header's hover counts as the tray's.
@@ -1928,6 +2038,7 @@ fn arrange<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, strip: NodeId) {
 		ui.set_attr(c.el, "aria-setsize", n.clone());
 	}
 	sync_segs(ui, t);
+	sync_dots(ui, t);
 }
 
 /// Whether motion is reduced for the tray's element `el`.
@@ -2139,10 +2250,10 @@ pub fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64>
 			due(Some(until));
 		}
 	}
-	if let Some(at) = t.edge_close {
+	if let Some(at) = t.float_close {
 		if now >= at {
-			t.edge_close = None;
-			t.edge_open = false;
+			t.float_close = None;
+			t.float_open = false;
 			draw(ui, t);
 		} else {
 			due(Some(at));

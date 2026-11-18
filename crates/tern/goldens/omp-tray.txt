@@ -1,4 +1,4 @@
-# omp's tray over the composer, three agents and a failing job (AppleMetal, IntentReview, CapabilityReview, the shader-bench rerun): the status row as its header on the tray's face (the turn's timer and words, the 1 failed · 3 running counts, the todo), four cards sharing the row (dot, name, elapsed; tool · what it does; model and stats; the job's id and its last two output lines in red), the first selected, the row tucked behind the composer; then with a queue between it and the composer, the tray closed on its own bottom.
+# omp's tray over the composer, three agents and a failing job (AppleMetal, IntentReview, CapabilityReview, the shader-bench rerun): the status row as its header on the tray's face (the turn's timer and words, the 1 failed · 3 running counts, the todo), four cards sharing the row (dot, name, elapsed; tool · what it does; model and stats; the job's id and its last two output lines in red), the first selected, the row tucked behind the composer; then with a queued message, the queue above the tray's header, the tray still joined to the composer.
 size 1280 800
 ready
 surface-play "goldens/fixtures/omp-tray.jsonl" until 1

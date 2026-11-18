@@ -283,19 +283,19 @@ fn keys_in_the_row_select_look_closer_open_and_step_back() {
 }
 
 #[test]
-fn a_second_left_on_the_first_card_opens_the_agents_hub() {
+fn left_on_the_first_card_stays_and_omps_next_bump_keeps_the_selection() {
 	let mut p = four();
 	bump(&mut p, 1);
 	key(&mut p, Key::Right);
 	assert_eq!(key(&mut p, Key::Left), [] as [Value; 0], "a move to the first card is a move");
 	p.now += 100.0;
-	assert_eq!(key(&mut p, Key::Left), [
-		json!({"ev": "action", "id": "tray", "act": "agents.open", "sf": "s1"})
-	]);
-	p.now += 1000.0;
-	assert_eq!(key(&mut p, Key::Left), [] as [Value; 0], "one ← a while later waits for its second");
-	p.now += 600.0;
-	assert_eq!(key(&mut p, Key::Left), [] as [Value; 0], "too far apart");
+	assert_eq!(key(&mut p, Key::Left), [] as [Value; 0], "←← sends nothing: no hub from here");
+	assert_eq!(selected(&p).as_deref(), Some("a"));
+	key(&mut p, Key::Right);
+	bump(&mut p, 2);
+	let s = strip(&p);
+	assert_eq!(p.app.ui.focused(), Some(s), "the keyboard stays");
+	assert_eq!(selected(&p).as_deref(), Some("b"), "and so does the selection");
 }
 
 #[test]
@@ -349,7 +349,7 @@ fn room(p: &mut Pane, room: f32) {
 /// The tray's tier class.
 fn tier(p: &Pane) -> &'static str {
 	let el = p.el("tray").expect("tray drawn");
-	["tier-full", "tier-row", "tier-edge"]
+	["tier-full", "tier-row", "tier-dots"]
 		.into_iter()
 		.find(|c| p.app.ui.has_class(el, c))
 		.expect("a tier")
@@ -365,23 +365,46 @@ fn the_tier_follows_the_room_the_pane_has_over_the_transcripts_200px() {
 	room(&mut p, tray::ROW_H);
 	assert_eq!(tier(&p), "tier-row");
 	room(&mut p, tray::ROW_H - 1.0);
-	assert_eq!(tier(&p), "tier-edge");
+	assert_eq!(tier(&p), "tier-dots");
 	room(&mut p, 400.0);
 	assert_eq!(tier(&p), "tier-full", "it grows back");
 }
 
-/// The tray tucks behind the composer unless something drawn sits between
-/// them: omp's empty containers do not count, a queued message does.
+/// A queued message (anything omp docks between the tray and the composer)
+/// shows above the tray's header: the tray still joins the composer.
 #[test]
-fn only_something_drawn_between_closes_the_tray_on_its_own_bottom() {
+fn a_queue_shows_above_the_header_and_the_tray_joins_the_composer() {
 	let mut p = four();
-	let tray = p.el("tray").expect("tray drawn");
-	p.frame(json!([["add", "q", "dock", "g", {"id": "q", "k": "col"}]]));
+	p.frame(json!([
+		["add", "q", "dock", "g", {"id": "q", "k": "col", "p": {"role": "omp.queue"}, "c": [
+			{"id": "q.0", "k": "text", "p": {"text": "queued"}},
+		]}],
+	]));
 	p.sync();
-	assert!(!p.app.ui.has_class(tray, "closed"), "an empty container between");
-	p.frame(json!([["add", "q.0", "q", null, {"id": "q.0", "k": "text", "p": {"text": "queued"}}]]));
 	p.sync();
-	assert!(p.app.ui.has_class(tray, "closed"), "a queued message between");
+	let [q, head, tray, composer] = ["q", "act", "tray", "n"].map(|id| p.el(id).expect("drawn"));
+	let [q, head, tray_r, composer] = [q, head, tray, composer].map(|el| p.app.ui.rect(el));
+	assert!(q.y + q.h <= head.y + 0.5, "the queue over the header: {q:?} {head:?}");
+	assert!(tray_r.y + tray_r.h >= composer.y - 0.5, "the tray meets the composer: {tray_r:?} {composer:?}");
+	assert!(!p.app.ui.has_class(tray, "closed"));
+}
+
+/// The queue above the header takes its room from the transcript too.
+#[test]
+fn the_tier_counts_a_queue_above_the_header() {
+	let mut p = four();
+	p.frame(json!([
+		["add", "q", "dock", "g", {"id": "q", "k": "col", "p": {"role": "omp.queue"}, "c": [
+			{"id": "q.0", "k": "text", "p": {"text": "queued"}},
+		]}],
+	]));
+	p.sync();
+	p.sync();
+	let queued = p.app.ui.rect(p.el("q").expect("queue drawn")).h + 4.0;
+	room(&mut p, tray::FULL_H + queued);
+	assert_eq!(tier(&p), "tier-full");
+	room(&mut p, tray::FULL_H + queued - 1.0);
+	assert_eq!(tier(&p), "tier-row");
 }
 
 /// omp keeps empty containers in the dock (its queue while nothing waits):
@@ -395,6 +418,49 @@ fn an_empty_container_after_the_tray_does_not_take_its_room() {
 	assert_eq!(tier(&p), "tier-full");
 	room(&mut p, tray::FULL_H - 1.0);
 	assert_eq!(tier(&p), "tier-row");
+}
+
+/// The dots a short pane shows: `(status, aria)` of each, in order.
+fn dots(p: &Pane) -> Vec<String> {
+	let ui = &p.app.ui;
+	ui.query_all(".sf-tray-dots > .sf-tray-pip")
+		.expect("selector")
+		.into_iter()
+		.filter_map(|el| ui.attr(el, "data-status").and_then(|v| v.text()).map(|s| s.into_owned()))
+		.collect()
+}
+
+#[test]
+fn a_short_pane_shows_a_dot_per_live_or_failed_item_failed_first() {
+	let mut p = pane(&[("a", "running"), ("b", "done"), ("c", "queued"), ("d", "failed"), ("e", "stopped")]);
+	room(&mut p, tray::ROW_H - 1.0);
+	assert_eq!(tier(&p), "tier-dots");
+	assert_eq!(dots(&p), ["failed", "running", "queued"], "none for finished or stopped ones");
+	let counts = p.el("counts").expect("counts drawn");
+	assert_eq!(p.app.ui.rect(counts).w, 0.0, "the dots stand for omp's counts");
+	p.frame(json!([["set", "a", {"status": "done"}], ["set", "c", {"status": "done"}], ["set", "d", {"status": "stopped"}]]));
+	p.sync();
+	assert!(dots(&p).is_empty());
+	let group = p.app.ui.query_all(".sf-tray-dots").expect("selector")[0];
+	assert_eq!(p.app.ui.rect(group).w, 0.0, "with nothing to watch, nothing at all");
+}
+
+#[test]
+fn past_eight_dots_an_ellipsis_names_the_rest_and_opens_the_hub() {
+	let ids: Vec<String> = (0..12).map(|i| format!("x{i}")).collect();
+	let cards: Vec<(&str, &str)> = ids.iter().map(|id| (id.as_str(), "running")).collect();
+	let mut p = pane(&cards);
+	room(&mut p, tray::ROW_H - 1.0);
+	assert_eq!(dots(&p).len(), tray::MAX_DOTS);
+	let more = p.app.ui.query_all(".sf-tray-more").expect("selector")[0];
+	assert_eq!(p.app.ui.attr(more, "title").and_then(|v| v.text()).as_deref(), Some("4 more"));
+	p.click(more);
+	p.sync();
+	assert_eq!(events(&mut p), [json!({"ev": "action", "id": "tray", "act": "agents.open", "sf": "s1"})]);
+	let dot = p.app.ui.query_all(".sf-tray-pip").expect("selector")[2];
+	p.click(dot);
+	p.sync();
+	assert_eq!(events(&mut p), [act("tray.open", "x2")]);
 }
 
 #[test]

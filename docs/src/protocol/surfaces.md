@@ -297,9 +297,12 @@ work (omp's subagents and background jobs). You send the data and the
 words; Tern owns how they show: the cards' widths and paging, scrolling,
 the selection, the display order and keyboard movement. Send it right after
 the dock's status row (`role:"omp.hud.activity"`), which becomes the tray's
-header, and give it `hidden:true` while it has no cards. In a short pane the
-tray shrinks to one line showing the latest card, then to a segmented bar on
-the composer's edge, so the transcript keeps 200 px; on a phone it is a chip
+header, and give it `hidden:true` while it has no cards. Whatever you dock
+between the tray and the composer (a queue of pending messages) shows above
+the status row, so the tray always joins the composer. In a short pane the
+tray shrinks to one line showing the latest card, then to a few dots in the
+status row (running, waiting and failed items), so the transcript keeps
+200 px; on a phone it is a chip
 that opens the agents hub (`agents.open`) and lists the agents to jump to
 when held.
 
@@ -317,6 +320,6 @@ What the user does arrives as actions on the `omp.tray` node
 | --- | --- | --- |
 | `tray.peek` | a card's `ref`, or empty | A click on a card, Space on the selection, ←/→ while a closer look is open; empty: Esc or its close button. |
 | `tray.open` | a card's `ref` | A double click, ⏎, or a click when the pane has no room for the closer look. |
-| `agents.open` | | The agents-hub key (double ←) while the cards hold keyboard focus. |
+| `agents.open` | | A click on the `…` after the dots a short pane shows, or a tap on the phone's chip. Bumping `focus` (omp's ←←) only brings the keyboard to the cards, never the hub. |
 
 Buttons inside `omp.tray.peek` send their own `actions` as any button does.

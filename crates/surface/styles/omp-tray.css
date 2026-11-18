@@ -1,12 +1,17 @@
 /* omp's tray (tray.rs, host feature `tray`): a row of live cards, one per running subagent and
    background job, tucked 16px behind the composer on a quieter face than its glass, a hairline
    ring, rounded on top; the status row right before it (`.sf-tray-head`) is its header on the
-   same face, a hairline between. A queue between the tray and the composer (`.closed`) closes
-   it with its own bottom radius instead. 64px cards in a 76px row over a 3px scrubber that maps
+   same face, a hairline between. What omp docks between the tray and the composer (its queue)
+   shows above the header instead (`.sf-tray-low` below), so the tray always joins the composer;
+   without a composer at all (`.closed`) it closes on its own bottom. 64px cards in a 76px row over a 3px scrubber that maps
    every card when they overflow (`.over`); the closer look's 152px panel opens between the
    header and the cards (`.peek`), the tray growing upward. The chat skins (omp-chat-*.css) set
    its width and margins on their dock lines. */
 .sf-dock {
+	/* the header, the tray and the composer with what follows it come after the rest (tray.rs) */
+	> .sf-tray-low {
+		order: 1;
+	}
 	/* the tray's face: quieter than the composer's glass */
 	--sf-tray-face: light-dark(rgb(255 255 255 / 50%), rgb(255 255 255 / 3%));
 	--sf-tray-ring: var(--l2);
@@ -48,15 +53,10 @@
 		margin-right: 0;
 	}
 }
-/* the edge tier: the status row keeps its place over the context line's labels, which the bar
-   under the line lifts by its height (tray.rs EDGE_LIFT), over the gap the tray's own box closes */
-.sf-region .sf-row[data-role='omp.hud.activity'].sf-tray-unjoined {
-	margin-bottom: 12px;
-}
 /* the status row as a tray's header, joined or not: the status words never go below 9ch; the
    todo's label gives way first, then (tray.rs: .sf-tray-n640, .sf-tray-n520 by its width) the
    label goes, then the counts but `failed` */
-.sf-row[data-role='omp.hud.activity']:is(.sf-tray-head, .sf-tray-unjoined) {
+.sf-row[data-role='omp.hud.activity']:is(.sf-tray-head, .sf-tray-dotted) {
 	> .sf-col[data-role='omp.hud.status'] {
 		flex: 1 1 0;
 		min-width: 9ch;
@@ -851,10 +851,11 @@
 	pointer-events: none;
 }
 
-/* ---------- the edge tier: no tray surface; a 3px segmented bar on the composer's top edge, one
-   segment per card in its state's color, running ones breathing; resting on a segment shows its
-   card floating over the composer (the hovered card seated in it), a click opens it */
-.sf-col.sf-tray.tier-edge {
+/* ---------- the dots tier: no tray surface; the composer and its context line as without a tray,
+   and in the status row, before its todo, a dot per item that runs (the accent, breathing),
+   waits (hollow) or failed (red), failed first; at most 8, then `…`. Resting on a dot floats
+   its card over the status row (the dot ringed), a click opens it; omp's counts give way */
+.sf-col.sf-tray.tier-dots {
 	margin-bottom: -4px;
 	padding-bottom: 0;
 	overflow: visible;
@@ -864,63 +865,85 @@
 		height: 0;
 		box-shadow: none;
 	}
-	.sf-tray-edge {
-		display: block;
-	}
-	&.edge-open .sf-tray-float {
+	&.float-open .sf-tray-float {
 		display: flex;
 	}
 }
-.sf-tray-edge {
+.sf-row[data-role='omp.hud.activity'].sf-tray-dotted [data-role='omp.tray.counts'] {
 	display: none;
-	position: absolute;
-	left: 22px;
-	right: 22px;
-	bottom: -6px;
-	z-index: 3;
-	height: 12px;
-	animation: sf-tray-fade 0.22s var(--out);
 }
-.sf-tray-esegs {
-	position: absolute;
-	left: 0;
-	right: 0;
-	top: 4.5px;
-	height: 3px;
-	display: flex;
+.sf-tray-dots {
+	display: inline-flex;
+	flex: none;
 	align-items: center;
-	gap: 1px;
-	> i {
-		flex: 1 1 0;
-		min-width: 0;
-		height: 3px;
-		border-radius: 1.5px;
+	gap: 2px;
+	height: 20px;
+	&.sf-hidden {
+		display: none;
+	}
+	> .sf-tray-pip {
+		flex: none;
+		width: 7px;
+		height: 7px;
+		margin: 0 2px;
+		border-radius: 50%;
 		background: var(--sf-tray-st);
-		transition: height 0.12s var(--ease);
+		transition: box-shadow 0.12s var(--ease);
 		&[data-status='queued'] {
-			background: var(--l4);
-		}
-		/* a finished item needs no watching: it draws no segment, and with every item finished
-		   the bar is gone */
-		&[data-status='done'],
-		&[data-status='stopped'] {
-			display: none;
+			background: none;
+			box-shadow: inset 0 0 0 1.5px var(--l4);
 		}
 		&[data-status='running'] {
-			animation: sf-tray-breathe 2.8s ease-in-out infinite;
-			animation-delay: calc(var(--i, 0) * -0.37s);
+			animation: sf-tray-breathe 2.4s ease-in-out infinite;
+			animation-delay: calc(var(--i, 0) * -0.3s);
 		}
+		/* the dot whose card floats, and the keyboard's */
 		&.on {
-			height: 6px;
+			box-shadow: 0 0 0 2px var(--sf-face, var(--page)), 0 0 0 3.5px var(--sf-tray-st);
 			animation: none;
 		}
+		&.on[data-status='queued'] {
+			box-shadow:
+				inset 0 0 0 1.5px var(--l4),
+				0 0 0 2px var(--sf-face, var(--page)),
+				0 0 0 3.5px var(--l4);
+		}
+	}
+	> .sf-tray-more {
+		display: inline-grid;
+		place-items: center;
+		height: 20px;
+		min-width: 20px;
+		padding: 0 4px;
+		border: 0;
+		border-radius: var(--r-chip);
+		font: 12px/1 var(--sans);
+		color: var(--t3);
+		background: none;
+		&:hover {
+			color: var(--t1);
+			background: var(--l2);
+		}
+		&.sf-hidden {
+			display: none;
+		}
+	}
+}
+/* the status of a dot (the dots live in the status row, outside the tray) */
+.sf-tray-dots [data-status] {
+	--sf-tray-st: var(--t4);
+	&[data-status='running'] {
+		--sf-tray-st: var(--accent);
+	}
+	&[data-status='failed'] {
+		--sf-tray-st: var(--bad);
 	}
 }
 .sf-tray-float {
 	display: none;
 	position: absolute;
-	bottom: 14px;
-	left: calc(22px + var(--sf-tray-float-x, 0px));
+	bottom: var(--sf-tray-float-b, 14px);
+	left: var(--sf-tray-float-x, 0px);
 	z-index: 4;
 	flex-direction: column;
 	width: 280px;
@@ -970,7 +993,7 @@
 	}
 }
 
-/* the card seated in the edge tier's floating card: its lines, no box of its own */
+/* the card seated in the dots tier's floating card: its lines, no box of its own */
 .sf-col.sf-tray .sf-tray-float .sf-tray-card {
 	width: auto;
 	height: auto;
@@ -999,7 +1022,7 @@
 }
 .sf-still .sf-tray [data-role='omp.tray.dot'],
 .sf-still .sf-tray [data-role='omp.tray.ev']::before,
-.sf-still .sf-tray-esegs > i {
+.sf-still .sf-tray-dots > .sf-tray-pip {
 	animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1009,8 +1032,7 @@
 	}
 	.sf-col.sf-tray [data-role='omp.tray.dot'],
 	.sf-col.sf-tray [data-role='omp.tray.ev']::before,
-	.sf-tray-esegs > i,
-	.sf-tray-edge,
+	.sf-tray-dots > .sf-tray-pip,
 	.sf-tray-float {
 		animation: none;
 	}
