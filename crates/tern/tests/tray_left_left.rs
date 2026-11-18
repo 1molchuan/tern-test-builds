@@ -129,8 +129,13 @@ fn left_left_enters_the_tray_from_the_main_session_and_an_agents_view() {
 	run(&mut session, "key Right");
 	run(&mut session, "wait 50");
 	assert_eq!(selected(&mut session).as_deref(), Some("tc.IntentReview"));
-	// ⏎ opens and hands the keyboard to the composer.
+	// ⏎ opens with the keyboard staying in the tray, to switch on; Tab
+	// takes it to the composer.
 	run(&mut session, "key Enter");
 	run(&mut session, "wait 50");
-	assert_eq!(focused(&mut session), "tv-input", "⏎ leaves the keyboard in the composer");
+	assert_eq!(focused(&mut session), "sf-tray-strip", "⏎ keeps the keyboard in the tray");
+	assert_eq!(selected(&mut session).as_deref(), Some("tc.IntentReview"));
+	run(&mut session, "key Tab");
+	run(&mut session, "wait 50");
+	assert_eq!(focused(&mut session), "tv-input", "Tab goes to the composer");
 }

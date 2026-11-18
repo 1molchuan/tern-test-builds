@@ -1062,16 +1062,14 @@
 		display: none;
 	}
 }
-/* a quiet tray nobody opened (tray.rs `off`): nothing at all, the dock as without a tray; it opens
-   from here as from the dots */
-.sf-region.sf-dock .sf-col.sf-tray.tier-dots.off {
-	position: absolute;
-	visibility: hidden;
-	pointer-events: none;
-}
 /* the viewed agent's card says what the composer's viewing header would (tray.rs `mark`) */
 .sf-region.sf-dock.sf-tray-viewed .sf-col[data-role^='omp.editor'] > [data-role='omp.composer.focus'] {
 	display: none;
+}
+/* the dots open the status row, whatever else it shows (tray.rs `sync_dots`): they never move as
+   its own words come and go */
+.sf-row[data-role='omp.hud.activity'] > .sf-tray-dots {
+	order: -1;
 }
 .sf-tray-dots {
 	display: inline-flex;
@@ -1094,6 +1092,10 @@
 		&[data-status='queued'] {
 			background: none;
 			box-shadow: inset 0 0 0 1.5px var(--l4);
+		}
+		/* settled (finished, stopped, the done card): quiet, solid, never green */
+		&:is([data-status='done'], [data-status='stopped']) {
+			background: rgb(from var(--t4) r g b / 50%);
 		}
 		&[data-status='running'] {
 			animation: sf-tray-breathe 2.4s ease-in-out infinite;

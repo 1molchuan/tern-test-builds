@@ -264,7 +264,7 @@ fn keys_in_the_row_select_look_closer_open_and_step_back() {
 	bump(&mut p, 2);
 	key(&mut p, Key::Right);
 	assert_eq!(key(&mut p, Key::Enter), [act("tray.open", "b")]);
-	assert_eq!(p.app.ui.focused(), editor, "opening hands the keyboard to the composer");
+	assert_eq!(p.app.ui.focused(), Some(strip(&p)), "opening an agent keeps the keyboard");
 }
 
 #[test]
@@ -430,17 +430,27 @@ fn dots(p: &Pane) -> Vec<String> {
 }
 
 #[test]
-fn a_short_pane_shows_a_dot_per_live_or_failed_item_failed_first() {
-	let mut p =
-		pane(&[("a", "running"), ("b", "done"), ("c", "queued"), ("d", "failed"), ("e", "stopped")]);
+fn a_short_pane_shows_a_dot_per_card_failed_first_settled_last() {
+	let mut p = pane(&[
+		("a", "running"),
+		("b", "done"),
+		("q", "queued"),
+		("c", "queued"),
+		("d", "failed"),
+		("e", "stopped"),
+		("r", "running"),
+	]);
 	room(&mut p, tray::ROW_H - 1.0);
 	assert_eq!(tier(&p), "tier-dots");
-	assert_eq!(dots(&p), ["failed", "running", "queued"], "none for finished or stopped ones");
-	p.frame(json!([["set", "a", {"status": "done"}], ["set", "c", {"status": "done"}], ["set", "d", {"status": "stopped"}]]));
+	assert_eq!(dots(&p), [
+		"failed", "running", "running", "queued", "queued", "done", "stopped"
+	]);
+	p.frame(json!([["set", "a", {"status": "done"}], ["set", "q", {"status": "done"}],
+		["set", "c", {"status": "done"}], ["set", "d", {"status": "stopped"}],
+		["set", "r", {"status": "done"}]]));
 	p.sync();
-	assert!(dots(&p).is_empty());
-	let group = p.app.ui.query_all(".sf-tray-dots").expect("selector")[0];
-	assert_eq!(p.app.ui.rect(group).w, 0.0, "with nothing to watch, nothing at all");
+	assert_eq!(dots(&p), ["done", "done", "done", "done", "stopped", "stopped", "done"],
+		"with nothing to watch, still a dot per card, in card order");
 }
 
 #[test]
@@ -880,10 +890,9 @@ fn on_one_line_the_viewed_agents_card_stays_on_the_line() {
 	assert_eq!(selected(&p).as_deref(), Some("c"), "not the agent that acted last");
 }
 
-/// Whether the tray shows nothing (a quiet tray nobody opened).
+/// Whether the tray is folded to its dots.
 fn off(p: &Pane) -> bool {
-	let el = p.el("tray").expect("tray drawn");
-	p.app.ui.has_class(el, "off")
+	tier(p) == "tier-dots"
 }
 
 /// A pane of finished cards, the tray quiet, omp's main agent `main`.
@@ -898,26 +907,35 @@ fn quiet(main: &str) -> Pane {
 }
 
 #[test]
-fn a_quiet_tray_shows_nothing_and_takes_no_room() {
+fn a_quiet_tray_at_rest_is_its_dots_and_takes_no_room() {
 	let mut p = quiet("idle");
 	let mut b = bare();
 	room(&mut b, 400.0);
 	assert!(off(&p));
-	for id in ["act", "n"] {
-		let (with, without) = (p.el(id).expect("drawn"), b.el(id).expect("drawn"));
-		assert_eq!(p.app.ui.rect(with), b.app.ui.rect(without), "{id} as with no tray");
-	}
-	let act = p.el("act").expect("status row");
-	for class in ["sf-tray-head", "sf-tray-dotted", "sf-tray-low"] {
-		assert!(!p.app.ui.has_class(act, class), "the status row on its own: {class}");
-	}
-	assert!(
-		p.app
-			.ui
-			.query_all(".sf-tray-pip")
-			.expect("selector")
-			.is_empty()
+	let composer = (p.el("n").expect("drawn"), b.el("n").expect("drawn"));
+	assert_eq!(
+		p.app.ui.rect(composer.0),
+		b.app.ui.rect(composer.1),
+		"the composer as with no tray"
 	);
+	let act = p.el("act").expect("status row");
+	assert!(p.app.ui.has_class(act, "sf-tray-dotted"), "the dots in the status row");
+	assert!(!p.app.ui.has_class(act, "sf-tray-head"), "not joined to a tray");
+	assert_eq!(dots(&p), ["done", "done", "done"], "a dot per card, none hidden");
+	// One for a settled card opens the cards on it, with the keyboard.
+	let dot = p.app.ui.query_all(".sf-tray-pip").expect("selector")[1];
+	p.click(dot);
+	p.sync();
+	assert_eq!(tier(&p), "tier-full");
+	assert_eq!(selected(&p).as_deref(), Some("b"));
+	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
+}
+
+#[test]
+fn without_cards_there_are_no_dots() {
+	let mut p = pane_with(json!({"role": "omp.tray", "main": "working"}), &[]);
+	room(&mut p, 400.0);
+	assert!(dots(&p).is_empty());
 }
 
 #[test]
@@ -957,7 +975,7 @@ fn without_room_for_cards_left_left_opens_a_quiet_tray_on_one_line() {
 	let mut p = quiet("idle");
 	room(&mut p, tray::ROW_H - 1.0);
 	bump(&mut p, 1);
-	assert_eq!(tier(&p), "tier-row", "a quiet tray has no dots to focus");
+	assert_eq!(tier(&p), "tier-row", "the user asked for its cards");
 	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
 }
 
@@ -1350,7 +1368,6 @@ fn the_row_keeps_the_navigation_keys_and_gives_the_keyboard_back_on_down_and_tab
 fn the_keyboard_enters_on_the_viewed_agents_card_and_reaches_main_from_the_first() {
 	let mut p = four();
 	room(&mut p, 400.0);
-	let editor = p.app.ui.focused();
 	bump(&mut p, 1);
 	key(&mut p, Key::Left);
 	assert_eq!(selected(&p).as_deref(), Some("a"), "on the main session ← stops at the first card");
@@ -1368,7 +1385,13 @@ fn the_keyboard_enters_on_the_viewed_agents_card_and_reaches_main_from_the_first
 	assert_eq!(key(&mut p, Key::Enter), [
 		json!({"ev": "action", "id": "n.focus.exit", "act": "focus:Main", "sf": "s1"})
 	]);
-	assert_eq!(p.app.ui.focused(), editor, "the keyboard goes to the composer");
+	unview(&mut p);
+	assert_eq!(p.app.ui.focused(), Some(strip(&p)), "the keyboard stays, to switch on");
+	assert!(p.app.ui.has_class(main_bar(&p), "sel"), "on the MAIN bar");
+	key(&mut p, Key::Right);
+	assert_eq!(selected(&p).as_deref(), Some("a"));
+	key(&mut p, Key::Left);
+	assert_eq!(selected(&p).as_deref(), Some("a"), "back on main the bar is no stop");
 }
 
 #[test]
@@ -1429,4 +1452,38 @@ fn a_sheet_omp_opens_from_the_tray_keeps_the_keyboard() {
 		.filter(|o| matches!(o, Output::Compose))
 		.count();
 	assert_eq!(composes, 0, "nor sends the keyboard to the composer under the sheet");
+}
+
+#[test]
+fn switching_agents_from_the_row_keeps_the_keyboard_there() {
+	let mut p = four();
+	room(&mut p, 400.0);
+	bump(&mut p, 1);
+	key(&mut p, Key::Right);
+	assert_eq!(key(&mut p, Key::Enter), [act("tray.open", "b")]);
+	// omp switches the view: the viewing header, its composer and
+	// transcript change under the row.
+	view(&mut p, "b", &[]);
+	assert_eq!(p.app.ui.focused(), Some(strip(&p)), "the keyboard stays in the row");
+	assert_eq!(selected(&p).as_deref(), Some("b"), "on the card opened");
+	key(&mut p, Key::Right);
+	assert_eq!(key(&mut p, Key::Enter), [act("tray.open", "c")]);
+	p.frame(json!([["set", "n.focus.agent", {"text": "c"}]]));
+	p.sync();
+	p.sync();
+	later(&mut p, tray::REST_MS * 2.0);
+	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
+	assert_eq!(selected(&p).as_deref(), Some("c"));
+	// ←← in the row moves the selection; it never leaves it.
+	key(&mut p, Key::Left);
+	key(&mut p, Key::Left);
+	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
+	assert_eq!(selected(&p).as_deref(), Some("a"));
+	// A click on a card without a look opens it and takes the keyboard too.
+	no_look(&mut p, "d");
+	key(&mut p, Key::Tab);
+	assert_ne!(p.app.ui.focused(), Some(strip(&p)), "Tab goes to the composer");
+	assert_eq!(click(&mut p, "d"), [act("tray.open", "d")]);
+	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
+	assert_eq!(selected(&p).as_deref(), Some("d"));
 }
