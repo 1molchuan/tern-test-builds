@@ -895,6 +895,8 @@ impl Tern {
 		clawdi::changed(self);
 		// Blocks closed since: what scripts did with them goes.
 		automation::forget_gone(self);
+		// Before the melt: closing the session shown melts the window.
+		self.session.close_empty_spaces();
 		if melt::hold(self) {
 			return;
 		}

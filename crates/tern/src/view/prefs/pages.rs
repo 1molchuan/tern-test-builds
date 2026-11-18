@@ -929,6 +929,16 @@ pub fn sessions(app: &mut Tern) {
 		|s| s.confirm_close,
 		|s, v| s.confirm_close = v,
 	);
+	switch(
+		app,
+		sec,
+		"Close empty sessions",
+		"A session closes once its last tab closes or moves away, and the window shows the one \
+		 before it; turning this on closes the empty ones now. Locked sessions, sessions with \
+		 parked panes and the last session stay.",
+		|s| s.close_empty_sessions,
+		|s, v| s.close_empty_sessions = v,
+	);
 }
 
 /// `1 tab` / `3 tabs`.

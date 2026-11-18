@@ -17,6 +17,7 @@ versions (`src/changelog.rs`).
 
 - **Frame rate limit** (Settings › Advanced › Rendering › Frame rate): cap Tern at 120, 60 or 30 frames a second to use less power on fast displays
 - `tern record` records your window's session (every tab and pane, what each host sends, your scrolls, clicks and keys) into a folder until `tern record stop`, so a slowdown you hit can be played back and measured; it holds every key typed, passwords included
+- Close empty sessions (Settings › Sessions › Closing): a session closes once its last tab closes or moves away, instead of staying in the list with no tabs
 - Click a count under Unstaged or Staged in the git working tree (such as “5 modified”) to list only those files; Stage all and Unstage all then stage or unstage just them
 
 #### omp & agent chats

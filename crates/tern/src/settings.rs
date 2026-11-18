@@ -1267,6 +1267,9 @@ pub struct Settings {
 	pub paste:                   PasteSettings,
 	/// When closing asks first.
 	pub confirm_close:           ConfirmClose,
+	/// A session closes once it has no tabs or parked blocks left (Settings
+	/// › Sessions › Closing; [`crate::session::Session::close_empty_spaces`]).
+	pub close_empty_sessions:    bool,
 	/// When low-contrast text colors are corrected.
 	pub contrast:                Contrast,
 	/// Window chrome.
@@ -1891,6 +1894,7 @@ impl Default for Settings {
 			notification_filters: Vec::new(),
 			paste: PasteSettings::default(),
 			confirm_close: ConfirmClose::default(),
+			close_empty_sessions: false,
 			contrast: Contrast::default(),
 			layout: Layout::default(),
 			font_size: DEFAULT_FONT,

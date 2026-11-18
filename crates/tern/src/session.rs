@@ -3507,6 +3507,30 @@ impl Session {
 		self.touch();
 	}
 
+	/// Closes every space left without tabs and parked panes
+	/// ([`Self::close_space`]) while [`Settings::close_empty_sessions`] asks
+	/// for it, locked ones and the last one aside. The current space goes
+	/// last, so of spaces all empty it is the one that stays.
+	pub fn close_empty_spaces(&mut self) {
+		if !self.settings.close_empty_sessions {
+			return;
+		}
+		let tabs = &self.tabs;
+		let mut empty: Vec<u64> = self
+			.spaces
+			.iter()
+			.filter(|s| !s.locked && s.park.is_empty() && !tabs.iter().any(|t| t.space == s.id))
+			.map(|s| s.id)
+			.collect();
+		empty.sort_by_key(|&id| id == self.space);
+		for id in empty {
+			if self.spaces.len() > 1 {
+				tracing::debug!(id, "empty session closed");
+				self.close_space(id);
+			}
+		}
+	}
+
 	/// The space to show once space `gone` ends: the one this window showed
 	/// most recently before it that is still there.
 	fn came_from(&self, gone: u64) -> Option<u64> {
@@ -5900,6 +5924,36 @@ pub(crate) mod tests {
 		assert!(s.move_tab_to_space(first, destination));
 		assert_eq!(s.space, source);
 		assert!(s.tab().is_none());
+	}
+
+	#[test]
+	fn empty_sessions_close_once_asked_but_locked_parked_and_last_ones_stay() {
+		let mut s = session();
+		let ids = |s: &Session| s.spaces.iter().map(|sp| sp.id).collect::<Vec<_>>();
+		let first = s.space;
+		let locked = s.new_space(Some(String::from("locked")));
+		s.set_locked(locked, true);
+		s.close_tab(s.active);
+		let parked = s.new_space(Some(String::from("parked")));
+		let pane = s.focus_id().unwrap();
+		assert!(s.park_pane(pane));
+		let shown = s.new_space(Some(String::from("shown")));
+		s.close_tab(s.active);
+		s.close_empty_spaces();
+		assert_eq!(ids(&s), [first, locked, parked, shown], "off by default");
+
+		s.settings.close_empty_sessions = true;
+		s.close_empty_spaces();
+		assert_eq!(ids(&s), [first, locked, parked]);
+		assert_eq!(s.space, parked, "back to the session shown before");
+
+		// Of sessions all empty, the one shown stays.
+		s.set_locked(locked, false);
+		s.close_pane(pane);
+		s.switch_space(first);
+		s.close_tab(s.active);
+		s.close_empty_spaces();
+		assert_eq!((ids(&s), s.space), (vec![first], first));
 	}
 
 	#[test]
