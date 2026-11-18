@@ -2677,6 +2677,48 @@ fn a_few_huge_blocks_mount_only_those_in_view() {
 	assert!(huge.el("t11").is_some() && huge.el("t0").is_none());
 }
 
+/// A paced view ([`View::pace`], a host pane) fills an empty transcript's
+/// first window a few blocks a frame, unseen until the window is whole,
+/// then fades in.
+#[test]
+fn a_paced_view_fills_its_first_window_a_few_blocks_a_frame_unseen() {
+	let open = |paced: bool| {
+		let mut pane = Pane::new();
+		pane.view.pace(paced);
+		let blocks: Vec<Value> = (0..1000)
+			.map(|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("block {i}")}}))
+			.collect();
+		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
+		pane.clip(300.0);
+		pane
+	};
+	let opacity = |pane: &mut Pane| {
+		pane.app.ui.flush();
+		let main = pane.region();
+		pane.app.ui.node(main).style().computed.number(Property::Opacity)
+	};
+	let mut paced = open(true);
+	let main = paced.region();
+	let mut frames = 0;
+	loop {
+		paced.now += 8.0;
+		let before = paced.app.ui.mounted_items(main).len();
+		paced.sync();
+		let mounted = paced.app.ui.mounted_items(main).len();
+		assert!(mounted <= before + 3, "frame {frames} mounted {before} → {mounted} blocks");
+		if !paced.app.ui.has_class(main, "sf-filling") {
+			break;
+		}
+		assert_eq!(opacity(&mut paced), Some(0.0), "frame {frames}: unseen while filling");
+		frames += 1;
+		assert!(frames < 40, "the fill ends");
+	}
+	assert!(frames > 1, "filled over {frames} frames");
+	paced.now += 200.0;
+	paced.sync();
+	assert_eq!(opacity(&mut paced), Some(1.0), "faded in");
+}
+
 #[test]
 fn a_thousand_block_transcript_mounts_a_screenful_and_scrolls_back_in_place() {
 	let mut pane = Pane::new();

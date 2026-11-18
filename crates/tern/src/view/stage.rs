@@ -44,7 +44,9 @@
 //! rests, the stage lays such panes out out of sight one at a time, nearest
 //! the shown tab first, at their place in their tab, and fits them there
 //! without telling their programs ([`Warming`]): the first switch to their
-//! tab then costs what a return does.
+//! tab then costs what a return does. A tab shown before its panes warmed
+//! up holds no frame either: their transcripts fill in a few blocks a frame,
+//! unseen, then fade in ([`stencil_surface::View::pace`]).
 
 use stencil_editor::FileView;
 use stencil_kit::{
@@ -107,10 +109,10 @@ const LAG_MS: f64 = 40.0;
 /// How long the stage rests after a warm-up before the next (ms,
 /// [`Warming`]): the window takes input and draws between them.
 const WARM_GAP_MS: f64 = 100.0;
-/// The most fits a warm-up takes ([`Warming`]): views still settling after
-/// them (a long transcript's windows measuring what they mounted) finish
-/// when the pane shows.
-const WARM_TRIES: u8 = 4;
+/// The most frames a warm-up takes ([`Warming`]): its views fill their
+/// windows a few blocks a frame ([`stencil_surface::View::pace`]); views
+/// still settling after them finish when the pane shows.
+const WARM_TRIES: u8 = 60;
 
 /// Slack when comparing pane edges (fractions of the stage).
 const EDGE_EPS: f32 = 0.001;
@@ -3686,6 +3688,7 @@ mod tests {
 	use stencil_ui::{Component, InputEvent, Key, Modifiers, Pointer, PointerButton, Ui};
 
 	use super::*;
+	use crate::{session::Session, settings::Settings};
 
 	/// A frame at `t` ms, as a window draws it; whether it asks for another.
 	fn frame_at(app: &mut Tern, t: f64) -> bool {
@@ -3693,12 +3696,19 @@ mod tests {
 		stencil_window::update(app, t) || ticked
 	}
 
-	/// The boxes laid out over the frames that first show a tab whose pane
-	/// holds a resumed omp transcript it never showed (as one the session
-	/// daemon kept across a restart), after the window idled 2 s resting, or
-	/// with the user's input held (`rest`); and the frames the last second
-	/// of that idling asked for.
-	fn first_show(rest: bool) -> (u64, usize) {
+	/// Whether pane view `root` holds a transcript still filling in
+	/// ([`stencil_surface::View::pace`]: `.sf-filling`).
+	fn filling(ui: &stencil_ui::Document, root: NodeId) -> bool {
+		ui.has_class(root, "sf-filling") || ui.children(root).iter().any(|&c| filling(ui, c))
+	}
+
+	/// Shows, for the first time, a tab whose pane holds a resumed omp
+	/// transcript it never showed (as one the session daemon kept across a
+	/// restart), after the window idled 2 s resting, or with the user's
+	/// input held (`rest`). Returns whether its transcript was still filling
+	/// in on the frame that showed it, and the frames the last second of the
+	/// idling asked for.
+	fn first_show(rest: bool) -> (bool, usize) {
 		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
 		app.session.set_wake(stencil_thread::Wake::Noop);
@@ -3726,27 +3736,25 @@ mod tests {
 		}
 		app.ui
 			.set_frame_policy(stencil_ui::anim::FramePolicy { interacting: false, ..policy });
-		let _ = app.ui.take_flush_times();
 		app.session.select_tab(1);
 		app.render();
-		for _ in 0..4 {
-			t += 8.33;
-			frame_at(&mut app, t);
-		}
-		(app.ui.take_flush_times().laid_out, asked)
+		frame_at(&mut app, t + 8.33);
+		let root = app.stage.pane_root(pane).expect("its view");
+		(filling(&app.ui, root), asked)
 	}
 
 	/// A tab never shown since its panes mounted warms up while the window
-	/// rests, then asks for no frames: showing it lays out what a return
-	/// does, not its whole transcript. Held input keeps it cold.
+	/// rests, then asks for no frames, and shows its transcript whole on the
+	/// frame that shows it. Shown before it warmed up (input held), the
+	/// transcript fills in over the next frames instead of holding that one.
 	#[test]
 	fn a_tab_never_shown_warms_up_while_the_window_rests() {
 		let (cold, _) = first_show(false);
 		let (warmed, asked) = first_show(true);
-		assert!(warmed * 4 < cold, "warmed up: {warmed} boxes laid out, cold: {cold}");
+		assert!(cold, "shown cold, the transcript fills in");
+		assert!(!warmed, "warmed up, the transcript shows whole at once");
 		assert_eq!(asked, 0, "frames asked for at rest once warm");
 	}
-	use crate::{session::Session, settings::Settings};
 
 	/// Delivers the Focus/Blur events focus moves queued, as a frame does.
 	fn deliver(app: &mut Tern) {

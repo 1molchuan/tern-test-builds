@@ -53,6 +53,12 @@
 //! children out near the viewport after their first measurement
 //! (`content-visibility: auto`, [`crate::flow`]).
 //!
+//! A host can have a shown view fill an empty `main` a few blocks a frame
+//! ([`View::pace`]): a resumed session's transcript, or one the view never
+//! showed, would otherwise mount, measure and lay out its whole window in
+//! one frame. `main` stays transparent (`.sf-filling`) until the window holds
+//! every block it wants, then fades in ([`Filling`]).
+//!
 //! A sync whose document version and host inputs are as the last one left
 //! them, with nothing local waiting, does nothing.
 //!
@@ -1397,6 +1403,10 @@ pub struct State {
 	/// `layer` holds a `prefs` page ([`View::aside`]), as of the last sync
 	/// that drew `layer`; never on a phone, where it is a full-width sheet.
 	aside:                  bool,
+	/// The host paces `main`'s first fill ([`View::pace`]).
+	paced:                  bool,
+	/// The paced first fill under way ([`Filling`]).
+	fill:                   Option<Filling>,
 	/// The engine virtual containers in the regions ([`State::track_items`]).
 	tracked:                FxHashSet<NodeId>,
 	/// What the last [`View::fit`] left ([`Settled`]), when it changed
@@ -1599,6 +1609,24 @@ impl Settled {
 /// spans the pane.
 const fn is_output(surface: &Surface) -> bool {
 	matches!(surface.mode(), SurfaceMode::Block | SurfaceMode::Flow)
+}
+
+/// Blocks a paced first fill ([`Filling`]) mounts per frame.
+const FILL_BLOCKS: usize = 3;
+/// How long `main` takes to fade in once a paced fill ends (ms).
+const FILL_FADE_MS: f64 = 140.0;
+
+/// A paced first fill of `main`'s window ([`View::pace`]): from nothing,
+/// [`FILL_BLOCKS`] blocks a frame, outward from where the window first
+/// stood, `main` transparent meanwhile (`.sf-filling`).
+#[derive(Clone, Copy, Debug)]
+struct Filling {
+	/// The frame (document ms) [`Self::left`] counts for.
+	frame: f64,
+	/// Blocks it may still mount this frame.
+	left:  usize,
+	/// The block it grows from.
+	seed:  usize,
 }
 
 /// `main`'s blocks as the items of its engine virtual container, kept in
@@ -2268,6 +2296,8 @@ impl View {
 			since: None,
 			blocks: Blocks::new(),
 			aside: false,
+			paced: false,
+			fill: None,
 			tracked: FxHashSet::default(),
 			settled: None,
 			composer: RefCell::default(),
@@ -2297,6 +2327,15 @@ impl View {
 			});
 		}
 		Self { st, reload: Rc::new(Cell::new(false)), crash: None }
+	}
+
+	/// Has the view, while shown ([`Env::visible`]), fill an empty `main` a
+	/// few blocks a frame, transparent until its window is whole, then
+	/// fading in: the frame that first shows a long transcript costs a few
+	/// blocks, not its whole window. Hidden syncs (thumbnails, captures)
+	/// mount at once.
+	pub fn pace(&mut self, on: bool) {
+		self.st.borrow_mut().paced = on;
 	}
 
 	/// [`View::mount`] for a copy of a view shown elsewhere (a thumbnail):
@@ -2726,6 +2765,7 @@ impl View {
 		cx.st.images.prune(cx.ui, env.surfaces);
 		repin(&mut cx);
 		changed |= find::fit(&mut cx);
+		end_fill(&mut cx);
 		let settled = (cx.ui.generation() == at)
 			.then(|| Settled::of(&*cx.ui, cx.st.regions, surface.doc().version()));
 		cx.st.settled = settled;
@@ -2802,7 +2842,7 @@ impl View {
 		let mut st = self.st.borrow_mut();
 		let mut next: Option<f64> = reap(ui, &mut st, now);
 		let mut due = |t: f64| next = Some(next.map_or(t, |n| n.min(t)));
-		if ui.items_pending(st.regions[0]) || !st.refit.is_empty() {
+		if ui.items_pending(st.regions[0]) || st.fill.is_some() || !st.refit.is_empty() {
 			due(now);
 		}
 		for (el, timer) in st.timers.values() {
@@ -2889,9 +2929,9 @@ impl View {
 	/// Remounts without keeping half-written drawing state. Only the host's
 	/// wire id, copy flag and outstanding media releases survive.
 	fn remount<A: HasUi>(&mut self, ui: &mut Ui<A>) -> bool {
-		let (regions, sf, copy) = {
+		let (regions, sf, copy, paced) = {
 			let st = self.st.borrow();
-			(st.regions, st.sf.clone(), st.copy)
+			(st.regions, st.sf.clone(), st.copy, st.paced)
 		};
 		let [Some(main), Some(dock), Some(layer)] = regions.map(|el| ui.parent(el)) else {
 			return false;
@@ -2908,6 +2948,7 @@ impl View {
 		let mut st = self.st.borrow_mut();
 		st.sf = sf;
 		st.copy = copy;
+		st.paced = paced;
 		st.out = out;
 		true
 	}
@@ -2942,7 +2983,8 @@ impl View {
 
 	/// Whether virtual windows still need another fit before capture:
 	/// `main` or a kind's engine virtual container ([`State::track_items`])
-	/// wants items it has not mounted, or layout-dependent fits remain queued.
+	/// wants items it has not mounted, `main` still fills in paced
+	/// ([`View::pace`]), or layout-dependent fits remain queued.
 	/// Excludes animation timers and continuously positioned overlays.
 	/// Raster readiness is reported separately by [`Self::pending_images`].
 	pub fn window_pending<A: 'static>(&self, ui: &Ui<A>) -> bool {
@@ -2950,6 +2992,7 @@ impl View {
 		std::iter::once(&st.regions[0])
 			.chain(&st.tracked)
 			.any(|&c| ui.contains(c) && ui.items_pending(c))
+			|| st.fill.is_some()
 			|| !st.refit.is_empty()
 			|| st.fitters.keys().any(|id| {
 				st.nodes
@@ -5032,6 +5075,8 @@ fn sync_region<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, reflow: bool)
 			}
 			cx.st.thoughts.clear();
 			cx.st.blocks = Blocks::new();
+			cx.st.fill = None;
+			cx.ui.remove_class(el, "sf-filling");
 			cx.ui.clear_items(el);
 		}
 		return true;
@@ -5392,6 +5437,7 @@ fn mount_main<A: HasUi>(
 	let main = cx.st.regions[0];
 	let ids = node.children();
 	let wanted = wanted.start.min(ids.len())..wanted.end.min(ids.len());
+	let wanted = paced(cx, wanted);
 	let window = &ids[wanted.clone()];
 	let same = m.kids.len() == window.len() && m.kids.iter().zip(window).all(|(a, b)| **a == **b);
 	if !same {
@@ -5430,6 +5476,79 @@ fn mount_main<A: HasUi>(
 	cx.ui.set_mounted_items(main, range.start, &els);
 	cx.st.blocks.order = els;
 	true
+}
+
+/// The part of `wanted` (indices into `main`'s blocks) to mount now: all of
+/// it, unless a paced first fill ([`Filling`]) runs or starts (a shown,
+/// paced view whose `main` holds nothing and wants more than
+/// [`FILL_BLOCKS`]): then the blocks mounted so far within it, grown by what
+/// this frame may still mount, alternately after and before them.
+fn paced<A: HasUi>(cx: &mut Cx<'_, A>, wanted: Range<usize>) -> Range<usize> {
+	if !(cx.st.paced && cx.env.visible) {
+		return wanted;
+	}
+	let main = cx.st.regions[0];
+	let mounted = cx.ui.mounted_items(main);
+	let now = cx.ui.now;
+	let fill = match &mut cx.st.fill {
+		Some(fill) => fill,
+		None if mounted.is_empty() && wanted.len() > FILL_BLOCKS => {
+			cx.ui.add_class(main, "sf-filling");
+			let seed = wanted.start + wanted.len() / 2;
+			cx.st.fill.insert(Filling { frame: f64::NAN, left: 0, seed })
+		},
+		None => return wanted,
+	};
+	if fill.frame != now {
+		fill.frame = now;
+		fill.left = FILL_BLOCKS;
+	}
+	let held = mounted.start.max(wanted.start)..mounted.end.min(wanted.end);
+	let (mut lo, mut hi) = if held.is_empty() {
+		let seed = fill.seed.clamp(wanted.start, wanted.end);
+		(seed, seed)
+	} else {
+		(held.start, held.end)
+	};
+	while fill.left > 0 && (lo > wanted.start || hi < wanted.end) {
+		if hi < wanted.end {
+			hi += 1;
+			fill.left -= 1;
+		}
+		if fill.left > 0 && lo > wanted.start {
+			lo -= 1;
+			fill.left -= 1;
+		}
+	}
+	lo..hi
+}
+
+/// Ends the paced first fill ([`Filling`]) once `main` holds every block
+/// its window wants and this frame mounted none for it (the measurements
+/// of the last it mounted may widen the window): `main` fades in (at once
+/// under reduced motion, or when a hidden sync completed it).
+fn end_fill<A: HasUi>(cx: &mut Cx<'_, A>) {
+	let main = cx.st.regions[0];
+	let Some(fill) = cx.st.fill else {
+		return;
+	};
+	let mounting = cx.env.visible && fill.frame == cx.ui.now && fill.left < FILL_BLOCKS;
+	if mounting || cx.ui.items_pending(main) {
+		return;
+	}
+	cx.st.fill = None;
+	cx.ui.remove_class(main, "sf-filling");
+	if !cx.env.visible || cx.ui.reduced_motion || cx.ui.has_class(main, "sf-still") {
+		return;
+	}
+	cx.ui.animate(
+		main,
+		frames([
+			Frame::new().set(Property::Opacity, "0"),
+			Frame::new().set(Property::Opacity, "1"),
+		]),
+		timing(FILL_FADE_MS, stencil_kit::motion::OUT, Fill::None),
+	);
 }
 
 /// Puts `els` under `slot` in order, moving only what is out of place;

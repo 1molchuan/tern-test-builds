@@ -169,6 +169,11 @@
 	user-select: text;
 	-webkit-user-select: text;
 }
+/* main filling its first window a few blocks a frame (view.rs `Filling`): laid out, measured,
+   unseen until the window is whole, then faded in */
+.sf-main.sf-filling {
+	opacity: 0;
+}
 /* in a host that bounds it (termview's .tv-dock), the dock and the program's column in it shrink,
    so a part that scrolls (omp's ask) gives up the height; parts that don't keep theirs */
 .sf-dock {

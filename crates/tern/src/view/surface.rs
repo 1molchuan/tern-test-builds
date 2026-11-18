@@ -690,7 +690,9 @@ impl Views {
 				} else {
 					(grid.block(ui, key), grid.dock(), grid.layer())
 				};
-				let view = View::mount(ui, Hosts { main, dock, layer });
+				let mut view = View::mount(ui, Hosts { main, dock, layer });
+				// A transcript the pane first shows fills in over frames.
+				view.pace(true);
 				let mut m = Mounted {
 					key,
 					view,
