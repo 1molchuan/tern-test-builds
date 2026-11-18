@@ -154,17 +154,9 @@ fn ready(pane: &Pane, prompt: &str) -> Result<Option<Delivery>, String> {
 		};
 		let target = if chat {
 			find(doc, doc.root(), &|node| {
-				if !target_ready(node) || (dialect && doc.focus() != Some(node.id())) {
-					return false;
-				}
-				let mut ancestor = Some(node);
-				while let Some(node) = ancestor {
-					if part::takes_prompts(node) {
-						return true;
-					}
-					ancestor = node.parent().and_then(|id| doc.get(id));
-				}
-				false
+				target_ready(node)
+					&& (!dialect || doc.focus() == Some(node.id()))
+					&& part::in_prompt_composer(doc, node)
 			})
 		} else {
 			find(doc, doc.root(), &target_ready)

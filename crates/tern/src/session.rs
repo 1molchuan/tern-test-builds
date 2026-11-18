@@ -318,8 +318,8 @@ pub struct Pane {
 	pub agent_prompt:        Option<String>,
 	/// Why a queued prompt cannot be delivered; reported by agent list/wait.
 	pub agent_error:         Option<String>,
-	/// Carly prompted the agent's turn (`cx.agents`), queued or under way;
-	/// its program leaving work ends it ([`Pane::carly_working`]).
+	/// Carly prompted the agent's turn, queued or under way. A user prompt or
+	/// the program leaving work clears it ([`Pane::carly_working`]).
 	pub carly_turn:          bool,
 	/// The exited program's screen, its surfaces closed (kept to draw the
 	/// transcript it left without its live parts).

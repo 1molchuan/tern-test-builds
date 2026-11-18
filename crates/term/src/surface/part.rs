@@ -24,7 +24,7 @@
 
 use serde_json::Value;
 
-use super::doc::Node;
+use super::doc::{Document, Node};
 
 /// `node`'s string prop `key`.
 fn text<'n>(node: &'n Node, key: &str) -> Option<&'n str> {
@@ -102,6 +102,13 @@ pub fn takes_prompts(node: &Node) -> bool {
 		return !asks(node);
 	}
 	text(node, "role").is_some_and(|role| role == "omp.editor" || role.starts_with("omp.composer"))
+}
+
+/// Whether the field itself or an ancestor is part of a prompt composer.
+#[must_use]
+pub fn in_prompt_composer(doc: &Document, field: &Node) -> bool {
+	std::iter::successors(Some(field), |node| node.parent().and_then(|id| doc.get(id)))
+		.any(takes_prompts)
 }
 
 /// Whether `node` names the chat's model: the composer's `model` part, or

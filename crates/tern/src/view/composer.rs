@@ -80,11 +80,15 @@ use stencil_surface::{
 	EditOp, EditSent,
 	kinds::editing::{EXPECT_MS, byte_to_utf16},
 };
-use stencil_term::{Key as TermKey, Mods};
+use stencil_term::{
+	Key as TermKey, Mods,
+	surface::{Kind, part},
+};
 use stencil_termview::{Keyboard, Sending};
 use stencil_ui::{EditCommand, Key, KeyPress, Modifiers};
 
 use super::Tern;
+use crate::session::Pane;
 
 /// The text-field command `key` with `m` is on `keyboard`, for the keys the
 /// composer may take ([`apple_command`], [`pc_command`]).
@@ -317,13 +321,43 @@ pub fn published(app: &Tern, id: u64) -> bool {
 /// (`TermHost::grid_sending`): while its composer is published, what it
 /// does to the text is expected until the program shows it ([`sent`]):
 /// typing and a plain ⌫ are foreseen, other keys and pastes are not.
+/// A manual prompt takes over from Carly without waiting for a status change.
 pub fn sending(app: &mut Tern, id: u64, input: Sending<'_>) {
+	if let Sending::Key(key, mods) = input
+		&& let Some(pane) = app.session.pane_mut(id)
+		&& pane.carly_turn
+		&& pane.agent_prompt.is_none()
+		&& submits_prompt(pane, key, mods)
+	{
+		pane.carly_turn = false;
+		app.screens_stale = true;
+	}
 	let sent = match input {
 		Sending::Text(text) => EditSent::Text(text),
 		Sending::Key(TermKey::Backspace, mods) if mods == Mods::EMPTY => EditSent::Backspace,
 		Sending::Key(..) | Sending::Paste(_) => EditSent::Other,
 	};
 	self::sent(app, id, sent);
+}
+
+/// Recognizes Return and omp's follow-up shortcuts at the prompt.
+fn submits_prompt(pane: &Pane, key: TermKey, mods: Mods) -> bool {
+	let Some(surfaces) = pane.term.as_ref().map(|term| term.screen().surfaces()) else {
+		return false;
+	};
+	let send = match (key, mods) {
+		(TermKey::Enter, Mods::EMPTY) => true,
+		(TermKey::Enter | TermKey::Char('q'), Mods::CTRL) => {
+			surfaces.app() == Some("omp") || pane.status_app() == Some("omp")
+		},
+		_ => false,
+	};
+	send && surfaces.live().filter(|surface| surface.chat()).is_none_or(|surface| {
+		let doc = surface.doc();
+		doc.focus().and_then(|id| doc.get(id)).is_some_and(|field| {
+			matches!(field.kind(), Kind::Editor | Kind::Input) && part::in_prompt_composer(doc, field)
+		})
+	})
 }
 
 /// Pane `id`'s program is about to get `sent` at its composer's caret:
