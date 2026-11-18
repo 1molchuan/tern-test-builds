@@ -119,6 +119,14 @@ pub const DEFAULT_BLUR: u8 = 56;
 /// Largest [`Settings::blur`] (pt).
 pub const MAX_BLUR: u8 = 100;
 
+/// The default [`Settings::unfocused_dim`] (%): the baked profile's
+/// `unfocused-split-opacity = 0.8` ([`crate::profile`]).
+pub const DEFAULT_DIM: u8 = 20;
+
+/// Largest [`Settings::unfocused_dim`] (%): any stronger, the dark wash
+/// would take a card past the page it sits on (`stage.css`).
+pub const MAX_DIM: u8 = 40;
+
 /// The default grid padding (px, across and down): the baked
 /// profile's `window-padding-x/y = 10` ([`crate::profile`]).
 pub const DEFAULT_PADDING: u8 = 10;
@@ -1336,10 +1344,11 @@ pub struct Settings {
 	pub system_traffic_lights:   bool,
 	/// When panes wear their headers.
 	pub pane_headers:            PaneHeaders,
-	/// Panes without focus recede under a wash (`.tn-pane.dim`, `stage.css`)
-	/// while a split or a focused picture-in-picture shares the window: on
-	/// by default; off, every pane keeps its full contrast.
-	pub dim_unfocused:           bool,
+	/// How far panes without focus recede under a wash (`.tn-pane.dim`,
+	/// `stage.css`) while a split or a focused picture-in-picture shares the
+	/// window, 0–[`MAX_DIM`] %: the share of contrast their text gives up;
+	/// 0 keeps every pane at full contrast.
+	pub unfocused_dim:           u8,
 	/// The widget bar along the window's foot, in order ([`crate::widgets`]);
 	/// none by default, and the bar shows while it holds any. While it holds
 	/// the Directory widget, the pane headers drop the directory and branch.
@@ -1860,7 +1869,7 @@ impl Default for Settings {
 			system_title_bar: false,
 			system_traffic_lights: true,
 			pane_headers: PaneHeaders::default(),
-			dim_unfocused: true,
+			unfocused_dim: DEFAULT_DIM,
 			widgets: Vec::new(),
 			widget_look: crate::widgets::Look::default(),
 			tmux_status: true,
@@ -2197,14 +2206,20 @@ impl Settings {
 		settings
 	}
 
-	/// Carries a retired setting over to its successor: `"status_bar": true`
-	/// in a file without `widgets` loads the widgets the status line showed.
+	/// Carries retired settings over to their successors in a file without
+	/// them: `"status_bar": true` loads the widgets the status line showed,
+	/// `"dim_unfocused": false` an [`Self::unfocused_dim`] of 0.
 	fn migrate(&mut self, text: &[u8]) {
-		if let Ok(Value::Object(values)) = serde_json::from_slice::<Value>(text)
-			&& !values.contains_key("widgets")
-			&& values.get("status_bar") == Some(&Value::Bool(true))
-		{
+		let Ok(Value::Object(values)) = serde_json::from_slice::<Value>(text) else {
+			return;
+		};
+		if !values.contains_key("widgets") && values.get("status_bar") == Some(&Value::Bool(true)) {
 			self.widgets = crate::widgets::classic();
+		}
+		if !values.contains_key("unfocused_dim")
+			&& values.get("dim_unfocused") == Some(&Value::Bool(false))
+		{
+			self.unfocused_dim = 0;
 		}
 	}
 
@@ -2250,6 +2265,7 @@ impl Settings {
 		settings.cursor.glide = settings.cursor.glide.min(MAX_CURSOR_GLIDE);
 		settings.opacity = settings.opacity.min(100);
 		settings.blur = settings.blur.min(MAX_BLUR);
+		settings.unfocused_dim = settings.unfocused_dim.min(MAX_DIM);
 		settings.padding_x = settings.padding_x.min(MAX_PADDING);
 		settings.padding_y = settings.padding_y.min(MAX_PADDING);
 		settings.prefs_width = settings.prefs_width.max(MIN_PREFS_WIDTH);
@@ -2428,7 +2444,7 @@ fn keep_unread(
 /// Root keys earlier releases wrote that [`Settings::migrate`] carried over:
 /// a save drops them, so a successor the user changed since (an emptied
 /// widget bar) is not migrated again.
-const RETIRED: &[&str] = &["status_bar"];
+const RETIRED: &[&str] = &["status_bar", "dim_unfocused"];
 
 /// `changes` ([`Settings::changes`]) with what the file's previous `old`
 /// text holds that the settings did not read ([`keep_unread`]).
@@ -2848,6 +2864,27 @@ mod tests {
 		let _ = std::fs::remove_dir_all(&dir);
 		assert!(emptied.widgets.is_empty());
 		assert!(both.widgets.is_empty());
+	}
+
+	#[test]
+	fn dimming_turned_off_stays_off_until_changed() {
+		assert_eq!(Settings::parse(br#"{"dim_unfocused": true}"#).unfocused_dim, DEFAULT_DIM);
+		assert_eq!(Settings::parse(br#"{"unfocused_dim": 90}"#).unfocused_dim, MAX_DIM);
+		let both = br#"{"dim_unfocused": false, "unfocused_dim": 15}"#;
+		assert_eq!(Settings::parse(both).unfocused_dim, 15);
+		let dir = std::env::temp_dir().join(format!("tern-settings-dim-{}", std::process::id()));
+		std::fs::create_dir_all(&dir).expect("dir");
+		std::fs::write(dir.join(FILE), br#"{"dim_unfocused": false}"#).expect("write");
+		let mut loaded = Settings::load_from(&dir);
+		let off = loaded.unfocused_dim;
+		// Back to the default, which a save leaves out: the retired key
+		// must go with it, or the next load turns dimming off again.
+		loaded.unfocused_dim = DEFAULT_DIM;
+		write(&dir, loaded.changes().expect("json")).expect("save");
+		let reset = Settings::load_from(&dir);
+		let _ = std::fs::remove_dir_all(&dir);
+		assert_eq!(off, 0);
+		assert_eq!(reset.unfocused_dim, DEFAULT_DIM);
 	}
 
 	#[test]

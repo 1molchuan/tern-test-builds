@@ -63,9 +63,9 @@ use crate::{
 	profile::{Face, FontStyle},
 	settings::{
 		ComposerText, Contrast, DEFAULT_BLUR, DEFAULT_PADDING, DEFAULT_WEIGHT, Density, DiffLayout,
-		FIXED_BLUR, Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, MAX_PADDING, Material, PaneHeaders,
-		PointerShape, ProgramSettings, ReduceMotion, TAB_WIDTH_RANGE, TabOrientation, ThemePref,
-		WEIGHT_RANGE,
+		FIXED_BLUR, Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, MAX_DIM, MAX_PADDING, Material,
+		PaneHeaders, PointerShape, ProgramSettings, ReduceMotion, TAB_WIDTH_RANGE, TabOrientation,
+		ThemePref, WEIGHT_RANGE,
 	},
 	view::{commands::Command, keymap},
 	widgets,
@@ -247,14 +247,15 @@ pub fn build(app: &mut Tern) {
 		|s| s.pane_headers,
 		|s, v| s.pane_headers = v,
 	);
-	switch(
+	stepper(
 		app,
 		sec,
 		"Dim unfocused panes",
-		"Panes and blocks without focus recede under a wash while a tab is split, so the focused \
-		 one stands out. Off, every pane keeps its full contrast.",
-		|s| s.dim_unfocused,
-		|s, v| s.dim_unfocused = v,
+		"How far panes and blocks without focus recede under a wash while a tab is split, so the \
+		 focused one stands out. Off, every pane keeps its full contrast.",
+		|s| i64::from(s.unfocused_dim),
+		|s, v| s.unfocused_dim = u8::try_from(v).unwrap_or(MAX_DIM),
+		Steps { min: 0, max: i64::from(MAX_DIM), step: 5, unit: "%", zero: Some("Off") },
 	);
 	if crate::view::widgets::has_bar(app) {
 		let ctl = actions(

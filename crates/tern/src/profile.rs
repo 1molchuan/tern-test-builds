@@ -1,6 +1,6 @@
 //! Tern's baked-in profile: the owner's terminal setup, compiled in as Tern's defaults.
 //!
-//! | Config | Tern |
+//! | Profile | Tern |
 //! |---|---|
 //! | `font-family = "SF Mono"`, `font-size = 13` | [`FONT_FAMILY`] after the Font setting ([`font_family`]), [`crate::settings::DEFAULT_FONT`] |
 //! | `font-family-bold`, `font-family-italic`, `font-family-bold-italic` (unset) | the Bold, Italic and Bold italic font settings ([`FontStyle`]), empty by default |
@@ -8,10 +8,10 @@
 //! | `window-padding-x/y = 10` | the Padding setting ([`crate::settings::Settings::padding_x`], [`crate::settings::Settings::padding_y`]), [`crate::settings::DEFAULT_PADDING`] by default |
 //! | `adjust-cell-height = 0`, `adjust-cell-width = 0` | [`GRID`] rows as tall as the face's own line height (its ascent, descent and line gap, SF Mono's ≈ 1.19 em) and cells as wide as its advance, adjusted by the Line height and Cell width settings ([`crate::settings::Settings::adjust_cell_height`], [`crate::settings::Settings::adjust_cell_width`], `0` by default) |
 //! | `bold-color = bright` | [`GRID`] `bold_is_bright` |
-//! | `command = /bin/zsh` | [`shell`]: the user's own login shell (zsh for the owner), run as a login shell on macOS |
+//! | `command = /bin/zsh` | [`shell`]: the user's own login shell (zsh for the owner), run as a login shell |
 //! | `scrollback-limit = 500000000` | [`SCROLLBACK_LINES`], the `scrollback_lines` setting's default |
 //! | `cursor-style = block`, `cursor-style-blink = true` | the grid's default cursor |
-//! | `unfocused-split-opacity = 0.8` | the `.tn-veil` over unfocused panes (`stage.css`) |
+//! | `unfocused-split-opacity = 0.8` | the Dim unfocused panes setting ([`crate::settings::Settings::unfocused_dim`]), [`crate::settings::DEFAULT_DIM`] (20 %) by default: the `.tn-veil` over unfocused panes (`stage.css`) |
 //! | `background-opacity = 0.6`, `background-blur = 64` | the glass window (`themes.css`, `Material::Hud`); the Opacity and Blur settings ([`crate::settings::DEFAULT_OPACITY`], [`crate::settings::DEFAULT_BLUR`] (56), the default Clear material) |
 //! | `background`, `foreground`, `cursor-color`, `cursor-text`, `palette = 0…15` | the omp theme's ([`crate::themes`]) |
 //! | `window-inherit-working-directory = true` | new tabs and splits start in the focused pane's directory |

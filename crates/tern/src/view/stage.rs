@@ -1827,16 +1827,17 @@ pub fn sync(app: &mut Tern) {
 	};
 	let studio = super::shell::layout(app) == Some(crate::settings::Layout::Studio);
 	let tmux_status = app.session.settings.tmux_status;
-	let dims = app.session.settings.dim_unfocused;
+	let dim = app.session.settings.unfocused_dim;
 	// Whether a tree pane wears its header (Preferences › Panes).
 	let headed = app.session.settings.pane_headers.shows(multi);
 	let shown = super::surface::Cx::of(app, true);
 	let mut unfloated = Vec::new();
 	let Tern { ui, session, stage, pip, .. } = app;
 	// The rows' room off the stage's foot, for what clears the home
-	// indicator (stage.css).
+	// indicator, and the unfocused panes' wash (stage.css).
 	ui.style(stage.root)
-		.var("--tn-pad-y", Length::Px(grid_options.padding.1));
+		.var("--tn-pad-y", Length::Px(grid_options.padding.1))
+		.var("--tn-dim", f32::from(dim) / 100.0);
 	let window_focused = session.window_focused;
 	for view in &mut stage.panes {
 		// A pane on its way out of sight (zooming in) shows until the
@@ -1905,7 +1906,7 @@ pub fn sync(app: &mut Tern) {
 					.with(Property::Height, Length::Percent(h)),
 			);
 			// The glimpse stands over the tab: undimmed, alone.
-			ui.toggle_class(view.root, "dim", dims && (multi || pip_focused) && !on && !glimpsed);
+			ui.toggle_class(view.root, "dim", dim > 0 && (multi || pip_focused) && !on && !glimpsed);
 			ui.toggle_class(view.root, "multi", multi && !glimpsed);
 			ui.toggle_class(view.root, "lone", lone && !glimpsed);
 		}

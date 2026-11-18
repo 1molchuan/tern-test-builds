@@ -23,6 +23,7 @@ versions (`src/changelog.rs`).
 - Uses far less CPU while programs stream output on a 120 or 165 Hz display: when you aren't typing, Tern redraws at most 60 times a second
 - A git diff shows one scrollbar, its change rail: drag the rail's window to scroll, click a change or find match on it to jump there
 - Stepping to the next or previous change in a file glides there instead of jumping
+- Settings › Appearance › Panes › Dim unfocused panes sets how much unfocused panes dim, from Off to 40 %, and they dim less by default
 
 #### Tabs
 

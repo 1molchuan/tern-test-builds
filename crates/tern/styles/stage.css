@@ -103,7 +103,7 @@
 		transition: opacity 0s var(--ease);
 	}
 	.tn-pane.dim &::after {
-		opacity: 1;
+		opacity: var(--tn-dim);
 	}
 	/* by `>` steps, as every rule the stage's press reaches below: what a state on the stage
 	   re-matches is then the panes and their chrome, three levels down at most, where a
@@ -238,19 +238,20 @@ html.tn-w-git .tn-head .tn-git {
 }
 
 /* unfocused panes recede (the profile's unfocused-split-opacity): a wash over the body, so the text dims and the
-   surface steps back with it and the focused pane reads as the lifted one even where nothing is printed. The
-   default text keeps more than 4.5:1 under it. A header takes the same wash (.tn-head::after). Focus moved by a
-   press cross-fades in .1s (the stage is :active from the pointerdown that moves it); focus moved from the
-   keyboard switches at once.
+   surface steps back with it and the focused pane reads as the lifted one even where nothing is printed. The wash
+   is an opaque color at --tn-dim's opacity (Settings › Appearance › Panes › Dim unfocused panes, stage.rs), the
+   share of contrast the text gives up; the default text keeps more than 4.5:1 under the default. A header takes
+   the same wash (.tn-head::after). Focus moved by a press cross-fades in .1s (the stage is :active from the
+   pointerdown that moves it); focus moved from the keyboard switches at once.
 
-   Light: the terminal's background leaning to the theme's ink. Dark: the card goes two thirds of its lift back
-   toward the page and never past it, so it stays a card on the page, not a well in it, and a theme whose terminal
-   is its page keeps the surface and dims the text alone. At 30% that takes a color beyond the page by 1.2 × the
-   lift, page + 1.2 × (page − card), which no mix of the two reaches: it is read off a mix of the page and the
-   card's negative, (11/17 page + 6/17 (255 − card) − 90) × 3.4. */
+   Light: the terminal's background leaning to the theme's ink. Dark: page + 1.2 × (page − card), a color beyond
+   the page that no mix of the two reaches, read off a mix of the page and the card's negative,
+   (11/17 page + 6/17 (255 − card) − 90) × 3.4. At an opacity a the card goes 2.2a of its lift back toward the
+   page (two thirds at 30%), never past it within the setting's 40%, so it stays a card on the page, not a well in
+   it, and a theme whose terminal is its page keeps the surface and dims the text alone. */
 .tn-stage {
 	--tn-veil: light-dark(
-		rgb(from color-mix(in srgb, var(--tv-bg), var(--ink) 16%) r g b/28%),
+		color-mix(in srgb, var(--tv-bg), var(--ink) 16%),
 		rgb(
 			from
 				color-mix(
@@ -258,7 +259,7 @@ html.tn-w-git .tn-head .tn-git {
 					var(--tn-page) 64.706%,
 					rgb(from var(--tv-bg) calc(255 - r) calc(255 - g) calc(255 - b))
 				)
-				calc((r - 90) * 3.4) calc((g - 90) * 3.4) calc((b - 90) * 3.4) / 30%
+				calc((r - 90) * 3.4) calc((g - 90) * 3.4) calc((b - 90) * 3.4)
 		)
 	);
 }
@@ -271,7 +272,7 @@ html.tn-w-git .tn-head .tn-git {
 	opacity: 0;
 	transition: opacity 0s var(--ease);
 	.tn-pane.dim & {
-		opacity: 1;
+		opacity: var(--tn-dim);
 	}
 	.tn-stage:active > .tn-pane > .tn-body > & {
 		transition-duration: 0.1s;
