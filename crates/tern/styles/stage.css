@@ -53,7 +53,9 @@
 	   card's face (view/park/face.rs) holds its animations (`.sf-paused`), so
 	   messages it mounts then would otherwise stay at their first, invisible
 	   frame. Its descendants' animations run 60s in (view/stage.rs
-	   `retime_still`). */
+	   `retime_still`). A pane of a tab never shown since a restart warms up
+	   the same way, laid out at its place in its tab (view/stage.rs
+	   `Warming`). */
 	&.off.still {
 		display: flex;
 		transform: translateX(-30000px);

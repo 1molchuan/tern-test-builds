@@ -1508,6 +1508,12 @@ fn fade(from: f32, to: f32) -> Vec<KeyframeSpec> {
 	])
 }
 
+/// Whether the strip's motion is under way (tabs sliding, the fill
+/// gliding): the stage warms no pane up meanwhile.
+pub(super) const fn moving(app: &Tern) -> bool {
+	app.tabbar.motion.is_some()
+}
+
 /// Holds the strip's motion where it is over the frame that shows the tab
 /// its fill glides to (this one, or the one ending the stage's lag), then
 /// runs it on from there: however long that frame takes, the fill pauses

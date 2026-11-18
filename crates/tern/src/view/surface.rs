@@ -2590,6 +2590,16 @@ fn messages(
 	Ok(played)
 }
 
+/// The bytes `surface-play` feeds for the whole of `recording`.
+#[cfg(test)]
+pub(crate) fn recorded(recording: &str) -> Vec<u8> {
+	messages(recording, None, None)
+		.expect("a TSP recording")
+		.into_iter()
+		.flat_map(|(_, bytes)| bytes)
+		.collect()
+}
+
 /// Appends one TSP message:
 /// `ESC _ tsp;<verb><params>[;c=<id>[;m=1]];<body> ESC \` (`params` is
 /// `;k=v…` or empty).

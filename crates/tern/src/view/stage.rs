@@ -37,6 +37,14 @@
 //! showing the tab it showed for [`LAG_MS`] ([`Lag`]), so the tab strip's
 //! fill is on its way before the frame that shows the new tab's panes, which
 //! can take a while; the fill holds still over that frame and runs on after.
+//!
+//! **Warming up.** A pane the stage never laid out since it mounted (the
+//! tabs the session daemon kept across a restart) would mount and measure
+//! its whole transcript in the frame that first shows it. While the window
+//! rests, the stage lays such panes out out of sight one at a time, nearest
+//! the shown tab first, at their place in their tab, and fits them there
+//! without telling their programs ([`Warming`]): the first switch to their
+//! tab then costs what a return does.
 
 use stencil_editor::FileView;
 use stencil_kit::{
@@ -60,7 +68,7 @@ use stencil_webview::WebEvent;
 use super::{Tern, commands::Command, find, menus, palette};
 use crate::{
 	gitinfo::Summary,
-	layout::{Axis, Floor, Rect},
+	layout::{Axis, Divider, Floor, Rect},
 	profile::{self, FontStyle},
 	session::{Pane, Session, Tab, place::Place},
 	settings::Settings,
@@ -95,6 +103,14 @@ pub const ZOOM_MS: f64 = 310.0;
 /// How long the stage keeps showing the tab it showed once the tab strip's
 /// fill sets off toward another (ms, [`Lag`]): a quarter of the fill's way.
 const LAG_MS: f64 = 40.0;
+
+/// How long the stage rests after a warm-up before the next (ms,
+/// [`Warming`]): the window takes input and draws between them.
+const WARM_GAP_MS: f64 = 100.0;
+/// The most fits a warm-up takes ([`Warming`]): views still settling after
+/// them (a long transcript's windows measuring what they mounted) finish
+/// when the pane shows.
+const WARM_TRIES: u8 = 4;
 
 /// Slack when comparing pane edges (fractions of the stage).
 const EDGE_EPS: f32 = 0.001;
@@ -146,6 +162,62 @@ struct Lag {
 	tab: u64,
 	/// When the session's tab shows (document ms).
 	due: f64,
+}
+
+/// A pane the stage has not laid out since it mounted (one of a tab the
+/// session daemon kept across a restart, not shown since), laid out out of
+/// sight at its place in its tab ([`sync`], `.off.still`) and fitted there
+/// without resizing its program or telling it anything ([`fit_warm`]): the
+/// first switch to its tab then costs what a return does, rather than
+/// mounting and measuring a whole transcript in the frame that shows it.
+/// One pane at a time warms up while the window rests ([`resting`]),
+/// [`WARM_GAP_MS`] apart, nearest the shown tab first ([`cold`]).
+#[derive(Clone, Copy, Debug)]
+struct Warming {
+	/// The pane.
+	pane:  u64,
+	/// Fits it took ([`WARM_TRIES`]).
+	tries: u8,
+}
+
+/// What a tab's panes wear wherever they lay out: on the stage, or out of
+/// sight while one warms up ([`Warming`]).
+struct Look {
+	/// The tab's focused pane.
+	focus:       Option<u64>,
+	/// The pane its program's composer shows as typed in ([`typed_in`]).
+	typed:       Option<u64>,
+	/// The tab lays out several panes.
+	multi:       bool,
+	/// The tab holds one pane: its pill names it, so the header drops the
+	/// title.
+	lone:        bool,
+	/// A focused PiP veils the tree under it, split or not.
+	pip_focused: bool,
+	/// The focused pane fills the tab.
+	zoomed:      bool,
+	/// The window names the panes' directories already ([`places_shown`]).
+	places:      bool,
+	/// Tree panes wear their headers (Preferences › Panes).
+	headed:      bool,
+}
+
+impl Look {
+	/// The look of `tab`'s panes (none: the empty stage).
+	fn of(app: &Tern, tab: Option<&Tab>) -> Self {
+		let focus = tab.map(|t| t.focus);
+		let multi = tab.is_some_and(|t| t.laid().len() > 1);
+		Self {
+			focus,
+			typed: typed_in(app, focus),
+			multi,
+			lone: tab.is_some_and(|t| t.root.leaves().len() == 1),
+			pip_focused: tab.is_some_and(|t| t.pip(t.focus).is_some()),
+			zoomed: tab.is_some_and(|t| t.zoomed),
+			places: places_shown(app, tab),
+			headed: app.session.settings.pane_headers.shows(multi),
+		}
+	}
 }
 
 /// Panes with their [`Path`]s.
@@ -306,6 +378,9 @@ struct PaneView {
 	profile:  Option<crate::themes::Variant>,
 	/// What it draws over its grid for a tmux client in it.
 	tmux:     super::tmux::Layer,
+	/// Laid out at its place in its tab since it mounted: shown, or warmed
+	/// up out of sight ([`Warming`]).
+	warm:     bool,
 }
 
 /// A full-pane surface view, retired when Reload recovers it.
@@ -567,6 +642,10 @@ pub struct Stage {
 	motion:   Option<Motion>,
 	/// A tab switch the stage still lags behind.
 	lag:      Option<Lag>,
+	/// The pane warming up out of sight.
+	warming:  Option<Warming>,
+	/// When the next warm-up may start (document ms).
+	warm_at:  f64,
 	/// The font settings the faces were last set from ([`sync_face`]).
 	face:     Option<Faces>,
 	/// The tab and pane focused at the last sync ([`hand_off_focus`]).
@@ -1411,6 +1490,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		prog: None,
 		profile: None,
 		tmux: super::tmux::Layer::default(),
+		warm: false,
 	});
 }
 
@@ -1641,6 +1721,200 @@ fn shown(app: &Tern) -> Option<&Tab> {
 		.or_else(|| app.session.tab())
 }
 
+/// Where tab `tab` lays out its tree panes (fractions of the stage) and its
+/// dividers: its split, or its focused leaf alone while zoomed or on the
+/// phone (`one`), which shows a split tab a pane at a time.
+fn arrangement(tab: &Tab, one: bool) -> (Vec<(u64, Rect)>, Vec<Divider>) {
+	if tab.zoomed || one {
+		(vec![(tab.focused_leaf(), Rect::FULL)], Vec::new())
+	} else {
+		tab.root.layout(Rect::FULL)
+	}
+}
+
+/// Whether the window rests enough to warm a pane up ([`Warming`]), whose
+/// frame may run long: no input for a while
+/// ([`stencil_ui::anim::FramePolicy::interacting`]), no press held, and
+/// nothing moving that the long frame would stall (the stage's lagging
+/// switch, rearrangement or divider drag, the tab strip, the overview).
+fn resting(app: &Tern) -> bool {
+	!app.ui.frame_policy().interacting
+		&& app.ui.input().pressed().is_none()
+		&& app.stage.lag.is_none()
+		&& app.stage.motion.is_none()
+		&& app.stage.drag.is_none()
+		&& !super::tabbar::moving(app)
+		&& !super::peek::is_open(app)
+}
+
+/// The next pane to warm up ([`Warming`]), in the order the window wants
+/// screens ([`Session::sync_order`]: the current session's tabs nearest
+/// the shown one first, then the other sessions'): one drawing a grid whose
+/// screen came, which its tab lays out but which has not laid out since it
+/// mounted, in a tab the stage does not show.
+fn cold(app: &Tern) -> Option<u64> {
+	let shown = shown(app).map(|t| t.id);
+	let one = super::phone::on(app);
+	let (order, _) = app.session.sync_order();
+	order.into_iter().find(|&id| {
+		let view = app.stage.panes.iter().find(|v| v.id == id);
+		let tab = app.session.tab_of(id).map(|at| &app.session.tabs[at]);
+		view.is_some_and(|v| !v.warm && v.body.grid().is_some())
+			&& app
+				.session
+				.pane(id)
+				.is_some_and(|p| p.term.is_some() || p.ended.is_some())
+			&& tab.is_some_and(|t| {
+				Some(t.id) != shown && arrangement(t, one).0.iter().any(|(p, _)| *p == id)
+			})
+	})
+}
+
+/// Starts warming the next pane up ([`Warming`]) once one is due and the
+/// window rests, laying it out for this frame ([`sync`]); true when it did.
+/// While the user gives input, it looks again once the input may have
+/// stopped.
+fn warm(app: &mut Tern) -> bool {
+	let now = app.ui.now;
+	if app.stage.warming.is_some()
+		|| now < app.stage.warm_at
+		|| app
+			.stage
+			.panes
+			.iter()
+			.all(|v| v.warm || v.body.grid().is_none())
+	{
+		return false;
+	}
+	app.stage.warm_at = now + WARM_GAP_MS;
+	// A grid that never laid out draws nothing until it has a cell: it
+	// takes one a grid on the stage measured, as the overview's darkroom
+	// does (`thumbs`); showing, it measures its own.
+	let Some(cell) = app
+		.session
+		.focus_id()
+		.and_then(|id| app.stage.grid(id))
+		.and_then(Grid::cell)
+		.or_else(|| app.stage.panes.iter().find_map(|v| v.body.grid()?.cell()))
+	else {
+		return false;
+	};
+	let Some(pane) = cold(app) else {
+		return false;
+	};
+	if !resting(app) {
+		// Input stops without a frame; the rest (a press, motion, the
+		// overview) ends with one, which looks again.
+		if app.ui.frame_policy().interacting {
+			app.ui.wake_at(now + stencil_window::INPUT_HOLD_MS);
+		}
+		return false;
+	}
+	tracing::debug!(pane, "pane warming up");
+	if let Some(grid) = app.stage.grid_mut(pane) {
+		grid.adopt_cell(&mut app.ui, cell);
+	}
+	app.stage.warming = Some(Warming { pane, tries: 0 });
+	sync(app);
+	true
+}
+
+/// Where the pane warming up ([`Warming`]) lays out out of sight, and the
+/// look of its tab: its place there (`one`: on the phone, which lays a tab
+/// out a pane at a time). A pane gone, whose tab shows, or which its tab no
+/// longer lays out (zoomed away, popped out) ends its warm-up, as does the
+/// overview opening (its darkroom lays hidden panes out itself).
+fn warm_place(app: &mut Tern, one: bool) -> Option<(u64, Rect, Look)> {
+	let pane = app.stage.warming?.pane;
+	let shown = shown(app).map(|t| t.id);
+	let placed = app
+		.session
+		.tab_of(pane)
+		.map(|at| &app.session.tabs[at])
+		.filter(|t| Some(t.id) != shown && !super::peek::is_open(app))
+		.and_then(|t| {
+			let (rects, _) = arrangement(t, one);
+			let rect = rects.into_iter().find(|(id, _)| *id == pane)?.1;
+			Some((rect, Look::of(app, Some(t))))
+		});
+	match placed {
+		Some((rect, look)) => Some((pane, rect, look)),
+		None => {
+			end_warm(app);
+			None
+		},
+	}
+}
+
+/// Fits the pane warming up ([`Warming`]) where the frame laid it out, out
+/// of sight, without resizing its program or telling it anything
+/// ([`super::surface::refresh_hidden`], `cx` as for the panes shown). Its
+/// views settled there, or out of tries, the warm-up ends; else the next
+/// frame fits it again.
+fn fit_warm(app: &mut Tern, cx: &super::surface::Cx) {
+	let Some(mut w) = app.stage.warming else {
+		return;
+	};
+	let tab = app
+		.session
+		.tab_of(w.pane)
+		.map(|at| app.session.tabs[at].clone());
+	let look = Look::of(app, tab.as_ref());
+	let place = composer_place(&app.session, w.pane, look.places);
+	let run_code = super::runs::here(&app.session, w.pane);
+	let (profile, pull) = app.session.chat_tags(w.pane);
+	let Tern { ui, session, stage, .. } = app;
+	let settled = match (stage.surfaces_mut(w.pane), session.pane_mut(w.pane)) {
+		(Some((grid, views)), Some(pane)) => {
+			let caption = pane.label();
+			let me = super::surface::PaneCx {
+				id: w.pane,
+				dir: pane.cwd.clone(),
+				focused: look.typed == Some(w.pane),
+				caption: &caption,
+				place: place.as_ref(),
+				run_code,
+				attach: super::surface::attaches(pane),
+				profile: &profile,
+				pull: pull.as_ref(),
+			};
+			pane.term
+				.as_mut()
+				.or(pane.ended.as_mut())
+				.is_none_or(|term| super::surface::refresh_hidden(ui, grid, views, term, &me, cx))
+		},
+		_ => true,
+	};
+	w.tries += 1;
+	app.stage.warming = Some(w);
+	if settled || w.tries >= WARM_TRIES {
+		end_warm(app);
+	} else {
+		let now = app.ui.now;
+		app.ui.wake_at(now);
+	}
+}
+
+/// Ends the warm-up under way ([`Warming`]): its pane goes back out of
+/// sight, warm once it fitted there (else a later warm-up tries again), and
+/// the next waits [`WARM_GAP_MS`].
+fn end_warm(app: &mut Tern) {
+	let Some(w) = app.stage.warming.take() else {
+		return;
+	};
+	tracing::debug!(pane = w.pane, tries = w.tries, "pane warmed up");
+	let due = app.ui.now + WARM_GAP_MS;
+	app.stage.warm_at = due;
+	app.ui.wake_at(due);
+	let Some(view) = app.stage.panes.iter_mut().find(|v| v.id == w.pane) else {
+		return;
+	};
+	view.warm |= w.tries > 0;
+	let root = view.root;
+	app.ui.remove_class(root, "still");
+	retime_still(&mut app.ui, root);
+}
+
 /// The pane its program's composer shows as typed in: `focus`, unless a
 /// press is just focusing it, or the keyboard of a touch client is down
 /// ([`super::softkeys::may_focus`]). A press keeps the composer folded until
@@ -1670,11 +1944,7 @@ pub fn sync(app: &mut Tern) {
 	// what it announces depends on which panes are in sight.
 	let one = super::phone::on(app);
 	app.session.solo = one;
-	let (rects, dividers) = match &tab {
-		Some(t) if t.zoomed || one => (vec![(t.focused_leaf(), Rect::FULL)], Vec::new()),
-		Some(t) => t.root.layout(Rect::FULL),
-		None => (Vec::new(), Vec::new()),
-	};
+	let (rects, dividers) = tab.as_ref().map_or_default(|t| arrangement(t, one));
 	// PiPs: which tree panes popped out, which PiPs docked (their entrance
 	// is the PiP view's, from where they floated).
 	let before: Vec<(u64, Rect)> = app.stage.laid.as_ref().map_or_default(|l| l.panes.clone());
@@ -1785,26 +2055,18 @@ pub fn sync(app: &mut Tern) {
 	sync_profiles(app);
 	let empty = tab.is_none();
 	app.ui.toggle_class(app.stage.root, "empty", empty);
-	let visible = tab.as_ref().map_or_default(|t| t.laid());
 	// `multi` and `lone` go on the panes shown (and the closed ones sliding
 	// out), not the stage: a class on the stage would restyle every hidden
 	// tab's panes whenever a split comes or goes.
-	let multi = visible.len() > 1;
-	// A focused PiP veils the tree under it, split or not.
-	let pip_focused = tab.as_ref().is_some_and(|t| t.pip(t.focus).is_some());
+	let look = Look::of(app, tab.as_ref());
+	let warm = warm_place(app, one);
 	let glimpse = tab.as_ref().and_then(|t| t.glimpse).map(|g| g.pane);
 	let peeked = super::phone_peek::peeked(app);
 	super::pip::plan(app);
-	// A tab of one pane: its pill names it, so the header drops the title.
-	let lone = tab.as_ref().is_some_and(|t| t.root.leaves().len() == 1);
 	for &(_, root) in &ghosts {
-		app.ui.toggle_class(root, "multi", multi);
-		app.ui.toggle_class(root, "lone", lone);
+		app.ui.toggle_class(root, "multi", look.multi);
+		app.ui.toggle_class(root, "lone", look.lone);
 	}
-	let focus = tab.as_ref().map(|t| t.focus);
-	let typed = typed_in(app, focus);
-	let places = places_shown(app);
-	let zoomed = tab.as_ref().is_some_and(|t| t.zoomed);
 	hand_off_focus(app, tab.as_ref().map(|t| (t.id, t.focus)), &rects);
 	sync_dividers(app, &dividers, tab.as_ref().map(|t| &t.root));
 	let held = app.stage.motion.as_ref().map_or_default(|m| m.held.clone());
@@ -1828,8 +2090,6 @@ pub fn sync(app: &mut Tern) {
 	let studio = super::shell::layout(app) == Some(crate::settings::Layout::Studio);
 	let tmux_status = app.session.settings.tmux_status;
 	let dim = app.session.settings.unfocused_dim;
-	// Whether a tree pane wears its header (Preferences › Panes).
-	let headed = app.session.settings.pane_headers.shows(multi);
 	let shown = super::surface::Cx::of(app, true);
 	let mut unfloated = Vec::new();
 	let Tern { ui, session, stage, pip, .. } = app;
@@ -1857,7 +2117,19 @@ pub fn sync(app: &mut Tern) {
 		} else {
 			placed(&rects).or_else(|| placed(&held))
 		};
-		ui.toggle_class(view.root, "off", rect.is_none());
+		// The pane warming up lays out at its place in its own tab, out of
+		// sight, wearing that tab's look.
+		let warming = warm.as_ref().filter(|(id, ..)| rect.is_none() && *id == me);
+		let (rect, worn) = match warming {
+			Some((_, r, warm_look)) => (Some(*r), warm_look),
+			None => (rect, &look),
+		};
+		ui.toggle_class(view.root, "off", rect.is_none() || warming.is_some());
+		if warming.is_some() {
+			ui.add_class(view.root, "still");
+		} else {
+			view.warm |= rect.is_some();
+		}
 		retime_still(ui, view.root);
 		// The page follows the session out of sight too: a page pointed
 		// elsewhere in a tab not shown, or a PiP not placed, still loads.
@@ -1884,7 +2156,7 @@ pub fn sync(app: &mut Tern) {
 			}
 			continue;
 		};
-		let on = focus == Some(view.id);
+		let on = worn.focus == Some(view.id);
 		ui.toggle_class(view.root, "on", on);
 		ui.toggle_class(view.root, "glimpse", glimpsed);
 		if floating {
@@ -1906,9 +2178,10 @@ pub fn sync(app: &mut Tern) {
 					.with(Property::Height, Length::Percent(h)),
 			);
 			// The glimpse stands over the tab: undimmed, alone.
-			ui.toggle_class(view.root, "dim", dim > 0 && (multi || pip_focused) && !on && !glimpsed);
-			ui.toggle_class(view.root, "multi", multi && !glimpsed);
-			ui.toggle_class(view.root, "lone", lone && !glimpsed);
+			let veiled = worn.multi || worn.pip_focused;
+			ui.toggle_class(view.root, "dim", dim > 0 && veiled && !on && !glimpsed);
+			ui.toggle_class(view.root, "multi", worn.multi && !glimpsed);
+			ui.toggle_class(view.root, "lone", worn.lone && !glimpsed);
 		}
 		let git = session.git_of(view.id).cloned();
 		let place = session.pane(view.id).map_or_default(|p| session.place(p));
@@ -1918,7 +2191,7 @@ pub fn sync(app: &mut Tern) {
 		let Some(pane) = session.pane_mut(view.id) else {
 			continue;
 		};
-		ui.toggle_class(view.root, "headed", glimpsed || (!floating && headed));
+		ui.toggle_class(view.root, "headed", glimpsed || (!floating && worn.headed));
 		// An exited program's transcript draws once more, its surfaces
 		// closed. The grid fits its element once the frame is laid out
 		// ([`fit`]).
@@ -1931,9 +2204,9 @@ pub fn sync(app: &mut Tern) {
 			let me = super::surface::PaneCx {
 				id: view.id,
 				dir: pane.cwd.clone(),
-				focused: typed == Some(view.id),
+				focused: worn.typed == Some(view.id),
 				caption: &caption,
-				place: (!places).then_some(&place),
+				place: (!worn.places).then_some(&place),
 				run_code,
 				attach: super::surface::attaches(pane),
 				profile: &profile,
@@ -1955,8 +2228,8 @@ pub fn sync(app: &mut Tern) {
 			);
 		}
 		let float = session_pip.then_some(pip.expanded_is(me));
-		let zoomed = zoomed && on && !session_pip;
-		sync_head(ui, view, pane, &place, git, zoomed, lone, studio, float);
+		let zoomed = worn.zoomed && on && !session_pip;
+		sync_head(ui, view, pane, &place, git, zoomed, worn.lone, studio, float);
 		sync_card(ui, view, pane, &place, one);
 		sync_wait(ui, view, wait);
 		// A program drawing a live surface shows its own progress (omp's
@@ -1968,10 +2241,11 @@ pub fn sync(app: &mut Tern) {
 		sync_progress(ui, view, pane.progress().filter(|_| !own));
 		// An agent's turn that ended where the user wasn't looking (not the
 		// focused pane of the focused window) closes its edge ring; in sight,
-		// the glow just fades. A new turn under the glow ends the ring.
+		// the glow just fades. A new turn under the glow ends the ring. Out
+		// of sight (warming up), it marks the tab, as for any hidden pane.
 		if pane.turns != view.turns {
 			view.turns = pane.turns;
-			if !(on && window_focused) {
+			if !(on && window_focused) && warming.is_none() {
 				finish(ui, view);
 			}
 		} else if pane.carly_working() {
@@ -1979,7 +2253,8 @@ pub fn sync(app: &mut Tern) {
 		}
 		ui.toggle_class(view.root, "working", pane.carly_working());
 		ui.toggle_class(view.root, "zoomed", zoomed);
-		if pane.bells > view.bells {
+		// A bell rung out of sight ripples once the pane shows.
+		if pane.bells > view.bells && warming.is_none() {
 			view.bells = pane.bells;
 			let cursor = pane
 				.term
@@ -2595,14 +2870,11 @@ pub fn sync_heads(app: &mut Tern) {
 
 /// Whether the window names its panes' directories itself: the widget bar's
 /// Directory widget (the focused pane's; the quick terminal has no bar), or
-/// headers on the current tab's panes.
-fn places_shown(app: &Tern) -> bool {
-	let session = &app.session;
-	(!app.is_quick()
-		&& crate::widgets::holds(&session.settings.widgets, crate::widgets::Builtin::Cwd))
-		|| session
-			.tab()
-			.is_some_and(|t| session.settings.pane_headers.shows(t.laid().len() > 1))
+/// headers on `tab`'s panes.
+fn places_shown(app: &Tern, tab: Option<&Tab>) -> bool {
+	let settings = &app.session.settings;
+	(!app.is_quick() && crate::widgets::holds(&settings.widgets, crate::widgets::Builtin::Cwd))
+		|| tab.is_some_and(|t| settings.pane_headers.shows(t.laid().len() > 1))
 }
 
 /// The directory pane `id`'s program composer names in its bar
@@ -3186,7 +3458,7 @@ pub fn fit(app: &mut Tern) {
 	super::banners::place(app);
 	let visible = shown(app).map_or_default(Tab::visible);
 	let typed = typed_in(app, shown(app).map(|t| t.focus));
-	let places = places_shown(app);
+	let places = places_shown(app, shown(app));
 	let shown = super::surface::Cx::of(app, true);
 	let mut asks = Vec::new();
 	let mut resized = false;
@@ -3247,6 +3519,7 @@ pub fn fit(app: &mut Tern) {
 		super::tmux::fit(ui, &mut view.tmux, view.inner, grid, pane, focused, &shown, &mut asks);
 	}
 	super::surface::answer(app, asks);
+	fit_warm(app, &shown);
 	if resized {
 		super::tabbar::sync(app);
 	}
@@ -3311,13 +3584,13 @@ pub fn tick(app: &mut Tern) -> bool {
 	if app.session.fit(floor(app)) {
 		sync(app);
 	}
+	let mut frames = warm(app);
 	let visible = shown(app).map_or_default(Tab::visible);
 	let typed = typed_in(app, shown(app).map(|t| t.focus));
-	let places = places_shown(app);
+	let places = places_shown(app, shown(app));
 	let window = app.session.window_focused;
 	let shown = super::surface::Cx::of(app, true);
 	let Tern { ui, session, stage, .. } = app;
-	let mut frames = false;
 	for view in &mut stage.panes {
 		if !visible.contains(&view.id) {
 			continue;
@@ -3413,6 +3686,66 @@ mod tests {
 	use stencil_ui::{Component, InputEvent, Key, Modifiers, Pointer, PointerButton, Ui};
 
 	use super::*;
+
+	/// A frame at `t` ms, as a window draws it; whether it asks for another.
+	fn frame_at(app: &mut Tern, t: f64) -> bool {
+		let ticked = stencil_window::Doc::tick(app, t);
+		stencil_window::update(app, t) || ticked
+	}
+
+	/// The boxes laid out over the frames that first show a tab whose pane
+	/// holds a resumed omp transcript it never showed (as one the session
+	/// daemon kept across a restart), after the window idled 2 s resting, or
+	/// with the user's input held (`rest`); and the frames the last second
+	/// of that idling asked for.
+	fn first_show(rest: bool) -> (u64, usize) {
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.ui.set_viewport(1440.0, 900.0, 1.0);
+		app.session.new_tab();
+		let resume = concat!(env!("CARGO_MANIFEST_DIR"), "/bench/omp/01-resume.jsonl");
+		let bytes = super::super::surface::recorded(&std::fs::read_to_string(resume).unwrap());
+		let pane = app.session.focus_id().expect("a pane");
+		app.session
+			.pane_mut(pane)
+			.and_then(|p| p.term.as_mut())
+			.expect("a terminal")
+			.screen_mut()
+			.feed(&bytes);
+		app.session.select_tab(0);
+		app.render();
+		let policy = app.ui.frame_policy();
+		app.ui
+			.set_frame_policy(stencil_ui::anim::FramePolicy { interacting: !rest, ..policy });
+		let mut t = 0.0;
+		let mut asked = 0;
+		for n in 0..240 {
+			t += 8.33;
+			asked += usize::from(frame_at(&mut app, t) && n >= 120);
+		}
+		app.ui
+			.set_frame_policy(stencil_ui::anim::FramePolicy { interacting: false, ..policy });
+		let _ = app.ui.take_flush_times();
+		app.session.select_tab(1);
+		app.render();
+		for _ in 0..4 {
+			t += 8.33;
+			frame_at(&mut app, t);
+		}
+		(app.ui.take_flush_times().laid_out, asked)
+	}
+
+	/// A tab never shown since its panes mounted warms up while the window
+	/// rests, then asks for no frames: showing it lays out what a return
+	/// does, not its whole transcript. Held input keeps it cold.
+	#[test]
+	fn a_tab_never_shown_warms_up_while_the_window_rests() {
+		let (cold, _) = first_show(false);
+		let (warmed, asked) = first_show(true);
+		assert!(warmed * 4 < cold, "warmed up: {warmed} boxes laid out, cold: {cold}");
+		assert_eq!(asked, 0, "frames asked for at rest once warm");
+	}
 	use crate::{session::Session, settings::Settings};
 
 	/// Delivers the Focus/Blur events focus moves queued, as a frame does.

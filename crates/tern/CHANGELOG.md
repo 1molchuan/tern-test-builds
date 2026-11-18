@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+#### Tabs
+
+- Tabs you haven't opened since Tern restarted get ready in the background while you're idle, so switching to them no longer stutters
+
 ## 0.9.28
 
 ### Added

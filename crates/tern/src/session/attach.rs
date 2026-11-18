@@ -1756,8 +1756,9 @@ impl Session {
 	/// The panes (tagged ids) in the order the window wants their screens,
 	/// and how many lead it on screen: the focused pane, the rest of its
 	/// tab's, those of the current space's other tabs (the nearest first),
-	/// then the other spaces' tabs'.
-	fn sync_order(&self) -> (Vec<u64>, usize) {
+	/// then the other spaces' tabs'. The stage warms panes up in this order
+	/// too (`view::stage`).
+	pub(crate) fn sync_order(&self) -> (Vec<u64>, usize) {
 		fn add(order: &mut Vec<u64>, tab: &Tab) {
 			for pane in std::iter::once(tab.focus).chain(tab.visible()) {
 				if !order.contains(&pane) {
