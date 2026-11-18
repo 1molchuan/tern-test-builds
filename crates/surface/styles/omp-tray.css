@@ -214,6 +214,10 @@
 		[data-role='omp.tray.time'] + [data-role='omp.tray.tools'] {
 			margin-left: -8px;
 		}
+		/* the done card's look has no meta to fill the line: its close button keeps to the end */
+		> [data-role='omp.tray.name'] + .sf-button {
+			margin-left: auto;
+		}
 		.sf-button {
 			flex: none;
 			height: 22px;
@@ -1143,7 +1147,10 @@
 			font: 12px/16px var(--sans);
 			color: var(--t2);
 		}
+		/* omp sends the meta before the line; it shows after it, at the row's end */
 		[data-role='omp.tray.meta'] {
+			display: block;
+			order: 1;
 			flex: none;
 			margin-left: auto;
 			font: 11px/16px var(--tv-font, var(--mono));
