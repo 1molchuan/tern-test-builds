@@ -59,6 +59,7 @@ html.tn-phone {
 	/* ---------- the pane: edge to edge under the top bar, down to the
 	   keyboard; one shows at a time, so no stripe marks the focused one */
 	#panel {
+		position: absolute;
 		top: var(--ph-top);
 		left: 0;
 		right: 0;
@@ -179,7 +180,7 @@ html.tn-phone {
 
 	/* ---------- the top bar */
 	#tn-ph-top {
-		position: fixed;
+		position: absolute;
 		z-index: 30;
 		top: 0;
 		left: 0;
@@ -456,8 +457,9 @@ html.tn-phone {
 
 	/* ---------- the window and the drawer: the drawer lies under the
 	   window's card, which slides off it, shrinking and rounding as it goes
-	   (X's navigation; phone.rs SHRINK, ROUND); the scrim in the card dims
-	   it, and a press on it slides the card back */
+	   (X's navigation; phone.rs SHRINK, ROUND). The card anchors the panel,
+	   top bar and scrim so they move with it. Pressing the scrim slides it
+	   back. */
 	#tn-ph-win {
 		display: block;
 		position: fixed;
@@ -472,7 +474,7 @@ html.tn-phone {
 			box-shadow 0.42s var(--out);
 	}
 	#tn-ph-scrim {
-		position: fixed;
+		position: absolute;
 		z-index: 35;
 		inset: 0;
 		background: light-dark(rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.4));

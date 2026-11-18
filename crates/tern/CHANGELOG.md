@@ -19,6 +19,12 @@ versions (`src/changelog.rs`).
 
 - Tabs you haven't opened since Tern restarted get ready in the background while you're idle, so switching to them no longer stutters
 
+### Fixed
+
+#### iOS & Android
+
+- Tab contents no longer get left behind when you swipe the sidebar open or closed
+
 ## 0.9.28
 
 ### Added
