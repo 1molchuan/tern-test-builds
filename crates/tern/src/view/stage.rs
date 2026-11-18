@@ -1779,7 +1779,6 @@ fn cold(app: &Tern) -> Option<u64> {
 fn warm(app: &mut Tern) -> bool {
 	let now = app.ui.now;
 	if app.stage.warming.is_some()
-		|| now < app.stage.warm_at
 		|| app
 			.stage
 			.panes
@@ -1788,7 +1787,10 @@ fn warm(app: &mut Tern) -> bool {
 	{
 		return false;
 	}
-	app.stage.warm_at = now + WARM_GAP_MS;
+	if now < app.stage.warm_at {
+		app.ui.wake_at(app.stage.warm_at);
+		return false;
+	}
 	// A grid that never laid out draws nothing until it has a cell: it
 	// takes one a grid on the stage measured, as the overview's darkroom
 	// does (`thumbs`); showing, it measures its own.
@@ -2779,6 +2781,14 @@ pub fn floor(app: &Tern) -> Floor {
 	Floor::new((MIN_COLS * cw, MIN_ROWS.mul_add(ch, head)), (w, h))
 }
 
+/// Makes room for panes at their floor before their grids follow layout.
+pub fn fit_floor(app: &mut Tern) {
+	if app.session.fit(floor(app)) {
+		sync(app);
+		app.ui.flush();
+	}
+}
+
 /// The terminal cell (width, height px) of the focused grid's measure, else
 /// any grid's; none before a grid measured its cell.
 pub fn cell(app: &Tern) -> Option<(f32, f32)> {
@@ -3609,7 +3619,7 @@ fn resize(session: &mut Session, plans: &[(u64, super::surface::Planned)]) {
 ///
 /// Shows the session's tab once a lagging switch is due ([`catch_up`],
 /// here before the frame's animation tick, so the strip's motion holds over
-/// this frame), makes room for panes at their floor, steps the grids
+/// this frame), steps the grids
 /// (blinks, glides, echo predictions) and syncs the visible panes' surface
 /// views; returns whether frames are needed.
 pub fn tick(app: &mut Tern) -> bool {
@@ -3623,11 +3633,6 @@ pub fn tick(app: &mut Tern) -> bool {
 		.is_some_and(|lag| app.ui.now >= lag.due)
 	{
 		catch_up(app);
-	}
-	// The stage shrank (or the font grew) under panes at their floor: the
-	// dividers make room before the grids follow.
-	if app.session.fit(floor(app)) {
-		sync(app);
 	}
 	let mut frames = warm(app);
 	let visible = shown(app).map_or_default(Tab::visible);
@@ -3705,11 +3710,8 @@ pub fn tick(app: &mut Tern) -> bool {
 	}
 	frames |= super::surface_media::tick(app);
 	frames |= super::file::tick(app, &visible, window);
-	frames |= super::screen::tick(app);
 	frames |= super::sqlite::tick(app, window);
 	frames |= super::notebook::tick(app, window);
-	// The find bar keeps out of the current match's way as the view moves.
-	find::follow(app);
 	frames
 }
 

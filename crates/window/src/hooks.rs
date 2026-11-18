@@ -159,7 +159,7 @@ impl<D: Doc> Driver for WindowDriver<'_, D> {
 	}
 
 	fn click(&mut self, node: NodeId) -> bool {
-		self.host.request_frame();
+		self.changed();
 		Ui::click(&mut *self.window.doc, node)
 	}
 
@@ -189,6 +189,7 @@ impl<D: Doc> Driver for WindowDriver<'_, D> {
 	}
 
 	fn changed(&mut self) {
+		self.window.frame_state.invalidate();
 		self.host.request_frame();
 	}
 

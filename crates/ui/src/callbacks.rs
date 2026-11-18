@@ -88,19 +88,27 @@ impl<A: 'static> Ui<A> {
 			.push(Box::new(f));
 	}
 
-	/// Document time (ms) of the earliest pending timer: the app's
-	/// ([`Ui::after`]), the document's wake-up
-	/// ([`crate::Document::wake_at`]), the focused field's next caret blink, the
-	/// document's tooltip delay
+	/// Document time (ms) of the earliest app timer ([`Ui::after`],
+	/// [`crate::Document::wake_at`]), paint or animation sample, the
+	/// focused field's next caret blink, the tooltip delay
 	/// ([`crate::input::InputState::tooltip_due`]) and a held touch's long
 	/// press ([`crate::input::InputState::long_press_due`]).
 	pub fn next_timer_due(&self) -> Option<f64> {
+		self.timer_due_with(self.doc.wake)
+	}
+
+	/// Earliest app or input deadline, excluding internal motion samples.
+	pub fn next_app_timer_due(&self) -> Option<f64> {
+		self.timer_due_with(self.doc.app_wake)
+	}
+
+	fn timer_due_with(&self, wake: Option<f64>) -> Option<f64> {
 		self
 			.callbacks
 			.timers
 			.iter()
 			.map(|(due, ..)| *due)
-			.chain(self.doc.wake)
+			.chain(wake)
 			.chain(crate::input::caret_due(&self.doc))
 			.chain(self.doc.input.tooltip_due())
 			.chain(self.doc.input.long_press_due())
@@ -131,6 +139,16 @@ impl<A: 'static> Ui<A> {
 		}
 		self.doc.request_screenshot(Box::new(compose));
 		self.callbacks.shots.push(Box::new(then));
+	}
+
+	/// Whether a frame can deliver callbacks or queued input events now.
+	pub fn frame_callbacks_pending(&self) -> bool {
+		self.doc.has_finished()
+			|| !self.callbacks.captured.is_empty()
+			|| self.shots_pending()
+			|| self.snapshot_callbacks.pending()
+			|| crate::input::callbacks_pending(&self.doc)
+			|| self.callbacks.timers.iter().any(|(at, ..)| *at <= self.now)
 	}
 
 	/// Whether any timer, finish, capture or screenshot callback is pending.

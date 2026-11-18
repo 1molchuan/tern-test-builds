@@ -6,7 +6,7 @@ use stencil_ui::{
 	Document, InputEvent, Preferences, Ui, a11y::accesskit::ActionRequest, color::Rgba, gfx,
 };
 
-use crate::{Clipboard, Doc, Lent, Menus, RenderOptions};
+use crate::{Clipboard, Doc, FrameState, FrameTick, FrameWork, Lent, Menus, RenderOptions};
 
 /// A document as drivers see it (implemented for every [`Doc`]).
 pub trait Pane {
@@ -21,8 +21,10 @@ pub trait Pane {
 	fn gpu_opened(&mut self, info: &gfx::GpuInfo);
 	/// [`Doc::waker`].
 	fn waker(&mut self, wake: Wake);
-	/// [`Doc::tick`].
-	fn tick(&mut self, now_ms: f64) -> bool;
+	/// Advances the app part of a display frame as in a window.
+	fn begin_frame(&mut self, state: &mut FrameState, now: f64, doc_now: f64) -> FrameTick;
+	/// Advances the document part of a display frame as in a window.
+	fn finish_frame(&mut self, state: &mut FrameState, doc_now: f64, tick: FrameTick) -> FrameWork;
 	/// [`Doc::clock_work`].
 	fn clock_work(&mut self) -> bool;
 	/// The frame pipeline ([`crate::update`]).
@@ -78,8 +80,12 @@ impl<D: Doc> Pane for D {
 		Doc::waker(self, wake);
 	}
 
-	fn tick(&mut self, now_ms: f64) -> bool {
-		Doc::tick(self, now_ms)
+	fn begin_frame(&mut self, state: &mut FrameState, now: f64, doc_now: f64) -> FrameTick {
+		state.begin(self, now, doc_now)
+	}
+
+	fn finish_frame(&mut self, state: &mut FrameState, doc_now: f64, tick: FrameTick) -> FrameWork {
+		state.finish(self, doc_now, tick)
 	}
 
 	fn clock_work(&mut self) -> bool {

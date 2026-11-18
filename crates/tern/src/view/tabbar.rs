@@ -937,7 +937,7 @@ fn active_root(app: &Tern, rows: &[TabRow]) -> Option<NodeId> {
 	app.tabbar.items.get(at).map(|item| item.root)
 }
 
-/// Marks the strip's edges that tabs hide past, every frame.
+/// Marks the strip's edges that tabs hide past after layout or scrolling.
 ///
 /// `.more-start` while the strip is scrolled past tabs, `.more-end` while
 /// tabs overflow past its end: the horizontal layouts fade that edge.

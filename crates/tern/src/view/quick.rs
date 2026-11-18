@@ -105,6 +105,8 @@ pub struct Quick {
 	footed: bool,
 	/// Document time of the last ease step (ms).
 	eased:  Option<f64>,
+	/// Stage geometry used by the last Summon measurement.
+	layout: u64,
 	/// The vibrancy clip set last (the reveal, macOS).
 	#[cfg(target_os = "macos")]
 	clip:   Option<(Rect, f64)>,
@@ -506,9 +508,11 @@ pub fn tick(app: &mut Tern, now_ms: f64) -> bool {
 		return false;
 	}
 	let (target, footed) = summon_content(app);
+	let layout = app.ui.layout_revision(app.stage.root());
 	let reduced = app.ui.reduced_motion;
 	let q = quick_mut(app);
 	q.target = target;
+	q.layout = layout;
 	if q.footed != footed {
 		q.footed = footed;
 		sync_classes(app);
@@ -688,6 +692,23 @@ fn unrolling(app: &Tern) -> bool {
 		.node(body)
 		.anim()
 		.animates(stencil_ui::css::Property::ClipPath)
+}
+
+/// Whether a scheduled frame must also update the native window, whose
+/// material clip follows CSS motion and whose height follows stage layout.
+pub fn follows_frame(app: &Tern) -> bool {
+	let Some(q) = app.quick.as_ref() else {
+		return false;
+	};
+	#[cfg(target_os = "macos")]
+	if q.hiding || q.clip.is_some() || unrolling(app) {
+		// Includes the last frame that clears the clip or hides the window.
+		return true;
+	}
+	q.shown
+		&& !q.hiding
+		&& app.session.settings.quick_style == QuickStyle::Summon
+		&& q.layout != app.ui.layout_revision(app.stage.root())
 }
 
 /// Keeps the window's vibrancy in the card's shape while it unrolls or

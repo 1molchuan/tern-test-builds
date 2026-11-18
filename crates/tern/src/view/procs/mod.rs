@@ -810,7 +810,7 @@ const fn interval(app: &Tern) -> Duration {
 }
 
 /// Pauses or resumes this machine's sampler as the window goes out of sight or
-/// shows again (the frame learned it), sampling at once on return.
+/// shows again (an app-frame cause), sampling at once on return.
 pub fn tick(app: &mut Tern) {
 	if app.procs.hidden != app.ui.occluded() && !app.procs.feeds.is_empty() {
 		sync(app);

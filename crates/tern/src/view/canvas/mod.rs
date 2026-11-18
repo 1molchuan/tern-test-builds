@@ -782,20 +782,20 @@ fn push(app: &mut Tern, key: u64, changes: Vec<Change>) {
 	}
 }
 
-/// Saves where each canvas looks once its view rests: every frame, cheap
-/// while cameras stay.
+/// Arms a save after canvas input or whenever an app frame sees a new camera.
+/// A flight may not have displaced its camera until the first paint.
 pub fn tick(app: &mut Tern) {
 	let Tern { stage, session, ui, .. } = app;
 	for view in stage.canvas_views() {
 		if view.saving {
 			continue;
 		}
-		let camera = view.view.editor().camera();
+		let editor = view.view.editor();
 		let saved = session
 			.pane(view.id)
 			.and_then(Pane::canvas)
 			.and_then(|b| b.camera);
-		if moved(saved, camera) {
+		if editor.moving() || moved(saved, editor.camera()) {
 			view.saving = true;
 			let id = view.id;
 			ui.after(CAMERA_MS, move |app: &mut Tern| save_camera(app, id));

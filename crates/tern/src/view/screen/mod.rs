@@ -613,10 +613,10 @@ fn canvas_px(ui: &Ui<Tern>, view: &ScreenView) -> Option<[u32; 2]> {
 	(size[0] > 0 && size[1] > 0).then_some(size)
 }
 
-/// Opens each shown block's session once its canvas has a size, and asks
+/// Opens each shown block's session once layout sizes its canvas, then asks
 /// the host to fit frames again as the canvas resizes (at most every
 /// [`FIT_MS`]); whether a fit still waits (frames needed).
-pub fn tick(app: &mut Tern) -> bool {
+pub fn fit(app: &mut Tern) -> bool {
 	let now = app.ui.now;
 	let blocks: Vec<(u64, ScreenBlock)> = app
 		.stage

@@ -325,7 +325,13 @@ pub trait Doc: HasUi + 'static {
 
 	/// Advances app logic to `now_ms` (app time, ms since start) before the
 	/// document updates; the document's clock already reads the frame's
-	/// document time. Returns whether the app needs the next frame: a window
+	/// document time. Runs on app frames: after input, a wake, a due app
+	/// timer, a viewport or appearance change, pending style/layout work,
+	/// or while a previous tick or fit requested more frames. An animation
+	/// or paint sample alone does not call it; a 250 ms heartbeat bounds the
+	/// gap on frames the driver is already drawing.
+	///
+	/// Returns whether the app needs the next frame: a window
 	/// draws it at the next refresh the frame cap allows for [`INPUT_HOLD_MS`]
 	/// after the user's input, and on the document's motion grid otherwise,
 	/// as it does when wakes and timers come due. A change due later asks for
@@ -336,9 +342,22 @@ pub trait Doc: HasUi + 'static {
 		false
 	}
 
-	/// Whether work that app time coming due started ([`Doc::tick`]) still
-	/// runs off the UI thread: a plugin's timer on its worker, the output it
-	/// wrote not shown yet. Headless sessions hold their virtual time still
+	/// Observes every display frame, including motion-only frames, after the
+	/// document clock and any app tick have advanced but before layout.
+	/// `now_ms` is app time. Use this for frame accounting or forwarding
+	/// virtual time; schedule general app work from [`Self::tick`].
+	fn frame_clock(&mut self, _now_ms: f64) {}
+
+	/// Whether app work is needed on an already scheduled frame for a
+	/// reason outside the document, such as a native clip following a CSS
+	/// transition. Does not schedule a frame by itself.
+	fn app_frame_pending(&self) -> bool {
+		false
+	}
+
+	/// Whether work started by [`Self::tick`] or [`Self::frame_clock`] still
+	/// runs off the UI thread: a plugin's timer on its worker, whose output
+	/// is not shown yet. Headless sessions hold their virtual time still
 	/// after a frame until it is done, applying wakes and drawing frames as
 	/// results land, so what it shows lands at the time it came due in
 	/// every run; windows, whose time is real, never ask. None by default.
@@ -401,9 +420,13 @@ pub trait Doc: HasUi + 'static {
 		false
 	}
 
-	/// Applies host effects queued by handlers. Runs after every event, wake
-	/// and frame (windows only).
+	/// Applies host effects queued by handlers. Runs after events, wakes and
+	/// frames that run app work (windows only).
 	fn sync(&mut self, _host: &mut Host) {}
+
+	/// Releases resources held while fitting a document-only window frame,
+	/// after paint. App frames instead finish with [`Self::sync`].
+	fn document_frame_done(&mut self) {}
 
 	/// The document's native menus (menu bar, Dock menu, tray icon, context
 	/// menus), when it has any: drivers push their changes to the window
@@ -475,8 +498,8 @@ pub fn render_options<D: Doc>(doc: &mut D) -> RenderOptions {
 		.map_or_else(RenderOptions::default, |gpu| gpu.render_options())
 }
 
-/// Every driver's frame of `doc` at document time `now_ms` (app time minus
-/// `freeze-anims` spans).
+/// A forced document update at document time `now_ms` (app time minus
+/// `freeze-anims` spans). Display frames use [`FrameState`] instead.
 ///
 /// Document update (animations, due timers), due
 /// callbacks, forced style and layout, [`Doc::fit`] (and style and layout
@@ -484,12 +507,319 @@ pub fn render_options<D: Doc>(doc: &mut D) -> RenderOptions {
 pub fn update<D: Doc>(doc: &mut D, now_ms: f64) -> bool {
 	doc.ui().begin_layout_batch();
 	let animating = doc.ui().update(now_ms);
+	let (fitting, hovered, _) = update_layout(doc, now_ms);
+	animating || hovered || fitting || doc.ui().animating()
+}
+
+fn update_layout<D: Doc>(doc: &mut D, now_ms: f64) -> (bool, bool, bool) {
 	stencil_ui::run_callbacks(doc);
 	doc.ui().flush();
 	let mut fitting = false;
-	stencil_ui::finish_layout(doc, |doc| fitting |= doc.fit(now_ms));
-	let hovered = Ui::update_hover(doc);
-	animating || hovered || fitting || doc.ui().animating()
+	let observed = stencil_ui::finish_layout(doc, |doc| fitting |= doc.fit(now_ms));
+	(fitting, Ui::update_hover(doc), observed)
+}
+
+/// Longest gap between app ticks while frames are already coming in.
+const FRAME_HEARTBEAT_MS: f64 = 250.0;
+
+/// The document environment as of the last frame.
+#[derive(PartialEq)]
+struct FrameStamp {
+	viewport: stencil_ui::gfx::Size,
+	scale: f32,
+	preferences: Preferences,
+	occluded: bool,
+}
+
+/// Frame causes retained by a window or headless pane.
+///
+/// `STENCIL_CHECK_FRAME_TIERS=1` runs skipped stages too and asserts that
+/// they neither change the document nor ask for further frames.
+pub struct FrameState {
+	stamp:        Option<FrameStamp>,
+	last_app:     f64,
+	generation:   u64,
+	invalidated:  bool,
+	continued:    bool,
+	check:        bool,
+}
+
+impl Default for FrameState {
+	fn default() -> Self {
+		Self {
+			stamp: None,
+			last_app: f64::NEG_INFINITY,
+			generation: 0,
+			invalidated: true,
+			continued: false,
+			check: std::env::var_os("STENCIL_CHECK_FRAME_TIERS").is_some_and(|on| on == "1"),
+		}
+	}
+}
+
+impl FrameState {
+	/// Makes the next display frame an app frame (for input, wakes, or work
+	/// done outside the update pipeline).
+	pub const fn invalidate(&mut self) {
+		self.invalidated = true;
+	}
+
+	/// Selects the app tier and advances app time before the document update.
+	/// `now` is app time and `doc_now` is document timeline time, both in ms.
+	///
+	/// # Panics
+	/// In check mode, panics if a skipped app tick does work.
+	pub fn begin<D: Doc>(&mut self, doc: &mut D, now: f64, doc_now: f64) -> FrameTick {
+		let requested = doc.app_frame_pending();
+		let ui = doc.ui();
+		let stamp = FrameStamp {
+			viewport: ui.viewport,
+			scale: ui.scale,
+			preferences: ui.preferences(),
+			occluded: ui.occluded(),
+		};
+		// Check deadlines before set_time consumes an explicit wake_at.
+		let app = std::mem::take(&mut self.invalidated)
+			|| self.continued
+			|| requested
+			|| self.stamp.as_ref() != Some(&stamp)
+			|| self.generation != ui.generation()
+			|| ui.needs_flush()
+			|| ui.next_app_timer_due().is_some_and(|at| at <= doc_now)
+			|| now - self.last_app >= FRAME_HEARTBEAT_MS;
+		self.stamp = Some(stamp);
+		ui.set_time(doc_now);
+		let check = self.check && !app;
+		let ticking = if app {
+			self.last_app = now;
+			doc.tick(now)
+		} else if check {
+			let generation = ui.generation();
+			let flushes = ui.flush_times().flushes;
+			let timer = ui.next_app_timer_due();
+			assert!(!doc.tick(now), "skipped app tick requested another frame");
+			assert_frame_clean(doc.ui(), generation, flushes, "app tick");
+			assert_eq!(doc.ui().next_app_timer_due(), timer, "skipped app tick rescheduled a timer");
+			false
+		} else {
+			false
+		};
+		doc.frame_clock(now);
+		FrameTick { app, ticking, check }
+	}
+
+	/// Advances UI time, then runs only the document stages this frame needs.
+	///
+	/// # Panics
+	/// In check mode, panics if skipped document stages do work.
+	pub fn finish<D: Doc>(&mut self, doc: &mut D, now: f64, tick: FrameTick) -> FrameWork {
+		let ui = doc.ui();
+		let generation = ui.generation();
+		ui.begin_layout_batch();
+		let scrolling = ui.advance_frame(now);
+		if !tick.app {
+			ui.check_frame_fonts();
+		}
+		let mut callbacks = !tick.app && ui.frame_callbacks_pending();
+		let updated = tick.app
+			|| ui.generation() != generation
+			|| ui.frame_layout_pending()
+			|| ui.input().frame_work_pending()
+			|| callbacks;
+		let check = tick.check && !updated;
+		let (animating, fitting, hovered, observed) = if updated || check {
+			let generation = ui.generation();
+			let flushes = ui.flush_times().flushes;
+			ui.flush();
+			let animating = ui.finish_frame_time(scrolling);
+			callbacks |= !tick.app && !callbacks && ui.frame_callbacks_pending();
+			let (fitting, hovered, observed) = update_layout(doc, now);
+			if check {
+				assert!(
+					!fitting && !hovered && !observed && !callbacks,
+					"skipped fit, hover or callbacks did work"
+				);
+				assert_frame_clean(doc.ui(), generation, flushes, "document update");
+			}
+			(animating, fitting, hovered, observed)
+		} else {
+			ui.end_idle_layout_batch();
+			(ui.finish_frame_time(scrolling), false, false, false)
+		};
+
+		let ui = doc.ui();
+		self.generation = ui.generation();
+		self.continued = tick.ticking || fitting;
+		// Callbacks, observers and synthetic hover can enter app code on a
+		// document frame without changing the DOM, e.g. to post a native effect.
+		let entered = callbacks || observed || hovered;
+		let follow_up = !tick.app && entered;
+		self.invalidated |= follow_up;
+		FrameWork {
+			more: self.continued || animating || hovered || follow_up || ui.animating(),
+			updated,
+			sync: tick.app || fitting || entered,
+			check: tick.check,
+		}
+	}
+}
+
+/// App-phase result passed to the document phase of the same frame.
+pub struct FrameTick {
+	app: bool,
+	/// The app requested another frame from its tick.
+	pub ticking: bool,
+	check: bool,
+}
+
+/// Work done and follow-up needed after a document's frame update.
+pub struct FrameWork {
+	/// The app or document requested another frame.
+	pub more: bool,
+	/// The document stages ran (including on app frames).
+	updated: bool,
+	/// The app may have queued effects for its host.
+	sync: bool,
+	/// Run and verify skipped work on this frame.
+	check: bool,
+}
+
+fn assert_frame_clean(doc: &Document, generation: u64, flushes: u64, stage: &str) {
+	assert_eq!(doc.generation(), generation, "skipped {stage} changed the document");
+	assert_eq!(doc.flush_times().flushes, flushes, "skipped {stage} flushed the document");
+}
+
+#[cfg(test)]
+mod frame_tests {
+	use stencil_ui::{HasUi, Tag, Ui, anim::Pace};
+
+	use super::{Doc, FrameState, FrameWork};
+
+	#[derive(Default)]
+	struct Probe {
+		ui:     Ui<Self>,
+		ticks:  u32,
+		fits:   u32,
+		frames: u32,
+		calls:  u32,
+		write:  bool,
+	}
+
+	impl HasUi for Probe {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	impl Doc for Probe {
+		fn tick(&mut self, _now_ms: f64) -> bool {
+			self.ticks += 1;
+			if self.write {
+				let root = self.ui.root();
+				self.ui.set_attr(root, "data-changed", "true");
+			}
+			false
+		}
+
+		fn fit(&mut self, _now_ms: f64) -> bool {
+			self.fits += 1;
+			false
+		}
+
+		fn frame_clock(&mut self, _now_ms: f64) {
+			self.frames += 1;
+		}
+	}
+
+	fn step(state: &mut FrameState, doc: &mut Probe, now: f64) -> FrameWork {
+		let tick = state.begin(doc, now, now);
+		state.finish(doc, now, tick)
+	}
+
+	fn animated(property: &str, from: &str, to: &str) -> Probe {
+		let mut doc = Probe::default();
+		let node = doc.ui.create(Tag::Div);
+		doc.ui.add_class(node, "box");
+		doc.ui.append_text(node, "x");
+		let body = doc.ui.body();
+		doc.ui.append(body, node);
+		doc.ui.set_viewport(300.0, 200.0, 1.0);
+		let errors = doc.ui.add_sheet(
+			"test.css",
+			&format!(
+				"body{{margin:0}}
+				.box{{position:absolute;left:10px;top:10px;width:40px;height:40px;
+					border:2px solid #013;background:#03f;animation:p 1s linear infinite}}
+				@keyframes p{{from{{{property}:{from}}}to{{{property}:{to}}}}}"
+			),
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc
+	}
+
+	#[test]
+	fn slot_frames_only_advance_motion_and_count_frames() {
+		let mut doc = animated("opacity", ".2", ".9");
+		doc.ui.set_frame_policy(stencil_ui::anim::FramePolicy {
+			pace: Pace::Ambient,
+			..Default::default()
+		});
+		let mut state = FrameState { check: false, ..FrameState::default() };
+		step(&mut state, &mut doc, 0.0);
+		step(&mut state, &mut doc, 16.0);
+		let (ticks, fits, frames) = (doc.ticks, doc.fits, doc.frames);
+		doc.ui.wake_at(100.0);
+		let due = doc.ui.next_timer_due().expect("paced opacity requested an internal sample");
+		assert!(due < 100.0);
+		doc.ui.take_flush_times();
+		let work = step(&mut state, &mut doc, due);
+		assert!(!work.updated && !work.sync);
+		assert_eq!((doc.ticks, doc.fits, doc.frames), (ticks, fits, frames + 1));
+		assert_eq!(doc.ui.flush_times().flushes, 0);
+		assert_eq!(doc.ui.next_app_timer_due(), Some(100.0));
+	}
+
+	#[test]
+	fn layout_motion_fits_without_ticking_or_syncing_the_app() {
+		let mut doc = animated("width", "40px", "150px");
+		let mut state = FrameState { check: false, ..FrameState::default() };
+		step(&mut state, &mut doc, 0.0);
+		let ticks = doc.ticks;
+		let fits = doc.fits;
+		let work = step(&mut state, &mut doc, 32.0);
+		assert!(work.updated && !work.sync);
+		assert_eq!(doc.ticks, ticks);
+		assert!(doc.fits > fits);
+	}
+
+	#[test]
+	fn app_deadlines_and_heartbeat_advance_the_app() {
+		let mut doc = Probe::default();
+		let mut state = FrameState { check: false, ..FrameState::default() };
+		step(&mut state, &mut doc, 0.0);
+		doc.ui.after(15.0, |doc| doc.calls += 1);
+		assert!(!step(&mut state, &mut doc, 5.0).updated);
+		doc.ui.wake_at(10.0);
+		assert!(step(&mut state, &mut doc, 10.0).sync);
+		assert_eq!((doc.ticks, doc.calls), (2, 0));
+		assert!(step(&mut state, &mut doc, 15.0).sync);
+		assert_eq!((doc.ticks, doc.calls), (3, 1));
+		assert!(!step(&mut state, &mut doc, 264.0).updated);
+		assert!(step(&mut state, &mut doc, 265.0).sync);
+		state.invalidate();
+		assert!(step(&mut state, &mut doc, 266.0).sync);
+		assert_eq!(doc.ticks, 5);
+	}
+
+	#[test]
+	#[should_panic(expected = "skipped app tick changed the document")]
+	fn check_mode_rejects_a_missing_app_cause() {
+		let mut doc = Probe::default();
+		let mut state = FrameState { check: true, ..FrameState::default() };
+		step(&mut state, &mut doc, 0.0);
+		doc.write = true;
+		step(&mut state, &mut doc, 10.0);
+	}
 }
 
 /// `background` composited for an opaque surface: over white, unless the

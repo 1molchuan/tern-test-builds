@@ -1093,6 +1093,14 @@ impl InputState {
 		self.selection
 	}
 
+	/// Whether queued dispatch or hover work requires a document update.
+	pub const fn frame_work_pending(&self) -> bool {
+		!self.pending.is_empty()
+			|| ((self.moved_all || !self.moved.is_empty())
+				&& self.press.is_none()
+				&& !self.window_blurred)
+	}
+
 	/// Appends the requests made of the host since the last drain to `out`
 	/// ([`Document::drain_host_requests`]).
 	pub(crate) fn drain_host_requests(&mut self, out: &mut Vec<HostRequest>) {
@@ -1534,6 +1542,13 @@ pub(crate) fn run_due<A: HasUi>(app: &mut A) -> bool {
 		ran |= touch::long_press(app);
 	}
 	dispatch::flush_pending(app) || ran
+}
+
+/// Whether input has work that can enter an app handler in [`run_due`].
+pub(crate) fn callbacks_pending(doc: &Document) -> bool {
+	!doc.input.pending.is_empty()
+		|| kinetic::running(doc)
+		|| doc.input.long_press_due().is_some_and(|at| at <= doc.now)
 }
 
 /// Hit testing used by [`handle`]: viewport point → the topmost nodes taking

@@ -1387,7 +1387,7 @@ pub(crate) fn wake_due(doc: &mut Document) {
 	if !doc.occluded
 		&& let Some(at) = wakes.iter().map(|&(_, at)| at).reduce(f64::min)
 	{
-		doc.wake_at(at);
+		doc.wake_for_motion(at);
 	}
 	doc.paint.wakes = wakes;
 }
@@ -1904,7 +1904,7 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	doc.paint_counts.chunks_reused =
 		doc.paint_counts.chunks_reused.saturating_add(counts.chunks_reused);
 	if let Some(at) = wakes.iter().map(|&(_, at)| at).reduce(f64::min) {
-		doc.wake_at(at);
+		doc.wake_for_motion(at);
 	}
 	doc.paint.wakes = wakes;
 	// A layer that moved settles on the next tick of the motion grid while
@@ -1917,7 +1917,7 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 		})
 		.flatten();
 	if let Some(at) = settle_at {
-		doc.wake_at(at);
+		doc.wake_for_motion(at);
 	}
 	let animating = animating || (settling && settle_at.is_none());
 	if corners.is_some() {

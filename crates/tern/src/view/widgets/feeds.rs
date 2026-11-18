@@ -257,8 +257,7 @@ pub fn sync(app: &mut Tern) {
 	}
 }
 
-/// Every frame: once the window came into sight or went out of it, the
-/// meters follow.
+/// Occlusion changes cause app frames so the meters can follow.
 pub fn tick(app: &mut Tern) {
 	let hidden = app.ui.occluded();
 	if hidden != app.widgets.feeds.hidden {

@@ -34,7 +34,7 @@ use crate::extension::Route;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use crate::menus::Request;
 use crate::{
-	Doc, Extensions, HostSync, Lent, Synced, clear_color, convert,
+	Doc, Extensions, FrameState, HostSync, Lent, Synced, clear_color, convert,
 	menus::swallowed_release,
 	perf,
 	resample::{Report, Resampler},
@@ -154,6 +154,8 @@ pub struct DocWindow<D: Doc> {
 	/// An assistive technology just started reading the window: the next
 	/// accessibility update is a complete tree.
 	a11y_full:              bool,
+	/// App time of a deferred accessibility update, independent of UI timers.
+	a11y_due:               Option<f64>,
 	/// App time (ms) of the last accessibility update sent: deferrable
 	/// changes wait until [`a11y::DEFER_MS`] after it.
 	a11y_sent:              f64,
@@ -199,6 +201,8 @@ pub struct DocWindow<D: Doc> {
 	/// The app's extensions around the document (tooltip overlay, drawn
 	/// context menus, devtools).
 	pub(crate) extensions:  Extensions<D>,
+	/// App and document work due on the next display frame.
+	pub(crate) frame_state: FrameState,
 	/// Traffic-light inset (pt) last written to `--tl-inset`.
 	inset:                  Option<f64>,
 	/// Frame timing.
@@ -793,6 +797,7 @@ impl<D: Doc> DocWindow<D> {
 			name: crate::MAIN,
 			title: options.title.clone(),
 			a11y_full: false,
+			a11y_due: None,
 			a11y_sent: f64::NEG_INFINITY,
 			a11y_acted: false,
 			// macOS, Linux and Windows make a bare window translucent; elsewhere
@@ -818,6 +823,7 @@ impl<D: Doc> DocWindow<D> {
 			opened: Vec::new(),
 			synced: HostSync::default(),
 			extensions,
+			frame_state: FrameState::default(),
 			inset: None,
 			perf,
 			input_ms: 0.0,
@@ -939,6 +945,7 @@ impl<D: Doc> DocWindow<D> {
 	/// extensions ([`Extension::updated`](crate::Extension::updated)).
 	/// Returns whether another frame is needed.
 	pub(crate) fn update_doc(&mut self, now: f64) -> bool {
+		self.frame_state.invalidate();
 		let more = crate::update(&mut *self.doc, now);
 		self.extensions.updated(self.doc.ui()) || more
 	}
@@ -1032,12 +1039,14 @@ impl<D: Doc> DocWindow<D> {
 	/// handlers after focus moved on.
 	fn deliver_queued(&mut self, host: &mut Host) {
 		if Ui::dispatch_pending(&mut *self.doc) {
+			self.frame_state.invalidate();
 			host.request_frame();
 		}
 	}
 
 	/// Feeds one input event to the document.
 	pub(crate) fn dispatch(&mut self, event: InputEvent) -> bool {
+		self.frame_state.invalidate();
 		Ui::handle_input(&mut *self.doc, event)
 	}
 
@@ -1546,6 +1555,7 @@ impl<D: Doc> DocWindow<D> {
 	/// Dispatches one platform event (see [`PlatformApp::event`]) that
 	/// happened at host time `time`, when known.
 	fn handle(&mut self, host: &mut Host, event: Event, time: Option<f64>) -> bool {
+		self.frame_state.invalidate();
 		if matches!(
 			event,
 			Event::PointerMove { .. }
@@ -1836,6 +1846,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		self.stale = true;
 		// Drawn for the old size: the next frame draws for the new one.
 		self.held = None;
+		self.frame_state.invalidate();
 		self.doc.ui().set_viewport(size.w, size.h, scale as f32);
 		let scope = self.setup_scope();
 		if let Some(surface) = &mut self.surface {
@@ -1909,7 +1920,6 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// The tick reads the frame's document time (and asks for its wake-ups
 		// from there).
 		let now = self.doc_now();
-		self.doc.ui().set_time(now);
 		// Out of sight, animations ask for no frames (the app's timers still
 		// do) and nothing paints: the surface would refuse the frame; the
 		// first one back in view paints afresh.
@@ -1943,16 +1953,31 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			self.stale = true;
 		}
 		let span = tracing::trace_span!("tick").entered();
-		let ticking = self.doc.tick(self.now);
+		let tick = self.frame_state.begin(&mut *self.doc, self.now, now);
+		let ticking = tick.ticking;
 		drop(span);
 		sample.tick = ms(start);
 		let start = Instant::now();
 		let span = tracing::trace_span!("update").entered();
-		let more = self.update_doc(now) || ticking;
+		let work = self.frame_state.finish(&mut *self.doc, now, tick);
+		let extension_updated = self.extensions.updated(self.doc.ui());
+		if extension_updated {
+			self.frame_state.invalidate();
+		}
+		let more = extension_updated || work.more;
 		// What the extensions serve (the devtools agent's requests and
 		// overlay) applies before this frame paints.
 		#[cfg(not(target_arch = "wasm32"))]
-		let more = (self.serve_extensions(host) && self.update_doc(now)) || more;
+		let served = self.serve_extensions(host);
+		#[cfg(target_arch = "wasm32")]
+		let served = false;
+		let more = if served {
+			// The update applies it now; its resulting app work runs next.
+			host.request_frame();
+			self.update_doc(now) || more
+		} else {
+			more
+		};
 		drop(span);
 		sample.update = ms(start);
 		sample.flushed(self.doc.ui().take_flush_times());
@@ -1962,7 +1987,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// Around the view (status bar, home indicator) shows the page's color.
 		#[cfg(any(target_os = "ios", target_os = "android"))]
 		host.set_background(clear);
+		let was_lost = self.lost;
 		let lost = self.device_lost();
+		let mut sync = work.sync || extension_updated || served || (lost && !was_lost);
 		// Whether this frame paints and renders: when nothing changed, the
 		// surface keeps showing the last frame.
 		let mut drawn = false;
@@ -2073,6 +2100,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		if drawn {
 			let hangs = self.gpu.hangs();
 			if hangs > self.hangs {
+				sync = true;
 				self.hangs = hangs;
 				if let Some(gpu) = self.doc.gpu() {
 					gpu.hung(&self.gpu.info, hangs);
@@ -2081,7 +2109,31 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		}
 		sample.thread = perf::thread_cpu_ms() - cpu;
 		sample.why = perf::Why::of(self.doc.ui(), ticking, more);
-		self.sync(host);
+		if sync {
+			self.sync(host);
+		} else {
+			let ui = self.doc.ui();
+			// The app has nothing to push, but an animated box can still
+			// move the IME's geometry or a native input region.
+			let cursor = !self.synthetic_pointer;
+			if work.updated
+				&& (ui.focused().is_some()
+					|| cursor && self.synced.cursor != Some(ui.input().cursor()))
+			{
+				self.synced.push(host, ui, cursor);
+			}
+			if work.updated && ui.input_region().is_some() {
+				self.synced.push_input_region(host, ui);
+			}
+			if work.check {
+				let generation = ui.generation();
+				let flushes = ui.flush_times().flushes;
+				self.sync(host);
+				crate::assert_frame_clean(self.doc.ui(), generation, flushes, "host sync");
+			} else if work.updated {
+				self.doc.document_frame_done();
+			}
+		}
 		if let Some(source) = presents {
 			// The frame's CPU time on this thread counts the present, not
 			// the sync before it. A due accessibility update follows: it
@@ -2091,7 +2143,11 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			sample.thread += perf::thread_cpu_ms() - cpu;
 			sample.gfx = self.renderer.frame_timings();
 		}
-		if host.accessibility_active() {
+		let a11y = work.updated
+			|| sync
+			|| self.a11y_full
+			|| self.a11y_due.is_some_and(|due| due <= self.now);
+		if (a11y || work.check) && host.accessibility_active() {
 			let full = std::mem::take(&mut self.a11y_full);
 			let title = Some(self.title.as_str());
 			let ui = self.doc.ui();
@@ -2099,8 +2155,13 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			// updated node, and streaming content changes every frame. So do
 			// those at the focus nobody acted for (a field following streamed
 			// output, hover styles in a focused list): they are no echo.
+			let pending = if full { a11y::Pending::Urgent } else { ui.accessibility_pending(title) };
+			if !a11y && self.a11y_due.is_none() {
+				assert!(matches!(pending, a11y::Pending::None), "skipped accessibility had changes");
+			}
+			self.a11y_due = None;
 			let send = full
-				|| match ui.accessibility_pending(title) {
+				|| match pending {
 					a11y::Pending::None => false,
 					a11y::Pending::Urgent if self.a11y_acted || !ui.accessibility_echo() => {
 						self.a11y_acted = false;
@@ -2109,6 +2170,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 					a11y::Pending::Urgent | a11y::Pending::Deferrable => {
 						let wait = self.a11y_sent + a11y::DEFER_MS - self.now;
 						if wait > 0.0 {
+							self.a11y_due = Some(self.a11y_sent + a11y::DEFER_MS);
 							host.request_frame_after(wait / 1000.0);
 						}
 						wait <= 0.0
@@ -2213,6 +2275,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			return;
 		}
 		let _wake = tracing::trace_span!("wake").entered();
+		self.frame_state.invalidate();
 		self.turn(host);
 		self.perf.woke();
 		self.catch_up(host);

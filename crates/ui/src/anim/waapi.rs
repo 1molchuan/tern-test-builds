@@ -115,6 +115,11 @@ impl Document {
 		self.anim_effect(id).map(|e| e.timing.end_time())
 	}
 
+	/// Whether an animation has finished and not yet been delivered.
+	pub(crate) const fn has_finished(&self) -> bool {
+		!self.anim.finished.is_empty()
+	}
+
 	/// Animations that finished since the last call, in finish order (for
 	/// `onfinish`-style callbacks).
 	pub fn take_finished(&mut self) -> Vec<AnimId> {

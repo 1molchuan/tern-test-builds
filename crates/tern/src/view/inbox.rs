@@ -372,7 +372,7 @@ pub fn sync(app: &mut Tern) {
 /// Follows the pane in sight (focused, its window in front): one that came
 /// into sight is read once it stays [`READ_MS`] on the document clock, so a
 /// hop through it on the way elsewhere leaves its alert and entries be.
-/// Each render and frame calls it, and the window as its focus changes.
+/// Renders and app frames call it, and the window as its focus changes.
 pub(super) fn sync_sight(app: &mut Tern) {
 	let now = in_sight(app);
 	if app.inbox.sight.map(|(pane, _)| pane) == now {

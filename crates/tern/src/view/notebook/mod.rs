@@ -1008,9 +1008,6 @@ pub fn tick(app: &mut Tern, window: bool) -> bool {
 	let mut frames = false;
 	let Tern { ui, stage, .. } = app;
 	for view in stage.notebook_views() {
-		if view.twice.is_some_and(|(_, at)| now - at > TWICE_MS) {
-			view.twice = None;
-		}
 		frames |= view.sheets.tick(ui, now, window);
 		let Some(model) = &mut view.model else {
 			continue;

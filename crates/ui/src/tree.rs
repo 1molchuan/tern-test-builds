@@ -806,8 +806,10 @@ pub struct Document {
 	/// Document timeline time in ms (set by [`Document::set_time`] and
 	/// [`Document::update`]).
 	pub now: f64,
-	/// The earliest frame asked for by [`Document::wake_at`].
+	/// The earliest frame explicitly requested, by the app or the engine.
 	pub(crate) wake: Option<f64>,
+	/// The earliest such request that may need app work.
+	pub(crate) app_wake: Option<f64>,
 	/// Out of sight ([`Document::set_occluded`]): animation steps, timed
 	/// painters and the caret blink ask for no frames.
 	pub(crate) occluded: bool,
@@ -911,6 +913,7 @@ impl Document {
 			host: crate::HostConfig::default(),
 			now: 0.0,
 			wake: None,
+			app_wake: None,
 			occluded: false,
 			fonts: text::FontSystem::new(),
 			images: FxHashMap::default(),

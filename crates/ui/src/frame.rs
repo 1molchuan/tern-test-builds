@@ -31,26 +31,29 @@ pub struct Preferences {
 /// ([`Ui::observe_size`]), then runs `fit`, then commits the batch; it ends
 /// once neither the commit changed layout nor an observed box moved. An
 /// oscillating fit yields after four rounds and requests another frame.
+/// Returns whether any size observer ran.
 ///
 /// # Panics
 /// Panics when the host has not called [`Document::begin_layout_batch`].
-pub fn finish_layout<A: HasUi>(app: &mut A, mut fit: impl FnMut(&mut A)) {
+pub fn finish_layout<A: HasUi>(app: &mut A, mut fit: impl FnMut(&mut A)) -> bool {
+	let mut observed = false;
 	for round in 0..4 {
-		notify_sizes(app);
+		observed |= notify_sizes(app);
 		fit(app);
 		let ui = app.ui();
 		if !ui.end_layout_batch() && !ui.sizes_moved() {
-			return;
+			break;
 		}
 		if round == 3 {
 			let ui = app.ui();
 			let now = ui.now;
 			ui.wake_at(now);
-			return;
+			break;
 		}
 		app.ui().begin_layout_batch();
 		crate::settle_items(app);
 	}
+	observed
 }
 
 /// A size observer's function ([`Ui::observe_size`]).
@@ -83,6 +86,7 @@ impl<A: 'static> Ui<A> {
 				.size_observers
 				.push(SizeObserver { node, f, told: None }),
 		}
+		self.wake_at(self.now);
 	}
 
 	/// Stops telling `node`'s size ([`Self::observe_size`]).
@@ -97,6 +101,9 @@ impl<A: 'static> Ui<A> {
 		for o in &mut self.size_observers {
 			o.told = None;
 		}
+		if !self.size_observers.is_empty() {
+			self.wake_at(self.now);
+		}
 	}
 
 	/// Tells `node`'s size observer again after the next layout, whatever
@@ -105,6 +112,7 @@ impl<A: 'static> Ui<A> {
 	pub fn renotify_size(&mut self, node: NodeId) {
 		if let Some(o) = self.size_observers.iter_mut().find(|o| o.node == node) {
 			o.told = None;
+			self.wake_at(self.now);
 		}
 	}
 
@@ -121,17 +129,18 @@ impl<A: 'static> Ui<A> {
 /// Tells each size observer whose node's border box changed since it was
 /// last told, on the layout as it stands (flushed first), in registration
 /// order; drops the observers of removed nodes.
-fn notify_sizes<A: HasUi>(app: &mut A) {
+fn notify_sizes<A: HasUi>(app: &mut A) -> bool {
 	let ui = app.ui();
 	if ui.size_observers.is_empty() {
-		return;
+		return false;
 	}
 	ui.flush();
 	let mut i = 0;
+	let mut observed = false;
 	loop {
 		let ui = app.ui();
 		let Some(&SizeObserver { node, told, .. }) = ui.size_observers.get(i) else {
-			return;
+			return observed;
 		};
 		if !ui.contains(node) {
 			ui.size_observers.remove(i);
@@ -142,6 +151,7 @@ fn notify_sizes<A: HasUi>(app: &mut A) {
 		if told == Some(size) {
 			continue;
 		}
+		observed = true;
 		let o = &mut ui.size_observers[i - 1];
 		o.told = Some(size);
 		let f = Rc::clone(&o.f);
@@ -234,13 +244,20 @@ impl Document {
 	/// for its next wake-up afresh; [`Self::update`] calls it too.
 	pub fn set_time(&mut self, now_ms: f64) {
 		self.now = now_ms;
-		self.wake = self.wake.filter(|&at| at > now_ms);
+		self.app_wake = self.app_wake.filter(|&at| at > now_ms);
+		self.wake = self.wake.filter(|&at| at > now_ms).or(self.app_wake);
 	}
 
 	/// Asks the driver for a frame at document time `at_ms` (the earliest
 	/// request wins; [`crate::Ui::next_timer_due`] reports it): a periodic
 	/// change, like a cursor blink, without a frame on every refresh.
 	pub fn wake_at(&mut self, at_ms: f64) {
+		self.app_wake = Some(self.app_wake.map_or(at_ms, |at| at.min(at_ms)));
+		self.wake_for_motion(at_ms);
+	}
+
+	/// Requests an internal paint or animation sample without waking app logic.
+	pub(crate) fn wake_for_motion(&mut self, at_ms: f64) {
 		self.wake = Some(self.wake.map_or(at_ms, |at| at.min(at_ms)));
 	}
 
@@ -367,12 +384,25 @@ impl Document {
 	/// [`paint::PaintCx::request_frame`]). Running animations that hold still
 	/// until a later time ask for a frame then ([`Self::wake_at`]).
 	pub fn update(&mut self, now_ms: f64) -> bool {
+		let scrolling = self.advance_frame(now_ms);
+		self.flush();
+		self.finish_frame_time(scrolling)
+	}
+
+	/// Advances timers, animations, element extensions and input without a
+	/// final style/layout flush. Returns whether input needs another frame;
+	/// pass it to [`Self::finish_frame_time`] after any necessary flush.
+	pub fn advance_frame(&mut self, now_ms: f64) -> bool {
 		self.set_time(now_ms);
 		crate::paint::wake_due(self);
 		anim::tick(self);
 		crate::extension::tick(self);
-		let scrolling = input::tick(self);
-		self.flush();
+		input::tick(self)
+	}
+
+	/// Schedules the next samples after [`Self::advance_frame`] and any
+	/// resulting style/layout work. Returns whether another frame is needed.
+	pub fn finish_frame_time(&mut self, scrolling: bool) -> bool {
 		// After the flush: a class change since the last frame starts its
 		// transitions and animations during this restyle.
 		let animating = self.animating();
@@ -380,12 +410,12 @@ impl Document {
 			&& !self.occluded
 			&& let Some(at) = self.anim.next_change()
 		{
-			self.wake_at(at);
+			self.wake_for_motion(at);
 		}
 		if !self.occluded
 			&& let Some(at) = self.extensions_due()
 		{
-			self.wake_at(at);
+			self.wake_for_motion(at);
 		}
 		animating
 			|| input::caret_fading(self)
@@ -400,6 +430,25 @@ impl Document {
 	/// before presenting the frame.
 	pub const fn begin_layout_batch(&mut self) {
 		self.layout_batch += 1;
+	}
+
+	/// Ends a host layout transaction in which no layout work was queued.
+	///
+	/// # Panics
+	/// Panics if there is no batch or [`Self::frame_layout_pending`] is true.
+	pub fn end_idle_layout_batch(&mut self) {
+		assert!(self.layout_batch > 0 && !self.frame_layout_pending());
+		self.layout_batch -= 1;
+	}
+
+	/// Checks for deferred font invalidation before testing for layout work.
+	pub fn check_frame_fonts(&mut self) {
+		layout::sync_fonts(self);
+	}
+
+	/// Whether the frame has style/layout, visibility or measurement work.
+	pub fn frame_layout_pending(&self) -> bool {
+		self.needs_flush() || self.visibility.pending() || !self.item_measurements.is_empty()
 	}
 
 	/// Commits the outermost host layout transaction and measures its final

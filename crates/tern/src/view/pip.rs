@@ -3359,12 +3359,6 @@ pub fn tick(app: &mut Tern) -> bool {
 	let _span = tracing::trace_span!("pip_tick").entered();
 	tidy(app);
 	let leaning = step_leans(app);
-	let size = app.ui.box_size(app.stage.root());
-	let size = [size.w, size.h];
-	let floating = !app.pip.laid.is_empty() || app.session.tab().is_some_and(|t| !t.pips.is_empty());
-	if floating && size != app.pip.stage && app.pip.drag.is_none() {
-		app.render();
-	}
 	if let Some((owner, corner, left)) = app.pip.fan {
 		let over = app.pip.hover.is_some_and(|h| {
 			app.pip
@@ -3384,6 +3378,17 @@ pub fn tick(app: &mut Tern) -> bool {
 		return true;
 	}
 	leaning
+}
+
+/// Re-fits floating cards when the stage's committed size changes.
+pub fn fit(app: &mut Tern) {
+	let floating = !app.pip.laid.is_empty() || app.session.tab().is_some_and(|t| !t.pips.is_empty());
+	if floating && app.pip.drag.is_none() {
+		let size = app.ui.box_size(app.stage.root());
+		if [size.w, size.h] != app.pip.stage {
+			app.render();
+		}
+	}
 }
 
 // ------------------------------------------------------------ menu

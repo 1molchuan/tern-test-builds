@@ -4,9 +4,9 @@
 //!
 //! Time only moves on `wait`, settles and the harness's implicit waits (page
 //! load plus 900 ms after boot, 300 ms after a mid-scenario `size`, 12 ms per
-//! typed key), in 120 Hz frames that each tick the app and update every
-//! document, like a real display. Background work (worker threads waking the
-//! app) is applied between frames. A command waiting for it
+//! typed key), in 120 Hz frames that advance every document and tick its
+//! app when there is work, like a real display. Background work (workers
+//! waking the app) is applied between frames. A command waiting for it
 //! ([`Settle::Until`], [`Awaiting::Work`]) holds virtual time still
 //! meanwhile, still drawing frames as results land, so how long the work
 //! takes in real time never shows in a shot and the same script shoots the
@@ -82,8 +82,8 @@ use stencil_ui::{
 	gfx::{self, Gpu, Renderer},
 };
 use stencil_window::{
-	ClipboardData, DocClock, Driver, Emulation, Extensions, FrameTiming, GpuMemory, Lent, MAIN,
-	Menus, Mode, Opening, Pane, Synced, SystemMedia, Timeline,
+	ClipboardData, DocClock, Driver, Emulation, Extensions, FrameState, FrameTick, FrameTiming,
+	GpuMemory, Lent, MAIN, Menus, Mode, Opening, Pane, Synced, SystemMedia, Timeline,
 	grammar::tokenize,
 	no_menus_json,
 	perf::{self, Perf},
@@ -171,6 +171,8 @@ struct Slot<A: 'static> {
 	renderer:    Renderer,
 	/// Current viewport.
 	viewport:    Viewport,
+	/// The app and document work due on the next display frame.
+	frame_state: FrameState,
 	/// Rendered without a white backdrop, keeping the alpha (vibrancy and
 	/// bare windows, [`platform::WindowOptions::translucent`]).
 	transparent: bool,
@@ -391,6 +393,7 @@ impl<A: Harness> Session<A> {
 			title: window.title,
 			renderer: Renderer::new(&gpu),
 			viewport,
+			frame_state: FrameState::default(),
 			pointer: [viewport.width / 2.0, viewport.height / 2.0],
 			touches: synth::Touches::default(),
 			held: Modifiers::default(),
@@ -475,6 +478,7 @@ impl<A: Harness> Session<A> {
 				title: c.options.title,
 				renderer: Renderer::new(&self.gpu),
 				viewport,
+				frame_state: FrameState::default(),
 				pointer: [viewport.width / 2.0, viewport.height / 2.0],
 				touches: synth::Touches::default(),
 				held: Modifiers::default(),
@@ -516,14 +520,30 @@ impl<A: Harness> Session<A> {
 	/// paint otherwise), and so do requested fragment recordings unless
 	/// `drawn`: a timed frame drawing the document right after records them
 	/// there, as the window does. Returns whether another frame is needed.
-	fn update_pane(&mut self, i: usize, now: f64, drawn: bool) -> bool {
+	fn update_pane(&mut self, i: usize, now: f64, drawn: bool, tick: Option<FrameTick>) -> bool {
 		let (pane, slot, gpu) = self.parts(i);
-		let more = pane.update(now);
+		let more = if let Some(tick) = tick {
+			pane.finish_frame(&mut slot.frame_state, now, tick).more
+		} else {
+			slot.frame_state.invalidate();
+			pane.update(now)
+		};
 		let doc = pane.doc();
 		if doc.capture_pending() || (!drawn && doc.fragment_record_pending()) {
 			doc.scene(gpu, &mut slot.renderer);
 		}
-		slot.extensions.updated(pane.doc()) || more
+		let changed = slot.extensions.updated(pane.doc());
+		if changed {
+			slot.frame_state.invalidate();
+		}
+		changed || more
+	}
+
+	/// Selects the app work for document `i`, before its layout update.
+	fn tick_pane(&mut self, i: usize, doc_now: f64) -> FrameTick {
+		let now = self.now;
+		let (pane, slot, _) = self.parts(i);
+		pane.begin_frame(&mut slot.frame_state, now, doc_now)
 	}
 
 	/// Document `i` (0: the app).
@@ -981,10 +1001,12 @@ impl<A: Harness> Session<A> {
 			let pane = self.pane(i);
 			if pane.menus().is_some_and(Menus::settle) {
 				popup_closed(pane);
+				self.slots[i].frame_state.invalidate();
 				self.wants = true;
 			}
 			let mut extensions = std::mem::take(&mut self.slots[i].extensions);
 			if extensions.synced(&mut self.synced(i)) {
+				self.slots[i].frame_state.invalidate();
 				self.wants = true;
 			}
 			self.slots[i].extensions = extensions;
@@ -1022,6 +1044,7 @@ impl<A: Harness> Session<A> {
 			title: options.title,
 			renderer: Renderer::new(&self.gpu),
 			viewport,
+			frame_state: FrameState::default(),
 			transparent: false,
 			pointer: [viewport.width / 2.0, viewport.height / 2.0],
 			touches: synth::Touches::default(),
@@ -1210,6 +1233,7 @@ impl<A: Harness> Session<A> {
 			// Counted as input: the UI actions these hooks stand for are.
 			let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
 			let settle = world.run(&mut self.app)?;
+			self.slots[0].frame_state.invalidate();
 			if self.perf.is_some() {
 				self.input_ms += ms_since(start);
 				self.input_cpu += perf::thread_cpu_ms() - cpu;
@@ -1320,6 +1344,7 @@ impl<A: Harness> Session<A> {
 			perf.woke();
 		}
 		for i in 0..self.slots.len() {
+			self.slots[i].frame_state.invalidate();
 			self.pane(i).refresh();
 		}
 		self.wants = true;
@@ -1337,7 +1362,10 @@ impl<A: Harness> Session<A> {
 	fn deliver_queued(&mut self) -> bool {
 		let mut ran = false;
 		for i in 0..self.slots.len() {
-			ran |= self.pane(i).dispatch_pending();
+			if self.pane(i).dispatch_pending() {
+				self.slots[i].frame_state.invalidate();
+				ran = true;
+			}
 		}
 		self.wants |= ran;
 		ran
@@ -1372,15 +1400,8 @@ impl<A: Harness> Session<A> {
 				self.deliver_queued();
 				self.wants
 			} else {
-				let mut ticking = false;
-				for i in 0..self.slots.len() {
-					let (now, doc_now) = (self.now, self.time_of(i));
-					let pane = self.pane(i);
-					pane.doc().set_time(doc_now);
-					ticking |= pane.tick(now);
-				}
 				let start = Instant::now();
-				let more = self.frame() || ticking;
+				let (more, ticking) = self.update_frame(true);
 				// Untimed: the extensions see each frame's update alone.
 				if !self.slots[0].extensions.is_empty() {
 					let sample = perf::Sample {
@@ -1493,23 +1514,32 @@ impl<A: Harness> Session<A> {
 		Some(done)
 	}
 
-	/// Brings every document up to date at the current time (a display
-	/// frame's update, or the forced update after input). Returns whether
-	/// animations need another frame.
+	/// Forces every document up to date after input or a scenario command,
+	/// without an app tick or counting a display frame in the FPS meter.
 	fn frame(&mut self) -> bool {
+		self.update_frame(false).0
+	}
+
+	/// Updates every document at the current time, ticking on display
+	/// frames. Returns whether another frame is needed and whether a tick
+	/// requested one.
+	fn update_frame(&mut self, display: bool) -> (bool, bool) {
 		self.poll_wakes();
 		self.settle_menus();
 		let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
 		let mut more = false;
+		let mut ticking = false;
 		// Serving may close what the extensions opened, or open more.
 		let mut i = 0;
 		while i < self.slots.len() {
 			let now = self.time_of(i);
-			more |= self.update_pane(i, now, false);
+			let tick = display.then(|| self.tick_pane(i, now));
+			ticking |= tick.as_ref().is_some_and(|tick| tick.ticking);
+			more |= self.update_pane(i, now, false, tick);
 			// What the extensions serve (the devtools agent's requests and
 			// overlay) applies before the frame shows.
 			if i == 0 && self.serve_extensions() {
-				more |= self.update_pane(0, now, false);
+				more |= self.update_pane(0, now, false, None);
 			}
 			i += 1;
 		}
@@ -1520,7 +1550,7 @@ impl<A: Harness> Session<A> {
 			self.input_ms += self.timings.update;
 			self.input_cpu += perf::thread_cpu_ms() - cpu;
 		}
-		self.deliver_queued() || more
+		(self.deliver_queued() || more, ticking)
 	}
 
 	/// One display frame of the main document with timing: tick and update,
@@ -1530,11 +1560,9 @@ impl<A: Harness> Session<A> {
 		let _frame = tracing::trace_span!("frame").entered();
 		self.settle_menus();
 		for i in 1..self.slots.len() {
-			let (now, doc_now) = (self.now, self.time_of(i));
-			let pane = self.pane(i);
-			pane.doc().set_time(doc_now);
-			pane.tick(now);
-			self.update_pane(i, doc_now, false);
+			let now = self.time_of(i);
+			let tick = self.tick_pane(i, now);
+			self.update_pane(i, now, false, Some(tick));
 		}
 		let main_now = self.time_of(0);
 		let timer_due = self.app.next_timer_due().is_some_and(|due| due <= main_now);
@@ -1546,18 +1574,17 @@ impl<A: Harness> Session<A> {
 			perf::Sample { input: std::mem::take(&mut self.input_ms), ..perf::Sample::default() };
 		// Style and layout forced by input since the last frame stay in
 		// `flush_times` and count toward this frame, as in the window.
-		// The ticks read the frame's document time, as the window's do.
-		self.app.doc().set_time(main_now);
 		let start = Instant::now();
 		// A tick asking for frames draws them, as in the window.
 		let span = tracing::trace_span!("tick").entered();
-		let ticking = Pane::tick(&mut self.app, self.now);
+		let tick = self.tick_pane(0, main_now);
+		let ticking = tick.ticking;
 		drop(span);
 		sample.tick = ms_since(start);
 		let start = Instant::now();
 		let span = tracing::trace_span!("update").entered();
-		let more = self.update_pane(0, main_now, true) || ticking;
-		let more = (self.serve_extensions() && self.update_pane(0, main_now, true)) || more;
+		let more = self.update_pane(0, main_now, true, Some(tick));
+		let more = (self.serve_extensions() && self.update_pane(0, main_now, true, None)) || more;
 		drop(span);
 		self.frames += 1;
 		sample.update = ms_since(start);
@@ -1631,6 +1658,7 @@ impl<A: Harness> Session<A> {
 	fn input(&mut self, event: InputEvent) -> bool {
 		self.poll_wakes();
 		self.input_at = self.now;
+		self.slots[self.target].frame_state.invalidate();
 		self.apply_pace();
 		let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
 		let _input = tracing::trace_span!("input").entered();
@@ -2015,6 +2043,7 @@ impl<A: Harness> Driver for SessionDriver<'_, A> {
 	}
 
 	fn changed(&mut self) {
+		self.session.slots[0].frame_state.invalidate();
 		self.session.wants = true;
 		self.session.changed = true;
 	}

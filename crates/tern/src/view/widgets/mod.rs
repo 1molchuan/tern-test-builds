@@ -143,7 +143,7 @@ pub fn poll(app: &mut Tern) {
 	}
 }
 
-/// Every frame: the meters pause while the window is out of sight.
+/// On app frames, including occlusion changes: pause out-of-sight meters.
 pub fn tick(app: &mut Tern) {
 	feeds::tick(app);
 }

@@ -764,6 +764,8 @@ impl Doc for Tern {
 				self.render();
 			}
 		}
+		// The daemon settling and pane exits arrive by session wake. They
+		// release launch work and the permissions guide below.
 		#[cfg(not(target_arch = "wasm32"))]
 		if self.whats_new.is_some()
 			&& self.session.local_settled()
@@ -777,8 +779,6 @@ impl Doc for Tern {
 		if !self.plugins.settled() && self.session.local_settled() {
 			crate::plugins::window_start(self);
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		self.tick_plugin_clock(now_ms);
 		// Output past the last poll's parse budget: parse the next share now,
 		// draw it this frame, and ask for another.
 		let backlogged = self.session.backlogged();
@@ -786,21 +786,15 @@ impl Doc for Tern {
 			self.poll_then(Sources::all(), |app| app.screens_stale = true);
 		}
 		self.render_stale_screens();
+		// Releasing a press catches up a stale palette. Viewport changes
+		// select the phone shell. Input and queued focus handlers recheck
+		// the keyboard and the inbox even when no render took place.
 		palette::tick(self);
-		// The FPS meter counts this frame (the devtools extension ticks it
-		// too after the update; the frame counts once), and on the web it
-		// is the meter's only tick.
-		#[cfg(feature = "devtools")]
-		stencil_devtools::fps::tick(&mut self.ui);
-		tabbar::follow(self);
 		super::phone::follow(self);
-		// Focus moved by a click's default or a drawer, without a render:
-		// `.ph-typing` and the key row catch up.
 		super::softkeys::sync(self);
-		// The window's focus moved without a render: the wait to read the
-		// pane in sight starts over or stops.
 		super::inbox::sync_sight(self);
 		super::canvas::tick(self);
+		// An occlusion change is an app-frame cause even if no DOM changed.
 		super::procs::tick(self);
 		super::widgets::tick(self);
 		let stage = stage::tick(self);
@@ -813,6 +807,26 @@ impl Doc for Tern {
 		#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 		let quick = false;
 		stage || pip || peek || park || git || quick || launching || backlogged
+	}
+
+	fn frame_clock(&mut self, now_ms: f64) {
+		// Workers in a headless session use app time even while document
+		// time is frozen. In a live window their clock runs on real time.
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		if self.session.files.headless {
+			self.tick_plugin_clock(now_ms);
+		}
+		#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+		let _ = now_ms;
+		// Native devtools serve also ticks it; the meter counts each
+		// document timestamp only once.
+		#[cfg(feature = "devtools")]
+		stencil_devtools::fps::tick(&mut self.ui);
+	}
+
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	fn app_frame_pending(&self) -> bool {
+		super::quick::follows_frame(self)
 	}
 
 	/// The host halves' timers a headless session's clock made due, until
@@ -830,11 +844,18 @@ impl Doc for Tern {
 	/// overview's and the parked panes' captures, queued face fits.
 	fn fit(&mut self, _now_ms: f64) -> bool {
 		let _span = tracing::trace_span!("view_fit").entered();
+		stage::fit_floor(self);
 		stage::fit(self);
+		super::pip::fit(self);
+		tabbar::follow(self);
+		// The find bar and tab fades follow measured geometry and scroll,
+		// including when only the document moved.
+		super::find::follow(self);
 		// The phone marks links in the rows the grids now show.
 		super::termlinks::fit(self);
 		// A page that crashed drawing gets the phone's crash bar.
 		let crashed = super::term_run::follow_crash(self);
+		let fitting_screen = super::screen::fit(self);
 		// The grids followed their scroll: one at the top of what its pane
 		// holds asks for older scrollback.
 		self.session.want_scrolled_history();
@@ -843,13 +864,18 @@ impl Doc for Tern {
 		super::deck::fit_faces(self);
 		// Last: whether this frame draws anyway is known once the fits wrote.
 		super::thumbs::retire(self);
-		crashed
+		crashed || fitting_screen
 	}
 
 	fn sync(&mut self, host: &mut Host) {
 		self.turn(host);
 		// The turn is over, whatever it last looked at: panes parsing in the
 		// background parse on.
+		self.session.release_screens();
+	}
+
+	fn document_frame_done(&mut self) {
+		// Fitting can also hold a screen, even when no app tick ran.
 		self.session.release_screens();
 	}
 }
