@@ -41,6 +41,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- The model switcher (⌥P) no longer shrinks to a row or two when a long draft or a short window leaves little room around the composer: it opens over the composer instead
 - Browser blocks omp was using go back to normal when omp quits or crashes: their dialogs and new windows work again
 - Long agent chats scroll more smoothly while a command streams output or Carly waits for the agent to finish
 

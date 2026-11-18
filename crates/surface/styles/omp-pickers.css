@@ -114,7 +114,8 @@
 /* rising from the composer (`anchor: "composer"`: the model switcher), a drop-up: picker.rs's fit sizes it to two thirds
    of the composer's width (`--pk-w`) and at most 380px tall, puts the left edge on the composer's (`--pk-left`), the bottom edge over its top
    (`--pk-edge`, from the layer's bottom) and caps the height at the room above it (`--pk-room`); with too little room
-   above it drops from the composer's bottom instead (`.drop`, `--pk-edge` from the layer's top) */
+   above it drops from the composer's bottom instead (`.drop`, `--pk-edge` from the layer's top), and with too little
+   on either side it rises from inside the composer's bottom edge, over the composer */
 .sf-picker.sz-md.at-composer .pk-sheet {
 	position: absolute;
 	left: var(--pk-left, 8px);

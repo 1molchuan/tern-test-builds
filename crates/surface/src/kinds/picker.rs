@@ -23,9 +23,9 @@
 //!   head's esc, then secondary keycaps drop ([`Fold`]).
 //!
 //! Without a `title` the head is the icon and the search alone. An `md`
-//! sheet with `anchor: "composer"` rises from the program's composer (the
-//! fit places it, [`Rise`]); `scopeStyle: "rail"` draws the scopes as an icon
-//! rail.
+//! sheet with `anchor: "composer"` rises from the program's composer, drops
+//! under it, or covers it when neither side has room (the fit places it,
+//! [`Rise`]); `scopeStyle: "rail"` draws the scopes as an icon rail.
 //!
 //! Rows are virtualized: entries (items and group headers) have fixed
 //! heights per layout and are the keyed items of an engine virtual container
@@ -65,6 +65,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, HasUi, NodeId, ScrollBehavior, Tag, Ui,
 	css::{Length, Property as P, TransformFn},
+	gfx,
 };
 
 use crate::{
@@ -93,8 +94,9 @@ const STAGGER_MAX: usize = 8;
 /// the preview hides, and the scopes fold into a head menu.
 const PREVIEW_SIDE_MIN: f32 = 980.0;
 const PREVIEW_MIN: f32 = 640.0;
-/// Gap between a sheet rising from the composer and the composer, and the
-/// least room it keeps from the layer's edges (px).
+/// Gap between a sheet rising from the composer and the composer (its inset
+/// when it covers the composer), and the least room it keeps from the
+/// layer's edges (px).
 const RISE_GAP: f32 = 8.0;
 /// How wide a sheet rising from the composer is, as a share of the
 /// composer's width, and the least it takes (px).
@@ -103,6 +105,10 @@ const RISE_MIN_W: f32 = 520.0;
 /// The tallest a sheet rising from the composer gets (px), as
 /// `omp-pickers.css` caps it.
 const RISE_MAX_H: f32 = 380.0;
+/// The least height (px) a side of the composer must offer a sheet taller
+/// than that before it covers the composer instead ([`Toward::Over`]): the
+/// head, the footer and about five rows.
+const RISE_MIN_H: f32 = 240.0;
 const SCOPES_MIN: f32 = 760.0;
 /// Room (px) the label keeps before fact columns start to hide.
 const LABEL_MIN: f32 = 260.0;
@@ -2558,7 +2564,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		let placed = composer.map(|c| Rise::of(ui, cx.st, c, want));
 		if placed != ps.placed {
 			if let Some(r) = placed {
-				ui.toggle_class(root, "drop", r.drop);
+				ui.toggle_class(root, "drop", r.at == Toward::Below);
 				ui.style(dom.sheet)
 					.var("--pk-left", Length::Px(r.left))
 					.var("--pk-w", Length::Px(r.width))
@@ -2710,41 +2716,80 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 /// ([`PickerState::placed`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Rise {
-	/// Its left edge: the composer's, inside the layer's margins.
+	/// Its left edge: the composer's ([`RISE_GAP`] in from it when covering
+	/// it), inside the layer's margins.
 	left:  f32,
 	/// Its width: [`RISE_WIDTH`] of the composer's, at least [`RISE_MIN_W`],
 	/// within the layer.
 	width: f32,
 	/// Its bottom edge's distance from the layer's bottom ([`RISE_GAP`] over
-	/// the composer's top), or, dropping, its top edge's from the layer's top
-	/// (under the composer's bottom).
+	/// the composer's top, or over its bottom when covering it), or, dropping,
+	/// its top edge's from the layer's top (under the composer's bottom).
 	edge:  f32,
-	/// The height it may take on that side.
+	/// The height it may take there.
 	room:  f32,
-	/// Too little room above (a composer high in a fresh session): it drops
-	/// from the composer's bottom instead (`.drop`).
-	drop:  bool,
+	/// Which way it goes.
+	at:    Toward,
+}
+
+/// Which way a sheet anchored to the composer goes ([`Rise::beside`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Toward {
+	/// Up from the composer's top.
+	Above,
+	/// Down from the composer's bottom (`.drop`): too little room above and
+	/// more below (a composer high in a fresh session).
+	Below,
+	/// Up from inside the composer's bottom edge, over the composer: neither
+	/// side has room for a useful list (a tall draft, a short window).
+	Over,
 }
 
 impl Rise {
-	/// Where the sheet goes beside `composer` when `want` px tall: above,
-	/// unless that is short of `want` and below has more room.
+	/// Where the sheet goes beside `composer` when `want` px tall
+	/// ([`Rise::beside`]).
 	fn of<A: 'static>(ui: &Ui<A>, st: &State, composer: NodeId, want: f32) -> Self {
 		let layer = st.regions[2];
 		let (lr, cr) = (ui.rect_now(layer), ui.rect_now(composer));
-		let (lw, lh) = (st.css(lr.w), st.css(lr.h));
-		let (top, bottom) = (st.css(cr.y - lr.y), st.css(cr.y + cr.h - lr.y));
-		let width = (st.css(cr.w) * RISE_WIDTH)
-			.max(RISE_MIN_W)
-			.min(lw - 2.0 * RISE_GAP);
-		let left = st.css(cr.x - lr.x).min(lw - RISE_GAP - width).max(RISE_GAP);
-		let above = (top - 2.0 * RISE_GAP).max(0.0);
-		let below = (lh - bottom - 2.0 * RISE_GAP).max(0.0);
-		if above < want && below > above {
-			Self { left, width, edge: bottom + RISE_GAP, room: below, drop: true }
+		let size = gfx::Size { w: st.css(lr.w), h: st.css(lr.h) };
+		let composer = gfx::Rect {
+			x: st.css(cr.x - lr.x),
+			y: st.css(cr.y - lr.y),
+			w: st.css(cr.w),
+			h: st.css(cr.h),
+		};
+		Self::beside(size, composer, want)
+	}
+
+	/// Where the sheet goes beside `composer` in a `layer` that size (CSS
+	/// px) when `want` px tall: above; below when above is short of `want`
+	/// and below has more room; over the composer when the side chosen
+	/// offers less than [`RISE_MIN_H`] (or `want`, if less) and that gives
+	/// more.
+	fn beside(layer: gfx::Size, composer: gfx::Rect, want: f32) -> Self {
+		let (top, bottom) = (composer.y, composer.y + composer.h);
+		let room = |span: f32| (span - 2.0 * RISE_GAP).max(0.0);
+		let (above, below, over) = (room(top), room(layer.h - bottom), room(bottom));
+		let (at, side) = if above < want && below > above {
+			(Toward::Below, below)
 		} else {
-			Self { left, width, edge: lh - top + RISE_GAP, room: above, drop: false }
-		}
+			(Toward::Above, above)
+		};
+		let at = if side < want.min(RISE_MIN_H) && over > side {
+			Toward::Over
+		} else {
+			at
+		};
+		let (x, edge, room) = match at {
+			Toward::Above => (composer.x, layer.h - top + RISE_GAP, above),
+			Toward::Below => (composer.x, bottom + RISE_GAP, below),
+			Toward::Over => (composer.x + RISE_GAP, layer.h - bottom + RISE_GAP, over),
+		};
+		let width = (composer.w * RISE_WIDTH)
+			.max(RISE_MIN_W)
+			.min(layer.w - 2.0 * RISE_GAP);
+		let left = x.min(layer.w - RISE_GAP - width).max(RISE_GAP);
+		Self { left, width, edge, room, at }
 	}
 }
 
@@ -2872,6 +2917,27 @@ mod tests {
 		assert!((widths[0] + 64.0 + 2.0 * FACT_GAP + LABEL_MIN - 480.0).abs() < 0.01);
 		// Too little even at the defaults: the lowest priority hides.
 		assert_eq!(fit_columns(&cols, 400.0).1, 0b10);
+	}
+
+	#[test]
+	fn a_composer_sheet_covers_the_composer_when_no_side_has_room() {
+		let layer = gfx::Size { w: 900.0, h: 600.0 };
+		let at = |y: f32, h: f32, want: f32| {
+			Rise::beside(layer, gfx::Rect { x: 40.0, y, w: 820.0, h }, want)
+		};
+		// Docked at the bottom with the transcript above: it rises over it.
+		let docked = at(460.0, 120.0, RISE_MAX_H);
+		assert_eq!((docked.at, docked.edge, docked.room), (Toward::Above, 148.0, 444.0));
+		// High in a fresh session: it drops under it.
+		let fresh = at(120.0, 160.0, RISE_MAX_H);
+		assert_eq!((fresh.at, fresh.edge, fresh.room), (Toward::Below, 288.0, 304.0));
+		// A tall draft leaves 154px below and none above: it covers the
+		// composer, rising from inside its bottom edge.
+		let tall = at(10.0, 420.0, RISE_MAX_H);
+		assert_eq!((tall.at, tall.edge, tall.room, tall.left), (Toward::Over, 178.0, 414.0, 48.0));
+		// A short list that fits a short side stays beside the composer.
+		assert_eq!(at(176.0, 300.0, 150.0).at, Toward::Above);
+		assert_eq!(at(176.0, 300.0, RISE_MAX_H).at, Toward::Over);
 	}
 
 	#[test]
