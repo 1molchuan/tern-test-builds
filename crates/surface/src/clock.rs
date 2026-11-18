@@ -31,6 +31,11 @@ pub enum Format {
 	/// `12.3s`, `2m12s`, `1h5m`, `3d2h`: omp's `formatDuration`, so a picker's
 	/// running `elapsed` fact reads as the settled ones it sends as text.
 	Duration,
+	/// `32s`, `7m`, `2h`, `26h`: the largest unit alone, for a line with no
+	/// room for two (the tray's tight cards, [`crate::tray`]). Never sent:
+	/// a kind asks for it on its own `elapsed` nodes (`kinds::motion::
+	/// reformat`).
+	Brief,
 }
 
 impl Format {
@@ -64,6 +69,9 @@ pub fn format(ms: f64, format: Format) -> String {
 		Format::Short => format!("{h}h {m:02}m"),
 		Format::Clock if h == 0 => format!("{m}:{s:02}"),
 		Format::Clock => format!("{h}:{m:02}:{s:02}"),
+		Format::Brief if secs < 60 => format!("{s}s"),
+		Format::Brief if h == 0 => format!("{m}m"),
+		Format::Brief => format!("{h}h"),
 		Format::Duration => {
 			// The two largest units, the smaller left out when zero.
 			let ((a, a_unit), (b, b_unit)) = match (h / 24, h % 24) {
@@ -86,6 +94,8 @@ pub const fn period(ms: f64, format: Format) -> f64 {
 		Format::Short | Format::Duration if ms < 60_000.0 => 100.0,
 		Format::Duration if ms >= 86_400_000.0 => 3_600_000.0,
 		Format::Duration if ms >= 3_600_000.0 => 60_000.0,
+		Format::Brief if ms >= 3_600_000.0 => 3_600_000.0,
+		Format::Brief if ms >= 60_000.0 => 60_000.0,
 		_ => 1000.0,
 	}
 }
@@ -338,6 +348,27 @@ mod tests {
 		let t = Timer::new(0.0, 3_630_000.0, None, Format::Duration);
 		assert_eq!(t.due(0.0), Some(30_000.0));
 		assert_eq!(period(90_000_000.0, Format::Duration), 3_600_000.0);
+	}
+
+	#[test]
+	fn brief_format_shows_the_largest_unit_alone() {
+		assert_eq!(format(59_900.0, Format::Brief), "59s");
+		assert_eq!(format(60_000.0, Format::Brief), "1m");
+		assert_eq!(format(3_599_000.0, Format::Brief), "59m");
+		assert_eq!(format(3_600_000.0, Format::Brief), "1h");
+		assert_eq!(format(93_600_000.0, Format::Brief), "26h");
+		// It changes once a second under a minute, once a minute under an
+		// hour, once an hour after; a stopped one never.
+		let t = Timer::new(0.0, 12_300.0, None, Format::Brief);
+		assert_eq!(t.due(0.0), Some(700.0));
+		assert!(!t.fast(0.0));
+		let t = Timer::new(0.0, 90_000.0, None, Format::Brief);
+		assert_eq!(t.due(0.0), Some(30_000.0));
+		let t = Timer::new(0.0, 3_630_000.0, None, Format::Brief);
+		assert_eq!(t.due(0.0), Some(3_570_000.0));
+		let stopped = Timer::new(0.0, 7_800_000.0, Some(7_800_000.0), Format::Brief);
+		assert_eq!(stopped.text(99_000.0), "2h");
+		assert_eq!(stopped.due(99_000.0), None);
 	}
 
 	#[test]

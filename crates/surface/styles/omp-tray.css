@@ -452,6 +452,28 @@
 			height: 12px;
 		}
 	}
+	/* a card that has a closer look says so while hovered or selected: a quiet 9px chevron-up at
+	   its top right, under the selection's bar (tray.rs `cue`); one without (`look: false`) none */
+	.sf-tray-cue {
+		position: absolute;
+		top: 3px;
+		right: 3px;
+		display: grid;
+		place-items: center;
+		width: 9px;
+		height: 9px;
+		color: var(--t4);
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity 0.12s var(--ease);
+		.ico {
+			width: 9px;
+			height: 9px;
+		}
+	}
+	.sf-tray-card:not([data-look='false']):is(:hover, [aria-selected='true']) > .sf-tray-cue {
+		opacity: 1;
+	}
 	/* a reorder lands in place: the selection's tint changes card without fading across slots */
 	&.deal .sf-tray-card {
 		transition: none;
@@ -548,6 +570,21 @@
 			width: 10px;
 			height: 10px;
 			color: var(--t4);
+		}
+	}
+	/* the narrowest cards (tray.rs `Squeeze`): the count gives up its gear and the line two px a
+	   gap before the name truncates */
+	&.bare .sf-tray-strip {
+		.sf-row[data-role='omp.tray.head'] {
+			gap: 5px;
+		}
+		.sf-row[data-role='omp.tray.head']
+			> [data-role='omp.tray.time']
+			+ [data-role='omp.tray.tools'] {
+			margin-left: -5px;
+		}
+		.sf-row[data-role='omp.tray.tools'] > .sf-icon {
+			display: none;
 		}
 	}
 	.sf-row[data-role='omp.tray.head'] > [data-role='omp.tray.time'] + [data-role='omp.tray.tools'] {
@@ -895,7 +932,7 @@
 				display: none;
 			}
 		}
-		:is(.sf-row[data-role='omp.tray.meta'], [data-role='omp.tray.out']) {
+		:is(.sf-row[data-role='omp.tray.meta'], [data-role='omp.tray.out'], .sf-tray-cue) {
 			display: none;
 		}
 	}
@@ -1101,7 +1138,8 @@
 		box-shadow: none;
 	}
 	&::before,
-	&::after {
+	&::after,
+	> .sf-tray-cue {
 		display: none;
 	}
 }

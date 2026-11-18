@@ -109,6 +109,68 @@ struct Drawn {
 	label: Option<NodeId>,
 }
 
+/// Draws `elapsed` node `node` into `el` and keeps its clock: in the format
+/// a kind asked for it ([`reformat`]), else the one it was sent with.
+fn elapsed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, el: NodeId) {
+	let p = Props(node.props());
+	let sent = p.num("age").unwrap_or(0.0);
+	// The age advanced by the screen clock since it arrived, so a redraw
+	// for another prop keeps the count (and a countdown its end).
+	#[expect(clippy::cast_precision_loss, reason = "ms ages far below 2^52")]
+	let age = node
+		.age_at(cx.env.surfaces.clock())
+		.map_or(sent, |a| a as f64);
+	let format = cx
+		.st
+		.formats
+		.get(node.id())
+		.copied()
+		.unwrap_or_else(|| Format::parse(p.str("format")));
+	let timer = Timer::new(cx.env.now, age, p.num("stopped"), format);
+	let timer = if sent < 0.0 {
+		timer.counting_down()
+	} else {
+		timer
+	};
+	cx.ui.toggle_class(el, "sf-fast", timer.fast(cx.env.now));
+	// As `View::tick`: text effects resolve styles on any write.
+	let text = timer.text(cx.env.now);
+	if cx.ui.text_content(el) != text {
+		cx.ui.set_text(el, &text);
+	}
+	cx.ui.set_attr(el, "role", "timer");
+	// A stopped timer's text never changes: written here, never ticked.
+	if timer.stopped.is_some() {
+		cx.st.timers.remove(node.id());
+	} else {
+		cx.st.timers.insert(node.id().to_owned(), (el, timer));
+	}
+}
+
+/// Shows `elapsed` node `id` in `format` in place of the one it was sent
+/// with (`None`: as sent again), now and on every redraw until asked
+/// otherwise or the node goes: for a kind whose line has no room for the
+/// sent form (the tray's tight cards, [`crate::tray`]).
+pub(crate) fn reformat<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, format: Option<Format>) {
+	let was = match format {
+		Some(f) => cx.st.formats.insert(id.to_owned(), f),
+		None => cx.st.formats.remove(id),
+	};
+	if was == format {
+		return;
+	}
+	let Some(node) = cx.doc().get(id).filter(|n| n.kind() == Kind::Elapsed) else {
+		return;
+	};
+	let Some(el) = cx.st.nodes.get(id).map(|m| m.el) else {
+		return;
+	};
+	elapsed(cx, node, el);
+	// A running clock may now change sooner than the view last asked.
+	let now = cx.ui.now;
+	cx.ui.wake_at(now);
+}
+
 /// Builds or patches a motion node.
 pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
 	if !pass.props {
@@ -118,34 +180,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	match node.kind() {
 		Kind::Spinner => spinner(cx, node, p, m),
 		Kind::Shimmer => shimmer(cx, node, p, m),
-		Kind::Elapsed => {
-			let sent = p.num("age").unwrap_or(0.0);
-			// The age advanced by the screen clock since it arrived, so a redraw
-			// for another prop keeps the count (and a countdown its end).
-			#[expect(clippy::cast_precision_loss, reason = "ms ages far below 2^52")]
-			let age = node
-				.age_at(cx.env.surfaces.clock())
-				.map_or(sent, |a| a as f64);
-			let timer = Timer::new(cx.env.now, age, p.num("stopped"), Format::parse(p.str("format")));
-			let timer = if sent < 0.0 {
-				timer.counting_down()
-			} else {
-				timer
-			};
-			cx.ui.toggle_class(m.el, "sf-fast", timer.fast(cx.env.now));
-			// As `View::tick`: text effects resolve styles on any write.
-			let text = timer.text(cx.env.now);
-			if cx.ui.text_content(m.el) != text {
-				cx.ui.set_text(m.el, &text);
-			}
-			cx.ui.set_attr(m.el, "role", "timer");
-			// A stopped timer's text never changes: written here, never ticked.
-			if timer.stopped.is_some() {
-				cx.st.timers.remove(node.id());
-			} else {
-				cx.st.timers.insert(node.id().to_owned(), (m.el, timer));
-			}
-		},
+		Kind::Elapsed => elapsed(cx, node, m.el),
 		Kind::Progress => progress(cx.ui, p, m),
 		Kind::Rate => {
 			let value = p.num("value").unwrap_or(0.0);

@@ -117,7 +117,7 @@ use stencil_ui::{
 };
 
 use crate::{
-	clock::{Rate, Timers},
+	clock::{Format, Rate, Timers},
 	find::{self, Hit},
 	fold,
 	kinds::{
@@ -1298,6 +1298,9 @@ pub struct State {
 	sheets:                 Vec<(String, u64)>,
 	/// Mounted running `elapsed` timers: element and clock.
 	pub timers:             Timers,
+	/// `elapsed` nodes a kind shows in another format than the one sent
+	/// (`kinds::motion::reformat`), by node id.
+	pub(crate) formats:     FxHashMap<String, Format>,
 	/// Mounted `rate` values: element, easing, unit and whether the text
 	/// of its settled value is written (a tick then skips it).
 	pub rates:              FxHashMap<String, (NodeId, Rate, String, bool)>,
@@ -2300,6 +2303,7 @@ impl View {
 			sheets_version: 0,
 			sheets: Vec::new(),
 			timers: Timers::default(),
+			formats: FxHashMap::default(),
 			rates: FxHashMap::default(),
 			typing: FxHashMap::default(),
 			webs: kinds::web::Webs::default(),
@@ -5969,6 +5973,7 @@ fn drop_node<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document, id: &st
 	st.removing = removing;
 	kinds::unmount(ui, st, doc.get(id).map(|_| id), &mut m);
 	st.timers.remove(id);
+	st.formats.remove(id);
 	if m.kind == Kind::Agent {
 		st.timers.remove(&kinds::work::sub_timer(id));
 	}

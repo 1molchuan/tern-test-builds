@@ -1041,3 +1041,115 @@ fn after_viewing_ends_a_quiet_tray_folds_away_and_a_waiting_one_stays() {
 	later(&mut p, tray::HOLD_MS * 2.0);
 	assert_eq!(tier(&p), "tier-full");
 }
+
+/// Marks card `id` as having nothing more to show than its face
+/// (`look: false`).
+fn no_look(p: &mut Pane, id: &str) {
+	p.frame(json!([["set", id, {"look": false}]]));
+	p.sync();
+}
+
+#[test]
+fn a_card_without_a_look_opens_on_a_click_and_never_expands() {
+	let mut p = four();
+	no_look(&mut p, "b");
+	assert_eq!(click(&mut p, "b"), [act("tray.open", "b")], "no closer look asked for");
+	assert_eq!(selected(&p).as_deref(), Some("b"));
+	assert!(!panel_open(&p));
+	bump(&mut p, 1);
+	assert_eq!(key(&mut p, Key::Space), [] as [Value; 0], "Space only selects it");
+	assert_eq!(selected(&p).as_deref(), Some("b"));
+	assert!(!panel_open(&p));
+}
+
+#[test]
+fn moving_onto_a_card_without_a_look_closes_the_open_one() {
+	let mut p = four();
+	no_look(&mut p, "b");
+	bump(&mut p, 1);
+	peek(&mut p, "a");
+	assert!(panel_open(&p));
+	assert_eq!(key(&mut p, Key::Right), [act("tray.peek", "")], "closed, not asked for b's");
+	assert_eq!(selected(&p).as_deref(), Some("b"));
+}
+
+#[test]
+fn a_cards_menu_opens_it_and_stops_it_while_live_or_dismisses_it_once_settled() {
+	let mut p = pane(&[("a", "running"), ("b", "done"), ("done", "done")]);
+	no_look(&mut p, "b");
+	let a = p.el("a").expect("card a");
+	let (node, acts) = hold(&mut p, a).expect("a live card's menu");
+	assert_eq!(node, "tray", "the tray's actions");
+	assert_eq!(acts, ["tray.open=a", "tray.stop=a"]);
+	let b = p.el("b").expect("card b");
+	let (_, acts) = hold(&mut p, b).expect("a settled card's menu, look or not");
+	assert_eq!(acts, ["tray.open=b", "tray.dismiss=b"]);
+	let done = p.el("done").expect("the done card");
+	assert!(hold(&mut p, done).is_none(), "the done card's look lists its agents");
+	p.view.menu_chosen("tray", None, "tray.stop=a");
+	p.sync();
+	assert_eq!(events(&mut p), [act("tray.stop", "a")]);
+}
+
+/// An agent card `id` named `name` as omp sends one with progress: its
+/// clock at `age` ms and a three-digit tool count with its gear.
+fn timed(id: &str, name: &str, age: f64) -> Value {
+	json!({"id": id, "k": "col", "p": {"role": "omp.tray.card", "item": "agent", "ref": id,
+		"status": "running", "aria": id}, "c": [
+		{"id": format!("{id}.head"), "k": "row", "p": {"role": "omp.tray.head", "align": "center"}, "c": [
+			{"id": format!("{id}.dot"), "k": "text", "p": {"role": "omp.tray.dot", "text": "●"}},
+			{"id": format!("{id}.name"), "k": "text", "p": {"role": "omp.tray.name", "text": name,
+				"wrap": "none", "truncate": "end"}},
+			{"id": format!("{id}.time"), "k": "elapsed", "p": {"role": "omp.tray.time",
+				"format": "short", "age": age}},
+			{"id": format!("{id}.tools"), "k": "row", "p": {"role": "omp.tray.tools",
+				"align": "center"}, "c": [
+				{"id": format!("{id}.tools.n"), "k": "text", "p": {"wrap": "none",
+					"spans": [{"t": "/", "s": "dim"}, {"t": "236"}]}},
+				{"id": format!("{id}.tools.ic"), "k": "icon", "p": {"name": "gear", "tone": "muted"}},
+			]},
+		]},
+	]})
+}
+
+/// A pane of `n` [`timed`] cards 47 minutes in, the first named with 12
+/// characters, in a tray `width` px wide.
+fn timed_pane(n: usize, width: f32) -> Pane {
+	let cards: Vec<Value> = (0..n)
+		.map(|i| {
+			let name = if i == 0 { "IntentReview" } else { "Scan" };
+			timed(&format!("t{i}"), name, 2_820_000.0)
+		})
+		.collect();
+	let mut p = dock(Pane::new(), Some(json!({"id": "tray", "k": "col", "p": {"role": "omp.tray"},
+		"c": cards})));
+	let tray = p.el("tray").expect("tray drawn");
+	p.app
+		.ui
+		.set_style(tray, format!("width:{width}px;max-width:none"));
+	room(&mut p, 400.0);
+	p
+}
+
+#[test]
+fn narrow_cards_give_up_their_clocks_second_unit_and_the_gear_before_the_name() {
+	// Two cards share 720px; on 528px three a page, each at the narrowest.
+	let mut wide = timed_pane(2, 720.0);
+	let mut tight = timed_pane(6, 3.0 * tray::MIN_CARD);
+	let text = |p: &Pane, id: &str| p.app.ui.text_content(p.el(id).expect("drawn"));
+	let width = |p: &mut Pane, id: &str| {
+		let el = p.el(id).expect("drawn");
+		p.app.ui.rect(el).w
+	};
+	assert_eq!(text(&wide, "t0.time"), "47m 00s", "wide cards keep the clock as sent");
+	assert!(width(&mut wide, "t0.tools.ic") > 0.0, "and the gear");
+	let card = width(&mut tight, "t0");
+	assert!((card - tray::MIN_CARD).abs() < 0.5, "at the narrowest: {card}");
+	assert_eq!(text(&tight, "t0.time"), "47m", "one unit");
+	assert_eq!(width(&mut tight, "t0.tools.ic"), 0.0, "the gear gives way too");
+	let (whole, shown) = (width(&mut wide, "t0.name"), width(&mut tight, "t0.name"));
+	assert!(shown >= whole - 0.5, "the 12-character name whole: {shown} of {whole}");
+	tight.now += 60_000.0;
+	tight.view.tick(&mut tight.app.ui, tight.now);
+	assert_eq!(text(&tight, "t0.time"), "48m", "and it keeps counting in one unit");
+}

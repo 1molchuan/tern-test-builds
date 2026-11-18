@@ -37,7 +37,12 @@
 //! by `k`; a vertical wheel moves it a card per [`WHEEL_STEP`] px), and the
 //! scrubber under it maps every card: its state's color, the visible window
 //! underlined, a dot over the selection; hovering names the card, a press or
-//! drag scrolls there live and the release selects and centres it.
+//! drag scrolls there live and the release selects and centres it. Narrow
+//! cards keep their names whole by their first line's other parts
+//! ([`Squeeze`], decided for the whole row by the cards' width): under
+//! [`BRIEF_W`] the clock shows one unit (`2h`, [`Format::Brief`] on every
+//! card's `omp.tray.time`, [`clocks`]), under [`BARE_W`] the tool count
+//! also drops its gear (`.bare`); only then does the name truncate.
 //!
 //! Selection: one card, `aria-selected` (an accent bar on top, a tint). At
 //! rest it is the first card (the viewed agent's while the user views one)
@@ -56,7 +61,15 @@
 //! between the header and the cards (`.peek`, the tray growing upward) and
 //! that card is selected. Without [`PEEK_H`] of room above [`ROOM`] px of
 //! transcript the panel stays shut, and a click sends `tray.open` instead.
-//! A double click or ⏎ sends `tray.open=<ref>`.
+//! A double click or ⏎ sends `tray.open=<ref>`. A card with `look: false`
+//! has nothing more to show: nothing expands for it, a click selects and
+//! opens it (closing another card's look), Space only selects it, and the
+//! selection moving onto it closes an open look (`tray.peek=`); cards with
+//! a look show a chevron-up (`span.sf-deco.sf-tray-cue`) at their top right
+//! while hovered or selected. A card's menu (a secondary press,
+//! [`Output::Menu`] on the tray node) offers Open, then Stop or Cancel while
+//! it is queued or runs, or Dismiss once it settled (`tray.open`,
+//! `tray.stop`, `tray.dismiss` with its `ref`); the done card has none.
 //!
 //! Reorder at rest ([`Tray::note`], [`tick`]): the agent that acted last
 //! comes first. A card's `acted` changing (or a new agent's arriving) is
@@ -164,9 +177,10 @@ use stencil_ui::{
 };
 
 use crate::{
-	kinds::chips,
+	clock::Format,
+	kinds::{chips, motion::reformat},
 	props::Props,
-	view::{Cx, FitWhen, Mounted, Output, Pass, State, place},
+	view::{Cx, FitWhen, MenuItem, Mounted, Output, Pass, State, place},
 };
 
 /// The tray's role.
@@ -177,6 +191,13 @@ const CARD: &str = "omp.tray.card";
 const PEEK: &str = "omp.tray.peek";
 /// The status row's role.
 const HEAD: &str = "omp.hud.activity";
+/// Under this card width (CSS px) a card's clock shows one unit (`2h`, not
+/// `2h 10m`): a 12-character name (77px in the card's face) beside a
+/// 7-cell clock and a three-digit count with its gear needs 210.
+pub const BRIEF_W: f32 = 216.0;
+/// Under this card width the tool count also drops its gear (`/236`): the
+/// same name beside a 3-cell clock needs 183 with the gear.
+pub const BARE_W: f32 = 188.0;
 
 /// The narrowest card (CSS px).
 pub const MIN_CARD: f32 = 176.0;
@@ -237,6 +258,33 @@ pub const ROW_H: f32 = 54.0;
 const FLOAT_GRACE_MS: f64 = 280.0;
 /// The most dots the dots tier draws before its `…`.
 pub const MAX_DOTS: usize = 8;
+
+/// How much a full-tier card's first line gives up so the name shows whole
+/// ([`size`], by the cards' width): the clock first, then the gear, only
+/// then does the name truncate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Squeeze {
+	/// The clock as omp sent it (`2h 10m`) and the count with its gear.
+	#[default]
+	Roomy,
+	/// The clock in one unit (`2h/236` and the gear).
+	Brief,
+	/// One unit and the count alone (`2h/236`, `.bare`).
+	Bare,
+}
+
+impl Squeeze {
+	/// What a card `cw` CSS px wide gives up.
+	fn of(cw: f32) -> Self {
+		if cw < BARE_W {
+			Self::Bare
+		} else if cw < BRIEF_W {
+			Self::Brief
+		} else {
+			Self::Roomy
+		}
+	}
+}
 
 /// Whether `node` is a tray.
 pub fn is_tray(node: &Node) -> bool {
@@ -325,6 +373,9 @@ struct Card {
 	el:     NodeId,
 	/// An agent (`item: agent`): only agents move.
 	agent:  bool,
+	/// It has a closer look (not `look: false`): else nothing expands for
+	/// it and a click opens it.
+	look:   bool,
 }
 
 /// A reorder whose old lines are fading out.
@@ -446,6 +497,10 @@ pub struct Tray {
 	eye:         Option<NodeId>,
 	/// The dock, whose `.sf-tray-viewed` hides the viewing header.
 	dock:        Option<NodeId>,
+	/// What the cards' first lines give up ([`Squeeze`]), and the clocks
+	/// shown in one unit for it ([`clocks`]).
+	squeeze:     Squeeze,
+	briefed:     Vec<String>,
 }
 
 /// What omp's main agent does, as the tray's `main` prop says.
@@ -720,6 +775,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			name: card_name(doc, card),
 			el,
 			agent,
+			look: cp.bool("look") != Some(false),
 		});
 		kids.push(cid.clone());
 	}
@@ -764,6 +820,12 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			.and_then(|n| Props(n.props()).str("item"))
 			.unwrap_or("agent");
 		ui.set_attr(c.el, "data-item", item.to_owned());
+		if c.look {
+			ui.remove_attr(c.el, "data-look");
+		} else {
+			ui.set_attr(c.el, "data-look", "false");
+		}
+		cue(ui, c.el);
 	}
 	t.cards = drawn;
 	t.phone = phone;
@@ -961,6 +1023,25 @@ fn mark<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 	ui.toggle_class(dock, "sf-tray-viewed", carded && at.is_some() && !t.nested);
 }
 
+/// Gives card element `el` its closer look's cue, once: a chevron-up at its
+/// top right, which CSS shows while the card is hovered or selected, and
+/// never on a card without a look (`data-look=false`).
+fn cue<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
+	if ui
+		.children(el)
+		.iter()
+		.any(|&c| ui.has_class(c, "sf-tray-cue"))
+	{
+		return;
+	}
+	let cue = ui.create(Tag::Span);
+	ui.add_class(cue, "sf-deco");
+	ui.add_class(cue, "sf-tray-cue");
+	ui.set_attr(cue, "aria-hidden", "true");
+	chips::append_icon(ui, cue, Icon::ChevUp);
+	ui.append(el, cue);
+}
+
 /// Puts the eye before the name of card element `card` (the viewed
 /// agent's), or takes it away without one.
 fn seat_eye<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, card: Option<NodeId>) {
@@ -1131,6 +1212,26 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 		let asks = click(st, ui, &key, card);
 		send(st, &key, asks);
 	});
+	// A card's menu (a secondary press, a finger's long press): its actions,
+	// with or without a closer look.
+	for part in [strip, float] {
+		let key = id.to_owned();
+		cx.on(part, EventKind::PointerDown, move |st, ui, ev| {
+			if ev.button != stencil_ui::PointerButton::Secondary {
+				return;
+			}
+			let Some(card) = card_at(ui, ev.target) else {
+				return;
+			};
+			let Some(items) = tray_mut(st, &key).and_then(|t| card_menu(t, card)) else {
+				return;
+			};
+			ev.stop();
+			ev.keep_focus();
+			st.out
+				.push(Output::Menu { node: key.clone(), item: None, x: ev.x, y: ev.y, items });
+		});
+	}
 	let key = id.to_owned();
 	cx.on(strip, EventKind::DblClick, move |st, ui, ev| {
 		let Some(card) = card_at(ui, ev.target) else {
@@ -1332,6 +1433,36 @@ fn hover<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, which: usize, ev:
 	}
 }
 
+/// Card element `card`'s menu, run as the tray node's actions: Open, then
+/// Stop (an agent) or Cancel (a job) while it is queued or runs, Dismiss
+/// once it settled. The done card has none: its closer look lists and opens
+/// its agents.
+fn card_menu(t: &Tray, card: NodeId) -> Option<Vec<MenuItem>> {
+	let c = t.cards.iter().find(|c| c.el == card)?;
+	if c.r#ref == "done" {
+		return None;
+	}
+	let r = &c.r#ref;
+	let open = MenuItem {
+		icon: Some("open".into()),
+		..MenuItem::new(format!("tray.open={r}"), "Open")
+	};
+	let end = if matches!(c.status.as_str(), "running" | "queued") {
+		let label = if c.agent { "Stop" } else { "Cancel" };
+		MenuItem {
+			icon: Some("stop".into()),
+			danger: true,
+			..MenuItem::new(format!("tray.stop={r}"), label)
+		}
+	} else {
+		MenuItem {
+			icon: Some("x".into()),
+			..MenuItem::new(format!("tray.dismiss={r}"), "Dismiss")
+		}
+	};
+	Some(vec![open, end])
+}
+
 /// The card element `target` is in.
 fn card_at<A: 'static>(ui: &Ui<A>, target: NodeId) -> Option<NodeId> {
 	ui.inclusive_ancestors(target)
@@ -1339,7 +1470,8 @@ fn card_at<A: 'static>(ui: &Ui<A>, target: NodeId) -> Option<NodeId> {
 }
 
 /// A click on card element `card`: selects it and asks for its closer
-/// look, or closes the look it shows; without room for the panel, opens it.
+/// look, or closes the look it shows; without room for the panel, or for a
+/// card without a look (closing another's), opens it.
 fn click<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, card: NodeId) -> Vec<Ask> {
 	let regions = st.regions;
 	let Some(t) = tray_mut(st, id) else {
@@ -1356,6 +1488,14 @@ fn click<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, card: NodeId) -> 
 		return vec![Ask::Peek(String::new())];
 	}
 	select(ui, t, i, Reveal::Nearest);
+	if !c.look {
+		let mut asks = Vec::with_capacity(2);
+		if t.open.is_some() {
+			asks.push(Ask::Peek(String::new()));
+		}
+		asks.push(Ask::Open(c.r#ref));
+		return asks;
+	}
 	let panel = t.dom.as_ref().map(|d| d.peek);
 	if panel.is_none_or(|p| fits(ui, regions, p)) {
 		vec![Ask::Peek(c.r#ref)]
@@ -1435,14 +1575,21 @@ fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event)
 				_ => n - 1,
 			};
 			select(ui, t, to, Reveal::Step);
+			// The open look follows the selection; onto a card without one,
+			// it closes.
+			let c = &t.cards[to];
 			match &t.open {
-				Some(open) if *open != t.cards[to].id => vec![Ask::Peek(t.cards[to].r#ref.clone())],
+				Some(open) if *open != c.id && c.look => vec![Ask::Peek(c.r#ref.clone())],
+				Some(open) if *open != c.id => vec![Ask::Peek(String::new())],
 				_ => Vec::new(),
 			}
 		},
 		Key::Space if n > 0 => {
 			let c = t.cards[at.unwrap_or(0)].clone();
-			if t.open.as_deref() == Some(&c.id) {
+			if !c.look {
+				// Nothing to look closer at: the card stays selected.
+				Vec::new()
+			} else if t.open.as_deref() == Some(&c.id) {
 				vec![Ask::Peek(String::new())]
 			} else if t.dom.as_ref().is_none_or(|d| fits(ui, regions, d.peek)) {
 				vec![Ask::Peek(c.r#ref)]
@@ -1941,8 +2088,16 @@ fn give_back<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 }
 
 /// Fits the row to its width (see the module docs): cards a page, the
-/// cards' width and the overflow, and the tier the pane has room for.
+/// cards' width and the overflow, the tier the pane has room for, and how
+/// much the cards' first lines give up for their names ([`clocks`]).
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
+	size(cx, m);
+	clocks(cx, m);
+}
+
+/// [`fit`]'s measures: cards a page, their width, the overflow, the tier and
+/// the [`Squeeze`] their width asks for.
+fn size<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
 	let regions = cx.st.regions;
 	let editor = crate::view::composer(cx);
 	let ui = &mut *cx.ui;
@@ -1988,6 +2143,17 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		let width = zoom.local(ui.box_size(head).w);
 		ui.toggle_class(head, "sf-tray-n640", width < 640.0);
 	}
+	// Decided once for the row by the cards' width, so neighbours read alike
+	// whatever their names; the one-line tier and the floating card have room.
+	let squeeze = if t.tier == Tier::Full {
+		Squeeze::of(zoom.local(cw))
+	} else {
+		Squeeze::Roomy
+	};
+	if squeeze != t.squeeze {
+		t.squeeze = squeeze;
+		ui.toggle_class(root, "bare", squeeze == Squeeze::Bare);
+	}
 	if (t.per, t.over, t.cw) == (per, over, cw) {
 		return;
 	}
@@ -1997,6 +2163,40 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	ui.style(strip)
 		.var("--sf-tray-cw", Length::Px(zoom.local(cw)));
 	draw(ui, t);
+}
+
+/// The cards' clocks in the form the row's [`Squeeze`] allows: one unit
+/// ([`Format::Brief`]) on every card's `omp.tray.time` while squeezed, as
+/// omp sent them otherwise.
+fn clocks<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
+	let doc = cx.doc();
+	let Some(t) = m.state.as_mut().and_then(|s| s.downcast_mut::<Tray>()) else {
+		return;
+	};
+	let brief = t.squeeze != Squeeze::Roomy;
+	if !brief && t.briefed.is_empty() {
+		return;
+	}
+	let times = t
+		.cards
+		.iter()
+		.filter(|_| brief)
+		.filter_map(|c| doc.get(&c.id))
+		.filter_map(|card| find_role(doc, card, "omp.tray.time"))
+		.map(Node::id);
+	if times.clone().eq(t.briefed.iter().map(String::as_str)) {
+		return;
+	}
+	let want: Vec<String> = times.map(str::to_owned).collect();
+	for id in &t.briefed {
+		if !want.contains(id) {
+			reformat(cx, id, None);
+		}
+	}
+	for id in &want {
+		reformat(cx, id, Some(Format::Brief));
+	}
+	t.briefed = want;
 }
 
 /// The composer's context line rides the tray while it shows: it lies along
