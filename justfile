@@ -387,7 +387,9 @@ tern-omp-fixtures *names:
 
 # Benchmark Tern's frames over a dozen recorded omp sessions in four tabs: a seeded walk between
 # tabs and panes that scrolls them while recorded turns stream in (crates/tern/bench/omp/bench.txt;
-# tools/tern/omp-bench.ts records and regenerates it). Headless by default; `--live` in a window.
+# tools/tern/omp-bench.ts records and regenerates it). `bun tools/tern/omp-bench.ts capture` takes
+# the Tern you run instead, its tabs and chats (`--scenario target/bench/capture/bench.txt`).
+# Headless by default; `--live` in a window.
 [group('tern')]
 tern-omp-bench *args:
     cargo build -p stencil-tern {{ tern_release }}

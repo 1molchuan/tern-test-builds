@@ -23,11 +23,17 @@ export const SCRATCH = '/tmp/omp-rec';
 // ---------------------------------------------------------------------------------------------
 // The fake model
 
+/** A tool call a scripted reply makes. */
+export interface Call {
+   name: string;
+   args: Record<string, unknown>;
+}
+
 /** One scripted model reply: optional thinking, then text, then tool calls. */
 export interface Reply {
    thinking?: string;
    text?: string;
-   tools?: { name: string; args: Record<string, unknown> }[];
+   tools?: Call[];
 }
 
 /** Replies per prompt: the nth reply answers the nth request after that user message. */
@@ -137,13 +143,21 @@ export class Model implements ModelServer {
       );
    }
 
-   /** Waits until every reply scripted for `prompt` has been streamed. */
+   /** Waits until every reply scripted for `prompt` has been streamed; throws once none has for `ms`. */
    async finished(prompt: string, ms = 60_000) {
       const want = this.#script[prompt]?.length ?? 0;
-      for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(50)) {
-         if ((this.#served.get(prompt) ?? 0) >= want) return;
+      let served = -1;
+      let since = Date.now();
+      for (;; await Bun.sleep(50)) {
+         const now = this.#served.get(prompt) ?? 0;
+         if (now >= want) return;
+         if (now !== served) {
+            served = now;
+            since = Date.now();
+         } else if (Date.now() - since >= ms) {
+            throw new Error(`model: "${prompt}" got ${now} of ${want} replies`);
+         }
       }
-      throw new Error(`model: "${prompt}" got ${this.#served.get(prompt) ?? 0} of ${want} replies`);
    }
 
    async #fetch(request: Request) {

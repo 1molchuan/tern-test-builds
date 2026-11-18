@@ -1,31 +1,47 @@
-// Tern's omp benchmark: a dozen real omp sessions resumed in tabs of a few panes each (four
-// tabs of three by default), then a seeded walk that moves between tabs and panes, scrolls them
-// and types a prompt into each while the turns it started earlier still stream in, timed frame
-// by frame.
+// Tern's omp benchmark: real omp sessions resumed in tabs of panes, then a seeded walk that
+// flips between tabs and panes and scrolls their long transcripts up and down while each
+// session's last replies, images included, stream in again, timed frame by frame.
 //
-//   bun tools/tern/omp-bench.ts record [--bin PATH] [--omp CMD] [--keep] SESSION...
-//   bun tools/tern/omp-bench.ts scenario [--seed N] [--steps N] [--panes-per-tab N] [--mission-control] [--out FILE]
+//   bun tools/tern/omp-bench.ts capture [--tern CMD] [--bin PATH] [--omp CMD] [--replies N] [--size WxH] [--out DIR] [--keep]
+//   bun tools/tern/omp-bench.ts record [--bin PATH] [--omp CMD] [--replies N] [--keep] SESSION...
+//   bun tools/tern/omp-bench.ts scenario [--from DIR] [--seed N] [--steps N] [--panes-per-tab N] [--mission-control] [--out FILE]
 //   bun tools/tern/omp-bench.ts run [--live] [--profile] [--bin PATH] [--scenario FILE]
 //
-// record captures each omp session file (in order: pane NN) as two TSP recordings under
-// crates/tern/bench/omp/, replacing what is there: NN-resume.jsonl, omp resuming the session
-// cut about 70% of the way in, and NN-turn.jsonl, the next turn: "Continue from where you left
-// off." typed into the composer, then the session's own next replies (up to ten) and its last
-// answer streamed back by the fake model (tools/tern/omp-rig.ts; thinking and text as recorded,
-// trimmed). Their tool calls run for real in the repository, made harmless: read, grep and glob
-// as recorded, shell commands as `git log`, any other call as a read of the file it names.
-// The recordings hold everything they show, images included, so the benchmark needs neither
-// omp nor the sessions. They hold the sessions' content too: review before committing.
+// capture takes the Tern you run as it is now, through its CLI (--tern, default the Tern whose
+// pane runs this, else `tern`): the shown session's tabs with their splits and ratios (`tern ls
+// --json`), the window's size (`tern ctl stats`, which only a Tern pane reaches; else --size,
+// default 1440x900), each omp pane's session (`tern inspect --json`) and every other pane's
+// screen and scrollback (`tern capture --ansi --scrollback`, NN-shell.jsonl), all taken at once
+// before the recordings. It writes them to --out (default target/bench/capture/: they hold your
+// sessions, so they stay out of git) with layout.json, then that directory's scenario,
+// bench.txt. A note or file block keeps its place as an empty pane; parked panes and other
+// hosts' tabs are left out.
 //
-// scenario writes crates/tern/bench/omp/bench.txt (--out FILE: elsewhere): each resume played
-// into its own pane (--panes-per-tab, 2 to 8, default 3, per tab: each new pane halves the
-// largest one, as Tern picks a split's target), then, timed from `perf on`, a walk of --steps
-// steps (default 80) seeded by --seed (default 1): switching tabs, moving focus, jumping to a
-// transcript's top or bottom, wheel scrolling, and every pane's turn played at its recorded pace
-// (`surface-play … paced`), overlapping the steps after it. --mission-control also opens Mission
-// Control a few times while the turns stream (`peek mission`) and closes it again. It ends once
-// the last turn has streamed. crates/tern/bench/omp/grid.txt is `--panes-per-tab 6`,
-// mission.txt `--mission-control`.
+// capture and record roll each omp session back by its last --replies replies (default 32), or
+// to the reply calling for its latest images when that is at most twice as far back, into two
+// TSP recordings: NN-resume.jsonl, omp resuming the session without them, and NN-turn.jsonl,
+// them streaming in again. Each prompt the user typed among them is typed into the composer
+// again (its first line or so; "Continue from where you left off." when the cut falls mid-turn),
+// and the replies after it are streamed by the fake model (tools/tern/omp-rig.ts; thinking and
+// text as recorded, trimmed). Their tool calls run for real, made harmless: read, grep and glob
+// as recorded, a call whose result held images as a Python eval printing those images (from
+// omp's blob store), shell commands as `git log`, any other call as a read of the file it names. The
+// recordings hold everything they show, images included, so the benchmark needs neither omp nor
+// the sessions. record takes omp session files (pane NN in order) into crates/tern/bench/omp/,
+// replacing what is there; it holds the sessions' content too: review before committing.
+//
+// scenario writes the scenario playing --from DIR's capture (to DIR/bench.txt), else
+// crates/tern/bench/omp/'s recordings in a 1440×900 window, --panes-per-tab per tab (2 to 8,
+// default 3; each new pane halves the largest one, as Tern picks a split's target), to
+// crates/tern/bench/omp/bench.txt; --out FILE writes it elsewhere. It opens every tab's panes
+// and plays each first recording into its pane, then, timed from `perf on`, walks at least
+// --steps steps (default 80) seeded by --seed (default 1): switching tabs and flipping through
+// several, moving focus, trackpad flicks with momentum over a pane, reading up a transcript
+// flick by flick, paging, and jumping to a transcript's top or bottom, while every pane's turn,
+// each started at a step over the first three quarters, streams in at its recorded pace
+// (`surface-play … paced`). The walk goes on until the last turn has streamed.
+// --mission-control also opens Mission Control a few times (`peek mission`) and closes it again.
+// crates/tern/bench/omp/grid.txt is `--panes-per-tab 6`, mission.txt `--mission-control`.
 //
 // run plays bench.txt (--scenario FILE: another) in a Tern (--bin, default
 // target/release/tern) on a private daemon with default settings and prints the frame timing
@@ -37,30 +53,38 @@
 // the machine runs: compare it when the times are noisy. --profile samples Tern's stacks with
 // macOS `sample` from `perf on` to the end (the report goes next to the summary) and lists the
 // functions of Tern's own code found running most often.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
 import type { Subprocess } from 'bun';
-import { copyBlobs, cutAt, field, type Recipe, type Reply, record, recorded, ROOT, SCRATCH, TERN_DIR, trim } from './omp-rig';
+import { type Call, copyBlobs, cutAt, field, type Recipe, type Reply, record, recorded, ROOT, SCRATCH, TERN_DIR, type Tools, trim } from './omp-rig';
 
 const BENCH = join(TERN_DIR, 'bench', 'omp');
 const SCENARIO = join(BENCH, 'bench.txt');
-/** What every turn types. */
+const CAPTURE = join(ROOT, 'target', 'bench', 'capture');
+/** What a turn cut mid-way types to go on. */
 const PROMPT = 'Continue from where you left off.';
-/**
- * Tool-calling replies a turn streams before its answer, the characters of thinking and text
- * each keeps, and the characters of the answer.
- */
-const REPLIES = 10;
+/** Replies a session is rolled back by: enough for the images a busy chat showed lately. */
+const REPLIES = 32;
+/** Characters of a reply's thinking and text kept, of a turn's answer, and of a prompt typed. */
 const THINKING = 900;
 const TEXT = 1500;
 const ANSWER = 4000;
+const TYPED = 160;
 /** The tools a streamed reply keeps: they only read. */
 const READERS: Record<string, true> = { read: true, grep: true, glob: true };
 /** What a streamed reply's shell commands run instead: it only reads, and prints a screenful. */
 const SHELL = 'git log --oneline -n 40';
-/** Where a tab's panes are in the 1440×900 window: all of it below the tab bar. */
-const STAGE: Rect = { x: 0, y: 40, w: 1440, h: 860 };
+/** What a reply amid a turn calls when none of its calls is kept: a call keeps the turn going. */
+const FILLER: Call = { name: 'read', args: { path: join(ROOT, 'Cargo.toml') } };
+/** Where omp keeps the images sessions show (`blob:sha256:<hex>`), and their file types. */
+const BLOBS = join(process.env.HOME ?? '', '.omp', 'agent', 'blobs');
+const IMAGE_TYPES: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
+/** The window record's recordings play in, and the tab bar's height above the panes (px). */
+const WINDOW: [number, number] = [1440, 900];
+const TAB_BAR = 40;
+/** A split's ratio change per `resize-pane` (Tern's `RESIZE_STEP`). */
+const RESIZE_STEP = 0.05;
 /** How many times --mission-control opens Mission Control, and how long it stays open (ms). */
 const MISSIONS = 4;
 const MISSION_MS = 1500;
@@ -70,36 +94,68 @@ const option = (flag: string, fallback: string) => {
    const at = args.indexOf(flag);
    return (at >= 0 ? args[at + 1] : undefined) ?? fallback;
 };
+/** Option `flag` as a whole number of at least `least`. */
+const whole = (flag: string, fallback: number, least = 1) => {
+   const n = Number(option(flag, String(fallback)));
+   if (!Number.isInteger(n) || n < least) throw new Error(`${flag} takes a whole number from ${least}`);
+   return n;
+};
+/** `value` as a list; empty when it is none (parsed JSON reads). */
+const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+const text = (value: unknown) => (typeof value === 'string' ? value : '');
 
-/** A part of a session message's content, as far as the cut reads it. */
+/** A part of a session message's content, as far as the rollback reads it. */
 interface Part {
    type: unknown;
    text: string;
    thinking: string;
+   /** A tool call's name and id. */
    name: string;
+   id: string;
    arguments: Record<string, unknown> | undefined;
+   /** An image's data (`blob:sha256:<hex>` when kept out of the session) and type. */
+   data: string;
+   mimeType: string;
 }
 
-/** The parts of session entry `entry` (parsed JSON) when it is a message from `role`. */
-function partsOf(entry: unknown, role: string): Part[] | undefined {
+/** A session message, as far as the rollback reads it. */
+interface Message {
+   role: string;
+   /** A tool result's call. */
+   call: string;
+   parts: Part[];
+}
+
+/** Session entry `entry` (parsed JSON) when it is a message. */
+function messageOf(entry: unknown): Message | undefined {
    const message = field(entry, 'type') === 'message' ? field(entry, 'message') : undefined;
-   if (field(message, 'role') !== role) return undefined;
+   const role = field(message, 'role');
+   if (typeof role !== 'string') return undefined;
    const content = field(message, 'content');
-   if (!Array.isArray(content)) return [];
-   return content.map((part: unknown) => {
-      const text = (key: string) => {
-         const value = field(part, key);
-         return typeof value === 'string' ? value : '';
-      };
-      const args = field(part, 'arguments');
-      return {
-         type: field(part, 'type'),
-         text: text('text'),
-         thinking: text('thinking'),
-         name: text('name'),
-         arguments: typeof args === 'object' && args !== null ? Object.fromEntries(Object.entries(args)) : undefined,
-      };
-   });
+   const parts: unknown[] = typeof content === 'string' ? [{ type: 'text', text: content }] : list(content);
+   return {
+      role,
+      call: text(field(message, 'toolCallId')),
+      parts: parts.map(part => {
+         const args = field(part, 'arguments');
+         return {
+            type: field(part, 'type'),
+            text: text(field(part, 'text')),
+            thinking: text(field(part, 'thinking')),
+            name: text(field(part, 'name')),
+            id: text(field(part, 'id')),
+            arguments: typeof args === 'object' && args !== null ? Object.fromEntries(Object.entries(args)) : undefined,
+            data: text(field(part, 'data')),
+            mimeType: text(field(part, 'mimeType')),
+         };
+      }),
+   };
+}
+
+/** Tool call `part`'s label (`i`), as the calls standing in for it keep it. */
+function label(part: Part): Record<string, unknown> {
+   const i = part.arguments?.i;
+   return typeof i === 'string' ? { i } : {};
 }
 
 /**
@@ -107,89 +163,286 @@ function partsOf(entry: unknown, role: string): Part[] | undefined {
  * (under its own label), else a read of the file it names (`path`), if any; none when it names
  * a URL.
  */
-function reading(part: Part): { name: string; args: Record<string, unknown> }[] {
+function reading(part: Part): Call[] {
    if (!part.arguments || JSON.stringify(part.arguments).includes('://')) return [];
    if (READERS[part.name]) return [{ name: part.name, args: part.arguments }];
-   const { i, path } = part.arguments;
-   const label = typeof i === 'string' ? { i } : {};
-   if (part.name === 'bash') return [{ name: 'bash', args: { ...label, command: SHELL } }];
-   return typeof path === 'string' ? [{ name: 'read', args: { ...label, path } }] : [];
+   const { path } = part.arguments;
+   if (part.name === 'bash') return [{ name: 'bash', args: { ...label(part), command: SHELL } }];
+   return typeof path === 'string' ? [{ name: 'read', args: { ...label(part), path } }] : [];
+}
+
+/** What the user typed in message `message`, as a composer takes it again: one line, trimmed. */
+function typed(message: Message) {
+   const said = message.parts.map(p => (p.type === 'text' ? p.text : '')).join(' ');
+   // A leading `/`, `!` or `@` would start a command, a shell line or a file mention.
+   const line = said.replace(/\s+/g, ' ').replace(/^[^\p{L}\p{N}]+/u, '');
+   return line ? trim(line, TYPED) : PROMPT;
+}
+
+/** A turn streamed again: the prompt typed and the replies after it. */
+interface Turn {
+   prompt: string;
+   replies: Reply[];
+}
+
+/** An image a streamed reply reads: blob `blob` of omp's store, copied as `file`. */
+interface Image {
+   blob: string;
+   file: string;
 }
 
 /**
- * Session file `text` cut before the assistant message about 70% in (`history`), and the turn
- * after it, up to the next user message: at most REPLIES replies, trimmed, each calling tools
- * that only read (`reading`, else a read of Cargo.toml: a reply without a call would end the
- * turn), then the session's last answer.
+ * Session `session` (a file's text) rolled back by its last `replies` replies, or back to the reply
+ * calling for its latest images when that is at most twice as far (keeping one reply at least):
+ * the session without them (`history`), cut before the prompt starting the first when one does,
+ * and them as turns (see the header), each but a turn's last calling a tool (FILLER when none of
+ * its calls is kept), so omp goes on, and its last none, so it stops. A call whose result held
+ * images reads them from `images`, where `wanted` must be copied.
  */
-function split(text: string): { history: string; replies: Reply[] } {
-   const lines = text.split('\n').filter(line => line.trim() !== '');
-   const entries: unknown[] = lines.map(line => JSON.parse(line));
-   const answers = entries.flatMap((entry, i) => (partsOf(entry, 'assistant') ? [i] : []));
-   const cut = answers[Math.floor(answers.length * 0.7)];
-   if (answers.length < 4 || cut === undefined) throw new Error(`only ${answers.length} assistant messages`);
-   const replies: Reply[] = [];
-   for (let i = cut; i < entries.length && replies.length < REPLIES; i++) {
-      if (partsOf(entries[i], 'user')) break;
-      const parts = partsOf(entries[i], 'assistant');
-      if (!parts) continue;
-      const reply: Reply = {};
-      const thinking = trim(parts.map(p => (p.type === 'thinking' ? p.thinking : '')).join('\n\n'), THINKING);
-      const said = trim(parts.map(p => (p.type === 'text' ? p.text : '')).join('\n\n'), TEXT);
-      const tools = parts.flatMap(p => (p.type === 'toolCall' ? reading(p) : []));
+function rollBack(session: string, replies: number, images: string) {
+   // A live session may be mid-write: its last line counts once its newline is there.
+   const lines = session
+      .slice(0, session.lastIndexOf('\n') + 1)
+      .split('\n')
+      .filter(line => line.trim() !== '');
+   const messages = lines.map(line => messageOf(JSON.parse(line)));
+   const answers = messages.flatMap((m, i) => (m?.role === 'assistant' ? [i] : []));
+   // The images each call's result held, of those the blob store has, and the last result holding any.
+   const shown = new Map<string, Part[]>();
+   let pictured = -1;
+   for (const [i, m] of messages.entries()) {
+      const held = m?.role === 'toolResult' ? m.parts.filter(p => p.type === 'image' && existsSync(join(BLOBS, p.data.replace('blob:sha256:', '')))) : [];
+      if (!m || held.length === 0) continue;
+      shown.set(m.call, held);
+      pictured = i;
+   }
+   // Further back to the reply that called for the latest images, when within twice as many.
+   const since = pictured < 0 ? Infinity : answers.filter(at => at > pictured).length + 1;
+   const back = since <= 2 * replies ? Math.max(replies, since) : replies;
+   const first = answers[Math.max(1, answers.length - back)];
+   if (first === undefined) throw new Error(`only ${answers.length} assistant messages`);
+   let prompt = first - 1;
+   while (prompt > 0 && !messages[prompt]) prompt--;
+   const cut = messages[prompt]?.role === 'user' ? prompt : first;
+   const wanted: Image[] = [];
+   const turns: Turn[] = [];
+   for (const m of messages.slice(cut)) {
+      if (m?.role === 'user') turns.push({ prompt: typed(m), replies: [] });
+      if (m?.role !== 'assistant') continue;
+      const thinking = trim(m.parts.map(p => (p.type === 'thinking' ? p.thinking : '')).join('\n\n'), THINKING);
+      const said = trim(m.parts.map(p => (p.type === 'text' ? p.text : '')).join('\n\n'), ANSWER);
+      const tools = m.parts.flatMap(p => {
+         if (p.type !== 'toolCall') return [];
+         const held = shown.get(p.id);
+         if (!held) return reading(p);
+         // omp's transcript shows an eval's printed images (a read's go to the model only).
+         const printed = held.map(image => {
+            const blob = image.data.replace('blob:sha256:', '');
+            const file = `${blob}.${IMAGE_TYPES[image.mimeType] ?? 'png'}`;
+            wanted.push({ blob, file });
+            return `(${JSON.stringify(join(images, file))}, ${JSON.stringify(image.mimeType)})`;
+         });
+         const code = [
+            'import base64',
+            `for path, mime in [${printed.join(', ')}]:`,
+            '    with open(path, "rb") as f:',
+            '        print({"type": "image", "mimeType": mime, "data": base64.b64encode(f.read()).decode()})',
+         ].join('\n');
+         const title = text(p.arguments?.title) || text(p.arguments?.i) || 'Images';
+         return [{ name: 'eval', args: { ...label(p), language: 'py', title, code } }];
+      });
+      if (!thinking && !said && tools.length === 0) continue;
+      if (turns.length === 0) turns.push({ prompt: PROMPT, replies: [] });
+      const reply: Reply = { tools };
       if (thinking) reply.thinking = thinking;
       if (said) reply.text = said;
-      reply.tools = tools.length > 0 ? tools : [{ name: 'read', args: { path: 'Cargo.toml' } }];
-      replies.push(reply);
+      turns.at(-1)?.replies.push(reply);
    }
-   const last = entries.findLast(entry => partsOf(entry, 'assistant')?.some(p => p.type === 'text' && p.text.trim()));
-   const answer = partsOf(last, 'assistant')?.find(p => p.type === 'text' && p.text.trim())?.text;
-   replies.push({ text: answer ? trim(answer, ANSWER) : 'Done.' });
-   return { history: `${lines.slice(0, cut).join('\n')}\n`, replies };
+   const kept = turns.filter(turn => turn.replies.length > 0);
+   const seen = new Map<string, number>();
+   for (const turn of kept) {
+      // The model tells turns apart by their prompts.
+      const n = (seen.get(turn.prompt) ?? 0) + 1;
+      seen.set(turn.prompt, n);
+      if (n > 1) turn.prompt = `${turn.prompt} (${n})`;
+      for (const [i, reply] of turn.replies.entries()) {
+         const last = i === turn.replies.length - 1;
+         if (last) {
+            delete reply.tools;
+            reply.text ??= 'Done.';
+         } else {
+            if (!reply.tools?.length) reply.tools = [FILLER];
+            if (reply.text) reply.text = trim(reply.text, TEXT);
+         }
+      }
+   }
+   return { history: `${lines.slice(0, cut).join('\n')}\n`, turns: kept, wanted };
+}
+
+/** The binaries capture and record run, from the options. */
+function recordingTools(): Tools {
+   const bin = resolve(option('--bin', join(ROOT, 'target', 'debug', 'tern')));
+   if (!existsSync(bin)) throw new Error(`no ${bin}: build it first (cargo build -p stencil-tern) or pass --bin`);
+   return { bin, omp: option('--omp', 'omp'), keep: args.includes('--keep') };
+}
+
+/**
+ * Records omp session `session` (a file's text) rolled back by `replies` replies (`rollBack`) as
+ * `dir`/NN-resume.jsonl and NN-turn.jsonl, resumed in `cwd` in a pane of `size`; what they hold.
+ */
+async function recordPane(nn: string, session: string, dir: string, { cwd, size, replies, tools }: { cwd: string; size: [number, number]; replies: number; tools: Tools }) {
+   const name = `bench-${nn}`;
+   const images = join(SCRATCH, name, 'images');
+   const { history, turns, wanted } = rollBack(session, replies, images);
+   const recipe: Recipe = {
+      cwd,
+      size,
+      // Room for the whole resumed context: no compaction before the turns.
+      contextWindow: 10_000_000,
+      setup(_cwd, scratch, home) {
+         writeFileSync(join(scratch, 'session.jsonl'), history);
+         copyBlobs(history, home);
+         mkdirSync(images, { recursive: true });
+         for (const { blob, file } of wanted) cpSync(join(BLOBS, blob), join(images, file));
+      },
+      script: () => Object.fromEntries(turns.map(({ prompt, replies }) => [prompt, replies])),
+      command: scratch => `--resume ${join(scratch, 'session.jsonl')} --model demo/demo`,
+      async drive({ rig, send, finish, mark }) {
+         await rig.settle(2500);
+         if (rig.text().includes('"verb":"x"')) {
+            await rig.ctl('shot', 'resume');
+            throw new Error(`omp quit resuming it (its screen, with --keep: ${join(SCRATCH, name, 'shots', 'serve', 'resume.png')})`);
+         }
+         mark('resumed');
+         for (const { prompt } of turns) {
+            await send(prompt);
+            await finish(prompt);
+         }
+         mark('done');
+      },
+   };
+   const { text, marks } = await record(name, recipe, tools);
+   const frame = (label: string) => marks.find(([l]) => l === label)?.[1] ?? 'none';
+   const [resume, rest] = cutAt(text, frame('resumed'));
+   const [turn] = cutAt(rest.join('\n'), frame('done'));
+   writeFileSync(join(dir, `${nn}-resume.jsonl`), `${resume.join('\n')}\n`);
+   writeFileSync(join(dir, `${nn}-turn.jsonl`), `${turn.join('\n')}\n`);
+   const kb = (lines: string[]) => Math.round(lines.join('\n').length / 1024);
+   const streamed = turns.reduce((n, t) => n + t.replies.length, 0);
+   const seconds = Math.round(span(join(dir, `${nn}-turn.jsonl`)) / 1000);
+   return `resume ${kb(resume)} KB; ${turns.length} prompts, ${streamed} replies, ${wanted.length} images in ${seconds} s`;
 }
 
 async function recordSessions() {
-   const bin = option('--bin', join(ROOT, 'target', 'debug', 'tern'));
-   const omp = option('--omp', 'omp');
-   const keep = args.includes('--keep');
-   const valued = ['--bin', '--omp'];
+   const tools = recordingTools();
+   const replies = whole('--replies', REPLIES);
+   const valued = ['--bin', '--omp', '--replies'];
    const sessions = args.filter((arg, i) => !arg.startsWith('--') && !valued.includes(args[i - 1] ?? ''));
    if (sessions.length === 0) throw new Error('record takes omp session files');
-   if (!existsSync(bin)) throw new Error(`no ${bin}: build it first (cargo build -p stencil-tern) or pass --bin`);
    rmSync(BENCH, { recursive: true, force: true });
    mkdirSync(BENCH, { recursive: true });
    for (const [i, session] of sessions.entries()) {
       const nn = String(i + 1).padStart(2, '0');
-      const { history, replies } = split(readFileSync(session, 'utf8'));
-      const recipe: Recipe = {
-         cwd: ROOT,
-         size: [720, 880],
-         // Room for the whole resumed context: no compaction before the turn.
-         contextWindow: 10_000_000,
-         setup(_cwd, scratch, home) {
-            writeFileSync(join(scratch, 'session.jsonl'), history);
-            copyBlobs(history, home);
-         },
-         script: () => ({ [PROMPT]: replies }),
-         command: scratch => `--resume ${join(scratch, 'session.jsonl')} --model demo/demo`,
-         async drive({ rig, send, finish, mark }) {
-            await rig.settle(2500);
-            mark('resumed');
-            await send(PROMPT);
-            await finish(PROMPT);
-            mark('done');
-         },
-      };
-      const { text, marks } = await record(`bench-${nn}`, recipe, { bin, omp, keep });
-      const frame = (label: string) => marks.find(([l]) => l === label)?.[1] ?? 'none';
-      const [resume, rest] = cutAt(text, frame('resumed'));
-      const [turn] = cutAt(rest.join('\n'), frame('done'));
-      writeFileSync(join(BENCH, `${nn}-resume.jsonl`), `${resume.join('\n')}\n`);
-      writeFileSync(join(BENCH, `${nn}-turn.jsonl`), `${turn.join('\n')}\n`);
-      const kb = (lines: string[]) => Math.round(lines.join('\n').length / 1024);
-      console.log(`${nn} ${basename(session)}: resume ${kb(resume)} KB, turn ${turn.length} messages (${replies.length} replies)`);
+      const held = await recordPane(nn, readFileSync(session, 'utf8'), BENCH, { cwd: ROOT, size: [720, 880], replies, tools });
+      console.log(`${nn} ${basename(session)}: ${held}`);
    }
-   if (!keep) rmSync(SCRATCH, { recursive: true, force: true });
+   if (!tools.keep) rmSync(SCRATCH, { recursive: true, force: true });
+}
+
+/** The JSON Tern's CLI (`tern`, a command line) prints for `command`. */
+function ternJson(tern: string, ...command: string[]): unknown {
+   const run = Bun.spawnSync([...tern.split(' '), ...command], { stdout: 'pipe', stderr: 'pipe', timeout: 30_000 });
+   if (run.exitCode !== 0) throw new Error(`${tern} ${command.join(' ')}: ${run.stderr.toString().trim()}`);
+   return JSON.parse(run.stdout.toString());
+}
+
+/** The window to capture into: --size, else the size of the window Tern's `ctl stats` answers for. */
+function windowSize(tern: string): [number, number] {
+   const given = /^(\d+)x(\d+)$/.exec(option('--size', ''));
+   if (given) return [Number(given[1]), Number(given[2])];
+   let viewport: unknown;
+   try {
+      viewport = field(ternJson(tern, 'ctl', 'stats'), 'viewport');
+   } catch {
+      viewport = undefined;
+   }
+   const [w, h] = list(viewport);
+   if (typeof w === 'number' && typeof h === 'number') return [Math.round(w), Math.round(h)];
+   console.warn(`${tern} ctl stats reached no window (outside a Tern pane?): ${WINDOW.join('x')}; --size sets it`);
+   return WINDOW;
+}
+
+async function capture() {
+   const tern = option('--tern', process.env.TERN_EXE ?? 'tern');
+   const dir = resolve(option('--out', CAPTURE));
+   const replies = whole('--replies', REPLIES);
+   const tools = recordingTools();
+   const size = windowSize(tern);
+   const shown = list(field(ternJson(tern, 'ls', '--json'), 'sessions')).find(s => field(s, 'shown') === true);
+   if (!shown) throw new Error(`${tern} ls: no session shown in a window`);
+   const panes = new Map(list(field(ternJson(tern, 'inspect', '--json'), 'panes')).map(p => [field(p, 'pane'), p]));
+   // Panes numbered in tab and reading order.
+   const ids: number[] = [];
+   const tabs = list(field(shown, 'tabs')).map(tab => {
+      const root = treeOf(field(tab, 'splits'), id => ids.push(id) - 1);
+      const focused = list(field(tab, 'blocks')).find(b => field(b, 'focused') === true);
+      const focus = ids.indexOf(Number(field(focused, 'id')));
+      return { root, focus: focus >= 0 ? focus : (leaves(root)[0] ?? 0) };
+   });
+   const active = list(field(shown, 'tabs')).findIndex(tab => field(tab, 'shown') === true);
+   const blocks = new Map(list(field(shown, 'tabs')).flatMap(tab => list(field(tab, 'blocks')).map(b => [field(b, 'id'), b])));
+   // Every pane as it is now, before the recordings (minutes) in which you go on working.
+   const now = ids.map(id => {
+      const pane = panes.get(id);
+      const block = blocks.get(id);
+      // A note or file block has no terminal: its slot stays an empty pane.
+      if (field(block, 'live') === false) return { pane, title: `${text(field(block, 'title'))} (${text(field(block, 'file')) || 'no terminal'})`, session: '', screen: undefined };
+      const file = text(field(pane, 'omp_session_file'));
+      const screen = Bun.spawnSync([...tern.split(' '), 'capture', String(id), '--ansi', '--scrollback'], { stdout: 'pipe', stderr: 'pipe' });
+      if (screen.exitCode !== 0) throw new Error(`${tern} capture ${id}: ${screen.stderr.toString().trim()}`);
+      return {
+         pane,
+         title: text(field(pane, 'title')),
+         session: file && existsSync(file) ? readFileSync(file, 'utf8') : '',
+         // Printed as it is; a pane's lines end in CR LF.
+         screen: screen.stdout.toString().replace(/\r?\n/g, '\r\n'),
+      };
+   });
+   rmSync(dir, { recursive: true, force: true });
+   mkdirSync(dir, { recursive: true });
+   const captured: { title: string; play?: string; turn?: string }[] = [];
+   const failed: string[] = [];
+   for (const [i, { pane, title, session, screen }] of now.entries()) {
+      const nn = String(i + 1).padStart(2, '0');
+      if (session) {
+         const cwd = text(field(pane, 'cwd'));
+         const [w, h] = [Number(field(pane, 'width')), Number(field(pane, 'height'))];
+         const at: [number, number] = w > 0 && h > 0 ? [w, h] : [720, 880];
+         try {
+            const held = await recordPane(nn, session, dir, { cwd: existsSync(cwd) ? cwd : ROOT, size: at, replies, tools });
+            console.log(`${nn} ${title}: ${held}`);
+            captured.push({ title, play: `${nn}-resume.jsonl`, turn: `${nn}-turn.jsonl` });
+            continue;
+         } catch (error) {
+            failed.push(nn);
+            console.warn(`${nn} ${title}: NOT RECORDED, ${error instanceof Error ? error.message : String(error)}; the pane plays its screen`);
+         }
+      }
+      if (screen === undefined) {
+         console.log(`${nn} ${title}: not a terminal, an empty pane stands in`);
+         captured.push({ title });
+         continue;
+      }
+      writeFileSync(join(dir, `${nn}-shell.jsonl`), `${JSON.stringify({ dir: 'out', verb: 'pty', body: screen })}\n`);
+      console.log(`${nn} ${title}: screen and scrollback, ${Math.round(screen.length / 1024)} KB`);
+      captured.push({ title, play: `${nn}-shell.jsonl` });
+   }
+   if (!tools.keep) rmSync(SCRATCH, { recursive: true, force: true });
+   if (failed.length > 0) console.warn(`omp sessions not recorded: panes ${failed.join(', ')}; the scenario plays their screens`);
+   const layout = { size, active: Math.max(0, active), tabs: tabs.map(({ root, focus }) => ({ splits: root, focus })), panes: captured };
+   writeFileSync(join(dir, 'layout.json'), `${JSON.stringify(layout, null, 2)}\n`);
+   const walk = { seed: 1, steps: 80, missions: false };
+   writeScenario(captureLayout(dir), join(dir, 'bench.txt'), walk, `--from ${relative(ROOT, dir)} --seed ${walk.seed} --steps ${walk.steps}`);
 }
 
 /** A seeded PRNG (mulberry32): floats in [0, 1). */
@@ -212,98 +465,250 @@ interface Rect {
    h: number;
 }
 
-/** A tab of panes as `tiling` builds it. */
-interface Tiling {
-   /** Per pane in creation order, the commands before its `surface-play` (focus, split). */
-   steps: string[][];
-   /** The panes (creation indices) in reading order: what `focus next|prev` walks. */
-   order: number[];
-   /** Per pane in creation order, where it is in the window. */
-   rects: Rect[];
+/**
+ * A tab's panes as Tern's `tern ls --json` spells its splits, a leaf naming a pane by its
+ * number in the layout: a `Row` split puts `a` left of `b`, a `Column` one above it, `a` taking
+ * `ratio` of the room.
+ */
+type Tree = { Leaf: number } | { Split: { axis: 'Row' | 'Column'; ratio: number; a: Tree; b: Tree } };
+
+/** Splits `node` as `tern ls --json` (or layout.json) spells them, its panes named by `pane(id)`. */
+function treeOf(node: unknown, pane: (id: number) => number): Tree {
+   const leaf = field(node, 'Leaf');
+   if (typeof leaf === 'number') return { Leaf: pane(leaf) };
+   const split = field(node, 'Split');
+   if (split === undefined) throw new Error(`not a split: ${JSON.stringify(node)}`);
+   const ratio = field(split, 'ratio');
+   return {
+      Split: {
+         axis: field(split, 'axis') === 'Column' ? 'Column' : 'Row',
+         ratio: typeof ratio === 'number' ? ratio : 0.5,
+         a: treeOf(field(split, 'a'), pane),
+         b: treeOf(field(split, 'b'), pane),
+      },
+   };
+}
+
+/** `node`'s panes in reading order: what `focus next|prev` walks, wrapping. */
+function leaves(node: Tree): number[] {
+   return 'Leaf' in node ? [node.Leaf] : [...leaves(node.Split.a), ...leaves(node.Split.b)];
+}
+
+/** Where each of `node`'s panes is when it fills `area`. */
+function place(node: Tree, area: Rect, into = new Map<number, Rect>()) {
+   if ('Leaf' in node) return into.set(node.Leaf, area);
+   const { axis, ratio, a, b } = node.Split;
+   if (axis === 'Row') {
+      const w = area.w * ratio;
+      place(a, { ...area, w }, into);
+      place(b, { ...area, x: area.x + w, w: area.w - w }, into);
+   } else {
+      const h = area.h * ratio;
+      place(a, { ...area, h }, into);
+      place(b, { ...area, y: area.y + h, h: area.h - h }, into);
+   }
+   return into;
 }
 
 /**
- * A tab of `n` panes split the way Tern picks a split's target: each new pane halves the
- * largest pane (the focused one on ties, else the first in reading order) along its longer
- * side (`split right` when square), reached with `focus next|prev`; the new pane comes right
- * after it in reading order and takes the focus.
+ * Panes `panes` split the way Tern picks a split's target: each new pane halves the largest
+ * pane (the one opened last on ties, else the first in reading order) along its longer side
+ * (right when square) in `area`.
  */
-function tiling(n: number): Tiling {
-   const rects: Rect[] = [STAGE];
-   const order = [0];
-   const steps: string[][] = [[]];
-   let focus = 0;
-   const area = (pane: number) => (rects[pane]?.w ?? 0) * (rects[pane]?.h ?? 0);
-   for (let pane = 1; pane < n; pane++) {
-      const largest = Math.max(...order.map(area));
-      const target = area(focus) === largest ? focus : (order.find(p => area(p) === largest) ?? focus);
-      const from = order.indexOf(focus);
-      const at = order.indexOf(target);
-      const ahead = (at - from + order.length) % order.length;
-      const commands: string[] = [];
-      if (ahead * 2 <= order.length) for (let i = 0; i < ahead; i++) commands.push('focus next');
-      else for (let i = ahead; i < order.length; i++) commands.push('focus prev');
-      const r = rects[target] ?? STAGE;
-      const right = r.w >= r.h;
-      commands.push(right ? 'split right' : 'split down');
-      rects[target] = right ? { ...r, w: r.w / 2 } : { ...r, h: r.h / 2 };
-      rects[pane] = right ? { ...r, x: r.x + r.w / 2, w: r.w / 2 } : { ...r, y: r.y + r.h / 2, h: r.h / 2 };
-      order.splice(at + 1, 0, pane);
-      steps.push(commands);
+function tiling(panes: number[], area: Rect): Tree {
+   const [head, ...rest] = panes;
+   if (head === undefined) throw new Error('a tab of no panes');
+   let root: Tree = { Leaf: head };
+   let focus = head;
+   const split = (node: Tree, target: number, by: Tree): Tree => {
+      if ('Leaf' in node) return node.Leaf === target ? by : node;
+      const { a, b } = node.Split;
+      return { Split: { ...node.Split, a: split(a, target, by), b: split(b, target, by) } };
+   };
+   for (const pane of rest) {
+      const rects = place(root, area);
+      const size = (p: number) => (rects.get(p)?.w ?? 0) * (rects.get(p)?.h ?? 0);
+      const largest = Math.max(...leaves(root).map(size));
+      const target = size(focus) === largest ? focus : (leaves(root).find(p => size(p) === largest) ?? focus);
+      const r = rects.get(target) ?? area;
+      root = split(root, target, { Split: { axis: r.w >= r.h ? 'Row' : 'Column', ratio: 0.5, a: { Leaf: target }, b: { Leaf: pane } } });
       focus = pane;
    }
-   return { steps, order, rects };
+   return root;
 }
 
-function writeScenario() {
-   const seed = Number(option('--seed', '1'));
-   const steps = Number(option('--steps', '80'));
-   const perTab = Number(option('--panes-per-tab', '3'));
-   const missions = args.includes('--mission-control');
-   const file = resolve(option('--out', SCENARIO));
-   if (!Number.isInteger(seed) || !(steps > 0)) throw new Error('--seed and --steps take whole numbers');
-   if (!Number.isInteger(perTab) || perTab < 2 || perTab > 8) throw new Error('--panes-per-tab takes 2 to 8');
+/** A pane as a scenario plays it; paths from the crate, as `surface-play` reads them. */
+interface Pane {
+   /** What plays into it at once before the walk; none: it stays a fresh shell. */
+   play?: string;
+   /** What streams in at its recorded pace during the walk, and for how long (ms). */
+   turn?: { file: string; ms: number };
+}
+
+/** A tab's splits and its focused pane. */
+interface Tab {
+   root: Tree;
+   focus: number;
+}
+
+/** Tabs of panes in a window, as a scenario opens them. */
+interface Layout {
+   /** The window (px). */
+   size: [number, number];
+   /** The tab the walk starts in. */
+   active: number;
+   tabs: Tab[];
+   panes: Pane[];
+}
+
+/** How long recording `file` takes at its recorded pace (ms). */
+function span(file: string) {
+   const times = readFileSync(file, 'utf8')
+      .split('\n')
+      .filter(line => line.trim() !== '')
+      .map(line => recorded(line).t ?? 0);
+   return (times.at(-1) ?? 0) - (times[0] ?? 0);
+}
+
+/** Pane playing `dir`/`play`, then streaming `dir`/`turn`, each if given. */
+function paneOf(dir: string, play?: string, turn?: string): Pane {
+   const pane: Pane = {};
+   if (play) pane.play = relative(TERN_DIR, join(dir, play));
+   if (turn) pane.turn = { file: relative(TERN_DIR, join(dir, turn)), ms: span(join(dir, turn)) };
+   return pane;
+}
+
+/** crates/tern/bench/omp/'s recordings in a WINDOW, `perTab` panes per tab (`tiling`). */
+function benchLayout(perTab: number): Layout {
    const panes = readdirSync(BENCH)
       .filter(file => /^\d+-resume\.jsonl$/.test(file))
       .sort()
-      .map(file => {
-         const turn = file.replace('-resume', '-turn');
-         const times = readFileSync(join(BENCH, turn), 'utf8')
-            .split('\n')
-            .filter(line => line.trim() !== '')
-            .map(line => recorded(line).t ?? 0);
-         return { resume: `bench/omp/${file}`, turn: `bench/omp/${turn}`, ms: (times.at(-1) ?? 0) - (times[0] ?? 0) };
-      });
+      .map(file => paneOf(BENCH, file, file.replace('-resume', '-turn')));
    if (panes.length === 0) throw new Error(`no recordings in ${BENCH}: run record first`);
-   if (steps * 0.75 < panes.length) throw new Error(`--steps: at least ${Math.ceil(panes.length / 0.75)} for ${panes.length} turns`);
-   const tabs = Math.ceil(panes.length / perTab);
-   const panesIn = (tab: number) => Math.min(perTab, panes.length - tab * perTab);
-   const tilings = Array.from({ length: tabs }, (_, tab) => tiling(panesIn(tab)));
-   const roll = random(seed);
-   const pick = (n: number) => Math.floor(roll() * n);
+   const area = { x: 0, y: TAB_BAR, w: WINDOW[0], h: WINDOW[1] - TAB_BAR };
+   const tabs: Tab[] = [];
+   for (let first = 0; first < panes.length; first += perTab) {
+      const members = Array.from({ length: Math.min(perTab, panes.length - first) }, (_, i) => first + i);
+      tabs.push({ root: tiling(members, area), focus: members.at(-1) ?? first });
+   }
+   return { size: WINDOW, active: 0, tabs, panes };
+}
 
-   const flags = [`--seed ${seed}`, `--steps ${steps}`];
-   if (perTab !== 3) flags.push(`--panes-per-tab ${perTab}`);
-   if (missions) flags.push('--mission-control');
+/** The layout `capture` wrote to `dir`/layout.json. */
+function captureLayout(dir: string): Layout {
+   const file = join(dir, 'layout.json');
+   if (!existsSync(file)) throw new Error(`no ${file}: run capture first`);
+   const layout: unknown = JSON.parse(readFileSync(file, 'utf8'));
+   const [w, h] = list(field(layout, 'size'));
+   return {
+      size: [Number(w), Number(h)],
+      active: Number(field(layout, 'active')),
+      tabs: list(field(layout, 'tabs')).map(tab => ({ root: treeOf(field(tab, 'splits'), n => n), focus: Number(field(tab, 'focus')) })),
+      panes: list(field(layout, 'panes')).map(p => paneOf(dir, text(field(p, 'play')), text(field(p, 'turn')))),
+   };
+}
+
+/** A tab once opened: its panes in reading order, where they are, and the focus's place in that order. */
+interface Opened {
+   order: number[];
+   rects: Map<number, Rect>;
+   focus: number;
+}
+
+/**
+ * Opens `tab` in the active tab (one pane) as `out`'s commands: its splits (`split right|down`
+ * on the focused pane; the new pane, after it in reading order, takes the focus), their ratios
+ * (`resize-pane`), each pane's first recording, then its focus.
+ */
+function open({ root, focus }: Tab, panes: Pane[], area: Rect, out: string[]): Opened {
+   /** A pane being opened, which `grow` names once it reaches a leaf. */
+   interface Slot {
+      pane: number;
+   }
+   const order: Slot[] = [{ pane: -1 }];
+   let at = order[0] ?? { pane: -1 };
+   const slots = new Map<number, Slot>();
+   const go = (slot: Slot | undefined) => {
+      if (!slot) return;
+      const by = order.indexOf(slot) - order.indexOf(at);
+      for (let i = 0; i < Math.abs(by); i++) out.push(by > 0 ? 'focus next' : 'focus prev');
+      at = slot;
+   };
+   const grow = (node: Tree, slot: Slot) => {
+      if ('Leaf' in node) {
+         slot.pane = node.Leaf;
+         slots.set(node.Leaf, slot);
+         return;
+      }
+      go(slot);
+      out.push(node.Split.axis === 'Row' ? 'split right' : 'split down');
+      const fresh = { pane: -1 };
+      order.splice(order.indexOf(slot) + 1, 0, fresh);
+      at = fresh;
+      grow(node.Split.b, fresh);
+      grow(node.Split.a, slot);
+   };
+   grow(root, at);
+   // `resize-pane` moves the deepest split along its axis above the focused pane: a pane under
+   // only splits across it.
+   const lever = (node: Tree, axis: string): number | undefined => {
+      if ('Leaf' in node) return node.Leaf;
+      return node.Split.axis === axis ? undefined : (lever(node.Split.a, axis) ?? lever(node.Split.b, axis));
+   };
+   const ratios = (node: Tree) => {
+      if ('Leaf' in node) return;
+      const { axis, ratio, a, b } = node.Split;
+      const steps = Math.round((ratio - 0.5) / RESIZE_STEP);
+      const pane = lever(a, axis) ?? lever(b, axis);
+      if (steps !== 0 && pane !== undefined) {
+         go(slots.get(pane));
+         const dir = axis === 'Row' ? (steps > 0 ? 'right' : 'left') : steps > 0 ? 'down' : 'up';
+         for (let i = 0; i < Math.abs(steps); i++) out.push(`resize-pane ${dir}`);
+      }
+      ratios(a);
+      ratios(b);
+   };
+   ratios(root);
+   for (const slot of order) {
+      const play = panes[slot.pane]?.play;
+      if (!play) continue;
+      go(slot);
+      out.push(`surface-play "${play}"`);
+   }
+   go(slots.get(focus));
+   return { order: order.map(slot => slot.pane), rects: place(root, area), focus: order.indexOf(at) };
+}
+
+/** What a scenario's walk does. */
+interface Walk {
+   seed: number;
+   steps: number;
+   missions: boolean;
+}
+
+/** Writes to `file` the scenario opening `layout`, then walking it (see the header); `flags` regenerate it. */
+function writeScenario(layout: Layout, file: string, { seed, steps, missions }: Walk, flags: string) {
+   const [width, height] = layout.size;
+   const area = { x: 0, y: TAB_BAR, w: width, h: height - TAB_BAR };
+   const turns = layout.panes.flatMap((pane, i) => (pane.turn ? [i] : []));
+   if (steps * 0.75 < turns.length) throw new Error(`--steps: at least ${Math.ceil(turns.length / 0.75)} for ${turns.length} turns`);
    const shown = relative(ROOT, file);
-   if (file !== SCENARIO) flags.push(`--out ${shown}`);
    const run = file === SCENARIO ? '' : ` --scenario ${shown}`;
    const out = [
-      `# Generated by \`bun tools/tern/omp-bench.ts scenario ${flags.join(' ')}\`: ${panes.length} omp`,
-      `# sessions in ${tabs} tabs; frames are timed from \`perf on\`. Run it with \`bun tools/tern/omp-bench.ts run${run}\`.`,
+      `# Generated by \`bun tools/tern/omp-bench.ts scenario ${flags}\`: ${layout.panes.length} panes`,
+      `# (${turns.length} omp sessions) in ${layout.tabs.length} tabs at ${width}×${height}; frames are timed from \`perf on\`.`,
+      `# Run it with \`bun tools/tern/omp-bench.ts run${run}\`.`,
       'ready',
-      'size 1440 900',
+      `size ${width} ${height}`,
    ];
-   for (const [tab, { steps: before }] of tilings.entries()) {
-      if (tab > 0) out.push('tab new');
-      for (const [i, commands] of before.entries()) {
-         out.push(...commands);
-         out.push(`surface-play "${panes[tab * perTab + i]?.resume}"`);
-      }
-   }
-   // Each tab's focus (a position in reading order): the pane it split last.
-   const focus = tilings.map(({ order }) => order.indexOf(order.length - 1));
-   let tab = tabs - 1;
+   const tabs = layout.tabs.map((tab, i) => {
+      if (i > 0) out.push('tab new');
+      return open(tab, layout.panes, area, out);
+   });
+   const tabOf = new Map(tabs.flatMap(({ order }, tab) => order.map(pane => [pane, tab])));
+   const roll = random(seed);
+   const pick = (n: number) => Math.floor(roll() * n);
+   let tab = tabs.length - 1;
    let clock = 0;
    const wait = (ms: number) => {
       out.push(`wait ${ms}`);
@@ -313,61 +718,117 @@ function writeScenario() {
       if (to !== tab) out.push(`tab ${to + 1}`);
       tab = to;
    };
-   goTab(0);
+   /** Moves the focus `by` panes along the active tab's reading order, wrapping. */
+   const step = (by: number) => {
+      const opened = tabs[tab];
+      if (!opened) return;
+      const n = opened.order.length;
+      for (let i = 0; i < Math.abs(by); i++) out.push(by > 0 ? 'focus next' : 'focus prev');
+      opened.focus = (((opened.focus + by) % n) + n) % n;
+   };
+   /** A trackpad flick at the pointer: fingers speeding up, then momentum dying away; `sign` -1 scrolls back. */
+   const flick = (sign: number) => {
+      const peak = 30 + pick(60);
+      const strokes = 6 + pick(14);
+      for (let i = 0; i < strokes; i++) {
+         out.push(`wheel 0 ${sign * Math.round((peak * Math.min(i + 1, 4)) / 4)} phase ${i === 0 ? 'began' : 'changed'}`);
+         wait(8);
+      }
+      out.push('wheel 0 0 phase ended');
+      for (let v = peak, i = 0; v >= 2; v *= 0.9, i++) {
+         out.push(`wheel 0 ${sign * Math.round(v)} momentum ${i === 0 ? 'began' : 'changed'}`);
+         wait(8);
+      }
+      out.push('wheel 0 0 momentum ended');
+   };
+   goTab(layout.active);
    wait(1000);
    out.push('perf on');
 
    // The turns start over the first three quarters of the walk, in a seeded order.
-   const order = panes
-      .map((_, pane) => ({ pane, key: roll() }))
-      .sort((a, b) => a.key - b.key)
-      .map(({ pane }) => pane);
-   const starts = new Map(order.map((pane, i) => [Math.floor(((i + 0.5) * steps * 0.75) / panes.length), pane]));
+   const starts = new Map(
+      turns
+         .map(pane => ({ pane, key: roll() }))
+         .sort((a, b) => a.key - b.key)
+         .map(({ pane }, i) => [Math.floor(((i + 0.5) * steps * 0.75) / turns.length), pane]),
+   );
    // Mission Control opens on steps spread over the walk, none of them starting a turn.
    const opens = new Set<number>();
    for (let k = 0; missions && k < MISSIONS; k++) {
-      let step = Math.floor(steps * (0.2 + (0.7 * k) / MISSIONS));
-      while (starts.has(step) || opens.has(step)) step++;
-      opens.add(step);
+      let at = Math.floor(steps * (0.2 + (0.7 * k) / MISSIONS));
+      while (starts.has(at) || opens.has(at)) at++;
+      opens.add(at);
    }
    let end = 0;
-   for (let step = 0; step < steps; step++) {
-      const turn = starts.get(step);
+   for (let n = 0; n < steps || clock < end; n++) {
+      const turn = starts.get(n);
+      const opened = tabs[tab];
+      const panes = opened?.order.length ?? 1;
+      const action = roll();
       if (turn !== undefined) {
-         goTab(Math.floor(turn / perTab));
-         const target = tilings[tab]?.order.indexOf(turn % perTab) ?? 0;
-         for (; (focus[tab] ?? 0) !== target; focus[tab] = ((focus[tab] ?? 0) + 1) % panesIn(tab)) out.push('focus next');
-         out.push(`surface-play "${panes[turn]?.turn}" paced`);
-         end = Math.max(end, clock + (panes[turn]?.ms ?? 0));
-      } else if (opens.has(step)) {
+         goTab(tabOf.get(turn) ?? tab);
+         const into = tabs[tab];
+         if (into) {
+            const n = into.order.length;
+            const ahead = (into.order.indexOf(turn) - into.focus + n) % n;
+            step(ahead * 2 <= n ? ahead : ahead - n);
+         }
+         out.push(`surface-play "${layout.panes[turn]?.turn?.file}" paced`);
+         end = Math.max(end, clock + (layout.panes[turn]?.turn?.ms ?? 0));
+      } else if (opens.has(n)) {
          out.push('peek mission');
          wait(MISSION_MS);
          out.push('peek close');
+      } else if (action < 0.18 && tabs.length > 1) {
+         goTab((tab + 1 + pick(tabs.length - 1)) % tabs.length);
+      } else if (action < 0.26 && tabs.length > 2) {
+         // Flipping through tabs one after another.
+         const by = roll() < 0.5 ? 1 : -1;
+         for (let k = 2 + pick(4); k > 0; k--) {
+            out.push(by > 0 ? 'tab next' : 'tab prev');
+            tab = (tab + by + tabs.length) % tabs.length;
+            wait(100 + pick(200));
+         }
+      } else if (action < 0.36 && panes > 1) {
+         step(roll() < 0.5 ? 1 : -1);
+      } else if (action < 0.46) {
+         out.push(`scroll ${roll() < 0.5 ? 1_000_000 : -1_000_000}`);
+      } else if (action < 0.56) {
+         // Paging through the focused pane, mostly back.
+         const by = (roll() < 0.7 ? 1 : -1) * (20 + pick(40));
+         for (let k = 3 + pick(6); k > 0; k--) {
+            out.push(`scroll ${by}`);
+            wait(60 + pick(100));
+         }
       } else {
-         const action = roll();
-         if (action < 0.25 && tabs > 1) {
-            goTab((tab + 1 + pick(tabs - 1)) % tabs);
-         } else if (action < 0.45) {
-            const by = roll() < 0.5 ? 1 : -1;
-            out.push(by > 0 ? 'focus next' : 'focus prev');
-            focus[tab] = ((focus[tab] ?? 0) + by + panesIn(tab)) % panesIn(tab);
-         } else if (action < 0.6) {
-            out.push(`scroll ${roll() < 0.5 ? -1_000_000 : 1_000_000}`);
-         } else {
-            const { x, y, w, h } = tilings[tab]?.rects[pick(panesIn(tab))] ?? STAGE;
-            out.push(`move ${Math.round(x + w / 2)} ${Math.round(y + h / 2)}`);
-            const dy = roll() < 0.5 ? -40 : 40;
-            for (let n = 6 + pick(13); n > 0; n--) {
-               out.push(`wheel 0 ${dy}`);
-               wait(16);
-            }
+         // Reading a pane's transcript flick by flick, mostly back.
+         const { x, y, w, h } = opened?.rects.get(opened.order[pick(panes)] ?? -1) ?? area;
+         out.push(`move ${Math.round(x + w / 2)} ${Math.round(y + h / 2)}`);
+         const sign = roll() < 0.65 ? -1 : 1;
+         for (let k = 1 + pick(4); k > 0; k--) {
+            flick(sign);
+            wait(150 + pick(450));
          }
       }
       wait(150 + pick(750));
    }
-   wait(Math.max(0, Math.ceil(end - clock)) + 1500);
+   wait(1500);
    writeFileSync(file, `${out.join('\n')}\n`);
-   console.log(`${file}: ${out.length} lines, ${panes.length} panes, walk ${Math.round(clock / 1000)} s`);
+   console.log(`${file}: ${out.length} lines, ${layout.panes.length} panes, walk ${Math.round(clock / 1000)} s`);
+}
+
+function scenario() {
+   const from = args.includes('--from') ? resolve(option('--from', '')) : undefined;
+   const perTab = Number(option('--panes-per-tab', '3'));
+   if (!Number.isInteger(perTab) || perTab < 2 || perTab > 8) throw new Error('--panes-per-tab takes 2 to 8');
+   const walk = { seed: whole('--seed', 1, 0), steps: whole('--steps', 80), missions: args.includes('--mission-control') };
+   const file = resolve(option('--out', from ? join(from, 'bench.txt') : SCENARIO));
+   const flags = [`--seed ${walk.seed}`, `--steps ${walk.steps}`];
+   if (from) flags.unshift(`--from ${relative(ROOT, from)}`);
+   else if (perTab !== 3) flags.push(`--panes-per-tab ${perTab}`);
+   if (walk.missions) flags.push('--mission-control');
+   if (file !== (from ? join(from, 'bench.txt') : SCENARIO)) flags.push(`--out ${relative(ROOT, file)}`);
+   writeScenario(from ? captureLayout(from) : benchLayout(perTab), file, walk, flags.join(' '));
 }
 
 /** The p50/p95/max of perf summary stat `stat`, as a table row's cells. */
@@ -468,7 +929,8 @@ async function runScenario() {
    }
 }
 
-if (command === 'record') await recordSessions();
-else if (command === 'scenario') writeScenario();
+if (command === 'capture') await capture();
+else if (command === 'record') await recordSessions();
+else if (command === 'scenario') scenario();
 else if (command === 'run') await runScenario();
-else throw new Error('omp-bench takes record SESSION..., scenario or run (see the header)');
+else throw new Error('omp-bench takes capture, record SESSION..., scenario or run (see the header)');
