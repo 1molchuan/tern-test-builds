@@ -2769,7 +2769,16 @@ impl View {
 				ui.wake_at(now);
 			}
 		}
-		self.st.borrow_mut().back = false;
+		let mut st = self.st.borrow_mut();
+		st.back = false;
+		// What the tick steps a frame at a time (pending items, a paced
+		// fill, refits) may begin in this fit: it asks for that tick, on the
+		// document's repaint grid as the host paces it ([`Self::tick`]).
+		if ui.items_pending(st.regions[0]) || st.fill.is_some() || !st.refit.is_empty() {
+			let now = ui.now;
+			let policy = ui.frame_policy();
+			ui.wake_at(policy.next_tick(stencil_ui::anim::AnimClass::Repaint, now).unwrap_or(now));
+		}
 		changed
 	}
 

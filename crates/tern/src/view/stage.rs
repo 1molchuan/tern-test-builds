@@ -3615,6 +3615,12 @@ fn resize(session: &mut Session, plans: &[(u64, super::surface::Planned)]) {
 	}
 }
 
+/// Whether a staged pane's surfaces step something a frame at a time
+/// ([`super::surface::Views::stepping`]): frames drawn meanwhile run the app.
+pub fn stepping(app: &Tern) -> bool {
+	app.stage.panes.iter().any(|view| view.surfaces.stepping())
+}
+
 /// Advances the stage one tick; returns whether frames are needed.
 ///
 /// Shows the session's tab once a lagging switch is due ([`catch_up`],

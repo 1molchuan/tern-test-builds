@@ -595,6 +595,7 @@ impl FrameState {
 		self.stamp = Some(stamp);
 		ui.set_time(doc_now);
 		let check = self.check && !app;
+		let before = ui.generation();
 		let ticking = if app {
 			self.last_app = now;
 			doc.tick(now)
@@ -610,7 +611,11 @@ impl FrameState {
 			false
 		};
 		doc.frame_clock(now);
-		FrameTick { app, ticking, check }
+		// What the tick changed, a later part of the same tick may not have
+		// read yet (output polled after a view was ticked): the next frame's
+		// tick does.
+		let changed = app && doc.ui().generation() != before;
+		FrameTick { app, ticking, changed, check }
 	}
 
 	/// Advances UI time, then runs only the document stages this frame needs.
@@ -654,7 +659,7 @@ impl FrameState {
 
 		let ui = doc.ui();
 		self.generation = ui.generation();
-		self.continued = tick.ticking || fitting;
+		self.continued = tick.ticking || tick.changed || fitting;
 		// Callbacks, observers and synthetic hover can enter app code on a
 		// document frame without changing the DOM, e.g. to post a native effect.
 		let entered = callbacks || observed || hovered;
@@ -674,6 +679,8 @@ pub struct FrameTick {
 	app: bool,
 	/// The app requested another frame from its tick.
 	pub ticking: bool,
+	/// The app's tick changed the document.
+	changed: bool,
 	check: bool,
 }
 

@@ -147,6 +147,10 @@ pub struct Views {
 	told:    Option<(u16, (u32, u32), bool)>,
 	/// When the pending wake-up timer fires ([`Views::tick`]).
 	wake:    Option<f64>,
+	/// The views change within a frame ([`Views::tick`]): what they step a
+	/// frame at a time (a paced fill, pending items, an easing rate) moves
+	/// on every frame drawn, so each runs the app ([`Views::stepping`]).
+	stepping: bool,
 	/// The media asks of views unmounted in [`Views::sync`] (their
 	/// [`View::unmount`]), which the next [`Views::after_draw`] passes on
 	/// before the mounted views' own.
@@ -1090,6 +1094,7 @@ impl Views {
 				}
 			}
 		}
+		self.stepping = next.is_some_and(|due| due - now <= FRAME_MS);
 		let Some(due) = next else {
 			return false;
 		};
@@ -1108,6 +1113,11 @@ impl Views {
 			ui.after(due - now, |_: &mut Tern| {});
 		}
 		false
+	}
+
+	/// Whether the last tick found a change due within a frame.
+	pub const fn stepping(&self) -> bool {
+		self.stepping
 	}
 
 	/// Puts the grid's IME field at the live view's focused editor's caret
@@ -1785,6 +1795,7 @@ pub fn hide(views: &mut Views, term: &mut Terminal) {
 		return;
 	};
 	views.told = Some((cols, cell, false));
+	views.stepping = false;
 	views.clear_fit();
 	let Some(sf) = term.screen().surfaces().live().map(|s| s.id().to_owned()) else {
 		return;

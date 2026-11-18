@@ -822,9 +822,12 @@ impl Doc for Tern {
 		stencil_devtools::fps::tick(&mut self.ui);
 	}
 
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	fn app_frame_pending(&self) -> bool {
-		super::quick::follows_frame(self)
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		if super::quick::follows_frame(self) {
+			return true;
+		}
+		super::stage::stepping(self)
 	}
 
 	/// The host halves' timers a headless session's clock made due, until
