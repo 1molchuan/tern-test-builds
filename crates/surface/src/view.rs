@@ -6199,7 +6199,9 @@ fn common<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let p = Props(node.props());
 	let el = m.el;
 	let ui = &mut *cx.ui;
-	set_attr_opt(ui, el, "data-role", p.str("role"));
+	let role = p.str("role");
+	kinds::motion::retain_rate_or_usage(ui, el, node.kind(), role);
+	set_attr_opt(ui, el, "data-role", role);
 	set_attr_opt(ui, el, "data-composer-part", part::composer(node));
 	set_attr_opt(ui, el, "data-chat-part", part::chat(node).map(part::Chat::name));
 	// A thought still streaming: Expand thoughts leaves its head
