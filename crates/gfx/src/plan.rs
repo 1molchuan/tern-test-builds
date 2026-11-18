@@ -213,12 +213,12 @@ struct FragUse {
 	/// What its items' hashes mix in besides the tiles'.
 	how:   u64,
 	/// What it read of the canvas.
-	seen:  Seen,
+	seen:  Composited,
 }
 
 /// What a reference read of the canvas it composites.
 #[derive(Debug, PartialEq)]
-struct Seen {
+struct Composited {
 	generation: u64,
 	size:       [f32; 2],
 	scale:      f32,
@@ -227,7 +227,7 @@ struct Seen {
 	dims:       [u32; 2],
 }
 
-impl Seen {
+impl Composited {
 	fn of(p: &Published) -> Self {
 		Self {
 			generation: p.generation,
@@ -2093,7 +2093,7 @@ impl Canvas {
 			let Some(p) = frags.get(u.id).filter(|p| !p.blank) else {
 				return false;
 			};
-			let seen = Seen::of(p);
+			let seen = Composited::of(p);
 			if !seen.placed_alike(&u.seen)
 				|| r.tiles[u.tiles.clone()]
 					.iter()
@@ -4495,7 +4495,7 @@ impl Canvas {
 				items: first..end,
 				tiles: tiles..self.replay.tiles.len(),
 				how,
-				seen: Seen::of(f),
+				seen: Composited::of(f),
 			});
 		}
 	}
@@ -5688,13 +5688,13 @@ mod tests {
 			.items(2, &Mat4::IDENTITY, src, fallback, (1.0, 1.0, 2), &changed)
 			.collect();
 		assert_eq!(cache.projected, 6, "changing hashes does not project any tile again");
-		assert_eq!(second[2], (first[2].0, 2));
+		assert_eq!(second[2], (first[2].0, first[2].1, 2));
 		let moved = Mat4::from_translation(Vec3::new(8.0, 0.0, 0.0));
 		let placed: Vec<_> = cache
 			.items(3, &moved, src, fallback, (1.0, 1.0, 2), &changed)
 			.collect();
 		assert_eq!(cache.projected, 12);
-		assert_eq!(placed[2], (first[2].0.translate(8.0, 0.0), 2));
+		assert_eq!(placed[2], (first[2].0, first[2].1.translate(8.0, 0.0), 2));
 	}
 
 	#[test]

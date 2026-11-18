@@ -520,7 +520,18 @@ pub struct SceneHashes {
 	/// ascending.
 	refs:               Vec<u32>,
 	/// (Push index, subtree hasher, backdrop count at push, local origin.)
-	open:               Vec<(usize, FxHasher, usize, Origin)>,
+	open:               OpenLayers,
+}
+
+/// [`SceneHashes`]'s scratch stack of open layers; `FxHasher` has no
+/// `Debug`, so it prints its depth.
+#[derive(Default)]
+struct OpenLayers(Vec<(usize, FxHasher, usize, Origin)>);
+
+impl std::fmt::Debug for OpenLayers {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_tuple("OpenLayers").field(&self.0.len()).finish()
+	}
 }
 
 impl SceneHashes {
@@ -555,7 +566,7 @@ impl SceneHashes {
 		// Number of backdrop layers seen so far. Comparing at push/pop
 		// marks descendants without walking every open ancestor.
 		let mut backdrops = 0usize;
-		let open = &mut self.open;
+		let open = &mut self.open.0;
 		open.clear();
 		let mut top = FxHasher::default();
 		for (i, cmd) in scene.cmds.iter().enumerate() {

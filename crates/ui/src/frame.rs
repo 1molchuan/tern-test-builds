@@ -86,7 +86,8 @@ impl<A: 'static> Ui<A> {
 				.size_observers
 				.push(SizeObserver { node, f, told: None }),
 		}
-		self.wake_at(self.now);
+		let now = self.now;
+		self.wake_at(now);
 	}
 
 	/// Stops telling `node`'s size ([`Self::observe_size`]).
@@ -102,7 +103,8 @@ impl<A: 'static> Ui<A> {
 			o.told = None;
 		}
 		if !self.size_observers.is_empty() {
-			self.wake_at(self.now);
+			let now = self.now;
+			self.wake_at(now);
 		}
 	}
 
@@ -112,7 +114,8 @@ impl<A: 'static> Ui<A> {
 	pub fn renotify_size(&mut self, node: NodeId) {
 		if let Some(o) = self.size_observers.iter_mut().find(|o| o.node == node) {
 			o.told = None;
-			self.wake_at(self.now);
+			let now = self.now;
+			self.wake_at(now);
 		}
 	}
 
@@ -528,7 +531,8 @@ impl Document {
 				break;
 			}
 			if round + 1 == FLUSH_ROUNDS {
-				self.wake_at(self.now);
+				let now = self.now;
+				self.wake_at(now);
 			}
 		}
 		crate::extension::flushed(self);

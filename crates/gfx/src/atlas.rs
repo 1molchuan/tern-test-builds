@@ -213,12 +213,15 @@ fn stage_pending(
 				let row = (upload.w * sheet.bpp) as usize;
 				let from = upload.stride as usize;
 				let to = pitch as usize;
-				let dst = &mut mapped[offset as usize..(offset + size) as usize];
+				let at = offset as usize;
 				if row == from && from == to {
-					dst.copy_from_slice(&upload.data[..size as usize]);
+					mapped
+						.slice(at..at + size as usize)
+						.copy_from_slice(&upload.data[..size as usize]);
 				} else {
 					for y in 0..upload.h as usize {
-						dst[y * to..y * to + row]
+						mapped
+							.slice(at + y * to..at + y * to + row)
 							.copy_from_slice(&upload.data[y * from..y * from + row]);
 					}
 				}
