@@ -1110,8 +1110,8 @@ struct Order {
 	/// Nodes whose paint-order inputs changed since its last update, each
 	/// listed once, consumed even when no display list is built.
 	changed:      RefCell<Vec<NodeId>>,
-	/// A value slot moved a node since the last update: its geometry is
-	/// replayed though the key holds ([`slot_moved`]).
+	/// A transform slot moved a node: the next geometry reader must replay
+	/// it even if the key holds. Pushing slots alone can leave this pending.
 	replay_slots: Cell<bool>,
 }
 
@@ -1152,12 +1152,20 @@ fn update(doc: &Document, plan: &mut order::Plan, built: Option<Key>) -> Option<
 	let mut changed = doc.paint.order.changed.borrow_mut();
 	let key = plan_key(doc);
 	let replay = doc.paint.order.replay_slots.replace(false);
-	let _span = tracing::trace_span!("paint_order", count = changed.len()).entered();
+	let span = tracing::trace_span!("paint_order", count = changed.len(), arm = tracing::field::Empty)
+		.entered();
 	match (built, key) {
 		(Some(built), Some(key)) if built == key => {
 			// A value slot moved nodes without a change the key sees.
-			if replay && !plan.replay(doc, changed.iter().copied()) {
-				plan.patch(doc, &changed);
+			if replay {
+				if plan.replay(doc, changed.iter().copied()) {
+					span.record("arm", "slot_replay");
+				} else {
+					span.record("arm", "patch");
+					plan.patch(doc, &changed);
+				}
+			} else {
+				span.record("arm", "kept");
 			}
 			#[cfg(test)]
 			{
@@ -1173,6 +1181,7 @@ fn update(doc: &Document, plan: &mut order::Plan, built: Option<Key>) -> Option<
 				&& (built.structure == key.structure || plan.holds(doc, changed.iter().copied()))
 				&& plan.replay(doc, changed.iter().copied()) =>
 		{
+			span.record("arm", "replay");
 			#[cfg(test)]
 			{
 				let mut fresh = order::Plan::default();
@@ -1181,6 +1190,7 @@ fn update(doc: &Document, plan: &mut order::Plan, built: Option<Key>) -> Option<
 			}
 		},
 		(Some(_), Some(_)) => {
+			span.record("arm", "patch");
 			plan.patch(doc, &changed);
 			#[cfg(test)]
 			{
@@ -1189,7 +1199,13 @@ fn update(doc: &Document, plan: &mut order::Plan, built: Option<Key>) -> Option<
 				assert!(plan.same(&fresh), "a patched paint order differs from a fresh one");
 			}
 		},
-		_ => plan.refresh(doc),
+		_ => {
+			// Layout can publish changes (e.g. unboxed layout parents and
+			// removed inline runs) without flagging the node again after a
+			// query consumed its pending style/layout flags.
+			span.record("arm", "refresh");
+			plan.refresh(doc);
+		},
 	}
 	shifted_fragments(doc, plan);
 	for &node in changed.iter() {
@@ -1728,7 +1744,8 @@ pub(crate) fn capture_in(
 }
 
 /// Lists `node`, whose transform a value slot moved ([`crate::anim::slots`]),
-/// for the next order update to replay though no key moved.
+/// for when the order's geometry is next read. Compositing the existing
+/// scene can use the new transform without replaying that geometry.
 pub(crate) fn slot_moved(doc: &Document, node: NodeId) {
 	if !doc.node(node).paint.order_pending.replace(true) {
 		doc.paint.order.changed.borrow_mut().push(node);
@@ -1743,10 +1760,14 @@ pub(crate) fn slot_contained(doc: &Document, node: NodeId) -> bool {
 	emit::slot_contained(doc, node)
 }
 
-/// Gives the renderer the values of the document's value slots as `plan`
-/// places them, and forgets the released ones. What a full emit writes into
-/// the layers' fields is what each slot holds then.
-fn push_slots(doc: &mut Document, plan: &order::Plan, renderer: &mut gfx::Renderer) {
+/// Gives the renderer the current slot values and forgets released slots.
+/// A full emit supplies its own current plan; otherwise use the stored one
+/// and compose any deferred transform samples at the last emitted origins.
+fn push_slots(doc: &mut Document, plan: Option<&order::Plan>, renderer: &mut gfx::Renderer) {
+	let (plan, deferred) = match plan {
+		Some(plan) => (plan, false),
+		None => (&*doc.paint.order.plan.get_mut(), doc.paint.order.replay_slots.get()),
+	};
 	for id in doc.anim.value_slots.released.drain(..) {
 		renderer.remove_slot(id);
 	}
@@ -1763,9 +1784,8 @@ fn push_slots(doc: &mut Document, plan: &order::Plan, renderer: &mut gfx::Render
 			transform: slot
 				.drives
 				.transform
-				.then(|| plan.layer_space(node))
-				.flatten()
-				.map(|s| plan.spaces[s as usize].transform),
+				.then(|| plan.slot_transform(node, n, deferred))
+				.flatten(),
 		};
 		if slot.pushed != Some(value) {
 			renderer.set_slot(slot.id, value);
@@ -1805,16 +1825,28 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 		&& doc.paint.emitted.is_some()
 	{
 		let built = doc.paint.order.built.get();
+		let plan = doc.paint.order.plan.get_mut();
+		let emitted = built.is_some_and(|k| doc.paint.emitted == Some((plan.items_id, k)));
+		let defer = !doc.paint.order.replay_slots.get() || !plan.has_cross_space_placement();
+		if emitted
+			&& defer
+			&& built == plan_key(doc)
+			&& !doc.paint.fragments.get_mut().values().any(|s| s.stale)
+		{
+			push_slots(doc, None, renderer);
+			return false;
+		}
+
+		// Placement across spaces may depend on a changing transform. Also
+		// check the scene after updating for a changed key, as before.
 		let mut plan = std::mem::take(doc.paint.order.plan.get_mut());
 		let key = update(doc, &mut plan, built);
 		let kept = key.is_some_and(|k| doc.paint.emitted == Some((plan.items_id, k)))
 			&& !doc.paint.fragments.get_mut().values().any(|s| s.stale);
-		if kept {
-			push_slots(doc, &plan, renderer);
-		}
 		*doc.paint.order.plan.get_mut() = plan;
 		doc.paint.order.built.set(key);
 		if kept {
+			push_slots(doc, None, renderer);
 			return false;
 		}
 	}
@@ -1904,7 +1936,7 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	ps.animating = animating || !timed.is_empty() || ps.caches.urls.waiting();
 	ps.dirty = ps.animating || settle_at.is_some();
 	ps.timed = timed;
-	push_slots(doc, &plan, renderer);
+	push_slots(doc, Some(&plan), renderer);
 	// Where each transform slot may move before an emit measures again.
 	let transformed: Vec<NodeId> = doc.anim.value_slots.transformed().collect();
 	for node in transformed {

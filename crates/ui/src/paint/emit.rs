@@ -944,20 +944,8 @@ impl<'a> Emitter<'a> {
 	/// change under the recording around it).
 	fn check_barriers(&mut self, plan: &Plan) {
 		let doc = self.doc;
-		let checks = &doc.paint.barriers;
-		if checks.is_empty() {
-			return;
-		}
-		let mut found: smallvec::SmallVec<[(NodeId, usize); 4]> = smallvec::SmallVec::new();
-		for (at, item) in plan.items.iter().enumerate() {
-			if let Item::Push { node, .. } = *item
-				&& checks.contains(&node)
-			{
-				found.push((node, at));
-			}
-		}
-		for &node in checks {
-			let at = found.iter().find(|&&(n, _)| n == node).map(|&(_, at)| at);
+		for &node in &doc.paint.barriers {
+			let at = plan.push(node);
 			let mut now = at.and_then(|at| self.placement(plan, at));
 			let layered = doc
 				.paint
@@ -1001,28 +989,30 @@ impl<'a> Emitter<'a> {
 				.get(&node)
 				.is_some_and(|state| state.stale && state.barrier.is_some())
 		};
-		if !self
-			.doc
-			.paint
-			.fragments
-			.borrow()
-			.values()
-			.any(|state| state.stale && state.barrier.is_some())
-		{
-			return;
-		}
-		let mut at = 0;
-		while at < plan.items.len() {
-			if let Item::Push { node, .. } = plan.items[at]
+		let mut roots: smallvec::SmallVec<[(usize, NodeId); 4]> = {
+			let fragments = self.doc.paint.fragments.borrow();
+			if !fragments.values().any(|state| state.stale && state.barrier.is_some()) {
+				return;
+			}
+			// Recording one root may flag a later one. Collect all barrier
+			// positions, then check whether each is still pending at its turn.
+			fragments
+				.iter()
+				.filter(|(_, state)| state.barrier.is_some())
+				.filter_map(|(&node, _)| Some((plan.push(node)?, node)))
+				.collect()
+		};
+		roots.sort_unstable_by_key(|&(at, _)| at);
+		let mut next = 0;
+		for (at, node) in roots {
+			if at >= next
 				&& pending(self.doc, node)
 				&& let Some(end) = self.fragment_end(plan, at)
 			{
 				self.top();
 				self.record(plan, at, end, None);
-				at = end + 1;
-				continue;
+				next = end + 1;
 			}
-			at += 1;
 		}
 	}
 
@@ -3425,6 +3415,10 @@ mod tests {
 			doc.update(t);
 			assert!(doc.paint.flagged.is_empty(), "t={t}: the turn stays within its parent's ink");
 			doc.scene(&gpu, &mut renderer);
+			let slots = &doc.paint.order.replay_slots;
+			assert!(slots.get(), "t={t}: compositing leaves geometry replay pending");
+			drop(super::super::plan(&doc));
+			assert!(!slots.get(), "t={t}: geometry reads consume the deferred replay");
 			let a = render(&mut doc, &gpu, &mut renderer);
 			// The same moment, painted in full with the slot.
 			doc.mark_paint(spinner);

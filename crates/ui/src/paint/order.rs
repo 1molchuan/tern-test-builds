@@ -203,6 +203,8 @@ impl Transform {
 	/// Recomputes `local` and `persp` from the boxes' current sizes. `false`
 	/// when either is gone (an identity transform).
 	fn refresh(&mut self, doc: &Document) -> bool {
+		let look = Look::of_node(doc.node(self.node));
+		self.force_space = local_effects(doc, self.node, &look);
 		let Some(local) = geometry::node_transform(doc, self.node)
 			.or_else(|| self.force_space.then_some(Mat4::IDENTITY))
 		else {
@@ -276,7 +278,8 @@ struct Sig {
 	hide_scrollbar:   bool,
 	/// Whether sticky descendants can select this box as their scrollport.
 	scroll_container: bool,
-	/// Typed node filters or a shape mask require a local compositing surface.
+	/// Effects open a space without a transform. Transform steps check
+	/// the space requirement themselves when there is one.
 	effects:          bool,
 	/// Its opacity folds into its background color ([`folds`]).
 	fold:             bool,
@@ -287,8 +290,18 @@ struct Sig {
 impl Sig {
 	/// What the order reads of `node` (`n`, whose style looks like `look`).
 	fn new(doc: &Document, node: NodeId, n: &Node, look: Look) -> Self {
+		let slotted = slotted(doc, node);
+		let transform_slot = doc.anim.value_slots.forces_space(node);
+		let mut order = look.order();
+		if slotted {
+			// A held slot keeps these decisions across animated samples.
+			order.stacking = true;
+			order.layer = true;
+			order.fadable = false;
+			order.transform |= transform_slot;
+		}
 		Self {
-			look:             look.order(),
+			look:             order,
 			has_box:          n.layout.has_box,
 			skipped:          n.layout.skipped(),
 			parent:           layout::layout_parent(doc, node),
@@ -297,9 +310,9 @@ impl Sig {
 			// is a sticky scrollport. A change must patch and reindex the
 			// descendant dependencies, not merely replay their old inputs.
 			scroll_container: geometry::is_scroll_container(&n.style.computed),
-			effects:          local_effects(doc, node, &look),
+			effects:          !order.transform && local_effects(doc, node, &look),
 			fold:             folds(doc, node, n, &look),
-			slotted:          slotted(doc, node),
+			slotted,
 		}
 	}
 
@@ -396,6 +409,9 @@ struct Rec {
 	by_node: u32,
 	/// Offset of its first item: a context's first, a box's box item.
 	items:   u32,
+	/// For a context, the enclosing context that its item offset counts
+	/// from. Copying a whole context leaves its descendants' offsets valid.
+	enclosing: Option<NodeId>,
 	/// Its items: a context's, or a box's box item with its run.
 	len:     u32,
 	/// Offset of its first step.
@@ -427,6 +443,7 @@ impl Rec {
 			slots: Slots::EMPTY,
 			by_node: NONE,
 			items: 0,
+			enclosing: None,
 			len: 0,
 			steps: 0,
 			walked: 0,
@@ -507,6 +524,8 @@ struct Base {
 /// offsets of its positioned boxes and child contexts count from.
 #[derive(Clone, Copy, Debug, Default)]
 struct Ctx {
+	/// The context root (`None` outside the root context).
+	node:  Option<NodeId>,
 	/// Index of its first item.
 	items: u32,
 	/// Index of its first step.
@@ -601,6 +620,14 @@ struct User {
 	next: u32,
 }
 
+/// A stable step ID's last position and number of input links. It is live
+/// only while [`Dependencies::ids`] names it back at that position.
+#[derive(Clone, Copy)]
+struct StepLocation {
+	at:    u32,
+	links: u32,
+}
+
 /// Scheduled steps the queue of [`Dependencies`] holds before a sweep may
 /// take over.
 const SWEEP_MIN: usize = 64;
@@ -609,19 +636,29 @@ const SWEEP_MIN: usize = 64;
 /// sweep over them to cost less than queueing each.
 const SWEEP_SHARE: usize = 16;
 
-/// Reverse dependencies, rebuilt only when the order is walked. Sparse
-/// replay visits the changed inputs' users, not the full step list.
+/// Reverse dependencies. A patch relinks only new steps; a full walk or
+/// compaction discards the index. Replay visits inputs' users in step order.
 #[derive(Default)]
 struct Dependencies {
-	/// The users of each document node, with the [`Dependencies::indexed`]
-	/// they were linked at: a head of an earlier index is none, so indexing
-	/// again clears nothing.
-	nodes:     NodeMap<(u32, u32)>,
-	/// Counts [`Plan::index_steps`] runs.
-	indexed:   u32,
-	geos:      Vec<u32>,
-	spaces:    Vec<u32>,
-	users:     Vec<User>,
+	/// The users of each document node, with the index generation they were
+	/// linked at: a head of an earlier index is none.
+	nodes:       NodeMap<(u32, u32)>,
+	indexed:     u32,
+	geos:        Vec<u32>,
+	spaces:      Vec<u32>,
+	users:       Vec<User>,
+	/// Stable IDs in execution order. Copying steps rebases their IDs,
+	/// leaving their reverse links in place.
+	ids:         Vec<u32>,
+	old_ids:     Vec<u32>,
+	locations:   Vec<StepLocation>,
+	/// New step ranges between copies, to be linked after the walk.
+	unlinked:    Vec<std::ops::Range<usize>>,
+	/// Steps that place a box across spaces, including any retired IDs
+	/// still in the index. Slot-only painting needs replay if any are live.
+	cross_space: Vec<u32>,
+	/// Counts kept links during a walk so retired links can be compacted.
+	live_links:  usize,
 	/// A step enters `ready` at most once per replay, without clearing a
 	/// plan-sized bitmap each time.
 	scheduled: Vec<u32>,
@@ -637,6 +674,61 @@ struct Dependencies {
 }
 
 impl Dependencies {
+	/// Starts collecting reused IDs and ranges of fresh steps.
+	fn walk(&mut self, reuse: bool) {
+		std::mem::swap(&mut self.ids, &mut self.old_ids);
+		self.ids.clear();
+		self.unlinked.clear();
+		self.live_links = 0;
+		if !reuse {
+			self.reset_index();
+		}
+	}
+
+	/// Forgets the links and IDs, keeping the allocated buffers.
+	fn reset_index(&mut self) {
+		self.indexed = self.indexed.wrapping_add(1);
+		if self.indexed == 0 {
+			self.nodes.clear();
+			self.indexed = 1;
+		}
+		self.users.clear();
+		self.geos.clear();
+		self.spaces.clear();
+		self.locations.clear();
+		self.cross_space.clear();
+		self.ids.clear();
+		self.unlinked.clear();
+		self.live_links = 0;
+	}
+
+	/// Reserves IDs for steps the current walk did not copy.
+	fn fresh_to(&mut self, end: usize) {
+		let start = self.ids.len();
+		if start != end {
+			self.unlinked.push(start..end);
+			self.ids.resize(end, NONE);
+		}
+	}
+
+	/// Appends and rebases a copied range, without relinking its inputs.
+	fn copy(&mut self, at: usize, from: u32, len: u32) {
+		self.fresh_to(at);
+		let ids = &self.old_ids[from as usize..(from + len) as usize];
+		self.ids.extend_from_slice(ids);
+		for (at, &id) in (at..).zip(ids) {
+			let location = &mut self.locations[id as usize];
+			location.at = index(at);
+			self.live_links += location.links as usize;
+		}
+	}
+
+	/// Whether `id` is a currently live step, and its topological index.
+	fn position(&self, id: u32) -> Option<u32> {
+		let at = self.locations[id as usize].at;
+		(self.ids.get(at as usize) == Some(&id)).then_some(at)
+	}
+
 	/// Links `step` to the list starting at `head`.
 	fn link(users: &mut Vec<User>, head: &mut u32, step: u32) {
 		users.push(User { step, next: *head });
@@ -693,7 +785,11 @@ impl Dependencies {
 	fn schedule(&mut self, mut head: u32) {
 		while head != NONE {
 			let user = self.users[head as usize];
-			let scheduled = &mut self.scheduled[user.step as usize];
+			head = user.next;
+			let Some(at) = self.position(user.step) else {
+				continue;
+			};
+			let scheduled = &mut self.scheduled[at as usize];
 			if *scheduled != self.epoch {
 				*scheduled = self.epoch;
 				self.pending += 1;
@@ -701,11 +797,10 @@ impl Dependencies {
 					// Before any step ran, an input may schedule steps ahead
 					// of the first so far; a running step's users come after
 					// it.
-					Some(from) => *from = (*from).min(user.step),
-					None => self.ready.push(Reverse(user.step)),
+					Some(from) => *from = (*from).min(at),
+					None => self.ready.push(Reverse(at)),
 				}
 			}
-			head = user.next;
 		}
 		if self.sweep.is_none()
 			&& self.ready.len() > SWEEP_MIN
@@ -821,6 +916,9 @@ pub struct Plan {
 	/// Geometry steps the last replay executed.
 	#[cfg(test)]
 	pub(crate) replayed: usize,
+	/// Steps linked into the dependency index on the last walk.
+	#[cfg(test)]
+	indexed:             usize,
 }
 
 /// Whether `node`, whose style looks like `look`, establishes a stacking
@@ -1043,14 +1141,48 @@ impl Plan {
 		self.recs.get(node).map(|rec| rec.len)
 	}
 
-	/// The space of `node`'s own layer, while it keeps one: a value-slotted
-	/// context ([`slotted`]) always does.
-	pub(crate) fn layer_space(&self, node: NodeId) -> Option<u32> {
-		self
-			.recs
-			.get(node)
-			.map(|r| r.slots.space)
-			.filter(|&s| s != NONE)
+	/// Finds the start of `node`'s current layer from its context offsets,
+	/// without scanning paint items or rebasing every copied layer.
+	pub(super) fn push(&self, node: NodeId) -> Option<usize> {
+		let mut rec = self.recs.get(node)?;
+		let mut at = rec.items as usize;
+		while let Some(enclosing) = rec.enclosing {
+			// Records below hidden or removed subtrees may be left behind.
+			// In a live chain every non-root context follows its parent box.
+			if rec.items == 0 || at >= self.items.len() {
+				return None;
+			}
+			rec = self.recs.get(enclosing)?;
+			at += rec.items as usize;
+		}
+		matches!(self.items.get(at), Some(Item::Push { node: n, .. }) if *n == node)
+			.then_some(at)
+	}
+
+	/// Whether applying a slot transform can move boxes in their local
+	/// drawing space, rather than just move whole layers on the screen.
+	pub(super) fn has_cross_space_placement(&self) -> bool {
+		let d = &self.dependencies;
+		d.cross_space.iter().any(|&id| d.position(id).is_some())
+	}
+
+	/// The renderer's local layer transform. With slot replay deferred,
+	/// compose the new sample at the last emitted origin. The caller
+	/// guarantees that no placement depends on a changing space.
+	pub(super) fn slot_transform(&self, node: NodeId, n: &Node, deferred: bool) -> Option<Mat4> {
+		let Item::Push { space: Some(space), .. } = self.items[self.push(node)?] else {
+			return None;
+		};
+		if !deferred {
+			return Some(self.spaces[space as usize].transform);
+		}
+		let rec = self.recs.get(node)?;
+		let mut t = self.transforms[rec.slots.transform as usize];
+		// Animation slots exclude extension transforms. Perspective, if
+		// present in the plan, shares the unchanged layout basis.
+		t.local = geometry::transform(&n.style.computed, n.layout.width, n.layout.height)
+			.unwrap_or(Mat4::IDENTITY);
+		Some(self.matrix(&t))
 	}
 
 	/// What a hit test last worked out of box `node` and its run, while it
@@ -1345,43 +1477,44 @@ impl Plan {
 		}
 	}
 
-	/// Indexes the current walk's document and arena inputs. This full pass
-	/// belongs to structural/order changes, never to geometry-only updates.
+	/// Links the steps the current walk did not copy. Retired IDs may still
+	/// occur in input lists; compact when they outnumber the kept links or
+	/// steps (plus slack for small plans).
 	fn index_steps(&mut self, doc: &Document) {
 		let d = &mut self.dependencies;
-		// Heads linked at an earlier index read as none.
-		d.indexed = d.indexed.wrapping_add(1);
-		if d.indexed == 0 {
-			d.nodes.clear();
-			d.indexed = 1;
+		if d.users.len() > 2 * d.live_links + GARBAGE_SLACK
+			|| d.locations.len() > 2 * self.steps.len() + GARBAGE_SLACK
+		{
+			d.reset_index();
 		}
-		d.users.clear();
-		d.geos.clear();
+		d.fresh_to(self.steps.len());
 		d.geos.resize(self.geos.len(), NONE);
-		d.spaces.clear();
 		d.spaces.resize(self.spaces.len(), NONE);
-		d.scheduled.clear();
 		d.scheduled.resize(self.steps.len(), 0);
-		d.epoch = 0;
-		d.ready.clear();
-		d.pending = 0;
-		d.sweep = None;
-		for (at, &step) in self.steps.iter().enumerate() {
-			let at = index(at);
-			match step {
+		let mut unlinked = std::mem::take(&mut d.unlinked);
+		#[cfg(test)]
+		{
+			self.indexed = unlinked.iter().map(|range| range.len()).sum();
+		}
+		for at in unlinked.drain(..).flatten() {
+			let id = index(d.locations.len());
+			d.ids[at] = id;
+			let before = d.users.len();
+			match self.steps[at] {
 				Step::Place { node, geo, base, parent, scroll, sticky } => {
-					d.node(node, at);
-					d.geo(base, at);
+					d.node(node, id);
+					d.geo(base, id);
 					if parent != base {
-						d.geo(parent, at);
+						d.geo(parent, id);
 					}
 					let [from, to] = [base, geo].map(|g| self.geos[g as usize].space);
 					if from != to {
-						d.space(from, at);
-						d.space(to, at);
+						d.space(from, id);
+						d.space(to, id);
+						d.cross_space.push(id);
 					}
 					if let Some(scroll) = scroll {
-						d.node(scroll, at);
+						d.node(scroll, id);
 					}
 					if sticky {
 						// sticky_offset reads the containing block and every
@@ -1391,7 +1524,7 @@ impl Plan {
 						let mut ancestor = layout::layout_parent(doc, node);
 						while let Some(parent) = ancestor {
 							if Some(parent) != scroll {
-								d.node(parent, at);
+								d.node(parent, id);
 							}
 							if Some(parent) == scroller {
 								break;
@@ -1402,22 +1535,25 @@ impl Plan {
 				},
 				Step::Transform { transform, .. } => {
 					let t = self.transforms[transform as usize];
-					d.node(t.node, at);
-					d.geo(t.outer, at);
-					d.space(self.geos[t.outer as usize].space, at);
+					d.node(t.node, id);
+					d.geo(t.outer, id);
+					d.space(self.geos[t.outer as usize].space, id);
 					if let Some((node, geo, _)) = t.persp {
-						d.node(node, at);
-						d.geo(geo, at);
+						d.node(node, id);
+						d.geo(geo, id);
 					}
 				},
 				Step::Clip { node, geo, .. } => {
-					d.node(node, at);
-					d.geo(geo, at);
+					d.node(node, id);
+					d.geo(geo, id);
 				},
-				Step::Follow { from, .. } => d.geo(from, at),
-				Step::Untransformed { node } | Step::Scrollbar { node, .. } => d.node(node, at),
+				Step::Follow { from, .. } => d.geo(from, id),
+				Step::Untransformed { node } | Step::Scrollbar { node, .. } => d.node(node, id),
 			}
+			let links = d.users.len() - before;
+			d.locations.push(StepLocation { at: index(at), links: index(links) });
 		}
+		d.unlinked = unlinked;
 	}
 
 	/// The node whose decision fallible `step` checks.
@@ -1481,7 +1617,10 @@ impl Plan {
 				g.snap = from.snap;
 				true
 			},
-			Step::Untransformed { node } => geometry::node_transform(doc, node).is_none(),
+			Step::Untransformed { node } => {
+				let look = Look::of_node(doc.node(node));
+				!local_effects(doc, node, &look) && geometry::node_transform(doc, node).is_none()
+			},
 			Step::Scrollbar { node, shown } => {
 				let n = doc.node(node);
 				wants_scrollbar(n, &Look::of_node(n)) == shown
@@ -1513,6 +1652,7 @@ impl Plan {
 	/// Appends the `len` steps of the last order from `from` (a reused
 	/// part's), left for [`Plan::settle`] to run where their inputs changed.
 	fn copy_steps(&mut self, from: u32, len: u32) {
+		self.dependencies.copy(self.steps.len(), from, len);
 		self
 			.steps
 			.extend_from_slice(&self.old_steps[from as usize..(from + len) as usize]);
@@ -1826,6 +1966,7 @@ impl Plan {
 		std::mem::swap(&mut self.escapes, &mut self.old_escapes);
 		self.items.clear();
 		self.steps.clear();
+		self.dependencies.walk(reuse);
 		self.escapes.clear();
 		self.moves.clear();
 		self.overflowed = false;
@@ -1852,7 +1993,7 @@ impl Plan {
 			self.index_steps(doc);
 			return;
 		}
-		self.ctx = Ctx { items: 0, steps: 0, esc: 0, old: reuse.then_some([0; 3]) };
+		self.ctx = Ctx { old: reuse.then_some([0; 3]), ..Ctx::default() };
 		let geo = self.place(doc, root, &look, 0, NO_CLIP, &mut rec.slots);
 		self.recs.insert(root, rec);
 		self.context(doc, root, geo, reuse);
@@ -1878,6 +2019,7 @@ impl Plan {
 			None
 		};
 		let at = [items - self.ctx.items, steps - self.ctx.steps, esc - self.ctx.esc];
+		rec.enclosing = self.ctx.node;
 		if let Some([oi, os, oe]) = old
 			&& self.mark_of(node).is_none()
 		{
@@ -1973,7 +2115,10 @@ impl Plan {
 		let flow = old.map(|[i, s, e]| [i + rec.flow, s, e]);
 		rec.by_node = geo;
 		self.recs.insert(node, rec);
-		let outside = std::mem::replace(&mut self.ctx, Ctx { items, steps, esc, old });
+		let outside = std::mem::replace(
+			&mut self.ctx,
+			Ctx { node: Some(node), items, steps, esc, old },
+		);
 		self.items.push(Item::Box { node, geo, run: 0, fold });
 
 		let mut lists = self.lists.pop().unwrap_or_default();
@@ -2125,6 +2270,7 @@ impl Plan {
 		let mut rec = prev.unwrap_or_else(|| Rec::new(sig));
 		rec.sig = sig;
 		rec.boxed = false;
+		rec.enclosing = None;
 		if look.none {
 			rec.by_node = NONE;
 			self.recs.insert(node, rec);
@@ -2372,6 +2518,11 @@ mod tests {
 		let mut fresh = Plan::default();
 		fresh.build(doc);
 		assert!(plan.same(&fresh), "the cached paint order differs from a fresh one");
+		for (at, item) in plan.items.iter().enumerate() {
+			if let Item::Push { node, .. } = *item {
+				assert_eq!(plan.push(node), Some(at), "cached layer offset for {node:?}");
+			}
+		}
 		([plan.builds, plan.patches], plan.visits)
 	}
 
@@ -2390,6 +2541,39 @@ mod tests {
 					crate::paint::hit::hit_in(doc, &fresh, x, y),
 					"hit at ({x}, {y})",
 				);
+			}
+		}
+	}
+
+	/// Recording an already local-space context does not change its order;
+	/// a folded or identity transform still needs a space when recorded.
+	#[test]
+	fn fragment_changes_replay_while_the_transform_keeps_its_space() {
+		use crate::retention::Recording;
+
+		let mut doc = Document::new();
+		let body = doc.body();
+		let node = doc.create(Tag::Div);
+		doc.append(body, node);
+		doc.style(node).text(P::Transform, "rotate(15deg)");
+		doc.update(0.0);
+		let (initial, _) = cached(&doc);
+		let order = |doc: &Document| doc.paint.order.plan.borrow().items_id;
+		let items = order(&doc);
+		for recording in [Recording::Fragment, Recording::Inline] {
+			doc.set_recording(node, recording);
+			assert_eq!(cached(&doc).0, initial, "{recording:?} replays");
+			assert_eq!(order(&doc), items);
+		}
+		for transform in ["translateX(4px)", "translateX(0px)"] {
+			doc.style(node).text(P::Transform, transform);
+			doc.update(1.0);
+			cached(&doc);
+			for recording in [Recording::Fragment, Recording::Inline] {
+				let before = order(&doc);
+				doc.set_recording(node, recording);
+				cached(&doc);
+				assert_ne!(order(&doc), before, "{transform}: {recording:?} changes space");
 			}
 		}
 	}
@@ -2857,6 +3041,8 @@ mod tests {
 			assert_eq!(now, [built[0], now[1]], "card {i}: no rebuild");
 			assert!(walked <= 8, "card {i}: walked {walked} boxes");
 			assert!(copied >= 150, "card {i}: copied only {copied} parts");
+			let linked = doc.paint.order.plan.borrow().indexed;
+			assert!(linked <= 16, "card {i}: linked {linked} steps, not the reused ones");
 			// Streaming text into it changes no decision: the order replays.
 			let line = *doc.children(c).last().unwrap();
 			doc.set_text(line, "streamed text");
@@ -2870,6 +3056,8 @@ mod tests {
 		doc.update(200.0);
 		let (_, [walked, _]) = cached(&doc);
 		assert!(walked <= 8, "walked {walked} boxes");
+		doc.set_scroll(log, 0.0, 200.0);
+		same_geometry_and_hits(&doc);
 	}
 
 	/// Random DOM, class, `z-index` and `position` changes to a tree of
