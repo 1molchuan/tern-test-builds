@@ -3,8 +3,9 @@
    ring, rounded on top; the status row right before it (`.sf-tray-head`) is its header on the
    same face, a hairline between. What omp docks between the tray and the composer (its queue)
    shows above the header instead (`.sf-tray-low` below), so the tray always joins the composer;
-   without a composer at all (`.closed`) it closes on its own bottom. 64px cards in a 76px row over a 3px scrubber that maps
-   every card when they overflow (`.over`); the closer look's 152px panel opens between the
+   without a composer at all (`.closed`) it closes on its own bottom. 64px cards that meet the
+   composer; when they overflow (`.over`) a 12px lane under them holds a 3px scrubber that maps
+   every card; the closer look's 152px panel opens between the
    header and the cards (`.peek`), the tray growing upward. The chat skins (omp-chat-*.css) set
    its width and margins on their dock lines. */
 .sf-dock {
@@ -369,10 +370,11 @@
 	}
 
 	/* ---------- the cards row */
+	/* the cards meet the composer; only cards that overflow get the scrubber's 12px lane under them */
 	.sf-tray-cards {
 		position: relative;
 		flex: none;
-		height: 76px;
+		height: 64px;
 		overflow: hidden;
 		box-shadow: inset 0 1px 0 var(--l1);
 		transition:
@@ -670,6 +672,9 @@
 		bottom: 0;
 		height: 12px;
 		visibility: hidden;
+	}
+	&.over .sf-tray-cards {
+		height: 76px;
 	}
 	&.over .sf-tray-scrub {
 		visibility: visible;

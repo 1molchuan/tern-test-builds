@@ -201,7 +201,8 @@ pub const CARDS_OUT_MS: f64 = 900.0;
 pub const HOLD_MS: f64 = 600.0;
 /// What the transcript keeps under the tray (CSS px).
 pub const TRANSCRIPT: f32 = 200.0;
-/// The full tray's height with its header (CSS px).
+/// The most the full tray takes with its header: its cards and, when they
+/// overflow, the scrubber's lane (CSS px).
 pub const FULL_H: f32 = 102.0;
 /// The row tier's height with its header (CSS px).
 pub const ROW_H: f32 = 54.0;
