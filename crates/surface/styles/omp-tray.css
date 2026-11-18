@@ -358,13 +358,65 @@
 		position: relative;
 		display: flex;
 		height: 64px;
+		/* the MAIN bar's lane: the cards share what is left */
+		margin-left: 20px;
 		overflow-x: auto;
 		overflow-y: hidden;
 		scroll-snap-type: x mandatory;
 		scrollbar-width: none;
-		&:focus-visible {
+		&:focus {
 			outline: none;
 		}
+	}
+	/* the MAIN bar (tray.rs `main_bar`): 20px at the row's left, never scrolling, a hairline
+	   before the first card, MAIN reading bottom to top. On the main session it marks where you
+	   are, quiet; while you view a subagent (.live) it is the way back */
+	.sf-tray-main {
+		position: absolute;
+		left: 0;
+		top: 0;
+		z-index: 2;
+		display: grid;
+		place-items: center;
+		width: 20px;
+		height: 64px;
+		padding: 0;
+		border: 0;
+		border-radius: 0;
+		background: none;
+		box-shadow: inset -1px 0 0 var(--l1);
+		font: 600 9px/1 var(--sans);
+		letter-spacing: 0.14em;
+		text-transform: uppercase;
+		color: var(--t4);
+		cursor: default;
+		transition:
+			background-color 0.12s var(--ease),
+			color 0.12s var(--ease);
+		.sf-tray-main-label {
+			display: block;
+			white-space: nowrap;
+			transform: rotate(-90deg);
+		}
+		&.live {
+			color: var(--t2);
+			cursor: pointer;
+			&:hover {
+				background-color: var(--l1);
+				color: var(--t1);
+				transition: none;
+			}
+			&:active {
+				background-color: var(--l2);
+			}
+		}
+		/* the keyboard's, as a selected card */
+		&.sel {
+			background-color: rgb(from var(--accent) r g b / 6%);
+		}
+	}
+	.sf-tray-cards:has(> .sf-tray-strip:focus) > .sf-tray-main.sel {
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 50%);
 	}
 	&.more-l .sf-tray-strip {
 		mask-image: linear-gradient(90deg, transparent, black 36px);
@@ -474,7 +526,8 @@
 	.sf-tray-card:not([data-look='false']):is(:hover, [aria-selected='true']) > .sf-tray-cue {
 		opacity: 1;
 	}
-	.sf-tray-strip:focus-visible .sf-tray-card[aria-selected='true'] {
+	/* the keyboard's ring, only while the row has the keyboard */
+	.sf-tray-strip:focus .sf-tray-card[aria-selected='true'] {
 		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 50%);
 		&.viewed {
 			box-shadow:
@@ -706,7 +759,7 @@
 			height: 13px;
 		}
 		&.prev {
-			left: 6px;
+			left: 26px;
 			.ico {
 				scale: -1 1;
 			}
@@ -731,7 +784,7 @@
 	   selection; only when the cards overflow */
 	.sf-tray-scrub {
 		position: absolute;
-		left: 13px;
+		left: 33px;
 		right: 12px;
 		bottom: 0;
 		height: 12px;
@@ -870,8 +923,25 @@
 	}
 	.sf-tray-strip {
 		height: 28px;
+		margin-left: 52px;
 		overflow: hidden;
 		mask-image: none;
+	}
+	/* the MAIN bar as a short chip at the line's left */
+	.sf-tray-main {
+		top: 4px;
+		left: 8px;
+		width: auto;
+		height: 20px;
+		padding: 0 7px;
+		border-radius: var(--r-chip);
+		box-shadow: inset 0 0 0 1px var(--l2);
+		font: 600 10.5px/20px var(--sans);
+		letter-spacing: 0.02em;
+		text-transform: none;
+		.sf-tray-main-label {
+			transform: none;
+		}
 	}
 	.sf-tray-card {
 		flex-direction: row;
@@ -880,9 +950,11 @@
 		width: 100%;
 		height: 28px;
 		/* the index keeps the line's end */
-		padding: 0 52px 0 13px;
+		padding: 0 52px 0 6px;
 		background-color: transparent;
-		&:not([aria-selected='true']) {
+		/* the line shows the selection, which stays its card while the MAIN chip has the
+		   keyboard (.line) */
+		&:not(.line) {
 			display: none;
 		}
 		&::before,
@@ -936,7 +1008,7 @@
 		background-color: rgb(from var(--sf-warn) r g b / 7%);
 		box-shadow: inset 0 0 0 1px rgb(from var(--sf-warn) r g b / 26%);
 	}
-	.sf-tray-strip:focus-visible .sf-tray-card[aria-selected='true'] {
+	.sf-tray-strip:focus .sf-tray-card[aria-selected='true'] {
 		background-color: rgb(from var(--accent) r g b / 6%);
 		box-shadow: inset 2px 0 0 var(--accent);
 		&.viewed {
@@ -983,6 +1055,9 @@
 	}
 	&.float-open .sf-tray-float {
 		display: flex;
+	}
+	.sf-tray-main {
+		display: none;
 	}
 }
 /* a quiet tray nobody opened (tray.rs `off`): nothing at all, the dock as without a tray; it opens
@@ -1229,4 +1304,8 @@
 	.sf-col.sf-tray .sf-tray-cards {
 		transition: none;
 	}
+}
+/* the keyboard is in the tray: the composer reads as not focused, no caret */
+.sf-region.sf-dock:has(.sf-tray-strip:focus) .sf-col[data-role^='omp.editor'] .sf-caret {
+	visibility: hidden;
 }

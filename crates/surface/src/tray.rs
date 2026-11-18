@@ -51,8 +51,8 @@
 //! in the row, the closer look open, a scrubber drag) it is theirs. A click
 //! selects.
 //!
-//! Looking closer: a click on a card, or Space on the selection, sends
-//! `tray.peek=<ref>` on the tray node (on the selected card while its
+//! Looking closer: a click on a card (taking the keyboard), or Space on the
+//! selection, sends `tray.peek=<ref>` on the tray node (on the selected card while its
 //! panel shows, `tray.peek=` closes it); when the program answers with an
 //! `omp.tray.peek` child (prop `peek` naming its card) the panel opens
 //! between the header and the cards (`.peek`, the tray growing upward) and
@@ -134,17 +134,41 @@
 //! nothing without agents; a tap sends `agents.open` on the tray node, and
 //! [`crate::agents`] wires its hold and the Main chip as for omp's pill.
 //!
-//! Keyboard: a change of the tray's `focus` prop (never its first value)
-//! moves focus into the row. ←/→ select (Home/End the ends), the row
-//! scrolling to the selection at once ([`Reveal::Step`]: a glide would trail
-//! a held arrow), re-asking for
-//! the closer look while it shows; Space looks closer, ⏎ opens, Esc closes
-//! the closer look, then gives focus back to the composer. omp's ←← bumps
-//! `focus`: it brings the keyboard here, and again while here changes
-//! nothing (← on the first card stays there). Nothing in the tray opens
-//! omp's agents hub but the phone's chip. Every other key goes on to the
-//! program as from its composer, focus going back there
-//! ([`crate::View::tray_focused`]).
+//! MAIN bar (`button.sf-tray-main[.live][.sel]` before the strip, outside
+//! it: it never scrolls and the cards' width is the strip's): `MAIN` read
+//! bottom to top in the full tier, a short `Main` chip at the one-line
+//! tier's left, nothing in the dots tier or on the phone. While the user
+//! views a subagent (`.live`, [`Tray::backable`]) a click runs the viewing
+//! header's `omp.composer.exit` click action on that node, as the header's
+//! own way back does ([`back_to_main`]); on the main session it says where
+//! the user is (disabled, `aria-current`) and a click does nothing.
+//!
+//! Keyboard: the keyboard is in the composer or in the row, and the row's
+//! selection carries the keyboard's ring only while the row has it (CSS
+//! `:focus`). It comes in ([`enter`]) on the viewed agent's card, else the
+//! first, in every tier: on ←← from the host (Tern detects it,
+//! [`enter_keys`]) or on a change of the tray's `focus` prop (never its
+//! first value; one while the row has the keyboard changes nothing). A
+//! click that opens a closer look also brings it in on that card. In the
+//! row the navigation keys are the tray's, never the program's: ←/→ select
+//! (Home/End the ends), the row scrolling to the selection at once
+//! ([`Reveal::Step`]: a glide would trail a held arrow), the open look
+//! following the selection; while the user views a subagent the MAIN bar is
+//! the row's first slot, ⏎ on it going back to the main session. ↑ does
+//! nothing and ↓ goes back to the composer (in the done card's list they
+//! walk its rows); Tab and ⇧Tab go back to the composer; Space looks closer
+//! at a card that has a look the pane can show, and closes it again, never
+//! opening anything; ⏎ opens and hands the keyboard back to the composer
+//! ([`hand_back`]), so the agent opened takes what is typed and a sheet
+//! omp opens takes the keyboard itself (⏎ on the done card opens its list,
+//! the keyboard staying for its rows); Esc closes the look, then goes back
+//! to the composer, folding cards the user opened ([`fold`]). A plain
+//! Escape the host gets while a look shows closes it ([`close_look`]), and
+//! one within [`ESC_ECHO_MS`] of an Escape the tray took is dropped
+//! ([`echoes_escape`]) rather than interrupt the program's turn. Text,
+//! Backspace and chords go on to the program as from its composer, focus
+//! going back there ([`crate::View::tray_focused`]). Nothing in the tray
+//! opens omp's agents hub but the phone's chip.
 
 use serde_json::{Value, json};
 use stencil_term::{Document, Kind, Node};
@@ -177,8 +201,9 @@ pub const BRIEF_W: f32 = 216.0;
 /// same name beside a 3-cell clock needs 183 with the gear.
 pub const BARE_W: f32 = 188.0;
 
-/// The narrowest card (CSS px).
-pub const MIN_CARD: f32 = 176.0;
+/// The narrowest card (CSS px): four share a 720px column beside the MAIN
+/// bar.
+pub const MIN_CARD: f32 = 172.0;
 /// The widest lone card (CSS px).
 pub const LONE: f32 = 360.0;
 /// Under this row width (CSS px) a page holds one card.
@@ -218,6 +243,10 @@ pub const TRANSCRIPT: f32 = 200.0;
 pub const FULL_H: f32 = 102.0;
 /// The row tier's height with its header (CSS px).
 pub const ROW_H: f32 = 54.0;
+/// How soon (ms) after an Escape the tray took a second one is dropped:
+/// three quick Escapes to get out of a look, then the row, then the
+/// composer would otherwise reach the program and interrupt its turn.
+pub const ESC_ECHO_MS: f64 = 350.0;
 /// How long (ms) the dots tier's card stays after the pointer left.
 const FLOAT_GRACE_MS: f64 = 280.0;
 /// The most dots the dots tier draws before its `…`.
@@ -283,6 +312,9 @@ struct Dom {
 	/// The phone's chip and its label.
 	chip:  NodeId,
 	label: NodeId,
+	/// The MAIN bar at the left of the cards: the way back to the main
+	/// session while the user views a subagent.
+	main:  NodeId,
 }
 
 /// How much of the tray a pane has room for ([`fit`]): `room = pane −
@@ -427,6 +459,13 @@ pub struct Tray {
 	eye:         Option<NodeId>,
 	/// The dock, whose `.sf-tray-viewed` hides the viewing header.
 	dock:        Option<NodeId>,
+	/// The viewing header's way back: its exit node and click action.
+	exit:        Option<(String, String)>,
+	/// The keyboard is on the MAIN bar instead of a card ([`Tray::backable`]).
+	on_main:     bool,
+	/// When the tray last took an Escape (ms): one right after it is
+	/// dropped ([`ESC_ECHO_MS`]).
+	esc_at:      Option<f64>,
 	/// What the cards' first lines give up ([`Squeeze`]), and the clocks
 	/// shown in one unit for it ([`clocks`]).
 	squeeze:     Squeeze,
@@ -528,6 +567,12 @@ impl Tray {
 		} else {
 			Tier::Dots
 		}
+	}
+
+	/// Whether the MAIN bar is the way back: the user views a subagent and
+	/// its header has an exit.
+	const fn backable(&self) -> bool {
+		self.viewing.is_some() && self.exit.is_some()
 	}
 
 	/// The viewed agent's card ([`Tray::viewing`]).
@@ -743,7 +788,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	apply(ui, t);
 	if ask && shown {
-		take_focus(ui, t);
+		enter(ui, t);
 	} else if !shown && t.focused(ui) {
 		give_back(ui, t);
 	}
@@ -794,18 +839,32 @@ fn find_role<'d>(doc: &'d Document, node: &'d Node, role: &str) -> Option<&'d No
 	})
 }
 
-/// The agent omp shows while the user views a subagent: the text of the
-/// viewing header's (`omp.composer.focus`) `omp.composer.agent` in
-/// `composer`, and whether the header names levels between it and the
-/// main session (`omp.composer.crumb`).
-fn viewing(doc: &Document, composer: Option<&Node>) -> (Option<String>, bool) {
+/// What omp's viewing header (`omp.composer.focus`) says ([`viewing`]).
+#[derive(Default)]
+struct Header {
+	/// The agent shown: its `omp.composer.agent`'s text.
+	agent:  Option<String>,
+	/// It names levels between the agent and the main session
+	/// (`omp.composer.crumb`).
+	nested: bool,
+	/// Its way back (`omp.composer.exit`): the node and its click action.
+	exit:   Option<(String, String)>,
+}
+
+/// What the viewing header in `composer` says while the user views a
+/// subagent; nothing on the main session.
+fn viewing(doc: &Document, composer: Option<&Node>) -> Header {
 	let Some(header) = composer.and_then(|c| find_role(doc, c, "omp.composer.focus")) else {
-		return (None, false);
+		return Header::default();
 	};
 	let agent = find_role(doc, header, "omp.composer.agent")
 		.map(|a| crate::text::plain(&Props(a.props()).spans_or_text()))
 		.filter(|a| !a.is_empty());
-	(agent, find_role(doc, header, "omp.composer.crumb").is_some())
+	let exit = find_role(doc, header, "omp.composer.exit").and_then(|n| {
+		let act = Props(n.props()).obj("actions")?.str("click")?;
+		Some((n.id().to_owned(), act.to_owned()))
+	});
+	Header { agent, nested: find_role(doc, header, "omp.composer.crumb").is_some(), exit }
 }
 
 /// Whether element `el` draws a node of role `role`.
@@ -965,6 +1024,14 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 	ui.add_class(el, Tier::Full.class());
 	let peek = div(ui, el, "sf-tray-peek", Tag::Div);
 	let cards = div(ui, el, "sf-tray-cards", Tag::Div);
+	// Before the strip, outside it: it never scrolls, and the cards' width
+	// is the strip's.
+	let main = div(ui, cards, "sf-tray-main", Tag::Button);
+	ui.set_attr(main, "tabindex", "-1");
+	ui.set_attr(main, "id", format!("sf-tray-main-{id}"));
+	ui.set_attr(main, "aria-label", "Main session");
+	let main_label = div(ui, main, "sf-tray-main-label", Tag::Span);
+	ui.append_text(main_label, "Main");
 	let strip = div(ui, cards, "sf-tray-strip", Tag::Div);
 	ui.set_attr(strip, "role", "listbox");
 	ui.set_attr(strip, "tabindex", "0");
@@ -1004,7 +1071,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 	ui.append(dots, more);
 	let float = div(ui, el, "sf-tray-float", Tag::Div);
 	let hint = div(ui, float, "sf-tray-hint", Tag::Div);
-	ui.append_text(hint, "Click to open · ←/→ to move");
+	ui.append_text(hint, "⏎ open · esc back");
 	let chip = div(ui, el, "sf-tray-chip", Tag::Button);
 	ui.add_class(chip, "ag-chip");
 	ui.add_class(chip, "tp-press");
@@ -1045,6 +1112,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 		};
 		ev.stop();
 		let asks = click(st, ui, &key, card);
+		opening(st, ui, &key, &asks);
 		send(st, &key, asks);
 	});
 	// A card's menu (a secondary press, a finger's long press): its actions,
@@ -1078,7 +1146,9 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 			Some(c.r#ref.clone())
 		});
 		if let Some(r) = r {
-			send(st, &key, vec![Ask::Open(r)]);
+			let asks = vec![Ask::Open(r)];
+			opening(st, ui, &key, &asks);
+			send(st, &key, asks);
 		}
 	});
 	let key = id.to_owned();
@@ -1209,11 +1279,13 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 		open_cards(ui, t, dot);
 	});
 	let key = id.to_owned();
-	cx.on(float, EventKind::Click, move |st, _ui, ev| {
+	cx.on(float, EventKind::Click, move |st, ui, ev| {
 		ev.stop();
 		let r = tray_mut(st, &key).and_then(|t| t.sel_index().map(|i| t.cards[i].r#ref.clone()));
 		if let Some(r) = r {
-			send(st, &key, vec![Ask::Open(r)]);
+			let asks = vec![Ask::Open(r)];
+			opening(st, ui, &key, &asks);
+			send(st, &key, asks);
 		}
 	});
 	// The phone's chip opens the agents hub.
@@ -1221,6 +1293,13 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 	cx.on(chip, EventKind::Click, move |st, _ui, ev| {
 		ev.stop();
 		send(st, &key, vec![Ask::Hub]);
+	});
+	// The MAIN bar goes back to the main session while the user views a
+	// subagent; on the main session it only says where they are.
+	let key = id.to_owned();
+	cx.on(main, EventKind::Click, move |st, ui, ev| {
+		ev.stop();
+		back_to_main(st, ui, &key, ev);
 	});
 	Dom {
 		root: el,
@@ -1239,6 +1318,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 		float,
 		chip,
 		label,
+		main,
 	}
 }
 
@@ -1330,13 +1410,31 @@ fn click<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, card: NodeId) -> 
 	}
 	let panel = t.dom.as_ref().map(|d| d.peek);
 	if panel.is_none_or(|p| fits(ui, regions, p)) {
+		// The look it opens is the keyboard's: Esc closes it, the arrows
+		// move along the row.
+		t.on_main = false;
+		take_focus(ui, t);
 		vec![Ask::Peek(c.r#ref)]
 	} else {
 		vec![Ask::Open(c.r#ref)]
 	}
 }
 
-/// The row's keys (see the module docs); the rest go on unhandled.
+/// What the keyboard does after one of the row's keys ([`keydown`]).
+enum Then {
+	/// It stays in the row.
+	Stay,
+	/// It goes back to the composer ([`hand_back`]).
+	HandBack,
+	/// It goes back, and cards the user opened fold ([`fold`]).
+	Fold,
+	/// The MAIN bar's way back runs ([`back_to_main`]).
+	Main,
+}
+
+/// The row's keys (see the module docs): the navigation keys are the
+/// tray's, never the program's; the rest (text, Backspace, chords) go on
+/// unhandled, as from the composer.
 fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event) -> Vec<Ask> {
 	let Some(press) = ev.key_press() else {
 		return Vec::new();
@@ -1351,17 +1449,23 @@ fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event)
 	};
 	let n = t.cards.len();
 	let at = t.sel_index();
-	let line = t.tier != Tier::Full;
-	let key = match press.key {
-		Key::Up if line => Key::Left,
-		Key::Down if line => Key::Right,
-		k => k,
-	};
 	let rows = t.done_rows.len();
-	let asks = match key {
-		// The done card's closer look: ↑/↓ move along its finished agents,
-		// ⏎ opens the one the keyboard is on.
-		Key::Up | Key::Down if !line && rows > 0 => {
+	// The MAIN bar is part of the row while it is the way back.
+	let main = t.backable() && t.tier != Tier::Dots;
+	let on_main = main && t.on_main;
+	let key = press.key;
+	let (asks, then) = match key {
+		Key::Escape => {
+			t.esc_at = Some(ev.time);
+			if t.open.is_some() {
+				(vec![Ask::Peek(String::new())], Then::Stay)
+			} else {
+				(Vec::new(), Then::Fold)
+			}
+		},
+		// The done card's list: ↑/↓ walk its finished agents, ⏎ opens the
+		// one the keyboard is on.
+		Key::Up | Key::Down if rows > 0 && t.tier == Tier::Full => {
 			let to = match (key, t.done_at) {
 				(Key::Down, Some(i)) => (i + 1).min(rows - 1),
 				(Key::Up, Some(i)) => i.saturating_sub(1),
@@ -1371,12 +1475,15 @@ fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event)
 			t.done_at = Some(to);
 			mark_done(ui, t);
 			ui.scroll_into_view(t.done_rows[to].0, ScrollBlock::Nearest);
-			Vec::new()
+			(Vec::new(), Then::Stay)
 		},
 		Key::Enter if rows > 0 && t.done_at.is_some() => {
-			vec![Ask::Open(t.done_rows[t.done_at.unwrap_or(0)].1.clone())]
+			let r = t.done_rows[t.done_at.unwrap_or(0)].1.clone();
+			(vec![Ask::Open(r)], Then::HandBack)
 		},
-		Key::Space if line && n > 0 => vec![Ask::Open(t.cards[at.unwrap_or(0)].r#ref.clone())],
+		Key::Up => (Vec::new(), Then::Stay),
+		Key::Down | Key::Tab => (Vec::new(), Then::HandBack),
+		Key::Enter if on_main => (Vec::new(), Then::Main),
 		// The dots tier moves along its dots, the card floating over each.
 		Key::Left | Key::Right | Key::Home | Key::End if t.tier == Tier::Dots => {
 			let path: Vec<usize> = t.dotted.iter().map(|&(_, i)| i).collect();
@@ -1391,68 +1498,114 @@ fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event)
 				t.sel = Some(t.cards[path[to]].id.clone());
 				draw(ui, t);
 			}
-			Vec::new()
+			(Vec::new(), Then::Stay)
 		},
 		Key::Left | Key::Right | Key::Home | Key::End if n > 0 => {
-			let at = at.unwrap_or(0);
+			// Slots left to right, the MAIN bar first while it is in the row.
+			let first = usize::from(!main);
+			let slot = if on_main { 0 } else { at.unwrap_or(0) + 1 };
 			let to = match key {
-				Key::Left => at.saturating_sub(1),
-				Key::Right => (at + 1).min(n - 1),
-				Key::Home => 0,
-				_ => n - 1,
+				Key::Left => slot.saturating_sub(1).max(first),
+				Key::Right => (slot + 1).min(n),
+				Key::Home => first,
+				_ => n,
 			};
-			select(ui, t, to, Reveal::Step);
-			// The open look follows the selection; onto a card without one,
-			// it closes.
-			let c = &t.cards[to];
-			match &t.open {
-				Some(open) if *open != c.id && c.look => vec![Ask::Peek(c.r#ref.clone())],
-				Some(open) if *open != c.id => vec![Ask::Peek(String::new())],
+			let look = t.open.clone();
+			if to == 0 {
+				t.on_main = true;
+				draw(ui, t);
+				// The bar has no look: an open one closes.
+				let asks: Vec<Ask> = look.map(|_| Ask::Peek(String::new())).into_iter().collect();
+				(asks, Then::Stay)
+			} else {
+				t.on_main = false;
+				select(ui, t, to - 1, Reveal::Step);
+				// The open look follows the selection; onto a card without one,
+				// it closes.
+				let c = &t.cards[to - 1];
+				let asks = match look {
+					Some(open) if open != c.id && c.look => vec![Ask::Peek(c.r#ref.clone())],
+					Some(open) if open != c.id => vec![Ask::Peek(String::new())],
+					_ => Vec::new(),
+				};
+				(asks, Then::Stay)
+			}
+		},
+		// Space looks closer at a card that has a look the pane can show,
+		// and closes it again; it never opens anything.
+		Key::Space => {
+			let c = at.filter(|_| !on_main).map(|i| t.cards[i].clone());
+			let asks = match c {
+				Some(c) if t.open.as_deref() == Some(&c.id) => vec![Ask::Peek(String::new())],
+				Some(c)
+					if c.look
+						&& t.tier == Tier::Full
+						&& t.dom.as_ref().is_none_or(|d| fits(ui, regions, d.peek)) =>
+				{
+					vec![Ask::Peek(c.r#ref)]
+				},
 				_ => Vec::new(),
-			}
+			};
+			(asks, Then::Stay)
 		},
-		Key::Space if n > 0 => {
-			let c = t.cards[at.unwrap_or(0)].clone();
-			if !c.look {
-				// Nothing to look closer at: the card stays selected.
-				Vec::new()
-			} else if t.open.as_deref() == Some(&c.id) {
-				vec![Ask::Peek(String::new())]
-			} else if t.dom.as_ref().is_none_or(|d| fits(ui, regions, d.peek)) {
-				vec![Ask::Peek(c.r#ref)]
-			} else {
-				vec![Ask::Open(c.r#ref)]
-			}
+		// The done card has no agent to open: ⏎ looks closer, as a click,
+		// the keyboard staying for its rows.
+		Key::Enter if n > 0 && !on_main && t.cards[at.unwrap_or(0)].r#ref == "done" => {
+			(vec![Ask::Peek(String::from("done"))], Then::Stay)
 		},
-		// The done card has no agent to open: ⏎ looks closer, as a click.
-		Key::Enter if n > 0 && t.cards[at.unwrap_or(0)].r#ref == "done" => {
-			vec![Ask::Peek(String::from("done"))]
-		},
-		Key::Enter if n > 0 => vec![Ask::Open(t.cards[at.unwrap_or(0)].r#ref.clone())],
-		Key::Escape => {
-			if t.open.is_some() {
-				vec![Ask::Peek(String::new())]
-			} else {
-				give_back(ui, t);
-				// Cards the user opened fold at once, unless under the pointer.
-				if t.opened && !t.hover.iter().any(|&h| h) {
-					t.opened = false;
-					t.close_at = None;
-					apply(ui, t);
-				}
-				if t.focused(ui) {
-					// Nowhere to go back to: the host focuses the composer.
-					ui.blur();
-					st.out.push(Output::Compose);
-				}
-				Vec::new()
-			}
+		Key::Enter if n > 0 && !on_main => {
+			(vec![Ask::Open(t.cards[at.unwrap_or(0)].r#ref.clone())], Then::HandBack)
 		},
 		_ => return Vec::new(),
 	};
 	ev.prevent();
 	ev.stop();
+	match then {
+		Then::Stay => {},
+		Then::HandBack => hand_back(st, ui, id),
+		Then::Fold => {
+			hand_back(st, ui, id);
+			fold(st, ui, id);
+		},
+		Then::Main => {
+			back_to_main(st, ui, id, ev);
+		},
+	}
 	asks
+}
+
+/// The keyboard leaves the row for the composer (Esc, ↓, Tab, an item
+/// opened): back where it was before the row took it, else the host
+/// focuses the composer. Cards the user opened then fold as the holds say
+/// ([`tick`]), or at once ([`fold`]).
+fn hand_back<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
+	let Some(t) = tray_mut(st, id) else { return };
+	t.on_main = false;
+	give_back(ui, t);
+	if t.focused(ui) {
+		ui.blur();
+		st.out.push(Output::Compose);
+	}
+}
+
+/// Cards the user opened fold at once (Esc), unless under the pointer.
+fn fold<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
+	let Some(t) = tray_mut(st, id) else { return };
+	if t.opened && !t.hover.iter().any(|&h| h) {
+		t.opened = false;
+		t.close_at = None;
+		apply(ui, t);
+	}
+}
+
+/// A click opening an item (`asks` has a `tray.open`) hands the keyboard
+/// back to the composer if the row had it, as ⏎ does: the agent opened
+/// takes what is typed, a sheet omp opens takes the keyboard itself.
+fn opening<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, asks: &[Ask]) {
+	let open = asks.iter().any(|a| matches!(a, Ask::Open(_)));
+	if open && tray_mut(st, id).is_some_and(|t| t.focused(ui)) {
+		hand_back(st, ui, id);
+	}
 }
 
 /// Sends `asks` on tray `id` for a listening program.
@@ -1731,14 +1884,23 @@ fn sync_segs<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 /// docs).
 fn draw<A: 'static>(ui: &mut Ui<A>, t: &Tray) {
 	let Some(d) = t.dom.as_ref() else { return };
-	let sel = t.sel_index();
+	let on_main = t.on_main && t.backable();
+	let sel = t.sel_index().filter(|_| !on_main);
 	let viewed = t.viewed_card();
+	main_bar(ui, t, d.main, on_main);
 	for (i, c) in t.cards.iter().enumerate() {
 		ui.set_attr(c.el, "aria-selected", if Some(i) == sel { "true" } else { "false" });
+		ui.toggle_class(c.el, "line", Some(i) == t.sel_index());
 		ui.toggle_class(c.el, "viewed", Some(i) == viewed);
 	}
 	match sel {
 		Some(i) => ui.set_attr(d.strip, "aria-activedescendant", card_dom_id(&t.cards[i].id)),
+		None if on_main => {
+			let main = ui.attr(d.main, "id").and_then(|v| v.text()).map(|v| v.into_owned());
+			if let Some(main) = main {
+				ui.set_attr(d.strip, "aria-activedescendant", main);
+			}
+		},
 		None => ui.remove_attr(d.strip, "aria-activedescendant"),
 	}
 	ui.toggle_class(d.root, "peek", t.open.is_some());
@@ -1755,6 +1917,43 @@ fn draw<A: 'static>(ui: &mut Ui<A>, t: &Tray) {
 	}
 	seat(ui, t, sel);
 	window(ui, t);
+}
+
+/// The MAIN bar `main` (see the module docs): the way back while the user
+/// views a subagent (`.live`, titled; `.sel` while the keyboard is on it,
+/// `on_main`), else where they are (`aria-current`, disabled).
+fn main_bar<A: 'static>(ui: &mut Ui<A>, t: &Tray, main: NodeId, on_main: bool) {
+	let back = t.backable();
+	ui.toggle_class(main, "live", back);
+	ui.toggle_class(main, "sel", on_main);
+	if back {
+		ui.set_attr(main, "title", "Back to Main · Esc");
+		ui.remove_attr(main, "aria-disabled");
+		ui.remove_attr(main, "aria-current");
+	} else {
+		ui.remove_attr(main, "title");
+		ui.set_attr(main, "aria-disabled", "true");
+		ui.set_attr(main, "aria-current", "true");
+	}
+}
+
+/// Goes back to the main session from the subagent the user views, as the
+/// viewing header's exit does: its own click action, run on it (`ev` the
+/// press). Nothing on the main session. The keyboard goes to the composer
+/// if the tray had it.
+fn back_to_main<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &Event) -> bool {
+	let Some(t) = tray_mut(st, id) else {
+		return false;
+	};
+	let Some((node, act)) = t.exit.clone().filter(|_| t.backable()) else {
+		return false;
+	};
+	t.on_main = false;
+	if t.focused(ui) {
+		hand_back(st, ui, id);
+	}
+	crate::view::run_action(st, ui, &node, &act, ev);
+	true
 }
 
 /// The dots tier's floating card: while the pointer rests on a dot, or the
@@ -1879,7 +2078,21 @@ fn window<A: 'static>(ui: &mut Ui<A>, t: &Tray) {
 	}
 }
 
-/// Moves keyboard focus into the row, remembering where it was.
+/// The keyboard comes into the row (←←, omp's `focus` bump, the dots'
+/// `+N`): on the viewed agent's card, else the first, in every tier (the
+/// dots tier's first dot when that card has none). A row that has the
+/// keyboard already keeps its place.
+fn enter<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
+	if !t.focused(ui) {
+		t.on_main = false;
+		t.sel = t.rest_card();
+	}
+	take_focus(ui, t);
+	draw(ui, t);
+}
+
+/// Moves keyboard focus into the row on the selection, remembering where
+/// it was.
 fn take_focus<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 	let Some(d) = t.dom.as_ref() else { return };
 	let (root, strip) = (d.root, d.strip);
@@ -2189,10 +2402,14 @@ fn open_cards<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, sel: Option<usize>) {
 		t.close_at = None;
 	}
 	apply(ui, t);
-	if let Some(i) = sel.filter(|&i| i < t.cards.len()) {
-		t.sel = Some(t.cards[i].id.clone());
+	match sel.filter(|&i| i < t.cards.len()) {
+		Some(i) => {
+			t.on_main = false;
+			t.sel = Some(t.cards[i].id.clone());
+			take_focus(ui, t);
+		},
+		None => enter(ui, t),
 	}
-	take_focus(ui, t);
 	draw(ui, t);
 }
 
@@ -2304,7 +2521,7 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let mut changed = false;
 	// The agent omp shows: viewing it holds the cards open (opening them
 	// when it starts) and marks its card ([`mark`]).
-	let (agent, nested) = viewing(doc, crate::view::composer_node(cx.st, doc));
+	let Header { agent, nested, exit } = viewing(doc, crate::view::composer_node(cx.st, doc));
 	let hid = cx.ui.has_class(dock, "sf-tray-viewed");
 	let now = cx.ui.now;
 	let mut off = false;
@@ -2322,8 +2539,16 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 			t.close_at = Some(now + HOLD_MS);
 			cx.ui.wake_at(now + HOLD_MS);
 		}
+		let was = t.backable();
 		t.viewing = agent;
 		t.nested = nested;
+		t.exit = exit;
+		if !t.backable() {
+			t.on_main = false;
+		}
+		if t.backable() != was {
+			draw(cx.ui, t);
+		}
 		apply(cx.ui, t);
 		off = t.off();
 	}
@@ -2586,6 +2811,73 @@ pub fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64>
 	}
 	due(rest(ui, t, now));
 	next
+}
+
+/// The drawn tray of the view, if it has one.
+fn tray_of(st: &State) -> Option<&Tray> {
+	st.nodes.get(st.tray.as_deref()?)?.get::<Tray>()
+}
+
+/// Whether ←← (or omp's `focus` bump) can bring the keyboard into the
+/// view's tray: it has cards, shown as cards, as dots or quiet out of
+/// sight, and the host is no phone.
+pub fn enterable<A: 'static>(st: &State, ui: &Ui<A>) -> bool {
+	tray_of(st).is_some_and(|t| {
+		!t.phone
+			&& !t.cards.is_empty()
+			&& t.dom.as_ref().is_some_and(|d| !ui.has_class(d.root, "sf-hidden"))
+	})
+}
+
+/// ←← from the host: the cards come in as omp's `focus` bump brings them,
+/// with the keyboard on the viewed agent's card, else the first; whether
+/// the tray took it ([`enterable`]).
+pub fn enter_keys<A: 'static>(st: &mut State, ui: &mut Ui<A>) -> bool {
+	if !enterable(st, ui) {
+		return false;
+	}
+	let Some(id) = st.tray.clone() else {
+		return false;
+	};
+	let Some(t) = tray_mut(st, &id) else {
+		return false;
+	};
+	if !t.wants && !t.opened {
+		t.opened = true;
+		t.close_at = None;
+	}
+	apply(ui, t);
+	enter(ui, t);
+	true
+}
+
+/// Whether the tray shows a closer look, which a plain Escape closes
+/// wherever the keyboard is ([`close_look`]).
+pub fn look_open(st: &State) -> bool {
+	tray_of(st).is_some_and(|t| t.open.is_some())
+}
+
+/// Closes the tray's closer look (Escape from outside the tray), `now` the
+/// Escape's time; whether one was open.
+pub fn close_look(st: &mut State, now: f64) -> bool {
+	let Some(id) = st.tray.clone() else {
+		return false;
+	};
+	let Some(t) = tray_mut(st, &id).filter(|t| t.open.is_some()) else {
+		return false;
+	};
+	t.esc_at = Some(now);
+	send(st, &id, vec![Ask::Peek(String::new())]);
+	true
+}
+
+/// Whether a plain Escape at `time` follows one the tray took (closing a
+/// look, leaving the row) within [`ESC_ECHO_MS`]: the host drops it rather
+/// than let it reach the program, where it would interrupt a turn.
+pub fn echoes_escape(st: &State, time: f64) -> bool {
+	tray_of(st)
+		.and_then(|t| t.esc_at)
+		.is_some_and(|at| (0.0..ESC_ECHO_MS).contains(&(time - at)))
 }
 
 /// Whether keyboard focus is in tray `id`'s row.

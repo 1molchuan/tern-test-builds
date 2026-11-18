@@ -256,12 +256,15 @@ fn keys_in_the_row_select_look_closer_open_and_step_back() {
 		[act("tray.peek", "b")],
 		"the open look follows the selection"
 	);
-	assert_eq!(key(&mut p, Key::Enter), [act("tray.open", "b")]);
 	assert_eq!(key(&mut p, Key::Escape), [act("tray.peek", "")], "Esc closes the look first");
 	p.frame(json!([["del", "tray.peek"], ["set", "tray", {"peek": null}]]));
 	p.sync();
 	assert_eq!(key(&mut p, Key::Escape), [] as [Value; 0]);
 	assert_eq!(p.app.ui.focused(), editor, "then the keyboard goes back to the composer");
+	bump(&mut p, 2);
+	key(&mut p, Key::Right);
+	assert_eq!(key(&mut p, Key::Enter), [act("tray.open", "b")]);
+	assert_eq!(p.app.ui.focused(), editor, "opening hands the keyboard to the composer");
 }
 
 #[test]
@@ -611,8 +614,9 @@ fn on_one_line_a_click_and_the_arrows_open_and_roll_through_the_cards() {
 	room(&mut p, 60.0);
 	assert_eq!(click(&mut p, "a"), [act("tray.open", "a")], "a click opens, no closer look");
 	bump(&mut p, 1);
-	key(&mut p, Key::Down);
-	assert_eq!(selected(&p).as_deref(), Some("b"));
+	key(&mut p, Key::Right);
+	assert_eq!(selected(&p).as_deref(), Some("b"), "the same keys as at full height");
+	assert_eq!(key(&mut p, Key::Space), [] as [Value; 0], "Space opens nothing");
 	assert_eq!(key(&mut p, Key::Enter), [act("tray.open", "b")]);
 }
 
@@ -1133,9 +1137,10 @@ fn timed_pane(n: usize, width: f32) -> Pane {
 
 #[test]
 fn narrow_cards_give_up_their_clocks_second_unit_and_the_gear_before_the_name() {
-	// Two cards share 720px; on 528px three a page, each at the narrowest.
+	// Two cards share 720px; beside the 20px MAIN bar three a page, each at
+	// the narrowest.
 	let mut wide = timed_pane(2, 720.0);
-	let mut tight = timed_pane(6, 3.0 * tray::MIN_CARD);
+	let mut tight = timed_pane(6, 3.0 * tray::MIN_CARD + 20.0);
 	let text = |p: &Pane, id: &str| p.app.ui.text_content(p.el(id).expect("drawn"));
 	let width = |p: &mut Pane, id: &str| {
 		let el = p.el(id).expect("drawn");
@@ -1208,4 +1213,199 @@ fn the_cards_keep_omps_order_whoever_acted_last() {
 		later(&mut p, 2_000.0);
 	}
 	assert_eq!(selected(&p).as_deref(), Some("a"), "the line does not follow the latest agent");
+}
+
+/// The MAIN bar.
+fn main_bar(p: &Pane) -> NodeId {
+	p.app.ui.query_all(".sf-tray-main").expect("selector")[0]
+}
+
+#[test]
+fn the_main_bar_goes_back_to_the_main_session_only_while_viewing_a_subagent() {
+	let mut p = four();
+	room(&mut p, 400.0);
+	let bar = main_bar(&p);
+	p.click(bar);
+	p.sync();
+	assert!(events(&mut p).is_empty(), "on the main session it only says where you are");
+	let ui = &p.app.ui;
+	assert_eq!(ui.attr(bar, "aria-label").and_then(|v| v.text()).as_deref(), Some("Main session"));
+	assert_eq!(ui.attr(bar, "aria-disabled").and_then(|v| v.text()).as_deref(), Some("true"));
+	let boxes = |p: &mut Pane| -> Vec<[f32; 4]> {
+		["a", "b", "c", "d"]
+			.map(|id| {
+				let el = p.el(id).expect("card");
+				let r = p.app.ui.rect(el);
+				[r.x, r.y, r.w, r.h]
+			})
+			.to_vec()
+	};
+	let before = boxes(&mut p);
+	view(&mut p, "c", &[]);
+	assert_eq!(boxes(&mut p), before, "the cards stay where they were");
+	let title = p
+		.app
+		.ui
+		.attr(bar, "title")
+		.and_then(|v| v.text())
+		.map(|v| v.into_owned());
+	assert_eq!(title.as_deref(), Some("Back to Main · Esc"));
+	p.click(bar);
+	p.sync();
+	assert_eq!(events(&mut p), [
+		json!({"ev": "action", "id": "n.focus.exit", "act": "focus:Main", "sf": "s1"})
+	]);
+}
+
+#[test]
+fn the_cards_share_the_row_beside_the_main_bar() {
+	let mut p = four();
+	room(&mut p, 400.0);
+	let bar = p.app.ui.rect(main_bar(&p));
+	let row = p.app.ui.rect(strip(&p));
+	assert!((row.x - (bar.x + bar.w)).abs() < 0.5, "the cards after the bar: {bar:?} {row:?}");
+	let a = p.el("a").expect("card a");
+	let card = p.app.ui.rect(a).w;
+	assert!((4.0 * card - row.w).abs() < 1.0, "four cards share the row: {card} of {}", row.w);
+}
+
+/// Presses `key` with Shift at the focused element and syncs; returns what
+/// it sent.
+fn shifted(p: &mut Pane, key: Key) -> Vec<Value> {
+	let mods = Modifiers { shift: true, ..Modifiers::default() };
+	p.app.ui.update(p.now);
+	Ui::handle_input(&mut p.app, InputEvent::KeyDown {
+		key,
+		mods,
+		repeat: false,
+		physical: stencil_ui::Physical::default(),
+	});
+	Ui::handle_input(&mut p.app, InputEvent::KeyUp {
+		key,
+		mods,
+		physical: stencil_ui::Physical::default(),
+	});
+	p.sync();
+	events(p)
+}
+
+#[test]
+fn space_only_ever_looks_closer() {
+	let mut p = four();
+	no_look(&mut p, "b");
+	room(&mut p, 400.0);
+	bump(&mut p, 1);
+	key(&mut p, Key::Right);
+	assert_eq!(key(&mut p, Key::Space), [] as [Value; 0], "no look: nothing");
+	key(&mut p, Key::Right);
+	assert_eq!(key(&mut p, Key::Space), [act("tray.peek", "c")]);
+}
+
+#[test]
+fn entering_the_dots_starts_on_the_first_dot_every_time() {
+	let mut p = pane_with(json!({"role": "omp.tray", "main": "working"}), &FOUR);
+	room(&mut p, tray::ROW_H - 1.0);
+	bump(&mut p, 1);
+	assert_eq!(tier(&p), "tier-dots");
+	assert_eq!(selected(&p).as_deref(), Some("a"), "the first card, on its dot");
+	key(&mut p, Key::Right);
+	key(&mut p, Key::Escape);
+	bump(&mut p, 2);
+	assert_eq!(selected(&p).as_deref(), Some("a"), "not where the keyboard was");
+}
+
+#[test]
+fn the_row_keeps_the_navigation_keys_and_gives_the_keyboard_back_on_down_and_tab() {
+	let mut p = four();
+	room(&mut p, 400.0);
+	let editor = p.app.ui.focused();
+	bump(&mut p, 1);
+	key(&mut p, Key::Right);
+	assert_eq!(key(&mut p, Key::Up), [] as [Value; 0]);
+	assert_eq!(p.app.ui.focused(), Some(strip(&p)), "↑ does nothing");
+	assert_eq!(selected(&p).as_deref(), Some("b"));
+	key(&mut p, Key::Down);
+	assert_eq!(p.app.ui.focused(), editor, "↓ goes back to the composer");
+	bump(&mut p, 2);
+	key(&mut p, Key::Tab);
+	assert_eq!(p.app.ui.focused(), editor, "Tab goes back to the composer");
+	bump(&mut p, 3);
+	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
+	shifted(&mut p, Key::Tab);
+	assert_eq!(p.app.ui.focused(), editor, "and ⇧Tab");
+}
+
+#[test]
+fn the_keyboard_enters_on_the_viewed_agents_card_and_reaches_main_from_the_first() {
+	let mut p = four();
+	room(&mut p, 400.0);
+	let editor = p.app.ui.focused();
+	bump(&mut p, 1);
+	key(&mut p, Key::Left);
+	assert_eq!(selected(&p).as_deref(), Some("a"), "on the main session ← stops at the first card");
+	key(&mut p, Key::Escape);
+	view(&mut p, "c", &[]);
+	later(&mut p, tray::REST_MS * 2.0);
+	bump(&mut p, 2);
+	assert_eq!(selected(&p).as_deref(), Some("c"), "it starts on the viewed agent's card");
+	key(&mut p, Key::Home);
+	assert_eq!(selected(&p), None, "the MAIN bar has the keyboard");
+	assert!(p.app.ui.has_class(main_bar(&p), "sel"));
+	key(&mut p, Key::Right);
+	assert_eq!(selected(&p).as_deref(), Some("a"));
+	key(&mut p, Key::Left);
+	assert_eq!(key(&mut p, Key::Enter), [
+		json!({"ev": "action", "id": "n.focus.exit", "act": "focus:Main", "sf": "s1"})
+	]);
+	assert_eq!(p.app.ui.focused(), editor, "the keyboard goes to the composer");
+}
+
+#[test]
+fn a_click_that_opens_a_look_takes_the_keyboard_and_esc_closes_it() {
+	let mut p = four();
+	room(&mut p, 400.0);
+	assert_eq!(click(&mut p, "c"), [act("tray.peek", "c")]);
+	assert_eq!(p.app.ui.focused(), Some(strip(&p)), "the look's keys are the row's");
+	peek(&mut p, "c");
+	assert_eq!(key(&mut p, Key::Escape), [act("tray.peek", "")]);
+	assert!(p.view.echoes_escape(p.now), "an Escape right after is dropped");
+	p.now += tray::ESC_ECHO_MS;
+	assert!(!p.view.echoes_escape(p.now));
+	// From the composer, the host closes the look instead.
+	key(&mut p, Key::Down);
+	assert_ne!(p.app.ui.focused(), Some(strip(&p)));
+	assert!(p.view.look_open());
+	assert!(p.view.close_look(p.now));
+	p.sync();
+	assert_eq!(events(&mut p), [act("tray.peek", "")]);
+}
+
+#[test]
+fn a_sheet_omp_opens_from_the_tray_keeps_the_keyboard() {
+	let mut p = pane(&[("a", "running"), ("j", "running")]);
+	p.frame(json!([["set", "j", {"item": "job"}]]));
+	p.sync();
+	room(&mut p, 400.0);
+	bump(&mut p, 1);
+	key(&mut p, Key::Right);
+	assert_eq!(key(&mut p, Key::Enter), [act("tray.open", "j")]);
+	// omp mounts its jobs sheet and focuses it in the same frame.
+	p.frame(json!([
+		["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [
+			{"id": "sheet.q", "k": "input", "p": {"text": ""}},
+		]}],
+		["focus", "sheet.q"],
+	]));
+	p.sync();
+	let sheet = p.el("sheet.q").expect("sheet drawn");
+	let has = |p: &Pane| {
+		p.app
+			.ui
+			.focused()
+			.is_some_and(|f| p.app.ui.inclusive_ancestors(f).any(|a| a == sheet))
+	};
+	assert!(has(&p), "the sheet has the keyboard");
+	later(&mut p, tray::HOLD_MS * 2.0);
+	later(&mut p, tray::CARDS_OUT_MS * 2.0);
+	assert!(has(&p), "and keeps it as the tray's holds end");
 }

@@ -86,7 +86,7 @@ use stencil_surface::{
 };
 use stencil_term::{RevealAt, SurfaceId, SurfaceMode, Terminal, surface::part};
 use stencil_termview::{Align, Fit, Grid, Target, TermHost};
-use stencil_ui::{Key, KeyPress, Modifiers, NodeId, Ui, ui};
+use stencil_ui::{EventKind, Key, KeyPress, Modifiers, NodeId, Ui, ui};
 use stencil_window::grammar::{Arg, Grammar};
 
 use super::{Tern, fixture::Fixture, lightbox, menus, runs, surface_media};
@@ -1253,6 +1253,27 @@ impl Views {
 		self.mounted.iter().any(|m| m.view.tray_focused(ui))
 	}
 
+	/// Whether a view shows a tray's closer look ([`View::look_open`]).
+	pub fn look_open(&self) -> bool {
+		self.mounted.iter().any(|m| m.view.look_open())
+	}
+
+	/// Closes the views' trays' closer looks ([`View::close_look`]), `now`
+	/// the Escape's time; whether one was open.
+	pub fn close_look(&mut self, now: f64) -> bool {
+		let mut closed = false;
+		for m in &mut self.mounted {
+			closed |= m.view.close_look(now);
+		}
+		closed
+	}
+
+	/// Whether an Escape at `time` follows one a view's tray took
+	/// ([`View::echoes_escape`]).
+	pub fn echoes_escape(&self, time: f64) -> bool {
+		self.mounted.iter().any(|m| m.view.echoes_escape(time))
+	}
+
 	/// Takes the keyboard back from the views' focused web page
 	/// ([`View::blur_web`]); whether one had it.
 	pub fn blur_web(&mut self, ui: &mut Ui<Tern>) -> bool {
@@ -1872,25 +1893,164 @@ pub fn phone_pop(app: &mut Tern, pane: u64, levels: usize) {
 	}
 }
 
-/// Whether the focused pane shows a surface popover, which Escape closes
-/// ([`escape`]) rather than reaching the program.
+/// Whether the focused pane shows a surface popover or a tray's closer
+/// look, which Escape closes ([`escape`]) rather than reaching the program.
 pub fn popover_open(app: &Tern) -> bool {
 	app.session
 		.focus_id()
 		.and_then(|id| app.stage.surfaces(id))
-		.is_some_and(|views| views.popover_open(&app.ui))
+		.is_some_and(|views| views.popover_open(&app.ui) || views.look_open())
 }
 
-/// How soon after a ← a second ← takes omp from a subagent back to its main
-/// session (ms), as omp's own ←← does.
+/// How soon after a ← a second one makes ←← (ms), as omp's own ←← does.
 const LEFT_TAP_MS: f64 = 500.0;
 
+/// The ← taps ←← is made of ([`tray_keys`]), one detector for the main
+/// session and an agent's view: when the ← that may start a pair went down
+/// (event time, ms), and whether ← is held (a down then is an auto-repeat).
+/// Any two ← in a row that are not auto-repeats, under [`LEFT_TAP_MS`]
+/// apart, make ←←; there is no floor and no lockout, so a missed try works
+/// again at once.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LeftTaps {
+	at:   Option<f64>,
+	held: bool,
+}
+
+impl LeftTaps {
+	/// A ← went down at `time`: whether it makes ←← with the one before.
+	/// An auto-repeat never does, and the pair starts over.
+	pub fn down(&mut self, time: f64) -> bool {
+		if self.held {
+			self.at = None;
+			return false;
+		}
+		self.held = true;
+		match self.at.take() {
+			Some(at) if time - at < LEFT_TAP_MS => true,
+			_ => {
+				self.at = Some(time);
+				false
+			},
+		}
+	}
+
+	/// ← came up.
+	pub const fn up(&mut self) {
+		self.held = false;
+	}
+
+	/// Another key went down: the next ← starts a pair.
+	pub const fn other(&mut self) {
+		self.at = None;
+	}
+}
+
+/// Whether the focused pane's live view would take ←← into its tray
+/// ([`View::enters_tray`]).
+fn enters_tray(app: &Tern) -> bool {
+	let Some(id) = app.session.focus_id() else {
+		return false;
+	};
+	let Some(term) = app.session.pane(id).and_then(|p| p.term.as_ref()) else {
+		return false;
+	};
+	let Some(surface) = term.screen().surfaces().live() else {
+		return false;
+	};
+	app.stage
+		.surfaces(id)
+		.and_then(|views| views.live(term))
+		.is_some_and(|view| view.enters_tray(&app.ui, surface))
+}
+
+/// ←← brings the keyboard into the focused pane's tray
+/// ([`View::enter_tray`]); whether it did.
+fn enter_tray(app: &mut Tern) -> bool {
+	let Some(id) = app.session.focus_id() else {
+		return false;
+	};
+	let Tern { session, stage, ui, .. } = app;
+	let Some(term) = session.pane(id).and_then(|p| p.term.as_ref()) else {
+		return false;
+	};
+	let entered = stage
+		.surfaces_mut(id)
+		.and_then(|(_, views)| views.live_mut(term))
+		.is_some_and(|view| view.enter_tray(ui));
+	if entered {
+		app.render();
+	}
+	entered
+}
+
+/// The document's capture-phase key listener for omp's chats, ahead of the
+/// composer's own keys:
+///
+/// - ←← ([`LeftTaps`]) with the composer's draft empty brings the keyboard
+///   into the pane's tray when it has cards, in the main session and in an
+///   agent's view alike: the first ← goes on to omp, the second is Tern's.
+///   Without a tray to enter, in an agent's view, it goes back to the main
+///   session ([`leave_agent`]), omp getting neither ←.
+/// - A plain Escape right after one a tray took ([`View::echoes_escape`])
+///   is dropped when it would reach the program, which it would interrupt.
+pub fn tray_keys(app: &mut Tern, ev: &mut stencil_ui::Event) {
+	let Some(press) = ev.key_press() else {
+		return;
+	};
+	let down = ev.kind == EventKind::KeyDown;
+	let plain = press.mods == Modifiers::default();
+	if press.key == Key::Escape && plain && down && echoed(app, ev.time) {
+		ev.prevent();
+		ev.stop();
+		return;
+	}
+	if press.key != Key::Left || !plain {
+		if down {
+			app.left_taps.other();
+		}
+		return;
+	}
+	if !down {
+		app.left_taps.up();
+		return;
+	}
+	let pair = app.left_taps.down(ev.time);
+	if enters_tray(app) {
+		if pair && enter_tray(app) {
+			ev.prevent();
+			ev.stop();
+		}
+		return;
+	}
+	let escape = KeyPress::new(Key::Escape, Modifiers::default());
+	if !leaves_agent(app, &escape) {
+		return;
+	}
+	ev.prevent();
+	ev.stop();
+	if pair {
+		leave_agent(app, &escape);
+	}
+}
+
+/// Whether a plain Escape at `time` in the focused pane echoes one its tray
+/// took and would now reach the program: the keyboard is neither in the
+/// tray nor on a closer look, which take it themselves.
+fn echoed(app: &Tern, time: f64) -> bool {
+	app.session
+		.focus_id()
+		.and_then(|id| app.stage.surfaces(id))
+		.is_some_and(|views| {
+			views.echoes_escape(time) && !views.tray_focused(&app.ui) && !views.look_open()
+		})
+}
+
 /// Whether `press` is one [`leave_agent`] takes from the focused pane's
-/// program: a plain Escape or ← while omp there shows a subagent with
-/// nothing typed and nothing open over its composer
-/// ([`View::leaves_agent`]).
+/// program: a plain Escape while omp there shows a subagent with nothing
+/// typed and nothing open over its composer ([`View::leaves_agent`]).
 pub fn leaves_agent(app: &Tern, press: &KeyPress) -> bool {
-	if press.mods != Modifiers::default() || !matches!(press.key, Key::Escape | Key::Left) {
+	if press.mods != Modifiers::default() || press.key != Key::Escape {
 		return false;
 	}
 	let Some(id) = app.session.focus_id() else {
@@ -1908,19 +2068,12 @@ pub fn leaves_agent(app: &Tern, press: &KeyPress) -> bool {
 		.is_some_and(|view| view.leaves_agent(&app.ui, surface))
 }
 
-/// Takes `press`, pressed at `time` (ms), when [`leaves_agent`] says so:
-/// Escape, or a second ← within [`LEFT_TAP_MS`] of the first, takes omp
-/// back to its main session through its viewing row's way back
-/// ([`View::pop`]), as `esc main` does; a first ← waits for a second.
-/// The pane's program gets neither key. Whether it took `press`.
-pub fn leave_agent(app: &mut Tern, press: &KeyPress, time: f64) -> bool {
-	let first_left = app.agent_left.take();
+/// Takes `press` when [`leaves_agent`] says so: omp goes back to its main
+/// session through its viewing row's way back ([`View::pop`]), as
+/// `esc main` does, the program getting no key. Whether it took `press`.
+pub fn leave_agent(app: &mut Tern, press: &KeyPress) -> bool {
 	if !leaves_agent(app, press) {
 		return false;
-	}
-	if press.key == Key::Left && first_left.is_none_or(|at| time - at >= LEFT_TAP_MS) {
-		app.agent_left = Some(time);
-		return true;
 	}
 	let Some(id) = app.session.focus_id() else {
 		return false;
@@ -1942,6 +2095,48 @@ pub fn leave_agent(app: &mut Tern, press: &KeyPress, time: f64) -> bool {
 	popped
 }
 
+#[cfg(test)]
+mod left_taps {
+	use super::LeftTaps;
+
+	/// Whether ← pressed and released at each of `times` (ms) makes ←← on the
+	/// last press.
+	fn pair(times: &[f64]) -> bool {
+		let mut taps = LeftTaps::default();
+		let mut last = false;
+		for &t in times {
+			last = taps.down(t);
+			taps.up();
+		}
+		last
+	}
+
+	#[test]
+	fn two_taps_under_half_a_second_apart_make_left_left() {
+		assert!(pair(&[0.0, 20.0]), "no floor");
+		assert!(pair(&[0.0, 150.0]));
+		assert!(pair(&[0.0, 450.0]));
+		assert!(!pair(&[0.0, 600.0]));
+		// A missed try works again at once: the second ← of the slow pair
+		// starts the next.
+		assert!(pair(&[0.0, 600.0, 750.0]));
+		// The ← after a pair starts a new one.
+		assert!(!pair(&[0.0, 100.0, 200.0]));
+	}
+
+	#[test]
+	fn an_auto_repeat_or_another_key_between_never_makes_left_left() {
+		let mut taps = LeftTaps::default();
+		assert!(!taps.down(0.0));
+		assert!(!taps.down(30.0), "held: an auto-repeat");
+		taps.up();
+		assert!(!taps.down(100.0), "the repeat started the pair over");
+		taps.up();
+		taps.other();
+		assert!(!taps.down(200.0), "another key between");
+	}
+}
+
 /// Escape closes the focused pane's open surface popovers; whether any was
 /// open.
 pub fn escape(app: &mut Tern) -> bool {
@@ -1949,9 +2144,13 @@ pub fn escape(app: &mut Tern) -> bool {
 		return false;
 	};
 	let Tern { ui, stage, .. } = app;
-	let closed = stage
-		.surfaces_mut(id)
-		.is_some_and(|(_, views)| views.dismiss(ui));
+	let now = ui.now;
+	let closed = stage.surfaces_mut(id).is_some_and(|(_, views)| {
+		// A tray's closer look closes from anywhere, never interrupting the
+		// program as its own Escape would.
+		let look = views.close_look(now);
+		views.dismiss(ui) || look
+	});
 	if closed {
 		app.render();
 	}

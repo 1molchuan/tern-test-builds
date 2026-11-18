@@ -445,10 +445,8 @@ pub struct Tern {
 	pub sequence:       keys::Sequence,
 	/// The modifier taps under way (⌘ twice asks Carly).
 	pub taps:           keys::Taps,
-	/// When a ← that may take omp from a subagent back to its main session
-	/// was pressed (event time, ms): a second soon after does
-	/// ([`surface::leave_agent`]).
-	pub agent_left:     Option<f64>,
+	/// The ← taps omp's ←← is made of ([`surface::tray_keys`]).
+	pub left_taps:      surface::LeftTaps,
 	/// ⌘Q or the window asked to quit.
 	pub quit:           bool,
 	/// The running world command's real-time state.
@@ -734,7 +732,7 @@ impl Tern {
 			menus: menus::Menus::default(),
 			sequence: keys::Sequence::default(),
 			taps: keys::Taps::default(),
-			agent_left: None,
+			left_taps: surface::LeftTaps::default(),
 			quit: false,
 			#[cfg(not(target_arch = "wasm32"))]
 			script: world::Script::default(),

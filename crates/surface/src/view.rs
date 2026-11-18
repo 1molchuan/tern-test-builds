@@ -3221,7 +3221,11 @@ impl View {
 			return false;
 		}
 		let st = self.st.borrow();
-		if list_at_caret(ui, &st) || kinds::work::popover_open(&st, ui) {
+		// A tray's closer look takes the Escape first ([`View::close_look`]).
+		if list_at_caret(ui, &st)
+			|| kinds::work::popover_open(&st, ui)
+			|| crate::tray::look_open(&st)
+		{
 			return false;
 		}
 		let dock = st.regions[1];
@@ -3325,6 +3329,57 @@ impl View {
 	/// which the host gives the keyboard back to.
 	pub fn tray_focused<A: 'static>(&self, ui: &Ui<A>) -> bool {
 		crate::tray::focused(&self.st.borrow(), ui)
+	}
+
+	/// Whether ←← from the composer brings the keyboard into the view's
+	/// tray ([`crate::tray::enterable`]): it has cards, the dock's composer
+	/// has the keyboard with nothing typed (blanks count as nothing) and
+	/// nothing is open over it.
+	pub fn enters_tray<A: 'static>(&self, ui: &Ui<A>, surface: &Surface) -> bool {
+		let doc = surface.doc();
+		let layered = doc
+			.get("layer")
+			.is_some_and(|layer| doc.children(layer).any(|n| n.kind() != Kind::Toast));
+		let st = self.st.borrow();
+		if layered
+			|| !crate::tray::enterable(&st, ui)
+			|| crate::tray::focused(&st, ui)
+			|| list_at_caret(ui, &st)
+		{
+			return false;
+		}
+		let dock = st.regions[1];
+		focused_editor(&st).is_some_and(|m| {
+			m.kind == Kind::Editor
+				&& ui.contains(m.el)
+				&& ui.ancestors(m.el).any(|a| a == dock)
+				&& kinds::editor::is_blank(ui, m)
+		})
+	}
+
+	/// ←← from the host: brings the tray's cards in with the keyboard on
+	/// them ([`crate::tray::enter_keys`]); whether it did.
+	pub fn enter_tray<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+		crate::tray::enter_keys(&mut self.st.borrow_mut(), ui)
+	}
+
+	/// Whether the tray shows a closer look, which a plain Escape closes
+	/// wherever the keyboard is ([`View::close_look`]).
+	pub fn look_open(&self) -> bool {
+		crate::tray::look_open(&self.st.borrow())
+	}
+
+	/// Closes the tray's closer look (an Escape at `now` outside the tray);
+	/// whether one was open.
+	pub fn close_look(&mut self, now: f64) -> bool {
+		crate::tray::close_look(&mut self.st.borrow_mut(), now)
+	}
+
+	/// Whether a plain Escape at `time` comes right after one the tray took
+	/// ([`crate::tray::ESC_ECHO_MS`]): the host drops it instead of passing
+	/// it to the program.
+	pub fn echoes_escape(&self, time: f64) -> bool {
+		crate::tray::echoes_escape(&self.st.borrow(), time)
 	}
 
 	/// Whether one of the view's `doc` nodes is being edited with focus in

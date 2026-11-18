@@ -701,6 +701,9 @@ pub fn install(app: &mut Tern) {
 	app.ui.on_capture(body, EventKind::PointerDown, interrupt);
 	app.ui.on_capture(body, EventKind::KeyDown, follow_numbers);
 	app.ui.on_capture(body, EventKind::KeyUp, follow_numbers);
+	// omp's ←← and Escape echoes, ahead of the composer's own keys.
+	app.ui.on_capture(body, EventKind::KeyDown, super::surface::tray_keys);
+	app.ui.on_capture(body, EventKind::KeyUp, super::surface::tray_keys);
 }
 
 /// The document's capture-phase key listener: shows or hides the tabs'
@@ -855,9 +858,10 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 			return;
 		}
 	}
-	// omp's way back from a subagent (Esc, ←← on an empty draft), taken
-	// here so it never depends on the keys reaching omp as it reads them.
-	if super::surface::leave_agent(app, &press, ev.time) {
+	// omp's way back from a subagent (Esc on an empty draft; ←← is
+	// `surface::tray_keys`'), taken here so it never depends on the keys
+	// reaching omp as it reads them.
+	if super::surface::leave_agent(app, &press) {
 		ev.prevent();
 		ev.stop();
 		return;
