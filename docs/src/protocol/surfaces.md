@@ -296,11 +296,12 @@ row of cards joined to the top of the composer, one per piece of running
 work (omp's subagents and background jobs). You send the data and the
 words; Tern owns how they show: the cards' widths and paging, scrolling,
 the selection and keyboard movement; the cards show in the order you send
-them. Send it right after
-the dock's status row (`role:"omp.hud.activity"`), which becomes the tray's
-header, and give it `hidden:true` while it has no cards. Whatever you dock
-between the tray and the composer (a queue of pending messages) shows above
-the status row, so the tray always joins the composer.
+them. Send it right after the dock's status row (`role:"omp.hud.activity"`),
+which floats above the tray as it does with no tray, and give it
+`hidden:true` while it has no cards. Whatever you dock between the tray and
+the composer (a queue of pending messages) shows between the status row and
+the tray, so the tray always joins the composer. The composer's context
+line rides the tray's top edge while the tray shows cards.
 
 The tray shows its cards while your main agent waits on its agents or jobs,
 or has yielded (`main`: `waiting` or `idle`, or no `main`); while it works

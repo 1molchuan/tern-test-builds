@@ -695,16 +695,6 @@
 .sf-chat-reader [data-role='omp.hud.activity'] > [data-role='omp.hud.todo'] {
 	margin-right: 42px;
 }
-/* the tray's header (omp-tray.css): the status row on the tray's face, flush on its padding */
-.sf-chat-reader .sf-row[data-role='omp.hud.activity'].sf-tray-head {
-	margin-bottom: 0;
-	> [data-role='omp.hud.todo'] {
-		margin-right: 0;
-	}
-	.sf-row[data-role='omp.working'] {
-		padding: 0;
-	}
-}
 .sf-chat-reader .sf-row:is([data-role='omp.working'], [data-role='omp.hint.retry']) {
 	height: 26px;
 	padding: 0 2px;

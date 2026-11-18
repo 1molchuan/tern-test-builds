@@ -1,15 +1,14 @@
 /* omp's tray (tray.rs, host feature `tray`): a row of live cards, one per running subagent and
    background job, tucked 16px behind the composer on a quieter face than its glass, a hairline
-   ring, rounded on top; the status row right before it (`.sf-tray-head`) is its header on the
-   same face, a hairline between. What omp docks between the tray and the composer (its queue)
-   shows above the header instead (`.sf-tray-low` below), so the tray always joins the composer;
-   without a composer at all (`.closed`) it closes on its own bottom. 64px cards that meet the
-   composer; when they overflow (`.over`) a 12px lane under them holds a 3px scrubber that maps
-   every card; the closer look's 152px panel opens between the
-   header and the cards (`.peek`), the tray growing upward. The chat skins (omp-chat-*.css) set
-   its width and margins on their dock lines. */
+   ring, rounded on top. The status row before it floats above it, as with no tray. What omp
+   docks between the tray and the composer (its queue) shows above the tray instead, under the
+   status row (`.sf-tray-low` below), so the tray always joins the composer; without a composer
+   at all (`.closed`) it closes on its own bottom. 64px cards that meet the composer; when they
+   overflow (`.over`) a 12px lane under them holds a 3px scrubber that maps every card; the
+   closer look's 152px panel opens over the cards (`.peek`), the tray growing upward. The chat
+   skins (omp-chat-*.css) set its width and margins on their dock lines. */
 .sf-dock {
-	/* the header, the tray and the composer with what follows it come after the rest (tray.rs) */
+	/* the tray and the composer with what follows it come after the rest (tray.rs) */
 	> .sf-tray-low {
 		order: 1;
 	}
@@ -19,8 +18,7 @@
 }
 
 /* a status sets --sf-tray-st, the color of its dot, segment and label dot */
-.sf-tray [data-status],
-.sf-tray-head [data-status] {
+.sf-tray [data-status] {
 	--sf-tray-st: var(--t4);
 	&[data-status='running'] {
 		--sf-tray-st: var(--accent);
@@ -33,37 +31,15 @@
 	}
 }
 
-/* ---------- the header: the status row on the tray's face */
-.sf-row[data-role='omp.hud.activity'].sf-tray-head {
-	min-height: 26px;
-	height: 26px;
-	margin-bottom: 0;
-	padding: 0 8px 0 13px;
-	gap: 8px;
-	border-radius: 16px 16px 0 0;
-	background-color: var(--sf-tray-face);
-	box-shadow:
-		inset 1px 1px 0 var(--sf-tray-ring),
-		inset -1px 0 0 var(--sf-tray-ring);
-	font: 12.5px/16px var(--sans);
-	white-space: nowrap;
-	transition:
-		background-color 0.18s var(--ease),
-		box-shadow 0.18s var(--ease);
-	[data-role='omp.working'] {
-		padding: 0;
-	}
-	> [data-role='omp.hud.todo'] {
-		margin-right: 0;
-	}
-	/* something docked right above (a queue): room for the context line's labels over the top */
-	&.sf-tray-under {
-		margin-top: 12px;
-	}
+/* a status row omp sends empty (a quiet tray, the main agent idle) holds nothing but the tray's
+   dots, which are not omp's children: it still shows, where a childless row takes no box */
+.sf-row[data-role='omp.hud.activity'].sf-void.sf-tray-dotted {
+	display: flex !important;
 }
-/* the status row as a tray's header, joined or not: the status words never go below 9ch; the
-   todo's label gives way first, then (tray.rs: .sf-tray-n640 by its width) it goes */
-.sf-row[data-role='omp.hud.activity']:is(.sf-tray-head, .sf-tray-dotted) {
+
+/* the status row carrying the tray's dots: the status words never go below 9ch; the todo's
+   label gives way first, then (tray.rs: .sf-tray-n640 by its width) it goes */
+.sf-row[data-role='omp.hud.activity'].sf-tray-dotted {
 	> .sf-col[data-role='omp.hud.status'] {
 		flex: 1 1 0;
 		min-width: 9ch;
@@ -92,10 +68,9 @@
 }
 
 /* ---------- the composer's context line rides the tray (tray.rs `ride`): while the tray shows it
-   lies along the top of the tray's header, inside its corners, instead of the composer's top
-   edge, which the tray covers (and the edge tier's bar takes). The dock says how far up and in;
-   the line follows each frame of the tray's height change. Its share and window labels sit in
-   the dock's clear band over the header, clear of its text */
+   lies along the tray's top edge, inside its corners, instead of the composer's top edge, which
+   the tray covers. The dock says how far up and in; the line follows each frame of the tray's
+   height change. Its share and window labels sit in the 12px clear band over the tray */
 .sf-region.sf-dock.sf-tray-ctx .sf-col[data-role^='omp.editor'] > .sf-meter[data-role='omp.composer.context'] {
 	top: calc(-12px - var(--sf-tray-lift, 0px));
 	left: var(--sf-tray-ctx-l, 22px);
@@ -124,29 +99,19 @@
 	transition:
 		padding-bottom 0.18s var(--out),
 		margin-bottom 0.18s var(--out),
+		margin-top 0.18s var(--out),
 		background-color 0.18s var(--ease),
 		box-shadow 0.18s var(--ease);
-	/* joined to its header, flush over the dock's gap: the header has the top */
-	&.headed {
-		margin-top: -4px;
-		border-radius: 0;
-		box-shadow:
-			inset 1px 0 0 var(--sf-tray-ring),
-			inset -1px 0 0 var(--sf-tray-ring);
+	/* something shows right above (the status row, a queue): with the dock's gap and the row's
+	   own 4px, the 12px the context line's labels take over the tray's top edge (tray.rs) */
+	&.under {
+		margin-top: 4px;
 	}
-	/* a queue between it and the composer: closed on its own */
+	/* without a composer under it: closed on its own */
 	&.closed {
 		margin-bottom: 8px;
 		padding-bottom: 0;
-		border-radius: 0 0 16px 16px;
-		box-shadow:
-			inset 1px 0 0 var(--sf-tray-ring),
-			inset -1px 0 0 var(--sf-tray-ring),
-			inset 0 -1px 0 var(--sf-tray-ring);
-		&:not(.headed) {
-			border-radius: 16px;
-			box-shadow: inset 0 0 0 1px var(--sf-tray-ring);
-		}
+		border-radius: 16px;
 	}
 
 	/* ---------- the closer look's panel */
@@ -349,10 +314,13 @@
 		flex: none;
 		height: 64px;
 		overflow: hidden;
-		box-shadow: inset 0 1px 0 var(--l1);
 		transition:
 			height 0.18s var(--out),
 			opacity 0.18s var(--ease);
+	}
+	/* under the closer look's panel, a hairline between them */
+	&.peek .sf-tray-cards {
+		box-shadow: inset 0 1px 0 var(--l1);
 	}
 	.sf-tray-strip {
 		position: relative;
@@ -463,17 +431,9 @@
 		&:active {
 			background-color: var(--l2);
 		}
+		/* the selection is its tint alone: the box's top edge is the context line's */
 		&[aria-selected='true'] {
 			background-color: rgb(from var(--accent) r g b / 6%);
-			&::after {
-				content: '';
-				position: absolute;
-				left: 0;
-				right: 0;
-				top: 0;
-				height: 2px;
-				background: var(--accent);
-			}
 		}
 		&[aria-selected='true']::before,
 		&[aria-selected='true'] + .sf-tray-card::before {
@@ -1045,6 +1005,7 @@
    waits (hollow) or failed (red), failed first; at most 8, then `…`. Resting on a dot floats
    its card over the status row (the dot ringed), a click opens it */
 .sf-col.sf-tray.tier-dots {
+	margin-top: 0;
 	margin-bottom: -4px;
 	padding-bottom: 0;
 	overflow: visible;

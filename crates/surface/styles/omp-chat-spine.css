@@ -951,23 +951,11 @@
 	margin: 0 var(--sp-side) 8px;
 	padding-left: 40px;
 }
-/* the tray (omp-tray.css) in the rail's column, tucked under the paper; its header the
-   activity line on the tray's face, the working row's spinner still on the rail */
+/* the tray (omp-tray.css) in the rail's column, tucked under the paper; the activity line
+   floats above it as without a tray */
 .sf-chat-spine .sf-col[data-role='omp.tray'] {
 	margin-left: var(--sp-side);
 	margin-right: var(--sp-side);
-}
-.sf-chat-spine .sf-row[data-role='omp.hud.activity'].sf-tray-head {
-	min-height: 28px;
-	height: 28px;
-	margin-bottom: 0;
-	padding: 0 8px 0 0;
-	.sf-row[data-role='omp.working'] {
-		padding-left: 30px;
-	}
-	[data-role='omp.working'] > .sf-spinner {
-		left: 9px;
-	}
 }
 /* the composer's own bottom bar (omp.composer.bar): the same toolbar, in flow */
 .sf-chat-spine .sf-row[data-role='omp.composer.bar'] {

@@ -1,4 +1,4 @@
-# The tray in the Spine and Console chat styles: the three agents and the failing job as in the Reader, its header the style's own activity line on the tray's face (Spine's spinner on the rail, Console's line in the terminal face), the cards tucked under Spine's paper, closed on their own over Console's prompt box; then the closer look at AppleMetal in each.
+# The tray in the Spine and Console chat styles: the three agents and the failing job as in the Reader, the style's own activity line floating above it as without a tray (Spine's spinner on the rail, Console's line in the terminal face), the cards tucked under Spine's paper, closed on their own over Console's prompt box; then the closer look at AppleMetal in each.
 size 1280 800
 ready
 surface-play "goldens/fixtures/omp-tray.jsonl" until 1

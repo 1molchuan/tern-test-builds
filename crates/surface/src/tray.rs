@@ -1,7 +1,8 @@
 //! The tray (host feature `tray`, `docs/src/protocol/surfaces.md#tray`):
 //! omp's running subagents and background jobs as a row of live cards
 //! joined to the top of the composer, one `omp.tray.card` each, under the
-//! dock's status row (`omp.hud.activity`), which becomes its header.
+//! dock's status row (`omp.hud.activity`), which floats above it as with no
+//! tray.
 //!
 //! The program sends the data, the words and the cards' order; the tray
 //! owns how they show: the cards' widths and paging, scrolling, the
@@ -11,17 +12,19 @@
 //! into the panel.
 //!
 //! DOM: `div.sf-col.sf-tray[data-role=omp.tray][.over][.more-l][.more-r]
-//! [.peek][.free][.closed] > [div.sf-tray-peek (the `omp.tray.peek`
+//! [.peek][.free][.closed][.under] > [div.sf-tray-peek (the `omp.tray.peek`
 //! child), div.sf-tray-cards > [div.sf-tray-strip[role=listbox] (the cards,
 //! each `.sf-tray-card[role=option][aria-selected][data-item][data-status]
 //! [.viewed]`), button.sf-tray-chev.prev, button.sf-tray-chev.next,
 //! div.sf-tray-scrub[aria-hidden] > [div.sf-tray-segs > i[data-status]
 //! (.sel, .out, .hov, .viewed)…, div.sf-tray-win], div.sf-tray-tip[.on] >
-//! [span.sf-tray-dot, b, span]]]`. The status row right before it carries
-//! `.sf-tray-head` while the tray shows ([`sync`]): the two read as one
-//! surface. The tray with its header always joins the composer: what omp
-//! docks between the tray and the composer (its queue) shows above the
-//! header instead (the header, the tray, the composer's dock child and what
+//! [span.sf-tray-dot, b, span]]]`. The tray is its own box from its top
+//! (the closer look's panel, else the cards or the one line): the status row
+//! right before it floats above it, as with no tray, and the context line
+//! rides the box's top edge ([`ride`]), `.under` keeping its labels' band
+//! clear of whatever shows above. The tray always joins the composer: what
+//! omp docks between the tray and the composer (its queue) shows above the
+//! tray, under the status row (the tray, the composer's dock child and what
 //! follows it carry `.sf-tray-low`, `order: 1` in the dock's flex column).
 //! `.closed` only without a composer: the tray then closes with its own
 //! bottom radius instead of tucking behind it.
@@ -41,12 +44,13 @@
 //! card's `omp.tray.time`, [`clocks`]), under [`BARE_W`] the tool count
 //! also drops its gear (`.bare`); only then does the name truncate.
 //!
-//! Selection: one card, `aria-selected` (an accent bar on top, a tint). At
+//! Selection: one card, `aria-selected` (a tint, no bar: the box's top edge
+//! is the context line's). At
 //! rest it is the first card (the viewed agent's while the user views one)
 //! and the row is scrolled home ([`Tray::home`]: its start, or that card's
 //! page); while
 //! the user interacts ([`Tray::interacting`]: the pointer over the tray or
-//! its header and [`REST_MS`] after it leaves, a finger on it and
+//! the status row and [`REST_MS`] after it leaves, a finger on it and
 //! [`TOUCH_MS`] after (a press elsewhere ends that at once), keyboard focus
 //! in the row, the closer look open, a scrubber drag) it is theirs. A click
 //! selects.
@@ -55,7 +59,7 @@
 //! selection, sends `tray.peek=<ref>` on the tray node (on the selected card
 //! while its panel shows, `tray.peek=` closes it); when the program answers
 //! with an `omp.tray.peek` child (prop `peek` naming its card) the panel opens
-//! between the header and the cards (`.peek`, the tray growing upward) and
+//! over the cards (`.peek`, the tray growing upward) and
 //! that card is selected. Without [`PEEK_H`] of room above [`ROOM`] px of
 //! transcript the panel stays shut, and a click sends `tray.open` instead.
 //! A double click or ⏎ sends `tray.open=<ref>`. A card with `look: false`
@@ -110,8 +114,8 @@
 //!
 //! Tiers ([`Tier`], [`fit`] on every pass): from the pane's own height,
 //! `room = pane − what the dock holds from the tray down − 200` (the
-//! transcript keeps 200px). `full` (`.tier-full`, `room ≥ 102`) is the
-//! above; `row` (`room ≥ 54`) one 28px line under the header showing the
+//! transcript keeps 200px). `full` (`.tier-full`, `room ≥ 114`) is the
+//! above; `row` (`room ≥ 66`) one 28px line under the status row showing the
 //! selected card's dot, name, `tool · text`, elapsed and its index
 //! (`.sf-tray-idx`), the wheel and ←/→ rolling through the cards, a click
 //! or ⏎ opening; `dots` no tray surface: the
@@ -244,11 +248,14 @@ pub const CARDS_OUT_MS: f64 = 900.0;
 pub const HOLD_MS: f64 = 600.0;
 /// What the transcript keeps under the tray (CSS px).
 pub const TRANSCRIPT: f32 = 200.0;
-/// The most the full tray takes with its header: its cards and, when they
-/// overflow, the scrubber's lane (CSS px).
-pub const FULL_H: f32 = 102.0;
-/// The row tier's height with its header (CSS px).
-pub const ROW_H: f32 = 54.0;
+/// The most the full tier takes over the composer (CSS px): the status row
+/// above the tray (26) with the labels' clear band over the tray's top
+/// edge (12), and the cards (64) with, when they overflow, the scrubber's
+/// lane (12).
+pub const FULL_H: f32 = 114.0;
+/// The same for the one-line tier: the status row and the band, the line
+/// (28).
+pub const ROW_H: f32 = 66.0;
 /// How soon (ms) after an Escape the tray took a second one is dropped:
 /// three quick Escapes to get out of a look, then the row, then the
 /// composer would otherwise reach the program and interrupt its turn.
@@ -328,10 +335,10 @@ struct Dom {
 /// keeps 200).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tier {
-	/// The cards row under the header (`room ≥ 102`).
+	/// The cards row (`room ≥ 114`).
 	#[default]
 	Full,
-	/// One 28px line under the header (`room ≥ 54`).
+	/// One 28px line (`room ≥ 66`).
 	Row,
 	/// A few dots in the status row, the composer as without a tray.
 	Dots,
@@ -403,7 +410,7 @@ pub struct Tray {
 	cw:          f32,
 	/// The cards overflow the row.
 	over:        bool,
-	/// The pointer is over the tray, over its header.
+	/// The pointer is over the tray, over the status row.
 	hover:       [bool; 2],
 	/// When the pointer's interaction ends after it left (ms).
 	resume_at:   f64,
@@ -416,7 +423,7 @@ pub struct Tray {
 	/// The wheel's leftover distance, the card a run of steps is at and when
 	/// its last step came.
 	wheel:       (f32, Option<usize>, f64),
-	/// The header element hooked for hover.
+	/// The status row hooked for hover.
 	head:        Option<NodeId>,
 	/// The selection and the row went back to rest since the last
 	/// interaction.
@@ -1323,7 +1330,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 	}
 }
 
-/// The pointer entered (`on`) or left the tray (`which` 0) or its header
+/// The pointer entered (`on`) or left the tray (`which` 0) or the status row
 /// (1): a mouse over either is an interaction, which lasts [`REST_MS`]
 /// after it left both.
 fn hover<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, which: usize, ev: &Event, on: bool) {
@@ -2197,7 +2204,7 @@ fn size<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
 	} else {
 		w / n as f32
 	};
-	// The header gives way by the tray's width: the todo's label under
+	// The status row gives way by the tray's width: the todo's label under
 	// 640px.
 	if let Some(head) = t.head.filter(|&h| ui.contains(h)) {
 		let width = zoom.local(ui.box_size(head).w);
@@ -2260,14 +2267,14 @@ fn clocks<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
 }
 
 /// The composer's context line rides the tray while it shows: it lies along
-/// the top of the tray's header (the tray's top without one), inside its
-/// corners, instead of the composer's top edge, which the tray covers. In
-/// the dots tier there is no tray to top: it stays on the composer, but
-/// while the cards still fold it keeps to their top, or its labels would
-/// lie over them. The
-/// meter stays omp's node in the composer; the dock carries `.sf-tray-ctx`
-/// and where to draw it, from the composer's box: `--sf-tray-lift` (up to
-/// the header's top), `--sf-tray-ctx-l` and `--sf-tray-ctx-r` (the insets).
+/// the tray's top edge, inside its corners, its labels in the clear band
+/// above (`.under`), instead of the composer's top edge, which the tray
+/// covers. In the dots tier there is no tray to top: it stays on the
+/// composer, but while the cards still fold it keeps to their top, or its
+/// labels would lie over them. The meter stays omp's node in the composer;
+/// the dock carries `.sf-tray-ctx` and where to draw it, from the
+/// composer's box: `--sf-tray-lift` (up to the tray's top), `--sf-tray-ctx-l`
+/// and `--sf-tray-ctx-r` (the insets).
 /// Read on every fit, so the line follows the tray's height as it animates
 /// (a tier change, the closer look).
 fn ride<A: 'static>(ui: &mut Ui<A>, t: &Tray, dock: NodeId, editor: Option<NodeId>) {
@@ -2278,10 +2285,7 @@ fn ride<A: 'static>(ui: &mut Ui<A>, t: &Tray, dock: NodeId, editor: Option<NodeI
 		&& !t.cards.is_empty()
 		&& !ui.has_class(d.root, "sf-hidden")
 		&& ui.node(d.root).layout().has_box;
-	let top = t
-		.head
-		.filter(|&h| ui.contains(h) && ui.has_class(h, "sf-tray-head"))
-		.unwrap_or(d.root);
+	let top = d.root;
 	let Some(editor) = editor.filter(|_| shows) else {
 		unride(ui, dock);
 		return;
@@ -2320,7 +2324,7 @@ fn ride<A: 'static>(ui: &mut Ui<A>, t: &Tray, dock: NodeId, editor: Option<NodeI
 }
 
 /// Takes what a tray that is gone left in the dock: the dock order its
-/// header and composer took, its dots in the status row. Whether any was
+/// tray and composer took, its dots in the status row. Whether any was
 /// there.
 fn unhook<A: 'static>(ui: &mut Ui<A>, dock: NodeId) -> bool {
 	let mut changed = false;
@@ -2339,7 +2343,7 @@ fn unhook<A: 'static>(ui: &mut Ui<A>, dock: NodeId) -> bool {
 				changed = true;
 			}
 		}
-		for class in ["sf-tray-head", "sf-tray-dotted", "sf-tray-under"] {
+		for class in ["sf-tray-dotted"] {
 			if ui.has_class(k, class) {
 				ui.remove_class(k, class);
 				changed = true;
@@ -2444,10 +2448,9 @@ fn apply<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 	mark(ui, t);
 }
 
-/// The status row before the tray as its header: joined (`.sf-tray-head`)
-/// but in the dots tier, which draws its dots in it (`.sf-tray-dotted`);
-/// neither while the tray shows nothing. [`sync`] sets them on every pass;
-/// this keeps them with a tier the clock changes.
+/// The status row before the tray carries the dots tier's dots
+/// (`.sf-tray-dotted`); it is never part of the tray. [`sync`] sets it on
+/// every pass; this keeps it with a tier the clock changes.
 fn style_head<A: 'static>(ui: &mut Ui<A>, t: &Tray) {
 	let (Some(d), Some(head)) = (t.dom.as_ref(), t.head.filter(|&h| ui.contains(h))) else {
 		return;
@@ -2460,9 +2463,7 @@ fn style_head<A: 'static>(ui: &mut Ui<A>, t: &Tray) {
 			.and_then(|i| i.checked_sub(1))
 			.is_some_and(|i| kids[i] == head)
 	});
-	let ours =
-		joined && !t.phone && !t.cards.is_empty() && !ui.has_class(d.root, "sf-hidden");
-	ui.toggle_class(head, "sf-tray-head", ours && t.tier != Tier::Dots);
+	let ours = joined && !t.phone && !t.cards.is_empty() && !ui.has_class(d.root, "sf-hidden");
 	ui.toggle_class(head, "sf-tray-dotted", ours && t.tier == Tier::Dots);
 }
 
@@ -2580,49 +2581,42 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 			.is_some_and(|r| r == HEAD)
 	});
 	let (tier, phone) = tray_mut(cx.st, &id).map_or((Tier::Full, false), |t| (t.tier, t.phone));
+	// The status row floats above the tray as with no tray; in the dots
+	// tier it carries the dots.
 	for &k in &kids {
-		let ours = shown && !phone && Some(k) == head;
-		let on = ours && tier != Tier::Dots;
-		if cx.ui.has_class(k, "sf-tray-head") != on {
-			cx.ui.toggle_class(k, "sf-tray-head", on);
+		let dotted = shown && !phone && Some(k) == head && tier == Tier::Dots;
+		if cx.ui.has_class(k, "sf-tray-dotted") != dotted {
+			cx.ui.toggle_class(k, "sf-tray-dotted", dotted);
 			changed = true;
 		}
-		// The dots tier leaves the header on its own, its dots in it; it
-		// joins again when the pane grows.
-		cx.ui.toggle_class(k, "sf-tray-dotted", ours && !on);
 	}
-	// The tray with its header always joins the composer: what omp docks
-	// between them (its queue) shows above the header instead. The header
-	// (or the tray), the tray, and the composer's child and what follows
-	// it take `order: 1`; the ones in between keep their place before.
-	let low_from = head
-		.or(Some(el))
-		.and_then(|h| kids.iter().position(|&k| k == h));
+	// The tray always joins the composer: what omp docks between them (its
+	// queue) shows above the tray instead, under the status row. The tray,
+	// and the composer's child and what follows it, take `order: 1`; the
+	// ones in between keep their place before.
 	let floor_at = floor.and_then(|f| kids.iter().position(|&k| k == f));
 	let lift = shown && !phone && floor_at.is_some();
 	for (i, &k) in kids.iter().enumerate() {
-		let low = lift
-			&& low_from.is_some_and(|from| i >= from)
-			&& (at.is_some_and(|a| i <= a) || floor_at.is_some_and(|f| i >= f));
+		let low = lift && (at == Some(i) || floor_at.is_some_and(|f| i >= f));
 		if cx.ui.has_class(k, "sf-tray-low") != low {
 			cx.ui.toggle_class(k, "sf-tray-low", low);
 			changed = true;
 		}
 	}
-	// Something docked right above the joined header (a queue): the header
-	// keeps the context line's labels clear of it.
-	if let Some(h) = head {
-		let above = lift
-			&& kids.iter().any(|&k| {
-				!cx.ui.has_class(k, "sf-tray-low")
-					&& !cx.ui.has_class(k, "sf-hidden")
-					&& !cx.ui.has_class(k, "sf-void")
-					&& !cx.ui.children(k).is_empty()
-			});
-		if cx.ui.has_class(h, "sf-tray-under") != above {
-			cx.ui.toggle_class(h, "sf-tray-under", above);
-			changed = true;
-		}
+	// Something showing right above the tray (the status row, a queue):
+	// the tray keeps the context line's labels clear of it (`.under`).
+	let under = lift
+		&& tier != Tier::Dots
+		&& kids.iter().any(|&k| {
+			k != el
+				&& !cx.ui.has_class(k, "sf-tray-low")
+				&& !cx.ui.has_class(k, "sf-hidden")
+				&& !cx.ui.has_class(k, "sf-void")
+				&& !cx.ui.children(k).is_empty()
+		});
+	if cx.ui.has_class(el, "under") != under {
+		cx.ui.toggle_class(el, "under", under);
+		changed = true;
 	}
 	// Without a composer under it the tray closes on its own bottom.
 	let closed = floor.is_none();
@@ -2662,8 +2656,8 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 			None => {},
 		}
 	}
-	cx.ui.toggle_class(el, "headed", shown && head.is_some());
-	// The header's hover counts as the tray's.
+	// The status row's hover counts as the tray's: the pointer on its way
+	// from the cards to the dots or the todo keeps them.
 	let hooked = tray_mut(cx.st, &id).and_then(|t| t.head);
 	if let Some(h) = head
 		&& hooked != Some(h)
