@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Frame rate limit** (Settings › Advanced › Rendering › Frame rate): cap Tern at 120, 60 or 30 frames a second to use less power on fast displays
+
 ### Changed
 
 #### Tabs
