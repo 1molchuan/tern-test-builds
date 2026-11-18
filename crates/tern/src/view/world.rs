@@ -718,7 +718,8 @@ impl scenario::World for World {
 				return Ok(Settle::After(0.0));
 			},
 			Self::RecordStop => {
-				crate::record::stop().map_err(|e| CommandError::Failed(format!("session-record: {e}")))?;
+				crate::record::stop()
+					.map_err(|e| CommandError::Failed(format!("session-record: {e}")))?;
 				return Ok(Settle::After(0.0));
 			},
 			Self::Qol(command) => {

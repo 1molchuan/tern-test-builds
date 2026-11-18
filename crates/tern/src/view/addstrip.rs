@@ -107,12 +107,7 @@ pub fn mount(ui: &mut Ui<Tern>, button: NodeId, icon: IconHandle, strip: NodeId)
 			leave(app);
 		});
 	}
-	AddStrip {
-		button: Some(button),
-		icon: Some(icon),
-		strip: Some(strip),
-		..AddStrip::default()
-	}
+	AddStrip { button: Some(button), icon: Some(icon), strip: Some(strip), ..AddStrip::default() }
 }
 
 /// Whether the strip is out.

@@ -26,12 +26,12 @@ impl Session {
 			.filter_map(|p| {
 				let screen = p.term.as_ref()?.screen();
 				Some(StartPane {
-					id:      p.id,
-					title:   p.label(),
-					cwd:     p.cwd.clone(),
-					cols:    usize::from(screen.cols()),
-					rows:    usize::from(screen.rows()),
-					screen:  screen.save(),
+					id: p.id,
+					title: p.label(),
+					cwd: p.cwd.clone(),
+					cols: usize::from(screen.cols()),
+					rows: usize::from(screen.rows()),
+					screen: screen.save(),
 					history: screen.save_history(),
 				})
 			})

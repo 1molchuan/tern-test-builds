@@ -352,12 +352,17 @@ fn submits_prompt(pane: &Pane, key: TermKey, mods: Mods) -> bool {
 		},
 		_ => false,
 	};
-	send && surfaces.live().filter(|surface| surface.chat()).is_none_or(|surface| {
-		let doc = surface.doc();
-		doc.focus().and_then(|id| doc.get(id)).is_some_and(|field| {
-			matches!(field.kind(), Kind::Editor | Kind::Input) && part::in_prompt_composer(doc, field)
-		})
-	})
+	send
+		&& surfaces
+			.live()
+			.filter(|surface| surface.chat())
+			.is_none_or(|surface| {
+				let doc = surface.doc();
+				doc.focus().and_then(|id| doc.get(id)).is_some_and(|field| {
+					matches!(field.kind(), Kind::Editor | Kind::Input)
+						&& part::in_prompt_composer(doc, field)
+				})
+			})
 }
 
 /// Pane `id`'s program is about to get `sent` at its composer's caret:

@@ -137,29 +137,29 @@ struct Mounted {
 #[derive(Default)]
 pub struct Views {
 	/// Mounted surfaces.
-	mounted: Vec<Mounted>,
+	mounted:  Vec<Mounted>,
 	/// The last settled visible fit for this pane.
-	fit_key: Option<FitKey>,
+	fit_key:  Option<FitKey>,
 	/// What the program was last told: columns, cell size, shown.
-	told:    Option<(u16, (u32, u32), bool)>,
+	told:     Option<(u16, (u32, u32), bool)>,
 	/// Continuous motion or pending fits from the last [`Views::tick`].
 	/// Frames drawn meanwhile run the app ([`Views::frame_pending`]).
 	stepping: bool,
 	/// The media asks of views unmounted in [`Views::sync`] (their
 	/// [`View::unmount`]), which the next [`Views::after_draw`] passes on
 	/// before the mounted views' own.
-	parted:  Vec<Ask>,
+	parted:   Vec<Ask>,
 	/// Whether omp works on a turn ([`working`]), as last found for this
 	/// surface with its dock at this subtree stamp ([`Views::works`]).
-	working: Option<((SurfaceId, Option<u64>), bool)>,
+	working:  Option<((SurfaceId, Option<u64>), bool)>,
 	/// The live inline view's floor, bare row and slot ([`Views::sync`]) as
 	/// last read, with the surface, its document version and the UI
 	/// document's structure generation they were read at: they move only
 	/// with the DOM.
-	docked:  Option<((SurfaceId, u64, u64), [Option<NodeId>; 3])>,
+	docked:   Option<((SurfaceId, u64, u64), [Option<NodeId>; 3])>,
 	/// The last [`HEARD`] events the views sent the program, oldest first:
 	/// the window's `state` shows the focused pane's (`surface_events`).
-	heard:   VecDeque<Value>,
+	heard:    VecDeque<Value>,
 }
 
 /// How many of the events sent to a pane's program [`Views`] keeps for
@@ -1590,7 +1590,8 @@ impl Views {
 		let Some(key) = self.fit_key.take() else {
 			return false;
 		};
-		// A deferred prompt resize still has to reach the program at its deadline.
+		// A deferred prompt resize still has to reach the program at its
+		// deadline.
 		if (live && term.size_untold())
 			|| key.generation != ui.generation()
 			|| key.session != session
@@ -1969,7 +1970,11 @@ pub fn tray_key(app: &mut Tern, ev: &mut stencil_ui::Event) -> bool {
 	let Some(id) = app.session.focus_id() else {
 		return false;
 	};
-	if !app.stage.surfaces(id).is_some_and(|views| views.tray_focused(&app.ui)) {
+	if !app
+		.stage
+		.surfaces(id)
+		.is_some_and(|views| views.tray_focused(&app.ui))
+	{
 		return false;
 	}
 	let (Some(press), Some(tray)) = (ev.key_press(), app.ui.focused()) else {

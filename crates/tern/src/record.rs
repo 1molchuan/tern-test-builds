@@ -22,19 +22,18 @@
 //!   host's slot is its top byte) ([`stencil_term::Screen::save`],
 //!   [`stencil_term::Screen::save_history`]): what the window held then.
 //!   Scrollback the window pages in later arrives in `frames.bin`.
-//! - `frames.bin`: every daemon message, from every host, in order: the
-//!   magic `TRF1`, then per message its time (µs since the start, `u64`), its
-//!   client number (`u64`), its direction (`u8`: 0 from the daemon, 1 to it)
-//!   and its payload's length (`u32`), all little-endian, then the payload:
-//!   a `tern.daemon.Reply` or `Request` protobuf
-//!   ([`crate::daemon::wire`]).
+//! - `frames.bin`: every daemon message, from every host, in order: the magic
+//!   `TRF1`, then per message its time (µs since the start, `u64`), its client
+//!   number (`u64`), its direction (`u8`: 0 from the daemon, 1 to it) and its
+//!   payload's length (`u32`), all little-endian, then the payload: a
+//!   `tern.daemon.Reply` or `Request` protobuf ([`crate::daemon::wire`]).
 //! - `input.jsonl`: every platform event and resize each window got, a JSON
-//!   object per line: `t` (µs), `window`, `injected` (the control channel
-//!   made it), `kind` and its fields; kinds without fields here carry their
-//!   `debug` text.
-//! - `local.jsonl`: what the window measures rather than hears from a
-//!   daemon, a JSON object per line with `t` and `kind`: the widgets'
-//!   meters (`vitals`), usage reports (`usage`), git facts (`git`).
+//!   object per line: `t` (µs), `window`, `injected` (the control channel made
+//!   it), `kind` and its fields; kinds without fields here carry their `debug`
+//!   text.
+//! - `local.jsonl`: what the window measures rather than hears from a daemon, a
+//!   JSON object per line with `t` and `kind`: the widgets' meters (`vitals`),
+//!   usage reports (`usage`), git facts (`git`).
 //!
 //! The recording holds whatever the panes showed and the keys typed,
 //! passwords included.
@@ -144,15 +143,15 @@ pub struct StartPane {
 #[derive(Debug, Clone, Serialize)]
 pub struct Status {
 	/// Its directory.
-	pub dir:     PathBuf,
+	pub dir:    PathBuf,
 	/// Milliseconds since it started.
-	pub ms:      u64,
+	pub ms:     u64,
 	/// Daemon messages so far.
-	pub frames:  u64,
+	pub frames: u64,
 	/// Their payloads' bytes.
-	pub bytes:   u64,
+	pub bytes:  u64,
 	/// Input events and resizes so far.
-	pub inputs:  u64,
+	pub inputs: u64,
 }
 
 /// What the writer thread takes.
@@ -227,7 +226,8 @@ pub fn start(dir: &Path, start: Start) -> Result<(), RecordError> {
 		fs::write(&path, bytes).map_err(|source| RecordError::Write { path, source })
 	};
 	let starts = dir.join("start");
-	fs::create_dir_all(&starts).map_err(|source| RecordError::Write { path: starts.clone(), source })?;
+	fs::create_dir_all(&starts)
+		.map_err(|source| RecordError::Write { path: starts.clone(), source })?;
 	if dir.join("meta.json").exists() {
 		return Err(RecordError::Write {
 			path:   dir.join("meta.json"),
@@ -363,7 +363,9 @@ fn frame(client: u64, out: bool, payload: Vec<u8>) {
 		return;
 	};
 	on.counts.frames.fetch_add(1, Ordering::Relaxed);
-	on.counts.bytes.fetch_add(payload.len() as u64, Ordering::Relaxed);
+	on.counts
+		.bytes
+		.fetch_add(payload.len() as u64, Ordering::Relaxed);
 	let t = micros(on.start, Instant::now());
 	let _ = on.tx.send(Entry::Frame { t, client, out, payload });
 }

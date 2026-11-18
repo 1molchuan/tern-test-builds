@@ -372,7 +372,9 @@ impl SurfaceFacts {
 		let live = surfaces.live();
 		Self {
 			live:      live.map(stencil_term::Surface::key),
-			title:     live.and_then(stencil_term::Surface::title).map(str::to_owned),
+			title:     live
+				.and_then(stencil_term::Surface::title)
+				.map(str::to_owned),
 			app:       surfaces.app().map(str::to_owned),
 			listening: surfaces.listening(),
 			omp:       live.is_some_and(stencil_term::Surface::speaks_omp),
@@ -4826,7 +4828,11 @@ impl Session {
 			}
 			if streamed {
 				let surfaces = term.screen().surfaces();
-				if pane.surface_facts.as_ref().is_some_and(|f| f.holds(surfaces)) {
+				if pane
+					.surface_facts
+					.as_ref()
+					.is_some_and(|f| f.holds(surfaces))
+				{
 					screens = true;
 				} else {
 					pane.surface_facts = Some(SurfaceFacts::of(surfaces));

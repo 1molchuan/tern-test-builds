@@ -1882,7 +1882,8 @@ fn fit_warm(app: &mut Tern, cx: &super::surface::Cx) {
 				profile: &profile,
 				pull: pull.as_ref(),
 			};
-			pane.term
+			pane
+				.term
 				.as_mut()
 				.or(pane.ended.as_mut())
 				.is_none_or(|term| super::surface::refresh_hidden(ui, grid, views, term, &me, cx))
@@ -3537,14 +3538,17 @@ pub fn fit(app: &mut Tern) {
 		let Some(grid) = view.body.grid_mut().filter(|_| visible.contains(&view.id)) else {
 			continue;
 		};
-		let prep = plans.iter().find(|(id, _)| *id == view.id).map(|(_, planned)| {
-			(
-				*planned,
-				composer_place(session, view.id, places),
-				super::runs::here(session, view.id),
-				session.chat_tags(view.id),
-			)
-		});
+		let prep = plans
+			.iter()
+			.find(|(id, _)| *id == view.id)
+			.map(|(_, planned)| {
+				(
+					*planned,
+					composer_place(session, view.id, places),
+					super::runs::here(session, view.id),
+					session.chat_tags(view.id),
+				)
+			});
 		let Some(pane) = session.pane_mut(view.id) else {
 			continue;
 		};

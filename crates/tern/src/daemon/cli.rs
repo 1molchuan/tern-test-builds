@@ -1269,7 +1269,9 @@ fn record(args: &Args, dir: Option<&Path>, stop: bool) -> Result<ExitCode, Fail>
 	let socket = script::socket().ok_or_else(|| {
 		io::Error::new(io::ErrorKind::NotFound, "no directory for the daemon's socket")
 	})?;
-	let key = args.value("--window").map_or_else(script::window, str::to_owned);
+	let key = args
+		.value("--window")
+		.map_or_else(script::window, str::to_owned);
 	let (client, welcome) = Client::connect_as(&socket, ClientKind::Cli, &key)?;
 	if welcome.version < wire::CONTROL_LEVEL {
 		return Err(Fail::Io(io::Error::new(
@@ -1288,7 +1290,8 @@ fn record(args: &Args, dir: Option<&Path>, stop: bool) -> Result<ExitCode, Fail>
 		let why = reply["error"].as_str().unwrap_or("the window refused");
 		Err(Fail::Io(io::Error::other(why.to_owned())))
 	};
-	let recording = |state: &serde_json::Value| state["recording"]["dir"].as_str().map(str::to_owned);
+	let recording =
+		|state: &serde_json::Value| state["recording"]["dir"].as_str().map(str::to_owned);
 	if stop {
 		let dir = recording(&ask("state")?);
 		ask("session-record stop")?;
