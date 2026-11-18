@@ -754,7 +754,9 @@ fn view(p: &mut Pane, agent: &str, crumbs: &[&str]) {
 		kids.push(json!({"id": format!("n.focus.crumb:{c}"), "k": "text", "p": {
 			"role": "omp.composer.crumb", "text": c, "actions": {"click": format!("focus:{c}")}}}));
 	}
-	kids.push(json!({"id": "n.focus.agent", "k": "text", "p": {"role": "omp.composer.agent", "text": agent}}));
+	kids.push(
+		json!({"id": "n.focus.agent", "k": "text", "p": {"role": "omp.composer.agent", "text": agent}}),
+	);
 	kids.push(json!({"id": "n.focus.exit", "k": "row", "p": {"role": "omp.composer.exit",
 		"actions": {"click": "focus:Main"}}, "c": [
 		{"id": "n.focus.exit.label", "k": "text", "p": {"text": "main"}},
@@ -826,7 +828,13 @@ fn the_viewed_agents_card_is_marked_and_stands_in_for_the_viewing_header() {
 	assert_eq!(selected(&p).as_deref(), Some("a"), "the selection rests on it");
 	unview(&mut p);
 	assert_eq!(viewed(&p), None);
-	assert!(p.app.ui.query_all(".sf-tray-viewed").expect("selector").is_empty());
+	assert!(
+		p.app
+			.ui
+			.query_all(".sf-tray-viewed")
+			.expect("selector")
+			.is_empty()
+	);
 }
 
 #[test]
@@ -875,10 +883,11 @@ fn off(p: &Pane) -> bool {
 
 /// A pane of finished cards, the tray quiet, omp's main agent `main`.
 fn quiet(main: &str) -> Pane {
-	let mut p = pane_with(
-		json!({"role": "omp.tray", "main": main, "quiet": true}),
-		&[("a", "done"), ("b", "done"), ("done", "done")],
-	);
+	let mut p = pane_with(json!({"role": "omp.tray", "main": main, "quiet": true}), &[
+		("a", "done"),
+		("b", "done"),
+		("done", "done"),
+	]);
 	room(&mut p, 400.0);
 	p
 }
@@ -897,7 +906,13 @@ fn a_quiet_tray_shows_nothing_and_takes_no_room() {
 	for class in ["sf-tray-head", "sf-tray-dotted", "sf-tray-low"] {
 		assert!(!p.app.ui.has_class(act, class), "the status row on its own: {class}");
 	}
-	assert!(p.app.ui.query_all(".sf-tray-pip").expect("selector").is_empty());
+	assert!(
+		p.app
+			.ui
+			.query_all(".sf-tray-pip")
+			.expect("selector")
+			.is_empty()
+	);
 }
 
 #[test]
@@ -917,6 +932,8 @@ fn left_left_opens_a_quiet_tray_with_the_keyboard_and_esc_folds_it_away() {
 fn an_opened_quiet_tray_folds_away_once_the_pointer_has_left_it() {
 	let mut p = quiet("idle");
 	bump(&mut p, 1);
+	// The cards open from nothing: the pointer needs them there to be over.
+	later(&mut p, 400.0);
 	let tray_el = p.el("tray").expect("tray drawn");
 	let r = p.app.ui.rect(tray_el);
 	p.move_to((r.x + r.w / 2.0, r.y + r.h / 2.0));

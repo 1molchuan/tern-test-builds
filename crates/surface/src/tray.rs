@@ -928,9 +928,13 @@ fn mark<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 	let id = at.map(|i| t.cards[i].id.clone());
 	if id != t.viewed {
 		t.viewed = id;
-		if let Some(i) = at {
-			t.gliding = false;
-			select(ui, t, i, Reveal::Center);
+		match at {
+			Some(i) => {
+				t.gliding = false;
+				select(ui, t, i, Reveal::Center);
+			},
+			// Viewing ended: the mark goes with it.
+			None => draw(ui, t),
 		}
 	}
 	let el = at.map(|i| t.cards[i].el);
@@ -2195,16 +2199,14 @@ fn style_head<A: 'static>(ui: &mut Ui<A>, t: &Tray) {
 	};
 	let joined = ui.parent(d.root).is_some_and(|p| {
 		let kids = ui.children(p);
-		kids.iter()
+		kids
+			.iter()
 			.position(|&k| k == d.root)
 			.and_then(|i| i.checked_sub(1))
 			.is_some_and(|i| kids[i] == head)
 	});
-	let ours = joined
-		&& !t.phone
-		&& !t.off()
-		&& !t.cards.is_empty()
-		&& !ui.has_class(d.root, "sf-hidden");
+	let ours =
+		joined && !t.phone && !t.off() && !t.cards.is_empty() && !ui.has_class(d.root, "sf-hidden");
 	ui.toggle_class(head, "sf-tray-head", ours && t.tier != Tier::Dots);
 	ui.toggle_class(head, "sf-tray-dotted", ours && t.tier == Tier::Dots);
 }
