@@ -123,7 +123,7 @@ fn shade_comp(in: COut, c: Comp) -> vec4f {
 	}
 	// Backdrops are read at the device pixel, without source edges.
 	let backdrop = mode == 1u || mode == 3u;
-	let uv = (select(lp, in.pos.xy, backdrop) - c.src.xy) / c.src.zw * c.extra.xy;
+	let uv = (select(lp, in.pos.xy - g.viewport, backdrop) - c.src.xy) / c.src.zw * c.extra.xy;
 	let color = textureSampleLevel(tex, lin, uv, 0.0);
 	// Destination-in must act on transparent mask pixels, but outside the
 	// group's raster footprint or the parent's clip its neutral factor is

@@ -512,7 +512,7 @@ fn shade_glyph_effect(pr: Prim, pc: vec2f) -> Shaded {
 fn fs_prim(in: VOut) -> @location(0) vec4f {
 	let pr = prims[in.idx];
 	let p = in.p;
-	let fp = in.pos.xy;
+	let fp = in.pos.xy - g.viewport;
 	let pc = pixel_center(p);
 	var clip = 1.0;
 	if pr.clip != NONE {

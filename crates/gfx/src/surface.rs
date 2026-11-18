@@ -555,7 +555,15 @@ fn configuration(
 	surface: &wgpu::Surface<'static>,
 ) -> Result<(wgpu::SurfaceConfiguration, wgpu::SurfaceCapabilities), Error> {
 	let caps = surface.get_capabilities(&gpu.adapter);
-	let format = [wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureFormat::Rgba8Unorm]
+	use wgpu::TextureFormat::{Bgra8Unorm, Rgba8Unorm};
+	// Prefer the internal format on Android so a direct pass can share its
+	// pipelines.
+	let formats = if cfg!(target_os = "android") {
+		[Rgba8Unorm, Bgra8Unorm]
+	} else {
+		[Bgra8Unorm, Rgba8Unorm]
+	};
+	let format = formats
 		.into_iter()
 		.find(|f| caps.formats.contains(f))
 		.ok_or(Error::NoSurfaceFormat)?;

@@ -954,20 +954,22 @@ pub fn is_software(device_type: wgpu::DeviceType, name: &str) -> bool {
 /// Whether canvases on an adapter write their per-frame arrays straight into
 /// the buffers their passes read, which takes a device with mappable storage
 /// buffers (`MAPPABLE_PRIMARY_BUFFERS`): as `forced`
-/// ([`GpuOptions::direct_frame_data`]), else on Metal on Apple silicon, whose
-/// GPU shares the CPU's memory, so a buffer the CPU writes reads as fast as
-/// one it copies into. Metal keeps a pool of memory for transfer work in every
-/// process that copies on the GPU each frame (about 150 MB on Apple silicon),
-/// which a frame without copies spares. A discrete GPU would read those
-/// buffers across the bus every draw, and wgpu warns against mapping them
-/// there.
-fn direct_frame_data(info: &wgpu::AdapterInfo, forced: Option<bool>) -> bool {
-	// Metal calls a GPU integrated exactly when it has unified memory.
-	forced.unwrap_or(
-		cfg!(target_os = "macos")
-			&& info.backend == wgpu::Backend::Metal
-			&& info.device_type == wgpu::DeviceType::IntegratedGpu,
-	)
+/// ([`GpuOptions::direct_frame_data`]), else on unified-memory Metal and
+/// Android hardware. A discrete GPU would read mapped
+/// buffers across the bus on every draw.
+fn direct_frame_data(info: &wgpu::AdapterInfo, forced: Option<bool>, os: &str) -> bool {
+	forced.unwrap_or_else(|| match (os, info.backend, info.device_type) {
+		// Metal calls a GPU integrated exactly when it has unified memory.
+		("macos" | "ios", wgpu::Backend::Metal, wgpu::DeviceType::IntegratedGpu) => true,
+		// Phone GPUs share RAM even when the Vulkan driver reports no device
+		// type.
+		(
+			"android",
+			wgpu::Backend::Vulkan,
+			wgpu::DeviceType::IntegratedGpu | wgpu::DeviceType::Other,
+		) => !is_software(info.device_type, &info.name),
+		_ => false,
+	})
 }
 
 impl Gpu {
@@ -1129,7 +1131,7 @@ impl Gpu {
 		let mut candidate = first;
 		let (device, queue) = loop {
 			let adapter = &candidate.adapter;
-			let mappable = if direct_frame_data(&adapter.get_info(), direct) {
+			let mappable = if direct_frame_data(&adapter.get_info(), direct, std::env::consts::OS) {
 				wgpu::Features::MAPPABLE_PRIMARY_BUFFERS
 			} else {
 				wgpu::Features::empty()
@@ -1535,13 +1537,20 @@ mod tests {
 		let radeon = adapter(Metal, DiscreteGpu, 0x1002, "AMD Radeon Pro 5500M");
 		let rtx = adapter(Vulkan, DiscreteGpu, 0x10de, "NVIDIA GeForce RTX 4090");
 		let [iris, _] = iris();
-		assert_eq!(direct_frame_data(&apple, None), cfg!(target_os = "macos"));
+		let adreno = adapter(Vulkan, Other, 0x5143, "Adreno (TM) 830");
+		let mali = adapter(Vulkan, IntegratedGpu, 0x13b5, "Mali-G78");
+		let swiftshader = adapter(Vulkan, Other, 0x1ae0, "SwiftShader Device (Subzero)");
+		assert!(direct_frame_data(&apple, None, "macos"));
+		assert!(direct_frame_data(&apple, None, "ios"));
+		assert!(direct_frame_data(&adreno, None, "android"));
+		assert!(direct_frame_data(&mali, None, "android"));
+		assert!(!direct_frame_data(&swiftshader, None, "android"));
 		// wgpu warns against mappable storage buffers on a discrete GPU.
-		assert!(!direct_frame_data(&radeon, None));
-		assert!(!direct_frame_data(&rtx, None));
-		assert!(!direct_frame_data(&iris, None));
+		assert!(!direct_frame_data(&radeon, None, "macos"));
+		assert!(!direct_frame_data(&rtx, None, "android"));
+		assert!(!direct_frame_data(&iris, None, "linux"));
 		// A forced choice wins either way.
-		assert!(direct_frame_data(&rtx, Some(true)));
-		assert!(!direct_frame_data(&apple, Some(false)));
+		assert!(direct_frame_data(&rtx, Some(true), "linux"));
+		assert!(!direct_frame_data(&adreno, Some(false), "android"));
 	}
 }

@@ -8,7 +8,7 @@
 //! (images, SVG rasters, render nodes, the glyph atlas, options) happens on the
 //! caller's thread between those phases, when it holds the only handle. A
 //! frame records the fragment canvases rendered on the caller's thread,
-//! then the root canvas and the final blit (a side render: its scratch
+//! then the root canvas and its drawable pass (a side render: its scratch
 //! canvas) into one command encoder, finished and submitted once, after one
 //! holding the frame-data copies of those canvases (when a fragment canvas
 //! drew), so the copies never split the passes; only fragment canvases
@@ -16,8 +16,8 @@
 //! submitted before it (after a buffer holding the levels below them). The
 //! GPU frame timer's start timestamp goes to the first fragment
 //! canvas in submission order; when it begins no pass (or none plans) the
-//! root canvas's first pass or the blit takes it, and the passes of the
-//! other fragment canvases then precede the timed span.
+//! root canvas's first pass or the final drawable pass takes it, and the passes
+//! of the other fragment canvases then precede the timed span.
 
 #[cfg(target_arch = "wasm32")]
 use std::rc::Rc;
@@ -53,7 +53,7 @@ use crate::{
 	timing::Stamp,
 };
 
-/// Every internal render target uses this format (surfaces get a final blit).
+/// Internal render target format; drawables may use BGRA instead.
 pub const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Most texel bytes of freed images [`Renderer::remove_image`] keeps for
 /// [`Renderer::upload_image`] to write into again.
@@ -376,6 +376,7 @@ impl FreeImages {
 /// sample count.
 #[derive(Clone, Debug)]
 pub struct Raster {
+	format:             wgpu::TextureFormat,
 	pub(crate) samples: u32,
 	prim:               wgpu::RenderPipeline,
 	prim_pathless:      wgpu::RenderPipeline,
@@ -411,6 +412,8 @@ pub struct Pipelines {
 	pub(crate) base:       Raster,
 	/// Multisampled pipelines for [`Op::Pass`]es while MSAA is on.
 	msaa:                  Option<Raster>,
+	/// Single-sample pipelines for drawing directly into a BGRA drawable.
+	bgra:                  Option<Raster>,
 	blit:                  FxHashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
 	/// [`Self::blit`]'s copy blended over what the pass holds, for the
 	/// fragment canvases the present pass draws itself.
@@ -495,53 +498,82 @@ struct Work {
 	passes:   u32,
 }
 
-/// What a presented window frame put on screen: the root canvas's
-/// [`Renderer::frame_version`] at that size, place, format and clear color, on
-/// a surface composited with `alpha`.
+/// The document's placement inside a drawable, in device pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Placement {
+	size:   [u32; 2],
+	origin: Option<[u32; 2]>,
+	format: wgpu::TextureFormat,
+}
+
+impl Placement {
+	/// The configured, nonempty content of the surface.
+	fn of(surface: &Surface) -> Option<Self> {
+		let [left, top, w, h] = surface.content_rect();
+		(surface.configured && w != 0 && h != 0).then_some(Self {
+			size:   [w, h],
+			origin: surface.content.map(|_| [left, top]),
+			format: surface.format(),
+		})
+	}
+
+	/// Direct draws need single-sample pipelines and one clear for the whole
+	/// surface, including any system bars.
+	fn immediate(self, samples: u32, clear: Rgba) -> Compose {
+		if samples == 1 && (self.origin.is_none() || clear == clear.clamp()) {
+			Compose::Drawable { origin: self.origin.unwrap_or_default() }
+		} else {
+			Compose::Present
+		}
+	}
+}
+
+/// What a presented window frame put on screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Screen {
 	version:    u64,
-	size:       [u32; 2],
-	origin:     Option<[u32; 2]>,
-	format:     wgpu::TextureFormat,
+	placement:  Placement,
 	alpha:      wgpu::CompositeAlphaMode,
 	background: wgpu::Color,
 }
 
-/// A window frame drawn into the root canvas, short of its last pass, the
-/// copy into a drawable ([`Renderer::present`]), and of its submission.
+/// A window frame recorded up to its final pass into the drawable.
 #[derive(Debug)]
 struct Drawn {
-	/// Its passes until submitted with the copy ([`Renderer::copy_frame`]) or
-	/// ahead of it ([`Renderer::submit_drawn`]).
+	/// Earlier passes until submitted ([`Renderer::submit_drawn`]).
 	work:       Option<Work>,
 	/// [`Renderer::frame_version`] once drawn.
 	version:    u64,
-	/// Format of the drawable it copies into.
-	format:     wgpu::TextureFormat,
-	/// The document canvas, device px.
-	size:       [u32; 2],
-	/// Where the canvas lands in a surface that also holds system
-	/// decorations; `None`: it fills the surface.
-	origin:     Option<[u32; 2]>,
-	/// Dynamic offset of the copy's filter parameters in the root canvas's.
-	params:     u32,
-	/// What the copy clears the drawable to: the canvas's surroundings,
-	/// and with `blank` the canvas itself.
+	placement:  Placement,
+	/// The clear color outside the content (also inside it if not blitting a
+	/// root canvas).
 	background: wgpu::Color,
-	/// The root canvas drew nothing ([`Canvas::blank`]) under pieces the
-	/// copy draws: all it shows is its clear color, which the copy's clear
-	/// paints (`background`), so the copy does not draw it.
-	blank:      bool,
-	/// No earlier pass took the frame's GPU start timestamp: the copy does.
+	/// No earlier pass took the frame's GPU start timestamp.
 	unstamped:  bool,
-	/// The fragment canvases the copy draws over the root canvas, in paint
-	/// order, which the root canvas left out ([`Rendered::pieces`]); `None`
-	/// when the root canvas composited every fragment.
-	pieces:     Option<Vec<Placed>>,
-	/// [`Fragments::epoch`] once drawn: while it holds, the pieces' canvases
-	/// are as drawn.
-	epoch:      u64,
+	pass:       PresentPass,
+}
+
+/// What draws into the drawable after it is acquired.
+#[derive(Debug)]
+enum PresentPass {
+	/// The root canvas's final drawing pass, with the fragments it samples.
+	/// Used only when drawing and presenting together.
+	Drawable(FragViews),
+	/// The retained root canvas and any fragments it left to present.
+	Blit(Blit),
+}
+
+/// The work of blitting a retained canvas into a drawable.
+#[derive(Debug)]
+struct Blit {
+	/// Dynamic offset of the root copy's filter parameters.
+	params: u32,
+	/// The root drew nothing under the pieces; its clear color suffices.
+	blank:  bool,
+	/// Fragment canvases drawn in paint order ([`Rendered::pieces`]).
+	pieces: Option<Vec<Placed>>,
+	/// [`Fragments::epoch`] when the pieces were drawn.
+	epoch:  u64,
 }
 
 /// A fragment canvas the copy into the drawable draws 1:1 ([`Piece`]), as
@@ -576,8 +608,7 @@ pub struct Renderer {
 	gpu_timer:                Option<crate::timing::GpuTimer>,
 	/// Target of [`Renderer::render_offscreen`].
 	offscreen:                Option<wgpu::Texture>,
-	/// The window frame [`Self::draw`] drew and [`Self::present`] has yet to
-	/// copy into a drawable.
+	/// The window frame [`Self::present`] has yet to put on screen.
 	drawn:                    Option<Drawn>,
 	/// Bumped by every window frame whose root canvas encoded anything, or
 	/// whose copy draws other fragment canvases, or other pixels of them, than
@@ -894,7 +925,8 @@ impl Pipelines {
 			min_filter: wgpu::FilterMode::Linear,
 			..Default::default()
 		});
-		let base = Raster::new(device, &main_layout, &filter_layout, &filter_module, 1);
+		let base =
+			Raster::new(device, &main_layout, &filter_layout, &filter_module, TARGET_FORMAT, 1);
 		Self {
 			main_g0,
 			tex_layout,
@@ -904,6 +936,7 @@ impl Pipelines {
 			filter_module,
 			base,
 			msaa: None,
+			bgra: None,
 			blit: FxHashMap::default(),
 			blit_over: FxHashMap::default(),
 			filters: Vec::new(),
@@ -940,8 +973,8 @@ impl Pipelines {
 			}));
 		}
 		self.base.sync_paints(device, &self.main_layout);
-		if let Some(msaa) = &mut self.msaa {
-			msaa.sync_paints(device, &self.main_layout);
+		for raster in self.msaa.iter_mut().chain(self.bgra.iter_mut()) {
+			raster.sync_paints(device, &self.main_layout);
 		}
 	}
 
@@ -957,6 +990,32 @@ impl Pipelines {
 	/// on.
 	pub(crate) fn passes(&self) -> &Raster {
 		self.msaa.as_ref().unwrap_or(&self.base)
+	}
+
+	/// Ensures the direct draw pipelines exist for the surface's format.
+	fn prepare_drawable(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) {
+		if format == wgpu::TextureFormat::Bgra8Unorm && self.bgra.is_none() {
+			self.bgra = Some(Raster::new(
+				device,
+				&self.main_layout,
+				&self.filter_layout,
+				&self.filter_module,
+				format,
+				1,
+			));
+		}
+	}
+
+	/// Single-sample pipelines matching the drawable's format.
+	pub(crate) fn drawable(&self, format: wgpu::TextureFormat) -> &Raster {
+		match format {
+			TARGET_FORMAT => &self.base,
+			wgpu::TextureFormat::Bgra8Unorm => self
+				.bgra
+				.as_ref()
+				.expect("the drawable pipelines were prepared"),
+			_ => unreachable!("unsupported drawable format {format:?}"),
+		}
 	}
 
 	/// The pipeline copying a fragment canvas (premultiplied) 1:1 over the
@@ -1005,12 +1064,13 @@ impl Pipelines {
 }
 
 impl Raster {
-	/// Builds the pipelines drawing into `samples`-sample targets.
+	/// Builds the pipelines drawing into targets of one format and sample count.
 	fn new(
 		device: &wgpu::Device,
 		main_layout: &wgpu::PipelineLayout,
 		filter_layout: &wgpu::PipelineLayout,
 		filter_module: &wgpu::ShaderModule,
+		format: wgpu::TextureFormat,
 		samples: u32,
 	) -> Self {
 		let _span = tracing::debug_span!("raster_pipelines", samples).entered();
@@ -1042,7 +1102,7 @@ impl Raster {
 			module: &comp_module,
 			vs: if pathless { "vs_comp_flat" } else { "vs_comp" },
 			fs: if pathless { "fs_comp_flat" } else { "fs_comp" },
-			format: TARGET_FORMAT,
+			format,
 			blend: Some(wgpu::BlendState { color, alpha: wgpu::BlendComponent::OVER }),
 			topology: strip,
 			samples,
@@ -1056,7 +1116,7 @@ impl Raster {
 			module: &comp_module,
 			vs: "vs_comp_flat",
 			fs: "fs_comp_blit",
-			format: TARGET_FORMAT,
+			format,
 			blend: Some(over),
 			topology: strip,
 			samples,
@@ -1090,7 +1150,7 @@ impl Raster {
 			module: &comp_module,
 			vs: "vs_comp",
 			fs: "fs_comp",
-			format: TARGET_FORMAT,
+			format,
 			blend: Some(wgpu::BlendState { color: both, alpha: both }),
 			topology: strip,
 			samples,
@@ -1124,7 +1184,7 @@ impl Raster {
 			module: &prim_module,
 			vs: "vs_prim",
 			fs: "fs_prim",
-			format: TARGET_FORMAT,
+			format,
 			blend: Some(over),
 			topology: strip,
 			samples,
@@ -1138,7 +1198,7 @@ impl Raster {
 			module: &prim_module,
 			vs,
 			fs,
-			format: TARGET_FORMAT,
+			format,
 			blend: Some(over),
 			topology: strip,
 			samples,
@@ -1154,7 +1214,7 @@ impl Raster {
 			module: filter_module,
 			vs: "vs_full",
 			fs: "fs_filter",
-			format: TARGET_FORMAT,
+			format,
 			blend: None,
 			topology: wgpu::PrimitiveTopology::TriangleList,
 			samples,
@@ -1194,6 +1254,7 @@ impl Raster {
 			filter,
 		]);
 		let mut raster = Self {
+			format,
 			samples,
 			prim,
 			prim_pathless,
@@ -1228,7 +1289,7 @@ impl Raster {
 				module: &module,
 				vs: "vs_prim",
 				fs: "fs_prim",
-				format: TARGET_FORMAT,
+				format: self.format,
 				blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
 				topology: wgpu::PrimitiveTopology::TriangleStrip,
 				samples: self.samples,
@@ -1389,6 +1450,10 @@ fn plan_into(
 		clear,
 		clip: None,
 		window: None,
+		drawable: match compose {
+			Compose::Drawable { origin } => Some(origin),
+			_ => None,
+		},
 	});
 	let (created, backdrops) = fragments.counts(&rendered.planned);
 	let t = &mut canvas.timings;
@@ -1768,7 +1833,14 @@ impl Renderer {
 			let sh = shared_mut(&mut self.sh);
 			let p = &sh.pipes;
 			sh.pipes.msaa = (samples > 1).then(|| {
-				Raster::new(&gpu.device, &p.main_layout, &p.filter_layout, &p.filter_module, samples)
+				Raster::new(
+					&gpu.device,
+					&p.main_layout,
+					&p.filter_layout,
+					&p.filter_module,
+					TARGET_FORMAT,
+					samples,
+				)
 			});
 			for canvas in self.canvases_mut() {
 				canvas.drop_shadows();
@@ -1996,26 +2068,40 @@ impl Renderer {
 		clear: Rgba,
 	) -> bool {
 		self.drop_drawn(gpu);
-		let [left, top, width, height] = surface.content_rect();
-		if !surface.configured || width == 0 || height == 0 {
+		let Some(placement) = Placement::of(surface) else {
 			return false;
-		}
-		let origin = surface.content.map(|_| [left, top]);
-		self.draw_frame(
-			gpu,
-			surface.config.format,
-			[width, height],
-			origin,
-			scene,
-			glyphs,
-			scale,
-			clear,
-		);
+		};
+		self.draw_frame(gpu, placement, scene, glyphs, scale, clear, Compose::Present);
 		true
 	}
 
-	/// Presents the frame [`Self::draw`] drew last: acquires a drawable,
-	/// copies the frame into it and presents it ([`Presented::Shown`]).
+	/// Draws and presents together when the host expects a drawable to be
+	/// available. When the root needs only a single clearing pass, draws it
+	/// directly into the drawable; MSAA and plans that read the root keep the
+	/// retained canvas. Use [`Self::draw`] if presentation must wait.
+	///
+	/// # Errors
+	/// [`Error::SurfaceTexture`] if acquiring the drawable fails validation.
+	pub fn render_surface(
+		&mut self,
+		gpu: &Gpu,
+		surface: &mut Surface,
+		scene: &Scene,
+		glyphs: &mut dyn GlyphSource,
+		scale: f32,
+		clear: Rgba,
+	) -> Result<Presented, Error> {
+		self.drop_drawn(gpu);
+		let Some(placement) = Placement::of(surface) else {
+			return Ok(Presented::Hidden);
+		};
+		let compose = placement.immediate(self.samples(), clear);
+		self.draw_frame(gpu, placement, scene, glyphs, scale, clear, compose);
+		self.present(gpu, surface)
+	}
+
+	/// Acquires a drawable for the frame just drawn, encodes its final pass
+	/// and presents it ([`Presented::Shown`]).
 	///
 	/// # Errors
 	/// [`Error::SurfaceTexture`] when acquiring failed validation; the frame
@@ -2033,7 +2119,7 @@ impl Renderer {
 	/// since the draw.
 	///
 	/// On Android the frame is shown ahead ([`SHOW_AHEAD`]): its passes
-	/// and the copy go to the renderer's courier thread in one command
+	/// go to the renderer's courier thread in one command
 	/// buffer, which finishes and submits it and presents the drawable,
 	/// while this returns [`Presented::Shown`] at once. The frame ends
 	/// (its canvases' targets go back to their pools, their frame buffers
@@ -2046,39 +2132,27 @@ impl Renderer {
 	/// holds them up. A window's first frames, drawn under its setup's
 	/// error scopes, are presented here.
 	pub fn present(&mut self, gpu: &Gpu, surface: &mut Surface) -> Result<Presented, Error> {
-		// The copy and the end of the frame follow the passes submitted ahead,
-		// and the frame shown ahead before it.
+		// The final pass follows the work submitted ahead and the previous frame.
 		self.finish_shown();
-		let [left, top, width, height] = surface.content_rect();
-		let Some(mut drawn) = self.drawn.take() else {
-			return Ok(if !surface.configured || width == 0 || height == 0 {
-				Presented::Hidden
-			} else {
-				Presented::Late
-			});
+		let placement = Placement::of(surface);
+		let skip = if placement.is_some() {
+			Presented::Late
+		} else {
+			Presented::Hidden
 		};
-		let origin = surface.content.map(|_| [left, top]);
-		if drawn.size != [width, height]
-			|| drawn.origin != origin
-			|| drawn.format != surface.config.format
-		{
+		let Some(mut drawn) = self.drawn.take() else {
+			return Ok(skip);
+		};
+		// A side render since the draw may have changed the retained pieces.
+		if placement != Some(drawn.placement) || !self.pieces_hold(&drawn.pass) {
 			self.submit_work(gpu, &mut drawn);
 			self.end_window_frame();
-			return Ok(Presented::Late);
-		}
-		// A side render since the draw planned a canvas the copy was to draw:
-		// its target may hold other pixels now, or belong to another canvas.
-		if !self.pieces_hold(&drawn) {
-			self.submit_work(gpu, &mut drawn);
-			self.end_window_frame();
-			return Ok(Presented::Late);
+			return Ok(skip);
 		}
 		let screen = Screen {
-			version: drawn.version,
-			size: drawn.size,
-			origin,
-			format: drawn.format,
-			alpha: surface.config.alpha_mode,
+			version:    drawn.version,
+			placement:  drawn.placement,
+			alpha:      surface.config.alpha_mode,
 			background: drawn.background,
 		};
 		if self.screen == Some(screen) {
@@ -2121,7 +2195,7 @@ impl Renderer {
 			self.screen = Some(screen);
 			return Ok(Presented::Shown);
 		}
-		self.copy_frame(gpu, &view, drawn);
+		self.submit_frame(gpu, &view, drawn);
 		let start = web_time::Instant::now();
 		let span = tracing::trace_span!("present").entered();
 		gpu.queue.present(frame);
@@ -2143,9 +2217,12 @@ impl Renderer {
 	/// Whether the fragment canvases `drawn`'s copy draws are still as they
 	/// were when it was drawn: no frame rendered canvases since, or each
 	/// still publishes the target the copy holds.
-	fn pieces_hold(&self, drawn: &Drawn) -> bool {
-		drawn.pieces.as_ref().is_none_or(|pieces| {
-			drawn.epoch == self.fragments.epoch()
+	fn pieces_hold(&self, pass: &PresentPass) -> bool {
+		let PresentPass::Blit(blit) = pass else {
+			return true;
+		};
+		blit.pieces.as_ref().is_none_or(|pieces| {
+			blit.epoch == self.fragments.epoch()
 				|| pieces.iter().all(|piece| {
 					self
 						.fragments
@@ -2155,7 +2232,7 @@ impl Renderer {
 		})
 	}
 
-	/// Submits the passes `drawn` still holds, without a copy into a drawable.
+	/// Submits the passes `drawn` still holds, without drawing into a drawable.
 	fn submit_work(&mut self, gpu: &Gpu, drawn: &mut Drawn) {
 		if let Some(Work { rendered, encoder, passes }) = drawn.work.take() {
 			self.fragments.submit(&gpu.queue, rendered, encoder, passes);
@@ -2242,8 +2319,8 @@ impl Renderer {
 		}
 	}
 
-	/// Renders `scene` exactly like a window frame (same planning, passes
-	/// and final copy) into an offscreen `width_px x height_px` target in the
+	/// Renders `scene` like a deferred window frame (retained root with a
+	/// final blit) into an offscreen `width_px x height_px` target in the
 	/// window's swapchain format, without presenting or reading back: a
 	/// headless driver's frame, for timing ([`Self::frame_timings`], GPU
 	/// timing). It draws the root canvas like a window frame.
@@ -2260,12 +2337,31 @@ impl Renderer {
 		let (w, h) = (width_px.clamp(1, self.sh.max_dim), height_px.clamp(1, self.sh.max_dim));
 		let _span = tracing::trace_span!("render_offscreen", width = w, height = h).entered();
 		let format = wgpu::TextureFormat::Bgra8Unorm;
+		let view = self.offscreen_view(&gpu.device, [w, h], format);
+		self.drop_drawn(gpu);
+		self.root.timings.acquire_ms = 0.0;
+		let placement = Placement { size: [w, h], origin: None, format };
+		self.draw_frame(gpu, placement, scene, glyphs, scale, clear, Compose::Present);
+		if let Some(drawn) = self.drawn.take() {
+			self.submit_frame(gpu, &view, drawn);
+		}
+		self.root.timings.present_ms = 0.0;
+		self.end_window_frame();
+	}
+
+	/// A renderable stand-in for the swapchain, with readback for tests.
+	fn offscreen_view(
+		&mut self,
+		device: &wgpu::Device,
+		[w, h]: [u32; 2],
+		format: wgpu::TextureFormat,
+	) -> wgpu::TextureView {
 		let stale = self
 			.offscreen
 			.as_ref()
-			.is_none_or(|t| t.width() != w || t.height() != h);
+			.is_none_or(|t| t.width() != w || t.height() != h || t.format() != format);
 		if stale {
-			self.offscreen = Some(gpu.device.create_texture(&wgpu::TextureDescriptor {
+			self.offscreen = Some(device.create_texture(&wgpu::TextureDescriptor {
 				label: Some("stencil offscreen frame"),
 				size: wgpu::Extent3d {
 					width:                 w,
@@ -2280,25 +2376,15 @@ impl Renderer {
 				view_formats: &[],
 			}));
 		}
-		let Some(view) = self
+		self
 			.offscreen
 			.as_ref()
-			.map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()))
-		else {
-			return;
-		};
-		self.drop_drawn(gpu);
-		self.root.timings.acquire_ms = 0.0;
-		self.draw_frame(gpu, format, [w, h], None, scene, glyphs, scale, clear);
-		if let Some(drawn) = self.drawn.take() {
-			self.copy_frame(gpu, &view, drawn);
-		}
-		self.root.timings.present_ms = 0.0;
-		self.end_window_frame();
+			.expect("offscreen target allocated")
+			.create_view(&Default::default())
 	}
 
 	/// The texels the last [`Self::render_offscreen`] frame left in its
-	/// target, row by row in the target's format (BGRA): what a window frame
+	/// target, row by row in the target's format: what a window frame
 	/// shows, for tests of its last pass.
 	#[cfg(test)]
 	pub(crate) fn offscreen_texels(&self, gpu: &Gpu) -> Vec<u8> {
@@ -2348,9 +2434,8 @@ impl Renderer {
 			.collect()
 	}
 
-	/// Starts a window frame and plans it ([`plan_into`] the root canvas,
-	/// `w x h` device px at `scale`; the first fragment canvas or the root
-	/// takes the start timestamp `stamp`). Fills the frame's counters.
+	/// Plans a retained window frame for tests that inspect its passes.
+	#[cfg(test)]
 	pub(crate) fn plan_frame(
 		&mut self,
 		gpu: &Gpu,
@@ -2362,7 +2447,7 @@ impl Renderer {
 		clear: Rgba,
 		stamp: Option<&Stamp>,
 	) -> (Rendered, FragViews) {
-		let out = plan_into(&mut self.sh, &mut self.fragments, &mut self.root, gpu, Frame {
+		self.plan_window(gpu, Frame {
 			scene,
 			glyphs,
 			px: [w, h],
@@ -2370,28 +2455,32 @@ impl Renderer {
 			clear,
 			stamp,
 			compose: Compose::Present,
-		});
+		})
+	}
+
+	/// Plans the root and fragment canvases and fills their window frame
+	/// counters.
+	fn plan_window(&mut self, gpu: &Gpu, frame: Frame<'_, '_>) -> (Rendered, FragViews) {
+		let out = plan_into(&mut self.sh, &mut self.fragments, &mut self.root, gpu, frame);
 		let t = &mut self.root.timings;
 		t.side_renders = std::mem::take(&mut self.side_renders);
 		t.side_created = std::mem::take(&mut self.side_created);
 		out
 	}
 
-	/// Plans, encodes and submits a `size` document canvas for a drawable in
-	/// `format`: fragment passes, then root passes. Its passes and the copy
-	/// into the drawable ([`Self::copy_frame`]) wait in [`Self::drawn`].
+	/// Plans the window frame and encodes every pass not needing the drawable.
 	#[expect(clippy::too_many_arguments, reason = "one frame's full inputs")]
 	fn draw_frame(
 		&mut self,
 		gpu: &Gpu,
-		format: wgpu::TextureFormat,
-		[w, h]: [u32; 2],
-		origin: Option<[u32; 2]>,
+		placement: Placement,
 		scene: &Scene,
 		glyphs: &mut dyn GlyphSource,
 		scale: f32,
 		clear: Rgba,
+		compose: Compose,
 	) {
+		let Placement { size: [w, h], origin, format } = placement;
 		let ms = ms_since;
 		let start = web_time::Instant::now();
 		let span = tracing::trace_span!("plan").entered();
@@ -2402,14 +2491,24 @@ impl Renderer {
 			.gpu_timer
 			.as_ref()
 			.and_then(crate::timing::GpuTimer::first_stamp);
-		let (mut rendered, views) =
-			self.plan_frame(gpu, scene, glyphs, w, h, scale, clear, stamp.as_ref());
-		let mut blit = FParams::new(fmode::COPY);
-		if let Some([left, top]) = origin {
-			blit.mode = fmode::COPY_OFFSET;
-			blit.v[0][..2].copy_from_slice(&[left as f32, top as f32]);
-		}
-		let blit_params = self.root.push_fparams(blit);
+		let (mut rendered, views) = self.plan_window(gpu, Frame {
+			scene,
+			glyphs,
+			px: placement.size,
+			scale,
+			clear,
+			stamp: stamp.as_ref(),
+			compose,
+		});
+		let direct = self.root.frame_target.is_none();
+		let blit_params = (!direct).then(|| {
+			let mut blit = FParams::new(fmode::COPY);
+			if let Some([left, top]) = origin {
+				blit.mode = fmode::COPY_OFFSET;
+				blit.v[0][..2].copy_from_slice(&[left as f32, top as f32]);
+			}
+			self.root.push_fparams(blit)
+		});
 		// The fragment canvases the copy draws over the root canvas: where the
 		// texels of each land in the drawable and what shows of them.
 		let pieces = rendered.pieces.take().map(|pieces| {
@@ -2467,11 +2566,14 @@ impl Renderer {
 		t.plan_ms = (ms(start) - t.fragments_ms).max(0.0);
 		let start = web_time::Instant::now();
 		let span = tracing::trace_span!("encode").entered();
-		shared_mut(&mut self.sh).pipes.blit(&gpu.device, format);
-		if pieces.is_some() {
-			shared_mut(&mut self.sh)
-				.pipes
-				.blit_over(&gpu.device, format);
+		let pipes = &mut shared_mut(&mut self.sh).pipes;
+		if direct {
+			pipes.prepare_drawable(&gpu.device, format);
+		} else {
+			pipes.blit(&gpu.device, format);
+			if pieces.is_some() {
+				pipes.blit_over(&gpu.device, format);
+			}
 		}
 		// The start timestamp, unless a fragment canvas wrote it.
 		let mut writes = stamp
@@ -2492,8 +2594,8 @@ impl Renderer {
 		};
 		// Only under pieces: a pass that draws nothing takes no timestamp on
 		// Apple GPUs.
-		let blank = self.root.blank() && pieces.as_ref().is_some_and(|p| !p.is_empty());
-		let background = if blank {
+		let blank = pieces.as_ref().is_some_and(|p| !p.is_empty()) && self.root.blank();
+		let background = if direct || blank {
 			// As the canvas clears its frame.
 			color(clear.clamp())
 		} else if origin.is_some() {
@@ -2505,15 +2607,15 @@ impl Renderer {
 		self.drawn = Some(Drawn {
 			work: Some(Work { rendered, encoder, passes: own.passes }),
 			version: self.frame_version,
-			format,
-			size: [w, h],
-			origin,
-			params: blit_params,
+			placement,
 			background,
-			blank,
 			unstamped,
-			pieces,
-			epoch: self.fragments.epoch(),
+			pass: match blit_params {
+				Some(params) => {
+					PresentPass::Blit(Blit { params, blank, pieces, epoch: self.fragments.epoch() })
+				},
+				None => PresentPass::Drawable(views),
+			},
 		});
 		self.root.timings.passes = passes;
 		self.root.timings.draws = draws;
@@ -2522,19 +2624,14 @@ impl Renderer {
 		self.root.timings.encode_ms = ms(start);
 	}
 
-	/// The last pass of the window frame `drawn`: copies the root canvas 1:1
-	/// into `view` (at its origin when the surface also holds system
-	/// decorations; one that drew nothing is left to the pass's clear,
-	/// [`Drawn::blank`]), draws over it the fragment canvases the root canvas
-	/// left to it (its pieces, texel for texel where that canvas would have
-	/// composited them), ends the frame's GPU timing and submits, in the frame's
-	/// command buffer while its passes still wait, else in one of its own.
-	fn copy_frame(&mut self, gpu: &Gpu, view: &wgpu::TextureView, drawn: Drawn) {
+	/// Records the frame's final pass into `view` and submits any pending work
+	/// with it, ending the frame's GPU timing.
+	fn submit_frame(&mut self, gpu: &Gpu, view: &wgpu::TextureView, drawn: Drawn) {
 		let start = web_time::Instant::now();
-		let span = tracing::trace_span!("copy").entered();
-		let (encoder, work) = self.record_copy(gpu, view, drawn);
+		let span = tracing::trace_span!("encode_present").entered();
+		let (encoder, work) = self.record_present(gpu, view, drawn);
 		match work {
-			// The frame's passes and its copy: one command buffer.
+			// The frame's remaining passes share one command buffer.
 			Some((rendered, passes)) => {
 				self
 					.fragments
@@ -2547,7 +2644,6 @@ impl Renderer {
 		// A frame went out whole from this thread: no setup's error scopes
 		// cover the ones that follow.
 		self.fragments.end_setup();
-		self.root.timings.passes += 1;
 		if let Some(timer) = &mut self.gpu_timer {
 			timer.submitted(gpu);
 		}
@@ -2555,10 +2651,9 @@ impl Renderer {
 		self.root.timings.encode_ms += ms_since(start);
 	}
 
-	/// [`Self::copy_frame`] and the present of `frame`, the drawable `view`
-	/// is of, on the courier thread ([`Fragments::show_ahead`]): the copy is
-	/// recorded here, into the frame's command buffer while its passes still
-	/// wait, and the courier finishes and submits it, then presents. The
+	/// [`Self::submit_frame`] and the present of `frame`, on the courier thread
+	/// ([`Fragments::show_ahead`]). This thread records the final pass; the
+	/// courier finishes and submits the buffer, then presents the drawable. The
 	/// frame ends once it has ([`Self::finish_shown`]); `surface` waits for
 	/// it too. [`FrameTimings::present_ms`](crate::FrameTimings) is the
 	/// handing over and what this thread waited for the frame before.
@@ -2572,15 +2667,14 @@ impl Renderer {
 		drawn: Drawn,
 	) {
 		let start = web_time::Instant::now();
-		let span = tracing::trace_span!("copy").entered();
+		let span = tracing::trace_span!("encode_present").entered();
 		// The frames that finished since the last one, read off this thread's
 		// device poll while the courier is between frames.
 		if let Some(timer) = &mut self.gpu_timer {
 			timer.collect(gpu);
 		}
-		let (encoder, work) = self.record_copy(gpu, view, drawn);
+		let (encoder, work) = self.record_present(gpu, view, drawn);
 		let (rendered, passes) = work.unwrap_or_default();
-		self.root.timings.passes += 1;
 		drop(span);
 		self.root.timings.encode_ms += ms_since(start);
 		let start = web_time::Instant::now();
@@ -2602,12 +2696,10 @@ impl Renderer {
 		}
 	}
 
-	/// Records the last pass of the window frame `drawn` ([`Self::copy_frame`])
-	/// with the end of the frame's GPU timing, into the frame's encoder,
-	/// returned with its passes still to submit, while they wait, else into
-	/// one of its own.
-	fn record_copy(
-		&self,
+	/// Appends the final drawable pass and GPU timestamp to the frame's
+	/// encoder, or starts one if earlier passes already went to the GPU.
+	fn record_present(
+		&mut self,
 		gpu: &Gpu,
 		view: &wgpu::TextureView,
 		drawn: Drawn,
@@ -2615,58 +2707,82 @@ impl Renderer {
 		let (mut encoder, work) = if let Some(Work { rendered, encoder, passes }) = drawn.work {
 			(encoder, Some((rendered, passes)))
 		} else {
-			let desc = wgpu::CommandEncoderDescriptor { label: Some("stencil copy") };
+			let desc = wgpu::CommandEncoderDescriptor { label: Some("stencil present") };
 			(gpu.device.create_command_encoder(&desc), None)
 		};
-		{
-			let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-				label: Some("stencil present"),
-				timestamp_writes: self
-					.gpu_timer
-					.as_ref()
-					.and_then(|t| t.last_pass(drawn.unstamped)),
-				color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+		let timestamp_writes = self
+			.gpu_timer
+			.as_ref()
+			.and_then(|t| t.last_pass(drawn.unstamped));
+		let Placement { size: [w, h], origin, format } = drawn.placement;
+		match drawn.pass {
+			PresentPass::Drawable(frags) => {
+				let env = Env { sh: &self.sh, frags: &frags };
+				let draws = self.root.encode_drawable(
+					env,
+					&mut encoder,
 					view,
-					depth_slice: None,
-					resolve_target: None,
-					ops: wgpu::Operations {
-						load:  wgpu::LoadOp::Clear(drawn.background),
-						store: wgpu::StoreOp::Store,
-					},
-				})],
-				..Default::default()
-			});
-			let [w, h] = drawn.size;
-			if let Some([left, top]) = drawn.origin {
-				pass.set_viewport(left as f32, top as f32, w as f32, h as f32, 0.0, 1.0);
-				pass.set_scissor_rect(left, top, w, h);
-			}
-			pass.set_bind_group(2, &self.sh.dummy.bind, &[]);
-			if !drawn.blank {
-				let root = self
-					.root
-					.frame_target
-					.as_ref()
-					.map_or(&self.sh.dummy, |f| &f.0);
-				pass.set_pipeline(&self.sh.pipes.blit[&drawn.format]);
-				pass.set_bind_group(0, self.root.filter_bind(), &[drawn.params]);
-				pass.set_bind_group(1, &root.bind, &[]);
-				pass.draw(0..3, 0..1);
-			}
-			// The fragment canvases the root canvas left out, over it in paint
-			// order: texel for texel where the root canvas would have
-			// composited them.
-			if let Some(pieces) = &drawn.pieces {
-				pass.set_pipeline(&self.sh.pipes.blit_over[&drawn.format]);
-				for piece in pieces {
-					let [x, y, width, height] = piece.scissor;
-					pass.set_scissor_rect(x, y, width, height);
-					pass.set_bind_group(0, self.root.filter_bind(), &[piece.params]);
-					pass.set_bind_group(1, &piece.published.bind, &[]);
+					format,
+					origin.unwrap_or_default(),
+					timestamp_writes,
+				);
+				// Metal does not stamp a pass with no draws.
+				if draws == 0
+					&& let Some(timer) = &mut self.gpu_timer
+					&& gpu.device.adapter_info().backend == wgpu::Backend::Metal
+				{
+					timer.skip();
+				}
+				self.root.timings.draws += draws;
+				self.root.timings.full_redraw = true;
+			},
+			PresentPass::Blit(blit) => {
+				let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+					label: Some("stencil blit to drawable"),
+					timestamp_writes,
+					color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+						view,
+						depth_slice: None,
+						resolve_target: None,
+						ops: wgpu::Operations {
+							load:  wgpu::LoadOp::Clear(drawn.background),
+							store: wgpu::StoreOp::Store,
+						},
+					})],
+					..Default::default()
+				});
+				if let Some([left, top]) = origin {
+					pass.set_viewport(left as f32, top as f32, w as f32, h as f32, 0.0, 1.0);
+					pass.set_scissor_rect(left, top, w, h);
+				}
+				pass.set_bind_group(2, &self.sh.dummy.bind, &[]);
+				if !blit.blank {
+					let root = self
+						.root
+						.frame_target
+						.as_ref()
+						.expect("a blit has a retained frame");
+					pass.set_pipeline(&self.sh.pipes.blit[&format]);
+					pass.set_bind_group(0, self.root.filter_bind(), &[blit.params]);
+					pass.set_bind_group(1, &root.bind, &[]);
 					pass.draw(0..3, 0..1);
 				}
-			}
+				// The fragment canvases the root canvas left out, over it in paint
+				// order: texel for texel where the root canvas would have
+				// composited them.
+				if let Some(pieces) = blit.pieces {
+					pass.set_pipeline(&self.sh.pipes.blit_over[&format]);
+					for piece in pieces {
+						let [x, y, width, height] = piece.scissor;
+						pass.set_scissor_rect(x, y, width, height);
+						pass.set_bind_group(0, self.root.filter_bind(), &[piece.params]);
+						pass.set_bind_group(1, &piece.published.bind, &[]);
+						pass.draw(0..3, 0..1);
+					}
+				}
+			},
 		}
+		self.root.timings.passes += 1;
 		(encoder, work)
 	}
 
@@ -2912,7 +3028,97 @@ impl Renderer {
 
 #[cfg(test)]
 mod tests {
-	use super::{VMWARE, split_policy};
+	use super::*;
+	use crate::{Filter, Fragment, GlyphImage, GlyphKey, GpuOptions, Layer, Paint, Radii, Rect};
+
+	struct NoGlyphs;
+
+	impl GlyphSource for NoGlyphs {
+		fn rasterize(&mut self, _: GlyphKey) -> Option<GlyphImage> {
+			None
+		}
+	}
+
+	#[test]
+	fn mobile_drawables_match_retained_pixels_without_the_extra_pass() {
+		let gpu = Gpu::new().unwrap();
+		let staged =
+			Gpu::with_options(GpuOptions { direct_frame_data: Some(false), ..Default::default() })
+				.unwrap();
+		let clear = Rgba::new(0.0, 0.0, 1.0, 0.5);
+		let fill =
+			|scene: &mut Scene, rect, color| scene.fill(rect, Radii::ZERO, &Paint::Solid(color));
+		let mut fragment = Scene::new();
+		fill(&mut fragment, Rect::new(0.0, 0.0, 24.0, 32.0), Rgba::new(0.0, 1.0, 0.0, 0.5));
+		let fragment = Arc::new(Fragment {
+			id:      FragmentId::next(),
+			version: 1,
+			size:    [24.0, 32.0],
+			scene:   fragment,
+		});
+		let scene = |x, y, backdrop| {
+			let mut scene = Scene::new();
+			fill(&mut scene, Rect::new(x, -4.0, 4.0, 72.0), Rgba::WHITE);
+			scene.push_clip(Rect::new(160.0, 8.0, 20.0, 28.0), Radii::all(4.0));
+			scene.fragment(Rect::new(156.0, 8.0, 24.0, 32.0), &fragment);
+			scene.pop_clip();
+			if backdrop {
+				let shape = Rect::new(20.0, 16.0, 48.0, 40.0);
+				let mut glass = Layer::new(shape);
+				glass.backdrop = vec![Filter::Blur(4.0)];
+				glass.backdrop_shape = Some((shape, Radii::ZERO));
+				scene.push_layer(glass);
+				scene.pop_layer();
+			}
+			fill(&mut scene, Rect::new(216.0, y, 10.0, 10.0), Rgba::WHITE);
+			scene
+		};
+		let mut mobile = Renderer::new(&gpu);
+		let mut retained = Renderer::new(&staged);
+		for format in [TARGET_FORMAT, wgpu::TextureFormat::Bgra8Unorm] {
+			let origin = [3, 5];
+			let placement = Placement { size: [256, 128], origin: Some(origin), format };
+			let render = |renderer: &mut Renderer, gpu: &Gpu, scene: &Scene, compose| {
+				// The next swapchain image need not hold any part of the previous
+				// frame.
+				renderer.offscreen = None;
+				let view = renderer.offscreen_view(&gpu.device, [264, 140], format);
+				renderer.draw_frame(gpu, placement, scene, &mut NoGlyphs, 1.0, clear, compose);
+				let drawn = renderer.drawn.take().unwrap();
+				renderer.submit_frame(gpu, &view, drawn);
+				renderer.end_window_frame();
+				(renderer.offscreen_texels(gpu), renderer.frame_timings())
+			};
+			for (x, y, backdrop, reads_root) in [
+				(12.0, 32.0, false, false),
+				(28.0, 32.0, false, false),
+				(28.0, 32.0, true, true),
+				(28.0, 48.0, true, false),
+			] {
+				let scene = scene(x, y, backdrop);
+				let (pixels, direct) = render(&mut mobile, &gpu, &scene, placement.immediate(1, clear));
+				let (expected, blit) = render(&mut retained, &staged, &scene, Compose::Present);
+				assert_eq!(pixels.len(), 264 * 140 * 4);
+				let diff = pixels
+					.iter()
+					.zip(expected)
+					.map(|(a, b)| a.abs_diff(b))
+					.max();
+				assert!(diff <= Some(1), "{format:?} at ({x}, {y}), backdrop {backdrop}: {diff:?}");
+				if reads_root {
+					assert!(direct.backdrops > 0, "the glass must sample the frame");
+					assert!(mobile.memory(0).root.frames > 0, "a sampled root is retained");
+				} else {
+					assert_eq!(mobile.memory(0).root.frames, 0, "no full-size intermediate");
+					assert_eq!(direct.passes + 1, blit.passes, "no drawable blit");
+				}
+			}
+		}
+		if writes_frame_data(&gpu) {
+			assert_eq!(mobile.memory(0).root.staging, 0, "mapped uploads need no staging");
+			assert!(retained.memory(0).root.staging > 0, "the staged reference used a belt");
+		}
+	}
 
 	#[test]
 	fn vmware_splits_frame_data_unless_overridden() {

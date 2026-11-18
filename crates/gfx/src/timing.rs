@@ -4,7 +4,8 @@
 //! GPU time of each presented frame from timestamp
 //! queries. Apple GPUs sample only at pass boundaries (and not in empty
 //! passes), so the frame's first render pass writes the start and the present
-//! pass the end. Metal writes a pass's samples only once its command buffer
+//! pass the end; a Metal frame whose last pass only clears is not timed.
+//! Metal writes a pass's samples only once its command buffer
 //! completes (a resolve recorded after the pass in the same command buffer
 //! reads the slot's previous values), so a frame's timestamps are resolved
 //! in a command buffer of their own once the frame finished.
@@ -30,9 +31,9 @@ pub struct FrameTimings {
 	/// planned, uploaded and encoded, possibly on planning threads (which
 	/// finish a command buffer each).
 	pub fragments_ms: f64,
-	/// Encoding the root canvas's passes and the blit, finishing the frame's
-	/// command buffer (the fragment canvases encoded on the caller's thread
-	/// included) and submitting every command buffer (wall time). A frame
+	/// Encoding the root canvas's passes and the drawable pass, finishing the
+	/// frame's command buffer (the fragment canvases encoded on the caller's
+	/// thread included) and submitting every command buffer (wall time). A frame
 	/// shown ahead (Android) is finished and submitted on the renderer's
 	/// courier thread, which this leaves out.
 	pub encode_ms:    f64,
@@ -41,10 +42,10 @@ pub struct FrameTimings {
 	/// it over, and what this thread waited since the last present for the
 	/// frame before to be shown (a GPU more than a frame behind).
 	pub present_ms:   f64,
-	/// Render passes encoded (the present copy included once encoded).
+	/// Render passes encoded, including the final pass into the drawable.
 	pub passes:       u32,
 	/// Instanced draw calls encoded into the frame's passes (clears and the
-	/// present copy excluded).
+	/// blit to the drawable excluded).
 	pub draws:        u32,
 	/// Offscreen targets created (texture allocations) while planning.
 	pub created:      u32,
@@ -60,8 +61,8 @@ pub struct FrameTimings {
 	pub side_created: u32,
 	/// Fragment canvases replanned this frame.
 	pub canvases:     u32,
-	/// The window frame changed nothing on screen: its present acquired, copied
-	/// and presented nothing ([`Renderer::present`](crate::Renderer::present)).
+	/// The window did not need a new drawable; the previous frame stays on
+	/// screen ([`Renderer::present`](crate::Renderer::present)).
 	pub unchanged:    bool,
 }
 
@@ -168,6 +169,11 @@ impl GpuTimer {
 	/// frame goes untimed).
 	pub fn select(&mut self) {
 		self.cur = self.slots.iter().position(|s| s.phase == Phase::Free);
+	}
+
+	/// Leaves the current frame untimed when its final pass cannot stamp.
+	pub fn skip(&mut self) {
+		self.cur = None;
 	}
 
 	/// The frame's start timestamp, for its first render pass: owned, so

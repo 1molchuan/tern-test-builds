@@ -66,16 +66,16 @@ pub mod fmode {
 #[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]
 pub struct Globals {
 	/// Logical px at the target's top-left texel.
-	pub origin: [f32; 2],
+	pub origin:   [f32; 2],
 	/// Target extent in device px.
-	pub size:   [f32; 2],
+	pub size:     [f32; 2],
 	/// Device px per logical px.
-	pub scale:  f32,
+	pub scale:    f32,
 	/// Edge coverage ramp slope per device px (`edge_cov` in
 	/// `common.wgsl`; [`crate::Renderer::set_options`]).
-	pub edge:   f32,
-	/// Padding to 32 bytes.
-	pub pad:    [f32; 2],
+	pub edge:     f32,
+	/// Device-pixel offset of the content viewport within the drawable.
+	pub viewport: [f32; 2],
 }
 
 /// One instance of the primitive uber-shader (128 bytes).

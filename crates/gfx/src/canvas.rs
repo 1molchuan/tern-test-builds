@@ -40,10 +40,10 @@
 //! the backend at finish, the bulk of a frame's submission cost) while the
 //! caller plans and records the root canvas into an encoder of its own
 //! ([`Fragments::finish_early`]). The courier also submits the passes of a
-//! window frame whose copy waits for a drawable
-//! ([`Fragments::submit_ahead`]) and, where frames are shown ahead
-//! (Android), a window frame whole, its copy included, and presents its
-//! drawable ([`Fragments::show_ahead`]); nothing that must follow them in
+//! window frame whose final pass waits for a drawable
+//! ([`Fragments::submit_ahead`]) and, on Android, the whole window frame
+//! including its final pass, then presents its drawable
+//! ([`Fragments::show_ahead`]); nothing that must follow them in
 //! submission happens before [`Fragments::land`]. Their frame-data copies
 //! (the root's too) go to one
 //! more encoder submitted first ([`Rendered::uploads`]), so they run in one
@@ -51,14 +51,14 @@
 //! canvas whose plan encodes nothing uploads nothing. On unified memory
 //! ([`Shared::direct`]) a plan writes its arrays straight into a mapped
 //! frame buffer instead, one of a few per canvas, mapped again once the
-//! frame was submitted: frames then record no copies at all. Planning jobs own
+//! frame was submitted: those uploads record no copies. Planning jobs own
 //! what they touch: the canvas (moved in and back), the recording (`Arc`), the
 //! shared state and the published fragment targets (`Arc`s they drop
 //! before reporting, so the caller then has the shared state to itself
 //! again). The root (or scratch) canvas plans last on the caller's thread
 //! and the frame submits every command buffer at once, in children-first
-//! order, the shared encoder's last (which a window frame's copy into its
-//! drawable joins, [`crate::Renderer::present`]). Canvases share nothing
+//! order, the shared encoder's last (which a window frame's final pass into
+//! its drawable joins, [`crate::Renderer::present`]). Canvases share nothing
 //! mutable while planning but the [`Recycler`] (below), whose targets every use
 //! clears, so the output does not depend on which thread planned what.
 //!
@@ -241,6 +241,9 @@ pub(crate) enum Compose {
 	/// The pass that copies the frame's canvas into its drawable, when the
 	/// scene allows ([`Schedule::pieces`]): a window frame's.
 	Present,
+	/// The root canvas, with its final pass drawn into the drawable when it
+	/// can clear and draw the content without sampling the frame.
+	Drawable { origin: [u32; 2] },
 }
 
 /// A fragment canvas the present pass draws 1:1 over the frame's own canvas
@@ -493,6 +496,8 @@ struct Bound {
 	pipe:    Option<Pipe>,
 	tex:     Option<Tex>,
 	scissor: Option<[u32; 4]>,
+	/// Where content-local scissors land in the attachment.
+	origin:  [u32; 2],
 }
 
 /// How [`Canvas::encode`] runs an [`Op::Pass`] under MSAA.
@@ -509,19 +514,30 @@ struct Msaa {
 #[derive(Copy, Clone, Debug)]
 pub struct View {
 	/// Size of the persistent frame target, device px.
-	pub px:     [u32; 2],
+	pub px:       [u32; 2],
 	/// Texels per logical px of the frame target.
-	pub scale:  f32,
+	pub scale:    f32,
 	/// The frame's device scale (layer densities never fall far below it).
-	pub device: f32,
+	pub device:   f32,
 	/// Color the frame target is cleared to.
-	pub clear:  Rgba,
+	pub clear:    Rgba,
 	/// Logical rect the recording is clipped to (a fragment's `[0, 0, size]`).
-	pub clip:   Option<Rect>,
+	pub clip:     Option<Rect>,
 	/// The window of its recording's full raster a fragment canvas's frame
 	/// target holds (`px` texels of it); `None` for a frame whose target
 	/// starts at logical `(0, 0)` (the window's, a side render's).
-	pub window: Option<Window>,
+	pub window:   Option<Window>,
+	/// Where this plan can draw directly to a fresh drawable, in device px.
+	pub drawable: Option<[u32; 2]>,
+}
+
+impl View {
+	/// The size class of the plan's frame texture, even before it is allocated.
+	pub(crate) fn frame_dims(self, max_dim: u32) -> [u32; 2] {
+		let [w, h] = self.px;
+		let [cw, ch] = self.window.map_or(self.px, |v| v.cap);
+		[bucket(max_dim, w.max(cw)), bucket(max_dim, h.max(ch))]
+	}
 }
 
 /// Where a fragment canvas's frame target lies in its recording's full
@@ -550,9 +566,13 @@ pub struct Env<'a> {
 /// holds the shared rest).
 #[derive(Debug)]
 pub struct Canvas {
-	/// The persistent frame and what it was drawn for `(w, h, scale, clear)`:
-	/// its texture is a bucket ([`bucket`]) holding the used `w x h`.
-	pub(crate) frame_target: Option<(Target, [u32; 4])>,
+	/// The persistent frame, unless this plan draws directly to the drawable.
+	pub(crate) frame_target: Option<Target>,
+	/// Extent, scale and clear color of the last plan, for damage tracking.
+	frame_key: [u32; 4],
+	/// Size class of the frame target; available to planning before it is
+	/// allocated.
+	pub(crate) frame_dims: [u32; 2],
 	/// Frame targets replaced this frame: a parent may still sample one
 	/// through what this canvas published before, so they reach the
 	/// recycler only once the frame ends ([`Self::end_frame`]).
@@ -888,6 +908,8 @@ impl Canvas {
 	pub(crate) fn new(device: &wgpu::Device, sh: &Shared) -> Self {
 		Self {
 			frame_target: None,
+			frame_key: [0; 4],
+			frame_dims: [0; 2],
 			retired: Vec::new(),
 			frame_at: [0; 2],
 			shift: None,
@@ -1054,34 +1076,30 @@ impl Canvas {
 	/// ([`Shift`]; the old target is retired). Either way the tile hashes
 	/// carry over where the old window held all of a tile ([`moved_tiles`]),
 	/// so the damage that follows redraws only the rest.
-	pub(crate) fn ensure_frame(
-		&mut self,
-		sh: &Shared,
-		device: &wgpu::Device,
-		[w, h]: [u32; 2],
-		scale: f32,
-		clear: Rgba,
-		window: Option<Window>,
-	) {
+	pub(crate) fn ensure_frame(&mut self, sh: &Shared, device: &wgpu::Device, view: View) {
 		self.shift = None;
+		let View { px: [w, h], scale, clear, window, .. } = view;
 		let key = [w, h, scale.to_bits(), crate::damage::hash_of(&clear) as u32];
-		let (at, cap) = window.map_or(([0; 2], [w, h]), |v| (v.at, v.cap));
-		let (bw, bh) = (bucket(sh.max_dim, w.max(cap[0])), bucket(sh.max_dim, h.max(cap[1])));
+		let prev = std::mem::replace(&mut self.frame_key, key);
+		if view.drawable.is_some() {
+			self.retired.extend(self.frame_target.take());
+			self.full_redraw |= prev != key;
+			return;
+		}
+		let at = window.map_or_default(|v| v.at);
+		let [bw, bh] = self.frame_dims;
 		let moved = at != self.frame_at;
-		let fit = self
-			.frame_target
-			.as_ref()
-			.is_some_and(|(t, _)| fits(t, bw, bh));
+		let fit = self.frame_target.as_ref().is_some_and(|t| fits(t, bw, bh));
 		// The window the frame holds, when the new one can keep its pixels.
-		let from = self
-			.frame_target
-			.as_ref()
-			.filter(|(_, k)| window.is_some() && !self.full_redraw && k[2..] == key[2..])
-			.map(|(_, k)| [self.frame_at[0], self.frame_at[1], k[0], k[1]]);
+		let from = (window.is_some()
+			&& self.frame_target.is_some()
+			&& !self.full_redraw
+			&& prev[2..] == key[2..])
+			.then_some([self.frame_at[0], self.frame_at[1], prev[0], prev[1]]);
 		let to = [at[0], at[1], w, h];
 		// Redrawn in full, a moved window keeps a texture that fits too.
 		if fit && (!moved || from.is_none()) {
-			if !moved && self.frame_target.as_ref().is_some_and(|(_, k)| *k == key) {
+			if !moved && prev == key {
 				return;
 			}
 			let grown = from.filter(|f| !moved && w >= f[2] && h >= f[3]);
@@ -1090,15 +1108,12 @@ impl Canvas {
 				None => self.full_redraw = true,
 			}
 			self.frame_at = at;
-			if let Some((_, k)) = &mut self.frame_target {
-				*k = key;
-			}
 			return;
 		}
 		let t = self.take_target(sh, device, bw, bh);
 		tracing::debug!(width = w, height = h, texture = ?[t.w, t.h], ?at, "frame target replaced");
 		self.frame_at = at;
-		let Some((old, _)) = self.frame_target.replace((t, key)) else {
+		let Some(old) = self.frame_target.replace(t) else {
 			self.full_redraw = true;
 			return;
 		};
@@ -1116,7 +1131,7 @@ impl Canvas {
 
 	/// The persistent frame's texture, once planned.
 	pub(crate) fn frame_texture(&self) -> Option<&wgpu::Texture> {
-		self.frame_target.as_ref().map(|f| &f.0.texture)
+		self.frame_target.as_ref().map(|f| &f.texture)
 	}
 
 	/// Drops every cached layer raster and backdrop result (their targets
@@ -1232,7 +1247,7 @@ impl Canvas {
 			Tex::Pool(i) => self.pool.get(i).and_then(Option::as_ref),
 			Tex::Cache(k) => self.cache.get(&k).map(|e| &e.target),
 			Tex::Backdrop(k) => self.backdrop_atlases.get(&k).map(|a| &a.target),
-			Tex::Frame => self.frame_target.as_ref().map(|f| &f.0),
+			Tex::Frame => self.frame_target.as_ref(),
 			Tex::Image(_) | Tex::Dummy | Tex::Fragment(_) => None,
 		}
 	}
@@ -1240,13 +1255,17 @@ impl Canvas {
 	/// Texture dimensions of a planned texture of this canvas (1x1 for
 	/// images, fragment canvases and missing targets).
 	pub(crate) fn dims_of(&self, t: Tex) -> [u32; 2] {
-		self.target(t).map_or([1, 1], |t| [t.w, t.h])
+		if t == Tex::Frame {
+			self.frame_dims
+		} else {
+			self.target(t).map_or([1, 1], |t| [t.w, t.h])
+		}
 	}
 
-	/// True when `t` names a live render target of this canvas (not the
-	/// dummy fallback).
+	/// True when `t` names a live render target of this canvas or its frame
+	/// (whose last pass may get its attachment at present).
 	fn is_render_target(&self, t: Tex) -> bool {
-		self.target(t).is_some()
+		t == Tex::Frame || self.target(t).is_some()
 	}
 
 	fn target_of<'a>(&'a self, env: Env<'a>, t: Tex) -> &'a Target {
@@ -1626,7 +1645,14 @@ impl Canvas {
 		passes += self.encode_turbulence(env.sh, encoder, stamp);
 		let base = &env.sh.pipes.base;
 		let dummy = &env.sh.dummy;
-		for (i, op) in self.ops.iter().enumerate() {
+		let ops = if self.frame_target.is_none() {
+			// This plan's last pass needs the drawable; everything else can
+			// be encoded before acquisition and submitted even on a skip.
+			self.ops.split_last().map_or(&[][..], |(_, prefix)| prefix)
+		} else {
+			&self.ops
+		};
+		for (i, op) in ops.iter().enumerate() {
 			match op {
 				Op::Pass { target, extent, globals, clear, draws } => {
 					debug_assert!(
@@ -1783,6 +1809,56 @@ impl Canvas {
 		Recorded { passes, draws: draws_issued }
 	}
 
+	/// Draws the plan's final pass directly into a fresh drawable. It starts
+	/// from a clear instead of using damage: a swapchain image has no
+	/// guaranteed contents. Earlier passes do not read or write the drawable.
+	pub(crate) fn encode_drawable(
+		&self,
+		env: Env<'_>,
+		encoder: &mut wgpu::CommandEncoder,
+		view: &wgpu::TextureView,
+		format: wgpu::TextureFormat,
+		origin: [u32; 2],
+		timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+	) -> u32 {
+		let Some(Op::Pass { extent: [w, h], globals, clear: Some([r, g, b, a]), draws, .. }) =
+			self.ops.last()
+		else {
+			unreachable!("a drawable plan ends with a clearing root pass");
+		};
+		let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+			label: Some("stencil drawable"),
+			color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+				view,
+				depth_slice: None,
+				resolve_target: None,
+				ops: wgpu::Operations {
+					load:  wgpu::LoadOp::Clear(wgpu::Color { r: *r, g: *g, b: *b, a: *a }),
+					store: wgpu::StoreOp::Store,
+				},
+			})],
+			timestamp_writes,
+			..Default::default()
+		});
+		let mut issued = 0;
+		if !draws.is_empty() {
+			pass.set_viewport(origin[0] as f32, origin[1] as f32, *w as f32, *h as f32, 0.0, 1.0);
+			pass.set_bind_group(0, &self.bufs[self.current].main, &[*globals]);
+			let mut bound = Bound { origin, ..Default::default() };
+			self.draw_list(
+				env,
+				env.sh.pipes.drawable(format),
+				&mut pass,
+				&mut bound,
+				draws,
+				*globals,
+				[0, 0, *w, *h],
+				&mut issued,
+			);
+		}
+		issued
+	}
+
 	/// Records this plan's [`Shift`], if any, unless the plan redraws the
 	/// frame whole ([`Self::whole`]): clears the new frame target to
 	/// transparent (texels past the window's extent stay so, for bilinear
@@ -1804,12 +1880,13 @@ impl Canvas {
 		let Some(shift) = self.shift else {
 			return 0;
 		};
-		let (Some(old), Some((new, key))) = (self.retired.get(shift.from), &self.frame_target) else {
+		let (Some(old), Some(new)) = (self.retired.get(shift.from), &self.frame_target) else {
 			return 0;
 		};
 		// Redrawn whole, the frame starts from its first pass's clear:
 		// nothing the old window held is kept.
-		if self.whole(Tex::Frame, [key[0], key[1]]) {
+		let [w, h, ..] = self.frame_key;
+		if self.whole(Tex::Frame, [w, h]) {
 			return 0;
 		}
 		drop(self.begin_cleared(env, encoder, Tex::Frame, [new.w, new.h], stamp));
@@ -1884,7 +1961,7 @@ impl Canvas {
 				continue;
 			}
 			if bound.scissor != Some(r) {
-				pass.set_scissor_rect(r[0], r[1], r[2], r[3]);
+				pass.set_scissor_rect(r[0] + bound.origin[0], r[1] + bound.origin[1], r[2], r[3]);
 				bound.scissor = Some(r);
 			}
 			if bound.pipe != Some(d.pipe) {
@@ -2046,7 +2123,7 @@ impl Canvas {
 	/// backdrop atlases) to `recycler`, leaving it as new (the next plan
 	/// redraws in full). For a canvas about to be dropped, between frames.
 	pub(crate) fn recycle_into(&mut self, recycler: &Recycler) {
-		let frame = self.frame_target.take().map(|(t, _)| t);
+		let frame = self.frame_target.take();
 		recycler.put(
 			frame
 				.into_iter()
@@ -2077,13 +2154,7 @@ impl Canvas {
 		}
 		CanvasMemory {
 			count:      1,
-			frames:     sum(
-				self
-					.frame_target
-					.iter()
-					.map(|(t, _)| t)
-					.chain(&self.retired),
-			),
+			frames:     sum(self.frame_target.iter().chain(&self.retired)),
 			pool:       sum(self.pool.iter().flatten()),
 			cache:      sum(self.cache.values().map(|e| &e.target)),
 			backdrops:  sum(self.backdrop_atlases.values().map(|a| &a.target)),
@@ -2433,7 +2504,7 @@ impl Rendered {
 /// each (wgpu ends a backend encoding per pass), which
 /// `wgpu::hal::metal::share_pass_command_buffers` allows for encoders like
 /// these: every draw is direct, and a query set is resolved only after the
-/// last pass (the frame timer's, after the copy into the drawable). Render
+/// last pass (the frame timer's, drawing into the drawable). Render
 /// nodes record into these encoders too and must keep to that.
 pub(crate) fn finish_passes(encoder: wgpu::CommandEncoder) -> wgpu::CommandBuffer {
 	#[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -3005,12 +3076,13 @@ impl FragCanvas {
 		let start = web_time::Instant::now();
 		let _span = tracing::trace_span!("fragment_canvas", commands = self.cmds).entered();
 		let view = self.next.take().unwrap_or_else(|| View {
-			px:     self.px,
-			scale:  self.scale,
-			device: self.scale,
-			clear:  Rgba::TRANSPARENT,
-			clip:   Some(Rect::new(0.0, 0.0, self.size[0], self.size[1])),
-			window: Some(self.window),
+			px:       self.px,
+			scale:    self.scale,
+			device:   self.scale,
+			clear:    Rgba::TRANSPARENT,
+			clip:     Some(Rect::new(0.0, 0.0, self.size[0], self.size[1])),
+			window:   Some(self.window),
+			drawable: None,
 		});
 		let canvas = &mut self.canvas;
 		canvas.plan(sh, device, frags, Some(id), &recording.scene, view);
@@ -3020,7 +3092,7 @@ impl FragCanvas {
 			self.generation += 1;
 		}
 		self.planned = sh.frame;
-		self.published = canvas.frame_target.as_ref().map(|(t, _)| {
+		self.published = canvas.frame_target.as_ref().map(|t| {
 			Arc::new(Published {
 				size:       self.size,
 				scale:      self.scale,
@@ -3601,6 +3673,7 @@ impl Fragments {
 				clear: Rgba::TRANSPARENT,
 				clip: Some(Rect::new(0.0, 0.0, frag.size[0], frag.size[1])),
 				window: Some(window),
+				drawable: None,
 			});
 			let level = below.map_or_default(|l| l + 1);
 			level_of.insert(id, level);
@@ -3778,7 +3851,7 @@ impl Fragments {
 
 	/// Finishes `encoder`, the frame's last command buffer: `rendered`'s
 	/// open encoder continued with the frame's own canvas (`passes` render
-	/// passes of it, the copy into a drawable included when it holds one), else
+	/// passes of it, the drawable pass included when it holds one), else
 	/// that canvas's alone. Submits it after `rendered`'s buffers, all after
 	/// `rendered`'s upload encoder, and charges the fragment canvases
 	/// recorded into it their share of the finish (the uploads' included,
@@ -3838,8 +3911,8 @@ impl Fragments {
 		self.submit(queue, rendered, encoder, passes);
 	}
 
-	/// [`Self::submit_ahead`] for a window frame whose last pass, the copy
-	/// into the drawable `frame`, `encoder` holds too: the courier presents
+	/// [`Self::submit_ahead`] for a window frame whose `encoder` also holds
+	/// the final pass into the drawable `frame`: the courier presents
 	/// `frame` once its passes are submitted, so neither their submission
 	/// nor a present that waits on the GPU (Android's does, for the frame
 	/// before) holds the caller. [`Self::land`] returns once it is
@@ -4853,11 +4926,11 @@ mod tests {
 	#[test]
 	fn draws_reach_only_rects_their_bounds_touch() {
 		let g = Globals {
-			origin: [10.0, 0.0],
-			size:   [256.0, 256.0],
-			scale:  2.0,
-			edge:   1.0,
-			pad:    [0.0; 2],
+			origin:   [10.0, 0.0],
+			size:     [256.0, 256.0],
+			scale:    2.0,
+			edge:     1.0,
+			viewport: [0.0; 2],
 		};
 		let draw = |bounds| Draw { pipe: Pipe::Fill, tex: Tex::Dummy, range: 0..1, bounds };
 		let d = draw(Rect::new(10.0, 0.0, 8.0, 8.0));
@@ -5954,13 +6027,26 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 		assert_eq!(b.timings.created, 0, "another canvas's miss of its size class takes it");
 		assert_eq!(sh.recycler.len(), 0);
 		let mut c = Canvas::new(device, sh);
-		c.ensure_frame(sh, device, [200, 100], 1.0, Rgba::TRANSPARENT, None);
+		let ensure = |canvas: &mut Canvas, px| {
+			let view = View {
+				px,
+				scale: 1.0,
+				device: 1.0,
+				clear: Rgba::TRANSPARENT,
+				clip: None,
+				window: None,
+				drawable: None,
+			};
+			canvas.frame_dims = view.frame_dims(sh.max_dim);
+			canvas.ensure_frame(sh, device, view);
+		};
+		ensure(&mut c, [200, 100]);
 		assert_eq!(c.timings.created, 1);
 		c.recycle_into(&sh.recycler);
 		assert!(c.frame_target.is_none() && c.full_redraw, "a recycled canvas starts over");
-		b.ensure_frame(sh, device, [250, 90], 1.0, Rgba::TRANSPARENT, None);
+		ensure(&mut b, [250, 90]);
 		assert_eq!(b.timings.created, 0, "a dropped canvas's frame serves another frame");
-		assert_eq!(b.frame_target.as_ref().map(|(t, _)| [t.w, t.h]), Some([256, 128]));
+		assert_eq!(b.frame_target.as_ref().map(|t| [t.w, t.h]), Some([256, 128]));
 	}
 
 	/// A cache raster sampled for longer than a free pool target lives
@@ -6138,7 +6224,7 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 		let f = renderer.fragments.get(id).unwrap();
 		let (window, px) = (f.window, f.px);
 		assert!(px[1] <= 64 + 2 * (WINDOW_MARGIN + crate::damage::TILE) + 2, "{px:?}");
-		let texture = f.canvas.frame_target.as_ref().map_or_default(|(t, _)| t.h);
+		let texture = f.canvas.frame_target.as_ref().map_or_default(|t| t.h);
 		assert!(texture <= window.cap[1].next_multiple_of(64), "the target holds the window");
 		assert!(texture < 2048, "not the fragment's 4000 px");
 		check(&mut renderer, 1000.0);

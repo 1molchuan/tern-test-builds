@@ -16,14 +16,15 @@ use stencil_platform::{
 	App as PlatformApp, EditCommand, Event, FrameTime, Host, PowerEvent, Size, WindowOptions,
 };
 use stencil_thread::Wake;
+#[cfg(target_os = "linux")]
+use stencil_ui::WindowCorners;
 use stencil_ui::{
 	InputEvent, PointerButton, PointerSample, Preferences, Ui, a11y,
 	anim::{AnimClass, grid_after},
+	color::Rgba,
 	css::Length,
 	gfx::{ErrorScope, Gpu, Presented, Renderer, Surface},
 };
-#[cfg(target_os = "linux")]
-use stencil_ui::{WindowCorners, color::Rgba};
 use web_time::Instant;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -573,6 +574,14 @@ pub fn follow_preferences<D: Doc>(doc: &mut D, system: Preferences, before: Opti
 		now.differentiate_without_color = wanted.differentiate_without_color;
 	}
 	ui.set_preferences(now);
+}
+
+/// Whether presenting also needs to draw the current scene. Mobile hosts
+/// with a drawable ready can render directly to it.
+#[derive(Clone, Copy)]
+enum FrameSource {
+	Drawn,
+	Scene { scale: f32, clear: Rgba },
 }
 
 /// A frame drawn while the surface held every drawable, waiting for one
@@ -1375,13 +1384,13 @@ impl<D: Doc> DocWindow<D> {
 	}
 
 	/// Presents the frame the renderer drew, sending the native view geometry
-	/// the extensions staged with it (`web`,
+	/// the extensions staged with the frame (`web`,
 	/// [`Extension::present`](crate::Extension::present)) in the Core
 	/// Animation transaction it presents in, where the host has one, so a
 	/// page never moves a frame ahead of its chrome. Keeps [`Self::stale`]
 	/// and the next frame's request in step with what became of it. `now`:
 	/// its document time (ms).
-	fn present(&mut self, host: &mut Host, web: bool, now: f64) {
+	fn present(&mut self, host: &mut Host, web: bool, now: f64, source: FrameSource) {
 		// A device lost since the frame drew (a submit or queue write lost it)
 		// takes no more work.
 		if self.device_lost() {
@@ -1398,13 +1407,20 @@ impl<D: Doc> DocWindow<D> {
 		if web {
 			self.extensions.present(host, now);
 		}
-		let presented = self
-			.renderer
-			.present(&self.gpu, surface)
-			.unwrap_or_else(|err| {
-				tracing::warn!(error = %err, "frame skipped");
-				Presented::Hidden
-			});
+		let result = match source {
+			FrameSource::Drawn => self.renderer.present(&self.gpu, surface),
+			FrameSource::Scene { scale, clear } => {
+				let (scene, glyphs) = self.doc.ui().last_frame();
+				let _span = tracing::trace_span!("render").entered();
+				self
+					.renderer
+					.render_surface(&self.gpu, surface, scene, glyphs, scale, clear)
+			},
+		};
+		let presented = result.unwrap_or_else(|err| {
+			tracing::warn!(error = %err, "frame skipped");
+			Presented::Hidden
+		});
 		// Not on screen: the next frame renders again, changed or not.
 		self.stale = presented != Presented::Shown;
 		// The window is up once its first frame shows.
@@ -1459,7 +1475,7 @@ impl<D: Doc> DocWindow<D> {
 		let _frame = tracing::trace_span!("present_held").entered();
 		let Held { mut sample, at, more, next, web, now } = held;
 		let scope = self.setup_scope();
-		self.present(host, web, now);
+		self.present(host, web, now, FrameSource::Drawn);
 		if !self.setup_ok(host, scope) {
 			return;
 		}
@@ -1993,13 +2009,17 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				if forced || web {
 					self.renderer.forget_screen();
 				}
-				let (scene, glyphs) = self.doc.ui().last_frame();
-				let span = tracing::trace_span!("render").entered();
-				let ready = self
-					.renderer
-					.draw(&self.gpu, surface, scene, glyphs, scale, clear);
-				drop(span);
-				staged = Some((web, full && ready));
+				let (hold, source) = if cfg!(any(target_os = "android", target_os = "ios")) && !full {
+					(false, FrameSource::Scene { scale, clear })
+				} else {
+					let (scene, glyphs) = self.doc.ui().last_frame();
+					let _span = tracing::trace_span!("render").entered();
+					let ready = self
+						.renderer
+						.draw(&self.gpu, surface, scene, glyphs, scale, clear);
+					(full && ready, FrameSource::Drawn)
+				};
+				staged = Some((web, hold, source));
 			}
 			// Hidden panes' canvases age by wall time: wake to drop them
 			// even when nothing draws.
@@ -2007,10 +2027,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				host.request_frame_after(due.as_secs_f64());
 			}
 		}
-		// Its passes go to the GPU from here, finished and submitted beside
-		// this thread (a setup's first frames on it, inside their error
-		// scope); only the copy into a drawable is left for the present.
-		if staged.is_some() {
+		// Retained passes can be submitted beside this thread; only their blit
+		// then waits for a drawable. Immediate frames still have to draw.
+		if let Some((_, _, FrameSource::Drawn)) = staged {
 			self.renderer.submit_drawn(&self.gpu);
 		}
 		if drawn {
@@ -2020,19 +2039,18 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// (`Self::present_held`). One carrying native view geometry presents
 		// now, before the sync below opens or closes the views it staged,
 		// and so does a window setting up, whose error scope ends here. The
-		// rest present after the sync, which runs while the passes are
-		// submitted, and before the accessibility update.
-		let mut presents = false;
+		// rest present after the sync and before the accessibility update.
+		let mut presents = None;
 		let hold = match staged {
-			Some((web, true)) => Some(web),
-			Some((web, false)) if web || scope.is_some() => {
-				self.present(host, web, now);
+			Some((web, true, _)) => Some(web),
+			Some((web, false, source)) if web || scope.is_some() => {
+				self.present(host, web, now, source);
 				sample.web = web;
 				sample.gfx = self.renderer.frame_timings();
 				None
 			},
-			Some((_, false)) => {
-				presents = true;
+			Some((_, false, source)) => {
+				presents = Some(source);
 				None
 			},
 			None => None,
@@ -2054,12 +2072,12 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		sample.thread = perf::thread_cpu_ms() - cpu;
 		sample.why = perf::Why::of(self.doc.ui(), ticking, more);
 		self.sync(host);
-		if presents {
+		if let Some(source) = presents {
 			// The frame's CPU time on this thread counts the present, not
 			// the sync before it. A due accessibility update follows: it
 			// must not hold the frame back.
 			let cpu = perf::thread_cpu_ms();
-			self.present(host, false, now);
+			self.present(host, false, now, source);
 			sample.thread += perf::thread_cpu_ms() - cpu;
 			sample.gfx = self.renderer.frame_timings();
 		}

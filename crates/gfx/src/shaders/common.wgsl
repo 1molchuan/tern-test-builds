@@ -16,8 +16,7 @@ struct Globals {
 	size: vec2f,   // target extent, device px
 	scale: f32,    // device px per logical px
 	edge: f32,     // edge ramp slope per device px (see `edge_cov`)
-	pad0: f32,
-	pad1: f32,
+	viewport: vec2f, // device px from the drawable's top-left to the content viewport
 };
 
 struct Prim {

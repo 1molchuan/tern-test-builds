@@ -1462,8 +1462,8 @@ impl Canvas {
 	/// Plans `scene` into `self.ops` for `view` after its prepass
 	/// ([`Canvas::prepare`]: content hashes, glyphs in the atlas),
 	/// compositing the canvases of the fragments it references from `frags`
-	/// (`me`: the fragment this canvas draws, if any); returns the root
-	/// target. Reads the shared state only, except where `sh` grants write
+	/// (`me`: the fragment this canvas draws, if any). Reads the shared
+	/// state only, except where `sh` grants write
 	/// access (SVG rasters and render nodes, planned on the caller's
 	/// thread).
 	pub(crate) fn plan(
@@ -1473,9 +1473,9 @@ impl Canvas {
 		frags: &FragViews,
 		me: Option<FragmentId>,
 		scene: &Scene,
-		view: View,
-	) -> Tex {
-		let View { px: [w, h], scale, device: device_scale, clear, clip, window } = view;
+		mut view: View,
+	) {
+		let View { px: [w, h], scale, device: device_scale, clear, clip, window, drawable } = view;
 		self.timings.created = 0;
 		self.timings.backdrops = 0;
 		self.missing = 0;
@@ -1497,7 +1497,10 @@ impl Canvas {
 		self.ops.clear();
 		let root = Tex::Frame;
 		let c = clear.clamp().premultiply().0.map(f64::from);
-		self.ensure_frame(sh, device, [w, h], scale, clear, window);
+		self.frame_dims = view.frame_dims(sh.max_dim);
+		if drawable.is_none() {
+			self.ensure_frame(sh, device, view);
+		}
 		let mut fill = FParams::new(fmode::FILL);
 		fill.v[0] = clear.clamp().premultiply().0;
 		self.clear_params = self.push_fparams(fill);
@@ -1539,12 +1542,26 @@ impl Canvas {
 		self.plan_cmds(&mut cx, sh, &mut cursor, &mut surf, true);
 		self.flush_backdrops(device, sh, &mut surf);
 		self.emit(surf);
+		if let Some(origin) = drawable {
+			// A fresh drawable can serve as the frame only if the last pass
+			// completely defines it and preceding work never touches it.
+			view.drawable = match self.ops.split_last() {
+				Some((Op::Pass { target: Tex::Frame, globals, clear: Some(_), draws, .. }, prefix))
+					if draws.iter().all(|d| d.tex != root)
+						&& !prefix.iter().any(|op| op_touches(op, root)) =>
+				{
+					self.globals[*globals as usize / SLOT as usize].viewport = origin.map(|v| v as f32);
+					Some(origin)
+				},
+				_ => None,
+			};
+			self.ensure_frame(sh, device, view);
+		}
 		drop(span);
 		let span = tracing::trace_span!("damage").entered();
 		self.damage([w, h], origin, scale);
 		drop(span);
 		self.plan_msaa(sh, device);
-		root
 	}
 
 	/// Decides this frame's redraw of the persistent frame: tiles whose drawn
@@ -1652,7 +1669,7 @@ impl Canvas {
 	) -> Surf {
 		let size = [extent[0] as f32, extent[1] as f32];
 		let edge = sh.edge;
-		let globals = self.push_globals(Globals { origin, size, scale, edge, pad: [0.0; 2] });
+		let globals = self.push_globals(Globals { origin, size, scale, edge, viewport: [0.0; 2] });
 		Surf {
 			target,
 			origin,
@@ -4198,7 +4215,7 @@ impl Canvas {
 					// Compose passes are single-sample (see `Canvas::encode`).
 					let edge = sh.pixel_edge;
 					let globals =
-						self.push_globals(Globals { origin, size, scale, edge, pad: [0.0; 2] });
+						self.push_globals(Globals { origin, size, scale, edge, viewport: [0.0; 2] });
 					compose.push(Slot {
 						globals,
 						rect: [at[0], at[1], j.region[2], j.region[3]],

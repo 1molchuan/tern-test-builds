@@ -19,6 +19,10 @@ versions (`src/changelog.rs`).
 
 - Tabs you haven't opened since Tern restarted get ready in the background while you're idle, so switching to them no longer stutters
 
+#### iOS & Android
+
+- Scrolling and animations use less GPU memory bandwidth
+
 ### Fixed
 
 #### iOS & Android
