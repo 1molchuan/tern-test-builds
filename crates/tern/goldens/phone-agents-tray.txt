@@ -1,4 +1,4 @@
-# omp's tray on an iPhone (a Tern with the `tray` feature, so omp sends `omp.tray` instead of its pill): the tray is the violet `3 running ›` chip over the folded composer, a tap opening the agent hub; holding it lists the session's agents to jump to (the tray's AppleMetal, IntentReview and CapabilityReview after the Task card's), then All agents… and Stop running agents. Once every agent is done the chip turns gray (`Agents ›`).
+# omp's tray on an iPhone (a Tern with the `tray` feature, so omp sends `omp.tray` instead of its pill): the tray is the violet `3 running ›` chip over the folded composer, a tap opening the agent hub; holding it lists the session's agents to jump to (the tray's AppleMetal, IntentReview and CapabilityReview after the Task card's), then All agents… and Stop running agents. Once every agent is done (the tray quiet) the chip turns gray (`Agents ›`).
 size 390 844 3
 phone
 home-indicator 34

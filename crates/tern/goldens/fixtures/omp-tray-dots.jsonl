@@ -4,5 +4,5 @@
 {"t": 1790700000203, "dir": "in", "verb": "e", "params": {}, "body": {"ev": "ack", "sf": "s:1", "s": 1}}
 {"t": 1790700001200, "dir": "out", "verb": "f", "body": {"sf": "s:1", "s": 2, "ops": [["set", "tc.IntentReview", {"status": "done", "tone": "success", "aria": "IntentReview, done"}], ["set", "tc.IntentReview.dot", {"spans": [{"t": "●", "s": "success"}]}], ["set", "tc.CapabilityReview", {"status": "done", "tone": "success", "aria": "CapabilityReview, done"}], ["set", "tc.CapabilityReview.dot", {"spans": [{"t": "●", "s": "success"}]}], ["del", "tc.bg_91"]]}}
 {"t": 1790700001203, "dir": "in", "verb": "e", "params": {}, "body": {"ev": "ack", "sf": "s:1", "s": 2}}
-{"t": 1790700002200, "dir": "out", "verb": "f", "body": {"sf": "s:1", "s": 3, "ops": [["set", "tc.AppleMetal", {"status": "done", "tone": "success", "aria": "AppleMetal, done"}], ["set", "tc.AppleMetal.dot", {"spans": [{"t": "●", "s": "success"}]}]]}}
+{"t": 1790700002200, "dir": "out", "verb": "f", "body": {"sf": "s:1", "s": 3, "ops": [["set", "tc.AppleMetal", {"status": "done", "tone": "success", "aria": "AppleMetal, done"}], ["set", "tc.AppleMetal.dot", {"spans": [{"t": "●", "s": "success"}]}], ["set", "tray", {"quiet": true}]]}}
 {"t": 1790700002203, "dir": "in", "verb": "e", "params": {}, "body": {"ev": "ack", "sf": "s:1", "s": 3}}

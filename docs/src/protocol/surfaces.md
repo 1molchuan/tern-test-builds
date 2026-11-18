@@ -313,9 +313,24 @@ dots, so the transcript keeps 200 px. On a phone the tray is a chip that
 opens the agents hub (`agents.open`) and lists the agents to jump to when
 held.
 
+Keep sending finished cards (and the done card) once nothing is left to
+watch, with `quiet:true` on the tray while no item is queued, running or
+failed. A quiet tray shows nothing at all, not even dots, until the user
+asks for it with your `focus` bump: the cards then come in with the
+keyboard (at least one line, even in a short pane) and fold away again as
+the user leaves them. A tray that turns quiet while its cards show folds
+as when your main agent goes back to work.
+
+While your composer shows its viewing header (`omp.composer.focus`, naming
+the agent in `omp.composer.agent`), the tray holds its cards up as if the
+user were in it, opening them when viewing starts. The viewed agent's card
+(the card whose `ref` is that name) is selected and marked, and while it
+shows as a card Tern hides the header, unless the header names levels
+above the agent (`omp.composer.crumb`).
+
 | Node | Kind | Props and children |
 | --- | --- | --- |
-| `omp.tray` | `col` | `main` (`working`, `waiting`, `idle`: what your main agent does; absent reads as `idle`), `focus` (a number: bump it to move keyboard focus into the cards; the first value is not a request), `peek` (the `ref` of the card the `omp.tray.peek` child belongs to). Children: the cards, then at most one `omp.tray.peek`. |
+| `omp.tray` | `col` | `main` (`working`, `waiting`, `idle`: what your main agent does; absent reads as `idle`), `quiet` (`true` while no item is queued, running or failed), `focus` (a number: bump it to move keyboard focus into the cards; the first value is not a request), `peek` (the `ref` of the card the `omp.tray.peek` child belongs to). Children: the cards, then at most one `omp.tray.peek`. |
 | `omp.tray.card` | `col` | `item` (`agent`, `job` or `done`), `ref` (the id the events carry), `status` (`queued`, `running`, `done`, `failed`, `stopped`), `tone`, `acted` (agents: ms since the epoch of the last operation), `aria` (the card's spoken label). Children: `omp.tray.head` (`omp.tray.dot`, `omp.tray.name`, `omp.tray.unread`, `omp.tray.id`, `omp.tray.time`, then an agent's `omp.tray.tools` once it has progress: a `row` of a `text` (a dim `/` and the tool count) and an `icon` named `gear`, drawn against the time), then an agent's `omp.tray.doing` and `omp.tray.meta` (`omp.tray.model`, and `omp.tray.stats` with its context share or token count when known), a job's `omp.tray.glance` row (`omp.hud.glance`, `omp.hud.spark`, `omp.tray.stage`) or `omp.tray.out`, the done card's `omp.tray.doing`. |
 | `omp.tray.peek` | `col` | `ref`. The closer look at one card, sent after `tray.peek` asks for it: `omp.tray.peek.head` (dot, name, `omp.tray.peek.meta`, time, then `button`s), `omp.tray.peek.task`, an agent's `omp.tray.tail` of `omp.tray.ev` rows (`state`: `ok`, `err`, `run`), a job's widget and `omp.tray.out`, or the done card's `omp.tray.done` list: an `omp.tray.done.item` row per finished agent (`ref`, `status`: `done`, `failed` or `stopped`, which colors its dot, `actions.click` when it can be opened; children a dot, `omp.tray.name`, `omp.tray.line`, `omp.tray.meta`), then an optional `omp.tray.done.more` text. ↑/↓ and ⏎ walk and open its rows. |
 
