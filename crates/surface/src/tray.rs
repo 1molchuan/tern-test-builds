@@ -52,9 +52,9 @@
 //! selects.
 //!
 //! Looking closer: a click on a card (taking the keyboard), or Space on the
-//! selection, sends `tray.peek=<ref>` on the tray node (on the selected card while its
-//! panel shows, `tray.peek=` closes it); when the program answers with an
-//! `omp.tray.peek` child (prop `peek` naming its card) the panel opens
+//! selection, sends `tray.peek=<ref>` on the tray node (on the selected card
+//! while its panel shows, `tray.peek=` closes it); when the program answers
+//! with an `omp.tray.peek` child (prop `peek` naming its card) the panel opens
 //! between the header and the cards (`.peek`, the tray growing upward) and
 //! that card is selected. Without [`PEEK_H`] of room above [`ROOM`] px of
 //! transcript the panel stays shut, and a click sends `tray.open` instead.
@@ -1355,10 +1355,8 @@ fn card_menu(t: &Tray, card: NodeId) -> Option<Vec<MenuItem>> {
 		return None;
 	}
 	let r = &c.r#ref;
-	let open = MenuItem {
-		icon: Some("open".into()),
-		..MenuItem::new(format!("tray.open={r}"), "Open")
-	};
+	let open =
+		MenuItem { icon: Some("open".into()), ..MenuItem::new(format!("tray.open={r}"), "Open") };
 	let end = if matches!(c.status.as_str(), "running" | "queued") {
 		let label = if c.agent { "Stop" } else { "Cancel" };
 		MenuItem {
@@ -1367,10 +1365,7 @@ fn card_menu(t: &Tray, card: NodeId) -> Option<Vec<MenuItem>> {
 			..MenuItem::new(format!("tray.stop={r}"), label)
 		}
 	} else {
-		MenuItem {
-			icon: Some("x".into()),
-			..MenuItem::new(format!("tray.dismiss={r}"), "Dismiss")
-		}
+		MenuItem { icon: Some("x".into()), ..MenuItem::new(format!("tray.dismiss={r}"), "Dismiss") }
 	};
 	Some(vec![open, end])
 }
@@ -1896,7 +1891,10 @@ fn draw<A: 'static>(ui: &mut Ui<A>, t: &Tray) {
 	match sel {
 		Some(i) => ui.set_attr(d.strip, "aria-activedescendant", card_dom_id(&t.cards[i].id)),
 		None if on_main => {
-			let main = ui.attr(d.main, "id").and_then(|v| v.text()).map(|v| v.into_owned());
+			let main = ui
+				.attr(d.main, "id")
+				.and_then(|v| v.text())
+				.map(|v| v.into_owned());
 			if let Some(main) = main {
 				ui.set_attr(d.strip, "aria-activedescendant", main);
 			}
@@ -2825,7 +2823,10 @@ pub fn enterable<A: 'static>(st: &State, ui: &Ui<A>) -> bool {
 	tray_of(st).is_some_and(|t| {
 		!t.phone
 			&& !t.cards.is_empty()
-			&& t.dom.as_ref().is_some_and(|d| !ui.has_class(d.root, "sf-hidden"))
+			&& t
+				.dom
+				.as_ref()
+				.is_some_and(|d| !ui.has_class(d.root, "sf-hidden"))
 	})
 }
 

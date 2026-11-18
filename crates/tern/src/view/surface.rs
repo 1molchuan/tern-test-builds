@@ -1987,13 +1987,13 @@ fn enter_tray(app: &mut Tern) -> bool {
 /// The document's capture-phase key listener for omp's chats, ahead of the
 /// composer's own keys:
 ///
-/// - ←← ([`LeftTaps`]) with the composer's draft empty brings the keyboard
-///   into the pane's tray when it has cards, in the main session and in an
-///   agent's view alike: the first ← goes on to omp, the second is Tern's.
-///   Without a tray to enter, in an agent's view, it goes back to the main
-///   session ([`leave_agent`]), omp getting neither ←.
-/// - A plain Escape right after one a tray took ([`View::echoes_escape`])
-///   is dropped when it would reach the program, which it would interrupt.
+/// - ←← ([`LeftTaps`]) with the composer's draft empty brings the keyboard into
+///   the pane's tray when it has cards, in the main session and in an agent's
+///   view alike: the first ← goes on to omp, the second is Tern's. Without a
+///   tray to enter, in an agent's view, it goes back to the main session
+///   ([`leave_agent`]), omp getting neither ←.
+/// - A plain Escape right after one a tray took ([`View::echoes_escape`]) is
+///   dropped when it would reach the program, which it would interrupt.
 pub fn tray_keys(app: &mut Tern, ev: &mut stencil_ui::Event) {
 	let Some(press) = ev.key_press() else {
 		return;
@@ -2015,6 +2015,12 @@ pub fn tray_keys(app: &mut Tern, ev: &mut stencil_ui::Event) {
 		app.left_taps.up();
 		return;
 	}
+	// In the tray ← is the tray's own: it moves the selection, and two of
+	// them are no ←←.
+	if tray_focused(app) {
+		app.left_taps.other();
+		return;
+	}
 	let pair = app.left_taps.down(ev.time);
 	if enters_tray(app) {
 		if pair && enter_tray(app) {
@@ -2032,6 +2038,14 @@ pub fn tray_keys(app: &mut Tern, ev: &mut stencil_ui::Event) {
 	if pair {
 		leave_agent(app, &escape);
 	}
+}
+
+/// Whether the keyboard is in the focused pane's tray.
+fn tray_focused(app: &Tern) -> bool {
+	app.session
+		.focus_id()
+		.and_then(|id| app.stage.surfaces(id))
+		.is_some_and(|views| views.tray_focused(&app.ui))
 }
 
 /// Whether a plain Escape at `time` in the focused pane echoes one its tray

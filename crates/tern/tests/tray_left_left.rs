@@ -45,6 +45,14 @@ fn selected(session: &mut Session<Tern>) -> Option<String> {
 		})
 }
 
+/// Whether the keyboard's selection is on the tray's MAIN bar.
+fn main_selected(session: &mut Session<Tern>) -> bool {
+	let ui = &session.app().ui;
+	!ui.query_all(".sf-tray-main.sel")
+		.expect("selector")
+		.is_empty()
+}
+
 /// ← twice, `gap` ms apart, then a frame for the tray to draw.
 fn left_left(session: &mut Session<Tern>, gap: u32) {
 	run(session, "key Left");
@@ -107,6 +115,19 @@ fn left_left_enters_the_tray_from_the_main_session_and_an_agents_view() {
 	assert_eq!(focused(&mut session), "tv-input");
 	left_left(&mut session, 150);
 	assert_eq!(focused(&mut session), "sf-tray-strip", "←← in an agent's view enters");
+	assert_eq!(selected(&mut session).as_deref(), Some("tc.IntentReview"));
+	// In the tray ← is the tray's own, however fast: two of them walk to
+	// the MAIN bar and never leave the agent's view.
+	run(&mut session, "key Left");
+	run(&mut session, "wait 100");
+	assert_eq!(selected(&mut session).as_deref(), Some("tc.AppleMetal"));
+	run(&mut session, "key Left");
+	run(&mut session, "wait 50");
+	assert_eq!(focused(&mut session), "sf-tray-strip");
+	assert!(main_selected(&mut session), "← from the first card reaches MAIN");
+	run(&mut session, "key Right");
+	run(&mut session, "key Right");
+	run(&mut session, "wait 50");
 	assert_eq!(selected(&mut session).as_deref(), Some("tc.IntentReview"));
 	// ⏎ opens and hands the keyboard to the composer.
 	run(&mut session, "key Enter");

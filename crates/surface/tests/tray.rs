@@ -307,10 +307,11 @@ fn the_row_keeps_up_with_arrows_pressed_in_a_row() {
 }
 
 #[test]
-fn the_selection_goes_back_to_the_first_card_once_the_pointer_has_left() {
+fn the_selection_goes_back_to_the_first_card_once_the_keyboard_and_pointer_have_left() {
 	let mut p = four();
 	click(&mut p, "c");
 	assert_eq!(selected(&p).as_deref(), Some("c"));
+	key(&mut p, Key::Escape);
 	p.move_to((790.0, 590.0));
 	p.now += tray::REST_MS / 2.0;
 	p.sync();
@@ -1061,7 +1062,9 @@ fn a_card_without_a_look_opens_on_a_click_and_never_expands() {
 	assert_eq!(selected(&p).as_deref(), Some("b"));
 	assert!(!panel_open(&p));
 	bump(&mut p, 1);
-	assert_eq!(key(&mut p, Key::Space), [] as [Value; 0], "Space only selects it");
+	key(&mut p, Key::Right);
+	assert_eq!(selected(&p).as_deref(), Some("b"));
+	assert_eq!(key(&mut p, Key::Space), [] as [Value; 0], "Space asks for nothing");
 	assert_eq!(selected(&p).as_deref(), Some("b"));
 	assert!(!panel_open(&p));
 }
@@ -1125,8 +1128,11 @@ fn timed_pane(n: usize, width: f32) -> Pane {
 			timed(&format!("t{i}"), name, 2_820_000.0)
 		})
 		.collect();
-	let mut p = dock(Pane::new(), Some(json!({"id": "tray", "k": "col", "p": {"role": "omp.tray"},
-		"c": cards})));
+	let mut p = dock(
+		Pane::new(),
+		Some(json!({"id": "tray", "k": "col", "p": {"role": "omp.tray"},
+		"c": cards})),
+	);
 	let tray = p.el("tray").expect("tray drawn");
 	p.app
 		.ui
@@ -1230,7 +1236,12 @@ fn the_main_bar_goes_back_to_the_main_session_only_while_viewing_a_subagent() {
 	assert!(events(&mut p).is_empty(), "on the main session it only says where you are");
 	let ui = &p.app.ui;
 	assert_eq!(ui.attr(bar, "aria-label").and_then(|v| v.text()).as_deref(), Some("Main session"));
-	assert_eq!(ui.attr(bar, "aria-disabled").and_then(|v| v.text()).as_deref(), Some("true"));
+	assert_eq!(
+		ui.attr(bar, "aria-disabled")
+			.and_then(|v| v.text())
+			.as_deref(),
+		Some("true")
+	);
 	let boxes = |p: &mut Pane| -> Vec<[f32; 4]> {
 		["a", "b", "c", "d"]
 			.map(|id| {
@@ -1261,8 +1272,8 @@ fn the_main_bar_goes_back_to_the_main_session_only_while_viewing_a_subagent() {
 fn the_cards_share_the_row_beside_the_main_bar() {
 	let mut p = four();
 	room(&mut p, 400.0);
-	let bar = p.app.ui.rect(main_bar(&p));
-	let row = p.app.ui.rect(strip(&p));
+	let (bar, row) = (main_bar(&p), strip(&p));
+	let (bar, row) = (p.app.ui.rect(bar), p.app.ui.rect(row));
 	assert!((row.x - (bar.x + bar.w)).abs() < 0.5, "the cards after the bar: {bar:?} {row:?}");
 	let a = p.el("a").expect("card a");
 	let card = p.app.ui.rect(a).w;
@@ -1397,15 +1408,25 @@ fn a_sheet_omp_opens_from_the_tray_keeps_the_keyboard() {
 		["focus", "sheet.q"],
 	]));
 	p.sync();
-	let sheet = p.el("sheet.q").expect("sheet drawn");
-	let has = |p: &Pane| {
+	// The host puts the keyboard where omp asked; the tray must not hold
+	// it, nor ask for the composer again as its holds end.
+	let tray_el = p.el("tray").expect("tray drawn");
+	let in_tray = |p: &Pane| {
 		p.app
 			.ui
 			.focused()
-			.is_some_and(|f| p.app.ui.inclusive_ancestors(f).any(|a| a == sheet))
+			.is_some_and(|f| p.app.ui.inclusive_ancestors(f).any(|a| a == tray_el))
 	};
-	assert!(has(&p), "the sheet has the keyboard");
+	assert!(!in_tray(&p), "the keyboard left the tray for the sheet");
+	p.view.take();
 	later(&mut p, tray::HOLD_MS * 2.0);
 	later(&mut p, tray::CARDS_OUT_MS * 2.0);
-	assert!(has(&p), "and keeps it as the tray's holds end");
+	assert!(!in_tray(&p), "and the tray does not take it back as its holds end");
+	let composes = p
+		.view
+		.take()
+		.into_iter()
+		.filter(|o| matches!(o, Output::Compose))
+		.count();
+	assert_eq!(composes, 0, "nor sends the keyboard to the composer under the sheet");
 }

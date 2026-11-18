@@ -388,7 +388,8 @@
 		font: 600 9px/1 var(--sans);
 		letter-spacing: 0.14em;
 		text-transform: uppercase;
-		color: var(--t4);
+		/* on the main session it only says where you are: fainter than any text beside it */
+		color: rgb(from var(--t4) r g b / 55%);
 		cursor: default;
 		transition:
 			background-color 0.12s var(--ease),
@@ -398,16 +399,17 @@
 			white-space: nowrap;
 			transform: rotate(-90deg);
 		}
+		/* viewing an agent: the way back, a button on a face of its own */
 		&.live {
-			color: var(--t2);
+			background-color: var(--l1);
+			color: var(--t1);
 			cursor: pointer;
 			&:hover {
-				background-color: var(--l1);
-				color: var(--t1);
+				background-color: var(--l2);
 				transition: none;
 			}
 			&:active {
-				background-color: var(--l2);
+				background-color: var(--l3);
 			}
 		}
 		/* the keyboard's, as a selected card */
