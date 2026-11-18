@@ -20,6 +20,7 @@ fn value(property: Property, css: &str) -> Value {
 fn doc_with(css: &str) -> Document {
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	let mut doc = Document::new();
+	stencil_theme_geist::GEIST.register_fonts(&mut doc.fonts).expect("the Geist faces parse");
 	let errors = doc.add_sheet("test.css", css);
 	assert!(errors.is_empty(), "{errors:?}");
 	doc

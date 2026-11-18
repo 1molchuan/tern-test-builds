@@ -2074,6 +2074,7 @@ mod tests {
 	fn label(text: &str) -> (Document, NodeId) {
 		<crate::Effects as stencil_ui::Plugin>::register();
 		let mut doc = Document::new();
+		stencil_theme_geist::GEIST.register_fonts(&mut doc.fonts).expect("the Geist faces parse");
 		assert!(
 			doc.add_sheet(
 				"glyph.css",
@@ -2563,8 +2564,9 @@ mod tests {
 	#[test]
 	fn a_css_numeric_write_publishes_new_glyphs_only_at_flush() {
 		let (mut doc, node) = label("12.3");
+		// Replacing a digit must keep its advance on every backend.
 		doc.set_style(node, concat!(
-			"white-space:nowrap;font-family:monospace;",
+			"white-space:nowrap;font-family:'Ioskeley Mono Term';",
 			"-stencil-text-effect:numeric;-stencil-text-duration:100ms",
 		));
 		doc.flush();

@@ -59,7 +59,10 @@ fn mixed_atlas_text_preserves_color_glyphs_and_paint_opacity() {
 	);
 	let image =
 		Renderer::new(&gpu).render_to_image(&gpu, &scene, &mut Mixed, 5, 3, 1.0, Rgba::TRANSPARENT);
-	assert_eq!(image.pixel(1, 1), Rgba8([255, 0, 0, 128]));
+	// Half of 255 lies between two levels: GPUs round it either way.
+	let Rgba8([r, g, b, a]) = image.pixel(1, 1);
+	assert_eq!([r, g, b], [255, 0, 0]);
+	assert!((127..=128).contains(&a), "alpha {a}");
 	assert_eq!(image.pixel(3, 1), Rgba8([0, 255, 0, 64]));
 	assert_eq!(image.pixel(2, 1), Rgba8([0; 4]));
 }
