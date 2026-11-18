@@ -441,6 +441,8 @@ pub struct Shared {
 	/// 1x1 transparent placeholder target.
 	pub(crate) dummy:           Target,
 	pub(crate) images:          FxHashMap<u64, ImageEntry>,
+	/// Changes to externally addressable image contents.
+	pub(crate) image_epoch:     u64,
 	/// Values of the layers' animated slots ([`Renderer::set_slot`]).
 	pub(crate) slots:           crate::slots::Slots,
 	free_images:                FreeImages,
@@ -1549,6 +1551,7 @@ impl Shared {
 		let id = self.next_image;
 		self.next_image += 1;
 		self.images.insert(id, entry);
+		self.image_epoch = self.image_epoch.wrapping_add(1);
 		ImageId(id)
 	}
 
@@ -1595,6 +1598,7 @@ impl Shared {
 			},
 		);
 		entry.version += 1;
+		self.image_epoch = self.image_epoch.wrapping_add(1);
 	}
 
 	/// Registers `texture` (a `size` [`TARGET_FORMAT`] texture) as an image;
@@ -1679,6 +1683,7 @@ impl Shared {
 			}
 			self.image_leases.remove(&id.0);
 			if let Some(entry) = self.images.remove(&id.0) {
+				self.image_epoch = self.image_epoch.wrapping_add(1);
 				self.free_images.put(entry);
 			}
 		}
@@ -1698,6 +1703,7 @@ impl Shared {
 	fn remove_image(&mut self, id: ImageId) {
 		self.image_leases.remove(&id.0);
 		if let Some(entry) = self.images.remove(&id.0) {
+			self.image_epoch = self.image_epoch.wrapping_add(1);
 			self.free_images.put(entry);
 		}
 	}
@@ -1732,6 +1738,7 @@ impl Renderer {
 			atlas,
 			dummy,
 			images: FxHashMap::default(),
+			image_epoch: 0,
 			slots: crate::slots::Slots::default(),
 			free_images: FreeImages::default(),
 			retired_images: Arc::new(Mutex::new(Vec::new())),

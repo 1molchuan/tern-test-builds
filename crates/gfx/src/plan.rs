@@ -11,7 +11,7 @@
 use std::{
 	borrow::Cow,
 	cell::RefCell,
-	hash::Hasher,
+	hash::{Hash, Hasher},
 	ops::Range,
 	ptr,
 	rc::Rc,
@@ -19,7 +19,7 @@ use std::{
 };
 
 use glam::{Affine2, Mat2, Mat3, Mat4, Vec2, Vec3, Vec4};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHasher};
 use stencil_color::{PremulRgba, Rgba};
 
 use crate::{
@@ -1024,6 +1024,71 @@ fn layer_geom(
 		offset,
 		need: texel_rect(&area, scale, phase, max),
 		full: texel_rect(&full_area, scale, phase, max),
+	})
+}
+
+/// Structural inputs of [`fragment_refs`] and, when `present`, the
+/// present-pass hoist. The caller compares the referenced arcs separately.
+/// Drawing commands are immaterial to visibility; the hoist only needs
+/// to know where they occur, which the gaps in `structure` tell it.
+pub(crate) fn fragment_layout(scene: &Scene, present: bool) -> u64 {
+	let mut h = FxHasher::default();
+	let before_last = scene.structure_to_last_fragment();
+	if before_last.is_empty() {
+		return h.finish();
+	}
+	let structure = if present {
+		h.write_usize(scene.cmds.len());
+		scene.structure()
+	} else {
+		before_last
+	};
+	for &at in structure {
+		if present {
+			h.write_u32(at);
+		}
+		match &scene.cmds[at as usize] {
+			Cmd::Fragment { rect, .. } => {
+				h.write_u8(0);
+				rect.feed(&mut h);
+			},
+			Cmd::PushLayer(layer) => {
+				h.write_u8(1);
+				layer.bounds.feed(&mut h);
+				layer.transform.feed(&mut h);
+				layer.opacity.feed(&mut h);
+				layer.clip.as_ref().map(|(rect, _)| *rect).feed(&mut h);
+				layer.shape.as_ref().map(ShapeSet::bounds).feed(&mut h);
+				layer.blend.feed(&mut h);
+				layer.raster_scale.feed(&mut h);
+				layer.raster_offset.feed(&mut h);
+				layer.raster_hold.feed(&mut h);
+				layer.filters.as_slice().feed(&mut h);
+				layer.backdrop.is_empty().feed(&mut h);
+				layer.slot.hash(&mut h);
+			},
+			Cmd::PopLayer => h.write_u8(2),
+			Cmd::PushClip(rect, radii) => {
+				h.write_u8(3);
+				rect.feed(&mut h);
+				radii.is_zero().feed(&mut h);
+			},
+			Cmd::PushPathClip { .. } => h.write_u8(4),
+			Cmd::PopClip => h.write_u8(5),
+			_ => unreachable!("the scene's structure only indexes structural commands"),
+		}
+	}
+	h.finish()
+}
+
+/// Slots that can change a reference's visibility or raster geometry.
+/// Slots in scenes without references or after the last one cannot.
+pub(crate) fn fragment_slots(scene: &Scene) -> impl Iterator<Item = SlotId> + '_ {
+	scene.structure_to_last_fragment().iter().filter_map(|&at| {
+		match &scene.cmds[at as usize] {
+			Cmd::PushLayer(layer) => layer.slot,
+			_ => None,
+		}
 	})
 }
 

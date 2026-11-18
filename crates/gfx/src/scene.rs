@@ -1178,6 +1178,12 @@ impl Scene {
 		}
 	}
 
+	/// All structural commands, including the suffix after the last
+	/// fragment, which can prevent present-pass composition.
+	pub(crate) fn structure(&self) -> &[u32] {
+		&self.structure
+	}
+
 	/// Indices of the commands that open or close a layer or a clip
 	/// (`PushLayer`, `PopLayer`, `PushClip`, `PushPathClip`, `PopClip`) or
 	/// reference a fragment, in recording order up to and including the last

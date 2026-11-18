@@ -34,20 +34,32 @@ pub struct SlotValue {
 
 /// The renderer's slot values ([`crate::Renderer::set_slot`]).
 #[derive(Debug, Default)]
-pub struct Slots(FxHashMap<SlotId, SlotValue>);
+pub struct Slots {
+	values: FxHashMap<SlotId, SlotValue>,
+	epoch:  u64,
+}
 
 impl Slots {
 	pub(crate) fn set(&mut self, id: SlotId, v: SlotValue) {
-		self.0.insert(id, v);
+		let before = self.values.insert(id, v);
+		if before.is_none_or(|old| value_hash(&old) != value_hash(&v)) {
+			self.epoch = self.epoch.wrapping_add(1);
+		}
 	}
 
 	pub(crate) fn remove(&mut self, id: SlotId) {
-		self.0.remove(&id);
+		if self.values.remove(&id).is_some() {
+			self.epoch = self.epoch.wrapping_add(1);
+		}
+	}
+
+	pub(crate) const fn epoch(&self) -> u64 {
+		self.epoch
 	}
 
 	/// `layer` with its slot's values applied (borrowed when it has none).
 	pub(crate) fn resolve<'a>(&self, layer: &'a Layer) -> Cow<'a, Layer> {
-		let Some(v) = layer.slot.and_then(|id| self.0.get(&id)) else {
+		let Some(v) = layer.slot.and_then(|id| self.values.get(&id)) else {
 			return Cow::Borrowed(layer);
 		};
 		let mut l = layer.clone();
@@ -63,8 +75,12 @@ impl Slots {
 	/// Hash of slot `id`'s value (0 without one).
 	pub(crate) fn hash(&self, id: SlotId) -> u64 {
 		self
-			.0
+			.values
 			.get(&id)
-			.map_or(0, |v| hash_of(&(v.opacity, v.transform)))
+			.map_or(0, value_hash)
 	}
+}
+
+fn value_hash(value: &SlotValue) -> u64 {
+	hash_of(&(value.opacity, value.transform))
 }

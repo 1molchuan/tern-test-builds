@@ -2185,6 +2185,8 @@ pub struct FragCanvas {
 	/// Hash of the image contents the recording draws and of the values of
 	/// its layers' slots ([`Self::deps`]).
 	deps:              u64,
+	/// Image and slot epochs at which `deps` was last checked.
+	dep_epochs:        [u64; 2],
 	/// The slots of the layers of the recording `images` was listed for (its
 	/// own, not nested ones).
 	slots:             Vec<crate::SlotId>,
@@ -2201,9 +2203,7 @@ pub struct FragCanvas {
 	/// Bumped by every plan that changed the canvas's pixels: keys the
 	/// minified copies parents cache.
 	generation:        u64,
-	/// Last frame that referenced it.
-	used:              u64,
-	/// When a frame last referenced it.
+	/// When last used by a side render or before it became hidden.
 	shown:             Instant,
 	/// The last window frame drew it ([`Fragments::end_frame`]).
 	on_screen:         bool,
@@ -2262,9 +2262,8 @@ pub struct Schedule {
 }
 
 impl Schedule {
-	/// Empties it, keeping its allocations and none of its recordings.
-	fn clear(&mut self) {
-		self.latest.clear();
+	/// Takes back the per-frame plan lists without discarding the graph.
+	fn clear_plans(&mut self) {
 		for level in &mut self.levels {
 			level.clear();
 		}
@@ -2272,6 +2271,15 @@ impl Schedule {
 		self.waits.clear();
 		self.waiting.clear();
 		self.shown.clear();
+	}
+
+	/// Discards the graph of a side render or an invalidated window.
+	fn clear_graph(&mut self) {
+		self.latest.clear();
+		self.clear_composition();
+	}
+
+	fn clear_composition(&mut self) {
 		self.direct = false;
 		self.pieces.clear();
 		self.hoists.clear();
@@ -2285,9 +2293,8 @@ impl Schedule {
 	}
 }
 
-/// Working memory of [`Fragments::schedule`], kept between frames: once it
-/// has grown to a scene's fragments, scheduling allocates nothing. Every
-/// collection is cleared before use, so nothing in it outlives a call.
+/// Working memory of [`Fragments::schedule`]. The full visibility walk uses
+/// the first group; the stable window fast path consumes `graph` and `spare`.
 #[derive(Debug, Default)]
 struct Scheduling {
 	/// Every fragment the scene reaches, children before their parents.
@@ -2300,7 +2307,7 @@ struct Scheduling {
 	wanted:    FxHashMap<FragmentId, (f32, Seen)>,
 	/// Ideal scale, raster scale, window and extent of every fragment that
 	/// shows.
-	views:     FxHashMap<FragmentId, (f32, f32, Window, [u32; 2])>,
+	views:     FxHashMap<FragmentId, RasterView>,
 	/// The fragments each one's window draws: a range of `kid_ids`.
 	kids:      FxHashMap<FragmentId, Range<usize>>,
 	/// The fragments `kids` names, one run per parent.
@@ -2315,8 +2322,351 @@ struct Scheduling {
 	slot_set:  FxHashSet<crate::SlotId>,
 	/// The clips open around the commands [`Hoisting::walk`] is at.
 	clips:     Vec<Option<[i32; 4]>>,
-	/// The last frame's schedule, emptied ([`Fragments::recycle`]).
+	/// The last frame's schedule, with its window's graph still attached.
 	spare:     Schedule,
+	graph:     WindowGraph,
+	/// Whether the next recycle is taking back a side render's schedule.
+	side:      bool,
+}
+
+/// The exact root frame parameters under which the visibility graph holds.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+struct GraphFrame {
+	bounds:  [u32; 4],
+	scale:   u32,
+	compose: Compose,
+}
+
+/// Ideal scale, raster scale, window and extent of a showing fragment.
+type RasterView = (f32, f32, Window, [u32; 2]);
+
+/// One showing fragment in the visibility graph. Its edges are already
+/// clipped to its window and cut in the full walk's order.
+#[derive(Debug)]
+struct GraphNode {
+	order:   usize,
+	view:    RasterView,
+	hoists:  bool,
+	kids:    Vec<FragmentId>,
+	parents: Vec<FragmentId>,
+}
+
+/// The visibility of the last window scene and the invalidation inputs
+/// that can change it. A version-only publication changes one recording;
+/// its waiting ancestors are reached by reverse edges, not by walking
+/// the recordings or checking the other visible canvases.
+#[derive(Debug, Default)]
+struct WindowGraph {
+	versions_known: bool,
+	frame:        Option<GraphFrame>,
+	root_stamp:   u64,
+	root_layout:  u64,
+	root_refs:    Vec<Weak<Fragment>>,
+	/// Ids met more than once by discovery and whether their effective arcs
+	/// differed. A changed root reference needs a unique occurrence; a
+	/// publication can also replace repeated occurrences of a single arc.
+	repeated:     FxHashMap<FragmentId, bool>,
+	nodes:        FxHashMap<FragmentId, GraphNode>,
+	/// Membership of the last window plan, even if a side render replaces
+	/// `nodes` before the window's draw reaches the present pass.
+	visible:      FxHashSet<FragmentId>,
+	/// Slot values read by reference visibility, as opposed to pixels alone.
+	geometry:     FxHashMap<crate::SlotId, u64>,
+	epochs:       [u64; 2],
+	image_users:  FxHashSet<FragmentId>,
+	slot_users:   FxHashSet<FragmentId>,
+	#[cfg(feature = "custom-gpu")]
+	node_users:   FxHashSet<FragmentId>,
+	publications: FxHashSet<FragmentId>,
+	retry:        FxHashSet<FragmentId>,
+	/// Reused queues for a delta visit, and whether each queued canvas has
+	/// a reason of its own or was only reached by a dependency edge.
+	check:        FxHashSet<FragmentId>,
+	dirty:        FxHashMap<FragmentId, bool>,
+	queue:        Vec<FragmentId>,
+	last_window:  Option<Instant>,
+	membership_changed: bool,
+	#[cfg(test)]
+	discoveries:  usize,
+	#[cfg(test)]
+	walks:        usize,
+	#[cfg(test)]
+	checked:      usize,
+}
+
+/// What the window schedule can keep. Visibility can move (for example
+/// during a scroll) while the same recordings still form the same graph.
+enum ReuseGraph {
+	Neither,
+	Versions,
+	Visibility,
+}
+
+impl WindowGraph {
+	fn remember_root(&mut self, scene: &Scene, inputs: GraphFrame, stable: bool) {
+		self.frame = stable.then_some(inputs);
+		self.root_stamp = scene.stamp();
+		self.root_layout = crate::plan::fragment_layout(scene, inputs.compose == Compose::Present);
+		if !self.versions_known {
+			self.root_refs.clear();
+			self.root_refs.extend(scene.fragments().map(Arc::downgrade));
+			self.versions_known = true;
+		}
+	}
+
+	fn read_slots(&mut self, scene: &Scene, slots: &crate::slots::Slots) {
+		for id in crate::plan::fragment_slots(scene) {
+			self.geometry.entry(id).or_insert_with(|| slots.hash(id));
+		}
+	}
+
+	/// Compares only the root's reference inputs and changed recordings.
+	/// Placement changes rewalk visibility, not version/dependency order.
+	/// Changed topology or ambiguous version selection starts over.
+	fn reuse(
+		&mut self,
+		scene: &Scene,
+		inputs: GraphFrame,
+		sh: &Shared,
+		newest: &FxHashMap<FragmentId, Arc<Fragment>>,
+		out: &mut Schedule,
+	) -> ReuseGraph {
+		if !self.versions_known {
+			return ReuseGraph::Neither;
+		}
+		let present = inputs.compose == Compose::Present;
+		let stamp = scene.stamp();
+		let epochs = [sh.image_epoch, sh.slots.epoch()];
+		let mut visible = self.frame == Some(inputs)
+			&& (stamp == self.root_stamp
+				|| crate::plan::fragment_layout(scene, present) == self.root_layout)
+			&& (self.epochs[1] == epochs[1]
+				|| self.geometry.iter().all(|(&id, &hash)| sh.slots.hash(id) == hash));
+		self.check.clear();
+		self.check.extend(self.retry.drain());
+		if self.epochs[0] != epochs[0] {
+			self.check.extend(&self.image_users);
+		}
+		if self.epochs[1] != epochs[1] {
+			self.check.extend(&self.slot_users);
+		}
+		self.epochs = epochs;
+		#[cfg(feature = "custom-gpu")]
+		self.check.extend(&self.node_users);
+
+		if stamp != self.root_stamp {
+			let mut roots = scene.fragments();
+			for known in &mut self.root_refs {
+				let Some(current) = roots.next() else {
+					return ReuseGraph::Neither;
+				};
+				if same_recording(known, current) {
+					continue;
+				}
+				let id = current.id;
+				let Some(old) = out.latest.get_mut(&id) else {
+					return ReuseGraph::Neither;
+				};
+				if !same_recording(known, old) || self.repeated.contains_key(&id) {
+					return ReuseGraph::Neither;
+				}
+				// Visibility uses the original arc's size even when a
+				// publication overrides the recording it draws.
+				visible &= old.size.map(f32::to_bits) == current.size.map(f32::to_bits);
+				let new = newest.get(&id).filter(|p| p.version > current.version).unwrap_or(current);
+				if !Arc::ptr_eq(old, new) {
+					if new.version <= old.version || !same_references(old, new) {
+						return ReuseGraph::Neither;
+					}
+					visible = visible && same_fragment_layout(old, new, present);
+					*old = Arc::clone(new);
+					if self.nodes.contains_key(&id) {
+						self.check.insert(id);
+					}
+				}
+				*known = Arc::downgrade(current);
+			}
+			if roots.next().is_some() {
+				return ReuseGraph::Neither;
+			}
+			self.root_stamp = stamp;
+		}
+		for id in self.publications.drain() {
+			let Some(old) = out.latest.get_mut(&id) else {
+				continue;
+			};
+			let new = &newest[&id];
+			if new.version <= old.version {
+				continue;
+			}
+			if self.repeated.get(&id) == Some(&true) || !same_references(old, new) {
+				return ReuseGraph::Neither;
+			}
+			visible = visible && same_fragment_layout(old, new, present);
+			*old = Arc::clone(new);
+			if self.nodes.contains_key(&id) {
+				self.check.insert(id);
+			}
+		}
+		if visible { ReuseGraph::Visibility } else { ReuseGraph::Versions }
+	}
+
+	fn dependents(&mut self, id: FragmentId, canvas: &FragCanvas) {
+		let has_images = canvas.images.as_ref().is_some_and(|(_, ids)| !ids.is_empty());
+		if has_images {
+			self.image_users.insert(id);
+		} else {
+			self.image_users.remove(&id);
+		}
+		if canvas.slots.is_empty() {
+			self.slot_users.remove(&id);
+		} else {
+			self.slot_users.insert(id);
+		}
+		#[cfg(feature = "custom-gpu")]
+		if canvas.nodes.is_empty() {
+			self.node_users.remove(&id);
+		} else {
+			self.node_users.insert(id);
+		}
+	}
+}
+
+/// Whether replacing the selected recording preserves its outgoing edges.
+fn same_references(old: &Fragment, new: &Fragment) -> bool {
+	old.scene.fragments().map(Arc::as_ptr).eq(new.scene.fragments().map(Arc::as_ptr))
+}
+
+/// Whether replacing the selected recording with the same references
+/// preserves every visibility / hoist decision based on its local scene.
+fn same_fragment_layout(old: &Fragment, new: &Fragment, present: bool) -> bool {
+	old.size.map(f32::to_bits) == new.size.map(f32::to_bits)
+		&& crate::plan::fragment_layout(&old.scene, present)
+			== crate::plan::fragment_layout(&new.scene, present)
+}
+
+/// The canvases being scheduled, plus the frame inputs their plans consume.
+struct SchedulingWork<'a> {
+	sh:     &'a Shared,
+	device: &'a wgpu::Device,
+	map:    &'a mut FxHashMap<FragmentId, FragCanvas>,
+	born:   &'a mut u64,
+	scale:  f32,
+	now:    Option<Instant>,
+}
+
+impl Scheduling {
+	/// Checks only the invalidated canvases and reaches their waiting
+	/// ancestors by reverse edges. Sorting the affected subset in the
+	/// original postorder preserves both planning levels and paint order.
+	fn plan_graph(&mut self, work: &mut SchedulingWork<'_>, out: &mut Schedule, full: bool) {
+		let Self { graph, level_of, image_set, slot_set, side, all, .. } = self;
+		graph.dirty.clear();
+		graph.queue.clear();
+		#[cfg(test)]
+		{
+			graph.checked = 0;
+		}
+		// On a full walk `all` supplies the original construction order.
+		// A delta checks only the invalidated set.
+		let mut check = std::mem::take(&mut graph.check);
+		let all_to_check = if full { &all[..] } else { &[] };
+		for id in all_to_check.iter().copied().chain(check.drain()) {
+			let Some(node) = graph.nodes.get(&id) else {
+				continue;
+			};
+			#[cfg(test)]
+			{
+				graph.checked += 1;
+			}
+			let (ideal, raster, window, px) = node.view;
+			let hoists = node.hoists;
+			let frag = &out.latest[&id];
+			let f = work.map.entry(id).or_insert_with(|| {
+				*work.born += 1;
+				let now = *work.now.get_or_insert_with(Instant::now);
+				FragCanvas::new(work.device, work.sh, *work.born, now)
+			});
+			if *side {
+				f.shown = *work.now.get_or_insert_with(Instant::now);
+			}
+			f.ideal = ideal;
+			let deps = f.deps(frag, work.sh, image_set, slot_set);
+			graph.dependents(id, f);
+			let own = f.canvas.full_redraw
+				|| f.hoists != hoists
+				|| f.version != frag.version
+				|| f.size != frag.size
+				|| f.scale != raster
+				|| f.px != px
+				|| f.window.at != window.at
+				|| !f.complete
+				|| f.deps != deps;
+			if own {
+				f.deps = deps;
+				graph.dirty.insert(id, true);
+				graph.queue.push(id);
+			}
+		}
+		graph.check = check;
+
+		let WindowGraph { nodes, dirty, queue, .. } = graph;
+		let mut i = 0;
+		while let Some(&id) = queue.get(i) {
+			for &parent in &nodes[&id].parents {
+				if let std::collections::hash_map::Entry::Vacant(entry) = dirty.entry(parent) {
+					entry.insert(false);
+					queue.push(parent);
+				}
+			}
+			i += 1;
+		}
+		if full {
+			queue.clear();
+			queue.extend(all.iter().filter(|id| dirty.contains_key(*id)));
+		} else {
+			queue.sort_unstable_by_key(|id| nodes[id].order);
+		}
+
+		level_of.clear();
+		for &id in queue.iter() {
+			let node = &nodes[&id];
+			let (_, raster, window, px) = node.view;
+			let f = work.map.get_mut(&id).expect("a showing fragment has a canvas");
+			let frag = &out.latest[&id];
+			let below = node.kids.iter().filter_map(|k| level_of.get(k)).max().copied();
+			if !dirty[&id] {
+				debug_assert!(below.is_some(), "a waiting canvas has a scheduled child");
+				let first = out.waiting.len();
+				out.waiting.extend(node.kids.iter().filter(|k| level_of.contains_key(*k)));
+				out.waits.insert(id, first..out.waiting.len());
+			}
+			out.shown.insert(id, Shown::of(f));
+			f.version = frag.version;
+			f.size = frag.size;
+			f.scale = raster;
+			f.px = px;
+			f.window = window;
+			f.hoists = node.hoists;
+			f.cmds = frag.scene.cmds.len();
+			f.next = Some(View {
+				px,
+				scale: raster,
+				device: work.scale,
+				clear: Rgba::TRANSPARENT,
+				clip: Some(Rect::new(0.0, 0.0, frag.size[0], frag.size[1])),
+				window: Some(window),
+				drawable: None,
+			});
+			let level = below.map_or_default(|l| l + 1);
+			level_of.insert(id, level);
+			if out.levels.len() <= level {
+				out.levels.resize_with(level + 1, Vec::new);
+			}
+			out.levels[level].push(id);
+			out.order.push(id);
+		}
+	}
 }
 
 /// What a parent's plan reads of a fragment canvas besides its target's
@@ -2676,6 +3026,7 @@ fn latest_versions(
 	depth: usize,
 	published: &FxHashMap<FragmentId, Arc<Fragment>>,
 	latest: &mut FxHashMap<FragmentId, Arc<Fragment>>,
+	repeated: &mut FxHashMap<FragmentId, bool>,
 ) {
 	if depth >= MAX_DEPTH {
 		return;
@@ -2685,14 +3036,14 @@ fn latest_versions(
 			.get(&fragment.id)
 			.filter(|newer| newer.version > fragment.version)
 			.unwrap_or(fragment);
-		if latest
-			.get(&fragment.id)
-			.is_some_and(|f| f.version >= fragment.version)
-		{
-			continue;
+		if let Some(f) = latest.get(&fragment.id) {
+			*repeated.entry(fragment.id).or_default() |= !Arc::ptr_eq(f, fragment);
+			if f.version >= fragment.version {
+				continue;
+			}
 		}
 		latest.insert(fragment.id, Arc::clone(fragment));
-		latest_versions(&fragment.scene, depth + 1, published, latest);
+		latest_versions(&fragment.scene, depth + 1, published, latest, repeated);
 	}
 }
 
@@ -2953,25 +3304,37 @@ fn unseen(layer: &crate::Layer) -> bool {
 }
 
 impl FragCanvas {
-	/// Hash of the content of every image `recording` draws, nested
-	/// recordings' included (an image rewritten in place changes the canvas
-	/// without a new recording). The images are listed once per recording
-	/// (an `Arc<Fragment>` never changes, nor do the recordings it
-	/// references); each frame only hashes their contents (`images`).
-	/// `image_set` and `slot_set` are scratch for a listing.
+	/// Hash of the image contents, animated slots and custom nodes the
+	/// recording draws. Images are listed once per recording and hashed
+	/// only when their epoch changes. Custom nodes report versions directly.
+	/// `image_set` and `slot_set` are scratch for a new listing.
 	fn deps(
 		&mut self,
 		recording: &Arc<Fragment>,
-		images: &FxHashMap<u64, crate::renderer::ImageEntry>,
-		slots: &crate::slots::Slots,
+		sh: &Shared,
 		image_set: &mut FxHashSet<ImageId>,
 		slot_set: &mut FxHashSet<crate::SlotId>,
 	) -> u64 {
-		if !self
+		let slots = &sh.slots;
+		let epochs = [sh.image_epoch, slots.epoch()];
+		let same = self
 			.images
 			.as_ref()
-			.is_some_and(|(r, _)| same_recording(r, recording))
-		{
+			.is_some_and(|(r, _)| same_recording(r, recording));
+		let has_nodes = {
+			#[cfg(feature = "custom-gpu")]
+			{ !self.nodes.is_empty() }
+			#[cfg(not(feature = "custom-gpu"))]
+			{ false }
+		};
+		let images_changed = self.dep_epochs[0] != epochs[0]
+			&& self.images.as_ref().is_some_and(|(_, ids)| !ids.is_empty());
+		let slots_changed = self.dep_epochs[1] != epochs[1] && !self.slots.is_empty();
+		self.dep_epochs = epochs;
+		if same && !images_changed && !slots_changed && !has_nodes {
+			return self.deps;
+		}
+		if !same {
 			let (listed, ids) = self.images.get_or_insert_with(|| (Weak::new(), Vec::new()));
 			*listed = Arc::downgrade(recording);
 			image_set.clear();
@@ -3003,7 +3366,7 @@ impl FragCanvas {
 		let seed = 0;
 		let h = self.images.as_ref().map_or(seed, |(_, ids)| {
 			ids.iter()
-				.fold(seed, |h, &id| crate::damage::mix(h, crate::damage::image_hash(images, id)))
+				.fold(seed, |h, &id| crate::damage::mix(h, crate::damage::image_hash(&sh.images, id)))
 		});
 		self
 			.slots
@@ -3023,13 +3386,13 @@ impl FragCanvas {
 			px: [0; 2],
 			window: Window { at: [0; 2], cap: [0; 2] },
 			deps: 0,
+			dep_epochs: [0; 2],
 			slots: Vec::new(),
 			images: None,
 			#[cfg(feature = "custom-gpu")]
 			nodes: Vec::new(),
 			complete: true,
 			generation: born << 32,
-			used: 0,
 			shown: now,
 			on_screen: false,
 			planned: 0,
@@ -3210,7 +3573,7 @@ const NEAR_DEVICE: f32 = 0.8;
 /// ([`crate::raster_scale`]); once it rests it gets the exact scale. `None`
 /// when the fragment has no area or no reference shows it.
 fn raster_of(
-	prev: Option<&FragCanvas>,
+	prev: Option<(f32, f32)>,
 	wanted: f32,
 	device: f32,
 	size: [f32; 2],
@@ -3228,9 +3591,11 @@ fn raster_of(
 		ideal
 	};
 	let near = |a: f32, b: f32| (a - b).abs() <= b * 1e-4;
-	let scale = match prev.filter(|p| p.scale > 0.0) {
-		Some(p) if !near(p.ideal, ideal) => crate::raster_scale(ideal, device, Some(p.scale), false),
-		Some(p) if near(p.scale, crate::raster_scale(ideal, device, None, true)) => p.scale,
+	let scale = match prev.filter(|&(_, raster)| raster > 0.0) {
+		Some((before, raster)) if !near(before, ideal) => {
+			crate::raster_scale(ideal, device, Some(raster), false)
+		},
+		Some((_, raster)) if near(raster, crate::raster_scale(ideal, device, None, true)) => raster,
 		_ => crate::raster_scale(ideal, device, None, true),
 	};
 	let fit = (max / w).min(max / h);
@@ -3410,6 +3775,8 @@ impl Fragments {
 
 	/// Every fragment canvas.
 	pub(crate) fn canvases_mut(&mut self) -> impl Iterator<Item = &mut Canvas> {
+		// Renderer-wide cache and raster changes can dirty every canvas.
+		self.scheduling.graph.frame = None;
 		self.map.values_mut().map(|f| &mut f.canvas)
 	}
 
@@ -3439,9 +3806,10 @@ impl Fragments {
 	/// frame's canvas compositing them when a piece would not raster at the
 	/// frame's scale or a canvas that hoists is referenced elsewhere too.
 	///
-	/// Works in memory kept between frames ([`Scheduling`]) and fills the
-	/// schedule the last frame gave back ([`Self::recycle`]): a frame whose
-	/// fragments are those of the last allocates nothing here.
+	/// Window frames keep their recording and visibility graph. A stable
+	/// graph only checks invalidated canvases and follows their parent
+	/// edges; placement changes recompute visibility, topology changes
+	/// rediscover recordings, and side renders always do both.
 	pub(crate) fn schedule(
 		&mut self,
 		sh: &Shared,
@@ -3456,6 +3824,26 @@ impl Fragments {
 		#[cfg(not(target_arch = "wasm32"))]
 		debug_assert!(self.ahead.is_none(), "a frame plans once the last one's passes are submitted");
 		let Self { map, born, newest, scheduling, .. } = self;
+		let mut out = std::mem::take(&mut scheduling.spare);
+		out.clear_plans();
+		let inputs = GraphFrame {
+			bounds: [bounds.x, bounds.y, bounds.w, bounds.h].map(f32::to_bits),
+			scale: scale.to_bits(),
+			compose,
+		};
+		scheduling.side = compose == Compose::Canvas;
+		let mut work = SchedulingWork { sh, device, map, born, scale, now: None };
+		let reuse = if scheduling.side {
+			ReuseGraph::Neither
+		} else {
+			scheduling.graph.reuse(scene, inputs, sh, newest, &mut out)
+		};
+		if matches!(reuse, ReuseGraph::Visibility) {
+			scheduling.plan_graph(&mut work, &mut out, false);
+			return out;
+		}
+
+		out.clear_composition();
 		let Scheduling {
 			all,
 			stack,
@@ -3465,39 +3853,36 @@ impl Fragments {
 			kids,
 			kid_ids,
 			done,
-			level_of,
-			image_set,
-			slot_set,
 			clips,
-			spare,
+			graph,
+			..
 		} = scheduling;
-		let mut out = std::mem::take(spare);
-		out.clear();
-		latest_versions(scene, 0, newest, &mut out.latest);
-		if out.latest.is_empty() {
-			return out;
+		graph.frame = None;
+		#[cfg(test)]
+		{
+			graph.walks += 1;
 		}
-		let Schedule {
-			latest,
-			levels,
-			order: planned,
-			waits,
-			waiting,
-			shown,
-			direct,
-			pieces,
-			hoists,
-		} = &mut out;
+		if matches!(reuse, ReuseGraph::Neither) {
+			graph.versions_known = false;
+			graph.root_refs.clear();
+			graph.publications.clear();
+			graph.repeated.clear();
+			out.latest.clear();
+			#[cfg(test)]
+			{
+				graph.discoveries += 1;
+			}
+			latest_versions(scene, 0, newest, &mut out.latest, &mut graph.repeated);
+			all.clear();
+			stack.clear();
+			visited.clear();
+			post_order(scene, &out.latest, stack, visited, all);
+		}
+		let Schedule { latest, direct, pieces, hoists, .. } = &mut out;
 		let _span = tracing::trace_span!("schedule_fragments", fragments = latest.len()).entered();
-		all.clear();
-		stack.clear();
-		visited.clear();
-		post_order(scene, latest, stack, visited, all);
 		// Raster scales, parents first: a fragment's references draw at its
 		// own canvas's scale.
 		let max = sh.max_dim as f32;
-		let frame = sh.frame;
-		let now = Instant::now();
 		let want = |wanted: &mut FxHashMap<FragmentId, (f32, Seen)>,
 		            f: &Arc<Fragment>,
 		            s: f32,
@@ -3522,7 +3907,9 @@ impl Fragments {
 			};
 			*direct = hoisting.walk(scene, None, [0; 2], [0, 0, frame_px[0], frame_px[1]]);
 		}
+		let mut stable;
 		loop {
+			stable = true;
 			let composed = *direct;
 			wanted.clear();
 			if composed {
@@ -3564,10 +3951,18 @@ impl Fragments {
 				done.insert(id);
 				let frag = &latest[&id];
 				let (s, seen) = wanted.get(&id).copied().unwrap_or_default();
-				let prev = map.get(&id);
-				let Some((ideal, raster, full)) = raster_of(prev, s, scale, frag.size, max) else {
+				let prev = work.map.get(&id);
+				let prior = prev.map(|p| (p.ideal, p.scale));
+				let Some((ideal, raster, full)) = raster_of(prior, s, scale, frag.size, max)
+				else {
 					continue;
 				};
+				if prior.is_some_and(|(old_ideal, _)| old_ideal != ideal) {
+					// Motion may have kept a coarser raster. Even if no inputs
+					// change next frame, that frame settles at the exact scale.
+					stable &= raster_of(Some((ideal, raster)), s, scale, frag.size, max)
+						.is_some_and(|(_, next, _)| next == raster);
+				}
 				// Only what shows of its full raster, the last window while it
 				// holds that (same scale, a target to keep).
 				let last = prev
@@ -3619,70 +4014,56 @@ impl Fragments {
 			}
 			break;
 		}
-		// Children first: a canvas plans one level above the deepest
-		// planning canvas it draws.
-		level_of.clear();
-		for &id in all.iter() {
-			// A fragment no reference shows does not plan (a canvas it has
-			// stays hidden, within the budget of [`Self::end_frame`]).
-			let Some(&(ideal, raster, window, px)) = views.get(&id) else {
+		graph.nodes.retain(|id, _| views.contains_key(id));
+		graph.geometry.clear();
+		graph.image_users.clear();
+		graph.slot_users.clear();
+		#[cfg(feature = "custom-gpu")]
+		graph.node_users.clear();
+		graph.check.clear();
+		graph.retry.clear();
+		if !scheduling.side {
+			graph.membership_changed = true;
+			graph.visible.clear();
+			graph.visible.extend(views.keys());
+			graph.remember_root(scene, inputs, stable);
+			graph.read_slots(scene, &sh.slots);
+		}
+		graph.epochs = [sh.image_epoch, sh.slots.epoch()];
+		for (order, &id) in all.iter().enumerate() {
+			let Some(&view) = views.get(&id) else {
 				continue;
 			};
-			let frag = &latest[&id];
-			let mine: &[FragmentId] = kids.get(&id).map_or_default(|run| &kid_ids[run.clone()]);
-			let below = mine.iter().filter_map(|k| level_of.get(k)).max().copied();
-			let f = map.entry(id).or_insert_with(|| {
-				*born += 1;
-				FragCanvas::new(device, sh, *born, now)
+			let hoists = *direct && hoists.contains(&id);
+			let node = graph.nodes.entry(id).or_insert_with(|| GraphNode {
+				order,
+				view,
+				hoists,
+				kids: Vec::new(),
+				parents: Vec::new(),
 			});
-			f.used = frame;
-			f.shown = now;
-			f.ideal = ideal;
-			let deps = f.deps(frag, &sh.images, &sh.slots, image_set, slot_set);
-			let hoisting = *direct && hoists.contains(&id);
-			let own = f.canvas.full_redraw
-				|| f.hoists != hoisting
-				|| f.version != frag.version
-				|| f.size != frag.size
-				|| f.scale != raster
-				|| f.px != px
-				|| f.window.at != window.at
-				|| !f.complete
-				|| f.deps != deps;
-			if !own && below.is_none() {
-				continue;
+			node.order = order;
+			node.view = view;
+			node.hoists = hoists;
+			node.parents.clear();
+			node.kids.clear();
+			if let Some(run) = kids.get(&id) {
+				node
+					.kids
+					.extend(kid_ids[run.clone()].iter().filter(|k| views.contains_key(*k)));
 			}
-			if !own {
-				let first = waiting.len();
-				waiting.extend(mine.iter().filter(|k| level_of.contains_key(*k)).copied());
-				waits.insert(id, first..waiting.len());
+			if !scheduling.side {
+				graph.read_slots(&latest[&id].scene, &sh.slots);
 			}
-			shown.insert(id, Shown::of(f));
-			f.version = frag.version;
-			f.size = frag.size;
-			f.scale = raster;
-			f.px = px;
-			f.window = window;
-			f.deps = deps;
-			f.hoists = hoisting;
-			f.cmds = frag.scene.cmds.len();
-			f.next = Some(View {
-				px,
-				scale: raster,
-				device: scale,
-				clear: Rgba::TRANSPARENT,
-				clip: Some(Rect::new(0.0, 0.0, frag.size[0], frag.size[1])),
-				window: Some(window),
-				drawable: None,
-			});
-			let level = below.map_or_default(|l| l + 1);
-			level_of.insert(id, level);
-			if levels.len() <= level {
-				levels.resize_with(level + 1, Vec::new);
-			}
-			levels[level].push(id);
-			planned.push(id);
 		}
+		for (&parent, run) in kids.iter() {
+			for child in &kid_ids[run.clone()] {
+				if let Some(node) = graph.nodes.get_mut(child) {
+					node.parents.push(parent);
+				}
+			}
+		}
+		scheduling.plan_graph(&mut work, &mut out, true);
 		out
 	}
 
@@ -4020,12 +4401,27 @@ impl Fragments {
 		}
 	}
 
-	/// Takes back the frame's `schedule` once its canvases rendered: the
-	/// next [`Self::schedule`] fills its allocations. Its recordings are
-	/// released here.
+	/// Takes back the frame's schedule once its canvases rendered. A window
+	/// retains the recording and visibility graph; side renders release theirs.
 	pub(crate) fn recycle(&mut self, mut schedule: Schedule) {
-		schedule.clear();
-		self.scheduling.spare = schedule;
+		let Scheduling { graph, side, spare, .. } = &mut self.scheduling;
+		if *side {
+			schedule.clear_graph();
+		} else {
+			for &id in &schedule.order {
+				match self.map.get(&id) {
+					Some(f) if f.canvas.full_redraw || !f.complete => {
+						graph.retry.insert(id);
+					},
+					// A panicked planning job dropped the canvas and its old
+					// raster/window state. Rebuild from what is left.
+					None => graph.frame = None,
+					_ => {},
+				}
+			}
+		}
+		schedule.clear_plans();
+		*spare = schedule;
 	}
 
 	/// Adds `ms`, the time finishing a command buffer of `passes` render
@@ -4214,21 +4610,29 @@ impl Fragments {
 		// still to come could not read.
 		#[cfg(not(target_arch = "wasm32"))]
 		debug_assert!(self.ahead.is_none(), "a frame ends once its passes are submitted");
-		for f in self.map.values_mut() {
+		let graph = &mut self.scheduling.graph;
+		let now = evict.then(Instant::now);
+		let previous = now.and_then(|now| graph.last_window.replace(now));
+		let changed = evict && std::mem::take(&mut graph.membership_changed);
+		for (&id, f) in &mut self.map {
 			if f.planned == frame {
 				f.canvas.end_frame(sh, frame);
 			} else {
 				f.canvas.age_pool(sh, frame);
 			}
-			if evict {
-				f.on_screen = f.used == frame;
-				if !f.on_screen {
-					f.canvas.drop_shadows();
+			if changed {
+				let visible = graph.visible.contains(&id);
+				if f.on_screen && !visible && let Some(last) = previous {
+					f.shown = f.shown.max(last);
 				}
+				f.on_screen = visible;
+			}
+			if evict && !f.on_screen {
+				f.canvas.drop_shadows();
 			}
 		}
-		if evict {
-			self.trim(sh, Instant::now());
+		if let Some(now) = now {
+			self.trim(sh, now);
 		}
 	}
 
@@ -4284,6 +4688,7 @@ impl Fragments {
 			.is_none_or(|known| known.version < fragment.version);
 		if newer {
 			self.newest.insert(fragment.id, Arc::clone(fragment));
+			self.scheduling.graph.publications.insert(fragment.id);
 		}
 	}
 
@@ -4312,7 +4717,18 @@ impl Fragments {
 	/// Between frames, drops fragment `id`'s canvas, its targets handed to
 	/// the renderer-wide recycler, and its published recording.
 	pub(crate) fn remove(&mut self, sh: &Shared, id: FragmentId) {
-		self.newest.remove(&id);
+		let Scheduling { graph, spare, .. } = &mut self.scheduling;
+		graph.publications.remove(&id);
+		if self.newest.remove(&id).is_some() && spare.latest.contains_key(&id) {
+			// Discard the published recording and any recordings it alone
+			// reached now, rather than pinning them until another window frame.
+			spare.clear_graph();
+			graph.root_refs.clear();
+			graph.versions_known = false;
+		}
+		if graph.nodes.contains_key(&id) {
+			graph.frame = None;
+		}
 		if let Some(mut f) = self.map.remove(&id) {
 			tracing::debug!(?id, bytes = f.canvas.resident_bytes(), "fragment canvas removed");
 			f.canvas.recycle_into(&sh.recycler);
@@ -5214,6 +5630,54 @@ mod tests {
 		assert!(second.waits.is_empty() && second.shown.len() == 1);
 	}
 
+	/// A freshly assembled root and a leaf publication keep the same graph.
+	/// The version-only change checks one canvas and reaches its parent by
+	/// the reverse edge; unrelated fragments are not checked.
+	#[test]
+	fn window_schedule_checks_only_the_published_leaf_and_matches_a_full_walk() {
+		let gpu = Gpu::new().unwrap();
+		let mut delta = Renderer::new(&gpu);
+		let mut full = Renderer::new(&gpu);
+		let leaf = fragment(1, FragmentId::next());
+		let sibling = fragment(1, FragmentId::next());
+		let parent = recording([48.0, 36.0], |s| {
+			s.fragment(Rect::new(2.0, 2.0, 40.0, 30.0), &leaf);
+			// Drawing above its child makes the parent composite it.
+			fill(s, Rect::new(0.0, 0.0, 4.0, 4.0), Rgba::WHITE);
+		});
+		let root = |y| {
+			let mut scene = Scene::new();
+			scene.fragment(Rect::new(4.0, y, 48.0, 36.0), &parent);
+			scene.fragment(Rect::new(18.0, 34.0, 40.0, 30.0), &sibling);
+			scene
+		};
+		let compare = |delta: &mut Renderer, full: &mut Renderer, y, planned| {
+			full.fragments.scheduling.graph.versions_known = false;
+			let a = frame(delta, &gpu, &root(y));
+			let b = frame(full, &gpu, &root(y));
+			assert_eq!((a.canvases, a.draws, a.passes), (b.canvases, b.draws, b.passes));
+			assert_eq!(a.canvases, planned);
+			assert_eq!(delta.offscreen_texels(&gpu), full.offscreen_texels(&gpu));
+		};
+		compare(&mut delta, &mut full, 4.0, 3);
+		assert_eq!(delta.fragments.scheduling.graph.walks, 1);
+		compare(&mut delta, &mut full, 4.0, 0);
+		assert_eq!(delta.fragments.scheduling.graph.checked, 0);
+
+		let next = fragment(2, leaf.id);
+		delta.publish_fragment(&next);
+		full.publish_fragment(&next);
+		compare(&mut delta, &mut full, 4.0, 2);
+		assert_eq!(delta.fragments.scheduling.graph.walks, 1);
+		assert_eq!(delta.fragments.scheduling.graph.checked, 1);
+
+		// A placement change really does walk visibility again.
+		compare(&mut delta, &mut full, 6.0, 0);
+		let graph = &delta.fragments.scheduling.graph;
+		assert_eq!(graph.walks, 2);
+		assert_eq!(graph.discoveries, 1, "a move does not rediscover the recordings");
+	}
+
 	/// A recording of `size` drawing what `record` records.
 	fn recording(size: [f32; 2], record: impl FnOnce(&mut Scene)) -> Arc<Fragment> {
 		let mut scene = Scene::new();
@@ -5225,7 +5689,7 @@ mod tests {
 	/// fragments that hoist, when the present pass can composite it.
 	fn hoisted(scene: &Scene, scale: f32) -> Option<(Vec<Piece>, Vec<FragmentId>)> {
 		let mut latest = FxHashMap::default();
-		latest_versions(scene, 0, &FxHashMap::default(), &mut latest);
+		latest_versions(scene, 0, &FxHashMap::default(), &mut latest, &mut Default::default());
 		let (mut stack, mut clips, mut pieces, mut hoists) =
 			(Vec::new(), Vec::new(), Vec::new(), Vec::new());
 		let mut hoisting = Hoisting {
