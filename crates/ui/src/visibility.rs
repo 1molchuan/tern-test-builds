@@ -237,24 +237,41 @@ impl Clips {
 	/// These clips cut by padding box `padding` along the axes `axes`
 	/// (`[x, y]`) clip, each reach by the padding box grown as far.
 	fn cut(self, padding: gfx::Rect, axes: [bool; 2]) -> Self {
-		let cut = |clip: gfx::Rect, by: gfx::Rect| {
-			let mut out = clip;
-			if axes[0] {
-				let c = clip.intersect(&gfx::Rect::new(by.x, clip.y, by.w, clip.h));
-				(out.x, out.w) = (c.x, c.w);
-			}
-			if axes[1] {
-				let c = clip.intersect(&gfx::Rect::new(clip.x, by.y, clip.w, by.h));
-				(out.y, out.h) = (c.y, c.h);
-			}
-			out
-		};
 		Self {
-			exact: cut(self.exact, padding),
-			near:  cut(self.near, reach(padding, 1.0)),
-			far:   cut(self.far, reach(padding, 2.0)),
+			exact: cut(self.exact, padding, axes),
+			near:  cut(self.near, reach(padding, 1.0), axes),
+			far:   cut(self.far, reach(padding, 2.0), axes),
 		}
 	}
+}
+
+/// Cuts a clip along only the axes its ancestor clips.
+fn cut(clip: gfx::Rect, by: gfx::Rect, axes: [bool; 2]) -> gfx::Rect {
+	let mut out = clip;
+	if axes[0] {
+		let c = clip.intersect(&gfx::Rect::new(by.x, clip.y, by.w, clip.h));
+		(out.x, out.w) = (c.x, c.w);
+	}
+	if axes[1] {
+		let c = clip.intersect(&gfx::Rect::new(clip.x, by.y, clip.w, by.h));
+		(out.y, out.h) = (c.y, c.h);
+	}
+	out
+}
+
+fn clip_axes(node: &Node) -> [bool; 2] {
+	let cs = &node.style.computed;
+	[!cs.is(P::OverflowX, K::Visible), !cs.is(P::OverflowY, K::Visible)]
+}
+
+fn padding_box(node: &Node, origin: [f32; 2]) -> gfx::Rect {
+	let l = &node.layout;
+	gfx::Rect::new(
+		origin[0] + l.border[3],
+		origin[1] + l.border[0],
+		(l.width - l.border[1] - l.border[3]).max(0.0),
+		(l.height - l.border[0] - l.border[2]).max(0.0),
+	)
 }
 
 /// `rect` grown `k` times its extent (at least [`REACH_MIN`]) each way on
@@ -325,18 +342,11 @@ impl Geometry {
 					Clips::viewport(gfx::Rect::new(0.0, 0.0, doc.viewport.w, doc.viewport.h)),
 				),
 			};
-			let cs = &node.style.computed;
-			let padding = gfx::Rect::new(
-				origin[0] + l.border[3],
-				origin[1] + l.border[0],
-				(l.width - l.border[1] - l.border[3]).max(0.0),
-				(l.height - l.border[0] - l.border[2]).max(0.0),
-			);
-			let axes = [!cs.is(P::OverflowX, K::Visible), !cs.is(P::OverflowY, K::Visible)];
+			let axes = clip_axes(node);
 			let inner = if axes == [false; 2] {
 				clip
 			} else {
-				clip.cut(padding, axes)
+				clip.cut(padding_box(node, origin), axes)
 			};
 			let content = [origin[0] - node.scroll[0], origin[1] - node.scroll[1]];
 			let item = above.is_some_and(|parent| parent.item)
@@ -768,6 +778,34 @@ pub fn activate(doc: &mut Document, node: NodeId) {
 	}
 }
 
+/// The coordinate origin and clip inherited by `node`'s children.
+/// Use one inline chunk per stack frame, so even a deeply nested path
+/// never spills the ancestor chain onto the heap.
+fn exact_inner(doc: &Document, mut node: NodeId) -> ([f32; 2], gfx::Rect) {
+	const CHUNK: usize = 32;
+	let mut chain = SmallVec::<[NodeId; CHUNK]>::new();
+	let (mut content, mut clip) = loop {
+		chain.push(node);
+		let Some(parent) = layout::layout_parent(doc, node) else {
+			break ([0.0; 2], gfx::Rect::new(0.0, 0.0, doc.viewport.w, doc.viewport.h));
+		};
+		if chain.len() == CHUNK {
+			break exact_inner(doc, parent);
+		}
+		node = parent;
+	};
+	for &id in chain.iter().rev() {
+		let n = &doc.nodes[id];
+		let origin = [content[0] + n.layout.x, content[1] + n.layout.y];
+		let axes = clip_axes(n);
+		if axes != [false; 2] {
+			clip = cut(clip, padding_box(n, origin), axes);
+		}
+		content = [origin[0] - n.scroll[0], origin[1] - n.scroll[1]];
+	}
+	(content, clip)
+}
+
 impl Document {
 	/// The vertical part `[top, bottom]` of `node`'s border box its clip
 	/// viewport shows, in px from the border-box top (empty when scrolled or
@@ -775,15 +813,21 @@ impl Document {
 	/// (call after [`Self::flush`]); ignores transforms. Painters that draw
 	/// only their visible rows read it.
 	pub fn visible_part(&self, node: NodeId) -> Option<[f32; 2]> {
-		let place = Geometry::default().place(self, node)?;
-		let crate::gfx::Size { w, h } = self.box_size(node);
-		let clip = place.clip.exact;
-		let top = (clip.y - place.origin[1]).clamp(0.0, h);
-		let across = clip.w > 0.0 && place.origin[0] <= clip.right() && place.origin[0] + w >= clip.x;
+		let l = &self.nodes[node].layout;
+		if !l.has_box {
+			return None;
+		}
+		let (content, clip) = layout::layout_parent(self, node).map_or_else(
+			|| ([0.0; 2], gfx::Rect::new(0.0, 0.0, self.viewport.w, self.viewport.h)),
+			|parent| exact_inner(self, parent),
+		);
+		let (x, y) = (content[0] + l.x, content[1] + l.y);
+		let top = (clip.y - y).clamp(0.0, l.height);
+		let across = clip.w > 0.0 && x <= clip.right() && x + l.width >= clip.x;
 		if !across {
 			return Some([top, top]);
 		}
-		Some([top, (clip.bottom() - place.origin[1]).clamp(top, h)])
+		Some([top, (clip.bottom() - y).clamp(top, l.height)])
 	}
 
 	/// Whether `content-visibility` skips `node`'s contents (`hidden`, or
@@ -820,6 +864,43 @@ mod tests {
 		}
 		doc.append(parent, node);
 		node
+	}
+
+	#[test]
+	fn exact_visibility_folds_nested_clips_even_past_the_inline_chunk() {
+		let mut doc = Document::new();
+		let css = "html,body{margin:0}.port{width:100px;height:100px;overflow:hidden;
+			border:4px solid black;transform:translateY(200px)}
+			.inner{height:120px;overflow:clip}.spacer{height:60px}
+			.leaf{height:80px}.fixed{position:fixed;top:2px;height:50px;width:10px}";
+		assert!(doc.add_sheet("t.css", css).is_empty());
+		let body = doc.body();
+		let outer = el(&mut doc, body, "port");
+		let mut parent = outer;
+		for _ in 0..65 {
+			parent = el(&mut doc, parent, "");
+		}
+		let inner = el(&mut doc, parent, "inner");
+		el(&mut doc, inner, "spacer");
+		let leaf = el(&mut doc, inner, "leaf");
+		let fixed = el(&mut doc, inner, "fixed");
+		doc.flush();
+		assert_eq!(doc.visible_part(leaf), Some([0.0, 40.0]));
+		// A transform establishes a fixed containing block but the geometry
+		// walk itself must ignore that transform.
+		for (port, scroll) in [(outer, 20.0), (inner, 80.0)] {
+			doc.set_scroll(port, 0.0, scroll);
+			for node in [leaf, fixed] {
+				let place = Geometry::default().place(&doc, node).expect("laid-out box");
+				let clip = place.clip.exact;
+				let [x, y] = place.origin;
+				let gfx::Size { w, h } = doc.box_size(node);
+				let top = (clip.y - y).clamp(0.0, h);
+				let across = clip.w > 0.0 && x <= clip.right() && x + w >= clip.x;
+				let bottom = if across { (clip.bottom() - y).clamp(top, h) } else { top };
+				assert_eq!(doc.visible_part(node), Some([top, bottom]));
+			}
+		}
 	}
 
 	/// A 300px scroller of a lead box and a wrapper of `n` groups, each a

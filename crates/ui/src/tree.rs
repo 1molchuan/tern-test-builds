@@ -875,6 +875,8 @@ pub struct Document {
 	generation: u64,
 	/// See [`Document::structure_generation`].
 	structure: u64,
+	/// Changes to scroll offsets and overscroll (see [`Document::placement_epoch`]).
+	pub(crate) scroll_epoch: u64,
 }
 
 impl Default for Document {
@@ -940,6 +942,7 @@ impl Document {
 			unplaced: FxHashSet::default(),
 			generation: 0,
 			structure: 0,
+			scroll_epoch: 0,
 		}
 	}
 
@@ -971,6 +974,26 @@ impl Document {
 	/// subscriptions. Equal values mean nothing changed in between.
 	pub const fn generation(&self) -> u64 {
 		self.generation
+	}
+
+	/// Whether a running CSS transform on this box or a layout ancestor can
+	/// change its viewport mapping without bumping [`Self::generation`].
+	pub fn placement_animating(&self, id: NodeId) -> bool {
+		use css::Property as P;
+
+		let mut at = Some(id);
+		while let Some(id) = at {
+			let anim = &self.nodes[id].anim;
+			if !anim.is_empty()
+				&& [P::Transform, P::Translate, P::Rotate, P::Scale]
+					.iter()
+					.any(|&p| anim.running_source(p).is_some())
+			{
+				return true;
+			}
+			at = crate::layout::layout_parent(self, id);
+		}
+		false
 	}
 
 	/// [`Document::generation`] as of the last change other than to a scroll
@@ -1728,6 +1751,7 @@ impl Document {
 	/// refreshes bounds as for [`Document::moved`].
 	pub(crate) fn mark_scrolled(&mut self, id: NodeId) {
 		self.generation = self.generation.wrapping_add(1);
+		self.scroll_epoch = self.scroll_epoch.wrapping_add(1);
 		self.visibility_moved(id);
 		crate::anchor::scrolled(self, id);
 		self.input.moved_inside(id);

@@ -3456,68 +3456,111 @@ pub fn focus_grid(app: &mut Tern) {
 /// rewraps its whole scrollback, so a frame resizing several panes (a
 /// window drag) waits for the slowest of them, not for all in turn.
 pub fn fit(app: &mut Tern) {
+	use std::hash::{Hash, Hasher};
+
 	let _span = tracing::trace_span!("stage_fit").entered();
 	super::banners::place(app);
 	let visible = shown(app).map_or_default(Tab::visible);
 	let typed = typed_in(app, shown(app).map(|t| t.focus));
 	let places = places_shown(app, shown(app));
 	let shown = super::surface::Cx::of(app, true);
+	let window_context = shown.fit_context();
+	let context = |pane: &Pane, run_code: bool| {
+		let mut hash = rustc_hash::FxHasher::default();
+		// Raw inputs to PaneCx: session.version covers git, pulls and profiles;
+		// the terminal key covers the surface title and paste mode.
+		(
+			window_context,
+			places,
+			typed == Some(pane.id),
+			run_code,
+			pane.term.is_some(),
+			&pane.cwd,
+			&pane.cwd_host,
+			&pane.title,
+			&pane.command,
+			pane.running.as_ref().map(|run| run.line.as_str()),
+		)
+			.hash(&mut hash);
+		hash.finish()
+	};
 	let mut asks = Vec::new();
 	let mut resized = false;
 	let Tern { ui, session, stage, .. } = app;
+	let version = session.version;
 	let mut plans = Vec::new();
 	for view in &mut stage.panes {
 		let Some(grid) = view.body.grid_mut().filter(|_| visible.contains(&view.id)) else {
+			view.surfaces.clear_fit();
 			continue;
 		};
 		let Some(pane) = session.pane(view.id) else {
+			view.surfaces.clear_fit();
+			continue;
+		};
+		let Some(term) = pane.term.as_ref().or(pane.ended.as_ref()) else {
+			view.surfaces.clear_fit();
 			continue;
 		};
 		let live = pane.term.is_some();
-		if let Some(term) = pane.term.as_ref().or(pane.ended.as_ref()) {
-			let planned = super::surface::plan(ui, grid, &view.surfaces, term, &shown, live);
-			plans.push((view.id, planned));
+		if view.surfaces.reuse_fit(ui, term, version, live, || {
+			context(pane, super::runs::here(session, view.id))
+		}) {
+			continue;
 		}
+		let planned = super::surface::plan(ui, grid, &view.surfaces, term, &shown, live);
+		plans.push((view.id, planned));
 	}
-	resize(session, &plans);
+	if !plans.is_empty() {
+		resize(session, &plans);
+	}
 	for view in &mut stage.panes {
 		let Some(grid) = view.body.grid_mut().filter(|_| visible.contains(&view.id)) else {
 			continue;
 		};
-		let place = composer_place(session, view.id, places);
-		let run_code = super::runs::here(session, view.id);
-		let (profile, pull) = session.chat_tags(view.id);
+		let prep = plans.iter().find(|(id, _)| *id == view.id).map(|(_, planned)| {
+			(
+				*planned,
+				composer_place(session, view.id, places),
+				super::runs::here(session, view.id),
+				session.chat_tags(view.id),
+			)
+		});
 		let Some(pane) = session.pane_mut(view.id) else {
 			continue;
 		};
-		let caption = pane.label();
-		let me = super::surface::PaneCx {
-			id: view.id,
-			dir: pane.cwd.clone(),
-			focused: typed == Some(view.id),
-			caption: &caption,
-			place: place.as_ref(),
-			run_code,
-			attach: super::surface::attaches(pane),
-			profile: &profile,
-			pull: pull.as_ref(),
-		};
-		let planned = plans.iter().find(|(id, _)| *id == view.id).map(|(_, p)| *p);
-		if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut())
-			&& let Some(planned) = planned
-		{
-			resized |= super::surface::finish(
-				ui,
-				grid,
-				&mut view.surfaces,
-				term,
-				&me,
-				&shown,
-				planned,
-				&mut asks,
-			);
+		let focused = typed == Some(view.id);
+		if let Some((planned, place, run_code, (profile, pull))) = prep {
+			let caption = pane.label();
+			let me = super::surface::PaneCx {
+				id: view.id,
+				dir: pane.cwd.clone(),
+				focused,
+				caption: &caption,
+				place: place.as_ref(),
+				run_code,
+				attach: super::surface::attaches(pane),
+				profile: &profile,
+				pull: pull.as_ref(),
+			};
+			let context = context(pane, run_code);
+			if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) {
+				let done = super::surface::finish(
+					ui,
+					grid,
+					&mut view.surfaces,
+					term,
+					&me,
+					&shown,
+					planned,
+					&mut asks,
+				);
+				resized |= done.resized;
+				if done.settled {
+					view.surfaces.record_fit(ui, term, version, context);
+				}
+			}
 		}
-		let focused = me.focused;
 		super::tmux::fit(ui, &mut view.tmux, view.inner, grid, pane, focused, &shown, &mut asks);
 	}
 	super::surface::answer(app, asks);

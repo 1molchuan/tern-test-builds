@@ -372,7 +372,31 @@ fn computed(doc: &Document, node: NodeId) -> Rc<ComputedStyle> {
 	Rc::clone(&doc.nodes[node].style.computed)
 }
 
+/// The last layout and scroll state used by transform-independent geometry reads.
+/// Compare only after flushing any pending layout changes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlacementEpoch {
+	layout:   u64,
+	pass:     u64,
+	scroll:   u64,
+	viewport: Size,
+}
+
 impl Document {
+	/// The placement and clip inputs of the last layout, ignoring transforms.
+	///
+	/// A layout pass can change overflow clipping or a virtual item model
+	/// without publishing different boxes. Include it as well as the
+	/// root's layout revision: equal keys permit skipping those reads.
+	pub fn placement_epoch(&self) -> PlacementEpoch {
+		PlacementEpoch {
+			layout: self.layout_revision(self.root()),
+			pass: self.layout.pass,
+			scroll: self.scroll_epoch,
+			viewport: self.viewport,
+		}
+	}
+
 	/// Revision of the last published layout change in `node`'s DOM subtree.
 	///
 	/// Changes when geometry or laid-out availability changes, including

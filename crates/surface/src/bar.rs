@@ -20,7 +20,8 @@
 //!
 //! Then the model's name ellipsizes. Send always stays.
 //!
-//! [`fit`] measures the bar with every item back at its natural width
+//! [`fit`] first checks whether the current layout shows everything whole.
+//! Otherwise it measures the bar with every item back at its natural width
 //! (`.sf-measure`: nothing shrinks, every fact shows, the folder is its last
 //! directory, `.sf-leaf`) and takes steps until what is left fits, laying
 //! out after each. A folder still there then gets its leading directories
@@ -38,7 +39,7 @@
 
 use stencil_term::{Document, Kind, Node};
 use stencil_ui::{
-	EventKind, HasUi, InlineStyle, NodeId, Tag, Ui,
+	Atom, EventKind, HasUi, NodeId, Tag, Ui,
 	css::{Keyword, Length, Property},
 };
 
@@ -78,12 +79,14 @@ const FACTS: usize = 5;
 pub struct Bar {
 	/// A sync changed the view's decos in the bar or how its items measure
 	/// (a new look): the next fit runs even if nothing else moved.
-	pub due: bool,
+	pub due:     bool,
 	/// The bar element last fitted, its width (px) and its node's subtree
 	/// stamp.
-	fitted:  Option<(NodeId, f32, u64)>,
+	fitted:      Option<(NodeId, f32, u64)>,
 	/// The effort glyph merged into the model chip, while drawn.
-	merged:  Option<Merged>,
+	merged:      Option<Merged>,
+	/// The last custom caption inset, in CSS px.
+	caption_end: Option<(NodeId, f32)>,
 }
 
 /// The effort glyph leading the model chip once the effort chip gave way.
@@ -132,14 +135,25 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 			.copied()
 			.find(|&c| cx.ui.has_class(c, class))
 	};
-	let place = deco("sf-place");
-	let model = drawn("model");
 	let steps = STEPS.map(|item| match item {
 		Item::Deco(class) => deco(class),
 		Item::Part(part) => drawn(part),
 	});
-	let effort = child(doc, bar, "effort");
+	let [place, ..] = steps;
 	let extras = child(doc, bar, "extras");
+	if cx.st.bar.merged.is_none()
+		&& extras.is_none_or(|n| n.kind() == Kind::Status)
+		&& steps.iter().flatten().all(|&item| !cx.ui.has_class(item, "sf-cut"))
+		&& place.is_none_or(|place| {
+			cx.ui.node(place).style().computed.is(Property::MaxWidth, Keyword::None)
+		})
+		&& fits_whole(cx.ui, el)
+	{
+		end_caption(cx, el, steps[USAGE]);
+		return cx.ui.generation() != before;
+	}
+	let model = drawn("model");
+	let effort = child(doc, bar, "effort");
 
 	// Everything back at its natural width.
 	for &item in steps.iter().flatten() {
@@ -221,16 +235,57 @@ fn end_caption<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, usage: Option<NodeId>) 
 	else {
 		return;
 	};
-	let style = match usage.filter(|&u| !ui.has_class(u, "sf-cut")) {
-		Some(usage) => {
+	let end = usage.filter(|&u| !ui.has_class(u, "sf-cut")).map(|usage| {
+		if ui.needs_flush() {
 			ui.flush();
-			let l = ui.node(el).layout();
-			let end = l.width - l.border[1] - ui.node(usage).layout().x;
-			InlineStyle::new().with_var("--sf-caption-end", Length::Px(cx.st.css(end.max(0.0))))
+		}
+		let l = ui.node(el).layout();
+		let end = l.width - l.border[1] - ui.node(usage).layout().x;
+		(caption, cx.st.css(end.max(0.0)))
+	});
+	match end {
+		Some(inset) if cx.st.bar.caption_end != end => {
+			ui.style(caption).var("--sf-caption-end", Length::Px(inset.1));
 		},
-		None => InlineStyle::new(),
-	};
-	ui.set_style(caption, style);
+		None if ui.node(caption).inline.is_some() => {
+			ui.style(caption).clear_var("--sf-caption-end");
+		},
+		_ => {},
+	}
+	cx.st.bar.caption_end = end;
+}
+
+/// The ordinary flex layout can hide overflow by shrinking the place or
+/// facts. Reuse it only if even their unclipped text fits and no fact was
+/// dropped; a bar's in-flow right edge alone cannot prove that.
+fn fits_whole<A: 'static>(ui: &Ui<A>, bar: NodeId) -> bool {
+	!ui.needs_flush() && overflow(ui, bar) <= SLACK && shows_whole(ui, bar, Atom::new("sf-drop"))
+}
+
+/// Looks through flex items whose own boxes can fit while their contents
+/// do not: a fact group aligned to the right can overflow to the left,
+/// and the text layout may already show only an ellipsis.
+fn shows_whole<A: 'static>(ui: &Ui<A>, el: NodeId, drop: Atom) -> bool {
+	let l = ui.node(el).layout();
+	let left = l.border[3] + l.padding[3];
+	let right = l.width - l.border[1] - l.padding[1];
+	l.scroll_width <= l.width - l.border[3] - l.border[1] + SLACK
+		&& l.inline.iter().chain(&l.anonymous).all(|inline| {
+			inline.origin[0] + inline.paragraph.max_content <= right + SLACK
+		})
+		&& ui.children(el).iter().all(|&child| {
+			let n = ui.node(child);
+			if n.classes.contains(&drop) {
+				return false;
+			}
+			let c = n.layout();
+			!c.has_box
+				|| n.style().computed.is(Property::Position, Keyword::Absolute)
+				|| n.style().computed.is(Property::Position, Keyword::Fixed)
+				|| (c.x >= left - SLACK
+					&& c.x + c.width <= right + SLACK
+					&& shows_whole(ui, child, drop))
+		})
 }
 
 /// The child of `bar` with composer capability `part`.
@@ -324,4 +379,46 @@ fn glyph<A: HasUi>(cx: &mut Cx<'_, A>) -> NodeId {
 		}
 	});
 	el
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_bar_that_fits_its_boxes_may_still_hide_or_truncate_facts() {
+		let mut ui = Ui::<()>::new();
+		let css = ".bar{display:flex;width:300px}
+			.facts{flex:1 1 0;min-width:0;overflow:hidden}
+			.fact{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+			.sf-drop{display:none}.usage{flex:none;width:80px}";
+		assert!(ui.add_sheet("bar.css", css).is_empty());
+		let body = ui.body();
+		let mut append = |parent, class| {
+			let el = ui.create(Tag::Div);
+			ui.add_class(el, class);
+			ui.append(parent, el);
+			el
+		};
+		let bar = append(body, "bar");
+		let facts = append(bar, "facts");
+		let fact = append(facts, "fact");
+		append(bar, "usage");
+		ui.append_text(fact, "87% cached");
+		ui.flush();
+		assert!(fits_whole(&ui, bar), "everything fits at its natural width");
+
+		ui.style(bar).set(Property::Width, 81.0);
+		ui.flush();
+		assert!(overflow(&ui, bar) <= SLACK, "flex shrank the facts' box to fit");
+		assert!(!fits_whole(&ui, bar), "an ellipsized fact needs measurement");
+
+		ui.style(bar).set(Property::Width, 300.0);
+		ui.add_class(fact, "sf-drop");
+		ui.flush();
+		assert!(!fits_whole(&ui, bar), "a hidden fact must be reconsidered");
+		ui.remove_class(fact, "sf-drop");
+		ui.flush();
+		assert!(fits_whole(&ui, bar));
+	}
 }

@@ -70,8 +70,14 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::VecDeque;
-use std::{fmt, path::PathBuf, str::FromStr};
+use std::{
+	fmt,
+	hash::{Hash, Hasher},
+	path::PathBuf,
+	str::FromStr,
+};
 
+use rustc_hash::FxHasher;
 use serde_json::{Value, json};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_harness::{CommandError, Settle};
@@ -135,6 +141,8 @@ struct Mounted {
 pub struct Views {
 	/// Mounted surfaces.
 	mounted: Vec<Mounted>,
+	/// The last settled visible fit for this pane.
+	fit_key: Option<FitKey>,
 	/// What the program was last told: columns, cell size, shown.
 	told:    Option<(u16, (u32, u32), bool)>,
 	/// When the pending wake-up timer fires ([`Views::tick`]).
@@ -1386,7 +1394,7 @@ pub fn fit(
 	if let Some(resize) = planned.fit.resize {
 		resize.apply(term);
 	}
-	finish(ui, grid, views, term, pane, cx, planned, asks)
+	finish(ui, grid, views, term, pane, cx, planned, asks).resized
 }
 
 /// A pane's grid fitted to its element ([`plan`]), its terminal still at
@@ -1424,8 +1432,157 @@ pub fn plan(
 	Planned { size, fit }
 }
 
-/// [`fit`]'s second half, once the terminal took the size [`plan`] found;
-/// true when that was a new one.
+/// The inputs to one pane's last settled fit.
+#[derive(Clone, Copy, PartialEq)]
+struct FitKey {
+	generation: u64,
+	placement:  stencil_ui::layout::PlacementEpoch,
+	session:    u64,
+	screen:     u64,
+	offset:     usize,
+	surfaces:   u64,
+	context:    u64,
+}
+
+impl FitKey {
+	/// Captures a settled pane's inputs. Only mounted surfaces can need a
+	/// fit or dispatch output; do not scan retired blocks in its scrollback.
+	fn settled(
+		ui: &Ui<Tern>,
+		views: &Views,
+		term: &Terminal,
+		session: u64,
+		context: impl FnOnce() -> u64,
+	) -> Option<Self> {
+		if ui.needs_flush() || !views.parted.is_empty() {
+			return None;
+		}
+		let screen = term.screen();
+		let surfaces = screen.surfaces();
+		let mut hash = FxHasher::default();
+		(
+			surfaces.len(),
+			surfaces.blob_version(),
+			screen.alt_screen(),
+			screen.paste_events(),
+			screen.cols(),
+			screen.rows(),
+		)
+			.hash(&mut hash);
+		let cell = screen.cell_size();
+		(cell.width, cell.height).hash(&mut hash);
+		for m in &views.mounted {
+			let s = surfaces.get(m.key)?;
+			if !m.held.is_empty()
+				|| !m.view.fit_settled(ui, s)
+				// A compositor slot can move an IME caret without a DOM change.
+				|| (s.is_open()
+					&& m.view.caret(ui).is_some_and(|caret| ui.placement_animating(caret)))
+			{
+				return None;
+			}
+			(m.key, m.cover, s.doc().version(), s.seq(), s.is_open()).hash(&mut hash);
+		}
+		Some(Self {
+			generation: ui.generation(),
+			placement: ui.placement_epoch(),
+			session,
+			screen: screen.version(),
+			offset: screen.display_offset(),
+			surfaces: hash.finish(),
+			context: context(),
+		})
+	}
+}
+
+impl Cx {
+	/// Window inputs to the pane's fit other than its clock.
+	pub(super) fn fit_context(&self) -> u64 {
+		let mut hash = FxHasher::default();
+		[
+			self.dark,
+			self.reduce_motion,
+			self.sized_headings,
+			self.split_diffs,
+			self.fold_work,
+			self.expand_thoughts,
+			self.wrap_code,
+			self.markdown_composer,
+			self.fold_unfocused,
+			self.settings_window,
+			self.visible,
+			self.native_editing,
+			self.plain_links,
+			self.native_output,
+			self.window_focused,
+			self.phone,
+			self.touch_client,
+		]
+		.hash(&mut hash);
+		(
+			self.tab_width,
+			self.chat,
+			self.spine_width,
+			self.font.to_bits(),
+			self.ui_font.to_bits(),
+			self.aside.to_bits(),
+			self.images.revision(),
+		)
+			.hash(&mut hash);
+		hash.finish()
+	}
+}
+
+impl Views {
+	/// Reuses a settled fit only while both its frame inputs and local view
+	/// work are unchanged. The latter may be queued without a DOM write.
+	pub(super) fn reuse_fit(
+		&mut self,
+		ui: &mut Ui<Tern>,
+		term: &Terminal,
+		session: u64,
+		live: bool,
+		context: impl FnOnce() -> u64,
+	) -> bool {
+		let Some(key) = self.fit_key.take() else {
+			return false;
+		};
+		// A deferred prompt resize still has to reach the program at its deadline.
+		if (live && term.size_untold())
+			|| key.generation != ui.generation()
+			|| key.session != session
+			|| Some(key) != FitKey::settled(ui, self, term, session, context)
+		{
+			return false;
+		}
+		let surfaces = term.screen().surfaces();
+		for m in &self.mounted {
+			m.view.prune_fit_images(ui, surfaces);
+		}
+		self.fit_key = Some(key);
+		true
+	}
+
+	/// Retires a pane's proof when it leaves the visible stage.
+	pub(super) fn clear_fit(&mut self) {
+		self.fit_key = None;
+	}
+
+	/// Records the proof from a completed visible fit.
+	pub(super) fn record_fit(&mut self, ui: &Ui<Tern>, term: &Terminal, session: u64, context: u64) {
+		self.fit_key = FitKey::settled(ui, self, term, session, || context);
+	}
+}
+
+/// Whether a pane took a new size and whether its fit reached a fixed point.
+pub(super) struct Finished {
+	/// The terminal took a different row or column count.
+	pub(super) resized: bool,
+	/// The grid converged and output dispatch left its layout unchanged.
+	pub(super) settled: bool,
+}
+
+/// [`fit`]'s second half, once the terminal took the size [`plan`] found.
 ///
 /// Draws the grid again when its fit or its blocks' heights moved, fits
 /// the views to the part of their blocks it then shows (drawing again
@@ -1436,7 +1593,7 @@ pub fn plan(
 /// surface caret and acknowledges what the pane shows; asks for the window
 /// go to `asks`.
 #[expect(clippy::too_many_arguments, reason = "a pane's parts, borrowed apart")]
-pub fn finish(
+pub(super) fn finish(
 	ui: &mut Ui<Tern>,
 	grid: &mut Grid,
 	views: &mut Views,
@@ -1445,7 +1602,7 @@ pub fn finish(
 	cx: &Cx,
 	planned: Planned,
 	asks: &mut Vec<Ask>,
-) -> bool {
+) -> Finished {
 	let _span = tracing::trace_span!("pane_fit", id = pane.id).entered();
 	let resized = planned.size != (term.screen().cols(), term.screen().rows());
 	// The blocks as the frame laid them out place the views' viewports
@@ -1457,7 +1614,10 @@ pub fn finish(
 	}
 	let mut draw = views.fit(ui, grid, term, cx, pane, false);
 	let mut rounds = 0;
-	while !grid.laid_out(ui) || draw {
+	let settled = loop {
+		if grid.laid_out(ui) && !draw {
+			break true;
+		}
 		// Still settling after the rounds (a long transcript's windows
 		// measuring what they mounted): the next frame goes on from here
 		// rather than leaving the view drawn on heights already gone, and
@@ -1465,15 +1625,17 @@ pub fn finish(
 		if rounds == DRAW_ROUNDS {
 			let now = ui.now;
 			ui.wake_at(now);
-			break;
+			break false;
 		}
 		rounds += 1;
 		grid.draw(ui, term);
 		draw = views.fit(ui, grid, term, cx, pane, true);
-	}
+	};
+	let generation = ui.generation();
 	views.place_caret(ui, grid, term);
 	views.after_draw(ui, grid, term, pane, cx, asks);
-	resized
+	let settled = settled && generation == ui.generation() && !ui.needs_flush();
+	Finished { resized, settled }
 }
 
 /// Where the content pane `views` show across `band` starts.
@@ -1602,6 +1764,7 @@ pub fn hide(views: &mut Views, term: &mut Terminal) {
 		return;
 	};
 	views.told = Some((cols, cell, false));
+	views.clear_fit();
 	let Some(sf) = term.screen().surfaces().live().map(|s| s.id().to_owned()) else {
 		return;
 	};

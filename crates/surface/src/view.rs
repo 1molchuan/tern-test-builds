@@ -111,6 +111,7 @@ use stencil_ui::{
 	css::{Keyword, Length, Property, TimingFunction},
 	gfx,
 	input::Preedit,
+	layout::PlacementEpoch,
 };
 
 use crate::{
@@ -1073,7 +1074,7 @@ impl Mounted {
 				let gfx::Size { w, h } = ui.box_size(self.el);
 				self.size == [w, h]
 			})
-			&& (!when.scroll || self.sight == ui.visible_part(self.el))
+			&& (!when.scroll || self.sight == fit_sight(ui, self.el))
 			&& when
 				.items
 				.is_none_or(|c| self.items == ui.items_revision(c))
@@ -1573,6 +1574,18 @@ impl Drawn {
 	}
 }
 
+/// What the surface idle check sees of `el`.
+fn fit_sight<A: 'static>(ui: &Ui<A>, el: NodeId) -> Option<[f32; 2]> {
+	#[cfg(test)]
+	FIT_SIGHT_READS.with(|reads| reads.set(reads.get() + 1));
+	ui.visible_part(el)
+}
+
+#[cfg(test)]
+thread_local! {
+	static FIT_SIGHT_READS: Cell<usize> = const { Cell::new(0) };
+}
+
 /// What a [`View::fit`] that changed nothing left behind: while a later fit
 /// finds it holding ([`State::fit_idle`]), it has nothing to do.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1581,6 +1594,8 @@ struct Settled {
 	generation: u64,
 	/// The surface document's version ([`Document::version`]).
 	doc:        u64,
+	/// The document-wide inputs to placement and visibility.
+	placement:  PlacementEpoch,
 	/// The regions' layout revisions
 	/// ([`stencil_ui::Document::layout_revision`]): the same, no box in the
 	/// view moved, resized or reflowed.
@@ -1598,8 +1613,9 @@ impl Settled {
 		Self {
 			generation: ui.generation(),
 			doc,
+			placement: ui.placement_epoch(),
 			layout: regions.map(|el| ui.layout_revision(el)),
-			sight: regions.map(|el| ui.visible_part(el)),
+			sight: regions.map(|el| fit_sight(ui, el)),
 		}
 	}
 }
@@ -1804,8 +1820,11 @@ impl State {
 	fn fit_idle<A: 'static>(&self, ui: &Ui<A>, surface: &Surface) -> bool {
 		self.settled.is_some_and(|settled| {
 			settled.doc == surface.doc().version()
+				&& !ui.needs_flush()
 				&& self.quiet(ui)
-				&& (settled.generation == ui.generation() || self.still(ui, &settled))
+				&& ((settled.generation == ui.generation()
+					&& settled.placement == ui.placement_epoch())
+					|| self.still(ui, &settled))
 		})
 	}
 
@@ -1823,21 +1842,23 @@ impl State {
 	/// with a toast kept or a hover card drawn: their fits follow window
 	/// positions, which none of the above tells.
 	fn still<A: 'static>(&self, ui: &Ui<A>, settled: &Settled) -> bool {
+		let same_placement = settled.placement == ui.placement_epoch()
+			&& (self.fit_layout.is_some() || self.fitters.is_empty());
 		let regions = self.regions;
 		!ui.needs_flush()
 			&& !self.phone
 			&& self.toasts.is_empty()
-			&& regions.map(|el| ui.layout_revision(el)) == settled.layout
-			&& regions.map(|el| ui.visible_part(el)) == settled.sight
+			&& (same_placement
+				|| (regions.map(|el| ui.layout_revision(el)) == settled.layout
+					&& regions.map(|el| fit_sight(ui, el)) == settled.sight
+					&& self.fitters.iter().all(|(id, when)| {
+						self.nodes.get(id).is_none_or(|m| m.fitted(ui, *when))
+					})))
 			&& spacing(ui, regions[0]) == self.spacing
 			&& !ui
 				.children(regions[2])
 				.iter()
 				.any(|&c| ui.has_class(c, "sf-hovercard"))
-			&& self
-				.fitters
-				.iter()
-				.all(|(id, when)| self.nodes.get(id).is_none_or(|m| m.fitted(ui, *when)))
 	}
 
 	/// Whether nothing local waits for a fit: queued fits, arrivals, folds,
@@ -2673,6 +2694,28 @@ impl View {
 			.unwrap_or_else(|changed| changed)
 	}
 
+	/// Whether a host can reuse the result of the last fit without missing
+	/// a queued fit, fault, reload or output. Hosts still prune evicted
+	/// surface blobs on a hit with [`Self::prune_fit_images`].
+	pub fn fit_settled<A: 'static>(&self, ui: &Ui<A>, surface: &Surface) -> bool {
+		let st = self.st.borrow();
+		!self.reload.get()
+			&& matches!(st.fault, Fault::None)
+			&& !st.dirty
+			&& st.out.is_empty()
+			&& st.settled.is_some_and(|settled| {
+				settled.doc == surface.doc().version()
+					&& settled.placement == ui.placement_epoch()
+					&& st.quiet(ui)
+					&& st.still(ui, &settled)
+			})
+	}
+
+	/// Performs the upload housekeeping an idle fit would have done.
+	pub fn prune_fit_images<A: 'static>(&self, ui: &mut Ui<A>, surfaces: &Surfaces) {
+		self.st.borrow_mut().images.prune(ui, surfaces);
+	}
+
 	/// [`View::fit`], panics unguarded.
 	fn fit_now<A: HasUi>(&self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_, A>) -> bool {
 		let _span = tracing::trace_span!("surface_fit").entered();
@@ -2727,6 +2770,10 @@ impl View {
 		// The blob store evicts on its own clock: an idle fit still lets go
 		// of the uploads it dropped.
 		if idle {
+			if let Some(settled) = &mut st.settled {
+				settled.generation = ui.generation();
+				settled.placement = ui.placement_epoch();
+			}
 			st.images.prune(ui, env.surfaces);
 			return false;
 		}
@@ -2766,7 +2813,7 @@ impl View {
 		repin(&mut cx);
 		changed |= find::fit(&mut cx);
 		end_fill(&mut cx);
-		let settled = (cx.ui.generation() == at)
+		let settled = (cx.ui.generation() == at && !cx.ui.needs_flush())
 			.then(|| Settled::of(&*cx.ui, cx.st.regions, surface.doc().version()));
 		cx.st.settled = settled;
 		changed
@@ -6887,7 +6934,7 @@ pub(crate) fn with_mounted<A: HasUi>(
 mod tests {
 	use stencil_ui::{HasUi, Tag, Ui, css::Property};
 
-	use super::{Hosts, Settled, View, isolating};
+	use super::{FIT_SIGHT_READS, Hosts, Settled, View, isolating, spacing};
 
 	struct App {
 		ui: Ui<Self>,
@@ -6920,9 +6967,46 @@ mod tests {
 		grow(&mut ui, other);
 		let elsewhere = Settled::of(&ui, regions, 7);
 		assert_ne!(elsewhere.generation, settled.generation, "the document did change");
+		assert_ne!(elsewhere.placement, settled.placement);
 		assert_eq!((elsewhere.layout, elsewhere.sight), (settled.layout, settled.sight));
 		grow(&mut ui, dock);
 		assert_ne!(Settled::of(&ui, regions, 7).layout, settled.layout, "a region grew");
+	}
+
+	#[test]
+	fn a_paint_animation_keeps_settled_fit_without_reading_visibility() {
+		let mut ui = Ui::<App>::new();
+		let css = "html,body{margin:0}.port{overflow:hidden;height:40px}
+			.sf-main{height:80px}.pulse{animation:pulse 1s linear infinite}
+			@keyframes pulse{from{background-color:#000}to{background-color:#fff}}";
+		assert!(ui.add_sheet("fit.css", css).is_empty());
+		let body = ui.body();
+		let host = ui.create(Tag::Div);
+		ui.add_class(host, "port");
+		ui.append(body, host);
+		let pulse = ui.create(Tag::Div);
+		ui.add_class(pulse, "pulse");
+		ui.append(body, pulse);
+		let view = View::mount(&mut ui, Hosts { main: host, dock: host, layer: host });
+		ui.update(0.0);
+		ui.update(16.0);
+		let mut st = view.st.borrow_mut();
+		st.spacing = spacing(&ui, st.regions[0]);
+		let settled = Settled::of(&ui, st.regions, 7);
+		st.settled = Some(settled);
+		FIT_SIGHT_READS.with(|n| n.set(0));
+
+		ui.update(32.0);
+		assert_eq!(ui.placement_epoch(), settled.placement);
+		assert!(st.still(&ui, &settled));
+		assert_eq!(st.settled, Some(settled));
+		assert_eq!(FIT_SIGHT_READS.with(|n| n.get()), 0);
+
+		ui.set_scroll(host, 0.0, 10.0);
+		ui.flush();
+		assert_ne!(ui.placement_epoch(), settled.placement);
+		assert!(!st.still(&ui, &settled), "scrolling exposes a different slice");
+		assert_eq!(FIT_SIGHT_READS.with(|n| n.get()), 3);
 	}
 
 	#[test]
