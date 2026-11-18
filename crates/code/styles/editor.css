@@ -1,7 +1,9 @@
 /* Code and hex views: one painted element
    (.ed-text) draws rows, gutter, selections and carets, reading its colors
-   from these properties at paint time; the overlay scrollbar (.ed-sbar) is
-   painted too, CSS only fades and widens its track. The text uses the host's
+   from these properties at paint time; the scrollbar (.ed-sbar) is kit's
+   overview rail, painted too from its -stencil-rail-* colors (set below): CSS
+   fades and widens it over the text, or stands it beside the text as a
+   column (.railed, a file's view). The text uses the host's
    code font when it names one (--code-font: the app's code font), else the
    terminal's face, and the terminal's surface (--tv-font, --tv-bg/--tv-fg)
    so terminals and files read as one surface, falling back to the kit's
@@ -29,13 +31,7 @@
 	--ed-hit: var(--tv-m2, rgb(from var(--accent) r g b/26%));
 	--ed-caret: var(--accent);
 	--ed-copied: light-dark(rgb(from var(--accent) r g b/22%), rgb(from var(--accent) r g b/30%));
-	--ed-thumb: light-dark(rgba(0, 0, 0, 0.28), rgba(255, 255, 255, 0.3));
-	--ed-tick: rgba(245, 177, 61, 0.9);
 	--ed-occur: light-dark(rgb(from var(--ed-fg) r g b/10%), rgb(from var(--ed-fg) r g b/14%));
-	--ed-occur-tick: light-dark(
-		rgb(from var(--accent) r g b/70%),
-		rgb(from var(--accent) r g b/80%)
-	);
 	--ed-git-add: var(--ok);
 	--ed-git-mod: var(--warn);
 	--ed-git-del: var(--bad);
@@ -128,9 +124,14 @@
 	pointer-events: none;
 }
 
-/* ---------- overlay scrollbar: appears while scrolling (.on) or under the
-   pointer, fades after; widens under the pointer and while dragged */
+/* ---------- scrollbar (kit's rail: the thumb, the git changes, find and
+   occurrence ticks; a press on a mark goes there). Over the text it appears
+   while scrolling (.on) or under the pointer, fades after, and widens under
+   the pointer and while dragged. */
 .ed-sbar {
+	-stencil-rail-thumb: light-dark(rgba(0, 0, 0, 0.28), rgba(255, 255, 255, 0.3));
+	-stencil-rail-find: rgba(245, 177, 61, 0.9);
+	-stencil-rail-occur: light-dark(rgb(from var(--accent) r g b/70%), rgb(from var(--accent) r g b/80%));
 	position: absolute;
 	top: 2px;
 	bottom: 2px;
@@ -156,6 +157,40 @@
 	}
 	.ed-code.inline & {
 		display: none;
+	}
+}
+/* A railed view (CodeView::set_railed: a file's view) stands the rail beside
+   the text as the git block's rail: always shown, a quiet track whose
+   viewport window has edges, deepening under the pointer at once and easing
+   back; the text stops short of it. */
+.ed-code.railed {
+	> .ed-text {
+		right: 17px;
+	}
+	/* the find bar floats clear of the rail */
+	> .ed-findhost {
+		right: 4px;
+	}
+	> .ed-sbar {
+		-stencil-rail-thumb: light-dark(rgb(24 26 44 / 6%), rgb(255 255 255 / 6%));
+		-stencil-rail-edge: light-dark(rgb(24 26 44 / 16%), rgb(255 255 255 / 16%));
+		display: block;
+		top: 4px;
+		bottom: 4px;
+		right: 3px;
+		width: 12px;
+		opacity: 1;
+		border-radius: 4px;
+		background: light-dark(var(--l1), var(--white-alpha-03));
+		transition:
+			-stencil-rail-thumb 0.2s var(--ease),
+			-stencil-rail-edge 0.2s var(--ease);
+		&:hover,
+		&.drag {
+			-stencil-rail-thumb: light-dark(rgb(24 26 44 / 10%), rgb(255 255 255 / 10%));
+			-stencil-rail-edge: light-dark(rgb(24 26 44 / 28%), rgb(255 255 255 / 28%));
+			transition: none;
+		}
 	}
 }
 
@@ -489,5 +524,8 @@
 	.ed-find,
 	.ed-hunk {
 		display: none;
+	}
+	.ed-code.railed > .ed-text {
+		right: 0;
 	}
 }

@@ -59,7 +59,8 @@
 //! follow their deltas directly, while discrete wheel steps ease over
 //! successive frames. Off, or under Reduce Motion, deltas add up to whole
 //! rows. A wheel with ⌥ held scrolls five times as far; the ends rubber-band
-//! under a trackpad, and an overlay scrollbar ([`bar`])
+//! under a trackpad, and an overlay scrollbar ([`Grid::bar`]: a
+//! [`stencil_kit::rail`] painting its thumb and ticks)
 //! appears while scrolling or when the pointer nears the right edge, then
 //! fades; its thumb drags and a press in its track pages. Landmarks a host
 //! puts in a surface block ([`Grid::set_marks`]: a chat's prompts) stay on
@@ -186,6 +187,7 @@ use stencil_icons::Icon;
 use stencil_kit::{
 	caret::{self, CaretShape, CursorStyle},
 	cell::CellAdjust,
+	rail::{self as overview, Drag, Hit},
 	scroll::{self, AUTO_MS, Pull, SETTLE_MS},
 	scrollbar,
 };
@@ -891,19 +893,14 @@ pub struct Grid {
 	pointer:       Option<(f32, f32)>,
 	/// An auto-scroll tick is scheduled.
 	auto:          bool,
-	/// `.tv-bar`, the overlay scrollbar's track.
+	/// `.tv-bar`, the overlay scrollbar: a kit rail ([`overview`]) painting
+	/// the thumb and the marks' ticks.
 	bar:           NodeId,
-	/// `.tv-thumb`.
-	thumb:         NodeId,
 	/// Document time the scrollbar fades at (0: hidden).
 	bar_until:     f64,
 	/// Rows between the view and the live end, as the back pill counts
 	/// them (0: at the end, pill hidden).
 	up:            usize,
-	/// The thumb's (top, length) as shown.
-	bar_geo:       Option<(f32, f32)>,
-	/// Where the thumb was grabbed (px below its top) while dragged.
-	grab:          Option<f32>,
 	/// The turn rail's scrubber in the track ([`rail`]).
 	grip:          rail::Grip,
 	/// A finger on the turn rail ([`rail`]).
@@ -1035,12 +1032,9 @@ pub struct Grid {
 	aside:         f32,
 	/// The native prompt bars over their rows.
 	bars:          prompt::Bars,
-	/// `.tv-mark`s on the track, one per mark shown, in content order.
-	ticks:         Vec<NodeId>,
-	/// What each tick shows.
+	/// The ticks on the track, one per mark shown, in content order: the
+	/// rail's marks, in its order ([`Hit::Mark`]).
 	tick_at:       Vec<Tick>,
-	/// The tick of the mark being read, lit.
-	reading:       Option<usize>,
 	/// A glide to a mark under way.
 	glide:         Option<Glide>,
 	/// The floating rows as the scroll edge draws them.
@@ -1191,7 +1185,8 @@ struct Tick {
 	key:   SurfaceId,
 	/// Its mark's index in the block's marks.
 	index: usize,
-	/// Its y on the track (px); it shows within a device pixel of it.
+	/// Its y on the track (px): where it is drawn, kept while it stays on
+	/// the same device pixel.
 	y:     f32,
 	/// Its tooltip.
 	label: Rc<str>,
@@ -1543,7 +1538,6 @@ impl Grid {
 					on:pointerdown={move |app: &mut A, ev| bar_down(app, id, ev)}
 					on:pointermove={move |app: &mut A, ev| bar_move(app, id, ev)}
 					on:pointerup={move |app: &mut A, ev| bar_up(app, id, ev)}>
-					<div ref=thumb class="tv-thumb"/>
 					<div ref=grip class="tv-grip">
 						<div class="tv-knob"/>
 						<div class="tv-bubble"><b ref=grip_title/><span ref=grip_sub/></div>
@@ -1576,8 +1570,15 @@ impl Grid {
 		ui.on(r.bar, EventKind::PointerCancel, move |app: &mut A, _: &mut Event| {
 			if let Some(GridMut { ui, grid, .. }) = app.grid(id) {
 				rail::cancel(ui, grid);
+				overview::release(ui, grid.bar);
 			}
 		});
+		ui.on(r.bar, EventKind::PointerLeave, move |app: &mut A, _: &mut Event| {
+			if let Some(GridMut { ui, grid, .. }) = app.grid(id) {
+				overview::hover(ui, grid.bar, None);
+			}
+		});
+		overview::install(ui, r.bar, None);
 		ui.set_painted(r.rows, Cells::default());
 		ui.set_painted(r.fx, Effects::default());
 		ui.set_painted(r.fx_top, Effects::default());
@@ -1598,7 +1599,6 @@ impl Grid {
 			grip: rail::Grip { el: r.grip, title: r.grip_title, sub: r.grip_sub },
 			body: r.body,
 			bar: r.bar,
-			thumb: r.thumb,
 			flashes: r.flashes,
 			chip: r.chip,
 			blocks_el: r.blocks,
@@ -1660,6 +1660,12 @@ impl Grid {
 	/// The hidden `<textarea>` taking the keys and text input (`.tv-input`).
 	pub const fn input(&self) -> NodeId {
 		self.input
+	}
+
+	/// `.tv-bar`, the overlay scrollbar: a [`stencil_kit::rail`] (hosts read
+	/// its [`stencil_kit::rail::geometry`] for their state reports).
+	pub const fn bar(&self) -> NodeId {
+		self.bar
 	}
 
 	/// Whether the input field sits at the caret of a surface editor in the
@@ -2323,8 +2329,7 @@ impl Grid {
 		self.glide = None;
 		self.scrolled = None;
 		self.up = 0;
-		self.bar_geo = None;
-		self.grab = None;
+		overview::release(ui, self.bar);
 		self.pos = Pos::default();
 		self.spot = None;
 		self.clamped = false;
@@ -2426,8 +2431,8 @@ impl Grid {
 		// The content ends above the dock on the element's bottom edge, and
 		// the scrollbar's track spans the element: both follow every px.
 		let grown = (h - self.box_h).abs() >= 0.5;
-		let moved =
-			((grown || redocked) && !self.blocks.is_empty()) || (grown && self.bar_geo.is_some());
+		let moved = ((grown || redocked) && !self.blocks.is_empty())
+			|| (grown && ui.has_class(self.bar, "has"));
 		self.box_h = h;
 		let screen = term.screen();
 		// In device pixels, as kitty reports them: programs size images
@@ -3581,18 +3586,18 @@ impl Grid {
 	}
 
 	/// Places a tick on the track for every mark of the blocks laid out
-	/// (`track` px tall over `total` px of content) and lights the one
-	/// being read: the last starting above [`READING`] of the viewport, or
-	/// during a glide the mark it heads for, so the tick pressed lights at
-	/// once instead of each one the glide passes. Only ticks that changed
-	/// are touched: a tick moves by a paint-only `transform` (no layout),
-	/// and only once it lands on another device pixel, so the sub-pixel
-	/// drift of blocks re-measured while scrolling writes nothing.
+	/// (`track` px tall over `total` px of content) as the rail's landmarks,
+	/// labeled with the marks' labels, and lights the one being read: the
+	/// last starting above [`READING`] of the viewport, or during a glide the
+	/// mark it heads for, so the tick pressed lights at once instead of each
+	/// one the glide passes. A tick moves only once it lands on another
+	/// device pixel, so the sub-pixel drift of blocks re-measured while
+	/// scrolling leaves it where it is drawn.
 	fn sync_ticks<A: 'static>(&mut self, ui: &mut Ui<A>, track: f32, total: f64) {
 		let lead = self.view_h.mul_add(READING, self.scroll);
 		let scale = ui.scale;
 		let device = |y: f32| (y * scale).round();
-		let Self { anchors, blocks, layout, ticks, tick_at, bar, glide, .. } = self;
+		let Self { anchors, blocks, layout, tick_at, glide, .. } = self;
 		let mut n = 0;
 		let mut reading = None;
 		let mut target = None;
@@ -3610,19 +3615,11 @@ impl Grid {
 					target = Some(n);
 				}
 				let y = (px(content / total) * track).clamp(1.0, (track - 1.0).max(1.0));
-				if n == ticks.len() {
-					let parent = *bar;
-					ticks.push(ui!(ui, parent => <div class="tv-mark"/>).root);
-				}
-				let el = ticks[n];
-				let old = tick_at.get(n);
 				// Whole device px apart differ by at least 1.
-				if old.is_none_or(|t| (device(t.y) - device(y)).abs() >= 0.5) {
-					ui.style(el).set(P::Transform, TransformFn::translate_y(y));
-				}
-				if old.is_none_or(|t| t.label != mark.label) {
-					ui.set_attr(el, "title", mark.label.to_string());
-				}
+				let y = match tick_at.get(n) {
+					Some(t) if (device(t.y) - device(y)).abs() < 0.5 => t.y,
+					_ => y,
+				};
 				let tick = Tick { key, index, y, label: Rc::clone(&mark.label) };
 				if n < tick_at.len() {
 					tick_at[n] = tick;
@@ -3632,18 +3629,16 @@ impl Grid {
 				n += 1;
 			}
 		}
-		for el in ticks.drain(n..) {
-			ui.remove(el);
-		}
 		tick_at.truncate(n);
-		ui.toggle_class(*bar, "marked", n > 0);
-		let reading = target.or(reading);
-		if reading != self.reading {
-			for (i, &el) in self.ticks.iter().enumerate() {
-				ui.toggle_class(el, "on", Some(i) == reading);
-			}
-			self.reading = reading;
-		}
+		let lit = target.or(reading);
+		// The rail measures in content px ([`Grid::sync_bar`]).
+		let unit = total / f64::from(track);
+		let marks = self.tick_at.iter().enumerate().map(|(i, t)| {
+			overview::Mark::new(f64::from(t.y) * unit, 0.0, overview::Tone::Landmark)
+				.lit(Some(i) == lit)
+				.label(Rc::clone(&t.label))
+		});
+		overview::set_marks(ui, self.bar, marks);
 	}
 
 	/// Emphasizes the search hit at (range row, column, columns) — the
@@ -3666,12 +3661,14 @@ impl Grid {
 		self.cell_rect(ui, row, col, cols)
 	}
 
-	/// Sizes and places the scrollbar's thumb for the content and reveals
-	/// the bar when a plain grid's view scrolled (not when output merely
-	/// kept a scrolled-back view on its text; scrolls through surface
-	/// blocks reveal it themselves). The track is measured as last laid
-	/// out, with the dock it was laid out for (`docked`, [`Grid::docked`]),
-	/// even before the bar shows, so revealing it needs no layout pass.
+	/// Gives the scrollbar's rail the view and the ticks for the content (in
+	/// content px: the viewport's height, the content's and the scroll
+	/// position) and reveals the bar when a plain grid's view scrolled (not
+	/// when output merely kept a scrolled-back view on its text; scrolls
+	/// through surface blocks reveal it themselves). The track is measured
+	/// as last laid out, with the dock it was laid out for (`docked`,
+	/// [`Grid::docked`]), even before the bar shows, so placing the ticks
+	/// needs no layout pass.
 	fn sync_bar<A: 'static>(
 		&mut self,
 		ui: &mut Ui<A>,
@@ -3690,17 +3687,12 @@ impl Grid {
 		let shown = total > self.view_h && !screen.alt_screen();
 		ui.toggle_class(self.bar, "has", shown);
 		if !shown {
-			for el in self.ticks.drain(..) {
-				ui.remove(el);
-			}
 			self.tick_at.clear();
-			self.reading = None;
-			self.bar_geo = None;
-			self.grab = None;
+			overview::set_view(ui, self.bar, 0.0, 0.0, 0.0);
+			overview::set_marks(ui, self.bar, std::iter::empty());
+			overview::release(ui, self.bar);
 			rail::cancel(ui, self);
 			self.bar_until = 0.0;
-			ui.remove_class(self.bar, "drag");
-			ui.remove_class(self.bar, "marked");
 			ui.remove_class(self.bar, "on");
 			return;
 		}
@@ -3713,14 +3705,7 @@ impl Grid {
 		};
 		let track = (self.bar_bottom(docked) - self.bar_bottom(self.docked)).mul_add(scale, r.h);
 		self.sync_ticks(ui, track, total);
-		let back = self.layout.max_scroll(self.view_h) - self.scroll;
-		let geo = scrollbar::thumb_back(track, self.view_h, total, back);
-		if geo != self.bar_geo {
-			self.bar_geo = geo;
-			if let Some((top, len)) = geo {
-				ui.set_style(self.thumb, InlineStyle::new().with(P::Top, top).with(P::Height, len));
-			}
-		}
+		overview::set_view(ui, self.bar, self.view_h, total, self.scroll);
 	}
 
 	/// Shows the scrollbar for a moment (it fades [`BAR_HOLD_MS`] after the
@@ -3904,7 +3889,7 @@ impl Grid {
 			}
 		}
 		let now = ui.now;
-		if self.bar_until > 0.0 && now >= self.bar_until && self.grab.is_none() {
+		if self.bar_until > 0.0 && now >= self.bar_until && !overview::held(ui, self.bar) {
 			self.bar_until = 0.0;
 			ui.remove_class(self.bar, "on");
 		}
@@ -5077,9 +5062,9 @@ fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 	}
 }
 
-/// Press on the scrollbar: glides to a pressed mark's tick, grabs the
-/// thumb, or pages toward the press in the track. Never reaches the grid
-/// (no selection, no focus change).
+/// Press on the scrollbar ([`overview::press`]): glides to a pressed mark's
+/// tick, holds the thumb, or pages toward the press in the track. Never
+/// reaches the grid (no selection, no focus change).
 fn bar_down<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	ev.prevent();
 	ev.stop();
@@ -5089,47 +5074,54 @@ fn bar_down<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
 		return;
 	};
-	let tick = ui
-		.closest(ev.target, ".tv-mark")
-		.and_then(|el| grid.ticks.iter().position(|&t| t == el))
-		.and_then(|i| grid.tick_at.get(i));
-	if let Some(&Tick { key, index, .. }) = tick {
-		grid.glide_to(ui, term, key, index, false);
-		return;
-	}
+	let at = match overview::press(ui, grid.bar, ev) {
+		Some(Hit::Mark(i)) => {
+			if let Some(&Tick { key, index, .. }) = grid.tick_at.get(i) {
+				grid.glide_to(ui, term, key, index, false);
+			}
+			return;
+		},
+		Some(Hit::Track(at)) => Some(at),
+		Some(Hit::Thumb) => None,
+		None => return,
+	};
 	grid.glide = None;
 	grid.motion.clear();
-	let Some((top, len)) = grid.bar_geo else {
-		return;
-	};
-	let y = ev.y - ui.rect(grid.bar).y;
 	grid.show_bar(ui);
-	if (top..=top + len).contains(&y) {
-		grid.grab = Some(y - top);
-		ui.add_class(grid.bar, "drag");
-		return;
+	// The rail measures in content px: a press above the thumb lies above
+	// the scroll position.
+	if let Some(at) = at {
+		let page = i32::from(term.screen().rows().saturating_sub(1).max(1));
+		grid.scroll_by(ui, term, if at < grid.scroll { page } else { -page });
 	}
-	let page = i32::from(term.screen().rows().saturating_sub(1).max(1));
-	grid.scroll_by(ui, term, if y < top { page } else { -page });
 }
 
-/// Drag of the grabbed thumb: scrolls to the line under it.
+/// A move over the scrollbar: drags the held thumb to the line under it
+/// ([`overview::drag`]), or follows the pointer over the ticks
+/// ([`overview::hover`]: the one under it lengthens and names its mark).
 fn bar_move<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	ev.stop();
 	if rail::moved(app, id, ev) {
 		return;
 	}
-	let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
+	let Some(GridMut { ui, grid, term }) = app.grid(id) else {
 		return;
 	};
-	let (Some(grab), Some((_, len))) = (grid.grab, grid.bar_geo) else {
+	if !overview::held(ui, grid.bar) {
+		overview::hover(ui, grid.bar, Some(ev.y));
+		return;
+	}
+	let Some(term) = term else {
 		return;
 	};
-	let track = ui.rect(grid.bar);
-	let max = grid.layout.max_scroll(grid.view_h);
-	let back = scrollbar::back_at(track.h, len, ev.y - track.y - grab, max);
+	// The rail measures in content px: the thumb's offset is the scroll
+	// position.
+	let Some(Drag::Thumb(offset)) = overview::drag(ui, grid.bar, ev) else {
+		return;
+	};
+	let back = grid.layout.max_scroll(grid.view_h) - offset;
 	if grid.layout.segmented() || grid.pixels {
-		let (s, _) = grid.layout.snap(max - back);
+		let (s, _) = grid.layout.snap(offset);
 		if (s - grid.scroll).abs() >= 0.5 {
 			grid.scroll_to(ui, term, s);
 		}
@@ -5148,17 +5140,22 @@ fn bar_move<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	grid.show_bar(ui);
 }
 
-/// Release of the thumb: the bar fades after the usual pause.
+/// Release of the scrollbar ([`overview::release`]): a click on a tick
+/// under the thumb glides to its mark; the bar fades after the usual pause.
 fn bar_up<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	ev.stop();
 	if rail::up(app, id, ev) {
 		return;
 	}
-	let Some(GridMut { ui, grid, .. }) = app.grid(id) else {
+	let Some(GridMut { ui, grid, term }) = app.grid(id) else {
 		return;
 	};
-	grid.grab = None;
-	ui.remove_class(grid.bar, "drag");
+	if let Some(i) = overview::release(ui, grid.bar)
+		&& let Some(term) = term
+		&& let Some(&Tick { key, index, .. }) = grid.tick_at.get(i)
+	{
+		grid.glide_to(ui, term, key, index, false);
+	}
 	grid.show_bar(ui);
 }
 
@@ -5439,6 +5436,7 @@ mod tests {
 
 	#[test]
 	fn stylesheet_parses() {
+		<stencil_kit::Kit as stencil_ui::Plugin>::register();
 		let (_, errors) = stencil_ui::css::parse_stylesheet(SHEET.css, SHEET.name);
 		assert!(errors.is_empty(), "{errors:?}");
 	}
@@ -5470,6 +5468,7 @@ mod tests {
 	#[test]
 	fn the_back_pill_names_the_live_turn_only_while_the_program_works() {
 		<stencil_effects::Effects as stencil_ui::Plugin>::register();
+		<stencil_kit::Kit as stencil_ui::Plugin>::register();
 		let mut ui = Ui::<BarApp>::new();
 		ui.add_compiled(&SHEET);
 		let body = ui.body();
@@ -5489,6 +5488,7 @@ mod tests {
 	fn minimap_and_thumb_reset_when_overflow_ends_or_alt_screen_starts() {
 		for alternate in [false, true] {
 			<stencil_effects::Effects as stencil_ui::Plugin>::register();
+			<stencil_kit::Kit as stencil_ui::Plugin>::register();
 			let mut ui = Ui::<BarApp>::new();
 			ui.add_compiled(&SHEET);
 			ui.set_viewport(800.0, 600.0, 1.0);
@@ -5505,18 +5505,21 @@ mod tests {
 			ui.update(0.0);
 			grid.show_bar(&mut ui);
 			grid.sync_bar(&mut ui, &screen, None);
-			assert_eq!(grid.ticks.len(), 1);
-			assert!(grid.bar_geo.is_some());
+			let geometry = |ui: &mut Ui<BarApp>, grid: &Grid| {
+				overview::geometry(ui, grid.bar).expect("the bar is a rail")
+			};
+			let shown = geometry(&mut ui, &grid);
+			assert_eq!(grid.tick_at.len(), 1);
+			assert_eq!(shown.marks.len(), 1);
+			assert!(shown.thumb.is_some());
 			if alternate {
 				screen.feed(b"\x1b[?1049h");
 			} else {
 				grid.layout = Layout::new(20.0, 0, 24, &[], &[]);
 			}
 			grid.sync_bar(&mut ui, &screen, None);
-			assert!(grid.ticks.is_empty());
 			assert!(grid.tick_at.is_empty());
-			assert_eq!(grid.reading, None);
-			assert_eq!(grid.bar_geo, None);
+			assert_eq!(geometry(&mut ui, &grid), overview::Geometry::default());
 			assert_eq!(grid.bar_until, 0.0);
 			assert!(!ui.has_class(grid.bar, "has"));
 			assert!(!ui.has_class(grid.bar, "marked"));
@@ -5532,8 +5535,8 @@ mod tests {
 			}
 			grid.layout = Layout::new(20.0, 0, 24, &[Span { row: 0, h: 1200.0 }], &[]);
 			grid.sync_bar(&mut ui, &screen, None);
-			assert_eq!(grid.ticks.len(), 1);
-			assert!(grid.bar_geo.is_some());
+			assert_eq!(grid.tick_at.len(), 1);
+			assert_eq!(geometry(&mut ui, &grid), shown);
 		}
 	}
 
@@ -5557,6 +5560,7 @@ mod tests {
 	#[test]
 	fn a_bar_stays_live_through_its_command_and_the_next_prompt_supersedes_it_in_one_draw() {
 		<stencil_effects::Effects as stencil_ui::Plugin>::register();
+		<stencil_kit::Kit as stencil_ui::Plugin>::register();
 		let mut ui = Ui::<BarApp>::new();
 		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
@@ -5653,6 +5657,7 @@ mod tests {
 	#[test]
 	fn a_shaped_bar_draws_its_blocks_as_shapes_without_powerline_glyphs() {
 		<stencil_effects::Effects as stencil_ui::Plugin>::register();
+		<stencil_kit::Kit as stencil_ui::Plugin>::register();
 		let mut ui = Ui::<BarApp>::new();
 		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
@@ -5701,6 +5706,7 @@ mod tests {
 	#[test]
 	fn prompt_jumps_move_a_smooth_view_to_the_marks_and_hold_there() {
 		<stencil_effects::Effects as stencil_ui::Plugin>::register();
+		<stencil_kit::Kit as stencil_ui::Plugin>::register();
 		let mut ui = Ui::<BarApp>::new();
 		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
@@ -5759,6 +5765,7 @@ mod tests {
 	#[test]
 	fn a_flick_coasts_on_every_frame_of_a_display_a_hair_faster_than_120_hz() {
 		<stencil_effects::Effects as stencil_ui::Plugin>::register();
+		<stencil_kit::Kit as stencil_ui::Plugin>::register();
 		let mut ui = Ui::<BarApp>::new();
 		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
@@ -5793,6 +5800,7 @@ mod tests {
 	#[test]
 	fn typing_into_a_field_in_the_content_keeps_the_view_where_it_is() {
 		<stencil_effects::Effects as stencil_ui::Plugin>::register();
+		<stencil_kit::Kit as stencil_ui::Plugin>::register();
 		let mut ui = Ui::<BarApp>::new();
 		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
@@ -5847,6 +5855,7 @@ mod tests {
 	#[test]
 	fn a_hosted_composer_caret_glides_no_stand_in() {
 		<stencil_effects::Effects as stencil_ui::Plugin>::register();
+		<stencil_kit::Kit as stencil_ui::Plugin>::register();
 		let mut ui = Ui::<BarApp>::new();
 		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
@@ -5888,6 +5897,7 @@ mod tests {
 	#[test]
 	fn the_composer_spellchecks_unless_autocorrect_is_off() {
 		<stencil_effects::Effects as stencil_ui::Plugin>::register();
+		<stencil_kit::Kit as stencil_ui::Plugin>::register();
 		let mut ui = Ui::<BarApp>::new();
 		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
@@ -5915,6 +5925,7 @@ mod tests {
 	#[test]
 	fn the_input_field_follows_the_cursor() {
 		<stencil_effects::Effects as stencil_ui::Plugin>::register();
+		<stencil_kit::Kit as stencil_ui::Plugin>::register();
 		let mut ui = Ui::<BarApp>::new();
 		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
@@ -5944,6 +5955,7 @@ mod tests {
 	#[test]
 	fn the_cursor_stops_blinking_once_idle_until_typing_or_focus() {
 		<stencil_effects::Effects as stencil_ui::Plugin>::register();
+		<stencil_kit::Kit as stencil_ui::Plugin>::register();
 		let mut ui = Ui::<BarApp>::new();
 		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
@@ -5993,6 +6005,7 @@ mod tests {
 	fn pointer_option_picks_the_cells_cursor_and_links_keep_the_hand() {
 		use stencil_ui::css::Keyword;
 		<stencil_effects::Effects as stencil_ui::Plugin>::register();
+		<stencil_kit::Kit as stencil_ui::Plugin>::register();
 		let mut ui = Ui::<BarApp>::new();
 		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
@@ -6020,6 +6033,7 @@ mod tests {
 	fn mouse_tracking_shows_the_arrow_until_shift_bypasses_it() {
 		use stencil_ui::css::Keyword;
 		<stencil_effects::Effects as stencil_ui::Plugin>::register();
+		<stencil_kit::Kit as stencil_ui::Plugin>::register();
 		let mut ui = Ui::<BarApp>::new();
 		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
@@ -6119,6 +6133,7 @@ mod tests {
 		/// top of child 10, as the user scrolled there.
 		fn new() -> Self {
 			<stencil_effects::Effects as stencil_ui::Plugin>::register();
+			<stencil_kit::Kit as stencil_ui::Plugin>::register();
 			let mut ui = Ui::<BarApp>::new();
 			ui.add_compiled(&SHEET);
 			ui.set_viewport(800.0, 600.0, 1.0);

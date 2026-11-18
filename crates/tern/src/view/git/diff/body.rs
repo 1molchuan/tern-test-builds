@@ -122,8 +122,6 @@ struct BodyKey {
 	split:  bool,
 	/// Text size (px).
 	font:   u16,
-	/// Dark theme (minimap colors).
-	dark:   bool,
 	/// Rows can be picked (a working-tree diff that can be patched, or off
 	/// the phone a commit's or range's, for selection only).
 	pick:   bool,
@@ -407,7 +405,7 @@ pub fn reset(app: &mut Tern, id: u64) {
 	*b = Body::default();
 	ui.clear_children(n.state);
 	ui.clear_children(n.cols);
-	ui.update_painted(n.mini, minimap::Mini::clear);
+	minimap::clear(ui, diff);
 }
 
 /// What block `id`'s open file's body shows.
@@ -520,7 +518,6 @@ pub fn sync(app: &mut Tern, id: u64) {
 		show: show.key(),
 		split: super::splits(app) && matches!(show, Show::Diff(_)),
 		font: font(app),
-		dark: app.theme == stencil_kit::Theme::Dark,
 		pick: open.mode == OpenMode::Diff
 			&& match open.request.scope {
 				Scope::Staged | Scope::Unstaged => open.doc.as_ref().is_none_or(|d| d.patchable),
@@ -781,7 +778,6 @@ fn grow(app: &mut Tern, id: u64, show: &Show) {
 	else {
 		return;
 	};
-	let dark = app.theme == stencil_kit::Theme::Dark;
 	let Some((ui, diff)) = split(app, id) else {
 		return;
 	};
@@ -806,7 +802,7 @@ fn grow(app: &mut Tern, id: u64, show: &Show) {
 	ui.style(n.root).var("--kd-gw", Length::Px(gw));
 	ui.set_uniform_items(n.space, b.layout.len(), b.rh);
 	cols(app, id, show, false);
-	minimap::rebuild(app, id, dark);
+	minimap::rebuild(app, id);
 }
 
 /// Starts (or keeps) the highlight job for what `show` shows in block `id`
@@ -944,11 +940,12 @@ fn rebuild(app: &mut Tern, id: u64, show: &Show, key: BodyKey) {
 	ui.toggle_class(n.view, "file", matches!(show, Show::File(_) | Show::Stream(_)));
 	ui.toggle_class(n.view, "whole", matches!(show, Show::File(_)));
 	ui.toggle_class(n.root, "wip", key.pick);
-	ui.toggle_class(n.body, "nomini", !text);
-	let (split_rows, dark) = (key.split, key.dark);
+	// The whole file shows the code view's own rail.
+	ui.toggle_class(n.body, "nomini", !text || matches!(show, Show::File(_)));
+	let split_rows = key.split;
 	state(app, id, show);
 	cols(app, id, show, split_rows);
-	minimap::rebuild(app, id, dark);
+	minimap::rebuild(app, id);
 	if let Some(diff) = surface_mut(app, id) {
 		diff.body.key = Some(key);
 	}
@@ -1281,18 +1278,12 @@ pub fn scroll_to_vis(app: &mut Tern, id: u64, vis: usize) {
 	app.ui.scroll_to(scroll, 0.0, y, behavior);
 }
 
-/// Block `id`'s scroller moved: moves the minimap window.
+/// Block `id`'s scroller moved: moves the minimap's thumb.
 pub fn scrolled(app: &mut Tern, id: u64) {
-	let Some(diff) = surface(app, id) else {
-		return;
-	};
-	let (scroll, rh) = (diff.n.scroll, diff.body.rh);
-	if rh <= 0.0 {
+	if surface(app, id).is_none_or(|d| d.body.rh <= 0.0) {
 		return;
 	}
-	let h = app.ui.rect(scroll).h;
-	let top = app.ui.node(scroll).scroll[1];
-	minimap::view(app, id, (top / rh, h / rh));
+	minimap::view(app, id);
 	if crate::view::phone::on(app) {
 		super::phone::sync_pin(app, id);
 	}

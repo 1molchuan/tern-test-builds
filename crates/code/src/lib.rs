@@ -1,8 +1,8 @@
 //! The code view: plain text and code, painted.
 //!
 //! One painted element (`.ed-text`) draws the visible rows, the gutter,
-//! carets and selections ([`paint`]); a small DOM layer holds the overlay
-//! scrollbar and the find bar. The element itself is the view's
+//! carets and selections ([`paint`]); a small DOM layer holds the
+//! scrollbar (kit's rail) and the find bar. The element itself is the view's
 //! `EditContext` node: it takes focus, receives typing, IME composition,
 //! the platform's editing commands and pastes as `BeforeInput`, and reports
 //! its caret rectangle (candidate windows) and a window of its text
@@ -20,8 +20,12 @@
 //! whole pixels), and content changing above the viewport never moves what
 //! it shows: the anchor names a line, not an offset. Trackpad deltas scroll
 //! by the pixel with the platform's momentum and rubber-band at the ends;
-//! wheel notches scroll three rows; the overlay scrollbar ([`bar`]) maps
-//! its thumb in `f64` and carries find-match ticks.
+//! wheel notches scroll three rows. The scrollbar is kit's overview rail
+//! ([`stencil_kit::rail`]): its thumb maps the viewport in `f64` px and its
+//! marks are the git changes (the caret's lit) and the find matches, else
+//! the selection's occurrences; a press on one goes there. Over the text it
+//! fades in while scrolling; [`CodeView::set_railed`] stands it beside the
+//! text as a column instead (a file's view).
 //!
 //! **Rows.** The frame holds the visible rows plus [`limits::OVERSCAN`] on
 //! each side, each with a copy of its text (a window of it for long lines),
@@ -79,7 +83,6 @@
 //! the box size has held for [`SETTLE_MS`], so size morphs never reflow per
 //! frame.
 
-pub mod bar;
 pub mod cells;
 pub mod cursor;
 mod diag;
@@ -115,6 +118,7 @@ use stencil_icons::Icon;
 use stencil_kit::{
 	caret::{self, CursorStyle},
 	cell::CellAdjust,
+	rail::{self, Mark, Tone},
 };
 use stencil_textbuf::{
 	ChangeSet, EditKind, Rope, Selection, Selections, Transaction,
@@ -128,7 +132,6 @@ use stencil_ui::{
 };
 
 use self::{
-	bar::BarFrame,
 	cells::{Clusters, advance},
 	document::{Change, Since, Splice},
 	find::FindBar,
@@ -160,6 +163,9 @@ pub const FONT_RANGE: (u16, u16) = (8, 32);
 pub const SETTLE_MS: f64 = 120.0;
 /// How long the scrollbar stays after the last scroll (ms).
 const BAR_HOLD_MS: f64 = 900.0;
+/// Most find matches or occurrences a view's rail marks, sampled evenly
+/// (more than a track has pixels).
+pub const TICKS: usize = 2_048;
 /// How long after the last scroll the accessibility text window refreshes
 /// (ms).
 const A11Y_MS: f64 = 150.0;
@@ -422,12 +428,17 @@ pub struct CodeView {
 	text_el:         NodeId,
 	/// The cell probe.
 	probe:           NodeId,
-	/// The scrollbar track.
+	/// The scrollbar: kit's rail.
 	bar_el:          NodeId,
 	/// What the painter draws.
 	frame:           Rc<RefCell<Frame>>,
-	/// What the scrollbar painter draws.
-	bar:             Rc<RefCell<BarFrame>>,
+	/// Where each of the rail's marks goes, in its order.
+	jumps:           Vec<Jump>,
+	/// What the rail's marks were made from (`None`: stale).
+	marks_key:       Option<MarksKey>,
+	/// The change marks' tooltips (`Change 2 of 5`), kept while the number
+	/// of hunks holds.
+	change_labels:   Vec<Rc<str>>,
 	/// Rows out of the frame, kept for reuse.
 	pool:            Vec<Row>,
 	/// Rows being reassembled (reused between layouts).
@@ -549,8 +560,6 @@ pub struct CodeView {
 	wheel_target_y:  f64,
 	/// When the scrollbar fades.
 	bar_until:       f64,
-	/// The thumb grab offset while dragging it.
-	grab:            Option<f32>,
 	/// IME composition at the primary caret: text and selected range.
 	preedit:         Option<(String, Option<(usize, usize)>)>,
 	/// Typing replaces the grapheme after each caret (overwrite mode).
@@ -618,6 +627,34 @@ pub struct CodeView {
 	diags:           diag::Diagnostics,
 }
 
+/// Where a mark on the view's rail goes ([`CodeView::jump`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Jump {
+	/// Git hunk `i`: the caret goes to it.
+	Change(usize),
+	/// The find match starting at this byte: centered.
+	Found(usize),
+	/// The selection's occurrence starting at this byte: centered.
+	Occurrence(usize),
+}
+
+/// What the rail's marks depend on besides the find and occurrence counts
+/// (whose arrival re-marks it, [`CodeView::sync_marks`]): when it differs,
+/// a layout re-marks the rail; a scroll frame does not.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct MarksKey {
+	/// The document version (edits move the hunks and the matches).
+	version: u64,
+	/// Visual rows (wrapping, folds and phantom rows move every mark).
+	rows:    u64,
+	/// The row height's bits (marks are in px).
+	row_h:   u64,
+	/// The hunk at the primary caret's line (lit).
+	change:  Option<usize>,
+	/// The current find match's start (lit).
+	current: Option<usize>,
+}
+
 impl CodeView {
 	/// Mounts code view `slot` of block `id` into `parent`, which it fills
 	/// ([`Layout::Block`]) or flows in ([`Layout::Inline`]).
@@ -642,8 +679,7 @@ impl CodeView {
 		input::wire(ui, r.root, r.text, r.bar, id, slot);
 		let frame = Rc::new(RefCell::new(Frame::default()));
 		ui.set_painted(r.text, paint::TextPainted(Rc::clone(&frame)));
-		let bar = Rc::new(RefCell::new(BarFrame::default()));
-		ui.set_painted(r.bar, bar::BarPainted(Rc::clone(&bar)));
+		rail::install(ui, r.bar, None);
 		let find = FindBar::mount(
 			ui,
 			r.find,
@@ -652,9 +688,9 @@ impl CodeView {
 			find::FindSkin::EDITOR,
 		);
 		if layout == Layout::Block {
-			// A block view follows its box as each frame lays it out, so its
-			// tick forces no layout to learn it ([`Self::fit`]).
-			ui.observe_size(r.root, move |app: &mut A, root, _| box_changed(app, id, slot, root));
+			// A block view follows its text's box as each frame lays it out,
+			// so its tick forces no layout to learn it ([`Self::fit`]).
+			ui.observe_size(r.text, move |app: &mut A, text, _| box_changed(app, id, slot, text));
 		}
 		Self {
 			id,
@@ -665,7 +701,9 @@ impl CodeView {
 			probe: r.probe,
 			bar_el: r.bar,
 			frame,
-			bar,
+			jumps: Vec::new(),
+			marks_key: None,
+			change_labels: Vec::new(),
 			pool: Vec::new(),
 			spare: Vec::new(),
 			sources: Vec::new(),
@@ -718,7 +756,6 @@ impl CodeView {
 			wheel_y: WheelScroll::default(),
 			wheel_target_y: 0.0,
 			bar_until: 0.0,
-			grab: None,
 			preedit: None,
 			overwrite: false,
 			measuring: None,
@@ -888,6 +925,7 @@ impl CodeView {
 	) {
 		self.catch_up(doc);
 		self.git.set_bases(bases);
+		self.marks_key = None;
 		if !self.git.active() {
 			self.close_peek(ui);
 			self.close_hover(ui);
@@ -907,6 +945,7 @@ impl CodeView {
 	) {
 		self.catch_up(doc);
 		self.git.set_diff(doc, base, hunks);
+		self.marks_key = None;
 		self.close_peek(ui);
 		self.close_hover(ui);
 		self.sync_phantoms(true);
@@ -982,6 +1021,7 @@ impl CodeView {
 		}
 		let changed = self.map.set_phantoms(rows);
 		if changed {
+			self.marks_key = None;
 			self.clear_wheel();
 			let after = self.map.phantoms_above(self.anchor.line);
 			let a = &mut self.anchor;
@@ -1290,6 +1330,7 @@ impl CodeView {
 			ui.wake_at(at);
 		}
 		if pull.landed {
+			self.marks_key = None;
 			self.sync_phantoms(true);
 		}
 		pull.landed
@@ -1521,6 +1562,7 @@ impl CodeView {
 	/// Row starts changed (wrap width, hanging): measurements restart and
 	/// every shown row is filled again (a kept row would keep its old text).
 	fn rewrap(&mut self) {
+		self.marks_key = None;
 		self.clear_wheel();
 		for row in &mut self.frame.borrow_mut().rows {
 			row.line = usize::MAX;
@@ -1907,7 +1949,7 @@ impl CodeView {
 		self.want_highlight(doc);
 		self.blink(ui, now);
 		self.step_caret(ui, now);
-		if self.bar_until > 0.0 && now >= self.bar_until && self.grab.is_none() {
+		if self.bar_until > 0.0 && now >= self.bar_until && !rail::held(ui, self.bar_el) {
 			self.bar_until = 0.0;
 			ui.remove_class(self.bar_el, "on");
 		}
@@ -1923,7 +1965,7 @@ impl CodeView {
 		self.settle_primary(ui, doc, now);
 		let faded = self.find.tick(ui, now);
 		if self.find.pull() || faded {
-			self.sync_ticks(ui, doc);
+			self.sync_marks(ui, doc);
 			if faded {
 				self.layout(ui, doc);
 			}
@@ -2200,9 +2242,9 @@ impl CodeView {
 			}
 			changed = true;
 		}
-		// The layout box, before transforms: a PiP morph scales the box
-		// without resizing it.
-		let gfx::Size { w, h } = ui.box_size(self.root);
+		// The text's layout box, before transforms: a PiP morph scales the
+		// box without resizing it; a railed view's rail stands beside it.
+		let gfx::Size { w, h } = ui.box_size(self.text_el);
 		let size = [w, h];
 		// A block view the last layout gave no box was hidden then (another
 		// mode, another tab): it keeps the size it had, and the layout that
@@ -2251,7 +2293,7 @@ impl CodeView {
 	/// its text, leaves the box to its next tick, which a frame is asked
 	/// for.
 	fn follow_box<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
-		let gfx::Size { w, h } = ui.box_size(self.root);
+		let gfx::Size { w, h } = ui.box_size(self.text_el);
 		if !self.waker_set || w <= 0.0 || h <= 0.0 {
 			return;
 		}
@@ -2364,7 +2406,7 @@ impl CodeView {
 		}
 		self.frame.borrow_mut().marks_fade = self.find.fade();
 		self.marks(doc);
-		self.sync_bar(ui);
+		self.sync_bar(ui, doc);
 		if self.peek.is_some() {
 			self.place_peek(ui, doc);
 		}
@@ -3074,37 +3116,130 @@ impl CodeView {
 		self.set_selections(ui, doc, sels);
 	}
 
-	/// Sizes the scrollbar's thumb and match ticks.
-	fn sync_bar<A: 'static>(&self, ui: &mut Ui<A>) {
+	/// Sizes the rail's thumb (px), and re-marks it when what its marks
+	/// depend on moved ([`MarksKey`]); a scroll frame only moves the thumb.
+	fn sync_bar<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
 		if self.layout == Layout::Inline {
 			return;
 		}
 		let total = self.total();
 		let view = f64::from(self.size[1]);
-		let shown = total > view;
-		ui.toggle_class(self.bar_el, "has", shown);
-		let mut bar = self.bar.borrow_mut();
-		if bar.set(view, total, self.offset(), self.map.rows()) || bar.ticks_changed() {
-			ui.mark_paint(self.bar_el);
+		ui.toggle_class(self.bar_el, "has", total > view);
+		rail::set_view(ui, self.bar_el, view, total, self.offset());
+		if self.marks_key != Some(self.marks_now(doc)) {
+			self.sync_marks(ui, doc);
 		}
 	}
 
-	/// Puts the find matches, else the selection's counted occurrences, on
-	/// the scrollbar as ticks (visual rows).
-	fn sync_ticks<A: 'static>(&self, ui: &mut Ui<A>, doc: &Document) {
-		let text = &doc.text;
-		let map = &self.map;
-		let row = |b: usize| map.row_of(text.byte_to_line(b.min(text.len())));
-		let mut finds = self.find.tick_starts(bar::TICKS).peekable();
-		if finds.peek().is_some() {
-			self.bar.borrow_mut().set_ticks(finds.map(row), false);
+	/// What the rail's marks depend on now, besides the counts.
+	fn marks_now(&self, doc: &Document) -> MarksKey {
+		let line = doc
+			.text
+			.byte_to_line(self.sels.primary().head.min(doc.text.len()));
+		MarksKey {
+			version: doc.version,
+			rows:    self.map.rows(),
+			row_h:   self.row_h().to_bits(),
+			change:  git::find(self.git.hunks(), line),
+			current: self.find.current().map(|r| r.start),
+		}
+	}
+
+	/// Marks the rail (px): the git changes as bands, the caret's lit; then
+	/// the find matches, the current one lit, else the selection's counted
+	/// occurrences, as points sampled evenly to [`TICKS`].
+	fn sync_marks<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+		if self.layout == Layout::Inline {
+			return;
+		}
+		let key = self.marks_now(doc);
+		let h = self.row_h();
+		let hunks = self.git.hunks();
+		let n = hunks.len();
+		if self.change_labels.len() != n {
+			self.change_labels.clear();
+			self
+				.change_labels
+				.extend((1..=n).map(|k| Rc::from(format!("Change {k} of {n}"))));
+		}
+		self.jumps.clear();
+		self.jumps.extend((0..n).map(Jump::Change));
+		self
+			.jumps
+			.extend(self.find.tick_starts(TICKS).map(Jump::Found));
+		if self.jumps.len() > n {
+			// Sampling may skip the current match; it shows regardless.
+			if let Some(c) = key.current
+				&& !self.jumps[n..].contains(&Jump::Found(c))
+			{
+				self.jumps.push(Jump::Found(c));
+			}
 		} else {
-			let occur = self.occur.tick_starts(bar::TICKS).map(row);
-			self.bar.borrow_mut().set_ticks(occur, true);
+			self
+				.jumps
+				.extend(self.occur.tick_starts(TICKS).map(Jump::Occurrence));
 		}
-		if self.bar.borrow_mut().ticks_changed() {
-			ui.mark_paint(self.bar_el);
+		let (text, map, labels) = (&doc.text, &self.map, &self.change_labels);
+		let y = |row: u64| row as f64 * h;
+		let at = |b: usize| y(map.row_of(text.byte_to_line(b.min(text.len()))));
+		let marks = self.jumps.iter().map(|&jump| match jump {
+			Jump::Change(k) => {
+				let hunk = &hunks[k];
+				let top = map.row_of(hunk.new.start);
+				// Through the last line's rows (a folded one: its header's
+				// row); a deletion is the row it sits on.
+				let end = if hunk.new.is_empty() {
+					top + 1
+				} else {
+					let last = hunk.new.end - 1;
+					let rows = if map.header_of(last).is_some() {
+						1
+					} else {
+						map.line_rows(last)
+					};
+					map.row_of(last) + u64::from(rows)
+				};
+				let tone = match hunk.kind {
+					git::Kind::Added => Tone::Added,
+					git::Kind::Modified => Tone::Changed,
+					git::Kind::Deleted => Tone::Deleted,
+				};
+				Mark::new(y(top), y(end.saturating_sub(top).max(1)), tone)
+					.lit(key.change == Some(k))
+					.label(Rc::clone(&labels[k]))
+			},
+			Jump::Found(b) => Mark::new(at(b), 0.0, Tone::Found).lit(key.current == Some(b)),
+			Jump::Occurrence(b) => Mark::new(at(b), 0.0, Tone::Occurrence),
+		});
+		rail::set_marks(ui, self.bar_el, marks);
+		self.marks_key = Some(key);
+	}
+
+	/// Goes where rail mark `i` points: a change takes the caret, centered
+	/// with the goto flash as [`Self::step_change`] does; a find match or an
+	/// occurrence is centered, the caret staying. True when the caret moved.
+	pub(crate) fn jump<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, i: usize) -> bool {
+		match self.jumps.get(i).copied() {
+			Some(Jump::Change(k)) => {
+				let Some(line) = self.git.hunks().get(k).map(|h| h.new.start) else {
+					return false;
+				};
+				self.goto(ui, doc, line + 1, None);
+				true
+			},
+			Some(Jump::Found(at) | Jump::Occurrence(at)) => {
+				self.reveal(ui, doc, at, true);
+				false
+			},
+			None => false,
 		}
+	}
+
+	/// Stands the rail beside the text as a column, always shown (a file's
+	/// view: its changes and matches in sight), or (`false`) lays it over
+	/// the text, fading in while scrolling. The text's box is the view's.
+	pub fn set_railed<A: 'static>(&self, ui: &mut Ui<A>, on: bool) {
+		ui.toggle_class(self.root, "railed", on);
 	}
 
 	/// The primary caret's line, visual row and display column.
@@ -3318,7 +3453,7 @@ impl CodeView {
 		// A caret revealed inside a fold unfolds it (find, go to line, git
 		// changes).
 		if self.unfold_hiding(doc.text.byte_to_line(at.min(doc.text.len()))) {
-			self.sync_ticks(ui, doc);
+			self.sync_marks(ui, doc);
 		}
 		let Some(m) = self.metrics else {
 			self.reveal_due = Some(center);
@@ -3590,14 +3725,14 @@ pub fn within<A: 'static>(ui: &Ui<A>, node: NodeId, class: &str) -> bool {
 		.any(|n| ui.node(n).has_class(class))
 }
 
-/// The box of the block code view rooted at `root` (view `slot` of block
-/// `id`) changed in the layout just made (its size observer): the view
-/// follows it before the frame draws ([`CodeView::follow_box`]). A view its
-/// host does not hand out now follows at its next tick, which a frame is
-/// asked for.
-fn box_changed<A: CodeHost>(app: &mut A, id: u64, slot: u32, root: NodeId) {
+/// The text box of the block code view whose text element is `text` (view
+/// `slot` of block `id`) changed in the layout just made (its size
+/// observer): the view follows it before the frame draws
+/// ([`CodeView::follow_box`]). A view its host does not hand out now
+/// follows at its next tick, which a frame is asked for.
+fn box_changed<A: CodeHost>(app: &mut A, id: u64, slot: u32, text: NodeId) {
 	if let Some(CodeMut { ui, view, doc }) = app.code(id, slot)
-		&& view.root == root
+		&& view.text_el == text
 	{
 		view.follow_box(ui, &doc);
 		return;

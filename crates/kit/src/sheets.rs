@@ -66,7 +66,8 @@ pub const SHEETS: &[Sheet] = &[
 	JSON_TREE,
 ];
 
-/// Adds `sheets` to `ui` in order, after every sheet so far.
+/// Adds `sheets` to `ui` in order, after every sheet so far, kit's
+/// longhands registered first ([`crate::Kit`]).
 ///
 /// # Panics
 /// In debug builds, if a sheet's rules have parse errors; a declaration's
@@ -74,6 +75,7 @@ pub const SHEETS: &[Sheet] = &[
 /// The crates' parse tests catch both first.
 pub fn add_sheets<A: 'static>(ui: &mut stencil_ui::Ui<A>, sheets: &[Sheet]) {
 	let _span = tracing::debug_span!("add_sheets", count = sheets.len()).entered();
+	<crate::Kit as stencil_ui::Plugin>::register();
 	for sheet in sheets {
 		let errors = ui.add_compiled(sheet);
 		let name = sheet.name;
@@ -92,6 +94,7 @@ mod tests {
 
 	#[test]
 	fn every_sheet_parses() {
+		<crate::Kit as stencil_ui::Plugin>::register();
 		for sheet in SHEETS.iter().chain([&BASE]) {
 			let (_, errors) = parse_stylesheet(sheet.css, sheet.name);
 			assert!(errors.is_empty(), "{}: {errors:?}", sheet.name);

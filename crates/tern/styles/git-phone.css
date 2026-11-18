@@ -840,8 +840,10 @@ html.tn-phone {
 				font-size: 12px;
 			}
 		}
+		/* no minimap here: the rows show their own scroll indicator */
 		.kd-scroll {
 			padding-bottom: calc(96px + var(--tn-home));
+			scrollbar-width: auto;
 		}
 
 		/* the thumb bar: change stepping and the white Stage file pill, or the pick's bar */

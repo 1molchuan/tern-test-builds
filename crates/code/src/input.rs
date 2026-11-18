@@ -4,7 +4,8 @@
 //! boxes, the middle button, ⌘-click links, dragging the selection's text,
 //! pointer shapes), fingers (a pan scrolls and a flick coasts, a tap
 //! presses, a long press selects the word), the wheel and trackpad (pixel
-//! scrolling, rubber band, notches), pinch (font size) and the scrollbar.
+//! scrolling, rubber band, notches), pinch (font size) and the scrollbar
+//! (kit's rail: its marks go to a change or a match, its thumb drags).
 //! The key table is [`crate::keys`].
 //!
 //! Every handler re-borrows the view and its document through
@@ -13,6 +14,7 @@
 
 use smallvec::SmallVec;
 use stencil_kit::{
+	rail::{self, Hit},
 	scroll::{self, AUTO_MS, Pan, Pull, SETTLE_MS},
 	scrollbar,
 };
@@ -69,6 +71,11 @@ pub fn wire<A: CodeHost>(
 	ui.on(bar, EventKind::PointerDown, move |app: &mut A, ev| bar_down(app, id, slot, ev));
 	ui.on(bar, EventKind::PointerMove, move |app: &mut A, ev| bar_move(app, id, slot, ev));
 	ui.on(bar, EventKind::PointerUp, move |app: &mut A, ev| bar_up(app, id, slot, ev));
+	ui.on(bar, EventKind::PointerLeave, move |app: &mut A, _| {
+		if let Some(CodeMut { ui, view, .. }) = app.code(id, slot) {
+			rail::hover(ui, view.bar_el, None);
+		}
+	});
 }
 
 /// A drag over the view: dragged text (a name from a schema tree, a
@@ -2026,55 +2033,66 @@ fn magnify<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	app.set_font_size(id, px);
 }
 
-/// Press on the scrollbar: grabs the thumb, or pages toward the press.
+/// Press on the rail: a mark goes there ([`CodeView::jump`]), the thumb is
+/// held to drag, the bare track pages toward the press.
 fn bar_down<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	ev.prevent();
 	ev.stop();
-	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-		return;
+	let moved = {
+		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+			return;
+		};
+		view.clear_wheel();
+		view.show_bar(ui);
+		match rail::press(ui, view.bar_el, ev) {
+			Some(Hit::Mark(i)) => view.jump(ui, &doc, i),
+			Some(Hit::Track(at)) => {
+				let page = f64::from(view.size[1]) - view.row_h();
+				let dy = if at < view.offset() { -page } else { page };
+				view.scroll_px(ui, &doc, 0.0, dy);
+				false
+			},
+			Some(Hit::Thumb) | None => false,
+		}
 	};
-	view.clear_wheel();
-	let track = ui.rect(view.bar_el);
-	let Some((top, len)) = view.bar.borrow().thumb(track.h) else {
-		return;
-	};
-	let y = ev.y - track.y;
-	view.show_bar(ui);
-	if (top..=top + len).contains(&y) {
-		view.grab = Some(y - top);
-		ui.add_class(view.bar_el, "drag");
-		return;
+	if moved {
+		app.selection_changed(id);
 	}
-	let page = f64::from(view.size[1]) - view.row_h();
-	view.scroll_px(ui, &doc, 0.0, if y < top { -page } else { page });
 }
 
-/// Drag of the grabbed thumb: scrolls to its position (in f64).
+/// The pointer over the rail: a held thumb scrolls to where it is dragged
+/// (in f64); a free pointer names the mark under it.
 fn bar_move<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	ev.stop();
 	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 		return;
 	};
-	let track = ui.rect(view.bar_el);
-	let (Some(grab), Some((_, len))) = (view.grab, view.bar.borrow().thumb(track.h)) else {
+	if !rail::held(ui, view.bar_el) {
+		rail::hover(ui, view.bar_el, Some(ev.y));
+		return;
+	}
+	let Some(rail::Drag::Thumb(off)) = rail::drag(ui, view.bar_el, ev) else {
 		return;
 	};
 	view.clear_wheel();
-	let off = scrollbar::offset_at(track.h, len, ev.y - track.y - grab, view.max_offset());
 	view.set_offset(off);
 	view.show_bar(ui);
 	view.layout(ui, &doc);
 }
 
-/// Release of the thumb.
+/// Release of the rail: a click on a mark under the thumb goes there.
 fn bar_up<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	ev.stop();
-	let Some(CodeMut { ui, view, .. }) = app.code(id, slot) else {
-		return;
+	let moved = {
+		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+			return;
+		};
+		view.show_bar(ui);
+		rail::release(ui, view.bar_el).is_some_and(|i| view.jump(ui, &doc, i))
 	};
-	view.grab = None;
-	ui.remove_class(view.bar_el, "drag");
-	view.show_bar(ui);
+	if moved {
+		app.selection_changed(id);
+	}
 }
 
 #[cfg(test)]

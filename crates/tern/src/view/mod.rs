@@ -1686,6 +1686,7 @@ mod tests {
 		use stencil_ui::css::{StyleRule, parse_stylesheet, parse_stylesheet_deferred};
 
 		<super::Tern as stencil_window::App>::register_plugins();
+		<stencil_kit::Kit as stencil_ui::Plugin>::register();
 		let packs = [&stencil_theme_geist::GEIST, &stencil_shell::PRODUCT];
 		let sheets = packs
 			.iter()

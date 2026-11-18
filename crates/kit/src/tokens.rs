@@ -157,6 +157,7 @@ mod tests {
 	fn tokens_are_what_kit_reads() {
 		let mut read = BTreeSet::new();
 		let mut defined: BTreeSet<String> = INLINE.iter().map(|&n| n.to_owned()).collect();
+		<crate::Kit as stencil_ui::Plugin>::register();
 		for sheet in SHEETS.iter().chain([&BASE]) {
 			let (parsed, errors) = parse_stylesheet(sheet.css, sheet.name);
 			assert!(errors.is_empty(), "{}: {errors:?}", sheet.name);

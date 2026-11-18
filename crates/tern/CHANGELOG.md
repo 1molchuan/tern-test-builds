@@ -13,9 +13,14 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Change rail in files**: a rail beside a file's text shows its changes, find matches and where you are in it; click a change to jump to it, drag the window to scroll
+
 ### Changed
 
 - Uses far less CPU while programs stream output on a 120 or 165 Hz display: when you aren't typing, Tern redraws at most 60 times a second
+- A git diff shows one scrollbar, its change rail: drag the rail's window to scroll, click a change or find match on it to jump there
 
 #### Tabs
 

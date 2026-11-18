@@ -15,7 +15,7 @@
 //! - [`media`]: old / new sides of media changes in two linked media viewers
 //!   (pictures, 3D models, PDF, video, audio) and the text, too-large and
 //!   missing-LFS cards.
-//! - [`minimap`]: the change rail beside the rows.
+//! - [`minimap`]: the change rail beside the rows, their scrollbar.
 //! - [`history`]: the file's commits (History mode).
 //! - [`phone`]: the page it is on the phone: one control row, a pinned hunk bar
 //!   and a floating thumb bar instead of the header and the floating
@@ -89,7 +89,7 @@ struct Nodes {
 	space:  NodeId,
 	/// `.kd-state`: loading, binary, error and empty cards.
 	state:  NodeId,
-	/// `.kd-mini`, the minimap rail.
+	/// `.kd-mini`, the minimap rail (the rows' scrollbar).
 	mini:   NodeId,
 	/// `.kd-foot`: the picked-lines bar host.
 	foot:   NodeId,
@@ -112,6 +112,8 @@ pub struct Diff {
 	history: history::History,
 	/// Uploaded image previews.
 	media:   media::Media,
+	/// What the minimap's marks stand for.
+	mini:    minimap::Mini,
 	/// The unrounded text size (px) while a pinch is under way.
 	pinch:   Option<f32>,
 	/// The phone's control row, pinned hunk bar and thumb bar.
@@ -179,10 +181,11 @@ pub fn mount(app: &mut Tern, id: u64) {
 					</div>
 					<div ref=state class="kd-state"/>
 				</div>
-				<div ref=mini class="kd-mini" title="Changes — click to jump"
+				<div ref=mini class="kd-mini"
 					on:pointerdown={move |app: &mut Tern, ev| minimap::press(app, id, ev)}
 					on:pointermove={move |app: &mut Tern, ev| minimap::drag(app, id, ev)}
-					on:pointerup={move |app: &mut Tern, ev| minimap::release(app, id, ev)}/>
+					on:pointerup={move |app: &mut Tern, ev| minimap::release(app, id, ev)}
+					on:pointerleave={move |app: &mut Tern, _| minimap::leave(app, id)}/>
 			</div>
 			<div ref=foot class="kd-foot"/>
 		</div>
@@ -403,19 +406,6 @@ pub fn sync_head(app: &mut Tern, id: u64) {
 	if surface(app, id).is_some_and(|d| d.open) {
 		head::sync(app, id);
 	}
-}
-
-/// Block `id`'s whole file's changes, caret change and viewport for the
-/// minimap.
-pub fn file_marks(
-	app: &mut Tern,
-	id: u64,
-	lines: usize,
-	hunks: &[(usize, usize, stencil_code::git::Kind)],
-	cur: Option<usize>,
-	view: (f32, f32),
-) {
-	minimap::file_marks(app, id, lines, hunks, cur, view);
 }
 
 /// Block `id`'s whole file's counts in the column header.

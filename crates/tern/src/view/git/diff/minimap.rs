@@ -1,306 +1,226 @@
-//! The minimap: a thin rail beside the rows painting the change bands of
-//! the whole document scaled to its height, the viewport window, the
-//! current hunk and find hits. Pressing (and dragging) on it scrolls there.
-//! Over the whole file it paints the code view's changes by line
-//! ([`file_marks`]) and scrubs the code view.
+//! The minimap: the rail beside the rows ([`stencil_kit::rail`]) and the
+//! diff's only scrollbar (the rows' scroller hides its own). It maps the
+//! whole diff onto its height: the change bands, named after their hunk and
+//! lit with the current one, the find hits with the current one lit, and the
+//! viewport as its thumb. A press on a band makes its hunk current and
+//! scrolls there, on a hit makes it the current hit; the thumb drags the
+//! rows; a press on the bare track scrubs, centering the rows on the row
+//! under the pointer as it moves and making the hunk there current. The
+//! whole file (File mode) hides it: the code view shows its own rail.
 
-use stencil_color::{Rgb8, Rgba};
+use std::rc::Rc;
+
 use stencil_diff::layout::Vis;
-use stencil_ui::{Event, PaintCx, Painted, PointerButton, ScrollBehavior, gfx};
+use stencil_kit::rail::{self, Drag, Hit, Mark, Tone};
+use stencil_ui::{Event, PointerButton, ScrollBehavior, Ui};
 
 use super::{
+	Diff,
 	model::{self, Band},
-	nodes, surface,
+	nodes, surface, surface_mut,
 };
-use crate::view::{
-	Tern,
-	git::{self, editor},
-};
+use crate::view::{Tern, git};
 
-/// What the minimap paints.
-#[derive(Clone, Debug, Default)]
+/// What the rail's change bands stand for (its painter holds the rest).
+#[derive(Default)]
 pub struct Mini {
-	/// Change runs over the visual rows: `(first, count, band)`.
-	bands: Vec<(usize, usize, Band)>,
+	/// The change runs over the visual rows, in mark order.
+	runs: Vec<Run>,
+}
+
+/// One run of equal change rows.
+struct Run {
+	/// First visual row.
+	first: usize,
 	/// Visual rows.
-	total: usize,
-	/// Viewport: first visible row and rows visible (fractional).
-	view:  (f32, f32),
-	/// The current hunk's visual rows.
-	hunk:  Option<(usize, usize)>,
-	/// Visual rows of find hits, and of the current one.
-	hits:  Vec<usize>,
-	/// The current hit's visual row.
-	cur:   Option<usize>,
-	/// Dark theme colors.
-	dark:  bool,
-	/// A press is scrubbing.
-	drag:  bool,
+	rows:  usize,
+	/// What changed.
+	band:  Band,
+	/// The hunk it belongs to.
+	hunk:  usize,
+	/// Its tooltip: the hunk's place among the file's.
+	label: Rc<str>,
 }
 
-impl Mini {
-	/// Forgets everything (nothing to paint).
-	pub fn clear(&mut self) {
-		*self = Self::default();
-	}
-}
-
-/// Installs the painter on block `id`'s rail.
+/// Installs the rail on block `id`'s minimap.
 pub fn install(app: &mut Tern, id: u64) {
-	let Some(diff) = surface(app, id) else {
-		return;
-	};
-	let node = diff.n.mini;
-	app.ui.set_painted(node, Mini::default());
-}
-
-/// Block `id`'s rail shows the viewport at `view`: first visible row and
-/// rows visible (fractional).
-pub fn view(app: &mut Tern, id: u64, view: (f32, f32)) {
-	if let Some(node) = nodes(app, id).map(|n| n.mini) {
-		app.ui.update_painted(node, |m: &mut Mini| m.view = view);
+	if let Some(n) = nodes(app, id) {
+		rail::install(&mut app.ui, n.mini, Some("Changes — click to jump"));
 	}
 }
 
-/// A color from 8-bit channels and alpha.
-fn rgba(r: u8, g: u8, b: u8, a: f32) -> gfx::Paint {
-	gfx::Paint::Solid(Rgba::from(Rgb8::new(r, g, b)).with_alpha(a))
+/// Empties block `id`'s rail (nothing open).
+pub fn clear(ui: &mut Ui<Tern>, diff: &mut Diff) {
+	diff.mini = Mini::default();
+	rail::set_marks(ui, diff.n.mini, []);
+	rail::set_view(ui, diff.n.mini, 0.0, 0.0, 0.0);
 }
 
-impl Painted for Mini {
-	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		paint(cx, self);
-	}
-}
-
-/// Paints the rail.
-fn paint(cx: &mut PaintCx<'_>, m: &Mini) {
-	let _span = tracing::trace_span!("diff_minimap_paint").entered();
-	if m.total == 0 {
-		return;
-	}
-	let c = cx.content;
-	let total = m.total as f32;
-	let y = |i: f32| c.y + (i / total).clamp(0.0, 1.0) * c.h;
-	let (view, edge, add, del, chg, hunk, hit) = if m.dark {
-		(
-			rgba(255, 255, 255, 0.06),
-			rgba(255, 255, 255, 0.16),
-			rgba(62, 207, 142, 0.75),
-			rgba(255, 97, 102, 0.75),
-			rgba(245, 165, 36, 0.75),
-			rgba(79, 134, 255, 1.0),
-			rgba(250, 204, 21, 1.0),
-		)
-	} else {
-		(
-			rgba(24, 26, 44, 0.06),
-			rgba(24, 26, 44, 0.16),
-			rgba(47, 174, 116, 0.8),
-			rgba(229, 72, 77, 0.8),
-			rgba(217, 138, 11, 0.8),
-			rgba(61, 111, 255, 1.0),
-			rgba(234, 179, 8, 1.0),
-		)
-	};
-	let (top, rows) = m.view;
-	if rows < total {
-		let (a, z) = (y(top), y(top + rows));
-		let h = (z - a).max(14.0);
-		let a = a.min(c.y + c.h - h);
-		cx.scene
-			.fill(gfx::Rect::new(c.x, a, c.w, h), gfx::Radii::all(4.0), &view);
-		cx.scene
-			.fill(gfx::Rect::new(c.x, a, c.w, 1.0), gfx::Radii::ZERO, &edge);
-		cx.scene
-			.fill(gfx::Rect::new(c.x, a + h - 1.0, c.w, 1.0), gfx::Radii::ZERO, &edge);
-	}
-	for &(first, n, band) in &m.bands {
-		let paint = match band {
-			Band::Added => &add,
-			Band::Deleted => &del,
-			Band::Changed => &chg,
-		};
-		let (a, z) = (y(first as f32), y((first + n) as f32));
-		cx.scene.fill(
-			gfx::Rect::new(c.x + 4.0, a, c.w - 7.0, (z - a).max(2.0)),
-			gfx::Radii::all(1.0),
-			paint,
-		);
-	}
-	if let Some((a, z)) = m.hunk {
-		let (a, z) = (y(a as f32), y(z as f32));
-		cx.scene.fill(
-			gfx::Rect::new(c.x + 0.5, a, 2.0, (z - a).max(4.0)),
-			gfx::Radii::all(1.0),
-			&hunk,
-		);
-	}
-	for &h in &m.hits {
-		let tall = if m.cur == Some(h) { 3.0 } else { 2.0 };
-		cx.scene.fill(
-			gfx::Rect::new(c.x + c.w - 3.0, y(h as f32), 3.0, tall),
-			gfx::Radii::ZERO,
-			&hit,
-		);
-	}
-}
-
-/// Recomputes block `id`'s bands for new rows.
-pub fn rebuild(app: &mut Tern, id: u64, dark: bool) {
+/// Recomputes block `id`'s change runs for new rows, then its marks and
+/// viewport.
+pub fn rebuild(app: &mut Tern, id: u64) {
 	let Some(diff) = surface(app, id) else {
 		return;
 	};
 	let b = &diff.body;
 	let layout = b.layout();
-	let bands = b
-		.doc_ref()
-		.map_or_default(|doc| model::bands(layout.len(), |i| model::band(doc, layout.vis[i])));
-	let total = layout.len();
-	let node = diff.n.mini;
-	if let Some(mut m) = app.ui.painted_mut::<Mini>(node) {
-		m.bands = bands;
-		m.total = total;
-		m.dark = dark;
+	let runs = b.doc_ref().map_or_default(|doc| {
+		let starts: Vec<usize> = doc.hunks.iter().map(|h| layout.at(h.row)).collect();
+		let n = starts.len();
+		let labels: Vec<Rc<str>> = (1..=n)
+			.map(|k| Rc::from(format!("Change {k} of {n}")))
+			.collect();
+		model::bands(layout.len(), |i| model::band(doc, layout.vis[i]))
+			.into_iter()
+			.filter_map(|(first, rows, band)| {
+				let hunk = starts.partition_point(|&s| s <= first).saturating_sub(1);
+				let label = Rc::clone(labels.get(hunk)?);
+				Some(Run { first, rows, band, hunk, label })
+			})
+			.collect()
+	});
+	if let Some(diff) = surface_mut(app, id) {
+		diff.mini.runs = runs;
 	}
 	marks(app, id);
+	view(app, id);
 }
 
-/// Block `id`'s whole file's marks: its `lines`, the code view's `hunks`
-/// as `(first line, lines, kind)`, the one at the caret and the viewport as
-/// fractions of the content `(top, height)`.
-pub fn file_marks(
-	app: &mut Tern,
-	id: u64,
-	lines: usize,
-	hunks: &[(usize, usize, stencil_code::git::Kind)],
-	cur: Option<usize>,
-	view: (f32, f32),
-) {
-	use stencil_code::git::Kind;
-	let dark = app.theme == stencil_kit::Theme::Dark;
-	let Some(node) = nodes(app, id).map(|n| n.mini) else {
-		return;
-	};
-	let Some(mut m) = app.ui.painted_mut::<Mini>(node) else {
-		return;
-	};
-	m.total = lines.max(1);
-	m.dark = dark;
-	m.bands = hunks
-		.iter()
-		.map(|&(first, n, kind)| {
-			let band = match kind {
-				Kind::Added => Band::Added,
-				Kind::Modified => Band::Changed,
-				Kind::Deleted => Band::Deleted,
-			};
-			(first, n, band)
-		})
-		.collect();
-	#[expect(clippy::cast_precision_loss, reason = "line counts as rail positions")]
-	let total = m.total as f32;
-	m.view = (view.0 * total, view.1 * total);
-	m.hunk = cur
-		.and_then(|i| hunks.get(i))
-		.map(|&(first, n, _)| (first, first + n));
-	m.hits.clear();
-	m.cur = None;
-	drop(m);
-	app.ui.mark_paint(node);
-}
-
-/// Updates block `id`'s current hunk and find hits.
+/// Brings block `id`'s marks up to date: the bands lit with the current
+/// hunk, and the find hits with the current one.
 pub fn marks(app: &mut Tern, id: u64) {
-	let Some(open) = super::open(app, id) else {
+	let Some(root) = git::root(app, id) else {
 		return;
 	};
+	let Tern { ui, session, stage, .. } = app;
+	let Some(open) = session.repos.get(&root).and_then(|r| r.open.as_ref()) else {
+		return;
+	};
+	let Some(diff) = stage.git(id).map(|g| &g.diff) else {
+		return;
+	};
+	let layout = diff.body.layout();
+	let bands = diff.mini.runs.iter().map(|r| {
+		let tone = match r.band {
+			Band::Added => Tone::Added,
+			Band::Deleted => Tone::Deleted,
+			Band::Changed => Tone::Changed,
+		};
+		Mark::new(r.first as f64, r.rows as f64, tone)
+			.lit(r.hunk == open.hunk)
+			.label(Rc::clone(&r.label))
+	});
+	let hits = open.search.iter().flat_map(|s| {
+		s.hits
+			.iter()
+			.enumerate()
+			.map(move |(i, &row)| Mark::new(layout.at(row) as f64, 0.0, Tone::Found).lit(i == s.cur))
+	});
+	rail::set_marks(ui, diff.n.mini, bands.chain(hits));
+}
+
+/// Moves block `id`'s thumb to where its rows are scrolled (in visual
+/// rows).
+pub fn view(app: &mut Tern, id: u64) {
 	let Some(diff) = surface(app, id) else {
 		return;
 	};
-	let b = &diff.body;
-	let layout = b.layout();
-	let Some(mut m) = app.ui.painted_mut::<Mini>(diff.n.mini) else {
+	let (n, rh, total) = (diff.n, diff.body.row_height(), diff.body.layout().len());
+	if rh <= 0.0 {
 		return;
-	};
-	m.hunk = None;
-	m.hits.clear();
-	m.cur = None;
-	if let Some(doc) = b.doc_ref() {
-		if let Some(h) = doc.hunks.get(open.hunk) {
-			let start = layout.at(h.row);
-			let end = doc
-				.hunks
-				.get(open.hunk + 1)
-				.map_or(layout.len(), |next| layout.at(next.row));
-			m.hunk = Some((start, end));
-		}
-		if let Some(search) = &open.search {
-			m.hits = search.hits.iter().map(|&r| layout.at(r)).collect();
-			m.cur = search.hits.get(search.cur).map(|&r| layout.at(r));
-		}
 	}
-	drop(m);
-	let mini = diff.n.mini;
-	app.ui.mark_paint(mini);
+	let h = app.ui.rect(n.scroll).h;
+	let top = app.ui.node(n.scroll).scroll[1];
+	rail::set_view(&mut app.ui, n.mini, f64::from(h / rh), total as f64, f64::from(top / rh));
 }
 
-/// Starts scrubbing block `id`'s rail: scrolls to the pressed row.
+/// A press on block `id`'s rail: jumps to a mark, grabs the thumb, or
+/// starts scrubbing the track.
 pub fn press(app: &mut Tern, id: u64, ev: &mut Event) {
 	if ev.button != PointerButton::Primary {
 		return;
 	}
-	let Some(diff) = surface(app, id) else {
-		return;
-	};
-	ev.prevent();
-	let mini = diff.n.mini;
-	if let Some(mut m) = app.ui.painted_mut::<Mini>(mini) {
-		m.drag = true;
-	}
-	app.ui.set_pointer_capture(mini);
-	scrub(app, id, ev.y, ScrollBehavior::Smooth);
-}
-
-/// Follows the pointer while block `id`'s rail scrubs.
-pub fn drag(app: &mut Tern, id: u64, ev: &Event) {
-	let dragging = nodes(app, id)
-		.and_then(|n| app.ui.painted::<Mini>(n.mini).map(|m| m.drag))
-		.unwrap_or(false);
-	if dragging {
-		scrub(app, id, ev.y, ScrollBehavior::Instant);
-	}
-}
-
-/// Ends scrubbing block `id`'s rail.
-pub fn release(app: &Tern, id: u64, _: &Event) {
-	if let Some(mut m) = nodes(app, id).and_then(|n| app.ui.painted_mut::<Mini>(n.mini)) {
-		m.drag = false;
-	}
-}
-
-/// Centers block `id`'s rows on the rail position at viewport `y` and
-/// makes the hunk there current.
-fn scrub(app: &mut Tern, id: u64, y: f32, behavior: ScrollBehavior) {
 	let Some(n) = nodes(app, id) else {
 		return;
 	};
-	let rail = app.ui.rect(n.mini);
-	if editor::shown(app, id) {
-		if rail.h > 0.0 {
-			editor::scrub(app, id, ((y - rail.y) / rail.h).clamp(0.0, 1.0));
-		}
+	ev.prevent();
+	match rail::press(&mut app.ui, n.mini, ev) {
+		Some(Hit::Mark(i)) => jump(app, id, i),
+		Some(Hit::Track(at)) => scrub(app, id, at, ScrollBehavior::Smooth),
+		Some(Hit::Thumb) | None => {},
+	}
+}
+
+/// The pointer moved over block `id`'s rail: drags what the press holds,
+/// else follows it over the marks.
+pub fn drag(app: &mut Tern, id: u64, ev: &Event) {
+	let Some(n) = nodes(app, id) else {
+		return;
+	};
+	if !rail::held(&app.ui, n.mini) {
+		rail::hover(&mut app.ui, n.mini, Some(ev.y));
 		return;
 	}
+	match rail::drag(&mut app.ui, n.mini, ev) {
+		Some(Drag::Thumb(top)) => {
+			let rh = surface(app, id).map_or(0.0, |d| d.body.row_height());
+			#[expect(clippy::cast_possible_truncation, reason = "a scroll offset in px")]
+			let y = (top * f64::from(rh)) as f32;
+			app.ui.scroll_to(n.scroll, 0.0, y, ScrollBehavior::Instant);
+		},
+		Some(Drag::Track(at)) => scrub(app, id, at, ScrollBehavior::Instant),
+		None => {},
+	}
+}
+
+/// Ends the press on block `id`'s rail: a click on a band or hit under the
+/// thumb jumps to it.
+pub fn release(app: &mut Tern, id: u64, _: &Event) {
+	let Some(n) = nodes(app, id) else {
+		return;
+	};
+	if let Some(i) = rail::release(&mut app.ui, n.mini) {
+		jump(app, id, i);
+	}
+}
+
+/// The pointer left block `id`'s rail.
+pub fn leave(app: &mut Tern, id: u64) {
+	if let Some(n) = nodes(app, id) {
+		rail::hover(&mut app.ui, n.mini, None);
+	}
+}
+
+/// Goes to mark `i` of block `id`'s rail: a band's hunk, or a find hit.
+fn jump(app: &mut Tern, id: u64, i: usize) {
+	let Some(runs) = surface(app, id).map(|d| &d.mini.runs) else {
+		return;
+	};
+	match runs.get(i).map(|r| r.hunk) {
+		Some(hunk) => git::with_repo(app, id, |repo, _| repo.go_hunk(hunk)),
+		None => {
+			let hit = i - runs.len();
+			git::with_repo(app, id, |repo, _| repo.go_diff_hit(hit));
+		},
+	}
+	app.render();
+}
+
+/// Centers block `id`'s rows on visual row `at` and makes the hunk there
+/// current.
+fn scrub(app: &mut Tern, id: u64, at: f64, behavior: ScrollBehavior) {
+	let Some(n) = nodes(app, id) else {
+		return;
+	};
 	let Some(b) = surface(app, id).map(|d| &d.body) else {
 		return;
 	};
 	let total = b.layout().len();
-	if total == 0 || rail.h <= 0.0 {
+	if total == 0 {
 		return;
 	}
-	let frac = ((y - rail.y) / rail.h).clamp(0.0, 1.0);
-	let vis = ((frac * total as f32) as usize).min(total - 1);
+	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a clamped row")]
+	let vis = (at.max(0.0) as usize).min(total - 1);
 	let row = match b.layout().vis[vis] {
 		Vis::File { .. } => None,
 		v => v.row(),

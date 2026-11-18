@@ -610,6 +610,21 @@ body > .pop.closing {
 	}
 }
 
+/* overview rails (stencil_kit::rail): the colors the painter draws the viewport and the marks in, inherited color
+   longhands kit registers (so they transition); a host restyles its rail's element (size, track, fading) and overrides
+   or transitions any of them there */
+:root {
+	-stencil-rail-thumb: var(--l2);
+	-stencil-rail-add: rgb(from var(--ok) r g b / 80%);
+	-stencil-rail-del: rgb(from var(--bad) r g b / 80%);
+	-stencil-rail-mod: rgb(from var(--warn) r g b / 80%);
+	-stencil-rail-find: light-dark(#eab308, #facc15);
+	-stencil-rail-occur: light-dark(rgb(0 0 0 / 30%), rgb(255 255 255 / 32%));
+	-stencil-rail-mark: var(--t4);
+	-stencil-rail-lit: var(--accent);
+	-stencil-rail-hover: var(--t1);
+}
+
 /* accessibility, whatever the theme: reduced motion stops every animation and transition,
    reduced transparency every backdrop blur (themes swap their translucent tokens);
    the transparency block applies only with the reduce-transparency feature */

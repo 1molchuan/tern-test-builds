@@ -186,11 +186,11 @@ fn wheel_is_immediate_without_motion_and_cancels_for_precise_reveal_and_thumb_dr
 		assert!(!view.wheel_x.active() && !view.wheel_y.active());
 	}
 	wheel(&mut app, 80.0, 40.0, false);
-	let view = app.view.as_ref().expect("mounted");
-	let bar_el = view.bar_el;
+	let bar_el = app.view.as_ref().expect("mounted").bar_el;
 	let rect = app.ui.rect(bar_el);
-	let (top, len) = view.bar.borrow().thumb(rect.h).expect("scrollbar");
-	let (x, y) = (rect.x + rect.w * 0.5, rect.y + top + len * 0.5);
+	let geometry = stencil_kit::rail::geometry(&mut app.ui, bar_el).expect("a rail");
+	let (top, len) = geometry.thumb.expect("scrollbar");
+	let (x, y) = (rect.x + rect.w * 0.5, top + len * 0.5);
 	Ui::handle_input(&mut app, InputEvent::PointerDown {
 		x,
 		y,
@@ -199,7 +199,7 @@ fn wheel_is_immediate_without_motion_and_cancels_for_precise_reveal_and_thumb_dr
 		pointer: Pointer::default(),
 		mods: Default::default(),
 	});
-	assert!(app.view.as_ref().expect("mounted").grab.is_some());
+	assert!(stencil_kit::rail::held(&app.ui, bar_el));
 	Ui::handle_input(&mut app, InputEvent::PointerMove {
 		x,
 		y: y + 30.0,
@@ -219,6 +219,60 @@ fn wheel_is_immediate_without_motion_and_cancels_for_precise_reveal_and_thumb_dr
 		frame(&mut app, f64::from(now));
 	}
 	assert!((app.view.as_ref().expect("mounted").offset() - dragged).abs() < 1e-4);
+}
+
+/// A railed view stands its rail beside the text (the text's box is the
+/// view's) and marks the git changes on it; a press on one takes the caret
+/// there, centered.
+#[test]
+fn a_railed_view_marks_its_changes_and_a_press_goes_to_one() {
+	let text: String = (0..200).fold(String::new(), |mut s, i| {
+		let _ = writeln!(s, "line {i}");
+		s
+	});
+	let base = Rope::from(text.replace("line 150\n", "old 150\n").as_str());
+	let (mut app, _) = app(&text, Layout::Block, 320.0, 200.0);
+	{
+		let App { ui, view: Some(view), doc } = &mut app else {
+			panic!("mounted")
+		};
+		view.set_railed(ui, true);
+		let hunks = crate::git::hunks(&base, &doc.text);
+		view.set_git_diff(ui, doc, base, hunks);
+	}
+	frame(&mut app, 0.0);
+	frame(&mut app, 16.0);
+	let view = app.view.as_ref().expect("mounted");
+	let (root, text_el, bar_el, width) = (view.root, view.text_el, view.bar_el, view.size[0]);
+	let text_w = app.ui.rect(text_el).w;
+	assert!(text_w < app.ui.rect(root).w, "the text stops short of the rail");
+	assert!((width - text_w).abs() < 0.5, "and is the view's box");
+	let geometry = stencil_kit::rail::geometry(&mut app.ui, bar_el).expect("a rail");
+	let &[(top, len)] = geometry.marks.as_slice() else {
+		panic!("one change: {:?}", geometry.marks)
+	};
+	let rect = app.ui.rect(bar_el);
+	let (x, y) = (rect.x + rect.w * 0.5, top + len * 0.5);
+	Ui::handle_input(&mut app, InputEvent::PointerDown {
+		x,
+		y,
+		button: PointerButton::Primary,
+		clicks: 1,
+		pointer: Pointer::default(),
+		mods: Default::default(),
+	});
+	Ui::handle_input(&mut app, InputEvent::PointerUp {
+		x,
+		y,
+		button: PointerButton::Primary,
+		pointer: Pointer::default(),
+		mods: Default::default(),
+	});
+	let App { view: Some(view), doc, .. } = &app else {
+		panic!("mounted")
+	};
+	assert_eq!(doc.text.byte_to_line(view.sels.primary().head), 150, "the caret is on the change");
+	assert!(view.offset() > 0.0, "scrolled to it");
 }
 
 /// Every text row in the frame holds what the display map says that row

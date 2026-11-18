@@ -22,6 +22,7 @@ pub mod drag;
 pub mod focus;
 pub mod gesture;
 pub mod motion;
+pub mod rail;
 pub mod scroll;
 pub mod scrollbar;
 pub mod sheets;
@@ -32,9 +33,21 @@ mod tokens;
 
 pub use components::*;
 pub use sheets::{SHEETS, add_sheets};
-use stencil_ui::{Sheet, Ui};
+use stencil_ui::{Plugin, Sheet, Ui};
 pub use theme::{FallbackFace, FontFace, Glyphs, Installed, Theme, ThemePack};
 pub use tokens::{TOKENS, Token, TokenKind, missing_tokens};
+
+/// Kit's CSS longhands as a [`Plugin`]: the [`rail`]'s colors.
+///
+/// [`add_sheets`] registers them before it parses; tests parsing a sheet
+/// that sets them on their own call `<Kit as Plugin>::register()` first.
+pub struct Kit;
+
+impl Plugin for Kit {
+	fn register() {
+		rail::register();
+	}
+}
 
 /// Registers the fonts of `packs`, adds every pack's tokens, kit's base
 /// skins ([`sheets::BASE`]), every pack's skins, then the widget sheets

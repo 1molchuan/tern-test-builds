@@ -6,9 +6,11 @@
 //!
 //! — the offset in `--ed-num`, bytes in `--ed-fg` with `00` dimmed, and the
 //! ASCII gutter with non-printables as dim dots. It paints through the code
-//! view's painter ([`stencil_code`]'s cell grid, glyph cache and overlay
-//! scrollbar), so it scrolls a multi-gigabyte-row range with the same
-//! anchor model and zero-allocation frames.
+//! view's painter ([`stencil_code`]'s cell grid and glyph cache) and
+//! scrolls with kit's overview rail ([`stencil_kit::rail`], its marks the
+//! find matches: a press on one centers it), so it scrolls a
+//! multi-gigabyte-row range with the same anchor model and
+//! zero-allocation frames.
 //!
 //! Read-only. A selection is a byte range drawn in both columns at once;
 //! arrows move a byte (←/→) or a row (↑/↓), ⇞/⇟ a page, ⌘↑/↓ to the ends,
@@ -44,8 +46,7 @@ use std::{
 
 use rustc_hash::FxHashMap;
 use stencil_code::{
-	MenuContext, Metrics,
-	bar::{self, BarFrame},
+	MenuContext, Metrics, TICKS,
 	find::{FindBar, FindDirection, FindOption, FindSkin, FindTarget, Hits, Mode, parse_offset},
 	keys::Chord,
 	limits,
@@ -53,6 +54,7 @@ use stencil_code::{
 	work::{self, Budget, Handle, Task},
 };
 use stencil_encoding::hex;
+use stencil_kit::rail::{self, Drag, Hit, Mark, Tone};
 use stencil_thread::Wake;
 use stencil_ui::{
 	BeforeInput, EditCommand, EditContext, Event, EventKind, NodeId, PointerButton, Ui, WheelScroll,
@@ -655,12 +657,10 @@ pub struct HexView {
 	text_el:   NodeId,
 	/// The cell probe.
 	probe:     NodeId,
-	/// The scrollbar track.
+	/// The scrollbar: kit's rail, the find matches its marks.
 	bar_el:    NodeId,
 	/// What the painter draws.
 	frame:     Rc<RefCell<Frame>>,
-	/// What the scrollbar draws.
-	bar:       Rc<RefCell<BarFrame>>,
 	/// The bytes.
 	bytes:     Bytes,
 	/// A paged find waits for its first match at or after this byte.
@@ -690,8 +690,6 @@ pub struct HexView {
 	wheel_y:   WheelScroll,
 	/// When the scrollbar fades.
 	bar_until: f64,
-	/// Thumb grab offset.
-	grab:      Option<f32>,
 	/// The find bar.
 	find:      FindBar,
 	/// The current find pattern.
@@ -733,17 +731,15 @@ impl HexView {
 		ui.on(r.root, EventKind::Wheel, move |app: &mut A, ev| wheel(app, id, ev));
 		ui.on(r.bar, EventKind::PointerDown, move |app: &mut A, ev| bar_down(app, id, ev));
 		ui.on(r.bar, EventKind::PointerMove, move |app: &mut A, ev| bar_move(app, id, ev));
-		ui.on(r.bar, EventKind::PointerUp, move |app: &mut A, ev| {
-			ev.stop();
+		ui.on(r.bar, EventKind::PointerUp, move |app: &mut A, ev| bar_up(app, id, ev));
+		ui.on(r.bar, EventKind::PointerLeave, move |app: &mut A, _| {
 			if let Some(HexMut { ui, view, .. }) = app.hex(id) {
-				view.grab = None;
-				ui.remove_class(view.bar_el, "drag");
+				rail::hover(ui, view.bar_el, None);
 			}
 		});
 		let frame = Rc::new(RefCell::new(Frame::default()));
 		ui.set_painted(r.text, paint::TextPainted(Rc::clone(&frame)));
-		let bar = Rc::new(RefCell::new(BarFrame::default()));
-		ui.set_painted(r.bar, bar::BarPainted(Rc::clone(&bar)));
+		rail::install(ui, r.bar, None);
 		let find = FindBar::mount(ui, r.find, id, HexFind, FindSkin::EDITOR);
 		Self {
 			id,
@@ -752,7 +748,6 @@ impl HexView {
 			probe: r.probe,
 			bar_el: r.bar,
 			frame,
-			bar,
 			bytes: Bytes::Whole(Arc::from(Vec::new())),
 			seek: None,
 			cols: Columns::for_len(0),
@@ -768,7 +763,6 @@ impl HexView {
 			wheel_x: WheelScroll::default(),
 			wheel_y: WheelScroll::default(),
 			bar_until: 0.0,
-			grab: None,
 			find,
 			pattern: None,
 			counting: None,
@@ -1028,7 +1022,7 @@ impl HexView {
 		}
 		self.step_wheel(ui, now);
 		self.touch_tick(ui, now);
-		if self.bar_until > 0.0 && now >= self.bar_until && self.grab.is_none() {
+		if self.bar_until > 0.0 && now >= self.bar_until && !rail::held(ui, self.bar_el) {
 			self.bar_until = 0.0;
 			ui.remove_class(self.bar_el, "on");
 		}
@@ -1213,16 +1207,19 @@ impl HexView {
 			frame.carets.push(paint::Caret { row, col: cols.hex(i) });
 		}
 		drop(frame);
-		let rows = self.rows();
 		let total = self.total();
-		ui.toggle_class(self.bar_el, "has", total > f64::from(self.size[1]));
-		{
-			let mut bar = self.bar.borrow_mut();
-			bar.set_ticks(self.find.tick_starts(bar::TICKS).map(|s| (s / ROW) as u64), false);
-			if bar.set(f64::from(self.size[1]), total, self.offset, rows) | bar.ticks_changed() {
-				ui.mark_paint(self.bar_el);
-			}
-		}
+		let view = f64::from(self.size[1]);
+		ui.toggle_class(self.bar_el, "has", total > view);
+		rail::set_view(ui, self.bar_el, view, total, self.offset);
+		// The matches (px), sampled evenly; written in place, so a scroll
+		// frame compares them and allocates nothing.
+		let h = self.row_h();
+		let current = current.map(|r| r.start);
+		let marks = self
+			.find
+			.tick_starts(TICKS)
+			.map(|s| Mark::new((s / ROW) as f64 * h, 0.0, Tone::Found).lit(current == Some(s)));
+		rail::set_marks(ui, self.bar_el, marks);
 		ui.mark_paint(self.text_el);
 	}
 
@@ -1668,7 +1665,16 @@ fn wheel<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	view.layout(ui);
 }
 
-/// Press on the scrollbar: grab or page.
+/// Centers the find match rail mark `i` stands for.
+fn jump<A: 'static>(ui: &mut Ui<A>, view: &mut HexView, i: usize) {
+	let at = view.find.tick_starts(TICKS).nth(i);
+	if let Some(at) = at {
+		view.reveal(ui, at, true);
+	}
+}
+
+/// Press on the rail: a match centers, the thumb is held to drag, the bare
+/// track pages toward the press.
 fn bar_down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	ev.prevent();
 	ev.stop();
@@ -1676,37 +1682,47 @@ fn bar_down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		return;
 	};
 	view.clear_wheel();
-	let track = ui.rect(view.bar_el);
-	let Some((top, len)) = view.bar.borrow().thumb(track.h) else {
-		return;
-	};
-	let y = ev.y - track.y;
 	view.show_bar(ui);
-	if (top..=top + len).contains(&y) {
-		view.grab = Some(y - top);
-		ui.add_class(view.bar_el, "drag");
-		return;
+	match rail::press(ui, view.bar_el, ev) {
+		Some(Hit::Mark(i)) => jump(ui, view, i),
+		Some(Hit::Track(at)) => {
+			let page = f64::from(view.size[1]) - view.row_h();
+			view.offset += if at < view.offset { -page } else { page };
+			view.layout(ui);
+		},
+		Some(Hit::Thumb) | None => {},
 	}
-	let page = f64::from(view.size[1]) - view.row_h();
-	view.offset += if y < top { -page } else { page };
-	view.layout(ui);
 }
 
-/// Drag of the thumb.
+/// The pointer over the rail: a held thumb scrolls to where it is dragged;
+/// a free pointer follows the marks.
 fn bar_move<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	ev.stop();
 	let Some(HexMut { ui, view, .. }) = app.hex(id) else {
 		return;
 	};
-	let track = ui.rect(view.bar_el);
-	let (Some(grab), Some((_, len))) = (view.grab, view.bar.borrow().thumb(track.h)) else {
+	if !rail::held(ui, view.bar_el) {
+		rail::hover(ui, view.bar_el, Some(ev.y));
+		return;
+	}
+	let Some(Drag::Thumb(off)) = rail::drag(ui, view.bar_el, ev) else {
 		return;
 	};
 	view.clear_wheel();
-	view.offset =
-		stencil_kit::scrollbar::offset_at(track.h, len, ev.y - track.y - grab, view.max_offset());
+	view.offset = off;
 	view.show_bar(ui);
 	view.layout(ui);
+}
+
+/// Release of the rail: a click on a match under the thumb centers it.
+fn bar_up<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+	ev.stop();
+	let Some(HexMut { ui, view, .. }) = app.hex(id) else {
+		return;
+	};
+	if let Some(i) = rail::release(ui, view.bar_el) {
+		jump(ui, view, i);
+	}
 }
 
 #[cfg(test)]
@@ -1857,11 +1873,11 @@ mod tests {
 		let view = app.view.as_ref().expect("mounted");
 		assert!(!view.wheel_x.active() && !view.wheel_y.active());
 		wheel(&mut app, 80.0, 40.0, false);
-		let view = app.view.as_ref().expect("mounted");
-		let bar_el = view.bar_el;
+		let bar_el = app.view.as_ref().expect("mounted").bar_el;
 		let rect = app.ui.rect(bar_el);
-		let (top, len) = view.bar.borrow().thumb(rect.h).expect("scrollbar");
-		let (x, y) = (rect.x + rect.w * 0.5, rect.y + top + len * 0.5);
+		let geometry = rail::geometry(&mut app.ui, bar_el).expect("a rail");
+		let (top, len) = geometry.thumb.expect("scrollbar");
+		let (x, y) = (rect.x + rect.w * 0.5, top + len * 0.5);
 		Ui::handle_input(&mut app, InputEvent::PointerDown {
 			x,
 			y,
@@ -1870,7 +1886,7 @@ mod tests {
 			pointer: Pointer::default(),
 			mods: Default::default(),
 		});
-		assert!(app.view.as_ref().expect("mounted").grab.is_some());
+		assert!(rail::held(&app.ui, bar_el));
 		Ui::handle_input(&mut app, InputEvent::PointerMove {
 			x,
 			y: y + 30.0,

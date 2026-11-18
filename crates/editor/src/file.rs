@@ -730,11 +730,13 @@ impl FileView {
 		self.markdown.as_mut()
 	}
 
-	/// Mounts the block's code view into the body unless it is there.
+	/// Mounts the block's code view into the body unless it is there, its
+	/// rail a column beside the text (the git block's: changes, matches).
 	pub fn ensure_code<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut CodeView {
 		let (body, id, touch) = (self.body, self.id, self.touch);
 		self.code.get_or_insert_with(|| {
 			let mut code = CodeView::mount(ui, body, id, 0, CodeLayout::Block);
+			code.set_railed(ui, true);
 			code.set_touch(ui, touch);
 			code
 		})

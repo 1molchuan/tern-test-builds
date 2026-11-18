@@ -1448,6 +1448,7 @@ mod tests {
 	#[test]
 	fn a_new_weight_or_family_drops_the_shaping() {
 		use stencil_ui::{Tag, Ui};
+		<stencil_kit::Kit as stencil_ui::Plugin>::register();
 		let mut ui = Ui::<()>::new();
 		assert!(ui.add_compiled(&crate::SHEET).is_empty());
 		let body = ui.body();

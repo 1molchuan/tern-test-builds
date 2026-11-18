@@ -30,7 +30,7 @@ use serde_json::{Value, json};
 use stencil_chrome::controls::Controls;
 use stencil_effects::screen::ScreenTransition;
 use stencil_harness::{Awaiting, CommandError, Settle, scenario};
-use stencil_kit::cell::CellAdjust;
+use stencil_kit::{cell::CellAdjust, rail};
 use stencil_termview::GridMenu;
 use stencil_window::{
 	Mode,
@@ -1632,11 +1632,27 @@ fn ios_launch(app: &mut Tern) {
 }
 
 impl Tern {
-	/// What Tern shows: tabs, the focused pane, visible grid sizes, overlays,
-	/// settings, viewport and the focused element (the control protocol's
-	/// `state`, and Open logs and app state's snapshot).
+	/// What Tern shows: tabs, the focused pane (its scrollbar's thumb and
+	/// ticks too), visible grid sizes, overlays, settings, viewport and the
+	/// focused element (the control protocol's `state`, and Open logs and
+	/// app state's snapshot).
 	pub(super) fn state(&mut self) -> Value {
 		let file_blocks = super::fileworld::state(self);
+		// The focused pane's scrollbar: the thumb's top and length and its
+		// ticks' tops (viewport px).
+		let bar = self
+			.session
+			.focused()
+			.and_then(|p| self.stage.grid(p.id))
+			.map(|g| g.bar());
+		let rail = bar
+			.and_then(|bar| rail::geometry(&mut self.ui, bar))
+			.map(|g| {
+				json!({
+					"thumb": g.thumb.map(|(top, len)| [top, len]),
+					"marks": g.marks.iter().map(|&(top, _)| top).collect::<Vec<_>>(),
+				})
+			});
 		let s = &self.session;
 		let alert = |a: Option<Alert>| match a {
 			None => Value::Null,
@@ -1684,6 +1700,7 @@ impl Tern {
 				"error": p.error,
 				"prompt": p.at_prompt(),
 				"selection": p.term.as_ref().and_then(|t| t.screen().selection_text()),
+				"rail": rail,
 			})
 		});
 		let panes: Vec<Value> = stage::sizes(self)

@@ -1,4 +1,4 @@
-//! A chat's turn marks (the prompts' ticks on the scrollbar's track) stay
+//! A chat's turn marks (the prompts' ticks on the scrollbar's rail) stay
 //! put while the transcript scrolls under them once every block was
 //! measured, and the scroll never steps back.
 //!
@@ -14,7 +14,8 @@
 //! Headless ([`hermetic::session`]): omp's recorded session
 //! (`omp-scrollback.jsonl`, long enough that the transcript windows its
 //! blocks), scrolled through to its start and back to its end to measure
-//! every block, then up again a wheel step at a time.
+//! every block, then up again a wheel step at a time. The ticks and the
+//! thumb are read off `state`'s report of the focused pane's rail.
 
 mod hermetic;
 
@@ -34,12 +35,17 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 	result.unwrap_or_else(|e| panic!("{line}: {e}"))
 }
 
-/// The tops (px) of the elements `selector` matches, in document order.
-fn tops(session: &mut Session<Tern>, selector: &str) -> Vec<f64> {
-	let dump = run(session, &format!("dump {selector}")).expect("dump");
-	dump["elements"]
+/// The focused pane's rail: its ticks' tops and its thumb's top (px).
+fn rail(session: &mut Session<Tern>) -> (Vec<f64>, f64) {
+	let state = run(session, "state").expect("state");
+	let rail = &state["focused"]["rail"];
+	let marks = rail["marks"]
 		.as_array()
-		.map_or_default(|els| els.iter().filter_map(|e| e["rect"][1].as_f64()).collect())
+		.map_or_default(|marks| marks.iter().filter_map(Json::as_f64).collect());
+	let thumb = rail["thumb"][0]
+		.as_f64()
+		.unwrap_or_else(|| panic!("the rail has a thumb: {rail}"));
+	(marks, thumb)
 }
 
 #[test]
@@ -63,13 +69,12 @@ fn turn_marks_hold_still_while_a_measured_transcript_scrolls() {
 	}
 	// Scrolled back off the tail, as every step below is.
 	run(&mut session, "wheel 0 -60");
-	let marks = tops(&mut session, ".tv-mark");
+	let (marks, mut thumb) = rail(&mut session);
 	assert!(marks.len() > 3, "the transcript has turn marks: {marks:?}");
-	let mut thumb = tops(&mut session, ".tv-thumb")[0];
 
 	for step in 0..120 {
 		run(&mut session, "wheel 0 -60");
-		let now = tops(&mut session, ".tv-mark");
+		let (now, at) = rail(&mut session);
 		assert_eq!(now.len(), marks.len(), "step {step}: the marks {now:?} were {marks:?}");
 		for (i, (&was, &is)) in marks.iter().zip(&now).enumerate() {
 			assert!(
@@ -77,7 +82,6 @@ fn turn_marks_hold_still_while_a_measured_transcript_scrolls() {
 				"step {step}: mark {i} moved from {was} to {is} ({now:?} were {marks:?})"
 			);
 		}
-		let at = tops(&mut session, ".tv-thumb")[0];
 		assert!(
 			at <= thumb + 0.01,
 			"step {step}: scrolling up moved the thumb down, {thumb} to {at}"

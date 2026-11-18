@@ -7,9 +7,10 @@
 //! blob. Its changes show against the scope's old side through the code
 //! view's own git machinery ([`FileBases`] as `code::git::Bases`): tinted
 //! lines, word marks, the deleted lines inline, the gutter lane and the
-//! hover bar (Stage on worktree files). Find is the code view's (⌘F); the
-//! header's change navigation, ⌥↑ / ⌥↓ and the minimap step and scrub
-//! through its hunks, rolling into the adjacent file at either end.
+//! hover bar (Stage on worktree files), and its rail in place of the
+//! surface's minimap. Find is the code view's (⌘F); the header's change
+//! navigation and ⌥↑ / ⌥↓ step through its hunks, rolling into the adjacent
+//! file at either end.
 //!
 //! Editing is Tern's: Edit (the header's button, `E`, the file menu, the
 //! palette; [`start`]) opens the worktree file in a file block, beside the
@@ -84,21 +85,19 @@ impl Editors {
 	}
 }
 
-/// What the column header and the minimap last showed.
+/// What the column header and the change position last showed.
 #[derive(Clone, Debug, PartialEq)]
 struct Marks {
 	/// Lines.
-	lines: usize,
+	lines:   usize,
 	/// Lines as people count them (a final line break ends the last line).
-	label: usize,
-	/// Hunks as `(first line, lines, kind)`.
-	hunks: Vec<(usize, usize, code_git::Kind)>,
-	/// The hunk at the caret.
-	cur:   Option<usize>,
-	/// The caret's line.
-	line:  usize,
-	/// The viewport as fractions of the content (top, height).
-	view:  (f32, f32),
+	label:   usize,
+	/// Changes (hunks).
+	changes: usize,
+	/// Changes at or above the caret (the header's `3` of `3/7`).
+	at:      usize,
+	/// The caret's line (Edit opens the file there).
+	line:    usize,
 }
 
 /// Git block `id`'s file views.
@@ -377,11 +376,11 @@ pub fn tick(app: &mut Tern, id: u64, now: f64) -> bool {
 	more
 }
 
-/// Recomputes block `id`'s column header counts and the minimap's bands,
-/// window and current hunk; tells them only when something changed.
+/// Recomputes block `id`'s column header counts and the caret's change
+/// position; tells them only when something changed.
 fn marks(app: &mut Tern, id: u64) {
 	let now = {
-		let Some((ui, editor)) = split(app, id) else {
+		let Some((_, editor)) = split(app, id) else {
 			return;
 		};
 		let Some(doc) = editor
@@ -397,18 +396,11 @@ fn marks(app: &mut Tern, id: u64) {
 		};
 		let lines = doc.text.len_lines();
 		let label = lines - usize::from(lines > 1 && doc.text.line_range(lines - 1).is_empty());
-		let hunks: Vec<(usize, usize, code_git::Kind)> = code
-			.hunks()
-			.iter()
-			.map(|h| (h.new.start, h.new.len().max(1), h.kind))
-			.collect();
+		let hunks = code.hunks();
 		let line = doc.text.byte_to_line(code.selections().primary().head);
-		let cur = code_git::find(code.hunks(), line);
-		let total = code.total().max(1.0);
-		let height = f64::from(ui.rect(code.root()).h);
-		#[expect(clippy::cast_possible_truncation, reason = "fractions of the content")]
-		let view = ((code.offset() / total) as f32, (height / total).min(1.0) as f32);
-		Marks { lines, label, hunks, cur, line, view }
+		let at = code_git::find(hunks, line)
+			.map_or_else(|| hunks.iter().take_while(|h| h.new.start <= line).count(), |i| i + 1);
+		Marks { lines, label, changes: hunks.len(), at, line }
 	};
 	let Some(editor) = editors(app, id) else {
 		return;
@@ -419,9 +411,8 @@ fn marks(app: &mut Tern, id: u64) {
 	let counts_changed = editor
 		.marks
 		.as_ref()
-		.is_none_or(|m| m.lines != now.lines || m.hunks.len() != now.hunks.len());
+		.is_none_or(|m| m.lines != now.lines || m.changes != now.changes);
 	let before = change_position(app, id);
-	diff::file_marks(app, id, now.lines, &now.hunks, now.cur, now.view);
 	if let Some((_, editor)) = split(app, id) {
 		editor.marks = Some(now);
 	}
@@ -439,7 +430,7 @@ pub fn counts(app: &Tern, id: u64) -> Option<(usize, usize)> {
 	editors(app, id)?
 		.marks
 		.as_ref()
-		.map(|m| (m.label, m.hunks.len()))
+		.map(|m| (m.label, m.changes))
 }
 
 /// Where the caret is among block `id`'s shown file's changes: `(changes
@@ -447,10 +438,7 @@ pub fn counts(app: &Tern, id: u64) -> Option<(usize, usize)> {
 /// file.
 pub fn change_position(app: &Tern, id: u64) -> Option<(usize, usize)> {
 	let m = editors(app, id)?.marks.as_ref()?;
-	let at = m
-		.cur
-		.map_or_else(|| m.hunks.iter().take_while(|h| h.0 <= m.line).count(), |i| i + 1);
-	Some((at, m.hunks.len()))
+	Some((m.at, m.changes))
 }
 
 /// Whether block `id`'s view shows a text (File mode, text content).
@@ -503,30 +491,6 @@ pub fn step_change(app: &mut Tern, id: u64, delta: isize) -> bool {
 		marks(app, id);
 	}
 	moved
-}
-
-/// Scrolls block `id`'s shown view so the line at `frac` of the file sits
-/// mid-view (the minimap).
-pub fn scrub(app: &mut Tern, id: u64, frac: f32) {
-	let Some((ui, editor)) = split(app, id) else {
-		return;
-	};
-	let Some(doc) = editor
-		.file
-		.as_ref()
-		.filter(|_| editor.shows)
-		.map(|(_, d)| d)
-	else {
-		return;
-	};
-	let Some(code) = editor.view.as_mut().and_then(|v| v.code_mut()) else {
-		return;
-	};
-	let lines = doc.text.len_lines();
-	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a clamped line")]
-	let line = ((frac.clamp(0.0, 1.0) * lines as f32) as usize).min(lines.saturating_sub(1));
-	let h = ui.rect(code.root()).h;
-	code.place(ui, doc, doc.text.line_to_byte(line), h / 2.0);
 }
 
 /// Opens block `id`'s code view's find bar (⌘F over the whole file).
@@ -647,7 +611,7 @@ pub fn state(app: &Tern, id: u64) -> Value {
 	json!({
 		"shows": if e.shows { "file" } else { "none" },
 		"lines": e.marks.as_ref().map(|m| m.lines),
-		"changes": e.marks.as_ref().map(|m| m.hunks.len()),
+		"changes": e.marks.as_ref().map(|m| m.changes),
 	})
 }
 

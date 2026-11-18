@@ -209,7 +209,7 @@ impl CodeView {
 		let count = (doc.meta.tier().occurrences() && self.layout == Layout::Block)
 			.then_some(ui.now + QUIET_MS);
 		if self.occur.reset(key, q.as_ref(), count) {
-			self.sync_ticks(ui, doc);
+			self.sync_marks(ui, doc);
 		}
 		if self.occur.due > 0.0 {
 			ui.wake_at(self.occur.due);
@@ -239,7 +239,7 @@ impl CodeView {
 			ui.wake_at(due);
 		}
 		if self.occur.pull() {
-			self.sync_ticks(ui, doc);
+			self.sync_marks(ui, doc);
 		}
 	}
 }

@@ -1580,6 +1580,26 @@ impl RepoSession {
 		}
 	}
 
+	/// Makes hunk `hunk` of the open diff current and scrolls the view to it
+	/// (a press on its band in the minimap); nothing for a hunk it lacks.
+	pub fn go_hunk(&mut self, hunk: usize) {
+		let Some(open) = &mut self.open else {
+			return;
+		};
+		let Some(row) = open
+			.doc
+			.as_ref()
+			.filter(|d| d.request == open.request)
+			.and_then(|d| d.hunks.get(hunk))
+			.map(|h| h.row)
+		else {
+			return;
+		};
+		open.hunk = hunk;
+		open.seek = Some(row);
+		self.touch();
+	}
+
 	/// Loads what `mode` shows for `request`; `keep` preserves the scroll
 	/// position, picks and search of a reload of the same file.
 	fn load_open(&mut self, request: DiffRequest, mode: OpenMode, keep: bool) {
@@ -1784,6 +1804,23 @@ impl RepoSession {
 		let n = search.hits.len() as isize;
 		search.cur = (search.cur as isize + delta).rem_euclid(n) as usize;
 		open.seek = Some(search.hits[search.cur]);
+		self.touch();
+	}
+
+	/// Makes find-in-diff hit `hit` current and scrolls the view to it (a
+	/// press on its tick in the minimap); nothing for a hit it lacks.
+	pub fn go_diff_hit(&mut self, hit: usize) {
+		let Some(open) = &mut self.open else {
+			return;
+		};
+		let Some(search) = &mut open.search else {
+			return;
+		};
+		let Some(&row) = search.hits.get(hit) else {
+			return;
+		};
+		search.cur = hit;
+		open.seek = Some(row);
 		self.touch();
 	}
 

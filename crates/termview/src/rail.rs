@@ -7,11 +7,12 @@
 //! every turn crossed ([`TermHost::grid_scrubbed`]).
 //!
 //! Before the hold the finger is a plain one: a drag pans the transcript
-//! as one anywhere on the grid does, and a tap does what a press on the
-//! track does (a tick jumps to its mark), on the lift instead of the
-//! touch-down. Pointers that don't touch the screen keep the track's
-//! press, thumb drag and paging.
+//! as one anywhere on the grid does, and a tap on a tick glides to its
+//! mark as a press does, on the lift instead of the touch-down
+//! ([`stencil_kit::rail::tap`]). Pointers that don't touch the screen keep
+//! the rail's press, thumb drag and paging.
 
+use stencil_kit::rail::{self as overview, Hit};
 use stencil_term::Terminal;
 use stencil_ui::{
 	Event, NodeId, TimerId, Ui,
@@ -165,10 +166,8 @@ pub fn up<A: TermHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 		ui.remove_class(grid.bar, "scrub");
 	} else if !finger.panned
 		&& let Some(term) = term
-		&& let Some(&Tick { key, index, .. }) = ui
-			.closest(ev.target, ".tv-mark")
-			.and_then(|el| grid.ticks.iter().position(|&t| t == el))
-			.and_then(|i| grid.tick_at.get(i))
+		&& let Some(Hit::Mark(i)) = overview::tap(ui, grid.bar, ev.y)
+		&& let Some(&Tick { key, index, .. }) = grid.tick_at.get(i)
 	{
 		grid.glide_to(ui, term, key, index, false);
 	}

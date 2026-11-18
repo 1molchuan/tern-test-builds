@@ -575,7 +575,7 @@ impl CodeView {
 		self
 			.sels
 			.transform(|s| Selection { anchor: out(s.anchor), head: out(s.head), ..s });
-		self.sync_ticks(ui, doc);
+		self.sync_marks(ui, doc);
 		self.a11y_due = ui.now + A11Y_MS;
 		if reveal {
 			let head = self.sels.primary().head;
