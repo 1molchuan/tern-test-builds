@@ -146,7 +146,8 @@ const DETAILS: [(&str, &str); 15] = [
 `tern record` has the Tern window showing this terminal record what it
 takes in until `tern record stop`: everything each daemon sends it and it
 sends them, for every tab, pane and host, each pane as it was when the
-recording started, your input (pointer, clicks, scrolls, keys) and window
+recording started (its whole scrollback, from a daemon that can say), your
+input (pointer, clicks, scrolls, keys) and window
 resizes, and the widgets' meters, usage and git facts it measures itself.
 DIR defaults to recordings/<time> in Tern's state directory. The recording
 holds whatever the panes showed and every key typed, passwords included:

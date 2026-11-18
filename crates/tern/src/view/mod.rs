@@ -150,6 +150,8 @@ pub mod read;
 pub mod relocate;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod remoteworld;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod replay;
 pub mod runs;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scan;
@@ -588,6 +590,9 @@ pub struct Tern {
 	/// Recordings playing at their recorded pace (`surface-play … paced`).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub plays:          surface::Plays,
+	/// `tern record` recordings playing back (`session-replay`).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub replays:        replay::Replays,
 	/// Shell code blocks' runs ([`runs`]).
 	pub runs:           runs::Runs,
 	/// Scripts driving browser blocks' pages ([`automation`]).
@@ -795,6 +800,8 @@ impl Tern {
 			surface_reads: surface_read::SurfaceReads::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			plays: surface::Plays::default(),
+			#[cfg(not(target_arch = "wasm32"))]
+			replays: replay::Replays::default(),
 			runs: runs::Runs::default(),
 			automation: automation::Automation::default(),
 			#[cfg(not(target_arch = "wasm32"))]

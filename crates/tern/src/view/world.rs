@@ -236,6 +236,11 @@ pub enum World {
 	/// Stops the recording under way (`tern record stop`).
 	#[op("session-record stop")]
 	RecordStop,
+	/// Plays a `tern record` recording back: its hosts as they started,
+	/// their daemons' replies on the document clock ([`super::replay`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	#[op("session-replay {dir}")]
+	Replay(Fixture),
 	/// Crashes a pane's surface view through its panic boundary, mounting
 	/// a full-pane view if needed; defaults to the focused pane.
 	/// From a pane's shell, `tern debug crash-pane` targets that invoking
@@ -721,6 +726,13 @@ impl scenario::World for World {
 				crate::record::stop()
 					.map_err(|e| CommandError::Failed(format!("session-record: {e}")))?;
 				return Ok(Settle::After(0.0));
+			},
+			#[cfg(not(target_arch = "wasm32"))]
+			Self::Replay(dir) => {
+				super::replay::start(app, dir.path())
+					.map_err(|e| CommandError::Failed(format!("session-replay: {e}")))?;
+				app.render();
+				return Ok(Settle::Until { done: ready, then: 0.0 });
 			},
 			Self::Qol(command) => {
 				command.run(app)?;

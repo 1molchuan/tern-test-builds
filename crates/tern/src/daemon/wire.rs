@@ -153,7 +153,12 @@ use crate::{
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 59;
+pub const VERSION: u32 = 60;
+
+/// The first level whose daemons answer [`Request::PaneSave`]: `tern
+/// record` takes each pane's whole scrollback from them, an older one's
+/// from what the window holds.
+pub const SAVE_LEVEL: u32 = 60;
 
 /// The first level whose daemons hand [`Request::WidgetAction`] to the
 /// plugin's host half; an older one cannot decode it, so a window sends it
@@ -985,6 +990,15 @@ pub enum Request {
 		row:    String,
 		/// The button's id.
 		act:    String,
+	},
+	/// Pane `pane`'s screen and whole scrollback as the daemon keeps them,
+	/// answered by [`Reply::PaneSaved`] ([`SAVE_LEVEL`]): what `tern
+	/// record` starts from.
+	PaneSave {
+		/// The client's id for the answer.
+		id:   u64,
+		/// The pane.
+		pane: u64,
 	},
 }
 
@@ -2180,6 +2194,23 @@ pub enum Reply {
 	/// its order, but those it keeps to itself
 	/// ([`crate::settings::Settings::private_hosts`]).
 	SharedHosts(Vec<SharedHost>),
+	/// The answer to [`Request::PaneSave`] `id`.
+	PaneSaved {
+		/// The request.
+		id:        u64,
+		/// The pane's grid.
+		cols:      u16,
+		/// Its rows.
+		rows:      u16,
+		/// Its program's exit status, if it exited.
+		exited:    Option<i32>,
+		/// It stays after its program exits.
+		keep_open: bool,
+		/// Its screen (`stencil_term::Screen::save`).
+		screen:    Bytes,
+		/// Its whole scrollback (`stencil_term::Screen::save_history`).
+		history:   Bytes,
+	},
 	/// The answer to [`Request::HostSettings`]: the machine's host
 	/// preferences after the patch, if any.
 	HostSettings {
@@ -3630,6 +3661,7 @@ impl From<&Request> for pb::Request {
 					act:    act.clone(),
 				})
 			},
+			&Request::PaneSave { id, pane } => Kind::PaneSave(request::PaneSave { id, pane }),
 		};
 		Self { kind: Some(kind) }
 	}
@@ -3799,6 +3831,7 @@ impl TryFrom<pb::Request> for Request {
 			Kind::WidgetAction(m) => {
 				Self::WidgetAction { plugin: m.plugin, widget: m.widget, row: m.row, act: m.act }
 			},
+			Kind::PaneSave(m) => Self::PaneSave { id: m.id, pane: m.pane },
 		})
 	}
 }
@@ -4034,6 +4067,17 @@ impl From<&Reply> for pb::Reply {
 			&Reply::Synced { pane, seq, lines, replayed, gone, generation } => {
 				Kind::Synced(reply::Synced { pane, seq, lines, replayed, gone, generation })
 			},
+			Reply::PaneSaved { id, cols, rows, exited, keep_open, screen, history } => {
+				Kind::PaneSaved(reply::PaneSaved {
+					id:        *id,
+					cols:      u32::from(*cols),
+					rows:      u32::from(*rows),
+					exited:    *exited,
+					keep_open: *keep_open,
+					screen:    screen.clone(),
+					history:   history.clone(),
+				})
+			},
 		};
 		Self { kind: Some(kind) }
 	}
@@ -4177,6 +4221,15 @@ impl TryFrom<pb::Reply> for Reply {
 				replayed:   m.replayed,
 				gone:       m.gone,
 				generation: m.generation,
+			},
+			Kind::PaneSaved(m) => Self::PaneSaved {
+				id:        m.id,
+				cols:      u16_of(m.cols)?,
+				rows:      u16_of(m.rows)?,
+				exited:    m.exited,
+				keep_open: m.keep_open,
+				screen:    m.screen,
+				history:   m.history,
 			},
 		})
 	}
@@ -4778,6 +4831,7 @@ mod tests {
 				row:    String::from("web ü"),
 				act:    String::from("stop"),
 			},
+			Request::PaneSave { id: 4, pane: u64::MAX },
 		];
 		for message in requests {
 			let mut stream = Vec::new();
@@ -4847,6 +4901,15 @@ mod tests {
 			},
 			Reply::PushGrant { id: 9, error: None },
 			Reply::PushGrant { id: 9, error: Some(String::from("only a paired phone may")) },
+			Reply::PaneSaved {
+				id:        4,
+				cols:      80,
+				rows:      24,
+				exited:    Some(-1),
+				keep_open: true,
+				screen:    Bytes::from_static(b"\x0a\x00"),
+				history:   Bytes::new(),
+			},
 			Reply::SharedHosts(Vec::new()),
 			Reply::SharedHosts(vec![
 				SharedHost { address: String::from("me@devbox:8376"), name: None },

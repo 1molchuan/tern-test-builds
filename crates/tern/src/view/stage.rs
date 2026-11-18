@@ -3523,9 +3523,10 @@ pub fn fit(app: &mut Tern) {
 			continue;
 		};
 		let live = pane.term.is_some();
-		if view.surfaces.reuse_fit(ui, term, version, live, || {
-			context(pane, super::runs::here(session, view.id))
-		}) {
+		if view
+			.surfaces
+			.reuse_fit(ui, term, version, live, || context(pane, super::runs::here(session, view.id)))
+		{
 			continue;
 		}
 		let planned = super::surface::plan(ui, grid, &view.surfaces, term, &shown, live);

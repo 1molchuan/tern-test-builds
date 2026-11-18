@@ -14,14 +14,18 @@
 //! - `meta.json`: the format ([`FORMAT`]), this build, when it started (and
 //!   stopped, with what each file holds), the window's viewport, scale and
 //!   appearance, its focused pane and active tab, and its settings.
-//! - `hosts.json`: each host the window shows: slot, name, address, the
-//!   client number its messages carry in `frames.bin`, and the structure it
-//!   last published to that daemon.
+//! - `hosts.json`: each host the window shows: slot, name, address, the client
+//!   number its messages carry in `frames.bin`, its daemon's protocol level,
+//!   the id its next block takes and the structure it last published to that
+//!   daemon.
 //! - `start/panes.json`, `start/<pane>.screen`, `start/<pane>.history`: each
-//!   pane's mirror as recording started (its id as a string: a remote
-//!   host's slot is its top byte) ([`stencil_term::Screen::save`],
-//!   [`stencil_term::Screen::save_history`]): what the window held then.
-//!   Scrollback the window pages in later arrives in `frames.bin`.
+//!   pane as recording started ([`stencil_term::Screen::save`],
+//!   [`stencil_term::Screen::save_history`]), its whole scrollback as its
+//!   daemon keeps it (`saved: "daemon"`,
+//!   [`crate::daemon::wire::Request::PaneSave`]), else, from a daemon too old
+//!   to say, what the window held (`"window"`: scrollback it had not paged in
+//!   arrives in `frames.bin` if at all). Ids are strings: a remote host's slot
+//!   is their top byte, past what JavaScript numbers hold exactly.
 //! - `frames.bin`: every daemon message, from every host, in order: the magic
 //!   `TRF1`, then per message its time (µs since the start, `u64`), its client
 //!   number (`u64`), its direction (`u8`: 0 from the daemon, 1 to it) and its
@@ -94,7 +98,6 @@ pub enum RecordError {
 
 /// The session as the window holds it when a recording starts, gathered on
 /// its thread ([`crate::session::Session::recording_start`]).
-#[derive(Debug)]
 pub struct Start {
 	/// `meta.json`'s window fields: viewport, scale, appearance, settings.
 	pub window: Value,
@@ -116,15 +119,24 @@ pub struct StartHost {
 	/// The client number its messages carry in `frames.bin`; `None` while
 	/// it has no connection.
 	pub client:    Option<u64>,
+	/// Its daemon's protocol level, while connected.
+	pub level:     Option<u32>,
+	/// The id its next block takes (daemon numbering): a replay's window
+	/// numbers the blocks it opens as the recorded one did, so the
+	/// daemon's replies about them find them.
+	pub next:      u64,
 	/// The structure the window last published to it (JSON text).
 	pub structure: String,
 }
 
 /// A pane's mirror when a recording starts.
-#[derive(Debug)]
 pub struct StartPane {
 	/// Its id, as the window numbers it (host slot in the top byte).
 	pub id:      u64,
+	/// Its host's slot.
+	pub host:    HostId,
+	/// Its id at its daemon.
+	pub native:  u64,
 	/// What its header shows.
 	pub title:   String,
 	/// Its working directory.
@@ -133,10 +145,15 @@ pub struct StartPane {
 	pub cols:    usize,
 	/// Its grid.
 	pub rows:    usize,
+	/// Its program's exit status, if it exited.
+	pub exited:  Option<i32>,
 	/// [`stencil_term::Screen::save`].
 	pub screen:  Vec<u8>,
 	/// [`stencil_term::Screen::save_history`].
 	pub history: Vec<u8>,
+	/// Its daemon, when that saves panes whole: the start's screen and
+	/// scrollback come from it instead.
+	pub daemon:  Option<crate::daemon::client::Client>,
 }
 
 /// What a recording under way reports (the view's `state`).
@@ -179,6 +196,8 @@ struct Active {
 	tx:     flume::Sender<Entry>,
 	counts: Arc<Counts>,
 	writer: JoinHandle<io::Result<()>>,
+	/// The thread replacing the start's panes with their daemons' saves.
+	saver:  JoinHandle<io::Result<()>>,
 	/// `meta.json` as written at the start, which [`stop`] completes.
 	meta:   Value,
 }
@@ -234,18 +253,13 @@ pub fn start(dir: &Path, start: Start) -> Result<(), RecordError> {
 			source: io::Error::new(io::ErrorKind::AlreadyExists, "a recording is there already"),
 		});
 	}
-	// Ids as strings: a remote host's slot sits in the top byte, past what
-	// JavaScript numbers hold exactly.
-	let panes: Vec<Value> = start
-		.panes
-		.iter()
-		.map(|p| json!({ "id": p.id.to_string(), "title": p.title, "cwd": p.cwd, "cols": p.cols, "rows": p.rows }))
-		.collect();
+	// The mirrors now, which the saver replaces with their daemons' saves.
 	for pane in &start.panes {
 		write(starts.join(format!("{}.screen", pane.id)), &pane.screen)?;
 		write(starts.join(format!("{}.history", pane.id)), &pane.history)?;
 	}
-	write(starts.join("panes.json"), &pretty(&json!(panes)))?;
+	let listed: Vec<Value> = start.panes.iter().map(|p| pane_json(p, None)).collect();
+	write(starts.join("panes.json"), &pretty(&json!(listed)))?;
 	write(dir.join("hosts.json"), &pretty(&json!(start.hosts)))?;
 	let meta = json!({
 		"format": FORMAT,
@@ -272,6 +286,10 @@ pub fn start(dir: &Path, start: Start) -> Result<(), RecordError> {
 	let writer = stencil_thread::Builder::new("tern-record", stencil_thread::Qos::Utility)
 		.spawn(move || write_out(&rx, frames, input, local))
 		.map_err(RecordError::Thread)?;
+	let panes = start.panes;
+	let saver = stencil_thread::Builder::new("tern-record-start", stencil_thread::Qos::Utility)
+		.spawn(move || save_whole(&starts, panes))
+		.map_err(RecordError::Thread)?;
 	let taps = tx.clone();
 	let tapped = Arc::clone(&counts);
 	tap::install(Some(Box::new(move |tap: Tap| {
@@ -279,7 +297,7 @@ pub fn start(dir: &Path, start: Start) -> Result<(), RecordError> {
 		tapped.inputs.fetch_add(1, Ordering::Relaxed);
 		let _ = taps.send(Entry::Input(input_line(t, &tap).to_string()));
 	})));
-	*active = Some(Active { dir: dir.to_path_buf(), start: begun, tx, counts, writer, meta });
+	*active = Some(Active { dir: dir.to_path_buf(), start: begun, tx, counts, writer, saver, meta });
 	ON.store(true, Ordering::Release);
 	tracing::info!(dir = %dir.display(), "recording started");
 	Ok(())
@@ -294,12 +312,20 @@ pub fn start(dir: &Path, start: Start) -> Result<(), RecordError> {
 pub fn stop() -> Result<PathBuf, RecordError> {
 	ON.store(false, Ordering::Release);
 	tap::install(None);
-	let Some(Active { dir, start, tx, counts, writer, mut meta }) = ACTIVE.write().take() else {
+	let Some(Active { dir, start, tx, counts, writer, saver, mut meta }) = ACTIVE.write().take()
+	else {
 		return Err(RecordError::Idle);
 	};
 	drop(tx);
-	let written = writer.join().unwrap_or_else(|_| Err(io::Error::other("the writer panicked")));
-	written.map_err(|source| RecordError::Write { path: dir.clone(), source })?;
+	let joined = |thread: JoinHandle<io::Result<()>>| {
+		thread
+			.join()
+			.unwrap_or_else(|_| Err(io::Error::other("a recording thread panicked")))
+	};
+	let (saved, written) = (joined(saver), joined(writer));
+	saved
+		.and(written)
+		.map_err(|source| RecordError::Write { path: dir.clone(), source })?;
 	meta["stopped"] = json!(jiff::Timestamp::now().to_string());
 	meta["ms"] = json!(micros(start, Instant::now()) / 1000);
 	meta["frames"] = json!(counts.frames.load(Ordering::Relaxed));
@@ -324,18 +350,56 @@ pub fn status() -> Option<Status> {
 	})
 }
 
-/// Records reply `reply` that client `client`'s daemon sent.
+/// Records reply `reply` that client `client`'s daemon sent (but the
+/// recording's own pane saves, which `start/` holds).
 pub fn reply(client: u64, reply: &Reply) {
-	if ON.load(Ordering::Acquire) {
+	if ON.load(Ordering::Acquire) && !matches!(reply, Reply::PaneSaved { .. }) {
 		frame(client, false, reply.encode());
 	}
 }
 
-/// Records request `request` that client `client` sent its daemon.
+/// Records request `request` that client `client` sent its daemon (but the
+/// recording's own pane saves).
 pub fn request(client: u64, request: &Request) {
-	if ON.load(Ordering::Acquire) {
+	if ON.load(Ordering::Acquire) && !matches!(request, Request::PaneSave { .. }) {
 		frame(client, true, request.encode());
 	}
+}
+
+/// `start/panes.json`'s entry for `pane`, saved by its daemon as `saved`
+/// says, else as the window held it.
+fn pane_json(pane: &StartPane, saved: Option<&crate::daemon::client::SavedPane>) -> Value {
+	let (cols, rows, exited) = saved.map_or((pane.cols, pane.rows, pane.exited), |s| {
+		(usize::from(s.cols), usize::from(s.rows), s.exited)
+	});
+	json!({
+		"id": pane.id.to_string(), "host": pane.host, "native": pane.native.to_string(),
+		"title": pane.title, "cwd": pane.cwd, "cols": cols, "rows": rows, "exited": exited,
+		"keep_open": saved.is_some_and(|s| s.keep_open),
+		"saved": if saved.is_some() { "daemon" } else { "window" },
+	})
+}
+
+/// The saver thread: has each pane's daemon, where it can, save the pane
+/// whole into `starts`, then lists them all in `panes.json`.
+fn save_whole(starts: &Path, panes: Vec<StartPane>) -> io::Result<()> {
+	let mut listed = Vec::with_capacity(panes.len());
+	for pane in &panes {
+		let saved = pane.daemon.as_ref().and_then(|daemon| {
+			daemon
+				.pane_save(pane.native)
+				.inspect_err(
+					|error| tracing::warn!(pane = pane.id, %error, "recording: pane not saved"),
+				)
+				.ok()
+		});
+		if let Some(saved) = &saved {
+			fs::write(starts.join(format!("{}.screen", pane.id)), &saved.screen)?;
+			fs::write(starts.join(format!("{}.history", pane.id)), &saved.history)?;
+		}
+		listed.push(pane_json(pane, saved.as_ref()));
+	}
+	fs::write(starts.join("panes.json"), pretty(&json!(listed)))
 }
 
 /// Records a sample of host `host`'s meters.
@@ -430,7 +494,9 @@ fn pretty(value: &Value) -> Vec<u8> {
 /// `input.jsonl`'s line for `tap`, `t` µs into the recording.
 fn input_line(t: u64, tap: &Tap) -> Value {
 	let mut line = match &tap.what {
-		Tapped::Resized { w, h, scale } => json!({ "kind": "resized", "w": w, "h": h, "scale": scale }),
+		Tapped::Resized { w, h, scale } => {
+			json!({ "kind": "resized", "w": w, "h": h, "scale": scale })
+		},
 		Tapped::Event { event, injected } => {
 			let mut line = event_json(event);
 			line["injected"] = json!(injected);
@@ -499,7 +565,9 @@ fn event_json(event: &Event) -> Value {
 			"chars": chars, "mods": mods(m), "repeat": repeat, "down": down,
 		}),
 		Event::Text(text) => json!({ "kind": "text", "text": text }),
-		Event::Preedit { text, cursor } => json!({ "kind": "preedit", "text": text, "cursor": cursor }),
+		Event::Preedit { text, cursor } => {
+			json!({ "kind": "preedit", "text": text, "cursor": cursor })
+		},
 		Event::Command(command) => json!({ "kind": "command", "command": debug(command) }),
 		Event::SelectText { anchor, focus } => {
 			json!({ "kind": "select-text", "anchor": anchor, "focus": focus })

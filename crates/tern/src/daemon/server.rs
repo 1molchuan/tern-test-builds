@@ -3274,6 +3274,24 @@ impl Daemon {
 				};
 				self.send(from, &reply);
 			},
+			Request::PaneSave { id, pane } => {
+				let reply = match self.panes.get(&pane) {
+					Some(p) => {
+						let screen = p.term.screen();
+						Reply::PaneSaved {
+							id,
+							cols: screen.cols(),
+							rows: screen.rows(),
+							exited: p.exited,
+							keep_open: p.keep_open,
+							screen: Bytes::from(screen.save()),
+							history: Bytes::from(screen.save_history()),
+						}
+					},
+					None => Reply::Error { id, error: String::from(NO_PANE) },
+				};
+				self.send(from, &reply);
+			},
 			Request::Key { pane, key, mods } => {
 				if let (Some(p), Some(key)) = (self.panes.get_mut(&pane), wire::key_named(&key)) {
 					let _ = p.term.press(key, mods);
@@ -4916,6 +4934,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Process { .. } => "process",
 		Request::Put { .. } => "put",
 		Request::Capture { .. } => "capture",
+		Request::PaneSave { .. } => "pane_save",
 		Request::Key { .. } => "key",
 		Request::Mouse { .. } => "mouse",
 		Request::Paste { .. } => "paste",

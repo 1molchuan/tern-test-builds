@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- Added session replay capability for performance benchmarking: `tern` now supports capturing full pane state snapshots (including scrollback) via protocol version 60 and replaying them for analysis
 - **Frame rate limit** (Settings › Advanced › Rendering › Frame rate): cap Tern at 120, 60 or 30 frames a second to use less power on fast displays
 - `tern record` records your window's session (every tab and pane, what each host sends, your scrolls, clicks and keys) into a folder until `tern record stop`, so a slowdown you hit can be played back and measured; it holds every key typed, passwords included
 - Close empty sessions (Settings › Sessions › Closing): a session closes once its last tab closes or moves away, instead of staying in the list with no tabs

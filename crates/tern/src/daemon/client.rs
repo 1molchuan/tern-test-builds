@@ -90,6 +90,27 @@ const UPGRADE: Duration = Duration::from_secs(10);
 /// How long the daemon gets to answer a question ([`Client::inspect`],
 /// [`Client::process`], [`Client::capture`]).
 const QUERY: Duration = Duration::from_secs(10);
+/// How long a daemon may take to save a pane ([`Client::pane_save`]): its
+/// whole scrollback, over a network link too.
+const SAVE_WAIT: Duration = Duration::from_mins(1);
+
+/// A pane as its daemon keeps it ([`Client::pane_save`]).
+#[derive(Debug)]
+pub struct SavedPane {
+	/// Its grid.
+	pub cols:      u16,
+	/// Its rows.
+	pub rows:      u16,
+	/// Its program's exit status, if it exited.
+	pub exited:    Option<i32>,
+	/// It stays after its program exits.
+	pub keep_open: bool,
+	/// Its screen (`stencil_term::Screen::save`).
+	pub screen:    Bytes,
+	/// Its whole scrollback (`stencil_term::Screen::save_history`).
+	pub history:   Bytes,
+}
+
 /// How long a restarting daemon gets to see the windows it told leave
 /// ([`wire::RESTART_WAIT`] at most) and hand itself over
 /// ([`Client::restart`]).
@@ -461,6 +482,11 @@ pub(super) trait Transport: Send + Sync {
 	}
 	/// Ends the connection; the daemon keeps every program running.
 	fn close(&self);
+	/// Whether a daemon answers what it sends: not a replayed recording's
+	/// ([`Silent`]), whose questions fail at once.
+	fn answers(&self) -> bool {
+		true
+	}
 	/// The smoothed round-trip time to the daemon, over a network.
 	fn rtt(&self) -> Option<Duration>;
 	/// Has a network link that is [`LinkState::Stalled`] or
@@ -476,6 +502,24 @@ pub(super) trait Transport: Send + Sync {
 	/// or when it cannot start.
 	#[cfg(not(target_arch = "wasm32"))]
 	fn page_proxy(&self) -> Option<crate::daemon::remote::PageProxy> {
+		None
+	}
+}
+
+/// No daemon: a replayed recording's client ([`Client::replaying`]), whose
+/// requests go nowhere.
+struct Silent;
+
+impl Transport for Silent {
+	fn send(&self, _: &Request) {}
+
+	fn close(&self) {}
+
+	fn answers(&self) -> bool {
+		false
+	}
+
+	fn rtt(&self) -> Option<Duration> {
 		None
 	}
 }
@@ -2120,6 +2164,7 @@ impl Shared {
 			| Reply::Process { id, .. }
 			| Reply::Put { id, .. }
 			| Reply::Capture { id, .. }
+			| Reply::PaneSaved { id, .. }
 			| Reply::Waited { id, .. }
 			| Reply::Error { id, .. }
 			| Reply::Browser { id, .. }
@@ -3050,6 +3095,41 @@ impl Client {
 		self.shared.recording
 	}
 
+	/// The daemon's protocol level, as its last welcome said.
+	pub fn level(&self) -> u32 {
+		self.shared.level.load(Ordering::Relaxed)
+	}
+
+	/// A client of no daemon, of protocol level `level`, whose replies are
+	/// what [`Client::replay`] gives it: a `tern record` recording played
+	/// back (`session-replay`). What it sends goes nowhere.
+	pub fn replaying(level: u32) -> Self {
+		let shared = Arc::new(Shared::new(Box::new(Silent)));
+		shared.welcomed(1, level, None);
+		Self { shared }
+	}
+
+	/// Takes `reply` as though the daemon sent it ([`Client::replaying`]).
+	pub fn replay(&self, reply: Reply) {
+		self.shared.apply(reply);
+		self.shared.wake();
+	}
+
+	/// Pane `pane`'s screen and whole scrollback as the daemon keeps them
+	/// ([`Request::PaneSave`], a daemon from [`wire::SAVE_LEVEL`] on).
+	///
+	/// # Errors
+	/// When there is no such pane, the daemon does not answer within
+	/// [`SAVE_WAIT`] or the connection drops.
+	pub fn pane_save(&self, pane: u64) -> io::Result<SavedPane> {
+		match self.ask(|id| Request::PaneSave { id, pane }, Some(SAVE_WAIT))? {
+			Reply::PaneSaved { cols, rows, exited, keep_open, screen, history, .. } => {
+				Ok(SavedPane { cols, rows, exited, keep_open, screen, history })
+			},
+			_ => Err(unexpected()),
+		}
+	}
+
 	/// Routes wakes to a consumer that drains every queue.
 	pub fn set_wake(&self, wake: stencil_thread::Wake) {
 		*self.shared.wakes.lock() = Some(WakeRoute::Plain(wake));
@@ -3805,6 +3885,12 @@ impl Client {
 		timeout: Option<Duration>,
 	) -> io::Result<Option<Reply>> {
 		let _span = tracing::debug_span!("daemon_round_trip").entered();
+		if !self.shared.transport.answers() {
+			return Err(io::Error::new(
+				io::ErrorKind::Unsupported,
+				"a replayed recording answers nothing",
+			));
+		}
 		let id = self.shared.next_query.fetch_add(1, Ordering::Relaxed);
 		let (tx, rx) = flume::unbounded();
 		self.shared.answers.lock().insert(id, tx);

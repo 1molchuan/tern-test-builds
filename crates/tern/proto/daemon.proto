@@ -759,6 +759,13 @@ message Request {
     string row = 3;
     string act = 4;
   }
+  // Pane `pane`'s screen and whole scrollback as the daemon keeps them
+  // (level 60), answered by `Reply.PaneSaved` (`tern record` starts from
+  // them). A window sends it only to daemons at level 60 or later.
+  message PaneSave {
+    uint64 id = 1;
+    uint64 pane = 2;
+  }
 
   oneof kind {
     Hello hello = 1;
@@ -857,6 +864,8 @@ message Request {
     SharedHosts shared_hosts = 70;
     // Level 59.
     WidgetAction widget_action = 72;
+    // Level 60.
+    PaneSave pane_save = 73;
   }
   // 71: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
   reserved 23, 29, 71;
@@ -1258,6 +1267,18 @@ message Reply {
     uint64 id = 1;
     string error = 2;
   }
+  // The answer to `Request.PaneSave`: the pane's grid, its program's exit
+  // status if it exited, whether it stays open, its screen
+  // (`stencil.term.Screen`) and its whole scrollback (`stencil.term.History`).
+  message PaneSaved {
+    uint64 id = 1;
+    uint32 cols = 2;
+    uint32 rows = 3;
+    optional sint32 exited = 4;
+    bool keep_open = 5;
+    bytes screen = 6;
+    bytes history = 7;
+  }
   // What a Files tree session (`Request.Fs`) reports.
   message Fs {
     uint64 id = 1;
@@ -1629,6 +1650,8 @@ message Reply {
     Widgets widgets = 57;
     // Level 54.
     SharedHosts shared_hosts = 58;
+    // Level 60.
+    PaneSaved pane_saved = 60;
   }
   // 59: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
   reserved 17, 21, 59;

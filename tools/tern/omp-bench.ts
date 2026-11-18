@@ -5,7 +5,8 @@
 //   bun tools/tern/omp-bench.ts capture [--tern CMD] [--bin PATH] [--omp CMD] [--replies N] [--size WxH] [--out DIR] [--keep]
 //   bun tools/tern/omp-bench.ts record [--bin PATH] [--omp CMD] [--replies N] [--keep] SESSION...
 //   bun tools/tern/omp-bench.ts scenario [--from DIR] [--seed N] [--steps N] [--panes-per-tab N] [--mission-control] [--out FILE]
-//   bun tools/tern/omp-bench.ts run [--live] [--profile] [--bin PATH] [--scenario FILE]
+//   bun tools/tern/omp-bench.ts replay DIR [--out FILE]
+//   bun tools/tern/omp-bench.ts run [--live] [--profile] [--bin PATH] [--scenario FILE] [--settings FILE]
 //
 // capture takes the Tern you run as it is now, through its CLI (--tern, default the Tern whose
 // pane runs this, else `tern`): the shown session's tabs with their splits and ratios (`tern ls
@@ -43,8 +44,21 @@
 // --mission-control also opens Mission Control a few times (`peek mission`) and closes it again.
 // crates/tern/bench/omp/grid.txt is `--panes-per-tab 6`, mission.txt `--mission-control`.
 //
-// run plays bench.txt (--scenario FILE: another) in a Tern (--bin, default
-// target/release/tern) on a private daemon with default settings and prints the frame timing
+// replay turns a `tern record` recording DIR into a scenario (DIR/replay.txt, --out FILE:
+// elsewhere) and, beside it, its window's settings (replay.settings.json): at the recorded
+// window size, `session-replay DIR` attaches its hosts as they started and plays their
+// daemons' replies on the document clock (crates/tern/src/view/replay.rs), and, timed from
+// `perf on`, the input the window took plays at its times: pointer moves, presses, wheel
+// scrolls with their phases, keys and typed text, focus, appearance and resizes.
+// crates/tern/bench/session/ is a recording made so (session.tar.xz: 19 panes in 6 tabs, omp
+// chats streaming, tab switches and scrolls; run unpacks it into target/bench/session/ first)
+// and its replay.txt, `replay target/bench/session --out crates/tern/bench/session/replay.txt`.
+//
+// run plays crates/tern/bench/session/replay.txt (--scenario FILE: another, such as
+// crates/tern/bench/omp/bench.txt) in a Tern (--bin, default target/release/tern) on a private
+// daemon with the settings beside the scenario (its .settings.json; --settings FILE: those;
+// else the defaults), unpacking the recording a replay plays when it is missing and its
+// archive sits beside the scenario, and prints the frame timing
 // (`perf`; the whole summary goes to target/bench/), fragment and side render counts included:
 // headless by default (`tern serve`: CPU phases of offscreen frames on a
 // virtual 120 Hz clock, so runs draw nearly the same frames) or, with --live, in a window (GPU
@@ -55,12 +69,14 @@
 // functions of Tern's own code found running most often.
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import type { Subprocess } from 'bun';
-import { type Call, copyBlobs, cutAt, field, type Recipe, type Reply, record, recorded, ROOT, SCRATCH, TERN_DIR, type Tools, trim } from './omp-rig';
+import { type Call, copyBlobs, cutAt, field, quote, type Recipe, type Reply, record, recorded, ROOT, SCRATCH, TERN_DIR, type Tools, trim } from './omp-rig';
 
 const BENCH = join(TERN_DIR, 'bench', 'omp');
 const SCENARIO = join(BENCH, 'bench.txt');
+/** The scenario `run` plays by default: the recorded session's replay. */
+const SESSION = join(TERN_DIR, 'bench', 'session', 'replay.txt');
 const CAPTURE = join(ROOT, 'target', 'bench', 'capture');
 /** What a turn cut mid-way types to go on. */
 const PROMPT = 'Continue from where you left off.';
@@ -831,6 +847,215 @@ function scenario() {
    writeScenario(from ? captureLayout(from) : benchLayout(perTab), file, walk, flags.join(' '));
 }
 
+/** Held modifiers as a recording's `input.jsonl` spells them. */
+type Mods = Record<string, boolean> | undefined;
+
+/** An event of a recording's `input.jsonl` (crates/tern/src/record.rs), as far as the replay reads it. */
+interface Input {
+   t: number;
+   kind: string;
+   pos?: [number, number];
+   button?: string;
+   dx?: number;
+   dy?: number;
+   precise?: boolean;
+   phase?: string;
+   momentum?: string;
+   mods?: Mods;
+   key?: string;
+   code?: string;
+   down?: boolean;
+   text?: string;
+   on?: boolean;
+   dark?: boolean;
+   w?: number;
+   h?: number;
+   scale?: number;
+}
+
+/** The scenario words for held modifiers `mods`, as `wheel` takes them. */
+function modWords(mods: Mods) {
+   const words = [];
+   if (mods?.secondary) words.push('ctrl');
+   if (mods?.primary) words.push('meta');
+   if (mods?.alt) words.push('alt');
+   if (mods?.shift) words.push('shift');
+   return words.map(w => ` ${w}`).join('');
+}
+
+/** Modifier keys by their `code`, as a combo names them. */
+const MODIFIER_KEYS: Record<string, string> = {
+   ShiftLeft: 'Shift',
+   ShiftRight: 'Shift',
+   ControlLeft: 'Control',
+   ControlRight: 'Control',
+   AltLeft: 'Alt',
+   AltRight: 'AltRight',
+   MetaLeft: 'Meta',
+   MetaRight: 'Meta',
+};
+/** Named keys by their `Key` debug text, as a combo names them. */
+const NAMED_KEYS: Record<string, string> = {
+   Enter: 'Enter',
+   Escape: 'Escape',
+   Tab: 'Tab',
+   Backspace: 'Backspace',
+   Delete: 'Delete',
+   Left: 'ArrowLeft',
+   Right: 'ArrowRight',
+   Up: 'ArrowUp',
+   Down: 'ArrowDown',
+   Home: 'Home',
+   End: 'End',
+   PageUp: 'PageUp',
+   PageDown: 'PageDown',
+   Space: 'Space',
+};
+
+/** A `Key` debug text's character (`Char('a')`, `Char('\'')`, `Char('\u{1b}')`). */
+function keyChar(key: string) {
+   const m = /^Char\('(.*)'\)$/.exec(key);
+   if (!m?.[1]) return undefined;
+   const body = m[1];
+   const code = /^\\u\{([0-9a-f]+)\}$/.exec(body);
+   if (code?.[1]) return String.fromCodePoint(Number.parseInt(code[1], 16));
+   const escaped: Record<string, string> = { "\\'": "'", '\\"': '"', '\\\\': '\\', '\\n': '\n', '\\t': '\t', '\\r': '\r', '\\0': '\0' };
+   return escaped[body] ?? body;
+}
+
+/**
+ * Key event `e` as a `keydown`/`keyup` combo; `undefined` for a character typed with no
+ * shortcut modifier (its `text` event types it) and for keys a combo cannot name.
+ */
+function keyCombo(e: Input) {
+   const modifier = MODIFIER_KEYS[e.code ?? ''];
+   if (modifier) return modifier;
+   const ch = keyChar(e.key ?? '');
+   const shortcut = e.mods?.primary || e.mods?.secondary || e.mods?.alt;
+   const name = ch === undefined ? NAMED_KEYS[e.key ?? ''] : shortcut && ch.trim() ? ch : undefined;
+   const fn = /^F\((\d+)\)$/.exec(e.key ?? '')?.[1];
+   const key = name ?? (fn ? `F${fn}` : undefined);
+   if (!key) return undefined;
+   const mods = [e.mods?.primary && 'Meta', e.mods?.secondary && 'Control', e.mods?.alt && (e.mods?.alt_right ? 'AltRight' : 'Alt'), e.mods?.shift && ch === undefined && 'Shift'];
+   return [...mods.filter(Boolean), key].join('+');
+}
+
+/** Input event `e` as scenario lines; `undefined` for a kind the scenario has no line for. */
+function inputLines(e: Input, held: Set<string>): string[] | undefined {
+   const [x, y] = (e.pos ?? [0, 0]).map(v => Math.round(v * 100) / 100);
+   const phase = (p: string | undefined) => (p && p !== 'None' ? p.toLowerCase() : undefined);
+   switch (e.kind) {
+      case 'pointer-move':
+         return [`move ${x} ${y}`];
+      case 'pointer-down':
+         // Other buttons play as a click when they come up.
+         if (e.button === 'Primary') return [`down ${x} ${y}`];
+         held.add(e.button ?? '');
+         return [];
+      case 'pointer-up':
+         if (e.button === 'Primary') return [`up ${x} ${y}`];
+         if (!held.delete(e.button ?? '')) return [];
+         return [`click ${x} ${y} ${e.button === 'Secondary' ? 'right' : 'middle'}`];
+      case 'scroll': {
+         const p = phase(e.phase);
+         const m = phase(e.momentum);
+         return [`wheel ${e.dx} ${e.dy}${modWords(e.mods)}${p ? ` phase ${p}` : ''}${m ? ` momentum ${m}` : ''}${e.precise ? '' : ' lines'}`];
+      }
+      case 'key': {
+         const combo = keyCombo(e);
+         return combo ? [`${e.down ? 'keydown' : 'keyup'} ${combo}`] : [];
+      }
+      case 'text':
+         return [`type ${quote(e.text ?? '')}`];
+      case 'preedit':
+         return [`preedit ${quote(e.text ?? '')}`];
+      case 'window-focus':
+         return [`window-focus ${e.on ? 'on' : 'off'}`];
+      case 'appearance':
+         return [`appearance ${e.dark ? 'dark' : 'light'}`];
+      case 'resized':
+         return [`size ${e.w} ${e.h} ${e.scale}`];
+      default:
+         return undefined;
+   }
+}
+
+/**
+ * Unpacks the recording replay scenario `scenario` plays (`session-replay "DIR"`, DIR from the
+ * crate) when DIR holds none, from DIR's archive beside the scenario (`<name of DIR>.tar.xz`).
+ */
+function unpack(scenario: string) {
+   const given = /^session-replay "(.+)"$/m.exec(readFileSync(scenario, 'utf8'))?.[1];
+   if (!given) return;
+   const dir = resolve(TERN_DIR, given);
+   const archive = join(dirname(scenario), `${basename(dir)}.tar.xz`);
+   if (existsSync(join(dir, 'meta.json')) || !existsSync(archive)) return;
+   mkdirSync(dirname(dir), { recursive: true });
+   const untar = Bun.spawnSync(['tar', '-xJf', archive, '-C', dirname(dir)], { stderr: 'pipe' });
+   if (untar.exitCode !== 0) throw new Error(`tar -xJf ${archive}: ${untar.stderr.toString().trim()}`);
+   console.log(`unpacked ${relative(ROOT, archive)} into ${relative(ROOT, dir)}`);
+}
+
+/** When the last daemon reply of recording `dir`'s `frames.bin` came (ms since the start). */
+function lastReply(dir: string) {
+   const bin = new Uint8Array(readFileSync(join(dir, 'frames.bin')));
+   const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+   let last = 0;
+   for (let at = 4; at + 21 <= bin.length; at += 21 + view.getUint32(at + 17, true)) {
+      if (bin[at + 16] === 0) last = Number(view.getBigUint64(at, true)) / 1000;
+   }
+   return last;
+}
+
+function writeReplay() {
+   const given = args.find(arg => !arg.startsWith('--') && args[args.indexOf(arg) - 1] !== '--out');
+   if (!given) throw new Error('replay takes a `tern record` recording directory');
+   const dir = resolve(given);
+   const file = resolve(option('--out', join(dir, 'replay.txt')));
+   const meta: unknown = JSON.parse(readFileSync(join(dir, 'meta.json'), 'utf8'));
+   const window = field(meta, 'window');
+   const [w, h] = list(field(window, 'viewport'));
+   const scale = Number(field(window, 'scale') ?? 1);
+   const settings = file.replace(/\.txt$/, '.settings.json');
+   writeFileSync(settings, `${JSON.stringify(field(window, 'settings') ?? {}, null, 2)}\n`);
+   const events: Input[] = readFileSync(join(dir, 'input.jsonl'), 'utf8')
+      .split('\n')
+      .filter(line => line.trim() !== '')
+      .map(line => JSON.parse(line));
+   const shown = relative(ROOT, file);
+   const flags = file === join(dir, 'replay.txt') ? '' : ` --out ${shown}`;
+   const out = [
+      `# Generated by \`bun tools/tern/omp-bench.ts replay ${relative(ROOT, dir)}${flags}\`: the recording's`,
+      `# hosts and their replies, then its ${events.length} input events at their times. Run it with`,
+      `# \`bun tools/tern/omp-bench.ts run --scenario ${shown}\` (its settings: ${basename(settings)}).`,
+      'ready',
+      `size ${w} ${h} ${scale}`,
+      // From the crate, where Tern runs.
+      `session-replay ${quote(relative(TERN_DIR, dir))}`,
+      'perf on',
+   ];
+   let clock = 0;
+   const skipped = new Map<string, number>();
+   const held = new Set<string>();
+   for (const e of events.sort((a, b) => a.t - b.t)) {
+      const lines = inputLines(e, held);
+      if (!lines) {
+         skipped.set(e.kind, (skipped.get(e.kind) ?? 0) + 1);
+         continue;
+      }
+      if (lines.length === 0) continue;
+      const at = e.t / 1000;
+      if (at - clock >= 0.1) out.push(`wait ${(at - clock).toFixed(1)}`);
+      clock = Math.max(clock, at);
+      out.push(...lines);
+   }
+   out.push(`wait ${Math.ceil(Math.max(0, lastReply(dir) - clock)) + 1000}`);
+   writeFileSync(file, `${out.join('\n')}\n`);
+   const left = [...skipped].map(([kind, n]) => `${n} ${kind}`).join(', ');
+   console.log(`${file}: ${out.length} lines over ${Math.round(clock / 1000)} s${left ? `; no scenario line for ${left}` : ''}`);
+   console.log(`run it: bun tools/tern/omp-bench.ts run --scenario ${shown}`);
+}
+
 /** The p50/p95/max of perf summary stat `stat`, as a table row's cells. */
 function cells(stat: unknown) {
    return ['p50', 'p95', 'max']
@@ -847,8 +1072,9 @@ async function runScenario() {
    // Absolute: Tern runs in the crate's directory.
    const bin = resolve(option('--bin', join(ROOT, 'target', 'release', 'tern')));
    if (!existsSync(bin)) throw new Error(`no ${bin}: build it first (cargo build --release -p stencil-tern) or pass --bin`);
-   const scenario = resolve(option('--scenario', SCENARIO));
-   if (!existsSync(scenario)) throw new Error(`no ${scenario}: run scenario first`);
+   const scenario = resolve(option('--scenario', SESSION));
+   if (!existsSync(scenario)) throw new Error(`no ${scenario}: run scenario or replay first`);
+   unpack(scenario);
    const dir = mkdtempSync(join(tmpdir(), 'tern-omp-bench-'));
    const control = join(dir, 'control.sock');
    const daemon = join(dir, 'daemon.sock');
@@ -856,6 +1082,12 @@ async function runScenario() {
    // their own); STENCIL_PERF would print reports to stderr mid-run.
    const { STENCIL_PERF: _printed, ...inherited } = process.env;
    const env = { ...inherited, TERN_DAEMON_SOCKET: daemon, TERN_CONFIG_DIR: join(dir, 'config') };
+   const beside = scenario.replace(/\.txt$/, '.settings.json');
+   const settings = option('--settings', existsSync(beside) ? beside : '');
+   if (settings) {
+      mkdirSync(join(dir, 'config'), { recursive: true });
+      cpSync(resolve(settings), join(dir, 'config', 'settings.json'));
+   }
    const launch = live ? [bin, '--control', control] : [bin, 'serve', '--control', control, '--out', join(dir, 'shots')];
    // Its stderr echoes every command; kept for a failure's report.
    const log = join(dir, 'tern.log');
@@ -932,5 +1164,6 @@ async function runScenario() {
 if (command === 'capture') await capture();
 else if (command === 'record') await recordSessions();
 else if (command === 'scenario') scenario();
+else if (command === 'replay') writeReplay();
 else if (command === 'run') await runScenario();
-else throw new Error('omp-bench takes capture, record SESSION..., scenario or run (see the header)');
+else throw new Error('omp-bench takes capture, record SESSION..., scenario, replay DIR or run (see the header)');
