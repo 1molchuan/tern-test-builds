@@ -2916,7 +2916,9 @@ pub(crate) fn repaint_overlay(doc: &mut Document, node: NodeId) -> bool {
 	let n = &doc.nodes[node];
 	if !n.style.cache.styled
 		|| n.is_text()
-		|| n.dirty.intersects(Dirty::STYLE | Dirty::CASCADE | Dirty::ANIMATED)
+		|| n
+			.dirty
+			.intersects(Dirty::STYLE | Dirty::CASCADE | Dirty::ANIMATED)
 		|| doc.styles_pending(node)
 		|| (!doc.styles.hiding.is_empty() && hidden_boundary(&doc.nodes, node))
 	{
@@ -2937,10 +2939,12 @@ pub(crate) fn repaint_overlay(doc: &mut Document, node: NodeId) -> bool {
 	for_each_longhand(&candidates, |p| safe &= eligible(p));
 	// A registered filter may read arbitrary style values to decide whether
 	// it needs a layer. Leave those effects to the full cascade.
-	let filters = [Property::Filter, Property::BackdropFilter].into_iter().any(|p| {
-		matches!(n.style.computed.get(p), Value::Filters(filters)
+	let filters = [Property::Filter, Property::BackdropFilter]
+		.into_iter()
+		.any(|p| {
+			matches!(n.style.computed.get(p), Value::Filters(filters)
 			if filters.iter().any(|f| matches!(f, css::FilterFn::Registered { .. })))
-	});
+		});
 	if !safe || filters {
 		return false;
 	}
@@ -2952,7 +2956,11 @@ pub(crate) fn repaint_overlay(doc: &mut Document, node: NodeId) -> bool {
 			.iter()
 			.find_map(|(p, value)| (*p == Property::Opacity).then_some(value))
 			.unwrap_or_else(|| n.style.base.get(Property::Opacity));
-		let after = if let Value::Number(n) = effective { *n } else { 1.0 };
+		let after = if let Value::Number(n) = effective {
+			*n
+		} else {
+			1.0
+		};
 		(before < 1.0) != (after < 1.0)
 	}) {
 		return false;

@@ -316,7 +316,12 @@ pub(super) fn sync(doc: &mut Document, frame: u64) {
 	}
 	let mut next = std::mem::take(&mut p.next);
 	next.clear();
-	next.extend(doc.anim.running().iter().filter_map(|&n| Source::css(doc, n)));
+	next.extend(
+		doc.anim
+			.running()
+			.iter()
+			.filter_map(|&n| Source::css(doc, n)),
+	);
 	crate::extension::visit_timed_paint(doc, |node, anchor| {
 		next.push(Source { node, kind: Motion::Text { anchor } });
 	});
@@ -354,7 +359,8 @@ pub(super) fn sync(doc: &mut Document, frame: u64) {
 	if p.assessed != Some(key) || p.sources != next {
 		let mut groups = std::mem::take(&mut p.groups);
 		assess_groups(doc, &p, &next, &mut groups);
-		p.loads.retain(|root, _| groups.iter().any(|g| g.root == *root));
+		p.loads
+			.retain(|root, _| groups.iter().any(|g| g.root == *root));
 		p.groups = groups;
 		p.index_groups();
 		p.assessed = Some(key);
@@ -564,12 +570,7 @@ fn assess(doc: &Document, p: &Promotion, source: Source) -> Option<(NodeId, Opti
 /// Text and painters can move ink on each tick without a style or layout
 /// change. Find a shared box that already clips it, or an app root already
 /// containing it. The owner and the actual paint anchor may differ.
-fn clipping_holder(
-	doc: &Document,
-	p: &Promotion,
-	owner: NodeId,
-	anchor: NodeId,
-) -> Option<NodeId> {
+fn clipping_holder(doc: &Document, p: &Promotion, owner: NodeId, anchor: NodeId) -> Option<NodeId> {
 	doc.inclusive_ancestors(owner).find(|&a| {
 		let n = doc.node(a);
 		n.layout.has_box

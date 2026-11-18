@@ -1839,8 +1839,7 @@ impl State {
 	fn ui_idle<A: 'static>(&self, ui: &Ui<A>, settled: &Settled) -> bool {
 		!ui.needs_flush()
 			&& self.quiet(ui)
-			&& ((settled.generation == ui.generation()
-				&& settled.placement == ui.placement_epoch())
+			&& ((settled.generation == ui.generation() && settled.placement == ui.placement_epoch())
 				|| self.still(ui, settled))
 	}
 
@@ -1873,9 +1872,10 @@ impl State {
 			&& (same_placement
 				|| (regions.map(|el| ui.layout_revision(el)) == settled.layout
 					&& regions.map(|el| fit_sight(ui, el)) == settled.sight
-					&& self.fitters.iter().all(|(id, when)| {
-						self.nodes.get(id).is_none_or(|m| m.fitted(ui, *when))
-					})))
+					&& self
+						.fitters
+						.iter()
+						.all(|(id, when)| self.nodes.get(id).is_none_or(|m| m.fitted(ui, *when)))))
 			&& spacing(ui, regions[0]) == self.spacing
 			&& !ui
 				.children(regions[2])
@@ -2781,7 +2781,11 @@ impl View {
 		if ui.items_pending(st.regions[0]) || st.fill.is_some() || !st.refit.is_empty() {
 			let now = ui.now;
 			let policy = ui.frame_policy();
-			ui.wake_at(policy.next_tick(stencil_ui::anim::AnimClass::Repaint, now).unwrap_or(now));
+			ui.wake_at(
+				policy
+					.next_tick(stencil_ui::anim::AnimClass::Repaint, now)
+					.unwrap_or(now),
+			);
 		}
 		changed
 	}
@@ -5666,10 +5670,7 @@ fn end_fill<A: HasUi>(cx: &mut Cx<'_, A>) {
 	}
 	cx.ui.animate(
 		main,
-		frames([
-			Frame::new().set(Property::Opacity, "0"),
-			Frame::new().set(Property::Opacity, "1"),
-		]),
+		frames([Frame::new().set(Property::Opacity, "0"), Frame::new().set(Property::Opacity, "1")]),
 		timing(FILL_FADE_MS, stencil_kit::motion::OUT, Fill::None),
 	);
 }

@@ -2752,7 +2752,13 @@ fn a_paced_view_fills_its_first_window_a_few_blocks_a_frame_unseen() {
 	let opacity = |pane: &mut Pane| {
 		pane.app.ui.flush();
 		let main = pane.region();
-		pane.app.ui.node(main).style().computed.number(Property::Opacity)
+		pane
+			.app
+			.ui
+			.node(main)
+			.style()
+			.computed
+			.number(Property::Opacity)
 	};
 	// Compared once the chat style's padding has eased in (~500 ms).
 	let settle = |pane: &mut Pane| {
@@ -2793,7 +2799,8 @@ fn a_paced_view_fills_its_first_window_a_few_blocks_a_frame_unseen() {
 /// mounts at once.
 #[test]
 fn a_returning_view_fills_a_window_it_holds_nothing_of_a_few_blocks_a_frame() {
-	let block = |i: usize| json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("block {i}")}});
+	let block =
+		|i: usize| json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("block {i}")}});
 	let open = |paced: bool| {
 		let mut pane = Pane::new();
 		pane.view.pace(paced);
@@ -2831,7 +2838,9 @@ fn a_returning_view_fills_a_window_it_holds_nothing_of_a_few_blocks_a_frame() {
 		}
 		assert!(!pane.app.ui.items_pending(main), "the jump's window mounted");
 		pane.hide(true);
-		let ops: Vec<Value> = (400..800).map(|i| json!(["add", format!("t{i}"), "main", null, block(i)])).collect();
+		let ops: Vec<Value> = (400..800)
+			.map(|i| json!(["add", format!("t{i}"), "main", null, block(i)]))
+			.collect();
 		pane.frame(Value::Array(ops));
 		pane.hide(false);
 		pane.sync();

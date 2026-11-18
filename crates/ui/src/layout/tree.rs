@@ -1110,9 +1110,11 @@ impl Tree<'_> {
 			|| nl.border != border
 			|| nl.padding != padding;
 		let hover = if changed && had_box {
-			self.doc.input.hover_move_end().and_then(|at| {
-				crate::paint::hover_bounds(self.doc, n).map(|before| (at, before))
-			})
+			self
+				.doc
+				.input
+				.hover_move_end()
+				.and_then(|at| crate::paint::hover_bounds(self.doc, n).map(|before| (at, before)))
 		} else {
 			None
 		};
@@ -1380,11 +1382,10 @@ impl Tree<'_> {
 		let origin = [quantize(a.layout.location.x), quantize(a.layout.location.y + shift)];
 		let fresh = std::mem::take(&mut a.fresh);
 		let old = ifcs.get(index);
-		let text_changed = old.is_none_or(|old| {
-			old.spans != a.spans || (fresh && old.paragraph != a.paragraph)
-		});
-		let reusable = !text_changed
-			&& old.is_some_and(|old| old.origin == origin && old.elements == a.elements);
+		let text_changed =
+			old.is_none_or(|old| old.spans != a.spans || (fresh && old.paragraph != a.paragraph));
+		let reusable =
+			!text_changed && old.is_some_and(|old| old.origin == origin && old.elements == a.elements);
 		let mut changed = false;
 		if !reusable {
 			let ifc =
@@ -2717,7 +2718,9 @@ fn geometry_pending(doc: &Document, viewport: [f32; 2]) -> bool {
 	let root = &doc.nodes[doc.root()];
 	doc.layout.viewport != viewport
 		|| root.layout.data.styled == 0
-		|| root.dirty.intersects(Dirty::LAYOUT | Dirty::LAYOUT_DESCENDANT)
+		|| root
+			.dirty
+			.intersects(Dirty::LAYOUT | Dirty::LAYOUT_DESCENDANT)
 }
 
 /// Tries to publish new text in its existing formatting context. The
@@ -2739,9 +2742,15 @@ fn swap_text(doc: &mut Document, node: NodeId) -> Option<NodeId> {
 		return None;
 	};
 	let paragraph =
-		doc.layout.anon.get_mut(key)?.replace_text(&mut doc.fonts, before, node, value)?;
+		doc.layout
+			.anon
+			.get_mut(key)?
+			.replace_text(&mut doc.fonts, before, node, value)?;
 	let layout = &mut doc.nodes[owner].layout;
-	let ifc = layout.inline.as_mut().unwrap_or_else(|| &mut layout.anonymous[index]);
+	let ifc = layout
+		.inline
+		.as_mut()
+		.unwrap_or_else(|| &mut layout.anonymous[index]);
 	ifc.paragraph = paragraph;
 	Some(owner)
 }
@@ -2929,7 +2938,11 @@ mod tests {
 		d.take_flush_times();
 		let boxes = d.layout_revision(dock);
 		let text = d.text_revision(dock);
-		let old = super::super::inline_layout(&d, node).unwrap().1.paragraph.clone();
+		let old = super::super::inline_layout(&d, node)
+			.unwrap()
+			.1
+			.paragraph
+			.clone();
 
 		d.set_text(clock, "12.4s");
 		assert!(d.needs_flush());

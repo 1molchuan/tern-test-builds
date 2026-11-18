@@ -218,7 +218,7 @@ pub struct PaintCx<'a> {
 #[derive(Default)]
 struct ListPaint {
 	/// The painter's output may depend on the exact clip view.
-	view: Cell<bool>,
+	view:  Cell<bool>,
 	/// An image came from a cache that requires the painter to touch it, or
 	/// there is no uploaded handle yet to track by version.
 	image: Cell<bool>,
@@ -228,7 +228,9 @@ impl PaintCx<'_> {
 	/// The renderer handle of a registered image, once uploaded.
 	pub fn image(&self, key: ImageKey) -> Option<gfx::ImageId> {
 		let id = self.doc.images.get(&key).and_then(|entry| entry.uploaded);
-		if id.is_none() && let Some(list) = self.list {
+		if id.is_none()
+			&& let Some(list) = self.list
+		{
 			list.image.set(true);
 		}
 		id
@@ -563,22 +565,22 @@ pub struct Raster {
 /// Caches reused across builds.
 #[derive(Default)]
 pub struct Caches {
-	masks:     MaskCache,
-	urls:      svg_image::UrlCache,
+	masks:        MaskCache,
+	urls:         svg_image::UrlCache,
 	/// SVG `text` boxes (user space) measured at their last paint.
-	texts:     FxHashMap<NodeId, gfx::Rect>,
+	texts:        FxHashMap<NodeId, gfx::Rect>,
 	/// User-space SVG geometry and its scale-aware preparation caches.
-	svg_paths: FxHashMap<NodeId, svg::CachedPath>,
+	svg_paths:    FxHashMap<NodeId, svg::CachedPath>,
 	/// Per transformed layer root: its raster at the last build.
-	raster:    FxHashMap<NodeId, Raster>,
-	glyphs:    Vec<gfx::GlyphInstance>,
+	raster:       FxHashMap<NodeId, Raster>,
+	glyphs:       Vec<gfx::GlyphInstance>,
 	/// The emitter's clip bookkeeping: pushed clips, enclosing layers and
 	/// the chain scratch.
 	clips:        emit::Clips,
 	/// Scene buffers for speculative lists that could not be kept.
 	list_scratch: emit::ListScratch,
 	/// Painters' retained sub-scenes ([`PaintCx::retained`]).
-	retained:  retained::Cache,
+	retained:     retained::Cache,
 }
 
 /// Builds a copied chunk can go without use before releasing its buffers.
@@ -1247,8 +1249,9 @@ fn update(doc: &Document, plan: &mut order::Plan, built: Option<Key>) -> Option<
 	let mut changed = doc.paint.order.changed.borrow_mut();
 	let key = plan_key(doc);
 	let replay = doc.paint.order.replay_slots.replace(false);
-	let span = tracing::trace_span!("paint_order", count = changed.len(), arm = tracing::field::Empty)
-		.entered();
+	let span =
+		tracing::trace_span!("paint_order", count = changed.len(), arm = tracing::field::Empty)
+			.entered();
 	match (built, key) {
 		(Some(built), Some(key)) if built == key => {
 			// A value slot moved nodes without a change the key sees.
@@ -1335,11 +1338,7 @@ fn shifted_fragments(doc: &Document, plan: &mut order::Plan) {
 		if let Some(list) = lists.get_mut(&node) {
 			list.stale = true;
 		}
-		stale_up(
-			&mut fragments,
-			&mut lists,
-			doc.ancestors(node).take_while(|&at| walked.insert(at)),
-		);
+		stale_up(&mut fragments, &mut lists, doc.ancestors(node).take_while(|&at| walked.insert(at)));
 	});
 	if !kept {
 		for state in fragments.values_mut() {
@@ -2024,10 +2023,14 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	doc.paint.fragment_results = results;
 	doc.paint_counts.recorded = doc.paint_counts.recorded.saturating_add(counts.recorded);
 	doc.paint_counts.reused = doc.paint_counts.reused.saturating_add(counts.reused);
-	doc.paint_counts.chunks_recorded =
-		doc.paint_counts.chunks_recorded.saturating_add(counts.chunks_recorded);
-	doc.paint_counts.chunks_reused =
-		doc.paint_counts.chunks_reused.saturating_add(counts.chunks_reused);
+	doc.paint_counts.chunks_recorded = doc
+		.paint_counts
+		.chunks_recorded
+		.saturating_add(counts.chunks_recorded);
+	doc.paint_counts.chunks_reused = doc
+		.paint_counts
+		.chunks_reused
+		.saturating_add(counts.chunks_reused);
 	if let Some(at) = wakes.iter().map(|&(_, at)| at).reduce(f64::min) {
 		doc.wake_for_motion(at);
 	}
@@ -2187,7 +2190,8 @@ mod tests {
 		impl crate::Painted for Image {
 			fn paint(&mut self, cx: &mut crate::PaintCx<'_>) {
 				if let Some(image) = cx.image(self.0) {
-					cx.scene.image(cx.content, gfx::Radii::ZERO, image, 1.0, gfx::Sampling::Linear);
+					cx.scene
+						.image(cx.content, gfx::Radii::ZERO, image, 1.0, gfx::Sampling::Linear);
 				}
 			}
 		}
@@ -2204,15 +2208,14 @@ mod tests {
 			bytes:  vec![0, 0, 0, 255],
 		});
 		assert!(
-			doc
-				.add_sheet(
-					"lists.css",
-					".strip{overflow:hidden;width:180px;height:30px;border-radius:7px}
+			doc.add_sheet(
+				"lists.css",
+				".strip{overflow:hidden;width:180px;height:30px;border-radius:7px}
 					.cell{height:10px;font:10px/10px sans-serif}
 					.cell:last-child{margin-top:100px}
 					.effect{position:relative;opacity:.7}",
-				)
-				.is_empty()
+			)
+			.is_empty()
 		);
 		for layered in [false, true] {
 			let strip = doc.create(Tag::Div);
