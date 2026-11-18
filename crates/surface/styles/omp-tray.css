@@ -211,6 +211,9 @@
 		[data-role='omp.tray.time'] {
 			margin-left: 0;
 		}
+		[data-role='omp.tray.time'] + [data-role='omp.tray.tools'] {
+			margin-left: -8px;
+		}
 		.sf-button {
 			flex: none;
 			height: 22px;
@@ -248,7 +251,7 @@
 				height: 13px;
 			}
 		}
-		[data-role='omp.tray.time'] + .sf-button {
+		:is([data-role='omp.tray.time'], [data-role='omp.tray.tools']) + .sf-button {
 			margin-left: 2px;
 		}
 	}
@@ -488,6 +491,33 @@
 			margin-left: 0;
 		}
 	}
+	/* an agent's tool count right after its elapsed, no gap (`32.8s/9` and a gear): the time's
+	   face and figures, the slash and the gear a step dimmer than the count; it never gives way,
+	   the name truncates first */
+	.sf-row[data-role='omp.tray.tools'] {
+		flex: none;
+		gap: 2px;
+		font: 11px/16px var(--tv-font, var(--mono));
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+		color: var(--t3);
+		> .sf-text {
+			font: inherit;
+			color: inherit;
+		}
+		.sf-t-dim {
+			color: var(--t4);
+		}
+		> .sf-icon,
+		> .sf-icon .ico {
+			width: 10px;
+			height: 10px;
+			color: var(--t4);
+		}
+	}
+	.sf-row[data-role='omp.tray.head'] > [data-role='omp.tray.time'] + [data-role='omp.tray.tools'] {
+		margin-left: -7px;
+	}
 
 	/* line 2: tool · what it does */
 	[data-role='omp.tray.doing'] {
@@ -510,7 +540,7 @@
 		color: var(--t3);
 	}
 
-	/* line 3: model (gives way first), stats */
+	/* line 3: the model takes the room and gives way first; the context share at the right */
 	.sf-row[data-role='omp.tray.meta'] {
 		flex: none;
 		gap: 8px;
@@ -520,7 +550,7 @@
 		color: var(--t3);
 	}
 	[data-role='omp.tray.model'] {
-		flex: 0 1 auto;
+		flex: 1 1 auto;
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -763,8 +793,8 @@
 		gap: 8px;
 		width: 100%;
 		height: 28px;
-		/* the elapsed and the index keep the line's end */
-		padding: 0 112px 0 13px;
+		/* the index keeps the line's end */
+		padding: 0 52px 0 13px;
 		background-color: transparent;
 		&:not([aria-selected='true']) {
 			display: none;
@@ -791,12 +821,16 @@
 		[data-role='omp.tray.id'] {
 			display: none;
 		}
+		/* the elapsed and the tool count after what it does, before the index */
 		[data-role='omp.tray.time'] {
-			position: absolute;
-			top: 0;
-			right: 52px;
+			order: 1;
+			margin-left: auto;
 			line-height: 28px;
-			margin-left: 0;
+		}
+		.sf-row[data-role='omp.tray.tools'] {
+			order: 1;
+			margin-left: -8px;
+			line-height: 28px;
 		}
 		/* a job: its glance's figure on the line, else nothing more */
 		.sf-row[data-role='omp.tray.glance'] {
