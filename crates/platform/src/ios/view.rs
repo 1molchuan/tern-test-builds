@@ -139,6 +139,10 @@ pub struct ViewIvars {
 	wake_queued: Arc<AtomicBool>,
 	/// The vsync clock; paused while no frame is requested.
 	link: RefCell<Option<Retained<CADisplayLink>>>,
+	/// User frame ceiling.
+	frame_gate: crate::FrameGate,
+	/// Full refresh rate of the screen the display link follows.
+	screen_hz: Cell<f64>,
 	/// The app asked for another frame.
 	frame_requested: Cell<bool>,
 	/// A frame skipped for want of a drawable draws when one comes back
@@ -261,6 +265,9 @@ define_class!(
 		fn did_move_to_window(&self) {
 			// SAFETY: forwarding the same selector to UIView.
 			let _: () = unsafe { msg_send![super(self), didMoveToWindow] };
+			if let Some(link) = self.ivars().link.borrow().as_ref() {
+				self.apply_frame_limit(link);
+			}
 			self.update_scale();
 			// SAFETY: `becomeFirstResponder` takes nothing and returns a BOOL.
 			let _: bool = unsafe { msg_send![self, becomeFirstResponder] };
@@ -1282,6 +1289,8 @@ impl StencilView {
 			queued: RefCell::new(Vec::new()),
 			wake_queued: Arc::new(AtomicBool::new(false)),
 			link: RefCell::new(None),
+			frame_gate: crate::FrameGate::default(),
+			screen_hz: Cell::new(60.0),
 			frame_requested: Cell::new(false),
 			awaiting_drawable: Cell::new(false),
 			timer: RefCell::new(None),
@@ -1623,6 +1632,39 @@ impl StencilView {
 	pub(crate) fn scale(&self) -> f64 {
 		// SAFETY: `contentScaleFactor` takes nothing and returns a `CGFloat`.
 		unsafe { msg_send![self, contentScaleFactor] }
+	}
+
+	/// Sets the user's frame ceiling and updates the preferred link range.
+	pub(crate) fn set_frame_limit(&self, hz: Option<f64>) {
+		let iv = self.ivars();
+		if iv.frame_gate.set_limit(hz)
+			&& let Some(link) = iv.link.borrow().as_ref()
+		{
+			self.apply_frame_limit(link);
+		}
+	}
+
+	/// Applies the preferred range without changing the frame gate: the
+	/// system may choose a different refresh than the link requests.
+	fn apply_frame_limit(&self, link: &CADisplayLink) {
+		let iv = self.ivars();
+		// SAFETY: UIView.window and UIWindow.screen take no arguments and
+		// return UIKit objects on the main thread.
+		let screen = unsafe {
+			let window: Option<Retained<uikit::UIWindow>> = msg_send![self, window];
+			window.map_or_else(uikit::main_screen, |window| msg_send![&*window, screen])
+		};
+		// SAFETY: UIScreen.maximumFramesPerSecond returns NSInteger.
+		let maximum: isize = unsafe { msg_send![&*screen, maximumFramesPerSecond] };
+		let hz = if maximum > 0 { maximum as f64 } else { 60.0 };
+		iv.screen_hz.set(hz);
+		let range = if let Some(cap) = iv.frame_gate.limit().filter(|cap| *cap < hz) {
+			let cap = (hz / f64::from(crate::refreshes_per_frame(hz, Some(cap)))) as f32;
+			CAFrameRateRange::new(cap, cap, cap)
+		} else {
+			CAFrameRateRange::new(60.0, 120.0, 120.0)
+		};
+		link.setPreferredFrameRateRange(range);
 	}
 
 	/// Requests a display-link frame.
@@ -2629,7 +2671,7 @@ impl StencilView {
 			]
 		};
 		link.setPaused(true);
-		link.setPreferredFrameRateRange(CAFrameRateRange::new(60.0, 120.0, 120.0));
+		self.apply_frame_limit(&link);
 		// SAFETY: scheduling on the main run loop from the main thread; the
 		// mode is an immutable Foundation constant.
 		unsafe { link.addToRunLoop_forMode(&NSRunLoop::mainRunLoop(), NSRunLoopCommonModes) };
@@ -2648,19 +2690,28 @@ impl StencilView {
 			link.setPaused(true);
 			return;
 		}
-		self.draw_requested(link);
+		self.draw_requested(link, iv.awaiting_drawable.get());
 		link.setPaused(!iv.frame_requested.get());
 	}
 
 	/// Runs the requested frame in the current refresh of `link`.
-	fn draw_requested(&self, link: &CADisplayLink) {
+	fn draw_requested(&self, link: &CADisplayLink, returning_drawable: bool) {
 		let iv = self.ivars();
-		if !iv.frame_requested.replace(false) {
+		let target = link.targetTimestamp();
+		if !iv.frame_requested.get()
+			|| (!returning_drawable && !iv.frame_gate.allows(target, iv.screen_hz.get()))
+		{
 			return;
 		}
-		let time = FrameTime { now: CACurrentMediaTime(), target: link.targetTimestamp() };
+		iv.frame_requested.set(false);
+		let time = FrameTime { now: CACurrentMediaTime(), target };
 		if self
-			.with_client(|app, host| app.frame(host, time))
+			.with_client(|app, host| {
+				if !returning_drawable {
+					iv.frame_gate.ran(target);
+				}
+				app.frame(host, time);
+			})
 			.is_none()
 		{
 			iv.frame_requested.set(true);
@@ -2690,7 +2741,7 @@ impl StencilView {
 		}
 		let link = iv.link.borrow().clone();
 		if let Some(link) = link {
-			self.draw_requested(&link);
+			self.draw_requested(&link, true);
 		}
 	}
 
@@ -2724,6 +2775,7 @@ impl StencilView {
 		self.set_resizing(true);
 		let ran = self.with_client(|app, host| {
 			app.resized(host, size.into(), scale);
+			iv.frame_gate.ran(now);
 			app.frame(host, FrameTime { now, target: now });
 		});
 		self.set_resizing(false);

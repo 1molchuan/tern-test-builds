@@ -1494,6 +1494,9 @@ impl Shared {
 		let now = clock::now();
 		let ran = self.with_client(|app, host| {
 			app.resized(host, size.into(), scale);
+			if let Some(pacer) = self.pacer.get() {
+				pacer.resized(now);
+			}
 			app.frame(host, FrameTime { now, target: now });
 		});
 		if ran.is_none() {
@@ -1511,6 +1514,13 @@ impl Shared {
 		self.frame_requested.set(true);
 		if self.attached.get() {
 			self.pace();
+		}
+	}
+
+	/// Applies the user ceiling to the composition clock.
+	pub(super) fn set_frame_limit(&self, hz: Option<f64>) {
+		if let Some(pacer) = self.pacer.get() {
+			pacer.set_frame_limit(hz);
 		}
 	}
 
@@ -1555,8 +1565,11 @@ impl Shared {
 			pacer.want(false);
 			return;
 		}
-		self.frame_requested.set(false);
 		let now = clock::now();
+		if !pacer.allows_after_resize(now) {
+			return;
+		}
+		self.frame_requested.set(false);
 		let time = FrameTime { now, target: now + pacer.period() };
 		if self
 			.with_client(|app, host| app.frame(host, time))

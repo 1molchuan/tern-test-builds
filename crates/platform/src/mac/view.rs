@@ -259,6 +259,10 @@ pub struct ViewIvars {
 	clock: RefCell<Option<Clock>>,
 	/// The cap the app asked the clock for ([`StencilView::set_frame_rate`]).
 	frame_rate: Cell<Option<f64>>,
+	/// User frame cap, independent of the preferred display-link range.
+	frame_gate: crate::FrameGate,
+	/// Full refresh rate of the screen the clock follows.
+	screen_hz: Cell<f64>,
 	/// The app asked for another frame.
 	frame_requested: Cell<bool>,
 	/// A frame skipped for want of a drawable draws when one comes back
@@ -379,6 +383,8 @@ impl ViewIvars {
 			wake_queued: Arc::new(AtomicBool::new(false)),
 			clock: RefCell::new(None),
 			frame_rate: Cell::new(None),
+			frame_gate: crate::FrameGate::default(),
+			screen_hz: Cell::new(FALLBACK_HZ),
 			frame_requested: Cell::new(false),
 			awaiting_drawable: Cell::new(false),
 			refresh: Cell::new(0),
@@ -1442,15 +1448,24 @@ impl StencilView {
 		self.apply_frame_rate();
 	}
 
+	/// Sets the user's frame ceiling and updates the preferred link range.
+	pub(crate) fn set_frame_limit(&self, hz: Option<f64>) {
+		if self.ivars().frame_gate.set_limit(hz) {
+			self.apply_frame_rate();
+		}
+	}
+
 	/// The window moved to another screen: its clock takes the cap the app
 	/// asked for there, or runs at that display's own rate. The display link
 	/// follows the window's screen by itself; the timer standing in for one
 	/// (macOS 13) starts again at the new screen's rate.
 	pub(crate) fn screen_changed(&self) {
 		let iv = self.ivars();
+		let hz = self.screen_hz();
+		iv.screen_hz.set(hz);
 		let stale = matches!(
 			iv.clock.borrow().as_ref(),
-			Some(Clock::Timer { interval, .. }) if (*interval - 1.0 / self.screen_hz()).abs() > 1e-6
+			Some(Clock::Timer { interval, .. }) if (*interval - 1.0 / hz).abs() > 1e-6
 		);
 		if stale {
 			if let Some(clock) = iv.clock.replace(None) {
@@ -1490,7 +1505,14 @@ impl StencilView {
 			.and_then(|window| window.screen())
 			.is_some_and(|screen| window::is_builtin(&screen));
 		if let Some(clock) = iv.clock.borrow().as_ref() {
-			clock.set_rate(iv.frame_rate.get().filter(|_| builtin));
+			let ambient = iv.frame_rate.get();
+			let full = iv.screen_hz.get();
+			let limit = iv.frame_gate.limit().filter(|cap| *cap < full);
+			let rate = match (ambient, limit) {
+				(Some(a), Some(b)) => Some(a.min(b)),
+				(a, b) => a.or(b),
+			};
+			clock.set_rate(rate.filter(|_| builtin));
 		}
 	}
 
@@ -1999,6 +2021,8 @@ impl StencilView {
 	/// screen's refresh rate.
 	fn start_clock(&self) {
 		let target: &AnyObject = self;
+		let hz = self.screen_hz();
+		self.ivars().screen_hz.set(hz);
 		let clock = if self.respondsToSelector(sel!(displayLinkWithTarget:selector:)) {
 			// SAFETY: the target implements `stencilDisplayTick:` taking the
 			// CADisplayLink.
@@ -2014,7 +2038,6 @@ impl StencilView {
 			unsafe { link.addToRunLoop_forMode(&NSRunLoop::mainRunLoop(), NSRunLoopCommonModes) };
 			Clock::Link(link)
 		} else {
-			let hz = self.screen_hz();
 			let interval = 1.0 / hz;
 			tracing::debug!(hz, "no display link (before macOS 14): frames follow a timer");
 			// SAFETY: the target implements `stencilClockTimerTick:` taking
@@ -2054,7 +2077,7 @@ impl StencilView {
 			self.pause_clock(true);
 			return;
 		}
-		self.draw_requested(refresh);
+		self.draw_requested(refresh, iv.awaiting_drawable.get());
 		self.pause_clock(!iv.frame_requested.get() && !self.streaming(refresh + 1));
 	}
 
@@ -2071,19 +2094,27 @@ impl StencilView {
 	/// Runs the requested frame in refresh `refresh` of the clock, unless
 	/// resizes stream and the next resize's frame draws it
 	/// ([`Self::tick`]).
-	fn draw_requested(&self, refresh: u64) {
+	fn draw_requested(&self, refresh: u64, returning_drawable: bool) {
 		let iv = self.ivars();
 		if iv.frame_requested.get() && (iv.resize_deferred.get() || !self.streaming(refresh)) {
-			iv.frame_requested.set(false);
 			let now = CACurrentMediaTime();
 			let target = iv
 				.clock
 				.borrow()
 				.as_ref()
 				.map_or(now, Clock::target_timestamp);
+			if !returning_drawable && !iv.frame_gate.allows(target, iv.screen_hz.get()) {
+				return;
+			}
+			iv.frame_requested.set(false);
 			let time = FrameTime { now, target };
 			if self
-				.with_client(|app, host| app.frame(host, time))
+				.with_client(|app, host| {
+					if !returning_drawable {
+						iv.frame_gate.ran(target);
+					}
+					app.frame(host, time);
+				})
 				.is_none()
 			{
 				iv.frame_requested.set(true);
@@ -2118,7 +2149,7 @@ impl StencilView {
 			return;
 		}
 		if iv.clock.borrow().is_some() {
-			self.draw_requested(iv.refresh.get());
+			self.draw_requested(iv.refresh.get(), true);
 		}
 	}
 
@@ -2169,6 +2200,7 @@ impl StencilView {
 		let now = CACurrentMediaTime();
 		let ran = self.with_client(|app, host| {
 			app.resized(host, size, scale);
+			iv.frame_gate.ran(now);
 			app.frame(host, FrameTime { now, target: now });
 			iv.resized_in.set(Some(refresh));
 			iv.resize_deferred.set(false);

@@ -131,6 +131,20 @@ impl Host {
 		});
 	}
 
+	/// Runs requested frames on every n-th display refresh at most; `None`:
+	/// every refresh. Synchronous resize frames and frames for a returned
+	/// drawable are exempt.
+	pub fn set_frame_limit(&mut self, hz: Option<f64>) {
+		if self.state.frame_gate.set_limit(hz)
+			&& let Some(window) = self.state.window.borrow().as_ref()
+		{
+			self
+				.state
+				.frames
+				.configure(&self.state.activity, window, self.state.frame_gate.limit());
+		}
+	}
+
 	/// Requests a frame after `seconds` (an earlier pending request wins).
 	pub fn request_frame_after(&mut self, seconds: f64) {
 		if seconds <= 0.0 {

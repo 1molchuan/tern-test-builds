@@ -127,6 +127,12 @@ pub struct Shared {
 	last_frame:              Cell<f64>,
 	/// Measured display refresh interval, in seconds.
 	refresh_interval:        Cell<f64>,
+	/// The user's ceiling and the last frame that actually ran.
+	frame_gate:              crate::FrameGate,
+	/// A callback requested immediately from its predecessor measures a display
+	/// refresh; a callback requested after idling may have missed refreshes.
+	raf_chained:             Cell<bool>,
+	cap_period:              Cell<Option<f64>>,
 	/// Pending `request_frame_after` timeout handle.
 	timer:                   Cell<Option<i32>>,
 	/// [`Host::now`] at which `timer` fires.
@@ -270,6 +276,9 @@ impl Shared {
 			animation_frame: Cell::new(None),
 			last_frame: Cell::new(0.0),
 			refresh_interval: Cell::new(1.0 / 60.0),
+			frame_gate: crate::FrameGate::default(),
+			raf_chained: Cell::new(false),
+			cap_period: Cell::new(None),
 			timer: Cell::new(None),
 			timer_deadline: Cell::new(0.0),
 			on_animation_frame: RefCell::new(None),
@@ -464,6 +473,11 @@ impl Shared {
 		self.animation_frame.set(id);
 	}
 
+	/// Applies the user ceiling to the animation frame clock.
+	pub(super) fn set_frame_limit(&self, hz: Option<f64>) {
+		self.frame_gate.set_limit(hz);
+	}
+
 	/// Requests a frame after `seconds`; an earlier pending deadline wins.
 	pub fn request_frame_after(&self, seconds: f64) {
 		if seconds <= 0.0 {
@@ -507,21 +521,39 @@ impl Shared {
 		self.animation_frame.set(None);
 		let interval = (timestamp - self.last_frame.replace(timestamp)) / 1000.0;
 		// Consecutive frames measure the display's refresh interval.
+		let chained = self.raf_chained.replace(false);
 		if (1.0 / 250.0..=1.0 / 25.0).contains(&interval) {
 			self.refresh_interval.set(interval);
+		}
+		if chained && interval.is_finite() && interval > 0.0 {
+			self.cap_period.set(Some(interval));
 		}
 		if !self.frame_requested.get() || !self.mounted.get() {
 			return;
 		}
+		let tick = timestamp / 1000.0;
+		if self.frame_gate.limit().is_some()
+			&& !self
+				.cap_period
+				.get()
+				.is_some_and(|period| self.frame_gate.allows(tick, period.recip()))
+		{
+			self.raf_chained.set(true);
+			self.request_frame();
+			return;
+		}
 		self.frame_requested.set(false);
 		let _span = tracing::trace_span!("animation_frame").entered();
-		let time =
-			FrameTime { now: self.now(), target: timestamp / 1000.0 + self.refresh_interval.get() };
+		let time = FrameTime { now: self.now(), target: tick + self.refresh_interval.get() };
 		if self
-			.with_client(|app, host| app.frame(host, time))
+			.with_client(|app, host| {
+				self.frame_gate.ran(tick);
+				app.frame(host, time);
+			})
 			.is_none()
 			|| self.frame_requested.get()
 		{
+			self.raf_chained.set(true);
 			self.request_frame();
 		}
 	}
@@ -548,6 +580,7 @@ impl Shared {
 		let now = self.now();
 		let ran = self.with_client(|app, host| {
 			app.resized(host, size.into(), scale);
+			self.frame_gate.ran(now);
 			app.frame(host, FrameTime { now, target: now });
 		});
 		if ran.is_none() {

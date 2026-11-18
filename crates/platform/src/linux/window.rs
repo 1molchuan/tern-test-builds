@@ -172,49 +172,51 @@ macro_rules! native {
 /// A window and its app.
 pub struct Win {
 	/// Process-unique id (the user data of its protocol objects).
-	pub id:        u64,
+	pub id:          u64,
 	/// What all windows share.
-	pub shared:    Rc<Shared>,
+	pub shared:      Rc<Shared>,
 	/// The server's part of the window.
-	pub native:    Native,
+	pub native:      Native,
 	/// The user may resize the window.
-	pub resizable: bool,
+	pub resizable:   bool,
 	/// The app; `None` before attach and while a callback runs.
-	client:        RefCell<Option<Client>>,
+	client:          RefCell<Option<Client>>,
 	/// The app is attached and the window not closed.
-	attached:      Cell<bool>,
+	attached:        Cell<bool>,
 	/// Work that arrived during a callback.
-	queued:        RefCell<Vec<Queued>>,
+	queued:          RefCell<Vec<Queued>>,
 	/// Content size in points.
-	pub size:      Cell<Size64>,
+	pub size:        Cell<Size64>,
 	/// The size asked for until the server dictates one.
-	wanted:        Cell<Size64>,
+	wanted:          Cell<Size64>,
 	/// Minimum content size.
-	pub min_size:  Size64,
+	pub min_size:    Size64,
 	/// The first configure arrived: frames may be presented.
-	configured:    Cell<bool>,
+	configured:      Cell<bool>,
 	/// States in effect.
-	pub states:    Cell<States>,
+	pub states:      Cell<States>,
 	/// Size and scale last delivered to [`App::resized`].
-	delivered:     Cell<Option<(Size64, f64)>>,
+	delivered:       Cell<Option<(Size64, f64)>>,
 	/// The app asked for a frame.
-	frame_wanted:  Cell<bool>,
+	frame_wanted:    Cell<bool>,
+	/// The user's frame ceiling in Hz.
+	pub frame_limit: Cell<Option<f64>>,
 	/// When a `request_frame_after` timer is due.
-	deadline:      Cell<Option<f64>>,
+	deadline:        Cell<Option<f64>>,
 	/// The app's frame is running (its commit follows).
-	framing:       Cell<bool>,
+	framing:         Cell<bool>,
 	/// The server lost what the window showed (X11 expose, shown again):
 	/// the app's next frame draws everything ([`Win::take_exposed`]).
-	exposed:       Cell<bool>,
+	exposed:         Cell<bool>,
 	/// Caret rect of the focused text field; `Some` enables text input.
-	pub caret:     Cell<Option<Rect64>>,
+	pub caret:       Cell<Option<Rect64>>,
 	/// The input method takes text input while it is on
 	/// ([`Win::set_ime`]).
-	pub ime:       Cell<bool>,
+	pub ime:         Cell<bool>,
 	/// An input method or compose preedit is shown.
-	composing:     Cell<bool>,
+	composing:       Cell<bool>,
 	/// The preedit text shown while `composing`.
-	preedit:       RefCell<String>,
+	preedit:         RefCell<String>,
 	/// The preedit [`Win::discard_composition`] dropped after the app
 	/// committed it itself. Input methods may still commit it as they go
 	/// off: fcitx5 and IBus engines commit their preedit when deactivated,
@@ -222,31 +224,31 @@ pub struct Win {
 	/// stale, and X11 servers may commit on focus out. So the next
 	/// [`Win::ime_done`] drops a commit equal to it; that `done`, a key
 	/// press or a new compose preedit forgets it.
-	dropped:       RefCell<Option<String>>,
+	dropped:         RefCell<Option<String>>,
 	/// The cursor the app asked for.
-	pub cursor:    Cell<Cursor>,
+	pub cursor:      Cell<Cursor>,
 	/// Typing hid the pointer ([`Win::hide_pointer`]) until the mouse moves.
-	typing_hidden: Cell<bool>,
+	typing_hidden:   Cell<bool>,
 	/// The resize edge under the pointer.
-	edge:          Cell<Option<Edge>>,
+	edge:            Cell<Option<Edge>>,
 	/// The pointer is over the frame the host draws around the content
 	/// (Wayland's client-side shadow), which the app does not hear about.
-	on_frame:      Cell<bool>,
+	on_frame:        Cell<bool>,
 	/// Previous press, for click counting.
-	last_press:    Cell<Option<Press>>,
+	last_press:      Cell<Option<Press>>,
 	/// Previous tap, for tap counting.
-	last_tap:      Cell<Option<Press>>,
+	last_tap:        Cell<Option<Press>>,
 	/// A pointer press is being dispatched (drags and moves may start).
-	pub pressing:  Cell<bool>,
+	pub pressing:    Cell<bool>,
 	/// The resolved window menu, for its accelerators.
-	menu:          RefCell<Vec<Entry>>,
+	menu:            RefCell<Vec<Entry>>,
 	/// The app's name (the first title) for role labels.
-	app_name:      String,
+	app_name:        String,
 	/// The tray icon the app set.
 	#[cfg(feature = "tray")]
-	tray:          RefCell<Option<tray::Item>>,
+	tray:            RefCell<Option<tray::Item>>,
 	/// Its web views.
-	pub webviews:  WebViews,
+	pub webviews:    WebViews,
 }
 
 /// Opens window `id` with `options`, shown by `native` and driven by
@@ -274,6 +276,7 @@ pub fn open(
 		states: Cell::new(States::default()),
 		delivered: Cell::new(None),
 		frame_wanted: Cell::new(false),
+		frame_limit: Cell::new(None),
 		deadline: Cell::new(None),
 		framing: Cell::new(false),
 		exposed: Cell::new(false),
@@ -607,7 +610,7 @@ impl Win {
 		let frame = self
 			.frame_wanted
 			.get()
-			.then(|| native!(&self.native, part => part.frame_due()));
+			.then(|| native!(&self.native, part => part.frame_due(self.frame_limit.get())));
 		match (frame, self.deadline.get()) {
 			(Some(a), Some(b)) => Some(a.min(b)),
 			(a, b) => a.or(b),
@@ -621,7 +624,9 @@ impl Win {
 			self.deadline.set(None);
 			self.frame_wanted.set(true);
 		}
-		if self.frame_wanted.get() && native!(&self.native, part => part.frame_ready(now)) {
+		if self.frame_wanted.get()
+			&& native!(&self.native, part => part.frame_ready(now, self.frame_limit.get()))
+		{
 			self.run_frame();
 		}
 		self.webviews.service(self, now);

@@ -255,6 +255,7 @@ mod tests {
 			json!({"notebook": {"autosave_secs": crate::settings::notebook::MAX_AUTOSAVE_SECS + 1}}),
 			json!({"font_size": 16, "not_a_setting": true}),
 			json!({"layout": "unknown"}),
+			json!({"frame_rate": 30}),
 		] {
 			assert!(configure(&mut app, patch.as_object().unwrap()).is_err(), "{patch}");
 			assert_eq!(app.session.settings, before);
@@ -265,6 +266,7 @@ mod tests {
 				"theme": "Dark",
 				"terminal.font_size": 16,
 				"frames_queued": 1,
+				"frame_rate": "30",
 				"adjust_cell_height": "20%",
 				"carly.model": "@default",
 				"notebook": {"start_on_open": true}
@@ -275,10 +277,12 @@ mod tests {
 		.expect("full settings update");
 		assert_eq!(changed["font_size"], 16);
 		assert_eq!(changed["notebook.start_on_open"], true);
-		assert_eq!(changed.len(), 6, "{changed:?}");
+		assert_eq!(changed["frame_rate"], "30");
+		assert_eq!(changed.len(), 7, "{changed:?}");
 		assert_eq!(app.session.settings.theme, ThemePref::Dark);
 		assert_eq!(app.session.settings.font_size, 16);
 		assert_eq!(app.session.settings.frames_queued, 1);
+		assert_eq!(app.session.settings.frame_rate, crate::settings::FrameRate::Fps30);
 		assert_eq!(
 			app.session.settings.adjust_cell_height,
 			stencil_kit::cell::CellAdjust::Percent(20.0)

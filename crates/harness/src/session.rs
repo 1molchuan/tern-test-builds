@@ -2319,7 +2319,7 @@ mod tests {
 
 	use stencil_ui::{DragData, DragOps, DropOp, EventKind, HasUi, Ui, css::Property as P};
 	use stencil_window::{
-		Action, App, Doc, Menu,
+		Action, App, Doc, GpuPolicy, Menu,
 		grammar::{Form, Grammar, Token},
 	};
 
@@ -2654,9 +2654,11 @@ mod tests {
 	/// input it gets and answering Copy with `sel`.
 	struct Pad {
 		/// The UI.
-		ui:  Ui<Self>,
+		ui:    Ui<Self>,
 		/// Text input as the edit context got it.
-		log: Vec<stencil_ui::BeforeInput>,
+		log:   Vec<stencil_ui::BeforeInput>,
+		/// Virtual frame callbacks since opening.
+		ticks: usize,
 	}
 
 	impl HasUi for Pad {
@@ -2665,7 +2667,22 @@ mod tests {
 		}
 	}
 
-	impl Doc for Pad {}
+	impl GpuPolicy for Pad {
+		fn render_options(&mut self) -> stencil_ui::gfx::RenderOptions {
+			stencil_ui::gfx::RenderOptions { max_fps: Some(30), ..Default::default() }
+		}
+	}
+
+	impl Doc for Pad {
+		fn gpu(&mut self) -> Option<&mut dyn GpuPolicy> {
+			Some(self)
+		}
+
+		fn tick(&mut self, _now_ms: f64) -> bool {
+			self.ticks += 1;
+			false
+		}
+	}
 
 	impl Harness for Pad {
 		type World = NoWorld<Self>;
@@ -2701,7 +2718,26 @@ mod tests {
 				event.prevent();
 			});
 			ui.focus(pad);
-			Ok(Self { ui, log: Vec::new() })
+			Ok(Self { ui, log: Vec::new(), ticks: 0 })
+		}
+	}
+
+	#[test]
+	fn virtual_frames_ignore_the_window_frame_limit() {
+		let mut session = Session::<Pad>::new(Vec::new()).expect("a GPU");
+		let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
+		session
+			.open("pad", PathBuf::new(), viewport, false, "")
+			.expect("boots");
+		assert_eq!(Pane::render_options(session.app()).max_fps, Some(30));
+		let start = session.now;
+		let ticks = session.app().ticks;
+		let duration = 3.5 * FRAME_MS;
+		session.advance(duration);
+		assert_eq!(session.now, start + duration);
+		assert_eq!(session.app().ticks, ticks + 4);
+		for (_, doc) in session.documents() {
+			assert_eq!(doc.frame_policy().max_hz, None);
 		}
 	}
 

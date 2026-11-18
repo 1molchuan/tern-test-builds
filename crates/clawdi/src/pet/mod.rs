@@ -33,11 +33,15 @@ mod tick;
 pub mod windows;
 pub mod world;
 
+use std::{cell::Cell, rc::Rc};
+
 use serde_json::json;
 use stencil_color::Rgba;
 use stencil_system::{GlobalInput, HasSystem, System, SystemEvent};
-use stencil_ui::{HasUi, Sheet, Ui, sheet, text::FontSystem};
-use stencil_window::{Chrome as WindowChrome, Doc, Level, Menus, Mode, Shared, WindowOptions};
+use stencil_ui::{HasUi, Sheet, Ui, gfx::RenderOptions, sheet, text::FontSystem};
+use stencil_window::{
+	Chrome as WindowChrome, Doc, GpuPolicy, Level, Menus, Mode, Shared, WindowOptions,
+};
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use stencil_window::{Display, Host};
 
@@ -105,6 +109,8 @@ pub struct Pet {
 	pub ui:             Ui<Self>,
 	/// Settings, pattern and presets shared with the other windows.
 	pub shared:         Shared<Data>,
+	/// The host's Rendering settings, shared with the pattern editor.
+	options:            Rc<Cell<RenderOptions>>,
 	/// The driver.
 	pub mode:           Mode,
 	/// Sounds, the input monitor and other system calls.
@@ -245,6 +251,7 @@ impl Pet {
 			hide_requested: false,
 			on_hide: None,
 			fonts: None,
+			options: Rc::default(),
 			windowed: false,
 			displays_dirty: false,
 			windows: Windows::default(),
@@ -264,6 +271,13 @@ impl Pet {
 	/// just before its window closes: the host turns the pet off for good.
 	pub fn on_hide(mut self, hide: impl Fn() + 'static) -> Self {
 		self.on_hide = Some(Box::new(hide));
+		self
+	}
+
+	/// Uses the host's live rendering settings in the pet and its pattern
+	/// editor.
+	pub fn render_options(mut self, options: Rc<Cell<RenderOptions>>) -> Self {
+		self.options = options;
 		self
 	}
 
@@ -550,8 +564,18 @@ impl HasUi for Pet {
 	}
 }
 
+impl GpuPolicy for Pet {
+	fn render_options(&mut self) -> RenderOptions {
+		self.options.get()
+	}
+}
+
 impl Doc for Pet {
 	const SERVICES: &'static [stencil_window::Service] = &[stencil_system::service::<Self>()];
+
+	fn gpu(&mut self) -> Option<&mut dyn GpuPolicy> {
+		Some(self)
+	}
 
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	fn attached(&mut self, host: &mut Host) {
@@ -611,6 +635,7 @@ impl Doc for Pet {
 
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	fn sync(&mut self, host: &mut Host) {
+		self.windows.apply_options(self.options.get());
 		if std::mem::take(&mut self.hide_requested) {
 			if let Some(hide) = &self.on_hide {
 				hide();

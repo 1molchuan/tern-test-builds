@@ -210,7 +210,7 @@ impl Effect {
 		if !self.timing.iterations.is_infinite() && policy.interacting {
 			return None;
 		}
-		policy.pace.hz(self.class())
+		policy.hz(self.class())
 	}
 
 	/// Timeline time the effect shows at the frame at `now` under `policy`:

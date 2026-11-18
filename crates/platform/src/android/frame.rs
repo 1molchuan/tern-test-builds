@@ -125,19 +125,22 @@ impl Frames {
 		}
 	}
 
-	/// Votes for the display's highest refresh rate at its current resolution
-	/// once for each new surface; without a readable rate there is no vote.
-	/// The OS still chooses the rate (including battery and thermal limits).
-	pub fn configure(&self, app: &AndroidApp, window: &NativeWindow) {
+	/// Votes for the highest refresh at the surface's resolution, lowered to
+	/// the user cap. The OS still chooses the rate (including battery and
+	/// thermal limits).
+	pub fn configure(&self, app: &AndroidApp, window: &NativeWindow, limit: Option<f64>) {
 		if let Some(set_rate) = self.set_rate {
 			match highest_rate(app) {
 				Ok(hz) if hz.is_finite() && hz > 0.0 => {
+					let hz = limit
+						.filter(|cap| *cap > 0.0)
+						.map_or(hz, |cap| hz.min(cap as f32));
 					// SAFETY: the window is live; 0 is
 					// FRAME_RATE_COMPATIBILITY_DEFAULT (interactive UI, not
 					// fixed-rate video). This API only switches seamlessly.
 					let result = unsafe { set_rate(window.ptr().as_ptr(), hz, 0) };
 					if result != 0 {
-						tracing::warn!(result, hz, "cannot request the high-refresh display mode");
+						tracing::warn!(result, hz, "cannot request the preferred display rate");
 					}
 				},
 				Ok(_) => {},

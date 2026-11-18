@@ -84,6 +84,10 @@ pub struct Pacer {
 	stopped: AtomicBool,
 	/// Refresh interval in seconds (`f64` bits).
 	period:  AtomicU64,
+	/// User ceiling in Hz (`f64` bits, zero without a cap).
+	limit:   AtomicU64,
+	/// Host time of the last synchronous resize frame (`f64` bits).
+	resized: AtomicU64,
 	/// The pacing thread, for unparking.
 	thread:  OnceLock<Thread>,
 }
@@ -99,6 +103,8 @@ impl Pacer {
 			posted: AtomicBool::new(false),
 			stopped: AtomicBool::new(false),
 			period: AtomicU64::new(refresh_period().to_bits()),
+			limit: AtomicU64::new(0),
+			resized: AtomicU64::new(f64::NEG_INFINITY.to_bits()),
 			thread: OnceLock::new(),
 		});
 		let worker = Arc::clone(&pacer);
@@ -125,6 +131,31 @@ impl Pacer {
 		self.posted.store(false, Ordering::Release);
 	}
 
+	/// Sets the ceiling; the pacing thread applies it at the next composition.
+	pub(super) fn set_frame_limit(&self, hz: Option<f64>) {
+		self
+			.limit
+			.store(hz.unwrap_or_default().to_bits(), Ordering::Relaxed);
+	}
+
+	/// Starts frame spacing again from a synchronous resize frame.
+	pub(super) fn resized(&self, now: f64) {
+		self.resized.store(now.to_bits(), Ordering::Relaxed);
+	}
+
+	/// A tick queued before a resize may arrive after the resize drew. Its
+	/// frame is still subject to the new spacing from that resize.
+	pub(super) fn allows_after_resize(&self, now: f64) -> bool {
+		let cap = f64::from_bits(self.limit.load(Ordering::Relaxed));
+		if cap <= 0.0 {
+			return true;
+		}
+		let period = self.period();
+		let n = crate::refreshes_per_frame(period.recip(), Some(cap));
+		let resized = f64::from_bits(self.resized.load(Ordering::Relaxed));
+		n == 1 || now >= resized + (f64::from(n) - 0.5) * period
+	}
+
 	/// The last measured refresh interval in seconds.
 	pub fn period(&self) -> f64 {
 		f64::from_bits(self.period.load(Ordering::Relaxed))
@@ -144,6 +175,9 @@ impl Pacer {
 	/// refresh so the window never ticks faster than the display.
 	fn run(&self) {
 		tracing::debug!("frame pacing started");
+		let mut last_post = f64::NEG_INFINITY;
+		let mut spacing = (0, 0);
+		let mut min_interval = 0.0;
 		loop {
 			if self.stopped.load(Ordering::Acquire) {
 				tracing::debug!("frame pacing stopped");
@@ -161,11 +195,32 @@ impl Pacer {
 			let start = now();
 			// SAFETY: no arguments; blocks until the next composition.
 			let flushed = unsafe { DwmFlush() } >= 0;
-			let elapsed = now() - start;
-			if !flushed || elapsed < period / 4.0 {
+			let finished = now();
+			let elapsed = finished - start;
+			let tick = if !flushed || elapsed < period / 4.0 {
 				thread::sleep(Duration::from_secs_f64((period - elapsed).max(0.0)));
+				now()
+			} else {
+				finished
+			};
+			let limit = self.limit.load(Ordering::Relaxed);
+			if spacing != (limit, period.to_bits()) {
+				spacing = (limit, period.to_bits());
+				let n = crate::refreshes_per_frame(period.recip(), Some(f64::from_bits(limit)));
+				min_interval = if n == 1 {
+					0.0
+				} else {
+					(f64::from(n) - 0.5) * period
+				};
+			}
+			if min_interval > 0.0
+				&& tick - last_post.max(f64::from_bits(self.resized.load(Ordering::Relaxed)))
+					< min_interval
+			{
+				continue;
 			}
 			if !self.posted.swap(true, Ordering::AcqRel) {
+				last_post = tick;
 				// SAFETY: posting to a window handle is thread-safe.
 				let posted = unsafe { PostMessageW(self.hwnd as HWND, self.message, 0, 0) } != 0;
 				if !posted {

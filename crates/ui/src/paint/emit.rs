@@ -2300,26 +2300,29 @@ mod tests {
 			return;
 		};
 		let mut renderer = gfx::Renderer::new(&gpu);
-		let mut doc = Document::new();
-		let errors = doc.add_sheet("t.css", ".sprite{width:20px;height:20px}");
-		assert!(errors.is_empty(), "{errors:?}");
-		doc.set_viewport(200.0, 200.0, 1.0);
-		doc.set_frame_policy(crate::anim::FramePolicy {
-			pace: crate::anim::Pace::Ambient,
-			..crate::anim::FramePolicy::default()
-		});
-		let sprite = doc.create(Tag::Div);
-		doc.add_class(sprite, "sprite");
-		let body = doc.body();
-		doc.append(body, sprite);
-		doc.set_painted(sprite, Asker);
-		doc.update(0.0);
-		doc.scene(&gpu, &mut renderer);
-		assert_eq!(doc.wake, Some(2000.0 / 60.0), "25 ms waits for the 60 Hz tick after it");
-		doc.update(2000.0 / 60.0);
-		doc.scene(&gpu, &mut renderer);
-		assert!(!doc.paint.animating, "a time already reached is no frame per refresh");
-		assert_eq!(doc.wake, Some(3000.0 / 60.0));
+		for (max_hz, hz) in [(None, 60.0), (Some(30), 30.0)] {
+			let mut doc = Document::new();
+			let errors = doc.add_sheet("t.css", ".sprite{width:20px;height:20px}");
+			assert!(errors.is_empty(), "{errors:?}");
+			doc.set_viewport(200.0, 200.0, 1.0);
+			doc.set_frame_policy(crate::anim::FramePolicy {
+				pace: crate::anim::Pace::Ambient,
+				max_hz,
+				..crate::anim::FramePolicy::default()
+			});
+			let sprite = doc.create(Tag::Div);
+			doc.add_class(sprite, "sprite");
+			let body = doc.body();
+			doc.append(body, sprite);
+			doc.set_painted(sprite, Asker);
+			doc.update(0.0);
+			doc.scene(&gpu, &mut renderer);
+			assert_eq!(doc.wake, Some(2000.0 / 60.0), "25 ms waits for the next grid tick");
+			doc.update(2000.0 / 60.0);
+			doc.scene(&gpu, &mut renderer);
+			assert!(!doc.paint.animating, "a time already reached is no frame per refresh");
+			assert_eq!(doc.wake, Some(2000.0 / 60.0 + 1000.0 / hz));
+		}
 	}
 
 	/// A layer that moved settles at its exact raster at the next frame

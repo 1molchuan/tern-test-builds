@@ -792,6 +792,50 @@ fn ambient_pace_samples_endless_motion_at_60_hz() {
 }
 
 #[test]
+fn frame_policy_caps_grids_without_changing_full_rate() {
+	use super::AnimClass::{Motion, Repaint};
+	for (pace, motion, repaint) in [
+		(Pace::Ambient, Some(30.0), Some(30.0)),
+		(Pace::Saving, Some(30.0), Some(15.0)),
+		(Pace::Full, None, None),
+	] {
+		let policy = FramePolicy { max_hz: Some(30), ..paced(pace) };
+		assert_eq!(policy.hz(Motion), motion);
+		assert_eq!(policy.hz(Repaint), repaint);
+		let uncapped = paced(pace);
+		assert_eq!(uncapped.hz(Motion), pace.hz(Motion));
+		assert_eq!(uncapped.hz(Repaint), pace.hz(Repaint));
+	}
+}
+
+#[test]
+fn grid_cap_uses_divisors_of_sixty() {
+	for (fps, cap) in
+		[(120, None), (60, None), (59, Some(30)), (30, Some(30)), (7, Some(6)), (0, None)]
+	{
+		assert_eq!(super::grid_cap(fps), cap);
+	}
+}
+
+#[test]
+fn capped_ambient_pace_samples_endless_motion_at_30_hz() {
+	let (mut doc, nodes) = doc_with(
+		"@keyframes spin{to{transform:rotate(1turn)}}.s{animation:spin 1s linear infinite}",
+		&["s"],
+	);
+	doc.set_frame_policy(FramePolicy { max_hz: Some(30), ..paced(Pace::Ambient) });
+	let turn = |doc: &Document| doc.node(nodes[0]).style.computed.get(P::Transform).clone();
+	doc.update(0.0);
+	assert!(!doc.update(110.0), "between ticks it holds");
+	assert_eq!(doc.wake, Some(4000.0 / 30.0));
+	let before = turn(&doc);
+	assert!(!doc.update(120.0));
+	assert_eq!(turn(&doc), before, "a tick of the 60 Hz grid does not advance it");
+	doc.update(4000.0 / 30.0);
+	assert_ne!(turn(&doc), before, "the next 30 Hz tick turns it on");
+}
+
+#[test]
 fn saving_power_halves_the_rates() {
 	let (mut doc, _) = doc_with(
 		"@keyframes pulse{from{opacity:1}to{opacity:.2}}.p{animation:pulse 1.2s linear infinite}",

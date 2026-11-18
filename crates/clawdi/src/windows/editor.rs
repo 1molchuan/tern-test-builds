@@ -20,7 +20,7 @@ mod grid;
 mod model;
 mod thumbs;
 
-use std::{fs, sync::Arc};
+use std::{cell::Cell, fs, rc::Rc, sync::Arc};
 
 use jiff::Timestamp;
 use stencil_kit::{
@@ -33,9 +33,9 @@ use stencil_system::{
 };
 use stencil_ui::{
 	Component, Event, EventKind, Handle, HasUi, Key, NodeId, PointerButton, ScrollBlock, Sheet, Tag,
-	Ui, css::Property as P, sheet,
+	Ui, css::Property as P, gfx::RenderOptions, sheet,
 };
-use stencil_window::{Chrome, Doc, Shared, Size, WindowOptions};
+use stencil_window::{Chrome, Doc, GpuPolicy, Shared, Size, WindowOptions};
 
 use self::{
 	grid::GridLook,
@@ -196,6 +196,8 @@ pub struct PatternEditor {
 	pub ui:     Ui<Self>,
 	/// Pattern and presets, shared with the pet.
 	shared:     Shared<Data>,
+	/// Live rendering settings when opened from the pet.
+	options:    Option<Rc<Cell<RenderOptions>>>,
 	/// What is being edited.
 	model:      EditorModel,
 	/// Dialogs.
@@ -263,6 +265,7 @@ impl PatternEditor {
 		let mut editor = Self {
 			ui,
 			shared,
+			options: None,
 			model,
 			system: System::default(),
 			thumbs: Thumbs::new(),
@@ -279,6 +282,11 @@ impl PatternEditor {
 		};
 		editor.render();
 		editor
+	}
+
+	/// Shares the host's live rendering settings with the pet.
+	pub(crate) fn set_render_options(&mut self, options: Rc<Cell<RenderOptions>>) {
+		self.options = Some(options);
 	}
 
 	/// Brings every control in line with the model.
@@ -1055,8 +1063,21 @@ impl Drop for PatternEditor {
 	}
 }
 
+impl GpuPolicy for PatternEditor {
+	fn render_options(&mut self) -> RenderOptions {
+		self
+			.options
+			.as_deref()
+			.map_or_else(RenderOptions::default, Cell::get)
+	}
+}
+
 impl Doc for PatternEditor {
 	const SERVICES: &'static [stencil_window::Service] = &[stencil_system::service::<Self>()];
+
+	fn gpu(&mut self) -> Option<&mut dyn GpuPolicy> {
+		Some(self)
+	}
 
 	/// Shows a stroke's pending changes on the pet once they are due.
 	fn tick(&mut self, _now_ms: f64) -> bool {

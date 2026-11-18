@@ -22,6 +22,10 @@ pub struct RenderOptions {
 	/// MSAA samples per pixel: 1 (off), 2, 4 or 8, lowered to the largest
 	/// count the GPU supports ([`crate::Renderer::samples`]).
 	pub msaa:                  u32,
+	/// Most frames a second the window draws (`None`: every display refresh).
+	/// The window driver has the host run frames on every n-th refresh; the
+	/// renderer and surface ignore it.
+	pub max_fps:               Option<u32>,
 	/// Presents on the display's refresh (no tearing); off presents at once,
 	/// where the surface offers that.
 	pub vsync:                 bool,
@@ -54,6 +58,7 @@ impl Default for RenderOptions {
 		Self {
 			antialias:             true,
 			msaa:                  1,
+			max_fps:               None,
 			vsync:                 true,
 			frame_latency:         2,
 			fragment_retain_bytes: 64 << 20,

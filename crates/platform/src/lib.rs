@@ -815,6 +815,135 @@ pub struct FrameTime {
 	pub target: f64,
 }
 
+/// Refreshes between frames: the fewest whose rate stays at or under the
+/// cap (one without a cap or with an unknown rate).
+pub(crate) fn refreshes_per_frame(display_hz: f64, hz: Option<f64>) -> u32 {
+	let Some(hz) = hz.filter(|hz| hz.is_finite() && *hz > 0.0) else {
+		return 1;
+	};
+	if !display_hz.is_finite() || display_hz <= 0.0 {
+		return 1;
+	}
+	((display_hz / hz - 1e-3).ceil() as u32).max(1)
+}
+
+/// Main-thread frame spacing on hosts whose display callback may run even
+/// when the next frame is not due. All times are seconds on the host clock.
+#[cfg(any(
+	test,
+	target_os = "macos",
+	target_os = "ios",
+	target_os = "android",
+	target_arch = "wasm32"
+))]
+pub(crate) struct FrameGate {
+	limit: std::cell::Cell<Option<f64>>,
+	last:  std::cell::Cell<f64>,
+}
+
+#[cfg(any(
+	test,
+	target_os = "macos",
+	target_os = "ios",
+	target_os = "android",
+	target_arch = "wasm32"
+))]
+impl Default for FrameGate {
+	fn default() -> Self {
+		Self { limit: None.into(), last: f64::NEG_INFINITY.into() }
+	}
+}
+
+#[cfg(any(
+	test,
+	target_os = "macos",
+	target_os = "ios",
+	target_os = "android",
+	target_arch = "wasm32"
+))]
+impl FrameGate {
+	fn limit(&self) -> Option<f64> {
+		self.limit.get()
+	}
+
+	fn set_limit(&self, hz: Option<f64>) -> bool {
+		let hz = hz.filter(|hz| hz.is_finite() && *hz > 0.0);
+		self.limit.replace(hz) != hz
+	}
+
+	fn allows(&self, target: f64, display_hz: f64) -> bool {
+		let limit = self.limit();
+		if limit.is_none() || !display_hz.is_finite() || display_hz <= 0.0 {
+			return true;
+		}
+		let n = refreshes_per_frame(display_hz, limit);
+		// Half a refresh of slack accommodates callback jitter without
+		// deliberately landing on an earlier refresh.
+		target >= self.last.get() + (f64::from(n) - 0.5) / display_hz
+	}
+
+	fn ran(&self, target: f64) {
+		self.last.set(target);
+	}
+}
+
+#[cfg(test)]
+mod frame_rate_tests {
+	use super::{FrameGate, refreshes_per_frame};
+
+	#[test]
+	fn limits_divide_display_refreshes_and_fall_back_when_unknown() {
+		for (display, limit, n) in [
+			(165.0, Some(60.0), 3),
+			(165.0, Some(120.0), 2),
+			(144.0, Some(120.0), 2),
+			(120.0, Some(60.0), 2),
+			(120.0, Some(30.0), 4),
+			(240.0, Some(30.0), 8),
+			(60.0, Some(60.0), 1),
+			(59.94, Some(60.0), 1),
+			(119.88, Some(60.0), 2),
+			(60.0, Some(120.0), 1),
+			(165.0, None, 1),
+			(0.0, Some(60.0), 1),
+			(f64::NAN, Some(60.0), 1),
+		] {
+			assert_eq!(refreshes_per_frame(display, limit), n, "{display} Hz, {limit:?}");
+		}
+	}
+
+	#[test]
+	fn gate_allows_the_first_frame_and_the_half_refresh_boundary() {
+		let gate = FrameGate::default();
+		assert!(gate.set_limit(Some(60.0)));
+		assert!(gate.allows(0.0, 165.0));
+		gate.ran(0.0);
+		let boundary = 2.5 / 165.0;
+		assert!(!gate.allows(boundary - 1e-9, 165.0));
+		assert!(gate.allows(boundary, 165.0));
+		assert!(gate.set_limit(None));
+		assert!(gate.allows(1.0 / 165.0, 165.0));
+		assert!(gate.set_limit(Some(60.0)));
+		assert!(!gate.allows(0.0, 60.0), "the same refresh cannot run a second frame");
+		assert!(gate.allows(1.0 / 60.0, 60.0));
+	}
+
+	#[test]
+	fn gate_skips_exactly_two_refreshes_with_callback_jitter() {
+		let gate = FrameGate::default();
+		gate.set_limit(Some(60.0));
+		let jitter = [0.0, 0.2, -0.2, 0.4, 0.0, -0.4];
+		for refresh in 0..1000 {
+			let target = (f64::from(refresh) + jitter[refresh as usize % jitter.len()]) / 165.0;
+			let allowed = gate.allows(target, 165.0);
+			assert_eq!(allowed, refresh % 3 == 0, "refresh {refresh}");
+			if allowed {
+				gate.ran(target);
+			}
+		}
+	}
+}
+
 /// The application driven by the host. All callbacks run on the main thread.
 pub trait App: 'static {
 	/// The render target exists (the window, view and `CAMetalLayer` on

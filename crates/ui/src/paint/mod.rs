@@ -256,12 +256,7 @@ impl PaintCx<'_> {
 	/// reached: the tick after now), so painters draw on the frames paced
 	/// animations draw on.
 	pub fn request_frame_at(&self, at_ms: f64) {
-		let at = match self
-			.doc
-			.frame_policy()
-			.pace
-			.hz(crate::anim::AnimClass::Motion)
-		{
+		let at = match self.doc.frame_policy().hz(crate::anim::AnimClass::Motion) {
 			Some(hz) => crate::anim::grid_ceil(at_ms, hz).max(crate::anim::grid_after(self.now, hz)),
 			None => at_ms,
 		};

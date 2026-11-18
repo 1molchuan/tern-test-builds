@@ -10,6 +10,11 @@
 //! [`Data`]: crate::shared::Data
 //! [`Shared::revision`]: stencil_window::Shared::revision
 
+use std::rc::Rc;
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+use stencil_ui::gfx::RenderOptions;
+
 use super::Pet;
 use crate::windows::editor::PatternEditor;
 
@@ -17,10 +22,25 @@ use crate::windows::editor::PatternEditor;
 #[derive(Default)]
 pub struct Windows {
 	/// Requested since the last sync.
-	pub pending: bool,
+	pub pending:    bool,
 	/// The pattern editor, once opened.
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	editor:      Option<stencil_platform::Window>,
+	editor:         Option<stencil_platform::Window>,
+	/// Last rendering settings propagated to the editor.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	editor_options: RenderOptions,
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+impl Windows {
+	pub(super) fn apply_options(&mut self, options: RenderOptions) {
+		if self.editor_options != options {
+			self.editor_options = options;
+			if let Some(editor) = &self.editor {
+				editor.request_frame();
+			}
+		}
+	}
 }
 
 impl Pet {
@@ -30,6 +50,7 @@ impl Pet {
 	/// [`Data`]: crate::shared::Data
 	pub fn pattern_editor(&self) -> PatternEditor {
 		let mut editor = PatternEditor::new(self.shared.clone());
+		editor.set_render_options(Rc::clone(&self.options));
 		if let Some(fonts) = self.fonts {
 			fonts(&mut editor.ui.fonts);
 		}

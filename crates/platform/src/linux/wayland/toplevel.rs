@@ -829,23 +829,36 @@ impl Toplevel {
 
 	// ------------------------------------------------------------ frames
 
-	/// When a wanted frame may run: now with no frame callback outstanding,
-	/// else once the outstanding one counts as lost.
-	pub fn frame_due(&self) -> f64 {
-		if self.callbacks.get() == 0 {
+	/// When a wanted frame may run: once the cap allows it and the compositor
+	/// is ready (an outstanding callback counts as lost after its timeout).
+	pub fn frame_due(&self, limit: Option<f64>) -> f64 {
+		let due = if self.callbacks.get() == 0 {
 			0.0
 		} else {
 			self.requested.get() + CALLBACK_TIMEOUT
-		}
+		};
+		due.max(self.limit_due(limit))
 	}
 
-	/// Whether a frame may run at `now`: no frame callback is outstanding
-	/// (one outstanding longer than [`CALLBACK_TIMEOUT`] is forgotten).
-	pub fn frame_ready(&self, now: f64) -> bool {
-		if self.callbacks.get() > 0 && now - self.requested.get() > CALLBACK_TIMEOUT {
+	/// Whether there is no outstanding callback and the cap allows a frame.
+	pub fn frame_ready(&self, now: f64, limit: Option<f64>) -> bool {
+		if self.callbacks.get() > 0 && now >= self.requested.get() + CALLBACK_TIMEOUT {
 			self.callbacks.set(0);
 		}
-		self.callbacks.get() == 0
+		self.callbacks.get() == 0 && now >= self.limit_due(limit)
+	}
+
+	fn limit_due(&self, limit: Option<f64>) -> f64 {
+		if limit.is_none() {
+			return 0.0;
+		}
+		let period = self.wl.refresh_period(&self.outputs.borrow());
+		let n = crate::refreshes_per_frame(period.recip(), limit);
+		if n == 1 {
+			0.0
+		} else {
+			self.requested.get() + (f64::from(n) - 0.5) * period
+		}
 	}
 
 	/// A frame starts at `start`: it is drawn under a new frame callback.

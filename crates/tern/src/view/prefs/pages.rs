@@ -11,8 +11,8 @@ use crate::{
 	profile,
 	session::hosts,
 	settings::{
-		self, AutoSave, BlockKind, BrowserData, ConfirmClose, CrossSessionClick, LinkClick,
-		LinkTarget, Msaa, Permission, TabDir,
+		self, AutoSave, BlockKind, BrowserData, ConfirmClose, CrossSessionClick, FrameRate,
+		LinkClick, LinkTarget, Msaa, Permission, TabDir,
 	},
 	view::{
 		commands::Command,
@@ -1121,7 +1121,7 @@ const CPU_MISSING_HINT: &str = "This system has no CPU renderer, so Tern draws o
 /// Rendering: what draws the windows from the next start (desktop), the
 /// adapter the window draws with now (warning when it fell back to a CPU
 /// rasterizer, or when the CPU renderer asked for is missing) and the GPUs
-/// that hung, then anti-aliasing, MSAA, vsync and
+/// that hung, then anti-aliasing, MSAA, frame rate, vsync and
 /// frame queueing ([`settings::Settings::render_options`]), applied from the
 /// next frame. Snapping text to pixels sits with the fonts
 /// ([`super::appearance`]).
@@ -1183,11 +1183,23 @@ fn rendering(app: &mut Tern) {
 		|s| s.msaa,
 		|s, v| s.msaa = v,
 	);
+	let rates = FrameRate::ALL.map(|rate| (rate, rate.label()));
+	segmented(
+		app,
+		sec,
+		"Frame rate",
+		"Most frames a second Tern draws. Lower uses less power on fast displays; it rounds down to \
+		 an even share of the display's refresh, so 60 draws 55 on a 165 Hz display.",
+		&rates,
+		|s| s.frame_rate,
+		|s, v| s.frame_rate = v,
+	);
 	switch(
 		app,
 		sec,
 		"VSync",
-		"Frames wait for the display's refresh. Off shows them at once and may tear.",
+		"Frames wait for the display's refresh. Off shows each one at once: a little sooner, but it \
+		 may tear. Doesn't change the frame rate.",
 		|s| s.sync_to_display,
 		|s, v| s.sync_to_display = v,
 	);

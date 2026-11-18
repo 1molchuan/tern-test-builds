@@ -136,6 +136,13 @@ impl Host {
 		self.view.request_frame_when_presentable();
 	}
 
+	/// Runs requested frames on every n-th display refresh at most; `None`:
+	/// every refresh. Synchronous resize frames and frames for a returned
+	/// drawable are exempt.
+	pub fn set_frame_limit(&mut self, hz: Option<f64>) {
+		self.view.set_frame_limit(hz);
+	}
+
 	/// Requests a frame after `seconds` (an earlier pending request wins).
 	pub fn request_frame_after(&mut self, seconds: f64) {
 		self.view.request_frame_after(seconds);

@@ -31,6 +31,7 @@ use flume::Sender;
 use stencil_clawdi::{agents::AgentNews, pet::Pet};
 use stencil_kit::ToastLevel;
 use stencil_platform::{Host, Window};
+use stencil_ui::gfx::RenderOptions;
 use stencil_window::Mode;
 
 use self::watch::Watch;
@@ -44,6 +45,8 @@ const TARGET: &str = "clawdi";
 struct Process {
 	/// The pet while it is out.
 	out:      Option<Out>,
+	/// Rendering settings shared with both Clawdi windows.
+	options:  Rc<Cell<RenderOptions>>,
 	/// Whether it should be out, as the window that last changed the
 	/// setting decided; `None` until a window syncs.
 	wanted:   Option<bool>,
@@ -184,7 +187,15 @@ pub const fn changed(app: &mut Tern) {
 /// starts from what the panes show then. It looks only after the window
 /// rendered since its last look ([`changed`]).
 fn report(app: &mut Tern) {
-	if PET.with_borrow(|p| p.out.is_none()) {
+	let open = PET.with_borrow(|p| {
+		let Some(out) = &p.out else { return false };
+		let options = app.session.settings.render_options();
+		if p.options.replace(options) != options {
+			out.window.request_frame();
+		}
+		true
+	});
+	if !open {
 		app.clawdi.watch = Watch::default();
 		app.clawdi.looked = false;
 		return;
@@ -227,8 +238,12 @@ fn bring_out(app: &mut Tern, host: &mut Host) {
 			return;
 		},
 	};
-	let hidden = PET.with_borrow(|p| Rc::clone(&p.hidden));
+	let (hidden, options) = PET.with_borrow(|p| {
+		p.options.set(app.session.settings.render_options());
+		(Rc::clone(&p.hidden), Rc::clone(&p.options))
+	});
 	let pet = Pet::new(shared, Mode::Window)
+		.render_options(options)
 		.with_fonts(stencil_termview::add_symbols)
 		.on_hide(move || {
 			hidden.set(true);

@@ -93,6 +93,9 @@ pub struct FramePolicy {
 	/// input, run every frame instead of on the pace's grid
 	/// ([`Document::animating`]).
 	pub interacting: bool,
+	/// The most often anything samples (Hz, dividing 60), from the window's
+	/// frame cap; `None`: no cap.
+	pub max_hz:      Option<u16>,
 }
 
 /// Every rate divides 60 Hz, so the grids nest: a slower grid's ticks are
@@ -170,6 +173,25 @@ pub fn grid_after(ms: f64, hz: f64) -> f64 {
 	grid_tick(((ms + DUE_SLACK_MS) * hz / 1000.0).floor() + 1.0, hz)
 }
 
+/// The largest divisor of 60 Hz at or below `fps`; `None` from 60 up or at
+/// zero.
+pub const fn grid_cap(fps: u32) -> Option<u16> {
+	match fps {
+		0 | 60.. => None,
+		30..=59 => Some(30),
+		20..=29 => Some(20),
+		15..=19 => Some(15),
+		12..=14 => Some(12),
+		10..=11 => Some(10),
+		6..=9 => Some(6),
+		5 => Some(5),
+		4 => Some(4),
+		3 => Some(3),
+		2 => Some(2),
+		1 => Some(1),
+	}
+}
+
 impl Default for FramePolicy {
 	/// A 50 ms beat, every animation sampled every frame.
 	fn default() -> Self {
@@ -177,15 +199,25 @@ impl Default for FramePolicy {
 			beat:        Some(Duration::from_millis(50)),
 			pace:        Pace::Full,
 			interacting: false,
+			max_hz:      None,
 		}
 	}
 }
 
 impl FramePolicy {
+	/// The pace's sampling rate for `class`, lowered to [`Self::max_hz`];
+	/// `None`: every frame.
+	pub fn hz(self, class: AnimClass) -> Option<f64> {
+		self
+			.pace
+			.hz(class)
+			.map(|hz| self.max_hz.map_or(hz, |max| hz.min(f64::from(max))))
+	}
+
 	/// The first tick after `ms` on which effects of `class` sample under
 	/// this policy; `None` under [`Pace::Full`].
 	pub fn next_tick(self, class: AnimClass, ms: f64) -> Option<f64> {
-		self.pace.hz(class).map(|hz| grid_after(ms, hz))
+		self.hz(class).map(|hz| grid_after(ms, hz))
 	}
 
 	/// The latest beat at or before `ms` (document time); `ms` itself without

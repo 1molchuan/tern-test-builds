@@ -194,6 +194,10 @@ pub(crate) struct State {
 	light_bars:    Cell<Option<bool>>,
 	/// A frame was requested.
 	frame:         Cell<bool>,
+	/// Display-synchronized, on-demand frame callbacks.
+	frames:        frame::Frames,
+	/// User frame ceiling.
+	frame_gate:    crate::FrameGate,
 	/// The first successful native present has not released the launch screen.
 	starting:      Cell<bool>,
 	/// When a timed frame is due ([`now`]'s clock).
@@ -259,6 +263,8 @@ impl State {
 			dark: Cell::new(false),
 			light_bars: Cell::new(None),
 			frame: Cell::new(false),
+			frames: frame::Frames::new(),
+			frame_gate: crate::FrameGate::default(),
 			starting: Cell::new(true),
 			due: Cell::new(None),
 			focused: Cell::new(false),
@@ -384,8 +390,6 @@ struct Looper {
 	state:    Rc<State>,
 	/// The app.
 	app:      Box<dyn App>,
-	/// Display-synchronized, on-demand frame callbacks.
-	frames:   frame::Frames,
 	/// The main thread's performance hint session, where the system has
 	/// hints.
 	hints:    Option<hint::Hints>,
@@ -414,13 +418,11 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 	tracing::info!(title = %options.title, "app launched");
 	let state = Rc::new(State::new(activity));
 	state.read_config();
-	let frames = frame::Frames::new();
-	let hints = hint::Hints::new(frames.period());
+	let hints = hint::Hints::new(state.frames.period());
 	let mut looper = Looper {
 		host: Host::new(Rc::clone(&state)),
 		state,
 		app,
-		frames,
 		hints,
 		visible: false,
 		attached: false,
@@ -458,24 +460,28 @@ impl Looper {
 		self.push_tokens();
 		self.deliver_posted();
 		if !self.drawable() {
-			self.frames.take();
+			self.state.frames.take();
 			return;
 		}
 		if self.state.due.get().is_some_and(|due| due <= now()) {
 			self.state.due.set(None);
 			self.state.frame.set(true);
 		}
-		if let Some(time) = self.frames.take()
+		if let Some(time) = self.state.frames.take()
 			&& self.state.frame.get()
+			&& self
+				.state
+				.frame_gate
+				.allows(time.target, 1e9 / self.state.frames.period() as f64)
 		{
 			// Arm the following vsync before rendering: a slow frame must not
 			// miss both its deadline and the chance to receive the next tick.
 			// If drawing goes idle, that one extra callback is simply consumed.
-			self.frames.request();
+			self.state.frames.request();
 			self.draw(time);
 		}
 		if self.state.frame.get() {
-			self.frames.request();
+			self.state.frames.request();
 		}
 	}
 
@@ -537,7 +543,7 @@ impl Looper {
 			MainEvent::ConfigChanged { .. } => {
 				let dark = self.state.dark.get();
 				self.state.read_config();
-				self.frames.read_refresh(&self.state.activity);
+				self.state.frames.read_refresh(&self.state.activity);
 				if self.attached && self.state.dark.get() != dark {
 					let dark = self.state.dark.get();
 					self.dispatch(Event::Appearance { dark });
@@ -563,13 +569,13 @@ impl Looper {
 			MainEvent::Start => {
 				tracing::debug!("activity started");
 				self.visible = true;
-				self.frames.read_refresh(&self.state.activity);
+				self.state.frames.read_refresh(&self.state.activity);
 				self.host.request_frame();
 			},
 			MainEvent::Stop => {
 				tracing::debug!("activity stopped");
 				self.visible = false;
-				self.frames.take();
+				self.state.frames.take();
 				self.app_phase(AppPhase::Background);
 			},
 			MainEvent::Pause => {
@@ -607,7 +613,10 @@ impl Looper {
 			return;
 		};
 		tracing::debug!(width = window.width(), height = window.height(), "window created");
-		self.frames.configure(&self.state.activity, &window);
+		self
+			.state
+			.frames
+			.configure(&self.state.activity, &window, self.state.frame_gate.limit());
 		self.state.window.replace(Some(window));
 		let _ = self.state.measure(false);
 		self.reported = None;
@@ -631,7 +640,7 @@ impl Looper {
 			self.app.surface_destroyed(&mut self.host);
 		}
 		self.state.window.replace(None);
-		self.frames.take();
+		self.state.frames.take();
 	}
 
 	/// Reports changed content, backing surface or density, then draws the
@@ -651,7 +660,7 @@ impl Looper {
 
 	/// Lifecycle redraws are synchronous; animation frames use Choreographer.
 	fn frame(&mut self) {
-		self.frames.take();
+		self.state.frames.take();
 		let now = now();
 		self.draw(crate::FrameTime { now, target: now });
 	}
@@ -666,10 +675,11 @@ impl Looper {
 			return;
 		}
 		self.state.frame.set(false);
+		self.state.frame_gate.ran(time.target);
 		let start = now();
 		self.app.frame(&mut self.host, time);
 		if let Some(hints) = &self.hints {
-			hints.frame(self.frames.period(), now() - start);
+			hints.frame(self.state.frames.period(), now() - start);
 		}
 		self.deliver_posted();
 	}

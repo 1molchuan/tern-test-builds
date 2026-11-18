@@ -622,15 +622,16 @@ impl Toplevel {
 		self.period.set(self.x.refresh_period(rect));
 	}
 
-	/// When a wanted frame may run: a refresh period after the last one.
-	pub fn frame_due(&self) -> f64 {
-		self.last_frame.get() + self.period.get()
+	/// When a wanted frame may run: at the next refresh the cap allows.
+	pub fn frame_due(&self, limit: Option<f64>) -> f64 {
+		let period = self.period.get();
+		let n = crate::refreshes_per_frame(period.recip(), limit);
+		self.last_frame.get() + f64::from(n) * period
 	}
 
-	/// Whether a frame may run at `now` (a refresh period passed since the
-	/// last one, give or take a millisecond of timer slack).
-	pub fn frame_ready(&self, now: f64) -> bool {
-		now + 0.001 >= self.frame_due()
+	/// Whether a frame is due, give or take a millisecond of timer slack.
+	pub fn frame_ready(&self, now: f64, limit: Option<f64>) -> bool {
+		now + 0.001 >= self.frame_due(limit)
 	}
 
 	/// A frame starts at `start`. Returns the refresh period.

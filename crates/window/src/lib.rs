@@ -326,12 +326,12 @@ pub trait Doc: HasUi + 'static {
 	/// Advances app logic to `now_ms` (app time, ms since start) before the
 	/// document updates; the document's clock already reads the frame's
 	/// document time. Returns whether the app needs the next frame: a window
-	/// draws it at the next refresh for [`INPUT_HOLD_MS`] after the user's
-	/// input and on the document's motion grid otherwise, as it does wakes
-	/// and timers come due. A change due later asks for one then instead
-	/// ([`stencil_ui::Document::wake_at`]). Ambient motion of its own
-	/// (looping, not answering input) wakes on the document's pace instead
-	/// ([`stencil_ui::anim::FramePolicy::next_tick`]).
+	/// draws it at the next refresh the frame cap allows for [`INPUT_HOLD_MS`]
+	/// after the user's input, and on the document's motion grid otherwise,
+	/// as it does when wakes and timers come due. A change due later asks for
+	/// one then instead ([`stencil_ui::Document::wake_at`]). Ambient motion of
+	/// its own (looping, not answering input) wakes on the document's pace
+	/// instead ([`stencil_ui::anim::FramePolicy::next_tick`]).
 	fn tick(&mut self, _now_ms: f64) -> bool {
 		false
 	}
@@ -460,7 +460,8 @@ pub trait GpuPolicy {
 	fn refused(&mut self, _info: &stencil_ui::gfx::GpuInfo, _refusal: Refusal) {}
 
 	/// How the document is drawn (anti-aliasing, MSAA) and, in a window,
-	/// presented (vsync, frame latency): the user's rendering settings.
+	/// paced (frame cap) and presented (vsync, frame latency): the user's
+	/// rendering settings.
 	/// Read before every frame; a change applies to that frame (headless
 	/// drivers apply the drawing part to their shots and timed frames).
 	fn render_options(&mut self) -> RenderOptions {

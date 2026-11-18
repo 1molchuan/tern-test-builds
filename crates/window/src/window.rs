@@ -20,10 +20,10 @@ use stencil_thread::Wake;
 use stencil_ui::WindowCorners;
 use stencil_ui::{
 	InputEvent, PointerButton, PointerSample, Preferences, Ui, a11y,
-	anim::{AnimClass, grid_after},
+	anim::{AnimClass, FramePolicy, grid_after, grid_cap},
 	color::Rgba,
 	css::Length,
-	gfx::{ErrorScope, Gpu, Presented, Renderer, Surface},
+	gfx::{ErrorScope, Gpu, Presented, RenderOptions, Renderer, Surface},
 };
 use web_time::Instant;
 
@@ -117,7 +117,7 @@ pub struct DocWindow<D: Doc> {
 	/// it does and nothing changed, frames neither paint nor render.
 	pub(crate) stale:       bool,
 	/// The render options and clear color of the last frame rendered.
-	look:                   Option<(stencil_ui::gfx::RenderOptions, stencil_ui::color::Rgba)>,
+	look:                   Option<(RenderOptions, stencil_ui::color::Rgba)>,
 	/// The device's hung command buffers ([`Gpu::hangs`]) as of the last
 	/// frame rendered: more after a frame reach
 	/// [`GpuPolicy::hung`](crate::GpuPolicy::hung).
@@ -220,6 +220,8 @@ pub struct DocWindow<D: Doc> {
 	input_at:               f64,
 	/// Document time (ms) of the last frame that drew ([`Self::paced`]).
 	drawn_at:               Option<f64>,
+	/// The user's cap as last set on the host.
+	frame_limit:            Option<u32>,
 	/// The display link's cap as last set ([`Host::set_frame_rate`]).
 	#[cfg(target_os = "macos")]
 	display_hz:             Option<f64>,
@@ -712,7 +714,7 @@ impl<D: Doc> DocWindow<D> {
 		if app_now - self.input_at < INPUT_HOLD_MS {
 			return None;
 		}
-		let hz = self.doc.ui().frame_policy().pace.hz(AnimClass::Motion)?;
+		let hz = self.doc.ui().frame_policy().hz(AnimClass::Motion)?;
 		let due = grid_after(self.drawn_at?, hz);
 		let ms = self.timeline.app_ms(due - self.timeline.at(app_now))?;
 		(ms > 0.0).then_some(ms / 1000.0)
@@ -825,6 +827,7 @@ impl<D: Doc> DocWindow<D> {
 			battery: None,
 			input_at: f64::NEG_INFINITY,
 			drawn_at: None,
+			frame_limit: None,
 			#[cfg(target_os = "macos")]
 			display_hz: None,
 			pending_move: None,
@@ -1921,10 +1924,17 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		let frozen = false;
 		let pace = stencil_ui::anim::Pace::of(saving, frozen);
 		let interacting = self.now - self.input_at < INPUT_HOLD_MS;
+		let options = crate::render_options(&mut *self.doc);
+		if self.frame_limit != options.max_fps {
+			self.frame_limit = options.max_fps;
+			host.set_frame_limit(options.max_fps.map(f64::from));
+		}
 		let ui = self.doc.ui();
 		let policy = ui.frame_policy();
-		if policy.pace != pace || policy.interacting != interacting {
-			ui.set_frame_policy(stencil_ui::anim::FramePolicy { pace, interacting, ..policy });
+		let max_hz = options.max_fps.and_then(grid_cap);
+		let updated = FramePolicy { pace, interacting, max_hz, ..policy };
+		if policy != updated {
+			ui.set_frame_policy(updated);
 		}
 		// The server lost what the window showed (X11 expose, shown again):
 		// the last frame draws again even when nothing changed.
@@ -1949,7 +1959,6 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		let clear = clear_color(self.doc.background(), self.transparent);
 		#[cfg(target_os = "linux")]
 		let clear = self.round_corners(host, clear);
-		let options = crate::render_options(&mut *self.doc);
 		// Around the view (status bar, home indicator) shows the page's color.
 		#[cfg(any(target_os = "ios", target_os = "android"))]
 		host.set_background(clear);
@@ -1983,7 +1992,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			}
 			surface.set_options(&self.gpu, &options);
 			self.renderer.set_options(&self.gpu, &options);
-			let look = Some((options, clear));
+			// The frame cap changes when we draw, not the pixels we show.
+			let look = Some((RenderOptions { max_fps: None, ..options }, clear));
 			let ui = self.doc.ui();
 			// Drawn again whatever changed: the screen may not show the last
 			// frame (not shown, hidden, exposed, resized) or the look changed.
@@ -2122,8 +2132,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		#[cfg(target_os = "macos")]
 		{
 			let quiet = self.now - self.input_at >= INPUT_HOLD_MS;
-			let pace = self.doc.ui().frame_policy().pace;
-			let hz = pace.hz(AnimClass::Motion).filter(|_| quiet && !next);
+			let policy = self.doc.ui().frame_policy();
+			let hz = policy.hz(AnimClass::Motion).filter(|_| quiet && !next);
 			self.cap_display(host, hz);
 		}
 		if let Some(web) = hold {

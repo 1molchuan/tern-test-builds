@@ -919,6 +919,50 @@ impl Msaa {
 	}
 }
 
+/// Most frames a second Tern's windows draw ([`Settings::frame_rate`]);
+/// stored as `"display"`, `"120"`, `"60"` or `"30"`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FrameRate {
+	/// Every refresh of the display.
+	#[default]
+	#[serde(rename = "display")]
+	Display,
+	/// At most 120 frames a second.
+	#[serde(rename = "120")]
+	Fps120,
+	/// At most 60 frames a second.
+	#[serde(rename = "60")]
+	Fps60,
+	/// At most 30 frames a second.
+	#[serde(rename = "30")]
+	Fps30,
+}
+
+impl FrameRate {
+	/// The choices, starting with the display's refresh rate.
+	pub const ALL: [Self; 4] = [Self::Display, Self::Fps120, Self::Fps60, Self::Fps30];
+
+	/// The label shown in Rendering settings.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Display => "Display",
+			Self::Fps120 => "120",
+			Self::Fps60 => "60",
+			Self::Fps30 => "30",
+		}
+	}
+
+	/// The cap; `None` follows the display's rate.
+	pub const fn max_fps(self) -> Option<u32> {
+		match self {
+			Self::Display => None,
+			Self::Fps120 => Some(120),
+			Self::Fps60 => Some(60),
+			Self::Fps30 => Some(30),
+		}
+	}
+}
+
 /// What draws Tern's windows ([`Settings::renderer`]); read once per start
 /// (`crate::gpu::choice`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1581,8 +1625,13 @@ pub struct Settings {
 	pub snap_text:               bool,
 	/// Multisample anti-aliasing: shapes shaded per sample.
 	pub msaa:                    Msaa,
+	/// Most frames a second a window draws, rounded down to a whole share of
+	/// its display's refresh (60 draws 55 on a 165 Hz display); `Display`
+	/// (the default) draws on every refresh.
+	pub frame_rate:              FrameRate,
 	/// Frames present on the display's refresh (vsync), the default; off
-	/// presents at once (may tear).
+	/// presents each at once (may tear). It doesn't change how many frames
+	/// are drawn ([`Settings::frame_rate`]).
 	pub sync_to_display:         bool,
 	/// Frames the GPU may queue ahead of the display (1–
 	/// [`MAX_FRAMES_QUEUED`]).
@@ -1924,6 +1973,7 @@ impl Default for Settings {
 			antialias: true,
 			snap_text: false,
 			msaa: Msaa::default(),
+			frame_rate: FrameRate::Display,
 			sync_to_display: true,
 			frames_queued: MAX_FRAMES_QUEUED,
 			renderer: Renderer::default(),
@@ -2062,6 +2112,7 @@ impl Settings {
 		RenderOptions {
 			antialias: self.antialias,
 			msaa: self.msaa.samples(),
+			max_fps: self.frame_rate.max_fps(),
 			vsync: self.sync_to_display,
 			frame_latency: u32::from(self.frames_queued),
 			..RenderOptions::default()
@@ -2793,6 +2844,26 @@ mod tests {
 		std::fs::write(dir.join(FILE), b"not json").expect("write");
 		assert_eq!(Settings::load_from(&dir), Settings::default());
 		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn frame_rate_is_optional_and_independent_of_vsync() {
+		assert_eq!(Settings::parse(br#"{"frame_rate":"60"}"#).frame_rate, FrameRate::Fps60);
+		let unknown = Settings::parse(br#"{"frame_rate":"75","font_size":16}"#);
+		assert_eq!(unknown.frame_rate, FrameRate::Display);
+		assert_eq!(unknown.font_size, 16);
+		let vsync_off = Settings::parse(br#"{"sync_to_display":false}"#);
+		assert_eq!(vsync_off.frame_rate, FrameRate::Display);
+		assert!(!vsync_off.render_options().vsync);
+		assert!(vsync_off.changes().unwrap().get("frame_rate").is_none());
+		for (frame_rate, expected) in
+			FrameRate::ALL
+				.into_iter()
+				.zip([None, Some(120), Some(60), Some(30)])
+		{
+			let settings = Settings { frame_rate, ..Settings::default() };
+			assert_eq!(settings.render_options().max_fps, expected);
+		}
 	}
 
 	#[test]
