@@ -34,7 +34,7 @@ pub struct Run {
 	/// End byte (exclusive).
 	pub(crate) end:   usize,
 	/// Paragraph line (`None` without layout).
-	line:             Option<usize>,
+	pub(super) line:  Option<usize>,
 	/// The next run continues the same line.
 	continued:        bool,
 }

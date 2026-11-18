@@ -28,7 +28,11 @@
 //! Boxes whose place in their space follows what the walk does not descend
 //! for (sticky boxes, fixed boxes in a space root's content space, boxes
 //! placed outside their space root) are [`Cache::dependents`], refreshed
-//! whenever a node above them changes or moves.
+//! whenever a node above them changes or moves. Painted text keeps its
+//! serialized runs by content generation and only remaps their bounds when
+//! they move.
+
+use std::rc::{Rc, Weak};
 
 use accesskit::{
 	Action, Affine, AriaCurrent, HasPopup, Live, Node, NodeId as AkId, Orientation, Rect, Role,
@@ -39,7 +43,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
 use super::{
-	Listeners, Names, WINDOW, key, names,
+	Content, Listeners, Names, WINDOW, key, names,
 	names::{Refs, attr_text},
 	node_id,
 	roles::{self, Explicit},
@@ -377,8 +381,85 @@ struct Entry {
 	live:   bool,
 	/// Its output.
 	out:    Out,
-	/// Text runs of a text field or edit context (its node's children).
+	/// Text runs of a text field, edit context or painter (its node's children).
 	runs:   Vec<(AkId, Node)>,
+	/// Local geometry and segmentation for runs supplied by a painter.
+	painted: Option<Box<PaintedRuns>>,
+}
+
+/// Local box inputs to a painter's line rectangles, independent of where
+/// the box is placed.
+#[derive(PartialEq)]
+struct TextBox {
+	size:    gfx::Size,
+	border:  [f32; 4],
+	padding: [f32; 4],
+	boxed:   bool,
+}
+
+impl TextBox {
+	fn of(n: &DomNode) -> Self {
+		let l = &n.layout;
+		Self {
+			size: gfx::Size::new(l.width, l.height),
+			border: l.border,
+			padding: l.padding,
+			boxed: l.has_box,
+		}
+	}
+
+	fn rect(&self) -> gfx::Rect {
+		gfx::Rect::new(0.0, 0.0, self.size.w, self.size.h)
+	}
+}
+
+/// The painted window's local geometry and run segmentation. Its strings,
+/// character lengths, word starts and selection stay in the AccessKit nodes.
+struct PaintedRuns {
+	source:       Weak<crate::painted::Slot>,
+	generation:   u64,
+	segments:     Vec<text::Run>,
+	line_rects:   Vec<gfx::Rect>,
+	local:        TextBox,
+	matrix:       Mat4,
+}
+
+impl PaintedRuns {
+	/// Replacing a painter can reuse generation numbers, but not its slot.
+	fn holds(&self, content: &Content) -> bool {
+		content.seen == Some(self.generation)
+			&& std::ptr::eq(self.source.as_ptr(), Rc::as_ptr(&content.slot))
+	}
+
+	/// The new local geometry, if any. Resizing or changing box edges can
+	/// change the painter's reported line rects without changing its text.
+	fn place(&mut self, doc: &Document, id: NodeId, content: &Content, matrix: Mat4) -> bool {
+		let local = TextBox::of(doc.node(id));
+		if local != self.local {
+			self.line_rects = content.text(doc, id).line_rects;
+			self.local = local;
+		} else if self.matrix == matrix {
+			return false;
+		}
+		self.matrix = matrix;
+		true
+	}
+
+	/// Only change a run's bounds, leaving its id and text properties alone.
+	fn remap(&self, runs: &mut [(AkId, Node)], mut changed: impl FnMut(AkId, &Node)) {
+		let element = self.local.rect();
+		for (segment, (id, run)) in self.segments.iter().zip(runs) {
+			let local = segment
+				.line
+				.and_then(|line| self.line_rects.get(line))
+				.unwrap_or(&element);
+			let bounds = ak_rect(paint::map_rect(&self.matrix, local));
+			if run.bounds() != Some(bounds) {
+				run.set_bounds(bounds);
+				changed(*id, run);
+			}
+		}
+	}
 }
 
 impl Entry {
@@ -429,6 +510,9 @@ struct Scratch {
 	/// The nodes the last update built or refreshed, in walk order.
 	#[cfg(test)]
 	visited:  Vec<NodeId>,
+	/// Painted windows segmented, including when their bytes fit old runs.
+	#[cfg(test)]
+	painted_segmentations: usize,
 }
 
 /// What the incremental walk keeps between updates.
@@ -1140,6 +1224,7 @@ impl Walk<'_> {
 		e.shown = shown;
 		e.out = out;
 		e.runs = runs;
+		e.painted = None;
 	}
 
 	/// Revisits valid entry `id` whose frame or subtree changed: refreshes
@@ -1154,10 +1239,19 @@ impl Walk<'_> {
 		let (spaced, old_space) = (e.spaced, e.space.as_deref().copied());
 		let exposed = matches!(e.out, Out::Exposed(_));
 		let any = moved || own;
-		// Text runs and scroll positions follow geometry beyond bounds.
-		if any && (!e.runs.is_empty() || (own && scrolls(n))) {
+		// Editable runs follow their own layout, and scroll roles and actions
+		// follow the scroll range. Both are rebuilt rather than moved.
+		if any && ((e.painted.is_none() && !e.runs.is_empty()) || (own && scrolls(n))) {
 			return self.build(id, ctx, moved, false);
 		}
+		let painted = if any && let Some(painted) = &e.painted {
+			let Some(content) = doc.a11y.content(id).filter(|c| painted.holds(c)) else {
+				return self.build(id, ctx, moved, false);
+			};
+			Some(content)
+		} else {
+			None
+		};
 		let space = if any && spaced {
 			self.root(id, n)
 		} else {
@@ -1197,6 +1291,7 @@ impl Walk<'_> {
 			}
 			self.cache.scratch.kids.split_off(start)
 		});
+		let painted = painted.map(|content| (content, self.matrix(id)));
 		let e = self.cache.entries.get_mut(&id).expect("refreshed entry");
 		// Exposure follows the children of generic elements.
 		let regroup = kids.as_ref().is_some_and(|kids| match &e.out {
@@ -1250,6 +1345,17 @@ impl Walk<'_> {
 				}
 			},
 			Out::Nothing => {},
+		}
+		if let Some((content, matrix)) = painted
+			&& let Some(painted) = &mut e.painted
+			&& painted.place(doc, id, content, matrix)
+		{
+			let live = e.live;
+			painted.remap(&mut e.runs, |id, run| {
+				if live {
+					self.sink.nodes.push((id, run.clone()));
+				}
+			});
 		}
 		e.frame = frame;
 		e.set_space(space);
@@ -1482,6 +1588,7 @@ impl Walk<'_> {
 		let mut node = Node::new(role);
 		let disabled = self.fill(&mut node, id, n, tag, role, listeners, focusable, inner);
 		let mut runs = Vec::new();
+		let mut painted = None;
 		let mut walked = false;
 		if tag.is_text_field() {
 			self.field(&mut node, id, n, role, disabled, &mut runs);
@@ -1489,9 +1596,7 @@ impl Walk<'_> {
 			walked = self.edit(&mut node, id, edit, disabled, inner, moved, force, &mut runs);
 		} else if let Some(content) = content {
 			node.set_read_only();
-			let mut window = content.text(doc, id);
-			window.clamp_selection();
-			self.window(&mut node, id, &window, &mut runs);
+			painted = Some(self.painted_window(&mut node, id, content, &mut runs));
 		} else if !skipped && !roles::leaf(role) && !matches!(tag, Tag::Img | Tag::Svg | Tag::Hr) {
 			self.children(id, inner, moved, force);
 			walked = true;
@@ -1512,7 +1617,11 @@ impl Walk<'_> {
 			node.set_children(kids);
 			Out::Exposed(node)
 		};
+		let exposed = matches!(out, Out::Exposed(_));
 		self.commit(id, ctx, out, runs, walked, frame, rootable);
+		if exposed && let Some(painted) = painted {
+			self.cache.entries.get_mut(&id).expect("committed entry").painted = Some(painted);
+		}
 	}
 
 	/// Fills element `id`'s name, description, bounds, states and actions;
@@ -1844,9 +1953,62 @@ impl Walk<'_> {
 		false
 	}
 
-	/// Text window `window` of element `id` (an edit context's, or its
-	/// [`crate::Painted`] content's) as `node`'s value and selection and
-	/// its text runs (into `out`).
+	/// Uses an existing painter's segmentation and serialized runs even on
+	/// a rebuild (e.g. the scroll range or an ARIA name also changed).
+	fn painted_window(
+		&mut self,
+		node: &mut Node,
+		id: NodeId,
+		content: &Content,
+		out: &mut Vec<(AkId, Node)>,
+	) -> Box<PaintedRuns> {
+		let doc = self.doc;
+		let matrix = self.matrix(id);
+		if let Some(e) = self.cache.entries.get_mut(&id)
+			&& let Some(old) = e.out.node()
+			&& e.painted.as_ref().is_some_and(|painted| painted.holds(content))
+		{
+			let mut painted = e.painted.take().expect("held painted runs");
+			if let Some(value) = old.value() {
+				node.set_value(value);
+			}
+			if let Some(selection) = old.text_selection() {
+				node.set_text_selection(*selection);
+			}
+			out.clone_from(&e.runs);
+			if painted.place(doc, id, content, matrix) {
+				painted.remap(out, |_, _| {});
+			}
+			self.cache.scratch.kids.extend(out.iter().map(|(id, _)| *id));
+			return painted;
+		}
+		let mut window = content.text(doc, id);
+		window.clamp_selection();
+		let mut old = self.cache.entries.get_mut(&id).and_then(|e| e.painted.take());
+		let mut segments = old.as_mut().map_or_else(Vec::new, |old| std::mem::take(&mut old.segments));
+		#[cfg(test)]
+		{
+			self.cache.scratch.painted_segmentations += 1;
+		}
+		text::edit_runs(&window, &mut segments);
+		self.push_window(node, id, &window, &segments, out);
+		let painted = PaintedRuns {
+			source: Rc::downgrade(&content.slot),
+			generation: content.seen.expect("painter exposes text"),
+			segments,
+			line_rects: window.line_rects,
+			local: TextBox::of(doc.node(id)),
+			matrix,
+		};
+		if let Some(mut old) = old {
+			*old = painted;
+			old
+		} else {
+			Box::new(painted)
+		}
+	}
+
+	/// An edit context's text window as `node`'s value, selection and runs.
 	fn window(
 		&mut self,
 		node: &mut Node,
@@ -1856,12 +2018,24 @@ impl Walk<'_> {
 	) {
 		let mut runs = std::mem::take(&mut self.cache.scratch.runs);
 		text::edit_runs(window, &mut runs);
+		self.push_window(node, id, window, &runs, out);
+		self.cache.scratch.runs = runs;
+	}
+
+	/// Serializes a text window from its segmentation.
+	fn push_window(
+		&mut self,
+		node: &mut Node,
+		id: NodeId,
+		window: &AccessibleText,
+		runs: &[text::Run],
+		out: &mut Vec<(AkId, Node)>,
+	) {
 		node.set_value(window.text.as_str());
 		let base = text::edit_base(window);
-		node.set_text_selection(text::selection(&window.text, id, &runs, base, window.selection));
+		node.set_text_selection(text::selection(&window.text, id, runs, base, window.selection));
 		let m = self.matrix(id);
-		text::push_edit_runs(self.doc, id, window, &runs, &m, out, &mut self.cache.scratch.kids);
-		self.cache.scratch.runs = runs;
+		text::push_edit_runs(self.doc, id, window, runs, &m, out, &mut self.cache.scratch.kids);
 	}
 
 	/// Element `id`'s frame (it has a box). A space root's leaves its scroll
@@ -2113,6 +2287,99 @@ mod update_tests {
 	/// The complete tree a fresh walk builds.
 	fn fresh(app: &App) -> BTreeMap<AkId, Node> {
 		by_id(app.ui.accessibility_tree(Some("T")))
+	}
+
+	/// Painted text with a width-dependent line box and a read counter.
+	struct Cells {
+		text:  String,
+		stamp: u64,
+		reads: Rc<std::cell::Cell<usize>>,
+	}
+
+	impl crate::Painted for Cells {
+		fn paint(&mut self, _: &mut crate::PaintCx<'_>) {}
+
+		fn accessible_generation(&self) -> Option<u64> {
+			Some(self.stamp)
+		}
+
+		fn accessible_text(&self, doc: &Document, id: NodeId) -> AccessibleText {
+			self.reads.set(self.reads.get() + 1);
+			AccessibleText {
+				text: self.text.clone(),
+				selection: (2, 2),
+				line_rects: vec![gfx::Rect::new(0.0, 0.0, doc.box_size(id).w, 20.0)],
+				..AccessibleText::default()
+			}
+		}
+	}
+
+	#[test]
+	fn painted_runs_reuse_segmentation_when_geometry_moves() {
+		let (mut app, main, _) = app(0);
+		let body = app.ui.body();
+		let spacer = app.ui.create(Tag::Div);
+		app.ui.set_style(spacer, "height:10px");
+		app.ui.insert_before(body, spacer, Some(main));
+		let grid = app.ui.create(Tag::Div);
+		app.ui.set_style(grid, "width:100px;height:40px");
+		app.ui.append(main, grid);
+		let reads = Rc::new(std::cell::Cell::new(0));
+		app.ui.set_painted(grid, Cells {
+			text: format!("{}\nend", "a".repeat(256)),
+			stamp: 1,
+			reads: Rc::clone(&reads),
+		});
+		app.ui.flush();
+		let first = by_id(app.ui.accessibility_update(Some("T"), false).unwrap());
+		assert_eq!(reads.get(), 1);
+		let run = first[&node_id(grid)].children()[1];
+		let initial = &first[&run];
+		assert_eq!(initial.value(), Some("a\n"), "a second run on the same line");
+		let mut expected = initial.clone();
+		let original = initial.bounds().unwrap();
+		let count = |app: &App| app.ui.a11y.cache.scratch.painted_segmentations;
+		assert_eq!(count(&app), 1);
+
+		app.ui.set_style(spacer, "height:30px");
+		app.ui.flush();
+		let moved = by_id(app.ui.accessibility_update(Some("T"), false).unwrap());
+		assert!(app.ui.a11y.cache.scratch.visited.contains(&grid));
+		assert_eq!(reads.get(), 1, "a move needs just the held local rectangles");
+		assert_eq!(count(&app), 1);
+		let placed = moved[&run].bounds().unwrap();
+		assert_eq!((placed.y0 - original.y0, placed.y1 - original.y1), (20.0, 20.0));
+		expected.set_bounds(placed);
+		assert_eq!(moved[&run], expected, "all non-geometry properties stand");
+
+		app.ui.set_style(grid, "width:150px;height:40px");
+		app.ui.flush();
+		let resized = by_id(app.ui.accessibility_update(Some("T"), false).unwrap());
+		assert_eq!(reads.get(), 2, "the width-dependent local rectangle is read again");
+		assert_eq!(count(&app), 1, "resizing does not segment text");
+		let wider = resized[&run].bounds().unwrap();
+		assert_eq!(wider.x1 - wider.x0, 150.0);
+		expected.set_bounds(wider);
+		assert_eq!(resized[&run], expected);
+
+		{
+			let mut content = app.ui.painted_mut::<Cells>(grid).unwrap();
+			content.stamp += 1;
+			content.text = "new".into();
+		}
+		let changed = by_id(app.ui.accessibility_update(Some("T"), false).unwrap());
+		assert_eq!(changed[&node_id(grid)].value(), Some("new"));
+		assert_eq!(count(&app), 2, "a new generation resegments");
+
+		app.ui.set_painted(grid, Cells {
+			text: "replacement".into(),
+			stamp: 2,
+			reads: Rc::clone(&reads),
+		});
+		app.ui.flush();
+		let replaced = by_id(app.ui.accessibility_update(Some("T"), false).unwrap());
+		assert_eq!(replaced[&node_id(grid)].value(), Some("replacement"));
+		assert_eq!(count(&app), 3, "a new painter may reuse a generation number");
 	}
 
 	#[test]
