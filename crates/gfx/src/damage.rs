@@ -456,8 +456,12 @@ fn raster_params(layer: &Layer, images: &FxHashMap<u64, ImageEntry>, h: &mut FxH
 /// Hash of everything about `layer` that affects its composite into the
 /// parent besides the raster itself and where it lands (its transform).
 pub fn composite_params(layer: &Layer, images: &FxHashMap<u64, ImageEntry>) -> u64 {
+	composite_with_opacity(layer, layer.opacity, images)
+}
+
+fn composite_with_opacity(layer: &Layer, opacity: f32, images: &FxHashMap<u64, ImageEntry>) -> u64 {
 	let mut h = FxHasher::default();
-	layer.opacity.feed(&mut h);
+	opacity.feed(&mut h);
 	layer.blend.feed(&mut h);
 	layer.mask.feed(&mut h);
 	layer.shape.feed(&mut h);
@@ -474,17 +478,16 @@ pub fn composite_params(layer: &Layer, images: &FxHashMap<u64, ImageEntry>) -> u
 /// parent's origin `parent`: an affine transform with its translation taken
 /// between the two anchors; a perspective one (not translation-invariant)
 /// with both anchors.
-fn placement(layer: &Layer, parent: Origin) -> u64 {
-	let m = layer.transform;
+fn placement(layer: &Layer, m: &Mat4, parent: Origin) -> u64 {
 	let o = anchor(layer);
 	let mut h = FxHasher::default();
 	if m.x_axis.w == 0.0 && m.y_axis.w == 0.0 && m.z_axis.w == 0.0 && m.w_axis.w == 1.0 {
 		let at = m.transform_point3(Vec3::new(o[0], o[1], 0.0));
-		let mut moved = m;
+		let mut moved = *m;
 		moved.w_axis = Vec4::new(parent.x(at.x), parent.y(at.y), at.z, 1.0);
 		moved.feed(&mut h);
 	} else {
-		(m, (o, parent.at)).feed(&mut h);
+		(*m, (o, parent.at)).feed(&mut h);
 	}
 	h.finish()
 }
@@ -514,6 +517,8 @@ pub struct SceneHashes {
 	/// Indices of that scene's fragment references ([`Cmd::Fragment`]),
 	/// ascending.
 	refs:               Vec<u32>,
+	/// (Push index, subtree hasher, backdrop count at push, local origin.)
+	open:               Vec<(usize, FxHasher, usize, Origin)>,
 }
 
 impl SceneHashes {
@@ -548,9 +553,8 @@ impl SceneHashes {
 		// Number of backdrop layers seen so far. Comparing at push/pop
 		// marks descendants without walking every open ancestor.
 		let mut backdrops = 0usize;
-		// Open layers: (push index, subtree hasher, backdrop count at push,
-		// what its content is hashed from).
-		let mut open: Vec<(usize, FxHasher, usize, Origin)> = Vec::new();
+		let open = &mut self.open;
+		open.clear();
 		let mut top = FxHasher::default();
 		for (i, cmd) in scene.cmds.iter().enumerate() {
 			let origin = open.last().map_or(Origin::CANVAS, |o| o.3);
@@ -573,10 +577,10 @@ impl SceneHashes {
 					let Cmd::PushLayer(layer) = &scene.cmds[at] else {
 						continue;
 					};
-					let layer = slots.resolve(layer);
+					let (opacity, transform) = slots.values(layer);
 					let parent = open.last().map_or(Origin::CANVAS, |p| p.3);
-					let at = placement(&layer, parent);
-					mix(mix(composite_params(&layer, images), content), at)
+					let at = placement(layer, transform, parent);
+					mix(mix(composite_with_opacity(layer, opacity, images), content), at)
 				},
 				_ => match live_hash(cmd, images, origin) {
 					Some(own) => own,
@@ -849,18 +853,33 @@ pub fn tile_hashes(
 	}
 }
 
+/// Working memory of [`damaged_tiles`], retained across rows and plans.
+#[derive(Debug, Default)]
+pub struct DamageScratch {
+	open: Vec<[u32; 4]>,
+	next: Vec<[u32; 4]>,
+}
+
 /// Device-px rects `[x, y, w, h]` covering the tiles whose hashes differ
 /// (all of them when `prev` does not match in size), clamped to `[w, h]`.
-pub fn damaged_tiles(prev: &[u64], cur: &[u64], [w, h]: [u32; 2], out: &mut Vec<[u32; 4]>) {
+pub fn damaged_tiles(
+	prev: &[u64],
+	cur: &[u64],
+	[w, h]: [u32; 2],
+	out: &mut Vec<[u32; 4]>,
+	scratch: &mut DamageScratch,
+) {
 	let nx = w.div_ceil(TILE) as usize;
 	if prev.len() != cur.len() {
 		out.push([0, 0, w, h]);
 		return;
 	}
-	// Row runs of damaged tiles, then runs with equal columns stacked.
-	let mut open: Vec<[u32; 4]> = Vec::new();
+	let DamageScratch { open, next } = scratch;
+	open.clear();
+	next.clear();
+	// Extend runs with equal columns from the preceding row.
 	for (ty, row) in cur.chunks(nx.max(1)).enumerate() {
-		let mut runs: Vec<(usize, usize)> = Vec::new();
+		let y = ty as u32 * TILE;
 		let mut tx = 0;
 		while tx < row.len() {
 			if row[tx] == prev[ty * nx + tx] {
@@ -871,13 +890,8 @@ pub fn damaged_tiles(prev: &[u64], cur: &[u64], [w, h]: [u32; 2], out: &mut Vec<
 			while tx < row.len() && row[tx] != prev[ty * nx + tx] {
 				tx += 1;
 			}
-			runs.push((start, tx));
-		}
-		let y = ty as u32 * TILE;
-		let mut next: Vec<[u32; 4]> = Vec::new();
-		for (a, b) in runs {
-			let x = a as u32 * TILE;
-			let rw = (b - a) as u32 * TILE;
+			let x = start as u32 * TILE;
+			let rw = (tx - start) as u32 * TILE;
 			if let Some(i) = open
 				.iter()
 				.position(|r| r[0] == x && r[2] == rw && r[1] + r[3] == y)
@@ -889,10 +903,10 @@ pub fn damaged_tiles(prev: &[u64], cur: &[u64], [w, h]: [u32; 2], out: &mut Vec<
 				next.push([x, y, rw, TILE]);
 			}
 		}
-		out.append(&mut open);
-		open = next;
+		out.append(open);
+		std::mem::swap(open, next);
 	}
-	out.append(&mut open);
+	out.append(open);
 	for r in out.iter_mut() {
 		r[2] = r[2].min(w.saturating_sub(r[0]));
 		r[3] = r[3].min(h.saturating_sub(r[1]));
@@ -986,7 +1000,7 @@ mod tests {
 		}
 		cur[11] = 7;
 		let mut rects = Vec::new();
-		damaged_tiles(&prev, &cur, [4 * TILE, 3 * TILE - 10], &mut rects);
+		damaged_tiles(&prev, &cur, [4 * TILE, 3 * TILE - 10], &mut rects, &mut DamageScratch::default());
 		normalize(&mut rects);
 		rects.sort_unstable();
 		assert_eq!(rects, vec![[TILE, 0, 2 * TILE, 2 * TILE], [3 * TILE, 2 * TILE, TILE, TILE - 10]]);

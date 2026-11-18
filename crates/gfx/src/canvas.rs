@@ -612,6 +612,11 @@ pub struct Canvas {
 	shift: Option<Shift>,
 	/// Per damage tile of the persistent frame: hash of what it shows.
 	pub(crate) tiles: Vec<u64>,
+	pub(crate) tile_scratch: Vec<u64>,
+	pub(crate) damage_scratch: crate::damage::DamageScratch,
+	pub(crate) rect_scratch: Vec<[u32; 4]>,
+	/// Destination bounds of fragment tiles, kept while their placement holds.
+	pub(crate) fragment_tiles: crate::plan::FragmentTiles,
 	/// The next plan must redraw the frame in full (caches reset, resize, ...).
 	pub(crate) full_redraw: bool,
 	/// This plan's redraw: `None` for the whole frame, else the damaged
@@ -669,6 +674,7 @@ pub struct Canvas {
 	pub(crate) backdrop_atlases: FxHashMap<u64, BackdropAtlas>,
 	/// Next backdrop atlas id.
 	pub(crate) next_atlas: u64,
+	#[cfg(feature = "custom-gpu")]
 	device: wgpu::Device,
 	/// Reused, mapped staging memory for each plan's buffer uploads, let go
 	/// of [`POOL_FRAMES`] after the last ([`Self::age_pool`]). Unused with
@@ -678,8 +684,8 @@ pub struct Canvas {
 	uploaded: u64,
 	/// Buffers of the plans' instances, data and uniforms on the GPU: one,
 	/// filled through `belt`, or with direct uploads one per plan the GPU
-	/// may still read, each written while mapped. Back to one of the first
-	/// size [`POOL_FRAMES`] after the last upload.
+	/// may still read, each written while mapped. Starts empty; grown buffers
+	/// are released [`POOL_FRAMES`] after the last upload.
 	bufs: Vec<FrameData>,
 	/// The one of `bufs` the last upload wrote, which its passes read.
 	current: usize,
@@ -750,10 +756,10 @@ fn same_recording(weak: &Weak<Fragment>, arc: &Arc<Fragment>) -> bool {
 }
 
 /// Places every glyph `scene` draws in the atlas (rasterizing misses
-/// through `glyphs`), so planning only reads it; `hashes` are the scene's
-/// command hashes. A glyph command `prev` holds as placed in full under the
-/// current atlas epoch only marks its pages used. Records in `out` (not
-/// cleared) every glyph command placed in full: the epoch then and its
+/// through `glyphs`), so planning only reads it. The placement keys name
+/// only glyph identities. A run in `prev` under the current atlas epoch
+/// only marks its pages used. Records in `out` (not cleared) every glyph
+/// run placed in full: the epoch then and its
 /// pages. Returns whether the scene draws SVG rasters or render nodes,
 /// and, when every glyph command was placed in full under one atlas
 /// epoch, that epoch and the pages they use.
@@ -761,33 +767,20 @@ fn place_glyphs(
 	sh: &mut Shared,
 	gpu: &Gpu,
 	scene: &Scene,
-	hashes: &[u64],
 	prev: &FxHashMap<u64, (u64, PageSet)>,
 	out: &mut FxHashMap<u64, (u64, PageSet)>,
 	glyphs: &mut dyn GlyphSource,
 ) -> (bool, Option<(u64, PageSet)>) {
 	let frame = sh.frame;
 	let start = sh.atlas.epoch();
-	let mut uploads = false;
 	let mut whole: Option<PageSet> = Some(0);
-	for (at, cmd) in scene.cmds.iter().enumerate() {
-		let range = match cmd {
-			Cmd::Glyphs { range, .. } | Cmd::GlyphsEffects { range, .. } => range,
-			Cmd::SvgRaster { .. } => {
-				uploads = true;
-				continue;
-			},
-			#[cfg(feature = "custom-gpu")]
-			Cmd::Node { .. } => {
-				uploads = true;
-				continue;
-			},
-			_ => continue,
-		};
-		let hash = hashes[at];
+	for (hash, run) in scene.glyph_runs() {
 		let epoch = sh.atlas.epoch();
-		if let Some(&(placed, pages)) = prev.get(&hash)
-			&& placed == epoch
+		let valid = |entry: &&(u64, PageSet)| entry.0 == epoch;
+		if let Some(&(_, pages)) = out
+			.get(&hash)
+			.filter(valid)
+			.or_else(|| prev.get(&hash).filter(valid))
 		{
 			sh.atlas.touch(pages, frame);
 			out.insert(hash, (epoch, pages));
@@ -796,7 +789,7 @@ fn place_glyphs(
 		}
 		let unplaced = sh.atlas.unplaced();
 		let mut pages = Some(0);
-		for g in &scene.glyphs[range.clone()] {
+		for g in run {
 			if let Some(slot) = sh.atlas.get(gpu, glyphs, g.key, frame) {
 				pages = pages.zip(slot.page_set()).map(|(a, b)| a | b);
 			}
@@ -815,7 +808,7 @@ fn place_glyphs(
 	let whole = whole
 		.filter(|_| sh.atlas.epoch() == start)
 		.map(|pages| (start, pages));
-	(uploads, whole)
+	(scene.needs_gpu_writes(), whole)
 }
 
 /// Pooled texture extent for a requested extent (64 px buckets), at most
@@ -933,8 +926,8 @@ impl Recycler {
 }
 
 impl Canvas {
-	/// A canvas with nothing drawn, its buffers on `device`.
-	pub(crate) fn new(device: &wgpu::Device, sh: &Shared) -> Self {
+	/// A canvas with nothing drawn and no frame-data buffer yet.
+	pub(crate) fn new(device: &wgpu::Device) -> Self {
 		Self {
 			frame_target: None,
 			frame_key: [0; 4],
@@ -944,6 +937,10 @@ impl Canvas {
 			frame_at: [0; 2],
 			shift: None,
 			tiles: Vec::new(),
+			tile_scratch: Vec::new(),
+			damage_scratch: crate::damage::DamageScratch::default(),
+			rect_scratch: Vec::new(),
+			fragment_tiles: crate::plan::FragmentTiles::default(),
 			full_redraw: true,
 			redraw: None,
 			root_reads: Vec::new(),
@@ -971,10 +968,11 @@ impl Canvas {
 			backdrops: FxHashMap::default(),
 			backdrop_atlases: FxHashMap::default(),
 			next_atlas: 0,
+			#[cfg(feature = "custom-gpu")]
 			device: device.clone(),
 			belt: Belt::new(device.clone()),
 			uploaded: 0,
-			bufs: vec![FrameData::new(device, sh, FIRST_CAPS)],
+			bufs: Vec::new(),
 			current: 0,
 			shadows: Vec::new(),
 			msaa_ops: Vec::new(),
@@ -1062,9 +1060,8 @@ impl Canvas {
 		uploads
 	}
 
-	/// [`place_glyphs`] of `scene`, whose command hashes are
-	/// [`Self::hashes`], with the glyph commands the last prepass placed in
-	/// full ([`Self::glyph_cmds`], refilled).
+	/// [`place_glyphs`] of `scene`, using the runs placed by the last prepass
+	/// ([`Self::glyph_cmds`], refilled).
 	fn place_glyphs(
 		&mut self,
 		sh: &mut Shared,
@@ -1075,7 +1072,7 @@ impl Canvas {
 		let mut prev = std::mem::take(&mut self.glyph_scratch);
 		std::mem::swap(&mut prev, &mut self.glyph_cmds);
 		self.glyph_cmds.clear();
-		let out = place_glyphs(sh, gpu, scene, &self.hashes.cmd, &prev, &mut self.glyph_cmds, glyphs);
+		let out = place_glyphs(sh, gpu, scene, &prev, &mut self.glyph_cmds, glyphs);
 		prev.clear();
 		self.glyph_scratch = prev;
 		out
@@ -1626,10 +1623,14 @@ impl Canvas {
 			.iter()
 			.fold(FIRST_CAPS, |c, d| std::array::from_fn(|i| c[i].max(d.buf.caps[i])));
 		if !sh.direct {
-			if !self.bufs[0].buf.holds(sizes) {
-				let to = FrameBuf::grown(caps, sizes);
-				tracing::debug!(from = ?caps, ?to, "growing the frame buffer");
-				self.bufs[0] = FrameData::new(device, sh, to);
+			if let Some(buffer) = self.bufs.first_mut() {
+				if !buffer.buf.holds(sizes) {
+					let to = FrameBuf::grown(caps, sizes);
+					tracing::debug!(from = ?caps, ?to, "growing the frame buffer");
+					*buffer = FrameData::new(device, sh, to);
+				}
+			} else {
+				self.bufs.push(FrameData::new(device, sh, FrameBuf::grown(caps, sizes)));
 			}
 			return 0;
 		}
@@ -1647,11 +1648,10 @@ impl Canvas {
 		self.bufs.len() - 1
 	}
 
-	/// Back to one frame buffer of the first size, once no upload came for
-	/// [`POOL_FRAMES`]: the next plan grows it again.
-	fn shrink_frame_data(&mut self, sh: &Shared) {
-		if self.bufs.len() > 1 || self.bufs[0].buf.caps != FIRST_CAPS {
-			self.bufs = vec![FrameData::new(&self.device, sh, FIRST_CAPS)];
+	/// Lets go of excess frame data without allocating its replacement.
+	fn shrink_frame_data(&mut self) {
+		if self.bufs.len() > 1 || self.bufs.first().is_some_and(|d| d.buf.caps != FIRST_CAPS) {
+			self.bufs.clear();
 			self.current = 0;
 		}
 	}
@@ -2128,7 +2128,7 @@ impl Canvas {
 			if self.belt.bytes() > 0 {
 				self.belt.trim();
 			}
-			self.shrink_frame_data(sh);
+			self.shrink_frame_data();
 		}
 		let recycler = &sh.recycler;
 		let idle = |t: &Target| !t.busy && frame.saturating_sub(t.used) >= POOL_FRAMES;
@@ -2612,7 +2612,7 @@ impl Scheduling {
 			let f = work.map.entry(id).or_insert_with(|| {
 				*work.born += 1;
 				let now = *work.now.get_or_insert_with(Instant::now);
-				FragCanvas::new(work.device, work.sh, *work.born, now)
+				FragCanvas::new(work.device, *work.born, now)
 			});
 			if *side {
 				f.shown = *work.now.get_or_insert_with(Instant::now);
@@ -3449,9 +3449,9 @@ impl FragCanvas {
 
 	/// A canvas never planned, the `born`-th made: its generations start at
 	/// `born << 32`, apart from every earlier canvas's.
-	fn new(device: &wgpu::Device, sh: &Shared, born: u64, now: Instant) -> Self {
+	fn new(device: &wgpu::Device, born: u64, now: Instant) -> Self {
 		Self {
-			canvas: Canvas::new(device, sh),
+			canvas: Canvas::new(device),
 			version: 0,
 			size: [0.0; 2],
 			scale: 0.0,
@@ -4205,6 +4205,13 @@ impl Fragments {
 		stamp: Option<&Stamp>,
 	) -> Rendered {
 		let mut out = Rendered::default();
+		// The glyphs every prepass placed (the frame's own canvas included)
+		// upload before any canvas plans or samples the atlas.
+		let atlas = &mut shared_mut(sh).atlas;
+		if atlas.has_pending_uploads() {
+			let uploads = out.uploads.get_or_insert_with(|| uploads_encoder(&gpu.device));
+			atlas.encode_uploads(&gpu.device, uploads);
+		}
 		if schedule.order.is_empty() {
 			return out;
 		}
@@ -6406,6 +6413,43 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 		assert_eq!(retained(now, 100, long, &mut []), 0);
 	}
 
+	#[test]
+	fn glyph_effect_changes_reuse_atlas_placement() {
+		let gpu = Gpu::new().unwrap();
+		let mut renderer = Renderer::new(&gpu);
+		let sh = shared_mut(&mut renderer.sh);
+		let mut canvas = Canvas::new(&gpu.device);
+		let scene = |x, opacity, color| {
+			let mut scene = Scene::new();
+			scene.glyphs_effects(
+				&[crate::GlyphInstance { key: crate::GlyphKey(17), x, y: 5.0 }],
+				&[crate::GlyphEffect { opacity, ..Default::default() }],
+				&Paint::Solid(color),
+			);
+			scene
+		};
+		canvas.prepare(sh, &gpu, &scene(1.0, 1.0, Rgba::WHITE), &mut NoGlyphs);
+		assert_eq!(sh.atlas.lookups(), 1);
+		canvas.prepare(sh, &gpu, &scene(2.0, 0.5, Rgba::BLACK), &mut NoGlyphs);
+		assert_eq!(
+			sh.atlas.lookups(),
+			1,
+			"effects, position and paint do not look up glyph keys again"
+		);
+	}
+
+	#[test]
+	fn canvas_allocates_frame_data_only_on_first_upload() {
+		let gpu = Gpu::new().unwrap();
+		let renderer = Renderer::new(&gpu);
+		let mut canvas = Canvas::new(&gpu.device);
+		assert_eq!(canvas.memory().frame_data, 0);
+		canvas.age_pool(&renderer.sh, POOL_FRAMES);
+		assert_eq!(canvas.memory().frame_data, 0);
+		assert_eq!(canvas.frame_data_for(&renderer.sh, &gpu.device, FIRST_CAPS), 0);
+		assert!(canvas.memory().frame_data > 0);
+	}
+
 	/// A prepass of the recording the last prepass had keeps its content
 	/// hashes while what they read besides it (`key`) holds; new image
 	/// contents, another recording or a scene without identity hash again.
@@ -6414,7 +6458,7 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 		let gpu = Gpu::new().unwrap();
 		let mut renderer = Renderer::new(&gpu);
 		let sh = shared_mut(&mut renderer.sh);
-		let mut canvas = Canvas::new(&gpu.device, sh);
+		let mut canvas = Canvas::new(&gpu.device);
 		let id = FragmentId::next();
 		let recording = fragment(1, id);
 		canvas.prepare_recording(sh, &gpu, &recording, 7, &mut NoGlyphs);
@@ -6545,8 +6589,8 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 		let mut renderer = Renderer::new(&gpu);
 		let sh = shared_mut(&mut renderer.sh);
 		sh.frame = 1;
-		let mut a = Canvas::new(device, sh);
-		let mut b = Canvas::new(device, sh);
+		let mut a = Canvas::new(device);
+		let mut b = Canvas::new(device);
 		let i = a.acquire(sh, device, 100, 70);
 		a.release(Tex::Pool(i));
 		assert_eq!(a.timings.created, 1);
@@ -6567,7 +6611,7 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 		b.acquire(sh, device, 90, 70);
 		assert_eq!(b.timings.created, 0, "another canvas's miss of its size class takes it");
 		assert_eq!(sh.recycler.len(), 0);
-		let mut c = Canvas::new(device, sh);
+		let mut c = Canvas::new(device);
 		let ensure = |canvas: &mut Canvas, px| {
 			let view = View {
 				px,
@@ -6600,7 +6644,7 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 		let mut renderer = Renderer::new(&gpu);
 		let sh = shared_mut(&mut renderer.sh);
 		sh.frame = 1;
-		let mut c = Canvas::new(device, sh);
+		let mut c = Canvas::new(device);
 		let target = c.take_target(sh, device, 64, 64);
 		c.cache.insert(7, CacheEntry {
 			target,

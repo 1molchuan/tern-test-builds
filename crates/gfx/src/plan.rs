@@ -797,10 +797,17 @@ const MAX_DENSITY: f32 = 1.45;
 /// density may request supersampling but must not blur retained vectors at
 /// high zoom, unless the layer holds it ([`Layer::raster_hold`]). Only the
 /// device's real texture limit reduces quality.
-fn layer_scale(layer: &Layer, parent: f32, device: f32, area: &Rect, max: f32) -> f32 {
+fn layer_scale(
+	layer: &Layer,
+	transform: &Mat4,
+	parent: f32,
+	device: f32,
+	area: &Rect,
+	max: f32,
+) -> f32 {
 	// A turning layer's stretch is 1 give or take rounding: taken as 1, it
 	// keeps one density and with it its cached raster.
-	let stretch = transform_scale(&layer.transform, area);
+	let stretch = transform_scale(transform, area);
 	let stretch = if (stretch - 1.0).abs() < 1e-4 {
 		1.0
 	} else {
@@ -968,8 +975,20 @@ fn layer_geom(
 	device: f32,
 	max: f32,
 ) -> Option<LayerGeom> {
-	let opacity = if layer.opacity.is_finite() {
-		layer.opacity.clamp(0.0, 1.0)
+	layer_geometry(layer, to_parent, (layer.opacity, &layer.transform), visible, parent, device, max)
+}
+
+fn layer_geometry(
+	layer: &Layer,
+	to_parent: &Mat4,
+	(opacity, transform): (f32, &Mat4),
+	visible: &Rect,
+	parent: f32,
+	device: f32,
+	max: f32,
+) -> Option<LayerGeom> {
+	let opacity = if opacity.is_finite() {
+		opacity.clamp(0.0, 1.0)
 	} else {
 		0.0
 	};
@@ -1009,7 +1028,7 @@ fn layer_geom(
 	let full_area = filter_target
 		.map_or(full, |target| full.union(&target))
 		.outset(margin);
-	let scale = layer_scale(layer, parent, device, &area, max);
+	let scale = layer_scale(layer, transform, parent, device, &area, max);
 	let offset = layer
 		.raster_offset
 		.filter(|o| o[0].is_finite() && o[1].is_finite())
@@ -1288,8 +1307,8 @@ fn walk_refs(
 				if let (Some(walked), Some(id)) = (walked.as_deref_mut(), layer.slot) {
 					walked.slots.push((id, slots.hash(id)));
 				}
-				let layer = slots.resolve(layer);
-				let Some(g) = layer_geom(&layer, &layer.transform, visible, level.scale, device, max)
+				let values = slots.values(layer);
+				let Some(g) = layer_geometry(layer, values.1, values, visible, level.scale, device, max)
 				else {
 					skipped = 1;
 					continue;
@@ -1478,6 +1497,91 @@ fn project_bounds(m: &Mat4, r: &Rect) -> Option<Rect> {
 	out
 }
 
+/// Fragment damage items keep their previous projection when only what the
+/// child shows changed. A new transform, raster window, filter reach or
+/// fallback surface bounds gets its own projection.
+#[derive(Debug, Default)]
+pub(crate) struct FragmentTiles {
+	frame:     u64,
+	bounds:    FxHashMap<TileProjection, ProjectedTiles>,
+	#[cfg(test)]
+	projected: usize,
+}
+
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct TileProjection {
+	matrix:   [u32; 16],
+	src:      [u32; 4],
+	fallback: [u32; 4],
+	scale:    u32,
+	spread:   u32,
+	columns:  u32,
+	count:    usize,
+}
+
+#[derive(Debug)]
+struct ProjectedTiles {
+	used:  u64,
+	rects: Box<[Option<Rect>]>,
+}
+
+fn project_fragment_tile(
+	matrix: &Mat4,
+	src: Rect,
+	fallback: Rect,
+	(tile, spread, columns): (f32, f32, u32),
+	i: usize,
+) -> Option<Rect> {
+	let (x, y) = ((i as u32 % columns) as f32, (i as u32 / columns) as f32);
+	let local = Rect::new(src.x + x * tile, src.y + y * tile, tile, tile)
+		.outset(spread)
+		.intersect(&src);
+	(!local.is_empty()).then(|| project_bounds(matrix, &local).unwrap_or(fallback))
+}
+
+impl FragmentTiles {
+	fn items(
+		&mut self,
+		frame: u64,
+		matrix: &Mat4,
+		src: Rect,
+		fallback: Rect,
+		(scale, spread, columns): (f32, f32, u32),
+		hashes: &[u64],
+	) -> impl Iterator<Item = (Rect, u64)> {
+		if self.frame != frame {
+			let before = std::mem::replace(&mut self.frame, frame);
+			self.bounds.retain(|_, p| p.used == before);
+		}
+		let key = TileProjection {
+			matrix: matrix.to_cols_array().map(f32::to_bits),
+			src: r4(&src).map(f32::to_bits),
+			fallback: r4(&fallback).map(f32::to_bits),
+			scale: scale.to_bits(),
+			spread: spread.to_bits(),
+			columns,
+			count: hashes.len(),
+		};
+		let tiles = self.bounds.entry(key).or_insert_with(|| {
+			#[cfg(test)]
+			{
+				self.projected += hashes.len();
+			}
+			let t = crate::damage::TILE as f32 / scale;
+			let rects = (0..hashes.len())
+				.map(|i| project_fragment_tile(matrix, src, fallback, (t, spread, columns), i))
+				.collect();
+			ProjectedTiles { used: frame, rects }
+		});
+		tiles.used = frame;
+		tiles
+			.rects
+			.iter()
+			.zip(hashes.iter().copied())
+			.filter_map(|(bounds, hash)| bounds.map(|r| (r, hash)))
+	}
+}
+
 /// Tag of a registered paint kind's record (`Self::push_paint`): `[tag,
 /// kind, origin.xy]`, its data rows after it. No built-in paint record
 /// starts with a negative tag.
@@ -1635,14 +1739,19 @@ impl Canvas {
 	/// when that is most of it ([`crate::damage::whole_if_most`]). `origin`
 	/// is the logical px at the frame's top-left.
 	fn damage(&mut self, [w, h]: [u32; 2], origin: [f32; 2], scale: f32) {
-		let mut tiles = std::mem::take(&mut self.tiles);
-		let prev = std::mem::take(&mut tiles);
-		crate::damage::tile_hashes(&self.items[0], origin, scale, [w, h], 0, &mut tiles);
+		crate::damage::tile_hashes(&self.items[0], origin, scale, [w, h], 0, &mut self.tile_scratch);
+		let mut rects = self.redraw.take().unwrap_or_else(|| std::mem::take(&mut self.rect_scratch));
+		rects.clear();
 		if std::mem::take(&mut self.full_redraw) {
-			self.redraw = None;
+			self.rect_scratch = rects;
 		} else {
-			let mut rects = Vec::new();
-			crate::damage::damaged_tiles(&prev, &tiles, [w, h], &mut rects);
+			crate::damage::damaged_tiles(
+				&self.tiles,
+				&self.tile_scratch,
+				[w, h],
+				&mut rects,
+				&mut self.damage_scratch,
+			);
 			for r in &self.root_reads {
 				let r = r.translate(-origin[0], -origin[1]);
 				let x0 = (r.x * scale - 1.0).floor().clamp(0.0, w as f32) as u32;
@@ -1658,7 +1767,7 @@ impl Canvas {
 			self.redraw = Some(rects);
 		}
 		self.timings.full_redraw = self.redraw.is_none();
-		self.tiles = tiles;
+		std::mem::swap(&mut self.tiles, &mut self.tile_scratch);
 	}
 
 	/// What a backdrop filter in `parent` (the top of the chain) reads when
@@ -3656,20 +3765,24 @@ impl Canvas {
 		// and clipped: a change of any redraws the whole reference.
 		let anchored = Mat4::from_translation(Vec3::new(-surf.anchor[0], -surf.anchor[1], 0.0)) * m;
 		let how = mix(hash_of(&(anchored, ((rs, factor), f.size))), surf.clip_hash());
-		let spread = factor / rs;
 		let tile = crate::damage::TILE;
 		let nx = px[0].div_ceil(tile).max(1);
-		let t = tile as f32 / rs;
-		for (i, hash) in f.tiles.iter().enumerate() {
-			let (tx, ty) = ((i as u32 % nx) as f32, (i as u32 / nx) as f32);
-			let local = Rect::new(origin[0] + tx * t, origin[1] + ty * t, t, t)
-				.outset(spread)
-				.intersect(&src);
-			if local.is_empty() {
-				continue;
+		let spread = factor / rs;
+		if f.tiles.len() <= 4 {
+			// A handful of axis-aligned rects cost less than a cache lookup.
+			let layout = (tile as f32 / rs, spread, nx);
+			for (i, &hash) in f.tiles.iter().enumerate() {
+				if let Some(bounds) = project_fragment_tile(&m, src, surf.bounds, layout, i) {
+					items.push((bounds, mix(hash, how)));
+				}
 			}
-			let bounds = project_bounds(&m, &local).unwrap_or(surf.bounds);
-			items.push((bounds, mix(*hash, how)));
+		} else {
+			items.extend(
+				self
+					.fragment_tiles
+					.items(frame, &m, src, surf.bounds, (rs, spread, nx), &f.tiles)
+					.map(|(bounds, hash)| (bounds, mix(hash, how))),
+			);
 		}
 	}
 
@@ -4849,16 +4962,49 @@ mod tests {
 	}
 
 	#[test]
+	fn fragment_tile_bounds_survive_pixel_updates_but_not_placement_changes() {
+		let mut cache = FragmentTiles::default();
+		let src = Rect::new(32.0, 64.0, 256.0, 320.0);
+		let fallback = Rect::new(0.0, 0.0, 480.0, 480.0);
+		let first: Vec<_> = cache
+			.items(1, &Mat4::IDENTITY, src, fallback, (1.0, 1.0, 2), &[1; 6])
+			.collect();
+		let changed = [1, 1, 2, 1, 1, 1];
+		let second: Vec<_> = cache
+			.items(2, &Mat4::IDENTITY, src, fallback, (1.0, 1.0, 2), &changed)
+			.collect();
+		assert_eq!(cache.projected, 6, "changing hashes does not project any tile again");
+		assert_eq!(second[2], (first[2].0, 2));
+		let moved = Mat4::from_translation(Vec3::new(8.0, 0.0, 0.0));
+		let placed: Vec<_> = cache
+			.items(3, &moved, src, fallback, (1.0, 1.0, 2), &changed)
+			.collect();
+		assert_eq!(cache.projected, 12);
+		assert_eq!(placed[2], (first[2].0.translate(8.0, 0.0), 2));
+	}
+
+	#[test]
 	fn held_layers_keep_their_density_under_magnification() {
 		let area = Rect::new(0.0, 0.0, 256.0, 256.0);
 		let mut layer = Layer::new(area);
 		layer.transform = Mat4::from_scale(glam::Vec3::new(1.5, 1.5, 1.0));
 		layer.raster_scale = Some(2.0);
-		assert_eq!(layer_scale(&layer, 2.0, 2.0, &area, 16384.0), 3.0, "magnification raises it");
+		assert_eq!(
+			layer_scale(&layer, &layer.transform, 2.0, 2.0, &area, 16384.0),
+			3.0,
+			"magnification raises it"
+		);
 		layer.raster_hold = true;
-		assert_eq!(layer_scale(&layer, 2.0, 2.0, &area, 16384.0), 2.0, "a held layer upsamples");
+		assert_eq!(
+			layer_scale(&layer, &layer.transform, 2.0, 2.0, &area, 16384.0),
+			2.0,
+			"a held layer upsamples"
+		);
 		layer.raster_scale = Some(1e6);
-		assert!(layer_scale(&layer, 2.0, 2.0, &area, 16384.0) <= 64.0, "still within the texture");
+		assert!(
+			layer_scale(&layer, &layer.transform, 2.0, 2.0, &area, 16384.0) <= 64.0,
+			"still within the texture"
+		);
 	}
 
 	#[test]

@@ -17,6 +17,13 @@ const MONO_PAGES: u32 = 4;
 const COLOR_PAGES: u32 = 2;
 /// Most frames between atlas compactions that do not make room.
 const MAX_BACKOFF: u64 = 512;
+/// The usual prepass fits one buffer; exceptionally large batches split so
+/// padding every glyph row to 256 bytes cannot make staging unbounded.
+const MAX_UPLOAD_BYTES: u64 = 32 << 20;
+
+fn upload_limit(device: &wgpu::Device) -> u64 {
+	device.limits().max_buffer_size.min(MAX_UPLOAD_BYTES)
+}
 
 /// Page size and page counts of the two atlases.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -115,6 +122,125 @@ struct Sheet {
 	compacted: u64,
 	/// Frames from one compaction to the next while they do not make room.
 	backoff:   u64,
+			pending:   Vec<GlyphUpload>,
+}
+
+/// An atlas placement and its original bitmap. Staging copies rows from
+/// the rasterizer's allocation straight into the mapped upload buffer.
+#[derive(Debug)]
+struct GlyphUpload {
+	key:    GlyphKey,
+	at:     wgpu::Origin3d,
+	w:      u32,
+	h:      u32,
+	stride: u32,
+	data:   Vec<u8>,
+}
+
+impl GlyphUpload {
+	fn layout(&self, bpp: u32) -> (u32, u64) {
+		let pitch = (self.w * bpp).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+		(pitch, u64::from(pitch) * u64::from(self.h))
+	}
+
+	fn extent(&self) -> wgpu::Extent3d {
+		wgpu::Extent3d { width: self.w, height: self.h, depth_or_array_layers: 1 }
+	}
+
+	fn target<'a>(&self, texture: &'a wgpu::Texture) -> wgpu::TexelCopyTextureInfo<'a> {
+		wgpu::TexelCopyTextureInfo {
+			texture,
+			mip_level: 0,
+			origin: self.at,
+			aspect: wgpu::TextureAspect::All,
+		}
+	}
+
+	fn write(&self, queue: &wgpu::Queue, texture: &wgpu::Texture) {
+		queue.write_texture(
+			self.target(texture),
+			&self.data,
+			wgpu::TexelCopyBufferLayout {
+				offset: 0,
+				bytes_per_row: Some(self.stride),
+				rows_per_image: Some(self.h),
+			},
+			self.extent(),
+		);
+	}
+}
+
+/// Records pending writes from one or both sheets without an intermediate
+/// CPU buffer. Returns the number of staging buffers, or `None` if one
+/// could not be mapped (the caller leaves the bitmaps pending for fallback).
+fn stage_pending(
+	device: &wgpu::Device,
+	encoder: &mut wgpu::CommandEncoder,
+	sheets: [Option<&Sheet>; 2],
+) -> Option<u32> {
+	let limit = upload_limit(device);
+	let mut next = [0; 2];
+	let mut batches = 0;
+	loop {
+		let mut bytes = 0;
+		let parts = [0, 1].map(|i| {
+			let sheet = sheets[i]?;
+			let start = next[i];
+			while let Some(upload) = sheet.pending.get(next[i]) {
+				let size = upload.layout(sheet.bpp).1;
+				if bytes + size > limit {
+					break;
+				}
+				bytes += size;
+				next[i] += 1;
+			}
+			Some((sheet, &sheet.pending[start..next[i]]))
+		});
+		if bytes == 0 {
+			return Some(batches);
+		}
+		let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+			label: Some("stencil glyph uploads"),
+			size: bytes,
+			usage: wgpu::BufferUsages::COPY_SRC,
+			mapped_at_creation: true,
+		});
+		let mut mapped = buffer.slice(..).get_mapped_range_mut().ok()?;
+		let mut offset = 0;
+		for (sheet, uploads) in parts.into_iter().flatten() {
+			for upload in uploads {
+				let (pitch, size) = upload.layout(sheet.bpp);
+				let row = (upload.w * sheet.bpp) as usize;
+				let from = upload.stride as usize;
+				let to = pitch as usize;
+				let dst = &mut mapped[offset as usize..(offset + size) as usize];
+				if row == from && from == to {
+					dst.copy_from_slice(&upload.data[..size as usize]);
+				} else {
+					for y in 0..upload.h as usize {
+						dst[y * to..y * to + row]
+							.copy_from_slice(&upload.data[y * from..y * from + row]);
+					}
+				}
+				encoder.copy_buffer_to_texture(
+					wgpu::TexelCopyBufferInfo {
+						buffer: &buffer,
+						layout: wgpu::TexelCopyBufferLayout {
+							offset,
+							bytes_per_row: Some(pitch),
+							rows_per_image: Some(upload.h),
+						},
+					},
+					upload.target(&sheet.texture),
+					upload.extent(),
+				);
+				offset += size;
+			}
+		}
+		drop(mapped);
+		buffer.unmap();
+		batches += 1;
+	}
 }
 
 /// A `layers`-layer `edge`² array texture of `format` and its array view.
@@ -170,6 +296,13 @@ impl Sheet {
 			overflow: 0,
 			compacted: 0,
 			backoff: 1,
+			pending: Vec::new(),
+		}
+	}
+
+	fn flush_pending(&mut self, queue: &wgpu::Queue) {
+		for upload in self.pending.drain(..) {
+			upload.write(queue, &self.texture);
 		}
 	}
 
@@ -191,6 +324,11 @@ impl Sheet {
 		let mut encoder = gpu
 			.device
 			.create_command_encoder(&wgpu::CommandEncoderDescriptor { label });
+		if stage_pending(&gpu.device, &mut encoder, [Some(self), None]).is_some() {
+			self.pending.clear();
+		} else {
+			self.flush_pending(&gpu.queue);
+		}
 		encoder.copy_texture_to_texture(
 			self.texture.as_image_copy(),
 			texture.as_image_copy(),
@@ -286,6 +424,10 @@ pub struct Atlas {
 	textures: u64,
 	/// Glyphs that found no room (every page in use this frame) so far.
 	unplaced: u64,
+	/// Only needed to recover when the caller never encoded a prepass.
+	queue:    Option<wgpu::Queue>,
+	#[cfg(test)]
+	lookups:  usize,
 }
 
 /// A glyph key as the frame's prepass left it ([`Atlas::lookup`]).
@@ -335,6 +477,9 @@ impl Atlas {
 			epoch:    0,
 			textures: 0,
 			unplaced: 0,
+			queue: None,
+			#[cfg(test)]
+			lookups: 0,
 		}
 	}
 
@@ -352,6 +497,7 @@ impl Atlas {
 		self.glyphs.clear();
 		self.epoch += 1;
 		for sheet in [&mut self.mono, &mut self.color] {
+			sheet.pending.clear();
 			for page in &mut sheet.pages {
 				*page = Page::default();
 			}
@@ -374,14 +520,26 @@ impl Atlas {
 		self.unplaced
 	}
 
-	/// Whether some glyph found no room in `frame`.
+	/// Whether some glyph found no room in `frame` or its upload was skipped.
 	pub const fn overflowed(&self, frame: u64) -> bool {
-		frame != 0 && (self.mono.overflow == frame || self.color.overflow == frame)
+		frame != 0
+			&& (self.mono.overflow == frame
+				|| self.color.overflow == frame
+				|| self.has_pending_uploads())
+	}
+
+	pub(crate) const fn has_pending_uploads(&self) -> bool {
+		!self.mono.pending.is_empty() || !self.color.pending.is_empty()
 	}
 
 	/// Starts `frame`: compacts each atlas that ran out of room in the frame
 	/// before ([`Sheet::begin_frame`]), forgetting its glyphs (a new epoch).
 	pub fn begin_frame(&mut self, frame: u64) {
+		if self.has_pending_uploads() && let Some(queue) = &self.queue {
+			tracing::warn!("glyph uploads were not encoded; flushing last frame's bitmaps");
+			self.mono.flush_pending(queue);
+			self.color.flush_pending(queue);
+		}
 		for color in [false, true] {
 			let sheet = if color {
 				&mut self.color
@@ -426,17 +584,50 @@ impl Atlas {
 		&self.color.view
 	}
 
+	/// Encodes the serial prepass's atlas copies in submission order before
+	/// any draw that samples them. Call after every canvas has prepared
+	/// and before planning any canvas: pending slots are not yet readable.
+	/// Returns how many staging buffers were needed.
+	pub(crate) fn encode_uploads(
+		&mut self,
+		device: &wgpu::Device,
+		encoder: &mut wgpu::CommandEncoder,
+	) -> u32 {
+		if !self.has_pending_uploads() {
+			return 0;
+		}
+		let Some(batches) = stage_pending(device, encoder, [Some(&self.mono), Some(&self.color)])
+		else {
+			return 0;
+		};
+		self.mono.pending.clear();
+		self.color.pending.clear();
+		batches
+	}
+
+	#[cfg(test)]
+	pub(crate) const fn lookups(&self) -> usize {
+		self.lookups
+	}
+
 	/// What [`Self::get`] did with `key`, read-only (planning after the
 	/// frame's glyph prepass).
 	pub fn lookup(&self, key: GlyphKey) -> Lookup {
 		match self.glyphs.get(&key.0) {
-			Some(Some(slot)) => Lookup::Placed(*slot),
+			Some(Some(slot)) => {
+				let sheet = if slot.color { &self.color } else { &self.mono };
+				if sheet.pending.iter().any(|upload| upload.key == key) {
+					Lookup::Absent
+				} else {
+					Lookup::Placed(*slot)
+				}
+			},
 			Some(None) => Lookup::Inkless,
 			None => Lookup::Absent,
 		}
 	}
 
-	/// Looks up (rasterizing and uploading on a miss) the slot for `key`.
+	/// Looks up (rasterizing and staging on a miss) the slot for `key`.
 	/// `None` for inkless glyphs or when every page is in use this frame.
 	pub fn get(
 		&mut self,
@@ -445,6 +636,10 @@ impl Atlas {
 		key: GlyphKey,
 		frame: u64,
 	) -> Option<GlyphSlot> {
+		#[cfg(test)]
+		{
+			self.lookups += 1;
+		}
 		if let Some(entry) = self.glyphs.get(&key.0) {
 			let slot = (*entry)?;
 			let sheet = if slot.color {
@@ -470,8 +665,13 @@ impl Atlas {
 			&mut self.mono
 		};
 		let (w, h) = (img.width.min(sheet.edge - 1), img.height.min(sheet.edge - 1));
-		let need = (w * h * sheet.bpp) as usize;
-		if img.data.len() < (img.width * img.height * sheet.bpp) as usize || need == 0 {
+		let stride = img.width.checked_mul(sheet.bpp);
+		let bytes = stride.and_then(|s| (s as usize).checked_mul(img.height as usize));
+		let Some(stride) = stride.filter(|_| bytes.is_some_and(|n| img.data.len() >= n)) else {
+			self.glyphs.insert(key.0, None);
+			return None;
+		};
+		if w == 0 || h == 0 {
 			self.glyphs.insert(key.0, None);
 			return None;
 		}
@@ -493,25 +693,21 @@ impl Atlas {
 			self.unplaced += 1;
 			return None;
 		};
-		gpu.queue.write_texture(
-			wgpu::TexelCopyTextureInfo {
-				texture:   &sheet.texture,
-				mip_level: 0,
-				origin:    wgpu::Origin3d { x, y, z: page },
-				aspect:    wgpu::TextureAspect::All,
-			},
-			&img.data,
-			wgpu::TexelCopyBufferLayout {
-				offset:         0,
-				bytes_per_row:  Some(img.width * sheet.bpp),
-				rows_per_image: Some(img.height),
-			},
-			wgpu::Extent3d {
-				width:                 w,
-				height:                h,
-				depth_or_array_layers: 1,
-			},
-		);
+		let upload = GlyphUpload {
+			key,
+			at: wgpu::Origin3d { x, y, z: page },
+			w,
+			h,
+			stride,
+			data: img.data,
+		};
+		if upload.layout(sheet.bpp).1 <= upload_limit(&gpu.device) {
+			self.queue.get_or_insert_with(|| gpu.queue.clone());
+			sheet.pending.push(upload);
+		} else {
+			// A single oversize bitmap should not dictate the staging size.
+			upload.write(&gpu.queue, &sheet.texture);
+		}
 		if let Some(p) = evicted {
 			tracing::debug!(page = p, color, "evicting a glyph atlas page");
 			self
@@ -524,3 +720,51 @@ impl Atlas {
 		Some(slot)
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::GlyphImage;
+
+	struct Bitmaps;
+
+	impl GlyphSource for Bitmaps {
+		fn rasterize(&mut self, key: GlyphKey) -> Option<GlyphImage> {
+			let color = key.0 == 2;
+			Some(GlyphImage {
+				width: 3,
+				height: 2,
+				color,
+				data: vec![255; if color { 24 } else { 6 }],
+				..Default::default()
+			})
+		}
+	}
+
+	#[test]
+	fn atlas_batches_mask_and_color_misses_and_recovers_skipped_uploads() {
+		let gpu = Gpu::new().unwrap();
+		let geo = AtlasGeometry { page: 16, mono_pages: 2, color_pages: 2 };
+		let mut atlas = Atlas::new(&gpu.device, geo, 2);
+		atlas.begin_frame(1);
+		for key in [GlyphKey(1), GlyphKey(2)] {
+			assert!(atlas.get(&gpu, &mut Bitmaps, key, 1).is_some());
+			assert!(matches!(atlas.lookup(key), Lookup::Absent), "a pending slot cannot be drawn");
+		}
+		let mut encoder = gpu.device.create_command_encoder(&Default::default());
+		assert_eq!(atlas.encode_uploads(&gpu.device, &mut encoder), 1, "both sheets in one buffer");
+		assert_eq!(atlas.encode_uploads(&gpu.device, &mut encoder), 0, "a warm frame makes no buffer");
+		gpu.queue.submit([encoder.finish()]);
+		assert!(matches!(atlas.lookup(GlyphKey(1)), Lookup::Placed(s) if !s.color));
+		assert!(matches!(atlas.lookup(GlyphKey(2)), Lookup::Placed(s) if s.color));
+
+		atlas.begin_frame(2);
+		let late = GlyphKey(3);
+		assert!(atlas.get(&gpu, &mut Bitmaps, late, 2).is_some());
+		assert!(atlas.overflowed(2), "a skipped upload asks for another frame");
+		atlas.begin_frame(3);
+		assert!(matches!(atlas.lookup(late), Lookup::Placed(_)), "the fallback flushes the bitmap");
+		assert!(!atlas.overflowed(3));
+	}
+}
+

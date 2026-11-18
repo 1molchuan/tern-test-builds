@@ -1840,7 +1840,7 @@ impl Renderer {
 			split,
 			direct,
 		};
-		let root = Canvas::new(device, &sh);
+		let root = Canvas::new(device);
 		Self {
 			sh: SharedRef::new(sh),
 			root,
@@ -3020,7 +3020,7 @@ impl Renderer {
 			tracing::debug!(width = px[0], height = px[1], "scratch canvas created");
 			self
 				.scratch
-				.push(Scratch { px, used: frame, canvas: Canvas::new(device, &self.sh) });
+				.push(Scratch { px, used: frame, canvas: Canvas::new(device) });
 			self.scratch.len() - 1
 		};
 		self.scratch[i].used = frame;

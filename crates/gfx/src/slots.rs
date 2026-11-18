@@ -57,6 +57,15 @@ impl Slots {
 		self.epoch
 	}
 
+	/// Effective opacity and transform without cloning the layer or its filters.
+	pub(crate) fn values<'a>(&'a self, layer: &'a Layer) -> (f32, &'a glam::Mat4) {
+		let v = layer.slot.and_then(|id| self.values.get(&id));
+		(
+			v.and_then(|v| v.opacity).unwrap_or(layer.opacity),
+			v.and_then(|v| v.transform.as_ref()).unwrap_or(&layer.transform),
+		)
+	}
+
 	/// `layer` with its slot's values applied (borrowed when it has none).
 	pub(crate) fn resolve<'a>(&self, layer: &'a Layer) -> Cow<'a, Layer> {
 		let Some(v) = layer.slot.and_then(|id| self.values.get(&id)) else {

@@ -3,6 +3,7 @@
 
 use std::{
 	fmt,
+	hash::Hasher,
 	ops::Range,
 	sync::{
 		Arc, OnceLock, Weak,
@@ -11,7 +12,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashSet, FxHasher};
 use stencil_color::Rgba;
 
 use crate::{Rect, limits::MAX_SHAPES};
@@ -902,6 +903,10 @@ pub struct Scene {
 	structure:                Vec<u32>,
 	/// Path fills, strokes and clips, in command order for the serial prepass.
 	paths:                    Vec<u32>,
+	/// Glyph slices (not paint or effects), with their atlas placement keys.
+	glyph_runs:               Vec<(Range<usize>, u64)>,
+	/// This scene itself needs write access while planning a deferred SVG.
+	svg_rasters:              bool,
 	/// Images the scene's own draws and layer filters sample: one entry per
 	/// use, in recording order.
 	images:                   Vec<ImageId>,
@@ -947,6 +952,8 @@ impl Scene {
 		self.refs.clear();
 		self.structure.clear();
 		self.paths.clear();
+		self.glyph_runs.clear();
+		self.svg_rasters = false;
 		self.images.clear();
 		self.slots.clear();
 		#[cfg(feature = "custom-gpu")]
@@ -992,6 +999,13 @@ impl Scene {
 		self.refs.extend(other.refs.iter().map(|r| Ref { cmd: cmd + r.cmd, images: images + r.images }));
 		self.structure.extend(other.structure.iter().map(|&at| cmd + at));
 		self.paths.extend(other.paths.iter().map(|&at| cmd + at));
+		self.glyph_runs.extend(
+			other
+				.glyph_runs
+				.iter()
+				.map(|(range, hash)| (range.start + glyphs..range.end + glyphs, *hash)),
+		);
+		self.svg_rasters |= other.svg_rasters;
 		self.images.extend_from_slice(&other.images);
 		self.slots.extend_from_slice(&other.slots);
 		let changed_reach = !other.images.is_empty() || !other.refs.is_empty();
@@ -1027,14 +1041,39 @@ impl Scene {
 		) {
 			self.structure.push(self.cmds.len() as u32);
 		}
-		if matches!(cmd, Cmd::FillPath { .. } | Cmd::StrokePath { .. } | Cmd::PushPathClip { .. }) {
-			self.paths.push(self.cmds.len() as u32);
+		match &cmd {
+			Cmd::FillPath { .. } | Cmd::StrokePath { .. } | Cmd::PushPathClip { .. } => {
+				self.paths.push(self.cmds.len() as u32);
+			},
+			Cmd::Glyphs { range, .. } | Cmd::GlyphsEffects { range, .. } => {
+				let mut hash = FxHasher::default();
+				hash.write_usize(range.len());
+				for glyph in &self.glyphs[range.clone()] {
+					hash.write_u64(glyph.key.0);
+				}
+				self.glyph_runs.push((range.clone(), hash.finish()));
+			},
+			Cmd::SvgRaster { .. } => self.svg_rasters = true,
+			_ => {},
 		}
 		self.cmds.push(cmd);
 	}
 
 	pub(crate) fn path_commands(&self) -> impl Iterator<Item = &Cmd> {
 		self.paths.iter().map(|&at| &self.cmds[at as usize])
+	}
+
+	pub(crate) fn glyph_runs(&self) -> impl Iterator<Item = (u64, &[GlyphInstance])> {
+		self.glyph_runs.iter().map(|(range, hash)| (*hash, &self.glyphs[range.clone()]))
+	}
+
+	/// Whether the scene's own commands may upload while planning.
+	pub(crate) fn needs_gpu_writes(&self) -> bool {
+		#[cfg(feature = "custom-gpu")]
+		if !self.nodes.is_empty() {
+			return true;
+		}
+		self.svg_rasters
 	}
 
 	/// Notes that a recorded draw or layer filter samples `image`.
