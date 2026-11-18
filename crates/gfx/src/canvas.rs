@@ -715,6 +715,14 @@ pub struct Canvas {
 	/// What the last prepass derived from a fragment recording, reused
 	/// while the same recording plans again ([`Self::prepare_recording`]).
 	prepared: Option<Prepared>,
+	/// What replaying the last plan takes ([`Self::replay_plan`]).
+	pub(crate) replay: crate::plan::Replay,
+	/// The top-level leaves the last plan drew, which a partial plan of the
+	/// same view defers ([`crate::plan::Leaves`]).
+	pub(crate) leaves: crate::plan::Leaves,
+	/// The frame buffer holds the last staged upload whole (staged uploads
+	/// only: nothing else writes it until the next).
+	held: bool,
 }
 
 /// What a fragment canvas's moved window keeps of the one before
@@ -986,6 +994,9 @@ impl Canvas {
 			glyph_cmds: FxHashMap::default(),
 			glyph_scratch: FxHashMap::default(),
 			prepared: None,
+			replay: crate::plan::Replay::default(),
+			leaves: crate::plan::Leaves::default(),
+			held: false,
 		}
 	}
 
@@ -1365,6 +1376,22 @@ impl Canvas {
 			return;
 		}
 		self.copy_params = self.push_fparams(FParams::new(fmode::COPY));
+		self.assign_shadows(sh, device, samples);
+	}
+
+	/// [`Self::plan_msaa`] for a replayed plan ([`Self::replay_plan`]): its
+	/// copy params stand, its damage is new.
+	pub(crate) fn replan_msaa(&mut self, sh: &Shared, device: &wgpu::Device) {
+		self.msaa_ops.clear();
+		let samples = sh.pipes.passes().samples;
+		if samples == 1 {
+			return;
+		}
+		self.assign_shadows(sh, device, samples);
+	}
+
+	/// [`Self::plan_msaa`]'s shadow per pass, for `samples` samples.
+	fn assign_shadows(&mut self, sh: &Shared, device: &wgpu::Device, samples: u32) {
 		// Pool slots and cache keys are reused by other content next frame.
 		for s in &mut self.shadows {
 			if s.holds != Some(Tex::Frame) {
@@ -1477,6 +1504,26 @@ impl Canvas {
 		self.uploaded = sh.frame;
 	}
 
+	/// Whether a replayed plan whose arrays are unchanged
+	/// ([`crate::plan::Replay::patched`]) can draw from the frame buffer as
+	/// the last upload left it ([`Self::keep_upload`]): staged uploads, and
+	/// that one wrote all of it, and idle shrinking has not let the buffer
+	/// go since. Direct uploads map the buffer again after each frame, so a
+	/// replay writes them anew.
+	pub(crate) fn holds_upload(&self, sh: &Shared) -> bool {
+		!sh.direct && self.held && self.current < self.bufs.len()
+	}
+
+	/// [`Self::upload`] for a replayed plan whose arrays the frame buffer
+	/// holds ([`Self::holds_upload`]): it only follows the atlas and counts
+	/// as an upload, so the buffer is kept.
+	pub(crate) fn keep_upload(&mut self, sh: &Shared, device: &wgpu::Device) {
+		if let Some(d) = self.bufs.get_mut(self.current) {
+			d.follow_atlas(device, sh);
+		}
+		self.uploaded = sh.frame;
+	}
+
 	/// Whether [`Self::encode`] records nothing for this plan: no node or
 	/// noise render and only passes that change no pixel
 	/// ([`Self::idle_pass`]). Such a plan reads none of its frame data, so
@@ -1517,6 +1564,7 @@ impl Canvas {
 	/// [`Self::upload`]'s staging and copy.
 	fn stage(&mut self, sh: &Shared, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) {
 		let _span = tracing::trace_span!("upload", prims = self.prims.len()).entered();
+		self.held = false;
 		if self.prims.is_empty() {
 			self.prims.push(Prim::default());
 		}
@@ -1592,6 +1640,7 @@ impl Canvas {
 			return;
 		}
 		if buf.split {
+			let mut whole = true;
 			for region in regions {
 				let Some(size) = wgpu::BufferSize::new(sizes[region as usize]) else {
 					continue;
@@ -1599,8 +1648,11 @@ impl Canvas {
 				// Out of GPU memory for staging: this frame draws without it.
 				if let Some(mut view) = self.belt.write(encoder, buf.buffer(region), size) {
 					write(&mut view, region, 0);
+				} else {
+					whole = false;
 				}
 			}
+			self.held = whole;
 			return;
 		}
 		let Some(size) = wgpu::BufferSize::new(end) else {
@@ -1612,6 +1664,7 @@ impl Canvas {
 		for region in regions {
 			write(&mut view, region, buf.offset(region) as usize);
 		}
+		self.held = true;
 	}
 
 	/// The one of `bufs` this plan's arrays of `sizes` bytes go into: staged,
@@ -1653,6 +1706,7 @@ impl Canvas {
 		if self.bufs.len() > 1 || self.bufs.first().is_some_and(|d| d.buf.caps != FIRST_CAPS) {
 			self.bufs.clear();
 			self.current = 0;
+			self.held = false;
 		}
 	}
 
@@ -1847,7 +1901,7 @@ impl Canvas {
 				},
 			}
 		}
-		Recorded { passes, draws: draws_issued }
+		Recorded { passes, draws: draws_issued, replayed: false }
 	}
 
 	/// Records the final pass [`Self::encode`] leaves to the drawable into
@@ -2252,6 +2306,14 @@ pub struct FragCanvas {
 	/// present pass draws them over it ([`Schedule::hoists`]). A frame that
 	/// wants it the other way plans it again.
 	hoists:            bool,
+	/// The image half of [`Self::deps`] when last scheduled to plan.
+	content:           u64,
+	/// The image half of [`Self::deps`] as last computed.
+	images_hash:       u64,
+	/// This frame it is scheduled for the recording, view and image contents
+	/// it last planned: only canvases it composites or its slots changed,
+	/// so it may replay that plan ([`Canvas::replay_plan`]).
+	same:              bool,
 }
 
 /// What a frame plans of the fragments its scene draws
@@ -2620,16 +2682,19 @@ impl Scheduling {
 			f.ideal = ideal;
 			let deps = f.deps(frag, work.sh, image_set, slot_set);
 			graph.dependents(id, f);
-			let own = f.canvas.full_redraw
-				|| f.hoists != hoists
-				|| f.version != frag.version
-				|| f.size != frag.size
-				|| f.scale != raster
-				|| f.px != px
-				|| f.window.at != window.at
-				|| !f.complete
-				|| f.deps != deps;
+			let placed = !f.canvas.full_redraw
+				&& f.hoists == hoists
+				&& f.version == frag.version
+				&& f.size == frag.size
+				&& f.scale == raster
+				&& f.px == px
+				&& f.window.at == window.at
+				&& f.complete;
+			let own = !placed || f.deps != deps;
 			if own {
+				// Only its slots changed: it may replay its last plan.
+				f.same = placed && f.content == f.images_hash;
+				f.content = f.images_hash;
 				f.deps = deps;
 				graph.dirty.insert(id, true);
 				graph.queue.push(id);
@@ -2664,6 +2729,8 @@ impl Scheduling {
 			let below = node.kids.iter().filter_map(|k| level_of.get(k)).max().copied();
 			if !dirty[&id] {
 				debug_assert!(below.is_some(), "a waiting canvas has a scheduled child");
+				// Nothing of its own changed: only what it composites.
+				f.same = !f.canvas.full_redraw && f.complete;
 				let first = out.waiting.len();
 				out.waiting.extend(node.kids.iter().filter(|k| level_of.contains_key(*k)));
 				out.waits.insert(id, first..out.waiting.len());
@@ -2760,6 +2827,9 @@ pub struct Rendered {
 	pub(crate) pieces:  Option<Vec<Piece>>,
 	/// The fragments rendered, children before their parents.
 	pub(crate) planned: Vec<FragmentId>,
+	/// Of those, the ones that replayed their last plan
+	/// ([`Canvas::replay_plan`]).
+	pub(crate) replayed: u32,
 	/// Render passes they began.
 	pub(crate) passes:  u32,
 	/// Instanced draws they issued.
@@ -2965,11 +3035,13 @@ fn uploads_encoder(device: &wgpu::Device) -> wgpu::CommandEncoder {
 }
 
 /// What [`Canvas::encode`] recorded: render passes begun and instanced draw
-/// calls issued.
+/// calls issued, and whether the canvas replayed its last plan
+/// ([`Canvas::replay_plan`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Recorded {
-	pub(crate) passes: u32,
-	pub(crate) draws:  u32,
+	pub(crate) passes:   u32,
+	pub(crate) draws:    u32,
+	pub(crate) replayed: bool,
 }
 
 /// Device px a draw's bounds are widened by before [`reaches`] tests them:
@@ -2979,16 +3051,22 @@ const REACH_PAD: f32 = 2.0;
 /// Whether `draw` can change a pixel of `rect` (`[x, y, w, h]`, device px) in a
 /// pass mapped by `g`. Non-finite bounds always reach.
 fn reaches(draw: &Draw, g: &Globals, rect: [u32; 4]) -> bool {
-	let b = draw.bounds;
+	bounds_reach(&draw.bounds, g.origin, g.scale, rect)
+}
+
+/// Whether what lies within `b` (logical px of a surface whose texel 0 is at
+/// `origin`, `scale` texels per px) can change a pixel of `rect`, as
+/// [`reaches`] tells for a draw with those bounds.
+pub(crate) fn bounds_reach(b: &Rect, origin: [f32; 2], scale: f32, rect: [u32; 4]) -> bool {
 	// Bounds the planner could not measure reach everything.
 	if ![b.x, b.y, b.w, b.h].iter().all(|v| v.is_finite()) {
 		return true;
 	}
-	let [ox, oy] = g.origin;
-	let x0 = (b.x - ox) * g.scale - REACH_PAD;
-	let y0 = (b.y - oy) * g.scale - REACH_PAD;
-	let x1 = (b.right() - ox) * g.scale + REACH_PAD;
-	let y1 = (b.bottom() - oy) * g.scale + REACH_PAD;
+	let [ox, oy] = origin;
+	let x0 = (b.x - ox) * scale - REACH_PAD;
+	let y0 = (b.y - oy) * scale - REACH_PAD;
+	let x1 = (b.right() - ox) * scale + REACH_PAD;
+	let y1 = (b.bottom() - oy) * scale + REACH_PAD;
 	let [rx, ry, rw, rh] = rect.map(|v| v as f32);
 	!(x1 <= rx || y1 <= ry || x0 >= rx + rw || y0 >= ry + rh)
 }
@@ -3441,6 +3519,7 @@ impl FragCanvas {
 			ids.iter()
 				.fold(seed, |h, &id| crate::damage::mix(h, crate::damage::image_hash(&sh.images, id)))
 		});
+		self.images_hash = h;
 		self
 			.slots
 			.iter()
@@ -3475,6 +3554,9 @@ impl FragCanvas {
 			cmds: 0,
 			cost: None,
 			hoists: false,
+			content: 0,
+			images_hash: 0,
+			same: false,
 		}
 	}
 
@@ -3521,13 +3603,18 @@ impl FragCanvas {
 			drawable: None,
 		});
 		let canvas = &mut self.canvas;
-		canvas.plan(sh, device, frags, Some(id), &recording.scene, view);
+		// Only what it composites or its slots changed: patching the last
+		// plan is all a new one would change.
+		let replayed = self.same && canvas.replay_plan(sh, device, frags, &recording.scene, view);
+		if !replayed {
+			canvas.plan(sh, device, frags, Some(id), &recording.scene, view);
+			self.planned = sh.frame;
+		}
 		self.complete = canvas.missing == 0;
 		// A moved window's new target is new pixels too, whatever it redraws.
 		if canvas.redraw.as_ref().is_none_or(|r| !r.is_empty()) || canvas.shift.is_some() {
 			self.generation += 1;
 		}
-		self.planned = sh.frame;
 		self.published = canvas.frame_target.as_ref().map(|t| {
 			Arc::new(Published {
 				size:       self.size,
@@ -3542,14 +3629,19 @@ impl FragCanvas {
 			})
 		});
 		if !canvas.encodes_nothing() {
-			// Direct uploads copy nothing: they go with the passes.
-			let to = match uploads {
-				Some(open) if !sh.direct => open.get_or_insert_with(|| uploads_encoder(device)),
-				_ => &mut *encoder,
-			};
-			canvas.upload(sh, device, to);
+			if replayed && !canvas.replay.patched && canvas.holds_upload(sh) {
+				canvas.keep_upload(sh, device);
+			} else {
+				// Direct uploads copy nothing: they go with the passes.
+				let to = match uploads {
+					Some(open) if !sh.direct => open.get_or_insert_with(|| uploads_encoder(device)),
+					_ => &mut *encoder,
+				};
+				canvas.upload(sh, device, to);
+			}
 		}
-		let recorded = canvas.encode(Env { sh, frags }, encoder, stamp);
+		let mut recorded = canvas.encode(Env { sh, frags }, encoder, stamp);
+		recorded.replayed = replayed;
 		self.cost = Some(ms_since(start));
 		recorded
 	}
@@ -3822,6 +3914,12 @@ impl Fragments {
 	#[cfg(test)]
 	pub(crate) fn get(&self, id: FragmentId) -> Option<&FragCanvas> {
 		self.map.get(&id)
+	}
+
+	/// The canvas of fragment `id`, if it has one, to change.
+	#[cfg(test)]
+	pub(crate) fn get_mut(&mut self, id: FragmentId) -> Option<&mut FragCanvas> {
+		self.map.get_mut(&id)
 	}
 
 	/// What fragment `id`'s canvas publishes now, if it has a target.
@@ -4308,6 +4406,7 @@ impl Fragments {
 		out.members.push((id, recorded.passes));
 		out.passes += recorded.passes;
 		out.draws += recorded.draws;
+		out.replayed += u32::from(recorded.replayed);
 		out.planned.push(id);
 	}
 
@@ -4655,6 +4754,7 @@ impl Fragments {
 			out.buffers.push(buffer);
 			out.passes += recorded.passes;
 			out.draws += recorded.draws;
+			out.replayed += u32::from(recorded.replayed);
 			out.stamped |= stamped;
 			out.planned.push(id);
 		}
@@ -6551,8 +6651,11 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 		assert_eq!(t.canvases, 1, "a new version drawing the same replans the child only");
 		let kept = renderer.fragments.get(parent).unwrap();
 		assert!(kept.next.is_none(), "the parent drops the view it was scheduled for");
+		let planned = renderer.fragments.get(parent).unwrap().planned;
 		let t = frame(&mut renderer, &gpu, &window(&kid(3, 2)));
-		assert_eq!(t.canvases, 2, "a child showing something new replans its parent");
+		assert_eq!(t.canvases, 2, "a child showing something new renders its parent");
+		assert_eq!(t.replayed, 1, "which replays its plan");
+		assert_eq!(renderer.fragments.get(parent).unwrap().planned, planned);
 		// The same parent without anything over the child.
 		let mut renderer = Renderer::new(&gpu);
 		let (parent, child) = (FragmentId::next(), FragmentId::next());
@@ -6575,6 +6678,146 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 		assert_eq!(t.canvases, 1, "the child alone: the parent's canvas holds none of it");
 		assert_eq!(renderer.fragments.get(parent).unwrap().planned, planned);
 		assert!(renderer.frame_version > shown, "the copy draws the child's new pixels");
+	}
+
+	/// A parent waiting on a child that shows new pixels replays its plan
+	/// (patching the items of the reference) and draws like a parent planned
+	/// afresh.
+	#[test]
+	fn waiting_parents_replay_their_plan_like_a_fresh_one() {
+		let gpu = Gpu::new().unwrap();
+		let (parent, child) = (FragmentId::next(), FragmentId::next());
+		let kid = |version: u64, shade: f32| {
+			let mut scene = Scene::new();
+			content(&mut scene);
+			fill(&mut scene, Rect::new(0.0, 24.0, 8.0, 6.0), Rgba::new(shade, shade, shade, 1.0));
+			Arc::new(Fragment { id: child, version, size: [40.0, 30.0], scene })
+		};
+		let first = kid(1, 1.0);
+		let mut inner = Scene::new();
+		fill(&mut inner, Rect::new(0.0, 0.0, 60.0, 40.0), Rgba::new(0.2, 0.2, 0.2, 1.0));
+		inner.fragment(Rect::new(2.0, 2.0, 40.0, 30.0), &first);
+		fill(&mut inner, Rect::new(30.0, 20.0, 20.0, 15.0), Rgba::new(0.9, 0.9, 0.9, 0.5));
+		let host =
+			Arc::new(Fragment { id: parent, version: 1, size: [60.0, 40.0], scene: inner });
+		let window = |newest: &Arc<Fragment>| {
+			let mut scene = Scene::new();
+			scene.fragment(Rect::new(0.0, 0.0, 60.0, 40.0), &host);
+			scene.fragment(Rect::new(10.0, 42.0, 40.0, 30.0), newest);
+			scene
+		};
+		let draw = |renderer: &mut Renderer, newest: &Arc<Fragment>| {
+			renderer.render_to_image(&gpu, &window(newest), &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK)
+		};
+		let mut renderer = Renderer::new(&gpu);
+		draw(&mut renderer, &first);
+		let planned = renderer.fragments.get(parent).unwrap().planned;
+		let second = kid(2, 0.0);
+		let a = draw(&mut renderer, &second);
+		let t = renderer.frame_timings();
+		assert_eq!((t.canvases, t.replayed), (2, 1), "the child plans, its parent replays");
+		assert_eq!(renderer.fragments.get(parent).unwrap().planned, planned, "without planning");
+		let b = draw(&mut Renderer::new(&gpu), &second);
+		for (i, (p, q)) in a.pixels.iter().zip(&b.pixels).enumerate() {
+			let off = p.0.iter().zip(q.0).map(|(x, y)| x.abs_diff(y)).max();
+			assert!(off <= Some(1), "pixel {} {}: {p:?} vs {q:?}", i % 64, i / 64);
+		}
+	}
+
+	/// A new opacity of a slotted layer the canvas composites from its cached
+	/// raster replays the canvas's plan (patching the composite and its
+	/// items), which draws like a canvas planned afresh at that opacity.
+	#[test]
+	fn slot_opacity_ticks_replay_the_plan_compositing_the_layer() {
+		let gpu = Gpu::new().unwrap();
+		let mut renderer = Renderer::new(&gpu);
+		let id = FragmentId::next();
+		let slot = crate::SlotId::next();
+		let mut inner = Scene::new();
+		fill(&mut inner, Rect::new(0.0, 0.0, 48.0, 40.0), Rgba::new(0.2, 0.2, 0.2, 1.0));
+		let mut layer = Layer::new(Rect::new(0.0, 0.0, 40.0, 30.0));
+		layer.transform = Mat4::from_translation(Vec3::new(4.0, 4.0, 0.0));
+		layer.slot = Some(slot);
+		inner.push_layer(layer);
+		content(&mut inner);
+		inner.pop_layer();
+		let recording = Arc::new(Fragment { id, version: 1, size: [48.0, 40.0], scene: inner });
+		let mut scene = Scene::new();
+		scene.fragment(Rect::new(8.0, 8.0, 48.0, 40.0), &recording);
+		let value = |opacity| crate::SlotValue { opacity: Some(opacity), transform: None };
+		renderer.set_slot(slot, value(0.6));
+		let t = frame(&mut renderer, &gpu, &scene);
+		assert_eq!((t.canvases, t.replayed), (1, 0), "the first plan rasters the layer");
+		renderer.set_slot(slot, value(0.5));
+		let t = frame(&mut renderer, &gpu, &scene);
+		assert_eq!((t.canvases, t.replayed), (1, 0), "one that rastered plans again");
+		let planned = renderer.fragments.get(id).unwrap().planned;
+		renderer.set_slot(slot, value(0.4));
+		let t = frame(&mut renderer, &gpu, &scene);
+		assert_eq!((t.canvases, t.replayed), (1, 1), "one from the cached raster replays");
+		assert_eq!(renderer.fragments.get(id).unwrap().planned, planned, "without planning");
+		renderer.set_slot(slot, value(0.3));
+		let a = renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
+		assert_eq!(renderer.frame_timings().replayed, 1);
+		let mut fresh = Renderer::new(&gpu);
+		fresh.set_slot(slot, value(0.3));
+		let b = fresh.render_to_image(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
+		for (i, (p, q)) in a.pixels.iter().zip(&b.pixels).enumerate() {
+			let off = p.0.iter().zip(q.0).map(|(x, y)| x.abs_diff(y)).max();
+			assert!(off <= Some(1), "pixel {} {}: {p:?} vs {q:?}", i % 64, i / 64);
+		}
+	}
+
+	/// A recording changed in one of eight damage tiles plans its changed
+	/// command and, of the commands it draws as before, only those its
+	/// damage reaches: its tiles, redraw and pixels are those of a plan of
+	/// every command.
+	#[test]
+	fn rerecorded_fragments_plan_only_what_their_damage_reaches() {
+		let gpu = Gpu::new().unwrap();
+		let id = FragmentId::next();
+		let tiles = |version: u64, hot: Rgba| {
+			let mut scene = Scene::new();
+			for i in 0..8 {
+				let x = i as f32 * 128.0 + 32.0;
+				let color = if i == 3 { hot } else { Rgba::WHITE };
+				fill(&mut scene, Rect::new(x, 32.0, 24.0, 24.0), color);
+				scene.ring(
+					Rect::new(x + 40.0, 32.0, 24.0, 24.0),
+					Radii::ZERO,
+					2.0,
+					&Paint::Solid(Rgba::WHITE),
+				);
+			}
+			Arc::new(Fragment { id, version, size: [1024.0, 128.0], scene })
+		};
+		let window = |frag: &Arc<Fragment>| {
+			let mut scene = Scene::new();
+			scene.fragment(Rect::new(0.0, 0.0, 1024.0, 128.0), frag);
+			scene
+		};
+		let run = |whole: bool| {
+			let mut renderer = Renderer::new(&gpu);
+			let first = window(&tiles(1, Rgba::WHITE));
+			renderer.render_to_image(&gpu, &first, &mut NoGlyphs, 1024, 128, 1.0, Rgba::BLACK);
+			renderer.fragments.get_mut(id).unwrap().canvas.leaves.whole = whole;
+			let second = window(&tiles(2, Rgba::new(1.0, 0.0, 0.0, 1.0)));
+			let image =
+				renderer.render_to_image(&gpu, &second, &mut NoGlyphs, 1024, 128, 1.0, Rgba::BLACK);
+			let canvas = &renderer.fragments.get(id).unwrap().canvas;
+			let leaves = (canvas.leaves.walked, canvas.leaves.redrawn, canvas.leaves.kept);
+			(image, canvas.tiles.clone(), canvas.redraw.clone(), leaves)
+		};
+		let (a, tiles_a, redraw_a, leaves) = run(false);
+		assert_eq!(leaves, (1, 1, 14), "the new square planned, its tile's ring redrawn, 14 kept");
+		let (b, tiles_b, redraw_b, whole) = run(true);
+		assert_eq!(whole, (16, 0, 0), "every command planned");
+		assert_eq!(tiles_a, tiles_b);
+		assert_eq!(redraw_a, redraw_b);
+		for (i, (p, q)) in a.pixels.iter().zip(&b.pixels).enumerate() {
+			let off = p.0.iter().zip(q.0).map(|(x, y)| x.abs_diff(y)).max();
+			assert!(off <= Some(1), "pixel {} {}: {p:?} vs {q:?}", i % 1024, i / 1024);
+		}
 	}
 
 	/// Free targets move between canvases through the recycler, and only

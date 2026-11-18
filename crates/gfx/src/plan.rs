@@ -77,6 +77,7 @@ struct Cx<'a> {
 
 /// A run of a surface's work: instanced draws, or operations that must run
 /// between two of its passes (backdrop filters).
+#[derive(Debug)]
 enum Seg {
 	Draws(Vec<Draw>),
 	Ops(Vec<Op>),
@@ -98,6 +99,263 @@ fn append_draw(draws: &mut Vec<Draw>, pipe: Pipe, tex: Tex, range: Range<u32>, b
 		return;
 	}
 	draws.push(Draw { pipe, tex, range, bounds });
+}
+
+/// What a plan for `view` depends on of it: equal keys plan the same view.
+fn view_key(view: &View) -> u64 {
+	let mut h = rustc_hash::FxHasher::default();
+	for v in view.px {
+		h.write_u32(v);
+	}
+	h.write_u32(view.scale.to_bits());
+	h.write_u32(view.device.to_bits());
+	h.write_u64(hash_of(&view.clear));
+	h.write_u64(hash_of(&view.clip));
+	if let Some(w) = view.window {
+		for v in w.at.into_iter().chain(w.cap) {
+			h.write_u32(v);
+		}
+	}
+	h.write_u8(u8::from(view.window.is_some()) | (u8::from(view.drawable.is_some()) << 1));
+	h.finish()
+}
+
+/// The epoch of renderer-wide GPU state a plan's frame data names besides
+/// its own arrays, the atlas and the canvases' targets: a replayed plan
+/// ([`Replay`]) whose epoch moved is planned again, as its bind groups may
+/// name what was replaced: the renderer-wide path store's buffer
+/// ([`crate::path::PathStore::epoch`]), which a full store swaps.
+const fn bind_epoch(sh: &Shared) -> u64 {
+	sh.path_store.epoch()
+}
+
+/// How `layer` composites besides its raster and where it lands: what of a
+/// layer's composite its items' hashes take on.
+fn composite_look(layer: &Layer, images: &FxHashMap<u64, crate::renderer::ImageEntry>) -> u64 {
+	mix(composite_params(layer, images), filters_hash(&layer.filters, images))
+}
+
+/// A layer's opacity as planning reads it (non-finite: none).
+fn opacity_of(layer: &Layer) -> f32 {
+	if layer.opacity.is_finite() {
+		layer.opacity.clamp(0.0, 1.0)
+	} else {
+		0.0
+	}
+}
+
+/// What replaying a fragment canvas's last plan takes
+/// ([`Canvas::replay_plan`]). A plan that only drew into its persistent
+/// frame (from its own draws, rasters already cached and canvases it
+/// composites 1:1 at the top level) keeps it; while the recording and the
+/// view stay, a frame where only what those canvases show changed, or only
+/// the opacity of slotted layers composited at the top level, patches the
+/// items and composites the plan recorded for them instead of planning
+/// again: all a new plan would change.
+#[derive(Debug, Default)]
+pub(crate) struct Replay {
+	/// The last plan can be replayed.
+	ok:                 bool,
+	/// [`view_key`] of the view it planned for.
+	view:               u64,
+	/// The atlas epoch its glyph instances were read under.
+	epoch:              u64,
+	/// [`bind_epoch`] when it planned.
+	binds:              u64,
+	/// MSAA samples it planned for.
+	samples:            u32,
+	/// Fragment references composited 1:1 at the top level.
+	uses:               Vec<FragUse>,
+	/// Per item of `uses`: the damage tile of the canvas it stands for.
+	tiles:              Vec<u32>,
+	/// Slotted layers composited at the top level from cached rasters.
+	sites:              Vec<SlotSite>,
+	/// Per item of `sites` but a key item: its hash inside the layer.
+	hashes:             Vec<u64>,
+	/// The recording's own slots, one per layer naming it, with the hash of
+	/// its value when last planned or replayed.
+	slots:              Vec<(SlotId, u64)>,
+	/// What a replay patched: root items' hashes and composites' opacities
+	/// before, restored when it gives up.
+	undo:               Vec<(usize, u64)>,
+	undo_comps:         Vec<(usize, f32)>,
+	/// The last replay changed composites: its frame data changed.
+	pub(crate) patched: bool,
+}
+
+impl Replay {
+	/// Starts recording a plan.
+	fn reset(&mut self) {
+		self.ok = true;
+		self.uses.clear();
+		self.tiles.clear();
+		self.sites.clear();
+		self.hashes.clear();
+		self.slots.clear();
+		self.patched = false;
+	}
+
+	/// The last plan cannot be replayed (its frame data is gone, or it drew
+	/// more than its frame).
+	pub(crate) const fn forget(&mut self) {
+		self.ok = false;
+	}
+}
+
+/// A fragment reference composited 1:1 at the top level ([`Replay`]).
+#[derive(Debug)]
+struct FragUse {
+	id:    FragmentId,
+	/// Its items in the root surface's.
+	items: Range<usize>,
+	/// Their canvas tiles, in [`Replay::tiles`].
+	tiles: Range<usize>,
+	/// What its items' hashes mix in besides the tiles'.
+	how:   u64,
+	/// What it read of the canvas.
+	seen:  Seen,
+}
+
+/// What a reference read of the canvas it composites.
+#[derive(Debug, PartialEq)]
+struct Seen {
+	generation: u64,
+	size:       [f32; 2],
+	scale:      f32,
+	at:         [u32; 2],
+	px:         [u32; 2],
+	dims:       [u32; 2],
+}
+
+impl Seen {
+	fn of(p: &Published) -> Self {
+		Self {
+			generation: p.generation,
+			size:       p.size,
+			scale:      p.scale,
+			at:         p.at,
+			px:         p.px,
+			dims:       p.dims,
+		}
+	}
+
+	/// Whether `other` composites the same way: only its pixels may differ.
+	fn placed_alike(&self, other: &Self) -> bool {
+		self.size == other.size
+			&& self.scale == other.scale
+			&& self.at == other.at
+			&& self.px == other.px
+			&& self.dims == other.dims
+	}
+}
+
+/// A slotted layer composited at the top level from a cached raster
+/// ([`Replay`]).
+#[derive(Debug)]
+struct SlotSite {
+	slot:      SlotId,
+	/// Its `PushLayer` command.
+	cmd:       usize,
+	/// Its composite.
+	comp:      usize,
+	/// Its transform as planned (a replay keeps it).
+	transform: Mat4,
+	/// Its opacity as planned or last replayed.
+	opacity:   f32,
+	/// What its items' hashes mix in besides [`composite_look`].
+	placed:    u64,
+	/// The clip chain's hash around it.
+	clip:      u64,
+	/// The raster key its first item hashes, when it tracks its whole output.
+	key:       Option<u64>,
+	/// Its items in the root surface's.
+	items:     Range<usize>,
+	/// Their hashes inside the layer, in [`Replay::hashes`].
+	hashes:    Range<usize>,
+}
+
+/// A fragment canvas's top-level leaf commands (drawing on its root surface
+/// outside any layer) as its last plan drew them, by key: the command's
+/// content hash (absolute at the top level) mixed with its clip chain's. A
+/// plan for the same view that meets a known key meets a command drawing
+/// the same pixels with the same item, so it defers it
+/// ([`Canvas::defer`]): the item stands for it in the damage, and it is
+/// planned, among the others in paint order, only when the damage reaches
+/// it ([`Canvas::plan_deferred`]).
+#[derive(Debug, Default)]
+pub(crate) struct Leaves {
+	/// The last plan's leaves with their items (`None`: drew nothing).
+	prev:               FxHashMap<u64, Option<(Rect, u64)>>,
+	/// This plan's.
+	cur:                FxHashMap<u64, Option<(Rect, u64)>>,
+	/// [`view_key`] of the view `cur` was planned for.
+	view:               Option<u64>,
+	/// This plan records its leaves: a fragment canvas planning into its
+	/// persistent frame.
+	track:              bool,
+	/// This plan defers the leaves `prev` holds.
+	on:                 bool,
+	/// The leaves deferred so far, in paint order.
+	deferred:           Vec<Deferred>,
+	/// Clip stacks deferred leaves draw under; this plan's are the first
+	/// `clips_used`.
+	clips:              Vec<Vec<ClipEntry>>,
+	clips_used:         usize,
+	/// The empty draw segment pushed after the last deferral, which draws
+	/// planned since go to: a deferral meeting it still empty shares the
+	/// last one's segment.
+	fresh:              Option<usize>,
+	/// Segments and draws a deferred leaf plans into.
+	segs:               Vec<Seg>,
+	draws:              Vec<Draw>,
+	/// Bounds of the deferred leaves this plan left out: a replay of it
+	/// whose damage reaches one plans instead ([`Canvas::replay_plan`]).
+	kept_bounds:        Vec<Rect>,
+	/// Top-level leaves this plan planned while walking.
+	pub(crate) walked:  u32,
+	/// Deferred leaves planned because the damage reaches them.
+	pub(crate) redrawn: u32,
+	/// Deferred leaves left out: the damage reaches none of their pixels.
+	pub(crate) kept:    u32,
+	/// Plans every leaf while walking (tests compare both ways).
+	#[cfg(test)]
+	pub(crate) whole:   bool,
+}
+
+impl Leaves {
+	/// Starts a plan, recording leaves when `track`.
+	fn begin(&mut self, track: bool) {
+		std::mem::swap(&mut self.prev, &mut self.cur);
+		self.cur.clear();
+		if !track {
+			self.prev.clear();
+			self.view = None;
+		}
+		self.track = track;
+		self.on = false;
+		self.deferred.clear();
+		self.kept_bounds.clear();
+		self.clips_used = 0;
+		self.fresh = None;
+		self.walked = 0;
+		self.redrawn = 0;
+		self.kept = 0;
+	}
+}
+
+/// A deferred leaf ([`Leaves`]).
+#[derive(Debug)]
+struct Deferred {
+	/// Its command.
+	at:     usize,
+	/// Its key.
+	key:    u64,
+	/// Its item's bounds.
+	bounds: Rect,
+	/// The root surface's draw segment its draws join, in order.
+	seg:    usize,
+	/// Its clip stack, in [`Leaves::clips`].
+	clips:  usize,
 }
 
 /// A planned glyph run's instances, kept for reuse by the next plan's
@@ -234,6 +492,7 @@ fn see_through(layer: &Layer) -> bool {
 /// so far (see [`intersect_rounded`]), its data index and the chain's hash.
 /// A level's record links to the one below it, so the stack is the chain
 /// the shader's clip walk follows from its top.
+#[derive(Clone, Debug)]
 struct ClipEntry {
 	rect:     Rect,
 	radii:    Radii,
@@ -1548,7 +1807,7 @@ impl FragmentTiles {
 		fallback: Rect,
 		(scale, spread, columns): (f32, f32, u32),
 		hashes: &[u64],
-	) -> impl Iterator<Item = (Rect, u64)> {
+	) -> impl Iterator<Item = (usize, Rect, u64)> {
 		if self.frame != frame {
 			let before = std::mem::replace(&mut self.frame, frame);
 			self.bounds.retain(|_, p| p.used == before);
@@ -1578,7 +1837,8 @@ impl FragmentTiles {
 			.rects
 			.iter()
 			.zip(hashes.iter().copied())
-			.filter_map(|(bounds, hash)| bounds.map(|r| (r, hash)))
+			.enumerate()
+			.filter_map(|(i, (bounds, hash))| bounds.map(|r| (i, r, hash)))
 	}
 }
 
@@ -1645,6 +1905,9 @@ impl Canvas {
 		mut view: View,
 	) {
 		let View { px: [w, h], scale, device: device_scale, clear, clip, window, drawable } = view;
+		let key = view_key(&view);
+		self.replay.reset();
+		self.leaves.begin(me.is_some() && drawable.is_none());
 		self.timings.created = 0;
 		self.timings.backdrops = 0;
 		self.missing = 0;
@@ -1669,6 +1932,18 @@ impl Canvas {
 		self.frame_dims = view.frame_dims(sh.max_dim);
 		if drawable.is_none() {
 			self.ensure_frame(sh, device, view);
+		}
+		// Leaves drawn by the last plan of this view into this frame are
+		// deferred (`Leaves`): its tiles and items describe what the frame
+		// shows. Not under backdrops, which read what is drawn so far.
+		self.leaves.on = self.leaves.track
+			&& !self.full_redraw
+			&& !self.hashes.backdrops
+			&& self.leaves.view == Some(key)
+			&& !self.leaves.prev.is_empty();
+		#[cfg(test)]
+		{
+			self.leaves.on &= !self.leaves.whole;
 		}
 		let mut fill = FParams::new(fmode::FILL);
 		fill.v[0] = clear.clamp().premultiply().0;
@@ -1710,6 +1985,7 @@ impl Canvas {
 		let span = tracing::trace_span!("plan_cmds", commands = scene.cmds.len()).entered();
 		self.plan_cmds(&mut cx, sh, &mut cursor, &mut surf, true);
 		self.flush_backdrops(device, sh, &mut surf);
+		let damaged = self.plan_deferred(&cx, sh, &mut surf, [w, h], origin, scale);
 		self.emit(surf);
 		if let Some(origin) = drawable {
 			// A fresh drawable can serve as the frame only if the last pass
@@ -1727,10 +2003,277 @@ impl Canvas {
 			self.ensure_frame(sh, device, view);
 		}
 		drop(span);
-		let span = tracing::trace_span!("damage").entered();
-		self.damage([w, h], origin, scale);
-		drop(span);
+		if !damaged {
+			let _span = tracing::trace_span!("damage").entered();
+			self.damage([w, h], origin, scale);
+		}
 		self.plan_msaa(sh, device);
+		self.leaves.view = self.leaves.track.then_some(key);
+		// Replayable while it drew only into its frame, from targets that
+		// outlive the frame.
+		#[cfg(feature = "custom-gpu")]
+		let nodes = self.node_passes.is_empty();
+		#[cfg(not(feature = "custom-gpu"))]
+		let nodes = true;
+		let framed = self.ops.iter().all(|op| {
+			matches!(op, Op::Pass { target: Tex::Frame, draws, .. } if draws.iter().all(|d| {
+				matches!(d.tex, Tex::Dummy | Tex::Image(_) | Tex::Fragment(_) | Tex::Cache(_))
+			}))
+		});
+		let r = &mut self.replay;
+		r.ok &= me.is_some()
+			&& view.drawable.is_none()
+			&& self.missing == 0
+			&& self.root_reads.is_empty()
+			&& self.turbulence_passes.is_empty()
+			&& nodes
+			&& framed;
+		r.view = key;
+		r.epoch = sh.atlas.epoch();
+		r.binds = bind_epoch(sh);
+		r.samples = sh.pipes.passes().samples;
+		r.slots
+			.extend(scene.own_slots().map(|slot| (slot, sh.slots.hash(slot))));
+	}
+
+	/// Replays the last plan for `view` instead of planning `scene` again
+	/// ([`Replay`]): `scene` is the recording it planned, and only what the
+	/// canvases it composites at the top level show, or the opacity of
+	/// slotted layers it composites at the top level, may have changed. Their
+	/// items (and composites) are patched as a plan would record them, the
+	/// damage follows from the items, and the ops, instances and data stand
+	/// (the frame data too, unless [`Replay::patched`]). False, with nothing
+	/// changed, when that does not hold: the canvas then plans.
+	pub(crate) fn replay_plan(
+		&mut self,
+		sh: &Shared,
+		device: &wgpu::Device,
+		frags: &FragViews,
+		scene: &Scene,
+		view: View,
+	) -> bool {
+		let r = &self.replay;
+		// A full redraw follows caches reset (`drop_rasters`): plan.
+		if !r.ok
+			|| self.full_redraw
+			|| r.view != view_key(&view)
+			|| r.epoch != sh.atlas.epoch()
+			|| r.binds != bind_epoch(sh)
+			|| r.samples != sh.pipes.passes().samples
+		{
+			return false;
+		}
+		// A slot whose value changed may drive only layers composited from a
+		// raster at the top level.
+		for &(slot, was) in &r.slots {
+			if sh.slots.hash(slot) != was {
+				let layers = r.slots.iter().filter(|&&(s, _)| s == slot).count();
+				let sited = r.sites.iter().filter(|s| s.slot == slot).count();
+				if layers != sited {
+					return false;
+				}
+			}
+		}
+		// Only their opacity may change, without one ceasing to show or
+		// turning opaque (a plan could then fold it).
+		for site in &r.sites {
+			let Some(Cmd::PushLayer(layer)) = scene.cmds.get(site.cmd) else {
+				return false;
+			};
+			let layer = sh.slots.resolve(layer);
+			let opacity = opacity_of(&layer);
+			if layer.transform != site.transform
+				|| opacity <= 0.0
+				|| (site.opacity < 1.0 && opacity >= 1.0)
+			{
+				return false;
+			}
+		}
+		for u in &r.uses {
+			let Some(p) = frags.get(u.id).filter(|p| !p.blank) else {
+				return false;
+			};
+			let seen = Seen::of(p);
+			if !seen.placed_alike(&u.seen)
+				|| r.tiles[u.tiles.clone()]
+					.iter()
+					.any(|&t| t as usize >= p.tiles.len())
+			{
+				return false;
+			}
+		}
+		let _span = tracing::trace_span!("replay", commands = scene.cmds.len()).entered();
+		// Patch the items (and composites), noting what they held.
+		let Replay { uses, tiles, sites, hashes, undo, undo_comps, .. } = &mut self.replay;
+		undo.clear();
+		undo_comps.clear();
+		let items = &mut self.items[0];
+		for u in uses.iter() {
+			let Some(p) = frags.get(u.id).filter(|p| p.generation != u.seen.generation) else {
+				continue;
+			};
+			for (at, &t) in u.items.clone().zip(&tiles[u.tiles.clone()]) {
+				undo.push((at, items[at].1));
+				items[at].1 = mix(p.tiles[t as usize], u.how);
+			}
+		}
+		for site in sites.iter() {
+			let Some(Cmd::PushLayer(layer)) = scene.cmds.get(site.cmd) else {
+				continue;
+			};
+			let layer = sh.slots.resolve(layer);
+			let opacity = opacity_of(&layer);
+			if opacity.to_bits() == site.opacity.to_bits() {
+				continue;
+			}
+			// What `plan_layer` composites and records, at the new opacity.
+			let params = &mut self.comps[site.comp].params;
+			undo_comps.push((site.comp, params[0]));
+			params[0] = opacity;
+			let how = mix(site.placed, composite_look(&layer, &sh.images));
+			let mut inside = hashes[site.hashes.clone()].iter();
+			for (k, at) in site.items.clone().enumerate() {
+				let hash = match site.key {
+					Some(key) if k == 0 => mix(key, mix(how, site.clip)),
+					_ => {
+						let Some(&h) = inside.next() else {
+							break;
+						};
+						mix(mix(h, how), site.clip)
+					},
+				};
+				undo.push((at, items[at].1));
+				items[at].1 = hash;
+			}
+		}
+		// The damage of the patched items, unless it reaches leaves the last
+		// (partial) plan left out: they have no draws to redraw it with.
+		let View { px, scale, window, .. } = view;
+		let origin = window.map_or_default(|v| v.at.map(|t| t as f32 / scale));
+		let redraw = self.damage_rects(px, origin, scale, self.full_redraw);
+		let kept = &self.leaves.kept_bounds;
+		let clash = !kept.is_empty()
+			&& redraw.as_ref().is_none_or(|rects| {
+				kept.iter().any(|b| {
+					rects
+						.iter()
+						.any(|&r| crate::canvas::bounds_reach(b, origin, scale, r))
+				})
+			});
+		if clash {
+			for &(at, hash) in self.replay.undo.iter().rev() {
+				self.items[0][at].1 = hash;
+			}
+			for &(at, opacity) in self.replay.undo_comps.iter().rev() {
+				self.comps[at].params[0] = opacity;
+			}
+			// The plan to come decides its damage against the tiles as shown.
+			if let Some(rects) = redraw {
+				self.rect_scratch = rects;
+			}
+			return false;
+		}
+		self.full_redraw = false;
+		self.redraw = redraw;
+		self.timings.full_redraw = self.redraw.is_none();
+		std::mem::swap(&mut self.tiles, &mut self.tile_scratch);
+		// What the patched plan read.
+		let Replay { uses, sites, slots, undo_comps, patched, .. } = &mut self.replay;
+		for u in uses.iter_mut() {
+			if let Some(p) = frags.get(u.id) {
+				u.seen.generation = p.generation;
+			}
+		}
+		for site in sites.iter_mut() {
+			if let Some(Cmd::PushLayer(layer)) = scene.cmds.get(site.cmd) {
+				site.opacity = opacity_of(&sh.slots.resolve(layer));
+			}
+		}
+		for (slot, was) in slots.iter_mut() {
+			*was = sh.slots.hash(*slot);
+		}
+		*patched = !undo_comps.is_empty();
+		self.timings.created = 0;
+		self.timings.backdrops = 0;
+		// The cached rasters it composites stay for the frames after.
+		let nested = std::mem::take(&mut self.nested[0]);
+		for &key in &nested {
+			self.keep(sh, key);
+		}
+		self.nested[0] = nested;
+		self.replan_msaa(sh, device);
+		true
+	}
+
+	/// Ends a partial plan's walk ([`Leaves::on`]): decides the damage from
+	/// the items (the deferred leaves' included), then plans the deferred
+	/// leaves the damage reaches into their segments, in paint order (all
+	/// of them when a backdrop reads the root surface). Returns whether it
+	/// decided the damage, as it does when something was deferred.
+	fn plan_deferred(
+		&mut self,
+		cx: &Cx<'_>,
+		sh: &Shared,
+		surf: &mut Surf,
+		px: [u32; 2],
+		origin: [f32; 2],
+		scale: f32,
+	) -> bool {
+		if self.leaves.deferred.is_empty() {
+			return false;
+		}
+		{
+			let _span = tracing::trace_span!("damage").entered();
+			self.damage(px, origin, scale);
+		}
+		let all = !self.root_reads.is_empty() || self.read_mid.first().copied().unwrap_or(true);
+		let deferred = std::mem::take(&mut self.leaves.deferred);
+		let mut segs = std::mem::replace(&mut surf.segs, std::mem::take(&mut self.leaves.segs));
+		let clips = std::mem::take(&mut surf.clips);
+		for d in &deferred {
+			let reached = all
+				|| self.redraw.as_ref().is_none_or(|rects| {
+					rects
+						.iter()
+						.any(|&r| crate::canvas::bounds_reach(&d.bounds, origin, scale, r))
+				});
+			if !reached {
+				self.leaves.kept += 1;
+				self.leaves.kept_bounds.push(d.bounds);
+				continue;
+			}
+			self.leaves.redrawn += 1;
+			std::mem::swap(&mut surf.clips, &mut self.leaves.clips[d.clips]);
+			surf.segs.push(Seg::Draws(std::mem::take(&mut self.leaves.draws)));
+			surf.pending = None;
+			let missing = self.missing;
+			self.plan_leaf(cx, sh, surf, d.at);
+			std::mem::swap(&mut surf.clips, &mut self.leaves.clips[d.clips]);
+			surf.pending = None;
+			surf.missing = false;
+			if self.missing != missing {
+				// Its item stood for it drawn whole: drawn without glyphs the
+				// atlas had no room for, the next plan redraws everything and
+				// plans it again.
+				self.full_redraw = true;
+				self.leaves.cur.remove(&d.key);
+			}
+			let mut drawn = match surf.segs.pop() {
+				Some(Seg::Draws(drawn)) => drawn,
+				_ => Vec::new(),
+			};
+			debug_assert!(surf.segs.is_empty(), "a leaf plans into one draw segment");
+			if let Some(Seg::Draws(into)) = segs.get_mut(d.seg) {
+				for draw in drawn.drain(..) {
+					append_draw(into, draw.pipe, draw.tex, draw.range, draw.bounds);
+				}
+			}
+			self.leaves.draws = drawn;
+		}
+		self.leaves.segs = std::mem::replace(&mut surf.segs, segs);
+		surf.clips = clips;
+		self.leaves.deferred = deferred;
+		true
 	}
 
 	/// Decides this frame's redraw of the persistent frame: tiles whose drawn
@@ -1738,12 +2281,29 @@ impl Canvas {
 	/// reads (it must see this frame's pixels there), or all of the frame
 	/// when that is most of it ([`crate::damage::whole_if_most`]). `origin`
 	/// is the logical px at the frame's top-left.
-	fn damage(&mut self, [w, h]: [u32; 2], origin: [f32; 2], scale: f32) {
+	fn damage(&mut self, px: [u32; 2], origin: [f32; 2], scale: f32) {
+		let full = std::mem::take(&mut self.full_redraw);
+		self.redraw = self.damage_rects(px, origin, scale, full);
+		self.timings.full_redraw = self.redraw.is_none();
+		std::mem::swap(&mut self.tiles, &mut self.tile_scratch);
+	}
+
+	/// [`Self::damage`] without deciding it: the root items' tile hashes go
+	/// to `tile_scratch`, and the redraw is returned (`None`, all of it,
+	/// when `full`). The last redraw's buffer is reused.
+	fn damage_rects(
+		&mut self,
+		[w, h]: [u32; 2],
+		origin: [f32; 2],
+		scale: f32,
+		full: bool,
+	) -> Option<Vec<[u32; 4]>> {
 		crate::damage::tile_hashes(&self.items[0], origin, scale, [w, h], 0, &mut self.tile_scratch);
 		let mut rects = self.redraw.take().unwrap_or_else(|| std::mem::take(&mut self.rect_scratch));
 		rects.clear();
-		if std::mem::take(&mut self.full_redraw) {
+		if full {
 			self.rect_scratch = rects;
+			None
 		} else {
 			crate::damage::damaged_tiles(
 				&self.tiles,
@@ -1764,10 +2324,8 @@ impl Canvas {
 			}
 			crate::damage::normalize(&mut rects);
 			crate::damage::whole_if_most(&mut rects, [w, h]);
-			self.redraw = Some(rects);
+			Some(rects)
 		}
-		self.timings.full_redraw = self.redraw.is_none();
-		std::mem::swap(&mut self.tiles, &mut self.tile_scratch);
 	}
 
 	/// What a backdrop filter in `parent` (the top of the chain) reads when
@@ -1894,7 +2452,6 @@ impl Canvas {
 		top: bool,
 	) {
 		let scene = cx.scene;
-		let scale = surf.scale;
 		// Commands are in the scene's local px; the surface's are moved by its
 		// offset (see `rebase`).
 		let [ox, oy] = surf.offset;
@@ -1913,86 +2470,181 @@ impl Canvas {
 				},
 				Cmd::PushLayer(layer) => {
 					let layer = sh.slots.resolve(layer);
-					self.plan_layer(cx, sh, cursor, surf, &layer);
+					self.plan_layer(cx, sh, cursor, surf, &layer, top);
 				},
 				Cmd::PushClip(rect, radii) => self.push_clip(surf, moved(rect), *radii),
 				Cmd::PopClip => {
 					surf.clips.pop();
 				},
-				Cmd::FillPath { path, rule, transform, paint } => {
-					self.path_prim(surf, path, *rule, None, placed(transform), paint);
-				},
-				Cmd::StrokePath { path, stroke, transform, paint, .. } => {
-					self.path_prim(
-						surf,
-						path,
-						crate::FillRule::NonZero,
-						Some(stroke),
-						placed(transform),
-						paint,
-					);
-				},
 				Cmd::PushPathClip { path, rule, transform } => {
 					self.path_clip(surf, path, *rule, placed(transform), self.hashes.cmd[at]);
 				},
-				Cmd::FillShape { shape, paint } => self.shape_prim(scale, surf, shape, paint),
-				Cmd::GlyphsEffects { range, effects, paint } => {
-					self.glyph_run(
-						cx,
-						sh,
-						surf,
-						range.clone(),
-						Some(effects.clone()),
-						paint,
-						self.hashes.cmd[at],
-					);
-				},
-				Cmd::Fill { rect, radii, paint } => {
-					self.rrect(scale, surf, moved(rect), *radii, paint, [0.0; 4]);
-				},
-				Cmd::Border { rect, radii, widths, colors, styles } => {
-					self.border(scale, surf, moved(rect), *radii, *widths, *colors, *styles);
-				},
-				Cmd::Ring { rect, radii, width, paint } => {
-					if *width > 0.0 {
-						self.rrect(scale, surf, moved(rect), *radii, paint, [*width; 4]);
-					}
-				},
-				Cmd::Shadow { rect, radii, shadow } => {
-					self.shadow(scale, surf, moved(rect), *radii, shadow);
-				},
-				Cmd::Glyphs { range, paint } => {
-					self.glyph_run(cx, sh, surf, range.clone(), None, paint, self.hashes.cmd[at]);
-				},
+				// Their uploads stay only while plans ask for them: no replay.
 				Cmd::SvgRaster { source, transform } => {
+					self.replay.forget();
 					self.plan_svg_raster(sh, surf, source, placed(transform));
-				},
-				Cmd::Image { rect, radii, image, opacity, sampling } => {
-					self.image(sh, scale, surf, moved(rect), *radii, image.0, *opacity, *sampling);
 				},
 				#[cfg(feature = "custom-gpu")]
 				Cmd::Node { rect, radii, node } => {
+					self.replay.forget();
 					self.plan_node(sh, surf, moved(rect), *radii, node);
 				},
-				Cmd::Mask { rect, mask, paint } => {
-					self.mask_prim(sh, scale, surf, moved(rect), mask.0, paint);
-				},
-				Cmd::Stroke { points, width, paint, dash, round_caps } => {
-					let pts = &scene.points[points.clone()];
-					let pts: Cow<'_, [[f32; 2]]> = if surf.offset == [0.0; 2] {
-						Cow::Borrowed(pts)
-					} else {
-						pts.iter().map(|p| [p[0] + ox, p[1] + oy]).collect()
-					};
-					self.stroke(scale, surf, &pts, *width, paint, dash.as_ref(), *round_caps);
-				},
 				Cmd::Fragment { rect, fragment } => {
-					self.plan_fragment(cx, sh, surf, moved(rect), fragment);
+					self.plan_fragment(cx, sh, surf, moved(rect), fragment, top);
 				},
+				// The root surface's walk.
+				_ if top && self.leaves.track => {
+					self.top_leaf(cx, sh, surf, at);
+					continue;
+				},
+				_ => self.plan_leaf(cx, sh, surf, at),
 			}
 			if !matches!(cmd, Cmd::PushLayer(_) | Cmd::Fragment { .. }) {
 				self.finish_item(sh, surf, self.hashes.cmd[at]);
 			}
+		}
+	}
+
+	/// Plans top-level leaf command `at` of a fragment canvas's root surface
+	/// and records its item ([`Leaves`]), or defers it when the last plan
+	/// drew it alike.
+	fn top_leaf(&mut self, cx: &Cx<'_>, sh: &Shared, surf: &mut Surf, at: usize) {
+		let hash = self.hashes.cmd[at];
+		let key = mix(hash, surf.clip_hash());
+		if self.leaves.on
+			&& let Some(&item) = self.leaves.prev.get(&key)
+		{
+			self.defer(surf, at, key, item);
+			return;
+		}
+		self.leaves.walked += 1;
+		let first = self.items[0].len();
+		let missing = self.missing;
+		self.plan_leaf(cx, sh, surf, at);
+		self.finish_item(sh, surf, hash);
+		// A run missing glyphs has an item of this frame's: planned again.
+		if self.missing == missing {
+			let item = self.items[0].get(first).copied();
+			self.leaves.cur.insert(key, item);
+		}
+	}
+
+	/// Defers top-level leaf `at` (key `key`), which the last plan drew with
+	/// `item` ([`Leaves`]): the item stands in the damage, and the leaf's
+	/// draws, once planned, join the root surface's segments here.
+	fn defer(&mut self, surf: &mut Surf, at: usize, key: u64, item: Option<(Rect, u64)>) {
+		self.leaves.cur.insert(key, item);
+		// It drew nothing: nothing to plan.
+		let Some((bounds, hash)) = item else {
+			return;
+		};
+		self.items[0].push((bounds, hash));
+		let leaves = &mut self.leaves;
+		// Nothing was drawn since the last deferral: its segment serves.
+		let shared = leaves.fresh.is_some_and(|i| {
+			i + 1 == surf.segs.len() && matches!(&surf.segs[i], Seg::Draws(d) if d.is_empty())
+		});
+		let seg = match leaves.deferred.last() {
+			Some(last) if shared => last.seg,
+			_ => {
+				if !matches!(surf.segs.last(), Some(Seg::Draws(_))) {
+					surf.segs.push(Seg::Draws(Vec::new()));
+				}
+				let seg = surf.segs.len() - 1;
+				// What is planned from here on draws after the deferred draws.
+				surf.segs.push(Seg::Draws(Vec::new()));
+				leaves.fresh = Some(surf.segs.len() - 1);
+				seg
+			},
+		};
+		// A clip level's data row names it within the plan: the depth and the
+		// top's row name the stack.
+		let stack = |clips: &[ClipEntry]| clips.last().map(|c| (clips.len(), c.data));
+		let same = leaves
+			.clips_used
+			.checked_sub(1)
+			.is_some_and(|last| stack(&leaves.clips[last][..]) == stack(&surf.clips[..]));
+		if !same {
+			if leaves.clips_used == leaves.clips.len() {
+				leaves.clips.push(Vec::new());
+			}
+			let kept = &mut leaves.clips[leaves.clips_used];
+			kept.clear();
+			kept.extend(surf.clips.iter().cloned());
+			leaves.clips_used += 1;
+		}
+		let clips = leaves.clips_used - 1;
+		leaves
+			.deferred
+			.push(Deferred { at, key, bounds, seg, clips });
+	}
+
+	/// Plans leaf command `at`: one that only draws on `surf`.
+	fn plan_leaf(&mut self, cx: &Cx<'_>, sh: &Shared, surf: &mut Surf, at: usize) {
+		let scene = cx.scene;
+		let scale = surf.scale;
+		let [ox, oy] = surf.offset;
+		let moved = |r: &Rect| r.translate(ox, oy);
+		let placed = |t: &Affine2| Affine2 { translation: t.translation + Vec2::new(ox, oy), ..*t };
+		match &scene.cmds[at] {
+			Cmd::FillPath { path, rule, transform, paint } => {
+				self.path_prim(surf, path, *rule, None, placed(transform), paint);
+			},
+			Cmd::StrokePath { path, stroke, transform, paint, .. } => {
+				self.path_prim(
+					surf,
+					path,
+					crate::FillRule::NonZero,
+					Some(stroke),
+					placed(transform),
+					paint,
+				);
+			},
+			Cmd::FillShape { shape, paint } => self.shape_prim(scale, surf, shape, paint),
+			Cmd::GlyphsEffects { range, effects, paint } => {
+				self.glyph_run(
+					cx,
+					sh,
+					surf,
+					range.clone(),
+					Some(effects.clone()),
+					paint,
+					self.hashes.cmd[at],
+				);
+			},
+			Cmd::Fill { rect, radii, paint } => {
+				self.rrect(scale, surf, moved(rect), *radii, paint, [0.0; 4]);
+			},
+			Cmd::Border { rect, radii, widths, colors, styles } => {
+				self.border(scale, surf, moved(rect), *radii, *widths, *colors, *styles);
+			},
+			Cmd::Ring { rect, radii, width, paint } => {
+				if *width > 0.0 {
+					self.rrect(scale, surf, moved(rect), *radii, paint, [*width; 4]);
+				}
+			},
+			Cmd::Shadow { rect, radii, shadow } => {
+				self.shadow(scale, surf, moved(rect), *radii, shadow);
+			},
+			Cmd::Glyphs { range, paint } => {
+				self.glyph_run(cx, sh, surf, range.clone(), None, paint, self.hashes.cmd[at]);
+			},
+			Cmd::Image { rect, radii, image, opacity, sampling } => {
+				self.image(sh, scale, surf, moved(rect), *radii, image.0, *opacity, *sampling);
+			},
+			Cmd::Mask { rect, mask, paint } => {
+				self.mask_prim(sh, scale, surf, moved(rect), mask.0, paint);
+			},
+			Cmd::Stroke { points, width, paint, dash, round_caps } => {
+				let pts = &scene.points[points.clone()];
+				let pts: Cow<'_, [[f32; 2]]> = if surf.offset == [0.0; 2] {
+					Cow::Borrowed(pts)
+				} else {
+					pts.iter().map(|p| [p[0] + ox, p[1] + oy]).collect()
+				};
+				self.stroke(scale, surf, &pts, *width, paint, dash.as_ref(), *round_caps);
+			},
+			_ => debug_assert!(false, "command {at} draws beyond its surface"),
 		}
 	}
 
@@ -3263,6 +3915,8 @@ impl Canvas {
 		}
 	}
 
+	/// Plans `layer`, the command before `cursor`, into `parent`; `top`
+	/// when that is the root surface's walk (outside every layer).
 	fn plan_layer(
 		&mut self,
 		cx: &mut Cx<'_>,
@@ -3270,14 +3924,21 @@ impl Canvas {
 		cursor: &mut usize,
 		parent: &mut Surf,
 		layer: &Layer,
+		top: bool,
 	) {
 		// The layer's px into the parent surface's (moved by its offset).
 		let [ox, oy] = parent.offset;
 		let to_parent = Mat4::from_translation(Vec3::new(ox, oy, 0.0)) * layer.transform;
 		if self.plan_fragment_layer(cx, sh, cursor, parent, layer, &to_parent) {
+			self.replay.forget();
 			return;
 		}
 		let at = *cursor - 1;
+		// What the fragments inside show keys its raster (`layer_showing`):
+		// a replay patches no raster key.
+		if !self.hashes.refs_in(at).is_empty() {
+			self.replay.forget();
+		}
 		let max = sh.max_dim as f32;
 		let visible = parent.visible();
 		let Some(geom) = layer_geom(layer, &to_parent, &visible, parent.scale, cx.scale, max) else {
@@ -3532,6 +4193,7 @@ impl Canvas {
 		let (mask_kind, mask_geo, mask_base, mask_n) =
 			self.push_mask(layer.mask.as_ref(), [layer.bounds.x - base[0], layer.bounds.y - base[1]]);
 		let dims = self.dims_of(out);
+		let comp_at = self.comps.len();
 		let comp = Comp {
 			m:      (m * Mat4::from_translation(Vec3::new(base[0], base[1], 0.0))).to_cols_array(),
 			quad:   r4(&near.outset(1.5 / scale)),
@@ -3562,23 +4224,26 @@ impl Canvas {
 		// Filters can change the pixels without changing the raster extent
 		// (brightness, shadow color/direction, ...). Include them here too,
 		// not just in the raster cache key, so parents redraw those pixels.
-		let how = hash_of(&(
-			((rect.map(|v| v as f32), anchor), [scale, fx, fy, factor]),
-			(m, (composite_params(layer, &sh.images), filters_hash(&layer.filters, &sh.images))),
-		));
+		let placed = hash_of(&(((rect.map(|v| v as f32), anchor), [scale, fx, fy, factor]), m));
+		let how = mix(placed, composite_look(layer, &sh.images));
 		let spread = margin + factor / scale;
 		let clip = parent.clip_hash();
 		if parent.depth >= self.items.len() {
 			return;
 		}
+		// A slotted layer composited at the top level: a replay patches its
+		// opacity ([`Replay`]).
+		let site = top && parent.depth == 0 && !through && layer.slot.is_some();
+		let first = self.items[parent.depth].len();
+		let inside = self.replay.hashes.len();
 		// Alpha-biased filters and destination-in affect transparent pixels
 		// too. Track the full output even when there are no child draw items.
-		if destination_in
+		let keyed = destination_in
 			|| layer
 				.filters
 				.iter()
-				.any(|f| matches!(f, Filter::ColorMatrix(rows) if rows[3][4] > 0.0))
-		{
+				.any(|f| matches!(f, Filter::ColorMatrix(rows) if rows[3][4] > 0.0));
+		if keyed {
 			let bounds = project_bounds(&m, &src).unwrap_or(parent.bounds);
 			self.items[parent.depth].push((bounds, mix(key, mix(how, clip))));
 		}
@@ -3608,6 +4273,24 @@ impl Canvas {
 			}
 			let bounds = project_bounds(&m, &local).unwrap_or(parent.bounds);
 			items.push((bounds, mix(mix(*h, how), clip)));
+			if site {
+				self.replay.hashes.push(*h);
+			}
+		}
+		if let Some(slot) = layer.slot.filter(|_| site) {
+			let end = self.items[parent.depth].len();
+			self.replay.sites.push(SlotSite {
+				slot,
+				cmd: at,
+				comp: comp_at,
+				transform: layer.transform,
+				opacity,
+				placed,
+				clip,
+				key: keyed.then_some(key),
+				items: first..end,
+				hashes: inside..self.replay.hashes.len(),
+			});
 		}
 	}
 
@@ -3671,6 +4354,8 @@ impl Canvas {
 	/// reference stays put only the tiles the canvas redrew damage it. A
 	/// reference that cannot show, to the canvas being planned or to one
 	/// that drew nothing ([`Published::blank`]) draws nothing.
+	/// `top` when the reference is in the root surface's walk (outside every
+	/// layer): composited 1:1 there, a replay patches its items ([`Replay`]).
 	fn plan_fragment(
 		&mut self,
 		cx: &Cx<'_>,
@@ -3678,16 +4363,20 @@ impl Canvas {
 		surf: &mut Surf,
 		rect: Rect,
 		fragment: &Fragment,
+		top: bool,
 	) {
+		// Neither depends on what the canvas shows.
 		if cx.me == Some(fragment.id) || !fragment_shows(&rect, &surf.visible()) {
 			return;
 		}
 		let Some(f) = cx.frags.get(fragment.id).filter(|f| !f.blank) else {
+			self.replay.forget();
 			return;
 		};
 		let [w, h] = f.size;
 		let (sx, sy) = (rect.w / w, rect.h / h);
 		if f.scale <= 0.0 || !(sx.is_finite() && sy.is_finite() && sx != 0.0 && sy != 0.0) {
+			self.replay.forget();
 			return;
 		}
 		// The canvas holds a window of the fragment, `px` texels from `at`
@@ -3758,9 +4447,15 @@ impl Canvas {
 		};
 		self.push_comp(surf, comp, Pipe::Comp(BlendMode::Normal), out);
 		surf.pending = None;
+		let direct = top && surf.depth == 0 && out == canvas;
+		if !direct {
+			self.replay.forget();
+		}
 		let Some(items) = self.items.get_mut(surf.depth) else {
 			return;
 		};
+		let first = items.len();
+		let tiles = self.replay.tiles.len();
 		// Where it lands relative to the surface's anchor, how it is sampled
 		// and clipped: a change of any redraws the whole reference.
 		let anchored = Mat4::from_translation(Vec3::new(-surf.anchor[0], -surf.anchor[1], 0.0)) * m;
@@ -3768,21 +4463,40 @@ impl Canvas {
 		let tile = crate::damage::TILE;
 		let nx = px[0].div_ceil(tile).max(1);
 		let spread = factor / rs;
+		// The canvas tiles a replay patches the items of ([`Replay`]).
+		let used_tiles = &mut self.replay.tiles;
 		if f.tiles.len() <= 4 {
 			// A handful of axis-aligned rects cost less than a cache lookup.
 			let layout = (tile as f32 / rs, spread, nx);
 			for (i, &hash) in f.tiles.iter().enumerate() {
 				if let Some(bounds) = project_fragment_tile(&m, src, surf.bounds, layout, i) {
 					items.push((bounds, mix(hash, how)));
+					if direct {
+						used_tiles.push(i as u32);
+					}
 				}
 			}
 		} else {
-			items.extend(
+			for (i, bounds, hash) in
 				self
 					.fragment_tiles
 					.items(frame, &m, src, surf.bounds, (rs, spread, nx), &f.tiles)
-					.map(|(bounds, hash)| (bounds, mix(hash, how))),
-			);
+			{
+				items.push((bounds, mix(hash, how)));
+				if direct {
+					used_tiles.push(i as u32);
+				}
+			}
+		}
+		if direct {
+			let end = self.items[0].len();
+			self.replay.uses.push(FragUse {
+				id: fragment.id,
+				items: first..end,
+				tiles: tiles..self.replay.tiles.len(),
+				how,
+				seen: Seen::of(f),
+			});
 		}
 	}
 

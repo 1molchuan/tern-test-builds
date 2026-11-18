@@ -508,6 +508,8 @@ pub struct SceneHashes {
 	pub end:            Vec<usize>,
 	/// Per `PushLayer`: a descendant (not the layer itself) has a backdrop.
 	pub backdrop_below: Vec<bool>,
+	/// Some layer of the scene has a backdrop.
+	pub backdrops:      bool,
 	/// [`Scene::stamp`] of the scene `kept` was computed from (0: none yet).
 	source:             u64,
 	/// `cmd` as the last full pass over that scene left it (a copy: `cmd` is
@@ -602,6 +604,7 @@ impl SceneHashes {
 			self.backdrop_below[at] = backdrops != before;
 			self.layer[at] = h.finish();
 		}
+		self.backdrops = backdrops > 0;
 		if !same {
 			self.kept.clone_from(&self.cmd);
 		}
@@ -609,7 +612,7 @@ impl SceneHashes {
 
 	/// Indices of the fragment references inside the layer pushed at `at`,
 	/// those in nested layers included.
-	fn refs_in(&self, at: usize) -> &[u32] {
+	pub(crate) fn refs_in(&self, at: usize) -> &[u32] {
 		let end = self.end.get(at).copied().unwrap_or(at);
 		let from = self.refs.partition_point(|&i| (i as usize) <= at);
 		let to = self.refs.partition_point(|&i| (i as usize) < end);

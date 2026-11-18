@@ -1542,6 +1542,7 @@ fn plan_into(
 	t.created += created;
 	t.backdrops += backdrops;
 	t.canvases = rendered.planned.len() as u32;
+	t.replayed = rendered.replayed;
 	t.fragments_ms = fragments_ms;
 	(rendered, views)
 }

@@ -59,8 +59,12 @@ pub struct FrameTimings {
 	pub side_renders: u32,
 	/// Render targets those side renders created.
 	pub side_created: u32,
-	/// Fragment canvases replanned this frame.
+	/// Fragment canvases rendered this frame: planned again, or replaying
+	/// their last plan ([`Self::replayed`]).
 	pub canvases:     u32,
+	/// Of [`Self::canvases`], those that replayed their last plan, patched
+	/// for what they composite or their slots, instead of planning again.
+	pub replayed:     u32,
 	/// The window did not need a new drawable; the previous frame stays on
 	/// screen ([`Renderer::present`](crate::Renderer::present)).
 	pub unchanged:    bool,
