@@ -223,7 +223,7 @@ fn wheel_is_immediate_without_motion_and_cancels_for_precise_reveal_and_thumb_dr
 
 /// A railed view stands its rail beside the text (the text's box is the
 /// view's) and marks the git changes on it; a press on one takes the caret
-/// there, centered.
+/// there and glides the view until the change sits centered.
 #[test]
 fn a_railed_view_marks_its_changes_and_a_press_goes_to_one() {
 	let text: String = (0..200).fold(String::new(), |mut s, i| {
@@ -268,11 +268,20 @@ fn a_railed_view_marks_its_changes_and_a_press_goes_to_one() {
 		pointer: Pointer::default(),
 		mods: Default::default(),
 	});
-	let App { view: Some(view), doc, .. } = &app else {
+	let App { view: Some(view), doc, .. } = &mut app else {
 		panic!("mounted")
 	};
 	assert_eq!(doc.text.byte_to_line(view.sels.primary().head), 150, "the caret is on the change");
-	assert!(view.offset() > 0.0, "scrolled to it");
+	let head = view.sels.primary().head;
+	let place = view.centered(doc, head);
+	assert!(place > 0.0 && view.offset() == 0.0, "it glides from where the view was");
+	let now = app.ui.now;
+	frame(&mut app, now + 120.0);
+	let mid = app.view.as_ref().expect("mounted").offset();
+	assert!(mid > 0.0 && mid < place, "{mid} on the way to {place}");
+	frame(&mut app, now + 2000.0);
+	let landed = app.view.as_ref().expect("mounted").offset();
+	assert!((landed - place).abs() < 0.5, "{landed} lands on {place}");
 }
 
 /// Every text row in the frame holds what the display map says that row

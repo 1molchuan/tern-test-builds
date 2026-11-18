@@ -64,6 +64,10 @@
 //! horizontal travel keeps its pixel distance. Precise trackpad deltas are
 //! direct. Caret reveals, restored anchors and scrollbar drags cancel glides.
 //!
+//! **Jumps.** A change stepped to or a rail mark pressed glides there on
+//! the document's smooth-scroll curve ([`ScrollGlide`]), following its place
+//! as rows on the way are measured; the user's scrolling takes over.
+//!
 //! **Folding.** A block view folds code (`fold.rs`): the display map keeps
 //! the folds and hides their lines, the gutter's fold lane shows chevrons,
 //! a folded line ends in a `⋯` chip (a block's then shows its closer line,
@@ -126,7 +130,8 @@ use stencil_textbuf::{
 };
 use stencil_thread::Wake;
 use stencil_ui::{
-	Atom, EditContext, Modifiers, NodeId, PointerButton, Sheet, TimerId, Ui, WheelScroll,
+	Atom, EditContext, Modifiers, NodeId, PointerButton, ScrollGlide, Sheet, TimerId, Ui,
+	WheelScroll,
 	css::{Length, Property as P, Value},
 	gfx, sheet, ui,
 };
@@ -558,6 +563,10 @@ pub struct CodeView {
 	/// Absolute vertical target, retained across the anchor's f32 subpixel
 	/// rounding.
 	wheel_target_y:  f64,
+	/// A jump gliding to its place ([`CodeView::glide_from`]).
+	glide:           ScrollGlide,
+	/// The byte the glide centers.
+	glide_at:        usize,
 	/// When the scrollbar fades.
 	bar_until:       f64,
 	/// IME composition at the primary caret: text and selected range.
@@ -755,6 +764,8 @@ impl CodeView {
 			wheel_x: WheelScroll::default(),
 			wheel_y: WheelScroll::default(),
 			wheel_target_y: 0.0,
+			glide: ScrollGlide::default(),
+			glide_at: 0,
 			bar_until: 0.0,
 			preedit: None,
 			overwrite: false,
@@ -1022,7 +1033,7 @@ impl CodeView {
 		let changed = self.map.set_phantoms(rows);
 		if changed {
 			self.marks_key = None;
-			self.clear_wheel();
+			self.drop_travel();
 			let after = self.map.phantoms_above(self.anchor.line);
 			let a = &mut self.anchor;
 			a.sub = if a.sub >= before {
@@ -1070,14 +1081,34 @@ impl CodeView {
 	}
 
 	/// Moves the caret to the next change after it (`back`: the one before),
-	/// wrapping around, centered with the goto flash; false without changes.
+	/// wrapping around, centered with the goto flash, gliding there; false
+	/// without changes.
 	pub fn step_change<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, back: bool) -> bool {
 		let line = doc.text.byte_to_line(self.sels.primary().head);
 		let Some(target) = git::step(self.git.hunks(), line, doc.text.len_lines() - 1, back) else {
 			return false;
 		};
-		self.goto(ui, doc, target + 1, None);
+		self.goto_gliding(ui, doc, target);
 		true
+	}
+
+	/// Moves the caret to git change `k` (the first non-blank of its first
+	/// line), centered with the goto flash, gliding there; false without
+	/// that change.
+	pub fn goto_change<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, k: usize) -> bool {
+		let last = doc.text.len_lines() - 1;
+		let Some(line) = self.git.hunks().get(k).map(|h| h.new.start.min(last)) else {
+			return false;
+		};
+		self.goto_gliding(ui, doc, line);
+		true
+	}
+
+	/// [`Self::goto`] 0-based `line`, gliding there ([`Self::glide_from`]).
+	fn goto_gliding<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, line: usize) {
+		let from = self.offset();
+		self.goto(ui, doc, line + 1, None);
+		self.glide_from(ui, doc, from, self.sels.primary().head);
 	}
 
 	/// The edit reverting hunk `i` to its base lines.
@@ -1563,7 +1594,7 @@ impl CodeView {
 	/// every shown row is filled again (a kept row would keep its old text).
 	fn rewrap(&mut self) {
 		self.marks_key = None;
-		self.clear_wheel();
+		self.drop_travel();
 		for row in &mut self.frame.borrow_mut().rows {
 			row.line = usize::MAX;
 		}
@@ -1945,6 +1976,7 @@ impl CodeView {
 			self.layout(ui, doc);
 		}
 		self.step_wheel(ui, doc, now);
+		self.step_glide(ui, doc, now);
 		self.step_flick(ui, doc, now);
 		self.want_highlight(doc);
 		self.blink(ui, now);
@@ -2178,7 +2210,7 @@ impl CodeView {
 		}
 		self.unfill(&reshaped);
 		if changed {
-			self.clear_wheel();
+			self.drop_travel();
 			self.stale = true;
 		}
 		changed
@@ -2276,7 +2308,7 @@ impl CodeView {
 			}
 		}
 		if changed {
-			self.clear_wheel();
+			self.drop_travel();
 			self.apply_wrap(doc);
 		}
 		changed
@@ -3215,24 +3247,56 @@ impl CodeView {
 		self.marks_key = Some(key);
 	}
 
-	/// Goes where rail mark `i` points: a change takes the caret, centered
+	/// Glides where rail mark `i` points: a change takes the caret, centered
 	/// with the goto flash as [`Self::step_change`] does; a find match or an
 	/// occurrence is centered, the caret staying. True when the caret moved.
 	pub(crate) fn jump<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, i: usize) -> bool {
 		match self.jumps.get(i).copied() {
-			Some(Jump::Change(k)) => {
-				let Some(line) = self.git.hunks().get(k).map(|h| h.new.start) else {
-					return false;
-				};
-				self.goto(ui, doc, line + 1, None);
-				true
-			},
+			Some(Jump::Change(k)) => self.goto_change(ui, doc, k),
 			Some(Jump::Found(at) | Jump::Occurrence(at)) => {
+				let from = self.offset();
 				self.reveal(ui, doc, at, true);
+				self.glide_from(ui, doc, from, at);
 				false
 			},
 			None => false,
 		}
+	}
+
+	/// Turns the jump that just centered byte `at` into a glide from offset
+	/// `from`: the view goes back there and glides to `at`'s centered place
+	/// on the document's smooth-scroll curve, finding it again every frame
+	/// as rows on the way are measured. The goto flash the jump lit holds
+	/// until the view lands. Reduce Motion, an inline view and a jump in
+	/// place stay where the jump put them.
+	fn glide_from<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, from: f64, at: usize) {
+		let to = self.offset();
+		if ui.reduced_motion || self.layout == Layout::Inline || (to - from).abs() < 1.0 {
+			return;
+		}
+		let now = ui.now;
+		self.glide_at = at;
+		self.glide.start(from, to, now);
+		if let Some(end) = self.glide.end()
+			&& let Some((_, start)) = &mut self.frame.borrow_mut().flash
+			&& *start == now
+		{
+			*start = end;
+		}
+		self.set_offset(from);
+		self.layout(ui, doc);
+		ui.wake_at(now);
+	}
+
+	/// The offset that centers byte `at`'s row (px, clamped), as a centered
+	/// reveal scrolls.
+	fn centered(&mut self, doc: &Document, at: usize) -> f64 {
+		let h = self.row_h();
+		let (_, row, _) = self.map.point(&doc.text, at.min(doc.text.len()));
+		let view = f64::from(self.size[1]);
+		(row as f64)
+			.mul_add(h, -(view - h) * 0.5)
+			.clamp(0.0, self.max_offset())
 	}
 
 	/// Stands the rail beside the text as a column, always shown (a file's
@@ -3467,7 +3531,8 @@ impl CodeView {
 			let off = self.offset();
 			let view = f64::from(self.size[1]);
 			if center {
-				self.set_offset(y - (view - h) * 0.5);
+				let to = self.centered(doc, at);
+				self.set_offset(to);
 			} else {
 				let margin = (MARGIN_ROWS * h).min((view - h) * 0.5).max(0.0);
 				if y < off + margin {

@@ -57,7 +57,8 @@ use stencil_encoding::hex;
 use stencil_kit::rail::{self, Drag, Hit, Mark, Tone};
 use stencil_thread::Wake;
 use stencil_ui::{
-	BeforeInput, EditCommand, EditContext, Event, EventKind, NodeId, PointerButton, Ui, WheelScroll,
+	BeforeInput, EditCommand, EditContext, Event, EventKind, NodeId, PointerButton, ScrollGlide, Ui,
+	WheelScroll,
 	css::{Length, Property, Value},
 	ui,
 };
@@ -688,6 +689,10 @@ pub struct HexView {
 	/// Discrete wheel travel still gliding on each axis.
 	wheel_x:   WheelScroll,
 	wheel_y:   WheelScroll,
+	/// A rail jump gliding to its place ([`HexView::glide_from`]).
+	glide:     ScrollGlide,
+	/// The byte the glide centers.
+	glide_at:  usize,
 	/// When the scrollbar fades.
 	bar_until: f64,
 	/// The find bar.
@@ -762,6 +767,8 @@ impl HexView {
 			wheel: 0.0,
 			wheel_x: WheelScroll::default(),
 			wheel_y: WheelScroll::default(),
+			glide: ScrollGlide::default(),
+			glide_at: 0,
 			bar_until: 0.0,
 			find,
 			pattern: None,
@@ -927,11 +934,52 @@ impl HexView {
 		})
 	}
 
-	/// Drops the glide and any fraction of a wheel notch on ownership changes.
+	/// Drops the wheel's and a jump's glides and any fraction of a wheel
+	/// notch on ownership changes.
 	const fn clear_wheel(&mut self) {
 		self.wheel_x.clear();
 		self.wheel_y.clear();
+		self.glide.clear();
 		self.wheel = 0.0;
+	}
+
+	/// The offset that centers byte `at`'s row (px, clamped).
+	fn centered(&self, at: usize) -> f64 {
+		let h = self.row_h();
+		let view = f64::from(self.size[1]);
+		((at / ROW) as f64)
+			.mul_add(h, -(view - h) * 0.5)
+			.clamp(0.0, self.max_offset())
+	}
+
+	/// Turns the jump that just centered byte `at` into a glide from offset
+	/// `from` on the document's smooth-scroll curve (Reduce Motion and a
+	/// jump in place stay where the jump put them).
+	fn glide_from<A: 'static>(&mut self, ui: &mut Ui<A>, from: f64, at: usize) {
+		let to = self.offset;
+		if ui.reduced_motion || (to - from).abs() < 1.0 {
+			return;
+		}
+		let now = ui.now;
+		self.glide_at = at;
+		self.glide.start(from, to, now);
+		self.offset = from;
+		self.layout(ui);
+		ui.wake_at(now);
+	}
+
+	/// One frame of a jump's glide.
+	fn step_glide<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) {
+		let place = self.centered(self.glide_at);
+		let Some(to) = self.glide.step(now, place) else {
+			return;
+		};
+		self.offset = to;
+		self.show_bar(ui);
+		self.layout(ui);
+		if self.glide.active() {
+			ui.wake_at(now);
+		}
 	}
 
 	/// Applies one frame without canceling the wheel's own remaining travel.
@@ -1021,6 +1069,7 @@ impl HexView {
 			self.layout(ui);
 		}
 		self.step_wheel(ui, now);
+		self.step_glide(ui, now);
 		self.touch_tick(ui, now);
 		if self.bar_until > 0.0 && now >= self.bar_until && !rail::held(ui, self.bar_el) {
 			self.bar_until = 0.0;
@@ -1234,7 +1283,7 @@ impl HexView {
 		let y = (at / ROW) as f64 * h;
 		let view = f64::from(self.size[1]);
 		if center {
-			self.offset = y - (view - h) * 0.5;
+			self.offset = self.centered(at);
 		} else if y < self.offset {
 			self.offset = y;
 		} else if y + h > self.offset + view {
@@ -1634,6 +1683,8 @@ fn wheel<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	}
 	ev.prevent();
 	ev.stop();
+	// The user's scrolling takes over from a jump's glide.
+	view.glide.clear();
 	if view.touch.is_some() {
 		let dy = f64::from(ev.delta[1]);
 		touch::wheel(view, ui, if ev.precise { dy } else { dy * NOTCH_ROWS });
@@ -1665,11 +1716,13 @@ fn wheel<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	view.layout(ui);
 }
 
-/// Centers the find match rail mark `i` stands for.
+/// Glides to the find match rail mark `i` stands for, centered.
 fn jump<A: 'static>(ui: &mut Ui<A>, view: &mut HexView, i: usize) {
 	let at = view.find.tick_starts(TICKS).nth(i);
 	if let Some(at) = at {
+		let from = view.offset;
 		view.reveal(ui, at, true);
+		view.glide_from(ui, from, at);
 	}
 }
 

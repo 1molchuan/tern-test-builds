@@ -332,13 +332,47 @@ impl CodeView {
 		self.scroll_px(ui, doc, 0.0, dy);
 	}
 
-	/// Drops the glide, a finger's flick and any fraction of a wheel notch on
-	/// ownership changes.
+	/// Stops every scroll under way when something else takes the view
+	/// (the user's scrolling, a reveal, an edit): the wheel's travel and a
+	/// jump's glide ([`Self::drop_travel`]).
 	pub(super) const fn clear_wheel(&mut self) {
+		self.drop_travel();
+		self.glide.clear();
+	}
+
+	/// Drops the wheel's glides, a finger's flick and any fraction of a
+	/// wheel notch, which rows moving under them (a rewrap, rows measured,
+	/// phantom rows) would carry elsewhere. A jump's glide finds its place
+	/// again every frame and goes on.
+	pub(super) const fn drop_travel(&mut self) {
 		self.wheel_x.clear();
 		self.wheel_y.clear();
 		self.wheel = 0.0;
 		self.flick = None;
+	}
+
+	/// One frame of a jump's glide ([`CodeView::glide_from`]), toward its
+	/// byte's centered place as the rows stand now.
+	pub(super) fn step_glide<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+		now: f64,
+	) {
+		if !self.glide.active() {
+			return;
+		}
+		let place = self.centered(doc, self.glide_at);
+		let Some(to) = self.glide.step(now, place) else {
+			return;
+		};
+		self.set_offset(to);
+		self.show_bar(ui);
+		self.layout(ui, doc);
+		self.a11y_due = ui.now + super::A11Y_MS;
+		if self.glide.active() {
+			ui.wake_at(now);
+		}
 	}
 
 	/// One frame of a finger's flick: it scrolls on as the finger did until
@@ -1888,6 +1922,8 @@ fn wheel<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	}
 	ev.prevent();
 	ev.stop();
+	// The user's scrolling takes over from a jump's glide.
+	view.glide.clear();
 	let (mut dx, mut dy) = (f64::from(ev.delta[0]), f64::from(ev.delta[1]));
 	if ev.mods.shift && dx == 0.0 {
 		(dx, dy) = (dy, 0.0);

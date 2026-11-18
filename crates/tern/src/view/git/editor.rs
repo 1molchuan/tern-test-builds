@@ -470,21 +470,16 @@ pub fn step_change(app: &mut Tern, id: u64, delta: isize) -> bool {
 		let cur = code_git::find(hunks, line);
 		let target = if delta > 0 {
 			match cur {
-				Some(i) => hunks.get(i + 1),
-				None => hunks.iter().find(|h| h.new.start > line),
+				Some(i) => Some(i + 1),
+				None => hunks.iter().position(|h| h.new.start > line),
 			}
 		} else {
 			match cur {
-				Some(i) => i.checked_sub(1).and_then(|i| hunks.get(i)),
-				None => hunks.iter().rev().find(|h| h.new.start <= line),
+				Some(i) => i.checked_sub(1),
+				None => hunks.iter().rposition(|h| h.new.start <= line),
 			}
 		};
-		let Some(target) = target.map(|h| h.new.start.min(doc.text.len_lines().saturating_sub(1)))
-		else {
-			return false;
-		};
-		code.goto(ui, doc, target + 1, None);
-		true
+		target.is_some_and(|k| code.goto_change(ui, doc, k))
 	};
 	if moved {
 		remark(app, id);

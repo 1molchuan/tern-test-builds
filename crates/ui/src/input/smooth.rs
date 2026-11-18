@@ -4,17 +4,11 @@
 //! `cc::ScrollOffsetAnimationCurve`.
 
 use super::{EventKind, dispatch::queue};
-use crate::{Document, NodeId, css::TimingFunction};
-
-/// Chrome's duration unit: durations are computed in 60 Hz frames.
-const FRAMES_PER_SECOND: f64 = 60.0;
-
-/// Programmatic smooth scrolls (`scrollTo({behavior: "smooth"})`): Chrome's
-/// desktop `kDeltaBased` curve lasts `sqrt(distance)` frames…
-const PROGRAMMATIC_MAX_MS: f64 = 1500.0;
-/// …eased with Chrome's desktop programmatic-scroll Bézier (Android uses
-/// `ease-in-out`).
-const PROGRAMMATIC_EASE: TimingFunction = TimingFunction::CubicBezier(0.4, 0.0, 0.0, 1.0);
+use crate::{
+	Document, NodeId,
+	css::TimingFunction,
+	scroll_glide::{self, FRAMES_PER_SECOND},
+};
 
 /// Snap settles use Chrome's `kInverseDelta` curve (its animated user scrolls):
 /// 12 frames up to this distance…
@@ -31,8 +25,9 @@ const SNAP_EASE: TimingFunction = TimingFunction::EASE_IN_OUT;
 /// Which curve an animation follows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Curve {
-	/// A script-requested smooth scroll: `sqrt(distance)` frames capped at
-	/// [`PROGRAMMATIC_MAX_MS`].
+	/// A script-requested smooth scroll (`scrollTo({behavior: "smooth"})`):
+	/// Chrome's desktop `kDeltaBased` curve ([`scroll_glide::duration`],
+	/// [`scroll_glide::EASE`]), which views scrolling themselves glide on too.
 	Programmatic,
 	/// Settling onto a snap position after a user scroll: 100–200 ms, shorter
 	/// for longer distances.
@@ -44,26 +39,22 @@ impl Curve {
 	/// Chrome's `MaximumDimension`).
 	fn duration(self, delta: [f32; 2]) -> f64 {
 		let distance = f64::from(delta[0].abs().max(delta[1].abs()));
-		let frames = match self {
-			Self::Programmatic => distance.sqrt(),
+		match self {
+			Self::Programmatic => scroll_glide::duration(distance),
 			Self::Snap => {
 				let slope =
 					(SNAP_MIN_FRAMES - SNAP_MAX_FRAMES) / (SNAP_RAMP_END_PX - SNAP_RAMP_START_PX);
-				(SNAP_MAX_FRAMES + (distance - SNAP_RAMP_START_PX) * slope)
-					.clamp(SNAP_MIN_FRAMES, SNAP_MAX_FRAMES)
+				let frames = (SNAP_MAX_FRAMES + (distance - SNAP_RAMP_START_PX) * slope)
+					.clamp(SNAP_MIN_FRAMES, SNAP_MAX_FRAMES);
+				frames * 1000.0 / FRAMES_PER_SECOND
 			},
-		};
-		let ms = frames * 1000.0 / FRAMES_PER_SECOND;
-		match self {
-			Self::Programmatic => ms.min(PROGRAMMATIC_MAX_MS),
-			Self::Snap => ms,
 		}
 	}
 
 	/// The easing of this curve.
 	const fn easing(self) -> TimingFunction {
 		match self {
-			Self::Programmatic => PROGRAMMATIC_EASE,
+			Self::Programmatic => scroll_glide::EASE,
 			Self::Snap => SNAP_EASE,
 		}
 	}

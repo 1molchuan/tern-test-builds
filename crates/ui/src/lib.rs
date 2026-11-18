@@ -102,6 +102,7 @@ mod state;
 pub mod style;
 mod tree;
 mod visibility;
+mod scroll_glide;
 mod wheel_scroll;
 
 pub use atom::Atom;
@@ -167,6 +168,7 @@ pub use style::{
 pub use tree::{
 	AttrValue, Dirty, Document, ElementState, ImageKey, Node, NodeId, NodeKind, Nodes, Tag, Ui,
 };
+pub use scroll_glide::ScrollGlide;
 pub use wheel_scroll::WheelScroll;
 
 /// What `ui!`'s expansion reaches through `$crate`; not public API.
