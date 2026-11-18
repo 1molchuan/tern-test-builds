@@ -2102,11 +2102,9 @@ impl Canvas {
 			.push(ClipEntry::rounded((rect, radii), [a, b], data, hash, pad, pathless));
 	}
 
-	/// Appends the data rows `path_cov` reads for `path` under `transform`
-	/// (a bounded grid of tile-local edges, `crate::path::Tiles::encode`):
-	/// copied from the canvas's tile cache when the path was drawn the same
-	/// lately, binned otherwise. Returns the target bounds of its bins and
-	/// its first row; `None` when nothing shows.
+	/// Appends the header of a stored path, or the inline grid and its edges
+	/// for a placement that cannot use the store. Returns the target bounds
+	/// of its bins and its first row; `None` when nothing shows.
 	fn push_path(
 		&mut self,
 		surf: &Surf,
@@ -2121,8 +2119,11 @@ impl Canvas {
 		}
 		let support = visible.outset(1.0 / surf.scale).intersect(&surf.bounds);
 		self
-			.path_tiles
+			.path_memo
 			.append(path, rule, stroke, transform, support, surf.scale, &mut self.data)
+			.or_else(|| {
+				self.path_tiles.append(path, rule, stroke, transform, support, surf.scale, &mut self.data)
+			})
 	}
 
 	fn path_prim(

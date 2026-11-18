@@ -900,6 +900,8 @@ pub struct Scene {
 	/// reference a fragment, in recording order
 	/// ([`Self::structure_to_last_fragment`]).
 	structure:                Vec<u32>,
+	/// Path fills, strokes and clips, in command order for the serial prepass.
+	paths:                    Vec<u32>,
 	/// Images the scene's own draws and layer filters sample: one entry per
 	/// use, in recording order.
 	images:                   Vec<ImageId>,
@@ -944,6 +946,7 @@ impl Scene {
 		self.leases.clear();
 		self.refs.clear();
 		self.structure.clear();
+		self.paths.clear();
 		self.images.clear();
 		self.slots.clear();
 		#[cfg(feature = "custom-gpu")]
@@ -988,6 +991,7 @@ impl Scene {
 		}));
 		self.refs.extend(other.refs.iter().map(|r| Ref { cmd: cmd + r.cmd, images: images + r.images }));
 		self.structure.extend(other.structure.iter().map(|&at| cmd + at));
+		self.paths.extend(other.paths.iter().map(|&at| cmd + at));
 		self.images.extend_from_slice(&other.images);
 		self.slots.extend_from_slice(&other.slots);
 		let changed_reach = !other.images.is_empty() || !other.refs.is_empty();
@@ -1023,7 +1027,14 @@ impl Scene {
 		) {
 			self.structure.push(self.cmds.len() as u32);
 		}
+		if matches!(cmd, Cmd::FillPath { .. } | Cmd::StrokePath { .. } | Cmd::PushPathClip { .. }) {
+			self.paths.push(self.cmds.len() as u32);
+		}
 		self.cmds.push(cmd);
+	}
+
+	pub(crate) fn path_commands(&self) -> impl Iterator<Item = &Cmd> {
+		self.paths.iter().map(|&at| &self.cmds[at as usize])
 	}
 
 	/// Notes that a recorded draw or layer filter samples `image`.

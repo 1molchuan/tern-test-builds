@@ -145,6 +145,14 @@ fn path_inside(winding: i32, evenodd: bool) -> f32 {
 	return select(select(0.0, 1.0, winding != 0), f32(abs(winding) % 2), evenodd);
 }
 
+// The renderer adds this storage binding only when the device has room for
+// four fragment-stage storage buffers. The inline variant needs no binding.
+// PATH_STORE_BINDING
+fn path_row(at: u32, stored: bool) -> vec4f {
+	// PATH_STORE_ROW
+	return data[at];
+}
+
 // Fixed-size spatial bins bound fragment work to nearby geometry. Empty
 // interior bins require no edge reads at all. Near edges, integrate winding
 // rather than distance: intersecting/overlapping contours have no fake seams.
@@ -161,21 +169,23 @@ fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 	if any(cell < vec2i(0)) || cell.x >= i32(grid.w) || cell.y >= i32(info.x) {
 		return 0.0;
 	}
-	var at = base + 2u + 2u * (u32(cell.y) * u32(grid.w) + u32(cell.x));
+	let stored = info.w != 0.0;
+	let rows = select(base, u32(info.w), stored);
+	var at = rows + 2u + 2u * (u32(cell.y) * u32(grid.w) + u32(cell.x));
 	var local = p - grid.xy - vec2f(cell) * grid.z;
 	var size = grid.z;
 	for (var depth = 0u; depth < MAX_BIN_SPLITS; depth++) {
-		let split = u32(data[at + 1u].y);
+		let split = u32(path_row(at + 1u, stored).y);
 		if split == 0u {
 			break;
 		}
 		size /= f32(split);
 		let sub = min(vec2u(max(floor(local / size), vec2f(0.0))), vec2u(split - 1u));
-		at = u32(data[at].x) + 2u * (sub.y * split + sub.x);
+		at = u32(path_row(at, stored).x) + 2u * (sub.y * split + sub.x);
 		local -= vec2f(sub) * size;
 	}
-	let record = data[at];
-	let initial = i32(data[at + 1u].x);
+	let record = path_row(at, stored);
+	let initial = i32(path_row(at + 1u, stored).x);
 	let evenodd = info.y > 0.5;
 	if record.y == 0.0 {
 		return path_inside(initial, evenodd);
@@ -188,7 +198,7 @@ fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 		let ray = local + (center - p) - reference;
 		var winding = initial;
 		for (var i = 0u; i < count; i++) {
-			let e = data[u32(data[list + i / 4u][i % 4u])];
+			let e = path_row(u32(path_row(list + i / 4u, stored)[i % 4u]), stored);
 			winding += edge_crossing(e.xy - reference, e.zw - reference, ray);
 		}
 		return path_inside(winding, evenodd);
@@ -198,7 +208,7 @@ fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 	var winding = initial;
 	var distance2 = 1e30;
 	for (var i = 0u; i < count; i++) {
-		let e = data[u32(data[list + i / 4u][i % 4u])];
+		let e = path_row(u32(path_row(list + i / 4u, stored)[i % 4u]), stored);
 		let delta = e.zw - e.xy;
 		let t = clamp(dot(local - e.xy, delta) / max(dot(delta, delta), 1e-30), 0.0, 1.0);
 		let d = local - (e.xy + t * delta);
@@ -220,7 +230,7 @@ fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 		var w0 = vec4i(initial);
 		var w1 = vec4i(initial);
 		for (var i = 0u; i < count; i++) {
-			let e = data[u32(data[list + i / 4u][i % 4u])];
+			let e = path_row(u32(path_row(list + i / 4u, stored)[i % 4u]), stored);
 			let a = e.xy - reference;
 			let b = e.zw - reference;
 			w0 += vec4i(

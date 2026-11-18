@@ -268,6 +268,11 @@ impl Clip {
 		Self { fixed, retained, strips }
 	}
 
+	/// The only input that changes an animated clip's geometry.
+	pub(crate) fn paper_height_key(&self, scroll_progress: f64) -> Option<u64> {
+		(!self.strips.is_empty()).then(|| ScrollReaction::paper_height(scroll_progress).to_bits())
+	}
+
 	/// The clip with the paper unrolled to `scroll_progress`; `None` when it
 	/// has no area (it clips everything away).
 	pub(crate) fn path(&self, scroll_progress: f64) -> Option<gfx::Path> {

@@ -11,7 +11,11 @@
 //! version and composites that canvas every frame, under the sticker outline
 //! ([`Frame::draw`]).
 
-use std::{f64::consts::PI, sync::Arc};
+use std::{
+	collections::{HashMap, VecDeque},
+	f64::consts::PI,
+	sync::Arc,
+};
 
 use stencil_color::Rgb8;
 use stencil_ui::gfx::{
@@ -121,6 +125,7 @@ pub struct Compositor {
 	mappings:          Arc<CellMappings>,
 	skip_user_patches: bool,
 	pattern_signature: Option<(PatternModel, Arc<str>)>,
+	paths:             GeometryCache,
 	stretch_morph:     Option<StretchMorph>,
 	/// The canvas [`Self::frame`] records into.
 	canvas:            gfx::FragmentId,
@@ -149,6 +154,7 @@ impl Compositor {
 			mappings,
 			skip_user_patches: false,
 			pattern_signature: None,
+			paths: GeometryCache::default(),
 			canvas: gfx::FragmentId::next(),
 			last: None,
 			stats: CacheStats::default(),
@@ -207,6 +213,7 @@ impl Compositor {
 		}
 		let signature: Arc<str> = pattern.signature().into();
 		self.pattern_signature = Some((pattern.clone(), Arc::clone(&signature)));
+		self.paths.spots.clear();
 		signature
 	}
 
@@ -226,7 +233,9 @@ impl Compositor {
 			.last
 			.as_ref()
 			.map_or(1, |(_, _, frame)| frame.fragment.version + 1);
-		let frame = Arc::new(self.record(state, size, self.canvas, version));
+		let mut paths = std::mem::take(&mut self.paths);
+		let frame = Arc::new(self.record_with_paths(state, size, self.canvas, version, &mut paths));
+		self.paths = paths;
 		self.last = Some((key, size, Arc::clone(&frame)));
 		frame
 	}
@@ -239,6 +248,17 @@ impl Compositor {
 		canvas: gfx::FragmentId,
 		version: u64,
 	) -> Frame {
+		self.record_with_paths(state, size, canvas, version, &mut GeometryCache::default())
+	}
+
+	fn record_with_paths(
+		&self,
+		state: &RenderState,
+		size: [f32; 2],
+		canvas: gfx::FragmentId,
+		version: u64,
+		paths: &mut GeometryCache,
+	) -> Frame {
 		let _span = tracing::trace_span!("clawdi_record", pose = state.pose.name()).entered();
 		let pose = self.library.pose(state.pose.name());
 		let mut scene = gfx::Scene::new();
@@ -250,6 +270,7 @@ impl Compositor {
 			skip_user_patches: self.skip_user_patches,
 			morph: self.stretch_morph.as_ref(),
 			colors: Colors::new(&state.pattern, state),
+			paths,
 			scene: &mut scene,
 		}
 		.draw_pose(size);
@@ -440,7 +461,7 @@ struct Colors {
 	pattern_tint: Option<Tint>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Tint {
 	target:  [f64; 3],
 	opacity: f64,
@@ -576,6 +597,80 @@ impl Inherited {
 	}
 }
 
+/// Pose-local paths for the active coat. Keys name nodes of the immutable
+/// pose library, which outlives the cache. Different poses keep their paths
+/// independently; changing the coat clears only the spots.
+#[derive(Default)]
+struct GeometryCache {
+	spots: HashMap<usize, SpotPaths>,
+	paper: HashMap<usize, VecDeque<(u64, Option<gfx::Path>)>>,
+	#[cfg(test)]
+	spot_builds: usize,
+}
+
+#[derive(Default)]
+struct SpotPaths {
+	tint:    Option<Tint>,
+	/// Untinted color changes, indexed by spot.
+	palette: Vec<(usize, Rgb8)>,
+	runs:    Vec<SpotRun>,
+}
+
+struct SpotRun {
+	first: usize,
+	color: Rgb8,
+	path:  Option<gfx::Path>,
+}
+
+impl SpotPaths {
+	/// Heat changes the paint, usually not the geometry. If tint merges or
+	/// splits consecutive colors, the contours must instead be regrouped.
+	fn update_tint(&mut self, tint: Option<Tint>) -> bool {
+		if self.tint == tint {
+			return true;
+		}
+		let mut groups = self.runs.iter().map(|run| run.first);
+		let mut before = None;
+		for &(first, raw) in &self.palette {
+			let color = Tint::apply(tint, raw);
+			if before != Some(color) && groups.next() != Some(first) {
+				return false;
+			}
+			before = Some(color);
+		}
+		if groups.next().is_some() {
+			return false;
+		}
+		let mut changes = self.palette.iter();
+		for run in &mut self.runs {
+			let raw = changes.find(|(first, _)| *first == run.first).unwrap().1;
+			run.color = Tint::apply(tint, raw);
+		}
+		self.tint = tint;
+		true
+	}
+}
+
+impl GeometryCache {
+	fn clip(&mut self, clip: &crate::render::scene::Clip, progress: f64) -> Option<gfx::Path> {
+		const HEIGHTS: usize = 32;
+		let Some(height) = clip.paper_height_key(progress) else {
+			// Fixed clips are already retained by the immutable pose.
+			return clip.path(progress);
+		};
+		let known = self.paper.entry(std::ptr::from_ref(clip).addr()).or_default();
+		if let Some((_, path)) = known.iter().find(|(key, _)| *key == height) {
+			return path.clone();
+		}
+		let path = clip.path(progress);
+		if known.len() == HEIGHTS {
+			known.pop_front();
+		}
+		known.push_back((height, path.clone()));
+		path
+	}
+}
+
 /// One frame's recording.
 struct Recorder<'a> {
 	library:           &'a PoseLibrary,
@@ -585,6 +680,7 @@ struct Recorder<'a> {
 	skip_user_patches: bool,
 	morph:             Option<&'a StretchMorph>,
 	colors:            Colors,
+	paths:             &'a mut GeometryCache,
 	scene:             &'a mut gfx::Scene,
 }
 
@@ -635,7 +731,7 @@ impl Recorder<'_> {
 			.and_then(|id| self.pose.clips.get(id))
 		{
 			Some(clip) => {
-				let Some(path) = clip.path(state.scroll_progress) else {
+				let Some(path) = self.paths.clip(clip, state.scroll_progress) else {
 					return;
 				};
 				self
@@ -778,36 +874,66 @@ impl Recorder<'_> {
 		if spots.is_empty() {
 			return;
 		}
-		let frame = node.patch_frame();
-		let mirror_x_cells = node.number("data-patch-mirror-x") as i32;
-		let is_stretch_body = stretch_end && element == "body";
-		let mapping = if is_stretch_body {
-			self.mappings.mapping("stretch-chain", "body")
-		} else {
-			self.mappings.mapping(&self.pose.name, element)
-		};
-		let stamp_missing = matches!(self.pose.name.as_str(), "jump-ing" | "jump-start")
-			&& matches!(element, "leg-fl" | "leg-fr");
-		let target = SpotTarget { mapping, is_stretch_body, stamp_missing, frame };
-		let pattern = &self.state.pattern;
-		let mut builder = PathBuilder::new();
-		let mut color = None;
-		for spot in pattern.spots(part) {
-			let spot_color = self.colors.spot(&spot.color);
-			// Consecutive spots of one color fill as one path; paint order
-			// across colors is kept.
-			if color.is_some_and(|c| c != spot_color) {
-				self.flush_spots(&mut builder, color, ctm);
-			}
-			color = Some(spot_color);
-			let cell_x = if mirror_x_cells > 0 {
-				mirror_x_cells - 1 - spot.x
+		let key = std::ptr::from_ref(node).addr();
+		let tint = self.colors.pattern_tint;
+		if !self.paths.spots.get_mut(&key).is_some_and(|p| p.update_tint(tint)) {
+			let mirror_x_cells = node.number("data-patch-mirror-x") as i32;
+			let is_stretch_body = stretch_end && element == "body";
+			let mapping = if is_stretch_body {
+				self.mappings.mapping("stretch-chain", "body")
 			} else {
-				spot.x
+				self.mappings.mapping(&self.pose.name, element)
 			};
-			self.add_spot(&target, cell_x, spot.y, &mut builder);
+			let stamp_missing = matches!(self.pose.name.as_str(), "jump-ing" | "jump-start")
+				&& matches!(element, "leg-fl" | "leg-fr");
+			let target = SpotTarget {
+				mapping,
+				is_stretch_body,
+				stamp_missing,
+				frame: node.patch_frame(),
+			};
+			let mut cached = self.paths.spots.remove(&key).unwrap_or_default();
+			cached.tint = tint;
+			cached.runs.clear();
+			cached.palette.clear();
+			let mut builder = PathBuilder::new();
+			let mut group = None;
+			let mut flush = |builder: &mut PathBuilder, group| {
+				if let Some((first, color)) = group {
+					let path = std::mem::take(builder).finish();
+					cached.runs.push(SpotRun { first, color, path });
+				}
+			};
+			for (at, spot) in spots.iter().enumerate() {
+				let raw = hex_color(&spot.color);
+				if cached.palette.last().is_none_or(|&(_, before)| before != raw) {
+					cached.palette.push((at, raw));
+				}
+				let color = Tint::apply(tint, raw);
+				if group.is_none_or(|(_, before)| before != color) {
+					flush(&mut builder, group);
+					group = Some((at, color));
+				}
+				let cell_x = if mirror_x_cells > 0 {
+					mirror_x_cells - 1 - spot.x
+				} else {
+					spot.x
+				};
+				self.add_spot(&target, cell_x, spot.y, &mut builder);
+			}
+			flush(&mut builder, group);
+			self.paths.spots.insert(key, cached);
+			#[cfg(test)]
+			{
+				self.paths.spot_builds += 1;
+			}
 		}
-		self.flush_spots(&mut builder, color, ctm);
+		let transform = affine(ctm);
+		for run in &self.paths.spots[&key].runs {
+			if let Some(path) = &run.path {
+				self.scene.fill_path(path, FillRule::NonZero, transform, &solid(run.color));
+			}
+		}
 	}
 
 	fn flush_spots(&mut self, builder: &mut PathBuilder, color: Option<Rgb8>, ctm: Transform) {
@@ -1065,6 +1191,30 @@ mod tests {
 	}
 
 	#[test]
+	fn rerecorded_poses_reuse_spot_paths_until_the_coat_changes() {
+		let mut compositor = cat();
+		let mut state = RenderState::default();
+		state.pattern.head = vec![Spot { x: 1, y: 1, color: "#FF0000".into() }];
+		let first = frame_at(&mut compositor, &state, 2.0);
+		let built = compositor.paths.spot_builds;
+		assert!(built > 0);
+		// A new frame size changes the transforms, not the pose-local paths.
+		let second = frame_at(&mut compositor, &state, 3.0);
+		assert_ne!(first, second);
+		assert_eq!(compositor.paths.spot_builds, built);
+		state.heat = 0.5;
+		let heated = frame_at(&mut compositor, &state, 3.0);
+		assert_ne!(second, heated);
+		assert_eq!(compositor.paths.spot_builds, built, "new tint reuses the contours");
+		state.pattern.head[0].color = "#00FF00".into();
+		let updated = frame_at(&mut compositor, &state, 3.0);
+		assert!(compositor.paths.spot_builds > built);
+		if let Some(mut gpu) = Offscreen::new() {
+			assert_eq!(gpu.fill(&updated), gpu.fill(&frame_at(&mut cat(), &state, 3.0)));
+		}
+	}
+
+	#[test]
 	fn scroll_unroll_reuses_frames_without_freezing_the_animation() {
 		let mut compositor = cat();
 		let mut state = RenderState {
@@ -1078,6 +1228,11 @@ mod tests {
 		assert!(Arc::ptr_eq(&early, &frame_at(&mut compositor, &state, 8.0)));
 		state.scroll_progress = ScrollReaction::progress(Some(0.0), 0.2);
 		let late = frame_at(&mut compositor, &state, 8.0);
+		let cached = |c: &Compositor| c.paths.paper.values().map(VecDeque::len).sum::<usize>();
+		let heights = cached(&compositor);
+		assert!(heights >= 2, "distinct unroll heights cache distinct paths");
+		frame_at(&mut compositor, &state, 6.0);
+		assert_eq!(cached(&compositor), heights, "the same unroll path survives a re-recording");
 		let Some(mut gpu) = Offscreen::new() else {
 			return;
 		};

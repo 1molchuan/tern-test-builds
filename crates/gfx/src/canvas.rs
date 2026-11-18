@@ -381,30 +381,39 @@ impl FrameBuf {
 }
 
 fn make_main_bind(device: &wgpu::Device, sh: &Shared, buf: &FrameBuf) -> wgpu::BindGroup {
+	let paths = sh.path_store.buffer();
+	let entries = [
+		wgpu::BindGroupEntry {
+			binding:  0,
+			resource: buf.binding(Region::Globals, Some(size_of::<Globals>() as u64)),
+		},
+		wgpu::BindGroupEntry { binding: 1, resource: buf.binding(Region::Prims, None) },
+		wgpu::BindGroupEntry { binding: 2, resource: buf.binding(Region::Comps, None) },
+		wgpu::BindGroupEntry { binding: 3, resource: buf.binding(Region::Data, None) },
+		wgpu::BindGroupEntry {
+			binding:  4,
+			resource: wgpu::BindingResource::TextureView(sh.atlas.mono_view()),
+		},
+		wgpu::BindGroupEntry {
+			binding:  5,
+			resource: wgpu::BindingResource::TextureView(sh.atlas.color_view()),
+		},
+		wgpu::BindGroupEntry {
+			binding:  6,
+			resource: wgpu::BindingResource::Sampler(&sh.pipes.sampler),
+		},
+		wgpu::BindGroupEntry {
+			binding:  7,
+			resource: paths.map_or_else(
+				|| buf.binding(Region::Data, None),
+				wgpu::Buffer::as_entire_binding,
+			),
+		},
+	];
 	device.create_bind_group(&wgpu::BindGroupDescriptor {
 		label:   Some("stencil main"),
 		layout:  &sh.pipes.main_g0,
-		entries: &[
-			wgpu::BindGroupEntry {
-				binding:  0,
-				resource: buf.binding(Region::Globals, Some(size_of::<Globals>() as u64)),
-			},
-			wgpu::BindGroupEntry { binding: 1, resource: buf.binding(Region::Prims, None) },
-			wgpu::BindGroupEntry { binding: 2, resource: buf.binding(Region::Comps, None) },
-			wgpu::BindGroupEntry { binding: 3, resource: buf.binding(Region::Data, None) },
-			wgpu::BindGroupEntry {
-				binding:  4,
-				resource: wgpu::BindingResource::TextureView(sh.atlas.mono_view()),
-			},
-			wgpu::BindGroupEntry {
-				binding:  5,
-				resource: wgpu::BindingResource::TextureView(sh.atlas.color_view()),
-			},
-			wgpu::BindGroupEntry {
-				binding:  6,
-				resource: wgpu::BindingResource::Sampler(&sh.pipes.sampler),
-			},
-		],
+		entries: &entries[..7 + usize::from(paths.is_some())],
 	})
 }
 
@@ -417,6 +426,8 @@ struct FrameData {
 	/// The atlas texture count ([`crate::atlas::Atlas::textures`]) the
 	/// glyph views of `main` are of.
 	atlas:   u64,
+	/// Renderer-wide path buffer bound by `main`.
+	paths:   u64,
 	/// Mapped for writing (direct uploads): no submission reads it.
 	mapped:  Arc<AtomicBool>,
 	/// Written and unmapped for this frame's passes, to be mapped again once
@@ -431,6 +442,7 @@ impl FrameData {
 			main: make_main_bind(device, sh, &buf),
 			filter: make_filter_bind(device, sh, &buf),
 			atlas: sh.atlas.textures(),
+			paths: sh.path_store.epoch(),
 			mapped: Arc::new(AtomicBool::new(sh.direct)),
 			written: false,
 			buf,
@@ -454,12 +466,13 @@ impl FrameData {
 			});
 	}
 
-	/// Points `main` at the glyph atlas's textures again once it grew into
-	/// new ones.
+	/// Points a newly uploaded plan at the current atlas and path store.
+	/// A replay retaining the old frame data keeps its original bind group.
 	fn follow_atlas(&mut self, device: &wgpu::Device, sh: &Shared) {
-		if self.atlas != sh.atlas.textures() {
+		if self.atlas != sh.atlas.textures() || self.paths != sh.path_store.epoch() {
 			self.main = make_main_bind(device, sh, &self.buf);
 			self.atlas = sh.atlas.textures();
+			self.paths = sh.path_store.epoch();
 		}
 	}
 
@@ -644,6 +657,8 @@ pub struct Canvas {
 	/// Path tile bins of recent plans, reused by paths drawn again, and the
 	/// scratch preparing new ones.
 	pub(crate) path_tiles: crate::path::TileCache,
+	/// Two-row headers for the path placements prepared in the shared store.
+	pub(crate) path_memo: crate::path::PathMemo,
 	/// Targets by `Tex::Pool` index (`None`: taken out this frame). Free
 	/// ones idle for [`POOL_FRAMES`] move to the [`Recycler`].
 	pub(crate) pool: Vec<Option<Target>>,
@@ -950,6 +965,7 @@ impl Canvas {
 			fparams: Vec::new(),
 			ops: Vec::new(),
 			path_tiles: crate::path::TileCache::default(),
+			path_memo: crate::path::PathMemo::default(),
 			pool: Vec::new(),
 			cache: FxHashMap::default(),
 			backdrops: FxHashMap::default(),
@@ -993,6 +1009,12 @@ impl Canvas {
 		self.prepared = None;
 		self.hashes.compute(scene, &sh.images, &sh.slots);
 		self.place_glyphs(sh, gpu, scene, glyphs).0
+	}
+
+	/// Places the paths of `scene` at the canvas's base raster scale. A
+	/// nested raster whose scale differs first uses inline rows.
+	pub(crate) fn prepare_paths(&mut self, sh: &mut Shared, gpu: &Gpu, scene: &Scene, scale: f32) {
+		self.path_memo.prepare(&mut sh.path_store, &gpu.queue, scene, scale);
 	}
 
 	/// [`Self::prepare`] of fragment `recording`, `key` hashing what its
@@ -4130,6 +4152,7 @@ impl Fragments {
 	) {
 		for id in &schedule.order {
 			if let (Some(f), Some(recording)) = (self.map.get_mut(id), schedule.latest.get(id)) {
+				f.canvas.prepare_paths(sh, gpu, &recording.scene, f.scale);
 				f.uploads = f
 					.canvas
 					.prepare_recording(sh, gpu, recording, f.deps, glyphs);

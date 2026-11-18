@@ -938,23 +938,30 @@ impl Tiles {
 	/// edges. Rows are named by their index in `out` ([`relocate`] moves a
 	/// block).
 	fn encode(&self, out: &mut Vec<[f32; 4]>) -> usize {
+		self.encode_at(out, 0)
+	}
+
+	/// `offset` fixes the destination row of scratch row zero at encoding
+	/// time, so rows uploaded to the persistent store are never relocated.
+	fn encode_at(&self, out: &mut Vec<[f32; 4]>, offset: usize) -> usize {
 		let base = out.len();
 		out.push([0.0, 0.0, self.size, self.width as f32]);
 		out.push([self.height as f32, 0.0, 0.0, 0.0]);
 		let records = out.len();
 		out.resize(records + self.count * 2, [0.0; 4]);
-		let edge_base = out.len() as u32;
+		let edge_base = (out.len() + offset) as u32;
 		out.extend_from_slice(&self.tile_edges);
 		let lists = out.len() - base;
 		let bins = self.bins[..self.count].iter().zip(&self.references);
 		for (i, (bin, reference)) in bins.enumerate() {
 			let [factor, first] = self.splits[i];
 			if factor > 0 {
-				out[records + 2 * i] = [(records + 2 * first as usize) as f32, 0.0, 0.0, 0.0];
+				out[records + 2 * i] =
+					[(offset + records + 2 * first as usize) as f32, 0.0, 0.0, 0.0];
 				out[records + 2 * i + 1] = [0.0, factor as f32, 0.0, 0.0];
 				continue;
 			}
-			let indices = out.len();
+			let indices = out.len() + offset;
 			// Four indices per row; endpoints are clipped and tile-relative.
 			for chunk in bin.chunks(4) {
 				let mut row = [0.0; 4];
@@ -1536,9 +1543,379 @@ impl TileCache {
 	}
 }
 
+/// Persistent GPU rows are bounded independently of frame-data buffers.
+const STORE_BYTES: u64 = 4 << 20;
+const STORE_GRID_BINS: usize = 64;
+const STORE_BLOCK_ROWS: usize = 2048;
+const STORE_CURVES: usize = 1024;
+const STORE_SHAPES: usize = 8192;
+
+#[derive(Debug)]
+pub(crate) struct PathStore {
+	buffer: Option<wgpu::Buffer>,
+	epoch:  u64,
+	/// Next free row. Row zero is reserved to distinguish inline headers.
+	next:   usize,
+	full:   bool,
+	cache:  TileCache,
+	shapes: FxHashMap<Shape, (Path, Option<Stored>)>,
+	rows:   Vec<[f32; 4]>,
+}
+
+impl PathStore {
+	pub(crate) fn supported(device: &wgpu::Device) -> bool {
+		let limits = device.limits();
+		limits.max_storage_buffers_per_shader_stage >= 4
+			&& u64::from(limits.max_storage_buffer_binding_size) >= STORE_BYTES
+			&& limits.max_buffer_size >= STORE_BYTES
+	}
+
+	pub(crate) fn new(device: &wgpu::Device) -> Self {
+		Self {
+			buffer: Self::supported(device).then(|| Self::allocate(device)),
+			epoch: 0,
+			next: 1,
+			full: false,
+			cache: TileCache::default(),
+			shapes: FxHashMap::default(),
+			rows: Vec::new(),
+		}
+	}
+
+	fn allocate(device: &wgpu::Device) -> wgpu::Buffer {
+		device.create_buffer(&wgpu::BufferDescriptor {
+			label: Some("stencil persistent path rows"),
+			size: STORE_BYTES,
+			usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+			mapped_at_creation: false,
+		})
+	}
+
+	pub(crate) const fn buffer(&self) -> Option<&wgpu::Buffer> {
+		self.buffer.as_ref()
+	}
+
+	/// An emitted header lives exactly as long as its frame data bind.
+	/// Replay either keeps that bind or rejects another store generation.
+	pub(crate) const fn epoch(&self) -> u64 {
+		self.epoch
+	}
+
+	/// Start a fresh store only between frames. An old command buffer or
+	/// retained plan can still read its former buffer: no row is overwritten.
+	pub(crate) fn begin_frame(&mut self, device: &wgpu::Device) {
+		if std::mem::take(&mut self.full) {
+			self.buffer = Some(Self::allocate(device));
+			self.shapes.clear();
+			self.next = 1;
+			self.epoch = self.epoch.wrapping_add(1);
+		}
+		self.cache.begin();
+	}
+
+	fn keep(
+		&mut self,
+		queue: &wgpu::Queue,
+		path: &Path,
+		stroke: Option<&Stroke>,
+		transform: Affine2,
+		scale: f32,
+	) -> Option<Stored> {
+		let buffer = self.buffer.as_ref()?;
+		if path.0.path.verbs().len() > STORE_CURVES {
+			return None;
+		}
+		let key = Shape {
+			curves: path.hash(),
+			stroke: self.cache.stroke_token(stroke),
+			linear: transform.matrix2.to_cols_array().map(f32::to_bits),
+			scale: scale.to_bits(),
+		};
+		if let Some((known, store)) = self.shapes.get(&key)
+			&& (Arc::ptr_eq(&known.0, &path.0) || known.0.path == path.0.path)
+		{
+			return *store;
+		}
+		if self.full {
+			return None;
+		}
+		if self.shapes.len() >= STORE_SHAPES {
+			// Too many names even when most of them were rejected.
+			self.full = true;
+			return None;
+		}
+		let tiles = &mut self.cache.tiles;
+		let mut build = || {
+			let transform = Affine2 { translation: Vec2::ZERO, ..transform };
+			let stretch = stretch(transform);
+			if !(scale.is_finite() && scale > 0.0 && stretch.is_finite() && stretch > 0.0)
+				|| !transform.is_finite()
+				|| transform.matrix2.determinant() == 0.0
+			{
+				return None;
+			}
+			let edges = path.edges(scale * stretch, stroke);
+			let extent = tiles.local(&edges, transform.matrix2, scale)?;
+			let step = TILE_PX / scale;
+			if !(step.is_finite() && step > 0.0) {
+				return None;
+			}
+			let size = f64::from(step);
+			let width = ((extent[2] - extent[0]) / size).ceil().max(1.0) as usize;
+			let height = ((extent[3] - extent[1]) / size).ceil().max(1.0) as usize;
+			if width.saturating_mul(height) > STORE_GRID_BINS {
+				return None;
+			}
+			tiles.bin([extent[0], extent[1]], width, height, scale);
+			if tiles.count * 2 + tiles.tile_edges.len() + 2 > STORE_BLOCK_ROWS {
+				return None;
+			}
+			self.rows.clear();
+			tiles.encode_at(&mut self.rows, self.next);
+			if self.rows.len() > STORE_BLOCK_ROWS {
+				return None;
+			}
+			let end = self.next + self.rows.len();
+			if end * size_of::<[f32; 4]>() > STORE_BYTES as usize {
+				self.full = true;
+				return None;
+			}
+			let at = self.next;
+			self.next = end;
+			queue.write_buffer(
+				buffer,
+				(at * size_of::<[f32; 4]>()) as u64,
+				bytemuck::cast_slice(&self.rows),
+			);
+			Some(Stored { extent, step, width, height, at })
+		};
+		let store = build();
+		if !self.full {
+			self.shapes.insert(key, (path.clone(), store));
+		}
+		store
+	}
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Stored {
+	extent: [f64; 4],
+	step:   f32,
+	width:  usize,
+	height: usize,
+	at:     usize,
+}
+
+impl Stored {
+	fn append(
+		self,
+		path: &Path,
+		rule: FillRule,
+		transform: Affine2,
+		visible: Rect,
+		scale: f32,
+		data: &mut Vec<[f32; 4]>,
+	) -> Option<(Rect, u32)> {
+		if !transform.translation.is_finite() {
+			return None;
+		}
+		let t = transform.translation.as_dvec2();
+		let bounds = place(self.extent, t, visible);
+		if bounds.is_empty() {
+			return None;
+		}
+		let (origin, width, height) = lattice(self.extent, bounds, t, scale);
+		// Rebased cropped grids can round their reference points differently.
+		// Keep the original inline path unless the old encoder uses this
+		// exact grid, including the origin it sends the shader.
+		if origin != [self.extent[0], self.extent[1]] || width != self.width || height != self.height {
+			return None;
+		}
+		let base = data.len();
+		data.push([0.0, 0.0, self.step, width as f32]);
+		data.push([height as f32, 0.0, 0.0, self.at as f32]);
+		head(&mut data[base..], grid_corner(origin, t), rule, path.antialias());
+		Some((bounds, base as u32))
+	}
+}
+
+/// A command's path/style addresses are pinned by the prepared scene. They
+/// only identify a memo entry; the renderer-wide cache uses curve and
+/// stroke equality to share between different recordings.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+struct MemoKey {
+	path:   usize,
+	stroke: Option<usize>,
+	linear: [u32; 4],
+	scale:  u32,
+}
+
+impl MemoKey {
+	fn new(path: &Path, stroke: Option<&Stroke>, t: Affine2, scale: f32) -> Self {
+		Self {
+			path: Arc::as_ptr(&path.0).addr(),
+			stroke: stroke.map(|stroke| std::ptr::from_ref(stroke).addr()),
+			linear: t.matrix2.to_cols_array().map(f32::to_bits),
+			scale: scale.to_bits(),
+		}
+	}
+}
+
+/// A path seen at a surface scale not predictable from the canvas view.
+/// The first draw is inline; the next prepass can populate its exact scale.
+#[derive(Debug)]
+struct Request {
+	path:      Path,
+	stroke:    Option<Stroke>,
+	transform: Affine2,
+	scale:     f32,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct PathMemo {
+	recording: Option<(u64, u32, u64)>,
+	shapes:    FxHashMap<MemoKey, Option<Stored>>,
+	pending:   FxHashMap<MemoKey, Request>,
+}
+
+impl PathMemo {
+	pub(crate) fn prepare(
+		&mut self,
+		store: &mut PathStore,
+		queue: &wgpu::Queue,
+		scene: &crate::Scene,
+		scale: f32,
+	) {
+		use crate::scene::Cmd;
+
+		if store.buffer().is_none() {
+			return;
+		}
+		let key = (scene.stamp(), scale.to_bits(), store.epoch());
+		if self.recording != Some(key) {
+			self.shapes.clear();
+			if self.recording.is_none_or(|(stamp, _, _)| stamp != key.0) {
+				self.pending.clear();
+			}
+			self.recording = Some(key);
+			for cmd in scene.path_commands() {
+				if self.shapes.len() >= STORE_SHAPES {
+					break;
+				}
+				let (path, stroke, transform) = match cmd {
+					Cmd::FillPath { path, transform, .. } | Cmd::PushPathClip { path, transform, .. } =>
+						(path, None, *transform),
+					Cmd::StrokePath { path, stroke, transform, .. } =>
+						(path, Some(stroke.as_ref()), *transform),
+					_ => unreachable!("only path commands are indexed"),
+				};
+				self.shapes
+					.entry(MemoKey::new(path, stroke, transform, scale))
+					.or_insert_with(|| store.keep(queue, path, stroke, transform, scale));
+			}
+		}
+		for (key, request) in self.pending.drain() {
+			self.shapes.entry(key).or_insert_with(|| {
+				store.keep(queue, &request.path, request.stroke.as_ref(), request.transform, request.scale)
+			});
+		}
+	}
+
+	pub(crate) fn append(
+		&mut self,
+		path: &Path,
+		rule: FillRule,
+		stroke: Option<&Stroke>,
+		transform: Affine2,
+		visible: Rect,
+		scale: f32,
+		data: &mut Vec<[f32; 4]>,
+	) -> Option<(Rect, u32)> {
+		self.recording?;
+		let key = MemoKey::new(path, stroke, transform, scale);
+		match self.shapes.get(&key) {
+			Some(stored) => stored.and_then(|stored| stored.append(path, rule, transform, visible, scale, data)),
+			None => {
+				if self.pending.len() < STORE_SHAPES {
+					self.pending.entry(key).or_insert_with(|| Request {
+						path: path.clone(),
+						stroke: stroke.cloned(),
+						transform,
+						scale,
+					});
+				}
+				None
+			},
+		}
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn stored_path_rows_match_inline_rows_without_relocation() {
+		let mut builder = PathBuilder::new();
+		builder.push_circle(12.0, 14.0, 10.0);
+		let path = builder.finish().unwrap();
+		let visible = Rect::new(0.0, 0.0, 96.0, 96.0);
+		let transform = Affine2::from_translation(Vec2::splat(4.0));
+		let edges = path.edges(2.0, None);
+		let tiles = Tiles::new(&edges, transform, visible, 2.0).unwrap();
+		let mut scratch = Vec::new();
+		const OFFSET: usize = 41;
+		tiles.encode_at(&mut scratch, OFFSET);
+		let mut inline = vec![[0.0; 4]; OFFSET];
+		tiles.encode(&mut inline);
+		assert_eq!(scratch, inline[OFFSET..], "same bin and edge indices at the same rows");
+	}
+
+	#[test]
+	fn renderer_path_store_shares_shapes_and_emits_only_two_draw_rows() {
+		let gpu = crate::Gpu::new().unwrap();
+		let mut store = PathStore::new(&gpu.device);
+		if store.buffer().is_none() {
+			return;
+		}
+		let circle = || {
+			let mut builder = PathBuilder::new();
+			builder.push_circle(12.0, 14.0, 10.0);
+			builder.finish().unwrap()
+		};
+		let path = circle();
+		let first = store.keep(&gpu.queue, &path, None, Affine2::IDENTITY, 2.0).unwrap();
+		let used = store.next;
+		let move_by = Affine2::from_translation(Vec2::splat(4.0));
+		let second = store.keep(&gpu.queue, &circle(), None, move_by, 2.0).unwrap();
+		assert_eq!((first.at, store.next), (second.at, used), "no upload on the second canvas");
+		let visible = Rect::new(0.0, 0.0, 96.0, 96.0);
+		let mut data = Vec::new();
+		let placement = second
+			.append(&path, FillRule::EvenOdd, move_by, visible, 2.0, &mut data)
+			.unwrap();
+		assert_eq!((placement.1, data.len()), (0, 2));
+		assert_eq!(data[1], [second.height as f32, 1.0, 1.0, first.at as f32]);
+		data.clear();
+		assert!(
+			second
+				.append(
+					&path,
+					FillRule::EvenOdd,
+					move_by,
+					Rect::new(25.0, 25.0, 3.0, 3.0),
+					2.0,
+					&mut data,
+				)
+				.is_none(),
+			"cropped grids retain the exact inline binning"
+		);
+		assert!(data.is_empty());
+
+		store.full = true;
+		store.begin_frame(&gpu.device);
+		assert_eq!((store.epoch(), store.next), (1, 1), "rotation starts a distinct generation");
+	}
 
 	#[test]
 	fn open_contours_close_independently_and_curves_refine() {

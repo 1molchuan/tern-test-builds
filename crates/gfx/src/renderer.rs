@@ -448,6 +448,7 @@ pub struct Shared {
 	pub(crate) images:          FxHashMap<u64, ImageEntry>,
 	/// Changes to externally addressable image contents.
 	pub(crate) image_epoch:     u64,
+	pub(crate) path_store:      crate::path::PathStore,
 	/// Values of the layers' animated slots ([`Renderer::set_slot`]).
 	pub(crate) slots:           crate::slots::Slots,
 	free_images:                FreeImages,
@@ -792,7 +793,20 @@ fn sampled_shader(
 	samples: u32,
 ) -> wgpu::ShaderModule {
 	let sampling = if samples > 1 { "sample" } else { "center" };
-	shader(device, label, &src.replace("SAMPLING", sampling))
+	let src = src.replace("SAMPLING", sampling);
+	let src = if crate::path::PathStore::supported(device) {
+		src.replace(
+			"// PATH_STORE_BINDING",
+			"@group(0) @binding(7) var<storage, read> stored_path_rows: array<vec4f>;",
+		)
+		.replace(
+			"// PATH_STORE_ROW",
+			"if stored { return stored_path_rows[at]; }",
+		)
+	} else {
+		src
+	};
+	shader(device, label, &src)
 }
 
 struct PipelineDesc<'a> {
@@ -897,17 +911,23 @@ impl Pipelines {
 	/// [`Self::sync_custom`].
 	pub(crate) fn new(device: &wgpu::Device) -> Self {
 		let _span = tracing::debug_span!("pipelines").entered();
+		let entries = [
+			uniform_entry(0, size_of::<Globals>() as u64, wgpu::ShaderStages::VERTEX_FRAGMENT),
+			storage_entry(1),
+			storage_entry(2),
+			storage_entry(3),
+			texture_entry(4, wgpu::TextureViewDimension::D2Array),
+			texture_entry(5, wgpu::TextureViewDimension::D2Array),
+			sampler_entry(6),
+			wgpu::BindGroupLayoutEntry {
+				visibility: wgpu::ShaderStages::FRAGMENT,
+				..storage_entry(7)
+			},
+		];
+		let len = 7 + usize::from(crate::path::PathStore::supported(device));
 		let main_g0 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
 			label:   Some("stencil main g0"),
-			entries: &[
-				uniform_entry(0, size_of::<Globals>() as u64, wgpu::ShaderStages::VERTEX_FRAGMENT),
-				storage_entry(1),
-				storage_entry(2),
-				storage_entry(3),
-				texture_entry(4, wgpu::TextureViewDimension::D2Array),
-				texture_entry(5, wgpu::TextureViewDimension::D2Array),
-				sampler_entry(6),
-			],
+			entries: &entries[..len],
 		});
 		let tex_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
 			label:   Some("stencil texture"),
@@ -1471,7 +1491,9 @@ fn plan_into(
 	frame: Frame<'_, '_>,
 ) -> (Rendered, FragViews) {
 	let Frame { scene, glyphs, px, scale, clear, stamp, compose, early } = frame;
-	shared_mut(sh).begin_frame();
+	let shared = shared_mut(sh);
+	shared.begin_frame();
+	shared.path_store.begin_frame(&gpu.device);
 	// Kinds another renderer registered since this one's last frame.
 	shared_mut(sh).pipes.sync_custom(&gpu.device);
 	let scale = sane_scale(scale);
@@ -1481,6 +1503,7 @@ fn plan_into(
 	let shared = shared_mut(sh);
 	fragments.prepare(shared, gpu, glyphs, &schedule);
 	// It plans with write access whatever it draws.
+	canvas.prepare_paths(shared, gpu, scene, scale);
 	canvas.prepare(shared, gpu, scene, glyphs);
 	drop(span);
 	let start = web_time::Instant::now();
@@ -1796,6 +1819,7 @@ impl Renderer {
 			dummy,
 			images: FxHashMap::default(),
 			image_epoch: 0,
+			path_store: crate::path::PathStore::new(device),
 			slots: crate::slots::Slots::default(),
 			free_images: FreeImages::default(),
 			retired_images: Arc::new(Mutex::new(Vec::new())),
