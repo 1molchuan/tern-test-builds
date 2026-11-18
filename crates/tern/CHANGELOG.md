@@ -51,6 +51,7 @@ versions (`src/changelog.rs`).
 
 - Notices with a button (such as Undo) no longer break their title onto two lines and leave a gap beside it; the detail next to it is cut short instead
 - An expanded browser picture in picture (⇧⌘↵) fills its card with the page instead of keeping the page at the size it floated at
+- Python's interactive prompt (3.13 and newer, and the basic one on macOS) no longer draws the password lock cursor or turns on Secure Keyboard Entry, nor do `sqlite3` and `lua` on macOS
 
 #### iOS & Android
 

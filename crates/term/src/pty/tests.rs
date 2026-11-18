@@ -886,13 +886,17 @@ fn termios_signal_mode_signals_the_foreground_group() {
 fn only_line_and_sudo_reads_without_echo_are_password_prompts() {
 	// Each step prints its name once its modes are set, then waits for a line
 	// (raw: a byte) before the next.
-	// SUDO is sudo's half-cooked password read; ZLE and FISH are those line
-	// editors at a prompt, the same but for IEXTEN or ICRNL.
-	let script = "printf 'ECHOING\\n'; read l; stty -echo; printf 'HIDDEN\\n'; read l; stty \
-	              -icanon -iexten isig; printf 'SUDO\\n'; head -c 1 >/dev/null; stty iexten; \
-	              printf 'ZLE\\n'; head -c 1 >/dev/null; stty -iexten -icrnl; printf 'FISH\\n'; \
-	              head -c 1 >/dev/null; stty raw; printf 'RAW\\n'; head -c 1 >/dev/null; stty \
-	              sane; printf 'SANE\\n'; read l";
+	// SUDO is sudo's half-cooked password read; PYREPL, LIBEDIT, ZLE and
+	// FISH are those line editors at a prompt, the same but for OPOST,
+	// INLCR, IEXTEN or ICRNL.
+	let script = "printf 'ECHOING\\n'; read l; stty -echo; printf 'HIDDEN\\n'; read l; \
+	              stty -icanon -iexten isig; printf 'SUDO\\n'; head -c 1 >/dev/null; \
+	              stty -opost; printf 'PYREPL\\r\\n'; head -c 1 >/dev/null; \
+	              stty opost inlcr; printf 'LIBEDIT\\n'; head -c 1 >/dev/null; \
+	              stty -inlcr iexten; printf 'ZLE\\n'; head -c 1 >/dev/null; \
+	              stty -iexten -icrnl; printf 'FISH\\n'; head -c 1 >/dev/null; \
+	              stty raw; printf 'RAW\\n'; head -c 1 >/dev/null; \
+	              stty sane; printf 'SANE\\n'; read l";
 	let mut term = Terminal::spawn_command(
 		"/bin/sh",
 		&["-c", script],
@@ -911,6 +915,10 @@ fn only_line_and_sudo_reads_without_echo_are_password_prompts() {
 	assert!(step(&mut term, "HIDDEN"));
 	term.write(b"\r");
 	assert!(step(&mut term, "SUDO"));
+	term.write(b"x");
+	assert!(!step(&mut term, "PYREPL"));
+	term.write(b"x");
+	assert!(!step(&mut term, "LIBEDIT"));
 	term.write(b"x");
 	assert!(!step(&mut term, "ZLE"));
 	term.write(b"x");

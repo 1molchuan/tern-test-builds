@@ -1900,16 +1900,22 @@ fn one_time_password() -> String {
 
 /// Whether termios `attrs` are a password read's: echo off, and either
 /// whole lines (`ICANON`: `read -s`, `ssh`, `getpass`) or sudo's
-/// half-cooked mode, which reads its password a key at a time (`ICANON` and
-/// `IEXTEN` off, `ISIG` and the untouched `ICRNL` on).
+/// half-cooked mode, which reads its password a key at a time: `ICANON`
+/// and `IEXTEN` off, `ISIG` on, and the input and output modes left as the
+/// shell had them (`ICRNL` and `OPOST` on, `INLCR` off).
 ///
-/// Line editors (zsh, bash, fish), pagers and full-screen programs read
-/// without echo or lines too, but keep `IEXTEN` or turn off `ICRNL` or
-/// `ISIG`, as does sudo relaying a command's own pseudoterminal.
+/// Line editors, REPLs, pagers and full-screen programs read keys without
+/// echo too, but change one of those: zsh keeps `IEXTEN`; readline, fish
+/// and irb turn off `ICRNL`; libedit (macOS's sqlite3, lua and basic
+/// Python REPL) turns on `INLCR`; Python's REPL since 3.13 turns off
+/// `OPOST`; node, IPython, vim and sudo relaying a command's own
+/// pseudoterminal turn off `ISIG`.
 #[cfg(unix)]
 fn reads_password(attrs: &libc::termios) -> bool {
-	let (local, input) = (attrs.c_lflag, attrs.c_iflag);
+	let (local, input, output) = (attrs.c_lflag, attrs.c_iflag, attrs.c_oflag);
 	local & libc::ECHO == 0
 		&& (local & libc::ICANON != 0
-			|| local & (libc::ISIG | libc::IEXTEN) == libc::ISIG && input & libc::ICRNL != 0)
+			|| local & (libc::ISIG | libc::IEXTEN) == libc::ISIG
+				&& input & (libc::ICRNL | libc::INLCR) == libc::ICRNL
+				&& output & libc::OPOST != 0)
 }
