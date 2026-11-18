@@ -856,7 +856,7 @@ fn mount_files_head(
 		);
 	}
 	files::mount_mode(app, r.tools, false);
-	files::mount_counts(app, r.counts, entries);
+	files::mount_counts(app, r.counts, entries, None);
 }
 
 /// Placeholder rows while the detail loads.

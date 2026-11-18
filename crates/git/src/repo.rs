@@ -25,6 +25,7 @@ use crate::{
 	model::{
 		Change, Commit, CommitDetail, DiffDoc, DiffRequest, FileDoc, LineSel, Oid, Progress,
 		RangeDetail, Record, RepoPrefs, Rev, RowKind, Scope, Snapshot, Update, Whitespace,
+		WorkingFile,
 	},
 	notes::{Level, Notes},
 	ops::{Op, Outcome},
@@ -350,6 +351,17 @@ pub struct Composer {
 	pub stamp:   u64,
 }
 
+/// The kind of change each working-tree list shows alone (`None`: every
+/// kind), picked from the list's counts ([`RepoSession::toggle_only`]),
+/// while the list has that kind and another.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Only {
+	/// The unstaged list's.
+	pub unstaged: Option<Change>,
+	/// The staged list's.
+	pub staged:   Option<Change>,
+}
+
 /// An AI answer in the inspector.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AiPanel {
@@ -476,6 +488,8 @@ pub struct RepoSession {
 	pub composer:        Composer,
 	/// Working-tree paths checked for "Stage selected".
 	pub checked:         BTreeSet<String>,
+	/// The kind of change each working-tree list shows alone.
+	pub only:            Only,
 	/// Undo journal, newest last.
 	pub undo:            Vec<Record>,
 	/// Redo journal, newest last.
@@ -598,6 +612,7 @@ impl RepoSession {
 			reveal: None,
 			composer: Composer::default(),
 			checked: BTreeSet::new(),
+			only: Only::default(),
 			undo: Vec::new(),
 			redo: Vec::new(),
 			running: Vec::new(),
@@ -1009,9 +1024,18 @@ impl RepoSession {
 		self.after_status();
 	}
 
-	/// Reloads a working-tree diff that the new status may have changed; a
-	/// file that left its scope switches to the other one or closes.
+	/// Reloads a working-tree diff that the new status may have changed (a
+	/// file that left its scope switches to the other one or closes), and
+	/// shows every kind again in a list left without the one it showed
+	/// alone, or with it alone.
 	fn after_status(&mut self) {
+		let files = &self.snap.working.files;
+		let keeps = |kind: Change, side: fn(&WorkingFile) -> Option<Change>| {
+			let mut kinds = files.iter().filter_map(side);
+			kinds.clone().any(|c| c == kind) && kinds.any(|c| c != kind)
+		};
+		self.only.unstaged = self.only.unstaged.filter(|&k| keeps(k, |f| f.unstaged));
+		self.only.staged = self.only.staged.filter(|&k| keeps(k, |f| f.staged));
 		let Some(open) = &self.open else {
 			return;
 		};
@@ -1250,6 +1274,19 @@ impl RepoSession {
 		if !self.checked.remove(path) {
 			self.checked.insert(path.to_owned());
 		}
+		self.touch();
+	}
+
+	/// Shows only `kind` changes in the working tree's `scope` list
+	/// ([`Scope::Unstaged`] or [`Scope::Staged`]), or every kind again when
+	/// it shows only `kind` already.
+	pub fn toggle_only(&mut self, scope: &Scope, kind: Change) {
+		let only = match scope {
+			Scope::Unstaged => &mut self.only.unstaged,
+			Scope::Staged => &mut self.only.staged,
+			Scope::Commit(_) | Scope::Range { .. } => return,
+		};
+		*only = (*only != Some(kind)).then_some(kind);
 		self.touch();
 	}
 
@@ -2360,7 +2397,7 @@ mod tests {
 	};
 	use crate::{
 		GitConfig,
-		model::{Commit, DiffDoc, DiffRequest, DiffRow, Line, RowKind, Scope},
+		model::{Change, Commit, DiffDoc, DiffRequest, DiffRow, Line, RowKind, Scope},
 		notes::{Level, Notes},
 		ops::Op,
 	};
@@ -2437,6 +2474,32 @@ mod tests {
 			session.poll(notes, Quiet::default());
 			std::thread::sleep(Duration::from_millis(15));
 		}
+	}
+
+	#[test]
+	fn a_list_shows_one_kind_alone_only_while_it_has_another() {
+		let repo = TempRepo::new("only", 2);
+		let (mut s, mut notes) = open(&repo);
+		repo.write("f0.txt", "changed\n");
+		repo.write("f1.txt", "changed\n");
+		repo.write("new.txt", "new\n");
+		s.refresh();
+		settle(&mut s, &mut notes, |s| s.snap.working.unstaged().count() == 3);
+		s.toggle_only(&Scope::Unstaged, Change::Untracked);
+		let picked = vec![String::from("f0.txt"), String::from("new.txt")];
+		s.run(Op::Stage(picked), &mut notes);
+		settle(&mut s, &mut notes, |s| s.running.is_empty() && s.snap.working.staged().count() == 2);
+		assert_eq!(s.only.unstaged, None, "no untracked file is left unstaged");
+		// Staged: modified and added; unstaged: modified, then untracked too.
+		s.toggle_only(&Scope::Staged, Change::Added);
+		s.toggle_only(&Scope::Unstaged, Change::Modified);
+		repo.write("new2.txt", "new\n");
+		s.refresh();
+		settle(&mut s, &mut notes, |s| s.snap.working.unstaged().count() == 2);
+		assert_eq!((s.only.unstaged, s.only.staged), (Some(Change::Modified), Some(Change::Added)));
+		s.run(Op::Stage(vec![String::from("new2.txt")]), &mut notes);
+		settle(&mut s, &mut notes, |s| s.running.is_empty() && s.snap.working.staged().count() == 3);
+		assert_eq!(s.only.unstaged, None, "the modified file is all the list has left");
 	}
 
 	#[test]

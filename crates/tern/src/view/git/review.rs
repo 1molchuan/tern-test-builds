@@ -559,7 +559,7 @@ fn rebuild(app: &mut Tern, id: u64, f: &Frame, moved: bool) {
 			<section class="ki-sec gr-sum"><div ref=counts class="ki-counts"/></section>
 		)
 		.counts;
-		files::mount_counts(app, counts, &entries);
+		files::mount_counts(app, counts, &entries, None);
 		files::mount(app, Sheet::Block(id), scroll, f.side.list(), entries);
 	}
 	hints(app, n.keys, f.side);

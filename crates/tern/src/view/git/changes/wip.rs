@@ -11,15 +11,15 @@ use std::hash::{Hash, Hasher};
 
 use rustc_hash::FxHasher;
 use stencil_git::{
-	model::{Operation, Working},
+	model::{Change, Operation, Scope, Working},
 	ops::Op,
-	repo::RepoSession,
+	repo::{Only, RepoSession},
 };
 use stencil_kit::Empty;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, EventKind, NodeId, ui};
 
-use super::files::{self, Entry, ListKind, Sheet};
+use super::files::{self, Entry, ListKind, Pick, Sheet};
 use crate::view::{
 	Tern,
 	git::{self, dialog, dialog::Form, fmt},
@@ -33,8 +33,10 @@ pub struct WipFrame {
 	status:  u64,
 	/// Checked paths.
 	checked: usize,
-	/// Every unstaged path is checked.
+	/// Every unstaged path the list shows is checked.
 	all:     bool,
+	/// The kind of change each list shows alone.
+	only:    Only,
 	/// The operation in progress.
 	op:      Option<Operation>,
 	/// Files as a tree.
@@ -75,11 +77,17 @@ pub(in crate::view::git) fn fingerprint(working: &Working) -> u64 {
 /// The working-tree frame.
 pub fn frame(repo: &RepoSession, tree: bool) -> WipFrame {
 	let working = &repo.snap.working;
-	let unstaged = working.unstaged().count();
+	let only = repo.only.unstaged;
+	let shown = || {
+		working
+			.unstaged()
+			.filter(move |f| only.is_none_or(|k| f.unstaged == Some(k)))
+	};
 	WipFrame {
 		status: fingerprint(working),
 		checked: repo.checked.len(),
-		all: unstaged > 0 && working.unstaged().all(|f| repo.checked.contains(&f.path)),
+		all: shown().next().is_some() && shown().all(|f| repo.checked.contains(&f.path)),
+		only: repo.only,
 		op: repo.snap.operation.clone(),
 		tree,
 		next: (!working.is_dirty()).then(|| {
@@ -180,6 +188,14 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 			<div ref=counts class="ki-counts"/>
 		</section>
 	);
+	let only = f.only.unstaged;
+	if n > 0 {
+		let pick = Pick { root: origin.root.clone(), scope: Scope::Unstaged, only };
+		files::mount_counts(app, r.counts, &unstaged, Some(&pick));
+	} else {
+		ui!(&mut app.ui, r.counts => <span class="ki-none">"No unstaged changes"</span>);
+	}
+	let unstaged = narrow(unstaged, only);
 	if let Some(all) = r.all {
 		let everything = files::paths(&unstaged);
 		let all_on = f.all;
@@ -229,17 +245,22 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 			app.ui.set_attr(ai, "disabled", true);
 		}
 		let o = origin.clone();
+		let (op, label, title) = match only {
+			Some(kind) => (
+				Op::Stage(files::paths(&unstaged)),
+				format!("Stage {} {}", unstaged.len(), kind.as_str()),
+				format!("Stage every {} file", kind.as_str()),
+			),
+			None => (Op::StageAll, String::from("Stage all"), String::from("Stage every change")),
+		};
 		ui!(&mut app.ui, r.tools =>
-			<button class="btn sm kp-pill tp-press tp-btn" title="Stage every change" on:click={move |app: &mut Tern, _| {
-				git::run(app, &o, Op::StageAll);
+			<button class="btn sm kp-pill tp-press tp-btn" title={title} on:click={move |app: &mut Tern, _| {
+				git::run(app, &o, op.clone());
 				touch::haptic(app, Haptic::Medium);
 				app.render();
-			}}>"Stage all"</button>
+			}}>{label}</button>
 		);
-		files::mount_counts(app, r.counts, &unstaged);
 		files::mount(app, sheet, scroll, ListKind::Unstaged, unstaged);
-	} else {
-		ui!(&mut app.ui, r.counts => <span class="ki-none">"No unstaged changes"</span>);
 	}
 
 	// Staged.
@@ -256,19 +277,39 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 			<div ref=counts class="ki-counts"/>
 		</section>
 	);
-	if n > 0 {
-		ui!(&mut app.ui, r.tools =>
-			<button class="btn sm kp-pill tp-press tp-btn" title="Unstage everything" on:click={move |app: &mut Tern, _| {
-				git::run(app, &origin, Op::UnstageAll);
-				touch::haptic(app, Haptic::Medium);
-				app.render();
-			}}>"Unstage all"</button>
-		);
-		files::mount_counts(app, r.counts, &staged);
-		files::mount(app, sheet, scroll, ListKind::Staged, staged);
-	} else {
+	let only = f.only.staged;
+	if n == 0 {
 		ui!(&mut app.ui, r.counts => <span class="ki-none">"Stage files to include them in the next commit"</span>);
+		return;
 	}
+	let pick = Pick { root: origin.root.clone(), scope: Scope::Staged, only };
+	files::mount_counts(app, r.counts, &staged, Some(&pick));
+	let staged = narrow(staged, only);
+	let (op, label, title) = match only {
+		Some(kind) => (
+			Op::Unstage(files::paths(&staged)),
+			format!("Unstage {} {}", staged.len(), kind.as_str()),
+			format!("Unstage every {} file", kind.as_str()),
+		),
+		None => (Op::UnstageAll, String::from("Unstage all"), String::from("Unstage everything")),
+	};
+	ui!(&mut app.ui, r.tools =>
+		<button class="btn sm kp-pill tp-press tp-btn" title={title} on:click={move |app: &mut Tern, _| {
+			git::run(app, &origin, op.clone());
+			touch::haptic(app, Haptic::Medium);
+			app.render();
+		}}>{label}</button>
+	);
+	files::mount(app, sheet, scroll, ListKind::Staged, staged);
+}
+
+/// `entries` as a list showing only `only` changes shows them (`None`:
+/// all of them).
+fn narrow(mut entries: Vec<Entry>, only: Option<Change>) -> Vec<Entry> {
+	if let Some(kind) = only {
+		entries.retain(|e| e.change == Some(kind));
+	}
+	entries
 }
 
 /// The AI staging banner of `sheet`: progress (updated by

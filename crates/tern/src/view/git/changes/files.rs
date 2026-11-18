@@ -1386,20 +1386,54 @@ pub fn mount_mode(app: &mut Tern, parent: NodeId, compact: bool) {
 	}
 }
 
+/// A working-tree list whose counts each show their kind of change alone
+/// in it ([`RepoSession::toggle_only`]).
+pub struct Pick {
+	/// The repository.
+	pub root:  Place,
+	/// The list: [`Scope::Unstaged`] or [`Scope::Staged`].
+	pub scope: Scope,
+	/// The kind it shows alone now.
+	pub only:  Option<Change>,
+}
+
 /// Mounts the colored `3 modified · 1 added` counts (and line totals when
-/// known) into `parent`.
-pub fn mount_counts(app: &mut Tern, parent: NodeId, entries: &[Entry]) {
+/// known) into `parent`; with `pick` and more than one kind, each count
+/// is a toggle showing its kind alone in that list.
+pub fn mount_counts(app: &mut Tern, parent: NodeId, entries: &[Entry], pick: Option<&Pick>) {
 	let ui = &mut app.ui;
 	let counts = counts(entries);
 	if counts.is_empty() {
 		ui!(ui, parent => <span class="ki-none">"No changes"</span>);
 	}
-	for (i, (change, n)) in counts.iter().enumerate() {
+	let pick = pick.filter(|_| counts.len() > 1);
+	for (i, &(change, n)) in counts.iter().enumerate() {
 		if i > 0 {
 			ui!(ui, parent => <span class="sep">"·"</span>);
 		}
-		let r = ui!(ui, parent => <span class="ki-kind"><b>{n.to_string()}</b>{format!(" {}", change.as_str())}</span>);
-		ui.add_class(r.root, change.as_str());
+		let (count, kind) = (n.to_string(), format!(" {}", change.as_str()));
+		let root = match pick {
+			Some(p) => {
+				let on = p.only == Some(change);
+				let title = if on {
+					String::from("Show all files")
+				} else {
+					format!("Show only {} files", change.as_str())
+				};
+				let (root, scope) = (p.root.clone(), p.scope.clone());
+				ui!(ui, parent =>
+					<button class="ki-kind" class:on={on} aria-pressed={if on { "true" } else { "false" }} title={title}
+						on:click={move |app: &mut Tern, _| {
+							app.session.repos.with(&root, |repo, _| repo.toggle_only(&scope, change));
+							touch::haptic(app, Haptic::Selection);
+							app.render();
+						}}><b>{count}</b>{kind}</button>
+				)
+				.root
+			},
+			None => ui!(ui, parent => <span class="ki-kind"><b>{count}</b>{kind}</span>).root,
+		};
+		ui.add_class(root, change.as_str());
 	}
 	let changed = entries.iter().filter(|e| e.change.is_some());
 	let stat = changed.fold(Diffstat::default(), |mut stat, e| {
