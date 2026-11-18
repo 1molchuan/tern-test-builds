@@ -30,11 +30,16 @@ pub fn session(name: &str) -> Session<Tern> {
 	for dir in [&home, &work] {
 		std::fs::create_dir_all(dir).expect("temporary directories");
 	}
+	// Panes start from a fresh login's environment (`stencil_login::env`),
+	// whose `HOME` is the password database's, not the one set below; the
+	// `ZDOTDIR` they keep points zsh's startup files here instead. An empty
+	// `.zshrc` so the shell integration still goes in.
+	std::fs::write(home.join(".zshrc"), "").expect("an empty .zshrc");
 	// SAFETY: the only test in its binary calls this before starting any
 	// thread; nothing reads the environment concurrently.
 	unsafe {
 		std::env::set_var("HOME", &home);
-		std::env::remove_var("ZDOTDIR");
+		std::env::set_var("ZDOTDIR", &home);
 		std::env::set_var("STENCIL_PERF_NODES", "1");
 	}
 	let args = vec![String::from("--dir"), work.to_string_lossy().into_owned()];
