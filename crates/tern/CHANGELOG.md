@@ -20,7 +20,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
-- **Agents and jobs tray**: omp's running subagents and background jobs show as live cards over the composer, even after the main agent stops. Click a card to look closer, double-click or press ⏎ to open it, click a count such as "2 failed" to jump to those cards, and press ←← to move through them with the keyboard
+- **Agents and jobs tray**: omp's running subagents and background jobs show as live cards over the composer, the latest first; click one to look closer, press ←← to step through them
 
 ### Changed
 

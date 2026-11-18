@@ -390,3 +390,81 @@ fn the_context_line_tops_the_tray_while_it_shows_and_is_back_on_the_composer_aft
 	let (edge, line_top) = (p.app.ui.rect(composer).y, line(&mut p));
 	assert!((line_top - edge).abs() <= 1.0, "back on the composer's edge: {line_top} vs {edge}");
 }
+
+/// A phone pane whose dock holds `hud` (omp's pill, or nothing) and the
+/// tray of `cards` (or none).
+fn phone(hud: Option<Value>, cards: Option<&[(&str, &str)]>) -> Pane {
+	let mut p = Pane::new();
+	p.phone = true;
+	let mut dock = Vec::new();
+	dock.extend(hud);
+	if let Some(cards) = cards {
+		let cards: Vec<Value> = cards.iter().map(|(id, status)| card(id, status)).collect();
+		dock.push(json!({"id": "tray", "k": "col", "p": {"role": "omp.tray"}, "c": cards}));
+	}
+	dock.push(json!({"id": "g", "k": "col", "c": [
+		{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			{"id": "n.input", "k": "editor", "p": {"text": ""}},
+		]},
+	]}));
+	p.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col"}],
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": dock}],
+		["focus", "n.input"],
+	]));
+	p.sync();
+	p.sync();
+	p
+}
+
+/// Holds (a secondary press on) `el` and returns the menu it opened: the
+/// node it is for and its rows' actions.
+fn hold(p: &mut Pane, el: NodeId) -> Option<(String, Vec<String>)> {
+	let r = p.app.ui.rect(el);
+	Ui::handle_input(&mut p.app, InputEvent::PointerDown {
+		x: r.x + r.w / 2.0,
+		y: r.y + r.h / 2.0,
+		button: stencil_ui::PointerButton::Secondary,
+		clicks: 1,
+		pointer: stencil_ui::Pointer::default(),
+		mods: Modifiers::default(),
+	});
+	p.sync();
+	p.view.take().into_iter().find_map(|o| match o {
+		Output::Menu { node, items, .. } => Some((node, items.into_iter().map(|i| i.act).collect())),
+		_ => None,
+	})
+}
+
+#[test]
+fn on_the_phone_holding_the_trays_chip_lists_its_agents_and_the_hub() {
+	let mut p = phone(None, Some(&FOUR));
+	let chip = p.app.ui.query_all(".sf-tray-chip").expect("selector")[0];
+	let (node, acts) = hold(&mut p, chip).expect("a menu");
+	assert_eq!(node, "tray", "the hub is the tray's");
+	for agent in ["a", "b", "c", "d"] {
+		assert!(acts.contains(&format!("agent:open:{agent}")), "{agent} to jump to: {acts:?}");
+	}
+	assert!(acts.contains(&String::from("agents.open")));
+}
+
+#[test]
+fn on_the_phone_omps_pill_still_makes_the_chip() {
+	let pill = json!({"id": "hud", "k": "row", "p": {"role": "omp.hud"}, "c": [
+		{"id": "hud.pill", "k": "row", "p": {"role": "omp.hud.pill"}, "c": [
+			{"id": "seg", "k": "row", "p": {"role": "omp.hud.seg", "actions": {"click": "agents.open"}}, "c": [
+				{"id": "seg.icon", "k": "icon", "p": {"name": "users"}},
+				{"id": "seg.count", "k": "text", "p": {"text": "2"}},
+			]},
+		]},
+	]});
+	let mut p = phone(Some(pill), None);
+	let seg = p.el("seg").expect("segment drawn");
+	assert!(p.app.ui.has_class(seg, "ag-chip") && p.app.ui.has_class(seg, "ag-live"));
+	let (node, acts) = hold(&mut p, seg).expect("a menu");
+	assert_eq!(node, "seg");
+	assert!(acts.contains(&String::from("agents.open")));
+	p.click(seg);
+	p.sync();
+	assert_eq!(events(&mut p), [json!({"ev": "action", "id": "seg", "act": "agents.open", "sf": "s1"})]);
+}
