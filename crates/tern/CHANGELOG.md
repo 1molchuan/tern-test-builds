@@ -39,6 +39,10 @@ versions (`src/changelog.rs`).
 
 - Updating a host that runs Tern's system service (Settings › Hosts, `tern remote update HOST`) no longer opens a `sudo` tab on it, once the host runs this release
 
+#### omp & agent chats
+
+- The model switcher's text and rows are a little larger
+
 ### Fixed
 
 - Delete in an empty Markdown table cell no longer shifts the rest of the row into the wrong columns
@@ -54,6 +58,7 @@ versions (`src/changelog.rs`).
 
 - Moving the caret in the composer no longer breaks a word at the caret onto the next line
 - A draft ending in an empty line keeps that line wherever the caret is
+- The model switcher's thinking level and provider sit on one line, centered in their chip
 
 ## 0.9.27
 

@@ -84,7 +84,7 @@ const GROUP_H_PHONE: f32 = 40.0;
 const GROUP_H_SNUG: f32 = 26.0;
 /// How much a snug picker scales its sheet's contents (CSS `zoom` on the
 /// sheet's parts): text and rows shrink together; the sheet keeps its box.
-const SNUG_SCALE: f32 = 0.88;
+const SNUG_SCALE: f32 = 0.92;
 /// Skeleton rows while loading.
 const SKELETON_ROWS: usize = 8;
 /// Rows that stagger in when the row set changes.

@@ -865,15 +865,12 @@
 		height: 38px;
 	}
 	.pk-lv-track {
-		height: 22px;
-		--pk-lv-r: 11px;
+		height: 24px;
+		--pk-lv-r: 12px;
 	}
 	.pk-lv-fill,
 	.pk-lv-glow {
-		min-width: 22px;
-	}
-	.pk-lv-chip {
-		height: 16px;
+		min-width: 24px;
 	}
 }
 .pk-ch-fill {
@@ -1903,20 +1900,19 @@
 }
 /* the note after the value (`detail`): the switcher's highlighted provider */
 .pk-lv-note {
-	position: relative;
-	top: 1px;
 	margin-left: -2px;
 	font: 11.5px/1 var(--sans);
 	color: rgb(255 255 255 / 60%);
 }
-/* the chip's text runs on one line box the chip's height, centered on the ring; lowercase sits low in its box (room
-   for descenders, none for capitals), so both lift 2px to center their x-height in the chip */
+/* the name (mono) and the note (sans) share a baseline whatever the fonts, each a box the chip's height with its text
+   centered, which centers the band from ascender to baseline in the pill. The chip stays 18px snug too: shorter, an
+   i's dot meets the rim */
 .pk-lv-name,
 .pk-lv-note {
 	display: inline-flex;
 	align-items: center;
-	align-self: stretch;
-	margin-top: -2px;
+	align-self: baseline;
+	height: 100%;
 }
 .pk-lv-name {
 	font: 500 11.5px/1 var(--tv-font, var(--mono));
