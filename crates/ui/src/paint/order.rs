@@ -1776,7 +1776,7 @@ impl Plan {
 	/// into `outcome`. `false` when `m` no longer fits it.
 	fn apply(&mut self, outcome: Outcome, outer: u32, m: Mat4, force_space: bool) -> bool {
 		match (outcome, geometry::as_translation(&m)) {
-			(Outcome::Folded(geo), Some(t)) => {
+			(Outcome::Folded(geo), Some(t)) if !force_space => {
 				let g = &mut self.geos[geo as usize];
 				g.origin = t;
 				g.snap = t;

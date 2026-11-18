@@ -857,8 +857,8 @@ impl Placement {
 }
 
 impl PaintState {
-	/// Drops a removed node's fragment state; the next build drops its
-	/// renderer canvas.
+	/// Drops a removed node's paint caches and fragment state; the next
+	/// build drops its renderer canvases.
 	pub(crate) fn forget(&mut self, node: NodeId) {
 		self.promotion.forget(node);
 		self.lists.get_mut().remove(&node);
@@ -866,6 +866,9 @@ impl PaintState {
 		let parked = self.parked.remove(&node).map(|(id, _)| id);
 		self.removed_fragments.extend(fragment.or(parked));
 		self.caches.retained.forget(node);
+		self.caches.texts.remove(&node);
+		self.caches.svg_paths.remove(&node);
+		self.caches.raster.remove(&node);
 		let memos = self.font_memos.get_mut();
 		if !memos.is_empty() {
 			memos.remove(&node);
@@ -1998,9 +2001,6 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	}
 	caches.urls.evict(frame);
 	caches.masks.evict(renderer, frame);
-	caches.texts.retain(|id, _| doc.nodes.contains_key(*id));
-	caches.svg_paths.retain(|id, _| doc.nodes.contains_key(*id));
-	caches.raster.retain(|id, _| doc.nodes.contains_key(*id));
 	doc.fonts = fonts;
 	let ps = &mut doc.paint;
 	ps.scene = scene;
