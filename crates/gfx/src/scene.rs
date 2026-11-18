@@ -903,7 +903,8 @@ pub struct Scene {
 	structure:                Vec<u32>,
 	/// Path fills, strokes and clips, in command order for the serial prepass.
 	paths:                    Vec<u32>,
-	/// Glyph slices (not paint or effects), with their atlas placement keys.
+	/// Glyph slices (not paint or effects), each with the fold of its glyph
+	/// keys in order ([`run_keys`]); its length joins in when read.
 	glyph_runs:               Vec<(Range<usize>, u64)>,
 	/// This scene itself needs write access while planning a deferred SVG.
 	svg_rasters:              bool,
@@ -934,6 +935,20 @@ impl fmt::Debug for Scene {
 			.field("leases", &self.leases)
 			.finish_non_exhaustive()
 	}
+}
+
+/// `acc` with `value` folded in.
+fn fold(acc: u64, value: u64) -> u64 {
+	let mut h = FxHasher::default();
+	h.write_u64(acc);
+	h.write_u64(value);
+	h.finish()
+}
+
+/// `acc` with the keys of `glyphs` folded in, in order: a run extended
+/// ([`Scene::extend_glyphs`]) folds on from where it stood.
+fn run_keys(acc: u64, glyphs: &[GlyphInstance]) -> u64 {
+	glyphs.iter().fold(acc, |acc, g| fold(acc, g.key.0))
 }
 
 impl Scene {
@@ -1046,12 +1061,8 @@ impl Scene {
 				self.paths.push(self.cmds.len() as u32);
 			},
 			Cmd::Glyphs { range, .. } | Cmd::GlyphsEffects { range, .. } => {
-				let mut hash = FxHasher::default();
-				hash.write_usize(range.len());
-				for glyph in &self.glyphs[range.clone()] {
-					hash.write_u64(glyph.key.0);
-				}
-				self.glyph_runs.push((range.clone(), hash.finish()));
+				let keys = run_keys(0, &self.glyphs[range.clone()]);
+				self.glyph_runs.push((range.clone(), keys));
 			},
 			Cmd::SvgRaster { .. } => self.svg_rasters = true,
 			_ => {},
@@ -1064,7 +1075,10 @@ impl Scene {
 	}
 
 	pub(crate) fn glyph_runs(&self) -> impl Iterator<Item = (u64, &[GlyphInstance])> {
-		self.glyph_runs.iter().map(|(range, hash)| (*hash, &self.glyphs[range.clone()]))
+		self
+			.glyph_runs
+			.iter()
+			.map(|(range, keys)| (fold(*keys, range.len() as u64), &self.glyphs[range.clone()]))
 	}
 
 	/// Whether the scene's own commands may upload while planning.
@@ -1420,6 +1434,11 @@ impl Scene {
 		{
 			self.glyphs.extend_from_slice(glyphs);
 			range.end = self.glyphs.len();
+			// The run the command was indexed as grows with it.
+			if let Some((run, keys)) = self.glyph_runs.last_mut() {
+				run.end = range.end;
+				*keys = run_keys(*keys, glyphs);
+			}
 			self.stamp.forget();
 			return;
 		}

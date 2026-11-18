@@ -50,6 +50,8 @@ fn presented_frames_commit_one_command_buffer_each() {
 	for x in [0.0, 4.0] {
 		assert_eq!(present(&gpu, &mut renderer, &mut surface, x), Presented::Shown);
 	}
+	// The second one's command buffer is committed beside this thread.
+	surface.settle();
 	let before = committed_command_buffers();
 	for i in 0..FRAMES {
 		let x = 8.0 + 4.0 * i as f32;

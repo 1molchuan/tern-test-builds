@@ -1544,12 +1544,14 @@ impl Canvas {
 	/// no other operation feeds one. Its frame then shows its clear color
 	/// and nothing else (whatever an earlier plan drew there is damage,
 	/// which this one clears), so compositing a transparent one, or copying
-	/// one over that color, changes no pixel.
+	/// one over that color, changes no pixel. A partial plan that kept
+	/// leaves undrawn ([`crate::plan::Leaves`]) still shows them.
 	pub(crate) fn blank(&self) -> bool {
-		self
-			.ops
-			.iter()
-			.all(|op| matches!(op, Op::Pass { draws, .. } if draws.is_empty()))
+		!self.leaves.keeps()
+			&& self
+				.ops
+				.iter()
+				.all(|op| matches!(op, Op::Pass { draws, .. } if draws.is_empty()))
 	}
 
 	/// Whether [`Self::encode`] skips a planned pass into `target`: the

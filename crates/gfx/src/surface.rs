@@ -466,7 +466,7 @@ impl Surface {
 	/// thread: the swapchain is the caller's to acquire from, reconfigure
 	/// or drop. Free when none is.
 	#[cfg(not(target_arch = "wasm32"))]
-	fn settle(&self) {
+	pub fn settle(&self) {
 		let frame = self.showing.lock().take();
 		if let Some(frame) = frame {
 			frame.wait();

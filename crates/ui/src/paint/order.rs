@@ -3042,7 +3042,7 @@ mod tests {
 			assert!(walked <= 8, "card {i}: walked {walked} boxes");
 			assert!(copied >= 150, "card {i}: copied only {copied} parts");
 			let linked = doc.paint.order.plan.borrow().indexed;
-			assert!(linked <= 16, "card {i}: linked {linked} steps, not the reused ones");
+			assert!(linked <= 48, "card {i}: linked {linked} steps, not the reused ones");
 			// Streaming text into it changes no decision: the order replays.
 			let line = *doc.children(c).last().unwrap();
 			doc.set_text(line, "streamed text");

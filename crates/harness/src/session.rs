@@ -2683,11 +2683,11 @@ mod tests {
 	/// input it gets and answering Copy with `sel`.
 	struct Pad {
 		/// The UI.
-		ui:    Ui<Self>,
+		ui:     Ui<Self>,
 		/// Text input as the edit context got it.
-		log:   Vec<stencil_ui::BeforeInput>,
-		/// Virtual frame callbacks since opening.
-		ticks: usize,
+		log:    Vec<stencil_ui::BeforeInput>,
+		/// Virtual frames since opening.
+		frames: usize,
 	}
 
 	impl HasUi for Pad {
@@ -2707,9 +2707,8 @@ mod tests {
 			Some(self)
 		}
 
-		fn tick(&mut self, _now_ms: f64) -> bool {
-			self.ticks += 1;
-			false
+		fn frame_clock(&mut self, _now_ms: f64) {
+			self.frames += 1;
 		}
 	}
 
@@ -2747,7 +2746,7 @@ mod tests {
 				event.prevent();
 			});
 			ui.focus(pad);
-			Ok(Self { ui, log: Vec::new(), ticks: 0 })
+			Ok(Self { ui, log: Vec::new(), frames: 0 })
 		}
 	}
 
@@ -2760,11 +2759,11 @@ mod tests {
 			.expect("boots");
 		assert_eq!(Pane::render_options(session.app()).max_fps, Some(30));
 		let start = session.now;
-		let ticks = session.app().ticks;
+		let frames = session.app().frames;
 		let duration = 3.5 * FRAME_MS;
 		session.advance(duration);
 		assert_eq!(session.now, start + duration);
-		assert_eq!(session.app().ticks, ticks + 4);
+		assert_eq!(session.app().frames, frames + 4);
 		for (_, doc) in session.documents() {
 			assert_eq!(doc.frame_policy().max_hz, None);
 		}

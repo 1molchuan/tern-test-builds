@@ -323,6 +323,11 @@ pub(crate) struct Leaves {
 }
 
 impl Leaves {
+	/// Whether this plan left leaves undrawn that the frame still shows.
+	pub(crate) fn keeps(&self) -> bool {
+		!self.kept_bounds.is_empty()
+	}
+
 	/// Starts a plan, recording leaves when `track`.
 	fn begin(&mut self, track: bool) {
 		std::mem::swap(&mut self.prev, &mut self.cur);
@@ -1770,6 +1775,7 @@ pub(crate) struct FragmentTiles {
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct TileProjection {
 	matrix:   [u32; 16],
+	origin:   [u32; 2],
 	src:      [u32; 4],
 	fallback: [u32; 4],
 	scale:    u32,
@@ -1786,13 +1792,14 @@ struct ProjectedTiles {
 
 fn project_fragment_tile(
 	matrix: &Mat4,
+	origin: [f32; 2],
 	src: Rect,
 	fallback: Rect,
 	(tile, spread, columns): (f32, f32, u32),
 	i: usize,
 ) -> Option<Rect> {
 	let (x, y) = ((i as u32 % columns) as f32, (i as u32 / columns) as f32);
-	let local = Rect::new(src.x + x * tile, src.y + y * tile, tile, tile)
+	let local = Rect::new(origin[0] + x * tile, origin[1] + y * tile, tile, tile)
 		.outset(spread)
 		.intersect(&src);
 	(!local.is_empty()).then(|| project_bounds(matrix, &local).unwrap_or(fallback))
@@ -1803,6 +1810,7 @@ impl FragmentTiles {
 		&mut self,
 		frame: u64,
 		matrix: &Mat4,
+		origin: [f32; 2],
 		src: Rect,
 		fallback: Rect,
 		(scale, spread, columns): (f32, f32, u32),
@@ -1814,6 +1822,7 @@ impl FragmentTiles {
 		}
 		let key = TileProjection {
 			matrix: matrix.to_cols_array().map(f32::to_bits),
+			origin: origin.map(f32::to_bits),
 			src: r4(&src).map(f32::to_bits),
 			fallback: r4(&fallback).map(f32::to_bits),
 			scale: scale.to_bits(),
@@ -1828,7 +1837,7 @@ impl FragmentTiles {
 			}
 			let t = crate::damage::TILE as f32 / scale;
 			let rects = (0..hashes.len())
-				.map(|i| project_fragment_tile(matrix, src, fallback, (t, spread, columns), i))
+				.map(|i| project_fragment_tile(matrix, origin, src, fallback, (t, spread, columns), i))
 				.collect();
 			ProjectedTiles { used: frame, rects }
 		});
@@ -4469,7 +4478,7 @@ impl Canvas {
 			// A handful of axis-aligned rects cost less than a cache lookup.
 			let layout = (tile as f32 / rs, spread, nx);
 			for (i, &hash) in f.tiles.iter().enumerate() {
-				if let Some(bounds) = project_fragment_tile(&m, src, surf.bounds, layout, i) {
+				if let Some(bounds) = project_fragment_tile(&m, origin, src, surf.bounds, layout, i) {
 					items.push((bounds, mix(hash, how)));
 					if direct {
 						used_tiles.push(i as u32);
@@ -4480,7 +4489,7 @@ impl Canvas {
 			for (i, bounds, hash) in
 				self
 					.fragment_tiles
-					.items(frame, &m, src, surf.bounds, (rs, spread, nx), &f.tiles)
+					.items(frame, &m, origin, src, surf.bounds, (rs, spread, nx), &f.tiles)
 			{
 				items.push((bounds, mix(hash, how)));
 				if direct {
@@ -5681,17 +5690,17 @@ mod tests {
 		let src = Rect::new(32.0, 64.0, 256.0, 320.0);
 		let fallback = Rect::new(0.0, 0.0, 480.0, 480.0);
 		let first: Vec<_> = cache
-			.items(1, &Mat4::IDENTITY, src, fallback, (1.0, 1.0, 2), &[1; 6])
+			.items(1, &Mat4::IDENTITY, [src.x, src.y], src, fallback, (1.0, 1.0, 2), &[1; 6])
 			.collect();
 		let changed = [1, 1, 2, 1, 1, 1];
 		let second: Vec<_> = cache
-			.items(2, &Mat4::IDENTITY, src, fallback, (1.0, 1.0, 2), &changed)
+			.items(2, &Mat4::IDENTITY, [src.x, src.y], src, fallback, (1.0, 1.0, 2), &changed)
 			.collect();
 		assert_eq!(cache.projected, 6, "changing hashes does not project any tile again");
 		assert_eq!(second[2], (first[2].0, first[2].1, 2));
 		let moved = Mat4::from_translation(Vec3::new(8.0, 0.0, 0.0));
 		let placed: Vec<_> = cache
-			.items(3, &moved, src, fallback, (1.0, 1.0, 2), &changed)
+			.items(3, &moved, [src.x, src.y], src, fallback, (1.0, 1.0, 2), &changed)
 			.collect();
 		assert_eq!(cache.projected, 12);
 		assert_eq!(placed[2], (first[2].0, first[2].1.translate(8.0, 0.0), 2));
