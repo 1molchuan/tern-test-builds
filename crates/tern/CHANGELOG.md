@@ -13,13 +13,6 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
-### Fixed
-
-#### omp & agent chats
-
-- Moving the caret through a draft in the composer no longer rewraps its lines, breaking a word where the caret is
-- A draft ending in an empty line keeps that line wherever the caret is
-
 ## 0.9.28
 
 ### Added
@@ -56,6 +49,11 @@ versions (`src/changelog.rs`).
 #### macOS
 
 - Typing no longer lags while the Mac is busy if Tern's background items are off
+
+#### omp & agent chats
+
+- Moving the caret in the composer no longer breaks a word at the caret onto the next line
+- A draft ending in an empty line keeps that line wherever the caret is
 
 ## 0.9.27
 
