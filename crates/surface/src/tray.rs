@@ -768,11 +768,7 @@ fn collect_done(doc: &Document, node: &Node, f: &mut impl FnMut(&str, &str, &str
 	for kid in doc.children(node) {
 		let p = Props(kid.props());
 		if p.str("role") == Some("omp.tray.done.item") {
-			f(
-				kid.id(),
-				p.str("ref").unwrap_or_default(),
-				p.str("status").unwrap_or("done"),
-			);
+			f(kid.id(), p.str("ref").unwrap_or_default(), p.str("status").unwrap_or("done"));
 		} else {
 			collect_done(doc, kid, f);
 		}
@@ -1790,7 +1786,9 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 /// The composer's context line rides the tray while it shows: it lies along
 /// the top of the tray's header (the tray's top without one), inside its
 /// corners, instead of the composer's top edge, which the tray covers. In
-/// the dots tier there is no tray to top: it stays on the composer. The
+/// the dots tier there is no tray to top: it stays on the composer, but
+/// while the cards still fold it keeps to their top, or its labels would
+/// lie over them. The
 /// meter stays omp's node in the composer; the dock carries `.sf-tray-ctx`
 /// and where to draw it, from the composer's box: `--sf-tray-lift` (up to
 /// the header's top), `--sf-tray-ctx-l` and `--sf-tray-ctx-r` (the insets).
@@ -1798,8 +1796,9 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 /// (a tier change, the closer look).
 fn ride<A: 'static>(ui: &mut Ui<A>, t: &Tray, dock: NodeId, editor: Option<NodeId>) {
 	let Some(d) = t.dom.as_ref() else { return };
+	let folding = t.tier == Tier::Dots && ui.rect_now(d.root).h > 0.5;
 	let shows = !t.phone
-		&& t.tier != Tier::Dots
+		&& (t.tier != Tier::Dots || folding)
 		&& !t.cards.is_empty()
 		&& !ui.has_class(d.root, "sf-hidden")
 		&& ui.node(d.root).layout().has_box;
