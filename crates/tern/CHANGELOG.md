@@ -13,68 +13,34 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
-### Added
-
-- Added session replay capability for performance benchmarking: `tern` now supports capturing full pane state snapshots (including scrollback) via protocol version 60 and replaying them for analysis
-- **Frame rate limit** (Settings › Advanced › Rendering › Frame rate): cap Tern at 120, 60 or 30 frames a second to use less power on fast displays
-- `tern record` records your window's session (every tab and pane, what each host sends, your scrolls, clicks and keys) into a folder until `tern record stop`, so a slowdown you hit can be played back and measured; it holds every key typed, passwords included
-- Close empty sessions (Settings › Sessions › Closing): a session closes once its last tab closes or moves away, instead of staying in the list with no tabs
-- Click a count under Unstaged or Staged in the git working tree (such as “5 modified”) to list only those files; Stage all and Unstage all then stage or unstage just them
-
-#### omp & agent chats
-
-- **Agents and jobs tray**: omp's running subagents and background jobs show as live cards over the composer; the cards show while omp waits on them, fold to a dot per card in the status row while it works or once everything has finished; press ←← on an empty draft (also in a subagent's view) or click a dot to bring them in, then ←/→ to pick, Space to look closer, ⏎ to open (switch between agents and Main without leaving the tray) and Tab, ↓ or Esc to go back to the composer; click one to look closer (or open it when there is nothing more to see), right-click one to open, stop or dismiss it; the subagent you're viewing is marked on its card, and the MAIN bar at the left takes you back
-
-#### Plugins
-
-- Plugin style sheets can use `overscroll-behavior-x` and `overscroll-behavior-y`, `grid-auto-rows`, `grid-auto-columns`, `grid-auto-flow`, the `grid` shorthand and `fit-content()` tracks
-
-### Changed
-
-- **Graphics**: Tern draws with each system's own API directly: Metal on macOS and iOS (frames take less CPU time to draw), Direct3D 11 on Windows in place of Direct3D 12, with Vulkan and then OpenGL where Direct3D 11 has no graphics adapter (without window translucency), Vulkan or OpenGL on Linux and Android
-- `STENCIL_GPU_API` replaces `WGPU_BACKEND`: a comma list in order of preference of `vulkan` and `gl` on Linux and Android, and of `d3d11`, `vulkan` and `gl` on Windows (Vulkan and OpenGL draw opaque windows there); `dx12` and the old aliases (`dx11`, `vk`, `gles`, `opengl`) are gone
-- Compiled shaders are kept between launches on Vulkan and OpenGL as they were on Direct3D, and on iOS in a Metal binary archive, so Tern's window shows sooner after the first launch where the graphics driver keeps no cache of its own
-
-#### Tabs
-
-- Switching tabs no longer stutters on long agent chats: tabs you haven't opened since Tern restarted get ready in the background while you're idle, and a chat that isn't ready yet, or that grew a lot while you were away, fades in a moment later instead of freezing the window
-
-#### iOS & Android
-
-- Scrolling and animations use less GPU memory and bandwidth, with multisample anti-aliasing on too
-
-#### omp & agent chats
-
-- **Questions in the chat**: omp's questions show as one card at the end of the conversation instead of tabs over the composer. The question you're on is open and the rest fold to your answer or a few options you can click; the composer folds below it (Esc or Shift+Tab move between them), and a message you send from there skips the questions
-- The page omp browses shows as a corner card in other tabs only while omp is working in it, and your own browser blocks omp uses stay in their tab
-
-### Fixed
-
-- Notices with a button (such as Undo) no longer break their title onto two lines and leave a gap beside it; the detail next to it is cut short instead
-- An expanded browser picture in picture (⇧⌘↵) fills its card with the page instead of keeping the page at the size it floated at
-- Python's interactive prompt (3.13 and newer, and the basic one on macOS) no longer draws the password lock cursor or turns on Secure Keyboard Entry, nor do `sqlite3` and `lua` on macOS
-
-#### iOS & Android
-
-- Tab contents no longer get left behind when you swipe the sidebar open or closed
-
-#### omp & agent chats
-
-- The model switcher (⌥P) no longer shrinks to a row or two when a long draft or a short window leaves little room around the composer: it opens over the composer instead
-- Browser blocks omp was using go back to normal when omp quits or crashes: their dialogs and new windows work again
-- Long agent chats scroll more smoothly while a command streams output or Carly waits for the agent to finish
-- Carly's glow fades when you send your own message to the agent, even if it's still working
-
 ## 0.9.28
+
+### Breaking Changes
+
+- `STENCIL_GPU_API` replaces `WGPU_BACKEND` for picking the graphics API (`d3d11`, `vulkan`, `gl`); `dx12` is gone
 
 ### Added
 
 - **Change rail**: a rail beside a file marks its changes, find matches and where you are; click a mark to glide there, drag to scroll
+- **Frame rate limit**: cap Tern at 120, 60 or 30 fps to save power (Settings › Advanced › Rendering › Frame rate)
+- `tern record` records your window's session, scrollback and input included, until `tern record stop`, so a slowdown can be replayed and measured; it keeps every key typed, passwords too
+- Close empty sessions (Settings › Sessions › Closing): a session closes along with its last tab
+- Click a count under Unstaged or Staged (such as “5 modified”) to list only those files; Stage all and Unstage all then act on just them
 - Backspace or Delete in an empty Markdown table row removes the row
 - Carly can read and change a remote host's settings when you ask
 
+#### omp & agent chats
+
+- **Agents and jobs tray**: omp's running subagents and background jobs show as cards over the composer; press ←← on an empty draft or click their dots to browse them, ⏎ to open, right-click to stop or dismiss
+
+#### Plugins
+
+- Plugin style sheets support `overscroll-behavior-x` and `-y`, `grid-auto-rows`, `grid-auto-columns`, `grid-auto-flow`, the `grid` shorthand and `fit-content()` tracks
+
 ### Changed
 
+- **Graphics**: Tern draws with each system's own graphics API: Metal on macOS and iOS (less CPU per frame), Direct3D 11 on Windows, Vulkan or OpenGL on Linux, Android and Windows PCs without Direct3D 11
+- The window opens sooner after the first launch on Vulkan, OpenGL and iOS
 - Far less CPU while output streams on 120 and 165 Hz displays
 - Git diffs scroll with the change rail instead of a second scrollbar
 - Jumping to the next or previous change in a file glides there
@@ -83,6 +49,7 @@ versions (`src/changelog.rs`).
 
 #### Tabs
 
+- Switching to a long agent chat no longer freezes the window: chats get ready in the background and fade in
 - New tabs open right of the current tab; the tab bar's + still adds them last
 - While + shows the block list, clicking it opens a terminal tab instead of closing the list
 - The open tab stands out more from a hovered one
@@ -93,7 +60,13 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- **Questions in the chat**: omp's questions show as one card at the end of the chat instead of tabs over the composer; click an option to answer, Esc or Shift+Tab to move between it and the composer
+- The page omp browses shows as a corner card in other tabs only while omp works in it; your own browser blocks stay in their tab
 - The model switcher's text and rows are a little larger
+
+#### iOS & Android
+
+- Scrolling and animations use less GPU memory
 
 ### Fixed
 
@@ -101,6 +74,9 @@ versions (`src/changelog.rs`).
 - Tern no longer hangs on "Waiting for the session daemon" after an update: within 30 seconds it restarts your sessions, keeping panes and agent chats; running programs end (macOS and Linux)
 - Expanding a running bash command no longer blanks its output
 - Closing the quick terminal's last tab hides it again instead of showing "No terminals open"
+- Notices with a button (such as Undo) no longer wrap their title and leave a gap beside it
+- An expanded browser picture in picture (⇧⌘↵) fills its card with the page
+- Python's interactive prompt, `sqlite3` and `lua` no longer show the password lock cursor or turn on Secure Keyboard Entry
 
 #### macOS
 
@@ -111,6 +87,14 @@ versions (`src/changelog.rs`).
 - Moving the caret in the composer no longer breaks a word at the caret onto the next line
 - A draft ending in an empty line keeps that line wherever the caret is
 - The model switcher's thinking level and provider sit on one line, centered in their chip
+- The model switcher (⌥P) opens over the composer instead of shrinking when there's little room
+- Browser blocks omp used work normally again after omp quits or crashes
+- Long agent chats scroll more smoothly while output streams
+- Carly's glow fades when you send your own message to the agent
+
+#### iOS & Android
+
+- Tab contents no longer get left behind when you swipe the sidebar open or closed
 
 ## 0.9.27
 
