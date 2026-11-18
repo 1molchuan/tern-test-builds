@@ -251,8 +251,9 @@ impl Document {
 		self.wake = self.wake.filter(|&at| at > now_ms).or_else(|| self.app_wake());
 	}
 
-	/// Asks the driver for a frame at document time `at_ms` (the earliest
-	/// request wins; [`crate::Ui::next_timer_due`] reports it): a periodic
+	/// Asks the driver for a frame at document time `at_ms` (each request
+	/// stays until its time; [`crate::Ui::next_timer_due`] reports the
+	/// earliest): a periodic
 	/// change, like a cursor blink, without a frame on every refresh.
 	pub fn wake_at(&mut self, at_ms: f64) {
 		if !self.app_wakes.contains(&at_ms) {

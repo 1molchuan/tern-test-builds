@@ -1060,11 +1060,13 @@ fn a_wake_up_stays_a_timer_until_the_clock_reaches_it() {
 	app.ui.wake_at(200.0);
 	assert_eq!(app.ui.next_timer_due(), Some(200.0), "the earliest wins");
 	app.ui.set_time(200.0);
-	assert_eq!(app.ui.next_timer_due(), None, "reached when the frame starts");
+	assert_eq!(app.ui.next_timer_due(), Some(300.0), "the one reached goes, the later one stays");
 	// A tick asks for its next wake-up after the frame's start; the
 	// frame's update keeps it.
 	app.ui.wake_at(730.0);
 	app.ui.update(200.0);
+	assert_eq!(app.ui.next_timer_due(), Some(300.0));
+	app.ui.set_time(300.0);
 	assert_eq!(app.ui.next_timer_due(), Some(730.0));
 }
 

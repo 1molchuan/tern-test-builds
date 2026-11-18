@@ -545,6 +545,9 @@ pub struct FrameState {
 	generation:   u64,
 	invalidated:  bool,
 	continued:    bool,
+	/// The last app tick changed the document: the next frame drawn runs
+	/// the app again, without asking for that frame.
+	changed:      bool,
 	check:        bool,
 }
 
@@ -556,6 +559,7 @@ impl Default for FrameState {
 			generation: 0,
 			invalidated: true,
 			continued: false,
+			changed: false,
 			check: std::env::var_os("STENCIL_CHECK_FRAME_TIERS").is_some_and(|on| on == "1"),
 		}
 	}
@@ -583,9 +587,11 @@ impl FrameState {
 			occluded: ui.occluded(),
 			interacting: ui.frame_policy().interacting,
 		};
+		let changed = std::mem::take(&mut self.changed);
 		// Check deadlines before set_time consumes an explicit wake_at.
 		let app = std::mem::take(&mut self.invalidated)
 			|| self.continued
+			|| changed
 			|| requested
 			|| self.stamp.as_ref() != Some(&stamp)
 			|| self.generation != ui.generation()
@@ -659,7 +665,8 @@ impl FrameState {
 
 		let ui = doc.ui();
 		self.generation = ui.generation();
-		self.continued = tick.ticking || tick.changed || fitting;
+		self.continued = tick.ticking || fitting;
+		self.changed = tick.changed;
 		// Callbacks, observers and synthetic hover can enter app code on a
 		// document frame without changing the DOM, e.g. to post a native effect.
 		let entered = callbacks || observed || hovered;
