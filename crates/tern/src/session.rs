@@ -2399,11 +2399,23 @@ impl Session {
 		let host = hosts::host_of(space);
 		let pane = self.add_block_on(host, cwd, command, None);
 		let id = self.id_on(host);
-		tracing::debug!(id, host, pane, "tab created");
+		self.add_tab(id, space, pane);
+		self.touch();
+	}
+
+	/// Adds tab `id` to space `space` with pane `pane` alone in it, right
+	/// after the active tab when that one is in `space` (else after every
+	/// tab), and makes it active.
+	fn add_tab(&mut self, id: u64, space: u64, pane: u64) {
+		tracing::debug!(id, space, pane, "tab created");
 		self
 			.plugin_events
 			.push(crate::plugins::Event::TabCreated { tab: id });
-		self.tabs.push(Tab {
+		let at = self
+			.tab()
+			.filter(|t| t.space == space)
+			.map_or(self.tabs.len(), |_| self.active + 1);
+		self.tabs.insert(at, Tab {
 			id,
 			space,
 			name: None,
@@ -2415,8 +2427,7 @@ impl Session {
 			pips: Vec::new(),
 			glimpse: None,
 		});
-		self.active = self.tabs.len() - 1;
-		self.touch();
+		self.active = at;
 	}
 
 	/// Splits the focused pane along `axis`; the new block (of
@@ -2675,24 +2686,7 @@ impl Session {
 				tab.zoomed = false;
 			}
 		} else {
-			let space = self.space;
-			tracing::debug!(id, pane, space, "tab created");
-			self
-				.plugin_events
-				.push(crate::plugins::Event::TabCreated { tab: id });
-			self.tabs.push(Tab {
-				id,
-				space,
-				name: None,
-				color: None,
-				limits: Limits::NONE,
-				root: Node::Leaf(pane),
-				focus: pane,
-				zoomed: false,
-				pips: Vec::new(),
-				glimpse: None,
-			});
-			self.active = self.tabs.len() - 1;
+			self.add_tab(id, self.space, pane);
 		}
 		self.touch();
 	}
@@ -5389,6 +5383,24 @@ pub(crate) mod tests {
 		// Splitting with nothing open opens a tab instead.
 		s.split(Axis::Row);
 		assert_eq!(s.tabs.len(), 1);
+	}
+
+	#[test]
+	fn a_new_tab_opens_right_of_the_active_one() {
+		let mut s = session();
+		let home = s.space;
+		s.new_tab();
+		s.new_space(None);
+		let ids = |s: &Session| s.tabs.iter().map(|t| t.id).collect::<Vec<_>>();
+		let [first, second, theirs] = ids(&s)[..] else {
+			panic!("three tabs");
+		};
+		s.switch_space(home);
+		s.select_tab(0);
+		s.new_tab();
+		let new = s.tab().expect("the new tab").id;
+		assert_eq!(ids(&s), [first, new, second, theirs]);
+		assert_eq!(s.active, 1);
 	}
 
 	#[test]

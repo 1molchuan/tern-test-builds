@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+#### Tabs
+
+- New tabs open right of the current tab instead of after the last one
+
 ## 0.9.27
 
 ### Added
