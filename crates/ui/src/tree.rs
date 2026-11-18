@@ -808,8 +808,9 @@ pub struct Document {
 	pub now: f64,
 	/// The earliest frame explicitly requested, by the app or the engine.
 	pub(crate) wake: Option<f64>,
-	/// The earliest such request that may need app work.
-	pub(crate) app_wake: Option<f64>,
+	/// Those requests that may need app work, each until its time comes: an
+	/// app tick that is skipped ([`Document::wake_at`]) does not ask again.
+	pub(crate) app_wakes: SmallVec<[f64; 4]>,
 	/// Out of sight ([`Document::set_occluded`]): animation steps, timed
 	/// painters and the caret blink ask for no frames.
 	pub(crate) occluded: bool,
@@ -913,7 +914,7 @@ impl Document {
 			host: crate::HostConfig::default(),
 			now: 0.0,
 			wake: None,
-			app_wake: None,
+			app_wakes: SmallVec::new(),
 			occluded: false,
 			fonts: text::FontSystem::new(),
 			images: FxHashMap::default(),

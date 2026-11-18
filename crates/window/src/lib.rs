@@ -529,6 +529,10 @@ struct FrameStamp {
 	scale: f32,
 	preferences: Preferences,
 	occluded: bool,
+	/// The user's input hold began or ended
+	/// ([`stencil_ui::anim::FramePolicy::interacting`]): apps look again at
+	/// what they put off while the user acts.
+	interacting: bool,
 }
 
 /// Frame causes retained by a window or headless pane.
@@ -577,6 +581,7 @@ impl FrameState {
 			scale: ui.scale,
 			preferences: ui.preferences(),
 			occluded: ui.occluded(),
+			interacting: ui.frame_policy().interacting,
 		};
 		// Check deadlines before set_time consumes an explicit wake_at.
 		let app = std::mem::take(&mut self.invalidated)

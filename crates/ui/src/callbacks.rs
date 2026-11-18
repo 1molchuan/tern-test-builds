@@ -99,7 +99,7 @@ impl<A: 'static> Ui<A> {
 
 	/// Earliest app or input deadline, excluding internal motion samples.
 	pub fn next_app_timer_due(&self) -> Option<f64> {
-		self.timer_due_with(self.doc.app_wake)
+		self.timer_due_with(self.doc.app_wake())
 	}
 
 	fn timer_due_with(&self, wake: Option<f64>) -> Option<f64> {

@@ -247,16 +247,23 @@ impl Document {
 	/// for its next wake-up afresh; [`Self::update`] calls it too.
 	pub fn set_time(&mut self, now_ms: f64) {
 		self.now = now_ms;
-		self.app_wake = self.app_wake.filter(|&at| at > now_ms);
-		self.wake = self.wake.filter(|&at| at > now_ms).or(self.app_wake);
+		self.app_wakes.retain(|at| *at > now_ms);
+		self.wake = self.wake.filter(|&at| at > now_ms).or_else(|| self.app_wake());
 	}
 
 	/// Asks the driver for a frame at document time `at_ms` (the earliest
 	/// request wins; [`crate::Ui::next_timer_due`] reports it): a periodic
 	/// change, like a cursor blink, without a frame on every refresh.
 	pub fn wake_at(&mut self, at_ms: f64) {
-		self.app_wake = Some(self.app_wake.map_or(at_ms, |at| at.min(at_ms)));
+		if !self.app_wakes.contains(&at_ms) {
+			self.app_wakes.push(at_ms);
+		}
 		self.wake_for_motion(at_ms);
+	}
+
+	/// The earliest pending [`Self::wake_at`] request.
+	pub(crate) fn app_wake(&self) -> Option<f64> {
+		self.app_wakes.iter().copied().reduce(f64::min)
 	}
 
 	/// Requests an internal paint or animation sample without waking app logic.
