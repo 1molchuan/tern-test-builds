@@ -376,12 +376,14 @@ objc2-io-surface = { version = "0.3.2", default-features = false, features = [
 ] }
 # stencil-gfx (macOS, iOS): its Metal backend (`gpu::metal`): devices,
 # resources, command buffers and their completion handlers, shader libraries,
-# render pipelines and pass timestamps.
+# render pipelines, the binary archive that keeps them between launches, and
+# pass timestamps.
 objc2-metal = { version = "0.3.2", default-features = false, features = [
 	"std",
 	"block2",
 	"MTLAllocation",
 	"MTLArgument",
+	"MTLBinaryArchive",
 	"MTLBlitCommandEncoder",
 	"MTLBuffer",
 	"MTLCommandBuffer",

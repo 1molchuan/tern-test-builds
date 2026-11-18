@@ -483,10 +483,11 @@ impl Pipeline {
 		if let Some(label) = super::label(desc.label) {
 			raw.setLabel(Some(&label));
 		}
-		let state = shared
-			.raw
-			.newRenderPipelineStateWithDescriptor_error(&raw)
-			.map_err(|error| fail(error.localizedDescription().to_string()))?;
+		let state = match &shared.archive {
+			Some(archive) => archive.build(&shared.raw, &raw),
+			None => shared.raw.newRenderPipelineStateWithDescriptor_error(&raw),
+		}
+		.map_err(|error| fail(error.localizedDescription().to_string()))?;
 		Ok(Self(Arc::new(Piped {
 			state,
 			slots: Arc::clone(slots),

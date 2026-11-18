@@ -1,15 +1,19 @@
 //! What a backend compiled, kept on disk between launches ([`Key`]).
 //!
 //! That is FXC's bytecode on Direct3D 11, the driver's pipeline cache on
-//! Vulkan and its linked programs on OpenGL. Each takes long enough to build
-//! that every launch paid for it before its first frame.
+//! Vulkan, its linked programs on OpenGL and a binary archive of the
+//! compiled pipelines on Metal. Each takes long enough to build that every
+//! launch paid for it before its first frame.
 //!
 //! An entry is a file named by a hash of everything its content depends on,
 //! holding a second hash of the same, which tells a collision, and then the
-//! content. Whether the content is still good for the driver that reads it
-//! is for the backend to check: the key names the driver it came from, and
-//! the backend refuses what the driver does not take back. The folder is the
-//! app's ([`set_dir`]); without one nothing is kept.
+//! content ([`Key::load`], [`Key::store`]). A file the graphics API reads and
+//! writes itself (Metal's binary archive) is only placed by its key
+//! ([`Key::path`]): it holds no second hash, and the API's own check of the
+//! file stands in for it. Whether the content is still good for the driver
+//! that reads it is for the backend to check: the key names the driver it
+//! came from, and the backend refuses what the driver does not take back.
+//! The folder is the app's ([`set_dir`]); without one nothing is kept.
 
 use std::{
 	hash::{DefaultHasher, Hash, Hasher},
@@ -60,7 +64,9 @@ impl Key {
 		Self { kind, name: hash(0), check: hash(1) }
 	}
 
-	/// Its file in `dir`.
+	/// Its file in `dir`: where [`Self::load`] and [`Self::store`] read and
+	/// write, or where an API that writes its own files keeps one, which
+	/// then is written through a temporary file renamed over it too.
 	pub fn path(self, dir: &Path) -> PathBuf {
 		dir.join(format!("{:016x}.{}", self.name, self.kind))
 	}

@@ -30,6 +30,7 @@
 //! [`Device::hangs`]: super::backend::Device::hangs
 
 mod adapter;
+mod archive;
 mod commands;
 mod device;
 mod done;
@@ -98,17 +99,19 @@ pub(crate) struct Obj<T: ?Sized>(Retained<T>);
 
 #[expect(
 	clippy::non_send_fields_in_send_ty,
-	reason = "Obj wraps only Metal resources, layers, command buffers, encoders, pass descriptors \
-	          and drawables, which Metal lets move between threads (see SAFETY)"
+	reason = "Obj wraps only Metal resources, layers, command buffers, encoders, pass descriptors, \
+	          drawables and binary archives, which Metal lets move between threads (see SAFETY)"
 )]
 // SAFETY: Metal's resources (buffers, textures, counter sample buffers) and
 // layers are safe to use from any thread; command buffers, encoders,
 // render pass descriptors and drawables are used by one thread at a time
 // (their owner, a `&mut` recorder or drawable) and Metal lets them move
-// between threads.
+// between threads; a binary archive is used only under its `Archive`'s
+// lock, many lookups or one change at a time.
 unsafe impl<T: ?Sized> Send for Obj<T> {}
 // SAFETY: as for `Send`: what is shared through `&` is only what Metal
-// documents as thread-safe (resources, layers, counter sample buffers).
+// documents as thread-safe (resources, layers, counter sample buffers), or
+// a binary archive behind its lock.
 unsafe impl<T: ?Sized> Sync for Obj<T> {}
 
 impl<T: Message> Clone for Obj<T> {

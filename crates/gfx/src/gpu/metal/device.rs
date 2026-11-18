@@ -24,6 +24,7 @@ use parking_lot::{Condvar, Mutex};
 
 use super::{
 	Metal, Obj,
+	archive::Archive,
 	commands::Commands,
 	done::{self, Done},
 	pipeline::{self, Layout, Pipeline, Shader},
@@ -75,8 +76,12 @@ pub(super) struct Shared {
 	/// The MSL version shaders are written in and compiled with.
 	pub(super) msl:          MTLLanguageVersion,
 	pub(super) faults:       Arc<Faults>,
-	/// Command buffers committed and not completed.
-	pub(super) flight:       Flight,
+	/// Command buffers committed and not completed. Apart from the rest,
+	/// so a completion handler lets go of the device before it says the
+	/// buffer completed: once [`Device::wait`] returns, no handler holds
+	/// the device, and dropping its last handle drops it there and then
+	/// (writing its binary archive).
+	pub(super) flight:       Arc<Flight>,
 	/// Command buffers made and not yet completed or dropped.
 	outstanding:             AtomicUsize,
 	failures:                AtomicU64,
@@ -92,6 +97,9 @@ pub(super) struct Shared {
 	pub(super) timestamps:   Option<Retained<ProtocolObject<dyn MTLCounterSet>>>,
 	/// Nanoseconds per GPU timestamp tick.
 	pub(super) tick_ns:      f64,
+	/// Where pipelines are looked up before they compile and kept for the
+	/// next launch, when the app named a folder ([`Archive`]).
+	pub(super) archive:      Option<Arc<Archive>>,
 }
 
 /// The command buffers in flight, which [`Device::wait`] waits out.
@@ -168,6 +176,7 @@ impl Device {
 			let unified = raw.hasUnifiedMemory();
 			let memoryless = family(&raw, MTLGPUFamily::Apple1);
 			let msl = pipeline::newest_msl(&raw);
+			let archive = Archive::open(&raw, msl);
 			let samples = [2, 4, 8]
 				.into_iter()
 				.filter(|&count| raw.supportsTextureSampleCount(count))
@@ -214,7 +223,7 @@ impl Device {
 				memoryless,
 				msl,
 				faults,
-				flight: Flight::default(),
+				flight: Arc::default(),
 				failures: AtomicU64::new(0),
 				hangs: AtomicU64::new(0),
 				outstanding: AtomicUsize::new(0),
@@ -224,6 +233,7 @@ impl Device {
 				depth_states,
 				timestamps,
 				tick_ns,
+				archive,
 			};
 			Ok(Self { shared: Arc::new(shared) })
 		})
@@ -408,6 +418,9 @@ impl backend::Device<Metal> for Device {
 		autoreleasepool(|_| {
 			let shared = &self.shared;
 			shared.flush_uploads();
+			if let Some(archive) = &shared.archive {
+				archive.tick();
+			}
 			// Each is committed once the next is known: the last carries the
 			// present.
 			let mut last = None;

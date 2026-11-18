@@ -131,11 +131,19 @@ pub use usvg;
 /// Keeps what the GPU's API compiles in `dir` between launches.
 ///
 /// That is FXC's bytecode on Direct3D 11 (seconds for the large shaders),
-/// the driver's pipeline cache on Vulkan and its linked programs on OpenGL:
-/// a window's first frame waited for them on every launch. Call before the
-/// device opens; only the first call counts. Give each version of the app
-/// its own folder.
-#[cfg(any(target_os = "linux", target_os = "android", windows))]
+/// the driver's pipeline cache on Vulkan, its linked programs on OpenGL and
+/// a binary archive of the compiled pipelines on Metal: a window's first
+/// frame waited for them on every launch. Call before the device opens;
+/// only the first call counts. Give each version of the app its own folder.
+/// macOS keeps its apps' pipelines itself: an app sets this there only to
+/// test the archive.
+#[cfg(any(
+	target_os = "linux",
+	target_os = "android",
+	windows,
+	target_os = "macos",
+	target_os = "ios"
+))]
 pub fn set_shader_cache(dir: std::path::PathBuf) {
 	gpu::cache::set_dir(dir);
 }

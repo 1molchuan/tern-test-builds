@@ -60,7 +60,13 @@
 //! would be a bug in the renderer rather than a failure of the machine.
 
 pub mod backend;
-#[cfg(any(target_os = "linux", target_os = "android", windows))]
+#[cfg(any(
+	target_os = "linux",
+	target_os = "android",
+	windows,
+	target_os = "macos",
+	target_os = "ios"
+))]
 pub mod cache;
 #[cfg(any(target_os = "linux", target_os = "android", windows, test))]
 mod either;

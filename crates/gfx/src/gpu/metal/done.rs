@@ -52,6 +52,7 @@ pub(super) fn commit(
 		stamp.submitted();
 	}
 	// Called once; the lock only lets the handler take what it settles.
+	let flight = Arc::clone(&shared.flight);
 	let pending = Mutex::new(Some((Arc::clone(shared), done)));
 	let handler = RcBlock::new(move |buffer: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
 		let Some((shared, done)) = pending.lock().take() else {
@@ -69,7 +70,8 @@ pub(super) fn commit(
 		}
 		drop(done.held);
 		shared.release_command_buffer();
-		shared.flight.leave();
+		drop(shared);
+		flight.leave();
 	});
 	// SAFETY: the buffer is not committed yet, and Metal copies the block
 	// (retaining it) and calls it once, with the buffer.
