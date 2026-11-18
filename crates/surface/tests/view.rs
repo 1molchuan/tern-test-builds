@@ -3669,6 +3669,38 @@ fn a_caret_after_a_trailing_newline_draws_on_the_new_line() {
 	assert!((next.x - first.x).abs() < 1.0, "{next:?} does not start its line");
 }
 
+/// The text wraps where it would without a caret: the caret, moved through a
+/// word a line wraps off, neither breaks the word at it nor moves a line.
+#[test]
+fn moving_the_caret_through_a_word_leaves_the_lines_where_they_wrap() {
+	let text = "another idea without needing to train them to emit special tokens etc: you can ask \
+	            the summarizer to summarize + emit rewrites if needed with some replace syntax, \
+	            once that rewrite is hit, we can just roll it back, yknow";
+	let mut pane = Pane::new();
+	pane.app.ui.set_viewport(350.0, 600.0, 1.0);
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": text, "cursor": 0}},
+		]}],
+		["focus", "ed"],
+	]));
+	// Where each drawn line starts (text bytes).
+	let starts = |pane: &mut Pane, cursor: usize| -> Vec<usize> {
+		pane.frame(json!([["set", "ed", {"cursor": cursor}]]));
+		pane.sync();
+		let host = pane
+			.view
+			.host_text(&mut pane.app.ui, true)
+			.expect("published");
+		host.lines.iter().map(|l| l.stops[0].0).collect()
+	};
+	let lines = starts(&mut pane, 0);
+	assert!(lines.len() > 3, "the text wraps: {lines:?}");
+	for cursor in 1..=text.len() {
+		assert_eq!(starts(&mut pane, cursor), lines, "with the caret at {cursor}");
+	}
+}
+
 #[test]
 fn arrows_move_between_the_lines_the_text_is_drawn_on() {
 	// The program wraps its draft at its own cell width; ↑/↓ must follow

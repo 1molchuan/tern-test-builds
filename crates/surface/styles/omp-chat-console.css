@@ -1280,7 +1280,6 @@
 /* a block caret, as a terminal draws it */
 .sf-chat-console .sf-col[data-role^='omp.editor'] .sf-caret {
 	width: var(--sf-cw);
-	margin-right: calc(0px - var(--sf-cw));
 	border-radius: 0;
 	background: var(--t2);
 	opacity: 0.55;
@@ -1288,8 +1287,9 @@
 .sf-chat-console .sf-col[data-role^='omp.editor'] .sf-editor.focused .sf-caret {
 	opacity: 0.8;
 }
-.sf-chat-console .sf-col[data-role^='omp.editor'] .sf-editor.empty .sf-caret {
-	margin-right: var(--sf-cw);
+/* an empty draft's caret takes the first cell: its placeholder or suggestion starts a cell after it */
+.sf-chat-console .sf-col[data-role^='omp.editor'] .sf-editor.empty :is(.sf-ed-ph, .sf-ed-ghost) {
+	margin-left: calc(2 * var(--sf-cw));
 }
 /* tail: ◆ level · ⏎ (esc stop while working) */
 .sf-chat-console [data-role='omp.composer.tail'] {
@@ -2200,7 +2200,6 @@
 	)
 	.sf-caret {
 	width: var(--sf-cw);
-	margin-right: calc(0px - var(--sf-cw));
 	border-radius: 0;
 	background: var(--t2);
 	opacity: 0.45;

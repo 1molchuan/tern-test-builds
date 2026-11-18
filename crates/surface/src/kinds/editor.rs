@@ -18,12 +18,16 @@
 //! DOM: `div.sf-editor|sf-input(role=textbox)[.focused.readonly.empty.code] >
 //! div.sf-ed-scroll > div.sf-ed-text > [span.sf-ed-prompt, runs…,
 //! span.sf-ed-ahead?, [span.sf-ed-preedit, span.sf-caret, span.sf-ed-preedit] |
-//! [span.sf-caret, span.sf-ed-ghost | span.sf-ed-ph], runs…]` +
-//! `span.sf-ed-mode[data-mode]`. A run is bare text or a token span
+//! [span.sf-caret, span.sf-ed-ghost | span.sf-ed-ph], runs…, span.sf-ed-eol?]`,
+//! then `span.sf-ed-mode[data-mode]`. A run is bare text or a token span
 //! ([`crate::text::append`]), inside a `span.tk-*` where the highlighter
-//! colored it; selected runs sit in `span.sf-ed-sel`. The caret
+//! colored it; selected runs sit in `span.sf-ed-sel`; `span.sf-ed-eol` holds
+//! open the empty line a trailing `\n` ends the text on. The caret
 //! is one retained element ([`Mounted::caret`]): it blinks while the node has
-//! the document's focus (steady under reduced motion) and dims otherwise.
+//! the document's focus (steady under reduced motion) and dims otherwise. It
+//! sits among the runs but draws over the text, out of its lines
+//! ([`place_caret`]): a box in a line is a place for the line to break, and
+//! a caret moved through a word would wrap the word at it.
 //! `editor` soft-wraps (`pre-wrap`) and with `maxLines` scrolls inside
 //! itself; `nowrap` clips a long line like a terminal row instead. Its
 //! `gutter` spans draw at each line's start (line numbers, signs) and its
@@ -409,9 +413,9 @@ struct Ed {
 	hold:     Option<Hold>,
 	/// The x (viewport px) a run of ↑/↓ keeps to.
 	goal:     Option<f32>,
-	/// How far the caret is drawn from where it is laid out (px,
-	/// [`place_caret`]).
-	nudge:    [f32; 2],
+	/// Where the caret is drawn: its offset from the text flow's padding
+	/// box (layout px, [`place_caret`]).
+	at:       [f32; 2],
 	/// The IME composition drawn at the caret ([`compose`]).
 	preedit:  Option<Preedit>,
 	/// Typing kept for a program that cannot read input yet.
@@ -2537,11 +2541,23 @@ fn draw<A: 'static>(ui: &mut Ui<A>, flow: NodeId, caret: NodeId, d: &Drawn) {
 			},
 		}
 	}
-	if lined {
+	let virt = lined && {
 		if gutter_pending {
 			draw_gutter(ui, flow, d, line, start);
 		}
-		draw_virt(ui, flow, d, line);
+		draw_virt(ui, flow, d, line)
+	};
+	// A text ending in a line break ends on an empty line, which no line box
+	// holds unless something draws there: the line's virtual text, or the
+	// typing, a composition or ghost at a caret there.
+	let held = virt
+		|| (d.pieces.last() == Some(&Piece::Caret)
+			&& (!d.ahead.is_empty() || d.preedit.is_some() || !d.ghost.is_empty()));
+	if d.text.ends_with('\n') && !held {
+		let eol = ui.create(Tag::Span);
+		ui.add_class(eol, "sf-ed-eol");
+		ui.set_attr(eol, "aria-hidden", "true");
+		ui.append(flow, eol);
 	}
 }
 
@@ -2605,9 +2621,9 @@ fn draw_gutter<A: 'static>(ui: &mut Ui<A>, flow: NodeId, d: &Drawn, line: usize,
 	}
 }
 
-/// Draws a line's end-of-line virtual text.
-fn draw_virt<A: 'static>(ui: &mut Ui<A>, flow: NodeId, d: &Drawn, line: usize) {
-	draw_line_spans(ui, flow, &d.virt, line, "sf-ed-virt");
+/// Draws a line's end-of-line virtual text; whether it has any.
+fn draw_virt<A: 'static>(ui: &mut Ui<A>, flow: NodeId, d: &Drawn, line: usize) -> bool {
+	draw_line_spans(ui, flow, &d.virt, line, "sf-ed-virt").is_some()
 }
 
 /// Appends decorative spans without adding them to the editor's text model.
@@ -2635,39 +2651,9 @@ fn preedit_caret(p: &Preedit) -> usize {
 	segment::floor_char(&p.text, p.cursor.map_or(p.text.len(), |c| c.1))
 }
 
-/// Where the character after the caret is drawn (as [`line_of`]) while
-/// composition `p` draws at it: the first of the composition's part after
-/// the IME caret, else the committed text's at UTF-16 offset `at`. `None`
-/// when nothing follows the caret on its line (the text's end, a hard
-/// break): it stays where it is laid out, after the composition.
-fn composed_next<A: 'static>(
-	ui: &Ui<A>,
-	flow: NodeId,
-	caret: NodeId,
-	p: &Preedit,
-	text: &str,
-	at: usize,
-) -> Option<gfx::Rect> {
-	let after = &p.text[preedit_caret(p)..];
-	if !after.is_empty() {
-		let kids = ui.children(flow);
-		let marked = *kids.get(kids.iter().position(|&n| n == caret)? + 1)?;
-		let run = *ui.children(marked).first()?;
-		let next = segment::next_grapheme(after, 0);
-		let glyph = *ui
-			.text_rects(TextPos::new(run, 0), TextPos::new(run, next))
-			.first()?;
-		return Some(gfx::Rect::new(glyph.x, glyph.y, 0.0, glyph.h));
-	}
-	let b = utf16_to_byte(text, at);
-	if b == text.len() || text[b..].starts_with('\n') {
-		return None;
-	}
-	line_of(ui, &runs(ui, flow, text.len())?, text, b)
-}
-
-/// Reserves a shared gutter column and nudges a caret at a soft wrap.
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+/// Reserves a shared gutter column and puts the caret at its place
+/// ([`place_caret`]).
+pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let ed = m.state::<Ed>();
 	if let Some(flow) = ed.text {
 		let width = cx
@@ -2680,9 +2666,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			.fold(0.0_f32, f32::max);
 		cx.ui.style(flow).set(P::PaddingLeft, cx.st.css(width));
 	}
-	if node.kind() == Kind::Editor {
-		place_caret(cx.ui, ed, cx.st.zoom);
-	}
+	place_caret(cx.ui, ed, cx.st.zoom);
 }
 
 /// Applies program-owned scrolling, otherwise reveals the caret when enabled.
@@ -2788,41 +2772,91 @@ fn line_start_byte(text: &str, line: usize) -> usize {
 	text.len()
 }
 
-/// Draws a caret laid out at a soft wrap (after the trailing space of the
-/// line above, where the break put it) at the start of the line below,
-/// where the character after it is and where ↑/↓ read it; during an IME
-/// composition, the character after it is the composition's or the text's
-/// after it ([`composed_next`]). Anywhere else it draws where it is laid
-/// out. `zoom` is the region's ([`State::zoom`]).
+/// Moves editor `ed`'s caret, drawn out of the text's lines at its flow's
+/// padding-box origin (`input.css`), to its place in the text
+/// ([`caret_place`]), else to the start of the flow's content. `zoom` is
+/// the region's ([`State::zoom`]).
 ///
 /// [`State::zoom`]: crate::view::State::zoom
 fn place_caret<A: 'static>(ui: &mut Ui<A>, ed: &mut Ed, zoom: f32) {
-	let (Some(flow), Some(caret), Some(d)) = (ed.text, ed.caret, &ed.drawn) else {
+	let (Some(flow), Some(caret)) = (ed.text, ed.caret) else {
 		return;
 	};
-	if ui.parent(caret).is_none() {
+	if ui.parent(caret) != Some(flow) {
 		return;
 	}
-	let drawn = ui.rect_now(caret);
-	let laid = [drawn.x - ed.nudge[0], drawn.y - ed.nudge[1]];
-	let at = ed.selection().0;
-	let to = match &d.preedit {
-		Some(p) => composed_next(ui, flow, caret, p, &d.text, at),
-		None => runs(ui, flow, d.text.len())
-			.and_then(|runs| line_of(ui, &runs, &d.text, utf16_to_byte(&d.text, at))),
-	};
-	let nudge = to
-		.filter(|to| (to.y - laid[1]).abs() >= drawn.h * 0.5)
-		.map_or_default(|to| [to.x - laid[0], to.y - laid[1]]);
-	if nudge != ed.nudge {
-		ed.nudge = nudge;
-		if nudge == [0.0; 2] {
-			ui.style(caret).clear(P::Transform);
+	let layout = ui.node(flow).layout();
+	let (border, padding) =
+		([layout.border[3], layout.border[0]], [layout.padding[3], layout.padding[0]]);
+	let [x, y] = caret_place(ui, flow, caret)
+		.and_then(|r| ui.to_local(flow, r.x, r.y))
+		.unwrap_or([border[0] + padding[0], border[1] + padding[1]]);
+	let at = [x - border[0], y - border[1]];
+	if at != ed.at {
+		ed.at = at;
+		ui.style(caret)
+			.set(P::Transform, TransformFn::translate(at[0] / zoom, at[1] / zoom));
+	}
+}
+
+/// Where caret `caret` goes among the text its flow `flow` draws (a
+/// viewport rect spanning its line box): at the start of the text drawn
+/// after it, which a soft wrap there puts on the line below; at the end of
+/// the text drawn before it when only a ghost, a placeholder or a line's
+/// virtual text follows. `None` with no text either side. Text not laid
+/// out (a hidden prompt, Markdown syntax hidden away from the caret) and
+/// the gutters do not count.
+fn caret_place<A: 'static>(ui: &Ui<A>, flow: NodeId, caret: NodeId) -> Option<gfx::Rect> {
+	let kids = ui.children(flow);
+	let at = kids.iter().position(|&n| n == caret)?;
+	texts(ui, &kids[at + 1..], false)
+		.map_while(|(node, _, aside)| (!aside).then_some(node))
+		.find_map(|node| ui.caret_rect(TextPos::new(node, 0)))
+		.or_else(|| {
+			texts(ui, &kids[..at], true)
+				.find_map(|(node, len, _)| ui.caret_rect(TextPos::new(node, len)))
+		})
+}
+
+/// The non-empty text nodes in `nodes` and below, in document order (`rev`:
+/// last first), each with its length and whether it is an aside: a ghost, a
+/// placeholder or a line's virtual text, drawn by the text but none of it.
+/// Gutters and generated content are left out.
+fn texts<'a, A: 'static>(
+	ui: &'a Ui<A>,
+	nodes: &[NodeId],
+	rev: bool,
+) -> impl Iterator<Item = (NodeId, usize, bool)> + 'a {
+	const ASIDES: [&str; 3] = ["sf-ed-ghost", "sf-ed-ph", "sf-ed-virt"];
+	// Popped last first: the next node in order is on top.
+	let push = move |stack: &mut Vec<(NodeId, bool)>, kids: &[NodeId], aside: bool| {
+		let kids = kids.iter().map(|&n| (n, aside));
+		if rev {
+			stack.extend(kids);
 		} else {
-			ui.style(caret)
-				.set(P::Transform, TransformFn::translate(nudge[0] / zoom, nudge[1] / zoom));
+			stack.extend(kids.rev());
 		}
-	}
+	};
+	let mut stack = Vec::new();
+	push(&mut stack, nodes, false);
+	std::iter::from_fn(move || {
+		while let Some((n, aside)) = stack.pop() {
+			let node = ui.node(n);
+			if node.pseudo.is_some() {
+				continue;
+			}
+			match &node.kind {
+				NodeKind::Text(t) if !t.is_empty() => return Some((n, t.len(), aside)),
+				NodeKind::Text(_) => {},
+				NodeKind::Element(_) if ui.has_class(n, "sf-ed-gutter") => {},
+				NodeKind::Element(_) => {
+					let aside = aside || ASIDES.iter().any(|c| ui.has_class(n, c));
+					push(&mut stack, ui.children(n), aside);
+				},
+			}
+		}
+		None
+	})
 }
 
 #[cfg(test)]

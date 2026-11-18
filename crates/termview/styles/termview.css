@@ -340,7 +340,6 @@
 	&.caret-block .sf-ed-text .sf-caret,
 	&.caret-underline .sf-ed-text .sf-caret {
 		width: var(--sf-cw, 0.6em);
-		margin-right: calc(-1 * var(--sf-cw, 0.6em));
 	}
 	&.caret-block .sf-editor.focused .sf-ed-text .sf-caret {
 		opacity: 0.6;
@@ -355,7 +354,6 @@
 	}
 	&.caret-bar .sf-ed-text .sf-caret {
 		width: 2px;
-		margin-right: -2px;
 	}
 	&.caret-steady .sf-editor.focused .sf-caret {
 		animation: none;

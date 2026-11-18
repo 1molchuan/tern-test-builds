@@ -469,7 +469,6 @@
 .sf-col[data-role^='omp.editor'] .sf-editor[data-mode='normal'] .sf-caret,
 .sf-col[data-role^='omp.editor'] .sf-editor[data-mode='visual'] .sf-caret {
 	width: var(--sf-cw, 0.6em);
-	margin-right: calc(0px - var(--sf-cw, 0.6em));
 	border-radius: 2px;
 	opacity: 0.5;
 }

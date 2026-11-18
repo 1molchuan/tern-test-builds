@@ -13,6 +13,13 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- Moving the caret through a draft in the composer no longer rewraps its lines, breaking a word where the caret is
+- A draft ending in an empty line keeps that line wherever the caret is
+
 ## 0.9.28
 
 ### Added

@@ -66,6 +66,8 @@
 }
 .sf-ed-text {
 	position: relative;
+	/* the caret paints under the characters, over the field */
+	isolation: isolate;
 	min-height: var(--sf-lh);
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
@@ -106,6 +108,13 @@
 .sf-ed-virt {
 	color: var(--t4);
 }
+/* holds open the empty line a trailing line break ends the text on */
+.sf-ed-eol {
+	display: inline-block;
+	width: 0;
+	height: var(--sf-lh);
+	vertical-align: top;
+}
 .sf-ed-prompt {
 	color: var(--t3);
 }
@@ -129,13 +138,17 @@
 	border-radius: 2px;
 	background: light-dark(rgb(from var(--accent) r g b/20%), rgb(from var(--accent) r g b/34%));
 }
-/* the caret: a 2px beam that takes no room; blinks while focused, dim otherwise */
+/* the caret: a 2px beam over the text, never a box in its lines (one would be a place for a line to break),
+   that kinds/editor.rs moves to its place; under the characters, as a terminal's block cursor; blinks while
+   focused, dim otherwise */
 .sf-caret {
-	display: inline-block;
+	position: absolute;
+	left: 0;
+	top: 0;
+	z-index: -1;
 	width: 2px;
 	height: var(--sf-lh);
-	margin-right: -2px;
-	vertical-align: top;
+	pointer-events: none;
 	border-radius: 1px;
 	background: var(--tv-cur, var(--accent));
 	opacity: 0.3;
