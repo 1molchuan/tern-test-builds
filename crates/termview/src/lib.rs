@@ -853,6 +853,12 @@ pub struct Grid {
 	/// The input had focus in a focused window at the last [`Grid::tick`]:
 	/// gaining it again restarts the blink.
 	was_live:      bool,
+	/// The cursor's `hollow` and `off` and the root's `caret-idle` classes
+	/// as [`Grid::blink`] last set them: a frame changing none writes none.
+	blink_classes: std::cell::Cell<Option<[bool; 3]>>,
+	/// The dock's caret shape and blink classes as
+	/// [`Grid::style_composer`] last set them.
+	caret_classes: std::cell::Cell<Option<[bool; 6]>>,
 	/// The window has key focus (last [`Grid::tick`]).
 	window:        bool,
 	/// The grid never takes keyboard focus nor reports focus to its
@@ -2085,12 +2091,14 @@ impl Grid {
 			self.spellcheck(ui);
 		}
 		self.field = caret.filter(|_| !composer);
-		self.follow_composer(ui, caret.filter(|_| self.composer));
+		let read = self.follow_composer(ui, caret.filter(|_| self.composer));
 		// Mapped back into the cells' own px: a transform carrying the whole
 		// pane (a picture in picture moving and tilting) leaves it alone, so
 		// the field restyles only when the caret moves.
 		let caret = caret.and_then(|c| {
-			let at = ui.rect(c);
+			// The composer's glide read it already (its gliding class only
+			// hides it).
+			let at = read.unwrap_or_else(|| ui.rect(c));
 			ui.to_local(self.rows_el, at.x, at.y)
 				.map(|[x, y]| [x.round(), y.round()])
 		});
@@ -2107,8 +2115,13 @@ impl Grid {
 	/// Follows the composer's caret element (`None`: no composer has focus)
 	/// for its glide and effects, in `.tv` px. Its box changing starts them
 	/// on the frames that follow; none while the host draws the caret
-	/// ([`Grid::composer_hosted`]).
-	fn follow_composer<A: 'static>(&mut self, ui: &mut Ui<A>, caret: Option<NodeId>) {
+	/// ([`Grid::composer_hosted`]). Returns the caret's viewport rect when
+	/// it read it.
+	fn follow_composer<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		caret: Option<NodeId>,
+	) -> Option<gfx::Rect> {
 		if self.composer_at != caret
 			&& let Some(old) = self.composer_at.filter(|&c| ui.contains(c))
 		{
@@ -2117,14 +2130,14 @@ impl Grid {
 		self.composer_at = caret;
 		self.style_composer(ui);
 		let style = self.options.composer;
-		let at = caret
+		let rect = caret
 			.filter(|_| (style.glide_ms > 0 || style.effects()) && !self.composer_hosted(ui))
-			.and_then(|c| {
-				let r = ui.rect(c);
-				let [x0, y0] = ui.to_local(self.fx_top, r.x, r.y)?;
-				let [x1, y1] = ui.to_local(self.fx_top, r.right(), r.bottom())?;
-				Some(gfx::Rect::new(x0, y0, x1 - x0, y1 - y0))
-			});
+			.map(|c| ui.rect(c));
+		let at = rect.and_then(|r| {
+			let [x0, y0] = ui.to_local(self.fx_top, r.x, r.y)?;
+			let [x1, y1] = ui.to_local(self.fx_top, r.right(), r.bottom())?;
+			Some(gfx::Rect::new(x0, y0, x1 - x0, y1 - y0))
+		});
 		match (caret, at) {
 			(Some(c), Some(to)) => {
 				let now = ui.now;
@@ -2139,6 +2152,7 @@ impl Grid {
 			},
 			_ => self.composer_fx.hide(),
 		}
+		rect
 	}
 
 	/// Whether the host's text interaction draws the composer's caret (its
@@ -2163,17 +2177,23 @@ impl Grid {
 				.composer_at
 				.filter(|&c| ui.contains(c))
 				.and_then(|c| ui.closest(c, ".sf-editor"))
-				.and_then(|e| ui.attr(e, "data-mode")?.text().map(|m| m.into_owned()))
+				.and_then(|e| ui.attr(e, "data-mode")?.text())
 				.is_some_and(|m| m == "normal" || m == "visual");
 		let shape = style.shape.filter(|_| !moded);
-		for (class, on) in [
-			("caret-block", shape.is_some_and(CaretShape::covers)),
-			("caret-soft", shape == Some(CaretShape::Soft)),
-			("caret-bar", shape == Some(CaretShape::Bar)),
-			("caret-underline", shape == Some(CaretShape::Underline)),
-			("caret-steady", !style.blink),
-			("caret-fade", style.blink && style.smooth_blink),
-		] {
+		let classes = [
+			shape.is_some_and(CaretShape::covers),
+			shape == Some(CaretShape::Soft),
+			shape == Some(CaretShape::Bar),
+			shape == Some(CaretShape::Underline),
+			!style.blink,
+			style.blink && style.smooth_blink,
+		];
+		if self.caret_classes.replace(Some(classes)) == Some(classes) {
+			return;
+		}
+		let names =
+			["caret-block", "caret-soft", "caret-bar", "caret-underline", "caret-steady", "caret-fade"];
+		for (class, on) in names.into_iter().zip(classes) {
 			ui.toggle_class(self.dock, class, on);
 		}
 	}
@@ -3965,8 +3985,9 @@ impl Grid {
 					.effects(now, still(self.options.cursor), row, &mut fx.0);
 				(drew, !fx.0.is_empty())
 			});
+		// Effects say nothing the accessibility tree shows.
 		if drew || draws {
-			ui.mark_paint(self.fx);
+			ui.mark_repaint(self.fx);
 		}
 		// The composer's caret: while it glides, a stand-in on its way over
 		// the dock and the caret itself hidden. A caret the host draws
@@ -4006,7 +4027,7 @@ impl Grid {
 			ui.toggle_class(c, "tv-gliding", mid.is_some());
 		}
 		if drew_top || draws_top {
-			ui.mark_paint(self.fx_top);
+			ui.mark_repaint(self.fx_top);
 		}
 		self.travel.gliding() || draws || self.composer_fx.gliding() || draws_top
 	}
@@ -4157,19 +4178,23 @@ impl Grid {
 		let next = start + BLINK_MS;
 		let stop = self.epoch + CARET_BLINK_TIMEOUT_MS;
 		let cursor_off = odd && start < stop;
-		ui.toggle_class(self.cursor, "hollow", !focused);
-		ui.toggle_class(self.cursor, "off", live && self.blinks && cursor_off);
+		let idle = live && ui.now >= stop;
+		let classes = [!focused, live && self.blinks && cursor_off, idle];
+		if self.blink_classes.replace(Some(classes)) != Some(classes) {
+			ui.toggle_class(self.cursor, "hollow", classes[0]);
+			ui.toggle_class(self.cursor, "off", classes[1]);
+			ui.toggle_class(self.root, "caret-idle", classes[2]);
+		}
 		let blink_off = live && odd && self.blinking;
 		let blinked = ui
 			.painted_mut::<Cells>(self.rows_el)
 			.is_some_and(|mut cells| {
 				std::mem::replace(&mut cells.frame.blink_off, blink_off) != blink_off
 			});
+		// Blinking text changes nothing the accessibility tree shows.
 		if blinked {
-			ui.mark_paint(self.rows_el);
+			ui.mark_repaint(self.rows_el);
 		}
-		let idle = live && ui.now >= stop;
-		ui.toggle_class(self.root, "caret-idle", idle);
 		if live {
 			if self.blinking || (self.blinks && (cursor_off || next < stop)) {
 				ui.wake_at(next);

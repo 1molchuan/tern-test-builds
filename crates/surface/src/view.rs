@@ -115,7 +115,7 @@ use stencil_ui::{
 };
 
 use crate::{
-	clock::{Rate, Timer},
+	clock::{Rate, Timers},
 	find::{self, Hit},
 	fold,
 	kinds::{
@@ -1288,10 +1288,11 @@ pub struct State {
 	/// The program stylesheets installed, in cascade order: each name and a
 	/// hash of its CSS.
 	sheets:                 Vec<(String, u64)>,
-	/// Mounted `elapsed` timers: element and clock.
-	pub timers:             FxHashMap<String, (NodeId, Timer)>,
-	/// Mounted `rate` values: element, easing and unit.
-	pub rates:              FxHashMap<String, (NodeId, Rate, String)>,
+	/// Mounted running `elapsed` timers: element and clock.
+	pub timers:             Timers,
+	/// Mounted `rate` values: element, easing, unit and whether the text
+	/// of its settled value is written (a tick then skips it).
+	pub rates:              FxHashMap<String, (NodeId, Rate, String, bool)>,
 	/// Streaming `md` nodes typing out, by id ([`kinds::md::pace`]).
 	pub(crate) typing:      FxHashMap<String, kinds::md::Typing>,
 	/// The `web` nodes' pages: which are live, which has the keyboard
@@ -2280,7 +2281,7 @@ impl View {
 			scope,
 			sheets_version: 0,
 			sheets: Vec::new(),
-			timers: FxHashMap::default(),
+			timers: Timers::default(),
 			rates: FxHashMap::default(),
 			typing: FxHashMap::default(),
 			webs: kinds::web::Webs::default(),
@@ -2897,28 +2898,28 @@ impl View {
 
 	/// [`View::tick`], panics unguarded.
 	fn tick_now<A: 'static>(&self, ui: &mut Ui<A>, now: f64) -> Option<f64> {
-		let mut st = self.st.borrow_mut();
-		let mut next: Option<f64> = reap(ui, &mut st, now);
+		let mut guard = self.st.borrow_mut();
+		let st = &mut *guard;
+		let mut next: Option<f64> = reap(ui, st, now);
 		let mut due = |t: f64| next = Some(next.map_or(t, |n| n.min(t)));
 		if ui.items_pending(st.regions[0]) || st.fill.is_some() || !st.refit.is_empty() {
 			due(now);
 		}
-		for (el, timer) in st.timers.values() {
-			let text = timer.text(now);
-			if ui.text_content(*el) != text {
-				ui.toggle_class(*el, "sf-fast", timer.fast(now));
-				ui.set_text(*el, &text);
-			}
-			if let Some(t) = timer.due(now) {
-				due(t);
-			}
+		if let Some(t) = st.timers.tick(ui, now) {
+			due(t);
 		}
-		for (el, rate, unit) in st.rates.values() {
+		for (el, rate, unit, settled) in st.rates.values_mut() {
+			// A settled rate's text is its target's, written once.
+			let moving = rate.moving(now);
+			if !moving && *settled {
+				continue;
+			}
 			let text = crate::clock::rate_text(rate.value(now), unit);
 			if ui.text_content(*el) != text {
 				ui.set_text(*el, &text);
 			}
-			if rate.moving(now) {
+			*settled = !moving;
+			if moving {
 				due(now + 16.0);
 			}
 		}
@@ -2930,7 +2931,7 @@ impl View {
 				due(t);
 			}
 		}
-		if let Some(t) = crate::hovercard::tick(ui, &mut st, now) {
+		if let Some(t) = crate::hovercard::tick(ui, st, now) {
 			due(t);
 		}
 		next
@@ -5561,7 +5562,6 @@ fn paced<A: HasUi>(cx: &mut Cx<'_, A>, wanted: Range<usize>) -> Range<usize> {
 		fill.frame = now;
 		fill.left = FILL_BLOCKS;
 	}
-	let held = mounted.start.max(wanted.start)..mounted.end.min(wanted.end);
 	let (mut lo, mut hi) = if held.is_empty() {
 		let seed = fill.seed.clamp(wanted.start, wanted.end);
 		(seed, seed)
@@ -5595,6 +5595,7 @@ fn end_fill<A: HasUi>(cx: &mut Cx<'_, A>) {
 		return;
 	}
 	cx.st.fill = None;
+	tracing::debug!(sf = cx.st.sf, blocks = cx.ui.mounted_items(main).len(), "paced fill ended");
 	cx.ui.remove_class(main, "sf-filling");
 	if !cx.env.visible || cx.ui.reduced_motion || cx.ui.has_class(main, "sf-still") {
 		return;

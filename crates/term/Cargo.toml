@@ -17,6 +17,8 @@ required-features = ["bench"]
 [dependencies]
 flume.workspace = true
 bytemuck.workspace = true
+# The surface documents' node indexes (`surface::doc`).
+foldhash.workspace = true
 lz4_flex.workspace = true
 # The parser's scan for the end of OSC/DCS/APC strings.
 memchr.workspace = true

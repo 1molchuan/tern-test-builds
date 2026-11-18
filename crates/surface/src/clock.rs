@@ -10,6 +10,15 @@
 //! (`Node::age_at`, `Node::nested_age_at`), so redraws, daemon replay and
 //! late mounting stay exact. A negative age is a countdown ending that many
 //! milliseconds after it arrived.
+//!
+//! A view's timers ([`Timers`]) are formatted only when their text can
+//! change: the step a timer shows (its value in whole periods) is kept per
+//! element, and a tick before the earliest [`Timer::due`] does nothing.
+
+use std::ops::{Deref, DerefMut};
+
+use rustc_hash::FxHashMap;
+use stencil_ui::{NodeId, Ui};
 
 /// How an `elapsed` timer reads.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -130,6 +139,17 @@ impl Timer {
 		period(self.value(now).max(0.0), self.format) < 1000.0
 	}
 
+	/// The step shown at `now`: the period the text changes by (its bits)
+	/// and the value in whole periods. The text is a function of the step:
+	/// equal steps read the same.
+	fn step(&self, now: f64) -> (u64, i64) {
+		let value = self.value(now);
+		let period = period(value.max(0.0), self.format);
+		#[expect(clippy::cast_possible_truncation, reason = "whole periods of ms ages")]
+		let index = (value / period).floor() as i64;
+		(period.to_bits(), index)
+	}
+
 	/// When the text next changes after `now`, `None` when it never does
 	/// (stopped, or a finished countdown).
 	pub fn due(&self, now: f64) -> Option<f64> {
@@ -148,6 +168,92 @@ impl Timer {
 			period - into
 		};
 		Some(now + wait)
+	}
+}
+
+/// What a tick last wrote to a timer's element.
+struct Shown {
+	/// The step it showed ([`Timer::step`]).
+	step: (u64, i64),
+	/// The text written.
+	text: String,
+}
+
+/// A view's mounted `elapsed` timers by node id: element and clock
+/// ([`crate::View::tick`] advances them).
+///
+/// A tick formats a timer only once the step it shows moved, and writes it
+/// only when the text changed; before the earliest [`Timer::due`] it does
+/// nothing at all. Any mutable access (mounting, retiming or dropping a
+/// timer) forgets both, so the next tick checks every timer against its
+/// element's text again.
+#[derive(Default)]
+pub struct Timers {
+	/// The timers.
+	map:       FxHashMap<String, (NodeId, Timer)>,
+	/// What the last ticks wrote, by element.
+	shown:     FxHashMap<NodeId, Shown>,
+	/// No text changes before this document time (infinite: none ever);
+	/// `None` until a tick finds it.
+	next:      Option<f64>,
+	/// Texts formatted by [`Self::tick`].
+	#[cfg(test)]
+	formatted: usize,
+}
+
+impl Deref for Timers {
+	type Target = FxHashMap<String, (NodeId, Timer)>;
+
+	fn deref(&self) -> &Self::Target {
+		&self.map
+	}
+}
+
+impl DerefMut for Timers {
+	/// Mutable access may change any timer: the next tick checks them all.
+	fn deref_mut(&mut self) -> &mut Self::Target {
+		self.shown.clear();
+		self.next = None;
+		&mut self.map
+	}
+}
+
+impl Timers {
+	/// Writes each timer's text at `now` where it changed (and its
+	/// `sf-fast` class with it); returns when a text next changes, `None`
+	/// when none ever does.
+	pub(crate) fn tick<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) -> Option<f64> {
+		if let Some(next) = self.next
+			&& now < next
+		{
+			return next.is_finite().then_some(next);
+		}
+		let mut next = f64::INFINITY;
+		for (el, timer) in self.map.values() {
+			let step = timer.step(now);
+			let seen = self.shown.get(el);
+			if seen.is_none_or(|s| s.step != step) {
+				#[cfg(test)]
+				{
+					self.formatted += 1;
+				}
+				let text = timer.text(now);
+				let same = match seen {
+					Some(s) => s.text == text,
+					None => ui.text_content(*el) == text,
+				};
+				if !same {
+					ui.toggle_class(*el, "sf-fast", timer.fast(now));
+					ui.set_text(*el, &text);
+				}
+				self.shown.insert(*el, Shown { step, text });
+			}
+			if let Some(t) = timer.due(now) {
+				next = next.min(t);
+			}
+		}
+		self.next = Some(next);
+		next.is_finite().then_some(next)
 	}
 }
 
@@ -264,6 +370,36 @@ mod tests {
 			t.due(30_500.0)
 				.is_some_and(|d| d > 30_500.0 && d <= 31_000.0)
 		);
+	}
+
+	#[test]
+	fn a_running_timer_is_formatted_at_its_change_rate_not_per_frame() {
+		let mut ui = Ui::<()>::new();
+		let el = ui.create(stencil_ui::Tag::Span);
+		let body = ui.body();
+		ui.append(body, el);
+		let mut timers = Timers::default();
+		timers.insert("t".into(), (el, Timer::new(0.0, 0.0, None, Format::Short)));
+		let mut wakes = Vec::new();
+		// 63 frames at 60 Hz over 992 ms: the tenths change 9 times.
+		for frame in 0..63 {
+			let now = f64::from(frame) * 16.0;
+			wakes.push(timers.tick(&mut ui, now));
+		}
+		assert_eq!(timers.formatted, 10, "the first tick and one per tenth");
+		assert_eq!(ui.text_content(el), "0.9s");
+		assert_eq!(wakes[0], Some(100.0), "the next tenth wakes the view");
+		assert_eq!(wakes[62], Some(1000.0));
+		// Mounting another timer checks them all again, once.
+		let stopped = ui.create(stencil_ui::Tag::Span);
+		ui.append(body, stopped);
+		let timer = Timer::new(992.0, 0.0, Some(1840.0), Format::Short);
+		timers.insert("u".into(), (stopped, timer));
+		assert_eq!(timers.tick(&mut ui, 992.0), Some(1000.0));
+		assert_eq!(ui.text_content(stopped), "1.8s");
+		assert_eq!(timers.formatted, 12);
+		timers.tick(&mut ui, 1000.0);
+		assert_eq!(timers.formatted, 13, "the stopped timer is not formatted again");
 	}
 
 	#[test]

@@ -139,7 +139,12 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				cx.ui.set_text(m.el, &text);
 			}
 			cx.ui.set_attr(m.el, "role", "timer");
-			cx.st.timers.insert(node.id().to_owned(), (m.el, timer));
+			// A stopped timer's text never changes: written here, never ticked.
+			if timer.stopped.is_some() {
+				cx.st.timers.remove(node.id());
+			} else {
+				cx.st.timers.insert(node.id().to_owned(), (m.el, timer));
+			}
 		},
 		Kind::Progress => progress(cx.ui, p, m),
 		Kind::Rate => {
@@ -147,7 +152,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			let unit = p.str("unit").unwrap_or_default().to_owned();
 			let now = cx.env.now;
 			let rate = match cx.st.rates.get(node.id()) {
-				Some((_, rate, _)) if !pass.first => {
+				Some((_, rate, ..)) if !pass.first => {
 					let mut rate = *rate;
 					rate.retarget(value, now);
 					rate
@@ -158,7 +163,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			if cx.ui.text_content(m.el) != text {
 				cx.ui.set_text(m.el, &text);
 			}
-			cx.st.rates.insert(node.id().to_owned(), (m.el, rate, unit));
+			cx.st.rates.insert(node.id().to_owned(), (m.el, rate, unit, false));
 		},
 		_ => {},
 	}

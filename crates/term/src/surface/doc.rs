@@ -449,6 +449,10 @@ pub struct ScrollRequest {
 	pub steps:  u64,
 }
 
+/// A node index by id. Views look up every child of the nodes they list on
+/// every streamed frame, so ids hash with foldhash rather than SipHash.
+type Index = HashMap<Arc<str>, Node, foldhash::fast::RandomState>;
+
 /// A surface document: the root (id = the surface's wire id, kind `col`)
 /// plus an id index.
 #[derive(Clone, Debug)]
@@ -456,9 +460,9 @@ pub struct Document {
 	/// The root's id.
 	root:      Arc<str>,
 	/// Every node by id.
-	nodes:     HashMap<Arc<str>, Node>,
+	nodes:     Index,
 	/// Every card node by id (see the module docs).
-	cards:     HashMap<Arc<str>, Node>,
+	cards:     Index,
 	/// The focused node.
 	focus:     Option<Arc<str>>,
 	/// Whether a `suspend` op is in force.
@@ -499,12 +503,12 @@ impl Document {
 		};
 		node.weight = weight_of(&node);
 		let weight = node.weight;
-		let mut nodes = HashMap::new();
+		let mut nodes = Index::default();
 		nodes.insert(Arc::clone(&root), node);
 		Self {
 			root,
 			nodes,
-			cards: HashMap::new(),
+			cards: Index::default(),
 			focus: None,
 			suspended: false,
 			stamp: 1,

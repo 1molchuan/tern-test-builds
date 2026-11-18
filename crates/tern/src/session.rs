@@ -39,6 +39,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
+	cell::RefCell,
 	collections::{HashMap, VecDeque},
 	num::NonZeroU32,
 	path::{Path, PathBuf},
@@ -337,6 +338,69 @@ pub struct Pane {
 	/// Its program exiting with status 0 ends its whole session (`tern new
 	/// … --end-on-success`); the structure keeps it.
 	pub end_on_success:      bool,
+	/// Whether `title` only names `cwd` ([`echoes_dir`]) as last worked out,
+	/// with what it was worked out from: it reads the home directory and
+	/// this machine's name, which a frame asking every pane's label must
+	/// not do again while title and directory hold.
+	echo:                    RefCell<Option<Echo>>,
+	/// What the views outside its surface views last saw of its program's
+	/// surfaces ([`Session::poll`]).
+	surface_facts:           Option<SurfaceFacts>,
+}
+
+/// What views other than a pane's surface views read of its program's
+/// surfaces: the live surface, its title (the pane's label), the program's
+/// name, whether it listens and whether it speaks omp. A surface frame
+/// changing none of them changes only the pane's screen ([`Session::poll`]).
+#[derive(Debug, PartialEq, Eq)]
+struct SurfaceFacts {
+	/// The live surface.
+	live:      Option<stencil_term::SurfaceId>,
+	/// Its title.
+	title:     Option<String>,
+	/// The program's name.
+	app:       Option<String>,
+	/// The program listens.
+	listening: bool,
+	/// The live surface speaks omp.
+	omp:       bool,
+}
+
+impl SurfaceFacts {
+	/// What `surfaces` show now.
+	fn of(surfaces: &stencil_term::Surfaces) -> Self {
+		let live = surfaces.live();
+		Self {
+			live:      live.map(stencil_term::Surface::key),
+			title:     live.and_then(stencil_term::Surface::title).map(str::to_owned),
+			app:       surfaces.app().map(str::to_owned),
+			listening: surfaces.listening(),
+			omp:       live.is_some_and(stencil_term::Surface::speaks_omp),
+		}
+	}
+
+	/// Whether `surfaces` still show these, without allocating.
+	fn holds(&self, surfaces: &stencil_term::Surfaces) -> bool {
+		let live = surfaces.live();
+		self.live == live.map(stencil_term::Surface::key)
+			&& self.title.as_deref() == live.and_then(stencil_term::Surface::title)
+			&& self.app.as_deref() == surfaces.app()
+			&& self.listening == surfaces.listening()
+			&& self.omp == live.is_some_and(stencil_term::Surface::speaks_omp)
+	}
+}
+
+/// A [`Pane::program_title`] verdict on whether a title only names the
+/// pane's directory, and the fields it read.
+struct Echo {
+	/// The title.
+	title:    String,
+	/// The directory.
+	cwd:      PathBuf,
+	/// The host that reported the directory.
+	cwd_host: Option<String>,
+	/// The title only names the directory.
+	echoes:   bool,
 }
 
 impl Pane {
@@ -376,6 +440,8 @@ impl Pane {
 			plugin: None,
 			tmux: None,
 			end_on_success: false,
+			echo: RefCell::new(None),
+			surface_facts: None,
 		}
 	}
 
@@ -636,12 +702,31 @@ impl Pane {
 		// The machine `cwd` is on: the host that reported it, else this one
 		// (a remote host's pane, whose machine the pane doesn't know, takes
 		// any).
-		let here = hosts::on_this_machine(hosts::host_of(self.id));
-		let names_cwd_host = |name: &str| match self.cwd_host.as_deref() {
-			Some(host) => hosts::same_host(name, host),
-			None => !here || hosts::names_this_machine(name),
+		if title.is_empty() {
+			return None;
+		}
+		let mut echo = self.echo.borrow_mut();
+		let echoes = match &*echo {
+			Some(e) if e.title == self.title && e.cwd == self.cwd && e.cwd_host == self.cwd_host => {
+				e.echoes
+			},
+			_ => {
+				let here = hosts::on_this_machine(hosts::host_of(self.id));
+				let names_cwd_host = |name: &str| match self.cwd_host.as_deref() {
+					Some(host) => hosts::same_host(name, host),
+					None => !here || hosts::names_this_machine(name),
+				};
+				let echoes = echoes_dir(title, &self.cwd, names_cwd_host);
+				*echo = Some(Echo {
+					title: self.title.clone(),
+					cwd: self.cwd.clone(),
+					cwd_host: self.cwd_host.clone(),
+					echoes,
+				});
+				echoes
+			},
 		};
-		(!title.is_empty() && !echoes_dir(title, &self.cwd, names_cwd_host)).then_some(title)
+		(!echoes).then_some(title)
 	}
 
 	/// Whether the pane shows an omp chat: its program's live surface speaks
@@ -4452,11 +4537,21 @@ impl Session {
 			let listened = term.screen().surfaces().listening();
 			screens |= term.pump();
 			let events = term.events();
-			changed |= !events.is_empty();
 			let seen = focus == Some(pane.id);
 			#[cfg(not(target_arch = "wasm32"))]
 			let local = hosts::on_this_machine(hosts::host_of(pane.id));
+			// A streamed surface frame (not the command's first surface) is
+			// the pane's screen alone unless it changed what other views
+			// read of the surfaces (below); every other event is state.
+			let mut streamed = false;
 			for event in events {
+				if matches!(event, Event::SurfaceChanged(_))
+					&& (pane.surfaced || !term.screen().surfaces().listening())
+				{
+					streamed = true;
+					continue;
+				}
+				changed = true;
 				match event {
 					Event::Bell => {
 						pane.bells += 1;
@@ -4703,6 +4798,15 @@ impl Session {
 					},
 					Event::MediaNamed(named) => self.named_media.push((pane.id, named)),
 					_ => {},
+				}
+			}
+			if streamed {
+				let surfaces = term.screen().surfaces();
+				if pane.surface_facts.as_ref().is_some_and(|f| f.holds(surfaces)) {
+					screens = true;
+				} else {
+					pane.surface_facts = Some(SurfaceFacts::of(surfaces));
+					changed = true;
 				}
 			}
 			if let Some(status) = term.exit_status() {
@@ -5947,6 +6051,47 @@ pub(crate) mod tests {
 		assert_eq!(play(&mut s, &exit), "tmp");
 		assert_eq!(play(&mut s, preexec), "bun cli.ts");
 		assert_eq!(play(&mut s, &open("s:2")), "omp");
+	}
+
+	#[test]
+	fn a_streamed_surface_frame_changes_the_pane_screen_not_the_session() {
+		let mut s = session();
+		let id = s.focus_id().expect("a pane");
+		let inbox = stencil_term::Inbox::new();
+		let screen = stencil_term::Screen::with_config(
+			80,
+			24,
+			profile::config(
+				stencil_term::Theme::default(),
+				profile::SCROLLBACK_LINES,
+				Arc::new(stencil_lens::Registry::default()),
+			),
+		);
+		s.pane_mut(id).expect("the pane").term =
+			Some(Terminal::remote(screen, Box::new(Played), &inbox));
+		let play = |s: &mut Session, output: &str| {
+			inbox.push(output.as_bytes());
+			s.poll()
+		};
+		let tsp = |verb: &str, body: serde_json::Value| format!("\x1b_tsp;{verb};{body}\x1b\\");
+		let frame = |seq: u64, ops: serde_json::Value| {
+			tsp("f", serde_json::json!({"sf": "s:1", "s": seq, "ops": ops}))
+		};
+		play(&mut s, "\x1b]133;C;cmdline=omp\x07");
+		let open = tsp("o", serde_json::json!({"id": "s:1", "mode": "inline", "title": "omp"}));
+		assert_eq!(play(&mut s, &open), Polled::State, "the command's first surface");
+		let add = serde_json::json!([["add", "main", "s:1", null,
+			{"id": "main", "k": "col", "c": [{"id": "t", "k": "text", "p": {"text": "a"}}]}]]);
+		assert_eq!(play(&mut s, &frame(1, add)), Polled::State, "what the views read is noted");
+		let version = s.version;
+		let set = |text: &str| serde_json::json!([["set", "t", {"text": text}]]);
+		for (seq, text) in [(2, "b"), (3, "c")] {
+			assert_eq!(play(&mut s, &frame(seq, set(text))), Polled::Screens, "frame {seq}");
+		}
+		assert_eq!(s.version, version, "a streamed frame publishes nothing");
+		// Another event in the same poll is state.
+		let rang = format!("{}\x07", frame(4, set("d")));
+		assert_eq!(play(&mut s, &rang), Polled::State);
 	}
 
 	#[test]

@@ -312,28 +312,27 @@ pub(super) fn tick(doc: &mut Document) {
 		doc.input.tooltip = None;
 		return;
 	};
-	let Some(text) = source(doc, anchor).map(|(_, text)| text.into_owned()) else {
+	let Some((_, text)) = source(doc, anchor) else {
 		doc.input.tooltip = None;
 		return;
 	};
+	// The same text stays put; new text on the same element (a terminal's
+	// next link under the pointer) moves to where the pointer is now. Only
+	// a new or moved tooltip reads where its element is (which lays out).
+	if doc
+		.input
+		.tooltip
+		.as_ref()
+		.is_some_and(|tip| tip.anchor == anchor && tip.text == *text)
+	{
+		return;
+	}
+	let text = text.into_owned();
 	let rect = doc.rect(anchor);
 	let pointer = doc
 		.input
 		.pointer
 		.unwrap_or([rect.x + rect.w / 2.0, rect.y + rect.h / 2.0]);
-	// The same text stays put; new text on the same element (a terminal's
-	// next link under the pointer) moves to where the pointer is now.
-	if let Some(tip) = doc
-		.input
-		.tooltip
-		.as_mut()
-		.filter(|tip| tip.anchor == anchor)
-	{
-		if tip.text != text {
-			*tip = Tooltip { text, anchor, rect, pointer };
-		}
-		return;
-	}
 	doc.input.tooltip = Some(Tooltip { text, anchor, rect, pointer });
 }
 

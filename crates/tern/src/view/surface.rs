@@ -154,6 +154,11 @@ pub struct Views {
 	/// Whether omp works on a turn ([`working`]), as last found for this
 	/// surface with its dock at this subtree stamp ([`Views::works`]).
 	working: Option<((SurfaceId, Option<u64>), bool)>,
+	/// The live inline view's floor, bare row and slot ([`Views::sync`]) as
+	/// last read, with the surface, its document version and the UI
+	/// document's structure generation they were read at: they move only
+	/// with the DOM.
+	docked:  Option<((SurfaceId, u64, u64), [Option<NodeId>; 3])>,
 }
 
 /// What a pane's views need from the window this frame.
@@ -728,10 +733,19 @@ impl Views {
 			let drawn = m.view.sync(ui, surface, &env);
 			// The live inline surface's composer floors the pane's dock.
 			if tail == Some(key) {
-				floor = m.view.floor(ui, surface);
-				bare = floor.and_then(|f| m.view.bare(ui, f));
-				// An empty chat's composer waits in the pane's middle.
-				slot = m.view.slot(ui);
+				let at = (key, surface.doc().version(), ui.structure_generation());
+				let parts = match self.docked {
+					Some((seen, parts)) if seen == at => parts,
+					_ => {
+						let floor = m.view.floor(ui, surface);
+						let bare = floor.and_then(|f| m.view.bare(ui, f));
+						// An empty chat's composer waits in the pane's middle.
+						let parts = [floor, bare, m.view.slot(ui)];
+						self.docked = Some((at, parts));
+						parts
+					},
+				};
+				[floor, bare, slot] = parts;
 			}
 			m.remark |= drawn;
 			changed |= drawn;
