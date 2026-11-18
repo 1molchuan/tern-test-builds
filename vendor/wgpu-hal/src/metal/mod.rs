@@ -53,15 +53,17 @@ use objc2_metal::{
     MTLComputeCommandEncoder, MTLComputePipelineState, MTLCounterSampleBuffer, MTLCullMode,
     MTLDepthClipMode, MTLDepthStencilState, MTLDevice, MTLDrawable, MTLIndexType,
     MTLLanguageVersion, MTLLibrary, MTLPrimitiveType, MTLReadWriteTextureTier,
-    MTLRenderCommandEncoder, MTLRenderPipelineState, MTLRenderStages, MTLResource,
+    MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderPipelineState, MTLRenderStages,
+    MTLResource,
     MTLResourceUsage, MTLSamplerState, MTLSharedEvent, MTLSize, MTLTexture, MTLTextureType,
     MTLTriangleFillMode, MTLWinding,
 };
 use objc2_quartz_core::CAMetalLayer;
 use parking_lot::{Condvar, Mutex, RwLock};
 
-// stencil patch: how many command buffers failed or hung the GPU (see `fault`).
-pub use fault::{command_buffer_failures, command_buffer_hangs};
+// stencil patch: how many command buffers were committed, and failed or hung
+// the GPU (see `fault`).
+pub use fault::{command_buffer_failures, command_buffer_hangs, committed_command_buffers};
 // stencil patch: one command buffer for the consecutive passes of an encoder.
 pub use command::share_pass_command_buffers;
 
@@ -670,6 +672,32 @@ pub struct SurfaceTexture {
     // window resizing.
     drawable: Retained<ProtocolObject<dyn MTLDrawable>>,
     present_with_transaction: bool,
+    // stencil patch: the command buffer of the submit that presents the
+    // drawable (`present_on_submit`), for `Queue::present`.
+    submitted: Mutex<Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>>,
+}
+
+std::thread_local! {
+    /// stencil patch: whether submits made on this thread present the surface
+    /// textures they render to (`present_on_submit`).
+    static PRESENT_ON_SUBMIT: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+/// stencil patch: turns presenting from `Queue::submit` on or off for the
+/// submits this thread makes from now on, and returns what it was. Off by
+/// default.
+///
+/// A frame presented through wgpu takes two command buffers at least: its
+/// passes, and one `Queue::present` creates and commits just to present the
+/// drawable. While this is on, a submit presents every surface texture its
+/// command buffers render to from its last command buffer (the one the
+/// submission's fence signals on), and `Queue::present` then commits nothing.
+/// A drawable of a layer presenting with its Core Animation transaction is
+/// presented by `Queue::present`, once that command buffer is scheduled. Turn
+/// it on only around the submit that renders a surface texture last, before
+/// it is presented.
+pub fn present_on_submit(on: bool) -> bool {
+    PRESENT_ON_SUBMIT.replace(on)
 }
 
 impl crate::DynSurfaceTexture for SurfaceTexture {}
@@ -695,7 +723,7 @@ impl crate::Queue for Queue {
     unsafe fn submit(
         &self,
         command_buffers: &[&CommandBuffer],
-        _surface_textures: &[&SurfaceTexture],
+        surface_textures: &[&SurfaceTexture],
         (signal_fence, signal_value): (&Fence, crate::FenceValue),
     ) -> Result<(), crate::DeviceError> {
         autoreleasepool(|_| {
@@ -795,6 +823,20 @@ impl crate::Queue for Queue {
                     }
                 }
 
+                // stencil patch: the last command buffer presents what the
+                // submission rendered (`present_on_submit`), once each.
+                if PRESENT_ON_SUBMIT.get() {
+                    for texture in surface_textures {
+                        let mut submitted = texture.submitted.lock();
+                        if submitted.is_none() {
+                            if !texture.present_with_transaction {
+                                raw.presentDrawable(&texture.drawable);
+                            }
+                            *submitted = Some(raw.clone());
+                        }
+                    }
+                }
+
                 // only return an extra one if it's extra
                 match last {
                     Some(_) => None,
@@ -836,6 +878,18 @@ impl crate::Queue for Queue {
         texture: SurfaceTexture,
     ) -> Result<(), crate::SurfaceError> {
         surface.presented.store(true, atomic::Ordering::Relaxed); // stencil patch
+        // stencil patch: the submit that rendered it presents it
+        // (`present_on_submit`); one with the transaction once scheduled.
+        let submitted = texture.submitted.lock().take();
+        if let Some(command_buffer) = submitted {
+            if texture.present_with_transaction {
+                autoreleasepool(|_| {
+                    command_buffer.waitUntilScheduled();
+                    texture.drawable.present();
+                });
+            }
+            return Ok(());
+        }
         autoreleasepool(|_| {
             // We do not bother adjusting `command_buffer_created_not_submitted`
             // because we immediately commit this buffer.
@@ -1444,6 +1498,9 @@ pub struct CommandEncoder {
     deferred_cmd_buf: Option<DeferredCommandBuffer>,
     // stencil patch: the command buffer consecutive passes share.
     sharing: Sharing,
+    // stencil patch: the descriptor every render pass of the encoder begins
+    // from, emptied of its resources after each (`begin_render_pass`).
+    render_pass: Option<Retained<MTLRenderPassDescriptor>>,
     state: CommandState,
     temp: Temp,
     counters: Arc<wgt::HalCounters>,

@@ -34,7 +34,7 @@ pub struct FrameTimings {
 	/// Encoding the root canvas's passes and the drawable pass, finishing the
 	/// frame's command buffer (the fragment canvases encoded on the caller's
 	/// thread included) and submitting every command buffer (wall time). A frame
-	/// shown ahead (Android) is finished and submitted on the renderer's
+	/// shown ahead (Android, macOS) is finished and submitted on the renderer's
 	/// courier thread, which this leaves out.
 	pub encode_ms:    f64,
 	/// `present` (includes the Core Animation commit during live resize).

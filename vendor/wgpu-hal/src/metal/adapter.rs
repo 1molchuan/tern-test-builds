@@ -555,6 +555,11 @@ impl crate::Adapter for super::Adapter {
         wgt::TextureUses::INCLUSIVE
             | wgt::TextureUses::COLOR_TARGET
             | wgt::TextureUses::DEPTH_STENCIL_WRITE
+            // stencil patch: barriers encode nothing on Metal, so a surface
+            // texture rendered to and moved to PRESENT by its submit takes no
+            // PRESENT -> PRESENT transition at present, which made wgpu-core
+            // submit (and commit a command buffer for) nothing but that.
+            | wgt::TextureUses::PRESENT
     }
 }
 

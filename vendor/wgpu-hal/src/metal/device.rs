@@ -775,6 +775,7 @@ impl crate::Device for super::Device {
             raw_cmd_buf: None,
             deferred_cmd_buf: None, // stencil patch
             sharing: super::Sharing::default(), // stencil patch
+            render_pass: None,                  // stencil patch
             state: super::CommandState::default(),
             temp: super::Temp::default(),
             counters: Arc::clone(&self.counters),

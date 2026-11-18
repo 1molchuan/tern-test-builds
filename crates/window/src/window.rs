@@ -582,8 +582,9 @@ pub fn follow_preferences<D: Doc>(doc: &mut D, system: Preferences, before: Opti
 	ui.set_preferences(now);
 }
 
-/// Whether presenting also needs to draw the current scene. Mobile hosts
-/// with a drawable ready can render directly to it.
+/// Whether presenting also needs to draw the current scene. Apple and
+/// Android hosts with a drawable ready render the frame as they present it,
+/// all of it in one submission.
 #[derive(Clone, Copy)]
 enum FrameSource {
 	Drawn,
@@ -2046,7 +2047,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				if forced || web {
 					self.renderer.forget_screen();
 				}
-				let (hold, source) = if cfg!(any(target_os = "android", target_os = "ios")) && !full {
+				let immediate =
+					cfg!(any(target_os = "android", target_os = "ios", target_os = "macos"));
+				let (hold, source) = if immediate && !full {
 					(false, FrameSource::Scene { scale, clear })
 				} else {
 					let (scene, glyphs) = self.doc.ui().last_frame();
@@ -2064,9 +2067,10 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				host.request_frame_after(due.as_secs_f64());
 			}
 		}
-		// Retained passes can be submitted beside this thread; only their blit
-		// then waits for a drawable. Immediate frames still have to draw.
-		if let Some((_, _, FrameSource::Drawn)) = staged {
+		// A frame waiting for a drawable has its passes submitted beside this
+		// thread; only its blit then waits. One presenting now submits them
+		// with its blit.
+		if let Some((_, true, FrameSource::Drawn)) = staged {
 			self.renderer.submit_drawn(&self.gpu);
 		}
 		if drawn {

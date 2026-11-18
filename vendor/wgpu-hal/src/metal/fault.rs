@@ -5,7 +5,8 @@
 //! caused too many GPU errors) left no trace. Every command buffer the queue
 //! commits gets [`HANDLER`] as a completion handler, which logs a failure at
 //! error level and counts it for [`command_buffer_failures`], and the hangs
-//! among them for [`command_buffer_hangs`].
+//! among them for [`command_buffer_hangs`]. Watching a command buffer also
+//! counts it for [`committed_command_buffers`].
 
 use core::{
     fmt,
@@ -22,6 +23,9 @@ use objc2_metal::{
 
 /// Command buffers of this process that completed with an error, on any queue.
 static FAILURES: AtomicU64 = AtomicU64::new(0);
+
+/// Command buffers this process committed, on any queue ([`watch`]).
+static COMMITTED: AtomicU64 = AtomicU64::new(0);
 
 /// Those of [`FAILURES`] that hung the GPU or that macOS ignored for it
 /// ([`command_buffer_hangs`]).
@@ -62,6 +66,13 @@ pub fn command_buffer_failures() -> u64 {
     FAILURES.load(Ordering::Relaxed)
 }
 
+/// How many command buffers queues of this process committed: every one the
+/// backend commits is watched right before ([`watch`]), the wait for idle's
+/// excepted. A relaxed atomic load, cheap enough to poll every frame.
+pub fn committed_command_buffers() -> u64 {
+    COMMITTED.load(Ordering::Relaxed)
+}
+
 block2::global_block! {
     /// The completion handler of every command buffer a queue commits. A global
     /// block: adding it copies nothing, so watching a command buffer allocates
@@ -75,8 +86,10 @@ block2::global_block! {
     };
 }
 
-/// Adds [`HANDLER`] to `command_buffer`, which must not be committed yet.
+/// Adds [`HANDLER`] to `command_buffer`, which must not be committed yet and
+/// is committed next, and counts it ([`committed_command_buffers`]).
 pub(super) fn watch(command_buffer: &ProtocolObject<dyn MTLCommandBuffer>) {
+    COMMITTED.fetch_add(1, Ordering::Relaxed);
     let handler: MTLCommandBufferHandler =
         core::ptr::from_ref::<block2::Block<_>>(&HANDLER).cast_mut();
     // SAFETY: a global block lives for the whole process, and Metal only copies

@@ -41,6 +41,24 @@ resolves between passes, encoded at submit (the caller's promise). Callers turn
 it on around `CommandEncoder::finish` of encoders that draw directly and
 resolve after their last pass, and off before submitting.
 
+Presents a frame's Metal drawable from the command buffer that renders it
+(`wgpu_hal::metal::present_on_submit`, a switch per thread, off by default):
+`Queue::present` created and committed a command buffer just to present, and
+wgpu-core first submitted one more for a PRESENT -> PRESENT transition of the
+texture its submit had already moved to PRESENT. While the switch is on, a
+submit presents each surface texture it renders to from its last command
+buffer and `Queue::present` commits none; with `presentsWithTransaction` it
+keeps that buffer and `Queue::present` waits for it to be scheduled before
+presenting the drawable in the transaction. PRESENT counts among Metal's ordered
+texture usages (barriers encode nothing on Metal), so the transition and its
+submission are gone. Counts every command buffer the queue commits for
+`wgpu_hal::metal::committed_command_buffers()`.
+
+Begins every render pass of a Metal command encoder from one
+`MTLRenderPassDescriptor` instead of allocating one per pass; each pass sets
+everything it uses, and the resources it set are let go once its encoder exists,
+so a pooled encoder holds no drawable.
+
 Exposes Direct3D 12 adapters with Resource Binding Tier 1 and without shader
 model 6.0 (Direct3D 11 class GPUs, Parallels' virtual GPU), which upstream drops
 so such machines rendered on WARP: a pipeline layout there gets one sampler
@@ -1366,7 +1384,19 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
  /// Maximum number of command buffers for `MTLCommandQueue`s that we create.
  ///
  /// If a [new command buffer] is requested when Metal has run out of command
-@@ -729,6 +782,7 @@
+@@ -502,6 +555,11 @@
+         wgt::TextureUses::INCLUSIVE
+             | wgt::TextureUses::COLOR_TARGET
+             | wgt::TextureUses::DEPTH_STENCIL_WRITE
++            // stencil patch: barriers encode nothing on Metal, so a surface
++            // texture rendered to and moved to PRESENT by its submit takes no
++            // PRESENT -> PRESENT transition at present, which made wgpu-core
++            // submit (and commit a command buffer for) nothing but that.
++            | wgt::TextureUses::PRESENT
+     }
+ }
+ 
+@@ -729,6 +787,7 @@
          } else {
              MTLLanguageVersion::Version1_0
          };
@@ -1376,7 +1406,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
              msl_version,
 --- a/src/metal/command.rs
 +++ b/src/metal/command.rs
-@@ -152,15 +152,146 @@
+@@ -152,15 +152,176 @@
      }
  }
  
@@ -1414,6 +1444,36 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +/// runs first and must not join a shared command buffer.
 +pub fn share_pass_command_buffers(on: bool) -> bool {
 +    SHARE_PASSES.replace(on)
++}
++
++/// stencil patch: empties `descriptor` of what the pass begun from it set
++/// and a later pass might not: the resources of its first `colors` color
++/// attachments and of its depth and stencil attachments, its first `samples`
++/// sample buffer attachments and its visibility result buffer. A later pass
++/// sets the rest of what it uses itself.
++fn clear_render_pass(descriptor: &MTLRenderPassDescriptor, colors: usize, samples: usize) {
++    for i in 0..colors {
++        let at = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(i) };
++        at.setTexture(None);
++        at.setResolveTexture(None);
++    }
++    descriptor.depthAttachment().setTexture(None);
++    descriptor.stencilAttachment().setTexture(None);
++    for i in 0..samples {
++        let at = unsafe {
++            descriptor
++                .sampleBufferAttachments()
++                .objectAtIndexedSubscript(i)
++        };
++        at.setSampleBuffer(None);
++        unsafe {
++            at.setStartOfVertexSampleIndex(MTLCounterDontSample);
++            at.setEndOfVertexSampleIndex(MTLCounterDontSample);
++            at.setStartOfFragmentSampleIndex(MTLCounterDontSample);
++            at.setEndOfFragmentSampleIndex(MTLCounterDontSample);
++        }
++    }
++    descriptor.setVisibilityResultBuffer(None);
 +}
 +
  impl super::CommandEncoder {
@@ -1524,7 +1584,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
              let cmd_buf = self.raw_cmd_buf.as_ref().unwrap();
  
              // This code path is currently unused since the written timestamp is always 0.
-@@ -271,6 +402,7 @@
+@@ -271,6 +432,7 @@
                      && self.state.compute.is_none()
                      && self.state.blit.is_none()
              );
@@ -1532,7 +1592,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
              let cmd_buf = self.raw_cmd_buf.as_ref().unwrap();
              autoreleasepool(|_| {
                  self.state.acceleration_structure_builder =
-@@ -477,13 +609,12 @@
+@@ -477,13 +639,12 @@
      type A = super::Api;
  
      unsafe fn begin_encoding(&mut self, label: crate::Label) -> Result<(), crate::DeviceError> {
@@ -1549,7 +1609,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
          let previous = self
              .queue_shared
              .command_buffer_created_not_submitted
-@@ -500,24 +631,28 @@
+@@ -500,24 +661,28 @@
              return Err(crate::DeviceError::Lost);
          }
  
@@ -1596,7 +1656,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
          });
  
          // Queries should either be closed out, or cleared in `discard_encoding`.
-@@ -525,8 +660,6 @@
+@@ -525,8 +690,6 @@
          // backends, which clear in `begin_encoding` rather than `discard_encoding`.
          debug_assert!(self.state.pending_timer_queries.is_empty());
  
@@ -1605,7 +1665,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
          Ok(())
      }
  
-@@ -542,7 +675,12 @@
+@@ -542,7 +705,12 @@
              encoder.endEncoding();
          }
          self.state.pending_timer_queries.clear();
@@ -1619,7 +1679,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
          // Clear the Option first so the underlying `metal::CommandBuffer` is
          // dropped before we update the counter.
          self.raw_cmd_buf = None;
-@@ -566,8 +704,24 @@
+@@ -566,8 +734,24 @@
          debug_assert!(self.state.compute.is_none());
          debug_assert!(self.state.pending_timer_queries.is_empty());
  
@@ -1645,7 +1705,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
              queue_shared: Arc::clone(&self.queue_shared),
          })
      }
-@@ -576,7 +730,9 @@
+@@ -576,7 +760,9 @@
      where
          I: Iterator<Item = super::CommandBuffer>,
      {
@@ -1656,7 +1716,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
      }
  
      unsafe fn transition_buffers<'a, T>(&mut self, _barriers: T)
-@@ -901,6 +1057,23 @@
+@@ -901,17 +1087,37 @@
          assert!(self.state.compute.is_none());
          assert!(self.state.render.is_none());
  
@@ -1677,10 +1737,50 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +        {
 +            self.sharing.unshared = true;
 +        }
++        // stencil patch: one descriptor for every pass of the encoder; each
++        // pass sets all it uses and lets go of its resources once begun.
++        let descriptor = self
++            .render_pass
++            .get_or_insert_with(MTLRenderPassDescriptor::new)
++            .clone();
          autoreleasepool(|_| {
-             let descriptor = MTLRenderPassDescriptor::new();
- 
-@@ -1260,15 +1433,23 @@
+-            let descriptor = MTLRenderPassDescriptor::new();
+-
+             for (i, at) in desc.color_attachments.iter().enumerate() {
+                 if let Some(at) = at.as_ref() {
+                     let at_descriptor =
+                         unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(i) };
+                     at_descriptor.setTexture(Some(&at.target.view.raw));
+-                    if let Some(depth_slice) = at.depth_slice {
+-                        at_descriptor.setDepthPlane(depth_slice as usize);
+-                    }
++                    // stencil patch: the default plane too, over an earlier pass's.
++                    at_descriptor.setDepthPlane(at.depth_slice.unwrap_or(0) as usize);
+                     if let Some(ref resolve) = at.resolve_target {
+                         //Note: the selection of levels and slices is already handled by `TextureView`
+                         at_descriptor.setResolveTexture(Some(&resolve.view.raw));
+@@ -1046,11 +1252,17 @@
+             // also say "The number of active layers that all attachments must have for layered rendering," implying it is only for layered rendering.
+             // However, when I don't set this, I get undefined behavior in nonzero layers, and all non-apple examples of vertex amplification set it.
+             // So this is just one of those undocumented requirements.
+-            if let Some(mv) = desc.multiview_mask {
+-                descriptor.setRenderTargetArrayLength(32 - mv.leading_zeros() as usize);
+-            }
++            // stencil patch: zero (the default) too, over an earlier pass's.
++            descriptor.setRenderTargetArrayLength(
++                desc.multiview_mask
++                    .map_or(0, |mv| 32 - mv.leading_zeros() as usize),
++            );
+             let raw = self.raw_cmd_buf.as_ref().unwrap();
+             let encoder = raw.renderCommandEncoderWithDescriptor(&descriptor).unwrap();
++            // stencil patch: the encoder copied the descriptor, which must not
++            // hold on to the pass's resources (a drawable's texture among them)
++            // while the encoder waits in its pool.
++            clear_render_pass(&descriptor, desc.color_attachments.len(), sba_index);
+             if let Some(mv) = desc.multiview_mask {
+                 // Most likely the API just wasn't thought about enough. It's not like they ever allow you
+                 // to use enough views to overflow a 32-bit bitmask.
+@@ -1260,15 +1472,23 @@
      unsafe fn begin_debug_marker(&mut self, group_label: &str) {
          if let Some(encoder) = self.active_encoder() {
              encoder.pushDebugGroup(&NSString::from_str(group_label));
@@ -1708,7 +1808,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
          }
      }
  
-@@ -1592,6 +1773,7 @@
+@@ -1592,6 +1812,7 @@
          mut offset: wgt::BufferAddress,
          draw_count: u32,
      ) {
@@ -1716,7 +1816,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
          let encoder = self.state.render.as_ref().unwrap();
          for _ in 0..draw_count {
              unsafe {
-@@ -1611,6 +1793,7 @@
+@@ -1611,6 +1832,7 @@
          mut offset: wgt::BufferAddress,
          draw_count: u32,
      ) {
@@ -1724,7 +1824,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
          let encoder = self.state.render.as_ref().unwrap();
          let index = self.state.index.as_ref().unwrap();
          for _ in 0..draw_count {
-@@ -1634,6 +1817,7 @@
+@@ -1634,6 +1856,7 @@
          mut offset: wgt::BufferAddress,
          draw_count: u32,
      ) {
@@ -1732,7 +1832,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
          let encoder = self.state.render.as_ref().unwrap();
          for _ in 0..draw_count {
              unsafe {
-@@ -1689,6 +1873,7 @@
+@@ -1689,6 +1912,7 @@
          debug_assert!(self.state.compute.is_none());
          debug_assert!(self.state.render.is_none());
  
@@ -1740,7 +1840,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
          let raw = self.raw_cmd_buf.as_ref().unwrap();
  
          autoreleasepool(|_| {
-@@ -1822,6 +2007,7 @@
+@@ -1822,6 +2046,7 @@
          buffer: &super::Buffer,
          offset: wgt::BufferAddress,
      ) {
@@ -1748,7 +1848,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
          let encoder = self.state.compute.as_ref().unwrap();
          unsafe {
              encoder
-@@ -1897,18 +2083,22 @@
+@@ -1897,18 +2122,22 @@
          command_buffers: &[&super::CommandBuffer],
          dependencies: &[&super::AccelerationStructure],
      ) {
@@ -1776,7 +1876,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
          }
          for dependency in dependencies {
              residency_set.addAllocation(ProtocolObject::from_ref(&*dependency.raw));
-@@ -1965,7 +2155,13 @@
+@@ -1965,7 +2194,13 @@
          // `command_buffer_created_not_submitted` is usually decremented when the command
          // buffer is submitted. But if we're dropping a command buffer that was never
          // submitted, we need to decrement the count here.
@@ -1793,18 +1893,19 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
          {
 --- a/src/metal/device.rs
 +++ b/src/metal/device.rs
-@@ -773,6 +773,8 @@
+@@ -773,6 +773,9 @@
              shared: Arc::clone(&self.shared),
              queue_shared: Arc::clone(&desc.queue.shared),
              raw_cmd_buf: None,
 +            deferred_cmd_buf: None, // stencil patch
 +            sharing: super::Sharing::default(), // stencil patch
++            render_pass: None,                  // stencil patch
              state: super::CommandState::default(),
              temp: super::Temp::default(),
              counters: Arc::clone(&self.counters),
 --- a/src/metal/fault.rs
 +++ b/src/metal/fault.rs
-@@ -0,0 +1,144 @@
+@@ -0,0 +1,157 @@
 +//! stencil patch: reports command buffers that fail on the GPU.
 +//!
 +//! Upstream never reads a committed command buffer's `status` or `error`, so a
@@ -1812,7 +1913,8 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +//! caused too many GPU errors) left no trace. Every command buffer the queue
 +//! commits gets [`HANDLER`] as a completion handler, which logs a failure at
 +//! error level and counts it for [`command_buffer_failures`], and the hangs
-+//! among them for [`command_buffer_hangs`].
++//! among them for [`command_buffer_hangs`]. Watching a command buffer also
++//! counts it for [`committed_command_buffers`].
 +
 +use core::{
 +    fmt,
@@ -1829,6 +1931,9 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +
 +/// Command buffers of this process that completed with an error, on any queue.
 +static FAILURES: AtomicU64 = AtomicU64::new(0);
++
++/// Command buffers this process committed, on any queue ([`watch`]).
++static COMMITTED: AtomicU64 = AtomicU64::new(0);
 +
 +/// Those of [`FAILURES`] that hung the GPU or that macOS ignored for it
 +/// ([`command_buffer_hangs`]).
@@ -1869,6 +1974,13 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +    FAILURES.load(Ordering::Relaxed)
 +}
 +
++/// How many command buffers queues of this process committed: every one the
++/// backend commits is watched right before ([`watch`]), the wait for idle's
++/// excepted. A relaxed atomic load, cheap enough to poll every frame.
++pub fn committed_command_buffers() -> u64 {
++    COMMITTED.load(Ordering::Relaxed)
++}
++
 +block2::global_block! {
 +    /// The completion handler of every command buffer a queue commits. A global
 +    /// block: adding it copies nothing, so watching a command buffer allocates
@@ -1882,8 +1994,10 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +    };
 +}
 +
-+/// Adds [`HANDLER`] to `command_buffer`, which must not be committed yet.
++/// Adds [`HANDLER`] to `command_buffer`, which must not be committed yet and
++/// is committed next, and counts it ([`committed_command_buffers`]).
 +pub(super) fn watch(command_buffer: &ProtocolObject<dyn MTLCommandBuffer>) {
++    COMMITTED.fetch_add(1, Ordering::Relaxed);
 +    let handler: MTLCommandBufferHandler =
 +        core::ptr::from_ref::<block2::Block<_>>(&HANDLER).cast_mut();
 +    // SAFETY: a global block lives for the whole process, and Metal only copies
@@ -1960,30 +2074,39 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
  mod library_from_metallib;
  mod surface;
  mod time;
-@@ -57,6 +59,12 @@
+@@ -51,12 +53,20 @@
+     MTLComputeCommandEncoder, MTLComputePipelineState, MTLCounterSampleBuffer, MTLCullMode,
+     MTLDepthClipMode, MTLDepthStencilState, MTLDevice, MTLDrawable, MTLIndexType,
+     MTLLanguageVersion, MTLLibrary, MTLPrimitiveType, MTLReadWriteTextureTier,
+-    MTLRenderCommandEncoder, MTLRenderPipelineState, MTLRenderStages, MTLResource,
++    MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderPipelineState, MTLRenderStages,
++    MTLResource,
+     MTLResourceUsage, MTLSamplerState, MTLSharedEvent, MTLSize, MTLTexture, MTLTextureType,
+     MTLTriangleFillMode, MTLWinding,
  };
  use objc2_quartz_core::CAMetalLayer;
  use parking_lot::{Condvar, Mutex, RwLock};
 +
-+// stencil patch: how many command buffers failed or hung the GPU (see `fault`).
-+pub use fault::{command_buffer_failures, command_buffer_hangs};
++// stencil patch: how many command buffers were committed, and failed or hung
++// the GPU (see `fault`).
++pub use fault::{command_buffer_failures, command_buffer_hangs, committed_command_buffers};
 +// stencil patch: one command buffer for the consecutive passes of an encoder.
 +pub use command::share_pass_command_buffers;
 +
  
  #[derive(Clone, Debug)]
  pub struct Api;
-@@ -621,6 +629,9 @@
-     // Tracks command buffers created via `CommandEncoder::begin_encoding` that
+@@ -622,6 +632,9 @@
      // have not yet been submitted or discarded. Used to proactively fail
      // before hitting Metal's `maxCommandBufferCount`.
-+    //
+     //
 +    // (stencil patch: and encodings that have not created theirs yet, see
 +    // `CommandEncoder::create_command_buffer`.)
-     //
++    //
      // (In a few places we call `.commandBuffer{,WithUnretainedReferences}` directly
      // to create command buffers for internal purposes. In those cases we always
-@@ -644,6 +655,9 @@
+     // commit the buffer immediately, so we don't adjust the counter for them.)
+@@ -644,6 +657,9 @@
      render_layer: Mutex<Retained<CAMetalLayer>>,
      swapchain_format: RwLock<Option<wgt::TextureFormat>>,
      extent: RwLock<wgt::Extent3d>,
@@ -1993,7 +2116,51 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
  }
  
  unsafe impl Send for Surface {}
-@@ -730,6 +744,7 @@
+@@ -656,8 +672,34 @@
+     // window resizing.
+     drawable: Retained<ProtocolObject<dyn MTLDrawable>>,
+     present_with_transaction: bool,
++    // stencil patch: the command buffer of the submit that presents the
++    // drawable (`present_on_submit`), for `Queue::present`.
++    submitted: Mutex<Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>>,
++}
++
++std::thread_local! {
++    /// stencil patch: whether submits made on this thread present the surface
++    /// textures they render to (`present_on_submit`).
++    static PRESENT_ON_SUBMIT: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+ }
+ 
++/// stencil patch: turns presenting from `Queue::submit` on or off for the
++/// submits this thread makes from now on, and returns what it was. Off by
++/// default.
++///
++/// A frame presented through wgpu takes two command buffers at least: its
++/// passes, and one `Queue::present` creates and commits just to present the
++/// drawable. While this is on, a submit presents every surface texture its
++/// command buffers render to from its last command buffer (the one the
++/// submission's fence signals on), and `Queue::present` then commits nothing.
++/// A drawable of a layer presenting with its Core Animation transaction is
++/// presented by `Queue::present`, once that command buffer is scheduled. Turn
++/// it on only around the submit that renders a surface texture last, before
++/// it is presented.
++pub fn present_on_submit(on: bool) -> bool {
++    PRESENT_ON_SUBMIT.replace(on)
++}
++
+ impl crate::DynSurfaceTexture for SurfaceTexture {}
+ 
+ impl core::borrow::Borrow<Texture> for SurfaceTexture {
+@@ -681,7 +723,7 @@
+     unsafe fn submit(
+         &self,
+         command_buffers: &[&CommandBuffer],
+-        _surface_textures: &[&SurfaceTexture],
++        surface_textures: &[&SurfaceTexture],
+         (signal_fence, signal_value): (&Fence, crate::FenceValue),
+     ) -> Result<(), crate::DeviceError> {
+         autoreleasepool(|_| {
+@@ -730,6 +772,7 @@
                              .fetch_add(1, atomic::Ordering::AcqRel);
                          wait_cb.encodeSignalEvent_value(relay.event.as_ref(), release);
                      }
@@ -2001,7 +2168,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
                      wait_cb.commit();
                  }
              }
-@@ -741,8 +756,14 @@
+@@ -741,8 +784,14 @@
                      fence_sync.1.notify_all();
                  });
  
@@ -2018,9 +2185,24 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
                      None => {
                          // We do not bother adjusting `command_buffer_created_not_submitted`
                          // because we immediately commit this buffer.
-@@ -775,17 +796,26 @@
+@@ -774,18 +823,41 @@
+                     }
                  }
  
++                // stencil patch: the last command buffer presents what the
++                // submission rendered (`present_on_submit`), once each.
++                if PRESENT_ON_SUBMIT.get() {
++                    for texture in surface_textures {
++                        let mut submitted = texture.submitted.lock();
++                        if submitted.is_none() {
++                            if !texture.present_with_transaction {
++                                raw.presentDrawable(&texture.drawable);
++                            }
++                            *submitted = Some(raw.clone());
++                        }
++                    }
++                }
++
                  // only return an extra one if it's extra
 -                match command_buffers.last() {
 +                match last {
@@ -2051,7 +2233,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
                  let previous = self
                      .shared
                      .command_buffer_created_not_submitted
-@@ -794,6 +824,7 @@
+@@ -794,6 +866,7 @@
              }
  
              if let Some(raw) = extra_command_buffer {
@@ -2059,7 +2241,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
                  raw.commit();
              }
              Ok(())
-@@ -801,9 +832,10 @@
+@@ -801,9 +874,22 @@
      }
      unsafe fn present(
          &self,
@@ -2068,10 +2250,22 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
          texture: SurfaceTexture,
      ) -> Result<(), crate::SurfaceError> {
 +        surface.presented.store(true, atomic::Ordering::Relaxed); // stencil patch
++        // stencil patch: the submit that rendered it presents it
++        // (`present_on_submit`); one with the transaction once scheduled.
++        let submitted = texture.submitted.lock().take();
++        if let Some(command_buffer) = submitted {
++            if texture.present_with_transaction {
++                autoreleasepool(|_| {
++                    command_buffer.waitUntilScheduled();
++                    texture.drawable.present();
++                });
++            }
++            return Ok(());
++        }
          autoreleasepool(|_| {
              // We do not bother adjusting `command_buffer_created_not_submitted`
              // because we immediately commit this buffer.
-@@ -815,6 +847,7 @@
+@@ -815,6 +901,7 @@
                  command_buffer.presentDrawable(&texture.drawable);
              }
  
@@ -2079,7 +2273,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
              command_buffer.commit();
  
              if texture.present_with_transaction {
-@@ -833,6 +866,7 @@
+@@ -833,6 +920,7 @@
          autoreleasepool(|_| {
              let command_buffer = self.shared.raw.commandBuffer().unwrap();
              command_buffer.setLabel(Some(ns_string!("(wgpu internal) wait_for_idle")));
@@ -2087,15 +2281,15 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
              command_buffer.commit();
              command_buffer.waitUntilCompleted();
          });
-@@ -1305,8 +1339,60 @@
+@@ -1305,6 +1393,58 @@
  #[derive(Default)]
  struct Temp {
      binding_sizes: Vec<u32>,
 +    // stencil patch: the label `begin_encoding` got, for the command buffer it
 +    // defers (`DeferredCommandBuffer::labeled`).
 +    label: String,
- }
- 
++}
++
 +/// stencil patch: what `begin_encoding` sets up on the command buffer it leaves
 +/// to the first command that encodes into one (`create_command_buffer`).
 +#[derive(Debug)]
@@ -2143,12 +2337,10 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +    /// dispatched indirectly: wgpu-core may then order work that encodes
 +    /// something before a later pass, so none shares from here on.
 +    unshared: bool,
-+}
-+
+ }
+ 
  // Any state in this struct that may be dirty after an abandoned encoding must
- // be reset in `discard_encoding` for possible encoder reuse.
- struct CommandState {
-@@ -1354,6 +1440,10 @@
+@@ -1354,6 +1494,13 @@
      shared: Arc<AdapterShared>,
      queue_shared: Arc<QueueShared>,
      raw_cmd_buf: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
@@ -2156,10 +2348,13 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +    deferred_cmd_buf: Option<DeferredCommandBuffer>,
 +    // stencil patch: the command buffer consecutive passes share.
 +    sharing: Sharing,
++    // stencil patch: the descriptor every render pass of the encoder begins
++    // from, emptied of its resources after each (`begin_render_pass`).
++    render_pass: Option<Retained<MTLRenderPassDescriptor>>,
      state: CommandState,
      temp: Temp,
      counters: Arc<wgt::HalCounters>,
-@@ -1363,6 +1453,7 @@
+@@ -1363,6 +1510,7 @@
      fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
          f.debug_struct("CommandEncoder")
              .field("raw_cmd_buf", &self.raw_cmd_buf)
@@ -2167,7 +2362,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
              .finish()
      }
  }
-@@ -1372,7 +1463,9 @@
+@@ -1372,7 +1520,9 @@
  
  #[derive(Debug)]
  pub struct CommandBuffer {
@@ -2206,6 +2401,14 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
                  const NS_WINDOW_OCCLUSION_STATE_VISIBLE: usize = 1 << 1;
                  let occlusion_state: usize = unsafe { objc2::msg_send![&*window, occlusionState] };
                  if occlusion_state & NS_WINDOW_OCCLUSION_STATE_VISIBLE == 0 {
+@@ -397,6 +407,7 @@
+             },
+             drawable: ProtocolObject::from_retained(drawable),
+             present_with_transaction: render_layer.presentsWithTransaction(),
++            submitted: Mutex::new(None), // stencil patch
+         };
+ 
+         Ok(crate::AcquiredSurfaceTexture {
 --- a/src/vulkan/swapchain/native.rs
 +++ b/src/vulkan/swapchain/native.rs
 @@ -396,19 +396,25 @@

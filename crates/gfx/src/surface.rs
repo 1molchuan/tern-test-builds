@@ -383,12 +383,35 @@ impl Surface {
 	/// Toggles `CAMetalLayer.presentsWithTransaction` (synchronous presentation
 	/// during live resize). wgpu's Metal backend reads the flag from the layer
 	/// on every acquire and presents inside the Core Animation transaction.
+	/// A change first waits for the frame the renderer's courier thread is
+	/// presenting, which presents the other way.
 	#[cfg(any(target_os = "macos", target_os = "ios"))]
 	pub fn set_present_with_transaction(&mut self, on: bool) {
 		// SAFETY: `from_metal_layer`'s contract keeps the layer alive and it
 		// is a CAMetalLayer.
 		let layer = unsafe { self.layer.cast::<CAMetalLayer>().as_ref() };
-		layer.setPresentsWithTransaction(on);
+		if layer.presentsWithTransaction() != on {
+			self.settle();
+			layer.setPresentsWithTransaction(on);
+		}
+	}
+
+	/// Whether the next frame presents inside the Core Animation transaction
+	/// ([`Self::set_present_with_transaction`]): on the thread committing it,
+	/// never on the renderer's courier thread.
+	#[cfg(any(target_os = "macos", target_os = "ios"))]
+	pub(crate) fn presents_with_transaction(&self) -> bool {
+		// SAFETY: `from_metal_layer`'s contract keeps the layer alive and it
+		// is a CAMetalLayer.
+		let layer = unsafe { self.layer.cast::<CAMetalLayer>().as_ref() };
+		layer.presentsWithTransaction()
+	}
+
+	/// Whether the next frame presents inside a Core Animation transaction:
+	/// never off Apple's hosts.
+	#[cfg(not(any(target_os = "macos", target_os = "ios", target_arch = "wasm32")))]
+	pub(crate) const fn presents_with_transaction(&self) -> bool {
+		false
 	}
 
 	/// Acquires the next swapchain texture, reconfiguring once when outdated.

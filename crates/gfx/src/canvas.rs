@@ -39,10 +39,11 @@
 //! ([`Courier`]) then finishes it (wgpu replays every recorded pass into
 //! the backend at finish, the bulk of a frame's submission cost) while the
 //! caller plans and records the root canvas into an encoder of its own
-//! ([`Fragments::finish_early`]). The courier also submits the passes of a
-//! window frame whose final pass waits for a drawable
-//! ([`Fragments::submit_ahead`]) and, on Android, the whole window frame
-//! including its final pass, then presents its drawable
+//! ([`Fragments::finish_early`]); not for a frame presented as it is drawn,
+//! whose passes and final pass go out in one command buffer. The courier
+//! also submits the passes of a window frame whose final pass waits for a
+//! drawable ([`Fragments::submit_ahead`]) and, on Android and macOS, the
+//! whole window frame including its final pass, then presents its drawable
 //! ([`Fragments::show_ahead`]); nothing that must follow them in
 //! submission happens before [`Fragments::land`]. Their frame-data copies
 //! (the root's too) go to one
@@ -2790,10 +2791,28 @@ impl Rendered {
 		self.views.take()
 	}
 
+	/// Whether these canvases left nothing to submit: none rendered, so no
+	/// command buffer, upload encoder or buffer finishing early holds work.
+	pub(crate) const fn is_empty(&self) -> bool {
+		#[cfg(not(target_arch = "wasm32"))]
+		if self.early.is_some() {
+			return false;
+		}
+		self.planned.is_empty() && self.buffers.is_empty() && self.uploads.is_none()
+	}
+
 	/// Finishes `encoder`, the frame's last command buffer, and submits it
 	/// after these canvases' buffers (the one finished early last of them,
 	/// awaited here), all after their upload encoder. Runs on any thread.
-	pub(crate) fn submit(self, queue: &wgpu::Queue, encoder: wgpu::CommandEncoder) -> Finished {
+	/// With `present`, `encoder` renders the drawable presented next, and on
+	/// Metal the submission's last command buffer presents it
+	/// ([`PresentOnSubmit`]).
+	pub(crate) fn submit(
+		self,
+		queue: &wgpu::Queue,
+		encoder: wgpu::CommandEncoder,
+		present: bool,
+	) -> Finished {
 		let Self {
 			buffers,
 			uploads,
@@ -2811,6 +2830,10 @@ impl Rendered {
 		#[cfg(target_arch = "wasm32")]
 		let early = None::<(wgpu::CommandBuffer, (Vec<(FragmentId, u32)>, f64))>;
 		let (early, charged) = early.unzip();
+		#[cfg(any(target_os = "macos", target_os = "ios"))]
+		let _present = present.then(PresentOnSubmit::on);
+		#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+		let _ = present;
 		queue.submit(
 			uploads
 				.into_iter()
@@ -2887,6 +2910,30 @@ impl SharedPasses {
 impl Drop for SharedPasses {
 	fn drop(&mut self) {
 		wgpu::hal::metal::share_pass_command_buffers(self.before);
+	}
+}
+
+/// Presenting from the submission on Metal, for the submits this thread makes
+/// until dropped ([`Rendered::submit`]): the command buffer holding a frame's
+/// last pass also presents its drawable, so the present that follows commits
+/// no command buffer of its own (`wgpu::hal::metal::present_on_submit`).
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+struct PresentOnSubmit {
+	/// Whether the thread presented on submit before.
+	before: bool,
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+impl PresentOnSubmit {
+	fn on() -> Self {
+		Self { before: wgpu::hal::metal::present_on_submit(true) }
+	}
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+impl Drop for PresentOnSubmit {
+	fn drop(&mut self) {
+		wgpu::hal::metal::present_on_submit(self.before);
 	}
 }
 
@@ -4242,15 +4289,18 @@ impl Fragments {
 	/// recorded into it their share of the finish (the uploads' included,
 	/// [`Self::charge`]). The buffer the courier finished early
 	/// ([`Self::finish_early`]) goes between `rendered`'s buffers and the
-	/// last, where its passes were recorded, and is awaited here.
+	/// last, where its passes were recorded, and is awaited here. `present`:
+	/// the drawable `encoder` renders is presented next
+	/// ([`Rendered::submit`]).
 	pub(crate) fn submit(
 		&mut self,
 		queue: &wgpu::Queue,
 		rendered: Rendered,
 		encoder: wgpu::CommandEncoder,
 		passes: u32,
+		present: bool,
 	) {
-		let finished = rendered.submit(queue, encoder);
+		let finished = rendered.submit(queue, encoder, present);
 		self.charge_finished(&finished, passes);
 	}
 
@@ -4286,14 +4336,14 @@ impl Fragments {
 		{
 			self.land();
 			if !self.past_setup {
-				self.submit(queue, rendered, encoder, passes);
+				self.submit(queue, rendered, encoder, passes, false);
 				return;
 			}
 			let cargo = Outgoing { queue: queue.clone(), rendered, encoder, show: None };
 			self.send_ahead(cargo, passes);
 		}
 		#[cfg(target_arch = "wasm32")]
-		self.submit(queue, rendered, encoder, passes);
+		self.submit(queue, rendered, encoder, passes, false);
 	}
 
 	/// [`Self::submit_ahead`] for a window frame whose `encoder` also holds
@@ -4315,7 +4365,7 @@ impl Fragments {
 	) -> Option<Showing> {
 		self.land();
 		if !self.past_setup {
-			self.submit(queue, rendered, encoder, passes);
+			self.submit(queue, rendered, encoder, passes, true);
 			queue.present(frame);
 			return None;
 		}
@@ -4985,7 +5035,7 @@ impl Cargo for Outgoing {
 	fn run(self) -> Finished {
 		let Self { queue, rendered, encoder, show } = self;
 		let span = tracing::trace_span!("submit_passes").entered();
-		let finished = rendered.submit(&queue, encoder);
+		let finished = rendered.submit(&queue, encoder, show.is_some());
 		drop(span);
 		if let Some(frame) = show {
 			// The system may hold this thread until the GPU finished the

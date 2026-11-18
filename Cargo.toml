@@ -1099,7 +1099,12 @@ strip = "none"
 # `wgpu::hal::metal::command_buffer_hangs()`, and creates a command buffer only
 # once an encoding encodes into it, so wgpu-core's barrier-only encodings
 # (no-ops on Metal) stop creating, committing and completing empty ones,
-# several per frame. DX12 exposes Resource Binding
+# several per frame. A submit can present the drawable it renders
+# (`wgpu::hal::metal::present_on_submit`), so `Queue::present` commits no
+# command buffer, and PRESENT is an ordered texture usage, so present submits
+# no PRESENT -> PRESENT transition; every commit is counted for
+# `wgpu::hal::metal::committed_command_buffers()`, and an encoder's render passes
+# reuse one `MTLRenderPassDescriptor`. DX12 exposes Resource Binding
 # Tier 1 adapters without shader model 6 (Parallels' virtual GPU, Direct3D 11
 # class GPUs), which upstream drops so they rendered on WARP, through a sampler
 # table per pipeline layout instead of the bindless sampler heap and FXC; drop

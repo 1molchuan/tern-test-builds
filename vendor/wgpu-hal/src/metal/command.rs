@@ -188,6 +188,36 @@ pub fn share_pass_command_buffers(on: bool) -> bool {
     SHARE_PASSES.replace(on)
 }
 
+/// stencil patch: empties `descriptor` of what the pass begun from it set
+/// and a later pass might not: the resources of its first `colors` color
+/// attachments and of its depth and stencil attachments, its first `samples`
+/// sample buffer attachments and its visibility result buffer. A later pass
+/// sets the rest of what it uses itself.
+fn clear_render_pass(descriptor: &MTLRenderPassDescriptor, colors: usize, samples: usize) {
+    for i in 0..colors {
+        let at = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(i) };
+        at.setTexture(None);
+        at.setResolveTexture(None);
+    }
+    descriptor.depthAttachment().setTexture(None);
+    descriptor.stencilAttachment().setTexture(None);
+    for i in 0..samples {
+        let at = unsafe {
+            descriptor
+                .sampleBufferAttachments()
+                .objectAtIndexedSubscript(i)
+        };
+        at.setSampleBuffer(None);
+        unsafe {
+            at.setStartOfVertexSampleIndex(MTLCounterDontSample);
+            at.setEndOfVertexSampleIndex(MTLCounterDontSample);
+            at.setStartOfFragmentSampleIndex(MTLCounterDontSample);
+            at.setEndOfFragmentSampleIndex(MTLCounterDontSample);
+        }
+    }
+    descriptor.setVisibilityResultBuffer(None);
+}
+
 impl super::CommandEncoder {
     // stencil patch: takes `&mut self` to create the command buffer `begin_encoding` deferred.
     pub fn raw_command_buffer(&mut self) -> Option<&ProtocolObject<dyn MTLCommandBuffer>> {
@@ -1074,17 +1104,20 @@ impl crate::CommandEncoder for super::CommandEncoder {
         {
             self.sharing.unshared = true;
         }
+        // stencil patch: one descriptor for every pass of the encoder; each
+        // pass sets all it uses and lets go of its resources once begun.
+        let descriptor = self
+            .render_pass
+            .get_or_insert_with(MTLRenderPassDescriptor::new)
+            .clone();
         autoreleasepool(|_| {
-            let descriptor = MTLRenderPassDescriptor::new();
-
             for (i, at) in desc.color_attachments.iter().enumerate() {
                 if let Some(at) = at.as_ref() {
                     let at_descriptor =
                         unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(i) };
                     at_descriptor.setTexture(Some(&at.target.view.raw));
-                    if let Some(depth_slice) = at.depth_slice {
-                        at_descriptor.setDepthPlane(depth_slice as usize);
-                    }
+                    // stencil patch: the default plane too, over an earlier pass's.
+                    at_descriptor.setDepthPlane(at.depth_slice.unwrap_or(0) as usize);
                     if let Some(ref resolve) = at.resolve_target {
                         //Note: the selection of levels and slices is already handled by `TextureView`
                         at_descriptor.setResolveTexture(Some(&resolve.view.raw));
@@ -1219,11 +1252,17 @@ impl crate::CommandEncoder for super::CommandEncoder {
             // also say "The number of active layers that all attachments must have for layered rendering," implying it is only for layered rendering.
             // However, when I don't set this, I get undefined behavior in nonzero layers, and all non-apple examples of vertex amplification set it.
             // So this is just one of those undocumented requirements.
-            if let Some(mv) = desc.multiview_mask {
-                descriptor.setRenderTargetArrayLength(32 - mv.leading_zeros() as usize);
-            }
+            // stencil patch: zero (the default) too, over an earlier pass's.
+            descriptor.setRenderTargetArrayLength(
+                desc.multiview_mask
+                    .map_or(0, |mv| 32 - mv.leading_zeros() as usize),
+            );
             let raw = self.raw_cmd_buf.as_ref().unwrap();
             let encoder = raw.renderCommandEncoderWithDescriptor(&descriptor).unwrap();
+            // stencil patch: the encoder copied the descriptor, which must not
+            // hold on to the pass's resources (a drawable's texture among them)
+            // while the encoder waits in its pool.
+            clear_render_pass(&descriptor, desc.color_attachments.len(), sba_index);
             if let Some(mv) = desc.multiview_mask {
                 // Most likely the API just wasn't thought about enough. It's not like they ever allow you
                 // to use enough views to overflow a 32-bit bitmask.

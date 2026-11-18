@@ -70,12 +70,16 @@ const SCRATCH_FRAMES: u64 = 600;
 ///
 /// Android: its buffer queue holds whoever presents a frame until the GPU
 /// finished the one before, and finishing and submitting a frame's passes
-/// takes as long again, on a display that asks for a frame every 8 ms. The
-/// Apple hosts keep the frame's thread free their own way (they draw at
-/// the refresh and present once a drawable is back: `Host::can_present`),
-/// and the others present without waiting.
+/// takes as long again, on a display that asks for a frame every 8 ms.
+///
+/// macOS: replaying a frame's passes into Metal and committing its command
+/// buffer is most of a frame's present, which the frame's thread would
+/// otherwise wait out. Not a frame presented inside its Core Animation
+/// transaction (`CAMetalLayer.presentsWithTransaction`: native views moving
+/// with it, a live resize), which presents on the thread committing that
+/// transaction. The other hosts present without waiting.
 #[cfg(not(target_arch = "wasm32"))]
-const SHOW_AHEAD: bool = cfg!(target_os = "android");
+const SHOW_AHEAD: bool = cfg!(any(target_os = "android", target_os = "macos"));
 /// The primitive shader's source up to its `paint_main`, which follows: the
 /// built-in paints' (`prim_paint.wgsl`) or a registered paint kind's.
 const PRIM_SOURCE: &str = concat!(
@@ -1442,6 +1446,10 @@ struct Frame<'a, 'g> {
 	stamp:   Option<&'a Stamp>,
 	/// Who composites the fragments the scene references at its top level.
 	compose: Compose,
+	/// The courier may finish the fragment canvases' encoder while `canvas`
+	/// plans ([`Fragments::finish_early`]); off when the frame is submitted
+	/// as it is drawn, its passes and the drawable's in one command buffer.
+	early:   bool,
 }
 
 /// Starts a frame and plans `frame.scene` into `canvas`: the serial prepass
@@ -1462,7 +1470,7 @@ fn plan_into(
 	gpu: &Gpu,
 	frame: Frame<'_, '_>,
 ) -> (Rendered, FragViews) {
-	let Frame { scene, glyphs, px, scale, clear, stamp, compose } = frame;
+	let Frame { scene, glyphs, px, scale, clear, stamp, compose, early } = frame;
 	shared_mut(sh).begin_frame();
 	// Kinds another renderer registered since this one's last frame.
 	shared_mut(sh).pipes.sync_custom(&gpu.device);
@@ -1478,7 +1486,9 @@ fn plan_into(
 	let start = web_time::Instant::now();
 	let mut rendered = fragments.render(sh, gpu, &schedule, stamp);
 	// Their passes are finished beside this thread while `canvas` plans.
-	fragments.finish_early(&mut rendered);
+	if early {
+		fragments.finish_early(&mut rendered);
+	}
 	let fragments_ms = ms_since(start);
 	rendered.pieces = schedule.pieces().map(<[Piece]>::to_vec);
 	fragments.recycle(schedule);
@@ -2132,15 +2142,19 @@ impl Renderer {
 		let Some(placement) = Placement::of(surface) else {
 			return false;
 		};
-		self.draw_frame(gpu, placement, scene, glyphs, scale, clear, Compose::Present);
+		self.draw_frame(gpu, placement, scene, glyphs, scale, clear, Compose::Present, true);
 		true
 	}
 
 	/// Draws and presents together when the host expects a drawable to be
-	/// available. Unless something reads the root canvas's frame (a backdrop
-	/// filter), its final pass draws straight into the drawable, under MSAA
-	/// into a multisampled attachment it resolves there. Use [`Self::draw`]
-	/// if presentation must wait.
+	/// available: the frame's passes and its final pass into the drawable go
+	/// out in one submission, with no part finished ahead (on Metal, one
+	/// command buffer that also presents the drawable). On mobile, unless
+	/// something reads the root canvas's frame (a backdrop filter), its final
+	/// pass draws straight into the drawable, under MSAA into a multisampled
+	/// attachment it resolves there. macOS keeps the retained root, whose
+	/// present pass composites the fragments the scene hoists. Use
+	/// [`Self::draw`] if presentation must wait.
 	///
 	/// # Errors
 	/// [`Error::SurfaceTexture`] if acquiring the drawable fails validation.
@@ -2157,8 +2171,12 @@ impl Renderer {
 		let Some(placement) = Placement::of(surface) else {
 			return Ok(Presented::Hidden);
 		};
-		let compose = placement.immediate(gpu, self.samples(), clear);
-		self.draw_frame(gpu, placement, scene, glyphs, scale, clear, compose);
+		let compose = if cfg!(target_os = "macos") {
+			Compose::Present
+		} else {
+			placement.immediate(gpu, self.samples(), clear)
+		};
+		self.draw_frame(gpu, placement, scene, glyphs, scale, clear, compose, false);
 		self.present(gpu, surface)
 	}
 
@@ -2183,7 +2201,8 @@ impl Renderer {
 	/// drawn since the last present, or the surface changed size or format
 	/// since the draw.
 	///
-	/// On Android the frame is shown ahead ([`SHOW_AHEAD`]): its passes
+	/// On Android and macOS the frame is shown ahead ([`SHOW_AHEAD`]),
+	/// unless it presents inside its Core Animation transaction: its passes
 	/// go to the renderer's courier thread in one command
 	/// buffer, which finishes and submits it and presents the drawable,
 	/// while this returns [`Presented::Shown`] at once. The frame ends
@@ -2210,8 +2229,7 @@ impl Renderer {
 		};
 		// A side render since the draw may have changed the retained pieces.
 		if placement != Some(drawn.placement) || !self.pieces_hold(&drawn) {
-			self.submit_work(gpu, &mut drawn);
-			self.end_window_frame();
+			self.submit_and_end(gpu, &mut drawn);
 			return Ok(skip);
 		}
 		let screen = Screen {
@@ -2222,12 +2240,11 @@ impl Renderer {
 		if self.screen == Some(screen) {
 			// The drawable on screen already shows this frame; what the fragment
 			// canvases drew off screen still goes to the GPU.
-			self.submit_work(gpu, &mut drawn);
 			let t = &mut self.root.timings;
 			t.acquire_ms = 0.0;
 			t.present_ms = 0.0;
 			t.unchanged = true;
-			self.end_window_frame();
+			self.submit_and_end(gpu, &mut drawn);
 			return Ok(Presented::Shown);
 		}
 		if drawn.shown {
@@ -2245,13 +2262,11 @@ impl Renderer {
 		let frame = match acquired {
 			Ok(Acquired::Texture(frame)) => frame,
 			Ok(Acquired::Skip(skip)) => {
-				self.submit_work(gpu, &mut drawn);
-				self.end_window_frame();
+				self.submit_and_end(gpu, &mut drawn);
 				return Ok(skip);
 			},
 			Err(err) => {
-				self.submit_work(gpu, &mut drawn);
-				self.end_window_frame();
+				self.submit_and_end(gpu, &mut drawn);
 				return Err(err);
 			},
 		};
@@ -2259,7 +2274,7 @@ impl Renderer {
 			.texture
 			.create_view(&wgpu::TextureViewDescriptor::default());
 		#[cfg(not(target_arch = "wasm32"))]
-		if self.shows_ahead() {
+		if self.shows_ahead(surface) {
 			self.show_frame(gpu, surface, frame, &view, drawn);
 			self.screen = Some(screen);
 			return Ok(Presented::Shown);
@@ -2298,10 +2313,32 @@ impl Renderer {
 		})
 	}
 
-	/// Submits the passes `drawn` still holds, without drawing into a drawable.
-	fn submit_work(&mut self, gpu: &Gpu, drawn: &mut Drawn) {
-		if let Some(Work { rendered, encoder, passes }) = drawn.work.take() {
-			self.fragments.submit(&gpu.queue, rendered, encoder, passes);
+	/// Submits the passes `drawn` still holds, without drawing into a drawable;
+	/// false when there was nothing to submit. With mapped frame data (direct
+	/// writes, no staging belt to recall on submit), a frame whose canvases
+	/// recorded nothing submits nothing: its encoder is dropped.
+	fn submit_work(&mut self, gpu: &Gpu, drawn: &mut Drawn) -> bool {
+		let Some(Work { rendered, encoder, passes }) = drawn.work.take() else {
+			return false;
+		};
+		if self.sh.direct && passes == 0 && rendered.is_empty() && self.root.encodes_nothing() {
+			drop(encoder);
+			return false;
+		}
+		self.fragments.submit(&gpu.queue, rendered, encoder, passes, false);
+		true
+	}
+
+	/// [`Self::submit_work`] for a frame that ends without a present, then
+	/// ends it. When nothing was submitted, polls the device: the frame
+	/// buffers mapped again at its end ([`Self::end_window_frame`]) hear so
+	/// without waiting for the next submission, and the next frame writes
+	/// into them instead of new ones.
+	fn submit_and_end(&mut self, gpu: &Gpu, drawn: &mut Drawn) {
+		let submitted = self.submit_work(gpu, drawn);
+		self.end_window_frame();
+		if !submitted {
+			let _ = gpu.device.poll(wgpu::PollType::Poll);
 		}
 	}
 
@@ -2310,14 +2347,11 @@ impl Renderer {
 	/// a command buffer of its own at [`Self::present`]. The renderer's
 	/// courier thread finishes and submits them beside the caller, so this
 	/// returns at once; whatever this renderer submits or writes next
-	/// waits for them first and so still follows them. Nothing where frames
-	/// are shown ahead ([`SHOW_AHEAD`]): the present hands the courier the
-	/// frame whole, its passes and the copy in one command buffer.
+	/// waits for them first and so still follows them. A frame presented as it
+	/// is drawn ([`Self::render_surface`], or [`Self::present`] right after
+	/// [`Self::draw`]) skips it: its passes and the copy go out in one
+	/// submission.
 	pub fn submit_drawn(&mut self, gpu: &Gpu) {
-		#[cfg(not(target_arch = "wasm32"))]
-		if self.shows_ahead() {
-			return;
-		}
 		if let Some(drawn) = &mut self.drawn
 			&& let Some(Work { rendered, encoder, passes }) = drawn.work.take()
 		{
@@ -2330,10 +2364,15 @@ impl Renderer {
 	/// Whether the next window frame is shown ahead ([`SHOW_AHEAD`]): not a
 	/// window's first frames, which are submitted and presented on the
 	/// caller's thread, inside its setup's error scopes
-	/// ([`Fragments::end_setup`]).
+	/// ([`Fragments::end_setup`]), nor one `surface` presents inside its Core
+	/// Animation transaction.
 	#[cfg(not(target_arch = "wasm32"))]
-	const fn shows_ahead(&self) -> bool {
-		SHOW_AHEAD && self.fragments.past_setup()
+	#[cfg_attr(
+		not(any(target_os = "macos", target_os = "ios")),
+		expect(clippy::missing_const_for_fn, reason = "not const where the layer is read")
+	)]
+	fn shows_ahead(&self, surface: &Surface) -> bool {
+		SHOW_AHEAD && self.fragments.past_setup() && !surface.presents_with_transaction()
 	}
 
 	/// Returns once the window frame the courier is showing
@@ -2368,7 +2407,7 @@ impl Renderer {
 		if let Some(drawn) = &mut self.drawn
 			&& let Some(Work { rendered, encoder, passes }) = drawn.work.take()
 		{
-			self.fragments.submit(&gpu.queue, rendered, encoder, passes);
+			self.fragments.submit(&gpu.queue, rendered, encoder, passes, false);
 		}
 	}
 
@@ -2380,8 +2419,7 @@ impl Renderer {
 		// frame the one shown ahead.
 		self.finish_shown();
 		if let Some(mut drawn) = self.drawn.take() {
-			self.submit_work(gpu, &mut drawn);
-			self.end_window_frame();
+			self.submit_and_end(gpu, &mut drawn);
 		}
 	}
 
@@ -2407,7 +2445,7 @@ impl Renderer {
 		self.drop_drawn(gpu);
 		self.root.timings.acquire_ms = 0.0;
 		let placement = Placement { size: [w, h], origin: None, format, alpha: None };
-		self.draw_frame(gpu, placement, scene, glyphs, scale, clear, Compose::Present);
+		self.draw_frame(gpu, placement, scene, glyphs, scale, clear, Compose::Present, true);
 		if let Some(drawn) = self.drawn.take() {
 			self.submit_frame(gpu, &view, drawn);
 		}
@@ -2521,6 +2559,7 @@ impl Renderer {
 			clear,
 			stamp,
 			compose: Compose::Present,
+			early: true,
 		})
 	}
 
@@ -2535,6 +2574,8 @@ impl Renderer {
 	}
 
 	/// Plans the window frame and encodes every pass not needing the drawable.
+	/// `early`: the courier may finish the fragment canvases' passes while the
+	/// root plans ([`Frame::early`]).
 	#[expect(clippy::too_many_arguments, reason = "one frame's full inputs")]
 	fn draw_frame(
 		&mut self,
@@ -2545,6 +2586,7 @@ impl Renderer {
 		scale: f32,
 		clear: Rgba,
 		compose: Compose,
+		early: bool,
 	) {
 		let Placement { size: [w, h], origin, format, .. } = placement;
 		let ms = ms_since;
@@ -2565,6 +2607,7 @@ impl Renderer {
 			clear,
 			stamp: stamp.as_ref(),
 			compose,
+			early,
 		});
 		let direct = self.root.drawable.is_some();
 		let blit_params = (!direct).then(|| {
@@ -2708,17 +2751,12 @@ impl Renderer {
 		let start = web_time::Instant::now();
 		let span = tracing::trace_span!("encode_present").entered();
 		let (encoder, work) = self.record_present(gpu, view, drawn);
-		match work {
-			// The frame's remaining passes share one command buffer.
-			Some((rendered, passes)) => {
-				self
-					.fragments
-					.submit(&gpu.queue, rendered, encoder, passes + 1);
-			},
-			None => {
-				gpu.queue.submit([encoder.finish()]);
-			},
-		}
+		// The frame's remaining passes share one command buffer, which on Metal
+		// also presents the drawable `view` shows.
+		let (rendered, passes) = work.unwrap_or_default();
+		self
+			.fragments
+			.submit(&gpu.queue, rendered, encoder, passes + 1, true);
 		// A frame went out whole from this thread: no setup's error scopes
 		// cover the ones that follow.
 		self.fragments.end_setup();
@@ -2994,6 +3032,7 @@ impl Renderer {
 				clear,
 				stamp: None,
 				compose: Compose::Canvas,
+				early: true,
 			});
 		let mut encoder = rendered.take_encoder(&gpu.device, label);
 		let canvas = &mut self.scratch[i].canvas;
@@ -3020,7 +3059,7 @@ impl Renderer {
 		scratch.used = frame;
 		// `side_render` counted the scratch canvas's passes after theirs.
 		let own = scratch.canvas.timings.passes - rendered.passes;
-		self.fragments.submit(&gpu.queue, rendered, encoder, own);
+		self.fragments.submit(&gpu.queue, rendered, encoder, own, false);
 		self.sh.recycler.age(frame);
 		scratch.canvas.end_frame(&self.sh, frame);
 		let t = scratch.canvas.timings;
@@ -3226,7 +3265,7 @@ mod tests {
 					// previous frame.
 					renderer.offscreen = None;
 					let view = renderer.offscreen_view(&gpu.device, [264, 140], format);
-					renderer.draw_frame(gpu, placement, scene, &mut NoGlyphs, 1.0, clear, compose);
+					renderer.draw_frame(gpu, placement, scene, &mut NoGlyphs, 1.0, clear, compose, true);
 					let drawn = renderer.drawn.take().unwrap();
 					renderer.submit_frame(gpu, &view, drawn);
 					renderer.end_window_frame();
