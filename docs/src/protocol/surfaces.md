@@ -304,8 +304,10 @@ the status row, so the tray always joins the composer.
 
 The tray shows its cards while your main agent waits on its agents or jobs,
 or has yielded (`main`: `waiting` or `idle`, or no `main`); while it works
-(`working`) the tray is a few dots in the status row, one per running,
-queued or failed item. Tern lets `main` settle before it switches (a quarter
+(`working`) the tray is a few dots at the start of the status row, one per
+card (failed first, then running, queued, then the settled ones, quiet), at
+most eight and a `+N`. Send the status row whenever the tray has cards,
+empty when you have nothing to say: the dots live in it. Tern lets `main` settle before it switches (a quarter
 second before the cards come in, nearly a second before they fold), and
 the user brings the cards in at any time with ←← (below), your `focus`
 bump or a click on the dots; they stay while the user is in them. In a short
@@ -316,10 +318,10 @@ held.
 
 Keep sending finished cards (and the done card) once nothing is left to
 watch, with `quiet:true` on the tray while no item is queued, running or
-failed. A quiet tray shows nothing at all, not even dots, until the user
-asks for it with ←← or your `focus` bump: the cards then come in with the
-keyboard (at least one line, even in a short pane) and fold away again as
-the user leaves them. A tray that turns quiet while its cards show folds
+failed. A quiet tray is its dots until the user asks for its cards with
+←←, your `focus` bump or a click on a dot: the cards then come in with the
+keyboard (at least one line, even in a short pane) and fold back to dots
+as the user leaves them. A tray that turns quiet while its cards show folds
 as when your main agent goes back to work.
 
 While your composer shows its viewing header (`omp.composer.focus`, naming
@@ -341,10 +343,12 @@ the main session and in an agent's view alike; the first ← reaches you,
 the second does not. In the tray ←/→/Home/End select (while the user views
 a subagent the MAIN bar is the first stop, ⏎ on it going back), ↑ does
 nothing, ↓, Tab and ⇧Tab give the keyboard back to the composer, Space
-looks closer at a card that has a look, and ⏎ opens the selected card and
-gives the keyboard back to the composer (a sheet you open then takes it
-with your `focus` op). None of these keys reaches you. A click that opens
-a closer look brings the keyboard into the tray. While a closer look
+looks closer at a card that has a look, and ⏎ opens the selected card. An
+agent (or the MAIN bar's way back) opens with the keyboard staying in the
+tray on it, so ←/→ and ⏎ switch between agents and the main session; a
+job gives the keyboard back to the composer, for the sheet you open and
+focus. None of these keys reaches you. A click that opens a closer look
+or an agent brings the keyboard into the tray. While a closer look
 shows, a plain Escape closes it wherever the keyboard is, and an Escape
 that comes within 350 ms of one the tray took is dropped: neither reaches
 you. Text, Backspace and chords go to the composer and on to you, as

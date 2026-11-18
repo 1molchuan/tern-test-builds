@@ -1,4 +1,4 @@
-# The collapsed tray in a short pane, as its items finish: three running agents and the failing job (the job's red dot first, then three breathing accent dots, before the todo, the composer and its context line as without a tray); then one agent left running (one dot); then everything finished, the tray quiet (nothing of it at all: no dots, no gap). Then 64 agents and 3 jobs: eight dots, failed first, then a dim "+N" pill counting the rest.
+# The collapsed tray in a short pane, as its items finish: three running agents and the failing job (the job's red dot first, then three breathing accent dots, at the start of the status row, the composer and its context line as without a tray); then one agent left running (its breathing dot, then two faint ones for the finished); then everything finished, the tray quiet: a faint solid dot per card, never green. Then 64 agents and 3 jobs: eight dots, failed first, then a dim "+N" pill counting the rest.
 size 1280 400
 ready
 surface-play "goldens/fixtures/omp-tray-dots.jsonl" until 1

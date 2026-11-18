@@ -23,7 +23,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
-- **Agents and jobs tray**: omp's running subagents and background jobs show as live cards over the composer; the cards show while omp waits on them, fold to dots in the status row while it works and out of sight once everything has finished; press ←← on an empty draft (also in a subagent's view, and after everything finished) or click the dots to bring them in, then ←/→ to pick, Space to look closer, ⏎ to open and ↓ or Esc to go back; click one to look closer (or open it when there is nothing more to see), right-click one to open, stop or dismiss it; the subagent you're viewing is marked on its card, and the MAIN bar at the left takes you back
+- **Agents and jobs tray**: omp's running subagents and background jobs show as live cards over the composer; the cards show while omp waits on them, fold to a dot per card in the status row while it works or once everything has finished; press ←← on an empty draft (also in a subagent's view) or click a dot to bring them in, then ←/→ to pick, Space to look closer, ⏎ to open (switch between agents and Main without leaving the tray) and Tab, ↓ or Esc to go back to the composer; click one to look closer (or open it when there is nothing more to see), right-click one to open, stop or dismiss it; the subagent you're viewing is marked on its card, and the MAIN bar at the left takes you back
 
 #### Plugins
 
