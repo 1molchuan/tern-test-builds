@@ -611,6 +611,16 @@ pub fn kept(app: &Tern, press: &KeyPress) -> bool {
 	}
 }
 
+/// Whether the focused grid's text takes `press` ahead of the window's
+/// shortcuts: the transcript's copy, the composer's editing keys and the
+/// `edit.*` keybinds that apply to it. A chat tray hands the keyboard back
+/// to the composer for them ([`super::surface::tray_key`]).
+pub fn edits_grid(app: &Tern, press: &KeyPress) -> bool {
+	super::transcript::takes(app, press)
+		|| super::composer::takes(app, press)
+		|| matches!(resolve(app, press), Some(Resolved::Run(Action::Edit(_))))
+}
+
 /// Whether `press` is one of `action`'s keys wherever focus is, for views
 /// that look a chord up themselves: a screen block passing its release
 /// chord through, a dialog's text fields their Set NULL.

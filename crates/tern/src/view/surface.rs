@@ -1959,9 +1959,10 @@ pub fn escape(app: &mut Tern) -> bool {
 
 /// A key pressed while the focused pane's chat tray has the keyboard
 /// ([`Views::tray_focused`]): the tray took its own keys before this; the
-/// rest go on to the pane's program as from its composer
-/// ([`stencil_termview::keydown`]), which gets the keyboard back for them.
-/// Whether the key went to the program (or its text input), so the window's
+/// rest go on as from its composer, which gets the keyboard back first so
+/// native editing and its keybinds read it there
+/// ([`stencil_termview::keydown`], [`super::keys::edits_grid`]). Whether
+/// the key went to the program (or its text input), so the window's
 /// shortcuts stand down; chords the window keeps stay with them, the tray
 /// keeping the keyboard.
 pub fn tray_key(app: &mut Tern, ev: &mut stencil_ui::Event) -> bool {
@@ -1971,13 +1972,19 @@ pub fn tray_key(app: &mut Tern, ev: &mut stencil_ui::Event) -> bool {
 	if !app.stage.surfaces(id).is_some_and(|views| views.tray_focused(&app.ui)) {
 		return false;
 	}
-	stencil_termview::keydown(app, id, ev);
-	if !ev.is_stopped() && !ev.is_prevented() {
+	let (Some(press), Some(tray)) = (ev.key_press(), app.ui.focused()) else {
 		return false;
-	}
+	};
 	app.ui.blur();
 	super::stage::focus_grid(app);
-	ev.is_stopped()
+	stencil_termview::keydown(app, id, ev);
+	if ev.is_stopped() || ev.is_prevented() {
+		return ev.is_stopped();
+	}
+	if !super::keys::edits_grid(app, &press) {
+		app.ui.focus(tray);
+	}
+	false
 }
 
 /// Whether a web page in the focused pane's chat has the keyboard (a click
