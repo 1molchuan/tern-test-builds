@@ -17,7 +17,7 @@ versions (`src/changelog.rs`).
 
 #### Tabs
 
-- Switching to a tab you haven't opened since Tern restarted no longer stutters: idle tabs get ready in the background, and a long agent chat you open before then fades in a moment later instead of freezing the window
+- Switching tabs no longer stutters on long agent chats: tabs you haven't opened since Tern restarted get ready in the background while you're idle, and a chat that isn't ready yet, or that grew a lot while you were away, fades in a moment later instead of freezing the window
 
 #### iOS & Android
 

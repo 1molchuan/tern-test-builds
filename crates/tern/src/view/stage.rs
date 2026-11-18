@@ -46,7 +46,9 @@
 //! without telling their programs ([`Warming`]): the first switch to their
 //! tab then costs what a return does. A tab shown before its panes warmed
 //! up holds no frame either: their transcripts fill in a few blocks a frame,
-//! unseen, then fade in ([`stencil_surface::View::pace`]).
+//! unseen, then fade in ([`stencil_surface::View::pace`]), as do those whose
+//! output moved their window off everything it held while out of sight
+//! ([`stencil_surface::View::returned`]).
 
 use stencil_editor::FileView;
 use stencil_kit::{

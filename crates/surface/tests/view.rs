@@ -2678,8 +2678,8 @@ fn a_few_huge_blocks_mount_only_those_in_view() {
 }
 
 /// A paced view ([`View::pace`], a host pane) fills an empty transcript's
-/// first window a few blocks a frame, unseen until the window is whole,
-/// then fades in.
+/// first window a few blocks a frame, unseen until the window is whole; it
+/// then shows what an unpaced view shows at once, where that shows it.
 #[test]
 fn a_paced_view_fills_its_first_window_a_few_blocks_a_frame_unseen() {
 	let open = |paced: bool| {
@@ -2692,11 +2692,34 @@ fn a_paced_view_fills_its_first_window_a_few_blocks_a_frame_unseen() {
 		pane.clip(300.0);
 		pane
 	};
+	// The blocks in sight (300 px from the host's top), with where they show.
+	let shown = |pane: &Pane| -> Vec<(String, f32)> {
+		let main = pane.region();
+		let ui = &pane.app.ui;
+		ui.children(main)
+			.iter()
+			.filter_map(|&el| {
+				let y = ui.offset_in(el, pane.host)[1] - pane.scroll_top();
+				let h = ui.node(el).layout().height;
+				(y + h > 0.0 && y < 300.0).then(|| (ui.text_content(el), y))
+			})
+			.collect()
+	};
 	let opacity = |pane: &mut Pane| {
 		pane.app.ui.flush();
 		let main = pane.region();
 		pane.app.ui.node(main).style().computed.number(Property::Opacity)
 	};
+	// Compared once the chat style's padding has eased in (~500 ms).
+	let settle = |pane: &mut Pane| {
+		pane.now = 2000.0;
+		pane.sync();
+		shown(pane)
+	};
+	let mut whole = open(false);
+	whole.sync();
+	let want = settle(&mut whole);
+	assert!(want.len() > 3, "a screenful: {want:?}");
 	let mut paced = open(true);
 	let main = paced.region();
 	let mut frames = 0;
@@ -2717,6 +2740,87 @@ fn a_paced_view_fills_its_first_window_a_few_blocks_a_frame_unseen() {
 	paced.now += 200.0;
 	paced.sync();
 	assert_eq!(opacity(&mut paced), Some(1.0), "faded in");
+	assert_eq!(settle(&mut paced), want);
+}
+
+/// A paced view shown again ([`View::returned`]) whose window output moved
+/// off everything it held fills that window in a few blocks a frame,
+/// unseen, ending where an unpaced view shows it; a jump while shown still
+/// mounts at once.
+#[test]
+fn a_returning_view_fills_a_window_it_holds_nothing_of_a_few_blocks_a_frame() {
+	let block = |i: usize| json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("block {i}")}});
+	let open = |paced: bool| {
+		let mut pane = Pane::new();
+		pane.view.pace(paced);
+		let blocks: Vec<Value> = (0..400).map(block).collect();
+		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
+		pane.clip(300.0);
+		for _ in 0..20 {
+			pane.now += 8.0;
+			pane.sync();
+		}
+		pane
+	};
+	let shown = |pane: &Pane| -> Vec<(String, f32)> {
+		let main = pane.region();
+		let ui = &pane.app.ui;
+		ui.children(main)
+			.iter()
+			.filter_map(|&el| {
+				let y = ui.offset_in(el, pane.host)[1] - pane.scroll_top();
+				let h = ui.node(el).layout().height;
+				(y + h > 0.0 && y < 300.0).then(|| (ui.text_content(el), y))
+			})
+			.collect()
+	};
+	// Shown, a jump to the end mounts the window there at once; hidden,
+	// 400 more blocks arrive; shown again, the host takes the view to the
+	// new end in the fit it comes back in (Tern's grid holds the end).
+	let jump_and_return = |pane: &mut Pane| {
+		pane.scroll_end();
+		let main = pane.region();
+		for _ in 0..2 {
+			pane.now += 8.0;
+			pane.sync();
+			assert!(!pane.app.ui.has_class(main, "sf-filling"), "a jump while shown mounts at once");
+		}
+		assert!(!pane.app.ui.items_pending(main), "the jump's window mounted");
+		pane.hide(true);
+		let ops: Vec<Value> = (400..800).map(|i| json!(["add", format!("t{i}"), "main", null, block(i)])).collect();
+		pane.frame(Value::Array(ops));
+		pane.hide(false);
+		pane.sync();
+		pane.scroll_end();
+		pane.view.returned();
+	};
+	let mut whole = open(false);
+	jump_and_return(&mut whole);
+	whole.now = 4000.0;
+	whole.sync();
+	let want = shown(&whole);
+	assert!(want.iter().any(|(text, _)| text == "block 799"), "the new end: {want:?}");
+	let mut paced = open(true);
+	jump_and_return(&mut paced);
+	let main = paced.region();
+	let mut frames = 0;
+	loop {
+		paced.now += 8.0;
+		let held = paced.app.ui.mounted_items(main);
+		paced.sync();
+		let mounted = paced.app.ui.mounted_items(main);
+		let new = mounted.clone().filter(|i| !held.contains(i)).count();
+		assert!(new <= 3, "frame {frames} mounted {new} new blocks: {held:?} → {mounted:?}");
+		if !paced.app.ui.has_class(main, "sf-filling") {
+			break;
+		}
+		frames += 1;
+		assert!(frames < 40, "the fill ends");
+	}
+	assert!(frames > 1, "filled over {frames} frames");
+	paced.now = 4000.0;
+	paced.sync();
+	assert_eq!(shown(&paced), want);
 }
 
 #[test]

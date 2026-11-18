@@ -804,6 +804,10 @@ impl Views {
 		let surfaces = screen.surfaces();
 		let cell = cell(grid, screen);
 		let mut marked = false;
+		// Back in sight (or warming up out of sight) since the program heard
+		// the pane went: a window the output meanwhile moved off what a view
+		// holds fills in over frames.
+		let back = self.told.is_some_and(|(.., shown)| !shown);
 		for m in &mut self.mounted {
 			let Some(surface) = surfaces.get(m.key) else {
 				continue;
@@ -815,6 +819,9 @@ impl Views {
 			};
 			if !moved || measured != m.fitted {
 				let env = env(surfaces, cx, pane, cell, ui.now);
+				if back {
+					m.view.returned();
+				}
 				m.remark |= m.view.fit(ui, surface, &env);
 			}
 			if m.cover {

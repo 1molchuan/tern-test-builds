@@ -56,7 +56,9 @@
 //! A host can have a shown view fill an empty `main` a few blocks a frame
 //! ([`View::pace`]): a resumed session's transcript, or one the view never
 //! showed, would otherwise mount, measure and lay out its whole window in
-//! one frame. `main` stays transparent (`.sf-filling`) until the window holds
+//! one frame. So does a view coming back into sight ([`View::returned`])
+//! whose window moved off everything it holds (output arrived while it was
+//! hidden). `main` stays transparent (`.sf-filling`) until the window holds
 //! every block it wants, then fades in ([`Filling`]).
 //!
 //! A sync whose document version and host inputs are as the last one left
@@ -1409,6 +1411,9 @@ pub struct State {
 	paced:                  bool,
 	/// The paced first fill under way ([`Filling`]).
 	fill:                   Option<Filling>,
+	/// The view comes back into sight ([`View::returned`]), until the end
+	/// of its next fit.
+	back:                   bool,
 	/// The engine virtual containers in the regions ([`State::track_items`]).
 	tracked:                FxHashSet<NodeId>,
 	/// What the last [`View::fit`] left ([`Settled`]), when it changed
@@ -1634,16 +1639,16 @@ const FILL_BLOCKS: usize = 3;
 const FILL_FADE_MS: f64 = 140.0;
 
 /// A paced first fill of `main`'s window ([`View::pace`]): from nothing,
-/// [`FILL_BLOCKS`] blocks a frame, outward from where the window first
-/// stood, `main` transparent meanwhile (`.sf-filling`).
+/// [`FILL_BLOCKS`] blocks a frame, `main` transparent meanwhile
+/// (`.sf-filling`). Scroll anchoring holds the line in view by the item
+/// model, whichever blocks are mounted, so the window ends where mounting
+/// it at once would put it.
 #[derive(Clone, Copy, Debug)]
 struct Filling {
 	/// The frame (document ms) [`Self::left`] counts for.
 	frame: f64,
 	/// Blocks it may still mount this frame.
 	left:  usize,
-	/// The block it grows from.
-	seed:  usize,
 }
 
 /// `main`'s blocks as the items of its engine virtual container, kept in
@@ -1874,10 +1879,12 @@ impl State {
 	}
 
 	/// Whether nothing local waits for a fit: queued fits, arrivals, folds,
-	/// a glide, a pin, a find match, the bar's own due fit. Windows that
-	/// still want items and overlays fitted on every pass always fit.
+	/// a glide, a pin, a find match, the bar's own due fit, a paced fill to
+	/// end ([`Filling`]). Windows that still want items and overlays fitted
+	/// on every pass always fit.
 	fn quiet<A: 'static>(&self, ui: &Ui<A>) -> bool {
-		self.refit.is_empty()
+		self.fill.is_none()
+			&& self.refit.is_empty()
 			&& self.fits.is_empty()
 			&& self.arrivals.is_empty()
 			&& self.fold_due.is_empty()
@@ -2331,6 +2338,7 @@ impl View {
 			aside: false,
 			paced: false,
 			fill: None,
+			back: false,
 			tracked: FxHashSet::default(),
 			settled: None,
 			composer: RefCell::default(),
@@ -2369,6 +2377,16 @@ impl View {
 	/// mount at once.
 	pub fn pace(&mut self, on: bool) {
 		self.st.borrow_mut().paced = on;
+	}
+
+	/// The host shows the view again after it was out of sight (a tab
+	/// shown again); call before its next [`View::fit`]. In that fit, a
+	/// paced view ([`View::pace`]) whose window no longer shares a block
+	/// with what it holds (output arrived meanwhile) fills it in as it does
+	/// a first one. A jump while shown (find, scrolling to the end) still
+	/// mounts at once.
+	pub fn returned(&mut self) {
+		self.st.borrow_mut().back = true;
 	}
 
 	/// [`View::mount`] for a copy of a view shown elsewhere (a thumbnail):
@@ -2751,6 +2769,7 @@ impl View {
 				ui.wake_at(now);
 			}
 		}
+		self.st.borrow_mut().back = false;
 		changed
 	}
 
@@ -5538,10 +5557,12 @@ fn mount_main<A: HasUi>(
 }
 
 /// The part of `wanted` (indices into `main`'s blocks) to mount now: all of
-/// it, unless a paced first fill ([`Filling`]) runs or starts (a shown,
-/// paced view whose `main` holds nothing and wants more than
-/// [`FILL_BLOCKS`]): then the blocks mounted so far within it, grown by what
-/// this frame may still mount, alternately after and before them.
+/// it, unless a paced fill ([`Filling`]) runs or starts (a shown, paced
+/// view wanting more than [`FILL_BLOCKS`] blocks, whose `main` holds
+/// nothing, or none of them in the frame it came back into sight in,
+/// [`View::returned`]): then the blocks mounted so far within it (else its
+/// first), grown by what this frame may still mount, alternately after and
+/// before them.
 fn paced<A: HasUi>(cx: &mut Cx<'_, A>, wanted: Range<usize>) -> Range<usize> {
 	if !(cx.st.paced && cx.env.visible) {
 		return wanted;
@@ -5549,12 +5570,14 @@ fn paced<A: HasUi>(cx: &mut Cx<'_, A>, wanted: Range<usize>) -> Range<usize> {
 	let main = cx.st.regions[0];
 	let mounted = cx.ui.mounted_items(main);
 	let now = cx.ui.now;
+	let held = mounted.start.max(wanted.start)..mounted.end.min(wanted.end);
+	let back = cx.st.back && held.is_empty();
 	let fill = match &mut cx.st.fill {
 		Some(fill) => fill,
-		None if mounted.is_empty() && wanted.len() > FILL_BLOCKS => {
+		None if (mounted.is_empty() || back) && wanted.len() > FILL_BLOCKS => {
+			tracing::debug!(sf = cx.st.sf, blocks = wanted.len(), "paced fill started");
 			cx.ui.add_class(main, "sf-filling");
-			let seed = wanted.start + wanted.len() / 2;
-			cx.st.fill.insert(Filling { frame: f64::NAN, left: 0, seed })
+			cx.st.fill.insert(Filling { frame: f64::NAN, left: 0 })
 		},
 		None => return wanted,
 	};
@@ -5563,8 +5586,7 @@ fn paced<A: HasUi>(cx: &mut Cx<'_, A>, wanted: Range<usize>) -> Range<usize> {
 		fill.left = FILL_BLOCKS;
 	}
 	let (mut lo, mut hi) = if held.is_empty() {
-		let seed = fill.seed.clamp(wanted.start, wanted.end);
-		(seed, seed)
+		(wanted.start, wanted.start)
 	} else {
 		(held.start, held.end)
 	};
