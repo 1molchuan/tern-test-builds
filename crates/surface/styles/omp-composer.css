@@ -112,6 +112,21 @@
 		var(--composer-shadow-dark),
 		inset 0 1px 0 var(--glass-hi);
 }
+/* a `?` draft: the `/btw` shortcut, striped like the shell modes in its own color */
+.sf-col[data-role='omp.editor.btw-ask'] {
+	box-shadow:
+		inset 2px 0 0 var(--omp-btwMode, var(--accent)),
+		0 0 0 1px var(--composer-ring),
+		var(--composer-shadow),
+		inset 0 1px 0 var(--glass-hi);
+}
+[data-theme='dark'] .sf-col[data-role='omp.editor.btw-ask'] {
+	box-shadow:
+		inset 2px 0 0 var(--omp-btwMode, var(--accent)),
+		0 0 0 1px var(--composer-ring),
+		var(--composer-shadow-dark),
+		inset 0 1px 0 var(--glass-hi);
+}
 /* talking to a /btw note: the bar rings in the accent and glows, so where Enter sends is plain;
    the transition below eases it in and out */
 .sf-col[data-role='omp.editor.btw'],
@@ -311,6 +326,11 @@
 	color: var(--sf-info);
 	background: rgb(from var(--sf-info) r g b/10%);
 	box-shadow: inset 0 0 0 1px rgb(from var(--sf-info) r g b/22%);
+}
+.sf-col[data-role='omp.editor.btw-ask'] [data-role='omp.composer.mode'] {
+	color: var(--omp-btwMode, var(--accent));
+	background: rgb(from var(--omp-btwMode, var(--accent)) r g b/10%);
+	box-shadow: inset 0 0 0 1px rgb(from var(--omp-btwMode, var(--accent)) r g b/22%);
 }
 /* the `btw` chip: in the accent, and a click on it goes back to the chat */
 .sf-col[data-role='omp.editor.btw'] [data-role='omp.composer.mode'] {

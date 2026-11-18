@@ -798,6 +798,11 @@
 	padding-left: 12px;
 	box-shadow: inset 2px 0 0 var(--omp-pythonMode, var(--sf-info));
 }
+.sf-chat-spine .sf-col[data-role='omp.editor.btw-ask'],
+[data-theme='dark'] .sf-chat-spine .sf-col[data-role='omp.editor.btw-ask'] {
+	padding-left: 12px;
+	box-shadow: inset 2px 0 0 var(--omp-btwMode, var(--accent));
+}
 .sf-chat-spine [data-role='omp.composer.line'] {
 	min-height: 40px;
 }

@@ -85,7 +85,8 @@
 				"statusLineOutput": 133,
 				"statusLineCost": 133,
 				"statusLineSubagents": "shadowGray",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "shadowGray"
 			},
 			"export": {
 				"pageBg": "#fdfcfb",
@@ -204,7 +205,8 @@
 				"statusLineOutput": 213,
 				"statusLineCost": 213,
 				"statusLineSubagents": "amethyst",
-				"pythonMode": "gold"
+				"pythonMode": "gold",
+				"btwMode": "amethyst"
 			},
 			"export": {
 				"pageBg": "caveDark",
@@ -320,7 +322,8 @@
 				"statusLineOutput": 173,
 				"statusLineCost": 173,
 				"statusLineSubagents": "ember",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "ember"
 			},
 			"export": {
 				"pageBg": "#121419",
@@ -434,7 +437,8 @@
 				"statusLineOutput": "#cac5bd",
 				"statusLineCost": "#d97651",
 				"statusLineSubagents": "#c45a3a",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "#c45a3a"
 			},
 			"export": {
 				"pageBg": "#171613",
@@ -552,7 +556,8 @@
 				"statusLineOutput": 133,
 				"statusLineCost": 133,
 				"statusLineSubagents": "mossSage",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "mossSage"
 			},
 			"export": {
 				"pageBg": "#f9f7f1",
@@ -670,7 +675,8 @@
 				"statusLineOutput": 205,
 				"statusLineCost": 205,
 				"statusLineSubagents": "accent",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "accent"
 			},
 			"export": {
 				"pageBg": "#18181e",
@@ -784,7 +790,8 @@
 				"statusLineOutput": "crystalBlue",
 				"statusLineCost": "warningAmber",
 				"statusLineSubagents": "glowCyan",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "abyssCyan"
 			},
 			"export": {
 				"pageBg": "#05070B",
@@ -911,7 +918,8 @@
 				"statusLineOutput": 139,
 				"statusLineCost": 139,
 				"statusLineSubagents": "iceBlue",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "iceBlue"
 			},
 			"export": {
 				"pageBg": "#1a1f2b",
@@ -1029,7 +1037,8 @@
 				"statusLineOutput": 205,
 				"statusLineCost": 205,
 				"statusLineSubagents": "accent",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "accent"
 			},
 			"export": {
 				"pageBg": "#0f0f1a",
@@ -1159,7 +1168,8 @@
 				"statusLineOutput": "maroon",
 				"statusLineCost": "maroon",
 				"statusLineSubagents": "peach",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "peach"
 			},
 			"export": {
 				"pageBg": "base",
@@ -1273,7 +1283,8 @@
 				"statusLineOutput": "crystalBlue",
 				"statusLineCost": "amber",
 				"statusLineSubagents": "crystalBlue",
-				"pythonMode": "amber"
+				"pythonMode": "amber",
+				"btwMode": "crystalBlue"
 			},
 			"export": {
 				"pageBg": "#0B0D10",
@@ -1389,6 +1400,7 @@
 				"thinkingMax": "gold",
 				"bashMode": "teal",
 				"pythonMode": "gold",
+				"btwMode": "primary",
 				"statusLineBg": "crust",
 				"statusLineSep": "surface",
 				"statusLineModel": "purple",
@@ -1520,7 +1532,8 @@
 				"statusLineOutput": 205,
 				"statusLineCost": 205,
 				"statusLineSubagents": "accent",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "accent"
 			},
 			"export": {
 				"pageBg": "#242933",
@@ -1633,7 +1646,8 @@
 				"statusLineOutput": "starlight",
 				"statusLineCost": "nebula",
 				"statusLineSubagents": "nebula",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "nebula"
 			},
 			"export": {
 				"pageBg": "#07070d",
@@ -1758,7 +1772,8 @@
 				"statusLineOutput": "#EA00D9",
 				"statusLineCost": "#FF6F61",
 				"statusLineSubagents": "accent",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "accent"
 			},
 			"export": {
 				"pageBg": "#091833",
@@ -1879,7 +1894,8 @@
 				"statusLineOutput": "pink",
 				"statusLineCost": "pink",
 				"statusLineSubagents": "purple",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "purple"
 			},
 			"export": {
 				"pageBg": "#1e1f29",
@@ -1993,7 +2009,8 @@
 				"statusLineOutput": "silver",
 				"statusLineCost": "corona",
 				"statusLineSubagents": "corona",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "corona"
 			},
 			"export": {
 				"pageBg": "#08070d",
@@ -2111,7 +2128,8 @@
 				"statusLineOutput": 205,
 				"statusLineCost": 205,
 				"statusLineSubagents": "accent",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "accent"
 			},
 			"export": {
 				"pageBg": "#21252b",
@@ -2224,7 +2242,8 @@
 				"statusLineOutput": "light",
 				"statusLineCost": "warm",
 				"statusLineSubagents": "warm",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "warm"
 			},
 			"export": {
 				"pageBg": "#0f1115",
@@ -2343,7 +2362,8 @@
 				"statusLineOutput": "walnut",
 				"statusLineCost": "earth",
 				"statusLineSubagents": "moss",
-				"pythonMode": "amber"
+				"pythonMode": "amber",
+				"btwMode": "moss"
 			},
 			"export": {
 				"pageBg": "#0A120E",
@@ -2471,7 +2491,8 @@
 				"statusLineOutput": "purple",
 				"statusLineCost": "purple",
 				"statusLineSubagents": "yellowLight",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "accent"
 			},
 			"export": {
 				"pageBg": "#010409",
@@ -2606,7 +2627,8 @@
 				"statusLineOutput": "purple",
 				"statusLineCost": "purple",
 				"statusLineSubagents": "orange",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "orange"
 			},
 			"export": {
 				"pageBg": "#1d2021",
@@ -2724,7 +2746,8 @@
 				"statusLineOutput": 205,
 				"statusLineCost": 205,
 				"statusLineSubagents": "accent",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "accent"
 			},
 			"export": {
 				"pageBg": "#1e1f29",
@@ -2836,7 +2859,8 @@
 				"statusLineOutput": "moonlight",
 				"statusLineCost": "glow",
 				"statusLineSubagents": "moonlight",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "moonlight"
 			},
 			"export": {
 				"pageBg": "#0a0c11",
@@ -2954,7 +2978,8 @@
 				"statusLineOutput": 205,
 				"statusLineCost": 205,
 				"statusLineSubagents": "accent",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "accent"
 			},
 			"export": {
 				"pageBg": "#000000",
@@ -3071,7 +3096,8 @@
 				"statusLineOutput": "gray7",
 				"statusLineCost": "gray7",
 				"statusLineSubagents": "accent",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "accent"
 			},
 			"export": {
 				"pageBg": "#0d0d0d",
@@ -3192,7 +3218,8 @@
 				"statusLineOutput": "monokaiPink",
 				"statusLineCost": "monokaiPink",
 				"statusLineSubagents": "monokaiOrange",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "monokaiOrange"
 			},
 			"export": {
 				"pageBg": "#1a1b17",
@@ -3305,7 +3332,8 @@
 				"statusLineOutput": "star",
 				"statusLineCost": "magenta",
 				"statusLineSubagents": "magenta",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "magenta"
 			},
 			"export": {
 				"pageBg": "#0a0912",
@@ -3428,7 +3456,8 @@
 				"statusLineOutput": "magenta",
 				"statusLineCost": "paleCyan",
 				"statusLineSubagents": "magenta",
-				"pythonMode": "amber"
+				"pythonMode": "amber",
+				"btwMode": "magenta"
 			},
 			"export": {
 				"pageBg": "#050507",
@@ -3549,7 +3578,8 @@
 				"statusLineOutput": "nord12",
 				"statusLineCost": "nord12",
 				"statusLineSubagents": "nord8",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "nord8"
 			},
 			"export": {
 				"pageBg": "nord0",
@@ -3673,7 +3703,8 @@
 				"statusLineOutput": 204,
 				"statusLineCost": 204,
 				"statusLineSubagents": "coral",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "coral"
 			},
 			"export": {
 				"pageBg": "abyssBlack",
@@ -3796,7 +3827,8 @@
 				"statusLineOutput": "hue3",
 				"statusLineCost": "hue5",
 				"statusLineSubagents": "hue62",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "hue62"
 			},
 			"export": {
 				"pageBg": "#1e2227",
@@ -3922,6 +3954,7 @@
 				"thinkingXhigh": "poimandresHotRed",
 				"bashMode": "poimandresDesaturatedGreen",
 				"pythonMode": "poimandresStrongTurquoise",
+				"btwMode": "poimandresStrongTurquoise",
 				"statusLineBg": "poimandresFocus",
 				"statusLineSep": 66,
 				"statusLineModel": "poimandresBrightMint",
@@ -4049,7 +4082,8 @@
 				"statusLineOutput": "treefrogOrange",
 				"statusLineCost": "fireflyGold",
 				"statusLineSubagents": "orchidPurple",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "orchidPurple"
 			},
 			"export": {
 				"pageBg": "#080C0A",
@@ -4163,7 +4197,8 @@
 				"statusLineOutput": "coralPink",
 				"statusLineCost": "fishYellow",
 				"statusLineSubagents": "anemonePurple",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "coralPink"
 			},
 			"export": {
 				"pageBg": "#070B10",
@@ -4278,7 +4313,8 @@
 				"statusLineOutput": 209,
 				"statusLineCost": 209,
 				"statusLineSubagents": "phosphorBright",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "phosphorBright"
 			},
 			"export": {
 				"pageBg": "crtBlack",
@@ -4397,7 +4433,8 @@
 				"statusLineOutput": "pine",
 				"statusLineCost": "rose",
 				"statusLineSubagents": "iris",
-				"pythonMode": "gold"
+				"pythonMode": "gold",
+				"btwMode": "iris"
 			},
 			"export": {
 				"pageBg": "base",
@@ -4515,7 +4552,8 @@
 				"statusLineOutput": 205,
 				"statusLineCost": 205,
 				"statusLineSubagents": "accent",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "accent"
 			},
 			"export": {
 				"pageBg": "#1e181a",
@@ -4633,7 +4671,8 @@
 				"statusLineOutput": 205,
 				"statusLineCost": 205,
 				"statusLineSubagents": "accent",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "accent"
 			},
 			"export": {
 				"pageBg": "#2e3440",
@@ -4753,7 +4792,8 @@
 				"statusLineOutput": "magenta",
 				"statusLineCost": "orange",
 				"statusLineSubagents": "blue",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "blue"
 			},
 			"export": {
 				"pageBg": "base03",
@@ -4866,7 +4906,8 @@
 				"statusLineOutput": "ice",
 				"statusLineCost": "aurora",
 				"statusLineSubagents": "aurora",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "aurora"
 			},
 			"export": {
 				"pageBg": "#0a0f1c",
@@ -4980,7 +5021,8 @@
 				"statusLineOutput": "spark",
 				"statusLineCost": "gold",
 				"statusLineSubagents": "gold",
-				"pythonMode": "gold"
+				"pythonMode": "gold",
+				"btwMode": "gold"
 			},
 			"export": {
 				"pageBg": "#0a0c10",
@@ -5102,7 +5144,8 @@
 				"statusLineOutput": 205,
 				"statusLineCost": 205,
 				"statusLineSubagents": "golden",
-				"pythonMode": "amber"
+				"pythonMode": "amber",
+				"btwMode": "accentGlow"
 			},
 			"export": {
 				"pageBg": "#120d18",
@@ -5215,7 +5258,8 @@
 				"statusLineOutput": "swampCyan",
 				"statusLineCost": "fireflyGold",
 				"statusLineSubagents": "fireflyGold",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "fireflyGold"
 			},
 			"export": {
 				"pageBg": "#080D0C",
@@ -5341,7 +5385,8 @@
 				"statusLineOutput": "neonMagenta",
 				"statusLineCost": "vaporPink",
 				"statusLineSubagents": "hotPink",
-				"pythonMode": "gold"
+				"pythonMode": "gold",
+				"btwMode": "hotPink"
 			},
 			"export": {
 				"pageBg": "#0c0c0c",
@@ -5455,7 +5500,8 @@
 				"statusLineOutput": "frostBlue",
 				"statusLineCost": "emberAmber",
 				"statusLineSubagents": "auroraGreen",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "frostBlue"
 			},
 			"export": {
 				"pageBg": "#080C0A",
@@ -5573,7 +5619,8 @@
 				"statusLineOutput": 205,
 				"statusLineCost": 205,
 				"statusLineSubagents": "accent",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "accent"
 			},
 			"export": {
 				"pageBg": "#050505",
@@ -5697,7 +5744,8 @@
 				"statusLineOutput": 205,
 				"statusLineCost": 205,
 				"statusLineSubagents": "orange",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "purple"
 			},
 			"export": {
 				"pageBg": "#16161e",
@@ -5811,7 +5859,8 @@
 				"statusLineOutput": "auroraGreen",
 				"statusLineCost": "warningGold",
 				"statusLineSubagents": "auroraGreen",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "auroraGreen"
 			},
 			"export": {
 				"pageBg": "#080B0E",
@@ -5925,7 +5974,8 @@
 				"statusLineOutput": "afterglow",
 				"statusLineCost": "sunset",
 				"statusLineSubagents": "rose",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "sunset"
 			},
 			"export": {
 				"pageBg": "#0f0e21",
@@ -6039,7 +6089,8 @@
 				"statusLineOutput": "emberGold",
 				"statusLineCost": "sulfurYellow",
 				"statusLineSubagents": "magmaOrange",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "magmaOrange"
 			},
 			"export": {
 				"pageBg": "#0B0706",
@@ -6154,7 +6205,8 @@
 				"statusLineOutput": 222,
 				"statusLineCost": 222,
 				"statusLineSubagents": "pencilYellow",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "pencilYellow"
 			},
 			"export": {
 				"pageBg": "#1c1e22",
@@ -6270,7 +6322,8 @@
 				"statusLineOutput": 133,
 				"statusLineCost": 133,
 				"statusLineSubagents": "teal",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "teal"
 			},
 			"export": {
 				"pageBg": "#f8f8f8",
@@ -6400,7 +6453,8 @@
 				"statusLineOutput": 139,
 				"statusLineCost": 139,
 				"statusLineSubagents": "frost1",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "frost0"
 			},
 			"export": {
 				"pageBg": "#FAFBFC",
@@ -6514,7 +6568,8 @@
 				"statusLineOutput": "ink",
 				"statusLineCost": "rose",
 				"statusLineSubagents": "mint",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "mint"
 			},
 			"export": {
 				"pageBg": "#fbfcfd",
@@ -6628,7 +6683,8 @@
 				"statusLineOutput": "ironRed",
 				"statusLineCost": "sunsetOrange",
 				"statusLineSubagents": "ironRed",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "ironRed"
 			},
 			"export": {
 				"pageBg": "#F8F1EA",
@@ -6757,7 +6813,8 @@
 				"statusLineOutput": "mauve",
 				"statusLineCost": "maroon",
 				"statusLineSubagents": "mauve",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "mauve"
 			},
 			"export": {
 				"pageBg": "base",
@@ -6870,7 +6927,8 @@
 				"statusLineOutput": "charcoal",
 				"statusLineCost": "blue",
 				"statusLineSubagents": "blue",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "sky"
 			},
 			"export": {
 				"pageBg": "#fafbfd",
@@ -6988,7 +7046,8 @@
 				"statusLineOutput": 205,
 				"statusLineCost": 205,
 				"statusLineSubagents": "accent",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "accent"
 			},
 			"export": {
 				"pageBg": "#fff8e1",
@@ -7107,7 +7166,8 @@
 				"statusLineOutput": "deepMagenta",
 				"statusLineCost": "neonPink",
 				"statusLineSubagents": "neonMagenta",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "neonMagenta"
 			},
 			"export": {
 				"pageBg": "offWhite",
@@ -7220,7 +7280,8 @@
 				"statusLineOutput": "ink",
 				"statusLineCost": "sunrise",
 				"statusLineSubagents": "gold",
-				"pythonMode": "gold"
+				"pythonMode": "gold",
+				"btwMode": "accent"
 			},
 			"export": {
 				"pageBg": "#faf7f2",
@@ -7334,7 +7395,8 @@
 				"statusLineOutput": "sunBakedOrange",
 				"statusLineCost": "warningGold",
 				"statusLineSubagents": "seaFoam",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "seaFoam"
 			},
 			"export": {
 				"pageBg": "#FBF3E6",
@@ -7452,7 +7514,8 @@
 				"statusLineOutput": 205,
 				"statusLineCost": 205,
 				"statusLineSubagents": "accent",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "accent"
 			},
 			"export": {
 				"pageBg": "#e0f7fa",
@@ -7575,7 +7638,8 @@
 				"statusLineOutput": 131,
 				"statusLineCost": 131,
 				"statusLineSubagents": "oliveBrown",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "fernGreen"
 			},
 			"export": {
 				"pageBg": "#f5f3ed",
@@ -7693,7 +7757,8 @@
 				"statusLineOutput": 205,
 				"statusLineCost": 205,
 				"statusLineSubagents": "accent",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "accent"
 			},
 			"export": {
 				"pageBg": "#f1faff",
@@ -7831,7 +7896,8 @@
 				"statusLineOutput": "outputColor",
 				"statusLineCost": "costColor",
 				"statusLineSubagents": "subagentsColor",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "accent"
 			},
 			"export": {
 				"pageBg": "#f6f8fa",
@@ -7945,7 +8011,8 @@
 				"statusLineOutput": "crevasseBlue",
 				"statusLineCost": "warningAmber",
 				"statusLineSubagents": "crevasseBlue",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "crevasseBlue"
 			},
 			"export": {
 				"pageBg": "#F2F7FA",
@@ -8076,7 +8143,8 @@
 				"statusLineOutput": "purple",
 				"statusLineCost": "purple",
 				"statusLineSubagents": "aqua",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "aqua"
 			},
 			"export": {
 				"pageBg": "bg0Hard",
@@ -8189,7 +8257,8 @@
 				"statusLineOutput": "ink",
 				"statusLineCost": "sun",
 				"statusLineSubagents": "honey",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "sun"
 			},
 			"export": {
 				"pageBg": "#fbf6ee",
@@ -8307,7 +8376,8 @@
 				"statusLineOutput": 205,
 				"statusLineCost": 205,
 				"statusLineSubagents": "accent",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "accent"
 			},
 			"export": {
 				"pageBg": "#fffde7",
@@ -8421,7 +8491,8 @@
 				"statusLineOutput": "turquoise",
 				"statusLineCost": "coral",
 				"statusLineSubagents": "turquoise",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "turquoise"
 			},
 			"export": {
 				"pageBg": "#EEF6F8",
@@ -8539,7 +8610,8 @@
 				"statusLineOutput": 205,
 				"statusLineCost": 205,
 				"statusLineSubagents": "accent",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "accent"
 			},
 			"export": {
 				"pageBg": "#f3e5f5",
@@ -8653,7 +8725,8 @@
 				"statusLineOutput": "wildflowerPurple",
 				"statusLineCost": "warningGold",
 				"statusLineSubagents": "wildflowerPurple",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "wildflowerPurple"
 			},
 			"export": {
 				"pageBg": "#F3F7F1",
@@ -8771,7 +8844,8 @@
 				"statusLineOutput": 205,
 				"statusLineCost": 205,
 				"statusLineSubagents": "accent",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "accent"
 			},
 			"export": {
 				"pageBg": "#f0fdfa",
@@ -8895,7 +8969,8 @@
 				"statusLineOutput": "gray600",
 				"statusLineCost": "gray700",
 				"statusLineSubagents": "accent",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "accent"
 			},
 			"export": {
 				"pageBg": "#fafafa",
@@ -9017,7 +9092,8 @@
 				"statusLineOutput": 110,
 				"statusLineCost": 173,
 				"statusLineSubagents": "oceanTeal",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "oceanTeal"
 			},
 			"export": {
 				"pageBg": "lightSand",
@@ -9139,7 +9215,8 @@
 				"statusLineOutput": "purple",
 				"statusLineCost": "purple",
 				"statusLineSubagents": "cyan",
-				"pythonMode": "orange"
+				"pythonMode": "orange",
+				"btwMode": "cyan"
 			},
 			"export": {
 				"pageBg": "bg",
@@ -9253,7 +9330,8 @@
 				"statusLineOutput": "ink",
 				"statusLineCost": "blush",
 				"statusLineSubagents": "violet",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "violet"
 			},
 			"export": {
 				"pageBg": "#fbfaf9",
@@ -9367,7 +9445,8 @@
 				"statusLineOutput": "blossomPink",
 				"statusLineCost": "honeyGold",
 				"statusLineSubagents": "blossomPink",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "blossomPink"
 			},
 			"export": {
 				"pageBg": "#F7F2E8",
@@ -9485,7 +9564,8 @@
 				"statusLineOutput": 205,
 				"statusLineCost": 205,
 				"statusLineSubagents": "accent",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "accent"
 			},
 			"export": {
 				"pageBg": "#f6f0e4",
@@ -9611,6 +9691,7 @@
 				"thinkingXhigh": "poimandresHotRed",
 				"bashMode": "poimandresDesaturatedGreen",
 				"pythonMode": "poimandresStrongTurquoise",
+				"btwMode": "poimandresStrongTurquoise",
 				"statusLineBg": "poimandresBluishGrayBrighter",
 				"statusLineSep": 103,
 				"statusLineModel": "poimandresBrightMint",
@@ -9737,7 +9818,8 @@
 				"statusLineOutput": "slate",
 				"statusLineCost": "yellow",
 				"statusLineSubagents": "violet",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "violet"
 			},
 			"export": {
 				"pageBg": "#ffffff",
@@ -9858,7 +9940,8 @@
 				"statusLineOutput": 133,
 				"statusLineCost": 133,
 				"statusLineSubagents": "amberDark",
-				"pythonMode": "amber"
+				"pythonMode": "amber",
+				"btwMode": "amber"
 			},
 			"export": {
 				"pageBg": "paper",
@@ -9976,7 +10059,8 @@
 				"statusLineOutput": 205,
 				"statusLineCost": 205,
 				"statusLineSubagents": "accent",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "accent"
 			},
 			"export": {
 				"pageBg": "#fffaf0",
@@ -10090,7 +10174,8 @@
 				"statusLineOutput": "sunsetOrange",
 				"statusLineCost": "warningOrange",
 				"statusLineSubagents": "sunsetOrange",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "sunsetOrange"
 			},
 			"export": {
 				"pageBg": "#F8F1E6",
@@ -10215,7 +10300,8 @@
 				"statusLineOutput": "magenta",
 				"statusLineCost": "red",
 				"statusLineSubagents": "cyan",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "cyan"
 			},
 			"export": {
 				"pageBg": "base3",
@@ -10328,7 +10414,8 @@
 				"statusLineOutput": "ink",
 				"statusLineCost": "sun",
 				"statusLineSubagents": "terracotta",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "terracotta"
 			},
 			"export": {
 				"pageBg": "#fbf7ef",
@@ -10450,7 +10537,8 @@
 				"statusLineOutput": 139,
 				"statusLineCost": 133,
 				"statusLineSubagents": "golden",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "golden"
 			},
 			"export": {
 				"pageBg": "#fffcf5",
@@ -10571,7 +10659,8 @@
 				"statusLineOutput": "#f222ff",
 				"statusLineCost": "#f222ff",
 				"statusLineSubagents": "retroPink",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "retroPink"
 			},
 			"export": {
 				"pageBg": "#fef6ff",
@@ -10705,7 +10794,8 @@
 				"statusLineOutput": "magenta",
 				"statusLineCost": "warning",
 				"statusLineSubagents": "teal",
-				"pythonMode": "yellow"
+				"pythonMode": "yellow",
+				"btwMode": "teal"
 			},
 			"export": {
 				"pageBg": "bg",
@@ -10819,7 +10909,8 @@
 				"statusLineOutput": "heronBlue",
 				"statusLineCost": "warningGold",
 				"statusLineSubagents": "heronBlue",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "heronBlue"
 			},
 			"export": {
 				"pageBg": "#F1F5F3",
@@ -10931,7 +11022,8 @@
 				"statusLineOutput": "ink",
 				"statusLineCost": "blue",
 				"statusLineSubagents": "blue",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "blue"
 			},
 			"export": {
 				"pageBg": "#ffffff",
@@ -11048,7 +11140,8 @@
 				"statusLineOutput": 130,
 				"statusLineCost": 130,
 				"statusLineSubagents": "amber",
-				"pythonMode": "amber"
+				"pythonMode": "amber",
+				"btwMode": "amber"
 			},
 			"export": {
 				"pageBg": "#f5f1e8",
@@ -11168,7 +11261,8 @@
 				"statusLineOutput": 138,
 				"statusLineCost": 138,
 				"statusLineSubagents": "brass",
-				"pythonMode": "amber"
+				"pythonMode": "amber",
+				"btwMode": "brass"
 			},
 			"export": {
 				"pageBg": "#181210",
@@ -11284,7 +11378,8 @@
 				"statusLineOutput": 133,
 				"statusLineCost": 133,
 				"statusLineSubagents": "veinGray",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "veinGray"
 			},
 			"export": {
 				"pageBg": "#f9f7f5",
@@ -11398,7 +11493,8 @@
 				"statusLineOutput": "cyan",
 				"statusLineCost": "gold",
 				"statusLineSubagents": "violet",
-				"pythonMode": "gold"
+				"pythonMode": "gold",
+				"btwMode": "violet"
 			},
 			"export": {
 				"pageBg": "black",
@@ -11512,7 +11608,8 @@
 				"statusLineOutput": "cream",
 				"statusLineCost": "copper",
 				"statusLineSubagents": "vein",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "vein"
 			},
 			"export": {
 				"pageBg": "stone",
@@ -11628,7 +11725,8 @@
 				"statusLineOutput": 133,
 				"statusLineCost": 133,
 				"statusLineSubagents": "nacrePink",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "nacrePink"
 			},
 			"export": {
 				"pageBg": "#f9f9fc",
@@ -11742,7 +11840,8 @@
 				"statusLineOutput": "wedgwoodBlue",
 				"statusLineCost": "goldTrim",
 				"statusLineSubagents": "deepWedgwood",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "wedgwoodBlue"
 			},
 			"export": {
 				"pageBg": "porcelainWhite",
@@ -11861,7 +11960,8 @@
 				"statusLineOutput": 132,
 				"statusLineCost": 132,
 				"statusLineSubagents": "rosePink",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "rosePink"
 			},
 			"export": {
 				"pageBg": "#fbf7f9",
@@ -11979,7 +12079,8 @@
 				"statusLineOutput": 131,
 				"statusLineCost": 131,
 				"statusLineSubagents": "rust",
-				"pythonMode": "amber"
+				"pythonMode": "amber",
+				"btwMode": "rust"
 			},
 			"export": {
 				"pageBg": "#f5ede3",
@@ -12092,7 +12193,8 @@
 				"statusLineOutput": "deepBlue",
 				"statusLineCost": "titaniumGold",
 				"statusLineSubagents": "electricBlue",
-				"pythonMode": "#f0c040"
+				"pythonMode": "#f0c040",
+				"btwMode": "electricBlue"
 			},
 			"export": {
 				"pageBg": "brushedTitanium",

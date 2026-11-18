@@ -1187,6 +1187,13 @@
 		inset 0 0 0 1px var(--l3),
 		inset 2px 0 0 var(--omp-pythonMode, var(--sf-info));
 }
+.sf-chat-console
+	.sf-col[data-role='omp.editor.btw-ask']
+	> :is([data-role='omp.composer.line'], .sf-editor) {
+	box-shadow:
+		inset 0 0 0 1px var(--l3),
+		inset 2px 0 0 var(--omp-btwMode, var(--accent));
+}
 /* talking to a /btw note: the box rings in the accent and glows */
 .sf-chat-console
 	.sf-col[data-role='omp.editor.btw']
@@ -1266,6 +1273,9 @@
 }
 .sf-chat-console .sf-col[data-role='omp.editor.python'] .sf-editor::before {
 	color: var(--omp-pythonMode, var(--sf-info));
+}
+.sf-chat-console .sf-col[data-role='omp.editor.btw-ask'] .sf-editor::before {
+	color: var(--omp-btwMode, var(--accent));
 }
 .sf-chat-console [data-role='omp.composer.mode'],
 .sf-chat-console .sf-col[data-role='omp.editor.btw'] [data-role='omp.composer.mode'] {

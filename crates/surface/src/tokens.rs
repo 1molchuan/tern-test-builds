@@ -44,6 +44,7 @@ pub const OMP_TOKENS: &[(&str, &str)] = &[
 	("borderMuted", "dim"),
 	("bashMode", "warning"),
 	("pythonMode", "info"),
+	("btwMode", "accent"),
 	("customMessageLabel", "accent"),
 	("customMessageText", ""),
 	("customMessageBg", ""),
