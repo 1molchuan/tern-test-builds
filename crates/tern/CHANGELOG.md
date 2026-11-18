@@ -15,38 +15,38 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Change rail in files**: a rail beside a file's text shows its changes, find matches and where you are in it; click a change to glide to it, drag the window to scroll
-- Backspace or Delete in an empty row of a rendered Markdown table removes the row
-- Carly can read and change a remote host's own settings (its shell, start folder, coding agents, session sharing) when you ask, as Settings does for a tab running there
+- **Change rail**: a rail beside a file marks its changes, find matches and where you are; click a mark to glide there, drag to scroll
+- Backspace or Delete in an empty Markdown table row removes the row
+- Carly can read and change a remote host's settings when you ask
 
 ### Changed
 
-- Uses far less CPU while programs stream output on a 120 or 165 Hz display: when you aren't typing, Tern redraws at most 60 times a second
-- A git diff shows one scrollbar, its change rail: drag the rail's window to scroll, click a change or find match on it to jump there
-- Stepping to the next or previous change in a file glides there instead of jumping
-- Settings › Appearance › Panes › Dim unfocused panes sets how much unfocused panes dim, from Off to 40 %, and they dim less by default
-- Moving focus between split panes, by click or keys, slides the focused pane's top line over to its new pane again
+- Far less CPU while output streams on 120 and 165 Hz displays
+- Git diffs scroll with the change rail instead of a second scrollbar
+- Jumping to the next or previous change in a file glides there
+- Unfocused panes dim less by default; set how much in Settings › Appearance › Panes › Dim unfocused panes
+- The focus line slides to the newly focused split pane again, by click or keys
 
 #### Tabs
 
-- New tabs open right of the current tab instead of after the last one
-- While + shows its blocks it turns into the terminal (click it for a terminal tab) instead of a close button, and the blocks sit on a quieter, uncolored background
-- The open tab stands out more from a tab under the pointer
+- New tabs open right of the current tab
+- While + shows the block list, clicking it opens a terminal tab instead of closing the list
+- The open tab stands out more from a hovered one
 
 #### Remote
 
-- Update in Settings › Hosts (and `tern remote update HOST`) now updates hosts running Tern's system service in place, with no password or sign-in on the host, once they run this release
+- Updating a host that runs Tern's system service (Settings › Hosts, `tern remote update HOST`) no longer opens a `sudo` tab on it, once the host runs this release
 
 ### Fixed
 
-- Delete in an empty cell of a rendered Markdown table no longer removes the cell and shifts the rest of its row under the wrong columns
-- Windows no longer wait on "Waiting for the session daemon" after an update stalls the restart of your sessions: within half a minute Tern starts them afresh, restoring panes and agent sessions; programs that were running end (macOS and Linux)
-- A running bash command's output no longer goes blank when you expand its tool to show the whole command
-- Closing the quick terminal's last tab hides it again, a fresh shell ready, instead of leaving "No terminals open" on screen when you have remote hosts
+- Delete in an empty Markdown table cell no longer shifts the rest of the row into the wrong columns
+- Tern no longer hangs on "Waiting for the session daemon" after an update: within 30 seconds it restarts your sessions, keeping panes and agent chats; running programs end (macOS and Linux)
+- Expanding a running bash command no longer blanks its output
+- Closing the quick terminal's last tab hides it again instead of showing "No terminals open"
 
 #### macOS
 
-- Typing into a pane no longer lags while the Mac is busy (a build running in another pane, say) when Tern's background items are off in System Settings or could not start
+- Typing no longer lags while the Mac is busy if Tern's background items are off
 
 ## 0.9.27
 
