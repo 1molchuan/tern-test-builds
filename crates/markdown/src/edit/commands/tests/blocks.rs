@@ -628,6 +628,39 @@ fn table_enter_goes_down_a_column() {
 }
 
 #[test]
+fn delete_empty_row_removes_a_row_of_empty_cells() {
+	let head = || tr![th!["a"], th!["b"]];
+	let body = || tr![td!["cd"], td!["ef"]];
+	// Backspace: the caret goes to the end of the same column above.
+	apply(
+		&doc_![table![head(), body(), tr![td![], td!["<a>"]]], p!["x"]],
+		delete_empty_row(-1),
+		Some(&doc_![table![head(), tr![td!["cd"], td!["ef<a>"]]], p!["x"]]),
+	);
+	// Delete: to the start of the same column of the row moving up, else
+	// as Backspace.
+	apply(
+		&doc_![table![head(), tr![td!["<a>"], td![]], body()]],
+		delete_empty_row(1),
+		Some(&doc_![table![head(), tr![td!["<a>cd"], td!["ef"]]]]),
+	);
+	apply(
+		&doc_![table![head(), body(), tr![td!["<a>"], td![]]]],
+		delete_empty_row(1),
+		Some(&doc_![table![head(), tr![td!["cd<a>"], td!["ef"]]]]),
+	);
+	// A table's only row takes the table.
+	apply(
+		&doc_![p!["x"], table![tr![th!["<a>"], th![]]]],
+		delete_empty_row(-1),
+		Some(&doc_![p!["x"], p!["<a>"]]),
+	);
+	// Not a row with text, nor the header of a table with body rows.
+	apply(&doc_![table![head(), tr![td!["<a>"], td!["e"]]]], delete_empty_row(-1), None);
+	apply(&doc_![table![tr![th!["<a>"], th![]], body()]], delete_empty_row(-1), None);
+}
+
+#[test]
 fn move_block_swaps_with_siblings() {
 	apply(
 		&doc_![p!["a"], p!["b<a>"], p!["c"]],

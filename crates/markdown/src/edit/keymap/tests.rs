@@ -316,6 +316,20 @@ fn tab_moves_between_table_cells() {
 }
 
 #[test]
+fn backspace_and_delete_remove_empty_rows_never_cells() {
+	check(
+		&doc_![table![row![th!["a"], th!["b"]], row![td!["c"], td!["d"]], row![td!["<a>"], td![]]]],
+		"Backspace",
+		&doc_![table![row![th!["a"], th!["b"]], row![td!["c<a>"], td!["d"]]]],
+	);
+	// An empty cell in a row with text stays: its row's other cells would
+	// shift under other headers.
+	let s = state(&doc_![table![row![th!["a"], th!["b"]], row![td!["<a>"], td!["d"]]]]);
+	assert!(press(&s, "Delete").is_none());
+	assert!(press(&s, "Backspace").is_none());
+}
+
+#[test]
 fn arrow_right_at_the_end_of_code_leaves_the_mark() {
 	let s = state(&doc_![p!["a", code!["b<a>"]]]);
 	let next = press(&s, "ArrowRight").expect("exits");

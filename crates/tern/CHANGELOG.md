@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Added
 
 - **Change rail in files**: a rail beside a file's text shows its changes, find matches and where you are in it; click a change to glide to it, drag the window to scroll
+- Backspace or Delete in an empty row of a rendered Markdown table removes the row
 
 ### Changed
 
@@ -27,6 +28,7 @@ versions (`src/changelog.rs`).
 
 - New tabs open right of the current tab instead of after the last one
 
+- Delete in an empty cell of a rendered Markdown table no longer removes the cell and shifts the rest of its row under the wrong columns
 ## 0.9.27
 
 ### Added

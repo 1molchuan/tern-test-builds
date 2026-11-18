@@ -828,6 +828,11 @@ pub fn delete_current_node(cx: &mut Cx<'_>) -> bool {
 		return false;
 	}
 	let kind = current.kind();
+	// Cells line up in columns: one gone would shift the rest of its row
+	// under other headers (`blocks::delete_empty_row` deletes whole rows).
+	if matches!(kind, NodeType::TableCell | NodeType::TableHeader) {
+		return false;
+	}
 	delete_ancestor(cx, &rp, kind)
 }
 

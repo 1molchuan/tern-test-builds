@@ -828,6 +828,72 @@ pub fn table_enter(cx: &mut Cx<'_>) -> bool {
 	true
 }
 
+/// Backspace (`dir` < 0) or Delete in a table row of empty cells: deletes
+/// the row.
+///
+/// Undoes [`table_enter`]'s and [`go_to_next_cell`]'s new rows. The caret
+/// goes to the same column of the row before, at its end, or for Delete of
+/// the row after, at its start. A table's only row takes the table with it,
+/// leaving an empty paragraph; the header row of a table with body rows
+/// stays.
+pub fn delete_empty_row(dir: i8) -> impl Fn(&mut Cx<'_>) -> bool + use<> {
+	move |cx| {
+		if !cx.selection().empty() {
+			return false;
+		}
+		let Some((rh, d)) = head_cell(cx) else {
+			return false;
+		};
+		let (row_d, table_d) = (d - 1, d - 2);
+		let (col, index) = (rh.index(row_d), rh.index(table_d));
+		let table = rh.node(table_d);
+		let rows = table.child_count();
+		if (index == 0 && rows > 1)
+			|| rh
+				.node(row_d)
+				.content()
+				.iter()
+				.any(|cell| cell.content().size() > 0)
+		{
+			return false;
+		}
+		if cx.dry {
+			return true;
+		}
+		if rows == 1 {
+			let (from, to) = (rh.before(table_d), rh.after(table_d));
+			let p = NodeType::Paragraph.create(None, Fragment::empty(), MarkSet::none());
+			return cx.apply(|tr| {
+				tr.replace_with(from, to, Fragment::from_node(p))?;
+				tr.set_selection(Selection::cursor_at(from + 1))
+					.scroll_into_view();
+				Ok(())
+			});
+		}
+		let (from, to) = (rh.before(row_d), rh.after(row_d));
+		// The row after slides into the deleted one's place.
+		let (row, row_pos, at_end) = match table.maybe_child(index + 1) {
+			Some(next) if dir > 0 => (next, from, false),
+			_ => (table.child(index - 1), rh.pos_at_index(index - 1, table_d), true),
+		};
+		let c = col.min(row.child_count() - 1);
+		let cell = row_pos + 1 + row.content().offset(c);
+		let caret = cell
+			+ 1
+			+ if at_end {
+				row.child(c).content().size()
+			} else {
+				0
+			};
+		cx.apply(|tr| {
+			tr.delete(from, to)?;
+			tr.set_selection(Selection::cursor_at(caret))
+				.scroll_into_view();
+			Ok(())
+		})
+	}
+}
+
 /// A run of sibling blocks: children `start_index..end_index` of the node at
 /// `depth`, spanning positions `from..to`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

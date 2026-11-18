@@ -245,6 +245,8 @@ impl Keymap {
 		self.bind("Tab", blocks::go_to_next_cell);
 		self.bind("Shift-Tab", blocks::go_to_previous_cell);
 		self.bind("Enter", blocks::table_enter);
+		self.bind("Backspace", blocks::delete_empty_row(-1));
+		self.bind("Delete", blocks::delete_empty_row(1));
 		self.bind("Mod-Shift-9", list::toggle_task_list);
 		// Marks, lists, headings, breaks, gap cursor, code blocks, quotes.
 		self.bind("Mod-Shift-s", blocks::toggle_strike);
