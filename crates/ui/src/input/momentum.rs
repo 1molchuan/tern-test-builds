@@ -6,7 +6,8 @@
 //!   `(1 − 1 / (s·k / d + 1))·d` for a scrollport of size `d` and resistance
 //!   `k` ([`crate::InputTuning::rubber_band_resistance`]): it follows the
 //!   finger at first and never reaches `d`. Moving back first gives up the
-//!   stretch.
+//!   stretch. `overscroll-behavior: none` on an axis turns it off there
+//!   (`contain` keeps it).
 //! - **Momentum.** A lift faster than [`crate::InputTuning::fling_min`] keeps
 //!   scrolling at the lift velocity, decaying by
 //!   [`crate::InputTuning::fling_decay`] per ms, until slower than
@@ -28,7 +29,7 @@
 use smallvec::SmallVec;
 
 use super::{ScrollPhase, scroll};
-use crate::{Document, NodeId};
+use crate::{Document, NodeId, css::Keyword};
 
 /// Overscroll (px) and spring velocity (px per ms) under which the spring
 /// is at rest.
@@ -107,11 +108,15 @@ fn stretch_of(k: f32, over: f32, dim: f32) -> f32 {
 
 /// Whether `node` rubber-bands on `axis`: the document allows it
 /// ([`HostPrefs::rubber_band`](crate::HostPrefs::rubber_band)), the user
-/// may scroll it there and it has
-/// something to scroll.
+/// may scroll it there, it has something to scroll, and its
+/// `overscroll-behavior` there is not `none` (`contain` keeps the effect,
+/// as Chrome keeps the local overscroll effect of a box with local border
+/// effects: `cc::OverscrollBehavior::HasXLocalBorderEffects`, honoured by
+/// `InputHandler::ScrollUpdate` and `ElasticOverscrollController`).
 fn bounces(doc: &Document, node: NodeId, axis: usize) -> bool {
 	doc.host.prefs.rubber_band
 		&& scroll::scroller(doc, node).is_some_and(|s| s.user[axis] && s.max[axis] > 0.0)
+		&& scroll::overscroll_behavior(doc, node)[axis] != Keyword::None
 }
 
 /// Sets `node`'s overscroll, repainting it when it changed.

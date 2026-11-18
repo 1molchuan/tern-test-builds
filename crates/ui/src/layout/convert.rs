@@ -2,8 +2,8 @@
 
 use stencil_layout::{
 	self as engine, AlignContent, AlignItems, BoxKind, BoxSizing, Clear, Dimension, Display,
-	FlexDirection, FlexWrap, Float, GridPlacement, LengthAuto, Line, MaxTrack, MinTrack, Overflow,
-	Point, Position, Rect, Size, Style,
+	FlexDirection, FlexWrap, Float, GridAutoFlow, GridPlacement, LengthAuto, Line, MaxTrack,
+	MinTrack, Overflow, Point, Position, Rect, Size, Style,
 };
 
 use crate::{
@@ -167,7 +167,7 @@ impl Converter<'_> {
 				engine::Length::Percent(p) => MinTrack::Percent(p),
 				engine::Length::Calc(c) => MinTrack::Calc(c),
 			},
-			TrackSize::Fr(_) | TrackSize::Auto => MinTrack::Auto,
+			TrackSize::Fr(_) | TrackSize::Auto | TrackSize::FitContent(_) => MinTrack::Auto,
 			TrackSize::MinContent => MinTrack::MinContent,
 			TrackSize::MaxContent => MinTrack::MaxContent,
 			TrackSize::MinMax(min, _) => self.min_track(min),
@@ -187,10 +187,11 @@ impl Converter<'_> {
 			TrackSize::MinContent => MaxTrack::MinContent,
 			TrackSize::MaxContent => MaxTrack::MaxContent,
 			TrackSize::MinMax(_, max) => self.max_track(max),
+			TrackSize::FitContent(l) => MaxTrack::FitContent(self.lp(l)),
 		}
 	}
 
-	/// A `grid-template-*` track list.
+	/// A `grid-template-*` or `grid-auto-*` track list.
 	fn tracks(&mut self, v: &Value) -> Vec<engine::TrackSize> {
 		match v {
 			Value::GridTracks(list) => list
@@ -382,6 +383,14 @@ pub(super) fn style(
 		flex_shrink: cs.number(P::FlexShrink).unwrap_or(1.0),
 		grid_template_rows: c.tracks(cs.get(P::GridTemplateRows)),
 		grid_template_columns: c.tracks(cs.get(P::GridTemplateColumns)),
+		grid_auto_rows: c.tracks(cs.get(P::GridAutoRows)),
+		grid_auto_columns: c.tracks(cs.get(P::GridAutoColumns)),
+		grid_auto_flow: match cs.get(P::GridAutoFlow) {
+			Value::Keyword(K::Column) => GridAutoFlow::Column,
+			Value::Keyword(K::Dense) => GridAutoFlow::RowDense,
+			Value::Keywords(_) => GridAutoFlow::ColumnDense,
+			_ => GridAutoFlow::Row,
+		},
 		grid_row: grid_placement(cs.get(P::GridRow)),
 		grid_column: grid_placement(cs.get(P::GridColumn)),
 	};

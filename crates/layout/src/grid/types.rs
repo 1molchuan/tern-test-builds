@@ -362,7 +362,9 @@ impl MaxTrack {
 			Self::Px(px) => Some(px),
 			Self::Percent(percent) => basis.map(|size| percent * size),
 			Self::Calc(c) => basis.map(|size| calc(c, size)),
-			Self::Auto | Self::MinContent | Self::MaxContent | Self::Fr(_) => None,
+			Self::Auto | Self::MinContent | Self::MaxContent | Self::Fr(_) | Self::FitContent(_) => {
+				None
+			},
 		}
 	}
 
@@ -372,21 +374,26 @@ impl MaxTrack {
 		match self {
 			Self::Px(_) => true,
 			Self::Percent(_) | Self::Calc(_) => basis.is_some(),
-			Self::Auto | Self::MinContent | Self::MaxContent | Self::Fr(_) => false,
+			Self::Auto | Self::MinContent | Self::MaxContent | Self::Fr(_) | Self::FitContent(_) => {
+				false
+			},
 		}
 	}
 
-	/// Whether the function is intrinsic (`auto`, `min-content`, `max-content`).
+	/// Whether the function is intrinsic (`auto`, `min-content`, `max-content`,
+	/// `fit-content()`).
 	#[inline]
 	pub(super) const fn is_intrinsic(self) -> bool {
-		matches!(self, Self::Auto | Self::MinContent | Self::MaxContent)
+		matches!(self, Self::Auto | Self::MinContent | Self::MaxContent | Self::FitContent(_))
 	}
 
-	/// Whether the function sizes like `max-content`: `auto` and `max-content`
+	/// Whether the function sizes like `max-content`: `auto`, `max-content` and
+	/// `fit-content()`, whose growth is then capped by
+	/// [`GridTrack::fit_content_limit`]
 	/// (<https://www.w3.org/TR/css-grid-1/#algo-terms>).
 	#[inline]
 	pub(super) const fn is_max_content_alike(self) -> bool {
-		matches!(self, Self::Auto | Self::MaxContent)
+		matches!(self, Self::Auto | Self::MaxContent | Self::FitContent(_))
 	}
 
 	/// Whether the function is flexible (`fr`).
@@ -398,7 +405,10 @@ impl MaxTrack {
 	/// Whether the function depends on the container's size.
 	#[inline]
 	pub(super) const fn uses_percentage(self) -> bool {
-		matches!(self, Self::Percent(_) | Self::Calc(_))
+		matches!(
+			self,
+			Self::Percent(_) | Self::Calc(_) | Self::FitContent(Length::Percent(_) | Length::Calc(_))
+		)
 	}
 }
 
@@ -432,6 +442,10 @@ pub(super) struct GridTrack {
 	/// Whether the track can grow past its growth limit
 	/// (<https://www.w3.org/TR/css-grid-1/#infinitely-growable>).
 	pub infinitely_growable: bool,
+	/// The `fit-content()` argument its growth limit stays within (infinite
+	/// for other tracks, and for a percentage of an unknown basis), resolved
+	/// when sizing starts.
+	pub fit_content_limit: f32,
 }
 
 impl GridTrack {
@@ -450,6 +464,7 @@ impl GridTrack {
 			base_size_planned_increase: 0.0,
 			growth_limit_planned_increase: 0.0,
 			infinitely_growable: false,
+			fit_content_limit: f32::INFINITY,
 		}
 	}
 

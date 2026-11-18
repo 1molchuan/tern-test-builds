@@ -1,5 +1,6 @@
 //! Grid item placement and the implicit grid
-//! (<https://www.w3.org/TR/css-grid-1/#placement>), with `grid-auto-flow: row` (sparse).
+//! (<https://www.w3.org/TR/css-grid-1/#placement>), in either `grid-auto-flow`
+//! direction, sparse or dense.
 
 use std::cmp::{max, min};
 
@@ -7,15 +8,25 @@ use super::{
 	item::GridItem,
 	types::{MAX_OZ_LINE, MIN_OZ_LINE, OriginZeroLine, Placement, TrackCounts},
 };
-use crate::geometry::{AbsoluteAxis, InBothAbsAxis, Line};
+use crate::{
+	geometry::{AbsoluteAxis, InBothAbsAxis, Line},
+	style::GridAutoFlow,
+};
 
 /// An item's `grid-column` (horizontal) and `grid-row` (vertical) in
 /// origin-zero coordinates.
 pub(super) type ItemPlacement = InBothAbsAxis<Line<Placement>>;
 
-/// The auto-placement cursor's primary axis: `grid-auto-flow: row` fills each
-/// row in turn.
-const PRIMARY_AXIS: AbsoluteAxis = AbsoluteAxis::Horizontal;
+/// The auto-placement cursor's primary axis: the one it moves along within a
+/// track, horizontal (`grid-auto-flow: row` fills each row in turn) or
+/// vertical (`column` fills each column).
+pub(super) const fn primary_axis(flow: GridAutoFlow) -> AbsoluteAxis {
+	if flow.is_column() {
+		AbsoluteAxis::Vertical
+	} else {
+		AbsoluteAxis::Horizontal
+	}
+}
 
 /// Estimates the column and row counts of the grid. Leading implicit and
 /// explicit counts are exact; trailing implicit counts are a lower bound that
@@ -208,8 +219,9 @@ impl OccupiedInterval {
 struct TrackIntervals {
 	/// The runs, in order.
 	intervals:             Vec<OccupiedInterval>,
-	/// The furthest end line of an auto-placed item starting in this (row)
-	/// track: sparse placement never places an item of the row before it.
+	/// The furthest end line of an auto-placed item starting in this track
+	/// of the secondary axis (a row in row flow): sparse placement never
+	/// places an item locked to the track before it.
 	auto_placement_cursor: Option<OriginZeroLine>,
 }
 
@@ -308,6 +320,8 @@ impl TrackIntervals {
 /// The grid's occupied cells during placement, stored per track in both
 /// orientations, and its track counts, which grow as items are placed.
 pub(super) struct CellOccupancyMatrix {
+	/// The auto-placement cursor's primary axis ([`primary_axis`]).
+	primary_axis:     AbsoluteAxis,
 	/// Column counts.
 	columns:          TrackCounts,
 	/// Row counts.
@@ -319,9 +333,15 @@ pub(super) struct CellOccupancyMatrix {
 }
 
 impl CellOccupancyMatrix {
-	/// An empty grid of the estimated track counts.
-	pub(super) fn with_track_counts(columns: TrackCounts, rows: TrackCounts) -> Self {
+	/// An empty grid of the estimated track counts, placing along
+	/// `primary_axis`.
+	pub(super) fn with_track_counts(
+		columns: TrackCounts,
+		rows: TrackCounts,
+		primary_axis: AbsoluteAxis,
+	) -> Self {
 		Self {
+			primary_axis,
 			columns,
 			rows,
 			row_intervals: vec![TrackIntervals::default(); rows.len()],
@@ -335,6 +355,14 @@ impl CellOccupancyMatrix {
 		match track_axis {
 			AbsoluteAxis::Horizontal => &self.column_intervals,
 			AbsoluteAxis::Vertical => &self.row_intervals,
+		}
+	}
+
+	/// [`Self::track_lists`], mutably.
+	fn track_lists_mut(&mut self, track_axis: AbsoluteAxis) -> &mut [TrackIntervals] {
+		match track_axis {
+			AbsoluteAxis::Horizontal => &mut self.column_intervals,
+			AbsoluteAxis::Vertical => &mut self.row_intervals,
 		}
 	}
 
@@ -401,7 +429,10 @@ impl CellOccupancyMatrix {
 		secondary_span: Line<OriginZeroLine>,
 		value: CellOccupancyState,
 	) {
-		let (row_span, column_span) = (secondary_span, primary_span);
+		let (row_span, column_span) = match self.primary_axis {
+			AbsoluteAxis::Horizontal => (secondary_span, primary_span),
+			AbsoluteAxis::Vertical => (primary_span, secondary_span),
+		};
 
 		self.expand_to_fit_range(row_span, column_span);
 
@@ -460,12 +491,13 @@ impl CellOccupancyMatrix {
 		extent.map(|cell| OriginZeroLine(cell + 1))
 	}
 
-	/// `None` when every row of `span` is empty, else the line after the last
-	/// non-empty one: an item spanning every column fits only in a stripe of
-	/// empty rows.
-	fn occupied_row_jump(&self, span: Line<OriginZeroLine>) -> Option<OriginZeroLine> {
-		let counts = self.rows;
-		let track_lists = &self.row_intervals;
+	/// `None` when every secondary-axis track of `span` is empty, else the line
+	/// after the last non-empty one: an item spanning every primary-axis track
+	/// (every column in row flow) fits only in a stripe of empty tracks.
+	fn occupied_secondary_jump(&self, span: Line<OriginZeroLine>) -> Option<OriginZeroLine> {
+		let secondary_axis = self.primary_axis.other_axis();
+		let counts = self.track_counts(secondary_axis);
+		let track_lists = self.track_lists(secondary_axis);
 		let range = counts.oz_line_range_to_track_range(span);
 		let start = max(range.start, 0);
 		let end = min(range.end, track_lists.len() as i16);
@@ -475,39 +507,50 @@ impl CellOccupancyMatrix {
 		found.map(|track_index| counts.track_to_prev_oz_line(track_index as u16) + 1)
 	}
 
-	/// The sparse placement cursor of the row starting at `start_at`.
+	/// The sparse placement cursor of the secondary-axis track (row in row
+	/// flow) starting at `start_at`.
 	fn auto_placement_cursor(&self, start_at: OriginZeroLine) -> Option<OriginZeroLine> {
-		let track_computed_index = self.rows.oz_line_to_next_track(start_at);
-		if track_computed_index < 0 || track_computed_index >= self.row_intervals.len() as i16 {
+		let secondary_axis = self.primary_axis.other_axis();
+		let track_lists = self.track_lists(secondary_axis);
+		let track_computed_index = self
+			.track_counts(secondary_axis)
+			.oz_line_to_next_track(start_at);
+		if track_computed_index < 0 || track_computed_index >= track_lists.len() as i16 {
 			// Index out of bounds: no tracks to search
 			return None;
 		}
-		self.row_intervals[track_computed_index as usize].auto_placement_cursor
+		track_lists[track_computed_index as usize].auto_placement_cursor
 	}
 
-	/// Advances the sparse placement cursor of the row starting at
-	/// `secondary_start` (which exists) to at least `primary_end`.
+	/// Advances the sparse placement cursor of the secondary-axis track
+	/// starting at `secondary_start` (which exists) to at least `primary_end`.
 	fn advance_auto_placement_cursor(
 		&mut self,
 		secondary_start: OriginZeroLine,
 		primary_end: OriginZeroLine,
 	) {
-		let track_index = self.rows.oz_line_to_next_track(secondary_start) as usize;
-		let cursor = &mut self.row_intervals[track_index].auto_placement_cursor;
+		let secondary_axis = self.primary_axis.other_axis();
+		let track_index = self
+			.track_counts(secondary_axis)
+			.oz_line_to_next_track(secondary_start) as usize;
+		let cursor = &mut self.track_lists_mut(secondary_axis)[track_index].auto_placement_cursor;
 		*cursor = max(*cursor, Some(primary_end));
 	}
 }
 
 /// Places the items (in document order, `placements[i]` holding `items[i]`'s
-/// placement) in the grid, adding implicit tracks as needed
-/// (<https://www.w3.org/TR/css-grid-1/#auto-placement-algo>).
+/// placement) in the grid along the matrix's primary axis, adding implicit
+/// tracks as needed (<https://www.w3.org/TR/css-grid-1/#auto-placement-algo>).
+/// `dense` packing restarts every search at the start of the grid, filling
+/// holes earlier items left.
 pub(super) fn place_grid_items(
 	cell_occupancy_matrix: &mut CellOccupancyMatrix,
 	items: &mut [GridItem],
 	placements: &[ItemPlacement],
+	dense: bool,
 ) {
 	debug_assert_eq!(items.len(), placements.len(), "one placement per item");
-	let primary_axis = PRIMARY_AXIS;
+	let primary_axis = cell_occupancy_matrix.primary_axis;
 	let secondary_axis = primary_axis.other_axis();
 
 	// 1. Place children with definite positions
@@ -515,7 +558,7 @@ pub(super) fn place_grid_items(
 		if !(placement.horizontal.is_definite() && placement.vertical.is_definite()) {
 			continue;
 		}
-		let (primary_span, secondary_span) = place_definite_grid_item(placement);
+		let (primary_span, secondary_span) = place_definite_grid_item(placement, primary_axis);
 		record_grid_placement(
 			cell_occupancy_matrix,
 			item,
@@ -531,7 +574,7 @@ pub(super) fn place_grid_items(
 			continue;
 		}
 		let (primary_span, secondary_span) =
-			place_definite_secondary_axis_item(cell_occupancy_matrix, placement);
+			place_definite_secondary_axis_item(cell_occupancy_matrix, placement, dense);
 		record_grid_placement(
 			cell_occupancy_matrix,
 			item,
@@ -553,7 +596,8 @@ pub(super) fn place_grid_items(
 	let secondary_axis_grid_start_line = cell_occupancy_matrix
 		.track_counts(secondary_axis)
 		.implicit_start_line();
-	let mut grid_position = (primary_axis_grid_start_line, secondary_axis_grid_start_line);
+	let grid_start = (primary_axis_grid_start_line, secondary_axis_grid_start_line);
+	let mut grid_position = grid_start;
 	for (item, &placement) in items.iter_mut().zip(placements) {
 		if placement.get(secondary_axis).is_definite() {
 			continue;
@@ -569,8 +613,12 @@ pub(super) fn place_grid_items(
 			CellOccupancyState::AutoPlaced,
 		);
 
-		// Sparse placement: the next item is placed after this one
-		grid_position = (primary_span.end, secondary_span.start);
+		// Sparse placement goes on after this item; dense placement starts over
+		grid_position = if dense {
+			grid_start
+		} else {
+			(primary_span.end, secondary_span.start)
+		};
 	}
 }
 
@@ -578,30 +626,37 @@ pub(super) fn place_grid_items(
 /// axes.
 fn place_definite_grid_item(
 	placement: ItemPlacement,
+	primary_axis: AbsoluteAxis,
 ) -> (Line<OriginZeroLine>, Line<OriginZeroLine>) {
-	let primary_span = placement.get(PRIMARY_AXIS).resolve_definite_grid_lines();
+	let primary_span = placement.get(primary_axis).resolve_definite_grid_lines();
 	let secondary_span = placement
-		.get(PRIMARY_AXIS.other_axis())
+		.get(primary_axis.other_axis())
 		.resolve_definite_grid_lines();
 	(primary_span, secondary_span)
 }
 
-/// Step 2: places an item with a definite row at the first free position of
-/// that row past the items already auto-placed in it.
+/// Step 2: places an item with a definite secondary-axis position (a row in
+/// row flow) at the first free position of that track: past the items
+/// already auto-placed in it when sparse, from its start when `dense`.
 fn place_definite_secondary_axis_item(
 	cell_occupancy_matrix: &CellOccupancyMatrix,
 	placement: ItemPlacement,
+	dense: bool,
 ) -> (Line<OriginZeroLine>, Line<OriginZeroLine>) {
-	let primary_axis = PRIMARY_AXIS;
+	let primary_axis = cell_occupancy_matrix.primary_axis;
 	let secondary_axis = primary_axis.other_axis();
 	let primary_axis_grid_start_line = cell_occupancy_matrix
 		.track_counts(primary_axis)
 		.implicit_start_line();
 
 	let secondary_axis_placement = placement.get(secondary_axis).resolve_definite_grid_lines();
-	let starting_position = cell_occupancy_matrix
-		.auto_placement_cursor(secondary_axis_placement.start)
-		.unwrap_or(primary_axis_grid_start_line);
+	let starting_position = if dense {
+		primary_axis_grid_start_line
+	} else {
+		cell_occupancy_matrix
+			.auto_placement_cursor(secondary_axis_placement.start)
+			.unwrap_or(primary_axis_grid_start_line)
+	};
 	let primary_axis_span = placement.get(primary_axis).indefinite_span();
 
 	let mut position: OriginZeroLine = starting_position;
@@ -621,14 +676,14 @@ fn place_definite_secondary_axis_item(
 	}
 }
 
-/// Step 4: places an item without a definite row from the cursor
-/// `grid_position`.
+/// Step 4: places an item without a definite secondary-axis position (row in
+/// row flow) from the cursor `grid_position`.
 fn place_indefinitely_positioned_item(
 	cell_occupancy_matrix: &CellOccupancyMatrix,
 	placement: ItemPlacement,
 	grid_position: (OriginZeroLine, OriginZeroLine),
 ) -> (Line<OriginZeroLine>, Line<OriginZeroLine>) {
-	let primary_axis = PRIMARY_AXIS;
+	let primary_axis = cell_occupancy_matrix.primary_axis;
 	let secondary_axis = primary_axis.other_axis();
 
 	let primary_placement_style = placement.get(primary_axis);
@@ -713,7 +768,7 @@ fn place_indefinitely_positioned_item(
 		// Jump the secondary index past any non-empty tracks in the spanned
 		// stripe.
 		if spans_all_primary_tracks {
-			match cell_occupancy_matrix.occupied_row_jump(secondary_span) {
+			match cell_occupancy_matrix.occupied_secondary_jump(secondary_span) {
 				Some(next_position) => {
 					secondary_idx = next_position;
 					primary_idx = primary_axis_grid_start_line;
@@ -776,6 +831,8 @@ fn record_grid_placement(
 	cell_occupancy_matrix.mark_area_as(primary_span, secondary_span, placement_type);
 
 	// Record placement on the item
-	item.column = primary_span;
-	item.row = secondary_span;
+	(item.column, item.row) = match cell_occupancy_matrix.primary_axis {
+		AbsoluteAxis::Horizontal => (primary_span, secondary_span),
+		AbsoluteAxis::Vertical => (secondary_span, primary_span),
+	};
 }

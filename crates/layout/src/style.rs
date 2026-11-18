@@ -578,6 +578,10 @@ pub enum MaxTrack {
 	MaxContent,
 	/// A share of the free space (`1fr` is `Fr(1.0)`).
 	Fr(f32),
+	/// `fit-content(limit)`: `max-content` clamped to the limit (a length,
+	/// or a fraction of the grid container's content box), never below
+	/// `min-content`.
+	FitContent(Length),
 }
 
 /// One track of `grid-template-rows` / `grid-template-columns` (implicit
@@ -588,6 +592,35 @@ pub struct TrackSize {
 	pub min: MinTrack,
 	/// The track's maximum sizing function.
 	pub max: MaxTrack,
+}
+
+/// `grid-auto-flow`: the axis auto-placement fills tracks along, and whether
+/// it packs densely.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum GridAutoFlow {
+	/// `row`: fills each row in turn.
+	#[default]
+	Row,
+	/// `column`: fills each column in turn.
+	Column,
+	/// `row dense` (`dense`).
+	RowDense,
+	/// `column dense`.
+	ColumnDense,
+}
+
+impl GridAutoFlow {
+	/// Whether it fills columns.
+	#[must_use]
+	pub const fn is_column(self) -> bool {
+		matches!(self, Self::Column | Self::ColumnDense)
+	}
+
+	/// Whether it packs densely, filling holes earlier items left.
+	#[must_use]
+	pub const fn is_dense(self) -> bool {
+		matches!(self, Self::RowDense | Self::ColumnDense)
+	}
 }
 
 /// One end of a grid item's placement (`grid-row-start`, …).
@@ -668,6 +701,13 @@ pub struct Style {
 	pub grid_template_rows:    Vec<TrackSize>,
 	/// `grid-template-columns`.
 	pub grid_template_columns: Vec<TrackSize>,
+	/// `grid-auto-rows`: the sizes implicit rows repeat (empty: `auto`).
+	pub grid_auto_rows:        Vec<TrackSize>,
+	/// `grid-auto-columns`: the sizes implicit columns repeat (empty:
+	/// `auto`).
+	pub grid_auto_columns:     Vec<TrackSize>,
+	/// `grid-auto-flow`.
+	pub grid_auto_flow:        GridAutoFlow,
 	/// `grid-row-start` / `grid-row-end`.
 	pub grid_row:              Line<GridPlacement>,
 	/// `grid-column-start` / `grid-column-end`.
@@ -725,6 +765,9 @@ impl Style {
 		flex_shrink:           1.0,
 		grid_template_rows:    Vec::new(),
 		grid_template_columns: Vec::new(),
+		grid_auto_rows:        Vec::new(),
+		grid_auto_columns:     Vec::new(),
+		grid_auto_flow:        GridAutoFlow::Row,
 		grid_row:              Line { start: GridPlacement::Auto, end: GridPlacement::Auto },
 		grid_column:           Line { start: GridPlacement::Auto, end: GridPlacement::Auto },
 	};

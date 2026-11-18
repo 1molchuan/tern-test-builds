@@ -1433,7 +1433,13 @@ fn layout(state: &State, doc: &Document, skip: Option<NodeId>, selected: Option<
 					props.extend([Property::FlexDirection, Property::FlexWrap]);
 				},
 				Some(Keyword::Grid | Keyword::InlineGrid) => {
-					props.extend([Property::GridTemplateColumns, Property::GridTemplateRows]);
+					props.extend([
+						Property::GridTemplateColumns,
+						Property::GridTemplateRows,
+						Property::GridAutoFlow,
+						Property::GridAutoColumns,
+						Property::GridAutoRows,
+					]);
 				},
 				_ => {},
 			}

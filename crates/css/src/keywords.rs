@@ -74,6 +74,7 @@ keywords! {
 	RowReverse => "row-reverse",
 	Column => "column",
 	ColumnReverse => "column-reverse",
+	Dense => "dense",
 	Nowrap => "nowrap",
 	Wrap => "wrap",
 	WrapReverse => "wrap-reverse",

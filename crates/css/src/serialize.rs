@@ -597,6 +597,7 @@ impl Display for TrackSize {
 			Self::MinContent => f.write_str("min-content"),
 			Self::MaxContent => f.write_str("max-content"),
 			Self::MinMax(min, max) => write!(f, "minmax({min}, {max})"),
+			Self::FitContent(limit) => write!(f, "fit-content({limit})"),
 		}
 	}
 }
@@ -704,6 +705,91 @@ impl Value {
 	}
 }
 
+impl Property {
+	/// CSS text of this shorthand from `values`, its longhands' values in
+	/// [`Property::longhands`] order, as CSSOM serializes a computed
+	/// shorthand: a two-value `a [b]` shorthand (`gap`, `overflow`,
+	/// `overscroll-behavior`, `place-items`, `place-content`,
+	/// `contain-intrinsic-size`) writes one value when both are equal
+	/// (Chrome's `overscroll-behavior: none none` reads back `none`); `grid`
+	/// writes the one of its forms the values fit ([`write_grid`]); the
+	/// others write every longhand's value, space-separated.
+	#[must_use]
+	pub fn shorthand_css<'v>(self, values: &'v [&'v Value]) -> impl Display + 'v {
+		fmt::from_fn(move |f| {
+			if let (Self::Grid, &[rows, columns, flow, auto_rows, auto_columns]) = (self, values) {
+				return write_grid([rows, columns, flow, auto_rows, auto_columns], f);
+			}
+			let pair = matches!(
+				self,
+				Self::Gap
+					| Self::PlaceItems
+					| Self::PlaceContent
+					| Self::Overflow
+					| Self::OverscrollBehavior
+					| Self::ContainIntrinsicSize
+			);
+			let count = match values {
+				[a, b] if pair && a == b => 1,
+				_ => values.len(),
+			};
+			for (i, (&long, value)) in self.longhands().iter().zip(values).take(count).enumerate() {
+				if i > 0 {
+					f.write_str(" ")?;
+				}
+				write!(f, "{}", value.css(long))?;
+			}
+			Ok(())
+		})
+	}
+}
+
+/// The `grid` shorthand from `[rows, columns, flow, auto rows, auto
+/// columns]`, as Chrome serializes it (fixture `grid-shorthand.html`): the
+/// `grid-template` form (`none` when both lists are) under the initial
+/// auto-flow, `auto-flow dense? <auto-rows>? / <columns>` for row flow
+/// without row templates, `<rows> / auto-flow dense? <auto-columns>?` for
+/// column flow without column templates, else nothing (no form fits).
+fn write_grid(values: [&Value; 5], f: &mut Formatter<'_>) -> fmt::Result {
+	let [rows, columns, flow, auto_rows, auto_columns] = values;
+	let none = |v: &Value| matches!(v, Value::Keyword(Keyword::None));
+	let auto = |v: &Value| matches!(v, Value::GridTracks(list) if list[..] == [TrackSize::Auto]);
+	let tracks = |v: &Value, p| v.css(p).to_string();
+	let (column, dense) = match flow {
+		Value::Keyword(Keyword::Row) => (false, false),
+		Value::Keyword(Keyword::Dense) => (false, true),
+		Value::Keyword(Keyword::Column) => (true, false),
+		_ => (true, true),
+	};
+	let auto_flow = |list: &Value, p| {
+		let mut text = String::from("auto-flow");
+		if dense {
+			text.push_str(" dense");
+		}
+		if !auto(list) {
+			text.push(' ');
+			text.push_str(&tracks(list, p));
+		}
+		text
+	};
+	let (r, c) = (Property::GridTemplateRows, Property::GridTemplateColumns);
+	if !column && !dense && auto(auto_rows) && auto(auto_columns) {
+		if none(rows) && none(columns) {
+			return f.write_str("none");
+		}
+		return write!(f, "{} / {}", tracks(rows, r), tracks(columns, c));
+	}
+	if !column && none(rows) && auto(auto_columns) {
+		let auto_flow = auto_flow(auto_rows, Property::GridAutoRows);
+		return write!(f, "{auto_flow} / {}", tracks(columns, c));
+	}
+	if column && none(columns) && auto(auto_rows) {
+		let auto_flow = auto_flow(auto_columns, Property::GridAutoColumns);
+		return write!(f, "{} / {auto_flow}", tracks(rows, r));
+	}
+	Ok(())
+}
+
 /// CSS text in the most common form (see [`Value::css`] for the
 /// property-exact one).
 impl Display for Value {
@@ -770,7 +856,7 @@ fn write_value(value: &Value, property: Option<Property>, f: &mut Formatter<'_>)
 					| P::FontVariantNumeric
 					| P::ScrollSnapType
 					| P::ScrollSnapAlign
-					| P::OverscrollBehavior,
+					| P::GridAutoFlow,
 				) => " ",
 				_ => ", ",
 			};
@@ -1432,7 +1518,54 @@ mod tests {
 		all(Property::FontVariantNumeric, &["tabular-nums slashed-zero", "normal"]);
 		all(Property::ScrollSnapType, &["x mandatory", "both", "none"]);
 		all(Property::ScrollSnapAlign, &["start center", "end"]);
-		all(Property::OverscrollBehavior, &["contain none", "auto"]);
+	}
+
+	#[test]
+	fn overscroll_behavior_family() {
+		let kw = Value::Keyword;
+		let (auto, contain, none) = (Keyword::Auto, Keyword::Contain, Keyword::None);
+		for p in [Property::OverscrollBehaviorX, Property::OverscrollBehaviorY] {
+			all(p, &["auto", "contain", "none"]);
+			for bad in ["contain none", "hidden", "1px", ""] {
+				assert!(parse_value(p, bad).is_err(), "{}: {bad}", p.name());
+			}
+		}
+		let expanded = |p: Property, text: &str| crate::parse_expanded(p, text).ok();
+		let (x, y) = (Property::OverscrollBehaviorX, Property::OverscrollBehaviorY);
+		// One keyword sets both axes; two set x then y.
+		assert_eq!(
+			expanded(Property::OverscrollBehavior, "contain"),
+			Some(vec![(x, kw(contain)), (y, kw(contain))])
+		);
+		assert_eq!(
+			expanded(Property::OverscrollBehavior, "auto none"),
+			Some(vec![(x, kw(auto)), (y, kw(none))])
+		);
+		// Chrome rejects three keywords and any other word (cssom.html).
+		for bad in ["contain none auto", "hidden", "contain, none"] {
+			assert_eq!(expanded(Property::OverscrollBehavior, bad), None, "{bad}");
+		}
+		// The logical longhands map inline to x and block to y: the engine lays
+		// out horizontal writing only.
+		assert_eq!(expanded(Property::OverscrollBehaviorInline, "none"), Some(vec![(x, kw(none))]));
+		assert_eq!(
+			expanded(Property::OverscrollBehaviorBlock, "contain"),
+			Some(vec![(y, kw(contain))])
+		);
+		assert_eq!(expanded(Property::OverscrollBehaviorBlock, "contain none"), None);
+		// Serialized as Chrome serializes it: one keyword when both axes agree.
+		let text = |a, b| {
+			Property::OverscrollBehavior
+				.shorthand_css(&[&kw(a), &kw(b)])
+				.to_string()
+		};
+		assert_eq!(text(none, none), "none");
+		assert_eq!(text(contain, auto), "contain auto");
+		assert_eq!(text(auto, contain), "auto contain");
+		let inline = Property::OverscrollBehaviorInline
+			.shorthand_css(&[&kw(contain)])
+			.to_string();
+		assert_eq!(inline, "contain");
 	}
 
 	#[test]
@@ -1526,6 +1659,125 @@ mod tests {
 		]);
 		all(Property::GridColumn, &["1 / 3", "span 2", "auto", "-1", "2 / span 3", "auto / -1"]);
 		all(Property::GridRow, &["span 1 / auto"]);
+	}
+
+	/// The grid auto family and the `grid` shorthand, as Chrome parses and
+	/// serializes them (fixtures `cssom.html`, `track-grammar.html`,
+	/// `grid-shorthand.html`).
+	#[test]
+	fn grid_auto_family_and_grid_shorthand() {
+		for p in [Property::GridAutoRows, Property::GridAutoColumns] {
+			all(p, &[
+				"auto",
+				"10px 20px 30px",
+				"minmax(10px, 1fr) fit-content(20%) 2fr",
+				"min-content max-content",
+				"25%",
+				"0fr",
+				"minmax(auto, auto)",
+			]);
+			for bad in [
+				"none",
+				"repeat(2, 10px)",
+				"10px / 20px",
+				"-10px",
+				"-1fr",
+				"minmax(1fr, 10px)",
+				"minmax(10px, minmax(1px, 2px))",
+				"minmax(10px, fit-content(10px))",
+				"fit-content(1fr)",
+				"fit-content(auto)",
+				"fit-content(-5px)",
+			] {
+				assert!(parse_value(p, bad).is_err(), "{}: {bad}", p.name());
+			}
+		}
+		// The template lists share the stricter `<track-size>`.
+		all(Property::GridTemplateRows, &["fit-content(20px) 10px", "repeat(2, fit-content(5%))"]);
+		for bad in ["minmax(1fr, 10px)", "-10px", "minmax(10px, minmax(1px, 2px))"] {
+			assert!(parse_value(Property::GridTemplateRows, bad).is_err(), "{bad}");
+		}
+
+		let flow = |text: &str| {
+			parse_value(Property::GridAutoFlow, text)
+				.ok()
+				.map(|v| v.css(Property::GridAutoFlow).to_string())
+		};
+		for (text, canonical) in [
+			("row", "row"),
+			("column", "column"),
+			("dense", "dense"),
+			("row dense", "dense"),
+			("dense row", "dense"),
+			("column dense", "column dense"),
+			("dense column", "column dense"),
+		] {
+			assert_eq!(flow(text).as_deref(), Some(canonical), "{text}");
+		}
+		for bad in ["row column", "dense dense", "auto", ""] {
+			assert_eq!(flow(bad), None, "{bad}");
+		}
+
+		// Each form, what it sets (every other longhand reset; the gaps are not
+		// the shorthand's), and how the longhands serialize back.
+		let grid = |text: &str| {
+			crate::parse_expanded(Property::Grid, text)
+				.ok()
+				.map(|longhands| {
+					let values: Vec<String> = longhands
+						.iter()
+						.map(|(p, v)| v.css(*p).to_string())
+						.collect();
+					let refs: Vec<&Value> = longhands.iter().map(|(_, v)| v).collect();
+					(values.join(" | "), Property::Grid.shorthand_css(&refs).to_string())
+				})
+		};
+		for (text, set, serialized) in [
+			("none", "none | none | row | auto | auto", "none"),
+			("10px 20px / 30px", "10px 20px | 30px | row | auto | auto", "10px 20px / 30px"),
+			("auto-flow / 10px 20px", "none | 10px 20px | row | auto | auto", "none / 10px 20px"),
+			("dense auto-flow / 10px", "none | 10px | dense | auto | auto", "auto-flow dense / 10px"),
+			(
+				"auto-flow 5px 6px / 10px",
+				"none | 10px | row | 5px 6px | auto",
+				"auto-flow 5px 6px / 10px",
+			),
+			("10px / auto-flow", "10px | none | column | auto | auto", "10px / auto-flow"),
+			(
+				"10px / dense auto-flow 7px",
+				"10px | none | column dense | auto | 7px",
+				"10px / auto-flow dense 7px",
+			),
+			("auto-flow / none", "none | none | row | auto | auto", "none"),
+			("none / auto-flow", "none | none | column | auto | auto", "none / auto-flow"),
+		] {
+			assert_eq!(grid(text), Some((set.to_owned(), serialized.to_owned())), "{text}");
+		}
+		for bad in [
+			"auto-flow / auto-flow",
+			"auto-flow",
+			"10px / 20px / 30px",
+			"dense / 10px",
+			"auto-flow none / 10px",
+		] {
+			assert_eq!(grid(bad), None, "{bad}");
+		}
+		// Longhands no form expresses serialize as nothing.
+		let tracks = |text| parse_value(Property::GridTemplateRows, text).expect("tracks");
+		let column = Value::Keyword(Keyword::Column);
+		let auto = parse_value(Property::GridAutoRows, "auto").expect("auto");
+		let (rows, columns) = (tracks("10px"), tracks("20px"));
+		let parts = [&rows, &columns, &column, &auto, &auto];
+		assert_eq!(Property::Grid.shorthand_css(&parts).to_string(), "");
+
+		// Chrome flips the auto lists at 50% where it blends the template's
+		// (`animation.html`).
+		let (a, b) = (tracks("10px 20px"), tracks("30px 40px"));
+		for p in [Property::GridAutoRows, Property::GridAutoColumns] {
+			assert_eq!(crate::interpolate_property(p, &a, &b, 0.25), None, "{}", p.name());
+		}
+		let blended = crate::interpolate_property(Property::GridTemplateRows, &a, &b, 0.25);
+		assert_eq!(blended, Some(tracks("15px 25px")));
 	}
 
 	#[test]

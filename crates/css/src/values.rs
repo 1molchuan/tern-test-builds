@@ -744,8 +744,11 @@ pub enum TrackSize {
 	MinContent,
 	/// `max-content`.
 	MaxContent,
-	/// `minmax(min, max)`.
+	/// `minmax(min, max)`: `min` is never [`Self::Fr`]; neither is a
+	/// `MinMax` or a `FitContent`.
 	MinMax(Box<Self>, Box<Self>),
+	/// `fit-content(limit)`: a non-negative length or percentage.
+	FitContent(Length),
 }
 
 /// A generic font family.
@@ -2558,12 +2561,44 @@ fn filter_fn(name: &str, input: &mut Parser<'_>) -> PResult<FilterFn> {
 	})
 }
 
-/// Parses one grid track size.
-fn track_size(input: &mut Parser<'_>) -> PResult<TrackSize> {
+/// Parses one `<track-size>`: a `<track-breadth>`,
+/// `minmax(<inflexible-breadth>, <track-breadth>)` or
+/// `fit-content(<length-percentage [0,∞]>)` (Chrome rejects the rest:
+/// fixture `track-grammar.html`).
+pub fn track_size(input: &mut Parser<'_>) -> PResult<TrackSize> {
+	if input
+		.try_parse(|i| i.expect_function_matching("minmax"))
+		.is_ok()
+	{
+		return input.parse_nested_block(|i| {
+			let min = track_breadth(i)?;
+			if matches!(min, TrackSize::Fr(_)) {
+				return invalid("`minmax()` takes no flexible minimum");
+			}
+			i.expect_comma()?;
+			let max = track_breadth(i)?;
+			Ok(TrackSize::MinMax(Box::new(min), Box::new(max)))
+		});
+	}
+	if input
+		.try_parse(|i| i.expect_function_matching("fit-content"))
+		.is_ok()
+	{
+		return input.parse_nested_block(|i| non_negative_length(i).map(TrackSize::FitContent));
+	}
+	track_breadth(input)
+}
+
+/// Parses one `<track-breadth>`: a non-negative length or percentage, a
+/// non-negative `fr`, `auto`, `min-content` or `max-content`.
+fn track_breadth(input: &mut Parser<'_>) -> PResult<TrackSize> {
 	let state = input.state();
 	let token = input.next()?.clone();
 	match token {
 		Token::Dimension { value, unit, .. } if unit.eq_ignore_ascii_case("fr") => {
+			if value < 0.0 {
+				return invalid("a flex factor cannot be negative");
+			}
 			Ok(TrackSize::Fr(value))
 		},
 		Token::Ident(name) => match name.to_ascii_lowercase().as_str() {
@@ -2572,19 +2607,21 @@ fn track_size(input: &mut Parser<'_>) -> PResult<TrackSize> {
 			"max-content" => Ok(TrackSize::MaxContent),
 			_ => invalid(format!("unexpected `{name}` in track list")),
 		},
-		Token::Function(name) if name.eq_ignore_ascii_case("minmax") => {
-			input.parse_nested_block(|i| {
-				let min = track_size(i)?;
-				i.expect_comma()?;
-				let max = track_size(i)?;
-				Ok(TrackSize::MinMax(Box::new(min), Box::new(max)))
-			})
-		},
 		_ => {
 			input.reset(&state);
-			length(input, false).map(TrackSize::Length)
+			non_negative_length(input).map(TrackSize::Length)
 		},
 	}
+}
+
+/// Parses a `<length-percentage>` that is not negative (a `calc()` is not
+/// checked).
+fn non_negative_length(input: &mut Parser<'_>) -> PResult<Length> {
+	let length = length(input, false)?;
+	if length.split().is_some_and(|(_, n)| n < 0.0) {
+		return invalid("a track size cannot be negative");
+	}
+	Ok(length)
 }
 
 /// Parses a grid track list (`repeat(<integer>, ...)` expands).

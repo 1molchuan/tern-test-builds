@@ -1,9 +1,11 @@
 //! Grid layout (<https://www.w3.org/TR/css-grid-1/>).
 //!
-//! Explicit tracks from `grid-template-rows`/`-columns`, `auto` implicit
-//! tracks, `grid-auto-flow: row` (sparse) placement by line numbers and
-//! spans, track sizing, content and self alignment, and the grid areas of
-//! absolutely positioned children.
+//! Explicit tracks from `grid-template-rows`/`-columns`, implicit tracks
+//! sized by `grid-auto-rows`/`-columns`, placement by line numbers and spans
+//! with `grid-auto-flow` (row or column, sparse or dense), track sizing,
+//! content and self alignment, and the grid areas of absolutely positioned
+//! children. Named lines and areas (`grid-template-areas`) are not
+//! supported.
 #![expect(
 	clippy::cast_possible_truncation,
 	clippy::cast_possible_wrap,
@@ -21,7 +23,7 @@ mod types;
 use self::{
 	alignment::{align_and_position_item, align_tracks},
 	item::GridItem,
-	placement::{CellOccupancyMatrix, compute_grid_size_estimate, place_grid_items},
+	placement::{CellOccupancyMatrix, compute_grid_size_estimate, place_grid_items, primary_axis},
 	track_sizing::{
 		determine_if_item_crosses_flexible_or_intrinsic_tracks, resolve_item_track_indexes,
 		track_sizing_algorithm,
@@ -270,9 +272,10 @@ pub fn layout(tree: &mut impl LayoutTree, node: NodeId, input: LayoutInput) -> L
 	// 5. Grid Item Placement
 	// Match items (children) to a definite grid position (row start/end and
 	// column start/end position)
+	let flow = tree.style(node).grid_auto_flow;
 	let mut cell_occupancy_matrix =
-		CellOccupancyMatrix::with_track_counts(est_col_counts, est_row_counts);
-	place_grid_items(&mut cell_occupancy_matrix, &mut items, &placements);
+		CellOccupancyMatrix::with_track_counts(est_col_counts, est_row_counts, primary_axis(flow));
+	place_grid_items(&mut cell_occupancy_matrix, &mut items, &placements, flow.is_dense());
 
 	// Extract track counts from previous step (auto-placement can expand the
 	// number of tracks)
@@ -284,10 +287,18 @@ pub fn layout(tree: &mut impl LayoutTree, node: NodeId, input: LayoutInput) -> L
 	// This resolves the min and max track sizing functions for all tracks and
 	// gutters
 	let style = tree.style(node);
-	let mut columns =
-		initialize_grid_tracks(final_col_counts, &style.grid_template_columns, style.gap.width);
-	let mut rows =
-		initialize_grid_tracks(final_row_counts, &style.grid_template_rows, style.gap.height);
+	let mut columns = initialize_grid_tracks(
+		final_col_counts,
+		&style.grid_template_columns,
+		&style.grid_auto_columns,
+		style.gap.width,
+	);
+	let mut rows = initialize_grid_tracks(
+		final_row_counts,
+		&style.grid_template_rows,
+		&style.grid_auto_rows,
+		style.gap.height,
+	);
 
 	// 6. Track Sizing
 
@@ -759,30 +770,52 @@ fn update_min_content_contribution(
 	has_changed
 }
 
-/// The tracks and gutters of one axis of `counts`: leading implicit tracks
-/// (`auto`), the explicit tracks of `template`, trailing implicit tracks
-/// (`auto`), gutters of `gap` between them, and the outer gutters collapsed.
+/// The tracks and gutters of one axis of `counts`: leading implicit tracks,
+/// the explicit tracks of `template`, trailing implicit tracks, gutters of
+/// `gap` between them, and the outer gutters collapsed.
+///
+/// Implicit tracks repeat `auto_tracks` (`grid-auto-rows`/`-columns`; empty
+/// is `auto`): forward from its first entry after the explicit grid, and
+/// backward from its last entry before it, as the specification and Chrome
+/// size them (fixture `grid-auto-tracks.html`, `rows-before-explicit`).
 fn initialize_grid_tracks(
 	counts: TrackCounts,
 	template: &[TrackSize],
+	auto_tracks: &[TrackSize],
 	gap: Length,
 ) -> Vec<GridTrack> {
 	let mut tracks = Vec::with_capacity((counts.len() * 2) + 1);
 	tracks.push(GridTrack::gutter(gap));
 
-	let implicit = |tracks: &mut Vec<GridTrack>, count: u16| {
-		for _ in 0..count {
-			tracks.push(GridTrack::new(MinTrack::Auto, MaxTrack::Auto));
-			tracks.push(GridTrack::gutter(gap));
-		}
+	/// `grid-auto-rows`/`-columns: auto`.
+	const AUTO: &[TrackSize] = &[TrackSize { min: MinTrack::Auto, max: MaxTrack::Auto }];
+	let auto_tracks = if auto_tracks.is_empty() {
+		AUTO
+	} else {
+		auto_tracks
 	};
-
-	implicit(&mut tracks, counts.negative_implicit);
-	for track in template.iter().take(usize::from(counts.explicit)) {
+	let push = |tracks: &mut Vec<GridTrack>, track: &TrackSize| {
 		tracks.push(GridTrack::new(track.min, track.max));
 		tracks.push(GridTrack::gutter(gap));
+	};
+
+	// The k-th track before the explicit grid (k = 1 next to it) takes entry
+	// `n − 1 − (k − 1) mod n`.
+	let n = auto_tracks.len();
+	let before = usize::from(counts.negative_implicit);
+	for k in (1..=before).rev() {
+		push(&mut tracks, &auto_tracks[n - 1 - (k - 1) % n]);
 	}
-	implicit(&mut tracks, counts.positive_implicit);
+	for track in template.iter().take(usize::from(counts.explicit)) {
+		push(&mut tracks, track);
+	}
+	for track in auto_tracks
+		.iter()
+		.cycle()
+		.take(usize::from(counts.positive_implicit))
+	{
+		push(&mut tracks, track);
+	}
 
 	// Mark first and last grid lines as collapsed
 	if let Some(first) = tracks.first_mut() {

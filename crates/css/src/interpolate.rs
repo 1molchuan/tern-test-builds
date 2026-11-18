@@ -77,11 +77,22 @@ pub fn interpolate(a: &Value, b: &Value, t: f32) -> Option<Value> {
 	})
 }
 
-/// [`interpolate`] for values of `property`: a registered
-/// [`Syntax::Native`] property's own interpolation when it has one, else by
-/// value kind. Transitions and animations call this per animated property.
+/// The longhands whose values [`interpolate`] could blend but Chrome flips at
+/// 50%, as it animates them discretely: `grid-auto-rows` and
+/// `grid-auto-columns` (unlike `grid-template-rows`/`-columns`, whose track
+/// lists Chrome interpolates; fixture `animation.html`).
+const DISCRETE: &[Property] = &[Property::GridAutoRows, Property::GridAutoColumns];
+
+/// [`interpolate`] for values of `property`.
+///
+/// A registered [`Syntax::Native`] property's own interpolation when it has
+/// one, else by value kind; `None` (discrete) for the [`DISCRETE`] longhands.
+/// Transitions and animations call this per animated property.
 #[must_use]
 pub fn interpolate_property(property: Property, a: &Value, b: &Value, t: f32) -> Option<Value> {
+	if DISCRETE.contains(&property) {
+		return None;
+	}
 	if let Some(Syntax::Native { interpolate: Some(own), .. }) = property.syntax() {
 		return Some(own(a, b, t));
 	}
@@ -186,6 +197,9 @@ fn lerp_track(a: &TrackSize, b: &TrackSize, t: f32) -> Option<TrackSize> {
 	Some(match (a, b) {
 		(TrackSize::Fr(x), TrackSize::Fr(y)) => TrackSize::Fr(lerp(*x, *y, t).max(0.0)),
 		(TrackSize::Length(x), TrackSize::Length(y)) => TrackSize::Length(lerp_length(x, y, t)),
+		(TrackSize::FitContent(x), TrackSize::FitContent(y)) => {
+			TrackSize::FitContent(lerp_length(x, y, t))
+		},
 		(TrackSize::MinMax(a0, a1), TrackSize::MinMax(b0, b1)) => {
 			TrackSize::MinMax(Box::new(lerp_track(a0, b0, t)?), Box::new(lerp_track(a1, b1, t)?))
 		},

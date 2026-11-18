@@ -1,0 +1,7 @@
+<!doctype html>
+<!-- The <track-size> grammar grid-template-* and grid-auto-* share, in Chrome. Results in cssom.expected.txt. -->
+<div id="t"></div><script>
+const t=document.getElementById('t');const L=[];
+for (const v of ['minmax(1fr, 10px)','minmax(10px, minmax(1px, 2px))','-10px','fit-content(20px) 10px','minmax(10px, fit-content(10px))','fit-content(-5px)','minmax(min-content, 1fr)','repeat(2, fit-content(5%))','auto 0fr']) { t.style.gridTemplateRows=''; t.style.gridTemplateRows=v; L.push(`grid-template-rows: ${v} => ${t.style.gridTemplateRows || 'INVALID'}`); t.style.gridAutoRows=''; t.style.gridAutoRows=v; L.push(`grid-auto-rows: ${v} => ${t.style.gridAutoRows || 'INVALID'}`);}
+window.__out=L.join('\n');
+</script>

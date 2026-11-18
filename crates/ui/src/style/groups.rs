@@ -69,7 +69,15 @@ const GROUPS: &[&[Property]] = {
 			P::RowGap,
 			P::ColumnGap,
 		],
-		&[P::GridTemplateColumns, P::GridTemplateRows, P::GridColumn, P::GridRow],
+		&[
+			P::GridTemplateColumns,
+			P::GridTemplateRows,
+			P::GridAutoColumns,
+			P::GridAutoRows,
+			P::GridAutoFlow,
+			P::GridColumn,
+			P::GridRow,
+		],
 		&[
 			P::BackgroundColor,
 			P::Opacity,
@@ -151,7 +159,8 @@ const GROUPS: &[&[Property]] = {
 		],
 		&[
 			P::ScrollbarWidth,
-			P::OverscrollBehavior,
+			P::OverscrollBehaviorX,
+			P::OverscrollBehaviorY,
 			P::ScrollPaddingTop,
 			P::ScrollPaddingRight,
 			P::ScrollPaddingBottom,

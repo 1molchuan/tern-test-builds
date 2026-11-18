@@ -73,8 +73,9 @@ pub(super) fn cancel_path(doc: &mut Document, target: NodeId) {
 }
 
 /// Reserves each step against pending targets, passing only unclaimed travel
-/// to ancestors. Containment consumes any remainder on that axis, exactly as
-/// in immediate wheel scrolling; no hidden travel accumulates at an edge.
+/// to ancestors. A box whose `overscroll-behavior` stops the travel
+/// ([`scroll::stops_chain`]) consumes the whole remainder, exactly as in
+/// immediate wheel scrolling; no hidden travel accumulates at an edge.
 pub(super) fn push(
 	doc: &mut Document,
 	path: &[NodeId],
@@ -87,58 +88,72 @@ pub(super) fn push(
 		if remaining == [0.0; 2] {
 			break;
 		}
-		let Some(sc) = scroll::scroller(doc, node) else {
-			continue;
-		};
-		let old = doc.node(node).scroll;
-		let index = doc.input.wheels.iter().position(|a| a.node == node);
-		let mut accepted = [0.0; 2];
-		for axis in 0..2 {
-			let d = remaining[axis];
-			if sc.user[axis] && d != 0.0 {
-				let base = index.map_or_else(
-					|| f64::from(old[axis]),
-					|i| {
-						let anim = &doc.input.wheels[i];
-						anim.axes[axis].target(anim.position[axis], f64::from(sc.max[axis]))
-					},
-				);
-				let next = (base + d).clamp(0.0, f64::from(sc.max[axis]));
-				let taken = next - base;
-				if taken != 0.0 {
-					accepted[axis] = d;
-				}
-				let rest = d - taken;
-				remaining[axis] = if rest * d > 0.0 { rest } else { 0.0 };
-			}
-			if sc.contain[axis] {
-				remaining[axis] = 0.0;
-			}
+		let stops = scroll::stops_chain(doc, node, remaining.map(|d| d != 0.0));
+		if let Some(sc) = scroll::scroller(doc, node)
+			&& reserve(doc, node, sc, &mut remaining, now)
+		{
+			first.get_or_insert(node);
 		}
-		if accepted == [0.0; 2] {
-			continue;
+		if stops {
+			remaining = [0.0; 2];
 		}
-		let index = index.unwrap_or_else(|| {
-			// Starting wheel motion interrupts programmatic/snap animation.
-			// An existing wheel glide must retain its speed and pending target.
-			smooth::cancel(doc, node);
-			doc.input.wheels.push(Animation {
-				node,
-				position: old.map(f64::from),
-				axes: std::array::from_fn(|_| WheelScroll::default()),
-			});
-			doc.input.wheels.len() - 1
-		});
-		let anim = &mut doc.input.wheels[index];
-		for (axis, &d) in accepted.iter().enumerate() {
-			if d != 0.0 {
-				anim.axes[axis].push(d, now, anim.position[axis], f64::from(sc.max[axis]));
-			}
-		}
-		snap::scrolled(doc, node, old);
-		first.get_or_insert(node);
 	}
 	(first, remaining.map(|v| v as f32))
+}
+
+/// Reserves what scroller `node` (`sc`) can take of `remaining` on its glide,
+/// leaving the rest in `remaining`; returns whether it accepted any.
+fn reserve(
+	doc: &mut Document,
+	node: NodeId,
+	sc: scroll::Scroller,
+	remaining: &mut [f64; 2],
+	now: f64,
+) -> bool {
+	let old = doc.node(node).scroll;
+	let index = doc.input.wheels.iter().position(|a| a.node == node);
+	let mut accepted = [0.0; 2];
+	for axis in 0..2 {
+		let d = remaining[axis];
+		if sc.user[axis] && d != 0.0 {
+			let base = index.map_or_else(
+				|| f64::from(old[axis]),
+				|i| {
+					let anim = &doc.input.wheels[i];
+					anim.axes[axis].target(anim.position[axis], f64::from(sc.max[axis]))
+				},
+			);
+			let next = (base + d).clamp(0.0, f64::from(sc.max[axis]));
+			let taken = next - base;
+			if taken != 0.0 {
+				accepted[axis] = d;
+			}
+			let rest = d - taken;
+			remaining[axis] = if rest * d > 0.0 { rest } else { 0.0 };
+		}
+	}
+	if accepted == [0.0; 2] {
+		return false;
+	}
+	let index = index.unwrap_or_else(|| {
+		// Starting wheel motion interrupts programmatic/snap animation.
+		// An existing wheel glide must retain its speed and pending target.
+		smooth::cancel(doc, node);
+		doc.input.wheels.push(Animation {
+			node,
+			position: old.map(f64::from),
+			axes: std::array::from_fn(|_| WheelScroll::default()),
+		});
+		doc.input.wheels.len() - 1
+	});
+	let anim = &mut doc.input.wheels[index];
+	for (axis, &d) in accepted.iter().enumerate() {
+		if d != 0.0 {
+			anim.axes[axis].push(d, now, anim.position[axis], f64::from(sc.max[axis]));
+		}
+	}
+	snap::scrolled(doc, node, old);
+	true
 }
 
 /// Applies this frame's share, or all pending travel when preferences disable

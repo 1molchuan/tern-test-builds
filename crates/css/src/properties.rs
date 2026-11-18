@@ -14,7 +14,7 @@ use crate::{
 	registry::Syntax,
 	values::{
 		self, BgRepeat, BgSize, ContentItem, CssWide, GridLine, Image, InsetRect, Length, PResult,
-		Position, RepeatStyle, TransitionTarget, Value, invalid, unexpected,
+		Position, RepeatStyle, TrackSize, TransitionTarget, Value, invalid, unexpected,
 	},
 };
 
@@ -351,6 +351,11 @@ properties! {
 		ColumnGap => "column-gap", "normal", false, true, Layout;
 		GridTemplateColumns => "grid-template-columns", "none", false, true, Layout;
 		GridTemplateRows => "grid-template-rows", "none", false, true, Layout;
+		// Chrome animates the auto track lists discretely (unlike the
+		// template's): see `interpolate::DISCRETE`.
+		GridAutoColumns => "grid-auto-columns", "auto", false, false, Layout;
+		GridAutoRows => "grid-auto-rows", "auto", false, false, Layout;
+		GridAutoFlow => "grid-auto-flow", "row", false, false, Layout;
 		GridColumn => "grid-column", "auto", false, false, Layout;
 		GridRow => "grid-row", "auto", false, false, Layout;
 		Order => "order", "0", false, true, Layout;
@@ -461,7 +466,8 @@ properties! {
 		AccentColor => "accent-color", "auto", true, true, Paint;
 		ScrollbarWidth => "scrollbar-width", "auto", false, false, Layout;
 		ScrollbarColor => "scrollbar-color", "auto", true, false, Paint;
-		OverscrollBehavior => "overscroll-behavior", "auto", false, false, None;
+		OverscrollBehaviorX => "overscroll-behavior-x", "auto", false, false, None;
+		OverscrollBehaviorY => "overscroll-behavior-y", "auto", false, false, None;
 		ScrollPaddingTop => "scroll-padding-top", "auto", false, false, None;
 		ScrollPaddingRight => "scroll-padding-right", "auto", false, false, None;
 		ScrollPaddingBottom => "scroll-padding-bottom", "auto", false, false, None;
@@ -527,6 +533,11 @@ properties! {
 		PlaceItems => "place-items", [AlignItems, JustifyItems];
 		PlaceContent => "place-content", [AlignContent, JustifyContent];
 		Overflow => "overflow", [OverflowX, OverflowY];
+		OverscrollBehavior => "overscroll-behavior", [OverscrollBehaviorX, OverscrollBehaviorY];
+		// Logical: the engine lays out horizontal writing only, where inline
+		// is x and block is y.
+		OverscrollBehaviorInline => "overscroll-behavior-inline", [OverscrollBehaviorX];
+		OverscrollBehaviorBlock => "overscroll-behavior-block", [OverscrollBehaviorY];
 		ContainIntrinsicSize => "contain-intrinsic-size", [ContainIntrinsicWidth, ContainIntrinsicHeight];
 		ContainIntrinsicInlineSize => "contain-intrinsic-inline-size", [ContainIntrinsicWidth];
 		ContainIntrinsicBlockSize => "contain-intrinsic-block-size", [ContainIntrinsicHeight];
@@ -538,6 +549,7 @@ properties! {
 		TextDecoration => "text-decoration", [TextDecorationLine, TextDecorationStyle, TextDecorationColor];
 		ListStyle => "list-style", [ListStyleType, ListStylePosition, ListStyleImage];
 		GridTemplate => "grid-template", [GridTemplateRows, GridTemplateColumns];
+		Grid => "grid", [GridTemplateRows, GridTemplateColumns, GridAutoFlow, GridAutoRows, GridAutoColumns];
 		Outline => "outline", [OutlineWidth, OutlineStyle, OutlineColor];
 	}
 }
@@ -1196,6 +1208,8 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		| P::JustifySelf => kw(input, ALIGN),
 		P::RowGap | P::ColumnGap => length_or(input, &[K::Normal], false),
 		P::GridTemplateColumns | P::GridTemplateRows => grid_tracks(input),
+		P::GridAutoColumns | P::GridAutoRows => auto_tracks(input).map(Value::GridTracks),
+		P::GridAutoFlow => grid_auto_flow(input),
 		P::GridColumn | P::GridRow => grid_placement(input),
 		P::Order => values::integer(input).map(Value::Integer),
 		P::ZIndex => {
@@ -1364,13 +1378,7 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::WillChange => will_change(input),
 		P::ScrollbarWidth => kw(input, &[K::Auto, K::Thin, K::None]),
 		P::ScrollbarColor => scrollbar_color(input),
-		P::OverscrollBehavior => {
-			let x = values::keyword(input, &[K::Auto, K::Contain, K::None])?;
-			match input.try_parse(|i| values::keyword(i, &[K::Auto, K::Contain, K::None])) {
-				Ok(y) if y != x => Ok(Value::Keywords([x, y].into())),
-				_ => Ok(Value::Keyword(x)),
-			}
-		},
+		P::OverscrollBehaviorX | P::OverscrollBehaviorY => kw(input, &[K::Auto, K::Contain, K::None]),
 		P::TouchAction => touch_action(input),
 		P::Content => content(input),
 		P::Stroke | P::Fill => paint(input),
@@ -2221,6 +2229,125 @@ fn grid_template(input: &mut Parser<'_>) -> PResult<Expanded> {
 	Ok(vec![(Property::GridTemplateRows, rows), (Property::GridTemplateColumns, columns)])
 }
 
+/// Parses `<track-size>+` (`grid-auto-rows` / `-columns`), stopping before a
+/// `/` (the `grid` shorthand's separator).
+fn auto_tracks(input: &mut Parser<'_>) -> PResult<Vec<TrackSize>> {
+	let mut tracks = vec![values::track_size(input)?];
+	loop {
+		let state = input.state();
+		let at_end = matches!(input.next(), Err(_) | Ok(Token::Delim('/')));
+		input.reset(&state);
+		if at_end {
+			return Ok(tracks);
+		}
+		tracks.push(values::track_size(input)?);
+	}
+}
+
+/// Parses `grid-auto-flow` (`[row | column] || dense`) into its canonical
+/// form, as Chrome serializes it: `row`, `column`, `dense` (row dense) or
+/// `[column, dense]`.
+fn grid_auto_flow(input: &mut Parser<'_>) -> PResult<Value> {
+	let (mut direction, mut dense) = (None, false);
+	loop {
+		let found = input.try_parse(|i| {
+			let k = values::keyword(i, &[K::Row, K::Column, K::Dense])?;
+			match k {
+				K::Dense if !dense => Ok(k),
+				K::Row | K::Column if direction.is_none() => Ok(k),
+				_ => invalid("`grid-auto-flow` repeats a keyword"),
+			}
+		});
+		match found {
+			Ok(K::Dense) => dense = true,
+			Ok(k) => direction = Some(k),
+			Err(_) => break,
+		}
+	}
+	Ok(match (direction, dense) {
+		(None, false) => return invalid("expected `row`, `column` or `dense`"),
+		(Some(k), false) => Value::Keyword(k),
+		(None | Some(K::Row), true) => Value::Keyword(K::Dense),
+		(Some(k), true) => Value::Keywords([k, K::Dense].into()),
+	})
+}
+
+/// Parses the `grid` shorthand's `auto-flow && dense?`; returns whether it
+/// was dense.
+fn auto_flow_keyword(input: &mut Parser<'_>) -> PResult<bool> {
+	let (mut flow, mut dense) = (false, false);
+	loop {
+		let found = input.try_parse(|i| match values::ident_lower(i)?.as_str() {
+			"auto-flow" if !flow => Ok(true),
+			"dense" if !dense => Ok(false),
+			_ => invalid("expected `auto-flow` or `dense`"),
+		});
+		match found {
+			Ok(true) => flow = true,
+			Ok(false) => dense = true,
+			Err(_) => break,
+		}
+	}
+	if !flow {
+		return invalid("expected `auto-flow`");
+	}
+	Ok(dense)
+}
+
+/// Expands `grid`: `none`, `<rows> / <columns>` (the `grid-template` form),
+/// `<rows> / auto-flow && dense? <auto-columns>?` or
+/// `auto-flow && dense? <auto-rows>? / <columns>`. Every longhand it does not
+/// set resets to its initial value, as in Chrome (which leaves the gaps
+/// alone: fixture `grid-shorthand.html`). Named areas are not supported.
+fn grid(input: &mut Parser<'_>) -> PResult<Expanded> {
+	let none = || Value::Keyword(K::None);
+	let auto = || Value::GridTracks(vec![TrackSize::Auto]);
+	let expanded = |rows, columns, flow, auto_rows, auto_columns| {
+		vec![
+			(Property::GridTemplateRows, rows),
+			(Property::GridTemplateColumns, columns),
+			(Property::GridAutoFlow, flow),
+			(Property::GridAutoRows, auto_rows),
+			(Property::GridAutoColumns, auto_columns),
+		]
+	};
+	if input
+		.try_parse(|i| -> PResult<()> {
+			i.expect_ident_matching("none")?;
+			Ok(i.expect_exhausted()?)
+		})
+		.is_ok()
+	{
+		return Ok(expanded(none(), none(), Value::Keyword(K::Row), auto(), auto()));
+	}
+	if let Ok(dense) = input.try_parse(auto_flow_keyword) {
+		let auto_rows = input
+			.try_parse(auto_tracks)
+			.map_or_else(|_| auto(), Value::GridTracks);
+		input.expect_delim('/')?;
+		let columns = grid_tracks(input)?;
+		let flow = Value::Keyword(if dense { K::Dense } else { K::Row });
+		return Ok(expanded(none(), columns, flow, auto_rows, auto()));
+	}
+	let rows = grid_tracks(input)?;
+	input.expect_delim('/')?;
+	if let Ok(dense) = input.try_parse(auto_flow_keyword) {
+		let auto_columns = if input.is_exhausted() {
+			auto()
+		} else {
+			Value::GridTracks(auto_tracks(input)?)
+		};
+		let flow = if dense {
+			Value::Keywords([K::Column, K::Dense].into())
+		} else {
+			Value::Keyword(K::Column)
+		};
+		return Ok(expanded(rows, none(), flow, auto(), auto_columns));
+	}
+	let columns = grid_tracks(input)?;
+	Ok(expanded(rows, columns, Value::Keyword(K::Row), auto(), auto()))
+}
+
 /// Expands `outline`.
 fn outline(input: &mut Parser<'_>) -> PResult<Expanded> {
 	let (width, style, color) = line(input)?;
@@ -2276,7 +2403,9 @@ pub fn shorthand_value(shorthand: Property, input: &mut Parser<'_>) -> PResult<E
 			P::Font => font(input),
 			P::Flex => flex(input),
 			P::FlexFlow => flex_flow(input),
-			P::Gap | P::PlaceItems | P::PlaceContent | P::Overflow => pair(shorthand, input),
+			P::Gap | P::PlaceItems | P::PlaceContent | P::Overflow | P::OverscrollBehavior => {
+				pair(shorthand, input)
+			},
 			P::ContainIntrinsicSize => intrinsic_pair(input),
 			P::ContainIntrinsicInlineSize => {
 				Ok(vec![(Property::ContainIntrinsicWidth, intrinsic(input)?)])
@@ -2284,11 +2413,16 @@ pub fn shorthand_value(shorthand: Property, input: &mut Parser<'_>) -> PResult<E
 			P::ContainIntrinsicBlockSize => {
 				Ok(vec![(Property::ContainIntrinsicHeight, intrinsic(input)?)])
 			},
+			P::OverscrollBehaviorInline | P::OverscrollBehaviorBlock => {
+				let long = shorthand.longhands()[0];
+				Ok(vec![(long, longhand(long, input)?)])
+			},
 			P::Transition => transition(input),
 			P::Animation => animation(input),
 			P::TextDecoration => text_decoration(input),
 			P::ListStyle => list_style(input),
 			P::GridTemplate => grid_template(input),
+			P::Grid => grid(input),
 			P::Outline => outline(input),
 			other => invalid(format!("`{}` is not a shorthand", other.name())),
 		}

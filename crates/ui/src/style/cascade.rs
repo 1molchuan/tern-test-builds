@@ -961,7 +961,7 @@ fn transform(t: &mut TransformFn, cx: &mut Units) {
 /// Absolutizes a grid track size.
 fn track(t: &mut TrackSize, cx: &mut Units) {
 	match t {
-		TrackSize::Length(l) => length(l, cx),
+		TrackSize::Length(l) | TrackSize::FitContent(l) => length(l, cx),
 		TrackSize::MinMax(a, b) => {
 			track(a, cx);
 			track(b, cx);

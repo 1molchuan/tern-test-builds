@@ -3,9 +3,12 @@
 //!
 //! A phased (precise) scroll gesture is watched until the fingers traveled
 //! [`SwipeTuning::decide`]. If that travel is mostly horizontal, no `Wheel`
-//! handler prevented the gesture and no scroll container took (or contained,
-//! via `overscroll-behavior`) its horizontal delta, the element under the
-//! pointer is offered a `Swipe` `Began` (progress 0). A handler that
+//! handler prevented the gesture, no scroll container took its horizontal
+//! delta or stopped it with a non-`auto` `overscroll-behavior` (on the x
+//! axis, or on y while the step moved along y) and the root element's
+//! `overscroll-behavior-x` is `auto` (it stands for the viewport's, which
+//! Chrome's history swipe checks), the element under the pointer is offered
+//! a `Swipe` `Began` (progress 0). A handler that
 //! prevents it claims the gesture: from then on the gesture's scroll events
 //! neither dispatch `Wheel` nor scroll, but report `Changed` with the
 //! progress `travel / distance` (clamped to `0..=1`, travel counted
@@ -51,10 +54,12 @@
 //! and the end.
 
 use super::{
-	Event, EventKind, ScrollPhase, SwipeDirection, SwipeKind, dispatch::dispatch, scroll::Wheel,
+	Event, EventKind, ScrollPhase, SwipeDirection, SwipeKind,
+	dispatch::dispatch,
+	scroll::{self, Wheel},
 	snap,
 };
-use crate::{Document, HasUi, NodeId, SwipeTuning};
+use crate::{Document, HasUi, NodeId, SwipeTuning, css::Keyword};
 
 /// What the current trackpad scroll gesture is to swipes.
 #[derive(Clone, Copy, Debug, Default)]
@@ -395,7 +400,11 @@ pub(super) fn offer<A: HasUi>(app: &mut A, target: NodeId, wheel: &Wheel, rest: 
 		return false;
 	}
 	doc.input.swipe = Track::Idle;
-	if taken || travel[0].abs() <= travel[1].abs() {
+	// Chrome's Mac history swipe needs the overscroll's behavior to
+	// propagate x: `kNone` once a box cut the scroll chain, else the root's
+	// (`HistorySwiper -onOverscrolled`, `InputHandler::ScrollUpdate`).
+	let root_x = scroll::overscroll_behavior(doc, doc.root())[0];
+	if taken || root_x != Keyword::Auto || travel[0].abs() <= travel[1].abs() {
 		return false;
 	}
 	// Fingers moving right scroll toward the start (negative delta).

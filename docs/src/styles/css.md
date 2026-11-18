@@ -355,8 +355,8 @@ comma-separated list.
 
 ¹ Alignment keywords: `normal` `auto` `stretch` `center` `start` `end` `flex-start` `flex-end` `self-start`
 `self-end` `baseline` `space-between` `space-around` `space-evenly` `left` `right` `legacy`.<br>
-² Track list: `<length-percentage>`, `<n>fr`, `auto`, `min-content`, `max-content`, `minmax(a, b)` and
-`repeat(<integer>, tracks…)`. No `repeat(auto-fill, …)`, no named lines, no `grid-template-areas`.<br>
+² Track list: `<length-percentage>`, `<n>fr`, `auto`, `min-content`, `max-content`, `minmax(a, b)` (`a` not
+`fr`), `fit-content(<length-percentage>)` and `repeat(<integer>, tracks…)` (the auto lists take no `repeat()`). No `repeat(auto-fill, …)`, no named lines, no `grid-template-areas`.<br>
 ³ See [Images](#images).<br>
 ⁴ See [Transforms](#transforms). ⁵ See [Filters](#filters). ⁶ See [Easing functions](#easing-functions).
 
@@ -418,6 +418,9 @@ comma-separated list.
 | `grid-template-rows` | `none` \| track list² | `none` | no | yes |
 | `grid-column` | `<line> [/ <line>]`, line = `auto` \| `span <integer>` \| `<integer>` | `auto` | no | no |
 | `grid-row` | same as `grid-column` | `auto` | no | no |
+| `grid-auto-columns` | track list² of one or more sizes: implicit columns repeat it after the explicit grid, and backwards from its last size before it | `auto` | no | no |
+| `grid-auto-rows` | same as `grid-auto-columns`, for implicit rows | `auto` | no | no |
+| `grid-auto-flow` | `[row \| column] ‖ dense` | `row` | no | no |
 
 ### Color and background
 
@@ -540,7 +543,7 @@ pixel (hard pixel-art edges); the other values scale smoothly.
 | `touch-action` | `auto` `none` `manipulation` \| any of `pan-x` `pan-y` `pinch-zoom` | `auto` | no | no |
 | `scrollbar-width` | `auto` `thin` `none` | `auto` | no | no |
 | `scrollbar-color` | `auto` \| `<color> <color>` (thumb, track) | `auto` | yes | no |
-| `overscroll-behavior` | `auto` `contain` `none` {1,2} (x, y) | `auto` | no | no |
+| `overscroll-behavior-x`, `-y` | `auto` `contain` `none`: at a scroll container (`overflow` `hidden`, `auto` or `scroll`, with or without anything to scroll) anything but `auto` stops scroll chaining on that axis (travel along both axes stops whole), and on x keeps a sideways scroll from becoming a navigation swipe (on the root element too); `none` also turns the touch rubber band off on that axis | `auto` | no | no |
 | `scroll-behavior` | `auto` `smooth` | `auto` | no | no |
 | `overflow-anchor` | `auto` `none` | `auto` | no | no |
 | `scroll-padding-top` | `auto` \| `<length-percentage>` | `auto` | no | no |
@@ -616,9 +619,12 @@ Longhands you leave out reset to their initial value.
 | `place-items` | `align-items`, `justify-items` | `align [justify]` |
 | `place-content` | `align-content`, `justify-content` | `align [justify]` |
 | `overflow` | `overflow-x`, `overflow-y` | `x [y]` |
+| `overscroll-behavior` | `overscroll-behavior-x`, `-y` | `x [y]` |
+| `overscroll-behavior-inline`, `-block` | `overscroll-behavior-x` / `-y` (horizontal writing) | one value |
 | `contain-intrinsic-size` | `contain-intrinsic-width`, `-height` | `both` \| `width height` |
 | `contain-intrinsic-inline-size`, `-block-size` | `contain-intrinsic-width` / `-height` | one value |
 | `grid-template` | rows, columns | `none` \| `rows / columns` |
+| `grid` | rows, columns, `grid-auto-flow`, `grid-auto-rows`, `grid-auto-columns` (not the gaps) | `grid-template` form \| `rows / auto-flow ‖ dense [auto-columns]` \| `auto-flow ‖ dense [auto-rows] / columns` |
 | `text-decoration` | line, style, color | `line ‖ style ‖ color` |
 | `list-style` | type, position, image | `type ‖ position ‖ image` (a lone `none` sets type and image) |
 | `transition` | property, duration, timing function, delay | items#: `property ‖ duration ‖ easing ‖ delay` (first time is the duration) |
@@ -753,7 +759,8 @@ away from the top, the box at the top of the scrollport stays where it is. `over
 container or excludes a box from being the anchor.
 
 Grid places items with `grid-template-columns` / `-rows` and `grid-column` / `grid-row` line numbers and spans;
-unplaced items flow into the next free cell, row by row:
+unplaced items flow into the next free cell, row by row (`grid-auto-flow: column` fills column by column, `dense`
+fills holes earlier items left), in implicit tracks sized by `grid-auto-rows` / `-columns`:
 
 ```css
 .board {
@@ -908,11 +915,12 @@ scoped sheet:
 - No `@import`, `@layer`, `@supports`, `@container`, `@property`, `@scope` or `@starting-style`. `@font-face` is ignored.
 - No `revert`/`revert-layer`; `all` takes only `inherit`, `initial`, `unset`.
 - Missing properties include `text-shadow`, `text-indent`, `word-spacing`, `aspect-ratio`, `object-position`,
-  `border-spacing`, `grid-template-areas`, `grid-auto-*`, `grid-area`, `grid-column-start` and
+  `border-spacing`, `grid-template-areas`, `grid-area`, `grid-column-start` and
   the other line longhands, `place-self`, `background-attachment` (the `background` shorthand
   drops its keywords), `font-variant` (except `font-variant-numeric`), `font-feature-settings`,
   `text-underline-offset`, `resize`, `accent-color`, `appearance`, `counter-*`, `quotes`, `transition-behavior`,
-  `animation-composition`, and every logical property (`margin-inline`, `padding-block`, `inset-inline-start`, …).
+  `animation-composition`, and every logical property (`margin-inline`, `padding-block`, `inset-inline-start`, …)
+  except `contain-intrinsic-inline-size`/`-block-size` and `overscroll-behavior-inline`/`-block`.
   Using them logs `unknown property`.
 - No `fit-content` sizing keyword, no `repeat(auto-fill | auto-fit, …)`, no named grid lines, no three-value
   positions, no `linear()` easing, no math beyond `calc()`, `min()`, `max()` and `clamp()`.

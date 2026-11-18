@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{
 	Document, Event, HasUi, NodeId,
-	css::{Keyword, Property, Value},
+	css::{Keyword, Property},
 	layout,
 	paint::Hits,
 };
@@ -311,11 +311,9 @@ impl Document {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Scroller {
 	/// Maximum scroll offset per axis (scrollable overflow minus client size).
-	pub(super) max:     [f32; 2],
+	pub(super) max:  [f32; 2],
 	/// Whether the user may scroll each axis (`overflow: auto | scroll`).
-	pub(super) user:    [bool; 2],
-	/// Whether `overscroll-behavior` stops chaining on each axis.
-	pub(super) contain: [bool; 2],
+	pub(super) user: [bool; 2],
 }
 
 /// A wheel / trackpad scroll.
@@ -335,9 +333,30 @@ pub(super) struct Wheel {
 	pub(super) mods:     Modifiers,
 }
 
-/// Whether an `overscroll-behavior` keyword stops scroll chaining.
-const fn stops_chaining(keyword: Keyword) -> bool {
-	matches!(keyword, Keyword::Contain | Keyword::None)
+/// `node`'s used `overscroll-behavior-x` / `-y`: its computed values when it
+/// is a scroll container ([`programmatic_scroller`]: `overflow: hidden |
+/// auto | scroll` on either axis, with or without anything to scroll, as
+/// Chrome 157 applies the property) or the root element (which stands for the
+/// viewport, always a scroll container in a browser); `auto` on both axes
+/// for any other box, where the property has no effect.
+pub(super) fn overscroll_behavior(doc: &Document, node: NodeId) -> [Keyword; 2] {
+	if node != doc.root() && !programmatic_scroller(doc, node) {
+		return [Keyword::Auto; 2];
+	}
+	let style = &doc.node(node).style.computed;
+	[Property::OverscrollBehaviorX, Property::OverscrollBehaviorY]
+		.map(|p| style.keyword(p).unwrap_or(Keyword::Auto))
+}
+
+/// Whether scroll travel moving along the axes `moving` stops at `node`
+/// (after `node` took what it could): its `overscroll-behavior` is not `auto`
+/// on an axis the travel moves along. The travel then stops whole, the other
+/// axis included, as Chrome's `InputHandler::CanPropagate` latches a diagonal
+/// scroll to such a box (fixture `overscroll-chaining.html`,
+/// `diagonal-at-edge`); travel along the other axis alone passes on.
+pub(super) fn stops_chain(doc: &Document, node: NodeId, moving: [bool; 2]) -> bool {
+	let behavior = overscroll_behavior(doc, node);
+	(0..2).any(|axis| moving[axis] && behavior[axis] != Keyword::Auto)
 }
 
 /// `node` as a scroll-chain member: a box with `overflow: auto | scroll` on
@@ -359,68 +378,67 @@ pub(super) fn scroller(doc: &Document, node: NodeId) -> Option<Scroller> {
 	if !scrollable(0) && !scrollable(1) {
 		return None;
 	}
-	let contain = match style.get(Property::OverscrollBehavior) {
-		Value::Keyword(k) => [stops_chaining(*k); 2],
-		Value::Keywords(ks) => {
-			let x = ks.first().copied().unwrap_or(Keyword::Auto);
-			[stops_chaining(x), stops_chaining(ks.get(1).copied().unwrap_or(x))]
-		},
-		_ => [false; 2],
-	};
-	Some(Scroller { max, user, contain })
+	Some(Scroller { max, user })
 }
 
 /// Scrolls along `path` (innermost first) by `delta`: each scroller takes
-/// what it can (clamped to `0..=max`) and passes the rest outward unless its
-/// `overscroll-behavior` contains that axis. Scrolled boxes get
-/// `last_scroll`, a fade entry and a queued Scroll event. Returns the first
-/// box that moved and the delta no box took (zero on an axis a box
-/// contained). Axes stay apart: vertical travel passes a box that scrolls
-/// only sideways (a wide table) on to the page around it; sideways wheel
-/// travel comes from the platform (a trackpad, a tilt wheel, ⇧ with a
-/// wheel) or a `Wheel` handler that redirects it ([`Event::delta`]).
+/// what it can (clamped to `0..=max`) and passes the rest outward, unless a
+/// box's `overscroll-behavior` stops the travel there ([`stops_chain`]: a
+/// non-`auto` value on an axis the travel arriving at it moves along stops
+/// all of it). Scrolled boxes get `last_scroll`, a fade entry and a queued
+/// Scroll event. Returns the first box that moved and the delta no box took
+/// (zero once a box stopped it). Axes stay apart otherwise: vertical travel
+/// passes a box that scrolls only sideways (a wide table) on to the page
+/// around it; sideways wheel travel comes from the platform (a trackpad, a
+/// tilt wheel, ⇧ with a wheel) or a `Wheel` handler that redirects it
+/// ([`Event::delta`]).
 pub(super) fn apply(
 	doc: &mut Document,
 	path: &[NodeId],
 	mut delta: [f32; 2],
-	find: &dyn Fn(&Document, NodeId) -> Option<Scroller>,
 ) -> (Option<NodeId>, [f32; 2]) {
 	let mut first = None;
 	for &node in path {
 		if delta == [0.0, 0.0] {
 			break;
 		}
-		let Some(scroller) = find(doc, node) else {
-			continue;
-		};
-		let old = doc.node(node).scroll;
-		let mut new = old;
-		for axis in 0..2 {
-			let d = delta[axis];
-			if scroller.user[axis] {
-				new[axis] = (old[axis] + d).clamp(0.0, scroller.max[axis]);
-				let rest = d - (new[axis] - old[axis]);
-				delta[axis] = if rest * d > 0.0 { rest } else { 0.0 };
-			}
-			if scroller.contain[axis] {
-				delta[axis] = 0.0;
-			}
+		let stops = stops_chain(doc, node, delta.map(|d| d != 0.0));
+		let moved = scroller(doc, node).is_some_and(|s| take(doc, node, s, &mut delta));
+		if moved && first.is_none() {
+			first = Some(node);
 		}
-		if new != old {
-			smooth::cancel(doc, node);
-			snap::scrolled(doc, node, old);
-			doc.set_scroll(node, new[0], new[1]);
-			doc.node_mut(node).input.last_scroll = doc.now;
-			if !doc.input.scrolling.contains(&node) {
-				doc.input.scrolling.push(node);
-			}
-			queue(doc, EventKind::Scroll, node);
-			if first.is_none() {
-				first = Some(node);
-			}
+		if stops {
+			delta = [0.0; 2];
 		}
 	}
 	(first, delta)
+}
+
+/// Scrolls `node` (`scroller`) by what it can take of `delta`, leaving the
+/// rest in `delta`; returns whether it moved.
+fn take(doc: &mut Document, node: NodeId, scroller: Scroller, delta: &mut [f32; 2]) -> bool {
+	let old = doc.node(node).scroll;
+	let mut new = old;
+	for axis in 0..2 {
+		let d = delta[axis];
+		if scroller.user[axis] {
+			new[axis] = (old[axis] + d).clamp(0.0, scroller.max[axis]);
+			let rest = d - (new[axis] - old[axis]);
+			delta[axis] = if rest * d > 0.0 { rest } else { 0.0 };
+		}
+	}
+	if new == old {
+		return false;
+	}
+	smooth::cancel(doc, node);
+	snap::scrolled(doc, node, old);
+	doc.set_scroll(node, new[0], new[1]);
+	doc.node_mut(node).input.last_scroll = doc.now;
+	if !doc.input.scrolling.contains(&node) {
+		doc.input.scrolling.push(node);
+	}
+	queue(doc, EventKind::Scroll, node);
+	true
 }
 
 /// When a scroll with these phases counts as ended for snapping: `None`
@@ -477,7 +495,7 @@ fn scroll_default(doc: &mut Document, target: NodeId, wheel: &Wheel) -> (bool, [
 	let (first, rest) = if !wheel.precise && doc.host.prefs.smooth_scroll && !doc.reduced_motion {
 		wheel_smooth::push(doc, &path, wheel.delta)
 	} else {
-		apply(doc, &path, wheel.delta, &scroller)
+		apply(doc, &path, wheel.delta)
 	};
 	if !mouse && latched.is_none() {
 		doc.input.latch = first;
@@ -521,9 +539,7 @@ pub(super) fn pan(
 /// Scrolls `node` alone by `delta`, clamped to its range, without chaining.
 /// Returns whether it moved.
 pub(super) fn scroll_alone(doc: &mut Document, node: NodeId, delta: [f32; 2]) -> bool {
-	let alone =
-		|doc: &Document, n: NodeId| scroller(doc, n).map(|s| Scroller { contain: [true; 2], ..s });
-	apply(doc, &[node], delta, &alone).0.is_some()
+	apply(doc, &[node], delta).0.is_some()
 }
 
 /// A mouse-wheel tick of `delta` over `path` (innermost first): when the box
@@ -534,29 +550,27 @@ pub(super) fn scroll_alone(doc: &mut Document, node: NodeId, delta: [f32; 2]) ->
 /// left to plain scrolling.
 fn snap_wheel_tick(doc: &mut Document, path: &[NodeId], delta: [f32; 2]) -> bool {
 	for &node in path {
-		let Some(sc) = scroller(doc, node) else {
-			continue;
-		};
-		let base = smooth::target(doc, node)
-			.or_else(|| wheel_smooth::target(doc, node))
-			.unwrap_or_else(|| doc.node(node).scroll);
-		let moves = (0..2).any(|axis| {
-			sc.user[axis]
-				&& ((delta[axis] > 0.0 && base[axis] < sc.max[axis])
-					|| (delta[axis] < 0.0 && base[axis] > 0.0))
-		});
-		if !moves {
-			if (0..2).any(|axis| delta[axis] != 0.0 && sc.contain[axis]) {
-				return false;
+		if let Some(sc) = scroller(doc, node) {
+			let base = smooth::target(doc, node)
+				.or_else(|| wheel_smooth::target(doc, node))
+				.unwrap_or_else(|| doc.node(node).scroll);
+			let moves = (0..2).any(|axis| {
+				sc.user[axis]
+					&& ((delta[axis] > 0.0 && base[axis] < sc.max[axis])
+						|| (delta[axis] < 0.0 && base[axis] > 0.0))
+			});
+			if moves {
+				let Some(to) = snap::wheel_tick(doc, node, base, delta, sc.user) else {
+					return false;
+				};
+				snap::forget(doc, node);
+				smooth::start(doc, node, to, Curve::Snap);
+				return true;
 			}
-			continue;
 		}
-		let Some(to) = snap::wheel_tick(doc, node, base, delta, sc.user) else {
+		if stops_chain(doc, node, delta.map(|d| d != 0.0)) {
 			return false;
-		};
-		snap::forget(doc, node);
-		smooth::start(doc, node, to, Curve::Snap);
-		return true;
+		}
 	}
 	false
 }

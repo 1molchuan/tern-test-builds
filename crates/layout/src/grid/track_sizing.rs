@@ -447,6 +447,16 @@ fn initialize_track_sizes(
 		if track.growth_limit < track.base_size {
 			track.growth_limit = track.base_size;
 		}
+
+		// A `fit-content()` growth limit stays within its argument (a
+		// percentage of an unknown size limits nothing: it sizes like
+		// `max-content`).
+		track.fit_content_limit = match track.max_track_sizing_function {
+			MaxTrack::FitContent(limit) => MaxTrack::from(limit)
+				.definite_value(axis_inner_node_size, |c, b| tree.calc(c, b))
+				.unwrap_or(f32::INFINITY),
+			_ => f32::INFINITY,
+		};
 	}
 }
 
@@ -737,8 +747,13 @@ fn resolve_intrinsic_track_sizes<T: LayoutTree>(
 					// If the container size is indefinite and has not yet been
 					// resolved then percentage sized tracks should be
 					// treated as auto (this matches Chrome's
-					// behaviour and seems sensible)
-					Some(item_sizer.max_content_contribution(item, axis_tracks))
+					// behaviour and seems sensible). A `fit-content()` maximum
+					// clamps it to its argument.
+					Some(
+						item_sizer
+							.max_content_contribution(item, axis_tracks)
+							.min(track.fit_content_limit),
+					)
 				} else if max_track_sizing_function.is_intrinsic() {
 					min_content_contribution
 				} else {
@@ -1265,6 +1280,7 @@ fn distribute_item_space_to_growth_limit(
 			track.growth_limit
 		}
 	};
+	// A `fit-content()` track's growth limit stays within its argument.
 	let extra_space = distribute_space_up_to_limits(
 		extra_space,
 		tracks,
@@ -1274,7 +1290,7 @@ fn distribute_item_space_to_growth_limit(
 		},
 		|_| 1.0,
 		growth_limit_or_base_size,
-		|_| f32::INFINITY,
+		|track| track.fit_content_limit,
 	);
 
 	// 3. Distribute space beyond limits
@@ -1288,7 +1304,7 @@ fn distribute_item_space_to_growth_limit(
 			&track_is_affected,
 			|_| 1.0,
 			growth_limit_or_base_size,
-			|_| f32::INFINITY,
+			|track| track.fit_content_limit,
 		);
 	}
 

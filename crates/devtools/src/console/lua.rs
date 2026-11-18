@@ -781,7 +781,8 @@ impl UserData for El {
 }
 
 /// The computed value of `property` (a custom property's raw text; a
-/// shorthand's longhands joined) on element `node`.
+/// shorthand's as CSSOM serializes it, [`Property::shorthand_css`]) on
+/// element `node`.
 fn computed(doc: &mut Document, node: NodeId, property: &str) -> mlua::Result<Option<String>> {
 	doc.flush();
 	let style = &doc.node(node).style().computed;
@@ -791,11 +792,8 @@ fn computed(doc: &mut Document, node: NodeId, property: &str) -> mlua::Result<Op
 	let p = Property::from_name(property)
 		.ok_or_else(|| fail(format!("unknown property {property:?}")))?;
 	let text = if p.is_shorthand() {
-		p.longhands()
-			.iter()
-			.map(|l| style.get(*l).css(*l).to_string())
-			.collect::<Vec<_>>()
-			.join(" ")
+		let values: Vec<&css::Value> = p.longhands().iter().map(|&l| style.get(l)).collect();
+		p.shorthand_css(&values).to_string()
 	} else {
 		style.get(p).css(p).to_string()
 	};

@@ -299,29 +299,30 @@ fn pinch_step<A: HasUi>(
 /// The scroll container a finger dragging by `delta` (scroll-delta
 /// convention) from `from` pans: the nearest one on the dominant axis that
 /// can move that way, else the nearest one on that axis (which stretches);
-/// the search stops at a container whose `overscroll-behavior` contains the
-/// axis, and at an element whose `touch-action` forbids panning that axis
-/// (only containers below it may pan).
+/// the search stops at a scroll container whose `overscroll-behavior` on the
+/// axis is not `auto` ([`scroll::stops_chain`], whether or not it has
+/// anything to scroll), and at an element whose `touch-action` forbids
+/// panning that axis (only containers below it may pan).
 fn pan_target(doc: &Document, from: NodeId, delta: [f32; 2]) -> Option<NodeId> {
 	let axis = usize::from(delta[1].abs() >= delta[0].abs());
 	let d = delta[axis];
+	let moving = [axis == 0, axis == 1];
 	let mut edge = None;
 	for node in doc.inclusive_ancestors(from) {
 		if !touch_action(doc, node).pan[axis] {
 			return edge;
 		}
-		let Some(s) = scroll::scroller(doc, node) else {
-			continue;
-		};
-		if !s.user[axis] || s.max[axis] <= 0.0 {
-			continue;
+		if let Some(s) = scroll::scroller(doc, node)
+			&& s.user[axis]
+			&& s.max[axis] > 0.0
+		{
+			let at = doc.node(node).scroll[axis];
+			if (d > 0.0 && at < s.max[axis]) || (d < 0.0 && at > 0.0) {
+				return Some(node);
+			}
+			edge.get_or_insert(node);
 		}
-		let at = doc.node(node).scroll[axis];
-		if (d > 0.0 && at < s.max[axis]) || (d < 0.0 && at > 0.0) {
-			return Some(node);
-		}
-		edge.get_or_insert(node);
-		if s.contain[axis] {
+		if scroll::stops_chain(doc, node, moving) {
 			break;
 		}
 	}

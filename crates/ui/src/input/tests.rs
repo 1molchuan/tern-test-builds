@@ -3,10 +3,7 @@
 //! smooth-scroll, swipe and touch-pan tests lay out a sheet for scroll
 //! extents and snap positions).
 
-use super::{
-	scroll::{Scroller, apply},
-	*,
-};
+use super::{scroll::apply, *};
 use crate::{AttrValue, Document, ElementState, InputTuning, NodeId, Tag, Ui};
 
 /// The input tuning test documents run with (their host config's default).
@@ -1892,28 +1889,40 @@ fn textarea_scrolls_to_keep_the_caret_visible() {
 	assert_eq!(scroll_top(&app, area), 0.0, "shrinking content clamps the offset");
 }
 
+/// A document with `css` laid out: `.outer` (100px square, `overflow:
+/// auto`, 200px to scroll on x and 100px on y) holding `.inner` (50px tall,
+/// `overflow-y: auto`, 50px to scroll) holding `.deep`, then a wide, tall
+/// `.after`. Returns it, `[outer, inner, deep]` and the wheel path from
+/// `deep` outward.
+fn nested_doc(css: &str) -> (Document, [NodeId; 3], Vec<NodeId>) {
+	let mut doc = Document::new();
+	let sheet = format!(
+		"html,body{{margin:0}}.outer{{width:100px;height:100px;overflow:auto}}.inner{{height:50px;\
+		 overflow-y:auto}}.deep{{height:100px}}.after{{width:300px;height:150px}}{css}"
+	);
+	let errors = doc.add_sheet("nested.css", &sheet);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = doc.body();
+	let [outer, inner, deep, after] = [Tag::Div; 4].map(|tag| doc.create(tag));
+	for (node, class) in [(outer, "outer"), (inner, "inner"), (deep, "deep"), (after, "after")] {
+		doc.add_class(node, class);
+	}
+	doc.append(body, outer);
+	doc.append(outer, inner);
+	doc.append(inner, deep);
+	doc.append(outer, after);
+	doc.update(0.0);
+	let path = doc.inclusive_ancestors(deep).collect();
+	(doc, [outer, inner, deep], path)
+}
+
 #[test]
 fn wheel_scroll_clamps_and_chains_unless_contained() {
-	let mut doc = Document::new();
-	let body = doc.body();
-	let outer = doc.create(Tag::Div);
-	doc.append(body, outer);
-	let inner = doc.create(Tag::Div);
-	doc.append(outer, inner);
+	let (mut doc, [outer, inner, _], path) = nested_doc("");
+	assert_eq!((doc.max_scroll(outer), doc.max_scroll(inner)), ([200.0, 100.0], [0.0, 50.0]));
 	doc.set_scroll(inner, 0.0, 40.0);
-	let y_scroller = |max: f32, contain: bool| Scroller {
-		max:     [0.0, max],
-		user:    [false, true],
-		contain: [contain; 2],
-	};
-	let chaining = move |_: &Document, node: NodeId| {
-		(node == inner)
-			.then(|| y_scroller(50.0, false))
-			.or_else(|| (node == outer).then(|| y_scroller(100.0, false)))
-	};
-	let path = [inner, outer, body];
-
-	assert_eq!(apply(&mut doc, &path, [0.0, 30.0], &chaining), (Some(inner), [0.0, 0.0]));
+	doc.input.pending.clear();
+	assert_eq!(apply(&mut doc, &path, [0.0, 30.0]), (Some(inner), [0.0, 0.0]));
 	assert_eq!(doc.node(inner).scroll, [0.0, 50.0]);
 	assert_eq!(doc.node(outer).scroll, [0.0, 20.0], "the rest chains outward");
 	let scrolled: Vec<_> = doc
@@ -1923,29 +1932,66 @@ fn wheel_scroll_clamps_and_chains_unless_contained() {
 		.map(|e| (e.kind, e.target))
 		.collect();
 	assert_eq!(scrolled, [(EventKind::Scroll, inner), (EventKind::Scroll, outer)]);
-
 	assert_eq!(
-		apply(&mut doc, &path, [0.0, 500.0], &chaining),
+		apply(&mut doc, &path, [0.0, 500.0]),
 		(Some(outer), [0.0, 420.0]),
 		"what no box took is left"
 	);
 	assert_eq!(doc.node(outer).scroll, [0.0, 100.0], "clamped to the extent");
-	apply(&mut doc, &path, [0.0, -1000.0], &chaining);
+	apply(&mut doc, &path, [0.0, -1000.0]);
 	assert_eq!((doc.node(inner).scroll, doc.node(outer).scroll), ([0.0, 0.0], [0.0, 0.0]));
 
-	let contained = move |_: &Document, node: NodeId| {
-		(node == inner)
-			.then(|| y_scroller(50.0, true))
-			.or_else(|| (node == outer).then(|| y_scroller(100.0, false)))
-	};
+	let (mut doc, [outer, inner, _], path) = nested_doc(".inner{overscroll-behavior:contain}");
 	assert_eq!(
-		apply(&mut doc, &path, [0.0, -10.0], &contained),
+		apply(&mut doc, &path, [0.0, -10.0]),
 		(None, [0.0, 0.0]),
 		"contain stops chaining at the edge"
 	);
-	assert_eq!(doc.node(outer).scroll, [0.0, 0.0]);
-	assert_eq!(apply(&mut doc, &path, [5.0, 80.0], &contained), (Some(inner), [0.0, 0.0]));
+	assert_eq!(apply(&mut doc, &path, [0.0, 80.0]), (Some(inner), [0.0, 0.0]));
 	assert_eq!((doc.node(inner).scroll, doc.node(outer).scroll), ([0.0, 50.0], [0.0, 0.0]));
+}
+
+/// `overscroll-behavior` per axis, and the boxes it applies to, as Chrome 157
+/// chains wheel scrolls (`tests/fixtures/chrome/overscroll-chaining.html`,
+/// pairs named in the messages).
+#[test]
+fn overscroll_behavior_stops_chaining_per_axis_at_every_scroll_container() {
+	// `x-contain-x-wheel`: x stops, y chains on.
+	let (mut doc, [outer, inner, _], path) = nested_doc(".inner{overscroll-behavior-x:contain}");
+	assert_eq!(apply(&mut doc, &path, [0.0, 80.0]), (Some(inner), [0.0, 0.0]));
+	assert_eq!(doc.node(outer).scroll, [0.0, 30.0], "vertical travel passes x containment");
+	// `x-contain-no-x-overflow`: the inner box has nothing to scroll on x and
+	// still stops x travel.
+	assert_eq!(apply(&mut doc, &path, [40.0, 0.0]), (None, [0.0, 0.0]));
+	assert_eq!(doc.node(outer).scroll, [0.0, 30.0]);
+	// `y-contain-x-wheel`: the other way round.
+	let (mut doc, [outer, inner, _], path) = nested_doc(".inner{overscroll-behavior-y:none}");
+	assert_eq!(apply(&mut doc, &path, [40.0, 0.0]), (Some(outer), [0.0, 0.0]));
+	assert_eq!(doc.node(outer).scroll, [40.0, 0.0], "sideways travel passes y containment");
+	assert_eq!(apply(&mut doc, &path, [0.0, 80.0]), (Some(inner), [0.0, 0.0]));
+	assert_eq!(doc.node(outer).scroll, [40.0, 0.0]);
+	// `diagonal-at-edge`: travel along both axes at a box that stops one of
+	// them stops whole; `diagonal-at-edge-auto` passes on.
+	assert_eq!(apply(&mut doc, &path, [30.0, 30.0]), (None, [0.0, 0.0]));
+	assert_eq!(doc.node(outer).scroll, [40.0, 0.0], "the diagonal stops at the inner box");
+	let (mut doc, [outer, inner, _], path) = nested_doc("");
+	doc.set_scroll(inner, 0.0, 50.0);
+	assert_eq!(apply(&mut doc, &path, [30.0, 30.0]), (Some(outer), [0.0, 0.0]));
+	assert_eq!(doc.node(outer).scroll, [30.0, 30.0]);
+
+	// `contain-nothing-to-scroll` and `hidden-contain` stop travel; boxes
+	// that are no scroll container (`clip-contain`, `visible-contain`) do not.
+	for (css, stops) in [
+		(".inner{overscroll-behavior:contain}.deep{height:10px}", true),
+		(".inner{overflow:hidden;overscroll-behavior:contain}", true),
+		(".inner{overflow:clip;overscroll-behavior:contain}", false),
+		(".inner{overflow:visible;overscroll-behavior:contain}", false),
+	] {
+		let (mut doc, [outer, ..], path) = nested_doc(css);
+		apply(&mut doc, &path, [0.0, 30.0]);
+		let expected = if stops { 0.0 } else { 30.0 };
+		assert_eq!(doc.node(outer).scroll, [0.0, expected], "{css}");
+	}
 }
 
 #[test]
@@ -3364,7 +3410,12 @@ fn pad(dx: f32, dy: f32, phase: ScrollPhase, momentum: ScrollPhase) -> InputEven
 /// A vertical scroller whose body logs `Wheel`s and `Swipe`s, claiming
 /// swipes when `claim`; returns the app, the scroller and an item in it.
 fn swipe_app(claim: bool) -> (App, NodeId, NodeId) {
-	let (mut app, s, items) = scroller_app("");
+	swipe_app_with("", claim)
+}
+
+/// [`swipe_app`] with `css` added to its sheet.
+fn swipe_app_with(css: &str, claim: bool) -> (App, NodeId, NodeId) {
+	let (mut app, s, items) = scroller_app(css);
 	let body = app.ui.body();
 	app.ui
 		.on(body, EventKind::Swipe, move |app: &mut App, e: &mut Event| {
@@ -3437,6 +3488,34 @@ fn a_claimed_swipe_reports_progress_and_commits_or_springs_back() {
 		send(&mut app, pad(dx, 0.0, phase, ScrollPhase::None), Some(item));
 	}
 	assert_eq!(app.log[2..], ["Scroll Right Began 0.00", "Scroll Right Canceled 0.14", "wheel"]);
+}
+
+/// Chrome's Mac history swipe starts only when the overscroll's behavior
+/// propagates x: `kNone` once a box cut the scroll chain, else the root
+/// element's (`HistorySwiper -onOverscrolled`); which boxes cut it follows
+/// `overscroll-chaining.html` (`x-contain-no-x-overflow`, `hidden-x-contain`,
+/// `clip-contain`).
+#[test]
+fn overscroll_behavior_x_keeps_a_sideways_scroll_from_becoming_a_swipe() {
+	use ScrollPhase::{Began, Changed};
+	let offered = |css: &str| {
+		let (mut app, _, item) = swipe_app_with(css, false);
+		for (dx, phase) in [(-6.0, Began), (-30.0, Changed), (-100.0, Changed)] {
+			send(&mut app, pad(dx, 0.0, phase, ScrollPhase::None), Some(item));
+		}
+		app.log.iter().any(|line| line.ends_with("Began 0.00"))
+	};
+	assert!(offered(""), "nothing stops the sideways travel");
+	assert!(!offered(".s{overscroll-behavior-x:contain}"), "a scroller with nothing to scroll on x");
+	assert!(!offered(".s{overscroll-behavior-x:none}"));
+	assert!(offered(".s{overscroll-behavior-y:contain}"), "y containment leaves x travel alone");
+	// A vertical list that keeps its wheel travel (`overflow-x: hidden`): the
+	// y longhand leaves sideways swipes alone, the shorthand stops them.
+	assert!(offered(".s{overflow-x:hidden;overscroll-behavior-y:contain}"), "y-only containment");
+	assert!(!offered(".s{overflow-x:hidden;overscroll-behavior:contain}"), "both axes contained");
+	assert!(!offered(".s{overflow:hidden;overscroll-behavior-x:contain}"), "overflow: hidden");
+	assert!(offered(".s{overflow:clip;overscroll-behavior-x:contain}"), "no scroll container");
+	assert!(!offered("html{overscroll-behavior-x:contain}"), "the root stands for the viewport");
 }
 
 #[test]
@@ -4166,6 +4245,115 @@ fn rubber_band_off_stops_pans_and_flings_at_the_ends() {
 		assert!(t < 20_000.0, "never settles");
 	}
 	assert_eq!(scroll_top(&app, s), 900.0);
+}
+
+/// `overscroll-behavior-y` per value on a pan pulled past the top, then on a
+/// fling into the bottom: `none` turns the rubber band off on its axis,
+/// `contain` keeps it (Chromium: `OverscrollBehavior::HasYLocalBorderEffects`
+/// in `InputHandler::ScrollUpdate` and `ElasticOverscrollController`).
+#[test]
+fn overscroll_behavior_none_turns_the_rubber_band_off_on_its_axis() {
+	for (css, bounces) in [
+		(".s{overscroll-behavior-y:contain}", true),
+		(".s{overscroll-behavior-y:none}", false),
+		(".s{overscroll-behavior-x:none}", true),
+	] {
+		let (mut app, s, items) = scroller_app(css);
+		send(&mut app, touch_down(1, 50.0, 20.0), Some(items[0]));
+		send(&mut app, touch_move(1, 50.0, 80.0), Some(items[0]));
+		assert_eq!(scroll_top(&app, s), 0.0, "{css}");
+		assert_eq!(app.ui.node(s).input.overscroll[1] != 0.0, bounces, "{css}: the pan");
+		send(&mut app, touch_up(1, 50.0, 80.0), Some(items[0]));
+		run_frames(&mut app, 0.0);
+
+		app.ui.scroll_to(s, 0.0, 800.0, ScrollBehavior::Instant);
+		let mut t = 20_000.0;
+		app.ui.update(t);
+		send(&mut app, touch_down(1, 50.0, 200.0), Some(items[0]));
+		for y in [184.0, 168.0, 152.0, 136.0] {
+			t += 8.0;
+			app.ui.update(t);
+			send(&mut app, touch_move(1, 50.0, y), Some(items[0]));
+		}
+		send(&mut app, touch_up(1, 50.0, 136.0), Some(items[0]));
+		let mut overshot = false;
+		while app.ui.update(t + 16.0) {
+			t += 16.0;
+			overshot |= app.ui.node(s).input.overscroll[1] != 0.0;
+			assert!(t < 40_000.0, "never settles");
+		}
+		assert_eq!(overshot, bounces, "{css}: the fling");
+		assert_eq!(scroll_top(&app, s), 900.0);
+	}
+}
+
+/// An app with `css`: `.o` (100px square, `overflow: auto`) holding the
+/// sideways scroller `.x` (50px tall, `overflow-x: auto`, 100px to scroll
+/// on x, nothing on y) holding `.xi`, then a 300px square. Returns the app,
+/// `.o`, `.x` and `.xi`.
+fn sideways_app(css: &str) -> (App, NodeId, NodeId, NodeId) {
+	let mut app = app();
+	let sheet = format!(
+		"html,body{{margin:0}}.o{{width:100px;height:100px;overflow:auto}}.x{{height:50px;\
+		 overflow-x:auto}}.xi{{width:200px;height:50px}}.after{{width:300px;height:300px}}{css}"
+	);
+	let errors = app.ui.add_sheet("sideways.css", &sheet);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let o = el(&mut app, body, Tag::Div);
+	let x = el(&mut app, o, Tag::Div);
+	let xi = el(&mut app, x, Tag::Div);
+	let after = el(&mut app, o, Tag::Div);
+	for (node, class) in [(o, "o"), (x, "x"), (xi, "xi"), (after, "after")] {
+		app.ui.add_class(node, class);
+	}
+	app.ui.update(0.0);
+	assert_eq!((app.ui.max_scroll(o), app.ui.max_scroll(x)), ([200.0, 250.0], [100.0, 0.0]));
+	(app, o, x, xi)
+}
+
+#[test]
+fn a_sideways_scroller_containing_x_still_passes_vertical_wheel_travel() {
+	let none = ScrollPhase::None;
+	let (mut app, o, x, xi) = sideways_app(".x{overscroll-behavior-x:contain}");
+	send(&mut app, pad(150.0, 0.0, none, none), Some(xi));
+	assert_eq!(app.ui.node(x).scroll, [100.0, 0.0]);
+	assert_eq!(app.ui.node(o).scroll, [0.0, 0.0], "sideways travel stops at the sideways scroller");
+	send(&mut app, pad(40.0, 0.0, none, none), Some(xi));
+	assert_eq!(app.ui.node(o).scroll, [0.0, 0.0], "also once it is at its end");
+	send(&mut app, pad(0.0, 60.0, none, none), Some(xi));
+	assert_eq!(app.ui.node(o).scroll, [0.0, 60.0], "vertical travel reaches the outer scroller");
+
+	// Without it the sideways rest chains out. (Chrome drops the rest of a
+	// wheel event at the box it latched to even then, and chains only the
+	// next event: fixture pair `auto`; the engine chains within the step.)
+	let (mut app, o, x, xi) = sideways_app("");
+	send(&mut app, pad(150.0, 0.0, none, none), Some(xi));
+	assert_eq!((app.ui.node(x).scroll, app.ui.node(o).scroll), ([100.0, 0.0], [50.0, 0.0]));
+}
+
+#[test]
+fn a_touch_pan_stops_at_a_scroller_containing_its_axis_and_stretches_there() {
+	let (mut app, o, x, xi) = sideways_app(".x{overscroll-behavior-x:contain}");
+	app.ui.set_scroll(x, 100.0, 0.0);
+	send(&mut app, touch_down(1, 80.0, 20.0), Some(xi));
+	send(&mut app, touch_move(1, 40.0, 20.0), Some(xi));
+	assert_eq!(app.ui.node(o).scroll, [0.0, 0.0], "the pan stays with the sideways scroller");
+	assert!(app.ui.node(x).input.overscroll[0] != 0.0, "which stretches");
+	send(&mut app, touch_up(1, 40.0, 20.0), Some(xi));
+	run_frames(&mut app, 0.0);
+	assert_eq!(app.ui.node(x).input.overscroll, [0.0; 2]);
+	send(&mut app, touch_down(1, 50.0, 80.0), Some(xi));
+	send(&mut app, touch_move(1, 50.0, 40.0), Some(xi));
+	assert_eq!(app.ui.node(o).scroll, [0.0, 40.0], "a vertical pan reaches the outer scroller");
+	send(&mut app, touch_up(1, 50.0, 40.0), Some(xi));
+
+	let (mut app, o, x, xi) = sideways_app("");
+	app.ui.set_scroll(x, 100.0, 0.0);
+	send(&mut app, touch_down(1, 80.0, 20.0), Some(xi));
+	send(&mut app, touch_move(1, 40.0, 20.0), Some(xi));
+	assert_eq!(app.ui.node(o).scroll, [40.0, 0.0], "without it the outer scroller pans");
+	send(&mut app, touch_up(1, 40.0, 20.0), Some(xi));
 }
 
 #[test]
