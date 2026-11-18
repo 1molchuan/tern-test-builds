@@ -684,6 +684,15 @@ pub struct FrameWork {
 	check: bool,
 }
 
+impl FrameWork {
+	/// Whether an active accessibility client needs a refresh this frame.
+	/// A deferred send that came due outranks the frame tier; a complete
+	/// tree requested by the host is passed as `full`.
+	const fn accessibility(&self, full: bool, due: bool) -> bool {
+		self.updated || self.sync || full || due
+	}
+}
+
 fn assert_frame_clean(doc: &Document, generation: u64, flushes: u64, stage: &str) {
 	assert_eq!(doc.generation(), generation, "skipped {stage} changed the document");
 	assert_eq!(doc.flush_times().flushes, flushes, "skipped {stage} flushed the document");
@@ -691,7 +700,9 @@ fn assert_frame_clean(doc: &Document, generation: u64, flushes: u64, stage: &str
 
 #[cfg(test)]
 mod frame_tests {
-	use stencil_ui::{HasUi, Tag, Ui, anim::Pace};
+	use stencil_ui::{
+		Event, EventKind, HasUi, InputEvent, Modifiers, Pointer, Tag, Ui, anim::Pace,
+	};
 
 	use super::{Doc, FrameState, FrameWork};
 
@@ -703,6 +714,7 @@ mod frame_tests {
 		frames: u32,
 		calls:  u32,
 		write:  bool,
+		hover:  u32,
 	}
 
 	impl HasUi for Probe {
@@ -731,9 +743,32 @@ mod frame_tests {
 		}
 	}
 
+	fn assert_app_frame(work: &FrameWork) {
+		assert!(work.updated && work.sync, "the app and its host follow-up ran");
+		assert!(work.accessibility(false, false), "accessibility was considered");
+	}
+
+	fn assert_motion_frame(work: &FrameWork) {
+		assert!(!work.updated && !work.sync, "only motion advanced");
+		assert!(!work.accessibility(false, false), "accessibility waited");
+	}
+
 	fn step(state: &mut FrameState, doc: &mut Probe, now: f64) -> FrameWork {
 		let tick = state.begin(doc, now, now);
 		state.finish(doc, now, tick)
+	}
+
+	/// Creates the opacity animation's value slot, then switches to window
+	/// pacing so its next sample is an internal motion deadline.
+	fn paced_slot(doc: &mut Probe, state: &mut FrameState) -> f64 {
+		step(state, doc, 0.0);
+		step(state, doc, 16.0);
+		doc.ui.set_frame_policy(stencil_ui::anim::FramePolicy {
+			pace: Pace::Ambient,
+			..Default::default()
+		});
+		step(state, doc, 20.0);
+		doc.ui.next_timer_due().expect("paced opacity requested a sample")
 	}
 
 	fn animated(property: &str, from: &str, to: &str) -> Probe {
@@ -760,23 +795,67 @@ mod frame_tests {
 	#[test]
 	fn slot_frames_only_advance_motion_and_count_frames() {
 		let mut doc = animated("opacity", ".2", ".9");
-		doc.ui.set_frame_policy(stencil_ui::anim::FramePolicy {
-			pace: Pace::Ambient,
-			..Default::default()
-		});
 		let mut state = FrameState { check: false, ..FrameState::default() };
-		step(&mut state, &mut doc, 0.0);
-		step(&mut state, &mut doc, 16.0);
+		let due = paced_slot(&mut doc, &mut state);
 		let (ticks, fits, frames) = (doc.ticks, doc.fits, doc.frames);
 		doc.ui.wake_at(100.0);
-		let due = doc.ui.next_timer_due().expect("paced opacity requested an internal sample");
 		assert!(due < 100.0);
 		doc.ui.take_flush_times();
 		let work = step(&mut state, &mut doc, due);
-		assert!(!work.updated && !work.sync);
+		assert_motion_frame(&work);
 		assert_eq!((doc.ticks, doc.fits, doc.frames), (ticks, fits, frames + 1));
 		assert_eq!(doc.ui.flush_times().flushes, 0);
 		assert_eq!(doc.ui.next_app_timer_due(), Some(100.0));
+	}
+
+	#[test]
+	fn motion_frames_hold_app_host_stages_until_a_wake_or_event() {
+		let mut doc = animated("opacity", ".2", ".9");
+		let body = doc.ui.body();
+		let target = doc.ui.children(body)[0];
+		doc.ui.on(target, EventKind::PointerEnter, |doc: &mut Probe, _: &mut Event| {
+			doc.hover += 1;
+		});
+		let mut state = FrameState { check: false, ..FrameState::default() };
+		let due = paced_slot(&mut doc, &mut state);
+		let (ticks, fits) = (doc.ticks, doc.fits);
+		let work = step(&mut state, &mut doc, due);
+		assert_motion_frame(&work);
+		// `fit` is the layout tail that runs callbacks, fit and hover.
+		assert_eq!((doc.ticks, doc.fits, doc.hover), (ticks, fits, 0));
+
+		// The driver's wake path invalidates the state before the next frame.
+		state.invalidate();
+		assert_app_frame(&step(&mut state, &mut doc, due + 1.0));
+		assert_eq!(doc.ticks, ticks + 1);
+		assert!(doc.fits > fits, "the wake ran fit");
+		let fits = doc.fits;
+
+		// Input routes through the same invalidation; its handler runs and the
+		// following frame refreshes the app and host stages.
+		Ui::handle_input(
+			&mut doc,
+			InputEvent::PointerMove {
+				x: 12.0,
+				y: 12.0,
+				pointer: Pointer::MOUSE,
+				mods: Modifiers::default(),
+			},
+		);
+		state.invalidate();
+		assert_app_frame(&step(&mut state, &mut doc, due + 2.0));
+		assert_eq!((doc.ticks, doc.hover), (ticks + 2, 1));
+		assert!(doc.fits > fits, "the event ran fit");
+	}
+
+	#[test]
+	fn accessibility_refresh_waits_for_work_or_due_and_full_requests() {
+		let idle = FrameWork { more: false, updated: false, sync: false, check: false };
+		assert!(!idle.accessibility(false, false));
+		assert!(idle.accessibility(true, false), "activation sends a full tree");
+		assert!(idle.accessibility(false, true), "a deferred update comes due");
+		assert!(FrameWork { updated: true, ..idle }.accessibility(false, false));
+		assert!(FrameWork { sync: true, ..idle }.accessibility(false, false));
 	}
 
 	#[test]
@@ -798,16 +877,16 @@ mod frame_tests {
 		let mut state = FrameState { check: false, ..FrameState::default() };
 		step(&mut state, &mut doc, 0.0);
 		doc.ui.after(15.0, |doc| doc.calls += 1);
-		assert!(!step(&mut state, &mut doc, 5.0).updated);
+		assert_motion_frame(&step(&mut state, &mut doc, 5.0));
 		doc.ui.wake_at(10.0);
-		assert!(step(&mut state, &mut doc, 10.0).sync);
+		assert_app_frame(&step(&mut state, &mut doc, 10.0));
 		assert_eq!((doc.ticks, doc.calls), (2, 0));
-		assert!(step(&mut state, &mut doc, 15.0).sync);
+		assert_app_frame(&step(&mut state, &mut doc, 15.0));
 		assert_eq!((doc.ticks, doc.calls), (3, 1));
-		assert!(!step(&mut state, &mut doc, 264.0).updated);
-		assert!(step(&mut state, &mut doc, 265.0).sync);
+		assert_motion_frame(&step(&mut state, &mut doc, 264.0));
+		assert_app_frame(&step(&mut state, &mut doc, 265.0));
 		state.invalidate();
-		assert!(step(&mut state, &mut doc, 266.0).sync);
+		assert_app_frame(&step(&mut state, &mut doc, 266.0));
 		assert_eq!(doc.ticks, 5);
 	}
 

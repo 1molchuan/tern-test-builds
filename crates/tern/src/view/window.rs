@@ -810,12 +810,10 @@ impl Doc for Tern {
 	}
 
 	fn frame_clock(&mut self, now_ms: f64) {
-		// Workers in a headless session use app time even while document
-		// time is frozen. In a live window their clock runs on real time.
+		// A headless session's plugin workers follow app time on every frame,
+		// even while document time is frozen; real-time clocks ignore it.
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		if self.session.files.headless {
-			self.tick_plugin_clock(now_ms);
-		}
+		self.tick_plugin_clock(now_ms);
 		#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 		let _ = now_ms;
 		// Native devtools serve also ticks it; the meter counts each

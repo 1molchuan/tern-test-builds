@@ -2143,10 +2143,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			sample.thread += perf::thread_cpu_ms() - cpu;
 			sample.gfx = self.renderer.frame_timings();
 		}
-		let a11y = work.updated
-			|| sync
-			|| self.a11y_full
-			|| self.a11y_due.is_some_and(|due| due <= self.now);
+		let a11y = sync
+			|| work.accessibility(self.a11y_full, self.a11y_due.is_some_and(|due| due <= self.now));
 		if (a11y || work.check) && host.accessibility_active() {
 			let full = std::mem::take(&mut self.a11y_full);
 			let title = Some(self.title.as_str());

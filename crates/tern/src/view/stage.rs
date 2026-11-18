@@ -1779,6 +1779,7 @@ fn cold(app: &Tern) -> Option<u64> {
 fn warm(app: &mut Tern) -> bool {
 	let now = app.ui.now;
 	if app.stage.warming.is_some()
+		|| now < app.stage.warm_at
 		|| app
 			.stage
 			.panes
@@ -1787,10 +1788,7 @@ fn warm(app: &mut Tern) -> bool {
 	{
 		return false;
 	}
-	if now < app.stage.warm_at {
-		app.ui.wake_at(app.stage.warm_at);
-		return false;
-	}
+	app.stage.warm_at = now + WARM_GAP_MS;
 	// A grid that never laid out draws nothing until it has a cell: it
 	// takes one a grid on the stage measured, as the overview's darkroom
 	// does (`thumbs`); showing, it measures its own.

@@ -21,6 +21,8 @@ pub trait Pane {
 	fn gpu_opened(&mut self, info: &gfx::GpuInfo);
 	/// [`Doc::waker`].
 	fn waker(&mut self, wake: Wake);
+	/// [`Doc::tick`], for drivers settling outside display frames.
+	fn tick(&mut self, now_ms: f64) -> bool;
 	/// Advances the app part of a display frame as in a window.
 	fn begin_frame(&mut self, state: &mut FrameState, now: f64, doc_now: f64) -> FrameTick;
 	/// Advances the document part of a display frame as in a window.
@@ -78,6 +80,10 @@ impl<D: Doc> Pane for D {
 
 	fn waker(&mut self, wake: Wake) {
 		Doc::waker(self, wake);
+	}
+
+	fn tick(&mut self, now_ms: f64) -> bool {
+		Doc::tick(self, now_ms)
 	}
 
 	fn begin_frame(&mut self, state: &mut FrameState, now: f64, doc_now: f64) -> FrameTick {
