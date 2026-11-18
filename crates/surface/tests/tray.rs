@@ -20,9 +20,8 @@ fn card(id: &str, status: &str) -> Value {
 	]})
 }
 
-/// A pane whose dock shows the status row (with a failed and a running
-/// count chip), a tray of `cards` without a `focus` yet, as omp first
-/// sends it, and the composer.
+/// A pane whose dock shows the status row, a tray of `cards` without a
+/// `focus` yet, as omp first sends it, and the composer.
 fn pane(cards: &[(&str, &str)]) -> Pane {
 	pane_with(json!({"role": "omp.tray"}), cards)
 }
@@ -39,10 +38,7 @@ fn mount(mut p: Pane, props: Value, cards: &[(&str, &str)]) -> Pane {
 		["add", "main", "s1", null, {"id": "main", "k": "col"}],
 		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
 			{"id": "act", "k": "row", "p": {"role": "omp.hud.activity"}, "c": [
-				{"id": "counts", "k": "row", "p": {"role": "omp.tray.counts"}, "c": [
-					{"id": "count.failed", "k": "text", "p": {"role": "omp.tray.count", "status": "failed", "text": "2 failed"}},
-					{"id": "count.running", "k": "text", "p": {"role": "omp.tray.count", "status": "running", "text": "2 running"}},
-				]},
+				{"id": "act.status", "k": "text", "p": {"text": "Waiting on 4 agents"}},
 			]},
 			{"id": "tray", "k": "col", "p": props, "c": cards},
 			{"id": "g", "k": "col", "c": [
@@ -299,24 +295,6 @@ fn the_row_keeps_up_with_arrows_pressed_in_a_row() {
 }
 
 #[test]
-fn count_chips_cycle_through_the_cards_in_their_state() {
-	let mut p = four();
-	let failed = p.el("count.failed").expect("chip");
-	let mut seen = Vec::new();
-	for _ in 0..3 {
-		p.click(failed);
-		p.sync();
-		seen.push(selected(&p).unwrap_or_default());
-	}
-	assert_eq!(seen, ["b", "d", "b"]);
-	assert!(events(&mut p).is_empty(), "the chips are Tern's: nothing for the program");
-	let running = p.el("count.running").expect("chip");
-	p.click(running);
-	p.sync();
-	assert_eq!(selected(&p).as_deref(), Some("c"), "the next running card after the selection");
-}
-
-#[test]
 fn the_selection_goes_back_to_the_first_card_once_the_pointer_has_left() {
 	let mut p = four();
 	click(&mut p, "c");
@@ -445,8 +423,6 @@ fn a_short_pane_shows_a_dot_per_live_or_failed_item_failed_first() {
 	room(&mut p, tray::ROW_H - 1.0);
 	assert_eq!(tier(&p), "tier-dots");
 	assert_eq!(dots(&p), ["failed", "running", "queued"], "none for finished or stopped ones");
-	let counts = p.el("counts").expect("counts drawn");
-	assert_eq!(p.app.ui.rect(counts).w, 0.0, "the dots stand for omp's counts");
 	p.frame(json!([["set", "a", {"status": "done"}], ["set", "c", {"status": "done"}], ["set", "d", {"status": "stopped"}]]));
 	p.sync();
 	assert!(dots(&p).is_empty());

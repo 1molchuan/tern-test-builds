@@ -62,8 +62,7 @@
 	}
 }
 /* the status row as a tray's header, joined or not: the status words never go below 9ch; the
-   todo's label gives way first, then (tray.rs: .sf-tray-n640, .sf-tray-n520 by its width) the
-   label goes, then the counts but `failed` */
+   todo's label gives way first, then (tray.rs: .sf-tray-n640 by its width) it goes */
 .sf-row[data-role='omp.hud.activity']:is(.sf-tray-head, .sf-tray-dotted) {
 	> .sf-col[data-role='omp.hud.status'] {
 		flex: 1 1 0;
@@ -81,9 +80,6 @@
 	&.sf-tray-n640 > [data-role='omp.hud.todo'] .sf-ck-pill .t {
 		display: none;
 	}
-	&.sf-tray-n520 [data-role='omp.tray.count']:not([data-status='failed']) {
-		display: none;
-	}
 }
 /* idle: what runs on in the background, in place of the status */
 [data-role='omp.tray.caption'] {
@@ -93,36 +89,6 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	color: var(--t2);
-}
-/* the counts: a click selects the next card in that state */
-.sf-row[data-role='omp.tray.counts'] {
-	flex: none;
-	gap: 0;
-}
-[data-role='omp.tray.count'] {
-	display: inline-flex;
-	align-items: center;
-	height: 20px;
-	padding: 0 6px;
-	border-radius: var(--r-chip);
-	font: 12px/20px var(--sans);
-	font-variant-numeric: tabular-nums;
-	white-space: nowrap;
-	color: var(--t3);
-	transition:
-		background-color 0.15s var(--ease),
-		color 0.15s var(--ease);
-	&[data-status='failed'] {
-		color: var(--bad);
-	}
-	&:hover {
-		background-color: var(--l2);
-		color: var(--t1);
-		transition: none;
-	}
-	&:active {
-		background-color: var(--l3);
-	}
 }
 
 /* ---------- the composer's context line rides the tray (tray.rs `ride`): while the tray shows it
@@ -872,7 +838,7 @@
 /* ---------- the dots tier: no tray surface; the composer and its context line as without a tray,
    and in the status row, before its todo, a dot per item that runs (the accent, breathing),
    waits (hollow) or failed (red), failed first; at most 8, then `…`. Resting on a dot floats
-   its card over the status row (the dot ringed), a click opens it; omp's counts give way */
+   its card over the status row (the dot ringed), a click opens it */
 .sf-col.sf-tray.tier-dots {
 	margin-bottom: -4px;
 	padding-bottom: 0;
@@ -887,9 +853,6 @@
 	&.float-open .sf-tray-float {
 		display: flex;
 	}
-}
-.sf-row[data-role='omp.hud.activity'].sf-tray-dotted [data-role='omp.tray.counts'] {
-	display: none;
 }
 .sf-tray-dots {
 	display: inline-flex;

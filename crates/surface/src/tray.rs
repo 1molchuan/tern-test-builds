@@ -45,8 +45,7 @@
 //! its header and [`REST_MS`] after it leaves, a finger on it and
 //! [`TOUCH_MS`] after (a press elsewhere ends that at once), keyboard focus
 //! in the row, the closer look open, a scrubber drag) it is theirs. A click
-//! selects; the status row's count chips (`omp.tray.count`) select and
-//! reveal the next card in their state after the selection, cycling.
+//! selects.
 //!
 //! Looking closer: a click on a card, or Space on the selection, sends
 //! `tray.peek=<ref>` on the tray node (on the selected card while its
@@ -97,7 +96,7 @@
 //! [`FLOOR_MS`]) until the user touches it, the wheel and ←/→ rolling
 //! through the cards, a click or ⏎ opening; `dots` no tray surface: the
 //! composer and its context line as without a tray, and in the status row
-//! (`.sf-tray-dotted`, omp's counts hidden), before its todo,
+//! (`.sf-tray-dotted`), before its todo,
 //! `span.sf-deco.sf-tray-dots > [i.sf-tray-pip[data-status]…,
 //! button.sf-tray-more]`: a dot per card that runs, waits or failed (failed
 //! first, then in display order; none for finished ones), at most
@@ -148,8 +147,6 @@ pub const ROLE: &str = "omp.tray";
 const CARD: &str = "omp.tray.card";
 /// The closer look's role.
 const PEEK: &str = "omp.tray.peek";
-/// A count chip's role (in the status row).
-const COUNT: &str = "omp.tray.count";
 /// The status row's role.
 const HEAD: &str = "omp.hud.activity";
 
@@ -1782,11 +1779,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		w / n as f32
 	};
 	// The header gives way by the tray's width: the todo's label under
-	// 640px, the counts but `failed` under 520px.
+	// 640px.
 	if let Some(head) = t.head.filter(|&h| ui.contains(h)) {
 		let width = zoom.local(ui.box_size(head).w);
 		ui.toggle_class(head, "sf-tray-n640", width < 640.0);
-		ui.toggle_class(head, "sf-tray-n520", width < 520.0);
 	}
 	if (t.per, t.over, t.cw) == (per, over, cw) {
 		return;
@@ -2005,9 +2001,8 @@ fn set_tier<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, tier: Tier) {
 }
 
 /// After the regions drew: joins the status row before a showing tray to
-/// it as its header, hooks the status row's count chips and the header's
-/// hover, and marks a tray that something other than the composer
-/// follows. True when the DOM changed.
+/// it as its header, hooks the header's hover, and marks a tray that
+/// something other than the composer follows. True when the DOM changed.
 pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let doc = cx.doc();
 	let tray = doc
@@ -2167,75 +2162,7 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 			t.head = Some(h);
 		}
 	}
-	// The count chips select the next card in their state.
-	let counts: Vec<(String, String)> = head
-		.and_then(|_| {
-			let act = doc
-				.children(doc.get("dock")?)
-				.find(|n| Props(n.props()).str("role") == Some(HEAD))?;
-			let mut out = Vec::new();
-			collect_counts(doc, act, &mut out);
-			Some(out)
-		})
-		.unwrap_or_default();
-	for (cid, status) in counts {
-		let Some(chip) = cx.st.nodes.get(&cid).map(|m| m.el) else {
-			continue;
-		};
-		cx.ui.set_attr(chip, "data-status", status);
-		if cx.ui.has_class(chip, "sf-tray-count") {
-			continue;
-		}
-		cx.ui.add_class(chip, "sf-tray-count");
-		cx.ui.set_attr(chip, "role", "button");
-		let key = id.clone();
-		cx.on(chip, EventKind::Click, move |st, ui, ev| {
-			let status = ui
-				.attr(ev.current, "data-status")
-				.and_then(|v| v.text())
-				.map(|s| s.to_string());
-			ev.stop();
-			if let (Some(status), Some(t)) = (status, tray_mut(st, &key)) {
-				jump(ui, t, &status);
-			}
-		});
-		changed = true;
-	}
 	changed
-}
-
-/// The `omp.tray.count` nodes under `node`, with their `status`.
-fn collect_counts(doc: &Document, node: &Node, out: &mut Vec<(String, String)>) {
-	for kid in doc.children(node) {
-		let p = Props(kid.props());
-		if p.str("role") == Some(COUNT) {
-			out.push((kid.id().to_owned(), p.str("status").unwrap_or_default().to_owned()));
-		} else {
-			collect_counts(doc, kid, out);
-		}
-	}
-}
-
-/// Whether a card in state `card` answers a count chip of state `chip`:
-/// `done` takes the settled ones (stopped too), the others their own.
-fn answers(chip: &str, card: &str) -> bool {
-	match chip {
-		"done" => matches!(card, "done" | "stopped"),
-		_ => chip == card,
-	}
-}
-
-/// A count chip of state `status`: selects the next card in that state
-/// after the selection, cycling, and centres it.
-fn jump<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, status: &str) {
-	let n = t.cards.len();
-	let from = t.sel_index().unwrap_or(n.saturating_sub(1));
-	let hit = (1..=n)
-		.map(|s| (from + s) % n)
-		.find(|&i| answers(status, &t.cards[i].status));
-	if let Some(i) = hit {
-		select(ui, t, i, Reveal::Center);
-	}
 }
 
 /// The phone's chip (see the module docs): violet `N running ›` while
