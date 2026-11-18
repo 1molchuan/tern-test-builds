@@ -10,6 +10,7 @@ use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{
 	GlyphImage, GlyphKey, GlyphSource, Gpu, NodeEncode, NodeUpload, Radii, Rect, RenderNode,
 	Renderer, Scene,
+	gpu::{Load, PassDesc, Texture},
 };
 
 struct NoGlyphs;
@@ -23,7 +24,7 @@ impl GlyphSource for NoGlyphs {
 /// Clears its target to a color, counting its uploads and encodes.
 struct Flat {
 	version:  AtomicU64,
-	color:    wgpu::Color,
+	color:    [f32; 4],
 	prepared: AtomicU32,
 	encoded:  AtomicU32,
 	/// The size of the last encode.
@@ -39,33 +40,24 @@ impl RenderNode for Flat {
 		self.prepared.fetch_add(1, Ordering::Relaxed);
 	}
 
-	fn encode(&self, cx: &mut NodeEncode<'_>, target: &wgpu::TextureView, px: [u32; 2]) {
+	fn encode(&self, cx: &mut NodeEncode<'_>, target: &Texture, px: [u32; 2]) {
 		self.encoded.fetch_add(1, Ordering::Relaxed);
 		*self.px.lock() = px;
 		// The clear is the whole render.
-		drop(cx.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-			label: Some("test node"),
-			color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-				view:           target,
-				depth_slice:    None,
-				resolve_target: None,
-				ops:            wgpu::Operations {
-					load:  wgpu::LoadOp::Clear(self.color),
-					store: wgpu::StoreOp::Store,
-				},
-			})],
-			..Default::default()
-		}));
+		drop(
+			cx.commands
+				.pass(&PassDesc::new("test node", target, Load::Clear(self.color))),
+		);
 	}
 }
 
 #[test]
 fn a_node_is_drawn_once_and_reused_while_its_version_and_size_hold() {
-	let gpu = Gpu::new().expect("Metal device");
+	let gpu = Gpu::new().expect("a GPU device");
 	let mut renderer = Renderer::new(&gpu);
 	let flat = Arc::new(Flat {
 		version:  AtomicU64::new(1),
-		color:    wgpu::Color { r: 0.0, g: 0.5, b: 1.0, a: 1.0 },
+		color:    [0.0, 0.5, 1.0, 1.0],
 		prepared: AtomicU32::new(0),
 		encoded:  AtomicU32::new(0),
 		px:       parking_lot::Mutex::new([0; 2]),

@@ -1637,7 +1637,7 @@ impl<A: Harness> Session<A> {
 		// Untimed: the next frame starts on an idle GPU (the window has the
 		// swapchain's back-pressure instead), and this frame's GPU time is in.
 		self.gpu.wait_idle();
-		slot.renderer.poll_gpu_timing(&self.gpu);
+		slot.renderer.poll_gpu_timing();
 		let gpu = slot.renderer.take_gpu_times();
 		self.frame_extensions(&sample, gpu.last().copied());
 		if let Some(perf) = &mut self.perf {

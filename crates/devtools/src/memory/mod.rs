@@ -109,7 +109,7 @@ impl GpuSnapshot {
 	}
 
 	/// What holds the counted bytes, by kind.
-	pub fn kinds(&self) -> [(&'static str, u64); 10] {
+	pub fn kinds(&self) -> [(&'static str, u64); 9] {
 		let c = self.canvases();
 		[
 			("Frame targets", c.frames),
@@ -120,7 +120,6 @@ impl GpuSnapshot {
 			("Images", self.images + self.free_images),
 			("Frame data", c.frame_data),
 			("Backdrops", c.backdrops),
-			("Staging", c.staging),
 			("MSAA", c.msaa),
 		]
 	}

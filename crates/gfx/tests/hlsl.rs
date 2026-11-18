@@ -1,0 +1,178 @@
+//! Every entry point of every shader module the renderer and its crates
+//! build translates to the HLSL the Direct3D 11 backend hands FXC: shader
+//! model 5.0, registers from the layout of the module's bindings, samplers
+//! out of naga's sampler heap and `vertex_index` / `instance_index` as
+//! vertex inputs (`src/gpu/d3d11/hlsl.rs`, included as it is). FXC itself
+//! runs only on Windows; this runs everywhere.
+
+use naga::{
+	AddressSpace, Module, ShaderStage, TypeInner,
+	back::pipeline_constants,
+	front::wgsl,
+	valid::{Capabilities, ValidationFlags, Validator},
+};
+
+/// The backend's WGSL to HLSL translation.
+#[path = "../src/gpu/d3d11/hlsl.rs"]
+mod hlsl;
+
+/// The backend's FXC cache entries (their unit tests run here too).
+#[path = "../src/gpu/d3d11/cache.rs"]
+mod cache;
+
+/// The loop caps every 2D module starts with, as the renderer declares them.
+#[path = "../src/limits.rs"]
+mod limits;
+
+use hlsl::{Class, Registers};
+
+const SHAPES: &str = concat!(
+	include_str!("../src/shaders/shape_math.wgsl"),
+	"\n",
+	include_str!("../src/shaders/shape_data.wgsl"),
+	"\n",
+);
+/// The primitive shader up to its `paint_main`, as `renderer.rs` builds it.
+const PRIM: &str = concat!(
+	include_str!("../src/shaders/shape_math.wgsl"),
+	"\n",
+	include_str!("../src/shaders/shape_data.wgsl"),
+	"\n",
+	include_str!("../src/shaders/common.wgsl"),
+	"\n",
+	include_str!("../src/shaders/prim.wgsl"),
+	"\n",
+);
+/// A registered filter's source up to its `filter_main`.
+const FILTER: &str = include_str!("../src/shaders/filter_common.wgsl");
+/// A spatial registered filter's source up to its `filter_main`.
+const SPATIAL: &str = concat!(
+	include_str!("../src/shaders/shape_math.wgsl"),
+	"\n",
+	include_str!("../src/shaders/shape_data.wgsl"),
+	"\n",
+	include_str!("../src/shaders/filter_common.wgsl"),
+	"\n",
+	include_str!("../src/shaders/filter_spatial.wgsl"),
+);
+const CUSTOM: &str = include_str!("../src/shaders/filter_custom.wgsl");
+
+/// Every module, named, with its source as its crate builds it: the 2D
+/// renderer's modules (its own, registered paints and filters) start with
+/// its loop caps; `SAMPLING` is still to be replaced.
+fn modules() -> Vec<(&'static str, String)> {
+	let caps = limits::wgsl();
+	let filter = |head: &str, body: &str| format!("{caps}{head}\n{body}\n{CUSTOM}");
+	let field = format!(
+		"const MAX_FIELD_ANCHORS: u32 = 32u;\n{}",
+		include_str!("../../effects/src/gpu/field.wgsl")
+	);
+	let mut modules = vec![
+		("prim", format!("{caps}{PRIM}{}", include_str!("../src/shaders/prim_paint.wgsl"))),
+		(
+			"composite",
+			format!(
+				"{caps}{SHAPES}{}\n{}",
+				include_str!("../src/shaders/common.wgsl"),
+				include_str!("../src/shaders/composite.wgsl")
+			),
+		),
+		("filter", format!("{caps}{FILTER}\n{}", include_str!("../src/shaders/filter.wgsl"))),
+		("turbulence", include_str!("../src/shaders/turbulence.wgsl").to_owned()),
+		("model", include_str!("../../model/src/shaders/model.wgsl").to_owned()),
+		("model background", include_str!("../../model/src/shaders/background.wgsl").to_owned()),
+		("field paint", format!("{caps}{PRIM}{field}")),
+		("flux paint", format!("{caps}{PRIM}{}", include_str!("../../effects/src/gpu/flux.wgsl"))),
+		(
+			"perimeter paint",
+			format!("{caps}{PRIM}{}", include_str!("../../effects/src/gpu/perimeter.wgsl")),
+		),
+		("melt filter", filter(FILTER, include_str!("../../tern/src/view/melt.wgsl"))),
+		("monochrome filter", filter(FILTER, include_str!("../../tern/src/view/monochrome.wgsl"))),
+		("outline filter", filter(FILTER, include_str!("../../clawdi/src/render/outline.wgsl"))),
+	];
+	for (name, body) in [
+		("lens filter", include_str!("../../effects/src/gpu/lens.wgsl")),
+		("ripple filter", include_str!("../../effects/src/gpu/ripple.wgsl")),
+		("blur filter", include_str!("../../effects/src/gpu/blur.wgsl")),
+		("warp filter", include_str!("../../effects/src/gpu/warp.wgsl")),
+		("dissolve filter", include_str!("../../effects/src/gpu/dissolve.wgsl")),
+	] {
+		modules.push((name, filter(SPATIAL, body)));
+	}
+	modules
+}
+
+/// The layout of `module`'s bindings, as its pipelines declare it: per
+/// group, each binding with its register file, in binding order.
+fn layout(module: &Module) -> Vec<Vec<(u32, Class)>> {
+	let mut groups: Vec<Vec<(u32, Class)>> = Vec::new();
+	for (_, global) in module.global_variables.iter() {
+		let Some(binding) = global.binding else {
+			continue;
+		};
+		let class = match (global.space, &module.types[global.ty].inner) {
+			(AddressSpace::Uniform, _) => Class::Constant,
+			(AddressSpace::Handle, TypeInner::Sampler { .. }) => Class::Sampler,
+			_ => Class::Resource,
+		};
+		let group = binding.group as usize;
+		if groups.len() <= group {
+			groups.resize_with(group + 1, Vec::new);
+		}
+		groups[group].push((binding.binding, class));
+	}
+	for group in &mut groups {
+		group.sort_unstable_by_key(|&(binding, _)| binding);
+	}
+	groups
+}
+
+#[test]
+fn every_entry_point_translates_to_shader_model_5_hlsl() {
+	let mut failures = Vec::new();
+	let mut written = 0;
+	for (name, source) in modules() {
+		// Both interpolations the renderer substitutes: single-sample and MSAA.
+		for sampling in ["center", "sample"] {
+			let source = source.replace("SAMPLING", sampling);
+			let module = wgsl::parse_str(&source)
+				.unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&source)));
+			let info = Validator::new(ValidationFlags::all(), Capabilities::default())
+				.validate(&module)
+				.unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&source)));
+			let registers = Registers::new(&layout(&module)).unwrap_or_else(|e| panic!("{name}: {e}"));
+			let options = registers.options();
+			for point in &module.entry_points {
+				// One stage, its overrides at their defaults, as the backend
+				// gets it from `Wgsl::stage`.
+				let (stage, stage_info) = pipeline_constants::process_overrides(
+					&module,
+					&info,
+					Some((point.stage, &point.name)),
+					&Default::default(),
+				)
+				.unwrap_or_else(|e| panic!("{name} {}: {e}", point.name));
+				let translated =
+					hlsl::translate(&stage, &stage_info, point.stage, &point.name, None, &options);
+				match translated {
+					Ok(out) => {
+						written += 1;
+						let leftovers = [", space", "nagaSamplerHeap", "SV_VertexID", "SV_InstanceID"];
+						if let Some(left) = leftovers.iter().find(|left| out.source.contains(*left)) {
+							failures.push(format!("{name} ({sampling}) {}: `{left}` is left", point.name));
+						}
+						assert!(!out.entry.is_empty());
+						assert!(hlsl::profile(point.stage).ends_with("_5_0"));
+						if point.stage != ShaderStage::Vertex {
+							assert_eq!((out.vertex_index, out.instance_index), (None, None));
+						}
+					},
+					Err(e) => failures.push(format!("{name} ({sampling}) {}: {e}", point.name)),
+				}
+			}
+		}
+	}
+	assert!(failures.is_empty(), "{failures:#?}");
+	assert!(written > 40, "only {written} entry points were written");
+}

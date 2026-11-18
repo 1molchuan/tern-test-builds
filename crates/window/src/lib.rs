@@ -193,8 +193,8 @@
 //! [`grammar`]) and the app's world commands, plus inspection commands. A
 //! window takes them through its control channel ([`set_channels`]), its
 //! extensions through [`Driver::run`].
-// Proving the GPU device `Send` (it opens on a worker thread, `boot::open_gpu`)
-// walks wgpu's nested hub types deeper than the default limit.
+// The perf report's `json!` (`perf.rs`) nests deeper than the macro's
+// default limit.
 #![recursion_limit = "256"]
 // `#[derive(Grammar)]` names this crate `::stencil_window`, here too.
 extern crate self as stencil_window;

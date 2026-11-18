@@ -9,12 +9,11 @@
 //! caller's thread between those phases, when it holds the only handle. A
 //! frame records the fragment canvases rendered on the caller's thread,
 //! then the root canvas and its drawable pass (a side render: its scratch
-//! canvas) into one command encoder, finished and submitted once, after one
-//! holding the frame-data copies of those canvases (when a fragment canvas
-//! drew), so the copies never split the passes; only fragment canvases
-//! rendered on planning threads add command buffers of their own,
-//! submitted before it (after a buffer holding the levels below them). The
-//! GPU frame timer's start timestamp goes to the first fragment
+//! canvas) into one recorder, submitted once; only fragment canvases
+//! rendered on planning threads add recorders of their own, submitted
+//! before it (after the one holding the levels below them). Each canvas's
+//! per-frame arrays go straight into its streams, so no frame records a
+//! copy for them. The GPU frame timer's start timestamp goes to the first fragment
 //! canvas in submission order; when it begins no pass (or none plans) the
 //! root canvas's first pass or the final drawable pass takes it, and the passes
 //! of the other fragment canvases then precede the timed span.
@@ -33,11 +32,8 @@ use rustc_hash::FxHashMap;
 use stencil_color::Rgba;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_color::{PremulRgba8, Rgba8};
-#[cfg(not(target_arch = "wasm32"))]
-use stencil_thread::Qos;
-
 use crate::{
-	Error, Gpu, Presented, RenderOptions, Surface,
+	Gpu, Presented, RenderOptions, Surface,
 	atlas::{Atlas, AtlasGeometry},
 	canvas::{
 		Access, Canvas, Compose, Env, FragViews, Fragments, Piece, Published, Recorded, Recycler,
@@ -45,6 +41,10 @@ use crate::{
 	},
 	custom::{FilterDesc, FilterKind, PaintDesc, PaintKind},
 	damage::mix,
+	gpu::{
+		self, Bind, Blend, Caps, Entry, EntryKind, Factor, Format, LayoutDesc, Load, PassDesc,
+		SamplerDesc, Stages, Store, TextureCopy, TextureDesc, TextureWrite, Topology, Uses,
+	},
 	gpu_types::{FParams, Globals, fmode},
 	image::{ImageData, ImageFormat, ImageRegion},
 	limits,
@@ -54,7 +54,7 @@ use crate::{
 };
 
 /// Internal render target format; drawables may use BGRA instead.
-pub const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+pub const TARGET_FORMAT: Format = Format::Rgba8;
 /// Most texel bytes of freed images [`Renderer::remove_image`] keeps for
 /// [`Renderer::upload_image`] to write into again.
 const FREE_IMAGE_BYTES: u64 = 16 << 20;
@@ -208,12 +208,11 @@ pub struct Slot {
 	pub draws:   Vec<Draw>,
 }
 
-/// A render target texture with its sampling bind group.
+/// A render target texture with the bindings that sample it.
 #[derive(Debug)]
 pub struct Target {
-	pub texture: wgpu::Texture,
-	pub view:    wgpu::TextureView,
-	pub bind:    wgpu::BindGroup,
+	pub texture: gpu::Texture,
+	pub bind:    gpu::Bindings,
 	pub w:       u32,
 	pub h:       u32,
 	/// A pool slot handed out to an operation planned this frame and not
@@ -232,8 +231,7 @@ pub struct Target {
 impl Target {
 	/// Texel bytes of its texture.
 	pub(crate) fn bytes(&self) -> u64 {
-		let bpp = TARGET_FORMAT.block_copy_size(None).unwrap_or(4);
-		u64::from(self.w) * u64::from(self.h) * u64::from(bpp)
+		u64::from(self.w) * u64::from(self.h) * u64::from(TARGET_FORMAT.texel_bytes())
 	}
 }
 
@@ -316,13 +314,12 @@ pub struct SvgRasterEntry {
 /// An uploaded image.
 #[derive(Debug)]
 pub struct ImageEntry {
-	pub texture: wgpu::Texture,
-	pub view:    wgpu::TextureView,
-	pub bind:    wgpu::BindGroup,
+	pub texture: gpu::Texture,
+	pub bind:    gpu::Bindings,
 	pub a8:      bool,
 	/// Texel size.
 	pub size:    [u32; 2],
-	pub format:  wgpu::TextureFormat,
+	pub format:  Format,
 	/// Bumped by [`Renderer::update_image`] each time it rewrites texels:
 	/// content hashes name an image by id and version
 	/// ([`crate::damage::image_hash`]).
@@ -332,12 +329,11 @@ pub struct ImageEntry {
 impl ImageEntry {
 	/// Texel bytes.
 	fn bytes(&self) -> u64 {
-		let bpp = self.format.block_copy_size(None).unwrap_or(4);
-		u64::from(self.size[0]) * u64::from(self.size[1]) * u64::from(bpp)
+		u64::from(self.size[0]) * u64::from(self.size[1]) * u64::from(self.format.texel_bytes())
 	}
 }
 
-/// Freed images whose textures, views and bind groups
+/// Freed images whose textures and bindings
 /// [`Renderer::upload_image`] reuses for an image of the same size and
 /// format (a raster replaced every frame then only writes texels), oldest
 /// first, at most [`FREE_IMAGE_BYTES`] of them.
@@ -365,7 +361,7 @@ impl FreeImages {
 	}
 
 	/// Takes the most recently freed image of `size` and `format`.
-	fn take(&mut self, size: [u32; 2], format: wgpu::TextureFormat) -> Option<ImageEntry> {
+	fn take(&mut self, size: [u32; 2], format: Format) -> Option<ImageEntry> {
 		let i = self
 			.entries
 			.iter()
@@ -380,57 +376,61 @@ impl FreeImages {
 /// sample count.
 #[derive(Clone, Debug)]
 pub struct Raster {
-	format:             wgpu::TextureFormat,
+	format:             Format,
 	pub(crate) samples: u32,
-	prim:               wgpu::RenderPipeline,
-	prim_pathless:      wgpu::RenderPipeline,
-	comp_pathless:      wgpu::RenderPipeline,
-	comp_blit:          wgpu::RenderPipeline,
-	text:               wgpu::RenderPipeline,
-	rect:               wgpu::RenderPipeline,
-	fill:               wgpu::RenderPipeline,
-	shadow:             wgpu::RenderPipeline,
-	comp_normal:        wgpu::RenderPipeline,
-	comp_multiply:      wgpu::RenderPipeline,
-	comp_screen:        wgpu::RenderPipeline,
-	comp_knockout:      wgpu::RenderPipeline,
-	comp_mask:          wgpu::RenderPipeline,
-	comp_plus:          wgpu::RenderPipeline,
-	pub(crate) filter:  wgpu::RenderPipeline,
+	prim:               gpu::Pipeline,
+	prim_pathless:      gpu::Pipeline,
+	comp_pathless:      gpu::Pipeline,
+	comp_blit:          gpu::Pipeline,
+	text:               gpu::Pipeline,
+	rect:               gpu::Pipeline,
+	fill:               gpu::Pipeline,
+	shadow:             gpu::Pipeline,
+	comp_normal:        gpu::Pipeline,
+	comp_multiply:      gpu::Pipeline,
+	comp_screen:        gpu::Pipeline,
+	comp_knockout:      gpu::Pipeline,
+	comp_mask:          gpu::Pipeline,
+	comp_plus:          gpu::Pipeline,
+	pub(crate) filter:  gpu::Pipeline,
 	/// The primitive pipelines of the registered paint kinds, by
 	/// [`PaintKind::slot`].
-	paints:             Vec<wgpu::RenderPipeline>,
+	paints:             Vec<gpu::Pipeline>,
 }
 
 /// Pipelines, layouts and fixed resources. Cloning shares the handles: every
 /// renderer on a device starts from the one [`crate::Gpu::warm`] built.
 #[derive(Clone, Debug)]
 pub struct Pipelines {
-	pub(crate) main_g0:    wgpu::BindGroupLayout,
-	pub(crate) tex_layout: wgpu::BindGroupLayout,
-	pub(crate) filter_g0:  wgpu::BindGroupLayout,
-	main_layout:           wgpu::PipelineLayout,
-	filter_layout:         wgpu::PipelineLayout,
-	filter_module:         wgpu::ShaderModule,
+	/// The bindings of the primitive and composite pipelines: the pass
+	/// globals, the per-frame arrays, the glyph atlases and the sampler
+	/// ([`MAIN_GROUP`]), then the texture a draw samples
+	/// ([`TEXTURE_GROUP`]).
+	pub(crate) main_layout:   gpu::Layout,
+	/// The bindings of the filter pipelines: the pass's parameters, the
+	/// sampler and the data rows ([`FILTER_GROUP`]), then its source and
+	/// auxiliary textures (a [`TEXTURE_GROUP`] each).
+	pub(crate) filter_layout: gpu::Layout,
+	filter_module:            gpu::Shader,
 	/// Single-sample pipelines: every pass without MSAA.
-	pub(crate) base:       Raster,
+	pub(crate) base:          Raster,
 	/// Multisampled pipelines for [`Op::Pass`]es while MSAA is on.
-	msaa:                  Option<Raster>,
+	msaa:                     Option<Raster>,
 	/// Pipelines drawing a window frame's root canvas straight into a
 	/// drawable of a format besides [`TARGET_FORMAT`] ([`Self::drawable`]).
-	drawables:             Vec<Raster>,
-	blit:                  FxHashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
+	drawables:                Vec<Raster>,
+	blit:                     FxHashMap<Format, gpu::Pipeline>,
 	/// [`Self::blit`]'s copy blended over what the final pass holds, for the
 	/// fragment canvases it draws itself, by drawable format and samples.
-	blit_over:             FxHashMap<(wgpu::TextureFormat, u32), wgpu::RenderPipeline>,
+	blit_over:                FxHashMap<(Format, u32), gpu::Pipeline>,
 	/// The pipelines of the registered filter passes, by
 	/// [`FilterKind::slot`].
-	filters:               Vec<wgpu::RenderPipeline>,
-	pub(crate) sampler:    wgpu::Sampler,
+	filters:                  Vec<gpu::Pipeline>,
+	pub(crate) sampler:       gpu::Sampler,
 }
 
 /// Handle to [`Shared`]: `Arc` where planning threads share it, `Rc` on
-/// wasm32 (one thread; wgpu handles are `!Send` there).
+/// wasm32 (one thread; WebGPU handles are `!Send` there).
 #[cfg(not(target_arch = "wasm32"))]
 pub type SharedRef = Arc<Shared>;
 #[cfg(target_arch = "wasm32")]
@@ -477,12 +477,9 @@ pub struct Shared {
 	pub(crate) edge:            f32,
 	/// Edge coverage slope of single-sample [`Op::Compose`] draws.
 	pub(crate) pixel_edge:      f32,
-	/// Canvases keep their per-frame arrays in a buffer per binding
+	/// Canvases keep their per-frame arrays in a stream per binding
 	/// ([`splits_frame_data`]).
 	pub(crate) split:           bool,
-	/// Canvases write their per-frame arrays into mapped buffers their
-	/// passes read instead of copying them in ([`writes_frame_data`]).
-	pub(crate) direct:          bool,
 	/// Free render targets any canvas takes on a miss of its own pool.
 	pub(crate) recycler:        Recycler,
 }
@@ -498,12 +495,11 @@ pub struct Scratch {
 }
 
 /// A window frame's recorded passes, not yet submitted: the fragment canvases'
-/// work and the open encoder holding the root canvas's `passes`.
+/// work and the open recorder holding the root canvas's passes.
 #[derive(Debug)]
 struct Work {
 	rendered: Rendered,
-	encoder:  wgpu::CommandEncoder,
-	passes:   u32,
+	commands: gpu::Commands,
 }
 
 /// The drawable a window frame is drawn for: the document's place in it
@@ -512,9 +508,10 @@ struct Work {
 struct Placement {
 	size:   [u32; 2],
 	origin: Option<[u32; 2]>,
-	format: wgpu::TextureFormat,
+	format: Format,
+	/// Whether the surface is opaque rather than composited with its alpha;
 	/// `None` for an offscreen target, which no screen shows.
-	alpha:  Option<wgpu::CompositeAlphaMode>,
+	opaque: Option<bool>,
 }
 
 impl Placement {
@@ -525,7 +522,7 @@ impl Placement {
 			size:   [w, h],
 			origin: surface.content.map(|_| [left, top]),
 			format: surface.format(),
-			alpha:  Some(surface.config.alpha_mode),
+			opaque: Some(surface.config.opaque),
 		})
 	}
 
@@ -533,7 +530,7 @@ impl Placement {
 	/// drawable when its format resolves `samples` and one clear serves the
 	/// whole surface, system bars included.
 	fn immediate(self, gpu: &Gpu, samples: u32, clear: Rgba) -> Compose {
-		if (self.origin.is_none() || clear == clear.clamp()) && resolves(gpu, self.format, samples) {
+		if (self.origin.is_none() || clear == clear.clamp()) && resolves(gpu, samples) {
 			Compose::Drawable { origin: self.origin.unwrap_or_default() }
 		} else {
 			Compose::Present
@@ -546,7 +543,7 @@ impl Placement {
 struct Screen {
 	version:    u64,
 	placement:  Placement,
-	background: wgpu::Color,
+	background: [f32; 4],
 }
 
 /// A window frame recorded up to its final pass into the drawable.
@@ -557,9 +554,9 @@ struct Drawn {
 	/// [`Renderer::frame_version`] once drawn.
 	version:    u64,
 	placement:  Placement,
-	/// What the final pass clears the drawable to: the root canvas's clear,
-	/// or around a copied root canvas what surrounds it.
-	background: wgpu::Color,
+	/// What the final pass clears the drawable to (premultiplied): the root
+	/// canvas's clear, or around a copied root canvas what surrounds it.
+	background: [f32; 4],
 	/// No earlier pass took the frame's GPU start timestamp.
 	unstamped:  bool,
 	root:       Root,
@@ -590,9 +587,9 @@ enum Root {
 /// MSAA, resolved into the drawable in the same pass and never stored.
 #[derive(Debug)]
 struct Multisampled {
-	view:    wgpu::TextureView,
+	texture: gpu::Texture,
 	size:    [u32; 2],
-	format:  wgpu::TextureFormat,
+	format:  Format,
 	samples: u32,
 	/// Bytes it holds: none where the GPU keeps it in tile memory.
 	bytes:   u64,
@@ -629,7 +626,7 @@ pub struct Renderer {
 	/// GPU frame timer ([`Renderer::set_gpu_timing`]).
 	gpu_timer:                Option<crate::timing::GpuTimer>,
 	/// Target of [`Renderer::render_offscreen`].
-	offscreen:                Option<wgpu::Texture>,
+	offscreen:                Option<gpu::Texture>,
 	/// The window frame [`Self::present`] has yet to put on screen.
 	drawn:                    Option<Drawn>,
 	/// The multisampled stand-in of the drawable under MSAA.
@@ -673,57 +670,65 @@ fn ms_since(start: web_time::Instant) -> f64 {
 	start.elapsed().as_secs_f64() * 1000.0
 }
 
-const fn uniform_entry(
-	binding: u32,
-	size: u64,
-	visibility: wgpu::ShaderStages,
-) -> wgpu::BindGroupLayoutEntry {
-	wgpu::BindGroupLayoutEntry {
-		binding,
-		visibility,
-		ty: wgpu::BindingType::Buffer {
-			ty:                 wgpu::BufferBindingType::Uniform,
-			has_dynamic_offset: true,
-			min_binding_size:   wgpu::BufferSize::new(size),
-		},
-		count: None,
-	}
+/// Group 0 of the primitive and composite pipelines (`common.wgsl`): the
+/// pass globals at a dynamic offset, the primitive, composite and data
+/// arrays, the glyph atlases, the sampler and the rows of the paths kept
+/// across frames ([`crate::path::PathStore`]).
+const MAIN_GROUP: [Entry; 8] = [
+	Entry {
+		binding: 0,
+		stages:  Stages::Both,
+		kind:    EntryKind::Uniform { size: size_of::<Globals>() as u64, dynamic: true },
+	},
+	storage(1),
+	storage(2),
+	storage(3),
+	texture(4, true),
+	texture(5, true),
+	Entry { binding: 6, stages: Stages::Fragment, kind: EntryKind::Sampler },
+	Entry { stages: Stages::Fragment, ..storage(7) },
+];
+
+/// A group of one sampled texture: what a draw samples, a filter pass's
+/// source or its auxiliary texture. Every target, image and fragment canvas
+/// has one set of bindings for it, whichever pipeline samples it.
+const TEXTURE_GROUP: [Entry; 1] = [texture(0, false)];
+
+/// Group 0 of the filter pipelines (`filter_common.wgsl`): the pass's
+/// parameters at a dynamic offset, the sampler and the data rows.
+const FILTER_GROUP: [Entry; 3] = [
+	Entry {
+		binding: 0,
+		stages:  Stages::Fragment,
+		kind:    EntryKind::Uniform { size: SLOT, dynamic: true },
+	},
+	Entry { binding: 1, stages: Stages::Fragment, kind: EntryKind::Sampler },
+	storage(5),
+];
+
+const fn storage(binding: u32) -> Entry {
+	Entry { binding, stages: Stages::Both, kind: EntryKind::Storage }
 }
 
-/// Whether the renderer's pipelines run on `adapter`: the main bind group's
-/// three storage buffers ([`storage_entry`]) are read in the vertex and
-/// fragment stages, which GL offers from 4.3 (ES 3.1), and not on every
-/// driver in the vertex stage.
-#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
-pub fn runs_on(adapter: &wgpu::Adapter) -> bool {
-	adapter
-		.get_downlevel_capabilities()
-		.flags
-		.contains(wgpu::DownlevelFlags::VERTEX_STORAGE)
-		&& adapter.limits().max_storage_buffers_per_shader_stage >= 3
+const fn texture(binding: u32, array: bool) -> Entry {
+	Entry {
+		binding,
+		stages: Stages::Fragment,
+		kind: EntryKind::Texture { array, filterable: true },
+	}
 }
 
 /// PCI vendor id of `VMware`'s virtual `SVGA 3D` display adapter.
 const VMWARE: u32 = 0x15ad;
 
-/// Whether the per-frame arrays need a buffer per binding (`FrameBuf`):
+/// Whether the per-frame arrays need a stream per binding (`FrameBuf`):
 /// `VMware`'s SVGA 3D driver misreads uniform and storage bindings at nonzero
 /// offsets into one shared buffer, so primitives decode from the wrong bytes
 /// (oversized or missing text, stray gradient blocks).
 /// [`GpuOptions::split_frame_data`](crate::GpuOptions::split_frame_data)
 /// forces the split layout on other adapters or turns it off.
-pub fn splits_frame_data(gpu: &Gpu, info: &wgpu::AdapterInfo) -> bool {
-	split_policy(info.vendor, gpu.split_frame_data)
-}
-
-/// Whether canvases write their per-frame arrays straight into the buffers
-/// their passes read: on a device with mappable storage buffers, which
-/// [`Gpu`] asks for only where that pays off
-/// ([`direct_frame_data`](crate::direct_frame_data)).
-fn writes_frame_data(gpu: &Gpu) -> bool {
-	gpu.device
-		.features()
-		.contains(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS)
+pub fn splits_frame_data(gpu: &Gpu) -> bool {
+	split_policy(gpu.device.info().vendor, gpu.split_frame_data)
 }
 
 /// The split layout `forced`, else on `VMware`'s adapter (`vendor`) only.
@@ -731,46 +736,8 @@ fn split_policy(vendor: u32, forced: Option<bool>) -> bool {
 	forced.unwrap_or(vendor == VMWARE)
 }
 
-const fn storage_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
-	wgpu::BindGroupLayoutEntry {
-		binding,
-		visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-		ty: wgpu::BindingType::Buffer {
-			ty:                 wgpu::BufferBindingType::Storage { read_only: true },
-			has_dynamic_offset: false,
-			min_binding_size:   None,
-		},
-		count: None,
-	}
-}
-
-const fn texture_entry(
-	binding: u32,
-	dim: wgpu::TextureViewDimension,
-) -> wgpu::BindGroupLayoutEntry {
-	wgpu::BindGroupLayoutEntry {
-		binding,
-		visibility: wgpu::ShaderStages::FRAGMENT,
-		ty: wgpu::BindingType::Texture {
-			sample_type:    wgpu::TextureSampleType::Float { filterable: true },
-			view_dimension: dim,
-			multisampled:   false,
-		},
-		count: None,
-	}
-}
-
-const fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
-	wgpu::BindGroupLayoutEntry {
-		binding,
-		visibility: wgpu::ShaderStages::FRAGMENT,
-		ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-		count: None,
-	}
-}
-
 /// A 2D shader module: the loop caps it reads ([`limits::wgsl`]), then `src`.
-fn shader(device: &wgpu::Device, label: &str, src: &str) -> wgpu::ShaderModule {
+fn shader(device: &gpu::Device, label: &str, src: &str) -> gpu::Shader {
 	let src = limits::wgsl() + src;
 	let src = if let Cow::Owned(patched) = crate::patch_wgsl(&src) {
 		patched
@@ -778,46 +745,28 @@ fn shader(device: &wgpu::Device, label: &str, src: &str) -> wgpu::ShaderModule {
 		src
 	};
 	let _span = tracing::debug_span!("shader", label, bytes = src.len()).entered();
-	device.create_shader_module(wgpu::ShaderModuleDescriptor {
-		label:  Some(label),
-		source: wgpu::ShaderSource::Wgsl(Cow::Owned(src)),
-	})
+	device.shader(label, &src)
 }
 
 /// A `common.wgsl`-based module for targets of `samples` samples: its
 /// `SAMPLING` interpolation is per sample under MSAA.
-fn sampled_shader(
-	device: &wgpu::Device,
-	label: &str,
-	src: &str,
-	samples: u32,
-) -> wgpu::ShaderModule {
+fn sampled_shader(device: &gpu::Device, label: &str, src: &str, samples: u32) -> gpu::Shader {
 	let sampling = if samples > 1 { "sample" } else { "center" };
 	let src = src.replace("SAMPLING", sampling);
-	let src = if crate::path::PathStore::supported(device) {
-		src.replace(
-			"// PATH_STORE_BINDING",
-			"@group(0) @binding(7) var<storage, read> stored_path_rows: array<vec4f>;",
-		)
-		.replace(
-			"// PATH_STORE_ROW",
-			"if stored { return stored_path_rows[at]; }",
-		)
-	} else {
-		src
-	};
 	shader(device, label, &src)
 }
 
-struct PipelineDesc<'a> {
+/// A pipeline of the 2D renderer: vertices from their index alone, no
+/// culling, no depth.
+struct Spec<'a> {
 	label:    &'a str,
-	layout:   &'a wgpu::PipelineLayout,
-	module:   &'a wgpu::ShaderModule,
+	layout:   &'a gpu::Layout,
+	module:   &'a gpu::Shader,
 	vs:       &'a str,
 	fs:       &'a str,
-	format:   wgpu::TextureFormat,
-	blend:    Option<wgpu::BlendState>,
-	topology: wgpu::PrimitiveTopology,
+	format:   Format,
+	blend:    Option<Blend>,
+	topology: Topology,
 	samples:  u32,
 	/// Specializes retained-path and `ShapeSet` coverage out of the fragment
 	/// shader (`RETAINED_PATHS`/`SHAPE_CLIPS` false) for rounded-rect draws.
@@ -828,128 +777,42 @@ struct PipelineDesc<'a> {
 	pathless: bool,
 }
 
-fn pipeline(device: &wgpu::Device, d: &PipelineDesc<'_>) -> wgpu::RenderPipeline {
-	let _span = tracing::debug_span!("pipeline", label = d.label, samples = d.samples).entered();
-	let constants = if d.pathless {
-		&[("RETAINED_PATHS", 0.0), ("SHAPE_CLIPS", 0.0)][..]
-	} else {
-		&[]
-	};
-	device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-		label:          Some(d.label),
-		layout:         Some(d.layout),
-		vertex:         wgpu::VertexState {
-			module:              d.module,
-			entry_point:         Some(d.vs),
-			compilation_options: wgpu::PipelineCompilationOptions::default(),
-			buffers:             &[],
-		},
-		primitive:      wgpu::PrimitiveState { topology: d.topology, ..Default::default() },
-		depth_stencil:  None,
-		multisample:    wgpu::MultisampleState { count: d.samples, ..Default::default() },
-		fragment:       Some(wgpu::FragmentState {
-			module:              d.module,
-			entry_point:         Some(d.fs),
-			compilation_options: wgpu::PipelineCompilationOptions { constants, ..Default::default() },
-			targets:             &[Some(wgpu::ColorTargetState {
-				format:     d.format,
-				blend:      d.blend,
-				write_mask: wgpu::ColorWrites::ALL,
-			})],
-		}),
-		multiview_mask: None,
-		cache:          None,
-	})
-}
-
-/// The pipelines `descs` describe, built at once on the interactive pool off
-/// the web. Direct3D 12 compiles a pipeline's shaders with FXC (on the CPU,
-/// WARP included) as it is created, which can take seconds for these large
-/// shaders: one after another on the main thread they held back a Windows
-/// window's first frame by their sum.
-///
-/// OpenGL builds them in turn: wgpu-hal compiles and links shaders under its
-/// one context lock, so the pool's threads would only wait for each other.
-fn pipelines<const N: usize>(
-	device: &wgpu::Device,
-	descs: [PipelineDesc<'_>; N],
-) -> [wgpu::RenderPipeline; N] {
-	#[cfg(not(target_arch = "wasm32"))]
-	{
-		if device.adapter_info().backend == wgpu::Backend::Gl {
-			return descs.map(|desc| pipeline(device, &desc));
+impl Spec<'_> {
+	/// The pipeline to create.
+	const fn desc(&self) -> gpu::PipelineDesc<'_> {
+		gpu::PipelineDesc {
+			label:             self.label,
+			layout:            self.layout,
+			shader:            self.module,
+			vertex:            self.vs,
+			fragment:          self.fs,
+			constants:         if self.pathless {
+				&[("RETAINED_PATHS", 0.0), ("SHAPE_CLIPS", 0.0)]
+			} else {
+				&[]
+			},
+			buffers:           &[],
+			topology:          self.topology,
+			cull:              gpu::Cull::None,
+			format:            self.format,
+			blend:             self.blend,
+			depth:             None,
+			samples:           self.samples,
+			alpha_to_coverage: false,
 		}
-		let mut built: [Option<wgpu::RenderPipeline>; N] = [const { None }; N];
-		stencil_thread::pool(Qos::Interactive).scope(|scope| {
-			for (slot, desc) in built.iter_mut().zip(&descs) {
-				scope.spawn(move |_| *slot = Some(pipeline(device, desc)));
-			}
-		});
-		built.map(|built| built.expect("the scope waits for every pipeline"))
 	}
-	#[cfg(target_arch = "wasm32")]
-	descs.map(|desc| pipeline(device, &desc))
-}
-
-fn tex_bind(
-	device: &wgpu::Device,
-	layout: &wgpu::BindGroupLayout,
-	view: &wgpu::TextureView,
-) -> wgpu::BindGroup {
-	device.create_bind_group(&wgpu::BindGroupDescriptor {
-		label: Some("texture"),
-		layout,
-		entries: &[wgpu::BindGroupEntry {
-			binding:  0,
-			resource: wgpu::BindingResource::TextureView(view),
-		}],
-	})
 }
 
 impl Pipelines {
 	/// The built-in pipelines; the registered ones come with
 	/// [`Self::sync_custom`].
-	pub(crate) fn new(device: &wgpu::Device) -> Self {
+	pub(crate) fn new(device: &gpu::Device) -> Self {
 		let _span = tracing::debug_span!("pipelines").entered();
-		let entries = [
-			uniform_entry(0, size_of::<Globals>() as u64, wgpu::ShaderStages::VERTEX_FRAGMENT),
-			storage_entry(1),
-			storage_entry(2),
-			storage_entry(3),
-			texture_entry(4, wgpu::TextureViewDimension::D2Array),
-			texture_entry(5, wgpu::TextureViewDimension::D2Array),
-			sampler_entry(6),
-			wgpu::BindGroupLayoutEntry {
-				visibility: wgpu::ShaderStages::FRAGMENT,
-				..storage_entry(7)
-			},
-		];
-		let len = 7 + usize::from(crate::path::PathStore::supported(device));
-		let main_g0 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-			label:   Some("stencil main g0"),
-			entries: &entries[..len],
-		});
-		let tex_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-			label:   Some("stencil texture"),
-			entries: &[texture_entry(0, wgpu::TextureViewDimension::D2)],
-		});
-		let filter_g0 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-			label:   Some("stencil filter g0"),
-			entries: &[
-				uniform_entry(0, SLOT, wgpu::ShaderStages::FRAGMENT),
-				sampler_entry(1),
-				storage_entry(5),
-			],
-		});
-		let main_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-			label:              Some("stencil main"),
-			bind_group_layouts: &[Some(&main_g0), Some(&tex_layout)],
-			immediate_size:     0,
-		});
-		let filter_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-			label:              Some("stencil filter"),
-			bind_group_layouts: &[Some(&filter_g0), Some(&tex_layout), Some(&tex_layout)],
-			immediate_size:     0,
+		let main_layout = device
+			.layout(&LayoutDesc { label: "stencil main", groups: &[&MAIN_GROUP, &TEXTURE_GROUP] });
+		let filter_layout = device.layout(&LayoutDesc {
+			label:  "stencil filter",
+			groups: &[&FILTER_GROUP, &TEXTURE_GROUP, &TEXTURE_GROUP],
 		});
 		let filter_module = shader(
 			device,
@@ -960,21 +823,15 @@ impl Pipelines {
 				include_str!("shaders/filter.wgsl")
 			),
 		);
-		let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-			label: Some("stencil linear"),
-			address_mode_u: wgpu::AddressMode::ClampToEdge,
-			address_mode_v: wgpu::AddressMode::ClampToEdge,
-			mag_filter: wgpu::FilterMode::Linear,
-			min_filter: wgpu::FilterMode::Linear,
+		let sampler = device.sampler(&SamplerDesc {
+			label: "stencil linear",
+			filter: gpu::Filter::Linear,
 			..Default::default()
 		});
 		let base =
 			Raster::new(device, &main_layout, &filter_layout, &filter_module, TARGET_FORMAT, 1);
 		#[cfg_attr(not(target_os = "ios"), expect(unused_mut, reason = "iOS adds its drawables"))]
 		let mut pipes = Self {
-			main_g0,
-			tex_layout,
-			filter_g0,
 			main_layout,
 			filter_layout,
 			filter_module,
@@ -990,13 +847,20 @@ impl Pipelines {
 		// into it: built here, beside the boot (`Gpu::warm`), not by the
 		// first frame on the main thread.
 		#[cfg(target_os = "ios")]
-		pipes.prepare_drawable(device, wgpu::TextureFormat::Bgra8Unorm, 1);
+		pipes.prepare_drawable(device, Format::Bgra8, 1);
 		pipes
+	}
+
+	/// The bindings that sample `texture`, for a draw of the primitive and
+	/// composite pipelines and for a filter pass's source or auxiliary
+	/// texture ([`TEXTURE_GROUP`]).
+	pub(crate) fn texture_bind(&self, device: &gpu::Device, texture: &gpu::Texture) -> gpu::Bindings {
+		device.bindings(&self.main_layout, 1, &[Bind::Texture(texture)])
 	}
 
 	/// Builds the pipelines of the filter passes and paint kinds registered
 	/// (by any renderer) since the last call.
-	pub(crate) fn sync_custom(&mut self, device: &wgpu::Device) {
+	pub(crate) fn sync_custom(&mut self, device: &gpu::Device) {
 		for (label, wgsl, spatial) in crate::custom::filters_from(self.filters.len()) {
 			let _span = tracing::debug_span!("custom_filter", label).entered();
 			let head = if spatial {
@@ -1009,7 +873,7 @@ impl Pipelines {
 				label,
 				&format!("{head}\n{wgsl}\n{}", include_str!("shaders/filter_custom.wgsl")),
 			);
-			self.filters.push(pipeline(device, &PipelineDesc {
+			let spec = Spec {
 				label,
 				layout: &self.filter_layout,
 				module: &module,
@@ -1017,10 +881,11 @@ impl Pipelines {
 				fs: "fs_custom",
 				format: TARGET_FORMAT,
 				blend: None,
-				topology: wgpu::PrimitiveTopology::TriangleList,
+				topology: Topology::Triangles,
 				samples: 1,
 				pathless: false,
-			}));
+			};
+			self.filters.push(device.pipeline(&spec.desc()));
 		}
 		self.base.sync_paints(device, &self.main_layout);
 		for raster in self.msaa.iter_mut().chain(&mut self.drawables) {
@@ -1030,7 +895,7 @@ impl Pipelines {
 
 	/// The pipeline of a filter pass: the built-in filter shader, or a
 	/// registered filter's (`kind`).
-	pub(crate) fn filter(&self, kind: Option<FilterKind>) -> &wgpu::RenderPipeline {
+	pub(crate) fn filter(&self, kind: Option<FilterKind>) -> &gpu::Pipeline {
 		kind
 			.and_then(|k| self.filters.get(k.slot()))
 			.unwrap_or(&self.base.filter)
@@ -1044,7 +909,7 @@ impl Pipelines {
 
 	/// The pipelines drawing into `samples`-sample targets of `format`, once
 	/// built.
-	fn raster(&self, format: wgpu::TextureFormat, samples: u32) -> Option<&Raster> {
+	fn raster(&self, format: Format, samples: u32) -> Option<&Raster> {
 		std::iter::once(&self.base)
 			.chain(&self.msaa)
 			.chain(&self.drawables)
@@ -1053,12 +918,7 @@ impl Pipelines {
 
 	/// Builds the pipelines a root canvas draws a drawable of `format` with,
 	/// at `samples` samples ([`Self::drawable`]), unless they are.
-	fn prepare_drawable(
-		&mut self,
-		device: &wgpu::Device,
-		format: wgpu::TextureFormat,
-		samples: u32,
-	) {
+	fn prepare_drawable(&mut self, device: &gpu::Device, format: Format, samples: u32) {
 		if self.raster(format, samples).is_none() {
 			let p = (&self.main_layout, &self.filter_layout, &self.filter_module);
 			self
@@ -1069,69 +929,71 @@ impl Pipelines {
 
 	/// The pipelines [`Self::prepare_drawable`] built for a drawable of
 	/// `format` at `samples` samples (the passes' own for [`TARGET_FORMAT`]).
-	pub(crate) fn drawable(&self, format: wgpu::TextureFormat, samples: u32) -> &Raster {
+	pub(crate) fn drawable(&self, format: Format, samples: u32) -> &Raster {
 		self
 			.raster(format, samples)
 			.expect("a drawable's pipelines are prepared with its frame")
 	}
 
-	/// The pipeline copying a fragment canvas (premultiplied) 1:1 over the
-	/// final pass's `samples`-sample target of `format`, built on first use.
-	fn blit_over(
-		&mut self,
-		device: &wgpu::Device,
-		format: wgpu::TextureFormat,
+	/// The copy of the filter shader into a `samples`-sample `format`
+	/// target, replacing what it holds or (`blend`) over it.
+	fn copy(
+		&self,
+		device: &gpu::Device,
+		format: Format,
+		blend: Option<Blend>,
 		samples: u32,
-	) -> &wgpu::RenderPipeline {
-		let filter_layout = &self.filter_layout;
-		let filter_module = &self.filter_module;
-		self.blit_over.entry((format, samples)).or_insert_with(|| {
-			pipeline(device, &PipelineDesc {
-				label: "stencil blit over",
-				layout: filter_layout,
-				module: filter_module,
-				vs: "vs_full",
-				fs: "fs_copy",
-				format,
-				blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-				topology: wgpu::PrimitiveTopology::TriangleList,
-				samples,
-				pathless: false,
-			})
-		})
+	) -> gpu::Pipeline {
+		let spec = Spec {
+			label: if blend.is_some() {
+				"stencil blit over"
+			} else {
+				"stencil blit"
+			},
+			layout: &self.filter_layout,
+			module: &self.filter_module,
+			vs: "vs_full",
+			fs: "fs_copy",
+			format,
+			blend,
+			topology: Topology::Triangles,
+			samples,
+			pathless: false,
+		};
+		device.pipeline(&spec.desc())
 	}
 
-	fn blit(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) -> &wgpu::RenderPipeline {
-		let filter_layout = &self.filter_layout;
-		let filter_module = &self.filter_module;
-		self.blit.entry(format).or_insert_with(|| {
-			pipeline(device, &PipelineDesc {
-				label: "stencil blit",
-				layout: filter_layout,
-				module: filter_module,
-				vs: "vs_full",
-				fs: "fs_copy",
-				format,
-				blend: None,
-				topology: wgpu::PrimitiveTopology::TriangleList,
-				samples: 1,
-				pathless: false,
-			})
-		})
+	/// Builds the pipeline copying a fragment canvas (premultiplied) 1:1
+	/// over the final pass's `samples`-sample target of `format`, on first
+	/// use.
+	fn blit_over(&mut self, device: &gpu::Device, format: Format, samples: u32) {
+		if !self.blit_over.contains_key(&(format, samples)) {
+			let pipeline = self.copy(device, format, Some(Blend::OVER), samples);
+			self.blit_over.insert((format, samples), pipeline);
+		}
+	}
+
+	/// Builds the pipeline copying a canvas into the present pass's target
+	/// of `format`, on first use.
+	fn blit(&mut self, device: &gpu::Device, format: Format) {
+		if !self.blit.contains_key(&format) {
+			let pipeline = self.copy(device, format, None, 1);
+			self.blit.insert(format, pipeline);
+		}
 	}
 }
 
 impl Raster {
 	/// Builds the pipelines drawing into targets of one format and sample count.
 	fn new(
-		device: &wgpu::Device,
-		main_layout: &wgpu::PipelineLayout,
-		filter_layout: &wgpu::PipelineLayout,
-		filter_module: &wgpu::ShaderModule,
-		format: wgpu::TextureFormat,
+		device: &gpu::Device,
+		main_layout: &gpu::Layout,
+		filter_layout: &gpu::Layout,
+		filter_module: &gpu::Shader,
+		format: Format,
 		samples: u32,
 	) -> Self {
-		let _span = tracing::debug_span!("raster_pipelines", samples).entered();
+		let _span = tracing::debug_span!("raster_pipelines", ?format, samples).entered();
 		let prim_module = sampled_shader(
 			device,
 			"stencil prim",
@@ -1152,23 +1014,23 @@ impl Raster {
 			),
 			samples,
 		);
-		let strip = wgpu::PrimitiveTopology::TriangleStrip;
-		let over = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
-		let comp = |label, color: wgpu::BlendComponent, pathless: bool| PipelineDesc {
+		let strip = Topology::TriangleStrip;
+		let over = Blend::OVER;
+		let comp = |label, color: [Factor; 2], pathless: bool| Spec {
 			label,
 			layout: main_layout,
 			module: &comp_module,
 			vs: if pathless { "vs_comp_flat" } else { "vs_comp" },
 			fs: if pathless { "fs_comp_flat" } else { "fs_comp" },
 			format,
-			blend: Some(wgpu::BlendState { color, alpha: wgpu::BlendComponent::OVER }),
+			blend: Some(Blend { color, alpha: over.alpha }),
 			topology: strip,
 			samples,
 			pathless,
 		};
 		let comp_normal = comp("stencil comp normal", over.color, false);
 		let comp_pathless = comp("stencil comp pathless", over.color, true);
-		let comp_blit = PipelineDesc {
+		let comp_blit = Spec {
 			label: "stencil comp blit",
 			layout: main_layout,
 			module: &comp_module,
@@ -1182,57 +1044,31 @@ impl Raster {
 			pathless: false,
 		};
 		// Multiply: Cs*Cd + Cd*(1-as); exact when the destination is opaque.
-		let comp_multiply = comp(
-			"stencil comp multiply",
-			wgpu::BlendComponent {
-				src_factor: wgpu::BlendFactor::Dst,
-				dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-				operation:  wgpu::BlendOperation::Add,
-			},
-			false,
-		);
+		let comp_multiply =
+			comp("stencil comp multiply", [Factor::Dst, Factor::OneMinusSrcAlpha], false);
 		// Screen: Cs + Cd - Cs*Cd, exact on premultiplied values.
-		let comp_screen = comp(
-			"stencil comp screen",
-			wgpu::BlendComponent {
-				src_factor: wgpu::BlendFactor::OneMinusDst,
-				dst_factor: wgpu::BlendFactor::One,
-				operation:  wgpu::BlendOperation::Add,
-			},
-			false,
-		);
+		let comp_screen = comp("stencil comp screen", [Factor::OneMinusDst, Factor::One], false);
 		// Destination-out and plus act on alpha like on color.
-		let comp_both = |label, both: wgpu::BlendComponent| PipelineDesc {
+		let comp_both = |label, both: [Factor; 2]| Spec {
 			label,
 			layout: main_layout,
 			module: &comp_module,
 			vs: "vs_comp",
 			fs: "fs_comp",
 			format,
-			blend: Some(wgpu::BlendState { color: both, alpha: both }),
+			blend: Some(Blend::both(both)),
 			topology: strip,
 			samples,
 			pathless: false,
 		};
 		// Destination-out: Cd*(1-as).
-		let comp_knockout = comp_both("stencil comp destination-out", wgpu::BlendComponent {
-			src_factor: wgpu::BlendFactor::Zero,
-			dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-			operation:  wgpu::BlendOperation::Add,
-		});
+		let comp_knockout =
+			comp_both("stencil comp destination-out", [Factor::Zero, Factor::OneMinusSrcAlpha]);
 		// Destination-in: Cd*as, including the alpha channel.
-		let comp_mask = comp_both("stencil comp destination-in", wgpu::BlendComponent {
-			src_factor: wgpu::BlendFactor::Zero,
-			dst_factor: wgpu::BlendFactor::SrcAlpha,
-			operation:  wgpu::BlendOperation::Add,
-		});
+		let comp_mask = comp_both("stencil comp destination-in", [Factor::Zero, Factor::SrcAlpha]);
 		// Plus: Cs + Cd (the unorm target clamps).
-		let comp_plus = comp_both("stencil comp plus", wgpu::BlendComponent {
-			src_factor: wgpu::BlendFactor::One,
-			dst_factor: wgpu::BlendFactor::One,
-			operation:  wgpu::BlendOperation::Add,
-		});
-		let prim = |pathless| PipelineDesc {
+		let comp_plus = comp_both("stencil comp plus", [Factor::One, Factor::One]);
+		let prim = |pathless| Spec {
 			label: if pathless {
 				"stencil prim pathless"
 			} else {
@@ -1250,7 +1086,7 @@ impl Raster {
 		};
 		let prim_pathless = prim(true);
 		let prim = prim(false);
-		let simple = |label, vs, fs| PipelineDesc {
+		let simple = |label, vs, fs| Spec {
 			label,
 			layout: main_layout,
 			module: &prim_module,
@@ -1266,7 +1102,7 @@ impl Raster {
 		let rect = simple("stencil rect", "vs_prim", "fs_rect");
 		let fill = simple("stencil fill", "vs_fill", "fs_fill");
 		let shadow = simple("stencil shadow", "vs_prim", "fs_shadow");
-		let filter = PipelineDesc {
+		let filter = Spec {
 			label: "stencil filter",
 			layout: filter_layout,
 			module: filter_module,
@@ -1274,10 +1110,30 @@ impl Raster {
 			fs: "fs_filter",
 			format,
 			blend: None,
-			topology: wgpu::PrimitiveTopology::TriangleList,
+			topology: Topology::Triangles,
 			samples,
 			pathless: false,
 		};
+		// Built at once where the API compiles them on the CPU: Direct3D
+		// takes seconds for these large shaders, and one after another on the
+		// main thread they held back a window's first frame by their sum.
+		let specs = [
+			prim,
+			prim_pathless,
+			comp_pathless,
+			comp_blit,
+			text,
+			rect,
+			fill,
+			shadow,
+			comp_normal,
+			comp_multiply,
+			comp_screen,
+			comp_knockout,
+			comp_mask,
+			comp_plus,
+			filter,
+		];
 		let [
 			prim,
 			prim_pathless,
@@ -1294,23 +1150,7 @@ impl Raster {
 			comp_mask,
 			comp_plus,
 			filter,
-		] = pipelines(device, [
-			prim,
-			prim_pathless,
-			comp_pathless,
-			comp_blit,
-			text,
-			rect,
-			fill,
-			shadow,
-			comp_normal,
-			comp_multiply,
-			comp_screen,
-			comp_knockout,
-			comp_mask,
-			comp_plus,
-			filter,
-		]);
+		] = device.pipelines(specs.each_ref().map(Spec::desc));
 		let mut raster = Self {
 			format,
 			samples,
@@ -1338,25 +1178,26 @@ impl Raster {
 	/// Builds the primitive pipelines of the paint kinds registered since
 	/// the last call: the uber-shader with the kind's `paint_main`, without
 	/// the pathless specialization (any primitive may take the paint).
-	fn sync_paints(&mut self, device: &wgpu::Device, main_layout: &wgpu::PipelineLayout) {
+	fn sync_paints(&mut self, device: &gpu::Device, main_layout: &gpu::Layout) {
 		for (label, wgsl) in crate::custom::paints_from(self.paints.len()) {
 			let module = sampled_shader(device, label, &format!("{PRIM_SOURCE}{wgsl}"), self.samples);
-			self.paints.push(pipeline(device, &PipelineDesc {
+			let spec = Spec {
 				label,
 				layout: main_layout,
 				module: &module,
 				vs: "vs_prim",
 				fs: "fs_prim",
 				format: self.format,
-				blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-				topology: wgpu::PrimitiveTopology::TriangleStrip,
+				blend: Some(Blend::OVER),
+				topology: Topology::TriangleStrip,
 				samples: self.samples,
 				pathless: false,
-			}));
+			};
+			self.paints.push(device.pipeline(&spec.desc()));
 		}
 	}
 
-	pub(crate) fn pipeline(&self, p: Pipe) -> &wgpu::RenderPipeline {
+	pub(crate) fn pipeline(&self, p: Pipe) -> &gpu::Pipeline {
 		match p {
 			Pipe::Prim => &self.prim,
 			Pipe::PrimPathless => &self.prim_pathless,
@@ -1377,71 +1218,29 @@ impl Raster {
 	}
 }
 
-/// The features of `format` on `gpu`'s device: the adapter's own where the
-/// device took them, else WebGPU's guarantees.
-fn format_flags(gpu: &Gpu, format: wgpu::TextureFormat) -> wgpu::TextureFormatFeatureFlags {
-	let features = gpu.device.features();
-	if features.contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES) {
-		gpu.adapter.get_texture_format_features(format).flags
-	} else {
-		format.guaranteed_format_features(features).flags
-	}
-}
-
-/// Whether a `samples`-sample attachment of `format` resolves on `gpu`
-/// (always, single-sampled).
-fn resolves(gpu: &Gpu, format: wgpu::TextureFormat, samples: u32) -> bool {
-	let flags = format_flags(gpu, format);
-	samples == 1
-		|| (flags.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE)
-			&& flags.sample_count_supported(samples))
+/// Whether a `samples`-sample color attachment resolves on `gpu` (always,
+/// single-sampled): what [`Caps::samples`] says holds for every color
+/// format a frame draws into, a drawable's included.
+fn resolves(gpu: &Gpu, samples: u32) -> bool {
+	samples == 1 || gpu.device.caps().samples & (1 << samples) != 0
 }
 
 /// The largest MSAA sample count up to `wanted` that [`TARGET_FORMAT`]
 /// targets support on `gpu`, with per-sample shading (1 without it).
 fn supported_samples(gpu: &Gpu, wanted: u32) -> u32 {
-	let shading = gpu
-		.adapter
-		.get_downlevel_capabilities()
-		.flags
-		.contains(wgpu::DownlevelFlags::MULTISAMPLED_SHADING);
-	let flags = format_flags(gpu, TARGET_FORMAT);
-	if !shading || !flags.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE) {
-		return 1;
-	}
-	[8, 4, 2]
-		.into_iter()
-		.find(|&n| n <= wanted && flags.sample_count_supported(n))
-		.unwrap_or(1)
+	Caps::samples_up_to(gpu.device.caps().samples, wanted)
 }
 
-/// A `w x h` render target with its sampling bind group (`layout`).
-pub fn create_target(
-	device: &wgpu::Device,
-	layout: &wgpu::BindGroupLayout,
-	w: u32,
-	h: u32,
-) -> Target {
-	let texture = device.create_texture(&wgpu::TextureDescriptor {
-		label:           Some("stencil target"),
-		size:            wgpu::Extent3d {
-			width:                 w,
-			height:                h,
-			depth_or_array_layers: 1,
-		},
-		mip_level_count: 1,
-		sample_count:    1,
-		dimension:       wgpu::TextureDimension::D2,
-		format:          TARGET_FORMAT,
-		usage:           wgpu::TextureUsages::RENDER_ATTACHMENT
-			| wgpu::TextureUsages::TEXTURE_BINDING
-			| wgpu::TextureUsages::COPY_SRC
-			| wgpu::TextureUsages::COPY_DST,
-		view_formats:    &[],
-	});
-	let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-	let bind = tex_bind(device, layout, &view);
-	Target { texture, view, bind, w, h, busy: false, named: 0, used: 0 }
+/// A `w x h` render target with the bindings that sample it.
+pub fn create_target(device: &gpu::Device, pipes: &Pipelines, w: u32, h: u32) -> Target {
+	let texture = device.texture(&TextureDesc::new(
+		"stencil target",
+		TARGET_FORMAT,
+		[w, h],
+		Uses::TARGET | Uses::SAMPLED | Uses::COPY_SRC | Uses::COPY_DST,
+	));
+	let bind = pipes.texture_bind(device, &texture);
+	Target { texture, bind, w, h, busy: false, named: 0, used: 0 }
 }
 
 /// `scale` when it is a usable device scale, else 1.
@@ -1466,10 +1265,6 @@ struct Frame<'a, 'g> {
 	stamp:   Option<&'a Stamp>,
 	/// Who composites the fragments the scene references at its top level.
 	compose: Compose,
-	/// The courier may finish the fragment canvases' encoder while `canvas`
-	/// plans ([`Fragments::finish_early`]); off when the frame is submitted
-	/// as it is drawn, its passes and the drawable's in one command buffer.
-	early:   bool,
 }
 
 /// Starts a frame and plans `frame.scene` into `canvas`: the serial prepass
@@ -1490,7 +1285,7 @@ fn plan_into(
 	gpu: &Gpu,
 	frame: Frame<'_, '_>,
 ) -> (Rendered, FragViews) {
-	let Frame { scene, glyphs, px, scale, clear, stamp, compose, early } = frame;
+	let Frame { scene, glyphs, px, scale, clear, stamp, compose } = frame;
 	let shared = shared_mut(sh);
 	shared.begin_frame();
 	shared.path_store.begin_frame(&gpu.device);
@@ -1508,10 +1303,6 @@ fn plan_into(
 	drop(span);
 	let start = web_time::Instant::now();
 	let mut rendered = fragments.render(sh, gpu, &schedule, stamp);
-	// Their passes are finished beside this thread while `canvas` plans.
-	if early {
-		fragments.finish_early(&mut rendered);
-	}
 	let fragments_ms = ms_since(start);
 	rendered.pieces = schedule.pieces().map(<[Piece]>::to_vec);
 	fragments.recycle(schedule);
@@ -1566,29 +1357,20 @@ impl Shared {
 			tracing::trace_span!("upload_image", width = image.width, height = image.height).entered();
 		let bpp = image.format.bytes_per_pixel();
 		let format = match image.format {
-			ImageFormat::Rgba8Premul => wgpu::TextureFormat::Rgba8Unorm,
-			ImageFormat::A8 => wgpu::TextureFormat::R8Unorm,
+			ImageFormat::Rgba8Premul => Format::Rgba8,
+			ImageFormat::A8 => Format::R8,
 		};
 		let w = image.width.clamp(1, self.max_dim);
 		let h = image.height.clamp(1, self.max_dim);
 		let mut entry = self.free_images.take([w, h], format).unwrap_or_else(|| {
-			let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-				label: Some("stencil image"),
-				size: wgpu::Extent3d {
-					width:                 w,
-					height:                h,
-					depth_or_array_layers: 1,
-				},
-				mip_level_count: 1,
-				sample_count: 1,
-				dimension: wgpu::TextureDimension::D2,
+			let texture = gpu.device.texture(&TextureDesc::new(
+				"stencil image",
 				format,
-				usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-				view_formats: &[],
-			});
-			let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-			let bind = tex_bind(&gpu.device, &self.pipes.tex_layout, &view);
-			ImageEntry { texture, view, bind, a8: false, size: [w, h], format, version: 0 }
+				[w, h],
+				Uses::SAMPLED | Uses::COPY_DST,
+			));
+			let bind = self.pipes.texture_bind(&gpu.device, &texture);
+			ImageEntry { texture, bind, a8: false, size: [w, h], format, version: 0 }
 		});
 		entry.a8 = image.format == ImageFormat::A8;
 		let row = w as usize * bpp;
@@ -1610,24 +1392,10 @@ impl Shared {
 			}
 			Cow::Owned(bytes)
 		};
-		gpu.queue.write_texture(
-			wgpu::TexelCopyTextureInfo {
-				texture:   &entry.texture,
-				mip_level: 0,
-				origin:    wgpu::Origin3d::ZERO,
-				aspect:    wgpu::TextureAspect::All,
-			},
+		gpu.device.write_texture(
+			&entry.texture,
+			&TextureWrite { at: [0, 0], size: [w, h], layer: 0, mip: 0, stride: row as u32 },
 			&bytes,
-			wgpu::TexelCopyBufferLayout {
-				offset:         0,
-				bytes_per_row:  Some(row as u32),
-				rows_per_image: Some(h),
-			},
-			wgpu::Extent3d {
-				width:                 w,
-				height:                h,
-				depth_or_array_layers: 1,
-			},
 		);
 		let id = self.next_image;
 		self.next_image += 1;
@@ -1648,7 +1416,7 @@ impl Shared {
 		let Some(entry) = self.images.get_mut(&id.0) else {
 			return;
 		};
-		let bpp = entry.format.block_copy_size(None).unwrap_or(4) as usize;
+		let bpp = entry.format.texel_bytes() as usize;
 		let r = region.clip_to(entry.size, bpp, pixels.len(), stride);
 		let Ok(bytes_per_row) = u32::try_from(stride) else {
 			return;
@@ -1659,24 +1427,16 @@ impl Shared {
 		let _span =
 			tracing::trace_span!("update_image", width = r.width, height = r.height).entered();
 		let len = (r.height as usize - 1) * stride + r.width as usize * bpp;
-		gpu.queue.write_texture(
-			wgpu::TexelCopyTextureInfo {
-				texture:   &entry.texture,
-				mip_level: 0,
-				origin:    wgpu::Origin3d { x: r.x, y: r.y, z: 0 },
-				aspect:    wgpu::TextureAspect::All,
+		gpu.device.write_texture(
+			&entry.texture,
+			&TextureWrite {
+				at:     [r.x, r.y],
+				size:   [r.width, r.height],
+				layer:  0,
+				mip:    0,
+				stride: bytes_per_row,
 			},
 			&pixels[..len],
-			wgpu::TexelCopyBufferLayout {
-				offset:         0,
-				bytes_per_row:  Some(bytes_per_row),
-				rows_per_image: Some(r.height),
-			},
-			wgpu::Extent3d {
-				width:                 r.width,
-				height:                r.height,
-				depth_or_array_layers: 1,
-			},
 		);
 		entry.version += 1;
 		self.image_epoch = self.image_epoch.wrapping_add(1);
@@ -1684,19 +1444,12 @@ impl Shared {
 
 	/// Registers `texture` (a `size` [`TARGET_FORMAT`] texture) as an image;
 	/// returns its id.
-	fn insert_texture(
-		&mut self,
-		device: &wgpu::Device,
-		texture: wgpu::Texture,
-		size: [u32; 2],
-	) -> u64 {
-		let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-		let bind = tex_bind(device, &self.pipes.tex_layout, &view);
+	fn insert_texture(&mut self, device: &gpu::Device, texture: gpu::Texture, size: [u32; 2]) -> u64 {
+		let bind = self.pipes.texture_bind(device, &texture);
 		let id = self.next_image;
 		self.next_image += 1;
 		self.images.insert(id, ImageEntry {
 			texture,
-			view,
 			bind,
 			a8: false,
 			size,
@@ -1709,25 +1462,15 @@ impl Shared {
 	/// Inserts a `size` image that a GPU render draws into (a render node's
 	/// or SVG noise: render target and sampled like an upload); returns its
 	/// id.
-	pub(crate) fn insert_render_image(&mut self, device: &wgpu::Device, [w, h]: [u32; 2]) -> u64 {
-		let texture = device.create_texture(&wgpu::TextureDescriptor {
-			label:           Some("stencil render image"),
-			size:            wgpu::Extent3d {
-				width:                 w,
-				height:                h,
-				depth_or_array_layers: 1,
-			},
-			mip_level_count: 1,
-			sample_count:    1,
-			dimension:       wgpu::TextureDimension::D2,
-			format:          TARGET_FORMAT,
-			// Copy destination too: like any image, it may be handed to
-			// `upload_image` for reuse.
-			usage:           wgpu::TextureUsages::RENDER_ATTACHMENT
-				| wgpu::TextureUsages::TEXTURE_BINDING
-				| wgpu::TextureUsages::COPY_DST,
-			view_formats:    &[],
-		});
+	pub(crate) fn insert_render_image(&mut self, device: &gpu::Device, [w, h]: [u32; 2]) -> u64 {
+		// Copy destination too: like any image, it may be handed to
+		// `upload_image` for reuse.
+		let texture = device.texture(&TextureDesc::new(
+			"stencil render image",
+			TARGET_FORMAT,
+			[w, h],
+			Uses::TARGET | Uses::SAMPLED | Uses::COPY_DST,
+		));
 		self.insert_texture(device, texture, [w, h])
 	}
 
@@ -1800,19 +1543,15 @@ impl Renderer {
 	pub fn with_atlas_geometry(gpu: &Gpu, geometry: AtlasGeometry) -> Self {
 		let device = &gpu.device;
 		let pipes = gpu.pipelines();
-		let info = gpu.adapter.get_info();
-		let min_layers = if info.backend == wgpu::Backend::Gl {
-			2
-		} else {
-			1
-		};
-		let atlas = Atlas::new(device, geometry, min_layers);
-		let dummy = create_target(device, &pipes.tex_layout, 1, 1);
-		let split = splits_frame_data(gpu, &info);
+		let atlas = Atlas::new(device, geometry);
+		let dummy = create_target(device, &pipes, 1, 1);
+		// What lacks a texture samples it: a new texture holds anything.
+		let texel = TextureWrite { at: [0, 0], size: [1, 1], layer: 0, mip: 0, stride: 4 };
+		device.write_texture(&dummy.texture, &texel, &[0; 4]);
+		let split = splits_frame_data(gpu);
 		if split {
-			tracing::info!("splitting per-frame data into a buffer per binding for this adapter");
+			tracing::info!("splitting per-frame data into a stream per binding for this adapter");
 		}
-		let direct = !split && writes_frame_data(gpu);
 		let sh = Shared {
 			recycler: Recycler::default(),
 			pipes,
@@ -1835,11 +1574,10 @@ impl Renderer {
 			#[cfg(feature = "custom-gpu")]
 			drawn: FxHashMap::default(),
 			frame: 0,
-			max_dim: device.limits().max_texture_dimension_2d,
+			max_dim: device.caps().max_texture_size,
 			edge: 1.0,
 			pixel_edge: 1.0,
 			split,
-			direct,
 		};
 		let root = Canvas::new(device);
 		Self {
@@ -1975,9 +1713,9 @@ impl Renderer {
 
 	/// Collects GPU times of frames that finished since the last frame (after
 	/// waiting on the GPU, to have the latest frame's).
-	pub fn poll_gpu_timing(&mut self, gpu: &Gpu) {
+	pub fn poll_gpu_timing(&mut self) {
 		if let Some(timer) = &mut self.gpu_timer {
-			timer.collect(gpu);
+			timer.collect();
 		}
 	}
 
@@ -2167,7 +1905,7 @@ impl Renderer {
 		let Some(placement) = Placement::of(surface) else {
 			return false;
 		};
-		self.draw_frame(gpu, placement, scene, glyphs, scale, clear, Compose::Present, true);
+		self.draw_frame(gpu, placement, scene, glyphs, scale, clear, Compose::Present);
 		true
 	}
 
@@ -2180,9 +1918,6 @@ impl Renderer {
 	/// attachment it resolves there. macOS keeps the retained root, whose
 	/// present pass composites the fragments the scene hoists. Use
 	/// [`Self::draw`] if presentation must wait.
-	///
-	/// # Errors
-	/// [`Error::SurfaceTexture`] if acquiring the drawable fails validation.
 	pub fn render_surface(
 		&mut self,
 		gpu: &Gpu,
@@ -2191,26 +1926,22 @@ impl Renderer {
 		glyphs: &mut dyn GlyphSource,
 		scale: f32,
 		clear: Rgba,
-	) -> Result<Presented, Error> {
+	) -> Presented {
 		self.drop_drawn(gpu);
 		let Some(placement) = Placement::of(surface) else {
-			return Ok(Presented::Hidden);
+			return Presented::Hidden;
 		};
 		let compose = if cfg!(target_os = "macos") {
 			Compose::Present
 		} else {
 			placement.immediate(gpu, self.samples(), clear)
 		};
-		self.draw_frame(gpu, placement, scene, glyphs, scale, clear, compose, false);
+		self.draw_frame(gpu, placement, scene, glyphs, scale, clear, compose);
 		self.present(gpu, surface)
 	}
 
 	/// Acquires a drawable for the frame just drawn, encodes its final pass
 	/// and presents it ([`Presented::Shown`]).
-	///
-	/// # Errors
-	/// [`Error::SurfaceTexture`] when acquiring failed validation; the frame
-	/// is dropped.
 	///
 	/// A frame that changed no pixel of the window's canvas since the frame last
 	/// shown, at the same size, place, format, alpha mode and clear color, needs
@@ -2228,19 +1959,18 @@ impl Renderer {
 	///
 	/// On Android and macOS the frame is shown ahead ([`SHOW_AHEAD`]),
 	/// unless it presents inside its Core Animation transaction: its passes
-	/// go to the renderer's courier thread in one command
-	/// buffer, which finishes and submits it and presents the drawable,
-	/// while this returns [`Presented::Shown`] at once. The frame ends
-	/// (its canvases' targets go back to their pools, their frame buffers
-	/// map again) when whatever this renderer does next that plans,
-	/// submits or writes waits for that: the next [`Self::draw`] or
+	/// go to the renderer's courier thread, which submits them and presents
+	/// the drawable with them, while this returns [`Presented::Shown`] at
+	/// once. The frame ends (its canvases' targets go back to their pools)
+	/// when whatever this renderer does next that plans, submits or writes
+	/// waits for that: the next [`Self::draw`] or
 	/// present, an upload, a side render. So does the surface before it
 	/// hands out another drawable, reconfigures or drops. Until then the
 	/// caller's thread is free: the next frame's style, layout and paint
 	/// run beside the present, and only a GPU more than a frame behind
 	/// holds them up. A window's first frames, drawn under its setup's
 	/// error scopes, are presented here.
-	pub fn present(&mut self, gpu: &Gpu, surface: &mut Surface) -> Result<Presented, Error> {
+	pub fn present(&mut self, gpu: &Gpu, surface: &mut Surface) -> Presented {
 		// The final pass follows the work submitted ahead and the previous frame.
 		self.finish_shown();
 		let placement = Placement::of(surface);
@@ -2250,12 +1980,12 @@ impl Renderer {
 			Presented::Hidden
 		};
 		let Some(mut drawn) = self.drawn.take() else {
-			return Ok(skip);
+			return skip;
 		};
 		// A side render since the draw may have changed the retained pieces.
 		if placement != Some(drawn.placement) || !self.pieces_hold(&drawn) {
 			self.submit_and_end(gpu, &mut drawn);
-			return Ok(skip);
+			return skip;
 		}
 		let screen = Screen {
 			version:    drawn.version,
@@ -2270,12 +2000,11 @@ impl Renderer {
 			t.present_ms = 0.0;
 			t.unchanged = true;
 			self.submit_and_end(gpu, &mut drawn);
-			return Ok(Presented::Shown);
+			return Presented::Shown;
 		}
 		if drawn.shown {
-			self.submit_work(gpu, &mut drawn);
-			self.end_window_frame();
-			return Ok(Presented::Late);
+			self.submit_and_end(gpu, &mut drawn);
+			return Presented::Late;
 		}
 		// Until this present shows, the screen may hold anything.
 		self.screen = None;
@@ -2284,35 +2013,24 @@ impl Renderer {
 		let acquired = surface.acquire(gpu);
 		drop(span);
 		self.root.timings.acquire_ms = ms_since(start);
-		let frame = match acquired {
-			Ok(Acquired::Texture(frame)) => frame,
-			Ok(Acquired::Skip(skip)) => {
+		let drawable = match acquired {
+			Acquired::Drawable(drawable) => drawable,
+			Acquired::Skip(skip) => {
 				self.submit_and_end(gpu, &mut drawn);
-				return Ok(skip);
-			},
-			Err(err) => {
-				self.submit_and_end(gpu, &mut drawn);
-				return Err(err);
+				return skip;
 			},
 		};
-		let view = frame
-			.texture
-			.create_view(&wgpu::TextureViewDescriptor::default());
 		#[cfg(not(target_arch = "wasm32"))]
 		if self.shows_ahead(surface) {
-			self.show_frame(gpu, surface, frame, &view, drawn);
+			self.show_frame(gpu, surface, drawable, drawn);
 			self.screen = Some(screen);
-			return Ok(Presented::Shown);
+			return Presented::Shown;
 		}
-		self.submit_frame(gpu, &view, drawn);
-		let start = web_time::Instant::now();
-		let span = tracing::trace_span!("present").entered();
-		gpu.queue.present(frame);
-		drop(span);
+		let target = drawable.texture().clone();
+		self.submit_frame(gpu, &target, drawn, Some(drawable));
 		self.screen = Some(screen);
-		self.root.timings.present_ms = ms_since(start);
 		self.end_window_frame();
-		Ok(Presented::Shown)
+		Presented::Shown
 	}
 
 	/// Makes the next [`Self::present`] show its frame even when it changed
@@ -2338,51 +2056,38 @@ impl Renderer {
 		})
 	}
 
-	/// Submits the passes `drawn` still holds, without drawing into a drawable;
-	/// false when there was nothing to submit. With mapped frame data (direct
-	/// writes, no staging belt to recall on submit), a frame whose canvases
-	/// recorded nothing submits nothing: its encoder is dropped.
-	fn submit_work(&mut self, gpu: &Gpu, drawn: &mut Drawn) -> bool {
-		let Some(Work { rendered, encoder, passes }) = drawn.work.take() else {
-			return false;
-		};
-		if self.sh.direct && passes == 0 && rendered.is_empty() && self.root.encodes_nothing() {
-			drop(encoder);
-			return false;
+	/// Submits the passes `drawn` still holds, without drawing into a
+	/// drawable. A frame whose canvases recorded nothing submits nothing: a
+	/// recorder holding no command reaches no GPU.
+	fn submit_work(gpu: &Gpu, drawn: &mut Drawn) {
+		if let Some(Work { rendered, commands }) = drawn.work.take() {
+			rendered.submit(&gpu.device, commands, None);
 		}
-		self.fragments.submit(&gpu.queue, rendered, encoder, passes, false);
-		true
 	}
 
 	/// [`Self::submit_work`] for a frame that ends without a present, then
-	/// ends it. When nothing was submitted, polls the device: the frame
-	/// buffers mapped again at its end ([`Self::end_window_frame`]) hear so
-	/// without waiting for the next submission, and the next frame writes
-	/// into them instead of new ones.
+	/// ends it.
 	fn submit_and_end(&mut self, gpu: &Gpu, drawn: &mut Drawn) {
-		let submitted = self.submit_work(gpu, drawn);
+		Self::submit_work(gpu, drawn);
 		self.end_window_frame();
-		if !submitted {
-			let _ = gpu.device.poll(wgpu::PollType::Poll);
-		}
 	}
 
 	/// Submits the passes of the frame [`Self::draw`] drew now, for a frame that
 	/// waits for a drawable: the GPU renders it meanwhile, and its copy goes in
-	/// a command buffer of its own at [`Self::present`]. The renderer's
-	/// courier thread finishes and submits them beside the caller, so this
-	/// returns at once; whatever this renderer submits or writes next
-	/// waits for them first and so still follows them. A frame presented as it
-	/// is drawn ([`Self::render_surface`], or [`Self::present`] right after
+	/// a recorder of its own at [`Self::present`]. The renderer's courier
+	/// thread submits them beside the caller, so this returns at once;
+	/// whatever this renderer submits or writes next waits for them first
+	/// and so still follows them. A frame presented as it is drawn
+	/// ([`Self::render_surface`], or [`Self::present`] right after
 	/// [`Self::draw`]) skips it: its passes and the copy go out in one
 	/// submission.
 	pub fn submit_drawn(&mut self, gpu: &Gpu) {
 		if let Some(drawn) = &mut self.drawn
-			&& let Some(Work { rendered, encoder, passes }) = drawn.work.take()
+			&& let Some(Work { rendered, commands }) = drawn.work.take()
 		{
 			self
 				.fragments
-				.submit_ahead(&gpu.queue, rendered, encoder, passes);
+				.submit_ahead(&gpu.device, rendered, commands);
 		}
 	}
 
@@ -2403,7 +2108,7 @@ impl Renderer {
 	/// Returns once the window frame the courier is showing
 	/// ([`Self::show_frame`]) is presented (as [`Fragments::land`], which
 	/// it calls, for the passes submitted ahead) and ends that frame: its
-	/// GPU timer slot maps and its canvases end theirs, as after a present
+	/// GPU timer lap runs and its canvases end theirs, as after a present
 	/// on this thread. Every entry that plans, submits or writes calls it
 	/// first, so a frame still ends before the next one is planned; what
 	/// only keeps the renderer's books between frames (slots, published and
@@ -2430,9 +2135,9 @@ impl Renderer {
 	fn settle(&mut self, gpu: &Gpu) {
 		self.finish_shown();
 		if let Some(drawn) = &mut self.drawn
-			&& let Some(Work { rendered, encoder, passes }) = drawn.work.take()
+			&& let Some(Work { rendered, commands }) = drawn.work.take()
 		{
-			self.fragments.submit(&gpu.queue, rendered, encoder, passes, false);
+			rendered.submit(&gpu.device, commands, None);
 		}
 	}
 
@@ -2465,51 +2170,40 @@ impl Renderer {
 	) {
 		let (w, h) = (width_px.clamp(1, self.sh.max_dim), height_px.clamp(1, self.sh.max_dim));
 		let _span = tracing::trace_span!("render_offscreen", width = w, height = h).entered();
-		let format = wgpu::TextureFormat::Bgra8Unorm;
-		let view = self.offscreen_view(&gpu.device, [w, h], format);
+		let format = Format::Bgra8;
+		let target = self.offscreen_target(&gpu.device, [w, h], format);
 		self.drop_drawn(gpu);
 		self.root.timings.acquire_ms = 0.0;
-		let placement = Placement { size: [w, h], origin: None, format, alpha: None };
-		self.draw_frame(gpu, placement, scene, glyphs, scale, clear, Compose::Present, true);
+		let placement = Placement { size: [w, h], origin: None, format, opaque: None };
+		self.draw_frame(gpu, placement, scene, glyphs, scale, clear, Compose::Present);
 		if let Some(drawn) = self.drawn.take() {
-			self.submit_frame(gpu, &view, drawn);
+			self.submit_frame(gpu, &target, drawn, None);
 		}
 		self.root.timings.present_ms = 0.0;
 		self.end_window_frame();
 	}
 
 	/// A renderable stand-in for the swapchain, with readback for tests.
-	fn offscreen_view(
+	fn offscreen_target(
 		&mut self,
-		device: &wgpu::Device,
+		device: &gpu::Device,
 		[w, h]: [u32; 2],
-		format: wgpu::TextureFormat,
-	) -> wgpu::TextureView {
-		let stale = self
-			.offscreen
-			.as_ref()
-			.is_none_or(|t| t.width() != w || t.height() != h || t.format() != format);
-		if stale {
-			self.offscreen = Some(device.create_texture(&wgpu::TextureDescriptor {
-				label: Some("stencil offscreen frame"),
-				size: wgpu::Extent3d {
-					width:                 w,
-					height:                h,
-					depth_or_array_layers: 1,
-				},
-				mip_level_count: 1,
-				sample_count: 1,
-				dimension: wgpu::TextureDimension::D2,
-				format,
-				usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-				view_formats: &[],
-			}));
-		}
+		format: Format,
+	) -> gpu::Texture {
 		self
 			.offscreen
-			.as_ref()
-			.expect("offscreen target allocated")
-			.create_view(&Default::default())
+			.take_if(|t| t.size() != [w, h] || t.format() != format);
+		self
+			.offscreen
+			.get_or_insert_with(|| {
+				device.texture(&TextureDesc::new(
+					"stencil offscreen frame",
+					format,
+					[w, h],
+					Uses::TARGET | Uses::COPY_SRC,
+				))
+			})
+			.clone()
 	}
 
 	/// The texels the last [`Self::render_offscreen`] frame left in its
@@ -2520,47 +2214,8 @@ impl Renderer {
 		let Some(texture) = &self.offscreen else {
 			return Vec::new();
 		};
-		let (w, h) = (texture.width(), texture.height());
-		let row = (w * 4).div_ceil(256) * 256;
-		let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-			label:              Some("stencil readback"),
-			size:               u64::from(row) * u64::from(h),
-			usage:              wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-			mapped_at_creation: false,
-		});
-		let mut encoder = gpu
-			.device
-			.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-				label: Some("stencil readback"),
-			});
-		encoder.copy_texture_to_buffer(
-			texture.as_image_copy(),
-			wgpu::TexelCopyBufferInfo {
-				buffer: &readback,
-				layout: wgpu::TexelCopyBufferLayout {
-					offset:         0,
-					bytes_per_row:  Some(row),
-					rows_per_image: Some(h),
-				},
-			},
-			wgpu::Extent3d {
-				width:                 w,
-				height:                h,
-				depth_or_array_layers: 1,
-			},
-		);
-		gpu.queue.submit([encoder.finish()]);
-		let slice = readback.slice(..);
-		slice.map_async(wgpu::MapMode::Read, |_| {});
-		let polled = gpu.device.poll(wgpu::PollType::wait_indefinitely());
-		assert!(polled.is_ok(), "the readback completes");
-		let Ok(mapped) = slice.get_mapped_range() else {
-			return Vec::new();
-		};
-		mapped
-			.chunks(row as usize)
-			.flat_map(|texels| texels[..(w * 4) as usize].iter().copied())
-			.collect()
+		let [w, h] = texture.size();
+		gpu.device.read_texture(texture, [0, 0, w, h])
 	}
 
 	/// Plans a retained window frame for tests that inspect its passes.
@@ -2584,7 +2239,6 @@ impl Renderer {
 			clear,
 			stamp,
 			compose: Compose::Present,
-			early: true,
 		})
 	}
 
@@ -2598,10 +2252,7 @@ impl Renderer {
 		out
 	}
 
-	/// Plans the window frame and encodes every pass not needing the drawable.
-	/// `early`: the courier may finish the fragment canvases' passes while the
-	/// root plans ([`Frame::early`]).
-	#[expect(clippy::too_many_arguments, reason = "one frame's full inputs")]
+	/// Plans the window frame and records every pass not needing the drawable.
 	fn draw_frame(
 		&mut self,
 		gpu: &Gpu,
@@ -2611,7 +2262,6 @@ impl Renderer {
 		scale: f32,
 		clear: Rgba,
 		compose: Compose,
-		early: bool,
 	) {
 		let Placement { size: [w, h], origin, format, .. } = placement;
 		let ms = ms_since;
@@ -2632,7 +2282,6 @@ impl Renderer {
 			clear,
 			stamp: stamp.as_ref(),
 			compose,
-			early,
 		});
 		let direct = self.root.drawable.is_some();
 		let blit_params = (!direct).then(|| {
@@ -2693,10 +2342,7 @@ impl Renderer {
 			self.frame_version += 1;
 		}
 		self.composed = composed;
-		let color = |c: Rgba| {
-			let [r, g, b, a] = c.premultiply().0.map(f64::from);
-			wgpu::Color { r, g, b, a }
-		};
+		let color = |c: Rgba| c.premultiply().0;
 		// Only under pieces: a pass that draws nothing takes no timestamp on
 		// Apple GPUs.
 		let blank = pieces.as_ref().is_some_and(|p| !p.is_empty()) && self.root.blank();
@@ -2706,18 +2352,18 @@ impl Renderer {
 		} else if origin.is_some() {
 			color(clear)
 		} else {
-			wgpu::Color::BLACK
+			[0.0, 0.0, 0.0, 1.0]
 		};
 		// A frame the screen shows already presents nothing: its root canvas
-		// encodes nothing either (the version stood), so it needs no upload.
+		// records nothing either (the version stood), so it needs no upload.
 		let screen = Screen { version: self.frame_version, placement, background };
-		let shown = placement.alpha.is_some() && self.screen == Some(screen);
+		let shown = placement.opaque.is_some() && self.screen == Some(screen);
 		// After the fragment canvases rendered on this thread: in their
-		// encoder while it is open, else (the courier is finishing it) in one
-		// of its own, submitted right after it.
-		let mut encoder = rendered.take_encoder(&gpu.device, "stencil frame");
+		// recorder while it is open, else in one of its own, submitted right
+		// after theirs.
+		let mut commands = rendered.take_commands(&gpu.device);
 		if !shown {
-			rendered.upload(&mut self.root, &self.sh, &gpu.device, &mut encoder);
+			self.root.upload(&self.sh);
 		}
 		drop(span);
 		// The fragment canvases' share is `fragments_ms` (`plan_into`).
@@ -2744,13 +2390,13 @@ impl Renderer {
 				pipes.blit_over(&gpu.device, format, samples);
 			}
 			let env = Env { sh: &self.sh, frags: &views };
-			self.root.encode(env, &mut encoder, &mut writes)
+			self.root.encode(env, &mut commands, &mut writes)
 		};
 		let passes = rendered.passes + own.passes;
 		let draws = rendered.draws + own.draws;
 		let unstamped = writes.is_some();
 		self.drawn = Some(Drawn {
-			work: Some(Work { rendered, encoder, passes: own.passes }),
+			work: Some(Work { rendered, commands }),
 			version: self.frame_version,
 			placement,
 			background,
@@ -2770,58 +2416,58 @@ impl Renderer {
 		self.root.timings.encode_ms = ms(start);
 	}
 
-	/// Records the frame's final pass into `view` and submits any pending work
-	/// with it, ending the frame's GPU timing.
-	fn submit_frame(&mut self, gpu: &Gpu, view: &wgpu::TextureView, drawn: Drawn) {
+	/// Records the frame's final pass into `target` and submits any pending
+	/// work with it, ending the frame's GPU timing, then presents `present`,
+	/// the drawable `target` is of, with that submission.
+	fn submit_frame(
+		&mut self,
+		gpu: &Gpu,
+		target: &gpu::Texture,
+		drawn: Drawn,
+		present: Option<gpu::Drawable>,
+	) {
 		let start = web_time::Instant::now();
 		let span = tracing::trace_span!("encode_present").entered();
-		let (encoder, work) = self.record_present(gpu, view, drawn);
-		// The frame's remaining passes share one command buffer, which on Metal
-		// also presents the drawable `view` shows.
-		let (rendered, passes) = work.unwrap_or_default();
-		self
-			.fragments
-			.submit(&gpu.queue, rendered, encoder, passes + 1, true);
+		let (commands, rendered) = self.record_present(gpu, target, drawn);
+		drop(span);
+		self.root.timings.encode_ms += ms_since(start);
+		let start = web_time::Instant::now();
+		let span = tracing::trace_span!("present").entered();
+		// The frame's remaining passes go out in one submission, which also
+		// presents the drawable.
+		rendered.submit(&gpu.device, commands, present);
+		drop(span);
+		self.root.timings.present_ms = ms_since(start);
 		// A frame went out whole from this thread: no setup's error scopes
 		// cover the ones that follow.
 		self.fragments.end_setup();
 		if let Some(timer) = &mut self.gpu_timer {
-			timer.submitted(gpu);
+			timer.submitted();
 		}
-		drop(span);
-		self.root.timings.encode_ms += ms_since(start);
 	}
 
-	/// [`Self::submit_frame`] and the present of `frame`, on the courier thread
+	/// [`Self::submit_frame`] on the courier thread
 	/// ([`Fragments::show_ahead`]). This thread records the final pass; the
-	/// courier finishes and submits the buffer, then presents the drawable. The
-	/// frame ends once it has ([`Self::finish_shown`]); `surface` waits for
-	/// it too. [`FrameTimings::present_ms`](crate::FrameTimings) is the
-	/// handing over and what this thread waited for the frame before.
+	/// courier submits the frame's recorders and presents `drawable` with
+	/// them. The frame ends once it has ([`Self::finish_shown`]); `surface`
+	/// waits for it too. [`FrameTimings::present_ms`](crate::FrameTimings) is
+	/// the handing over and what this thread waited for the frame before.
 	#[cfg(not(target_arch = "wasm32"))]
-	fn show_frame(
-		&mut self,
-		gpu: &Gpu,
-		surface: &Surface,
-		frame: wgpu::SurfaceTexture,
-		view: &wgpu::TextureView,
-		drawn: Drawn,
-	) {
+	fn show_frame(&mut self, gpu: &Gpu, surface: &Surface, drawable: gpu::Drawable, drawn: Drawn) {
 		let start = web_time::Instant::now();
 		let span = tracing::trace_span!("encode_present").entered();
-		// The frames that finished since the last one, read off this thread's
-		// device poll while the courier is between frames.
+		// The frames that finished since the last one.
 		if let Some(timer) = &mut self.gpu_timer {
-			timer.collect(gpu);
+			timer.collect();
 		}
-		let (encoder, work) = self.record_present(gpu, view, drawn);
-		let (rendered, passes) = work.unwrap_or_default();
+		let target = drawable.texture().clone();
+		let (commands, rendered) = self.record_present(gpu, &target, drawn);
 		drop(span);
 		self.root.timings.encode_ms += ms_since(start);
 		let start = web_time::Instant::now();
 		let shown = self
 			.fragments
-			.show_ahead(&gpu.queue, rendered, encoder, passes + 1, frame);
+			.show_ahead(&gpu.device, rendered, commands, drawable);
 		self.root.timings.present_ms = ms_since(start) + std::mem::take(&mut self.waited_ms);
 		if let Some(shown) = shown {
 			surface.showing(shown);
@@ -2831,25 +2477,24 @@ impl Renderer {
 		} else {
 			// The courier could not start: it went out here.
 			if let Some(timer) = &mut self.gpu_timer {
-				timer.submitted(gpu);
+				timer.submitted();
 			}
 			self.end_window_frame();
 		}
 	}
 
-	/// Appends the final drawable pass and GPU timestamp to the frame's
-	/// encoder, or starts one if earlier passes already went to the GPU.
+	/// Appends the final pass into `target` and the end of the frame's GPU
+	/// timing to the frame's recorder, returned with the fragment canvases'
+	/// still to submit, or starts one if its passes already went to the GPU.
 	fn record_present(
 		&mut self,
 		gpu: &Gpu,
-		view: &wgpu::TextureView,
+		target: &gpu::Texture,
 		drawn: Drawn,
-	) -> (wgpu::CommandEncoder, Option<(Rendered, u32)>) {
-		let (mut encoder, work) = if let Some(Work { rendered, encoder, passes }) = drawn.work {
-			(encoder, Some((rendered, passes)))
-		} else {
-			let desc = wgpu::CommandEncoderDescriptor { label: Some("stencil present") };
-			(gpu.device.create_command_encoder(&desc), None)
+	) -> (gpu::Commands, Rendered) {
+		let (mut commands, rendered) = match drawn.work {
+			Some(Work { rendered, commands }) => (commands, rendered),
+			None => (gpu.device.commands(), Rendered::default()),
 		};
 		let Placement { size: [w, h], origin, format, .. } = drawn.placement;
 		let samples = match drawn.root {
@@ -2857,36 +2502,30 @@ impl Renderer {
 			Root::Blit(_) => 1,
 		};
 		if samples > 1 {
-			self.multisample(gpu, view.texture(), samples);
+			self.multisample(gpu, target, samples);
 		}
 		let msaa = self
 			.multisampled
 			.as_ref()
 			.filter(|_| samples > 1)
-			.map(|m| &m.view);
-		let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-			label: Some("stencil present"),
-			timestamp_writes: self
-				.gpu_timer
-				.as_ref()
-				.and_then(|t| t.last_pass(drawn.unstamped)),
-			color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-				view:           msaa.unwrap_or(view),
-				depth_slice:    None,
-				resolve_target: msaa.map(|_| view),
-				ops:            wgpu::Operations {
-					load:  wgpu::LoadOp::Clear(drawn.background),
-					// Under MSAA only the resolved drawable is kept.
-					store: if msaa.is_some() {
-						wgpu::StoreOp::Discard
-					} else {
-						wgpu::StoreOp::Store
-					},
-				},
-			})],
-			..Default::default()
+			.map(|m| &m.texture);
+		let stamp = self
+			.gpu_timer
+			.as_ref()
+			.and_then(|t| t.last_pass(drawn.unstamped));
+		let mut pass = commands.pass(&PassDesc {
+			resolve: msaa.map(|_| target),
+			// Under MSAA only the resolved drawable is kept.
+			store: if msaa.is_some() {
+				Store::Discard
+			} else {
+				Store::Store
+			},
+			stamp,
+			..PassDesc::new("stencil present", msaa.unwrap_or(target), Load::Clear(drawn.background))
 		});
 		let (mut own, mut copies) = (0, 0);
+		let filter_bind = self.root.filter_bind();
 		match &drawn.root {
 			Root::Direct(frags) => {
 				let env = Env { sh: &self.sh, frags };
@@ -2895,15 +2534,18 @@ impl Renderer {
 			},
 			Root::Blit(params) => {
 				if let Some([left, top]) = origin {
-					pass.set_viewport(left as f32, top as f32, w as f32, h as f32, 0.0, 1.0);
-					pass.set_scissor_rect(left, top, w, h);
+					pass.viewport([left as f32, top as f32, w as f32, h as f32]);
+					pass.scissor([left, top, w, h]);
 				}
-				if let Some(params) = params {
+				// A root canvas that drew was uploaded and has a blit pipeline.
+				if let (Some(params), Some(bind), Some(blit)) =
+					(params, filter_bind, self.sh.pipes.blit.get(&format))
+				{
 					let root = self.root.frame_target.as_ref().unwrap_or(&self.sh.dummy);
-					pass.set_pipeline(&self.sh.pipes.blit[&format]);
-					pass.set_bind_group(0, self.root.filter_bind(), &[*params]);
-					pass.set_bind_group(1, &root.bind, &[]);
-					pass.set_bind_group(2, &self.sh.dummy.bind, &[]);
+					pass.pipeline(blit);
+					pass.bind(0, bind, &[*params]);
+					pass.bind(1, &root.bind, &[]);
+					pass.bind(2, &self.sh.dummy.bind, &[]);
 					pass.draw(0..3, 0..1);
 					copies += 1;
 				}
@@ -2912,14 +2554,15 @@ impl Renderer {
 		// The fragment canvases the root canvas left out, over it in paint
 		// order: texel for texel where the root canvas would have composited
 		// them.
-		if let Some(pieces) = &drawn.pieces {
-			pass.set_pipeline(&self.sh.pipes.blit_over[&(format, samples)]);
-			pass.set_bind_group(2, &self.sh.dummy.bind, &[]);
+		if let (Some(pieces), Some(bind), Some(over)) =
+			(&drawn.pieces, filter_bind, self.sh.pipes.blit_over.get(&(format, samples)))
+		{
+			pass.pipeline(over);
+			pass.bind(2, &self.sh.dummy.bind, &[]);
 			for piece in pieces {
-				let [x, y, width, height] = piece.scissor;
-				pass.set_scissor_rect(x, y, width, height);
-				pass.set_bind_group(0, self.root.filter_bind(), &[piece.params]);
-				pass.set_bind_group(1, &piece.published.bind, &[]);
+				pass.scissor(piece.scissor);
+				pass.bind(0, bind, &[piece.params]);
+				pass.bind(1, &piece.published.bind, &[]);
 				pass.draw(0..3, 0..1);
 				copies += 1;
 			}
@@ -2928,7 +2571,7 @@ impl Renderer {
 		// Metal does not stamp a pass with no draws.
 		if own + copies == 0
 			&& let Some(timer) = &mut self.gpu_timer
-			&& gpu.device.adapter_info().backend == wgpu::Backend::Metal
+			&& gpu.device.info().api == gpu::Api::Metal
 		{
 			timer.skip();
 		}
@@ -2936,41 +2579,29 @@ impl Renderer {
 		t.draws += own;
 		t.full_redraw |= matches!(drawn.root, Root::Direct(_));
 		t.passes += 1;
-		(encoder, work)
+		(commands, rendered)
 	}
 
 	/// Keeps [`Self::multisampled`] a `samples`-sample stand-in of
 	/// `drawable`, made anew when its size or format changed.
-	fn multisample(&mut self, gpu: &Gpu, drawable: &wgpu::Texture, samples: u32) {
-		let (size, format) = ([drawable.width(), drawable.height()], drawable.format());
+	fn multisample(&mut self, gpu: &Gpu, drawable: &gpu::Texture, samples: u32) {
+		let (size, format) = (drawable.size(), drawable.format());
 		let current = self.multisampled.as_ref();
 		if current.is_some_and(|m| m.size == size && m.format == format && m.samples == samples) {
 			return;
 		}
-		let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-			label: Some("stencil msaa drawable"),
-			size: wgpu::Extent3d {
-				width:                 size[0],
-				height:                size[1],
-				depth_or_array_layers: 1,
-			},
-			mip_level_count: 1,
-			sample_count: samples,
-			dimension: wgpu::TextureDimension::D2,
-			format,
-			// Cleared, drawn and resolved within one pass: tile-based GPUs need
-			// no memory for it.
-			usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TRANSIENT_ATTACHMENT,
-			view_formats: &[],
+		// Cleared, drawn and resolved within one pass: tile-based GPUs need
+		// no memory for it.
+		let texture = gpu.device.texture(&TextureDesc {
+			samples,
+			..TextureDesc::new("stencil msaa drawable", format, size, Uses::TARGET | Uses::TRANSIENT)
 		});
-		let bytes = if gpu.adapter.get_info().transient_saves_memory == Some(true) {
+		let bytes = if gpu.device.caps().transient_free {
 			0
 		} else {
-			let bpp = format.block_copy_size(None).unwrap_or(4);
-			u64::from(size[0]) * u64::from(size[1]) * u64::from(bpp) * u64::from(samples)
+			texture.bytes()
 		};
-		let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-		self.multisampled = Some(Multisampled { view, size, format, samples, bytes });
+		self.multisampled = Some(Multisampled { texture, size, format, samples, bytes });
 	}
 
 	/// Ends a window frame: returns the targets of every canvas it planned
@@ -3002,7 +2633,7 @@ impl Renderer {
 
 	/// Index of the scratch canvas of `px` device px, made (dropping the
 	/// least recently used beyond [`SCRATCH`]) when there is none.
-	fn scratch_for(&mut self, device: &wgpu::Device, px: [u32; 2]) -> usize {
+	fn scratch_for(&mut self, device: &gpu::Device, px: [u32; 2]) -> usize {
 		let frame = self.sh.frame;
 		let i = if let Some(i) = self.scratch.iter().position(|s| s.px == px) {
 			i
@@ -3030,10 +2661,9 @@ impl Renderer {
 
 	/// Starts a side render of `scene` (`px` device px at `scale`) and plans
 	/// it ([`plan_into`]) into the scratch canvas of its size; records that
-	/// canvas's passes after the fragment canvases' in their open encoder
-	/// (else a new one labeled `label`). Returns the encoder, the scratch
-	/// canvas index and the fragment canvases' work.
-	#[expect(clippy::too_many_arguments, reason = "one frame's full inputs")]
+	/// canvas's passes after the fragment canvases' in their open recorder
+	/// (else a new one). Returns the recorder, the scratch canvas index and
+	/// the fragment canvases' work.
 	fn side_render(
 		&mut self,
 		gpu: &Gpu,
@@ -3042,8 +2672,7 @@ impl Renderer {
 		px: [u32; 2],
 		scale: f32,
 		clear: Rgba,
-		label: &str,
-	) -> (wgpu::CommandEncoder, usize, Rendered) {
+	) -> (gpu::Commands, usize, Rendered) {
 		// Writes and side renders follow the drawn frame's passes, as they would
 		// once submitted.
 		self.settle(gpu);
@@ -3057,34 +2686,25 @@ impl Renderer {
 				clear,
 				stamp: None,
 				compose: Compose::Canvas,
-				early: true,
 			});
-		let mut encoder = rendered.take_encoder(&gpu.device, label);
+		let mut commands = rendered.take_commands(&gpu.device);
 		let canvas = &mut self.scratch[i].canvas;
-		rendered.upload(canvas, &self.sh, &gpu.device, &mut encoder);
+		canvas.upload(&self.sh);
 		let env = Env { sh: &self.sh, frags: &views };
-		let own = canvas.encode(env, &mut encoder, &mut None);
+		let own = canvas.encode(env, &mut commands, &mut None);
 		canvas.timings.passes = rendered.passes + own.passes;
 		canvas.timings.draws = rendered.draws + own.draws;
-		(encoder, i, rendered)
+		(commands, i, rendered)
 	}
 
-	/// Finishes and submits a side render's `encoder` after the fragment
-	/// canvases' finished buffers and ends its frame for the scratch canvas
-	/// `i` and the fragments it planned.
-	fn submit_side_render(
-		&mut self,
-		gpu: &Gpu,
-		encoder: wgpu::CommandEncoder,
-		i: usize,
-		rendered: Rendered,
-	) {
+	/// Submits a side render's `commands` after the fragment canvases' and
+	/// ends its frame for the scratch canvas `i` and the fragments it
+	/// planned.
+	fn submit_side_render(&mut self, gpu: &Gpu, commands: gpu::Commands, i: usize, rendered: Rendered) {
 		let frame = self.sh.frame;
+		rendered.submit(&gpu.device, commands, None);
 		let scratch = &mut self.scratch[i];
 		scratch.used = frame;
-		// `side_render` counted the scratch canvas's passes after theirs.
-		let own = scratch.canvas.timings.passes - rendered.passes;
-		self.fragments.submit(&gpu.queue, rendered, encoder, own, false);
 		self.sh.recycler.age(frame);
 		scratch.canvas.end_frame(&self.sh, frame);
 		let t = scratch.canvas.timings;
@@ -3113,27 +2733,24 @@ impl Renderer {
 		let w = width_px.clamp(1, self.sh.max_dim);
 		let h = height_px.clamp(1, self.sh.max_dim);
 		let _span = tracing::trace_span!("render_to_texture", width = w, height = h).entered();
-		let (mut encoder, i, rendered) =
-			self.side_render(gpu, scene, glyphs, [w, h], scale, clear, "stencil capture");
-		let size = wgpu::Extent3d {
-			width:                 w,
-			height:                h,
-			depth_or_array_layers: 1,
-		};
-		let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-			label: Some("stencil captured frame"),
-			size,
-			mip_level_count: 1,
-			sample_count: 1,
-			dimension: wgpu::TextureDimension::D2,
-			format: TARGET_FORMAT,
-			usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-			view_formats: &[],
-		});
+		let (mut commands, i, rendered) = self.side_render(gpu, scene, glyphs, [w, h], scale, clear);
+		let texture = gpu.device.texture(&TextureDesc::new(
+			"stencil captured frame",
+			TARGET_FORMAT,
+			[w, h],
+			Uses::SAMPLED | Uses::COPY_DST,
+		));
 		if let Some(frame) = self.scratch[i].canvas.frame_texture() {
-			encoder.copy_texture_to_texture(frame.as_image_copy(), texture.as_image_copy(), size);
+			commands.copy(&TextureCopy {
+				src:    frame,
+				src_at: [0, 0],
+				dst:    &texture,
+				dst_at: [0, 0],
+				size:   [w, h],
+				layers: 1,
+			});
 		}
-		self.submit_side_render(gpu, encoder, i, rendered);
+		self.submit_side_render(gpu, commands, i, rendered);
 		ImageId(shared_mut(&mut self.sh).insert_texture(&gpu.device, texture, [w, h]))
 	}
 
@@ -3155,60 +2772,18 @@ impl Renderer {
 		let w = width_px.clamp(1, self.sh.max_dim);
 		let h = height_px.clamp(1, self.sh.max_dim);
 		let _span = tracing::trace_span!("render_to_image", width = w, height = h).entered();
-		let (mut encoder, i, rendered) =
-			self.side_render(gpu, scene, glyphs, [w, h], scale, clear, "stencil offscreen");
-		let row = (w * 4).div_ceil(256) * 256;
-		let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-			label:              Some("stencil readback"),
-			size:               u64::from(row) * u64::from(h),
-			usage:              wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-			mapped_at_creation: false,
-		});
-		if let Some(frame) = self.scratch[i].canvas.frame_texture() {
-			encoder.copy_texture_to_buffer(
-				frame.as_image_copy(),
-				wgpu::TexelCopyBufferInfo {
-					buffer: &readback,
-					layout: wgpu::TexelCopyBufferLayout {
-						offset:         0,
-						bytes_per_row:  Some(row),
-						rows_per_image: Some(h),
-					},
-				},
-				wgpu::Extent3d {
-					width:                 w,
-					height:                h,
-					depth_or_array_layers: 1,
-				},
-			);
-		}
-		self.submit_side_render(gpu, encoder, i, rendered);
-		let slice = readback.slice(..);
-		let (tx, rx) = flume::unbounded();
-		slice.map_async(wgpu::MapMode::Read, move |r| {
-			let _ = tx.send(r.is_ok());
-		});
-		let readback_span = tracing::trace_span!("readback").entered();
-		if let Err(e) = gpu.device.poll(wgpu::PollType::wait_indefinitely()) {
-			tracing::warn!(error = %e, "waiting for the offscreen readback failed");
-		}
-		drop(readback_span);
+		let (commands, i, rendered) = self.side_render(gpu, scene, glyphs, [w, h], scale, clear);
+		self.submit_side_render(gpu, commands, i, rendered);
 		let mut out =
 			crate::Image { width: w, height: h, pixels: vec![Rgba8::TRANSPARENT; (w * h) as usize] };
-		if rx.recv().unwrap_or(false)
-			&& let Ok(mapped) = slice.get_mapped_range()
-		{
-			let (w, row) = (w as usize, row as usize);
-			for (dst, src) in out.pixels.chunks_exact_mut(w).zip(mapped.chunks(row)) {
-				let src = bytemuck::cast_slice::<u8, PremulRgba8>(&src[..w * 4]);
-				for (d, s) in dst.iter_mut().zip(src) {
-					*d = s.unpremultiply();
-				}
-			}
-			drop(mapped);
-			readback.unmap();
-		} else {
-			tracing::warn!(width = w, height = h, "cannot map the offscreen readback buffer");
+		let Some(frame) = self.scratch[i].canvas.frame_texture() else {
+			return out;
+		};
+		let _span = tracing::trace_span!("readback").entered();
+		let texels = gpu.device.read_texture(frame, [0, 0, w, h]);
+		let texels: &[PremulRgba8] = bytemuck::cast_slice(&texels);
+		for (pixel, texel) in out.pixels.iter_mut().zip(texels) {
+			*pixel = texel.unpremultiply();
 		}
 		out
 	}
@@ -3217,7 +2792,7 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::{Filter, Fragment, GlyphImage, GlyphKey, GpuOptions, Layer, Paint, Radii, Rect};
+	use crate::{Filter, Fragment, GlyphImage, GlyphKey, Layer, Paint, Radii, Rect};
 
 	struct NoGlyphs;
 
@@ -3230,9 +2805,6 @@ mod tests {
 	#[test]
 	fn mobile_drawables_match_retained_pixels_without_the_extra_pass() {
 		let gpu = Gpu::new().unwrap();
-		let staged =
-			Gpu::with_options(GpuOptions { direct_frame_data: Some(false), ..Default::default() })
-				.unwrap();
 		let clear = Rgba::new(0.0, 0.0, 1.0, 0.5);
 		let fill =
 			|scene: &mut Scene, rect, color| scene.fill(rect, Radii::ZERO, &Paint::Solid(color));
@@ -3276,23 +2848,23 @@ mod tests {
 			scene
 		};
 		let mut mobile = Renderer::new(&gpu);
-		let mut retained = Renderer::new(&staged);
+		let mut retained = Renderer::new(&gpu);
 		for msaa in [1, 4] {
 			let options = RenderOptions { msaa, ..RenderOptions::default() };
 			mobile.set_options(&gpu, &options);
-			retained.set_options(&staged, &options);
-			for format in [TARGET_FORMAT, wgpu::TextureFormat::Bgra8Unorm] {
+			retained.set_options(&gpu, &options);
+			for format in [TARGET_FORMAT, Format::Bgra8] {
 				let origin = [3, 5];
 				let placement =
-					Placement { size: [256, 128], origin: Some(origin), format, alpha: None };
+					Placement { size: [256, 128], origin: Some(origin), format, opaque: None };
 				let render = |renderer: &mut Renderer, gpu: &Gpu, scene: &Scene, compose| {
 					// The next swapchain image need not hold any part of the
 					// previous frame.
 					renderer.offscreen = None;
-					let view = renderer.offscreen_view(&gpu.device, [264, 140], format);
-					renderer.draw_frame(gpu, placement, scene, &mut NoGlyphs, 1.0, clear, compose, true);
+					let target = renderer.offscreen_target(&gpu.device, [264, 140], format);
+					renderer.draw_frame(gpu, placement, scene, &mut NoGlyphs, 1.0, clear, compose);
 					let drawn = renderer.drawn.take().unwrap();
-					renderer.submit_frame(gpu, &view, drawn);
+					renderer.submit_frame(gpu, &target, drawn, None);
 					renderer.end_window_frame();
 					(renderer.offscreen_texels(gpu), renderer.frame_timings())
 				};
@@ -3305,7 +2877,7 @@ mod tests {
 					let scene = scene(x, y, backdrop, placed);
 					let compose = placement.immediate(&gpu, mobile.samples(), clear);
 					let (pixels, direct) = render(&mut mobile, &gpu, &scene, compose);
-					let (expected, blit) = render(&mut retained, &staged, &scene, Compose::Present);
+					let (expected, blit) = render(&mut retained, &gpu, &scene, Compose::Present);
 					assert_eq!(pixels.len(), 264 * 140 * 4);
 					let diff = pixels
 						.iter()
@@ -3327,10 +2899,6 @@ mod tests {
 					"msaa {msaa}, {format:?}: a fragment that only places others needs no canvas"
 				);
 			}
-		}
-		if writes_frame_data(&gpu) {
-			assert_eq!(mobile.memory(0).root.staging, 0, "mapped uploads need no staging");
-			assert!(retained.memory(0).root.staging > 0, "the staged reference used a belt");
 		}
 	}
 

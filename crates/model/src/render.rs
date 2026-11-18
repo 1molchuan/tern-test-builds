@@ -12,7 +12,8 @@
 //! buffer), the node frames (an RGBA32F texture the vertex stage reads, four
 //! texels per node: vertex-stage storage buffers are missing on GL backends)
 //! and the backdrop's resources. Material and vertex edits go into the
-//! model's buffers when a new state version renders.
+//! model's buffers when a new state version renders. All of it draws with
+//! gfx's own GPU layer ([`stencil_gfx::gpu`]).
 //!
 //! A node uploads while its canvas plans ([`RenderNode::prepare`]: the
 //! model's resources, the state's edits, the render's uniforms and its
@@ -30,8 +31,14 @@ use bytemuck::Zeroable;
 use glam::{Mat3, Mat4, Vec3};
 use parking_lot::Mutex;
 use rustc_hash::{FxHashMap, FxHasher};
-use stencil_gfx::{ImageData, NodeEncode, NodeState, NodeUpload, Radii, Rect, RenderNode, Scene};
-use wgpu::util::DeviceExt;
+use stencil_gfx::{
+	ImageData, NodeEncode, NodeState, NodeUpload, Radii, Rect, RenderNode, Scene,
+	gpu::{
+		self, Address, Attribute, Bind, Blend, BufferDesc, BufferUses, Compare, DepthState, Entry,
+		EntryKind, Filter, Format, LayoutDesc, Load, PassDesc, PipelineDesc, SamplerDesc, Stages,
+		Step, Store, TextureDesc, TextureWrite, UNIFORM_ALIGN, Uses, VertexFormat, VertexLayout,
+	},
+};
 
 use crate::model::{
 	MAX_MODEL_LIGHTS, Model, ModelAlpha, ModelBackground, ModelChannel, ModelFog, ModelLight,
@@ -39,25 +46,16 @@ use crate::model::{
 	ModelWrap, Topology,
 };
 
-/// The device a node uploads to ([`NodeUpload`]'s).
-#[derive(Clone, Copy)]
-struct Gpu<'a> {
-	adapter: &'a wgpu::Adapter,
-	device:  &'a wgpu::Device,
-	queue:   &'a wgpu::Queue,
-}
-
 /// gfx's render target format ([`NodeUpload::format`]): of renders and of
 /// model textures.
-const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+const TARGET_FORMAT: Format = Format::Rgba8;
 
 /// Depth attachment format of model renders.
-const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const DEPTH_FORMAT: Format = Format::Depth32F;
 /// MSAA samples of model renders where the GPU supports them.
 const SAMPLES: u32 = 4;
-/// Stride of one material's uniform in a model's material buffer (every
-/// adapter's uniform offset alignment divides 256).
-const MATERIAL_SLOT: u64 = (size_of::<MaterialUniform>() as u64).next_multiple_of(256);
+/// Stride of one material's uniform in a model's material buffer.
+const MATERIAL_SLOT: u64 = uniform_size::<MaterialUniform>();
 /// Frames a model's GPU data survives without being drawn while its `Arc`
 /// lives (a model scrolled away, a layer reusing its raster).
 const IDLE_FRAMES: u64 = 600;
@@ -72,6 +70,33 @@ const TEXTURE_FRAMES: u64 = 120;
 const ANISOTROPY: u16 = 16;
 /// Nodes per row of a node texture (four texels each).
 const NODE_ROW: u32 = 256;
+
+/// Bytes of a buffer holding one uniform block `T`: whole binding units.
+const fn uniform_size<T>() -> u64 {
+	(size_of::<T>() as u64).next_multiple_of(UNIFORM_ALIGN)
+}
+
+/// A buffer of `uses` holding `bytes`; one of `least` zero bytes when there
+/// are none (a model without vertices, indices or materials still binds
+/// its buffers for a backdrop).
+fn buffer(
+	device: &gpu::Device,
+	label: &str,
+	uses: BufferUses,
+	bytes: &[u8],
+	least: u64,
+) -> gpu::Buffer {
+	if bytes.is_empty() {
+		device.buffer(&BufferDesc { label, size: least, uses }, None)
+	} else {
+		device.buffer(&BufferDesc { label, size: bytes.len() as u64, uses }, Some(bytes))
+	}
+}
+
+/// An empty uniform buffer for one block `T`.
+fn uniform_buffer<T>(device: &gpu::Device, label: &str) -> gpu::Buffer {
+	device.buffer(&BufferDesc { label, size: uniform_size::<T>(), uses: BufferUses::UNIFORM }, None)
+}
 
 /// Per-render uniform (`View` in `model.wgsl`): [`ModelView`] at a device
 /// size, with the state's fog in its eye space.
@@ -235,14 +260,14 @@ fn material_uniform(m: &ModelMaterial) -> MaterialUniform {
 }
 
 /// Vertex attributes of [`ModelVertex`], per vertex or per point instance.
-const ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
-	0 => Float32x3,
-	1 => Float32x3,
-	2 => Float32x2,
-	3 => Float32x2,
-	4 => Float32x4,
-	5 => Unorm8x4,
-	6 => Uint32,
+const ATTRIBUTES: [Attribute; 7] = [
+	Attribute { location: 0, offset: 0, format: VertexFormat::F32x3 },
+	Attribute { location: 1, offset: 12, format: VertexFormat::F32x3 },
+	Attribute { location: 2, offset: 24, format: VertexFormat::F32x2 },
+	Attribute { location: 3, offset: 32, format: VertexFormat::F32x2 },
+	Attribute { location: 4, offset: 40, format: VertexFormat::F32x4 },
+	Attribute { location: 5, offset: 56, format: VertexFormat::Unorm8x4 },
+	Attribute { location: 6, offset: 60, format: VertexFormat::U32 },
 ];
 
 /// How a part's fragments meet what is drawn before them.
@@ -298,136 +323,110 @@ const fn address(wrap: ModelWrap) -> usize {
 struct ModelPipes {
 	/// MSAA samples of renders (1 where 4× is unsupported).
 	samples:         u32,
-	/// A render's view uniform, light buffer and node texture.
-	view_layout:     wgpu::BindGroupLayout,
-	material_layout: wgpu::BindGroupLayout,
-	/// A render's backdrop uniform, bands and six faces.
-	backdrop_layout: wgpu::BindGroupLayout,
+	/// A render's view uniform, light buffer and node texture
+	/// ([`VIEW_GROUP`]), then a material's uniform, maps and samplers
+	/// ([`material_group`]).
+	layout:          gpu::Layout,
+	/// A render's backdrop uniform, bands, six faces and their sampler.
+	backdrop_layout: gpu::Layout,
 	/// Trilinear, anisotropic samplers by `3 · address(u) + address(v)`.
-	samplers:        [wgpu::Sampler; 9],
+	samplers:        [gpu::Sampler; 9],
 	/// 1×1 opaque white: the texture of slots without a map.
-	white:           wgpu::TextureView,
+	white:           gpu::Texture,
 	/// In [`PIPELINES`] order.
-	pipelines:       Vec<wgpu::RenderPipeline>,
+	pipelines:       [gpu::Pipeline; 13],
 	/// The backdrop, drawn first over the whole render.
-	backdrop:        wgpu::RenderPipeline,
+	backdrop:        gpu::Pipeline,
 }
 
-/// The MSAA sample count of model renders on `gpu`: [`SAMPLES`] when both
-/// attachment formats support it and the color resolves, else 1.
-fn samples(gpu: &Gpu<'_>) -> u32 {
-	let features = gpu.device.features();
-	let flags = |format: wgpu::TextureFormat| {
-		if features.contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES) {
-			gpu.adapter.get_texture_format_features(format).flags
-		} else {
-			format.guaranteed_format_features(features).flags
-		}
-	};
-	let (color, depth) = (flags(TARGET_FORMAT), flags(DEPTH_FORMAT));
-	if color.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE)
-		&& color.sample_count_supported(SAMPLES)
-		&& depth.sample_count_supported(SAMPLES)
-	{
-		SAMPLES
-	} else {
+/// The MSAA sample count of model renders on `device`: [`SAMPLES`] when
+/// color and depth attachments both render with it and the color resolves
+/// ([`gpu::Caps::depth_samples`]: these passes shade per pixel), else 1.
+fn samples(device: &gpu::Device) -> u32 {
+	let caps = device.caps();
+	if caps.depth_samples & (1 << SAMPLES) == 0 {
 		1
+	} else {
+		SAMPLES
 	}
 }
 
+const fn uniform<T>(stages: Stages) -> Entry {
+	Entry {
+		binding: 0,
+		stages,
+		kind: EntryKind::Uniform { size: size_of::<T>() as u64, dynamic: false },
+	}
+}
+
+const fn storage(binding: u32) -> Entry {
+	Entry { binding, stages: Stages::Fragment, kind: EntryKind::Storage }
+}
+
+const fn map(binding: u32) -> Entry {
+	Entry {
+		binding,
+		stages: Stages::Fragment,
+		kind: EntryKind::Texture { array: false, filterable: true },
+	}
+}
+
+const fn sampler(binding: u32) -> Entry {
+	Entry { binding, stages: Stages::Fragment, kind: EntryKind::Sampler }
+}
+
+/// Group 0 of the model pipelines (`model.wgsl`): the view uniform, the
+/// lights and the node frames, which the vertex stage loads texel by texel.
+const VIEW_GROUP: [Entry; 3] = [uniform::<ViewUniform>(Stages::Both), storage(1), Entry {
+	binding: 2,
+	stages:  Stages::Vertex,
+	kind:    EntryKind::Texture { array: false, filterable: false },
+}];
+
+/// Group 1 of the model pipelines: a material's uniform, then a map and
+/// then a sampler per [`ModelSlot`].
+fn material_group() -> Vec<Entry> {
+	let slots = ModelSlot::ALL.len() as u32;
+	std::iter::once(uniform::<MaterialUniform>(Stages::Fragment))
+		.chain((0..slots).map(|slot| map(1 + slot)))
+		.chain((0..slots).map(|slot| sampler(10 + slot)))
+		.collect()
+}
+
+/// The backdrop pipeline's group (`background.wgsl`): its uniform, the
+/// bands, the six faces and their sampler.
+const BACKDROP_GROUP: [Entry; 9] = [
+	uniform::<BackdropUniform>(Stages::Fragment),
+	storage(1),
+	map(2),
+	map(3),
+	map(4),
+	map(5),
+	map(6),
+	map(7),
+	sampler(8),
+];
+
 impl ModelPipes {
-	fn new(gpu: &Gpu<'_>) -> Self {
+	fn new(device: &gpu::Device) -> Self {
 		let _span = tracing::debug_span!("model_pipelines").entered();
-		let device = &gpu.device;
-		let samples = samples(gpu);
-		let uniform = |binding, size: usize, visibility| wgpu::BindGroupLayoutEntry {
-			binding,
-			visibility,
-			ty: wgpu::BindingType::Buffer {
-				ty:                 wgpu::BufferBindingType::Uniform,
-				has_dynamic_offset: false,
-				min_binding_size:   wgpu::BufferSize::new(size as u64),
-			},
-			count: None,
-		};
-		let storage = |binding, size: usize| wgpu::BindGroupLayoutEntry {
-			binding,
-			visibility: wgpu::ShaderStages::FRAGMENT,
-			ty: wgpu::BindingType::Buffer {
-				ty:                 wgpu::BufferBindingType::Storage { read_only: true },
-				has_dynamic_offset: false,
-				min_binding_size:   wgpu::BufferSize::new(size as u64),
-			},
-			count: None,
-		};
-		let texture = |binding, visibility, filterable| wgpu::BindGroupLayoutEntry {
-			binding,
-			visibility,
-			ty: wgpu::BindingType::Texture {
-				sample_type:    wgpu::TextureSampleType::Float { filterable },
-				view_dimension: wgpu::TextureViewDimension::D2,
-				multisampled:   false,
-			},
-			count: None,
-		};
-		let view_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-			label:   Some("stencil model view"),
-			entries: &[
-				uniform(0, size_of::<ViewUniform>(), wgpu::ShaderStages::VERTEX_FRAGMENT),
-				storage(1, size_of::<LightUniform>()),
-				texture(2, wgpu::ShaderStages::VERTEX, false),
-			],
+		let samples = samples(device);
+		let layout = device.layout(&LayoutDesc {
+			label:  "stencil model",
+			groups: &[&VIEW_GROUP, &material_group()],
 		});
-		let mut backdrop_entries = vec![
-			uniform(0, size_of::<BackdropUniform>(), wgpu::ShaderStages::FRAGMENT),
-			storage(1, size_of::<[f32; 4]>()),
-		];
-		backdrop_entries
-			.extend((0..6).map(|face| texture(2 + face, wgpu::ShaderStages::FRAGMENT, true)));
-		backdrop_entries.push(wgpu::BindGroupLayoutEntry {
-			binding:    8,
-			visibility: wgpu::ShaderStages::FRAGMENT,
-			ty:         wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-			count:      None,
-		});
-		let backdrop_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-			label:   Some("stencil model backdrop"),
-			entries: &backdrop_entries,
-		});
-		let mut entries =
-			vec![uniform(0, size_of::<MaterialUniform>(), wgpu::ShaderStages::FRAGMENT)];
-		for slot in 0..ModelSlot::ALL.len() as u32 {
-			entries.push(texture(1 + slot, wgpu::ShaderStages::FRAGMENT, true));
-		}
-		for slot in 0..ModelSlot::ALL.len() as u32 {
-			entries.push(wgpu::BindGroupLayoutEntry {
-				binding:    10 + slot,
-				visibility: wgpu::ShaderStages::FRAGMENT,
-				ty:         wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-				count:      None,
-			});
-		}
-		let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-			label:   Some("stencil model material"),
-			entries: &entries,
-		});
-		let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-			label:              Some("stencil model"),
-			bind_group_layouts: &[Some(&view_layout), Some(&material_layout)],
-			immediate_size:     0,
-		});
-		let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-			label:  Some("stencil model"),
-			source: wgpu::ShaderSource::Wgsl(stencil_gfx::patch_wgsl(include_str!(
-				"shaders/model.wgsl"
-			))),
-		});
-		let pipeline = |&(topology, pass, cull): &(Topology, Pass, Cull)| {
+		let backdrop_layout =
+			device.layout(&LayoutDesc { label: "stencil model backdrop", groups: &[&BACKDROP_GROUP] });
+		let shader = device.shader(
+			"stencil model",
+			&stencil_gfx::patch_wgsl(include_str!("shaders/model.wgsl")),
+		);
+		let pipeline = |(topology, pass, cull): (Topology, Pass, Cull)| {
 			let coverage = pass == Pass::Coverage && samples > 1;
-			let (primitive, step_mode, vs, fs) = match topology {
+			let (primitive, step, vertex, fragment) = match topology {
 				Topology::Triangles => (
-					wgpu::PrimitiveTopology::TriangleList,
-					wgpu::VertexStepMode::Vertex,
+					gpu::Topology::Triangles,
+					Step::Vertex,
 					"vs_mesh",
 					if coverage {
 						"fs_lit_coverage"
@@ -435,122 +434,68 @@ impl ModelPipes {
 						"fs_lit"
 					},
 				),
-				Topology::Lines => (
-					wgpu::PrimitiveTopology::LineList,
-					wgpu::VertexStepMode::Vertex,
-					"vs_mesh",
-					"fs_unlit",
-				),
-				Topology::Points => (
-					wgpu::PrimitiveTopology::TriangleStrip,
-					wgpu::VertexStepMode::Instance,
-					"vs_point",
-					"fs_unlit",
-				),
+				Topology::Lines => (gpu::Topology::Lines, Step::Vertex, "vs_mesh", "fs_unlit"),
+				Topology::Points => (gpu::Topology::TriangleStrip, Step::Instance, "vs_point", "fs_unlit"),
 			};
-			device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-				label:          Some("stencil model"),
-				layout:         Some(&layout),
-				vertex:         wgpu::VertexState {
-					module:              &module,
-					entry_point:         Some(vs),
-					compilation_options: wgpu::PipelineCompilationOptions::default(),
-					buffers:             &[Some(wgpu::VertexBufferLayout {
-						array_stride: size_of::<ModelVertex>() as u64,
-						step_mode,
-						attributes: &ATTRIBUTES,
-					})],
+			(primitive, step, vertex, fragment, pass, cull, coverage)
+		};
+		let stride = size_of::<ModelVertex>() as u32;
+		let vertex = [VertexLayout { stride, step: Step::Vertex, attributes: &ATTRIBUTES }];
+		let instance = [VertexLayout { stride, step: Step::Instance, attributes: &ATTRIBUTES }];
+		let pipelines = device.pipelines(PIPELINES.map(|spec| {
+			let (topology, step, vertex_entry, fragment, pass, cull, coverage) = pipeline(spec);
+			PipelineDesc {
+				label: "stencil model",
+				layout: &layout,
+				shader: &shader,
+				vertex: vertex_entry,
+				fragment,
+				constants: &[],
+				buffers: if step == Step::Instance {
+					&instance
+				} else {
+					&vertex
 				},
+				topology,
 				// Meshes wind their fronts counterclockwise; the clip matrix
 				// keeps that on screen unless the view mirrors (then the
 				// pipelines culling front faces draw one-sided parts).
-				primitive:      wgpu::PrimitiveState {
-					topology: primitive,
-					front_face: wgpu::FrontFace::Ccw,
-					cull_mode: match cull {
-						Cull::None => None,
-						Cull::Back => Some(wgpu::Face::Back),
-						Cull::Front => Some(wgpu::Face::Front),
-					},
-					..Default::default()
+				cull: match cull {
+					Cull::None => gpu::Cull::None,
+					Cull::Back => gpu::Cull::Back,
+					Cull::Front => gpu::Cull::Front,
 				},
-				depth_stencil:  Some(wgpu::DepthStencilState {
-					format:              DEPTH_FORMAT,
-					depth_write_enabled: Some(pass != Pass::Blend),
-					depth_compare:       Some(wgpu::CompareFunction::Less),
-					stencil:             wgpu::StencilState::default(),
-					bias:                wgpu::DepthBiasState::default(),
-				}),
-				multisample:    wgpu::MultisampleState {
-					count: samples,
-					alpha_to_coverage_enabled: coverage,
-					..Default::default()
-				},
-				fragment:       Some(wgpu::FragmentState {
-					module:              &module,
-					entry_point:         Some(fs),
-					compilation_options: wgpu::PipelineCompilationOptions::default(),
-					targets:             &[Some(wgpu::ColorTargetState {
-						format:     TARGET_FORMAT,
-						blend:      Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-						write_mask: wgpu::ColorWrites::ALL,
-					})],
-				}),
-				multiview_mask: None,
-				cache:          None,
-			})
-		};
-		let pipelines = PIPELINES.iter().map(pipeline).collect();
+				format: TARGET_FORMAT,
+				blend: Some(Blend::OVER),
+				depth: Some(DepthState { compare: Compare::Less, write: pass != Pass::Blend }),
+				samples,
+				alpha_to_coverage: coverage,
+			}
+		}));
 		let backdrop = backdrop_pipeline(device, &backdrop_layout, samples);
 		let samplers = std::array::from_fn(|at| {
 			let mode = |address: usize| match address {
-				0 => wgpu::AddressMode::Repeat,
-				1 => wgpu::AddressMode::ClampToEdge,
-				_ => wgpu::AddressMode::MirrorRepeat,
+				0 => Address::Repeat,
+				1 => Address::Clamp,
+				_ => Address::Mirror,
 			};
-			device.create_sampler(&wgpu::SamplerDescriptor {
-				label: Some("stencil model map"),
-				address_mode_u: mode(at / 3),
-				address_mode_v: mode(at % 3),
-				mag_filter: wgpu::FilterMode::Linear,
-				min_filter: wgpu::FilterMode::Linear,
-				mipmap_filter: wgpu::MipmapFilterMode::Linear,
-				anisotropy_clamp: ANISOTROPY,
-				..Default::default()
+			device.sampler(&SamplerDesc {
+				label:      "stencil model map",
+				address:    [mode(at / 3), mode(at % 3)],
+				filter:     Filter::Linear,
+				mips:       Filter::Linear,
+				anisotropy: ANISOTROPY,
 			})
 		});
-		let white = device
-			.create_texture_with_data(
-				gpu.queue,
-				&wgpu::TextureDescriptor {
-					label:           Some("stencil model white"),
-					size:            wgpu::Extent3d {
-						width:                 1,
-						height:                1,
-						depth_or_array_layers: 1,
-					},
-					mip_level_count: 1,
-					sample_count:    1,
-					dimension:       wgpu::TextureDimension::D2,
-					format:          TARGET_FORMAT,
-					usage:           wgpu::TextureUsages::TEXTURE_BINDING
-						| wgpu::TextureUsages::COPY_DST,
-					view_formats:    &[],
-				},
-				wgpu::util::TextureDataOrder::LayerMajor,
-				&[255; 4],
-			)
-			.create_view(&wgpu::TextureViewDescriptor::default());
-		Self {
-			samples,
-			view_layout,
-			material_layout,
-			backdrop_layout,
-			samplers,
-			white,
-			pipelines,
-			backdrop,
-		}
+		let white = device.texture(&TextureDesc::new(
+			"stencil model white",
+			TARGET_FORMAT,
+			[1, 1],
+			Uses::SAMPLED | Uses::COPY_DST,
+		));
+		let texel = TextureWrite { at: [0, 0], size: [1, 1], layer: 0, mip: 0, stride: 4 };
+		device.write_texture(&white, &texel, &[255; 4]);
+		Self { samples, layout, backdrop_layout, samplers, white, pipelines, backdrop }
 	}
 
 	/// Index into [`Self::pipelines`] (and [`PIPELINES`]); passes and culls
@@ -580,52 +525,26 @@ impl ModelPipes {
 
 /// The backdrop pipeline: a triangle over the whole render, no depth test
 /// or write, opaque, `samples` per pixel.
-fn backdrop_pipeline(
-	device: &wgpu::Device,
-	layout: &wgpu::BindGroupLayout,
-	samples: u32,
-) -> wgpu::RenderPipeline {
-	let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-		label:              Some("stencil model backdrop"),
-		bind_group_layouts: &[Some(layout)],
-		immediate_size:     0,
-	});
-	let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-		label:  Some("stencil model backdrop"),
-		source: wgpu::ShaderSource::Wgsl(stencil_gfx::patch_wgsl(include_str!(
-			"shaders/background.wgsl"
-		))),
-	});
-	device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-		label:          Some("stencil model backdrop"),
-		layout:         Some(&layout),
-		vertex:         wgpu::VertexState {
-			module:              &module,
-			entry_point:         Some("vs_backdrop"),
-			compilation_options: wgpu::PipelineCompilationOptions::default(),
-			buffers:             &[],
-		},
-		primitive:      wgpu::PrimitiveState::default(),
-		depth_stencil:  Some(wgpu::DepthStencilState {
-			format:              DEPTH_FORMAT,
-			depth_write_enabled: Some(false),
-			depth_compare:       Some(wgpu::CompareFunction::Always),
-			stencil:             wgpu::StencilState::default(),
-			bias:                wgpu::DepthBiasState::default(),
-		}),
-		multisample:    wgpu::MultisampleState { count: samples, ..Default::default() },
-		fragment:       Some(wgpu::FragmentState {
-			module:              &module,
-			entry_point:         Some("fs_backdrop"),
-			compilation_options: wgpu::PipelineCompilationOptions::default(),
-			targets:             &[Some(wgpu::ColorTargetState {
-				format:     TARGET_FORMAT,
-				blend:      None,
-				write_mask: wgpu::ColorWrites::ALL,
-			})],
-		}),
-		multiview_mask: None,
-		cache:          None,
+fn backdrop_pipeline(device: &gpu::Device, layout: &gpu::Layout, samples: u32) -> gpu::Pipeline {
+	let shader = device.shader(
+		"stencil model backdrop",
+		&stencil_gfx::patch_wgsl(include_str!("shaders/background.wgsl")),
+	);
+	device.pipeline(&PipelineDesc {
+		label: "stencil model backdrop",
+		layout,
+		shader: &shader,
+		vertex: "vs_backdrop",
+		fragment: "fs_backdrop",
+		constants: &[],
+		buffers: &[],
+		topology: gpu::Topology::Triangles,
+		cull: gpu::Cull::None,
+		format: TARGET_FORMAT,
+		blend: None,
+		depth: Some(DepthState { compare: Compare::Always, write: false }),
+		samples,
+		alpha_to_coverage: false,
 	})
 }
 
@@ -637,7 +556,7 @@ struct SharedTexture {
 	/// The image models were built from; dead: the entry is stale.
 	source: Weak<ImageData>,
 	/// The upload, also held by every [`ModelGpu`] sampling it.
-	view:   Arc<wgpu::TextureView>,
+	view:   Arc<gpu::Texture>,
 	/// Frames in a row no model has sampled it.
 	idle:   u64,
 }
@@ -662,19 +581,19 @@ impl SharedTexture {
 /// same image when `textures` still holds it, else a new upload `textures`
 /// remembers.
 fn shared_texture(
-	gpu: &Gpu<'_>,
+	device: &gpu::Device,
 	textures: &mut FxHashMap<(usize, bool), SharedTexture>,
 	model: &Model,
 	at: usize,
-) -> Arc<wgpu::TextureView> {
+) -> Arc<gpu::Texture> {
 	#[cfg_attr(
 		target_arch = "wasm32",
 		expect(
 			clippy::arc_with_non_send_sync,
-			reason = "WebGPU texture views are JS objects of the page's one thread"
+			reason = "WebGPU textures are JS objects of the page's one thread"
 		)
 	)]
-	let upload = || Arc::new(texture(gpu, model, at).create_view(&Default::default()));
+	let upload = || Arc::new(texture(device, model, at));
 	// An image already gone cannot be told from a new one at its address.
 	let Some((source, color)) = model
 		.texture_identity(at)
@@ -700,43 +619,21 @@ fn shared_texture(
 
 /// A sampled texture of the model's texture `at` with its mip chain, from
 /// the first level within the device's size limit.
-fn texture(gpu: &Gpu<'_>, model: &Model, at: usize) -> wgpu::Texture {
-	let max = gpu.device.limits().max_texture_dimension_2d;
+fn texture(device: &gpu::Device, model: &Model, at: usize) -> gpu::Texture {
+	let max = device.caps().max_texture_size;
 	let levels: Vec<([u32; 2], &[u8])> = model
 		.levels(at)
 		.skip_while(|([w, h], _)| *w > max || *h > max)
 		.collect();
-	let [width, height] = levels.first().map_or([1, 1], |l| l.0);
-	let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-		label:           Some("stencil model map"),
-		size:            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-		mip_level_count: (levels.len() as u32).max(1),
-		sample_count:    1,
-		dimension:       wgpu::TextureDimension::D2,
-		format:          TARGET_FORMAT,
-		usage:           wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-		view_formats:    &[],
+	let size = levels.first().map_or([1, 1], |l| l.0);
+	let texture = device.texture(&TextureDesc {
+		mips: (levels.len() as u32).max(1),
+		..TextureDesc::new("stencil model map", TARGET_FORMAT, size, Uses::SAMPLED | Uses::COPY_DST)
 	});
 	for (level, &([w, h], bytes)) in levels.iter().enumerate() {
-		gpu.queue.write_texture(
-			wgpu::TexelCopyTextureInfo {
-				texture:   &texture,
-				mip_level: level as u32,
-				origin:    wgpu::Origin3d::ZERO,
-				aspect:    wgpu::TextureAspect::All,
-			},
-			bytes,
-			wgpu::TexelCopyBufferLayout {
-				offset:         0,
-				bytes_per_row:  Some(w * 4),
-				rows_per_image: Some(h),
-			},
-			wgpu::Extent3d {
-				width:                 w,
-				height:                h,
-				depth_or_array_layers: 1,
-			},
-		);
+		let to =
+			TextureWrite { at: [0, 0], size: [w, h], layer: 0, mip: level as u32, stride: w * 4 };
+		device.write_texture(&texture, &to, bytes);
 	}
 	texture
 }
@@ -759,20 +656,20 @@ struct PartDraw {
 #[derive(Debug)]
 struct ModelGpu {
 	source:        Weak<Model>,
-	vertices:      wgpu::Buffer,
-	indices:       wgpu::Buffer,
+	vertices:      gpu::Buffer,
+	indices:       gpu::Buffer,
 	/// The vertices point parts index, gathered in index order (instanced).
-	points:        Option<wgpu::Buffer>,
+	points:        Option<gpu::Buffer>,
 	/// Per gathered point: the vertex it copies.
 	point_sources: Vec<u32>,
 	/// Opaque parts first, then translucent ones, each in model order.
 	draws:         Vec<PartDraw>,
 	/// Every material's uniform, [`MATERIAL_SLOT`] apart.
-	material_buf:  wgpu::Buffer,
+	material_buf:  gpu::Buffer,
 	/// Per material: its uniform, maps and samplers.
-	materials:     Vec<wgpu::BindGroup>,
-	/// Per model texture: its view, shared with other models of the image.
-	maps:          Vec<Arc<wgpu::TextureView>>,
+	materials:     Vec<gpu::Bindings>,
+	/// Per model texture: its upload, shared with other models of the image.
+	maps:          Vec<Arc<gpu::Texture>>,
 	/// [`ModelState::version`] whose material and vertex edits the buffers
 	/// hold.
 	edited:        Option<u64>,
@@ -784,7 +681,7 @@ struct ModelGpu {
 
 impl ModelGpu {
 	fn new(
-		gpu: &Gpu<'_>,
+		device: &gpu::Device,
 		pipes: &ModelPipes,
 		textures: &mut FxHashMap<(usize, bool), SharedTexture>,
 		model: &Arc<Model>,
@@ -796,17 +693,21 @@ impl ModelGpu {
 			textures = model.textures().len()
 		)
 		.entered();
-		let device = &gpu.device;
-		let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-			label:    Some("stencil model vertices"),
-			contents: bytemuck::cast_slice(model.vertices()),
-			usage:    wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-		});
-		let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-			label:    Some("stencil model indices"),
-			contents: bytemuck::cast_slice(model.indices()),
-			usage:    wgpu::BufferUsages::INDEX,
-		});
+		let stride = size_of::<ModelVertex>() as u64;
+		let vertices = buffer(
+			device,
+			"stencil model vertices",
+			BufferUses::VERTEX,
+			bytemuck::cast_slice(model.vertices()),
+			stride,
+		);
+		let indices = buffer(
+			device,
+			"stencil model indices",
+			BufferUses::INDEX,
+			bytemuck::cast_slice(model.indices()),
+			size_of::<u32>() as u64,
+		);
 		let mut point_sources: Vec<u32> = Vec::new();
 		let mut draws = Vec::with_capacity(model.parts().len());
 		for (at, part) in model.parts().iter().enumerate() {
@@ -842,11 +743,13 @@ impl ModelGpu {
 				.iter()
 				.map(|&i| model.vertices()[i as usize])
 				.collect();
-			device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-				label:    Some("stencil model points"),
-				contents: bytemuck::cast_slice(&gathered),
-				usage:    wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-			})
+			buffer(
+				device,
+				"stencil model points",
+				BufferUses::VERTEX,
+				bytemuck::cast_slice(&gathered),
+				stride,
+			)
 		});
 		let mut uniforms = vec![0u8; model.materials().len() * MATERIAL_SLOT as usize];
 		for (m, slot) in model
@@ -857,49 +760,40 @@ impl ModelGpu {
 			let u = material_uniform(m);
 			slot[..size_of::<MaterialUniform>()].copy_from_slice(bytemuck::bytes_of(&u));
 		}
-		let material_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-			label:    Some("stencil model materials"),
-			contents: &uniforms,
-			usage:    wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-		});
-		let maps: Vec<Arc<wgpu::TextureView>> = (0..model.textures().len())
-			.map(|at| shared_texture(gpu, textures, model, at))
+		let material_buf = buffer(
+			device,
+			"stencil model materials",
+			BufferUses::UNIFORM,
+			&uniforms,
+			MATERIAL_SLOT,
+		);
+		let maps: Vec<Arc<gpu::Texture>> = (0..model.textures().len())
+			.map(|at| shared_texture(device, textures, model, at))
 			.collect();
 		let materials = model
 			.materials()
 			.iter()
 			.enumerate()
 			.map(|(i, m)| {
-				let mut entries = Vec::with_capacity(1 + 2 * ModelSlot::ALL.len());
-				entries.push(wgpu::BindGroupEntry {
-					binding:  0,
-					resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-						buffer: &material_buf,
-						offset: i as u64 * MATERIAL_SLOT,
-						size:   wgpu::BufferSize::new(size_of::<MaterialUniform>() as u64),
-					}),
+				let slots = ModelSlot::ALL.map(|slot| m.map(slot));
+				let block = size_of::<MaterialUniform>() as u64;
+				let uniform = Bind::buffer(&material_buf, i as u64 * MATERIAL_SLOT, block);
+				let textures = slots.iter().map(|map| {
+					Bind::Texture(
+						map
+							.and_then(|map| maps.get(map.texture as usize))
+							.map_or(&pipes.white, |upload| &**upload),
+					)
 				});
-				for (at, slot) in ModelSlot::ALL.into_iter().enumerate() {
-					let map = m.map(slot);
-					let view = map
-						.and_then(|map| maps.get(map.texture as usize))
-						.map_or(&pipes.white, |view| &**view);
-					let sampler =
-						map.map_or_default(|map| 3 * address(map.wrap[0]) + address(map.wrap[1]));
-					entries.push(wgpu::BindGroupEntry {
-						binding:  1 + at as u32,
-						resource: wgpu::BindingResource::TextureView(view),
-					});
-					entries.push(wgpu::BindGroupEntry {
-						binding:  10 + at as u32,
-						resource: wgpu::BindingResource::Sampler(&pipes.samplers[sampler]),
-					});
-				}
-				device.create_bind_group(&wgpu::BindGroupDescriptor {
-					label:   Some("stencil model material"),
-					layout:  &pipes.material_layout,
-					entries: &entries,
-				})
+				let samplers = slots.iter().map(|map| {
+					let sampler = map.map_or_default(|map| 3 * address(map.wrap[0]) + address(map.wrap[1]));
+					Bind::Sampler(&pipes.samplers[sampler])
+				});
+				let binds: Vec<Bind<'_>> = std::iter::once(uniform)
+					.chain(textures)
+					.chain(samplers)
+					.collect();
+				device.bindings(&pipes.layout, 1, &binds)
 			})
 			.collect();
 		Self {
@@ -920,7 +814,7 @@ impl ModelGpu {
 
 	/// Writes `state`'s material and vertex edits of `model` into the
 	/// buffers, unless its version's already are.
-	fn edit(&mut self, queue: &wgpu::Queue, model: &Model, state: &ModelState) {
+	fn edit(&mut self, device: &gpu::Device, model: &Model, state: &ModelState) {
 		if self.edited == Some(state.version) {
 			return;
 		}
@@ -928,7 +822,7 @@ impl ModelGpu {
 		for (at, m) in &state.materials {
 			if (*at as usize) < model.materials().len() {
 				let u = material_uniform(m);
-				queue.write_buffer(
+				device.write_buffer(
 					&self.material_buf,
 					u64::from(*at) * MATERIAL_SLOT,
 					bytemuck::bytes_of(&u),
@@ -944,7 +838,7 @@ impl ModelGpu {
 				continue;
 			}
 			let patch = &vertices[..end - start];
-			queue.write_buffer(
+			device.write_buffer(
 				&self.vertices,
 				u64::from(*first) * stride,
 				bytemuck::cast_slice(patch),
@@ -967,7 +861,7 @@ impl ModelGpu {
 					.count();
 				let from = source - start;
 				let bytes = bytemuck::cast_slice(&patch[from..from + run]);
-				queue.write_buffer(points, at as u64 * stride, bytes);
+				device.write_buffer(points, at as u64 * stride, bytes);
 				at += run;
 			}
 		}
@@ -982,14 +876,14 @@ struct ModelRender {
 	size:       [u32; 2],
 	/// The gfx render.
 	render:     u64,
-	uniform:    wgpu::Buffer,
+	uniform:    gpu::Buffer,
 	/// Lights in eye space, room for `light_room`.
-	lights:     wgpu::Buffer,
+	lights:     gpu::Buffer,
 	light_room: usize,
 	/// Node frames, four texels per node, [`NODE_ROW`] nodes a row.
-	nodes:      wgpu::Texture,
+	nodes:      gpu::Texture,
 	/// The uniform, lights and nodes.
-	bind:       wgpu::BindGroup,
+	bind:       gpu::Bindings,
 	/// The backdrop's resources when the state has one.
 	backdrop:   Option<Backdrop>,
 	/// Its view mirrors: one-sided parts cull the other face.
@@ -1006,14 +900,14 @@ struct ModelRender {
 /// A render's backdrop: its uniform, bands and faces.
 #[derive(Debug)]
 struct Backdrop {
-	uniform: wgpu::Buffer,
+	uniform: gpu::Buffer,
 	/// Sky bands then ground bands: color, angle.
-	bands:   wgpu::Buffer,
+	bands:   gpu::Buffer,
 	/// Bands `bands` holds.
 	room:    usize,
 	/// The faces `bind` binds.
 	faces:   [Option<u32>; 6],
-	bind:    wgpu::BindGroup,
+	bind:    gpu::Bindings,
 }
 
 /// Multisampled color and depth attachments of renders of one size.
@@ -1021,8 +915,8 @@ struct Backdrop {
 struct ModelTarget {
 	size:  [u32; 2],
 	/// None without MSAA: renders draw into their image directly.
-	color: Option<wgpu::TextureView>,
-	depth: wgpu::TextureView,
+	color: Option<gpu::Texture>,
+	depth: gpu::Texture,
 	/// Last frame a render of its size was drawn.
 	used:  u64,
 }
@@ -1183,50 +1077,41 @@ fn view_uniform(
 	}
 }
 
-/// A node texture of `[width, height]` texels.
-fn node_texture(device: &wgpu::Device, [width, height]: [u32; 2]) -> wgpu::Texture {
-	device.create_texture(&wgpu::TextureDescriptor {
-		label:           Some("stencil model nodes"),
-		size:            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-		mip_level_count: 1,
-		sample_count:    1,
-		dimension:       wgpu::TextureDimension::D2,
-		format:          wgpu::TextureFormat::Rgba32Float,
-		usage:           wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-		view_formats:    &[],
-	})
+/// A node texture of `size` texels.
+fn node_texture(device: &gpu::Device, size: [u32; 2]) -> gpu::Texture {
+	device.texture(&TextureDesc::new(
+		"stencil model nodes",
+		Format::Rgba32F,
+		size,
+		Uses::SAMPLED | Uses::COPY_DST,
+	))
 }
 
 /// A light buffer with room for `room` lights.
-fn light_buffer(device: &wgpu::Device, room: usize) -> wgpu::Buffer {
-	device.create_buffer(&wgpu::BufferDescriptor {
-		label:              Some("stencil model lights"),
-		size:               (room * size_of::<LightUniform>()) as u64,
-		usage:              wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-		mapped_at_creation: false,
-	})
+fn light_buffer(device: &gpu::Device, room: usize) -> gpu::Buffer {
+	device.buffer(
+		&BufferDesc {
+			label: "stencil model lights",
+			size:  (room * size_of::<LightUniform>()) as u64,
+			uses:  BufferUses::STORAGE,
+		},
+		None,
+	)
 }
 
-/// The bind group of a render's uniform, lights and nodes.
+/// The bindings of a render's uniform, lights and nodes.
 fn view_bind(
-	device: &wgpu::Device,
+	device: &gpu::Device,
 	pipes: &ModelPipes,
-	uniform: &wgpu::Buffer,
-	lights: &wgpu::Buffer,
-	nodes: &wgpu::Texture,
-) -> wgpu::BindGroup {
-	device.create_bind_group(&wgpu::BindGroupDescriptor {
-		label:   Some("stencil model view"),
-		layout:  &pipes.view_layout,
-		entries: &[
-			wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
-			wgpu::BindGroupEntry { binding: 1, resource: lights.as_entire_binding() },
-			wgpu::BindGroupEntry {
-				binding:  2,
-				resource: wgpu::BindingResource::TextureView(&nodes.create_view(&Default::default())),
-			},
-		],
-	})
+	uniform: &gpu::Buffer,
+	lights: &gpu::Buffer,
+	nodes: &gpu::Texture,
+) -> gpu::Bindings {
+	device.bindings(&pipes.layout, 0, &[
+		Bind::buffer(uniform, 0, size_of::<ViewUniform>() as u64),
+		Bind::buffer(lights, 0, lights.size()),
+		Bind::Texture(nodes),
+	])
 }
 
 /// Most bands uploaded per range (sky or ground); bands past it are
@@ -1274,13 +1159,8 @@ fn bands(background: &ModelBackground, out: &mut Vec<[f32; 4]>) -> [usize; 2] {
 impl ModelRender {
 	/// The empty resources of gfx render `render` of `size`;
 	/// [`Self::update`] fills them.
-	fn new(device: &wgpu::Device, pipes: &ModelPipes, size: [u32; 2], render: u64) -> Self {
-		let uniform = device.create_buffer(&wgpu::BufferDescriptor {
-			label:              Some("stencil model view"),
-			size:               size_of::<ViewUniform>() as u64,
-			usage:              wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-			mapped_at_creation: false,
-		});
+	fn new(device: &gpu::Device, pipes: &ModelPipes, size: [u32; 2], render: u64) -> Self {
+		let uniform = uniform_buffer::<ViewUniform>(device, "stencil model view");
 		let lights = light_buffer(device, 1);
 		let nodes = node_texture(device, [4, 1]);
 		let bind = view_bind(device, pipes, &uniform, &lights, &nodes);
@@ -1304,15 +1184,14 @@ impl ModelRender {
 	/// under `state` at `scale` takes, growing buffers that are too small.
 	fn update(
 		&mut self,
-		gpu: &Gpu<'_>,
+		device: &gpu::Device,
 		pipes: &ModelPipes,
-		maps: &[Arc<wgpu::TextureView>],
+		maps: &[Arc<gpu::Texture>],
 		model: &Model,
 		view: &ModelView,
 		state: &ModelState,
 		scale: f32,
 	) {
-		let device = &gpu.device;
 		self.mirrored = mirrors(view);
 		let nodes = if state.nodes.is_empty() {
 			model.nodes()
@@ -1341,20 +1220,18 @@ impl ModelRender {
 		self
 			.scratch
 			.resize((extent[0] * extent[1]) as usize, [0.0; 4]);
-		let resized = [self.nodes.width(), self.nodes.height()] != extent;
+		let resized = self.nodes.size() != extent;
 		if resized {
 			self.nodes = node_texture(device, extent);
 		}
-		gpu.queue.write_texture(
-			self.nodes.as_image_copy(),
-			bytemuck::cast_slice(&self.scratch),
-			wgpu::TexelCopyBufferLayout {
-				offset:         0,
-				bytes_per_row:  Some(extent[0] * 16),
-				rows_per_image: Some(extent[1]),
-			},
-			self.nodes.size(),
-		);
+		let rows = TextureWrite {
+			at:     [0, 0],
+			size:   extent,
+			layer:  0,
+			mip:    0,
+			stride: extent[0] * 16,
+		};
+		device.write_texture(&self.nodes, &rows, bytemuck::cast_slice(&self.scratch));
 		let (headlight, lights) = light_list(&state.lighting);
 		let count = usize::from(headlight) + lights.len();
 		let grown = count > self.light_room;
@@ -1362,35 +1239,30 @@ impl ModelRender {
 			self.light_room = count.next_power_of_two();
 			self.lights = light_buffer(device, self.light_room);
 		}
-		let stride = size_of::<LightUniform>();
-		if let Some(size) = wgpu::BufferSize::new((count * stride) as u64)
-			&& let Some(mut out) = gpu.queue.write_buffer_with(&self.lights, 0, size)
-		{
-			let eye = lights
-				.iter()
-				.map(|l| light_uniform(l, view.view).unwrap_or_else(LightUniform::zeroed));
-			let all = headlight.then_some(HEADLIGHT).into_iter().chain(eye);
-			for (at, light) in all.enumerate() {
-				out.slice(at * stride..(at + 1) * stride)
-					.copy_from_slice(bytemuck::bytes_of(&light));
-			}
-		}
+		let eye = lights
+			.iter()
+			.map(|l| light_uniform(l, view.view).unwrap_or_else(LightUniform::zeroed));
+		let all: Vec<LightUniform> = headlight
+			.then_some(HEADLIGHT)
+			.into_iter()
+			.chain(eye)
+			.collect();
+		device.write_buffer(&self.lights, 0, bytemuck::cast_slice(&all));
 		if resized || grown {
 			self.bind = view_bind(device, pipes, &self.uniform, &self.lights, &self.nodes);
 		}
 		let counts = [count, usize::from(headlight), nodes.len(), usize::from(self.self_cull)];
 		let uniform = view_uniform(view, state, self.size, scale, counts);
-		gpu.queue
-			.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
-		self.update_backdrop(gpu, pipes, maps, model, view, state.background.as_ref());
+		device.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
+		self.update_backdrop(device, pipes, maps, model, view, state.background.as_ref());
 	}
 
 	/// Writes (or drops) the backdrop's resources for `background`.
 	fn update_backdrop(
 		&mut self,
-		gpu: &Gpu<'_>,
+		device: &gpu::Device,
 		pipes: &ModelPipes,
-		maps: &[Arc<wgpu::TextureView>],
+		maps: &[Arc<gpu::Texture>],
 		model: &Model,
 		view: &ModelView,
 		background: Option<&ModelBackground>,
@@ -1399,7 +1271,6 @@ impl ModelRender {
 			self.backdrop = None;
 			return;
 		};
-		let device = &gpu.device;
 		self.scratch.clear();
 		let [sky, ground] = bands(background, &mut self.scratch);
 		if self.scratch.is_empty() {
@@ -1429,47 +1300,35 @@ impl ModelRender {
 			.is_some_and(|b| b.faces == faces && b.room >= self.scratch.len());
 		if !fits {
 			let room = self.scratch.len().next_power_of_two();
-			let uniform = device.create_buffer(&wgpu::BufferDescriptor {
-				label:              Some("stencil model backdrop"),
-				size:               size_of::<BackdropUniform>() as u64,
-				usage:              wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-				mapped_at_creation: false,
-			});
-			let bands = device.create_buffer(&wgpu::BufferDescriptor {
-				label:              Some("stencil model backdrop bands"),
-				size:               (room * size_of::<[f32; 4]>()) as u64,
-				usage:              wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-				mapped_at_creation: false,
-			});
-			let mut entries = vec![
-				wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
-				wgpu::BindGroupEntry { binding: 1, resource: bands.as_entire_binding() },
-			];
-			for (at, face) in faces.iter().enumerate() {
-				let view = face.map_or(&pipes.white, |t| &*maps[t as usize]);
-				entries.push(wgpu::BindGroupEntry {
-					binding:  2 + at as u32,
-					resource: wgpu::BindingResource::TextureView(view),
-				});
-			}
+			let uniform = uniform_buffer::<BackdropUniform>(device, "stencil model backdrop");
+			let bands = device.buffer(
+				&BufferDesc {
+					label: "stencil model backdrop bands",
+					size:  (room * size_of::<[f32; 4]>()) as u64,
+					uses:  BufferUses::STORAGE,
+				},
+				None,
+			);
 			// Clamped at the cube's edges.
 			let clamped = &pipes.samplers[3 * address(ModelWrap::Clamp) + address(ModelWrap::Clamp)];
-			entries.push(wgpu::BindGroupEntry {
-				binding:  8,
-				resource: wgpu::BindingResource::Sampler(clamped),
-			});
-			let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-				label:   Some("stencil model backdrop"),
-				layout:  &pipes.backdrop_layout,
-				entries: &entries,
-			});
+			let face =
+				|at: usize| Bind::Texture(faces[at].map_or(&pipes.white, |t| &*maps[t as usize]));
+			let bind = device.bindings(&pipes.backdrop_layout, 0, &[
+				Bind::buffer(&uniform, 0, size_of::<BackdropUniform>() as u64),
+				Bind::buffer(&bands, 0, bands.size()),
+				face(0),
+				face(1),
+				face(2),
+				face(3),
+				face(4),
+				face(5),
+				Bind::Sampler(clamped),
+			]);
 			self.backdrop = Some(Backdrop { uniform, bands, room, faces, bind });
 		}
 		if let Some(backdrop) = &self.backdrop {
-			gpu.queue
-				.write_buffer(&backdrop.uniform, 0, bytemuck::bytes_of(&uniform));
-			gpu.queue
-				.write_buffer(&backdrop.bands, 0, bytemuck::cast_slice(&self.scratch));
+			device.write_buffer(&backdrop.uniform, 0, bytemuck::bytes_of(&uniform));
+			device.write_buffer(&backdrop.bands, 0, bytemuck::cast_slice(&self.scratch));
 		}
 	}
 }
@@ -1493,7 +1352,7 @@ struct ModelCache {
 impl ModelCache {
 	/// Marks (creating when missing) the attachments of `size` renders used
 	/// in `frame`.
-	fn ensure_target(&mut self, device: &wgpu::Device, size: [u32; 2], frame: u64) {
+	fn ensure_target(&mut self, device: &gpu::Device, size: [u32; 2], frame: u64) {
 		if let Some(t) = self.targets.iter_mut().find(|t| t.size == size) {
 			t.used = frame;
 			return;
@@ -1501,23 +1360,13 @@ impl ModelCache {
 		let Some(samples) = self.pipes.as_ref().map(|p| p.samples) else {
 			return;
 		};
+		// Cleared as their pass begins and never read after it: a tile-based
+		// GPU gives them no memory.
 		let attachment = |format, label| {
-			device
-				.create_texture(&wgpu::TextureDescriptor {
-					label: Some(label),
-					size: wgpu::Extent3d {
-						width:                 size[0],
-						height:                size[1],
-						depth_or_array_layers: 1,
-					},
-					mip_level_count: 1,
-					sample_count: samples,
-					dimension: wgpu::TextureDimension::D2,
-					format,
-					usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-					view_formats: &[],
-				})
-				.create_view(&wgpu::TextureViewDescriptor::default())
+			device.texture(&TextureDesc {
+				samples,
+				..TextureDesc::new(label, format, size, Uses::TARGET | Uses::TRANSIENT)
+			})
 		};
 		self.targets.push(ModelTarget {
 			size,
@@ -1632,37 +1481,39 @@ impl RenderNode for ModelNode {
 			return;
 		};
 		debug_assert_eq!(cx.format, TARGET_FORMAT, "gfx renders into its target format");
-		let gpu = Gpu { adapter: cx.adapter, device: cx.device, queue: cx.queue };
+		let device = cx.device;
 		let (frame, id, size, scale) = (cx.frame, cx.render, cx.px, cx.scale);
 		let cache = cx.state::<ModelCache>();
-		let pipes: &ModelPipes = cache.pipes.get_or_insert_with(|| ModelPipes::new(&gpu));
+		let pipes: &ModelPipes = cache
+			.pipes
+			.get_or_insert_with(|| ModelPipes::new(device));
 		let data = cache
 			.models
 			.entry(model.id())
-			.or_insert_with(|| ModelGpu::new(&gpu, pipes, &mut cache.textures, &model));
+			.or_insert_with(|| ModelGpu::new(device, pipes, &mut cache.textures, &model));
 		data.used = frame;
-		data.edit(gpu.queue, &model, &state);
+		data.edit(device, &model, &state);
 		let at = match data.renders.iter().position(|r| r.render == id) {
 			Some(at) if data.renders[at].size == size => at,
 			Some(at) => {
-				data.renders[at] = ModelRender::new(gpu.device, pipes, size, id);
+				data.renders[at] = ModelRender::new(device, pipes, size, id);
 				at
 			},
 			None => {
 				data
 					.renders
-					.push(ModelRender::new(gpu.device, pipes, size, id));
+					.push(ModelRender::new(device, pipes, size, id));
 				data.renders.len() - 1
 			},
 		};
 		let render = &mut data.renders[at];
 		render.used = frame;
-		render.update(&gpu, pipes, &data.maps, &model, &view, &state, scale);
-		cache.ensure_target(gpu.device, size, frame);
+		render.update(device, pipes, &data.maps, &model, &view, &state, scale);
+		cache.ensure_target(device, size, frame);
 	}
 
 	/// One pass: clear, backdrop, opaque parts, translucent parts, resolve.
-	fn encode(&self, cx: &mut NodeEncode<'_>, target: &wgpu::TextureView, _px: [u32; 2]) {
+	fn encode(&self, cx: &mut NodeEncode<'_>, target: &gpu::Texture, _px: [u32; 2]) {
 		let Some(model) = self.shown.lock().as_ref().map(|s| s.model.id()) else {
 			return;
 		};
@@ -1678,7 +1529,7 @@ impl RenderNode for ModelNode {
 		let Some(attachments) = cache.targets.iter().find(|t| t.size == render.size) else {
 			return;
 		};
-		encode_render(cx.encoder, pipes, data, render, target, attachments);
+		encode_render(cx.commands, pipes, data, render, target, attachments);
 	}
 }
 
@@ -1686,46 +1537,35 @@ impl RenderNode for ModelNode {
 /// attachments `target` (clear, backdrop, opaque parts, translucent parts,
 /// resolve).
 fn encode_render(
-	encoder: &mut wgpu::CommandEncoder,
+	commands: &mut gpu::Commands,
 	pipes: &ModelPipes,
 	data: &ModelGpu,
 	render: &ModelRender,
-	image: &wgpu::TextureView,
+	image: &gpu::Texture,
 	target: &ModelTarget,
 ) {
-	let (view, resolve_target, store) = match &target.color {
-		Some(color) => (color, Some(image), wgpu::StoreOp::Discard),
-		None => (image, None, wgpu::StoreOp::Store),
+	// Multisampled, only the resolve into the image is kept.
+	let (color, resolve, store) = match &target.color {
+		Some(color) => (color, Some(image), Store::Discard),
+		None => (image, None, Store::Store),
 	};
-	let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-		label: Some("stencil model"),
-		color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-			view,
-			depth_slice: None,
-			resolve_target,
-			ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store },
-		})],
-		depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-			view:        &target.depth,
-			depth_ops:   Some(wgpu::Operations {
-				load:  wgpu::LoadOp::Clear(1.0),
-				store: wgpu::StoreOp::Discard,
-			}),
-			stencil_ops: None,
-		}),
-		..Default::default()
+	let mut pass = commands.pass(&PassDesc {
+		resolve,
+		depth: Some(&target.depth),
+		store,
+		..PassDesc::new("stencil model", color, Load::Clear([0.0; 4]))
 	});
 	if let Some(backdrop) = &render.backdrop {
-		rpass.set_pipeline(&pipes.backdrop);
-		rpass.set_bind_group(0, &backdrop.bind, &[]);
-		rpass.draw(0..3, 0..1);
+		pass.pipeline(&pipes.backdrop);
+		pass.bind(0, &backdrop.bind, &[]);
+		pass.draw(0..3, 0..1);
 	}
 	// A backdrop-only render binds no (empty) geometry.
 	if data.draws.is_empty() {
 		return;
 	}
-	rpass.set_bind_group(0, &render.bind, &[]);
-	rpass.set_index_buffer(data.indices.slice(..), wgpu::IndexFormat::Uint32);
+	pass.bind(0, &render.bind, &[]);
+	pass.indices(&data.indices, 0);
 	let mut mesh_bound = false;
 	// Mirroring node frames swap fronts per vertex: the fragment shader
 	// culls then.
@@ -1743,8 +1583,8 @@ fn encode_render(
 			Cull::None
 		};
 		let pipeline = ModelPipes::index(d.topology, d.pass, cull);
-		rpass.set_pipeline(&pipes.pipelines[pipeline]);
-		rpass.set_bind_group(1, &data.materials[d.material], &[]);
+		pass.pipeline(&pipes.pipelines[pipeline]);
+		pass.bind(1, &data.materials[d.material], &[]);
 		if d.topology == Topology::Points {
 			let Some(points) = &data.points else {
 				continue;
@@ -1752,16 +1592,15 @@ fn encode_render(
 			// Bound at the part's first point: no first-instance offsets,
 			// which not every backend honors.
 			let stride = size_of::<ModelVertex>() as u64;
-			let bytes = u64::from(d.range.start) * stride..u64::from(d.range.end) * stride;
-			rpass.set_vertex_buffer(0, points.slice(bytes));
+			pass.vertices(0, points, u64::from(d.range.start) * stride);
 			mesh_bound = false;
-			rpass.draw(0..4, 0..d.range.end - d.range.start);
+			pass.draw(0..4, 0..d.range.end - d.range.start);
 		} else {
 			if !mesh_bound {
-				rpass.set_vertex_buffer(0, data.vertices.slice(..));
+				pass.vertices(0, &data.vertices, 0);
 				mesh_bound = true;
 			}
-			rpass.draw_indexed(d.range.clone(), 0, 0..1);
+			pass.draw_indexed(d.range.clone(), 0, 0..1);
 		}
 	}
 }
@@ -1809,7 +1648,8 @@ mod tests {
 		}
 		assert_eq!(ModelPipes::index(Topology::Lines, Pass::Coverage, Cull::Back), 9);
 		assert!(
-			MATERIAL_SLOT.is_multiple_of(256) && MATERIAL_SLOT >= size_of::<MaterialUniform>() as u64
+			MATERIAL_SLOT.is_multiple_of(UNIFORM_ALIGN)
+				&& MATERIAL_SLOT >= size_of::<MaterialUniform>() as u64
 		);
 	}
 
@@ -1862,7 +1702,7 @@ mod tests {
 		// A rebuilt model: the same image, a new model.
 		let (first, second) = (textured(&image), textured(&image));
 		plan(&gpu, &mut renderer, &[&first, &second]);
-		let maps: Vec<&Arc<wgpu::TextureView>> = cache(&renderer)
+		let maps: Vec<&Arc<gpu::Texture>> = cache(&renderer)
 			.models
 			.values()
 			.map(|m| &m.maps[0])

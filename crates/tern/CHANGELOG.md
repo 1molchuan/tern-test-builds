@@ -19,6 +19,9 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- **Graphics**: Tern draws with each system's own API directly: Metal on macOS and iOS (frames take less CPU time to draw), Direct3D 11 on Windows in place of Direct3D 12 and its Vulkan and OpenGL fallbacks, Vulkan or OpenGL on Linux and Android
+- `WGPU_BACKEND` only chooses between `vulkan` and `gl` on Linux and Android now; it no longer selects an API on Windows
+
 #### Tabs
 
 - Switching tabs no longer stutters on long agent chats: tabs you haven't opened since Tern restarted get ready in the background while you're idle, and a chat that isn't ready yet, or that grew a lot while you were away, fades in a moment later instead of freezing the window

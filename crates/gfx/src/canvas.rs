@@ -19,47 +19,38 @@
 //! [`Access::Write`]. Fragment canvases plan by dependency level, every
 //! canvas after the canvases it draws ([`Schedule`]; one scheduled only
 //! because those plan is dropped when they show nothing new,
-//! [`Fragments::settle`]); each plans, uploads
-//! (its own frame buffer and staging belt) and encodes. Each canvas has a
-//! cost estimate (its last measured render, finishing its commands
-//! included, else [`CMD_MS`] per command); when a level's read-only
+//! [`Fragments::settle`]); each plans, uploads (into its own streams,
+//! [`gpu::Stream`]) and records. Each canvas has a cost estimate (its last
+//! measured render, else [`CMD_MS`] per command); when a level's read-only
 //! canvases cost enough that handing some over ([`HANDOFF_MS`] each) ends
 //! the level sooner ([`offload`]), those go to the renderer's dedicated
 //! interactive planning threads ([`Planners`], parked on a condvar between
-//! jobs), each encoding into a command buffer of its own, while the
-//! caller renders the rest and then takes back the jobs no planning thread
-//! started ([`Batch`]); otherwise, and always on wasm32, canvases
-//! render in turn on the caller's thread. Canvases rendered on the caller's
-//! thread record into one shared command encoder, which the root (or
-//! scratch) canvas then continues ([`Rendered::encoder`]), so a frame
-//! without workers finishes one command buffer of passes; it is finished
-//! early only before a level's worker buffers, which must follow the levels
-//! below in submission, and, once every level rendered, when it holds
-//! [`EARLY_PASSES`] render passes or more: the renderer's courier thread
-//! ([`Courier`]) then finishes it (wgpu replays every recorded pass into
-//! the backend at finish, the bulk of a frame's submission cost) while the
-//! caller plans and records the root canvas into an encoder of its own
-//! ([`Fragments::finish_early`]); not for a frame presented as it is drawn,
-//! whose passes and final pass go out in one command buffer. The courier
-//! also submits the passes of a window frame whose final pass waits for a
-//! drawable ([`Fragments::submit_ahead`]) and, on Android and macOS, the
-//! whole window frame including its final pass, then presents its drawable
+//! jobs), each recording into a recorder of its own ([`gpu::Commands`]),
+//! while the caller renders the rest and then takes back the jobs no
+//! planning thread started ([`Batch`]); otherwise, and always on wasm32,
+//! canvases render in turn on the caller's thread. Canvases rendered on the
+//! caller's thread record into one shared recorder, which the root (or
+//! scratch) canvas then continues ([`Rendered::open`]), so a frame without
+//! workers submits one recorder of passes; it is set aside early only
+//! before a level's worker recorders, which must follow the levels below in
+//! submission ([`Rendered::cut`]). Recording writes the API's own commands
+//! where the API allows, so nothing is replayed when a frame is submitted.
+//! The renderer's courier thread ([`Courier`]) submits the passes of a
+//! window frame whose final pass waits for a drawable
+//! ([`Fragments::submit_ahead`]) and, on Android and macOS, the whole
+//! window frame including its final pass, presenting its drawable with it
 //! ([`Fragments::show_ahead`]); nothing that must follow them in
-//! submission happens before [`Fragments::land`]. Their frame-data copies
-//! (the root's too) go to one
-//! more encoder submitted first ([`Rendered::uploads`]), so they run in one
-//! transfer section rather than each splitting the passes; a fragment
-//! canvas whose plan encodes nothing uploads nothing. On unified memory
-//! ([`Shared::direct`]) a plan writes its arrays straight into a mapped
-//! frame buffer instead, one of a few per canvas, mapped again once the
-//! frame was submitted: those uploads record no copies. Planning jobs own
+//! submission happens before [`Fragments::land`]. A plan writes its arrays
+//! straight into its canvas's streams, which the GPU reads in place where
+//! it can: frames record no copies for them, and a canvas whose plan
+//! encodes nothing writes nothing. Planning jobs own
 //! what they touch: the canvas (moved in and back), the recording (`Arc`), the
 //! shared state and the published fragment targets (`Arc`s they drop
 //! before reporting, so the caller then has the shared state to itself
 //! again). The root (or scratch) canvas plans last on the caller's thread
-//! and the frame submits every command buffer at once, in children-first
-//! order, the shared encoder's last (which a window frame's final pass into
-//! its drawable joins, [`crate::Renderer::present`]). Canvases share nothing
+//! and the frame submits every recorder at once, in children-first
+//! order, the shared one last (which a window frame's final pass into its
+//! drawable joins, [`crate::Renderer::present`]). Canvases share nothing
 //! mutable while planning but the [`Recycler`] (below), whose targets every use
 //! clears, so the output does not depend on which thread planned what.
 //!
@@ -105,10 +96,7 @@
 use std::{
 	collections::VecDeque,
 	ops::Range,
-	sync::{
-		Arc, Weak,
-		atomic::{AtomicBool, Ordering},
-	},
+	sync::{Arc, Weak},
 	time::Duration,
 };
 
@@ -124,7 +112,7 @@ use web_time::Instant;
 use crate::{
 	Gpu, Rect, RenderOptions,
 	atlas::PageSet,
-	belt::Belt,
+	gpu::{self, Bind, BufferUses, Load, PassDesc, TextureCopy, TextureDesc, Uses},
 	gpu_types::{Comp, FParams, Globals, Prim, fmode},
 	memory::{CanvasMemory, FragmentMemory},
 	renderer::{
@@ -143,19 +131,12 @@ const MAX_DEPTH: usize = 16;
 #[cfg(not(target_arch = "wasm32"))]
 const CMD_MS: f64 = 0.001;
 /// Cost (ms) of handing a canvas to a planning job and taking it back
-/// (queueing, moving the canvas, a command encoder and buffer of its own
-/// with its own finish and submission, the caller's encoder cut early): a
-/// canvas cheaper than it never leaves the caller's thread. Waking a
-/// planning thread is not in it: the caller runs the jobs none started in
+/// (queueing, moving the canvas, a recorder of its own, the caller's cut
+/// early): a canvas cheaper than it never leaves the caller's thread. Waking
+/// a planning thread is not in it: the caller runs the jobs none started in
 /// time.
 #[cfg(not(target_arch = "wasm32"))]
 const HANDOFF_MS: f64 = 0.25;
-/// Render passes the fragment canvases of a frame must have recorded on the
-/// caller's thread for their encoder to be finished on the courier thread
-/// ([`Fragments::finish_early`]): finishing fewer costs the caller less
-/// than waking the courier and a command buffer more to submit.
-#[cfg(not(target_arch = "wasm32"))]
-const EARLY_PASSES: u32 = 2;
 
 /// How planning reaches the shared state.
 pub enum Access<'a> {
@@ -209,8 +190,8 @@ pub struct Published {
 	pub(crate) generation: u64,
 	/// Per damage tile of the target: hash of what it shows.
 	pub(crate) tiles:      Vec<u64>,
-	/// The target's sampling bind group.
-	pub(crate) bind:       wgpu::BindGroup,
+	/// The bindings sampling the target.
+	pub(crate) bind:       gpu::Bindings,
 	/// The canvas's plan drew nothing ([`Canvas::blank`]): the target is
 	/// transparent throughout, so compositing it changes no pixel.
 	pub(crate) blank:      bool,
@@ -272,8 +253,8 @@ pub(crate) struct Piece {
 	pub(crate) clip: [i32; 4],
 }
 
-/// Regions of a [`FrameBuf`], in buffer order: the arrays every frame
-/// rewrites, the largest (primitives) last.
+/// Regions of a [`FrameBuf`]: the uniform slots, then the arrays every
+/// frame rewrites, the largest (primitives) last.
 #[derive(Copy, Clone, Debug)]
 enum Region {
 	/// Pass globals, one [`SLOT`] each (dynamic uniform offsets).
@@ -288,7 +269,20 @@ enum Region {
 	Prims,
 }
 
-/// Region capacities of a canvas's first frame buffer, by [`Region`].
+impl Region {
+	const ALL: [Self; 5] = [Self::Globals, Self::FParams, Self::Comps, Self::Data, Self::Prims];
+	/// The storage arrays.
+	const ARRAYS: [Self; 3] = [Self::Comps, Self::Data, Self::Prims];
+	/// The uniform slots.
+	const UNIFORMS: [Self; 2] = [Self::Globals, Self::FParams];
+
+	/// Whether it holds uniform slots (else a storage array).
+	const fn uniform(self) -> bool {
+		matches!(self, Self::Globals | Self::FParams)
+	}
+}
+
+/// Region capacities of a canvas's first frame streams, by [`Region`].
 const FIRST_CAPS: [u64; 5] = [
 	16 * SLOT,
 	32 * SLOT,
@@ -297,46 +291,47 @@ const FIRST_CAPS: [u64; 5] = [
 	(1024 * size_of::<Prim>() as u64).next_power_of_two(),
 ];
 
-/// One GPU buffer holding a frame's per-frame arrays in fixed regions
-/// ([`Region`]), so a frame uploads them with a single staged copy, or
-/// writes them in place ([`Shared::direct`]). Each region's capacity is a
-/// power of two of at least [`SLOT`] bytes (keeping every region offset
-/// aligned for uniform and storage bindings); a region outgrowing it
-/// replaces the buffer.
+/// The streams holding a frame's per-frame arrays in fixed regions
+/// ([`Region`]): one of the uniform slots and one of the storage arrays,
+/// each rewritten whole by a plan's upload ([`Canvas::upload`]). Each
+/// region's capacity is a power of two of at least [`SLOT`] bytes (keeping
+/// every region offset aligned for uniform and storage bindings); a region
+/// outgrowing it replaces the streams.
 ///
 /// On adapters whose drivers misread bindings at nonzero offsets into a
 /// shared buffer ([`crate::renderer::splits_frame_data`]) every region is a
-/// buffer of its own, bound at offset 0, uploaded with a copy each.
+/// stream of its own, bound at offset 0.
 #[derive(Debug)]
 struct FrameBuf {
-	/// One buffer for every region, or one per region when split.
-	raws:  Vec<wgpu::Buffer>,
+	/// The uniform stream and the array stream, or a stream per region
+	/// when split.
+	raws:  Vec<gpu::Stream>,
 	/// Byte capacity per region, indexed by [`Region`].
 	caps:  [u64; 5],
 	split: bool,
 }
 
 impl FrameBuf {
-	/// Buffers of `caps` for `sh`'s upload path: copied into, or (direct)
-	/// mapped for writing from the start.
-	fn new(device: &wgpu::Device, sh: &Shared, caps: [u64; 5]) -> Self {
-		let usage = if sh.direct {
-			wgpu::BufferUsages::MAP_WRITE
-		} else {
-			wgpu::BufferUsages::COPY_DST
-		};
-		let create = |size| {
-			device.create_buffer(&wgpu::BufferDescriptor {
-				label: Some("stencil frame data"),
-				size,
-				usage: usage | wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::UNIFORM,
-				mapped_at_creation: sh.direct,
-			})
-		};
+	/// Streams of `caps` for `sh`'s layout.
+	fn new(device: &gpu::Device, sh: &Shared, caps: [u64; 5]) -> Self {
+		let cap = |regions: &[Region]| regions.iter().map(|r| caps[*r as usize]).sum();
 		let raws = if sh.split {
-			caps.iter().map(|&cap| create(cap)).collect()
+			Region::ALL
+				.iter()
+				.map(|&region| {
+					let uses = if region.uniform() {
+						BufferUses::UNIFORM
+					} else {
+						BufferUses::STORAGE
+					};
+					device.stream("stencil frame data", cap(&[region]), uses)
+				})
+				.collect()
 		} else {
-			vec![create(caps.iter().sum())]
+			vec![
+				device.stream("stencil frame uniforms", cap(&Region::UNIFORMS), BufferUses::UNIFORM),
+				device.stream("stencil frame arrays", cap(&Region::ARRAYS), BufferUses::STORAGE),
+			]
 		};
 		Self { raws, caps, split: sh.split }
 	}
@@ -351,170 +346,120 @@ impl FrameBuf {
 		std::array::from_fn(|i| caps[i].max(sizes[i].next_power_of_two()))
 	}
 
-	/// Bytes of its buffers.
+	/// Bytes of its streams.
 	fn bytes(&self) -> u64 {
-		self.raws.iter().map(wgpu::Buffer::size).sum()
+		self.raws.iter().map(gpu::Stream::size).sum()
 	}
 
-	/// The buffer holding `region`.
-	fn buffer(&self, region: Region) -> &wgpu::Buffer {
-		&self.raws[if self.split { region as usize } else { 0 }]
-	}
-
-	/// Byte offset of `region` in its [`Self::buffer`].
-	fn offset(&self, region: Region) -> u64 {
+	/// Index in `raws` of the stream holding `region`.
+	const fn stream(&self, region: Region) -> usize {
 		if self.split {
+			region as usize
+		} else if region.uniform() {
 			0
 		} else {
-			self.caps[..region as usize].iter().sum()
+			1
 		}
 	}
 
+	/// Byte offset of `region` in its stream.
+	fn offset(&self, region: Region) -> u64 {
+		if self.split {
+			return 0;
+		}
+		let first = if region.uniform() {
+			Region::Globals
+		} else {
+			Region::Comps
+		};
+		self.caps[first as usize..region as usize].iter().sum()
+	}
+
 	/// `size` bytes of `region` (its whole capacity when `None`).
-	fn binding(&self, region: Region, size: Option<u64>) -> wgpu::BindingResource<'_> {
-		wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-			buffer: self.buffer(region),
-			offset: self.offset(region),
-			size:   wgpu::BufferSize::new(size.unwrap_or(self.caps[region as usize])),
-		})
+	fn binding(&self, region: Region, size: Option<u64>) -> Bind<'_> {
+		Bind::stream(
+			&self.raws[self.stream(region)],
+			self.offset(region),
+			size.unwrap_or(self.caps[region as usize]),
+		)
 	}
 }
 
-fn make_main_bind(device: &wgpu::Device, sh: &Shared, buf: &FrameBuf) -> wgpu::BindGroup {
-	let paths = sh.path_store.buffer();
-	let entries = [
-		wgpu::BindGroupEntry {
-			binding:  0,
-			resource: buf.binding(Region::Globals, Some(size_of::<Globals>() as u64)),
-		},
-		wgpu::BindGroupEntry { binding: 1, resource: buf.binding(Region::Prims, None) },
-		wgpu::BindGroupEntry { binding: 2, resource: buf.binding(Region::Comps, None) },
-		wgpu::BindGroupEntry { binding: 3, resource: buf.binding(Region::Data, None) },
-		wgpu::BindGroupEntry {
-			binding:  4,
-			resource: wgpu::BindingResource::TextureView(sh.atlas.mono_view()),
-		},
-		wgpu::BindGroupEntry {
-			binding:  5,
-			resource: wgpu::BindingResource::TextureView(sh.atlas.color_view()),
-		},
-		wgpu::BindGroupEntry {
-			binding:  6,
-			resource: wgpu::BindingResource::Sampler(&sh.pipes.sampler),
-		},
-		wgpu::BindGroupEntry {
-			binding:  7,
-			resource: paths.map_or_else(
-				|| buf.binding(Region::Data, None),
-				wgpu::Buffer::as_entire_binding,
-			),
-		},
-	];
-	device.create_bind_group(&wgpu::BindGroupDescriptor {
-		label:   Some("stencil main"),
-		layout:  &sh.pipes.main_g0,
-		entries: &entries[..7 + usize::from(paths.is_some())],
-	})
+fn make_main_bind(device: &gpu::Device, sh: &Shared, buf: &FrameBuf) -> gpu::Bindings {
+	device.bindings(&sh.pipes.main_layout, 0, &[
+		buf.binding(Region::Globals, Some(size_of::<Globals>() as u64)),
+		buf.binding(Region::Prims, None),
+		buf.binding(Region::Comps, None),
+		buf.binding(Region::Data, None),
+		Bind::Texture(sh.atlas.mono()),
+		Bind::Texture(sh.atlas.color()),
+		Bind::Sampler(&sh.pipes.sampler),
+		sh.path_store.binding(),
+	])
 }
 
-/// A [`FrameBuf`] with the bind groups reading it.
+fn make_filter_bind(device: &gpu::Device, sh: &Shared, buf: &FrameBuf) -> gpu::Bindings {
+	device.bindings(&sh.pipes.filter_layout, 0, &[
+		buf.binding(Region::FParams, Some(SLOT)),
+		Bind::Sampler(&sh.pipes.sampler),
+		buf.binding(Region::Data, None),
+	])
+}
+
+/// A [`FrameBuf`] with the bindings reading it.
 #[derive(Debug)]
 struct FrameData {
-	buf:     FrameBuf,
-	main:    wgpu::BindGroup,
-	filter:  wgpu::BindGroup,
+	buf:    FrameBuf,
+	main:   gpu::Bindings,
+	filter: gpu::Bindings,
 	/// The atlas texture count ([`crate::atlas::Atlas::textures`]) the
-	/// glyph views of `main` are of.
-	atlas:   u64,
-	/// Renderer-wide path buffer bound by `main`.
-	paths:   u64,
-	/// Mapped for writing (direct uploads): no submission reads it.
-	mapped:  Arc<AtomicBool>,
-	/// Written and unmapped for this frame's passes, to be mapped again once
-	/// they were submitted ([`Canvas::age_pool`]).
-	written: bool,
+	/// glyph textures of `main` are of.
+	atlas:  u64,
+	/// The path store generation ([`crate::path::PathStore::epoch`]) whose
+	/// rows `main` binds.
+	paths:  u64,
 }
 
 impl FrameData {
-	fn new(device: &wgpu::Device, sh: &Shared, caps: [u64; 5]) -> Self {
+	fn new(device: &gpu::Device, sh: &Shared, caps: [u64; 5]) -> Self {
 		let buf = FrameBuf::new(device, sh, caps);
 		Self {
 			main: make_main_bind(device, sh, &buf),
 			filter: make_filter_bind(device, sh, &buf),
 			atlas: sh.atlas.textures(),
 			paths: sh.path_store.epoch(),
-			mapped: Arc::new(AtomicBool::new(sh.direct)),
-			written: false,
 			buf,
 		}
 	}
 
-	/// After the submissions reading what was written: maps it again for the
-	/// next write, which it is free for once the GPU is done with them.
-	fn remap(&mut self) {
-		if !std::mem::take(&mut self.written) {
-			return;
-		}
-		let mapped = Arc::clone(&self.mapped);
-		self.buf.raws[0]
-			.slice(..)
-			.map_async(wgpu::MapMode::Write, move |done| {
-				// A buffer that failed to map (a lost device) stays taken.
-				if done.is_ok() {
-					mapped.store(true, Ordering::Release);
-				}
-			});
-	}
-
 	/// Points a newly uploaded plan at the current atlas and path store.
-	/// A replay retaining the old frame data keeps its original bind group.
-	fn follow_atlas(&mut self, device: &wgpu::Device, sh: &Shared) {
+	/// A replay retaining the old frame data keeps its original bindings.
+	fn follow_atlas(&mut self, device: &gpu::Device, sh: &Shared) {
 		if self.atlas != sh.atlas.textures() || self.paths != sh.path_store.epoch() {
 			self.main = make_main_bind(device, sh, &self.buf);
 			self.atlas = sh.atlas.textures();
 			self.paths = sh.path_store.epoch();
 		}
 	}
-
-	/// Free for a direct write.
-	fn free(&self) -> bool {
-		self.mapped.load(Ordering::Acquire)
-	}
-}
-
-fn make_filter_bind(device: &wgpu::Device, sh: &Shared, buf: &FrameBuf) -> wgpu::BindGroup {
-	device.create_bind_group(&wgpu::BindGroupDescriptor {
-		label:   Some("stencil filter"),
-		layout:  &sh.pipes.filter_g0,
-		entries: &[
-			wgpu::BindGroupEntry { binding: 0, resource: buf.binding(Region::FParams, Some(SLOT)) },
-			wgpu::BindGroupEntry {
-				binding:  1,
-				resource: wgpu::BindingResource::Sampler(&sh.pipes.sampler),
-			},
-			wgpu::BindGroupEntry { binding: 5, resource: buf.binding(Region::Data, None) },
-		],
-	})
 }
 
 /// A multisampled stand-in for a render target during MSAA passes: drawn
 /// into, then resolved into the target.
 #[derive(Debug)]
 struct Shadow {
-	view:  wgpu::TextureView,
-	size:  [u32; 2],
+	texture: gpu::Texture,
+	size:    [u32; 2],
 	/// Texel bytes of its samples.
-	bytes: u64,
+	bytes:   u64,
 	/// The target whose pixels its samples hold (the last pass into it
 	/// resolved them there), if they still match it.
-	holds: Option<Tex>,
+	holds:   Option<Tex>,
 	/// Last frame that drew into it.
-	used:  u64,
+	used:    u64,
 }
 
 /// State [`Canvas::draw_list`] set in a render pass so far: it persists for
-/// the whole pass, so draws repeating it skip the call (wgpu validates and
-/// tracks every call).
+/// the whole pass, so draws repeating it skip the call.
 #[derive(Debug, Default)]
 struct Bound {
 	pipe:    Option<Pipe>,
@@ -674,21 +619,13 @@ pub struct Canvas {
 	pub(crate) backdrop_atlases: FxHashMap<u64, BackdropAtlas>,
 	/// Next backdrop atlas id.
 	pub(crate) next_atlas: u64,
-	#[cfg(feature = "custom-gpu")]
-	device: wgpu::Device,
-	/// Reused, mapped staging memory for each plan's buffer uploads, let go
-	/// of [`POOL_FRAMES`] after the last ([`Self::age_pool`]). Unused with
-	/// direct uploads ([`Shared::direct`]).
-	belt: Belt,
+	device: gpu::Device,
 	/// Frame of the last upload.
 	uploaded: u64,
-	/// Buffers of the plans' instances, data and uniforms on the GPU: one,
-	/// filled through `belt`, or with direct uploads one per plan the GPU
-	/// may still read, each written while mapped. Starts empty; grown buffers
-	/// are released [`POOL_FRAMES`] after the last upload.
-	bufs: Vec<FrameData>,
-	/// The one of `bufs` the last upload wrote, which its passes read.
-	current: usize,
+	/// The streams of the plans' instances, data and uniforms with the
+	/// bindings reading them: none before the first upload, and grown ones
+	/// are let go [`POOL_FRAMES`] after the last.
+	frame_data: Option<FrameData>,
 	/// Multisampled stand-ins of pass targets (MSAA on).
 	shadows: Vec<Shadow>,
 	/// Per op of `ops`: how an MSAA pass runs (`None` single-sample).
@@ -720,8 +657,8 @@ pub struct Canvas {
 	/// The top-level leaves the last plan drew, which a partial plan of the
 	/// same view defers ([`crate::plan::Leaves`]).
 	pub(crate) leaves: crate::plan::Leaves,
-	/// The frame buffer holds the last staged upload whole (staged uploads
-	/// only: nothing else writes it until the next).
+	/// The frame streams hold the last upload whole: nothing else writes
+	/// them until the next.
 	held: bool,
 }
 
@@ -934,8 +871,8 @@ impl Recycler {
 }
 
 impl Canvas {
-	/// A canvas with nothing drawn and no frame-data buffer yet.
-	pub(crate) fn new(device: &wgpu::Device) -> Self {
+	/// A canvas with nothing drawn and no frame streams yet.
+	pub(crate) fn new(device: &gpu::Device) -> Self {
 		Self {
 			frame_target: None,
 			frame_key: [0; 4],
@@ -978,10 +915,8 @@ impl Canvas {
 			next_atlas: 0,
 			#[cfg(feature = "custom-gpu")]
 			device: device.clone(),
-			belt: Belt::new(device.clone()),
 			uploaded: 0,
-			bufs: Vec::new(),
-			current: 0,
+			frame_data: None,
 			shadows: Vec::new(),
 			msaa_ops: Vec::new(),
 			copy_params: 0,
@@ -1023,7 +958,7 @@ impl Canvas {
 	/// Places the paths of `scene` at the canvas's base raster scale. A
 	/// nested raster whose scale differs first uses inline rows.
 	pub(crate) fn prepare_paths(&mut self, sh: &mut Shared, gpu: &Gpu, scene: &Scene, scale: f32) {
-		self.path_memo.prepare(&mut sh.path_store, &gpu.queue, scene, scale);
+		self.path_memo.prepare(&mut sh.path_store, &gpu.device, scene, scale);
 	}
 
 	/// [`Self::prepare`] of fragment `recording`, `key` hashing what its
@@ -1121,7 +1056,7 @@ impl Canvas {
 	/// ([`Shift`]; the old target is retired). Either way the tile hashes
 	/// carry over where the old window held all of a tile ([`moved_tiles`]),
 	/// so the damage that follows redraws only the rest.
-	pub(crate) fn ensure_frame(&mut self, sh: &Shared, device: &wgpu::Device, view: View) {
+	pub(crate) fn ensure_frame(&mut self, sh: &Shared, device: &gpu::Device, view: View) {
 		self.shift = None;
 		self.drawable = view.drawable;
 		let View { px: [w, h], scale, clear, window, .. } = view;
@@ -1177,7 +1112,7 @@ impl Canvas {
 	}
 
 	/// The persistent frame's texture, once planned.
-	pub(crate) fn frame_texture(&self) -> Option<&wgpu::Texture> {
+	pub(crate) fn frame_texture(&self) -> Option<&gpu::Texture> {
 		self.frame_target.as_ref().map(|f| &f.texture)
 	}
 
@@ -1221,16 +1156,16 @@ impl Canvas {
 
 	/// A `bw x bh` bucket's target for a miss of the pool: the recycler's
 	/// one that [`fits`] it, else a new one (counted in `timings.created`).
-	fn fresh_target(&mut self, sh: &Shared, device: &wgpu::Device, bw: u32, bh: u32) -> Target {
+	fn fresh_target(&mut self, sh: &Shared, device: &gpu::Device, bw: u32, bh: u32) -> Target {
 		sh.recycler.take(bw, bh).unwrap_or_else(|| {
 			self.timings.created += 1;
-			create_target(device, &sh.pipes.tex_layout, bw, bh)
+			create_target(device, &sh.pipes, bw, bh)
 		})
 	}
 
 	/// Pool index of a free target at least `w x h` (64 px buckets), from
 	/// the recycler or new when the pool has none that fits.
-	pub(crate) fn acquire(&mut self, sh: &Shared, device: &wgpu::Device, w: u32, h: u32) -> usize {
+	pub(crate) fn acquire(&mut self, sh: &Shared, device: &gpu::Device, w: u32, h: u32) -> usize {
 		let (bw, bh) = (bucket(sh.max_dim, w), bucket(sh.max_dim, h));
 		let frame = sh.frame;
 		let i = self.best_fit(bw, bh, |_| true).unwrap_or_else(|| {
@@ -1255,7 +1190,7 @@ impl Canvas {
 	pub(crate) fn take_target(
 		&mut self,
 		sh: &Shared,
-		device: &wgpu::Device,
+		device: &gpu::Device,
 		w: u32,
 		h: u32,
 	) -> Target {
@@ -1319,7 +1254,7 @@ impl Canvas {
 		self.target(t).unwrap_or(&env.sh.dummy)
 	}
 
-	fn bind_of<'a>(&'a self, env: Env<'a>, t: Tex) -> &'a wgpu::BindGroup {
+	fn bind_of<'a>(&'a self, env: Env<'a>, t: Tex) -> &'a gpu::Bindings {
 		match t {
 			Tex::Image(k) => env
 				.sh
@@ -1331,14 +1266,14 @@ impl Canvas {
 		}
 	}
 
-	fn view_of<'a>(&'a self, env: Env<'a>, t: Tex) -> &'a wgpu::TextureView {
+	fn texture_of<'a>(&'a self, env: Env<'a>, t: Tex) -> &'a gpu::Texture {
 		match t {
 			Tex::Image(k) => env
 				.sh
 				.images
 				.get(&k)
-				.map_or(&env.sh.dummy.view, |e| &e.view),
-			_ => &self.target_of(env, t).view,
+				.map_or(&env.sh.dummy.texture, |e| &e.texture),
+			_ => &self.target_of(env, t).texture,
 		}
 	}
 
@@ -1369,7 +1304,7 @@ impl Canvas {
 	/// still holds its pixels; the persistent frame's shadow keeps holding
 	/// them across frames, so damage redraws load it directly. Ops writing a
 	/// target any other way (filters, copies, composes) end that holding.
-	pub(crate) fn plan_msaa(&mut self, sh: &Shared, device: &wgpu::Device) {
+	pub(crate) fn plan_msaa(&mut self, sh: &Shared, device: &gpu::Device) {
 		self.msaa_ops.clear();
 		let samples = sh.pipes.passes().samples;
 		if samples == 1 {
@@ -1381,7 +1316,7 @@ impl Canvas {
 
 	/// [`Self::plan_msaa`] for a replayed plan ([`Self::replay_plan`]): its
 	/// copy params stand, its damage is new.
-	pub(crate) fn replan_msaa(&mut self, sh: &Shared, device: &wgpu::Device) {
+	pub(crate) fn replan_msaa(&mut self, sh: &Shared, device: &gpu::Device) {
 		self.msaa_ops.clear();
 		let samples = sh.pipes.passes().samples;
 		if samples == 1 {
@@ -1391,7 +1326,7 @@ impl Canvas {
 	}
 
 	/// [`Self::plan_msaa`]'s shadow per pass, for `samples` samples.
-	fn assign_shadows(&mut self, sh: &Shared, device: &wgpu::Device, samples: u32) {
+	fn assign_shadows(&mut self, sh: &Shared, device: &gpu::Device, samples: u32) {
 		// Pool slots and cache keys are reused by other content next frame.
 		for s in &mut self.shadows {
 			if s.holds != Some(Tex::Frame) {
@@ -1445,7 +1380,7 @@ impl Canvas {
 	/// A shadow the size of `target`'s texture: the one holding its pixels,
 	/// else a free one, else one holding another target (never the
 	/// persistent frame's), else a new one.
-	fn shadow_for(&mut self, frame: u64, device: &wgpu::Device, target: Tex, samples: u32) -> usize {
+	fn shadow_for(&mut self, frame: u64, device: &gpu::Device, target: Tex, samples: u32) -> usize {
 		let size = self.dims_of(target);
 		let find = |fits: &dyn Fn(Option<Tex>) -> bool| {
 			self
@@ -1457,27 +1392,15 @@ impl Canvas {
 			.or_else(|| find(&|h| h.is_none()))
 			.or_else(|| find(&|h| h != Some(Tex::Frame)));
 		let i = found.unwrap_or_else(|| {
-			let texture = device.create_texture(&wgpu::TextureDescriptor {
-				label:           Some("stencil msaa"),
-				size:            wgpu::Extent3d {
-					width:                 size[0],
-					height:                size[1],
-					depth_or_array_layers: 1,
-				},
-				mip_level_count: 1,
-				sample_count:    samples,
-				dimension:       wgpu::TextureDimension::D2,
-				format:          TARGET_FORMAT,
-				usage:           wgpu::TextureUsages::RENDER_ATTACHMENT,
-				view_formats:    &[],
+			let texture = device.texture(&TextureDesc {
+				samples,
+				..TextureDesc::new("stencil msaa", TARGET_FORMAT, size, Uses::TARGET)
 			});
 			self.timings.created += 1;
-			let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-			let bpp = TARGET_FORMAT.block_copy_size(None).unwrap_or(4);
-			let bytes = u64::from(size[0]) * u64::from(size[1]) * u64::from(bpp) * u64::from(samples);
+			let bytes = texture.bytes();
 			self
 				.shadows
-				.push(Shadow { view, size, bytes, holds: None, used: 0 });
+				.push(Shadow { texture, size, bytes, holds: None, used: 0 });
 			self.shadows.len() - 1
 		});
 		self.shadows[i].used = frame;
@@ -1485,41 +1408,29 @@ impl Canvas {
 	}
 
 	/// Puts this plan's instances, data and uniforms where its passes read
-	/// them. Staged: copies them from the reused staging belt into the frame
-	/// buffer in `encoder` (growing the buffer as needed), which must precede
-	/// this plan's passes in submission, and hands the staging memory to
-	/// `encoder`'s submission (recalled once it completes).
-	/// (`Queue::write_buffer` would allocate a fresh staging buffer per call
-	/// and frame.) Direct ([`Shared::direct`]): writes them into a mapped
-	/// frame buffer no submission reads, mapped again after the frame
-	/// ([`Self::age_pool`]): no copy, so a frame records no transfer work.
-	pub(crate) fn upload(
-		&mut self,
-		sh: &Shared,
-		device: &wgpu::Device,
-		encoder: &mut wgpu::CommandEncoder,
-	) {
-		self.stage(sh, device, encoder);
-		self.belt.finish(encoder);
+	/// them: written straight into the canvas's streams (grown as needed),
+	/// which the passes recorded next bind. Every recorder that bound them
+	/// for an earlier plan was submitted by now: a frame is submitted before
+	/// the next one plans.
+	pub(crate) fn upload(&mut self, sh: &Shared) {
+		self.stage(sh);
 		self.uploaded = sh.frame;
 	}
 
 	/// Whether a replayed plan whose arrays are unchanged
-	/// ([`crate::plan::Replay::patched`]) can draw from the frame buffer as
-	/// the last upload left it ([`Self::keep_upload`]): staged uploads, and
-	/// that one wrote all of it, and idle shrinking has not let the buffer
-	/// go since. Direct uploads map the buffer again after each frame, so a
-	/// replay writes them anew.
-	pub(crate) fn holds_upload(&self, sh: &Shared) -> bool {
-		!sh.direct && self.held && self.current < self.bufs.len()
+	/// ([`crate::plan::Replay::patched`]) can draw from the frame streams as
+	/// the last upload left them ([`Self::keep_upload`]): that one wrote all
+	/// of them, and idle shrinking has not let them go since.
+	pub(crate) const fn holds_upload(&self) -> bool {
+		self.held && self.frame_data.is_some()
 	}
 
-	/// [`Self::upload`] for a replayed plan whose arrays the frame buffer
-	/// holds ([`Self::holds_upload`]): it only follows the atlas and counts
-	/// as an upload, so the buffer is kept.
-	pub(crate) fn keep_upload(&mut self, sh: &Shared, device: &wgpu::Device) {
-		if let Some(d) = self.bufs.get_mut(self.current) {
-			d.follow_atlas(device, sh);
+	/// [`Self::upload`] for a replayed plan whose arrays the frame streams
+	/// hold ([`Self::holds_upload`]): it only follows the atlas and counts
+	/// as an upload, so the streams are kept.
+	pub(crate) fn keep_upload(&mut self, sh: &Shared) {
+		if let Some(d) = &mut self.frame_data {
+			d.follow_atlas(&self.device, sh);
 		}
 		self.uploaded = sh.frame;
 	}
@@ -1563,8 +1474,8 @@ impl Canvas {
 			|| (!clear && draws.is_empty())
 	}
 
-	/// [`Self::upload`]'s staging and copy.
-	fn stage(&mut self, sh: &Shared, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) {
+	/// [`Self::upload`]'s writes.
+	fn stage(&mut self, sh: &Shared) {
 		let _span = tracing::trace_span!("upload", prims = self.prims.len()).entered();
 		self.held = false;
 		if self.prims.is_empty() {
@@ -1589,24 +1500,30 @@ impl Canvas {
 			size_of_val(self.data.as_slice()) as u64,
 			size_of_val(self.prims.as_slice()) as u64,
 		];
-		self.current = self.frame_data_for(sh, device, sizes);
+		if !self.frame_data.as_ref().is_some_and(|d| d.buf.holds(sizes)) {
+			let caps = self.frame_data.as_ref().map_or(FIRST_CAPS, |d| d.buf.caps);
+			let to = FrameBuf::grown(caps, sizes);
+			if self.frame_data.is_some() {
+				tracing::debug!(from = ?caps, ?to, "growing the frame streams");
+			}
+			self.frame_data = Some(FrameData::new(&self.device, sh, to));
+		}
+		let Some(d) = &mut self.frame_data else {
+			return;
+		};
+		d.follow_atlas(&self.device, sh);
 		let fparams: &[u8] = bytemuck::cast_slice(&self.fparams);
 		let comps: &[u8] = bytemuck::cast_slice(&self.comps);
 		let data: &[u8] = bytemuck::cast_slice(&self.data);
 		let prims: &[u8] = bytemuck::cast_slice(&self.prims);
-		let d = &mut self.bufs[self.current];
-		d.follow_atlas(device, sh);
-		let buf = &d.buf;
 		let globals = &self.globals;
 		// Each pass's globals open a dynamic-offset slot; the rest of the slot
 		// is never bound.
-		let write = |view: &mut wgpu::BufferViewMut, region: Region, o: usize| match region {
+		let write = |view: &mut [u8], region: Region, o: usize| match region {
 			Region::Globals => {
 				for (i, g) in globals.iter().enumerate() {
 					let o = o + i * SLOT as usize;
-					view
-						.slice(o..o + size_of::<Globals>())
-						.copy_from_slice(bytemuck::bytes_of(g));
+					view[o..o + size_of::<Globals>()].copy_from_slice(bytemuck::bytes_of(g));
 				}
 			},
 			Region::FParams | Region::Comps | Region::Data | Region::Prims => {
@@ -1616,113 +1533,61 @@ impl Canvas {
 					Region::Data => data,
 					_ => prims,
 				};
-				view.slice(o..o + bytes.len()).copy_from_slice(bytes);
+				view[o..o + bytes.len()].copy_from_slice(bytes);
 			},
 		};
-		let regions = [Region::Globals, Region::FParams, Region::Comps, Region::Data, Region::Prims];
-		// Up to the end of the primitives: the unused tails of the other
-		// regions ride along and are never read.
-		let end = buf.offset(Region::Prims) + sizes[Region::Prims as usize];
-		if sh.direct {
-			debug_assert!(!buf.split, "direct uploads write one buffer");
-			let raw = buf.buffer(Region::Globals);
-			let Ok(mut view) = raw.slice(..end).get_mapped_range_mut() else {
-				// Its creation ran out of GPU memory, or the device is lost: it
-				// stays taken, and this frame draws without its upload.
-				d.mapped.store(false, Ordering::Release);
-				return;
-			};
-			for region in regions {
-				write(&mut view, region, buf.offset(region) as usize);
-			}
-			drop(view);
-			raw.unmap();
-			d.mapped.store(false, Ordering::Release);
-			d.written = true;
-			return;
-		}
+		let buf = &mut d.buf;
+		// A void stream (the GPU had no room for it) takes nothing: this frame
+		// draws without its arrays.
+		let mut whole = true;
 		if buf.split {
-			let mut whole = true;
-			for region in regions {
-				let Some(size) = wgpu::BufferSize::new(sizes[region as usize]) else {
-					continue;
-				};
-				// Out of GPU memory for staging: this frame draws without it.
-				if let Some(mut view) = self.belt.write(encoder, buf.buffer(region), size) {
-					write(&mut view, region, 0);
-				} else {
-					whole = false;
-				}
+			for region in Region::ALL {
+				whole &=
+					buf.raws[region as usize].write(sizes[region as usize], |view| write(view, region, 0));
 			}
 			self.held = whole;
 			return;
 		}
-		let Some(size) = wgpu::BufferSize::new(end) else {
-			return;
-		};
-		let Some(mut view) = self.belt.write(encoder, buf.buffer(Region::Globals), size) else {
-			return;
-		};
-		for region in regions {
-			write(&mut view, region, buf.offset(region) as usize);
-		}
-		self.held = true;
-	}
-
-	/// The one of `bufs` this plan's arrays of `sizes` bytes go into: staged,
-	/// the only one, grown to hold them; direct, a free one holding them,
-	/// else a new one (free ones too small for them are let go).
-	fn frame_data_for(&mut self, sh: &Shared, device: &wgpu::Device, sizes: [u64; 5]) -> usize {
-		let caps = self
-			.bufs
-			.iter()
-			.fold(FIRST_CAPS, |c, d| std::array::from_fn(|i| c[i].max(d.buf.caps[i])));
-		if !sh.direct {
-			if let Some(buffer) = self.bufs.first_mut() {
-				if !buffer.buf.holds(sizes) {
-					let to = FrameBuf::grown(caps, sizes);
-					tracing::debug!(from = ?caps, ?to, "growing the frame buffer");
-					*buffer = FrameData::new(device, sh, to);
+		// Up to the end of each stream's last region: the unused tails of the
+		// regions before it ride along and are never read.
+		let offsets = Region::ALL.map(|region| buf.offset(region));
+		for regions in [&Region::UNIFORMS[..], &Region::ARRAYS[..]] {
+			let Some(&last) = regions.last() else {
+				continue;
+			};
+			let len = offsets[last as usize] + sizes[last as usize];
+			let stream = buf.stream(last);
+			whole &= buf.raws[stream].write(len, |view| {
+				for &region in regions {
+					write(view, region, offsets[region as usize] as usize);
 				}
-			} else {
-				self.bufs.push(FrameData::new(device, sh, FrameBuf::grown(caps, sizes)));
-			}
-			return 0;
+			});
 		}
-		if let Some(i) = self
-			.bufs
-			.iter()
-			.position(|d| d.free() && d.buf.holds(sizes))
-		{
-			return i;
-		}
-		self.bufs.retain(|d| !d.free());
-		self
-			.bufs
-			.push(FrameData::new(device, sh, FrameBuf::grown(caps, sizes)));
-		self.bufs.len() - 1
+		self.held = whole;
 	}
 
-	/// Lets go of excess frame data without allocating its replacement.
+	/// Lets go of frame streams that grew, once no upload came for
+	/// [`POOL_FRAMES`]: the next upload makes them again.
 	fn shrink_frame_data(&mut self) {
-		if self.bufs.len() > 1 || self.bufs.first().is_some_and(|d| d.buf.caps != FIRST_CAPS) {
-			self.bufs.clear();
-			self.current = 0;
+		if self.frame_data.as_ref().is_some_and(|d| d.buf.caps != FIRST_CAPS) {
+			self.frame_data = None;
 			self.held = false;
 		}
 	}
 
-	/// The filter bind group of the last upload's frame buffer.
-	pub(crate) fn filter_bind(&self) -> &wgpu::BindGroup {
-		&self.bufs[self.current].filter
+	/// The filter bindings of the frame streams: none before the first
+	/// upload, when nothing was planned to read them.
+	pub(crate) fn filter_bind(&self) -> Option<&gpu::Bindings> {
+		self.frame_data.as_ref().map(|d| &d.filter)
 	}
 
 	/// Records every planned operation; the first pass it begins takes
 	/// `stamp` (the GPU frame timer's start timestamp). Passes into the
 	/// persistent frame are limited to this plan's damage (scissored, with a
-	/// clear of the damaged rects instead of the whole target). Returns the
-	/// render passes begun and the draws issued. Draws whose bounds miss a
-	/// damage rect are not issued for it.
+	/// clear of the damaged rects instead of the whole target, and told to
+	/// the GPU as the pass's area, so a tile-based one loads and stores only
+	/// the tiles under it). Returns the render passes begun and the draws
+	/// issued. Draws whose bounds miss a damage rect are not issued for it.
 	///
 	/// Under MSAA ([`Self::plan_msaa`]) a drawing pass draws into its
 	/// target's multisampled shadow (first filled from the target when it
@@ -1730,44 +1595,56 @@ impl Canvas {
 	pub(crate) fn encode(
 		&self,
 		env: Env<'_>,
-		encoder: &mut wgpu::CommandEncoder,
-		stamp: &mut Option<wgpu::RenderPassTimestampWrites<'_>>,
+		commands: &mut gpu::Commands,
+		stamp: &mut Option<gpu::Stamp<'_>>,
 	) -> Recorded {
 		let mut draws_issued = 0;
-		let mut passes = self.encode_shift(env, encoder, stamp);
+		let mut passes = self.encode_shift(env, commands, stamp);
 		#[cfg(feature = "custom-gpu")]
 		{
-			passes += self.encode_nodes(env.sh, &self.device, encoder);
+			passes += self.encode_nodes(env.sh, &self.device, commands);
 		}
-		passes += self.encode_turbulence(env.sh, encoder, stamp);
+		passes += self.encode_turbulence(env.sh, commands, stamp);
 		let base = &env.sh.pipes.base;
 		let dummy = &env.sh.dummy;
 		let ops = if self.drawable.is_some() {
 			// This plan's last pass needs the drawable; everything else can
-			// be encoded before acquisition and submitted even on a skip.
+			// be recorded before acquisition and submitted even on a skip.
 			self.ops.split_last().map_or(&[][..], |(_, prefix)| prefix)
 		} else {
 			&self.ops
 		};
+		// What the passes that change a pixel read: such a plan was uploaded.
+		let frame = self.frame_data.as_ref();
 		for (i, op) in ops.iter().enumerate() {
-			match op {
-				Op::Pass { target, extent, globals, clear, draws } => {
+			let frame = match op {
+				Op::Pass { target, clear, draws, .. }
+					if self.idle_pass(*target, clear.is_some(), draws) =>
+				{
+					// The pass would change no pixel (`plan_msaa` gave it no
+					// shadow).
+					continue;
+				},
+				Op::Copy { .. } => None,
+				_ => {
+					let Some(frame) = frame else {
+						debug_assert!(false, "a plan that draws was uploaded");
+						continue;
+					};
+					Some(frame)
+				},
+			};
+			match (op, frame) {
+				(Op::Pass { target, extent, globals, clear, draws }, Some(frame)) => {
 					debug_assert!(
 						self.is_render_target(*target),
 						"planned pass renders into unresolved target {target:?}"
 					);
-					// The pass would change no pixel (`plan_msaa` gave it no
-					// shadow).
-					if self.idle_pass(*target, clear.is_some(), draws) {
-						continue;
-					}
 					let partial = self.partial(*target);
 					let whole = self.whole(*target, *extent);
 					let load = match (whole, clear) {
-						(true, Some(c)) => {
-							wgpu::LoadOp::Clear(wgpu::Color { r: c[0], g: c[1], b: c[2], a: c[3] })
-						},
-						_ => wgpu::LoadOp::Load,
+						(true, Some(c)) => Load::Clear(c.map(|channel| channel as f32)),
+						_ => Load::Load,
 					};
 					let msaa = self.msaa_ops.get(i).copied().flatten();
 					let raster = if msaa.is_some() {
@@ -1775,38 +1652,34 @@ impl Canvas {
 					} else {
 						base
 					};
-					let (view, resolve_target) = match msaa {
+					let (color, resolve) = match msaa {
 						Some(m) => {
-							let shadow = &self.shadows[m.shadow].view;
+							let shadow = &self.shadows[m.shadow].texture;
 							if m.unresolve {
-								self.unresolve(env, encoder, raster, shadow, *target, stamp);
+								self.unresolve(env, commands, raster, shadow, *target, stamp);
 								passes += 1;
 							}
-							(shadow, Some(self.view_of(env, *target)))
+							(shadow, Some(self.texture_of(env, *target)))
 						},
-						None => (self.view_of(env, *target), None),
+						None => (self.texture_of(env, *target), None),
 					};
-					let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-						label: Some("stencil pass"),
-						color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-							view,
-							depth_slice: None,
-							resolve_target,
-							ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
-						})],
-						timestamp_writes: stamp.take(),
-						..Default::default()
+					let rects = partial.unwrap_or(&[]);
+					let mut pass = commands.pass(&PassDesc {
+						resolve,
+						// All a partial redraw touches.
+						area: if whole { None } else { bounds(rects) },
+						stamp: stamp.take(),
+						..PassDesc::new("stencil pass", color, load)
 					});
 					passes += 1;
-					pass.set_viewport(0.0, 0.0, extent[0] as f32, extent[1] as f32, 0.0, 1.0);
-					let rects = partial.unwrap_or(&[]);
+					pass.viewport([0.0, 0.0, extent[0] as f32, extent[1] as f32]);
 					if clear.is_some() && !whole && !rects.is_empty() {
-						pass.set_pipeline(&raster.filter);
-						pass.set_bind_group(0, &self.bufs[self.current].filter, &[self.clear_params]);
-						pass.set_bind_group(1, &dummy.bind, &[]);
-						pass.set_bind_group(2, &dummy.bind, &[]);
+						pass.pipeline(&raster.filter);
+						pass.bind(0, &frame.filter, &[self.clear_params]);
+						pass.bind(1, &dummy.bind, &[]);
+						pass.bind(2, &dummy.bind, &[]);
 						for r in rects {
-							pass.set_scissor_rect(r[0], r[1], r[2], r[3]);
+							pass.scissor(*r);
 							pass.draw(0..3, 0..1);
 						}
 					}
@@ -1815,7 +1688,7 @@ impl Canvas {
 					}
 					let full = [[0, 0, extent[0], extent[1]]];
 					let rects = if partial.is_some() { rects } else { &full[..] };
-					pass.set_bind_group(0, &self.bufs[self.current].main, &[*globals]);
+					pass.bind(0, &frame.main, &[*globals]);
 					let mut bound = Bound::default();
 					for r in rects {
 						self.draw_list(
@@ -1830,30 +1703,30 @@ impl Canvas {
 						);
 					}
 				},
-				Op::Filter { target, extent, params, src, aux, kind } => {
+				(Op::Filter { target, extent, params, src, aux, kind }, Some(frame)) => {
 					if !self.is_render_target(*target) {
 						debug_assert!(false, "planned filter renders into unresolved target {target:?}");
 						continue;
 					}
-					let mut pass = self.begin_cleared(env, encoder, *target, *extent, stamp);
+					let mut pass = self.begin_cleared(env, commands, *target, *extent, stamp);
 					passes += 1;
-					pass.set_pipeline(env.sh.pipes.filter(*kind));
-					pass.set_bind_group(0, &self.bufs[self.current].filter, &[*params]);
-					pass.set_bind_group(1, self.bind_of(env, *src), &[]);
-					pass.set_bind_group(2, self.bind_of(env, *aux), &[]);
+					pass.pipeline(env.sh.pipes.filter(*kind));
+					pass.bind(0, &frame.filter, &[*params]);
+					pass.bind(1, self.bind_of(env, *src), &[]);
+					pass.bind(2, self.bind_of(env, *aux), &[]);
 					pass.draw(0..3, 0..1);
 				},
-				Op::Compose { target, extent, slots } => {
+				(Op::Compose { target, extent, slots }, Some(frame)) => {
 					if !self.is_render_target(*target) {
 						debug_assert!(false, "planned compose renders into unresolved target {target:?}");
 						continue;
 					}
-					let mut pass = self.begin_cleared(env, encoder, *target, *extent, stamp);
+					let mut pass = self.begin_cleared(env, commands, *target, *extent, stamp);
 					passes += 1;
 					let mut bound = Bound::default();
 					for slot in slots {
 						let r = slot.rect;
-						pass.set_bind_group(0, &self.bufs[self.current].main, &[slot.globals]);
+						pass.bind(0, &frame.main, &[slot.globals]);
 						self.draw_list(
 							env,
 							base,
@@ -1866,23 +1739,23 @@ impl Canvas {
 						);
 					}
 				},
-				Op::Extract { target, extent, src, slots } => {
+				(Op::Extract { target, extent, src, slots }, Some(frame)) => {
 					if !self.is_render_target(*target) {
 						debug_assert!(false, "planned extract renders into unresolved target {target:?}");
 						continue;
 					}
-					let mut pass = self.begin_cleared(env, encoder, *target, *extent, stamp);
+					let mut pass = self.begin_cleared(env, commands, *target, *extent, stamp);
 					passes += 1;
-					pass.set_pipeline(&base.filter);
-					pass.set_bind_group(1, self.bind_of(env, *src), &[]);
-					pass.set_bind_group(2, &dummy.bind, &[]);
+					pass.pipeline(&base.filter);
+					pass.bind(1, self.bind_of(env, *src), &[]);
+					pass.bind(2, &dummy.bind, &[]);
 					for &(params, r) in slots {
-						pass.set_scissor_rect(r[0], r[1], r[2], r[3]);
-						pass.set_bind_group(0, &self.bufs[self.current].filter, &[params]);
+						pass.scissor(r);
+						pass.bind(0, &frame.filter, &[params]);
 						pass.draw(0..3, 0..1);
 					}
 				},
-				Op::Copy { src, dst, extent } => {
+				(Op::Copy { src, dst, extent }, _) => {
 					if !self.is_render_target(*src) || !self.is_render_target(*dst) {
 						debug_assert!(false, "planned copy between unresolved targets {src:?} {dst:?}");
 						continue;
@@ -1891,16 +1764,17 @@ impl Canvas {
 					// was cleared), so bilinear taps at the edge never read what
 					// a reused `dst` held before.
 					let (s, d) = (self.target_of(env, *src), self.target_of(env, *dst));
-					encoder.copy_texture_to_texture(
-						s.texture.as_image_copy(),
-						d.texture.as_image_copy(),
-						wgpu::Extent3d {
-							width:                 (extent[0] + 1).min(s.w).min(d.w),
-							height:                (extent[1] + 1).min(s.h).min(d.h),
-							depth_or_array_layers: 1,
-						},
-					);
+					commands.copy(&TextureCopy {
+						src:    &s.texture,
+						src_at: [0, 0],
+						dst:    &d.texture,
+						dst_at: [0, 0],
+						size:   [(extent[0] + 1).min(s.w).min(d.w), (extent[1] + 1).min(s.h).min(d.h)],
+						layers: 1,
+					});
 				},
+				// Ops reading frame data were skipped above without it.
+				(_, None) => {},
 			}
 		}
 		Recorded { passes, draws: draws_issued, replayed: false }
@@ -1911,12 +1785,7 @@ impl Canvas {
 	/// plan's clear, drawing with `raster` (the drawable's format and sample
 	/// count). It draws whole: a drawable holds nothing of earlier frames.
 	/// Returns the draws issued.
-	pub(crate) fn draw_final(
-		&self,
-		env: Env<'_>,
-		pass: &mut wgpu::RenderPass<'_>,
-		raster: &Raster,
-	) -> u32 {
+	pub(crate) fn draw_final(&self, env: Env<'_>, pass: &mut gpu::Pass<'_>, raster: &Raster) -> u32 {
 		let (Some(origin), Some(Op::Pass { extent: [w, h], globals, draws, .. })) =
 			(self.drawable, self.ops.last())
 		else {
@@ -1924,9 +1793,10 @@ impl Canvas {
 			return 0;
 		};
 		let mut issued = 0;
-		if !draws.is_empty() {
-			pass.set_viewport(origin[0] as f32, origin[1] as f32, *w as f32, *h as f32, 0.0, 1.0);
-			pass.set_bind_group(0, &self.bufs[self.current].main, &[*globals]);
+		// A plan with draws was uploaded.
+		if let Some(frame) = self.frame_data.as_ref().filter(|_| !draws.is_empty()) {
+			pass.viewport([origin[0] as f32, origin[1] as f32, *w as f32, *h as f32]);
+			pass.bind(0, &frame.main, &[*globals]);
 			let mut bound = Bound { origin, ..Default::default() };
 			self.draw_list(
 				env,
@@ -1951,15 +1821,9 @@ impl Canvas {
 	fn encode_shift(
 		&self,
 		env: Env<'_>,
-		encoder: &mut wgpu::CommandEncoder,
-		stamp: &mut Option<wgpu::RenderPassTimestampWrites<'_>>,
+		commands: &mut gpu::Commands,
+		stamp: &mut Option<gpu::Stamp<'_>>,
 	) -> u32 {
-		fn at(texture: &wgpu::Texture, [x, y]: [u32; 2]) -> wgpu::TexelCopyTextureInfo<'_> {
-			wgpu::TexelCopyTextureInfo {
-				origin: wgpu::Origin3d { x, y, z: 0 },
-				..texture.as_image_copy()
-			}
-		}
 		let Some(shift) = self.shift else {
 			return 0;
 		};
@@ -1972,16 +1836,15 @@ impl Canvas {
 		if self.whole(Tex::Frame, [w, h]) {
 			return 0;
 		}
-		drop(self.begin_cleared(env, encoder, Tex::Frame, [new.w, new.h], stamp));
-		encoder.copy_texture_to_texture(
-			at(&old.texture, shift.src),
-			at(&new.texture, shift.dst),
-			wgpu::Extent3d {
-				width:                 shift.extent[0],
-				height:                shift.extent[1],
-				depth_or_array_layers: 1,
-			},
-		);
+		drop(self.begin_cleared(env, commands, Tex::Frame, [new.w, new.h], stamp));
+		commands.copy(&TextureCopy {
+			src:    &old.texture,
+			src_at: shift.src,
+			dst:    &new.texture,
+			dst_at: shift.dst,
+			size:   shift.extent,
+			layers: 1,
+		});
 		1
 	}
 
@@ -1991,30 +1854,25 @@ impl Canvas {
 	fn unresolve(
 		&self,
 		env: Env<'_>,
-		encoder: &mut wgpu::CommandEncoder,
+		commands: &mut gpu::Commands,
 		raster: &Raster,
-		shadow: &wgpu::TextureView,
+		shadow: &gpu::Texture,
 		target: Tex,
-		stamp: &mut Option<wgpu::RenderPassTimestampWrites<'_>>,
+		stamp: &mut Option<gpu::Stamp<'_>>,
 	) {
-		let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-			label: Some("stencil unresolve"),
-			color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-				view:           shadow,
-				depth_slice:    None,
-				resolve_target: None,
-				ops:            wgpu::Operations {
-					load:  wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-					store: wgpu::StoreOp::Store,
-				},
-			})],
-			timestamp_writes: stamp.take(),
-			..Default::default()
+		let mut pass = commands.pass(&PassDesc {
+			stamp: stamp.take(),
+			..PassDesc::new("stencil unresolve", shadow, Load::Clear([0.0; 4]))
 		});
-		pass.set_pipeline(&raster.filter);
-		pass.set_bind_group(0, &self.bufs[self.current].filter, &[self.copy_params]);
-		pass.set_bind_group(1, self.bind_of(env, target), &[]);
-		pass.set_bind_group(2, &env.sh.dummy.bind, &[]);
+		// A pass that draws over a target's pixels was uploaded.
+		let Some(frame) = &self.frame_data else {
+			debug_assert!(false, "a plan that draws was uploaded");
+			return;
+		};
+		pass.pipeline(&raster.filter);
+		pass.bind(0, &frame.filter, &[self.copy_params]);
+		pass.bind(1, self.bind_of(env, target), &[]);
+		pass.bind(2, &env.sh.dummy.bind, &[]);
 		pass.draw(0..3, 0..1);
 	}
 
@@ -2027,7 +1885,7 @@ impl Canvas {
 		&self,
 		env: Env<'_>,
 		raster: &Raster,
-		pass: &mut wgpu::RenderPass<'_>,
+		pass: &mut gpu::Pass<'_>,
 		bound: &mut Bound,
 		draws: &[Draw],
 		globals: u32,
@@ -2044,15 +1902,15 @@ impl Canvas {
 				continue;
 			}
 			if bound.scissor != Some(r) {
-				pass.set_scissor_rect(r[0] + bound.origin[0], r[1] + bound.origin[1], r[2], r[3]);
+				pass.scissor([r[0] + bound.origin[0], r[1] + bound.origin[1], r[2], r[3]]);
 				bound.scissor = Some(r);
 			}
 			if bound.pipe != Some(d.pipe) {
-				pass.set_pipeline(raster.pipeline(d.pipe));
+				pass.pipeline(raster.pipeline(d.pipe));
 				bound.pipe = Some(d.pipe);
 			}
 			if bound.tex != Some(d.tex) {
-				pass.set_bind_group(1, self.bind_of(env, d.tex), &[]);
+				pass.bind(1, self.bind_of(env, d.tex), &[]);
 				bound.tex = Some(d.tex);
 			}
 			*issued += 1;
@@ -2105,26 +1963,16 @@ impl Canvas {
 	fn begin_cleared<'p>(
 		&self,
 		env: Env<'_>,
-		encoder: &'p mut wgpu::CommandEncoder,
+		commands: &'p mut gpu::Commands,
 		target: Tex,
 		extent: [u32; 2],
-		stamp: &mut Option<wgpu::RenderPassTimestampWrites<'_>>,
-	) -> wgpu::RenderPass<'p> {
-		let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-			label: Some("stencil filter"),
-			color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-				view:           self.view_of(env, target),
-				depth_slice:    None,
-				resolve_target: None,
-				ops:            wgpu::Operations {
-					load:  wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-					store: wgpu::StoreOp::Store,
-				},
-			})],
-			timestamp_writes: stamp.take(),
-			..Default::default()
+		stamp: &mut Option<gpu::Stamp<'_>>,
+	) -> gpu::Pass<'p> {
+		let mut pass = commands.pass(&PassDesc {
+			stamp: stamp.take(),
+			..PassDesc::new("stencil filter", self.texture_of(env, target), Load::Clear([0.0; 4]))
 		});
-		pass.set_viewport(0.0, 0.0, extent[0] as f32, extent[1] as f32, 0.0, 1.0);
+		pass.viewport([0.0, 0.0, extent[0] as f32, extent[1] as f32]);
 		pass
 	}
 
@@ -2170,20 +2018,11 @@ impl Canvas {
 	/// Between frames (for a canvas that did not plan in `frame`, or from
 	/// [`Self::end_frame`]): hands the free pool targets idle for
 	/// [`POOL_FRAMES`] or more and the frame targets replaced this frame to
-	/// the recycler, where any canvas can take them, maps again the frame
-	/// buffers this frame wrote in place (every submission reading them was
-	/// made), and once [`POOL_FRAMES`] passed without an upload lets go of
-	/// the staging memory and the frame buffers past one of the first size.
-	/// Caches and the frame target stay.
+	/// the recycler, where any canvas can take them, and once
+	/// [`POOL_FRAMES`] passed without an upload lets go of the frame streams
+	/// past the first size. Caches and the frame target stay.
 	pub(crate) fn age_pool(&mut self, sh: &Shared, frame: u64) {
-		for d in &mut self.bufs {
-			d.remap();
-		}
 		if frame.saturating_sub(self.uploaded) >= POOL_FRAMES {
-			// A belt owning nothing has nothing in flight either.
-			if self.belt.bytes() > 0 {
-				self.belt.trim();
-			}
 			self.shrink_frame_data();
 		}
 		let recycler = &sh.recycler;
@@ -2217,7 +2056,6 @@ impl Canvas {
 		);
 		self.backdrops.clear();
 		self.shadows.clear();
-		self.belt.trim();
 		self.tiles.clear();
 		self.shift = None;
 		self.full_redraw = true;
@@ -2242,8 +2080,7 @@ impl Canvas {
 			cache:      sum(self.cache.values().map(|e| &e.target)),
 			backdrops:  sum(self.backdrop_atlases.values().map(|a| &a.target)),
 			msaa:       self.shadows.iter().map(|s| s.bytes).sum(),
-			frame_data: self.bufs.iter().map(|d| d.buf.bytes()).sum(),
-			staging:    self.belt.bytes(),
+			frame_data: self.frame_data.as_ref().map_or(0, |d| d.buf.bytes()),
 		}
 	}
 }
@@ -2301,8 +2138,8 @@ pub struct FragCanvas {
 	uploads:           bool,
 	/// Commands of the recording it plans this frame.
 	cmds:              usize,
-	/// Wall time (ms) of its last render: planning, uploading, encoding and
-	/// its share of finishing the command buffer (`None` before the first).
+	/// Wall time (ms) of its last render: planning, uploading and recording
+	/// (`None` before the first).
 	cost:              Option<f64>,
 	/// Its last plan left the fragments its recording references out: the
 	/// present pass draws them over it ([`Schedule::hoists`]). A frame that
@@ -2639,7 +2476,7 @@ fn same_fragment_layout(old: &Fragment, new: &Fragment, present: bool) -> bool {
 /// The canvases being scheduled, plus the frame inputs their plans consume.
 struct SchedulingWork<'a> {
 	sh:     &'a Shared,
-	device: &'a wgpu::Device,
+	device: &'a gpu::Device,
 	map:    &'a mut FxHashMap<FragmentId, FragCanvas>,
 	born:   &'a mut u64,
 	scale:  f32,
@@ -2792,34 +2629,18 @@ impl Shown {
 	}
 }
 
-/// The fragment canvases a frame planned, encoded and waiting for
-/// submission ([`Fragments::render`], then [`Fragments::submit`]).
+/// The fragment canvases a frame planned, recorded and waiting for
+/// submission ([`Fragments::render`], then [`Self::submit`]).
 #[derive(Debug, Default)]
 pub struct Rendered {
-	/// Finished command buffers in submission order (children first): one
-	/// per canvas rendered on a planning worker, and before a level's worker
-	/// buffers the caller's thread's encoder so far (the levels below).
-	pub(crate) buffers: Vec<wgpu::CommandBuffer>,
-	/// The encoder the canvases rendered on the caller's thread since the
-	/// last of `buffers` recorded into: left open for the frame's own canvas
-	/// ([`Self::take_encoder`]), which finishes it last.
-	pub(crate) encoder: Option<wgpu::CommandEncoder>,
-	/// The encoder holding the frame-data copies of every canvas rendered on
-	/// the caller's thread (opened by the first that draws), submitted before
-	/// all of the frame's passes: the copies run in one transfer section
-	/// instead of each ending the render passes before it (a Metal render
-	/// encoder ends, a blit encoder and command buffer start). Each canvas's
-	/// passes read only its own frame buffer, written once per frame.
-	uploads:            Option<wgpu::CommandEncoder>,
-	/// The canvases recorded into `encoder` and the render passes each
-	/// began: they share the cost of finishing it ([`Fragments::charge`]).
-	members:            Vec<(FragmentId, u32)>,
-	/// The encoder those canvases recorded into, once handed to the courier
-	/// thread to finish ([`Fragments::finish_early`]) while the frame's own
-	/// canvas plans and records into another: its buffer follows `buffers`
-	/// and precedes the frame's last in submission.
-	#[cfg(not(target_arch = "wasm32"))]
-	early:              Option<Early>,
+	/// Recorders in submission order (children first): one per canvas
+	/// rendered on a planning worker, and before a level's worker recorders
+	/// the caller's thread's so far (the levels below).
+	pub(crate) closed:  Vec<gpu::Commands>,
+	/// The recorder the canvases rendered on the caller's thread since the
+	/// last of `closed` recorded into: left open for the frame's own canvas
+	/// ([`Self::take_commands`]), submitted last.
+	pub(crate) open:    Option<gpu::Commands>,
 	/// What every fragment canvas publishes now that these rendered
 	/// ([`Self::take_views`]; `None` when none did).
 	views:              Option<FragViews>,
@@ -2840,43 +2661,6 @@ pub struct Rendered {
 	pub(crate) stamped: bool,
 }
 
-/// The encoder a frame's fragment canvases recorded into on the caller's
-/// thread, finishing on the courier thread, with those canvases and the
-/// render passes each began ([`Rendered::members`] until handed over).
-#[cfg(not(target_arch = "wasm32"))]
-#[derive(Debug)]
-struct Early {
-	flight:  Arc<Flight<Passes>>,
-	members: Vec<(FragmentId, u32)>,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl Early {
-	/// The finished buffer, awaited, and its canvases with the time (ms)
-	/// finishing took ([`Finished::early`]); `None` when finishing
-	/// panicked on the courier: the passes are lost.
-	fn land(self) -> Option<(wgpu::CommandBuffer, (Vec<(FragmentId, u32)>, f64))> {
-		let Some((buffer, ms)) = self.flight.land() else {
-			tracing::error!("finishing a frame's fragment passes panicked; they are dropped");
-			return None;
-		};
-		Some((buffer, (self.members, ms)))
-	}
-}
-
-/// What finishing a frame's command buffers took ([`Rendered::submit`]),
-/// for the canvases recorded into them to share
-/// ([`Fragments::charge_finished`]).
-#[derive(Debug, Default)]
-pub(crate) struct Finished {
-	/// The canvases recorded into the frame's last command buffer with the
-	/// render passes each began, and the time (ms) finishing it and the
-	/// uploads took.
-	last:  (Vec<(FragmentId, u32)>, f64),
-	/// The same of the buffer the courier finished early, if one was.
-	early: Option<(Vec<(FragmentId, u32)>, f64)>,
-}
-
 impl Rendered {
 	/// What every fragment canvas publishes after [`Fragments::render`], for
 	/// the frame's own canvas to composite; `None` when the frame rendered
@@ -2885,155 +2669,32 @@ impl Rendered {
 		self.views.take()
 	}
 
-	/// Whether these canvases left nothing to submit: none rendered, so no
-	/// command buffer, upload encoder or buffer finishing early holds work.
-	pub(crate) const fn is_empty(&self) -> bool {
-		#[cfg(not(target_arch = "wasm32"))]
-		if self.early.is_some() {
-			return false;
-		}
-		self.planned.is_empty() && self.buffers.is_empty() && self.uploads.is_none()
-	}
-
-	/// Finishes `encoder`, the frame's last command buffer, and submits it
-	/// after these canvases' buffers (the one finished early last of them,
-	/// awaited here), all after their upload encoder. Runs on any thread.
-	/// With `present`, `encoder` renders the drawable presented next, and on
-	/// Metal the submission's last command buffer presents it
-	/// ([`PresentOnSubmit`]).
+	/// Submits `commands`, the frame's last recorder (their open one
+	/// continued with the frame's own canvas, else that canvas's alone),
+	/// after these canvases', then presents `present`, the drawable its last
+	/// pass drew the frame into, with that submission. Runs on any thread.
 	pub(crate) fn submit(
 		self,
-		queue: &wgpu::Queue,
-		encoder: wgpu::CommandEncoder,
-		present: bool,
-	) -> Finished {
-		let Self {
-			buffers,
-			uploads,
-			members,
-			#[cfg(not(target_arch = "wasm32"))]
-			early,
-			..
-		} = self;
-		let start = web_time::Instant::now();
-		let uploads = uploads.map(wgpu::CommandEncoder::finish);
-		let last = finish_passes(encoder);
-		let ms = ms_since(start);
-		#[cfg(not(target_arch = "wasm32"))]
-		let early = early.and_then(Early::land);
-		#[cfg(target_arch = "wasm32")]
-		let early = None::<(wgpu::CommandBuffer, (Vec<(FragmentId, u32)>, f64))>;
-		let (early, charged) = early.unzip();
-		#[cfg(any(target_os = "macos", target_os = "ios"))]
-		let _present = present.then(PresentOnSubmit::on);
-		#[cfg(not(any(target_os = "macos", target_os = "ios")))]
-		let _ = present;
-		queue.submit(
-			uploads
-				.into_iter()
-				.chain(buffers)
-				.chain(early)
-				.chain([last]),
-		);
-		Finished { last: (members, ms), early: charged }
-	}
-
-	/// The encoder the frame's own canvas records into after the fragment
-	/// canvases: their open [`Self::encoder`], else a new one labeled
-	/// `label`. [`Fragments::submit`] finishes it.
-	pub(crate) fn take_encoder(
-		&mut self,
-		device: &wgpu::Device,
-		label: &str,
-	) -> wgpu::CommandEncoder {
-		self.encoder.take().unwrap_or_else(|| {
-			device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) })
-		})
-	}
-
-	/// [`Canvas::upload`] of the frame's own canvas, which records into
-	/// `encoder` ([`Self::take_encoder`]): into [`Self::uploads`] when a
-	/// fragment canvas opened it, else at the start of `encoder` (direct
-	/// uploads, which copy nothing, always with `encoder`).
-	pub(crate) fn upload(
-		&mut self,
-		canvas: &mut Canvas,
-		sh: &Shared,
-		device: &wgpu::Device,
-		encoder: &mut wgpu::CommandEncoder,
+		device: &gpu::Device,
+		commands: gpu::Commands,
+		present: Option<gpu::Drawable>,
 	) {
-		let to = match &mut self.uploads {
-			Some(open) if !sh.direct => open,
-			_ => encoder,
-		};
-		canvas.upload(sh, device, to);
+		device.submit(self.closed.into_iter().chain(self.open).chain([commands]), present);
 	}
-}
 
-/// Finishes an encoder holding a frame's render passes. On Metal its
-/// consecutive passes then share one command buffer instead of having one
-/// each (wgpu ends a backend encoding per pass), which
-/// `wgpu::hal::metal::share_pass_command_buffers` allows for encoders like
-/// these: every draw is direct, and a query set is resolved only after the
-/// last pass (the frame timer's, drawing into the drawable). Render
-/// nodes record into these encoders too and must keep to that.
-pub(crate) fn finish_passes(encoder: wgpu::CommandEncoder) -> wgpu::CommandBuffer {
-	#[cfg(any(target_os = "macos", target_os = "ios"))]
-	let _sharing = SharedPasses::on();
-	encoder.finish()
-}
-
-/// Metal command buffer sharing among the passes of the encodings this
-/// thread begins, until dropped ([`finish_passes`]): off again before
-/// anything is submitted, as what wgpu encodes then must not join a shared
-/// command buffer.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-struct SharedPasses {
-	/// Whether the thread shared them before.
-	before: bool,
-}
-
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-impl SharedPasses {
-	fn on() -> Self {
-		Self { before: wgpu::hal::metal::share_pass_command_buffers(true) }
+	/// The recorder the frame's own canvas records into after the fragment
+	/// canvases: their open one ([`Self::open`]), else a new one.
+	/// [`Self::submit`] submits it.
+	pub(crate) fn take_commands(&mut self, device: &gpu::Device) -> gpu::Commands {
+		self.open.take().unwrap_or_else(|| device.commands())
 	}
-}
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-impl Drop for SharedPasses {
-	fn drop(&mut self) {
-		wgpu::hal::metal::share_pass_command_buffers(self.before);
+	/// Sets the open recorder, if any, aside as the next in submission: a
+	/// level's worker recorders must follow it.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn cut(&mut self) {
+		self.closed.extend(self.open.take());
 	}
-}
-
-/// Presenting from the submission on Metal, for the submits this thread makes
-/// until dropped ([`Rendered::submit`]): the command buffer holding a frame's
-/// last pass also presents its drawable, so the present that follows commits
-/// no command buffer of its own (`wgpu::hal::metal::present_on_submit`).
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-struct PresentOnSubmit {
-	/// Whether the thread presented on submit before.
-	before: bool,
-}
-
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-impl PresentOnSubmit {
-	fn on() -> Self {
-		Self { before: wgpu::hal::metal::present_on_submit(true) }
-	}
-}
-
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-impl Drop for PresentOnSubmit {
-	fn drop(&mut self) {
-		wgpu::hal::metal::present_on_submit(self.before);
-	}
-}
-
-/// A new encoder for [`Rendered::uploads`].
-fn uploads_encoder(device: &wgpu::Device) -> wgpu::CommandEncoder {
-	device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("stencil uploads") })
 }
 
 /// What [`Canvas::encode`] recorded: render passes begun and instanced draw
@@ -3044,6 +2705,19 @@ pub struct Recorded {
 	pub(crate) passes:   u32,
 	pub(crate) draws:    u32,
 	pub(crate) replayed: bool,
+}
+
+/// The smallest rect (`[x, y, w, h]`) holding all of `rects`; `None` for
+/// none.
+fn bounds(rects: &[[u32; 4]]) -> Option<[u32; 4]> {
+	let (first, rest) = rects.split_first()?;
+	let mut lo = [first[0], first[1]];
+	let mut hi = [first[0] + first[2], first[1] + first[3]];
+	for r in rest {
+		lo = [lo[0].min(r[0]), lo[1].min(r[1])];
+		hi = [hi[0].max(r[0] + r[2]), hi[1].max(r[1] + r[3])];
+	}
+	Some([lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]])
 }
 
 /// Device px a draw's bounds are widened by before [`reaches`] tests them:
@@ -3073,11 +2747,11 @@ pub(crate) fn bounds_reach(b: &Rect, origin: [f32; 2], scale: f32, rect: [u32; 4
 	!(x1 <= rx || y1 <= ry || x0 >= rx + rw || y0 >= ry + rh)
 }
 
-/// A canvas a planning worker rendered: its command buffer, what it recorded
-/// (the render passes it began and draws it issued) and whether it wrote the
+/// A canvas a planning worker rendered: its recorder, what it recorded (the
+/// render passes it began and draws it issued) and whether it wrote the
 /// start timestamp.
 #[cfg(not(target_arch = "wasm32"))]
-type Encoded = (wgpu::CommandBuffer, Recorded, bool);
+type Encoded = (gpu::Commands, Recorded, bool);
 
 /// The canvases of the fragments frames draw, by [`FragmentId`]. Canvases a
 /// window frame did not draw stay, unplanned, within their [`Retention`]
@@ -3103,19 +2777,18 @@ pub struct Fragments {
 	scheduling: Scheduling,
 	/// Frames that rendered canvases so far ([`Self::epoch`]).
 	epoch:      u64,
-	/// The thread finishing and submitting command buffers off the caller's
-	/// ([`Self::finish_early`], [`Self::submit_ahead`]).
+	/// The thread submitting frames off the caller's
+	/// ([`Self::submit_ahead`], [`Self::show_ahead`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	courier:    Courier,
-	/// A window frame was finished and submitted on the caller's thread
+	/// A window frame was submitted on the caller's thread
 	/// ([`Self::end_setup`]): the next ones may go through the courier.
 	#[cfg(not(target_arch = "wasm32"))]
 	past_setup: bool,
-	/// A frame's passes the courier is submitting ([`Self::submit_ahead`])
-	/// with the render passes of the frame's own canvas among them, until
-	/// [`Self::land`].
+	/// A frame's passes the courier is submitting ([`Self::submit_ahead`]),
+	/// until [`Self::land`].
 	#[cfg(not(target_arch = "wasm32"))]
-	ahead:      Option<(Arc<Flight<Outgoing>>, u32)>,
+	ahead:      Option<Arc<Flight<Outgoing>>>,
 }
 
 /// The budget of the canvases the last window frame did not draw
@@ -3530,7 +3203,7 @@ impl FragCanvas {
 
 	/// A canvas never planned, the `born`-th made: its generations start at
 	/// `born << 32`, apart from every earlier canvas's.
-	fn new(device: &wgpu::Device, born: u64, now: Instant) -> Self {
+	fn new(device: &gpu::Device, born: u64, now: Instant) -> Self {
 		Self {
 			canvas: Canvas::new(device),
 			version: 0,
@@ -3575,23 +3248,20 @@ impl FragCanvas {
 		}
 	}
 
-	/// Plans this canvas for its scheduled view, uploads and encodes it into
-	/// `encoder` (the first pass it begins takes `stamp`, when still there),
-	/// and publishes the result for parents. The upload goes to the frame's
-	/// `uploads` encoder (opened when none is) when given, else to the start
-	/// of `encoder`, and is skipped when the plan encodes nothing. Returns
-	/// what it recorded. Sets [`Self::cost`] to the wall time this
-	/// took; whoever finishes `encoder` adds its share of that.
+	/// Plans this canvas for its scheduled view, uploads and records it into
+	/// `commands` (the first pass it begins takes `stamp`, when still there),
+	/// and publishes the result for parents. The upload is skipped when the
+	/// plan encodes nothing. Returns what it recorded. Sets [`Self::cost`] to
+	/// the wall time this took.
 	fn render(
 		&mut self,
 		sh: &mut Access<'_>,
-		device: &wgpu::Device,
+		device: &gpu::Device,
 		frags: &FragViews,
 		id: FragmentId,
 		recording: &Fragment,
-		uploads: Option<&mut Option<wgpu::CommandEncoder>>,
-		encoder: &mut wgpu::CommandEncoder,
-		stamp: &mut Option<wgpu::RenderPassTimestampWrites<'_>>,
+		commands: &mut gpu::Commands,
+		stamp: &mut Option<gpu::Stamp<'_>>,
 	) -> Recorded {
 		let start = web_time::Instant::now();
 		let _span = tracing::trace_span!("fragment_canvas", commands = self.cmds).entered();
@@ -3631,46 +3301,36 @@ impl FragCanvas {
 			})
 		});
 		if !canvas.encodes_nothing() {
-			if replayed && !canvas.replay.patched && canvas.holds_upload(sh) {
-				canvas.keep_upload(sh, device);
+			if replayed && !canvas.replay.patched && canvas.holds_upload() {
+				canvas.keep_upload(sh);
 			} else {
-				// Direct uploads copy nothing: they go with the passes.
-				let to = match uploads {
-					Some(open) if !sh.direct => open.get_or_insert_with(|| uploads_encoder(device)),
-					_ => &mut *encoder,
-				};
-				canvas.upload(sh, device, to);
+				canvas.upload(sh);
 			}
 		}
-		let mut recorded = canvas.encode(Env { sh, frags }, encoder, stamp);
+		let mut recorded = canvas.encode(Env { sh, frags }, commands, stamp);
 		recorded.replayed = replayed;
 		self.cost = Some(ms_since(start));
 		recorded
 	}
 
-	/// [`Self::render`] into a command buffer of its own, finished here (its
-	/// cost included); the first pass takes `stamp`, if given. Returns the
-	/// buffer, what it recorded and whether `stamp` was written.
+	/// [`Self::render`] into a recorder of its own; the first pass takes
+	/// `stamp`, if given. Returns the recorder, what it recorded and whether
+	/// `stamp` was written.
 	#[cfg(not(target_arch = "wasm32"))]
 	fn render_alone(
 		&mut self,
 		sh: &mut Access<'_>,
-		device: &wgpu::Device,
+		device: &gpu::Device,
 		frags: &FragViews,
 		id: FragmentId,
 		recording: &Fragment,
 		stamp: Option<&Stamp>,
-	) -> (wgpu::CommandBuffer, Recorded, bool) {
-		let start = web_time::Instant::now();
-		let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-			label: Some("stencil fragment canvas"),
-		});
+	) -> Encoded {
+		let mut commands = device.commands();
 		let mut writes = stamp.map(Stamp::writes);
-		let recorded = self.render(sh, device, frags, id, recording, None, &mut encoder, &mut writes);
+		let recorded = self.render(sh, device, frags, id, recording, &mut commands, &mut writes);
 		let stamped = stamp.is_some() && writes.is_none();
-		let buffer = finish_passes(encoder);
-		self.cost = Some(ms_since(start));
-		(buffer, recorded, stamped)
+		(commands, recorded, stamped)
 	}
 }
 
@@ -3986,14 +3646,14 @@ impl Fragments {
 	pub(crate) fn schedule(
 		&mut self,
 		sh: &Shared,
-		device: &wgpu::Device,
+		device: &gpu::Device,
 		scene: &Scene,
 		bounds: Rect,
 		scale: f32,
 		compose: Compose,
 	) -> Schedule {
-		// Planning writes to the queue (glyphs, images), which the passes of
-		// the frame before must not see.
+		// Planning writes glyphs, images and the canvases' streams, which the
+		// passes of the frame before must not see.
 		#[cfg(not(target_arch = "wasm32"))]
 		debug_assert!(self.ahead.is_none(), "a frame plans once the last one's passes are submitted");
 		let Self { map, born, newest, scheduling, .. } = self;
@@ -4286,15 +3946,15 @@ impl Fragments {
 		out
 	}
 
-	/// Plans, uploads and encodes every canvas `schedule` plans, level by
+	/// Plans, uploads and records every canvas `schedule` plans, level by
 	/// level (each level [`Self::settle`]d first): the level's read-only
-	/// canvases [`offload`] picks by their cost estimates on the interactive
-	/// pool, each into a command buffer of its own, while the caller's
+	/// canvases [`offload`] picks by their cost estimates on the planning
+	/// threads, each into a recorder of its own, while the caller's
 	/// thread renders the other ones, then the level's canvases that upload
 	/// while planning, on the caller's thread with write access to `sh`.
 	/// Every canvas the caller's thread renders records into one shared
-	/// encoder ([`Rendered::encoder`]), finished early only before a level's
-	/// worker buffers (which must follow every level below in submission)
+	/// recorder ([`Rendered::open`]), set aside early only before a level's
+	/// worker recorders (which must follow every level below in submission)
 	/// and else left open for the frame's own canvas. The first render pass
 	/// in submission order takes the frame's start timestamp `stamp`.
 	pub(crate) fn render(
@@ -4305,13 +3965,6 @@ impl Fragments {
 		stamp: Option<&Stamp>,
 	) -> Rendered {
 		let mut out = Rendered::default();
-		// The glyphs every prepass placed (the frame's own canvas included)
-		// upload before any canvas plans or samples the atlas.
-		let atlas = &mut shared_mut(sh).atlas;
-		if atlas.has_pending_uploads() {
-			let uploads = out.uploads.get_or_insert_with(|| uploads_encoder(&gpu.device));
-			atlas.encode_uploads(&gpu.device, uploads);
-		}
 		if schedule.order.is_empty() {
 			return out;
 		}
@@ -4369,13 +4022,12 @@ impl Fragments {
 	}
 
 	/// [`FragCanvas::render`] of the scheduled canvas `id` on the caller's
-	/// thread into `out`'s open encoder (opened when none is), its upload
-	/// into `out`'s upload encoder; the canvas takes the start timestamp
-	/// `stamp` when no pass took it yet.
+	/// thread into `out`'s open recorder (opened when none is); the canvas
+	/// takes the start timestamp `stamp` when no pass took it yet.
 	fn render_local(
 		&mut self,
 		sh: &mut Access<'_>,
-		device: &wgpu::Device,
+		device: &gpu::Device,
 		views: &FragViews,
 		schedule: &Schedule,
 		id: FragmentId,
@@ -4393,125 +4045,82 @@ impl Fragments {
 		} else {
 			views
 		};
-		let encoder = out.encoder.get_or_insert_with(|| {
-			device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-				label: Some("stencil frame"),
-			})
-		});
+		let commands = out.open.get_or_insert_with(|| device.commands());
 		let mut writes = stamp.map(Stamp::writes);
-		let uploads = Some(&mut out.uploads);
-		let recorded = f.render(sh, device, views, id, recording, uploads, encoder, &mut writes);
+		let recorded = f.render(sh, device, views, id, recording, commands, &mut writes);
 		if stamp.is_some() && writes.is_none() {
 			*stamp = None;
 			out.stamped = true;
 		}
-		out.members.push((id, recorded.passes));
 		out.passes += recorded.passes;
 		out.draws += recorded.draws;
 		out.replayed += u32::from(recorded.replayed);
 		out.planned.push(id);
 	}
 
-	/// Finishes `encoder`, the frame's last command buffer: `rendered`'s
-	/// open encoder continued with the frame's own canvas (`passes` render
-	/// passes of it, the drawable pass included when it holds one), else
-	/// that canvas's alone. Submits it after `rendered`'s buffers, all after
-	/// `rendered`'s upload encoder, and charges the fragment canvases
-	/// recorded into it their share of the finish (the uploads' included,
-	/// [`Self::charge`]). The buffer the courier finished early
-	/// ([`Self::finish_early`]) goes between `rendered`'s buffers and the
-	/// last, where its passes were recorded, and is awaited here. `present`:
-	/// the drawable `encoder` renders is presented next
-	/// ([`Rendered::submit`]).
-	pub(crate) fn submit(
-		&mut self,
-		queue: &wgpu::Queue,
-		rendered: Rendered,
-		encoder: wgpu::CommandEncoder,
-		passes: u32,
-		present: bool,
-	) {
-		let finished = rendered.submit(queue, encoder, present);
-		self.charge_finished(&finished, passes);
-	}
-
-	/// Charges the fragment canvases their shares of finishing the command
-	/// buffers they were recorded into ([`Self::charge`]): the frame's last,
-	/// which also holds `passes` render passes of the frame's own canvas,
-	/// and the one finished early.
-	fn charge_finished(&mut self, finished: &Finished, passes: u32) {
-		let (members, ms) = &finished.last;
-		let passes = passes + members.iter().map(|&(_, p)| p).sum::<u32>();
-		self.charge(members, *ms, passes);
-		if let Some((members, ms)) = &finished.early {
-			self.charge(members, *ms, members.iter().map(|&(_, p)| p).sum());
-		}
-	}
-
-	/// [`Self::submit`] on the courier thread, for a frame whose last pass
-	/// waits (for a drawable): the caller goes on while the passes are
-	/// finished and submitted, in the order handed over. [`Self::land`]
-	/// must come before anything that has to follow them in submission
-	/// (another submission, a queue write, mapping the frame buffers they
-	/// read again at the end of the frame). Submits here when the courier
-	/// cannot start, during setup ([`Self::end_setup`]) and always on
-	/// wasm32.
+	/// [`Rendered::submit`] on the courier thread, for a frame whose last
+	/// pass waits (for a drawable): the caller goes on while the passes are
+	/// submitted, in the order handed over. [`Self::land`] must come before
+	/// anything that has to follow them in submission (another submission,
+	/// a write to a texture, a buffer or a canvas's streams). Submits here
+	/// when the courier cannot start, during setup ([`Self::end_setup`])
+	/// and always on wasm32.
 	pub(crate) fn submit_ahead(
 		&mut self,
-		queue: &wgpu::Queue,
+		device: &gpu::Device,
 		rendered: Rendered,
-		encoder: wgpu::CommandEncoder,
-		passes: u32,
+		commands: gpu::Commands,
 	) {
 		#[cfg(not(target_arch = "wasm32"))]
 		{
 			self.land();
 			if !self.past_setup {
-				self.submit(queue, rendered, encoder, passes, false);
+				rendered.submit(device, commands, None);
 				return;
 			}
-			let cargo = Outgoing { queue: queue.clone(), rendered, encoder, show: None };
-			self.send_ahead(cargo, passes);
+			self.send_ahead(Outgoing { device: device.clone(), rendered, commands, show: None });
 		}
 		#[cfg(target_arch = "wasm32")]
-		self.submit(queue, rendered, encoder, passes, false);
+		rendered.submit(device, commands, None);
 	}
 
-	/// [`Self::submit_ahead`] for a window frame whose `encoder` also holds
-	/// the final pass into the drawable `frame`: the courier presents
-	/// `frame` once its passes are submitted, so neither their submission
-	/// nor a present that waits on the GPU (Android's does, for the frame
-	/// before) holds the caller. [`Self::land`] returns once it is
-	/// presented, and so does [`Showing::wait`], for the surface. `None`
-	/// when it was submitted and presented here instead: the courier cannot
-	/// start, or a window is setting up ([`Self::end_setup`]).
+	/// [`Self::submit_ahead`] for a window frame whose last pass, the copy
+	/// into `drawable`, `commands` holds too: the courier presents it with
+	/// the submission, so neither that nor a present that waits on the GPU
+	/// (Android's does, for the frame before) holds the caller.
+	/// [`Self::land`] returns once it is presented, and so does
+	/// [`Showing::wait`], for the surface. `None` when it was submitted and
+	/// presented here instead: the courier cannot start, or a window is
+	/// setting up ([`Self::end_setup`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) fn show_ahead(
 		&mut self,
-		queue: &wgpu::Queue,
+		device: &gpu::Device,
 		rendered: Rendered,
-		encoder: wgpu::CommandEncoder,
-		passes: u32,
-		frame: wgpu::SurfaceTexture,
+		commands: gpu::Commands,
+		drawable: gpu::Drawable,
 	) -> Option<Showing> {
 		self.land();
 		if !self.past_setup {
-			self.submit(queue, rendered, encoder, passes, true);
-			queue.present(frame);
+			rendered.submit(device, commands, Some(drawable));
 			return None;
 		}
-		let cargo = Outgoing { queue: queue.clone(), rendered, encoder, show: Some(frame) };
-		self.send_ahead(cargo, passes)
+		self.send_ahead(Outgoing {
+			device: device.clone(),
+			rendered,
+			commands,
+			show: Some(drawable),
+		})
 	}
 
-	/// Hands `cargo`, a frame with `passes` render passes of its own canvas,
-	/// to the courier; `None` when the courier cannot start and it ran here.
+	/// Hands `cargo`, a frame to submit, to the courier; `None` when the
+	/// courier cannot start and it ran here.
 	#[cfg(not(target_arch = "wasm32"))]
-	fn send_ahead(&mut self, cargo: Outgoing, passes: u32) -> Option<Showing> {
+	fn send_ahead(&mut self, cargo: Outgoing) -> Option<Showing> {
 		let flight = Flight::new(cargo);
 		let fly = Arc::clone(&flight);
 		let sent = self.courier.send(fly);
-		self.ahead = Some((Arc::clone(&flight), passes));
+		self.ahead = Some(Arc::clone(&flight));
 		if !sent {
 			self.land();
 			return None;
@@ -4519,8 +4128,8 @@ impl Fragments {
 		Some(Showing(flight))
 	}
 
-	/// Whether a window frame was finished and submitted on the caller's
-	/// thread ([`Self::end_setup`]): the courier takes the next ones.
+	/// Whether a window frame was submitted on the caller's thread
+	/// ([`Self::end_setup`]): the courier takes the next ones.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) const fn past_setup(&self) -> bool {
 		self.past_setup
@@ -4528,58 +4137,27 @@ impl Fragments {
 
 	/// Returns once the passes [`Self::submit_ahead`] handed to the courier
 	/// are submitted, and the frame [`Self::show_ahead`] handed it
-	/// presented (running them here when it has not started them), and
-	/// charges the fragment canvases as [`Self::submit`] does. Nothing to
-	/// wait for is free.
+	/// presented (running them here when it has not started them). Nothing
+	/// to wait for is free.
 	pub(crate) fn land(&mut self) {
 		#[cfg(not(target_arch = "wasm32"))]
 		{
-			let Some((flight, passes)) = self.ahead.take() else {
+			let Some(flight) = self.ahead.take() else {
 				return;
 			};
 			let _span = tracing::trace_span!("land").entered();
-			match flight.land() {
-				Some(finished) => self.charge_finished(&finished, passes),
-				None => tracing::error!("submitting a frame's passes panicked; they are dropped"),
+			if flight.land().is_none() {
+				tracing::error!("submitting a frame's passes panicked; they are dropped");
 			}
 		}
-	}
-
-	/// Hands the encoder `out`'s canvases recorded into on the caller's
-	/// thread to the courier to finish, when they began at least
-	/// [`EARLY_PASSES`] render passes: wgpu replays every pass into the
-	/// backend at finish, most of a frame's submission cost, which then
-	/// runs while the caller plans and records the frame's own canvas into
-	/// an encoder of its own ([`Rendered::take_encoder`]). Its buffer keeps
-	/// its place in submission ([`Rendered::submit`]). Called once every
-	/// level rendered.
-	pub(crate) fn finish_early(&mut self, out: &mut Rendered) {
-		#[cfg(not(target_arch = "wasm32"))]
-		{
-			let passes: u32 = out.members.iter().map(|&(_, p)| p).sum();
-			if !self.past_setup || passes < EARLY_PASSES {
-				return;
-			}
-			let Some(encoder) = out.encoder.take() else {
-				return;
-			};
-			let flight = Flight::new(Passes(encoder));
-			let fly = Arc::clone(&flight);
-			// Unsent (no courier), it is finished where it is submitted.
-			self.courier.send(fly);
-			out.early = Some(Early { flight, members: std::mem::take(&mut out.members) });
-		}
-		#[cfg(target_arch = "wasm32")]
-		let _ = out;
 	}
 
 	/// Lets the frames that follow use the courier thread
-	/// ([`Self::finish_early`], [`Self::submit_ahead`]): called once a
-	/// window frame was finished and submitted on the caller's thread. A
-	/// renderer's first frames are a window's setup, drawn under error
-	/// scopes that catch only what the caller's thread raises
+	/// ([`Self::submit_ahead`], [`Self::show_ahead`]): called once a window
+	/// frame was submitted on the caller's thread. A renderer's first frames
+	/// are a window's setup, whose faults the window collects as it goes
 	/// ([`crate::ErrorScope`]), so they stay on it.
-	pub(crate) fn end_setup(&mut self) {
+	pub(crate) const fn end_setup(&mut self) {
 		#[cfg(not(target_arch = "wasm32"))]
 		{
 			self.past_setup = true;
@@ -4609,40 +4187,6 @@ impl Fragments {
 		*spare = schedule;
 	}
 
-	/// Adds `ms`, the time finishing a command buffer of `passes` render
-	/// passes took, to the costs of `members` (canvases recorded into it,
-	/// with the passes each began) by their share of those passes (evenly
-	/// when it began none).
-	fn charge(&mut self, members: &[(FragmentId, u32)], ms: f64, passes: u32) {
-		let n = members.len().max(1) as f64;
-		for &(id, p) in members {
-			let share = if passes == 0 {
-				1.0 / n
-			} else {
-				f64::from(p) / f64::from(passes)
-			};
-			if let Some(cost) = self.map.get_mut(&id).and_then(|f| f.cost.as_mut()) {
-				*cost += ms * share;
-			}
-		}
-	}
-
-	/// Finishes `out`'s open encoder, if any, into its next command buffer
-	/// (a level's worker buffers must follow it) and charges the canvases
-	/// recorded into it their share of the finish ([`Self::charge`]).
-	#[cfg(not(target_arch = "wasm32"))]
-	fn cut(&mut self, out: &mut Rendered) {
-		let Some(encoder) = out.encoder.take() else {
-			return;
-		};
-		let start = web_time::Instant::now();
-		out.buffers.push(finish_passes(encoder));
-		let ms = ms_since(start);
-		let passes = out.members.iter().map(|&(_, p)| p).sum();
-		self.charge(&out.members, ms, passes);
-		out.members.clear();
-	}
-
 	/// Renders a level's read-only canvases `readers` concurrently when
 	/// [`offload`] sends some of them, by their cost estimates, to the
 	/// planning threads: those there and the rest on the caller's thread
@@ -4653,7 +4197,7 @@ impl Fragments {
 	fn render_offloaded(
 		&mut self,
 		sh: &Arc<Shared>,
-		device: &wgpu::Device,
+		device: &gpu::Device,
 		views: &Arc<FragViews>,
 		schedule: &Schedule,
 		mut readers: Vec<FragmentId>,
@@ -4682,29 +4226,29 @@ impl Fragments {
 
 	/// Renders one level's read-only canvases concurrently: `remote` as
 	/// jobs of the planning threads ([`Planners`], started on the first such
-	/// level), each into a command buffer of its own, and `local` on the
-	/// caller's thread meanwhile, into `out`'s open encoder, after which the
+	/// level), each into a recorder of its own, and `local` on the
+	/// caller's thread meanwhile, into `out`'s open recorder, after which the
 	/// caller runs the jobs no planning thread started yet itself and waits,
-	/// parked, for those running ([`Batch`]). That encoder is cut first: the
-	/// jobs' buffers follow every level below in submission (and precede the
-	/// encoder opened next, which holds this level's later canvases, the
-	/// levels above and the frame's own canvas).
+	/// parked, for those running ([`Batch`]). That recorder is cut first: the
+	/// jobs' follow every level below in submission (and precede the one
+	/// opened next, which holds this level's later canvases, the levels
+	/// above and the frame's own canvas).
 	/// The first canvas sent takes the start timestamp `stamp` when no pass
-	/// took it yet; the jobs' buffers go out in send order. A
+	/// took it yet; the jobs' recorders go out in send order. A
 	/// canvas whose plan panicked in a job is dropped (the next frame
 	/// plans it anew).
 	#[cfg(not(target_arch = "wasm32"))]
 	fn render_parallel(
 		&mut self,
 		sh: &Arc<Shared>,
-		device: &wgpu::Device,
+		device: &gpu::Device,
 		views: &Arc<FragViews>,
 		schedule: &Schedule,
 		(remote, local): (&[FragmentId], &[FragmentId]),
 		stamp: &mut Option<&Stamp>,
 		out: &mut Rendered,
 	) {
-		self.cut(out);
+		out.cut();
 		let mut results: Vec<Option<(FragmentId, Encoded)>> =
 			std::iter::repeat_with(|| None).take(remote.len()).collect();
 		let batch = self.planners.start();
@@ -4752,8 +4296,8 @@ impl Fragments {
 			self.finish(done, &mut results);
 		}
 		drop(pending);
-		for (id, (buffer, recorded, stamped)) in results.into_iter().flatten() {
-			out.buffers.push(buffer);
+		for (id, (commands, recorded, stamped)) in results.into_iter().flatten() {
+			out.closed.push(commands);
 			out.passes += recorded.passes;
 			out.draws += recorded.draws;
 			out.replayed += u32::from(recorded.replayed);
@@ -4792,8 +4336,8 @@ impl Fragments {
 	/// the next plan loads from the target), but only within the budget of
 	/// [`Self::trim`].
 	pub(crate) fn end_frame(&mut self, sh: &Shared, frame: u64, evict: bool) {
-		// Ending a frame maps its frame buffers again, which a submission
-		// still to come could not read.
+		// Ending a frame frees its targets for the next plan, which a
+		// submission still to come could yet draw into.
 		#[cfg(not(target_arch = "wasm32"))]
 		debug_assert!(self.ahead.is_none(), "a frame ends once its passes are submitted");
 		let graph = &mut self.scheduling.graph;
@@ -4837,7 +4381,7 @@ impl Fragments {
 	/// Returns how long until the oldest left outlives the age (`None`:
 	/// none is left).
 	pub(crate) fn trim(&mut self, sh: &Shared, now: Instant) -> Option<Duration> {
-		let Self { map, hidden, retain, .. } = self;
+		let Self { map, hidden, retain, scheduling, .. } = self;
 		hidden.clear();
 		hidden.extend(
 			map.iter()
@@ -4847,6 +4391,12 @@ impl Fragments {
 		let keep = retained(now, retain.bytes, retain.age, &mut hidden[..]);
 		for h in &hidden[keep..] {
 			if let Some(mut f) = map.remove(&h.id) {
+				// The window graph schedules its nodes' canvases by their
+				// edges without looking each up again (a host may trim before
+				// the frame that made one ends): it starts over without it.
+				if scheduling.graph.nodes.contains_key(&h.id) {
+					scheduling.graph.frame = None;
+				}
 				tracing::debug!(
 					id = ?h.id,
 					bytes = h.bytes,
@@ -4922,18 +4472,18 @@ impl Fragments {
 	}
 }
 
-/// A fragment canvas to plan, upload and encode in a planning job, with
+/// A fragment canvas to plan, upload and record in a planning job, with
 /// everything it reads.
 #[cfg(not(target_arch = "wasm32"))]
 struct Job {
-	/// Its place among the level's offloaded buffers (submission order).
+	/// Its place among the level's offloaded recorders (submission order).
 	slot:      usize,
 	id:        FragmentId,
 	frag:      FragCanvas,
 	recording: Arc<Fragment>,
 	sh:        Arc<Shared>,
 	views:     Arc<FragViews>,
-	device:    wgpu::Device,
+	device:    gpu::Device,
 	stamp:     Option<Stamp>,
 }
 
@@ -5088,7 +4638,7 @@ impl Batch {
 	}
 }
 
-/// A planning job's result: the canvas back with its command buffer, render
+/// A planning job's result: the canvas back with its recorder, render
 /// passes and whether it wrote the start timestamp; `None` when planning
 /// panicked.
 #[cfg(not(target_arch = "wasm32"))]
@@ -5101,8 +4651,8 @@ struct Done {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Job {
-	/// Renders the canvas read-only into a command buffer of its own,
-	/// finished on this thread ([`FragCanvas::render_alone`]). The shared
+	/// Renders the canvas read-only into a recorder of its own
+	/// ([`FragCanvas::render_alone`]). The shared
 	/// state and published views are dropped before this returns, so the
 	/// caller has them to itself once every result is in.
 	fn run(self) -> Done {
@@ -5132,50 +4682,27 @@ trait Cargo: Send + 'static {
 	fn run(self) -> Self::Out;
 }
 
-/// A command encoder to finish: its command buffer and the time (ms)
-/// finishing took ([`Fragments::finish_early`]).
-#[cfg(not(target_arch = "wasm32"))]
-struct Passes(wgpu::CommandEncoder);
-
-#[cfg(not(target_arch = "wasm32"))]
-impl Cargo for Passes {
-	type Out = (wgpu::CommandBuffer, f64);
-
-	fn run(self) -> Self::Out {
-		let _span = tracing::trace_span!("finish_passes").entered();
-		let start = web_time::Instant::now();
-		let buffer = finish_passes(self.0);
-		(buffer, ms_since(start))
-	}
-}
-
-/// A frame's passes to finish and submit ([`Fragments::submit_ahead`]) and,
-/// for a frame whose last pass copied into a drawable, that drawable to
-/// present once they are ([`Fragments::show_ahead`]).
+/// A frame's passes to submit ([`Fragments::submit_ahead`]) and, for a frame
+/// whose last pass copied into a drawable, that drawable to present with
+/// them ([`Fragments::show_ahead`]).
 #[cfg(not(target_arch = "wasm32"))]
 struct Outgoing {
-	queue:    wgpu::Queue,
+	device:   gpu::Device,
 	rendered: Rendered,
-	encoder:  wgpu::CommandEncoder,
-	show:     Option<wgpu::SurfaceTexture>,
+	commands: gpu::Commands,
+	show:     Option<gpu::Drawable>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Cargo for Outgoing {
-	type Out = Finished;
+	type Out = ();
 
-	fn run(self) -> Finished {
-		let Self { queue, rendered, encoder, show } = self;
-		let span = tracing::trace_span!("submit_passes").entered();
-		let finished = rendered.submit(&queue, encoder, show.is_some());
-		drop(span);
-		if let Some(frame) = show {
-			// The system may hold this thread until the GPU finished the
-			// frame before (Android's buffer queue does).
-			let _span = tracing::trace_span!("present").entered();
-			queue.present(frame);
-		}
-		finished
+	fn run(self) {
+		let Self { device, rendered, commands, show } = self;
+		// The system may hold this thread until the GPU finished the frame
+		// before (Android's buffer queue does).
+		let _span = tracing::trace_span!("submit_passes", present = show.is_some()).entered();
+		rendered.submit(&device, commands, show);
 	}
 }
 
@@ -5290,11 +4817,10 @@ impl<C: Cargo> std::fmt::Debug for Flight<C> {
 	}
 }
 
-/// The renderer's courier thread: finishes command encoders and submits
-/// command buffers for the caller, one [`Flight`] at a time in the order
-/// sent, so the backend work of a frame's passes (wgpu replays every
-/// recorded pass at finish) runs beside the caller instead of in its
-/// frame. Started on the first flight, parked on [`Desk::ready`] between
+/// The renderer's courier thread: submits frames for the caller, one
+/// [`Flight`] at a time in the order sent, so a present that waits for the
+/// GPU, and what an API that replays a recorder at submission then does,
+/// runs beside the caller instead of in its frame. Started on the first flight, parked on [`Desk::ready`] between
 /// flights and joined on drop; flights still queued then are dropped.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
@@ -5394,9 +4920,7 @@ impl Desk {
 const _: fn() = || {
 	const fn send<T: Send>() {}
 	const fn sync<T: Sync>() {}
-	send::<Passes>();
 	send::<Outgoing>();
-	sync::<Flight<Passes>>();
 	sync::<Flight<Outgoing>>();
 	sync::<Desk>();
 	send::<Job>();
@@ -5409,7 +4933,7 @@ const _: fn() = || {
 	sync::<Fragment>();
 	send::<Arc<Shared>>();
 	send::<Arc<Fragment>>();
-	send::<wgpu::CommandBuffer>();
+	send::<gpu::Commands>();
 };
 
 #[cfg(test)]
@@ -5657,7 +5181,7 @@ mod tests {
 			Rgba::BLACK,
 			None,
 		);
-		assert!(!rendered.buffers.is_empty(), "the canvases planned in planning jobs");
+		assert!(!rendered.closed.is_empty(), "the canvases planned in planning jobs");
 		let mut renderer = Renderer::new(&gpu);
 		let a = renderer.render_to_image(&gpu, &referenced, &mut NoGlyphs, 96, 72, 1.0, Rgba::BLACK);
 		assert_eq!(renderer.frame_timings().canvases, 4);
@@ -5677,13 +5201,10 @@ mod tests {
 	}
 
 	/// Cheap fragment canvases, over two dependency levels, render in turn
-	/// on the caller's thread into one encoder, their uploads into one more
-	/// (none when they write their frame data in place). The encoder stays
-	/// open for the root canvas in a renderer's first frame; past it, one
-	/// holding [`EARLY_PASSES`] passes or more goes to the courier to finish
-	/// while the root canvas plans.
+	/// on the caller's thread into one recorder, which stays open for the
+	/// root canvas.
 	#[test]
-	fn serial_fragment_canvases_share_one_command_buffer() {
+	fn serial_fragment_canvases_share_one_recorder() {
 		let gpu = Gpu::new().unwrap();
 		let mut outer = Scene::new();
 		content(&mut outer);
@@ -5701,32 +5222,8 @@ mod tests {
 		let (rendered, _) =
 			renderer.plan_frame(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK, None);
 		assert_eq!(rendered.planned.len(), 3, "both levels rendered");
-		assert!(rendered.buffers.is_empty(), "nothing finished before the root canvas");
-		assert!(rendered.encoder.is_some(), "the root canvas records into their encoder");
-		assert_eq!(
-			rendered.uploads.is_some(),
-			!renderer.sh.direct,
-			"their copies precede all of their passes; written in place, nothing is copied"
-		);
-		#[cfg(not(target_arch = "wasm32"))]
-		{
-			let mut renderer = Renderer::new(&gpu);
-			renderer.render_offscreen(&gpu, &Scene::new(), &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
-			let (rendered, _) =
-				renderer.plan_frame(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK, None);
-			assert!(rendered.buffers.is_empty(), "nothing finished on this thread");
-			assert!(rendered.encoder.is_none(), "their encoder went to the courier");
-			let members = rendered.early.as_ref().map(|early| early.members.len());
-			assert_eq!(members, Some(3), "every canvas shares its finish");
-			let mut lone = Scene::new();
-			lone.fragment(Rect::new(0.0, 0.0, 40.0, 30.0), &fragment(1, FragmentId::next()));
-			let mut renderer = Renderer::new(&gpu);
-			renderer.render_offscreen(&gpu, &Scene::new(), &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
-			let (rendered, _) =
-				renderer.plan_frame(&gpu, &lone, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK, None);
-			assert_eq!(rendered.planned.len(), 1);
-			assert!(rendered.encoder.is_some(), "one pass stays with the root canvas");
-		}
+		assert!(rendered.closed.is_empty(), "nothing set aside before the root canvas");
+		assert!(rendered.open.is_some(), "the root canvas records into their recorder");
 	}
 
 	/// The views kept current level by level while a frame's canvases
@@ -6173,10 +5670,10 @@ mod tests {
 		let (mut rendered, _) =
 			renderer.plan_frame(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK, None);
 		assert_eq!(rendered.planned.len(), 2);
-		let encoder = rendered.take_encoder(&gpu.device, "stencil frame");
+		let commands = rendered.take_commands(&gpu.device);
 		renderer
 			.fragments
-			.submit_ahead(&gpu.queue, rendered, encoder, 0);
+			.submit_ahead(&gpu.device, rendered, commands);
 		assert!(renderer.fragments.ahead.is_some(), "the courier has them");
 		let ahead = renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
 		assert!(renderer.fragments.ahead.is_none(), "the side render waited for them");
@@ -6203,10 +5700,10 @@ mod tests {
 		renderer.render_offscreen(&gpu, &Scene::new(), &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
 		let (mut rendered, _) =
 			renderer.plan_frame(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK, None);
-		let encoder = rendered.take_encoder(&gpu.device, "stencil frame");
+		let commands = rendered.take_commands(&gpu.device);
 		renderer
 			.fragments
-			.submit_ahead(&gpu.queue, rendered, encoder, 0);
+			.submit_ahead(&gpu.device, rendered, commands);
 		// As `Renderer::present` leaves a frame it handed the courier whole.
 		renderer.ending = true;
 		renderer.publish_fragment(&fragment(3, FragmentId::next()));
@@ -6229,7 +5726,9 @@ mod tests {
 	#[cfg(not(target_arch = "wasm32"))]
 	#[test]
 	fn a_flight_runs_its_cargo_once() {
-		struct Count(Arc<std::sync::atomic::AtomicU32>);
+		use std::sync::atomic::{AtomicU32, Ordering};
+
+		struct Count(Arc<AtomicU32>);
 		impl Cargo for Count {
 			type Out = u32;
 
@@ -6484,6 +5983,36 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 		assert_eq!(t.canvases, 2, "both draw anew");
 	}
 
+	/// A canvas trimmed while the window graph still schedules it (a host
+	/// trims between a frame's draw and its end, when the canvases the
+	/// frame made do not count as on screen yet) is planned anew, its
+	/// parent too when only the child changes after.
+	#[test]
+	fn canvases_trimmed_under_the_window_graph_are_scheduled_again() {
+		let gpu = Gpu::new().unwrap();
+		let mut renderer = Renderer::new(&gpu);
+		let leaf = fragment(1, FragmentId::next());
+		let parent = recording([48.0, 36.0], |s| {
+			s.fragment(Rect::new(2.0, 2.0, 40.0, 30.0), &leaf);
+			// Drawing above its child makes the parent composite it.
+			fill(s, Rect::new(0.0, 0.0, 4.0, 4.0), Rgba::WHITE);
+		});
+		let mut scene = Scene::new();
+		scene.fragment(Rect::new(4.0, 4.0, 48.0, 36.0), &parent);
+		assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 2);
+		for id in [leaf.id, parent.id] {
+			let canvas = renderer.fragments.map.get_mut(&id).expect("drawn");
+			canvas.on_screen = false;
+		}
+		let age = RenderOptions::default().fragment_retain_age;
+		let later = Instant::now() + age + Duration::from_secs(1);
+		renderer.fragments.trim(&renderer.sh, later);
+		assert!(renderer.fragments.get(parent.id).is_none(), "trimmed");
+		// The leaf alone changes: the graph reaches its parent by its edge.
+		renderer.publish_fragment(&fragment(2, leaf.id));
+		assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 2, "both draw anew");
+	}
+
 	/// Hidden canvases stay most recently drawn first while they fit the
 	/// byte budget and are young enough; the least recently drawn go first.
 	#[test]
@@ -6548,7 +6077,7 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 		assert_eq!(canvas.memory().frame_data, 0);
 		canvas.age_pool(&renderer.sh, POOL_FRAMES);
 		assert_eq!(canvas.memory().frame_data, 0);
-		assert_eq!(canvas.frame_data_for(&renderer.sh, &gpu.device, FIRST_CAPS), 0);
+		canvas.upload(&renderer.sh);
 		assert!(canvas.memory().frame_data > 0);
 	}
 

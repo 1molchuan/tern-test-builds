@@ -20,23 +20,16 @@ pub struct CanvasMemory {
 	pub backdrops:  u64,
 	/// Multisampled shadows of pass targets.
 	pub msaa:       u64,
-	/// Buffers of the per-plan arrays (instances, data, uniforms).
+	/// Streams of the per-plan arrays (instances, data, uniforms), as sized:
+	/// the device may keep several copies of one for the frames in flight.
 	pub frame_data: u64,
-	/// Mapped staging memory uploads go through.
-	pub staging:    u64,
 }
 
 impl CanvasMemory {
 	/// Every byte counted.
 	#[must_use]
 	pub const fn total(&self) -> u64 {
-		self.frames
-			+ self.pool
-			+ self.cache
-			+ self.backdrops
-			+ self.msaa
-			+ self.frame_data
-			+ self.staging
+		self.frames + self.pool + self.cache + self.backdrops + self.msaa + self.frame_data
 	}
 
 	/// Adds `other`'s canvases and bytes to these.
@@ -48,7 +41,6 @@ impl CanvasMemory {
 		self.backdrops += other.backdrops;
 		self.msaa += other.msaa;
 		self.frame_data += other.frame_data;
-		self.staging += other.staging;
 	}
 }
 

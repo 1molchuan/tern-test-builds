@@ -229,9 +229,9 @@ const ENVIRONMENT: &[(&str, &str)] = &[
 		 on Linux with Mesa's lavapipe or llvmpipe)",
 	),
 	(
-		"WGPU_BACKEND=vulkan|gl|dx12",
-		"the graphics API, with no fallback (default: a hardware adapter on any backend; on Linux \
-		 OpenGL for Intel integrated GPUs, else Vulkan; Direct3D 12 on Windows)",
+		"WGPU_BACKEND=vulkan|gl",
+		"the graphics API on Linux and Android, with no fallback (default: a hardware adapter on \
+		 either; on Linux OpenGL for Intel integrated GPUs, else Vulkan)",
 	),
 	("STENCIL_PERF=1|N", "the GPU adapter, then frame timing reports every 120 (N) frames"),
 	(

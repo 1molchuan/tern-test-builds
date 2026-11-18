@@ -2,10 +2,15 @@
 //! shader with the pipeline `turbulence_render.rs` builds (crate-private, so
 //! rebuilt here), filling a full-window target with Skia-style lattice tables.
 
-use stencil_gfx::{Gpu, wgpu};
-use wgpu::util::DeviceExt;
+use stencil_gfx::{
+	Gpu,
+	gpu::{
+		self, Bind, Cull, Entry, EntryKind, Format, LayoutDesc, Load, PassDesc, PipelineDesc, Stages,
+		TextureDesc, Topology, Uses,
+	},
+};
 
-use crate::harness::{Case, Frame, RawFrame, Stamps, read_texture};
+use crate::harness::{Case, Frame, RawFrame, Stamps, read_texture, uniform_buffer};
 
 const FRACTAL: u32 = 1;
 const STITCH: u32 = 2;
@@ -97,113 +102,64 @@ fn params(octaves: u32, flags: u32, freq: f32, stitch: bool) -> Params {
 }
 
 struct Noise {
-	target:   wgpu::Texture,
-	view:     wgpu::TextureView,
-	pipeline: wgpu::RenderPipeline,
-	bind:     wgpu::BindGroup,
+	target:   gpu::Texture,
+	pipeline: gpu::Pipeline,
+	bind:     gpu::Bindings,
 }
 
 impl Noise {
 	fn new(gpu: &Gpu, octaves: u32, flags: u32, freq: f32, stitch: bool) -> Box<dyn RawFrame> {
 		let device = &gpu.device;
-		let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-			label:   Some("turbulence"),
-			entries: &[wgpu::BindGroupLayoutEntry {
-				binding:    0,
-				visibility: wgpu::ShaderStages::FRAGMENT,
-				ty:         wgpu::BindingType::Buffer {
-					ty:                 wgpu::BufferBindingType::Uniform,
-					has_dynamic_offset: false,
-					min_binding_size:   wgpu::BufferSize::new(size_of::<Params>() as u64),
-				},
-				count:      None,
-			}],
+		let block = size_of::<Params>() as u64;
+		let layout = device.layout(&LayoutDesc {
+			label:  "turbulence",
+			groups: &[&[Entry {
+				binding: 0,
+				stages:  Stages::Fragment,
+				kind:    EntryKind::Uniform { size: block, dynamic: false },
+			}]],
 		});
-		let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-			label:              Some("turbulence"),
-			bind_group_layouts: &[Some(&layout)],
-			immediate_size:     0,
+		let shader = device.shader(
+			"turbulence",
+			&stencil_gfx::patch_wgsl(include_str!("../../../gfx/src/shaders/turbulence.wgsl")),
+		);
+		let pipeline = device.pipeline(&PipelineDesc {
+			label:             "turbulence",
+			layout:            &layout,
+			shader:            &shader,
+			vertex:            "vs_turbulence",
+			fragment:          "fs_turbulence",
+			constants:         &[],
+			buffers:           &[],
+			topology:          Topology::Triangles,
+			cull:              Cull::None,
+			format:            Format::Rgba8,
+			blend:             None,
+			depth:             None,
+			samples:           1,
+			alpha_to_coverage: false,
 		});
-		let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-			label:  Some("turbulence"),
-			source: wgpu::ShaderSource::Wgsl(stencil_gfx::patch_wgsl(include_str!(
-				"../../../gfx/src/shaders/turbulence.wgsl"
-			))),
-		});
-		let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-			label:          Some("turbulence"),
-			layout:         Some(&pipeline_layout),
-			vertex:         wgpu::VertexState {
-				module:              &module,
-				entry_point:         Some("vs_turbulence"),
-				compilation_options: wgpu::PipelineCompilationOptions::default(),
-				buffers:             &[],
-			},
-			primitive:      wgpu::PrimitiveState::default(),
-			depth_stencil:  None,
-			multisample:    wgpu::MultisampleState::default(),
-			fragment:       Some(wgpu::FragmentState {
-				module:              &module,
-				entry_point:         Some("fs_turbulence"),
-				compilation_options: wgpu::PipelineCompilationOptions::default(),
-				targets:             &[Some(wgpu::ColorTargetState {
-					format:     wgpu::TextureFormat::Rgba8Unorm,
-					blend:      None,
-					write_mask: wgpu::ColorWrites::ALL,
-				})],
-			}),
-			multiview_mask: None,
-			cache:          None,
-		});
-		let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-			label:    Some("turbulence"),
-			contents: bytemuck::bytes_of(&params(octaves, flags, freq, stitch)),
-			usage:    wgpu::BufferUsages::UNIFORM,
-		});
-		let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-			label:   Some("turbulence"),
-			layout:  &layout,
-			entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
-		});
-		let target = device.create_texture(&wgpu::TextureDescriptor {
-			label:           Some("turbulence"),
-			size:            wgpu::Extent3d {
-				width:                 SIZE[0],
-				height:                SIZE[1],
-				depth_or_array_layers: 1,
-			},
-			mip_level_count: 1,
-			sample_count:    1,
-			dimension:       wgpu::TextureDimension::D2,
-			format:          wgpu::TextureFormat::Rgba8Unorm,
-			usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-			view_formats:    &[],
-		});
-		let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-		Box::new(Self { target, view, pipeline, bind })
+		let params = params(octaves, flags, freq, stitch);
+		let buffer = uniform_buffer(gpu, "turbulence", bytemuck::bytes_of(&params));
+		let bind = device.bindings(&layout, 0, &[Bind::buffer(&buffer, 0, block)]);
+		let target = device.texture(&TextureDesc::new(
+			"turbulence",
+			Format::Rgba8,
+			SIZE,
+			Uses::TARGET | Uses::COPY_SRC,
+		));
+		Box::new(Self { target, pipeline, bind })
 	}
 }
 
 impl RawFrame for Noise {
-	fn encode(&mut self, _gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, stamps: &Stamps) {
-		let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-			label:                    Some("turbulence"),
-			color_attachments:        &[Some(wgpu::RenderPassColorAttachment {
-				view:           &self.view,
-				depth_slice:    None,
-				resolve_target: None,
-				ops:            wgpu::Operations {
-					load:  wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-					store: wgpu::StoreOp::Store,
-				},
-			})],
-			depth_stencil_attachment: None,
-			timestamp_writes:         stamps.only(),
-			occlusion_query_set:      None,
-			multiview_mask:           None,
+	fn encode(&mut self, _gpu: &Gpu, commands: &mut gpu::Commands, stamps: &Stamps) {
+		let mut pass = commands.pass(&PassDesc {
+			stamp: stamps.only(),
+			..PassDesc::new("turbulence", &self.target, Load::Clear([0.0; 4]))
 		});
-		pass.set_pipeline(&self.pipeline);
-		pass.set_bind_group(0, &self.bind, &[]);
+		pass.pipeline(&self.pipeline);
+		pass.bind(0, &self.bind, &[]);
 		pass.draw(0..3, 0..1);
 	}
 

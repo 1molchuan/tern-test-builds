@@ -149,7 +149,7 @@ const IDLE_EXIT: Duration = Duration::from_secs(10);
 /// How long a daemon no client has reached yet lingers instead of
 /// [`IDLE_EXIT`]: the window that started it connects only after its first
 /// frame, which a cold start can take well past [`IDLE_EXIT`] to present
-/// (Direct3D 12 setup, shader compilation and font loading on Windows).
+/// (Direct3D setup, shader compilation and font loading on Windows).
 const FIRST_CLIENT: Duration = Duration::from_secs(60);
 /// How often the daemon checks that its socket is still its own.
 const CLAIM_CHECK: Duration = Duration::from_secs(1);

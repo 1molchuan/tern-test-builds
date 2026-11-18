@@ -463,7 +463,6 @@ impl Panel {
 				("pool", b.pool),
 				("backdrops", b.backdrops),
 				("data", b.frame_data),
-				("staging", b.staging),
 				("msaa", b.msaa),
 			] {
 				if n > 0 {

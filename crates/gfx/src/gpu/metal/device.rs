@@ -1,0 +1,551 @@
+//! An open Metal device ([`Device`]): resources, writes, submissions and
+//! the state every handle of it shares ([`Shared`]).
+
+use std::{
+	fmt,
+	sync::{
+		Arc,
+		atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+	},
+};
+
+use objc2::{
+	available,
+	rc::{Retained, autoreleasepool},
+	runtime::ProtocolObject,
+};
+use objc2_metal::{
+	MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder,
+	MTLCommandQueue, MTLCompareFunction, MTLCounterSamplingPoint, MTLCounterSet,
+	MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice, MTLDrawable, MTLGPUFamily,
+	MTLLanguageVersion, MTLOrigin, MTLResourceOptions, MTLSize,
+};
+use parking_lot::{Condvar, Mutex};
+
+use super::{
+	Metal, Obj,
+	commands::Commands,
+	done::{self, Done},
+	pipeline::{self, Layout, Pipeline, Shader},
+	resources::{self, Bindings, Buffer, Sampler, Texture},
+	stopwatch::Stopwatch,
+	stream::Stream,
+	surface::{Drawable, Surface},
+	upload::Uploads,
+};
+use crate::gpu::{
+	backend,
+	faults::Faults,
+	types::{
+		Bind, BufferDesc, BufferUses, Caps, Error, Format, LayoutDesc, PipelineDesc, SamplerDesc,
+		SurfaceTarget, TextureDesc, TextureWrite,
+	},
+};
+
+/// Most command buffers made and not yet completed, the queue's limit:
+/// past it Metal makes a new one wait for one to complete, which never
+/// comes if the waiting thread holds the uncommitted ones. The backend
+/// refuses a command buffer past it instead ([`Shared::command_buffer`]).
+const MAX_COMMAND_BUFFERS: usize = 4096;
+
+/// An open Metal device. Cloning shares it.
+#[derive(Clone)]
+pub struct Device {
+	shared: Arc<Shared>,
+}
+
+impl fmt::Debug for Device {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.debug_struct("Device")
+			.field("caps", &self.shared.caps)
+			.finish_non_exhaustive()
+	}
+}
+
+/// What the device and every handle of it share.
+pub(super) struct Shared {
+	pub(super) raw:          Retained<ProtocolObject<dyn MTLDevice>>,
+	pub(super) queue:        Retained<ProtocolObject<dyn MTLCommandQueue>>,
+	pub(super) caps:         Caps,
+	/// The CPU and GPU share memory: resources the CPU writes are read by
+	/// the GPU in place.
+	pub(super) unified:      bool,
+	/// Attachments that are never loaded or stored can have no memory.
+	pub(super) memoryless:   bool,
+	/// The MSL version shaders are written in and compiled with.
+	pub(super) msl:          MTLLanguageVersion,
+	pub(super) faults:       Arc<Faults>,
+	/// Command buffers committed and not completed.
+	pub(super) flight:       Flight,
+	/// Command buffers made and not yet completed or dropped.
+	outstanding:             AtomicUsize,
+	failures:                AtomicU64,
+	hangs:                   AtomicU64,
+	lost:                    AtomicBool,
+	lost_reason:             Mutex<Option<String>>,
+	/// Buffer and texture writes waiting for the next submission.
+	pub(super) uploads:      Mutex<Uploads>,
+	/// Depth states by [`pipeline::depth_index`].
+	pub(super) depth_states: [Retained<ProtocolObject<dyn MTLDepthStencilState>>; 4],
+	/// The counter set pass timestamps sample, where passes sample at their
+	/// boundaries.
+	pub(super) timestamps:   Option<Retained<ProtocolObject<dyn MTLCounterSet>>>,
+	/// Nanoseconds per GPU timestamp tick.
+	pub(super) tick_ns:      f64,
+}
+
+/// The command buffers in flight, which [`Device::wait`] waits out.
+#[derive(Default)]
+pub(super) struct Flight {
+	count: Mutex<u64>,
+	idle:  Condvar,
+}
+
+impl Flight {
+	/// A command buffer is about to be committed.
+	pub(super) fn enter(&self) {
+		*self.count.lock() += 1;
+	}
+
+	/// A command buffer completed.
+	pub(super) fn leave(&self) {
+		let mut count = self.count.lock();
+		*count = count.saturating_sub(1);
+		if *count == 0 {
+			self.idle.notify_all();
+		}
+	}
+
+	/// Blocks until every command buffer committed so far completed (and
+	/// whatever was committed meanwhile).
+	pub(super) fn wait_idle(&self) {
+		let mut count = self.count.lock();
+		while *count > 0 {
+			self.idle.wait(&mut count);
+		}
+	}
+}
+
+/// `MTLCommandBufferErrorTimeout` and `MTLCommandBufferErrorAccessRevoked`:
+/// the command buffer ran past the GPU watchdog, or macOS ignores the
+/// process's GPU work after it caused too many errors.
+const HANG_CODES: [isize; 2] = [2, 4];
+/// `MTLCommandBufferErrorOutOfMemory`.
+const OUT_OF_MEMORY: isize = 8;
+/// `MTLCommandBufferErrorDeviceRemoved`.
+const DEVICE_REMOVED: isize = 11;
+
+/// Whether `raw` belongs to `family`, where Metal can tell (macOS 10.15,
+/// iOS 13).
+fn family(raw: &ProtocolObject<dyn MTLDevice>, family: MTLGPUFamily) -> bool {
+	available!(macos = 10.15, ios = 13.0) && raw.supportsFamily(family)
+}
+
+/// A depth state comparing with `compare`, writing depth or not.
+fn depth_state(
+	raw: &ProtocolObject<dyn MTLDevice>,
+	compare: MTLCompareFunction,
+	write: bool,
+) -> Result<Retained<ProtocolObject<dyn MTLDepthStencilState>>, Error> {
+	let desc = MTLDepthStencilDescriptor::new();
+	desc.setDepthCompareFunction(compare);
+	desc.setDepthWriteEnabled(write);
+	raw.newDepthStencilStateWithDescriptor(&desc)
+		.ok_or_else(|| Error::Device("Metal made no depth state".to_owned()))
+}
+
+impl Device {
+	/// Opens `raw`.
+	pub(super) fn open(
+		raw: &Retained<ProtocolObject<dyn MTLDevice>>,
+		faults: Arc<Faults>,
+	) -> Result<Self, Error> {
+		autoreleasepool(|_| {
+			let raw = Retained::clone(raw);
+			let queue = raw
+				.newCommandQueueWithMaxCommandBufferCount(MAX_COMMAND_BUFFERS)
+				.ok_or_else(|| Error::Device(format!("{}: no command queue", raw.name())))?;
+			let unified = raw.hasUnifiedMemory();
+			let memoryless = family(&raw, MTLGPUFamily::Apple1);
+			let msl = pipeline::newest_msl(&raw);
+			let samples = [2, 4, 8]
+				.into_iter()
+				.filter(|&count| raw.supportsTextureSampleCount(count))
+				.fold(1 << 1, |bits, count| bits | (1 << count));
+			// Apple's feature tables: 32768 texels wide from the Apple10 family
+			// (M5, A19), 16384 on every Mac and from the A9, else 8192.
+			let max_texture_size = if family(&raw, MTLGPUFamily::Apple10) {
+				32768
+			} else if cfg!(target_os = "macos") || family(&raw, MTLGPUFamily::Apple3) {
+				16384
+			} else {
+				8192
+			};
+			let timestamps = timestamp_counters(&raw);
+			let caps = Caps {
+				max_texture_size,
+				max_layers: 2048,
+				samples,
+				depth_samples: samples,
+				transient_free: memoryless,
+				max_anisotropy: 16,
+				timestamps: timestamps.is_some(),
+				parallel_pipelines: true,
+			};
+			// Intel GPUs tick at 12 MHz; Apple and AMD GPUs count nanoseconds.
+			let tick_ns = if raw.name().to_string().starts_with("Intel") {
+				83.333
+			} else {
+				1.0
+			};
+			let depth_states = [
+				depth_state(&raw, MTLCompareFunction::Less, false)?,
+				depth_state(&raw, MTLCompareFunction::Less, true)?,
+				depth_state(&raw, MTLCompareFunction::Always, false)?,
+				depth_state(&raw, MTLCompareFunction::Always, true)?,
+			];
+			let shared = Shared {
+				raw,
+				queue,
+				caps,
+				unified,
+				memoryless,
+				msl,
+				faults,
+				flight: Flight::default(),
+				failures: AtomicU64::new(0),
+				hangs: AtomicU64::new(0),
+				outstanding: AtomicUsize::new(0),
+				lost: AtomicBool::new(false),
+				lost_reason: Mutex::new(None),
+				uploads: Mutex::new(Uploads::default()),
+				depth_states,
+				timestamps,
+				tick_ns,
+			};
+			Ok(Self { shared: Arc::new(shared) })
+		})
+	}
+}
+
+/// The timestamp counter set of `raw`, where passes can sample it at their
+/// boundaries (Apple GPUs; macOS 11, iOS 14).
+fn timestamp_counters(
+	raw: &ProtocolObject<dyn MTLDevice>,
+) -> Option<Retained<ProtocolObject<dyn MTLCounterSet>>> {
+	if !available!(macos = 11.0, ios = 14.0)
+		|| !raw.supportsCounterSampling(MTLCounterSamplingPoint::AtStageBoundary)
+	{
+		return None;
+	}
+	// SAFETY: `MTLCommonCounterSetTimestamp` is an immutable string Metal
+	// exports.
+	let name = unsafe { objc2_metal::MTLCommonCounterSetTimestamp };
+	raw.counterSets()?
+		.to_vec()
+		.into_iter()
+		.find(|set| &*set.name() == name)
+}
+
+impl Shared {
+	/// Commits the writes waiting for a submission, if any, ahead of
+	/// whatever is committed next. The lock is held across the commit, so
+	/// a submission that finds no writes waiting knows those before it are
+	/// committed.
+	pub(super) fn flush_uploads(self: &Arc<Self>) {
+		let mut uploads = self.uploads.lock();
+		if let Some((buffer, staged)) = uploads.take() {
+			done::commit(self, &buffer, Done { held: staged, ..Done::default() });
+		}
+	}
+
+	/// Counts `buffer`, which completed with an error, and raises it.
+	pub(super) fn failed(&self, buffer: &ProtocolObject<dyn MTLCommandBuffer>) {
+		self.failures.fetch_add(1, Ordering::Relaxed);
+		let error = buffer.error();
+		let code = error.as_ref().map_or(0, |error| error.code());
+		// SAFETY: `MTLCommandBufferErrorDomain` is an immutable string Metal
+		// exports.
+		let domain = unsafe { objc2_metal::MTLCommandBufferErrorDomain };
+		let metal = error
+			.as_ref()
+			.is_some_and(|error| &*error.domain() == domain);
+		if metal && HANG_CODES.contains(&code) {
+			self.hangs.fetch_add(1, Ordering::Relaxed);
+		}
+		let label = buffer.label().map_or_default(|label| label.to_string());
+		let message =
+			format!("Metal command buffer \"{label}\" failed: {}", done::Described(error.as_deref()));
+		if metal && code == DEVICE_REMOVED {
+			*self.lost_reason.lock() = Some(message.clone());
+			self.lost.store(true, Ordering::Relaxed);
+		}
+		self.faults.raise(if metal && code == OUT_OF_MEMORY {
+			Error::OutOfMemory(message)
+		} else {
+			Error::Gpu(message)
+		});
+	}
+
+	/// A new command buffer of the queue, which counts against
+	/// [`MAX_COMMAND_BUFFERS`] until it completed ([`done::commit`]) or was
+	/// dropped uncommitted ([`Self::release_command_buffer`]). Refused at
+	/// the limit rather than waiting for Metal to free one: recorders held
+	/// and never submitted would make that wait forever.
+	pub(super) fn command_buffer(&self) -> Result<Obj<ProtocolObject<dyn MTLCommandBuffer>>, Error> {
+		let outstanding = self.outstanding.fetch_add(1, Ordering::AcqRel);
+		if outstanding >= MAX_COMMAND_BUFFERS {
+			self.release_command_buffer();
+			return Err(Error::Gpu(format!(
+				"{outstanding} Metal command buffers outstanding, the queue's limit: recorders must \
+				 be submitted or dropped"
+			)));
+		}
+		let made = self.queue.commandBuffer().map(Obj);
+		if made.is_none() {
+			self.release_command_buffer();
+		}
+		made.ok_or_else(|| Error::Gpu("Metal made no command buffer".to_owned()))
+	}
+
+	/// A command buffer [`Self::command_buffer`] made completed, or went
+	/// uncommitted.
+	pub(super) fn release_command_buffer(&self) {
+		self.outstanding.fetch_sub(1, Ordering::AcqRel);
+	}
+
+	/// The storage of buffers the GPU reads and copies write: shared where
+	/// the GPU reads system memory in place, managed (a copy in video memory
+	/// Metal fills from the contents a buffer is made with) on a discrete
+	/// GPU, which only macOS has.
+	pub(super) const fn buffer_storage(&self) -> MTLResourceOptions {
+		if self.unified {
+			MTLResourceOptions::StorageModeShared
+		} else {
+			MTLResourceOptions::StorageModeManaged
+		}
+	}
+}
+
+impl backend::Device<Metal> for Device {
+	fn caps(&self) -> Caps {
+		self.shared.caps
+	}
+
+	fn texture(&self, desc: &TextureDesc<'_>) -> Result<Texture, Error> {
+		autoreleasepool(|_| resources::texture(&self.shared, desc))
+	}
+
+	fn sampler(&self, desc: &SamplerDesc<'_>) -> Result<Sampler, Error> {
+		autoreleasepool(|_| resources::sampler(&self.shared, desc))
+	}
+
+	fn buffer(&self, desc: &BufferDesc<'_>, contents: Option<&[u8]>) -> Result<Buffer, Error> {
+		autoreleasepool(|_| resources::buffer(&self.shared, desc, contents))
+	}
+
+	fn stream(&self, label: &str, size: u64, _uses: BufferUses) -> Result<Stream, Error> {
+		autoreleasepool(|_| Stream::new(&self.shared, label, size))
+	}
+
+	fn shader(&self, label: &str, wgsl: &str) -> Result<Shader, Error> {
+		Shader::new(label, wgsl)
+	}
+
+	fn layout(&self, desc: &LayoutDesc<'_>) -> Result<Layout, Error> {
+		Layout::new(desc)
+	}
+
+	fn pipeline(&self, desc: &PipelineDesc<'_, Metal>) -> Result<Pipeline, Error> {
+		autoreleasepool(|_| Pipeline::new(&self.shared, desc))
+	}
+
+	fn bindings(
+		&self,
+		_layout: &Layout,
+		_group: u32,
+		binds: &[Bind<'_, Metal>],
+	) -> Result<Bindings, Error> {
+		Ok(Bindings::new(binds))
+	}
+
+	fn write_texture(
+		&self,
+		texture: &Texture,
+		to: &TextureWrite,
+		texels: &[u8],
+	) -> Result<(), Error> {
+		autoreleasepool(|_| {
+			self
+				.shared
+				.uploads
+				.lock()
+				.write_texture(&self.shared, texture, to, texels)
+		})
+	}
+
+	fn write_buffer(&self, buffer: &Buffer, offset: u64, bytes: &[u8]) -> Result<(), Error> {
+		autoreleasepool(|_| {
+			self
+				.shared
+				.uploads
+				.lock()
+				.write_buffer(&self.shared, buffer.raw(), offset, bytes)
+		})
+	}
+
+	fn commands(&self) -> Result<Commands, Error> {
+		Ok(Commands::new(Arc::clone(&self.shared)))
+	}
+
+	fn submit(
+		&self,
+		commands: impl IntoIterator<Item = Commands>,
+		present: Option<Drawable>,
+	) -> Result<(), Error> {
+		autoreleasepool(|_| {
+			let shared = &self.shared;
+			shared.flush_uploads();
+			// Each is committed once the next is known: the last carries the
+			// present.
+			let mut last = None;
+			for commands in commands {
+				if let Some(next) = commands.finish()
+					&& let Some((buffer, done)) = last.replace(next)
+				{
+					done::commit(shared, &buffer, done);
+				}
+			}
+			let Some(drawable) = present else {
+				if let Some((buffer, done)) = last {
+					done::commit(shared, &buffer, done);
+				}
+				return Ok(());
+			};
+			let (buffer, done) = match last {
+				Some(last) => last,
+				None => (shared.command_buffer()?, Done::default()),
+			};
+			drawable.presented();
+			if drawable.layer().presentsWithTransaction() {
+				// Inside the Core Animation transaction the window resizes in:
+				// the drawable shows with the window's new size.
+				done::commit(shared, &buffer, done);
+				buffer.waitUntilScheduled();
+				drawable.raw().present();
+			} else {
+				buffer.presentDrawable(drawable.raw());
+				done::commit(shared, &buffer, done);
+			}
+			Ok(())
+		})
+	}
+
+	fn read_texture(&self, texture: &Texture, rect: [u32; 4]) -> Result<Vec<u8>, Error> {
+		autoreleasepool(|_| {
+			let shared = &self.shared;
+			shared.flush_uploads();
+			let [x, y, width, height] = rect;
+			if !texture.holds([x, y], [width, height], 0..1, 0) {
+				return Err(Error::Gpu(format!("a readback of {rect:?} past the texture")));
+			}
+			let texel = texture.format().texel_bytes() as usize;
+			let row = width as usize * texel;
+			// Metal copies rows into a buffer at strides of whole texels; 256
+			// suits every format and GPU.
+			let stride = row.next_multiple_of(256);
+			let len = stride * height as usize;
+			let staging = shared
+				.raw
+				.newBufferWithLength_options(len.max(1), MTLResourceOptions::StorageModeShared)
+				.ok_or_else(|| Error::OutOfMemory(format!("readback of {len} bytes")))?;
+			let buffer = shared.command_buffer()?;
+			let Some(blit) = buffer.blitCommandEncoder() else {
+				shared.release_command_buffer();
+				return Err(Error::Gpu("Metal made no blit encoder".to_owned()));
+			};
+			// SAFETY: the rect lies inside mip 0 of the texture (checked above),
+			// and the buffer holds `height` rows of `stride` bytes.
+			unsafe {
+				blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage(
+					texture.raw(),
+					0,
+					0,
+					MTLOrigin { x: x as usize, y: y as usize, z: 0 },
+					MTLSize { width: width as usize, height: height as usize, depth: 1 },
+					&staging,
+					0,
+					stride,
+					len,
+				);
+			}
+			blit.endEncoding();
+			done::commit(shared, &buffer, Done::default());
+			buffer.waitUntilCompleted();
+			if buffer.status() != MTLCommandBufferStatus::Completed {
+				return Err(Error::Gpu("the readback's command buffer failed".to_owned()));
+			}
+			let mut texels = Vec::with_capacity(row * height as usize);
+			// SAFETY: the copy completed, and nothing else writes the buffer:
+			// its `len` bytes are the texels with their row padding.
+			let copied = unsafe {
+				std::slice::from_raw_parts(staging.contents().as_ptr().cast::<u8>().cast_const(), len)
+			};
+			for line in copied.chunks(stride) {
+				texels.extend_from_slice(&line[..row]);
+			}
+			Ok(texels)
+		})
+	}
+
+	fn stopwatch(&self, laps: u32) -> Option<Stopwatch> {
+		let set = self.shared.timestamps.as_ref()?;
+		autoreleasepool(|_| Stopwatch::new(&self.shared, set, laps))
+			.map_err(|error| self.shared.faults.raise(error))
+			.ok()
+	}
+
+	fn wait(&self) {
+		self.shared.flush_uploads();
+		self.shared.flight.wait_idle();
+	}
+
+	fn lost(&self) -> bool {
+		self.shared.lost.load(Ordering::Relaxed)
+	}
+
+	fn lost_reason(&self) -> Option<String> {
+		self.shared.lost_reason.lock().clone()
+	}
+
+	fn hangs(&self) -> u64 {
+		self.shared.hangs.load(Ordering::Relaxed)
+	}
+
+	fn failures(&self) -> u64 {
+		self.shared.failures.load(Ordering::Relaxed)
+	}
+
+	fn allocated(&self) -> Option<u64> {
+		Some(self.shared.raw.currentAllocatedSize() as u64)
+	}
+
+	unsafe fn surface(&self, target: SurfaceTarget) -> Result<Surface, Error> {
+		let SurfaceTarget::Layer(layer) = target;
+		// SAFETY: the caller's contract: `layer` is a live `CAMetalLayer`
+		// that outlives the surface.
+		unsafe { Surface::new(&self.shared, layer) }
+	}
+}
+
+/// Texel format of Metal's pixel format: what the backend makes.
+pub(super) const fn texel(format: Format) -> objc2_metal::MTLPixelFormat {
+	use objc2_metal::MTLPixelFormat as F;
+	match format {
+		Format::Rgba8 => F::RGBA8Unorm,
+		Format::Bgra8 => F::BGRA8Unorm,
+		Format::R8 => F::R8Unorm,
+		Format::Rgba32F => F::RGBA32Float,
+		Format::Depth32F => F::Depth32Float,
+	}
+}

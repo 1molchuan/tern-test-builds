@@ -1,5 +1,6 @@
-//! wgpu renderer and compositor: primitives, glyph atlas, layers, effects,
-//! backdrop filters, offscreen targets and readback.
+//! Renderer and compositor: primitives, glyph atlas, layers, effects,
+//! backdrop filters, offscreen targets and readback, drawn through gfx's
+//! own GPU layer ([`gpu`]) on the system's graphics API.
 //!
 //! A [`Scene`] is a display list in logical (CSS) px. [`Renderer`] replays it
 //! at a device scale onto a [`Surface`] or into an [`Image`]. All color math
@@ -26,14 +27,16 @@
 //!
 //! # Adapter and backend
 //!
+//! Each system draws through its own API ([`gpu::Native`]): Metal on macOS
+//! and iOS, Direct3D 11 on Windows, the browser's WebGPU on the web, and on
+//! Linux and Android Vulkan or OpenGL, whichever the adapter draws better
+//! with.
+//!
 //! [`Gpu::open_with_options`] draws on a GPU wherever one runs the renderer:
 //! a hardware adapter (discrete or integrated) beats a software one
-//! (llvmpipe, lavapipe, WARP, any adapter of wgpu's CPU type), whatever its
-//! backend. Linux and Android ask Vulkan and GL together; Windows asks
-//! Direct3D 12, then (on an interactive desktop) Vulkan, then OpenGL, each
-//! only while the backends before it offer no hardware adapter. A software
-//! adapter draws only when no backend offers hardware. When the chosen
-//! adapter refuses a device, the next one in line opens instead.
+//! (llvmpipe, lavapipe, WARP, any adapter of the CPU kind), whatever its
+//! API. A software adapter draws only when none offers hardware. When the
+//! chosen adapter refuses a device, the next one in line opens instead.
 //!
 //! On Linux an Intel integrated GPU (vendor `0x8086`) draws with GL rather
 //! than Vulkan by default: Mesa's Vulkan driver took 100–250 ms of GPU time
@@ -41,20 +44,18 @@
 //! the GPU has no GL adapter or its GL device fails. NVK on a Kepler GPU gives
 //! way to GL the same way, since it draws text wrong.
 //!
-//! `WGPU_BACKEND` (`dx12`, `vulkan`, `gl`, or a comma list) names the
-//! backends outright: no fallback backends and none of these driver
-//! defaults, though hardware still beats software among them. [`GpuChoice`]
-//! picks the GPU, not its backend. The log names the
-//! adapter, its backend and why it was chosen, at info level.
-// Proving `Gpu::open`'s future `Send` walks wgpu-core's whole type graph.
-#![recursion_limit = "256"]
+//! `WGPU_BACKEND` (`vulkan`, `gl`, or both in a comma list) names the APIs
+//! outright on Linux and Android: none of these driver defaults, though
+//! hardware still beats software among them. [`GpuChoice`] picks the GPU,
+//! not its API. The log names the adapter, its API and why it was chosen,
+//! at info level.
 
 mod atlas;
-mod belt;
 mod bins;
 mod canvas;
 mod custom;
 mod damage;
+pub mod gpu;
 mod gpu_types;
 mod image;
 mod limits;
@@ -85,6 +86,7 @@ pub use custom::{
 /// Public dependency: [`Layer::transform`] and the path, mesh and paint
 /// transforms are `glam` types; callers name them through this re-export.
 pub use glam;
+pub use gpu::Error;
 pub use image::{Image, ImageData, ImageFormat, ImageRegion};
 pub use memory::{CanvasMemory, FragmentMemory, Memory};
 #[cfg(feature = "custom-gpu")]
@@ -113,120 +115,15 @@ pub use timing::FrameTimings;
 /// callers build themselves (custom font resolvers, image hrefs) and share
 /// with CPU rasterizers.
 pub use usvg;
-/// Public dependency: [`Gpu`], [`Surface`] and custom render nodes expose
-/// wgpu's instance, device, queue and texture types.
-pub use wgpu;
-
-/// The only wgpu backend compiled for the target.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-const BACKENDS: wgpu::Backends = wgpu::Backends::METAL;
-/// Direct3D 12, then [`fallbacks`].
-#[cfg(windows)]
-const BACKENDS: wgpu::Backends = wgpu::Backends::DX12;
-/// The only wgpu backend compiled for the target.
-#[cfg(target_arch = "wasm32")]
-const BACKENDS: wgpu::Backends = wgpu::Backends::BROWSER_WEBGPU;
-/// Vulkan and GL (EGL), ranked by [`rank`]: GL draws on Intel integrated
-/// GPUs, on NVK's Kepler GPUs, and where no Vulkan driver is installed.
-#[cfg(target_os = "linux")]
-const BACKENDS: wgpu::Backends = wgpu::Backends::VULKAN.union(wgpu::Backends::GL);
-/// Vulkan, with GL (EGL) where the device has no Vulkan driver.
-#[cfg(target_os = "android")]
-const BACKENDS: wgpu::Backends = wgpu::Backends::VULKAN.union(wgpu::Backends::GL);
-
-/// Backends [`Gpu::open`] tries in turn, each on an instance of its own,
-/// while [`BACKENDS`] has no hardware adapter the renderer runs on.
+/// Keeps the shaders Direct3D compiles in `dir` between launches.
 ///
-/// Windows: Vulkan, then OpenGL (WGL), where Direct3D 12 has only WARP (its
-/// CPU rasterizer) or nothing: VMs whose display driver lacks Direct3D 12
-/// (the `VMware SVGA 3D` adapter offers Direct3D 11 and OpenGL 4.3), GPUs
-/// whose driver predates it. wgpu has no Direct3D 11 backend. Their
-/// instances open only then, so other machines never load a Vulkan or OpenGL
-/// driver. Off an interactive desktop (a service, an SSH session) none:
-/// there is no window to draw, and display drivers' OpenGL can crash the
-/// process there (Parallels' does), so WARP renders offscreen.
-#[cfg(windows)]
-fn fallbacks() -> &'static [wgpu::Backends] {
-	if interactive() {
-		&[wgpu::Backends::VULKAN, wgpu::Backends::GL]
-	} else {
-		&[]
-	}
-}
-
-/// Backends [`Gpu::open`] tries after [`BACKENDS`]: none.
-#[cfg(not(any(windows, target_os = "macos", target_arch = "wasm32")))]
-const fn fallbacks() -> &'static [wgpu::Backends] {
-	&[]
-}
-
-/// Whether the process's window station is the interactive one (visible),
-/// which services and SSH sessions do not get.
-#[cfg(windows)]
-fn interactive() -> bool {
-	use windows_sys::Win32::{
-		System::StationsAndDesktops::{
-			GetProcessWindowStation, GetUserObjectInformationW, UOI_FLAGS, USEROBJECTFLAGS,
-		},
-		UI::WindowsAndMessaging::WSF_VISIBLE,
-	};
-	// SAFETY: no arguments; the handle is the process's own (never closed).
-	let station = unsafe { GetProcessWindowStation() };
-	if station.is_null() {
-		return false;
-	}
-	let mut flags = USEROBJECTFLAGS { fInherit: 0, fReserved: 0, dwFlags: 0 };
-	// SAFETY: `flags` is writable for the size passed; the needed length is
-	// not asked for.
-	let read = unsafe {
-		GetUserObjectInformationW(
-			station,
-			UOI_FLAGS,
-			(&raw mut flags).cast(),
-			size_of::<USEROBJECTFLAGS>() as u32,
-			std::ptr::null_mut(),
-		)
-	};
-	read != 0 && flags.dwFlags & WSF_VISIBLE as u32 != 0
-}
-
-/// Keeps the shaders Direct3D 12 compiles in `dir` between launches. They
-/// compile with FXC on the CPU as the renderer's pipelines are created,
+/// They compile with FXC on the CPU as the renderer's pipelines are created,
 /// seconds each for its large shaders, and a window's first frame waited
 /// for them on every launch. Call before the device opens; only the first
 /// call counts.
 #[cfg(windows)]
 pub fn set_shader_cache(dir: std::path::PathBuf) {
-	wgpu::hal::dx12::set_fxc_cache_dir(dir);
-}
-
-/// Errors from device, surface and frame setup.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-	/// No GPU adapter (Metal on macOS, DX12, Vulkan or GL on Windows, Vulkan
-	/// or GL on Linux, WebGPU in the browser) was found.
-	#[error("no GPU adapter: {0}")]
-	Adapter(#[from] wgpu::RequestAdapterError),
-	/// The adapter refused the device request.
-	#[error("device request failed: {0}")]
-	Device(#[from] wgpu::RequestDeviceError),
-	/// The `CAMetalLayer`, window or canvas could not back a surface.
-	#[error("surface creation failed: {0}")]
-	CreateSurface(#[from] wgpu::CreateSurfaceError),
-	/// The surface offers neither `Bgra8Unorm` nor `Rgba8Unorm`.
-	#[error("surface supports no 8-bit non-sRGB format")]
-	NoSurfaceFormat,
-	/// Acquiring the next surface texture failed validation.
-	#[error("surface texture unavailable: {0}")]
-	SurfaceTexture(&'static str),
-	/// The GPU ran out of memory for work an [`ErrorScope`] covered (where
-	/// it struck).
-	#[error("out of GPU memory: {0}")]
-	OutOfMemory(String),
-	/// Work an [`ErrorScope`] covered failed the GPU's validation or hit an
-	/// internal error (wgpu's description).
-	#[error("GPU error: {0}")]
-	Gpu(String),
+	gpu::d3d11::set_shader_cache(dir);
 }
 
 /// Which device draws.
@@ -246,11 +143,12 @@ pub enum GpuChoice {
 	/// The low-power GPU, headless or not (falls back to `Auto` when there is
 	/// none).
 	Integrated,
-	/// The CPU renderer: wgpu's fallback adapter (lavapipe, llvmpipe, WARP).
-	/// Falls back to `Auto`, with a warning and [`GpuInfo::cpu_missing`],
-	/// when there is none, as on macOS. On Linux, GL comes up on llvmpipe only
-	/// when Mesa is told to rasterize in software before the process loads
-	/// EGL (`stencil_platform::software_gl`).
+	/// The CPU renderer: the system's software rasterizer (lavapipe,
+	/// llvmpipe, WARP). Falls back to `Auto`, with a warning and
+	/// [`GpuInfo::cpu_missing`], when there is none, as on macOS. On Linux,
+	/// GL comes up on llvmpipe only when Mesa is told to rasterize in
+	/// software before the process loads EGL
+	/// (`stencil_platform::software_gl`).
 	Cpu,
 }
 
@@ -269,37 +167,20 @@ impl Default for GpuChoice {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GpuOptions {
 	/// Which device draws.
-	pub choice:            GpuChoice,
-	/// Per-frame arrays in a buffer per binding (`Some(true)`) or packed in
-	/// one shared buffer (`Some(false)`); `None` splits them on `VMware`'s
-	/// SVGA 3D adapter only, whose driver misreads bindings at nonzero
-	/// offsets.
-	pub split_frame_data:  Option<bool>,
-	/// Per-frame arrays written straight into the buffers passes read
-	/// (`Some(true)`, wherever the device maps storage buffers) or copied in
-	/// (`Some(false)`); `None` writes them directly on unified memory only.
-	pub direct_frame_data: Option<bool>,
+	pub choice:           GpuChoice,
+	/// Per-frame arrays in a buffer per binding (`Some(true)`) or packed
+	/// together (`Some(false)`); `None` splits them on `VMware`'s SVGA 3D
+	/// adapter only, whose driver misreads bindings at nonzero offsets.
+	pub split_frame_data: Option<bool>,
 }
 
-/// The wgpu instance, adapter, device and queue shared by every renderer.
+/// The device every renderer draws on.
 #[derive(Debug)]
 pub struct Gpu {
-	/// wgpu instance (Metal on macOS, Vulkan for its CPU renderer, DX12,
-	/// Vulkan or GL on Windows, Vulkan or GL on Linux, the browser's WebGPU on
-	/// wasm32).
-	pub instance: wgpu::Instance,
-	/// The GPU adapter.
-	pub adapter: wgpu::Adapter,
-	/// Logical device, created with the adapter's full limits.
-	pub device: wgpu::Device,
-	/// Submission queue.
-	pub queue: wgpu::Queue,
+	/// The device, opened on the adapter [`Self::info`] describes.
+	pub device: gpu::Device,
 	/// What the adapter is, for diagnostics and settings pages.
 	pub info: GpuInfo,
-	/// Set when the device is lost ([`Self::lost`]), from wgpu's callback.
-	lost: std::sync::Arc<std::sync::atomic::AtomicBool>,
-	/// The errors no [`ErrorScope`] caught, which wgpu's handler logs.
-	uncaptured: std::sync::Arc<scope::Uncaptured>,
 	/// [`GpuOptions::split_frame_data`], for its renderers.
 	pub(crate) split_frame_data: Option<bool>,
 	/// The pipelines every renderer on the device starts from, the registered
@@ -315,9 +196,9 @@ pub struct GpuInfo {
 	/// bits)").
 	pub name:        String,
 	/// The graphics API it is driven through ("Metal", "Vulkan", "OpenGL",
-	/// "OpenGL ES", "Direct3D 12", "WebGPU").
+	/// "OpenGL ES", "Direct3D 11", "WebGPU").
 	pub backend:     &'static str,
-	/// The driver's name and version, empty when the backend does not say.
+	/// The driver's name and version, empty when the API does not say.
 	pub driver:      String,
 	/// The adapter rasterizes on the CPU ([`is_software`]): every frame
 	/// costs CPU time and effects such as backdrop blurs are slow.
@@ -335,28 +216,13 @@ pub struct GpuInfo {
 impl GpuInfo {
 	/// Describes `info`.
 	#[must_use]
-	pub fn of(info: &wgpu::AdapterInfo) -> Self {
-		let backend = match info.backend {
-			wgpu::Backend::Noop => "none",
-			wgpu::Backend::Vulkan => "Vulkan",
-			wgpu::Backend::Metal => "Metal",
-			wgpu::Backend::Dx12 => "Direct3D 12",
-			// WGL contexts are desktop OpenGL; EGL's are OpenGL ES.
-			wgpu::Backend::Gl if cfg!(windows) => "OpenGL",
-			wgpu::Backend::Gl => "OpenGL ES",
-			wgpu::Backend::BrowserWebGpu => "WebGPU",
-		};
-		let driver = [info.driver.trim(), info.driver_info.trim()]
-			.into_iter()
-			.filter(|part| !part.is_empty())
-			.collect::<Vec<_>>()
-			.join(" ");
+	pub fn of(info: &gpu::AdapterInfo) -> Self {
 		Self {
-			name: info.name.clone(),
-			backend,
-			driver,
-			software: is_software(info.device_type, &info.name),
-			cpu: false,
+			name:        info.name.clone(),
+			backend:     info.api.name(),
+			driver:      info.driver.trim().to_owned(),
+			software:    is_software(info.kind, &info.name),
+			cpu:         false,
 			cpu_missing: false,
 		}
 	}
@@ -386,12 +252,11 @@ struct Picked {
 	cpu_missing: bool,
 }
 
-/// An adapter [`pick`] may draw on, with the instance it came from.
+/// An adapter [`pick`] may draw on.
 struct Candidate {
-	instance: wgpu::Instance,
-	adapter:  wgpu::Adapter,
+	adapter: gpu::Adapter,
 	/// Why it draws, for the log.
-	reason:   Reason,
+	reason:  Reason,
 }
 
 /// Why [`pick`] draws on an adapter, as the log says.
@@ -401,9 +266,9 @@ struct Candidate {
 	allow(dead_code, reason = "only `rank` makes most of them, and not on Metal or WebGPU")
 )]
 enum Reason {
-	/// The best adapter among the backends `WGPU_BACKEND` names.
+	/// The best adapter among the APIs `WGPU_BACKEND` names.
 	Forced,
-	/// The best hardware adapter the renderer runs on.
+	/// The best hardware adapter.
 	Hardware,
 	/// GL rather than Vulkan on an Intel integrated GPU (Linux).
 	IntelGl,
@@ -415,14 +280,14 @@ enum Reason {
 	NvkNoGl,
 	/// The next in line after an adapter that refused a device.
 	Fallback,
-	/// No backend offers a hardware adapter the renderer runs on.
+	/// No API offers a hardware adapter that runs the renderer.
 	Software,
 	/// The CPU renderer, as asked ([`GpuChoice::Cpu`]).
 	Cpu,
 	/// In place of a GPU that hung before ([`GpuChoice::Auto`]'s `avoid`).
 	AvoidHung,
-	/// The system's pick: Metal's, the browser's, or wgpu's where no adapter
-	/// runs the renderer.
+	/// The system's pick: Metal's or the browser's.
+	#[cfg(any(target_os = "macos", target_arch = "wasm32"))]
 	System,
 }
 
@@ -439,87 +304,109 @@ impl std::fmt::Display for Reason {
 			Self::Software => "no hardware adapter runs the renderer",
 			Self::Cpu => "the cpu renderer, as asked",
 			Self::AvoidHung => "avoiding a gpu that hung before",
+			#[cfg(any(target_os = "macos", target_arch = "wasm32"))]
 			Self::System => "the system's pick",
 		})
 	}
 }
 
-/// The adapter for `choice`, on an instance made from `descriptor` with
-/// `flags`.
+/// A set of graphics APIs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Apis(u8);
+
+impl Apis {
+	/// `api` alone.
+	const fn of(api: gpu::Api) -> Self {
+		Self(1 << api as u8)
+	}
+
+	/// These and `other`'s.
+	const fn with(self, other: Self) -> Self {
+		Self(self.0 | other.0)
+	}
+
+	const fn contains(self, api: gpu::Api) -> bool {
+		self.0 & Self::of(api).0 != 0
+	}
+
+	/// The APIs `names` lists (`vulkan`, `gl`, `metal`, `dx11`, `webgpu`,
+	/// separated by commas); `None` when it names none.
+	fn named(names: &str) -> Option<Self> {
+		let mut apis = Self::default();
+		for name in names.split(',') {
+			let named = match name.trim().to_ascii_lowercase().as_str() {
+				"vulkan" | "vk" => Self::of(gpu::Api::Vulkan),
+				"gl" | "gles" | "opengl" => Self::of(gpu::Api::OpenGl).with(Self::of(gpu::Api::OpenGlEs)),
+				"metal" | "mtl" => Self::of(gpu::Api::Metal),
+				"dx11" | "d3d11" => Self::of(gpu::Api::Direct3D11),
+				"webgpu" => Self::of(gpu::Api::WebGpu),
+				"" => continue,
+				other => {
+					tracing::warn!(name = other, "WGPU_BACKEND names a graphics api this build does not draw with");
+					continue;
+				},
+			};
+			apis = apis.with(named);
+		}
+		(apis != Self::default()).then_some(apis)
+	}
+}
+
+/// The adapters for `choice` among those an instance of `desc` finds.
 ///
 /// # Errors
-/// [`Error`] when no adapter is left.
+/// [`Error::Adapter`] when none runs the renderer.
 #[cfg_attr(
 	target_arch = "wasm32",
 	expect(clippy::future_not_send, reason = "WebGPU handles are JS objects of the page's thread")
 )]
-async fn pick(
-	descriptor: wgpu::InstanceDescriptor,
-	flags: wgpu::InstanceFlags,
-	choice: GpuChoice,
-) -> Result<Picked, Error> {
-	let power_preference = if choice == GpuChoice::Integrated {
-		wgpu::PowerPreference::LowPower
-	} else {
-		wgpu::PowerPreference::HighPerformance
-	};
-	// The CPU renderer is wgpu's fallback adapter on the usual backends
-	// (Metal has none).
-	let fallback_cpu = choice == GpuChoice::Cpu;
-	let options = wgpu::RequestAdapterOptions {
-		power_preference,
-		force_fallback_adapter: fallback_cpu,
-		..Default::default()
-	};
-	// `WGPU_BACKEND=dx12|vulkan|gl` (a comma list) picks the backends
-	// outright, with no fallbacks and no driver defaults ([`rank`]): an
-	// escape hatch for drivers that open but draw wrong or slowly.
-	let forced = wgpu::Backends::from_env();
-	let backends = forced.unwrap_or(BACKENDS);
-	let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends, flags, ..descriptor });
-	if fallback_cpu {
-		let found = instance.request_adapter(&options).await;
-		#[cfg(target_os = "linux")]
-		let found = match found {
-			Err(err) => named_software(&instance).await.ok_or(err),
-			found => found,
-		};
-		match found {
-			Ok(adapter) => {
-				return Ok(Picked {
-					first:       Candidate { instance, adapter, reason: Reason::Cpu },
-					rest:        Vec::new(),
-					cpu:         true,
-					cpu_missing: false,
-				});
-			},
-			Err(err) => {
-				#[cfg(target_os = "linux")]
-				tracing::warn!(
-					%err,
-					"the cpu renderer is unavailable: no software rasterizer (Mesa's lavapipe or \
-					 llvmpipe) answered; install Mesa's Vulkan drivers (mesa-vulkan-drivers on \
-					 Debian, Ubuntu and Fedora, vulkan-swrast on Arch); drawing on the system's \
-					 pick"
-				);
-				#[cfg(not(target_os = "linux"))]
-				tracing::warn!(
-					%err,
-					"the cpu renderer is unavailable; drawing on the system's pick"
-				);
-			},
-		}
+async fn pick(desc: gpu::InstanceDesc, choice: GpuChoice) -> Result<Picked, Error> {
+	// `WGPU_BACKEND=vulkan|gl` (a comma list) picks the APIs outright, with
+	// no driver defaults ([`rank`]): an escape hatch for drivers that open
+	// but draw wrong or slowly.
+	let forced = std::env::var("WGPU_BACKEND")
+		.ok()
+		.and_then(|names| Apis::named(&names));
+	let mut adapters = gpu::Adapter::list(desc).await;
+	if let Some(forced) = forced {
+		adapters.retain(|adapter| forced.contains(adapter.info().api));
 	}
-	let cpu_missing = fallback_cpu;
-	let options = wgpu::RequestAdapterOptions { force_fallback_adapter: false, ..options };
+	let mut cpu_missing = false;
+	if choice == GpuChoice::Cpu {
+		let software = adapters
+			.iter()
+			.position(|adapter| is_software(adapter.info().kind, &adapter.info().name));
+		if let Some(at) = software {
+			let adapter = adapters.swap_remove(at);
+			return Ok(Picked {
+				first:       Candidate { adapter, reason: Reason::Cpu },
+				rest:        Vec::new(),
+				cpu:         true,
+				cpu_missing: false,
+			});
+		}
+		cpu_missing = true;
+		#[cfg(target_os = "linux")]
+		tracing::warn!(
+			"the cpu renderer is unavailable: no software rasterizer (Mesa's lavapipe or llvmpipe) \
+			 answered; install Mesa's Vulkan drivers (mesa-vulkan-drivers on Debian, Ubuntu and \
+			 Fedora, vulkan-swrast on Arch); drawing on the system's pick"
+		);
+		#[cfg(not(target_os = "linux"))]
+		tracing::warn!("the cpu renderer is unavailable; drawing on the system's pick");
+	}
+	if adapters.is_empty() {
+		return Err(Error::Adapter("no graphics driver runs the renderer".to_owned()));
+	}
 	#[cfg(any(target_os = "macos", target_arch = "wasm32"))]
 	let (first, rest, cpu) = {
-		let adapter = instance.request_adapter(&options).await?;
+		// The system's pick comes first.
 		#[cfg(target_os = "macos")]
-		let adapter = choose_metal(&instance, &adapter, &choice)
-			.await
-			.unwrap_or(adapter);
-		(Candidate { instance, adapter, reason: Reason::System }, Vec::new(), false)
+		let at = choose_metal(&adapters, &choice).unwrap_or(0);
+		#[cfg(not(target_os = "macos"))]
+		let at = 0;
+		let adapter = adapters.swap_remove(at);
+		(Candidate { adapter, reason: Reason::System }, Vec::new(), false)
 	};
 	#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
 	let (first, rest, cpu) = {
@@ -528,101 +415,32 @@ async fn pick(
 			low_power: choice == GpuChoice::Integrated,
 			linux: cfg!(target_os = "linux"),
 		};
-		let mut order = ranked(&instance, flags, policy).await.into_iter();
-		let mut first = if let Some(first) = order.next() {
-			first
-		} else {
-			// Nothing runs the renderer: wgpu's pick tries anyway.
-			let adapter = instance.request_adapter(&options).await?;
-			Candidate { instance, adapter, reason: Reason::System }
+		let infos: Vec<gpu::AdapterInfo> = adapters
+			.iter()
+			.map(|adapter| adapter.info().clone())
+			.collect();
+		let mut adapters: Vec<Option<gpu::Adapter>> = adapters.into_iter().map(Some).collect();
+		let mut order = rank(&infos, policy).into_iter().filter_map(|(at, reason)| {
+			let adapter = adapters.get_mut(at)?.take()?;
+			Some(Candidate { adapter, reason })
+		});
+		let Some(mut first) = order.next() else {
+			return Err(Error::Adapter("no graphics driver runs the renderer".to_owned()));
 		};
 		let mut rest: Vec<Candidate> = order.collect();
 		if first.reason == Reason::NvkNoGl {
 			tracing::warn!(
-				nvk = %first.adapter.get_info().name,
+				nvk = %first.adapter.info().name,
 				"NVK on a Kepler GPU draws text wrong, but no OpenGL adapter can take over"
 			);
 		}
-		let mut cpu = false;
-		if let GpuChoice::Auto { avoid } = &choice {
-			let avoided = first.adapter.get_info().name;
-			cpu = avoid_hung(avoid, &first.instance, &mut first.adapter).await;
-			if first.adapter.get_info().name != avoided {
-				first.reason = Reason::AvoidHung;
-				rest.clear();
-			}
-		}
+		let cpu = match &choice {
+			GpuChoice::Auto { avoid } => avoid_hung(avoid, &mut first, &mut rest),
+			_ => false,
+		};
 		(first, rest, cpu)
 	};
 	Ok(Picked { first, rest, cpu, cpu_missing })
-}
-
-/// [`rank`]'s order over the adapters of `instance` (made for [`BACKENDS`],
-/// or `WGPU_BACKEND`'s backends) and, while none of them is hardware, of each
-/// of [`fallbacks`]' backends in turn on an instance of its own, made with
-/// `flags`. Adapters the renderer cannot run on ([`renderer::runs_on`]) are
-/// left out.
-#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
-async fn ranked(
-	instance: &wgpu::Instance,
-	flags: wgpu::InstanceFlags,
-	policy: Policy,
-) -> Vec<Candidate> {
-	let mut found = runnable(instance).await;
-	let fallbacks = if policy.forced.is_some() {
-		&[][..]
-	} else {
-		fallbacks()
-	};
-	for &backends in fallbacks {
-		if found.iter().any(|(_, adapter)| !software(adapter)) {
-			break;
-		}
-		let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-			backends,
-			flags,
-			..wgpu::InstanceDescriptor::new_without_display_handle()
-		});
-		let more = runnable(&instance).await;
-		if more.is_empty() {
-			tracing::debug!(?backends, "no fallback adapter");
-		}
-		found.extend(more);
-	}
-	let infos: Vec<wgpu::AdapterInfo> = found
-		.iter()
-		.map(|(_, adapter)| adapter.get_info())
-		.collect();
-	let mut found: Vec<Option<(wgpu::Instance, wgpu::Adapter)>> =
-		found.into_iter().map(Some).collect();
-	rank(&infos, policy)
-		.into_iter()
-		.filter_map(|(at, reason)| {
-			let (instance, adapter) = found.get_mut(at)?.take()?;
-			Some(Candidate { instance, adapter, reason })
-		})
-		.collect()
-}
-
-/// `instance`'s adapters the renderer runs on, each with the instance.
-#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
-async fn runnable(instance: &wgpu::Instance) -> Vec<(wgpu::Instance, wgpu::Adapter)> {
-	let adapters = instance.enumerate_adapters(wgpu::Backends::all()).await;
-	adapters
-		.into_iter()
-		.filter(|adapter| {
-			let runs = renderer::runs_on(adapter);
-			if !runs {
-				tracing::debug!(
-					adapter = %adapter.get_info().name,
-					backend = ?adapter.get_info().backend,
-					"adapter lacks vertex storage buffers"
-				);
-			}
-			runs
-		})
-		.map(|adapter| (instance.clone(), adapter))
-		.collect()
 }
 
 /// PCI vendor id of Intel's GPUs, as Vulkan and GL (from the vendor
@@ -634,9 +452,8 @@ const INTEL: u32 = 0x8086;
 #[cfg(any(not(any(target_os = "macos", target_arch = "wasm32")), test))]
 #[derive(Clone, Copy, Debug, Default)]
 struct Policy {
-	/// `WGPU_BACKEND`'s backends: only theirs count, without driver
-	/// defaults.
-	forced:    Option<wgpu::Backends>,
+	/// `WGPU_BACKEND`'s APIs: only theirs count, without driver defaults.
+	forced:    Option<Apis>,
 	/// Integrated GPUs before discrete ones ([`GpuChoice::Integrated`]).
 	low_power: bool,
 	/// Linux's driver defaults: GL for Intel integrated GPUs and for NVK on
@@ -649,49 +466,43 @@ struct Policy {
 ///
 /// Hardware comes before software ([`is_software`]). Among hardware,
 /// discrete GPUs come first (integrated ones with `low_power`), then other
-/// and virtual ones; ties go to Direct3D 12 or Metal, then Vulkan, then GL,
-/// then the order given. With `policy.forced` (`WGPU_BACKEND`) only adapters
-/// of its backends count, in that order. Otherwise, with `policy.linux`, a
-/// first Vulkan adapter on an Intel integrated GPU gives way to the first
-/// hardware GL adapter of an Intel GPU, and NVK on a Kepler GPU to the first
-/// hardware GL adapter; Vulkan stays next in line, for when GL's device
-/// fails.
+/// and virtual ones; ties go to the system's own API (Direct3D, Metal),
+/// then Vulkan, then GL, then the order given. With `policy.forced`
+/// (`WGPU_BACKEND`) only adapters of its APIs count, in that order.
+/// Otherwise, with `policy.linux`, a first Vulkan adapter on an Intel
+/// integrated GPU gives way to the first hardware GL adapter of an Intel
+/// GPU, and NVK on a Kepler GPU to the first hardware GL adapter; Vulkan
+/// stays next in line, for when GL's device fails.
 #[cfg(any(not(any(target_os = "macos", target_arch = "wasm32")), test))]
-fn rank(adapters: &[wgpu::AdapterInfo], policy: Policy) -> Vec<(usize, Reason)> {
-	let hardware = |info: &wgpu::AdapterInfo| !is_software(info.device_type, &info.name);
+fn rank(adapters: &[gpu::AdapterInfo], policy: Policy) -> Vec<(usize, Reason)> {
+	let hardware = |info: &gpu::AdapterInfo| !is_software(info.kind, &info.name);
 	let mut order: Vec<usize> = (0..adapters.len())
 		.filter(|&at| {
 			policy
 				.forced
-				.is_none_or(|forced| forced.contains(adapters[at].backend.into()))
+				.is_none_or(|forced| forced.contains(adapters[at].api))
 		})
 		.collect();
 	order.sort_by_key(|&at| {
 		let info = &adapters[at];
-		(
-			!hardware(info),
-			device_order(info.device_type, policy.low_power),
-			backend_order(info.backend),
-		)
+		(!hardware(info), device_order(info.kind, policy.low_power), api_order(info.api))
 	});
 	let Some(&top) = order.first() else {
 		return Vec::new();
 	};
 	let top = &adapters[top];
-	let vulkan = policy.forced.is_none()
-		&& policy.linux
-		&& top.backend == wgpu::Backend::Vulkan
-		&& hardware(top);
+	let vulkan =
+		policy.forced.is_none() && policy.linux && top.api == gpu::Api::Vulkan && hardware(top);
 	let gl = |intel: bool| {
 		order.iter().position(|&at| {
 			let info = &adapters[at];
-			info.backend == wgpu::Backend::Gl && hardware(info) && (!intel || info.vendor == INTEL)
+			info.api.is_gl() && hardware(info) && (!intel || info.vendor == INTEL)
 		})
 	};
 	let (swap, reason) =
-		if vulkan && top.vendor == INTEL && top.device_type == wgpu::DeviceType::IntegratedGpu {
+		if vulkan && top.vendor == INTEL && top.kind == gpu::AdapterKind::Integrated {
 			gl(true).map_or((None, Reason::IntelNoGl), |at| (Some(at), Reason::IntelGl))
-		} else if vulkan && is_nvk_kepler(top.backend, &top.name) {
+		} else if vulkan && is_nvk_kepler(top.api, &top.name) {
 			gl(false).map_or((None, Reason::NvkNoGl), |at| (Some(at), Reason::NvkKepler))
 		} else if policy.forced.is_some() {
 			(None, Reason::Forced)
@@ -720,122 +531,83 @@ fn rank(adapters: &[wgpu::AdapterInfo], policy: Policy) -> Vec<(usize, Reason)> 
 		.collect()
 }
 
-/// [`rank`]'s order of device types: discrete GPUs first, or integrated
-/// ones when `low_power`, then other, virtual and CPU ones (as wgpu's
-/// adapter request ranks them).
+/// [`rank`]'s order of adapter kinds: discrete GPUs first, or integrated
+/// ones when `low_power`, then other, virtual and CPU ones.
 #[cfg(any(not(any(target_os = "macos", target_arch = "wasm32")), test))]
-const fn device_order(device_type: wgpu::DeviceType, low_power: bool) -> u8 {
-	match device_type {
-		wgpu::DeviceType::IntegratedGpu if low_power => 0,
-		wgpu::DeviceType::DiscreteGpu if low_power => 1,
-		wgpu::DeviceType::DiscreteGpu => 0,
-		wgpu::DeviceType::IntegratedGpu => 1,
-		wgpu::DeviceType::Other => 2,
-		wgpu::DeviceType::VirtualGpu => 3,
-		wgpu::DeviceType::Cpu => 4,
+const fn device_order(kind: gpu::AdapterKind, low_power: bool) -> u8 {
+	match kind {
+		gpu::AdapterKind::Integrated if low_power => 0,
+		gpu::AdapterKind::Discrete if low_power => 1,
+		gpu::AdapterKind::Discrete => 0,
+		gpu::AdapterKind::Integrated => 1,
+		gpu::AdapterKind::Other => 2,
+		gpu::AdapterKind::Virtual => 3,
+		gpu::AdapterKind::Cpu => 4,
 	}
 }
 
-/// [`rank`]'s order of backends for one GPU: the platform's native API,
-/// then Vulkan, then GL.
+/// [`rank`]'s order of APIs for one GPU: the system's own, then Vulkan,
+/// then GL.
 #[cfg(any(not(any(target_os = "macos", target_arch = "wasm32")), test))]
-const fn backend_order(backend: wgpu::Backend) -> u8 {
-	match backend {
-		wgpu::Backend::Dx12 | wgpu::Backend::Metal | wgpu::Backend::BrowserWebGpu => 0,
-		wgpu::Backend::Vulkan => 1,
-		wgpu::Backend::Gl => 2,
-		wgpu::Backend::Noop => 3,
+const fn api_order(api: gpu::Api) -> u8 {
+	match api {
+		gpu::Api::Direct3D11 | gpu::Api::Metal | gpu::Api::WebGpu => 0,
+		gpu::Api::Vulkan => 1,
+		gpu::Api::OpenGl | gpu::Api::OpenGlEs => 2,
 	}
 }
 
-/// A software adapter of `instance`'s the renderer runs on whose type wgpu
-/// does not report as the CPU's, which its fallback request skips: Mesa's
-/// softpipe over GL, where Mesa was built without llvmpipe.
-#[cfg(target_os = "linux")]
-async fn named_software(instance: &wgpu::Instance) -> Option<wgpu::Adapter> {
-	let adapter = instance
-		.enumerate_adapters(wgpu::Backends::all())
-		.await
-		.into_iter()
-		.find(|adapter| software(adapter) && renderer::runs_on(adapter))?;
-	tracing::info!(
-		adapter = %adapter.get_info().name,
-		"drawing on a software rasterizer of no cpu type"
-	);
-	Some(adapter)
-}
-
-/// Whether a Metal adapter's device is low-power (an Intel Mac's integrated
-/// GPU) and headless (drives no display); both false off Metal.
-#[cfg(target_os = "macos")]
-fn metal_kind(adapter: &wgpu::Adapter) -> (bool, bool) {
-	use objc2_metal::MTLDevice as _;
-	// SAFETY: the Metal device is only read, and the guard drops before
-	// returning.
-	unsafe { adapter.as_hal::<wgpu::hal::api::Metal>() }.map_or_default(|hal| {
-		let device = hal.raw_device();
-		(device.isLowPower(), device.isHeadless())
-	})
-}
-
-/// The Metal device `choice` draws on instead of `system`, the system's pick
-/// (the high-performance device), among `instance`'s; `None` keeps `system`.
+/// The Metal device `choice` draws on instead of the system's pick, the
+/// first of `adapters` (the high-performance device); `None` keeps that.
 ///
-/// `Discrete` (and `Cpu`, which Metal has no adapter for) keeps `system`.
-/// `Integrated` takes the first low-power device, headless or not (iMacs and
-/// Mac Pros expose their Intel GPU headless, and macOS copies its frames to
-/// the display's GPU), and keeps `system` where there is none (Apple
-/// silicon). `Auto` takes `integrated_over_amd`'s pick, else `system`,
-/// unless it is in `avoid`; then a low-power device not in `avoid`, headless
-/// allowed, and with none left the avoided one after all.
+/// `Discrete` (and `Cpu`, which Metal has no adapter for) keeps the system's
+/// pick. `Integrated` takes the first low-power device, headless or not
+/// (iMacs and Mac Pros expose their Intel GPU headless, and macOS copies its
+/// frames to the display's GPU), and keeps the system's pick where there is
+/// none (Apple silicon). `Auto` takes `integrated_over_amd`'s pick, else the
+/// system's, unless it is in `avoid`; then a low-power device not in
+/// `avoid`, headless allowed, and with none left the avoided one after all.
 #[cfg(target_os = "macos")]
-async fn choose_metal(
-	instance: &wgpu::Instance,
-	system: &wgpu::Adapter,
-	choice: &GpuChoice,
-) -> Option<wgpu::Adapter> {
+fn choose_metal(adapters: &[gpu::Adapter], choice: &GpuChoice) -> Option<usize> {
 	let avoid = match choice {
 		GpuChoice::Discrete | GpuChoice::Cpu => return None,
 		GpuChoice::Integrated => &[][..],
 		GpuChoice::Auto { avoid } => avoid.as_slice(),
 	};
-	let system_name = system.get_info().name;
-	let adapters = instance.enumerate_adapters(wgpu::Backends::METAL).await;
+	let name = |at: usize| adapters[at].info().name.as_str();
+	let system = name(0);
 	let avoided = |name: &str| avoid.iter().any(|avoided| avoided == name);
 	let low_power = adapters
 		.iter()
-		.find(|adapter| metal_kind(adapter).0 && !avoided(&adapter.get_info().name));
+		.position(|adapter| adapter.info().low_power && !avoided(&adapter.info().name));
 	if *choice == GpuChoice::Integrated {
 		if let Some(integrated) = low_power {
-			tracing::info!(adapter = %integrated.get_info().name, "drawing on the low-power gpu, as asked");
+			tracing::info!(adapter = name(integrated), "drawing on the low-power gpu, as asked");
 		} else {
-			tracing::info!(adapter = %system_name, "no low-power gpu; drawing on the system's pick");
+			tracing::info!(adapter = system, "no low-power gpu; drawing on the system's pick");
 		}
-		return low_power.cloned();
+		return low_power;
 	}
-	let preferred = integrated_over_amd(&system_name, &adapters);
-	let preferred_name = preferred.map_or(system_name, |adapter| adapter.get_info().name);
-	if !avoided(&preferred_name) {
-		return preferred.cloned();
+	let preferred = integrated_over_amd(adapters);
+	let preferred_name = preferred.map_or(system, name);
+	if !avoided(preferred_name) {
+		return preferred;
 	}
 	if let Some(integrated) = low_power {
 		tracing::info!(
-			avoided = %preferred_name,
-			adapter = %integrated.get_info().name,
+			avoided = preferred_name,
+			adapter = name(integrated),
 			"avoiding a gpu that hung before; drawing on the integrated gpu"
 		);
 	} else {
-		tracing::warn!(
-			adapter = %preferred_name,
-			"no gpu but the one that hung before; drawing on it"
-		);
+		tracing::warn!(adapter = preferred_name, "no gpu but the one that hung before; drawing on it");
 	}
-	low_power.cloned()
+	low_power
 }
 
 /// The integrated GPU among `adapters` to draw on instead of the system's
-/// pick (named `system`) when that is an AMD GPU (Metal names them "AMD
-/// Radeon …"), on the Intel Macs that pair the two with automatic graphics
+/// pick, their first, when that is an AMD GPU (Metal names them "AMD Radeon
+/// …"), on the Intel Macs that pair the two with automatic graphics
 /// switching. Their AMD drivers hang under load and take the window server
 /// down with them, restarting the Mac (a 2016 15-inch with a Radeon Pro 455,
 /// the window's command buffers pending), while the Intel GPU drives the
@@ -844,74 +616,67 @@ async fn choose_metal(
 /// all, is headless and costs a copy every frame; `choose_metal` takes it
 /// once the AMD GPU has hung).
 #[cfg(target_os = "macos")]
-fn integrated_over_amd<'a>(
-	system: &str,
-	adapters: &'a [wgpu::Adapter],
-) -> Option<&'a wgpu::Adapter> {
+fn integrated_over_amd(adapters: &[gpu::Adapter]) -> Option<usize> {
+	let system = &adapters.first()?.info().name;
 	if !system.starts_with("AMD") {
 		return None;
 	}
-	let integrated = adapters
-		.iter()
-		.find(|adapter| metal_kind(adapter) == (true, false));
+	let integrated = adapters.iter().position(|adapter| {
+		let info = adapter.info();
+		info.low_power && !info.headless
+	});
 	if let Some(integrated) = integrated {
 		tracing::info!(
-			amd = system,
-			adapter = %integrated.get_info().name,
+			amd = %system,
+			adapter = %adapters[integrated].info().name,
 			"drawing on the integrated gpu: amd drivers hang intel macs"
 		);
 	} else {
-		tracing::debug!(amd = system, "no integrated gpu drives a display; keeping the amd gpu");
+		tracing::debug!(amd = %system, "no integrated gpu drives a display; keeping the amd gpu");
 	}
 	integrated
 }
 
-/// Replaces `adapter` when [`GpuChoice::Auto`] avoids it (it hung before):
-/// with the low-power adapter where that is another one, else wgpu's
-/// fallback (CPU) adapter. Returns whether it is now the CPU renderer. On
-/// macOS `choose_metal` does this with Metal's device properties.
+/// Replaces `first` when [`GpuChoice::Auto`] avoids it (it hung before):
+/// with the best low-power hardware adapter of `rest` not avoided too, else
+/// a CPU rasterizer among them; nothing else stays in line then. Returns
+/// whether it is now the CPU renderer. On macOS `choose_metal` does this
+/// with Metal's device properties.
 #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
-async fn avoid_hung(
-	avoid: &[String],
-	instance: &wgpu::Instance,
-	adapter: &mut wgpu::Adapter,
-) -> bool {
-	let avoided = adapter.get_info().name;
+fn avoid_hung(avoid: &[String], first: &mut Candidate, rest: &mut Vec<Candidate>) -> bool {
+	let avoided = first.adapter.info().name.clone();
 	if !avoid.contains(&avoided) {
 		return false;
 	}
-	let low_power = wgpu::RequestAdapterOptions {
-		power_preference: wgpu::PowerPreference::LowPower,
-		..Default::default()
+	let software = |c: &Candidate| is_software(c.adapter.info().kind, &c.adapter.info().name);
+	let other = rest
+		.iter()
+		.enumerate()
+		.filter(|(_, c)| !software(c) && !avoid.contains(&c.adapter.info().name))
+		.min_by_key(|(_, c)| device_order(c.adapter.info().kind, true))
+		.map(|(at, _)| at);
+	let Some(at) = other.or_else(|| rest.iter().position(software)) else {
+		tracing::warn!(%avoided, "avoiding a gpu that hung before, but no other adapter draws");
+		return false;
 	};
-	if let Ok(other) = instance.request_adapter(&low_power).await
-		&& !avoid.contains(&other.get_info().name)
-	{
+	let cpu = other.is_none();
+	let adapter = rest.swap_remove(at).adapter;
+	if cpu {
 		tracing::info!(
 			%avoided,
-			adapter = %other.get_info().name,
+			adapter = %adapter.info().name,
+			"avoiding a gpu that hung before; no other gpu, so drawing on the cpu"
+		);
+	} else {
+		tracing::info!(
+			%avoided,
+			adapter = %adapter.info().name,
 			"avoiding a gpu that hung before; drawing on the low-power gpu"
 		);
-		*adapter = other;
-		return false;
 	}
-	let fallback =
-		wgpu::RequestAdapterOptions { force_fallback_adapter: true, ..Default::default() };
-	match instance.request_adapter(&fallback).await {
-		Ok(other) => {
-			tracing::info!(
-				%avoided,
-				adapter = %other.get_info().name,
-				"avoiding a gpu that hung before; no other gpu, so drawing on the cpu"
-			);
-			*adapter = other;
-			true
-		},
-		Err(err) => {
-			tracing::warn!(%avoided, %err, "avoiding a gpu that hung before, but no other adapter draws");
-			false
-		},
-	}
+	*first = Candidate { adapter, reason: Reason::AvoidHung };
+	rest.clear();
+	cpu
 }
 
 /// Whether an adapter is Mesa's NVK Vulkan driver on a Kepler GPU (the 600
@@ -922,54 +687,26 @@ async fn avoid_hung(
 /// (NVK GK208B)` (or `NVK GK20A` when the chipset is the only name), and
 /// Kepler's chipsets are the `GK` ones.
 #[cfg(any(not(any(target_os = "macos", target_arch = "wasm32")), test))]
-fn is_nvk_kepler(backend: wgpu::Backend, name: &str) -> bool {
-	backend == wgpu::Backend::Vulkan && name.contains("NVK GK")
-}
-
-/// Whether `adapter` rasterizes on the CPU ([`is_software`]).
-#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
-fn software(adapter: &wgpu::Adapter) -> bool {
-	let info = adapter.get_info();
-	is_software(info.device_type, &info.name)
+fn is_nvk_kepler(api: gpu::Api, name: &str) -> bool {
+	api == gpu::Api::Vulkan && name.contains("NVK GK")
 }
 
 /// Whether an adapter rasterizes on the CPU.
 ///
-/// That is wgpu's [`wgpu::DeviceType::Cpu`] (lavapipe on Vulkan, llvmpipe on
-/// GL, WARP on Direct3D 12), or the name of Mesa's or Google's software
-/// rasterizers for drivers that report another type, or of WARP under
+/// That is an adapter of the CPU kind (lavapipe on Vulkan, llvmpipe on GL,
+/// WARP on Direct3D), or the name of Mesa's or Google's software
+/// rasterizers for drivers that report another kind, or of WARP under
 /// OpenGL and Vulkan layered on Direct3D 12 (Mesa's d3d12 and Dozen drivers).
 #[must_use]
-pub fn is_software(device_type: wgpu::DeviceType, name: &str) -> bool {
+pub fn is_software(kind: gpu::AdapterKind, name: &str) -> bool {
 	/// Software rasterizers, lowercase.
 	const NAMES: [&str; 5] =
 		["llvmpipe", "lavapipe", "softpipe", "swiftshader", "microsoft basic render driver"];
-	if device_type == wgpu::DeviceType::Cpu {
+	if kind == gpu::AdapterKind::Cpu {
 		return true;
 	}
 	let name = name.to_ascii_lowercase();
 	NAMES.iter().any(|software| name.contains(software))
-}
-
-/// Whether canvases on an adapter write their per-frame arrays straight into
-/// the buffers their passes read, which takes a device with mappable storage
-/// buffers (`MAPPABLE_PRIMARY_BUFFERS`): as `forced`
-/// ([`GpuOptions::direct_frame_data`]), else on unified-memory Metal and
-/// Android hardware. A discrete GPU would read mapped
-/// buffers across the bus on every draw.
-fn direct_frame_data(info: &wgpu::AdapterInfo, forced: Option<bool>, os: &str) -> bool {
-	forced.unwrap_or_else(|| match (os, info.backend, info.device_type) {
-		// Metal calls a GPU integrated exactly when it has unified memory.
-		("macos" | "ios", wgpu::Backend::Metal, wgpu::DeviceType::IntegratedGpu) => true,
-		// Phone GPUs share RAM even when the Vulkan driver reports no device
-		// type.
-		(
-			"android",
-			wgpu::Backend::Vulkan,
-			wgpu::DeviceType::IntegratedGpu | wgpu::DeviceType::Other,
-		) => !is_software(info.device_type, &info.name),
-		_ => false,
-	})
 }
 
 impl Gpu {
@@ -1007,8 +744,7 @@ impl Gpu {
 	}
 
 	/// Opens the adapter `options` choose ([`GpuOptions::choice`]) and a
-	/// device with the adapter's own limits (16384 px textures on Apple GPUs
-	/// and D3D12).
+	/// device on it.
 	///
 	/// `Discrete` asks for the high-performance GPU and `Integrated` for the
 	/// low-power one on dual-GPU machines; `Auto` picks the discrete one,
@@ -1017,17 +753,19 @@ impl Gpu {
 	/// machines get their only adapter either way. The browser has no
 	/// environment, so the web always asks for high performance.
 	///
-	/// `Cpu` draws on wgpu's fallback adapter (lavapipe, llvmpipe, WARP), on
-	/// Linux else on a software rasterizer known by name (softpipe); macOS has
-	/// none. Without one the system's pick draws ([`GpuInfo::cpu_missing`]).
+	/// `Cpu` draws on the system's software rasterizer (lavapipe, llvmpipe,
+	/// softpipe, WARP); macOS has none. Without one the system's pick draws
+	/// ([`GpuInfo::cpu_missing`]).
 	///
-	/// Otherwise a hardware adapter the renderer runs on beats a software
-	/// one (WARP on Windows, lavapipe or llvmpipe on Linux) on any backend:
-	/// Windows tries Vulkan and then OpenGL before settling for one
-	/// ([`fallbacks`]). On Linux an Intel integrated GPU and a Kepler GPU
-	/// under NVK draw with OpenGL rather than Vulkan (`rank`), unless
-	/// `WGPU_BACKEND` names the backends. When an adapter refuses a device,
-	/// the next one in line opens.
+	/// Otherwise a hardware adapter beats a software one (WARP on Windows,
+	/// lavapipe or llvmpipe on Linux) on any API. On Linux an Intel
+	/// integrated GPU and a Kepler GPU under NVK draw with OpenGL rather than
+	/// Vulkan (`rank`), unless `WGPU_BACKEND` names the APIs. When an adapter
+	/// refuses a device, the next one in line opens.
+	///
+	/// # Errors
+	/// [`Error::Adapter`] when no adapter runs the renderer, and the last
+	/// adapter's [`Error::Device`] when every one refuses a device.
 	#[cfg_attr(
 		target_arch = "wasm32",
 		expect(
@@ -1036,28 +774,28 @@ impl Gpu {
 		)
 	)]
 	pub async fn open_with_options(options: GpuOptions) -> Result<Self, Error> {
-		Self::open_with(wgpu::InstanceDescriptor::new_without_display_handle(), options).await
+		Self::open_with(instance(), options).await
 	}
 
 	/// [`Self::with_options`] on the Wayland connection `display` (a
 	/// `wl_display`), which windows' surfaces ([`Surface::from_wayland`]) then
 	/// present to. Vulkan needs no display up front, but GL does: EGL binds
-	/// its display to the connection when the instance is created. Offscreen
-	/// rendering works either way.
+	/// its display to the connection as it starts. Offscreen rendering works
+	/// either way.
 	///
 	/// # Safety
 	///
 	/// `display` must be a live `wl_display` that outlives the device.
+	///
+	/// # Errors
+	/// As [`Self::open_with_options`].
 	#[cfg(target_os = "linux")]
 	pub unsafe fn new_on_wayland(
 		display: std::ptr::NonNull<std::ffi::c_void>,
 		options: GpuOptions,
 	) -> Result<Self, Error> {
-		let display = Box::new(surface::LinuxDisplay::Wayland(display));
-		pollster::block_on(Self::open_with(
-			wgpu::InstanceDescriptor::new_with_display_handle(display),
-			options,
-		))
+		let display = Some(gpu::NativeDisplay::Wayland(display));
+		pollster::block_on(Self::open_with(gpu::InstanceDesc { display, ..instance() }, options))
 	}
 
 	/// [`Self::with_options`] on the X server connection `connection` (an
@@ -1069,26 +807,21 @@ impl Gpu {
 	///
 	/// `connection` must be a live `xcb_connection_t` that outlives the
 	/// device.
+	///
+	/// # Errors
+	/// As [`Self::open_with_options`].
 	#[cfg(target_os = "linux")]
 	pub unsafe fn new_on_xcb(
 		connection: std::ptr::NonNull<std::ffi::c_void>,
 		screen: i32,
 		options: GpuOptions,
 	) -> Result<Self, Error> {
-		let display = Box::new(surface::LinuxDisplay::Xcb(connection, screen));
-		pollster::block_on(Self::open_with(
-			wgpu::InstanceDescriptor::new_with_display_handle(display),
-			options,
-		))
+		let display = Some(gpu::NativeDisplay::Xcb(connection, screen));
+		pollster::block_on(Self::open_with(gpu::InstanceDesc { display, ..instance() }, options))
 	}
 
-	/// [`Self::open_with_options`] with `descriptor`'s display handle. On
-	/// Windows, window surfaces become DXGI swapchains on a
-	/// `DirectComposition` visual over the window
-	/// (`Dx12SwapchainKind::DxgiFromVisual`) instead of swapchains made from
-	/// the `HWND`: only those offer premultiplied alpha, which translucent
-	/// windows ([`Surface::set_opaque`]) need. `RenderDoc` cannot capture
-	/// them.
+	/// [`Self::open_with_options`] among the adapters an instance of `desc`
+	/// finds.
 	#[cfg_attr(
 		target_arch = "wasm32",
 		expect(
@@ -1096,87 +829,34 @@ impl Gpu {
 			reason = "WebGPU handles are JS objects of the page's thread"
 		)
 	)]
-	async fn open_with(
-		descriptor: wgpu::InstanceDescriptor,
-		options: GpuOptions,
-	) -> Result<Self, Error> {
-		let GpuOptions { choice, split_frame_data, direct_frame_data: direct } = options;
-		// FXC ships with Windows. wgpu's default (`Auto`) loads a bare
-		// `dxcompiler.dll` through the DLL search path, which includes `PATH`,
-		// so another app's copy (Obsidian's crashes with 0xc000001d) ends up
-		// in our process.
-		#[cfg(windows)]
-		let descriptor = wgpu::InstanceDescriptor {
-			backend_options: wgpu::BackendOptions {
-				dx12: wgpu::Dx12BackendOptions {
-					shader_compiler: wgpu::Dx12Compiler::Fxc,
-					presentation_system: wgpu::Dx12SwapchainKind::DxgiFromVisual,
-					..descriptor.backend_options.dx12
-				},
-				..descriptor.backend_options
-			},
-			..descriptor
-		};
-		// wgpu-core opens two backend command buffers per render pass, and a
-		// label costs a native string (an `NSString` on Metal) for each of
-		// them and every pass encoder, every frame. Release builds drop them;
-		// debug builds keep them for GPU captures.
-		let flags = if cfg!(debug_assertions) {
-			descriptor.flags
-		} else {
-			descriptor.flags | wgpu::InstanceFlags::DISCARD_HAL_LABELS
-		};
-		let Picked { first, rest, cpu, cpu_missing } = pick(descriptor, flags, choice).await?;
+	async fn open_with(desc: gpu::InstanceDesc, options: GpuOptions) -> Result<Self, Error> {
+		let GpuOptions { choice, split_frame_data } = options;
+		let Picked { first, rest, cpu, cpu_missing } = pick(desc, choice).await?;
 		let mut rest = rest.into_iter();
 		let mut candidate = first;
-		let (device, queue) = loop {
-			let adapter = &candidate.adapter;
-			let mappable = if direct_frame_data(&adapter.get_info(), direct, std::env::consts::OS) {
-				wgpu::Features::MAPPABLE_PRIMARY_BUFFERS
-			} else {
-				wgpu::Features::empty()
-			};
-			let opened = adapter
-				.request_device(&wgpu::DeviceDescriptor {
-					label: Some("stencil-gfx"),
-					// Timestamp queries back the opt-in GPU frame timer; the
-					// adapter's own format features allow MSAA counts beyond 4.
-					// Mappable storage buffers let canvases write per-frame data
-					// in place, asked for only where that pays off.
-					required_features: adapter.features()
-						& (wgpu::Features::TIMESTAMP_QUERY
-							| wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
-							| mappable),
-					required_limits: adapter.limits(),
-					// A UI renderer's working set is small; `Performance` sizes
-					// 128-256 MB blocks for games (Vulkan/DX12 read it, Metal
-					// not).
-					memory_hints: wgpu::MemoryHints::MemoryUsage,
-					..Default::default()
-				})
-				.await;
-			match opened {
-				Ok(opened) => break opened,
+		let device = loop {
+			match candidate.adapter.open().await {
+				Ok(device) => break device,
 				Err(err) => {
 					let Some(next) = rest.next() else {
-						return Err(err.into());
+						return Err(err);
 					};
-					let (failed, next_info) = (adapter.get_info(), next.adapter.get_info());
+					let (failed, next_info) = (candidate.adapter.info(), next.adapter.info());
 					tracing::warn!(
 						%err,
 						failed = %failed.name,
-						failed_backend = ?failed.backend,
+						failed_api = failed.api.name(),
 						adapter = %next_info.name,
-						backend = ?next_info.backend,
+						api = next_info.api.name(),
 						"the gpu adapter refused a device; trying the next one"
 					);
 					candidate = next;
 				},
 			}
 		};
-		let Candidate { instance, adapter, reason } = candidate;
-		let raw = adapter.get_info();
-		let info = GpuInfo { cpu, cpu_missing, ..GpuInfo::of(&raw) };
+		let reason = candidate.reason;
+		let raw = device.info();
+		let info = GpuInfo { cpu, cpu_missing, ..GpuInfo::of(raw) };
 		tracing::info!(
 			adapter = %info.name,
 			backend = info.backend,
@@ -1184,14 +864,14 @@ impl Gpu {
 			driver = %info.driver,
 			software = info.software,
 			cpu = info.cpu,
-			max_texture_dimension_2d = adapter.limits().max_texture_dimension_2d,
-			timestamp_query = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY),
+			max_texture_size = device.caps().max_texture_size,
+			timestamps = device.caps().timestamps,
 			"gpu adapter"
 		);
-		// Without a GPU driver wgpu silently settles on a CPU rasterizer
-		// (lavapipe or llvmpipe on Linux), which is easy to land on by
-		// accident and makes every frame slow, so say so; the CPU renderer
-		// asked for is no accident.
+		// Without a GPU driver the system settles on a CPU rasterizer
+		// (lavapipe or llvmpipe on Linux, WARP on Windows), which is easy to
+		// land on by accident and makes every frame slow, so say so; the CPU
+		// renderer asked for is no accident.
 		if info.cpu {
 			tracing::info!("drawing on the cpu: {info}");
 		} else if info.software {
@@ -1200,54 +880,18 @@ impl Gpu {
 				 CPU (on Linux, install Mesa's Vulkan driver for the GPU)"
 			);
 		}
-		// A fallback renders on the GPU, but its windows are opaque and lose
-		// their materials ([`Self::direct_composition`]).
-		#[cfg(windows)]
-		if !info.software && raw.backend != wgpu::Backend::Dx12 {
-			tracing::warn!(
-				"no Direct3D 12 driver for the GPU; rendering with {info}, without translucent windows"
-			);
-		}
 		// GL in place of Vulkan, where no driver default or `WGPU_BACKEND`
 		// chose it, is easy to land on by accident (no `libvulkan.so.1` on
 		// the loader's path, as on NixOS).
 		#[cfg(target_os = "linux")]
-		if !info.software
-			&& raw.backend == wgpu::Backend::Gl
-			&& matches!(reason, Reason::Hardware | Reason::Fallback)
+		if !info.software && raw.api.is_gl() && matches!(reason, Reason::Hardware | Reason::Fallback)
 		{
 			tracing::warn!(
 				"no Vulkan device (is libvulkan.so.1 and a Vulkan driver installed?); rendering with \
 				 {info}"
 			);
 		}
-		let lost = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-		let flag = std::sync::Arc::clone(&lost);
-		device.set_device_lost_callback(move |reason, message| {
-			if reason == wgpu::DeviceLostReason::Destroyed {
-				tracing::debug!(%message, "gpu device destroyed");
-			} else {
-				tracing::error!(?reason, %message, "gpu device lost");
-				flag.store(true, std::sync::atomic::Ordering::Relaxed);
-			}
-		});
-		// wgpu panics on an error nothing catches; log it instead.
-		let uncaptured = std::sync::Arc::new(scope::Uncaptured::default());
-		let handler = std::sync::Arc::clone(&uncaptured);
-		device.on_uncaptured_error(std::sync::Arc::new(move |error: wgpu::Error| {
-			handler.log(error);
-		}));
-		Ok(Self {
-			instance,
-			adapter,
-			device,
-			queue,
-			info,
-			lost,
-			uncaptured,
-			split_frame_data,
-			pipelines: parking_lot::Mutex::new(None),
-		})
+		Ok(Self { device, info, split_frame_data, pipelines: parking_lot::Mutex::new(None) })
 	}
 
 	/// Whether the device was lost: its driver removed or reset it (a hang
@@ -1256,43 +900,21 @@ impl Gpu {
 	/// opens another device.
 	#[must_use]
 	pub fn lost(&self) -> bool {
-		self.lost.load(std::sync::atomic::Ordering::Relaxed)
+		self.device.lost()
 	}
 
-	/// Why the system removed the device ([`Self::lost`]), as Direct3D 12
-	/// says (`GetDeviceRemovedReason`: hung, reset, a driver error, out of
-	/// memory, ...); `None` on other backends or while it is not removed.
-	#[cfg(windows)]
+	/// Why the system removed the device ([`Self::lost`]), as Direct3D says
+	/// (`GetDeviceRemovedReason`: hung, reset, a driver error, out of
+	/// memory, ...); `None` on other APIs or while it is not removed.
 	#[must_use]
 	pub fn lost_reason(&self) -> Option<String> {
-		// SAFETY: the Direct3D 12 device is only asked why it was removed, and
-		// the guard drops before returning.
-		let hal = unsafe { self.device.as_hal::<wgpu::hal::api::Dx12>() }?;
-		// SAFETY: a plain query of a live device.
-		let removed = unsafe { hal.raw_device().GetDeviceRemovedReason() };
-		removed.err().map(|e| e.to_string())
-	}
-
-	/// Why the system removed the device: only Direct3D 12 says.
-	#[cfg(not(windows))]
-	#[must_use]
-	pub const fn lost_reason(&self) -> Option<String> {
-		None
-	}
-
-	/// Whether window surfaces are swapchains on a `DirectComposition` visual
-	/// (Direct3D 12): only those draw in a window without a redirection
-	/// surface (`WS_EX_NOREDIRECTIONBITMAP`, which a window with a material
-	/// has) and composite with alpha. The Vulkan and OpenGL fallbacks
-	/// ([`fallbacks`]) present through the window's redirection surface,
-	/// opaque.
-	#[cfg(windows)]
-	#[must_use]
-	pub fn direct_composition(&self) -> bool {
-		self.adapter.get_info().backend == wgpu::Backend::Dx12
+		self.device.lost_reason()
 	}
 
 	/// [`Self::open`], blocking the calling thread until the device is ready.
+	///
+	/// # Errors
+	/// As [`Self::open_with_options`].
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn new() -> Result<Self, Error> {
 		Self::with_options(GpuOptions::default())
@@ -1300,6 +922,9 @@ impl Gpu {
 
 	/// [`Self::open_with_options`], blocking the calling thread until the
 	/// device is ready.
+	///
+	/// # Errors
+	/// As [`Self::open_with_options`].
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn with_options(options: GpuOptions) -> Result<Self, Error> {
 		pollster::block_on(Self::open_with_options(options))
@@ -1308,16 +933,8 @@ impl Gpu {
 	/// Metal command buffers that hung the GPU in this process so far (ran
 	/// past its watchdog, or were ignored by macOS for that); 0 off Metal.
 	#[must_use]
-	#[cfg_attr(
-		not(any(target_os = "macos", target_os = "ios")),
-		expect(clippy::missing_const_for_fn, reason = "not const where Metal is counted")
-	)]
 	pub fn hangs(&self) -> u64 {
-		#[cfg(any(target_os = "macos", target_os = "ios"))]
-		if self.info.backend == "Metal" {
-			return wgpu::hal::metal::command_buffer_hangs();
-		}
-		0
+		self.device.hangs()
 	}
 
 	/// Metal command buffers that failed in this process so far, for any
@@ -1326,88 +943,76 @@ impl Gpu {
 	/// glyph uploads and canvas pixels it was to write are missing, which
 	/// [`Renderer::reset_caches`] starts over from.
 	#[must_use]
-	#[cfg_attr(
-		not(any(target_os = "macos", target_os = "ios")),
-		expect(clippy::missing_const_for_fn, reason = "not const where Metal is counted")
-	)]
 	pub fn failures(&self) -> u64 {
-		#[cfg(any(target_os = "macos", target_os = "ios"))]
-		if self.info.backend == "Metal" {
-			return wgpu::hal::metal::command_buffer_failures();
-		}
-		0
+		self.device.failures()
 	}
 
 	/// Bytes of GPU memory the device holds for this process (Metal's
 	/// `currentAllocatedSize`: every buffer and texture, drawables and the
 	/// driver's padding included), the total [`Renderer::memory`] breaks
 	/// down; `None` off Metal.
-	#[cfg(target_os = "macos")]
 	#[must_use]
 	pub fn allocated(&self) -> Option<u64> {
-		use objc2_metal::MTLDevice as _;
-		// SAFETY: the Metal device is only read, and the guard drops before
-		// returning.
-		let hal = unsafe { self.device.as_hal::<wgpu::hal::api::Metal>() }?;
-		Some(hal.raw_device().currentAllocatedSize() as u64)
+		self.device.allocated()
 	}
 
-	/// Bytes of GPU memory the device holds: only Metal says.
-	#[cfg(not(target_os = "macos"))]
-	#[must_use]
-	pub const fn allocated(&self) -> Option<u64> {
-		None
-	}
-
-	/// Blocks until the GPU has finished all submitted work (and runs its
-	/// completion callbacks). Native only: the browser cannot block on the
-	/// GPU.
+	/// Blocks until the GPU has finished all submitted work. Native only:
+	/// the browser cannot block on the GPU.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn wait_idle(&self) {
-		if let Err(e) = self.device.poll(wgpu::PollType::wait_indefinitely()) {
-			tracing::warn!(error = %e, "waiting for the gpu to go idle failed");
-		}
+		self.device.wait();
 	}
+}
+
+/// How devices look for adapters: debug builds turn on the graphics API's
+/// own validation where it is installed.
+#[cfg_attr(
+	not(target_os = "linux"),
+	expect(clippy::needless_update, reason = "the display connection is a field on Linux only")
+)]
+fn instance() -> gpu::InstanceDesc {
+	gpu::InstanceDesc { validate: cfg!(debug_assertions), ..Default::default() }
 }
 
 #[cfg(test)]
 mod tests {
-	use wgpu::{
-		Backend::{Dx12, Gl, Metal, Vulkan},
-		Backends,
-		DeviceType::{Cpu, DiscreteGpu, IntegratedGpu, Other},
+	use super::{
+		Apis, INTEL, Policy, Reason,
+		gpu::{
+			AdapterInfo,
+			AdapterKind::{self, Cpu, Discrete, Integrated, Other},
+			Api::{self, Direct3D11, OpenGl, Vulkan},
+		},
+		is_nvk_kepler, is_software, rank,
 	};
-
-	use super::{INTEL, Policy, Reason, direct_frame_data, is_nvk_kepler, is_software, rank};
 
 	/// Linux's defaults with no `WGPU_BACKEND`, asking for high performance.
 	const LINUX: Policy = Policy { forced: None, low_power: false, linux: true };
 
 	/// What an adapter reports, as [`rank`] reads it.
-	fn adapter(
-		backend: wgpu::Backend,
-		device_type: wgpu::DeviceType,
-		vendor: u32,
-		name: &str,
-	) -> wgpu::AdapterInfo {
-		wgpu::AdapterInfo {
+	fn adapter(api: Api, kind: AdapterKind, vendor: u32, name: &str) -> AdapterInfo {
+		AdapterInfo {
 			name: name.to_owned(),
 			vendor,
-			..wgpu::AdapterInfo::new(device_type, backend)
+			kind,
+			api,
+			driver: String::new(),
+			low_power: false,
+			headless: false,
 		}
 	}
 
 	/// The reporter's Iris Plus 655 under Mesa's ANV (Vulkan) and iris (GL).
-	fn iris() -> [wgpu::AdapterInfo; 2] {
+	fn iris() -> [AdapterInfo; 2] {
 		[
-			adapter(Vulkan, IntegratedGpu, INTEL, "Intel(R) Iris(R) Plus Graphics 655 (CFL GT3)"),
-			adapter(Gl, IntegratedGpu, INTEL, "Mesa Intel(R) Iris(R) Plus Graphics 655 (CFL GT3)"),
+			adapter(Vulkan, Integrated, INTEL, "Intel(R) Iris(R) Plus Graphics 655 (CFL GT3)"),
+			adapter(OpenGl, Integrated, INTEL, "Mesa Intel(R) Iris(R) Plus Graphics 655 (CFL GT3)"),
 		]
 	}
 
-	/// Mesa's software rasterizer on `backend`.
-	fn mesa_software(backend: wgpu::Backend) -> wgpu::AdapterInfo {
-		adapter(backend, Cpu, 0x1_0005, "llvmpipe (LLVM 17.0.6, 256 bits)")
+	/// Mesa's software rasterizer on `api`.
+	fn mesa_software(api: Api) -> AdapterInfo {
+		adapter(api, Cpu, 0x1_0005, "llvmpipe (LLVM 17.0.6, 256 bits)")
 	}
 
 	#[test]
@@ -1426,13 +1031,13 @@ mod tests {
 		// Intel's discrete GPUs keep Vulkan (GL calls every Intel GPU
 		// integrated).
 		let arc = [
-			adapter(Vulkan, DiscreteGpu, INTEL, "Intel(R) Arc(tm) A770 Graphics (DG2)"),
-			adapter(Gl, IntegratedGpu, INTEL, "Mesa Intel(R) Arc(tm) A770 Graphics (DG2)"),
+			adapter(Vulkan, Discrete, INTEL, "Intel(R) Arc(tm) A770 Graphics (DG2)"),
+			adapter(OpenGl, Integrated, INTEL, "Mesa Intel(R) Arc(tm) A770 Graphics (DG2)"),
 		];
 		assert_eq!(rank(&arc, LINUX)[0], (0, Reason::Hardware));
 		// Beside a discrete GPU, the Intel one draws only when low power is
 		// asked.
-		let nvidia = adapter(Vulkan, DiscreteGpu, 0x10de, "NVIDIA GeForce RTX 3050 Laptop GPU");
+		let nvidia = adapter(Vulkan, Discrete, 0x10de, "NVIDIA GeForce RTX 3050 Laptop GPU");
 		let hybrid = [vk, gl, nvidia];
 		assert_eq!(rank(&hybrid, LINUX)[0], (2, Reason::Hardware));
 		let low_power = Policy { low_power: true, ..LINUX };
@@ -1440,38 +1045,37 @@ mod tests {
 	}
 
 	#[test]
-	fn wgpu_backend_wins_over_the_defaults() {
+	fn named_apis_win_over_the_defaults() {
 		let adapters = iris();
-		let forced = |backends| Policy { forced: Some(backends), ..LINUX };
-		assert_eq!(rank(&adapters, forced(Backends::VULKAN)), [(0, Reason::Forced)]);
-		assert_eq!(rank(&adapters, forced(Backends::GL)), [(1, Reason::Forced)]);
+		let forced = |names| Policy { forced: Apis::named(names), ..LINUX };
+		assert_eq!(rank(&adapters, forced("vulkan")), [(0, Reason::Forced)]);
+		assert_eq!(rank(&adapters, forced("gl")), [(1, Reason::Forced)]);
 		// Naming both drops the Intel default too.
-		assert_eq!(rank(&adapters, forced(Backends::VULKAN | Backends::GL)), [
-			(0, Reason::Forced),
-			(1, Reason::Fallback)
-		]);
-		// A named backend draws even on software.
+		assert_eq!(rank(&adapters, forced("vulkan, gl")), [(0, Reason::Forced), (1, Reason::Fallback)]);
+		// A named API draws even on software.
 		let software = [mesa_software(Vulkan), adapters[1].clone()];
-		assert_eq!(rank(&software, forced(Backends::VULKAN)), [(0, Reason::Forced)]);
+		assert_eq!(rank(&software, forced("vulkan")), [(0, Reason::Forced)]);
+		// A list naming no API this build draws with forces nothing.
+		assert_eq!(rank(&adapters, forced("dx12"))[0], (1, Reason::IntelGl));
 	}
 
 	#[test]
 	fn hardware_beats_software_on_any_backend() {
 		// lavapipe against a GPU only GL drives (no Vulkan driver installed).
-		let radeon = adapter(Gl, Other, 0x1002, "AMD Radeon RX 580 Series (radeonsi, polaris10)");
+		let radeon = adapter(OpenGl, Other, 0x1002, "AMD Radeon RX 580 Series (radeonsi, polaris10)");
 		let adapters = [mesa_software(Vulkan), radeon];
 		assert_eq!(rank(&adapters, LINUX), [(1, Reason::Hardware), (0, Reason::Software)]);
-		// Software that reports no CPU type is known by name.
-		let softpipe = adapter(Gl, Other, 0x1_0005, "softpipe");
-		let integrated = adapter(Vulkan, IntegratedGpu, 0x1002, "AMD Radeon Graphics (RADV RENOIR)");
+		// Software that reports no CPU kind is known by name.
+		let softpipe = adapter(OpenGl, Other, 0x1_0005, "softpipe");
+		let integrated = adapter(Vulkan, Integrated, 0x1002, "AMD Radeon Graphics (RADV RENOIR)");
 		assert_eq!(rank(&[softpipe, integrated], LINUX)[0], (1, Reason::Hardware));
-		// WARP against a VM's GL adapter on Windows.
+		// WARP beside a VM's GPU on Windows.
 		let windows = Policy { linux: false, ..LINUX };
-		let warp = adapter(Dx12, Cpu, 0x1414, "Microsoft Basic Render Driver");
-		let svga = adapter(Gl, Other, 0x15ad, "SVGA3D; build: RELEASE; LLVM;");
+		let warp = adapter(Direct3D11, Cpu, 0x1414, "Microsoft Basic Render Driver");
+		let svga = adapter(Direct3D11, Other, 0x15ad, "VMware SVGA 3D");
 		assert_eq!(rank(&[warp, svga], windows), [(1, Reason::Hardware), (0, Reason::Software)]);
 		// Only software: Vulkan's before GL's.
-		let only = [mesa_software(Gl), mesa_software(Vulkan)];
+		let only = [mesa_software(OpenGl), mesa_software(Vulkan)];
 		assert_eq!(rank(&only, LINUX), [(1, Reason::Software), (0, Reason::Software)]);
 	}
 
@@ -1484,15 +1088,15 @@ mod tests {
 			(1, Reason::Software)
 		]);
 		// No Vulkan driver: GL draws.
-		assert_eq!(rank(&[gl.clone(), mesa_software(Gl)], LINUX), [
+		assert_eq!(rank(&[gl.clone(), mesa_software(OpenGl)], LINUX), [
 			(0, Reason::Hardware),
 			(1, Reason::Software)
 		]);
 		// GL's device fails: Vulkan opens next.
 		assert_eq!(rank(&[vk, gl], LINUX)[1], (0, Reason::Fallback));
 		// NVK on Kepler gives way to nouveau's GL the same way.
-		let nvk = adapter(Vulkan, DiscreteGpu, 0x10de, "NVIDIA GeForce GT 710 (NVK GK208B)");
-		let nouveau = adapter(Gl, Other, 0, "NV106");
+		let nvk = adapter(Vulkan, Discrete, 0x10de, "NVIDIA GeForce GT 710 (NVK GK208B)");
+		let nouveau = adapter(OpenGl, Other, 0, "NV106");
 		assert_eq!(rank(&[nvk.clone(), nouveau], LINUX), [
 			(1, Reason::NvkKepler),
 			(0, Reason::Fallback)
@@ -1508,16 +1112,16 @@ mod tests {
 		assert!(is_nvk_kepler(Vulkan, "NVK GK20A"));
 		// Maxwell and later under NVK, nouveau GL and NVIDIA's own driver.
 		assert!(!is_nvk_kepler(Vulkan, "NVIDIA GeForce GTX 750 Ti (NVK GM107)"));
-		assert!(!is_nvk_kepler(Gl, "NV106"));
+		assert!(!is_nvk_kepler(OpenGl, "NV106"));
 		assert!(!is_nvk_kepler(Vulkan, "NVIDIA GeForce GT 710"));
 	}
 
 	#[test]
 	fn cpu_adapters_and_known_rasterizers_are_software() {
-		// lavapipe (Vulkan) and WARP report the CPU device type.
+		// lavapipe (Vulkan) and WARP report the CPU kind.
 		assert!(is_software(Cpu, "llvmpipe (LLVM 17.0.6, 256 bits)"));
 		assert!(is_software(Cpu, "Microsoft Basic Render Driver"));
-		// Drivers that report another type are caught by name.
+		// Drivers that report another kind are caught by name.
 		assert!(is_software(Other, "llvmpipe (LLVM 15.0.7, 256 bits)"));
 		assert!(is_software(Other, "softpipe"));
 		assert!(is_software(Other, "SwiftShader Device (Subzero)"));
@@ -1526,31 +1130,8 @@ mod tests {
 		assert!(is_software(Other, "D3D12 (Microsoft Basic Render Driver)"));
 		assert!(is_software(Other, "Microsoft Direct3D12 (Microsoft Basic Render Driver)"));
 		// Hardware stays hardware.
-		assert!(!is_software(IntegratedGpu, "Apple M3 Max"));
-		assert!(!is_software(DiscreteGpu, "NVIDIA GeForce RTX 4090"));
+		assert!(!is_software(Integrated, "Apple M3 Max"));
+		assert!(!is_software(Discrete, "NVIDIA GeForce RTX 4090"));
 		assert!(!is_software(Other, "Mesa Intel(R) UHD Graphics 620 (KBL GT2)"));
-	}
-
-	#[test]
-	fn only_unified_memory_maps_frame_data_unless_forced() {
-		let apple = adapter(Metal, IntegratedGpu, 0, "Apple M3 Max");
-		let radeon = adapter(Metal, DiscreteGpu, 0x1002, "AMD Radeon Pro 5500M");
-		let rtx = adapter(Vulkan, DiscreteGpu, 0x10de, "NVIDIA GeForce RTX 4090");
-		let [iris, _] = iris();
-		let adreno = adapter(Vulkan, Other, 0x5143, "Adreno (TM) 830");
-		let mali = adapter(Vulkan, IntegratedGpu, 0x13b5, "Mali-G78");
-		let swiftshader = adapter(Vulkan, Other, 0x1ae0, "SwiftShader Device (Subzero)");
-		assert!(direct_frame_data(&apple, None, "macos"));
-		assert!(direct_frame_data(&apple, None, "ios"));
-		assert!(direct_frame_data(&adreno, None, "android"));
-		assert!(direct_frame_data(&mali, None, "android"));
-		assert!(!direct_frame_data(&swiftshader, None, "android"));
-		// wgpu warns against mappable storage buffers on a discrete GPU.
-		assert!(!direct_frame_data(&radeon, None, "macos"));
-		assert!(!direct_frame_data(&rtx, None, "android"));
-		assert!(!direct_frame_data(&iris, None, "linux"));
-		// A forced choice wins either way.
-		assert!(direct_frame_data(&rtx, Some(true), "linux"));
-		assert!(!direct_frame_data(&adreno, Some(false), "android"));
 	}
 }

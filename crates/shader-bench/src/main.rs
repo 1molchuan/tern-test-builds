@@ -96,8 +96,8 @@ fn install_patch() -> Arc<Vec<Swap>> {
 }
 
 fn main() -> ExitCode {
-	// wgpu validation errors (a shader that fails to compile) reach the
-	// log only; `sb` shows stderr when a server dies.
+	// GPU faults (a shader that fails to compile) reach the log only; `sb`
+	// shows stderr when a server dies.
 	tracing_subscriber::fmt()
 		.with_writer(std::io::stderr)
 		.with_max_level(tracing_subscriber::filter::LevelFilter::WARN)

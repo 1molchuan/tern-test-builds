@@ -130,6 +130,10 @@ arrow-select = "60.1.0"
 # stencil-platform (macOS, Linux): `safeStorage` encryption with a key the
 # keychain (Secret Service on Linux) holds.
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
+# stencil-gfx (Linux, Android): the Vulkan backend (`gpu::vulkan`), with the
+# loader opened at run time (`loaded`) so a system without a Vulkan driver
+# still starts and draws with OpenGL.
+ash = "0.38.0"
 # stencil-encoding (its SIMD engines; every other member goes through it) and
 # tern-sdk, which stays standalone.
 base64 = "0.23.1"
@@ -226,6 +230,9 @@ gix = { version = "0.90", default-features = false, features = [
 getrandom = { version = "0.4.3", features = ["std", "sys_rng"] }
 # `serde`: stencil-canvas stores points and vectors in its documents.
 glam = { version = "0.34.1", features = ["serde"] }
+# stencil-gfx's OpenGL backend (Linux, Android): GL's entry points, loaded
+# through EGL.
+glow = "0.17.0"
 # The version usvg builds on, so read-fonts compiles once (see `skrifa`).
 harfrust = "0.12.0"
 # One build: runtime enables the defaults; prost-build's indexmap (petgraph)
@@ -255,6 +262,10 @@ jiff = { version = "0.2.38", features = ["js"] }
 # rustls-platform-verifier's version).
 jni = "0.22.4"
 js-sys = "0.3"
+# stencil-gfx's OpenGL backend (Linux, Android): EGL, libEGL opened at run
+# time so machines without it still start (`dynamic`). Patched under
+# vendor/khronos-egl ([patch.crates-io]).
+khronos-egl = { version = "6.0.0", features = ["dynamic"] }
 # stencil-term: POSIX shared memory for kitty graphics (`t=s`).
 # `extra_traits`, one build: runtime enables it; cc, jobserver and rustix
 # (build scripts) leave it off.
@@ -262,14 +273,14 @@ libc = { version = "0.2.189", features = ["extra_traits"] }
 # stencil-canvas: Apple Freeform pasteboard flavors decoded for paste.
 libfreeform = "2.1.0"
 # stencil-screen (Linux): libpipewire for Wayland screen capture, loaded at
-# run time so hosts without PipeWire still start. 0.8, the version wgpu-hal,
-# ash and khronos-egl build on, so it compiles once (0.9 is out).
+# run time so hosts without PipeWire still start. 0.8, the version ash and
+# khronos-egl build on, so it compiles once (0.9 is out).
 libloading = "0.8.9"
 # tern (Apple): `mi_option_set` to retag mimalloc's OS memory; same version
 # `mimalloc` builds on, so the C library compiles once.
 libmimalloc-sys = { version = "0.1.49", features = ["extended"] }
-# stencil-trace: what dependencies log through the `log` facade (wgpu, naga,
-# ureq, rustls) arrives as tracing events; its max level gates their callsites.
+# stencil-trace: what dependencies log through the `log` facade (naga, ureq,
+# rustls) arrives as tracing events; its max level gates their callsites.
 # `std`, one build: runtime enables it; prost-build leaves it off.
 log = { version = "0.4.34", features = ["std"] }
 # stencil-term: scrollback pages compressed as fast as the screen fills
@@ -292,9 +303,9 @@ mlua = { version = "0.12", default-features = false, features = ["luau", "serde"
 # stencil-term: zlib payloads of the kitty graphics and file transfer
 # protocols; stencil-image: Deflate-compressed TIFF strips.
 miniz_oxide = "0.9.1"
-# stencil-gfx's tests: its shaders translated as wgpu's GL backend does (wgpu's
-# own naga).
-naga = { version = "30.0.1", default-features = false, features = ["glsl-out", "wgsl-in"] }
+# stencil-gfx: its WGSL shaders, translated for each system's graphics API
+# (the crate adds that API's writer per target).
+naga = { version = "30.0.1", default-features = false, features = ["wgsl-in"] }
 # stencil-platform (Android): the camera's frames through an `AImageReader`
 # (`media`), and the camera2 NDK bindings (android-activity's versions).
 ndk = { version = "0.9.0", default-features = false, features = ["media", "api-level-28"] }
@@ -363,9 +374,35 @@ objc2-io-surface = { version = "0.3.2", default-features = false, features = [
 	"objc2",
 	"objc2-core-foundation",
 ] }
-# stencil-gfx (macOS): whether a GPU drives displays, to draw on an Intel Mac's
-# Intel GPU rather than its AMD one (already in the tree through wgpu).
-objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLDevice"] }
+# stencil-gfx (macOS, iOS): its Metal backend (`gpu::metal`): devices,
+# resources, command buffers and their completion handlers, shader libraries,
+# render pipelines and pass timestamps.
+objc2-metal = { version = "0.3.2", default-features = false, features = [
+	"std",
+	"block2",
+	"MTLAllocation",
+	"MTLArgument",
+	"MTLBlitCommandEncoder",
+	"MTLBuffer",
+	"MTLCommandBuffer",
+	"MTLCommandEncoder",
+	"MTLCommandQueue",
+	"MTLCounters",
+	"MTLDepthStencil",
+	"MTLDevice",
+	"MTLDrawable",
+	"MTLLibrary",
+	"MTLPipeline",
+	"MTLPixelFormat",
+	"MTLRenderCommandEncoder",
+	"MTLRenderPass",
+	"MTLRenderPipeline",
+	"MTLResource",
+	"MTLSampler",
+	"MTLTexture",
+	"MTLTypes",
+	"MTLVertexDescriptor",
+] }
 objc2-quartz-core = "0.3.2"
 # stencil-screen (macOS): display capture (ScreenCaptureKit).
 objc2-screen-capture-kit = { version = "0.3.2", default-features = false, features = [
@@ -419,8 +456,8 @@ onig = { version = "6.5.3", default-features = false }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "std"] }
 p384 = { version = "0.14.0", default-features = false, features = ["ecdsa", "std"] }
 p521 = { version = "0.14.0", default-features = false, features = ["ecdsa", "std"] }
-# 0.12, the version wgpu, gix, mlua, rav1d and tracing-subscriber build on, so
-# it compiles once (0.13 is out).
+# 0.12, the version gix, mlua, rav1d and tracing-subscriber build on, so it
+# compiles once (0.13 is out).
 parking_lot = "0.12.5"
 # stencil-db: Parquet files read into Arrow arrays (footer, page index,
 # statistics), with the codecs writers use: Snappy, Zstandard, gzip, LZ4 and
@@ -446,8 +483,9 @@ phf_shared = { version = "0.14.0", default-features = false, features = ["std"] 
 # the defaults; runtime phf leaves them off.
 phf_shared_0_13 = { package = "phf_shared", version = "0.13.1" }
 png = "0.18.1"
-# stencil-gfx: waits on wgpu's adapter and device requests; stencil-platform,
-# stencil-screen (Linux): blocking threads wait on their zbus calls.
+# stencil-gfx: waits on the adapter and device requests the browser alone
+# answers later; stencil-platform, stencil-screen (Linux): blocking threads
+# wait on their zbus calls.
 pollster = "1.0.1"
 # stencil-term: the shell on a ConPTY pseudoconsole (Windows; Unix
 # pseudoterminals are its own).
@@ -721,15 +759,12 @@ web-time = "1.1.0"
 # stencil-platform (Windows): web views (WebView2), on the same `windows`
 # version.
 webview2-com = "0.39.1"
-# Metal on macOS, DX12 on Windows, the browser's WebGPU on wasm32; stencil-gfx
-# adds Vulkan and GL for Linux and Windows only (target-specific features, so
-# other targets compile neither); no extra shader frontends.
-wgpu = { version = "30.0.1", default-features = false, features = ["dx12", "metal", "parking_lot", "std", "webgpu", "wgsl"] }
 # The Win32 host's OLE drag and drop (COM objects via `#[implement]`, whose
 # expansion names `windows_core`), file dialogs, spell checking (`ISpellChecker`),
 # toast notifications and the share sheet (WinRT); stencil-screen's Windows
 # host (DXGI desktop duplication on Direct3D 11, SendInput, the clipboard);
-# the version accesskit_windows already uses.
+# stencil-gfx's Direct3D 11 backend (DXGI, DirectComposition swapchains, FXC
+# loaded from the system folder); the version accesskit_windows already uses.
 windows = { version = "0.62.2", default-features = false, features = [
 	"ApplicationModel_DataTransfer",
 	"Data_Xml_Dom",
@@ -741,13 +776,16 @@ windows = { version = "0.62.2", default-features = false, features = [
 	"Win32_Foundation",
 	"Win32_Globalization",
 	"Win32_Graphics_Direct3D",
+	"Win32_Graphics_Direct3D_Fxc",
 	"Win32_Graphics_Direct3D11",
+	"Win32_Graphics_DirectComposition",
 	"Win32_Graphics_Dxgi",
 	"Win32_Graphics_Dxgi_Common",
 	"Win32_Graphics_Gdi",
 	"Win32_System_Com",
 	"Win32_System_Com_StructuredStorage",
 	"Win32_System_DataExchange",
+	"Win32_System_LibraryLoader",
 	"Win32_System_Memory",
 	"Win32_System_Ole",
 	"Win32_System_StationsAndDesktops",
@@ -988,7 +1026,7 @@ debug = false
 rustflags = ["-Clto=off"]
 
 # Dependencies are optimized at opt-level 3 in every profile: the edit loop
-# renders and inspects frames, and wgpu/naga and the rest of the render path
+# renders and inspects frames, and naga and the rest of the render path
 # crawl at opt-level 0. Pinning it on `package."*"` also covers build scripts,
 # proc-macros and their deps, which the built-in `build-override` would
 # otherwise compile at opt-level 0 (in release, a second copy of every crate
@@ -1089,41 +1127,6 @@ strip = "none"
 # stencil_shipping; normal builds keep upstream diagnostics. See its CHANGELOG.
 # The changes are also kept as vendor/tracing-core.patch, to reapply on an
 # upgrade.
-# wgpu-hal 30.0.1 with `// stencil patch:` changes. Metal takes the newest MSL
-# version the device's compiler accepts instead of the OS's newest: OpenCore
-# Legacy Patcher Macs run older GPU drivers that reject it and failed device
-# creation; upstream (trunk) still picks it by OS version alone. Metal also logs
-# command buffers that fail on the GPU (hangs, resets, work macOS ignores),
-# which upstream never checks, and counts them for
-# `wgpu::hal::metal::command_buffer_failures()` and the hangs for
-# `wgpu::hal::metal::command_buffer_hangs()`, and creates a command buffer only
-# once an encoding encodes into it, so wgpu-core's barrier-only encodings
-# (no-ops on Metal) stop creating, committing and completing empty ones,
-# several per frame. A submit can present the drawable it renders
-# (`wgpu::hal::metal::present_on_submit`), so `Queue::present` commits no
-# command buffer, and PRESENT is an ordered texture usage, so present submits
-# no PRESENT -> PRESENT transition; every commit is counted for
-# `wgpu::hal::metal::committed_command_buffers()`, and an encoder's render passes
-# reuse one `MTLRenderPassDescriptor`. DX12 exposes Resource Binding
-# Tier 1 adapters without shader model 6 (Parallels' virtual GPU, Direct3D 11
-# class GPUs), which upstream drops so they rendered on WARP, through a sampler
-# table per pipeline layout instead of the bindless sampler heap and FXC; drop
-# that once upstream supports Tier 1 again. Its build script reruns only when it
-# changes, not on every fresh checkout's mtimes (which rebuilt wgpu and
-# everything on it). OpenGL waits for its adapter context however long the
-# holder keeps it, logging a long wait, where upstream panics after a few
-# seconds as if deadlocked: holders block that long on the GPU, the compositor
-# or a stalled machine, and the panic crashed Tern's canvas planning threads.
-# The changes are also kept as vendor/wgpu-hal.patch, to reapply on an
-# upgrade.
-# wgpu-core 30.0.1 with a `// stencil patch:` fix: the queue's internal encoder
-# unwrapped `begin_encoding`, so a device the driver removed (Direct3D 12's
-# `CreateCommandList` failing with DXGI_ERROR_DEVICE_REMOVED) panicked in the
-# next present or queue write before anything lost the device, crashing Tern
-# on Windows. It loses the device and fails the call instead, as wgpu-core's
-# command encoders do, so the device-lost callback runs. The change is also
-# kept as vendor/wgpu-core.patch, to reapply on an upgrade; drop it once
-# upstream stops unwrapping.
 # android-activity 0.6.1's NativeActivity looper logs an error for every
 # ALOOPER_POLL_CALLBACK, which Choreographer's frame callback returns every
 # requested display frame; the patch reports it as PollEvent::Wake, which the
@@ -1132,8 +1135,8 @@ strip = "none"
 # it once upstream stops treating callback results as errors.
 # khronos-egl 6.0.0 with a `// stencil patch:` fix: a failed EGL call whose
 # driver set no error (Mesa's Intel driver under Wayland, presenting through
-# wgpu's GL backend) panicked unwrapping `eglGetError`'s `SUCCESS`; it reports
-# `BadAccess`, which wgpu-hal turns into a lost surface. The change is also
+# stencil-gfx's GL backend) panicked unwrapping `eglGetError`'s `SUCCESS`; it
+# reports `BadAccess`, which that backend turns into a lost surface. The change is also
 # kept as vendor/khronos-egl.patch, to reapply on an upgrade; drop it once
 # upstream stops unwrapping.
 # x11rb 0.14.0 with a `// stencil patch:` fix: a reply libxcb returned
@@ -1162,6 +1165,4 @@ merman-render = { path = "vendor/merman-render" }
 mio = { path = "vendor/mio" }
 noq-proto = { path = "vendor/noq-proto" }
 tracing-core = { path = "vendor/tracing-core" }
-wgpu-core = { path = "vendor/wgpu-core" }
-wgpu-hal = { path = "vendor/wgpu-hal" }
 x11rb = { path = "vendor/x11rb" }

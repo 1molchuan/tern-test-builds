@@ -22,6 +22,7 @@ use tiny_skia::{PathSegment, Stroke};
 use crate::{
 	Rect,
 	damage::Feed,
+	gpu::{self, BufferDesc, BufferUses},
 	limits::{MAX_BIN_EDGES, MAX_BIN_SPLITS},
 };
 
@@ -1552,7 +1553,12 @@ const STORE_SHAPES: usize = 8192;
 
 #[derive(Debug)]
 pub(crate) struct PathStore {
-	buffer: Option<wgpu::Buffer>,
+	/// The rows; one unused row where the GPU had no room for them, so the
+	/// primitive pipelines' bindings stay whole and every path is encoded
+	/// with the frame that draws it.
+	buffer: gpu::Buffer,
+	/// `buffer` holds rows.
+	keeps:  bool,
 	epoch:  u64,
 	/// Next free row. Row zero is reserved to distinguish inline headers.
 	next:   usize,
@@ -1563,16 +1569,11 @@ pub(crate) struct PathStore {
 }
 
 impl PathStore {
-	pub(crate) fn supported(device: &wgpu::Device) -> bool {
-		let limits = device.limits();
-		limits.max_storage_buffers_per_shader_stage >= 4
-			&& u64::from(limits.max_storage_buffer_binding_size) >= STORE_BYTES
-			&& limits.max_buffer_size >= STORE_BYTES
-	}
-
-	pub(crate) fn new(device: &wgpu::Device) -> Self {
+	pub(crate) fn new(device: &gpu::Device) -> Self {
+		let (buffer, keeps) = Self::allocate(device);
 		Self {
-			buffer: Self::supported(device).then(|| Self::allocate(device)),
+			buffer,
+			keeps,
 			epoch: 0,
 			next: 1,
 			full: false,
@@ -1582,17 +1583,31 @@ impl PathStore {
 		}
 	}
 
-	fn allocate(device: &wgpu::Device) -> wgpu::Buffer {
-		device.create_buffer(&wgpu::BufferDescriptor {
-			label: Some("stencil persistent path rows"),
-			size: STORE_BYTES,
-			usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-			mapped_at_creation: false,
-		})
+	/// A buffer for the rows and whether it holds any: one row, never read,
+	/// when the GPU has no room for all of them.
+	fn allocate(device: &gpu::Device) -> (gpu::Buffer, bool) {
+		let buffer = |size| {
+			let desc =
+				BufferDesc { label: "stencil persistent path rows", size, uses: BufferUses::STORAGE };
+			device.buffer(&desc, None)
+		};
+		let rows = buffer(STORE_BYTES);
+		if rows.is_void() {
+			(buffer(size_of::<[f32; 4]>() as u64), false)
+		} else {
+			(rows, true)
+		}
 	}
 
-	pub(crate) const fn buffer(&self) -> Option<&wgpu::Buffer> {
-		self.buffer.as_ref()
+	/// The rows, for the last entry of the primitive pipelines' first group.
+	pub(crate) const fn binding(&self) -> gpu::Bind<'_> {
+		gpu::Bind::buffer(&self.buffer, 0, self.buffer.size())
+	}
+
+	/// Whether paths can be kept: the GPU had room for the rows. Without it
+	/// every path is encoded with the frame that draws it.
+	const fn keeps(&self) -> bool {
+		self.keeps
 	}
 
 	/// An emitted header lives exactly as long as its frame data bind.
@@ -1603,26 +1618,32 @@ impl PathStore {
 
 	/// Start a fresh store only between frames. An old command buffer or
 	/// retained plan can still read its former buffer: no row is overwritten.
-	pub(crate) fn begin_frame(&mut self, device: &wgpu::Device) {
+	pub(crate) fn begin_frame(&mut self, device: &gpu::Device) {
 		if std::mem::take(&mut self.full) {
-			self.buffer = Some(Self::allocate(device));
-			self.shapes.clear();
-			self.next = 1;
-			self.epoch = self.epoch.wrapping_add(1);
+			// Without room for a new store the old rows stay, and what does
+			// not fit them is encoded with its frame until a later one finds
+			// room.
+			let (buffer, keeps) = Self::allocate(device);
+			if keeps || !self.keeps {
+				self.buffer = buffer;
+				self.keeps = keeps;
+				self.shapes.clear();
+				self.next = 1;
+				self.epoch = self.epoch.wrapping_add(1);
+			}
 		}
 		self.cache.begin();
 	}
 
 	fn keep(
 		&mut self,
-		queue: &wgpu::Queue,
+		device: &gpu::Device,
 		path: &Path,
 		stroke: Option<&Stroke>,
 		transform: Affine2,
 		scale: f32,
 	) -> Option<Stored> {
-		let buffer = self.buffer.as_ref()?;
-		if path.0.path.verbs().len() > STORE_CURVES {
+		if !self.keeps() || path.0.path.verbs().len() > STORE_CURVES {
 			return None;
 		}
 		let key = Shape {
@@ -1645,6 +1666,7 @@ impl PathStore {
 			return None;
 		}
 		let tiles = &mut self.cache.tiles;
+		let buffer = &self.buffer;
 		let mut build = || {
 			let transform = Affine2 { translation: Vec2::ZERO, ..transform };
 			let stretch = stretch(transform);
@@ -1682,7 +1704,7 @@ impl PathStore {
 			}
 			let at = self.next;
 			self.next = end;
-			queue.write_buffer(
+			device.write_buffer(
 				buffer,
 				(at * size_of::<[f32; 4]>()) as u64,
 				bytemuck::cast_slice(&self.rows),
@@ -1782,13 +1804,13 @@ impl PathMemo {
 	pub(crate) fn prepare(
 		&mut self,
 		store: &mut PathStore,
-		queue: &wgpu::Queue,
+		device: &gpu::Device,
 		scene: &crate::Scene,
 		scale: f32,
 	) {
 		use crate::scene::Cmd;
 
-		if store.buffer().is_none() {
+		if !store.keeps() {
 			return;
 		}
 		let key = (scene.stamp(), scale.to_bits(), store.epoch());
@@ -1811,12 +1833,12 @@ impl PathMemo {
 				};
 				self.shapes
 					.entry(MemoKey::new(path, stroke, transform, scale))
-					.or_insert_with(|| store.keep(queue, path, stroke, transform, scale));
+					.or_insert_with(|| store.keep(device, path, stroke, transform, scale));
 			}
 		}
 		for (key, request) in self.pending.drain() {
 			self.shapes.entry(key).or_insert_with(|| {
-				store.keep(queue, &request.path, request.stroke.as_ref(), request.transform, request.scale)
+				store.keep(device, &request.path, request.stroke.as_ref(), request.transform, request.scale)
 			});
 		}
 	}
@@ -1875,7 +1897,7 @@ mod tests {
 	fn renderer_path_store_shares_shapes_and_emits_only_two_draw_rows() {
 		let gpu = crate::Gpu::new().unwrap();
 		let mut store = PathStore::new(&gpu.device);
-		if store.buffer().is_none() {
+		if !store.keeps() {
 			return;
 		}
 		let circle = || {
@@ -1884,10 +1906,10 @@ mod tests {
 			builder.finish().unwrap()
 		};
 		let path = circle();
-		let first = store.keep(&gpu.queue, &path, None, Affine2::IDENTITY, 2.0).unwrap();
+		let first = store.keep(&gpu.device, &path, None, Affine2::IDENTITY, 2.0).unwrap();
 		let used = store.next;
 		let move_by = Affine2::from_translation(Vec2::splat(4.0));
-		let second = store.keep(&gpu.queue, &circle(), None, move_by, 2.0).unwrap();
+		let second = store.keep(&gpu.device, &circle(), None, move_by, 2.0).unwrap();
 		assert_eq!((first.at, store.next), (second.at, used), "no upload on the second canvas");
 		let visible = Rect::new(0.0, 0.0, 96.0, 96.0);
 		let mut data = Vec::new();

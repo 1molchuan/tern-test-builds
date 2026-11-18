@@ -83,8 +83,7 @@ impl Host {
 	}
 
 	/// The `CAMetalLayer*` backing the view, for
-	/// `wgpu::SurfaceTargetUnsafe::CoreAnimationLayer`. Valid for the life of
-	/// the process.
+	/// `stencil_gfx::Surface::from_metal_layer`. Valid for the life of the process.
 	pub fn metal_layer(&self) -> NonNull<c_void> {
 		NonNull::from(&*self.view.metal_layer()).cast()
 	}

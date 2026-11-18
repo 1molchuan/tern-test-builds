@@ -1,5 +1,5 @@
 //! The CPU renderer ([`GpuChoice::Cpu`]) draws what the GPU draws, wherever
-//! wgpu has a fallback adapter to draw on (none on macOS).
+//! the system has a software rasterizer to draw on (none on macOS).
 
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{

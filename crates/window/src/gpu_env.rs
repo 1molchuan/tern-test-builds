@@ -1,8 +1,7 @@
 //! The GPU environment variables every Stencil process honours where it
 //! opens a device ([`gpu_options`]): `STENCIL_GPU` picks the adapter,
-//! `STENCIL_GPU_SPLIT` and `STENCIL_GPU_DIRECT` work around drivers that
-//! draw wrong. `stencil-gfx` reads no environment; the runtime hands it
-//! what these say ([`GpuOptions`]).
+//! `STENCIL_GPU_SPLIT` works around drivers that draw wrong. The runtime
+//! hands `stencil-gfx` what these say ([`GpuOptions`]).
 
 use stencil_ui::gfx::{GpuChoice, GpuOptions};
 
@@ -17,8 +16,8 @@ pub enum GpuEnvError {
 /// The options a device opens with ([`stencil_ui::gfx::Gpu::with_options`]).
 ///
 /// `choice` unless `STENCIL_GPU` overrides it ([`gpu_preference`]), and
-/// the frame data layout `STENCIL_GPU_SPLIT` and `STENCIL_GPU_DIRECT`
-/// force (`1`/`true` or `0`/`false`; anything else leaves it automatic).
+/// the frame data layout `STENCIL_GPU_SPLIT` forces (`1`/`true` or
+/// `0`/`false`; anything else leaves it automatic).
 /// Called by the window's device boot and `stencil-harness`'s headless
 /// sessions, so both read the same variables the same way.
 ///
@@ -27,9 +26,8 @@ pub enum GpuEnvError {
 /// [`GpuEnvError::Preference`] when `STENCIL_GPU` names no preference.
 pub fn gpu_options(choice: GpuChoice) -> Result<GpuOptions, GpuEnvError> {
 	Ok(GpuOptions {
-		choice:            gpu_preference()?.unwrap_or(choice),
-		split_frame_data:  forced("STENCIL_GPU_SPLIT"),
-		direct_frame_data: forced("STENCIL_GPU_DIRECT"),
+		choice:           gpu_preference()?.unwrap_or(choice),
+		split_frame_data: forced("STENCIL_GPU_SPLIT"),
 	})
 }
 

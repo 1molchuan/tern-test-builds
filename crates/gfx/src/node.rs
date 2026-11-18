@@ -5,7 +5,8 @@
 //! device size and scale hold; otherwise the node uploads
 //! ([`RenderNode::prepare`]) while its canvas plans, on the caller's thread,
 //! and encodes ([`RenderNode::encode`]) ahead of the canvas's passes, so
-//! every canvas samples finished renders in the same submission.
+//! every canvas samples finished renders in the same submission. A node
+//! draws with gfx's own GPU layer ([`gpu`]).
 //!
 //! Nodes of one kind keep what they share per renderer (pipelines, uploads
 //! several nodes draw, attachments) in a [`NodeState`] the renderer holds
@@ -22,6 +23,7 @@ use rustc_hash::FxHashMap;
 use crate::{
 	Gpu,
 	canvas::Canvas,
+	gpu::{self, Format},
 	damage::mix,
 	renderer::{Shared, TARGET_FORMAT},
 	scene::Scene,
@@ -48,7 +50,7 @@ pub trait RenderNode: Send + Sync + 'static {
 	/// Records the render into `target` (`px` device px of
 	/// [`NodeEncode::format`], premultiplied sRGB-encoded values), drawing
 	/// all of it: it holds an older render.
-	fn encode(&self, cx: &mut NodeEncode<'_>, target: &wgpu::TextureView, px: [u32; 2]);
+	fn encode(&self, cx: &mut NodeEncode<'_>, target: &gpu::Texture, px: [u32; 2]);
 }
 
 /// What a kind of node keeps per renderer ([`NodeUpload::state`]): created
@@ -75,29 +77,26 @@ pub type NodeStates = FxHashMap<TypeId, BoxedState>;
 /// What [`RenderNode::prepare`] uploads with.
 #[derive(Debug)]
 pub struct NodeUpload<'a> {
-	/// The renderer's adapter.
-	pub adapter: &'a wgpu::Adapter,
-	/// The renderer's device.
-	pub device:  &'a wgpu::Device,
-	/// The renderer's queue: writes land before the frame's commands run.
-	pub queue:   &'a wgpu::Queue,
+	/// The renderer's device: its writes land before the frame's commands
+	/// run.
+	pub device: &'a gpu::Device,
 	/// Format of the render's target.
-	pub format:  wgpu::TextureFormat,
+	pub format: Format,
 	/// The renderer's frame counter.
-	pub frame:   u64,
+	pub frame:  u64,
 	/// The render being drawn: unique among the renderer's live renders,
 	/// the same for its [`RenderNode::encode`] ([`NodeEncode::render`]).
-	pub render:  u64,
+	pub render: u64,
 	/// Device px of the render.
-	pub px:      [u32; 2],
+	pub px:     [u32; 2],
 	/// Device px per CSS px of the render.
-	pub scale:   f32,
-	states:      &'a mut NodeStates,
+	pub scale:  f32,
+	states:     &'a mut NodeStates,
 }
 
 impl NodeUpload<'_> {
 	/// The renderer's state of type `T`, created on first use.
-	pub fn state<T: NodeState + Default + wgpu::WasmNotSendSync>(&mut self) -> &mut T {
+	pub fn state<T: NodeState + Default + gpu::Threaded>(&mut self) -> &mut T {
 		let state = self
 			.states
 			.entry(TypeId::of::<T>())
@@ -112,14 +111,14 @@ impl NodeUpload<'_> {
 #[derive(Debug)]
 pub struct NodeEncode<'a> {
 	/// The renderer's device.
-	pub device:  &'a wgpu::Device,
-	/// The frame's encoder, ahead of the passes sampling the render.
-	pub encoder: &'a mut wgpu::CommandEncoder,
+	pub device:   &'a gpu::Device,
+	/// The frame's recorder, ahead of the passes sampling the render.
+	pub commands: &'a mut gpu::Commands,
 	/// Format of the target.
-	pub format:  wgpu::TextureFormat,
+	pub format:   Format,
 	/// The render being drawn ([`NodeUpload::render`]).
-	pub render:  u64,
-	states:      &'a NodeStates,
+	pub render:   u64,
+	states:       &'a NodeStates,
 }
 
 impl<'a> NodeEncode<'a> {
@@ -248,9 +247,7 @@ impl Canvas {
 			image
 		};
 		node.0.prepare(&mut NodeUpload {
-			adapter: &gpu.adapter,
 			device: &gpu.device,
-			queue: &gpu.queue,
 			format: TARGET_FORMAT,
 			frame,
 			render: image,
@@ -269,8 +266,8 @@ impl Canvas {
 	pub(crate) fn encode_nodes(
 		&self,
 		sh: &Shared,
-		device: &wgpu::Device,
-		encoder: &mut wgpu::CommandEncoder,
+		device: &gpu::Device,
+		commands: &mut gpu::Commands,
 	) -> u32 {
 		let mut encoded = 0;
 		for pass in &self.node_passes {
@@ -282,12 +279,12 @@ impl Canvas {
 			};
 			let mut cx = NodeEncode {
 				device,
-				encoder: &mut *encoder,
+				commands: &mut *commands,
 				format: TARGET_FORMAT,
 				render: pass.image,
 				states: &sh.node_states,
 			};
-			node.encode(&mut cx, &image.view, pass.px);
+			node.encode(&mut cx, &image.texture, pass.px);
 			encoded += 1;
 		}
 		encoded

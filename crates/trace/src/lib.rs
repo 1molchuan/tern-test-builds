@@ -38,7 +38,7 @@
 //!   an error, then run the previous hook. With [`Config::with_crash_reports`]
 //!   a panic also leaves a bounded crash report for the app to send
 //!   ([`crash`]): `<dir>/crashes/<ms>-<pid>.json`.
-//! - **`log` records** (wgpu, naga, ureq, rustls) arrive as events of their
+//! - **`log` records** (naga, ureq, rustls) arrive as events of their
 //!   module's target.
 //!
 //! In a browser the log is the console (`localStorage.STENCIL_LOG` sets its
@@ -386,7 +386,7 @@ mod tests {
 		assert_eq!(dependency_level(&log_default(&ours), &ours), LevelFilter::WARN);
 		assert_eq!(dependency_level(&parse("stencil_term=trace"), &ours), LevelFilter::OFF);
 		assert_eq!(dependency_level(&parse("myapp::net=trace"), &ours), LevelFilter::OFF);
-		assert_eq!(dependency_level(&parse("error,wgpu_core=debug"), &ours), LevelFilter::DEBUG);
+		assert_eq!(dependency_level(&parse("error,naga=debug"), &ours), LevelFilter::DEBUG);
 		assert_eq!(dependency_level(&parse("trace"), &ours), LevelFilter::TRACE);
 	}
 
@@ -407,6 +407,6 @@ mod tests {
 		assert!(custom("STENCIL_LOG", None).is_none());
 		assert!(custom("STENCIL_LOG", Some("  ")).is_none());
 		assert!(custom("STENCIL_LOG", Some("stencil=verbose")).is_some_and(|r| r.is_err()));
-		assert!(custom("STENCIL_LOG", Some("debug,wgpu=warn")).is_some_and(|r| r.is_ok()));
+		assert!(custom("STENCIL_LOG", Some("debug,naga=warn")).is_some_and(|r| r.is_ok()));
 	}
 }

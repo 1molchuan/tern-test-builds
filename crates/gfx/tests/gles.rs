@@ -1,20 +1,22 @@
-//! Every pipeline's shaders translate to GLSL as wgpu's GL backend compiles
-//! them: GLSL ES 3.2 (EGL, Linux without a Vulkan driver) and desktop GLSL
-//! 4.30 (WGL, Windows without a Direct3D 12 or Vulkan driver; GL 4.3 is the
-//! first with the storage buffers the renderer reads). GLSL pairs each
+//! Every pipeline's shaders translate to GLSL as stencil-gfx's OpenGL
+//! backend compiles them (`gpu::gl::translate`, included here): GLSL ES 3.10
+//! and 3.20 and desktop GLSL 4.30 (EGL on Linux and Android without a Vulkan
+//! driver; GL 4.3 and ES 3.1 are the first with the storage buffers the
+//! renderer reads), with the binding points of a layout. GLSL pairs each
 //! texture with one sampler and ES has no `noperspective`, so WGSL valid on
-//! Metal, DX12 and Vulkan can still fail pipeline creation there.
+//! Metal, Direct3D and Vulkan can still fail pipeline creation there.
 
-use naga::{
-	back::{glsl, pipeline_constants},
-	front::wgsl,
-	proc::BoundsCheckPolicies,
-	valid::{Capabilities, ValidationFlags, Validator},
-};
+use naga::front::wgsl;
 
 /// The loop caps every 2D module starts with, as the renderer declares them.
 #[path = "../src/limits.rs"]
 mod limits;
+
+/// The backend's WGSL to GLSL translation and the translations of a module.
+#[path = "support/glsl.rs"]
+mod glsl;
+
+use glsl::translate_all;
 
 const SHAPES: &str = concat!(
 	include_str!("../src/shaders/shape_math.wgsl"),
@@ -102,50 +104,14 @@ fn every_entry_point_translates_to_glsl() {
 		),
 		("turbulence", include_str!("../src/shaders/turbulence.wgsl").to_owned()),
 	];
-	let versions =
-		[glsl::Version::Embedded { version: 320, is_webgl: false }, glsl::Version::Desktop(430)];
 	let mut failures = Vec::new();
-	for ((name, src), version) in modules
-		.iter()
-		.flat_map(|module| versions.map(|version| (module, version)))
-	{
-		let options = glsl::Options { version, ..Default::default() };
+	for (name, src) in &modules {
 		// Both interpolations the renderer substitutes: single-sample and MSAA.
 		for sampling in ["center", "sample"] {
 			let src = src.replace("SAMPLING", sampling);
 			let module =
 				wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&src)));
-			let info = Validator::new(ValidationFlags::all(), Capabilities::all())
-				.validate(&module)
-				.unwrap_or_else(|e| panic!("{name}: {e:?}"));
-			for ep in &module.entry_points {
-				// Compacted to the entry point, as wgpu's GL backend does.
-				let (module, info) = pipeline_constants::process_overrides(
-					&module,
-					&info,
-					Some((ep.stage, &ep.name)),
-					&Default::default(),
-				)
-				.unwrap_or_else(|e| panic!("{name} {}: {e}", ep.name));
-				let pipeline = glsl::PipelineOptions {
-					shader_stage: ep.stage,
-					entry_point:  ep.name.clone(),
-					multiview:    None,
-				};
-				let mut out = String::new();
-				let written = glsl::Writer::new(
-					&mut out,
-					&module,
-					&info,
-					&options,
-					&pipeline,
-					BoundsCheckPolicies::default(),
-				)
-				.and_then(|mut writer| writer.write().map(drop));
-				if let Err(e) = written {
-					failures.push(format!("{name} ({sampling}, {version:?}) {}: {e}", ep.name));
-				}
-			}
+			failures.extend(translate_all(name, sampling == "sample", &module));
 		}
 	}
 	assert!(failures.is_empty(), "{failures:#?}");

@@ -27,6 +27,7 @@ use crate::{
 	atlas::Lookup,
 	bins,
 	canvas::{Access, Canvas, FragViews, Published, View},
+	gpu,
 	custom::{FilterKind, MAX_FILTER_PARAMS, MAX_SPATIAL_PARAMS, PaintFill, PaintKind, PaintRecord},
 	damage::{Feed, composite_params, filters_hash, hash_of, mix},
 	gpu_types::{Comp, FParams, Globals, NONE, Prim, fmode, kind},
@@ -65,7 +66,7 @@ const ATLAS_BUDGET: u64 = 4096 * 4096;
 
 /// Plan-wide inputs.
 struct Cx<'a> {
-	device: &'a wgpu::Device,
+	device: &'a gpu::Device,
 	scene:  &'a Scene,
 	/// The frame's device scale.
 	scale:  f32,
@@ -1907,7 +1908,7 @@ impl Canvas {
 	pub(crate) fn plan(
 		&mut self,
 		sh: &mut Access<'_>,
-		device: &wgpu::Device,
+		device: &gpu::Device,
 		frags: &FragViews,
 		me: Option<FragmentId>,
 		scene: &Scene,
@@ -2056,7 +2057,7 @@ impl Canvas {
 	pub(crate) fn replay_plan(
 		&mut self,
 		sh: &Shared,
-		device: &wgpu::Device,
+		device: &gpu::Device,
 		frags: &FragViews,
 		scene: &Scene,
 		view: View,
@@ -4308,7 +4309,7 @@ impl Canvas {
 	fn insert_cache(
 		&mut self,
 		sh: &Shared,
-		device: &wgpu::Device,
+		device: &gpu::Device,
 		key: u64,
 		rect: [i64; 4],
 		scale: f32,
@@ -5077,7 +5078,7 @@ impl Canvas {
 	/// surface), one extraction pass with mirrored margins, the filter chain
 	/// once over the atlas, the result kept as the group's backdrop atlas.
 	/// The passes land in the batch's placeholder segment.
-	fn flush_backdrops(&mut self, device: &wgpu::Device, sh: &Shared, surf: &mut Surf) {
+	fn flush_backdrops(&mut self, device: &gpu::Device, sh: &Shared, surf: &mut Surf) {
 		let Some(batch) = surf.batch.take() else {
 			return;
 		};
@@ -5201,7 +5202,7 @@ impl Canvas {
 	/// planning order, i.e. goes straight to the global list).
 	fn apply_filters(
 		&mut self,
-		device: &wgpu::Device,
+		device: &gpu::Device,
 		sh: &Shared,
 		scale: f32,
 		input: Tex,
@@ -5321,7 +5322,7 @@ impl Canvas {
 	fn minify(
 		&mut self,
 		sh: &Shared,
-		device: &wgpu::Device,
+		device: &gpu::Device,
 		src: Tex,
 		ext: [u32; 2],
 		target: f32,
@@ -5348,7 +5349,7 @@ impl Canvas {
 	fn filter_op(
 		&mut self,
 		sh: &Shared,
-		device: &wgpu::Device,
+		device: &gpu::Device,
 		ext: [u32; 2],
 		p: FParams,
 		src: Tex,
@@ -5368,7 +5369,7 @@ impl Canvas {
 	fn custom_filter(
 		&mut self,
 		sh: &Shared,
-		device: &wgpu::Device,
+		device: &gpu::Device,
 		custom: &CustomPass<'_>,
 		scale: f32,
 		src: Tex,
@@ -5442,7 +5443,7 @@ impl Canvas {
 	fn color_matrix(
 		&mut self,
 		sh: &Shared,
-		device: &wgpu::Device,
+		device: &gpu::Device,
 		src: Tex,
 		ext: [u32; 2],
 		rows: [[f32; 5]; 4],
@@ -5509,7 +5510,7 @@ impl Canvas {
 	fn blur(
 		&mut self,
 		sh: &Shared,
-		device: &wgpu::Device,
+		device: &gpu::Device,
 		src: Tex,
 		ext: [u32; 2],
 		sigma: f32,
@@ -5596,7 +5597,7 @@ impl Canvas {
 	fn fold_downsample(
 		&mut self,
 		sh: &Shared,
-		device: &wgpu::Device,
+		device: &gpu::Device,
 		src: Tex,
 		ext: [u32; 2],
 		sigma: f32,
@@ -5644,7 +5645,7 @@ impl Canvas {
 	fn drop_shadow(
 		&mut self,
 		sh: &Shared,
-		device: &wgpu::Device,
+		device: &gpu::Device,
 		src: Tex,
 		ext: [u32; 2],
 		offset: [f32; 2],

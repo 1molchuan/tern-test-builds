@@ -25,11 +25,11 @@ stencil-mesh.workspace = true
 stencil-thread.workspace = true
 stencil-ui.workspace = true
 tracing.workspace = true
-wgpu.workspace = true
 
 [dev-dependencies]
 jiff.workspace = true
-naga.workspace = true
+# `tests/gles.rs` translates the model shaders to GLSL on any host.
+naga = { workspace = true, features = ["glsl-out"] }
 png.workspace = true
 stencil-markdown.workspace = true
 stencil-fonts-symbols.workspace = true

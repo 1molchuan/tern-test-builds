@@ -8,7 +8,7 @@
 //! turntable's axis to its own up instead, so its home pose is exact and
 //! orbiting keeps its up on screen.
 //!
-//! Right-handed, Y up, glam matrices, wgpu clip space (z in 0..=1). Zoom is
+//! Right-handed, Y up, glam matrices, clip space with z in 0..=1. Zoom is
 //! relative to the home distance: fitted to the bounds through the narrower
 //! field of view, so a resize keeps the model framed, or the file's own
 //! [`Viewpoint`] (its field of view spans the narrower axis, like a VRML
@@ -363,7 +363,7 @@ impl Depth {
 pub struct Matrices {
 	/// Object → eye space (rigid): lighting is computed there.
 	pub view: Mat4,
-	/// Object → clip space (wgpu: z in 0..=1).
+	/// Object → clip space (z in 0..=1).
 	pub clip: Mat4,
 }
 

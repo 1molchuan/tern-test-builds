@@ -78,32 +78,14 @@ pub fn open_gpu(choice: fn() -> GpuChoice) -> std::io::Result<GpuOpening> {
 
 /// Starts the app's main window, delivering the launch's open requests
 /// `opens` once it attached; never returns. The window waits for `gpu` only
-/// when it attaches, except on Windows: a window with a material has no
-/// redirection surface, which only Direct3D 12's swapchains draw in
-/// ([`Gpu::direct_composition`]), so the device opens first and a window on
-/// the Vulkan or OpenGL fallback goes without its material.
+/// when it attaches, so the platform launches while the device opens.
 pub fn run<A: App>(app: Box<A>, gpu: GpuOpening, opens: Vec<Event>) -> ! {
 	let options = A::window();
-	#[cfg(windows)]
-	let (gpu, options) = {
-		let gpu = opened::<A>(gpu);
-		let material = options.material.filter(|_| gpu.direct_composition());
-		(gpu, WindowOptions { material, ..options })
-	};
 	stencil_platform::run(options.clone(), Launch::<A> {
 		pending: Some((app, gpu, options, opens)),
 		window:  None,
 	})
 }
-
-/// The main window's GPU device until the window attaches: still opening on
-/// its worker thread, joined on attach so the platform launches meanwhile.
-#[cfg(not(windows))]
-type Device = GpuOpening;
-/// The main window's GPU device until the window attaches: open already,
-/// since its backend decides the window's style ([`run`]).
-#[cfg(windows)]
-type Device = Gpu;
 
 /// The device `opening` opened, waiting for it; alerts and exits the process
 /// when there is none.
@@ -124,12 +106,13 @@ fn opened<A: App>(opening: GpuOpening) -> Gpu {
 }
 
 /// The main window before and after it attaches: until then the booted
-/// app, its GPU device, the window's options and the launch's open
+/// app, its GPU device (still opening on its worker thread, joined on
+/// attach), the window's options and the launch's open
 /// requests; from then on the [`DocWindow`] every callback goes to (the
 /// platform drops events and resizes before attaching).
 struct Launch<A: App> {
 	/// What the window is built from once it attaches.
-	pending: Option<(Box<A>, Device, WindowOptions, Vec<Event>)>,
+	pending: Option<(Box<A>, GpuOpening, WindowOptions, Vec<Event>)>,
 	/// The window, once attached.
 	window:  Option<DocWindow<A>>,
 }
@@ -139,7 +122,6 @@ impl<A: App> stencil_platform::App for Launch<A> {
 		let Some((app, gpu, options, opens)) = self.pending.take() else {
 			return;
 		};
-		#[cfg(not(windows))]
 		let gpu = opened::<A>(gpu);
 		tracing::info!(app = A::NAME, "window opening");
 		let _span = tracing::debug_span!("window_attach").entered();

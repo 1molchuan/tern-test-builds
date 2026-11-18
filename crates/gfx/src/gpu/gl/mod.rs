@@ -1,0 +1,182 @@
+//! OpenGL through EGL, on Linux and Android: desktop OpenGL 4.3 core where
+//! EGL offers it, else OpenGL ES 3.1 (`STENCIL_GL=es` asks for ES even
+//! where desktop OpenGL is offered, to test that path).
+//!
+//! # Shape
+//!
+//! A GL context is current on one thread at a time, and the renderer
+//! creates, writes and records on many. So the device owns a thread of its
+//! own ([`worker`]) on which its context is always current: creations,
+//! writes, submissions and presents reach it as messages in the order they
+//! were made, so no thread ever takes the context, nothing waits with a
+//! deadline, and the context never moves between threads. A handle is made
+//! at once and its GL name filled in as the thread makes the object, before
+//! any later work could name it. A recorder ([`commands`]) is a compact
+//! list of commands, replayed by that thread at submission ([`replay`]).
+//! Only calls whose answer the GL makes wait for the thread: pipelines
+//! (compiled before they return), readback, waits and a surface's setup.
+//! And a submission that presents waits while more than its surface's
+//! latency of earlier presents are still to be swapped, so no more than
+//! `latency + 1` frames of a window are ever queued ([`surface`]).
+//!
+//! # Conventions
+//!
+//! GL's window origin is bottom-left and its clip depth -1..1; the
+//! renderer's are top-left and 0..1. The shaders flip clip space and
+//! stretch its depth (naga's `ADJUST_COORDINATE_SPACE`), so row 0 of every
+//! texture is its top row as the renderer sees it: texel writes, viewports,
+//! scissors, `@builtin(position)` and readback all take the renderer's
+//! coordinates as they are, front faces wind clockwise in GL's terms, and
+//! only presenting flips: the frame is blitted into the window upside down
+//! ([`surface`]).
+//!
+//! # Streams
+//!
+//! A stream write fills memory of the stream's own, which the device's
+//! thread hands to `glBufferData`: the storage submitted work reads is
+//! orphaned (the driver renames it rather than wait) and the bytes copied
+//! once into fresh storage. On Mesa and on mobile drivers that is the
+//! renaming path they optimize, without the fences and ring a persistently
+//! mapped buffer needs and the stalls an unsynchronized `glBufferSubData`
+//! into busy storage causes.
+
+mod commands;
+mod conv;
+mod device;
+mod egl;
+mod info;
+mod replay;
+mod resources;
+mod surface;
+mod translate;
+mod watch;
+mod worker;
+
+use std::sync::Arc;
+
+pub use self::resources::{
+	GlBindings, GlBuffer, GlLayout, GlPipeline, GlSampler, GlShader, GlStopwatch, GlStream,
+	GlTexture,
+};
+use self::{
+	commands::GlCommands,
+	device::GlDevice,
+	egl::Egl,
+	info::Version,
+	surface::{GlDrawable, GlSurface},
+};
+use super::{
+	backend::{Adapter, Backend, Wait},
+	faults::Faults,
+	types::{AdapterInfo, Error, Handles, InstanceDesc},
+};
+
+/// OpenGL and OpenGL ES through EGL.
+#[derive(Clone, Copy, Debug)]
+pub struct Gl;
+
+impl Handles for Gl {
+	type Buffer = GlBuffer;
+	type Layout = GlLayout;
+	type Sampler = GlSampler;
+	type Shader = GlShader;
+	type Stopwatch = GlStopwatch;
+	type Stream = GlStream;
+	type Texture = GlTexture;
+}
+
+impl Backend for Gl {
+	type Adapter = GlAdapter;
+	type Bindings = GlBindings;
+	type Commands = GlCommands;
+	type Device = GlDevice;
+	type Drawable = GlDrawable;
+	type Pipeline = GlPipeline;
+	type Surface = GlSurface;
+
+	/// The EGL display of `desc`'s window system, when it offers a context
+	/// the renderer runs on.
+	fn adapters(desc: InstanceDesc) -> Wait<'static, Vec<GlAdapter>> {
+		Box::pin(async move { GlAdapter::probe(&desc).into_iter().collect() })
+	}
+}
+
+/// An EGL display with a context the renderer runs on.
+#[derive(Debug)]
+pub struct GlAdapter {
+	info: AdapterInfo,
+	egl:  Arc<Egl>,
+}
+
+impl GlAdapter {
+	/// The adapter of `desc`'s display; `None` (logged) where EGL or a
+	/// context the renderer runs on is missing.
+	fn probe(desc: &InstanceDesc) -> Option<Self> {
+		let es = std::env::var("STENCIL_GL").is_ok_and(|api| api.eq_ignore_ascii_case("es"));
+		let (egl, current) = Egl::open(*desc, es)
+			.inspect_err(|e| tracing::debug!(error = %e, "no OpenGL adapter"))
+			.ok()?;
+		// SAFETY: `current` is current on this thread, and EGL hands out
+		// its GL entry points by name.
+		let info = unsafe {
+			use glow::HasContext as _;
+			let gl = glow::Context::from_loader_function_cstr(|name| egl.proc_address(name));
+			let vendor = gl.get_parameter_string(glow::VENDOR);
+			let renderer = gl.get_parameter_string(glow::RENDERER);
+			let version = gl.get_parameter_string(glow::VERSION);
+			let parsed = Version::parse(&version).filter(|v| v.runs_renderer());
+			// Storage arrays: three in the vertex stage and four in the
+			// fragment stage of the main pipelines, four in a program
+			// (OpenGL ES 3.1 guarantees the vertex stage none).
+			let storage = [
+				gl.get_parameter_i32(glow::MAX_VERTEX_SHADER_STORAGE_BLOCKS) + 1,
+				gl.get_parameter_i32(glow::MAX_FRAGMENT_SHADER_STORAGE_BLOCKS),
+				gl.get_parameter_i32(glow::MAX_COMBINED_SHADER_STORAGE_BLOCKS),
+				gl.get_parameter_i32(glow::MAX_SHADER_STORAGE_BUFFER_BINDINGS),
+			]
+			.into_iter()
+			.min()
+			.unwrap_or(0);
+			match parsed {
+				Some(parsed) if storage >= 4 => {
+					Some(info::adapter(&vendor, &renderer, &version, parsed.es))
+				},
+				_ => {
+					tracing::debug!(%renderer, %version, storage, "the OpenGL context cannot run the renderer");
+					None
+				},
+			}
+		};
+		drop(current);
+		Some(Self { info: info?, egl })
+	}
+}
+
+impl Adapter<Gl> for GlAdapter {
+	fn info(&self) -> &AdapterInfo {
+		&self.info
+	}
+
+	fn open(&self, faults: Arc<Faults>) -> Wait<'_, Result<GlDevice, Error>> {
+		let egl = Arc::clone(&self.egl);
+		Box::pin(async move {
+			let (tx, rx) = flume::unbounded();
+			let (ready, answer) = flume::bounded(1);
+			let thread_egl = Arc::clone(&egl);
+			let thread = stencil_thread::Builder::new("gl device", stencil_thread::Qos::Interactive)
+				.spawn(move || worker::run(thread_egl, rx, faults, ready))
+				.map_err(|e| Error::Device(format!("no thread for the OpenGL device: {e}")))?;
+			match answer.recv() {
+				Ok(Ok(shared)) => Ok(GlDevice { tx, shared, egl, thread: Some(thread) }),
+				Ok(Err(e)) => {
+					let _ = thread.join();
+					Err(e)
+				},
+				Err(_) => {
+					let _ = thread.join();
+					Err(Error::Device("the OpenGL device's thread stopped".to_owned()))
+				},
+			}
+		})
+	}
+}

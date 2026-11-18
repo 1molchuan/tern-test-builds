@@ -1,15 +1,14 @@
 [package]
 name = "stencil-gfx"
-description = "wgpu renderer and compositor: primitives, glyph atlas, layers, effects, backdrop filters, offscreen targets and readback."
+description = "Renderer and compositor on its own GPU layer over the system's graphics API: primitives, glyph atlas, layers, effects, backdrop filters, offscreen targets and readback."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 authors.workspace = true
 
-# `glam`, `usvg` and `wgpu` are public dependencies, re-exported from
-# `lib.rs`; tiny-skia and resvg stay private.
+# `glam` and `usvg` are public dependencies, re-exported from `lib.rs`;
+# tiny-skia and resvg stay private.
 [dependencies]
-flume.workspace = true
 bytemuck.workspace = true
 glam.workspace = true
 parking_lot.workspace = true
@@ -23,40 +22,106 @@ tiny-skia.workspace = true
 tracing.workspace = true
 usvg.workspace = true
 web-time.workspace = true
-wgpu.workspace = true
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc2-quartz-core.workspace = true
 
-# Whether a GPU is low-power and drives displays (`metal_kind`).
-[target.'cfg(target_os = "macos")'.dependencies]
-objc2-metal.workspace = true
-
-# Vulkan (Mesa's drivers, lavapipe without a GPU) with GL (EGL) as the
-# fallback on Linux and Android; on Windows, Vulkan and GL (WGL) behind DX12
-# where it has no hardware adapter (`fallbacks`).
-[target.'cfg(any(target_os = "linux", target_os = "android", windows))'.dependencies]
-wgpu = { workspace = true, features = ["gles", "vulkan"] }
-
-# Whether the process runs on the interactive desktop (`interactive`).
-[target.'cfg(windows)'.dependencies]
-windows-sys.workspace = true
-
+# naga translates the WGSL shaders for every API but the browser's, which
+# takes WGSL as it is (`gpu::shader`); each target adds its API's writer.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+naga.workspace = true
 pollster.workspace = true
 stencil-thread.workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.naga]
+workspace = true
+features = ["msl-out"]
+
+# The Metal backend (`gpu::metal`): Metal itself, the Objective-C runtime and
+# Foundation it speaks through, completion handlers as blocks, and the drawable
+# size of a `CAMetalLayer` as a `CGSize`.
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.objc2-metal]
+workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.objc2]
+workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.objc2-foundation]
+workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.objc2-core-foundation]
+workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.block2]
+workspace = true
+
+[target.'cfg(windows)'.dependencies.naga]
+workspace = true
+features = ["hlsl-out"]
+
+# The Direct3D 11 backend (`gpu::d3d11`): Direct3D 11, DXGI,
+# DirectComposition and FXC's flags.
+[target.'cfg(windows)'.dependencies.windows]
+workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies.naga]
+workspace = true
+features = ["glsl-out", "spv-out"]
+
+# The Vulkan backend (`gpu::vulkan`): Vulkan itself, its loader opened at run
+# time.
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies.ash]
+workspace = true
+
+# The Vulkan backend: libxcb opened at run time for an X screen's root visual,
+# which Vulkan's presentation-support query of an XCB connection names. The
+# OpenGL backend: libwayland-egl and libxcb (a window's visual) the same way.
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies.libloading]
+workspace = true
+
+# The OpenGL backend (`gpu::gl`): GL entry points, loaded through EGL.
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies.glow]
+workspace = true
+
+# The OpenGL backend: EGL, libEGL opened at run time.
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies.khronos-egl]
+workspace = true
+
+# The OpenGL backend: the channel its device's thread takes work from.
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies.flume]
+workspace = true
+
+# The OpenGL backend: `free` for libxcb's replies.
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies.libc]
+workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-sys.workspace = true
 
+# The WebGPU backend's own bindings (`gpu/webgpu/sys.rs`): `web-sys` has
+# WebGPU only behind the `web_sys_unstable_apis` rustflag.
+[target.'cfg(target_arch = "wasm32")'.dependencies.wasm-bindgen]
+workspace = true
+
+# The WebGPU backend: arrays, typed views of wasm memory, promises.
+[target.'cfg(target_arch = "wasm32")'.dependencies.js-sys]
+workspace = true
+
+# The WebGPU backend: awaiting adapters, devices, device loss and stopwatch
+# readback.
+[target.'cfg(target_arch = "wasm32")'.dependencies.wasm-bindgen-futures]
+workspace = true
+
 [dev-dependencies]
-naga.workspace = true
+# `tests/gles.rs` and `tests/hlsl.rs` translate every shader to GLSL and to
+# Direct3D 11's HLSL on any host.
+naga = { workspace = true, features = ["glsl-out", "hlsl-out"] }
 # `examples/specimen.rs` saves its render as PNG.
 stencil-image.workspace = true
 
 [features]
-# External render nodes (`RenderNode`, `Scene::node`), whose trait exposes
-# wgpu types.
+# External render nodes (`RenderNode`, `Scene::node`), which draw with the
+# GPU layer themselves.
 custom-gpu = []
 # `set_shader_patch`: rewrite WGSL sources at module creation (shader-bench
 # runs edited shader files without rebuilding).

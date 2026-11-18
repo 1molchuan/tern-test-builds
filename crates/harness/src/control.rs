@@ -877,7 +877,6 @@ pub fn gpu_json(
 			"backdrops": m.backdrops,
 			"msaa": m.msaa,
 			"frameData": m.frame_data,
-			"staging": m.staging,
 		})
 	};
 	let memory = renderer.memory(GPU_LARGEST);

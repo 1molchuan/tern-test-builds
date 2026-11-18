@@ -6,9 +6,9 @@
 //! Core Animation shows it, and the one on screen stays until the next one
 //! replaces it. Once all `maximumDrawableCount` drawables are held,
 //! `nextDrawable` blocks the calling thread (the main thread) until one comes
-//! back: up to a second, and without end under wgpu, which turns the layer's
-//! timeout off. Whenever the display takes frames slower than the display link
-//! asks for them, input then queues behind those waits with no CPU in use.
+//! back, for up to a second (the layer's timeout). Whenever the display takes
+//! frames slower than the display link asks for them, input then queues behind
+//! those waits with no CPU in use.
 //! [`MetalLayer::can_present`] says whether a drawable is free.
 //!
 //! A display-link callback often finds every drawable held: the one the

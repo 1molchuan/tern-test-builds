@@ -145,11 +145,13 @@ fn path_inside(winding: i32, evenodd: bool) -> f32 {
 	return select(select(0.0, 1.0, winding != 0), f32(abs(winding) % 2), evenodd);
 }
 
-// The renderer adds this storage binding only when the device has room for
-// four fragment-stage storage buffers. The inline variant needs no binding.
-// PATH_STORE_BINDING
+// Rows of the paths the renderer keeps across frames (its path store); a
+// path encoded for one frame has its rows in `data` instead.
+@group(0) @binding(7) var<storage, read> stored_path_rows: array<vec4f>;
 fn path_row(at: u32, stored: bool) -> vec4f {
-	// PATH_STORE_ROW
+	if stored {
+		return stored_path_rows[at];
+	}
 	return data[at];
 }
 
@@ -220,7 +222,7 @@ fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 	}
 	// The supersample, eight samples (two rows) per pass over the edges:
 	// fewer live accumulators than all sixteen at once. The sample offsets
-	// stay vectors: with a local array of rays here, D3D12 on WARP (FXC)
+	// stay vectors: with a local array of rays here, Direct3D on WARP (FXC)
 	// removed the device.
 	var coverage = 0.0;
 	let xs = (vec4f(0.0, 1.0, 2.0, 3.0) * 0.5 - 0.75) * radius;

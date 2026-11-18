@@ -3,7 +3,10 @@
 //! checkout they show the timing noise floor.
 
 use stencil_color::Rgba;
-use stencil_gfx::{Gpu, Paint, Radii, Rect, Scene, Shadow, wgpu};
+use stencil_gfx::{
+	Gpu, Paint, Radii, Rect, Scene, Shadow,
+	gpu::{self, Format, Load, PassDesc, TextureDesc, Uses},
+};
 
 use crate::harness::{Case, Frame, RawFrame, Stamps, read_texture};
 
@@ -38,50 +41,27 @@ fn cards() -> Scene {
 
 /// One pass clearing a 2048x2048 target.
 struct Clear {
-	target: wgpu::Texture,
+	target: gpu::Texture,
 }
 
 impl Clear {
 	fn new(gpu: &Gpu) -> Box<dyn RawFrame> {
-		let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
-			label:           Some("smoke clear"),
-			size:            wgpu::Extent3d {
-				width:                 2048,
-				height:                2048,
-				depth_or_array_layers: 1,
-			},
-			mip_level_count: 1,
-			sample_count:    1,
-			dimension:       wgpu::TextureDimension::D2,
-			format:          wgpu::TextureFormat::Rgba8Unorm,
-			usage:           wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-			view_formats:    &[],
-		});
+		let target = gpu.device.texture(&TextureDesc::new(
+			"smoke clear",
+			Format::Rgba8,
+			[2048, 2048],
+			Uses::TARGET | Uses::COPY_SRC,
+		));
 		Box::new(Self { target })
 	}
 }
 
 impl RawFrame for Clear {
-	fn encode(&mut self, _: &Gpu, encoder: &mut wgpu::CommandEncoder, stamps: &Stamps) {
-		let view = self
-			.target
-			.create_view(&wgpu::TextureViewDescriptor::default());
-		encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-			label:                    Some("smoke clear"),
-			color_attachments:        &[Some(wgpu::RenderPassColorAttachment {
-				view:           &view,
-				depth_slice:    None,
-				resolve_target: None,
-				ops:            wgpu::Operations {
-					load:  wgpu::LoadOp::Clear(wgpu::Color { r: 0.25, g: 0.5, b: 0.75, a: 1.0 }),
-					store: wgpu::StoreOp::Store,
-				},
-			})],
-			depth_stencil_attachment: None,
-			timestamp_writes:         stamps.only(),
-			occlusion_query_set:      None,
-			multiview_mask:           None,
-		});
+	fn encode(&mut self, _: &Gpu, commands: &mut gpu::Commands, stamps: &Stamps) {
+		drop(commands.pass(&PassDesc {
+			stamp: stamps.only(),
+			..PassDesc::new("smoke clear", &self.target, Load::Clear([0.25, 0.5, 0.75, 1.0]))
+		}));
 	}
 
 	fn readback(&mut self, gpu: &Gpu) -> Frame {

@@ -51,7 +51,7 @@ impl Host {
 	}
 
 	/// The `ANativeWindow*` of the activity's window, for
-	/// `wgpu::SurfaceTargetUnsafe::RawHandle`: valid until
+	/// `stencil_gfx::Surface::from_android_window`: valid until
 	/// [`App::surface_destroyed`](crate::App::surface_destroyed).
 	///
 	/// # Panics

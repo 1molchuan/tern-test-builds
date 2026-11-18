@@ -356,9 +356,6 @@ impl Drop for Told {
 /// named `name` for the control protocol's `target`, on the GPU device of the
 /// process's windows; call from a [`Doc`] hook that has the [`Host`] (macOS,
 /// Linux, Windows).
-///
-/// On Windows a `material` applies only where that device presents through
-/// `DirectComposition`, as for the first window.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub fn open<D: Doc>(
 	host: &mut Host,
@@ -367,9 +364,8 @@ pub fn open<D: Doc>(
 	options: &WindowOptions,
 	name: &'static str,
 ) -> stencil_platform::Window {
-	let (gpu, options) = shared_gpu(options);
-	let window = DocWindow::new(gpu, Box::new(doc), extensions, &options).named(name);
-	host.open_window(options, window)
+	let window = DocWindow::new(shared_gpu(), Box::new(doc), extensions, options).named(name);
+	host.open_window(options.clone(), window)
 }
 
 /// [`open`] for another window of the app itself (a New Window command): its
@@ -382,27 +378,16 @@ pub fn open_app<A: crate::App>(
 	options: &WindowOptions,
 	name: &'static str,
 ) -> stencil_platform::Window {
-	let (gpu, options) = shared_gpu(options);
-	let window = DocWindow::app(gpu, Box::new(app), &options).named(name);
-	host.open_window(options, window)
+	let window = DocWindow::app(shared_gpu(), Box::new(app), options).named(name);
+	host.open_window(options.clone(), window)
 }
 
-/// The GPU device of the process's windows, for another one, and `options`
-/// as it draws them: on Windows a `material` applies only where that device
-/// presents through `DirectComposition`.
+/// The GPU device of the process's windows, for another one.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-fn shared_gpu(options: &WindowOptions) -> (Rc<Gpu>, WindowOptions) {
-	let gpu = GPU
+fn shared_gpu() -> Rc<Gpu> {
+	GPU
 		.with_borrow(std::rc::Weak::upgrade)
-		.expect("a window exists");
-	#[cfg(windows)]
-	let options = WindowOptions {
-		material: options.material.filter(|_| gpu.direct_composition()),
-		..options.clone()
-	};
-	#[cfg(not(windows))]
-	let options = options.clone();
-	(gpu, options)
+		.expect("a window exists")
 }
 
 /// The document timeline over app time (ms): `freeze-anims` stops it, an
@@ -1420,7 +1405,7 @@ impl<D: Doc> DocWindow<D> {
 		if web {
 			self.extensions.present(host, now);
 		}
-		let result = match source {
+		let presented = match source {
 			FrameSource::Drawn => self.renderer.present(&self.gpu, surface),
 			FrameSource::Scene { scale, clear } => {
 				let (scene, glyphs) = self.doc.ui().last_frame();
@@ -1430,10 +1415,6 @@ impl<D: Doc> DocWindow<D> {
 					.render_surface(&self.gpu, surface, scene, glyphs, scale, clear)
 			},
 		};
-		let presented = result.unwrap_or_else(|err| {
-			tracing::warn!(error = %err, "frame skipped");
-			Presented::Hidden
-		});
 		// Not on screen: the next frame renders again, changed or not.
 		self.stale = presented != Presented::Shown;
 		// The window is up once its first frame shows.

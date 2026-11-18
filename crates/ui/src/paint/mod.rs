@@ -1758,7 +1758,7 @@ pub(crate) fn capture_in(
 	};
 	let pixel_size =
 		[(capture_bounds.w * scale).round() as u32, (capture_bounds.h * scale).round() as u32];
-	let limit = gpu.device.limits().max_texture_dimension_2d;
+	let limit = gpu.device.caps().max_texture_size;
 	if ![capture_bounds.x, capture_bounds.y, capture_bounds.w, capture_bounds.h]
 		.into_iter()
 		.all(f32::is_finite)

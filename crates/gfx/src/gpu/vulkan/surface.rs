@@ -1,0 +1,693 @@
+//! Surfaces, swapchains and drawables.
+//!
+//! An image is acquired with a semaphore from the swapchain's pool, which
+//! the frame's submission waits on; the submission signals the image's own
+//! present semaphore, which the present waits on (one per image, so an
+//! image acquired again finds its last present done with it). An image
+//! acquired and never presented (a drawable dropped, or one acquired as
+//! the swapchain went out of date) is handed out again by the next acquire
+//! with its semaphore still pending; a swapchain replaced or dropped
+//! submits a wait on such semaphores, unless the device is lost: then they
+//! are leaked, never waited on.
+//!
+//! Android composites a swapchain whose transform differs from the
+//! display's in an extra pass, and reports it suboptimal every frame. The
+//! contract's drawables are in the window's orientation, so the swapchain
+//! keeps the identity transform and such reports are expected, not
+//! outdated (see the report's pre-rotation contract request).
+
+use std::sync::{
+	Arc,
+	atomic::{AtomicBool, Ordering},
+};
+
+use ash::vk;
+use parking_lot::Mutex;
+
+use super::{Vulkan, conv, device::Core, resources::Texture};
+use crate::gpu::{Acquired, Error, Pacing, SurfaceCaps, SurfaceConfig, SurfaceTarget, backend};
+
+/// How long an acquire waits for an image at most.
+const ACQUIRE_TIMEOUT_NS: u64 = 1_000_000_000;
+
+/// A `VkSurfaceKHR`, destroyed after every swapchain of it.
+pub struct SurfaceHandle {
+	core: Arc<Core>,
+	raw:  vk::SurfaceKHR,
+}
+
+impl std::fmt::Debug for SurfaceHandle {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("SurfaceHandle")
+			.field("raw", &self.raw)
+			.finish_non_exhaustive()
+	}
+}
+
+impl Drop for SurfaceHandle {
+	fn drop(&mut self) {
+		if let Some(loader) = &self.core.instance.surface {
+			// SAFETY: every swapchain of the surface held it and is gone.
+			unsafe { loader.destroy_surface(self.raw, None) };
+		}
+	}
+}
+
+impl SurfaceHandle {
+	/// The surface's current transform.
+	fn transform(&self) -> Option<vk::SurfaceTransformFlagsKHR> {
+		let loader = self.core.instance.surface.as_ref()?;
+		// SAFETY: the surface and physical device are live.
+		unsafe { loader.get_physical_device_surface_capabilities(self.core.physical, self.raw) }
+			.ok()
+			.map(|capabilities| capabilities.current_transform)
+	}
+}
+
+/// A `VkSwapchainKHR`, destroyed after its images' views.
+pub struct SwapHandle {
+	core:    Arc<Core>,
+	raw:     vk::SwapchainKHR,
+	surface: Arc<SurfaceHandle>,
+}
+
+impl std::fmt::Debug for SwapHandle {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("SwapHandle")
+			.field("raw", &self.raw)
+			.finish_non_exhaustive()
+	}
+}
+
+impl Drop for SwapHandle {
+	fn drop(&mut self) {
+		// Presents of its images are queue operations no fence tells of.
+		self.core.queue_idle();
+		if let Some(loader) = &self.core.swapchain {
+			// SAFETY: every image view and submission of it is gone.
+			unsafe { loader.destroy_swapchain(self.raw, None) };
+		}
+	}
+}
+
+/// What acquiring and presenting share of a swapchain.
+#[derive(Debug, Default)]
+struct SwapState {
+	/// Acquire semaphores free for the next acquire.
+	free:     Vec<vk::Semaphore>,
+	/// Every acquire semaphore made.
+	all:      Vec<vk::Semaphore>,
+	/// Images acquired and not presented, with their pending semaphores.
+	held:     Vec<(u32, vk::Semaphore)>,
+	/// The swapchain no longer matches its window.
+	outdated: bool,
+	/// The system took the surface away.
+	lost:     bool,
+	/// The display's transform differs from the swapchain's: suboptimal
+	/// reports are expected.
+	rotated:  bool,
+}
+
+/// A configured swapchain: its images and semaphores.
+pub struct Swapchain {
+	core:      Arc<Core>,
+	handle:    Arc<SwapHandle>,
+	images:    Vec<Texture>,
+	/// Per image: the semaphore its present waits on.
+	present:   Vec<vk::Semaphore>,
+	/// Per image: no pass used it yet, so it is in `UNDEFINED`.
+	fresh:     Vec<AtomicBool>,
+	/// The transform the swapchain was made with.
+	transform: vk::SurfaceTransformFlagsKHR,
+	state:     Mutex<SwapState>,
+}
+
+impl std::fmt::Debug for Swapchain {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Swapchain")
+			.field("images", &self.images.len())
+			.finish_non_exhaustive()
+	}
+}
+
+impl Drop for Swapchain {
+	fn drop(&mut self) {
+		let state = self.state.get_mut();
+		if self.core.lost() {
+			// Semaphores of images never presented may never be signaled:
+			// leak them rather than wait.
+			let pending: Vec<vk::Semaphore> =
+				state.held.iter().map(|(_, semaphore)| *semaphore).collect();
+			state.all.retain(|semaphore| !pending.contains(semaphore));
+		} else {
+			self.core.queue_idle();
+		}
+		// SAFETY: every submission that used the semaphores ran (each held the
+		// swapchain), and the queue is idle.
+		unsafe {
+			for &semaphore in state.all.iter().chain(&self.present) {
+				self.core.raw.destroy_semaphore(semaphore, None);
+			}
+		}
+	}
+}
+
+impl Swapchain {
+	/// Takes back an acquire semaphore whose wait ran.
+	pub fn release(&self, semaphore: vk::Semaphore) {
+		self.state.lock().free.push(semaphore);
+	}
+
+	/// Whether no submission the queue accepted used image `index` yet: it
+	/// is still in `UNDEFINED`.
+	pub fn fresh(&self, index: u32) -> bool {
+		self
+			.fresh
+			.get(index as usize)
+			.is_some_and(|fresh| fresh.load(Ordering::Acquire))
+	}
+
+	/// Notes that the queue accepted a submission that leaves image `index`
+	/// presentable.
+	pub fn used(&self, index: u32) {
+		if let Some(fresh) = self.fresh.get(index as usize) {
+			fresh.store(false, Ordering::Release);
+		}
+	}
+
+	/// The semaphore image `index`'s present waits on.
+	pub fn present_semaphore(&self, index: u32) -> vk::Semaphore {
+		self.present[index as usize]
+	}
+
+	/// Whether a suboptimal report only means the display turned: the
+	/// swapchain is as large as before, rotated by the compositor.
+	fn turned(&self, state: &mut SwapState) -> bool {
+		if !state.rotated {
+			state.rotated = self
+				.handle
+				.surface
+				.transform()
+				.is_some_and(|current| current != self.transform);
+		}
+		state.rotated
+	}
+
+	/// Presents image `index` on `queue` (held by the caller).
+	pub fn present(&self, core: &Core, queue: vk::Queue, index: u32) {
+		let Some(loader) = &core.swapchain else {
+			return;
+		};
+		let waits = [self.present[index as usize]];
+		let swapchains = [self.handle.raw];
+		let indices = [index];
+		let info = vk::PresentInfoKHR::default()
+			.wait_semaphores(&waits)
+			.swapchains(&swapchains)
+			.image_indices(&indices);
+		// SAFETY: the image was acquired and its present semaphore is
+		// signaled by the submission just made; the queue is the caller's.
+		let presented = unsafe { loader.queue_present(queue, &info) };
+		let mut state = self.state.lock();
+		match presented {
+			Ok(false) => {},
+			Ok(true) => {
+				if !self.turned(&mut state) {
+					state.outdated = true;
+				}
+			},
+			Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => state.outdated = true,
+			Err(vk::Result::ERROR_SURFACE_LOST_KHR) => state.lost = true,
+			Err(e) => {
+				drop(state);
+				core.faults.raise(core.error("presenting", e));
+			},
+		}
+	}
+
+	/// The pending semaphores of images acquired and never presented, for
+	/// [`Core::consume`] to wait on; none once the device is lost (they stay
+	/// held, and are leaked as the swapchain goes).
+	fn take_held(&self) -> Vec<vk::Semaphore> {
+		if self.core.lost() {
+			return Vec::new();
+		}
+		self
+			.state
+			.lock()
+			.held
+			.drain(..)
+			.map(|(_, semaphore)| semaphore)
+			.collect()
+	}
+}
+
+/// What a submission takes of a drawable to present it.
+pub struct Presented {
+	/// The swapchain.
+	pub swapchain: Arc<Swapchain>,
+	/// The image's index.
+	pub index:     u32,
+	/// The semaphore its acquire signals.
+	pub acquire:   vk::Semaphore,
+	/// The image.
+	pub texture:   Texture,
+}
+
+/// One frame of a surface.
+pub struct Drawable {
+	texture: Texture,
+	/// The swapchain, image index and acquire semaphore; taken by the
+	/// submission that presents it.
+	image:   Option<(Arc<Swapchain>, u32, vk::Semaphore)>,
+}
+
+impl std::fmt::Debug for Drawable {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Drawable")
+			.field("texture", &self.texture)
+			.finish_non_exhaustive()
+	}
+}
+
+impl Drop for Drawable {
+	fn drop(&mut self) {
+		// Unpresented, the image goes back to its swapchain for the next
+		// acquire, its semaphore still pending.
+		if let Some((swapchain, index, semaphore)) = self.image.take() {
+			swapchain.state.lock().held.push((index, semaphore));
+		}
+	}
+}
+
+impl Drawable {
+	/// The swapchain, image index and acquire semaphore, while the drawable
+	/// still owns them (a drop gives them back to the swapchain).
+	pub fn image(&self) -> Option<(&Arc<Swapchain>, u32, vk::Semaphore)> {
+		self
+			.image
+			.as_ref()
+			.map(|(swapchain, index, acquire)| (swapchain, *index, *acquire))
+	}
+
+	/// The swapchain image.
+	pub fn raw_image(&self) -> vk::Image {
+		self.texture.0.image
+	}
+
+	/// The parts a submission presents, which the drawable no longer gives
+	/// back as it drops: taken only once the queue accepted the submission
+	/// that waits on its acquire semaphore.
+	pub fn into_parts(mut self) -> Option<Presented> {
+		let (swapchain, index, acquire) = self.image.take()?;
+		Some(Presented { swapchain, index, acquire, texture: self.texture.clone() })
+	}
+}
+
+impl backend::Drawable<Vulkan> for Drawable {
+	fn texture(&self) -> Texture {
+		self.texture.clone()
+	}
+}
+
+/// A window's presentation target.
+pub struct Surface {
+	core:      Arc<Core>,
+	handle:    Arc<SurfaceHandle>,
+	swapchain: Option<Arc<Swapchain>>,
+}
+
+impl std::fmt::Debug for Surface {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Surface")
+			.field("handle", &self.handle)
+			.finish_non_exhaustive()
+	}
+}
+
+impl Drop for Surface {
+	fn drop(&mut self) {
+		if let Some(swapchain) = self.swapchain.take() {
+			let held = swapchain.take_held();
+			self.core.consume(&swapchain, held);
+		}
+	}
+}
+
+/// A surface presenting to `target`.
+///
+/// # Safety
+/// `target` names a live native object that outlives the surface.
+pub unsafe fn surface(core: &Arc<Core>, target: SurfaceTarget) -> Result<Surface, Error> {
+	let instance = &core.instance;
+	let unsupported = || Error::CreateSurface("the Vulkan driver has no surface for it".to_owned());
+	let raw = match target {
+		#[cfg(target_os = "linux")]
+		SurfaceTarget::Wayland { display, surface } => {
+			let loader = instance.wayland.as_ref().ok_or_else(unsupported)?;
+			let info = vk::WaylandSurfaceCreateInfoKHR::default()
+				.display(display.as_ptr())
+				.surface(surface.as_ptr());
+			// SAFETY: the caller keeps the display and surface alive.
+			unsafe { loader.create_wayland_surface(&info, None) }
+		},
+		#[cfg(target_os = "linux")]
+		SurfaceTarget::Xcb { connection, window, .. } => {
+			let loader = instance.xcb.as_ref().ok_or_else(unsupported)?;
+			let info = vk::XcbSurfaceCreateInfoKHR::default()
+				.connection(connection.as_ptr())
+				.window(window.get());
+			// SAFETY: the caller keeps the connection and window alive.
+			unsafe { loader.create_xcb_surface(&info, None) }
+		},
+		#[cfg(target_os = "android")]
+		SurfaceTarget::Window(window) => {
+			let loader = instance.android.as_ref().ok_or_else(unsupported)?;
+			let info = vk::AndroidSurfaceCreateInfoKHR::default().window(window.as_ptr());
+			// SAFETY: the caller keeps the window alive.
+			unsafe { loader.create_android_surface(&info, None) }
+		},
+	}
+	.map_err(|e| Error::CreateSurface(format!("vkCreate*SurfaceKHR: {e}")))?;
+	let handle = Arc::new(SurfaceHandle { core: Arc::clone(core), raw });
+	let loader = instance.surface.as_ref().ok_or_else(unsupported)?;
+	// SAFETY: the surface and physical device are live.
+	let supported =
+		unsafe { loader.get_physical_device_surface_support(core.physical, core.family, raw) };
+	if !matches!(supported, Ok(true)) || core.swapchain.is_none() {
+		return Err(Error::CreateSurface("the device's queue cannot present to it".to_owned()));
+	}
+	Ok(Surface { core: Arc::clone(core), handle, swapchain: None })
+}
+
+/// The contract's pacing of a present mode.
+const fn pacing(mode: vk::PresentModeKHR) -> Option<Pacing> {
+	match mode {
+		vk::PresentModeKHR::FIFO => Some(Pacing::Fifo),
+		vk::PresentModeKHR::MAILBOX => Some(Pacing::Mailbox),
+		vk::PresentModeKHR::IMMEDIATE => Some(Pacing::Immediate),
+		_ => None,
+	}
+}
+
+/// The swapchain image count for `latency` frames waiting to be shown,
+/// within the surface's `min` and `max` (0: no maximum).
+pub fn image_count(latency: u32, min: u32, max: u32) -> u32 {
+	let count = (latency + 1).max(min);
+	if max == 0 { count } else { count.min(max) }
+}
+
+/// The composite alpha mode for an `opaque` swapchain (else premultiplied)
+/// among `supported`.
+pub fn composite_alpha(
+	opaque: bool,
+	supported: vk::CompositeAlphaFlagsKHR,
+) -> vk::CompositeAlphaFlagsKHR {
+	use vk::CompositeAlphaFlagsKHR as A;
+	let order = if opaque {
+		[A::OPAQUE, A::INHERIT, A::PRE_MULTIPLIED, A::POST_MULTIPLIED]
+	} else {
+		[A::PRE_MULTIPLIED, A::INHERIT, A::OPAQUE, A::POST_MULTIPLIED]
+	};
+	order
+		.into_iter()
+		.find(|&mode| supported.contains(mode))
+		.unwrap_or(A::OPAQUE)
+}
+
+impl Surface {
+	/// A semaphore for an acquire.
+	fn semaphore(&self, state: &mut SwapState) -> Result<vk::Semaphore, vk::Result> {
+		if let Some(semaphore) = state.free.pop() {
+			return Ok(semaphore);
+		}
+		// SAFETY: the device is live.
+		let semaphore = unsafe {
+			self
+				.core
+				.raw
+				.create_semaphore(&vk::SemaphoreCreateInfo::default(), None)
+		}?;
+		state.all.push(semaphore);
+		Ok(semaphore)
+	}
+
+	/// The drawable of `swapchain`'s image `index`.
+	fn drawable(swapchain: &Arc<Swapchain>, index: u32, semaphore: vk::Semaphore) -> Drawable {
+		Drawable {
+			texture: swapchain.images[index as usize].clone(),
+			image:   Some((Arc::clone(swapchain), index, semaphore)),
+		}
+	}
+}
+
+impl backend::Surface<Vulkan> for Surface {
+	fn caps(&self) -> SurfaceCaps {
+		let empty = SurfaceCaps {
+			formats:     Vec::new(),
+			pacings:     vec![Pacing::Fifo],
+			translucent: false,
+		};
+		let Some(loader) = &self.core.instance.surface else {
+			return empty;
+		};
+		let (physical, raw) = (self.core.physical, self.handle.raw);
+		// SAFETY: the surface and physical device are live.
+		let (formats, modes, capabilities) = unsafe {
+			(
+				loader.get_physical_device_surface_formats(physical, raw),
+				loader.get_physical_device_surface_present_modes(physical, raw),
+				loader.get_physical_device_surface_capabilities(physical, raw),
+			)
+		};
+		let mut caps = empty;
+		for format in formats.unwrap_or_default() {
+			if format.color_space == vk::ColorSpaceKHR::SRGB_NONLINEAR
+				&& let Some(format) = conv::surface_format(format.format)
+				&& !caps.formats.contains(&format)
+			{
+				caps.formats.push(format);
+			}
+		}
+		for mode in modes.unwrap_or_default() {
+			if let Some(pacing) = pacing(mode)
+				&& !caps.pacings.contains(&pacing)
+			{
+				caps.pacings.push(pacing);
+			}
+		}
+		caps.translucent = capabilities.is_ok_and(|capabilities| {
+			capabilities
+				.supported_composite_alpha
+				.contains(vk::CompositeAlphaFlagsKHR::PRE_MULTIPLIED)
+		});
+		caps
+	}
+
+	fn configure(&mut self, config: &SurfaceConfig) -> Result<(), Error> {
+		let core = Arc::clone(&self.core);
+		if core.lost() {
+			return Err(Core::gone("configure"));
+		}
+		let (Some(surfaces), Some(swapchains)) = (&core.instance.surface, &core.swapchain) else {
+			return Err(Error::Gpu("the device does not present".to_owned()));
+		};
+		// SAFETY: the surface and physical device are live.
+		let capabilities = unsafe {
+			surfaces.get_physical_device_surface_capabilities(core.physical, self.handle.raw)
+		}
+		.map_err(|e| core.error("surface capabilities", e))?;
+		let format = conv::format(config.format, vk::Format::UNDEFINED);
+		let mode = match config.pacing {
+			Pacing::Fifo => vk::PresentModeKHR::FIFO,
+			Pacing::Mailbox => vk::PresentModeKHR::MAILBOX,
+			Pacing::Immediate => vk::PresentModeKHR::IMMEDIATE,
+		};
+		let (min, max) = (capabilities.min_image_extent, capabilities.max_image_extent);
+		let extent = vk::Extent2D {
+			width:  config.size[0].clamp(min.width, max.width.max(min.width)),
+			height: config.size[1].clamp(min.height, max.height.max(min.height)),
+		};
+		let transform = if capabilities
+			.supported_transforms
+			.contains(vk::SurfaceTransformFlagsKHR::IDENTITY)
+		{
+			vk::SurfaceTransformFlagsKHR::IDENTITY
+		} else {
+			capabilities.current_transform
+		};
+		let old = self.swapchain.take();
+		let info = vk::SwapchainCreateInfoKHR::default()
+			.surface(self.handle.raw)
+			.min_image_count(image_count(
+				config.latency,
+				capabilities.min_image_count,
+				capabilities.max_image_count,
+			))
+			.image_format(format)
+			.image_color_space(vk::ColorSpaceKHR::SRGB_NONLINEAR)
+			.image_extent(extent)
+			.image_array_layers(1)
+			.image_usage(vk::ImageUsageFlags::COLOR_ATTACHMENT)
+			.image_sharing_mode(vk::SharingMode::EXCLUSIVE)
+			.pre_transform(transform)
+			.composite_alpha(composite_alpha(config.opaque, capabilities.supported_composite_alpha))
+			.present_mode(mode)
+			.clipped(true)
+			.old_swapchain(
+				old.as_ref()
+					.map_or(vk::SwapchainKHR::null(), |old| old.handle.raw),
+			);
+		// SAFETY: `info` names a live surface and, when replacing, its last
+		// swapchain, of which no drawable is out.
+		let created = unsafe { swapchains.create_swapchain(&info, None) };
+		// The old swapchain is retired either way.
+		if let Some(old) = old {
+			let held = old.take_held();
+			core.consume(&old, held);
+		}
+		let raw = created.map_err(|e| core.error("creating a swapchain", e))?;
+		let handle =
+			Arc::new(SwapHandle { core: Arc::clone(&core), raw, surface: Arc::clone(&self.handle) });
+		// SAFETY: the swapchain is live.
+		let images = unsafe { swapchains.get_swapchain_images(raw) }
+			.map_err(|e| core.error("swapchain images", e))?;
+		let size = [extent.width, extent.height];
+		let mut textures = Vec::with_capacity(images.len());
+		let mut present = Vec::with_capacity(images.len());
+		for &image in &images {
+			textures.push(Texture::swapchain(&core, &handle, image, format, size)?);
+			// SAFETY: the device is live.
+			match unsafe {
+				core
+					.raw
+					.create_semaphore(&vk::SemaphoreCreateInfo::default(), None)
+			} {
+				Ok(semaphore) => present.push(semaphore),
+				Err(e) => {
+					for semaphore in present {
+						// SAFETY: nothing used the semaphore.
+						unsafe { core.raw.destroy_semaphore(semaphore, None) };
+					}
+					return Err(core.error("creating a semaphore", e));
+				},
+			}
+		}
+		let state =
+			SwapState { rotated: capabilities.current_transform != transform, ..SwapState::default() };
+		self.swapchain = Some(Arc::new(Swapchain {
+			core: Arc::clone(&core),
+			handle,
+			fresh: images.iter().map(|_| AtomicBool::new(true)).collect(),
+			images: textures,
+			present,
+			transform,
+			state: Mutex::new(state),
+		}));
+		Ok(())
+	}
+
+	fn acquire(&mut self) -> Acquired<Drawable> {
+		let Some(swapchain) = self.swapchain.clone() else {
+			return Acquired::Outdated;
+		};
+		let Some(loader) = &self.core.swapchain else {
+			return Acquired::Lost;
+		};
+		if self.core.lost() {
+			return Acquired::Lost;
+		}
+		let mut state = swapchain.state.lock();
+		if state.lost {
+			return Acquired::Lost;
+		}
+		if state.outdated {
+			return Acquired::Outdated;
+		}
+		if let Some((index, semaphore)) = state.held.pop() {
+			return Acquired::Ready(Self::drawable(&swapchain, index, semaphore));
+		}
+		let semaphore = match self.semaphore(&mut state) {
+			Ok(semaphore) => semaphore,
+			Err(e) => {
+				drop(state);
+				self
+					.core
+					.faults
+					.raise(self.core.error("creating a semaphore", e));
+				return Acquired::Timeout;
+			},
+		};
+		// SAFETY: the swapchain is live, the semaphore unsignaled with nothing
+		// pending; the state lock keeps acquires of the swapchain apart.
+		let acquired = unsafe {
+			loader.acquire_next_image(
+				swapchain.handle.raw,
+				ACQUIRE_TIMEOUT_NS,
+				semaphore,
+				vk::Fence::null(),
+			)
+		};
+		match acquired {
+			Ok((index, false)) => {
+				drop(state);
+				Acquired::Ready(Self::drawable(&swapchain, index, semaphore))
+			},
+			Ok((index, true)) => {
+				if swapchain.turned(&mut state) {
+					drop(state);
+					return Acquired::Ready(Self::drawable(&swapchain, index, semaphore));
+				}
+				state.held.push((index, semaphore));
+				state.outdated = true;
+				Acquired::Outdated
+			},
+			Err(vk::Result::TIMEOUT | vk::Result::NOT_READY) => {
+				state.free.push(semaphore);
+				Acquired::Timeout
+			},
+			Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
+				state.free.push(semaphore);
+				state.outdated = true;
+				Acquired::Outdated
+			},
+			Err(vk::Result::ERROR_SURFACE_LOST_KHR) => {
+				state.free.push(semaphore);
+				state.lost = true;
+				Acquired::Lost
+			},
+			Err(e) => {
+				state.free.push(semaphore);
+				drop(state);
+				self
+					.core
+					.faults
+					.raise(self.core.error("acquiring an image", e));
+				Acquired::Lost
+			},
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use ash::vk::CompositeAlphaFlagsKHR as A;
+
+	use super::{composite_alpha, image_count};
+
+	#[test]
+	fn latency_is_the_images_waiting_beside_the_one_drawn() {
+		assert_eq!(image_count(2, 2, 0), 3);
+		assert_eq!(image_count(1, 3, 8), 3);
+		assert_eq!(image_count(3, 2, 3), 3);
+	}
+
+	#[test]
+	fn translucent_swapchains_composite_premultiplied_where_offered() {
+		assert_eq!(composite_alpha(false, A::OPAQUE | A::PRE_MULTIPLIED), A::PRE_MULTIPLIED);
+		assert_eq!(composite_alpha(true, A::OPAQUE | A::PRE_MULTIPLIED), A::OPAQUE);
+		// Android offers opaque and inherit.
+		assert_eq!(composite_alpha(false, A::OPAQUE | A::INHERIT), A::INHERIT);
+		assert_eq!(composite_alpha(true, A::INHERIT), A::INHERIT);
+	}
+}

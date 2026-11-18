@@ -1,0 +1,1447 @@
+//! The open device: what every resource shares ([`Core`]), submission and
+//! its fences, uploads through staging, and device loss.
+
+use std::{
+	collections::VecDeque,
+	ffi::CString,
+	sync::{
+		Arc,
+		atomic::{AtomicBool, AtomicU64, Ordering},
+	},
+};
+
+use ash::{ext, khr, vk};
+use parking_lot::Mutex;
+use rustc_hash::FxHashMap;
+
+use super::{
+	Vulkan,
+	commands::Commands,
+	conv,
+	instance::{Adapter, Instance},
+	memory::{Allocation, Allocator, Purpose},
+	pass::{self, PassKey, RenderPass},
+	resources::{
+		self, Bindings, Buffer, Framebuffer, Layout, Pipeline, Sampler, Set, SetLayout, Shader,
+		Texture,
+	},
+	stopwatch::{self, Stopwatch, Watch},
+	stream::{self, Stream},
+	surface::{self, Drawable, Surface, Swapchain},
+};
+use crate::gpu::{
+	BufferUses, Caps, Entry, Error, Faults, SamplerDesc, SurfaceTarget, TextureDesc, TextureWrite,
+	backend,
+	types::{Bind, BufferDesc, LayoutDesc, PipelineDesc},
+};
+
+/// Bytes of a staging chunk uploads share.
+const CHUNK: u64 = 1 << 20;
+
+/// Staging chunks kept for reuse.
+const SPARE_CHUNKS: usize = 4;
+
+/// How long [`Core::wait_for`] waits for a fence before it checks again.
+const WAIT_STEP_NS: u64 = 100_000_000;
+
+/// Sets per descriptor pool.
+const POOL_SETS: u32 = 256;
+
+/// Dynamic rendering, core in Vulkan 1.3 or `VK_KHR_dynamic_rendering`.
+pub enum Rendering {
+	/// Vulkan 1.3's.
+	Core,
+	/// The extension's.
+	Khr(khr::dynamic_rendering::Device),
+}
+
+/// A command pool with its one primary command buffer.
+#[derive(Debug)]
+pub struct Recorder {
+	/// The pool, reset whole before the buffer records again.
+	pub pool: vk::CommandPool,
+	/// The command buffer.
+	pub cb:   vk::CommandBuffer,
+}
+
+/// What submitted work names, held until the GPU ran it.
+#[derive(Debug)]
+#[allow(dead_code, reason = "held until the GPU ran the work that names it, never read")]
+pub enum Keep {
+	/// A texture.
+	Texture(Texture),
+	/// A buffer.
+	Buffer(Buffer),
+	/// A pipeline.
+	Pipeline(Pipeline),
+	/// Bindings and what they hold.
+	Bindings(Bindings),
+	/// A descriptor set that follows a stream.
+	Set(Arc<Set>),
+	/// A framebuffer.
+	Framebuffer(Arc<Framebuffer>),
+	/// A stopwatch's query pool.
+	Watch(Arc<Watch>),
+}
+
+/// A host-visible buffer staging uploads.
+#[derive(Debug)]
+pub struct Staging {
+	buffer:     vk::Buffer,
+	allocation: Allocation,
+	size:       u64,
+	/// Bytes used so far.
+	cursor:     u64,
+}
+
+/// Uploads (texture and buffer writes, first layouts) recorded for the next
+/// submission, which runs them before its recorders.
+#[derive(Debug, Default)]
+pub struct Uploads {
+	recorder: Option<Recorder>,
+	keep:     Vec<Keep>,
+	/// Chunks this batch's copies read.
+	used:     Vec<Staging>,
+	current:  Option<Staging>,
+	spare:    Vec<Staging>,
+	/// The texture left in `TRANSFER_DST_OPTIMAL` by the last write, while
+	/// writes into it follow one another.
+	open:     Option<Texture>,
+}
+
+/// One submission the GPU has yet to finish.
+#[derive(Debug)]
+struct Flight {
+	serial:    u64,
+	fence:     vk::Fence,
+	recorders: Vec<Recorder>,
+	keep:      Vec<Keep>,
+	staging:   Vec<Staging>,
+	/// Acquire semaphores it waited on, free again once it ran.
+	acquired:  Vec<(Arc<Swapchain>, vk::Semaphore)>,
+}
+
+/// Submissions in flight, oldest first, and fences free for the next.
+#[derive(Debug, Default)]
+struct Flights {
+	queue:  VecDeque<Flight>,
+	fences: Vec<vk::Fence>,
+}
+
+/// Descriptor pools; the last has room, as far as anyone knows.
+#[derive(Debug, Default)]
+pub struct DescriptorPools {
+	pools: Vec<vk::DescriptorPool>,
+}
+
+/// Limits the backend works within.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+	/// What buffer binding offsets and stream regions are multiples of.
+	pub buffer_align:      u64,
+	/// Most dynamic uniform buffers of a pipeline layout.
+	pub dynamic_uniforms:  u32,
+	/// Most dynamic storage buffers of a pipeline layout.
+	pub dynamic_storage:   u32,
+	/// Nanoseconds per timestamp tick.
+	pub timestamp_period:  f64,
+	/// The bits of a timestamp that count.
+	pub timestamp_mask:    u64,
+	/// Largest uniform buffer binding.
+	pub max_uniform_range: u64,
+}
+
+/// What every resource of a device shares.
+pub struct Core {
+	/// The instance.
+	pub instance:        Arc<Instance>,
+	/// The physical device.
+	pub physical:        vk::PhysicalDevice,
+	/// The device.
+	pub raw:             ash::Device,
+	/// The queue family of the one queue.
+	pub family:          u32,
+	/// The device's API version.
+	pub version:         u32,
+	/// `VK_KHR_swapchain`, where the device presents.
+	pub swapchain:       Option<khr::swapchain::Device>,
+	/// Dynamic rendering, where the device has it.
+	pub rendering:       Option<Rendering>,
+	/// Object names and labels, in debug builds with `VK_EXT_debug_utils`.
+	pub debug:           Option<ext::debug_utils::Device>,
+	/// Device memory.
+	pub memory:          Allocator,
+	/// Limits the backend works within.
+	pub limits:          Limits,
+	/// What the device can do.
+	pub caps:            Caps,
+	/// The format of depth attachments.
+	pub depth_format:    vk::Format,
+	/// The PCI vendor.
+	pub vendor:          u32,
+	/// A layout has a texture the vertex stage reads: passes then make
+	/// earlier attachment writes visible to vertex shaders too.
+	pub vertex_textures: AtomicBool,
+	/// Pipelines built so far, for the driver's reuse.
+	pub pipeline_cache:  vk::PipelineCache,
+	/// Set layouts by their entries.
+	pub set_layouts:     Mutex<FxHashMap<Box<[Entry]>, Arc<SetLayout>>>,
+	/// Render passes by what they do, with their render area granularity.
+	pub render_passes:   Mutex<FxHashMap<PassKey, RenderPass>>,
+	/// Where faults are raised.
+	pub faults:          Arc<Faults>,
+	descriptors:         Mutex<DescriptorPools>,
+	fault:               Option<ext::device_fault::Device>,
+	queue:               Mutex<vk::Queue>,
+	flights:             Mutex<Flights>,
+	recorders:           Mutex<Vec<Recorder>>,
+	uploads:             Mutex<Uploads>,
+	ids:                 AtomicU64,
+	submitted:           AtomicU64,
+	completed:           AtomicU64,
+	lost:                AtomicBool,
+	failures:            AtomicU64,
+	reason:              Mutex<Option<String>>,
+}
+
+impl std::fmt::Debug for Core {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Core")
+			.field("physical", &self.physical)
+			.field("caps", &self.caps)
+			.finish_non_exhaustive()
+	}
+}
+
+/// An image or buffer subresource barrier's source of earlier work.
+pub mod sync {
+	use ash::vk;
+
+	/// Builds stage or access flags from several.
+	macro_rules! flags {
+		($ty:ident: $($flag:ident)|+) => {
+			vk::$ty::from_raw(0 $(| vk::$ty::$flag.as_raw())+)
+		};
+	}
+
+	/// Earlier work a pass, copy or upload waits for: attachment writes,
+	/// copies, and the shader reads of what it overwrites.
+	pub const EARLIER: vk::PipelineStageFlags = flags!(PipelineStageFlags:
+		COLOR_ATTACHMENT_OUTPUT | EARLY_FRAGMENT_TESTS | LATE_FRAGMENT_TESTS | VERTEX_SHADER
+			| FRAGMENT_SHADER | TRANSFER);
+	/// The writes of [`EARLIER`] work.
+	pub const EARLIER_WRITES: vk::AccessFlags = flags!(AccessFlags:
+		COLOR_ATTACHMENT_WRITE | DEPTH_STENCIL_ATTACHMENT_WRITE | TRANSFER_WRITE);
+	/// The stages a pass reads and writes in, but the vertex shader.
+	pub const PASS: vk::PipelineStageFlags = flags!(PipelineStageFlags:
+		COLOR_ATTACHMENT_OUTPUT | EARLY_FRAGMENT_TESTS | LATE_FRAGMENT_TESTS | FRAGMENT_SHADER);
+	/// What a pass reads and writes.
+	pub const PASS_ACCESS: vk::AccessFlags = flags!(AccessFlags:
+		COLOR_ATTACHMENT_READ | COLOR_ATTACHMENT_WRITE | DEPTH_STENCIL_ATTACHMENT_READ
+			| DEPTH_STENCIL_ATTACHMENT_WRITE | SHADER_READ);
+	/// The stages a pass writes its attachments in.
+	pub const PASS_WRITES: vk::PipelineStageFlags = flags!(PipelineStageFlags:
+		COLOR_ATTACHMENT_OUTPUT | EARLY_FRAGMENT_TESTS | LATE_FRAGMENT_TESTS);
+	/// What a pass writes.
+	pub const PASS_WRITE_ACCESS: vk::AccessFlags = flags!(AccessFlags:
+		COLOR_ATTACHMENT_WRITE | DEPTH_STENCIL_ATTACHMENT_WRITE);
+	/// Later work that reads or overwrites what a pass wrote, but vertex
+	/// shaders (whose passes wait themselves).
+	pub const AFTER_PASS: vk::PipelineStageFlags = flags!(PipelineStageFlags:
+		COLOR_ATTACHMENT_OUTPUT | EARLY_FRAGMENT_TESTS | LATE_FRAGMENT_TESTS | FRAGMENT_SHADER
+			| TRANSFER);
+	/// Later work that reads or overwrites what a copy or upload wrote.
+	pub const LATER: vk::PipelineStageFlags = flags!(PipelineStageFlags:
+		COLOR_ATTACHMENT_OUTPUT | EARLY_FRAGMENT_TESTS | LATE_FRAGMENT_TESTS | VERTEX_SHADER
+			| FRAGMENT_SHADER | TRANSFER);
+	/// What [`LATER`] and [`AFTER_PASS`] work does.
+	pub const LATER_ACCESS: vk::AccessFlags = flags!(AccessFlags:
+		COLOR_ATTACHMENT_READ | COLOR_ATTACHMENT_WRITE | DEPTH_STENCIL_ATTACHMENT_READ
+			| DEPTH_STENCIL_ATTACHMENT_WRITE | SHADER_READ | TRANSFER_READ | TRANSFER_WRITE);
+	/// The stages that read buffers.
+	pub const BUFFER_READS: vk::PipelineStageFlags = flags!(PipelineStageFlags:
+		VERTEX_INPUT | VERTEX_SHADER | FRAGMENT_SHADER);
+	/// How buffers are read.
+	pub const BUFFER_READ_ACCESS: vk::AccessFlags = flags!(AccessFlags:
+		VERTEX_ATTRIBUTE_READ | INDEX_READ | UNIFORM_READ | SHADER_READ);
+
+	/// A barrier moving all of `image` from `old` to `new`.
+	pub fn image<'a>(
+		image: vk::Image,
+		aspect: vk::ImageAspectFlags,
+		old: vk::ImageLayout,
+		new: vk::ImageLayout,
+		src: vk::AccessFlags,
+		dst: vk::AccessFlags,
+	) -> vk::ImageMemoryBarrier<'a> {
+		vk::ImageMemoryBarrier::default()
+			.image(image)
+			.old_layout(old)
+			.new_layout(new)
+			.src_access_mask(src)
+			.dst_access_mask(dst)
+			.src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+			.dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+			.subresource_range(
+				vk::ImageSubresourceRange::default()
+					.aspect_mask(aspect)
+					.level_count(vk::REMAINING_MIP_LEVELS)
+					.layer_count(vk::REMAINING_ARRAY_LAYERS),
+			)
+	}
+}
+
+impl Core {
+	/// A number no other resource of the device has.
+	pub fn id(&self) -> u64 {
+		self.ids.fetch_add(1, Ordering::Relaxed) + 1
+	}
+
+	/// Whether the device is lost.
+	pub fn lost(&self) -> bool {
+		self.lost.load(Ordering::Acquire)
+	}
+
+	/// The serial of the last submission (0: none yet).
+	pub fn submitted(&self) -> u64 {
+		self.submitted.load(Ordering::Acquire)
+	}
+
+	/// The serial of the last submission the GPU ran, all before it
+	/// included, as of the last [`Self::poll`].
+	pub fn completed(&self) -> u64 {
+		self.completed.load(Ordering::Acquire)
+	}
+
+	/// Marks the device lost, once, with the driver's reason where it has
+	/// one.
+	pub fn lose(&self) {
+		if self.lost.swap(true, Ordering::AcqRel) {
+			return;
+		}
+		let reason = self.fault_reason();
+		let message = match &reason {
+			Some(reason) => format!("vulkan device lost: {reason}"),
+			None => "vulkan device lost".to_owned(),
+		};
+		*self.reason.lock() = reason;
+		self.faults.raise(Error::Gpu(message));
+	}
+
+	/// What `VK_EXT_device_fault` says of the loss.
+	fn fault_reason(&self) -> Option<String> {
+		let fault = self.fault.as_ref()?;
+		let mut counts = vk::DeviceFaultCountsEXT::default();
+		let mut info = vk::DeviceFaultInfoEXT::default();
+		// SAFETY: with every count 0 the call fills only the description.
+		let result = unsafe {
+			(fault.fp().get_device_fault_info_ext)(self.raw.handle(), &mut counts, &mut info)
+		};
+		if result != vk::Result::SUCCESS && result != vk::Result::INCOMPLETE {
+			return None;
+		}
+		let description = info
+			.description_as_c_str()
+			.ok()?
+			.to_string_lossy()
+			.into_owned();
+		(!description.is_empty()).then_some(description)
+	}
+
+	/// The error of `result` from `what`; a lost device is marked lost.
+	pub fn error(&self, what: &str, result: vk::Result) -> Error {
+		match result {
+			vk::Result::ERROR_OUT_OF_HOST_MEMORY
+			| vk::Result::ERROR_OUT_OF_DEVICE_MEMORY
+			| vk::Result::ERROR_OUT_OF_POOL_MEMORY
+			| vk::Result::ERROR_FRAGMENTED_POOL => Error::OutOfMemory(format!("{what}: {result}")),
+			vk::Result::ERROR_DEVICE_LOST => {
+				self.lose();
+				Error::Gpu(format!("{what}: device lost"))
+			},
+			_ => Error::Gpu(format!("{what}: {result}")),
+		}
+	}
+
+	/// The error of a call on a lost device.
+	pub fn gone(what: &str) -> Error {
+		Error::Gpu(format!("{what}: the device is lost"))
+	}
+
+	/// Names `object` for debuggers, in debug builds.
+	pub fn name(&self, object: impl vk::Handle, label: &str) {
+		if !cfg!(debug_assertions) || label.is_empty() {
+			return;
+		}
+		let (Some(debug), Ok(name)) = (&self.debug, CString::new(label)) else {
+			return;
+		};
+		let info = vk::DebugUtilsObjectNameInfoEXT::default()
+			.object_handle(object)
+			.object_name(&name);
+		// SAFETY: the object is the device's and live.
+		let _ = unsafe { debug.set_debug_utils_object_name(&info) };
+	}
+
+	/// A recorder recording, reused once the GPU ran what it last recorded.
+	pub fn recorder(&self) -> Result<Recorder, Error> {
+		let recycled = self.recorders.lock().pop();
+		let recorder = if let Some(recorder) = recycled {
+			// SAFETY: the pool's buffer ran (or never was submitted); only this
+			// thread holds the pool now.
+			if let Err(e) = unsafe {
+				self
+					.raw
+					.reset_command_pool(recorder.pool, vk::CommandPoolResetFlags::empty())
+			} {
+				self.destroy_recorder(recorder);
+				return Err(self.error("resetting a command pool", e));
+			}
+			recorder
+		} else {
+			let info = vk::CommandPoolCreateInfo::default()
+				.flags(vk::CommandPoolCreateFlags::TRANSIENT)
+				.queue_family_index(self.family);
+			// SAFETY: `info` names the device's queue family.
+			let pool = unsafe { self.raw.create_command_pool(&info, None) }
+				.map_err(|e| self.error("creating a command pool", e))?;
+			let info = vk::CommandBufferAllocateInfo::default()
+				.command_pool(pool)
+				.level(vk::CommandBufferLevel::PRIMARY)
+				.command_buffer_count(1);
+			// SAFETY: the pool is new and this thread's.
+			match unsafe { self.raw.allocate_command_buffers(&info) } {
+				Ok(buffers) => Recorder { pool, cb: buffers[0] },
+				Err(e) => {
+					// SAFETY: nothing was allocated from the pool.
+					unsafe { self.raw.destroy_command_pool(pool, None) };
+					return Err(self.error("allocating a command buffer", e));
+				},
+			}
+		};
+		let begin =
+			vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+		// SAFETY: the buffer is in the initial state (new or its pool reset).
+		if let Err(e) = unsafe { self.raw.begin_command_buffer(recorder.cb, &begin) } {
+			self.destroy_recorder(recorder);
+			return Err(self.error("beginning a command buffer", e));
+		}
+		Ok(recorder)
+	}
+
+	/// Takes back a recorder whose work ran or was never submitted.
+	pub fn recycle(&self, recorder: Recorder) {
+		self.recorders.lock().push(recorder);
+	}
+
+	/// Destroys a recorder.
+	fn destroy_recorder(&self, recorder: Recorder) {
+		// SAFETY: nothing the GPU runs uses the pool.
+		unsafe { self.raw.destroy_command_pool(recorder.pool, None) };
+	}
+
+	/// Ends a recorder's command buffer.
+	pub fn end(&self, recorder: &Recorder) -> Result<(), Error> {
+		// SAFETY: the buffer is recording and no pass is open in it.
+		unsafe { self.raw.end_command_buffer(recorder.cb) }
+			.map_err(|e| self.error("ending a command buffer", e))
+	}
+
+	/// A descriptor set of `layout`, with the pool it came from.
+	pub fn allocate_set(
+		&self,
+		layout: vk::DescriptorSetLayout,
+	) -> Result<(vk::DescriptorPool, vk::DescriptorSet), Error> {
+		let mut pools = self.descriptors.lock();
+		let layouts = [layout];
+		if let Some(&pool) = pools.pools.last() {
+			let info = vk::DescriptorSetAllocateInfo::default()
+				.descriptor_pool(pool)
+				.set_layouts(&layouts);
+			// SAFETY: the pool is used under the lock only.
+			match unsafe { self.raw.allocate_descriptor_sets(&info) } {
+				Ok(sets) => return Ok((pool, sets[0])),
+				Err(vk::Result::ERROR_OUT_OF_POOL_MEMORY | vk::Result::ERROR_FRAGMENTED_POOL) => {},
+				Err(e) => return Err(self.error("allocating a descriptor set", e)),
+			}
+		}
+		let sizes = [
+			(vk::DescriptorType::UNIFORM_BUFFER, POOL_SETS / 2),
+			(vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC, POOL_SETS / 2),
+			(vk::DescriptorType::STORAGE_BUFFER, POOL_SETS),
+			(vk::DescriptorType::STORAGE_BUFFER_DYNAMIC, POOL_SETS),
+			(vk::DescriptorType::SAMPLED_IMAGE, POOL_SETS * 2),
+			(vk::DescriptorType::SAMPLER, POOL_SETS / 2),
+		]
+		.map(|(ty, descriptor_count)| vk::DescriptorPoolSize { ty, descriptor_count });
+		let info = vk::DescriptorPoolCreateInfo::default()
+			.flags(vk::DescriptorPoolCreateFlags::FREE_DESCRIPTOR_SET)
+			.max_sets(POOL_SETS)
+			.pool_sizes(&sizes);
+		// SAFETY: `info` is complete.
+		let pool = unsafe { self.raw.create_descriptor_pool(&info, None) }
+			.map_err(|e| self.error("creating a descriptor pool", e))?;
+		pools.pools.push(pool);
+		let info = vk::DescriptorSetAllocateInfo::default()
+			.descriptor_pool(pool)
+			.set_layouts(&layouts);
+		// SAFETY: as above.
+		let sets = unsafe { self.raw.allocate_descriptor_sets(&info) }
+			.map_err(|e| self.error("allocating a descriptor set", e))?;
+		Ok((pool, sets[0]))
+	}
+
+	/// Frees a descriptor set no work reads any more.
+	pub fn free_set(&self, pool: vk::DescriptorPool, set: vk::DescriptorSet) {
+		let _pools = self.descriptors.lock();
+		// SAFETY: the pool allows freeing sets and is used under the lock.
+		let _ = unsafe { self.raw.free_descriptor_sets(pool, &[set]) };
+	}
+
+	/// The render pass of `key`, made once.
+	pub fn render_pass(&self, key: &PassKey) -> Result<RenderPass, Error> {
+		let mut passes = self.render_passes.lock();
+		if let Some(pass) = passes.get(key) {
+			return Ok(*pass);
+		}
+		let pass =
+			pass::create(&self.raw, key).map_err(|e| self.error("creating a render pass", e))?;
+		passes.insert(*key, pass);
+		Ok(pass)
+	}
+
+	/// Polls the fences of submissions in flight and frees what those that
+	/// ran held. Never blocks on the GPU.
+	pub fn poll(&self) {
+		let mut done = Vec::new();
+		{
+			let mut flights = self.flights.lock();
+			while let Some(flight) = flights.queue.front() {
+				let ran = self.lost() || {
+					// SAFETY: the fence is the device's and was submitted.
+					match unsafe { self.raw.get_fence_status(flight.fence) } {
+						Ok(signaled) => signaled,
+						Err(e) => {
+							let _ = self.error("polling a fence", e);
+							self.lost()
+						},
+					}
+				};
+				if !ran {
+					break;
+				}
+				let Some(flight) = flights.queue.pop_front() else {
+					break;
+				};
+				if self.lost() {
+					self.failures.fetch_add(1, Ordering::Relaxed);
+				}
+				flights.fences.push(flight.fence);
+				done.push(flight);
+			}
+			if let Some(last) = done.last() {
+				self.completed.fetch_max(last.serial, Ordering::AcqRel);
+			}
+		}
+		self.land(done);
+	}
+
+	/// Frees what flights that ran held; no lock is held.
+	fn land(&self, done: Vec<Flight>) {
+		if done.is_empty() {
+			return;
+		}
+		let mut staging = Vec::new();
+		for flight in done {
+			for recorder in flight.recorders {
+				self.recycle(recorder);
+			}
+			for (swapchain, semaphore) in flight.acquired {
+				swapchain.release(semaphore);
+			}
+			staging.extend(flight.staging);
+			drop(flight.keep);
+		}
+		let mut uploads = self.uploads.lock();
+		for mut chunk in staging {
+			if chunk.size == CHUNK && uploads.spare.len() < SPARE_CHUNKS {
+				chunk.cursor = 0;
+				uploads.spare.push(chunk);
+			} else {
+				self.destroy_staging(chunk);
+			}
+		}
+	}
+
+	/// Blocks until the GPU ran submission `serial` and all before it, or
+	/// the device is lost.
+	pub fn wait_for(&self, serial: u64) {
+		loop {
+			self.poll();
+			if self.lost() || self.completed() >= serial {
+				return;
+			}
+			let fence = self
+				.flights
+				.lock()
+				.queue
+				.iter()
+				.find(|flight| flight.serial >= serial)
+				.map(|flight| flight.fence);
+			let Some(fence) = fence else {
+				return;
+			};
+			// SAFETY: the fence is the device's. Should it be recycled and
+			// reset meanwhile, the wait times out and the loop polls again.
+			match unsafe { self.raw.wait_for_fences(&[fence], true, WAIT_STEP_NS) } {
+				Ok(()) | Err(vk::Result::TIMEOUT) => {},
+				Err(e) => {
+					let _ = self.error("waiting for a fence", e);
+				},
+			}
+		}
+	}
+
+	/// A fence unsignaled, for the next submission.
+	fn fence(&self) -> Result<vk::Fence, Error> {
+		let free = self.flights.lock().fences.pop();
+		if let Some(fence) = free {
+			// SAFETY: the fence's submission ran; nothing waits on it here.
+			unsafe { self.raw.reset_fences(&[fence]) }
+				.map_err(|e| self.error("resetting a fence", e))?;
+			return Ok(fence);
+		}
+		// SAFETY: a default fence is unsignaled.
+		unsafe { self.raw.create_fence(&vk::FenceCreateInfo::default(), None) }
+			.map_err(|e| self.error("creating a fence", e))
+	}
+
+	/// Records into the upload batch, which runs before the next
+	/// submission's recorders.
+	pub fn upload<T>(
+		&self,
+		record: impl FnOnce(&Self, &mut Uploads) -> Result<T, Error>,
+	) -> Result<T, Error> {
+		if self.lost() {
+			return Err(Self::gone("upload"));
+		}
+		let mut uploads = self.uploads.lock();
+		record(self, &mut uploads)
+	}
+
+	/// Submits `recorders` after the uploads, waiting on `present`'s
+	/// acquire semaphore, and presents it; returns the submission's serial
+	/// (or the last one's when there was nothing to submit).
+	pub fn submit(
+		&self,
+		recorders: Vec<Recorder>,
+		mut keep: Vec<Keep>,
+		stamps: Vec<(Arc<Watch>, u32)>,
+		present: Option<Drawable>,
+	) -> Result<u64, Error> {
+		// The drawable keeps its acquisition until the queue accepts the
+		// submission: an early return drops it, which gives the image and its
+		// pending semaphore back to the swapchain for the next acquire.
+		let mut uploads = self.uploads.lock();
+		let image = present.as_ref().and_then(Drawable::image);
+		let fresh = image.is_some_and(|(swapchain, index, _)| swapchain.fresh(index));
+		if let Some(drawable) = &present
+			&& fresh
+		{
+			// A first use of the image: it starts presentable, as every pass
+			// into it leaves it. Should the submission fail, the image stays
+			// fresh and the next one records this again.
+			let cb = uploads.cb(self)?;
+			let barrier = sync::image(
+				drawable.raw_image(),
+				vk::ImageAspectFlags::COLOR,
+				vk::ImageLayout::UNDEFINED,
+				vk::ImageLayout::PRESENT_SRC_KHR,
+				vk::AccessFlags::empty(),
+				vk::AccessFlags::COLOR_ATTACHMENT_READ | vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
+			);
+			// SAFETY: the upload buffer records outside any pass.
+			unsafe {
+				self.raw.cmd_pipeline_barrier(
+					cb,
+					vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+					vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+					vk::DependencyFlags::empty(),
+					&[],
+					&[],
+					&[barrier],
+				);
+			}
+		}
+		let batch = uploads.take(self);
+		let (mut all, staging) = match batch {
+			Ok(Some((recorder, upload_keep, staging))) => {
+				keep.extend(upload_keep);
+				(vec![recorder], staging)
+			},
+			Ok(None) => (Vec::new(), Vec::new()),
+			Err(error) => {
+				drop(uploads);
+				for recorder in recorders {
+					self.recycle(recorder);
+				}
+				return Err(error);
+			},
+		};
+		all.extend(recorders);
+		if all.is_empty() && present.is_none() {
+			return Ok(self.submitted());
+		}
+		let queue = self.queue.lock();
+		let serial = self.submitted() + 1;
+		for (watch, query) in &stamps {
+			watch.stamped(*query, serial);
+		}
+		let fence = match self.fence() {
+			Ok(fence) => fence,
+			Err(error) => {
+				drop(queue);
+				drop(uploads);
+				self.give_back(all, staging);
+				return Err(error);
+			},
+		};
+		let buffers: Vec<vk::CommandBuffer> = all.iter().map(|recorder| recorder.cb).collect();
+		let waits = image.map(|(_, _, acquire)| acquire);
+		let signals = image.map(|(swapchain, index, _)| swapchain.present_semaphore(index));
+		let wait_stages = [vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT];
+		let waits = waits.as_slice();
+		let signals = signals.as_slice();
+		let info = vk::SubmitInfo::default()
+			.wait_semaphores(waits)
+			.wait_dst_stage_mask(&wait_stages[..waits.len()])
+			.command_buffers(&buffers)
+			.signal_semaphores(signals);
+		// SAFETY: every buffer finished recording and names live objects
+		// (`keep` holds them); the queue is used under its lock.
+		if let Err(e) = unsafe { self.raw.queue_submit(*queue, &[info], fence) } {
+			self.flights.lock().fences.push(fence);
+			drop(queue);
+			drop(uploads);
+			self.give_back(all, staging);
+			return Err(self.error("submitting", e));
+		}
+		self.submitted.store(serial, Ordering::Release);
+		// Accepted: the submission waits on the acquire semaphore, the present
+		// below hands the image back.
+		let present = present.and_then(Drawable::into_parts);
+		if fresh && let Some(image) = &present {
+			image.swapchain.used(image.index);
+		}
+		let acquired = present
+			.as_ref()
+			.map(|image| (Arc::clone(&image.swapchain), image.acquire))
+			.into_iter()
+			.collect();
+		if let Some(image) = &present {
+			keep.push(Keep::Texture(image.texture.clone()));
+		}
+		self.flights.lock().queue.push_back(Flight {
+			serial,
+			fence,
+			recorders: all,
+			keep,
+			staging,
+			acquired,
+		});
+		// Others may upload while the present waits for the display.
+		drop(uploads);
+		if let Some(image) = present {
+			image.swapchain.present(self, *queue, image.index);
+		}
+		drop(queue);
+		self.poll();
+		Ok(serial)
+	}
+
+	/// Takes back recorders and staging a failed submission did not use.
+	fn give_back(&self, recorders: Vec<Recorder>, staging: Vec<Staging>) {
+		for recorder in recorders {
+			self.recycle(recorder);
+		}
+		let mut uploads = self.uploads.lock();
+		uploads.used.extend(staging);
+	}
+
+	/// Submits the pending uploads, waits until the GPU ran everything
+	/// submitted, then frees what that held.
+	pub fn wait_idle(&self) {
+		if self.lost() {
+			self.poll();
+			return;
+		}
+		let serial = self
+			.submit(Vec::new(), Vec::new(), Vec::new(), None)
+			.unwrap_or_else(|_| self.submitted());
+		self.wait_for(serial);
+	}
+
+	/// Blocks the queue until it is idle, for destroying what presentation
+	/// may still read (swapchains and their semaphores).
+	pub fn queue_idle(&self) {
+		if self.lost() {
+			return;
+		}
+		let queue = self.queue.lock();
+		// SAFETY: the queue is used under its lock.
+		if let Err(e) = unsafe { self.raw.queue_wait_idle(*queue) } {
+			drop(queue);
+			let _ = self.error("waiting for the queue", e);
+		}
+	}
+
+	/// Submits `wait` with no work, so the acquire semaphores of images
+	/// never presented are waited on and free; leaked once the device is
+	/// lost (the wait would never come).
+	pub fn consume(&self, swapchain: &Arc<Swapchain>, semaphores: Vec<vk::Semaphore>) {
+		if semaphores.is_empty() || self.lost() {
+			return;
+		}
+		let Ok(fence) = self.fence() else {
+			return;
+		};
+		let queue = self.queue.lock();
+		let stages = vec![vk::PipelineStageFlags::ALL_COMMANDS; semaphores.len()];
+		let info = vk::SubmitInfo::default()
+			.wait_semaphores(&semaphores)
+			.wait_dst_stage_mask(&stages);
+		let serial = self.submitted() + 1;
+		// SAFETY: the semaphores have pending signals from acquires; the queue
+		// is used under its lock.
+		if let Err(e) = unsafe { self.raw.queue_submit(*queue, &[info], fence) } {
+			self.flights.lock().fences.push(fence);
+			drop(queue);
+			let _ = self.error("submitting acquire waits", e);
+			return;
+		}
+		self.submitted.store(serial, Ordering::Release);
+		let acquired = semaphores
+			.into_iter()
+			.map(|semaphore| (Arc::clone(swapchain), semaphore))
+			.collect();
+		self.flights.lock().queue.push_back(Flight {
+			serial,
+			fence,
+			recorders: Vec::new(),
+			keep: Vec::new(),
+			staging: Vec::new(),
+			acquired,
+		});
+	}
+
+	/// A staging chunk of at least `size` bytes.
+	fn staging(&self, size: u64) -> Result<Staging, Error> {
+		let info = vk::BufferCreateInfo::default()
+			.size(size)
+			.usage(vk::BufferUsageFlags::TRANSFER_SRC)
+			.sharing_mode(vk::SharingMode::EXCLUSIVE);
+		let (buffer, allocation) =
+			resources::buffer_memory(self, &info, Purpose::Upload, "stencil staging")?;
+		Ok(Staging { buffer, allocation, size, cursor: 0 })
+	}
+
+	/// Destroys a staging chunk no work reads.
+	fn destroy_staging(&self, chunk: Staging) {
+		// SAFETY: no submitted work reads the chunk.
+		unsafe { self.raw.destroy_buffer(chunk.buffer, None) };
+		self.memory.free(&self.raw, &chunk.allocation);
+	}
+}
+
+impl Uploads {
+	/// The upload batch's command buffer, begun if need be.
+	pub fn cb(&mut self, core: &Core) -> Result<vk::CommandBuffer, Error> {
+		if let Some(recorder) = &self.recorder {
+			return Ok(recorder.cb);
+		}
+		let recorder = core.recorder()?;
+		let cb = recorder.cb;
+		self.recorder = Some(recorder);
+		Ok(cb)
+	}
+
+	/// Holds `keep` until the batch ran.
+	pub fn keep(&mut self, keep: Keep) {
+		self.keep.push(keep);
+	}
+
+	/// `len` bytes of staging that `fill` writes, as the buffer and offset
+	/// a copy reads them from.
+	pub fn stage(
+		&mut self,
+		core: &Core,
+		len: u64,
+		fill: impl FnOnce(&mut [u8]),
+	) -> Result<(vk::Buffer, u64), Error> {
+		let fits = |chunk: &Staging| chunk.cursor.next_multiple_of(16) + len <= chunk.size;
+		if !self.current.as_ref().is_some_and(fits) {
+			if let Some(full) = self.current.take() {
+				self.used.push(full);
+			}
+			let reused = self.spare.iter().position(|chunk| chunk.size >= len);
+			self.current = Some(match reused {
+				Some(at) => self.spare.swap_remove(at),
+				None => core.staging(len.max(CHUNK))?,
+			});
+		}
+		let Some(chunk) = self.current.as_mut() else {
+			return Err(Error::Gpu("no staging".to_owned()));
+		};
+		let offset = chunk.cursor.next_multiple_of(16);
+		chunk.cursor = offset + len;
+		let Some(mapped) = chunk.allocation.mapped else {
+			return Err(Error::Gpu("staging memory is not mapped".to_owned()));
+		};
+		// SAFETY: `offset + len` lies inside the chunk, which is mapped whole
+		// and whose bytes from `offset` no submitted copy reads yet.
+		let bytes =
+			unsafe { std::slice::from_raw_parts_mut(mapped.ptr().add(offset as usize), len as usize) };
+		fill(bytes);
+		Ok((chunk.buffer, offset))
+	}
+
+	/// Opens `texture` for writes: from its resting layout to
+	/// `TRANSFER_DST_OPTIMAL`, unless the last write already did; a write
+	/// after a write into it waits for that one.
+	pub fn open(&mut self, core: &Core, texture: &Texture) -> Result<vk::CommandBuffer, Error> {
+		let cb = self.cb(core)?;
+		if self
+			.open
+			.as_ref()
+			.is_some_and(|open| Arc::ptr_eq(&open.0, &texture.0))
+		{
+			let barrier = vk::MemoryBarrier::default()
+				.src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+				.dst_access_mask(vk::AccessFlags::TRANSFER_WRITE);
+			// SAFETY: the buffer records outside any pass.
+			unsafe {
+				core.raw.cmd_pipeline_barrier(
+					cb,
+					vk::PipelineStageFlags::TRANSFER,
+					vk::PipelineStageFlags::TRANSFER,
+					vk::DependencyFlags::empty(),
+					&[barrier],
+					&[],
+					&[],
+				);
+			}
+			return Ok(cb);
+		}
+		self.close(core);
+		let inner = &texture.0;
+		let barrier = sync::image(
+			inner.image,
+			inner.aspect,
+			inner.rest,
+			vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+			sync::EARLIER_WRITES,
+			vk::AccessFlags::TRANSFER_WRITE,
+		);
+		// SAFETY: as above.
+		unsafe {
+			core.raw.cmd_pipeline_barrier(
+				cb,
+				sync::EARLIER,
+				vk::PipelineStageFlags::TRANSFER,
+				vk::DependencyFlags::empty(),
+				&[],
+				&[],
+				&[barrier],
+			);
+		}
+		self.open = Some(texture.clone());
+		Ok(cb)
+	}
+
+	/// Puts the open texture back in its resting layout.
+	pub fn close(&mut self, core: &Core) {
+		let (Some(texture), Some(recorder)) = (self.open.take(), &self.recorder) else {
+			return;
+		};
+		let inner = &texture.0;
+		let barrier = sync::image(
+			inner.image,
+			inner.aspect,
+			vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+			inner.rest,
+			vk::AccessFlags::TRANSFER_WRITE,
+			sync::LATER_ACCESS,
+		);
+		// SAFETY: the buffer records outside any pass.
+		unsafe {
+			core.raw.cmd_pipeline_barrier(
+				recorder.cb,
+				vk::PipelineStageFlags::TRANSFER,
+				sync::LATER,
+				vk::DependencyFlags::empty(),
+				&[],
+				&[],
+				&[barrier],
+			);
+		}
+		self.keep.push(Keep::Texture(texture));
+	}
+
+	/// The batch for submission, ended, with what it holds; `None` when
+	/// nothing was recorded.
+	#[allow(clippy::type_complexity, reason = "the parts of one batch")]
+	fn take(&mut self, core: &Core) -> Result<Option<(Recorder, Vec<Keep>, Vec<Staging>)>, Error> {
+		self.close(core);
+		let Some(recorder) = self.recorder.take() else {
+			return Ok(None);
+		};
+		let mut staging = std::mem::take(&mut self.used);
+		if let Some(current) = self.current.take() {
+			staging.push(current);
+		}
+		let keep = std::mem::take(&mut self.keep);
+		if let Err(error) = core.end(&recorder) {
+			core.recycle(recorder);
+			self.used = staging;
+			return Err(error);
+		}
+		Ok(Some((recorder, keep, staging)))
+	}
+}
+
+impl Drop for Core {
+	fn drop(&mut self) {
+		// SAFETY: every resource of the device is gone (each held the core),
+		// so after the wait nothing uses what is destroyed here.
+		unsafe {
+			let _ = self.raw.device_wait_idle();
+			for recorder in self.recorders.get_mut().drain(..) {
+				self.raw.destroy_command_pool(recorder.pool, None);
+			}
+			let flights = std::mem::take(self.flights.get_mut());
+			for fence in flights
+				.fences
+				.into_iter()
+				.chain(flights.queue.iter().map(|f| f.fence))
+			{
+				self.raw.destroy_fence(fence, None);
+			}
+			let uploads = std::mem::take(self.uploads.get_mut());
+			for chunk in uploads
+				.used
+				.into_iter()
+				.chain(uploads.current)
+				.chain(uploads.spare)
+			{
+				self.raw.destroy_buffer(chunk.buffer, None);
+				self.memory.free(&self.raw, &chunk.allocation);
+			}
+			if let Some(recorder) = uploads.recorder {
+				self.raw.destroy_command_pool(recorder.pool, None);
+			}
+			for (_, pass) in self.render_passes.get_mut().drain() {
+				self.raw.destroy_render_pass(pass.raw, None);
+			}
+			for (_, layout) in self.set_layouts.get_mut().drain() {
+				self.raw.destroy_descriptor_set_layout(layout.raw, None);
+			}
+			for pool in self.descriptors.get_mut().pools.drain(..) {
+				self.raw.destroy_descriptor_pool(pool, None);
+			}
+			self.raw.destroy_pipeline_cache(self.pipeline_cache, None);
+			self.memory.destroy(&self.raw);
+			self.raw.destroy_device(None);
+		}
+	}
+}
+
+/// An open Vulkan device.
+#[derive(Debug)]
+pub struct Device {
+	core: Arc<Core>,
+}
+
+impl Drop for Device {
+	fn drop(&mut self) {
+		// What submissions and uploads hold holds the core: let it go so the
+		// core goes with the last resource.
+		self.core.wait_idle();
+		let flights = {
+			let mut flights = self.core.flights.lock();
+			let queue = std::mem::take(&mut flights.queue);
+			let fences: Vec<vk::Fence> = queue.iter().map(|flight| flight.fence).collect();
+			flights.fences.extend(fences);
+			queue
+		};
+		self.core.land(flights.into());
+		let mut uploads = self.core.uploads.lock();
+		uploads.open = None;
+		uploads.keep.clear();
+	}
+}
+
+/// The format depth attachments render with: 32-bit float where the device
+/// has it, else 24-bit, else 16-bit (every device has that).
+fn depth_format(instance: &ash::Instance, physical: vk::PhysicalDevice) -> vk::Format {
+	[vk::Format::D32_SFLOAT, vk::Format::X8_D24_UNORM_PACK32]
+		.into_iter()
+		.find(|&format| {
+			// SAFETY: `physical` is a device of the live instance.
+			let properties =
+				unsafe { instance.get_physical_device_format_properties(physical, format) };
+			properties
+				.optimal_tiling_features
+				.contains(vk::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT)
+		})
+		.unwrap_or(vk::Format::D16_UNORM)
+}
+
+/// The sample counts images of `format` render with as `usage`.
+fn image_samples(
+	instance: &ash::Instance,
+	physical: vk::PhysicalDevice,
+	format: vk::Format,
+	usage: vk::ImageUsageFlags,
+) -> vk::SampleCountFlags {
+	// SAFETY: `physical` is a device of the live instance.
+	unsafe {
+		instance.get_physical_device_image_format_properties(
+			physical,
+			format,
+			vk::ImageType::TYPE_2D,
+			vk::ImageTiling::OPTIMAL,
+			usage,
+			vk::ImageCreateFlags::empty(),
+		)
+	}
+	.map_or(vk::SampleCountFlags::TYPE_1, |properties| properties.sample_counts)
+}
+
+/// Whether the environment turns dynamic rendering off, to run the render
+/// pass path on a device that has both.
+fn render_passes_forced() -> bool {
+	std::env::var_os("STENCIL_VULKAN_RENDER_PASSES").is_some_and(|value| value == "1")
+}
+
+impl Device {
+	/// Opens `adapter`'s device.
+	pub fn open(adapter: &Adapter, faults: Arc<Faults>) -> Result<Self, Error> {
+		let instance = &adapter.instance;
+		let raw = &instance.raw;
+		let physical = adapter.physical;
+		let version = adapter.version;
+		// SAFETY: `physical` is a device of the live instance.
+		let (properties, supported, extensions, families, memory) = unsafe {
+			(
+				raw.get_physical_device_properties(physical),
+				raw.get_physical_device_features(physical),
+				raw.enumerate_device_extension_properties(physical)
+					.unwrap_or_default(),
+				raw.get_physical_device_queue_family_properties(physical),
+				raw.get_physical_device_memory_properties(physical),
+			)
+		};
+		let has = |name: &std::ffi::CStr| {
+			extensions
+				.iter()
+				.any(|extension| extension.extension_name_as_c_str() == Ok(name))
+		};
+		// What the device offers of dynamic rendering and fault reports.
+		let mut dynamic = vk::PhysicalDeviceDynamicRenderingFeatures::default();
+		let mut fault = vk::PhysicalDeviceFaultFeaturesEXT::default();
+		let khr_dynamic = has(khr::dynamic_rendering::NAME) && version >= vk::API_VERSION_1_2;
+		let offers_dynamic = version >= vk::API_VERSION_1_3 || khr_dynamic;
+		let offers_fault = has(ext::device_fault::NAME);
+		{
+			let mut features = vk::PhysicalDeviceFeatures2::default();
+			if offers_dynamic {
+				features = features.push_next(&mut dynamic);
+			}
+			if offers_fault {
+				features = features.push_next(&mut fault);
+			}
+			// SAFETY: the chained structures are ones the device offers.
+			unsafe { raw.get_physical_device_features2(physical, &mut features) };
+		}
+		let use_dynamic =
+			offers_dynamic && dynamic.dynamic_rendering == vk::TRUE && !render_passes_forced();
+		let use_fault = offers_fault && fault.device_fault == vk::TRUE;
+		let mut wanted: Vec<*const std::ffi::c_char> = Vec::new();
+		let presents = has(khr::swapchain::NAME);
+		if presents {
+			wanted.push(khr::swapchain::NAME.as_ptr());
+		}
+		let core_dynamic = use_dynamic && version >= vk::API_VERSION_1_3;
+		if use_dynamic && !core_dynamic {
+			wanted.push(khr::dynamic_rendering::NAME.as_ptr());
+		}
+		if use_fault {
+			wanted.push(ext::device_fault::NAME.as_ptr());
+		}
+		let sample_shading = supported.sample_rate_shading == vk::TRUE;
+		let anisotropy = supported.sampler_anisotropy == vk::TRUE;
+		let enabled = vk::PhysicalDeviceFeatures::default()
+			.sample_rate_shading(sample_shading)
+			.sampler_anisotropy(anisotropy);
+		let priorities = [1.0];
+		let queues = [vk::DeviceQueueCreateInfo::default()
+			.queue_family_index(adapter.family)
+			.queue_priorities(&priorities)];
+		let mut enable_dynamic =
+			vk::PhysicalDeviceDynamicRenderingFeatures::default().dynamic_rendering(true);
+		let mut enable_fault = vk::PhysicalDeviceFaultFeaturesEXT::default().device_fault(true);
+		let mut info = vk::DeviceCreateInfo::default()
+			.queue_create_infos(&queues)
+			.enabled_extension_names(&wanted)
+			.enabled_features(&enabled);
+		if use_dynamic {
+			info = info.push_next(&mut enable_dynamic);
+		}
+		if use_fault {
+			info = info.push_next(&mut enable_fault);
+		}
+		// SAFETY: `info` names extensions and features the device offers and
+		// one queue of a family it has.
+		let device = unsafe { raw.create_device(physical, &info, None) }
+			.map_err(|e| Error::Device(format!("vkCreateDevice: {e}")))?;
+		// SAFETY: the device was created with one queue of the family.
+		let queue = unsafe { device.get_device_queue(adapter.family, 0) };
+		let rendering = use_dynamic.then(|| {
+			if core_dynamic {
+				Rendering::Core
+			} else {
+				Rendering::Khr(khr::dynamic_rendering::Device::new(raw, &device))
+			}
+		});
+		let limits = &properties.limits;
+		let depth_format = depth_format(raw, physical);
+		let attachment = vk::ImageUsageFlags::COLOR_ATTACHMENT;
+		// Canvases are RGBA; a BGRA drawable may be the resolve target.
+		let color_counts = limits.framebuffer_color_sample_counts
+			& image_samples(raw, physical, vk::Format::R8G8B8A8_UNORM, attachment)
+			& image_samples(raw, physical, vk::Format::B8G8R8A8_UNORM, attachment);
+		let depth_counts = color_counts
+			& limits.framebuffer_depth_sample_counts
+			& image_samples(
+				raw,
+				physical,
+				depth_format,
+				vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
+			);
+		// Color targets' counts promise shading per sample (the 2D shaders
+		// interpolate at samples); depth passes' counts only rasterization and
+		// resolve, which pipelines without per-sample shading get anyway (no
+		// pipeline sets `sampleShadingEnable`).
+		let samples = if sample_shading {
+			conv::sample_bits(color_counts)
+		} else {
+			1 << 1
+		};
+		let depth_samples = conv::sample_bits(depth_counts);
+		let timestamp_bits = families[adapter.family as usize].timestamp_valid_bits;
+		let allocator = Allocator::new(&memory);
+		let caps = Caps {
+			max_texture_size: limits
+				.max_image_dimension2_d
+				.min(limits.max_framebuffer_width)
+				.min(limits.max_framebuffer_height),
+			max_layers: limits.max_image_array_layers,
+			samples,
+			depth_samples,
+			// Transient attachments get lazily allocated memory, which tilers
+			// never back.
+			transient_free: allocator.has_lazy(),
+			max_anisotropy: if anisotropy {
+				limits.max_sampler_anisotropy.clamp(1.0, 16.0) as u16
+			} else {
+				1
+			},
+			timestamps: timestamp_bits > 0 && limits.timestamp_period > 0.0,
+			// Drivers compile pipelines on the calling thread, and do so
+			// thread-safely.
+			parallel_pipelines: true,
+		};
+		let limits = Limits {
+			buffer_align:      limits
+				.min_uniform_buffer_offset_alignment
+				.max(limits.min_storage_buffer_offset_alignment)
+				.max(crate::gpu::UNIFORM_ALIGN),
+			dynamic_uniforms:  limits.max_descriptor_set_uniform_buffers_dynamic,
+			dynamic_storage:   limits.max_descriptor_set_storage_buffers_dynamic,
+			timestamp_period:  f64::from(limits.timestamp_period),
+			timestamp_mask:    if timestamp_bits >= 64 {
+				u64::MAX
+			} else {
+				(1 << timestamp_bits) - 1
+			},
+			max_uniform_range: u64::from(limits.max_uniform_buffer_range),
+		};
+		// SAFETY: the device is live.
+		let pipeline_cache =
+			unsafe { device.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default(), None) }
+				.unwrap_or_default();
+		let core = Core {
+			swapchain: presents.then(|| khr::swapchain::Device::new(raw, &device)),
+			debug: (cfg!(debug_assertions) && instance.debug)
+				.then(|| ext::debug_utils::Device::new(raw, &device)),
+			fault: use_fault.then(|| ext::device_fault::Device::new(raw, &device)),
+			memory: allocator,
+			rendering,
+			limits,
+			caps,
+			depth_format,
+			vendor: properties.vendor_id,
+			vertex_textures: AtomicBool::new(false),
+			pipeline_cache,
+			set_layouts: Mutex::default(),
+			render_passes: Mutex::default(),
+			faults,
+			descriptors: Mutex::default(),
+			queue: Mutex::new(queue),
+			flights: Mutex::default(),
+			recorders: Mutex::default(),
+			uploads: Mutex::default(),
+			ids: AtomicU64::new(0),
+			submitted: AtomicU64::new(0),
+			completed: AtomicU64::new(0),
+			lost: AtomicBool::new(false),
+			failures: AtomicU64::new(0),
+			reason: Mutex::new(None),
+			instance: Arc::clone(instance),
+			physical,
+			family: adapter.family,
+			version,
+			raw: device,
+		};
+		tracing::info!(
+			dynamic_rendering = core.rendering.is_some(),
+			lazy_memory = core.memory.has_lazy(),
+			depth = ?core.depth_format,
+			"vulkan device open"
+		);
+		Ok(Self { core: Arc::new(core) })
+	}
+}
+
+impl backend::Device<Vulkan> for Device {
+	fn caps(&self) -> Caps {
+		self.core.caps
+	}
+
+	fn texture(&self, desc: &TextureDesc<'_>) -> Result<Texture, Error> {
+		resources::texture(&self.core, desc)
+	}
+
+	fn sampler(&self, desc: &SamplerDesc<'_>) -> Result<Sampler, Error> {
+		resources::sampler(&self.core, desc)
+	}
+
+	fn buffer(&self, desc: &BufferDesc<'_>, contents: Option<&[u8]>) -> Result<Buffer, Error> {
+		resources::buffer(&self.core, desc, contents)
+	}
+
+	fn stream(&self, label: &str, size: u64, uses: BufferUses) -> Result<Stream, Error> {
+		stream::stream(&self.core, label, size, uses)
+	}
+
+	fn shader(&self, label: &str, wgsl: &str) -> Result<Shader, Error> {
+		resources::shader(label, wgsl)
+	}
+
+	fn layout(&self, desc: &LayoutDesc<'_>) -> Result<Layout, Error> {
+		resources::layout(&self.core, desc)
+	}
+
+	fn pipeline(&self, desc: &PipelineDesc<'_, Vulkan>) -> Result<Pipeline, Error> {
+		resources::pipeline(&self.core, desc)
+	}
+
+	fn bindings(
+		&self,
+		layout: &Layout,
+		group: u32,
+		binds: &[Bind<'_, Vulkan>],
+	) -> Result<Bindings, Error> {
+		resources::bindings(&self.core, layout, group, binds)
+	}
+
+	fn write_texture(
+		&self,
+		texture: &Texture,
+		to: &TextureWrite,
+		texels: &[u8],
+	) -> Result<(), Error> {
+		resources::write_texture(&self.core, texture, to, texels)
+	}
+
+	fn write_buffer(&self, buffer: &Buffer, offset: u64, bytes: &[u8]) -> Result<(), Error> {
+		resources::write_buffer(&self.core, buffer, offset, bytes)
+	}
+
+	fn commands(&self) -> Result<Commands, Error> {
+		Commands::new(&self.core)
+	}
+
+	fn submit(
+		&self,
+		commands: impl IntoIterator<Item = Commands>,
+		present: Option<Drawable>,
+	) -> Result<(), Error> {
+		let mut recorders = Vec::new();
+		let mut keep = Vec::new();
+		let mut stamps = Vec::new();
+		let mut failed = None;
+		for commands in commands {
+			match commands.finish() {
+				Ok((recorder, held, stamped)) => {
+					recorders.push(recorder);
+					keep.extend(held);
+					stamps.extend(stamped);
+				},
+				Err(error) => failed = Some(error),
+			}
+		}
+		if self.core.lost() {
+			for recorder in recorders {
+				self.core.recycle(recorder);
+			}
+			self.core.poll();
+			return Ok(());
+		}
+		self.core.submit(recorders, keep, stamps, present)?;
+		failed.map_or(Ok(()), Err)
+	}
+
+	fn read_texture(&self, texture: &Texture, rect: [u32; 4]) -> Result<Vec<u8>, Error> {
+		resources::read_texture(&self.core, texture, rect)
+	}
+
+	fn stopwatch(&self, laps: u32) -> Option<Stopwatch> {
+		stopwatch::stopwatch(&self.core, laps)
+	}
+
+	fn wait(&self) {
+		self.core.wait_idle();
+	}
+
+	fn lost(&self) -> bool {
+		self.core.lost()
+	}
+
+	fn lost_reason(&self) -> Option<String> {
+		self.core.reason.lock().clone()
+	}
+
+	fn failures(&self) -> u64 {
+		self.core.failures.load(Ordering::Relaxed)
+	}
+
+	fn allocated(&self) -> Option<u64> {
+		Some(self.core.memory.allocated())
+	}
+
+	unsafe fn surface(&self, target: SurfaceTarget) -> Result<Surface, Error> {
+		// SAFETY: the caller's contract is this function's.
+		unsafe { surface::surface(&self.core, target) }
+	}
+}

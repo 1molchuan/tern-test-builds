@@ -1011,7 +1011,7 @@ fn halve(src: &[u8], size: [usize; 2], dst: &mut [u8], dst_size: [usize; 2], col
 /// How a [`ModelNode`](crate::ModelNode) draw sees its model.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ModelView {
-	/// Object → clip space (wgpu: z in 0..=1), for the draw's rect aspect.
+	/// Object → clip space (z in 0..=1), for the draw's rect aspect.
 	pub clip:       glam::Mat4,
 	/// Object → eye space (rigid, uniform scale): lighting is in eye space,
 	/// camera at the origin looking down −Z. A mirroring view (negative

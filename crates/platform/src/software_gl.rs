@@ -1,13 +1,13 @@
 //! Mesa's software rasterizers for the CPU renderer on Linux.
 //!
-//! wgpu draws on the CPU only with an adapter of the CPU type, which on
-//! Linux is one of Mesa's: Vulkan's lavapipe or GL's llvmpipe.
+//! The renderer draws on the CPU only with an adapter of the CPU kind, which
+//! on Linux is one of Mesa's: Vulkan's lavapipe or GL's llvmpipe.
 //!
 //! - The Vulkan loader lists lavapipe only when its driver manifest
 //!   (`lvp_icd.<arch>.json`) is installed: Debian, Ubuntu and Fedora ship it in
 //!   `mesa-vulkan-drivers`, Arch in `vulkan-swrast`, and machines that run a
 //!   GPU vendor's own driver often lack it ([`lavapipe_installed`]).
-//! - wgpu's GL backend makes its one adapter of EGL's display, which comes up
+//! - The renderer's GL adapter is EGL's display, which comes up
 //!   on the GPU's driver unless Mesa is told to rasterize in software
 //!   (`LIBGL_ALWAYS_SOFTWARE`, read as each display initializes). Under
 //!   libglvnd the vendor that answers must be Mesa, too: NVIDIA's comes first
@@ -60,7 +60,7 @@ const VENDOR_DIRS: [&str; 3] = [
 /// Readies the environment for the CPU renderer when `cpu` asks for it.
 ///
 /// Drops the variables an earlier process [`ADDED`] (the app restarting
-/// itself inherits them), then, when `cpu`, sets what puts wgpu's GL adapter
+/// itself inherits them), then, when `cpu`, sets what puts the GL adapter
 /// on Mesa's llvmpipe: unless lavapipe is installed, which Vulkan draws with,
 /// and never over a value the user set.
 ///

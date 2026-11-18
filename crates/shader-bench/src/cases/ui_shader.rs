@@ -4,9 +4,15 @@
 
 use std::f32::consts::TAU;
 
-use stencil_gfx::{Gpu, wgpu};
+use stencil_gfx::{
+	Gpu,
+	gpu::{
+		self, Bind, Blend, Cull, Entry, EntryKind, Factor, Format, LayoutDesc, Load, PassDesc,
+		PipelineDesc, Stages, TextureDesc, Topology, Uses,
+	},
+};
 
-use crate::harness::{Case, Frame, RawFrame, Stamps, read_texture};
+use crate::harness::{Case, Frame, RawFrame, Stamps, read_texture, uniform_buffer};
 
 const SHADER: &str = include_str!("../../../../packages/ui/crate/src/shader.wgsl");
 const MAX_PARTICLES: f32 = 30_000.0;
@@ -58,146 +64,83 @@ pub fn cases() -> Vec<Case> {
 }
 
 struct Eclipse {
-	target:     wgpu::Texture,
-	bind_group: wgpu::BindGroup,
-	field:      wgpu::RenderPipeline,
-	particle:   wgpu::RenderPipeline,
-	grade:      wgpu::RenderPipeline,
-	particles:  u32,
-	draws:      Draws,
+	target:    gpu::Texture,
+	bindings:  gpu::Bindings,
+	field:     gpu::Pipeline,
+	particle:  gpu::Pipeline,
+	grade:     gpu::Pipeline,
+	particles: u32,
+	draws:     Draws,
 }
 
+/// Straight-alpha source over destination, as the web build blends.
+const ALPHA: Blend = Blend {
+	color: [Factor::SrcAlpha, Factor::OneMinusSrcAlpha],
+	alpha: [Factor::One, Factor::OneMinusSrcAlpha],
+};
+
 impl Eclipse {
-	fn new(gpu: &Gpu, [width, height]: [u32; 2], draws: Draws) -> Box<dyn RawFrame> {
+	fn new(gpu: &Gpu, size: [u32; 2], draws: Draws) -> Box<dyn RawFrame> {
 		let device = &gpu.device;
-		let format = wgpu::TextureFormat::Bgra8Unorm;
-		let target = device.create_texture(&wgpu::TextureDescriptor {
-			label: Some("ui eclipse"),
-			size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-			mip_level_count: 1,
-			sample_count: 1,
-			dimension: wgpu::TextureDimension::D2,
-			format,
-			usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-			view_formats: &[],
+		let format = Format::Bgra8;
+		let target =
+			device.texture(&TextureDesc::new("ui eclipse", format, size, Uses::TARGET | Uses::COPY_SRC));
+		let (data, particles) = scene(size[0] as f32, size[1] as f32, 600.0);
+		let block = std::mem::size_of_val(&data) as u64;
+		let buffer = uniform_buffer(gpu, "ui eclipse scene", bytemuck::cast_slice(&data));
+		let layout = device.layout(&LayoutDesc {
+			label:  "ui eclipse",
+			groups: &[&[Entry {
+				binding: 0,
+				stages:  Stages::Both,
+				kind:    EntryKind::Uniform { size: block, dynamic: false },
+			}]],
 		});
-		let (data, particles) = scene(width as f32, height as f32, 600.0);
-		let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-			label:              Some("ui eclipse scene"),
-			size:               std::mem::size_of_val(&data) as u64,
-			usage:              wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-			mapped_at_creation: false,
-		});
-		gpu.queue
-			.write_buffer(&buffer, 0, bytemuck::cast_slice(&data));
-		let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-			label:   Some("ui eclipse scene"),
-			entries: &[wgpu::BindGroupLayoutEntry {
-				binding:    0,
-				visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-				ty:         wgpu::BindingType::Buffer {
-					ty:                 wgpu::BufferBindingType::Uniform,
-					has_dynamic_offset: false,
-					min_binding_size:   None,
-				},
-				count:      None,
-			}],
-		});
-		let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-			label:   Some("ui eclipse scene"),
-			layout:  &layout,
-			entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
-		});
-		let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-			label:              Some("ui eclipse"),
-			bind_group_layouts: &[Some(&layout)],
-			immediate_size:     0,
-		});
-		let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-			label:  Some("ui eclipse"),
-			source: wgpu::ShaderSource::Wgsl(stencil_gfx::patch_wgsl(SHADER)),
-		});
-		let pipeline = |vertex: &str, fragment: &str, topology, blend| {
-			device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-				label:          Some("ui eclipse"),
-				layout:         Some(&pipeline_layout),
-				vertex:         wgpu::VertexState {
-					module:              &shader,
-					entry_point:         Some(vertex),
-					compilation_options: Default::default(),
-					buffers:             &[],
-				},
-				fragment:       Some(wgpu::FragmentState {
-					module:              &shader,
-					entry_point:         Some(fragment),
-					compilation_options: Default::default(),
-					targets:             &[Some(wgpu::ColorTargetState {
-						format,
-						blend,
-						write_mask: wgpu::ColorWrites::ALL,
-					})],
-				}),
-				primitive:      wgpu::PrimitiveState { topology, ..Default::default() },
-				depth_stencil:  None,
-				multisample:    wgpu::MultisampleState::default(),
-				multiview_mask: None,
-				cache:          None,
+		let bindings = device.bindings(&layout, 0, &[Bind::buffer(&buffer, 0, block)]);
+		let shader = device.shader("ui eclipse", &stencil_gfx::patch_wgsl(SHADER));
+		let pipeline = |vertex, fragment, topology, blend| {
+			device.pipeline(&PipelineDesc {
+				label: "ui eclipse",
+				layout: &layout,
+				shader: &shader,
+				vertex,
+				fragment,
+				constants: &[],
+				buffers: &[],
+				topology,
+				cull: Cull::None,
+				format,
+				blend,
+				depth: None,
+				samples: 1,
+				alpha_to_coverage: false,
 			})
 		};
-		let field = pipeline(
-			"fullscreen_vertex",
-			"field_fragment",
-			wgpu::PrimitiveTopology::TriangleList,
-			None,
-		);
-		let particle = pipeline(
-			"particle_vertex",
-			"particle_fragment",
-			wgpu::PrimitiveTopology::TriangleStrip,
-			Some(wgpu::BlendState::ALPHA_BLENDING),
-		);
-		let grade = pipeline(
-			"fullscreen_vertex",
-			"grade_fragment",
-			wgpu::PrimitiveTopology::TriangleList,
-			Some(wgpu::BlendState::ALPHA_BLENDING),
-		);
-		Box::new(Self { target, bind_group, field, particle, grade, particles, draws })
+		let field = pipeline("fullscreen_vertex", "field_fragment", Topology::Triangles, None);
+		let particle =
+			pipeline("particle_vertex", "particle_fragment", Topology::TriangleStrip, Some(ALPHA));
+		let grade = pipeline("fullscreen_vertex", "grade_fragment", Topology::Triangles, Some(ALPHA));
+		Box::new(Self { target, bindings, field, particle, grade, particles, draws })
 	}
 }
 
 impl RawFrame for Eclipse {
-	fn encode(&mut self, _: &Gpu, encoder: &mut wgpu::CommandEncoder, stamps: &Stamps) {
-		let view = self
-			.target
-			.create_view(&wgpu::TextureViewDescriptor::default());
-		let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-			label:                    Some("ui eclipse"),
-			color_attachments:        &[Some(wgpu::RenderPassColorAttachment {
-				view:           &view,
-				depth_slice:    None,
-				resolve_target: None,
-				ops:            wgpu::Operations {
-					load:  wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-					store: wgpu::StoreOp::Store,
-				},
-			})],
-			depth_stencil_attachment: None,
-			timestamp_writes:         stamps.only(),
-			occlusion_query_set:      None,
-			multiview_mask:           None,
+	fn encode(&mut self, _: &Gpu, commands: &mut gpu::Commands, stamps: &Stamps) {
+		let mut pass = commands.pass(&PassDesc {
+			stamp: stamps.only(),
+			..PassDesc::new("ui eclipse", &self.target, Load::Clear([0.0, 0.0, 0.0, 1.0]))
 		});
-		pass.set_bind_group(0, &self.bind_group, &[]);
+		pass.bind(0, &self.bindings, &[]);
 		if self.draws.field {
-			pass.set_pipeline(&self.field);
+			pass.pipeline(&self.field);
 			pass.draw(0..3, 0..1);
 		}
 		if self.draws.particles {
-			pass.set_pipeline(&self.particle);
+			pass.pipeline(&self.particle);
 			pass.draw(0..4, 0..self.particles);
 		}
 		if self.draws.grade {
-			pass.set_pipeline(&self.grade);
+			pass.pipeline(&self.grade);
 			pass.draw(0..3, 0..1);
 		}
 	}

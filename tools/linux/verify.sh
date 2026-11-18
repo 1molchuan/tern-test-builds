@@ -9,7 +9,7 @@
 # and registry live in Docker volumes between runs. Inside it:
 #   1. builds `tern` (stencil-tern) for Linux;
 #   2. renders the default goldens and two more headless (`tern shot`,
-#      wgpu on lavapipe) into OUT_DIR/headless;
+#      stencil-gfx on lavapipe) into OUT_DIR/headless;
 #   3. starts a headless Weston (pixman renderer, --debug for the
 #      screenshooter), launches `tern` on it with a control socket, opens a
 #      second tab (in the same window's tab strip), closes the first start's

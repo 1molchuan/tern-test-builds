@@ -8,7 +8,7 @@ use objc2_quartz_core::CAMetalLayer;
 use stencil_color::Rgba;
 use stencil_gfx::{
 	GlyphImage, GlyphKey, GlyphSource, Gpu, Paint, Presented, Radii, Rect, Renderer, Scene, Surface,
-	wgpu::hal::metal::committed_command_buffers,
+	gpu::metal::committed_command_buffers,
 };
 
 /// Frames measured after setting up.
@@ -27,9 +27,7 @@ impl GlyphSource for NoGlyphs {
 fn present(gpu: &Gpu, renderer: &mut Renderer, surface: &mut Surface, x: f32) -> Presented {
 	let mut scene = Scene::new();
 	scene.fill(Rect::new(x, 4.0, 16.0, 16.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
-	renderer
-		.render_surface(gpu, surface, &scene, &mut NoGlyphs, 1.0, Rgba::BLACK)
-		.expect("a drawable")
+	renderer.render_surface(gpu, surface, &scene, &mut NoGlyphs, 1.0, Rgba::BLACK)
 }
 
 #[test]
