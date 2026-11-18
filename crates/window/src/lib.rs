@@ -545,8 +545,8 @@ pub struct FrameState {
 	generation:   u64,
 	invalidated:  bool,
 	continued:    bool,
-	/// The last app tick changed the document: the next frame drawn runs
-	/// the app again, without asking for that frame.
+	/// The last app tick or fit changed the document. The next frame drawn
+	/// lets the app see those writes, without asking for a frame.
 	changed:      bool,
 	check:        bool,
 }
@@ -609,9 +609,12 @@ impl FrameState {
 			let generation = ui.generation();
 			let flushes = ui.flush_times().flushes;
 			let timer = ui.next_app_timer_due();
+			let painting = ui.needs_paint();
 			assert!(!doc.tick(now), "skipped app tick requested another frame");
-			assert_frame_clean(doc.ui(), generation, flushes, "app tick");
-			assert_eq!(doc.ui().next_app_timer_due(), timer, "skipped app tick rescheduled a timer");
+			let ui = doc.ui();
+			assert_frame_clean(ui, generation, flushes, "app tick");
+			assert!(painting || !ui.needs_paint(), "skipped app tick requested paint");
+			assert_eq!(ui.next_app_timer_due(), timer, "skipped app tick rescheduled a timer");
 			false
 		} else {
 			false
@@ -643,19 +646,25 @@ impl FrameState {
 			|| ui.input().frame_work_pending()
 			|| callbacks;
 		let check = tick.check && !updated;
+		self.changed = tick.changed;
 		let (animating, fitting, hovered, observed) = if updated || check {
 			let generation = ui.generation();
 			let flushes = ui.flush_times().flushes;
 			ui.flush();
 			let animating = ui.finish_frame_time(scrolling);
 			callbacks |= !tick.app && !callbacks && ui.frame_callbacks_pending();
+			let before_fit = ui.generation();
+			let painting = check && ui.needs_paint();
 			let (fitting, hovered, observed) = update_layout(doc, now);
+			let ui = doc.ui();
+			self.changed |= ui.generation() != before_fit;
 			if check {
 				assert!(
 					!fitting && !hovered && !observed && !callbacks,
 					"skipped fit, hover or callbacks did work"
 				);
-				assert_frame_clean(doc.ui(), generation, flushes, "document update");
+				assert_frame_clean(ui, generation, flushes, "document update");
+				assert!(painting || !ui.needs_paint(), "skipped document update requested paint");
 			}
 			(animating, fitting, hovered, observed)
 		} else {
@@ -666,7 +675,6 @@ impl FrameState {
 		let ui = doc.ui();
 		self.generation = ui.generation();
 		self.continued = tick.ticking || fitting;
-		self.changed = tick.changed;
 		// Callbacks, observers and synthetic hover can enter app code on a
 		// document frame without changing the DOM, e.g. to post a native effect.
 		let entered = callbacks || observed || hovered;

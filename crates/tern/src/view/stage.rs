@@ -3615,10 +3615,13 @@ fn resize(session: &mut Session, plans: &[(u64, super::surface::Planned)]) {
 	}
 }
 
-/// Whether a staged pane's surfaces step something a frame at a time
-/// ([`super::surface::Views::stepping`]): frames drawn meanwhile run the app.
-pub fn stepping(app: &Tern) -> bool {
-	app.stage.panes.iter().any(|view| view.surfaces.stepping())
+/// Whether a visible pane has surface work to run on the next frame drawn.
+pub(super) fn frame_pending(app: &Tern) -> bool {
+	app.stage.panes.iter().any(|view| {
+		!view.surfaces.is_empty()
+			&& !app.ui.has_class(view.root, "off")
+			&& view.surfaces.frame_pending(&app.ui)
+	})
 }
 
 /// Advances the stage one tick; returns whether frames are needed.
@@ -3653,8 +3656,10 @@ pub fn tick(app: &mut Tern) -> bool {
 		}
 		if let Some(cover) = &mut view.crash {
 			let now = ui.now;
-			if let Some(due) = cover.view.tick(ui, now) {
-				ui.wake_at(due);
+			match cover.view.tick(ui, now) {
+				Some(due) if due <= now => frames = true,
+				Some(due) => ui.wake_at(due),
+				None => {},
 			}
 			if !cover.view.crashed()
 				&& let Some(cover) = view.crash.take()

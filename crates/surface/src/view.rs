@@ -2861,10 +2861,9 @@ impl View {
 
 	/// Advances terminal-clocked text (timers, rates) and removes the
 	/// [`Ghost`]s whose exit is over; asks for the frames typing streams
-	/// step on ([`kinds::md::pace`], in the next sync). Returns when it next
-	/// needs a call (document ms), `None` when nothing moves; now while
-	/// `main` wants blocks it has not mounted, so the next fit runs on the
-	/// next frame rather than on the next input.
+	/// step on ([`kinds::md::pace`], in the next sync). Returns the next
+	/// deadline in document ms, `Some(now)` for work that needs the next
+	/// frame (motion or an unmounted part of `main`), or `None` when idle.
 	///
 	/// A panic fails this view alone, as in [`View::sync`].
 	pub fn tick<A: HasUi>(&mut self, ui: &mut Ui<A>, now: f64) -> Option<f64> {
@@ -2873,7 +2872,7 @@ impl View {
 			Err(_) => self
 				.crash
 				.as_ref()
-				.and_then(|crash| crash.game.tick(ui, now)),
+				.and_then(|crash| crash.game.tick(ui, now).then_some(now)),
 		}
 	}
 
@@ -2948,7 +2947,7 @@ impl View {
 			}
 			*settled = !moving;
 			if moving {
-				due(now + 16.0);
+				due(now);
 			}
 		}
 		if let Some(t) = st.runs.tick(ui, now) {

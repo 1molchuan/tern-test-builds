@@ -2274,10 +2274,11 @@ impl CodeView {
 			}
 			changed = true;
 		}
-		// The text's layout box, before transforms: a PiP morph scales the
-		// box without resizing it; a railed view's rail stands beside it.
+		// A block follows its CSS box; an inline editor sets its own height
+		// from the wrapped rows. Reading it back after CSS/zoom rounding
+		// would leave the inline editor relaying out on every tick.
 		let gfx::Size { w, h } = ui.box_size(self.text_el);
-		let size = [w, h];
+		let size = [w, if self.layout == Layout::Inline { self.size[1] } else { h }];
 		// A block view the last layout gave no box was hidden then (another
 		// mode, another tab): it keeps the size it had, and the layout that
 		// shows it is followed as it is made.

@@ -827,7 +827,7 @@ impl Doc for Tern {
 		if super::quick::follows_frame(self) {
 			return true;
 		}
-		super::stage::stepping(self)
+		stage::frame_pending(self)
 	}
 
 	/// The host halves' timers a headless session's clock made due, until

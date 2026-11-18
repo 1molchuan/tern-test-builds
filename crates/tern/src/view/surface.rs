@@ -103,8 +103,6 @@ const CHUNK: usize = 65_536;
 /// arrivals.
 #[cfg(not(target_arch = "wasm32"))]
 const PLAYED_MS: f64 = 450.0;
-/// A display frame (ms): view motion due sooner is drawn frame by frame.
-const FRAME_MS: f64 = 17.0;
 
 /// One surface's views in a pane.
 struct Mounted {
@@ -145,11 +143,8 @@ pub struct Views {
 	fit_key: Option<FitKey>,
 	/// What the program was last told: columns, cell size, shown.
 	told:    Option<(u16, (u32, u32), bool)>,
-	/// When the pending wake-up timer fires ([`Views::tick`]).
-	wake:    Option<f64>,
-	/// The views change within a frame ([`Views::tick`]): what they step a
-	/// frame at a time (a paced fill, pending items, an easing rate) moves
-	/// on every frame drawn, so each runs the app ([`Views::stepping`]).
+	/// Continuous motion or pending fits from the last [`Views::tick`].
+	/// Frames drawn meanwhile run the app ([`Views::frame_pending`]).
 	stepping: bool,
 	/// The media asks of views unmounted in [`Views::sync`] (their
 	/// [`View::unmount`]), which the next [`Views::after_draw`] passes on
@@ -1076,13 +1071,9 @@ impl Views {
 		m.view.offset(ui, surface, id)
 	}
 
-	/// Motion the views clock themselves (timers, eased rates): true when
-	/// the next change is due within a frame and the document runs at the
-	/// display's rate. A paced document (every window) steps it on the
-	/// repaint grid instead: a rate easing to its new value is ambient, like
-	/// the shimmer beside it. A later change (an `elapsed` ticking once a
-	/// second) gets a wake-up timer, so an idle surface never keeps the
-	/// window drawing.
+	/// Keeps continuous motion on the repaint grid, or requests the next
+	/// display frame with no grid. Discrete changes keep their deadlines
+	/// even when one is closer than the next grid step.
 	fn tick(&mut self, ui: &mut Ui<Tern>) -> bool {
 		let now = ui.now;
 		let mut next: Option<f64> = None;
@@ -1094,11 +1085,11 @@ impl Views {
 				}
 			}
 		}
-		self.stepping = next.is_some_and(|due| due - now <= FRAME_MS);
+		self.stepping = next.is_some_and(|due| due <= now);
 		let Some(due) = next else {
 			return false;
 		};
-		if due - now <= FRAME_MS {
+		if self.stepping {
 			let paced = ui
 				.frame_policy()
 				.next_tick(stencil_ui::anim::AnimClass::Repaint, now);
@@ -1108,16 +1099,14 @@ impl Views {
 			ui.wake_at(at);
 			return false;
 		}
-		if self.wake.is_none_or(|w| w <= now || due < w) {
-			self.wake = Some(due);
-			ui.after(due - now, |_: &mut Tern| {});
-		}
+		ui.wake_at(due);
 		false
 	}
 
-	/// Whether the last tick found a change due within a frame.
-	pub const fn stepping(&self) -> bool {
-		self.stepping
+	/// Whether a visible pane needs the app on the next frame drawn. A
+	/// fit or an item commit can queue work after the last tick ran.
+	pub(super) fn frame_pending(&self, ui: &Ui<Tern>) -> bool {
+		self.stepping || self.mounted.iter().any(|m| m.view.window_pending(ui))
 	}
 
 	/// Puts the grid's IME field at the live view's focused editor's caret

@@ -23,7 +23,6 @@ const MAX_SPEED: f32 = 520.0;
 const ACCELERATION: f32 = 6.0;
 const STEP: f32 = 1.0 / 120.0;
 const MAX_STEPS: usize = 12;
-const FRAME_MS: f64 = 1000.0 / 60.0;
 const MAX_OBSTACLES: usize = 4;
 /// How long a finger stays down before it ducks rather than jumps (ms).
 const DUCK_HOLD_MS: f64 = 180.0;
@@ -183,12 +182,12 @@ impl Dino {
 	}
 
 	/// Advances at most 100 ms in twelve collision-checked steps. Suspended
-	/// windows do not fast-forward into an unavoidable death. `now` and the
-	/// returned deadline are ms.
-	pub(crate) fn tick<A: HasUi>(&self, ui: &mut Ui<A>, now: f64) -> Option<f64> {
+	/// windows do not fast-forward into an unavoidable death. Returns
+	/// whether the game still needs frames.
+	pub(crate) fn tick<A: HasUi>(&self, ui: &mut Ui<A>, now: f64) -> bool {
 		let mut state = self.state.borrow_mut();
 		if state.game.phase != Phase::Running || !ui.contains(state.stage) {
-			return None;
+			return false;
 		}
 		if let Some(down) = state.finger
 			&& !state.ducked
@@ -201,7 +200,7 @@ impl Dino {
 		let elapsed = ((now - previous).max(0.0) / 1000.0) as f32;
 		state.game.advance(elapsed);
 		state.render(ui);
-		(state.game.phase == Phase::Running).then_some(now + FRAME_MS)
+		state.game.phase == Phase::Running
 	}
 }
 
