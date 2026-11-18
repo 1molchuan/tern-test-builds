@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.27
+
 ### Added
 
 - **User guide**: Help & documentation now covers everyday use, from tabs and Git to agents, remote hosts and phones
