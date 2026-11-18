@@ -36,6 +36,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Delete in an empty cell of a rendered Markdown table no longer removes the cell and shifts the rest of its row under the wrong columns
+- A running bash command's output no longer goes blank when you expand its tool to show the whole command
 #### macOS
 
 - Typing into a pane no longer lags while the Mac is busy (a build running in another pane, say) when Tern's background items are off in System Settings or could not start

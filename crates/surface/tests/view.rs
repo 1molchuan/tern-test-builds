@@ -3306,6 +3306,61 @@ fn previews_give_way_inside_an_open_tool_and_clamp_again_when_it_folds() {
 }
 
 #[test]
+fn output_a_growing_command_pushed_out_of_sight_paints_once_scrolled_back() {
+	// Opening the tool unclamps its command, which pushes the output below
+	// the pane until the host, following its tail as a terminal grid does
+	// once told the size, scrolls it back to where it was.
+	let mut presentation = shell_presentation(8);
+	let rows: Vec<Value> = (0..30)
+		.map(|i| {
+			json!({"id": format!("r{i}"), "depth": 0, "role": "stmt", "state": "ok",
+				"segments": [{"text": format!("echo {i}"), "style": "cmd"}], "effects": []})
+		})
+		.collect();
+	presentation["rows"] = json!(rows);
+	presentation["original"] = json!([]);
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "t", "k": "tool", "p": {"name": "bash", "title": "Bash",
+		"status": "running", "collapsible": true, "collapsed": true, "preview": "children",
+		"key": "call-1"}, "c": [
+		{"id": "t.run", "k": "col", "p": {"role": "omp.run", "gap": "none"}, "c": [
+			{"id": "t.in", "k": "shell", "p": {"role": "omp.tool.bash.command",
+				"presentation": presentation, "preview": {"lines": 6}}},
+			{"id": "t.out", "k": "ansi", "p": {"role": "omp.tool.bash.output",
+				"text": "one\ntwo\nthree\nfour", "follow": true, "preview": {"lines": 10}}},
+		]},
+	]})]);
+	pane.clip(300.0);
+	pane.sync();
+	pane.scroll_end();
+	pane.sync();
+	let painted = |pane: &mut Pane| {
+		let ui = &mut pane.app.ui;
+		ui.flush();
+		let root = ui.query_all(".tv-mini").expect("selector")[0];
+		let rows = ui.query_all(".tv-mini-rows").expect("selector")[0];
+		let (host, r, p) = (ui.rect(pane.host), ui.rect(root), ui.rect(rows));
+		let (lo, hi) = (host.y.max(r.y), (host.y + host.h).min(r.y + r.h));
+		assert!(hi - lo > 50.0, "the output is in sight: {lo:.0}..{hi:.0}");
+		(p.y <= lo && p.y + p.h >= hi, (lo, hi), (p.y, p.y + p.h))
+	};
+	assert!(painted(&mut pane).0, "folded, the output paints");
+	let (host, region) = (pane.host, pane.region());
+	pane
+		.app
+		.ui
+		.observe_size(region, move |app: &mut App, _, _| {
+			let end = app.ui.max_scroll(host)[1];
+			app.ui.scroll_to(host, 0.0, end, ScrollBehavior::Instant);
+		});
+	let tool = pane.el("t").expect("tool drawn");
+	pane.click(pane.child(tool, "sf-tool-head"));
+	pane.sync();
+	let (covered, shown, rows) = painted(&mut pane);
+	assert!(covered, "open, the output paints its lines in sight {shown:?}: {rows:?}");
+}
+
+#[test]
 fn a_preview_button_inside_a_folded_tool_opens_the_tool() {
 	for (child, class) in [("t.in", "sf-code-more"), ("t.out", "sf-ansi-more")] {
 		let mut pane = Pane::new();

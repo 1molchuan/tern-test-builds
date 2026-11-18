@@ -1022,8 +1022,8 @@ pub struct Mounted {
 	/// Its element's box size when a fit pass last took it
 	/// ([`FitWhen::box_size`]).
 	size:         [f32; 2],
-	/// The visible interval last read by a scroll-dependent fitter
-	/// ([`stencil_ui::Document::visible_part`]).
+	/// The visible interval a scroll-dependent fitter last fitted to, else
+	/// last read by a fit pass ([`stencil_ui::Document::visible_part`]).
 	sight:        Option<[f32; 2]>,
 	/// Its [`FitWhen::items`] container's items revision when a fit pass
 	/// last took it.
@@ -6734,6 +6734,12 @@ fn run_fits<A: HasUi>(cx: &mut Cx<'_, A>, mut due: Vec<String>) {
 		for (_, id) in level {
 			if let Some(m) = cx.st.nodes.get_mut(id) {
 				m.layout = cx.ui.layout_revision(m.el);
+				// What the fit drew for, not what the pass began with: a
+				// sibling's fit can push the node out of sight before the
+				// host scrolls it back, which the pass-start reading equals.
+				if m.fit.is_some_and(|when| when.scroll) {
+					m.sight = cx.ui.visible_part(m.el);
+				}
 			}
 		}
 	}
