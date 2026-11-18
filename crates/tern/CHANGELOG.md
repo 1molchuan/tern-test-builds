@@ -25,6 +25,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Notices with a button (such as Undo) no longer break their title onto two lines and leave a gap beside it; the detail next to it is cut short instead
+
 #### iOS & Android
 
 - Tab contents no longer get left behind when you swipe the sidebar open or closed

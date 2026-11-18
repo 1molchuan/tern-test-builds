@@ -38,15 +38,23 @@
 		flex: 0 1000 auto;
 		min-width: 0;
 		max-width: 520px;
-		overflow: hidden;
+		/* clip, not hidden: a scroll container adds only its flex basis to the toast's max-content
+		   width, which left an action toast's detail no room */
+		overflow: clip;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		&:empty {
 			display: none;
 		}
 	}
+	/* beside an action the detail starts from nothing and grows into the room the title and button
+	   leave: shrinking it by weight (flex-shrink 1000) still took a sliver from the title, and a title
+	   a hair narrower than its text wraps its last word */
 	&:has(> .toast-act) {
 		flex-wrap: nowrap;
+		.mono {
+			flex: 1 1 0;
+		}
 	}
 	/* replacing a toast still up (toast.rs show): it changes in place */
 	&.swap {
