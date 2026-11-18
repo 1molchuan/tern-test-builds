@@ -952,6 +952,56 @@ impl Scene {
 		self.stamp.forget();
 	}
 
+	/// Copies `other`'s commands and their payloads here, in recording order.
+	///
+	/// Layer and clip commands continue the destination's stack, just as if
+	/// the commands had been recorded directly into it.
+	pub fn append(&mut self, other: &Self) {
+		for lease in &other.leases {
+			self.retain_image(lease);
+		}
+		if other.cmds.is_empty() {
+			return;
+		}
+		let cmd = self.cmds.len() as u32;
+		let images = self.images.len() as u32;
+		let (glyphs, effects, points) =
+			(self.glyphs.len(), self.glyph_effects.len(), self.points.len());
+		self.glyphs.extend_from_slice(&other.glyphs);
+		self.glyph_effects.extend_from_slice(&other.glyph_effects);
+		self.points.extend_from_slice(&other.points);
+		self.cmds.extend(other.cmds.iter().cloned().map(|mut draw| {
+			let rebase = |range: &mut Range<usize>, by| {
+				range.start += by;
+				range.end += by;
+			};
+			match &mut draw {
+				Cmd::Glyphs { range, .. } => rebase(range, glyphs),
+				Cmd::GlyphsEffects { range, effects: span, .. } => {
+					rebase(range, glyphs);
+					rebase(span, effects);
+				},
+				Cmd::Stroke { points: span, .. } => rebase(span, points),
+				_ => {},
+			}
+			draw
+		}));
+		self.refs.extend(other.refs.iter().map(|r| Ref { cmd: cmd + r.cmd, images: images + r.images }));
+		self.structure.extend(other.structure.iter().map(|&at| cmd + at));
+		self.images.extend_from_slice(&other.images);
+		self.slots.extend_from_slice(&other.slots);
+		let changed_reach = !other.images.is_empty() || !other.refs.is_empty();
+		#[cfg(feature = "custom-gpu")]
+		let changed_reach = {
+			self.nodes.extend(other.nodes.iter().map(|&at| cmd + at));
+			changed_reach || !other.nodes.is_empty()
+		};
+		if changed_reach {
+			self.reach = OnceLock::new();
+		}
+		self.stamp.forget();
+	}
+
 	/// True when nothing has been recorded.
 	pub const fn is_empty(&self) -> bool {
 		self.cmds.is_empty()
@@ -1477,6 +1527,52 @@ mod index_tests {
 
 	const fn displaced(map: u64) -> Filter {
 		Filter::Displacement { map: ImageId(map), scale: [1.0; 3], pre_blur: 0.0 }
+	}
+
+	#[test]
+	fn append_rebases_payloads_and_indexes_in_recording_order() {
+		let paint = Paint::Solid(Rgba::BLACK);
+		let glyph = GlyphInstance { key: GlyphKey(1), x: 0.0, y: 1.0 };
+		let effect = GlyphEffect::default();
+		let lease = ImageLease(Arc::new(ImageRetirement { image: ImageId(4), queue: Weak::new() }));
+		let mut scene = Scene::new();
+		image(&mut scene, 4);
+		scene.retain_image(&lease);
+		scene.glyphs_effects(&[glyph], &[effect], &paint);
+		scene.stroke(&[[0.0; 2], [1.0; 2]], 1.0, &paint, None, false);
+		scene.push_clip(at(), Radii::ZERO);
+		// Both indexes were already observed before appending.
+		let stamp = scene.stamp();
+		assert_eq!(&*scene.reach().images, [ImageId(4)]);
+
+		let mut inner = Scene::new();
+		image(&mut inner, 2);
+		let inner = fragment(inner);
+		let slot = crate::SlotId::next();
+		let emit = |scene: &mut Scene| {
+			let mut layer = Layer::new(at());
+			layer.slot = Some(slot);
+			layer.filters.push(displaced(3));
+			scene.push_layer(layer);
+			scene.retain_image(&lease);
+			scene.glyphs(&[glyph], &paint);
+			scene.glyphs_effects(&[glyph], &[effect], &paint);
+			scene.stroke(&[[2.0; 2], [3.0; 2]], 1.0, &paint, None, false);
+			scene.fragment(at(), &inner);
+			image(scene, 5);
+			scene.pop_layer();
+		};
+		let mut chunk = Scene::new();
+		emit(&mut chunk);
+		let mut direct = scene.clone();
+		emit(&mut direct);
+		scene.append(&chunk);
+		assert_eq!(format!("{scene:?}"), format!("{direct:?}"));
+		assert_ne!(scene.stamp(), stamp);
+		assert_eq!(&*scene.reach().images, [ImageId(4), ImageId(3), ImageId(2), ImageId(5)]);
+		assert_eq!(scene.structure_to_last_fragment(), direct.structure_to_last_fragment());
+		assert_eq!(scene.own_slots().collect::<Vec<_>>(), [slot]);
+		assert_eq!(scene.leases.len(), 1);
 	}
 
 	#[test]

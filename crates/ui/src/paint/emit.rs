@@ -73,6 +73,77 @@ const CULL_SLACK: f32 = 2.0;
 /// (what shows of a pane-tall root and as much again either way) stays
 /// within a texture's size at device scale 2.
 const WINDOW_MARGIN: f32 = 768.0;
+/// Plain runs must cover at least this many descendants to pay for a lookup.
+const MIN_LIST_RUN: u32 = 3;
+/// A command is kept in at most this many nested lists, besides the recording.
+const MAX_LIST_DEPTH: usize = 2;
+
+/// Reused buffers for lists that turn out not to be cacheable.
+#[derive(Default)]
+pub(super) struct ListScratch([gfx::Scene; MAX_LIST_DEPTH]);
+
+/// A canvas-less slice of a fragment recording.
+pub(super) struct Listed {
+	scene:     gfx::Scene,
+	key:       ListKey,
+	/// The input view when a draw was skipped or a painter may have read it.
+	culled:    Option<ListView>,
+	/// Offset of the last visited box or scrollbar in a plain run: its clip
+	/// chain stays pushed for whatever follows. A whole layer leaves its
+	/// entry chain pushed as it was.
+	tail:      Option<usize>,
+	/// The subtree changed through one of the recording invalidation walks.
+	pub(super) stale: bool,
+	/// Own samples (nested painter recordings track their own).
+	pub(super) images: Vec<(gfx::ImageId, Option<u64>)>,
+	/// Last use or recording, to release idle copies.
+	pub(super) used:   u64,
+	/// A stable candidate that must be emitted directly, e.g. one with a
+	/// nested fragment. Avoid speculatively copying it again.
+	blocked: bool,
+}
+
+#[derive(PartialEq, Eq)]
+struct ListKey {
+	origin: [u32; 2],
+	snap:   [u32; 2],
+	scale:  u32,
+	device: u32,
+	offset: [u32; 2],
+	clips:  [u32; 2],
+	len:    usize,
+	depth:  usize,
+	// A plain run paints Part::Whole. A whole layer also depends on the
+	// transforms its nested rasters settle through, even without a box move.
+	layer:  Option<ListLayer>,
+}
+
+#[derive(PartialEq, Eq)]
+struct ListLayer {
+	outer:     [u32; 16],
+	local:     Option<[u32; 16]>,
+	transform: Option<[u32; 16]>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ListView {
+	clip:     Option<([u32; 4], bool)>,
+	bound:    Option<([u32; 4], bool)>,
+	at_bound: bool,
+}
+
+/// Side conditions collected while recording one list. Nested list hits
+/// report their view dependence as well, so an outer list never loses it.
+#[derive(Default)]
+struct Listing {
+	depth:     usize,
+	/// A plain run may push and pop its own clips, not the clips it started
+	/// with. A layer may not sync to a chain that escapes its base at all.
+	clip_min:  usize,
+	culled:    bool,
+	blocked:   bool,
+}
+
 
 /// Scene writer for one build.
 pub struct Emitter<'a> {
@@ -159,7 +230,10 @@ pub struct Emitter<'a> {
 	/// Viewport to the local space of the fragment being recorded: layers
 	/// inside settle their rasters on its texel grid, wherever it shows.
 	local:              Option<Mat4>,
-	/// Fragment roots recorded and reused so far.
+	/// Side conditions of the current list (if any).
+	listing:            Listing,
+	list_scratch:       &'a mut ListScratch,
+	/// Fragment and chunk work so far.
 	pub counts:         super::PaintCounts,
 }
 
@@ -227,7 +301,9 @@ impl<'a> Emitter<'a> {
 		frame: u64,
 		timed: &'a mut Vec<NodeId>,
 	) -> Self {
-		let Caches { masks, urls, texts, svg_paths, raster, glyphs, clips, retained } = caches;
+		let Caches {
+			masks, urls, texts, svg_paths, raster, glyphs, clips, retained, list_scratch,
+		} = caches;
 		#[cfg(test)]
 		let cull = !doc.paint.unculled;
 		#[cfg(not(test))]
@@ -269,6 +345,8 @@ impl<'a> Emitter<'a> {
 			view: None,
 			bound: None,
 			local: None,
+			listing: Listing::default(),
+			list_scratch,
 			counts: super::PaintCounts::default(),
 		}
 	}
@@ -339,10 +417,28 @@ impl<'a> Emitter<'a> {
 		root: Option<NodeId>,
 		inline_owner: Option<NodeId>,
 	) {
+		self.item_range(plan, range, root, inline_owner, None);
+	}
+
+	/// As `items`, returning the last item visited (not necessarily the last
+	/// in the range, since culling can skip a run). `direct` is the beginning
+	/// of the list being recorded, and must not recursively record itself.
+	fn item_range(
+		&mut self,
+		plan: &Plan,
+		range: Range<usize>,
+		root: Option<NodeId>,
+		inline_owner: Option<NodeId>,
+		direct: Option<usize>,
+	) -> usize {
 		let mut at = range.start;
+		let mut tail = at;
+		let list = self.can_list();
 		while at < range.end {
-			let item = plan.items[at];
+			let index = at;
+			let item = plan.items[index];
 			at += 1;
+			tail = index;
 			if let Some(root) = root {
 				match item {
 					Item::Push { node, .. }
@@ -377,7 +473,11 @@ impl<'a> Emitter<'a> {
 			}
 			match item {
 				Item::Push { node, geo, space } => {
-					if root.is_none() && self.doc.paint.is_fragment(node) {
+					let fragment = root.is_none() && self.doc.paint.is_fragment(node);
+					if fragment {
+						// A window or barrier can be re-recorded independently,
+						// and its placement must still be checked on each emit.
+						self.listing.blocked = true;
 						// Inside a recording, a layer rastered at another scale
 						// than the device's would resample a nested recording made
 						// at the device scale: the root paints inline there, as
@@ -395,8 +495,22 @@ impl<'a> Emitter<'a> {
 						}
 					}
 					let geo = plan.geos[geo as usize];
-					let transform = space.map(|s| plan.spaces[s as usize].transform);
 					self.sync(plan, geo.clip);
+					if !fragment
+						&& list
+						&& direct != Some(index)
+						&& let Some(end) = plan.span(node).map(|len| index + len as usize)
+						&& end > at
+						&& end <= range.end
+						&& self.list(plan, index..end).is_some()
+					{
+						at = end;
+						continue;
+					}
+					if self.listing.depth != 0 && self.doc.anim.value_slots.forces_space(node) {
+						self.listing.blocked = true;
+					}
+					let transform = space.map(|s| plan.spaces[s as usize].transform);
 					self.snap = if transform.is_some() {
 						[0.0, 0.0]
 					} else {
@@ -410,6 +524,17 @@ impl<'a> Emitter<'a> {
 				Item::Box { node, geo, run, fold } => {
 					let geo = plan.geos[geo as usize];
 					self.sync(plan, geo.clip);
+					let end = at + run as usize;
+					if list
+						&& run >= MIN_LIST_RUN
+						&& direct != Some(index)
+						&& end <= range.end
+						&& let Some(last) = self.list(plan, index..end)
+					{
+						at = end;
+						tail = last;
+						continue;
+					}
 					self.snap = geo.snap;
 					let view = self
 						.view
@@ -423,6 +548,7 @@ impl<'a> Emitter<'a> {
 							geo.origin[1] + bottom < v.y || v.bottom() < geo.origin[1] + top
 						}) {
 						// Neither the box nor its run paints inside the clips.
+						self.mark_culled();
 						at += run as usize;
 						continue;
 					}
@@ -440,6 +566,158 @@ impl<'a> Emitter<'a> {
 				},
 			}
 		}
+		tail
+	}
+
+	/// Chunks use the fragment's invalidation contract; an ordinary window
+	/// emit or capture must still run painters it would otherwise visit.
+	fn can_list(&self) -> bool {
+		#[cfg(test)]
+		if self.doc.paint.uncached {
+			return false;
+		}
+		self.bound.is_some()
+			&& self.capture_root.is_none()
+			&& !self.selecting
+			&& self.cull
+			&& self.listing.depth < MAX_LIST_DEPTH
+	}
+
+	/// Reports a draw (or a run) skipped against the current view.
+	pub(super) fn mark_culled(&mut self) {
+		self.listing.culled = true;
+	}
+
+	/// The current list contains paint that must be run even when unchanged.
+	pub(super) fn block_list(&mut self) {
+		self.listing.blocked = true;
+	}
+
+	/// Appends a current subsequence, or emits it into a scratch scene and
+	/// keeps its commands. The entry clip sync already happened in the
+	/// destination; a run's exit chain is restored without emitting a second
+	/// copy of the clip commands. A rejected recording still paints once.
+	fn list(&mut self, plan: &Plan, range: Range<usize>) -> Option<usize> {
+		let (node, geo, layer) = match plan.items[range.start] {
+			Item::Box { node, geo, .. } => (node, geo, None),
+			Item::Push { node, geo, space } => {
+				debug_assert!(matches!(plan.items[range.end - 1], Item::Pop));
+				(node, geo, Some(space))
+			},
+			_ => unreachable!("only boxes and layers start a list"),
+		};
+		let doc = self.doc;
+		if node == doc.root() || node == doc.body() || crate::extension::affects_subtree(doc, node) {
+			return None;
+		}
+		let geo = plan.geos[geo as usize];
+		let mut clip = geo.clip;
+		while clip != self.base {
+			if clip == NO_CLIP {
+				return None;
+			}
+			clip = plan.clips[clip as usize].parent;
+		}
+		let matrix = |m: Mat4| m.to_cols_array().map(f32::to_bits);
+		let key = ListKey {
+			origin: geo.origin.map(f32::to_bits),
+			snap: geo.snap.map(f32::to_bits),
+			scale: self.scale.to_bits(),
+			device: self.device.to_bits(),
+			offset: self.offset.map(f32::to_bits),
+			clips: [self.base, geo.clip],
+			len: range.len(),
+			depth: self.listing.depth,
+			layer: layer.map(|space| ListLayer {
+				outer: matrix(plan.spaces[geo.space as usize].to_viewport),
+				local: self.local.map(matrix),
+				transform: space.map(|s| matrix(plan.spaces[s as usize].transform)),
+			}),
+		};
+		let bits = |rect: gfx::Rect, space| {
+			([rect.x, rect.y, rect.w, rect.h].map(f32::to_bits), space == geo.space)
+		};
+		let view = ListView {
+			clip: self.view.map(|(rect, space)| bits(rect, space)),
+			bound: self.bound.map(|(rect, space, _)| bits(rect, space)),
+			at_bound: self.bound.is_some_and(|(_, _, depth)| depth == self.clips.layers.len()),
+		};
+		let mut lists = doc.paint.lists.borrow_mut();
+		if let Some(list) = lists.get_mut(&node)
+			&& !list.stale
+			&& list.key == key
+			&& list.culled.is_none_or(|was| was == view)
+		{
+			list.used = self.frame;
+			if list.blocked {
+				self.listing.blocked = true;
+				return None;
+			}
+			let tail = list.tail;
+			self.listing.culled |= list.culled.is_some();
+			self.scene.append(&list.scene);
+			drop(lists);
+			self.counts.chunks_reused += 1;
+			if let Some(index) = tail.map(|offset| range.start + offset) {
+				let (Item::Box { geo, .. } | Item::Scrollbar { geo, .. }) = plan.items[index] else {
+					unreachable!("a plain run's tail is a box or scrollbar");
+				};
+				self.sync_clips(plan, plan.geos[geo as usize].clip, false);
+				return Some(index);
+			}
+			return Some(range.start);
+		}
+		let depth = self.listing.depth;
+		let previous = lists.remove(&node);
+		drop(lists);
+		let (mut scene, mut images) = match previous {
+			Some(list) if !list.blocked => (list.scene, list.images),
+			_ => (std::mem::take(&mut self.list_scratch.0[depth]), Vec::new()),
+		};
+		scene.clear();
+		std::mem::swap(self.scene, &mut scene);
+		let listing = Listing {
+			depth: depth + 1,
+			clip_min: self.clips.active.len(),
+			..Listing::default()
+		};
+		let parent = std::mem::replace(&mut self.listing, listing);
+		let settling = std::mem::take(&mut self.settling);
+		let timed = self.timed.len();
+		let start = range.start;
+		let tail = self.item_range(plan, range, None, None, Some(start));
+		let current = std::mem::replace(&mut self.listing, parent);
+		self.listing.culled |= current.culled;
+		self.listing.blocked |= current.blocked;
+		let keep = !current.blocked && !self.settling && timed == self.timed.len();
+		self.settling |= settling;
+		std::mem::swap(self.scene, &mut scene);
+		self.scene.append(&scene);
+		if !keep {
+			scene.clear();
+			self.list_scratch.0[depth] = std::mem::take(&mut scene);
+			if !current.blocked {
+				return Some(tail);
+			}
+		}
+		images.clear();
+		for image in scene.own_image_dependencies() {
+			if !images.iter().any(|&(known, _)| known == image) {
+				images.push((image, self.renderer.image_version(image)));
+			}
+		}
+		doc.paint.lists.borrow_mut().insert(node, Listed {
+			scene,
+			key,
+			culled: current.culled.then_some(view),
+			tail: layer.is_none().then_some(tail - start),
+			stale: false,
+			images,
+			used: self.frame,
+			blocked: current.blocked,
+		});
+		self.counts.chunks_recorded += u32::from(keep);
+		Some(tail)
 	}
 
 	/// The local → viewport transform a layer of `node` in `space` settles its
@@ -706,7 +984,7 @@ impl<'a> Emitter<'a> {
 			if let Some(state) = fragments.get_mut(&node) {
 				state.barrier = None;
 			}
-			super::stale_up(&mut fragments, doc.ancestors(node));
+			super::stale_up(&mut fragments, &mut doc.paint.lists.borrow_mut(), doc.ancestors(node));
 		}
 	}
 
@@ -992,6 +1270,7 @@ impl<'a> Emitter<'a> {
 		if let Some(v) = view.filter(|_| cull) {
 			let border = gfx::Rect::new(origin[0], origin[1], n.layout.width, n.layout.height);
 			if outside(&border.outset(look.spill as f32), &v) {
+				self.mark_culled();
 				return;
 			}
 		}
@@ -1007,6 +1286,12 @@ impl<'a> Emitter<'a> {
 	/// Makes the pushed clips of the current layer equal the chain of `target`
 	/// below the layer boundary, and [`Self::view`] their bounds.
 	fn sync(&mut self, plan: &Plan, target: u32) {
+		self.sync_clips(plan, target, true);
+	}
+
+	/// On list reuse the copied commands already performed this transition:
+	/// move just the emitter's bookkeeping to the recorded exit chain.
+	fn sync_clips(&mut self, plan: &Plan, target: u32, emit: bool) {
 		if self.synced == Some(target) {
 			return;
 		}
@@ -1027,15 +1312,19 @@ impl<'a> Emitter<'a> {
 			.zip(&*chain)
 			.take_while(|(a, b)| a == b)
 			.count();
-		while active.len() > self.start + common {
-			active.pop();
-			self.scene.pop_clip();
+		let kept = self.start + common;
+		self.listing.blocked |= at != self.base || kept < self.listing.clip_min;
+		if emit {
+			for _ in kept..active.len() {
+				self.scene.pop_clip();
+			}
+			for &c in &chain[common..] {
+				let clip = &plan.clips[c as usize];
+				self.scene.push_clip(clip.rect, clip.radii);
+			}
 		}
-		for &c in &chain[common..] {
-			let clip = &plan.clips[c as usize];
-			self.scene.push_clip(clip.rect, clip.radii);
-			active.push(c);
-		}
+		active.truncate(kept);
+		active.extend_from_slice(&chain[common..]);
 		self.view = if self.cull {
 			let view = clip_bounds(plan, chain, slack);
 			match self.bound {
@@ -1113,6 +1402,15 @@ impl<'a> Emitter<'a> {
 		layer.opacity = convert::opacity(style);
 		layer.slot = doc.anim.value_slots.get(node).map(|s| s.id);
 		layer.shape = super::filters::layer_shape(self.doc, node, style, w, h);
+		// A registered URL lens can start drawing when an external source
+		// appears, without restyling this layer or altering an existing sample.
+		if self.listing.depth != 0
+			&& [Property::Filter, Property::BackdropFilter].into_iter().any(|p| {
+				convert::filter_list(style, p).iter().any(|f| matches!(f, crate::css::FilterFn::Url(_)))
+			})
+		{
+			self.listing.blocked = true;
+		}
 		super::filters::filters(
 			self,
 			node,
@@ -1310,11 +1608,14 @@ impl<'a> Emitter<'a> {
 		let own = view.is_none_or(|v| !outside(&border.outset(look.spill as f32), &v));
 		// Whether its painted content may show.
 		let draws = painted.is_some() && view.zip(ink).is_none_or(|(v, ink)| !outside(&ink, &v));
+		self.listing.culled |= (!own && (look.decorated || look.outline))
+			|| (painted.is_some() && !draws);
 		if let Some(v) = view
 			&& !own
 			&& !draws
 			&& !(has_inline && text::may_paint(self, node, origin, v))
 		{
+			self.mark_culled();
 			return;
 		}
 		let style = &*n.style.computed;
@@ -1345,7 +1646,11 @@ impl<'a> Emitter<'a> {
 			return;
 		}
 		let axes = look.clip;
-		let clipped = axes[0] || axes[1] || n.tag().is_some_and(crate::Tag::is_text_field);
+		let field = n.tag().is_some_and(crate::Tag::is_text_field);
+		// Field overlays can change with input state independently of the
+		// paragraph's paint; never reuse them as part of a list.
+		self.listing.blocked |= field;
+		let clipped = axes[0] || axes[1] || field;
 		// The box's own clip bounds its content too.
 		let mut inner = view;
 		if clipped {
@@ -1363,6 +1668,7 @@ impl<'a> Emitter<'a> {
 		if extended != 0 || draws {
 			let animate = Cell::new(false);
 			let wake = Cell::new(None);
+			let list = super::ListPaint::default();
 			let mut cx = PaintCx {
 				scene: &mut *self.scene,
 				node,
@@ -1381,6 +1687,7 @@ impl<'a> Emitter<'a> {
 				animate: &animate,
 				wake: &wake,
 				view: clips,
+				list: (self.listing.depth != 0).then_some(&list),
 				snap: self.snap,
 			};
 			if extended != 0 {
@@ -1389,10 +1696,14 @@ impl<'a> Emitter<'a> {
 			if draws {
 				if let Some(mut p) = painted.and_then(|p| p.value.try_borrow_mut().ok()) {
 					p.paint(&mut cx);
+				} else {
+					self.listing.blocked = true;
 				}
 				// The keys this paint did not ask for go.
 				self.retained.painted(node, self.frame);
 			}
+			self.listing.culled |= list.view.get();
+			self.listing.blocked |= list.image.get();
 			let wake = wake.get();
 			self.wakes.retain(|&(n, _)| n != node);
 			if animate.get() || wake.is_some_and(|at| at <= self.now) {

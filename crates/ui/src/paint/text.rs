@@ -669,6 +669,7 @@ fn paragraph(
 		&& !e.selecting
 		&& !info.shows(dy, v)
 	{
+		e.mark_culled();
 		return;
 	}
 	baked.prepare(inline);
@@ -689,11 +690,14 @@ fn paragraph(
 	let x_at = [dx.to_bits(), scale.to_bits(), ox.to_bits()];
 	let y_at = [dy.to_bits(), snap[1].to_bits(), scale.to_bits(), oy.to_bits()];
 	let lines = info.lines(para, dy, view);
+	let all_lines = lines == (0..para.lines.len());
+	if !all_lines {
+		e.mark_culled();
+	}
 	// Every run paints as baked whatever the paint: no line or run is left
 	// to cull, and no capture, field highlight or reaching extension (whose
 	// run effects come with `affects_subtree`) picks or reshapes runs.
-	let plain =
-		lines == (0..para.lines.len()) && !affected && atoms.is_none() && e.capture_root.is_none();
+	let plain = all_lines && !affected && atoms.is_none() && e.capture_root.is_none();
 	if plain && baked.emit_whole(e, [dx, dy], view, x_at, y_at) {
 		return;
 	}
@@ -728,6 +732,7 @@ fn paragraph(
 			if let Some(v) = view {
 				let ink = gfx::Rect::new(dx + run.x, dy + line.y, run.width, line.height);
 				if emit::outside(&ink.outset(reach(run.size)), &v) {
+					e.mark_culled();
 					whole = false;
 					continue;
 				}
@@ -1314,6 +1319,7 @@ fn decorate_inline(
 		for r in &info.rects[decoration.rects.clone()] {
 			let border = r.translate(bx, by);
 			if view.is_some_and(|v| emit::outside(&border.outset(decoration.spill), &v)) {
+				e.mark_culled();
 				continue;
 			}
 			let style = &*doc.node(decoration.node).style.computed;

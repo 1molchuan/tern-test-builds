@@ -19,10 +19,11 @@
 //! they are flagged; what painting reads of each computed style is derived
 //! once per style (`look`); and the paint order is walked again only where
 //! the DOM or a flagged node's decisions changed, while resizing, moving and
-//! scrolling replay its geometry (see `Order`). Every box is still visited
-//! each build, but boxes that paint nothing of their own cost a lookup, and
-//! boxes, inline fragments and glyph runs wholly outside the clips pushed in
-//! their layer are culled (see `emit`).
+//! scrolling replay its geometry (see `Order`). Fragment recordings copy
+//! unchanged canvas-less subsequences without visiting their boxes. Boxes
+//! that paint nothing of their own cost a lookup, and boxes, inline
+//! fragments and glyph runs wholly outside their layer's clips are culled
+//! (see `emit`).
 //!
 //! Layer policy: a stacking context gets a layer when it has opacity < 1, a
 //! non-translation transform (translations fold into coordinates), a
@@ -205,14 +206,29 @@ pub struct PaintCx<'a> {
 	wake:        &'a Cell<Option<f64>>,
 	/// Bounds of the clips around the node in its space (`None`: unclipped).
 	view:        Option<gfx::Rect>,
+	/// Inputs a painter read that affect whether its list can be kept.
+	list:        Option<&'a ListPaint>,
 	/// The snapping origin [`Self::content`] was snapped from.
 	snap:        [f32; 2],
+}
+
+#[derive(Default)]
+struct ListPaint {
+	/// The painter's output may depend on the exact clip view.
+	view: Cell<bool>,
+	/// An image came from a cache that requires the painter to touch it, or
+	/// there is no uploaded handle yet to track by version.
+	image: Cell<bool>,
 }
 
 impl PaintCx<'_> {
 	/// The renderer handle of a registered image, once uploaded.
 	pub fn image(&self, key: ImageKey) -> Option<gfx::ImageId> {
-		self.doc.images.get(&key).and_then(|entry| entry.uploaded)
+		let id = self.doc.images.get(&key).and_then(|entry| entry.uploaded);
+		if id.is_none() && let Some(list) = self.list {
+			list.image.set(true);
+		}
+		id
 	}
 
 	/// A cached A8 mask for `(key, size_px)`, rasterized by `draw` (alpha of
@@ -223,6 +239,9 @@ impl PaintCx<'_> {
 		size_px: [u32; 2],
 		draw: &dyn Fn(&mut tiny_skia::PixmapMut<'_>),
 	) -> Option<gfx::ImageId> {
+		if let Some(list) = self.list {
+			list.image.set(true);
+		}
 		self
 			.masks
 			.get_or_insert(key, size_px, self.frame, self.gpu, self.renderer, draw)
@@ -237,6 +256,9 @@ impl PaintCx<'_> {
 		size_px: [u32; 2],
 		draw: &dyn Fn(&mut tiny_skia::PixmapMut<'_>),
 	) -> Option<gfx::ImageId> {
+		if let Some(list) = self.list {
+			list.image.set(true);
+		}
 		self
 			.masks
 			.get_or_insert_color(key, size_px, self.frame, self.gpu, self.renderer, draw)
@@ -269,6 +291,9 @@ impl PaintCx<'_> {
 	/// this node. A time-based painter stops asking for frames while it is
 	/// scrolled out of view: the repaint that brings it back runs it again.
 	pub fn in_view(&self, rect: gfx::Rect) -> bool {
+		if let Some(list) = self.list {
+			list.view.set(true);
+		}
 		self.view.is_none_or(|v| !emit::outside(&rect, &v))
 	}
 
@@ -371,6 +396,7 @@ impl PaintCx<'_> {
 			animate: self.animate,
 			wake: self.wake,
 			view: None,
+			list: self.list,
 			snap: [self.snap[0] - x0, self.snap[1] - y0],
 		});
 		let fragment = self.retained.entry(self.node, key, self.frame).store(
@@ -530,10 +556,15 @@ pub struct Caches {
 	glyphs:    Vec<gfx::GlyphInstance>,
 	/// The emitter's clip bookkeeping: pushed clips, enclosing layers and
 	/// the chain scratch.
-	clips:     emit::Clips,
+	clips:        emit::Clips,
+	/// Scene buffers for speculative lists that could not be kept.
+	list_scratch: emit::ListScratch,
 	/// Painters' retained sub-scenes ([`PaintCx::retained`]).
 	retained:  retained::Cache,
 }
+
+/// Builds a copied chunk can go without use before releasing its buffers.
+const LIST_IDLE_BUILDS: u64 = 120;
 
 /// Document-wide paint state.
 #[derive(Default)]
@@ -547,6 +578,8 @@ pub struct PaintState {
 	/// Fragment roots ([`Recording::Fragment`]) with their recordings,
 	/// updated by the emitter while it reads the document.
 	fragments: RefCell<FxHashMap<NodeId, Fragmented>>,
+	/// Copied display-list subsequences inside fragment recordings.
+	lists: RefCell<FxHashMap<NodeId, emit::Listed>>,
 	/// Roots promoted automatically for ambient motion ([`promote`]).
 	promotion: promote::Promotion,
 	/// Former fragment roots turned back to [`Recording::Inline`]: their
@@ -600,18 +633,25 @@ pub struct PaintState {
 	/// Paints what builds cull outside the clips too (tests compare both).
 	#[cfg(test)]
 	pub unculled: bool,
+	/// Emits chunks directly so tests can compare the command streams.
+	#[cfg(test)]
+	pub uncached: bool,
 }
 
 /// What a fragment recording request yields.
 type FragmentResult = Result<Arc<gfx::Fragment>, crate::snapshot::SnapshotError>;
 
-/// Fragment recording counts ([`Document::take_paint_counts`]).
+/// Fragment and display-list work ([`Document::take_paint_counts`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PaintCounts {
 	/// Fragment roots whose subtree was re-recorded.
-	pub recorded: u32,
+	pub recorded:        u32,
 	/// Fragment roots referenced with their previous recording.
-	pub reused:   u32,
+	pub reused:          u32,
+	/// Canvas-less subsequences recorded for later reuse.
+	pub chunks_recorded: u32,
+	/// Canvas-less subsequences copied from a previous recording.
+	pub chunks_reused:   u32,
 }
 
 /// A fragment root's recording state ([`Recording::Fragment`]).
@@ -792,6 +832,7 @@ impl PaintState {
 	/// renderer canvas.
 	pub(crate) fn forget(&mut self, node: NodeId) {
 		self.promotion.forget(node);
+		self.lists.get_mut().remove(&node);
 		let fragment = self.fragments.get_mut().remove(&node).map(|state| state.id);
 		let parked = self.parked.remove(&node).map(|(id, _)| id);
 		self.removed_fragments.extend(fragment.or(parked));
@@ -957,14 +998,21 @@ impl Document {
 	}
 }
 
-/// Marks stale the recordings of the fragment roots among `nodes`, a walk up
-/// the tree from something that changed, up to the first barrier
+/// Marks stale the fragment roots and canvas-less lists among `nodes`, a walk
+/// up the tree from something that changed, up to the first barrier
 /// ([`Fragmented::barrier`]): it records the change alone, and the
 /// recordings around it, which reference it where it still is, show its
 /// newest one. What moves, resizes or restyles a barrier itself starts a
 /// walk above it (`shifted_fragments`, `Emitter::check_barriers`).
-fn stale_up(fragments: &mut FxHashMap<NodeId, Fragmented>, nodes: impl Iterator<Item = NodeId>) {
+fn stale_up(
+	fragments: &mut FxHashMap<NodeId, Fragmented>,
+	lists: &mut FxHashMap<NodeId, emit::Listed>,
+	nodes: impl Iterator<Item = NodeId>,
+) {
 	for at in nodes {
+		if let Some(list) = lists.get_mut(&at) {
+			list.stale = true;
+		}
 		if let Some(state) = fragments.get_mut(&at) {
 			state.stale = true;
 			if state.barrier.is_some() {
@@ -978,15 +1026,15 @@ fn stale_up(fragments: &mut FxHashMap<NodeId, Fragmented>, nodes: impl Iterator<
 /// itself): something it paints changed without a repaint.
 fn stale_fragments(doc: &Document, node: NodeId) {
 	let mut fragments = doc.paint.fragments.borrow_mut();
-	if fragments.is_empty() {
+	let mut lists = doc.paint.lists.borrow_mut();
+	if fragments.is_empty() && lists.is_empty() {
 		return;
 	}
-	stale_up(&mut fragments, doc.inclusive_ancestors(node));
+	stale_up(&mut fragments, &mut lists, doc.inclusive_ancestors(node));
 }
 
-/// Drops the state of removed fragment roots and marks stale the recordings
-/// whose sampled images changed since (and those around them that record
-/// them, up to the first barrier).
+/// Drops removed roots and idle lists. Marks stale what sampled an image
+/// that has changed (and the recordings around it, up to the first barrier).
 fn refresh_fragments(doc: &mut Document, renderer: &gfx::Renderer) {
 	let nodes = &doc.nodes;
 	if !doc.paint.parked.is_empty() {
@@ -999,20 +1047,28 @@ fn refresh_fragments(doc: &mut Document, renderer: &gfx::Renderer) {
 	}
 	let nodes = &doc.nodes;
 	let fragments = doc.paint.fragments.get_mut();
-	if fragments.is_empty() {
-		return;
-	}
 	fragments.retain(|id, _| nodes.contains_key(*id));
-	let changed: smallvec::SmallVec<[NodeId; 4]> = fragments
+	let images_changed = |images: &[(gfx::ImageId, Option<u64>)]| {
+		images
+			.iter()
+			.any(|&(image, version)| renderer.image_version(image) != version)
+	};
+	let mut changed: smallvec::SmallVec<[NodeId; 4]> = fragments
 		.iter()
-		.filter(|(_, state)| {
-			state
-				.images
-				.iter()
-				.any(|&(image, version)| renderer.image_version(image) != version)
-		})
+		.filter(|(_, state)| images_changed(&state.images))
 		.map(|(&node, _)| node)
 		.collect();
+	let frame = doc.paint.frame;
+	doc.paint.lists.get_mut().retain(|&node, list| {
+		if images_changed(&list.images) {
+			changed.push(node);
+			list.stale = true;
+			list.images.clear();
+		}
+		// A kept fragment already owns its copy, so an idle list need not
+		// hold another one indefinitely.
+		frame - list.used <= LIST_IDLE_BUILDS
+	});
 	for node in changed {
 		stale_fragments(doc, node);
 	}
@@ -1088,10 +1144,10 @@ fn plan_key(doc: &Document) -> Option<Key> {
 /// Only a build makes every fragment recording stale
 /// ([`shifted_fragments`]). After any other walk the recordings follow what
 /// changed: a repainted node's through its paint flags (`stale_from`), a
-/// box placed anew without one through the plan's shifted list. Nothing
-/// here keeps an index into the plan's arenas past the walk: barrier
-/// placements ([`Placement`]) hold values, and [`PaintState::emitted`]
-/// names the items by [`order::Plan::items_id`], which every walk renews.
+/// box placed anew without one through the plan's shifted list. Barrier
+/// placements ([`Placement`]) hold values; a list also keys on its clip
+/// context and is marked stale after the arenas are built afresh.
+/// [`PaintState::emitted`] names the items by [`order::Plan::items_id`].
 fn update(doc: &Document, plan: &mut order::Plan, built: Option<Key>) -> Option<Key> {
 	let mut changed = doc.paint.order.changed.borrow_mut();
 	let key = plan_key(doc);
@@ -1145,15 +1201,15 @@ fn update(doc: &Document, plan: &mut order::Plan, built: Option<Key>) -> Option<
 	key
 }
 
-/// Marks stale the recordings of the fragment roots holding a box whose
-/// placement `plan` found changed without a repaint
-/// ([`order::Plan::take_shifted`]): the roots above it up to the first
-/// barrier ([`stale_up`]), not itself (a root moved as a whole keeps its
-/// recording, and the one around it places it anew). Every recording after
-/// an order built afresh.
+/// Marks stale recordings holding a box whose placement `plan` found
+/// changed without a repaint ([`order::Plan::take_shifted`]), up to the
+/// first barrier. A list's commands include its own placement, but a
+/// fragment moved as a whole keeps its own local recording. An order built
+/// afresh marks everything stale.
 fn shifted_fragments(doc: &Document, plan: &mut order::Plan) {
 	let mut fragments = doc.paint.fragments.borrow_mut();
-	if fragments.is_empty() {
+	let mut lists = doc.paint.lists.borrow_mut();
+	if fragments.is_empty() && lists.is_empty() {
 		plan.take_shifted(|_| {});
 		return;
 	}
@@ -1165,11 +1221,21 @@ fn shifted_fragments(doc: &Document, plan: &mut order::Plan) {
 		if !doc.contains(node) {
 			return;
 		}
-		stale_up(&mut fragments, doc.ancestors(node).take_while(|&at| walked.insert(at)));
+		if let Some(list) = lists.get_mut(&node) {
+			list.stale = true;
+		}
+		stale_up(
+			&mut fragments,
+			&mut lists,
+			doc.ancestors(node).take_while(|&at| walked.insert(at)),
+		);
 	});
 	if !kept {
 		for state in fragments.values_mut() {
 			state.stale = true;
+		}
+		for list in lists.values_mut() {
+			list.stale = true;
 		}
 	}
 }
@@ -1337,7 +1403,8 @@ fn invalidate(doc: &mut Document, frame: u64) {
 		true
 	});
 	doc.paint.barriers.clear();
-	let fragments = !doc.paint.fragments.get_mut().is_empty();
+	let recordings =
+		!doc.paint.fragments.get_mut().is_empty() || !doc.paint.lists.get_mut().is_empty();
 	for &id in &dirty {
 		let Some(n) = doc.nodes.get_mut(id) else {
 			continue;
@@ -1359,7 +1426,7 @@ fn invalidate(doc: &mut Document, frame: u64) {
 			pn.paint.bumped = frame;
 			at = pn.parent;
 		}
-		if fragments {
+		if recordings {
 			stale_from(doc, id, content, frame);
 		}
 	}
@@ -1379,10 +1446,14 @@ fn invalidate(doc: &mut Document, frame: u64) {
 /// for then). Walks from several nodes meet once: above a node one walked
 /// past, the others' would mark the same.
 fn stale_from(doc: &mut Document, id: NodeId, content: bool, frame: u64) {
-	let PaintState { fragments, barriers, .. } = &mut doc.paint;
+	let PaintState { fragments, lists, barriers, .. } = &mut doc.paint;
 	let fragments = fragments.get_mut();
+	let lists = lists.get_mut();
 	let mut at = Some(id);
 	while let Some(node) = at {
+		if let Some(list) = lists.get_mut(&node) {
+			list.stale = true;
+		}
 		if let Some(state) = fragments.get_mut(&node) {
 			if node != id || content {
 				state.stale = true;
@@ -1796,6 +1867,10 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	doc.paint.fragment_results = results;
 	doc.paint_counts.recorded = doc.paint_counts.recorded.saturating_add(counts.recorded);
 	doc.paint_counts.reused = doc.paint_counts.reused.saturating_add(counts.reused);
+	doc.paint_counts.chunks_recorded =
+		doc.paint_counts.chunks_recorded.saturating_add(counts.chunks_recorded);
+	doc.paint_counts.chunks_reused =
+		doc.paint_counts.chunks_reused.saturating_add(counts.chunks_reused);
 	if let Some(at) = wakes.iter().map(|&(_, at)| at).reduce(f64::min) {
 		doc.wake_at(at);
 	}
@@ -1950,6 +2025,91 @@ mod tests {
 			"the renderer finds its canvas and replans it"
 		);
 		assert_eq!(references(&doc), 1);
+	}
+
+	#[test]
+	fn recording_keeps_clean_runs_and_layers_when_another_row_changes() {
+		struct Image(super::ImageKey);
+		impl crate::Painted for Image {
+			fn paint(&mut self, cx: &mut crate::PaintCx<'_>) {
+				if let Some(image) = cx.image(self.0) {
+					cx.scene.image(cx.content, gfx::Radii::ZERO, image, 1.0, gfx::Sampling::Linear);
+				}
+			}
+		}
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let [pane, row, _] = fragment_page(&mut doc);
+		let image = doc.add_image(gfx::ImageData {
+			width:  1,
+			height: 1,
+			format: gfx::ImageFormat::Rgba8Premul,
+			bytes:  vec![0, 0, 0, 255],
+		});
+		assert!(
+			doc
+				.add_sheet(
+					"lists.css",
+					".strip{overflow:hidden;width:180px;height:30px;border-radius:7px}
+					.cell{height:10px;font:10px/10px sans-serif}
+					.cell:last-child{margin-top:100px}
+					.effect{position:relative;opacity:.7}",
+				)
+				.is_empty()
+		);
+		for layered in [false, true] {
+			let strip = doc.create(Tag::Div);
+			doc.add_class(strip, "strip");
+			if layered {
+				doc.add_class(strip, "effect");
+			}
+			doc.append(pane, strip);
+			for text in ["one", "two", "three", "clipped"] {
+				let cell = doc.create(Tag::Div);
+				doc.add_class(cell, "cell");
+				doc.append_text(cell, text);
+				doc.append(strip, cell);
+				if !layered && text == "one" {
+					doc.set_painted(cell, Image(image));
+				}
+			}
+		}
+		doc.set_retention(pane, Retention::FRAGMENT);
+		let mut paint = |doc: &mut Document, t| {
+			doc.update(t);
+			doc.scene(&gpu, &mut renderer);
+			doc.take_paint_counts()
+		};
+		let counts = paint(&mut doc, 0.0);
+		assert!(counts.chunks_recorded >= 2, "{counts:?}");
+		assert_eq!(counts.chunks_reused, 0);
+		let first = doc.fragment(pane).expect("the pane recorded");
+
+		doc.set_text(row, "changed");
+		let counts = paint(&mut doc, 16.0);
+		assert_eq!(counts.recorded, 1);
+		assert_eq!(counts.chunks_recorded, 0);
+		assert!(counts.chunks_reused >= 2, "{counts:?}");
+		let cached = doc.fragment(pane).expect("the pane recorded again");
+		assert_ne!(format!("{:?}", first.scene), format!("{:?}", cached.scene));
+
+		doc.paint.uncached = true;
+		doc.mark_repaint(pane);
+		let counts = paint(&mut doc, 16.0);
+		assert_eq!(counts.recorded, 1);
+		assert_eq!((counts.chunks_recorded, counts.chunks_reused), (0, 0));
+		let direct = doc.fragment(pane).expect("the pane recorded directly");
+		assert_eq!(format!("{:?}", cached.scene), format!("{:?}", direct.scene));
+
+		doc.paint.uncached = false;
+		doc.update_image(image, gfx::ImageRegion { x: 0, y: 0, width: 1, height: 1 }, &[255; 4], 4);
+		let counts = paint(&mut doc, 32.0);
+		assert_eq!(counts.recorded, 1, "the fragment sampled the changed image");
+		assert_eq!(counts.chunks_recorded, 1, "the run sampling the image cannot be reused");
+		assert!(counts.chunks_reused > 0, "the layer without the image remains current");
 	}
 
 	/// A fragment root inside another records a change inside it alone: the

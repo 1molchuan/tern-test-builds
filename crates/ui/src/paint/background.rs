@@ -559,6 +559,7 @@ fn paint_source(
 ) {
 	let animate = Cell::new(false);
 	let wake = Cell::new(None);
+	let list = super::ListPaint::default();
 	let mut cx = PaintCx {
 		scene: &mut *e.scene,
 		node,
@@ -577,9 +578,13 @@ fn paint_source(
 		animate: &animate,
 		wake: &wake,
 		view: None,
+		list: Some(&list),
 		snap: e.snap,
 	};
 	paint(&mut cx, args);
+	if list.image.get() {
+		e.block_list();
+	}
 	let wake = wake.get();
 	if animate.get() || wake.is_some_and(|at| at <= e.now) {
 		e.timed.push(node);

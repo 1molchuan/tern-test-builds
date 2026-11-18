@@ -264,6 +264,9 @@ impl Document {
 	/// that waited on it, which ask the loader again. Called by
 	/// [`UrlLoader::poll`]'s callback, or by hosts that learn of it otherwise.
 	pub fn url_loaded(&mut self, url: &str) {
+		// An already loaded URL may have no waiting nodes or even an image
+		// handle (for vector content), so a chunk cannot track it by version.
+		self.paint.lists.get_mut().clear();
 		for node in self.paint.caches.urls.forget(url.trim()) {
 			if self.nodes.contains_key(node) {
 				self.mark_repaint(node);
