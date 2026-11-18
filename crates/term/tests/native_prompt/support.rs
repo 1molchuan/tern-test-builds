@@ -17,7 +17,8 @@ pub const PATIENCE: Duration = Duration::from_secs(20);
 
 /// A home directory of its own, removed when dropped. `XDG_CONFIG_HOME`,
 /// `XDG_DATA_HOME` and `XDG_CACHE_HOME` point below it, so fish, nushell and
-/// PowerShell read their startup files from it too.
+/// PowerShell read their startup files from it too. On macOS it also serves
+/// as `TMPDIR`.
 pub struct Home {
 	/// The directory.
 	pub dir: PathBuf,
@@ -49,6 +50,9 @@ impl Home {
 		vec![
 			("PATH".to_owned(), std::env::var("PATH").unwrap_or_default()),
 			("HOME".to_owned(), home.clone()),
+			// On macOS, .NET needs TMPDIR to open PSReadLine's history mutex.
+			#[cfg(target_os = "macos")]
+			("TMPDIR".to_owned(), home.clone()),
 			("LANG".to_owned(), "en_US.UTF-8".to_owned()),
 			("XDG_CONFIG_HOME".to_owned(), format!("{home}/.config")),
 			("XDG_DATA_HOME".to_owned(), format!("{home}/.local/share")),

@@ -1115,7 +1115,12 @@ fn scrolled_layers_reuse_their_rasters_and_match_fresh_renders() {
 	for (scroll, passes) in steps {
 		let scene = scrolled_scene(scroll, Groups::Rastered);
 		let img = renderer.render_to_image(&gpu, &scene, &mut Blocks, 220, 160, 1.0, Rgba::WHITE);
-		assert_eq!(img, render(&scene, 220, 160, Rgba::WHITE), "scroll {scroll}");
+		// A kept raster was drawn where its card stood then: edge coverage
+		// rounds by position on software rasterizers (llvmpipe), a level
+		// off a fresh render's at most.
+		let fresh = render(&scene, 220, 160, Rgba::WHITE);
+		let off = max_diff_in(&img, &fresh, Rect::new(0.0, 0.0, 220.0, 160.0));
+		assert!(off <= 1, "scroll {scroll}: {off} levels off a fresh render");
 		assert_eq!(renderer.frame_timings().passes, passes, "scroll {scroll}");
 	}
 	// Seven px and a 64th on: the cards' rasters are within a phase step

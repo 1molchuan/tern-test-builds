@@ -843,9 +843,13 @@ mod tests {
 
 	/// An environment for a shell the terminal starts.
 	fn base_env(home: &Path) -> Env {
+		let home = home.display().to_string();
 		vec![
 			("PATH".to_owned(), std::env::var("PATH").unwrap_or_default()),
-			("HOME".to_owned(), home.display().to_string()),
+			// On macOS, .NET needs TMPDIR to open PSReadLine's history mutex.
+			#[cfg(target_os = "macos")]
+			("TMPDIR".to_owned(), home.clone()),
+			("HOME".to_owned(), home),
 			("TERM".to_owned(), "xterm-kitty".to_owned()),
 		]
 	}

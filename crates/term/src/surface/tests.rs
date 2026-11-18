@@ -734,8 +734,9 @@ fn hello_is_answered_only_when_enabled_and_for_version_one() {
 		])
 	);
 	let kinds = reply["kinds"].as_array().expect("the kinds");
-	assert_eq!(kinds.len(), 76);
+	assert_eq!(kinds.len(), 77);
 	assert!(kinds.contains(&json!("web")), "programs gate inline web pages on it");
+	assert!(kinds.contains(&json!("doc")), "programs gate editable documents on it");
 }
 
 #[test]

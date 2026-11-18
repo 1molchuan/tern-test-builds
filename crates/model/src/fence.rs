@@ -682,6 +682,8 @@ mod tests {
 		assert_eq!(live.viewpoints(), [(0, String::from("Front"))], "the stage runs the world");
 		assert!(live.modes().len() > 1, "no NavigationInfo: WALK, then any mode");
 		// Text alone is a model: the app's fonts draw it.
+		stencil_theme_geist::GEIST.register_fonts(&mut app.ui.fonts).expect("the Geist faces parse");
+		crate::adopt_fonts(&app.ui.fonts);
 		let wrl = "#VRML V2.0 utf8\nShape { geometry Text { string \"Hi\" } }\n";
 		let Fence::Model(state) = fence(&mut app.ui, root, 1, Format::Vrml, wrl, false) else {
 			panic!("text draws");
