@@ -825,6 +825,7 @@
 		[data-role='omp.tray.time'] {
 			order: 1;
 			margin-left: auto;
+			display: block;
 			line-height: 28px;
 		}
 		.sf-row[data-role='omp.tray.tools'] {
