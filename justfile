@@ -242,7 +242,19 @@ tern dir=invocation_directory() *flags:
 # build commit, so it never updates itself from build.stencil.so.
 [group('tern')]
 [macos]
-tern-install:
+tern-install: _tern-bundle-install
+    /Applications/Tern.app/Contents/MacOS/tern restart
+
+# `tern-install` without the restart: a running Tern keeps the build it has until you restart it
+# yourself (`tern restart`), or quit and reopen it.
+[group('tern')]
+[macos]
+tern-install-defer: _tern-bundle-install
+
+# Build, sign and install /Applications/Tern.app; shared by `tern-install` and `tern-install-defer`.
+[private]
+[macos]
+_tern-bundle-install:
     #!/usr/bin/env bash
     set -euo pipefail
     cargo build -p stencil-tern {{ tern_release }}
@@ -255,7 +267,6 @@ tern-install:
     rm -rf /Applications/Tern.app
     ditto "$stage/Tern.app" /Applications/Tern.app
     echo "installed /Applications/Tern.app"
-    /Applications/Tern.app/Contents/MacOS/tern restart
 
 # Scenarios (crates/tern/goldens/<name>.txt) default to a standard set; shells start in `TERN_SHOT_DIR`
 # (default: the cwd), captures go to `TERN_SHOT_OUT` (default: target/shots/tern), e.g.
