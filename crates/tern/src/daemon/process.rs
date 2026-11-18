@@ -52,6 +52,26 @@ pub(super) fn worker(leader: u32) -> Option<u32> {
 	Some(pid)
 }
 
+/// Every process below `pid`, each after its parent: what a daemon stuck
+/// in its upgrade leaves running (`super::rescue`). Listed whole before
+/// any is signaled, so that none moves to `init` unseen as its parent
+/// ends.
+#[cfg(unix)]
+pub(super) fn descendants(pid: u32) -> Vec<u32> {
+	let mut found = children(pid);
+	let mut next = 0;
+	while let Some(&parent) = found.get(next) {
+		next += 1;
+		for child in children(parent) {
+			// A reused id could make a cycle.
+			if child != pid && !found.contains(&child) {
+				found.push(child);
+			}
+		}
+	}
+	found
+}
+
 /// Its process group (`getpgid`).
 #[cfg(unix)]
 fn pgid(pid: u32) -> Option<u32> {

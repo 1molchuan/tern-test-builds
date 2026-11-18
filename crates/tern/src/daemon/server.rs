@@ -1222,8 +1222,14 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	match handoff {
 		#[cfg(unix)]
 		Some(handoff) => daemon.take_over(handoff),
-		// Holding the socket, a state file left is an earlier daemon's.
+		// Holding the socket, a state file left is an earlier daemon's, and
+		// so is a handoff no image took over (one that died or hung in its
+		// `exec`), which nothing reads any more.
 		_ => {
+			#[cfg(unix)]
+			if let Some(path) = daemon.store.handoff() {
+				let _ = std::fs::remove_file(path);
+			}
 			if let Some(saved) = daemon.store.load() {
 				daemon.restore(saved);
 			}

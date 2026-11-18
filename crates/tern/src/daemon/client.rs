@@ -222,6 +222,7 @@ pub enum ConnectError {
 	/// A daemon holds the socket but did not answer the hello in time
 	/// ([`HANDSHAKE`]): it is busy, or becoming another build in place. It
 	/// answers later; another daemon started now would only wait for it.
+	/// One stuck becoming another build never does (`super::rescue`).
 	Silent,
 	/// Nothing listens there, or the handshake broke.
 	Failed(String),
@@ -2539,17 +2540,25 @@ impl Client {
 
 	/// Connects window key `window` to the user's daemon
 	/// ([`super::socket_path`]) if one runs, taking the key as `attach`
-	/// says.
+	/// says. A daemon stuck in its upgrade is rescued (`super::rescue`)
+	/// and this attaches to the one started in its place.
 	///
 	/// # Errors
 	/// [`ConnectError::Stale`] when an older build's daemon hangs up on
 	/// the hello (one from before protocol 12 reads it as malformed);
+	/// [`ConnectError::Silent`] when one leaves it unanswered;
 	/// [`ConnectError::Failed`] when none answers or the handshake breaks.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn connect_running(window: &str, attach: Attach) -> Result<(Self, Welcome), ConnectError> {
 		let path = super::socket_path()
 			.ok_or_else(|| ConnectError::Failed("no directory for the daemon's socket".into()))?;
-		Self::connect_window(&path, window, attach).map_err(ConnectError::from)
+		match Self::connect_window(&path, window, attach).map_err(ConnectError::from) {
+			#[cfg(unix)]
+			Err(ConnectError::Silent) if super::rescue::rescue(&path) => {
+				Self::connect_launched(window, attach)
+			},
+			attached => attached,
+		}
 	}
 
 	/// Connects a window of key `window` to the daemon on `socket`, taking
@@ -5641,7 +5650,7 @@ fn stop(pid: u32, socket: &Path) -> Result<(), String> {
 /// `SIG_IGN`, which every program this process starts from then on would
 /// inherit.
 #[cfg(unix)]
-fn outlive_pane(socket: &Path) {
+pub(super) fn outlive_pane(socket: &Path) {
 	if std::env::var_os(PANE_SOCKET_ENV).is_none_or(|own| Path::new(&own) != socket) {
 		return;
 	}
@@ -5682,8 +5691,7 @@ fn stop(pid: u32, socket: &Path) -> Result<(), String> {
 /// parent, and macOS keeps an app that quit while a process it started runs
 /// on in the Dock as "Running in Background". Else, or when the agent does
 /// not start (the user turned Tern's background items off), this process
-/// spawns its daemon program ([`daemon_program`]) detached: no stdio, on
-/// Unix its own process group, on Windows no console.
+/// spawns it ([`spawn_daemon`]).
 ///
 /// # Errors
 /// When the process cannot start.
@@ -5701,6 +5709,19 @@ pub(super) fn start_daemon(exe: &Path, socket: &Path) -> io::Result<()> {
 			},
 		}
 	}
+	spawn_daemon(exe, socket)
+}
+
+/// Spawns `exe`'s daemon program ([`daemon_program`]) on `socket` as a
+/// child of this process, detached: no stdio, on Unix its own process
+/// group, on Windows no console. [`start_daemon`] when the launch agent
+/// does not; a rescue from a stuck daemon (`super::rescue`) always, as
+/// launchd takes the stuck process for the agent's running job.
+///
+/// # Errors
+/// When the process cannot start.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn spawn_daemon(exe: &Path, socket: &Path) -> io::Result<()> {
 	let mut command = std::process::Command::new(daemon_program(exe));
 	command
 		.arg("daemon")

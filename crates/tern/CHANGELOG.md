@@ -37,7 +37,9 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Delete in an empty cell of a rendered Markdown table no longer removes the cell and shifts the rest of its row under the wrong columns
+- Windows no longer wait on "Waiting for the session daemon" after an update stalls the restart of your sessions: within half a minute Tern starts them afresh, restoring panes and agent sessions; programs that were running end (macOS and Linux)
 - A running bash command's output no longer goes blank when you expand its tool to show the whole command
+
 #### macOS
 
 - Typing into a pane no longer lags while the Mac is busy (a build running in another pane, say) when Tern's background items are off in System Settings or could not start

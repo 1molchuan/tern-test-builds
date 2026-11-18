@@ -657,6 +657,8 @@ mod push;
 #[cfg(not(target_arch = "wasm32"))]
 mod relay;
 pub mod remote;
+#[cfg(unix)]
+mod rescue;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod script;
 #[cfg(not(target_arch = "wasm32"))]

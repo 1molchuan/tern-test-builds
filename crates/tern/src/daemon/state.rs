@@ -824,6 +824,21 @@ pub(super) fn held_marker(socket: &Path) -> Option<PathBuf> {
 	path(socket).map(|state| marker_beside(&state))
 }
 
+/// Where the daemon on `socket` leaves its handoff while it upgrades in
+/// place ([`Store::handoff`]), for a client telling whether that upgrade
+/// is stuck (`super::rescue`).
+#[cfg(unix)]
+pub(super) fn handoff(socket: &Path) -> Option<PathBuf> {
+	path(socket).map(|state| handoff_beside(&state))
+}
+
+/// The handoff file of the daemon keeping its state in `state`:
+/// `<state file>.handoff`.
+#[cfg(unix)]
+fn handoff_beside(state: &Path) -> PathBuf {
+	state.with_added_extension("handoff")
+}
+
 /// The held marker of the daemon keeping its state in `state`: `held`
 /// beside `daemon.state` in the state directory, else `<name>.held` beside
 /// the state file (tests, daemons side by side), so that each daemon's
@@ -899,11 +914,11 @@ impl Store {
 	}
 
 	/// Where a daemon upgrading in place leaves the image after it its
-	/// handoff ([`wire::Handoff`](super::wire::Handoff)): `<state
-	/// file>.handoff`.
+	/// handoff ([`wire::Handoff`](super::wire::Handoff)): [`handoff_beside`]
+	/// its state file.
 	#[cfg(unix)]
 	pub(super) fn handoff(&self) -> Option<PathBuf> {
-		Some(self.path.as_ref()?.with_added_extension("handoff"))
+		self.path.as_deref().map(handoff_beside)
 	}
 
 	/// Where the daemon keeps the grants phones gave it to push to them

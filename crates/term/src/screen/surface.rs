@@ -291,7 +291,10 @@ impl Screen {
 			.iter()
 			.rposition(|line| line.surface.is_some() || line.has_text())
 			.map_or_default(|row| row + 1);
-		let used = content.max(self.cursor.row + 1).max(self.reached).min(self.rows);
+		let used = content
+			.max(self.cursor.row + 1)
+			.max(self.reached)
+			.min(self.rows);
 		u16::try_from(used).unwrap_or(u16::MAX)
 	}
 

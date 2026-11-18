@@ -16,7 +16,9 @@
 //! `tern.process.run` children stay the process's too: their output pipes
 //! stay open across the `exec`, and the new image watches them on, reaps
 //! them, kills them at their `timeout_ms` and hands each end to its
-//! plugin's `process_exit` handlers.
+//! plugin's `process_exit` handlers. An `exec` that never returns leaves
+//! the handoff file untaken, which a window rescues the socket from
+//! (`daemon::rescue`).
 
 use std::{
 	collections::HashMap,

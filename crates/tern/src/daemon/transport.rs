@@ -398,7 +398,7 @@ pub(in crate::daemon) const fn released(_socket: &Path) -> bool {
 
 /// The lock file guarding `socket`.
 #[cfg(unix)]
-fn lock_path(socket: &Path) -> PathBuf {
+pub(in crate::daemon) fn lock_path(socket: &Path) -> PathBuf {
 	let mut name = socket.as_os_str().to_owned();
 	name.push(".lock");
 	PathBuf::from(name)
