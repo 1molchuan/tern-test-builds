@@ -128,15 +128,16 @@ pub use timing::FrameTimings;
 /// callers build themselves (custom font resolvers, image hrefs) and share
 /// with CPU rasterizers.
 pub use usvg;
-/// Keeps the shaders Direct3D compiles in `dir` between launches.
+/// Keeps what the GPU's API compiles in `dir` between launches.
 ///
-/// They compile with FXC on the CPU as the renderer's pipelines are created,
-/// seconds each for its large shaders, and a window's first frame waited
-/// for them on every launch. Call before the device opens; only the first
-/// call counts.
-#[cfg(windows)]
+/// That is FXC's bytecode on Direct3D 11 (seconds for the large shaders),
+/// the driver's pipeline cache on Vulkan and its linked programs on OpenGL:
+/// a window's first frame waited for them on every launch. Call before the
+/// device opens; only the first call counts. Give each version of the app
+/// its own folder.
+#[cfg(any(target_os = "linux", target_os = "android", windows))]
 pub fn set_shader_cache(dir: std::path::PathBuf) {
-	gpu::d3d11::set_shader_cache(dir);
+	gpu::cache::set_dir(dir);
 }
 
 /// Whether this process's windows can be translucent: whether the device

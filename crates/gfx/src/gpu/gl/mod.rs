@@ -42,6 +42,14 @@
 //! only presenting flips: the frame is blitted into the window upside down
 //! ([`surface`]).
 //!
+//! # Programs
+//!
+//! Where the app names a shader cache folder and the driver lists a
+//! program binary format, each pipeline's linked program is kept as the
+//! driver's binary and read back on later launches instead of compiling
+//! and linking its GLSL again ([`program`]). WGSL is still translated each
+//! launch: the binary's key is the GLSL, which is what the driver compiled.
+//!
 //! # Streams
 //!
 //! A stream write fills memory of the stream's own, which the device's
@@ -58,6 +66,7 @@ mod device;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod egl;
 mod info;
+mod program;
 mod replay;
 mod resources;
 mod surface;

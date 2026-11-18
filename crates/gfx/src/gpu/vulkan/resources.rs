@@ -1227,13 +1227,18 @@ fn build(
 		let key = pass::pipeline_key(format, desc.samples, depth_format);
 		info = info.render_pass(core.render_pass(&key)?.raw).subpass(0);
 	}
+	let start = std::time::Instant::now();
 	// SAFETY: `info` and everything it points to is complete and alive.
-	match unsafe {
+	let built = unsafe {
 		core
 			.raw
 			.create_graphics_pipelines(core.pipeline_cache, &[info], None)
-	} {
-		Ok(pipelines) => Ok(pipelines[0]),
+	};
+	match built {
+		Ok(pipelines) => {
+			core.cache.built(start.elapsed());
+			Ok(pipelines[0])
+		},
 		Err((pipelines, e)) => {
 			for pipeline in pipelines.into_iter().filter(|p| *p != vk::Pipeline::null()) {
 				// SAFETY: nothing uses the pipeline.

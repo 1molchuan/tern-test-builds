@@ -39,7 +39,7 @@
 //!   unbind what they bound, so the next pass can render into what this one
 //!   sampled.
 //! - **Shaders** go through naga's HLSL writer and FXC ([`fxc`]), compiled once
-//!   per process and kept on disk ([`set_shader_cache`]); pipelines are built
+//!   per process and kept on disk ([`crate::set_shader_cache`]); pipelines are built
 //!   on several threads at once.
 //! - **Surfaces** are flip-model swapchains made for composition on a
 //!   `DirectComposition` visual over the window's client area, below its child
@@ -64,7 +64,6 @@ mod stream;
 mod surface;
 
 use std::{
-	path::PathBuf,
 	sync::{
 		OnceLock,
 		atomic::{AtomicBool, Ordering},
@@ -144,29 +143,19 @@ fn adapters(validate: bool) -> Vec<Adapter> {
 	adapter::adapters(validate)
 }
 
-/// Whether this process will draw with Direct3D 11, whose swapchains
-/// present through `DirectComposition` and so can be translucent, rather
-/// than with its Vulkan or OpenGL fallbacks, which present only through a
-/// window's redirection surface (composited opaque; Windows' Vulkan drivers
-/// offer no premultiplied swapchain): Direct3D 11 lists an adapter (with
-/// `validate`, as the device opening will) and `STENCIL_GPU_API` names
-/// neither Vulkan nor OpenGL. Naming one beside Direct3D 11 answers no too,
+/// Whether this process will draw with Direct3D 11 and so can show
+/// translucent windows.
+///
+/// Its swapchains present through `DirectComposition`; the Vulkan and
+/// OpenGL fallbacks present only through a window's redirection surface
+/// (composited opaque; Windows' Vulkan drivers offer no premultiplied
+/// swapchain). True when Direct3D 11 lists an adapter (with `validate`, as
+/// the device opening will) and `STENCIL_GPU_API` names neither Vulkan nor
+/// OpenGL. Naming one beside Direct3D 11 answers no too,
 /// since its hardware adapter then beats Direct3D 11's WARP. Answered
 /// before any device exists; the listing is the first device opening's.
 pub fn translucent_windows(validate: bool) -> bool {
 	let fallback_named = crate::named_apis()
 		.is_some_and(|named| named.contains(Api::Vulkan) || named.contains(Api::OpenGl));
 	!fallback_named && !listed(validate).1.is_empty()
-}
-
-/// Where FXC's output is kept between launches, once named.
-static SHADER_CACHE: OnceLock<PathBuf> = OnceLock::new();
-
-/// Keeps the bytecode FXC compiles in `dir` from now on, and reads it from
-/// there instead of compiling the same shader again. Only the first call
-/// counts.
-pub fn set_shader_cache(dir: PathBuf) {
-	if SHADER_CACHE.set(dir).is_err() {
-		tracing::debug!("the shader cache folder was already set");
-	}
 }

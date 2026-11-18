@@ -1,6 +1,6 @@
 //! FXC, the system's HLSL compiler (`D3DCompile` of `d3dcompiler_47.dll`),
 //! with its output kept in memory for the process and on disk between
-//! launches ([`cache::Key`]).
+//! launches ([`cache::key`]).
 //!
 //! The library comes from the system folder only: another program's
 //! compiler on `PATH` is never loaded (a `dxcompiler.dll` found that way
@@ -24,7 +24,8 @@ use windows::{
 	core::{HRESULT, PCSTR, s, w},
 };
 
-use super::{cache::Key, hlsl::Hlsl};
+use super::{cache, hlsl::Hlsl};
+use crate::gpu::cache::Key;
 
 /// `D3DCompile`, with the include handler and macros it is never given as
 /// plain pointers.
@@ -145,19 +146,19 @@ pub(super) struct Compiler {
 
 impl Compiler {
 	/// The DXBC of `hlsl` for `profile`, from memory, the cache folder
-	/// ([`super::set_shader_cache`]) or FXC.
+	/// ([`crate::set_shader_cache`]) or FXC.
 	pub(super) fn bytecode(&self, hlsl: &Hlsl, profile: &str) -> Result<Arc<[u8]>, String> {
 		let fxc = self
 			.fxc
 			.get_or_init(Fxc::load)
 			.as_ref()
 			.map_err(Clone::clone)?;
-		let key = Key::new(&hlsl.source, &hlsl.entry, profile, FLAGS, &fxc.identity);
+		let key = cache::key(&hlsl.source, &hlsl.entry, profile, FLAGS, &fxc.identity);
 		let cell = Arc::clone(self.compiled.lock().entry(key).or_default());
 		cell
 			.get_or_init(|| {
-				let dir = super::SHADER_CACHE.get();
-				if let Some(code) = dir.and_then(|dir| key.load(dir)) {
+				let dir = crate::gpu::cache::dir();
+				if let Some(code) = dir.and_then(|dir| cache::load(key, dir)) {
 					return Ok(code.into());
 				}
 				let _span = tracing::debug_span!("fxc", entry = %hlsl.entry, profile).entered();

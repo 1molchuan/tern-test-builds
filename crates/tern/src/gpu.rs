@@ -24,7 +24,7 @@ pub fn dir() -> Option<PathBuf> {
 pub fn choice() -> GpuChoice {
 	let choice = choice_in(Settings::saved_renderer(), dir().as_deref());
 	tracing::info!(?choice, "renderer");
-	#[cfg(windows)]
+	#[cfg(any(windows, target_os = "linux", target_os = "android"))]
 	if let Some(root) = stencil_sys::user::Env::current().cache_dir("Tern") {
 		stencil_ui::gfx::set_shader_cache(shader_cache(&root.join(SHADERS), crate::VERSION));
 	}
@@ -40,14 +40,14 @@ pub fn choice() -> GpuChoice {
 
 /// The folder in the cache directory the compiled shaders are kept in, a
 /// folder per Tern version.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", target_os = "android", test))]
 const SHADERS: &str = "shaders";
 
 /// The folder in `root` ([`SHADERS`]) that version `version` keeps its
 /// compiled shaders in. Other versions' folders are removed first: a release
 /// never reads the shaders of another, which would otherwise pile up with
 /// each update. A failed removal is logged and tried again next launch.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", target_os = "android", test))]
 fn shader_cache(root: &Path, version: &str) -> PathBuf {
 	if let Ok(entries) = std::fs::read_dir(root) {
 		for entry in entries.flatten() {

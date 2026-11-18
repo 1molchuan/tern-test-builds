@@ -36,7 +36,10 @@
 //! - **Device loss** anywhere marks the device lost and raises a fault; every
 //!   call still returns. Swapchain semaphores of an image never presented are
 //!   leaked rather than waited on once the device is lost.
+//! - **The pipeline cache outlives the launch** ([`cache`]): the driver starts
+//!   from what the last launch compiled, kept in the app's shader cache.
 
+mod cache;
 mod commands;
 mod conv;
 mod device;

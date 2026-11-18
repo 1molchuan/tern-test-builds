@@ -7,10 +7,12 @@
 use std::{
 	ffi::c_void,
 	num::NonZeroU32,
+	path::PathBuf,
 	sync::{
 		Arc,
 		atomic::{AtomicBool, AtomicU64, Ordering},
 	},
+	time::Instant,
 };
 
 use glow::HasContext;
@@ -22,6 +24,7 @@ use super::{
 	conv::{self, Kind, Texels},
 	info::{self, Version},
 	platform::{Current, Display},
+	program,
 	replay::{Attachment, Attachments, Replay, Shadow},
 	resources::{BufferInner, Slot, TextureInner},
 	surface::{GlDrawable, SurfaceState, Swap, interval},
@@ -29,6 +32,7 @@ use super::{
 	watch::Watch,
 };
 use crate::gpu::{
+	cache::Key,
 	faults::Faults,
 	types::{Address, Attribute, Caps, Error, Filter, Format, Step, SurfaceConfig, TextureWrite},
 };
@@ -181,6 +185,9 @@ pub struct Features {
 	pub anisotropy:  f32,
 	/// Objects get debug labels.
 	pub labels:      bool,
+	/// Linked programs come back from `glProgramBinary` (the driver lists a
+	/// binary format).
+	pub binaries:    bool,
 }
 
 /// Which timer queries the context has.
@@ -255,6 +262,9 @@ pub struct Worker {
 	queries:             Vec<glow::NativeQuery>,
 	pending:             Vec<Pending>,
 	pub(super) shadow:   Shadow,
+	/// The driver's vendor, renderer and version strings: what tells its
+	/// program binaries from another driver's.
+	driver:              [String; 3],
 }
 
 /// Runs the device's thread: makes its context, answers `ready` with what
@@ -287,6 +297,11 @@ impl Worker {
 		// SAFETY: as above, for every GL call of this function.
 		unsafe {
 			let version_string = gl.get_parameter_string(glow::VERSION);
+			let driver = [
+				gl.get_parameter_string(glow::VENDOR),
+				gl.get_parameter_string(glow::RENDERER),
+				version_string.clone(),
+			];
 			let version = Version::parse(&version_string)
 				.filter(|v| v.runs_renderer())
 				.ok_or_else(|| format!("OpenGL {version_string} cannot run the renderer"))?;
@@ -347,6 +362,7 @@ impl Worker {
 				queries: Vec::new(),
 				pending: Vec::new(),
 				shadow: Shadow::default(),
+				driver,
 			})
 		}
 	}
@@ -709,32 +725,47 @@ impl Worker {
 		}
 	}
 
-	/// Compiles and links `job`.
+	/// The program of `job`: its driver binary from the cache where the
+	/// driver takes it back, else compiled and linked (and its binary kept
+	/// for next time); then what is no part of a program, made the same on
+	/// either path (its label, the first-instance uniform's location, its
+	/// vertex array).
 	fn link(&mut self, job: &Job) -> Result<Linked, Error> {
-		let gl = &self.gl;
-		// SAFETY: the context is current on this thread.
-		unsafe {
-			let vertex = self.compile(glow::VERTEX_SHADER, &job.vertex, &job.label)?;
-			let fragment = match self.compile(glow::FRAGMENT_SHADER, &job.fragment, &job.label) {
-				Ok(fragment) => fragment,
-				Err(e) => {
-					gl.delete_shader(vertex);
-					return Err(e);
-				},
-			};
-			let program = gl
-				.create_program()
-				.map_err(|e| Error::Gpu(format!("glCreateProgram: {e}")))?;
-			gl.attach_shader(program, vertex);
-			gl.attach_shader(program, fragment);
-			gl.link_program(program);
-			gl.delete_shader(vertex);
-			gl.delete_shader(fragment);
-			if !gl.get_program_link_status(program) {
-				let log = gl.get_program_info_log(program);
-				gl.delete_program(program);
-				return Err(Error::Gpu(format!("pipeline {}: link failed: {log}", job.label)));
+		let started = Instant::now();
+		let dir = crate::gpu::cache::dir().filter(|_| self.features.binaries);
+		let key = dir.map(|_| program::key(&self.driver, &job.vertex, &job.fragment));
+		let cached = dir
+			.zip(key)
+			.and_then(|(dir, key)| key.load(dir))
+			.and_then(program::decode);
+		let bytes = cached.as_ref().map_or(0, |(_, binary)| binary.len());
+		let had = cached.is_some();
+		let loaded = cached.and_then(|(format, binary)| self.load(format, binary));
+		let (program, outcome) = if let Some(program) = loaded {
+			(program, "hit")
+		} else {
+			let program = self.build(job, dir.is_some())?;
+			if let (Some(dir), Some(key)) = (dir, key) {
+				self.keep(program, key, dir.to_path_buf());
 			}
+			let outcome = match (dir, had) {
+				(None, _) => "off",
+				(Some(_), true) => "refused",
+				(Some(_), false) => "miss",
+			};
+			(program, outcome)
+		};
+		let gl = &self.gl;
+		tracing::debug!(
+			pipeline = %job.label,
+			outcome,
+			bytes,
+			ms = started.elapsed().as_secs_f64() * 1000.0,
+			"gl program"
+		);
+		// SAFETY: the context is current on this thread and `program` is
+		// one of its linked programs.
+		unsafe {
 			self.label(glow::PROGRAM, program.0, Some(job.label.as_str()));
 			let first_instance = if job.first_instance {
 				gl.get_uniform_location(program, naga::back::glsl::FIRST_INSTANCE_BINDING)
@@ -753,6 +784,77 @@ impl Worker {
 				}
 			};
 			Ok(Linked { program, vao, first_instance })
+		}
+	}
+
+	/// A program from a driver binary of `format`; `None` when the driver
+	/// refuses it.
+	fn load(&self, format: u32, binary: Vec<u8>) -> Option<glow::NativeProgram> {
+		let gl = &self.gl;
+		// SAFETY: the context is current on this thread; the driver checks
+		// the binary and fails the link when it is not one of its own.
+		unsafe {
+			let program = gl.create_program().ok()?;
+			gl.program_binary(program, &glow::ProgramBinary { buffer: binary, format });
+			if gl.get_program_link_status(program) {
+				return Some(program);
+			}
+			gl.delete_program(program);
+			// A format it does not know is `GL_INVALID_ENUM`: no fault.
+			while gl.get_error() != glow::NO_ERROR {}
+			None
+		}
+	}
+
+	/// Hands `program`'s driver binary to a background thread, which keeps
+	/// it as `key`'s entry in `dir`: a write never holds up the device's
+	/// thread (frames), only reading the binary out of the driver does.
+	fn keep(&self, program: glow::NativeProgram, key: Key, dir: PathBuf) {
+		// SAFETY: the context is current on this thread and `program` was
+		// linked retrievable.
+		let Some(binary) = (unsafe { self.gl.get_program_binary(program) }) else {
+			tracing::debug!("the driver gave no program binary");
+			return;
+		};
+		if binary.buffer.is_empty() {
+			return;
+		}
+		tracing::debug!(bytes = binary.buffer.len(), format = binary.format, "gl program kept");
+		let entry = program::encode(binary.format, &binary.buffer);
+		stencil_thread::pool(stencil_thread::Qos::Background).spawn(move || key.store(&dir, &entry));
+	}
+
+	/// Compiles and links `job`'s GLSL; `retrievable` asks the driver to
+	/// keep the binary for [`Self::keep`].
+	fn build(&self, job: &Job, retrievable: bool) -> Result<glow::NativeProgram, Error> {
+		let gl = &self.gl;
+		// SAFETY: the context is current on this thread.
+		unsafe {
+			let vertex = self.compile(glow::VERTEX_SHADER, &job.vertex, &job.label)?;
+			let fragment = match self.compile(glow::FRAGMENT_SHADER, &job.fragment, &job.label) {
+				Ok(fragment) => fragment,
+				Err(e) => {
+					gl.delete_shader(vertex);
+					return Err(e);
+				},
+			};
+			let program = gl
+				.create_program()
+				.map_err(|e| Error::Gpu(format!("glCreateProgram: {e}")))?;
+			if retrievable {
+				gl.program_binary_retrievable_hint(program, true);
+			}
+			gl.attach_shader(program, vertex);
+			gl.attach_shader(program, fragment);
+			gl.link_program(program);
+			gl.delete_shader(vertex);
+			gl.delete_shader(fragment);
+			if !gl.get_program_link_status(program) {
+				let log = gl.get_program_info_log(program);
+				gl.delete_program(program);
+				return Err(Error::Gpu(format!("pipeline {}: link failed: {log}", job.label)));
+			}
+			Ok(program)
 		}
 	}
 
@@ -1357,6 +1459,7 @@ unsafe fn probe(gl: &glow::Context, version: Version) -> (Caps, Features) {
 			// Mali's debug entry points are slow (wgpu's GL backend skips
 			// them there too).
 			labels: cfg!(debug_assertions) && gl.supports_debug() && !renderer.contains("mali"),
+			binaries: gl.get_parameter_i32(glow::NUM_PROGRAM_BINARY_FORMATS) > 0,
 		};
 		(caps, features)
 	}

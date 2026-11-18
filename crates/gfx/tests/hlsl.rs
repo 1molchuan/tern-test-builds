@@ -16,8 +16,10 @@ use naga::{
 #[path = "../src/gpu/d3d11/hlsl.rs"]
 mod hlsl;
 
-/// The backend's FXC cache entries (their unit tests run here too).
-#[path = "../src/gpu/d3d11/cache.rs"]
+/// The shared on-disk cache FXC's output is kept in: it depends on std
+/// alone, so its tests run on every host.
+#[path = "../src/gpu/cache.rs"]
+#[allow(dead_code, reason = "only its tests run here; the backends are its users")]
 mod cache;
 
 /// The loop caps every 2D module starts with, as the renderer declares them.

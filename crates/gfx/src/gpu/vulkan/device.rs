@@ -16,6 +16,7 @@ use rustc_hash::FxHashMap;
 
 use super::{
 	Vulkan,
+	cache::{self, Identity, Saver},
 	commands::Commands,
 	conv,
 	instance::{Adapter, Instance},
@@ -182,8 +183,11 @@ pub struct Core {
 	/// A layout has a texture the vertex stage reads: passes then make
 	/// earlier attachment writes visible to vertex shaders too.
 	pub vertex_textures: AtomicBool,
-	/// Pipelines built so far, for the driver's reuse.
+	/// Pipelines built so far, for the driver's reuse; started from the
+	/// last launch's ([`Saver`]).
 	pub pipeline_cache:  vk::PipelineCache,
+	/// Keeps the pipeline cache between launches.
+	pub cache:           Saver,
 	/// Set layouts by their entries.
 	pub set_layouts:     Mutex<FxHashMap<Box<[Entry]>, Arc<SetLayout>>>,
 	/// Render passes by what they do, with their render area granularity.
@@ -1066,6 +1070,7 @@ impl Drop for Device {
 		// What submissions and uploads hold holds the core: let it go so the
 		// core goes with the last resource.
 		self.core.wait_idle();
+		self.core.cache.flush(&self.core);
 		let flights = {
 			let mut flights = self.core.flights.lock();
 			let queue = std::mem::take(&mut flights.queue);
@@ -1277,10 +1282,12 @@ impl Device {
 			},
 			max_uniform_range: u64::from(limits.max_uniform_buffer_range),
 		};
-		// SAFETY: the device is live.
-		let pipeline_cache =
-			unsafe { device.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default(), None) }
-				.unwrap_or_default();
+		let (mut saver, kept) = Saver::load(Identity::of(&properties));
+		let (pipeline_cache, warm) = cache::create(&device, kept.as_deref());
+		if kept.is_some() && !warm {
+			saver.refused();
+		}
+		tracing::info!(bytes = kept.as_ref().map_or(0, Vec::len), warm, "vulkan pipeline cache");
 		let core = Core {
 			swapchain: presents.then(|| khr::swapchain::Device::new(raw, &device)),
 			debug: (cfg!(debug_assertions) && instance.debug)
@@ -1294,6 +1301,7 @@ impl Device {
 			vendor: properties.vendor_id,
 			vertex_textures: AtomicBool::new(false),
 			pipeline_cache,
+			cache: saver,
 			set_layouts: Mutex::default(),
 			render_passes: Mutex::default(),
 			faults,
@@ -1410,6 +1418,7 @@ impl backend::Device<Vulkan> for Device {
 			return Ok(());
 		}
 		self.core.submit(recorders, keep, stamps, present)?;
+		Saver::tick(&self.core);
 		failed.map_or(Ok(()), Err)
 	}
 
