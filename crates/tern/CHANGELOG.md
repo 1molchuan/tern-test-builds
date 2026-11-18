@@ -22,6 +22,10 @@ versions (`src/changelog.rs`).
 
 - **Agents and jobs tray**: omp's running subagents and background jobs show as live cards over the composer, the latest first; click one to look closer, press ←← to step through them
 
+#### Plugins
+
+- Plugin style sheets can use `overscroll-behavior-x` and `overscroll-behavior-y`, `grid-auto-rows`, `grid-auto-columns`, `grid-auto-flow`, the `grid` shorthand and `fit-content()` tracks
+
 ### Changed
 
 - **Graphics**: Tern draws with each system's own API directly: Metal on macOS and iOS (frames take less CPU time to draw), Direct3D 11 on Windows in place of Direct3D 12, with Vulkan and then OpenGL where Direct3D 11 has no graphics adapter (without window translucency), Vulkan or OpenGL on Linux and Android
