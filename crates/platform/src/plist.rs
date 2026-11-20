@@ -51,8 +51,10 @@ pub fn info_plist(
 /// `Contents/MacOS/<executable>`, as the app (its privacy permissions are
 /// the app's), with the agent's arguments, with an app's resource limits
 /// (`Interactive`: it serves the app's windows) and leaving what it started
-/// running when it exits, as a process the app spawned would. System
-/// Settings lists it under the app.
+/// running when it exits, as a process the app spawned would. It and what it
+/// starts download cloud-only (dataless) files they read, as programs in
+/// Terminal.app do; launchd's default fails those reads with `EDEADLK`.
+/// System Settings lists it under the app.
 pub fn agent_plist(app: &AppIdentity, agent: &Agent, executable: &str) -> String {
 	ser::to_string(&LaunchAgent {
 		label:                 agent.label(&app.id),
@@ -63,6 +65,7 @@ pub fn agent_plist(app: &AppIdentity, agent: &Agent, executable: &str) -> String
 		bundles:               [app.id.as_str()],
 		process_type:          "Interactive",
 		abandon_process_group: true,
+		materialize_dataless:  true,
 		run_at_load:           agent.at_login.then_some(true),
 	})
 	.expect("launch agent metadata uses supported plist types")
@@ -506,6 +509,8 @@ where
 	process_type:          &'static str,
 	#[serde(rename = "AbandonProcessGroup")]
 	abandon_process_group: bool,
+	#[serde(rename = "MaterializeDatalessFiles")]
+	materialize_dataless:  bool,
 	#[serde(rename = "RunAtLoad", skip_serializing_if = "Option::is_none")]
 	run_at_load:           Option<bool>,
 }

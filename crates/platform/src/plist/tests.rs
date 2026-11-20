@@ -104,7 +104,8 @@ fn expected_agent(arguments: Value) -> Value {
 		"ProgramArguments": arguments,
 		"AssociatedBundleIdentifiers": ["so.stencil.example"],
 		"ProcessType": "Interactive",
-		"AbandonProcessGroup": true
+		"AbandonProcessGroup": true,
+		"MaterializeDatalessFiles": true
 	})
 }
 

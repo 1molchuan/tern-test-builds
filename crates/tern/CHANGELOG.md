@@ -109,6 +109,10 @@ versions (`src/changelog.rs`).
 - An omp question in an agent chat sends on one Enter instead of stopping at its Other answer first
 - Scrolling a chat no longer stops working after Find (⌘F) jumps to a match or a table's selected row comes into view
 
+#### macOS
+
+- Opening or reading a cloud-only iCloud Drive, Desktop & Documents, Google Drive or Dropbox file in a pane downloads it instead of failing with "Resource deadlock avoided", locally and over Tern Remote
+
 #### Linux
 
 - A large paste from another Tern on Wayland is no longer cut short
