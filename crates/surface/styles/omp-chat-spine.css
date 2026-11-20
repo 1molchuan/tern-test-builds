@@ -951,11 +951,22 @@
 	margin: 0 var(--sp-side) 8px;
 	padding-left: 40px;
 }
-/* the tray (omp-tray.css) in the rail's column, tucked under the paper; the activity line
-   floats above it as without a tray */
+/* the tray (omp-tray.css) in the rail's column, standing on the paper; the activity line
+   floats above it as without a tray. The paper's top edge runs straight across, so the tray
+   ends on it instead of tucking behind it: the paper is translucent, and a tucked tray's face
+   and ring showed through over the chips and the prompt. The paper's hairline is the tray's
+   bottom edge, its own ring the top and sides */
 .sf-chat-spine .sf-col[data-role='omp.tray'] {
 	margin-left: var(--sp-side);
 	margin-right: var(--sp-side);
+}
+.sf-chat-spine .sf-col[data-role='omp.tray']:not(.closed, .tier-dots, .phone) {
+	margin-bottom: 0;
+	padding-bottom: 0;
+	box-shadow:
+		inset 1px 0 0 var(--sf-tray-ring),
+		inset -1px 0 0 var(--sf-tray-ring),
+		inset 0 1px 0 var(--sf-tray-ring);
 }
 /* the composer's own bottom bar (omp.composer.bar): the same toolbar, in flow */
 .sf-chat-spine .sf-row[data-role='omp.composer.bar'] {

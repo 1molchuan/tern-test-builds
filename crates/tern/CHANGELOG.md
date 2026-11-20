@@ -31,6 +31,10 @@ versions (`src/changelog.rs`).
 - Content that scales into place no longer stays slightly blurry until the next scroll
 - Screenshots and the theme switch no longer show an earlier picture of a pane that redrew meanwhile
 
+#### omp & agent chats
+
+- In the Spine chat style, the agents tray no longer shows through the composer over its attachment chips and prompt
+
 #### Plugins
 
 - A block opened `over` a pane puts that pane back in its slot however it closes (⌘W, the tab's ×, `cx.layout:close`, `tern close`, from another window); closing its tab closes both, and Reopen Closed Tab brings them back as they were
