@@ -617,7 +617,10 @@ fn arrive(
 		step("unpacking the omp conversation");
 		let exe = &installed[conversation.omp_version.as_str()];
 		let file = unpack(exe, &job.join(&conversation.archive), Path::new(&pane.cwd))?;
-		pane.typed = Some(super::resume_line(&shell, &file));
+		let line = super::resume_line(Some(shell.as_str()), &file).ok_or_else(|| {
+			format!("cannot quote {file} for omp --resume in the machine's shell {shell:?}")
+		})?;
+		pane.typed = Some(line);
 		pane.session_file = Some(file);
 	}
 	if let Some(discovery) = &manifest.discover {

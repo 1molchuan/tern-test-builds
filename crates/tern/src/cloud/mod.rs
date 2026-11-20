@@ -55,12 +55,15 @@ pub const MACHINE_TERN: &str = "/opt/tern/tern";
 /// The daemon window holding the hidden apply pane.
 pub const WORK_WINDOW: &str = "tern-cloud";
 
-/// What login shell `shell` (empty: the user's) is typed to resume omp
-/// session `file`: `omp --resume 'FILE'` quoted for it, POSIX-quoted for a
-/// shell of no known flavor.
-pub fn resume_line(shell: &str, file: &str) -> String {
+/// What login shell `shell` is typed to resume omp session `file`.
+///
+/// `shell` is the shell's program (empty: the user's; `None`: one Tern
+/// doesn't know, a remote host's default). The line is `omp --resume
+/// 'FILE'` quoted for it. In a shell of no known flavor (cmd.exe, xonsh, …)
+/// the file goes bare when no shell reads anything in it as syntax, else
+/// `None`; `None` too for a file that is no session file.
+pub fn resume_line(shell: Option<&str>, file: &str) -> Option<String> {
 	crate::daemon::typed_resume(shell, file)
-		.unwrap_or_else(|| format!("omp --resume '{}'", file.replace('\'', r"'\''")))
 }
 
 /// The job-directory file name of checkout `index`'s bundle.
@@ -133,6 +136,53 @@ mod tests {
 		assert_eq!(project_name(Path::new("/w/ünïcode")), "-n-code");
 		assert_eq!(project_name(Path::new("/")), "project");
 		assert_eq!(project_name(&Path::new("/w").join("x".repeat(80))).len(), 64);
+	}
+	/// A shell of no known flavor (cmd.exe, where `'` quotes nothing and
+	/// `&` runs a command), or one Tern doesn't know, is typed a file only
+	/// bare, when it holds nothing any shell reads as syntax; the known
+	/// flavors quote a file holding `'`, spaces and `&` as one argument, on
+	/// disk or not.
+	#[test]
+	fn a_resume_is_typed_only_in_a_shell_tern_quotes_for() {
+		// An absolute path on every system.
+		let root = if cfg!(windows) { "C:/" } else { "/" };
+		let unknown = [
+			None,
+			Some("cmd.exe"),
+			Some(r"C:\Windows\System32\cmd.exe"),
+			Some("/usr/bin/xonsh"),
+			Some("elvish"),
+		];
+		let plain = format!("{root}home/me/.omp/sessions/1_a-b.c.jsonl");
+		for shell in unknown {
+			let bare = format!("omp --resume {plain}");
+			assert_eq!(resume_line(shell, &plain), Some(bare), "{shell:?}");
+		}
+		// A drive path is absolute (a session file) on Windows only.
+		if cfg!(windows) {
+			let drive = r"C:\Users\me\.omp\sessions\1_a-b.jsonl";
+			assert_eq!(resume_line(None, drive), Some(format!("omp --resume {drive}")));
+		}
+		let special = " '\"&|;<>()$%!^~*?#{}[]`=,@+é\t";
+		for c in special.chars() {
+			let file = format!("{root}s/a{c}b.jsonl");
+			for shell in unknown {
+				assert_eq!(resume_line(shell, &file), None, "{shell:?}: {file}");
+			}
+		}
+		let file = format!("{root}s/it's a b&calc&.jsonl");
+		let posix = format!(r"omp --resume '{root}s/it'\''s a b&calc&.jsonl'");
+		for (shell, line) in [
+			("/bin/zsh", posix.clone()),
+			("-bash", posix),
+			("fish", format!(r"omp --resume '{root}s/it\'s a b&calc&.jsonl'")),
+			("pwsh.exe", format!("omp --resume '{root}s/it''s a b&calc&.jsonl'")),
+			("nu", format!(r#"omp --resume "{root}s/it's a b&calc&.jsonl""#)),
+		] {
+			assert_eq!(resume_line(Some(shell), &file), Some(line), "{shell}");
+		}
+		assert_eq!(resume_line(Some("/bin/zsh"), "relative.jsonl"), None, "no session file");
+		assert_eq!(resume_line(None, "relative.jsonl"), None, "no session file");
 	}
 	#[test]
 	fn destination_preserves_home_relative_location() {

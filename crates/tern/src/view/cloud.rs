@@ -723,7 +723,15 @@ fn end_panes(app: &mut Tern, ended: &[Ended]) {
 /// comes back as a tab of its own.
 fn resume(app: &mut Tern, ended: Vec<Ended>) {
 	for end in ended {
-		let line = crate::cloud::resume_line("", &end.file);
+		let Some(line) = crate::cloud::resume_line(Some(""), &end.file) else {
+			let why = format!(
+				"Tern doesn't know how your shell quotes {}. Resume it with omp yourself.",
+				end.file
+			);
+			let title = "Couldn't resume the chat";
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, title, &why);
+			continue;
+		};
 		match app.session.pane_mut(end.pane).and_then(|p| p.term.as_mut()) {
 			Some(term) => term.write(format!("{line}\r").as_bytes()),
 			None => {

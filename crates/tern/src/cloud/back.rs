@@ -371,7 +371,7 @@ pub fn start_tab(
 	StartTab {
 		spec,
 		typed: (0..machine.tab.panes.len())
-			.map(|n| sessions.get(&n).map(|file| super::resume_line("", file)))
+			.map(|n| sessions.get(&n).and_then(|file| super::resume_line(Some(""), file)))
 			.collect(),
 		focus: machine.tab.focus,
 		color: machine.tab.color,
@@ -850,6 +850,11 @@ fn return_run(
 		if file.is_empty() {
 			return Err(String::from("omp session unpack returned no session file"));
 		}
+		if super::resume_line(Some(""), &file).is_none() {
+			return Err(format!(
+				"Tern doesn't know how your shell quotes {file}. Resume it with omp yourself."
+			));
+		}
 		sessions.insert(conversation.pane, file);
 	}
 	emit(Event::Ready(start_tab(&order.machine, &landed, &sessions)));
@@ -1238,7 +1243,7 @@ mod tests {
 		let (top, bottom) = *right.sides.unwrap();
 		assert_eq!(top.launch.cwd, Some(landed[1].join("current")));
 		assert_eq!(bottom.launch.cwd, Some(PathBuf::from("/outside/repositories")));
-		assert_eq!(tab.typed, [None, Some(super::super::resume_line("", &file)), None]);
+		assert_eq!(tab.typed, [None, super::super::resume_line(Some(""), &file), None]);
 		assert_eq!(tab.focus, 2);
 		assert_eq!(tab.color, Some(TabColor::Purple));
 	}
