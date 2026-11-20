@@ -49,7 +49,7 @@ use stencil_system::{DialogResult, MessageBox, MessageKind, SaveDialog};
 use stencil_textbuf::{ChangeSet, Rope, Transaction};
 use stencil_ui::{KeyPress, Modifiers, NodeId, Ui};
 
-use super::Tern;
+use super::{Tern, guard};
 pub use crate::session::file::{FileRef, Open, Where};
 use crate::{
 	daemon::client::Client,
@@ -139,6 +139,23 @@ pub struct Files {
 	peeked:      Option<u64>,
 	/// The phone's file pages' ways back ([`phone::Pages`]).
 	pages:       phone::Pages,
+	/// A tab or session closing as its blocks' unsaved text is settled
+	/// ([`guard_close`]).
+	settling:    Settling,
+}
+
+/// Where closing a tab or session stands with the unsaved text of its file
+/// blocks ([`guard_close`]).
+#[derive(Default)]
+struct Settling {
+	/// Blocks whose unsaved text the user chose not to save: the close
+	/// loses it without asking again.
+	discarded:   Vec<u64>,
+	/// The close waiting on saves, and the blocks whose saves it waits on.
+	after_saves: Option<(guard::Target, Vec<u64>)>,
+	/// The close goes on after an answer ([`go_on`]): what was settled
+	/// stays settled.
+	continuing:  bool,
 }
 
 /// The stored git versions of a peeked document.
@@ -566,6 +583,9 @@ enum Ask {
 	SaveAs(u64),
 	/// Save, don't save or cancel closing dirty block `id`.
 	Close(u64),
+	/// Save, don't save or cancel closing tab or session `target`, whose
+	/// `blocks` hold unsaved text the close would lose ([`guard_close`]).
+	CloseAll { blocks: Vec<u64>, target: guard::Target },
 	/// Save, don't save or cancel showing dirty block `id`'s file as a
 	/// table ([`show_table`]).
 	Table(u64),
@@ -574,16 +594,20 @@ enum Ask {
 }
 
 impl Ask {
-	/// The block asked about.
-	const fn block(&self) -> u64 {
-		let (Self::SaveAs(id) | Self::Close(id) | Self::Table(id) | Self::Overwrite(id, _)) = self;
-		*id
+	/// The blocks asked about.
+	fn blocks(&self) -> &[u64] {
+		match self {
+			Self::SaveAs(id) | Self::Close(id) | Self::Table(id) | Self::Overwrite(id, _) => {
+				std::slice::from_ref(id)
+			},
+			Self::CloseAll { blocks, .. } => blocks,
+		}
 	}
 }
 
-/// Asks `message` about `ask`'s block; the answer goes to [`answer`].
+/// Asks `message` about `ask`'s blocks; the answer goes to [`answer`].
 fn ask_message(app: &mut Tern, message: MessageBox, ask: Ask) {
-	app.files.asking.push(ask.block());
+	app.files.asking.extend_from_slice(ask.blocks());
 	app.system
 		.message_box_then(message, move |app: &mut Tern, result| {
 			answer(app, ask, &result);
@@ -1481,6 +1505,8 @@ pub fn poll(app: &mut Tern) {
 	}
 	// Loads that ended let the handles' waiting text and saves go.
 	render |= flush_handles(app);
+	// Saves that ended let a tab or session waiting on them close.
+	render |= poll_close(app);
 	if render {
 		app.render();
 	}
@@ -1854,6 +1880,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					});
 				},
 			}
+			cancel_close(app, doc);
 			true
 		},
 		FileEvent::Changed { doc, kind: wire::DiskChange::Binary, .. } => {
@@ -2932,16 +2959,79 @@ pub fn close_pane(app: &mut Tern, id: u64) -> bool {
 /// Whether file block `id` going loses text: it has unsaved changes no
 /// other block on the same file keeps.
 pub(super) fn loses_text(app: &Tern, id: u64) -> bool {
-	let dirty = app
-		.session
-		.pane(id)
-		.and_then(Pane::file)
-		.is_some_and(|b| b.dirty);
-	let shared = app
-		.files
-		.doc_of_block(id)
-		.is_some_and(|d| app.files.blocks.iter().filter(|s| s.doc == d.id).count() > 1);
-	dirty && !shared
+	!losing_text(app, &[id]).is_empty()
+}
+
+/// The blocks of `closing` whose unsaved text closing them all together
+/// loses: no block outside them shows the same file. One block per file.
+fn losing_text(app: &Tern, closing: &[u64]) -> Vec<u64> {
+	let files = &app.files;
+	let mut docs = Vec::new();
+	let mut losing = Vec::new();
+	for &id in closing {
+		if !app
+			.session
+			.pane(id)
+			.and_then(Pane::file)
+			.is_some_and(|b| b.dirty)
+		{
+			continue;
+		}
+		let doc = files.doc_of_block(id).map(|d| d.id);
+		let kept = doc.is_some_and(|doc| {
+			docs.contains(&doc)
+				|| files
+					.blocks
+					.iter()
+					.any(|s| s.doc == doc && !closing.contains(&s.id))
+		});
+		if !kept {
+			losing.push(id);
+			docs.extend(doc);
+		}
+	}
+	losing
+}
+
+/// Asks Save / Don't Save / Cancel before closing tab or session `target`
+/// loses unsaved text of its file blocks; whether it asked.
+///
+/// A block alone asks in [`close_pane`]. A fresh close starts over; one
+/// going on after an answer keeps what was settled. The answer goes on with
+/// the close ([`guard::perform`]).
+pub fn guard_close(app: &mut Tern, target: guard::Target) -> bool {
+	let settling = &mut app.files.settling;
+	if !std::mem::take(&mut settling.continuing) {
+		*settling = Settling::default();
+	}
+	let blocks = guard::blocks(app, target);
+	let discarded = &app.files.settling.discarded;
+	let unsaved: Vec<u64> = losing_text(app, &blocks)
+		.into_iter()
+		.filter(|id| !discarded.contains(id))
+		.collect();
+	let names: Vec<&str> = unsaved
+		.iter()
+		.filter_map(|&id| app.session.pane(id).and_then(Pane::file))
+		.map(|b| b.file.name())
+		.collect();
+	let message = match names.as_slice() {
+		[] => return false,
+		[name] => format!("Save changes to {name}?"),
+		many => format!("Save changes to {} files?", many.len()),
+	};
+	let message = MessageBox {
+		kind: MessageKind::Warning,
+		title: Some(String::from("Close")),
+		message,
+		detail: Some(String::from("Your changes are lost if you don't save them.")),
+		buttons: vec![String::from("Save"), String::from("Don't Save"), String::from("Cancel")],
+		default: 0,
+		cancel: Some(2),
+		checkbox: None,
+	};
+	ask_message(app, message, Ask::CloseAll { blocks: unsaved, target });
+	true
 }
 
 /// Table (a CSV file's Table / Text switch): file block `id`'s file as a
@@ -2985,24 +3075,106 @@ fn swap_to_table(app: &mut Tern, id: u64) {
 	app.render();
 }
 
+/// Writes block `block`'s text; returns its document, unless it has none.
+fn save_block(app: &mut Tern, block: u64) -> Option<u64> {
+	let doc = app.files.doc_of_block(block)?.id;
+	app.files.client.save(doc, None, None);
+	let now = app.ui.now;
+	if let Some(d) = app.files.doc_mut(doc) {
+		d.saving = Some(now);
+		d.savers.push_back(None);
+	}
+	Some(doc)
+}
+
 /// Writes block `block`'s text; once written, the block leaves as `leave`
 /// says.
 fn save_then(app: &mut Tern, block: u64, leave: Leave) {
-	let Some(doc) = app.files.doc_of_block(block).map(|d| d.id) else {
+	let Some(doc) = save_block(app, block) else {
 		return;
 	};
-	app.files.client.save(doc, None, None);
 	if let Some(d) = app.files.doc_mut(doc) {
-		d.saving = Some(app.ui.now);
-		d.savers.push_back(None);
 		d.leaving.push((block, leave));
+	}
+}
+
+/// The question about closing `target` answered `button` for `blocks`:
+/// Save writes them and the close goes on once they are written
+/// ([`poll_close`]); Don't Save drops their text and the close goes on.
+fn answer_close(app: &mut Tern, blocks: &[u64], target: guard::Target, button: usize) {
+	match button {
+		0 => {
+			let saving: Vec<u64> = blocks
+				.iter()
+				.copied()
+				.filter(|&id| save_block(app, id).is_some())
+				.collect();
+			if saving.is_empty() {
+				go_on(app, target);
+			} else {
+				app.files.settling.after_saves = Some((target, saving));
+			}
+		},
+		1 => {
+			for &id in blocks {
+				if let Some(doc) = app.files.doc_of_block(id).map(|d| d.id) {
+					app.files.client.revert(doc);
+				}
+			}
+			app.files.settling.discarded.extend_from_slice(blocks);
+			go_on(app, target);
+		},
+		_ => {},
+	}
+}
+
+/// Goes on with closing `target` once its question was settled.
+fn go_on(app: &mut Tern, target: guard::Target) {
+	app.files.settling.continuing = true;
+	guard::perform(app, target);
+	app.files.settling.continuing = false;
+}
+
+/// Goes on with the close waiting on saves once they all ended; whether it
+/// did.
+fn poll_close(app: &mut Tern) -> bool {
+	let files = &app.files;
+	let written = files
+		.settling
+		.after_saves
+		.as_ref()
+		.is_some_and(|(_, blocks)| {
+			blocks
+				.iter()
+				.all(|&id| files.doc_of_block(id).is_none_or(|d| d.saving.is_none()))
+		});
+	let Some((target, _)) = app.files.settling.after_saves.take_if(|_| written) else {
+		return false;
+	};
+	go_on(app, target);
+	true
+}
+
+/// A close waiting on document `doc`'s save stops: the save failed, so its
+/// blocks stay open with their text.
+fn cancel_close(app: &mut Tern, doc: u64) {
+	let Files { settling, blocks, .. } = &mut app.files;
+	let waits = settling.after_saves.as_ref().is_some_and(|(_, waiting)| {
+		blocks
+			.iter()
+			.any(|s| s.doc == doc && waiting.contains(&s.id))
+	});
+	if waits {
+		settling.after_saves = None;
 	}
 }
 
 /// The dialog asking `ask` answered `result`.
 fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
-	if let Some(at) = app.files.asking.iter().position(|b| *b == ask.block()) {
-		app.files.asking.remove(at);
+	for id in ask.blocks() {
+		if let Some(at) = app.files.asking.iter().position(|b| b == id) {
+			app.files.asking.remove(at);
+		}
 	}
 	match (ask, result) {
 		(Ask::SaveAs(block), DialogResult::Save(Some(path))) => {
@@ -3029,19 +3201,9 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 				}
 			}
 		},
+		// Save, then close once it is written (a new file is created).
 		(Ask::Close(block), DialogResult::Message { button: 0, .. }) => {
-			// Save, then close once it is written.
-			if let Some(doc) = app.files.doc_of_block(block).map(|d| d.id) {
-				let new_file = app.files.doc_mut(doc).is_some_and(|d| d.new_file);
-				if new_file
-					&& app.session.pane(block).is_some_and(|p| {
-						!crate::session::hosts::on_this_machine(crate::session::hosts::host_of(p.id))
-					}) {
-					app.session.close_pane(block);
-				} else {
-					save_then(app, block, Leave::Close);
-				}
-			}
+			save_then(app, block, Leave::Close);
 		},
 		(Ask::Close(block), DialogResult::Message { button: 1, .. }) => {
 			// Don't Save: the unsaved text goes with the block.
@@ -3071,6 +3233,9 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 		},
 		(Ask::Overwrite(block, _), DialogResult::Message { button: 1, .. }) => {
 			action(app, block, FileAction::Compare);
+		},
+		(Ask::CloseAll { blocks, target }, DialogResult::Message { button, .. }) => {
+			answer_close(app, &blocks, target, *button);
 		},
 		_ => {},
 	}
@@ -6058,6 +6223,66 @@ mod tests {
 		app.render();
 		assert!(document(&app, again).is_none(), "gone with its block");
 		assert!(app.files.docs.iter().all(|d| d.file != file));
+	}
+
+	/// Closing a tab whose blocks hold unsaved text asks once about all of
+	/// them; Save writes each file, and the tab closes once they are written.
+	#[test]
+	fn closing_a_tab_writes_each_unsaved_file_before_it_closes() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let hub = hub();
+		let (mut app, _) = window_on(&hub, dir.path());
+		app.session.settings.confirm_close = crate::settings::ConfirmClose::Never;
+		app.session.new_tab();
+		let files = [file_in(dir.path(), "a.md", "alpha\n"), file_in(dir.path(), "b.md", "beta\n")];
+		let mut handles = Vec::new();
+		for file in &files {
+			let shown = open(&mut app, Open::new(file.clone(), Where::Beside)).expect("a file block");
+			handles.push(open_document(&mut app, shown, file, false));
+		}
+		until(&mut app, "the loads", |app| handles.iter().all(|&h| loaded(app, h)));
+		for &h in &handles {
+			replace_document(&mut app, h, "edited\n");
+		}
+		let tab = app.session.tab().map(|t| t.id).expect("the new tab");
+		let open_tab = |app: &Tern| app.session.tabs.iter().any(|t| t.id == tab);
+
+		assert_eq!(guard::close(&mut app, guard::Target::Tab(tab)), guard::Closing::Asking);
+		let [id] = app.system.dialogs().collect::<Vec<_>>()[..] else {
+			panic!("one question about both files");
+		};
+		assert!(open_tab(&app), "nothing closes before the answer");
+		let save = DialogResult::Message { button: 0, checked: false };
+		stencil_system::answer_dialog(&mut app, id, save);
+		until(&mut app, "the tab closing once its files are written", |app| !open_tab(app));
+		for file in &files {
+			assert_eq!(std::fs::read_to_string(&file.path).expect("the file"), "edited\n");
+		}
+	}
+
+	/// Save in a block's close question writes a file that does not exist
+	/// yet before the block closes.
+	#[test]
+	fn saving_a_new_file_on_close_writes_it_before_the_block_closes() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let hub = hub();
+		let (mut app, _) = window_on(&hub, dir.path());
+		let path = dir.path().canonicalize().expect("canonical").join("new.md");
+		let file = FileRef::local(&path);
+		let shown = open(&mut app, Open::new(file.clone(), Where::Beside)).expect("a file block");
+		let h = open_document(&mut app, shown, &file, true);
+		until(&mut app, "the load", |app| loaded(app, h));
+		assert!(app.files.doc_of_block(shown).is_some_and(|d| d.new_file), "not on disk yet");
+		replace_document(&mut app, h, "fresh\n");
+
+		assert!(!close_pane(&mut app, shown), "unsaved text asks first");
+		let [id] = app.system.dialogs().collect::<Vec<_>>()[..] else {
+			panic!("one close question");
+		};
+		let save = DialogResult::Message { button: 0, checked: false };
+		stencil_system::answer_dialog(&mut app, id, save);
+		until(&mut app, "the block closing once written", |app| app.session.pane(shown).is_none());
+		assert_eq!(std::fs::read_to_string(&path).expect("the new file"), "fresh\n");
 	}
 
 	/// A Linux host's path a Windows client folded keeps `/`, so the host

@@ -19,6 +19,11 @@
 //! any of these, the window and quitting included
 //! (`super::sqlite::guard_close`); notebooks with unsaved changes ask Save
 //! / Don't Save / Cancel the same way (`super::notebook::guard_close`).
+//! File blocks with unsaved text the close would lose ask Save / Don't Save
+//! / Cancel last, once nothing else stops it ([`perform`]): a block alone
+//! (`super::file::close_pane`), or all of a tab's or session's together
+//! (`super::file::guard_close`). Window close and quitting keep that text
+//! as hot exit instead.
 //!
 //! New resource limits for a tab restart its programs ([`limit`]): the same
 //! setting decides whether a message box ([`super::ask::limit`]) asks first
@@ -85,15 +90,10 @@ pub fn close(app: &mut Tern, target: Target) -> Closing {
 	if asks(app.session.settings.confirm_close, running.len()) {
 		super::ask::close(app, target, &running);
 		Closing::Asking
-	} else if let Target::Pane(id) = target {
-		if super::file::close_pane(app, id) {
-			Closing::Closed
-		} else {
-			Closing::Asking
-		}
-	} else {
-		perform(app, target);
+	} else if perform(app, target) {
 		Closing::Closed
+	} else {
+		Closing::Asking
 	}
 }
 
@@ -176,26 +176,27 @@ fn refuse_locked(app: &mut Tern, space: u64) {
 	app.render();
 }
 
-/// Closes `target` without asking.
-pub fn perform(app: &mut Tern, target: Target) {
-	let s = &mut app.session;
+/// Closes `target`, confirmed or needing no confirmation; only unsaved file
+/// text it would lose asks first (Save / Don't Save / Cancel), its answer
+/// going on with the close. Returns whether it closed now.
+pub fn perform(app: &mut Tern, target: Target) -> bool {
 	match target {
-		Target::Pane(id) => {
-			super::file::close_pane(app, id);
-			return;
-		},
+		Target::Pane(id) => return super::file::close_pane(app, id),
+		Target::Tab(_) | Target::Space(_) if super::file::guard_close(app, target) => return false,
 		Target::Tab(id) => {
+			let s = &mut app.session;
 			if let Some(index) = s.tabs.iter().position(|t| t.id == id) {
 				s.close_tab(index);
 			}
 		},
-		Target::Space(id) => s.close_space(id),
+		Target::Space(id) => app.session.close_space(id),
 		Target::Window => {
 			super::windows::close(app);
 			app.close_window = true;
 		},
 	}
 	app.render();
+	true
 }
 
 /// Toggles the lock on the current session.
@@ -237,7 +238,18 @@ fn locked(app: &Tern, target: Target) -> Option<u64> {
 /// `target` would end (for the last window: that it would leave running).
 fn running(app: &Tern, target: Target) -> Vec<String> {
 	let s = &app.session;
-	let blocks: Vec<u64> = match target {
+	blocks(app, target)
+		.into_iter()
+		.filter_map(|id| s.pane(id))
+		.filter(|p| p.runs_program())
+		.map(Pane::label)
+		.collect()
+}
+
+/// The blocks closing `target` closes (for the window: all of them).
+pub(super) fn blocks(app: &Tern, target: Target) -> Vec<u64> {
+	let s = &app.session;
+	match target {
 		Target::Pane(id) => vec![id],
 		Target::Tab(id) => s
 			.tabs
@@ -251,13 +263,7 @@ fn running(app: &Tern, target: Target) -> Vec<String> {
 			.flat_map(|t| t.blocks())
 			.collect(),
 		Target::Window => s.tabs.iter().flat_map(|t| t.blocks()).collect(),
-	};
-	blocks
-		.into_iter()
-		.filter_map(|id| s.pane(id))
-		.filter(|p| p.runs_program())
-		.map(Pane::label)
-		.collect()
+	}
 }
 
 #[cfg(test)]
@@ -303,7 +309,7 @@ mod tests {
 	#[test]
 	fn closing_the_window_deletes_a_note_closed_within_its_undo() {
 		let shuts: [fn(&mut Tern); 2] = [
-			|app| perform(app, Target::Window),
+			|app| assert!(perform(app, Target::Window), "the window closes at once"),
 			|app| assert!(!window_requested(app), "the close button closes it"),
 		];
 		for shut in shuts {
