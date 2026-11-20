@@ -30,7 +30,7 @@ versions (`src/changelog.rs`).
 
 #### Plugins
 
-- `tern plugin install` and Settings › Plugins refuse plain `http://` sources; use `https://`
+- `tern plugin install` and Settings › Plugins warn when a source is plain `http://`, which anyone on the network can alter
 
 #### Remote
 

@@ -262,11 +262,13 @@ browser driver even for a snapshot.",
 dir`). list shows the \
 		 running daemon's plugins, else the directory's.
 install copies a package there: SRC is an https://, \
-		 git@ or
+		 http://, git@ or
 ssh:// URL or github.com/OWNER/REPO[/PATH] (cloned with git; the package
-is directory PATH of the clone, and the commit installed is printed and
-recorded in the copy), else a directory (a leading ~ is the home
-directory); --force replaces an installed copy,
+is directory \
+		 PATH of the clone, and the commit installed is printed and
+recorded in the copy; plain http:// \
+		 warns), else a directory (a leading
+~ is the home directory); --force replaces an installed copy,
 never a linked one. link uses a package where it is (a <id>.path file
 names it). Each change reloads the daemon's plugins; reload does so alone
 and exits 1 when a plugin fails or the directory has problems. --window
@@ -1068,6 +1070,9 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 		("plugin", ["install", source]) => {
 			args.allow(&["--force"])?;
 			let added = plugin::install(source, args.has("--force"))?;
+			if let Some(warning) = &added.warning {
+				eprintln!("tern {name}: warning: {warning}");
+			}
 			if json {
 				print_json(&added)?;
 			} else {

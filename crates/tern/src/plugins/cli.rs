@@ -46,6 +46,11 @@ pub struct Added {
 	/// directory or a link.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub commit:  Option<String>,
+	/// What its user should know about how it got here: it was cloned over
+	/// plain `http://`, which anyone on the network can alter. `None`
+	/// otherwise.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub warning: Option<String>,
 }
 
 /// Where a copy installed from git came from, kept in it as [`ORIGIN`].
@@ -220,26 +225,26 @@ fn first_line(text: &str) -> &str {
 
 /// Installs the package at `source` as `<plugins>/<id>`.
 ///
-/// A git source (an `https://`, `git@` or `ssh://` URL, or
+/// A git source (an `https://`, `http://`, `git@` or `ssh://` URL, or
 /// `github.com/OWNER/REPO[/PATH]`, whose package is the clone's directory
 /// PATH) is cloned first, and the copy records the repository and the
 /// commit installed; anything else is a local directory. `force` replaces
-/// an installed copy of the same id.
+/// an installed copy of the same id. A clone over plain `http://` installs
+/// with a warning for the caller to show ([`Added::warning`]).
 ///
 /// # Errors
-/// When `source` is an `http://` URL, is not a valid package, git fails,
-/// PATH is not a directory inside the clone, the id is already installed
-/// (always when linked), or copying fails.
+/// When `source` is not a valid package, git fails, PATH is not a directory
+/// inside the clone, the id is already installed (always when linked), or
+/// copying fails.
 pub fn install(source: &str, force: bool) -> io::Result<Added> {
-	let git = remote(source)?;
 	let plugins = plugins_dir()?;
-	match git {
-		Some(git) => {
-			let fetched = git.fetch()?;
-			put(&plugins, &fetched.dir, Some(&fetched.origin), force)
-		},
-		None => put(&plugins, &local_dir(source)?, None, force),
-	}
+	let Some(git) = remote(source) else {
+		return put(&plugins, &local_dir(source)?, None, force);
+	};
+	let fetched = git.fetch()?;
+	let mut added = put(&plugins, &fetched.dir, Some(&fetched.origin), force)?;
+	added.warning = git.warning();
+	Ok(added)
 }
 
 /// Installs the package in directory `from` as `<plugins>/<id>`, with
@@ -282,7 +287,13 @@ fn put(plugins: &Path, from: &Path, origin: Option<&Origin>, force: bool) -> io:
 	if let Some(old) = found.filter(|dir| *dir != dest) {
 		remove_any(&old)?;
 	}
-	Ok(Added { id, version: manifest.version, dir: dest, commit: origin.map(|o| o.commit.clone()) })
+	Ok(Added {
+		id,
+		version: manifest.version,
+		dir: dest,
+		commit: origin.map(|o| o.commit.clone()),
+		warning: None,
+	})
 }
 
 /// Removes installed package `id` (a directory in the plugins directory).
@@ -349,7 +360,7 @@ pub fn link(dir: &str) -> io::Result<Added> {
 	fs::rename(&staging, &file).inspect_err(|_| {
 		let _ = fs::remove_file(&staging);
 	})?;
-	Ok(Added { id, version: manifest.version, dir: target, commit: None })
+	Ok(Added { id, version: manifest.version, dir: target, commit: None, warning: None })
 }
 
 /// Removes linked package `id`'s `.path` file (the package stays where it
@@ -453,17 +464,33 @@ impl Git {
 		let origin = Origin { url, path: self.dir.clone(), commit };
 		Ok(Fetched { _clone: scratch, dir, origin })
 	}
+
+	/// What to tell the user who installs from this URL: plain `http://`
+	/// lets anyone on the network alter the plugin, which runs with the
+	/// user's access. `None` for any other URL.
+	fn warning(&self) -> Option<String> {
+		self.url.starts_with("http://").then(|| {
+			format!(
+				"{} is plain http, which anyone on the network can alter; prefer https://",
+				without_credentials(&self.url)
+			)
+		})
+	}
 }
 
-/// `url` without the user part an `https://` URL may carry: often an
-/// access token, which a record on disk must not keep.
+/// `url` without the user part an `https://` or `http://` URL may carry:
+/// often an access token, which a record on disk or a message must not
+/// keep.
 fn without_credentials(url: &str) -> String {
-	let Some(rest) = url.strip_prefix("https://") else {
+	let Some((scheme, rest)) = url
+		.split_once("://")
+		.filter(|(scheme, _)| matches!(*scheme, "https" | "http"))
+	else {
 		return url.to_owned();
 	};
 	let host = rest.find('/').unwrap_or(rest.len());
 	match rest[..host].rfind('@') {
-		Some(at) => format!("https://{}", &rest[at + 1..]),
+		Some(at) => format!("{scheme}://{}", &rest[at + 1..]),
 		None => url.to_owned(),
 	}
 }
@@ -471,34 +498,22 @@ fn without_credentials(url: &str) -> String {
 /// The git source `source` names; `None` for a local path. A URL is cloned
 /// as written; `github.com/OWNER/REPO/PATH` clones the repository and takes
 /// the package from PATH.
-///
-/// # Errors
-/// For an `http://` URL: a plugin runs with the user's access, so it is
-/// never fetched over a connection anyone on the way can rewrite.
-fn remote(source: &str) -> io::Result<Option<Git>> {
-	if source.starts_with("http://") {
-		return Err(io::Error::new(
-			io::ErrorKind::InvalidInput,
-			format!("{source} is plain http, which anyone on the network can alter; use https://"),
-		));
-	}
-	if ["https://", "git@", "ssh://"]
+fn remote(source: &str) -> Option<Git> {
+	if ["https://", "http://", "git@", "ssh://"]
 		.iter()
 		.any(|scheme| source.starts_with(scheme))
 	{
-		return Ok(Some(Git { url: source.to_owned(), dir: None }));
+		return Some(Git { url: source.to_owned(), dir: None });
 	}
-	let Some(path) = source.strip_prefix("github.com/") else {
-		return Ok(None);
-	};
+	let path = source.strip_prefix("github.com/")?;
 	let (repo, dir) = match path.match_indices('/').nth(1) {
 		Some((at, _)) => (&path[..at], path[at + 1..].trim_matches('/')),
 		None => (path, ""),
 	};
-	Ok(Some(Git {
+	Some(Git {
 		url: format!("https://github.com/{repo}"),
 		dir: (!dir.is_empty()).then(|| dir.to_owned()),
-	}))
+	})
 }
 
 /// Directory `dir` of the clone at `root`, which may not lead out of it
@@ -690,32 +705,39 @@ mod tests {
 		let git = |url: &str, dir: Option<&str>| {
 			Some(Git { url: url.to_owned(), dir: dir.map(str::to_owned) })
 		};
-		for url in ["https://example.com/p.git", "git@github.com:o/p.git", "ssh://h/p"] {
-			assert_eq!(remote(url).unwrap(), git(url, None));
+		for url in ["https://example.com/p.git", "http://h/p", "git@github.com:o/p.git", "ssh://h/p"]
+		{
+			assert_eq!(remote(url), git(url, None));
 		}
-		assert_eq!(remote("github.com/o/p").unwrap(), git("https://github.com/o/p", None));
-		assert_eq!(remote("github.com/o/p/").unwrap(), git("https://github.com/o/p", None));
+		assert_eq!(remote("github.com/o/p"), git("https://github.com/o/p", None));
+		assert_eq!(remote("github.com/o/p/"), git("https://github.com/o/p", None));
 		assert_eq!(
-			remote("github.com/o/p/plugins/examples/x/").unwrap(),
+			remote("github.com/o/p/plugins/examples/x/"),
 			git("https://github.com/o/p", Some("plugins/examples/x"))
 		);
-		assert_eq!(remote("plugins/github.com/o").unwrap(), None);
-		assert_eq!(remote("./hello").unwrap(), None);
+		assert_eq!(remote("plugins/github.com/o"), None);
+		assert_eq!(remote("./hello"), None);
 	}
 
 	#[test]
 	fn recorded_urls_keep_no_credentials() {
 		assert_eq!(without_credentials("https://tok:x@github.com/o/p"), "https://github.com/o/p");
+		assert_eq!(without_credentials("http://tok@box.lan/o/p"), "http://box.lan/o/p");
 		for url in ["https://github.com/o/p@v", "git@github.com:o/p.git", "ssh://git@h/p"] {
 			assert_eq!(without_credentials(url), url);
 		}
 	}
 
+	/// Only a clone over plain `http://` warns, naming the URL without the
+	/// token it may carry.
 	#[test]
-	fn plain_http_sources_are_refused() {
-		let error = install("http://example.com/x.git", false).unwrap_err();
-		assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
-		assert!(error.to_string().contains("https://"), "{error}");
+	fn only_plain_http_sources_warn() {
+		let warning = |url: &str| remote(url).and_then(|git| git.warning());
+		let warned = warning("http://tok@box.lan/x.git").expect("a warning");
+		assert!(warned.starts_with("http://box.lan/x.git "), "{warned}");
+		for url in ["https://example.com/x.git", "git@github.com:o/p.git", "github.com/o/p"] {
+			assert_eq!(warning(url), None, "{url}");
+		}
 	}
 
 	/// Writes a package with id `id` in `dir`.

@@ -59,7 +59,7 @@ tern plugin install SRC [--force]
 | SRC | Treated as |
 | --- | --- |
 | Starts with `https://`, `git@` or `ssh://` | A git URL, cloned as written. |
-| Starts with `http://` | Refused: a plugin runs with your access, so it is never fetched over plain HTTP, which anyone on the network can alter. Use `https://`. |
+| Starts with `http://` | A git URL, cloned as written, with a warning: a plugin runs with your access, and anyone on the network can alter what plain HTTP fetches. Prefer `https://`. |
 | Starts with `github.com/` | `github.com/OWNER/REPO`, cloned from `https://github.com/OWNER/REPO`; anything after `REPO` is the package's directory in it (`github.com/stencil-hq/tern-sdk/plugins/examples/jsonx`). |
 | Anything else | A directory, relative to the current directory. |
 

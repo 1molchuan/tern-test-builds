@@ -173,10 +173,11 @@ tern plugin install https://example.com/me/tern-k8s.git --force
 Copies a package into the plugins folder as `<plugins>/<id>`, named after
 the manifest id, then reloads.
 
-`SRC` is a git source when it starts with `https://`, `git@` or `ssh://`, or
-is `github.com/OWNER/REPO[/PATH]` (`https://github.com/OWNER/REPO` is cloned,
-and the package is its directory `PATH`). An `http://` URL is refused: a
-plugin runs with your access, so it is never fetched over plain HTTP.
+`SRC` is a git source when it starts with `https://`, `http://`, `git@` or
+`ssh://`, or is `github.com/OWNER/REPO[/PATH]` (`https://github.com/OWNER/REPO`
+is cloned, and the package is its directory `PATH`). An `http://` URL
+installs with a warning: a plugin runs with your access, and anyone on the
+network can alter what plain HTTP fetches.
 Git sources are cloned with `git clone --depth 1 --quiet` into a temporary
 directory, with `GIT_TERMINAL_PROMPT=0` so a private repository fails instead
 of asking for a password. Anything else is a local directory, relative to
@@ -204,7 +205,9 @@ full id of the commit installed).
 Output: `installed ID VERSION → DIR`; from git,
 `installed ID VERSION (COMMIT) → DIR` with the commit shortened. `--json`
 prints `{"id", "version", "dir"}`, from git with `"commit"`, the full commit
-id.
+id. A clone over `http://` also prints
+`tern plugin: warning: URL is plain http, which anyone on the network can alter; prefer https://`
+on standard error, and `--json` adds that text as `"warning"`.
 
 | Error | Cause |
 | --- | --- |
@@ -217,7 +220,6 @@ id.
 | `DIR is not a plugin: missing entry FILE` | An entry named in the manifest is absent |
 | `DIR is not a plugin: cannot read style FILE: <io error>` | A style sheet named in the manifest is absent or unreadable |
 | `DIR is not a plugin: styles are larger than 256 KiB` | The style sheets together are too large |
-| `SRC is plain http, which anyone on the network can alter; use https://` | `SRC` starts with `http://` |
 | `installing from git needs git` | `git` is not on `PATH` |
 | `git clone URL failed: <git's stderr>` | The clone failed |
 | `no directory PATH in URL` | The clone has no `PATH` |

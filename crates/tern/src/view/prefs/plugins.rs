@@ -267,11 +267,18 @@ pub fn poll(app: &mut Tern) {
 	match result {
 		Ok(added) => {
 			app.prefs.install.source.clear();
-			stencil_kit::toast(
-				&mut app.ui,
-				&format!("Installed {} {}", added.id, added.version),
-				&added.dir.display().to_string(),
-			);
+			let title = format!("Installed {} {}", added.id, added.version);
+			match &added.warning {
+				Some(warning) => {
+					stencil_kit::toast_level(
+						&mut app.ui,
+						stencil_kit::ToastLevel::Info,
+						&title,
+						warning,
+					);
+				},
+				None => stencil_kit::toast(&mut app.ui, &title, &added.dir.display().to_string()),
+			}
 			app.session.reload_plugins();
 			crate::plugins::reload(app);
 		},
