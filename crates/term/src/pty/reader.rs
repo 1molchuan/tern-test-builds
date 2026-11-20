@@ -153,6 +153,12 @@ impl Shared {
 		self.wake.wake();
 	}
 
+	/// Wakes the consumer when a closed Unix PTY's child becomes reapable.
+	#[cfg(unix)]
+	pub(super) fn child_exited(&self) {
+		self.wake.wake();
+	}
+
 	/// Tells the thread to stop: at once while it waits for room, after the
 	/// batch it is gathering otherwise.
 	pub(super) fn halt(&self) {

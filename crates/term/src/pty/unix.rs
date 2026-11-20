@@ -19,23 +19,12 @@ use super::{Spawn, TermError, port::Port, reader::Shared, spawn};
 /// A program on a local pseudoterminal.
 pub(super) struct Local {
 	/// The pseudoterminal's master and what crosses it.
-	port:     Arc<Port>,
+	port:   Arc<Port>,
 	/// The program, this process's child.
-	pid:      libc::pid_t,
+	pid:    libc::pid_t,
 	/// Its exit code once reaped.
-	status:   Option<i32>,
-	/// Whether [`Local::try_wait`] gave an ended output its moment to become
-	/// an exit ([`LINGER`]).
-	lingered: bool,
+	status: Option<i32>,
 }
-
-/// How long [`Local::try_wait`] waits, once, for a program whose output
-/// ended to become reapable, in steps: macOS reports the end of the output
-/// (EIO, the program's side closed as it exits) a moment before `waitpid`
-/// can reap it, and no wake follows to ask again (seen in about 3% of `^C`s
-/// ending a `cat`).
-const LINGER: [std::time::Duration; 2] =
-	[std::time::Duration::from_millis(1), std::time::Duration::from_millis(20)];
 
 impl Local {
 	/// Starts `spawn` on a fresh pseudoterminal, its output queued to
@@ -103,8 +92,8 @@ impl Local {
 		wake: Wake,
 	) -> Result<Self, TermError> {
 		stencil_os::fd::set_nonblocking(&master).map_err(|e| TermError::Io(e.to_string()))?;
-		let local =
-			Self { port: Port::new(master, Shared::new(queue, wake)), pid, status, lingered: false };
+		let port = Port::new(master, Shared::new(queue, wake), status.is_none().then_some(pid));
+		let local = Self { port, pid, status };
 		local.port.read()?;
 		Ok(local)
 	}
@@ -154,46 +143,9 @@ impl Local {
 	/// it.
 	pub(super) fn try_wait(&mut self) -> Option<i32> {
 		if self.status.is_none() {
-			self.status = self.reap();
-		}
-		// The output ended but the program is not reapable yet: it is
-		// exiting, and nothing wakes the caller to ask again. Once per
-		// program (one that closed its terminal and runs on costs it once).
-		if self.status.is_none() && !self.lingered && self.port.out().closed() {
-			self.lingered = true;
-			let [step, most] = LINGER;
-			let start = std::time::Instant::now();
-			while self.status.is_none() && start.elapsed() < most {
-				std::thread::sleep(step);
-				self.status = self.reap();
-			}
+			self.status = self.port.reap();
 		}
 		self.status
-	}
-
-	/// The program's exit code when it ended, reaping it (a signal counts as
-	/// 1); `None` while it runs.
-	fn reap(&self) -> Option<i32> {
-		let mut status = 0;
-		// SAFETY: waits on this process's own child without blocking;
-		// `status` outlives the call.
-		match unsafe { libc::waitpid(self.pid, &raw mut status, libc::WNOHANG) } {
-			0 => None,
-			-1 => {
-				let error = std::io::Error::last_os_error();
-				tracing::debug!(pid = self.pid, error = %error, "cannot query pty program exit");
-				None
-			},
-			_ => {
-				let code = if libc::WIFEXITED(status) {
-					libc::WEXITSTATUS(status)
-				} else {
-					1
-				};
-				tracing::debug!(pid = self.pid, status = code, "pty program exited");
-				Some(code)
-			},
-		}
 	}
 
 	/// The program's process id.
@@ -228,12 +180,8 @@ impl Drop for Local {
 	/// Stops reading and hangs up on a program still running.
 	fn drop(&mut self) {
 		self.port.close();
-		if self.status.is_none() {
-			let mut status = 0;
-			// SAFETY: as in `try_wait`.
-			if unsafe { libc::waitpid(self.pid, &raw mut status, libc::WNOHANG) } == 0 {
-				hang_up(self.pid);
-			}
+		if let Some(pid) = self.port.take_child() {
+			hang_up(pid);
 		}
 	}
 }
@@ -268,6 +216,9 @@ fn hang_up(pid: libc::pid_t) {
 		let mut status = 0;
 		// SAFETY: waits on this process's own child without blocking.
 		(unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) }) != 0
+	}
+	if reaped(pid) {
+		return;
 	}
 	// SAFETY: signals this process's own child, unreaped so its pid is its.
 	unsafe { libc::kill(pid, libc::SIGHUP) };

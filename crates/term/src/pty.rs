@@ -628,7 +628,7 @@ impl Terminal {
 
 	/// Opens the pseudoterminal and starts the program, whose output, read
 	/// in the background, runs `wake` when it arrives or the pseudoterminal
-	/// closes (on Windows also when the program exits).
+	/// closes, and again when an exit becomes reportable after the output ends.
 	#[cfg(not(target_arch = "wasm32"))]
 	fn open(options: SpawnOptions<'_>, wake: Wake) -> Result<Self, TermError> {
 		let SpawnOptions {

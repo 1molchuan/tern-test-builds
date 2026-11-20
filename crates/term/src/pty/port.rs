@@ -52,6 +52,9 @@ pub(super) struct Port {
 	file:    File,
 	/// The output queue.
 	out:     Shared,
+	/// The unreaped child, locked so an exit probe cannot race reaping and
+	/// observe a different child with the same PID.
+	child:   Mutex<Option<libc::pid_t>>,
 	/// Who reads the output. Locked before the poller's watched set.
 	reading: Mutex<Reading>,
 	/// Input the program had no room for yet, oldest first. Locked before
@@ -62,10 +65,11 @@ pub(super) struct Port {
 impl Port {
 	/// A port on the non-blocking master `file`, its output queued to
 	/// `out`; nothing reads it before [`Port::read`].
-	pub(super) fn new(file: File, out: Shared) -> Arc<Self> {
+	pub(super) fn new(file: File, out: Shared, child: Option<libc::pid_t>) -> Arc<Self> {
 		Arc::new(Self {
 			file,
 			out,
+			child: Mutex::new(child),
 			reading: Mutex::new(Reading::Stopped),
 			pending: Mutex::new(VecDeque::new()),
 		})
@@ -81,15 +85,93 @@ impl Port {
 		&self.out
 	}
 
+	/// Reaps the child if it has exited, without waiting.
+	pub(super) fn reap(&self) -> Option<i32> {
+		let mut child = self.child.lock();
+		let pid = (*child)?;
+		let mut status = 0;
+		loop {
+			// SAFETY: the lock protects this process's unreaped child and
+			// `status` is writable for the duration of the call.
+			match unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) } {
+				0 => return None,
+				-1 => {
+					let error = std::io::Error::last_os_error();
+					if error.kind() == std::io::ErrorKind::Interrupted {
+						continue;
+					}
+					if error.raw_os_error() == Some(libc::ECHILD) {
+						*child = None;
+					}
+					tracing::debug!(pid, %error, "cannot query pty program exit");
+					return None;
+				},
+				_ => {
+					*child = None;
+					let code = if libc::WIFEXITED(status) {
+						libc::WEXITSTATUS(status)
+					} else {
+						1
+					};
+					tracing::debug!(pid, status = code, "pty program exited");
+					return Some(code);
+				},
+			}
+		}
+	}
+
+	/// Gives the child to the drop path and disables exit probes.
+	pub(super) fn take_child(&self) -> Option<libc::pid_t> {
+		self.child.lock().take()
+	}
+
+	/// Whether the child still runs, or `None` if it cannot be watched.
+	/// Only the owner reaps it, so its status survives an `exec` handoff.
+	pub(super) fn exit_pending(&self) -> Option<bool> {
+		let child = self.child.lock();
+		let pid = libc::id_t::try_from((*child)?).ok()?;
+		// SAFETY: zero is valid for `siginfo_t`. On a successful empty
+		// probe `si_pid` stays zero; the child lock protects the PID.
+		let mut info: libc::siginfo_t = unsafe { mem::zeroed() };
+		// SAFETY: `info` is writable and the child is not reaped by this call.
+		let result = unsafe {
+			libc::waitid(
+				libc::P_PID,
+				pid,
+				&raw mut info,
+				libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+			)
+		};
+		if result == 0 {
+			// SAFETY: `waitid` filled a child-status record or left it zero.
+			Some(unsafe { info.si_pid() } == 0)
+		} else {
+			let error = std::io::Error::last_os_error();
+			match error.kind() {
+				std::io::ErrorKind::Interrupted => Some(true),
+				_ => {
+					if error.raw_os_error() != Some(libc::ECHILD) {
+						tracing::warn!(pid, %error, "cannot watch pty program exit");
+					}
+					None
+				},
+			}
+		}
+	}
+
 	/// Reads the output (again after [`Port::stop`]): the poller waits for
 	/// it and starts a thread when it comes. Nothing to do while something
 	/// reads or once the pseudoterminal ended.
 	///
 	/// # Errors
-	/// When the poller cannot start: nothing reads the output.
+	/// When the poller cannot start: output or child exit cannot be watched.
 	pub(super) fn read(self: &Arc<Self>) -> std::io::Result<()> {
 		let mut reading = self.reading.lock();
-		if self.out.closed() || !matches!(*reading, Reading::Stopped) {
+		if self.out.closed() {
+			poller::get()?.watch_exit(self);
+			return Ok(());
+		}
+		if !matches!(*reading, Reading::Stopped) {
 			return Ok(());
 		}
 		let poller = poller::get()?;
@@ -119,7 +201,7 @@ impl Port {
 		drop(self.halt());
 		self.pending.lock().clear();
 		if let Ok(poller) = poller::get() {
-			poller.unwatch_room(self);
+			poller.forget(self);
 		}
 	}
 
@@ -172,6 +254,11 @@ impl Port {
 				let mut reading = port.reading.lock();
 				if matches!(*reading, Reading::Thread { .. }) {
 					*reading = Reading::Closed;
+					// EOF may precede exit, and there is no more PTY
+					// activity to wake the owner after the child exits.
+					if let Ok(poller) = poller::get() {
+						poller.watch_exit(&port);
+					}
 				}
 			}
 		})?;

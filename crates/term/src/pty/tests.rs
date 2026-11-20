@@ -185,6 +185,49 @@ fn program_output_reaches_the_screen_and_exit_is_reported() {
 }
 
 #[test]
+fn a_program_exiting_after_pty_eof_wakes_the_terminal_again() {
+	use std::process::{Command, Stdio};
+
+	let (master, slave) = spawn::open(80, 5).expect("a PTY");
+	// The slave is only stdout, not the shell's controlling terminal.
+	// Closing it produces EOF while the shell waits on a separate pipe.
+	let mut child = Command::new("/bin/sh")
+		.args(["-c", "exec >/dev/null; read line; exit 23"])
+		.stdin(Stdio::piped())
+		.stdout(Stdio::from(slave))
+		.stderr(Stdio::null())
+		.spawn()
+		.expect("a shell");
+	let gate = child.stdin.take().expect("the shell's input");
+	let (wake, wakes) = flume::unbounded();
+	let mut term = Terminal::adopt(
+		master,
+		child.id(),
+		None,
+		Screen::new(80, 5),
+		stencil_thread::Wake::Channel(wake),
+	)
+	.expect("a shell");
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while !term.output_closed() {
+		wakes.recv_deadline(deadline).expect("the PTY closes");
+	}
+	assert_eq!(term.exit_status(), None, "EOF is not the child's exit");
+	while wakes.try_recv().is_ok() {}
+	drop(gate);
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		wakes
+			.recv_deadline(deadline)
+			.expect("the child exits without more output");
+		if let Some(status) = term.exit_status() {
+			assert_eq!(status, 23);
+			break;
+		}
+	}
+}
+
+#[test]
 fn an_adopted_program_runs_on_with_its_input_output_size_and_exit() {
 	let dir = std::env::temp_dir();
 	let script = "stty raw -echo; printf 'GO\\n'; head -c 2; stty size; exit 3";
