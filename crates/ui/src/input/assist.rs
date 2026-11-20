@@ -137,7 +137,7 @@ fn disabled(doc: &Document, node: NodeId) -> bool {
 
 /// Whether `node` is a text field that takes edits (not `readonly`).
 fn editable(doc: &Document, node: NodeId) -> bool {
-	field::is_field(doc, node) && doc.attr(node, "readonly").is_none()
+	field::is_field(doc, node) && field::writable(doc, node)
 }
 
 /// Whether `node` has an edit context that takes edits (not read-only).
@@ -268,7 +268,7 @@ pub(super) fn field_menu(doc: &mut Document, node: NodeId, rect: [f32; 4]) {
 	}
 	let (start, end) = (input.anchor.min(input.caret), input.anchor.max(input.caret));
 	let all = start == 0 && end == input.value.len();
-	let copy = start != end && !doc.password_focused();
+	let copy = start != end && !doc.is_secret(node);
 	let writable = editable(doc, node);
 	doc.input.menu_field = Some(node);
 	doc.show_edit_menu(super::EditMenu {

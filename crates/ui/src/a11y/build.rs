@@ -1591,7 +1591,7 @@ impl Walk<'_> {
 		let mut painted = None;
 		let mut walked = false;
 		if tag.is_text_field() {
-			self.field(&mut node, id, n, role, disabled, &mut runs);
+			self.field(&mut node, id, n, disabled, &mut runs);
 		} else if let Some(edit) = edit {
 			walked = self.edit(&mut node, id, edit, disabled, inner, moved, force, &mut runs);
 		} else if let Some(content) = content {
@@ -1862,20 +1862,19 @@ impl Walk<'_> {
 		node.add_action(Action::SetScrollOffset);
 	}
 
-	/// A text field's value, placeholder, selection, editing actions and text
-	/// runs (into `out`).
+	/// A text field's value (masked when it holds a secret), placeholder,
+	/// selection, editing actions and text runs (into `out`).
 	fn field(
 		&mut self,
 		node: &mut Node,
 		id: NodeId,
 		n: &DomNode,
-		role: Role,
 		disabled: bool,
 		out: &mut Vec<(AkId, Node)>,
 	) {
 		let names = self.names;
 		let input = n.input.field();
-		let masked = role == Role::PasswordInput;
+		let masked = self.doc.is_secret(id);
 		let mut runs = std::mem::take(&mut self.cache.scratch.runs);
 		text::runs(self.doc, id, &mut runs);
 		if masked {

@@ -1794,8 +1794,9 @@ pub(crate) fn attr_changed(doc: &mut Document, node: NodeId, name: Atom) {
 		return;
 	};
 	let svg = tag == Tag::Svg || tag.is_svg_content();
-	if tag.is_text_field() && name.is("placeholder") {
-		// The placeholder is laid out as the field's text.
+	if tag.is_text_field() && (name.is("placeholder") || name.is("type")) {
+		// The placeholder is laid out as the field's text, and a password's
+		// value as masks.
 		doc.mark_layout(node);
 	}
 	if matches!(tag, Tag::Td | Tag::Th) && name.is("colspan") {

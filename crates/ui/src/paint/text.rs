@@ -1022,6 +1022,8 @@ pub fn capture_glyphs(doc: &mut Document, target: NodeId) -> GlyphSnapshot {
 						continue;
 					};
 					let paint = Rc::new(paint);
+					// A secret field's glyphs are masks, one per character.
+					let secret = doc.is_secret(span);
 					let source = match &doc.node(span).kind {
 						crate::NodeKind::Text(value) => value.as_str(),
 						_ if doc.node(span).tag().is_some_and(Tag::is_text_field) => {
@@ -1051,7 +1053,11 @@ pub fn capture_glyphs(doc: &mut Document, target: NodeId) -> GlyphSnapshot {
 							snapshot.clusters.push(GlyphCluster {
 								node:   span,
 								source: start..end,
-								text:   source.get(start..end).unwrap_or("").to_owned(),
+								text:   if secret {
+									crate::a11y::text::MASK.to_string()
+								} else {
+									source.get(start..end).unwrap_or("").to_owned()
+								},
 								first:  snapshot.len,
 								glyphs: Vec::new(),
 							});

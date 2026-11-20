@@ -268,12 +268,20 @@ impl Document {
 	/// input marked secret ([`Self::set_secret`]), whose keystrokes the
 	/// window keeps from other processes.
 	pub fn password_focused(&self) -> bool {
-		self.focused().is_some_and(|n| {
-			let node = self.node(n);
-			node.input.secret
-				|| (node.tag() == Some(Tag::Input)
-					&& crate::a11y::roles::input_role(node, Atom::new("type"))
-						== accesskit::Role::PasswordInput)
-		})
+		self.focused().is_some_and(|n| self.is_secret(n))
+	}
+
+	/// Whether text field or edit context `node` holds a secret: it is an
+	/// `<input type="password">` (whatever its `role`) or marked secret
+	/// ([`Self::set_secret`]). Its value shows and reads aloud as masks and
+	/// never goes to the clipboard.
+	pub(crate) fn is_secret(&self, node: NodeId) -> bool {
+		let n = self.node(node);
+		n.input.secret
+			|| (n.tag() == Some(Tag::Input)
+				&& n
+					.attr(Atom::new("type"))
+					.and_then(AttrValue::text)
+					.is_some_and(|kind| kind.eq_ignore_ascii_case("password")))
 	}
 }

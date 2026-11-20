@@ -1190,6 +1190,83 @@ fn field_select_all_copy_cut_and_paste() {
 	assert!(!command(&mut app, EditCommand::Paste), "the host answers Paste with InputEvent::Paste");
 }
 
+/// Copy and Cut leave a password field's selection, and a field marked
+/// secret, off the clipboard and in place; Paste and deleting still edit
+/// it. A text field copies and cuts.
+#[test]
+fn a_secret_fields_copy_and_cut_do_nothing() {
+	let (mut app, input) = field_app();
+	app.ui.set_attr(input, "type", "password");
+	// The author's role does not make it any less a password.
+	app.ui.set_attr(input, "role", "textbox");
+	send(&mut app, InputEvent::Text("hunter2".into()), None);
+	command(&mut app, EditCommand::SelectAll);
+	app.log.clear();
+	assert!(command(&mut app, EditCommand::Copy), "the field keeps Copy");
+	command(&mut app, EditCommand::Cut);
+	assert_eq!(app.ui.input.copied, None);
+	assert_eq!(app.ui.input_value(input), "hunter2");
+	assert_eq!(caret(&app, input), (0, 7), "the selection stays");
+	assert!(app.log.is_empty(), "no Input event");
+
+	app.ui.remove_attr(input, "type");
+	app.ui.set_secret(input, true);
+	command(&mut app, EditCommand::Copy);
+	command(&mut app, EditCommand::Cut);
+	assert_eq!(app.ui.input.copied, None, "a field marked secret");
+	assert_eq!(app.ui.input_value(input), "hunter2");
+
+	send(&mut app, InputEvent::Paste("pass".into()), None);
+	assert_eq!(app.ui.input_value(input), "pass", "Paste replaces the selection");
+	command(&mut app, EditCommand::DeleteBackward);
+	send(&mut app, InputEvent::Text("t".into()), None);
+	assert_eq!(app.ui.input_value(input), "past");
+
+	app.ui.set_secret(input, false);
+	command(&mut app, EditCommand::SelectAll);
+	command(&mut app, EditCommand::Cut);
+	assert_eq!(app.ui.input.copied.as_deref(), Some("past"), "a text field cuts");
+	assert_eq!(app.ui.input_value(input), "");
+}
+
+/// A `readonly` field keeps focus, moves its caret, selects and copies, but
+/// no input changes its value: typing, IME text, Paste, Cut, deleting,
+/// Undo. The app still sets it.
+#[test]
+fn a_read_only_field_refuses_every_edit_from_input() {
+	let (mut app, input) = field_app();
+	send(&mut app, InputEvent::Text("abc".into()), None);
+	app.ui.set_attr(input, "readonly", "");
+	app.log.clear();
+	send(&mut app, InputEvent::Text("x".into()), None);
+	send(&mut app, InputEvent::Paste("y".into()), None);
+	command(&mut app, EditCommand::DeleteBackward);
+	command(&mut app, EditCommand::DeleteWordBackward);
+	command(&mut app, EditCommand::Undo);
+	send(&mut app, InputEvent::Preedit { text: "ni".into(), cursor: None }, None);
+	assert_eq!(app.ui.node(input).input.field().preedit, None, "no composition");
+	send(&mut app, InputEvent::Preedit { text: String::new(), cursor: None }, None);
+	send(&mut app, InputEvent::Text("你".into()), None);
+	assert_eq!(app.ui.input_value(input), "abc");
+
+	command(&mut app, EditCommand::MoveLeft { extend: true });
+	assert_eq!(caret(&app, input), (3, 2), "the caret moves and selects");
+	command(&mut app, EditCommand::Cut);
+	assert_eq!(app.ui.input.copied, None, "Cut takes nothing from it");
+	command(&mut app, EditCommand::DeleteForward);
+	command(&mut app, EditCommand::SelectAll);
+	send(&mut app, InputEvent::Text("z".into()), None);
+	assert_eq!(app.ui.input_value(input), "abc");
+	assert!(app.log.is_empty(), "no Input event");
+
+	assert!(command(&mut app, EditCommand::Copy));
+	assert_eq!(app.ui.input.copied.as_deref(), Some("abc"));
+	assert_eq!(app.ui.focused(), Some(input));
+
+	app.ui.set_input_value(input, "set");
+	assert_eq!(app.ui.input_value(input), "set", "the app sets it");
+}
+
 /// A finger held in a focused text field asks the host for its edit menu
 /// (Paste, Select All); Select All chosen from it shows it again with Copy
 /// and Cut, a later Select All (after a press) does not.
@@ -1827,6 +1904,129 @@ fn rtl_textarea_moves_the_caret_visually() {
 	assert_eq!(caret(&app, area), (0, 0), "Home goes to the logical start (the right)");
 	command(&mut app, EditCommand::MoveLineEnd { extend: false });
 	assert_eq!(caret(&app, area), (7, 7));
+}
+
+/// The glyphs (font, glyph id) laid-out text field `node` shows.
+fn field_glyphs(app: &App, node: NodeId) -> Vec<(u32, u16)> {
+	let para = &app
+		.ui
+		.node(node)
+		.layout
+		.inline
+		.as_ref()
+		.expect("laid out")
+		.paragraph;
+	para
+		.lines
+		.iter()
+		.flat_map(|line| &line.runs)
+		.flat_map(|run| run.glyphs.iter().map(|g| (run.font, g.glyph)))
+		.collect()
+}
+
+/// The caret x of laid-out text field `node` at byte `at` of its shown text.
+fn caret_x(app: &App, node: NodeId, at: usize) -> f32 {
+	let para = &app
+		.ui
+		.node(node)
+		.layout
+		.inline
+		.as_ref()
+		.expect("laid out")
+		.paragraph;
+	para.caret(0, at).0
+}
+
+/// A password field lays out and paints one mask per character, never its
+/// value, and measures the value's offsets on the masks: its caret, a press
+/// placing the caret, and the same with a composition shown.
+#[test]
+fn a_password_field_shows_a_mask_per_character() {
+	let mut app = app();
+	let css = "html,body{margin:0}input{display:block;padding:0;border:0;width:300px}";
+	let errors = app.ui.add_sheet("fields.css", css);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let masks = el(&mut app, body, Tag::Input);
+	app.ui.set_input_value(masks, "••••••");
+	let password = el(&mut app, body, Tag::Input);
+	app.ui.set_attr(password, "type", "password");
+	app.ui.focus(password);
+	// Characters of 1, 3 (e and a combining acute), 4 and 1 bytes.
+	let bounds = [0, 1, 4, 8, 9];
+	send(&mut app, InputEvent::Text("ae\u{301}👍z".into()), None);
+	app.ui.update(16.0);
+	let mask = field_glyphs(&app, masks)[0];
+	assert_eq!(field_glyphs(&app, password), [mask; 4], "four masks, none of the value");
+	let mask_x = |app: &App, k: usize| caret_x(app, masks, k * '•'.len_utf8());
+	assert_eq!(caret(&app, password), (9, 9));
+	assert_eq!(caret_x(&app, password, 9), mask_x(&app, 4), "the caret after four masks");
+	for (k, &at) in bounds.iter().enumerate() {
+		assert_eq!(caret_x(&app, password, at), mask_x(&app, k), "boundary {k}");
+	}
+
+	let r = app.ui.rect_now(password);
+	let origin = app
+		.ui
+		.node(password)
+		.layout
+		.inline
+		.as_ref()
+		.expect("laid out")
+		.origin;
+	let y = r.y + r.h * 0.5;
+	for (k, &at) in bounds[..4].iter().enumerate() {
+		// A quarter into mask k: nearest its leading edge.
+		let x = r.x + origin[0] + mask_x(&app, k) * 0.75 + mask_x(&app, k + 1) * 0.25;
+		send_real(&mut app, InputEvent::PointerDown {
+			x,
+			y,
+			button: PointerButton::Primary,
+			clicks: 1,
+			pointer: Pointer::MOUSE,
+			mods: Modifiers::default(),
+		});
+		send_real(&mut app, InputEvent::PointerUp {
+			x,
+			y,
+			button: PointerButton::Primary,
+			pointer: Pointer::MOUSE,
+			mods: Modifiers::default(),
+		});
+		assert_eq!(caret(&app, password), (at, at), "a press on mask {k}");
+	}
+
+	// Composing "xy" after the accented e shows "ae\u{301}", "xy", "👍z".
+	app.ui.select_input_range(password, 3, 3);
+	send(&mut app, InputEvent::Preedit { text: "xy".into(), cursor: None }, None);
+	app.ui.update(32.0);
+	assert_eq!(field_glyphs(&app, password), [mask; 6], "the preedit masked too");
+	let shown = [0, 1, 4, 5, 6, 10, 11];
+	for (k, &at) in shown.iter().enumerate() {
+		assert_eq!(caret_x(&app, password, at), mask_x(&app, k), "shown boundary {k}");
+	}
+	let para = &app
+		.ui
+		.node(password)
+		.layout
+		.inline
+		.as_ref()
+		.expect("laid out")
+		.paragraph;
+	let line_y = para.lines[0].y + para.lines[0].height * 0.5;
+	for (k, &at) in shown[..6].iter().enumerate() {
+		let x = mask_x(&app, k) * 0.75 + mask_x(&app, k + 1) * 0.25;
+		assert_eq!(para.hit(x, line_y).1, at, "a hit on shown mask {k}");
+	}
+
+	// Shown as text and hidden again (a reveal toggle), with no edit between.
+	send(&mut app, InputEvent::Preedit { text: String::new(), cursor: None }, None);
+	app.ui.set_attr(password, "type", "text");
+	app.ui.update(48.0);
+	assert!(!field_glyphs(&app, password).contains(&mask), "a text field shows its value");
+	app.ui.set_attr(password, "type", "password");
+	app.ui.update(64.0);
+	assert_eq!(field_glyphs(&app, password), [mask; 4]);
 }
 
 #[test]

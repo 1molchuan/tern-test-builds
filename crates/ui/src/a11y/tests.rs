@@ -682,6 +682,34 @@ fn explicit_role_overrides_the_tag() {
 	assert!(window.children().contains(&node_id(plain)), "…as do silent generic ones");
 }
 
+/// A password input exposes a mask per character in place of its value,
+/// in its value and text runs, whatever role its author gives it; so does
+/// an input the app marks secret.
+#[test]
+fn secret_fields_expose_only_masks() {
+	let mut app = app();
+	let body = app.ui.body();
+	let password = el(&mut app, body, Tag::Input, &[("type", "password"), ("role", "textbox")]);
+	let marked = el(&mut app, body, Tag::Input, &[]);
+	app.ui.set_secret(marked, true);
+	for field in [password, marked] {
+		app.ui.set_input_value(field, "pa e\u{301}👍");
+	}
+	let update = tree(&mut app);
+	assert_ne!(node(&update, password).role(), Role::PasswordInput, "the author's role");
+	for field in [password, marked] {
+		let n = node(&update, field);
+		assert_eq!(n.value(), Some("•••••"));
+		let runs: String = n
+			.children()
+			.iter()
+			.filter_map(|id| update.nodes.iter().find(|(run, _)| run == id))
+			.map(|(_, run)| run.value().unwrap_or_default())
+			.collect();
+		assert_eq!(runs, "•••••");
+	}
+}
+
 #[test]
 fn name_precedence_follows_accname() {
 	let mut app = app();

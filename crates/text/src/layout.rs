@@ -2311,6 +2311,30 @@ impl Paragraph {
 		RunGlyphs { sized, font: run.font, px, mask, snap }
 	}
 
+	/// Takes span `span`'s source byte offsets (caret stops, glyph clusters,
+	/// run ranges) through `map`, which must keep their order: the paragraph
+	/// then answers in the offsets of a text the laid-out one stands for (a
+	/// password field lays out a mask per character of its value and
+	/// measures the value).
+	pub fn map_offsets(&mut self, span: u32, map: impl Fn(usize) -> usize) {
+		let map32 = |at: u32| map(at as usize) as u32;
+		for stop in self.stops.iter_mut().filter(|stop| stop.span == span) {
+			stop.start = map32(stop.start);
+			stop.end = map32(stop.end);
+		}
+		for run in self
+			.lines
+			.iter_mut()
+			.flat_map(|line| &mut line.runs)
+			.filter(|run| run.span == span)
+		{
+			run.text_range = map(run.text_range.start)..map(run.text_range.end);
+			for glyph in &mut run.glyphs {
+				glyph.cluster = map32(glyph.cluster);
+			}
+		}
+	}
+
 	/// Per-line rectangles `(x, y, width, height)` covering span `span`'s
 	/// inline content area (for backgrounds, chips and underlines).
 	pub fn span_rects(&self, span: u32) -> Vec<(f32, f32, f32, f32)> {

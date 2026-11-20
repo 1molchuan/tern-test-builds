@@ -914,8 +914,10 @@ impl Tree<'_> {
 	/// Shapes a text field's content (value with preedit, or placeholder),
 	/// wrapping at `wrap` (a textarea's content width; `None` for an input
 	/// and a textarea whose `white-space` keeps lines whole); returns its
-	/// height. Reuses the shaped content while the field is clean and the
-	/// wrap width unchanged.
+	/// height. A secret field ([`crate::Document::is_secret`]) shapes a mask
+	/// per character of its content, its paragraph answering in the
+	/// content's offsets. Reuses the shaped content while the field is clean
+	/// and the wrap width unchanged.
 	fn input_paragraph(&mut self, n: NodeId, wrap: Option<f32>) -> f32 {
 		if let Some(field) = &self.doc.nodes[n].layout.data.input
 			&& field.wrap == wrap
@@ -924,6 +926,7 @@ impl Tree<'_> {
 		}
 		let node = &self.doc.nodes[n];
 		let field = node.input.field();
+		let mut masked = None;
 		let (content, style) = if field.value.is_empty() && field.preedit.is_none() {
 			let placeholder = node
 				.attr(Atom::new("placeholder"))
@@ -940,6 +943,11 @@ impl Tree<'_> {
 			if let Some(preedit) = &field.preedit {
 				let at = content.floor_char_boundary(field.caret);
 				content.insert_str(at, &preedit.text);
+			}
+			if self.doc.is_secret(n) {
+				let (mask, offsets) = crate::a11y::text::mask(&content);
+				content = mask;
+				masked = Some(offsets);
 			}
 			// A trailing line break opens an empty last line for the caret; a
 			// space gives it a caret stop (offsets past the value are clamped).
@@ -964,7 +972,11 @@ impl Tree<'_> {
 		style::set_direction(&mut para, &node.style.computed, direction, &content);
 		let items =
 			[text::InlineItem::Text { text: content, style: style::text_style(&style), span: 0 }];
-		let paragraph = text::layout(&mut self.doc.fonts, &items, wrap, &para);
+		let mut paragraph = text::layout(&mut self.doc.fonts, &items, wrap, &para);
+		if let Some(offsets) = masked {
+			let (unit, last) = (crate::a11y::text::MASK.len_utf8(), offsets.len() - 1);
+			paragraph.map_offsets(0, |at| offsets[(at / unit).min(last)]);
+		}
 		let line = if paragraph.lines.is_empty() {
 			paragraph.caret(0, 0).2
 		} else {

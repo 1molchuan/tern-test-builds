@@ -23,8 +23,8 @@ use crate::{
 /// The most characters in one run (word starts are `u8` character indices).
 const MAX_RUN: usize = 255;
 
-/// What a password field shows for each character.
-const MASK: char = '•';
+/// What a secret field ([`Document::is_secret`]) shows for each character.
+pub const MASK: char = '•';
 
 /// One text run: a byte range of the field value on one line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +48,23 @@ pub fn next_char(s: &str, at: usize) -> usize {
 	} else {
 		at + s[at..].chars().next().map_or_default(char::len_utf8)
 	}
+}
+
+/// `text` as a secret field shows it, one [`MASK`] per character
+/// ([`next_char`]), and the byte offset in `text` of each mask's character
+/// followed by `text`'s length: mask byte `i * MASK.len_utf8()` stands for
+/// `text` byte `offsets[i]`.
+pub fn mask(text: &str) -> (String, Vec<usize>) {
+	let mut masked = String::new();
+	let mut offsets = Vec::new();
+	let mut at = 0;
+	while at < text.len() {
+		masked.push(MASK);
+		offsets.push(at);
+		at = next_char(text, at);
+	}
+	offsets.push(text.len());
+	(masked, offsets)
 }
 
 /// The byte offset of character `index` of `s` (clamped to its end).

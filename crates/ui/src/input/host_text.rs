@@ -17,7 +17,6 @@
 //! frame; elsewhere a long press or double tap there selects a word and
 //! its selection shows drag handles ([`super::handles`]).
 
-use accesskit::Role;
 use stencil_textbuf::segment;
 
 use super::{
@@ -120,20 +119,18 @@ impl Document {
 	}
 
 	/// Whether text field `node` takes handwriting: an `<input>` or
-	/// `<textarea>` that is editable (not `disabled` or `readonly`), not a
-	/// password, and can be hit (not `pointer-events: none | -stencil-wheel`
-	/// or hidden).
+	/// `<textarea>` that is editable (not `disabled` or `readonly`), holds no
+	/// secret (a password, or marked [`Self::set_secret`]), and can be hit
+	/// (not `pointer-events: none | -stencil-wheel` or hidden).
 	pub fn takes_handwriting(&self, node: NodeId) -> bool {
 		if !field::is_field(self, node) {
 			return false;
 		}
 		let n = self.node(node);
 		let style = &n.style.computed;
-		let password = n.tag() == Some(Tag::Input)
-			&& crate::a11y::roles::input_role(n, Atom::new("type")) == Role::PasswordInput;
 		n.attr(Atom::new("disabled")).is_none()
-			&& n.attr(Atom::new("readonly")).is_none()
-			&& !password
+			&& field::writable(self, node)
+			&& !self.is_secret(node)
 			&& !matches!(
 				style.keyword(Property::PointerEvents),
 				Some(Keyword::None | Keyword::StencilWheel)

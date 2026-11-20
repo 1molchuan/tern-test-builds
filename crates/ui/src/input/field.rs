@@ -149,6 +149,13 @@ pub(super) fn is_field(doc: &Document, node: NodeId) -> bool {
 	doc.contains(node) && doc.node(node).tag().is_some_and(Tag::is_text_field)
 }
 
+/// Whether text field `node` takes edits from input: it is not `readonly`.
+/// A read-only field still moves its caret, selects and copies, and the app
+/// still sets its value ([`Document::set_input_value`]).
+pub(super) fn writable(doc: &Document, node: NodeId) -> bool {
+	doc.attr(node, "readonly").is_none()
+}
+
 /// Whether field `node` is a `<textarea>`.
 fn is_textarea(doc: &Document, node: NodeId) -> bool {
 	doc.node(node).tag() == Some(Tag::Textarea)
@@ -255,9 +262,10 @@ fn record(input: &mut FieldState, group: Group, limit: usize) {
 	history.undo.push(snapshot);
 }
 
-/// Replaces bytes `from..to` with `text`, collapsing the caret after it. A
-/// non-empty range grows as the field's behavior widens it
-/// ([`FieldBehavior::widen`]), which then hears of the edit.
+/// Replaces bytes `from..to` with `text`, collapsing the caret after it,
+/// unless the field is read-only ([`writable`]). A non-empty range grows as
+/// the field's behavior widens it ([`FieldBehavior::widen`]), which then
+/// hears of the edit. Returns whether the value changed.
 fn splice(
 	doc: &mut Document,
 	node: NodeId,
@@ -266,6 +274,9 @@ fn splice(
 	text: &str,
 	group: Group,
 ) -> bool {
+	if !writable(doc, node) {
+		return false;
+	}
 	let limit = doc.host.tuning.undo_limit;
 	let input = doc.node_mut(node).input.field_mut();
 	if from < to
@@ -339,7 +350,7 @@ pub(super) fn overwrite(doc: &mut Document, node: NodeId, text: &str) {
 }
 
 /// Updates IME marked text (`cursor` = selected byte range inside it); an
-/// empty `text` ends the composition.
+/// empty `text` ends the composition. A read-only field takes none.
 pub(super) fn compose(
 	doc: &mut Document,
 	node: NodeId,
@@ -358,6 +369,9 @@ pub(super) fn compose(
 			doc.mark_layout(node);
 			touched(doc, node, false);
 		}
+		return;
+	}
+	if !writable(doc, node) {
 		return;
 	}
 	let (from, to) = range(doc.node(node).input.field());
@@ -400,11 +414,12 @@ pub(super) fn select_all(doc: &mut Document, node: NodeId) {
 	select(doc, node, len, 0);
 }
 
-/// Puts the selection on the clipboard ([`Document::copy`]).
+/// Puts the selection on the clipboard ([`Document::copy`]); a secret's
+/// ([`Document::is_secret`]) never goes there. Returns whether it copied.
 fn copy(doc: &mut Document, node: NodeId) -> bool {
 	let input = doc.node(node).input.field();
 	let (start, end) = range(input);
-	if start == end {
+	if start == end || doc.is_secret(node) {
 		return false;
 	}
 	let text = input.value[start..end].to_owned();
@@ -412,8 +427,12 @@ fn copy(doc: &mut Document, node: NodeId) -> bool {
 	true
 }
 
-/// Restores the previous (or undone, for `redo`) state.
+/// Restores the previous (or undone, for `redo`) state, unless the field is
+/// read-only ([`writable`]).
 fn undo(doc: &mut Document, node: NodeId, redo: bool) {
+	if !writable(doc, node) {
+		return;
+	}
 	let input = doc.node_mut(node).input.field_mut();
 	let Some(history) = input.history.as_deref_mut() else {
 		return;
@@ -718,9 +737,11 @@ pub(super) fn command(doc: &mut Document, node: NodeId, command: EditCommand) ->
 			select_all(doc, node);
 			true
 		},
-		Copy => copy(doc, node),
+		// A secret's selection is not copied, nor left to the document's.
+		Copy => copy(doc, node) || !collapsed,
+		// Cut takes what it copies, from a field that takes edits.
 		Cut => {
-			if copy(doc, node) {
+			if writable(doc, node) && copy(doc, node) {
 				splice(doc, node, start, end, "", Group::None);
 			}
 			true
@@ -1049,7 +1070,7 @@ impl Document {
 	/// Inserts `text` over the selection of text field `node` (see
 	/// [`Self::set_input_value`] for line breaks) as its own undo step,
 	/// ending any composition, with the caret after it; an `Input` event
-	/// fires.
+	/// fires. Like typing, it leaves a `readonly` field as it is.
 	pub fn insert_input_text(&mut self, node: NodeId, text: &str) {
 		insert(self, node, text, Group::None);
 	}

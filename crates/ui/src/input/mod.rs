@@ -1263,9 +1263,14 @@ impl Document {
 	/// Marks text field or edit context `node` as taking a secret, as an
 	/// `<input type="password">` does (a field standing in for one the app
 	/// draws), or not (the default): while it is focused, phone keyboards
-	/// type a password there ([`Self::password_focused`]).
+	/// type a password there ([`Self::password_focused`]), and a field shows
+	/// its value as masks.
 	pub fn set_secret(&mut self, node: NodeId, on: bool) {
-		self.node_mut(node).input.secret = on;
+		let input = &mut self.node_mut(node).input;
+		if input.secret != on {
+			input.secret = on;
+			self.mark_layout(node);
+		}
 	}
 
 	/// Stamps the input the next [`Ui::handle_input`] feeds with the host's
