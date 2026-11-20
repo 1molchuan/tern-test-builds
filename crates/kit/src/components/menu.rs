@@ -525,29 +525,32 @@ pub fn menu_items<A: 'static, C: Clone + 'static>(
 /// point under `<body>`.
 pub struct Menu<A: 'static> {
 	/// Rows in order.
-	items:    Vec<MenuItem<A>>,
+	items:     Vec<MenuItem<A>>,
 	/// Called whenever the menu closes itself (a click inside it, a chosen
 	/// item, Esc, input or focus outside it).
-	on_close: Option<Callback<A>>,
+	on_close:  Option<Callback<A>>,
 	/// Extra classes on the `.pop`.
-	class:    Option<String>,
+	class:     Option<String>,
 	/// Accessible name.
-	label:    Option<String>,
+	label:     Option<String>,
 	/// The row highlighted when it opens.
-	select:   Option<usize>,
+	select:    Option<usize>,
 	/// The control toggling the menu ([`Menu::invoker`]).
-	invoker:  Option<NodeId>,
+	invoker:   Option<NodeId>,
+	/// Focus stays where it is when the menu opens ([`Menu::keep_focus`]).
+	unfocused: bool,
 }
 
 impl<A: 'static> Default for Menu<A> {
 	fn default() -> Self {
 		Self {
-			items:    Vec::new(),
-			on_close: None,
-			class:    None,
-			label:    None,
-			select:   None,
-			invoker:  None,
+			items:     Vec::new(),
+			on_close:  None,
+			class:     None,
+			label:     None,
+			select:    None,
+			invoker:   None,
+			unfocused: false,
 		}
 	}
 }
@@ -710,9 +713,11 @@ struct Level<A: 'static> {
 /// What every level of one menu shares.
 struct Top<A: 'static> {
 	/// The top level's handle.
-	handle:   MenuHandle,
+	handle:    MenuHandle,
 	/// Called after the menu closed itself.
-	on_close: Option<Callback<A>>,
+	on_close:  Option<Callback<A>>,
+	/// The menu never takes focus ([`Menu::keep_focus`]).
+	unfocused: bool,
 }
 
 /// The next enabled index after `from` going forward (or back), wrapping;
@@ -790,10 +795,21 @@ impl<A: HasUi> Menu<A> {
 		self
 	}
 
+	/// Leaves focus where it is when the menu opens, instead of taking it:
+	/// for a menu a finger opens beside the text field it is typing in,
+	/// whose software keyboard (and whatever stands on it) would leave with
+	/// the focus. Its rows are tapped; the arrow keys don't reach it, Escape
+	/// still closes it.
+	#[must_use]
+	pub const fn keep_focus(mut self) -> Self {
+		self.unfocused = true;
+		self
+	}
+
 	/// Mounts the menu under `<body>` with its top-left corner at viewport
 	/// (`x`, `y`) px (whatever `zoom` the app's sheets give `.pop`) and
-	/// focuses it. Pressing an item keeps the document
-	/// selection; any click inside stops propagation, runs the clicked
+	/// focuses it (unless [`Menu::keep_focus`]). Pressing an item keeps the
+	/// document selection; any click inside stops propagation, runs the clicked
 	/// item's action and closes the menu (except on a submenu's, title's,
 	/// disabled or [`MenuItem::keep_open`] item). Input outside it and its
 	/// [`Menu::invoker`] closes it
@@ -811,7 +827,7 @@ impl<A: HasUi> Menu<A> {
 		}
 		let body = ui.body();
 		ui.append(body, root);
-		let top = Rc::new(Top { handle, on_close: self.on_close });
+		let top = Rc::new(Top { handle, on_close: self.on_close, unfocused: self.unfocused });
 		let select = self.select.and_then(|i| {
 			let navigable: Vec<bool> = self.items.iter().map(MenuItem::navigable).collect();
 			let at = navigable.iter().skip(i).position(|&n| n)? + i;
@@ -869,7 +885,12 @@ impl<A: HasUi> Menu<A> {
 				close_all(app, &top, Exit::Dismissed);
 			}
 		});
-		ui.focus(root);
+		if self.unfocused {
+			// Nor does a press on its card take it.
+			ui.on(root, EventKind::PointerDown, |_: &mut A, ev| ev.keep_focus());
+		} else {
+			ui.focus(root);
+		}
 		if let Some(i) = select {
 			highlight(ui, &level, Some(i));
 		}
@@ -1373,7 +1394,8 @@ fn hover<A: HasUi>(app: &mut A, level: &Rc<Level<A>>, i: usize) {
 }
 
 /// Moves the highlight (`.sel`) of `level` to entry `to` and focuses it
-/// (the level's `.pop` itself for none).
+/// (the level's `.pop` itself for none), unless the menu leaves focus
+/// where it is ([`Menu::keep_focus`]).
 fn highlight<A: 'static>(ui: &mut Ui<A>, level: &Level<A>, to: Option<usize>) {
 	let was = level.sel.get();
 	if let Some(old) = was {
@@ -1384,14 +1406,18 @@ fn highlight<A: 'static>(ui: &mut Ui<A>, level: &Level<A>, to: Option<usize>) {
 		lit(ui, level, was, false);
 		lit(ui, level, to, true);
 	}
+	let focus = !level.top.unfocused;
 	match to {
 		Some(i) => {
 			let node = level.entries[i].node;
 			ui.add_class(node, "sel");
-			ui.focus(node);
+			if focus {
+				ui.focus(node);
+			}
 			ui.scroll_into_view(node, stencil_ui::ScrollBlock::Nearest);
 		},
-		None => ui.focus(level.root),
+		None if focus => ui.focus(level.root),
+		None => {},
 	}
 }
 
@@ -1562,6 +1588,34 @@ mod tests {
 		app.ui.focused().map_or_default(|f| app.ui.text_content(f))
 	}
 
+	/// Clicks the row of `menu` reading `label`.
+	fn click(app: &mut App, menu: MenuHandle, label: &str) {
+		let ui = &mut app.ui;
+		let row = ui
+			.children(menu.root)
+			.iter()
+			.copied()
+			.find(|&n| ui.text_content(n) == label)
+			.expect("row");
+		let r = ui.rect(row);
+		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		Ui::handle_input(app, InputEvent::PointerDown {
+			x,
+			y,
+			button: PointerButton::Primary,
+			clicks: 1,
+			pointer: Pointer::MOUSE,
+			mods: Modifiers::default(),
+		});
+		Ui::handle_input(app, InputEvent::PointerUp {
+			x,
+			y,
+			button: PointerButton::Primary,
+			pointer: Pointer::MOUSE,
+			mods: Modifiers::default(),
+		});
+	}
+
 	/// An app with a `viewport` and a button at (`x`, `y`) opening `menu`
 	/// below it.
 	fn open_under(menu: Menu<App>, viewport: [f32; 2], x: f32, y: f32) -> (App, NodeId, NodeId) {
@@ -1720,51 +1774,48 @@ mod tests {
 			.item(item("Zoom in").keep_open())
 			.item(item("Zoom to fit"));
 		let (mut app, opener, handle) = open(menu);
-		let click = |app: &mut App, label: &str| {
-			let ui = &mut app.ui;
-			let row = ui
-				.children(handle.root)
-				.iter()
-				.copied()
-				.find(|&n| ui.text_content(n) == label)
-				.expect("row");
-			let r = ui.rect(row);
-			for down in [true, false] {
-				let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-				let event = if down {
-					InputEvent::PointerDown {
-						x,
-						y,
-						button: PointerButton::Primary,
-						clicks: 1,
-						pointer: Pointer::MOUSE,
-						mods: Modifiers::default(),
-					}
-				} else {
-					InputEvent::PointerUp {
-						x,
-						y,
-						button: PointerButton::Primary,
-						pointer: Pointer::MOUSE,
-						mods: Modifiers::default(),
-					}
-				};
-				Ui::handle_input(app, event);
-			}
-		};
 		app.ui.update(10_000.0);
-		click(&mut app, "Zoom in");
-		click(&mut app, "Zoom in");
+		click(&mut app, handle, "Zoom in");
+		click(&mut app, handle, "Zoom in");
 		assert!(handle.is_open(&app.ui), "a click keeps it open");
 		press(&mut app, Key::Home);
 		assert_eq!(focused(&app), "Zoom in");
 		press(&mut app, Key::Enter);
 		assert!(handle.is_open(&app.ui), "so does ⏎");
 		assert_eq!(*app.log.borrow(), ["Zoom in", "Zoom in", "Zoom in"]);
-		click(&mut app, "Zoom to fit");
+		click(&mut app, handle, "Zoom to fit");
 		assert!(!handle.is_open(&app.ui), "any other item closes it");
 		assert_eq!(*app.log.borrow(), ["Zoom in", "Zoom in", "Zoom in", "Zoom to fit", "closed"]);
 		assert_eq!(app.ui.focused(), Some(opener));
+	}
+
+	/// A menu opened beside the field a finger types in: the keys never
+	/// leave the field, so its keyboard stays up, and a row still runs.
+	#[test]
+	fn a_menu_keeping_focus_leaves_the_keys_where_they_were() {
+		let menu = Menu::default()
+			.item(item("Photo Library"))
+			.item(item("Take Photo"))
+			.keep_focus();
+		let (mut app, field, handle) = open(menu);
+		assert!(handle.is_open(&app.ui));
+		assert_eq!(app.ui.focused(), Some(field), "opening it");
+		app.ui.update(10_000.0);
+		// A pointer resting on a row highlights it, no more.
+		let row = app.ui.children(handle.root)[0];
+		let r = app.ui.rect(row);
+		Ui::handle_input(&mut app, InputEvent::PointerMove {
+			x:       r.x + r.w / 2.0,
+			y:       r.y + r.h / 2.0,
+			pointer: Pointer::MOUSE,
+			mods:    Modifiers::default(),
+		});
+		assert!(app.ui.has_class(row, "sel"));
+		assert_eq!(app.ui.focused(), Some(field), "pointing in it");
+		click(&mut app, handle, "Take Photo");
+		assert_eq!(*app.log.borrow(), ["Take Photo", "closed"]);
+		assert!(!handle.is_open(&app.ui));
+		assert_eq!(app.ui.focused(), Some(field), "and choosing in it");
 	}
 
 	#[test]

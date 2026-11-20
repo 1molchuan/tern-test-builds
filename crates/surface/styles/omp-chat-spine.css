@@ -984,20 +984,35 @@
 		[data-role='omp.composer.model'],
 		[data-role='omp.composer.effort'],
 		[data-role='omp.composer.rate'],
-		[data-role='omp.composer.usage']
+		[data-role='omp.composer.usage'],
+		.sf-attach
 	) {
 	align-self: center;
 }
 .sf-chat-spine
 	.sf-row[data-role='omp.composer.bar']
-	> :is([data-role='omp.composer.model'], [data-role='omp.composer.effort']) {
+	> :is([data-role='omp.composer.model'], [data-role='omp.composer.effort'], .sf-attach) {
 	align-items: baseline;
 }
 .sf-chat-spine
 	.sf-row[data-role='omp.composer.bar']
-	> :is([data-role='omp.composer.model'], [data-role='omp.composer.effort'])
+	> :is([data-role='omp.composer.model'], [data-role='omp.composer.effort'], .sf-attach)
 	> :not(.sf-text) {
 	align-self: center;
+}
+/* + is a chip among the chips, on their line: an empty line of their type as tall as itself
+   gives its glyph their baseline */
+.sf-chat-spine .sf-attach {
+	--sf-attach: 26px;
+	border-radius: 7px;
+	background: none;
+}
+.sf-chat-spine .sf-attach:hover {
+	background: var(--l1);
+}
+.sf-chat-spine .sf-row[data-role='omp.composer.bar'] > .sf-attach::after {
+	content: '\200b';
+	font: 12px/26px var(--sans);
 }
 .sf-chat-spine
 	.sf-row[data-role='omp.composer.bar']

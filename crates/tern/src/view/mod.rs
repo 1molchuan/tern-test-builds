@@ -401,6 +401,16 @@ pub enum Paste {
 	Text,
 }
 
+/// The pastes Tern's own controls asked for while the clipboard is the
+/// host's to hand over ([`Tern::paste_held`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeldPaste {
+	/// What [`Tern::paste`] held.
+	pub to:    Option<Paste>,
+	/// The Files pane asked to paste into its folder.
+	pub files: bool,
+}
+
 /// Where the regions mount (see [`shell`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Regions {
@@ -459,6 +469,14 @@ pub struct Tern {
 	/// A clipboard paste waiting for the host
 	/// ([`Doc::sync`](stencil_window::Doc::sync)).
 	pub paste:          Option<Paste>,
+	/// The pastes waiting for the host's own Paste, where only that one
+	/// reads the clipboard (iOS, [`window`]'s `ask_paste`): until it is
+	/// chosen, or the user does something else.
+	pub paste_held:     Option<HeldPaste>,
+	/// Where the last pointer press landed (viewport px): where the host's
+	/// Paste shows for a paste one of Tern's controls asked for, the finger
+	/// that tapped the control having lifted by then.
+	pub pressed_at:     Option<[f32; 2]>,
 	/// The pane whose grid's input field shows its composer to the host's
 	/// text system ([`composer::publish`]).
 	pub host_text:      Option<u64>,
@@ -744,6 +762,8 @@ impl Tern {
 			#[cfg(not(target_arch = "wasm32"))]
 			script: world::Script::default(),
 			paste: None,
+			paste_held: None,
+			pressed_at: None,
 			host_text: None,
 			system: stencil_system::System::default(),
 			picker: picker::Picker::default(),

@@ -40,7 +40,10 @@ final class StencilNotifications {
     static final String EXTRA_ID = "so.stencil.platform.extra.NOTIFICATION_ID";
     /** The pressed button's id (String). */
     static final String EXTRA_ACTION = "so.stencil.platform.extra.NOTIFICATION_ACTION";
-    /** requestPermissions' code for PERMISSION (camera.rs asks with 1, storage.rs with 2). */
+    /**
+     * requestPermissions' code for PERMISSION (camera.rs asks with 1, storage.rs with 2,
+     * StencilActivity's capture with 4).
+     */
     static final int PERMISSION_REQUEST = 3;
 
     private static final String PERMISSION = "android.permission.POST_NOTIFICATIONS";

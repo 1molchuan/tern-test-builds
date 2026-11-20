@@ -54,6 +54,25 @@ pub enum Pick {
 	Both,
 }
 
+/// Where an [`OpenDialog`] takes what it picks from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PickSource {
+	/// The file picker. iOS copies the chosen files and answers with their
+	/// paths; Android answers with their contents as [`Blob`]s.
+	#[default]
+	Files,
+	/// The photo library, where the device has one: iOS's Photos picker and
+	/// Android's photo picker answer with the chosen pictures as [`Blob`]s
+	/// (JPEG or PNG; a HEIC photo comes as JPEG). Elsewhere the file picker,
+	/// `filters` naming the image types.
+	Photos,
+	/// The camera, where the device has one: iOS's and Android's camera
+	/// take one picture and answer with it as a JPEG [`Blob`], upright
+	/// (iOS without a camera, as the simulator is, shows the photo library
+	/// instead). Elsewhere the file picker, as [`PickSource::Photos`].
+	Camera,
+}
+
 /// An open-file (or folder) dialog.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OpenDialog {
@@ -73,11 +92,8 @@ pub struct OpenDialog {
 	pub filters:     Vec<FileFilter>,
 	/// Hidden files are listed.
 	pub show_hidden: bool,
-	/// Pick pictures from the photo library where the device has one: iOS's
-	/// Photos picker and Android's photo picker answer with the chosen
-	/// pictures as [`Blob`]s (JPEG or PNG; a HEIC photo comes as JPEG).
-	/// Elsewhere it is the file picker, `filters` naming the image types.
-	pub photos:      bool,
+	/// Where it picks from.
+	pub source:      PickSource,
 }
 
 /// A save-file dialog.

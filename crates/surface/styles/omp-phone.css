@@ -558,26 +558,35 @@ html.tn-phone {
 			height: 16px;
 		}
 	}
-	/* Attach image (omp-composer.css): a 44px target drawn as a 32px disc like Send's, reaching
-	   over and under the bar */
-	.sf-attach {
+	/* + (omp-chat-reader.css): a 44px target drawn as the 28px pill it is (the pill its
+	   ::before, which takes the ring and the press), reaching 8px over and under the bar and
+	   into the gaps beside it, so it lays out as the pill does */
+	.sf-chat-reader .sf-attach {
+		--sf-attach: var(--tp-ctl);
 		position: relative;
-		width: var(--tp-ctl);
-		height: var(--tp-ctl);
-		margin: -6px;
+		margin: -8px;
 		background: none;
+		box-shadow: none;
 		&::before {
 			content: '';
 			position: absolute;
-			inset: 6px;
-			border-radius: 50%;
-			background: var(--l1);
+			inset: 8px;
+			border-radius: 999px;
+			box-shadow: inset 0 0 0 1px var(--l2);
+			transition: background-color 0.15s var(--ease);
+		}
+		&:active::before {
+			background: var(--l2);
+			transition-duration: 0s;
 		}
 		.ico {
 			position: relative;
-			width: 17px;
-			height: 17px;
+			width: 16px;
+			height: 16px;
 		}
+	}
+	.sf-chat-reader.sf-folded .sf-attach {
+		--sf-attach-line: calc(var(--tp-ctl) - 4px);
 	}
 	/* the context meter keeps its look (the line on the composer's top edge, its share and window
 	   over it); folded, the pill under it is the target (a tap unfolds it), so a finger passes

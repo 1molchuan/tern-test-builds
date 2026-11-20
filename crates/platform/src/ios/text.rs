@@ -6,7 +6,7 @@
 use objc2::{
 	AnyThread, DefinedClass, define_class, msg_send,
 	rc::Retained,
-	runtime::{Bool, NSObjectProtocol},
+	runtime::{AnyObject, Bool, NSObjectProtocol},
 };
 use objc2_core_foundation::CGRect;
 use objc2_foundation::NSString;
@@ -27,6 +27,25 @@ define_class!(
 
 	// SAFETY: `NSObjectProtocol` has no safety requirements.
 	unsafe impl NSObjectProtocol for TextPosition {}
+
+	// SAFETY: the signatures match `NSObject`'s `isEqual:` and `hash`.
+	impl TextPosition {
+		/// Positions are equal by their offsets: the input system gets a
+		/// new object for every position it asks for, and tells by this
+		/// whether a touch moved the caret (a hold that leaves it where
+		/// it was is the one that brings the edit menu).
+		#[unsafe(method(isEqual:))]
+		fn is_equal(&self, other: Option<&AnyObject>) -> bool {
+			other
+				.and_then(|other| other.downcast_ref::<Self>())
+				.is_some_and(|other| other.offset() == self.offset())
+		}
+
+		#[unsafe(method(hash))]
+		fn hash(&self) -> usize {
+			self.offset()
+		}
+	}
 );
 
 impl TextPosition {
@@ -79,6 +98,23 @@ define_class!(
 		#[unsafe(method(isEmpty))]
 		fn is_empty(&self) -> Bool {
 			Bool::new(self.ivars().start == self.ivars().end)
+		}
+
+		/// Ranges are equal by their ends, as positions are by their
+		/// offsets.
+		#[unsafe(method(isEqual:))]
+		fn is_equal(&self, other: Option<&AnyObject>) -> bool {
+			let Span { start, end } = self.span();
+			other
+				.and_then(|other| other.downcast_ref::<Self>())
+				.map(Self::span)
+				.is_some_and(|other| other.start == start && other.end == end)
+		}
+
+		#[unsafe(method(hash))]
+		fn hash(&self) -> usize {
+			let Span { start, end } = self.span();
+			start.wrapping_mul(31).wrapping_add(end)
 		}
 	}
 );

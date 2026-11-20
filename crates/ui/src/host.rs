@@ -49,6 +49,13 @@ pub struct HostCaps {
 	/// selects text offers Copy there when the finger lifts; without one it
 	/// opens the context menu instead. Off by default.
 	pub edit_menus:        bool,
+	/// Whether the clipboard is the host's to hand over (iOS): its own
+	/// Paste (the system edit menu's, [`Document::show_edit_menu`]) reads
+	/// it freely, while any other read of what another app copied asks the
+	/// user first, and is refused once the copy is no longer fresh. An
+	/// app's own paste commands then show that menu rather than read. Off
+	/// by default.
+	pub guarded_clipboard: bool,
 	/// Whether the host's own text interaction edits the focused text field
 	/// (iOS `UITextInteraction`): it draws the field's caret, selection,
 	/// handles and loupe, and touches on the field place its caret, select

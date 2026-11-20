@@ -1009,28 +1009,34 @@
 .sf-brand {
 	display: none;
 }
-/* Attach image (the view's `.sf-attach` deco, on a touch client: view.rs `sync_attach`): a
-   round button leading the bar, the model chip's height; folded, the caption stands in for the
-   bar (omp-phone.css sizes it for a finger) */
+/* + (the view's `.sf-attach` deco, on a touch client: view.rs `sync_attach`): what attaches to
+   the prompt. It leads the bar as one of its chips, their height and face in every chat style
+   (`--sf-attach` is its side), folds away with them, and a tap opens the host's menu over it
+   (omp-phone.css sizes it for a finger) */
 .sf-attach {
+	--sf-attach: 24px;
 	flex: none;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 28px;
-	height: 28px;
+	width: var(--sf-attach);
+	height: var(--sf-attach);
 	padding: 0;
 	border: 0;
-	border-radius: 50%;
+	border-radius: 8px;
 	background: var(--l1);
 	color: var(--t2);
 	.ico {
-		width: 15px;
-		height: 15px;
+		width: 14px;
+		height: 14px;
 	}
-}
-.sf-folded .sf-attach {
-	display: none;
+	&:hover {
+		background: var(--l2);
+		color: var(--t1);
+	}
+	&:active {
+		scale: 0.97;
+	}
 }
 /* it ends where the usage begins (bar.rs `end_caption`), short of it */
 .sf-caption {
@@ -1109,6 +1115,7 @@
 		[data-role='omp.composer.send'],
 		[data-role='omp.composer.stop'],
 		[data-role='omp.composer.skip'],
+		.sf-attach,
 		.sf-place,
 		.sf-tags
 	) {
@@ -1126,7 +1133,8 @@
 		[data-role='omp.composer.model'],
 		[data-role='omp.composer.effort'],
 		[data-role='omp.composer.stop'],
-		[data-role='omp.composer.skip']
+		[data-role='omp.composer.skip'],
+		.sf-attach
 	):hover {
 	transition:
 		opacity 0.16s var(--ease),
@@ -1142,7 +1150,8 @@
 		[data-role='omp.composer.model'],
 		[data-role='omp.composer.effort'],
 		[data-role='omp.composer.stop'],
-		[data-role='omp.composer.skip']
+		[data-role='omp.composer.skip'],
+		.sf-attach
 	):active {
 	transition:
 		opacity 0.16s var(--ease),
@@ -1163,6 +1172,7 @@
 		[data-role='omp.composer.send'],
 		[data-role='omp.composer.stop'],
 		[data-role='omp.composer.skip'],
+		.sf-attach,
 		.sf-place,
 		.sf-tags
 	) {

@@ -16,7 +16,14 @@ use stencil_kit::{InlineEdit, Kbds, Menu, MenuHandle, MenuItem, Slider, place_at
 use stencil_surface::Misspelling;
 use stencil_termview::{GridMenu, TermHost};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, Event, Fragment, Key, Modifiers, NodeId, Tag, Ui, ui};
+use stencil_ui::{
+	Component, Event, Fragment, Key, Modifiers, NodeId, Tag, Ui,
+	css::Property,
+	gfx::Rect,
+	input::EditMenu,
+	placement::{Overflow, Side, place_fixed},
+	ui,
+};
 
 use super::{Tern, ask, browser, commands::Command, file, guard, keys, tabbar};
 #[cfg(cloud)]
@@ -186,6 +193,39 @@ pub fn toggle_below(
 	toggle_at(app, anchor, r.x, r.y + r.h + 4.0, items)
 }
 
+/// Opens `menu` over toggle control `anchor` as [`toggle_at`] does,
+/// left-aligned with it and growing from it (`.pop.up`): for a control at
+/// the window's foot (the phone composer's +). Under it where the window
+/// has no room above. The keys stay where they are
+/// ([`Menu::keep_focus`]): in the field the control stands by, so its
+/// keyboard, and the control on top of it, stay put under the menu.
+pub fn toggle_above(app: &mut Tern, anchor: NodeId, menu: Menu<Tern>) -> Option<MenuHandle> {
+	/// Between the control and its menu, and the menu and the window's
+	/// edges (px).
+	const GAP: f32 = 6.0;
+
+	if untoggle(app, anchor) {
+		return None;
+	}
+	let r = app.ui.rect(anchor);
+	let menu = show(app, r.x, r.y, Some(anchor), menu.keep_focus());
+	// Laid out, measured by its box: its rect is still scaled down by the
+	// opening animation.
+	app.ui.rect(menu.root);
+	let size = app.ui.box_size(menu.root);
+	let view = app.ui.viewport;
+	let bounds = Rect::new(0.0, 0.0, view.w, view.h);
+	let at = place_fixed(r, [size.w, size.h], bounds, GAP, GAP, Side::Above, Overflow::Flip);
+	let zoom = app.ui.current_zoom(menu.root);
+	app.ui
+		.style(menu.root)
+		.set(Property::Left, at.x / zoom)
+		.set(Property::Top, at.y / zoom);
+	app.ui
+		.toggle_class(menu.root, "up", matches!(at.side, Side::Above));
+	Some(menu)
+}
+
 /// Opens `items` at viewport (`x`, `y`), from toggle control `invoker`
 /// when one opened it; replaces any open popover.
 fn open(
@@ -195,9 +235,19 @@ fn open(
 	invoker: Option<NodeId>,
 	items: Vec<MenuItem<Tern>>,
 ) -> MenuHandle {
+	show(app, x, y, invoker, Menu::default().items(items))
+}
+
+/// [`open`] for a menu already made.
+fn show(
+	app: &mut Tern,
+	x: f32,
+	y: f32,
+	invoker: Option<NodeId>,
+	mut menu: Menu<Tern>,
+) -> MenuHandle {
 	close(app);
 	app.menus.opener = opener(app);
-	let mut menu = items.into_iter().fold(Menu::default(), Menu::item);
 	if let Some(invoker) = invoker {
 		menu = menu.invoker(invoker);
 	}
@@ -273,6 +323,22 @@ pub fn close(app: &mut Tern) -> bool {
 	}
 	settle(app);
 	closed
+}
+
+/// A key went down or text came in. A menu that left the keys where they
+/// were ([`toggle_above`]) is not what they are for: it closes, as it does
+/// on a press outside it, instead of standing over the text being typed.
+/// Whether one did.
+pub fn typed(app: &mut Tern) -> bool {
+	let Some(menu) = app.menus.open.filter(|menu| menu.is_open(&app.ui)) else {
+		return false;
+	};
+	let keys = app.ui.focused().is_none_or(|focused| {
+		app.ui
+			.inclusive_ancestors(focused)
+			.any(|node| node == menu.root)
+	});
+	!keys && close(app)
 }
 
 /// Whether a menu or the rename field is open.
@@ -371,9 +437,26 @@ pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 /// Nothing once the pane's grid lost the keys. A row gives the keys back to the
 /// field ([`retype`]); Select All shows the menu again over the selection,
 /// to cut or copy it.
+///
+/// A host with an edit menu of its own (iOS, Android) shows that one
+/// instead, with the same items: its Paste is the one the system lets read
+/// the clipboard (iOS asks the user about any other read of what another
+/// app copied, and refuses it once the copy is no longer fresh).
 pub fn field_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 	use stencil_ui::EditCommand as E;
 	if super::composer::focused_grid(app) != Some(id) {
+		return;
+	}
+	if app.ui.host_config().caps.edit_menus {
+		let applies = |command| super::composer::applies(app, command);
+		let menu = EditMenu {
+			rect:       [x, y, 0.0, 0.0],
+			copy:       applies(E::Copy),
+			cut:        applies(E::Cut),
+			paste:      true,
+			select_all: applies(E::SelectAll),
+		};
+		app.ui.show_edit_menu(menu);
 		return;
 	}
 	let row = |label: &str, icon: Icon, keys: &str, command: E| {
@@ -410,10 +493,11 @@ pub fn field_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 	at_pointer(app, menu, None);
 }
 
-/// Gives the keys back to the focused pane's field after a row of its text
-/// menu ([`field_menu`]), which took them: typing engaged again, the grid
-/// focused, and a touch client's keyboard brought back up.
-fn retype(app: &mut Tern) {
+/// Gives the keys back to the focused pane's field after what took them: a
+/// row of its text menu ([`field_menu`]), or a system picker its + opened
+/// ([`super::attach`]). Typing engaged again, the grid focused, and a touch
+/// client's keyboard brought back up.
+pub(super) fn retype(app: &mut Tern) {
 	super::softkeys::resume(app, true);
 	super::stage::focus_grid(app);
 	app.ui.raise_keyboard();
@@ -1270,19 +1354,15 @@ fn rename_cancel(app: &mut Tern) {
 mod tests {
 	use std::path::PathBuf;
 
-	use stencil_ui::{InputEvent, Modifiers, NodeId, Pointer, PointerButton, PointerType, Ui};
+	use stencil_kit::{Menu, MenuItem};
+	use stencil_ui::{InputEvent, Modifiers, NodeId, Pointer, PointerButton, PointerType, Tag, Ui};
 
 	use super::super::{Paste, Tern, phone, softkeys};
 	use crate::{session::Session, settings::Settings};
 
-	/// The text menu a finger held still in a block's focused field asks
-	/// for: Paste (no native editing here to cut, copy or select), none of
-	/// the pane menu's rows. A finger's tap on Paste, which would let go of
-	/// the field as a tap off it does, gives the field the keys back and
-	/// keeps typing engaged, so the phone's keyboard comes back up.
-	#[test]
-	#[cfg(not(target_arch = "wasm32"))]
-	fn a_fields_menu_offers_paste_and_gives_the_keys_back() {
+	/// The phone client with its pane's field holding the keys, typing
+	/// engaged: the app, the pane and the field.
+	fn typing() -> (Tern, u64, NodeId) {
 		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
 		app.ui.set_viewport(390.0, 844.0, 1.0);
 		phone::Script::Phone(None)
@@ -1294,6 +1374,53 @@ mod tests {
 		let input = app.stage.grid(id).expect("its grid").input();
 		softkeys::resume(&mut app, true);
 		app.ui.focus(input);
+		(app, id, input)
+	}
+
+	/// The menu a control at the window's foot opens (the composer's +)
+	/// stands clear above it and leaves the keys in the field being typed
+	/// in, whose keyboard would leave with them and take the control from
+	/// under the menu. Typing on puts it away; a menu holding the keys
+	/// stays for them.
+	#[test]
+	#[cfg(not(target_arch = "wasm32"))]
+	fn a_menu_over_its_control_leaves_the_keys_in_the_field() {
+		let (mut app, id, input) = typing();
+		let body = app.ui.body();
+		let plus = app.ui.create(Tag::Button);
+		app.ui.append(body, plus);
+		app.ui
+			.set_style(plus, "position:fixed;left:8px;bottom:8px;width:44px;height:44px");
+		app.ui.update(1100.0);
+		let rows = Menu::default()
+			.item(MenuItem::new("Photo Library"))
+			.item(MenuItem::new("Take Photo"));
+
+		let menu = super::toggle_above(&mut app, plus, rows).expect("it opens");
+		// Past its entrance: bounding rects include the growth.
+		app.ui.update(3000.0);
+		assert_eq!(app.ui.focused(), Some(input), "the field keeps the keys");
+		let (card, control) = (app.ui.rect(menu.root), app.ui.rect(plus));
+		assert!(card.y + card.h <= control.y, "above the control: {card:?} {control:?}");
+		assert!((card.x - control.x).abs() < 0.5, "from its left edge: {card:?}");
+		assert!(super::typed(&mut app));
+		assert!(!super::is_open(&app), "typing on puts it away");
+
+		super::field_menu(&mut app, id, 100.0, 300.0);
+		assert_ne!(app.ui.focused(), Some(input), "this one has the keys");
+		assert!(!super::typed(&mut app));
+		assert!(super::is_open(&app), "and stays for them");
+	}
+
+	/// The text menu a finger held still in a block's focused field asks
+	/// for: Paste (no native editing here to cut, copy or select), none of
+	/// the pane menu's rows. A finger's tap on Paste, which would let go of
+	/// the field as a tap off it does, gives the field the keys back and
+	/// keeps typing engaged, so the phone's keyboard comes back up.
+	#[test]
+	#[cfg(not(target_arch = "wasm32"))]
+	fn a_fields_menu_offers_paste_and_gives_the_keys_back() {
+		let (mut app, id, input) = typing();
 
 		super::field_menu(&mut app, id, 100.0, 300.0);
 		app.ui.update(2000.0);

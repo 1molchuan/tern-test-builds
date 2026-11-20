@@ -1,6 +1,7 @@
 //! A finger held in the focused field: the field's own, not the pane's
 //! context menu. Held still, it puts the caret under it and its lift asks for
 //! the field's menu; dragged on, it moves the caret and asks for nothing.
+//! Held on the composer around the field, it asks for that menu too.
 
 mod support;
 
@@ -9,7 +10,7 @@ use std::{cell::Cell, rc::Rc};
 use serde_json::json;
 use stencil_surface::Output;
 use stencil_ui::{
-	Event, EventKind, InputEvent, Modifiers, Pointer, PointerButton, PointerType, Ui,
+	Event, EventKind, InputEvent, Modifiers, NodeId, Pointer, PointerButton, PointerType, Ui,
 };
 use support::{App, Pane};
 
@@ -63,6 +64,29 @@ impl Pane {
 		let r = self.app.ui.rect(caret);
 		(r.x, r.y + r.h / 2.0)
 	}
+
+	/// The middle of `el`.
+	fn middle(&mut self, el: NodeId) -> (f32, f32) {
+		let r = self.app.ui.rect(el);
+		(r.x + r.w / 2.0, r.y + r.h / 2.0)
+	}
+
+	/// Watches for the pane's context menu: a secondary press reaching the
+	/// body, which opens it in a host.
+	fn pane_menu(&mut self) -> Rc<Cell<bool>> {
+		let asked = Rc::new(Cell::new(false));
+		let seen = Rc::clone(&asked);
+		let body = self.app.ui.body();
+		self
+			.app
+			.ui
+			.on(body, EventKind::PointerDown, move |_: &mut App, ev: &mut Event| {
+				if ev.button == PointerButton::Secondary {
+					seen.set(true);
+				}
+			});
+		asked
+	}
 }
 
 /// The carets (UTF-16) the caret-moving `edit` events among `out` put, in
@@ -95,18 +119,7 @@ fn a_long_press_in_the_focused_input_opens_its_field_menu_not_the_panes() {
 	let (x, y) = pane.caret_at();
 	let end = (x - 2.0, y);
 	pane.view.take();
-	// The pane opens its context menu on a secondary press reaching it.
-	let pane_menu = Rc::new(Cell::new(false));
-	let seen = Rc::clone(&pane_menu);
-	let body = pane.app.ui.body();
-	pane
-		.app
-		.ui
-		.on(body, EventKind::PointerDown, move |_: &mut App, ev: &mut Event| {
-			if ev.button == PointerButton::Secondary {
-				seen.set(true);
-			}
-		});
+	let pane_menu = pane.pane_menu();
 
 	// Held still: the caret goes under the finger, the lift asks for the
 	// field's menu.
@@ -135,6 +148,72 @@ fn a_long_press_in_the_focused_input_opens_its_field_menu_not_the_panes() {
 	pane.lift(start);
 	assert!(pane_menu.get(), "the pane's context menu");
 	assert!(!field_menu(&pane.view.take()));
+}
+
+/// What a thumb holds a composer for is Paste, wherever on it the thumb
+/// lands: on a chip of its bar, or on the caption it folds to. The pane's
+/// menu (splits, Close) never opens there. + is a button: held, it asks for
+/// nothing.
+#[test]
+fn a_finger_held_on_the_composer_asks_for_its_menu_not_the_panes() {
+	let mut pane = Pane::new();
+	pane.attach = true;
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			{"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+				{"id": "ed", "k": "editor", "p": {"text": "draft", "cursor": 5}},
+			]},
+			{"id": "bar", "k": "row", "p": {"role": "omp.composer.bar"}, "c": [
+				{"id": "model", "k": "text", "p": {"role": "omp.composer.model", "text": "opus"}},
+				{"id": "usage", "k": "text", "p": {"role": "omp.composer.usage", "text": "9%"}},
+			]},
+		]},
+	]}], ["focus", "ed"]]));
+	pane.sync();
+	pane.view.take();
+	let pane_menu = pane.pane_menu();
+	let asked_at = |out: &[Output]| {
+		out.iter().find_map(|o| match o {
+			Output::FieldMenu { x, y } => Some((*x, *y)),
+			_ => None,
+		})
+	};
+
+	let chip = pane.middle(pane.el("model").expect("the model chip"));
+	pane.hold_at(chip);
+	pane.lift(chip);
+	let out = pane.view.take();
+	assert_eq!(asked_at(&out), Some(chip), "where the thumb is: {out:?}");
+	assert!(!pane_menu.get(), "the pane's menu stays shut");
+
+	let plus = pane.app.ui.query_all(".sf-attach").expect("selector")[0];
+	let plus = pane.middle(plus);
+	pane.hold_at(plus);
+	pane.lift(plus);
+	let out = pane.view.take();
+	assert_eq!(asked_at(&out), None, "{out:?}");
+	assert!(!out.iter().any(|o| matches!(o, Output::Attach { .. })), "a hold is no tap: {out:?}");
+	assert!(!pane_menu.get(), "the pane's menu stays shut");
+
+	// Folded (the pane lost the focus): the caption stands for the composer.
+	pane.focused = false;
+	pane.sync();
+	pane.now += 400.0;
+	pane.app.ui.update(pane.now);
+	pane.sync();
+	pane.view.take();
+	let docks = pane
+		.app
+		.ui
+		.query_all(".sf-dock.sf-folded")
+		.expect("selector");
+	assert_eq!(docks.len(), 1, "the composer folded");
+	let folded = pane.middle(pane.el("n").expect("the composer"));
+	pane.hold_at(folded);
+	pane.lift(folded);
+	let out = pane.view.take();
+	assert_eq!(asked_at(&out), Some(folded), "{out:?}");
+	assert!(!pane_menu.get(), "the pane's menu stays shut");
 }
 
 /// Without native editing (its `hello` lists no `edit`) the hold leaves the

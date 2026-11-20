@@ -1829,6 +1829,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			// UIKit and Android's floating toolbar show the edit menu a long
 			// press on text offers Copy in.
 			edit_menus:        cfg!(any(target_os = "ios", target_os = "android")),
+			// iOS asks the user about a read of what another app copied,
+			// unless its own Paste was chosen.
+			guarded_clipboard: cfg!(target_os = "ios"),
 			// UITextInteraction draws and drives the focused field's caret,
 			// selection, handles and loupe.
 			text_interaction:  cfg!(target_os = "ios"),

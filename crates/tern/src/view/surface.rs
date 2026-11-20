@@ -217,8 +217,9 @@ pub struct Cx {
 	/// The phone shell ([`stencil_surface::Env::phone`]).
 	pub phone:             bool,
 	/// The window is the touch-first phone client at any width (a phone,
-	/// a tablet, [`super::phone::client`]): its chats' composers offer Attach
-	/// image ([`PaneCx::attach`]), its keyboard having no paste of a photo.
+	/// a tablet, [`super::phone::client`]): its chats' composers offer +
+	/// ([`PaneCx::attach`]), its keyboard having no paste of a photo or a
+	/// file.
 	pub touch_client:      bool,
 	/// The window's image cache (the notebooks'): the `md` images of a
 	/// pane's chats resolve through it, against the pane's directory
@@ -289,14 +290,14 @@ pub struct PaneCx<'a> {
 	/// The pull request of the branch the pane works on
 	/// ([`crate::session::Session::pull_of`]).
 	pub pull:     Option<&'a crate::pulls::Pull>,
-	/// A picture can be attached to its program's prompt
+	/// Pictures and files can be attached to its program's prompt
 	/// ([`stencil_surface::Env::attach`], [`attaches`]).
 	pub attach:   bool,
 }
 
-/// Whether a picture can be attached to `pane`'s program's prompt: it reads
-/// pastes itself (mode 5522, as omp does), so an image pasted to it reaches
-/// it wherever it runs ([`super::attach`]).
+/// Whether pictures and files can be attached to `pane`'s program's prompt:
+/// it reads pastes itself (mode 5522, as omp does), so what is pasted to it
+/// reaches it wherever it runs ([`super::attach`]).
 pub fn attaches(pane: &crate::session::Pane) -> bool {
 	pane
 		.term
@@ -338,10 +339,12 @@ pub enum Ask {
 	/// A chat's full-screen page opened or closed: the phone's top bar
 	/// shows the way back (`‹ Chat`) again.
 	Paged,
-	/// Attach a picture to pane `pane`'s prompt ([`super::attach`]).
+	/// Offer what to attach to pane `pane`'s prompt ([`super::attach`]).
 	Attach {
 		/// The pane.
-		pane: u64,
+		pane:   u64,
+		/// The composer's + button, which the menu opens from.
+		anchor: NodeId,
 	},
 	/// Type into pane `pane`'s composer: on a phone it unfolds over the
 	/// keyboard ([`super::softkeys::resume`]); elsewhere it takes the keys.
@@ -959,7 +962,7 @@ impl Views {
 					Output::ShowInFiles(path) => asks.push(Ask::ShowInFiles { pane, path }),
 					Output::Paged => asks.push(Ask::Paged),
 					Output::Compose => asks.push(Ask::Compose { pane }),
-					Output::Attach => asks.push(Ask::Attach { pane }),
+					Output::Attach { anchor } => asks.push(Ask::Attach { pane, anchor }),
 					Output::ReadFile { id, path } => {
 						asks.push(Ask::ReadFile { pane, key: m.key, id, path });
 					},
@@ -2335,7 +2338,7 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 				menus::open_at(app, x, y, items);
 			},
 			Ask::FieldMenu { pane, x, y } => menus::field_menu(app, pane, x, y),
-			Ask::Attach { pane } => super::attach::attach(app, pane),
+			Ask::Attach { pane, anchor } => super::attach::menu(app, pane, anchor),
 			Ask::Haptic(h) => super::touch::haptic(app, haptic(h)),
 		}
 	}

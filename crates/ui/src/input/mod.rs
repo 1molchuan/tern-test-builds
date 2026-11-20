@@ -886,7 +886,7 @@ pub struct EditMenu {
 	/// Cut is offered (something editable is selected).
 	pub cut:        bool,
 	/// Paste is offered (an editable field; the host adds it only while
-	/// the clipboard holds text).
+	/// the clipboard holds text or a picture).
 	pub paste:      bool,
 	/// Select All is offered (there is more to select).
 	pub select_all: bool,

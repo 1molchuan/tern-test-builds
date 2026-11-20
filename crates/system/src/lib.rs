@@ -67,7 +67,7 @@ pub use stencil_platform::{
 	AppPhase, Contents, DialogId, DialogResult, Display, FileFilter, GlobalInput, HapticCapability,
 	HapticFeedback, HapticOutcome, KeepAwake, LiveActivity, LiveActivityEnd, MessageBox,
 	MessageKind, Notification, NotificationAction, NotificationChannel, OpenDialog, Permission,
-	Pick, PowerEvent, Progress, PushKey, PushService, PushToken, SaveDialog, Sound,
+	Pick, PickSource, PowerEvent, Progress, PushKey, PushService, PushToken, SaveDialog, Sound,
 };
 pub use system::{Call, HapticId, System, SystemEvent};
 

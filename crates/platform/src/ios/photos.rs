@@ -1,10 +1,10 @@
 //! The Photos picker (`PHPickerViewController`): an [`OpenDialog`] asking
-//! for [`OpenDialog::photos`] picks pictures from the photo library, without
-//! the app holding access to it. The chosen pictures answer as
-//! [`DialogResult::Open`]'s blobs, in the order chosen: each in the first
-//! type programs read that it has (PNG, JPEG, GIF, WebP), a HEIC photo
-//! transcoded to JPEG by the picker (its compatible representation), else
-//! as the picture it is.
+//! for [`PickSource::Photos`](crate::PickSource::Photos) picks pictures
+//! from the photo library, without the app holding access to it. The
+//! chosen pictures answer as [`DialogResult::Open`]'s blobs, in the order
+//! chosen: each in the first type programs read that it has (PNG, JPEG,
+//! GIF, WebP), a HEIC photo transcoded to JPEG by the picker (its
+//! compatible representation), else as the picture it is.
 
 use std::{cell::RefCell, sync::Arc};
 
@@ -208,8 +208,13 @@ fn load(
 	}
 }
 
-/// Answers request `id` with `blobs` on the main thread.
-fn dispatch(id: DialogId, target: Arc<MainThreadBound<Retained<StencilView>>>, blobs: Vec<Blob>) {
+/// Answers request `id` with `blobs` on the main thread, from any thread
+/// (the camera's too, [`super::capture`]).
+pub(super) fn dispatch(
+	id: DialogId,
+	target: Arc<MainThreadBound<Retained<StencilView>>>,
+	blobs: Vec<Blob>,
+) {
 	DispatchQueue::main().exec_async(move || {
 		if let Some(mtm) = MainThreadMarker::new() {
 			answer(id, target.get(mtm), blobs);
@@ -219,6 +224,6 @@ fn dispatch(id: DialogId, target: Arc<MainThreadBound<Retained<StencilView>>>, b
 
 /// Delivers `blobs` to `view` as request `id`'s answer.
 fn answer(id: DialogId, view: &StencilView, blobs: Vec<Blob>) {
-	tracing::debug!(id = id.0, chosen = blobs.len(), "photos picker answered");
+	tracing::debug!(id = id.0, chosen = blobs.len(), "pictures answered");
 	view.dispatch(Event::Dialog { id, result: DialogResult::Open { files: Vec::new(), blobs } });
 }

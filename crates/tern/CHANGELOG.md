@@ -26,6 +26,10 @@ versions (`src/changelog.rs`).
 
 - Installing a plugin from git shows the commit it installed and keeps a record of the repository and commit in the plugin's folder
 
+#### iOS & Android
+
+- **Attach from the +**: the + in a chat's composer, beside the model, attaches from Photo Library, Take Photo or Choose Files; it replaces the image button
+
 ### Changed
 
 - Restart session daemon (palette and menu bar) asks before ending programs when the daemon can't keep them running, such as on Windows
@@ -40,6 +44,7 @@ versions (`src/changelog.rs`).
 
 - A link that resumes an omp session on another host, or from a file outside omp's sessions folder, asks before it opens the session in a new tab
 - Bash commands that send output to `/dev/null` show an icon for the silenced stream (stdout, stderr or both), as omp's terminal does, instead of the 🔇 emoji
+- A picture pasted into omp goes as it was copied (JPEG, GIF, WebP) instead of as a much larger PNG, so photos send sooner from a phone
 
 #### Plugins
 
@@ -85,6 +90,10 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Newly opened overlays no longer appear behind a pane
+- Holding a finger on a chat's composer offers Paste, wherever on it the finger lands, instead of the pane's menu or nothing
+- Paste from Tern's menus and Terminal Actions on iPhone and iPad no longer does nothing when the copy was made in another app a while ago: the system's Paste button shows, and a tap pastes
+- A picture copied in Safari or Photos on iPhone and iPad pastes as the picture, no longer as its link or not at all (WebP, HEIC)
+- A picture copied in another app pastes on Android
 
 ## 0.9.29
 

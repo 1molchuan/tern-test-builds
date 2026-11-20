@@ -2,21 +2,24 @@
 //! decode (`kCGImageSourceSubsampleFactor`) runs on the hardware JPEG
 //! decoder where there is one: a 24 MP photo at ¼ in about 5 ms of CPU,
 //! several times faster than any software decode, and unaffected by a busy
-//! CPU.
+//! CPU. And the formats only the system reads ([`decode_system`]): a
+//! camera's HEIC, which no codec here decodes.
 
 use objc2_core_foundation::{
 	CFBoolean, CFData, CFDictionary, CFNumber, CFString, CFType, CGPoint, CGRect, CGSize,
 };
 use objc2_core_graphics::{
 	CGBitmapContextCreate, CGColorSpace, CGColorSpaceModel, CGContext, CGImage, CGImageAlphaInfo,
-	CGImageByteOrderInfo,
+	CGImageByteOrderInfo, kCGColorSpaceSRGB,
 };
 use objc2_image_io::{
-	CGImageSource, kCGImageSourceShouldCacheImmediately, kCGImageSourceSubsampleFactor,
+	CGImageSource, kCGImageSourceCreateThumbnailFromImageAlways,
+	kCGImageSourceCreateThumbnailWithTransform, kCGImageSourceShouldCacheImmediately,
+	kCGImageSourceSubsampleFactor,
 };
-use stencil_color::Rgba8;
+use stencil_color::{PremulRgba8, Rgba8};
 
-use crate::Bitmap;
+use crate::{Bitmap, Limits, decode::admit};
 
 /// The JPEG `bytes` decoded by `ImageIO` at `1 / factor` (2 or 4), as stored
 /// (EXIF orientation not applied), samples unconverted (drawn in the
@@ -39,10 +42,48 @@ pub fn subsampled(bytes: &[u8], factor: i32) -> Option<Bitmap> {
 	if CGColorSpace::model(Some(&space)) != CGColorSpaceModel::RGB {
 		return None;
 	}
-	let (width, height) = (CGImage::width(Some(&image)), CGImage::height(Some(&image)));
-	if width == 0 || height == 0 {
-		return None;
+	rasterize(&image, &space, Limits::NONE)
+}
+
+/// `bytes` in a format only `ImageIO` reads (HEIC and HEIF, JPEG 2000, a
+/// camera's raw), which [`decode`](crate::decode) has no codec for: its
+/// first image upright (its orientation applied, as `decode` applies
+/// EXIF's), in sRGB with straight alpha. `None` when `ImageIO` can't read
+/// it or it exceeds `limits`.
+pub fn decode_system(bytes: &[u8], limits: Limits) -> Option<Bitmap> {
+	let data = CFData::from_bytes(bytes);
+	// SAFETY: immutable ImageIO key constants.
+	let keys: [&CFString; 2] = unsafe {
+		[kCGImageSourceCreateThumbnailFromImageAlways, kCGImageSourceCreateThumbnailWithTransform]
+	};
+	let yes = CFBoolean::new(true);
+	let values: [&CFType; 2] = [yes.as_ref(), yes.as_ref()];
+	let options = CFDictionary::<CFString, CFType>::from_slices(&keys, &values);
+	// SAFETY: no options for the source; the image options map ImageIO's
+	// keys to booleans, the type they document. A thumbnail made from the
+	// image with no size limit is the image itself, which only this call
+	// turns as its orientation says.
+	let image = unsafe {
+		CGImageSource::with_data(&data, None)?.thumbnail_at_index(0, Some(options.as_opaque()))
+	}?;
+	// SAFETY: an immutable Core Graphics name constant.
+	let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
+	let mut bitmap = rasterize(&image, &space, limits)?;
+	// The context's samples are premultiplied.
+	for px in &mut bitmap.pixels {
+		if px.0[3] != u8::MAX {
+			*px = PremulRgba8(px.0).unpremultiply();
+		}
 	}
+	Some(bitmap)
+}
+
+/// `image` drawn into `space` (RGB) as RGBA8 rows, alpha premultiplied.
+/// `None` when it has no pixels, exceeds `limits` or the context can't be
+/// made.
+fn rasterize(image: &CGImage, space: &CGColorSpace, limits: Limits) -> Option<Bitmap> {
+	let (width, height) = (CGImage::width(Some(image)), CGImage::height(Some(image)));
+	let (w, h) = admit(width, height, limits).ok()?;
 	let mut pixels = vec![Rgba8::TRANSPARENT; width.checked_mul(height)?];
 	let info = CGImageAlphaInfo::PremultipliedLast.0 | CGImageByteOrderInfo::Order32Big.0;
 	// SAFETY: `pixels` holds `height` rows of `width × 4` bytes and outlives
@@ -54,13 +95,41 @@ pub fn subsampled(bytes: &[u8], factor: i32) -> Option<Bitmap> {
 			height,
 			8,
 			width * 4,
-			Some(&space),
+			Some(space),
 			info,
 		)
 	}?;
 	#[expect(clippy::cast_precision_loss, reason = "image sides are far below 2^52")]
 	let bounds = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(width as f64, height as f64));
-	CGContext::draw_image(Some(&context), bounds, Some(&image));
+	CGContext::draw_image(Some(&context), bounds, Some(image));
 	drop(context);
-	Some(Bitmap { width: u32::try_from(width).ok()?, height: u32::try_from(height).ok()?, pixels })
+	Some(Bitmap { width: w, height: h, pixels })
+}
+
+#[cfg(test)]
+mod tests {
+	use super::decode_system;
+	use crate::{Format, Limits};
+
+	/// 32×16 as stored, its left half red and its right half blue, to be
+	/// shown turned 90° clockwise (orientation 6): 16×32, red on top.
+	const TURNED: &[u8] = include_bytes!("turned.heic");
+
+	#[test]
+	fn a_heic_no_codec_here_reads_decodes_upright_through_the_system() {
+		assert_eq!(Format::sniff(TURNED), None, "no codec here reads HEIC");
+		let bitmap = decode_system(TURNED, Limits::NONE).expect("ImageIO reads HEIC");
+		assert_eq!((bitmap.width, bitmap.height), (16, 32));
+		let [r, g, b, a] = bitmap.pixel(8, 4).0;
+		assert!(r > 200 && g < 60 && b < 60 && a == 255, "red on top: {:?}", bitmap.pixel(8, 4));
+		let [r, g, b, a] = bitmap.pixel(8, 27).0;
+		assert!(r < 60 && g < 60 && b > 200 && a == 255, "blue below: {:?}", bitmap.pixel(8, 27));
+	}
+
+	#[test]
+	fn the_system_decode_keeps_to_the_limits_and_refuses_what_is_no_image() {
+		let small = Limits { side: 8, pixels: u64::MAX };
+		assert_eq!(decode_system(TURNED, small), None);
+		assert_eq!(decode_system(b"not a picture", Limits::NONE), None);
+	}
 }

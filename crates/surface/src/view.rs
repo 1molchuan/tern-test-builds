@@ -385,10 +385,10 @@ pub struct Env<'a, A: 'static> {
 	/// asks its `md` images for their pixels again
 	/// ([`kinds::md::arrived`]).
 	pub images_version:    u64,
-	/// The host can attach a picture to the program's prompt (a phone's or
-	/// tablet's photos, pasted as an image to a program that reads pastes,
-	/// as omp does): the dock's composer bar leads with an Attach image
-	/// button ([`sync_attach`], [`Output::Attach`]).
+	/// The host can attach to the program's prompt (a phone's or tablet's
+	/// photos, camera and files; a picture pasted as an image to a program
+	/// that reads pastes, as omp does): the dock's composer bar leads with
+	/// a + button ([`sync_attach`], [`Output::Attach`]).
 	pub attach:            bool,
 }
 
@@ -563,7 +563,8 @@ pub enum Output {
 		items: Vec<MenuItem>,
 	},
 	/// Show the focused field's text menu at viewport (`x`, `y`): a finger
-	/// held still in that `editor` or `input` and lifted. The host offers
+	/// held still in that `editor` or `input` and lifted, or held on the
+	/// dock's composer around it ([`composer_hold`]). The host offers
 	/// Paste, and Cut, Copy and Select All as [`View::accepts`] takes them
 	/// (native editing over a selection, text to select), in place of its
 	/// own context menu.
@@ -632,10 +633,14 @@ pub enum Output {
 		/// resolve); `None`: where the program works.
 		cwd:   Option<String>,
 	},
-	/// Attach a picture to the prompt: the composer bar's Attach image
-	/// ([`Env::attach`]). The host picks one (a phone's photos) and pastes
-	/// it to the program as an image.
-	Attach,
+	/// Attach to the prompt: the composer bar's + ([`Env::attach`]). The
+	/// host offers where from (a phone's photos, its camera, its files)
+	/// in a menu at the button and hands the program what is chosen: a
+	/// picture as a pasted image, a file by its path.
+	Attach {
+		/// The + button, which the host's menu opens from.
+		anchor: NodeId,
+	},
 	/// Interrupt run `id` (its Stop): what it started gets SIGINT, and is
 	/// killed if it does not end soon.
 	Stop(RunId),
@@ -1175,8 +1180,7 @@ pub struct State {
 	/// The program's mark leading the composer bar ([`sync_brand`]), while
 	/// drawn, and the app it was drawn for.
 	brand:                  Option<(NodeId, String)>,
-	/// The composer bar's Attach image button ([`sync_attach`]), while
-	/// drawn.
+	/// The composer bar's + button ([`sync_attach`]), while drawn.
 	attach:                 Option<NodeId>,
 	/// The directory chip in the composer bar ([`sync_place`]), while
 	/// drawn, and the place it shows.
@@ -2365,6 +2369,12 @@ impl View {
 			fault: Fault::None,
 		}));
 		crate::hold::listen(ui, &st, main);
+		let rc = Rc::clone(&st);
+		ui.on(dock, EventKind::PointerDown, move |app: &mut A, ev| {
+			if let Ok(mut st) = rc.try_borrow_mut() {
+				composer_hold(&mut st, app.ui(), ev);
+			}
+		});
 		for el in [main, dock, layer] {
 			let rc = Rc::clone(&st);
 			// A press outside a `web` node's focused page takes the keyboard
@@ -4817,9 +4827,44 @@ fn sync_brand<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	moved
 }
 
-/// Keeps Attach image as a `button.sf-deco.sf-attach` leading the dock's
-/// composer bar (after the program's mark) while the host can attach
-/// pictures ([`Env::attach`]): a tap asks the host for one
+/// The composer's own buttons, whose press is never a paste: +, Send,
+/// Stop and Skip & send.
+const COMPOSER_BUTTONS: &str = concat!(
+	".sf-attach,",
+	"[data-role='omp.composer.send'],",
+	"[data-role='omp.composer.stop'],",
+	"[data-role='omp.composer.skip']",
+);
+
+/// A finger held on the dock's composer outside its focused field (the bar
+/// and its chips, the folded caption, the card around the text): the
+/// composer's, never the pane's context menu, which is no menu for a
+/// thumb. What a finger holds a composer for is Paste: the host is asked
+/// for the field's menu where the finger is ([`Output::FieldMenu`]), as a
+/// hold in the field asks on its lift ([`kinds::editor`]). Held on one of
+/// its buttons ([`COMPOSER_BUTTONS`]), nothing opens.
+fn composer_hold<A: 'static>(st: &mut State, ui: &Ui<A>, ev: &mut Event) {
+	// The finger's own press is still down (an assistive context menu
+	// request has none, and a mouse's secondary button is the pane's).
+	if ev.button != PointerButton::Secondary
+		|| !ui.direct(ev.pointer)
+		|| ui.input().pressed() != Some(PointerButton::Primary)
+		|| ui
+			.closest(ev.target, "[data-composer-part='composer']")
+			.is_none()
+	{
+		return;
+	}
+	ev.prevent();
+	ev.stop();
+	if ui.closest(ev.target, COMPOSER_BUTTONS).is_none() {
+		st.out.push(Output::FieldMenu { x: ev.x, y: ev.y });
+	}
+}
+
+/// Keeps + as a `button.sf-deco.sf-attach` leading the dock's composer bar
+/// (after the program's mark) while the host can attach to the prompt
+/// ([`Env::attach`]): a tap asks the host what to attach
 /// ([`Output::Attach`]). Nowhere without a bar. True when the DOM changed.
 fn sync_attach<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let host = bar_el(cx).filter(|_| cx.env.attach);
@@ -4835,13 +4880,16 @@ fn sync_attach<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		let el = cx.ui.create(Tag::Button);
 		cx.ui.add_class(el, "sf-deco");
 		cx.ui.add_class(el, "sf-attach");
-		cx.ui.add_class(el, "tp-press");
-		cx.ui.set_attr(el, "aria-label", "Attach image");
-		cx.ui.set_attr(el, "title", "Attach image");
-		chips::append_icon(cx.ui, el, Icon::Image);
-		cx.on(el, EventKind::Click, |st, _, ev| {
+		cx.ui.set_attr(el, "aria-label", "Attach");
+		cx.ui.set_attr(el, "title", "Attach");
+		cx.ui.set_attr(el, "aria-haspopup", "menu");
+		chips::append_icon(cx.ui, el, Icon::Plus);
+		// The keys stay in the prompt: its keyboard, and the composer on
+		// it, stay put under the menu.
+		cx.on(el, EventKind::PointerDown, |_, _, ev| ev.keep_focus());
+		cx.on(el, EventKind::Click, move |st, _, ev| {
 			ev.stop();
-			st.out.push(Output::Attach);
+			st.out.push(Output::Attach { anchor: el });
 		});
 		el
 	});

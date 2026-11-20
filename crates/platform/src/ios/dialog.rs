@@ -1,7 +1,9 @@
 //! Dialogs: document pickers (`UIDocumentPickerViewController`) to open
 //! files and folders and to export what the app saves, and alerts
 //! (`UIAlertController`) for message boxes. Each answers with
-//! [`Event::Dialog`] under the id the request returned.
+//! [`Event::Dialog`] under the id the request returned. An open dialog
+//! that picks from the photo library or the camera ([`PickSource`]) is
+//! [`super::photos`]'s or [`super::capture`]'s.
 
 use std::{cell::RefCell, path::PathBuf};
 
@@ -19,7 +21,9 @@ use super::{
 	uikit::{self, UIAlertController, UIDocumentPickerDelegate, UIDocumentPickerViewController},
 	view::StencilView,
 };
-use crate::{Contents, DialogId, DialogResult, Event, MessageBox, OpenDialog, Pick, SaveDialog};
+use crate::{
+	Contents, DialogId, DialogResult, Event, MessageBox, OpenDialog, Pick, PickSource, SaveDialog,
+};
 
 /// What a picker is for.
 enum Purpose {
@@ -159,8 +163,10 @@ pub fn open(
 	controller: &StencilViewController,
 	dialog: &OpenDialog,
 ) -> DialogId {
-	if dialog.photos {
-		return super::photos::open(view, controller, dialog);
+	match dialog.source {
+		PickSource::Files => {},
+		PickSource::Photos => return super::photos::open(view, controller, dialog),
+		PickSource::Camera => return super::capture::open(view, controller, dialog),
 	}
 	let id = DialogId::next();
 	let mtm = view.mtm();

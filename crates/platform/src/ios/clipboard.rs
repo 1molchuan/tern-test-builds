@@ -1,9 +1,22 @@
-//! The general pasteboard (`UIPasteboard`): text, HTML, a PNG or JPEG image,
-//! file URLs and raw flavors of any UTI.
+//! The general pasteboard (`UIPasteboard`): text, HTML, a picture of any
+//! type a codec here or the system reads, file URLs and raw flavors of any
+//! UTI.
+//!
+//! `UIPasteboard`'s own shorthands fall short of what apps copy: `hasImages`
+//! and `image` know PNG, JPEG, GIF and TIFF, not the WebP Safari copies off
+//! a page nor a HEIC, and `string` answers a link's address even where the
+//! link only says where a copied picture came from (Safari's Copy on an
+//! image holds the picture and its address). Pictures are found by their
+//! types' conformance instead ([`is_picture`]), in every item, and a link
+//! beside one is not the pasteboard's text ([`text_of`]).
 
 use std::sync::Arc;
 
-use objc2::{ClassType, msg_send, rc::Retained, runtime::AnyObject};
+use objc2::{
+	ClassType, msg_send,
+	rc::Retained,
+	runtime::{AnyClass, AnyObject},
+};
 use objc2_foundation::{NSArray, NSData, NSDictionary, NSIndexSet, NSString, NSURL};
 
 use super::uikit::UIPasteboard;
@@ -15,8 +28,20 @@ const HTML: &str = "public.html";
 const JPEG: &str = "public.jpeg";
 /// The UTI of PNG images.
 const PNG: &str = "public.png";
+/// The UTI of GIF images.
+const GIF: &str = "com.compuserve.gif";
+/// The UTI of WebP images.
+const WEBP: &str = "org.webmproject.webp";
 /// The UTI of UTF-8 plain text.
 const TEXT: &str = "public.utf8-plain-text";
+/// The UTI every picture's type conforms to.
+const ANY_IMAGE: &str = "public.image";
+/// The UTI every text's type conforms to (plain text, RTF, HTML): a link's
+/// does not.
+const ANY_TEXT: &str = "public.text";
+/// `UIPasteboard`'s archive of the `UIImage` its `image` setter was given,
+/// beside that picture's PNG and JPEG data: no image file itself.
+const UIKIT_IMAGE: &str = "com.apple.uikit.image";
 
 /// The general pasteboard.
 fn general() -> Retained<UIPasteboard> {
@@ -24,28 +49,69 @@ fn general() -> Retained<UIPasteboard> {
 	unsafe { msg_send![UIPasteboard::class(), generalPasteboard] }
 }
 
-/// The pasteboard's plain text.
+/// The pasteboard's plain text ([`text_of`]).
 pub fn text() -> Option<String> {
+	let board = general();
+	text_of(&board, &item_types(&board))
+}
+
+/// The plain text of `board`, whose items have the types `items`: a link
+/// alone reads as its address (`string` answers it), but not beside a
+/// picture and no text, where it only says where the picture came from:
+/// pasted, that pasteboard is the picture.
+fn text_of(board: &UIPasteboard, items: &[Vec<String>]) -> Option<String> {
+	let kinds = || items.iter().flatten();
+	if kinds().any(|kind| is_picture(kind)) && !kinds().any(|kind| conforms(kind, ANY_TEXT)) {
+		return None;
+	}
 	// SAFETY: `string` returns the first item's text, or nil.
-	let text: Option<Retained<NSString>> = unsafe { msg_send![&*general(), string] };
+	let text: Option<Retained<NSString>> = unsafe { msg_send![board, string] };
 	text.map(|text| text.to_string())
 }
 
-/// Whether the pasteboard holds text (`hasStrings`, which reads none of
-/// it, so asking never shows the system's paste prompt).
-pub fn has_text() -> bool {
-	// SAFETY: `hasStrings` returns a `BOOL`.
-	unsafe { msg_send![&*general(), hasStrings] }
+/// Whether the pasteboard holds what Paste takes: text (a link too,
+/// `hasStrings`) or a picture of any type (`hasImages`, and the types it
+/// does not count). Reads none of it, only what the items are, so asking
+/// never shows the system's paste prompt.
+pub fn has_content() -> bool {
+	let board = general();
+	// SAFETY: `hasStrings` and `hasImages` return a `BOOL`.
+	let known = unsafe {
+		let strings: bool = msg_send![&*board, hasStrings];
+		let images: bool = msg_send![&*board, hasImages];
+		strings || images
+	};
+	known
+		|| item_types(&board)
+			.iter()
+			.flatten()
+			.any(|kind| is_picture(kind))
 }
 
-/// Whether the pasteboard holds text or an image (`hasStrings`,
-/// `hasImages`), what Paste takes; reads none of it, as [`has_text`].
-pub fn has_content() -> bool {
-	has_text() || {
-		// SAFETY: `hasImages` returns a `BOOL`.
-		let images: bool = unsafe { msg_send![&*general(), hasImages] };
-		images
+/// Whether type `kind` (a UTI) conforms to type `to`; false for a type the
+/// system does not know.
+fn conforms(kind: &str, to: &str) -> bool {
+	let Some(types) = AnyClass::get(c"UTType") else {
+		return false;
+	};
+	// SAFETY: `typeWithIdentifier:` takes an identifier and answers its
+	// type, or nil when nothing declares it; `conformsToType:` takes a type
+	// and returns a `BOOL`.
+	unsafe {
+		let kind: Option<Retained<AnyObject>> =
+			msg_send![types, typeWithIdentifier: &*NSString::from_str(kind)];
+		let to: Option<Retained<AnyObject>> =
+			msg_send![types, typeWithIdentifier: &*NSString::from_str(to)];
+		match (kind, to) {
+			(Some(kind), Some(to)) => msg_send![&*kind, conformsToType: &*to],
+			_ => false,
+		}
 	}
+}
+
+/// Whether type `kind` (a UTI) holds a picture's data.
+fn is_picture(kind: &str) -> bool {
+	kind != UIKIT_IMAGE && conforms(kind, ANY_IMAGE)
 }
 
 /// Replaces the pasteboard with `text`.
@@ -54,24 +120,21 @@ pub fn set_text(text: &str) {
 	let _: () = unsafe { msg_send![&*general(), setString: &*NSString::from_str(text)] };
 }
 
-/// Every flavor on the pasteboard.
+/// Every flavor on the pasteboard: its text ([`text_of`]), HTML, picture
+/// ([`picture`]) and files.
 pub fn read() -> ClipboardData {
 	let board = general();
-	let data = |uti: &str| -> Option<Retained<NSData>> {
-		// SAFETY: `dataForPasteboardType:` takes a UTI and returns the first
-		// item's data of that type, or nil.
-		unsafe { msg_send![&*board, dataForPasteboardType: &*NSString::from_str(uti)] }
-	};
+	let items = item_types(&board);
+	// SAFETY: `dataForPasteboardType:` takes a UTI and returns the first
+	// item's data of that type, or nil.
+	let html: Option<Retained<NSData>> =
+		unsafe { msg_send![&*board, dataForPasteboardType: &*NSString::from_str(HTML)] };
 	// SAFETY: `URLs` returns the items' URLs, or nil.
 	let urls: Option<Retained<NSArray<NSURL>>> = unsafe { msg_send![&*board, URLs] };
 	ClipboardData {
-		text:   text(),
-		html:   data(HTML).map(|html| String::from_utf8_lossy_owned(html.to_vec())),
-		image:  data(PNG)
-			.and_then(|png| decode(stencil_image::Format::Png, &png.to_vec()))
-			.or_else(|| {
-				data(JPEG).and_then(|jpeg| decode(stencil_image::Format::Jpeg, &jpeg.to_vec()))
-			}),
+		text:   text_of(&board, &items),
+		html:   html.map(|html| String::from_utf8_lossy_owned(html.to_vec())),
+		image:  picture(&board, &items),
 		files:  urls.map_or_default(|urls| {
 			urls
 				.iter()
@@ -81,6 +144,43 @@ pub fn read() -> ClipboardData {
 		}),
 		custom: Vec::new(),
 	}
+}
+
+/// The picture on `board`, whose items have the types `items`: that of the
+/// first item holding one that decodes, read in a type programs take as it
+/// is when the item has one (PNG, JPEG, GIF, WebP: what [`flavors`] hands
+/// out untouched), else in the first picture type it lists.
+fn picture(board: &UIPasteboard, items: &[Vec<String>]) -> Option<Image> {
+	items.iter().enumerate().find_map(|(index, kinds)| {
+		let kind = [PNG, JPEG, GIF, WEBP]
+			.into_iter()
+			.find(|known| kinds.iter().any(|kind| kind == known))
+			.or_else(|| {
+				kinds
+					.iter()
+					.map(String::as_str)
+					.find(|kind| is_picture(kind))
+			})?;
+		decode(&item_data(board, kind, index)?)
+	})
+}
+
+/// The data of type `kind` (a UTI) of `board`'s item `index`.
+fn item_data(board: &UIPasteboard, kind: &str, index: usize) -> Option<Vec<u8>> {
+	let set = NSIndexSet::indexSetWithIndex(index);
+	// SAFETY: `dataForPasteboardType:inItemSet:` takes a UTI and an index
+	// set of existing items and returns their data of that type, or nil.
+	let data: Option<Retained<NSArray<AnyObject>>> = unsafe {
+		msg_send![
+			board,
+			dataForPasteboardType: &*NSString::from_str(kind),
+			inItemSet: &*set
+		]
+	};
+	data
+		.and_then(|data| data.firstObject())
+		.and_then(|data| data.downcast::<NSData>().ok())
+		.map(|data| data.to_vec())
 }
 
 /// Each pasteboard item's types (UTIs), items in order.
@@ -119,22 +219,7 @@ pub fn flavors(types: &[&str]) -> Vec<(String, Vec<u8>)> {
 			if !types.contains(&kind.as_str()) || found.iter().any(|(k, _)| *k == kind) {
 				continue;
 			}
-			let set = NSIndexSet::indexSetWithIndex(index);
-			// SAFETY: `dataForPasteboardType:inItemSet:` takes a UTI and an
-			// index set of existing items and returns their data of that
-			// type, or nil.
-			let data: Option<Retained<NSArray<AnyObject>>> = unsafe {
-				msg_send![
-					&*board,
-					dataForPasteboardType: &*NSString::from_str(&kind),
-					inItemSet: &*set
-				]
-			};
-			let bytes = data
-				.and_then(|data| data.firstObject())
-				.and_then(|data| data.downcast::<NSData>().ok())
-				.map(|data| data.to_vec());
-			if let Some(bytes) = bytes {
+			if let Some(bytes) = item_data(&board, &kind, index) {
 				found.push((kind, bytes));
 			}
 		}
@@ -182,12 +267,18 @@ pub fn write(data: &ClipboardData) {
 	let _: () = unsafe { msg_send![&*general(), setItems: &*items] };
 }
 
-/// The size and straight-alpha pixels of `bytes` in `format` as an image
-/// at scale 1.
-fn decode(format: stencil_image::Format, bytes: &[u8]) -> Option<Image> {
-	let image = stencil_image::decode(format, bytes, stencil_image::Limits::NONE)
-		.inspect_err(|e| tracing::debug!(error = %e, "cannot decode the pasteboard image"))
-		.ok()?;
+/// The picture `bytes` hold as an image at scale 1, upright with straight
+/// alpha: through the codec for its format, else (a HEIC, which none here
+/// reads) through the system's.
+fn decode(bytes: &[u8]) -> Option<Image> {
+	let limits = stencil_image::Limits::NONE;
+	let image = stencil_image::Format::sniff(bytes)
+		.and_then(|format| {
+			stencil_image::decode(format, bytes, limits)
+				.inspect_err(|e| tracing::debug!(error = %e, "cannot decode the pasteboard image"))
+				.ok()
+		})
+		.or_else(|| stencil_image::decode_system(bytes, limits))?;
 	Some(Image {
 		width:    image.width,
 		height:   image.height,

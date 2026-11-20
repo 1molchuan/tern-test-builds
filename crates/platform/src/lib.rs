@@ -414,7 +414,7 @@ pub use associations::{
 };
 pub use dialog::{
 	Contents, DialogId, DialogResponse, DialogResult, FileFilter, MessageBox, MessageKind,
-	OpenDialog, Pick, SaveDialog,
+	OpenDialog, Pick, PickSource, SaveDialog,
 };
 #[cfg(feature = "global-input")]
 pub use global_input::GlobalInput;

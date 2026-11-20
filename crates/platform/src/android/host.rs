@@ -22,7 +22,8 @@ use crate::Tray;
 use crate::{
 	Accelerator, Backdrop, ClipboardData, Contents, Cursor, DialogId, DialogResult, Display, DropOp,
 	Event, HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake, Menu, MessageBox,
-	OpenDialog, Point, Progress, Rect, Rect64, SaveDialog, Size, TextFieldFrame, TextInput,
+	OpenDialog, Pick, PickSource, Point, Progress, Rect, Rect64, SaveDialog, Size, TextFieldFrame,
+	TextInput,
 	menu::{self, Target},
 };
 #[cfg(feature = "notifications")]
@@ -368,7 +369,8 @@ impl Host {
 	}
 
 	/// The first Android clipboard item's coerced text. An empty string is
-	/// distinct from an absent clip; unavailable or denied reads return `None`.
+	/// distinct from an absent clip; unavailable or denied reads return
+	/// `None`, as does an item that is only a copied picture.
 	pub fn clipboard_text(&self) -> Option<String> {
 		super::clipboard::text(&self.state.activity)
 	}
@@ -378,8 +380,10 @@ impl Host {
 		super::clipboard::set_text(&self.state.activity, text);
 	}
 
-	/// The first Android clipboard item's text and HTML. Images, files and
-	/// arbitrary provider-backed formats are not transferred.
+	/// The first Android clipboard item's text and HTML, and the first
+	/// copied picture among the items (a `content://` URI of an image type)
+	/// decoded as the image; an item that is only a picture has no text.
+	/// Other files and arbitrary provider-backed formats are not transferred.
 	pub fn clipboard(&self) -> ClipboardData {
 		super::clipboard::read(&self.state.activity)
 	}
@@ -390,7 +394,9 @@ impl Host {
 	}
 
 	/// Requested, advertised `text/plain` and `text/html` values as UTF-8,
-	/// in clipboard MIME order. Unsupported or unreadable values are omitted.
+	/// and the copied picture's bytes as they were copied under its own type
+	/// (`image/png`, `image/jpeg`, `image/gif` or `image/webp`), in clipboard
+	/// MIME order. Unsupported or unreadable values are omitted.
 	pub fn clipboard_flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
 		super::clipboard::flavors(&self.state.activity, types)
 	}
@@ -495,17 +501,22 @@ impl Host {
 	/// No-op: the window takes no system drops.
 	pub const fn set_drop_operation(&mut self, _op: Option<DropOp>) {}
 
-	/// Asking for [`OpenDialog::photos`], opens the system's photo picker,
-	/// answering with the chosen pictures' contents as blobs (`photos`);
-	/// otherwise answers [`DialogResult::Open`] with nothing at once: the
-	/// system file picker is not reached yet.
+	/// Opens the system picker of the dialog's [`source`](OpenDialog::source)
+	/// (`picker`), answering with what was chosen as blobs, never paths: the
+	/// photo picker's pictures, the one picture the system's camera app took
+	/// (a JPEG, upright), or the document picker's files as they are, of the
+	/// types `filters` name when each extension has a MIME type. Opening
+	/// another answers one still open with nothing. Picking directories
+	/// ([`Pick::Directories`] from [`PickSource::Files`]) answers
+	/// [`DialogResult::Open`] with nothing at once: the system's folder
+	/// picker is not reached yet.
 	pub fn open_dialog(&mut self, dialog: &OpenDialog) -> DialogId {
-		if dialog.photos {
-			let id = DialogId::next();
-			super::photos::pick(&self.state.activity, id, dialog.multiple);
-			return id;
+		if dialog.source == PickSource::Files && dialog.pick == Pick::Directories {
+			return self.answer(DialogResult::Open { files: Vec::new(), blobs: Vec::new() });
 		}
-		self.answer(DialogResult::Open { files: Vec::new(), blobs: Vec::new() })
+		let id = DialogId::next();
+		super::picker::open(&self.state.activity, id, dialog);
+		id
 	}
 
 	/// Answers [`DialogResult::Save`] with `None` at once.

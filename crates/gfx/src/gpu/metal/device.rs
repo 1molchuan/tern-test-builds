@@ -173,7 +173,9 @@ impl Device {
 			let queue = raw
 				.newCommandQueueWithMaxCommandBufferCount(MAX_COMMAND_BUFFERS)
 				.ok_or_else(|| Error::Device(format!("{}: no command queue", raw.name())))?;
-			let unified = raw.hasUnifiedMemory();
+			// Only macOS has managed storage: the iOS simulator's device,
+			// which says it has no unified memory, takes shared buffers too.
+			let unified = raw.hasUnifiedMemory() || cfg!(not(target_os = "macos"));
 			let memoryless = family(&raw, MTLGPUFamily::Apple1);
 			let msl = pipeline::newest_msl(&raw);
 			let archive = Archive::open(&raw, msl);

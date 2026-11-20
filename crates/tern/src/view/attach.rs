@@ -1,18 +1,36 @@
-//! Attaching a picture to a chat's prompt: the phone composer's Attach image
+//! Attaching to a chat's prompt: the + of a touch client's composer
 //! ([`stencil_surface::Output::Attach`]).
 //!
-//! The picture comes from the photo library on iOS and Android (the system's
-//! photo picker, [`OpenDialog::photos`]), from a file picker elsewhere, and
-//! goes to the pane's program as a pasted image ([`Tern::paste_into`] with
-//! the picture alone as a flavor): a program that reads pastes itself (mode
-//! 5522, as omp does) attaches it to the prompt, wherever it runs, as it
-//! would a screenshot pasted on its own machine. The composer offers it only
-//! to such a program ([`super::surface::attaches`]).
+//! Its menu ([`menu`]) offers the photo library, the camera and the file
+//! picker ([`PickSource`]; elsewhere than iOS and Android each is the file
+//! picker). A picture goes to the pane's program as a pasted image
+//! ([`Tern::paste_into`] with the picture alone as a flavor): a program
+//! that reads pastes itself (mode 5522, as omp does) attaches it to the
+//! prompt, wherever it runs, as it would a screenshot pasted on its own
+//! machine. Any other file goes as a dropped one does: copied to the
+//! pane's host first when that is another machine ([`super::upload`]), then
+//! pasted by its path, which omp attaches. Once a picker is gone the prompt
+//! has the keys again, to type on or to send. The composer offers the +
+//! only to a program that reads pastes ([`super::surface::attaches`]).
+//!
+//! A browser's own chooser already offers the three: on the web client
+//! the + opens it at once, for pictures.
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::{fs::File, io::Read as _, path::Path};
+use std::{io, path::PathBuf};
 
 use stencil_kit::ToastLevel;
-use stencil_system::{DialogResult, FileFilter, OpenDialog};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_kit::{Menu, MenuItem};
+use stencil_system::{DialogResult, FileFilter, OpenDialog, PickSource};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_tern_icons::Icon;
+use stencil_ui::{Blob, NodeId};
 
-use super::{Tern, touch::Haptic};
+use super::{Tern, menus, touch::Haptic};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::session::hosts;
 
 /// The pictures a program reading pastes takes, by the type it reads them
 /// as: omp reads PNG, JPEG, GIF and WebP.
@@ -23,72 +41,171 @@ const TYPES: [(stencil_image::Format, &str, &[&str]); 4] = [
 	(stencil_image::Format::Webp, "image/webp", &["webp"]),
 ];
 
-/// Asks for a picture to attach to pane `pane`'s prompt: the photo library
-/// where the device has one, else a file picker for the types programs
-/// read ([`TYPES`]).
-pub fn attach(app: &mut Tern, pane: u64) {
-	let dialog = OpenDialog {
-		title: Some(String::from("Attach image")),
-		button: Some(String::from("Attach")),
-		photos: true,
-		filters: vec![FileFilter {
-			name:       String::from("Images"),
-			extensions: TYPES
-				.iter()
-				.flat_map(|(_, _, exts)| exts.iter().map(|&e| String::from(e)))
-				.collect(),
-		}],
-		..OpenDialog::default()
+/// What a picker's choice that is no picture programs read is told.
+const NO_PICTURE: &str = "Only PNG, JPEG, GIF and WebP pictures can be attached";
+
+/// Opens the + menu of pane `pane`'s composer over its button `anchor`
+/// (which toggles it): Photo Library, Take Photo and Choose Files, each
+/// asking its picker for what to attach ([`pick`]).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn menu(app: &mut Tern, pane: u64, anchor: NodeId) {
+	let item = |label: &str, icon: Icon, source: PickSource| {
+		MenuItem::new(label)
+			.lead(icon)
+			.on_click(move |app: &mut Tern| pick(app, pane, source))
 	};
-	app.system
-		.open_dialog_then(dialog, move |app: &mut Tern, result| picked(app, pane, &result));
+	// Its rows are a thumb's (`.tn-attach-menu`, phone.css).
+	let menu = Menu::default().class("tn-attach-menu").items([
+		item("Photo Library", Icon::Image, PickSource::Photos),
+		item("Take Photo", Icon::Camera, PickSource::Camera),
+		item("Choose Files", Icon::Folder, PickSource::Files),
+	]);
+	if menus::toggle_above(app, anchor, menu).is_some() {
+		super::touch::haptic(app, Haptic::Light);
+	}
 }
 
-/// The picker's answer: the first picture chosen goes to pane `pane` as a
-/// pasted image; one of a type programs don't read says so instead.
-fn picked(app: &mut Tern, pane: u64, result: &DialogResult) {
-	let DialogResult::Open { files, blobs } = result else {
+/// Asks the browser's chooser for a picture to attach to pane `pane`'s
+/// prompt: it offers the photo library, the camera and files itself.
+#[cfg(target_arch = "wasm32")]
+pub fn menu(app: &mut Tern, pane: u64, _anchor: NodeId) {
+	pick(app, pane, PickSource::Photos);
+}
+
+/// Asks `source`'s picker for what to attach to pane `pane`'s prompt: one
+/// picture from the photo library or the camera, any files from the file
+/// picker.
+fn pick(app: &mut Tern, pane: u64, source: PickSource) {
+	let pictures = || FileFilter {
+		name:       String::from("Images"),
+		extensions: TYPES
+			.iter()
+			.flat_map(|(_, _, exts)| exts.iter().map(|&e| String::from(e)))
+			.collect(),
+	};
+	let dialog = match source {
+		PickSource::Files => OpenDialog {
+			title: Some(String::from("Attach files")),
+			button: Some(String::from("Attach")),
+			multiple: true,
+			source,
+			..OpenDialog::default()
+		},
+		PickSource::Photos | PickSource::Camera => OpenDialog {
+			title: Some(String::from("Attach image")),
+			button: Some(String::from("Attach")),
+			filters: vec![pictures()],
+			source,
+			..OpenDialog::default()
+		},
+	};
+	app.system
+		.open_dialog_then(dialog, move |app: &mut Tern, result| {
+			picked(app, pane, source, &result);
+			// The + is the prompt's: whatever the picker answered, the prompt
+			// has the keys once it is gone (the tap that opened it let go of
+			// them, and the picker took the keyboard), to type on or to send.
+			menus::retype(app);
+		});
+}
+
+/// The picker's answer. One picture alone goes to pane `pane` as a pasted
+/// image; anything else the file picker answered goes as files
+/// ([`files`]), and the photo library's or the camera's says it is no
+/// picture programs read.
+fn picked(app: &mut Tern, pane: u64, source: PickSource, result: &DialogResult) {
+	let DialogResult::Open { files: paths, blobs } = result else {
 		return;
 	};
-	// The picture's name and bytes, or its name and why it couldn't be read.
-	let chosen: Result<(String, Vec<u8>), (String, String)> = match (blobs.first(), files.first()) {
-		(Some(blob), _) => Ok((blob.name.clone(), blob.bytes.to_vec())),
-		#[cfg(not(target_arch = "wasm32"))]
-		(None, Some(path)) => {
-			let name = path
-				.file_name()
-				.map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
-			std::fs::read(path)
-				.map(|bytes| (name.clone(), bytes))
-				.map_err(|error| (name, error.to_string()))
+	// One item alone: its name, and its type and bytes when it is a picture.
+	let one: Option<(String, io::Result<Option<(&str, Vec<u8>)>>)> =
+		match (blobs.as_slice(), paths.as_slice()) {
+			// Canceled.
+			([], []) => return,
+			([blob], []) => {
+				let picture = mime_of(&blob.bytes).map(|mime| (mime, blob.bytes.to_vec()));
+				Some((blob.name.clone(), Ok(picture)))
+			},
+			#[cfg(not(target_arch = "wasm32"))]
+			([], [path]) => Some((super::upload::name_of(path), picture_at(path))),
+			_ => None,
+		};
+	match one {
+		Some((_, Ok(Some((mime, bytes))))) => {
+			tracing::debug!(pane, mime, bytes = bytes.len(), "picture attached");
+			app.paste_into(pane, "", vec![(String::from(mime), bytes)]);
+			super::touch::haptic(app, Haptic::Success);
 		},
-		// Canceled.
-		_ => return,
+		Some((name, Err(why))) => failed(app, &name, &why.to_string()),
+		Some((name, Ok(None))) if source != PickSource::Files => failed(app, &name, NO_PICTURE),
+		_ => files(app, pane, paths, blobs),
+	}
+}
+
+/// Hands the chosen files to pane `pane` as a drop does: those with a path
+/// here through the pane's paste ([`super::window::paste_files`], which
+/// copies them to another machine's pane first), those a picker handed
+/// over whole (Android's documents) copied to the pane's host and pasted
+/// by their paths there.
+#[cfg(not(target_arch = "wasm32"))]
+fn files(app: &mut Tern, pane: u64, paths: &[PathBuf], blobs: &[Blob]) {
+	if !paths.is_empty() {
+		super::window::paste_files(app, pane, paths.to_vec());
+	}
+	let Some(first) = blobs.first() else {
+		return;
 	};
-	let failed = |app: &mut Tern, name: &str, why: &str| {
-		stencil_kit::toast_level(
-			&mut app.ui,
-			ToastLevel::Error,
-			&format!("Couldn't attach {name}"),
-			why,
-		);
-		super::touch::haptic(app, Haptic::Error);
-	};
-	let (name, bytes) = match chosen {
-		Ok(chosen) => chosen,
-		Err((name, why)) => return failed(app, &name, &why),
-	};
+	let host = hosts::host_of(pane);
+	if hosts::on_this_machine(host) {
+		failed(app, &first.name, "It has no path on this machine to attach it by");
+		return;
+	}
+	let target = super::upload::Target::Pane { pane, paste: true };
+	super::upload::start_blobs(app, host, blobs.to_vec(), target);
+}
+
+/// The web client attaches pictures alone: a browser's files have no path,
+/// and its host takes none of them.
+#[cfg(target_arch = "wasm32")]
+fn files(app: &mut Tern, _pane: u64, _: &[PathBuf], blobs: &[Blob]) {
+	if let Some(first) = blobs.first() {
+		failed(app, &first.name, NO_PICTURE);
+	}
+}
+
+/// Says `name` couldn't be attached, and `why`.
+fn failed(app: &mut Tern, name: &str, why: &str) {
+	stencil_kit::toast_level(
+		&mut app.ui,
+		ToastLevel::Error,
+		&format!("Couldn't attach {name}"),
+		why,
+	);
+	super::touch::haptic(app, Haptic::Error);
+}
+
+/// The picture in the file at `path`, as [`mime_of`] its first bytes tell
+/// (its type and bytes); `None` for any other file, which is not read
+/// further.
+///
+/// # Errors
+/// The file can't be opened or read.
+#[cfg(not(target_arch = "wasm32"))]
+fn picture_at(path: &Path) -> io::Result<Option<(&'static str, Vec<u8>)>> {
+	let mut file = File::open(path)?;
+	let mut bytes = Vec::new();
+	// Enough for every type's signature.
+	file.by_ref().take(16).read_to_end(&mut bytes)?;
 	let Some(mime) = mime_of(&bytes) else {
-		return failed(app, &name, "Only PNG, JPEG, GIF and WebP pictures can be attached");
+		return Ok(None);
 	};
-	tracing::debug!(pane, mime, bytes = bytes.len(), "picture attached");
-	app.paste_into(pane, "", vec![(String::from(mime), bytes)]);
-	super::touch::haptic(app, Haptic::Success);
+	file.read_to_end(&mut bytes)?;
+	Ok(Some((mime, bytes)))
 }
 
 /// The type a program reads `bytes` as ([`TYPES`]), by its contents; `None`
 /// for any other picture or file.
-fn mime_of(bytes: &[u8]) -> Option<&'static str> {
+pub(super) fn mime_of(bytes: &[u8]) -> Option<&'static str> {
 	let format = stencil_image::Format::sniff(bytes)?;
 	TYPES
 		.iter()
@@ -98,7 +215,7 @@ fn mime_of(bytes: &[u8]) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-	use super::mime_of;
+	use super::{mime_of, picture_at};
 
 	#[test]
 	fn pictures_go_by_their_contents_and_others_are_refused() {
@@ -110,5 +227,21 @@ mod tests {
 		assert_eq!(mime_of(b"GIF89a\x01\x00\x01\x00"), Some("image/gif"));
 		assert_eq!(mime_of(b"BM\x3a\0\0\0\0\0\0\0\x36\0\0\0"), None, "a BMP isn't read");
 		assert_eq!(mime_of(b"not a picture"), None);
+	}
+
+	/// A chosen file is a picture by its first bytes, whatever it is named,
+	/// and read whole only then.
+	#[test]
+	fn a_chosen_file_is_a_picture_by_its_first_bytes() {
+		let dir = tempfile::tempdir().expect("a temporary directory");
+		let mut png = Vec::new();
+		stencil_image::encode_png(2, 2, &[stencil_color::Rgba8::new(9, 8, 7, 255); 4], &mut png)
+			.expect("a PNG");
+		let (shot, notes) = (dir.path().join("shot.bin"), dir.path().join("notes.png"));
+		std::fs::write(&shot, &png).unwrap();
+		std::fs::write(&notes, b"plain notes, long enough to pass any signature").unwrap();
+		assert_eq!(picture_at(&shot).unwrap(), Some(("image/png", png)));
+		assert_eq!(picture_at(&notes).unwrap(), None, "a text named .png is a file");
+		assert!(picture_at(&dir.path().join("gone")).is_err());
 	}
 }

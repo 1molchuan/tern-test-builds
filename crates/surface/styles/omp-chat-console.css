@@ -1480,6 +1480,26 @@
 	width: 13px;
 	height: 13px;
 }
+/* + is a cell of the strip, as the chips are */
+.sf-chat-console .sf-attach {
+	width: 32px;
+	height: auto;
+	border-radius: 0;
+	background: none;
+	box-shadow: inset -1px 0 0 var(--l1);
+	color: var(--t3);
+}
+.sf-chat-console .sf-attach:hover {
+	background: var(--l1);
+	color: var(--t1);
+}
+.sf-chat-console .sf-attach:active {
+	scale: none;
+}
+.sf-chat-console .sf-attach .ico {
+	width: 13px;
+	height: 13px;
+}
 .sf-chat-console .sf-row:is([data-role='omp.composer.model'], [data-role='omp.composer.effort']) {
 	height: auto;
 	gap: 6px;

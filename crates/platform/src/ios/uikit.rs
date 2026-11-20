@@ -178,6 +178,9 @@ unsafe extern "C" {
 	/// The keyboard's end frame (an `NSValue` of a `CGRect` in screen
 	/// coordinates) in that notification.
 	pub static UIKeyboardFrameEndUserInfoKey: &'static NSString;
+	/// The picture taken (a `UIImage`) in what a `UIImagePickerController`
+	/// tells its delegate.
+	pub static UIImagePickerControllerOriginalImage: &'static NSString;
 	/// The `UIBackgroundTaskIdentifier` of no task: what
 	/// `beginBackgroundTaskWithName:expirationHandler:` returns when the app
 	/// may not run in the background.

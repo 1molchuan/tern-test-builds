@@ -167,14 +167,15 @@ impl fmt::Debug for Archive {
 impl Archive {
 	/// The archive of `device` for pipelines in MSL `msl`, from the file the
 	/// last launch wrote where Metal takes it, else empty; `None` when the
-	/// app named no folder or Metal has no archives (before macOS 11 and
-	/// iOS 14).
+	/// app named no folder, Metal has no archives (before macOS 11 and
+	/// iOS 14) or the device is the iOS simulator's, whose Metal aborts
+	/// writing one.
 	pub(super) fn open(
 		device: &ProtocolObject<dyn MTLDevice>,
 		msl: MTLLanguageVersion,
 	) -> Option<Arc<Self>> {
 		let dir = cache::dir()?;
-		if !available!(macos = 11.0, ios = 14.0) {
+		if cfg!(target_abi = "sim") || !available!(macos = 11.0, ios = 14.0) {
 			return None;
 		}
 		let _span = tracing::debug_span!("metal_binary_archive_load").entered();

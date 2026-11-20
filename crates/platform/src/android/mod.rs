@@ -32,7 +32,8 @@
 //! declines them (a lift, vertical movement, a second finger, a brief rest
 //! that makes it a press, long presses included), then replayed
 //! with their original times; the system taking Back drops them. The system
-//! clipboard carries text and HTML through `ClipboardManager`, and haptics
+//! clipboard carries text, HTML and a copied picture through
+//! `ClipboardManager` (`clipboard`), and haptics
 //! play through `View.performHapticFeedback` (`haptics`). Notifications are
 //! `NotificationManager`'s, posted by the activity's Java side, whose taps
 //! and buttons come back as clicks (`notify`). What a remote host pushes
@@ -41,8 +42,10 @@
 //! host's live activity is an ongoing notification, a Live Update on
 //! Android 16, which the app and that service both keep (`live`). The
 //! activity's resume, pause and stop are the app's phases ([`AppPhase`]).
-//! There is no native menu sheet, dialog, web view or accessibility adapter
-//! yet. The back camera streams through camera2 (`crate::camera`).
+//! An open dialog is the system's photo picker, camera app or document
+//! picker, answered with contents instead of paths (`picker`). There is no
+//! native menu sheet, save dialog, message box, web view or accessibility
+//! adapter yet. The back camera streams through camera2 (`crate::camera`).
 
 #[cfg(feature = "associations")]
 pub mod associations;
@@ -64,7 +67,7 @@ mod input;
 mod live;
 #[cfg(feature = "notifications")]
 mod notify;
-mod photos;
+mod picker;
 #[cfg(feature = "notifications")]
 mod push;
 #[cfg(feature = "secrets")]
@@ -211,8 +214,8 @@ pub(crate) struct State {
 	edge_touch:    RefCell<Option<input::EdgeTouch>>,
 	/// The Java input connection and its ordered edits.
 	ime:           ime::Ime,
-	/// The photo picker's answers, as Java reports them.
-	photos:        photos::Photos,
+	/// The system pickers' answers, as Java reports them.
+	picker:        picker::Picker,
 	/// The clicks on the app's notifications, as Java reports them.
 	#[cfg(feature = "notifications")]
 	clicks:        notify::Clicks,
@@ -248,7 +251,7 @@ impl State {
 	fn new(activity: AndroidApp) -> Self {
 		Self {
 			ime: ime::Ime::new(&activity).expect("initialize Android's input connection"),
-			photos: photos::Photos::new(&activity).expect("take Android's picked photos"),
+			picker: picker::Picker::new(&activity).expect("take Android's picker answers"),
 			#[cfg(feature = "notifications")]
 			clicks: notify::Clicks::new(&activity).expect("take Android's notification clicks"),
 			#[cfg(feature = "notifications")]
@@ -453,7 +456,7 @@ impl Looper {
 		self.release_edge();
 		self.text_input();
 		self.open_urls();
-		self.picked_photos();
+		self.picked();
 		#[cfg(feature = "notifications")]
 		self.notification_clicks();
 		#[cfg(feature = "notifications")]
@@ -781,9 +784,9 @@ impl Looper {
 		}
 	}
 
-	/// Answers the photo picker's requests with the pictures chosen.
-	fn picked_photos(&mut self) {
-		while let Some((id, blobs)) = self.state.photos.next() {
+	/// Answers the system pickers' requests with what was picked.
+	fn picked(&mut self) {
+		while let Some((id, blobs)) = self.state.picker.next() {
 			let result = DialogResult::Open { files: Vec::new(), blobs };
 			self.dispatch(Event::Dialog { id, result });
 		}

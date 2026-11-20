@@ -12,7 +12,7 @@
 //! first frame never waits for a shell's output or its scrollback.
 
 use stencil_platform::{
-	AccelMods, Accelerator, Action, Backdrop, Chrome, EditCommand, Event, Host, Material, Menu,
+	AccelMods, Accelerator, Action, Backdrop, Chrome, EditCommand, Event, Host, Key, Material, Menu,
 	Role, Size, Submenu, SubmenuKind, WindowOptions,
 };
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -20,14 +20,14 @@ use stencil_platform::{Display, Point, Rect};
 use stencil_system::{Call, HasSystem, System, SystemEvent};
 use stencil_termview::Keyboard;
 use stencil_thread::Wake;
-use stencil_ui::{InputEvent, Modifiers, Preferences, Ui};
+use stencil_ui::{InputEvent, Modifiers, Preferences, Ui, input::EditMenu};
 use stencil_webview::{WebCalls, WebReport};
 use stencil_window::{Doc, GpuPolicy, Menus, RenderOptions};
 
 use super::{
 	Tern,
 	commands::Command,
-	palette, peek, stage, tabbar,
+	menus, palette, peek, stage, tabbar,
 	windows::Quit,
 	woken::{Source, Sources, Woken},
 };
@@ -404,7 +404,7 @@ fn paste(app: &mut Tern, to: super::Paste, clipboard: &dyn stencil_window::Clipb
 		.is_some_and(|n| super::keys::is_field(app, n) || app.ui.edit_context(n).is_some());
 	let to = if field { super::Paste::Text } else { to };
 	if let (super::Paste::Text, Some(pane)) = (to, super::composer::focused_grid(app)) {
-		paste_pane(app, pane, clipboard.data());
+		paste_pane(app, pane, pane_data(clipboard));
 		app.render();
 		return;
 	}
@@ -437,10 +437,54 @@ fn paste(app: &mut Tern, to: super::Paste, clipboard: &dyn stencil_window::Clipb
 				return;
 			}
 			if let Some(pane) = app.session.focus_id() {
-				paste_pane(app, pane, clipboard.data());
+				paste_pane(app, pane, pane_data(clipboard));
 			}
 		},
 	}
+	app.render();
+}
+
+/// The clipboard flavors holding a picture in a type programs read as it
+/// is (PNG, JPEG, GIF, WebP), by each host's name for them: a UTI on Apple
+/// hosts, a MIME type on Linux, Android and the web.
+const COPIED_PICTURES: [&str; 8] = [
+	"public.png",
+	"public.jpeg",
+	"com.compuserve.gif",
+	"org.webmproject.webp",
+	"image/png",
+	"image/jpeg",
+	"image/gif",
+	"image/webp",
+];
+
+/// A copied PNG over this many bytes gives way to the JPEG beside it: a
+/// photo an app copied as a bitmap, which the system offers both ways.
+const BIG_PNG: usize = 4 << 20;
+
+/// The quality of the JPEG a photo copied in no type programs read is
+/// encoded as.
+const JPEG_QUALITY: u8 = 90;
+
+/// The clipboard's standard flavors, with its picture as it was copied
+/// beside them ([`COPIED_PICTURES`], as `custom`): what a pane's paste
+/// hands on ([`paste_pane`]).
+fn pane_data(clipboard: &dyn stencil_window::Clipboard) -> stencil_window::ClipboardData {
+	let mut data = clipboard.data();
+	// A copied file's icon is not a pasted image.
+	if data.files.is_empty() {
+		data.custom = clipboard.flavors(&COPIED_PICTURES);
+	}
+	data
+}
+
+/// Pastes `files` (on this machine) into terminal pane `pane` as a drop
+/// hands them over ([`paste_pane`]): what a file picker answers with
+/// ([`super::attach`]).
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn paste_files(app: &mut Tern, pane: u64, files: Vec<std::path::PathBuf>) {
+	let data = stencil_window::ClipboardData { files, ..Default::default() };
+	paste_pane(app, pane, data);
 	app.render();
 }
 
@@ -451,10 +495,12 @@ fn paste(app: &mut Tern, to: super::Paste, clipboard: &dyn stencil_window::Clipb
 /// clipboard's image, HTML and files ([`flavors`]); with HTML (styled text,
 /// images inside) the paste is its to read even over the composer's
 /// selection, which goes first (omp turns HTML into Markdown and
-/// attachments). Without text or files, a
-/// program here gets an empty paste it can answer by reading the clipboard
-/// (omp attaches the image); another machine's can't read this clipboard,
-/// so its host gets the image to save there and pastes its path instead
+/// attachments). It gets the picture as it was copied where that is a type
+/// programs read, not decoded and written out again ([`picture`]). Without
+/// text or files, a program here that reads no pastes gets an empty paste
+/// it can answer by reading the clipboard; another machine's can't read
+/// this clipboard, so its host gets the image as a PNG to save there and
+/// pastes its path instead
 /// ([`Request::Paste`](crate::daemon::wire::Request::Paste)). Files pasted
 /// into another machine's pane are copied there first and pasted as their
 /// copies' paths ([`super::upload`]).
@@ -486,26 +532,39 @@ fn paste_pane(app: &mut Tern, pane: u64, data: stencil_window::ClipboardData) {
 		return;
 	}
 	let elsewhere = !hosts::on_this_machine(hosts::host_of(pane));
-	let flavors = if reads || (elsewhere && text.is_none()) {
-		flavors(data)
+	let flavors = if reads {
+		flavors(data, PictureAs::Copied)
+	} else if elsewhere && text.is_none() {
+		flavors(data, PictureAs::Png)
 	} else {
 		Vec::new()
 	};
 	super::ask::paste(app, pane, text.as_deref().unwrap_or_default(), flavors);
 }
 
+/// How a paste hands a picture on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PictureAs {
+	/// As it was copied where that is a type programs read, else encoded
+	/// anew ([`picture`]): for a program that reads pastes.
+	Copied,
+	/// As a PNG: what the host of a program that reads none saves for it
+	/// (`daemon::server::paste`).
+	Png,
+}
+
 /// The flavors of clipboard `data` beside its text a paste event offers
-/// (MIME type, bytes): its image as `image/png`, its HTML as `text/html`,
-/// its files as `text/uri-list`.
-fn flavors(data: stencil_window::ClipboardData) -> Vec<(String, Vec<u8>)> {
+/// (MIME type, bytes): its picture handed on as `picture` says (`custom`
+/// holds it as it was copied, [`pane_data`]), its HTML as `text/html`, its
+/// files as `text/uri-list`.
+fn flavors(data: stencil_window::ClipboardData, picture: PictureAs) -> Vec<(String, Vec<u8>)> {
 	let mut out = Vec::new();
 	// A copied file's icon is not a pasted image.
-	if let Some(image) = data.image.filter(|_| data.files.is_empty()) {
-		let mut png = Vec::new();
-		match stencil_image::encode_png(image.width, image.height, &image.pixels, &mut png) {
-			Ok(()) => out.push((String::from("image/png"), png)),
-			Err(error) => tracing::warn!(%error, "the pasted image did not encode"),
-		}
+	if data.files.is_empty() {
+		out.extend(match picture {
+			PictureAs::Copied => self::picture(data.custom, data.image.as_ref()),
+			PictureAs::Png => data.image.as_ref().and_then(|image| encoded(image, false)),
+		});
 	}
 	if let Some(html) = data.html.filter(|_| data.files.is_empty()) {
 		out.push((String::from("text/html"), html.into_bytes()));
@@ -523,6 +582,126 @@ fn flavors(data: stencil_window::ClipboardData) -> Vec<(String, Vec<u8>)> {
 		out.push((String::from("text/uri-list"), list.into_bytes()));
 	}
 	out
+}
+
+/// The clipboard's picture as a program reading pastes takes it (MIME
+/// type, bytes): as it was copied when `copied` (the clipboard's flavors of
+/// [`COPIED_PICTURES`], in its order) holds it in a type programs read,
+/// told by its bytes: the first of them, or the JPEG beside a PNG over
+/// [`BIG_PNG`]. Else `decoded` encoded anew, a big one compactly
+/// ([`encoded`]). A photo decoded and written out as a PNG is ten times its
+/// JPEG, minutes of a phone's uplink.
+fn picture(
+	copied: Vec<(String, Vec<u8>)>,
+	decoded: Option<&stencil_window::Image>,
+) -> Option<(String, Vec<u8>)> {
+	let mut copied: Vec<(&str, Vec<u8>)> = copied
+		.into_iter()
+		.filter_map(|(_, bytes)| Some((super::attach::mime_of(&bytes)?, bytes)))
+		.collect();
+	let Some((first, bytes)) = copied.first() else {
+		return encoded(decoded?, true);
+	};
+	let jpeg = (*first == "image/png" && bytes.len() > BIG_PNG)
+		.then(|| copied.iter().position(|(mime, _)| *mime == "image/jpeg"))
+		.flatten();
+	let (mime, bytes) = copied.swap_remove(jpeg.unwrap_or(0));
+	Some((mime.to_owned(), bytes))
+}
+
+/// `image` encoded for a paste (MIME type, bytes): as a PNG, every pixel
+/// as it is. With `compact`, a PNG over [`BIG_PNG`] (a photo) gives way to
+/// a JPEG, as one copied does ([`picture`]), unless the image has
+/// transparency to lose. `None`, logged, when it does not encode.
+fn encoded(image: &stencil_window::Image, compact: bool) -> Option<(String, Vec<u8>)> {
+	let (width, height) = (image.width, image.height);
+	let pixels = image.pixels.get(..width as usize * height as usize)?;
+	let mut png = Vec::new();
+	if let Err(error) = stencil_image::encode_png(width, height, pixels, &mut png) {
+		tracing::warn!(%error, "the pasted image did not encode");
+		return None;
+	}
+	if compact && png.len() > BIG_PNG && pixels.iter().all(|px| px.a() == u8::MAX) {
+		let mut jpeg = Vec::new();
+		match stencil_image::encode_jpeg(width, height, pixels, JPEG_QUALITY, &mut jpeg) {
+			Ok(()) => return Some((String::from("image/jpeg"), jpeg)),
+			Err(error) => tracing::warn!(%error, "the pasted photo stays a PNG"),
+		}
+	}
+	Some((String::from("image/png"), png))
+}
+
+/// Carries out the pastes Tern's own controls asked for ([`Tern::paste`]
+/// and the Files pane's), reading `clipboard`: into Carly's field or a
+/// canvas while one takes pastes, else where the paste says ([`paste`]).
+fn paste_asked(app: &mut Tern, clipboard: &dyn stencil_window::Clipboard) {
+	if std::mem::take(&mut app.tree.ops.paste_pending) {
+		super::files::ops::paste_clipboard(app, clipboard.data());
+	}
+	// Carly's field reads every flavor: files, an image or a long text
+	// become her attachments.
+	if app.paste.is_some() && super::carly::attach::takes_paste(app) {
+		app.paste = None;
+		super::carly::attach::paste(app, clipboard.data());
+		app.render();
+	}
+	// A canvas reads every flavor: its own shapes, Freeform's, an image,
+	// text.
+	if app.paste.is_some() && super::canvas::takes_paste(app) {
+		app.paste = None;
+		super::canvas::paste(app, clipboard);
+	}
+	let Some(to) = app.paste.take() else {
+		return;
+	};
+	#[cfg(not(target_arch = "wasm32"))]
+	let image = matches!(to, super::Paste::Pane)
+		&& (super::sqlite::wants_image(app) || super::notebook::wants_image(app));
+	#[cfg(target_arch = "wasm32")]
+	let image = false;
+	match image.then(|| clipboard.data()) {
+		#[cfg(not(target_arch = "wasm32"))]
+		Some(data) if data.text.is_none() && data.image.is_some() => {
+			// A notebook's markdown cell takes it as an attachment, else a
+			// SQLite cell does.
+			if super::notebook::wants_image(app) {
+				super::notebook::paste_data(app, data);
+			} else {
+				super::sqlite::paste_data(app, data);
+			}
+			app.render();
+		},
+		Some(data) => paste(app, to, &data),
+		None => paste(app, to, clipboard),
+	}
+}
+
+/// Asks the host for its own Paste, where the clipboard is the host's to
+/// hand over ([`stencil_ui::HostCaps::guarded_clipboard`]): its edit menu,
+/// with Paste alone, where the last press landed (the row or tile that
+/// asked, [`Tern::pressed_at`]), else amid the window. What the paste was
+/// asked for waits ([`Tern::paste_held`]) for that Paste ([`paste_held`]).
+fn ask_paste(app: &mut Tern) {
+	app.paste_held = Some(super::HeldPaste {
+		to:    app.paste.take(),
+		files: std::mem::take(&mut app.tree.ops.paste_pending),
+	});
+	let view = app.ui.viewport;
+	let [x, y] = app.pressed_at.unwrap_or([view.w / 2.0, view.h / 2.0]);
+	app.ui
+		.show_edit_menu(EditMenu { rect: [x, y, 0.0, 0.0], paste: true, ..EditMenu::default() });
+}
+
+/// The host's own Paste was chosen: carries out the pastes that waited for
+/// it ([`ask_paste`]), reading `clipboard`. Whether any did.
+fn paste_held(app: &mut Tern, clipboard: &dyn stencil_window::Clipboard) -> bool {
+	let Some(held) = app.paste_held.take() else {
+		return false;
+	};
+	app.paste = held.to;
+	app.tree.ops.paste_pending = held.files;
+	paste_asked(app, clipboard);
+	true
 }
 
 impl Doc for Tern {
@@ -677,6 +856,25 @@ impl Doc for Tern {
 			Event::Key { down: true, repeat: false, .. } | Event::PointerDown { .. } | Event::Text(_)
 		) {
 			self.session.acted();
+			// The host's Paste was not what the user did next: nothing waits
+			// for it any longer.
+			self.paste_held = None;
+		}
+		if let Event::PointerDown { pos, .. } = event {
+			self.pressed_at = Some([pos.x, pos.y]);
+		}
+		// Typing on puts away a menu that left the keys in the field (the
+		// composer's +); Escape does only that.
+		if matches!(event, Event::Key { down: true, .. } | Event::Text(_))
+			&& menus::typed(self)
+			&& matches!(event, Event::Key { key: Key::Escape, .. })
+		{
+			return true;
+		}
+		// The host's own Paste, which a paste one of Tern's controls asked
+		// for waited on ([`ask_paste`]).
+		if matches!(event, Event::Command(EditCommand::Paste)) && paste_held(self, &*host) {
+			return true;
 		}
 		if matches!(event, Event::Back) {
 			return super::keys::back(self);
@@ -1103,49 +1301,14 @@ impl Tern {
 					self.session.publish();
 				}
 			}
-			if std::mem::take(&mut self.tree.ops.paste_pending) {
-				super::files::ops::paste_clipboard(self, host.clipboard());
-			}
-			// Carly's field reads every flavor: files, an image or a long text
-			// become her attachments.
-			if self.paste.is_some() && super::carly::attach::takes_paste(self) {
-				self.paste = None;
-				super::carly::attach::paste(self, host.clipboard());
-				self.render();
-			}
-			// A canvas reads every flavor: its own shapes, Freeform's, an image,
-			// text.
-			if self.paste.is_some() && super::canvas::takes_paste(self) {
-				self.paste = None;
-				super::canvas::paste(self, &*host);
-			}
-			if let Some(to) = self.paste.take() {
-				#[cfg(not(target_arch = "wasm32"))]
-				let image = matches!(to, super::Paste::Pane) && super::sqlite::wants_image(self);
-				#[cfg(not(target_arch = "wasm32"))]
-				let image =
-					image || (matches!(to, super::Paste::Pane) && super::notebook::wants_image(self));
-				#[cfg(target_arch = "wasm32")]
-				let image = false;
-				let data = if image { Some(host.clipboard()) } else { None };
-				match data {
-					#[cfg(not(target_arch = "wasm32"))]
-					Some(data) if data.text.is_none() && data.image.is_some() => {
-						// A notebook's markdown cell takes it as an attachment, else
-						// a SQLite cell does.
-						let data = if super::notebook::wants_image(self) {
-							super::notebook::paste_data(self, data);
-							None
-						} else {
-							Some(data)
-						};
-						if let Some(data) = data {
-							super::sqlite::paste_data(self, data);
-						}
-						self.render();
-					},
-					Some(data) => paste(self, to, &data),
-					None => paste(self, to, &*host),
+			// A paste one of Tern's own controls asked for (a menu's row, the
+			// palette, a tile): read now, or where the clipboard is the host's
+			// to hand over, once its own Paste is chosen.
+			if self.paste.is_some() || self.tree.ops.paste_pending {
+				if self.ui.host_config().caps.guarded_clipboard {
+					ask_paste(self);
+				} else {
+					paste_asked(self, &*host);
 				}
 			}
 			super::git::host_sync(self);
@@ -1208,6 +1371,7 @@ mod tests {
 		time::{Duration, Instant},
 	};
 
+	use stencil_ui::HostRequest;
 	use stencil_window::ClipboardData;
 
 	use super::*;
@@ -1325,8 +1489,9 @@ mod tests {
 			..ClipboardData::default()
 		};
 		let list = b"file:///tmp/a%20b.txt\r\nfile:///x\r\n".to_vec();
-		assert_eq!(flavors(data), [(String::from("text/uri-list"), list)]);
-		assert!(flavors(ClipboardData::default()).is_empty(), "text alone needs no flavor");
+		assert_eq!(flavors(data, PictureAs::Copied), [(String::from("text/uri-list"), list)]);
+		let none = flavors(ClipboardData::default(), PictureAs::Copied);
+		assert!(none.is_empty(), "text alone needs no flavor");
 	}
 
 	/// omp turns pasted HTML into Markdown and attachments, so it is offered.
@@ -1337,7 +1502,8 @@ mod tests {
 			html: Some(String::from("<b>a</b> b")),
 			..ClipboardData::default()
 		};
-		assert_eq!(flavors(data), [(String::from("text/html"), b"<b>a</b> b".to_vec())]);
+		let html = flavors(data, PictureAs::Copied);
+		assert_eq!(html, [(String::from("text/html"), b"<b>a</b> b".to_vec())]);
 	}
 
 	/// A copied file's icon is not offered as a pasted image.
@@ -1350,20 +1516,124 @@ mod tests {
 			pixels:   std::sync::Arc::from([stencil_color::Rgba8([0, 0, 0, 255])]),
 			template: false,
 		};
-		let data = ClipboardData {
+		let kinds = |data: ClipboardData, picture: PictureAs| -> Vec<String> {
+			flavors(data, picture)
+				.into_iter()
+				.map(|(kind, _)| kind)
+				.collect()
+		};
+		let copied = ClipboardData {
 			image: Some(icon.clone()),
 			files: vec![std::path::PathBuf::from("/tmp/a.csv")],
+			custom: vec![(String::from("public.png"), png(1, 1))],
 			..ClipboardData::default()
 		};
-		let kinds: Vec<String> = flavors(data).into_iter().map(|(kind, _)| kind).collect();
-		assert_eq!(kinds, ["text/uri-list"]);
+		assert_eq!(kinds(copied.clone(), PictureAs::Copied), ["text/uri-list"]);
+		assert_eq!(kinds(copied, PictureAs::Png), ["text/uri-list"]);
+		// An image alone is still offered: as a PNG to the host that saves it
+		// for a program reading no pastes.
 		let image = ClipboardData { image: Some(icon), ..ClipboardData::default() };
-		let kinds: Vec<String> = flavors(image).into_iter().map(|(kind, _)| kind).collect();
-		assert_eq!(kinds, ["image/png"], "an image alone is still offered");
+		assert_eq!(kinds(image, PictureAs::Png), ["image/png"]);
 	}
 
+	/// A `width × height` PNG of opaque pixels.
+	fn png(width: u32, height: u32) -> Vec<u8> {
+		let pixels = vec![stencil_color::Rgba8([9, 8, 7, 255]); (width * height) as usize];
+		let mut png = Vec::new();
+		stencil_image::encode_png(width, height, &pixels, &mut png).expect("a PNG");
+		png
+	}
+
+	/// An image of `pixels`, `width` to a row.
+	fn image(width: u32, pixels: &[stencil_color::Rgba8]) -> stencil_window::Image {
+		stencil_window::Image {
+			width,
+			height: pixels.len() as u32 / width,
+			scale: 1.0,
+			pixels: std::sync::Arc::from(pixels),
+			template: false,
+		}
+	}
+
+	/// A program that reads pastes gets the picture's own bytes, by what
+	/// they are, not by what the clipboard calls them.
 	#[test]
-	fn a_clipboard_without_text_still_pastes_into_the_pane() {
+	fn a_copied_picture_is_pasted_as_it_was_copied() {
+		let jpeg = vec![0xff, 0xd8, 0xff, 0xe0, 0, 0x10, b'J', b'F', b'I', b'F'];
+		let webp = b"RIFF\x04\0\0\0WEBPVP8 ".to_vec();
+		let decoded = image(1, &[stencil_color::Rgba8([1, 2, 3, 255])]);
+		// Safari's Copy on an image: its WebP, which no host decodes for it.
+		let copied = vec![(String::from("org.webmproject.webp"), webp.clone())];
+		assert_eq!(picture(copied, None), Some((String::from("image/webp"), webp)));
+		// The clipboard's order stands, and its names don't count.
+		let copied =
+			vec![(String::from("image/png"), jpeg.clone()), (String::from("public.png"), png(1, 1))];
+		assert_eq!(picture(copied, Some(&decoded)), Some((String::from("image/jpeg"), jpeg)));
+		// What is no picture programs read is passed over.
+		let copied = vec![(String::from("public.png"), b"not a picture".to_vec())];
+		assert_eq!(picture(copied, Some(&decoded)), encoded(&decoded, true));
+		assert_eq!(picture(Vec::new(), None), None);
+	}
+
+	/// A photo an app copied as a bitmap comes as a huge PNG with a JPEG
+	/// beside it: the JPEG goes. A PNG alone goes whatever its size.
+	#[test]
+	fn a_big_png_gives_way_to_the_jpeg_beside_it() {
+		let jpeg = vec![0xff, 0xd8, 0xff, 0xe0, 0, 0x10];
+		let mut big = png(1, 1);
+		big.resize(BIG_PNG + 1, 0);
+		let both = vec![
+			(String::from("public.png"), big.clone()),
+			(String::from("public.jpeg"), jpeg.clone()),
+		];
+		assert_eq!(picture(both, None), Some((String::from("image/jpeg"), jpeg.clone())));
+		let small =
+			vec![(String::from("public.png"), png(1, 1)), (String::from("public.jpeg"), jpeg)];
+		assert_eq!(picture(small, None).map(|(mime, _)| mime).as_deref(), Some("image/png"));
+		let alone = vec![(String::from("public.png"), big.clone())];
+		assert_eq!(picture(alone, None), Some((String::from("image/png"), big)));
+	}
+
+	/// A picture copied in no type programs read is encoded anew: as a PNG,
+	/// every pixel kept (a screenshot stays sharp), unless that PNG is a
+	/// photo's size and nothing in it is transparent: then as a JPEG.
+	#[test]
+	fn a_decoded_picture_is_a_png_unless_it_is_a_photo() {
+		let kind = |image: &stencil_window::Image| {
+			let (mime, bytes) = picture(Vec::new(), Some(image)).expect("it encodes");
+			let sniffed = super::super::attach::mime_of(&bytes);
+			assert_eq!(sniffed, Some(mime.as_str()), "named for what it is");
+			(mime, bytes)
+		};
+		let small = [stencil_color::Rgba8([200, 10, 10, 255]), stencil_color::Rgba8([0, 0, 0, 0])];
+		let (mime, bytes) = kind(&image(2, &small));
+		assert_eq!(mime, "image/png");
+		let back =
+			stencil_image::decode(stencil_image::Format::Png, &bytes, stencil_image::Limits::NONE)
+				.expect("it decodes");
+		assert_eq!(&back.pixels[..], &small[..], "pixel for pixel");
+
+		// Noise, as a photo's detail is to a PNG: 1400² of it is well over
+		// the limit.
+		let mut seed = 0x2545_f491_u32;
+		let mut noise: Vec<stencil_color::Rgba8> = (0..1400 * 1400)
+			.map(|_| {
+				seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+				let [r, g, b, _] = seed.to_be_bytes();
+				stencil_color::Rgba8([r, g, b, 255])
+			})
+			.collect();
+		let (mime, jpeg) = kind(&image(1400, &noise));
+		assert_eq!(mime, "image/jpeg");
+		noise[0] = stencil_color::Rgba8([0, 0, 0, 0]);
+		let (mime, png) = kind(&image(1400, &noise));
+		assert_eq!(mime, "image/png", "a clear pixel is not lost to a JPEG");
+		assert!(png.len() > BIG_PNG && jpeg.len() < png.len());
+	}
+
+	/// An app whose pane shows all it is sent (`cat -v`) and takes pastes
+	/// bracketed.
+	fn showing_pastes() -> Tern {
 		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
 		app.session.set_wake(Wake::Noop);
@@ -1373,6 +1643,41 @@ mod tests {
 		let term = app.session.pane_mut(pane).and_then(|p| p.term.as_mut());
 		term.expect("the shell's terminal").write(script.as_bytes());
 		until(&mut app, "bracketed paste on", |t| t.screen().bracketed_paste());
+		app
+	}
+
+	/// Where the clipboard is the host's to hand over (iOS), a paste one of
+	/// Tern's own controls asks for reads nothing: it asks the host for its
+	/// Paste, where the control was pressed, and waits. That Paste carries
+	/// it out where it was asked for, once.
+	#[test]
+	fn a_paste_waits_for_the_hosts_own_where_the_clipboard_is_guarded() {
+		let mut app = showing_pastes();
+		app.pressed_at = Some([77.0, 390.0]);
+		app.paste = Some(super::super::Paste::Pane);
+		ask_paste(&mut app);
+		assert_eq!(app.paste, None, "nothing is read yet");
+		let mut asked = Vec::new();
+		app.ui.drain_host_requests(&mut asked);
+		let paste_alone =
+			EditMenu { rect: [77.0, 390.0, 0.0, 0.0], paste: true, ..EditMenu::default() };
+		assert!(
+			asked
+				.iter()
+				.any(|request| matches!(request, HostRequest::EditMenu(menu) if *menu == paste_alone)),
+			"the host's edit menu, Paste alone, at the press: {asked:?}"
+		);
+		let hi = ClipboardData { text: Some(String::from("hi")), ..ClipboardData::default() };
+		assert!(paste_held(&mut app, &hi));
+		until(&mut app, "the text pasted", |t| {
+			t.screen().scrollback_text().contains("^[[200~hi^[[201~")
+		});
+		assert!(!paste_held(&mut app, &hi), "one Paste, one paste");
+	}
+
+	#[test]
+	fn a_clipboard_without_text_still_pastes_into_the_pane() {
+		let mut app = showing_pastes();
 		// An image-only clipboard (no text) is an empty bracketed paste the
 		// program can answer by reading the image itself.
 		paste(&mut app, super::super::Paste::Pane, &ClipboardData::default());

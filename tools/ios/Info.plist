@@ -65,7 +65,7 @@
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Tern reads the code Connect from mobile shows on your computer to connect to it.</string>
+	<string>Tern reads the code Connect from mobile shows on your computer to connect to it, and takes the photos you attach to a chat.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Tern connects to machines on your network that run tern remote serve.</string>
 	<key>UIBackgroundModes</key>

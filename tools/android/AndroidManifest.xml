@@ -16,7 +16,9 @@
 
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="34" />
     <!-- The in-app scanner reads pairing codes; phones without a camera
-         still install it. -->
+         still install it. Declaring it has the system refuse the camera
+         app's captures (Take Photo) until it is held, so that asks for it
+         too. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
@@ -89,6 +91,15 @@
         <receiver
             android:name="so.stencil.platform.NotificationReceiver"
             android:exported="false" />
+        <!-- Take Photo: lends the system's camera app the file in Tern's
+             cache its picture is written to, by the capture intent's grant
+             alone; no other app reaches it, and the picture never joins the
+             gallery. -->
+        <provider
+            android:name="so.stencil.platform.StencilCaptureProvider"
+            android:authorities="so.stencil.tern.capture"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <!-- @PUSH_BEGIN@ -->
         <!-- firebase-messaging: Play services, the only holder of the SEND

@@ -1,11 +1,12 @@
-# Attaching a picture to a chat (omp) on a phone: with the composer open, Attach image leads its
-# bar, a round button beside the model chip (phone-chat-attach); folded, it hides with the bar.
-# A tap opens the system's photo picker (the Photos picker on iOS, the photo picker on Android);
-# the picture chosen goes to omp as a pasted image, which omp attaches to the prompt as it does a
-# screenshot pasted on the computer (phone-chat-attach-picked: headless answers with a file, no
-# toast). omp reads pastes (`paste-events.txt` turns that on), else there is no button. On a
-# tablet's wider window the composer keeps it (phone-chat-attach-tablet). Run from the repository
-# root (the picked file's path).
+# Attaching to a chat (omp) on a phone: with the composer open, + leads its bar as one of its
+# pills, the model's height and ring (phone-chat-attach); folded, it fades with the bar. A tap
+# opens its menu over it: Photo Library, Take Photo, Choose Files (phone-chat-attach-menu), each
+# the system's own picker. A picture chosen alone goes to omp as a pasted image, which omp
+# attaches to the prompt as it does a screenshot pasted on the computer
+# (phone-chat-attach-picked: headless answers with a file, no toast); other files go as files.
+# omp reads pastes (`paste-events.txt` turns that on), else there is no +. On a tablet's wider
+# window the composer keeps it (phone-chat-attach-tablet). Run from the repository root (the
+# picked file's path).
 size 390 844 3
 phone
 home-indicator 34
@@ -20,6 +21,9 @@ size 390 470 3
 wait 500
 shot phone-chat-attach
 click .sf-attach
+wait 300
+shot phone-chat-attach-menu
+click ".pop > .mi"
 wait 200
 dialog open crates/tern/goldens/fixtures/files/wide.png
 wait 300

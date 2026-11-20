@@ -167,6 +167,7 @@ html.tn-phone {
 			[data-role='omp.composer.extras'],
 			[data-role='omp.composer.send'],
 			[data-role='omp.composer.stop'],
+			.sf-attach,
 			.sf-place
 		) {
 		transition-delay: 0.08s, 0.08s, 0s, 0s, 0s;
@@ -1437,6 +1438,14 @@ html.tn-phone {
 	   screen (the tab menu's swatches and sliders past its right edge) */
 	body > .pop:is([role='menu'], .tn-rename) {
 		zoom: 1;
+	}
+	/* the composer's + menu (attach.rs `menu`): rows a thumb takes */
+	body > .pop.tn-attach-menu {
+		min-width: 220px;
+		.mi {
+			min-height: var(--tp-row);
+			font-size: var(--tp-text);
+		}
 	}
 
 	/* ---------- the palette: a sheet from the bottom, by the thumb and the

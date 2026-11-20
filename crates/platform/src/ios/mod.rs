@@ -40,6 +40,7 @@ pub mod associations;
 mod bridge;
 #[cfg(feature = "camera")]
 pub(crate) mod camera;
+mod capture;
 #[cfg(feature = "notifications")]
 mod clear;
 mod clipboard;

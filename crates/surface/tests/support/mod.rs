@@ -73,6 +73,8 @@ pub struct Pane {
 	pub native:          bool,
 	/// The host is a phone ([`stencil_surface::Env::phone`]).
 	pub phone:           bool,
+	/// The host attaches to the prompt ([`stencil_surface::Env::attach`]).
+	pub attach:          bool,
 	/// The host element `main` flows in: unclipped, or a scroller
 	/// ([`Pane::clip`]).
 	pub host:            NodeId,
@@ -137,6 +139,7 @@ impl Pane {
 			run: false,
 			native: true,
 			phone: false,
+			attach: false,
 			host: main,
 		}
 	}
@@ -255,7 +258,7 @@ impl Pane {
 			native_output:     self.native,
 			images:            None,
 			images_version:    0,
-			attach:            false,
+			attach:            self.attach,
 		};
 		self.app.ui.begin_layout_batch();
 		let synced = self.view.sync(&mut self.app.ui, surface, &env);

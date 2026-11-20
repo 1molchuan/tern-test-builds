@@ -169,6 +169,7 @@ libc.workspace = true
 ndk.workspace = true
 ndk-sys.workspace = true
 rustls-platform-verifier.workspace = true
+stencil-image.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys.workspace = true

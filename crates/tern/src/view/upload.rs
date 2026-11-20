@@ -7,9 +7,11 @@
 //! while an info toast shows the bytes sent. Then the copies' paths there
 //! go where the files were dropped or pasted: typed or attached in the
 //! pane ([`super::files::drag::paths_text`]), or as Carly's file
-//! attachments. A host whose Tern predates [`wire::PUT`] takes none
-//! ([`client`]). Files moved into a folder the user picks on the host, or
-//! from it to this machine, are [`super::transfer`]'s.
+//! attachments. A file a picker handed over whole, with no path here
+//! (Android's documents), goes the same way ([`start_blobs`]). A host
+//! whose Tern predates [`wire::PUT`] takes none ([`client`]). Files moved
+//! into a folder the user picks on the host, or from it to this machine,
+//! are [`super::transfer`]'s.
 
 use std::{
 	fs,
@@ -19,9 +21,9 @@ use std::{
 };
 
 use flume::{Receiver, Sender};
-use stencil_hash::StableHasher;
+use stencil_hash::{StableHasher, stable_hash};
 use stencil_kit::ToastLevel;
-use stencil_ui::NodeId;
+use stencil_ui::{Blob, NodeId};
 
 use super::Tern;
 use crate::{
@@ -51,6 +53,26 @@ pub enum Target {
 	},
 	/// Carly's field `0`, as file attachments.
 	Carly(NodeId),
+}
+
+/// A file to copy to a host.
+enum Local {
+	/// One on this machine.
+	Path(PathBuf),
+	/// One a picker handed over whole.
+	Blob(Blob),
+}
+
+impl Local {
+	/// Its name, as its copy is called.
+	fn name(&self) -> String {
+		match self {
+			Self::Path(path) => name_of(path),
+			Self::Blob(blob) => Some(name_of(Path::new(&blob.name)))
+				.filter(|name| !name.is_empty())
+				.unwrap_or_else(|| String::from("Document")),
+		}
+	}
 }
 
 /// What the workers report (on [`Tern::uploads`]).
@@ -140,6 +162,17 @@ pub(super) fn host_name(app: &Tern, host: HostId) -> String {
 /// thread, then hands the copies' paths to `target`; a host that can't
 /// take them says why in an error toast.
 pub fn start(app: &mut Tern, host: HostId, files: Vec<PathBuf>, target: Target) {
+	begin(app, host, files.into_iter().map(Local::Path).collect(), target);
+}
+
+/// [`start`] for files a picker handed over whole (`blobs`: their names
+/// and bytes), which have no path on this machine.
+pub fn start_blobs(app: &mut Tern, host: HostId, blobs: Vec<Blob>, target: Target) {
+	begin(app, host, blobs.into_iter().map(Local::Blob).collect(), target);
+}
+
+/// Copies `files` to remote host `host` ([`start`], [`start_blobs`]).
+fn begin(app: &mut Tern, host: HostId, files: Vec<Local>, target: Target) {
 	if files.is_empty() {
 		return;
 	}
@@ -153,7 +186,7 @@ pub fn start(app: &mut Tern, host: HostId, files: Vec<PathBuf>, target: Target) 
 	};
 	let host = host_name(app, host);
 	let label = match files.as_slice() {
-		[one] => format!("{} to {host}", name_of(one)),
+		[one] => format!("{} to {host}", one.name()),
 		many => format!("{} files to {host}", many.len()),
 	};
 	let tx = app.uploads.tx.clone();
@@ -242,32 +275,47 @@ fn hand(app: &mut Tern, target: Target, paths: &[PathBuf]) {
 /// paths there.
 fn send(
 	client: &Client,
-	files: &[PathBuf],
+	files: &[Local],
 	progress: &mut dyn FnMut(u64, u64),
 ) -> Result<Vec<PathBuf>, Failure> {
 	let mut sized = Vec::with_capacity(files.len());
 	let mut total = 0;
-	for path in files {
-		let name = name_of(path);
-		let meta = fs::metadata(path).map_err(|e| Failure::new(&name, e))?;
-		if meta.is_dir() {
-			return Err(Failure::new(&name, "Folders can't be attached"));
-		}
-		total += meta.len();
-		sized.push((path, name, meta.len()));
+	for file in files {
+		let name = file.name();
+		let size = match file {
+			Local::Path(path) => {
+				let meta = fs::metadata(path).map_err(|e| Failure::new(&name, e))?;
+				if meta.is_dir() {
+					return Err(Failure::new(&name, "Folders can't be attached"));
+				}
+				meta.len()
+			},
+			Local::Blob(blob) => blob.bytes.len() as u64,
+		};
+		total += size;
+		sized.push((file, name, size));
 	}
 	let mut done = 0;
 	let mut out = Vec::with_capacity(sized.len());
-	for (path, name, size) in sized {
-		let dir = cache_dir(hash_file(path).map_err(|e| Failure::new(&name, e))?);
+	for (file, name, size) in sized {
+		let hash = match file {
+			Local::Path(path) => hash_file(path).map_err(|e| Failure::new(&name, e))?,
+			Local::Blob(blob) => stable_hash(&blob.bytes),
+		};
+		let dir = cache_dir(hash);
 		let (root, there) = listed(client, &dir).map_err(|e| Failure::new(&name, e))?;
 		if !there.iter().any(|e| e.rel == name) {
-			let mut file = fs::File::open(path).map_err(|e| Failure::new(&name, e))?;
-			client
-				.upload(&format!("{dir}/{name}"), None, &mut file, &mut |sent| {
-					progress(done + sent, total);
-				})
-				.map_err(|e| Failure::new(&name, e))?;
+			let to = format!("{dir}/{name}");
+			let sent = &mut |sent| progress(done + sent, total);
+			match file {
+				Local::Path(path) => fs::File::open(path)
+					.and_then(|mut source| client.upload(&to, None, &mut source, sent)),
+				Local::Blob(blob) => {
+					let mut source: &[u8] = &blob.bytes;
+					client.upload(&to, None, &mut source, sent)
+				},
+			}
+			.map_err(|e| Failure::new(&name, e))?;
 		}
 		done += size;
 		progress(done, total);
@@ -351,7 +399,6 @@ pub(super) fn remote_path(root: &str, rel: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-
 	use super::*;
 
 	#[test]

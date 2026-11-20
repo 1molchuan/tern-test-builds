@@ -2,20 +2,40 @@
 //!
 //! Text and HTML use the first `ClipData.Item`; Android's `coerceToText`
 //! also gives URI/intent clips their platform-defined text representation.
-//! MIME enumeration reports the real `ClipDescription`, but raw reads and
-//! writes support only UTF-8 `text/plain` and `text/html`. Images, files and
-//! arbitrary provider-backed formats are not transferred. No synchronous
-//! dispatch to the Java UI thread is needed for `ClipboardManager`.
+//! A copied picture is an item, at any place in the clip, whose `content://`
+//! URI has an image type: it reads as the image, its provider's bytes
+//! decoded here (a type stencil-image does not read, HEIC, re-encoded by
+//! the system first), and never as text, so an item that is only a picture
+//! has none. MIME enumeration reports the real `ClipDescription`. Raw reads
+//! support UTF-8 `text/plain` and `text/html`, and the picture's bytes as
+//! copied under its own type when that is PNG, JPEG, GIF or WebP; writes
+//! support only the two text types. Other files and arbitrary
+//! provider-backed formats are not transferred. No synchronous dispatch to
+//! the Java UI thread is needed for `ClipboardManager` or the picture's
+//! provider.
+
+use std::sync::Arc;
 
 use android_activity::AndroidApp;
 use jni::{
 	Env, JavaVM,
 	errors::Result,
 	jni_sig, jni_str,
-	objects::{JObject, JString, JValue},
+	objects::{JByteArray, JObject, JString, JValue},
 };
 
-use crate::ClipboardData;
+use crate::{ClipboardData, Image};
+
+/// The picture types [`flavors`] answers with the bytes as copied.
+const PICTURE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+/// A picture the primary clip holds.
+struct Picture {
+	/// The place of its item in the clip.
+	index: i32,
+	/// The MIME type its provider, else the clip's description, gives it.
+	mime:  String,
+}
 
 /// Runs a clipboard operation within an attached JNI frame. The attachment
 /// catches a Java exception the operation left pending (a denied access) as
@@ -52,14 +72,17 @@ fn access<T>(
 	}
 }
 
-/// The first item's text, including an explicitly empty string.
+/// The first item's text, including an explicitly empty string; none when
+/// the item is only a picture.
 pub(super) fn text(app: &AndroidApp) -> Option<String> {
 	access(app, "read text", |env, activity, manager| {
 		let clip = primary_clip(env, manager)?;
 		let Some(item) = first_item(env, &clip)? else {
 			return Ok(None);
 		};
-		item_text(env, activity, &item)
+		let kind = picture_type(env, activity, &clip, &item);
+		let picture = lenient(env, "tell a picture from text", kind).is_some();
+		item_text(env, activity, &item, picture)
 	})
 	.flatten()
 }
@@ -69,17 +92,25 @@ pub(super) fn set_text(app: &AndroidApp, text: &str) {
 	access(app, "write text", |env, _, manager| put_text(env, manager, Some(text), None));
 }
 
-/// Reads the first item's coerced text and HTML. Other representations are
-/// intentionally left empty; raw text flavors are available through `flavors`.
+/// Reads the first item's coerced text and HTML, and the clip's first
+/// picture as the image (one that cannot be read or decoded is logged and
+/// left out). Other representations are intentionally left empty; raw
+/// flavors are available through `flavors`.
 pub(super) fn read(app: &AndroidApp) -> ClipboardData {
 	access(app, "read", |env, activity, manager| {
 		let clip = primary_clip(env, manager)?;
 		let Some(item) = first_item(env, &clip)? else {
 			return Ok(ClipboardData::default());
 		};
+		let picture = clip_picture(env, activity, &clip);
+		let image = picture
+			.as_ref()
+			.and_then(|picture| picture_image(env, activity, &clip, picture));
+		let first = picture.is_some_and(|picture| picture.index == 0);
 		Ok(ClipboardData {
-			text: item_text(env, activity, &item)?,
+			text: item_text(env, activity, &item, first)?,
 			html: item_html(env, &item)?,
+			image,
 			..ClipboardData::default()
 		})
 	})
@@ -102,12 +133,15 @@ pub(super) fn types(app: &AndroidApp) -> Vec<String> {
 	.unwrap_or_default()
 }
 
-/// Requested, advertised text flavors, in clipboard MIME order. Unsupported
-/// types and absent values are omitted rather than returned as empty bytes.
+/// Requested, advertised flavors, in clipboard MIME order: text and HTML
+/// as UTF-8, and the clip's first picture as its provider gives it, under
+/// its own type when that is one of [`PICTURE_TYPES`] (last when the
+/// description does not name that type). Unsupported types and absent
+/// values are omitted rather than returned as empty bytes.
 pub(super) fn flavors(app: &AndroidApp, requested: &[&str]) -> Vec<(String, Vec<u8>)> {
 	if !requested
 		.iter()
-		.any(|kind| matches!(*kind, "text/plain" | "text/html"))
+		.any(|kind| matches!(*kind, "text/plain" | "text/html") || PICTURE_TYPES.contains(kind))
 	{
 		return Vec::new();
 	}
@@ -124,20 +158,34 @@ pub(super) fn flavors(app: &AndroidApp, requested: &[&str]) -> Vec<(String, Vec<
 				&[],
 			)?
 			.l()?;
+		let picture = clip_picture(env, activity, &clip);
+		let first = picture.as_ref().is_some_and(|picture| picture.index == 0);
+		let mut copied = picture
+			.filter(|picture| {
+				let mime = picture.mime.as_str();
+				PICTURE_TYPES.contains(&mime) && requested.contains(&mime)
+			})
+			.and_then(|picture| {
+				let bytes = picture_bytes(env, activity, &clip, &picture)?;
+				Some((picture.mime, bytes))
+			});
 		let mut found = Vec::new();
 		for kind in description_types(env, &description)? {
 			if !requested.contains(&kind.as_str()) {
 				continue;
 			}
 			let value = match kind.as_str() {
-				"text/plain" => item_text(env, activity, &item)?,
-				"text/html" => item_html(env, &item)?,
-				_ => None,
+				"text/plain" => item_text(env, activity, &item, first)?.map(String::into_bytes),
+				"text/html" => item_html(env, &item)?.map(String::into_bytes),
+				_ => copied
+					.take_if(|(mime, _)| *mime == kind)
+					.map(|(_, bytes)| bytes),
 			};
 			if let Some(value) = value {
-				found.push((kind, value.into_bytes()));
+				found.push((kind, value));
 			}
 		}
+		found.extend(copied);
 		Ok(found)
 	})
 	.unwrap_or_default()
@@ -197,25 +245,238 @@ fn primary_clip<'local>(env: &mut Env<'local>, manager: &JObject<'_>) -> Result<
 	.l()
 }
 
+/// How many items the clip holds; an absent clip holds none.
+fn item_count(env: &mut Env<'_>, clip: &JObject<'_>) -> Result<i32> {
+	if clip.is_null() {
+		return Ok(0);
+	}
+	env.call_method(clip, jni_str!("getItemCount"), jni_sig!("()I"), &[])?
+		.i()
+}
+
+/// The clip's item at `index`, below its item count; possibly null.
+fn item_at<'local>(
+	env: &mut Env<'local>,
+	clip: &JObject<'_>,
+	index: i32,
+) -> Result<JObject<'local>> {
+	env.call_method(clip, jni_str!("getItemAt"), jni_sig!("(I)Landroid/content/ClipData$Item;"), &[
+		JValue::Int(index),
+	])?
+	.l()
+}
+
 /// The first item only; an absent clip is distinct from an empty text item.
 fn first_item<'local>(
 	env: &mut Env<'local>,
 	clip: &JObject<'_>,
 ) -> Result<Option<JObject<'local>>> {
-	if clip.is_null()
-		|| env
-			.call_method(clip, jni_str!("getItemCount"), jni_sig!("()I"), &[])?
-			.i()?
-			== 0
-	{
+	if item_count(env, clip)? == 0 {
 		return Ok(None);
 	}
-	let item = env
-		.call_method(clip, jni_str!("getItemAt"), jni_sig!("(I)Landroid/content/ClipData$Item;"), &[
-			JValue::Int(0),
+	let item = item_at(env, clip, 0)?;
+	Ok((!item.is_null()).then_some(item))
+}
+
+/// `result`, a failure logged as none: the Java exception behind it is
+/// cleared, so the rest of the clip still reads.
+fn lenient<T>(env: &Env<'_>, operation: &'static str, result: Result<Option<T>>) -> Option<T> {
+	result.unwrap_or_else(|error| {
+		let error = env.exception_catch().err().unwrap_or(error);
+		tracing::warn!(%error, operation, "Android clipboard picture unavailable");
+		None
+	})
+}
+
+/// The activity's content resolver, which reaches a clip's providers.
+fn content_resolver<'local>(
+	env: &mut Env<'local>,
+	activity: &JObject<'_>,
+) -> Result<JObject<'local>> {
+	env.call_method(
+		activity,
+		jni_str!("getContentResolver"),
+		jni_sig!("()Landroid/content/ContentResolver;"),
+		&[],
+	)?
+	.l()
+}
+
+/// The item's URI; null when it holds none.
+fn item_uri<'local>(env: &mut Env<'local>, item: &JObject<'_>) -> Result<JObject<'local>> {
+	env.call_method(item, jni_str!("getUri"), jni_sig!("()Landroid/net/Uri;"), &[])?
+		.l()
+}
+
+/// The MIME type of the picture `item` holds, when it holds one: a
+/// `content://` URI its provider types `image/…`. A provider that names no
+/// type leaves it to the first image type the clip's description lists.
+fn picture_type(
+	env: &mut Env<'_>,
+	activity: &JObject<'_>,
+	clip: &JObject<'_>,
+	item: &JObject<'_>,
+) -> Result<Option<String>> {
+	let uri = item_uri(env, item)?;
+	if uri.is_null() {
+		return Ok(None);
+	}
+	let scheme = env
+		.call_method(&uri, jni_str!("getScheme"), jni_sig!("()Ljava/lang/String;"), &[])?
+		.l()?;
+	if string(env, scheme)?.as_deref() != Some("content") {
+		return Ok(None);
+	}
+	let resolver = content_resolver(env, activity)?;
+	let kind = env
+		.call_method(
+			&resolver,
+			jni_str!("getType"),
+			jni_sig!("(Landroid/net/Uri;)Ljava/lang/String;"),
+			&[JValue::Object(&uri)],
+		)?
+		.l()?;
+	let kind = match string(env, kind)? {
+		Some(kind) => Some(kind),
+		None => {
+			let description = env
+				.call_method(
+					clip,
+					jni_str!("getDescription"),
+					jni_sig!("()Landroid/content/ClipDescription;"),
+					&[],
+				)?
+				.l()?;
+			description_types(env, &description)?
+				.into_iter()
+				.find(|kind| kind.starts_with("image/"))
+		},
+	};
+	Ok(kind.filter(|kind| kind.starts_with("image/")))
+}
+
+/// The clip's first picture, items in order.
+fn find_picture(
+	env: &mut Env<'_>,
+	activity: &JObject<'_>,
+	clip: &JObject<'_>,
+) -> Result<Option<Picture>> {
+	for index in 0..item_count(env, clip)? {
+		// Each item has its own frame, so a clip of many items does not
+		// accumulate local references.
+		let mime = env.with_local_frame(8, |env| -> Result<Option<String>> {
+			let item = item_at(env, clip, index)?;
+			if item.is_null() {
+				return Ok(None);
+			}
+			picture_type(env, activity, clip, &item)
+		})?;
+		if let Some(mime) = mime {
+			return Ok(Some(Picture { index, mime }));
+		}
+	}
+	Ok(None)
+}
+
+/// The clip's first picture; a failure to look for one is logged as none.
+fn clip_picture(env: &mut Env<'_>, activity: &JObject<'_>, clip: &JObject<'_>) -> Option<Picture> {
+	let found = find_picture(env, activity, clip);
+	lenient(env, "find the picture", found)
+}
+
+/// A nullable Java `byte[]` as bytes.
+fn byte_array(env: &mut Env<'_>, array: JObject<'_>) -> Result<Option<Vec<u8>>> {
+	if array.is_null() {
+		return Ok(None);
+	}
+	let array = env.cast_local::<JByteArray>(array)?;
+	env.convert_byte_array(&array).map(Some)
+}
+
+/// `picture`'s bytes as its provider gives them, read on this thread
+/// (`StencilActivity.readAll`).
+fn read_picture(
+	env: &mut Env<'_>,
+	activity: &JObject<'_>,
+	clip: &JObject<'_>,
+	picture: &Picture,
+) -> Result<Option<Vec<u8>>> {
+	let item = item_at(env, clip, picture.index)?;
+	let uri = item_uri(env, &item)?;
+	let resolver = content_resolver(env, activity)?;
+	let class = env.get_object_class(activity)?;
+	let bytes = env
+		.call_static_method(
+			&class,
+			jni_str!("readAll"),
+			jni_sig!("(Landroid/content/ContentResolver;Landroid/net/Uri;)[B"),
+			&[JValue::Object(&resolver), JValue::Object(&uri)],
+		)?
+		.l()?;
+	byte_array(env, bytes)
+}
+
+/// `picture`'s bytes as copied; a failed read is logged as none.
+fn picture_bytes(
+	env: &mut Env<'_>,
+	activity: &JObject<'_>,
+	clip: &JObject<'_>,
+	picture: &Picture,
+) -> Option<Vec<u8>> {
+	let read = read_picture(env, activity, clip, picture);
+	let bytes = lenient(env, "read the picture", read)?;
+	tracing::debug!(mime = %picture.mime, bytes = bytes.len(), "clipboard picture read");
+	Some(bytes)
+}
+
+/// `bytes`, a picture stencil-image does not read, as the JPEG or PNG the
+/// system re-encodes it to (`StencilActivity.transcodePicture`); none when
+/// the system cannot decode it either.
+fn transcode(env: &mut Env<'_>, activity: &JObject<'_>, bytes: &[u8]) -> Result<Option<Vec<u8>>> {
+	let class = env.get_object_class(activity)?;
+	let source = env.byte_array_from_slice(bytes)?;
+	let transcoded = env
+		.call_static_method(&class, jni_str!("transcodePicture"), jni_sig!("([B)[B"), &[
+			JValue::Object(&source),
 		])?
 		.l()?;
-	Ok((!item.is_null()).then_some(item))
+	byte_array(env, transcoded)
+}
+
+/// `picture` as an image: decoded here, or after the system re-encoded a
+/// type stencil-image does not read (HEIC). Failures are logged as none.
+fn picture_image(
+	env: &mut Env<'_>,
+	activity: &JObject<'_>,
+	clip: &JObject<'_>,
+	picture: &Picture,
+) -> Option<Image> {
+	let bytes = picture_bytes(env, activity, clip, picture)?;
+	if let Some(image) = decode(&bytes) {
+		return Some(image);
+	}
+	let transcoded = transcode(env, activity, &bytes);
+	let Some(transcoded) = lenient(env, "transcode the picture", transcoded) else {
+		tracing::debug!(mime = %picture.mime, "the system cannot decode the clipboard picture");
+		return None;
+	};
+	decode(&transcoded)
+}
+
+/// The size and straight-alpha pixels of `bytes`, in a format stencil-image
+/// reads, as an image at scale 1.
+fn decode(bytes: &[u8]) -> Option<Image> {
+	let format = stencil_image::Format::sniff(bytes)?;
+	let image = stencil_image::decode(format, bytes, stencil_image::Limits::NONE)
+		.inspect_err(|error| tracing::debug!(%error, "cannot decode the clipboard picture"))
+		.ok()?;
+	Some(Image {
+		width:    image.width,
+		height:   image.height,
+		scale:    1.0,
+		pixels:   Arc::from(image.pixels),
+		template: false,
+	})
 }
 
 /// Converts a nullable Java String using JNI's modified-UTF-8 decoder.
@@ -227,12 +488,24 @@ fn string(env: &mut Env<'_>, value: JObject<'_>) -> Result<Option<String>> {
 	value.try_to_string(env).map(Some)
 }
 
-/// Android's text conversion, including URI/intent fallback text.
+/// The item's text: what it carries, else Android's conversion of its URI
+/// or intent. A `picture` item that carries none has none: its URI converts
+/// to the provider's address or to nothing, neither of which was copied as
+/// text.
 fn item_text(
 	env: &mut Env<'_>,
 	activity: &JObject<'_>,
 	item: &JObject<'_>,
+	picture: bool,
 ) -> Result<Option<String>> {
+	if picture {
+		let own = env
+			.call_method(item, jni_str!("getText"), jni_sig!("()Ljava/lang/CharSequence;"), &[])?
+			.l()?;
+		if own.is_null() {
+			return Ok(None);
+		}
+	}
 	let text = env
 		.call_method(
 			item,

@@ -1783,6 +1783,11 @@ impl Dialog {
 					platform::Pick::Directories => "directories",
 					platform::Pick::Both => "both",
 				},
+				"source": match d.source {
+					platform::PickSource::Files => "files",
+					platform::PickSource::Photos => "photos",
+					platform::PickSource::Camera => "camera",
+				},
 				"multiple": d.multiple,
 				"filters": filters_json(&d.filters),
 				"showHidden": d.show_hidden,

@@ -1176,20 +1176,47 @@
 		[data-role='omp.composer.model'],
 		[data-role='omp.composer.effort'],
 		[data-role='omp.composer.rate'],
-		[data-role='omp.composer.usage']
+		[data-role='omp.composer.usage'],
+		.sf-attach
 	) {
 	align-self: center;
 }
 .sf-chat-reader
 	.sf-row[data-role='omp.composer.bar']
-	> :is([data-role='omp.composer.model'], [data-role='omp.composer.effort']) {
+	> :is([data-role='omp.composer.model'], [data-role='omp.composer.effort'], .sf-attach) {
 	align-items: baseline;
 }
 .sf-chat-reader
 	.sf-row[data-role='omp.composer.bar']
-	> :is([data-role='omp.composer.model'], [data-role='omp.composer.effort'])
+	> :is([data-role='omp.composer.model'], [data-role='omp.composer.effort'], .sf-attach)
 	> :not(.sf-text) {
 	align-self: center;
+}
+/* + is a pill among the pills: their height and ring, on their line. They stand on the bar's
+   baseline, which a glyph has none of, so the button carries an empty line of their type as
+   tall as itself (`--sf-attach-line`, the folded bar's 24px with the pills') */
+.sf-chat-reader .sf-attach {
+	--sf-attach: 28px;
+	--sf-attach-line: var(--sf-attach);
+	height: var(--sf-attach-line);
+	border-radius: 999px;
+	background: none;
+	box-shadow: inset 0 0 0 1px var(--l2);
+}
+.sf-chat-reader .sf-attach:hover {
+	background: var(--l1);
+	box-shadow: inset 0 0 0 1px var(--l3);
+}
+.sf-chat-reader .sf-attach:active {
+	background: var(--l2);
+}
+.sf-chat-reader .sf-row[data-role='omp.composer.bar'] > .sf-attach::after {
+	content: '\200b';
+	font: 500 12.5px/1 var(--sans);
+	line-height: var(--sf-attach-line);
+}
+.sf-chat-reader.sf-folded .sf-attach {
+	--sf-attach-line: 24px;
 }
 .sf-chat-reader
 	.sf-row[data-role='omp.composer.bar']
