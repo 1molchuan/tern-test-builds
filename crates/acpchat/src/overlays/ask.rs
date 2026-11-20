@@ -10,7 +10,9 @@
 //! cancels.
 //!
 //! Fields Codex marks secret (`_meta.codex.isSecret`) show bullets, never
-//! their text.
+//! their text. Enter moves to the next field, or submits on the last; it
+//! passes by omp's Other answer to a question it just picked an answer to
+//! (`<key>__other`), so one Enter answers a one-question omp ask.
 
 use std::{
 	collections::{BTreeMap, BTreeSet},
@@ -33,6 +35,10 @@ use crate::{
 
 /// The question sheet's key.
 pub const KEY: &str = "ask";
+
+/// Suffix of omp's free-text "Other" property: `<key>__other` answers choice
+/// `<key>` in the user's own words.
+const OTHER_SUFFIX: &str = "__other";
 
 /// One choice of a choice field.
 struct Opt {
@@ -174,8 +180,12 @@ struct Field {
 	kind:      Kind,
 	/// Typed text is shown as bullets.
 	secret:    bool,
-	/// The question a Codex note field (`role: "user_note"`) belongs to.
+	/// The question a note field belongs to: a Codex `user_note` or an
+	/// [`OTHER_SUFFIX`] answer.
 	companion: Option<String>,
+	/// The note is the user's own answer instead of a picked one (omp's
+	/// Other), so Enter on its answered question passes it by.
+	other:     bool,
 	/// The typed answer.
 	text:      Composer,
 	/// The highlighted row of a choice field.
@@ -201,6 +211,7 @@ impl Field {
 			kind,
 			secret: false,
 			companion: None,
+			other: false,
 			text: Composer::new(History::default()),
 			selected: 0,
 			chosen: None,
@@ -601,13 +612,26 @@ impl Ask {
 			.flatten()
 			.map(String::as_str)
 			.collect();
-		let (notes, mut fields): (Vec<Field>, Vec<Field>) = schema
+		let mut fields: Vec<Field> = schema
 			.properties
 			.iter()
 			.map(|(name, prop)| Field::new(name, prop, required.contains(name.as_str())))
-			.partition(|f| f.companion.is_some());
-		// A Codex note field (the free text of an "Other" answer) follows
-		// its question.
+			.collect();
+		for i in 0..fields.len() {
+			let field = &fields[i];
+			if field.companion.is_none()
+				&& field.typed()
+				&& let Some(question) = field.name.strip_suffix(OTHER_SUFFIX)
+				&& fields.iter().any(|f| f.name == question && !f.typed())
+			{
+				let question = question.to_owned();
+				fields[i].companion = Some(question);
+				fields[i].other = true;
+			}
+		}
+		let (notes, mut fields): (Vec<Field>, Vec<Field>) =
+			fields.into_iter().partition(|f| f.companion.is_some());
+		// A note field (a Codex note, an Other answer) follows its question.
 		for note in notes {
 			let at = fields
 				.iter()
@@ -714,7 +738,8 @@ impl Ask {
 		}
 	}
 
-	/// Enter: the next field, or submit on the last one.
+	/// Enter: the next field, or submit on the last one. A question's Other
+	/// answer is passed by, as the pick answers it.
 	fn advance(&mut self) -> Step {
 		if let Some(field) = self.fields.get_mut(self.at)
 			&& !field.typed()
@@ -724,8 +749,13 @@ impl Ask {
 			let selected = field.selected;
 			field.activate(selected);
 		}
-		if self.at + 1 < self.fields.len() {
-			self.at += 1;
+		let name = &self.fields[self.at].name;
+		let next = (self.at + 1..self.fields.len()).find(|&i| {
+			let f = &self.fields[i];
+			!(f.other && f.companion.as_ref() == Some(name))
+		});
+		if let Some(next) = next {
+			self.at = next;
 			Step::Stay
 		} else {
 			self.submit()
@@ -1138,7 +1168,7 @@ mod tests {
 
 	#[test]
 	fn a_codex_other_note_follows_its_question() {
-		let ask = form(json!({
+		let mut ask = form(json!({
 			"type": "object",
 			"properties": {
 				"a_q": {"type": "string", "oneOf": [
@@ -1153,6 +1183,49 @@ mod tests {
 		let names: Vec<&str> = ask.fields.iter().map(|f| f.name.as_str()).collect();
 		assert_eq!(names, ["a_q", "z_note", "b"]);
 		assert!(ask.fields[1].typed());
+		ask.key_press(&Key::named("enter"));
+		assert_eq!(ask.fields[ask.at].name, "z_note", "Enter visits a Codex note");
+	}
+
+	/// omp's form of choice `db`, its Other answer, and `more`.
+	fn omp_ask(more: Option<Value>) -> Ask {
+		let mut properties = json!({
+			"db": {"type": "string", "title": "Store", "oneOf": [
+				{"const": "sqlite", "title": "SQLite"},
+				{"const": "pg", "title": "Postgres"},
+			]},
+			"db__other": {"type": "string", "title": "Store — Other", "description": "Your own answer instead"},
+		});
+		if let Some(more) = more {
+			properties["more"] = more;
+		}
+		form(json!({"type": "object", "properties": properties}))
+	}
+
+	/// The content a submitted sheet accepts with.
+	fn accepted(step: Step) -> Value {
+		match step {
+			Step::Finish(Effect::Elicitation { response, .. }) => {
+				serde_json::to_value(response).expect("serializable")["content"].clone()
+			},
+			_ => panic!("the sheet submits"),
+		}
+	}
+
+	#[test]
+	fn one_enter_answers_an_omp_question_past_its_other_answer() {
+		let mut ask = omp_ask(None);
+		ask.key_press(&Key::named("down"));
+		assert_eq!(accepted(ask.key_press(&Key::named("enter"))), json!({"db": "pg"}));
+
+		let mut ask = omp_ask(None);
+		ask.key_press(&Key::named("tab"));
+		type_text(&mut ask, "duckdb");
+		assert_eq!(accepted(ask.key_press(&Key::named("enter"))), json!({"db__other": "duckdb"}));
+
+		let mut ask = omp_ask(Some(json!({"type": "string"})));
+		assert!(matches!(ask.key_press(&Key::named("enter")), Step::Stay));
+		assert_eq!(ask.fields[ask.at].name, "more", "the next question, not the Other answer");
 	}
 
 	/// Cursor's two-question fixture.

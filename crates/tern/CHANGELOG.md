@@ -86,6 +86,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Resuming an omp session in cmd.exe, or another shell Tern has no quoting rules for, no longer types the file in quotes the shell doesn't read
+- An omp question in an agent chat sends on one Enter instead of stopping at its Other answer first
 
 #### Linux
 
