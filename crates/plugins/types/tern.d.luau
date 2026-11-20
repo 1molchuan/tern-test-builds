@@ -298,6 +298,21 @@ export type TableOpts = {
 	empty: Spans?,
 }
 
+--- Options of `tern.ui.md`: how its code blocks run and show their heads.
+export type MdOpts = {
+	--- The folder a shell code block's Run runs in: `~` the home, a relative path under the pane's folder
+	--- (default the pane's). Run reports a path that is no folder.
+	cwd: string?,
+	--- `false`: shell code blocks offer no Run (for text the plugin does not trust).
+	run: boolean?,
+	--- Code block heads are icons (Run a play, Copy a copy turning into a check), their words in the tooltip
+	--- and accessible name.
+	icons: boolean?,
+	--- `always`: code block heads always show, above the code; `hover` (default) shows them on hover or
+	--- focus, and always on a phone.
+	head: ("hover" | "always")?,
+}
+
 --- How a `button` looks: `default` (a chip), `primary` (the one main action), `quiet` (no chrome until
 --- hovered) or `danger` (destructive).
 export type ButtonVariant = "default" | "primary" | "quiet" | "danger"
@@ -1789,7 +1804,15 @@ declare extern type CanvasCx with
 	function get(self, pane: number): CanvasInfo?
 	--- Lists canvas metadata without view or dock.
 	function list(self): { CanvasInfo }
+	--- Scrolls a canvas's pane to the Markdown heading `target` names, by its text or a link's fragment
+	--- (GitHub's anchors: `notes-1` is the second `Notes`); `false` and why when it draws no such heading.
+	--- Exactly one field; a pane that is no canvas raises.
+	function reveal(self, pane: number, target: CanvasReveal): (boolean, string?)
 end
+
+--- What `cx.canvas:reveal` scrolls to: a heading by its `heading` text (`"Setup guide"`), or by a link's
+--- `anchor` (`"setup-guide"`, `"#setup-guide"`).
+export type CanvasReveal = { heading: string?, anchor: string? }
 
 --- A whiteboard page area in page units (one view px at 100%).
 export type WhiteboardArea = { x: number, y: number, w: number, h: number }
@@ -2412,8 +2435,8 @@ declare tern: {
 		code: (text: string, lang: string?, start: number?) -> Node,
 		--- A unified diff; `path` picks the grammar.
 		diff: (text: string, path: string?) -> Node,
-		--- Markdown.
-		md: (text: string) -> Node,
+		--- Markdown; `opts` shape its code blocks' Run and heads.
+		md: (text: string, opts: MdOpts?) -> Node,
 		--- A meter at `value` (0–1) labeled `label`.
 		meter: (value: number, label: Spans) -> Node,
 		--- A progress bar at `value` (0–1), indeterminate when nil.

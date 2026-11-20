@@ -398,7 +398,7 @@ fn set_horizontal_rule_from_a_table_cell_goes_after_the_table() {
 
 #[test]
 fn set_image_inserts_an_image() {
-	let image = Image { src: "a.png".into(), alt: "A".into(), title: None };
+	let image = Image { src: "a.png".into(), alt: "A".into(), title: None, tag: None };
 	apply(&doc_![p!["a<a>b"]], set_image(image), Some(&doc_![p!["a", img_of("a.png", "A"), "b"]]));
 }
 

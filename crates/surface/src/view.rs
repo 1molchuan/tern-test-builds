@@ -627,6 +627,10 @@ pub enum Output {
 		shell: Shell,
 		/// The code block's code.
 		code:  String,
+		/// The folder to run it in as its `md` node names it (its `cwd`
+		/// prop, as written: `~` and a relative path are the host's to
+		/// resolve); `None`: where the program works.
+		cwd:   Option<String>,
 	},
 	/// Attach a picture to the prompt: the composer bar's Attach image
 	/// ([`Env::attach`]). The host picks one (a phone's photos) and pastes

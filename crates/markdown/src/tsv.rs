@@ -18,8 +18,10 @@ pub fn table(head: &[Vec<Inline<'_>>], rows: &[Vec<Cell<'_>>]) -> String {
 		}
 		inlines(&mut out, cell);
 	}
-	for row in rows {
-		out.push('\n');
+	for (i, row) in rows.iter().enumerate() {
+		if i > 0 || !head.is_empty() {
+			out.push('\n');
+		}
 		for (k, cell) in row.iter().enumerate() {
 			if k > 0 {
 				out.push('\t');

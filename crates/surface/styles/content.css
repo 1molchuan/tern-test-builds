@@ -244,6 +244,24 @@
 .sf-md .md .code-head:focus-within {
 	opacity: 1;
 }
+/* a head that always shows (an `md` node's head = "always", a phone shell, where nothing hovers)
+   sits in the flow above the code, not over its first line */
+.sf-md .md .code.head-shown > .code-head {
+	position: static;
+	margin: 4px 4px 0;
+	opacity: 1;
+	background: none;
+}
+/* an icon head (an `md` node's icons): square buttons, their words in title and aria-label */
+.sf-md .md .code-head > .code-icon {
+	justify-content: center;
+	width: 22px;
+	padding: 0;
+}
+.sf-md .md .code-head > .code-icon .ico {
+	width: 12px;
+	height: 12px;
+}
 /* fences and diagram sources take the user's Tab width (Env::tab_width) */
 .sf-md .md .code pre,
 .sf-md .md .mfig-src {

@@ -64,6 +64,7 @@ pub mod nodes;
 mod overlay;
 #[cfg(test)]
 mod tests;
+mod wraps;
 
 use std::{cell::RefCell, fmt::Write as _, ops::Range, rc::Rc, sync::Arc};
 
@@ -77,9 +78,12 @@ use stencil_code::{
 };
 use stencil_kit::caret::{self, CursorStyle};
 pub use stencil_markdown::edit::editor::Parsed;
-use stencil_markdown::edit::{
-	Attrs, Editor, EditorEvent, Image, Node, NodeType, Output, Selection as TreeSelection,
-	commands::blocks, view::input as view_input,
+use stencil_markdown::{
+	anchor::{self, Slugger},
+	edit::{
+		Attrs, Editor, EditorEvent, Image, MarkType, Node, NodeType, Output,
+		Selection as TreeSelection, commands::blocks, view::input as view_input,
+	},
 };
 use stencil_markdown_view::Hooks;
 use stencil_textbuf::{ChangeSet, Selection, Selections, Transaction};
@@ -172,6 +176,11 @@ pub struct MarkdownEditor {
 	/// beside the scroller), while a finger drives the view
 	/// ([`Self::set_touch`]).
 	keys:        Option<NodeId>,
+	/// The document whose blocks README HTML spans were last folded and
+	/// aligned ([`wraps`]).
+	folded:      Option<Node>,
+	/// The blocks [`wraps::apply`] last aligned or folded.
+	wrapped:     Vec<NodeId>,
 }
 
 /// The key strip's keys ([`MarkdownEditor::set_touch`]): Tab and ⇧Tab, which
@@ -186,6 +195,9 @@ fn hooks<A: EditorHost>(id: u64) -> Hooks<A> {
 			Rc::new(move |app: &mut A, _: usize, source: &str, _: NodeId| app.view_diagram(id, source))
 				as stencil_markdown_view::OnOpen<A>
 		}),
+		on_details: Some(Rc::new(move |app: &mut A, details: NodeId, open: bool| {
+			let _ = input::with(app, id, |ed, ui, _| ed.details_toggled(ui, details, open));
+		})),
 		..Hooks::default()
 	}
 }
@@ -272,6 +284,8 @@ impl MarkdownEditor {
 			find_host,
 			haystack: None,
 			keys: None,
+			folded: None,
+			wrapped: Vec::new(),
 		}
 	}
 
@@ -613,8 +627,9 @@ impl MarkdownEditor {
 		overlay::update(self, ui);
 	}
 
-	/// Scrolls to the heading with slug `slug` (a `#slug` link) and puts
-	/// the caret there; false when the document has none.
+	/// Scrolls to the heading link fragment `slug` names (a `#slug` link,
+	/// as GitHub anchors headings: [`anchor`]) and puts the caret there;
+	/// false when the document has none.
 	pub fn goto_anchor<A: EditorHost>(
 		&mut self,
 		ui: &mut Ui<A>,
@@ -622,12 +637,14 @@ impl MarkdownEditor {
 		slug: &str,
 	) -> bool {
 		self.show(ui, doc);
+		let want = anchor::fragment(slug);
+		let mut slugs = Slugger::default();
 		let mut found = None;
 		self.editor.state().doc.descendants(&mut |node, pos, _, _| {
 			if found.is_some() {
 				return false;
 			}
-			if node.kind() == NodeType::Heading && heading_slug(node) == slug {
+			if node.kind() == NodeType::Heading && slugs.unique(&heading_slug(node)) == want {
 				found = Some(pos + 1);
 			}
 			!node.is_textblock()
@@ -642,6 +659,28 @@ impl MarkdownEditor {
 		self.epoch = ui.now;
 		self.note_summary(doc);
 		true
+	}
+
+	/// The user toggled README `<details>` element `details` (drawn by an
+	/// HTML block's view) to `open`: it stays so when drawn again, and the
+	/// blocks it folds follow at the next tick ([`wraps`]).
+	fn details_toggled<A: 'static>(&mut self, ui: &Ui<A>, details: NodeId, open: bool) {
+		let view = self.editor.view();
+		let Some(pos) = view.node_from_dom(ui, details) else {
+			return;
+		};
+		let (Some(node), Some(dom)) = (self.editor.state().doc.node_at(pos), view.node_dom(pos))
+		else {
+			return;
+		};
+		let Some(index) = nodes::descendants_with(ui, dom, "md-details")
+			.iter()
+			.position(|&d| d == details)
+		else {
+			return;
+		};
+		self.kit.set_details(&node.text_content(), index, open);
+		self.dirty = true;
 	}
 
 	/// Gives the editor keyboard focus.
@@ -821,7 +860,7 @@ impl MarkdownEditor {
 		path: &str,
 	) -> Option<Transaction> {
 		self.show(ui, doc);
-		let image = Image { src: path.to_owned(), alt: String::new(), title: None };
+		let image = Image { src: path.to_owned(), alt: String::new(), title: None, tag: None };
 		let hooks = hooks::<A>(self.id);
 		self
 			.editor
@@ -934,6 +973,12 @@ impl MarkdownEditor {
 		}
 		let mut dids = Vec::new();
 		self.drain(ui, doc, &mut dids);
+		let shown = &self.editor.state().doc;
+		if self.kit.take_folds() || !self.folded.as_ref().is_some_and(|d| d.ptr_eq(shown)) {
+			let shown = shown.clone();
+			wraps::apply(ui, self.editor.view(), &shown, &mut self.wrapped);
+			self.folded = Some(shown);
+		}
 		dids.retain(|d| !matches!(d, Did::Nothing));
 		if !dids.is_empty() {
 			let id = self.id;
@@ -1098,24 +1143,15 @@ fn is_mermaid(node: &Node) -> bool {
 }
 
 /// The slug of heading `node`, as the renderer slugs heading ids
-/// (`stencil_markdown`'s heading ids): its lowercased text with runs of
-/// anything but `[a-z0-9]` as one `-`, none leading or trailing.
+/// ([`anchor::slug`] of the text it draws: raw HTML tags left out).
 fn heading_slug(node: &Node) -> String {
-	let text = node.text_content();
-	let mut out = String::with_capacity(text.len());
-	let mut dash = false;
-	for c in text.chars().flat_map(char::to_lowercase) {
-		if c.is_ascii_lowercase() || c.is_ascii_digit() {
-			if dash && !out.is_empty() {
-				out.push('-');
-			}
-			dash = false;
-			out.push(c);
-		} else {
-			dash = true;
+	let mut text = String::new();
+	for (child, ..) in node.content().iter_offsets() {
+		if child.is_text() && !child.marks().has(MarkType::Html) {
+			text.push_str(child.text_str());
 		}
 	}
-	out
+	anchor::slug(&text)
 }
 
 /// The kind of block the selection is in, for the status summary.

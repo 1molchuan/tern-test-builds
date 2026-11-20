@@ -254,8 +254,20 @@ fn attributes(body: &str) -> impl Iterator<Item = (&str, &str)> {
 	})
 }
 
+/// The value of attribute `name` (ASCII-case-insensitive, the first of
+/// that name) of `tag` (one whole open tag [`tag_len`] accepted), its
+/// character references decoded; empty for an attribute without a value.
+pub fn attr<'t>(tag: &'t str, name: &str) -> Option<Cow<'t, str>> {
+	let start = 1 + name_len(tag.as_bytes(), 1);
+	let body = tag.get(start..tag.len().saturating_sub(1))?;
+	let body = body.strip_suffix('/').unwrap_or(body);
+	attributes(body)
+		.find(|(n, _)| n.eq_ignore_ascii_case(name))
+		.map(|(_, value)| decode(value))
+}
+
 /// `s` with its character references decoded (borrowed when it has none).
-fn decode(s: &str) -> Cow<'_, str> {
+pub fn decode(s: &str) -> Cow<'_, str> {
 	if !s.contains('&') {
 		return Cow::Borrowed(s);
 	}

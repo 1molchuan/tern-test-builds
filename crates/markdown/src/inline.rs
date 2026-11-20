@@ -78,7 +78,7 @@ fn push_plain(out: &mut String, nodes: &[Inline<'_>]) {
 
 /// Whether a link to `href` is kept: `http:`, `https:`, `mailto:`, `file:`
 /// or no scheme at all.
-fn allowed(href: &str) -> bool {
+pub(crate) fn allowed(href: &str) -> bool {
 	let Some(colon) = href.find(':') else {
 		return true;
 	};

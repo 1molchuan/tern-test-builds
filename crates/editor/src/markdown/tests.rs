@@ -867,3 +867,51 @@ fn the_touch_key_strip_nests_and_lifts_the_list_item_keeping_the_keyboard() {
 	}
 	assert!(app.md().keys().is_none(), "a pointer's view has none");
 }
+
+#[test]
+fn a_link_to_another_files_heading_names_it() {
+	let path = |path: &str, line, fragment: Option<&str>| OpenTarget::Path {
+		path: path.to_owned(),
+		line,
+		col: None,
+		fragment: fragment.map(str::to_owned),
+	};
+	assert_eq!(
+		super::input::target_of("guide.md#setup-guide"),
+		path("guide.md", None, Some("setup-guide"))
+	);
+	assert_eq!(super::input::target_of("guide.md#L3"), path("guide.md", Some(3), None));
+	assert_eq!(super::input::target_of("guide.md"), path("guide.md", None, None));
+}
+
+/// GitHub's `<details><summary>…</summary>`, Markdown, `</details>` draws
+/// as its summary line, closed: the Markdown up to its `</details>` folds
+/// with it, the lone closing tag draws nothing, and a click on the summary
+/// opens it (staying open when the block draws again).
+#[test]
+fn details_spanning_blocks_fold_them_until_the_summary_opens_it() {
+	let text = "<details>\n<summary>Click to expand</summary>\n\nHidden **content** \
+	            here.\n\n</details>\n\nAfter.\n";
+	let mut app = app(text);
+	frame(&mut app, 16.0);
+	let shut = |app: &App| -> Vec<String> {
+		let ui = &app.ui;
+		ui.query_all(".md-shut")
+			.expect("selector")
+			.into_iter()
+			.map(|n| ui.text_content(n))
+			.collect()
+	};
+	assert_eq!(shut(&app), ["Hidden content here."]);
+	let summary = app.ui.query_all(".md-summary").expect("selector");
+	let [summary] = summary[..] else {
+		panic!("one summary line: {summary:?}");
+	};
+	assert_eq!(app.ui.text_content(summary), "Click to expand");
+	let rect = app.ui.rect(summary);
+	app.click(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+	stencil_ui::run_callbacks(&mut app);
+	frame(&mut app, 32.0);
+	assert!(shut(&app).is_empty(), "the summary opens it");
+	assert_eq!(app.text(), text, "toggling edits nothing");
+}

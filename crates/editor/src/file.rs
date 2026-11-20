@@ -1635,17 +1635,12 @@ impl FileView {
 			md.goto_anchor(ui, doc, slug);
 			return;
 		}
-		// ATX headings, slugged exactly as the renderer slugs them.
-		let line = (0..doc.text.len_lines()).find(|&i| {
-			let line = doc.text.line(i);
-			line.trim_start().starts_with('#')
-				&& stencil_markdown::parse(&line, &stencil_markdown::Options::default())
-					.blocks
-					.first()
-					.is_some_and(
-						|b| matches!(b, stencil_markdown::Block::Heading { id, .. } if id == slug),
-					)
-		});
+		// The headings anchored as the renderer anchors them.
+		let want = stencil_markdown::anchor::fragment(slug);
+		let line = stencil_markdown::anchor::headings(&doc.text.to_string())
+			.into_iter()
+			.find(|(anchor, _)| *anchor == want)
+			.map(|(_, at)| doc.text.byte_to_line(at));
 		if let (Some(line), Some(code)) = (line, self.code.as_mut()) {
 			code.goto(ui, doc, line + 1, None);
 		}

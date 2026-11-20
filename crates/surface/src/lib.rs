@@ -39,7 +39,7 @@
 //!         Output::Press(keys) => keys.into_iter().for_each(|k| { term.press(k, Mods::EMPTY); }),
 //!         Output::Copy { text, .. } => clipboard.write(text),
 //!         Output::Open { target, .. } => system.open(target),
-//!         Output::Run { id, shell, code } => runs.start(id, shell, code), // then view.ran(…)
+//!         Output::Run { id, shell, code, cwd } => runs.start(id, shell, code, cwd), // then view.ran(…)
 //!         Output::Stop(id) => runs.interrupt(id),
 //!         Output::Forget(id) => runs.end(id),
 //!         Output::Media { node, el, path, rev, link } => viewers.mount(node, el, path, rev, link),

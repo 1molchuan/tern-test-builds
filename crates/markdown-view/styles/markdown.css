@@ -131,6 +131,18 @@
 		}
 	}
 }
+/* GitHub's theme variants of an image (`#gh-dark-mode-only`): the other
+   appearance's is not drawn */
+@media (prefers-color-scheme: dark) {
+	.md .md-gh-light {
+		display: none;
+	}
+}
+@media (prefers-color-scheme: light) {
+	.md .md-gh-dark {
+		display: none;
+	}
+}
 @keyframes mdImgWait {
 	50% {
 		opacity: 0.55;
@@ -170,6 +182,49 @@
 	}
 	.md-ihtml {
 		font: 0.86em var(--mono);
+	}
+	/* README HTML drawn as GitHub draws it (div.md-markup): aligned boxes and the
+	   blocks between an aligned element's tags, collapsible details */
+	.md-markup:empty {
+		display: none;
+	}
+	.md-center {
+		text-align: center;
+	}
+	.md-right {
+		text-align: right;
+	}
+	.md-left {
+		text-align: left;
+	}
+	.md-details {
+		margin: 0 0 14px;
+	}
+	.md-summary {
+		margin: 0 0 8px;
+		font-weight: 600;
+		.md-chev {
+			display: inline-block;
+			width: 12px;
+			height: 12px;
+			margin-right: 6px;
+			vertical-align: -1px;
+			color: var(--t3);
+			transition: transform 0.15s var(--ease);
+		}
+	}
+	.md-details.toggle > .md-summary {
+		cursor: pointer;
+	}
+	.md-details.open > .md-summary .md-chev {
+		transform: rotate(90deg);
+	}
+	.md-details:not(.open) > .md-details-body {
+		display: none;
+	}
+	/* a block folded into a closed <details> whose summary came blocks before it */
+	.md-shut {
+		display: none;
 	}
 	/* A formula draws at its laid-out size; its box snaps to whole px and
 	   would clip up to a px of ink at its edges as it moves. */

@@ -5,7 +5,8 @@
 //! icon SVG internals, the diagram content of `.mmd` hosts (the page fills
 //! those asynchronously), their `.mfig-zoom` mark (kit's drawing that opens on
 //! a click), accessibility attributes (`role`, `aria-*`: kit's own semantics
-//! on top of the page's markup) and the lazy-layout hints kit puts on
+//! on top of the page's markup), a heading's GitHub anchor (`data-anchor`,
+//! which `#fragment` links find it by) and the lazy-layout hints kit puts on
 //! top-level blocks (`content-visibility`, `contain-intrinsic-height`). Code
 //! blocks (`pre > code`)
 //! compare by text only: kit wraps each line in a `span` that its background
@@ -73,7 +74,8 @@ impl N {
 		in_pre: bool,
 	) -> Self {
 		classes.sort();
-		attrs.retain(|(name, _)| name != "role" && !name.starts_with("aria-"));
+		attrs
+			.retain(|(name, _)| name != "role" && !name.starts_with("aria-") && name != "data-anchor");
 		attrs.sort();
 		let opaque = tag == "svg" || classes.iter().any(|c| c == "mmd");
 		if opaque {
@@ -527,12 +529,51 @@ fn an_empty_item_keeps_a_line_under_before_bullets() {
 	assert!(t.y >= e.y + e.h, "third at {} under the empty item's line ending {}", t.y, e.y + e.h);
 }
 
+/// README HTML draws as GitHub draws it: a centered linked logo, a heading
+/// between a lone `<div align="center">` and its `</div>` centered, and a
+/// paragraph's inline tags paired around its Markdown.
+#[test]
+fn readme_html_draws_as_github_draws_it() {
+	let src = "<p align=\"center\">\n  <a href=\"https://x.test\"><img src=\"logo.png\" \
+	           alt=\"Logo\" width=\"64\"></a>\n</p>\n\n<div align=\"center\">\n\n# \
+	           Title\n\n</div>\n\nAfter <b>bold</b> <kbd>K</kbd>";
+	let (app, md) = mount(src);
+	let ui = &app.ui;
+	let blocks = elements(ui, md);
+	let tags: Vec<&str> = blocks.iter().map(|&(t, _)| t).collect();
+	assert_eq!(tags, ["div", "div", "h1", "div", "p"]);
+
+	let logo = blocks[0].1;
+	assert!(ui.has_class(logo, "md-markup"));
+	let [("div", centered)] = elements(ui, logo)[..] else {
+		panic!("one aligned box");
+	};
+	assert!(ui.has_class(centered, "md-center"));
+	let [("p", p)] = elements(ui, centered)[..] else {
+		panic!("one paragraph");
+	};
+	let [("a", link)] = elements(ui, p)[..] else {
+		panic!("one link");
+	};
+	assert_eq!(attr(ui, link, "href").as_deref(), Some("https://x.test"));
+	assert_eq!(with_class(ui, link, "md-img").len(), 1);
+
+	// The lone tags draw nothing; the heading between them is centered.
+	assert!(elements(ui, blocks[1].1).is_empty());
+	assert!(ui.has_class(blocks[2].1, "md-center"));
+	assert_eq!(attr(ui, blocks[2].1, "data-anchor").as_deref(), Some("title"));
+	assert!(!ui.has_class(blocks[4].1, "md-center"));
+
+	let inline: Vec<&str> = elements(ui, blocks[4].1).iter().map(|&(t, _)| t).collect();
+	assert_eq!(inline, ["strong", "code"]);
+}
+
 #[test]
 fn extensions_render_their_documented_markup() {
 	let src = "\
 3. three\n4. four\n\n- loose one\n\n- loose two\n\nColor #1e90ff and `#ff000080`.\n\n![a \
 	           logo](https://example.com/logo.png \"The logo\")\n\n**bold  \nbreak**\n\n##### \
-	           Fifth\n\n<div>raw</div>\n\n```Rust\nfn main() {}\n```";
+	           Fifth\n\n<div><x-raw>raw</x-raw></div>\n\n```Rust\nfn main() {}\n```";
 	let (app, md) = mount(src);
 	let ui = &app.ui;
 	let blocks = elements(ui, md);
@@ -567,7 +608,7 @@ fn extensions_render_their_documented_markup() {
 
 	assert!(ui.has_class(blocks[5].1, "h5"));
 	assert!(ui.has_class(blocks[6].1, "md-html"));
-	assert_eq!(ui.text_content(blocks[6].1), "<div>raw</div>");
+	assert_eq!(ui.text_content(blocks[6].1), "<div><x-raw>raw</x-raw></div>");
 
 	let code = blocks[7].1;
 	assert_eq!(
@@ -695,6 +736,31 @@ fn click(app: &mut App, el: NodeId) {
 	Ui::handle_input(app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 	Ui::handle_input(app, InputEvent::PointerUp { x, y, button, pointer, mods });
 	app.ui.update(0.0);
+}
+
+/// GitHub's `<details><summary>…</summary>`, Markdown, `</details>` starts
+/// closed, the Markdown between folded with it; its summary opens it and
+/// shows that Markdown, and closes it again.
+#[test]
+fn details_spanning_blocks_fold_them_until_the_summary_opens_it() {
+	let src = "<details>\n<summary>Click to expand</summary>\n\nHidden **content** \
+	           here.\n\n</details>\n\nAfter.";
+	let (mut app, md) = mount(src);
+	let blocks = elements(&app.ui, md);
+	let tags: Vec<&str> = blocks.iter().map(|&(t, _)| t).collect();
+	assert_eq!(tags, ["div", "p", "div", "p"]);
+	let (hidden, after) = (blocks[1].1, blocks[3].1);
+	let [summary] = with_class(&app.ui, blocks[0].1, "md-summary")[..] else {
+		panic!("one summary line");
+	};
+	assert_eq!(app.ui.text_content(summary), "Click to expand");
+	assert!(app.ui.has_class(hidden, "md-shut"), "closed, as GitHub starts it");
+	assert!(!app.ui.has_class(after, "md-shut"), "past its </details>");
+	click(&mut app, summary);
+	assert!(!app.ui.has_class(hidden, "md-shut"), "the summary opens it");
+	assert_eq!(attr(&app.ui, summary, "aria-expanded").as_deref(), Some("true"));
+	click(&mut app, summary);
+	assert!(app.ui.has_class(hidden, "md-shut"), "and closes it");
 }
 
 /// With sources on, a complete figure's Source toggle swaps its drawing for

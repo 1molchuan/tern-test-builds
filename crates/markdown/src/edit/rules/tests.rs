@@ -8,8 +8,8 @@ use super::*;
 use crate::edit::{
 	builder::{
 		Built, block, blockquote, callout, code, doc_, em, h, h1, html as ih, html_block as hb, img,
-		img_of, inline_math, leaf, li, math_block, ol, p, pre, pre_info, strike, strong, task, td,
-		th, tr, ul,
+		img_of, img_tag, inline_math, leaf, li, math_block, ol, p, pre, pre_info, strike, strong,
+		task, td, th, tr, ul,
 	},
 	commands::{self, core},
 };
@@ -400,6 +400,7 @@ fn images() {
 			src:   "src.png".into(),
 			alt:   "alt".into(),
 			title: Some("Title".into()),
+			tag:   None,
 		}))),
 	);
 	check(&doc_![p!["<a>"]], "![alt](src.png \"Title\")", &doc_![p![titled, "<a>"]]);
@@ -474,7 +475,7 @@ fn typed_tags_become_html_and_close() {
 	]]);
 	check(&doc_![p!["x<a>"]], "</", &doc_![p!["x</<a>"]]);
 	// Closing tags, void elements, comments and tags already closed add none.
-	check(&doc_![p!["a <a>"]], "<img src=x>", &doc_![p!["a ", ih("<img src=x>"), "<a>"]]);
+	check(&doc_![p!["a <a>"]], "<img src=x>", &doc_![p!["a ", img_tag("<img src=x>"), "<a>"]]);
 	check(&doc_![p!["a <a>"]], "<!-- c -->", &doc_![p!["a ", ih("<!-- c -->"), "<a>"]]);
 	check(&doc_![p!["a <a>", ih("</b>")]], "<b>", &doc_![p!["a ", ih("<b>"), "<a>", ih("</b>")]]);
 	// What the parser reads as something else stays text.

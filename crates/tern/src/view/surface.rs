@@ -443,6 +443,8 @@ pub enum Ask {
 		shell: Shell,
 		/// The code.
 		code:  String,
+		/// The folder its `md` node names (`cwd`), as written.
+		cwd:   Option<String>,
 	},
 	/// Interrupt run `id` of surface `key` of pane `pane` ([`runs::stop`]).
 	Stop {
@@ -986,8 +988,8 @@ impl Views {
 							asks.push(Ask::Zoom { shots: vec![shot], at: 0 });
 						}
 					},
-					Output::Run { id, shell, code } => {
-						asks.push(Ask::Run { pane, key: m.key, id, shell, code });
+					Output::Run { id, shell, code, cwd } => {
+						asks.push(Ask::Run { pane, key: m.key, id, shell, code, cwd });
 					},
 					Output::Stop(id) => asks.push(Ask::Stop { pane, key: m.key, id }),
 					Output::Forget(id) => asks.push(Ask::Forget { pane, key: m.key, id }),
@@ -2303,7 +2305,9 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 			Ask::Block { pane, key, event } => {
 				app.session.block_event(pane, key.get(), event.to_string());
 			},
-			Ask::Run { pane, key, id, shell, code } => runs::start(app, pane, key, id, shell, code),
+			Ask::Run { pane, key, id, shell, code, cwd } => {
+				runs::start(app, pane, key, id, shell, code, cwd.as_deref());
+			},
 			Ask::Stop { pane, key, id } => runs::stop(app, pane, key, id),
 			Ask::Forget { pane, key, id } => runs::forget(app, pane, key, id),
 			Ask::Media { pane, key, node, el, path, rev, link } => {

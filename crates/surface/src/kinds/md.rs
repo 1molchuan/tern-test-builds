@@ -59,13 +59,21 @@
 //! auto` box standing in by its source's wrapped rows until laid out (kit
 //! makes the blocks inside lazy the same way), so only what is near the
 //! viewport lays out.
+//! Text selected in it copies as the Markdown that draws it
+//! ([`SourceCopy`] on `div.sf-md`): the selection's ends map to the source
+//! ([`MarkdownHandle::source_offset`]), and the source between them widens
+//! so it cuts no syntax ([`stencil_markdown::SourceMap::copied`]: a
+//! heading's `#`s, a list item's marker, a whole fence with its language,
+//! a link with its target).
+//!
 //! A code block's or figure's Copy button puts its code on the clipboard
 //! through the host ([`Output::Copy`]); a mermaid figure's Open or a click
 //! on its drawing shows it large ([`Output::Diagram`]), as a click on an SVG
 //! figure's drawing does ([`Output::Figure`]); a click on a 3D model figure's
 //! drawing (`figure.m3d`) asks the host to show it ([`Output::Model`]; a
 //! phone does, its inline models taking no input so a drag scrolls the
-//! transcript). Shell code blocks offer Run
+//! transcript). Code blocks' heads and Run follow the node's `cwd`, `run`,
+//! `icons` and `head` props ([`run::CodeOpts`]); shell code blocks offer Run
 //! ([`super::run`]):
 //! each chunk render hands its code blocks to it ([`run::decorate`]),
 //! which keeps their runs by chunk as chunks change and move.
@@ -74,6 +82,7 @@ use std::{
 	borrow::Cow,
 	cell::RefCell,
 	fmt::Write as _,
+	marker::PhantomData,
 	rc::{Rc, Weak},
 };
 
@@ -83,7 +92,7 @@ use stencil_markdown_view::{MarkdownHandle, MarkdownView, OnImage};
 use stencil_term::{Document, Kind, Node};
 use stencil_termview::pathlink::{self, Found};
 use stencil_ui::{
-	Component, EventKind, HasUi, NodeId, ScrollBlock, Tag, Ui,
+	Component, EventKind, HasUi, NodeId, ScrollBlock, SourceCopy, Tag, TextPos, Ui,
 	css::{Keyword, Property},
 };
 
@@ -130,6 +139,8 @@ struct MdState<A: 'static> {
 	stream:   bool,
 	/// [`crate::Env::run_code`] drawn.
 	run_code: bool,
+	/// The code blocks' options drawn (`cwd`, `run`, `icons`, `head`).
+	code:     run::CodeOpts,
 	/// Math typesets (the node is not a thought's body).
 	math:     bool,
 	/// `marks` drawn.
@@ -148,6 +159,7 @@ impl<A: 'static> Default for MdState<A> {
 			shown:    0,
 			stream:   false,
 			run_code: false,
+			code:     run::CodeOpts::default(),
 			math:     true,
 			marks:    Marks::default(),
 			defs:     Rc::default(),
@@ -173,6 +185,8 @@ pub(crate) struct Content<'a, A: 'static> {
 	/// The host's images ([`crate::Env::images`]): what the chunk's
 	/// `![alt](src)` images resolve through, `None` for their chips.
 	pub images:      Option<OnImage<A>>,
+	/// Code blocks' Copy is an icon ([`MarkdownView::code_icons`]).
+	pub code_icons:  bool,
 }
 
 /// Mounts a markdown view of `src` into `parent`.
@@ -188,11 +202,13 @@ pub(crate) fn mount_view<A: HasUi>(
 	parent: NodeId,
 	content: Content<'_, A>,
 ) -> MarkdownHandle<A> {
-	let Content { source, streaming, math, marks, definitions, state: st, images } = content;
+	let Content { source, streaming, math, marks, definitions, state: st, images, code_icons } =
+		content;
 	let mut view = MarkdownView::<A>::default()
 		.source(source)
 		.breaks(true)
 		.math(math)
+		.code_icons(code_icons)
 		.streaming(streaming)
 		.definitions(definitions)
 		.fences(true)
@@ -327,6 +343,51 @@ fn push(st: &Weak<RefCell<State>>, out: Output) {
 	}
 }
 
+/// What a selection in a drawn `md` node copies: the Markdown that draws
+/// what it selects (see the module docs).
+struct MdCopy<A> {
+	/// The view state holding the node's [`MdState`].
+	st:  Weak<RefCell<State>>,
+	/// The node.
+	id:  String,
+	/// The app the chunks' views draw for.
+	app: PhantomData<fn() -> A>,
+}
+
+impl<A: HasUi> SourceCopy for MdCopy<A> {
+	fn copy(
+		&self,
+		doc: &stencil_ui::Document,
+		from: Option<TextPos>,
+		to: Option<TextPos>,
+	) -> Option<String> {
+		let st = self.st.upgrade()?;
+		let st = st.try_borrow().ok()?;
+		let s = st.nodes.get(&self.id)?.get::<MdState<A>>()?;
+		let drawn = s.source.get(..s.shown)?;
+		// A selection end in the node is in one of its chunks.
+		let offset = |pos: TextPos, end: bool| {
+			s.chunks.iter().find_map(|chunk| {
+				Some(chunk.start + chunk.view.as_ref()?.source_offset(doc, pos, end)?)
+			})
+		};
+		let start = match from {
+			Some(pos) => offset(pos, false)?,
+			None => 0,
+		};
+		let end = match to {
+			Some(pos) => offset(pos, true)?,
+			None => drawn.len(),
+		};
+		// Parsed as the chunks draw it: a whole parse maps as the chunks'.
+		let opts = Options { breaks: true, math: s.math, ..Options::default() };
+		let (_, map) = stencil_markdown::parse_mapped(drawn, &opts, &Definitions::default());
+		let range = u32::try_from(start).ok()?..u32::try_from(end).ok()?;
+		let copied = map.copied(drawn, range);
+		Some(drawn[copied.start as usize..copied.end as usize].to_owned())
+	}
+}
+
 /// Re-renders the chunks whose source, marks, definitions or streaming
 /// changed, and the prefix of the source a typing stream shows by now.
 pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
@@ -339,6 +400,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		.and_then(|parent| doc.get(parent))
 		.is_some_and(view::is_thought);
 	let el = m.el;
+	if pass.first {
+		let copy =
+			MdCopy::<A> { st: Rc::downgrade(cx.rc), id: node.id().to_owned(), app: PhantomData };
+		cx.ui.set_copy_source(el, Some(Rc::new(copy)));
+	}
 	let s = m.state::<MdState<A>>();
 	let marks = pass.props.then(|| p.text("marks"));
 	let remark = marks
@@ -422,13 +488,21 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		source.clone_into(&mut s.source);
 	}
 	let run_code = cx.env.run_code;
-	if remark || redefined || s.stream != stream || s.run_code != run_code || s.math != math {
+	let code = run::CodeOpts::of(p);
+	if remark
+		|| redefined
+		|| s.stream != stream
+		|| s.run_code != run_code
+		|| s.code != code
+		|| s.math != math
+	{
 		for chunk in &mut s.chunks {
 			chunk.dirty = true;
 		}
 	}
 	s.stream = stream;
 	s.run_code = run_code;
+	s.code = code;
 	s.math = math;
 	draw(cx, node.id(), el, s);
 	m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
@@ -547,6 +621,7 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 				definitions: Rc::clone(&s.defs),
 				state:       Rc::downgrade(cx.rc),
 				images:      images.clone(),
+				code_icons:  s.code.icons,
 			}));
 			chunk.dirty = false;
 			chunk.live = live;
@@ -555,6 +630,7 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 		if chunk.dirty {
 			view.set_streaming(live);
 			view.set_math(s.math);
+			view.set_code_icons(s.code.icons);
 			view.set_definitions(Rc::clone(&s.defs));
 			view.set_source(cx.ui, &chunk.src);
 			chunk.dirty = false;
@@ -573,7 +649,7 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 		order.push(view.root);
 		let fences = view.take_fences();
 		if !fences.is_empty() {
-			run::decorate(cx, id, chunk.start, live, fences);
+			run::decorate(cx, id, chunk.start, live, fences, &s.code);
 		}
 	}
 	crate::view::place(cx.ui, el, &order);

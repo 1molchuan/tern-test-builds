@@ -717,42 +717,8 @@ impl stencil_code::work::Task for Decode {
 /// needs no `Send`.
 #[cfg(target_arch = "wasm32")]
 fn browser_fetch(images: std::rc::Weak<RefCell<State>>, key: Key, url: String) {
-	use wasm_bindgen::{JsCast as _, JsValue};
-	use wasm_bindgen_futures::JsFuture;
 	wasm_bindgen_futures::spawn_local(async move {
-		// The body of `url` as the browser's `fetch` gets it, at most
-		// `MAX_BYTES`.
-		let bytes: Result<Vec<u8>, String> = async {
-			let why = |e: JsValue| e.as_string().unwrap_or_else(|| format!("{e:?}"));
-			let window = web_sys::window().ok_or_else(|| String::from("no window"))?;
-			let response = JsFuture::from(window.fetch_with_str(&url))
-				.await
-				.map_err(why)?;
-			let ok = js_sys::Reflect::get(&response, &JsValue::from_str("ok"))
-				.map_err(why)?
-				.as_bool()
-				.unwrap_or(false);
-			if !ok {
-				return Err(format!("{url} wasn't served"));
-			}
-			let read: js_sys::Function =
-				js_sys::Reflect::get(&response, &JsValue::from_str("arrayBuffer"))
-					.map_err(why)?
-					.dyn_into()
-					.map_err(why)?;
-			let body: js_sys::Promise = read
-				.call0(&response)
-				.map_err(why)?
-				.dyn_into()
-				.map_err(why)?;
-			let buffer = JsFuture::from(body).await.map_err(why)?;
-			let bytes = js_sys::Uint8Array::new(&buffer);
-			if u64::from(bytes.length()) > MAX_BYTES {
-				return Err(String::from("image too large"));
-			}
-			Ok(bytes.to_vec())
-		}
-		.await;
+		let bytes = browser_get(&url).await;
 		let Some(images) = images.upgrade() else {
 			return;
 		};
@@ -764,9 +730,44 @@ fn browser_fetch(images: std::rc::Weak<RefCell<State>>, key: Key, url: String) {
 	});
 }
 
+/// The body of `url` as the browser's `fetch` gets it, at most
+/// [`MAX_BYTES`] (CORS applies).
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn browser_get(url: &str) -> Result<Vec<u8>, String> {
+	use wasm_bindgen::{JsCast as _, JsValue};
+	use wasm_bindgen_futures::JsFuture;
+	let why = |e: JsValue| e.as_string().unwrap_or_else(|| format!("{e:?}"));
+	let window = web_sys::window().ok_or_else(|| String::from("no window"))?;
+	let response = JsFuture::from(window.fetch_with_str(url))
+		.await
+		.map_err(why)?;
+	let ok = js_sys::Reflect::get(&response, &JsValue::from_str("ok"))
+		.map_err(why)?
+		.as_bool()
+		.unwrap_or(false);
+	if !ok {
+		return Err(format!("{url} wasn't served"));
+	}
+	let read: js_sys::Function = js_sys::Reflect::get(&response, &JsValue::from_str("arrayBuffer"))
+		.map_err(why)?
+		.dyn_into()
+		.map_err(why)?;
+	let body: js_sys::Promise = read
+		.call0(&response)
+		.map_err(why)?
+		.dyn_into()
+		.map_err(why)?;
+	let buffer = JsFuture::from(body).await.map_err(why)?;
+	let bytes = js_sys::Uint8Array::new(&buffer);
+	if u64::from(bytes.length()) > MAX_BYTES {
+		return Err(String::from("image too large"));
+	}
+	Ok(bytes.to_vec())
+}
+
 /// Downloads `url` within [`FETCH_TIMEOUT`], at most [`MAX_BYTES`].
 #[cfg(not(target_arch = "wasm32"))]
-fn fetch(url: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn fetch(url: &str) -> Result<Vec<u8>, String> {
 	use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 	let tls = TlsConfig::builder()
 		.provider(TlsProvider::Rustls)

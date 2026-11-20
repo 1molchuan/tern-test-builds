@@ -25,7 +25,7 @@
 //! Classes are `nbo-*`; `notebook-output.css` styles them.
 
 mod html;
-mod images;
+pub(crate) mod images;
 mod json;
 mod mime;
 mod stream;

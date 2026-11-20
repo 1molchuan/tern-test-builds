@@ -302,6 +302,9 @@ pub struct FileBlock {
 	/// A 3D scene's viewpoint, by name, the view binds once (an `Anchor`
 	/// to `world.wrl#Entry` opened the file).
 	pub viewpoint:  Option<String>,
+	/// A Markdown heading, by a link's fragment, the view scrolls to once
+	/// its text arrives (a `guide.md#setup` link opened the file).
+	pub heading:    Option<String>,
 	/// Files it showed before, oldest first (toolbar ‹).
 	pub back:       Vec<FileRef>,
 	/// Files it went back from, nearest first (toolbar ›).
@@ -390,6 +393,7 @@ impl FileBlock {
 			saved_view: false,
 			goto: None,
 			viewpoint: None,
+			heading: None,
 			back: Vec::new(),
 			forward: Vec::new(),
 			focused_at: 0,
@@ -523,6 +527,7 @@ impl FileBlock {
 		self.saved_view = false;
 		self.goto = None;
 		self.viewpoint = None;
+		self.heading = None;
 		self.epoch += 1;
 	}
 

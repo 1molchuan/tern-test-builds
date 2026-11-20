@@ -1612,10 +1612,11 @@ pub(crate) fn routed_link(app: &mut Tern, id: u64, url: &str, mods: stencil_ui::
 }
 
 /// The built-in handling of link `url` in pane `id` with `mods` held
-/// ([`TermHost::open_url`]): a file in a file block (`routes`: through the
-/// plugins' `tern.route.open` handlers first), a folder in the Files pane,
-/// a web link in a browser block or the browser, anything else but a
-/// [`plugin_scheme`] through the system.
+/// ([`TermHost::open_url`]): an in-page `#fragment` the pane's Markdown
+/// heading it names ([`reveal_heading`]), a file in a file block
+/// (`routes`: through the plugins' `tern.route.open` handlers first), a
+/// folder in the Files pane, a web link in a browser block or the browser,
+/// anything else but a [`plugin_scheme`] through the system.
 pub(crate) fn follow_link(
 	app: &mut Tern,
 	id: u64,
@@ -1623,6 +1624,12 @@ pub(crate) fn follow_link(
 	mods: stencil_ui::Modifiers,
 	routes: bool,
 ) {
+	if url.starts_with('#') {
+		if !reveal_heading(app, id, url) {
+			tracing::debug!(fragment = url, "no heading the link names in the pane");
+		}
+		return;
+	}
 	let host = crate::session::hosts::host_of(id);
 	let (target, written) = match file::file_url(url, host) {
 		Some(target) => (Some(target), false),
@@ -1669,6 +1676,57 @@ pub(crate) fn follow_link(
 	}
 }
 
+/// Scrolls pane `id` to the Markdown heading link fragment `fragment`
+/// names ([`heading_in`]: an agent chat's, a plugin view's, any `.md` view
+/// it draws). False when the pane shows none.
+pub(crate) fn reveal_heading(app: &mut Tern, id: u64, fragment: &str) -> bool {
+	let Some(heading) = app
+		.stage
+		.pane_root(id)
+		.and_then(|pane| heading_in(&app.ui, pane, fragment))
+	else {
+		return false;
+	};
+	app.ui
+		.scroll_into_view(heading, stencil_ui::ScrollBlock::Start);
+	true
+}
+
+/// The heading of a Markdown view under `root` link fragment `fragment`
+/// names, anchored as GitHub anchors headings ([`stencil_markdown::anchor`]:
+/// each view's repeated headings numbered `-1`, `-2`, …): the first that
+/// matches, in document order.
+fn heading_in<A: 'static>(ui: &Ui<A>, root: NodeId, fragment: &str) -> Option<NodeId> {
+	use stencil_markdown::anchor::{self, Slugger};
+	let want = anchor::fragment(fragment);
+	let headings = ui.query_all(".md [data-anchor]").ok()?;
+	// Each view numbers its own repeats.
+	let mut views: Vec<(NodeId, Slugger)> = Vec::new();
+	headings.into_iter().find(|&h| {
+		if !ui.inclusive_ancestors(h).any(|n| n == root) {
+			return false;
+		}
+		let Some(slug) = ui
+			.attr(h, "data-anchor")
+			.and_then(|v| v.text())
+			.map(std::borrow::Cow::into_owned)
+		else {
+			return false;
+		};
+		let Some(view) = ui.closest(h, ".md") else {
+			return false;
+		};
+		let at = match views.iter().position(|(v, _)| *v == view) {
+			Some(at) => at,
+			None => {
+				views.push((view, Slugger::default()));
+				views.len() - 1
+			},
+		};
+		views[at].1.unique(&slug) == want
+	})
+}
+
 /// `url` is in one of Tern's plugin schemes (`tern-<plugin>:`), which no
 /// other application handles: one no plugin claims is dropped, not handed
 /// to the system.
@@ -1686,6 +1744,45 @@ fn plugin_scheme(url: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+	/// A `#fragment` finds its heading as GitHub anchors it: repeats
+	/// numbered per view, an emoji's dash kept, `user-content-` and case
+	/// ignored, and only under the root asked.
+	#[test]
+	fn fragments_find_their_headings_as_github_anchors_them() {
+		use stencil_ui::{Tag, Ui};
+		let mut ui = Ui::<()>::new();
+		let body = ui.body();
+		let view = |ui: &mut Ui<()>, parent, anchors: &[&str]| {
+			let md = ui.create(Tag::Div);
+			ui.add_class(md, "md");
+			ui.append(parent, md);
+			anchors
+				.iter()
+				.map(|anchor| {
+					let h = ui.create(Tag::H2);
+					ui.set_attr(h, "data-anchor", (*anchor).to_owned());
+					ui.append(md, h);
+					h
+				})
+				.collect::<Vec<_>>()
+		};
+		let pane = ui.create(Tag::Div);
+		ui.append(body, pane);
+		let other = ui.create(Tag::Div);
+		ui.append(body, other);
+		let elsewhere = view(&mut ui, other, &["setup"]);
+		let first = view(&mut ui, pane, &["notes", "-rocket-launch", "notes"]);
+		let second = view(&mut ui, pane, &["notes", "setup"]);
+		let find = |fragment| super::heading_in(&ui, pane, fragment);
+		assert_eq!(find("#notes"), Some(first[0]));
+		assert_eq!(find("#notes-1"), Some(first[2]));
+		assert_eq!(find("#user-content-Rocket-Launch"), None, "the emoji's dash is kept");
+		assert_eq!(find("#-rocket-launch"), Some(first[1]));
+		assert_eq!(find("#user-content-setup"), Some(second[1]));
+		assert_ne!(find("#setup"), Some(elsewhere[0]), "another pane's heading");
+		assert_eq!(find("#missing"), None);
+	}
+
 	#[test]
 	fn plugin_scheme_links_are_never_handed_to_the_system() {
 		assert!(super::plugin_scheme("tern-x://hello"));

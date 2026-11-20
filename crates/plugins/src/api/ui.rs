@@ -154,7 +154,29 @@ pub(super) fn install(lua: &Lua, tern: &Table) -> mlua::Result<()> {
 	add(lua, &ui, "diff", |(text, path): (Value, Value)| {
 		Ok(build::diff(string("diff", "text", &text)?, opt_string("diff", "path", &path)?.as_deref()))
 	})?;
-	add(lua, &ui, "md", |text: Value| Ok(build::md(string("md", "text", &text)?)))?;
+	add(lua, &ui, "md", |(text, opts): (Value, Value)| {
+		let mut out = build::md(string("md", "text", &text)?);
+		if !opts.is_nil() {
+			let o = Fields::new("md", "opts", &opts)?;
+			if let Some(cwd) = o.get("cwd", opt_string)? {
+				if cwd.trim().is_empty() || cwd.contains('\0') {
+					return Err(err("md", format!("opts.cwd: expected a folder path, got {cwd:?}")));
+				}
+				out = out.prop("cwd", cwd);
+			}
+			// Run is on unless turned off.
+			if o.get("run", |f, arg, v| opt(f, arg, v, flag))? == Some(false) {
+				out = out.prop("run", false);
+			}
+			if o.get("icons", flag)? {
+				out = out.prop("icons", true);
+			}
+			if let Some(head) = o.get("head", |f, arg, v| one_of(f, arg, v, &["hover", "always"]))? {
+				out = out.prop("head", head);
+			}
+		}
+		Ok(out)
+	})?;
 	add(lua, &ui, "meter", |(value, label): (Value, Value)| {
 		Ok(build::meter(number("meter", "value", &value)?, spans("meter", "label", &label)?))
 	})?;
@@ -1080,6 +1102,18 @@ mod tests {
 		same(&lua, "ui.code('x')", build::code("x", None, None));
 		same(&lua, "ui.diff('@@ -1 +1 @@', 'a.rs')", build::diff("@@ -1 +1 @@", Some("a.rs")));
 		same(&lua, "ui.md('# hi')", build::md("# hi"));
+		same(
+			&lua,
+			"ui.md('x', {cwd = '~/p', run = false, icons = true, head = 'always'})",
+			build::md("x")
+				.prop("cwd", "~/p")
+				.prop("run", false)
+				.prop("icons", true)
+				.prop("head", "always"),
+		);
+		same(&lua, "ui.md('x', {run = true})", build::md("x"));
+		assert!(fail(&lua, "ui.md('x', {cwd = ''})").contains("opts.cwd"));
+		assert!(fail(&lua, "ui.md('x', {head = 'never'})").contains("opts.head"));
 		same(&lua, "ui.meter(1.5, 'full')", build::meter(1.5, vec![span("full", "")]));
 		same(&lua, "ui.progress(0.25)", build::progress(Some(0.25), Vec::new()));
 		same(&lua, "ui.progress(nil, 'wait')", build::progress(None, vec![span("wait", "")]));

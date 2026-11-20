@@ -1135,8 +1135,10 @@ declare extern type CanvasCx with
 	function set(self, pane: number, change: CanvasChange): ()
 	function get(self, pane: number): CanvasInfo?
 	function list(self): { CanvasInfo }
+	function reveal(self, pane: number, target: CanvasReveal): (boolean, string?)
 end
 
+type CanvasReveal = { heading: string?, anchor: string? }
 type CanvasSpec = {
 	title: string, about: string?, view: Node?, md: string?, dock: Node?,
 	how: How?, focus: boolean?, target: number?, dir: Dir?, ratio: number?,
@@ -1173,6 +1175,18 @@ zero-based index (`"jobs.build"` or `"0"`). `false` removes a node. A new
 key appends below an existing parent; unknown parents raise.
 Plugin updates name their own id; Carly may update any canvas. The creator's
 plugin id, or `"carly"`, remains stored. Any caller may read canvases.
+
+`reveal` scrolls a canvas's pane to a heading of the Markdown it draws (`md`,
+or `md` nodes in its view), named by its text (`{heading = "Setup guide"}`) or
+by a link's fragment (`{anchor = "setup-guide"}`, `#` and GitHub's
+`user-content-` prefix allowed). Headings are anchored as GitHub anchors them:
+lowercased, punctuation dropped, spaces as `-`, a repeated heading numbered
+`notes-1`, `notes-2`, … in each Markdown view. It returns `true` once
+scrolled, or `false` and why when the pane draws no such heading (a view
+`set` in the same handler draws on the next frame). Give exactly one of the
+two fields; a pane that is no canvas raises. A plugin following its own
+`[Setup](#setup-guide)` links calls it from its `canvas_action` or link
+route handler; a `#fragment` link it leaves to Tern scrolls the same way.
 
 Limits are 256 KiB per encoded change, 2000 nodes, depth 32, 80 characters
 for title and 2000 for `about`. Invalid trees and paths raise before

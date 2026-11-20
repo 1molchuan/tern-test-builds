@@ -11,7 +11,7 @@ use super::{Style, blank_line, line_end, line_start, next_line, prev_line};
 use crate::{
 	Block, BlockKind, BlockSpan, Cell, Definitions, Inline, Options, SourceMap,
 	edit::model::{Attrs, Fence, Fragment, Image, Mark, MarkSet, MarkType, Node, NodeType},
-	parse_mapped,
+	markup, parse_mapped,
 	tag::HtmlBlock,
 };
 
@@ -466,7 +466,7 @@ impl<'s> Builder<'s> {
 						Fragment::empty(),
 						MarkSet::none(),
 					)
-				} else if image_block(content, &source) {
+				} else if html_paragraph(content, &source) {
 					self.anchor(Anchor::Leaf(leaf));
 					html_block(&source)
 				} else {
@@ -927,17 +927,39 @@ fn html_block(html: &str) -> Node {
 	NodeType::HtmlBlock.create(None, content, MarkSet::none())
 }
 
-/// Whether a paragraph of `content` written as `source` is an HTML block of
-/// `<img>` tags (which the parser reads as a paragraph of their images): the
-/// editor keeps it the HTML block it is written as.
-fn image_block(content: &[Inline<'_>], source: &str) -> bool {
-	let first = source.lines().next().unwrap_or_default();
-	HtmlBlock::start(first.trim_start_matches([' ', '\t'])).is_some()
+/// Whether a paragraph of `content` written as `source` is README HTML the
+/// editor keeps the HTML block it is written as (its view draws it): an
+/// HTML block of `<img>` tags (which the parser reads as a paragraph of
+/// their images), or a line starting with a tag whose inline HTML all reads
+/// ([`markup::folds`]) and shows an image (a row of linked badges).
+fn html_paragraph(content: &[Inline<'_>], source: &str) -> bool {
+	let first = source
+		.lines()
+		.next()
+		.unwrap_or_default()
+		.trim_start_matches([' ', '\t']);
+	let images = HtmlBlock::start(first).is_some()
 		&& content.iter().all(|node| match node {
 			Inline::Image { tag: Some(_), .. } | Inline::SoftBreak | Inline::Break => true,
 			Inline::Text(text) => text.trim_ascii().is_empty(),
 			_ => false,
-		})
+		});
+	images
+		|| (first.starts_with('<')
+			&& markup::folds(content)
+			&& markup::fold(content).is_some_and(|folded| folded.iter().any(shows_image)))
+}
+
+/// Whether `node` is or holds an image.
+fn shows_image(node: &Inline<'_>) -> bool {
+	match node {
+		Inline::Image { .. } => true,
+		Inline::Link { content, .. }
+		| Inline::Strong(content)
+		| Inline::Em(content)
+		| Inline::Del(content) => content.iter().any(shows_image),
+		_ => false,
+	}
 }
 
 /// A textblock of `kind` holding `content`.
@@ -970,17 +992,18 @@ fn inlines(content: &[Inline<'_>], marks: &MarkSet, out: &mut Vec<Node>) {
 				let marks = Mark::link(href, title.as_deref()).add_to_set(marks);
 				inlines(content, &marks, out);
 			},
-			// An `<img>` tag stays raw HTML, so editing never rewrites it.
-			Inline::Image { tag: Some(html), .. } | Inline::Html(html) => {
+			Inline::Html(html) => {
 				let marks = Mark::new(MarkType::Html).add_to_set(marks);
 				out.push(Node::text_node(&**html, marks));
 			},
-			Inline::Image { alt, src, title, tag: None, .. } => out.push(leaf(
+			// An `<img>` tag's image keeps the tag, written back as is.
+			Inline::Image { alt, src, title, tag, .. } => out.push(leaf(
 				NodeType::Image,
 				Attrs::Image(Arc::new(Image {
 					src:   src.to_string(),
 					alt:   alt.to_string(),
 					title: title.as_ref().map(ToString::to_string),
+					tag:   tag.as_ref().map(ToString::to_string),
 				})),
 			)),
 			Inline::Strong(content) => {

@@ -65,7 +65,7 @@ has each one's exact output.
 | Values | `badge(t, tone)`, `kv({ {key, value}, … })`, `stats({ {label, value, sub?}, … })`, `meter(value, label)`, `progress(value?, label)` |
 | Tables | `table(cols, rows, opts?)`, `meter_cell(value, {warn, bad}?)`, `meter_parts_cell({ {value, token}, … })` |
 | Trees and lists | `tree({ {label, icon?, open?, children?}, … })`, `list({ {label, detail?, value?, icon?, tone?}, … })` |
-| Text and code | `code(text, lang?, start?)`, `diff(text, path?)`, `md(text)`, `ansi(text)` |
+| Text and code | `code(text, lang?, start?)`, `diff(text, path?)`, `md(text, opts?)`, `ansi(text)` |
 | Charts | `bars({ {label, value}, … })`, `spark({ {label, value}, … })` |
 | Results | `diagnostic(d, cwd?)`, `test_summary(passed, failed, skipped, took?)`, `overflow(hidden)` |
 | Anything else | `node(kind, props?, children?)` |

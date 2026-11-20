@@ -71,6 +71,7 @@ mod record;
 pub mod send;
 pub mod sheets;
 mod undo;
+mod web;
 
 pub use disk::subtitle as disk_subtitle;
 pub use phone::{Return, keep_as_tab, open_page, phone_crumbs, phone_pop};
@@ -108,6 +109,8 @@ pub struct Files {
 	waker:       stencil_thread::Wake,
 	/// Byte fetches for other things than a document's own bytes.
 	fetches:     Vec<Fetch>,
+	/// Downloads of the web images rendered Markdown shows.
+	web:         web::Downloads,
 	/// Files opened lately, newest first (the Files scope lists them on
 	/// top).
 	recent:      Vec<FileRef>,
@@ -1188,6 +1191,11 @@ pub fn sync(app: &mut Tern) {
 		{
 			view.goto(ui, &text.borrow(), line, col);
 		}
+		if let (Some(text), Some(heading)) = (&doc.text, &block.heading)
+			&& doc.load == Load::Ready
+		{
+			view.goto_anchor(ui, &text.borrow(), heading);
+		}
 		if let (Some(name), Some(model)) = (&block.viewpoint, view.model_mut()) {
 			model.show_viewpoint(ui, name);
 			viewed.push(shown.id);
@@ -1214,6 +1222,7 @@ pub fn sync(app: &mut Tern) {
 			.any(|d| d.id == shown.doc && d.text.is_some() && d.load == Load::Ready);
 		if ready && let Some(block) = session.pane_mut(shown.id).and_then(Pane::file_mut) {
 			block.goto = None;
+			block.heading = None;
 		}
 	}
 	// The window's proxy icon and edited dot follow the focused file block.
@@ -1456,10 +1465,11 @@ fn view_state(
 	}
 }
 
-/// Drains the file service's events into the documents; re-renders what
-/// changed.
+/// Drains the file service's events into the documents and hands landed
+/// web images to their views; re-renders what changed.
 pub fn poll(app: &mut Tern) {
 	let _span = tracing::trace_span!("file_poll").entered();
+	web::land(app);
 	let now = app.ui.now;
 	let events: Vec<FileEvent> = app.files.client.poll().collect();
 	if events.is_empty() {
@@ -2365,6 +2375,21 @@ pub(crate) fn fetch_asset(app: &mut Tern, id: u64, file: &FileRef, path: &str) {
 		bytes: Vec::new(),
 		size: 0,
 	});
+}
+
+/// Where image `name` (as a Markdown file `base` names it, decoded) is:
+/// under the file's folder, or, `/`-rooted, under the root of the
+/// repository holding the file, as GitHub reads a README's (the
+/// filesystem's outside one, or for a file on another host).
+fn asset_path(base: &FileRef, name: &str) -> PathBuf {
+	let dir = base.dir();
+	if let Some(rest) = name.strip_prefix('/')
+		&& crate::session::hosts::on_this_machine(base.host)
+		&& let Some(root) = dir.ancestors().find(|d| d.join(".git").exists())
+	{
+		return root.join(rest);
+	}
+	dir.join(name)
 }
 
 /// Drops owner `key`'s reads under way (a surface media viewer's file, its
@@ -4900,14 +4925,20 @@ impl CodeHost for Tern {
 				};
 				let open = Open { file, line: *line, col: *col, how };
 				let opened = open_from(self, open, plugins::Origin::Link);
-				// A scene's viewpoint binds once its model view parsed it.
+				// A Markdown file scrolls to the heading its text names once
+				// that arrives; a scene's viewpoint binds once its model view
+				// parsed it.
 				if let (Some(name), Some(block)) = (
 					fragment,
 					opened
 						.and_then(|b| self.session.pane_mut(b))
 						.and_then(Pane::file_mut),
 				) {
-					block.viewpoint = Some(name.clone());
+					if block.kind == Kind::Markdown {
+						block.heading = Some(name.clone());
+					} else {
+						block.viewpoint = Some(name.clone());
+					}
 					self.render();
 				}
 			},
@@ -5226,6 +5257,11 @@ impl EditorHost for Tern {
 			super::surface_media::asset(self, id, path);
 			return;
 		}
+		// A web image downloads, whichever host the file is on.
+		if web::is_web(path) {
+			web::start(self, id, path);
+			return;
+		}
 		if super::git::diff::media::owner(id).is_some() && super::git::editor::hosts(self, id) {
 			super::git::diff::media::asset(self, id, path);
 			return;
@@ -5242,7 +5278,12 @@ impl EditorHost for Tern {
 		let Some(base) = base else {
 			return;
 		};
-		let file = FileRef { host: base.host, path: normalize(&base.dir().join(path)) };
+		// A local image's `?query` and `#fragment` (GitHub's
+		// `#gh-dark-mode-only`) name no part of its file; its `%XX` escapes
+		// are its name's.
+		let name = path.split(['#', '?']).next().unwrap_or(path);
+		let name = stencil_editor::file::percent_decode(name).unwrap_or_else(|| name.to_owned());
+		let file = FileRef { host: base.host, path: normalize(&asset_path(&base, &name)) };
 		fetch_asset(self, id, &file, path);
 	}
 
@@ -5406,6 +5447,19 @@ mod tests {
 		session::{Session, hosts::LOCAL},
 		settings::Settings,
 	};
+
+	#[test]
+	fn rooted_markdown_images_resolve_from_the_repository_root() {
+		let tmp = tempfile::tempdir().expect("a temporary folder");
+		let repo = tmp.path().join("repo");
+		std::fs::create_dir_all(repo.join(".git")).expect("a repository");
+		std::fs::create_dir_all(repo.join("docs")).expect("a folder in it");
+		let readme = FileRef { host: LOCAL, path: repo.join("docs/README.md") };
+		assert_eq!(asset_path(&readme, "/img/a.png"), repo.join("img/a.png"));
+		assert_eq!(asset_path(&readme, "b.png"), repo.join("docs/b.png"));
+		let outside = FileRef { host: LOCAL, path: tmp.path().join("notes.md") };
+		assert_eq!(asset_path(&outside, "/img/a.png"), PathBuf::from("/img/a.png"));
+	}
 
 	#[test]
 	fn cpu_profiles_open_as_profiles_and_source_opens_as_a_file() {

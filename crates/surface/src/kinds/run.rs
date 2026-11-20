@@ -20,7 +20,16 @@
 //! block leaves the document is forgotten, and the host told to end it if it
 //! still runs ([`Output::Forget`]).
 //!
-//! DOM: `button.btn.sm.quiet.code-run` before Copy in `div.code-head`;
+//! An `md` node's props shape its code blocks ([`CodeOpts`]): `cwd` the
+//! folder Run runs in (the host resolves it), `run = false` no Run at all,
+//! `icons` an icon-only head (Run a play icon, Copy a copy icon turning into
+//! a check; their words in `title` and `aria-label`), `head = "always"` a
+//! head that always shows instead of on hover, as it does on a phone shell
+//! ([`crate::Env::phone`]), where nothing hovers.
+//!
+//! DOM: `button.btn.sm.quiet.code-run` (`.code-icon` in an icon head) before
+//! Copy in `div.code-head`; the card is `.head-shown` with a head that always
+//! shows, `.head-icons` with an icon head;
 //! `div.code-out` after the `pre`: the panel (its `button.sf-ansi-more.tail`
 //! before the clip while it clamps), then `div.code-out-foot >
 //! span.code-out-state[data-tone] + span.code-out-time +
@@ -41,6 +50,7 @@ use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui};
 use crate::{
 	clock::{self, Format, Timer},
 	kinds::{chips, term::Panel},
+	props::Props,
 	view::{Cx, Output, State},
 };
 
@@ -83,6 +93,53 @@ impl Shell {
 			Self::Zsh => "zsh",
 		}
 	}
+}
+
+/// How an `md` node's code blocks run and show their heads, from its props
+/// (see the module docs).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CodeOpts {
+	/// The folder Run runs in, as the node names it (`cwd`); `None`: where
+	/// the program works.
+	cwd:              Option<String>,
+	/// Shell code offers Run (`run`, unless `false`).
+	run:              bool,
+	/// The head's buttons are icons (`icons`).
+	pub(crate) icons: bool,
+	/// The head always shows (`head = "always"`), not on hover alone.
+	shown:            bool,
+}
+
+impl CodeOpts {
+	/// The options node props `p` give.
+	pub(crate) fn of(p: Props<'_>) -> Self {
+		Self {
+			cwd:   p
+				.str("cwd")
+				.filter(|c| !c.trim().is_empty())
+				.map(str::to_owned),
+			run:   p.bool("run") != Some(false),
+			icons: p.flag("icons"),
+			shown: p.str("head") == Some("always"),
+		}
+	}
+}
+
+impl Default for CodeOpts {
+	fn default() -> Self {
+		Self { cwd: None, run: true, icons: false, shown: false }
+	}
+}
+
+/// What a code block's Run runs.
+#[derive(Clone, Copy)]
+struct Job<'c> {
+	/// The shell.
+	shell: Shell,
+	/// The code.
+	code:  &'c str,
+	/// The folder ([`CodeOpts::cwd`]).
+	cwd:   Option<&'c str>,
 }
 
 /// One run of a code block: what [`Output::Run`] starts and
@@ -366,19 +423,27 @@ const fn clock_of(since: f64) -> Timer {
 }
 
 /// Draws Run button `button`: Run, Stop while its run runs (`Some(false)`),
-/// Stopping… once Stop was pressed (`Some(true)`).
+/// Stopping… once Stop was pressed (`Some(true)`); an icon head's
+/// (`.code-icon`) is the icon alone, the word its accessible name.
 fn label<A: 'static>(ui: &mut Ui<A>, button: NodeId, shell: Shell, running: Option<bool>) {
 	let (icon, text) = match running {
 		None => (Icon::Play, "Run"),
 		Some(false) => (Icon::Stop, "Stop"),
 		Some(true) => (Icon::Stop, "Stopping…"),
 	};
-	if ui.text_content(button) == text {
+	let named = ui
+		.attr(button, "aria-label")
+		.and_then(|v| v.text())
+		.is_some_and(|name| name == text);
+	if named {
 		return;
 	}
 	ui.clear_children(button);
 	chips::append_icon(ui, button, icon);
-	ui.append_text(button, text);
+	if !ui.has_class(button, "code-icon") {
+		ui.append_text(button, text);
+	}
+	ui.set_attr(button, "aria-label", text);
 	let title = match running {
 		None => format!("Run with {}", shell.program()),
 		Some(false) => String::from("Stop: interrupt the command"),
@@ -393,20 +458,26 @@ fn label<A: 'static>(ui: &mut Ui<A>, button: NodeId, shell: Shell, running: Opti
 }
 
 /// Offers Run on the shell code blocks of `md` node `node`'s chunk starting
-/// at byte `chunk`, which a render just drew as `fences`, and shows the
-/// output of those that ran. `streaming`: the chunk is still arriving.
+/// at byte `chunk`, which a render just drew as `fences`, as the node's
+/// `opts` say, shows the output of those that ran, and shapes every block's
+/// head. `streaming`: the chunk is still arriving.
 pub(crate) fn decorate<A: HasUi>(
 	cx: &mut Cx<'_, A>,
 	node: &str,
 	chunk: usize,
 	streaming: bool,
 	fences: Vec<Fence>,
+	opts: &CodeOpts,
 ) {
-	let offer = cx.env.run_code && !cx.st.copy && !streaming && in_main(cx.doc(), node);
+	let offer = opts.run && cx.env.run_code && !cx.st.copy && !streaming && in_main(cx.doc(), node);
+	// Nothing hovers on a phone: its heads always show.
+	let pinned = opts.shown || cx.env.phone;
 	let grid = cx.st.grid();
 	let look = (grid, cx.st.zoom);
 	let mut shown = false;
 	for fence in fences {
+		cx.ui.toggle_class(fence.card, "head-shown", pinned);
+		cx.ui.toggle_class(fence.card, "head-icons", opts.icons);
 		let Some(shell) = Shell::of(&fence.lang) else {
 			continue;
 		};
@@ -425,6 +496,9 @@ pub(crate) fn decorate<A: HasUi>(
 			for class in ["btn", "sm", "quiet", "code-run"] {
 				cx.ui.add_class(button, class);
 			}
+			if opts.icons {
+				cx.ui.add_class(button, "code-icon");
+			}
 			cx.ui.insert_before(fence.head, button, Some(fence.copy));
 			cx.ui.add_class(fence.card, "runnable");
 			label(cx.ui, button, shell, None);
@@ -434,10 +508,12 @@ pub(crate) fn decorate<A: HasUi>(
 		// come and go without a handler of their own.
 		let card = fence.card;
 		let code = fence.code().to_owned();
+		let cwd = opts.cwd.clone();
 		cx.on(card, EventKind::Click, move |st: &mut State, ui, ev| {
 			if let Some(button) = hit(ui, ev.target, card, "code-run") {
 				ev.stop();
-				press(st, ui, &spot, shell, &code, card, button);
+				let job = Job { shell, code: &code, cwd: cwd.as_deref() };
+				press(st, ui, &spot, job, card, button);
 			} else if hit(ui, ev.target, card, "code-out-clear").is_some() {
 				ev.stop();
 				clear(st, ui, &spot);
@@ -475,17 +551,17 @@ fn in_main(doc: &Document, id: &str) -> bool {
 	false
 }
 
-/// The Run button `button` of the code block at `spot` (`code`, in `card`)
-/// was pressed: Stop while its run runs, else a new run.
+/// The Run button `button` of the code block at `spot` (running `job`, in
+/// `card`) was pressed: Stop while its run runs, else a new run.
 fn press<A: HasUi>(
 	st: &mut State,
 	ui: &mut Ui<A>,
 	spot: &Spot,
-	shell: Shell,
-	code: &str,
+	job: Job<'_>,
 	card: NodeId,
 	button: NodeId,
 ) {
+	let Job { shell, code, cwd } = job;
 	if let Some(i) = st.runs.list.iter().position(|run| run.spot == *spot) {
 		let run = &mut st.runs.list[i];
 		match run.phase {
@@ -516,8 +592,12 @@ fn press<A: HasUi>(
 		expanded: false,
 		shown: None,
 	};
-	st.out
-		.push(Output::Run { id: run.id, shell, code: code.to_owned() });
+	st.out.push(Output::Run {
+		id: run.id,
+		shell,
+		code: code.to_owned(),
+		cwd: cwd.map(str::to_owned),
+	});
 	let grid = st.grid();
 	run.show(ui, (grid, st.zoom), card, Some(button));
 	st.runs.list.push(run);

@@ -5,10 +5,10 @@
 //! wrote the node (bullet character, fence, setext underline), so a block
 //! written back to Markdown keeps its markup.
 
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 use super::schema::NodeType;
-use crate::{Align, CalloutKind};
+use crate::{Align, CalloutKind, ImageSize};
 
 /// A node's attributes. Each node type takes one variant (or `None`);
 /// [`Attrs::default_for`] gives a type's defaults.
@@ -84,6 +84,36 @@ pub struct Image {
 	pub alt:   String,
 	/// Its title.
 	pub title: Option<String>,
+	/// The HTML `<img>` tag it is written as, kept verbatim (its source is
+	/// that tag, not `![…](…)`); `None` for a Markdown image.
+	pub tag:   Option<String>,
+}
+
+impl Image {
+	/// The image HTML tag `tag` (one whole `<img>` tag with a `src`, nothing
+	/// around it) shows, written as that tag.
+	pub fn from_tag(tag: &str) -> Option<Self> {
+		if crate::tag::tag_len(tag) != Some(tag.len()) {
+			return None;
+		}
+		let img = crate::tag::img(tag)?;
+		Some(Self {
+			src:   img.src.into_owned(),
+			alt:   img.alt.into_owned(),
+			title: img.title.map(Cow::into_owned),
+			tag:   Some(tag.to_owned()),
+		})
+	}
+
+	/// The display size its tag's `width` / `height` ask for (natural for a
+	/// Markdown image).
+	pub fn size(&self) -> ImageSize {
+		self
+			.tag
+			.as_deref()
+			.and_then(crate::tag::img)
+			.map_or_default(|img| img.size)
+	}
 }
 
 impl Attrs {

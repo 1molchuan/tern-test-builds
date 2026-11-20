@@ -1646,12 +1646,10 @@ fn run_segs<'r>(text: &str, runs: impl Iterator<Item = &'r Run>) -> Vec<Seg> {
 		.map(|run| {
 			let (s, e) = (run.src.start as usize, run.src.end as usize);
 			let (w, unit) = match run.kind {
-				// Raw HTML is text in the tree (html-marked), its source; so is
-				// an `<img>` tag's image.
+				// Raw HTML is text in the tree (html-marked), its source.
 				RunKind::Text(_) | RunKind::Atom(AtomKind::Swatch | AtomKind::Html) => {
 					(e - s, Unit::Text)
 				},
-				RunKind::Atom(AtomKind::Image) if text.as_bytes()[s] == b'<' => (e - s, Unit::Text),
 				RunKind::Escape | RunKind::Entity | RunKind::Pad(_) => {
 					(run.width(text) as usize, Unit::Atom)
 				},

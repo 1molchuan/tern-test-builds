@@ -1,6 +1,7 @@
 //! Atom source popovers: a click on (or ⏎ at) a typeset formula, a diagram,
-//! SVG or 3D-model figure or an image opens its source in a text area under
-//! it, edited live (raw HTML is edited in place: `html.rs`).
+//! SVG or 3D-model figure, an image or drawn README HTML opens its source in
+//! a text area under it, edited live (raw HTML the view shows as source is
+//! edited in place).
 //!
 //! Every keystroke rewrites the atom (its attributes, or the figure's code
 //! block text) so the typeset formula or figure follows the source as it is
@@ -53,6 +54,8 @@ enum Kind {
 	Image,
 	/// A mermaid, SVG or model fence: its code block's text.
 	Figure,
+	/// An HTML block drawn as README HTML: its text.
+	Html,
 }
 
 /// The open source popover.
@@ -96,6 +99,9 @@ fn source_of(ed: &MarkdownEditor, pos: usize, unit: bool) -> Option<(NodeType, K
 		{
 			(kind, Kind::Figure, node.text_content())
 		},
+		(NodeType::HtmlBlock, _) if ed.editor.view().is_unit(pos) => {
+			(kind, Kind::Html, node.text_content())
+		},
 		_ => return None,
 	})
 }
@@ -108,16 +114,23 @@ fn is_figure(lang: &str) -> bool {
 		|| stencil_markdown_view::is_embed(lang)
 }
 
-/// Image `img` written as Markdown.
+/// Image `img` as written: its `<img>` tag, else Markdown.
 fn image_source(img: &stencil_markdown::edit::Image) -> String {
+	if let Some(tag) = &img.tag {
+		return tag.clone();
+	}
 	match &img.title {
 		Some(t) => format!("![{}]({} \"{}\")", img.alt, img.src, t.replace('"', "\\\"")),
 		None => format!("![{}]({})", img.alt, img.src),
 	}
 }
 
-/// The image `text` writes, when it is one image and nothing else.
+/// The image `text` writes, when it is one image (`![…](…)` or an `<img>`
+/// tag) and nothing else.
 fn parse_image(text: &str) -> Option<stencil_markdown::edit::Image> {
+	if let Some(img) = stencil_markdown::edit::Image::from_tag(text.trim()) {
+		return Some(img);
+	}
 	let doc = source::parse(text.trim()).doc;
 	let para = (doc.child_count() == 1).then(|| doc.child(0))?;
 	let img = (para.child_count() == 1).then(|| para.child(0))?;
@@ -132,6 +145,7 @@ fn label_of(kind: Kind, node: &Node) -> &'static str {
 	match kind {
 		Kind::Math(_) => "Math",
 		Kind::Image => "Image",
+		Kind::Html => "HTML",
 		Kind::Figure => match node.attrs().language() {
 			Some(l) if l.eq_ignore_ascii_case("mermaid") => "Diagram",
 			Some(l) if l.eq_ignore_ascii_case("svg") => "SVG",
@@ -211,6 +225,10 @@ pub(super) fn press<A: EditorHost>(ed: &MarkdownEditor, ui: &mut Ui<A>, target: 
 	if !ed.editor.editable() {
 		return false;
 	}
+	// A README `<details>`' summary toggles it, not its source.
+	if ui.closest(target, ".md-summary").is_some() {
+		return false;
+	}
 	let Some(pos) = ed.editor.view().node_from_dom(ui, target) else {
 		return false;
 	};
@@ -287,7 +305,7 @@ fn changed<A: EditorHost>(app: &mut A, id: u64) {
 		let attrs = match kind {
 			Kind::Math(_) => Some(Attrs::Tex(Arc::from(text.as_str()))),
 			Kind::Image => parse_image(&text).map(|img| Attrs::Image(Arc::new(img))),
-			Kind::Figure => None,
+			Kind::Figure | Kind::Html => None,
 		};
 		check(ed, ui, &text);
 		if kind == Kind::Image && attrs.is_none() {
@@ -310,12 +328,14 @@ fn changed<A: EditorHost>(app: &mut A, id: u64) {
 	report(app, id, out);
 }
 
-/// Replaces the text of the code block at `pos` with `text`.
+/// Replaces the text of the code or HTML block at `pos` with `text`.
 fn set_text(cx: &mut Cx<'_>, pos: usize, text: &str) -> bool {
 	let Some(node) = cx.doc().node_at(pos) else {
 		return false;
 	};
-	if node.kind() != NodeType::CodeBlock || node.text_content() == text {
+	if !matches!(node.kind(), NodeType::CodeBlock | NodeType::HtmlBlock)
+		|| node.text_content() == text
+	{
 		return false;
 	}
 	let (from, to) = (pos + 1, pos + 1 + node.content().size());
@@ -341,7 +361,7 @@ fn check<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, text: &str) {
 			.err()
 			.map(|e| e.to_string()),
 		Kind::Image if parse_image(text).is_none() => {
-			Some("An image is written ![alt](path or URL)".to_owned())
+			Some("An image is written ![alt](path or URL) or <img src=\"…\">".to_owned())
 		},
 		_ => None,
 	};

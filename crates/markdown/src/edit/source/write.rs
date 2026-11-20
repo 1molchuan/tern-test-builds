@@ -1005,6 +1005,11 @@ impl<'a> Writer<'a> {
 				self.newline();
 				self.line_start = true;
 			},
+			// An `<img>` tag's image is its tag, as written.
+			(NodeType::Image, Attrs::Image(img)) if img.tag.is_some() => {
+				self.put(img.tag.as_deref().unwrap_or_default());
+				self.line_start = false;
+			},
 			(NodeType::Image, Attrs::Image(img)) => {
 				let pipes = self.mode == Line::Cell;
 				let mut s = String::from("![");

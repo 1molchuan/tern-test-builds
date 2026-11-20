@@ -391,10 +391,12 @@ block of nothing but such tags (a paragraph of them); attributes go in any case 
 with entities decoded. `width` and `height` are CSS lengths: a number or `px`, `%` (of the column for a
 width, of the window for a height), `vw`, `vh`, `ch` or `em`; anything else is ignored. One gives that size,
 the other axis following the picture's ratio; both, a box the picture fits inside keeping its ratio; never
-wider than the column. A tag without a `src`, or mixed with other markup (`<p align="center"><img …></p>`),
-stays literal text. Find and copy see the tag as written; copied as HTML it is an `img` keeping its size.
+wider than the column. Inside README HTML (`<p align="center"><a href="…"><img …></a></p>`, see the
+dialect below) it is drawn the same way; a tag without a `src` draws nothing. A source ending in GitHub's
+`#gh-dark-mode-only` or `#gh-light-mode-only` shows in that appearance only. Find and copy see the tag as
+written; copied as HTML it is an `img` keeping its size.
 
-**Build it:** `tern.ui.md(text)` (see [UI Builders](../reference/ui.md#text-and-code)), or
+**Build it:** `tern.ui.md(text, opts?)` (`opts`: `cwd`, `run`, `icons`, `head`, as below; see [UI Builders](../reference/ui.md#text-and-code)), or
 `tern.ui.node("md", { text = src, stream = true })`.
 
 | Prop | Type | Default | Meaning |
@@ -402,12 +404,18 @@ stays literal text. Find and copy see the tag as written; copied as HTML it is a
 | `text` | string | `""` | The Markdown source |
 | `stream` | bool | `false` | The source is still arriving: the last block is provisional (`.streaming`), it may be an unclosed fence or list. Its last element draws at 86% opacity, and a trailing paragraph, heading or list item ends in a pulsing accent caret. A mermaid fence left open shows as code until it closes or `stream` turns off, so a half-written diagram is never laid out. Text that arrives while the pane shows the node types out at a steady pace (feature `pace`): 30 steps a second, each at least three characters and an eighth of what waits, so a burst catches up within about a second. A link's destination, a formula and a table row appear whole. It shows whole once `stream` turns off, under Reduce Motion, and when the node first draws with a restored screen |
 | `marks` | `Spans` | none | Spans drawn in place of their literal text wherever it occurs in prose. At each point the earliest match wins, the longest on a tie. omp uses it for chips, skills and mentions in a sent prompt |
+| `cwd` | string | the pane's | The folder a shell code block's Run runs in: `~` is the home, a relative path is under the pane's folder. Run reports a path that is no folder there (`Couldn't start: no folder …`) |
+| `run` | bool | `true` | `false`: shell code blocks offer no Run (text the program does not trust) |
+| `icons` | bool | `false` | Code block heads are icons (`.code-icon`): Run a play (Stop a stop while it runs), Copy a copy that turns into a check once copied; their words are the tooltip and accessible name. The card is `.head-icons` |
+| `head` | `hover` \| `always` | `hover` | `hover`: a code block's head shows on hover or focus (and always on a phone, where nothing hovers); `always`: it always shows, in the flow above the code. The card is `.head-shown` while its head always shows |
 
 ### Dialect
 
 | Feature | Syntax | Draws |
 | --- | --- | --- |
 | CommonMark | headings, paragraphs, emphasis, links, images, lists, quotes, rules, code | The usual elements. Raw HTML stays literal text (blocks as `div.md-html`), but for `<img>` tags, which are images (see Images above) |
+| README HTML | `<p align="center">`, `<div align="center">` … `</div>` around Markdown, `<a href><img></a>`, `<picture>`, `<h1>`–`<h6>`, `<details>`/`<summary>`, `<table>`, `<ul>`/`<ol>`, `<br>`, `<b>`, `<em>`, `<code>`, `<kbd>`, `<sub>`/`<sup>`; comments | Drawn as GitHub draws a README: an HTML block as `div.md-markup` of the usual elements, boxes `div.md-div` aligned by `.md-center` / `.md-right` / `.md-left` (the blocks between an aligned element's lone tags too), details `div.md-details` with a `div.md-summary` toggle, closed unless `open` (a `<details><summary>…</summary>` block, Markdown, then `</details>` folds that Markdown, `.md-shut` while closed); inline tags pair into links, emphasis and code; comments are hidden. HTML with any other tag stays literal text (`div.md-html`, `span.md-ihtml`) |
+| Heading anchors | `[Setup](#setup-guide)` | Headings slug as GitHub's (`h-` + the slug as `id`; repeats `-1`, `-2`, … when a link names them); a `#fragment` link scrolls the pane to its heading |
 | Headings 5 and 6 | `#####`, `######` | `h4.h5`, `h4.h6` (there is no `h5`/`h6`) |
 | Line breaks | every line ending inside a paragraph, as omp draws Markdown in a terminal (CommonMark would join the lines); two spaces or `\` at line end too | `span.br` |
 | GFM tables | pipes, `:---:` alignment | `div.tbl > table > thead + tbody`; alignment as inline `text-align` |
@@ -434,11 +442,15 @@ code on the clipboard. A mermaid figure's Open button (`.mfig-open`) or a click 
 large; a click on a complete SVG figure's drawing shows it large too, as it is drawn. On SVG, 3D and mermaid
 figures once their fence is complete, Source (`.mfig-source`) shows the fence's code (`pre.mfig-src`) in place
 of the drawing until it is pressed again, and Copy (`.mfig-copy`) puts that code on the clipboard. A text selection
-copies as Markdown-backed text, with math as its TeX.
+copies the Markdown source it selects, as written, set apart from text copied around it by a blank line. A selection
+that starts at a block's text takes the block's syntax (a heading's `#`s, a list item's marker, a quote's `>`); one
+that cuts a link, emphasis or code span takes it whole; a fence or table is taken whole, with its language, when
+the selection holds all its text, reaches outside it or (a table) spans its rows, and as written within it.
 
 **Run.** In `main`, a `sh`, `shell`, `bash` or `zsh` fence has a Run button before Copy (`.code-run`) when Tern
-can run the program's commands: a program on this machine, not one reached over `ssh`, on macOS and Linux.
-Run starts the code with that shell (`sh -c …`) in the pane's directory, its input empty and its output
+can run the program's commands (a program on this machine, not one reached over `ssh`, on macOS and Linux)
+and the node's `run` is not `false`.
+Run starts the code with that shell (`sh -c …`) in the node's `cwd` or else the pane's directory, its input empty and its output
 through a pipe (no pager, no terminal prompts), and the output streams in under the code: a mini terminal
 showing the last 16 lines ("N earlier lines" above them shows the rest) over a foot line with the state and time. While it
 runs the button is Stop, which interrupts the command (`SIGINT`, then a kill if it does not end within two

@@ -6,7 +6,8 @@
 //! ([`Pictures::answer`]); a worker decodes them (rasters premultiplied at
 //! their natural CSS size, `@2x`/`@3x` names and PNG densities counting as
 //! dense, and halved until at most [`IMAGE_MAX_PX`] wide; SVGs parsed once
-//! into retained vector commands), [`Pictures::land`] uploads the rasters
+//! into retained vector commands, their `<text>` drawn with the document's
+//! fonts as a badge's is), [`Pictures::land`] uploads the rasters
 //! and [`Pictures::take_landed`] names the sources whose picture changed
 //! ([`Picture::Loading`] → [`Picture::Ready`], [`Picture::Vector`] or
 //! [`Picture::Missing`]). [`Pictures::release`] frees the uploads.
@@ -17,7 +18,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_code::work;
 use stencil_markdown_view::Picture;
 use stencil_thread::Wake;
-use stencil_ui::{HasUi, ImageKey, Ui, gfx};
+use stencil_ui::{HasUi, ImageKey, Ui, gfx, text::SvgFonts};
 
 /// Raster images wider than this (device px) are scaled down on decode:
 /// the column never shows more. SVGs remain vector images.
@@ -55,6 +56,9 @@ pub(crate) struct Pictures {
 	landed:   FxHashSet<String>,
 	/// Wakes the window when a decode lands.
 	waker:    Wake,
+	/// The document's fonts SVG `<text>` draws with, as of the last
+	/// [`Self::land`] (none before: such text is not drawn).
+	fonts:    Option<SvgFonts>,
 }
 
 impl Pictures {
@@ -66,6 +70,7 @@ impl Pictures {
 			requests: Vec::new(),
 			landed: FxHashSet::default(),
 			waker,
+			fonts: None,
 		}
 	}
 
@@ -96,7 +101,7 @@ impl Pictures {
 	pub(crate) fn answer(&mut self, src: &str, bytes: Result<Arc<[u8]>, String>) {
 		let state = match bytes {
 			Ok(bytes) => Asset::Decoding(work::spawn(
-				DecodeTask { bytes, name: src.to_owned(), done: false },
+				DecodeTask { bytes, name: src.to_owned(), fonts: self.fonts.clone(), done: false },
 				self.waker.clone(),
 			)),
 			Err(error) => {
@@ -115,6 +120,9 @@ impl Pictures {
 	/// Lands finished decodes, uploading rasters; true while some are still
 	/// decoding.
 	pub(crate) fn land<A: HasUi>(&mut self, ui: &mut Ui<A>) -> bool {
+		if self.fonts.is_none() {
+			self.fonts = Some(ui.fonts.svg_fonts());
+		}
 		let mut busy = false;
 		for (src, asset) in &mut self.by_src {
 			let Asset::Decoding(handle) = asset else {
@@ -175,6 +183,8 @@ struct DecodeTask {
 	bytes: Arc<[u8]>,
 	/// Its name as written (`@2x` names are dense).
 	name:  String,
+	/// The fonts an SVG's `<text>` draws with.
+	fonts: Option<SvgFonts>,
 	/// Published.
 	done:  bool,
 }
@@ -185,7 +195,7 @@ impl work::Task for DecodeTask {
 	fn run(&mut self, _budget: &work::Budget, out: &mut Vec<Self::Out>) -> bool {
 		if !self.done {
 			self.done = true;
-			out.push(decode(&self.bytes, &self.name));
+			out.push(decode(&self.bytes, &self.name, self.fonts.as_ref()));
 		}
 		true
 	}
@@ -193,8 +203,9 @@ impl work::Task for DecodeTask {
 
 /// Decodes raster `bytes` premultiplied, at most [`IMAGE_MAX_PX`] wide,
 /// preserving their natural CSS size (`@2x` names and PNG densities count
-/// as dense). SVGs are parsed once into scale-independent retained commands.
-fn decode(bytes: &[u8], name: &str) -> Result<Decoded, String> {
+/// as dense). SVGs are parsed once into scale-independent retained commands,
+/// their `<text>` drawn with `fonts`.
+fn decode(bytes: &[u8], name: &str, fonts: Option<&SvgFonts>) -> Result<Decoded, String> {
 	let _span = tracing::debug_span!("decode_picture", bytes = bytes.len()).entered();
 	let limits = stencil_image::Limits { side: 32_768, pixels: 100_000_000 };
 	if let Some(format) = stencil_image::Format::sniff(bytes) {
@@ -216,6 +227,7 @@ fn decode(bytes: &[u8], name: &str) -> Result<Decoded, String> {
 		}
 		return Ok(Decoded::Raster(bitmap, size));
 	}
-	let svg = stencil_image::svg::Svg::parse(bytes).map_err(|e| e.to_string())?;
+	let db = fonts.and_then(|fonts| fonts.database_for(bytes));
+	let svg = stencil_image::svg::Svg::parse_with_fonts(bytes, db).map_err(|e| e.to_string())?;
 	Ok(Decoded::Vector(Arc::new(gfx::Svg::new(svg.shared_tree()))))
 }

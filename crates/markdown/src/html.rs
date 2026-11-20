@@ -97,13 +97,17 @@ fn block(out: &mut String, b: &Block) {
 			out.push_str("</blockquote>");
 		},
 		Block::Table { align, head, rows } => {
-			out.push_str("<table><thead><tr>");
-			for (k, cell) in head.iter().enumerate() {
-				open_cell(out, "th", align.get(k).copied());
-				inlines(out, cell);
-				out.push_str("</th>");
+			out.push_str("<table>");
+			if !head.is_empty() {
+				out.push_str("<thead><tr>");
+				for (k, cell) in head.iter().enumerate() {
+					open_cell(out, "th", align.get(k).copied());
+					inlines(out, cell);
+					out.push_str("</th>");
+				}
+				out.push_str("</tr></thead>");
 			}
-			out.push_str("</tr></thead><tbody>");
+			out.push_str("<tbody>");
 			for row in rows {
 				out.push_str("<tr>");
 				for (k, cell) in row.iter().enumerate() {

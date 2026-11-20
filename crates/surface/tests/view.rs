@@ -546,6 +546,25 @@ fn an_asked_question_is_text_to_select() {
 }
 
 #[test]
+fn selected_markdown_copies_as_its_source() {
+	let source = "## Plan\n\nSee [the docs](https://x.io) and **run** it.\n\n- one\n- \
+	              two\n\n```rust\nlet x = 1;\n```";
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "m", "k": "md", "p": {"text": source}},
+	]}]]));
+	pane.sync();
+	let md = pane.el("m").expect("markdown drawn");
+	let r = pane.app.ui.rect(md);
+	pane.press((r.x + 1.0, r.y + 1.0), 1);
+	pane.move_to((r.x + r.w - 1.0, r.y + r.h - 1.0));
+	pane.release((r.x + r.w - 1.0, r.y + r.h - 1.0));
+	// All of it drawn selected: the source as written, heading marker,
+	// link target, list markers and fence with its language included.
+	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), source);
+}
+
+#[test]
 fn console_thinking_stays_whole_then_folds_and_reopens() {
 	for (still, reduced) in [(false, false), (true, false), (false, true)] {
 		let mut pane = Pane::new();
@@ -9126,7 +9145,7 @@ fn press_run(pane: &mut Pane) -> (RunId, Shell, String) {
 	pane.click(run);
 	pane.sync();
 	let outs = pane.view.take();
-	let [Output::Run { id, shell, code }] = &outs[..] else {
+	let [Output::Run { id, shell, code, .. }] = &outs[..] else {
 		panic!("a run asked for: {outs:?}")
 	};
 	(*id, *shell, code.clone())
@@ -9287,6 +9306,45 @@ fn run_is_offered_on_settled_shell_code_in_main_while_the_host_runs_code() {
 	assert!(ui.text_content(card).contains("pkill -P 99151"));
 	let (_, shell, code) = press_run(&mut pane);
 	assert_eq!((shell, code.as_str()), (Shell::Sh, "pkill -P 99151"));
+}
+
+/// An `md` node's props shape its code blocks: `cwd` goes with the run it
+/// asks for, `icons` makes Run and Copy icons named by their words,
+/// `head = "always"` keeps the head shown, and `run = false` offers no Run.
+#[test]
+fn md_props_set_the_run_folder_and_shape_the_code_head() {
+	let mut pane = Pane::new();
+	pane.run = true;
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "m", "k": "md", "p": {
+			"text": "```sh\npwd\n```\n", "cwd": "/usr", "icons": true, "head": "always",
+		}},
+		{"id": "n", "k": "md", "p": {"text": "```sh\nls\n```\n", "run": false}},
+	]}]]));
+	pane.sync();
+	let [run] = all(&pane, ".code-run")[..] else {
+		panic!("Run on the first node's block alone: {:?}", all(&pane, ".code-run"))
+	};
+	let [copy] = all(&pane, ".head-icons .code-copy")[..] else {
+		panic!("one icon head's Copy: {:?}", all(&pane, ".head-icons .code-copy"))
+	};
+	let ui = &pane.app.ui;
+	let name = |el| {
+		ui.attr(el, "aria-label")
+			.and_then(|v| v.text())
+			.map(|v| v.into_owned())
+	};
+	assert_eq!((ui.text_content(run), name(run).as_deref()), (String::new(), Some("Run")));
+	assert_eq!((ui.text_content(copy), name(copy).as_deref()), (String::new(), Some("Copy")));
+	let card = ui.closest(run, ".code").expect("in its code block");
+	assert!(ui.has_class(card, "head-shown"), "its head always shows");
+	pane.click(run);
+	pane.sync();
+	let outs = pane.view.take();
+	let [Output::Run { cwd, .. }] = &outs[..] else {
+		panic!("a run asked for: {outs:?}")
+	};
+	assert_eq!(cwd.as_deref(), Some("/usr"));
 }
 
 #[test]

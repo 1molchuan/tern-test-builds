@@ -116,6 +116,19 @@ impl UserData for CanvasCx<'_> {
 			app.session.write_canvas(pane, canvas::envelope(&update));
 			Ok(())
 		});
+		methods.add_method("reveal", |_, cx, (pane, target): (i64, Table)| {
+			let pane = app_id(pane);
+			let fragment = reveal_target(&target)?;
+			let mut app = borrow(&cx.app)?;
+			if get(&app.session, pane).is_none() {
+				return Err(mlua::Error::runtime("pane is not a canvas"));
+			}
+			if crate::view::reveal_heading(&mut app, pane, &fragment) {
+				Ok((true, None))
+			} else {
+				Ok((false, Some(format!("the canvas shows no heading #{fragment}"))))
+			}
+		});
 		methods.add_method("get", |lua, cx, pane: i64| {
 			let app = borrow(&cx.app)?;
 			get(&app.session, app_id(pane))
@@ -130,6 +143,25 @@ impl UserData for CanvasCx<'_> {
 			}
 			Ok(out)
 		});
+	}
+}
+
+/// The link fragment `cx.canvas:reveal`'s `target` names: its `anchor`
+/// (`setup-guide`, `#setup-guide`, as a link writes it), or the GitHub
+/// anchor of its `heading` text (`Setup guide`).
+fn reveal_target(target: &Table) -> mlua::Result<String> {
+	for pair in target.clone().pairs::<String, mlua::Value>() {
+		let (key, _) = pair?;
+		if !matches!(key.as_str(), "heading" | "anchor") {
+			return Err(mlua::Error::runtime(format!(
+				"canvas reveal has no field `{key}` (heading, anchor)"
+			)));
+		}
+	}
+	match (target.get::<Option<String>>("heading")?, target.get::<Option<String>>("anchor")?) {
+		(Some(heading), None) => Ok(stencil_markdown::anchor::slug(heading.trim())),
+		(None, Some(anchor)) if !anchor.trim_start_matches('#').is_empty() => Ok(anchor),
+		_ => Err(mlua::Error::runtime("canvas reveal takes a heading or an anchor")),
 	}
 }
 
@@ -370,12 +402,21 @@ mod tests {
 			lua.globals().set("cx", cx)?;
 			lua.load(
 				"
+				local terminal = cx.session:focused()
 				local pane = assert(cx.canvas:open({title='Checked'}))
 				local ok, err = pcall(function() cx.canvas:set(pane, {bogus = 1}) end)
 				assert(not ok and tostring(err):find('bogus'), tostring(err))
 				assert(not pcall(function() cx.canvas:set(pane, {}) end))
 				cx.canvas:set(pane, {title = 'x'})
 				assert(not pcall(function() cx.canvas:open({title = 'T', bogus = true}) end))
+				-- A heading or an anchor, on a canvas; one it doesn't show is
+				-- no error, only false and why.
+				assert(not pcall(function() cx.canvas:reveal(pane, {}) end))
+				assert(not pcall(function() cx.canvas:reveal(pane, {heading = 'A', anchor = 'a'}) end))
+				assert(not pcall(function() cx.canvas:reveal(pane, {line = 3}) end))
+				assert(not pcall(function() cx.canvas:reveal(terminal, {anchor = 'a'}) end))
+				local shown, why = cx.canvas:reveal(pane, {heading = 'Setup guide'})
+				assert(shown == false and why:find('#setup-guide', 1, true), tostring(why))
 			",
 			)
 			.exec()

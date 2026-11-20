@@ -166,6 +166,7 @@ pub fn img() -> Built {
 			src:   "img.png".into(),
 			alt:   String::new(),
 			title: None,
+			tag:   None,
 		}))),
 	)
 }
@@ -377,6 +378,16 @@ pub(crate) use td;
 pub(crate) use th;
 pub(crate) use tr;
 
+/// The image `<img>` tag `tag` shows, written as the tag.
+pub fn img_tag(tag: &str) -> Built {
+	leaf(
+		NodeType::Image,
+		Some(Attrs::Image(std::sync::Arc::new(
+			super::model::Image::from_tag(tag).expect("an <img> tag with a src"),
+		))),
+	)
+}
+
 /// An image of `src` with `alt`.
 pub fn img_of(src: &str, alt: &str) -> Built {
 	leaf(
@@ -385,6 +396,7 @@ pub fn img_of(src: &str, alt: &str) -> Built {
 			src:   src.into(),
 			alt:   alt.into(),
 			title: None,
+			tag:   None,
 		}))),
 	)
 }

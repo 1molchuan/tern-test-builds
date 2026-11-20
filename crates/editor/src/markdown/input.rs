@@ -466,7 +466,8 @@ fn link_target<A: 'static>(ui: &Ui<A>, node: NodeId) -> Option<OpenTarget> {
 }
 
 /// What a link's href asks to open: `#slug` in this document, a URL, or a
-/// path relative to the document.
+/// path relative to the document, at a line (`#L12`) or at the heading its
+/// fragment names (`guide.md#setup`).
 pub fn target_of(href: &str) -> OpenTarget {
 	if let Some(slug) = href.strip_prefix('#') {
 		return OpenTarget::Anchor(slug.to_owned());
@@ -475,5 +476,10 @@ pub fn target_of(href: &str) -> OpenTarget {
 		return OpenTarget::Url(href.to_owned());
 	}
 	let (path, line, col) = crate::file::path_link(href);
-	OpenTarget::Path { path, line, col, fragment: None }
+	let fragment = href
+		.split_once('#')
+		.map(|(_, f)| f)
+		.filter(|f| !f.is_empty() && line.is_none())
+		.map(str::to_owned);
+	OpenTarget::Path { path, line, col, fragment }
 }

@@ -9,7 +9,8 @@
 //! - **Units** (one caret stop each, built by kit's [`Builder`]): math blocks
 //!   (`div.math-display`) and inline math (`span.math`) typeset; mermaid fences
 //!   as `figure.mfig`, SVG fences as `figure.mfig.sfig`, 3D model fences as
-//!   `figure.mfig.m3d`; images as `span.md-img`. An SVG or model fence that
+//!   `figure.mfig.m3d`; images as `span.md-img` (an `<img>` tag's sized as its
+//!   `width` / `height` ask, its source the tag). An SVG or model fence that
 //!   draws no figure (its source does not parse) is its code block, edited in
 //!   place; it becomes the figure once it parses.
 //! - **Code** is highlighted by kit's highlighter (the grammar the info string
@@ -23,9 +24,12 @@
 //!   warn, the others inform); a task's box gets kit's check when done, its
 //!   item's text as its name and the toggle look (`.toggle`): the controller
 //!   toggles it on a click (`DocView::node_from_dom`).
-//! - Raw HTML is text in the view's own DOM (an HTML block's `div.md-html`,
-//!   inline HTML's `span.md-ihtml`, its markup colored), edited as the text
-//!   around it.
+//! - **README HTML**: an HTML block kit draws as GitHub draws it
+//!   ([`Builder::markup`]: centered logos, linked badges, sized images,
+//!   `<picture>`, headings, details, tables) is a unit too, its source edited
+//!   in a popover. Other raw HTML is text in the view's own DOM (an HTML
+//!   block's `div.md-html`, inline HTML's `span.md-ihtml`, its markup colored),
+//!   edited as the text around it.
 //!
 //! **Images** come from the host. A source seen for the first time is a
 //! request ([`KitViews::take_requests`], answered with
@@ -48,12 +52,9 @@ use std::{
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use stencil_highlight::{Fill, Grammar, Job, Token};
 use stencil_icons::Icon;
-use stencil_markdown::{
-	ImageSize,
-	edit::{
-		Attrs, Image, Node, NodeType,
-		view::{DocView, Highlight, NodeView, NodeViews},
-	},
+use stencil_markdown::edit::{
+	Attrs, Image, Node, NodeType,
+	view::{DocView, Highlight, NodeView, NodeViews},
 };
 use stencil_markdown_view::{Builder, Hooks, is_embed};
 use stencil_thread::Wake;
@@ -83,6 +84,8 @@ enum Drawn {
 	},
 	/// A code block or front matter in the view's own DOM.
 	Code,
+	/// An HTML block drawn as README HTML, of this source.
+	Html(Box<str>),
 }
 
 /// Which figure a code block draws as.
@@ -338,14 +341,21 @@ impl Highlighter {
 /// made for each call with the host's hooks.
 pub struct KitViews {
 	/// The images, shared with kit's image hook.
-	assets: Rc<RefCell<Pictures>>,
+	assets:  Rc<RefCell<Pictures>>,
 	/// What the views drew, by element (code blocks: those the view drew
 	/// itself, decorated).
-	drawn:  FxHashMap<NodeId, Drawn>,
+	drawn:   FxHashMap<NodeId, Drawn>,
 	/// Code highlighting.
-	code:   Highlighter,
+	code:    Highlighter,
 	/// The builder's code highlight cache (unused: no code block is built).
-	fills:  Vec<Fill>,
+	fills:   Vec<Fill>,
+	/// README `<details>` the user toggled, by their HTML block's text and
+	/// their place among its details: open or not ([`Self::set_details`]),
+	/// whatever their `open` attribute says, through redraws.
+	details: FxHashMap<(Box<str>, usize), bool>,
+	/// An HTML block was drawn again or a `<details>` toggled: the blocks
+	/// README HTML spans are folded and aligned anew ([`super::wraps`]).
+	folds:   bool,
 }
 
 impl KitViews {
@@ -353,8 +363,8 @@ impl KitViews {
 	/// code highlight lands (then call [`Self::tick`]).
 	pub fn new(waker: Wake) -> Self {
 		Self {
-			assets: Rc::new(RefCell::new(Pictures::new(waker.clone()))),
-			code:   Highlighter {
+			assets:  Rc::new(RefCell::new(Pictures::new(waker.clone()))),
+			code:    Highlighter {
 				waker:     waker.clone(),
 				blocks:    FxHashMap::default(),
 				lines:     FxHashMap::default(),
@@ -362,8 +372,10 @@ impl KitViews {
 				classes:   FxHashMap::default(),
 				started:   false,
 			},
-			drawn:  FxHashMap::default(),
-			fills:  Vec::new(),
+			drawn:   FxHashMap::default(),
+			fills:   Vec::new(),
+			details: FxHashMap::default(),
+			folds:   false,
 		}
 	}
 
@@ -442,17 +454,39 @@ impl KitViews {
 						}
 					}
 				},
+				// Its images are drawn again with it.
+				Drawn::Html(text) => {
+					if srcs.iter().any(|src| text.contains(src.as_str()))
+						&& let Some(pos) = view.node_from_dom(shown, dom)
+					{
+						redraw.push(pos);
+					}
+				},
 				Drawn::Math(_) | Drawn::Fence { .. } => {},
 			}
 			true
 		});
 		// Texts no view draws any more (typed over) stop highlighting.
 		self.code.blocks.retain(|k, _| live.contains(k));
+		self.folds |= !redraw.is_empty();
 		let mut views = self.views(hooks);
 		for pos in redraw {
 			view.redraw(ui, pos, &mut views);
 		}
 		images_busy || code_busy
+	}
+
+	/// Records that the user toggled the `index`th README `<details>` of
+	/// the HTML block of `text` to `open`: drawn again, it stays so.
+	pub(super) fn set_details(&mut self, text: &str, index: usize, open: bool) {
+		self.details.insert((Box::from(text), index), open);
+		self.folds = true;
+	}
+
+	/// Whether the blocks README HTML spans need folding and aligning anew
+	/// since the last call (an HTML block drawn again, a toggle).
+	pub(super) fn take_folds(&mut self) -> bool {
+		std::mem::take(&mut self.folds)
 	}
 
 	/// Frees the uploaded images (the host calls it before dropping the
@@ -514,6 +548,36 @@ impl<A: HasUi> KitNodeViews<'_, A> {
 	}
 }
 
+impl<A: HasUi> KitNodeViews<'_, A> {
+	/// HTML block `node` drawn as README HTML, when kit draws its source
+	/// so ([`Builder::markup`]).
+	fn markup(&mut self, ui: &mut Ui<A>, node: &Node) -> Option<NodeView> {
+		let text = code_text(node);
+		let holder = ui.create(Tag::Div);
+		let el = Builder::new(ui, &self.hooks, &mut self.kit.fills).markup(holder, &text);
+		if let Some(el) = el {
+			ui.detach(el);
+		}
+		ui.remove(holder);
+		let el = el?;
+		// Details the user toggled stay as they left them.
+		for (k, details) in descendants_with(ui, el, "md-details")
+			.into_iter()
+			.enumerate()
+		{
+			if let Some(&open) = self.kit.details.get(&(Box::from(&*text), k)) {
+				ui.toggle_class(details, "open", open);
+				if let Some(head) = child_with(ui, details, "md-summary") {
+					ui.set_attr(head, "aria-expanded", if open { "true" } else { "false" });
+				}
+			}
+		}
+		self.kit.folds = true;
+		self.kit.drawn.insert(el, Drawn::Html(Box::from(&*text)));
+		Some(NodeView { dom: el, content_dom: None })
+	}
+}
+
 /// `div.code > div.code-head > span(lang)` and `pre > code` (the content
 /// element), as the view draws a code block.
 fn code_block<A: 'static>(ui: &mut Ui<A>, lang: &str) -> NodeView {
@@ -530,6 +594,19 @@ fn code_block<A: 'static>(ui: &mut Ui<A>, lang: &str) -> NodeView {
 	let code = ui.create(Tag::Code);
 	ui.append(pre, code);
 	NodeView { dom, content_dom: Some(code) }
+}
+
+/// The elements with `class` at or under `root`, in document order.
+pub(super) fn descendants_with<A: 'static>(ui: &Ui<A>, root: NodeId, class: &str) -> Vec<NodeId> {
+	let mut out = Vec::new();
+	let mut stack = vec![root];
+	while let Some(node) = stack.pop() {
+		if ui.has_class(node, class) {
+			out.push(node);
+		}
+		stack.extend(ui.children(node).iter().rev().copied());
+	}
+	out
 }
 
 /// The first child of `parent` with `class`.
@@ -552,7 +629,7 @@ impl<A: HasUi> NodeViews<A> for KitNodeViews<'_, A> {
 			),
 			(NodeType::Image, Attrs::Image(img)) => (
 				self.build(ui, |b, holder| {
-					b.image(holder, &img.alt, &img.src, img.title.as_deref(), ImageSize::default())
+					b.image(holder, &img.alt, &img.src, img.title.as_deref(), img.size())
 				}),
 				Drawn::Image(Arc::clone(img)),
 			),
@@ -560,6 +637,7 @@ impl<A: HasUi> NodeViews<A> for KitNodeViews<'_, A> {
 				let (figure, lang) = figure_of(node)?;
 				return Some(self.fence(ui, node, figure, lang));
 			},
+			(NodeType::HtmlBlock, _) => return self.markup(ui, node),
 			_ => return None,
 		};
 		self.kit.drawn.insert(dom, drawn);
@@ -572,6 +650,9 @@ impl<A: HasUi> NodeViews<A> for KitNodeViews<'_, A> {
 			(Some(Drawn::Image(img)), Attrs::Image(now)) => img == now,
 			(Some(Drawn::Fence { lang, text, .. }), _) => {
 				node.attrs().language() == Some(&**lang) && code_text(node) == **text
+			},
+			(Some(Drawn::Html(text)), _) => {
+				node.kind() == NodeType::HtmlBlock && code_text(node) == **text
 			},
 			_ => false,
 		}

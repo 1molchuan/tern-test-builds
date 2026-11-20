@@ -195,7 +195,8 @@ pub enum OpenTarget {
 		/// 1-based column.
 		col:      Option<u32>,
 		/// A named place to show it at: the viewpoint of a 3D scene (a VRML
-		/// `Anchor` to `world.wrl#Entry`).
+		/// `Anchor` to `world.wrl#Entry`), a Markdown file's heading
+		/// (`guide.md#setup`).
 		fragment: Option<String>,
 	},
 	/// A URL (`https:`, `mailto:`, …).

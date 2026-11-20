@@ -752,16 +752,17 @@ fn math_and_html() {
 	same("\\$\\$\n\\$\\$", &doc_![p!["$$\n$$"]]);
 	same("a $x$ b", &doc_![p!["a ", inline_math("x"), " b"]]);
 	same("a \\(x \\) b", &doc_![p!["a ", inline_math("x "), " b"]]);
-	use crate::edit::builder::{html, html_block};
+	use crate::edit::builder::{html, html_block, img_tag};
 	same("<div>\nhi\n</div>", &doc_![html_block("<div>\nhi\n</div>")]);
 	// Inline HTML is html-marked text, written back as is.
 	same("a <b x=\"*\">**c**", &doc_![p!["a ", html("<b x=\"*\">"), strong!["c"]]]);
-	// `<img>` tags (images in the views) stay the HTML they are written as.
+	// A block of `<img>` tags stays the HTML it is written as; one in prose
+	// is its image, written back as the tag.
 	let tags = "<img src=\"a.png\" width=\"50%\">\n<IMG SRC=b.png />";
 	same(tags, &doc_![html_block(tags)]);
 	same("a <img src='c.png' height=40px> b", &doc_![p![
 		"a ",
-		html("<img src='c.png' height=40px>"),
+		img_tag("<img src='c.png' height=40px>"),
 		" b"
 	]]);
 }

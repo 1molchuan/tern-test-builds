@@ -1,9 +1,11 @@
 //! The window's code block runs.
 //!
 //! Run on a shell code block in a pane's surface
-//! ([`stencil_surface::Output::Run`]) runs its code here, in the pane's
-//! folder ([`crate::snippet`]), and what it writes goes back to the block's
-//! view as it comes ([`poll`]).
+//! ([`stencil_surface::Output::Run`]) runs its code here, in the folder its
+//! `md` node names (`cwd`: `~` the home, a relative path under the pane's
+//! folder; one that is no folder here reports so) or else the pane's
+//! ([`crate::snippet`]), and what it writes goes back to the block's view as
+//! it comes ([`poll`]).
 //!
 //! Runs happen in this window's process on this machine, so only a pane
 //! whose program runs here offers Run ([`here`]): not one on a remote Tern
@@ -91,13 +93,36 @@ pub fn here(session: &Session, pane: u64) -> bool {
 }
 
 /// Starts run `id` of a code block in surface `surface` of pane `pane`:
-/// `code` with `shell` in the pane's folder; a pane that doesn't offer Run
-/// ([`here`]) reports why at once.
-pub fn start(app: &mut Tern, pane: u64, surface: SurfaceId, id: RunId, shell: Shell, code: String) {
+/// `code` with `shell` in folder `named` (its `md` node's `cwd`, resolved
+/// against the pane's folder) or the pane's; a pane that doesn't offer Run
+/// ([`here`]), or a named folder that isn't one, reports why at once.
+pub fn start(
+	app: &mut Tern,
+	pane: u64,
+	surface: SurfaceId,
+	id: RunId,
+	shell: Shell,
+	code: String,
+	named: Option<&str>,
+) {
 	#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 	if here(&app.session, pane)
-		&& let Some(cwd) = app.session.pane(pane).map(|p| p.cwd.clone())
+		&& let Some(base) = app.session.pane(pane).map(|p| p.cwd.clone())
 	{
+		let cwd = match named {
+			Some(named) => {
+				let mut cwd = std::path::PathBuf::new();
+				let home = Session::shell_home(hosts::host_of(pane));
+				crate::pathlink::resolve(&mut cwd, named, &base, &home);
+				if !cwd.is_dir() {
+					let why = format!("no folder {}", cwd.display());
+					report(app, pane, surface, id, Ran::Failed(&why));
+					return;
+				}
+				cwd
+			},
+			None => base,
+		};
 		tracing::debug!(pane, ?id, ?shell, cwd = %cwd.display(), "running a code block");
 		let wake = app.runs.wake.clone();
 		let dir = cwd
@@ -111,7 +136,7 @@ pub fn start(app: &mut Tern, pane: u64, surface: SurfaceId, id: RunId, shell: Sh
 		return;
 	}
 	#[cfg(not(all(unix, not(any(target_os = "ios", target_os = "android")))))]
-	let _ = (shell, code);
+	let _ = (shell, code, named);
 	report(app, pane, surface, id, Ran::Failed(ELSEWHERE));
 }
 

@@ -833,7 +833,7 @@ fn delimiter_row(row: &str, opts: Options) -> Option<Vec<Align>> {
 
 /// The heading slug: lowercase plain text, runs of anything but `[a-z0-9]`
 /// collapsed to `-`, no leading or trailing `-`.
-fn slug(content: &[Inline<'_>]) -> String {
+pub(crate) fn slug(content: &[Inline<'_>]) -> String {
 	let text = inline::plain(content);
 	let mut out = String::with_capacity(text.len());
 	let mut dash = false;

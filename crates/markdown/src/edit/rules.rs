@@ -664,6 +664,7 @@ fn image(cx: &mut Cx<'_>, range: Range<usize>, m: &RuleMatch) -> bool {
 		src:   m.group(2).unwrap_or_default().to_owned(),
 		alt:   m.group(1).unwrap_or_default().to_owned(),
 		title: m.group(3).map(str::to_owned),
+		tag:   None,
 	};
 	let node =
 		NodeType::Image.create(Some(Attrs::Image(Arc::new(img))), Fragment::empty(), MarkSet::none());
@@ -709,8 +710,8 @@ fn inline_math(cx: &mut Cx<'_>, range: Range<usize>, m: &RuleMatch) -> bool {
 
 /// Raw HTML typed whole: HTML, drawn as the views draw it (its markup
 /// colored). Typed alone in a paragraph where an HTML block starts, it is
-/// that block (the parser reads the line back as one), else html-marked
-/// text.
+/// that block (the parser reads the line back as one); an `<img>` tag in
+/// prose is its image; else html-marked text.
 ///
 /// The `>` of an opening tag also adds its closing tag after the caret, as
 /// Zed closes tags, unless one follows ([`needs_closing`] over the
@@ -725,6 +726,16 @@ fn html(cx: &mut Cx<'_>, range: Range<usize>, m: &RuleMatch) -> bool {
 	let tag = html_tag(raw);
 	if alone_in_paragraph(&rs, &range) && HtmlBlock::start(raw).is_some() {
 		return html_block(cx, &rs, range.clone(), raw, tag);
+	}
+	// An `<img>` tag in prose is its image (the parser reads it back as
+	// one), written back as the tag.
+	if let Some(img) = Image::from_tag(raw) {
+		let node =
+			NodeType::Image.create(Some(Attrs::Image(Arc::new(img))), Fragment::empty(), rs.marks());
+		return attempt(cx, |tr| {
+			tr.replace_with(range.start, range.end, Fragment::from_node(node))?;
+			Ok(true)
+		});
 	}
 	let block = rs.parent();
 	let at = rs.start(d);

@@ -40,13 +40,16 @@
 //! Copying: [`html::render`] turns Markdown into the semantic HTML a rich
 //! clipboard carries; [`tsv::table`] a table into tab-separated values.
 //!
-//! Raw HTML is never interpreted, with one exception: an `<img>` tag with a
-//! `src` is an [`Inline::Image`] (attributes in any case and order, values
-//! quoted or not, entities decoded; `width` / `height` CSS lengths become its
-//! [`ImageSize`]), and an HTML block of nothing but such tags is a paragraph
-//! of those images. The tag's bytes map to the image atom, as `![…](…)` does.
-//! Any other HTML stays its source in the views, colored by the pieces
-//! [`html_tokens`] splits it into.
+//! The parse never interprets raw HTML, with one exception: an `<img>` tag
+//! with a `src` is an [`Inline::Image`] (attributes in any case and order,
+//! values quoted or not, entities decoded; `width` / `height` CSS lengths
+//! become its [`ImageSize`]), and an HTML block of nothing but such tags is a
+//! paragraph of those images. The tag's bytes map to the image atom, as
+//! `![…](…)` does. [`markup`] reads the HTML a README writes the way GitHub
+//! draws it, for the views to draw it so; any other HTML stays its source
+//! in the views, colored by the pieces [`html_tokens`] splits it into.
+//!
+//! Link fragments name headings by GitHub's anchors ([`anchor`]).
 //!
 //! Editing (feature `editor`): `edit` is the rich Markdown editor — an
 //! immutable document tree of blocks and marked inline content over this
@@ -54,6 +57,7 @@
 //! keymaps and input rules, the bridge that keeps it in step with the
 //! source text (only touched blocks are rewritten), and its stencil-ui view.
 
+pub mod anchor;
 mod block;
 mod chunk;
 mod content;
@@ -64,6 +68,7 @@ pub mod html;
 mod inline;
 mod link;
 mod map;
+pub mod markup;
 mod math;
 mod tag;
 pub mod tsv;
@@ -131,7 +136,8 @@ pub enum Block<'a> {
 		/// Heading level, 1..=6.
 		level:   u8,
 		/// Slug of the heading's plain text (rendered as `id="h-{id}"`);
-		/// the docs outline is the level-2 headings.
+		/// the docs outline is the level-2 headings. Links name headings by
+		/// GitHub's anchors instead ([`anchor`]).
 		id:      String,
 		/// Inline content.
 		content: Vec<Inline<'a>>,
@@ -161,11 +167,13 @@ pub enum Block<'a> {
 	Quote(Vec<Self>),
 	/// GFM table.
 	Table {
-		/// Column alignment from the delimiter row, one per header cell.
+		/// Column alignment, one per column (the delimiter row's, one per
+		/// header cell).
 		align: Vec<Align>,
-		/// Header cells.
+		/// Header cells (none for an HTML table without a header row,
+		/// [`markup`]: then `align` gives the columns).
 		head:  Vec<Vec<Inline<'a>>>,
-		/// Body rows, each padded/truncated to `head.len()` cells.
+		/// Body rows, each padded/truncated to `align.len()` cells.
 		rows:  Vec<Vec<Cell<'a>>>,
 	},
 	/// Fenced or indented code block (neither mermaid nor SVG). Views route
@@ -212,9 +220,9 @@ pub enum Block<'a> {
 		/// `\begin` / `\end`).
 		tex: Cow<'a, str>,
 	},
-	/// Raw HTML block, shown as literal text (never interpreted). A block of
-	/// nothing but `<img>` tags is a [`Block::Paragraph`] of their images
-	/// instead.
+	/// Raw HTML block, as written (views draw what [`markup::html_block`]
+	/// reads of it, else its source). A block of nothing but `<img>` tags is
+	/// a [`Block::Paragraph`] of their images instead.
 	Html(Cow<'a, str>),
 	/// Thematic break (`---`, `***`, `___`, or three or more of `─ ━ ═ = – —`
 	/// alone on a line).
@@ -387,8 +395,8 @@ pub enum Inline<'a> {
 		/// The display size a tag's `width` / `height` ask for (natural for
 		/// `![…](…)`).
 		size:  ImageSize,
-		/// The `<img>` tag as written, when the image is one: editors keep
-		/// it as raw HTML, so its bytes are never rewritten.
+		/// The `<img>` tag as written, when the image is one: editors write
+		/// it back as is, so its bytes are never rewritten.
 		tag:   Option<Cow<'a, str>>,
 	},
 	/// `**strong**` / `__strong__`.

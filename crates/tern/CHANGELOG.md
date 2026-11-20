@@ -24,26 +24,38 @@ versions (`src/changelog.rs`).
 
 #### Plugins
 
+- `tern.ui.md(text, opts)`: `cwd` sets the folder shell blocks run in, `run = false` turns Run off, `icons = true` draws Run and Copy as icons, `head = "always"` keeps the code head shown
 - A split dragged in a plugin's canvas keeps its new sizes: `cx.canvas:get` reads them, a recreated canvas draws them, and the owning plugin hears of it through the new `canvas_resized` event
+- `cx.canvas:reveal(pane, { heading = … })` scrolls a canvas to a Markdown heading
 
 ### Fixed
 
+- Markdown files draw README HTML as GitHub does: centered logos and headings, linked badges, sized and inline `<img>` images, `<picture>`, HTML tables and `<details>`, closed until you click its summary
+- Web images in Markdown files load, SVG badges such as shields.io show their text, `/`-rooted image paths load from the repository root, and images ending in `#gh-dark-mode-only` or `#gh-light-mode-only` show only in that appearance
+- `#heading` links in Markdown files jump to the heading GitHub's anchor names, including repeated and emoji headings, and links to another file's heading (`guide.md#setup`) open it there
 - Content that scales into place no longer stays slightly blurry until the next scroll
 - Screenshots and the theme switch no longer show an earlier picture of a pane that redrew meanwhile
 
 #### omp & agent chats
 
+- Copying text you selected in an omp chat copies the Markdown it was written in, so pasting into the prompt keeps headings, list markers, links and code fences
 - In the Spine chat style, the agents tray no longer shows through the composer over its attachment chips and prompt
+- README HTML in chats is drawn rather than shown as source, and a `#heading` link scrolls to the heading
 
 #### Plugins
 
 - A block opened `over` a pane puts that pane back in its slot however it closes (⌘W, the tab's ×, `cx.layout:close`, `tern close`, from another window); closing its tab closes both, and Reopen Closed Tab brings them back as they were
+- `tern.ui.md` draws README HTML, and a `#heading` link scrolls the view to the heading instead of opening it elsewhere
 
 #### Linux
 
 - Windows no longer stay black on some systems since 0.9.28; when the chosen graphics API can't draw into the window, Tern switches to the other one
 - Reveal actions say "File Manager" instead of Finder (File Explorer on Windows), in the Files pane, file, board and git menus, the palette, processes, downloads and the folder and disk widgets
 - Reveal in File Manager no longer freezes Tern while the file manager starts, selects files whose names hold `#` or `%`, and no longer needs `gdbus`
+
+#### iOS & Android
+
+- On a phone, a code block's Run and Copy always show
 
 ## 0.9.28
 
