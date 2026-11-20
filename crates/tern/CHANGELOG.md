@@ -81,6 +81,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Resuming an omp session in cmd.exe, or another shell Tern has no quoting rules for, no longer types the file in quotes the shell doesn't read
+- The label of an omp chat's main button, such as the ask's Submit, no longer sits a few pixels right of center (Reader style)
 
 #### Linux
 

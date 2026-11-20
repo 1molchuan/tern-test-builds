@@ -1636,11 +1636,6 @@
 			0 36px 100px -20px rgba(0, 0, 0, 0.8)
 		);
 	}
-	/* the primary's padding no longer makes room for a keycap (the frame hides it): the picker
-	   footer's primary, to the pixel */
-	:is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent'] {
-		padding: 0 14px;
-	}
 }
 .sf-chat-reader .sf-col[data-role^='omp.overlay.'] {
 	border-radius: 18px;
@@ -1719,19 +1714,19 @@
 	transform: scale(0.97);
 }
 .sf-chat-reader :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent'] {
-	padding: 0 8px 0 14px;
+	padding: 0 14px;
 	color: light-dark(#fff, #0b0b0c);
 	background: var(--t1);
 	box-shadow: none;
 	/* the hover's brightness eases back out from a filter of the same shape */
 	filter: brightness(1);
 }
-/* the primary's padding leaves room for its keycap on the right; where the keycap is hidden (the
-   docked ask, sheets: omp-panels.css), the label centers */
+/* a shown keycap sits 8px from the primary's edge; where none shows (no keys, or a sheet hides it:
+   omp-panels.css) the label centers */
 .sf-chat-reader
-	:is(.sf-col[data-role^='omp.overlay.'], .sf-col[data-role^='omp.editor.ask'])
-	:is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent'] {
-	padding: 0 14px;
+	:is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent']
+	> .sf-kbd:last-child {
+	margin-right: -6px;
 }
 /* the hover lifts the face itself, so it answers the pointer whatever face a host's theme gives it */
 .sf-chat-reader :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent']:hover {
