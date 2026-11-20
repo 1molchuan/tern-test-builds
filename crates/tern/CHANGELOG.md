@@ -39,6 +39,7 @@ versions (`src/changelog.rs`).
 - `#heading` links in Markdown files jump to the heading GitHub's anchor names, including repeated and emoji headings, and links to another file's heading (`guide.md#setup`) open it there
 - Content that scales into place no longer stays slightly blurry until the next scroll
 - Screenshots and the theme switch no longer show an earlier picture of a pane that redrew meanwhile
+- lazygit's commit graph and other git graphs drawn with kitty's branch symbols no longer show empty boxes in place of their lines, curves and commit circles
 
 #### omp & agent chats
 

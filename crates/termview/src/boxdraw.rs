@@ -44,7 +44,7 @@ enum Diag {
 /// A box-drawing glyph: the arm reaching each cell edge (drawn from the cell
 /// centre), the dash pattern of a dashed arm, and the rounded / diagonal
 /// shapes Unicode folds into the block.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Shape {
 	l:     Weight,
 	r:     Weight,
@@ -322,6 +322,31 @@ impl Cell {
 			// meet it, the hollow stops at its far side.
 			Weight::Double => (p, -p),
 		}
+	}
+}
+
+/// Where box drawing puts a cell's light lines through its centre, in device
+/// pixels from the top left of the cell's device box
+/// ([`crate::shape::device_box`]): the left edge of │ (`x`), the top of ─
+/// (`y`) and their `width`. Glyphs rasterized as masks ([`crate::branch`])
+/// draw their lines there, so they run on into the box drawing beside them
+/// without a step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Axes {
+	pub x:     u16,
+	pub y:     u16,
+	pub width: u16,
+}
+
+impl Axes {
+	/// The axes of the cell `rect` (the character's box on the grid) at
+	/// `scale`.
+	pub fn of(rect: gfx::Rect, scale: f32) -> Self {
+		let cell = Cell::new(rect, scale);
+		let v = cell.vband(cell.y0, cell.mid_y, cell.mid_x, cell.light);
+		let h = cell.hband(cell.x0, cell.mid_x, cell.mid_y, cell.light);
+		let px = |v: f32, from: f32| ((v * scale).round() - (from * scale).round()).max(0.0) as u16;
+		Self { x: px(v.x, rect.x), y: px(h.y, rect.y), width: px(cell.light, 0.0) }
 	}
 }
 
@@ -736,6 +761,41 @@ mod tests {
 			let (first, last) = (arc[0], arc[arc.len() - 1]);
 			assert_eq!(first[0], mx, "{ch} arc starts on the vertical arm");
 			assert_eq!(last[1], my, "{ch} arc ends on the horizontal arm");
+		}
+	}
+
+	/// Glyphs drawn as masks over the cell's device box put their lines on
+	/// [`Axes`], which must be the pixels │ and ─ fill wherever the cell
+	/// sits: at a fractional device position the centre snaps apart from
+	/// the box.
+	#[test]
+	fn axes_are_where_the_light_lines_are() {
+		for (x, w, scale) in [
+			(0.0, 8.0, 1.0),
+			(7.8, 7.8, 1.0),
+			(15.6, 7.8, 1.0),
+			(23.4, 7.8, 1.0),
+			(10.25, 8.4, 2.0),
+			(3.3, 7.5, 1.5),
+		] {
+			let rect = gfx::Rect::new(x, 5.3, w, 17.4);
+			let (bx, _) = crate::shape::device_box(rect, scale).unwrap();
+			let axes = Axes::of(rect, scale);
+			let px = |v: f32| (v * scale).round();
+			let c = Cell::new(rect, scale);
+			let v = lines(shape('\u{2502}').unwrap(), &c)[0];
+			let h = lines(shape('\u{2500}').unwrap(), &c)[0];
+			let width = f32::from(axes.width);
+			assert_eq!(
+				(px(v.x) - px(bx.x), px(v.w)),
+				(f32::from(axes.x), width),
+				"│ {rect:?}×{scale}"
+			);
+			assert_eq!(
+				(px(h.y) - px(bx.y), px(h.h)),
+				(f32::from(axes.y), width),
+				"─ {rect:?}×{scale}"
+			);
 		}
 	}
 

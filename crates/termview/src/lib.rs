@@ -163,6 +163,7 @@
 mod a11y;
 mod blocks;
 mod boxdraw;
+mod branch;
 mod cell;
 mod compose;
 pub mod contrast;
@@ -782,10 +783,10 @@ pub struct Grid {
 	rows_el:       NodeId,
 	/// The cursor.
 	cursor:        NodeId,
-	/// The powerline separator under a covering cursor, which its element
-	/// paints as the cells do rather than as its text
-	/// ([`powerline::CursorSprite`]).
-	cursor_sprite: Option<powerline::Shape>,
+	/// The powerline separator or branch drawing glyph under a covering
+	/// cursor, which its element paints as the cells do rather than as its
+	/// text ([`paint::CursorSprite`]).
+	cursor_sprite: Option<paint::Sprite>,
 	/// The covering cursor's font size (px) while the character under it
 	/// draws wider than its cell, shrunk as the cells shrink it
 	/// ([`paint::cell_fit`]); `None` keeps the grid's.
@@ -1588,7 +1589,7 @@ impl Grid {
 		ui.set_painted(r.rows, Cells::default());
 		ui.set_painted(r.fx, Effects::default());
 		ui.set_painted(r.fx_top, Effects::default());
-		ui.set_painted(r.cursor, powerline::CursorSprite(None));
+		ui.set_painted(r.cursor, paint::CursorSprite(None));
 		ui.set_state(r.root, GridKey(id));
 		ui.observe_size(r.root, resized::<A>);
 		let mut grid = Self {
@@ -2724,16 +2725,16 @@ impl Grid {
 				ui.toggle_class(self.cursor, "soft", caret.shape == CaretShape::Soft);
 				ui.toggle_class(self.cursor, "lock", caret.lock);
 				// A covering cursor shows the character under it in its ink; a
-				// powerline separator as the cells draw it, not as text. A lock
-				// shows neither.
+				// powerline separator or branch drawing glyph as the cells draw
+				// it, not as text. A lock shows neither.
 				let covered = caret
 					.shape
 					.covers()
 					.then_some(caret.ch.as_str())
 					.filter(|_| !caret.lock);
-				let sprite = covered.and_then(powerline::alone);
+				let sprite = covered.and_then(paint::Sprite::covered);
 				if std::mem::replace(&mut self.cursor_sprite, sprite) != sprite {
-					ui.update_painted::<powerline::CursorSprite, _>(self.cursor, |s| s.0 = sprite);
+					ui.update_painted::<paint::CursorSprite, _>(self.cursor, |s| s.0 = sprite);
 				}
 				// Its text shrinks into the cell as the cells' glyphs do.
 				let (font, pixel) = (f32::from(m.font), 1.0 / ui.scale);

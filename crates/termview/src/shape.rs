@@ -25,7 +25,7 @@ use stencil_ui::{PaintCx, color::Rgba, gfx};
 use tiny_skia::{FillRule, Paint, PathBuilder, PixmapMut, Stroke, Transform};
 
 /// The cubic Bézier handle length of a quarter ellipse, per radius.
-const K: f32 = 0.552_284_8;
+pub const K: f32 = 0.552_284_8;
 /// Tags the bar edges' masks in the shared mask cache.
 const KEY: u64 = u64::from_be_bytes(*b"tv-shape");
 /// A chip's corner radius, per chip height ([`Form::Chips`]; the native
@@ -138,11 +138,25 @@ pub fn sprite(
 	scale: f32,
 	paint: &gfx::Paint,
 ) {
+	cover(cx, key, rect, scale, paint, &|pix| rasterize(outline, pix));
+}
+
+/// Paints the coverage `draw` rasterizes over the device pixels of `rect` (a
+/// cell's box on the grid, [`device_box`]), tinted `paint`. `key` names it
+/// in the shared mask cache: everything the coverage depends on but its
+/// size.
+pub fn cover(
+	cx: &mut PaintCx<'_>,
+	key: u64,
+	rect: gfx::Rect,
+	scale: f32,
+	paint: &gfx::Paint,
+	draw: &dyn Fn(&mut PixmapMut<'_>),
+) {
 	let Some((rect, size)) = device_box(rect, scale) else {
 		return;
 	};
-	let draw = |pix: &mut PixmapMut<'_>| rasterize(outline, pix);
-	if let Some(mask) = cx.vector_mask(key, size, &draw) {
+	if let Some(mask) = cx.vector_mask(key, size, draw) {
 		cx.scene.mask(rect, mask, paint);
 	}
 }

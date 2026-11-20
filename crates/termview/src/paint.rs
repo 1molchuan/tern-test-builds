@@ -43,7 +43,7 @@ use stencil_ui::{
 };
 
 use crate::{
-	Metrics, blocks, boxdraw,
+	Metrics, blocks, boxdraw, branch,
 	contrast::{Corrector, selection_tint},
 	images::Picture,
 	look::{Back, Inks, Look, Tone, cell_starts, char_cols, look},
@@ -309,14 +309,16 @@ struct Stroke {
 }
 
 /// A character drawn on the cell grid instead of shaped.
-#[derive(Clone, Copy)]
-enum Sprite {
+#[derive(Clone, Copy, PartialEq)]
+pub enum Sprite {
 	/// A box-drawing character ([`boxdraw`]).
 	Box(boxdraw::Shape),
 	/// A block element or sextant ([`blocks`]).
 	Block(blocks::Shape),
 	/// A powerline separator ([`powerline`]).
 	Powerline(powerline::Shape),
+	/// A branch drawing glyph ([`branch`]).
+	Branch(branch::Shape),
 }
 
 impl Sprite {
@@ -326,6 +328,21 @@ impl Sprite {
 			.map(Self::Box)
 			.or_else(|| blocks::shape(c).map(Self::Block))
 			.or_else(|| powerline::shape(c).map(Self::Powerline))
+			.or_else(|| branch::shape(c).map(Self::Branch))
+	}
+
+	/// The sprite a covering cursor draws over a cell reading `text`: a
+	/// powerline separator or branch drawing glyph alone (no combining
+	/// marks). A font draws a separator short of the row and has no branch
+	/// glyphs; any other character the cursor draws as text.
+	pub fn covered(text: &str) -> Option<Self> {
+		let mut chars = text.chars();
+		let (Some(c), None) = (chars.next(), chars.next()) else {
+			return None;
+		};
+		powerline::shape(c)
+			.map(Self::Powerline)
+			.or_else(|| branch::shape(c).map(Self::Branch))
 	}
 
 	/// Draws it filling `rect` in `ink`.
@@ -336,16 +353,35 @@ impl Sprite {
 			Self::Powerline(shape) => {
 				powerline::draw(cx, shape, rect, scale, &gfx::Paint::Solid(ink));
 			},
+			Self::Branch(shape) => branch::draw(cx, shape, rect, scale, &gfx::Paint::Solid(ink)),
 		}
+	}
+}
+
+/// A covering cursor's element content: the sprite under the cursor
+/// ([`Sprite::covered`]), if any, over the element's content box, as the
+/// cells draw it but in the cursor's ink (the element's `color`), where the
+/// element's text would draw the font's glyph.
+pub struct CursorSprite(pub Option<Sprite>);
+
+impl Painted for CursorSprite {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let Some(sprite) = self.0 else {
+			return;
+		};
+		let ink = cx.style.color(P::Color);
+		let (rect, scale) = (cx.content, cx.scale);
+		sprite.draw(cx, rect, scale, ink);
 	}
 }
 
 /// The cells of `run`, `pitch` px wide and starting at bytes `starts`,
 /// drawn as sprites, in order. Box-drawing characters, block elements,
-/// sextants and powerline separators are drawn on the cell grid, not
-/// shaped: a face's glyphs overshoot the cell and bead into a dashed line
-/// (see [`boxdraw`]) or fall short of the row (see [`blocks`],
-/// [`powerline`]). Only one `line` shaped as a cluster of its own: one a
+/// sextants, powerline separators and branch drawing glyphs are drawn on
+/// the cell grid, not shaped: a face's glyphs overshoot the cell and bead
+/// into a dashed line (see [`boxdraw`]), fall short of the row (see
+/// [`blocks`], [`powerline`]) or are missing (see [`branch`]). Only one
+/// `line` shaped as a cluster of its own: one a
 /// ligature or a combining mark fused with its neighbours stays with the
 /// font, which draws them all.
 fn strokes(run: &Run, line: &text::Line, starts: &[usize], pitch: f32) -> Vec<Stroke> {

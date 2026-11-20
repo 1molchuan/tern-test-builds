@@ -10,10 +10,10 @@
 //! cell's device pixels and drawn as a coverage mask: the sides on the
 //! cell's edges are flush with the neighbouring backgrounds and only the
 //! slanted or curved edges are anti-aliased. A covering cursor on one
-//! draws the same sprite in its ink ([`CursorSprite`]). The rasterizer is
-//! [`crate::shape`]'s, which shaped prompt bars share.
+//! draws the same sprite in its ink ([`crate::paint::CursorSprite`]). The
+//! rasterizer is [`crate::shape`]'s, which shaped prompt bars share.
 
-use stencil_ui::{PaintCx, Painted, css::Property, gfx};
+use stencil_ui::{PaintCx, gfx};
 
 use crate::shape::{self, LEFT, LOWER_LEFT, LOWER_RIGHT, Outline, RIGHT, UPPER_LEFT, UPPER_RIGHT};
 
@@ -57,33 +57,6 @@ pub const fn shape(c: char) -> Option<Shape> {
 /// tinted `paint`.
 pub fn draw(cx: &mut PaintCx<'_>, sprite: Shape, rect: gfx::Rect, scale: f32, paint: &gfx::Paint) {
 	shape::sprite(cx, KEY ^ u64::from(sprite.code), sprite.outline, rect, scale, paint);
-}
-
-/// The sprite of a cell reading `text` when it is one separator alone (no
-/// combining marks), as the cursor's cell text is; else `None`.
-pub fn alone(text: &str) -> Option<Shape> {
-	let mut chars = text.chars();
-	match (chars.next(), chars.next()) {
-		(Some(c), None) => shape(c),
-		_ => None,
-	}
-}
-
-/// A covering cursor's element content: the separator under the cursor
-/// ([`alone`]), if any, over the element's content box, as the cells draw
-/// it but in the cursor's ink (the element's `color`), where the element's
-/// text would draw the font's glyph.
-pub struct CursorSprite(pub Option<Shape>);
-
-impl Painted for CursorSprite {
-	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		let Some(shape) = self.0 else {
-			return;
-		};
-		let ink = gfx::Paint::Solid(cx.style.color(Property::Color));
-		let (rect, scale) = (cx.content, cx.scale);
-		draw(cx, shape, rect, scale, &ink);
-	}
 }
 
 #[cfg(test)]
