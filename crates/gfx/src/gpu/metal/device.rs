@@ -21,11 +21,12 @@ use objc2_metal::{
 	MTLLanguageVersion, MTLOrigin, MTLResourceOptions, MTLSize,
 };
 use parking_lot::{Condvar, Mutex};
+use smallvec::SmallVec;
 
 use super::{
 	Metal, Obj,
 	archive::Archive,
-	commands::Commands,
+	commands::{Commands, Finished},
 	done::{self, Done},
 	pipeline::{self, Layout, Pipeline, Shader},
 	resources::{self, Bindings, Buffer, Sampler, Texture},
@@ -90,6 +91,9 @@ pub(super) struct Shared {
 	lost_reason:             Mutex<Option<String>>,
 	/// Buffer and texture writes waiting for the next submission.
 	pub(super) uploads:      Mutex<Uploads>,
+	/// Serializes queue commits and their cut of pending writes, including
+	/// standalone flushes and readbacks.
+	submissions:             Mutex<()>,
 	/// Depth states by [`pipeline::depth_index`].
 	pub(super) depth_states: [Retained<ProtocolObject<dyn MTLDepthStencilState>>; 4],
 	/// The counter set pass timestamps sample, where passes sample at their
@@ -232,6 +236,7 @@ impl Device {
 				lost: AtomicBool::new(false),
 				lost_reason: Mutex::new(None),
 				uploads: Mutex::new(Uploads::default()),
+				submissions: Mutex::new(()),
 				depth_states,
 				timestamps,
 				tick_ns,
@@ -262,15 +267,70 @@ fn timestamp_counters(
 }
 
 impl Shared {
-	/// Commits the writes waiting for a submission, if any, ahead of
-	/// whatever is committed next. The lock is held across the commit, so
-	/// a submission that finds no writes waiting knows those before it are
-	/// committed.
-	pub(super) fn flush_uploads(self: &Arc<Self>) {
-		let mut uploads = self.uploads.lock();
-		if let Some((buffer, staged)) = uploads.take() {
-			done::commit(self, &buffer, Done { held: staged, ..Done::default() });
+	/// Commits writes waiting for work that cannot accept their blits.
+	/// The caller holds `submissions` through the dependent commits.
+	fn flush_uploads(self: &Arc<Self>) -> Result<(), Error> {
+		if let Some((buffer, done)) = self.upload_buffer(false)? {
+			done::commit(self, &buffer, done);
 		}
+		Ok(())
+	}
+
+	/// Opens the upload prefix of an unencoded buffer, if any. Only the
+	/// caller holding `submissions` consumes writes, after choosing which
+	/// work comes first on the queue. The caller ends the returned encoder.
+	pub(super) fn prepend_uploads(
+		&self,
+		buffer: &ProtocolObject<dyn MTLCommandBuffer>,
+		done: &mut Done,
+	) -> Result<Option<Obj<ProtocolObject<dyn MTLBlitCommandEncoder>>>, Error> {
+		Self::encode_uploads(&mut self.uploads.lock(), buffer, done)
+	}
+
+	/// A standalone buffer for the pending uploads, or an otherwise empty
+	/// present. The caller holds `submissions` until it commits.
+	fn upload_buffer(&self, present: bool) -> Result<Option<Finished>, Error> {
+		let mut uploads = self.uploads.lock();
+		if !present && uploads.is_empty() {
+			return Ok(None);
+		}
+		let buffer = self.command_buffer()?;
+		let mut done = Done::default();
+		match Self::encode_uploads(&mut uploads, &buffer, &mut done) {
+			Ok(Some(blit)) => {
+				blit.endEncoding();
+				if let Some(label) = super::label("stencil writes") {
+					buffer.setLabel(Some(&label));
+				}
+			},
+			Ok(None) => {},
+			Err(error) => {
+				self.release_command_buffer();
+				return Err(error);
+			},
+		}
+		Ok(Some((buffer, done)))
+	}
+
+	/// Adds a blit encoder with the pending writes, leaving them queued if
+	/// Metal could not create its encoder. Does not end the encoder: the
+	/// first recorded operation may itself be a blit.
+	fn encode_uploads(
+		uploads: &mut Uploads,
+		buffer: &ProtocolObject<dyn MTLCommandBuffer>,
+		done: &mut Done,
+	) -> Result<Option<Obj<ProtocolObject<dyn MTLBlitCommandEncoder>>>, Error> {
+		if uploads.is_empty() {
+			return Ok(None);
+		}
+		let blit = buffer
+			.blitCommandEncoder()
+			.ok_or_else(|| Error::Gpu("Metal made no upload encoder".to_owned()))?;
+		if let Some(label) = super::label("stencil writes") {
+			blit.setLabel(Some(&label));
+		}
+		done.staged = uploads.encode(&blit);
+		Ok(Some(Obj(blit)))
 	}
 
 	/// Counts `buffer`, which completed with an error, and raises it.
@@ -404,7 +464,7 @@ impl backend::Device<Metal> for Device {
 				.shared
 				.uploads
 				.lock()
-				.write_buffer(&self.shared, buffer.raw(), offset, bytes)
+				.write_buffer(&self.shared, buffer, offset, bytes)
 		})
 	}
 
@@ -418,36 +478,58 @@ impl backend::Device<Metal> for Device {
 		present: Option<Drawable>,
 	) -> Result<(), Error> {
 		autoreleasepool(|_| {
+			// Collect outside the queue lock; a caller's iterator can
+			// record more commands (or itself submit) while advancing.
+			let commands: SmallVec<[Commands; 1]> = commands
+				.into_iter()
+				.filter(|commands| !commands.is_empty())
+				.collect();
+			let mut commands = commands.into_iter();
 			let shared = &self.shared;
-			shared.flush_uploads();
 			if let Some(archive) = &shared.archive {
 				archive.tick();
 			}
-			// Each is committed once the next is known: the last carries the
-			// present.
-			let mut last = None;
+			let ordered = shared.submissions.lock();
+			// Recorders never own uploads: only submission drains them, in
+			// write order, before encoding its actual first recorder. This
+			// holds even if workers finish in a different order, an older
+			// recorder is dropped/submitted later, or more writes arrived
+			// after recording. If the first recorder is already encoded,
+			// Metal cannot prepend to it; commit the blits separately.
+			let mut last = match commands.next() {
+				Some(first) if first.can_prepend() => first.finish(true)?,
+				Some(first) => {
+					shared.flush_uploads()?;
+					first.finish(false)?
+				},
+				None => shared.upload_buffer(present.is_some())?,
+			};
+			// Once the next buffer is known, commit the previous one. The
+			// last one carries the present.
 			for commands in commands {
-				if let Some(next) = commands.finish()
-					&& let Some((buffer, done)) = last.replace(next)
-				{
-					done::commit(shared, &buffer, done);
+				match commands.finish(false) {
+					Ok(Some(next)) => {
+						if let Some((buffer, done)) = last.replace(next) {
+							done::commit(shared, &buffer, done);
+						}
+					},
+					Ok(None) => {},
+					Err(error) => shared.faults.raise(error),
 				}
 			}
-			let Some(drawable) = present else {
-				if let Some((buffer, done)) = last {
-					done::commit(shared, &buffer, done);
-				}
+			let Some((buffer, done)) = last else {
 				return Ok(());
 			};
-			let (buffer, done) = match last {
-				Some(last) => last,
-				None => (shared.command_buffer()?, Done::default()),
+			let Some(drawable) = present else {
+				done::commit(shared, &buffer, done);
+				return Ok(());
 			};
 			drawable.presented();
 			if drawable.layer().presentsWithTransaction() {
 				// Inside the Core Animation transaction the window resizes in:
 				// the drawable shows with the window's new size.
 				done::commit(shared, &buffer, done);
+				drop(ordered);
 				buffer.waitUntilScheduled();
 				drawable.raw().present();
 			} else {
@@ -461,7 +543,6 @@ impl backend::Device<Metal> for Device {
 	fn read_texture(&self, texture: &Texture, rect: [u32; 4]) -> Result<Vec<u8>, Error> {
 		autoreleasepool(|_| {
 			let shared = &self.shared;
-			shared.flush_uploads();
 			let [x, y, width, height] = rect;
 			if !texture.holds([x, y], [width, height], 0..1, 0) {
 				return Err(Error::Gpu(format!("a readback of {rect:?} past the texture")));
@@ -481,6 +562,8 @@ impl backend::Device<Metal> for Device {
 				shared.release_command_buffer();
 				return Err(Error::Gpu("Metal made no blit encoder".to_owned()));
 			};
+			let ordered = shared.submissions.lock();
+			let done = Done { staged: shared.uploads.lock().encode(&blit), ..Done::default() };
 			// SAFETY: the rect lies inside mip 0 of the texture (checked above),
 			// and the buffer holds `height` rows of `stride` bytes.
 			unsafe {
@@ -497,7 +580,8 @@ impl backend::Device<Metal> for Device {
 				);
 			}
 			blit.endEncoding();
-			done::commit(shared, &buffer, Done::default());
+			done::commit(shared, &buffer, done);
+			drop(ordered);
 			buffer.waitUntilCompleted();
 			if buffer.status() != MTLCommandBufferStatus::Completed {
 				return Err(Error::Gpu("the readback's command buffer failed".to_owned()));
@@ -523,7 +607,12 @@ impl backend::Device<Metal> for Device {
 	}
 
 	fn wait(&self) {
-		self.shared.flush_uploads();
+		autoreleasepool(|_| {
+			let _ordered = self.shared.submissions.lock();
+			if let Err(error) = self.shared.flush_uploads() {
+				self.shared.faults.raise(error);
+			}
+		});
 		self.shared.flight.wait_idle();
 	}
 
@@ -552,6 +641,115 @@ impl backend::Device<Metal> for Device {
 		// SAFETY: the caller's contract: `layer` is a live `CAMetalLayer`
 		// that outlives the surface.
 		unsafe { Surface::new(&self.shared, layer) }
+	}
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod upload_tests {
+	use std::sync::Arc;
+
+	use objc2_metal::MTLCreateSystemDefaultDevice;
+
+	use super::Device;
+	use crate::gpu::{
+		backend::{Commands as _, Device as _},
+		faults::Faults,
+		metal::{Commands, Texture},
+		types::{Format, TextureCopy, TextureDesc, TextureWrite, Uses},
+	};
+
+	const SIZE: [u32; 2] = [2, 1];
+	const WRITE: TextureWrite =
+		TextureWrite { at: [0, 0], size: SIZE, layer: 0, mip: 0, stride: 8 };
+	const RIGHT: TextureWrite = TextureWrite { at: [1, 0], size: [1, 1], stride: 4, ..WRITE };
+
+	fn device() -> Device {
+		let raw = MTLCreateSystemDefaultDevice().expect("a Metal device");
+		Device::open(&raw, Arc::new(Faults::default())).unwrap()
+	}
+
+	fn texture(device: &Device) -> Texture {
+		device
+			.texture(&TextureDesc::new(
+				"upload ordering test",
+				Format::Rgba8,
+				SIZE,
+				Uses::COPY_SRC | Uses::COPY_DST,
+			))
+			.unwrap()
+	}
+
+	fn copy(commands: &mut Commands, src: &Texture, dst: &Texture) {
+		commands.copy(&TextureCopy {
+			src,
+			dst,
+			src_at: [0, 0],
+			dst_at: [0, 0],
+			size: SIZE,
+			layers: 1,
+		});
+	}
+
+	fn pixels(device: &Device, texture: &Texture) -> Vec<u8> {
+		device
+			.read_texture(texture, [0, 0, SIZE[0], SIZE[1]])
+			.unwrap()
+	}
+
+	#[test]
+	fn dropping_a_recorder_leaves_its_preceding_writes_queued() {
+		let device = device();
+		let src = texture(&device);
+		let dst = texture(&device);
+		let mut abandoned = device.commands().unwrap();
+		device.write_texture(&src, &WRITE, &[16; 8]).unwrap();
+		copy(&mut abandoned, &src, &dst);
+		assert!(abandoned.can_prepend(), "observes writes after its creation");
+		drop(abandoned);
+
+		let mut next = device.commands().unwrap();
+		copy(&mut next, &src, &dst);
+		device.write_texture(&src, &RIGHT, &[32; 4]).unwrap();
+		device.submit([next], None).unwrap();
+		assert_eq!(pixels(&device, &dst), [16, 16, 16, 16, 32, 32, 32, 32]);
+	}
+
+	#[test]
+	fn submitting_newer_recorders_first_does_not_move_or_replay_writes() {
+		let device = device();
+		let src = texture(&device);
+		let first_dst = texture(&device);
+		let second_dst = texture(&device);
+
+		device.write_texture(&src, &WRITE, &[16; 8]).unwrap();
+		let mut first = device.commands().unwrap();
+		copy(&mut first, &src, &first_dst);
+		device.write_texture(&src, &RIGHT, &[32; 4]).unwrap();
+		let mut second = device.commands().unwrap();
+		copy(&mut second, &src, &second_dst);
+		device.submit([second], None).unwrap();
+		assert_eq!(pixels(&device, &second_dst), [16, 16, 16, 16, 32, 32, 32, 32]);
+
+		device.write_texture(&src, &WRITE, &[48; 8]).unwrap();
+		assert_eq!(pixels(&device, &src), [48; 8], "readback sees pending writes too");
+		device.write_texture(&src, &WRITE, &[64; 8]).unwrap();
+		device.wait();
+		device.submit([first], None).unwrap();
+		assert_eq!(pixels(&device, &first_dst), [64; 8]);
+	}
+
+	#[test]
+	fn writes_after_eager_encoding_still_precede_the_submit() {
+		let device = device();
+		let src = texture(&device);
+		let dst = texture(&device);
+		let mut commands = device.commands().unwrap();
+		copy(&mut commands, &src, &dst);
+		assert!(!commands.can_prepend(), "no writes were waiting at record time");
+
+		device.write_texture(&src, &WRITE, &[128; 8]).unwrap();
+		device.submit([commands], None).unwrap();
+		assert_eq!(pixels(&device, &dst), [128; 8]);
 	}
 }
 

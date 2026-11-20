@@ -2,21 +2,22 @@
 //!
 //! # Mapping
 //!
-//! - **Recording is the encoding.** A [`Commands`] owns one `MTLCommandBuffer`,
-//!   made when it first records something, and encodes into it as the front
-//!   calls: consecutive passes share it, copies go through a blit encoder.
-//!   Submitting commits the buffers in order; presenting schedules the drawable
-//!   on the last one (or, while the layer presents with Core Animation
-//!   transactions, presents it once that buffer is scheduled).
+//! - **Recording.** A [`Commands`] encodes into one `MTLCommandBuffer` as the
+//!   front calls, except if uploads are pending at its first command: then it
+//!   records its operations and encodes only once the submit order is known.
+//!   Consecutive passes share the buffer; copies use a blit encoder. Submitting
+//!   commits the buffers in order; presenting schedules the drawable on the
+//!   last one (or, while the layer presents with Core Animation transactions,
+//!   presents it once that buffer is scheduled).
 //! - **Streams** write straight into shared-storage buffers the GPU reads in
 //!   place (managed storage on a discrete GPU), from a ring that grows only
 //!   while every buffer of it is still read by submitted work: a buffer is free
 //!   again once the completion handler of the last command buffer that bound it
 //!   dropped its hold. A binding of a stream reads the buffer the stream holds
 //!   as it is bound.
-//! - **Writes** to buffers and textures go through a staging belt into one blit
-//!   command buffer per batch, committed ahead of the next submission: the
-//!   glyph uploads of a frame cost a copy into the belt and a blit each.
+//! - **Writes** to buffers and textures go through a staging belt. The next
+//!   submission encodes them before its first command, in the same buffer if it
+//!   was deferred, else in a separate buffer committed ahead of it.
 //! - **Bindings** keep their resources in the order of their group's entries;
 //!   binding them places each at the slots the current pipeline's layout gives
 //!   its entry in the vertex and fragment argument tables, setting only what

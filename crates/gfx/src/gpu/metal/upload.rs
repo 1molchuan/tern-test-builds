@@ -1,16 +1,21 @@
 //! Writes ordered with submissions ([`Uploads`]): bytes and texels are
-//! copied into a staging belt and blitted into place by one command buffer
-//! per batch, which the next submission commits ahead of its own.
+//! copied into a staging belt and blitted into place before the next
+//! submission's commands.
 
 use std::sync::Arc;
 
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{
-	MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandEncoder, MTLDevice, MTLOrigin,
-	MTLResourceOptions, MTLSize,
+	MTLBlitCommandEncoder, MTLBuffer, MTLDevice, MTLOrigin, MTLResourceOptions, MTLSize,
 };
+use smallvec::SmallVec;
 
-use super::{Obj, device::Shared, resources::Texture};
+use super::{
+	Obj,
+	device::Shared,
+	resources::{Buffer, Texture},
+	stream::Slab,
+};
 use crate::gpu::types::{Error, TextureWrite};
 
 /// Bytes of a staging chunk: a frame's glyph uploads fit one.
@@ -98,64 +103,41 @@ impl<T> Belt<T> {
 	}
 }
 
-/// A staging chunk: shared memory the CPU fills and blits read.
-type Chunk = Obj<ProtocolObject<dyn MTLBuffer>>;
-
-/// A batch to commit and the chunks its copies read.
-type Taken = (Obj<ProtocolObject<dyn MTLCommandBuffer>>, Vec<Arc<Chunk>>);
+/// Staging chunks held until the command buffer that reads them completes.
+pub(super) type Staged = SmallVec<[Arc<Slab>; 2]>;
 
 /// The writes since the last submission and the memory they came from.
 #[derive(Default)]
 pub(super) struct Uploads {
-	belt:  Belt<Obj<ProtocolObject<dyn MTLBuffer>>>,
-	batch: Option<Batch>,
+	belt:   Belt<Slab>,
+	copies: Vec<Copy>,
+	staged: Staged,
 }
 
-/// One command buffer of writes, waiting to be committed.
-struct Batch {
-	buffer: Obj<ProtocolObject<dyn MTLCommandBuffer>>,
-	blit:   Obj<ProtocolObject<dyn MTLBlitCommandEncoder>>,
-	/// The chunks its copies read.
-	staged: Vec<Arc<Obj<ProtocolObject<dyn MTLBuffer>>>>,
+/// A blit from `offset` in a chunk of [`Uploads::staged`].
+struct Copy {
+	chunk:  usize,
+	offset: usize,
+	len:    usize,
+	to:     Destination,
 }
 
-impl Drop for Uploads {
-	fn drop(&mut self) {
-		// Metal requires an encoder ended before its command buffer goes.
-		if let Some(batch) = &self.batch {
-			batch.blit.endEncoding();
-		}
-	}
-}
-
-impl Batch {
-	/// The batch in `batch`, begun when there is none.
-	fn open<'a>(batch: &'a mut Option<Self>, shared: &Shared) -> Result<&'a mut Self, Error> {
-		if let Some(batch) = batch {
-			return Ok(batch);
-		}
-		let buffer = shared.command_buffer()?;
-		let Some(blit) = buffer.blitCommandEncoder().map(Obj) else {
-			shared.release_command_buffer();
-			return Err(Error::Gpu("Metal made no blit encoder".to_owned()));
-		};
-		if let Some(label) = super::label("stencil writes") {
-			buffer.setLabel(Some(&label));
-		}
-		Ok(batch.insert(Self { buffer, blit, staged: Vec::new() }))
-	}
+/// What a staged blit writes, held alive until Metal takes its own retain.
+enum Destination {
+	Buffer { buffer: Buffer, offset: usize },
+	Texture { texture: Texture, region: TextureWrite, pitch: usize },
 }
 
 impl Uploads {
-	/// The batch's blit encoder and the chunk and offset of `len` staged
-	/// bytes (at a multiple of `align`) that `fill` wrote.
+	/// The chunk index and offset of `len` staged bytes (at a multiple of
+	/// `align`) that `fill` wrote.
 	fn stage(
 		&mut self,
 		shared: &Shared,
 		len: u64,
 		align: u64,
 		fill: impl FnOnce(&mut [u8]),
-	) -> Result<(&Batch, Chunk, u64), Error> {
+	) -> Result<(usize, usize), Error> {
 		let (chunk, offset) = self.belt.place(len, align, |size| {
 			// Written once by the CPU and read once by a blit, which no GPU
 			// write races: neither cached nor tracked.
@@ -177,45 +159,40 @@ impl Uploads {
 			)
 		};
 		fill(staged);
-		let chunk = Arc::clone(chunk);
-		let batch = Batch::open(&mut self.batch, shared)?;
-		if !batch.staged.iter().any(|known| Arc::ptr_eq(known, &chunk)) {
-			batch.staged.push(Arc::clone(&chunk));
-		}
-		let raw = Obj::clone(&chunk);
-		Ok((&*batch, raw, offset))
+		let index = self
+			.staged
+			.iter()
+			.position(|known| Arc::ptr_eq(known, chunk));
+		let index = index.unwrap_or_else(|| {
+			let index = self.staged.len();
+			self.staged.push(Arc::clone(chunk));
+			index
+		});
+		Ok((index, offset as usize))
 	}
 
 	/// Writes `bytes` into `buffer` from `offset` with the next submission.
 	pub(super) fn write_buffer(
 		&mut self,
 		shared: &Shared,
-		buffer: &ProtocolObject<dyn MTLBuffer>,
+		buffer: &Buffer,
 		offset: u64,
 		bytes: &[u8],
 	) -> Result<(), Error> {
 		let len = bytes.len() as u64;
 		if offset
 			.checked_add(len)
-			.is_none_or(|end| end > buffer.length() as u64)
+			.is_none_or(|end| end > buffer.raw().length() as u64)
 		{
 			return Err(Error::Gpu(format!("a write of {len} bytes at {offset} past a buffer's end")));
 		}
-		let (batch, chunk, at) =
-			self.stage(shared, len, 4, |staged| staged.copy_from_slice(bytes))?;
-		// SAFETY: `at..at + len` of the chunk holds the bytes, and
-		// `offset..offset + len` lies inside the buffer (checked above).
-		unsafe {
-			batch
-				.blit
-				.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
-					&chunk,
-					at as usize,
-					buffer,
-					offset as usize,
-					len as usize,
-				);
-		}
+		let (chunk, at) = self.stage(shared, len, 4, |staged| staged.copy_from_slice(bytes))?;
+		self.copies.push(Copy {
+			chunk,
+			offset: at,
+			len: len as usize,
+			to: Destination::Buffer { buffer: buffer.clone(), offset: offset as usize },
+		});
 		Ok(())
 	}
 
@@ -248,7 +225,7 @@ impl Uploads {
 		if !texture.holds(to.at, to.size, to.layer..to.layer.saturating_add(1), to.mip) {
 			return Err(Error::Gpu(format!("a texture write at {:?} past the texture", to.at)));
 		}
-		let (batch, chunk, at) = self.stage(shared, len, texel.max(4), |staged| {
+		let (chunk, offset) = self.stage(shared, len, texel.max(4), |staged| {
 			if stride == pitch && texels.len() as u64 >= len {
 				staged.copy_from_slice(&texels[..len as usize]);
 				return;
@@ -258,33 +235,65 @@ impl Uploads {
 				dst[..row as usize].copy_from_slice(&texels[start..start + row as usize]);
 			}
 		})?;
-		// SAFETY: the chunk holds `height` rows `pitch` bytes apart at `at`,
-		// and the front keeps the region inside the texture's mip and layer.
-		unsafe {
-			batch
-				.blit
-				.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
-					&chunk,
-					at as usize,
-					pitch as usize,
-					len as usize,
-					MTLSize { width: width as usize, height: height as usize, depth: 1 },
-					texture.raw(),
-					to.layer as usize,
-					to.mip as usize,
-					MTLOrigin { x: to.at[0] as usize, y: to.at[1] as usize, z: 0 },
-				);
-		}
+		self.copies.push(Copy {
+			chunk,
+			offset,
+			len: len as usize,
+			to: Destination::Texture {
+				texture: texture.clone(),
+				region:  *to,
+				pitch:   pitch as usize,
+			},
+		});
 		Ok(())
 	}
 
-	/// The batch to commit, its encoder ended, with the chunks it reads;
-	/// `None` when nothing was written since the last.
-	pub(super) fn take(&mut self) -> Option<Taken> {
-		let batch = self.batch.take()?;
-		batch.blit.endEncoding();
+	/// Whether there are no writes waiting for the next submission.
+	pub(super) const fn is_empty(&self) -> bool {
+		self.copies.is_empty()
+	}
+
+	/// Encodes the waiting writes in issue order and hands the caller the
+	/// staging holds for the command buffer's completion.
+	pub(super) fn encode(&mut self, blit: &ProtocolObject<dyn MTLBlitCommandEncoder>) -> Staged {
+		if self.is_empty() {
+			return Staged::new();
+		}
+		for Copy { chunk, offset, len, to } in self.copies.drain(..) {
+			let source = &self.staged[chunk];
+			match to {
+				Destination::Buffer { buffer, offset: dst } => {
+					// SAFETY: `offset..offset + len` is staged, and `dst..dst + len`
+					// is inside the buffer (checked when written).
+					unsafe {
+						blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
+							source,
+							offset,
+							buffer.raw(),
+							dst,
+							len,
+						);
+					}
+				},
+				Destination::Texture { texture, region, pitch } => {
+					let [width, height] = region.size.map(|n| n as usize);
+					let [x, y] = region.at.map(|n| n as usize);
+					// SAFETY: the chunk holds `height` rows `pitch` bytes apart
+					// at `offset`; the region lies inside the mip and layer as
+					// checked when written.
+					unsafe {
+						blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+							source, offset, pitch, len,
+							MTLSize { width, height, depth: 1 },
+							texture.raw(), region.layer as usize, region.mip as usize,
+							MTLOrigin { x, y, z: 0 },
+						);
+					}
+				},
+			}
+		}
 		self.belt.trim();
-		Some((batch.buffer, batch.staged))
+		std::mem::take(&mut self.staged)
 	}
 }
 
