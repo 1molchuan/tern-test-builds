@@ -54,7 +54,9 @@
 //! link install without a window ([`install_newest`]): the same download,
 //! checks, unpack and swap, at once, with an access token they got
 //! themselves or a window lent, staged beside the installation rather than
-//! in the cache (they run as root).
+//! in the cache (they run as root: what they stage is made root's alone,
+//! whatever owner the archive carries, so the system service's root-only
+//! copy stays root-only).
 //!
 //! The Tern [`relaunch`] starts knows it ([`restarted`]): its user chose to
 //! update, so its window replaces a session daemon of an older protocol
@@ -1692,11 +1694,55 @@ pub(crate) fn install_offer(
 		}
 	};
 	let installed = stage(offer, install, &dir, &mut downloading)
+		.and_then(|()| root_owned_if_root(&dir.join("root")))
 		.and_then(|()| install.entries(&dir.join("root")))
 		.and_then(|pairs| swap(&pairs, now()));
 	let _ = fs::remove_dir_all(&dir);
 	installed?;
 	tracing::info!("update installed");
+	Ok(())
+}
+
+/// Makes what an install staged in `root` root's alone when this process
+/// is root (the system service updating its root-owned copy): archives
+/// carry their builder's owner, which `tar` run as root keeps, and a copy
+/// another user could change would hand them root.
+///
+/// # Errors
+/// What could not be changed, to show.
+fn root_owned_if_root(root: &Path) -> Result<(), String> {
+	#[cfg(unix)]
+	if stencil_sys::user::is_root() {
+		return make_root_only(root).map_err(|e| format!("{}: {e}", root.display()));
+	}
+	let _ = root;
+	Ok(())
+}
+
+/// Gives `path` and everything below it (symbolic links not followed) to
+/// root, taking group and others' write permission away, so that
+/// `serve::root_only` accepts it. `tern remote install` calls it on the
+/// system service's copy of Tern, the root self-update on what it staged.
+///
+/// # Errors
+/// An entry could not be read or changed.
+#[cfg(unix)]
+pub(crate) fn make_root_only(path: &Path) -> io::Result<()> {
+	use std::os::unix::fs::{PermissionsExt as _, lchown};
+	let meta = fs::symlink_metadata(path)?;
+	lchown(path, Some(0), Some(0))?;
+	if meta.file_type().is_symlink() {
+		return Ok(());
+	}
+	let mode = meta.permissions().mode() & 0o7777;
+	if mode & 0o022 != 0 {
+		fs::set_permissions(path, fs::Permissions::from_mode(mode & !0o022))?;
+	}
+	if meta.is_dir() {
+		for entry in fs::read_dir(path)? {
+			make_root_only(&entry?.path())?;
+		}
+	}
 	Ok(())
 }
 

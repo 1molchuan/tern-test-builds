@@ -337,6 +337,38 @@ pub(super) fn state_dir(user: bool, flag: Option<&Path>) -> Option<PathBuf> {
 /// What is wrong with which directory, link or file, to print.
 #[cfg(unix)]
 pub(super) fn root_only(path: &Path) -> Result<PathBuf, String> {
+	root_owned(
+		path,
+		"the system service's policy and host key must be changeable by root alone (use a \
+		 root-owned directory on persistent storage, such as /etc/tern or /home/.tern-remote, or \
+		 serve only yourself with --user)",
+	)
+}
+
+/// [`root_only`] for the executable `exe` the system service runs as root,
+/// and starts as root for every login: `tern remote install` runs the
+/// service only from one that passes, and `tern remote doctor` flags a
+/// service installed from one that does not, so that nobody but root can
+/// swap the program root runs.
+///
+/// # Errors
+/// What is wrong with which directory, link or file, and the fix, to print.
+#[cfg(unix)]
+pub(super) fn root_only_exe(exe: &Path) -> Result<PathBuf, String> {
+	root_owned(
+		exe,
+		&format!(
+			"the system service runs Tern as root for every login, so root alone may be able to \
+			 change it (`sudo tern remote install` copies Tern to {} and points the service there; \
+			 or serve only yourself with --user)",
+			install::SYSTEM_COPY_DIR
+		),
+	)
+}
+
+/// [`root_only`], its refusals ending in `advice`.
+#[cfg(unix)]
+fn root_owned(path: &Path, advice: &str) -> Result<PathBuf, String> {
 	use std::{collections::VecDeque, ffi::OsString, path::Component};
 	/// Symbolic links followed at most (Linux's `MAXSYMLINKS`).
 	const MAX_LINKS: usize = 40;
@@ -350,15 +382,8 @@ pub(super) fn root_only(path: &Path) -> Result<PathBuf, String> {
 			}
 		}
 	}
-	let refuse = |at: &Path, why: &str| {
-		format!(
-			"{}: {} {why}; the system service's policy and host key must be changeable by root alone \
-			 (use a root-owned directory on persistent storage, such as /etc/tern or \
-			 /home/.tern-remote, or serve only yourself with --user)",
-			path.display(),
-			at.display()
-		)
-	};
+	let refuse =
+		|at: &Path, why: &str| format!("{}: {} {why}; {advice}", path.display(), at.display());
 	// Why `meta` (of `at`) is not root's alone; `Ok(true)` when it passes
 	// only as a sticky directory (fine to pass through, not to make in).
 	let check = |at: &Path, meta: &std::fs::Metadata, last: bool| {
@@ -2049,7 +2074,7 @@ impl Server {
 		match &self.mode {
 			Mode::User { policy, .. } => Ok(policy.clone()),
 			#[cfg(unix)]
-			Mode::System { access } => access::load(access).map(|(policy, _)| policy),
+			Mode::System { access, .. } => access::load(access).map(|(policy, _)| policy),
 		}
 	}
 
@@ -2059,7 +2084,7 @@ impl Server {
 	fn pam(&self) -> Result<Pam, String> {
 		match &self.mode {
 			Mode::User { .. } => Ok(Pam::default()),
-			Mode::System { access } => access::load(access).map(|(_, switches)| switches.pam),
+			Mode::System { access, .. } => access::load(access).map(|(_, switches)| switches.pam),
 		}
 	}
 
@@ -2070,7 +2095,7 @@ impl Server {
 		match &self.mode {
 			Mode::User { forward, .. } => *forward,
 			#[cfg(unix)]
-			Mode::System { access } => match access::load(access) {
+			Mode::System { access, .. } => match access::load(access) {
 				Ok((_, switches)) => switches.forward,
 				Err(error) => {
 					tracing::warn!(error = %error, "cannot read the access policy; forwarding nothing");

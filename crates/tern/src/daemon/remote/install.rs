@@ -39,6 +39,17 @@
 //! service manager does not pass the installing shell's environment on
 //! (`sudo` drops them too unless told to keep them).
 //!
+//! The system service runs Tern as root, and starts it as root for every
+//! login, so it is installed only to run an executable root alone can change
+//! ([`serve::root_only_exe`]; `tern remote doctor` flags a service installed
+//! before that runs another, which installing again repairs). An
+//! install as root from a Tern another user could change (`~/.local/bin`, an
+//! app bundle a user owns) copies it to [`SYSTEM_COPY_DIR`] (on macOS the
+//! whole `.app`, signature intact), owned by root and writable by root
+//! alone, and points the service there; the service's self-update then
+//! updates that copy. Installing again over an older service whose unit or
+//! property list names another executable rewrites that file.
+//!
 //! Existing files are left alone (a policy is never overwritten; `--allow`
 //! then only says what the kept policy lacks). With `--prefix` everything
 //! goes under that directory instead of `/`, to stage a package or look
@@ -116,6 +127,16 @@ pub(super) const SYSTEMD_UNIT_PATH: &str = "etc/systemd/system/tern-remote.servi
 /// The launchd daemon, relative to `/`.
 #[cfg(unix)]
 pub(super) const LAUNCHD_PLIST_PATH: &str = "Library/LaunchDaemons/so.stencil.tern.remote.plist";
+/// Where `sudo tern remote install` copies Tern for the system service when
+/// the running Tern is not root's alone ([`serve::root_only_exe`] names it in
+/// its fix).
+#[cfg(target_os = "macos")]
+pub(super) const SYSTEM_COPY_DIR: &str = "/Library/Application Support/Tern";
+/// Where `sudo tern remote install` copies Tern for the system service when
+/// the running Tern is not root's alone ([`serve::root_only_exe`] names it in
+/// its fix).
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(super) const SYSTEM_COPY_DIR: &str = "/usr/local/lib/tern-remote";
 /// The proxy variables the service gets as they were at install time (and
 /// passes on to each login, [`super::login`]).
 pub(super) const PROXY_VARS: [&str; 8] = [
@@ -204,12 +225,189 @@ pub(super) struct Installed {
 pub(super) fn installed(user: bool) -> Option<Installed> {
 	let path = if user {
 		user_service_path(&Account::current()?.home)
-	} else if cfg!(target_os = "macos") {
-		Path::new("/").join(LAUNCHD_PLIST_PATH)
 	} else {
-		Path::new("/").join(SYSTEMD_UNIT_PATH)
+		system_service_path()
 	};
 	Some(installed_in(&fs::read_to_string(path).ok()?))
+}
+
+/// The program the installed system service runs, as its unit or property
+/// list names it (`None`: not installed, unreadable, or naming none): `tern
+/// remote doctor` checks root alone can change it.
+#[cfg(unix)]
+pub(super) fn system_program() -> Option<String> {
+	runs(&fs::read_to_string(system_service_path()).ok()?)
+}
+
+/// The system service's unit (Linux) or launchd daemon (macOS).
+#[cfg(unix)]
+fn system_service_path() -> PathBuf {
+	Path::new("/").join(if cfg!(target_os = "macos") {
+		LAUNCHD_PLIST_PATH
+	} else {
+		SYSTEMD_UNIT_PATH
+	})
+}
+
+/// What the system service runs, given the running executable's
+/// [`serve::root_only_exe`] verdict.
+#[cfg(unix)]
+#[derive(Debug, PartialEq, Eq)]
+enum Program {
+	/// The running executable, root's alone (resolved).
+	Here(PathBuf),
+	/// A root-owned copy in [`SYSTEM_COPY_DIR`]; why the original won't do.
+	Copy(String),
+}
+
+/// [`Program`] for the running executable's `checked` verdict.
+#[cfg(unix)]
+fn program(checked: Result<PathBuf, String>) -> Program {
+	match checked {
+		Ok(exe) => Program::Here(exe),
+		Err(why) => Program::Copy(why),
+	}
+}
+
+/// Whether an existing service file `text` must be rewritten to run `exe`:
+/// it names another program (an older install's, perhaps one a user can
+/// change), or none.
+#[cfg(unix)]
+fn stale(text: &str, exe: &Path) -> bool {
+	runs(text).is_none_or(|program| Path::new(&program) != exe)
+}
+
+/// The program a unit or property list (`text`) runs: the word before its
+/// `remote serve` (a property list's label comes first).
+#[cfg(unix)]
+fn runs(text: &str) -> Option<String> {
+	let words = service_words(text);
+	let at = words
+		.windows(2)
+		.position(|w| w[0] == "remote" && w[1] == "serve")?;
+	at.checked_sub(1).map(|at| words[at].clone())
+}
+
+/// The executable the system service runs: `exe` when root alone can
+/// change it, else a root-owned copy of its installation
+/// ([`copy_for_service`]). Says which.
+///
+/// # Errors
+/// What to print: the copy failed or does not qualify.
+#[cfg(unix)]
+fn service_program(exe: &Path) -> Result<PathBuf, String> {
+	match program(serve::root_only_exe(exe)) {
+		Program::Here(exe) => Ok(exe),
+		Program::Copy(why) => {
+			tracing::info!(%why, "copying Tern for the system service");
+			let copy = copy_for_service(exe)?;
+			println!(
+				"copied Tern to {} for the service: it runs as root, and {} is not root's alone",
+				copy.display(),
+				exe.display()
+			);
+			Ok(copy)
+		},
+	}
+}
+
+/// Copies `exe`'s installation (on macOS its `.app` bundle, with `ditto`
+/// to keep the signature; else the executable) into [`SYSTEM_COPY_DIR`],
+/// root's alone, staged beside and renamed into place so a copy in use is
+/// never half-written; the copied executable, resolved.
+///
+/// # Errors
+/// What to print.
+#[cfg(unix)]
+fn copy_for_service(exe: &Path) -> Result<PathBuf, String> {
+	use std::os::unix::fs::DirBuilderExt as _;
+	let dir = serve::root_only_exe(Path::new(SYSTEM_COPY_DIR))?;
+	fs::DirBuilder::new()
+		.recursive(true)
+		.mode(0o755)
+		.create(&dir)
+		.map_err(|e| format!("{}: {e}", dir.display()))?;
+	let bundle = exe
+		.parent()
+		.filter(|p| cfg!(target_os = "macos") && p.ends_with("Contents/MacOS"))
+		.and_then(Path::parent)
+		.and_then(Path::parent)
+		.filter(|b| b.extension().is_some_and(|e| e == "app"));
+	let (source, name) = match bundle {
+		Some(bundle) => (bundle, "Tern.app"),
+		None => (exe, "tern"),
+	};
+	let target = dir.join(name);
+	let staged = dir.join(format!(".{name}.install-{}", std::process::id()));
+	let aside = dir.join(format!(".{name}.old-install-{}", std::process::id()));
+	let fail = |at: &Path, e: &dyn std::fmt::Display| format!("{}: {e}", at.display());
+	let _ = fs::remove_dir_all(&staged);
+	let _ = fs::remove_file(&staged);
+	let copied = if bundle.is_some() {
+		Command::new("/usr/bin/ditto")
+			.arg(source)
+			.arg(&staged)
+			.stdin(Stdio::null())
+			.status()
+			.map_err(|e| fail(&staged, &e))
+			.and_then(|s| s.success().then_some(()).ok_or_else(|| fail(&staged, &s)))
+	} else {
+		fs::copy(source, &staged)
+			.map(drop)
+			.map_err(|e| fail(&staged, &e))
+	}
+	.and_then(|()| crate::update::make_root_only(&staged).map_err(|e| fail(&staged, &e)));
+	if let Err(why) = copied {
+		let _ = fs::remove_dir_all(&staged);
+		let _ = fs::remove_file(&staged);
+		return Err(why);
+	}
+	// A bundle (a directory) can't be renamed over another: set the old one
+	// aside (the updater sweeps `.<name>.old-*` too), then put the new in.
+	let set_aside = bundle.is_some() && target.exists();
+	if set_aside {
+		fs::rename(&target, &aside).map_err(|e| fail(&target, &e))?;
+	}
+	if let Err(error) = fs::rename(&staged, &target) {
+		if set_aside {
+			let _ = fs::rename(&aside, &target);
+		}
+		return Err(fail(&target, &error));
+	}
+	if set_aside {
+		let _ = fs::remove_dir_all(&aside);
+	}
+	let copied_exe = match bundle {
+		Some(_) => target
+			.join("Contents/MacOS")
+			.join(exe.file_name().ok_or("Tern's executable has no name")?),
+		None => target,
+	};
+	serve::root_only_exe(&copied_exe)
+}
+
+/// Rewrites `file` (under `/`) in place of what is there, through a file
+/// renamed over it.
+#[cfg(unix)]
+fn replace(file: &File) -> io::Result<()> {
+	use std::{io::Write as _, os::unix::fs::OpenOptionsExt as _};
+	let name = file
+		.path
+		.file_name()
+		.map_or_default(|n| n.to_string_lossy().into_owned());
+	let staged = file.path.with_file_name(format!(".{name}.tern-install"));
+	let _ = fs::remove_file(&staged);
+	let written = fs::OpenOptions::new()
+		.write(true)
+		.create_new(true)
+		.mode(file.mode)
+		.open(&staged)
+		.and_then(|mut out| out.write_all(file.text.as_bytes()))
+		.and_then(|()| fs::rename(&staged, &file.path));
+	if written.is_err() {
+		let _ = fs::remove_file(&staged);
+	}
+	written
 }
 
 /// The installed service: with `user`, the invoking user's own, as its
@@ -686,6 +884,16 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		Err(error) => return fail(&error.to_string()),
 	};
 	let root = stencil_sys::user::is_root();
+	// The system service proper (not staged, not a user's): it runs as root.
+	let system = !args.user && !staging && root;
+	let exe = if system {
+		match service_program(&exe) {
+			Ok(exe) => exe,
+			Err(why) => return fail(&why),
+		}
+	} else {
+		exe
+	};
 	let account = if args.user {
 		match Account::current() {
 			Some(account) => Some(account),
@@ -729,8 +937,23 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		env:   &env,
 		home:  account.as_ref().map(|a| a.home.as_path()),
 	};
+	let service_file = system_service_path();
+	let mut rewrote = false;
 	for file in files(&service, Path::new("/")) {
 		let path = under(&prefix, &file.path);
+		if system
+			&& file.path == service_file
+			&& let Ok(old) = fs::read_to_string(&path)
+			&& stale(&old, &exe)
+		{
+			if let Err(error) = replace(&file) {
+				return fail(&format!("{}: {error}", path.display()));
+			}
+			let was = runs(&old).unwrap_or_else(|| String::from("no tern"));
+			println!("rewrote {} (it ran {was}; it runs {} now)", path.display(), exe.display());
+			rewrote = true;
+			continue;
+		}
 		match install(&prefix, &file) {
 			Ok(true) => println!("wrote {}", path.display()),
 			Ok(false) => println!("kept  {}", path.display()),
@@ -748,6 +971,17 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		user_next(account);
 	} else {
 		system_next(&under(&prefix, &access), existing, &allow);
+	}
+	if rewrote {
+		println!("Restart a running service to have it run the new program:");
+		if cfg!(target_os = "macos") {
+			println!(
+				"  sudo launchctl bootout system/{LAUNCHD_LABEL}; sudo launchctl bootstrap system \
+				 /{LAUNCHD_PLIST_PATH}"
+			);
+		} else {
+			println!("  sudo systemctl daemon-reload && sudo systemctl restart {SYSTEMD_UNIT}");
+		}
 	}
 	ExitCode::SUCCESS
 }
@@ -1327,6 +1561,28 @@ fn user_next(account: &Account) {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[cfg(unix)]
+	#[test]
+	fn the_system_service_runs_a_root_only_tern_else_a_copy() {
+		let exe = PathBuf::from("/usr/bin/tern");
+		assert_eq!(program(Ok(exe.clone())), Program::Here(exe));
+		let why = String::from("/home/a/.local/bin/tern: /home/a is owned by uid 501");
+		assert_eq!(program(Err(why.clone())), Program::Copy(why));
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_service_file_naming_another_program_is_rewritten() {
+		let files = files(&system(&[], &[]), Path::new("/"));
+		let unit = files
+			.iter()
+			.find(|f| f.path == system_service_path())
+			.expect("the service file");
+		assert!(!stale(&unit.text, Path::new("/usr/local/bin/tern")), "{}", unit.text);
+		assert!(stale(&unit.text, Path::new("/usr/local/lib/tern-remote/tern")));
+		assert!(stale("garbage", Path::new("/usr/local/bin/tern")), "names no program");
+	}
 
 	/// A system service for `/usr/local/bin/tern` in `/etc/tern`.
 	#[cfg(unix)]

@@ -46,6 +46,13 @@ Windows, phones and other computers can't connect yet. From a shell:
 
 - `tern remote install --user` sets up your own remote service and prints
   the host key fingerprint clients are asked to trust.
+- `sudo tern remote install` (macOS and Linux) sets up the system service,
+  which lets several users log in. It runs Tern as root, so it runs only a
+  copy root alone can change: installed from a Tern you could change (in
+  `~/.local/bin`, or an app bundle you own), it copies Tern to
+  `/usr/local/lib/tern-remote` (Linux) or `/Library/Application Support/Tern`
+  (macOS) and runs that copy, which updates itself. Run it again to move an
+  older system service onto the copy.
 - `tern remote serve --user` runs the service in the foreground.
 - `tern remote host-key --user` prints the host key again.
 - `tern remote trust HOST[:PORT] SHA256:…`, on the connecting device, pins

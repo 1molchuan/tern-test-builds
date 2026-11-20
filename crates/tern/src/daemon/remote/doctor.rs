@@ -1311,6 +1311,18 @@ mod host {
 				Check::fail("service", "not installed").fix("sudo tern remote install")
 			};
 		};
+		if !user
+			&& let Some(program) = install::system_program()
+			&& let Err(why) = serve::root_only_exe(Path::new(&program))
+		{
+			return Check::fail("service", format!("root runs a Tern others can change: {why}")).fix(
+				format!(
+					"sudo tern remote install (copies Tern to {} and points {} there)",
+					install::SYSTEM_COPY_DIR,
+					unit.display()
+				),
+			);
+		}
 		if service.active {
 			let pid = service.pid.map_or_default(|pid| format!(", pid {pid}"));
 			return Check::ok("service", format!("running ({}{pid})", unit.display()));
