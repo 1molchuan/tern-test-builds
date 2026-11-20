@@ -76,6 +76,13 @@ versions (`src/changelog.rs`).
 - A program you let receive files (`kitten transfer`) can only be sent the files you approved, no longer any other file it asks for
 - Parked pane cards no longer come up blank after Tern restarts
 - The find bar in a file no longer disappears or flips between top and bottom as you type: it moves to the bottom-right only while it would cover the current match
+- A new terminal on a busy Mac no longer sometimes opens blank, its shell stuck before the first prompt
+- Tern no longer occasionally freezes on macOS while several terminals open and close at the same moment
+- A new split or tab no longer sometimes starts with a stray `%` line above zsh's first prompt
+- Keys typed while the hosts popover is open no longer go to the terminal behind it
+- A plugin is no longer stopped for running too long when it was the machine, not the plugin, that was slow
+- A plugin asking for processes (`cx.procs`) gets them as they are after the call, no longer as of the sample before
+- The toolbar's line number follows the caret after a Markdown file switches to Source
 - Labels and icons no longer sit a few pixels off center in an omp chat's main button (such as the ask's Submit), the agents tray's MAIN bar, Studio's picker buttons, a glimpse's header buttons and Git's + buttons on a phone
 
 #### Browser blocks
@@ -107,6 +114,7 @@ versions (`src/changelog.rs`).
 - Paste from Tern's menus and Terminal Actions on iPhone and iPad no longer does nothing when the copy was made in another app a while ago: the system's Paste button shows, and a tap pastes
 - A picture copied in Safari or Photos on iPhone and iPad pastes as the picture, no longer as its link or not at all (WebP, HEIC)
 - A picture copied in another app pastes on Android
+- Keys typed while a sheet is open on a phone no longer go to the terminal behind it
 
 ### Removed
 

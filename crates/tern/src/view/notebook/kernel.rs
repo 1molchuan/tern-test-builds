@@ -591,7 +591,7 @@ fn send_waiting(app: &mut Tern, id: u64, stop_on_error: bool) {
 /// Records `metadata.execution.<what>` = now on `cell` (the record-timing
 /// setting, as `JupyterLab` writes it).
 fn stamp(cell: &mut super::model::Cell, what: &str) {
-	let now = jiff::Timestamp::now().to_string();
+	let now = stencil_time::clock::now().to_string();
 	let execution = cell
 		.metadata
 		.entry("execution")
@@ -790,14 +790,16 @@ fn apply(view: &mut super::NotebookView, event: KernelEvent, record: bool) -> Op
 		},
 		KernelEvent::Status(status) => runner.status = Some(status),
 		KernelEvent::Started { request, count } => {
-			runner.started.insert(request, Instant::now());
+			runner
+				.started
+				.insert(request, stencil_time::clock::instant());
 			if let Some(cell) = runner
 				.requests
 				.get(&request)
 				.and_then(|&key| model?.get_mut(key))
 			{
 				cell.count = Some(count);
-				cell.run = Run::Running(Instant::now());
+				cell.run = Run::Running(stencil_time::clock::instant());
 				if record {
 					stamp(cell, "iopub.execute_input");
 				}
@@ -863,7 +865,7 @@ fn apply(view: &mut super::NotebookView, event: KernelEvent, record: bool) -> Op
 						if count.is_some() {
 							cell.count = count;
 						}
-						cell.took = started.map(|s| s.elapsed());
+						cell.took = started.map(stencil_time::clock::since);
 						if record {
 							stamp(cell, "shell.execute_reply");
 						}

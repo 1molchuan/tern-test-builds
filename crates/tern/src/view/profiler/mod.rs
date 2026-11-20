@@ -205,12 +205,24 @@ mod live {
 		Reading,
 	}
 
-	/// One recording and how long it sampled.
+	/// One recording and how long it sampled, by the window's clock
+	/// (`ui.now`, ms): a headless run's clock is the scenario's, so the dial
+	/// and the time sampled read the same in every run.
 	struct Rec {
 		/// The recording.
 		recording: Recording,
+		/// When it started (ms).
+		started:   f64,
 		/// How long it sampled, once it stopped sampling.
 		sampled:   Option<Duration>,
+	}
+
+	impl Rec {
+		/// How long it has sampled at `now` (ms), at most its duration.
+		fn elapsed(&self, now: f64) -> Duration {
+			Duration::from_secs_f64((now - self.started).max(0.0) / 1000.0)
+				.min(self.recording.duration())
+		}
 	}
 
 	/// The recordings this window runs, by block.
@@ -234,10 +246,12 @@ mod live {
 		}
 
 		/// Starts recording `pid` for block `id` into `path` for up to
-		/// `duration`; one already running for it is let go.
-		pub fn start(&mut self, id: u64, pid: u32, path: PathBuf, duration: Duration) {
+		/// `duration` at `now` (ms); one already running for it is let go.
+		pub fn start(&mut self, id: u64, pid: u32, path: PathBuf, duration: Duration, now: f64) {
 			let recording = Recording::start(pid, duration, path, self.wake());
-			self.recs.insert(id, Rec { recording, sampled: None });
+			self
+				.recs
+				.insert(id, Rec { recording, started: now, sampled: None });
 		}
 
 		/// Asks block `id`'s recording to stop sampling; whether it runs.
@@ -253,35 +267,33 @@ mod live {
 			self.recs.remove(&id);
 		}
 
-		/// What block `id`'s recording is doing, if this window runs one.
-		pub fn state(&self, id: u64) -> Option<Local> {
+		/// What block `id`'s recording is doing at `now` (ms), if this
+		/// window runs one.
+		pub fn state(&self, id: u64, now: f64) -> Option<Local> {
 			let rec = self.recs.get(&id)?;
 			Some(match rec.recording.phase() {
-				Phase::Sampling => Local::Sampling {
-					elapsed:  rec.recording.elapsed(),
-					stopping: rec.recording.stopped(),
+				Phase::Sampling => {
+					Local::Sampling { elapsed: rec.elapsed(now), stopping: rec.recording.stopped() }
 				},
 				Phase::Symbolicating | Phase::Done => Local::Reading,
 			})
 		}
 
-		/// Takes the recordings that ended: block, profile (or why none)
-		/// and how long they sampled (ms). Notes when the others stopped
-		/// sampling.
-		pub fn finished(&mut self) -> Vec<(u64, Result<Profile, Error>, u64)> {
+		/// Takes the recordings that ended by `now` (ms): block, profile (or
+		/// why none) and how long they sampled (ms). Notes when the others
+		/// stopped sampling.
+		pub fn finished(&mut self, now: f64) -> Vec<(u64, Result<Profile, Error>, u64)> {
 			let mut done = Vec::new();
 			for rec in self.recs.values_mut() {
 				if rec.sampled.is_none() && rec.recording.phase() != Phase::Sampling {
-					rec.sampled = Some(rec.recording.elapsed().min(rec.recording.duration()));
+					rec.sampled = Some(rec.elapsed(now));
 				}
 			}
 			self.recs.retain(|&id, rec| {
 				let Some(result) = rec.recording.take() else {
 					return true;
 				};
-				let sampled = rec
-					.sampled
-					.unwrap_or_else(|| rec.recording.elapsed().min(rec.recording.duration()));
+				let sampled = rec.sampled.unwrap_or_else(|| rec.elapsed(now));
 				let ms = u64::try_from(sampled.as_millis()).unwrap_or(u64::MAX);
 				done.push((id, result, ms));
 				false
@@ -748,9 +760,8 @@ pub fn record_for(
 			ProfileBlock::recording(path.clone(), process.to_owned(), pid, since, seconds, false);
 		let id = app.session.new_profile(host, block);
 		remember(app, from, id);
-		app.profiles
-			.live
-			.start(id, pid, path, std::time::Duration::from_secs(u64::from(seconds)));
+		let duration = std::time::Duration::from_secs(u64::from(seconds));
+		app.profiles.live.start(id, pid, path, duration, app.ui.now);
 		app.render();
 		return Ok(id);
 	}
@@ -803,6 +814,7 @@ pub fn again(app: &mut Tern, id: u64) {
 				block.pid,
 				path.clone(),
 				std::time::Duration::from_secs(u64::from(SECONDS)),
+				app.ui.now,
 			);
 			crate::daemon::profile::forget(&block.path);
 			(path, false)
@@ -1010,7 +1022,7 @@ fn poll_hosted(app: &mut Tern) -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 fn poll_here(app: &mut Tern) -> bool {
 	let mut changed = false;
-	for (id, result, ms) in app.profiles.live.finished() {
+	for (id, result, ms) in app.profiles.live.finished(app.ui.now) {
 		changed = true;
 		match result {
 			Ok(profile) => {
@@ -1037,7 +1049,7 @@ fn poll_here(app: &mut Tern) -> bool {
 	// A recording that stopped sampling shows it at once.
 	let reading = app.stage.profiler_views_ref().any(|v| {
 		v.show == Show::Sampling
-			&& matches!(app.profiles.live.state(v.id), Some(live::Local::Reading))
+			&& matches!(app.profiles.live.state(v.id, app.ui.now), Some(live::Local::Reading))
 	});
 	changed || reading
 }
@@ -1209,7 +1221,7 @@ fn show_of(app: &Tern, id: u64, block: &ProfileBlock) -> Show {
 		Take::Recording { hosted: true, .. } => hosted_show(app, id),
 		Take::Recording { since, secs, .. } => {
 			#[cfg(not(target_arch = "wasm32"))]
-			match app.profiles.live.state(id) {
+			match app.profiles.live.state(id, app.ui.now) {
 				Some(live::Local::Sampling { .. }) => return Show::Sampling,
 				Some(live::Local::Reading) => return Show::Reading,
 				None => {},
@@ -1766,7 +1778,8 @@ fn tick_dial(ui: &mut Ui<Tern>, view: &ProfilerView, block: &ProfileBlock, profi
 			_ => (0, false),
 		}
 	} else {
-		sampled_here(profiles, view.id).unwrap_or_else(|| (now_ms().saturating_sub(since), false))
+		sampled_here(profiles, view.id, ui.now)
+			.unwrap_or_else(|| (now_ms().saturating_sub(since), false))
 	};
 	let ms = ms.min(cap);
 	ui.set_text(dial.time, &clock(ms));
@@ -1786,8 +1799,8 @@ fn tick_dial(ui: &mut Ui<Tern>, view: &ProfilerView, block: &ProfileBlock, profi
 /// The time block `id`'s recording in this window sampled (ms) and whether
 /// it stops, while it samples.
 #[cfg(not(target_arch = "wasm32"))]
-fn sampled_here(profiles: &Profiles, id: u64) -> Option<(u64, bool)> {
-	match profiles.live.state(id) {
+fn sampled_here(profiles: &Profiles, id: u64, now: f64) -> Option<(u64, bool)> {
+	match profiles.live.state(id, now) {
 		Some(live::Local::Sampling { elapsed, stopping }) => {
 			Some((u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX), stopping))
 		},
@@ -1797,7 +1810,7 @@ fn sampled_here(profiles: &Profiles, id: u64) -> Option<(u64, bool)> {
 
 /// Nothing samples in a browser tab's window.
 #[cfg(target_arch = "wasm32")]
-const fn sampled_here(_profiles: &Profiles, _id: u64) -> Option<(u64, bool)> {
+const fn sampled_here(_profiles: &Profiles, _id: u64, _now: f64) -> Option<(u64, bool)> {
 	None
 }
 

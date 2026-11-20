@@ -1,4 +1,5 @@
 # A terminal and a code block side by side in the float layout.
+ready
 layout float
 ready
 file open sample.rs split

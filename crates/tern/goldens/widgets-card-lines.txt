@@ -16,6 +16,6 @@ shot widgets-card-lines
 scroll 200
 wait 400
 shot widgets-card-lines-back
-run "less /etc/hosts"
+run "printf '127.0.0.1\\tlocalhost\\n255.255.255.255\\tbroadcasthost\\n' > \"$TMPDIR/hosts\" && (cd \"$TMPDIR\" && less hosts)"
 wait 400
 shot widgets-card-lines-alt

@@ -4,10 +4,12 @@
 # rows (swatch, name, Recent, a check on the kept one), Following omp first, the section counting
 # each appearance's themes. A tap keeps a theme at once (the whole window retints); the themes
 # kept lately come first the next time the page opens: here dark-nord (kept) and dark-synthwave.
-# Scrolled, the list passes under the pinned slice.
+# Scrolled, the list passes under the pinned slice. Dark in both passes: the themes it keeps are
+# dark ones, which a light appearance does not list.
 size 390 844 3
 phone
 home-indicator 34
+appearance dark
 ready
 prefs appearance
 wait 500

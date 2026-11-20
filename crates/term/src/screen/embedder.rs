@@ -349,6 +349,7 @@ impl Screen {
 		self.cwd_host = None;
 		self.prompt_settings = super::osc::PromptSettings::default();
 		self.prompt_input = None;
+		self.prompt_redraw = false;
 		self.last_exit_status = 0;
 		if hard {
 			self.links = super::links::HyperlinkPool::new();

@@ -24,17 +24,25 @@ impl Drop for Process {
 	}
 }
 
+/// A process to signal. The headless window lists the synthetic process
+/// table and refuses to signal what it shows, so a child that got one of
+/// its numbers is started again.
 #[cfg(unix)]
 fn process() -> Process {
-	Process(
-		std::process::Command::new("/bin/sleep")
-			.arg("30")
-			.stdin(std::process::Stdio::null())
-			.stdout(std::process::Stdio::null())
-			.stderr(std::process::Stdio::null())
-			.spawn()
-			.expect("a process to signal"),
-	)
+	loop {
+		let child = Process(
+			std::process::Command::new("/bin/sleep")
+				.arg("30")
+				.stdin(std::process::Stdio::null())
+				.stdout(std::process::Stdio::null())
+				.stderr(std::process::Stdio::null())
+				.spawn()
+				.expect("a process to signal"),
+		);
+		if !stencil_procs::is_synthetic(child.0.id()) {
+			return child;
+		}
+	}
 }
 
 fn answer(window: &mut Session<Tern>, name: &str, args: Value) -> Value {

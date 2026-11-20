@@ -207,16 +207,25 @@ impl Nav {
 				}
 			},
 			Self::Goto(query) | Self::InsertPath(query) => {
-				let kind = match self {
-					Self::Goto(_) => picker::Browse::Goto,
-					_ => picker::Browse::Insert,
+				// Run again with the rest: the listing it waited for landed.
+				let query = if let Some(rest) = app.script.typing.take() {
+					rest
+				} else {
+					let kind = match self {
+						Self::Goto(_) => picker::Browse::Goto,
+						_ => picker::Browse::Insert,
+					};
+					app.render();
+					picker::open_browse(app, kind);
+					if !picker::is_open(app) {
+						return Err(fail("no pane has focus"));
+					}
+					query.clone()
 				};
-				app.render();
-				picker::open_browse(app, kind);
-				if !picker::is_open(app) {
-					return Err(fail("no pane has focus"));
+				if let Some(rest) = picker::set_query(app, &query) {
+					app.script.typing = Some(rest.to_owned());
+					return Ok(Settle::Retry(picker::settled));
 				}
-				picker::set_query(app, query);
 				return Ok(Settle::Until { done: picker::settled, then: SETTLED_MS });
 			},
 			Self::Running(line) => {

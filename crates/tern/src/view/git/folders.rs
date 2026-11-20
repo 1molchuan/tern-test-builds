@@ -82,7 +82,7 @@ fn fill(app: &mut Tern) {
 		return;
 	}
 	f.pending = None;
-	let home = stencil_sys::user::home();
+	let home = Some(crate::session::home_dir());
 	let path = pathpick::expand(&f.dir, home.as_deref());
 	let entries = pathpick::list(&path, "", Kind::Dir);
 	let missing = (!path.is_dir()).then(|| format!("{} does not exist", f.dir));
@@ -162,7 +162,7 @@ fn parent(dir: &str) -> Option<String> {
 		return None;
 	}
 	if trimmed == "~" {
-		let home = stencil_sys::user::home()?;
+		let home = crate::session::home_dir();
 		return home.parent().map(|p| folder_of(&p.display().to_string()));
 	}
 	let at = trimmed.rfind('/')?;

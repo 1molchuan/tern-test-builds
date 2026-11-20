@@ -344,7 +344,7 @@ pub fn boot(_args: &[String], _mode: Mode) -> Result<App, String> {
 		.add_private_use_fallback(stencil_fonts_symbols::SYMBOLS);
 	ui.add_compiled(&view::SHEET);
 	ui.add_sheet("canvas_app.css", "body{margin:0;overflow:hidden;background:var(--page)}");
-	let editor = Editor::new(Snapshot::default(), stencil_ui::clock::seed());
+	let editor = Editor::new(Snapshot::default(), stencil_time::clock::seed());
 	let body = ui.body();
 	let view = CanvasView::mount(&mut ui, body, KEY, editor, Options { keys: true, chrome: true });
 	view.focus(&mut ui);

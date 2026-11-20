@@ -1008,6 +1008,23 @@ fn sync_inspector(app: &mut Tern, id: u64) {
 	view.phone.inspector = Some(ins);
 }
 
+/// Whether block `view`'s inspector sheet waits on the kernel: for the
+/// variables listing it asked, or for the value it pushed (world commands
+/// wait for both, [`super::settled`]).
+pub fn waiting(view: &NotebookView) -> bool {
+	let listing = view.phone.inspector.as_ref().is_some_and(|ins| {
+		ins.pending.is_some_and(|r| {
+			view.kernel.started()
+				&& view
+					.kernel
+					.variables
+					.as_ref()
+					.is_none_or(|(got, _)| *got < r)
+		})
+	});
+	listing || view.kernel.peek.as_ref().is_some_and(|p| !p.done)
+}
+
 /// What the Outline pane shows.
 fn outline_key(view: &NotebookView) -> String {
 	view

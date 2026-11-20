@@ -4,6 +4,9 @@
 size 1280 800
 confirm-close never
 ready
+# The agents work in the session's scratch folder, where `file open` puts its copy: they read the
+# path below it.
+run "cd ~/tmp && clear"
 # Stand-in agents: their prompt shows what is pasted into it, and nothing reads it as sent.
 agent-command "printf '\\033[1m✻ Agent\\033[0m ready\\n\\n> '; stty -icanon; exec cat >/dev/null"
 block agent

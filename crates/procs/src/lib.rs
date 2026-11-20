@@ -15,6 +15,10 @@
 //! registry on macOS, DRM fdinfo on Linux, PDH GPU counters on Windows. Values
 //! a platform cannot tell are `None`, never zero.
 //!
+//! Headless runs sample a synthetic table instead of the machine
+//! ([`force_synthetic`], `STENCIL_PROCS_SOURCE=synthetic`): the same processes
+//! every run, sampled only when a monitor starts or is asked to.
+//!
 //! The data types build on every target and serialize (serde), so a sample
 //! taken on another machine can cross a wire; sampling exists only
 //! where [`SUPPORTED`] is true (desktop macOS, Linux and Windows).
@@ -45,6 +49,11 @@ mod gpu;
 mod monitor;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod sampler;
+#[cfg_attr(
+	any(target_arch = "wasm32", target_os = "ios", target_os = "android"),
+	expect(dead_code, reason = "no monitor samples the table on these targets")
+)]
+mod synthetic;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod threads;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -57,9 +66,30 @@ mod vm;
 pub use monitor::Monitor;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub use sampler::Sampler;
+pub use synthetic::{force_synthetic, is_synthetic, own_pid, synthetic};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub use vitals::VitalsMonitor;
 pub use vitals::{MemoryParts, Pressure, Tasks, Vitals};
+
+/// Sends `signal` to process `pid` ([`stencil_sys::process::signal`]).
+///
+/// While [`synthetic`], a process the table shows ([`is_synthetic`]) is not
+/// this machine's, so nothing is sent to it; any other pid is one the caller
+/// knows from elsewhere (a program it started) and gets its signal.
+///
+/// # Errors
+/// The system's refusal; [`std::io::ErrorKind::Unsupported`] for a process
+/// of the synthetic table.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+pub fn signal(pid: u32, signal: stencil_sys::process::Signal) -> std::io::Result<()> {
+	if synthetic() && is_synthetic(pid) {
+		return Err(std::io::Error::new(
+			std::io::ErrorKind::Unsupported,
+			"the synthetic processes take no signals",
+		));
+	}
+	stencil_sys::process::signal(pid, signal)
+}
 
 /// Whether this target can sample processes ([`Sampler`] and [`Monitor`]
 /// exist).

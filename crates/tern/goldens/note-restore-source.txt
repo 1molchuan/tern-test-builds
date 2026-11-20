@@ -3,6 +3,7 @@
 # with the same selection.
 ready
 key Alt+Meta+n
+file wait loaded
 wait 300
 key Meta+e
 wait 200
@@ -14,5 +15,6 @@ shot note-restore-source-before
 key Meta+w
 wait 300
 key Meta+z
+file wait loaded
 wait 400
 shot note-restore-source

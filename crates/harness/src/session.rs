@@ -18,8 +18,10 @@
 //! at that frame the same way until it is done, so it shows at the time it
 //! came due.
 //! Before the app boots, the session pins the process's wall clock and random
-//! seed ([`stencil_ui::clock::pin`]: [`PINNED_NOW`], [`PINNED_SEED`]), so
-//! every run sees the same dates and randomness.
+//! seed ([`stencil_time::clock::pin`]: [`PINNED_NOW`], [`PINNED_SEED`]), so
+//! every run sees the same dates and randomness, and durations the app
+//! measures on its thread follow virtual time
+//! ([`stencil_time::clock::set_virtual`]).
 //! Input commands synthesize the events Playwright sends; gestures (`pinch`,
 //! `rotate`, `smart-magnify`, `swipe`, `force-click`, `touch`) send the
 //! platform events a host would, through the window driver's translation,
@@ -103,10 +105,10 @@ use crate::{
 	synth::{self, Script},
 };
 
-/// The wall clock headless sessions pin ([`stencil_ui::clock`]): the
+/// The wall clock headless sessions pin ([`stencil_time::clock`]): the
 /// reference harness's fixed `Date`, 2026-09-27T12:00:00Z.
 pub const PINNED_NOW: jiff::Timestamp = jiff::Timestamp::constant(1_790_510_400, 0);
-/// The random seed headless sessions pin ([`stencil_ui::clock::seed`]).
+/// The random seed headless sessions pin ([`stencil_time::clock::seed`]).
 pub const PINNED_SEED: u64 = 7;
 
 /// One display frame at 120 Hz, in ms.
@@ -286,6 +288,9 @@ pub struct Session<A: Harness> {
 	/// Steps every scenario plays first, right after its leading `size`
 	/// commands ([`Session::set_prelude`]).
 	prelude:    Vec<Step<A::World>>,
+	/// Where every scenario's style sheets are read again from before it
+	/// plays ([`Session::set_sheets`]).
+	sheets:     Option<PathBuf>,
 }
 
 /// Why a scenario run failed.
@@ -382,7 +387,9 @@ impl<A: Harness> Session<A> {
 		let opens = stencil_window::opens(launch.urls, launch.files, &cwd);
 		let args = launch.args;
 		// Before boot: apps read the clock and seed while booting.
-		stencil_ui::clock::pin(PINNED_NOW, PINNED_SEED);
+		stencil_time::clock::pin(PINNED_NOW, PINNED_SEED);
+		// Durations the app measures follow virtual time from the start.
+		stencil_time::clock::set_virtual(0.0);
 		let app = A::boot(&args, Mode::Headless)?;
 		let (wake, wakes) = flume::bounded(1);
 		let window = A::window();
@@ -439,6 +446,7 @@ impl<A: Harness> Session<A> {
 			input_cpu: 0.0,
 			recording: None,
 			prelude: Vec::new(),
+			sheets: None,
 		};
 		session.attach();
 		Ok(session)
@@ -453,6 +461,16 @@ impl<A: Harness> Session<A> {
 	pub fn set_prelude(&mut self, source: &str, file: &str) -> Result<(), ScenarioError> {
 		self.prelude = scenario::parse::<A::World>(&self.commands, source, file)?;
 		Ok(())
+	}
+
+	/// Makes every scenario this session runs read its app document's style
+	/// sheets again before it plays, each compiled sheet's file looked up
+	/// from `dir` and its parents as `css reload DIR` does on a control
+	/// endpoint: CSS edited after the build is shot without a rebuild
+	/// (`<app> shot --css`). Sheets with no file there keep their compiled
+	/// text, as do documents opened later (DevTools).
+	pub fn set_sheets(&mut self, dir: PathBuf) {
+		self.sheets = Some(dir);
 	}
 
 	/// Wires the documents to the wake channel and adopts the app's
@@ -613,6 +631,8 @@ impl<A: Harness> Session<A> {
 	) -> Result<(), String> {
 		// A recording the last scenario left running ends with it.
 		self.recording = None;
+		// The next app boots at virtual time 0, as `now` restarts below.
+		stencil_time::clock::set_virtual(0.0);
 		if self.frames > 0 {
 			for i in 0..self.slots.len() {
 				let (pane, slot, _) = self.parts(i);
@@ -946,17 +966,23 @@ impl<A: Harness> Session<A> {
 		Ok(None)
 	}
 
-	/// `drop`: a system drag carrying `data` enters the target document at
-	/// `target`, moves over it and drops with the operation it chose (the
+	/// `drop`: a system drag carrying `written` (its files as the app hands
+	/// them out: [`scenario::World::dropped_file`]) enters the target document
+	/// at `target`, moves over it and drops with the operation it chose (the
 	/// result, `{"at":[x,y],"op":…}`; `hold`: stays over it, `"held":true`);
 	/// fails when it was rejected (the drag then leaves).
 	fn drop_at(
 		&mut self,
 		target: &ClickTarget,
-		data: &platform::DragData,
+		written: &platform::DragData,
 		only: Option<platform::DropOp>,
 		hold: bool,
 	) -> Result<Value, String> {
+		let mut carried = written.clone();
+		for file in &mut carried.files {
+			*file = <A::World as scenario::World>::dropped_file(&mut self.app, file);
+		}
+		let data = &carried;
 		let at = match target {
 			ClickTarget::At(at) => *at,
 			ClickTarget::Selector(selector) => dump::center_of(self.target().doc(), selector)?,
@@ -1272,12 +1298,16 @@ impl<A: Harness> Session<A> {
 	fn wait_for(&mut self, on: impl Fn(&A) -> Awaiting) -> Result<(), String> {
 		let start = Instant::now();
 		let mut last = start;
+		// The first frame comes at once: what the command changed is laid out
+		// before the work it set off answers (a new pane's shell is told its
+		// size before it prints its first prompt).
+		let mut first = true;
 		loop {
 			let step = match on(&self.app) {
 				Awaiting::Nothing => return Ok(()),
 				Awaiting::Clock => FRAME_MS,
 				Awaiting::Work => {
-					if self.wakes.recv_timeout(WORK_POLL).is_ok() {
+					if !std::mem::take(&mut first) && self.wakes.recv_timeout(WORK_POLL).is_ok() {
 						self.refresh();
 					}
 					if self.recording.is_some() {
@@ -1330,6 +1360,7 @@ impl<A: Harness> Session<A> {
 		let quiet = elapsed - FRAME_MS;
 		if !self.idle_more && quiet > 0.0 {
 			self.now += quiet;
+			stencil_time::clock::set_virtual(self.now);
 			if !self.frozen {
 				self.doc_now += quiet;
 			}
@@ -1393,6 +1424,7 @@ impl<A: Harness> Session<A> {
 				self.doc_now += next - self.now;
 			}
 			self.now = next;
+			stencil_time::clock::set_virtual(self.now);
 			self.apply_pace();
 			self.poll_wakes();
 			let more = if self.perf.is_some() {
@@ -2282,6 +2314,26 @@ pub fn run_file_observed<A: Harness>(
 			src: String::new(),
 			message,
 		})?;
+	if let Some(dir) = session.sheets.clone() {
+		let reloads = control::reload_sheets(session.target().doc(), &dir);
+		let mut read = 0;
+		for reload in &reloads {
+			let Ok(errors) = &reload.outcome else {
+				continue;
+			};
+			read += 1;
+			for error in errors {
+				errln!(
+					"  css: {}:{}:{}: {}",
+					reload.file.display(),
+					error.line,
+					error.column,
+					error.message
+				);
+			}
+		}
+		outln!("  css: {read} sheet(s) read again from {}", dir.display());
+	}
 	let prelude = std::mem::take(&mut session.prelude);
 	let mut failed = None;
 	for step in &prelude {

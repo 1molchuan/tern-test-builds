@@ -253,7 +253,7 @@ fn draw_all(app: &mut Tern, editing: bool) {
 				.map(|p| PaneInput::of(&app.session, p))
 		})
 		.flatten();
-	let now = stencil_ui::clock::now();
+	let now = stencil_time::clock::now();
 	let mut card = cards::take(app);
 	let cx = Cx { app, facts: facts.as_ref(), decls: &decls, pane: pane.clone(), now };
 	let preview = app.widgets.preview;

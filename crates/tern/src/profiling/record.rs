@@ -84,9 +84,8 @@ impl Job {
 	}
 
 	/// Sleeps until `deadline` or until the owner asks to stop, in steps of
-	/// at most `step`; whether it was asked to stop. The `perf` recorder waits
-	/// on it; the others pace themselves.
-	#[cfg(target_os = "linux")]
+	/// at most `step`; whether it was asked to stop. The `perf` and synthetic
+	/// recorders wait on it; the others pace themselves.
 	pub fn sleep_until(&self, deadline: Instant, step: Duration) -> bool {
 		loop {
 			if self.stopping() {
@@ -192,7 +191,12 @@ fn spawn(job: &Arc<Job>) {
 /// Records and reads `job`'s profile, then hands it over.
 fn run(job: &Job) {
 	let _span = tracing::debug_span!("profile_record", pid = job.pid).entered();
-	let result = record(job).and_then(|()| {
+	let recorded = if stencil_procs::synthetic() {
+		super::synthetic::record(job)
+	} else {
+		record(job)
+	};
+	let result = recorded.and_then(|()| {
 		job.symbolicating();
 		super::load(&job.out)
 	});

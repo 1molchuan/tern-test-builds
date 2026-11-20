@@ -229,7 +229,7 @@ pub(in crate::view::git) fn mount_view(
 ) {
 	match view {
 		View::Opening => {
-			card(app, sheet, "Reading the repository…", &root.root.display().to_string());
+			card(app, sheet, "Reading the repository…", &fmt::root(root));
 		},
 		View::Failed(error) => card(app, sheet, git::CANNOT_OPEN, error),
 		View::Wip(w) => wip::mount(app, sheet, acts, w),

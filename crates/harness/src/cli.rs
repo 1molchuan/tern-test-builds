@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! <app> [--control EP] [--out DIR] [ARGS]      the window (with a control endpoint)
-//! <app> shot [SCENARIO…] [--out DIR] [--size WxH[@S]] [--scale S] [--theme light|dark|both] [--flat] [ARGS]
+//! <app> shot [SCENARIO…] [--out DIR] [--size WxH[@S]] [--scale S] [--theme light|dark|both] [--flat] [--css DIR] [ARGS]
 //! <app> audit [SCENARIO…] [--out DIR] [--size WxH[@S]] [--scale S] [--theme light|dark|both] [--prelude FILE] [--jobs N] [ARGS]
 //!                                               the touch audit of every shot (crate::touch)
 //! <app> serve [--control EP] [--out DIR] [ARGS] a headless session on a control endpoint
@@ -66,6 +66,9 @@ struct Opts {
 	flat:       bool,
 	/// `--prelude`: a scenario every scenario plays first.
 	prelude:    Option<PathBuf>,
+	/// `--css`: where every scenario reads its style sheets again from
+	/// ([`Session::set_sheets`]).
+	css:        Option<PathBuf>,
 	/// `--jobs`: sessions playing scenarios side by side.
 	jobs:       Option<usize>,
 	/// Positional arguments.
@@ -132,6 +135,11 @@ fn parse<A: Harness>(args: Vec<String>, ours: &[&str]) -> Result<Opts, Usage> {
 				},
 				"--flat" => opts.flat = true,
 				"--prelude" => opts.prelude = Some(PathBuf::from(value()?)),
+				"--css" => {
+					let dir = value()?;
+					opts.css =
+						Some(std::path::absolute(&dir).map_err(|e| Usage(format!("--css: {dir}: {e}")))?);
+				},
 				"--jobs" => {
 					let v = value()?;
 					let n =
@@ -253,7 +261,9 @@ fn joined_opens(args: Vec<String>) -> Vec<String> {
 // whose stack is 1 MiB on iOS.
 #[inline(never)]
 fn shot<A: Harness>(args: Vec<String>) -> Result<ExitCode, Usage> {
-	let opts = parse::<A>(joined_opens(args), &["--out", "--size", "--scale", "--theme", "--flat"])?;
+	let opts = parse::<A>(joined_opens(args), &[
+		"--out", "--size", "--scale", "--theme", "--flat", "--css",
+	])?;
 	let out = opts.out.unwrap_or_else(|| default_out(A::NAME));
 	let mut files = Vec::new();
 	for arg in &opts.positional {
@@ -275,6 +285,9 @@ fn shot<A: Harness>(args: Vec<String>) -> Result<ExitCode, Usage> {
 		Ok(session) => session,
 		Err(err) => return Ok(fail::<A>(err)),
 	};
+	if let Some(dir) = opts.css {
+		session.set_sheets(dir);
+	}
 	let mut failed = 0;
 	for file in &files {
 		for &dark in &opts.themes {

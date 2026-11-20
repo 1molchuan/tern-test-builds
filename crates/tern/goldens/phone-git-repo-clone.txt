@@ -9,7 +9,7 @@ size 390 844 3
 phone
 home-indicator 34
 ready
-run "rm -rf /tmp/tern-notes && mkdir -p /tmp/tern-notes/drafts /tmp/tern-notes/site && cd /tmp/tern-notes"
+run "mkdir -p \"$TMPDIR/tern-notes/drafts\" \"$TMPDIR/tern-notes/site\" && cd \"$TMPDIR/tern-notes\""
 git-read
 palette New git block
 key Enter

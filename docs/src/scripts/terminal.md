@@ -8,19 +8,29 @@ or replay a plugin surface without running the program that produced it.
 
 | Command | Does |
 | --- | --- |
-| `ready` | Waits for every visible program pane in the active tab to reach its shell prompt or exit. |
-| `git-read` | Waits for the focused pane's directory to have its git information read. |
+| `ready` | Waits for every visible program pane in the active tab to reach its shell prompt or exit, then restarts the focused caret's blink. A shell with integration counts once its prompt is whole and drawn again for the pane's latest size. |
+| `git-read` | Waits for the focused pane's directory to have its git information read, and read again when a finished command asked for it. |
 | `link-read` | Waits for the path under the pointer to finish its existence check. |
-| `run "<command>"` | Writes the command and Enter to the focused shell. Replaces every `{fixtures}` with the file fixtures directory. |
+| `run "<command>" [done]` | Writes the command and Enter to the focused shell and waits for it to finish. Replaces every `{fixtures}` with a copy of the file fixtures directory in the session's scratch directory, written `$HOME/tmp/fixtures/files` (quote it with `"`); `{fixtures}/../NAME` reaches fixture folder NAME, copied beside it. |
 | `expect "<text>"` | Waits for a substring on one visible terminal row in the focused pane. |
+| `expect-gone "<text>"` | Waits until no visible terminal row in the focused pane holds the substring. |
+| `expect-cursor "<text>"` | Waits until the focused pane's cursor row, read from the cursor on, starts with the text. |
+| `finished` | Waits until no shell in any tab runs a command and each shows its prompt, then restarts the focused caret's blink. |
+| `exited` | Waits until the focused pane's program ended. |
 | `completing` | Waits for the completion popover to open. |
 
-`run` gives output 1.2 seconds of real time, then settles for 100 ms; it does
-not wait for the command to finish. Follow it with `expect` or `ready` when
-completion matters. `expect` does not search across rows or through offscreen
-scrollback. `run` fails without a running shell; `expect` fails without a
-focused terminal. An empty active tab satisfies `ready`, and no focused pane
-satisfies `git-read`. Real-work waits fail after 20 seconds.
+`run` waits until the shell reports the command finished and draws its next
+prompt, and, in a visible pane on this machine, until the directory's git
+information was read again; then it settles for 100 ms. A command still
+running after 1.2 seconds of real time (a program that keeps running, input a
+running program reads, a shell without integration) is left running once the
+shell started it; `done` waits for it instead, however long it takes. Follow a
+key that ends a command (`key Control+c`) with `finished` rather than a `wait`;
+a line ended with `key Enter` may not have started yet, so type it with `run`.
+`expect` does not search across rows or through offscreen scrollback. `run`
+fails without a running shell; the `expect` forms fail without a focused
+terminal. An empty active tab satisfies `ready`, and no focused pane satisfies
+`git-read`. Real-work waits fail after 20 seconds.
 
 State: `focused.prompt`, `focused.running`, `focused.last`, `focused.exited`
 and `focused.git` describe the shell; `term_link` describes the hovered link.
@@ -38,7 +48,7 @@ There is no separate completion or pending-wait field.
 | `resize-pane left\|right\|up\|down` | Moves a split boundary to resize the focused pane. |
 | `tab new\|next\|prev\|close\|<n>` | Creates, cycles, closes or selects a tab; `<n>` is a positive, one-based number. |
 | `rename "<name>"` | Renames the active tab. |
-| `palette [<query>...]` | Opens the command palette, filtered by the rest of the line when given (`palette reload settings`). |
+| `palette [<query>...]` | Opens the command palette, filtered by the rest of the line when given (`palette reload settings`); `{fixtures}` types the staged file fixtures as `~/tmp/fixtures/files`. |
 | `find "<query>"` | Opens search in the focused pane's scrollback. |
 | `context pane\|tab` | Opens the focused pane's menu or the active tab's menu. |
 | `layout rail\|float\|tiles\|studio` | Switches the window layout. |
@@ -243,7 +253,7 @@ shot chat
 
 | Command | Does |
 | --- | --- |
-| `plugins fixtures` | Loads the source tree's test plugins and reloads their host and window entries. |
+| `plugins fixtures` | Loads the source tree's test plugins and reloads their host and window entries, waiting until they loaded. |
 | `plugins run <action>` | Runs a named keymap action, including a plugin action such as `plugin.hello.ask`. |
 | `plugins expect "<text>"` | Waits for text in a surface belonging to the focused terminal. |
 

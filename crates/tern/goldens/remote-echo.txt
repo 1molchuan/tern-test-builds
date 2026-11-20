@@ -13,11 +13,13 @@ block agent
 zoom
 ready
 remote rtt devbox 400
-# The first keystroke shows only once its echo confirms guessing works here (a password
-# prompt's never would); hold lets that echo land before stalling the link.
-type "e"
+# Guesses show only once an echo confirmed guessing works here (a password prompt's never
+# would): the first word's echo lands before the link stalls.
+type "echo"
+expect "echo"
 remote hold devbox
-type "cho hello"
+type " hello"
 shot remote-echo
 remote release devbox
+expect "echo hello"
 shot remote-echo-landed

@@ -3740,10 +3740,13 @@ pub fn state(app: &Tern) -> serde_json::Value {
 	serde_json::json!({ "blocks": blocks, "recent": recent, "asking": app.sqlite.asking })
 }
 
-/// Whether every SQLite block of the window settled: nothing opening and
-/// no job running (world commands wait for it).
+/// Whether every SQLite block of the window settled: nothing opening, no
+/// job running and no Edit Cell picture on its way (world commands wait
+/// for it).
 pub fn settled(app: &Tern) -> bool {
-	app.stage.sqlite_views_ref().all(|v| !v.busy())
+	app.stage
+		.sqlite_views_ref()
+		.all(|v| !v.busy() && !v.cell.picture_pending(&app.ui))
 }
 
 /// The session a module needs beside a view (areas reading the block).

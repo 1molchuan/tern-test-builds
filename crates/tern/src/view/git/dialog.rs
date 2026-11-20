@@ -402,7 +402,7 @@ fn start_dir(app: &Tern) -> String {
 				Some(root.as_path()).filter(|dir| dir.is_absolute())
 			}
 		})
-		.map(|dir| pathpick::tilde(dir, home.as_deref()))
+		.map(|dir| pathpick::tilde(dir, Some(&home)))
 		.map_or_else(
 			|| String::from("~/"),
 			|dir| {
@@ -1047,11 +1047,11 @@ fn host_source(app: &Tern) -> Source {
 
 /// The home directory paths on the form's host start at: this user's here,
 /// `~` (expanded there) on a remote host.
-fn host_home(app: &Tern) -> Option<PathBuf> {
+fn host_home(app: &Tern) -> PathBuf {
 	if on_this_machine(host(app)) {
-		stencil_sys::user::home()
+		crate::session::home_dir()
 	} else {
-		Some(PathBuf::from("~"))
+		PathBuf::from("~")
 	}
 }
 
@@ -1196,10 +1196,10 @@ fn check(app: &Tern) -> Result<Submit, Problem> {
 				.any(|b| b.remote.is_none() && b.name == name)
 		})
 	};
-	let home = stencil_sys::user::home();
+	let home = Some(crate::session::home_dir());
 	let path = |f: F| pathpick::expand(&value(app, f), home.as_deref());
 	let here = on_this_machine(host(app));
-	let host_path = |f: F| pathpick::expand(&value(app, f), host_home(app).as_deref());
+	let host_path = |f: F| pathpick::expand(&value(app, f), Some(&host_home(app)));
 	match form {
 		Form::CreateBranch { at } => {
 			let name = value(app, F::Name);

@@ -1872,14 +1872,17 @@ pub fn state(app: &Tern) -> serde_json::Value {
 	serde_json::Value::Array(blocks)
 }
 
-/// Whether every notebook block settled: loaded, nothing queued or
-/// running, no kernel starting, no image in their cache still loading
-/// (world commands wait for it).
+/// Whether every notebook block settled (world commands wait for it).
+///
+/// Loaded, nothing queued or running, no kernel starting, no listing or
+/// value its sheets asked the kernel for still out, no image in their cache
+/// still loading.
 pub fn settled(app: &Tern) -> bool {
 	app.stage.notebook_views_ref().all(|v| {
 		v.phase != Phase::Loading
 			&& !v.busy()
 			&& !sheets::waiting(v)
+			&& !phone::waiting(v)
 			&& v.file.as_ref().is_none_or(io::File::idle)
 	}) && !app.notebooks.images.loading()
 }

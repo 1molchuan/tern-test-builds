@@ -9,7 +9,7 @@ pub fn date(secs: i64) -> String {
 	let Ok(ts) = Timestamp::from_second(secs) else {
 		return String::new();
 	};
-	ts.to_zoned(TimeZone::system())
+	ts.to_zoned(zone())
 		.strftime("%b %-d, %Y · %H:%M")
 		.to_string()
 }
@@ -20,7 +20,7 @@ pub fn short_date(secs: i64, now: i64) -> String {
 	let (Ok(ts), Ok(now)) = (Timestamp::from_second(secs), Timestamp::from_second(now)) else {
 		return String::new();
 	};
-	let zone = TimeZone::system();
+	let zone = zone();
 	let (at, today) = (ts.to_zoned(zone.clone()), now.to_zoned(zone));
 	if at.date() == today.date() {
 		at.strftime("%H:%M").to_string()
@@ -31,9 +31,30 @@ pub fn short_date(secs: i64, now: i64) -> String {
 	}
 }
 
-/// Now as Unix seconds ([`stencil_ui::clock::now`]: pinned in headless runs).
+/// The zone dates show in: UTC while the harness pins the clock, so shots
+/// match everywhere, as the Clock widget tells it; else the system's.
+fn zone() -> TimeZone {
+	if stencil_time::clock::pinned().is_some() {
+		TimeZone::UTC
+	} else {
+		TimeZone::system()
+	}
+}
+
+/// Repository root `root` for display: on this machine with the home
+/// directory shortened to `~` ([`crate::session::display_path`]), as the
+/// headless session's private home shows the same in every run.
+pub fn root(root: &stencil_git::repos::Place) -> String {
+	if crate::session::hosts::on_this_machine(root.host) {
+		crate::session::display_path(&root.root)
+	} else {
+		root.root.display().to_string()
+	}
+}
+
+/// Now as Unix seconds ([`stencil_time::clock::now`]: pinned in headless runs).
 pub fn now() -> i64 {
-	stencil_ui::clock::now().as_second()
+	stencil_time::clock::now().as_second()
 }
 
 /// `path` split into its directory (with the trailing `/`, empty at the

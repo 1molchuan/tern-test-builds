@@ -242,9 +242,19 @@ tern.files.button({
 	title = "Hello files",
 	icon = "sparkle",
 	run = function(files, cx)
-		local picked = #files.selection == 1 and files.selection[1]
+		-- The folder's name and the pick's path under it: the same wherever
+		-- the folder lies.
+		local root = files.root
+		local function under(path)
+			if root and string.sub(path, 1, #root + 1) == root .. "/" then
+				return string.sub(path, #root + 2)
+			end
+			return path
+		end
+		local picked = #files.selection == 1 and under(files.selection[1])
 			or string.format("%d selected", #files.selection)
-		cx:toast("info", "Hello " .. (files.root or "no folder"), picked)
+		local name = root and string.match(root, "[^/]+$") or "no folder"
+		cx:toast("info", "Hello " .. name, picked)
 	end,
 })
 

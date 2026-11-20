@@ -1,4 +1,7 @@
-//! Shared relative-time formatting and elapsed durations.
+//! Shared relative-time formatting, elapsed durations and the process's
+//! pinnable wall clock ([`clock`]).
+
+pub mod clock;
 
 /// How a relative age is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

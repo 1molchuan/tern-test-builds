@@ -1,5 +1,6 @@
 # Files in studio with vertical tabs: the tab column at the window edge, the tree between it and
 # the terminals.
+ready
 layout studio
 tabs vertical
 ready

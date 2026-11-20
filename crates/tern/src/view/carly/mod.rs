@@ -1476,7 +1476,7 @@ fn push(app: &mut Tern, mut turn: Turn) {
 	}
 	turn.id = carly.next_turn;
 	carly.next_turn += 1;
-	turn.at.get_or_insert_with(Timestamp::now);
+	turn.at.get_or_insert_with(stencil_time::clock::now);
 	carly.turns.push(turn);
 	carly.epoch += 1;
 	// The new answer reads from its top.

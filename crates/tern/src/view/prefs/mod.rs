@@ -1093,8 +1093,7 @@ impl Script {
 				// One copy per command: windows in one process keep theirs.
 				static COPIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 				let n = COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-				let copy =
-					std::env::temp_dir().join(format!("tern-known-hosts-{}-{n}", std::process::id()));
+				let copy = crate::session::scratch_dir().join(format!("tern-known-hosts-{n}"));
 				std::fs::copy(file.path(), &copy).map_err(|e| {
 					CommandError::Failed(format!("cannot copy {}: {e}", file.path().display()))
 				})?;

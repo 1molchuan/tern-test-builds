@@ -453,7 +453,7 @@ fn read(cx: &Cx<'_>) -> Model {
 			let live = Live {
 				line:     run.line.trim().to_owned(),
 				started:  clock_time(at),
-				elapsed:  elapsed(run.started.elapsed()),
+				elapsed:  elapsed(stencil_time::clock::since(run.started)),
 				busy:     pane.busy(),
 				progress: pane.progress(),
 				output:   reach(row).is_some(),
@@ -774,7 +774,7 @@ fn ago(at: Timestamp, now: Timestamp) -> String {
 /// `at` on the clock (`14:02:11`): in UTC while the harness pins the clock,
 /// so shots match everywhere, as the Clock widget tells it.
 fn clock_time(at: Timestamp) -> String {
-	let tz = if stencil_ui::clock::pinned().is_some() {
+	let tz = if stencil_time::clock::pinned().is_some() {
 		jiff::tz::TimeZone::UTC
 	} else {
 		jiff::tz::TimeZone::system()

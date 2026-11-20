@@ -6,8 +6,13 @@
 //! on this machine `stencil_procs::Monitor` on its own thread, on a remote host
 //! (or a browser tab's host) that host's session daemon
 //! ([`crate::daemon::client::ProcsSession`]), which also signals the
-//! processes there. Every block draws its machine's latest snapshot: the
-//! machine's meters (CPU and GPU with
+//! processes there. Headless runs (shots, `serve`) sample
+//! `stencil_procs`' synthetic table instead of this machine, once as a block
+//! opens and again only when asked (`procs sample`), so shots never show the
+//! machine they run on.
+//!
+//! Every block draws its machine's latest snapshot: the machine's meters
+//! (CPU and GPU with
 //! their last minute, memory, load), a list or tree of the
 //! processes sorted by any column (the block's [`ProcsBlock`], which the
 //! session keeps and every window shares), and the selected processes'
@@ -106,6 +111,8 @@ pub struct Procs {
 	/// Remote hosts whose feeds stay without a block of them, until when
 	/// ([`request`]).
 	kept:     HashMap<HostId, web_time::Instant>,
+	/// The sample `procs sample` waits for the focused block to show.
+	awaited:  u64,
 }
 
 impl Default for Procs {
@@ -117,6 +124,7 @@ impl Default for Procs {
 			paused:   false,
 			hidden:   false,
 			kept:     HashMap::new(),
+			awaited:  0,
 		}
 	}
 }
@@ -133,16 +141,25 @@ impl Procs {
 	}
 
 	/// Starts or refreshes this machine's sampler without blocking the
-	/// window thread.
-	pub fn request_snapshot(&mut self) -> bool {
+	/// window thread; the number of the sample that answers the request
+	/// (`None`: this platform samples nothing).
+	///
+	/// A sampler that has yet to land its first sample is not refreshed: that
+	/// sample answers. So every request adds one sample, and a caller that
+	/// waits for its answer before asking again sees every sample (the
+	/// meters' traces as well), however the sampler thread is scheduled.
+	pub fn request_snapshot(&mut self) -> Option<u64> {
 		if !stencil_procs::SUPPORTED {
-			return false;
+			return None;
 		}
 		let every = Duration::from_millis(INTERVALS[self.interval]);
 		let feed = self.here();
+		let newest = feed.latest().map(|s| s.seq);
 		feed.run(true, every);
-		feed.refresh();
-		true
+		if newest.is_some() {
+			feed.refresh();
+		}
+		Some(newest.map_or(1, |seq| seq + 1))
 	}
 
 	/// Host `host`'s latest process inventory (this machine's for a host on
@@ -339,9 +356,9 @@ mod live {
 		}
 	}
 
-	/// Sends `signal` to `pid` ([`stencil_sys::process::signal`]).
+	/// Sends `signal` to `pid` ([`stencil_procs::signal`]).
 	pub fn signal(pid: u32, signal: Signal) -> io::Result<()> {
-		stencil_sys::process::signal(pid, signal)
+		stencil_procs::signal(pid, signal)
 	}
 }
 
@@ -958,6 +975,7 @@ pub fn request(app: &mut Tern, host: HostId) -> Result<(), String> {
 		return app
 			.procs
 			.request_snapshot()
+			.map(|_| ())
 			.ok_or_else(|| String::from("Process sampling is unavailable on this platform."));
 	}
 	app.procs.kept.insert(host, web_time::Instant::now() + KEEP);
@@ -1326,12 +1344,9 @@ fn facts(p: &Proc, snap: &Snapshot) -> String {
 		stencil_procs::State::Zombie => "zombie",
 		stencil_procs::State::Other => "other",
 	}));
-	let now = web_time::SystemTime::now()
-		.duration_since(web_time::UNIX_EPOCH)
-		.map_or_default(|d| d.as_secs());
 	if p.started > 0 {
 		let ago = stencil_time::ago(
-			i64::try_from(now).unwrap_or(i64::MAX),
+			stencil_time::clock::now().as_second(),
 			i64::try_from(p.started).unwrap_or(i64::MAX),
 			stencil_time::Format::PROSE,
 		);
@@ -2037,7 +2052,8 @@ pub enum Script {
 	#[op("procs filter {text...}")]
 	Filter(String),
 	/// Selects the focused task-manager block's row of this process (Tern's
-	/// own, whatever else of its name runs).
+	/// own, whatever else of its name runs; the synthetic table's Tern in a
+	/// headless run).
 	#[op("procs select self")]
 	SelectSelf,
 	/// Selects the focused task-manager block's first row of a process name.
@@ -2065,6 +2081,13 @@ pub enum Script {
 	/// Samples every so many milliseconds (500, 1000, 2000 or 5000).
 	#[op("procs interval {ms}")]
 	Interval(u64),
+	/// Samples the focused task-manager block's machine now.
+	///
+	/// Settles once the block shows that sample. Headless runs show the
+	/// synthetic process table, sampled only when a block opens and on this
+	/// command, whatever the interval.
+	#[op("procs sample")]
+	Sample,
 }
 
 impl Script {
@@ -2093,6 +2116,7 @@ impl Script {
 				set_query(app, id, text);
 			},
 			Self::Select(_) | Self::SelectSelf => {
+				let own = stencil_procs::own_pid();
 				let (view, snap) = view_of(app, id)
 					.ok_or_else(|| CommandError::Failed(String::from("no sample yet")))?;
 				let pid = view
@@ -2101,7 +2125,7 @@ impl Script {
 					.map(|r| &snap.procs[r.at])
 					.find(|p| match self {
 						Self::Select(name) => p.name == *name,
-						_ => p.pid == std::process::id(),
+						_ => p.pid == own,
 					})
 					.map(|p| p.pid)
 					.ok_or_else(|| {
@@ -2143,10 +2167,31 @@ impl Script {
 					.ok_or_else(|| CommandError::Failed(format!("no interval of {ms} ms")))?;
 				sync(app);
 			},
+			Self::Sample => {
+				let feed = app
+					.procs
+					.feeds
+					.get(&hosts::host_of(id))
+					.ok_or_else(|| CommandError::Failed(String::from("no sample yet")))?;
+				let awaited = feed.latest().map_or(1, |s| s.seq + 1);
+				feed.refresh();
+				app.procs.awaited = awaited;
+				return Ok(Settle::Until { done: resampled, then: SETTLED_MS });
+			},
 		}
 		app.render();
 		Ok(Settle::After(SETTLED_MS))
 	}
+}
+
+/// Whether the focused task-manager block shows the sample `procs sample`
+/// asked for.
+#[cfg(not(target_arch = "wasm32"))]
+fn resampled(app: &Tern) -> bool {
+	app.session
+		.focus_id()
+		.and_then(|id| app.stage.procs(id))
+		.is_some_and(|v| v.metered >= app.procs.awaited)
 }
 
 /// Whether the focused task-manager block shows a sample.

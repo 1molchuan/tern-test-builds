@@ -26,7 +26,6 @@ strip-css = []
 stencil-hash.workspace = true
 accesskit.workspace = true
 glam.workspace = true
-jiff.workspace = true
 parking_lot.workspace = true
 slotmap.workspace = true
 smallvec.workspace = true

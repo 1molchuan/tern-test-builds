@@ -27,14 +27,20 @@ use crate::{filetree::FilesTab, session::Pane};
 /// Settle after a command (ms): animations, then the theme.
 const SETTLED_MS: f64 = 450.0;
 
+/// The folder of the session's scratch directory
+/// ([`crate::session::scratch_dir`]) the git fixtures are built in.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+const FIXTURE_DIR: &str = "git-fixture";
+
 /// A `git` world command (see the module docs).
 #[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Git {
 	/// Opens a git block on the `orbit` fixture repository.
 	///
-	/// The repository is [`fixture::repo`]. A git block on it already in the
-	/// tab takes focus instead. Settles once the repository was read (as every
-	/// `git open` does). Where git runs in process: the fixture is made here.
+	/// The repository is [`fixture::repo`], in the session's scratch
+	/// directory ([`FIXTURE_DIR`]). A git block on it already in the tab takes
+	/// focus instead. Settles once the repository was read (as every `git
+	/// open` does). Where git runs in process: the fixture is made here.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	#[op("git open fixture")]
 	#[op("git open")]
@@ -42,7 +48,7 @@ pub enum Git {
 	/// Opens a git block on the `brand-kit` fixture repository: a changed
 	/// image, SVG and 3D model.
 	///
-	/// The repository is [`fixture::media`].
+	/// The repository is [`fixture::media`], beside `git open fixture`'s.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	#[op("git open media")]
 	OpenMedia,
@@ -82,7 +88,8 @@ pub enum Git {
 	/// last words would otherwise read as paths.)
 	#[op("git diff [{path}]")]
 	Diff(Option<String>),
-	/// Finds text in the open diff, or in the whole file when that is open.
+	/// Finds text in the open diff, or in the whole file when that is open
+	/// (settling once its matches are counted).
 	#[op("git find {query...}")]
 	Find(String),
 	/// Picks the open diff's first changed rows.
@@ -112,6 +119,9 @@ pub enum Git {
 	#[op("git ai {canned}")]
 	Ai(Ai),
 	/// Shows a tab of the Files pane.
+	///
+	/// Settles once the pane has nothing on its way (its root's listing and
+	/// status read).
 	#[op("git tab {tab}")]
 	Tab(Tab),
 	/// Folds a section of the Refs tab.
@@ -330,9 +340,9 @@ impl Git {
 		let _span = tracing::trace_span!("git_world_command").entered();
 		let dir = match self {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-			Self::Open => Some(fixture::repo()),
+			Self::Open => Some(fixture::repo(&crate::session::scratch_dir().join(FIXTURE_DIR))),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-			Self::OpenMedia => Some(fixture::media()),
+			Self::OpenMedia => Some(fixture::media(&crate::session::scratch_dir().join(FIXTURE_DIR))),
 			Self::OpenDir(dir) => Some(Ok(dir.path().to_owned())),
 			_ => None,
 		};
@@ -392,10 +402,12 @@ impl Git {
 					.ok_or_else(|| CommandError::Failed(String::from("git find: no file is open")))?;
 				if mode == OpenMode::File {
 					editor::search(app, id, query);
-				} else {
-					diff::open_search(app, id);
-					git::with_repo(app, id, |repo, _| repo.set_diff_search(Some(query.as_str())));
+					// The match count runs on a worker.
+					app.render();
+					return Ok(Settle::Until { done: found, then: SETTLED_MS });
 				}
+				diff::open_search(app, id);
+				git::with_repo(app, id, |repo, _| repo.set_diff_search(Some(query.as_str())));
 			},
 			Self::Pick(n) => {
 				let rows = git::repo(app, id)
@@ -450,7 +462,8 @@ impl Git {
 			Self::Ai(canned) => return ai(app, id, &origin, *canned),
 			Self::Tab(tab) => {
 				super::files::show_tab(app, tab.files_tab());
-				return Ok(Settle::After(SETTLED_MS));
+				app.render();
+				return Ok(Settle::Until { done: super::filesworld::settled, then: SETTLED_MS });
 			},
 			Self::RefsFold(kind) => refs::set_folded(app, *kind, true),
 			Self::RefsUnfold(kind) => refs::set_folded(app, *kind, false),
@@ -861,6 +874,12 @@ fn settled(app: &Tern) -> bool {
 					},
 				}
 		})
+}
+
+/// Whether the git block commands act on is [`settled`] and its whole
+/// file's find bar has counted its matches.
+fn found(app: &Tern) -> bool {
+	settled(app) && block(app).is_none_or(|id| editor::find_counted(app, id))
 }
 
 /// Whether the open file's current mode has its content (or failed).

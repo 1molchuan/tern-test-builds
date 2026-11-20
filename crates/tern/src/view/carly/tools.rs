@@ -817,7 +817,7 @@ pub fn context(app: &mut Tern, target: Option<u64>) -> String {
 	let plugin_context = crate::plugins::carly_context(app);
 	let s = &app.session;
 	let mut out = String::new();
-	let now = jiff::Zoned::now();
+	let now = stencil_time::clock::zoned();
 	let _ = writeln!(out, "Time: {}", now.strftime("%A %-d %B %Y, %H:%M"));
 	let space = s
 		.spaces

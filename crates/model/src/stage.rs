@@ -99,7 +99,7 @@ const PINCH_SECONDS: f32 = 2.0;
 const KEY_SECONDS: f32 = 0.5;
 
 /// VRML time at document time 0 while the clock is pinned
-/// ([`stencil_ui::clock::pinned`]: headless runs and tests):
+/// ([`stencil_time::clock::pinned`]: headless runs and tests):
 /// 2026-01-01T00:00:00Z, so they see the same time every run.
 const EPOCH: f64 = 1_767_225_600.0;
 
@@ -379,14 +379,14 @@ impl State {
 	}
 
 	/// VRML time (ISO/IEC 14772-1 4.11) at document time `now` ms: the wall
-	/// clock ([`stencil_ui::clock::now`]), or the fixed [`EPOCH`] plus
+	/// clock ([`stencil_time::clock::now`]), or the fixed [`EPOCH`] plus
 	/// document time while the clock is pinned (headless).
 	fn time(&mut self, now: f64) -> f64 {
 		let epoch = *self.epoch.get_or_insert_with(|| {
-			if stencil_ui::clock::pinned().is_some() {
+			if stencil_time::clock::pinned().is_some() {
 				EPOCH
 			} else {
-				stencil_ui::clock::now().as_duration().as_secs_f64() - now / 1000.0
+				stencil_time::clock::now().as_duration().as_secs_f64() - now / 1000.0
 			}
 		});
 		epoch + now / 1000.0
@@ -1485,7 +1485,7 @@ mod tests {
 	/// A stage running the VRML scene `body`, one frame drawn at time 0, on
 	/// the clock the headless harness pins (VRML time from [`EPOCH`]).
 	fn open(body: &str) -> (App, ModelStage, NodeId) {
-		stencil_ui::clock::pin(jiff::Timestamp::constant(1_790_510_400, 0), 7);
+		stencil_time::clock::pin(jiff::Timestamp::constant(1_790_510_400, 0), 7);
 		let mut app = App { ui: Ui::new() };
 		app.ui.set_viewport(800.0, 600.0, 1.0);
 		let root = app.ui.body();

@@ -1,6 +1,6 @@
 # The rail layout: two-line tabs down the left edge, the terminal full height.
-layout rail
 ready
+layout rail
 run "ls -G"
 tab new
 run "git log --oneline -6 --color=always"

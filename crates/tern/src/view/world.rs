@@ -47,17 +47,23 @@ use crate::{
 
 /// Settle time after a command (ms): animations, then the theme.
 const SETTLED_MS: f64 = 450.0;
-/// How long `run` lets a command print (real time).
+/// How long `run` lets a command print (real time) when the shell does not
+/// say it finished: a program that keeps running, a shell without
+/// integration.
 const RUN_OUTPUT: Duration = Duration::from_millis(1200);
 
 /// Tern's world commands (see the module docs).
 #[derive(Clone, Debug, PartialEq, Grammar)]
 pub enum World {
-	/// Waits until every visible pane shows its shell prompt.
+	/// Waits until every visible pane shows its shell prompt, then restarts
+	/// the focused caret's blink.
+	///
+	/// Whole, from a shell with integration, and drawn again for the size the
+	/// pane settled on, which it tells a shell the grid held it back from.
 	#[op("ready")]
 	Ready,
 	/// Waits until the focused pane's directory has been read for its git
-	/// part.
+	/// part, and read again when a finished command asked for it.
 	///
 	/// A checkout or not ([`crate::gitinfo`]).
 	#[op("git-read")]
@@ -73,14 +79,29 @@ pub enum World {
 	/// ([`super::path_preview::hold`]), as the terminal's long press does.
 	#[op("link-hold {text}")]
 	LinkHold(String),
-	/// Types a command line and Enter into the focused pane and lets it print
-	/// for a moment (real time); `{fixtures}` is the file fixtures' directory.
+	/// Types a command line and Enter into the focused pane and waits (real
+	/// time) for the command to finish; one still running after 1.2 s runs
+	/// on, unless `done` waits for it however long it takes. `{fixtures}` is
+	/// the file fixtures' directory.
 	///
-	/// `{fixtures}` is the committed file fixtures' absolute directory
-	/// (`crates/tern/goldens/fixtures/files`), so scenarios can `cd` there
-	/// wherever the shells start.
-	#[op("run {command}")]
-	Run(String),
+	/// Finished: its shell reported it finished and drew its next prompt
+	/// whole, and on this machine its directory's git part was read again
+	/// for it. A program that keeps running, a line a running program reads
+	/// and a shell without integration never say they finished: the wait
+	/// ends at 1.2 s (`done` then waits to the harness timeout).
+	/// `{fixtures}` is a copy of the committed file fixtures
+	/// (`crates/tern/goldens/fixtures/files`) in the session's scratch
+	/// directory, written `$HOME/tmp/fixtures/files` (quote it with `"`), so
+	/// scenarios can `cd` there wherever the shells start and no shot shows
+	/// the checkout; `{fixtures}/../NAME` reaches the fixture folder NAME,
+	/// copied beside it.
+	#[op("run {command} [done]")]
+	Run {
+		/// The command line.
+		command: String,
+		/// Wait past 1.2 s until it finished.
+		done:    bool,
+	},
 	/// Waits (real time) until the focused pane's grid shows the text on one
 	/// row.
 	///
@@ -88,6 +109,36 @@ pub enum World {
 	/// the harness timeout.
 	#[op("expect {text}")]
 	Expect(String),
+	/// Waits (real time) until no row of the focused pane's grid shows the
+	/// text.
+	///
+	/// A line the shell cleared or redrew (`Ctrl+U`). Fails at the harness
+	/// timeout.
+	#[op("expect-gone {text}")]
+	ExpectGone(String),
+	/// Waits (real time) until the focused pane's cursor row, read from the
+	/// cursor on, starts with the text.
+	///
+	/// A shell's answer to a cursor key (`Left`, `Ctrl+A`). Fails at the
+	/// harness timeout.
+	#[op("expect-cursor {text}")]
+	ExpectCursor(String),
+	/// Waits (real time) until no shell in any tab runs a command and each
+	/// shows its prompt (whole once it marked a command: shell integration),
+	/// then restarts the focused caret's blink.
+	///
+	/// A command `run` left running finished, on a tab out of sight too; a
+	/// shell is back at its prompt after `Ctrl+C`. A line typed with
+	/// `key Enter` may not have started yet: `run` waits for it. Fails at the
+	/// harness timeout while a program keeps running.
+	#[op("finished")]
+	Finished,
+	/// Waits (real time) until the focused pane's program ended.
+	///
+	/// A program a key, a signal or Carly ended (an agent's stand-in that
+	/// `Ctrl+C` stops). Fails at the harness timeout while it runs on.
+	#[op("exited")]
+	Exited,
 	/// Waits (real time) until the completion popover is open, its rows the
 	/// shell's for the filter.
 	///
@@ -121,7 +172,8 @@ pub enum World {
 	#[op("rename {name}")]
 	Rename(String),
 	/// Opens the command palette, typing the query when one is given (the
-	/// rest of the line: `palette reload settings`).
+	/// rest of the line: `palette reload settings`); `{fixtures}` is the file
+	/// fixtures' copy as `run` stages it, typed `~/tmp/fixtures/files`.
 	#[op("palette {query...}")]
 	Palette(String),
 	/// Finds in the focused pane's scrollback.
@@ -354,7 +406,8 @@ pub enum World {
 #[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Plugins {
 	/// Makes this process's plugins `crates/plugins/fixtures`, loaded now
-	/// (only without a daemon, whose plugins are its own).
+	/// (only without a daemon, whose plugins are its own), and waits (real
+	/// time) until they loaded and what they sent is in.
 	///
 	/// Host halves included, under the `plugins` and `plugins_disabled` that
 	/// `settings.json` saves (a headless session's settings are otherwise the
@@ -468,9 +521,70 @@ impl Arg for Adjust {}
 #[derive(Debug, Default)]
 pub struct Script {
 	/// A deadline the current wait runs to.
-	until:  Option<Instant>,
-	/// The text `expect` waits for.
-	expect: Option<String>,
+	until:             Option<Instant>,
+	/// The command line `run` typed, which [`ran`] waits for.
+	typed:             Option<Typed>,
+	/// The text `expect`, `expect-gone` and `expect-cursor` wait for.
+	expect:            Option<String>,
+	/// What `goto` or `insert-path` still types once the picker's listing
+	/// landed ([`super::picker::set_query`]).
+	pub(super) typing: Option<String>,
+	/// The daemons `remote loopback` started in this process.
+	loopbacks:         Vec<Loopback>,
+}
+
+impl Script {
+	/// Takes charge of the daemon `remote loopback` started on `socket`,
+	/// whose files are in `dir`: it stops with the app.
+	pub(super) fn keep_loopback(&mut self, socket: PathBuf, dir: PathBuf) {
+		self.loopbacks.push(Loopback { socket, dir });
+	}
+}
+
+/// A command line `run` typed into a pane.
+#[derive(Clone, Copy, Debug)]
+struct Typed {
+	/// The pane.
+	pane:    u64,
+	/// The generation ([`crate::session::Pane::command_generation`]) of the
+	/// command its shell had started last.
+	before:  u64,
+	/// Whether its shell reads it as a command line: nothing ran there (it
+	/// waited at its prompt, or was still starting), so no program takes it.
+	command: bool,
+	/// Whether to wait past [`RUN_OUTPUT`] until it finished (`run … done`).
+	done:    bool,
+}
+
+/// A session daemon `remote loopback` runs in this process, stopped when
+/// dropped. A daemon keeps its programs for the next window: left alone it
+/// would keep a scenario's shells and their pseudoterminals until the
+/// process ends, through every scenario after it.
+#[derive(Debug)]
+struct Loopback {
+	/// The socket it serves.
+	socket: PathBuf,
+	/// The directory made for it.
+	dir:    PathBuf,
+}
+
+impl Drop for Loopback {
+	fn drop(&mut self) {
+		/// How long the daemon gets to end its programs and go.
+		const STOP: Duration = Duration::from_secs(2);
+		let stopped = match crate::daemon::client::Client::connect_to(&self.socket) {
+			Ok((client, _)) => client.stop(&self.socket, STOP),
+			// Nothing listens: it never started, or is gone already.
+			Err(_) => true,
+		};
+		if !stopped {
+			tracing::warn!(socket = %self.socket.display(), "loopback daemon did not stop");
+			return;
+		}
+		if let Err(error) = std::fs::remove_dir_all(&self.dir) {
+			tracing::debug!(dir = %self.dir.display(), error = %error, "cannot remove a loopback daemon's files");
+		}
+	}
 }
 
 impl scenario::World for World {
@@ -480,7 +594,14 @@ impl scenario::World for World {
 		let _span = tracing::trace_span!("world_command").entered();
 		let s = &mut app.session;
 		match self {
-			Self::Ready => return Ok(Settle::Until { done: ready, then: SETTLED_MS }),
+			Self::Ready => {
+				tell_sizes(app);
+				if !ready(app) {
+					return Ok(Settle::Retry(ready));
+				}
+				restart_blink(app);
+				return Ok(Settle::Until { done: ready, then: SETTLED_MS });
+			},
 			Self::GitRead => {
 				app.render();
 				return Ok(Settle::Until { done: git_read, then: SETTLED_MS });
@@ -501,34 +622,52 @@ impl scenario::World for World {
 				}
 				return Ok(Settle::After(SETTLED_MS));
 			},
-			Self::Run(line) => {
-				let term = s
-					.focus_id()
-					.and_then(|id| s.pane_mut(id))
-					.and_then(|p| p.term.as_mut())
-					.ok_or_else(|| CommandError::Failed(String::from("no running shell has focus")))?;
+			Self::Run { command: line, done } => {
+				let no_shell = || CommandError::Failed(String::from("no running shell has focus"));
+				let id = s.focus_id().ok_or_else(no_shell)?;
 				#[allow(
 					clippy::literal_string_with_formatting_args,
 					reason = "`{fixtures}` is the scenario command's own placeholder"
 				)]
 				let line = if line.contains("{fixtures}") {
-					let fixtures = stencil_harness::fixture_root!()
-						.map_err(|e| CommandError::Failed(e.to_string()))?
-						.join(super::fileworld::FIXTURES);
-					std::borrow::Cow::Owned(line.replace("{fixtures}", &fixtures.to_string_lossy()))
+					let fixtures = staged_fixtures(line)
+						.map_err(|e| CommandError::Failed(format!("staging fixtures: {e}")))?;
+					// Below the home as `$HOME/…`, which the shell expands and a
+					// title shows the same in every session.
+					let home = crate::session::home_dir();
+					let written = match fixtures.strip_prefix(&home) {
+						Ok(rest) => format!("$HOME/{}", rest.display()),
+						Err(_) => fixtures.to_string_lossy().into_owned(),
+					};
+					std::borrow::Cow::Owned(line.replace("{fixtures}", &written))
 				} else {
 					std::borrow::Cow::Borrowed(line.as_str())
 				};
-				term.write(format!("{line}\r").as_bytes());
-				app.script.until = Some(Instant::now() + RUN_OUTPUT);
-				return Ok(Settle::Until { done: deadline, then: 100.0 });
+				if !type_line(app, id, &line, *done) {
+					return Err(no_shell());
+				}
+				return Ok(Settle::Until { done: ran, then: 100.0 });
 			},
-			Self::Expect(text) => {
+			Self::Expect(text) | Self::ExpectGone(text) | Self::ExpectCursor(text) => {
 				if s.focused().and_then(|p| p.term.as_ref()).is_none() {
 					return Err(CommandError::Failed(String::from("expect: no terminal has focus")));
 				}
 				app.script.expect = Some(text.clone());
-				return Ok(Settle::Until { done: expected, then: 100.0 });
+				let done: fn(&Tern) -> bool = match self {
+					Self::ExpectGone(_) => gone,
+					Self::ExpectCursor(_) => at_cursor,
+					_ => expected,
+				};
+				return Ok(Settle::Until { done, then: 100.0 });
+			},
+			Self::Exited => return Ok(Settle::Until { done: exited, then: SETTLED_MS }),
+			Self::Finished => {
+				if !finished(app) {
+					return Ok(Settle::Retry(finished));
+				}
+				// The prompts landed at whatever frame real time let them.
+				restart_blink(app);
+				return Ok(Settle::Until { done: finished, then: SETTLED_MS });
 			},
 			Self::Completing => {
 				return Ok(Settle::Until { done: super::complete::is_settled, then: SETTLED_MS });
@@ -561,8 +700,21 @@ impl scenario::World for World {
 			Self::Tab(TabOp::Select(n)) => s.select_tab(n.get() - 1),
 			Self::Rename(name) => s.rename_tab(Some(name)),
 			Self::Palette(query) => {
+				#[allow(
+					clippy::literal_string_with_formatting_args,
+					reason = "`{fixtures}` is the scenario command's own placeholder"
+				)]
+				let query = if query.contains("{fixtures}") {
+					let fixtures = staged_fixtures(query)
+						.map_err(|e| CommandError::Failed(format!("staging fixtures: {e}")))?;
+					// Typed as a person would: `~/…`.
+					let shown = crate::session::display_path(&fixtures);
+					std::borrow::Cow::Owned(query.replace("{fixtures}", &shown))
+				} else {
+					std::borrow::Cow::Borrowed(query.as_str())
+				};
 				palette::open(app);
-				palette::set_query(app, query);
+				palette::set_query(app, &query);
 				return Ok(Settle::After(SETTLED_MS));
 			},
 			Self::Find(query) => {
@@ -827,7 +979,7 @@ impl scenario::World for World {
 				app.session.settings.plugins_disabled = saved.plugins_disabled;
 				app.session.reload_plugins();
 				crate::plugins::reload(app);
-				return Ok(Settle::After(SETTLED_MS));
+				return Ok(Settle::Until { done: plugins_loaded, then: SETTLED_MS });
 			},
 			Self::Plugins(Plugins::Run(name)) => {
 				let action = name
@@ -844,6 +996,16 @@ impl scenario::World for World {
 		app.render();
 		// New shells start in the background: wait for their prompts.
 		Ok(Settle::Until { done: ready, then: SETTLED_MS })
+	}
+
+	/// A file of the crate's fixtures drops as its copy in the session's
+	/// scratch directory ([`super::fileworld::staged`]), as `file open` opens
+	/// it: shots show `~/tmp/fixtures/…`, never the checkout.
+	fn dropped_file(_: &mut Tern, path: &Path) -> PathBuf {
+		super::fileworld::staged(path).unwrap_or_else(|error| {
+			tracing::warn!(path = %path.display(), error = %error, "cannot stage a dropped fixture");
+			path.to_path_buf()
+		})
 	}
 }
 
@@ -864,21 +1026,85 @@ fn open_menu(app: &mut Tern, menu: Menu) {
 	menus::pane_menu(app, id, menu);
 }
 
-/// Whether every visible pane shows its prompt (or ended).
+/// Whether every visible pane shows its prompt (or ended) ([`shows_prompt`]).
 pub(super) fn ready(app: &Tern) -> bool {
 	app.session.tab().is_none_or(|t| {
 		t.visible()
 			.iter()
 			.filter_map(|&id| app.session.pane(id))
-			.all(|p| !p.alive() || !p.body.is_program() || p.at_prompt())
+			.all(shows_prompt)
 	})
 }
 
-/// Whether the focused pane's directory has been read for its git part.
+/// Whether pane `p` shows its prompt, or ended: whole
+/// ([`stencil_term::Screen::shell_prompt_ready`]) from a shell that marks its
+/// prompts (shell integration) and runs nothing, and drawn again for the
+/// size it was told last; else (a program running, a shell without
+/// integration) with the cursor past the first column of a row with text.
+fn shows_prompt(p: &crate::session::Pane) -> bool {
+	if !p.alive() || !p.body.is_program() {
+		return true;
+	}
+	let Some(term) = p.term.as_ref() else {
+		return false;
+	};
+	let screen = term.screen();
+	// A shell (the pane runs no command of its own) that marked a prompt or a
+	// command. A block's program that only printed marks (`feed`'s stand-in)
+	// draws no prompt again.
+	let marks = p.command.is_none()
+		&& p.running.is_none()
+		&& !screen.surfaces().listening()
+		&& (p.command_generation > 0 || screen.at_prompt() || screen.redraws_prompt());
+	if !marks {
+		return p.at_prompt();
+	}
+	// A size held back from the shell is not its to redraw for yet.
+	screen.shell_prompt_ready() && (term.size_untold() || !screen.prompt_redraw_pending())
+}
+
+/// Tells each visible pane's program the size its screen has now, which
+/// the grid holds back from a shell at its prompt for a moment after a
+/// resize ([`stencil_termview::Grid::fit`]): `ready` waits for the prompts
+/// drawn for the size the panes settled on.
+fn tell_sizes(app: &mut Tern) {
+	let Some(visible) = app.session.tab().map(crate::session::Tab::visible) else {
+		return;
+	};
+	for id in visible {
+		if let Some(term) = app.session.pane_mut(id).and_then(|p| p.term.as_mut())
+			&& term.size_untold()
+		{
+			let screen = term.screen();
+			let (cols, rows, cell) = (screen.cols(), screen.rows(), screen.cell_size());
+			term.resize_pixels(cols, rows, cell);
+		}
+	}
+}
+
+/// Restarts the blink of the focused pane's caret, as focus coming back does.
+///
+/// `ready` calls it once every shell is ready, in virtual time the script's:
+/// a prompt that landed during the boot's frames moved the caret on
+/// whichever frame real time let it, and the blink phase ran from there.
+fn restart_blink(app: &mut Tern) {
+	let Some(id) = app.session.focus_id() else {
+		return;
+	};
+	let Tern { ui, stage, .. } = app;
+	if let Some(grid) = stage.grid_mut(id)
+		&& grid.focused(ui)
+	{
+		grid.focus(ui);
+	}
+}
+
+/// Whether the focused pane's directory has been read for its git part,
+/// with no read asked since outstanding.
 fn git_read(app: &Tern) -> bool {
 	app.session
 		.focused()
-		.is_none_or(|p| app.session.git.has_read(&p.cwd))
+		.is_none_or(|p| app.session.git.settled(&p.cwd))
 }
 
 /// Whether the path under the pointer has been checked for existence.
@@ -909,6 +1135,90 @@ fn expected(app: &Tern) -> bool {
 		})
 }
 
+/// Whether no row of the focused pane's grid shows the text `expect-gone`
+/// waits for.
+fn gone(app: &Tern) -> bool {
+	app.script.expect.is_none() || !expected(app)
+}
+
+/// Whether the focused pane's cursor row, read from the cursor's column on,
+/// starts with the text `expect-cursor` waits for.
+fn at_cursor(app: &Tern) -> bool {
+	let Some(text) = app.script.expect.as_deref() else {
+		return true;
+	};
+	app.session
+		.focused()
+		.and_then(|p| p.term.as_ref())
+		.is_some_and(|t| {
+			let screen = t.screen();
+			let Some((row, col)) = screen.cursor() else {
+				return false;
+			};
+			let mut after = String::new();
+			let mut at = col;
+			for run in screen.runs(row) {
+				let end = run.col.saturating_add(run.cols);
+				if end <= col {
+					continue;
+				}
+				// The cells of a run the cursor sits inside that lie before
+				// it: a wide character's run takes two columns a cell.
+				let cells = if run.clusters.is_empty() {
+					run.text.chars().count()
+				} else {
+					run.clusters.len()
+				};
+				let skip =
+					usize::from(col.saturating_sub(run.col)) * cells / usize::from(run.cols).max(1);
+				let start = if run.clusters.is_empty() {
+					run.text
+						.char_indices()
+						.nth(skip)
+						.map_or(run.text.len(), |(i, _)| i)
+				} else {
+					run.clusters
+						.get(skip)
+						.and_then(|&i| usize::try_from(i).ok())
+						.unwrap_or(run.text.len())
+				};
+				// Blank cells between runs.
+				after.extend(std::iter::repeat_n(' ', usize::from(run.col.saturating_sub(at))));
+				after.push_str(run.text.get(start..).unwrap_or_default());
+				at = end;
+			}
+			after.starts_with(text)
+		})
+}
+
+/// Whether the focused pane's program ended (or no pane has focus).
+fn exited(app: &Tern) -> bool {
+	app.session.focused().is_none_or(|p| !p.alive())
+}
+
+/// Whether no shell in any tab runs a command and each shows its prompt:
+/// whole ([`stencil_term::Screen::shell_prompt_ready`]) once it marked a
+/// command, as a shell with integration does; else drawn.
+fn finished(app: &Tern) -> bool {
+	let s = &app.session;
+	s.tabs
+		.iter()
+		.flat_map(|t| t.root.leaves())
+		.filter_map(|id| s.pane(id))
+		.all(|p| {
+			let prompt = || {
+				if p.command_generation > 0 {
+					p.term
+						.as_ref()
+						.is_some_and(|t| t.screen().shell_prompt_ready())
+				} else {
+					p.at_prompt()
+				}
+			};
+			!p.alive() || !p.body.is_program() || (p.running.is_none() && prompt())
+		})
+}
+
 /// Whether a surface of the focused pane shows the `plugins expect` text.
 fn surface_expected(app: &Tern) -> bool {
 	let Some(text) = app.script.expect.as_deref() else {
@@ -920,11 +1230,27 @@ fn surface_expected(app: &Tern) -> bool {
 		.is_some_and(|t| super::surface::shows(t, text))
 }
 
+/// Whether the plugins `plugins fixtures` loaded have nothing under way:
+/// loaded and started, what they sent in their panes, in virtual time the
+/// script's rather than on whichever frame real time let them.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+fn plugins_loaded(app: &Tern) -> bool {
+	app.session.plugins_quiet()
+}
+
+/// Whether the plugins `plugins fixtures` loaded have nothing under way:
+/// here they run nowhere.
+#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+const fn plugins_loaded(_: &Tern) -> bool {
+	true
+}
+
 /// What `plugins expect` still waits for: the plugins' work, or, while they
-/// wait on their timers alone, the session's clock.
+/// wait on their timers alone, the session's clock. Once the text shows,
+/// what they still send lands too, before app time moves on.
 fn surface_awaiting(app: &Tern) -> Awaiting {
 	if surface_expected(app) {
-		return Awaiting::Nothing;
+		return Awaiting::work(plugins_loaded(app));
 	}
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	if app.session.plugins_wait_for_clock() {
@@ -936,6 +1262,96 @@ fn surface_awaiting(app: &Tern) -> Awaiting {
 /// Whether the `run` deadline passed.
 fn deadline(app: &Tern) -> bool {
 	app.script.until.is_none_or(|t| Instant::now() >= t)
+}
+
+/// What `run` writes for `{fixtures}` in `line`: the file fixtures' copy in
+/// the session's scratch directory, `~/tmp/fixtures/files`
+/// ([`super::fileworld::staged`]), so no shot shows where the checkout lies.
+/// The fixture folders the line reaches as `{fixtures}/../NAME` are staged
+/// beside it, every one for a bare `{fixtures}/..`.
+#[allow(
+	clippy::literal_string_with_formatting_args,
+	reason = "`{fixtures}` is the scenario command's own placeholder"
+)]
+fn staged_fixtures(line: &str) -> std::io::Result<PathBuf> {
+	let root = stencil_harness::fixture_root!()?;
+	let files = root.join(super::fileworld::FIXTURES);
+	let all = files
+		.parent()
+		.map_or_else(|| root.clone(), Path::to_path_buf);
+	let mut names = Vec::new();
+	for after in line.split("{fixtures}/..").skip(1) {
+		if let Some(rest) = after.strip_prefix('/') {
+			let name = rest
+				.split(|c: char| !(c.is_ascii_alphanumeric() || "._-".contains(c)))
+				.next()
+				.unwrap_or_default();
+			names.push(std::ffi::OsString::from(name));
+		} else {
+			for entry in std::fs::read_dir(&all)? {
+				names.push(entry?.file_name());
+			}
+		}
+	}
+	for name in names.iter().filter(|name| !name.is_empty()) {
+		super::fileworld::staged(&all.join(name))?;
+	}
+	super::fileworld::staged(&files)
+}
+
+/// Types `line` and Enter into pane `id`'s terminal and has [`ran`] wait for
+/// it as `run` does (`done`: past [`RUN_OUTPUT`] until it finished); false
+/// when the pane has no terminal.
+pub(super) fn type_line(app: &mut Tern, id: u64, line: &str, done: bool) -> bool {
+	let Some(pane) = app.session.pane_mut(id) else {
+		return false;
+	};
+	let typed =
+		Typed { pane: id, before: pane.command_generation, command: pane.running.is_none(), done };
+	let Some(term) = pane.term.as_mut() else {
+		return false;
+	};
+	term.write(format!("{line}\r").as_bytes());
+	app.script.typed = Some(typed);
+	app.script.until = Some(Instant::now() + RUN_OUTPUT);
+	true
+}
+
+/// Whether the command line `run` typed ran as far as `run` waits: its shell
+/// started a command after it, reported it finished and drew its next prompt
+/// whole, and, in a pane of this machine in sight, the git part of its
+/// directory was read again for it (what a finished command sets off). Past
+/// [`RUN_OUTPUT`] (without `done`) it may still run: a program that keeps
+/// running, once its shell started it; a line a program read, or one a shell
+/// without integration (it never marked a prompt or command) ran. A pane
+/// that ended or closed counts as done.
+pub(super) fn ran(app: &Tern) -> bool {
+	let Some(typed) = app.script.typed else {
+		return true;
+	};
+	let Some(pane) = app.session.pane(typed.pane).filter(|p| p.alive()) else {
+		return true;
+	};
+	let prompt = pane
+		.term
+		.as_ref()
+		.is_some_and(|term| term.screen().shell_prompt_ready());
+	let started = pane.command_generation > typed.before;
+	if started && pane.finished_generation == Some(pane.command_generation) && prompt {
+		let watched = crate::session::hosts::host_of(pane.id) == crate::session::hosts::LOCAL
+			&& app
+				.session
+				.tab()
+				.is_some_and(|t| t.visible().contains(&pane.id));
+		return !watched || app.session.git.settled(&pane.cwd);
+	}
+	if typed.done || !deadline(app) {
+		return false;
+	}
+	// A shell that marks its prompts starts the line as a command: the
+	// deadline counts once it did, however long it took to read it.
+	let marks = pane.command_generation > 0 || prompt;
+	started || !typed.command || !marks
 }
 
 /// What `feed` prints for fixture text `text`: its lines ending in CR LF
@@ -1205,11 +1621,13 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 		.then(crate::firstrun::Relocation::current)
 		.flatten();
 	// Screen blocks in shots and `serve` share the synthetic test pattern,
-	// in this process or through an in-process daemon: never the screen
-	// these runs happen on.
+	// and process monitors the synthetic process table, in this process or
+	// through an in-process daemon: never the screen or the processes of the
+	// machine these runs happen on.
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	if headless {
 		stencil_screen::source::force_synthetic();
+		stencil_procs::force_synthetic();
 	}
 	// Windows integrates only when asked: a registration in place is kept
 	// current whatever the setting (Settings shows the registration).

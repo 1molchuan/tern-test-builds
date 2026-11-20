@@ -37,10 +37,11 @@ pub enum Script {
 	/// pane.
 	///
 	/// `NAME` is `goldens/fixtures/notebook/NAME.ipynb`, copied to
-	/// `tern-fixtures/notebook/NAME.ipynb` in the temp folder.
+	/// `notebook/NAME.ipynb` in the session's scratch folder
+	/// ([`crate::session::scratch_dir`]).
 	#[op("notebook fixture {name}")]
 	Fixture(String),
-	/// Opens a new notebook in a fresh temp folder.
+	/// Opens a new notebook in a fresh folder of the session's scratch folder.
 	#[op("notebook new")]
 	New,
 	/// Opens a notebook file.
@@ -58,13 +59,13 @@ pub enum Script {
 	/// Types the rest of the line into the edited cell (`\n` is a newline).
 	#[op("notebook type {text...}")]
 	Type(Text),
-	/// Runs the selected cells.
+	/// Runs the selected cells and waits for the kernel to finish.
 	#[op("notebook run")]
 	Run,
-	/// Runs every cell.
+	/// Runs every cell and waits for the kernel to finish.
 	#[op("notebook run all")]
 	RunAll,
-	/// Runs cell `n` (0-based).
+	/// Runs cell `n` (0-based) and waits for the kernel to finish.
 	#[op("notebook run {n}")]
 	RunCell(usize),
 	/// Inserts a cell above or below the selection (code unless a kind is
@@ -278,10 +279,7 @@ impl Script {
 				return Ok(settle);
 			},
 			Self::New => {
-				let dir = std::env::temp_dir()
-					.join("tern-fixtures")
-					.join("notebook")
-					.join(format!("new-{}", std::process::id()));
+				let dir = crate::session::scratch_dir().join("notebook-new");
 				let _ = std::fs::remove_dir_all(&dir);
 				std::fs::create_dir_all(&dir).map_err(|e| CommandError::Failed(e.to_string()))?;
 				super::io::create_in(app, FileRef::local(dir));
@@ -304,7 +302,7 @@ impl Script {
 				let source = fixture_source(name).map_err(CommandError::Failed)?;
 				std::fs::copy(&source, &path)
 					.map_err(|e| CommandError::Failed(format!("{}: {e}", path.display())))?;
-				return Ok(crate::view::fileworld::disk_wait());
+				return Ok(Settle::Until { done: disk_taken, then: SETTLE_MS });
 			},
 			_ => {},
 		}
@@ -330,8 +328,16 @@ impl Script {
 			Self::Edit => chord(app, NotebookChord::Edit),
 			Self::Command => chord(app, NotebookChord::Command),
 			Self::Type(text) => type_text(app, id, &text.0)?,
-			Self::Run => chord(app, NotebookChord::Run),
-			Self::RunAll => chord(app, NotebookChord::RunAll),
+			// A run holds the script until the kernel is done, so what a cell
+			// took is measured on time standing still.
+			Self::Run => {
+				chord(app, NotebookChord::Run);
+				return Ok(settle);
+			},
+			Self::RunAll => {
+				chord(app, NotebookChord::RunAll);
+				return Ok(settle);
+			},
 			Self::RunCell(n) => {
 				let key = app
 					.stage
@@ -342,6 +348,7 @@ impl Script {
 					.ok_or_else(|| CommandError::Failed(format!("no cell {n}")))?;
 				kernel::run(app, id, &[key]);
 				app.render();
+				return Ok(settle);
 			},
 			Self::Insert { place, kind } => {
 				ops::insert(app, id, *place, kind.map_or(CellKind::Code, CellKind::from), false);
@@ -428,6 +435,14 @@ fn assisting(app: &Tern) -> Awaiting {
 	}
 }
 
+/// Whether another program's write reached the notebooks: the file hub
+/// heard of it ([`crate::view::file::disk_caught_up`], in real time), every
+/// notebook took it up (reloading, or asking about unsaved changes) and the
+/// views settled.
+fn disk_taken(app: &Tern) -> bool {
+	crate::view::file::disk_caught_up(app) && super::io::disks_taken(app) && super::settled(app)
+}
+
 /// The error of a command on a notebook still loading (or failed).
 fn not_loaded() -> CommandError {
 	CommandError::Failed(String::from("the notebook isn't loaded"))
@@ -456,10 +471,10 @@ fn type_text(app: &mut Tern, id: u64, text: &str) -> Result<(), CommandError> {
 }
 
 /// Copies fixture `name` (`goldens/fixtures/notebook/NAME.ipynb`) to a
-/// fresh `NAME.ipynb` under the temp folder (its checkpoints gone).
+/// fresh `NAME.ipynb` in the session's scratch folder (its checkpoints gone).
 fn fixture(name: &str) -> Result<PathBuf, String> {
 	let source = fixture_source(name)?;
-	let dir = std::env::temp_dir().join("tern-fixtures").join("notebook");
+	let dir = crate::session::scratch_dir().join("notebook");
 	std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 	let path = dir.join(format!("{name}.ipynb"));
 	let _ = std::fs::remove_dir_all(dir.join(".ipynb_checkpoints"));

@@ -152,7 +152,7 @@ pub fn card() -> Box<dyn Card> {
 /// The zone the clock tells: UTC in a headless run (its clock pinned, so its
 /// shots match everywhere), else the system's — as the bar's clock does.
 fn zone() -> TimeZone {
-	if stencil_ui::clock::pinned().is_some() {
+	if stencil_time::clock::pinned().is_some() {
 		TimeZone::UTC
 	} else {
 		TimeZone::system()
@@ -301,11 +301,11 @@ impl Card for Clock {
 /// Asks the bar to read again when second `unix` turns, once per second,
 /// while the clock runs on the system's; the card read then shows the next.
 fn tick(ui: &mut Ui<Tern>, waiting: &mut Option<i64>, unix: i64) {
-	if stencil_ui::clock::pinned().is_some() || *waiting == Some(unix) {
+	if stencil_time::clock::pinned().is_some() || *waiting == Some(unix) {
 		return;
 	}
 	*waiting = Some(unix);
-	let into = 1000 - stencil_ui::clock::now().subsec_millisecond();
+	let into = 1000 - stencil_time::clock::now().subsec_millisecond();
 	ui.after(f64::from(into) + 4.0, |app: &mut Tern| {
 		if super::shown(app) == Some(Builtin::Clock.id()) {
 			crate::view::widgets::sync(app);
@@ -401,7 +401,7 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId, shared: &Rc<Shared>) -> Nodes {
 	for (row, which) in forms {
 		let shared = Rc::clone(shared);
 		ui.on(row, EventKind::Click, move |app: &mut Tern, _: &mut Event| {
-			copy(app, &shared, form(stencil_ui::clock::now(), which));
+			copy(app, &shared, form(stencil_time::clock::now(), which));
 		});
 	}
 	let foot = ui!(ui, body =>

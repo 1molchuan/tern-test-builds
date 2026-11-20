@@ -3,8 +3,8 @@
 # step under it, ←/→ and Home/End step the focused one and Tab goes to the next; the menu stays
 # open while they move. Both go back to Off before the menu closes, so nothing applies: applying
 # restarts the tab's blocks in a sandbox (a VM on macOS), which a scenario must not start.
-layout tiles
 ready
+layout tiles
 tab new
 ready
 click ".tt" right

@@ -1184,7 +1184,8 @@ pub enum Script {
 	ExportSql(Words),
 	/// Takes the open dialog's primary action.
 	///
-	/// Exports write to the path, when one is given, instead of asking.
+	/// Exports write to the path, when one is given, instead of asking; a
+	/// relative one is in the database's folder.
 	#[op("sqlite dialogs accept [{path}]")]
 	Accept(Option<String>),
 	/// Closes the open dialog, as Esc does.
@@ -1317,7 +1318,12 @@ impl Script {
 			},
 			Self::ExportSql(tables) => export_sql::open(app, id, tables.0.clone()),
 			Self::Accept(path) => {
-				let path = path.as_ref().map(PathBuf::from);
+				// Beside the database: a fixture's folder is the session's own.
+				let folder = block(app, id)
+					.and_then(|b| b.target.path())
+					.and_then(std::path::Path::parent)
+					.map_or_default(std::path::Path::to_path_buf);
+				let path = path.as_ref().map(|p| folder.join(p));
 				let open = app
 					.stage
 					.sqlite(id)

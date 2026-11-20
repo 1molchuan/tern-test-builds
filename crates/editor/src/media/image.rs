@@ -383,6 +383,7 @@ impl ImageView {
 			.mount(ui, r.play_slot);
 		ui.add_class(play_btn, "ed-play");
 		let play_icon = Component::<A>::mount(Icon::Play, ui, play_btn).root;
+		ui.add_class(play_icon, "ed-resume");
 		ui.set_attr(play_icon, "aria-hidden", "true");
 		ui.on(play_btn, EventKind::Click, move |app: &mut A, ev| play(app, id, ev.time));
 		let next = IconButton::default()
@@ -649,21 +650,31 @@ impl ImageView {
 
 	/// Whether the load finished its background work: nothing decoding,
 	/// parsing or waiting for typing to pause, and the picture on screen
-	/// at the zoom's level (a still sharp, an animation's first frame, a
-	/// retained drawing) or its failure card up. Hidden (parked), there is
-	/// nothing to wait for. Scenarios settle on it.
+	/// at the zoom's level (a still sharp, an animation's first frame with
+	/// the frames ahead of it decoded, a retained drawing) or its failure
+	/// card up. Hidden (parked), there is nothing to wait for, unless an
+	/// animation waits for a box to show its first frame in
+	/// ([`Self::unshown`]). Scenarios settle on it.
 	pub fn settled(&self) -> bool {
 		self.decode.is_none()
 			&& self.parse.is_none()
 			&& self.pending.is_none()
-			&& (self.parked
+			&& ((self.parked && !self.unshown())
 				|| self.failure.is_some()
 				|| match &self.content {
 					Content::Raster(p) => p.sharp(),
-					Content::Anim(p) => p.visible(),
+					Content::Anim(p) => p.visible() && p.decoded(),
 					Content::Vector(_) => true,
 					Content::None => false,
 				})
+	}
+
+	/// Whether an animation waits for a box to show its first frame in: the
+	/// view had none (parked, as in a split still opening) before any frame
+	/// showed. Its playback starts once one does, so a scenario waits for it
+	/// on the document clock rather than letting it start mid-shot.
+	pub fn unshown(&self) -> bool {
+		self.parked && matches!(&self.content, Content::Anim(p) if !p.visible())
 	}
 
 	/// Whether a live SVG source waits for the typing to pause before it

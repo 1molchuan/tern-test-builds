@@ -316,9 +316,23 @@ fn apply(app: &mut Tern, id: u64, paused: Paused) {
 	}
 }
 
+/// `took` as a status reports it: nothing under a pinned clock (a headless
+/// run), where what the message pane and the log show must not depend on
+/// how fast the machine is.
+fn shown(took: Duration) -> Duration {
+	if stencil_time::clock::pinned().is_some() {
+		Duration::ZERO
+	} else {
+		took
+	}
+}
+
 /// Shows what `statement` did; whether it waits for its first page (the
-/// run goes on once it landed).
-fn show(app: &mut Tern, id: u64, statement: Statement) -> bool {
+/// run goes on once it landed). Both the statement a run paused on and the
+/// ones it streamed before ([`stencil_db::sqlite::ops::Event::Ran`]) come
+/// here.
+fn show(app: &mut Tern, id: u64, mut statement: Statement) -> bool {
+	statement.elapsed = shown(statement.elapsed);
 	let settings = app.session.settings.sqlite.clone();
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.sqlite_mut(id) else {
@@ -427,7 +441,7 @@ fn rows_ready(app: &mut Tern, id: u64) -> bool {
 		return false;
 	};
 	let status = match outcome {
-		Ok((rows, fetch)) => statement.status(Some(rows), fetch),
+		Ok((rows, fetch)) => statement.status(Some(rows), shown(fetch)),
 		Err(message) => {
 			// A model error ends the run like a failing statement.
 			if let Some(i) = x.running.as_ref().and_then(|r| x.index(r.tab)) {

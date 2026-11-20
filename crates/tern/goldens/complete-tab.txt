@@ -21,4 +21,5 @@ key Tab
 expect "cat links.txt"
 key Enter
 expect "Quick Look: force-click a path or a link."
+ready
 shot complete-tab-ran

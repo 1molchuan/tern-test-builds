@@ -19,9 +19,11 @@ fn root(name: &str) -> std::path::PathBuf {
 /// A headless Tern with timing on (naming the elements each frame worked
 /// on: `STENCIL_PERF_NODES`, for failure messages) whose panes start in an
 /// empty directory
-/// outside any git repository (no git reads to finish) and run the stock
-/// login shell in an empty home: no user startup files, so no prompt theme
-/// redrawing on its own (async git segments, clocks).
+/// outside any git repository (no git reads to finish), and whose own data
+/// and settings (plugins') live in an empty home. Its panes' programs run in
+/// the headless session's private home (`stencil_login::home`): no user
+/// startup files, so no prompt theme redrawing on its own (async git
+/// segments, clocks).
 ///
 /// Call it first in the only test of its binary: it sets `HOME`.
 pub fn session(name: &str) -> Session<Tern> {
@@ -30,16 +32,10 @@ pub fn session(name: &str) -> Session<Tern> {
 	for dir in [&home, &work] {
 		std::fs::create_dir_all(dir).expect("temporary directories");
 	}
-	// Panes start from a fresh login's environment (`stencil_login::env`),
-	// whose `HOME` is the password database's, not the one set below; the
-	// `ZDOTDIR` they keep points zsh's startup files here instead. An empty
-	// `.zshrc` so the shell integration still goes in.
-	std::fs::write(home.join(".zshrc"), "").expect("an empty .zshrc");
 	// SAFETY: the only test in its binary calls this before starting any
 	// thread; nothing reads the environment concurrently.
 	unsafe {
 		std::env::set_var("HOME", &home);
-		std::env::set_var("ZDOTDIR", &home);
 		std::env::set_var("STENCIL_PERF_NODES", "1");
 	}
 	let args = vec![String::from("--dir"), work.to_string_lossy().into_owned()];

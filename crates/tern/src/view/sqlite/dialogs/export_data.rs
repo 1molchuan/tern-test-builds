@@ -1225,7 +1225,7 @@ fn landed_one(app: &mut Tern, id: u64, path: &Path, result: Result<u64, Option<S
 	let file = path
 		.file_name()
 		.map_or_default(|n| n.to_string_lossy().into_owned());
-	let shown = path.display().to_string();
+	let shown = crate::session::display_path(path);
 	match result {
 		Ok(rows) => {
 			super::close(app, id);
@@ -1277,7 +1277,7 @@ fn landed_many(
 			Err(None) | Ok(_) => None,
 		})
 		.collect();
-	let shown = dir.display().to_string();
+	let shown = crate::session::display_path(dir);
 	if stopped {
 		let detail = format!("Exported {done} of {asked} tables before the stop.");
 		toast_level(&mut app.ui, ToastLevel::Info, "Export stopped", &detail);

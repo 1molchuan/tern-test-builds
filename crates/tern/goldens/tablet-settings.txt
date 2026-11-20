@@ -6,8 +6,8 @@
 # opens the palette's host switcher there (tablet-settings-hello-hosts).
 size 1280 800 2
 phone
-layout rail
 ready
+layout rail
 shot tablet-settings-rail
 click .tb-set
 wait 400

@@ -1352,8 +1352,11 @@ fn trim(app: &mut Tern) {
 	}
 }
 
-/// Whether the peek finished loading and its text is highlighted or its
-/// image decoded (what `file peek` waits for); true without a peek.
+/// Whether the peek settled (what `file peek` and `file wait peek` wait
+/// for); true without a peek.
+///
+/// It finished loading and its text is highlighted or its image decoded,
+/// and a row's card has its file's stored git versions and their diff.
 pub fn settled(app: &Tern) -> bool {
 	let Some(pop) = app.quicklook.pop.as_ref() else {
 		return true;
@@ -1362,6 +1365,12 @@ pub fn settled(app: &Tern) -> bool {
 		|| pop.loaded
 			&& pop.goto.is_none()
 			&& pop.view.as_ref().is_none_or(FileView::media_settled)
+			&& pop.row.as_ref().is_none_or(|row| row.git)
+			&& pop
+				.view
+				.as_ref()
+				.zip(pop.doc.as_ref())
+				.is_none_or(|(view, doc)| view.git_settled(doc))
 			&& pop
 				.doc
 				.as_ref()

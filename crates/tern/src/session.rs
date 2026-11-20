@@ -124,7 +124,8 @@ pub enum Landing {
 pub struct Running {
 	/// The command line (empty when the shell sent none).
 	pub line:    String,
-	/// When it started.
+	/// When it started, on the clock durations are measured on
+	/// ([`stencil_time::clock::instant`]).
 	pub started: Instant,
 }
 
@@ -148,7 +149,7 @@ pub struct Ran {
 	pub status: i32,
 	/// How long it ran.
 	pub took:   Duration,
-	/// When it finished, on the wall clock ([`stencil_ui::clock::now`]).
+	/// When it finished, on the wall clock ([`stencil_time::clock::now`]).
 	pub at:     jiff::Timestamp,
 	/// Where its output starts in the pane's scrollback
 	/// ([`stencil_term::Screen::command_row`]).
@@ -298,7 +299,7 @@ pub struct Pane {
 	/// `done`; the view closes the edge ring when it grows).
 	pub turns:               u32,
 	/// When its program's status ([`Pane::state`]) last changed
-	/// ([`stencil_ui::clock::now`]: pinned in headless runs); `None` before
+	/// ([`stencil_time::clock::now`]: pinned in headless runs); `None` before
 	/// it said any or once it cleared it. The Agents widget's card tells how
 	/// long each agent has been working or waiting.
 	pub state_since:         Option<jiff::Timestamp>,
@@ -1183,6 +1184,11 @@ pub struct Session {
 	pub version:           u64,
 	/// Settings stay in memory (headless sessions).
 	ephemeral:             bool,
+	/// The private home an ephemeral session's programs run in, removed
+	/// with the session ([`stencil_login::home`], [`home_dir`],
+	/// [`scratch_dir`]).
+	#[cfg(unix)]
+	private_home:          Option<Arc<stencil_login::home::Home>>,
 	/// The window key this window attaches to its hosts' daemons as
 	/// (empty: the first window; [`Self::set_window_key`]).
 	window_key:            String,
@@ -1375,6 +1381,24 @@ impl Session {
 	pub fn new(settings: Settings, dir: PathBuf, ephemeral: bool) -> Self {
 		let _span = tracing::debug_span!("session_create", ephemeral).entered();
 		tracing::info!(ephemeral, "session started");
+		// Current before anything asks for the home or builds the
+		// environment programs start from.
+		#[cfg(unix)]
+		let home = if ephemeral {
+			match stencil_login::home::Home::new() {
+				Ok(home) => {
+					let home = Arc::new(home);
+					stencil_login::home::enter(&home);
+					Some(home)
+				},
+				Err(error) => {
+					tracing::warn!(%error, "cannot make the private home");
+					None
+				},
+			}
+		} else {
+			None
+		};
 		let native_surfaces = settings.native_surfaces;
 		let command_lenses = settings.command_lenses;
 		let native_completion = settings.native_completion;
@@ -1449,6 +1473,8 @@ impl Session {
 			prompts: prompt::Prompts::default(),
 			version: 0,
 			ephemeral,
+			#[cfg(unix)]
+			private_home: home,
 			window_key: String::new(),
 			hosts: vec![hosts::Host::local(2, lenses)],
 			#[cfg(not(target_arch = "wasm32"))]
@@ -2126,6 +2152,7 @@ impl Session {
 		let expected = self
 			.pane(id)
 			.and_then(|p| self.expected_shell_bar(prompt, host, &p.cwd));
+		let (cols, rows) = self.start_size(id);
 		let Some(pane) = self.panes.iter_mut().find(|p| p.id == id) else {
 			return;
 		};
@@ -2183,8 +2210,8 @@ impl Session {
 				cwd: stencil_files::proto::path_string(&cwd),
 				program,
 				args,
-				cols: 80,
-				rows: 24,
+				cols,
+				rows,
 				theme: Some(Box::new(colors)),
 				keep_open: false,
 				prompt,
@@ -2242,6 +2269,23 @@ impl Session {
 			.map(|(_, bar)| Arc::clone(bar))
 	}
 
+	/// The size pane `id`'s program starts at until its view tells it the
+	/// pane's own: half the focused pane's each way (no more than a split of
+	/// it or a tab gets), else 80×24. Never wider than the pane: a shell that
+	/// draws its first prompt before it hears of the pane pads zsh's
+	/// `PROMPT_SP` mark to the width it knows, and a wider one wraps it onto
+	/// a line of its own.
+	fn start_size(&self, id: u64) -> (u16, u16) {
+		self
+			.focused()
+			.filter(|p| p.id != id)
+			.and_then(|p| p.term.as_ref())
+			.map_or((80, 24), |term| {
+				let screen = term.screen();
+				((screen.cols() / 2).max(1), (screen.rows() / 2).max(1))
+			})
+	}
+
 	/// Starts pane `id`'s `program` with `args` in `cwd` on a pseudoterminal
 	/// of this process (no daemon: headless sessions, a window whose daemon
 	/// is unavailable), in its tab's sandbox when `limits` names one.
@@ -2256,6 +2300,7 @@ impl Session {
 	) {
 		let _span = tracing::debug_span!("pane_spawn", id, program, path = %cwd.display()).entered();
 		let wake = self.wake.clone();
+		let (cols, rows) = self.start_size(id);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		if let Some(plugin) = self.pane(id).and_then(|p| p.plugin.clone()) {
 			self.start_block_here(id, &plugin, cwd);
@@ -2311,8 +2356,8 @@ impl Session {
 			args: &args,
 			launcher: &launcher,
 			cwd,
-			cols: 80,
-			rows: 24,
+			cols,
+			rows,
 			config: profile::config(self.colors, self.scrollback, lenses),
 			shell_integration: native
 				.map_or(ShellIntegration::Enabled, ShellIntegration::NativePrompt),
@@ -4545,9 +4590,15 @@ impl Session {
 	/// Ends the window's turn with its terminals' screens
 	/// ([`Terminal::release`]): those parsing in the background parse on
 	/// until the window looks again. Each poll ends with it, as does each
-	/// event, wake and frame of a window.
+	/// event, wake and frame of a window. A held-back host's screens stay
+	/// the window's ([`Self::hold_host`]): what its programs print waits
+	/// unparsed until it is let through.
 	pub fn release_screens(&mut self) {
+		let held = self.held_hosts();
 		for pane in &mut self.panes {
+			if held.contains(&hosts::host_of(pane.id)) {
+				continue;
+			}
 			let mirrors = pane.tmux.iter_mut().flat_map(|t| &mut t.mirrors);
 			let terms = pane.term.iter_mut().chain(pane.ended.iter_mut());
 			for term in terms.chain(mirrors.filter_map(|m| m.term.as_mut())) {
@@ -4715,8 +4766,9 @@ impl Session {
 							.command_generation
 							.checked_add(1)
 							.expect("shell command generation exhausted");
-						pane.running = Some(Running { line: cmdline, started: Instant::now() });
-						pane.run_mark = Some((stencil_ui::clock::now(), term.screen().command_row()));
+						pane.running =
+							Some(Running { line: cmdline, started: stencil_time::clock::instant() });
+						pane.run_mark = Some((stencil_time::clock::now(), term.screen().command_row()));
 						pane.surfaced = false;
 						pane.reports = false;
 					},
@@ -4765,7 +4817,7 @@ impl Session {
 								self.repos.refresh(&root);
 							}
 						}
-						let took = run.started.elapsed();
+						let took = stencil_time::clock::since(run.started);
 						self
 							.plugin_events
 							.push(crate::plugins::Event::CommandFinished {
@@ -4784,7 +4836,7 @@ impl Session {
 							line: run.line.clone(),
 							status: exit_status,
 							took,
-							at: stencil_ui::clock::now(),
+							at: stencil_time::clock::now(),
 							row: pane.run_mark.take().and_then(|(_, row)| row),
 						});
 						pane.ran.truncate(RAN);
@@ -4827,7 +4879,7 @@ impl Session {
 							}
 							continue;
 						}
-						pane.state_since = state.map(|_| stencil_ui::clock::now());
+						pane.state_since = state.map(|_| stencil_time::clock::now());
 						if state.is_some_and(State::under_way) {
 							// The agent took up the prompt handed to it.
 							if pane.agent_prompt.is_none() {
@@ -5236,13 +5288,47 @@ pub fn duration(d: Duration) -> String {
 	}
 }
 
-/// The user's home directory (the filesystem root without one); in a
-/// browser tab, which has none, `~` for the daemon's machine to expand.
+/// The user's home directory (the filesystem root without one).
+///
+/// In a headless session its private home, where its programs run
+/// ([`stencil_login::home::current`]: the session this thread made, else
+/// the one the process made last); in a browser tab, which has none, `~`
+/// for the daemon's machine to expand.
 pub fn home_dir() -> PathBuf {
 	if cfg!(target_arch = "wasm32") {
 		return hosts::remote_home();
 	}
+	#[cfg(unix)]
+	if let Some(home) = stencil_login::home::current() {
+		return home.path().to_owned();
+	}
 	stencil_sys::user::home().unwrap_or_else(|| PathBuf::from("/"))
+}
+
+/// Where world commands stage fixtures (`scratch_dir().join(name)`, no
+/// process id: nothing else uses it).
+///
+/// In a headless session its private home's `tmp`, its programs' `TMPDIR`,
+/// empty when the session starts and removed with it, found as
+/// [`home_dir`] finds the home; in a window the system's temporary
+/// directory.
+pub fn scratch_dir() -> PathBuf {
+	#[cfg(unix)]
+	if let Some(home) = stencil_login::home::current() {
+		return home.tmp();
+	}
+	std::env::temp_dir()
+}
+
+#[cfg(unix)]
+impl Session {
+	/// The private home an ephemeral session's programs run in: whoever
+	/// owns programs that outlive the session's own fields (the app, whose
+	/// views start a notebook's kernel) holds it until they ended, so none
+	/// writes into a home already removed.
+	pub(crate) fn private_home(&self) -> Option<Arc<stencil_login::home::Home>> {
+		self.private_home.clone()
+	}
 }
 
 /// `path` with the home directory abbreviated to `~`.

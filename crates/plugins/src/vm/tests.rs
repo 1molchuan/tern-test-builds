@@ -871,6 +871,31 @@ fn slices_preempt_roots_and_interrupt_nested_coroutines() {
 }
 
 #[test]
+fn slow_native_calls_do_not_trip_a_slices_hard_budget() {
+	let f = fixture_profile(&[], Profile::Carly);
+	let nap = f
+		.vm
+		.lua
+		.create_function(|_, ()| {
+			thread::sleep(Duration::from_millis(30));
+			Ok(())
+		})
+		.unwrap();
+	f.vm.lua.globals().set("nap", nap).unwrap();
+	// Native calls (Tern's API) on a busy machine take longer than the hard
+	// budget; only Lua's own time counts against it.
+	let thread = f.vm.load("lua#nap", "nap(); nap(); return 7").unwrap();
+	let step = f.vm.resume(&thread, MultiValue::new(), Slice {
+		soft: Duration::from_secs(1),
+		hard: Duration::from_millis(20),
+	});
+	let Step::Done(values) = &step else {
+		panic!("a slow native call failed the slice: {step:?}");
+	};
+	assert!(matches!(values.front(), Some(Value::Integer(7))));
+}
+
+#[test]
 fn gates_refuse_each_capability_before_side_effects() {
 	let f = fixture(&[]);
 	let seen = Rc::new(RefCell::new(Vec::new()));

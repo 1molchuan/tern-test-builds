@@ -2298,6 +2298,15 @@ impl CodeView {
 					self.pending = None;
 					changed = true;
 				},
+				// The width the rows wrap at holds (only the height moved, or
+				// a new width went back): nothing is left to wait for. Left
+				// pending, the box would match the size and never settle it,
+				// and measurement would wait on it for good.
+				_ if size[0] == self.size[0] => {
+					self.size = size;
+					self.pending = None;
+					changed = true;
+				},
 				Some((s, since)) if s == size && now - since >= SETTLE_MS && !self.moving => {
 					self.size = size;
 					self.pending = None;
@@ -3587,6 +3596,25 @@ impl CodeView {
 	/// then can [`CodeView::place`] scroll.
 	pub const fn laid_out(&self) -> bool {
 		self.metrics.is_some()
+	}
+
+	/// Whether every line's rows are known: unwrapped, or wrapped at a box
+	/// size that held with no line left to measure and no long line's rows
+	/// on a worker, so a jump or a scroll lands where it would with all of
+	/// them measured.
+	pub fn measured(&self) -> bool {
+		let lines = self.map.lines();
+		!self.map.wraps()
+			|| (self.pending.is_none()
+				&& self.measuring.is_none()
+				&& self.long_rows.is_empty()
+				&& self.map.next_unmeasured(lines.start, lines.end).is_none())
+	}
+
+	/// Whether a new box size waits to hold before wrapping follows it (on
+	/// the document clock).
+	pub const fn resizing(&self) -> bool {
+		self.pending.is_some()
 	}
 
 	/// Scrolls so byte `at`'s row top sits `y` px below the viewport's top,

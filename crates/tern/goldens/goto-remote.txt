@@ -3,6 +3,8 @@
 # the path line. The host is an in-process daemon (see remote-hosts).
 ready
 remote loopback can@devbox
+# A tree of its own on the host, so the browser lists the same entries in every run.
+run "mkdir -p \"$TMPDIR/tern-goto-remote/crates/tern/src/view\" \"$TMPDIR/tern-goto-remote/crates/tern/goldens\" \"$TMPDIR/tern-goto-remote/crates/term/src\" && cd \"$TMPDIR/tern-goto-remote\" && touch Cargo.toml README.md crates/tern/Cargo.toml crates/tern/src/main.rs crates/tern/src/session.rs crates/tern/src/browse.rs crates/tern/src/view/mod.rs crates/tern/src/view/picker.rs crates/term/src/lib.rs && clear" done
 goto ""
 shot goto-remote
 goto "crates/tern/"

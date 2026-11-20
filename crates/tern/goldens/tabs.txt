@@ -6,6 +6,7 @@ run "sleep 1.5; printf '\\a'"
 tab new
 split down
 tab 1
-# Real time for the bell to ring on the background tab.
 run "true"
+# The bell rings on the background tab as its command ends.
+finished
 shot tabs

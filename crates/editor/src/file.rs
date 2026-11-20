@@ -721,6 +721,11 @@ impl FileView {
 	}
 
 	/// The block's code view, when mounted.
+	pub const fn code(&self) -> Option<&CodeView> {
+		self.code.as_ref()
+	}
+
+	/// The block's code view, when mounted.
 	pub const fn code_mut(&mut self) -> Option<&mut CodeView> {
 		self.code.as_mut()
 	}
@@ -826,21 +831,30 @@ impl FileView {
 
 	/// Whether the shown binary views finished their background work: the
 	/// image decoded and on screen (or failed), the SVG drawing redrawn
-	/// after edits, the hex view's pages read and its find counted.
+	/// after edits, the hex view's pages read and its find counted, Compare's
+	/// diff landed.
 	pub fn media_settled(&self) -> bool {
 		let image =
 			self.mode == Mode::Image || (self.kind == Kind::Vector && self.mode == Mode::Source);
 		let image =
-			!image || (self.svg_since.is_none() && self.media.image().is_none_or(ImageView::settled));
+			!image || (self.svg_since.is_none() && self.media.image().is_some_and(ImageView::settled));
 		let hex = self.mode != Mode::Hex || self.hex.as_ref().is_none_or(HexView::settled);
 		let model = self.mode != Mode::Model || self.media.model().is_some_and(ModelView::settled);
 		let docx = self.mode != Mode::Document || self.docx.as_ref().is_some_and(DocxView::settled);
-		image && hex && model && docx
+		let compare = self.compare.as_ref().is_none_or(CompareView::settled);
+		image && hex && model && docx && compare
+	}
+
+	/// Whether the shown code view knows every wrapped line's rows
+	/// ([`CodeView::measured`]); true in other views.
+	pub fn measured(&self) -> bool {
+		!matches!(self.mode, Mode::Text | Mode::Source)
+			|| self.code.as_ref().is_none_or(CodeView::measured)
 	}
 
 	/// Whether the shown view waits on the document clock: an edit's re-diff
 	/// or the SVG drawing's redraw for the typing to pause, a live SVG source
-	/// to render once it does.
+	/// to render once it does, wrapping for a new width to hold.
 	pub fn clock_due(&self) -> bool {
 		let changes = match self.mode {
 			Mode::Text | Mode::Source => self.code.as_ref().map(CodeView::changes),
@@ -853,6 +867,9 @@ impl FileView {
 		changes.is_some_and(git::Changes::debouncing)
 			|| self.svg_since.is_some()
 			|| self.media.image().is_some_and(ImageView::debouncing)
+			|| (matches!(self.mode, Mode::Text | Mode::Source)
+				&& self.code.as_ref().is_some_and(CodeView::resizing))
+			|| (self.mode == Mode::Image && self.media.image().is_some_and(ImageView::unshown))
 	}
 
 	/// The shown view's git baseline and change count, as the chip shows
@@ -1356,7 +1373,7 @@ impl FileView {
 			},
 			Mode::Text | Mode::Source => {
 				let fresh = self.code.is_none();
-				let (kind, prefs) = (self.kind, self.prefs);
+				let (id, kind, prefs) = (self.id, self.kind, self.prefs);
 				let pending = self.pending_anchor.take();
 				let git = if fresh { self.git.clone() } else { None };
 				let code = self.ensure_code(ui);
@@ -1374,6 +1391,9 @@ impl FileView {
 					Some((at, y, sel)) => {
 						if let Some(sel) = sel {
 							code.set_selections(ui, doc, stencil_textbuf::Selections::single(sel));
+							// The toolbar's facts follow the caret carried over,
+							// placed here or at the view's first tick.
+							ui.after(0.0, move |app: &mut A| app.selection_changed(id));
 						}
 						code.place(ui, doc, at, y);
 					},

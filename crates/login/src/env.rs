@@ -39,6 +39,11 @@
 //! so its command-line tool runs in them even when no folder on the login
 //! shell's `PATH` took the command-line link; the login shell asked for its
 //! `PATH` never sees it.
+//!
+//! A headless session's programs ([`pane`]) run in its private home
+//! ([`crate::home`]): `HOME`, `TMPDIR`, `ZDOTDIR` and the XDG base
+//! directories are there. The login shell asked for its `PATH` is not one
+//! of them: the process asks it once, in the user's home.
 
 use std::borrow::Cow;
 #[cfg(windows)]
@@ -261,6 +266,8 @@ pub fn basics(account: &Account) -> Vec<(String, String)> {
 /// user environment that cannot be read).
 /// The first program that is not an interactive login shell named by path
 /// waits for [`login_vars`] ([`direct`]) unless [`warm`] has had it asked.
+/// While a private home is current ([`crate::home::current`]) the program
+/// runs in it.
 #[cfg(unix)]
 pub fn pane(program: &str, args: &[&str]) -> Option<Cow<'static, [(String, String)]>> {
 	let prompt = Path::new(program).is_absolute()
@@ -271,6 +278,11 @@ pub fn pane(program: &str, args: &[&str]) -> Option<Cow<'static, [(String, Strin
 	let env = if prompt { LOGIN.as_slice() } else { direct() };
 	#[cfg(target_os = "macos")]
 	let env = with_own_bin(env);
+	if let Some(home) = crate::home::current() {
+		let mut env = env.to_vec();
+		home.apply(&mut env);
+		return Some(Cow::Owned(env));
+	}
 	Some(Cow::Borrowed(env))
 }
 

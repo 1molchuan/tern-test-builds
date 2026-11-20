@@ -1358,6 +1358,14 @@ pub trait World: Grammar {
 	/// # Errors
 	/// The command is unsupported, failed, or ends what the scenario can do.
 	fn run(&self, app: &mut Self::App) -> Result<crate::Settle<Self::App>, crate::CommandError>;
+
+	/// The file a `drop … file PATH` carries for `path` as the scenario wrote
+	/// it: an app may hand out its own copy of a committed fixture (one in
+	/// the session's scratch directory, so no shot shows where the checkout
+	/// lies). `path` itself by default.
+	fn dropped_file(_app: &mut Self::App, path: &std::path::Path) -> std::path::PathBuf {
+		path.to_path_buf()
+	}
 }
 
 /// The world of an app without commands of its own (`#[app]` without

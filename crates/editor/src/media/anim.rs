@@ -313,6 +313,13 @@ impl Player {
 		self.shown.is_some()
 	}
 
+	/// Whether no frame is being decoded or prepared: the frames the ring
+	/// holds ahead are all there, so playback for their delays follows the
+	/// clock alone, never a decode landing late.
+	pub const fn decoded(&self) -> bool {
+		self.task.is_none() && self.prep.is_none()
+	}
+
 	/// Plays or pauses at `now`.
 	pub fn toggle(&mut self, now: f64) {
 		self.playing = !self.playing;

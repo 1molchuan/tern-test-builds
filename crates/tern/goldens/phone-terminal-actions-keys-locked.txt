@@ -17,5 +17,6 @@ touch tap 2 123 484 taps 2
 wait 300
 touch down 4 315 484
 touch up 4 315 484
+expect-cursor "git log -16"
 wait 400
 shot phone-terminal-actions-keys-locked

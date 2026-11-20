@@ -124,24 +124,27 @@ enum Selection {
 	List,
 }
 
-/// Holds a request while the shared background sampler obtains its first
-/// inventory.
+/// Holds a request while the shared background sampler takes the sample
+/// that answers it (`Procs::request_snapshot`).
 fn inventory(
 	lua: &Lua,
 	app: &mut Tern,
 	query: Query,
 	selection: Selection,
 ) -> mlua::Result<mlua::AnyUserData> {
-	if !app.procs.request_snapshot() {
+	let Some(answer) = app.procs.request_snapshot() else {
 		return Err(mlua::Error::runtime("Process sampling is unavailable on this platform."));
-	}
+	};
 	pending::hold(
 		lua,
 		app,
 		"process inventory",
 		Some(Instant::now() + Duration::from_secs(10)),
 		Box::new(move |app, _| {
-			let snapshot = app.procs.latest_snapshot(hosts::LOCAL)?;
+			let snapshot = app
+				.procs
+				.latest_snapshot(hosts::LOCAL)
+				.filter(|s| s.seq >= answer)?;
 			let rows = query.rows(&snapshot.procs);
 			if matches!(selection, Selection::One) {
 				return Some(Ok(rows

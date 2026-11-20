@@ -3,8 +3,8 @@
 # reflows frame by frame); the divider travels with the new pane and the tab's
 # Deck icon gains a card. `motion-at 21`: 21 ms into the 180 ms `--out` settle, half-way there;
 # `wait 8` ticks one frame on the frozen timeline so the grid fits the shrunk box.
-layout studio
 ready
+layout studio
 run "git log --oneline -12 --color=always"
 freeze-anims
 split right

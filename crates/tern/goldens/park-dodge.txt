@@ -16,6 +16,7 @@ move 640 770
 wait 500
 shot park-dodge-raised
 key Ctrl+u
+expect-gone "the caret walks"
 move 640 300
 wait 600
 shot park-dodge-back

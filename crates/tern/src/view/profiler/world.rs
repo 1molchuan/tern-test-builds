@@ -16,9 +16,9 @@ use crate::view::fixture::Fixture;
 /// Where the committed profile fixtures live, under the crate.
 #[cfg(not(target_arch = "wasm32"))]
 const FIXTURES: &str = "goldens/fixtures/profile";
-/// How long `profile record` lets the recording run before it settles.
+/// How long `profile record` lets the recording run before it settles (ms).
 #[cfg(not(target_arch = "wasm32"))]
-const RECORDED: std::time::Duration = std::time::Duration::from_millis(1500);
+const RECORDED_MS: f64 = 1500.0;
 
 /// A `profile` world command: drives profile blocks.
 ///
@@ -39,8 +39,9 @@ pub enum Script {
 	/// Records the focused task-manager block's selected process into a new
 	/// profile block.
 	///
-	/// Settles once it has recorded for 1.5 s by the wall clock (the process
-	/// runs in real time, whatever the scenario's clock says), or ended.
+	/// Settles 1.5 s into the recording by the scenario's clock, which its
+	/// dial counts (headless runs record the synthetic profile, sampling
+	/// until stopped).
 	#[op("profile record")]
 	Record,
 	/// Ends the focused profile block's recording.
@@ -124,7 +125,7 @@ impl Script {
 					))
 				})?;
 				super::record(app, host, pid, &name);
-				return Ok(Settle::Until { done: recorded, then: SETTLED_MS });
+				return Ok(Settle::After(RECORDED_MS));
 			},
 			_ => {},
 		}
@@ -181,18 +182,6 @@ impl Script {
 		app.render();
 		Ok(Settle::After(SETTLED_MS))
 	}
-}
-
-/// Whether the focused block's recording in this window has run for
-/// [`RECORDED`], or ended (or runs elsewhere).
-#[cfg(not(target_arch = "wasm32"))]
-fn recorded(app: &Tern) -> bool {
-	app.session.focus_id().is_none_or(|id| {
-		!matches!(
-			app.profiles.live.state(id),
-			Some(super::live::Local::Sampling { elapsed, .. }) if elapsed < RECORDED
-		)
-	})
 }
 
 /// Whether the focused profile block shows its graph or why it can't.

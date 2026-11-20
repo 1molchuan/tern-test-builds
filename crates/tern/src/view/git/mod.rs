@@ -597,10 +597,8 @@ fn sync_layout(app: &mut Tern, id: u64) {
 	ui.style(root).var("--insp", Length::Px(width));
 	let card = match (&view.failed, repo) {
 		(Some(error), _) => Some((CANNOT_OPEN, error.clone())),
-		(None, Some(r)) if !r.ready => {
-			Some(("Reading the repository…", view.root.root.display().to_string()))
-		},
-		(None, None) => Some(("Opening the repository…", view.root.root.display().to_string())),
+		(None, Some(r)) if !r.ready => Some(("Reading the repository…", fmt::root(&view.root))),
+		(None, None) => Some(("Opening the repository…", fmt::root(&view.root))),
 		_ => None,
 	};
 	ui.toggle_class(root, "stated", card.is_some());

@@ -1,4 +1,5 @@
 # Studio, islands: every pane a rounded card with a small gutter on the tinted window.
+ready
 layout studio
 style islands
 ready

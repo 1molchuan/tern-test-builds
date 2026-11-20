@@ -3,6 +3,7 @@
 # marks it as it marks the others: the brand line along the focused card's top, the veil over
 # the rest. Focus on the git block, then on the code block; then headers once split: the code
 # block wears a header like its neighbours (its name and place), its toolbar still in the card.
+ready
 layout tiles
 ready
 file open sample.rs split

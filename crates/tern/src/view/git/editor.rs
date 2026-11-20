@@ -598,6 +598,15 @@ pub fn settled(app: &Tern, id: u64) -> bool {
 	lit && view.git_settled(doc) && e.marks.is_some()
 }
 
+/// Whether block `id`'s file view has counted its find bar's matches, or
+/// shows no find bar (scenarios settle on it after a find).
+pub fn find_counted(app: &Tern, id: u64) -> bool {
+	editors(app, id)
+		.and_then(|e| e.view.as_ref())
+		.and_then(FileView::code)
+		.is_none_or(stencil_code::CodeView::find_counted)
+}
+
 /// Block `id`'s file view's part of the `state` JSON.
 pub fn state(app: &Tern, id: u64) -> Value {
 	let Some(e) = editors(app, id) else {

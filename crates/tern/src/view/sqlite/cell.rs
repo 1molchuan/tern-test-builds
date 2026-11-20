@@ -601,6 +601,20 @@ impl CellView {
 		!self.jobs.is_empty()
 	}
 
+	/// Whether the shown sheet waits for its picture: Image or SVG mode
+	/// with the image view still decoding, parsing or not yet drawn sharp
+	/// (its `settled`), which [`tick`] lands. A live SVG edit waiting for
+	/// typing to pause comes due on the app's clock, not by waiting.
+	pub fn picture_pending(&self, ui: &Ui<Tern>) -> bool {
+		ui.has_class(self.root, "on")
+			&& self.cell.is_some()
+			&& matches!(self.mode, Mode::Image | Mode::Svg)
+			&& !self.unshown
+			&& !self.null
+			&& !self.image.debouncing()
+			&& !self.image.settled()
+	}
+
 	/// The editor's mode.
 	pub const fn mode(&self) -> Mode {
 		self.mode

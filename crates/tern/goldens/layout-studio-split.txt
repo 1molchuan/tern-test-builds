@@ -1,4 +1,5 @@
 # Studio, split: two headed panes under three tabs with mixed programs, so the Deck icons show.
+ready
 layout studio
 pane-headers split
 ready

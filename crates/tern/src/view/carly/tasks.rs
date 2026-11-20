@@ -16,7 +16,7 @@ use std::{
 	time::Duration,
 };
 
-use jiff::{SignedDuration, Timestamp, ToSpan, Zoned};
+use jiff::{SignedDuration, Timestamp, ToSpan};
 #[cfg(not(target_arch = "wasm32"))]
 use mlua::{Function, Value};
 use serde_json::{Value as Json, json};
@@ -238,7 +238,7 @@ fn summary(run: &Run) -> String {
 	let outcome = format!("{:?}", run.outcome).to_lowercase();
 	let time = run
 		.at
-		.to_zoned(jiff::tz::TimeZone::system())
+		.to_zoned(stencil_time::clock::zone())
 		.time()
 		.strftime("%H:%M");
 	match run.text.as_deref() {
@@ -248,7 +248,7 @@ fn summary(run: &Run) -> String {
 }
 
 fn local_time(at: Timestamp) -> String {
-	let now = Zoned::now();
+	let now = stencil_time::clock::zoned();
 	let at = at.to_zoned(now.time_zone().clone());
 	let day = if at.date() == now.date() {
 		String::from("today")
@@ -355,7 +355,7 @@ pub fn rows(app: &Tern) -> Vec<TaskRow> {
 pub fn digest(app: &Tern) -> u64 {
 	let store = store(app);
 	let mut hash = stencil_hash::hasher();
-	Zoned::now().date().hash(&mut hash);
+	stencil_time::clock::zoned().date().hash(&mut hash);
 	for task in store.tasks() {
 		task.id.hash(&mut hash);
 		task.title.hash(&mut hash);
@@ -569,7 +569,7 @@ pub fn add(app: &mut Tern, spec: Json, by: By) -> Result<TaskId, String> {
 			_ => Err(format!("{key}: expected a string")),
 		}
 	};
-	let now = Zoned::now();
+	let now = stencil_time::clock::zoned();
 	let when = match (text("when")?, text("on")?) {
 		(Some(_), Some(_)) => return Err(String::from("when: use either when or on, not both")),
 		(Some(when), None) => When::parse(&when, &now).map_err(|why| why.to_string())?,
@@ -669,7 +669,8 @@ pub fn edit(app: &mut Tern, id: TaskId, edit: TaskEdit) -> Result<(), String> {
 	let mut task = old;
 	task.title = edit.title;
 	if edit.when != task.when.describe() {
-		task.when = When::parse(&edit.when, &Zoned::now()).map_err(|why| why.to_string())?;
+		task.when =
+			When::parse(&edit.when, &stencil_time::clock::zoned()).map_err(|why| why.to_string())?;
 	}
 	task.check = edit.check;
 	task.prompt = edit.prompt;
@@ -731,7 +732,7 @@ pub fn cancel(app: &mut Tern, id: TaskId) -> bool {
 pub fn skipped(app: &mut Tern, id: TaskId) {
 	app.carly.tasks.running.remove(&id);
 	let _ = store(app).record(id, Run {
-		at:      Timestamp::now(),
+		at:      stencil_time::clock::now(),
 		outcome: Outcome::Skipped,
 		text:    None,
 	});
@@ -752,7 +753,7 @@ pub fn finished(app: &mut Tern, id: TaskId, text: &str, error: Option<&str>) {
 		Outcome::Said
 	};
 	let _ = store(app).record(id, Run {
-		at: Timestamp::now(),
+		at: stencil_time::clock::now(),
 		outcome,
 		text: error
 			.map(str::to_owned)
@@ -810,9 +811,9 @@ fn fire(app: &mut Tern, id: TaskId, event: Json) {
 	if task.window != app.session.window_key() || task.paused {
 		return;
 	}
-	if matches!(task.when, When::On {expires, ..} if expires <= Timestamp::now()) {
+	if matches!(task.when, When::On {expires, ..} if expires <= stencil_time::clock::now()) {
 		let _ = store(app).record(id, Run {
-			at:      Timestamp::now(),
+			at:      stencil_time::clock::now(),
 			outcome: Outcome::Missed,
 			text:    Some(String::from("Watch expired")),
 		});
@@ -823,7 +824,7 @@ fn fire(app: &mut Tern, id: TaskId, event: Json) {
 	#[cfg(target_arch = "wasm32")]
 	if task.check.is_some() && !app.carly.tasks.pending.contains_key(&id) {
 		let _ = store(app).record(id, Run {
-			at:      Timestamp::now(),
+			at:      stencil_time::clock::now(),
 			outcome: Outcome::Skipped,
 			text:    Some(String::from(NO_CHECKS)),
 		});
@@ -838,12 +839,13 @@ fn fire(app: &mut Tern, id: TaskId, event: Json) {
 		match check(app, id, source, &event) {
 			Ok(Json::Null) => {
 				let _ = store(app).record(id, Run {
-					at:      Timestamp::now(),
+					at:      stencil_time::clock::now(),
 					outcome: Outcome::Quiet,
 					text:    None,
 				});
 				if matches!(task.when, When::Once(_)) {
-					let _ = store(app).defer(id, Timestamp::now() + SignedDuration::from_secs(60));
+					let _ =
+						store(app).defer(id, stencil_time::clock::now() + SignedDuration::from_secs(60));
 				}
 				return;
 			},
@@ -855,12 +857,13 @@ fn fire(app: &mut Tern, id: TaskId, event: Json) {
 			Ok(value) => Some(value.to_string()),
 			Err(why) => {
 				let _ = store(app).record(id, Run {
-					at:      Timestamp::now(),
+					at:      stencil_time::clock::now(),
 					outcome: Outcome::Failed,
 					text:    Some(why),
 				});
 				if matches!(task.when, When::Once(_)) {
-					let _ = store(app).defer(id, Timestamp::now() + SignedDuration::from_secs(60));
+					let _ =
+						store(app).defer(id, stencil_time::clock::now() + SignedDuration::from_secs(60));
 				}
 				return;
 			},
@@ -875,7 +878,7 @@ fn fire(app: &mut Tern, id: TaskId, event: Json) {
 		let text = result.unwrap_or_default();
 		super::task_alert(app, id, &task.title, &text);
 		let _ = store(app).record(id, Run {
-			at:      Timestamp::now(),
+			at:      stencil_time::clock::now(),
 			outcome: Outcome::Said,
 			text:    Some(text),
 		});
@@ -903,7 +906,7 @@ fn fire(app: &mut Tern, id: TaskId, event: Json) {
 		});
 		text.push_str(result);
 	}
-	let now = Timestamp::now();
+	let now = stencil_time::clock::now();
 	if let When::Once(at) = task.when
 		&& at < now
 	{
@@ -937,7 +940,7 @@ fn fire(app: &mut Tern, id: TaskId, event: Json) {
 			.pending
 			.insert(id, result.unwrap_or_default());
 		app.carly.tasks.retries.insert(id, Instant::now() + RETRY);
-		let _ = store(app).defer(id, Timestamp::now() + SignedDuration::from_secs(60));
+		let _ = store(app).defer(id, stencil_time::clock::now() + SignedDuration::from_secs(60));
 	}
 }
 
@@ -955,15 +958,15 @@ pub fn poll(app: &mut Tern) {
 				&& task.window == app.session.window_key()
 				&& match task.when {
 					When::Once(at) => {
-						Timestamp::now().duration_since(at) > SignedDuration::from_secs(43200)
+						stencil_time::clock::now().duration_since(at) > SignedDuration::from_secs(43200)
 					},
-					When::On { expires, .. } => expires <= Timestamp::now(),
+					When::On { expires, .. } => expires <= stencil_time::clock::now(),
 					_ => false,
 				}
 		})
 		.map(|task| task.title.clone())
 		.collect();
-	let due = store(app).due(app.session.window_key(), Timestamp::now());
+	let due = store(app).due(app.session.window_key(), stencil_time::clock::now());
 	if !expired.is_empty() {
 		super::task_alert(
 			app,
@@ -1040,7 +1043,8 @@ pub fn due(app: &Tern) -> Option<Instant> {
 	let wake = next
 		.map_or(now + MAX_NAP, |at| {
 			// Past times (negative) wake at once.
-			let wait = Duration::try_from(at.duration_since(Timestamp::now())).unwrap_or_default();
+			let wait =
+				Duration::try_from(at.duration_since(stencil_time::clock::now())).unwrap_or_default();
 			now + wait.min(MAX_NAP)
 		})
 		.min(retry);

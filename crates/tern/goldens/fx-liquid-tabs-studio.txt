@@ -4,8 +4,8 @@
 # Adjacent (tab 1 → 2): one body stretching across and drawing in. Distant (tab 1 → 4): the body
 # stretches, necks, parts into a drop chasing the fill (100 ms), merges back and settles as the tab's pill.
 # Last, reduced motion: the fill is on the new tab at once.
-layout studio
 ready
+layout studio
 rename "server"
 tab new
 rename "build"

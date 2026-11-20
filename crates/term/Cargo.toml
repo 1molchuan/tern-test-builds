@@ -43,6 +43,8 @@ stencil-image.workspace = true
 # dropped names' raw bytes (`path`).
 stencil-os.workspace = true
 stencil-sys.workspace = true
+# Headless runs (the clock pinned) pack scrollback pages in place.
+stencil-time.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 web-time.workspace = true

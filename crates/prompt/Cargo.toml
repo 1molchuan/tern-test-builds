@@ -20,6 +20,8 @@ stencil-sys.workspace = true
 # The types segments produce and the shell state they read.
 stencil-term.workspace = true
 stencil-thread.workspace = true
+# The time segment: the clock a headless run pins.
+stencil-time.workspace = true
 tracing.workspace = true
 # Cloud segments: kubeconfig.
 yaml-rust.workspace = true

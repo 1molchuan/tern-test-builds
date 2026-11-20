@@ -10,6 +10,10 @@ files fixture git
 ready
 files page src
 touch down 1 200 228
-wait 1300
+# The finger lifts the row at 500 ms; its preview reads the file, its git versions and their diff
+# in real time before the clock runs on.
+wait 500
+file wait peek
+wait 800
 shot phone-files-browse-lift
 touch cancel 1

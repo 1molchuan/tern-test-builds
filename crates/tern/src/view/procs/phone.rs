@@ -464,11 +464,8 @@ fn fill_page(ui: &mut Ui<Tern>, page: &mut Page, p: &Proc, snap: &Snapshot) {
 		memory = format!("{memory} · with helpers {}", units::size(all));
 	}
 	let started = if p.started > 0 {
-		let now = web_time::SystemTime::now()
-			.duration_since(web_time::UNIX_EPOCH)
-			.map_or_default(|d| d.as_secs());
 		stencil_time::ago(
-			i64::try_from(now).unwrap_or(i64::MAX),
+			stencil_time::clock::now().as_second(),
 			i64::try_from(p.started).unwrap_or(i64::MAX),
 			stencil_time::Format::PROSE,
 		)

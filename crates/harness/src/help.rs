@@ -124,7 +124,7 @@ pub fn dev<A: Harness>(color: bool) -> String {
 		format!("{name} --exit-after-first-frame [ARGS]"),
 		format!(
 			"{name} shot [SCENARIO...] [--out DIR] [--size WxH[@S]] [--scale S] [--theme \
-			 light|dark|both] [--flat] [ARGS]"
+			 light|dark|both] [--flat] [--css DIR] [ARGS]"
 		),
 		format!(
 			"{name} audit [SCENARIO...] [--out DIR] [--size WxH[@S]] [--scale S] [--theme \
@@ -138,7 +138,9 @@ pub fn dev<A: Harness>(color: bool) -> String {
 	let shot = format!(
 		"render scenarios offscreen: a PNG and its layout JSON per `shot` command, into \
 		 DIR/<scenario>/ (--flat: DIR itself). SCENARIO is a .txt file, a directory of them or a \
-		 goldens name (default: {shots}); --theme both shoots each light, then dark (`-dark` names)"
+		 goldens name (default: {shots}); --theme both shoots each light, then dark (`-dark` \
+		 names); --css DIR reads the app document's style sheets again before each scenario, each \
+		 file looked up from DIR and its parents (CSS edited since the build, as `css reload DIR`)"
 	);
 	let bundle = format!(
 		"write DIR/{}.app around this executable, versioned V (defaults: target/bundle, the \

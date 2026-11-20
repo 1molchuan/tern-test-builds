@@ -9,6 +9,7 @@ files expand src src/view
 files wait
 hover ".ft-row[data-name='rows.rs']"
 wait 1000
+file wait peek
 shot glimpse-hover
 click ".ft-row[data-name='rows.rs']"
 wait 600

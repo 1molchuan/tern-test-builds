@@ -19,16 +19,18 @@ connection states, SSH setup progress and presence can be staged.
 | `remote switch <name>` | Switches to the named host. |
 | `remote disconnect <name>` | Disconnects the named host. |
 | `remote pair-refused <address>` | Adds a host as scanning a Connect from mobile code does, then fails it as a computer refusing the code does: the refusal toast shows. |
+| `remote wait` | Waits until no host is connecting: every attempt under way attached or failed. |
 
 Host names match without regard to ASCII case; an unknown name fails. Use
 `remote loopback` or `remote stage` to create a host before setting its
 state. Invalid addresses fail. A loopback address such as `can@devbox`
 creates the host named `devbox`.
 
-Loopback waits up to three seconds for its daemon to answer, then waits for
-shell readiness, subject to the script's 20-second real-time timeout.
-Other commands in this group settle for 450 ms; setting `connected` does
-not create a working connection by itself.
+Loopback waits up to three seconds for its daemon to answer, then until its
+first shell ran the `cd` to the previously focused pane's directory and drew
+its prompt there, subject to the script's 20-second real-time timeout. Other
+commands in this group settle for 450 ms; setting `connected` does not create
+a working connection by itself.
 
 The default reconnecting message is `the network went away`; the default
 failed message is `the connection timed out`. Only these two states accept
@@ -117,7 +119,7 @@ shot remote-setup-install
 | --- | --- |
 | `remote rtt <name> <ms>\|off` | Overrides the link's round-trip estimate, or restores its own estimate. |
 | `remote hold <name>` | Lets in-flight output land, then holds subsequent host output. |
-| `remote release <name>` | Releases held output and applies what arrived meanwhile. |
+| `remote release <name>` | Releases held output and waits until the screens took what arrived meanwhile. |
 | `remote peer-join <name> <identity>` | Stages another client from machine `<name>` on the current host. |
 | `remote peer-leave <name>` | Removes staged clients from that machine on the current host. |
 
@@ -127,8 +129,9 @@ changes the estimate seen by panes, not the network's actual latency.
 
 `hold` allows 300 ms of real time for in-flight output before holding the
 rest. It waits until the hold is in force, then settles for 100 ms; the
-usual 20-second real-time wait timeout applies. `release`, `rtt` and
-presence commands settle for 450 ms.
+usual 20-second real-time wait timeout applies. `release` waits in real time
+until every pane parsed the output it holds, then settles for 450 ms; `rtt`
+and presence commands settle for 450 ms.
 
 For presence commands, `<name>` is the other client's originating machine,
 not a host to look up. The staged identity uses tailnet authentication and
@@ -149,11 +152,13 @@ block agent
 zoom
 ready
 remote rtt devbox 400
-type "e"
+type "echo"
+expect "echo"
 remote hold devbox
-type "cho hello"
+type " hello"
 shot remote-echo
 remote release devbox
+expect "echo hello"
 shot remote-echo-landed
 ```
 

@@ -300,7 +300,7 @@ fn agents(app: &Tern) -> Meter {
 /// The clock: `14:05`, the date in its tooltip. A headless run (whose clock
 /// the harness pinned) tells it in UTC, so its shots match everywhere.
 fn clock(now: Timestamp) -> Meter {
-	let tz = if stencil_ui::clock::pinned().is_some() {
+	let tz = if stencil_time::clock::pinned().is_some() {
 		jiff::tz::TimeZone::UTC
 	} else {
 		jiff::tz::TimeZone::system()

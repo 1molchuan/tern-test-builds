@@ -1,5 +1,5 @@
 # Process monitor on an iPhone, a row swiped left: Quit and Force out from under its trailing
-# edge (the long-press menu is their twin). The processes are the machine's, live.
+# edge (the long-press menu is their twin). The processes are the synthetic table's.
 size 390 844 3
 phone
 home-indicator 34

@@ -8,6 +8,8 @@ split right
 run "git status -sb"
 tab new
 split down
+# A listing of a staged directory with old mtimes: the same sizes and ages in every run.
+run "mkdir -p \"$TMPDIR/peek/listing\" && cd \"$TMPDIR/peek/listing\" && touch -t 202001011200 . .."
 run "ls -la"
 tab new
 rename "build"

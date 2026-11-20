@@ -3,8 +3,8 @@
 # the tabs scroll inside it, its far edge fading while they overflow, the one just opened (the
 # last) scrolled into view. Picking the first scrolls back to it. The terminal keeps the window
 # under the bar throughout.
-layout float
 ready
+layout float
 tab new
 tab new
 tab new

@@ -2725,7 +2725,7 @@ pub fn no_repo(app: &mut Tern, dir: &stencil_git::repos::Place) -> bool {
 		return false;
 	}
 	let origin = Origin::repo(dir.clone());
-	let shown = dir.root.display().to_string();
+	let shown = fmt::root(dir);
 	phone_sheet::open(
 		app,
 		Spec::new("No repository here")

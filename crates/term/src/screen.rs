@@ -529,6 +529,9 @@ pub struct Screen {
 	/// An OSC 133;B completed the current shell prompt: where its input
 	/// starts, as rows below the prompt's first row and a column.
 	prompt_input:        Option<(usize, usize)>,
+	/// Whether a resize took the prompt the cursor was on out of the reflow
+	/// for the shell to redraw, and no `OSC 133;B` (or command) followed yet.
+	prompt_redraw:       bool,
 	/// Exit status of the last `OSC 133 D` (0 when it reported none).
 	last_exit_status:    i32,
 	/// Whether an `OSC 133;C` started a command that has not ended yet.
@@ -700,6 +703,7 @@ impl Screen {
 			user_vars: Vec::new(),
 			prompt_settings: PromptSettings::default(),
 			prompt_input: None,
+			prompt_redraw: false,
 			last_exit_status: 0,
 			command_running: false,
 			command_key_depth: None,
@@ -1068,6 +1072,7 @@ impl Screen {
 		} else {
 			(Vec::new(), 0)
 		};
+		self.prompt_redraw |= !prompt_lines.is_empty();
 
 		// The main buffer: scrollback and grid, rewrapped together, the
 		// scrollback a page at a time so it is never all unpacked.
@@ -1341,6 +1346,17 @@ impl Screen {
 	#[must_use]
 	pub fn shell_prompt_ready(&self) -> bool {
 		self.prompt_input.is_some() && self.at_prompt() && !self.command_running
+	}
+
+	/// Whether the shell owes a redraw of its prompt: a resize kept the
+	/// prompt the cursor was on out of the reflow for it to draw again at the
+	/// new width ([`Screen::resize`]), and it has not completed one
+	/// (`OSC 133;B`) or started a command since. Hosts that hold a size back
+	/// from the shell ([`crate::Terminal::reflow_pixels`]) owe it until they
+	/// tell it.
+	#[must_use]
+	pub const fn prompt_redraw_pending(&self) -> bool {
+		self.prompt_redraw
 	}
 
 	/// Where the shell's input line starts in the viewport (row, column):

@@ -33,12 +33,11 @@ pub enum Files {
 	/// Focuses the Files pane.
 	#[op("files focus")]
 	Focus,
-	/// Builds a fixture tree in the temp directory and moves the focused block
-	/// there.
+	/// Builds a fixture tree and moves the focused block there.
 	///
-	/// The root follows the block. Each build gets its own parent directory,
-	/// so builds running at once never share one; the root is named
-	/// `tern-files-<tree>`, as shots show it.
+	/// The root follows the block: `tern-files-<tree>` in the session's
+	/// scratch directory (`~/tmp` headless). The command ends once the
+	/// block's shell moved there and drew its prompt.
 	#[op("files fixture {tree}")]
 	Fixture(Tree),
 	/// Builds a balanced tree of `entries` entries and moves the focused block
@@ -251,7 +250,27 @@ impl Files {
 					std::fs::remove_file(&path)
 				};
 				done.map_err(|e| fail(format!("{}: {e}", path.display())))?;
-				return Ok(Settle::Until { done: settled, then: 600.0 });
+				// What the watcher is to bring: a touched file with the
+				// folders made for it, a removed path gone (and nothing
+				// expected below it any more).
+				let rel = rel.trim_matches('/').as_bytes().to_vec();
+				let expect = &mut app.session.files.expect;
+				expect.retain(|(path, _)| {
+					!(path.starts_with(&rel) && path.get(rel.len()).is_none_or(|&c| c == b'/'))
+				});
+				if matches!(self, Self::Touch(_)) {
+					for (at, &c) in rel.iter().enumerate() {
+						if c == b'/' {
+							let dir = rel[..at].to_vec();
+							expect.retain(|(path, _)| *path != dir);
+							expect.push((dir, true));
+						}
+					}
+					expect.push((rel, true));
+				} else {
+					expect.push((rel, false));
+				}
+				return Ok(Settle::Until { done: disk_shown, then: 600.0 });
 			},
 			Self::Storm(n) => {
 				let root = app
@@ -272,8 +291,11 @@ impl Files {
 				app.session.files.hold = false;
 				super::files::poll(app);
 			},
-			Self::Poll => filetree::set_watching(&mut app.session, false),
-			Self::Watch => filetree::set_watching(&mut app.session, true),
+			Self::Poll | Self::Watch => {
+				filetree::set_watching(&mut app.session, matches!(self, Self::Watch));
+				app.render();
+				return Ok(Settle::Until { done: live_known, then: SETTLED_MS });
+			},
 			Self::Width(px) => {
 				app.session.settings.file_tree.width = *px;
 			},
@@ -308,8 +330,33 @@ impl Files {
 
 /// Whether the pane has nothing on its way (answers held count as
 /// settled).
-fn settled(app: &Tern) -> bool {
+pub(super) fn settled(app: &Tern) -> bool {
 	app.session.files.hold || !app.session.files.busy()
+}
+
+/// [`settled`], and the shown root's engine reported the watching `files
+/// poll` or `files watch` asked for (the header's "Not live").
+fn live_known(app: &Tern) -> bool {
+	let files = &app.session.files;
+	settled(app) && files.root().is_none_or(|root| root.live != files.polling)
+}
+
+/// [`settled`], and the tree shows what `files touch` and `files rm` did on
+/// disk in every folder it has listed (the watcher reports it in real
+/// time; an unlisted folder reads the disk when it opens).
+fn disk_shown(app: &Tern) -> bool {
+	let files = &app.session.files;
+	settled(app)
+		&& files.expect.iter().all(|(rel, there)| {
+			files.root().is_none_or(|root| {
+				let cut = rel.iter().rposition(|&c| c == b'/').unwrap_or(0);
+				let listed = root
+					.tree
+					.resolve(&rel[..cut])
+					.is_some_and(|dir| matches!(root.tree.load(dir), Load::Loaded | Load::Loading));
+				!listed || root.tree.resolve(rel).is_some() == *there
+			})
+		})
 }
 
 /// Model operations by relative path; settles once the pane did.
@@ -452,38 +499,57 @@ fn enter(
 	if let Some(pane) = app.session.pane_mut(id) {
 		pane.cwd.clone_from(&dir);
 	}
-	if let Some(term) = app.session.pane_mut(id).and_then(|p| p.term.as_mut()) {
-		term.write(format!("cd {}\r", crate::browse::shell_quote(&dir.to_string_lossy())).as_bytes());
-	}
+	app.session.files.expect.clear();
 	files::set_open(app, true);
 	app.render();
-	Ok(Settle::Until { done: settled, then: SETTLED_MS })
+	// `cd` goes in once the next frame fitted the grid to the width the pane
+	// leaves it (a frame's callbacks run before its layout: the second
+	// frame's see it), the shell told of it first: told while it runs `cd`,
+	// a shell draws its next prompt for the old width; told at that prompt,
+	// it redraws it whenever it gets to, perhaps after the shot.
+	app.ui.after(0.0, move |app: &mut Tern| {
+		app.ui
+			.after(0.0, move |app: &mut Tern| type_cd(app, id, &dir));
+	});
+	Ok(Settle::Until { done: entered, then: SETTLED_MS })
 }
 
-/// Makes fixture root `tern-files-<name>` in the temp directory, filled by
-/// `fill`; returns it. Each build claims its own parent, the lowest
-/// `tern-files/<k>` whose lock no build holds (locks last as long as
-/// their process), so builds running at once — `tern shot` running
-/// themes, other processes — never share one, and a lone session's
-/// paths stay the same run to run; the root keeps the name
-/// `tern-files-<name>` that shots show.
-fn fixture(name: &str, fill: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<PathBuf> {
-	static HELD: parking_lot::Mutex<Vec<std::fs::File>> = parking_lot::Mutex::new(Vec::new());
-	let base = std::env::temp_dir().join("tern-files");
-	std::fs::create_dir_all(&base)?;
-	let mut k = 0_usize;
-	let parent = loop {
-		let lock = std::fs::File::create(base.join(format!("{k}.lock")))?;
-		match lock.try_lock() {
-			Ok(()) => {
-				HELD.lock().push(lock);
-				break base.join(k.to_string());
-			},
-			Err(std::fs::TryLockError::WouldBlock) => k += 1,
-			Err(std::fs::TryLockError::Error(e)) => return Err(e),
-		}
+/// Tells pane `id`'s shell the size its grid holds now (the grid tells a
+/// shell at its prompt only once a size has held) and types `cd` to `dir`
+/// there.
+fn type_cd(app: &mut Tern, id: u64, dir: &Path) {
+	let Some(term) = app.session.pane_mut(id).and_then(|p| p.term.as_mut()) else {
+		return;
 	};
-	let dir = parent.join(format!("tern-files-{name}"));
+	if term.size_untold() {
+		let (cols, rows) = (term.screen().cols(), term.screen().rows());
+		term.resize(cols, rows);
+	}
+	// `~/tmp/…` in a headless session: the same in every one.
+	let shown = crate::session::display_path(dir);
+	term.write(format!("cd {}\r", crate::browse::shell_quote(&shown)).as_bytes());
+}
+
+/// Whether the focused shell followed its block into the fixture (it
+/// reported the block's directory, OSC 7) and drew its prompt there, and
+/// the pane settled.
+fn entered(app: &Tern) -> bool {
+	settled(app)
+		&& app.session.focused().is_none_or(|pane| {
+			!pane.alive()
+				|| pane.term.as_ref().is_none_or(|term| {
+					let screen = term.screen();
+					screen.cwd() == Some(pane.cwd.as_path()) && screen.shell_prompt_ready()
+				})
+		})
+}
+
+/// Makes fixture root `tern-files-<name>` in the session's scratch
+/// directory ([`crate::session::scratch_dir`]: its own, so sessions
+/// running at once never share one, and the same path in every run),
+/// emptied and filled by `fill`; returns it.
+fn fixture(name: &str, fill: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<PathBuf> {
+	let dir = crate::session::scratch_dir().join(format!("tern-files-{name}"));
 	if dir.exists() {
 		#[cfg(unix)]
 		{
@@ -494,7 +560,6 @@ fn fixture(name: &str, fill: impl FnOnce(&Path) -> io::Result<()>) -> io::Result
 		std::fs::remove_dir_all(&dir)?;
 	}
 	std::fs::create_dir_all(&dir)?;
-	let dir = dunce::canonicalize(&dir)?;
 	fill(&dir)?;
 	Ok(dir)
 }

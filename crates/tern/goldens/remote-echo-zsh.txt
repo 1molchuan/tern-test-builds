@@ -11,10 +11,14 @@ remote loopback can@devbox
 run "clear"
 ready
 remote rtt devbox 400
-type "e"
+# Guesses show only once an echo confirmed guessing works here: the first word's echo lands
+# before the link stalls.
+type "echo"
+expect "echo"
 remote hold devbox
 # Text no history holds, so whatever the shell suggests differs from it.
-type "cho tern-echo-7f3a"
+type " tern-echo-7f3a"
 shot remote-echo-zsh
 remote release devbox
+expect "echo tern-echo-7f3a"
 shot remote-echo-zsh-landed

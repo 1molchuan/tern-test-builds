@@ -66,7 +66,7 @@ pub fn face(cx: &Cx<'_>, style: &str) -> Face {
 /// The zone the clock tells: UTC in a headless run (its clock pinned), else
 /// the system's.
 fn zone() -> TimeZone {
-	if stencil_ui::clock::pinned().is_some() {
+	if stencil_time::clock::pinned().is_some() {
 		TimeZone::UTC
 	} else {
 		TimeZone::system()

@@ -21,6 +21,7 @@ stencil-encoding.workspace = true
 stencil-image.workspace = true
 stencil-textbuf.workspace = true
 stencil-thread.workspace = true
+stencil-time.workspace = true
 stencil-vcs.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

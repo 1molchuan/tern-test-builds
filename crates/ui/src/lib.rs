@@ -75,7 +75,6 @@ mod anchor;
 pub mod anim;
 mod atom;
 pub mod callbacks;
-pub mod clock;
 mod component;
 pub mod extension;
 mod extents;

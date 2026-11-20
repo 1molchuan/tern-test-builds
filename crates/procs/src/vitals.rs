@@ -418,6 +418,9 @@ fn rate(prev: u64, now: u64, secs: f64) -> u64 {
 
 /// Samples [`Vitals`] on its own thread every interval, waking the caller after
 /// each. Dropping it stops the thread promptly.
+///
+/// Over the synthetic machine ([`crate::synthetic`]) it samples at once and
+/// then only on [`VitalsMonitor::refresh`].
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub struct VitalsMonitor {
 	shared: Arc<Shared>,
@@ -514,13 +517,21 @@ impl std::fmt::Debug for VitalsMonitor {
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn run(shared: &Shared, wake: &Wake) {
 	tracing::debug!("vitals thread started");
-	let mut probe = Probe::new();
+	// `None`: the synthetic machine, numbered by `seq`.
+	let mut probe = (!crate::synthetic()).then(Probe::new);
+	let mut seq = 0;
 	loop {
 		if shared.control.lock().stop {
 			return;
 		}
 		let at = Instant::now();
-		let vitals = probe.sample();
+		let vitals = probe.as_mut().map_or_else(
+			|| {
+				seq += 1;
+				crate::synthetic::vitals(seq)
+			},
+			Probe::sample,
+		);
 		*shared.latest.lock() = Some(vitals);
 		wake.wake();
 
@@ -537,7 +548,7 @@ fn run(shared: &Shared, wake: &Wake) {
 				shared.changed.wait(&mut c);
 				continue;
 			}
-			let Some(due) = at.checked_add(c.interval) else {
+			let Some(due) = at.checked_add(c.interval).filter(|_| probe.is_some()) else {
 				shared.changed.wait(&mut c);
 				continue;
 			};

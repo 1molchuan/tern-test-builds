@@ -7540,6 +7540,7 @@ dependencies = [
  "stencil-text",
  "stencil-theme-geist",
  "stencil-thread",
+ "stencil-time",
  "stencil-ui",
  "stencil-window",
  "thiserror 2.0.21",
@@ -7560,6 +7561,7 @@ dependencies = [
  "stencil-io",
  "stencil-sys",
  "stencil-thread",
+ "stencil-time",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -7940,6 +7942,7 @@ dependencies = [
  "stencil-sys",
  "stencil-textbuf",
  "stencil-thread",
+ "stencil-time",
  "stencil-vcs",
  "thiserror 2.0.21",
  "tokio",
@@ -7962,6 +7965,7 @@ dependencies = [
  "stencil-platform",
  "stencil-sys",
  "stencil-thread",
+ "stencil-time",
  "stencil-trace",
  "stencil-ui",
  "stencil-window",
@@ -8111,6 +8115,7 @@ name = "stencil-login"
 version = "0.1.0"
 dependencies = [
  "flume",
+ "parking_lot",
  "stencil-os",
  "stencil-sys",
  "stencil-thread",
@@ -8220,6 +8225,7 @@ dependencies = [
  "stencil-mesh",
  "stencil-theme-geist",
  "stencil-thread",
+ "stencil-time",
  "stencil-ui",
  "tracing",
 ]
@@ -8447,6 +8453,7 @@ dependencies = [
  "stencil-sys",
  "stencil-term",
  "stencil-thread",
+ "stencil-time",
  "stencil-vcs",
  "tempfile",
  "tracing",
@@ -8687,6 +8694,7 @@ dependencies = [
  "stencil-os",
  "stencil-sys",
  "stencil-thread",
+ "stencil-time",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
@@ -8918,6 +8926,10 @@ dependencies = [
 [[package]]
 name = "stencil-time"
 version = "0.1.0"
+dependencies = [
+ "jiff",
+ "web-time",
+]
 
 [[package]]
 name = "stencil-trace"
@@ -8947,7 +8959,6 @@ dependencies = [
  "accesskit",
  "accesskit_consumer",
  "glam",
- "jiff",
  "parking_lot",
  "resvg",
  "slotmap",

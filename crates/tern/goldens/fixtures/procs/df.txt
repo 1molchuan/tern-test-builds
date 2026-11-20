@@ -1,0 +1,15 @@
+Filesystem          Size    Used   Avail Capacity  Mounted on
+/dev/disk3s1s1     926Gi    11Gi   402Gi     3%    /
+devfs              219Ki   219Ki     0Bi   100%    /dev
+/dev/disk3s6       926Gi   3.0Gi   402Gi     1%    /System/Volumes/VM
+/dev/disk3s2       926Gi   7.1Gi   402Gi     2%    /System/Volumes/Preboot
+/dev/disk3s4       926Gi   4.2Mi   402Gi     1%    /System/Volumes/Update
+/dev/disk1s2       500Mi   6.0Mi   481Mi     2%    /System/Volumes/xarts
+/dev/disk1s1       500Mi   5.4Mi   481Mi     2%    /System/Volumes/iSCPreboot
+/dev/disk1s3       500Mi   2.1Mi   481Mi     1%    /System/Volumes/Hardware
+/dev/disk3s5       926Gi   501Gi   402Gi    56%    /System/Volumes/Data
+map auto_home        0Bi     0Bi     0Bi   100%    /System/Volumes/Data/home
+/dev/disk3s3       926Gi   1.2Gi   402Gi     1%    /Volumes/Recovery
+/dev/disk5s1       3.1Gi   3.0Gi   106Mi    97%    /private/var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain
+/dev/disk7s1        18Gi    17Gi   481Mi    98%    /Library/Developer/CoreSimulator/Volumes/iOS_24A434
+/dev/disk9s1       1.8Ti   1.5Ti   312Gi    84%    /Volumes/Archive

@@ -886,7 +886,7 @@ fn ls_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node>
 		entries.truncate(MAX_ROWS);
 		let cwd = ctx.cwd.as_deref();
 		let mut c = vec![if entries.iter().any(|e| e.meta.is_some()) {
-			long_table(&entries, base, cwd, jiff::Zoned::now().datetime())
+			long_table(&entries, base, cwd, stencil_time::clock::zoned().datetime())
 		} else {
 			chips(&entries, base, cwd)
 		}];

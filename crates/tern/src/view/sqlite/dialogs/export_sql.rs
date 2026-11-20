@@ -563,7 +563,7 @@ fn landed(app: &mut Tern, id: u64, path: &Path, result: Result<u64, Option<Strin
 				&mut app.ui,
 				ToastLevel::Success,
 				"Export completed.",
-				&path.display().to_string(),
+				&crate::session::display_path(path),
 			);
 		},
 		Err(None) => {

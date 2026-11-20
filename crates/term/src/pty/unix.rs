@@ -7,7 +7,7 @@ use std::{
 	collections::BTreeMap,
 	ffi::{OsStr, OsString},
 	fs::File,
-	os::fd::{AsRawFd as _, OwnedFd, RawFd},
+	os::fd::{OwnedFd, RawFd},
 	sync::Arc,
 };
 
@@ -19,12 +19,23 @@ use super::{Spawn, TermError, port::Port, reader::Shared, spawn};
 /// A program on a local pseudoterminal.
 pub(super) struct Local {
 	/// The pseudoterminal's master and what crosses it.
-	port:   Arc<Port>,
+	port:     Arc<Port>,
 	/// The program, this process's child.
-	pid:    libc::pid_t,
+	pid:      libc::pid_t,
 	/// Its exit code once reaped.
-	status: Option<i32>,
+	status:   Option<i32>,
+	/// Whether [`Local::try_wait`] gave an ended output its moment to become
+	/// an exit ([`LINGER`]).
+	lingered: bool,
 }
+
+/// How long [`Local::try_wait`] waits, once, for a program whose output
+/// ended to become reapable, in steps: macOS reports the end of the output
+/// (EIO, the program's side closed as it exits) a moment before `waitpid`
+/// can reap it, and no wake follows to ask again (seen in about 3% of `^C`s
+/// ending a `cat`).
+const LINGER: [std::time::Duration; 2] =
+	[std::time::Duration::from_millis(1), std::time::Duration::from_millis(20)];
 
 impl Local {
 	/// Starts `spawn` on a fresh pseudoterminal, its output queued to
@@ -50,7 +61,6 @@ impl Local {
 		.inspect_err(
 			|e| tracing::warn!(program = spawn.program, error = %e, "cannot spawn pty program"),
 		)?;
-		enable_iutf8(started.master.as_raw_fd());
 		tracing::debug!(
 			program = spawn.program,
 			pid = started.pid,
@@ -93,7 +103,8 @@ impl Local {
 		wake: Wake,
 	) -> Result<Self, TermError> {
 		stencil_os::fd::set_nonblocking(&master).map_err(|e| TermError::Io(e.to_string()))?;
-		let local = Self { port: Port::new(master, Shared::new(queue, wake)), pid, status };
+		let local =
+			Self { port: Port::new(master, Shared::new(queue, wake)), pid, status, lingered: false };
 		local.port.read()?;
 		Ok(local)
 	}
@@ -143,27 +154,46 @@ impl Local {
 	/// it.
 	pub(super) fn try_wait(&mut self) -> Option<i32> {
 		if self.status.is_none() {
-			let mut status = 0;
-			// SAFETY: waits on this process's own child without blocking;
-			// `status` outlives the call.
-			match unsafe { libc::waitpid(self.pid, &raw mut status, libc::WNOHANG) } {
-				0 => {},
-				-1 => {
-					let error = std::io::Error::last_os_error();
-					tracing::debug!(pid = self.pid, error = %error, "cannot query pty program exit");
-				},
-				_ => {
-					let code = if libc::WIFEXITED(status) {
-						libc::WEXITSTATUS(status)
-					} else {
-						1
-					};
-					tracing::debug!(pid = self.pid, status = code, "pty program exited");
-					self.status = Some(code);
-				},
+			self.status = self.reap();
+		}
+		// The output ended but the program is not reapable yet: it is
+		// exiting, and nothing wakes the caller to ask again. Once per
+		// program (one that closed its terminal and runs on costs it once).
+		if self.status.is_none() && !self.lingered && self.port.out().closed() {
+			self.lingered = true;
+			let [step, most] = LINGER;
+			let start = std::time::Instant::now();
+			while self.status.is_none() && start.elapsed() < most {
+				std::thread::sleep(step);
+				self.status = self.reap();
 			}
 		}
 		self.status
+	}
+
+	/// The program's exit code when it ended, reaping it (a signal counts as
+	/// 1); `None` while it runs.
+	fn reap(&self) -> Option<i32> {
+		let mut status = 0;
+		// SAFETY: waits on this process's own child without blocking;
+		// `status` outlives the call.
+		match unsafe { libc::waitpid(self.pid, &raw mut status, libc::WNOHANG) } {
+			0 => None,
+			-1 => {
+				let error = std::io::Error::last_os_error();
+				tracing::debug!(pid = self.pid, error = %error, "cannot query pty program exit");
+				None
+			},
+			_ => {
+				let code = if libc::WIFEXITED(status) {
+					libc::WEXITSTATUS(status)
+				} else {
+					1
+				};
+				tracing::debug!(pid = self.pid, status = code, "pty program exited");
+				Some(code)
+			},
+		}
 	}
 
 	/// The program's process id.
@@ -227,27 +257,6 @@ fn environment(vars: &[(String, String)], inherit: bool) -> Vec<(OsString, OsStr
 		env.insert("SHELL".into(), shell.into_os_string());
 	}
 	env.into_iter().collect()
-}
-
-/// Turns on IUTF8 before the program starts so canonical-mode line
-/// editing erases whole UTF-8 characters, not single bytes. The master and
-/// slave share one termios, so setting it through the master works on
-/// macOS and Linux alike.
-fn enable_iutf8(fd: RawFd) {
-	let mut attrs = std::mem::MaybeUninit::<libc::termios>::uninit();
-	// SAFETY: `fd` is the freshly opened master pseudoterminal, open for the
-	// call; `attrs` is a valid pointer to a `termios` it fills in.
-	if unsafe { libc::tcgetattr(fd, attrs.as_mut_ptr()) } != 0 {
-		tracing::warn!(error = %std::io::Error::last_os_error(), "cannot read pty termios");
-		return;
-	}
-	// SAFETY: `tcgetattr` returned 0, so it initialized `attrs`.
-	let mut attrs = unsafe { attrs.assume_init() };
-	attrs.c_iflag |= libc::IUTF8;
-	// SAFETY: `fd` is open and `attrs` is an initialized `termios`.
-	if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &raw const attrs) } != 0 {
-		tracing::warn!(error = %std::io::Error::last_os_error(), "cannot set IUTF8 on the pty");
-	}
 }
 
 /// Hangs up on a dropped terminal's program `pid` (SIGHUP, SIGKILL when it

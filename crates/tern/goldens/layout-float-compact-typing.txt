@@ -1,6 +1,7 @@
 # Float + compact: typing hides the tab pill and the terminal takes the bar's
 # strip back, its first row at the window's top with no empty band; moving
 # the pointer brings the pill back and the terminal starts under it again.
+ready
 layout float
 style compact
 ready

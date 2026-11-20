@@ -113,6 +113,39 @@ fn ready(term: &mut Terminal) {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
+fn pseudoterminals_opened_and_closed_by_many_threads_all_open() {
+	// macOS hands one free pseudoterminal number to opens side by side, and a
+	// number out again while the one that had it is still being released
+	// (`spawn::open`): some thousands of opens and closes side by side meet
+	// the first, now and then the second.
+	const THREADS: usize = 16;
+	const EACH: usize = 2000;
+	let workers: Vec<_> = (0..THREADS)
+		.map(|_| {
+			stencil_thread::Builder::new("test-pty-open", stencil_thread::Qos::User)
+				.spawn(|| {
+					(0..EACH)
+						.filter_map(|_| spawn::open(80, 24).err().map(|e| e.to_string()))
+						.collect::<Vec<_>>()
+				})
+				.expect("a thread")
+		})
+		.collect();
+	let failed: Vec<String> = workers
+		.into_iter()
+		.flat_map(|worker| worker.join().expect("the worker ran"))
+		.collect();
+	assert!(
+		failed.is_empty(),
+		"{} of {} opens failed, as {:?}",
+		failed.len(),
+		THREADS * EACH,
+		failed.first()
+	);
+}
+
+#[test]
 fn line_editing_erases_whole_utf8_characters() {
 	let script = "stty -echo; printf 'GO\\n'; read l; printf 'LINE[%s]\\n' \"$l\"";
 	let mut term = Terminal::spawn_command(
@@ -2286,4 +2319,48 @@ fn a_kitten_question_nobody_waits_on_lets_input_through() {
 		"{}",
 		screen_text(&term)
 	);
+}
+
+#[test]
+fn a_program_finds_utf8_line_editing_on_from_its_first_instruction() {
+	// Set through the master once the program runs, macOS would throw away
+	// what the program had written and leave it waiting for that output to
+	// drain (zsh's `TCSADRAIN` before its prompt), and a shell that read the
+	// settings first would put them back without IUTF8.
+	use std::{ffi::OsString, io::Read as _};
+	let env: [(OsString, OsString); 1] = [("PATH".into(), "/usr/bin:/bin".into())];
+	let args = ["-c".to_owned(), "stty -a".to_owned()];
+	let cwd = std::env::temp_dir();
+	let command = spawn::Command {
+		program: "/bin/sh",
+		args:    &args,
+		cwd:     &cwd,
+		env:     &env,
+		cols:    80,
+		rows:    24,
+	};
+	let started = spawn::start(&command).expect("spawn /bin/sh");
+	let mut master = started.master;
+	let (send, receive) = flume::unbounded();
+	stencil_thread::Builder::new("test-pty-read", stencil_thread::Qos::User)
+		.spawn(move || {
+			let mut out = Vec::new();
+			// The program's end reads as the end (macOS) or an error (Linux),
+			// after its output.
+			let _ = master.read_to_end(&mut out);
+			let _ = send.send(out);
+		})
+		.expect("a thread");
+	let out = receive.recv_timeout(Duration::from_secs(10));
+	let mut status = 0;
+	// SAFETY: signals and waits on this process's own child, unreaped so
+	// its pid is its; `status` outlives the call.
+	unsafe {
+		if out.is_err() {
+			libc::kill(started.pid, libc::SIGKILL);
+		}
+		libc::waitpid(started.pid, &raw mut status, 0);
+	}
+	let out = String::from_utf8_lossy(&out.expect("stty ends")).into_owned();
+	assert!(out.split_whitespace().any(|flag| flag == "iutf8"), "{out}");
 }

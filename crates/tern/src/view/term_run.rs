@@ -117,7 +117,7 @@ struct CrashBar {
 struct Front {
 	/// Its process group.
 	group: u32,
-	/// The group's leader.
+	/// The group's leader (a fixed pid while the clock is pinned).
 	pid:   u32,
 	/// The leader's name (`cargo`).
 	name:  String,
@@ -217,6 +217,18 @@ pub fn confirm(app: &mut Tern, c: Confirm) {
 	// The safe answer has the keys.
 	ui.focus(s.cancel);
 	app.term_run.sheet = Some(Sheet { root: s.root, prev, then: Some(on_confirm) });
+}
+
+/// Whether the confirm sheet or the signal menu shows: each keeps the keys
+/// until it goes, which the panes must not take back
+/// ([`super::stage::focus_grid`]).
+pub fn holds_keys(app: &Tern) -> bool {
+	app.term_run.sheet.is_some()
+		|| app
+			.term_run
+			.stop
+			.as_ref()
+			.is_some_and(|stop| stop.menu.is_some())
 }
 
 /// Keys in the sheet: Esc cancels, Tab stays inside.
@@ -762,11 +774,25 @@ fn front(app: &Tern, id: u64) -> Option<Front> {
 		.and_then(|c| c.process(hosts::native(id)).ok())
 	{
 		let leader = info.foreground?;
-		return Some(Front { group: info.group?, pid: leader.pid, name: leader.name });
+		return Some(Front { group: info.group?, pid: shown_pid(leader.pid), name: leader.name });
 	}
 	let pane = app.session.pane(id)?;
 	let group = u32::try_from(pane.term.as_ref()?.foreground_pgid()?).ok()?;
-	Some(Front { group, pid: group, name: pane.program_name() })
+	Some(Front { group, pid: shown_pid(group), name: pane.program_name() })
+}
+
+/// The pid Kill names for process `pid`: a fixed one while the harness pins
+/// the clock (headless runs), so shots match whatever pid the system gave
+/// it. Kill still signals the real process group.
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+fn shown_pid(pid: u32) -> u32 {
+	/// What a headless run shows: any pid that looks like one.
+	const PINNED: u32 = 41_207;
+	if stencil_time::clock::pinned().is_some() {
+		PINNED
+	} else {
+		pid
+	}
 }
 
 /// No process here can be signaled: Kill stays hidden.
@@ -847,7 +873,7 @@ pub(super) fn exit_card(
 	error: Option<&str>,
 ) {
 	let name = shell_name(pane);
-	let time = jiff::Zoned::now().strftime("%H:%M").to_string();
+	let time = stencil_time::clock::zoned().strftime("%H:%M").to_string();
 	let remote = crate::session::hosts::host_of(id) != crate::session::hosts::LOCAL;
 	let status = pane.exited.filter(|_| error.is_none());
 	let bad = error.is_some() || status.is_some_and(|s| s != 0);

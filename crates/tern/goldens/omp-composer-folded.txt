@@ -5,8 +5,8 @@
 # working row would sit above it on the rail) and Console (the prompt box closes, the strip stays,
 # the name where the omp mark was), and Reader again held 150 ms into unfolding: the text line gliding open,
 # the chips fading in as the name fades out.
-layout tiles
 ready
+layout tiles
 surface-play "goldens/fixtures/omp-dissolve.jsonl" until 1
 wait 700
 split right

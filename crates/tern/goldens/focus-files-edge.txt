@@ -8,9 +8,10 @@ ready
 split right
 focus left
 split down
+ready
 key Alt+Meta+Left
 shot focus-files-edge-in
 key Alt+Meta+Right
 type "echo back"
-wait 1000
+expect "echo back"
 shot focus-files-edge-back

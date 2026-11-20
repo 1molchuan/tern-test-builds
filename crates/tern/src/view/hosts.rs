@@ -453,7 +453,7 @@ struct Other {
 /// they came. Windows and scripts on the host itself are its own user's, not
 /// someone else's presence: the daemon gives them its local identity.
 fn others(app: &Tern, host: HostId) -> Vec<Other> {
-	let now = u64::try_from(stencil_ui::clock::now().as_millisecond()).unwrap_or_default();
+	let now = u64::try_from(stencil_time::clock::now().as_millisecond()).unwrap_or_default();
 	group_others(app.session.peers(host), app.session.peer_editor(host), now)
 }
 
@@ -806,6 +806,12 @@ fn render_popover(app: &mut Tern) {
 	}
 	let Card { name, state, local, named, current, me, here, .. } = next.clone();
 	let ui = &mut app.ui;
+	// The action row holding the keys, by place: the rebuilt card gives
+	// them to the row there, so they never fall out of the popover.
+	let held = ui.focused().and_then(|f| {
+		let rows = ui.query_all(".tn-hp .tn-hp-act").ok()?;
+		rows.iter().position(|&row| row == f)
+	});
 	ui.clear_children(card);
 	let label = if named {
 		format!("Host {name}")
@@ -858,6 +864,13 @@ fn render_popover(app: &mut Tern) {
 			disconnect(app, id);
 		});
 		ui.add_class(r, "danger");
+	}
+	if let Some(at) = held {
+		let rows = ui.children(acts);
+		let row = rows.get(at.min(rows.len().saturating_sub(1))).copied();
+		if let Some(row) = row {
+			ui.focus(row);
+		}
 	}
 }
 

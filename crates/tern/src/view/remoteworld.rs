@@ -34,7 +34,8 @@ pub enum Remote {
 	/// Attaches an in-process daemon as a host and shows its session.
 	///
 	/// The address is `user@name`; the host's first shell moves to the
-	/// window's directory.
+	/// window's directory, and the command ends once it drew its prompt
+	/// there.
 	#[op("remote loopback {address}")]
 	Loopback(String),
 	/// Shows a host in a link state.
@@ -154,9 +155,14 @@ pub enum Remote {
 	/// is still on its way.
 	#[op("remote hold {name}")]
 	Hold(String),
-	/// Lets a held host's output through.
+	/// Lets a held host's output through; the command ends once the screens
+	/// took what it held.
 	#[op("remote release {name}")]
 	Release(String),
+	/// Waits until no host is connecting: every attempt under way attached
+	/// or failed.
+	#[op("remote wait")]
+	Wait,
 	/// Attaches someone from another machine to the current session's host.
 	///
 	/// They come from machine `<name>` as `<identity>` (a tailnet login,
@@ -354,9 +360,10 @@ impl Remote {
 		let failed = |e: String| CommandError::Failed(e);
 		match self {
 			Self::Loopback(address) => {
-				loopback(app, address).map_err(failed)?;
+				let moving = loopback(app, address).map_err(failed)?;
 				app.render();
-				return Ok(Settle::Until { done: world::ready, then: SETTLED_MS });
+				let done: fn(&Tern) -> bool = if moving { moved } else { world::ready };
+				return Ok(Settle::Until { done, then: SETTLED_MS });
 			},
 			Self::State(name, link) => {
 				let id = host(app, name)?;
@@ -514,9 +521,13 @@ impl Remote {
 				let id = host(app, name)?;
 				app.session.hold_host(id, None);
 				// What arrived meanwhile woke nobody (its wake came while held):
-				// apply it now.
+				// apply it now, and let the screens take all of it before app
+				// time moves on (when it lands shows: a guess judged, a blink).
 				app.poll();
+				app.render();
+				return Ok(Settle::Until { done: caught_up, then: SETTLED_MS });
 			},
+			Self::Wait => return Ok(Settle::Until { done: dialed, then: SETTLED_MS }),
 			Self::PeerJoin(name, identity) => peer_join(app, name, identity).map_err(failed)?,
 			Self::PeerLeave(name) => peer_leave(app, name).map_err(failed)?,
 		}
@@ -528,6 +539,28 @@ impl Remote {
 /// Whether the holds `remote hold` asked for are in force.
 fn holding(app: &Tern) -> bool {
 	app.session.holds_in_force()
+}
+
+/// Whether no host's connection attempt is under way.
+fn dialed(app: &Tern) -> bool {
+	app.session
+		.hosts()
+		.iter()
+		.all(|h| h.state != HostState::Connecting)
+}
+
+/// Whether every pane's screen took the output that reached it: what a
+/// released host held is on its screens.
+fn caught_up(app: &Tern) -> bool {
+	!app.session.backlogged()
+}
+
+/// Whether the loopback host's first shell ran the `cd` `remote loopback`
+/// typed ([`world::ran`]) and every visible pane shows its prompt: until
+/// then its directory, its screen and what follows from them (a new tab's
+/// directory) are on their way.
+fn moved(app: &Tern) -> bool {
+	world::ran(app) && world::ready(app)
 }
 
 /// The host named `name`.
@@ -542,8 +575,9 @@ fn host(app: &Tern, name: &str) -> Result<HostId, CommandError> {
 
 /// Starts a session daemon in this process on a private socket, attaches
 /// it as host `address` and moves its first shell to the window's
-/// directory.
-fn loopback(app: &mut Tern, address: &str) -> Result<(), String> {
+/// directory; whether it typed that move ([`world::ran`] tells when it is
+/// done).
+fn loopback(app: &mut Tern, address: &str) -> Result<bool, String> {
 	use std::{
 		sync::atomic::{AtomicUsize, Ordering},
 		time::{Duration, Instant},
@@ -563,6 +597,7 @@ fn loopback(app: &mut Tern, address: &str) -> Result<(), String> {
 	}
 	std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
 	let socket = crate::daemon::private_socket(&dir);
+	app.script.keep_loopback(socket.clone(), dir);
 	let path = socket.clone();
 	stencil_thread::Builder::new("tern-loopback", stencil_thread::Qos::User)
 		.spawn(move || {
@@ -588,21 +623,19 @@ fn loopback(app: &mut Tern, address: &str) -> Result<(), String> {
 		.tab()
 		.filter(|t| crate::session::hosts::host_of(t.id) == id)
 		.map(|t| t.focus);
-	if let (Some(dir), Some(term)) = (
-		start,
-		pane
-			.and_then(|p| app.session.pane_mut(p))
-			.and_then(|p| p.term.as_mut()),
-	) {
-		let quoted = crate::browse::shell_quote(&dir.to_string_lossy());
-		term.write(format!("cd {quoted} && clear\r").as_bytes());
-	}
-	Ok(())
+	let (Some(dir), Some(pane)) = (start, pane) else {
+		return Ok(false);
+	};
+	let quoted = crate::browse::shell_quote(&dir.to_string_lossy());
+	// However long the shell takes to start: what follows (a new tab's
+	// directory, the screen) must find it there.
+	Ok(world::type_line(app, pane, &format!("cd {quoted} && clear"), true))
 }
 
 /// Stages a client attached to the current session's host from machine
-/// `from` as tailnet login `identity`, acting as the host's user; its
-/// connection id follows the peers already there.
+/// `from` as tailnet login `identity`, acting as the host's user, since now
+/// on the session's clock (pinned in goldens, as the popover's "since"
+/// reads it); its connection id follows the peers already there.
 fn peer_join(app: &mut Tern, from: &str, identity: &str) -> Result<(), String> {
 	use crate::daemon::wire::{ClientInfo, ClientKind};
 
@@ -614,9 +647,7 @@ fn peer_join(app: &mut Tern, from: &str, identity: &str) -> Result<(), String> {
 	};
 	let hop = Hop::new(identity, Method::Tailscale, from, &host.name, &user);
 	let conn = 1000 + u64::try_from(app.session.peers(id).len()).unwrap_or(0);
-	let since = std::time::SystemTime::now()
-		.duration_since(std::time::UNIX_EPOCH)
-		.map_or_default(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+	let since = u64::try_from(stencil_time::clock::now().as_millisecond()).unwrap_or_default();
 	app.session.stage_peer(id, ClientInfo {
 		conn,
 		identity: Identity { hops: vec![hop] },

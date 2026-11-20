@@ -1,7 +1,7 @@
 # The rail layout with Settings (⌘,) open: the settings window centered over the stage on the dim,
 # the panes live behind it. Shot at 1280×800, then at 1440×900 (prefs-rail-1440).
-layout rail
 ready
+layout rail
 run "ls -G"
 tab new
 run "git log --oneline -6 --color=always"

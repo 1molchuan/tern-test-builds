@@ -1013,7 +1013,7 @@ impl PaneInput {
 			"kind": self.kind, "tab": self.tab, "focused": self.focused, "floating": self.floating,
 			"parked": self.parked, "busy": self.busy, "at_prompt": self.at_prompt,
 			"running": self.running.as_ref().map(|(line, started)| serde_json::json!({
-				"line": line, "ms": started.elapsed().as_millis() })),
+				"line": line, "ms": stencil_time::clock::since(*started).as_millis() })),
 			"last": self.last.as_ref().map(|(line, status, ms)| serde_json::json!({
 				"line": line, "status": status, "took_ms": ms })),
 			"exited": self.exited, "error": self.error, "alert": self.alert,

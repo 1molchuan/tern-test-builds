@@ -492,6 +492,7 @@ impl Screen {
 				self.grid[self.cursor.row].prompt = kind;
 			},
 			b'B' => {
+				self.prompt_redraw = false;
 				self.prompt_input = self
 					.prompt_row()
 					.filter(|_| !self.alt_screen() && !self.command_running)
@@ -510,6 +511,7 @@ impl Screen {
 			},
 			b'C' => {
 				self.prompt_input = None;
+				self.prompt_redraw = false;
 				// The bar stays live over the command; updates stop.
 				self.prompt_bar_command();
 				self.grid[self.cursor.row].prompt = Prompt::Output;

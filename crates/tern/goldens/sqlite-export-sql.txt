@@ -3,7 +3,7 @@
 # script's sketch; then albums and artists only, data only with column
 # names and several rows per INSERT (the schema options disabled); then
 # schema only overwriting the old schema; finally the whole database
-# written to a file (the toast).
+# written to a file beside the database (the toast).
 ready
 sqlite fixture sample
 zoom
@@ -24,5 +24,5 @@ sqlite dialogs what everything
 sqlite dialogs keep-schema on
 sqlite dialogs column-names off
 sqlite dialogs multi-row off
-sqlite dialogs accept /tmp/tern-golden-sample.sql
+sqlite dialogs accept sample.sql
 shot sqlite-export-sql-done

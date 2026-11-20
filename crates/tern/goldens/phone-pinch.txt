@@ -6,6 +6,9 @@ size 390 844 3
 phone
 ready
 run "ls -G"
+# The Stop pill shows for the command when its start and end reach the view in
+# different frames, then fades (200 ms): past the fade the shot is the same either way.
+wait 300
 shot phone
 pinch 195 420 1.5
 wait 300

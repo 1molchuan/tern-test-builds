@@ -1182,6 +1182,16 @@ pub fn poll_file(app: &mut Tern, id: u64) -> bool {
 	landed | poll_disk(app, id, h)
 }
 
+/// Whether every notebook has taken up its document's last change from the
+/// disk ([`poll_disk`]: reloaded, or asking about it).
+pub(super) fn disks_taken(app: &Tern) -> bool {
+	app.stage.notebook_views_ref().all(|v| {
+		v.file.as_ref().is_none_or(|f| {
+			file::document(app, f.handle).is_none_or(|state| state.disk_seq == f.disk_seq)
+		})
+	})
+}
+
 /// Block `id`'s document (`h`) changed from the disk; whether it did
 /// anything about it.
 fn poll_disk(app: &mut Tern, id: u64, h: DocHandle) -> bool {

@@ -40,7 +40,8 @@ pub enum Script {
 	/// pane, read-only after `ro`.
 	///
 	/// The fixture is `goldens/fixtures/sqlite/NAME.sql`, built into
-	/// `tern-fixtures/sqlite/NAME.db` in the temp folder.
+	/// `sqlite/NAME.db` in the session's scratch folder (`scratch_dir`), so
+	/// no other run sees it.
 	#[op("sqlite fixture {name} [ro]")]
 	Fixture {
 		/// The fixture.
@@ -242,8 +243,8 @@ impl Script {
 }
 
 /// Builds fixture `name` (`goldens/fixtures/sqlite/NAME.sql`) into a fresh
-/// `NAME.db` under the temp folder: created, the script run and written,
-/// on an engine session of its own.
+/// `sqlite/NAME.db` in the session's scratch folder: created, the script
+/// run and written, on an engine session of its own.
 #[cfg(not(target_arch = "wasm32"))]
 fn fixture(name: &str) -> Result<PathBuf, String> {
 	use stencil_db::sqlite::{
@@ -257,9 +258,9 @@ fn fixture(name: &str) -> Result<PathBuf, String> {
 		.join(FIXTURES)
 		.join(format!("{name}.sql"));
 	let sql = std::fs::read_to_string(&source).map_err(|e| format!("{}: {e}", source.display()))?;
-	// Beside the file fixtures (`tern-fixtures`), at a path the header can
-	// show the same in every run.
-	let dir = std::env::temp_dir().join("tern-fixtures").join("sqlite");
+	// The session's own folder: no other run builds or opens these, and the
+	// header shows the same path in every one.
+	let dir = crate::session::scratch_dir().join("sqlite");
 	std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 	let path = dir.join(format!("{name}.db"));
 	let _ = std::fs::remove_file(&path);

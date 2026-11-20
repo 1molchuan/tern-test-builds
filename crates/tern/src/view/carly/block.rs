@@ -319,7 +319,7 @@ pub fn sync(app: &mut Tern) {
 		}
 	}
 	let around = around(app);
-	let now = Zoned::now();
+	let now = stencil_time::clock::zoned();
 	let Tern { ui, stage, carly, .. } = app;
 	for view in stage.carly_views() {
 		sync_view(ui, view, carly, &around, &now);
@@ -816,7 +816,7 @@ fn toggle(app: &mut Tern, id: u64, what: Fold) {
 /// The field changed: its button follows.
 pub(super) fn refresh(app: &mut Tern, id: u64) {
 	let around = around(app);
-	let now = Zoned::now();
+	let now = stencil_time::clock::zoned();
 	let Tern { ui, stage, carly, .. } = app;
 	if let Some(view) = stage.carly_mut(id) {
 		sync_view(ui, view, carly, &around, &now);

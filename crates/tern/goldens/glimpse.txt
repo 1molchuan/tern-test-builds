@@ -10,9 +10,11 @@ ready
 files expand src src/view
 files wait
 click ".ft-row[data-name='lib.rs']"
-wait 400
+file wait
+wait 300
 shot glimpse
 key ArrowDown
+file wait
 wait 300
 shot glimpse-follow
 click 300 700

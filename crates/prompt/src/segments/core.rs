@@ -635,7 +635,13 @@ pub(crate) static TIME: Core = Core {
 	title:   "Time",
 	about:   "The time of day, updated every second.",
 	watch:   Watch { every: Some(Duration::from_secs(1)), prompt: true, ..Watch::NONE },
-	compute: |_| Out::Core(CoreFact::Time(jiff::Zoned::now().strftime("%H:%M:%S").to_string())),
+	compute: |_| {
+		Out::Core(CoreFact::Time(
+			stencil_time::clock::zoned()
+				.strftime("%H:%M:%S")
+				.to_string(),
+		))
+	},
 	sample:  || Out::Core(CoreFact::Time(String::from("09:41:00"))),
 };
 

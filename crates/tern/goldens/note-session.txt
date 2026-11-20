@@ -3,14 +3,17 @@
 ready
 palette "Session note"
 key Enter
+file wait loaded
 wait 300
 type "# Shared plan"
 key Enter
 type "Ship the notes"
 wait 1500
+file wait saved
 tab new
 wait 300
 palette "Session note"
 key Enter
+file wait loaded
 wait 600
 shot note-session

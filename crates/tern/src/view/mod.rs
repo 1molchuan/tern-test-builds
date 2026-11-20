@@ -713,6 +713,10 @@ pub struct Tern {
 	/// characters its own lack ([`crate::web::fonts`]).
 	#[cfg(target_arch = "wasm32")]
 	pub web_fonts:      crate::web::fonts::Fonts,
+	/// The session's private home ([`Session::private_home`]). The last field:
+	/// it goes after everything above ended its programs.
+	#[cfg(unix)]
+	_home:              Option<Arc<stencil_login::home::Home>>,
 }
 
 impl Tern {
@@ -740,6 +744,8 @@ impl Tern {
 		// with the first melt.
 		melt::filter();
 		let git = git::Git::default();
+		#[cfg(unix)]
+		let home = session.private_home();
 		let mut app = Self {
 			ui,
 			session,
@@ -885,6 +891,8 @@ impl Tern {
 			plugin_sheets: plugins::Sheets::default(),
 			#[cfg(target_arch = "wasm32")]
 			web_fonts: crate::web::fonts::Fonts::default(),
+			#[cfg(unix)]
+			_home: home,
 		};
 		#[cfg(not(target_arch = "wasm32"))]
 		app.session.enable_open_routes();

@@ -10,10 +10,9 @@ use std::{
 	io::Write,
 	path::{Path, PathBuf},
 	str::FromStr,
-	time::{Duration, Instant},
+	time::Duration,
 };
 
-use parking_lot::Mutex;
 use serde_json::{Value, json};
 use stencil_code::{CodeHost, CodeMut, MenuContext, Mode};
 use stencil_editor::{EditorHost, EditorMut, HexMut, Load, Zoom};
@@ -30,12 +29,13 @@ use crate::{session::Pane, settings::AutoSave};
 
 /// Settle after a command (ms).
 const SETTLED_MS: f64 = 350.0;
-/// How long a change on disk gets to reach the block (real time).
-const DISK_WAIT: Duration = Duration::from_millis(1500);
 /// Where the committed fixtures live, under the crate.
 pub(super) const FIXTURES: &str = "goldens/fixtures/files";
-/// When a disk change's wait ends ([`File::Disk`], [`File::DeleteOnDisk`]).
-static UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
+/// Where the committed fixtures of every kind live, under the crate.
+const ALL_FIXTURES: &str = "goldens/fixtures";
+/// When the copies of committed fixtures say they were modified (2026-01-01
+/// 00:00 UTC), however long ago the checkout wrote the originals.
+const FIXTURE_MTIME: Duration = Duration::from_hours(490_896);
 
 /// A `file` world command.
 #[derive(Clone, Debug, PartialEq, Eq, Grammar)]
@@ -43,7 +43,10 @@ pub enum File {
 	/// Opens a file, at a 1-based line and column when one is given.
 	///
 	/// A relative path names a committed fixture in `goldens/fixtures/files`
-	/// when one has that name, else resolves like other fixtures.
+	/// when one has that name, else resolves like other fixtures. A file of
+	/// the crate opens as its copy in the session's scratch directory
+	/// (`~/tmp/fixtures/<path below goldens/fixtures>` headless, its folder
+	/// copied whole): outside any repository, the same path in every run.
 	#[op("file open {path} [{how}] [{at}] [nowait]")]
 	Open {
 		/// The file.
@@ -57,7 +60,8 @@ pub enum File {
 	},
 	/// Opens a fresh copy of a committed fixture.
 	///
-	/// The copy lives in a fresh temp directory, so goldens that edit, save or
+	/// The copy lives in a fresh directory of the session's scratch directory
+	/// (`~/tmp/tern-scratch/<name>` headless), so goldens that edit, save or
 	/// change the file on disk never touch the committed fixture.
 	#[op("file scratch {name} [{how}] [nowait]")]
 	Scratch {
@@ -68,9 +72,9 @@ pub enum File {
 		/// Don't wait for the load.
 		nowait: bool,
 	},
-	/// Generates a fixture into the temp directory and opens it.
+	/// Generates a fixture into the session's scratch directory and opens it.
 	///
-	/// Large ones are cached across runs.
+	/// Large ones are made once per session.
 	#[op("file fixture {fixture} [{how}] [nowait]")]
 	Fixture {
 		/// What to generate.
@@ -151,8 +155,8 @@ pub enum File {
 	/// and the diff landed.
 	#[op("file change {n} {act}")]
 	Change(usize, ChangeAct),
-	/// Waits until every file block of the tab loaded and highlighted, and
-	/// its git changes are current.
+	/// Waits until every file block of the tab (its glimpse included)
+	/// loaded and highlighted, and its git changes are current.
 	#[op("file wait")]
 	Wait,
 	/// Runs one frame once every file block of the tab loaded, highlighted
@@ -167,6 +171,21 @@ pub enum File {
 	/// The hub answers on its own thread, in real time.
 	#[op("file wait saved")]
 	Saved,
+	/// Waits until the open peek (a Files pane row's hover card included)
+	/// loaded and highlighted its file.
+	///
+	/// The file is read in real time, after the card shows.
+	#[op("file wait peek")]
+	PeekLoaded,
+	/// Holds every file load after its first chunk: `file open`, `file
+	/// fixture` and `file wait` settle there, the block mid-load.
+	///
+	/// The progress is the same in every run, however fast the disk reads.
+	#[op("file hold")]
+	Hold,
+	/// Lets held loads go on; settles once the blocks did.
+	#[op("file release")]
+	Release,
 	/// Turns auto-save off (only ⌘S saves), as the preferences do.
 	#[op("file autosave off")]
 	AutoSaveOff,
@@ -545,7 +564,8 @@ impl File {
 		let loaded = Settle::Await { on: settled, then: SETTLED_MS };
 		match self {
 			Self::Open { path, how, at, nowait } => {
-				open(app, path.0.path(), *how, *at)?;
+				let staged = staged(path.0.path()).map_err(|e| fail(format!("{path}: {e}")))?;
+				open(app, &staged, *how, *at)?;
 				return Ok(if *nowait { Settle::NONE } else { loaded });
 			},
 			Self::Scratch { name, how, nowait } => {
@@ -560,15 +580,29 @@ impl File {
 			},
 			// Nothing to wait for passes vacuously: a golden whose block never
 			// opened must fail here, not shoot the wrong screen.
-			Self::Wait | Self::Loaded if blocks(app).is_empty() => {
+			Self::Wait | Self::Loaded if waited(app).is_empty() => {
 				return Err(fail(String::from("file wait: no file block in the current tab")));
 			},
 			Self::Wait => return Ok(loaded),
 			Self::Loaded => return Ok(Settle::Until { done: all_loaded, then: 0.0 }),
 			Self::Saved => return Ok(Settle::Await { on: saves, then: SETTLED_MS }),
+			Self::PeekLoaded if !super::quicklook::is_open(app) => {
+				return Err(fail(String::from("file wait peek: no peek is open")));
+			},
+			Self::PeekLoaded => {
+				return Ok(Settle::Until { done: super::quicklook::settled, then: SETTLED_MS });
+			},
 			Self::AutoSaveOff => return Ok(auto_save(app, AutoSave::Off)),
 			Self::AutoSaveFocus => return Ok(auto_save(app, AutoSave::OnFocusChange)),
 			Self::AutoSaveAfter(ms) => return Ok(auto_save(app, AutoSave::AfterDelay(*ms))),
+			Self::Hold => {
+				file::hold_loads(app, true);
+				return Ok(Settle::NONE);
+			},
+			Self::Release => {
+				file::hold_loads(app, false);
+				return Ok(loaded);
+			},
 			_ => {},
 		}
 		let id = target(app).ok_or_else(|| fail(String::from("no file block")))?;
@@ -736,12 +770,24 @@ impl File {
 			| Self::Wait
 			| Self::Loaded
 			| Self::Saved
+			| Self::PeekLoaded
+			| Self::Hold
+			| Self::Release
 			| Self::AutoSaveOff
 			| Self::AutoSaveFocus
 			| Self::AutoSaveAfter(_) => {},
 		}
 		app.render();
-		Ok(Settle::After(SETTLED_MS))
+		// A new view, a menu's action (wrap), a jump or a search sets off
+		// background work (highlighting, wrap measurement, the match count)
+		// the shot must not outrun.
+		let working =
+			matches!(self, Self::Mode(_) | Self::Goto(_) | Self::Choose(_) | Self::Find { .. });
+		Ok(if working {
+			loaded
+		} else {
+			Settle::After(SETTLED_MS)
+		})
 	}
 }
 
@@ -810,12 +856,28 @@ fn blocks(app: &Tern) -> Vec<(u64, u64)> {
 	})
 }
 
+/// The file blocks the waits wait for: the current tab's, and its glimpse
+/// when that shows a file (a glimpse is over the tab, not one of its
+/// leaves).
+fn waited(app: &Tern) -> Vec<u64> {
+	let s = &app.session;
+	let glimpse = s
+		.glimpse()
+		.map(|g| g.pane)
+		.filter(|&id| s.pane(id).and_then(Pane::file).is_some());
+	blocks(app)
+		.into_iter()
+		.map(|(id, _)| id)
+		.chain(glimpse)
+		.collect()
+}
+
 /// What the file blocks of the current tab still wait for to load and
 /// highlight: background work, or the app's clock while every unsettled
 /// block waits on a debounce after edits ([`file::clock_due`]).
 fn settled(app: &Tern) -> Awaiting {
 	let mut awaiting = Awaiting::Nothing;
-	for (id, _) in blocks(app) {
+	for id in waited(app) {
 		if file::settled(app, id) {
 			continue;
 		}
@@ -839,7 +901,7 @@ fn saves(app: &Tern) -> Awaiting {
 
 /// Whether every file block of the current tab loaded (or failed).
 fn all_loaded(app: &Tern) -> bool {
-	blocks(app).iter().all(|&(id, _)| {
+	waited(app).into_iter().all(|id| {
 		file::load(app, id).is_some_and(|l| !matches!(l, Load::Opening | Load::Loading { .. }))
 	})
 }
@@ -853,27 +915,34 @@ fn path_of(app: &Tern, id: u64) -> Result<PathBuf, CommandError> {
 		.ok_or_else(|| CommandError::Failed(String::from("no file block")))
 }
 
-/// Waits (real time) for a change on disk to reach the block.
-pub(super) fn disk_wait() -> Settle<Tern> {
-	*UNTIL.lock() = Some(Instant::now() + DISK_WAIT);
-	Settle::Until { done: disk_done, then: SETTLED_MS }
+/// Waits (real time) for a change on disk to reach the blocks
+/// ([`file::disk_caught_up`]), then for them to settle.
+fn disk_wait() -> Settle<Tern> {
+	Settle::Await { on: disk_done, then: SETTLED_MS }
 }
 
-/// Whether the disk change's wait ended.
-fn disk_done(_app: &Tern) -> bool {
-	UNTIL.lock().is_none_or(|t| Instant::now() >= t)
+/// What a change on disk still waits for: the file hub to hear of it, then
+/// what [`settled`] waits for.
+fn disk_done(app: &Tern) -> Awaiting {
+	if file::disk_caught_up(app) {
+		settled(app)
+	} else {
+		Awaiting::Work
+	}
 }
 
-/// The temp directory fixtures are generated into.
+/// Directory `sub` of the session's scratch directory
+/// ([`crate::session::scratch_dir`]: its own, the same path in every run),
+/// where fixtures are generated.
 fn temp(sub: &str) -> std::io::Result<PathBuf> {
-	let dir = std::env::temp_dir().join(sub);
+	let dir = crate::session::scratch_dir().join(sub);
 	std::fs::create_dir_all(&dir)?;
 	Ok(dir)
 }
 
-/// A fresh directory for this process under `tern-scratch` (emptied).
+/// A fresh directory `tern-scratch/<name>` of the session (emptied).
 fn fresh(name: &str) -> std::io::Result<PathBuf> {
-	let dir = temp("tern-scratch")?.join(format!("{}-{name}", std::process::id()));
+	let dir = temp("tern-scratch")?.join(name);
 	if dir.exists() {
 		let _ = make_writable(&dir);
 		std::fs::remove_dir_all(&dir)?;
@@ -903,8 +972,59 @@ fn make_writable(dir: &Path) -> std::io::Result<()> {
 fn scratch(name: &str) -> std::io::Result<PathBuf> {
 	let from = stencil_harness::fixture_root!()?.join(FIXTURES).join(name);
 	let to = fresh(name)?.join(name);
-	std::fs::copy(&from, &to)?;
+	copy_dated(&from, &to)?;
 	Ok(to)
+}
+
+/// What `file open` opens for `path`: a file of the crate is copied into the
+/// session's scratch directory first and the copy opens, so a shot shows
+/// `~/tmp/fixtures/…`, never where the checkout lies or what its git
+/// status says. The copy keeps the path below the crate's committed
+/// fixtures (else below the crate), and a fixtures folder is copied whole
+/// the first time one of its files opens: a model's materials, a note's
+/// images and the files a text links to come along. Paths outside the crate
+/// open as given.
+pub(super) fn staged(path: &Path) -> std::io::Result<PathBuf> {
+	let Ok(root) = stencil_harness::fixture_root!() else {
+		return Ok(path.to_path_buf());
+	};
+	let absolute = std::path::absolute(path)?;
+	let Ok(in_crate) = absolute.strip_prefix(&root) else {
+		return Ok(path.to_path_buf());
+	};
+	let (base, rel, whole) = match in_crate.strip_prefix(ALL_FIXTURES) {
+		Ok(rel) => (root.join(ALL_FIXTURES), rel, true),
+		Err(_) => (root, in_crate, false),
+	};
+	let copies = temp("fixtures")?;
+	let unit = match rel.components().next() {
+		Some(top) if whole => Path::new(top.as_os_str()),
+		_ => rel,
+	};
+	let (from, into) = (base.join(unit), copies.join(unit));
+	if from.exists() && !into.exists() {
+		copy_dated(&from, &into)?;
+	}
+	Ok(copies.join(rel))
+}
+
+/// Copies file or folder `from` to `to` (folders whole), every file dated
+/// [`FIXTURE_MTIME`]: the file card's Modified reads the same on every
+/// machine.
+fn copy_dated(from: &Path, to: &Path) -> std::io::Result<()> {
+	if from.is_dir() {
+		std::fs::create_dir_all(to)?;
+		for entry in std::fs::read_dir(from)? {
+			let entry = entry?;
+			copy_dated(&entry.path(), &to.join(entry.file_name()))?;
+		}
+		return Ok(());
+	}
+	if let Some(parent) = to.parent() {
+		std::fs::create_dir_all(parent)?;
+	}
+	std::fs::copy(from, to)?;
+	std::fs::File::open(to)?.set_modified(std::time::UNIX_EPOCH + FIXTURE_MTIME)
 }
 
 /// Generates `fixture`; returns the file to open.
@@ -1027,6 +1147,9 @@ fn committed(
 				"commit.gpgsign=false",
 			])
 			.args(args)
+			// The commit's dates, so its hash and age, the same in every run.
+			.env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
+			.env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
 			.current_dir(&dir)
 			.stdout(std::process::Stdio::null())
 			.stderr(std::process::Stdio::null())
@@ -1034,7 +1157,7 @@ fn committed(
 			.success();
 		ok.ok_or_else(|| std::io::Error::other(format!("git {}", args.join(" "))))
 	};
-	git(&["init", "-q"])?;
+	git(&["init", "-q", "-b", "main"])?;
 	git(&["add", "."])?;
 	git(&["commit", "-q", "-m", "fixture"])?;
 	let text = std::fs::read_to_string(&path)?;
@@ -1044,8 +1167,8 @@ fn committed(
 	Ok(path)
 }
 
-/// `tern-fixtures/<file>` in the temp directory, written by `write` unless
-/// it is there already.
+/// `tern-fixtures/<file>` in the session's scratch directory, written by
+/// `write` unless it is there already.
 fn cached(
 	file: &str,
 	write: fn(&mut dyn Write) -> std::io::Result<()>,

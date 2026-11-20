@@ -80,10 +80,13 @@ impl Place {
 			return Self { label, path, icon: Icon::Tree };
 		}
 		let in_home = |root: &str| dir.strip_prefix(home).ok()?.strip_prefix(root).ok();
-		let scratch = SCRATCH
-			.iter()
-			.find_map(|root| dir.strip_prefix(root).ok())
-			.or_else(|| in_home("tmp"));
+		// What lies in the home is placed by the home, also when the home
+		// itself lies under a temporary directory (a headless session's).
+		let scratch = if dir.starts_with(home) {
+			in_home("tmp")
+		} else {
+			SCRATCH.iter().find_map(|root| dir.strip_prefix(root).ok())
+		};
 		if let Some(rest) = scratch {
 			let label = below(rest).unwrap_or_else(|| path.clone());
 			return Self { label, path, icon: Icon::Trash };

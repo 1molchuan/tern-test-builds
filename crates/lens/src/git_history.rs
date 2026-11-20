@@ -1230,10 +1230,10 @@ fn when(date: &str, now: i64) -> String {
 	}
 }
 
-/// Seconds since the Unix epoch now (jiff's clock, which the web build reads
-/// from the browser).
+/// Seconds since the Unix epoch now ([`stencil_time::clock::now`]: pinned in
+/// headless runs; the web build's jiff reads the browser's clock).
 fn now() -> i64 {
-	jiff::Timestamp::now().as_second()
+	stencil_time::clock::now().as_second()
 }
 
 /// Seconds since the Unix epoch of a date as git prints it (default `Wed Sep 30

@@ -36,10 +36,11 @@ pub enum Script {
 	/// Opens a fresh copy of a board fixture beside the focused pane.
 	///
 	/// Fixture `NAME` is `goldens/fixtures/board/NAME.md`, copied into the
-	/// temp folder as `tern-fixtures/board/NAME/TODO.md`.
+	/// session's scratch directory as `board/NAME/TODO.md`.
 	#[op("board fixture {name}")]
 	Fixture(String),
-	/// Opens a board block on an empty temp folder (no task file yet).
+	/// Opens a board block on an empty folder in the session's scratch
+	/// directory, `board/new` (no task file yet).
 	#[op("board new")]
 	New,
 	/// Opens a board block on a file beside the focused pane.
@@ -174,10 +175,7 @@ impl Script {
 		let opened = match self {
 			Self::Fixture(name) => Some(fixture(name).map_err(CommandError::Failed)?),
 			Self::New => {
-				let dir = std::env::temp_dir()
-					.join("tern-fixtures")
-					.join("board")
-					.join("new");
+				let dir = crate::session::scratch_dir().join("board").join("new");
 				// A project without a task file.
 				let _ = std::fs::remove_dir_all(&dir);
 				std::fs::create_dir_all(&dir).map_err(|e| CommandError::Failed(e.to_string()))?;
@@ -341,16 +339,14 @@ fn caught_up(app: &Tern) -> bool {
 }
 
 /// Copies fixture `name` (`goldens/fixtures/board/NAME.md`) to a fresh
-/// `NAME/TODO.md` under the temp folder.
+/// `board/NAME/TODO.md` in the session's scratch directory
+/// ([`crate::session::scratch_dir`]).
 fn fixture(name: &str) -> Result<PathBuf, String> {
 	let source = stencil_harness::fixture_root!()
 		.map_err(|e| e.to_string())?
 		.join(FIXTURES)
 		.join(format!("{name}.md"));
-	let dir = std::env::temp_dir()
-		.join("tern-fixtures")
-		.join("board")
-		.join(name);
+	let dir = crate::session::scratch_dir().join("board").join(name);
 	let _ = std::fs::remove_dir_all(&dir);
 	std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 	let path = dir.join(super::NEW_FILES[0]);

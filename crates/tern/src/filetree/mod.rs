@@ -388,6 +388,9 @@ pub struct Files {
 	pub hold:           bool,
 	/// Polling instead of watching (automation: the "Not live" state).
 	pub polling:        bool,
+	/// Paths below the shown root changed on disk, with whether they are
+	/// there now (automation: what the tree waits to show).
+	pub expect:         Vec<(Vec<u8>, bool)>,
 	/// The tab chosen (kept in `files.json`; read when the pane first
 	/// shows, [`restore_tab`]).
 	pub tab:            FilesTab,

@@ -306,13 +306,12 @@ impl Store {
 		self.dirty.map(|at| at + FLUSH_AFTER)
 	}
 
-	/// The headless trash sandbox (a directory in the temp dir, made once).
+	/// The headless trash sandbox: `tern-trash` in the session's scratch
+	/// directory ([`crate::session::scratch_dir`]), chosen once.
 	pub fn sandbox(&mut self) -> PathBuf {
 		self
 			.sandbox
-			.get_or_insert_with(|| {
-				std::env::temp_dir().join(format!("tern-files-{}", std::process::id()))
-			})
+			.get_or_insert_with(|| crate::session::scratch_dir().join("tern-trash"))
 			.clone()
 	}
 }

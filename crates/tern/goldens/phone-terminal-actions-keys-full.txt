@@ -5,11 +5,15 @@ size 390 844 3
 phone
 home-indicator 34
 ready
-run "less /etc/hosts"
+run "printf '127.0.0.1\\tlocalhost\\n255.255.255.255\\tbroadcasthost\\n' > \"$TMPDIR/hosts\" && clear"
+run "(cd \"$TMPDIR\" && less hosts)"
 expect "localhost"
 touch down 1 200 600
 touch up 1 200 600
 home-indicator 0
 size 390 508 3
+# less redraws for the new size: its prompt and first line again.
+expect "(END)"
+expect "localhost"
 wait 600
 shot phone-terminal-actions-keys-full

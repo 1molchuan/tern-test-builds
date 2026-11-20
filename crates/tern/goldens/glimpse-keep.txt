@@ -16,4 +16,5 @@ key Escape
 wait 200
 click ".tn-pane.glimpse .tn-gl"
 wait 500
+ready
 shot glimpse-kept

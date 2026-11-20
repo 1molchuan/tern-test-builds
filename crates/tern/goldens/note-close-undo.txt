@@ -3,6 +3,7 @@
 # typed right before the close.
 ready
 key Alt+Meta+n
+file wait loaded
 wait 300
 type "# Groceries"
 key Enter
@@ -11,5 +12,6 @@ key Meta+w
 wait 300
 shot note-close-undo-toast
 key Meta+z
+file wait loaded
 wait 300
 shot note-close-undo

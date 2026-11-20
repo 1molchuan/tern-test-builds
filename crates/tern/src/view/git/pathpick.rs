@@ -304,7 +304,7 @@ fn fill(app: &mut Tern, picker: &mut Picker) {
 		render(app, picker, &prefix, || String::from("Listing…"));
 		return;
 	}
-	let home = stencil_sys::user::home();
+	let home = Some(crate::session::home_dir());
 	picker.entries = completions(&text, picker.kind, home.as_deref());
 	picker.pending = None;
 	let dir_path = expand(&dir, home.as_deref());

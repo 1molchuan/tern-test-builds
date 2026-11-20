@@ -56,7 +56,7 @@ impl Script {
 				}
 			},
 			Self::Fixture => {
-				app.widgets.feeds.fixture(stencil_ui::clock::now());
+				app.widgets.feeds.fixture(stencil_time::clock::now());
 			},
 			Self::Look(look) => app.session.set_widget_look(*look),
 			Self::Card(None) => super::cards::close(app),

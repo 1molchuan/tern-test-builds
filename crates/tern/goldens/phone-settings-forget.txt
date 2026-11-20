@@ -21,5 +21,6 @@ click ".tn-hc [data-key=confirm]"
 wait 700
 shot phone-settings-forget-undo
 click ".ps-undo button"
+remote wait
 wait 700
 shot phone-settings-forget-restored

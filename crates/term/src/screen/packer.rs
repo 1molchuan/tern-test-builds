@@ -259,9 +259,14 @@ pub(super) fn settle() {
 }
 
 /// Hands `lines` to a job on the user pool; gives them back when
-/// [`BACKLOG`] pages wait for it already.
+/// [`BACKLOG`] pages wait for it already, or while the clock is pinned (a
+/// headless run packs every page in place, so what the scrollback holds and
+/// takes at a shot never depends on the pool's pace).
 #[cfg(not(target_arch = "wasm32"))]
 fn send(lines: Vec<Line>) -> Result<Pending, Vec<Line>> {
+	if stencil_time::clock::pinned().is_some() {
+		return Err(lines);
+	}
 	let packer = &*PACKER;
 	if packer.waiting.fetch_add(1, Ordering::Relaxed) >= BACKLOG {
 		packer.waiting.fetch_sub(1, Ordering::Relaxed);

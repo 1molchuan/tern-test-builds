@@ -2,7 +2,7 @@
 # and the pointer is a hand (a path that does not exist gets nothing); ⌘-click opens the file in a
 # block beside, caret at 120:4. Paths resolve against the pane's directory (OSC 7): the fixtures'.
 ready
-run "cd '{fixtures}' && clear && printf \"  --> sample.rs:120:4\\nsee gone.rs:3 (no such file: not linked)\\n\""
+run "cd \"{fixtures}\" && clear && printf \"  --> sample.rs:120:4\\nsee gone.rs:3 (no such file: not linked)\\n\""
 ready
 expect "gone.rs:3"
 move 120 58

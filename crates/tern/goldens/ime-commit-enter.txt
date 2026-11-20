@@ -16,4 +16,5 @@ preedit "요"
 commit "요" Enter
 expect "M-lM-^ZM-^T^[[13u"
 expect "done"
+finished
 shot ime-commit-enter

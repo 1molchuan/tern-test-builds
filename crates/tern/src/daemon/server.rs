@@ -3750,7 +3750,7 @@ impl Daemon {
 				let results = targets
 					.into_iter()
 					.map(|(pid, name)| {
-						let refusal = stencil_sys::process::signal(pid, signal)
+						let refusal = stencil_procs::signal(pid, signal)
 							.err()
 							.map(|error| Refusal::from(&error));
 						(pid, name, refusal)

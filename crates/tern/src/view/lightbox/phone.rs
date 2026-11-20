@@ -510,7 +510,7 @@ fn share(app: &mut Tern) {
 	let format = lb.view.as_ref().map_or("", |v| v.facts().format);
 	let file = share_name(&title, format);
 	let bytes = Arc::clone(&shot.bytes);
-	let path = std::env::temp_dir().join("tern-share").join(file);
+	let path = crate::session::scratch_dir().join("tern-share").join(file);
 	let anchor = app.ui.rect(button);
 	let handle = work::spawn(Keep { path, bytes }, waker);
 	if let Some(ch) = app.lightbox.open.as_mut().and_then(|lb| lb.phone.as_mut()) {

@@ -388,7 +388,7 @@ fn view(
 /// The zone times show in: UTC under the harness's pinned clock (shots
 /// match everywhere), else the system's.
 fn zone() -> jiff::tz::TimeZone {
-	if stencil_ui::clock::pinned().is_some() {
+	if stencil_time::clock::pinned().is_some() {
 		jiff::tz::TimeZone::UTC
 	} else {
 		jiff::tz::TimeZone::system()

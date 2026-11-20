@@ -23,6 +23,7 @@ stencil-kit.workspace = true
 stencil-markdown-view.workspace = true
 stencil-mesh.workspace = true
 stencil-thread.workspace = true
+stencil-time.workspace = true
 stencil-ui.workspace = true
 tracing.workspace = true
 

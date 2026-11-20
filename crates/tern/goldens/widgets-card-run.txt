@@ -13,7 +13,7 @@ run "git status -sb"
 run "sleep 9"
 wait 300
 key Control+c
-wait 300
+finished
 run "ls -G"
 run "make test"
 widgets card run
@@ -23,7 +23,7 @@ run "sleep 30"
 wait 2300
 shot widgets-card-run-running
 key Control+c
-wait 300
+finished
 run "printf 'ok\n'"
 wait 600
 shot widgets-card-run-ok

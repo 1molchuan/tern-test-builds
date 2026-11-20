@@ -381,7 +381,7 @@ pub fn text(kind: &str, value: &Value, chars: usize) -> String {
 			}
 		},
 		"file" => {
-			let _ = writeln!(out, "File: {} ({})", string(value, "path"), string(value, "mode"));
+			let _ = writeln!(out, "File: {} ({})", path(value), string(value, "mode"));
 			let first = value["first"].as_u64().unwrap_or(1);
 			if let Some(lines) = value["lines"].as_array() {
 				for (i, line) in lines.iter().enumerate() {
@@ -426,7 +426,7 @@ pub fn text(kind: &str, value: &Value, chars: usize) -> String {
 			}
 		},
 		"notebook" => {
-			let _ = writeln!(out, "Notebook: {} ({})", string(value, "path"), string(value, "phase"));
+			let _ = writeln!(out, "Notebook: {} ({})", path(value), string(value, "phase"));
 			if let Some(cells) = value["cells"].as_array() {
 				for cell in cells {
 					let _ = writeln!(
@@ -501,7 +501,7 @@ pub fn text(kind: &str, value: &Value, chars: usize) -> String {
 			}
 		},
 		"database" => {
-			let _ = writeln!(out, "Database: {} ({})", string(value, "path"), value["phase"]);
+			let _ = writeln!(out, "Database: {} ({})", path(value), value["phase"]);
 			if let Some(schema) = value["schema"].as_array() {
 				for object in schema {
 					let _ = write!(out, "{}(", string(object, "name"));
@@ -617,6 +617,12 @@ pub fn text(kind: &str, value: &Value, chars: usize) -> String {
 
 fn string<'a>(value: &'a Value, key: &str) -> &'a str {
 	value.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+/// A block's file (`path`), the home directory written `~`
+/// ([`crate::session::display_path`]), as its header shows it.
+fn path(value: &Value) -> String {
+	crate::session::display_path(std::path::Path::new(string(value, "path")))
 }
 
 fn clipped(out: &mut String, value: &Value, key: &str) {

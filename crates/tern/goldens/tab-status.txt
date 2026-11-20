@@ -4,8 +4,8 @@
 # breathes a neutral gray, one waiting on you is --accent; out of sight, a finish is --ok, a
 # failure --bad, the bell --accent. Full-color Deck tiles wear the state as a pip instead. A tab's
 # color label ends its row. Tiles (text tabs), rail (Deck icons) and the vertical list.
-layout tiles
 ready
+layout tiles
 split right
 feed "goldens/fixtures/prompt-native.txt"
 alert bell

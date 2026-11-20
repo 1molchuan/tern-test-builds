@@ -3,6 +3,7 @@
 # hub saves it by itself (no dirty dot).
 ready
 key Alt+Meta+n
+file wait loaded
 wait 300
 shot note-new-empty
 type "# Groceries"

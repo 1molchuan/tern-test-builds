@@ -3867,6 +3867,16 @@ impl Client {
 		}
 	}
 
+	/// Stops the daemon as a stop signal would ([`Request::Stop`]: its
+	/// programs end, its state stays for the next one) and waits up to
+	/// `within` for it to let go of `socket`, the one it serves. Whether it
+	/// did. A daemon heeds only a local window's.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn stop(&self, socket: &Path, within: Duration) -> bool {
+		self.shared.send(&Request::Stop);
+		gone_within(socket, within)
+	}
+
 	/// Whether the daemon told this client to quit ([`Reply::Quit`]) or a
 	/// local connection to it ended: a tray exits on either. The wake
 	/// ([`Client::set_wake`]) fires as it turns true, and a summary feed

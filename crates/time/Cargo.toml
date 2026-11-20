@@ -1,10 +1,14 @@
 [package]
 name = "stencil-time"
-description = "Relative time and elapsed duration formatting shared by Stencil applications."
+description = "The pinnable wall clock, relative time and elapsed duration formatting shared by Stencil applications."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 authors.workspace = true
+
+[dependencies]
+jiff.workspace = true
+web-time.workspace = true
 
 [lints]
 workspace = true

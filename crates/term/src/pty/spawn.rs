@@ -42,8 +42,12 @@ use std::{
 };
 #[cfg(not(target_os = "linux"))]
 use std::{io::Read as _, os::fd::RawFd};
+#[cfg(target_os = "macos")]
+use std::{sync::Arc, time::Duration};
 
 use libc::c_char;
+#[cfg(target_os = "macos")]
+use parking_lot::Mutex;
 
 use super::TermError;
 
@@ -74,7 +78,8 @@ pub(crate) struct Started {
 	pub pid:    libc::pid_t,
 }
 
-/// Opens a pseudoterminal and starts `command` on it.
+/// Opens a pseudoterminal, turns its UTF-8 line editing on and starts
+/// `command` on it.
 ///
 /// # Errors
 /// [`TermError::Open`] when no pseudoterminal opens; [`TermError::Spawn`]
@@ -86,6 +91,7 @@ pub(crate) fn start(command: &Command<'_>) -> Result<Started, TermError> {
 	let failed = |reason: String| TermError::Spawn { program: command.program.to_owned(), reason };
 	let (master, slave) =
 		open(command.cols, command.rows).map_err(|e| TermError::Open(e.to_string()))?;
+	enable_iutf8(&slave);
 	let cwd = directory(command.cwd, command.env);
 	let program = resolve(command.program, &cwd, command.env).map_err(failed)?;
 	let mut plan = Plan::new(command, &program, &cwd, &master, &slave)
@@ -95,9 +101,34 @@ pub(crate) fn start(command: &Command<'_>) -> Result<Started, TermError> {
 	Ok(Started { master: File::from(master), pid })
 }
 
+/// Turns on IUTF8 on the fresh pseudoterminal `slave` so canonical-mode
+/// line editing erases whole UTF-8 characters, not single bytes. Before the
+/// program starts: once it runs, a change through the master on macOS
+/// discards the output it has queued without waking it if it waits for
+/// that output to drain (zsh sets its terminal with `TCSADRAIN` before each
+/// prompt, and would wait for ever, its prompt lost), and a program that
+/// read the settings first puts them back without IUTF8.
+fn enable_iutf8(slave: &OwnedFd) {
+	let mut attrs = std::mem::MaybeUninit::<libc::termios>::uninit();
+	// SAFETY: `slave` is open for the call; `attrs` is a valid pointer to a
+	// `termios` it fills in.
+	if unsafe { libc::tcgetattr(slave.as_raw_fd(), attrs.as_mut_ptr()) } != 0 {
+		tracing::warn!(error = %io::Error::last_os_error(), "cannot read pty termios");
+		return;
+	}
+	// SAFETY: `tcgetattr` returned 0, so it initialized `attrs`.
+	let mut attrs = unsafe { attrs.assume_init() };
+	attrs.c_iflag |= libc::IUTF8;
+	// SAFETY: `slave` is open and `attrs` is an initialized `termios`.
+	if unsafe { libc::tcsetattr(slave.as_raw_fd(), libc::TCSANOW, &raw const attrs) } != 0 {
+		tracing::warn!(error = %io::Error::last_os_error(), "cannot set IUTF8 on the pty");
+	}
+}
+
 /// Opens a pseudoterminal `cols`×`rows` cells large: its master and slave,
 /// both closed on `exec`.
-fn open(cols: u16, rows: u16) -> io::Result<(OwnedFd, OwnedFd)> {
+#[cfg(not(target_os = "macos"))]
+pub(super) fn open(cols: u16, rows: u16) -> io::Result<(OwnedFd, OwnedFd)> {
 	let (mut master, mut slave) = (-1, -1);
 	let mut size = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
 	// SAFETY: the pointers name live locals the call fills in or reads; no
@@ -121,6 +152,177 @@ fn open(cols: u16, rows: u16) -> io::Result<(OwnedFd, OwnedFd)> {
 		stencil_os::fd::set_on_exec(fd, stencil_os::fd::OnExec::Close)?;
 	}
 	Ok((master, slave))
+}
+
+/// How many masters [`open`] opens before it gives up on a healthy one.
+#[cfg(target_os = "macos")]
+const OPEN_ATTEMPTS: usize = 32;
+
+/// How long [`grant`] waits for a grant, which takes microseconds, before
+/// taking it for one the kernel restarts for ever.
+#[cfg(target_os = "macos")]
+const GRANT_DEADLINE: Duration = Duration::from_millis(500);
+
+/// Opens a pseudoterminal `cols`×`rows` cells large: its master and slave,
+/// both closed on `exec`.
+///
+/// `openpty`'s steps, taken one at a time, because macOS's pseudoterminal
+/// allocation races in two ways (XNU's `bsd/kern/tty_ptmx.c`):
+///
+/// - Opens side by side are handed the same free number; the losers are retried
+///   by the kernel ten times, sleeping 60–100 ms from the sixth, then fail with
+///   its internal "redrive the open" code (a negative `errno` no program should
+///   see). Such an open is made again.
+/// - A number is handed out again once its last holder (any process's) has
+///   marked it free, which comes before that holder removes its `/dev/ttysNNN`.
+///   A master opened in between gets no slave node of its own (making it fails,
+///   the name being taken), and granting it (`grantpt`, which `openpty` calls)
+///   is restarted by the kernel for ever, the thread spinning in the call. Its
+///   slave path then names no node, or the released one: granted to its user,
+///   or still root's. Every fresh node is root's until granted, so a master
+///   whose node is missing or someone else's is known before the grant; one
+///   showing a root-owned node is known only by a grant that does not return
+///   ([`grant`]).
+///
+/// An unusable master is set aside (kept open until the end, so the next
+/// open takes another number) and another opened.
+///
+/// # Errors
+/// When no pseudoterminal is free, a step fails for a reason of its own, or
+/// [`OPEN_ATTEMPTS`] masters in a row were unusable.
+#[cfg(target_os = "macos")]
+pub(super) fn open(cols: u16, rows: u16) -> io::Result<(OwnedFd, OwnedFd)> {
+	let size = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
+	let mut unusable: Vec<OwnedFd> = Vec::new();
+	let mut redriven = 0;
+	while unusable.len() + redriven < OPEN_ATTEMPTS {
+		// SAFETY: takes flags only.
+		let master = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY) };
+		if master < 0 {
+			let error = io::Error::last_os_error();
+			if !redrive(&error) {
+				return Err(error);
+			}
+			redriven += 1;
+			std::thread::yield_now();
+			continue;
+		}
+		// SAFETY: `posix_openpt` succeeded: a fresh descriptor nothing else
+		// owns.
+		let master = unsafe { OwnedFd::from_raw_fd(master) };
+		let mut name: [c_char; 128] = [0; 128];
+		// SAFETY: TIOCPTYGNAME writes the slave's path, NUL-terminated, into
+		// the 128 bytes it is given; it only formats the master's number.
+		if unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCPTYGNAME.into(), name.as_mut_ptr()) }
+			!= 0
+		{
+			return Err(io::Error::last_os_error());
+		}
+		let mut node = std::mem::MaybeUninit::<libc::stat>::uninit();
+		// SAFETY: `name` holds a NUL-terminated path and `node` is a valid
+		// pointer to a `stat` the call fills in.
+		if unsafe { libc::lstat(name.as_ptr(), node.as_mut_ptr()) } != 0 {
+			let error = io::Error::last_os_error();
+			if error.kind() != io::ErrorKind::NotFound {
+				return Err(error);
+			}
+			unusable.push(master);
+			continue;
+		}
+		// SAFETY: `lstat` returned 0, so it initialized `node`.
+		if unsafe { node.assume_init() }.st_uid != 0 || !grant(&master)? {
+			unusable.push(master);
+			continue;
+		}
+		// SAFETY: takes the open master alone.
+		if unsafe { libc::unlockpt(master.as_raw_fd()) } != 0 {
+			return Err(io::Error::last_os_error());
+		}
+		// SAFETY: `name` holds a NUL-terminated path.
+		let slave = unsafe { libc::open(name.as_ptr(), libc::O_RDWR | libc::O_NOCTTY) };
+		if slave < 0 {
+			let error = io::Error::last_os_error();
+			if !redrive(&error) {
+				return Err(error);
+			}
+			unusable.push(master);
+			continue;
+		}
+		// SAFETY: `open` succeeded: a fresh descriptor nothing else owns.
+		let slave = unsafe { OwnedFd::from_raw_fd(slave) };
+		// SAFETY: TIOCSWINSZ reads the `winsize` the pointer names, which
+		// outlives the call.
+		if unsafe { libc::ioctl(slave.as_raw_fd(), libc::TIOCSWINSZ, &raw const size) } != 0 {
+			return Err(io::Error::last_os_error());
+		}
+		for fd in [&master, &slave] {
+			stencil_os::fd::set_on_exec(fd, stencil_os::fd::OnExec::Close)?;
+		}
+		if !unusable.is_empty() || redriven > 0 {
+			tracing::debug!(unusable = unusable.len(), redriven, "pty opened past unusable masters");
+		}
+		return Ok((master, slave));
+	}
+	Err(io::Error::other(format!(
+		"no usable pseudoterminal in {OPEN_ATTEMPTS} opens ({} without a slave node of their own or \
+		 a grant that returned, {redriven} the kernel asked to redrive)",
+		unusable.len()
+	)))
+}
+
+/// Grants `master`'s slave to this process's user (`grantpt`): whether it
+/// was granted within [`GRANT_DEADLINE`].
+///
+/// The grant runs on a thread of its own, on a duplicate of `master`. The
+/// kernel restarts the grant of a master without a slave node of its own
+/// by returning to the call's instruction, so each restart looks the
+/// descriptor up again: past the deadline the duplicate's number is made
+/// `/dev/null`'s, the next restart fails, and the thread ends. The
+/// duplicate is closed under a lock, so the number is never another file's
+/// when it is replaced.
+///
+/// # Errors
+/// When the duplicate, `/dev/null` or the thread cannot be had, or the
+/// grant fails for a reason of its own.
+#[cfg(target_os = "macos")]
+fn grant(master: &OwnedFd) -> io::Result<bool> {
+	let null = File::open("/dev/null")?;
+	let duplicate = master.try_clone()?;
+	let fd = duplicate.as_raw_fd();
+	let duplicate = Arc::new(Mutex::new(Some(duplicate)));
+	let held = Arc::clone(&duplicate);
+	let (answer, answered) = flume::bounded(1);
+	stencil_thread::Builder::new("term-pty-grant", stencil_thread::Qos::User).spawn(move || {
+		// SAFETY: `fd` is `held`'s descriptor (or, past the deadline,
+		// `/dev/null`), open until it is taken below.
+		let result = if unsafe { libc::grantpt(fd) } == 0 {
+			Ok(())
+		} else {
+			Err(io::Error::last_os_error())
+		};
+		held.lock().take();
+		let _ = answer.send(result);
+	})?;
+	if let Ok(result) = answered.recv_timeout(GRANT_DEADLINE) {
+		return result.map(|()| true);
+	}
+	if let Some(duplicate) = duplicate.lock().as_ref() {
+		// SAFETY: both descriptors are open: the duplicate stays so while
+		// the lock is held.
+		if unsafe { libc::dup2(null.as_raw_fd(), duplicate.as_raw_fd()) } < 0 {
+			return Err(io::Error::last_os_error());
+		}
+	}
+	tracing::warn!(deadline = ?GRANT_DEADLINE, "pty grant did not return; master set aside");
+	Ok(false)
+}
+
+/// Whether `error` is one of the kernel's internal restart codes (negative,
+/// as `EREDRIVEOPEN`), which opens racing for one pseudoterminal number let
+/// through, or an interrupted call: the call is to be made again.
+#[cfg(target_os = "macos")]
+fn redrive(error: &io::Error) -> bool {
+	error.raw_os_error().is_some_and(|code| code < 0) || error.kind() == io::ErrorKind::Interrupted
 }
 
 /// The directory the program starts in: `cwd`, else the environment's

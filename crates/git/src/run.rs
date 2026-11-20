@@ -103,6 +103,14 @@ pub fn base_command(config: &GitConfig) -> Result<Command, GitError> {
 		.env("GIT_TERMINAL_PROMPT", "0")
 		.env("GIT_OPTIONAL_LOCKS", "0")
 		.stdin(Stdio::null());
+	// A pinned clock (headless runs) dates what git commits, merges and
+	// stashes, so their ids are the same every run.
+	if let Some(at) = stencil_time::clock::pinned() {
+		let date = format!("@{} +0000", at.as_second());
+		command
+			.env("GIT_AUTHOR_DATE", &date)
+			.env("GIT_COMMITTER_DATE", &date);
+	}
 	if let Some(identity) = &config.identity {
 		command
 			.env("GIT_AUTHOR_NAME", &identity.name)

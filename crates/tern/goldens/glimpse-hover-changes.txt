@@ -7,4 +7,6 @@ click ".ft-t[aria-label=Changes]"
 git wait
 hover ".ki-row.ki-file[data-path='src/view/rows.rs'] .ki-name"
 wait 1000
+file wait peek
+wait 300
 shot glimpse-hover-changes

@@ -8,6 +8,8 @@ authors.workspace = true
 
 [dependencies]
 flume.workspace = true
+# `home`: the private home the process entered last.
+parking_lot.workspace = true
 # `console::windowless`: omp starts without a console window on Windows;
 # `path::executable`: the login shell.
 stencil-os.workspace = true

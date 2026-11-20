@@ -3,8 +3,8 @@
 # trailing end later and softer), the new tab's contents drift in from the right as they fade
 # in. `freeze-anims` before the trigger keeps the end-of-motion timers from firing while the
 # shell starts; `motion-at 73` puts the motion 73 ms in (the pill stretched half-way).
-layout studio
 ready
+layout studio
 run "ls -G"
 tab new
 run "git log --oneline -6 --color=always"

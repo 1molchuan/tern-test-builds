@@ -1,4 +1,5 @@
 # Picture in picture in the studio layout's islands density.
+ready
 style islands
 layout studio
 ready

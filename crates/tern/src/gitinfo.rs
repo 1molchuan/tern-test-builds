@@ -20,6 +20,11 @@
 //! A browser tab reads nothing: its panes' directories are on the daemon's
 //! machine, and it has no worker threads.
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::{
+	Arc,
+	atomic::{AtomicU64, Ordering},
+};
 use std::{
 	collections::HashMap,
 	path::{Path, PathBuf},
@@ -175,6 +180,8 @@ pub fn root_of(path: &Path) -> Option<PathBuf> {
 struct Ask {
 	watched: Vec<PathBuf>,
 	stale:   Vec<PathBuf>,
+	/// Its number: asks are numbered from 1 in the order sent.
+	seq:     u64,
 }
 
 /// A directory and what it shows (`None`: not in a git checkout).
@@ -202,6 +209,13 @@ pub struct GitInfo {
 	/// Watched directories to read again, sent with the next watch.
 	#[cfg(not(target_arch = "wasm32"))]
 	stale:   Vec<PathBuf>,
+	/// The number of the last ask sent.
+	#[cfg(not(target_arch = "wasm32"))]
+	sent:    u64,
+	/// The number of the last ask the worker answered (its results sent),
+	/// shared with it.
+	#[cfg(not(target_arch = "wasm32"))]
+	done:    Arc<AtomicU64>,
 }
 
 impl GitInfo {
@@ -214,17 +228,18 @@ impl GitInfo {
 		}
 		let (tx, asks) = flume::unbounded();
 		let (results, rx) = flume::unbounded();
+		let done = Arc::clone(&self.done);
 		let spawned = stencil_thread::Builder::new("tern-git", stencil_thread::Qos::User)
-			.spawn(move || work(&asks, &results, &wake));
+			.spawn(move || work(&asks, &results, &wake, &done));
 		if let Err(error) = spawned {
 			tracing::error!(error = %error, "cannot start git summary worker");
 			return;
 		}
-		if !self.watched.is_empty() {
-			let _ = tx.send(Ask { watched: self.watched.clone(), stale: Vec::new() });
-		}
 		self.tx = Some(tx);
 		self.rx = Some(rx);
+		if !self.watched.is_empty() {
+			self.send(Vec::new());
+		}
 	}
 
 	/// What `dir`'s checkout shows: `None` while unknown or outside one.
@@ -238,6 +253,19 @@ impl GitInfo {
 	/// Whether `dir` has been read (a checkout or not).
 	pub fn has_read(&self, dir: &Path) -> bool {
 		self.known.contains_key(dir)
+	}
+
+	/// Whether `dir` has been read and every read asked since (a
+	/// [`Self::refresh`] mark included) came back and was taken
+	/// ([`Self::poll`]): what `dir` shows is what its checkout holds now.
+	pub fn settled(&self, dir: &Path) -> bool {
+		#[cfg(not(target_arch = "wasm32"))]
+		let pending = !self.stale.is_empty()
+			|| self.done.load(Ordering::Acquire) < self.sent
+			|| self.rx.as_ref().is_some_and(|rx| !rx.is_empty());
+		#[cfg(target_arch = "wasm32")]
+		let pending = false;
+		self.has_read(dir) && !pending
 	}
 
 	/// Names the directories on screen: recent summaries are reused; new,
@@ -254,7 +282,7 @@ impl GitInfo {
 		#[cfg(not(target_arch = "wasm32"))]
 		if moved || !self.stale.is_empty() {
 			let stale = std::mem::take(&mut self.stale);
-			self.send(Ask { watched: self.watched.clone(), stale });
+			self.send(stale);
 		}
 	}
 
@@ -301,11 +329,13 @@ impl GitInfo {
 		}
 	}
 
-	/// Sends `ask` to the worker, when it runs.
+	/// Asks the worker, when it runs, for the watched directories and to
+	/// read `stale` again.
 	#[cfg(not(target_arch = "wasm32"))]
-	fn send(&self, ask: Ask) {
+	fn send(&mut self, stale: Vec<PathBuf>) {
 		if let Some(tx) = &self.tx {
-			let _ = tx.send(ask);
+			self.sent += 1;
+			let _ = tx.send(Ask { watched: self.watched.clone(), stale, seq: self.sent });
 		}
 	}
 
@@ -330,7 +360,7 @@ impl GitInfo {
 /// The worker: reads what is asked for, and the watched directories every
 /// [`POLL`], sending what changed; stops when the view goes.
 #[cfg(not(target_arch = "wasm32"))]
-fn work(asks: &Receiver<Ask>, results: &Sender<Found>, wake: &Wake) {
+fn work(asks: &Receiver<Ask>, results: &Sender<Found>, wake: &Wake, done: &AtomicU64) {
 	let mut reads = Reads::default();
 	let mut next = Instant::now() + POLL;
 	loop {
@@ -350,7 +380,9 @@ fn work(asks: &Receiver<Ask>, results: &Sender<Found>, wake: &Wake) {
 			queued.push(ask);
 		}
 		let mut sent = false;
+		let mut answers = None;
 		for ask in queued {
+			answers = Some(ask.seq);
 			let (fresh, cached) = reads.watch(ask, Instant::now());
 			due.extend(fresh);
 			for found in cached {
@@ -378,6 +410,10 @@ fn work(asks: &Receiver<Ask>, results: &Sender<Found>, wake: &Wake) {
 			sent = true;
 		}
 		reads.prune(Instant::now());
+		// After the results: a reader seeing the number finds them queued.
+		if let Some(seq) = answers {
+			done.store(seq, Ordering::Release);
+		}
 		if sent {
 			wake.wake();
 		}
@@ -421,7 +457,7 @@ mod tests {
 		let a = PathBuf::from("/a");
 		let b = PathBuf::from("/b");
 		let mut reads = Reads::default();
-		let ask = |dir: &PathBuf| Ask { watched: vec![dir.clone()], stale: Vec::new() };
+		let ask = |dir: &PathBuf| Ask { watched: vec![dir.clone()], stale: Vec::new(), seq: 0 };
 		assert_eq!(reads.watch(ask(&a), now).0, vec![a.clone()]);
 		reads.record(a.clone(), None, now);
 		reads.watch(ask(&b), now + Duration::from_secs(1));
@@ -430,7 +466,7 @@ mod tests {
 		assert_eq!(cached, vec![(a.clone(), None)]);
 		reads.watch(ask(&b), now + Duration::from_secs(3));
 		reads.watch(
-			Ask { watched: vec![b.clone()], stale: vec![a.clone()] },
+			Ask { watched: vec![b.clone()], stale: vec![a.clone()], seq: 0 },
 			now + Duration::from_secs(3),
 		);
 		assert_eq!(reads.watch(ask(&a), now + Duration::from_secs(4)).0, vec![a.clone()]);
@@ -463,7 +499,7 @@ mod tests {
 		for i in 0..KEEP + 2 {
 			let dir = PathBuf::from(format!("/{i}"));
 			let at = now + Duration::from_millis(i as u64);
-			reads.watch(Ask { watched: vec![dir.clone()], stale: Vec::new() }, at);
+			reads.watch(Ask { watched: vec![dir.clone()], stale: Vec::new(), seq: 0 }, at);
 			reads.record(dir, None, at);
 			reads.prune(at);
 		}

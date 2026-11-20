@@ -304,6 +304,12 @@ impl CompareView {
 		));
 	}
 
+	/// Whether the hunks shown are the diff of the buffer's text as last
+	/// shown (no diff running on a worker).
+	pub const fn settled(&self) -> bool {
+		self.diff.is_none()
+	}
+
 	/// Pulls a finished diff into the list; whether frames are needed.
 	pub fn tick<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> bool {
 		let Some(diff) = &self.diff else {

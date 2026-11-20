@@ -5,8 +5,8 @@
 # onto that browser's left edge shows the half it takes, and dropped there
 # splits the browser's tab instead of opening one. In every layout that
 # shows +.
-layout tiles
 ready
+layout tiles
 click ".tb-add" right
 wait 500
 hover ".tb-blk[aria-label=Database]"

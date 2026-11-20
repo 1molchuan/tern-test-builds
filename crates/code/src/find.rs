@@ -1241,6 +1241,12 @@ impl CodeView {
 		}
 	}
 
+	/// Whether the find bar is closed or has counted every match of its
+	/// query (the count runs on a worker; scripts wait on it before a shot).
+	pub fn find_counted(&self) -> bool {
+		!self.find.is_open() || self.find.counting.is_none()
+	}
+
 	/// ⌘G / ⇧⌘G: the next or previous match (wrapping) becomes current and
 	/// selected.
 	pub fn find_step<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, back: bool) {

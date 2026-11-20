@@ -554,7 +554,7 @@ fn work(init: Init, requests: &Receiver<Req>, replies: &Sender<Reply>, wake: &Wa
 		let env = envs.lookup(project).map_err(|e| e.to_string())?;
 		let stale = env
 			.as_ref()
-			.is_some_and(|env| envs.stale(env, stencil_ui::clock::now()));
+			.is_some_and(|env| envs.stale(env, stencil_time::clock::now()));
 		Ok(Found { env, stale })
 	};
 	let opened = (|| -> Result<_, String> {
@@ -585,7 +585,7 @@ fn work(init: Init, requests: &Receiver<Req>, replies: &Sender<Reply>, wake: &Wa
 					.save(&project, &init.root, &definition)
 					.map_err(|e| e.to_string())
 					.map(|env| {
-						let stale = envs.stale(&env, stencil_ui::clock::now());
+						let stale = envs.stale(&env, stencil_time::clock::now());
 						Found { env: Some(env), stale }
 					}),
 			),
@@ -1085,7 +1085,7 @@ fn sync(app: &mut Tern) {
 	let not_built = EnvStatus::NotBuilt;
 	let status = env.map_or(&not_built, |e| &e.status);
 	if loaded {
-		let now = stencil_ui::clock::now();
+		let now = stencil_time::clock::now();
 		let text = chip_text(status, env.and_then(|e| e.commit.as_deref()), now);
 		ui.set_text(n.chip_lbl, &text);
 		let title = match (status, env.map(|e| e.version)) {

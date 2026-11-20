@@ -845,21 +845,32 @@ fn answer(app: &mut Tern, answer: Answer) {
 
 /// Types `query` into the open picker (automation): `/`-separated
 /// segments descend like typing `/` after each, the rest is the query.
-pub fn set_query(app: &mut Tern, query: &str) {
-	let browsing = matches!(app.picker.mode, Some(Mode::Browse { .. }));
-	let (dirs, rest) = match query.rsplit_once('/') {
-		Some((dirs, rest)) if browsing => (dirs, rest),
-		_ => ("", query),
-	};
-	for segment in dirs.split('/').filter(|s| !s.is_empty()) {
-		let input = app.picker.input;
-		app.ui.set_input_value(input, segment);
-		query_changed(app);
-		descend(app);
+///
+/// A segment waits for the listing it picks from ([`settled`]; another
+/// host's lands in the background): what is left to type once it landed,
+/// `None` when all of `query` was typed.
+pub fn set_query<'q>(app: &mut Tern, query: &'q str) -> Option<&'q str> {
+	let mut query = query;
+	loop {
+		let browsing = matches!(app.picker.mode, Some(Mode::Browse { .. }));
+		let Some((segment, rest)) = query.split_once('/').filter(|_| browsing) else {
+			break;
+		};
+		if !settled(app) {
+			return Some(query);
+		}
+		if !segment.is_empty() {
+			let input = app.picker.input;
+			app.ui.set_input_value(input, segment);
+			query_changed(app);
+			descend(app);
+		}
+		query = rest;
 	}
 	let input = app.picker.input;
-	app.ui.set_input_value(input, rest);
+	app.ui.set_input_value(input, query);
 	query_changed(app);
+	None
 }
 
 /// The highlighted source row.

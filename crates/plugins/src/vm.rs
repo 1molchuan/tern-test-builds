@@ -185,9 +185,12 @@ pub type Gate = Rc<dyn Fn(Cap) -> mlua::Result<()>>;
 /// Soft preemption and hard interruption budgets for one coroutine slice.
 #[derive(Clone, Copy, Debug)]
 pub struct Slice {
-	/// When the root coroutine should yield.
+	/// When the root coroutine should yield (wall time).
 	pub soft: Duration,
-	/// When even non-yieldable work must fail.
+	/// When even non-yieldable work must fail: Lua time, native calls and
+	/// waits for the CPU left out ([`NATIVE_GAP`]), up to [`WALL_FACTOR`]
+	/// times it of wall time, so a slow native call or a busy machine does
+	/// not fail the chunk.
 	pub hard: Duration,
 }
 
@@ -304,10 +307,13 @@ struct Frame {
 
 /// The active root coroutine's slice deadlines.
 struct Slicing {
-	thread: Thread,
-	soft:   Instant,
-	hard:   Instant,
-	ms:     u128,
+	thread:   Thread,
+	soft:     Instant,
+	/// When its Lua time runs out: [`State::lua_time`] reaching this.
+	lua_end:  Duration,
+	/// When its wall time runs out ([`WALL_FACTOR`] hard budgets).
+	deadline: Instant,
+	ms:       u128,
 }
 
 /// What the VM and the `tern` API's callbacks share.
@@ -477,7 +483,7 @@ impl State {
 			self.lua_time.update(|time| time + gap);
 		}
 		if let Some(slice) = self.slicing.borrow().as_ref() {
-			if self.tripped.get() || now >= slice.hard {
+			if self.tripped.get() || self.lua_time.get() >= slice.lua_end || now >= slice.deadline {
 				self.tripped.set(true);
 				return Err(mlua::Error::runtime(format!(
 					"tern: lua exceeded hard slice budget of {} ms",
@@ -684,11 +690,14 @@ impl Vm {
 	/// budgets.
 	pub fn resume(&self, thread: &Thread, args: MultiValue, slice: Slice) -> Step {
 		let started = Instant::now();
+		// What ran before this slice is not its own.
+		self.state.checked.set(started);
 		*self.state.slicing.borrow_mut() = Some(Slicing {
-			thread: thread.clone(),
-			soft:   started + slice.soft,
-			hard:   started + slice.hard,
-			ms:     slice.hard.as_millis(),
+			thread:   thread.clone(),
+			soft:     started + slice.soft,
+			lua_end:  self.state.lua_time.get() + slice.hard,
+			deadline: started + slice.hard * WALL_FACTOR,
+			ms:       slice.hard.as_millis(),
 		});
 		self.state.preempted.set(false);
 		self.state.tripped.set(false);

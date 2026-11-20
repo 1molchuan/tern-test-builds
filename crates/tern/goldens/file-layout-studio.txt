@@ -1,4 +1,5 @@
 # A terminal and a code block side by side in the studio layout.
+ready
 layout studio
 ready
 file open sample.rs split

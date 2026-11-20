@@ -1,6 +1,6 @@
 //! Repositories headless runs and goldens stage: the default one a headless
-//! git block opens ([`repo`]), the three `git tabs` opens ([`tabs`]) and the
-//! media changes `git open media` compares ([`media`]).
+//! git block opens ([`repo`]) and the media changes `git open media`
+//! compares ([`media`]).
 //!
 //! All are built with a pinned identity, pinned dates and neither the
 //! user's git configuration (hooks, signing, default branch) nor an
@@ -10,16 +10,7 @@
 use std::{
 	path::{Path, PathBuf},
 	process::Command,
-	sync::LazyLock,
-	time::Duration,
 };
-
-/// The directory under the temp dir holding [`repo`]'s builds, one per
-/// process (named by its id).
-const REPO_DIR: &str = "git-fixture";
-
-/// How old an earlier run's build gets before a new run removes it.
-const STALE: Duration = Duration::from_hours(24);
 
 /// Unix time a build's clock starts at (2026-01-05 09:00 UTC).
 const EPOCH: i64 = 1_767_603_600;
@@ -27,7 +18,7 @@ const EPOCH: i64 = 1_767_603_600;
 /// Seconds a build's clock advances per git call.
 const TICK: i64 = 5_400;
 
-/// Author of the [`tabs`] commits.
+/// Author of [`media`]'s commits.
 const TERN: &str = "Tern <tern@localhost>";
 /// An author of [`repo`]'s commits.
 const ADA: &str = "Ada Lovelace <ada@example.com>";
@@ -36,42 +27,27 @@ const GRACE: &str = "Grace Hopper <grace@example.com>";
 /// An author of [`repo`]'s commits.
 const ALAN: &str = "Alan Turing <alan@example.com>";
 
-/// [`repo`]'s root, built on first use.
-static REPO: LazyLock<Result<PathBuf, String>> = LazyLock::new(place);
-
-/// The repository headless git blocks open by default; returns its worktree
-/// root.
+/// The repository headless git blocks open by default, `dir/orbit`; returns
+/// its worktree root.
 ///
-/// `orbit`, a small Rust library (see [`build`]), is built fresh under the
-/// temp dir once per process, so no run sees what another one did to it.
+/// `orbit`, a small Rust library (see [`build`]), is built the first time
+/// it is asked for in `dir` (the session's own scratch directory, so no run
+/// sees what another one did to it); later calls return it as the session
+/// left it.
 ///
 /// # Errors
-/// The build failed (git missing or failing, the temp dir not writable).
-pub fn repo() -> Result<PathBuf, String> {
-	REPO.clone()
-}
-
-/// Builds [`repo`] in this process's directory under [`REPO_DIR`] (removing
-/// earlier runs' [`STALE`] builds); returns its root.
-fn place() -> Result<PathBuf, String> {
-	let parent = std::env::temp_dir().join(REPO_DIR);
-	if let Ok(entries) = std::fs::read_dir(&parent) {
-		for entry in entries.flatten() {
-			let age = entry
-				.metadata()
-				.and_then(|m| m.modified())
-				.ok()
-				.and_then(|t| t.elapsed().ok());
-			if age.is_some_and(|age| age > STALE) {
-				let _ = std::fs::remove_dir_all(entry.path());
-			}
-		}
+/// The build failed (git missing or failing, `dir` not writable).
+pub fn repo(dir: &Path) -> Result<PathBuf, String> {
+	let root = dir.join("orbit");
+	if !root.exists() {
+		build(dir).map_err(|error| {
+			// A partial build would pass for a whole one next time.
+			let _ = std::fs::remove_dir_all(&root);
+			let _ = std::fs::remove_dir_all(dir.join("origin.git"));
+			format!("building the fixture repository: {error}")
+		})?;
 	}
-	let dir = parent.join(std::process::id().to_string());
-	// A build left by an earlier process with the same id.
-	let _ = std::fs::remove_dir_all(&dir);
-	build(&dir).map_err(|error| format!("building the fixture repository: {error}"))?;
-	Ok(dir.join("orbit"))
+	Ok(root)
 }
 
 /// Builds `orbit` in `dir/orbit`, with a bare `dir/origin.git` as its
@@ -126,67 +102,21 @@ fn build(dir: &Path) -> Result<(), String> {
 	b.write("src/palette.rs", PALETTE)
 }
 
-/// Builds `git tabs`'s repositories in `dir`, fresh each time; returns their
-/// roots.
-///
-/// `kv-scratch` has three changed files, `pi` is two commits behind its
-/// upstream (a clone of `pi-origin`, reset back) and `can.ac` is clean.
+/// `git open media`'s repository, `dir/brand-kit`, built the first time it
+/// is asked for in `dir` as [`repo`] is; returns its root, resolved (as git
+/// reports repository roots).
 ///
 /// # Errors
-/// git failed or `dir` is not writable.
-pub fn tabs(dir: &Path) -> Result<Vec<PathBuf>, String> {
-	let _ = std::fs::remove_dir_all(dir);
-	std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-	let repo = |name: &str, files: &[&str], commits: usize| -> Result<Build, String> {
-		let mut b = Build::init(dir.join(name))?;
-		for i in 1..=commits {
-			for file in files {
-				b.write(file, &format!("{file}, take {i}\n"))?;
-			}
-			b.commit(TERN, &format!("Take {i}"))?;
-		}
-		Ok(b)
-	};
-	let changed = ["notes.md", "todo.md", "scratch.rs"];
-	let kv = repo("kv-scratch", &changed, 2)?;
-	for file in changed {
-		kv.write(file, "edited\n")?;
+/// The build failed (git missing or failing, `dir` not writable).
+pub fn media(dir: &Path) -> Result<PathBuf, String> {
+	let root = dir.join("brand-kit");
+	if !root.exists() {
+		build_media(dir).map_err(|error| {
+			let _ = std::fs::remove_dir_all(&root);
+			format!("building the image fixture: {error}")
+		})?;
 	}
-	let origin = repo("pi-origin", &["README.md"], 3)?;
-	git(dir, EPOCH, &["clone", "-q", &origin.root.to_string_lossy(), "pi"])?;
-	let pi = dir.join("pi");
-	git(&pi, EPOCH, &["reset", "-q", "--hard", "HEAD~2"])?;
-	let can = repo("can.ac", &["index.html"], 1)?;
-	Ok(vec![kv.root, pi, can.root])
-}
-
-/// Where [`tabs`] builds its repositories (resolved, as git reports
-/// repository roots).
-pub fn tabs_dir() -> PathBuf {
-	let dir = std::env::temp_dir().join("git-view-tabs");
-	let _ = std::fs::create_dir_all(&dir);
-	dir.canonicalize().unwrap_or(dir)
-}
-
-/// [`media`]'s root, built on first use.
-static MEDIA: LazyLock<Result<PathBuf, String>> = LazyLock::new(|| {
-	let orbit = REPO.clone()?;
-	let dir = orbit
-		.parent()
-		.ok_or("the fixture repository has no parent")?;
-	let root = build_media(dir).map_err(|error| format!("building the image fixture: {error}"))?;
-	// Resolved, as git reports repository roots.
 	Ok(root.canonicalize().unwrap_or(root))
-});
-
-/// `git image`'s repository, `brand-kit`, built once per process beside
-/// [`repo`]'s (so concurrent scenarios share it and none sees another
-/// process's); returns its root, resolved.
-///
-/// # Errors
-/// The build failed (git missing or failing, the temp dir not writable).
-pub fn media() -> Result<PathBuf, String> {
-	MEDIA.clone()
 }
 
 /// Builds [`media`]'s repository in `dir/brand-kit`; returns its root.
@@ -320,11 +250,23 @@ struct Build {
 }
 
 impl Build {
-	/// Creates `root` and an empty repository in it.
+	/// Creates `root` and an empty repository in it, configured with
+	/// [`TERN`]'s identity and signing off: what a scenario commits, merges
+	/// or stashes there works without a user's configuration (a fresh home
+	/// has no identity) and comes out the same whatever it holds.
 	fn init(root: PathBuf) -> Result<Self, String> {
 		std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
 		let mut b = Self { root, at: EPOCH };
 		b.git(&["init", "-q"])?;
+		for (key, value) in [
+			("user.name", "Tern"),
+			("user.email", "tern@localhost"),
+			("commit.gpgsign", "false"),
+			("tag.gpgsign", "false"),
+		] {
+			// Off the build's clock: configuration dates nothing.
+			git(&b.root, b.at, &["config", key, value])?;
+		}
 		Ok(b)
 	}
 

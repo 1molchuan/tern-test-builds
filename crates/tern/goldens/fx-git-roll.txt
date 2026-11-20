@@ -3,10 +3,11 @@
 ready
 pane-headers always
 widgets classic
-run "rm -rf /tmp/tern-fx-git && mkdir -p /tmp/tern-fx-git && cd /tmp/tern-fx-git && git init -q -b main && touch a b c && git add a b && clear"
+run "mkdir -p \"$TMPDIR/tern-fx-git\" && cd \"$TMPDIR/tern-fx-git\" && git init -q -b main && touch a b c && git add a b && clear"
 git-read
 freeze-anims
 run "git add c"
+git-read
 wait 1200
 motion-at 100
 shot fx-git-roll

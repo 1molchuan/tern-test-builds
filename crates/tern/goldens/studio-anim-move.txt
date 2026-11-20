@@ -3,8 +3,8 @@
 # reflows on the way), the one that grows is laid out at its new size and uncovered.
 # `motion-at 26`: half-way along the 250 ms `--out` flight; `wait 8` ticks one frame on the
 # frozen timeline so the grid fits the shrunk box.
-layout studio
 ready
+layout studio
 run "git log --oneline -12 --color=always"
 split right
 run "ls -G"

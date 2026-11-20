@@ -3,7 +3,7 @@
 # a glob stay text). A click on one opens the file in a block beside, caret on its line; paths resolve
 # against the pane's directory (OSC 7): the fixtures'.
 ready
-run "cd '{fixtures}' && clear"
+run "cd \"{fixtures}\" && clear"
 ready
 surface-play "goldens/fixtures/omp-file-links.jsonl"
 wait 300

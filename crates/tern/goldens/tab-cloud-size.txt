@@ -4,8 +4,8 @@
 # (no limits: the Machine size setting, Default). Signed in, the tiles are live; signed out they are
 # disabled with why as their tooltip. Moving the vCPU slider to its end (8) moves the ring to
 # Large; it goes back to Off before the menu closes, so no limit applies.
-layout tiles
 ready
+layout tiles
 account signed-in "ada"
 tab new
 ready

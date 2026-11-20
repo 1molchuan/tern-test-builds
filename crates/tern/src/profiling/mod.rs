@@ -10,6 +10,9 @@
 //! - Windows: an in-process sampler: every thread is suspended in turn, its
 //!   stack walked and its frames named by `DbgHelp` (PDBs found beside the
 //!   binaries or through `_NT_SYMBOL_PATH`).
+//! - Headless runs, whose process monitors show the synthetic process table
+//!   (`stencil_procs::synthetic`): no profiler, the same folded profile every
+//!   time (its `synthetic` recorder).
 //!
 //! Linux and Windows write the stacks as folded text ([`folded`]: one
 //! `thread;outer;…;inner count` line per distinct stack after a `# key: value`
@@ -58,6 +61,8 @@ mod model;
 mod record;
 pub mod sample;
 mod symbol;
+#[cfg(not(target_arch = "wasm32"))]
+mod synthetic;
 #[cfg(test)]
 mod tests;
 #[cfg(windows)]

@@ -8,6 +8,9 @@ ready
 run "ls -G"
 ready
 file scratch rows.rs
+# The taps wait for the block to rest: one within about a second of it opening is lost.
+file wait
+wait 600
 click .ed-mg-card .ed-mg-ours
 wait 300
 click .ed-mg-card .ed-mg-theirs

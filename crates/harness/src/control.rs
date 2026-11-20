@@ -945,6 +945,24 @@ pub fn drag_json(doc: &stencil_ui::Document) -> Value {
 	})
 }
 
+/// Reads every sheet's file again ([`stencil_ui::Document::reload_sheets`]),
+/// a compiled sheet's file (relative to the workspace) looked up from `from`
+/// and its parents: `css reload` on a control endpoint and `<app> shot
+/// --css`. Returns the sheets that changed or could not be read.
+pub fn reload_sheets(
+	doc: &mut stencil_ui::Document,
+	from: &Path,
+) -> Vec<stencil_ui::Reload<String>> {
+	doc.reload_sheets(|file| {
+		let found = from
+			.ancestors()
+			.map(|dir| dir.join(file))
+			.find(|path| path.is_file())
+			.ok_or_else(|| format!("not found from {}", from.display()))?;
+		fs::read_to_string(&found).map_err(|e| format!("{}: {e}", found.display()))
+	})
+}
+
 /// Runs a `css` command against `doc`: loads/replaces, drops or reloads
 /// sheets, schedules the restyle, and reports the parse errors (invalid
 /// rules are dropped, the rest applies).
@@ -979,14 +997,7 @@ pub fn css_json(doc: &mut stencil_ui::Document, cmd: &CssCmd) -> Result<Value, S
 				None => std::env::current_dir().map_err(|e| format!("css: cwd: {e}"))?,
 			};
 			let files = doc.sheets().iter().filter(|s| s.file.is_some()).count();
-			let reloads = doc.reload_sheets(|file| {
-				let found = from
-					.ancestors()
-					.map(|dir| dir.join(file))
-					.find(|path| path.is_file())
-					.ok_or_else(|| format!("not found from {}", from.display()))?;
-				fs::read_to_string(&found).map_err(|e| format!("{}: {e}", found.display()))
-			});
+			let reloads = reload_sheets(doc, &from);
 			let (mut reloaded, mut failed) = (Vec::new(), Vec::new());
 			for reload in &reloads {
 				match &reload.outcome {

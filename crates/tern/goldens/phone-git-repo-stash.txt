@@ -9,8 +9,10 @@ wait 400
 click .gp-tab[data-tab=refs]
 wait 500
 click .gp-stash
+git wait
 wait 800
 shot phone-git-repo-stash
 click .gp-cpill .gp-bad
+git wait
 wait 500
 shot phone-git-repo-stash-drop

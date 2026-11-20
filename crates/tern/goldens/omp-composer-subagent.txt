@@ -4,8 +4,8 @@
 # facts come dimmed. Then Scout's turn running (working row, the ring brightens, Stop), `esc main`
 # hovered (its tooltip), the same header in Spine and Console (a mono line over the prompt box),
 # and folded in a split (the header closes with the text line).
-layout studio
 ready
+layout studio
 surface-play "goldens/fixtures/omp-composer-subagent.jsonl" until 1
 wait 700
 shot omp-composer-subagent

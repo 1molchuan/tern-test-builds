@@ -14,6 +14,9 @@ use crate::{Sampler, Snapshot};
 /// Background sampler thread: samples at once, then every `interval`, keeps the
 /// latest snapshot and calls `wake` after each one. Dropping it stops the
 /// thread promptly.
+///
+/// Over the synthetic table ([`crate::synthetic`]) it samples at once and
+/// then only on [`Monitor::refresh`].
 pub struct Monitor {
 	shared: Arc<Shared>,
 	thread: Option<JoinHandle<()>>,
@@ -103,13 +106,21 @@ impl std::fmt::Debug for Monitor {
 /// The thread: sample, publish, wait for the next turn or a stop.
 fn run(shared: &Shared, wake: &Wake) {
 	tracing::debug!("sampler thread started");
-	let mut sampler = Sampler::new();
+	// `None`: the synthetic table, numbered by `seq`.
+	let mut sampler = (!crate::synthetic()).then(Sampler::new);
+	let mut seq = 0;
 	loop {
 		if shared.control.lock().stop {
 			return;
 		}
 		let at = Instant::now();
-		let snapshot = Arc::new(sampler.sample());
+		let snapshot = Arc::new(sampler.as_mut().map_or_else(
+			|| {
+				seq += 1;
+				crate::synthetic::snapshot(seq)
+			},
+			Sampler::sample,
+		));
 		*shared.latest.lock() = Some(snapshot);
 		wake.wake();
 
@@ -126,7 +137,7 @@ fn run(shared: &Shared, wake: &Wake) {
 				shared.changed.wait(&mut c);
 				continue;
 			}
-			let Some(due) = at.checked_add(c.interval) else {
+			let Some(due) = at.checked_add(c.interval).filter(|_| sampler.is_some()) else {
 				shared.changed.wait(&mut c);
 				continue;
 			};

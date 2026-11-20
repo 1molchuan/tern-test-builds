@@ -1,4 +1,5 @@
 # Overview colors and tab actions stay in Mission Control, even on another session's tab.
+ready
 layout studio
 tabs vertical
 ready

@@ -4,5 +4,5 @@ file scratch sample.rs split
 file find "queue"
 key Alt+Meta+f
 type "line"
-wait 300
+file wait
 shot file-replace

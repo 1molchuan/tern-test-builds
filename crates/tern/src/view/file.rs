@@ -142,6 +142,10 @@ pub struct Files {
 	/// A tab or session closing as its blocks' unsaved text is settled
 	/// ([`guard_close`]).
 	settling:    Settling,
+	/// Loads stop after each document's first chunk ([`hold_loads`]).
+	hold:        bool,
+	/// The events held back meanwhile, in order.
+	held:        Vec<FileEvent>,
 }
 
 /// Where closing a tab or session stands with the unsaved text of its file
@@ -1319,6 +1323,11 @@ pub fn seeded_note(app: &mut Tern, text: String) -> Result<u64, String> {
 	{
 		app.files.seeds.push((file, text));
 	}
+	// The caret starts on the text's first line whether the view was made
+	// before the seed went in (which would carry the caret past it) or after.
+	if let Some(block) = app.session.pane_mut(id).and_then(Pane::file_mut) {
+		block.goto = Some((0, 0));
+	}
 	app.render();
 	Ok(id)
 }
@@ -1501,6 +1510,10 @@ pub fn poll(app: &mut Tern) {
 	}
 	let mut render = false;
 	for event in events {
+		if app.files.hold && held_back(&app.files, &event) {
+			app.files.held.push(event);
+			continue;
+		}
 		render |= apply(app, event, now);
 	}
 	// Loads that ended let the handles' waiting text and saves go.
@@ -1509,6 +1522,48 @@ pub fn poll(app: &mut Tern) {
 	render |= poll_close(app);
 	if render {
 		app.render();
+	}
+}
+
+/// Holds every load after its document's first chunk (`file hold`), or
+/// lets what was held land (`file release`): a load shot mid-way shows the
+/// same progress in every run, however fast the disk reads.
+pub fn hold_loads(app: &mut Tern, hold: bool) {
+	app.files.hold = hold;
+	if hold {
+		return;
+	}
+	let now = app.ui.now;
+	let mut render = false;
+	for event in std::mem::take(&mut app.files.held) {
+		render |= apply(app, event, now);
+	}
+	render |= flush_handles(app);
+	if render {
+		app.render();
+	}
+}
+
+/// Whether `event` waits while loads are held: what reaches a document
+/// after its first chunk, and anything behind an event held already.
+fn held_back(files: &Files, event: &FileEvent) -> bool {
+	let Some(doc) = held_doc(event) else {
+		return false;
+	};
+	files.held.iter().any(|e| held_doc(e) == Some(doc))
+		|| files
+			.docs
+			.iter()
+			.any(|d| d.id == doc && matches!(d.load, Load::Loading { done, .. } if done > 0))
+}
+
+/// The document a load's event is for (its metadata, a chunk, its end).
+const fn held_doc(event: &FileEvent) -> Option<u64> {
+	match event {
+		FileEvent::Meta { doc, .. } | FileEvent::Chunk { doc, .. } | FileEvent::Loaded { doc } => {
+			Some(*doc)
+		},
+		_ => None,
 	}
 }
 
@@ -4022,6 +4077,25 @@ pub fn clock_due(app: &Tern, id: u64) -> bool {
 		.is_some_and(stencil_editor::FileView::clock_due)
 }
 
+/// Whether the hub has heard of what is on disk now for every document of a
+/// file on this machine.
+///
+/// Its last write (size and modification time) or its removal reached the
+/// document. What `file disk` and `notebook disk` wait for after writing:
+/// the watcher reports in real time.
+pub fn disk_caught_up(app: &Tern) -> bool {
+	app.files.docs.iter().all(|d| {
+		let Some(disk) = d.disk.filter(|_| d.load == Load::Ready) else {
+			return true;
+		};
+		if !crate::session::hosts::on_this_machine(d.file.host) {
+			return true;
+		}
+		std::fs::metadata(&d.file.path)
+			.is_ok_and(|m| m.len() == disk.size && local_mtime(&d.file.path) == Some(disk.mtime))
+	})
+}
+
 /// Whether a save is under way (`file wait saved` waits for it).
 pub fn saving(app: &Tern) -> bool {
 	app.files.docs.iter().any(|d| d.saving.is_some())
@@ -4042,16 +4116,30 @@ pub fn bar_name(app: &Tern, id: u64) -> &'static str {
 	}
 }
 
-/// Whether file block `id` finished loading (or failed), its image or hex view
-/// finished its background work and, for text, its highlighter knows every line
-/// and its git changes are current.
+/// Whether file block `id` settled: what the `file wait` world command
+/// waits for.
 ///
-/// What the `file wait` world command waits for.
+/// It finished loading (or failed), its image, hex or Compare view finished
+/// its background work, no disk version it asked for is on its way and, for
+/// text, its highlighter knows every line, its git changes are current, its
+/// wrapped rows are measured and its find bar counted.
 pub fn settled(app: &Tern, id: u64) -> bool {
 	let Some(doc) = app.files.doc_of_block(id) else {
 		return false;
 	};
+	// The disk version on its way, for Compare or the phone's changed-on-disk
+	// card: what they show lands with it.
+	if app
+		.files
+		.fetches
+		.iter()
+		.any(|f| matches!(f.what, Fetching::Disk(b) | Fetching::Note(b) if b == id))
+	{
+		return false;
+	}
 	match doc.load {
+		// Held after its first chunk (`file hold`): as far as it gets.
+		Load::Loading { done, .. } if app.files.hold => done > 0,
 		Load::Opening | Load::Loading { .. } => false,
 		Load::Failed(_) => true,
 		Load::Ready
@@ -4073,7 +4161,14 @@ pub fn settled(app: &Tern, id: u64) -> bool {
 			let git = (doc.git_known || doc.file.is_note())
 				&& doc.staging == 0
 				&& app.stage.file(id).is_none_or(|v| v.git_settled(&text));
-			highlighted && git
+			// Wrapped rows and the find bar's count: both on a worker, they
+			// move what a jump shows and what the bar says.
+			let view = app.stage.file(id);
+			let wrapped = view.is_none_or(stencil_editor::FileView::measured);
+			let counted = view
+				.and_then(stencil_editor::FileView::code)
+				.is_none_or(stencil_code::CodeView::find_counted);
+			highlighted && git && wrapped && counted
 		}),
 	}
 }

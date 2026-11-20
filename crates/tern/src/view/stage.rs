@@ -3309,8 +3309,11 @@ pub fn focus_grid(app: &mut Tern) {
 		|| super::quicklook::is_open(app)
 		|| super::lightbox::is_open(app)
 		|| super::glass::is_open(app)
+		|| super::hosts::popover_open(app)
 		|| super::prefs::has_focus(app)
 		|| super::files::has_focus(app)
+		|| super::phone_sheet::is_open(app)
+		|| super::term_run::holds_keys(app)
 	{
 		return;
 	}

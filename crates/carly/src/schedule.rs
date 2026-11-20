@@ -12,7 +12,7 @@ use std::{
 	time::SystemTime,
 };
 
-use jiff::{SignedDuration, Span, SpanRelativeTo, Timestamp, ToSpan, Zoned, civil, tz::TimeZone};
+use jiff::{SignedDuration, Span, SpanRelativeTo, Timestamp, ToSpan, Zoned, civil};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -265,7 +265,7 @@ impl When {
 	/// Describes the trigger for a settings row or task summary.
 	pub fn describe(&self) -> String {
 		match self {
-			Self::Once(at) => format!("at {}", at.to_zoned(TimeZone::system()).datetime()),
+			Self::Once(at) => format!("at {}", at.to_zoned(stencil_time::clock::zone()).datetime()),
 			Self::Every { every, .. } => format!("every {every:#}"),
 			Self::Daily { at, days } => {
 				let prefix = if *days == Days::ALL {
@@ -556,7 +556,7 @@ impl Schedule {
 		if let Err(error) = schedule.refresh(true) {
 			tracing::warn!(%error, "loading Carly schedule");
 		}
-		schedule.initialize(Timestamp::now());
+		schedule.initialize(stencil_time::clock::now());
 		schedule
 	}
 
@@ -592,7 +592,7 @@ impl Schedule {
 			}
 		}
 		self.journal = journal;
-		self.initialize(Timestamp::now());
+		self.initialize(stencil_time::clock::now());
 	}
 
 	/// Applies a mirror's `op`. An upsert keeps its id when that id is free
@@ -660,7 +660,7 @@ impl Schedule {
 			self.runs_stamp = runs_stamp;
 			changed = true;
 		}
-		let now = Timestamp::now().to_zoned(TimeZone::system());
+		let now = stencil_time::clock::zoned();
 		for (id, when) in triggers {
 			let state = self.runtime.entry(id).or_default();
 			state.anchor = Some(now.timestamp());
@@ -677,7 +677,7 @@ impl Schedule {
 	}
 
 	fn initialize(&mut self, now: Timestamp) {
-		let zoned = now.to_zoned(TimeZone::system());
+		let zoned = now.to_zoned(stencil_time::clock::zone());
 		for task in &self.defs.tasks {
 			let state = self.runtime.entry(task.id).or_default();
 			if matches!(task.when, When::Daily { .. }) {
@@ -723,7 +723,7 @@ impl Schedule {
 	pub fn reload(&mut self) -> bool {
 		match self.refresh(false) {
 			Ok(changed) => {
-				self.initialize(Timestamp::now());
+				self.initialize(stencil_time::clock::now());
 				changed
 			},
 			Err(error) => {
@@ -823,7 +823,8 @@ impl Schedule {
 			return Err(invalid("id: heartbeat is built in"));
 		}
 		if let When::On { expires, .. } = task.when
-			&& expires.duration_since(Timestamp::now()) > SignedDuration::from_secs(7 * 86400)
+			&& expires.duration_since(stencil_time::clock::now())
+				> SignedDuration::from_secs(7 * 86400)
 		{
 			return Err(invalid("expires: must be at most 7 days"));
 		}
@@ -859,13 +860,11 @@ impl Schedule {
 		}
 		let id = task.id;
 		let state = self.runtime.entry(id).or_default();
-		state.anchor = Some(Timestamp::now());
+		state.anchor = Some(stencil_time::clock::now());
 		state.next = match task.when {
 			When::Once(at) => Some(at),
 			When::Every { from, .. } => Some(from),
-			When::Daily { .. } => task
-				.when
-				.next(None, &Timestamp::now().to_zoned(TimeZone::system())),
+			When::Daily { .. } => task.when.next(None, &stencil_time::clock::zoned()),
 			When::On { expires, .. } => Some(expires),
 			When::Heartbeat => None,
 		};
@@ -877,7 +876,7 @@ impl Schedule {
 		} else {
 			self.defs.tasks.push(task);
 		}
-		self.initialize(Timestamp::now());
+		self.initialize(stencil_time::clock::now());
 		self.save_defs()?;
 		self.save_runs()?;
 		Ok(id)
@@ -899,7 +898,7 @@ impl Schedule {
 			self.runtime.entry(id).or_default().failures = 0;
 		}
 		self.journal(|| Op::SetPaused(id, paused));
-		self.initialize(Timestamp::now());
+		self.initialize(stencil_time::clock::now());
 		self.save_defs()?;
 		self.save_runs()
 	}
@@ -928,7 +927,7 @@ impl Schedule {
 		self.reload();
 		self.heartbeat = every.filter(|every| *every > SignedDuration::ZERO);
 		self.runtime.entry(TaskId(0)).or_default().next = None;
-		self.initialize(Timestamp::now());
+		self.initialize(stencil_time::clock::now());
 	}
 
 	/// Defers a due task without claiming that it ran or changing its recurrence
@@ -936,7 +935,7 @@ impl Schedule {
 	pub fn defer(&mut self, id: TaskId, until: Timestamp) -> Result<(), ScheduleError> {
 		self.refresh(true)?;
 		self.require(id)?;
-		self.initialize(Timestamp::now());
+		self.initialize(stencil_time::clock::now());
 		self.runtime.entry(id).or_default().deferred = Some(until);
 		self.journal(|| Op::Defer(id, until));
 		self.save_runs()
@@ -978,7 +977,7 @@ impl Schedule {
 			When::Once(at) => Some(at),
 			_ => task
 				.when
-				.next(Some(run.at), &run.at.to_zoned(TimeZone::system())),
+				.next(Some(run.at), &run.at.to_zoned(stencil_time::clock::zone())),
 		};
 		if state.runs.len() == 10 {
 			state.runs.pop();
@@ -1018,7 +1017,7 @@ impl Schedule {
 				},
 				When::Daily { .. } if state.last.is_some_and(|last| last > now) => task
 					.when
-					.next(state.last, &now.to_zoned(TimeZone::system())),
+					.next(state.last, &now.to_zoned(stencil_time::clock::zone())),
 				When::Heartbeat if self.heartbeat.is_none() => None,
 				When::Heartbeat if state.last.is_some_and(|last| last > now) => {
 					self.heartbeat.and_then(|every| now.checked_add(every).ok())
@@ -1086,7 +1085,7 @@ impl Schedule {
 				.unwrap_or(u64::MAX);
 		}
 		if let When::Daily { at, days } = task.when {
-			let zone = TimeZone::system();
+			let zone = stencil_time::clock::zone();
 			let zoned = now.to_zoned(zone.clone());
 			let start = next.to_zoned(zone.clone()).date();
 			let end = zoned.date();

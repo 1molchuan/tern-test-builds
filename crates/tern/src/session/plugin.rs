@@ -750,6 +750,15 @@ impl Session {
 		self.plugin_clock.is_manual() && (self.plugin_clock.behind() || self.plugin_output_pending())
 	}
 
+	/// Whether this machine's plugins here have nothing under way: every
+	/// worker handled what it was sent (loading its plugin included) and
+	/// what they sent is in their panes. What they do next waits for their
+	/// timers or for the world.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	pub fn plugins_quiet(&self) -> bool {
+		self.plugins.as_ref().is_none_or(|l| l.runtime.quiet()) && !self.plugin_output_pending()
+	}
+
 	/// Whether this machine's plugins here wait on a headless session's
 	/// clock alone: a timer of theirs is pending, every worker handled what
 	/// it was sent, and what they sent is in their panes. A scenario waiting

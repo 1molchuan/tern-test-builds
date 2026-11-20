@@ -1,7 +1,7 @@
 # Studio, vertical tabs: session groups down the left under the traffic lights, each row a Deck
 # icon and title, the active one highlighted; a Preferences gear and the filter at the foot.
-layout studio
 ready
+layout studio
 session rename "design"
 run "ls -G"
 tab new

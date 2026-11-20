@@ -10,12 +10,12 @@ size 1280 800
 ready
 widgets fixture
 run "git status -sb"
-run "sleep 1.2"
+run "sleep 1.2" done
 wait 1400
 run "sleep 9"
 wait 300
 key Control+c
-wait 300
+finished
 run "ls -G"
 run "make test"
 wait 600
@@ -32,7 +32,7 @@ shot widgets-skin-run-command-running
 widgets set cwd spacer run@history clock
 shot widgets-skin-run-history-running
 key Control+c
-wait 300
+finished
 run "printf 'ok\n'"
 wait 600
 widgets look pills
