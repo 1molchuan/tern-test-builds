@@ -27,6 +27,63 @@ impl GlyphSource for Blocks {
 	}
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn metal_uploads_precede_recorders_even_when_recorded_in_reverse() {
+	use stencil_gfx::gpu::{Format, TextureCopy, TextureDesc, TextureWrite, Uses};
+
+	let gpu = Gpu::new().expect("GPU device");
+	if gpu.info.backend != "Metal" {
+		return;
+	}
+	let device = &gpu.device;
+	let size = [2, 1];
+	let texture = |label| {
+		device.texture(&TextureDesc::new(label, Format::Rgba8, size, Uses::COPY_SRC | Uses::COPY_DST))
+	};
+	let src = texture("upload source");
+	let first_dst = texture("first recorder destination");
+	let last_dst = texture("last recorder destination");
+	let write = TextureWrite { at: [0, 0], size, layer: 0, mip: 0, stride: 8 };
+	device.write_texture(&src, &write, &[255; 8]);
+	device.submit([], None);
+
+	device.write_texture(&src, &write, &[16, 32, 64, 255, 16, 32, 64, 255]);
+	let record = |dst| {
+		let mut commands = device.commands();
+		commands.copy(&TextureCopy {
+			src: &src,
+			src_at: [0, 0],
+			dst,
+			dst_at: [0, 0],
+			size,
+			layers: 1,
+		});
+		commands
+	};
+	// A planner can finish recording a buffer before another that will run
+	// first.
+	let last = record(&last_dst);
+	let first = record(&first_dst);
+	// Only the second texel is overwritten, after both buffers already exist.
+	device.write_texture(&src, &TextureWrite { at: [1, 0], size: [1, 1], stride: 4, ..write }, &[
+		64, 32, 16, 255,
+	]);
+	device.submit([first, last], None);
+
+	let expected = [16, 32, 64, 255, 64, 32, 16, 255];
+	assert_eq!(
+		device.read_texture(&first_dst, [0, 0, 2, 1]),
+		expected,
+		"the first recorder must see even the write queued before the other recorder was made"
+	);
+	assert_eq!(
+		device.read_texture(&last_dst, [0, 0, 2, 1]),
+		expected,
+		"the last recorder must not replay the early write over the late one"
+	);
+}
+
 #[test]
 fn mixed_atlas_text_preserves_color_glyphs_and_paint_opacity() {
 	struct Mixed;
