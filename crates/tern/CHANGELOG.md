@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.29
+
 ### Added
 
 - **Show/hide widget bar** (⌘J; Ctrl+Alt+Shift+J on Windows and Linux) puts the widget bar away and brings it back with its widgets; also in View › Hide Widget Bar and the bar's right-click menu
