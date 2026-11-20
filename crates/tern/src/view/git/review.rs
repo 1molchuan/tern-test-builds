@@ -74,7 +74,7 @@ use stencil_git::{
 };
 use stencil_kit::{Empty, Kbd, MenuItem, Segmented, ToastLevel};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, NodeId, ScrollBehavior, Ui, ui};
+use stencil_ui::{Component, NodeId, Ui, ui};
 
 use super::{
 	GitView,
@@ -1072,7 +1072,7 @@ fn go_file(app: &mut Tern, id: u64, delta: isize, land: Land) -> bool {
 /// Rebuilds review `id`'s sheet for `f`: the source switcher, the side
 /// switch (or the file count), the counts and files, the keys and the card
 /// while there is no file; `moved` (another side or source) scrolls the
-/// list to the top.
+/// list to the top, else it stays where it was scrolled.
 fn rebuild(app: &mut Tern, id: u64, f: &Frame, moved: bool) {
 	let _span = tracing::trace_span!("git_review_rebuild", id).entered();
 	let Some(view) = git::view(app, id) else {
@@ -1085,6 +1085,7 @@ fn rebuild(app: &mut Tern, id: u64, f: &Frame, moved: bool) {
 	} else {
 		git::keep(&mut app.ui, n.sheet)
 	};
+	let offset = git::KeptScroll::new(&app.ui, scroll, moved);
 	if let Some(view) = git::view_mut(app, id) {
 		view.inspector.panel.clear();
 	}
@@ -1093,9 +1094,6 @@ fn rebuild(app: &mut Tern, id: u64, f: &Frame, moved: bool) {
 	ui.clear_children(n.srcs);
 	ui.clear_children(head);
 	ui.clear_children(scroll);
-	if moved {
-		ui.scroll_to(scroll, 0.0, 0.0, ScrollBehavior::Instant);
-	}
 	ui!(ui, n.srcs =>
 		<button class="gr-src" title="What to review" aria-haspopup="menu"
 			on:click={move |app: &mut Tern, ev| source_menu(app, id, ev.current)}>
@@ -1146,6 +1144,7 @@ fn rebuild(app: &mut Tern, id: u64, f: &Frame, moved: bool) {
 		files::mount_counts(app, sum.counts, &entries, None);
 		files::mount(app, Sheet::Block(id), scroll, list, entries);
 	}
+	offset.restore(&mut app.ui);
 	let stage = match f.reading {
 		Reading::Side(side) => Some(side),
 		Reading::Source(_) => None,
@@ -1398,6 +1397,36 @@ mod tests {
 		assert_eq!(files, ["a.txt", "b.txt", "c.txt"]);
 		step_file(&mut app, id, 1);
 		assert_eq!(shown(&app, id).map(|(path, _)| path).as_deref(), Some("b.txt"));
+	}
+
+	/// Marking a file reviewed rebuilds the sheet; its list stays where it
+	/// was scrolled.
+	#[test]
+	fn marking_a_file_reviewed_keeps_the_scroll() {
+		let dir = tempfile::tempdir().expect("a directory");
+		let (mut app, id) = reviewing(dir.path());
+		for i in 0..80 {
+			std::fs::write(dir.path().join(format!("f{i:02}.txt")), "x\n").expect("write");
+		}
+		let root = git::root(&app, id).expect("a repository");
+		app.session.repos.refresh(&root);
+		settle(&mut app, |app| files_of(app, id).len() == 83 && shown(app, id).is_some());
+		app.render();
+		let scroll = git::view(&app, id)
+			.expect("the block")
+			.inspector
+			.panel
+			.lists
+			.scroll;
+		app.ui
+			.scroll_to(scroll, 0.0, 600.0, stencil_ui::ScrollBehavior::Instant);
+		app.render();
+		assert_eq!(app.ui.node(scroll).scroll[1], 600.0, "the sheet scrolls");
+
+		toggle_read(&mut app, id, "f40.txt");
+		app.render();
+		assert_eq!(reviewed(&app, id, &Scope::Unstaged), ["f40.txt"]);
+		assert_eq!(app.ui.node(scroll).scroll[1], 600.0);
 	}
 
 	#[test]

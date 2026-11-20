@@ -19,7 +19,7 @@ use std::{fmt, rc::Rc};
 use stencil_git::{model::WorktreeKind, repo::Selection, repos::Place};
 use stencil_kit::Chip;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, NodeId, ScrollBehavior, Ui, ui};
+use stencil_ui::{Component, NodeId, Ui, ui};
 
 use super::{
 	changes::{
@@ -230,11 +230,7 @@ fn rebuild(app: &mut Tern, id: u64, frame: Option<&Frame>, moved: bool) {
 		app.ui.remove(pill);
 	}
 	let phone = crate::view::phone::on(app);
-	let [left, top] = if moved {
-		[0.0; 2]
-	} else {
-		app.ui.node(scroll).scroll
-	};
+	let offset = git::KeptScroll::new(&app.ui, scroll, moved);
 	app.ui.toggle_class(sheet, "gp-ki", phone);
 	app.ui.clear_children(head);
 	app.ui.clear_children(scroll);
@@ -257,9 +253,7 @@ fn rebuild(app: &mut Tern, id: u64, frame: Option<&Frame>, moved: bool) {
 			changes::mount_view(app, Sheet::Block(id), acts, &t.root, &t.view);
 		},
 	}
-	// Mounting lays out the half-built body (a list measures its zoom),
-	// clamping its offset.
-	app.ui.scroll_to(scroll, left, top, ScrollBehavior::Instant);
+	offset.restore(&mut app.ui);
 	// Focus was on a part that is gone: the same control of the same
 	// subject's new frame takes it, else the new frame's files, else
 	// (nothing selected) the graph.

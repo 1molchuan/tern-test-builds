@@ -44,7 +44,7 @@ use stencil_git::{
 };
 use stencil_kit::Empty;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, NodeId, ScrollBehavior, ui};
+use stencil_ui::{Component, NodeId, ui};
 
 use self::files::Sheet;
 pub(super) use self::sheets::sync_peek;
@@ -202,11 +202,7 @@ fn rebuild(app: &mut Tern, next: Option<&(Place, View)>, moved: bool) {
 	if moved {
 		composer::unmount(app, Sheet::Changes);
 	}
-	let [left, top] = if moved {
-		[0.0; 2]
-	} else {
-		app.ui.node(scroll).scroll
-	};
+	let offset = git::KeptScroll::new(&app.ui, scroll, moved);
 	app.ui.clear_children(head);
 	app.ui.clear_children(scroll);
 	app.ui.toggle_class(scroll, "enter", moved);
@@ -216,9 +212,7 @@ fn rebuild(app: &mut Tern, next: Option<&(Place, View)>, moved: bool) {
 		let acts = inspector::eyebrow(&mut app.ui, head, Icon::Diff, "Working tree", "");
 		mount_view(app, Sheet::Changes, acts, root, view);
 	}
-	// Mounting lays out the half-built body (a list measures its zoom),
-	// clamping its offset.
-	app.ui.scroll_to(scroll, left, top, ScrollBehavior::Instant);
+	offset.restore(&mut app.ui);
 	// The control focus was on (a list, a button) takes it again.
 	git::refocus(&mut app.ui, host, kept);
 }
@@ -559,7 +553,8 @@ mod tests {
 		app.ui.focus(list);
 		Ui::dispatch_pending(&mut app);
 		app.render();
-		app.ui.scroll_to(scroll, 0.0, 600.0, ScrollBehavior::Instant);
+		app.ui
+			.scroll_to(scroll, 0.0, 600.0, ScrollBehavior::Instant);
 		app.render();
 		let before = app.ui.node(scroll).scroll[1];
 		assert!(before > 500.0, "the tab scrolls: {before}");

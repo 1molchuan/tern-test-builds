@@ -87,7 +87,7 @@ versions (`src/changelog.rs`).
 - A plugin asking for processes (`cx.procs`) gets them as they are after the call, no longer as of the sample before
 - The toolbar's line number follows the caret after a Markdown file switches to Source
 - On a phone, the first tap on a newly opened merge card now applies your choice
-- Staging or selecting files in Files › Changes or a Git block's file list no longer scrolls the list back to the top
+- Staging, selecting or marking files reviewed in Files › Changes, a Git block's file list or Review changes no longer scrolls the list back to the top
 - Expanding or collapsing folders in Files no longer doubles a folder’s Git dot or makes a modified file’s dot disappear
 - Labels and icons no longer sit a few pixels off center in an omp chat's main button (such as the ask's Submit), the agents tray's MAIN bar, Studio's picker buttons, a glimpse's header buttons and Git's + buttons on a phone
 

@@ -898,9 +898,12 @@ impl Document {
 			crate::memo::dropped(&mut self.memos, container);
 		}
 		let model = Model::Uniform { len, stride: stride.max(0.0) };
-		match v.model {
-			Model::Uniform { len: l, stride: s } if l == len && s == stride => return,
-			_ => {
+		let same =
+			|m: &Model| matches!(*m, Model::Uniform { len: l, stride: s } if l == len && s == stride);
+		match self.virtuals.entry(container) {
+			Entry::Occupied(e) if same(&e.get().model) => return,
+			Entry::Occupied(mut e) => {
+				let v = e.get_mut();
 				v.model = model;
 				v.instance = INSTANCES.fetch_add(1, Ordering::Relaxed);
 				v.recorded.clear();

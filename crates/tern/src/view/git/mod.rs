@@ -70,7 +70,7 @@ use stencil_git::{
 	settings::GitSettings,
 };
 use stencil_kit::{Empty, Theme, ToastLevel};
-use stencil_ui::{Component, Event, NodeId, Ui, css::Length, ui};
+use stencil_ui::{Component, Event, NodeId, ScrollBehavior, Ui, css::Length, ui};
 use web_time::Instant;
 
 use super::Tern;
@@ -349,10 +349,12 @@ pub fn keep(ui: &mut Ui<Tern>, region: NodeId) -> Option<Kept> {
 	Some(Kept { index, name: control_name(ui, focused) })
 }
 
-/// Puts focus back on the rebuilt `region`'s control `kept` was (the one
-/// with its name, else the one at its place), so a control that rebuilds
-/// its own row keeps the keyboard. The view stays put: the user moved
-/// nothing (a tall list taking focus back would scroll to its top).
+/// Puts focus back on the rebuilt `region`'s control `kept` was.
+///
+/// That is the one with its name, else the one at its place, so a control
+/// that rebuilds its own row keeps the keyboard. The view stays put: the
+/// user moved nothing (a tall list taking focus back would scroll to its
+/// top).
 pub fn refocus(ui: &mut Ui<Tern>, region: NodeId, kept: Option<Kept>) {
 	let Some(kept) = kept else {
 		return;
@@ -373,6 +375,36 @@ pub fn refocus(ui: &mut Ui<Tern>, region: NodeId, kept: Option<Kept>) {
 		.copied();
 	if let Some(node) = same.or(near) {
 		ui.focus(node);
+	}
+}
+
+/// A scroller's offset kept across a rebuild of its content: a layout
+/// while the content is half built (a file list reading its zoom) clamps
+/// the offset, so a sheet would jump to its top on every refresh.
+pub struct KeptScroll {
+	/// The scroller.
+	node: NodeId,
+	/// Its offset before the rebuild; the top for a new subject.
+	at:   [f32; 2],
+}
+
+impl KeptScroll {
+	/// Remembers where `node` is scrolled before its content is cleared;
+	/// `moved` (a new subject) starts it at the top instead.
+	pub fn new(ui: &Ui<Tern>, node: NodeId, moved: bool) -> Self {
+		let at = if moved {
+			[0.0; 2]
+		} else {
+			ui.node(node).scroll
+		};
+		Self { node, at }
+	}
+
+	/// Scrolls the rebuilt content back where it was (as far as it still
+	/// reaches).
+	pub fn restore(self, ui: &mut Ui<Tern>) {
+		let [left, top] = self.at;
+		ui.scroll_to(self.node, left, top, ScrollBehavior::Instant);
 	}
 }
 
