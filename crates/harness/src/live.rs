@@ -776,6 +776,7 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 			(Ok(None), after(host, RESIZE_MS))
 		},
 		Op::Wait(ms) => (Ok(None), after(host, *ms)),
+		Op::EstimateFrameCosts => done(Err("estimate-frame-costs: headless only".to_owned())),
 		Op::Move { x, y } => {
 			let held = live(window).held;
 			move_to(window, host, [*x, *y], MOVE_STEPS, held);

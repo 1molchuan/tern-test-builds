@@ -71,6 +71,12 @@ pub const CONTROL: CommandSet = CommandSet::new("control", &[
 pub const SCENARIO: CommandSet = CommandSet::new("scenario", &[
 	Form::text("size", "W H [SCALE]", "the viewport in CSS px (and the device scale)"),
 	Form::text("wait", "MS", "let app time pass"),
+	Form::text(
+		"estimate-frame-costs",
+		"",
+		"use reproducible estimates for headless DevTools timing; `perf on` still measures real \
+		 frames",
+	),
 	Form::text("move", "X Y", "move the pointer"),
 	Form::text("down", "[X Y]", "press the primary button (moving there first)"),
 	Form::text("up", "[X Y]", "release the primary button (moving there first)"),

@@ -5,6 +5,7 @@
 size 1440 900
 reset
 wait 600
+estimate-frame-costs
 devtools
 target devtools
 click ".dt-tab:nth-child(4)"

@@ -45,11 +45,12 @@ pub const NAME: &str = "devtools";
 const COMMANDS: CommandSet = CommandSet::new(NAME, &[
 	Form::text(
 		"devtools",
-		"[open|close]",
+		"[open [quiet]|close]",
 		"open the devtools on the main window or document (Chrome's: elements, styles, console, \
 		 sources, performance, …) as the window or document `devtools`, which `target devtools` \
-		 then drives, or close them; in a window ⌥⌘I (Ctrl+Shift+I off macOS) or F12 opens and \
-		 closes them, unless the app binds the toggle in its own keymap",
+		 then drives, or close them; `open quiet` omits informational and debug process logs from a \
+		 new Console; in a window ⌥⌘I (Ctrl+Shift+I off macOS) or F12 opens and closes them, unless \
+		 the app binds the toggle in its own keymap",
 	),
 	Form::text(
 		"fps",
@@ -91,12 +92,15 @@ impl Devtools {
 
 	/// Opens the devtools on `driver`'s document as the window or companion
 	/// [`NAME`], or brings them to the front.
-	fn open(&mut self, driver: &mut dyn Driver) -> Result<(), String> {
+	fn open(&mut self, driver: &mut dyn Driver, quiet: bool) -> Result<(), String> {
 		if self.inspector.is_some() {
 			driver.raise(NAME);
 			return Ok(());
 		}
 		let (mut inspector, front) = Inspector::open(&driver.title());
+		if quiet {
+			inspector.quiet_process_log();
+		}
 		inspector.set_waker(driver.waker());
 		let options = options(front.title());
 		let extensions = Extensions::default().with(Chrome::default());
@@ -121,7 +125,7 @@ impl Devtools {
 	fn toggle(&mut self, driver: &mut dyn Driver) {
 		if self.inspector.is_some() {
 			self.close(driver);
-		} else if let Err(error) = self.open(driver) {
+		} else if let Err(error) = self.open(driver, false) {
 			tracing::warn!(%error, "devtools");
 		}
 	}
@@ -190,17 +194,17 @@ impl<D: Doc> Extension<D> for Devtools {
 			return Ok(None);
 		}
 		match line {
-			[_] => self.open(driver).map(|()| None),
-			[_, open] if open.text == "open" => self.open(driver).map(|()| None),
+			[_] => self.open(driver, false).map(|()| None),
+			[_, open] if open.text == "open" => self.open(driver, false).map(|()| None),
+			[_, open, quiet] if open.text == "open" && quiet.text == "quiet" => {
+				self.open(driver, true).map(|()| None)
+			},
 			[_, close] if close.text == "close" => {
 				self.close(driver);
 				Ok(None)
 			},
 			[_, other] => Err(format!("devtools: expected open|close, got {:?}", other.text)),
-			_ => {
-				let n = line.len().saturating_sub(1);
-				Err(format!("devtools: expected at most 1 argument, got {n}"))
-			},
+			_ => Err("devtools: expected `open [quiet]` or `close`".to_owned()),
 		}
 	}
 

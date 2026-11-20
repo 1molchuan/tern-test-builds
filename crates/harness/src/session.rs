@@ -271,6 +271,8 @@ pub struct Session<A: Harness> {
 	timings:    Timings,
 	/// Offscreen frame timing, when on.
 	perf:       Option<Perf>,
+	/// Scenario captures publish reproducible costs instead of wall time.
+	shot_costs: bool,
 	/// The window would draw the next frame: input, a command or a resize
 	/// since the last frame, or the last frame animated.
 	wants:      bool,
@@ -439,6 +441,7 @@ impl<A: Harness> Session<A> {
 			frames: 0,
 			timings: Timings::default(),
 			perf: None,
+			shot_costs: false,
 			wants: true,
 			idle_at: None,
 			idle_more: false,
@@ -468,7 +471,7 @@ impl<A: Harness> Session<A> {
 	/// from `dir` and its parents as `css reload DIR` does on a control
 	/// endpoint: CSS edited after the build is shot without a rebuild
 	/// (`<app> shot --css`). Sheets with no file there keep their compiled
-	/// text, as do documents opened later (DevTools).
+	/// text, as do documents opened later (`DevTools`).
 	pub fn set_sheets(&mut self, dir: PathBuf) {
 		self.sheets = Some(dir);
 	}
@@ -650,6 +653,7 @@ impl<A: Harness> Session<A> {
 		self.now = 0.0;
 		self.doc_now = 0.0;
 		self.frozen = false;
+		self.shot_costs = false;
 		self.input_at = f64::NEG_INFINITY;
 		self.main_clock = DocClock::default();
 		self.clipboard = ClipboardData::default();
@@ -729,6 +733,12 @@ impl<A: Harness> Session<A> {
 			},
 			Op::Wait(ms) => {
 				self.advance(*ms);
+			},
+			Op::EstimateFrameCosts => {
+				if !self.shot_costs && self.perf.is_none() {
+					self.app.doc().take_flush_times();
+				}
+				self.shot_costs = true;
 			},
 			Op::Move { x, y } => self.move_to([*x, *y], MOVE_STEPS, self.held()),
 			Op::Down(at) | Op::Up(at) => {
@@ -1432,14 +1442,26 @@ impl<A: Harness> Session<A> {
 				self.deliver_queued();
 				self.wants
 			} else {
-				let start = Instant::now();
+				// Without profiling the extensions see the update alone.
+				let report = !self.slots[0].extensions.is_empty();
+				let start = (report && !self.shot_costs).then(Instant::now);
 				let (more, ticking) = self.update_frame(true);
-				// Untimed: the extensions see each frame's update alone.
-				if !self.slots[0].extensions.is_empty() {
-					let sample = perf::Sample {
-						update: ms_since(start),
-						why: perf::Why::of(self.app.doc(), ticking, more),
-						..perf::Sample::default()
+				if report {
+					let doc = self.app.doc();
+					let why = perf::Why::of(doc, ticking, more);
+					let sample = if let Some(start) = start {
+						perf::Sample { update: ms_since(start), why, ..perf::Sample::default() }
+					} else {
+						// Keep the chart and recording populated by the real document
+						// work, but model its cost instead of sampling the host
+						// clock.
+						let mut sample = perf::Sample { why, ..perf::Sample::default() };
+						sample.flushed(doc.take_flush_times());
+						sample.style = f64::from(sample.restyled) * 0.01;
+						sample.layout = f64::from(sample.laid_out) * 0.01;
+						sample.update = 0.08 + sample.style + sample.layout;
+						sample.thread = sample.update;
+						sample
 					};
 					self.frame_extensions(&sample, None);
 				}

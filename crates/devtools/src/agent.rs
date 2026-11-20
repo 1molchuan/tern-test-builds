@@ -57,6 +57,11 @@ impl Inspector {
 		(inspector, front)
 	}
 
+	/// Mirrors only warnings and errors from the process log into the Console.
+	pub(crate) const fn quiet_process_log(&mut self) {
+		self.agent.console.quiet = true;
+	}
+
 	/// Sets how the front-end wakes the inspected driver.
 	pub fn set_waker(&mut self, wake: Wake) {
 		self.link.borrow_mut().wake_target = wake;

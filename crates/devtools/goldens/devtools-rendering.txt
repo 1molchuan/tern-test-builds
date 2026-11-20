@@ -4,6 +4,7 @@
 size 1440 900
 reset
 wait 600
+estimate-frame-costs
 devtools
 target devtools
 key Escape

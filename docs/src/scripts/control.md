@@ -135,6 +135,8 @@ check the patch.
 | Command | Does |
 | --- | --- |
 | `perf` | Returns frame timing since the last reset. |
+| `estimate-frame-costs` | Uses reproducible frame-cost estimates for headless DevTools screenshots. `perf on` still measures actual timings. |
+| `devtools open quiet` | Opens DevTools without informational and debug process logs in Console. Warnings, errors and REPL output still appear. |
 | `perf on` | Starts a fresh collection, with GPU timestamps when available. |
 | `perf off` | Stops headless timing; a desktop window keeps CPU timing. |
 | `perf reset` | Restarts the existing collection. |

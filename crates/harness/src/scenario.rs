@@ -9,13 +9,16 @@
 //! [`Op`]s are the harness's own commands (viewport, time, input, shots);
 //! every app runs them the same way. The app's extensions add words of
 //! their own ([`Extension::commands`](stencil_window::Extension::commands): the
-//! devtools' `devtools [open|close]`). [`World`] commands are the app's
+//! `devtools [open [quiet]|close]` command). [`World`] commands are the app's
 //! hooks (the harness's `window.__demo`): each app's are a [`Grammar`]
 //! (usually `#[derive(Grammar)]`, see [`stencil_window::grammar`]) that runs
 //! them. A line's first word says which of them reads it ([`Commands`]); no two
 //! claim one word.
 //!
-//! Extensions the harness does not know (native drivers only):
+//! `estimate-frame-costs` uses reproducible estimates in headless `DevTools`
+//! snapshots. Explicit profiling (`perf on`) still measures real frames.
+//!
+//! Extensions the reference harness does not know (native drivers only):
 //! - `size W H [scale]`: the optional third argument sets the device scale of
 //!   the headless renderer (the harness always captures at 2x).
 //! - Low-level input the live window's control channel needs to replay
@@ -274,6 +277,9 @@ pub enum Op {
 	},
 	/// `wait <ms>`: let time pass (frames at 120 Hz).
 	Wait(f64),
+	/// `estimate-frame-costs`: estimate diagnostic timings instead of measuring
+	/// wall time.
+	EstimateFrameCosts,
 	/// `move x y`: pointer move.
 	Move {
 		/// Viewport x.
@@ -538,6 +544,7 @@ impl Op {
 		match self {
 			Self::Size { .. } => "size",
 			Self::Wait(_) => "wait",
+			Self::EstimateFrameCosts => "estimate-frame-costs",
 			Self::Move { .. } => "move",
 			Self::Down(_) => "down",
 			Self::Up(_) => "up",
@@ -632,6 +639,10 @@ impl Op {
 			"wait" => {
 				a.arity(1)?;
 				Self::Wait(a.num(0, "ms")?)
+			},
+			"estimate-frame-costs" => {
+				a.arity(0)?;
+				Self::EstimateFrameCosts
 			},
 			"move" => {
 				a.arity(2)?;
@@ -793,7 +804,7 @@ impl fmt::Display for Op {
 				}
 				Ok(())
 			},
-			Self::FreezeAnims | Self::Thaw | Self::MenuClose => Ok(()),
+			Self::FreezeAnims | Self::Thaw | Self::MenuClose | Self::EstimateFrameCosts => Ok(()),
 			Self::Wait(ms) | Self::MotionAt(ms) => write!(f, " {ms}"),
 			Self::Record(Record::Start { name, fps, speed }) => {
 				write!(f, " start {name}")?;

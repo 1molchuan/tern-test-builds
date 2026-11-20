@@ -2,7 +2,8 @@
 size 1440 900
 reset
 wait 300
-devtools
+# Keep the REPL examples and issues, not process startup PIDs and elapsed times.
+devtools open quiet
 target devtools
 wait 300
 click .dt-tabs > .dt-tab:nth-child(2)

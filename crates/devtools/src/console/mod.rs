@@ -178,13 +178,15 @@ pub enum Request {
 pub struct State {
 	/// The Luau VM, started at the first request that needs it.
 	#[cfg(feature = "console-luau")]
-	repl:   Option<Repl>,
+	repl:             Option<Repl>,
 	/// The REPL could not start: why (logged once).
-	failed: bool,
+	failed:           bool,
 	/// The newest log ring record taken.
-	seen:   u64,
+	seen:             u64,
+	/// Whether to omit routine process diagnostics (not REPL output).
+	pub(crate) quiet: bool,
 	/// The last entry's number.
-	next:   u64,
+	next:             u64,
 }
 
 impl State {
@@ -444,6 +446,10 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 	if stencil_trace::ring::last() > state.seen {
 		for record in stencil_trace::ring::recent(state.seen) {
 			state.seen = record.seq;
+			let level = level_of(record.level);
+			if state.quiet && matches!(level, Level::Info | Level::Debug) {
+				continue;
+			}
 			let mut text = record.message;
 			for (name, value) in &record.fields {
 				text.push_str(if text.is_empty() { "" } else { " " });
@@ -451,7 +457,7 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 				text.push('=');
 				text.push_str(value);
 			}
-			let mut entry = log_entry(level_of(record.level), &record.target, text);
+			let mut entry = log_entry(level, &record.target, text);
 			entry.time = clock(record.at);
 			state.push(model, entry);
 		}
