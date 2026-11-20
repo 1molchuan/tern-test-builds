@@ -56,6 +56,7 @@
 mod tests;
 
 use std::{
+	collections::hash_map::Entry,
 	ops::Range,
 	sync::atomic::{AtomicU64, Ordering},
 };
@@ -896,10 +897,6 @@ impl Document {
 			crate::memo::leaving(self, container);
 			crate::memo::dropped(&mut self.memos, container);
 		}
-		let v = self
-			.virtuals
-			.entry(container)
-			.or_insert_with(|| Virtual::new(Model::Uniform { len, stride }));
 		let model = Model::Uniform { len, stride: stride.max(0.0) };
 		match v.model {
 			Model::Uniform { len: l, stride: s } if l == len && s == stride => return,
@@ -907,6 +904,11 @@ impl Document {
 				v.model = model;
 				v.instance = INSTANCES.fetch_add(1, Ordering::Relaxed);
 				v.recorded.clear();
+			},
+			// One laid out as a plain box before (`set_uniform_items_css` reads
+			// its zoom first) lays out again with its extent.
+			Entry::Vacant(e) => {
+				e.insert(Virtual::new(model));
 			},
 		}
 		self.items_changed(container);

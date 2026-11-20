@@ -458,6 +458,16 @@ fn an_item_mounted_again_lays_out_as_it_did() {
 }
 
 #[test]
+fn a_container_laid_out_before_it_turns_virtual_takes_its_extent() {
+	let (mut d, s, c) = scroller("");
+	d.flush();
+	d.set_uniform_items(c, 100, 24.0);
+	d.flush();
+	assert_eq!(d.rect(c).h, 2400.0);
+	assert!(d.max_scroll(s)[1] > 0.0, "the scroller reaches its items");
+}
+
+#[test]
 fn uniform_items_past_the_extent_limit_scroll_monotonically() {
 	let (mut d, s, c) = scroller(".u{height:24px}");
 	let mut rows = HashMap::default();
