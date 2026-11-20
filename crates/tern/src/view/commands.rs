@@ -302,6 +302,9 @@ pub enum Command {
 	ShowPreviousTab,
 	/// Name the active tab after its panes' programs.
 	TidyTabTitle,
+	/// Copy a link that comes back to the active tab's omp chat later
+	/// (`session_link`).
+	CopySessionLink,
 	/// Move keyboard focus to the tab list (its active tab).
 	FocusTabs,
 	/// When panes wear their headers.
@@ -510,7 +513,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 239] = [
+	pub const ALL: [Self; 240] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::KeepQuick,
@@ -659,6 +662,7 @@ impl Command {
 		Self::ClearInbox,
 		Self::ShowPreviousTab,
 		Self::TidyTabTitle,
+		Self::CopySessionLink,
 		Self::FocusTabs,
 		Self::GotoDirectory,
 		Self::InsertPath,
@@ -893,6 +897,7 @@ impl Command {
 			Self::Sidebar => "Show/hide sidebar",
 			Self::ShowPreviousTab => "Show previous tab",
 			Self::TidyTabTitle => "Tidy tab title",
+			Self::CopySessionLink => "Copy link to session",
 			Self::FocusTabs => "Focus tab list",
 			Self::PaneHeaders(PaneHeaders::Never) => "Pane headers: Never",
 			Self::PaneHeaders(PaneHeaders::Split) => "Pane headers: When split",
@@ -1183,6 +1188,7 @@ impl Command {
 			Self::Sidebar => "toggle_sidebar",
 			Self::ShowPreviousTab => "show_previous_tab",
 			Self::TidyTabTitle => "tidy_tab_title",
+			Self::CopySessionLink => "copy_session_link",
 			Self::FocusTabs => "focus_tabs",
 			Self::PaneHeaders(PaneHeaders::Never) => "pane_headers:never",
 			Self::PaneHeaders(PaneHeaders::Split) => "pane_headers:split",
@@ -1472,6 +1478,7 @@ impl Command {
 			Self::Tabs(TabOrientation::Horizontal) => Icon::TabsH,
 			Self::ShowPreviousTab => Icon::History,
 			Self::TidyTabTitle => Icon::Wand,
+			Self::CopySessionLink => Icon::Link,
 			Self::FocusTabs => Icon::TabsH,
 			Self::PaneHeaders(_) => Icon::Layers,
 			Self::WidgetBar => Icon::EyeOff,
@@ -1748,6 +1755,11 @@ impl Command {
 			Self::EditWidgets | Self::WidgetLook(_) => super::widgets::has_bar(app),
 			// A bar with widgets to put away.
 			Self::WidgetBar => super::widgets::hidden(app).is_some(),
+			// The active tab runs an omp chat, in a desktop build.
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			Self::CopySessionLink => super::session_link::tab_pane(app).is_some(),
+			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+			Self::CopySessionLink => false,
 			// The devtools' meter.
 			Self::Fps => cfg!(feature = "devtools"),
 			// A desktop window's Files tree on a remote host (with a
@@ -2255,6 +2267,11 @@ impl Command {
 					let sub = format!("was “{before}” · rename to undo");
 					stencil_kit::toast(&mut app.ui, &format!("Tab is now “{name}”"), &sub);
 				}
+			},
+			Self::CopySessionLink => {
+				palette::close(app);
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+				super::session_link::copy(app);
 			},
 			Self::PaneHeaders(heads) => s.set_pane_headers(heads),
 			Self::WidgetLook(look) => s.set_widget_look(look),

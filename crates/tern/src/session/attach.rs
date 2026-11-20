@@ -2401,8 +2401,10 @@ impl Session {
 	}
 
 	/// Applies host `host`'s client events, the list of clients once it
-	/// arrived and the directories its panes moved to; true when who is
-	/// attached or a pane's directory changed.
+	/// arrived, the omp sessions its panes run
+	/// ([`Pane::listed_omp_session`](crate::session::Pane::listed_omp_session))
+	/// and the directories its panes moved to; true when who is attached or
+	/// a pane's directory changed.
 	fn hear_host(&mut self, host: HostId) -> bool {
 		let Some(p) = self.attached.presence.get(&host) else {
 			return false;
@@ -2428,6 +2430,10 @@ impl Session {
 		// A re-inspection after the link came back is the newer answer.
 		let relisted = answer(&mut p.relisted).map(|inspect| inspect.panes);
 		let mut dirs = relisted.or(listed).unwrap_or_default();
+		let omp: Vec<(u64, Option<String>)> = dirs
+			.iter_mut()
+			.map(|d| (tagged(host, d.pane), d.omp_session_file.take()))
+			.collect();
 		// A pane the feed told moved since the question was asked is where
 		// the feed said: the daemon only tells moves, in order, so its last
 		// one is at least as new as the answer.
@@ -2439,6 +2445,11 @@ impl Session {
 			.into_iter()
 			.map(|d| (tagged(host, d.pane), d.cwd, d.followed))
 			.collect();
+		for (id, file) in omp {
+			if let Some(pane) = self.pane_mut(id) {
+				pane.listed_omp_session = file;
+			}
+		}
 		for (pane, cwd, followed) in dirs {
 			changed |= self.hear_moved(pane, cwd, followed);
 		}

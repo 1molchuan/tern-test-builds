@@ -965,11 +965,16 @@ impl HasSystem for Tern {
 			{
 				return;
 			},
-			// A registered link: a "Connect from mobile" code pairs; any other
-			// opens as a link in the focused pane would.
+			// A registered link: a "Connect from mobile" code pairs, a link to
+			// an omp session comes back to it; any other opens as a link in
+			// the focused pane would.
 			SystemEvent::OpenUrl(url) => {
 				#[cfg(not(target_arch = "wasm32"))]
 				if super::pair::open_url(self, url) {
+					return;
+				}
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+				if super::session_link::open_url(self, url) {
 					return;
 				}
 				let focus = self.session.focus_id().unwrap_or_default();

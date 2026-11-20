@@ -159,6 +159,8 @@ pub mod screen;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod screenshot;
 pub mod secure;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+pub mod session_link;
 pub mod sessions;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sessworld;
@@ -654,6 +656,9 @@ pub struct Tern {
 	/// The Connect from mobile sheet ([`pair`]).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub pair:           pair::Sheet,
+	/// Session links being looked up in the daemon ([`session_link`]).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	pub session_links:  session_link::Lookups,
 	/// This machine's files on their way to a remote host's pane or Carly
 	/// ([`upload`]).
 	#[cfg(not(target_arch = "wasm32"))]
@@ -835,6 +840,8 @@ impl Tern {
 			cloud_env: cloud_env::Sheet::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			pair: pair::Sheet::default(),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			session_links: session_link::Lookups::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			uploads: upload::Uploads::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -1152,6 +1159,10 @@ impl Tern {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		if sources.has(Source::Pair) {
 			pair::poll(self);
+		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		if sources.has(Source::SessionLinks) {
+			session_link::poll(self);
 		}
 		#[cfg(not(target_arch = "wasm32"))]
 		if sources.has(Source::Upload) {

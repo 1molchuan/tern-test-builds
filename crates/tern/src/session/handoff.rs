@@ -178,6 +178,12 @@ impl Session {
 			.retain(|&(block, under)| block != pane && under != pane);
 		let at = self.panes.iter().position(|p| p.id == pane)?;
 		let mut moving = self.panes.remove(at);
+		// The omp session its screen reported goes along: the next window's
+		// screen starts without it.
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		{
+			moving.listed_omp_session = moving.omp_session().map(str::to_owned);
+		}
 		moving.term = None;
 		self.let_go(pane);
 		self

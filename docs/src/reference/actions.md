@@ -22,7 +22,7 @@ from every loaded plugin.
 
 ## Commands
 
-Tern has 176 built-in commands. The id is what `tern.override`, `cx:command`, `tern.bind` and `settings.json` `keybinds` take; the label is the palette row. Ids with a `:` are one command per value (`layout:rail`, `layout:float`, …); each value is its own id, and the bare prefix (`layout`) is not a command.
+Tern has 177 built-in commands. The id is what `tern.override`, `cx:command`, `tern.bind` and `settings.json` `keybinds` take; the label is the palette row. Ids with a `:` are one command per value (`layout:rail`, `layout:float`, …); each value is its own id, and the bare prefix (`layout`) is not a command.
 
 ```lua
 tern.override("split_right", function(cx)
@@ -63,6 +63,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `rename_tab` | Rename tab… | ⇧⌘R | Ctrl+Alt+Shift+T | |
 | `show_previous_tab` | Show previous tab | ⌃⇧Tab | Ctrl+Shift+Tab | |
 | `tidy_tab_title` | Tidy tab title | | | |
+| `copy_session_link` | Copy link to session | ⌥⇧⌘C | Ctrl+Alt+Shift+C | The focused omp chat's (from the palette and the tab menu, the tab's omp chat); the `tern://omp` link brings Tern forward on it, or resumes its session once its block closed |
 | `focus_tabs` | Focus tab list | | | |
 | `peek` | Peek at tabs | ⌃⌥↓ | Ctrl+Alt+↓ | |
 | `mission_control` | Mission Control | ⌃⌥↑ | Ctrl+Alt+↑ | In Mission Control and the tab peek, the arrows or h/j/k/l move the selection, Home/End pick the first or last card, ⏎ or Space opens it, Esc closes |

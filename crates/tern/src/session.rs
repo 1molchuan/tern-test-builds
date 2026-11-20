@@ -321,6 +321,11 @@ pub struct Pane {
 	/// Carly prompted the agent's turn, queued or under way. A user prompt or
 	/// the program leaving work clears it ([`Pane::carly_working`]).
 	pub carly_turn:          bool,
+	/// The omp session file its daemon listed it with (`omp_session_file`)
+	/// as the window attached, or again after its link came back, or that
+	/// the window it moved from knew: what an omp that reported its session
+	/// before this window saw its output runs (`Pane::omp_session`).
+	pub listed_omp_session:  Option<String>,
 	/// The exited program's screen, its surfaces closed (kept to draw the
 	/// transcript it left without its live parts).
 	pub ended:               Option<Terminal>,
@@ -416,6 +421,7 @@ impl Pane {
 			agent_prompt: None,
 			agent_error: None,
 			carly_turn: false,
+			listed_omp_session: None,
 			term: None,
 			cwd,
 			cwd_host: None,
@@ -729,6 +735,26 @@ impl Pane {
 			},
 		};
 		(!echoes).then_some(title)
+	}
+
+	/// The session file of the omp it runs: the one omp reported since this
+	/// window saw its output (the OSC 1337 user variable
+	/// [`OMP_SESSION_VAR`](crate::daemon::OMP_SESSION_VAR)), else the one its
+	/// daemon listed it with ([`Pane::listed_omp_session`]); `None` when
+	/// neither said one.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	pub fn omp_session(&self) -> Option<&str> {
+		self
+			.term
+			.as_ref()
+			.and_then(|t| {
+				t.screen()
+					.user_vars()
+					.iter()
+					.find(|(name, _)| name == crate::daemon::OMP_SESSION_VAR)
+			})
+			.and_then(|(_, file)| crate::daemon::session_file(file))
+			.or(self.listed_omp_session.as_deref())
 	}
 
 	/// Whether the pane shows an omp chat: its program's live surface speaks

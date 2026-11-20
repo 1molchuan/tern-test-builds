@@ -342,7 +342,8 @@ pub(super) fn spelled(spelled: &str) -> Fragment<Tern> {
 /// its HTML, a formula's TeX), a reply quoting the selection into a program's
 /// docked composer ([`super::composer::reply_quote`]) and paste.
 ///
-/// Also splits, zoom, moving and parking the pane, find, clear, restart and
+/// Also a link back to the omp chat it shows (`session_link`),
+/// splits, zoom, moving and parking the pane, find, clear, restart and
 /// close. It acts on pane `id`, which the press focused.
 ///
 /// A browser or task-manager block gets only the splits, zoom and close (a
@@ -550,6 +551,11 @@ fn open_pane_menu(
 	if shell {
 		items.push(item(Command::Paste));
 		items.push(item(Command::SelectAll));
+		// An omp chat: a link back to it (the press focused the pane).
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		if super::session_link::shows(app, id) {
+			items.push(item(Command::CopySessionLink));
+		}
 		items.push(MenuItem::separator());
 	}
 	items.push(item(Command::SplitRight));
@@ -759,9 +765,10 @@ fn copy_item(label: &str, text: String) -> MenuItem<Tern> {
 /// The tab menu, about the active tab (a secondary press on a tab selects
 /// it first).
 ///
-/// Rename, tidy title, color label, resource limits and Send to cloud, then
-/// new, move, lock its session and close. Toggle control `invoker` (the
-/// phone's title) opens and closes it.
+/// Rename, tidy title, a link back to the omp chat it runs
+/// (`session_link`), color label, resource limits and Send to
+/// cloud, then new, move, lock its session and close. Toggle control
+/// `invoker` (the phone's title) opens and closes it.
 pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, x: f32, y: f32) {
 	if invoker.is_some_and(|i| untoggle(app, i)) {
 		return;
@@ -777,12 +784,12 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, x: f32, y: f32) {
 	let split = super::phone::on(app) && s.tab().is_some_and(|t| t.root.leaves().len() > 1);
 	let locked = s.is_locked(s.space);
 	let swatches = swatches(&mut app.ui, color);
-	let mut items = vec![
-		item(Command::Rename),
-		item(Command::TidyTabTitle),
-		MenuItem::row("Color", swatches).lead(Icon::Palette),
-		MenuItem::separator(),
-	];
+	let mut items = vec![item(Command::Rename), item(Command::TidyTabTitle)];
+	// A tab running an omp chat: a link back to it.
+	if Command::CopySessionLink.available(app) {
+		items.push(item(Command::CopySessionLink));
+	}
+	items.extend([MenuItem::row("Color", swatches).lead(Icon::Palette), MenuItem::separator()]);
 	items.extend(limit_rows(app, id));
 	#[cfg(cloud)]
 	let (send, tiles) = send_row(app, limits);

@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - **Show/hide widget bar** (⌘J; Ctrl+Alt+Shift+J on Windows and Linux) puts the widget bar away and brings it back with the same widgets; rebind it in Settings › Keyboard, or use View › Hide Widget Bar and the bar's right-click menu
 
+#### omp & agent chats
+
+- **Copy link to session** (⌥⇧⌘C; Ctrl+Alt+Shift+C on Windows and Linux) in an omp chat's and its tab's right-click menu: opening the link later brings Tern forward on that chat wherever it moved, or resumes the session once its block has closed
+
 #### Plugins
 
 - A split dragged in a plugin's canvas keeps its new sizes: `cx.canvas:get` reads them, a recreated canvas draws them, and the owning plugin hears of it through the new `canvas_resized` event

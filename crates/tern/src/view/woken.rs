@@ -82,6 +82,9 @@ pub enum Source {
 	/// Mobile pairing requests.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	Pair,
+	/// Session links' lookups in the daemon.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	SessionLinks,
 	/// Upload and transfer progress and completion.
 	#[cfg(not(target_arch = "wasm32"))]
 	Upload,

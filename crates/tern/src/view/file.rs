@@ -923,7 +923,8 @@ pub(super) fn open_source(app: &mut Tern, open: Open) -> Option<u64> {
 /// (`crate::view::world::BUNDLE`'s desktop entry,
 /// `crate::view::world::boot`'s launch directory). The `tern:`
 /// scheme carries "Connect from mobile" codes (`tern://pair?…`,
-/// [`super::pair`]).
+/// [`super::pair`]) and links to omp sessions (`tern://omp?…`,
+/// `super::session_link`).
 pub fn associations() -> stencil_window::Associations {
 	use stencil_window::{FileRole, FileType, UrlScheme};
 	let kind = |name: &str, role: FileRole, extensions: &[&str], mime: &[&str]| FileType {
@@ -937,7 +938,7 @@ pub fn associations() -> stencil_window::Associations {
 	stencil_window::Associations {
 		schemes:    vec![UrlScheme {
 			scheme: String::from("tern"),
-			name:   String::from("Tern pairing link"),
+			name:   String::from("Tern link"),
 		}],
 		file_types: vec![
 			kind("Plain text", FileRole::Editor, &["txt", "text", "log"], &["text/plain"]),

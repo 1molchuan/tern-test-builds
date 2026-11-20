@@ -23,6 +23,13 @@ Console**, **Fold tool calls**, **Expand thoughts** and **Edits: inline or
 split**. **Jump to start of reply** ⌘↑ (Ctrl+Shift+Z) goes back to the
 start of the answer.
 
+**Copy link to session** ⌥⇧⌘C (Ctrl+Alt+Shift+C), in an omp chat's
+right-click menu and its tab's menu, copies a `tern://omp?…` link to that
+chat; notes that keep rich text get it named after the chat. Opening the
+link later brings Tern forward on the chat, in whichever tab, session or
+window it has moved to. Once its block has closed, the link resumes the
+session in a new tab (`omp --resume`).
+
 ### Other agents (ACP)
 
 With Settings › Agents › ACP chats › Open agent commands as ACP chats on,

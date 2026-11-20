@@ -503,6 +503,15 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		Action::Run(Command::Sidebar) => super::vtabs::vertical(app),
 		// With no widget bar to put away ⌘J reaches the view or the program.
 		Action::Run(Command::WidgetBar) => Command::WidgetBar.available(app),
+		// Only on an omp chat: elsewhere the keys stay the view's (a canvas
+		// block's Copy as PNG on PCs).
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		Action::Run(Command::CopySessionLink) => app
+			.session
+			.focus_id()
+			.is_some_and(|id| super::session_link::shows(app, id)),
+		#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+		Action::Run(Command::CopySessionLink) => false,
 		Action::Run(Command::Save | Command::SaveAs | Command::Revert | Command::GoToLine) => {
 			file.is_some_and(Mode::is_text)
 		},

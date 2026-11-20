@@ -756,6 +756,10 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("pc:shift+insert", "paste"),
 	("pc:shift+insert", "edit.paste"),
 	("pc:ctrl+shift+s", "paste_selection"),
+	// A link back to the focused omp chat. PCs share Ctrl+Alt+Shift+C with a
+	// canvas block's Copy as PNG, which a chat never has focus in.
+	("apple:alt+shift+cmd+c", "copy_session_link"),
+	("pc:ctrl+alt+shift+c", "copy_session_link"),
 	// A terminal's text (a field or editor keeps its own ⌘A); PCs' Ctrl+A
 	// is the program's and Ctrl+Shift+A New agent block.
 	("apple:cmd+a", "select_all"),

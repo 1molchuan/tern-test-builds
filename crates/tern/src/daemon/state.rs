@@ -93,7 +93,7 @@ const STATE_CAP: usize = 64 << 20;
 /// The file's name in the state directory.
 const FILE: &str = "daemon.state";
 /// The OSC 1337 user variable omp sets to its session file's absolute path.
-pub(super) const OMP_SESSION_VAR: &str = "omp_session_file";
+pub const OMP_SESSION_VAR: &str = "omp_session_file";
 /// The OSC 1337 user variable an omp that understands `--restore` sets to
 /// `1` before each [`OMP_SESSION_VAR`] report ([`Reopen::Restore`]).
 pub(super) const OMP_RESTORE_VAR: &str = "omp_restore";
@@ -480,7 +480,7 @@ const fn powershell_quote(c: char) -> bool {
 
 /// `value` when it can be an omp session file: an absolute path ending in
 /// `.jsonl`, without control characters.
-pub(super) fn session_file(value: &str) -> Option<&str> {
+pub fn session_file(value: &str) -> Option<&str> {
 	let path = Path::new(value);
 	(path.is_absolute()
 		&& path.extension().is_some_and(|ext| ext == "jsonl")

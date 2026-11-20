@@ -849,6 +849,7 @@ fn hint(action: &Action) -> String {
 		Action::Plugin(_) => "A plugin's action.",
 		Action::Run(Command::KeepQuick) => "In the quick terminal.",
 		Action::Run(Command::SelectAll) => "In terminals.",
+		Action::Run(Command::CopySessionLink) => "In omp chats.",
 		_ => "",
 	};
 	if when.is_empty() {
@@ -912,6 +913,7 @@ const fn topic(command: Command) -> usize {
 		| Command::Rename
 		| Command::ShowPreviousTab
 		| Command::TidyTabTitle
+		| Command::CopySessionLink
 		| Command::FocusTabs
 		| Command::Peek
 		| Command::MissionControl
