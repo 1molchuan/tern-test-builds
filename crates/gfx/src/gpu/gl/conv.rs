@@ -83,6 +83,28 @@ pub fn swap_red_blue(texels: &mut [u8]) {
 	}
 }
 
+/// Packs `height` rows of `row` bytes (each `stride` bytes apart in
+/// `texels`) into tight rows, swapping red and blue when requested.
+#[must_use]
+pub fn pack_texels(texels: &[u8], row: usize, height: usize, stride: usize, swap: bool) -> Vec<u8> {
+	let len = row * height;
+	let mut tight = if stride == row {
+		texels[..len].to_vec()
+	} else {
+		let mut tight = Vec::with_capacity(len);
+		for y in 0..height {
+			tight.extend_from_slice(&texels[y * stride..y * stride + row]);
+		}
+		tight
+	};
+	if swap {
+		// Bulk-copy each row first so the in-place swizzle can vectorize
+		// without a Vec capacity check and length update on every texel.
+		swap_red_blue(&mut tight);
+	}
+	tight
+}
+
 /// A blend factor.
 #[must_use]
 pub const fn factor(factor: Factor) -> u32 {
@@ -171,7 +193,7 @@ pub const fn attribute(format: VertexFormat) -> (i32, u32, bool, bool) {
 
 #[cfg(test)]
 mod tests {
-	use super::{Format, Kind, Texels, TextureDesc, Uses, swap_red_blue};
+	use super::{Format, Kind, Texels, TextureDesc, Uses, pack_texels, swap_red_blue};
 
 	#[test]
 	fn only_sampled_or_copied_single_sample_textures_are_textures() {
@@ -196,5 +218,24 @@ mod tests {
 		let mut texels = [1, 2, 3, 4, 5, 6, 7, 8];
 		swap_red_blue(&mut texels);
 		assert_eq!(texels, [3, 2, 1, 4, 7, 6, 5, 8]);
+	}
+
+	#[test]
+	fn pack_texels_removes_row_padding_and_swizzles_bgra() {
+		// Two rows of 2 BGRA texels (8 bytes per row), 12-byte stride.
+		let src = [
+			1, 2, 3, 4, 5, 6, 7, 8, 99, 99, 99, 99, // row 0 + padding
+			9, 10, 11, 12, 13, 14, 15, 16, 88, 88, 88, 88, // row 1 + padding
+		];
+		assert_eq!(pack_texels(&src, 8, 2, 12, false), [
+			1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16
+		]);
+		assert_eq!(pack_texels(&src, 8, 2, 12, true), [
+			3, 2, 1, 4, 7, 6, 5, 8, 11, 10, 9, 12, 15, 14, 13, 16
+		]);
+		// Tight rows without swap copy in one slice; with swap still swizzles.
+		let tight = [1, 2, 3, 4, 5, 6, 7, 8];
+		assert_eq!(pack_texels(&tight, 8, 1, 8, false), [1, 2, 3, 4, 5, 6, 7, 8]);
+		assert_eq!(pack_texels(&tight, 8, 1, 8, true), [3, 2, 1, 4, 7, 6, 5, 8]);
 	}
 }

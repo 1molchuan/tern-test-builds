@@ -379,4 +379,9 @@ pub trait Surface<B: Backend>: Debug + 'static {
 pub trait Drawable<B: Backend>: Sendable + Debug + 'static {
 	/// What to render into, in the surface's format and size.
 	fn texture(&self) -> B::Texture;
+
+	/// Records the top-left surface-pixel regions `[x, y, w, h]` that may
+	/// differ from the last presented frame (`None`: unknown or full surface).
+	/// Backends that do not use presentation damage ignore it.
+	fn set_damage(&mut self, _damage: Option<Vec<[u32; 4]>>) {}
 }

@@ -18,7 +18,10 @@
 use std::{
 	hash::{Hash, Hasher},
 	path::{Path, PathBuf},
-	sync::OnceLock,
+	sync::{
+		OnceLock,
+		atomic::{AtomicU64, Ordering},
+	},
 };
 
 use stencil_hash::StableHasher;
@@ -28,6 +31,10 @@ const LAYOUT: u32 = 3;
 
 /// Where entries are kept, once named.
 static DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Per-store sequence so concurrent background writes never share a `.tmp`
+/// path.
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Keeps what the backends compile in `dir` from now on, and reads it from
 /// there instead of compiling the same again. Only the first call counts.
@@ -93,7 +100,8 @@ impl Key {
 		let path = self.path(dir);
 		let write = || -> std::io::Result<()> {
 			std::fs::create_dir_all(dir)?;
-			let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+			let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+			let tmp = path.with_extension(format!("{}.{}.{seq}.tmp", self.kind, std::process::id()));
 			let mut bytes = Vec::with_capacity(8 + content.len());
 			bytes.extend_from_slice(&self.check.to_le_bytes());
 			bytes.extend_from_slice(content);

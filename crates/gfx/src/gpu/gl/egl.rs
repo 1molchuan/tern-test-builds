@@ -41,6 +41,17 @@ const ROBUST_ACCESS_EXT: egl::Int = 0x30bf;
 const RESET_STRATEGY_EXT: egl::Int = 0x3138;
 /// `EGL_CONTEXT_OPENGL_PROFILE_MASK`.
 const PROFILE_MASK: egl::Int = 0x30fd;
+/// `EGL_BUFFER_AGE_EXT` (`EGL_EXT_buffer_age`) / `EGL_BUFFER_AGE_KHR`
+/// (`EGL_KHR_partial_update`).
+const BUFFER_AGE: egl::Int = 0x313d;
+
+/// `eglSwapBuffersWithDamageKHR` / `eglSwapBuffersWithDamageEXT`.
+type SwapBuffersWithDamage = unsafe extern "system" fn(
+	egl::EGLDisplay,
+	egl::EGLSurface,
+	*const egl::Int,
+	egl::Int,
+) -> egl::Boolean;
 
 /// Initializations of each display, by its pointer: `eglTerminate` ends
 /// every user's display at once, so only the last one terminates it.
@@ -99,6 +110,10 @@ pub struct Display {
 	robustness:   Robustness,
 	/// Contexts report through `KHR_debug`.
 	pub debug:    bool,
+	/// `EGL_EXT_buffer_age` or `EGL_KHR_partial_update` is advertised.
+	buffer_age:   bool,
+	/// `eglSwapBuffersWithDamage{KHR,EXT}`, when advertised and loaded.
+	swap_damage:  Option<SwapBuffersWithDamage>,
 	#[cfg(target_os = "linux")]
 	wayland:      Option<Wayland>,
 	#[cfg(target_os = "linux")]
@@ -170,6 +185,8 @@ impl Display {
 		let has = |name: &str| extensions.split_whitespace().any(|ext| ext == name);
 		let no_config = has("EGL_KHR_no_config_context") || has("EGL_MESA_configless_context");
 		let surfaceless = version >= (1, 5) || has("EGL_KHR_surfaceless_context");
+		let buffer_age = has("EGL_EXT_buffer_age") || has("EGL_KHR_partial_update");
+		let swap_damage = swap_buffers_with_damage(&lib, &has);
 		Self {
 			lib,
 			handle: display,
@@ -183,6 +200,8 @@ impl Display {
 			desktop: false,
 			robustness: Robustness::None,
 			debug,
+			buffer_age,
+			swap_damage,
 			#[cfg(target_os = "linux")]
 			wayland: (platform == Platform::Wayland)
 				.then(Wayland::load)
@@ -379,6 +398,64 @@ impl Display {
 	/// Shows what was drawn into `surface`'s back buffer.
 	fn swap(&self, surface: egl::Surface) -> Result<(), egl::Error> {
 		self.lib.swap_buffers(self.handle, surface)
+	}
+
+	/// Shows what was drawn into `surface`'s back buffer, hinting to the
+	/// compositor that only `rects` (bottom-left `[x, y, w, h]` in surface
+	/// pixels) changed when `EGL_{KHR,EXT}_swap_buffers_with_damage` is
+	/// available; falls back to a full swap otherwise or when `rects` is
+	/// `None`.
+	fn swap_with_damage(
+		&self,
+		surface: egl::Surface,
+		rects: Option<&[[i32; 4]]>,
+	) -> Result<(), egl::Error> {
+		if let (Some(swap), Some(rects)) = (self.swap_damage, rects)
+			&& let Ok(count) = egl::Int::try_from(rects.len())
+		{
+			let ptr = if rects.is_empty() {
+				ptr::null()
+			} else {
+				rects.as_ptr().cast::<egl::Int>()
+			};
+			// SAFETY: `self.handle` and `surface` are valid EGL handles,
+			// `swap` was resolved for an advertised swap-with-damage
+			// extension, and `ptr` points to `4 * count` valid `EGLint`s
+			// (or is null when `count == 0`).
+			let ok = unsafe { swap(self.handle.as_ptr(), surface.as_ptr(), ptr, count) };
+			if ok == egl::TRUE {
+				return Ok(());
+			}
+			return Err(self.lib.get_error().unwrap_or(egl::Error::BadAccess));
+		}
+		self.swap(surface)
+	}
+
+	/// The surface's current back-buffer dimensions, in pixels, if EGL
+	/// reports positive dimensions.
+	fn surface_size(&self, surface: egl::Surface) -> Option<[u32; 2]> {
+		let w = self
+			.lib
+			.query_surface(self.handle, surface, egl::WIDTH)
+			.ok()?;
+		let h = self
+			.lib
+			.query_surface(self.handle, surface, egl::HEIGHT)
+			.ok()?;
+		Some([u32::try_from(w).ok()?, u32::try_from(h).ok()?])
+	}
+
+	/// The surface's current back-buffer age (`EGL_EXT_buffer_age`), or
+	/// `None` when buffer age is unsupported or the query fails.
+	fn buffer_age(&self, surface: egl::Surface) -> Option<u32> {
+		if !self.buffer_age {
+			return None;
+		}
+		let age = self
+			.lib
+			.query_surface(self.handle, surface, BUFFER_AGE)
+			.ok()?;
+		u32::try_from(age).ok()
 	}
 
 	/// Sets the swap interval of the surface current on the calling thread.
@@ -635,6 +712,27 @@ impl Drop for Display {
 	}
 }
 
+/// Loads `eglSwapBuffersWithDamageKHR` or `eglSwapBuffersWithDamageEXT`
+/// only when the matching EGL display extension is advertised.
+fn swap_buffers_with_damage(
+	lib: &Instance,
+	has: &dyn Fn(&str) -> bool,
+) -> Option<SwapBuffersWithDamage> {
+	let load = |ext: &str, symbol: &str| {
+		has(ext)
+			.then(|| lib.get_proc_address(symbol))
+			.flatten()
+			.map(|f| {
+				// SAFETY: `eglGetProcAddress` returned the entry point for
+				// `eglSwapBuffersWithDamage{KHR,EXT}`, whose C signature is
+				// `EGLBoolean (EGLDisplay, EGLSurface, const EGLint*, EGLint)`.
+				unsafe { std::mem::transmute::<extern "system" fn(), SwapBuffersWithDamage>(f) }
+			})
+	};
+	load("EGL_KHR_swap_buffers_with_damage", "eglSwapBuffersWithDamageKHR")
+		.or_else(|| load("EGL_EXT_swap_buffers_with_damage", "eglSwapBuffersWithDamageEXT"))
+}
+
 /// The name of an API in messages.
 const fn api_name(desktop: bool) -> &'static str {
 	if desktop {
@@ -804,11 +902,24 @@ impl Current {
 			.map_err(|e| format!("eglSwapInterval: {e}"))
 	}
 
-	/// Shows what was drawn into `surface`'s back buffer.
-	pub fn swap(&self, surface: &WindowSurface) -> Result<(), String> {
+	/// The current window surface's actual back-buffer size, in pixels.
+	pub fn surface_size(&self, surface: &WindowSurface) -> Option<[u32; 2]> {
+		self.egl.surface_size(surface.raw)
+	}
+
+	/// The current back buffer's age (`EGL_EXT_buffer_age`), or `None` when
+	/// unsupported or unavailable. Must be called while `surface` is current
+	/// and before drawing to its default framebuffer.
+	pub fn buffer_age(&self, surface: &WindowSurface) -> Option<u32> {
+		self.egl.buffer_age(surface.raw)
+	}
+
+	/// Shows what was drawn into `surface`'s back buffer, passing bottom-left
+	/// compositor damage rects when supported and given.
+	pub fn swap(&self, surface: &WindowSurface, damage: Option<&[[i32; 4]]>) -> Result<(), String> {
 		self
 			.egl
-			.swap(surface.raw)
+			.swap_with_damage(surface.raw, damage)
 			.map_err(|e| format!("eglSwapBuffers: {e}"))
 	}
 }

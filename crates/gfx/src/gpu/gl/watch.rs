@@ -29,6 +29,12 @@ impl Watch {
 		Self { laps: Mutex::new(vec![LapState::default(); laps as usize]) }
 	}
 
+	/// Clears a lap with no submitted stamps still running, to reuse it
+	/// independently.
+	pub(super) fn clear(&self, lap: u32) {
+		self.laps.lock()[lap as usize] = LapState::default();
+	}
+
 	/// A stamp of `lap` was submitted: it runs until read.
 	pub fn submitted(&self, lap: u32) {
 		if let Some(state) = self.laps.lock().get_mut(lap as usize) {

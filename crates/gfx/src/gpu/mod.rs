@@ -1433,6 +1433,12 @@ impl<B: Backend> Drawable<B> {
 	pub const fn texture(&self) -> &Texture<B> {
 		&self.texture
 	}
+
+	/// Records the top-left surface-pixel regions `[x, y, w, h]` that may
+	/// differ from the last presented frame (`None`: unknown or full surface).
+	pub fn set_damage(&mut self, damage: Option<Vec<[u32; 4]>>) {
+		self.raw.set_damage(damage);
+	}
 }
 
 #[cfg(test)]

@@ -11,15 +11,19 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use smallvec::SmallVec;
+use stencil_hash::HashMap;
 
 use super::{
 	conv::Kind,
-	translate::{CLASSES, Class},
+	program::SourceId,
+	translate::{CLASSES, Class, Stage},
 	watch::Watch,
 	worker::{Gone, Msg},
 };
 use crate::gpu::{
 	backend::Stream,
+	cache::Key,
 	shader::Wgsl,
 	types::{Blend, DepthState, Entry, Error, Format, Lap, MAX_GROUPS, Step},
 };
@@ -107,6 +111,36 @@ impl Drop for BufferInner {
 #[derive(Clone, Debug)]
 pub struct GlBuffer(pub(super) Arc<BufferInner>);
 
+/// Completed stream writes that can be reused while the worker still owns
+/// other writes. Only the CPU allocations are recycled; GL owns its storage.
+#[derive(Debug, Default)]
+pub(super) struct StreamSpares(Mutex<SmallVec<[Vec<u8>; 4]>>);
+
+impl StreamSpares {
+	fn take(&self, len: usize) -> Vec<u8> {
+		let spare = self.0.lock().pop();
+		if let Some(mut bytes) = spare {
+			bytes.resize(len, 0);
+			bytes
+		} else {
+			vec![0; len]
+		}
+	}
+
+	/// Returns a write's CPU allocation after the driver has consumed it.
+	pub(super) fn recycle(&self, bytes: Vec<u8>) {
+		const SPARE_BYTES: usize = 8 << 20;
+		let mut spares = self.0.lock();
+		if spares.is_empty()
+			|| (spares.len() < spares.inline_size()
+				&& bytes.capacity() <= SPARE_BYTES
+				&& spares.iter().map(Vec::capacity).sum::<usize>() <= SPARE_BYTES - bytes.capacity())
+		{
+			spares.push(bytes);
+		}
+	}
+}
+
 /// A buffer rewritten whole before the frames that read it.
 ///
 /// A write fills memory of the stream's own (kept between writes) that the
@@ -115,17 +149,14 @@ pub struct GlBuffer(pub(super) Arc<BufferInner>);
 #[derive(Debug)]
 pub struct GlStream {
 	pub(super) buffer: Arc<BufferInner>,
-	/// The memory of the last write, back from the device's thread.
-	pub(super) spare:  Arc<Mutex<Option<Vec<u8>>>>,
+	/// CPU allocations returned by the device thread for future writes.
+	pub(super) spares: Arc<StreamSpares>,
 }
 
 impl Stream for GlStream {
 	fn write(&mut self, len: u64, fill: impl FnOnce(&mut [u8])) -> Result<(), Error> {
 		let len = len.min(self.buffer.size) as usize;
-		let mut bytes = self.spare.lock().take().unwrap_or_default();
-		// What a write leaves past its length is undefined: only growth is
-		// zeroed.
-		bytes.resize(len, 0);
+		let mut bytes = self.spares.take(len);
 		fill(&mut bytes);
 		self
 			.buffer
@@ -133,7 +164,7 @@ impl Stream for GlStream {
 			.send(Msg::WriteStream {
 				buffer: Arc::clone(&self.buffer),
 				bytes,
-				spare: Arc::clone(&self.spare),
+				spares: Arc::clone(&self.spares),
 			})
 			.map_err(|_| Error::Gpu("the OpenGL device is gone".to_owned()))
 	}
@@ -159,9 +190,21 @@ impl Drop for SamplerInner {
 #[derive(Clone, Debug)]
 pub struct GlSampler(pub(super) Arc<SamplerInner>);
 
+/// A parsed and validated WGSL module together with its source identity and
+/// in-memory translated stage cache.
+#[derive(Debug)]
+pub struct ShaderInner {
+	/// Parsed and validated WGSL module.
+	pub wgsl:   Wgsl,
+	/// Stable 128-bit identity of the WGSL source text.
+	pub source: SourceId,
+	/// Stages already translated (or loaded from disk) for this shader.
+	pub stages: Mutex<HashMap<Key, Arc<Stage>>>,
+}
+
 /// A WGSL module, translated as pipelines use it.
 #[derive(Clone, Debug)]
-pub struct GlShader(pub(super) Arc<Wgsl>);
+pub struct GlShader(pub(super) Arc<ShaderInner>);
 
 /// One group of a layout.
 #[derive(Debug)]

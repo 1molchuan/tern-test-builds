@@ -558,26 +558,30 @@ struct Screen {
 #[derive(Debug)]
 struct Drawn {
 	/// Earlier passes until submitted ([`Renderer::submit_drawn`]).
-	work:       Option<Work>,
+	work:           Option<Work>,
 	/// [`Renderer::frame_version`] once drawn.
-	version:    u64,
-	placement:  Placement,
+	version:        u64,
+	placement:      Placement,
 	/// What the final pass clears the drawable to (premultiplied): the root
 	/// canvas's clear, or around a copied root canvas what surrounds it.
-	background: [f32; 4],
+	background:     [f32; 4],
 	/// No earlier pass took the frame's GPU start timestamp.
-	unstamped:  bool,
-	root:       Root,
+	unstamped:      bool,
+	root:           Root,
 	/// The fragment canvases the final pass draws over the root canvas, in
 	/// paint order, which the root canvas left out ([`Rendered::pieces`]);
 	/// `None` when the root canvas composited every fragment.
-	pieces:     Option<Vec<Placed>>,
+	pieces:         Option<Vec<Placed>>,
 	/// [`Fragments::epoch`] once drawn: while it holds, the pieces' canvases
 	/// are as drawn.
-	epoch:      u64,
+	epoch:          u64,
 	/// The screen showed this frame when it was drawn, so the root canvas
 	/// uploaded nothing: its final pass cannot draw.
-	shown:      bool,
+	shown:          bool,
+	/// Top-left surface-pixel regions `[x, y, w, h]` that changed relative to
+	/// the previous frame drawn into the same retained root canvas (`None`:
+	/// full or unknown).
+	present_damage: Option<Vec<[u32; 4]>>,
 }
 
 /// How a window frame's root canvas reaches the drawable.
@@ -650,6 +654,13 @@ pub struct Renderer {
 	/// What the drawable last presented shows, while nothing may have left the
 	/// screen behind it ([`Self::forget_screen`]).
 	screen:                   Option<Screen>,
+	/// Whether the frame last presented had no hoisted pieces
+	/// (`pieces.is_none()`) and was drawn through the retained root canvas
+	/// (`Root::Blit`), so a follow-up retained-root frame without pieces can
+	/// trust its root redraw rects as exact presentation damage relative to the
+	/// last presented frame. Reset whenever `screen` is invalidated or a frame
+	/// is skipped/not presented.
+	present_damage_base:      Option<(Placement, [f32; 4])>,
 	/// Side renders since the last window frame.
 	side_renders:             u32,
 	/// Render targets those side renders created.
@@ -1644,6 +1655,7 @@ impl Renderer {
 			frame_version: 0,
 			composed: None,
 			screen: None,
+			present_damage_base: None,
 			side_renders: 0,
 			side_created: 0,
 			timings: crate::FrameTimings::default(),
@@ -2063,6 +2075,7 @@ impl Renderer {
 		};
 		// A side render since the draw may have changed the retained pieces.
 		if placement != Some(drawn.placement) || !self.pieces_hold(&drawn) {
+			self.present_damage_base = None;
 			self.submit_and_end(gpu, &mut drawn);
 			return skip;
 		}
@@ -2082,32 +2095,47 @@ impl Renderer {
 			return Presented::Shown;
 		}
 		if drawn.shown {
+			self.present_damage_base = None;
 			self.submit_and_end(gpu, &mut drawn);
 			return Presented::Late;
 		}
+		// Presentation damage is trustworthy only when the last presented frame
+		// is still what the screen shows (not forgotten/skipped/resized/etc.),
+		// had the same placement and background, and both frames are retained
+		// root blits without hoisted pieces.
+		let base = (drawn.placement, drawn.background);
+		let damage = (self.screen.is_some() && self.present_damage_base == Some(base))
+			.then(|| drawn.present_damage.take())
+			.flatten();
+		let next_base =
+			(matches!(drawn.root, Root::Blit(_)) && drawn.pieces.is_none()).then_some(base);
 		// Until this present shows, the screen may hold anything.
 		self.screen = None;
+		self.present_damage_base = None;
 		let start = web_time::Instant::now();
 		let span = tracing::trace_span!("acquire").entered();
 		let acquired = surface.acquire(gpu);
 		drop(span);
 		self.root.timings.acquire_ms = ms_since(start);
-		let drawable = match acquired {
+		let mut drawable = match acquired {
 			Acquired::Drawable(drawable) => drawable,
 			Acquired::Skip(skip) => {
 				self.submit_and_end(gpu, &mut drawn);
 				return skip;
 			},
 		};
+		drawable.set_damage(damage);
 		#[cfg(not(target_arch = "wasm32"))]
 		if self.shows_ahead(surface) {
 			self.show_frame(gpu, surface, drawable, drawn);
 			self.screen = Some(screen);
+			self.present_damage_base = next_base;
 			return Presented::Shown;
 		}
 		let target = drawable.texture().clone();
 		self.submit_frame(gpu, &target, drawn, Some(drawable));
 		self.screen = Some(screen);
+		self.present_damage_base = next_base;
 		self.end_window_frame();
 		Presented::Shown
 	}
@@ -2118,6 +2146,7 @@ impl Renderer {
 	/// (native view geometry in its transaction).
 	pub const fn forget_screen(&mut self) {
 		self.screen = None;
+		self.present_damage_base = None;
 	}
 
 	/// Whether the fragment canvases `drawn`'s copy draws are still as they
@@ -2226,6 +2255,10 @@ impl Renderer {
 		// frame the one shown ahead.
 		self.finish_shown();
 		if let Some(mut drawn) = self.drawn.take() {
+			// A dropped frame still mutated the retained root canvas on the GPU,
+			// so the next presented frame's root redraw is no longer a diff
+			// against the last presented frame.
+			self.present_damage_base = None;
 			self.submit_and_end(gpu, &mut drawn);
 		}
 	}
@@ -2250,6 +2283,8 @@ impl Renderer {
 		let format = Format::Bgra8;
 		let target = self.offscreen_target(&gpu.device, [w, h], format);
 		self.drop_drawn(gpu);
+		// Offscreen renders mutate `self.root` without presenting to a window.
+		self.present_damage_base = None;
 		self.root.timings.acquire_ms = 0.0;
 		let placement = Placement { size: [w, h], origin: None, format, opaque: None };
 		self.draw_frame(
@@ -2450,6 +2485,7 @@ impl Renderer {
 		// after theirs.
 		let mut commands = rendered.take_commands(&gpu.device);
 		if rendered.upload_failed || (!shown && !self.root.upload(&self.sh)) {
+			self.present_damage_base = None;
 			self.root.abandon_plan(self.sh.frame);
 			rendered.submit(&gpu.device, commands, None);
 			self.end_window_frame();
@@ -2484,6 +2520,22 @@ impl Renderer {
 			let env = Env { sh: &self.sh, frags: &views };
 			self.root.encode(env, &mut commands, &mut writes)
 		};
+		// Trustworthy presentation damage: only when the final pass copies the
+		// retained root canvas alone (no direct-to-drawable pass and no hoisted
+		// pieces that can change outside root damage) and the root canvas's own
+		// redraw rects are known (not a full redraw). Translate into drawable
+		// coordinates when `origin` places the content inside a larger surface.
+		let present_damage = (!direct && pieces.is_none())
+			.then(|| {
+				let [left, top] = origin.unwrap_or([0, 0]);
+				self.root.redraw.as_ref().map(|rects| {
+					rects
+						.iter()
+						.map(|&[x, y, rw, rh]| [left + x, top + y, rw, rh])
+						.collect()
+				})
+			})
+			.flatten();
 		let passes = rendered.passes + own.passes;
 		let draws = rendered.draws + own.draws;
 		let unstamped = writes.is_some();
@@ -2500,6 +2552,7 @@ impl Renderer {
 			pieces,
 			epoch: self.fragments.epoch(),
 			shown,
+			present_damage,
 		});
 		self.root.timings.passes = passes;
 		self.root.timings.draws = draws;
@@ -3138,5 +3191,83 @@ mod tests {
 		assert!(!split_policy(NVIDIA, None));
 		assert!(split_policy(NVIDIA, Some(true)));
 		assert!(!split_policy(VMWARE, Some(false)));
+	}
+
+	#[test]
+	fn present_damage_tracks_retained_root_and_falls_back_for_pieces_or_direct() {
+		let gpu = Gpu::new().unwrap();
+		let mut renderer = Renderer::new(&gpu);
+		let size = [512, 256];
+		let placement =
+			Placement { size, origin: Some([8, 12]), format: Format::Rgba8, opaque: Some(true) };
+
+		let mut scene = Scene::new();
+		scene.fill(Rect::new(16.0, 16.0, 32.0, 32.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+
+		// First frame: full root redraw -> None (never empty).
+		renderer.draw_frame(
+			&gpu,
+			placement,
+			&scene,
+			&mut NoGlyphs,
+			1.0,
+			Rgba::BLACK,
+			Compose::Present,
+			Encoding::Here,
+		);
+		let first = renderer.drawn.take().unwrap();
+		assert_eq!(first.present_damage, None);
+		renderer.submit_and_end(&gpu, &mut { first });
+
+		// Second frame with a small local change: partial root damage translated
+		// by origin.
+		scene.fill(
+			Rect::new(20.0, 20.0, 12.0, 12.0),
+			Radii::ZERO,
+			&Paint::Solid(Rgba::new(1.0, 0.0, 0.0, 1.0)),
+		);
+		renderer.draw_frame(
+			&gpu,
+			placement,
+			&scene,
+			&mut NoGlyphs,
+			1.0,
+			Rgba::BLACK,
+			Compose::Present,
+			Encoding::Here,
+		);
+		let second = renderer.drawn.take().unwrap();
+		assert_eq!(second.present_damage, Some(vec![[8, 12, 128, 128]]));
+		renderer.submit_and_end(&gpu, &mut { second });
+
+		// Hoisted piece in final pass: conservatively falls back to full (None).
+		let mut frag_scene = Scene::new();
+		frag_scene.fill(
+			Rect::new(0.0, 0.0, 32.0, 32.0),
+			Radii::ZERO,
+			&Paint::Solid(Rgba::new(0.0, 1.0, 0.0, 1.0)),
+		);
+		let frag = Arc::new(Fragment {
+			id:      FragmentId::next(),
+			version: 1,
+			size:    [32.0, 32.0],
+			scene:   frag_scene,
+		});
+		let mut with_piece = scene.clone();
+		with_piece.fragment(Rect::new(200.0, 16.0, 32.0, 32.0), &frag);
+		renderer.draw_frame(
+			&gpu,
+			placement,
+			&with_piece,
+			&mut NoGlyphs,
+			1.0,
+			Rgba::BLACK,
+			Compose::Present,
+			Encoding::Here,
+		);
+		let third = renderer.drawn.take().unwrap();
+		assert!(third.pieces.is_some());
+		assert_eq!(third.present_damage, None);
+		renderer.submit_and_end(&gpu, &mut { third });
 	}
 }

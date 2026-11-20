@@ -2,28 +2,34 @@
 //! call is a message to the device's thread, answered only where the
 //! contract returns what the GL makes (pipelines, readback, waits).
 
-use std::sync::{Arc, atomic::Ordering};
+use std::{
+	path::Path,
+	sync::{Arc, atomic::Ordering},
+};
 
-use naga::ShaderStage;
+use naga::{ShaderStage, back::glsl::BindingMap};
 use parking_lot::Mutex;
+use stencil_hash::HashMap;
 
 use super::{
 	Gl,
 	commands::GlCommands,
 	conv::{self, Kind, Texels},
 	platform::{Display, Window},
+	program::{self, SourceId},
 	resources::{
 		BindingsInner, Bound, BufferInner, GlBindings, GlBuffer, GlLayout, GlPipeline, GlSampler,
 		GlShader, GlStopwatch, GlStream, GlTexture, GroupSlots, LayoutInner, Name, PipelineInner,
-		SamplerInner, Slot, TextureInner, Tx,
+		SamplerInner, ShaderInner, Slot, TextureInner, Tx,
 	},
 	surface::{GlDrawable, GlSurface, SurfaceState},
-	translate::{self, CLASSES, Class, Slots},
+	translate::{self, CLASSES, Class, Dialect, Slots, Stage},
 	watch::Watch,
 	worker::{Fill, Job, Msg, SamplerState, Shared, Timer, VertexSlot},
 };
 use crate::gpu::{
 	backend::Device,
+	cache,
 	shader::Wgsl,
 	types::{
 		Bind, BufferDesc, BufferUses, Caps, EntryKind, Error, LayoutDesc, MAX_GROUPS, PipelineDesc,
@@ -94,13 +100,27 @@ impl GlDevice {
 	fn translate(&self, desc: &PipelineDesc<'_, Gl>) -> Result<(Job, Units), Error> {
 		let layout = &desc.layout.0;
 		let dialect = self.shared.features.dialect;
-		let fail = |e: String| Error::Gpu(format!("pipeline {}: {e}", desc.label));
-		let stage = |stage: ShaderStage, entry: &str, constants: &[(&str, f64)]| {
-			let (module, info) = desc.shader.0.stage(stage, entry, constants)?;
-			translate::translate(&module, &info, stage, entry, dialect, &layout.bindings).map_err(fail)
-		};
-		let vertex = stage(ShaderStage::Vertex, desc.vertex, &[])?;
-		let fragment = stage(ShaderStage::Fragment, desc.fragment, desc.constants)?;
+		let dir = cache::dir();
+		let vertex = translate_stage(
+			&desc.shader.0,
+			desc.label,
+			ShaderStage::Vertex,
+			desc.vertex,
+			&[],
+			dialect,
+			&layout.bindings,
+			dir,
+		)?;
+		let fragment = translate_stage(
+			&desc.shader.0,
+			desc.label,
+			ShaderStage::Fragment,
+			desc.fragment,
+			desc.constants,
+			dialect,
+			&layout.bindings,
+			dir,
+		)?;
 		let slots = desc
 			.buffers
 			.iter()
@@ -109,16 +129,55 @@ impl GlDevice {
 				attributes: buffer.attributes.to_vec(),
 			})
 			.collect();
-		let units = units(&layout.bindings, vertex.pairs.into_iter().chain(fragment.pairs));
-		let job = Job {
-			label: desc.label.to_owned(),
-			first_instance: vertex.first_instance,
-			vertex: vertex.source,
-			fragment: fragment.source,
-			slots,
-		};
+		let units = units(&layout.bindings, vertex.pairs.iter().chain(&fragment.pairs).copied());
+		let job = Job { label: desc.label.to_owned(), vertex, fragment, slots };
 		Ok((job, units))
 	}
+}
+
+/// Translates one stage of `shader`, consulting its in-memory cache and the
+/// shared on-disk translation cache (`dir`) before running naga's GLSL writer.
+///
+/// The disk cache is used independently of whether the driver supports program
+/// binaries. Only valid translations are cached, so invalid entry points or
+/// override constants still miss and return the exact `Wgsl::stage` error.
+fn translate_stage(
+	shader: &ShaderInner,
+	pipeline_label: &str,
+	stage: ShaderStage,
+	entry: &str,
+	constants: &[(&str, f64)],
+	dialect: Dialect,
+	bindings: &BindingMap,
+	dir: Option<&Path>,
+) -> Result<Arc<Stage>, Error> {
+	let key = program::translation_key(shader.source, stage, entry, constants, dialect, bindings);
+	if let Some(cached) = shader.stages.lock().get(&key).cloned() {
+		tracing::debug!(pipeline = %pipeline_label, ?stage, entry, outcome = "mem", "gl translate");
+		return Ok(cached);
+	}
+	if let Some(cached) = dir.and_then(|dir| program::load_stage(key, dir)) {
+		let cached = Arc::new(cached);
+		let cached = Arc::clone(shader.stages.lock().entry(key).or_insert(cached));
+		tracing::debug!(pipeline = %pipeline_label, ?stage, entry, outcome = "disk", "gl translate");
+		return Ok(cached);
+	}
+	let (module, info) = shader.wgsl.stage(stage, entry, constants)?;
+	let translated = translate::translate(&module, &info, stage, entry, dialect, bindings)
+		.map_err(|e| Error::Gpu(format!("pipeline {pipeline_label}: {e}")))?;
+	let translated = Arc::new(translated);
+	if let Some(dir) = dir {
+		program::store_stage(key, dir, Arc::clone(&translated));
+	}
+	let cached = Arc::clone(shader.stages.lock().entry(key).or_insert(translated));
+	tracing::debug!(
+		pipeline = %pipeline_label,
+		?stage,
+		entry,
+		outcome = if dir.is_some() { "miss" } else { "off" },
+		"gl translate"
+	);
+	Ok(cached)
 }
 
 /// Texture units a program reads and the sampler point each is sampled
@@ -184,11 +243,16 @@ impl Device<Gl> for GlDevice {
 	fn stream(&self, label_: &str, size: u64, _: BufferUses) -> Result<GlStream, Error> {
 		let buffer = Arc::new(BufferInner { name: Name::default(), size, tx: self.tx.clone() });
 		self.send(Msg::Buffer(Arc::clone(&buffer), Fill::Stream, label(label_)))?;
-		Ok(GlStream { buffer, spare: Arc::new(Mutex::new(None)) })
+		Ok(GlStream { buffer, spares: Arc::default() })
 	}
 
 	fn shader(&self, label: &str, wgsl: &str) -> Result<GlShader, Error> {
-		Wgsl::parse(label, wgsl).map(|wgsl| GlShader(Arc::new(wgsl)))
+		let parsed = Wgsl::parse(label, wgsl)?;
+		Ok(GlShader(Arc::new(ShaderInner {
+			wgsl:   parsed,
+			source: SourceId::of(wgsl),
+			stages: Mutex::new(HashMap::default()),
+		})))
 	}
 
 	fn layout(&self, desc: &LayoutDesc<'_>) -> Result<GlLayout, Error> {
@@ -286,16 +350,10 @@ impl Device<Gl> for GlDevice {
 	) -> Result<(), Error> {
 		let inner = &texture.0;
 		let format = Texels::of(inner.format, self.shared.features.dialect.es);
-		// One copy, into tight rows the device's thread hands the GL.
+		// One pass: packs rows and (on OpenGL ES BGRA) swaps red and blue.
 		let row = to.size[0] as usize * inner.format.texel_bytes() as usize;
-		let stride = to.stride as usize;
-		let mut tight = Vec::with_capacity(row * to.size[1] as usize);
-		for y in 0..to.size[1] as usize {
-			tight.extend_from_slice(&texels[y * stride..y * stride + row]);
-		}
-		if format.swap {
-			conv::swap_red_blue(&mut tight);
-		}
+		let tight =
+			conv::pack_texels(texels, row, to.size[1] as usize, to.stride as usize, format.swap);
 		self.send(Msg::WriteTexture(Arc::clone(inner), *to, tight))
 	}
 
@@ -389,10 +447,46 @@ fn source_buffer(source: &Source<'_, Gl>) -> Arc<BufferInner> {
 
 #[cfg(test)]
 mod tests {
-	use naga::ResourceBinding;
+	use std::sync::Arc;
 
-	use super::units;
-	use crate::gpu::gl::translate::{Class, Slots};
+	use naga::{ResourceBinding, ShaderStage};
+	use parking_lot::Mutex;
+	use stencil_hash::HashMap;
+
+	use super::{translate_stage, units};
+	use crate::gpu::{
+		gl::{
+			program::{self, SourceId},
+			resources::ShaderInner,
+			translate::{Class, Dialect, Slots},
+		},
+		shader::Wgsl,
+	};
+
+	const TEST_WGSL: &str = "
+		override SCALE: f32 = 1.0;
+		struct Out {
+			@builtin(position) position: vec4f,
+			@location(0) @interpolate(linear) uv: vec2f,
+		}
+		@group(0) @binding(0) var<uniform> tint: vec4f;
+		@group(0) @binding(1) var lin: sampler;
+		@group(1) @binding(0) var tex: texture_2d<f32>;
+		@vertex fn vs(@builtin(instance_index) i: u32) -> Out {
+			return Out(vec4f(f32(i)) * tint, vec2f(0.5));
+		}
+		@fragment fn fs(input: Out) -> @location(0) vec4f {
+			return textureSample(tex, lin, input.uv) * tint * SCALE;
+		}
+	";
+
+	fn make_shader(src: &str) -> ShaderInner {
+		ShaderInner {
+			wgsl:   Wgsl::parse("test", src).unwrap(),
+			source: SourceId::of(src),
+			stages: Mutex::new(HashMap::default()),
+		}
+	}
 
 	#[test]
 	fn texture_units_take_the_sampler_either_stage_pairs_them_with() {
@@ -411,5 +505,179 @@ mod tests {
 			(rb(9, 9), None),
 		];
 		assert_eq!(units(&map, pairs), [(1, Some(0)), (0, Some(0))]);
+	}
+
+	#[test]
+	fn translate_stage_caches_warm_start_reflection_and_preserves_errors() {
+		let mut slots = Slots::default();
+		slots.add(0, 0, Class::Uniform);
+		slots.add(0, 1, Class::Sampler);
+		slots.add(1, 0, Class::Texture);
+		let bindings = slots.into_map();
+		let es = Dialect { es: true, es32: false, draw_parameters: false };
+		let desktop_dp =
+			Dialect { es: false, es32: false, draw_parameters: true };
+
+		let dir = std::env::temp_dir().join(format!("stencil-gl-stage-cache-{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+
+		// Cold translate: verify reflection pairs and first_instance.
+		let shader1 = make_shader(TEST_WGSL);
+		let vs1 = translate_stage(
+			&shader1,
+			"test",
+			ShaderStage::Vertex,
+			"vs",
+			&[],
+			es,
+			&bindings,
+			Some(&dir),
+		)
+		.unwrap();
+		assert!(vs1.first_instance);
+		let fs_one = translate_stage(
+			&shader1,
+			"test",
+			ShaderStage::Fragment,
+			"fs",
+			&[("SCALE", 2.0)],
+			es,
+			&bindings,
+			Some(&dir),
+		)
+		.unwrap();
+		let rb = |group, binding| ResourceBinding { group, binding };
+		assert_eq!(fs_one.pairs, [(rb(1, 0), Some(rb(0, 1)))]);
+
+		// In-memory hit reuses the exact Arc<Stage>.
+		let fs_mem = translate_stage(
+			&shader1,
+			"test",
+			ShaderStage::Fragment,
+			"fs",
+			&[("SCALE", 2.0)],
+			es,
+			&bindings,
+			Some(&dir),
+		)
+		.unwrap();
+		assert!(Arc::ptr_eq(&fs_one, &fs_mem));
+
+		// Override variant stays distinct.
+		let fs_two = translate_stage(
+			&shader1,
+			"test",
+			ShaderStage::Fragment,
+			"fs",
+			&[("SCALE", 4.0)],
+			es,
+			&bindings,
+			Some(&dir),
+		)
+		.unwrap();
+		assert_ne!(fs_one.source, fs_two.source);
+
+		// Dialect variant stays distinct.
+		let vs_dp = translate_stage(
+			&shader1,
+			"test",
+			ShaderStage::Vertex,
+			"vs",
+			&[],
+			desktop_dp,
+			&bindings,
+			Some(&dir),
+		)
+		.unwrap();
+		assert!(!vs_dp.first_instance);
+
+		// Persist synchronously for deterministic warm-start test (store_stage
+		// writes async).
+		let vs_key =
+			program::translation_key(shader1.source, ShaderStage::Vertex, "vs", &[], es, &bindings);
+		let fs_key = program::translation_key(
+			shader1.source,
+			ShaderStage::Fragment,
+			"fs",
+			&[("SCALE", 2.0)],
+			es,
+			&bindings,
+		);
+		vs_key.store(&dir, &program::encode_stage(&vs1));
+		fs_key.store(&dir, &program::encode_stage(&fs_one));
+
+		// Fresh shader (empty in-memory cache) hits disk and recovers identical
+		// GLSL + reflection.
+		let shader2 = make_shader(TEST_WGSL);
+		let vs2 = translate_stage(
+			&shader2,
+			"test",
+			ShaderStage::Vertex,
+			"vs",
+			&[],
+			es,
+			&bindings,
+			Some(&dir),
+		)
+		.unwrap();
+		let fs2 = translate_stage(
+			&shader2,
+			"test",
+			ShaderStage::Fragment,
+			"fs",
+			&[("SCALE", 2.0)],
+			es,
+			&bindings,
+			Some(&dir),
+		)
+		.unwrap();
+		assert_eq!(*vs2, *vs1);
+		assert_eq!(*fs2, *fs_one);
+
+		// Corrupt on-disk entry falls back cleanly to re-translating.
+		std::fs::write(fs_key.path(&dir), b"corrupt").unwrap();
+		let shader3 = make_shader(TEST_WGSL);
+		let fs3 = translate_stage(
+			&shader3,
+			"test",
+			ShaderStage::Fragment,
+			"fs",
+			&[("SCALE", 2.0)],
+			es,
+			&bindings,
+			Some(&dir),
+		)
+		.unwrap();
+		assert_eq!(*fs3, *fs_one);
+
+		// Missing entry point and unknown override still produce errors.
+		assert!(
+			translate_stage(
+				&shader3,
+				"test",
+				ShaderStage::Vertex,
+				"missing",
+				&[],
+				es,
+				&bindings,
+				Some(&dir),
+			)
+			.is_err()
+		);
+		assert!(
+			translate_stage(
+				&shader3,
+				"test",
+				ShaderStage::Fragment,
+				"fs",
+				&[("UNKNOWN", 1.0)],
+				es,
+				&bindings,
+				Some(&dir),
+			)
+			.is_err()
+		);
+
+		let _ = std::fs::remove_dir_all(&dir);
 	}
 }

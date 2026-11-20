@@ -29,7 +29,13 @@
 //! (compiled before they return), readback, waits and a surface's setup.
 //! And a submission that presents waits while more than its surface's
 //! latency of earlier presents are still to be swapped, so no more than
-//! `latency + 1` frames of a window are ever queued ([`surface`]).
+//! `latency + 1` presents wait for the worker or its swap call ([`surface`]).
+//! This does not bound the GPU's or compositor's own queues.
+//!
+//! Replay tracks GL bindings across passes and gives adjacent compatible
+//! desktop draws to multi-draw indirect. Native base-instance draws don't
+//! require shader draw parameters: where the shader can't see the base
+//! instance itself, the worker still supplies its uniform.
 //!
 //! # Conventions
 //!
@@ -40,25 +46,30 @@
 //! scissors, `@builtin(position)` and readback all take the renderer's
 //! coordinates as they are, front faces wind clockwise in GL's terms, and
 //! only presenting flips: the frame is blitted into the window upside down
-//! ([`surface`]).
+//! ([`surface`]). EGL can blit and repair only the changed areas when the
+//! renderer supplies reliable damage and EGL reports the back buffer's age.
+//!
+//! With tracing enabled, `gl_replay` and `gl_swap` report CPU time separately.
+//! `gl_gpu_replay` and `gl_gpu_present` report asynchronous GPU timestamps
+//! where available. The present timestamps bracket the repair blit, not swap
+//! or compositor time.
 //!
 //! # Programs
 //!
 //! Where the app names a shader cache folder and the driver lists a
 //! program binary format, each pipeline's linked program is kept as the
 //! driver's binary and read back on later launches instead of compiling
-//! and linking its GLSL again ([`program`]). WGSL is still translated each
-//! launch: the binary's key is the GLSL, which is what the driver compiled.
+//! and linking its GLSL again ([`program`]). A separate cache keeps the
+//! translated GLSL and its binding reflection, including on drivers with
+//! no program binaries. WGSL is still parsed and validated when a shader
+//! is created. On a binary miss the worker reuses the last compiled
+//! vertex shader across fragment variants.
 //!
 //! # Streams
 //!
-//! A stream write fills memory of the stream's own, which the device's
-//! thread hands to `glBufferData`: the storage submitted work reads is
-//! orphaned (the driver renames it rather than wait) and the bytes copied
-//! once into fresh storage. On Mesa and on mobile drivers that is the
-//! renaming path they optimize, without the fences and ring a persistently
-//! mapped buffer needs and the stalls an unsynchronized `glBufferSubData`
-//! into busy storage causes.
+//! A stream write orphans the storage submitted work still reads and
+//! hands the new bytes directly to the driver. A bounded pool recycles
+//! completed CPU allocations while earlier writes are still queued.
 
 mod commands;
 mod conv;

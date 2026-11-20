@@ -649,9 +649,22 @@ impl Current {
 		Ok(())
 	}
 
+	/// The current window surface's actual back-buffer size: WGL has no
+	/// surface size query, so callers fall back to the configured frame size.
+	#[expect(clippy::unused_self, reason = "matches EGL Current")]
+	pub const fn surface_size(&self, _surface: &WindowSurface) -> Option<[u32; 2]> {
+		None
+	}
+
+	/// WGL does not report swapchain back-buffer age.
+	#[expect(clippy::unused_self, reason = "matches EGL Current")]
+	pub const fn buffer_age(&self, _surface: &WindowSurface) -> Option<u32> {
+		None
+	}
+
 	/// Shows what was drawn into `surface`'s back buffer.
 	#[expect(clippy::unused_self, reason = "EGL swaps through its display")]
-	pub fn swap(&self, surface: &WindowSurface) -> Result<(), String> {
+	pub fn swap(&self, surface: &WindowSurface, _damage: Option<&[[i32; 4]]>) -> Result<(), String> {
 		// SAFETY: the window's DC, which the context draws to.
 		unsafe { SwapBuffers(surface.hdc) }.map_err(|e| format!("SwapBuffers: {e}"))
 	}

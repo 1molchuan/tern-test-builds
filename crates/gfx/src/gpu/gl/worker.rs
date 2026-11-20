@@ -7,7 +7,7 @@
 use std::{
 	ffi::c_void,
 	num::NonZeroU32,
-	path::PathBuf,
+	path::Path,
 	sync::{
 		Arc,
 		atomic::{AtomicBool, AtomicU64, Ordering},
@@ -25,16 +25,18 @@ use super::{
 	info::{self, Version},
 	platform::{Current, Display},
 	program,
-	replay::{Attachment, Attachments, Replay, Shadow},
-	resources::{BufferInner, Slot, TextureInner},
+	replay::{Attachment, Attachments, BaseInstance, MultiDraw, Shadow},
+	resources::{BufferInner, Slot, StreamSpares, TextureInner},
 	surface::{GlDrawable, SurfaceState, Swap, interval},
-	translate::Dialect,
+	translate::{Dialect, Stage},
 	watch::Watch,
 };
 use crate::gpu::{
 	cache::Key,
 	faults::Faults,
-	types::{Address, Attribute, Caps, Error, Filter, Format, Step, SurfaceConfig, TextureWrite},
+	types::{
+		Address, Attribute, Caps, Error, Filter, Format, Lap, Step, SurfaceConfig, TextureWrite,
+	},
 };
 
 /// `GL_TIMESTAMP_EXT` of `EXT_disjoint_timer_query`.
@@ -94,15 +96,13 @@ pub struct VertexSlot {
 #[derive(Debug)]
 pub struct Job {
 	/// The pipeline's name, for messages.
-	pub label:          String,
+	pub label:    String,
 	/// Vertex stage GLSL.
-	pub vertex:         String,
+	pub vertex:   Arc<Stage>,
 	/// Fragment stage GLSL.
-	pub fragment:       String,
+	pub fragment: Arc<Stage>,
 	/// The vertex buffer slots.
-	pub slots:          Vec<VertexSlot>,
-	/// Whether the vertex stage adds the first-instance uniform.
-	pub first_instance: bool,
+	pub slots:    Vec<VertexSlot>,
 }
 
 /// A linked program.
@@ -136,7 +136,7 @@ pub enum Msg {
 		/// Its new contents.
 		bytes:  Vec<u8>,
 		/// Where the memory goes back for the next write.
-		spare:  Arc<Mutex<Option<Vec<u8>>>>,
+		spares: Arc<StreamSpares>,
 	},
 	/// Link a program.
 	Pipeline(Box<Job>, flume::Sender<Result<Linked, Error>>),
@@ -227,14 +227,15 @@ impl Shared {
 	}
 }
 
-/// GL entry points glow does not load: OpenGL ES's timer queries and the
-/// reset status.
+/// GL entry points glow does not load: OpenGL ES's timer queries, desktop
+/// buffer zeroing and the reset status.
 #[derive(Debug, Default)]
 pub struct Extra {
-	reset:         Option<unsafe extern "system" fn() -> u32>,
-	query_counter: Option<unsafe extern "system" fn(u32, u32)>,
-	query_u32:     Option<unsafe extern "system" fn(u32, u32, *mut u32)>,
-	query_u64:     Option<unsafe extern "system" fn(u32, u32, *mut u64)>,
+	reset:             Option<unsafe extern "system" fn() -> u32>,
+	query_counter:     Option<unsafe extern "system" fn(u32, u32)>,
+	query_u32:         Option<unsafe extern "system" fn(u32, u32, *mut u32)>,
+	query_u64:         Option<unsafe extern "system" fn(u32, u32, *mut u64)>,
+	clear_buffer_data: Option<unsafe extern "system" fn(u32, u32, u32, u32, *const c_void)>,
 }
 
 /// A timestamp whose query has not been read.
@@ -244,27 +245,95 @@ struct Pending {
 	watch: Arc<Watch>,
 	lap:   u32,
 	begin: bool,
+	valid: bool,
+}
+
+/// The next two GPU trace laps share a sample ID; skip capture if all pairs are
+/// in flight.
+const TRACE_SAMPLES: usize = 8;
+
+#[derive(Default)]
+struct GpuTrace {
+	watch:   Option<Arc<Watch>>,
+	pending: [Option<u64>; TRACE_SAMPLES],
+	next:    u64,
+	active:  Option<u32>,
+}
+
+impl GpuTrace {
+	/// Claims two laps without ever waiting for queries from past submissions.
+	fn begin(&mut self) {
+		let Some(slot) = self.pending.iter().position(Option::is_none) else {
+			return;
+		};
+		let watch = self
+			.watch
+			.get_or_insert_with(|| Arc::new(Watch::new(2 * TRACE_SAMPLES as u32)));
+		let lap = 2 * slot as u32;
+		watch.clear(lap);
+		watch.clear(lap + 1);
+		self.pending[slot] = Some(self.next);
+		self.next += 1;
+		self.active = Some(lap);
+	}
+
+	/// The sample used to correlate CPU spans and GPU results.
+	fn sample(&self) -> Option<u64> {
+		self.active.and_then(|lap| self.pending[lap as usize / 2])
+	}
+
+	/// Emits both GPU durations without conflating them with the CPU or a native
+	/// swap wait.
+	fn collect(&mut self) {
+		let Some(watch) = &self.watch else {
+			return;
+		};
+		for (slot, sample) in self.pending.iter_mut().enumerate() {
+			let Some(id) = *sample else {
+				continue;
+			};
+			let lap = 2 * slot as u32;
+			let (replay, present) = (watch.lap(lap), watch.lap(lap + 1));
+			if matches!(replay, Lap::Running) || matches!(present, Lap::Running) {
+				continue;
+			}
+			*sample = None;
+			if let Lap::Done(ms) = replay {
+				tracing::trace!(sample = id, gpu_ms = ms, "gl_gpu_replay");
+			}
+			if let Lap::Done(ms) = present {
+				tracing::trace!(sample = id, gpu_ms = ms, "gl_gpu_present");
+			}
+		}
+	}
 }
 
 /// The device's thread.
 pub struct Worker {
-	pub(super) gl:       glow::Context,
-	current:             Current,
-	extra:               Extra,
-	pub(super) features: Features,
-	pub(super) shared:   Arc<Shared>,
+	pub(super) gl:            glow::Context,
+	current:                  Current,
+	extra:                    Extra,
+	pub(super) features:      Features,
+	pub(super) shared:        Arc<Shared>,
 	/// Framebuffers by attachments.
-	fbos:                HashMap<Attachments, glow::NativeFramebuffer>,
+	fbos:                     HashMap<Attachments, glow::NativeFramebuffer>,
 	/// Framebuffers copies attach layers to: read and draw.
-	pub(super) scratch:  [glow::NativeFramebuffer; 2],
+	pub(super) scratch:       [glow::NativeFramebuffer; 2],
 	/// The vertex array of pipelines without vertex buffers.
-	pub(super) empty:    glow::NativeVertexArray,
-	queries:             Vec<glow::NativeQuery>,
-	pending:             Vec<Pending>,
-	pub(super) shadow:   Shadow,
+	pub(super) empty:         glow::NativeVertexArray,
+	/// The last compiled vertex stage, reused across fragment variants.
+	vertex:                   Option<(Arc<Stage>, glow::NativeShader)>,
+	/// Native base-instance draws on GLES.
+	pub(super) base_instance: Option<BaseInstance>,
+	/// Compatible desktop draws submitted in batches.
+	pub(super) multi_draw:    Option<MultiDraw>,
+	gpu_trace:                GpuTrace,
+	queries:                  Vec<glow::NativeQuery>,
+	pending:                  Vec<Pending>,
+	pub(super) shadow:        Shadow,
 	/// The driver's vendor, renderer and version strings: what tells its
 	/// program binaries from another driver's.
-	driver:              [String; 3],
+	driver:                   [String; 3],
 }
 
 /// Runs the device's thread: makes its context, answers `ready` with what
@@ -313,7 +382,11 @@ impl Worker {
 			let extra = Extra::load(&display, &gl, version);
 			let features = Features {
 				timer: match features.timer {
-					Timer::Ext if extra.query_counter.is_none() || extra.query_u64.is_none() => {
+					Timer::Ext
+						if extra.query_counter.is_none()
+							|| extra.query_u32.is_none()
+							|| extra.query_u64.is_none() =>
+					{
 						Timer::None
 					},
 					timer => timer,
@@ -350,6 +423,16 @@ impl Worker {
 				hangs: AtomicU64::new(0),
 				failures: AtomicU64::new(0),
 			});
+			let base_instance = if version.es {
+				BaseInstance::load(&gl, &display)
+			} else {
+				None
+			};
+			let multi_draw = if version.es {
+				None
+			} else {
+				MultiDraw::load(&display)
+			};
 			Ok(Self {
 				gl,
 				current,
@@ -359,6 +442,10 @@ impl Worker {
 				fbos: HashMap::default(),
 				scratch,
 				empty,
+				vertex: None,
+				base_instance,
+				multi_draw,
+				gpu_trace: GpuTrace::default(),
 				queries: Vec::new(),
 				pending: Vec::new(),
 				shadow: Shadow::default(),
@@ -410,7 +497,7 @@ impl Worker {
 					watch.record(*lap, true, None);
 				}
 			},
-			Msg::WriteStream { bytes, spare, .. } => *spare.lock() = Some(bytes),
+			Msg::WriteStream { bytes, spares, .. } => spares.recycle(bytes),
 			_ => {},
 		}
 	}
@@ -418,16 +505,24 @@ impl Worker {
 	/// Does `msg`.
 	fn handle(&mut self, msg: Msg) {
 		match msg {
-			Msg::Texture(texture, label) => self.make_texture(&texture, label.as_deref()),
+			Msg::Texture(texture, label) => {
+				self.shadow.texture_created(texture.kind);
+				self.make_texture(&texture, label.as_deref());
+			},
 			Msg::Buffer(buffer, fill, label) => self.make_buffer(&buffer, fill, label.as_deref()),
 			Msg::Sampler(sampler, state, label) => {
 				self.make_sampler(&sampler, state, label.as_deref());
 			},
-			Msg::WriteTexture(texture, to, texels) => self.write_texture(&texture, &to, &texels),
+			Msg::WriteTexture(texture, to, texels) => {
+				if texture.name.get().is_some() {
+					self.shadow.texture_uploaded(texture.kind);
+				}
+				self.write_texture(&texture, &to, &texels);
+			},
 			Msg::WriteBuffer(buffer, offset, bytes) => self.write_buffer(&buffer, offset, &bytes),
-			Msg::WriteStream { buffer, bytes, spare } => {
+			Msg::WriteStream { buffer, bytes, spares } => {
 				self.write_stream(&buffer, &bytes);
-				*spare.lock() = Some(bytes);
+				spares.recycle(bytes);
 			},
 			Msg::Pipeline(job, reply) => {
 				let link = self.link(&job);
@@ -581,21 +676,57 @@ impl Worker {
 						.raise(Error::Gpu(format!("glGenBuffers: {e}")));
 				},
 			};
+			// Every upload sets COPY_WRITE_BUFFER; replay never touches it.
 			gl.bind_buffer(glow::COPY_WRITE_BUFFER, Some(raw));
 			match fill {
 				Fill::Bytes(bytes) => {
 					gl.buffer_data_u8_slice(glow::COPY_WRITE_BUFFER, &bytes, glow::STATIC_DRAW);
 				},
 				Fill::Zeros => {
-					let zeros = vec![0; buffer.size as usize];
-					gl.buffer_data_u8_slice(glow::COPY_WRITE_BUFFER, &zeros, glow::STATIC_DRAW);
+					if let Some(clear) = self.extra.clear_buffer_data {
+						gl.buffer_data_size(
+							glow::COPY_WRITE_BUFFER,
+							buffer.size as i32,
+							glow::STATIC_DRAW,
+						);
+						match gl.get_error() {
+							glow::NO_ERROR => {
+								// GL 4.3 core: `data = NULL` fills the entire buffer
+								// store with zero without a CPU-side zero Vec.
+								// `R8` handles arbitrary byte lengths (not just
+								// multiples of 4).
+								clear(
+									glow::COPY_WRITE_BUFFER,
+									glow::R8,
+									glow::RED,
+									glow::UNSIGNED_BYTE,
+									std::ptr::null(),
+								);
+							},
+							glow::OUT_OF_MEMORY => {
+								self
+									.shared
+									.faults
+									.raise(Error::OutOfMemory(label.unwrap_or("buffer").to_owned()));
+							},
+							glow::CONTEXT_LOST => {},
+							error => {
+								self.shared.faults.raise(Error::Gpu(format!(
+									"{}: GL error {error:#06x}",
+									label.unwrap_or("buffer")
+								)));
+							},
+						}
+					} else {
+						let zeros = vec![0; buffer.size as usize];
+						gl.buffer_data_u8_slice(glow::COPY_WRITE_BUFFER, &zeros, glow::STATIC_DRAW);
+					}
 				},
 				Fill::Stream => {
 					let size = buffer.size as i32;
 					gl.buffer_data_size(glow::COPY_WRITE_BUFFER, size, glow::STREAM_DRAW);
 				},
 			}
-			gl.bind_buffer(glow::COPY_WRITE_BUFFER, None);
 			buffer.name.set(raw.0);
 			self.label(glow::BUFFER, raw.0, label);
 		}
@@ -690,38 +821,36 @@ impl Worker {
 		let Some(name) = buffer.name.get() else {
 			return;
 		};
+		let dst = glow::NativeBuffer(name);
 		// SAFETY: the context is current on this thread; the range is inside
 		// the buffer (the front checks it).
 		unsafe {
-			self
-				.gl
-				.bind_buffer(glow::COPY_WRITE_BUFFER, Some(glow::NativeBuffer(name)));
+			self.gl.bind_buffer(glow::COPY_WRITE_BUFFER, Some(dst));
 			self
 				.gl
 				.buffer_sub_data_u8_slice(glow::COPY_WRITE_BUFFER, offset as i32, bytes);
-			self.gl.bind_buffer(glow::COPY_WRITE_BUFFER, None);
 		}
 	}
 
 	/// Replaces a stream's contents with `bytes`: the storage submitted
-	/// work reads is orphaned (the driver renames it rather than wait), and
-	/// the new contents are copied once into fresh storage.
+	/// work reads is orphaned and the new contents go directly into fresh
+	/// storage.
 	fn write_stream(&self, buffer: &BufferInner, bytes: &[u8]) {
 		let Some(name) = buffer.name.get() else {
 			return;
 		};
+		let dst = glow::NativeBuffer(name);
 		let gl = &self.gl;
 		// SAFETY: the context is current on this thread; `bytes` fits the
 		// buffer (the stream truncates it).
 		unsafe {
-			gl.bind_buffer(glow::COPY_WRITE_BUFFER, Some(glow::NativeBuffer(name)));
+			gl.bind_buffer(glow::COPY_WRITE_BUFFER, Some(dst));
 			if bytes.len() as u64 == buffer.size {
 				gl.buffer_data_u8_slice(glow::COPY_WRITE_BUFFER, bytes, glow::STREAM_DRAW);
 			} else {
 				gl.buffer_data_size(glow::COPY_WRITE_BUFFER, buffer.size as i32, glow::STREAM_DRAW);
 				gl.buffer_sub_data_u8_slice(glow::COPY_WRITE_BUFFER, 0, bytes);
 			}
-			gl.bind_buffer(glow::COPY_WRITE_BUFFER, None);
 		}
 	}
 
@@ -733,7 +862,7 @@ impl Worker {
 	fn link(&mut self, job: &Job) -> Result<Linked, Error> {
 		let started = Instant::now();
 		let dir = crate::gpu::cache::dir().filter(|_| self.features.binaries);
-		let key = dir.map(|_| program::key(&self.driver, &job.vertex, &job.fragment));
+		let key = dir.map(|_| program::key(&self.driver, &job.vertex.source, &job.fragment.source));
 		let cached = dir
 			.zip(key)
 			.and_then(|(dir, key)| key.load(dir))
@@ -746,7 +875,7 @@ impl Worker {
 		} else {
 			let program = self.build(job, dir.is_some())?;
 			if let (Some(dir), Some(key)) = (dir, key) {
-				self.keep(program, key, dir.to_path_buf());
+				self.keep(program, key, dir);
 			}
 			let outcome = match (dir, had) {
 				(None, _) => "off",
@@ -767,7 +896,7 @@ impl Worker {
 		// one of its linked programs.
 		unsafe {
 			self.label(glow::PROGRAM, program.0, Some(job.label.as_str()));
-			let first_instance = if job.first_instance {
+			let first_instance = if job.vertex.first_instance {
 				gl.get_uniform_location(program, naga::back::glsl::FIRST_INSTANCE_BINDING)
 			} else {
 				None
@@ -809,7 +938,7 @@ impl Worker {
 	/// Hands `program`'s driver binary to a background thread, which keeps
 	/// it as `key`'s entry in `dir`: a write never holds up the device's
 	/// thread (frames), only reading the binary out of the driver does.
-	fn keep(&self, program: glow::NativeProgram, key: Key, dir: PathBuf) {
+	fn keep(&self, program: glow::NativeProgram, key: Key, dir: &'static Path) {
 		// SAFETY: the context is current on this thread and `program` was
 		// linked retrievable.
 		let Some(binary) = (unsafe { self.gl.get_program_binary(program) }) else {
@@ -820,34 +949,37 @@ impl Worker {
 			return;
 		}
 		tracing::debug!(bytes = binary.buffer.len(), format = binary.format, "gl program kept");
-		let entry = program::encode(binary.format, &binary.buffer);
-		stencil_thread::pool(stencil_thread::Qos::Background).spawn(move || key.store(&dir, &entry));
+		stencil_thread::pool(stencil_thread::Qos::Background).spawn(move || {
+			key.store(dir, &program::encode(binary.format, &binary.buffer));
+		});
 	}
 
 	/// Compiles and links `job`'s GLSL; `retrievable` asks the driver to
 	/// keep the binary for [`Self::keep`].
-	fn build(&self, job: &Job, retrievable: bool) -> Result<glow::NativeProgram, Error> {
+	fn build(&mut self, job: &Job, retrievable: bool) -> Result<glow::NativeProgram, Error> {
+		// SAFETY: the context is current on this thread.
+		let vertex = unsafe { self.vertex_shader(job) }?;
 		let gl = &self.gl;
 		// SAFETY: the context is current on this thread.
 		unsafe {
-			let vertex = self.compile(glow::VERTEX_SHADER, &job.vertex, &job.label)?;
-			let fragment = match self.compile(glow::FRAGMENT_SHADER, &job.fragment, &job.label) {
-				Ok(fragment) => fragment,
+			let fragment = self.compile(glow::FRAGMENT_SHADER, &job.fragment.source, &job.label)?;
+			let program = match gl.create_program() {
+				Ok(program) => program,
 				Err(e) => {
-					gl.delete_shader(vertex);
-					return Err(e);
+					gl.delete_shader(fragment);
+					return Err(Error::Gpu(format!("glCreateProgram: {e}")));
 				},
 			};
-			let program = gl
-				.create_program()
-				.map_err(|e| Error::Gpu(format!("glCreateProgram: {e}")))?;
 			if retrievable {
 				gl.program_binary_retrievable_hint(program, true);
 			}
 			gl.attach_shader(program, vertex);
 			gl.attach_shader(program, fragment);
 			gl.link_program(program);
-			gl.delete_shader(vertex);
+			// Executables don't need attached shaders after the link. In
+			// particular, a program mustn't keep an evicted vertex stage alive.
+			gl.detach_shader(program, vertex);
+			gl.detach_shader(program, fragment);
 			gl.delete_shader(fragment);
 			if !gl.get_program_link_status(program) {
 				let log = gl.get_program_info_log(program);
@@ -855,6 +987,26 @@ impl Worker {
 				return Err(Error::Gpu(format!("pipeline {}: link failed: {log}", job.label)));
 			}
 			Ok(program)
+		}
+	}
+
+	/// Reuses the compiled vertex stage when only the fragment stage changes.
+	///
+	/// # Safety
+	/// The context is current on this thread.
+	unsafe fn vertex_shader(&mut self, job: &Job) -> Result<glow::NativeShader, Error> {
+		if let Some((stage, shader)) = &self.vertex
+			&& Arc::ptr_eq(stage, &job.vertex)
+		{
+			return Ok(*shader);
+		}
+		// SAFETY: the caller's contract; the old shader is no longer attached.
+		unsafe {
+			let shader = self.compile(glow::VERTEX_SHADER, &job.vertex.source, &job.label)?;
+			if let Some((_, previous)) = self.vertex.replace((Arc::clone(&job.vertex), shader)) {
+				self.gl.delete_shader(previous);
+			}
+			Ok(shader)
 		}
 	}
 
@@ -934,22 +1086,30 @@ impl Worker {
 
 	/// Runs `commands`, then presents `present`.
 	fn submit(&mut self, commands: Vec<GlCommands>, present: Option<GlDrawable>) {
-		for commands in commands {
-			let mut replay = Replay::default();
-			for op in commands.ops {
-				self.op(&mut replay, op);
+		if self.features.timer != Timer::None && tracing::enabled!(tracing::Level::TRACE) {
+			self.gpu_trace.begin();
+		}
+		{
+			let _span = tracing::trace_span!("gl_replay", sample = self.gpu_trace.sample()).entered();
+			let timed = self.gpu_trace.active.is_some()
+				&& commands.iter().any(|commands| !commands.ops.is_empty());
+			if timed {
+				self.trace_stamp(0, true);
 			}
-			if replay.in_pass() {
-				// A recorder ends its passes; one dropped mid-pass ends here.
-				self.end_pass(&mut replay);
+			for commands in commands {
+				self.replay(commands.ops);
+			}
+			if timed {
+				self.trace_stamp(0, false);
 			}
 		}
 		if let Some(drawable) = present {
-			self.present(&drawable.surface);
+			self.present(&drawable.surface, drawable.damage.as_deref());
 		} else {
 			// SAFETY: the context is current on this thread.
 			unsafe { self.gl.flush() };
 		}
+		self.gpu_trace.active = None;
 		self.check("submission");
 		self.check_reset();
 		self.poll_stamps();
@@ -1071,12 +1231,23 @@ impl Worker {
 		}
 		self
 			.pending
-			.push(Pending { query, watch: Arc::clone(watch), lap, begin });
+			.push(Pending { query, watch: Arc::clone(watch), lap, begin, valid: true });
+	}
+
+	/// Adds a GPU timestamp to the active trace only, independently of renderer
+	/// watches.
+	fn trace_stamp(&mut self, phase: u32, begin: bool) {
+		if let (Some(lap), Some(watch)) = (self.gpu_trace.active, &self.gpu_trace.watch) {
+			let watch = Arc::clone(watch);
+			watch.submitted(lap + phase);
+			self.stamp(&watch, lap + phase, begin);
+		}
 	}
 
 	/// Reads the stamps whose queries have their results.
 	fn poll_stamps(&mut self) {
 		if self.pending.is_empty() {
+			self.gpu_trace.collect();
 			return;
 		}
 		let gl = &self.gl;
@@ -1085,7 +1256,8 @@ impl Worker {
 		// SAFETY: the context is current on this thread.
 		let disjoint = timer == Timer::Ext && unsafe { gl.get_parameter_i32(GPU_DISJOINT_EXT) } != 0;
 		let queries = &mut self.queries;
-		self.pending.retain(|pending| {
+		self.pending.retain_mut(|pending| {
+			pending.valid &= !disjoint;
 			let id = pending.query.0.get();
 			// SAFETY: the context is current on this thread, the query is
 			// its own and the extension's entry points are loaded.
@@ -1110,13 +1282,14 @@ impl Worker {
 			let Some(ns) = value else {
 				return true;
 			};
-			let valid = timer != Timer::None && !disjoint;
+			let valid = timer != Timer::None && pending.valid;
 			pending
 				.watch
 				.record(pending.lap, pending.begin, valid.then_some(ns));
 			queries.push(pending.query);
 			false
 		});
+		self.gpu_trace.collect();
 	}
 
 	/// Notices a lost context: a GPU reset, which this context or another
@@ -1179,6 +1352,7 @@ impl Worker {
 		swap.interval = interval(config.pacing, surface.config.intervals, display.platform);
 		swap.pending = true;
 		swap.opaque = config.opaque;
+		swap.history.clear();
 		surface.lost.store(false, Ordering::Release);
 		Ok(())
 	}
@@ -1186,6 +1360,7 @@ impl Worker {
 	/// Destroys `swap`'s window surface, first making the context current
 	/// without it where it is.
 	fn release_window(&mut self, swap: &mut Swap) {
+		swap.history.clear();
 		let Some(window) = swap.surface.take() else {
 			return;
 		};
@@ -1205,10 +1380,14 @@ impl Worker {
 	}
 
 	/// Shows `surface`'s frame: blits its texture into the window's back
-	/// buffer upside down and swaps. A failure loses the surface, never
-	/// the device.
-	fn present(&mut self, surface: &SurfaceState) {
-		let mut swap = surface.swap.lock();
+	/// buffer upside down (limited to the buffer-age repair region when
+	/// supported and trustworthy `damage` was supplied) and swaps. A failure
+	/// loses the surface, never the device.
+	fn present(&mut self, surface: &SurfaceState, damage: Option<&[[u32; 4]]>) {
+		if surface.lost.load(Ordering::Acquire) {
+			return;
+		}
+		let swap = &mut *surface.swap.lock();
 		let (Some(window), Some(texture)) = (&swap.surface, &swap.texture) else {
 			return;
 		};
@@ -1220,6 +1399,7 @@ impl Worker {
 			surface.lost.store(true, Ordering::Release);
 		};
 		if let Err(e) = self.current.draw_to(window) {
+			swap.history.clear();
 			lose("making the context current with the window", e);
 			return;
 		}
@@ -1229,50 +1409,122 @@ impl Worker {
 				tracing::debug!(error = %e, interval = swap.interval, "setting the swap interval failed");
 			}
 		}
+		let (surface_size, buffer_age) = if damage.is_some() {
+			(self.current.surface_size(window), self.current.buffer_age(window))
+		} else {
+			(None, None)
+		};
+		let plan = swap
+			.history
+			.plan(texture.size, damage, buffer_age, surface_size);
 		let Some(fbo) = self.framebuffer(&texture, None) else {
+			swap.history.clear();
 			return;
 		};
 		let [width, height] = texture.size.map(|n| n as i32);
-		let gl = &self.gl;
-		// SAFETY: the context is current on this thread with the window's
-		// surface as its default framebuffer.
-		unsafe {
-			gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(fbo));
-			gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, None);
-			gl.disable(glow::SCISSOR_TEST);
-			gl.blit_framebuffer(
-				0,
-				0,
-				width,
-				height,
-				0,
-				height,
-				width,
-				0,
-				glow::COLOR_BUFFER_BIT,
-				glow::NEAREST,
-			);
-			if swap.opaque && surface.config.alpha {
-				// A window with alpha composites it: an opaque one keeps 1.
-				gl.color_mask(false, false, false, true);
-				gl.clear_color(0.0, 0.0, 0.0, 1.0);
-				gl.clear(glow::COLOR_BUFFER_BIT);
-				gl.color_mask(true, true, true, true);
-			}
-			gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None);
+		let opaque_alpha = swap.opaque && surface.config.alpha;
+		// The GPU sample ends before swap can wait on the window system.
+		let repair = plan.repair.as_ref().is_none_or(|rects| !rects.is_empty());
+		if repair {
+			self.trace_stamp(1, true);
 		}
-		if let Some(window) = &swap.surface
-			&& let Err(e) = self.current.swap(window)
 		{
-			lose("swapping", e);
-			if self.current.drawing_to(window) {
-				let _ = self.current.offscreen();
+			let gl = &self.gl;
+			// SAFETY: the context is current on this thread with the window's
+			// surface as its default framebuffer.
+			unsafe {
+				gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(fbo));
+				gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, None);
+				match &plan.repair {
+					None => {
+						gl.disable(glow::SCISSOR_TEST);
+						gl.blit_framebuffer(
+							0,
+							0,
+							width,
+							height,
+							0,
+							height,
+							width,
+							0,
+							glow::COLOR_BUFFER_BIT,
+							glow::NEAREST,
+						);
+						if opaque_alpha {
+							// A window with alpha composites it: an opaque one keeps
+							// 1.
+							gl.color_mask(false, false, false, true);
+							gl.clear_color(0.0, 0.0, 0.0, 1.0);
+							gl.clear(glow::COLOR_BUFFER_BIT);
+							gl.color_mask(true, true, true, true);
+						}
+					},
+					Some(rects) if !rects.is_empty() => {
+						gl.disable(glow::SCISSOR_TEST);
+						for &[x, y, w, h] in rects {
+							let x0 = x as i32;
+							let y0 = y as i32;
+							let x1 = (x + w) as i32;
+							let y1 = (y + h) as i32;
+							gl.blit_framebuffer(
+								x0,
+								y0,
+								x1,
+								y1,
+								x0,
+								height - y0,
+								x1,
+								height - y1,
+								glow::COLOR_BUFFER_BIT,
+								glow::NEAREST,
+							);
+						}
+						if opaque_alpha {
+							gl.enable(glow::SCISSOR_TEST);
+							gl.color_mask(false, false, false, true);
+							gl.clear_color(0.0, 0.0, 0.0, 1.0);
+							for &[x, y, w, h] in rects {
+								let x0 = x as i32;
+								let w_i = w as i32;
+								let h_i = h as i32;
+								let y_bl = height - (y + h) as i32;
+								gl.scissor(x0, y_bl, w_i, h_i);
+								gl.clear(glow::COLOR_BUFFER_BIT);
+							}
+							gl.color_mask(true, true, true, true);
+							gl.disable(glow::SCISSOR_TEST);
+						}
+					},
+					Some(_) => {},
+				}
+				gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None);
+			}
+		}
+		if repair {
+			self.trace_stamp(1, false);
+		}
+		if let Some(window) = &swap.surface {
+			let result = {
+				let _span = tracing::trace_span!("gl_swap", sample = self.gpu_trace.sample()).entered();
+				self.current.swap(window, plan.swap_damage.as_deref())
+			};
+			if let Err(e) = result {
+				swap.history.clear();
+				lose("swapping", e);
+				if let Some(window) = &swap.surface
+					&& self.current.drawing_to(window)
+				{
+					let _ = self.current.offscreen();
+				}
+			} else {
+				swap.history.commit(plan);
 			}
 		}
 	}
 
 	/// Deletes `gone`, and the framebuffers it was attached to.
 	fn delete(&mut self, gone: Gone) {
+		self.shadow.forget_resource(gone);
 		let gl = &self.gl;
 		// SAFETY: the context is current on this thread and the object is
 		// one of its own no handle names any more.
@@ -1334,17 +1586,19 @@ impl Extra {
 				None
 			};
 			let timer = version.es && has("GL_EXT_disjoint_timer_query");
+			let clear_buffer =
+				!version.es && (version.at_least(4, 3) || has("GL_ARB_clear_buffer_object"));
 			Self {
-				reset:         reset_name.and_then(address).map(|f| {
+				reset:             reset_name.and_then(address).map(|f| {
 					std::mem::transmute::<*const c_void, unsafe extern "system" fn() -> u32>(f)
 				}),
-				query_counter: timer
+				query_counter:     timer
 					.then(|| address(c"glQueryCounterEXT"))
 					.flatten()
 					.map(|f| {
 						std::mem::transmute::<*const c_void, unsafe extern "system" fn(u32, u32)>(f)
 					}),
-				query_u32:     timer
+				query_u32:         timer
 					.then(|| address(c"glGetQueryObjectuivEXT"))
 					.flatten()
 					.map(|f| {
@@ -1352,13 +1606,22 @@ impl Extra {
 							f,
 						)
 					}),
-				query_u64:     timer
+				query_u64:         timer
 					.then(|| address(c"glGetQueryObjectui64vEXT"))
 					.flatten()
 					.map(|f| {
 						std::mem::transmute::<*const c_void, unsafe extern "system" fn(u32, u32, *mut u64)>(
 							f,
 						)
+					}),
+				clear_buffer_data: clear_buffer
+					.then(|| address(c"glClearBufferData"))
+					.flatten()
+					.map(|f| {
+						std::mem::transmute::<
+							*const c_void,
+							unsafe extern "system" fn(u32, u32, u32, u32, *const c_void),
+						>(f)
 					}),
 			}
 		}

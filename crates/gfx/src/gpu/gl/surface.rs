@@ -29,9 +29,12 @@
 //!
 //! [`Device::submit`]: crate::gpu::backend::Device::submit
 
-use std::sync::{
-	Arc,
-	atomic::{AtomicBool, AtomicU32, Ordering},
+use std::{
+	collections::VecDeque,
+	sync::{
+		Arc,
+		atomic::{AtomicBool, AtomicU32, Ordering},
+	},
 };
 
 use parking_lot::{Condvar, Mutex};
@@ -100,6 +103,202 @@ impl SurfaceState {
 	}
 }
 
+/// Maximum number of recent frames' damage retained per surface for
+/// `EGL_EXT_buffer_age` repair (covers up to quad-buffered swapchains).
+const MAX_HISTORY: usize = 4;
+
+/// A single presented frame's top-left pixel damage, used for buffer-age
+/// repair.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum FrameDamage {
+	/// The entire surface may have changed (or damage was unknown).
+	Full,
+	/// Only these normalized, bounded top-left `[x, y, w, h]` rects changed.
+	Partial(Vec<[u32; 4]>),
+}
+
+/// Per-surface bounded history of presented top-left frame damage, newest
+/// first. Used to compute what regions of an acquired swapchain back buffer
+/// must be repaired for a given `EGL_EXT_buffer_age` and what damage to hint
+/// to `eglSwapBuffersWithDamage`.
+#[derive(Debug, Default)]
+pub struct DamageHistory {
+	/// Most recent presented frames' damage, newest at index 0.
+	frames: VecDeque<FrameDamage>,
+}
+
+/// What `Worker::present` should copy/repair in the back buffer and hint to
+/// the compositor on swap.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PresentPlan {
+	/// Top-left `[x, y, w, h]` regions to blit (and alpha-repair when opaque)
+	/// from the frame texture into the back buffer; `None` means the whole
+	/// frame.
+	pub repair:      Option<Vec<[u32; 4]>>,
+	/// Bottom-left `[x, y, w, h]` surface-pixel rects to pass to
+	/// `eglSwapBuffersWithDamage`; `None` means a full swap.
+	pub swap_damage: Option<Vec<[i32; 4]>>,
+	/// What to record into [`DamageHistory`] once the swap succeeds.
+	record:          Option<FrameDamage>,
+}
+
+impl DamageHistory {
+	/// Clears all retained history (on reconfigure, resize, surface loss, or
+	/// observed surface-size mismatch).
+	pub fn clear(&mut self) {
+		self.frames.clear();
+	}
+
+	/// Computes the back-buffer repair regions and compositor swap-damage
+	/// hints for a frame of `size` (`[width, height]` in pixels), given:
+	///
+	/// - `damage`: the renderer's top-left `[x, y, w, h]` damage for this frame
+	///   relative to the last presented frame (`None`: full/unknown),
+	/// - `buffer_age`: `EGL_BUFFER_AGE_EXT` (`None` when unsupported or query
+	///   failed; `0` means newly allocated/undefined back buffer),
+	/// - `surface_size`: the native surface's current back-buffer dimensions
+	///   (`None` if not queryable, e.g. WGL).
+	///
+	/// A surface-size mismatch clears history and falls back to a full update
+	/// so coordinates and flipped blits never drift from the actual window.
+	pub fn plan(
+		&mut self,
+		size: [u32; 2],
+		damage: Option<&[[u32; 4]]>,
+		buffer_age: Option<u32>,
+		surface_size: Option<[u32; 2]>,
+	) -> PresentPlan {
+		let [width, height] = size;
+		if width == 0 || height == 0 || surface_size != Some(size) {
+			self.clear();
+			return PresentPlan { repair: None, swap_damage: None, record: None };
+		}
+
+		let current = if self.frames.is_empty() {
+			// Until a matching buffer was swapped, there is no sound age-1 base.
+			FrameDamage::Full
+		} else {
+			sanitize_damage(damage, size)
+		};
+		let swap_damage = match &current {
+			FrameDamage::Full => None,
+			FrameDamage::Partial(rects) => {
+				// Compositor swap damage reflects what changed relative to the
+				// previously presented frame (age 1). An empty slice is valid
+				// when nothing changed relative to the last presented frame.
+				to_bottom_left(rects, height)
+			},
+		};
+
+		let repair = match buffer_age {
+			Some(age) if age >= 1 => {
+				let past = (age - 1) as usize;
+				if past > self.frames.len() {
+					None
+				} else {
+					self.union_repair(&current, past, size)
+				}
+			},
+			// `None` (unsupported/WGL) or `Some(0)` (undefined back buffer).
+			_ => None,
+		};
+
+		PresentPlan { repair, swap_damage, record: Some(current) }
+	}
+
+	/// Records a successfully swapped frame's damage in the bounded history.
+	pub fn commit(&mut self, plan: PresentPlan) {
+		if let Some(record) = plan.record {
+			if self.frames.len() >= MAX_HISTORY {
+				self.frames.pop_back();
+			}
+			self.frames.push_front(record);
+		}
+	}
+
+	/// Unions `current` with the `past` most recent history entries (`age - 1`),
+	/// returning `None` if any contributing frame is `Full` or the union covers
+	/// the whole surface.
+	fn union_repair(
+		&self,
+		current: &FrameDamage,
+		past: usize,
+		size: [u32; 2],
+	) -> Option<Vec<[u32; 4]>> {
+		let FrameDamage::Partial(cur) = current else {
+			return None;
+		};
+		let mut rects = cur.clone();
+		for entry in self.frames.iter().take(past) {
+			match entry {
+				FrameDamage::Full => return None,
+				FrameDamage::Partial(prev) => rects.extend_from_slice(prev),
+			}
+		}
+		if rects.is_empty() {
+			return Some(rects);
+		}
+		crate::damage::normalize(&mut rects);
+		crate::damage::whole_if_most(&mut rects, size);
+		if is_full(&rects, size) {
+			None
+		} else {
+			Some(rects)
+		}
+	}
+}
+
+/// Clamps and normalizes top-left `[x, y, w, h]` damage to `size`. `None`
+/// stays [`FrameDamage::Full`] and is never mistaken for empty damage.
+fn sanitize_damage(damage: Option<&[[u32; 4]]>, size: [u32; 2]) -> FrameDamage {
+	let Some(damage) = damage else {
+		return FrameDamage::Full;
+	};
+	let [width, height] = size;
+	let mut rects = Vec::with_capacity(damage.len());
+	for &[x, y, w, h] in damage {
+		let x0 = x.min(width);
+		let y0 = y.min(height);
+		let x1 = x.saturating_add(w).min(width);
+		let y1 = y.saturating_add(h).min(height);
+		if x1 > x0 && y1 > y0 {
+			rects.push([x0, y0, x1 - x0, y1 - y0]);
+		}
+	}
+	if rects.is_empty() {
+		return FrameDamage::Partial(rects);
+	}
+	crate::damage::normalize(&mut rects);
+	crate::damage::whole_if_most(&mut rects, size);
+	if is_full(&rects, size) {
+		FrameDamage::Full
+	} else {
+		FrameDamage::Partial(rects)
+	}
+}
+
+/// Whether `rects` covers the whole `[width, height]` surface.
+fn is_full(rects: &[[u32; 4]], [width, height]: [u32; 2]) -> bool {
+	rects == [[0, 0, width, height]]
+}
+
+/// Converts top-left `[x, y, w, h]` surface rects to EGL/GL bottom-left
+/// `[x, y_bl, w, h]` `i32` rects. Returns `None` if coordinates cannot be
+/// represented as `i32`.
+fn to_bottom_left(rects: &[[u32; 4]], height: u32) -> Option<Vec<[i32; 4]>> {
+	let mut out = Vec::with_capacity(rects.len());
+	for &[x, y, w, h] in rects {
+		let y_bl = height.checked_sub(y.checked_add(h)?)?;
+		out.push([
+			i32::try_from(x).ok()?,
+			i32::try_from(y_bl).ok()?,
+			i32::try_from(w).ok()?,
+			i32::try_from(h).ok()?,
+		]);
+	}
+	Some(out)
+}
+
 /// A configured surface, as the device's thread keeps it.
 #[derive(Debug, Default)]
 pub struct Swap {
@@ -113,6 +312,8 @@ pub struct Swap {
 	pub pending:  bool,
 	/// Alpha is ignored: the window's alpha is kept at 1.
 	pub opaque:   bool,
+	/// Bounded recent frame damage for `EGL_EXT_buffer_age` repair.
+	pub history:  DamageHistory,
 }
 
 /// The pacings a window offers: FIFO always, and with a swap interval of 0
@@ -225,6 +426,7 @@ impl Surface<Gl> for GlSurface {
 			Some(texture) => Acquired::Ready(GlDrawable {
 				surface:   Arc::clone(&self.state),
 				texture:   texture.clone(),
+				damage:    None,
 				submitted: false,
 			}),
 			None => Acquired::Outdated,
@@ -252,6 +454,9 @@ impl Drop for GlSurface {
 pub struct GlDrawable {
 	pub(super) surface:   Arc<SurfaceState>,
 	pub(super) texture:   GlTexture,
+	/// Top-left surface-pixel regions `[x, y, w, h]` that may differ from the
+	/// last presented frame (`None`: full or unknown).
+	pub(super) damage:    Option<Vec<[u32; 4]>>,
 	/// Handed to [`Device::submit`](crate::gpu::backend::Device::submit):
 	/// its present is outstanding until it drops.
 	pub(super) submitted: bool,
@@ -280,11 +485,15 @@ impl Drawable<Gl> for GlDrawable {
 	fn texture(&self) -> GlTexture {
 		self.texture.clone()
 	}
+
+	fn set_damage(&mut self, damage: Option<Vec<[u32; 4]>>) {
+		self.damage = damage;
+	}
 }
 
 #[cfg(test)]
 mod tests {
-	use super::{Pacing, Platform, interval, pacings};
+	use super::{DamageHistory, Pacing, Platform, interval, pacings};
 
 	/// A platform whose interval 0 is a mailbox and which paces as asked.
 	#[cfg(not(windows))]
@@ -304,5 +513,113 @@ mod tests {
 		assert_eq!(interval(Pacing::Immediate, (1, 1), PLAIN), 1);
 		#[cfg(target_os = "linux")]
 		assert_eq!(interval(Pacing::Fifo, (0, 10), Platform::Wayland), 0);
+	}
+
+	#[test]
+	fn damage_history_handles_unknown_zero_and_old_ages() {
+		let size = [512, 256];
+		let mut history = DamageHistory::default();
+
+		// Without a prior successful swap the first blit and swap are both full.
+		let p0 = history.plan(size, Some(&[[10, 20, 40, 30]]), None, Some(size));
+		assert_eq!(p0.repair, None);
+		assert_eq!(p0.swap_damage, None);
+		history.commit(p0);
+
+		let p1 = history.plan(size, Some(&[[100, 10, 20, 20]]), Some(0), Some(size));
+		assert_eq!(p1.repair, None);
+		assert_eq!(p1.swap_damage, Some(vec![[100, 256 - 30, 20, 20]]));
+		history.commit(p1);
+
+		// Age 1 only needs this frame's damage.
+		let p2 = history.plan(size, Some(&[[200, 40, 30, 20]]), Some(1), Some(size));
+		assert_eq!(p2.repair, Some(vec![[200, 40, 30, 20]]));
+		assert_eq!(p2.swap_damage, Some(vec![[200, 256 - 60, 30, 20]]));
+		history.commit(p2);
+
+		// Age 2 unions this frame + last frame (p2).
+		let p3 = history.plan(size, Some(&[[10, 10, 20, 20]]), Some(2), Some(size));
+		let mut repair = p3.repair.clone().unwrap();
+		repair.sort_unstable();
+		assert_eq!(repair, vec![[10, 10, 20, 20], [200, 40, 30, 20]]);
+		assert_eq!(p3.swap_damage, Some(vec![[10, 256 - 30, 20, 20]]));
+		history.commit(p3);
+
+		// Age older than retained history falls back to full repair.
+		let old = history.plan(size, Some(&[[0, 0, 16, 16]]), Some(10), Some(size));
+		assert_eq!(old.repair, None);
+		assert_eq!(old.swap_damage, Some(vec![[0, 256 - 16, 16, 16]]));
+	}
+
+	#[test]
+	fn damage_history_never_confuses_full_with_empty_and_resets_on_mismatch() {
+		let size = [400, 300];
+		let mut history = DamageHistory::default();
+
+		// Full/unknown damage (None) must stay full repair and full swap.
+		let full = history.plan(size, None, Some(1), Some(size));
+		assert_eq!(full.repair, None);
+		assert_eq!(full.swap_damage, None);
+		history.commit(full);
+
+		// Age 2 spans across the full frame, so repair must fall back to full,
+		// while swap damage still reflects this frame's partial change.
+		let after_full = history.plan(size, Some(&[[16, 32, 48, 24]]), Some(2), Some(size));
+		assert_eq!(after_full.repair, None);
+		assert_eq!(after_full.swap_damage, Some(vec![[16, 300 - 56, 48, 24]]));
+		history.commit(after_full);
+
+		// Age 1 only needs this frame's damage; empty damage repairs nothing.
+		let empty = history.plan(size, Some(&[]), Some(1), Some(size));
+		assert_eq!(empty.repair, Some(Vec::new()));
+		assert_eq!(empty.swap_damage, Some(Vec::new()));
+		history.commit(empty);
+
+		// Age 2 includes only the immediately preceding empty frame.
+		let age2 = history.plan(size, Some(&[]), Some(2), Some(size));
+		assert_eq!(age2.repair, Some(Vec::new()));
+		// Age 3 also includes the partial frame before it.
+		let after_empty = history.plan(size, Some(&[]), Some(3), Some(size));
+		assert_eq!(after_empty.repair, Some(vec![[16, 32, 48, 24]]));
+		assert_eq!(after_empty.swap_damage, Some(Vec::new()));
+		history.commit(after_empty);
+
+		// Surface-size mismatch clears history and falls back to full.
+		let mismatch = history.plan(size, Some(&[[0, 0, 32, 32]]), Some(1), Some([401, 300]));
+		assert_eq!(mismatch.repair, None);
+		assert_eq!(mismatch.swap_damage, None);
+
+		history.commit(mismatch);
+		// A wrong-size swap is not a trustworthy predecessor, even for age 1.
+		let post_mismatch = history.plan(size, Some(&[[0, 0, 32, 32]]), Some(1), Some(size));
+		assert_eq!(post_mismatch.repair, None);
+		assert_eq!(post_mismatch.swap_damage, None);
+	}
+
+	#[test]
+	fn damage_history_clamps_and_respects_clear_and_history_bound() {
+		let size = [200, 100];
+		let mut history = DamageHistory::default();
+
+		for i in 0..6u32 {
+			let p = history.plan(size, Some(&[[i * 10, 0, 8, 8]]), Some(1), Some(size));
+			history.commit(p);
+		}
+		// Bounded at MAX_HISTORY = 4, so age 5 (past = 4) is still valid, age 6
+		// is not.
+		let age5 = history.plan(size, Some(&[[150, 50, 10, 10]]), Some(5), Some(size));
+		assert!(age5.repair.is_some());
+		let age6 = history.plan(size, Some(&[[150, 50, 10, 10]]), Some(6), Some(size));
+		assert_eq!(age6.repair, None);
+
+		// Out-of-bounds rects are clamped safely to surface bounds.
+		let clamped = history.plan(size, Some(&[[190, 90, 50, 50]]), Some(1), Some(size));
+		assert_eq!(clamped.repair, Some(vec![[190, 90, 10, 10]]));
+		assert_eq!(clamped.swap_damage, Some(vec![[190, 0, 10, 10]]));
+
+		// Explicit clear (resize/reconfigure/loss) forces age > 1 to full repair.
+		history.clear();
+		let after_clear = history.plan(size, Some(&[[0, 0, 10, 10]]), Some(2), Some(size));
+		assert_eq!(after_clear.repair, None);
 	}
 }

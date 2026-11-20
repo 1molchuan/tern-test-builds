@@ -576,6 +576,10 @@ impl<A: Pairable, B: Pairable> Drawable<Either<A, B>> for Either<A::Drawable, B:
 	fn texture(&self) -> Either<A::Texture, B::Texture> {
 		each!(self, drawable => Either::A(drawable.texture()), Either::B(drawable.texture()))
 	}
+
+	fn set_damage(&mut self, damage: Option<Vec<[u32; 4]>>) {
+		each!(self, drawable => drawable.set_damage(damage), drawable.set_damage(damage));
+	}
 }
 
 #[cfg(test)]

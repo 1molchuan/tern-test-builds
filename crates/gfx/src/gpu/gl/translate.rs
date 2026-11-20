@@ -79,7 +79,7 @@ impl Slots {
 }
 
 /// The GLSL a context compiles.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Dialect {
 	/// OpenGL ES (`#version 3x0 es`) rather than desktop GLSL.
 	pub es:              bool,
@@ -113,7 +113,7 @@ impl Dialect {
 }
 
 /// One stage's GLSL and what binding it needs beyond the layout's points.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stage {
 	/// The source, `#version` first.
 	pub source:         String,
