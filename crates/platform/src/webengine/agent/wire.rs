@@ -16,6 +16,12 @@ use crate::{WebContextMenu, WebViewEvent};
 /// The longest payload either side sends (256 MiB).
 pub const MAX_PAYLOAD: usize = 256 << 20;
 
+/// The oldest protocol revision of a host this app works with: an older
+/// host ([`Welcome::revision`]) misses fixes it relies on (before 1, a
+/// navigation after a process swap waited out the responsiveness timeout,
+/// then ended a working web process and reloaded).
+pub const REVISION: u64 = 1;
+
 /// Why a frame could not be made or read.
 #[derive(Debug, thiserror::Error)]
 pub enum WireError {
@@ -140,11 +146,32 @@ impl Fault {
 /// What a request answers.
 pub type Answer = Result<Json, Fault>;
 
+/// What a host says of itself, answering the greeting.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Welcome {
+	/// The op families it has.
+	pub ops:      Vec<String>,
+	/// Its protocol revision; 0 for a host that says none.
+	pub revision: u64,
+	/// The commit it was built from (`-dirty` when built with changes to
+	/// it), when it says.
+	pub commit:   Option<String>,
+	/// When it was built (UTC, ISO 8601), when it says.
+	pub built:    Option<String>,
+}
+
+impl Welcome {
+	/// Whether it lists op family `name`.
+	pub fn has(&self, name: &str) -> bool {
+		self.ops.iter().any(|op| op == name)
+	}
+}
+
 /// What the host sends.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Message {
-	/// Its welcome: the op families it has.
-	Welcome(Vec<String>),
+	/// Its welcome.
+	Welcome(Welcome),
 	/// The answer to request `id`.
 	Answer {
 		/// The request.
@@ -171,7 +198,18 @@ pub fn decode(payload: &[u8]) -> Result<Option<Message>, WireError> {
 					.map(str::to_owned)
 					.collect()
 			});
-		return Ok(Some(Message::Welcome(ops)));
+		let build = |name: &str| {
+			welcome
+				.pointer(&format!("/build/{name}"))
+				.and_then(Json::as_str)
+				.map(str::to_owned)
+		};
+		return Ok(Some(Message::Welcome(Welcome {
+			ops,
+			revision: welcome.get("revision").and_then(Json::as_u64).unwrap_or(0),
+			commit: build("commit"),
+			built: build("date"),
+		})));
 	}
 	let Some(id) = message.get("id").and_then(Json::as_u64) else {
 		return Ok(None);
@@ -200,6 +238,8 @@ pub fn decode(payload: &[u8]) -> Result<Option<Message>, WireError> {
 pub enum Event {
 	/// A report every web view makes.
 	View(WebViewEvent),
+	/// A navigation of the main frame committed, to this address.
+	Committed(String),
 	/// The page's cursor is now this CSS `cursor` keyword.
 	Cursor(String),
 	/// The page asked for a context menu of items of its own (a Web
@@ -254,6 +294,7 @@ pub fn event(event: &Json) -> Option<Event> {
 			forward:   flag(event, "forward"),
 		})),
 		"cursor" => Event::Cursor(text(event, "name")),
+		"committed" => Event::Committed(url()),
 		#[cfg(feature = "webview-drive")]
 		kind => driven(kind, event)?,
 		#[cfg(not(feature = "webview-drive"))]
@@ -267,7 +308,6 @@ pub fn event(event: &Json) -> Option<Event> {
 fn driven(kind: &str, event: &Json) -> Option<Event> {
 	let url = || text(event, "url");
 	Some(match kind {
-		"committed" => Event::Page(WebPageEvent::Committed(url())),
 		"loaded" => Event::Page(WebPageEvent::Loaded(url())),
 		"blocked" => Event::Page(WebPageEvent::Blocked(url())),
 		"message" => Event::Page(WebPageEvent::Message {
@@ -438,7 +478,22 @@ mod tests {
 		let welcome = decode(br#"{"welcome":{"ops":["browser","dom","present"]}}"#).expect("JSON");
 		assert_eq!(
 			welcome,
-			Some(Message::Welcome(vec!["browser".into(), "dom".into(), "present".into()]))
+			Some(Message::Welcome(Welcome {
+				ops: vec!["browser".into(), "dom".into(), "present".into()],
+				..Welcome::default()
+			}))
+		);
+		let welcome = decode(
+			br#"{"welcome":{"ops":["present"],"revision":1,"build":{"commit":"dfd39ac3e5f","date":"2026-11-20T08:08:59Z"}}}"#,
+		);
+		assert_eq!(
+			welcome.expect("JSON"),
+			Some(Message::Welcome(Welcome {
+				ops:      vec!["present".into()],
+				revision: 1,
+				commit:   Some("dfd39ac3e5f".into()),
+				built:    Some("2026-11-20T08:08:59Z".into()),
+			}))
 		);
 		let opened = decode(br#"{"id":1,"browser":{"ok":{"block":4,"url":"about:blank"}}}"#);
 		assert_eq!(

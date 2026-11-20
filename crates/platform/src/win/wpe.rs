@@ -41,7 +41,8 @@
 //! loop of its own ([`Pump`]): a helper thread waits on its handles and
 //! timer and posts to a message-only window, whose procedure dispatches
 //! what became ready. The host process's threads post there too
-//! ([`agent::drain`]).
+//! ([`agent::drain`]), and a timer of its own starts the host shortly after
+//! the launch ([`start_ahead`]).
 
 use std::{
 	cell::{Cell, OnceCell, RefCell},
@@ -73,13 +74,14 @@ use windows_sys::Win32::{
 		WindowsAndMessaging::{
 			CreateWindowExW, DefWindowProcW, DestroyWindow, GW_HWNDPREV, GWLP_USERDATA, GetClientRect,
 			GetCursorPos, GetMessageTime, GetSystemMetrics, GetWindow, GetWindowLongPtrW, HTCLIENT,
-			HWND_MESSAGE, HWND_TOP, IDC_ARROW, LoadCursorW, MSG, PostMessageW, RegisterClassW,
-			SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-			SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_APP, WM_ERASEBKGND,
-			WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-			WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT,
-			WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SYSKEYDOWN, WM_SYSKEYUP,
-			WM_XBUTTONDOWN, WM_XBUTTONUP, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_VISIBLE,
+			HWND_MESSAGE, HWND_TOP, IDC_ARROW, KillTimer, LoadCursorW, MSG, PostMessageW,
+			RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE,
+			SWP_NOSIZE, SWP_NOZORDER, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_APP,
+			WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
+			WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
+			WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SYSKEYDOWN,
+			WM_SYSKEYUP, WM_TIMER, WM_XBUTTONDOWN, WM_XBUTTONUP, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN,
+			WS_VISIBLE,
 		},
 	},
 };
@@ -124,6 +126,12 @@ const WM_PUMP: u32 = WM_APP;
 const WM_DRAIN: u32 = WM_APP + 1;
 /// How far apart (pixels) two presses still count as one multi-click.
 const CLICK_SLOP: i32 = 4;
+/// The message window's timer that starts the host process ahead of the
+/// first page ([`start_ahead`]).
+const START_TIMER: usize = 1;
+/// How long after the launch turned interactive the host process starts
+/// ahead of the first page: the launch's own work goes first.
+const START_AHEAD: Duration = Duration::from_secs(1);
 
 /// What draws this process's web views.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -293,6 +301,14 @@ unsafe extern "system" fn pump_proc(
 	}
 	if msg == WM_DRAIN {
 		agent::drain();
+		return 0;
+	}
+	if msg == WM_TIMER && wparam == START_TIMER {
+		// SAFETY: this window's own one-shot timer.
+		unsafe { KillTimer(hwnd, START_TIMER) };
+		if current() == Drawn::Agent {
+			agent::start_ahead(Caps { clock: Some(display_clock()) }, drain_wake());
+		}
 		return 0;
 	}
 	// SAFETY: the default handling of this window's own message.
@@ -1058,10 +1074,11 @@ impl Entry {
 		}
 		page.set_visible(self.shown());
 		page.set_focused(self.web.focused.get());
+		let resumed = resumed(&page);
 		drop(self.web.page.replace(Some(page)));
 		present_directly(&self.web);
 		let url = self.address.borrow().clone();
-		if !url.is_empty() {
+		if !url.is_empty() && !resumed {
 			self.web.with_page(|page| page.load(&url));
 		}
 		Ok(())
@@ -1201,11 +1218,12 @@ impl Views {
 				return;
 			},
 		};
-		tracing::debug!(id = id.0, store = store.kind(), "web view created");
+		let resumed = resumed(&page);
+		tracing::debug!(id = id.0, store = store.kind(), resumed, "web view created");
 		web.page.replace(Some(page));
 		present_directly(&web);
 		web.relayout(&WebViewLook::default(), scale);
-		if !url.is_empty() {
+		if !url.is_empty() && !resumed {
 			web.with_page(|page| page.load(url));
 		}
 	}
@@ -1481,6 +1499,32 @@ impl Views {
 		page.as_ref()?.inspect()
 	}
 
+	/// Readies `store` for a page about to load `url` (a private store,
+	/// whose pages each have their own, is not): the host process connects
+	/// to its server ([`agent::Host::warm`], starting the host when none
+	/// runs), the engine in this process connects or looks the host up once
+	/// it is loaded ([`Engine::warm`]). `WebView2` offers apps no connecting
+	/// ahead of a page: nothing for the system's.
+	pub fn warm(store: WebStore<'_>, url: &str) {
+		let Some(dir) = engine::store_dir(store) else {
+			return;
+		};
+		match current() {
+			Drawn::System => {},
+			Drawn::Wpe => {
+				if let Some(engine) = Engine::loaded() {
+					engine.warm(&dir, url);
+				}
+			},
+			Drawn::Agent => {
+				match agent::Host::get(Caps { clock: Some(display_clock()) }, drain_wake()) {
+					Ok(host) => host.warm(&dir, url),
+					Err(why) => tracing::debug!(reason = why, "no web host to warm"),
+				}
+			},
+		}
+	}
+
 	/// Erases every cookie, storage and cache entry of `store` and of the
 	/// proxied stores beside it this window's pages keep theirs in (nothing
 	/// for a private one), then reloads this window's pages keeping their
@@ -1638,9 +1682,41 @@ fn open_hosted(web: &Rc<Web>, address: &Rc<RefCell<String>>) -> Result<engine::P
 		}
 	});
 	let reports = web.present.borrow().state.shared.clone();
-	let page = host.page(web.store.as_deref(), reporter(&reports, web.id, address), cursor)?;
+	let url = address.borrow().clone();
+	let page = host.page(web.store.as_deref(), &url, reporter(&reports, web.id, address), cursor)?;
 	page.present_into(Some(window));
 	Ok(engine::Page::Agent(page))
+}
+
+/// Whether `page` is a host process's parked page taken up showing the
+/// address its web view was made for ([`agent::Page::resumed`]): loading
+/// that would reload it.
+fn resumed(page: &engine::Page) -> bool {
+	matches!(page, engine::Page::Agent(page) if page.resumed())
+}
+
+/// The launch turned interactive: once, a moment later ([`START_AHEAD`],
+/// the message window's timer), the host process starts ahead of the first
+/// page with blocks ready for the pages to come ([`agent::start_ahead`]),
+/// when the app shows web views (it set their policy,
+/// [`crate::set_webview_policy`]) and they are a host process's
+/// ([`current`]; the start is skipped once ABKit was given up). The first
+/// page then needs no process started, and no block opened.
+pub fn start_ahead() {
+	thread_local! {
+		/// The start was asked for.
+		static ASKED: Cell<bool> = const { Cell::new(false) };
+	}
+	if !crate::webview::policy_set() || drawn() != Drawn::Agent || ASKED.replace(true) {
+		return;
+	}
+	let Some(window) = messages() else {
+		return;
+	};
+	let ms = u32::try_from(START_AHEAD.as_millis()).unwrap_or(u32::MAX);
+	// SAFETY: a one-shot timer of this thread's own message window, which
+	// [`pump_proc`] kills as it fires.
+	unsafe { SetTimer(std::ptr::with_exposed_provenance_mut(window), START_TIMER, ms, None) };
 }
 
 /// Has the engine in this process present `web`'s page into its page

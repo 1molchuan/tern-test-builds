@@ -140,9 +140,14 @@ pub struct Plane {
 /// gone (by [`Frame::Dmabuf`]'s key).
 pub struct Sink {
 	/// A frame to show.
-	pub frame: Box<dyn Fn(Frame<'_>)>,
+	pub frame:  Box<dyn Fn(Frame<'_>)>,
 	/// The engine destroyed the GPU buffer with this key.
-	pub gone:  Box<dyn Fn(usize)>,
+	pub gone:   Box<dyn Fn(usize)>,
+	/// Where the frames show, which an `ABHost`'s frame thread shows them
+	/// on itself ([`agent`]); the frames that thread leaves to the main
+	/// thread still come through [`frame`](Self::frame).
+	#[cfg(target_os = "macos")]
+	pub screen: std::sync::Arc<crate::mac::wpe::Screen>,
 }
 
 /// Mouse buttons held, as bits: left 1, right 2, middle 4, back 8, forward
@@ -519,6 +524,17 @@ impl Engine {
 			Self::Wpe(engine) => engine.page(store, proxy, report, sink).map(Page::Wpe),
 			#[cfg(target_os = "linux")]
 			Self::Gtk(engine) => engine.page(store, proxy, report, sink).map(Page::Gtk),
+		}
+	}
+
+	/// Readies the persistent store kept in `dir` ([`store_dir`]) for a page
+	/// about to load `url`: WPE WebKit connects to its server where it can,
+	/// else looks its host up; WebKitGTK looks its host up.
+	pub fn warm(&'static self, dir: &str, url: &str) {
+		match self {
+			Self::Wpe(engine) => engine.warm(dir, url),
+			#[cfg(target_os = "linux")]
+			Self::Gtk(engine) => engine.warm(dir, url),
 		}
 	}
 

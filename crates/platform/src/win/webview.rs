@@ -1303,6 +1303,7 @@ fn subscribe(
 	}));
 	let w = weak.clone();
 	let completed = NavigationCompletedEventHandler::create(Box::new(move |web, args| {
+		let mut failed = false;
 		if let Some(args) = args {
 			let mut success = BOOL::default();
 			let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
@@ -1328,6 +1329,7 @@ fn subscribe(
 				|| status == COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED
 				|| http >= 400;
 			if !success.as_bool() && !quiet {
+				failed = true;
 				tracing::debug!(id = id.0, status = status.0, "web view navigation failed to load");
 				report(
 					&w,
@@ -1338,6 +1340,11 @@ fn subscribe(
 					)),
 				);
 			}
+		}
+		// WebView2 says nothing of a navigation's first paint: its load
+		// finishing stands in.
+		if !failed {
+			report(&w, id, WebViewEvent::Painted);
 		}
 		report(&w, id, WebViewEvent::Progress(1.0));
 		if let Some(web) = web {

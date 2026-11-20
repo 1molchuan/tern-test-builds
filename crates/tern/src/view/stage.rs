@@ -2030,6 +2030,10 @@ pub fn sync(app: &mut Tern) {
 			if let Some(screen) = v.body.screen() {
 				screen.release(ui);
 			}
+			// A page sliding out is still there to keep a still of.
+			if let Some(web) = v.body.web() {
+				web.keep_still(ui);
+			}
 			if exits.iter().any(|(id, _)| *id == v.id) {
 				ghosts.push((v.id, v.root));
 			} else {

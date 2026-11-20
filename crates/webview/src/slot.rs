@@ -46,7 +46,10 @@
 //! a failed capture; the element's own content shows meanwhile. The native
 //! page never shows in a capture of the document (a subtree snapshot): one
 //! meant to show the page waits for a still and draws it in the element, as
-//! for a frozen view.
+//! for a frozen view. [`WebDocument::web_capture`] asks for a still whose
+//! pixels the app keeps ([`WebDocument::take_web_capture`]), to draw the
+//! page before its view shows it another time; [`WebEvent::Painted`] says
+//! when the page's own first frame shows.
 
 use std::{ops::Range, rc::Rc};
 
@@ -130,6 +133,10 @@ pub enum WebEvent {
 		/// It moved down (toward the page's end) rather than up.
 		down: bool,
 	},
+	/// The page's first frame after a main-frame commit is on screen in the
+	/// native view: once per committed navigation. Hosts that cannot tell
+	/// (the web, headless, Linux) never report it.
+	Painted,
 }
 
 impl WebEvent {
@@ -333,6 +340,32 @@ pub struct WebSlot {
 	snapshot:      bool,
 	/// The Web Inspector was asked for and not opened by the driver yet.
 	inspect:       bool,
+	/// The next still's pixels are kept for the app as this address's
+	/// ([`WebDocument::web_capture`]).
+	capture:       Option<String>,
+	/// The pixels kept, until the app takes them
+	/// ([`WebDocument::take_web_capture`]).
+	captured:      Option<WebCapture>,
+}
+
+/// A still's pixels kept for the app ([`WebDocument::web_capture`]).
+#[derive(Clone, PartialEq, Eq)]
+pub struct WebCapture {
+	/// The address the page showed when the still was asked for.
+	pub url:    String,
+	/// Width in device pixels.
+	pub width:  u32,
+	/// Height in device pixels.
+	pub height: u32,
+	/// Tightly packed rows, top to bottom: sRGB RGBA with premultiplied
+	/// alpha.
+	pub rgba:   Vec<u8>,
+}
+
+impl std::fmt::Debug for WebCapture {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		write!(f, "WebCapture({}x{})", self.width, self.height)
+	}
 }
 
 impl WebSlot {
@@ -360,6 +393,8 @@ impl WebSlot {
 			focus: None,
 			snapshot: false,
 			inspect: false,
+			capture: None,
+			captured: None,
 		}
 	}
 
@@ -408,6 +443,9 @@ struct WebState {
 	/// Stores whose website data is to be erased
 	/// ([`WebDocument::clear_web_data`]), oldest first.
 	clears: Vec<WebProfile>,
+	/// Addresses whose servers are to be readied for a page of a store
+	/// ([`WebDocument::warm_web`]), oldest first.
+	warms:  Vec<(WebProfile, String)>,
 	/// The document's native layers, as [`WebDocument::web_layers`] reads
 	/// them (capacity kept).
 	native: Vec<NativeLayer>,
@@ -447,6 +485,19 @@ pub trait WebDocument {
 	///
 	/// [`Private`]: WebProfile::Private
 	fn clear_web_data(&mut self, profile: &WebProfile);
+
+	/// Readies the server of `url` for a page about to load it in the store
+	/// `profile` names (the user rests on a link, types an address): the
+	/// driver asks the host at its next sync, which connects to it ahead of
+	/// the page where its engine can (macOS and Windows with ABKit: DNS,
+	/// TCP and TLS), else looks its host up (Linux), else does nothing
+	/// (the system's `WKWebView` and `WebView2`, iOS, Android, the web). A
+	/// [`Private`] store is ignored (each page has its own), and so is an
+	/// address that is not `http` or `https`. Not for pages loaded through
+	/// a proxy ([`Self::set_web_proxy`]): their connections are the proxy's.
+	///
+	/// [`Private`]: WebProfile::Private
+	fn warm_web(&mut self, profile: &WebProfile, url: &str);
 
 	/// Zooms element `node`'s page by `zoom` (positive; 1: none) as a
 	/// browser's page zoom does: it lays out at its box over `zoom`, its text
@@ -524,6 +575,18 @@ pub trait WebDocument {
 	/// one never answer).
 	fn web_snapshot(&mut self, node: NodeId);
 
+	/// Asks element `node`'s web view for a still as
+	/// [`WebDocument::web_snapshot`] does, keeping a copy of its pixels for
+	/// the app with the address the page shows now (the one it is leaving,
+	/// while a load is owed): [`WebDocument::take_web_capture`] takes them
+	/// as its [`WebEvent::Snapshot`] arrives. Ignored without a web view or
+	/// a page.
+	fn web_capture(&mut self, node: NodeId);
+
+	/// Takes the pixels [`WebDocument::web_capture`] kept of element
+	/// `node`'s page.
+	fn take_web_capture(&mut self, node: NodeId) -> Option<WebCapture>;
+
 	/// Opens element `node`'s page's Web Inspector (ignored without a web
 	/// view): in a window of its own, or where the host says instead
 	/// ([`WebEvent::Inspector`]). Headless drivers never open one.
@@ -589,6 +652,15 @@ impl WebDocument for Document {
 			clears.push(profile.clone());
 			tracing::debug!("website data erasure requested");
 		}
+	}
+
+	fn warm_web(&mut self, profile: &WebProfile, url: &str) {
+		if *profile == WebProfile::Private {
+			return;
+		}
+		let warms = &mut self.ext::<WebState>().warms;
+		warms.retain(|(p, u)| p != profile || u != url);
+		warms.push((profile.clone(), url.to_owned()));
 	}
 
 	fn set_web_page_zoom(&mut self, node: NodeId, zoom: f32) {
@@ -694,6 +766,20 @@ impl WebDocument for Document {
 		if let Some(slot) = slot_mut(self, node) {
 			slot.snapshot = true;
 		}
+	}
+
+	fn web_capture(&mut self, node: NodeId) {
+		if let Some(slot) = slot_mut(self, node) {
+			let shown = slot.load.as_ref().unwrap_or(&slot.url);
+			if !shown.is_empty() {
+				slot.capture = Some(shown.clone());
+				slot.snapshot = true;
+			}
+		}
+	}
+
+	fn take_web_capture(&mut self, node: NodeId) -> Option<WebCapture> {
+		slot_mut(self, node).and_then(|s| s.captured.take())
 	}
 
 	fn web_inspect(&mut self, node: NodeId) {
@@ -818,10 +904,31 @@ fn sync_keyboard(doc: &mut Document, node: NodeId) {
 	}
 }
 
+/// Keeps a copy of `still`'s pixels when element `node`'s slot asked for
+/// them ([`WebDocument::web_capture`]): the driver, as the still arrives.
+pub fn keep_capture(doc: &mut Document, node: NodeId, still: &stencil_platform::WebViewSnapshot) {
+	if let Some(slot) = slot_mut(doc, node)
+		&& let Some(url) = slot.capture.take()
+	{
+		slot.captured = Some(WebCapture {
+			url,
+			width: still.width,
+			height: still.height,
+			rgba: still.rgba.clone(),
+		});
+	}
+}
+
 /// Takes the stores whose website data the driver is to erase
 /// ([`WebDocument::clear_web_data`]), each once, oldest first.
 pub fn take_clears(doc: &mut Document) -> Vec<WebProfile> {
 	std::mem::take(&mut doc.ext::<WebState>().clears)
+}
+
+/// Takes the addresses whose servers the driver is to ready
+/// ([`WebDocument::warm_web`]), oldest first.
+pub fn take_warms(doc: &mut Document) -> Vec<(WebProfile, String)> {
+	std::mem::take(&mut doc.ext::<WebState>().warms)
 }
 
 /// Element `node`'s slot takes in `event`: the title, the address it shows

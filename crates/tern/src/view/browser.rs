@@ -456,6 +456,30 @@ pub fn open_link(app: &mut Tern, url: &str) {
 	}
 }
 
+/// The pointer rests on link `url` in pane `id`: readies its server, so a
+/// click loads its page without the lookup and handshakes.
+///
+/// Only when a click would open it in a browser block (a web address, links
+/// opening in Tern: Settings › General › Links), in the store that block
+/// would start in ([`Session::new_page_profile`]); not for a pane of
+/// another host, whose pages load through it ([`route`]).
+///
+/// [`Session::new_page_profile`]: crate::session::Session::new_page_profile
+pub fn warm_link(app: &mut Tern, id: u64, url: &str) {
+	if !is_web(url) || app.session.settings.link_target != LinkTarget::Tern {
+		return;
+	}
+	let host = crate::session::hosts::host_of(id);
+	if !crate::session::hosts::on_this_machine(host) {
+		return;
+	}
+	let Some(pane) = app.session.pane(id) else {
+		return;
+	};
+	let profile = app.session.new_page_profile(&pane.cwd, host);
+	app.ui.warm_web(&profile, url);
+}
+
 /// The URL the focused pane offers to open: its selection, when it is an
 /// address.
 pub fn offered(app: &Tern) -> Option<String> {

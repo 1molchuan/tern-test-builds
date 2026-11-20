@@ -246,6 +246,9 @@ pub const FONT_RANGE: (u16, u16) = (8, 32);
 const WHEEL_MAX: i32 = 24;
 /// How much faster the wheel scrolls the scrollback with ⌥ held.
 const FAST_WHEEL: f32 = 5.0;
+/// How long the pointer rests on a URL before the host hears of it
+/// ([`TermHost::link_rested`], ms): passing over a link is no rest.
+const LINK_REST_MS: f64 = 80.0;
 /// How long a glide to a mark takes (ms).
 const GLIDE_MS: f64 = 420.0;
 /// How long the scroll edge takes to follow rows coming or going over the
@@ -405,6 +408,13 @@ pub trait TermHost: HasUi + Sized + 'static {
 	/// `stencil_system::System::open_url`), or elsewhere by their settings
 	/// and the modifiers (Tern: a browser block, ⌥ the other place).
 	fn open_url(&mut self, id: u64, url: &str, mods: Modifiers);
+
+	/// The pointer came to rest on URL `url` in grid `id` (for 80 ms, with
+	/// or without ⌘): a click may open it next.
+	/// Hosts that open links in pages of their own may ready the page's
+	/// server (`stencil_webview::WebDocument::warm_web`). Nothing by
+	/// default.
+	fn link_rested(&mut self, _id: u64, _url: &str) {}
 
 	/// [`TermHost::open_url`] for an OSC 8 hyperlink, whose text need not
 	/// show where it goes: hosts may confirm first (kitty's
@@ -4866,7 +4876,9 @@ fn pointermove<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 	let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
 		return;
 	};
-	url_hover(ui, grid, term, ev, plain);
+	if let Some(url) = url_hover(ui, grid, term, ev, plain) {
+		ui.after(LINK_REST_MS, move |app: &mut A| link_rest(app, id, &url));
+	}
 	grab_hover(ui, grid, term, ev);
 	if let Some(touch) = &mut grid.touch {
 		// A finger that long-pressed surface text extends that selection.
@@ -4922,14 +4934,16 @@ fn pointermove<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 /// The URL under the pointer, with or without ⌘, titles the root: resting
 /// on it shows where it leads as a tooltip (an OSC 8 link's text need not
 /// say). The link is read again only when the pointer reaches another cell
-/// or output was drawn since.
+/// or output was drawn since. Returns the URL when the pointer just came
+/// onto it.
 fn url_hover<A: 'static>(
 	ui: &mut Ui<A>,
 	grid: &mut Grid,
 	term: &Terminal,
 	ev: &Event,
 	plain: bool,
-) {
+) -> Option<String> {
+	let mut came = None;
 	let screen = term.screen();
 	let opens = ev.mods.primary || (plain && !ev.mods.shift && !screen.mouse_reporting());
 	// A marker of long output clicks without ⌘.
@@ -4949,6 +4963,7 @@ fn url_hover<A: 'static>(
 				},
 				None => ui.remove_attr(grid.root, "title"),
 			}
+			came.clone_from(&url);
 			grid.tip = url;
 		}
 	}
@@ -4957,6 +4972,18 @@ fn url_hover<A: 'static>(
 	if on != grid.on_url {
 		grid.on_url = on;
 		ui.toggle_class(grid.root, "url", on);
+	}
+	came
+}
+
+/// [`LINK_REST_MS`] after the pointer came onto `url` in grid `id`: tells
+/// the host it rests there, unless it moved off since.
+fn link_rest<A: TermHost>(app: &mut A, id: u64, url: &str) {
+	let resting = app
+		.grid(id)
+		.is_some_and(|grid| grid.grid.tip.as_deref() == Some(url));
+	if resting {
+		app.link_rested(id, url);
 	}
 }
 

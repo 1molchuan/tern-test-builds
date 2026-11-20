@@ -11,7 +11,11 @@
 //! `script-message-received` handlers have the same names in both
 //! libraries, so they join [`Api`] and [`View`] once for both engines.
 
-use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
+use std::{
+	cell::Cell,
+	ffi::{CStr, c_char, c_int, c_uint, c_void},
+	rc::Rc,
+};
 
 use super::glib::{self, AsyncReady, GError, GList, Glib};
 use crate::{WebContextMenu, WebNav, WebProxy, WebViewEvent, dl::api, webview::SCRIPT_WORLD};
@@ -203,6 +207,8 @@ pub fn clear_data(
 /// `SoupMessageHeadersForeachFunc`: a header's name and value, the data.
 pub type HeaderEach = unsafe extern "C" fn(*const c_char, *const c_char, *mut c_void);
 
+/// `WEBKIT_LOAD_COMMITTED`.
+const LOAD_COMMITTED: c_uint = 2;
 /// `WEBKIT_LOAD_FINISHED`.
 const LOAD_FINISHED: c_uint = 3;
 /// `WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION`.
@@ -343,13 +349,17 @@ pub type Report = Box<dyn Fn(WebViewEvent)>;
 /// What a view's signal handlers need.
 struct Hooks {
 	/// The engine's functions.
-	api:    &'static Api,
+	api:      &'static Api,
 	/// GLib.
-	glib:   &'static Glib,
+	glib:     &'static Glib,
 	/// The view (for its back-forward list's handler).
-	view:   *mut c_void,
+	view:     *mut c_void,
 	/// Where events go.
-	report: Report,
+	report:   Report,
+	/// Set as a navigation commits, for the frame sink to report its first
+	/// frame ([`WebViewEvent::Painted`]); `None` where the engine draws
+	/// the page itself (WebKitGTK): a finished load stands in.
+	painting: Option<Rc<Cell<bool>>>,
 }
 
 /// One `WebKitWebView` (a reference the wrapper owns) and the handlers
@@ -373,7 +383,10 @@ impl View {
 	/// Wraps `raw` (a reference the caller hands over) and reports what its
 	/// page does through `report`. `gdk_event`: its `context-menu` signal
 	/// passes a `GdkEvent` before the hit test result (WebKitGTK 4.1; WPE
-	/// WebKit 2.0's passes none).
+	/// WebKit 2.0's passes none). `painting` is set as each navigation
+	/// commits, for whoever shows its frames to report the first
+	/// ([`WebViewEvent::Painted`]); without it, the view reports
+	/// [`WebViewEvent::Painted`] as a load finishes.
 	///
 	/// # Safety
 	/// `raw` is a live `WebKitWebView` of the engine `api` was loaded from.
@@ -383,8 +396,9 @@ impl View {
 		raw: *mut c_void,
 		report: Report,
 		gdk_event: bool,
+		painting: Option<Rc<Cell<bool>>>,
 	) -> Self {
-		let hooks = Box::into_raw(Box::new(Hooks { api, glib, view: raw, report }));
+		let hooks = Box::into_raw(Box::new(Hooks { api, glib, view: raw, report, painting }));
 		let data = hooks.cast::<c_void>();
 		// SAFETY: a live view; each handler matches its signal's signature
 		// and `data` lives until `Drop` disconnects them.
@@ -748,16 +762,23 @@ unsafe extern "C" fn on_notify(view: *mut c_void, pspec: *mut c_void, data: *mut
 	}
 }
 
-/// `load-changed`: a finished load reports its progress and history.
+/// `load-changed`: a commit waits for its first frame
+/// ([`Hooks::painting`]); a finished load reports its progress and history
+/// (and stands in for the first frame where none comes here).
 unsafe extern "C" fn on_load_changed(view: *mut c_void, event: c_uint, data: *mut c_void) {
-	if event != LOAD_FINISHED {
-		return;
-	}
 	// SAFETY: GObject passes the live view and its handler's data.
-	unsafe {
-		let hooks = &*data.cast::<Hooks>();
-		(hooks.report)(WebViewEvent::Progress(1.0));
-		(hooks.report)(hooks.history(view));
+	let hooks = unsafe { &*data.cast::<Hooks>() };
+	match (event, &hooks.painting) {
+		(LOAD_COMMITTED, Some(painting)) => painting.set(true),
+		(LOAD_FINISHED, painting) => {
+			if painting.is_none() {
+				(hooks.report)(WebViewEvent::Painted);
+			}
+			(hooks.report)(WebViewEvent::Progress(1.0));
+			// SAFETY: as above.
+			(hooks.report)(unsafe { hooks.history(view) });
+		},
+		_ => {},
 	}
 }
 

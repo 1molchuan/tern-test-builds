@@ -107,6 +107,14 @@ pub fn webview_policy() -> WebViewPolicy {
 	POLICY.get().copied().unwrap_or(WebViewPolicy::DEFAULT)
 }
 
+/// Whether the app set its web view policy at startup
+/// ([`set_webview_policy`]): it shows web views, so their engine may start
+/// ahead of the first.
+#[cfg(any(target_os = "macos", windows))]
+pub fn policy_set() -> bool {
+	POLICY.get().is_some()
+}
+
 /// Identifies one web view of a window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WebViewId(pub u64);
@@ -288,6 +296,10 @@ pub enum WebViewEvent {
 		/// It moved down (toward the page's end) rather than up.
 		down: bool,
 	},
+	/// The page's first frame after a main-frame commit is on screen in the
+	/// native view: once per committed navigation. Hosts that cannot tell
+	/// never report it.
+	Painted,
 	/// The still [`Host::webview_snapshot`](crate::Host::webview_snapshot)
 	/// asked for.
 	Snapshot(WebViewSnapshot),

@@ -323,6 +323,15 @@ impl WebViews {
 		}
 	}
 
+	/// Readies `store` for a page about to load `url` (a private store,
+	/// whose pages each have their own, is not), once a page loaded the
+	/// engine ([`Engine::warm`]: a host name lookup).
+	pub fn warm(&self, store: WebStore<'_>, url: &str) {
+		if let (Some(dir), Some(engine)) = (engine::store_dir(store), Engine::loaded()) {
+			engine.warm(&dir, url);
+		}
+	}
+
 	/// Erases every cookie, storage and cache entry of `store` and of the
 	/// proxied stores beside it this window's pages keep theirs in (nothing
 	/// for a private one: its data goes with its page), then reloads this

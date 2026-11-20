@@ -22,7 +22,10 @@
 //! page whose host ended opens again in a new host; once ABKit is given up
 //! ([`agent::verdict`]), the app's web views are the system's: a view whose
 //! page ABKit cannot serve moves there ([`Views::recover`]), and new ones
-//! start there.
+//! start there. The host starts shortly after the launch ([`start_ahead`]),
+//! so the first web view finds it up with a block ready; a web view that
+//! goes leaves its page parked a while, for a new one made for the same
+//! address to take up as it is ([`agent::Host::page`]).
 //!
 //! Keys: plain keys go to the page as WPE key events (the US position of
 //! the key and the keysym of what it types); the engine runs the Mac's key
@@ -52,10 +55,11 @@ use std::{
 	ffi::c_void,
 	ptr::{self, NonNull},
 	rc::{Rc, Weak},
-	sync::LazyLock,
+	sync::{Arc, LazyLock, Once},
+	time::Duration,
 };
 
-use dispatch2::{DispatchQueue, MainThreadBound};
+use dispatch2::{DispatchQueue, DispatchTime, MainThreadBound};
 use objc2::{
 	AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
 	rc::Retained,
@@ -67,7 +71,9 @@ use objc2_app_kit::{
 	NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem, NSResponder, NSScreen, NSTrackingArea,
 	NSTrackingAreaOptions, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
-use objc2_core_foundation::{CFData, CFRetained};
+use objc2_core_foundation::{
+	CFData, CFRetained, CFRunLoop, CFRunLoopActivity, CFRunLoopObserver, kCFRunLoopCommonModes,
+};
 use objc2_core_graphics::{
 	CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage, CGImageAlphaInfo,
 	CGImageByteOrderInfo, kCGColorSpaceSRGB,
@@ -77,7 +83,7 @@ use objc2_foundation::{
 	NSString,
 };
 use objc2_io_surface::{IOSurfaceLockOptions, IOSurfaceRef};
-use objc2_quartz_core::{CADisplayLink, CAShapeLayer, CATransaction, kCAGravityResize};
+use objc2_quartz_core::{CADisplayLink, CALayer, CAShapeLayer, CATransaction, kCAGravityResize};
 use stencil_input::Held;
 use stencil_thread::Wake;
 
@@ -238,6 +244,16 @@ fn run(tick: Option<Tick>) {
 
 // ----------------------------------------------------------- presenter
 
+/// A GPU buffer of the engine's, as threads share it.
+pub struct Surface(pub CFRetained<IOSurfaceRef>);
+
+// SAFETY: an `IOSurface` is made to be used from any thread (and any
+// process); its reference count is atomic.
+#[expect(clippy::non_send_fields_in_send_ty, reason = "see the safety comment")]
+unsafe impl Send for Surface {}
+// SAFETY: as above: what is read of it is read under its lock.
+unsafe impl Sync for Surface {}
+
 /// What a page's layer shows.
 enum Shown {
 	/// A copy of a shared-memory frame.
@@ -248,21 +264,241 @@ enum Shown {
 		/// it; `None` once the engine destroyed the buffer.
 		key:     Option<usize>,
 		/// The surface (a reference of the presenter's own).
-		surface: CFRetained<IOSurfaceRef>,
+		surface: Surface,
 	},
 }
 
-/// Where a page shows: its frames as the contents of its view's layer.
+/// What [`Screen::show_now`] did with a frame.
+pub enum ShowNow {
+	/// It is on screen; the GPU buffer it replaced, if any, goes back to
+	/// the engine.
+	Shown(Option<usize>),
+	/// The main thread shows it: it reads frames, or holds the layer.
+	Deferred,
+}
+
+/// The layer a page's frames are the contents of.
+struct Layer(Retained<CALayer>);
+
+// SAFETY: Core Animation takes a layer's properties from any thread; the
+// thread that sets one off the main thread commits a transaction of its
+// own ([`Screen::show_now`]).
+#[expect(clippy::non_send_fields_in_send_ty, reason = "see the safety comment")]
+unsafe impl Send for Layer {}
+// SAFETY: as above.
+unsafe impl Sync for Layer {}
+
+/// What a page's view shows: a layer of its own filling the view, whose
+/// contents are the page's frames, and which frame that is. The main thread
+/// shows frames ([`Presenter::frame`]) and so may the thread an `ABHost`'s
+/// frames arrive on ([`Screen::show_now`]), without waiting for the main
+/// thread.
+///
+/// A transaction committed off the main thread carries every change made
+/// to the layers it changed, the main thread's uncommitted ones included
+/// (other layers' it leaves alone). So only frames go there, on a layer
+/// nothing else touches, and the main thread holds the layer
+/// ([`Screen::hold`]) while a change of its own to it waits for its
+/// commit: its resizes, and the frames it shows itself. Meanwhile frames
+/// wait for the main thread, as they do while it grabs them.
+pub struct Screen {
+	/// The layer.
+	layer: Layer,
+	/// What it shows, and who may show the next frame.
+	state: parking_lot::Mutex<ScreenState>,
+}
+
+/// What a [`Screen`] shows, and who may show the next frame.
+struct ScreenState {
+	/// The frame shown.
+	shown:   Option<Shown>,
+	/// The main thread reads frames instead of showing them
+	/// ([`Presenter::grab`]).
+	grabbed: bool,
+	/// The main thread changed the layer in a transaction not committed
+	/// yet.
+	held:    bool,
+}
+
+thread_local! {
+	/// The screens the main thread holds until its transaction commits.
+	static HELD: RefCell<Vec<std::sync::Weak<Screen>>> = const { RefCell::new(Vec::new()) };
+	/// The main run loop's observer that lets them go after each commit.
+	static RELEASER: RefCell<Option<CFRetained<CFRunLoopObserver>>> = const { RefCell::new(None) };
+}
+
+/// Core Animation's own lock (`+[CATransaction lock]`), while it lives.
+/// Wherever a screen's layer changes, it is taken before the screen's
+/// state: one order on every thread, so a transaction or commit that holds
+/// it and fits a screen ([`Screen::fit`]) never waits for a thread that
+/// holds the state and waits for it.
+struct Locked;
+
+impl Locked {
+	/// Takes the lock (recursive: a commit inside takes it again).
+	fn take() -> Self {
+		// SAFETY: released once, by `drop`, on this thread.
+		unsafe { CATransaction::lock() };
+		Self
+	}
+}
+
+impl Drop for Locked {
+	fn drop(&mut self) {
+		// SAFETY: taken by `take` on this thread.
+		unsafe { CATransaction::unlock() };
+	}
+}
+
+/// Where the main run loop's commit observer (Core Animation's,
+/// `kCFRunLoopBeforeWaiting` and `kCFRunLoopExit` at order 2000000) is
+/// followed: [`Screen::hold`]'s release runs after it.
+const AFTER_COMMIT: isize = 2_000_001;
+
+impl Screen {
+	/// A screen showing nothing yet, its layer for a view to take
+	/// ([`Screen::fill`]).
+	fn new() -> Arc<Self> {
+		let layer = CALayer::new();
+		// A frame fills the page's box, whatever it is scaled to.
+		// SAFETY: an immutable Core Animation constant.
+		layer.setContentsGravity(unsafe { kCAGravityResize });
+		let state = ScreenState { shown: None, grabbed: false, held: false };
+		Arc::new(Self { layer: Layer(layer), state: parking_lot::Mutex::new(state) })
+	}
+
+	/// Puts the layer in `view`'s, filling it (main thread).
+	fn fill(self: &Arc<Self>, view: &NSView) {
+		if let Some(own) = view.layer() {
+			own.addSublayer(&self.layer.0);
+		}
+		self.fit(view.bounds());
+	}
+
+	/// Holds the layer for the main thread until its transaction commits:
+	/// frames wait for it meanwhile.
+	fn hold(self: &Arc<Self>, state: &mut ScreenState) {
+		if std::mem::replace(&mut state.held, true) {
+			return;
+		}
+		HELD.with_borrow_mut(|held| held.push(Arc::downgrade(self)));
+		RELEASER.with_borrow_mut(|releaser| {
+			if releaser.is_some() {
+				return;
+			}
+			let release = block2::RcBlock::new(|_: *mut CFRunLoopObserver, _: CFRunLoopActivity| {
+				for screen in HELD.take().iter().filter_map(std::sync::Weak::upgrade) {
+					screen.state.lock().held = false;
+				}
+			});
+			let activities = CFRunLoopActivity::BeforeWaiting | CFRunLoopActivity::Exit;
+			// SAFETY: the default allocator; the block lives as long as the
+			// observer, which repeats on the main run loop.
+			let observer = unsafe {
+				CFRunLoopObserver::with_handler(None, activities.0, true, AFTER_COMMIT, Some(&*release))
+			};
+			if let (Some(observer), Some(main)) = (observer, CFRunLoop::main()) {
+				// SAFETY: an immutable Core Foundation constant.
+				main.add_observer(Some(&observer), unsafe { kCFRunLoopCommonModes });
+				*releaser = Some(observer);
+			}
+		});
+	}
+
+	/// Fits the layer to `bounds`, the view's (main thread).
+	fn fit(self: &Arc<Self>, bounds: NSRect) {
+		let _locked = Locked::take();
+		let mut state = self.state.lock();
+		if self.layer.0.frame() != bounds {
+			self.hold(&mut state);
+			CATransaction::begin();
+			CATransaction::setDisableActions(true);
+			self.layer.0.setFrame(bounds);
+			CATransaction::commit();
+		}
+	}
+
+	/// Makes `shown` the layer's contents in the main thread's transaction;
+	/// the buffer it replaces, to hand back.
+	fn put(self: &Arc<Self>, shown: Shown) -> Option<usize> {
+		let _locked = Locked::take();
+		let mut state = self.state.lock();
+		self.hold(&mut state);
+		let contents: &AnyObject = match &shown {
+			Shown::Image(image) => image.as_ref(),
+			Shown::Surface { surface, .. } => surface.0.as_ref(),
+		};
+		CATransaction::begin();
+		CATransaction::setDisableActions(true);
+		// SAFETY: a layer takes a `CGImage` or an `IOSurface` as its
+		// contents.
+		unsafe { self.layer.0.setContents(Some(contents)) };
+		CATransaction::commit();
+		replace(&mut state, shown)
+	}
+
+	/// Shows `surface`, GPU buffer `key`, at once from any thread, in a
+	/// transaction of its own, unless the main thread is to show it.
+	pub fn show_now(&self, key: usize, surface: &Surface) -> ShowNow {
+		// Held through the commit: the main thread holds nothing of the
+		// layer's back from here on.
+		let _locked = Locked::take();
+		let mut state = self.state.lock();
+		if state.grabbed || state.held {
+			return ShowNow::Deferred;
+		}
+		objc2::rc::autoreleasepool(|_| {
+			CATransaction::begin();
+			CATransaction::setDisableActions(true);
+			// SAFETY: a layer takes an `IOSurface` as its contents.
+			unsafe { self.layer.0.setContents(Some(surface.0.as_ref())) };
+			CATransaction::commit();
+		});
+		let surface = Surface(surface.0.clone());
+		ShowNow::Shown(replace(&mut state, Shown::Surface { key: Some(key), surface }))
+	}
+
+	/// Whether the main thread reads frames instead of showing them
+	/// ([`Presenter::grab`]).
+	pub fn grabbing(&self) -> bool {
+		self.state.lock().grabbed
+	}
+
+	/// The engine destroyed GPU buffer `key`: the layer keeps its surface,
+	/// and there is nothing to release for it any more.
+	pub fn gone(&self, gone: usize) {
+		if let Some(Shown::Surface { key, .. }) = &mut self.state.lock().shown
+			&& *key == Some(gone)
+		{
+			*key = None;
+		}
+	}
+}
+
+/// Keeps `shown` as what `state`'s layer shows: the GPU buffer it replaces,
+/// to hand back to the engine.
+fn replace(state: &mut ScreenState, shown: Shown) -> Option<usize> {
+	let new = match &shown {
+		Shown::Surface { key, .. } => *key,
+		Shown::Image(_) => None,
+	};
+	match state.shown.replace(shown) {
+		Some(Shown::Surface { key: Some(old), .. }) if Some(old) != new => Some(old),
+		_ => None,
+	}
+}
+
+/// Where a page shows: its frames as the contents of its view's screen.
 pub struct Presenter {
 	/// The view.
-	view:  Retained<PageView>,
+	view:   Retained<PageView>,
+	/// Its screen.
+	screen: Arc<Screen>,
 	/// The page's rectangle (view points).
-	page:  Rect64,
-	/// What the layer shows.
-	shown: Option<Shown>,
+	page:   Rect64,
 	/// Frames are read instead of shown until one of this aspect (width
 	/// over height) comes ([`grab`](Self::grab)).
-	grab:  Option<f64>,
+	grab:   Option<f64>,
 }
 
 impl Presenter {
@@ -271,11 +507,18 @@ impl Presenter {
 		self.page
 	}
 
+	/// The screen frames show on, which an `ABHost`'s frame thread shows
+	/// them on too.
+	pub fn screen(&self) -> Arc<Screen> {
+		Arc::clone(&self.screen)
+	}
+
 	/// Reads the page's next frames instead of showing them (the one shown
 	/// stays) until one of `aspect` (width over height, within 2 px) comes,
 	/// which goes out as [`Effects::grabbed`]; `None` shows frames again.
-	pub const fn grab(&mut self, aspect: Option<f64>) {
+	pub fn grab(&mut self, aspect: Option<f64>) {
 		self.grab = aspect;
+		self.screen.state.lock().grabbed = aspect.is_some();
 	}
 
 	/// Shows a new frame of the page (or reads it, [`grab`](Self::grab)).
@@ -291,26 +534,25 @@ impl Presenter {
 				if let Some(aspect) = self.grab {
 					effects.grabbed = fits(shm.width, shm.height, aspect).then(|| shm.still());
 				} else if let Some(image) = image(&shm) {
-					self.show(image.as_ref());
-					self.keep(Shown::Image(image), &mut effects);
+					effects.release.extend(self.screen.put(Shown::Image(image)));
 				}
 			},
 			Frame::IoSurface(frame) => {
 				// SAFETY: the engine's live surface; the presenter keeps a
 				// reference of its own.
 				let surface = NonNull::new(frame.surface.cast::<IOSurfaceRef>())
-					.map(|surface| unsafe { CFRetained::retain(surface) });
+					.map(|surface| Surface(unsafe { CFRetained::retain(surface) }));
 				match (surface, self.grab) {
 					(Some(surface), None) => {
-						self.show(surface.as_ref());
-						self.keep(Shown::Surface { key: Some(frame.key), surface }, &mut effects);
+						let shown = Shown::Surface { key: Some(frame.key), surface };
+						effects.release.extend(self.screen.put(shown));
 					},
 					(surface, grab) => {
 						// Read (or unusable), not shown: the engine has it back.
 						if let (Some(surface), Some(aspect)) = (surface, grab)
 							&& fits(frame.width, frame.height, aspect)
 						{
-							effects.grabbed = still(&surface);
+							effects.grabbed = still(&surface.0);
 						}
 						effects.release.push(frame.key);
 					},
@@ -322,56 +564,28 @@ impl Presenter {
 		effects
 	}
 
-	/// Makes `contents` (a `CGImage` or an `IOSurface`) the layer's, at once.
-	fn show(&self, contents: &AnyObject) {
-		if let Some(layer) = self.view.layer() {
-			CATransaction::begin();
-			CATransaction::setDisableActions(true);
-			// SAFETY: a layer takes a `CGImage` or an `IOSurface` as its
-			// contents.
-			unsafe { layer.setContents(Some(contents)) };
-			CATransaction::commit();
-		}
-	}
-
-	/// Keeps `shown` as what the layer shows; the GPU buffer it replaces
-	/// goes back to the engine.
-	fn keep(&mut self, shown: Shown, effects: &mut Effects) {
-		let new = match &shown {
-			Shown::Surface { key, .. } => *key,
-			Shown::Image(_) => None,
-		};
-		if let Some(Shown::Surface { key: Some(old), .. }) = self.shown.replace(shown)
-			&& Some(old) != new
-		{
-			effects.release.push(old);
-		}
-	}
-
 	/// The engine destroyed GPU buffer `key`: the layer keeps its surface,
 	/// and there is nothing to release for it any more.
-	pub fn gone(&mut self, gone: usize) {
-		if let Some(Shown::Surface { key, .. }) = &mut self.shown
-			&& *key == Some(gone)
-		{
-			*key = None;
-		}
+	pub fn gone(&self, gone: usize) {
+		self.screen.gone(gone);
 	}
 
 	/// The GPU buffer the layer shows, which the engine gets back when the
 	/// page closes.
 	pub fn held(&self) -> Vec<usize> {
-		match self.shown {
+		match self.screen.state.lock().shown {
 			Some(Shown::Surface { key: Some(key), .. }) => vec![key],
 			_ => Vec::new(),
 		}
 	}
 
-	/// A still of the frame shown; `None` before the first.
+	/// A still of the frame shown; `None` before the first. (Read while
+	/// the frame stays: no other replaces it, and its buffer is not drawn
+	/// into again, meanwhile.)
 	pub fn snapshot(&self) -> Option<WebViewSnapshot> {
-		match self.shown.as_ref()? {
+		match self.screen.state.lock().shown.as_ref()? {
 			Shown::Image(image) => pixels(image),
-			Shown::Surface { surface, .. } => still(surface),
+			Shown::Surface { surface, .. } => still(&surface.0),
 		}
 	}
 }
@@ -453,6 +667,8 @@ pub struct PageIvars {
 	/// The primary button is down for a ⌃-click, which the page gets as
 	/// the secondary button's (its context click).
 	context_click: Cell<bool>,
+	/// Where its frames show, filling it.
+	screen:        Arc<Screen>,
 }
 
 define_class!(
@@ -474,6 +690,13 @@ define_class!(
 		#[unsafe(method(acceptsFirstResponder))]
 		fn accepts_first_responder(&self) -> bool {
 			true
+		}
+
+		#[unsafe(method(setFrameSize:))]
+		fn set_frame_size(&self, size: NSSize) {
+			// SAFETY: NSView's own implementation, with its argument.
+			let () = unsafe { msg_send![super(self), setFrameSize: size] };
+			self.ivars().screen.fit(self.bounds());
 		}
 
 		#[unsafe(method(acceptsFirstMouse:))]
@@ -711,15 +934,12 @@ impl PageView {
 			buttons: Cell::new(0),
 			cursor: Cell::new(Cursor::Default),
 			context_click: Cell::new(false),
+			screen: Screen::new(),
 		});
 		// SAFETY: `initWithFrame:` is NSView's designated initializer.
 		let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
 		this.setWantsLayer(true);
-		if let Some(layer) = this.layer() {
-			// A frame fills the page's box, whatever it is scaled to.
-			// SAFETY: an immutable Core Animation constant.
-			layer.setContentsGravity(unsafe { kCAGravityResize });
-		}
+		this.ivars().screen.fill(&this);
 		let options = NSTrackingAreaOptions::MouseMoved
 			| NSTrackingAreaOptions::CursorUpdate
 			| NSTrackingAreaOptions::MouseEnteredAndExited
@@ -1241,10 +1461,10 @@ fn web(
 		family,
 		page: RefCell::new(None),
 		present: RefCell::new(Presenter {
-			view:  view.clone(),
-			page:  rect,
-			shown: None,
-			grab:  None,
+			view:   view.clone(),
+			screen: view.ivars().screen.clone(),
+			page:   rect,
+			grab:   None,
 		}),
 		visible: Cell::new(true),
 		layout: Cell::new((0, 0, 0.0)),
@@ -1255,6 +1475,46 @@ fn web(
 	});
 	view.ivars().web.replace(Rc::downgrade(&web));
 	web
+}
+
+/// How long a web view made hidden (as the app makes them, until a frame
+/// places them) keeps its page presented before it is first shown
+/// ([`unplaced`]).
+const UNPLACED: Duration = Duration::from_secs(1);
+
+/// Whether `web`'s page runs (is presented): while it shows, or a script
+/// drives it.
+fn running(web: &Web) -> bool {
+	#[cfg(feature = "webview-drive")]
+	let driven = web.driver.borrow().is_some();
+	#[cfg(not(feature = "webview-drive"))]
+	let driven = false;
+	web.visible.get() || driven
+}
+
+/// `web`, never shown yet, was hidden: its page stays presented a while
+/// ([`UNPLACED`]), so the frames it draws before the app first places the
+/// view (a frame after making it) are on screen as it shows, rather than
+/// waiting for a presentation stopped and started again; still hidden then,
+/// it stops as any hidden page does.
+fn unplaced(web: &Rc<Web>, mtm: MainThreadMarker) {
+	let web = MainThreadBound::new(Rc::downgrade(web), mtm);
+	let stop = move || {
+		let Some(mtm) = MainThreadMarker::new() else {
+			return;
+		};
+		if let Some(web) = web.into_inner(mtm).upgrade()
+			&& !web.visible.get()
+		{
+			web.with_page(|page| page.set_visible(running(&web)));
+		}
+	};
+	let queued = DispatchTime::try_from(UNPLACED)
+		.ok()
+		.map(|when| DispatchQueue::main().after(when, stop));
+	if !matches!(queued, Some(Ok(()))) {
+		tracing::debug!("a hidden web view's page stays presented");
+	}
 }
 
 /// One embedded web view.
@@ -1284,6 +1544,8 @@ struct Entry {
 	proxy:     Option<KeptProxy>,
 	/// Its page's Web Inspector, while open in a window of its own.
 	inspector: InspectorSlot,
+	/// The app showed it once: it is placed.
+	placed:    Cell<bool>,
 }
 
 /// What became of a web view whose engine failed its page
@@ -1372,7 +1634,7 @@ impl Entry {
 		page.set_visible(self.web.visible.get());
 		page.set_focused(self.web.focused.get());
 		let url = self.address.borrow().clone();
-		if !url.is_empty() {
+		if !url.is_empty() && !resumed(&page) {
 			page.load(&url);
 		}
 		drop(self.web.page.replace(Some(page)));
@@ -1512,6 +1774,7 @@ impl Views {
 			store: kept_store,
 			proxy: kept_proxy,
 			inspector: InspectorSlot::default(),
+			placed: Cell::new(false),
 		};
 		entry.placement().arrange(|_| {});
 		entry.placement().restyle();
@@ -1525,12 +1788,19 @@ impl Views {
 				return;
 			},
 		};
-		tracing::debug!(id = id.0, count = self.0.len(), store = store.kind(), "web view created");
+		let resumed = resumed(&page);
+		tracing::debug!(
+			id = id.0,
+			count = self.0.len(),
+			store = store.kind(),
+			resumed,
+			"web view created"
+		);
 		web.page.replace(Some(page));
 		if let Some(entry) = self.entry(id) {
 			entry.relayout();
 		}
-		if !url.is_empty() {
+		if !url.is_empty() && !resumed {
 			web.with_page(|page| page.load(url));
 		}
 	}
@@ -1580,7 +1850,8 @@ impl Views {
 	}
 
 	/// Shows or hides web view `id` (a hidden one gives up focus). A driven
-	/// page draws on while hidden: its scripts wait for its frames.
+	/// page draws on while hidden: its scripts wait for its frames; so does
+	/// one hidden before it ever showed, a while ([`unplaced`]).
 	pub fn set_visible(&self, id: WebViewId, visible: bool) {
 		let Some(entry) = self.entry(id) else {
 			return;
@@ -1592,11 +1863,15 @@ impl Views {
 			focus(&entry.view, &entry.target, false);
 		}
 		entry.frame.setHidden(!visible);
-		#[cfg(feature = "webview-drive")]
-		let running = visible || entry.web.driver.borrow().is_some();
-		#[cfg(not(feature = "webview-drive"))]
-		let running = visible;
-		entry.web.with_page(|page| page.set_visible(running));
+		if visible {
+			entry.placed.set(true);
+		} else if !entry.placed.get() {
+			unplaced(&entry.web, entry.view.mtm());
+			return;
+		}
+		entry
+			.web
+			.with_page(|page| page.set_visible(running(&entry.web)));
 	}
 
 	/// Loads `url` in web view `id`.
@@ -1689,6 +1964,31 @@ impl Views {
 				None
 			},
 			page => page.inspect(),
+		}
+	}
+
+	/// Readies `store` for a page about to load `url` (a private store,
+	/// whose pages each have their own, is not): the host process connects
+	/// to its server ([`agent::Host::warm`], starting the host when none
+	/// runs), the engine in this process connects or looks the host up once
+	/// it is loaded ([`Engine::warm`]). `WKWebView` offers apps no
+	/// connecting ahead of a page: nothing for the system's.
+	pub fn warm(store: WebStore<'_>, url: &str) {
+		let Some(dir) = engine::store_dir(store) else {
+			return;
+		};
+		match drawn() {
+			Drawn::System => {},
+			Drawn::Wpe => {
+				if let Some(engine) = Engine::loaded() {
+					engine.warm(&dir, url);
+				}
+			},
+			Drawn::Agent if agent::verdict().is_none() => match agent_host() {
+				Ok(host) => host.warm(&dir, url),
+				Err(why) => tracing::debug!(reason = why, "no web host to warm"),
+			},
+			Drawn::Agent => {},
 		}
 	}
 
@@ -1813,24 +2113,78 @@ fn open(
 }
 
 /// A block of the host process for `web`, keeping its data in `web`'s
-/// store, reporting to `target` and the address it shows to `address`: the
-/// host starts with the first page, and again with the first after it
+/// store, reporting to `target` and the address it shows to `address` (the
+/// one it is made for: a parked page showing it is taken up,
+/// [`agent::Host::page`]): the host starts with the first page when it did
+/// not start ahead ([`start_ahead`]), and again with the first after it
 /// ended.
 fn open_hosted(
 	web: &Rc<Web>,
 	target: &Target,
 	address: &Rc<RefCell<String>>,
 ) -> Result<Page, String> {
-	let caps = Caps { clock: MainThreadMarker::new().and_then(clock) };
-	let wake = Wake::new(|| DispatchQueue::main().exec_async(agent::drain));
-	let host = agent::Host::get(caps, wake)?;
+	let host = agent_host()?;
 	let cursor = {
 		let view = web.present.borrow().view.clone();
 		Box::new(move |cursor| view.set_cursor(cursor))
 	};
+	let url = address.borrow().clone();
 	host
-		.page(web.store.as_deref(), report(web, target, address), sink(web), cursor)
+		.page(web.store.as_deref(), &url, report(web, target, address), sink(web), cursor)
 		.map(Page::Agent)
+}
+
+/// Whether `page` is a host process's parked page taken up showing the
+/// address its web view was made for ([`agent::Page::resumed`]): loading
+/// that would reload it.
+fn resumed(page: &Page) -> bool {
+	matches!(page, Page::Agent(page) if page.resumed())
+}
+
+/// What the app's host process runs with: the display's clock, and its
+/// threads' news drained on the main queue.
+fn agent_caps() -> (Caps, Wake) {
+	let caps = Caps { clock: MainThreadMarker::new().and_then(clock) };
+	(caps, Wake::new(|| DispatchQueue::main().exec_async(agent::drain)))
+}
+
+/// The app's host process, started when none runs ([`agent::Host::get`]),
+/// ticked by the display's clock and drained on the main queue.
+fn agent_host() -> Result<Rc<agent::Host>, String> {
+	let (caps, wake) = agent_caps();
+	agent::Host::get(caps, wake)
+}
+
+/// How long after the launch turned interactive the host process starts
+/// ahead of the first page ([`start_ahead`]): the launch's own work (the
+/// windows' restored content, their first frames) goes first.
+const START_AHEAD: Duration = Duration::from_secs(1);
+
+/// The launch turned interactive: once, a moment later ([`START_AHEAD`]),
+/// the host process starts ahead of the first page with blocks ready for
+/// the pages to come ([`agent::start_ahead`]), when the app shows web views
+/// (it set their policy, [`crate::set_webview_policy`]) and they are a host
+/// process's ([`enabled`]; the start is skipped once ABKit was given up).
+/// The first page then needs no process started, and no block opened.
+pub fn start_ahead() {
+	static ONCE: Once = Once::new();
+	if !crate::webview::policy_set() || drawn() != Drawn::Agent {
+		return;
+	}
+	ONCE.call_once(|| {
+		let Ok(when) = DispatchTime::try_from(START_AHEAD) else {
+			return;
+		};
+		let queued = DispatchQueue::main().after(when, || {
+			if enabled() {
+				let (caps, wake) = agent_caps();
+				agent::start_ahead(caps, wake);
+			}
+		});
+		if let Err(error) = queued {
+			tracing::debug!(?error, "the web host does not start ahead");
+		}
+	});
 }
 
 /// Where `web`'s page reports: `target`, the address it shows kept in
@@ -1856,6 +2210,7 @@ fn report(web: &Rc<Web>, target: &Target, address: &Rc<RefCell<String>>) -> Repo
 /// Where `web`'s frames go: its presenter, then its page for what the
 /// presenter asks back.
 fn sink(web: &Rc<Web>) -> Sink {
+	let screen = web.present.borrow().screen();
 	let web = Rc::downgrade(web);
 	let gone = web.clone();
 	Sink {
@@ -1866,10 +2221,11 @@ fn sink(web: &Rc<Web>) -> Sink {
 			let effects = web.present.borrow_mut().frame(frame);
 			web.apply(effects);
 		}),
-		gone:  Box::new(move |key| {
+		gone: Box::new(move |key| {
 			if let Some(web) = gone.upgrade() {
-				web.present.borrow_mut().gone(key);
+				web.present.borrow().gone(key);
 			}
 		}),
+		screen,
 	}
 }

@@ -4,9 +4,11 @@
 //! asked of the page before that waits its turn. From then on the page
 //! long-polls the block's `events` and reports them as the in-process
 //! engines report theirs. A visible page is presented: on macOS to the
-//! host's Mach service, its frames going to its sink as the buffers arrive;
-//! on Windows into its window ([`Page::present_into`]), drawn there by its
-//! web process.
+//! host's Mach service, its frames shown on its web view's screen as the
+//! buffers arrive (by the frame thread, `frames`, else through its sink); on
+//! Windows into its window ([`Page::present_into`]), drawn there by its web
+//! process. Once a navigation's first frame is on screen, the web view hears
+//! [`WebViewEvent::Painted`] (Windows: at the commit).
 //!
 //! The user's input goes in as the host's trusted `input` steps, live: a
 //! step a request, which the host sends the page as it comes, with no round
@@ -17,18 +19,22 @@
 //! a driven one ([`Page::call`]) is the host's to drive. Where the host's
 //! clipboard is not the system's (Windows), the system clipboard is carried
 //! to and from the host's own around the Edit commands.
+//!
+//! A block may open before its web view and outlive it: the host keeps
+//! blocks ready for the pages to come and parks the pages whose web views
+//! went ([`Host::page`]). Such a page has no [`View`]: what it reports goes
+//! nowhere, and it is neither shown nor presented, until a web view takes
+//! it up.
 
-#[cfg(target_os = "macos")]
-use std::collections::HashMap;
 use std::{
 	cell::{Cell, RefCell},
 	rc::Rc,
 };
+#[cfg(target_os = "macos")]
+use std::{sync::Arc, time::Instant};
 
 #[cfg(target_os = "macos")]
 use objc2_core_foundation::CFRetained;
-#[cfg(target_os = "macos")]
-use objc2_io_surface::IOSurfaceRef;
 use serde_json::{Value as Json, json};
 use stencil_input::Held;
 
@@ -37,6 +43,7 @@ use super::calls::{self, Answers};
 #[cfg(target_os = "macos")]
 use super::{
 	super::engine::{Frame, IoSurface, Sink},
+	frames::{Frames, key},
 	mach,
 };
 use super::{
@@ -51,10 +58,56 @@ use crate::{WebAnswer, WebCall};
 /// The scales the host draws a block at (device px per CSS px).
 const SCALES: (f64, f64) = (0.25, 8.0);
 
-/// A page of the host process.
+/// What pauses the media of a page as it parks ([`Inner::silence`]).
+const PAUSE_MEDIA: &str =
+	"() => { for (const media of document.querySelectorAll('video, audio')) media.pause(); }";
+
+/// A page of the host process. Dropped, it closes, or waits parked for
+/// another web view ([`Inner::retire`]).
 pub struct Page {
 	/// Its state, which its requests' answers reach while it lives.
 	inner: Rc<Inner>,
+}
+
+/// The web view a page belongs to: where it reports, draws and shows its
+/// cursor.
+pub(super) struct View {
+	/// Where the page reports.
+	report: Report,
+	/// Where its frames go.
+	#[cfg(target_os = "macos")]
+	sink:   Sink,
+	/// Where its cursor goes.
+	cursor: Box<dyn Fn(Cursor)>,
+}
+
+impl View {
+	/// A web view the page reports to through `report`, handing its cursor
+	/// to `cursor`; macOS: its frames go to `sink`.
+	pub(super) fn new(
+		report: Report,
+		#[cfg(target_os = "macos")] sink: Sink,
+		cursor: Box<dyn Fn(Cursor)>,
+	) -> Self {
+		Self {
+			report,
+			#[cfg(target_os = "macos")]
+			sink,
+			cursor,
+		}
+	}
+}
+
+/// What a page's reports said of where it is, for parking it
+/// ([`Inner::parkable`]) and finding it again ([`Inner::shows`]).
+#[derive(Default)]
+struct Seen {
+	/// The address it shows.
+	url:    String,
+	/// The address it was last asked to load.
+	asked:  String,
+	/// Its last navigation failed, or its web process ended, since.
+	failed: bool,
 }
 
 /// Where a page's block is.
@@ -66,17 +119,6 @@ enum Block {
 	Open(u64),
 	/// Closed, never opened, or gone with the host.
 	Closed,
-}
-
-/// A buffer the host draws the page's frames into.
-#[cfg(target_os = "macos")]
-struct Buffer {
-	/// The surface (a reference of the page's own).
-	surface: CFRetained<IOSurfaceRef>,
-	/// Width in device px.
-	width:   u32,
-	/// Height in device px.
-	height:  u32,
 }
 
 /// The JavaScript dialog a driven page reported.
@@ -116,13 +158,15 @@ pub(super) struct Inner {
 	/// What was asked of the block before it opened, in order: an op's
 	/// name, its fields and what hears its answer.
 	queued:  RefCell<Vec<(&'static str, Json, Option<Answered>)>>,
-	/// Where the page reports.
-	report:  Report,
-	/// Where its frames go.
-	#[cfg(target_os = "macos")]
-	sink:    Sink,
-	/// Where its cursor goes.
-	cursor:  Box<dyn Fn(Cursor)>,
+	/// The web view it belongs to; `None` while it is ready or parked.
+	view:    RefCell<Option<Rc<View>>>,
+	/// The profile it keeps its data in; `None`: a store of its own.
+	profile: Option<String>,
+	/// Where it is, as its reports said.
+	seen:    RefCell<Seen>,
+	/// Taken up from parking, showing the address asked for
+	/// ([`Page::resumed`]).
+	resumed: Cell<bool>,
 	/// Where the menus of its own items go (a Web Inspector's,
 	/// [`Inspected::page`]); `None`: nowhere.
 	#[cfg(target_os = "macos")]
@@ -136,9 +180,10 @@ pub(super) struct Inner {
 	window:  Cell<Option<usize>>,
 	/// Its view holds the keyboard.
 	focused: Cell<bool>,
-	/// The buffers of its presentation, by their ids.
+	/// Its presentation's buffers and where they show, as the frame
+	/// thread shows them.
 	#[cfg(target_os = "macos")]
-	buffers: RefCell<HashMap<u32, Buffer>>,
+	frames:  Arc<Frames>,
 	/// What driving it keeps.
 	#[cfg(feature = "webview-drive")]
 	drive:   Drive,
@@ -148,12 +193,6 @@ pub(super) struct Inner {
 /// item chosen goes to [`Page::choose`].
 #[cfg(target_os = "macos")]
 pub type Menus = Box<dyn Fn(Vec<wire::MenuEntry>)>;
-
-/// The presenter's key of buffer `buffer` of block `block`.
-#[cfg(target_os = "macos")]
-const fn key(block: u64, buffer: u32) -> usize {
-	((block as usize) << 32) | buffer as usize
-}
 
 /// The names of the modifiers `held` holds.
 fn mods(held: Held) -> Vec<&'static str> {
@@ -170,48 +209,44 @@ fn gone() -> Fault {
 
 impl Page {
 	/// Opens a block of `host` keeping its data in `profile` (`None`: a
-	/// store of its own), drawn at `scale` until its host lays it out;
-	/// macOS: its frames go to `sink`.
-	pub(super) fn open(
-		host: &Rc<Host>,
-		profile: Option<&str>,
-		scale: f64,
-		report: Report,
-		#[cfg(target_os = "macos")] sink: Sink,
-		cursor: Box<dyn Fn(Cursor)>,
-	) -> Self {
-		#[cfg(target_os = "macos")]
-		let inner = Inner::new(host, scale, report, sink, cursor, None);
-		#[cfg(windows)]
-		let inner = Inner::new(host, scale, report, cursor);
-		let (this, back) = (Rc::downgrade(&inner), Rc::downgrade(host));
-		let scale = scale.clamp(SCALES.0, SCALES.1);
-		let open = wire::op("open", None, json!({ "profile": profile, "scale": scale }));
-		let opened: Answered = Box::new(move |answer: Answer| {
-			let block = answer.and_then(|opened| {
-				let block = opened.get("block").and_then(Json::as_u64);
-				block.ok_or_else(|| Fault::failed("open: the host named no block"))
-			});
-			match this
-				.upgrade()
-				.filter(|inner| inner.block.get() == Block::Opening)
-			{
-				Some(inner) => inner.opened(block),
-				// Closed meanwhile: the block has no page.
-				None => {
-					if let (Ok(block), Some(host)) = (block, back.upgrade()) {
-						host.request(wire::op("close", Some(block), json!({})), None);
-					}
-				},
-			}
-		});
-		host.request(open, Some(opened));
-		// What a page nobody drives is to its user: its dialogs answered as
-		// the engine would, the keyboard its view's, its frames on screen.
-		inner.tell("dialogs", json!({ "policy": "dismiss" }));
-		inner.tell("focus", json!({ "value": false }));
+	/// store of its own), drawn at `scale` until its host lays it out, as
+	/// web view `view`'s page.
+	pub(super) fn open(host: &Rc<Host>, profile: Option<&str>, scale: f64, view: View) -> Self {
+		Self::take_up(Inner::open(host, profile, scale), view)
+	}
+
+	/// Web view `view`'s page in `inner`, a block opened ahead of it
+	/// ([`Inner::open`]): it reports to the view, and its frames are on
+	/// screen.
+	pub(super) fn take_up(inner: Rc<Inner>, view: View) -> Self {
+		inner.bind(view);
 		inner.show(true);
 		Self { inner }
+	}
+
+	/// Web view `view`'s page in `inner`, parked ([`Inner::retire`]) and
+	/// showing the address the view is to load: presented again as it is,
+	/// its history kept, and the view hears where it is ([`Inner::replay`]).
+	pub(super) fn resume(inner: Rc<Inner>, view: View) -> Self {
+		inner.resumed.set(true);
+		inner.tell("muted", json!({ "value": false }));
+		// No navigation commits: its first frame presented again is the
+		// one the view waits for (Windows: no frame says, see
+		// [`Inner::committed`]).
+		#[cfg(target_os = "macos")]
+		inner.frames.committed(Instant::now());
+		let page = Self::take_up(inner, view);
+		page.inner.replay();
+		#[cfg(windows)]
+		page.inner.report(WebViewEvent::Painted);
+		page
+	}
+
+	/// Whether it was a parked page taken up showing the address its web
+	/// view was made for ([`Host::page`]): it is there already, and
+	/// loading it again would reload it.
+	pub fn resumed(&self) -> bool {
+		self.inner.resumed.get()
 	}
 
 	/// The page of `host`'s block `block`, which is open already: a page's
@@ -227,7 +262,8 @@ impl Page {
 		cursor: Box<dyn Fn(Cursor)>,
 		menus: Menus,
 	) -> Self {
-		let inner = Inner::new(host, scale, report, sink, cursor, Some(menus));
+		let inner = Inner::new(host, None, scale, Some(menus));
+		inner.bind(View::new(report, sink, cursor));
 		inner.opened(Ok(block));
 		inner.tell("focus", json!({ "value": false }));
 		inner.show(true);
@@ -271,11 +307,19 @@ impl Page {
 
 	/// Loads `url`.
 	pub fn load(&self, url: &str) {
+		{
+			let mut seen = self.inner.seen.borrow_mut();
+			url.clone_into(&mut seen.asked);
+			seen.failed = false;
+		}
 		self.inner.tell("goto", json!({ "url": url }));
 	}
 
 	/// Moves through history, reloads or stops.
 	pub fn go(&self, nav: WebNav) {
+		if nav != WebNav::Stop {
+			self.inner.seen.borrow_mut().failed = false;
+		}
 		let go = match nav {
 			WebNav::Back => "back",
 			WebNav::Forward => "forward",
@@ -288,12 +332,8 @@ impl Page {
 	/// Lays the page out at `width` × `height` CSS px, drawn at `scale`
 	/// device px per CSS px (as near as the host draws).
 	pub fn resize(&self, width: u32, height: u32, scale: f64) {
-		let scale = if scale > 0.0 { scale } else { 1.0 };
-		self.inner.scale.set(scale);
-		let scale = scale.clamp(SCALES.0, SCALES.1);
-		self
-			.inner
-			.tell("viewport", json!({ "width": width, "height": height, "scale": scale }));
+		self.inner.host.laid_out(width, height, scale);
+		self.inner.lay_out(width, height, scale);
 	}
 
 	/// Shows (`true`: it renders, and its frames come) or hides the page.
@@ -401,29 +441,28 @@ impl Inspected {
 
 impl Drop for Page {
 	fn drop(&mut self) {
-		self.inner.close();
+		self.inner.retire();
 	}
 }
 
 impl Inner {
-	/// The state of a page of `host` whose block is not open yet, drawn at
-	/// `scale` until its host lays it out, kept among the host's pages.
+	/// The state of a page of `host` keeping its data in `profile` whose
+	/// block is not open yet, drawn at `scale` until its host lays it out,
+	/// kept among the host's pages; of no web view yet.
 	fn new(
 		host: &Rc<Host>,
+		profile: Option<&str>,
 		scale: f64,
-		report: Report,
-		#[cfg(target_os = "macos")] sink: Sink,
-		cursor: Box<dyn Fn(Cursor)>,
 		#[cfg(target_os = "macos")] menus: Option<Menus>,
 	) -> Rc<Self> {
 		let inner = Rc::new(Self {
 			host: Rc::clone(host),
 			block: Cell::new(Block::Opening),
 			queued: RefCell::default(),
-			report,
-			#[cfg(target_os = "macos")]
-			sink,
-			cursor,
+			view: RefCell::new(None),
+			profile: profile.map(str::to_owned),
+			seen: RefCell::default(),
+			resumed: Cell::new(false),
 			#[cfg(target_os = "macos")]
 			menus,
 			scale: Cell::new(scale),
@@ -432,12 +471,208 @@ impl Inner {
 			window: Cell::new(None),
 			focused: Cell::new(false),
 			#[cfg(target_os = "macos")]
-			buffers: RefCell::default(),
+			frames: Arc::default(),
 			#[cfg(feature = "webview-drive")]
 			drive: Drive::default(),
 		});
 		host.adopt(&inner);
 		inner
+	}
+
+	/// Opens a block of `host` keeping its data in `profile` (`None`: a
+	/// store of its own), drawn at `scale` until its host lays it out: a
+	/// page nobody drives, its dialogs answered as the engine would and the
+	/// keyboard not its own, of no web view and not shown until one takes
+	/// it up ([`Page::take_up`]).
+	pub(super) fn open(host: &Rc<Host>, profile: Option<&str>, scale: f64) -> Rc<Self> {
+		#[cfg(target_os = "macos")]
+		let inner = Self::new(host, profile, scale, None);
+		#[cfg(windows)]
+		let inner = Self::new(host, profile, scale);
+		let (this, back) = (Rc::downgrade(&inner), Rc::downgrade(host));
+		let scale = scale.clamp(SCALES.0, SCALES.1);
+		let open = wire::op("open", None, json!({ "profile": profile, "scale": scale }));
+		let opened: Answered = Box::new(move |answer: Answer| {
+			let block = answer.and_then(|opened| {
+				let block = opened.get("block").and_then(Json::as_u64);
+				block.ok_or_else(|| Fault::failed("open: the host named no block"))
+			});
+			match this
+				.upgrade()
+				.filter(|inner| inner.block.get() == Block::Opening)
+			{
+				Some(inner) => inner.opened(block),
+				// Closed meanwhile: the block has no page.
+				None => {
+					if let (Ok(block), Some(host)) = (block, back.upgrade()) {
+						host.request(wire::op("close", Some(block), json!({})), None);
+					}
+				},
+			}
+		});
+		host.request(open, Some(opened));
+		inner.tell("dialogs", json!({ "policy": "dismiss" }));
+		inner.tell("focus", json!({ "value": false }));
+		inner
+	}
+
+	/// The page now belongs to web view `view`.
+	fn bind(&self, view: View) {
+		#[cfg(target_os = "macos")]
+		self.frames.bind(Some(Arc::clone(&view.sink.screen)));
+		self.view.replace(Some(Rc::new(view)));
+	}
+
+	/// The page belongs to no web view any more.
+	fn unbind(&self) {
+		#[cfg(target_os = "macos")]
+		self.frames.bind(None);
+		self.view.take();
+	}
+
+	/// The web view it belongs to, while it has one.
+	fn view(&self) -> Option<Rc<View>> {
+		self.view.borrow().clone()
+	}
+
+	/// Reports `event` to the page's web view, while it has one.
+	fn report(&self, event: WebViewEvent) {
+		if let Some(view) = self.view() {
+			(view.report)(event);
+		}
+	}
+
+	/// Whether it keeps its data in `profile` and shows `url`, or was last
+	/// asked to load it.
+	pub(super) fn shows(&self, profile: &str, url: &str) -> bool {
+		let seen = self.seen.borrow();
+		self.profile.as_deref() == Some(profile) && (seen.url == url || seen.asked == url)
+	}
+
+	/// Whether it keeps its data in `profile`.
+	pub(super) fn keeps(&self, profile: &str) -> bool {
+		self.profile.as_deref() == Some(profile)
+	}
+
+	/// Whether its block closed, never opened, or went with its host.
+	pub(super) fn closed(&self) -> bool {
+		self.block.get() == Block::Closed
+	}
+
+	/// Lays the page out at `width` × `height` CSS px, drawn at `scale`
+	/// device px per CSS px (as near as the host draws).
+	pub(super) fn lay_out(&self, width: u32, height: u32, scale: f64) {
+		let scale = if scale > 0.0 { scale } else { 1.0 };
+		self.scale.set(scale);
+		let scale = scale.clamp(SCALES.0, SCALES.1);
+		self.tell("viewport", json!({ "width": width, "height": height, "scale": scale }));
+	}
+
+	/// Whether the page may wait parked for another web view once its own
+	/// went: an open block of a persistent profile (a private store's data
+	/// goes with its page) showing a web address it did not fail to load,
+	/// neither driven nor a Web Inspector's, its host running.
+	fn parkable(&self) -> bool {
+		#[cfg(target_os = "macos")]
+		if self.menus.is_some() {
+			return false;
+		}
+		#[cfg(feature = "webview-drive")]
+		if self.drive.driven.get() {
+			return false;
+		}
+		let seen = self.seen.borrow();
+		self.profile.is_some()
+			&& self.block().is_some()
+			&& !self.host.ended()
+			&& !seen.failed
+			&& (seen.url.starts_with("https://") || seen.url.starts_with("http://"))
+	}
+
+	/// Its page was dropped: the block waits parked with its host, hidden,
+	/// not presented and of no web view ([`Host::park`]), when it may
+	/// ([`parkable`](Self::parkable)), else closes.
+	fn retire(self: &Rc<Self>) {
+		if !self.parkable() {
+			self.close();
+			return;
+		}
+		self.show(false);
+		if self.focused.replace(false) {
+			self.tell("focus", json!({ "value": false }));
+		}
+		// The window goes with the web view.
+		#[cfg(windows)]
+		self.window.set(None);
+		self.unbind();
+		tracing::debug!(block = self.block(), "web page parked");
+		self.silence();
+		self.host.park(Rc::clone(self));
+	}
+
+	/// Silences the page as it parks: its user closed it. Its main frame's
+	/// media pause, and every frame's audio is muted until a web view takes
+	/// it up ([`Page::resume`]); a host that cannot mute it has it close
+	/// ([`Host::evict`]).
+	fn silence(self: &Rc<Self>) {
+		self.tell("eval", json!({ "function": PAUSE_MEDIA, "args": [], "world": "isolated" }));
+		let this = Rc::downgrade(self);
+		let muted: Answered = Box::new(move |answer: Answer| {
+			if let (Err(fault), Some(inner)) = (answer, this.upgrade()) {
+				tracing::debug!(error = %fault.message, "a parked web page cannot be muted");
+				inner.host.evict(&inner);
+			}
+		});
+		self.send("muted", json!({ "value": true }), Some(muted));
+	}
+
+	/// Reports to the page's web view where the page is: the address,
+	/// title, history and progress its host says it shows, as a web view
+	/// that loaded it would have heard (once taken up from parking).
+	fn replay(self: &Rc<Self>) {
+		let this = Rc::downgrade(self);
+		let stated: Answered = Box::new(move |answer: Answer| {
+			let (Ok(state), Some(inner)) = (answer, this.upgrade()) else {
+				return;
+			};
+			let text = |key: &str| {
+				let text = state.get(key).and_then(Json::as_str);
+				text.unwrap_or_default().to_owned()
+			};
+			let flag = |key: &str| state.get(key).and_then(Json::as_bool).unwrap_or(false);
+			let progress = if flag("loading") {
+				state.get("progress").and_then(Json::as_f64).unwrap_or(0.0)
+			} else {
+				1.0
+			};
+			let events = [
+				WebViewEvent::Url(text("url")),
+				WebViewEvent::Title(text("title")),
+				WebViewEvent::History { back: flag("back"), forward: flag("forward") },
+				WebViewEvent::Progress(progress),
+			];
+			for event in events {
+				// A report may have closed the page.
+				if inner.block().is_none() {
+					return;
+				}
+				inner.report(event);
+			}
+		});
+		self.send("state", json!({}), Some(stated));
+	}
+
+	/// Notes where `event` says the page is.
+	fn note(&self, event: &WebViewEvent) {
+		match event {
+			WebViewEvent::Url(url) if !url.is_empty() => {
+				let mut seen = self.seen.borrow_mut();
+				url.clone_into(&mut seen.url);
+				seen.failed = false;
+			},
+			WebViewEvent::Failed(_) | WebViewEvent::Gone(_) => self.seen.borrow_mut().failed = true,
+			_ => {},
+		}
 	}
 
 	/// The block's id, while it is open.
@@ -482,6 +717,13 @@ impl Inner {
 			Ok(block) => {
 				tracing::debug!(block, "web page opened in the host");
 				self.block.set(Block::Open(block));
+				// Before it is presented: the frame thread finds its frames.
+				#[cfg(target_os = "macos")]
+				self
+					.host
+					.frames()
+					.lock()
+					.insert(block as u32, Arc::clone(&self.frames));
 				for (name, fields, then) in queued {
 					self.host.request(wire::op(name, Some(block), fields), then);
 				}
@@ -493,7 +735,7 @@ impl Inner {
 				for then in queued.into_iter().filter_map(|(.., then)| then) {
 					then(Err(fault.clone()));
 				}
-				(self.report)(WebViewEvent::Failed(fault.message));
+				self.report(WebViewEvent::Failed(fault.message));
 			},
 		}
 	}
@@ -536,8 +778,16 @@ impl Inner {
 	/// Reports `event` of the block.
 	fn event(&self, event: Event) {
 		match event {
-			Event::View(event) => (self.report)(event),
-			Event::Cursor(name) => (self.cursor)(super::cursor(&name)),
+			Event::View(event) => {
+				self.note(&event);
+				self.report(event);
+			},
+			Event::Committed(url) => self.committed(url),
+			Event::Cursor(name) => {
+				if let Some(view) = self.view() {
+					(view.cursor)(super::cursor(&name));
+				}
+			},
 			#[cfg(target_os = "macos")]
 			Event::Menu(entries) => {
 				if let Some(menus) = &self.menus {
@@ -551,7 +801,7 @@ impl Inner {
 			#[cfg(feature = "webview-drive")]
 			Event::Page(event) => {
 				if self.drive.driven.get() {
-					(self.report)(WebViewEvent::Page(event));
+					self.report(WebViewEvent::Page(event));
 				}
 			},
 			#[cfg(feature = "webview-drive")]
@@ -561,17 +811,38 @@ impl Inner {
 						.drive
 						.dialog
 						.set(if held { Dialog::Held } else { Dialog::Answered });
-					(self.report)(WebViewEvent::Page(event));
+					self.report(WebViewEvent::Page(event));
 				}
 			},
 			#[cfg(feature = "webview-drive")]
 			Event::Chooser(event) => {
 				self.drive.chooser.set(true);
 				if self.drive.driven.get() {
-					(self.report)(WebViewEvent::Page(event));
+					self.report(WebViewEvent::Page(event));
 				}
 			},
 		}
+	}
+
+	/// A navigation of the page's main frame committed, to `url`: the view
+	/// hears when its first frame is on screen
+	/// ([`WebViewEvent::Painted`]), which macOS's frame thread says
+	/// ([`Frames::painted`]). Windows' web processes present into the
+	/// page's window themselves, saying nothing of their frames: the view
+	/// hears it at the commit. The initial `about:blank` paints nothing.
+	fn committed(&self, url: String) {
+		if url != "about:blank" {
+			#[cfg(target_os = "macos")]
+			self.frames.committed(Instant::now());
+			#[cfg(windows)]
+			self.report(WebViewEvent::Painted);
+		}
+		#[cfg(feature = "webview-drive")]
+		if self.drive.driven.get() {
+			self.report(WebViewEvent::Page(crate::WebPageEvent::Committed(url)));
+		}
+		#[cfg(not(feature = "webview-drive"))]
+		drop(url);
 	}
 
 	/// Presents the page to the app (`true`) or stops.
@@ -580,6 +851,8 @@ impl Inner {
 			return;
 		}
 		self.host.showing(shown);
+		#[cfg(target_os = "macos")]
+		self.frames.set_shown(shown);
 		if !shown {
 			self.tell("present", json!({ "to": null }));
 			#[cfg(target_os = "macos")]
@@ -614,70 +887,53 @@ impl Inner {
 				return;
 			}
 			tracing::error!(error = %fault.message, "a web page cannot be presented");
-			(inner.report)(WebViewEvent::Failed(fault.message));
+			inner.report(WebViewEvent::Failed(fault.message));
 		});
 		self.send("present", json!({ "to": to }), Some(presented));
 	}
 
-	/// The host has a new buffer for the page's frames.
-	#[cfg(target_os = "macos")]
-	pub(super) fn buffer(
-		&self,
-		buffer: u32,
-		surface: CFRetained<IOSurfaceRef>,
-		width: u32,
-		height: u32,
-	) {
-		self
-			.buffers
-			.borrow_mut()
-			.insert(buffer, Buffer { surface, width, height });
-	}
-
-	/// A frame of the page is in buffer `buffer`: it goes to the sink,
+	/// A frame of the page, in buffer `buffer`, that arrived at `at` and
+	/// that the frame thread left to the main thread
+	/// ([`Left::Frame`](super::frames::Left::Frame)): it goes to the sink,
 	/// which hands the buffer back once it shows another. A frame of a
 	/// page no longer shown, or in a buffer unknown here, goes back at
 	/// once.
 	#[cfg(target_os = "macos")]
-	pub(super) fn frame(&self, buffer: u32) {
+	pub(super) fn frame(&self, buffer: u32, at: Instant) {
 		let Some(block) = self.block() else {
 			return;
 		};
-		let found = self
-			.buffers
-			.borrow()
-			.get(&buffer)
-			.map(|buffer| (buffer.surface.clone(), buffer.width, buffer.height));
-		let Some((surface, width, height)) = found.filter(|_| self.shown.get()) else {
+		let found = self.frames.buffer(buffer);
+		let view = self.view().filter(|_| self.shown.get());
+		let (Some((surface, width, height)), Some(view)) = (found, view) else {
 			// Blocks are numbered in 32 bits on the frame channel.
 			mach::released(block as u32, buffer);
 			return;
 		};
-		(self.sink.frame)(Frame::IoSurface(IoSurface {
+		let shows = !view.sink.screen.grabbing();
+		(view.sink.frame)(Frame::IoSurface(IoSurface {
 			key: key(block, buffer),
 			width,
 			height,
-			surface: CFRetained::as_ptr(&surface).as_ptr().cast(),
+			surface: CFRetained::as_ptr(&surface.0).as_ptr().cast(),
 		}));
+		if shows && self.frames.painted(block as u32, at, "main") {
+			self.painted();
+		}
 	}
 
-	/// The host destroyed buffer `buffer`.
+	/// The first frame of the page's last committed navigation is on
+	/// screen.
 	#[cfg(target_os = "macos")]
-	pub(super) fn gone(&self, buffer: u32) {
-		let known = self.buffers.borrow_mut().remove(&buffer);
-		if let (Some(_), Some(block)) = (known, self.block()) {
-			(self.sink.gone)(key(block, buffer));
-		}
+	pub(super) fn painted(&self) {
+		self.report(WebViewEvent::Painted);
 	}
 
 	/// The page's presentation ended: its buffers are gone.
 	#[cfg(target_os = "macos")]
 	pub(super) fn forget(&self) {
-		let buffers = self.buffers.take();
 		if let Some(block) = self.block() {
-			for buffer in buffers.into_keys() {
-				(self.sink.gone)(key(block, buffer));
-			}
+			self.frames.forget(block);
 		}
 	}
 
@@ -685,27 +941,35 @@ impl Inner {
 	pub(super) fn lost(&self, why: &str) {
 		#[cfg(target_os = "macos")]
 		self.forget();
-		if self.block.replace(Block::Closed) == Block::Closed {
+		let block = self.block.replace(Block::Closed);
+		#[cfg(target_os = "macos")]
+		if let Block::Open(block) = block {
+			self.host.frames().lock().remove(&(block as u32));
+		}
+		if block == Block::Closed {
 			return;
 		}
 		self.shown.set(false);
 		for then in self.queued.take().into_iter().filter_map(|(.., then)| then) {
 			then(Err(Fault::failed(why)));
 		}
-		(self.report)(WebViewEvent::Failed(why.to_owned()));
+		self.report(WebViewEvent::Failed(why.to_owned()));
 	}
 
 	/// Closes the block with its page.
-	fn close(&self) {
+	pub(super) fn close(&self) {
 		let block = self.block.replace(Block::Closed);
 		if self.shown.replace(false) {
 			self.host.showing(false);
 		}
-		#[cfg(target_os = "macos")]
-		self.buffers.take();
 		// Nobody is left to hear what was asked of it.
 		self.queued.take();
 		if let Block::Open(block) = block {
+			#[cfg(target_os = "macos")]
+			{
+				self.host.frames().lock().remove(&(block as u32));
+				self.frames.forget(block);
+			}
 			tracing::debug!(block, "web page closed in the host");
 			self
 				.host
@@ -844,7 +1108,7 @@ impl Inner {
 	/// Answers call `call`.
 	fn answer(&self, call: u64, result: Result<WebAnswer, String>) {
 		tracing::debug!(call, ok = result.is_ok(), "web call answered");
-		(self.report)(WebViewEvent::Answer { call, result });
+		self.report(WebViewEvent::Answer { call, result });
 	}
 
 	/// What turns the host's answer to an op into call `call`'s answer,

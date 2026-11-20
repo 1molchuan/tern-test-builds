@@ -1,7 +1,8 @@
 //! `ABHost` as the app's web engine (macOS and Windows,
 //! `STENCIL_WEBKIT=agent`): the headless browser host of the installed WPE
 //! WebKit (`~/.o2/lib/abkit`, [`wpe::host`]) runs as a child process, started
-//! with the first web view, and each web view is one of its blocks. The engine,
+//! shortly after the app's launch ([`start_ahead`]) or else with the first web
+//! view, and each web view is one of its blocks. The engine,
 //! its helper processes and its GLib loop are the host's; this process holds no
 //! part of them.
 //!
@@ -13,15 +14,19 @@
 //! update ABKit) fails every page
 //! ([`WebViewEvent::Failed`](crate::WebViewEvent::Failed)); the next page
 //! opened starts another ([`Host::get`]). ABKit that proves unable to serve
-//! (no host starts, one ends before it comes up, one cannot present the
-//! app's pages, or [`ENDS`] hosts ended) starts no more hosts ([`verdict`]):
+//! (no host starts, one ends before it comes up, one is older than the app
+//! needs ([`wire::REVISION`]) or cannot present the app's pages, or
+//! [`ENDS`] hosts ended) starts no more hosts ([`verdict`]):
 //! the app's pages are another engine's from then on.
 //!
 //! A shown page is presented ([`Channel`]). macOS: the host's web processes
 //! draw its frames into `IOSurface`s, which arrive over a Mach channel
-//! (`mach`, a service per host, read by a thread of its own) and go to the
-//! page's presenter as [`Frame::IoSurface`](super::engine::Frame::IoSurface),
-//! without copies; the presenter's releases go back the same way, and so do
+//! (`mach`, a service per host, read by a thread of its own), which shows
+//! each on its page's screen as it comes (`frames`), without copies and
+//! without waiting for the main thread (frames the main thread grabs or holds
+//! go to the page's presenter as
+//! [`Frame::IoSurface`](super::engine::Frame::IoSurface)); the buffers a
+//! frame replaces go back the same way, and so do
 //! the display's refreshes while a presented page is visible, which pace
 //! the host's pages ([`Clock`]). Windows: the page's web process draws
 //! straight into the page's window ([`Page::present_into`]), pacing itself;
@@ -30,13 +35,19 @@
 //! A [`Page`] is to its host what the in-process engines' pages are: it
 //! reports through the same events, takes the same input (as the host's
 //! `input` steps) and, driven, answers the same calls ([`calls`]) with the
-//! host's ops instead of scripts of the app's.
+//! host's ops instead of scripts of the app's. A new page takes up a block
+//! opened ahead of it, or the parked page of a web view that went showing
+//! its address ([`pool`]).
 
 #[cfg(feature = "webview-drive")]
 mod calls;
 #[cfg(target_os = "macos")]
+mod frames;
+#[cfg(target_os = "macos")]
 mod mach;
 mod page;
+mod pool;
+mod warm;
 mod wire;
 
 #[cfg(windows)]
@@ -81,9 +92,11 @@ enum Incoming {
 	Message(Message),
 	/// The host exited (or its output broke): why.
 	Exited(String),
-	/// A message of the presentation channel.
+	/// A deadline of the host's pool passed ([`Host::tend`]).
+	Due,
+	/// What the presentation channel's thread left to the main thread.
 	#[cfg(target_os = "macos")]
-	Present(mach::Event),
+	Present(frames::Left),
 }
 
 /// The main thread's hosts, and how ABKit fared with them.
@@ -109,7 +122,8 @@ thread_local! {
 pub enum Verdict {
 	/// Its host does not start, ends before it comes up, or keeps ending.
 	Broken,
-	/// Its host predates this system's presentation (an older ABKit): the
+	/// Its host is older than the app needs (an older ABKit: below
+	/// [`wire::REVISION`], or without this system's presentation): the
 	/// engine itself may well work in the app's process.
 	Outdated,
 }
@@ -131,6 +145,8 @@ struct Channel {
 	service: String,
 	/// The service's receive right, closed once the host is gone.
 	port:    mach::Port,
+	/// The pages presented through it, by block, as its thread finds them.
+	blocks:  frames::Blocks,
 }
 
 /// Where a host's pages present: their own windows, which their web
@@ -152,7 +168,7 @@ impl Channel {
 			STARTS.fetch_add(1, Ordering::Relaxed)
 		);
 		let port = mach::check_in(&service)?;
-		Ok(Self { service, port })
+		Ok(Self { service, port, blocks: frames::Blocks::default() })
 	}
 
 	/// A channel for a new host.
@@ -166,11 +182,14 @@ impl Channel {
 	/// (macOS; nothing arrives on Windows).
 	#[cfg(target_os = "macos")]
 	fn listen(&self, heard: flume::Sender<Incoming>, wake: Wake) -> std::io::Result<()> {
-		let port = self.port;
+		let (port, blocks) = (self.port, std::sync::Arc::clone(&self.blocks));
 		Builder::new("web-host-frames", Qos::Interactive)
 			.spawn(move || {
 				mach::receive(port, |event| {
-					if heard.send(Incoming::Present(event)).is_ok() {
+					let at = std::time::Instant::now();
+					if let Some(left) = frames::arrived(&blocks, event, at)
+						&& heard.send(Incoming::Present(left)).is_ok()
+					{
 						wake.wake();
 					}
 				});
@@ -236,6 +255,11 @@ pub struct Host {
 	/// It opens a page's Web Inspector in a block of its own
 	/// ([`Page::inspect`]).
 	inspects:         Cell<bool>,
+	/// It connects to servers ahead of pages ([`Host::warm`]); `None`
+	/// until its welcome says.
+	preconnects:      Cell<Option<bool>>,
+	/// Its blocks ahead of their pages and its parked pages.
+	pool:             pool::Pool,
 }
 
 impl Host {
@@ -311,6 +335,8 @@ impl Host {
 			welcomed: Cell::new(false),
 			system_clipboard: Cell::new(false),
 			inspects: Cell::new(false),
+			preconnects: Cell::new(None),
+			pool: pool::Pool::default(),
 		};
 		host
 			.write(&wire::hello())
@@ -324,8 +350,8 @@ impl Host {
 		json!({ "mach": self.channel.service })
 	}
 
-	/// The host cannot present the app's pages (`why`): ABKit is given up
-	/// as [`Verdict::Outdated`], and the host goes as if it had exited.
+	/// The host is older than the app needs (`why`): ABKit is given up as
+	/// [`Verdict::Outdated`], and the host goes as if it had exited.
 	fn outdated(&self, why: &str) {
 		give_up(Verdict::Outdated, why);
 		self.lost(why);
@@ -384,16 +410,20 @@ impl Host {
 		self.fail(id, fault);
 	}
 
-	/// A page keeping its data in profile `profile` (`None`: a store of its
-	/// own), reporting through `report` and handing its cursor to `cursor`;
-	/// its frames go to `sink` (macOS) or into its window (Windows,
-	/// [`Page::present_into`]).
+	/// A page of a web view made for `url`, keeping its data in profile
+	/// `profile` (`None`: a store of its own), reporting through `report`
+	/// and handing its cursor to `cursor`; its frames go to `sink` (macOS)
+	/// or into its window (Windows, [`Page::present_into`]). It is the
+	/// parked page of the profile that shows `url` when there is one
+	/// ([`Page::resumed`]: it is not to load `url` again), else a block
+	/// opened ahead or now ([`pool`]).
 	///
 	/// # Errors
 	/// The host is gone.
 	pub fn page(
 		self: &Rc<Self>,
 		profile: Option<&str>,
+		url: &str,
 		report: Report,
 		#[cfg(target_os = "macos")] sink: Sink,
 		cursor: Box<dyn Fn(Cursor)>,
@@ -401,17 +431,18 @@ impl Host {
 		if let Some(why) = self.gone.borrow().clone() {
 			return Err(why);
 		}
-		let scale = self.clock.map_or(1.0, |clock| clock.scale);
 		#[cfg(target_os = "macos")]
-		let page = Page::open(self, profile, scale, report, sink, cursor);
+		let view = page::View::new(report, sink, cursor);
 		#[cfg(windows)]
-		let page = Page::open(self, profile, scale, report, cursor);
-		Ok(page)
+		let view = page::View::new(report, cursor);
+		Ok(self.take(profile, url, view))
 	}
 
 	/// Erases every cookie, storage and cache entry of profile `profile`,
-	/// then runs `then` (also when it failed, which is logged).
+	/// then runs `then` (also when it failed, which is logged). Its parked
+	/// pages close first.
 	pub fn clear(&self, profile: &str, then: impl FnOnce() + 'static) {
+		self.unpark(profile);
 		let erased: Answered = Box::new(move |answer: Answer| {
 			if let Err(fault) = answer {
 				tracing::warn!(error = %fault.message, "website data was not erased");
@@ -460,20 +491,37 @@ impl Host {
 	}
 
 	/// Handles what the host's threads heard since the last call.
-	fn drain(&self) {
+	fn drain(self: &Rc<Self>) {
 		while let Ok(incoming) = self.incoming.try_recv() {
 			match incoming {
-				Incoming::Message(Message::Welcome(ops)) => {
-					tracing::debug!(?ops, "web host welcomed the app");
-					self
-						.system_clipboard
-						.set(ops.iter().any(|op| op == "systemClipboard"));
-					self.inspects.set(ops.iter().any(|op| op == "inspect"));
-					if ops.iter().any(|op| op == "present") {
+				Incoming::Message(Message::Welcome(welcome)) => {
+					tracing::info!(
+						revision = welcome.revision,
+						commit = welcome.commit.as_deref(),
+						built = welcome.built.as_deref(),
+						ops = ?welcome.ops,
+						"web host welcomed the app"
+					);
+					self.system_clipboard.set(welcome.has("systemClipboard"));
+					self.inspects.set(welcome.has("inspect"));
+					self.preconnects.set(Some(welcome.has("preconnect")));
+					if welcome.revision < wire::REVISION {
+						let build = match (&welcome.commit, &welcome.built) {
+							(Some(commit), Some(built)) => format!("{commit}, built {built}"),
+							_ => "a build that does not say which".to_owned(),
+						};
+						self.outdated(&format!(
+							"This ABHost is protocol revision {} ({build}); the app needs revision {} or \
+							 later",
+							welcome.revision,
+							wire::REVISION,
+						));
+					} else if welcome.has("present") {
 						self.welcomed.set(true);
 					} else {
 						self.outdated("This ABHost cannot present its pages (an older build)");
 					}
+					self.warm_welcomed();
 				},
 				Incoming::Message(Message::Answer { id, answer }) => {
 					let then = self.waiting.borrow_mut().remove(&id);
@@ -482,17 +530,18 @@ impl Host {
 					}
 				},
 				Incoming::Exited(why) => self.lost(&why),
+				Incoming::Due => self.tend(),
 				#[cfg(target_os = "macos")]
 				Incoming::Present(event) => self.presented(event),
 			}
 		}
 	}
 
-	/// A message of the presentation channel.
+	/// What the presentation channel's thread left to the main thread.
 	#[cfg(target_os = "macos")]
-	fn presented(&self, event: mach::Event) {
-		match event {
-			mach::Event::Hello { version, pid, port } => {
+	fn presented(&self, left: frames::Left) {
+		match left {
+			frames::Left::Hello { version, pid, port } => {
 				if version == mach::VERSION && pid == self.pid && self.gone.borrow().is_none() {
 					tracing::debug!("web host reached the app's frame channel");
 					mach::connect(port);
@@ -501,36 +550,26 @@ impl Host {
 					mach::discard(port);
 				}
 			},
-			mach::Event::Buffer { block, buffer, width, height, port } => {
-				match (self.page_of(block), mach::surface(port)) {
-					(Some(page), Some(surface)) => page.buffer(buffer, surface, width, height),
-					(page, surface) => tracing::debug!(
-						block,
-						buffer,
-						page = page.is_some(),
-						surface = surface.is_some(),
-						"a web page's buffer has nowhere to go"
-					),
-				}
-			},
-			mach::Event::Frame { block, buffer } => match self.page_of(block) {
-				Some(page) => page.frame(buffer),
+			frames::Left::Frame { block, buffer, at } => match self.page_of(block) {
+				Some(page) => page.frame(buffer, at),
 				// The host has it back, should it still present the block.
 				None => {
 					mach::released(block, buffer);
 				},
 			},
-			mach::Event::Gone { block, buffer } => {
+			frames::Left::Painted { block } => {
 				if let Some(page) = self.page_of(block) {
-					page.gone(buffer);
-				}
-			},
-			mach::Event::Bye { block } => {
-				if let Some(page) = self.page_of(block) {
-					page.forget();
+					page.painted();
 				}
 			},
 		}
+	}
+
+	/// The pages presented through the host's channel, by block, as its
+	/// frame thread finds them.
+	#[cfg(target_os = "macos")]
+	const fn frames(&self) -> &frames::Blocks {
+		&self.channel.blocks
 	}
 
 	/// The host is gone (it exited, or cannot serve this app): every
@@ -570,6 +609,18 @@ impl Host {
 		for page in pages {
 			page.lost(why);
 		}
+		self.empty();
+	}
+}
+
+/// Starts the app's host ahead of its first page (main thread), with
+/// blocks ready for the pages to come ([`pool`]), unless one runs already
+/// (it gets its ready blocks) or ABKit was given up ([`verdict`]); `caps`
+/// and `wake` as for [`Host::get`].
+pub fn start_ahead(caps: Caps, wake: Wake) {
+	match Host::get(caps, wake) {
+		Ok(host) => host.fill(),
+		Err(why) => tracing::debug!(reason = why, "no web host started ahead of the pages"),
 	}
 }
 

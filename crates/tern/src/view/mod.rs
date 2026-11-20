@@ -108,6 +108,8 @@ pub mod notebook;
 pub mod notices;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod open;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+mod page_stills;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pair;
 pub mod palette;
@@ -865,6 +867,12 @@ impl Tern {
 		};
 		#[cfg(not(target_arch = "wasm32"))]
 		app.session.enable_open_routes();
+		// Browser blocks draw the pages they showed before at once; headless
+		// sessions leave no files and keep none.
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		if !app.session.ephemeral() {
+			page_stills::install(&mut app.ui);
+		}
 		// After the app's sheets (plugin CSS cascades over them), before the
 		// keymap is first applied (it layers the plugins' binds).
 		crate::plugins::load(&mut app);
@@ -1493,6 +1501,13 @@ impl TermHost for Tern {
 		if !routed_link(self, id, url, mods) {
 			follow_link(self, id, url, mods, true);
 		}
+	}
+
+	/// Readies the server of a web link the pointer rests on, when a click
+	/// would open it in a browser block ([`browser::warm_link`]).
+	fn link_rested(&mut self, id: u64, url: &str) {
+		let id = self.session.mirror_host(id).unwrap_or(id);
+		browser::warm_link(self, id, url);
 	}
 
 	/// [`Self::open_url`] once [`ask::hyperlink`] allows it.

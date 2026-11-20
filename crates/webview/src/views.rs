@@ -241,7 +241,8 @@ impl Views {
 	/// that went and makes a view again, at its slot's address, when its
 	/// slot's store changed (calls awaited from the old one go unanswered:
 	/// [`Self::take_orphans`]), then asks the host to erase the stores the
-	/// document asked to ([`WebDocument::clear_web_data`]). On hosts whose
+	/// document asked to ([`WebDocument::clear_web_data`]) and to ready the
+	/// servers it asked to ([`WebDocument::warm_web`]). On hosts whose
 	/// views do not move with the frame, views the app hid hide now.
 	/// Returns whether a frame is needed to place new views.
 	pub fn sync(&mut self, host: &mut Host, doc: &mut Document) -> bool {
@@ -392,6 +393,9 @@ impl Views {
 			let store = convert::host_web_store(&profile);
 			tracing::debug!(store = store.kind(), "erasing website data");
 			host.clear_web_data(store);
+		}
+		for (profile, url) in slot::take_warms(doc) {
+			host.warm_web(convert::host_web_store(&profile), &url);
 		}
 		placing
 	}

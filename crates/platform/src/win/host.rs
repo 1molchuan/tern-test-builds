@@ -86,6 +86,14 @@ impl Host {
 		self.shared.request_frame();
 	}
 
+	/// The window driver's launch turned interactive (its first frame
+	/// presented, input taken again): the web views' host process starts a
+	/// moment later ([`super::wpe::start_ahead`]).
+	pub fn launched(&mut self) {
+		#[cfg(feature = "webview")]
+		super::wpe::start_ahead();
+	}
+
 	/// Runs requested frames on every n-th display refresh at most; `None`:
 	/// every refresh. Synchronous resize frames and frames for a returned
 	/// drawable are exempt.
@@ -926,6 +934,16 @@ impl Host {
 			}
 		}
 		true
+	}
+
+	/// Readies `store` for a page about to load `url` (nothing for a
+	/// private store, whose pages each have their own): `ABHost` connects
+	/// to its server (TCP, and TLS for `https`), WPE WebKit in this process
+	/// connects or looks its host up. `WebView2` offers apps no connecting
+	/// ahead of a page: nothing while it draws them.
+	#[cfg(feature = "webview")]
+	pub fn warm_web(&mut self, store: crate::WebStore<'_>, url: &str) {
+		wpe::Views::warm(store, url);
 	}
 
 	/// Erases `store`'s website data where WPE WebKit keeps it ([`wpe`]).

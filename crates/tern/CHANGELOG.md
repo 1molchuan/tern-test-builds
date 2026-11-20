@@ -15,6 +15,11 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+#### Browser blocks
+
+- **Instant pages**: a page you've opened before shows at once while it loads, and one you closed in the last 3 minutes comes back without reloading
+- Resting the pointer on a link or typing an address starts connecting to the site, so its page loads sooner
+
 #### Plugins
 
 - Installing a plugin from git shows the commit it installed and keeps a record of the repository and commit in the plugin's folder
@@ -22,6 +27,12 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - Restart session daemon (palette and menu bar) asks before ending programs when the daemon can't keep them running, such as on Windows
+
+#### Browser blocks
+
+- Pages open faster: ABKit starts with Tern and keeps a page ready, and new frames reach the screen without waiting on the rest of the window
+- An ABKit too old for this Tern is set aside for the system's engine until it updates
+- ABKit runs one process per page instead of one per site a page visits, and a closed page's process ends with it (3 minutes later while the page is kept to reopen)
 
 #### omp & agent chats
 
@@ -53,7 +64,13 @@ versions (`src/changelog.rs`).
 - Parked pane cards no longer come up blank after Tern restarts
 - The find bar in a file no longer disappears or flips between top and bottom as you type: it moves to the bottom-right only while it would cover the current match
 
+#### Browser blocks
+
+- Opening a page no longer sometimes waits 2 seconds or more on "Loading…" before it starts loading (macOS)
+- Pages in many languages, such as wikipedia.org, no longer take 3 seconds or more to appear (macOS)
+- Opening a page no longer sometimes fails with "WebKit encountered an internal error" (macOS)
 - Pages show their own cursors, such as the pointing hand over links and the text cursor over text, instead of switching back to the arrow as the pointer moves (macOS)
+
 #### omp & agent chats
 
 - Resuming an omp session in cmd.exe, or another shell Tern has no quoting rules for, no longer types the file in quotes the shell doesn't read

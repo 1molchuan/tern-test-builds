@@ -213,6 +213,9 @@ define_class!(
 		#[unsafe(method(webView:didFinishNavigation:))]
 		fn did_finish(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
 			tracing::debug!(id = self.ivars().target.id(), "web view navigation finished");
+			// As the watcher it stands in for: the load finishing stands in
+			// for the first paint.
+			self.ivars().target.report(WebViewEvent::Painted);
 			self.page(WebPageEvent::Loaded(address(web)));
 		}
 

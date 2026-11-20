@@ -40,6 +40,17 @@
 //! of the view (a thumbnail) waits for it, since the native page never
 //! shows in one.
 //!
+//! A page area never waits empty on an address it showed before: hosts
+//! that keep stills of pages ([`PageStills`], [`use_page_stills`]) get one
+//! of each page that loaded and showed (half a second after it loaded, at
+//! its top, and again as it is left for another address), and a view
+//! opening or sent to an address with one draws it in the page area at
+//! once, in place of the card, until the page's first frame shows there
+//! ([`WebEvent::Painted`]; hosts that never say: shortly after it loaded;
+//! at most [`PREVIEW_MS`]). The native view keeps out of sight meanwhile,
+//! since it shows another page's frame (a new view, its empty document's).
+//! Private pages are neither kept nor recalled.
+//!
 //! The native view draws above the document, so the app's overlays (menus,
 //! dialogs) would show under it: [`BrowserView::cover`] keeps it out of
 //! sight while one covers the page, the page area drawing its still
@@ -61,7 +72,9 @@
 //! ([`BrowserHost::predict`], [`BrowserPolicy::predict_url`],
 //! [`predictions`]) and hands them back ([`BrowserView::predicted`]); ↓↑
 //! move through them, the field showing the highlighted one, a click or ↵
-//! loads it and Esc closes the list. [`BrowserView::inspect`]
+//! loads it and Esc closes the list. Once typing pauses, the server of what
+//! ↵ would load is readied in the page's store (`warm_typed`: its name looked
+//! up and connected to where the engine can). [`BrowserView::inspect`]
 //! opens the page's Web Inspector, in a window of its own where the platform
 //! has one, else where [`BrowserHost::inspector`] shows it. A mouse's back and
 //! forward side buttons anywhere over the view move through the page's
@@ -118,17 +131,19 @@
 //! }
 //! ```
 
-use std::fmt::Write as _;
+use std::{cell::Cell, fmt::Write as _, rc::Rc};
 
 use serde_json::Value as Json;
 use stencil_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, HasUi, Key, NodeId, PaintCx, Painted, PointerButton, ScrollPhase,
-	SwipeDirection, SwipeKind, TimerId, Ui,
+	Component, Event, EventKind, HasUi, ImageKey, Key, NodeId, PaintCx, Painted, PointerButton,
+	ScrollPhase, SwipeDirection, SwipeKind, TimerId, Ui,
 	css::{Length, Property as P},
 	gfx, ui,
 };
-use stencil_webview::{WebDocument as _, WebEvent, WebInspector, WebNav, WebProfile, WebProxy};
+use stencil_webview::{
+	WebCapture, WebDocument as _, WebEvent, WebInspector, WebNav, WebProfile, WebProxy,
+};
 
 use super::{IconButton, Listbox, ListboxHandle, ListboxReveal, ListboxRow, TextField};
 
@@ -152,8 +167,23 @@ const COVER_WAIT_MS: f64 = 150.0;
 /// the page shows again ([`BrowserView::cover`], ms): `.kit-web-veil`'s
 /// `backdrop-filter` transition (styles/browser.css).
 const UNCOVER_MS: f64 = 160.0;
+/// How long the address field's text stays as typed before the server it
+/// would load from is readied ([`warm_typed`], ms): typing on passes over
+/// the addresses on the way.
+const WARM_MS: f64 = 150.0;
 /// The predicted searches the address field lists at most.
 const PREDICTIONS: usize = 8;
+/// How long a page's still kept from before ([`PageStills`]) stands in for
+/// it at most (ms), for hosts that never say its first frame shows
+/// ([`WebEvent::Painted`]).
+pub const PREVIEW_MS: f64 = 3_000.0;
+/// How long a kept still stands in for a page that loaded ([`PageStills`],
+/// ms) on hosts that never say its first frame shows ([`WebEvent::Painted`]),
+/// which comes sooner where they do.
+const PAINT_WAIT_MS: f64 = 250.0;
+/// How long after a page loaded its still is kept ([`PageStills`], ms):
+/// late layout and images settle first.
+const CAPTURE_MS: f64 = 500.0;
 
 /// A web page as a browser view shows it: its address, what the web view
 /// last reported and the zoom the user gave it.
@@ -293,7 +323,8 @@ impl Page {
 			| WebEvent::NewWindow(_)
 			| WebEvent::Snapshot { .. }
 			| WebEvent::Inspector(_)
-			| WebEvent::Scrolled { .. } => {},
+			| WebEvent::Scrolled { .. }
+			| WebEvent::Painted => {},
 		}
 		*self != before
 	}
@@ -423,6 +454,36 @@ fn with_query(base: &str, text: &str) -> String {
 	url
 }
 
+/// Where a document's browser views keep stills of the pages they showed,
+/// by address and website data store ([`use_page_stills`]; see the module
+/// docs). Never asked about private pages.
+pub trait PageStills {
+	/// The still kept of the page at `url` in `profile`'s store, if any:
+	/// premultiplied RGBA8.
+	fn recall(&self, url: &str, profile: &WebProfile) -> Option<gfx::ImageData>;
+
+	/// Keeps `still`, of the page in `profile`'s store, as the still of
+	/// every address in `urls` (the one it showed, and the one it was sent
+	/// to when it redirected there).
+	fn remember(&self, urls: &[&str], profile: &WebProfile, still: WebCapture);
+}
+
+/// The stills a document's browser views keep ([`use_page_stills`]).
+#[derive(Default)]
+struct Stills(Option<Rc<dyn PageStills>>);
+
+/// Has the browser views of `ui`'s document keep stills of their pages in
+/// `stills` and draw them ahead of the pages they stand for (see the module
+/// docs); none are kept by default.
+pub fn use_page_stills<A: 'static>(ui: &mut Ui<A>, stills: Rc<dyn PageStills>) {
+	ui.ext::<Stills>().0 = Some(stills);
+}
+
+/// The stills `ui`'s browser views keep, if any.
+fn stills<A: 'static>(ui: &Ui<A>) -> Option<Rc<dyn PageStills>> {
+	ui.ext_ref::<Stills>().and_then(|s| s.0.clone())
+}
+
 /// The app document hosting browser views: gives the views' handlers the
 /// view and the document by id, and receives what only the app decides.
 pub trait BrowserHost: HasUi + Sized + 'static {
@@ -501,7 +562,7 @@ pub struct BrowserMut<'a, A: 'static> {
 	pub view: &'a mut BrowserView,
 }
 
-impl<A: 'static> BrowserMut<'_, A> {
+impl<A: BrowserHost> BrowserMut<'_, A> {
 	/// Applies what the page reported to the page the view shows, and shows
 	/// the result.
 	pub fn apply(&mut self, event: &WebEvent) {
@@ -596,6 +657,33 @@ pub struct BrowserView {
 	retry:     Option<TimerId>,
 	/// When the page last finished loading (document time).
 	up_since:  Option<f64>,
+	/// The kept still of the page's address standing in for it until its
+	/// first frame ([`PageStills`]).
+	preview:   Option<Preview>,
+	/// What `.kit-web-snap` draws of `preview`, shared with the painter.
+	drawn:     Drawn,
+	/// Previews begun, numbering their timers.
+	previews:  u64,
+	/// The address the page was last sent to (before any redirect).
+	asked:     String,
+	/// Where the first load since then ended up.
+	arrived:   Option<String>,
+	/// The page's vertical scroll offset as last reported (CSS px).
+	scroll_y:  f64,
+	/// Loads finished and addresses sent, numbering the capture timers.
+	loads:     u64,
+}
+
+/// A kept still standing in for a page until its first frame
+/// ([`BrowserView::preview`]): the native view keeps out of sight
+/// meanwhile, since it shows another page's frame (a new one, its empty
+/// document's).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Preview {
+	/// The image.
+	key: ImageKey,
+	/// Its number ([`BrowserView::previews`]).
+	n:   u64,
 }
 
 /// Where covering a view's page is ([`BrowserView::cover`]).
@@ -794,9 +882,16 @@ impl BrowserView {
 			crashes: 0,
 			retry: None,
 			up_since: None,
+			preview: None,
+			drawn: Rc::default(),
+			previews: 0,
+			asked: String::new(),
+			arrived: None,
+			scroll_y: 0.0,
+			loads: 0,
 		};
 		ui.set_native_hole(view.list, true);
-		ui.set_painted(view.snap, Still(view.page_el));
+		ui.set_painted(view.snap, Still { page: view.page_el, preview: Rc::clone(&view.drawn) });
 		// Captured: the toolbar's buttons keep their presses from bubbling.
 		ui.on_capture(view.root, EventKind::PointerDown, move |app: &mut A, ev| {
 			side_button(app, id, ev);
@@ -805,6 +900,7 @@ impl BrowserView {
 		ui.on(view.root, EventKind::Swipe, move |app: &mut A, ev| swipe(app, id, ev));
 		let page = view.page.clone();
 		view.render(ui, &page);
+		view.recall(ui, &page);
 		view
 	}
 
@@ -831,8 +927,9 @@ impl BrowserView {
 	}
 
 	/// Shows `page`: toolbar, card, loading bar and the web view's address
-	/// (a new address loads). Does nothing when it is the page shown.
-	pub fn show<A: 'static>(&mut self, ui: &mut Ui<A>, page: &Page) {
+	/// (a new address loads, drawing its kept still meanwhile,
+	/// [`PageStills`]). Does nothing when it is the page shown.
+	pub fn show<A: BrowserHost>(&mut self, ui: &mut Ui<A>, page: &Page) {
 		if self.page != *page {
 			self.render(ui, page);
 		}
@@ -1012,9 +1109,10 @@ impl BrowserView {
 	}
 
 	/// Whether the native view stays out of sight with the still in its
-	/// place: frozen, or covered.
+	/// place: frozen, covered, or a kept still stands in for the page until
+	/// its first frame ([`Self::recall`]).
 	const fn stilled(&self) -> bool {
-		self.frozen || matches!(self.veil, Veil::On | Veil::Lifting(_))
+		self.frozen || matches!(self.veil, Veil::On | Veil::Lifting(_)) || self.preview.is_some()
 	}
 
 	/// Shows the native view again (in the next frame) unless it is still
@@ -1096,8 +1194,14 @@ impl BrowserView {
 	}
 
 	/// Syncs the toolbar, the card, the loading bar and the web view with
-	/// `page`.
-	fn render<A: 'static>(&mut self, ui: &mut Ui<A>, page: &Page) {
+	/// `page`; a page sent somewhere draws its address's kept still until
+	/// its first frame.
+	fn render<A: BrowserHost>(&mut self, ui: &mut Ui<A>, page: &Page) {
+		let sent = page.sent != self.page.sent;
+		if sent {
+			// Kept as it last showed, while its frame still does.
+			self.leave(ui);
+		}
 		// The store is chosen as the web view is made: set before the address.
 		ui.set_web_profile(self.page_el, &page.profile);
 		ui.embed_web(self.page_el, &page.url);
@@ -1155,14 +1259,145 @@ impl BrowserView {
 			.map_or_default(|p| (p * 100.0).clamp(8.0, 100.0));
 		ui.style(self.loading).set(P::Width, Length::Percent(width));
 		self.page = page.clone();
+		if sent {
+			self.recall(ui, page);
+		}
+	}
+
+	/// Starts showing `page`, just sent to its address: draws the still
+	/// kept of it ([`PageStills`]) in the page area until its first frame
+	/// shows there ([`WebEvent::Painted`]; on hosts that never say, until
+	/// [`PAINT_WAIT_MS`] after it loaded), at most [`PREVIEW_MS`]. The web
+	/// view keeps out of sight meanwhile: it shows another page's frame (a
+	/// new one, its empty document's, white).
+	fn recall<A: BrowserHost>(&mut self, ui: &mut Ui<A>, page: &Page) {
+		self.end_preview(ui);
+		self.asked.clone_from(&page.url);
+		self.arrived = None;
+		self.scroll_y = 0.0;
+		self.loads += 1;
+		if page.url.is_empty() || page.profile == WebProfile::Private {
+			return;
+		}
+		let Some(image) = stills(ui).and_then(|s| s.recall(&page.url, &page.profile)) else {
+			return;
+		};
+		let size = [image.width, image.height];
+		let key = ui.add_image(image);
+		ui.set_web_frozen(self.page_el, true);
+		self.previews += 1;
+		let n = self.previews;
+		self.preview = Some(Preview { key, n });
+		self.drawn.set(Some((key, size)));
+		ui.mark_paint(self.snap);
+		tracing::debug!(id = self.id, width = size[0], height = size[1], "browser still recalled");
+		let id = self.id;
+		ui.after(PREVIEW_MS, move |app: &mut A| {
+			if !end_preview(app, id, n, "outlasted its wait") {
+				// The view went with it showing.
+				app.ui().remove_image(key);
+			}
+		});
+	}
+
+	/// Ends the preview ([`Self::recall`]): the page shows instead, from
+	/// the next frame, and the still goes the frame after.
+	fn end_preview<A: BrowserHost>(&mut self, ui: &mut Ui<A>) {
+		let Some(preview) = self.preview.take() else {
+			return;
+		};
+		self.settle(ui);
+		let (id, key) = (self.id, preview.key);
+		ui.after(RELEASE_MS, move |app: &mut A| {
+			if let Some(BrowserMut { ui, view }) = app.browser(id)
+				&& view.drawn.get().is_some_and(|(drawn, _)| drawn == key)
+			{
+				view.drawn.set(None);
+				ui.mark_paint(view.snap);
+			}
+			app.ui().remove_image(key);
+		});
+	}
+
+	/// Whether a still of the page shown now is worth keeping
+	/// ([`PageStills`]): the host keeps them, the page is no private one, it
+	/// loaded without failing, shows at its top and its web view takes
+	/// stills.
+	fn keepable<A: BrowserHost>(&self, ui: &Ui<A>) -> bool {
+		let shown = ui.rect_now(self.page_el);
+		self.page.profile != WebProfile::Private
+			&& self.page.loading.is_none()
+			&& self.page.error.is_none()
+			&& self.scroll_y < 1.0
+			&& shown.w > 0.0
+			&& shown.h > 0.0
+			&& ui
+				.web_slot(self.page_el)
+				.is_some_and(|s| s.stills && !s.hidden && !s.url.is_empty())
+			&& stills(ui).is_some()
+	}
+
+	/// Keeps a still of the page as it shows now with the host's
+	/// [`PageStills`], when it is worth keeping (loaded, at its top, no
+	/// private page): for a view about to go (its block closing), taken as
+	/// the window next syncs its web views, should the page still be there.
+	pub fn keep_still<A: BrowserHost>(&self, ui: &mut Ui<A>) {
+		self.leave(ui);
+	}
+
+	/// Keeps a still of the page being left for another address, while its
+	/// frame still shows.
+	fn leave<A: BrowserHost>(&self, ui: &mut Ui<A>) {
+		if self.keepable(ui) {
+			ui.web_capture(self.page_el);
+		}
+	}
+
+	/// The page finished loading: its still is kept [`CAPTURE_MS`] later,
+	/// should it still show then ([`Self::keepable`]).
+	fn loaded<A: BrowserHost>(&mut self, ui: &mut Ui<A>) {
+		if self.arrived.is_none() {
+			self.arrived = Some(self.page.url.clone());
+		}
+		// A host that never says the page's first frame shows: it has
+		// once it loaded and drew.
+		if let Some(Preview { n, .. }) = self.preview {
+			let id = self.id;
+			ui.after(PAINT_WAIT_MS, move |app: &mut A| {
+				end_preview(app, id, n, "ended after the load");
+			});
+		}
+		self.loads += 1;
+		if stills(ui).is_none() {
+			return;
+		}
+		let (id, n) = (self.id, self.loads);
+		ui.after(CAPTURE_MS, move |app: &mut A| {
+			if let Some(BrowserMut { ui, view }) = app.browser(id)
+				&& view.loads == n
+				&& view.keepable(ui)
+			{
+				ui.web_capture(view.page_el);
+			}
+		});
 	}
 }
 
-/// Draws the still of `page`'s web view ([`stencil_webview::WebSlot::still`])
-/// while the view is frozen or covered, or a still stands in for it:
-/// anchored at the top-left, scaled to cover the box (the page area clips
-/// it).
-struct Still(NodeId);
+/// Draws the kept still standing in for the page until its first frame
+/// (`preview`, [`PageStills`]), else the still of `page`'s web view
+/// ([`stencil_webview::WebSlot::still`]) while the view is frozen or
+/// covered, or a still stands in for it: anchored at the top-left, scaled
+/// to cover the box (the page area clips it).
+struct Still {
+	/// The page area.
+	page:    NodeId,
+	/// The view's preview ([`BrowserView::drawn`]).
+	preview: Drawn,
+}
+
+/// The still a browser view draws in its page area, when one: its image and
+/// device pixel size, shared between the view and its painter ([`Still`]).
+type Drawn = Rc<Cell<Option<(ImageKey, [u32; 2])>>>;
 
 impl Painted for Still {
 	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
@@ -1171,10 +1406,11 @@ impl Painted for Still {
 	}
 
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		let Some(slot) = cx.doc.web_slot(self.0) else {
-			return;
-		};
-		let Some((key, [w, h])) = slot.still.filter(|_| slot.frozen || slot.stand_in) else {
+		let still = self.preview.get().or_else(|| {
+			let slot = cx.doc.web_slot(self.page)?;
+			slot.still.filter(|_| slot.frozen || slot.stand_in)
+		});
+		let Some((key, [w, h])) = still else {
 			return;
 		};
 		let Some(image) = cx.image(key) else {
@@ -1375,8 +1611,35 @@ fn typed<A: BrowserHost>(app: &mut A, id: u64) {
 		.collect();
 	view.list(ui, kept);
 	view.typed.clone_from(&text);
+	if policy.target(&text).is_some() {
+		let typed = text.clone();
+		ui.after(WARM_MS, move |app: &mut A| warm_typed(app, id, &typed));
+	}
 	if ask {
 		app.predict(id, &text);
+	}
+}
+
+/// [`WARM_MS`] after the user typed `text` into view `id`'s address field:
+/// unless typing went on or the field was left, readies the server of what
+/// ↵ would load ([`BrowserPolicy::target`]: the address, else a search on
+/// the search engine, where the predicted searches lead too) in the page's
+/// store ([`WebDocument::warm_web`](stencil_webview::WebDocument::warm_web)).
+/// Not for a page loaded through a proxy.
+fn warm_typed<A: BrowserHost>(app: &mut A, id: u64, text: &str) {
+	let policy = app.policy();
+	let Some(BrowserMut { ui, view }) = app.browser(id) else {
+		return;
+	};
+	if view.typed != text
+		|| ui
+			.web_slot(view.page_el)
+			.is_some_and(|slot| slot.proxy.is_some())
+	{
+		return;
+	}
+	if let Some(url) = policy.target(text) {
+		ui.warm_web(&view.page.profile, &url);
 	}
 }
 
@@ -1444,9 +1707,24 @@ fn reported<A: BrowserHost>(app: &mut A, id: u64, ev: &Event) {
 		// The one a covered page waits for puts the page out of sight; one
 		// arriving past the wait replaces the card and blurs in from sharp.
 		WebEvent::Snapshot { .. } => {
+			// One taken to keep ([`PageStills`]) goes there, even from a
+			// view that is gone (its block closed meanwhile).
+			let kept = app.ui().take_web_capture(ev.current);
+			let keeping = kept.is_some();
+			if let Some(capture) = kept {
+				remember(app, id, ev.current, capture);
+			}
 			if let Some(BrowserMut { ui, view }) = app.browser(id) {
 				if matches!(view.veil, Veil::Waiting(_)) {
 					view.veil_on(ui);
+				} else if keeping
+					&& !view.stilled()
+					&& ui
+						.web_slot(view.page_el)
+						.is_some_and(|s| !s.frozen && !s.stand_in)
+				{
+					// Nothing draws it: let go here, the driver drops its image.
+					let _ = ui.take_web_still(view.page_el);
 				} else {
 					view.blur(ui);
 					ui.mark_paint(view.snap);
@@ -1454,8 +1732,28 @@ fn reported<A: BrowserHost>(app: &mut A, id: u64, ev: &Event) {
 			}
 			app.page_still(id);
 		},
+		// The page's own frame shows now: the still standing in goes.
+		WebEvent::Painted => {
+			if let Some(BrowserMut { ui, view }) = app.browser(id) {
+				view.end_preview(ui);
+			}
+			app.page_event(id, event);
+		},
+		WebEvent::Failed(_) => {
+			if let Some(BrowserMut { ui, view }) = app.browser(id) {
+				view.end_preview(ui);
+			}
+			app.page_event(id, event);
+		},
+		WebEvent::Scrolled { y, .. } => {
+			if let Some(BrowserMut { view, .. }) = app.browser(id) {
+				view.scroll_y = *y;
+			}
+			app.page_event(id, event);
+		},
 		WebEvent::Gone(_) => {
 			if let Some(BrowserMut { ui, view }) = app.browser(id) {
+				view.end_preview(ui);
 				view.schedule_retry(ui);
 			}
 			app.page_event(id, event);
@@ -1464,6 +1762,7 @@ fn reported<A: BrowserHost>(app: &mut A, id: u64, ev: &Event) {
 			if let Some(BrowserMut { ui, view }) = app.browser(id) {
 				if *p >= 1.0 {
 					view.up_since = Some(ui.now);
+					view.loaded(ui);
 				} else if let Some(timer) = view.retry.take() {
 					// A load started: the pending reload is moot.
 					ui.cancel_timer(timer);
@@ -1473,6 +1772,49 @@ fn reported<A: BrowserHost>(app: &mut A, id: u64, ev: &Event) {
 		},
 		other => app.page_event(id, other),
 	}
+}
+
+/// Ends preview `n` of view `id` ([`BrowserView::recall`]) if it still
+/// shows, logging `why`; whether the view is there.
+fn end_preview<A: BrowserHost>(app: &mut A, id: u64, n: u64, why: &str) -> bool {
+	let Some(BrowserMut { ui, view }) = app.browser(id) else {
+		return false;
+	};
+	if view.preview.is_some_and(|p| p.n == n) {
+		tracing::debug!(id, why, "browser still ended");
+		view.end_preview(ui);
+	}
+	true
+}
+
+/// Keeps `capture`, the still taken of view `id`'s page (element `node`)
+/// to keep ([`BrowserView::keepable`]), with the host's [`PageStills`]: as
+/// the address it showed, and as the one it was sent to when its first load
+/// redirected there.
+fn remember<A: BrowserHost>(app: &mut A, id: u64, node: NodeId, capture: WebCapture) {
+	let ui = app.ui();
+	let Some(stills) = stills(ui) else {
+		return;
+	};
+	let Some(profile) = ui.web_slot(node).map(|s| s.profile.clone()) else {
+		return;
+	};
+	if profile == WebProfile::Private {
+		return;
+	}
+	let asked = app.browser(id).and_then(|b| {
+		let view = &*b.view;
+		(view.arrived.as_deref() == Some(capture.url.as_str())
+			&& !view.asked.is_empty()
+			&& view.asked != capture.url)
+			.then(|| view.asked.clone())
+	});
+	let url = capture.url.clone();
+	let urls: Vec<&str> = std::iter::once(url.as_str())
+		.chain(asked.as_deref())
+		.collect();
+	tracing::debug!(id, width = capture.width, height = capture.height, "browser still kept");
+	stills.remember(&urls, &profile, capture);
 }
 
 impl BrowserView {

@@ -906,6 +906,15 @@ impl Host {
 			.create(&self.win, url, rect.into(), store, proxy)
 	}
 
+	/// Readies `store` for a page about to load `url` (nothing for a
+	/// private store, whose pages each have their own) once a page loaded
+	/// the engine: WebKitGTK and the system's WPE WebKit look its host up,
+	/// ABKit's WPE WebKit connects to its server.
+	#[cfg(feature = "webview")]
+	pub fn warm_web(&mut self, store: crate::WebStore<'_>, url: &str) {
+		self.win.webviews.warm(store, url);
+	}
+
 	/// Erases every cookie, storage and cache entry of `store` (a private
 	/// one: nothing, its data goes with its page); once erased, this
 	/// window's web views keeping their data there reload. Before any page

@@ -282,6 +282,7 @@ impl WebViews {
 			#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 			WebIn::Menu(_) => return false,
 			WebIn::Still(still) => {
+				slot::keep_capture(doc.ui(), node, &still);
 				let size = [still.width, still.height];
 				let key = doc.ui().add_image(ImageData {
 					width:  still.width,
@@ -427,9 +428,10 @@ pub fn deliver(doc: &mut Lent<'_>, node: NodeId, event: WebEvent) -> bool {
 }
 
 /// After every frame of a headless session, where no page shows: answers
-/// every call the app queued with an error. Returns whether it answered
-/// any.
+/// every call the app queued with an error, and drops the servers it asked
+/// to ready ([`WebDocument::warm_web`]). Returns whether it answered any.
 fn answer_headless(doc: &mut Lent<'_>) -> bool {
+	drop(slot::take_warms(doc.ui()));
 	let Some(app) = app(doc) else {
 		return false;
 	};

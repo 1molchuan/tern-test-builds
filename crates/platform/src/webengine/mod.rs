@@ -175,6 +175,69 @@ impl KeptStore {
 	}
 }
 
+/// The origin of web address `url` as an address of its own
+/// (`scheme://host[:port]/`, scheme and host lowercase, without user
+/// information), what warming a server for it connects to; `None` for an
+/// address that is not `http` or `https`, or has no host.
+pub fn origin(url: &str) -> Option<String> {
+	let (scheme, rest) = url.trim().split_once("://")?;
+	let scheme = scheme.to_ascii_lowercase();
+	if scheme != "http" && scheme != "https" {
+		return None;
+	}
+	let authority = rest.split(['/', '?', '#']).next()?;
+	let host_port = authority
+		.rsplit_once('@')
+		.map_or(authority, |(_, after)| after);
+	if host_port.is_empty() || host_port.starts_with(':') {
+		return None;
+	}
+	Some(format!("{scheme}://{}/", host_port.to_ascii_lowercase()))
+}
+
+/// How long after warming an origin for a store ([`warm_due`]) it is not
+/// warmed again: engines keep an idle connection longer than this.
+const WARM_AGAIN: std::time::Duration = std::time::Duration::from_secs(10);
+
+thread_local! {
+	/// When each store and origin (`store\norigin`) was last warmed, on the
+	/// main thread.
+	static WARMED: RefCell<std::collections::HashMap<String, std::time::Instant>> =
+		RefCell::default();
+}
+
+/// Whether `origin` ([`origin`]) is due to be warmed for the store kept in
+/// `store` (its directory, or `ABHost` profile): not within [`WARM_AGAIN`].
+/// Returns true at most once per store and origin in that time (main
+/// thread).
+pub fn warm_due(store: &str, origin: &str) -> bool {
+	let now = std::time::Instant::now();
+	WARMED.with_borrow_mut(|warmed| {
+		warmed.retain(|_, at| now.duration_since(*at) < WARM_AGAIN);
+		let key = format!("{store}\n{origin}");
+		if warmed.contains_key(&key) {
+			return false;
+		}
+		warmed.insert(key, now);
+		true
+	})
+}
+
+/// The host name of web address `url` ([`origin`]), what a name lookup
+/// ahead of a page resolves; `None` for an address [`origin`] refuses and
+/// for an IP address, which needs none.
+pub fn origin_host(url: &str) -> Option<String> {
+	let origin = origin(url)?;
+	let authority = origin.split_once("://")?.1.trim_end_matches('/');
+	if authority.starts_with('[') {
+		return None;
+	}
+	let host = authority
+		.rsplit_once(':')
+		.map_or(authority, |(host, _)| host);
+	(host.parse::<std::net::Ipv4Addr>().is_err() && !host.is_empty()).then(|| host.to_owned())
+}
+
 /// A [`WebProxy`] a web view keeps, to make its page
 /// again elsewhere.
 #[cfg(any(target_os = "macos", windows))]
@@ -374,5 +437,33 @@ impl Web {
 			}
 		});
 		drop(self.page.take());
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{origin, origin_host};
+
+	#[test]
+	fn an_origin_keeps_scheme_host_and_port_only() {
+		assert_eq!(
+			origin("https://User:pw@Example.COM:8443/a/b?q#f").as_deref(),
+			Some("https://example.com:8443/")
+		);
+		assert_eq!(origin("HTTP://example.com").as_deref(), Some("http://example.com/"));
+		assert_eq!(origin("https://example.com?x").as_deref(), Some("https://example.com/"));
+		assert_eq!(origin("file:///tmp/a"), None);
+		assert_eq!(origin("about:blank"), None);
+		assert_eq!(origin("https:///path"), None);
+	}
+
+	#[test]
+	fn a_lookup_needs_a_host_name() {
+		assert_eq!(
+			origin_host("https://Docs.example.com:8443/x").as_deref(),
+			Some("docs.example.com")
+		);
+		assert_eq!(origin_host("http://127.0.0.1:8080/"), None);
+		assert_eq!(origin_host("http://[::1]:8080/"), None);
 	}
 }

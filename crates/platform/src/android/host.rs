@@ -883,6 +883,11 @@ impl Host {
 		WebViewId::next()
 	}
 
+	/// Nothing: Android's `WebView` offers apps no connecting to a server
+	/// ahead of a page.
+	#[cfg(feature = "webview")]
+	pub const fn warm_web(&mut self, _store: crate::WebStore<'_>, _url: &str) {}
+
 	/// No-op: no page keeps website data here ([`Self::create_webview`]).
 	#[cfg(feature = "webview")]
 	pub const fn clear_web_data(&mut self, _store: crate::WebStore<'_>) {}

@@ -398,6 +398,12 @@ impl Host {
 		webview::create(&self.shared, url, Rect64::from(rect))
 	}
 
+	/// Nothing: browsers keep a frame's connections apart from its
+	/// embedder's (partitioned by site), so the app's document cannot
+	/// connect ahead for a page it frames.
+	#[cfg(feature = "webview")]
+	pub const fn warm_web(&mut self, _store: crate::WebStore<'_>, _url: &str) {}
+
 	/// No-op: a page cannot erase other sites' data in the browser's store
 	/// ([`Self::create_webview`]), and apps offer no erasing of it there.
 	#[cfg(feature = "webview")]

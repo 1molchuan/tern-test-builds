@@ -1520,13 +1520,14 @@ impl<D: Doc> DocWindow<D> {
 	}
 
 	/// [`perf::Perf::turn`]; the launch turning interactive tells the host
-	/// (macOS installs the app icon then, off the first frame's path).
+	/// (macOS installs the app icon then, off the first frame's path; macOS
+	/// and Windows start the web views' host process a moment later).
 	fn turn(&mut self, host: &mut Host) {
 		if self.perf.turn() {
-			#[cfg(target_os = "macos")]
+			#[cfg(any(target_os = "macos", windows))]
 			host.launched();
 		}
-		#[cfg(not(target_os = "macos"))]
+		#[cfg(not(any(target_os = "macos", windows)))]
 		let _ = host;
 	}
 

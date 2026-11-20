@@ -404,6 +404,13 @@ define_class!(
 		fn did_fail(&self, web: &WKWebView, _navigation: Option<&WKNavigation>, error: &NSError) {
 			self.ivars().target.page_failed(web, error);
 		}
+
+		#[unsafe(method(webView:didFinishNavigation:))]
+		fn did_finish(&self, _web: &WKWebView, _navigation: Option<&WKNavigation>) {
+			// WebKit says nothing public of a navigation's first paint: its
+			// load finishing stands in.
+			self.ivars().target.report(WebViewEvent::Painted);
+		}
 	}
 
 	// SAFETY: the method signatures match `WKUIDelegate`.

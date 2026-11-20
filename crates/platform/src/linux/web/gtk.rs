@@ -123,6 +123,7 @@ api! {
 		fn webkit_web_context_new_with_website_data_manager(*mut c_void) -> *mut c_void;
 		fn webkit_web_context_new_ephemeral() -> *mut c_void;
 		fn webkit_web_context_get_website_data_manager(*mut c_void) -> *mut c_void;
+		fn webkit_web_context_prefetch_dns(*mut c_void, *const c_char);
 		fn webkit_web_view_new_with_context(*mut c_void) -> *mut c_void;
 		fn webkit_web_view_set_zoom_level(*mut c_void, f64);
 		fn webkit_settings_set_hardware_acceleration_policy(*mut c_void, c_uint);
@@ -708,6 +709,33 @@ impl Engine {
 		webkit::clear_data(&self.webkit, &self.glib, manager, DATA_ALL, then);
 	}
 
+	/// Readies the persistent store kept in `dir` ([`store_dir`]) for a page
+	/// about to load `url`: its context looks the host name up (WebKitGTK
+	/// connects to no server ahead of a page). Addresses that are not `http`
+	/// or `https`, and IP addresses, are ignored.
+	pub fn warm(&'static self, dir: &str, url: &str) {
+		let Some(origin) = crate::webengine::origin(url) else {
+			return;
+		};
+		let Some(host) = crate::webengine::origin_host(&origin) else {
+			return;
+		};
+		if !crate::webengine::warm_due(dir, &origin) {
+			return;
+		}
+		let context = match self.context(dir) {
+			Ok(context) => context,
+			Err(why) => {
+				tracing::debug!(error = %why, "cannot look a host up");
+				return;
+			},
+		};
+		let host = glib::c_string(&host);
+		tracing::debug!("web engine looking a host up");
+		// SAFETY: a live context and a NUL-terminated host name.
+		unsafe { (self.gtk.webkit_web_context_prefetch_dns)(context, host.as_ptr()) };
+	}
+
 	/// A page keeping its data in `store` (its persistent context, or an
 	/// ephemeral one of its own), loading through `proxy` when given (set
 	/// on that store), in its own offscreen window, shown (at 1 × 1 px
@@ -750,7 +778,7 @@ impl Engine {
 			raw
 		};
 		// SAFETY: a new view of this engine, whose reference is handed over.
-		let view = unsafe { View::new(&self.webkit, &self.glib, raw, report, true) };
+		let view = unsafe { View::new(&self.webkit, &self.glib, raw, report, true, None) };
 		let world = glib::c_string(SCRIPT_WORLD);
 		let manager = view.content_manager();
 		self.register_handler(manager, webkit::MEDIA_HANDLER, Some(world.as_c_str()));

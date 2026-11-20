@@ -751,6 +751,11 @@ impl Host {
 		self.webviews.create(&self.view, url, rect.into())
 	}
 
+	/// Nothing: `WKWebView` offers apps no connecting to a server ahead of
+	/// a page.
+	#[cfg(feature = "webview")]
+	pub const fn warm_web(&mut self, _store: crate::WebStore<'_>, _url: &str) {}
+
 	/// No-op: iOS keeps every page in the app's default website data store
 	/// ([`Self::create_webview`]), and apps offer no erasing of it there.
 	#[cfg(feature = "webview")]

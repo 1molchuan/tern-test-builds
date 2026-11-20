@@ -27,18 +27,17 @@
 //! the server), and inspecting a page points at the server when the app was
 //! started with it ([`inspector`]).
 
-#[cfg(target_os = "linux")]
 use std::{
-	cell::Cell,
-	path::Path,
-	process::{Command, Stdio},
-	rc::Rc,
-};
-use std::{
-	cell::RefCell,
+	cell::{Cell, RefCell},
 	collections::HashMap,
 	ffi::{CStr, c_char, c_int, c_uint, c_void},
 	path::PathBuf,
+	rc::Rc,
+};
+#[cfg(target_os = "linux")]
+use std::{
+	path::Path,
+	process::{Command, Stdio},
 };
 
 #[cfg(target_os = "linux")]
@@ -163,6 +162,16 @@ api! {
 		fn webkit_web_view_get_network_session(*mut c_void) -> *mut c_void;
 		fn webkit_network_session_get_cookie_manager(*mut c_void) -> *mut c_void;
 		fn webkit_network_session_allow_tls_certificate_for_host(*mut c_void, *mut c_void, *const c_char);
+		fn webkit_network_session_prefetch_dns(*mut c_void, *const c_char);
+	}
+}
+
+api! {
+	/// ABKit's connecting to a server ahead of a page (WPE WebKit builds of
+	/// its own; others have [`WebKitWpe::webkit_network_session_prefetch_dns`]
+	/// only).
+	struct WpePreconnect {
+		fn webkit_network_session_preconnect(*mut c_void, *const c_char);
 	}
 }
 
@@ -364,20 +373,22 @@ static CLIENT: Client = Client {
 /// WPE WebKit, loaded.
 pub struct Engine {
 	/// GLib.
-	glib:     Glib,
+	glib:       Glib,
 	/// The shared WebKit API.
-	webkit:   webkit::Api,
+	webkit:     webkit::Api,
 	/// The WPE-only WebKit functions.
-	wpe_kit:  WebKitWpe,
+	wpe_kit:    WebKitWpe,
 	/// `g_object_new`.
-	new:      ObjectNew,
+	new:        ObjectNew,
 	/// What pages draw into and take input through.
-	backend:  Backend,
+	backend:    Backend,
 	/// Network sessions of the persistent stores, by directory
 	/// ([`store_dir`]; kept for the process's life).
-	sessions: RefCell<HashMap<String, usize>>,
+	sessions:   RefCell<HashMap<String, usize>>,
 	/// Its network proxy settings, when it has them.
-	proxy:    Option<(webkit::ProxyApi, WpeProxy)>,
+	proxy:      Option<(webkit::ProxyApi, WpeProxy)>,
+	/// Its connecting ahead of a page, when it has it ([`Self::warm`]).
+	preconnect: Option<WpePreconnect>,
 }
 
 /// WPE WebKit's library, as the loader knows it.
@@ -530,7 +541,17 @@ impl Engine {
 			.and_then(|settings| Ok((settings, WpeProxy::load(lib)?)))
 			.inspect_err(|why| tracing::debug!(error = %why, "WPE WebKit proxies no page"))
 			.ok();
-		Ok(Self { glib, webkit, wpe_kit, new, backend, sessions: RefCell::default(), proxy })
+		let preconnect = WpePreconnect::load(lib).ok();
+		Ok(Self {
+			glib,
+			webkit,
+			wpe_kit,
+			new,
+			backend,
+			sessions: RefCell::default(),
+			proxy,
+			preconnect,
+		})
 	}
 
 	/// GLib.
@@ -679,6 +700,33 @@ impl Engine {
 		webkit::clear_data(&self.webkit, &self.glib, manager, DATA_ALL, then);
 	}
 
+	/// Readies the persistent store kept in `dir` ([`store_dir`]) for a page
+	/// about to load `url`: its session connects to the server (TCP, and TLS
+	/// for `https`) where this WPE WebKit can ([`WpePreconnect`]), else
+	/// looks the host name up. Addresses that are not `http` or `https`, and
+	/// IP addresses for the lookup, are ignored.
+	pub fn warm(&self, dir: &str, url: &str) {
+		let Some(origin) = super::origin(url) else {
+			return;
+		};
+		if !super::warm_due(dir, &origin) {
+			return;
+		}
+		if let Some(api) = &self.preconnect {
+			let origin = glib::c_string(&origin);
+			tracing::debug!("web engine preconnecting");
+			// SAFETY: a live session and a NUL-terminated address.
+			unsafe { (api.webkit_network_session_preconnect)(self.session(dir), origin.as_ptr()) };
+		} else if let Some(host) = super::origin_host(&origin) {
+			let host = glib::c_string(&host);
+			tracing::debug!("web engine looking a host up");
+			// SAFETY: a live session and a NUL-terminated host name.
+			unsafe {
+				(self.wpe_kit.webkit_network_session_prefetch_dns)(self.session(dir), host.as_ptr());
+			}
+		}
+	}
+
 	/// A page keeping its data in `store` (its persistent session, or an
 	/// ephemeral one of its own), loading through `proxy` when given (set
 	/// on that session).
@@ -689,6 +737,7 @@ impl Engine {
 		report: Report,
 		sink: Sink,
 	) -> Result<Page, String> {
+		let (report, sink, painting) = painted(report, sink);
 		let (raw, surface) = match &self.backend {
 			#[cfg(target_os = "linux")]
 			Backend::Fdo { wpe, fdo, legacy } => {
@@ -742,7 +791,7 @@ impl Engine {
 			},
 		};
 		// SAFETY: a new view of this engine, whose reference is handed over.
-		let view = unsafe { View::new(&self.webkit, &self.glib, raw, report, false) };
+		let view = unsafe { View::new(&self.webkit, &self.glib, raw, report, false, Some(painting)) };
 		#[cfg(target_os = "linux")]
 		if let Surface::Fdo(surface) = &surface {
 			// SAFETY: a live backend.
@@ -801,6 +850,30 @@ impl Engine {
 		}
 		Ok(raw)
 	}
+}
+
+/// `report` and `sink` with a flag the view sets as a navigation commits
+/// ([`View::new`]): the first frame `sink` shows after that is reported
+/// ([`WebViewEvent::Painted`](crate::WebViewEvent::Painted)).
+fn painted(report: Report, sink: Sink) -> (Report, Sink, Rc<Cell<bool>>) {
+	let report = Rc::new(report);
+	let painting = Rc::new(Cell::new(false));
+	let frame = {
+		let (report, painting, frame) = (Rc::clone(&report), Rc::clone(&painting), sink.frame);
+		Box::new(move |shown: super::engine::Frame<'_>| {
+			frame(shown);
+			if painting.replace(false) {
+				report(crate::WebViewEvent::Painted);
+			}
+		})
+	};
+	let sink = Sink {
+		frame,
+		gone: sink.gone,
+		#[cfg(target_os = "macos")]
+		screen: sink.screen,
+	};
+	(Box::new(move |event| report(event)), sink, painting)
 }
 
 /// What the backend's callbacks reach: the frame sink and the exportable.

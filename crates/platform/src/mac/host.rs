@@ -161,9 +161,12 @@ impl Host {
 
 	/// The window driver's launch turned interactive (its first frame
 	/// presented, input taken again): the app icon installs now
-	/// ([`super::dock::after_launch`]).
+	/// ([`super::dock::after_launch`]), and the web views' host process
+	/// starts a moment later ([`super::wpe::start_ahead`]).
 	pub fn launched(&mut self) {
 		super::dock::after_launch();
+		#[cfg(feature = "webview")]
+		super::wpe::start_ahead();
 	}
 
 	/// Current view size in points.
@@ -1181,6 +1184,16 @@ impl Host {
 			}
 		}
 		true
+	}
+
+	/// Readies `store` for a page about to load `url` (nothing for a
+	/// private store, whose pages each have their own): `ABHost` connects
+	/// to its server (TCP, and TLS for `https`), WPE WebKit in this process
+	/// connects or looks its host up. `WKWebView` offers apps no connecting
+	/// ahead of a page: nothing while it draws them.
+	#[cfg(feature = "webview")]
+	pub fn warm_web(&mut self, store: crate::WebStore<'_>, url: &str) {
+		wpe::Views::warm(store, url);
 	}
 
 	/// Erases every cookie, storage and cache entry of `store` (a private
