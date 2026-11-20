@@ -1,10 +1,12 @@
 # Background jobs on an iPhone (omp-sheets-09, "like the agent hub"): "Jobs" over "2 running · 2
-# recent" with Done; the list alone, grouped Running / Recent, each row a status glyph (a spinning
-# violet arc while running, a green check when done, a red cross when failed), its label (commands
-# in mono, one line), a mono meta line (kind · id · time) and a chevron. A tap on the bash job
-# pushes its page in the sheet: "‹ Jobs" back, "Job" over its id, the status pill and runtime,
-# the command, Directory / PID / Full output and the following output, with Cancel job as the
-# footer. Then the failed lint run's page (no Cancel), then back to the list, then no jobs at all.
+# recent" with Done; the list alone, each row a status glyph (a spinning violet arc while running,
+# a green check when done, a red cross when failed), its label (what the job is for, else its
+# command in mono, one line), a mono meta line (kind · id · time) and a chevron. A tap on the
+# benchmark pushes its page in the sheet: "‹ Jobs" back, "Job" over its id, the status pill and
+# runtime, what it is for over its caption, the command's shell visualization, Directory / PID as
+# rows, the Output | m0.log tabs on the log the command writes and its following tail, with Cancel
+# job as the footer. Then the failed lint run's page (no Cancel, its plain command, exit code and
+# output), then back to the list, then no jobs at all.
 size 390 844 3
 phone
 home-indicator 34
@@ -15,18 +17,18 @@ freeze-anims
 shot phone-omp-sheets-jobs
 thaw
 surface-play "goldens/fixtures/omp-panel-jobs.jsonl" from 1 until 2
-click [data-id$='/bash-19ad']
+click [data-id$='/bg_13']
 wait 600
 freeze-anims
 shot phone-omp-sheets-jobs-bash
 thaw
-surface-play "goldens/fixtures/omp-panel-jobs.jsonl" from 2 until 3
+surface-play "goldens/fixtures/omp-panel-jobs.jsonl" from 2 until 4
 wait 600
 freeze-anims
 shot phone-omp-sheets-jobs-failed
 thaw
 click .pp-lead
-surface-play "goldens/fixtures/omp-panel-jobs.jsonl" from 3 until 4
+surface-play "goldens/fixtures/omp-panel-jobs.jsonl" from 4 until 5
 wait 600
 freeze-anims
 shot phone-omp-sheets-jobs-empty

@@ -3755,8 +3755,11 @@
 }
 
 /* ---------- jobs: a master–detail split under the head, edge to edge like the palette's list |
-   preview — the job list (grouped Running / Recent, a type icon tinted by status) beside the
-   selected job on a faint tint past a hairline. It wraps into a stack when the card is too narrow
+   preview — the job tree (a type icon tinted by status) beside the selected job on a faint tint
+   past a hairline: its status line, what it is for, its command in a soft well (the shell
+   visualization of a traced command, its running step in view, else the plain code), one quiet
+   line of facts, and the output pane, with a tab per place the command writes (its own output, a
+   pipe, a redirected file) once it has more than one. It wraps into a stack when the card is too narrow
    for both (no container queries: flex-wrap, so a narrow split pane stacks as a narrow window
    does); the one hairline is the detail's own outer shadow, clipped by the split, so it reads as a
    divider on its left side by side and on its top once stacked. */
@@ -3834,16 +3837,35 @@
 			font-size: 12px;
 		}
 	}
-	/* what the job is: a task's work as the title, a process's command as a soft code well */
+	/* what the job is for, in its caller's words, over one quiet line on what the command does: a
+	   label for the command, not a headline. Two lines each at most: both carry their whole text
+	   as the tooltip (a title outside this block comes from an omp that sends none, and stays whole) */
+	.sf-col[data-role='omp.jobs.about'] {
+		gap: 3px;
+		> .sf-text {
+			display: -webkit-box;
+			-webkit-box-orient: vertical;
+			-webkit-line-clamp: 2;
+			overflow: hidden;
+		}
+	}
 	.sf-text[data-role='omp.jobs.title'] {
-		font: 550 16px/1.35 var(--sans);
-		letter-spacing: -0.016em;
+		font: 550 14.5px/1.4 var(--sans);
+		letter-spacing: -0.012em;
 		color: var(--t1);
 	}
-	.sf-code[data-role='omp.jobs.command'] {
+	.sf-text[data-role='omp.jobs.caption'] {
+		font-size: 12.5px;
+		line-height: 1.45;
+	}
+	/* the command in a soft code well: plain code, or the shell visualization, whose markers hang
+	   in the well's left padding as they do in a run box's */
+	:is(.sf-code, .sf-shell)[data-role='omp.jobs.command'] {
 		border-radius: 10px;
 		background: var(--code-bg);
 		box-shadow: inset 0 0 0 1px var(--l1);
+	}
+	.sf-code[data-role='omp.jobs.command'] {
 		font: 12.5px/1.6 var(--tv-font, var(--mono));
 		.sf-code-body {
 			padding: 8px 0;
@@ -3853,27 +3875,60 @@
 			letter-spacing: 0;
 		}
 	}
-	/* one key column for every row (each kv item is its own grid) */
-	.sf-kv[data-role='omp.jobs.facts'] {
-		row-gap: 6px;
-		font-size: 12.5px;
-		.sf-kv-item {
-			grid-template-columns: 92px minmax(0, 1fr);
-			column-gap: 16px;
+	.sf-shell[data-role='omp.jobs.command'] {
+		padding: 9px 12px 9px 20px;
+		> .sf-shell-more {
+			margin-top: 4px;
 		}
+	}
+	/* one quiet line: where it runs, what runs it, how it ended. An omp from before the facts were
+	   one line sends rows: those keep one key column (each kv item is its own grid) */
+	.sf-kv[data-role='omp.jobs.facts'] {
+		font-size: 12px;
 		.sf-kv-k {
 			color: var(--t3);
 		}
 		.sf-kv-v {
-			color: var(--t1);
+			color: var(--t2);
 		}
 		.sf-kv-v .sf-t-num {
 			color: inherit;
 		}
+		&.inline {
+			row-gap: 4px;
+			.sf-kv-item {
+				gap: 6px;
+			}
+			.sf-kv-sep {
+				padding: 0 10px;
+			}
+		}
+		&:not(.inline) {
+			row-gap: 6px;
+			font-size: 12.5px;
+			.sf-kv-item {
+				grid-template-columns: 92px minmax(0, 1fr);
+				column-gap: 16px;
+			}
+			.sf-kv-v {
+				color: var(--t1);
+			}
+		}
 	}
-	/* the output pane; with nothing yet, the same well holds one quiet centered line */
+	/* the output pane: its sources as tabs once the command writes somewhere besides its own
+	   output, what the shown one is, and its text; with nothing yet, the same well holds one
+	   quiet centered line */
 	.sf-col[data-role='omp.jobs.out'] {
 		gap: 8px;
+		> .sf-tabs {
+			max-width: 100%;
+		}
+	}
+	.sf-text[data-role='omp.jobs.stream'] {
+		color: var(--t3);
+		.sf-t-mono {
+			font-size: 11.5px;
+		}
 	}
 	.sf-text[data-role='omp.jobs.label'] {
 		font: 500 11.5px/16px var(--sans);

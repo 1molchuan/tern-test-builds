@@ -566,22 +566,43 @@ html.tn-phone .sf-overlay.ph[data-role='omp.overlay.jobs'] {
 	.sf-text[data-role='omp.jobs.title'] {
 		font: 600 19px/1.35 var(--sans);
 	}
-	.sf-code[data-role='omp.jobs.command'] {
+	.sf-col[data-role='omp.jobs.about'] > .sf-text[data-role='omp.jobs.title'] {
+		-webkit-line-clamp: 3;
+	}
+	.sf-text[data-role='omp.jobs.caption'] {
+		font-size: 15px;
+	}
+	:is(.sf-code, .sf-shell)[data-role='omp.jobs.command'] {
 		border-radius: 16px;
+	}
+	.sf-code[data-role='omp.jobs.command'] {
 		font-size: 14px;
 	}
+	/* the facts are rows here, each a tap-high line, also when omp asks for one line of them */
 	.sf-kv[data-role='omp.jobs.facts'] {
+		flex-direction: column;
+		flex-wrap: nowrap;
+		align-items: stretch;
 		row-gap: 0;
 		font-size: 15px;
 		.sf-kv-item {
+			display: grid;
 			grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+			column-gap: 14px;
 			align-items: center;
 			min-height: 48px;
 			box-shadow: inset 0 -1px 0 var(--l1);
 		}
+		.sf-kv-sep {
+			display: none;
+		}
 		.sf-kv-v {
+			color: var(--t1);
 			text-align: right;
 		}
+	}
+	.sf-text[data-role='omp.jobs.stream'] .sf-t-mono {
+		font-size: 13px;
 	}
 	.sf-text[data-role='omp.jobs.label'] {
 		font: 500 13px/18px var(--sans);
