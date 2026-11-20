@@ -218,6 +218,22 @@ impl Document {
 	/// reveal clamped by it aligns again against the range the commit
 	/// publishes ([`crate::anchor::target`]).
 	pub fn scroll_into_view(&mut self, node: NodeId, block: ScrollBlock) {
+		self.reveal_node(node, block, None);
+	}
+
+	/// [`Document::scroll_into_view`] moving only the scroll containers from
+	/// `node` up to `root`, `root` included; those around `root` stay put.
+	/// For content whose host scrolls it by moving it (a terminal's surface
+	/// blocks): an offset given to the clipping box the host moves it in
+	/// would shift it out of the host's sight, and that box's scroll
+	/// anchoring would then undo every move the host makes.
+	pub fn scroll_into_view_within(&mut self, node: NodeId, root: NodeId, block: ScrollBlock) {
+		self.reveal_node(node, block, Some(root));
+	}
+
+	/// Scrolls the containers around `node`, up to `root` when given, as
+	/// [`Document::scroll_into_view`] describes.
+	fn reveal_node(&mut self, node: NodeId, block: ScrollBlock, root: Option<NodeId>) {
 		if !self.contains(node) || !self.is_attached(node) {
 			return;
 		}
@@ -230,7 +246,9 @@ impl Document {
 		// moved yet).
 		let mut chosen: SmallVec<[(NodeId, [f32; 2]); 4]> = SmallVec::new();
 		let mut at = node;
-		while let Some(scroller) = layout::layout_parent(self, at) {
+		while Some(at) != root
+			&& let Some(scroller) = layout::layout_parent(self, at)
+		{
 			at = scroller;
 			if !programmatic_scroller(self, scroller) {
 				continue;

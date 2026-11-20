@@ -669,7 +669,8 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 
 /// The element drawing a find occurrence (its code line, list item or
 /// table row, else its chunk) and the occurrence's number within it,
-/// scrolled into view so it is laid out.
+/// scrolled into view inside `main` so it is laid out (the pane around
+/// `main` is the host's to scroll).
 pub(crate) fn reveal_hit<A: HasUi>(
 	cx: &mut Cx<'_, A>,
 	node: &Node,
@@ -696,7 +697,8 @@ pub(crate) fn reveal_hit<A: HasUi>(
 		.count();
 	// The nearest box around the target: a code line is an inline span.
 	if let Some(el) = view.source_element(cx.ui, local) {
-		cx.ui.scroll_into_view(el, ScrollBlock::Nearest);
+		cx.ui
+			.scroll_into_view_within(el, cx.st.regions[0], ScrollBlock::Nearest);
 	}
 	Some((target, nth.saturating_sub(skipped)))
 }

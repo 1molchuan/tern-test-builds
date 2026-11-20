@@ -559,6 +559,25 @@ fn reveal_item_scrolls_to_an_unmounted_item() {
 }
 
 #[test]
+fn reveal_item_within_leaves_the_scrollers_around_its_root() {
+	let (mut d, s, root) = scroller(".s{overflow:hidden}");
+	let c = d.create(Tag::Div);
+	d.append(root, c);
+	d.set_uniform_items(c, 100, 40.0);
+	d.flush();
+	assert!(
+		!d.reveal_item_within(c, 50, root, ScrollBlock::Start),
+		"no scroller inside the root: left to the host"
+	);
+	assert_eq!(d.node(s).scroll[1], 0.0, "nothing moves");
+	assert!(d.reveal_item_within(c, 50, s, ScrollBlock::Start), "the root scrolls itself");
+	assert_eq!(d.node(s).scroll[1], 2000.0);
+	d.scroll_to(s, 0.0, 0.0, ScrollBehavior::Instant);
+	d.reveal_item(c, 50, ScrollBlock::Start);
+	assert_eq!(d.node(s).scroll[1], 2000.0, "unbounded, the box around the root moves");
+}
+
+#[test]
 fn absolute_children_use_the_virtual_containers_final_size() {
 	for display in ["block", "flex", "grid"] {
 		for (height, expected) in [("auto", 4000.0), ("300px", 300.0)] {

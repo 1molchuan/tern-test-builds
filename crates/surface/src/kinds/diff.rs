@@ -898,7 +898,8 @@ fn draw<A: 'static>(ui: &mut Ui<A>, s: &mut DiffState, dom: Dom, split: bool) {
 }
 
 /// The lazy row group drawing find occurrence `nth` of `query` and the
-/// occurrence's number within it, scrolled into view so it is laid out:
+/// occurrence's number within it, scrolled into view inside `main` (the
+/// pane around it is the host's to scroll) so it is laid out:
 /// counted in each group's drawn text as the find counts them in the
 /// block's, the last occurrence when the text holds fewer. `None` for a diff
 /// drawn ungrouped (or holding no occurrence).
@@ -927,7 +928,8 @@ pub(crate) fn reveal_hit<A: HasUi>(
 		before += n;
 	}
 	let (group, nth) = target.or(last)?;
-	cx.ui.scroll_into_view(group, ScrollBlock::Nearest);
+	cx.ui
+		.scroll_into_view_within(group, cx.st.regions[0], ScrollBlock::Nearest);
 	Some((group, nth))
 }
 

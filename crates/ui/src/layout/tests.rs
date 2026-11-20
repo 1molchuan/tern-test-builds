@@ -1810,6 +1810,31 @@ fn scroll_into_view_lays_out_a_skipped_ancestor() {
 	assert!(top.abs() < 1.0, "scrolled to the item: {top}");
 }
 
+/// A terminal's blocks layer: a clipping box whose content its host moves.
+#[test]
+fn scroll_into_view_within_leaves_the_scrollers_around_its_root() {
+	let mut d = doc(
+		".clip{position:relative;overflow:hidden;height:200px}.root{position:absolute;top:0;left:0;\
+		 right:0}.inner{overflow:auto;height:100px}.tall{height:1000px}",
+	);
+	let body = d.body();
+	let clip = el(&mut d, body, Tag::Div, "clip");
+	let root = el(&mut d, clip, Tag::Div, "root");
+	let inner = el(&mut d, root, Tag::Div, "inner");
+	el(&mut d, inner, Tag::Div, "tall");
+	let deep = el(&mut d, inner, Tag::Div, "tall");
+	el(&mut d, root, Tag::Div, "tall");
+	let below = el(&mut d, root, Tag::Div, "tall");
+	d.flush();
+	d.scroll_into_view_within(deep, root, crate::ScrollBlock::Start);
+	assert_eq!(d.node(inner).scroll[1], 1000.0, "a scroller inside the root moves");
+	assert_eq!(d.node(clip).scroll[1], 0.0, "the box around the root stays");
+	d.scroll_into_view_within(below, root, crate::ScrollBlock::Nearest);
+	assert_eq!(d.node(clip).scroll[1], 0.0, "nothing inside the root scrolls to it");
+	d.scroll_into_view(below, crate::ScrollBlock::Nearest);
+	assert_eq!(d.node(clip).scroll[1], 1100.0, "unbounded, the box around the root moves");
+}
+
 #[test]
 fn revealed_contents_paint_and_hit_test_again() {
 	let (mut d, s, _, children) = skippable_list(100, "");

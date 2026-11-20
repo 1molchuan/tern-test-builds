@@ -902,7 +902,7 @@ impl Views {
 				&& r.serial > m.reveal
 			{
 				m.reveal = r.serial;
-				reveals.push((m.key, r.id.clone(), r.at));
+				reveals.push((m.key, r.id.clone(), None, r.at));
 			}
 			if seq > m.seq {
 				m.seq = seq;
@@ -950,7 +950,7 @@ impl Views {
 					// A transcript's crashed page leaves the keys at the prompt.
 					Output::Crashed if m.cover => asks.push(Ask::Crashed { pane }),
 					Output::Crashed => {},
-					Output::Reveal { id, at } => reveals.push((m.key, id, at)),
+					Output::Reveal { id, span, at } => reveals.push((m.key, id, span, at)),
 					Output::Copy { text, node } => {
 						// It shows where it came from, as a copied selection does.
 						if let Some(rect) = node.and_then(|id| m.view.rect(ui, &id)) {
@@ -1050,8 +1050,8 @@ impl Views {
 				self.heard.push_back(event);
 			}
 		}
-		for (key, id, at) in reveals {
-			self.reveal(ui, grid, term, key, &id, match at {
+		for (key, id, span, at) in reveals {
+			self.reveal(ui, grid, term, key, &id, span, match at {
 				RevealAt::Start => Align::Start,
 				RevealAt::End => Align::End,
 				RevealAt::Nearest => Align::Nearest,
@@ -1059,8 +1059,9 @@ impl Views {
 		}
 	}
 
-	/// Scrolls the pane so node `id` of surface `key` shows, placed by
-	/// `align`; nothing while the node is not mounted (virtualized away).
+	/// Scrolls the pane so node `id` of surface `key` shows, or the part
+	/// `span` (top, height down its box) of it, placed by `align`; nothing
+	/// while the node is not mounted (virtualized away).
 	fn reveal(
 		&self,
 		ui: &mut Ui<Tern>,
@@ -1068,11 +1069,13 @@ impl Views {
 		term: &mut Terminal,
 		key: SurfaceId,
 		id: &str,
+		span: Option<(f32, f32)>,
 		align: Align,
 	) {
 		let Some((top, h)) = self.offset(ui, term, key, id) else {
 			return;
 		};
+		let (top, h) = span.map_or((top, h), |(at, h)| (top + at, h));
 		grid.reveal(ui, term, Target::Block { key, top, h }, align);
 	}
 

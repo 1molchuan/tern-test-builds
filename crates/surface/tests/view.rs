@@ -6416,6 +6416,44 @@ fn a_new_selection_scrolls_a_table_in_sight_and_leaves_one_out_of_sight_alone() 
 }
 
 #[test]
+fn a_new_selection_in_an_inline_table_asks_the_host_to_scroll_to_its_row() {
+	// An inline surface's pane is the host's to scroll: a view moving the
+	// box around `main` hides its content from the host's own scrolling.
+	let mut pane = Pane::new();
+	let rows: Vec<Value> = (0..300)
+		.map(|i| json!({"id": format!("r{i}"), "cells": {"n": format!("row {i}")}}))
+		.collect();
+	pane.main(&[json!({"id": "t", "k": "table", "p": {
+		"selectable": true, "cols": [{"id": "n", "head": "Name"}], "rows": rows,
+	}})]);
+	pane.clip(300.0);
+	pane.sync();
+	pane.view.take();
+	pane.frame(json!([["set", "t", {"selected": "r250"}]]));
+	pane.sync();
+	assert_eq!(pane.scroll_top(), 0.0, "the host's scroller left alone");
+	let span = pane
+		.view
+		.take()
+		.into_iter()
+		.find_map(|out| match out {
+			Output::Reveal { id, span, .. } if id == "t" => span,
+			_ => None,
+		})
+		.expect("the host asked to show the row");
+	let surface = pane.screen.surfaces().iter().next().expect("a surface");
+	let (top, _) = pane
+		.view
+		.offset(&mut pane.app.ui, surface, "t")
+		.expect("the table");
+	pane.scroll_to(top + span.0 - 100.0);
+	pane.sync();
+	let row = table_row(&pane, "r250").expect("mounted where the host scrolled");
+	let y = pane.app.ui.offset_in(row, pane.host)[1] - pane.scroll_top();
+	assert!((y - 100.0).abs() < 1.0, "the row lands where the span said: {y}");
+}
+
+#[test]
 fn table_rows_select_activate_and_act_naming_the_row() {
 	let mut pane = Pane::new();
 	pane.main(&[interactive_table(None)]);
@@ -7553,7 +7591,7 @@ mod find {
 	}
 
 	#[test]
-	fn a_match_in_a_table_row_out_of_sight_is_scrolled_to_and_marked_in_its_row() {
+	fn a_match_in_a_table_row_out_of_sight_is_placed_for_the_host_and_marked_in_its_row() {
 		let mut pane = Pane::new();
 		let rows: Vec<Value> = (0..300)
 			.map(|i| {
@@ -7591,10 +7629,16 @@ mod find {
 		pane
 			.view
 			.set_hit(&mut pane.app.ui, Some(hit("t", "needle", 0)));
+		pane.sync();
+		// The pane around `main` is the host's to scroll: a view moving it
+		// hides its content from the host's own scrolling.
+		assert_eq!(pane.scroll_top(), 0.0, "the host's scroller left alone");
+		let (top, _) = pane.view.hit_offset().expect("where the row will be");
+		assert!(top > 300.0, "out of the host's sight: {top}");
+		pane.scroll_to(top - 100.0);
 		for _ in 0..3 {
 			pane.sync();
 		}
-		assert!(pane.scroll_top() > 0.0, "the row scrolled into sight");
 		let marks = marks(&mut pane);
 		assert_eq!(marks.len(), 1, "{marks:?}");
 		assert!(text_at(&pane, marks[0]).starts_with("needle.rs"));

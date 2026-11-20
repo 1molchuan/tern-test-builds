@@ -116,7 +116,7 @@ use stencil_kit::{
 		visible_columns,
 	},
 };
-use stencil_term::{Kind, Node};
+use stencil_term::{Kind, Node, RevealAt};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	EventKind, HasUi, InlineStyle, NodeId, PointerButton, ScrollBlock, Tag, Ui,
@@ -1833,10 +1833,11 @@ fn tree_find_rows<'a>(
 
 /// The drawn row of data node `node` (a `kv`, `table` or `tree`) holding
 /// find occurrence `nth` of `query`, counted as [`find_text`] counts them,
-/// and the occurrence's number within it, scrolled into view; `Err` with
-/// where the row will be (viewport px) while it is not mounted, its
-/// container scrolled to bring it in. `None` when every row is drawn (an
-/// inline `kv`) or no row holds the occurrence.
+/// and the occurrence's number within it, scrolled into view inside `main`
+/// (the pane around it is the host's to scroll); `Err` with where the row
+/// will be (viewport px) while it is not mounted, its container scrolled to
+/// bring it in when it scrolls inside `main`. `None` when every row is
+/// drawn (an inline `kv`) or no row holds the occurrence.
 pub(crate) fn reveal_hit<A: HasUi>(
 	cx: &mut Cx<'_, A>,
 	node: &Node,
@@ -1866,11 +1867,14 @@ pub(crate) fn reveal_hit<A: HasUi>(
 		},
 		_ => return None,
 	};
+	let main = cx.st.regions[0];
 	if let Some(el) = cx.ui.item_element(container, index) {
-		cx.ui.scroll_into_view(el, ScrollBlock::Nearest);
+		cx.ui
+			.scroll_into_view_within(el, main, ScrollBlock::Nearest);
 		return Some(Ok((el, nth)));
 	}
-	cx.ui.reveal_item(container, index, ScrollBlock::Nearest);
+	cx.ui
+		.reveal_item_within(container, index, main, ScrollBlock::Nearest);
 	let top = cx.ui.item_top(container, index);
 	let h = if index + 1 < cx.ui.items_len(container) {
 		cx.ui.item_top(container, index + 1) - top
@@ -2093,21 +2097,31 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			cell.cut = cut;
 		}
 	}
-	// A newly selected row comes into view (the nearest scroller moves), but
-	// only while the table shows: a selection set from elsewhere (a control
-	// in another panel) leaves a table scrolled out of sight alone instead of
-	// pulling the pane back to it.
+	// A newly selected row comes into view, but only while the table shows: a
+	// selection set from elsewhere (a control in another panel) leaves a
+	// table scrolled out of sight alone instead of pulling the pane back to
+	// it. A scroller inside `main` moves (a screen surface's `main`); the
+	// pane around it is the host's, asked to scroll to the row.
+	let main = cx.st.regions[0];
 	if std::mem::take(&mut s.reveal)
 		&& let (Some(body), Some(sel)) = (s.body, s.selected.as_deref())
-		&& in_sight(ui, el, cx.st.regions[0])
+		&& in_sight(ui, el, main)
 	{
 		let raw = Props(node.props()).arr("rows");
 		let at = s
 			.indices
 			.iter()
 			.position(|&i| raw[i].get("id").and_then(Value::as_str) == Some(sel));
-		if let Some(at) = at {
-			ui.reveal_item(body, at, ScrollBlock::Nearest);
+		if let Some(at) = at
+			&& !ui.reveal_item_within(body, at, main, ScrollBlock::Nearest)
+		{
+			let top = ui.offset_in(body, el)[1] + ui.item_top(body, at);
+			let h = ui.item_extent(body, at).px.max(1.0);
+			cx.st.out.push(Output::Reveal {
+				id:   node.id().to_owned(),
+				span: Some((top, h)),
+				at:   RevealAt::Nearest,
+			});
 		}
 	}
 }

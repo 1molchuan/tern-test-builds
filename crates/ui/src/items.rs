@@ -1115,25 +1115,56 @@ impl Document {
 	/// `scroll-behavior`; the next flush mounts it. Nothing for an unknown
 	/// container or item.
 	pub fn reveal_item(&mut self, container: NodeId, index: usize, block: ScrollBlock) {
+		self.reveal_item_in(container, index, block, None);
+	}
+
+	/// [`Document::reveal_item`] when `container`'s nearest scroll container
+	/// is `root` or inside it, the scrollers around `root` being its host's
+	/// ([`Document::scroll_into_view_within`]). False, moving nothing, when
+	/// no scroll container lies between `container` and `root` (or the item
+	/// is unknown): the host brings the item into view.
+	pub fn reveal_item_within(
+		&mut self,
+		container: NodeId,
+		index: usize,
+		root: NodeId,
+		block: ScrollBlock,
+	) -> bool {
+		self.reveal_item_in(container, index, block, Some(root))
+	}
+
+	/// Reveals item `index` as [`Document::reveal_item`] does, with a
+	/// scroller up to `root` when given; whether a scroller took it.
+	fn reveal_item_in(
+		&mut self,
+		container: NodeId,
+		index: usize,
+		block: ScrollBlock,
+		root: Option<NodeId>,
+	) -> bool {
 		self.flush();
 		let Some(v) = self.virtuals.get(&container) else {
-			return;
+			return false;
 		};
 		if index >= v.model.len() {
-			return;
+			return false;
 		}
 		let (axis, top) = (v.axis, v.model.top(index));
 		let end = top + v.model.extent(index);
 		let scroller = if input::programmatic_scroller(self, container) {
 			Some(container)
+		} else if Some(container) == root {
+			None
 		} else {
 			std::iter::successors(layout::layout_parent(self, container), |&n| {
-				layout::layout_parent(self, n)
+				(Some(n) != root)
+					.then(|| layout::layout_parent(self, n))
+					.flatten()
 			})
 			.find(|&n| input::programmatic_scroller(self, n))
 		};
 		let Some(scroller) = scroller else {
-			return;
+			return false;
 		};
 		let n = &self.nodes[scroller];
 		let border = n.layout.border;
@@ -1164,6 +1195,7 @@ impl Document {
 			[to, current[1]]
 		};
 		self.scroll_to(scroller, x, y, ScrollBehavior::Auto);
+		true
 	}
 
 	/// Where item `index` starts in its model, in px from `container`'s

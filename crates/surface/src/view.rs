@@ -574,12 +574,17 @@ pub enum Output {
 		/// Viewport y (CSS px).
 		y: f32,
 	},
-	/// Scroll the pane so node `id` shows ([`View::rect`]).
+	/// Scroll the pane so node `id` shows ([`View::offset`]), or the part
+	/// `span` of it.
 	Reveal {
 		/// The node.
-		id: String,
+		id:   String,
+		/// The part to show, `(top, height)` px down the node's box (a row
+		/// of a table drawing only the rows near the viewport); `None`: all
+		/// of it.
+		span: Option<(f32, f32)>,
 		/// Where it should land.
-		at: RevealAt,
+		at:   RevealAt,
 	},
 	/// Show an image large (the `zoom` action, a click on an `image`): `images`
 	/// are it and the images beside it (an attachment row), in order, the
@@ -6809,7 +6814,7 @@ fn reveal<A: HasUi>(cx: &mut Cx<'_, A>) {
 	}
 	cx.st
 		.out
-		.push(Output::Reveal { id: r.id.clone(), at: r.at });
+		.push(Output::Reveal { id: r.id.clone(), span: None, at: r.at });
 }
 
 /// Brings the node the focus moved to into view, after the fits so heights
