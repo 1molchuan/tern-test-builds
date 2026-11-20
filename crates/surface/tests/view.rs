@@ -332,6 +332,50 @@ fn consecutive_thoughts_read_as_one_disclosure() {
 }
 
 #[test]
+fn a_hovered_thought_copies_its_text_without_its_head() {
+	for expand in [false, true] {
+		let mut pane = Pane::new();
+		pane.still = true;
+		pane.thoughts = expand;
+		pane.frame(two_thoughts("omp.thinking"));
+		pane.sync();
+		let lead = pane.el("a.k0").expect("thought drawn");
+		let copy = pane.child(lead, "sf-thought-copy");
+		let r = pane.app.ui.rect(copy);
+		let at = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		pane.move_to(at);
+		pane.sync();
+		pane.press(at, 1);
+		pane.release(at);
+		pane.sync();
+		let out = pane.view.take();
+		assert_eq!(
+			out,
+			[Output::Copy { text: "Update the todo list.".into(), node: Some("a.k0".into()) }],
+			"expand {expand}: the click copies the body alone and folds nothing"
+		);
+		let body = pane.el("a.k0/body").expect("body drawn");
+		let text = pane.app.ui.rect(body);
+		assert!(
+			!expand || text.x + text.w <= r.x + 0.5,
+			"the thought's first line keeps clear of the button: {text:?} vs {r:?}"
+		);
+	}
+	let mut pane = Pane::new();
+	pane.phone = true;
+	pane.frame(two_thoughts("omp.thinking"));
+	pane.sync();
+	let lead = pane.el("a.k0").expect("thought drawn");
+	let ui = &pane.app.ui;
+	assert!(
+		!ui.children(lead)
+			.iter()
+			.any(|&c| ui.has_class(c, "sf-thought-copy")),
+		"a phone copies through the long-press menu"
+	);
+}
+
+#[test]
 fn a_thought_chain_scrolled_back_into_the_window_still_reads_as_one() {
 	let mut pane = Pane::new();
 	let mut ops = two_thoughts("omp.thinking");

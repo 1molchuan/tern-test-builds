@@ -362,6 +362,73 @@
 	margin-top: 0;
 }
 
+/* a thought's Copy (crate::thoughts::copy_button): the turn footer's 24px button over the
+   thought's top-right corner, on its head's line or its first, folded or not. It fades in while
+   the thought is hovered and lingers half a second after, as the footers do, taking the pointer
+   only while it shows; the body keeps clear of it where no head holds that line (*Expand
+   thoughts*, a chain's followers). `.sf-region` outranks the chat sheets' body insets. */
+.sf-section[data-chat-part='thought'] {
+	position: relative;
+}
+.sf-region .sf-section[data-chat-part='thought']:has(> .sf-thought-copy) > .sf-section-body {
+	padding-right: 28px;
+}
+.sf-section > .sf-thought-copy {
+	position: absolute;
+	top: 0;
+	right: 0;
+	z-index: 1;
+	display: grid;
+	place-items: center;
+	box-sizing: border-box;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border: 0;
+	border-radius: 7px;
+	background: none;
+	color: var(--t3);
+	opacity: 0;
+	pointer-events: none;
+	/* the way out: a plain fade, half the arrival, after the linger */
+	transition: opacity 0.1s var(--ease) 0.5s;
+	& .ico {
+		width: 14px;
+		height: 14px;
+	}
+	&:focus-visible {
+		outline: none;
+		color: var(--t1);
+		box-shadow:
+			inset 0 0 0 1px var(--accent),
+			0 0 0 3px rgb(from var(--accent) r g b/18%);
+	}
+}
+.sf-section[data-chat-part='thought']:hover > .sf-thought-copy,
+.sf-section > .sf-thought-copy:focus-visible {
+	opacity: 1;
+	pointer-events: auto;
+	transition:
+		opacity 0.18s var(--out),
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
+}
+/* the plate under the pointer; a press darkens it and dips the button */
+.sf-section[data-chat-part='thought']:hover > .sf-thought-copy:hover {
+	background-color: var(--l1);
+	color: var(--t1);
+	transition:
+		background-color 0s,
+		color 0s,
+		transform 0.3s var(--out);
+}
+.sf-section[data-chat-part='thought']:hover > .sf-thought-copy:active {
+	background-color: var(--l2);
+	transform: scale(0.97);
+	transition: transform 0.1s var(--out);
+}
+
 /* ---------- idle recap: a thought's face (italic, thinkingText) behind a history icon */
 .sf-row[data-role='omp.recap'] {
 	gap: 8px;

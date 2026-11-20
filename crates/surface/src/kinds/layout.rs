@@ -19,7 +19,8 @@
 //!   file inside a multi-file edit) that keep a card's status, collapse and
 //!   preview.
 //! - `section`: `div.sf-section > div.sf-section-head(chevron, head) +
-//!   div.sf-section-body`.
+//!   div.sf-section-body`, and a thought's `button.sf-thought-copy` off the
+//!   phone ([`crate::thoughts::copy_button`]).
 //! - `rule`: `div.sf-rule[.bare][.v-note[.framed]|.v-pin]` (`role=separator`,
 //!   `group` with an `end` child): `line` puts `span.sf-rule-label >
 //!   [svg.sf-rule-ic, label, span.sf-rule-time]` between two hairlines; `note`
@@ -281,6 +282,9 @@ fn fold<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 	let card = node.kind() == Kind::Card;
 	if pass.first {
 		build(cx, node.id(), m, card);
+		if !card && view::is_thought(node) && !cx.env.phone {
+			crate::thoughts::copy_button(cx, node.id(), m.el);
+		}
 	}
 	let p = Props(node.props());
 	let child = |prop: &str| match p.get(prop) {

@@ -23,19 +23,23 @@
 //! Under Tern's "Expand thoughts" ([`crate::Env::expand_thoughts`]) no
 //! thought folds, so every chain stays open: its messages sit against one
 //! another and its heads hide.
+//!
+//! Off the phone, every thought has a Copy ([`copy_button`]) over its
+//! top-right corner, shown while the thought is hovered, folded or not.
 
 use stencil_hash::HashSet;
 use stencil_term::{
 	Document, Kind, Node,
 	surface::part::{self, Chat},
 };
-use stencil_ui::{HasUi, NodeId, Tag, Ui};
+use stencil_tern_icons::Icon;
+use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui};
 
 use crate::{
 	clock::{self, Format},
-	kinds::layout,
+	kinds::{chips, layout},
 	props::Props,
-	view::{Cx, State},
+	view::{self, Cx, State},
 };
 
 /// A chain drawn, keyed in [`State::thoughts`] by its lead section's id.
@@ -283,6 +287,40 @@ fn close(doc: &Document, out: &mut Vec<(String, Chain)>, cur: &mut Vec<(&str, &s
 		sum: None,
 	};
 	out.push(((*lead).to_owned(), chain));
+}
+
+/// Puts thought `id`'s Copy into `el`, the thought's section.
+///
+/// `button.sf-thought-copy` sits beside the head and body, so neither
+/// folding nor *Expand thoughts* hides it (`omp-transcript.css` shows it on
+/// hover). A click copies [`text`].
+pub fn copy_button<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId) {
+	let ui = &mut *cx.ui;
+	let copy = ui.create(Tag::Button);
+	ui.add_class(copy, "sf-thought-copy");
+	ui.set_attr(copy, "title", "Copy thought");
+	ui.set_attr(copy, "aria-label", "Copy thought");
+	chips::append_icon(ui, copy, Icon::Copy);
+	ui.append(el, copy);
+	let key = id.to_owned();
+	cx.on(copy, EventKind::Click, move |st: &mut State, _, ev| {
+		ev.stop();
+		st.copy_thought(&key);
+	});
+}
+
+/// Thought `node`'s text: its children's [`view::copy_text`] (a body's
+/// Markdown source) a blank line apart, without the `head` child ("Thought
+/// for 3s").
+pub(crate) fn text(doc: &Document, node: &Node) -> String {
+	let head = Props(node.props()).str("head");
+	let parts: Vec<String> = doc
+		.children(node)
+		.filter(|kid| Some(kid.id()) != head)
+		.map(|kid| view::copy_text(doc, kid))
+		.filter(|text| !text.is_empty())
+		.collect();
+	parts.join("\n\n")
 }
 
 /// "Thought for 3s" as omp words a single thought (whole seconds, at least

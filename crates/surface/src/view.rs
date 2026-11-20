@@ -1127,6 +1127,8 @@ enum Do {
 	Action(String),
 	/// Reports a control the user flipped ([`kinds::el::changed`]).
 	Flip,
+	/// Copies a thought's text ([`crate::thoughts::text`]): its Copy button.
+	CopyThought,
 }
 
 /// A node's `actions` prop.
@@ -1993,6 +1995,18 @@ impl State {
 			id:   id.to_owned(),
 			item: None,
 			what: Do::Flip,
+			mods: Modifiers::default(),
+		});
+		self.dirty = true;
+	}
+
+	/// Queues copying thought `id`'s text for the next sync, which has the
+	/// document ([`crate::thoughts::copy_button`]).
+	pub(crate) fn copy_thought(&mut self, id: &str) {
+		self.acts.push(Act {
+			id:   id.to_owned(),
+			item: None,
+			what: Do::CopyThought,
 			mods: Modifiers::default(),
 		});
 		self.dirty = true;
@@ -4134,6 +4148,13 @@ fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 		let act = match what {
 			Do::Flip => {
 				kinds::el::changed(cx, node);
+				continue;
+			},
+			Do::CopyThought => {
+				let text = crate::thoughts::text(cx.doc(), node);
+				if !text.is_empty() {
+					cx.st.out.push(Output::Copy { text, node: Some(id) });
+				}
 				continue;
 			},
 			Do::Action(act) => act,

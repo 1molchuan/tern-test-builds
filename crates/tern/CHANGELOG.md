@@ -23,6 +23,10 @@ versions (`src/changelog.rs`).
 - **Instant pages**: a page you've opened before shows at once while it loads, and one you closed in the last 3 minutes comes back without reloading
 - Resting the pointer on a link or typing an address starts connecting to the site, so its page loads sooner
 
+#### omp & agent chats
+
+- Hovering a thought shows a Copy button in its corner that copies the thought's text, folded or not
+
 #### Plugins
 
 - Installing a plugin from git shows the commit it installed and keeps a record of the repository and commit in the plugin's folder
