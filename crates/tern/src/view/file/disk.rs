@@ -64,7 +64,7 @@ pub(super) fn sync(app: &mut Tern) {
 	}
 	for (id, head) in heads {
 		if let Some(view) = app.stage.file_mut(id) {
-			view.set_merge_head(Some(head));
+			view.set_merge_head(&mut app.ui, Some(head));
 		}
 	}
 	for id in want {

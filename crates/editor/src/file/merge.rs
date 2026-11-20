@@ -287,7 +287,7 @@ pub(super) struct MergeView {
 	/// The conflicts resolved here.
 	resolved:  Vec<Resolved>,
 	/// The cards, by conflict.
-	cards:     Vec<NodeId>,
+	cards:     Vec<Card>,
 	/// The conflict the steppers stand on.
 	at:        usize,
 	/// A card folding: the line its kept text starts at and the card's
@@ -295,6 +295,19 @@ pub(super) struct MergeView {
 	fold:      Option<(usize, f32)>,
 	/// What `HEAD` is called (`main`), when the host knows.
 	head:      Option<String>,
+}
+
+/// The retained controls for one unresolved conflict.
+struct Card {
+	root:       NodeId,
+	/// The Ours label if it names `HEAD` rather than an explicit side.
+	head_label: Option<NodeId>,
+}
+
+/// Names the Ours side, even for a marker without a label.
+fn ours_label(name: &str) -> String {
+	let name = if name.is_empty() { "ours" } else { name };
+	format!("Ours ({name})")
 }
 
 impl MergeView {
@@ -449,17 +462,13 @@ impl MergeView {
 		i: usize,
 		ordinal: usize,
 		total: usize,
-	) -> NodeId {
+	) -> Card {
 		let c = &self.conflicts[i];
-		let ours_name = if c.ours_label == "HEAD" {
-			self.head.clone().unwrap_or_else(|| c.ours_label.clone())
+		let uses_head = c.ours_label == "HEAD";
+		let ours_name = if uses_head {
+			self.head.as_deref().unwrap_or("HEAD")
 		} else {
-			c.ours_label.clone()
-		};
-		let ours_name = if ours_name.is_empty() {
-			String::from("ours")
-		} else {
-			ours_name
+			&c.ours_label
 		};
 		let theirs_name = if c.theirs_label.is_empty() {
 			String::from("theirs")
@@ -479,7 +488,7 @@ impl MergeView {
 			<div class="ed-mg-card" role="group" aria-label={head.clone()}>
 				<div class="ed-mg-head">{head}</div>
 				<div class="ed-mg-side ours">
-					<div class="ed-mg-label">{format!("Ours ({ours_name})")}</div>
+					<div ref=ours_label_node class="ed-mg-label">{ours_label(ours_name)}</div>
 					<div ref=ours class="ed-mg-code"/>
 				</div>
 				<div class="ed-mg-side theirs">
@@ -507,7 +516,7 @@ impl MergeView {
 				ui!(ui, side => <div class="ed-mg-none">"(nothing)"</div>);
 			}
 		}
-		r.root
+		Card { root: r.root, head_label: uses_head.then_some(r.ours_label_node) }
 	}
 
 	/// The pill: what is left, the steppers, and Stage Resolved lit once
@@ -604,13 +613,17 @@ impl FileView {
 			.map(|m| (m.conflicts.len(), m.resolved.len()))
 	}
 
-	/// What `HEAD` is called in the conflict cards (`Ours (main)`), when
-	/// the host knows the branch.
-	pub fn set_merge_head(&mut self, head: Option<String>) {
+	/// Names `HEAD` in the conflict cards without replacing their controls.
+	pub fn set_merge_head<A: 'static>(&mut self, ui: &mut Ui<A>, head: Option<String>) {
 		if let Some(view) = self.merge.as_mut() {
+			let name = head.as_deref().unwrap_or("HEAD");
+			if view.head.as_deref().unwrap_or("HEAD") != name {
+				let label = ours_label(name);
+				for node in view.cards.iter().filter_map(|card| card.head_label) {
+					ui.set_text(node, &label);
+				}
+			}
 			view.head.clone_from(&head);
-			// The cards name it at the next show.
-			view.version = u64::MAX;
 		}
 		self.merge_head = head;
 	}
@@ -659,7 +672,7 @@ fn choose<A: EditorHost>(app: &mut A, id: u64, i: usize, choice: Choice) {
 	view
 		.resolved
 		.push(Resolved { lines: start..start + kept, text, how: choice });
-	let height = view.cards.get(i).map(|&card| e.ui.rect(card).h);
+	let height = view.cards.get(i).map(|card| e.ui.rect(card.root).h);
 	view.fold = height.map(|h| (start, h));
 	drop(e);
 	crate::apply_edit(app, id, changes, EditKind::Other);
@@ -684,8 +697,8 @@ fn step<A: EditorHost>(app: &mut A, id: u64, forward: bool) {
 	} else {
 		(view.at + n - 1) % n
 	};
-	if let Some(&card) = view.cards.get(view.at) {
-		e.ui.scroll_into_view(card, ScrollBlock::Start);
+	if let Some(card) = view.cards.get(view.at) {
+		e.ui.scroll_into_view(card.root, ScrollBlock::Start);
 	}
 	drop(e);
 	app.feel(Feel::Selection);
