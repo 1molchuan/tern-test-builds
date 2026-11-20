@@ -307,10 +307,17 @@ impl Reviews {
 	}
 
 	/// The file of `root` on the host identified as `host`.
+	#[cfg(not(target_arch = "wasm32"))]
 	fn file(&self, host: &str, root: &Place) -> Option<PathBuf> {
 		let key = format!("{host}\0{}", root.root.display());
 		let name = format!("{:016x}.json", xxhash_rust::xxh3::xxh3_64(key.as_bytes()));
 		self.dir.as_ref().map(|dir| dir.join(name))
+	}
+
+	/// A browser tab keeps no files.
+	#[cfg(target_arch = "wasm32")]
+	const fn file(&self, _: &str, _: &Place) -> Option<PathBuf> {
+		None
 	}
 
 	/// Reads repository `root`'s notes (its host identified as `host`)
