@@ -3130,8 +3130,10 @@ fn finalize(
 			&& prune.as_ref().is_some_and(|changed| {
 				hit_neutral(changed, || crate::paint::filters::reorders(&doc.nodes[node], &computed))
 			}));
-	if hit_moved || old.keyword(Property::Cursor) != computed.keyword(Property::Cursor) {
+	if hit_moved {
 		doc.input.moved(node);
+	} else if old.keyword(Property::Cursor) != computed.keyword(Property::Cursor) {
+		doc.input.cursor_changed(node);
 	}
 	if invalidation != Invalidation::None {
 		// The accessibility tree reads a few longhands; geometry (transforms,

@@ -605,6 +605,87 @@ fn scroll_extent_changes_keep_hover_invalidation_inside_the_port() {
 	assert_ne!(app.ui.input.hovered, Some(far));
 }
 
+/// Cursor-only restyles and `set_cursor` refresh the cursor under a still
+/// pointer without running a hit test; changes inside `display: none` subtrees
+/// skip the hit test; and scrolling or relayout under a still pointer still
+/// updates hover and fires boundary events.
+#[test]
+fn cursor_and_hidden_changes_skip_hit_test_while_scroll_and_relayout_update_hover() {
+	let mut app = app();
+	let errors = app.ui.add_sheet(
+		"t.css",
+		"body{margin:0}
+		.port{position:absolute;left:0;top:0;width:120px;height:60px;overflow:auto}
+		.row{height:60px;cursor:text}
+		.row.link{cursor:pointer}
+		.hidden{display:none}
+		.mover{position:absolute;left:200px;top:0;width:120px;height:60px}",
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let port = el(&mut app, body, Tag::Div);
+	app.ui.add_class(port, "port");
+	let r1 = el(&mut app, port, Tag::Div);
+	app.ui.add_class(r1, "row");
+	let r2 = el(&mut app, port, Tag::Div);
+	app.ui.add_class(r2, "row");
+	let hidden = el(&mut app, body, Tag::Div);
+	app.ui.add_class(hidden, "hidden");
+	let hidden_child = el(&mut app, hidden, Tag::Div);
+	let mover = el(&mut app, body, Tag::Div);
+	app.ui.add_class(mover, "mover");
+	app.ui.update(0.0);
+
+	send_real(&mut app, move_at(20.0, 20.0));
+	assert_eq!(app.ui.input.hovered, Some(r1));
+	assert_eq!(app.ui.input.cursor, Cursor::Text);
+
+	let hits = std::cell::Cell::new(0);
+	let counting = |doc: &Document, x: f32, y: f32| {
+		hits.update(|n| n + 1);
+		crate::paint::hits(doc, x, y)
+	};
+	let frame = |app: &mut App, now: f64| {
+		app.ui.update(now);
+		let changed = update_hover(app, &counting);
+		(changed, hits.get())
+	};
+
+	// Unchanged frame skips hit testing.
+	assert_eq!(frame(&mut app, 16.0), (false, 0));
+
+	// Cursor-only class toggle refreshes cursor without a hit test.
+	app.ui.add_class(r1, "link");
+	assert_eq!(frame(&mut app, 32.0), (false, 0));
+	assert_eq!(app.ui.input.cursor, Cursor::Pointer);
+
+	// `set_cursor` refreshes cursor without a hit test.
+	app.ui.set_cursor(r1, Some(Cursor::Grab));
+	assert_eq!(frame(&mut app, 48.0), (false, 0));
+	assert_eq!(app.ui.input.cursor, Cursor::Grab);
+	app.ui.set_cursor(r1, None);
+	assert_eq!(frame(&mut app, 64.0), (false, 0));
+	assert_eq!(app.ui.input.cursor, Cursor::Pointer);
+
+	// Mutations inside a `display: none` subtree skip hit testing.
+	app.ui.set_style(hidden_child, "width:80px;height:40px");
+	el(&mut app, hidden, Tag::Div);
+	assert_eq!(frame(&mut app, 80.0), (false, 0));
+
+	// Scrolling the port under the stationary pointer updates hover.
+	app.ui.set_scroll(port, 0.0, 60.0);
+	assert_eq!(frame(&mut app, 96.0), (true, 1));
+	assert_eq!(app.ui.input.hovered, Some(r2));
+	assert_eq!(app.ui.input.cursor, Cursor::Text);
+	assert_eq!(frame(&mut app, 112.0), (false, 1), "settled after scroll");
+
+	// Relayout moving a box over the stationary pointer updates hover.
+	app.ui.set_style(mover, "left:0px");
+	assert_eq!(frame(&mut app, 128.0), (true, 2));
+	assert_eq!(app.ui.input.hovered, Some(mover));
+	assert_eq!(frame(&mut app, 144.0), (false, 2), "settled after relayout");
+}
+
 /// A drag carrying one file entering at the injected hit.
 fn drag_enter(allowed: DragOps) -> InputEvent {
 	let kinds = DragKinds { files: 1, ..DragKinds::default() };

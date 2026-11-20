@@ -1000,6 +1000,10 @@ pub struct InputState {
 	/// More nodes moved than `moved` keeps: anything under the pointer may
 	/// have.
 	moved_all: bool,
+	/// Cursor style or explicit override changed on a node since the last
+	/// hover update: refreshes [`Self::cursor`] without a hit test when no
+	/// geometry moved.
+	cursor_dirty: bool,
 	/// Scratch of [`crate::paint::shows_moves`].
 	moved_seen: HashSet<NodeId>,
 	/// A pointer pressed or moved focus last (Blink `LastFocusType() ==
@@ -1116,7 +1120,8 @@ impl InputState {
 	/// Whether queued dispatch or hover work requires a document update.
 	pub const fn frame_work_pending(&self) -> bool {
 		!self.pending.is_empty()
-			|| ((self.moved_all || !self.moved.is_empty())
+			|| ((self.moved_all || !self.moved.is_empty() || self.cursor_dirty)
+				&& self.pointer.is_some()
 				&& self.press.is_none()
 				&& !self.window_blurred)
 	}
@@ -1629,8 +1634,27 @@ impl InputState {
 		}
 	}
 
+	/// A node's cursor property or explicit cursor override changed: the next
+	/// [`Ui::update_hover`] recomputes the cursor without a hit test unless
+	/// geometry also moved.
+	pub(crate) fn cursor_changed(&mut self, node: NodeId) {
+		if self.pointer.is_none() || self.cursor_dirty {
+			return;
+		}
+		if self.hovered == Some(node)
+			|| self.hovered_pseudo == Some(node)
+			|| self.hover_chain.contains(&node)
+			|| self.press.is_some_and(|p| p.explicit && p.capture == node)
+		{
+			self.cursor_dirty = true;
+		}
+	}
+
 	/// Notes `change` for the next [`Ui::update_hover`].
 	fn note(&mut self, change: HoverMove) {
+		if self.pointer.is_none() {
+			return;
+		}
 		if self.moved_all || self.moved.last() == Some(&change) {
 			return;
 		}
@@ -1646,6 +1670,7 @@ impl InputState {
 	fn hover_settled(&mut self) {
 		self.moved.clear();
 		self.moved_all = false;
+		self.cursor_dirty = false;
 	}
 
 	/// While a scroll holds hover still at document time `now`
@@ -1671,8 +1696,9 @@ fn update_hover<A: HasUi>(app: &mut A, hit_test: HitTest<'_>) -> bool {
 		return false;
 	};
 	let input = &doc.input;
-	if input.press.is_some() || input.window_blurred || (input.moved.is_empty() && !input.moved_all)
-	{
+	let geometry_dirty = !input.moved.is_empty() || input.moved_all;
+	let cursor_dirty = input.cursor_dirty;
+	if input.press.is_some() || input.window_blurred || (!geometry_dirty && !cursor_dirty) {
 		return false;
 	}
 	// A drag released beyond the window's edge leaves the pointer there
@@ -1686,14 +1712,22 @@ fn update_hover<A: HasUi>(app: &mut A, hit_test: HitTest<'_>) -> bool {
 		doc.wake_at(until);
 		return false;
 	}
+	let detached = doc.input.hovered.is_some_and(|h| !doc.is_attached(h));
+	if !geometry_dirty && !detached {
+		doc.input.cursor_dirty = false;
+		pointer::update_cursor(doc, pos);
+		return false;
+	}
 	let mut seen = std::mem::take(&mut doc.input.moved_seen);
 	let input = &doc.input;
-	let stale = input.moved_all
-		|| input.hovered.is_some_and(|h| !doc.is_attached(h))
-		|| crate::paint::shows_moves(doc, &input.moved, pos, &mut seen);
+	let stale =
+		detached || input.moved_all || crate::paint::shows_moves(doc, &input.moved, pos, &mut seen);
 	doc.input.moved_seen = seen;
 	doc.input.hover_settled();
 	if !stale {
+		if cursor_dirty {
+			pointer::update_cursor(doc, pos);
+		}
 		return false;
 	}
 	let hit = pointer::target(doc, hit_test(doc, pos[0], pos[1]).pointer);

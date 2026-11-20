@@ -6,6 +6,8 @@
 //! its inline content and the boxes of its run, which the paint order keeps
 //! while they hold) miss the point is passed over with its whole run.
 
+use std::cell::RefCell;
+
 use glam::Vec2;
 use smallvec::SmallVec;
 use stencil_hash::HashSet;
@@ -24,36 +26,55 @@ use crate::{
 };
 
 /// Maps viewport point `(x, y)` into space `space` of `plan`.
+#[inline]
 fn in_space(plan: &Plan, space: u32, x: f32, y: f32) -> Option<Vec2> {
+	if space == 0 {
+		return Some(Vec2::new(x, y));
+	}
 	geometry::unproject(&plan.spaces[space as usize].to_viewport, x, y)
 }
 
-/// Whether the viewport point passes every clip of the chain starting at
-/// `clip`. `known` holds the verdicts of the chains met so far for this
-/// point (indexed like [`Plan::clips`]): a chain ends at the first one
-/// known, and every chain walked is recorded.
-fn clipped_in(plan: &Plan, clip: u32, x: f32, y: f32, known: &mut [Option<bool>]) -> bool {
-	let mut path: SmallVec<[u32; 16]> = SmallVec::new();
-	let mut at = clip;
-	let verdict = loop {
-		if at == NO_CLIP {
-			break true;
-		}
-		if let Some(verdict) = known[at as usize] {
-			break verdict;
-		}
-		path.push(at);
-		let c = &plan.clips[at as usize];
-		match in_space(plan, c.space, x, y) {
-			Some(p) if geometry::contains_rounded(&c.rect, &c.radii, p.x, p.y) => {},
-			_ => break false,
-		}
-		at = c.parent;
-	};
-	for at in path {
-		known[at as usize] = Some(verdict);
+/// Reusable scratch buffers for [`Probe`], avoiding per-hit-test heap
+/// allocations for clip verdicts, space cache and traversal stack.
+struct HitScratch {
+	/// Clip verdicts for the current probe (`None` = not yet evaluated).
+	clips:   Vec<Option<bool>>,
+	/// The point in each space met so far.
+	spaces:  Vec<Mapped>,
+	/// Traversal stack of [`Probe::run`].
+	pending: Vec<Visit>,
+}
+
+impl HitScratch {
+	const fn new() -> Self {
+		Self { clips: Vec::new(), spaces: Vec::new(), pending: Vec::new() }
 	}
-	verdict
+}
+
+/// The probe's point in one space of the plan.
+#[derive(Clone, Copy)]
+enum Mapped {
+	/// Not mapped yet.
+	Unknown,
+	/// The point there; `None` when the space is degenerate.
+	At(Option<Vec2>),
+}
+
+thread_local! {
+	static SCRATCH: RefCell<HitScratch> = const { RefCell::new(HitScratch::new()) };
+}
+
+/// Runs `f` with a borrowed reusable [`HitScratch`], falling back to a fresh
+/// buffer if re-entered (e.g. a nested hit test from a custom callback).
+fn with_scratch<R>(f: impl FnOnce(&mut HitScratch) -> R) -> R {
+	SCRATCH.with(|cell| {
+		if let Ok(mut scratch) = cell.try_borrow_mut() {
+			f(&mut scratch)
+		} else {
+			let mut scratch = HitScratch::new();
+			f(&mut scratch)
+		}
+	})
 }
 
 /// The element a hit on span node `span` of an IFC resolves to (text →
@@ -124,7 +145,7 @@ pub fn hits(doc: &Document, x: f32, y: f32) -> Hits {
 
 /// [`hits`] over paint order `plan`.
 pub(super) fn hit_in(doc: &Document, plan: &Plan, x: f32, y: f32) -> Hits {
-	let hits = Probe::new(doc, plan, x, y).run();
+	let hits = with_scratch(|scratch| Probe::new(doc, plan, x, y, scratch).run());
 	#[cfg(test)]
 	assert_eq!(hits, scan(doc, plan, x, y), "passing over runs changed the hit at ({x}, {y})");
 	hits
@@ -133,7 +154,8 @@ pub(super) fn hit_in(doc: &Document, plan: &Plan, x: f32, y: f32) -> Hits {
 /// [`hit_in`] looking at every box, passing none over: what it must find.
 #[cfg(test)]
 fn scan(doc: &Document, plan: &Plan, x: f32, y: f32) -> Hits {
-	let mut probe = Probe::new(doc, plan, x, y);
+	let mut scratch = HitScratch::new();
+	let mut probe = Probe::new(doc, plan, x, y, &mut scratch);
 	for item in plan.items.iter().rev() {
 		if let Item::Box { node, geo, .. } = *item
 			&& let Some(hits) = probe.test(node, geo)
@@ -243,104 +265,218 @@ fn extent(doc: &Document, plan: &Plan, at: usize) -> Extent {
 	found
 }
 
-/// A box item a hit test has yet to look at, by its index in the order.
+/// An item or layer a hit test has yet to look at, by its index in the order.
 #[derive(Clone, Copy, Debug)]
 enum Visit {
+	/// A layered stacking context (`Item::Push` at `from`, closed by `Item::Pop`
+	/// at `to - 1`): its outer clip and space guard every item inside it.
+	Layer(usize, usize),
 	/// The box and its run, unless the point misses all of them.
 	Run(usize),
 	/// The box itself, its run done.
 	Own(usize),
 }
 
-/// Lists the box items of `items[from..to]` that are in no other's run
-/// there, in paint order: taken from the end of `out`, the topmost comes
-/// first.
-fn boxes(items: &[Item], from: usize, to: usize, out: &mut Vec<Visit>) {
+/// Lists the top-level layers (`Item::Push`..`Item::Pop`) and box runs of
+/// `plan.items[from..to]`, in paint order: taken from the end of `out`, the
+/// topmost comes first. Stepping over each layered stacking context in O(1)
+/// via [`Plan::span`] keeps unentered layers (such as sibling panes or clipped
+/// sheets) out of `out` completely.
+fn collect_visits(plan: &Plan, from: usize, to: usize, out: &mut Vec<Visit>) {
+	let items = &plan.items;
 	let mut at = from;
 	while at < to {
-		let run = match items[at] {
+		match items[at] {
+			Item::Push { node, .. } => {
+				if let Some(len) = plan.span(node)
+					&& len >= 2
+				{
+					let end = at + len as usize;
+					if end <= to && matches!(items[end - 1], Item::Pop) {
+						out.push(Visit::Layer(at, end));
+						at = end;
+						continue;
+					}
+				}
+				at += 1;
+			},
 			Item::Box { run, .. } => {
 				out.push(Visit::Run(at));
-				run as usize
+				at += 1 + run as usize;
 			},
-			_ => 0,
-		};
-		at += 1 + run;
+			Item::Pop | Item::Scrollbar { .. } => {
+				at += 1;
+			},
+		}
 	}
 }
 
 /// One hit test over a paint order: its point, and what it met so far.
 struct Probe<'a> {
-	doc:   &'a Document,
-	plan:  &'a Plan,
+	doc:     &'a Document,
+	plan:    &'a Plan,
 	/// The point, in viewport px.
-	x:     f32,
-	y:     f32,
+	x:       f32,
+	y:       f32,
 	/// The name of the `inert` attribute.
-	inert: Atom,
+	inert:   Atom,
 	/// The topmost box only the wheel stops at, above the pointer's.
-	wheel: Option<NodeId>,
-	/// The verdict of every clip chain met ([`clipped_in`]).
-	clips: Vec<Option<bool>>,
-	/// The point in the last space met.
-	space: Option<(u32, Option<Vec2>)>,
+	wheel:   Option<NodeId>,
+	/// Reusable scratch buffers (clip verdicts, space cache, stack).
+	scratch: &'a mut HitScratch,
 }
 
 impl<'a> Probe<'a> {
 	/// A hit test of viewport point `(x, y)` over `plan`.
-	fn new(doc: &'a Document, plan: &'a Plan, x: f32, y: f32) -> Self {
-		Self {
-			doc,
-			plan,
-			x,
-			y,
-			inert: Atom::new("inert"),
-			wheel: None,
-			// Boxes share few spaces and clip chains, mostly in runs: the
-			// point in the last space met and the verdict of every chain
-			// met are kept, and a box outside its clips is passed over
-			// without reading its node.
-			clips: vec![None; plan.clips.len()],
-			space: None,
-		}
+	fn new(doc: &'a Document, plan: &'a Plan, x: f32, y: f32, scratch: &'a mut HitScratch) -> Self {
+		scratch.clips.clear();
+		scratch.clips.resize(plan.clips.len(), None);
+		scratch.spaces.clear();
+		scratch.spaces.resize(plan.spaces.len(), Mapped::Unknown);
+		scratch.pending.clear();
+		Self { doc, plan, x, y, inert: Atom::new("inert"), wheel: None, scratch }
 	}
 
 	/// The point in `space`; `None` when the space is degenerate.
+	#[inline]
 	fn local(&mut self, space: u32) -> Option<Vec2> {
-		match self.space {
-			Some((at, p)) if at == space => p,
-			_ => {
-				let p = in_space(self.plan, space, self.x, self.y);
-				self.space = Some((space, p));
-				p
-			},
+		if space == 0 {
+			return Some(Vec2::new(self.x, self.y));
 		}
+		let slot = &mut self.scratch.spaces[space as usize];
+		if let Mapped::At(p) = *slot {
+			return p;
+		}
+		let p = in_space(self.plan, space, self.x, self.y);
+		*slot = Mapped::At(p);
+		p
 	}
 
-	/// Looks at the boxes topmost first, passing over every run the point
-	/// cannot hit a box of ([`Probe::reaches`]).
+	/// Whether the viewport point passes every clip of the chain starting at
+	/// `clip`, memoizing every chain link visited in `self.scratch.clips`.
+	#[inline]
+	fn clipped_in(&mut self, clip: u32) -> bool {
+		if clip == NO_CLIP {
+			return true;
+		}
+		if let Some(verdict) = self.scratch.clips[clip as usize] {
+			return verdict;
+		}
+		self.clipped_in_slow(clip)
+	}
+
+	fn clipped_in_slow(&mut self, clip: u32) -> bool {
+		let mut path: SmallVec<[u32; 16]> = SmallVec::new();
+		let mut at = clip;
+		let verdict = loop {
+			if at == NO_CLIP {
+				break true;
+			}
+			if let Some(verdict) = self.scratch.clips[at as usize] {
+				break verdict;
+			}
+			path.push(at);
+			let c = self.plan.clips[at as usize];
+			match self.local(c.space) {
+				Some(p) if geometry::contains_rounded(&c.rect, &c.radii, p.x, p.y) => {},
+				_ => break false,
+			}
+			at = c.parent;
+		};
+		for at in path {
+			self.scratch.clips[at as usize] = Some(verdict);
+		}
+		verdict
+	}
+
+	/// Looks at the boxes topmost first, passing over every clipped layer and
+	/// every run the point cannot hit a box of ([`Probe::reaches`]).
 	fn run(mut self) -> Hits {
 		let plan = self.plan;
-		let mut pending = Vec::new();
-		boxes(&plan.items, 0, plan.items.len(), &mut pending);
-		while let Some(visit) = pending.pop() {
-			let (Visit::Run(at) | Visit::Own(at)) = visit;
-			let Item::Box { node, geo, run, .. } = plan.items[at] else {
-				continue;
-			};
-			if let Visit::Run(_) = visit {
-				if !self.reaches(at, geo) {
-					continue;
-				}
-				if run > 0 {
-					// The run paints over its box: it is looked at first.
-					pending.push(Visit::Own(at));
-					boxes(&plan.items, at + 1, at + 1 + run as usize, &mut pending);
-					continue;
-				}
-			}
-			if let Some(hits) = self.test(node, geo) {
-				return hits;
+		collect_visits(plan, 0, plan.items.len(), &mut self.scratch.pending);
+		while let Some(visit) = self.scratch.pending.pop() {
+			match visit {
+				Visit::Layer(at, end) => {
+					let Item::Push { node: push_node, geo, space } = plan.items[at] else {
+						continue;
+					};
+					let g = plan.geos[geo as usize];
+					if !self.clipped_in(g.clip) {
+						continue;
+					}
+					if let Some(s) = space
+						&& self.local(s).is_none()
+					{
+						continue;
+					}
+					// Every item inside `Push..Pop` is clipped by the root
+					// box's own `clip-path` (`bg.clip`) and, when the root
+					// clips overflow on both axes, every descendant is clipped
+					// inside the root's padding box (which lies inside its
+					// border box). A point outside the root's border box then
+					// misses the entire layer unless the root itself can hit
+					// outside its border box (SVG shapes or inline content).
+					let inner_start = at + 1;
+					let inner_end = end - 1;
+					if inner_start < inner_end
+						&& let Item::Box { node, geo: box_geo, run: 0, .. } = plan.items[inner_start]
+						&& node == push_node
+					{
+						let bg = plan.geos[box_geo as usize];
+						if !self.clipped_in(bg.clip) {
+							continue;
+						}
+						let n = self.doc.node(node);
+						if n.layout.has_box
+							&& Look::of_node(n).clip == [true, true]
+							&& n.tag() != Some(crate::Tag::Svg)
+							&& n.layout.inline.is_none()
+							&& n.layout.anonymous.is_empty()
+						{
+							let Some(p) = self.local(bg.space) else {
+								continue;
+							};
+							let l = &n.layout;
+							let border = geometry::snap_rect(
+								gfx::Rect::new(bg.origin[0], bg.origin[1], l.width, l.height),
+								bg.snap,
+							);
+							if p.x < border.x
+								|| p.y < border.y
+								|| p.x >= border.right()
+								|| p.y >= border.bottom()
+							{
+								continue;
+							}
+						}
+					}
+					collect_visits(plan, inner_start, inner_end, &mut self.scratch.pending);
+				},
+				Visit::Run(at) => {
+					let Item::Box { node, geo, run, .. } = plan.items[at] else {
+						continue;
+					};
+					if !self.reaches(at, geo) {
+						continue;
+					}
+					if run > 0 {
+						// The run paints over its box: it is looked at first.
+						self.scratch.pending.push(Visit::Own(at));
+						collect_visits(plan, at + 1, at + 1 + run as usize, &mut self.scratch.pending);
+						continue;
+					}
+					if let Some(hits) = self.test(node, geo) {
+						return hits;
+					}
+				},
+				Visit::Own(at) => {
+					let Item::Box { node, geo, .. } = plan.items[at] else {
+						continue;
+					};
+					if let Some(hits) = self.test(node, geo) {
+						return hits;
+					}
+				},
 			}
 		}
 		Hits { pointer: None, wheel: self.wheel }
@@ -355,7 +491,7 @@ impl<'a> Probe<'a> {
 		let Some(p) = self.local(g.space) else {
 			return false;
 		};
-		if !clipped_in(plan, g.clip, self.x, self.y, &mut self.clips) {
+		if !self.clipped_in(g.clip) {
 			return false;
 		}
 		let [left, top, right, bottom] = extent(doc, plan, at).rect;
@@ -374,7 +510,7 @@ impl<'a> Probe<'a> {
 		let (doc, plan) = (self.doc, self.plan);
 		let geo = plan.geos[geo as usize];
 		let p = self.local(geo.space)?;
-		if !clipped_in(plan, geo.clip, self.x, self.y, &mut self.clips) {
+		if !self.clipped_in(geo.clip) {
 			return None;
 		}
 		let n = doc.node(node);
@@ -481,6 +617,14 @@ pub(crate) fn shows_moves(
 					return false;
 				}
 				let n = doc.node(a);
+				// Changes inside a `display: none` or `content-visibility`-skipped
+				// ancestor paint nowhere; showing it again marks that ancestor.
+				if !n.layout.has_box && convert::display_none(&n.style.computed) {
+					return false;
+				}
+				if n.layout.skipped() && (inside || a != node) {
+					return false;
+				}
 				if n.layout.has_box && Look::of_node(n).clip == [true, true] {
 					let m = geometry::to_viewport(doc, a);
 					let local = gfx::Rect::new(-1.0, -1.0, n.layout.width + 2.0, n.layout.height + 2.0);
@@ -1028,5 +1172,44 @@ mod tests {
 		// A nearer `no-drag` on the label wins over the bar.
 		doc.style(label).set(P::AppRegion, K::NoDrag);
 		assert!(!doc.drag_region_at(25.0, 5.0));
+	}
+
+	/// Layered stacking contexts with overflow clipping, `clip-path`,
+	/// transforms and negative/positive z-index children: culling layers at
+	/// `Item::Push..Item::Pop` agrees with a full scan at every point.
+	#[test]
+	fn clipped_layers_match_full_scan() {
+		let mut doc = Document::new();
+		let _ = doc.add_sheet(
+			"t.css",
+			"body{margin:0}
+			.pane{position:absolute;top:10px;width:120px;height:100px;overflow:hidden;opacity:.9}
+			.left{left:10px}
+			.right{left:160px;clip-path:inset(8px round 6px)}
+			.tilted{left:300px;transform:rotate(15deg)}
+			.child{position:relative;width:180px;height:60px;z-index:2}
+			.neg{position:relative;width:180px;height:40px;z-index:-1}
+			.wheel{position:absolute;inset:0;pointer-events:-stencil-wheel}",
+		);
+		let body = doc.body();
+		for class in ["left", "right", "tilted"] {
+			let pane = doc.create(Tag::Div);
+			doc.add_class(pane, "pane");
+			doc.add_class(pane, class);
+			doc.append(body, pane);
+			let neg = doc.create(Tag::Div);
+			doc.add_class(neg, "neg");
+			doc.append(pane, neg);
+			let child = doc.create(Tag::Div);
+			doc.add_class(child, "child");
+			doc.append(pane, child);
+			if class == "right" {
+				let wheel = doc.create(Tag::Div);
+				doc.add_class(wheel, "wheel");
+				doc.append(pane, wheel);
+			}
+		}
+		doc.update(0.0);
+		sweep(&doc);
 	}
 }

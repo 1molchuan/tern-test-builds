@@ -568,7 +568,7 @@ impl Document {
 			return;
 		}
 		if std::mem::replace(&mut self.node_mut(node).input.cursor, cursor) != cursor {
-			self.input.moved(node);
+			self.input.cursor_changed(node);
 		}
 	}
 
