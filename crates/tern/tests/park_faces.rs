@@ -8,7 +8,8 @@
 //! pane, shows that chat, not the empty margin left of it. After a restart
 //! ([`restart`]) the cards show the panes the session daemon kept, whose
 //! screens come after the window's first frames and whose views never
-//! painted in it.
+//! painted in it. The hand's preview shows the pane of the card the pointer
+//! rests on.
 
 #[cfg(unix)]
 mod checkout;
@@ -35,12 +36,14 @@ fn boot(name: &str, width: f32, height: f32) -> Session<Tern> {
 	session
 }
 
-/// The faces of the hand's cards.
-const HAND: &str = ".pk-hc .pk-face";
+/// The faces of the pile's cards.
+const PILE: &str = ".pk-card .pk-face";
+/// The picture in the hand's preview, while it shows.
+const PREVIEW: &str = ".pk-look.on .pk-lp";
 
-/// The share of the middle of the `nth` (from 0) of card faces `faces`
-/// ([`HAND`], the pile's) that differs from its most common color, in shot
-/// `name`: 0 for an empty face. A pile card's face reaches under the
+/// The share of the middle of the `nth` (from 0) of pictures `faces`
+/// ([`PILE`], [`PREVIEW`]) that differs from its most common color, in shot
+/// `name`: 0 for an empty one. A pile card's face reaches under the
 /// window's edge: the middle of the part in the window.
 #[expect(
 	clippy::cast_possible_truncation,
@@ -116,8 +119,8 @@ fn omp_messages_that_came_while_parked_show() {
 	// Parked before the chat comes in: it is never shown here.
 	assert!(app.session.park_pane(pane));
 	app.render();
-	// The omp card shows its face; the other one turns over.
-	for line in ["split right", "park", "wait 300", "park hand", "park pick 2"] {
+	// Putting the hand away has the faces that went stale taken again.
+	for line in ["split right", "park", "wait 300", "park hand", "park close"] {
 		run(&mut session, line);
 	}
 	for _ in 0..5 {
@@ -125,7 +128,7 @@ fn omp_messages_that_came_while_parked_show() {
 	}
 	let state = park::state(session.app());
 	assert_eq!(state["cards"][0]["label"], serde_json::json!("omp"), "{state:#}");
-	let share = ink(&mut session, HAND, 0, "park-faces-omp-parked");
+	let share = ink(&mut session, PILE, 0, "park-faces-omp-parked");
 	assert!(share > 0.02, "the omp card's face is empty ({share:.4} of it drawn)");
 }
 
@@ -140,9 +143,6 @@ fn a_wide_omp_pane_shows_its_chat() {
 		"park",
 		"split right",
 		"park",
-		"park hand",
-		// The omp card shows its face; the other one turns over.
-		"park pick 2",
 	] {
 		run(&mut session, line);
 	}
@@ -151,8 +151,30 @@ fn a_wide_omp_pane_shows_its_chat() {
 	}
 	let state = park::state(session.app());
 	assert_eq!(state["cards"][0]["label"], serde_json::json!("omp"), "{state:#}");
-	let share = ink(&mut session, HAND, 0, "park-faces-omp");
+	let share = ink(&mut session, PILE, 0, "park-faces-omp");
 	assert!(share > 0.02, "the omp card's face is empty ({share:.4} of it drawn)");
+}
+
+#[test]
+fn the_hand_previews_the_card_under_the_pointer() {
+	let mut session = boot("park-preview", 1200.0, 800.0);
+	for line in ["ready", "split right", "run \"seq 1 40\"", "park", "wait 300", "park hand"] {
+		run(&mut session, line);
+	}
+	let previews = |session: &mut Session<Tern>| {
+		let shown = run(session, "tree .pk-look.on").expect("a tree");
+		shown["count"].as_u64().expect("a count")
+	};
+	assert_eq!(previews(&mut session), 0, "none until the pointer rests on a card");
+	for line in ["hover .pk-hc", "wait 400"] {
+		run(&mut session, line);
+	}
+	let share = ink(&mut session, PREVIEW, 0, "park-preview");
+	assert!(share > 0.02, "the preview is empty ({share:.4} of it drawn)");
+	for line in ["move 4 4", "wait 300"] {
+		run(&mut session, line);
+	}
+	assert_eq!(previews(&mut session), 0, "gone once the pointer left the card");
 }
 
 /// Tern restarted over a parked pane: a window quits, and another opens on
@@ -175,10 +197,7 @@ mod restart {
 	};
 	use stencil_window::Json;
 
-	use super::{checkout, ink, run};
-
-	/// The faces of the pile's cards.
-	const PILE: &str = ".pk-card .pk-face";
+	use super::{PILE, checkout, ink, run};
 
 	/// A `tern daemon` on its own socket, killed when dropped.
 	struct Daemon {

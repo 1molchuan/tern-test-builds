@@ -288,8 +288,8 @@ pub enum Command {
 	MissionControl,
 	/// Park the focused pane in the session's deck (`super::park`).
 	ParkPane,
-	/// Raise the parked panes' hand on its first card; raised, deal the
-	/// selected card into the current tab.
+	/// Deal the parked panes' hand out on its most pressing card; dealt,
+	/// deal the selected card into the current tab.
 	ParkedPanes,
 	/// Switch the tab list between the top and the side.
 	ToggleTabOrientation,

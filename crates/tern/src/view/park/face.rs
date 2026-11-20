@@ -1,4 +1,4 @@
-//! Cards' faces: each parked pane as it last looked.
+//! The pile's cards' faces: each parked pane as it last looked.
 //!
 //! A face is a recording of its pane's fragment (its `.tn-pane` paints into
 //! one, `stage`), kept as a still copy ([`thumbs::keep`]) that the card's
@@ -19,8 +19,12 @@
 //!
 //! Captures run one at a time from a queue ([`want`]) in the post-layout
 //! pass ([`fit`]), never while the hand moves, and only for a card that
-//! shows (in the pile's front or the hand): a big deck takes the faces of
-//! the few cards in sight, not of every parked pane. A failed one keeps the
+//! shows (in the pile's front): a big deck takes the faces of the few
+//! cards in sight, not of every parked pane. The hand's cards show no
+//! faces: only its preview of the card under the pointer does, whole
+//! ([`Face::content`]), and has that one taken again as its pane changes.
+//! Put away, the hand has the ones that went stale meanwhile taken again
+//! ([`want_changed`]). A failed one keeps the
 //! old face, and like a taken one it marks the screen version it tried
 //! ([`stale`]): looking for changed faces never takes an unchanged pane
 //! again, so nothing asks for frames while no pane changes. Browser pages
@@ -44,7 +48,10 @@ use stencil_ui::{
 	InlineStyle, NodeId, PaintCx, Painted, css::Property as P, gfx, snapshot::SnapshotError,
 };
 
-use super::{Parts, Tern, paint, pile};
+use super::{
+	Tern, hand,
+	pile::{self, paint},
+};
 use crate::view::{stage, surface, thumbs};
 
 /// A pane's last captured recording.
@@ -74,6 +81,15 @@ impl Face {
 		let fragment = self.fragment.clone()?;
 		Some(Cover { fragment, left: self.left, caret: self.caret })
 	}
+
+	/// The part of the pane's box its content takes (px): a box of these
+	/// proportions shows the pane whole under [`Self::painter`], less the
+	/// empty room beside a measure centered in a wide pane (as much on its
+	/// right as [`content_left`] found on its left).
+	pub fn content(&self) -> [f32; 2] {
+		let [w, h] = self.size;
+		[(w - 2.0 * self.left).max(w * CONTENT), h]
+	}
 }
 
 /// A face's recording covering a card's face ([`Face::painter`]).
@@ -100,6 +116,9 @@ const BELOW_CARET: f32 = 10.0;
 /// The smallest a face draws its pane, so its text stays legible: a face
 /// then shows the start of the rows by the caret, not the whole pane.
 const MIN_SCALE: f32 = 0.42;
+/// The least share of a pane's width its content counts as taking
+/// ([`Face::content`]).
+const CONTENT: f32 = 0.4;
 
 /// The scale a face of `rect` draws a `size` px pane at: covering it, and
 /// no smaller than [`MIN_SCALE`].
@@ -360,9 +379,10 @@ fn missed(app: &mut Tern, tried: Face) {
 	}
 }
 
-/// Whether pane `pane`'s card shows: in the pile's front or the hand.
+/// Whether pane `pane`'s face shows: its card is in the pile's front, or
+/// the hand previews it.
 fn shown(app: &Tern, pane: u64) -> bool {
-	app.park.cards.iter().any(|c| c.pane == pane) || pile::parts(app, pane).is_some()
+	pile::parts(app, pane).is_some() || app.park.hand.looks_at(pane)
 }
 
 /// Whether pane `pane`'s face shows an older screen than the pane's, or it
@@ -489,22 +509,16 @@ fn develop(app: &mut Tern, token: u64, recorded: Result<Arc<gfx::Fragment>, Snap
 	}
 }
 
-/// Installs pane `pane`'s face on its cards.
+/// Installs pane `pane`'s face on its card, and in the hand's preview of
+/// it.
 fn repaint(app: &mut Tern, pane: u64) {
-	let parts: Vec<Parts> = app
-		.park
-		.cards
-		.iter()
-		.filter(|c| c.pane == pane)
-		.map(|c| c.parts)
-		.chain(pile::parts(app, pane))
-		.collect();
-	for parts in parts {
+	if let Some(parts) = pile::parts(app, pane) {
 		paint(app, parts, pane);
 	}
+	hand::pictured(app, pane);
 }
 
-/// Queues pane `pane`'s face for a capture, when its card shows and a
+/// Queues pane `pane`'s face for a capture, when it shows ([`shown`]) and a
 /// capture can see it.
 pub(super) fn want(app: &mut Tern, pane: u64) {
 	if !shown(app, pane)
@@ -544,7 +558,7 @@ pub(super) fn pending(app: &Tern) -> bool {
 /// to come, which ask for none themselves: what they wait for brings one (a
 /// screen that comes, with its render: [`super::sync`]).
 pub fn fit(app: &mut Tern) {
-	if app.park.due.is_empty() || !app.park.taking.is_empty() || app.park.moving() {
+	if app.park.due.is_empty() || !app.park.taking.is_empty() || app.park.hand.moving() {
 		return;
 	}
 	let mut next = 0;

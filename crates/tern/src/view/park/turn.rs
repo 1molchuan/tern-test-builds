@@ -1,11 +1,12 @@
-//! Cards turning over: a picked card turns to its back, where its full
-//! title is set large under its index ([`super::fill`]), as a playing card
-//! turns over in the hand. The hand's selected card and the pile's hovered
-//! one turn over; the others show their faces. A turn reverses from
-//! wherever it is, and the face and back swap as the card passes edge-on
-//! (`.over`). At rest a card lies flat, with no turn left on it and its
-//! back unmirrored (`.turning` mirrors it only on the way), so its back's
-//! text is not resampled through a turn and a mirror.
+//! Cards turning over, as a playing card does. The pile's card under the
+//! pointer turns to its back, where its full title is set large under its
+//! index ([`super::pile`]), and back to its face as the pointer leaves
+//! ([`Turn`]): a turn reverses from wherever it is. The hand's cards leave
+//! the pile back up and turn to their faces as they land ([`draw`]). The
+//! face and back swap as the card passes edge-on (`.over`). At rest a card
+//! lies flat, with no turn left on it and its back unmirrored (`.turning`
+//! mirrors it only on the way), so its text is not resampled through a turn
+//! and a mirror.
 
 use stencil_ui::{
 	NodeId, Ui,
@@ -74,31 +75,36 @@ impl Turn {
 	}
 }
 
-/// Draws card `card` (`.pk-c`) as `turn` has it at `now`: turned about its
-/// upright axis, a little larger mid-turn, its back showing (`.over`) once
-/// past edge-on, and flat again once it rests. Returns whether it is still
-/// turning.
+/// Draws card `card` (`.pk-c`) as `turn` has it at `now` ([`draw`]).
+/// Returns whether it is still turning.
 pub(super) fn show(ui: &mut Ui<Tern>, card: NodeId, turn: Turn, now: f64) -> bool {
 	let at = turn.at(now);
-	let turning = at != turn.to();
-	let eased = TimingFunction::EASE_IN_OUT.evaluate(at);
+	draw(ui, card, TimingFunction::EASE_IN_OUT.evaluate(at));
+	at != turn.to()
+}
+
+/// Draws card `card` (`.pk-c`) `over` of the way to its back (0 face up … 1
+/// back up): turned about its upright axis, a little larger mid-turn, its
+/// back showing (`.over`) once past edge-on, and flat at either end. The
+/// hand's cards turn over as they fly ([`super::hand`]).
+pub(super) fn draw(ui: &mut Ui<Tern>, card: NodeId, over: f32) {
+	let turning = over > 0.0 && over < 1.0;
 	let mut style = ui.style(card);
 	if turning {
-		let rise = 1.0 + RISE * (eased * std::f32::consts::PI).sin();
+		let rise = 1.0 + RISE * (over * std::f32::consts::PI).sin();
 		style
 			.set(P::Rotate, vec![TransformFn::Rotate {
 				x:     0.0,
 				y:     1.0,
 				z:     0.0,
-				angle: 180.0 * eased,
+				angle: 180.0 * over,
 			}])
 			.set(P::Scale, vec![TransformFn::Scale(rise, rise, 1.0)]);
 	} else {
 		style.clear(P::Rotate).clear(P::Scale);
 	}
-	ui.toggle_class(card, "over", eased > 0.5);
+	ui.toggle_class(card, "over", over > 0.5);
 	ui.toggle_class(card, "turning", turning);
-	turning
 }
 
 #[cfg(test)]

@@ -56,6 +56,17 @@ block aside without ending it; **Parked panes** ⌃⇧↑ (Ctrl+Shift+↑) bring
 it back. **Picture in picture** ⌃⌘P (Ctrl+Alt+Shift+P) floats a block over
 the others.
 
+Parked panes wait as a pile of cards on the window's bottom edge. **Parked
+panes** deals them out in columns by what they need from you: needs you,
+failed, working, done, idle. A card shows where its agent's plan stands,
+what it is doing or waiting on, its recent tool calls and how full its
+context is; a shell's shows its command. Under the columns are the folders
+the agents changed, with a thread from each card to its own, and a note
+when two of them edited the same file. Rest the pointer on a card to see
+its pane. ↓↑ step through the cards and →← through the columns; ⏎ brings
+the selected one back beside the focused block, ⌫ closes its pane and Esc
+puts the cards away.
+
 Settings › Appearance › Panes sets when blocks show a header and whether
 unfocused ones dim.
 

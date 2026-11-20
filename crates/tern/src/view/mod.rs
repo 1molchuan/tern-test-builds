@@ -171,6 +171,7 @@ pub mod sidebar;
 pub mod softkeys;
 pub mod sqlite;
 pub mod stage;
+pub mod standing;
 pub mod surface;
 pub mod surface_media;
 pub mod surface_read;

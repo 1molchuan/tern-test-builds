@@ -6,7 +6,7 @@
 //! index, its program's symbol (or a card-form title's icon) and its name
 //! (that title's code, else the title). Stack 1 fans to the left, stack 2
 //! (needs you) to the right, apart and standing taller ([`LIFT`]). A card's
-//! paper says its state, as in the hand (`park.css`): idle cards dim,
+//! paper says its state (`park.css`): idle cards dim,
 //! working ones in the accent's hue, those that need you red; the pile
 //! shows no state dot.
 //! A card arrives from below; one that comes to need you hops across to the
@@ -60,14 +60,13 @@ use stencil_ui::{
 };
 
 use super::{
-	Look, Parts, Tern,
-	face::{stale, want},
-	fill, mount_parts, paint,
+	Look, Suit, Tern,
+	face::{Face, stale, want},
 	turn::{self, Turn},
 };
 use crate::{
 	settings::PARK_PILE_SIZE_RANGE,
-	view::{commands::Command, panedrag},
+	view::{commands::Command, deck, panedrag},
 };
 
 /// Turn between neighboring cards (degrees).
@@ -110,6 +109,104 @@ const MAX_ZOOM: f32 = 2.0;
 /// How far (px) a card pressed with the secondary button is dragged up to
 /// double the pile's size, or down to halve it.
 const DOUBLE: f32 = 120.0;
+
+/// A card's parts.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Parts {
+	/// `.pk-c`, the card itself, which turns over ([`turn`]).
+	pub card: NodeId,
+	/// The index's symbol host.
+	icon:     NodeId,
+	/// The index's name: a card-form title's code, else the title.
+	name:     NodeId,
+	/// The face (the pane's image painter).
+	face:     NodeId,
+	/// The tile shown while there is no image.
+	tile:     NodeId,
+	/// The back's index's symbol host.
+	bicon:    NodeId,
+	/// The back's index's name: a card-form title's code (the title is set
+	/// large under it).
+	bname:    NodeId,
+	/// The back's title.
+	title:    NodeId,
+	/// The back's state line.
+	note:     NodeId,
+}
+
+/// Mounts a card's parts into `host`: its face (`.pk-fr`) and its back
+/// (`.pk-bk`), each headed by the same index, so the icon and code stay in
+/// place as the card turns over.
+fn mount_parts(ui: &mut Ui<Tern>, host: NodeId) -> Parts {
+	let r = ui!(ui, host =>
+		<div class="pk-c">
+			<div class="pk-fr">
+				<div class="pk-ix">
+					<span ref=icon class="pk-ic"/>
+					<span ref=name class="pk-n"/>
+				</div>
+				<div ref=face class="pk-face"><span ref=tile class="pk-tile"/></div>
+			</div>
+			<div class="pk-bk" aria-hidden="true">
+				<div class="pk-ix">
+					<span ref=bicon class="pk-ic"/>
+					<span ref=bname class="pk-n"/>
+				</div>
+				<div class="pk-bb">
+					<div ref=title class="pk-bt"/>
+					<div ref=note class="pk-bs"/>
+				</div>
+			</div>
+		</div>
+	);
+	Parts {
+		card:  r.root,
+		icon:  r.icon,
+		name:  r.name,
+		face:  r.face,
+		tile:  r.tile,
+		bicon: r.bicon,
+		bname: r.bname,
+		title: r.title,
+		note:  r.note,
+	}
+}
+
+/// Shows `look` on `parts`; `before` is what they showed. Both sides' index
+/// wears the pane's symbol, a card-form title's icon in place of its
+/// program's ([`deck::face`]); a card-form title puts its code in both
+/// sides' names (`.marked`) and the title on the back.
+fn fill(ui: &mut Ui<Tern>, parts: Parts, look: &Look, before: Option<&Look>) {
+	if before.is_none_or(|b| (&b.icon, &b.code) != (&look.icon, &look.code)) {
+		for host in [parts.icon, parts.bicon, parts.tile] {
+			ui.clear_children(host);
+		}
+		for host in [parts.icon, parts.bicon] {
+			deck::face(ui, host, &look.icon);
+		}
+		let tile = deck::Deck { cards: vec![look.icon], ..deck::Deck::default() };
+		deck::mount(ui, parts.tile, &tile, None);
+		ui.toggle_class(parts.card, "marked", look.code.is_some());
+	}
+	let name = look.code.as_deref().unwrap_or(&look.title);
+	ui.set_text(parts.name, name);
+	ui.set_text(parts.bname, look.code.as_deref().unwrap_or_default());
+	ui.set_text(parts.title, &look.title);
+	ui.set_text(parts.note, &look.status);
+	for suit in Suit::ALL {
+		ui.toggle_class(parts.card, suit.class(), suit == look.suit);
+	}
+}
+
+/// Installs pane `pane`'s face on `parts` (its tile while it has none).
+pub(super) fn paint(app: &mut Tern, parts: Parts, pane: u64) {
+	let painter = app.park.face(pane).and_then(Face::painter);
+	app.ui.toggle_class(parts.tile, "off", painter.is_some());
+	match painter {
+		Some(painter) => app.ui.set_painted(parts.face, painter),
+		None => app.ui.clear_painted(parts.face),
+	}
+}
 
 /// A card in the pile.
 struct Card {

@@ -11,7 +11,7 @@
    passes through) moves: the .pk-card slot stays put and
    reaches up over it while hovered, so the pointer never loses the card it
    lifted. Stack 2 (.calling) stands taller. A card's state is its paper
-   (.pk-c below), in the pile as in the hand. The view sets the pile's
+   (.pk-c below). The view sets the pile's
    `left` inline (in the middle until it is slid along the edge, .sliding
    showing the pocket, as .sizing does while a secondary drag sizes it);
    it turns see-through while the line being typed
@@ -24,27 +24,39 @@
    (inline `zoom`, view/park/pile.rs), so its px here are its own size on
    an ordinary window.
 
-   The hand (.pk-hand) fans the cards out large over the stage, which stays
-   put under a dimmed, blurred scrim (.pk-away, its opacity inline). Each
-   card (.pk-hc, sized by --pk-card-w and --pk-card-h) is placed on the arc
-   inline and flies there from the pile on an inline transform; only at
-   rest (.at-rest) do changes of place ease. The selected card turns over;
-   it and the card under the pointer come up out of an idle card's dim. A
-   card dragged to another place in its stack (.held) follows the pointer
-   at once on an inline transform, lifted, while the cards it passes ease
-   into their new places.
+   The hand (.pk-hand) deals the cards out over the stage, which stays put
+   under a dimmed, blurred scrim (.pk-away, its opacity inline), as a
+   tableau (view/park/hand.rs). The table (.pk-table, the stage's box) holds
+   a layer the view zooms (.pk-tz: the interface's zoom, and more on a large
+   stage) and lays out in its own px (view/park/table.rs): the columns'
+   heads (.pk-col, a standing each), the
+   cards (.pk-hc, placed and sized inline), the edit map under them (the
+   threads, svg.pk-wires; the cards' plugs, .pk-plug; the folders, .pk-fd;
+   the clashes' band, .pk-clash) and the keys' line (.pk-keys). A card
+   flies in from the pile on an inline transform, back up in its paper's
+   color, turns face up onto plain paper (.up) and lands (.landed); only at
+   rest (.at-rest) do changes of place ease. One card a column is open, the
+   others shut to their name and one line (.shut); a crowded column leaves
+   some out (.out). The selected card (.sel) wears the accent's ring. A
+   card's standing sets its tone (--pk-tone, by data-group), and a card
+   that changed files its color (--pk-s, by data-s on its swatch, plug,
+   threads and the folders' owner marks). While the hand is dealt (.deal)
+   the plans, trails and meters fill in as each card lands, then (.strung)
+   the folders rise, the threads draw and a clash pulses.
 
-   A card (.pk-c) has a face (.pk-fr: index, the pane's image, state) and a
-   back (.pk-bk: the same index, so it stays put as the card turns, over a
-   frame (.pk-bb) with the full title set large and the state). The view
-   turns it over with an inline `rotate` about its upright axis
+   A card (.pk-c) has a face (.pk-fr) and a back (.pk-bk). The pile's face
+   is its index and the pane's image; its back, the same index, so it stays
+   put as the card turns, over a frame (.pk-bb) with the full title set
+   large and the state. The hand's face (.pk-tf) tells what the pane is up
+   to; its back (.pk-tb) is its symbol and name on its paper. The view
+   turns a card over with an inline `rotate` about its upright axis
    (view/park/turn.rs) and swaps the two as it passes edge-on (.over); on
    the way (.turning) the back is mirrored so it reads the right way round
    on the turned card.
    At rest the card lies flat, back up and unmirrored, keeping its text
    sharp.
 
-   Card faces are window px and never zoom. */
+   The pile's cards are window px and never take the interface's zoom. */
 
 .pk-pile {
 	position: absolute;
@@ -267,7 +279,7 @@
 	}
 	/* the pile is small: the index is the symbol and the name, a card-form
 	   title's code (the full title is on the back); the paper says the
-	   state, so no dot */
+	   state */
 	.pk-ix {
 		height: 24px;
 		gap: 4px;
@@ -283,9 +295,6 @@
 		font-size: 9.5px;
 		letter-spacing: 0;
 	}
-	.pk-suit {
-		display: none;
-	}
 	.pk-face {
 		left: 3px;
 		right: 3px;
@@ -295,10 +304,6 @@
 	}
 	.pk-tile .tn-dk {
 		--dk: 22px;
-	}
-	.pk-st,
-	.pk-corner {
-		display: none;
 	}
 	.pk-bb {
 		left: 3px;
@@ -353,7 +358,6 @@
 		color-mix(in oklab, var(--pk-paper), white 40%)
 	);
 	--pk-drop: light-dark(rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0.8));
-	--pk-dot: var(--t4);
 	--pk-dim: 0%;
 	/* the index's symbol (.pk-ic) and the shadow it stands on */
 	--pk-badge: var(--t2);
@@ -418,7 +422,6 @@
 		--pk-ring: color-mix(in oklab, var(--pk-paper), white 45%);
 		--pk-badge: rgb(255 255 255/92%);
 		--pk-lift: rgb(0 0 0/35%);
-		--pk-dot: rgb(255 255 255/85%);
 	}
 	&.working {
 		--pk-paper: light-dark(
@@ -434,19 +437,16 @@
 		);
 	}
 }
-/* the card under the pointer and the hand's selected card come up out of
-   an idle card's dim: at once with the pointer, sinking back over .15s as
-   it leaves (a card changing state keeps the paper's slower ease) */
-.pk-card:hover .pk-c.idle,
-.pk-hc:hover .pk-c.idle,
-.pk-hc.sel .pk-c.idle {
+/* the card under the pointer comes up out of an idle card's dim: at once
+   with the pointer, sinking back over .15s as it leaves (a card changing
+   state keeps the paper's slower ease) */
+.pk-card:hover .pk-c.idle {
 	--pk-dim: 8%;
 }
 .pk-c.idle::after {
 	transition-duration: 0.15s;
 }
-.pk-card:hover .pk-c.idle::after,
-.pk-hc:hover .pk-c.idle::after {
+.pk-card:hover .pk-c.idle::after {
 	transition-duration: 0s;
 }
 .pk-ix {
@@ -480,19 +480,6 @@
 		letter-spacing: 0.02em;
 	}
 }
-.pk-suit {
-	flex: none;
-	margin-left: auto;
-	width: 7px;
-	height: 7px;
-	border-radius: 50%;
-	background: var(--pk-dot);
-	transition: background-color 0.45s var(--ease);
-	.pk-c.working & {
-		/* deck.css: an icon's working pip breathes the same way */
-		animation: tnStLive 2.2s ease-in-out infinite;
-	}
-}
 .pk-face {
 	position: absolute;
 	left: 6px;
@@ -516,35 +503,6 @@
 	.tn-dk {
 		--dk: 30px;
 	}
-}
-.pk-st {
-	position: absolute;
-	left: 7px;
-	right: 24px;
-	bottom: 0;
-	height: 24px;
-	display: flex;
-	align-items: center;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	font: 400 10.5px/1 var(--mono);
-	color: var(--pk-meta);
-	transition: color 0.45s var(--ease);
-}
-/* the playing card's second index, upside down in the far corner */
-.pk-corner {
-	position: absolute;
-	right: 6px;
-	bottom: 5px;
-	display: inline-flex;
-	transform: rotate(180deg);
-	opacity: 0.7;
-	font-size: 11px;
-}
-.pk-bc {
-	font: 700 9.5px/1 var(--mono);
-	letter-spacing: 0.02em;
 }
 
 /* ---------- the face and the back: one shows at a time */
@@ -603,7 +561,7 @@
 	transition: color 0.45s var(--ease);
 }
 
-/* ---------- the hand */
+/* ---------- the hand: the tableau over the stage */
 .pk-hand {
 	position: absolute;
 	inset: 0;
@@ -624,58 +582,762 @@
 	inset: 0;
 	cursor: default;
 	background: var(--dim);
-	-webkit-backdrop-filter: blur(3px);
-	backdrop-filter: blur(3px);
+	-webkit-backdrop-filter: blur(8px);
+	backdrop-filter: blur(8px);
 }
-.pk-hand-row {
+.pk-table {
 	position: absolute;
-	inset: 0;
 	overflow: hidden;
 	pointer-events: none;
 }
+/* the table's own px, in the zoom the view gives it (the interface's, and
+   a large stage's): the cards' tones and colors are set here, where the
+   heads, the cards and the map all read them */
+.pk-tz {
+	position: absolute;
+	left: 0;
+	top: 0;
+	font: 400 11px/14px var(--mono);
+	color: var(--t1);
+	[data-group] {
+		--pk-tone: var(--t3);
+		--pk-wash: var(--t3);
+	}
+	[data-group='waiting'] {
+		--pk-tone: var(--warn);
+		--pk-wash: var(--warn);
+	}
+	[data-group='failed'] {
+		--pk-tone: var(--bad);
+		--pk-wash: var(--bad);
+	}
+	[data-group='working'] {
+		--pk-tone: var(--accent-ink);
+		--pk-wash: var(--accent);
+	}
+	[data-group='done'] {
+		--pk-tone: var(--ok);
+		--pk-wash: var(--ok);
+	}
+	[data-s] {
+		--pk-s: var(--lane-0);
+	}
+	[data-s='1'] {
+		--pk-s: var(--lane-5);
+	}
+	[data-s='2'] {
+		--pk-s: var(--lane-1);
+	}
+	[data-s='3'] {
+		--pk-s: var(--lane-4);
+	}
+	[data-s='4'] {
+		--pk-s: var(--lane-6);
+	}
+	[data-s='5'] {
+		--pk-s: var(--lane-7);
+	}
+}
+.pk-heads,
+.pk-cards,
+.pk-plugs,
+.pk-fds {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+}
+/* the cards' order (each one's z-index) stays among them: what comes after
+   them, the preview above all, lies over every card */
+.pk-cards {
+	z-index: 0;
+}
+
+/* ---------- a column's head: its standing's dot and name, its count; an
+   empty column keeps a dashed slot */
+.pk-col {
+	position: absolute;
+	top: 12px;
+	box-sizing: border-box;
+	height: 26px;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 0 2px 8px;
+	border-bottom: 1px solid var(--l2);
+	font: 550 12px/16px var(--sans);
+	white-space: nowrap;
+	&.none {
+		color: var(--t3);
+		.pk-cd {
+			opacity: 0.45;
+		}
+	}
+	&.off {
+		display: none;
+	}
+}
+.pk-cd {
+	flex: none;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--pk-wash);
+}
+.pk-ch {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.pk-cm,
+.pk-cn {
+	flex: none;
+	font: 400 11px/16px var(--mono);
+	font-variant-numeric: tabular-nums;
+	color: var(--t3);
+}
+.pk-slot {
+	position: absolute;
+	top: 46px;
+	box-sizing: border-box;
+	height: 60px;
+	border: 1px dashed var(--l3);
+	border-radius: 10px;
+	&.off {
+		display: none;
+	}
+}
+
+/* ---------- the preview: the pane of the card under the pointer, beside it
+   at the table's foot; the pointer goes through it */
+.pk-look {
+	position: absolute;
+	overflow: hidden;
+	border-radius: 10px;
+	background: var(--tn-pop, var(--card));
+	box-shadow:
+		0 0 0 1px var(--l3),
+		0 18px 44px -12px light-dark(rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.8));
+	pointer-events: none;
+	opacity: 0;
+	transform: translateY(6px);
+	transition:
+		opacity 0.12s var(--ease),
+		transform 0.16s var(--out);
+	&.on {
+		opacity: 1;
+		transform: none;
+	}
+}
+/* its caption: the card's name, then where its pane works */
+.pk-lc {
+	box-sizing: border-box;
+	height: 26px;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 0 10px;
+	border-bottom: 1px solid var(--l2);
+	white-space: nowrap;
+	b {
+		flex: none;
+		font-weight: 600;
+		letter-spacing: 0.04em;
+	}
+	span {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		color: var(--t3);
+	}
+}
+
+/* ---------- a card of the hand */
 .pk-hc {
 	position: absolute;
-	width: var(--pk-card-w);
-	height: var(--pk-card-h);
 	transform-origin: 50% 100%;
 	perspective: 900px;
 	cursor: default;
+	&.out {
+		display: none;
+	}
 	.pk-hand.at-rest & {
 		transition:
 			left 0.3s var(--out),
 			top 0.3s var(--out),
-			transform 0.3s var(--out);
-		&.held {
-			transition: none;
-		}
+			height 0.3s var(--out);
 	}
+	/* its paper changes as it turns edge-on, at once */
 	.pk-c {
 		border-radius: 10px;
 		transition:
-			transform 0.18s var(--ease),
-			box-shadow 0.18s var(--ease),
-			background-color 0.45s var(--ease),
-			color 0.45s var(--ease);
+			transform 0.1s var(--out),
+			box-shadow 0.15s var(--ease);
 	}
-	&:hover .pk-c {
-		transform: translateY(-8px);
+	/* face up, it lies on plain paper whatever its suit */
+	&.up .pk-c {
+		--pk-paper: var(--tn-pop, var(--card));
+		--pk-ink: var(--t1);
+		--pk-meta: var(--t3);
+		--pk-rule: var(--l3);
+		--pk-rim: var(--l2);
+		--pk-edge: rgb(255 255 255/0%);
+		--pk-drop: light-dark(rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0.8));
+		--pk-dim: 0%;
 	}
-	&.sel .pk-c,
-	&.sel:hover .pk-c {
-		transform: translateY(-16px);
+	&.landed:hover .pk-c {
+		--pk-rim: var(--l4);
+	}
+	&.sel .pk-c {
 		box-shadow:
-			inset 0 1px 0 var(--pk-edge),
-			0 0 0 2px var(--pk-ring),
-			0 0 0 5px rgb(from var(--pk-ring) r g b/22%),
-			0 14px 30px -14px rgba(0, 0, 0, 0.5);
+			0 0 0 2px var(--accent),
+			0 0 0 5px rgb(from var(--accent) r g b/18%),
+			0 10px 24px -14px var(--pk-drop);
 	}
-	&:active .pk-c {
-		transform: translateY(-14px) scale(0.985);
+	&.landed:active .pk-c {
+		transform: scale(0.985);
 	}
-	&.held {
-		cursor: grabbing;
+}
+
+/* its face: name and time, the line under them, the plan, the block, the
+   trail and the foot; each row a fixed height (view/park/hand.rs `height`
+   adds them up) */
+.pk-tf {
+	box-sizing: border-box;
+	padding: 10px 10px 0;
+	.off {
+		display: none;
 	}
-	&.held .pk-c {
-		transform: translateY(-16px) scale(1.04);
+}
+.pk-th {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	height: 20px;
+	.pk-n {
+		font: 600 12.5px/20px var(--mono);
+	}
+	.pk-c.marked & .pk-n {
+		font-weight: 700;
+		font-size: 12.5px;
+	}
+}
+.pk-ti {
+	flex: none;
+	display: inline-flex;
+	.tn-dk {
+		--dk: 18px;
+	}
+}
+.pk-at {
+	flex: none;
+	font: 400 10.5px/20px var(--mono);
+	font-variant-numeric: tabular-nums;
+	color: var(--pk-tone);
+	.pk-table.narrow & {
+		display: none;
+	}
+}
+.pk-tt,
+.pk-sum {
+	margin-top: 4px;
+	height: 16px;
+	line-height: 16px;
+	white-space: nowrap;
+	color: var(--t3);
+}
+.pk-tt,
+.pk-sl {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.pk-sum {
+	display: none;
+	gap: 8px;
+	.pk-sl {
+		flex: 1;
+		min-width: 0;
+	}
+}
+/* shut: the name and one line */
+.pk-hc.shut {
+	.pk-tt,
+	.pk-plan,
+	.pk-step,
+	.pk-now,
+	.pk-trail,
+	.pk-foot {
+		display: none;
+	}
+	.pk-sum {
+		display: flex;
+	}
+}
+/* the plan: a box a todo */
+.pk-plan {
+	display: flex;
+	gap: 2px;
+	margin-top: 10px;
+	height: 6px;
+	transform-origin: 0 50%;
+	i {
+		flex: 1;
+		min-width: 0;
+		border-radius: 1px;
+		background: var(--l3);
+	}
+	.d {
+		background: rgb(from var(--t1) r g b/55%);
+	}
+	.n {
+		background: var(--pk-wash);
+	}
+	&.many {
+		gap: 0;
+		i {
+			border-radius: 0;
+		}
+	}
+}
+.pk-step {
+	display: flex;
+	gap: 6px;
+	margin-top: 6px;
+	height: 14px;
+	white-space: nowrap;
+	font-size: 10.5px;
+	b {
+		flex: none;
+		font-weight: 600;
+		font-variant-numeric: tabular-nums;
+	}
+	span {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		color: var(--t3);
+	}
+}
+/* the block: what it does now, waits on or ended with, in its standing's
+   tone, and what that is about on one line, two (.pk-l2) or none (.pk-l0) */
+.pk-now {
+	margin-top: 10px;
+	padding: 6px 8px;
+	border-radius: 6px;
+	background: rgb(from var(--pk-wash) r g b/12%);
+}
+.pk-nh {
+	display: flex;
+	gap: 8px;
+	height: 14px;
+	font-size: 10.5px;
+	white-space: nowrap;
+	color: var(--pk-tone);
+	span:first-child {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+}
+.pk-np {
+	flex: none;
+	font-variant-numeric: tabular-nums;
+}
+.pk-nl {
+	height: 14px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	.pk-hc.pk-l0 & {
+		display: none;
+	}
+	.pk-hc.pk-l2 & {
+		height: 28px;
+		white-space: normal;
+		overflow-wrap: anywhere;
+		-webkit-line-clamp: 2;
+	}
+}
+/* the trail: a tick a tool call, taller the further it reached */
+.pk-trail {
+	display: flex;
+	align-items: flex-end;
+	gap: 8px;
+	margin-top: 10px;
+	height: 18px;
+}
+.pk-ticks {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	align-items: flex-end;
+	gap: 4px;
+	height: 16px;
+	overflow: hidden;
+	transform-origin: 0 50%;
+	i {
+		flex: none;
+		width: 4px;
+		height: 5px;
+		border-radius: 1px;
+		background: rgb(from var(--t1) r g b/38%);
+	}
+	.m {
+		height: 10px;
+	}
+	.e {
+		height: 16px;
+	}
+	.bad {
+		background: var(--bad);
+	}
+	.now {
+		background: var(--pk-wash);
+	}
+}
+.pk-calls {
+	flex: none;
+	font-size: 10.5px;
+	line-height: 14px;
+	font-variant-numeric: tabular-nums;
+	color: var(--t3);
+}
+/* the foot: how full the context is, and the lines it changed beside its
+   threads' color */
+/* the lines changed keep their room: the context's bar gives way first, and
+   on a narrow table (.narrow) only its share stays */
+.pk-foot {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-top: 8px;
+	height: 14px;
+	font-size: 10.5px;
+}
+.pk-ctx {
+	flex: 0 1 auto;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--t3);
+	font-variant-numeric: tabular-nums;
+	&[data-level='warn'] {
+		--pk-full: var(--warn);
+	}
+	&[data-level='bad'] {
+		--pk-full: var(--bad);
+	}
+}
+.pk-cx,
+.pk-cb {
+	.pk-table.narrow & {
+		display: none;
+	}
+}
+.pk-cb {
+	flex: 0 1 50px;
+	min-width: 0;
+	height: 4px;
+	overflow: hidden;
+	border-radius: 2px;
+	background: var(--l3);
+	transform-origin: 0 50%;
+	i {
+		display: block;
+		height: 100%;
+		border-radius: 2px;
+		background: var(--pk-full, var(--t3));
+	}
+}
+.pk-cp {
+	color: var(--pk-full, var(--t3));
+}
+.pk-ed {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	margin-left: auto;
+	white-space: nowrap;
+	font-size: 10.5px;
+	font-variant-numeric: tabular-nums;
+	color: var(--t1);
+}
+.pk-sw {
+	flex: none;
+	width: 7px;
+	height: 7px;
+	border-radius: 2px;
+	background: var(--pk-s, var(--t4));
+}
+/* its back: its symbol and name on its paper */
+.pk-tb {
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	padding: 0 10px;
+	.pk-c.over & {
+		display: flex;
+	}
+	.pk-ic {
+		font-size: 26px;
+	}
+	.pk-n {
+		flex: none;
+		max-width: 100%;
+	}
+}
+
+/* ---------- the edit map: threads from the cards' plugs to the folders
+   their agents changed, and the band telling a clash. It shows once the
+   cards are dealt (.strung) */
+.pk-wires,
+.pk-plugs,
+.pk-fds,
+.pk-clash,
+.pk-keys {
+	opacity: 0;
+	transition: opacity 0.12s var(--ease);
+	.pk-hand.strung & {
+		opacity: 1;
+	}
+}
+.pk-wires {
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 100%;
+	height: 100%;
+	pointer-events: none;
+}
+.pk-thr {
+	fill: none;
+	stroke: var(--pk-s);
+	stroke-opacity: 0.38;
+	transition: stroke-opacity 0.15s var(--ease);
+	&.lit {
+		stroke-opacity: 0.9;
+	}
+}
+.pk-plug {
+	position: absolute;
+	width: 9px;
+	height: 9px;
+	border-radius: 2px;
+	background: var(--pk-s);
+	box-shadow: 0 0 0 1.5px var(--tn-pop, var(--card));
+}
+.pk-fds.off {
+	display: none;
+}
+.pk-fd {
+	position: absolute;
+	box-sizing: border-box;
+	padding: 9px 10px 0;
+	border-radius: 8px;
+	font-size: 10.5px;
+	background: var(--tn-pop, var(--card));
+	box-shadow:
+		0 0 0 1px var(--l2),
+		0 6px 16px -10px light-dark(rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0.8));
+	&.clash {
+		background: color-mix(in oklab, var(--tn-pop, var(--card)), var(--warn) 9%);
+		box-shadow:
+			0 0 0 1.5px var(--warn),
+			0 6px 16px -10px light-dark(rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0.8));
+	}
+	/* a clash's ring, which pulses as the hand is dealt */
+	&.clash::after {
+		content: '';
+		position: absolute;
+		inset: -4px;
+		border-radius: 12px;
+		box-shadow: 0 0 0 2px var(--warn);
+		opacity: 0;
+		pointer-events: none;
+	}
+}
+/* a folder's checkout, where the folders are in more than one */
+.pk-fy {
+	height: 14px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	color: var(--t3);
+	&.off {
+		display: none;
+	}
+}
+/* its name, how many more it stands for and who changed it */
+.pk-fn {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	height: 16px;
+	font-size: 11.5px;
+	white-space: nowrap;
+	b {
+		flex: 0 1 auto;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		font-weight: 600;
+	}
+}
+.pk-fr-root {
+	color: var(--t3);
+}
+.pk-fo {
+	flex: none;
+	color: var(--t3);
+}
+.pk-own {
+	flex: none;
+	display: inline-flex;
+	gap: 3px;
+	margin-left: auto;
+	i {
+		width: 8px;
+		height: 8px;
+		border-radius: 2px;
+		background: var(--pk-s);
+	}
+}
+.pk-fs {
+	display: flex;
+	justify-content: space-between;
+	gap: 8px;
+	margin-top: 4px;
+	height: 14px;
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+}
+.pk-ff {
+	color: var(--t3);
+}
+.pk-fb {
+	display: flex;
+	gap: 2px;
+	margin-top: 8px;
+	min-width: 4px;
+	height: 5px;
+	i {
+		min-width: 0;
+		height: 100%;
+		border-radius: 1px;
+	}
+	.add {
+		background: var(--ok);
+	}
+	.del {
+		background: var(--bad);
+	}
+}
+.pk-clash {
+	position: absolute;
+	box-sizing: border-box;
+	padding: 5px 12px;
+	border-radius: 8px;
+	font: 400 11px/15px var(--mono);
+	background: color-mix(in oklab, var(--tn-pop, var(--card)), var(--warn) 14%);
+	box-shadow: 0 0 0 1px rgb(from var(--warn) r g b/40%);
+	&.off {
+		display: none;
+	}
+	b {
+		font-weight: 600;
+	}
+}
+.pk-cl1,
+.pk-cl2 {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.pk-cl2 {
+	color: var(--t3);
+}
+/* the stem from the band up to the folder its file is in */
+.pk-stem {
+	position: absolute;
+	bottom: 100%;
+	width: 2px;
+	margin-left: -1px;
+	background: var(--warn);
+}
+.pk-keys {
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: 8px;
+	display: flex;
+	justify-content: center;
+	gap: 18px;
+	font: 400 11.5px/18px var(--sans);
+	white-space: nowrap;
+	color: var(--t3);
+	span {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+	}
+}
+
+/* ---------- the deal: as each card lands its bars fill in; once all have,
+   the folders rise, the threads draw from the plugs down and a clash
+   pulses twice */
+.pk-hand.deal {
+	.pk-hc.landed .pk-plan,
+	.pk-hc.landed .pk-ticks,
+	.pk-hc.landed .pk-cb {
+		animation: pkFill 0.36s var(--out) both;
+	}
+	&.strung .pk-fd,
+	&.strung .pk-clash {
+		animation: pkRise 0.3s var(--out) both;
+	}
+	&.strung .pk-thr {
+		stroke-dasharray: 1;
+		animation: pkString 0.34s var(--out) both;
+		animation-delay: calc(80ms + var(--i, 0) * 25ms);
+	}
+	&.strung .pk-fd.clash::after {
+		animation: pkPulse 0.5s var(--ease) 0.55s 2;
+	}
+}
+@keyframes pkFill {
+	from {
+		transform: scaleX(0);
+	}
+}
+@keyframes pkRise {
+	from {
+		transform: translateY(8px);
+		opacity: 0;
+	}
+}
+@keyframes pkString {
+	from {
+		stroke-dashoffset: 1;
+	}
+	to {
+		stroke-dashoffset: 0;
+	}
+}
+@keyframes pkPulse {
+	0% {
+		transform: scale(0.98);
+		opacity: 0;
+	}
+	40% {
+		opacity: 0.9;
+	}
+	100% {
+		transform: scale(1.03);
+		opacity: 0;
 	}
 }

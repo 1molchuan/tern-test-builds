@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **Edit map in parked panes**: under the cards, the folders each agent changed with a thread from its card to each one, and a warning when two agents edited the same file
 - Moving focus towards the window's edge from a block already along it can select the previous or next tab (Settings › General › Move focus past the edge to the next tab)
 
 #### Browser blocks
@@ -32,6 +33,8 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- **Parked panes as a table**: ⌃⇧↑ (Ctrl+Shift+↑) deals parked panes into columns by what they need from you (needs you, failed, working, done, idle). An agent's card shows where its plan stands, what it is doing or waiting on, its recent tool calls and how full its context is; rest the pointer on a card to see its pane
+- Parked panes: ↓↑ step through the cards and →← through the columns, ⏎ brings the selected one back and Esc puts them away; ↑ no longer brings a card back and ↓ no longer closes them
 - Restart session daemon (palette and menu bar) asks before ending programs when the daemon can't keep them running, such as on Windows
 
 #### Browser blocks
@@ -102,6 +105,10 @@ versions (`src/changelog.rs`).
 - Paste from Tern's menus and Terminal Actions on iPhone and iPad no longer does nothing when the copy was made in another app a while ago: the system's Paste button shows, and a tap pastes
 - A picture copied in Safari or Photos on iPhone and iPad pastes as the picture, no longer as its link or not at all (WebP, HEIC)
 - A picture copied in another app pastes on Android
+
+### Removed
+
+- Parked panes: dragging a card to reorder them; the table sorts cards by what they need from you
 
 ## 0.9.29
 

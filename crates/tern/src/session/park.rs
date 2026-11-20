@@ -102,27 +102,6 @@ impl Park {
 		true
 	}
 
-	/// Moves card `pane` to place `nth` of its stack (clamped to the last),
-	/// the stack's other cards keeping their order; false when it is not
-	/// here or already there.
-	fn move_to(&mut self, pane: u64, nth: usize) -> bool {
-		let stack = if self.calls(pane) {
-			&mut self.calling
-		} else {
-			&mut self.quiet
-		};
-		let Some(from) = stack.iter().position(|&id| id == pane) else {
-			return false;
-		};
-		let to = nth.min(stack.len() - 1);
-		if from < to {
-			stack[from..=to].rotate_left(1);
-		} else if to < from {
-			stack[to..=from].rotate_right(1);
-		}
-		from != to
-	}
-
 	/// Takes card `pane` out of the deck.
 	pub(crate) fn remove(&mut self, pane: u64) {
 		self.retain(|id| id != pane);
@@ -445,25 +424,6 @@ impl Session {
 		covering
 	}
 
-	/// Moves parked pane `pane` to place `nth` (clamped to the last) of its
-	/// stack, the stack's other cards keeping their order: a card dragged
-	/// along the hand. A card never changes stacks. False, nothing changed,
-	/// when `pane` isn't parked or is already there.
-	pub fn move_parked(&mut self, pane: u64, nth: usize) -> bool {
-		let Some(space) = self.parked_in(pane) else {
-			return false;
-		};
-		if !self
-			.park_mut(space)
-			.is_some_and(|park| park.move_to(pane, nth))
-		{
-			return false;
-		}
-		tracing::debug!(id = pane, nth, "parked pane moved");
-		self.touch();
-		true
-	}
-
 	/// Moves parked pane `pane` from stack 1 to the tail of its deck's
 	/// stack 2 when `alert` calls for attention (anything but a bell); a
 	/// card already in stack 2 keeps its place.
@@ -619,30 +579,6 @@ mod tests {
 		assert!(s.deal(c));
 		assert_eq!(s.park().first(), Some(a), "stack 1 empty: stack 2's head");
 		assert_eq!(s.park().len(), 1);
-	}
-
-	#[test]
-	fn a_card_moves_along_its_own_stack_only() {
-		let (mut s, a, b) = two();
-		s.split(Axis::Row);
-		let c = s.focus_id().expect("third");
-		s.split(Axis::Row);
-		let d = s.focus_id().expect("fourth");
-		for pane in [a, b, c, d] {
-			assert!(s.park_pane(pane));
-		}
-		s.record(d, Alert::Waiting, String::from("Allow edit?"));
-		assert_eq!(s.park().quiet, [a, b, c]);
-		assert!(s.move_parked(a, 2));
-		assert_eq!(s.park().quiet, [b, c, a]);
-		assert!(s.move_parked(a, 0));
-		assert_eq!(s.park().quiet, [a, b, c]);
-		assert!(s.move_parked(b, 9), "past the end lands last");
-		assert_eq!(s.park().quiet, [a, c, b]);
-		assert!(!s.move_parked(b, 2), "already there");
-		assert!(!s.move_parked(d, 0), "a lone calling card stays put");
-		assert_eq!(s.park().calling, [d], "it never joins stack 1");
-		assert!(!s.move_parked(u64::MAX, 0), "not parked");
 	}
 
 	#[test]
