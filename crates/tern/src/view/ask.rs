@@ -589,7 +589,8 @@ pub fn delete_profile(app: &mut Tern, name: &str) {
 
 /// Asks whether to resume omp session file `file` in a new tab on host
 /// `host` (named `on`), which a `tern://omp` link from outside Tern asks
-/// for ([`super::session_link`]): Resume or Cancel, Cancel the default.
+/// for ([`super::session_link`]) with a file on another host or outside
+/// omp's sessions folder: Resume or Cancel, Cancel the default.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub fn resume_session(app: &mut Tern, host: HostId, file: String, on: &str) {
 	let question = MessageBox {

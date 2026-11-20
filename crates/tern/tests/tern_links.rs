@@ -1,7 +1,8 @@
 //! `tern://` links that reach Tern from outside it (the system hands them
 //! over: any page or document can offer one, the camera reads one) ask
 //! before they act, end to end on a headless Tern. A link to an omp session
-//! no pane runs resumes it in a new tab only after Resume; a "Connect from
+//! no pane runs, its file outside omp's sessions folder, resumes it in a
+//! new tab only after Resume (one inside resumes at once); a "Connect from
 //! mobile" code adds its host only after Pair. Cancel leaves everything as
 //! it was.
 //!
@@ -87,6 +88,20 @@ fn links_from_outside_tern_ask_before_they_act() {
 			.is_some_and(|c| c.starts_with("omp --resume ")),
 		"it resumes the session: {command:?}"
 	);
+
+	// A session omp keeps on this machine, its file in the sessions folder
+	// of the omp folder set here, resumes without a question.
+	let omp = hermetic::work("tern-links").join("omp");
+	let kept = omp.join("sessions/project/1_kept.jsonl");
+	std::fs::create_dir_all(kept.parent().expect("its folder")).expect("a sessions folder");
+	std::fs::write(&kept, "{}\n").expect("a session file");
+	session.app().session.settings.omp_dir = omp.to_str().expect("UTF-8").to_owned();
+	let kept = kept.to_str().expect("UTF-8").to_owned();
+	let link = session_link::Link { pane: 998, session: Some(kept), host: None };
+	let before = tabs(&mut session);
+	open_url(&mut session, &link.to_url());
+	assert!(questions(&mut session).is_empty(), "omp's own session needs no question");
+	assert_eq!(tabs(&mut session), before + 1, "it resumes at once");
 
 	// A "Connect from mobile" code.
 	let (id, fingerprint) = pair::sample_host();

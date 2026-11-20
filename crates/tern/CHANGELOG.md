@@ -25,7 +25,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
-- A link that resumes an omp session (from a web page or a document) asks before it opens the session in a new tab
+- A link that resumes an omp session on another host, or from a file outside omp's sessions folder, asks before it opens the session in a new tab
 - Bash commands that send output to `/dev/null` show an icon for the silenced stream (stdout, stderr or both), as omp's terminal does, instead of the 🔇 emoji
 
 #### Plugins

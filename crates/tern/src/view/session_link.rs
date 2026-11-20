@@ -14,11 +14,13 @@
 //! ([`Show::Pane`]). Once no pane runs the session any more, it resumes in
 //! a new tab (`omp --resume`) in a session on its host, once the user
 //! agrees: any page or document can offer the link
-//! ([`super::ask::resume_session`]). A link that names no session file (an
-//! omp that never reported one) finds the pane it ran in while that still
-//! shows an omp chat.
+//! ([`super::ask::resume_session`]). A session omp keeps on this machine
+//! (its file is in omp's own sessions folder, where nothing from outside
+//! puts one) resumes without the question. A link that names no session
+//! file (an omp that never reported one) finds the pane it ran in while
+//! that still shows an omp chat.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use flume::{Receiver, TryRecvError};
 use stencil_kit::ToastLevel;
@@ -34,6 +36,7 @@ use crate::{
 		Launch, Pane,
 		hosts::{self, HostId, LOCAL},
 	},
+	themes,
 };
 
 /// What a link starts with: Tern's scheme and the `omp` host.
@@ -370,10 +373,11 @@ pub fn poll(app: &mut Tern) {
 	}
 }
 
-/// Asks whether to resume omp session file `session` in a new tab on host
-/// `host` ([`super::ask::resume_session`]), whose Resume
-/// [`resume_confirmed`] it; a toast says why when there is nothing to
-/// resume.
+/// Resumes omp session file `session` in a new tab on host `host`
+/// ([`resume_confirmed`]): at once when omp keeps the file on this machine
+/// ([`kept_by_omp`]), else once the user agrees
+/// ([`super::ask::resume_session`]). A toast says why when there is nothing
+/// to resume.
 fn resume(app: &mut Tern, host: HostId, session: Option<&str>) {
 	let Some(file) = session else {
 		stencil_kit::toast_level(
@@ -384,14 +388,49 @@ fn resume(app: &mut Tern, host: HostId, session: Option<&str>) {
 		);
 		return;
 	};
-	if resumable(app, host, file).is_some() {
+	if host == LOCAL && kept_by_omp(app, file) {
+		resume_confirmed(app, host, file);
+	} else if resumable(app, host, file).is_some() {
 		let on = host_label(app, host);
 		super::ask::resume_session(app, host, file.to_owned(), &on);
 	}
 }
 
+/// Whether omp keeps session file `file` of this machine: it lies in the
+/// sessions folder of omp's agent directory (the omp folder setting's, else
+/// the environment's: [`themes::Source::find`]) or of the named profile
+/// whose folder its path is in.
+///
+/// Only this user's programs write there, never a page or a download, so a
+/// link to such a file needs no question.
+fn kept_by_omp(app: &Tern, file: &str) -> bool {
+	let profile = Path::new(file)
+		.components()
+		.skip_while(|c| c.as_os_str() != "profiles")
+		.nth(1)
+		.and_then(|c| c.as_os_str().to_str())
+		.and_then(themes::Source::named);
+	let agents = [themes::Source::find(&app.session.settings.omp_dir), profile];
+	in_sessions(Path::new(file), agents.into_iter().flatten().map(|omp| omp.dir))
+}
+
+/// Whether `file` exists inside the `sessions` folder of one of the omp
+/// agent directories `agents`, symbolic links and `..` resolved.
+fn in_sessions(file: &Path, agents: impl IntoIterator<Item = PathBuf>) -> bool {
+	let Ok(file) = file.canonicalize() else {
+		return false;
+	};
+	agents.into_iter().any(|agent| {
+		agent
+			.join("sessions")
+			.canonicalize()
+			.is_ok_and(|sessions| file.starts_with(sessions))
+	})
+}
+
 /// Resumes omp session file `file` in a new tab of a session on host
-/// `host`, the user having agreed to the link's question.
+/// `host`, the user having agreed to the link's question or the link
+/// needing none.
 ///
 /// The session is the current one when it is that host's; Tern is brought
 /// forward. A toast says why when it no longer can.
@@ -489,6 +528,31 @@ mod tests {
 			Link::parse("tern://omp?v=1&pane=7&session=relative.jsonl").map(|l| l.session),
 			Some(None)
 		);
+	}
+
+	/// Only a file that really lies in an agent directory's sessions folder
+	/// is omp's: not one beside the folder, one reached through `..`, or one
+	/// a symbolic link inside it points to.
+	#[cfg(unix)]
+	#[test]
+	fn only_files_inside_a_sessions_folder_are_omps() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let agent = tmp.path().join("agent");
+		let project = agent.join("sessions/project");
+		std::fs::create_dir_all(&project).expect("a sessions folder");
+		let outside = tmp.path().join("planted.jsonl");
+		let kept = project.join("1_a.jsonl");
+		for file in [&outside, &kept] {
+			std::fs::write(file, "{}\n").expect("a session file");
+		}
+		let linked = project.join("2_link.jsonl");
+		std::os::unix::fs::symlink(&outside, &linked).expect("a link");
+		let omps = |file: &Path| in_sessions(file, [agent.clone()]);
+		assert!(omps(&kept));
+		assert!(!omps(&outside));
+		assert!(!omps(&agent.join("sessions/../../planted.jsonl")), "`..` leaves the folder");
+		assert!(!omps(&linked), "a link out of the folder");
+		assert!(!omps(&project.join("gone.jsonl")), "no such file");
 	}
 
 	/// The daemon's pane running the session is found wherever it moved
