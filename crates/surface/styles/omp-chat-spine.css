@@ -582,7 +582,7 @@
 	top: 0.68em;
 }
 
-/* sources: host (mono t4) | title (t2), descriptions under the title */
+/* sources: host (mono t4) | title (t2), the excerpt under the title */
 .sf-chat-spine .sf-tool-body [data-role='omp.tool.sources'] {
 	gap: 1px;
 }
@@ -593,7 +593,7 @@
 	align-items: baseline;
 	min-height: 26px;
 }
-.sf-chat-spine [data-role='omp.tool.source'] > [data-role='omp.tool.chip'] {
+.sf-chat-spine [data-role='omp.tool.source'] > .sf-badge {
 	display: none;
 }
 .sf-chat-spine [data-role='omp.tool.source'] > :nth-child(3) {
@@ -626,7 +626,7 @@
 	text-decoration: none;
 	transition-duration: 0s;
 }
-.sf-chat-spine [data-role='omp.tool.source'] > :nth-child(n + 4) {
+.sf-chat-spine [data-role='omp.tool.source'] > [data-role='omp.tool.excerpt'] {
 	grid-column: 2;
 	margin: -2px 0 6px;
 	font: 12px/1.5 var(--sans);

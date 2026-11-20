@@ -603,6 +603,10 @@
 	gap: 8px;
 	min-height: 22px;
 }
+/* a source's page excerpt is the search's detail: it shows once the tool is unfolded */
+.sf-tool.collapsed [data-role='omp.tool.source'] > [data-role='omp.tool.excerpt'] {
+	display: none;
+}
 .sf-tool-body [data-role='omp.tool.answer'] {
 	gap: 8px;
 }

@@ -56,6 +56,7 @@ versions (`src/changelog.rs`).
 - omp's Background jobs sheet shows a job's command with the step that is running marked, and the output of a job that pipes or redirects it in a tab beside Output
 - A picture pasted into omp goes as it was copied (JPEG, GIF, WebP) instead of as a much larger PNG, so photos send sooner from a phone
 - While you view a subagent, pressing ← again on the agents tray's MAIN bar takes you back to the main session, as ⏎ does
+- Web search sources show as a grid of cards; page excerpts of a search without an answer show inside each card once you unfold the search, instead of as loose text under every source
 
 #### Plugins
 

@@ -542,7 +542,7 @@
 .sf-chat-console .sf-tool-body [data-role='omp.tool.sources'] {
 	gap: 0;
 }
-.sf-chat-console .sf-tool-body [data-role='omp.tool.source'] > [data-role='omp.tool.chip'] {
+.sf-chat-console .sf-tool-body [data-role='omp.tool.source'] > .sf-badge {
 	display: none;
 }
 .sf-chat-console .sf-tool-body [data-role='omp.tool.source'] > .sf-text {
@@ -558,12 +558,32 @@
 	text-decoration: underline;
 	text-decoration-color: var(--l3);
 }
-.sf-chat-console .sf-tool-body [data-role='omp.tool.source'] > .sf-text:last-child {
+.sf-chat-console .sf-tool-body [data-role='omp.tool.source'] > :nth-child(3) {
 	flex: none;
 	margin-left: auto;
 	padding-left: calc(2 * var(--sf-cw));
 }
-.sf-chat-console .sf-tool-body [data-role='omp.tool.source'] > .sf-text:last-child .sf-t-muted {
+.sf-chat-console .sf-tool-body [data-role='omp.tool.source'] > :nth-child(3) .sf-t-muted {
+	color: var(--t4);
+}
+/* the excerpt: its own lines under the title, past the branch; the title gives way so the
+   branch, title and meta keep to the first line */
+.sf-chat-console .sf-tool-body [data-role='omp.tool.source']:has(> [data-role='omp.tool.excerpt']) {
+	flex-wrap: wrap;
+}
+.sf-chat-console .sf-tool-body [data-role='omp.tool.source'] > :nth-child(2) {
+	flex: 1 1 0;
+	min-width: 0;
+}
+.sf-chat-console .sf-tool-body [data-role='omp.tool.source'] > [data-role='omp.tool.excerpt'] {
+	flex: 1 1 100%;
+	padding-left: calc(3 * var(--sf-cw));
+}
+.sf-chat-console
+	.sf-tool-body
+	[data-role='omp.tool.source']
+	> [data-role='omp.tool.excerpt']
+	.sf-t-muted {
 	color: var(--t4);
 }
 .sf-chat-console .sf-tool-body [data-role='omp.tool.file'] > * + * {

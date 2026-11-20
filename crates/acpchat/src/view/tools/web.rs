@@ -20,8 +20,8 @@ struct Source {
 
 /// omp's web search (`web-search.ts`): `Web search` · the query, inline
 /// while it runs; settled, `N sources` with the answer as Markdown (key
-/// `answer`) and one `omp.tool.source` row per source (domain mark, linked
-/// title, muted domain). Codex's `openPage` reads like omp's URL read
+/// `answer`) and an `omp.tool.sources` grid of `omp.tool.source` rows (domain
+/// mark, linked title, muted domain). Codex's `openPage` reads like omp's URL read
 /// (`Read` · the URL) and `findInPage` like its grep (`Grep` · the pattern
 /// `in <url>`); Codex reports no results, so its calls stay inline heads.
 pub(super) fn web_search(tool: &Tool, _cx: &Cx<'_>) -> Card {
@@ -123,7 +123,7 @@ pub(super) fn web_search(tool: &Tool, _cx: &Cx<'_>) -> Card {
 	} else {
 		ui::col()
 			.key("sources")
-			.role("omp.tool.files")
+			.role("omp.tool.sources")
 			.children(sources.iter().enumerate().map(|(i, s)| source_row(i, s)))
 			.into()
 	});
@@ -193,7 +193,7 @@ fn source_row(index: usize, source: &Source) -> Node<Msg> {
 		.child(
 			ui::text(Span::new(title).style("link").href(source.url.as_str()))
 				.key("title")
-				.lines(1_u32)
+				.lines(2_u32)
 				.truncate("end"),
 		);
 	if !domain.is_empty() {
