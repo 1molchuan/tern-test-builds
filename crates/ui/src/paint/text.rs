@@ -530,9 +530,10 @@ pub fn paint_inline(
 
 /// Whether the inline content of IFC root `root` (not a text field), whose
 /// border box is at `origin`, may paint inside `view`: some paragraph
-/// [`ParagraphInfo::shows`] in it, or the document has a selection.
+/// [`ParagraphInfo::shows`] in it, or an unusual line layout prevents ruling
+/// out the selection's highlights.
 pub fn may_paint(e: &Emitter<'_>, root: NodeId, origin: [f32; 2], view: gfx::Rect) -> bool {
-	if e.selecting || extension::affects_subtree(e.doc, root) {
+	if extension::affects_subtree(e.doc, root) {
 		return true;
 	}
 	let doc = e.doc;
@@ -544,7 +545,9 @@ pub fn may_paint(e: &Emitter<'_>, root: NodeId, origin: [f32; 2], view: gfx::Rec
 		.iter()
 		.chain(&n.layout.anonymous)
 		.zip(&cache.paragraphs)
-		.any(|(inline, info)| info.shows(by + inline.origin[1], view))
+		.any(|(inline, info)| {
+			info.shows(by + inline.origin[1], view) || (!info.ordered && e.selects_subtree(root))
+		})
 }
 
 /// Vertical extent `[top, bottom]` the inline content of IFC root `root` may
@@ -640,8 +643,8 @@ pub fn hit_span(doc: &Document, root: NodeId, bx: f32, by: f32, p: [f32; 2]) -> 
 }
 
 /// Paints one paragraph whose holder border box is at `(bx, by)`, culling
-/// what lies wholly outside `view`: the paragraph unless it shows (or
-/// the document has a selection), decoration fragments and glyph runs.
+/// what lies wholly outside `view`: the paragraph (its selection highlights
+/// are in its line boxes), decoration fragments and glyph runs.
 /// Spans and glyph runs are resolved and baked into `baked` on first paint
 /// and re-emitted from it while they hold (see the [module](self) docs).
 fn paragraph(
@@ -666,8 +669,8 @@ fn paragraph(
 	let dx = bx + inline.origin[0];
 	let dy = by + inline.origin[1];
 	if let Some(v) = view
-		&& !e.selecting
 		&& !info.shows(dy, v)
+		&& (info.ordered || !e.selects_subtree(root))
 	{
 		e.mark_culled();
 		return;
@@ -1373,16 +1376,18 @@ fn selections(e: &mut Emitter<'_>, root: NodeId, inline: &layout::InlineLayout, 
 		}
 		return;
 	}
-	if !e.selecting {
-		return;
-	}
-	let Some(bounds) = input::Bounds::new(doc) else {
+	let Some(bounds) = e.selection.as_ref() else {
 		return;
 	};
-	if bounds.excludes_subtree(doc, root) {
+	let (start, end) = bounds.ends();
+	let single = (start.node == end.node).then_some(start.node);
+	if single.is_none() && bounds.excludes_subtree(doc, root) {
 		return;
 	}
 	for (i, &span) in inline.spans.iter().enumerate() {
+		if single.is_some_and(|node| node != span) {
+			continue;
+		}
 		let sn = doc.node(span);
 		if !sn.is_text() {
 			continue;

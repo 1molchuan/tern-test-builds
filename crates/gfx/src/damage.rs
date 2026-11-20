@@ -494,6 +494,42 @@ fn placement(layer: &Layer, m: &Mat4, parent: Origin) -> u64 {
 	h.finish()
 }
 
+/// Precomputed static hashes of appended chunks. A nonzero hash marked
+/// `inside` was computed against a layer supplied by the chunk itself.
+/// Other hashes hold only on the canvas; an enclosing layer changes them.
+#[derive(Clone, Default)]
+pub(crate) struct ChunkHashes {
+	hashes: Vec<u64>,
+	inside: Vec<bool>,
+}
+
+impl ChunkHashes {
+	pub(crate) fn clear(&mut self) {
+		self.hashes.clear();
+		self.inside.clear();
+	}
+
+	pub(crate) fn invalidate(&mut self, at: usize) {
+		if let Some(hash) = self.hashes.get_mut(at) {
+			*hash = 0;
+		}
+	}
+
+	pub(crate) fn append(&mut self, at: usize, other: &Self) {
+		if !other.hashes.is_empty() {
+			self.hashes.resize(at, 0);
+			self.inside.resize(at, false);
+			self.hashes.extend_from_slice(&other.hashes);
+			self.inside.extend_from_slice(&other.inside);
+		}
+	}
+
+	fn get(&self, at: usize, inside: bool) -> Option<u64> {
+		let hash = *self.hashes.get(at)?;
+		(hash != 0 && self.inside[at] == inside).then_some(hash)
+	}
+}
+
 /// Per-command hashes of a scene. Every hash is relative to the [`anchor`]
 /// of the innermost enclosing layer, in whole [`STEP`]s (top-level commands:
 /// absolute and exact), so planners that need the absolute content mix in
@@ -564,13 +600,13 @@ impl SceneHashes {
 		self.backdrop_below.resize(n, false);
 		if !same {
 			self.refs.clear();
+			self.refs.extend(scene.fragment_commands());
 		}
 		// Number of backdrop layers seen so far. Comparing at push/pop
 		// marks descendants without walking every open ancestor.
 		let mut backdrops = 0usize;
 		let open = &mut self.open.0;
 		open.clear();
-		let mut top = hasher();
 		for (i, cmd) in scene.cmds.iter().enumerate() {
 			let origin = open.last().map_or(Origin::CANVAS, |o| o.3);
 			let own = match cmd {
@@ -600,17 +636,16 @@ impl SceneHashes {
 				_ => match live_hash(cmd, images, origin) {
 					Some(own) => own,
 					None if same => self.kept[i],
-					None => {
-						if matches!(cmd, Cmd::Fragment { .. }) {
-							self.refs.push(i as u32);
-						}
-						cmd_hash(scene, cmd, origin)
-					},
+					None => scene
+						.cached_hashes
+						.get(i, !open.is_empty())
+						.unwrap_or_else(|| cmd_hash(scene, cmd, origin)),
 				},
 			};
 			self.cmd[i] = own;
-			let h = open.last_mut().map_or(&mut top, |o| &mut o.1);
-			h.write_u64(own);
+			if let Some((_, parent, ..)) = open.last_mut() {
+				parent.write_u64(own);
+			}
 		}
 		// Unbalanced pushes: close them like the planner does (at the end).
 		while let Some((at, h, before, _)) = open.pop() {
@@ -719,6 +754,36 @@ fn live_hash(cmd: &Cmd, images: &HashMap<u64, ImageEntry>, o: Origin) -> Option<
 		_ => return None,
 	}
 	Some(h.finish())
+}
+
+/// Keeps hashes that depend only on the recorded commands and their origin,
+/// not on live images, render nodes or slot values.
+pub(crate) fn cache_scene_hashes(scene: &mut Scene) {
+	let n = scene.cmds.len();
+	let mut cache = std::mem::take(&mut scene.cached_hashes);
+	cache.hashes.resize(n, 0);
+	cache.inside.resize(n, false);
+	let mut origins = smallvec::SmallVec::<[Origin; 8]>::new();
+	for (i, cmd) in scene.cmds.iter().enumerate() {
+		match cmd {
+			Cmd::PushLayer(layer) => origins.push(Origin::of(layer)),
+			Cmd::PopLayer => {
+				origins.pop();
+			},
+			Cmd::Image { .. } | Cmd::Mask { .. } => {},
+			#[cfg(feature = "custom-gpu")]
+			Cmd::Node { .. } => {},
+			_ => {
+				let inside = !origins.is_empty();
+				if cache.get(i, inside).is_none() {
+					let origin = origins.last().copied().unwrap_or(Origin::CANVAS);
+					cache.hashes[i] = cmd_hash(scene, cmd, origin);
+					cache.inside[i] = inside;
+				}
+			},
+		}
+	}
+	scene.cached_hashes = cache;
 }
 
 /// Hash of one command's content, its geometry hashed from `o`, for the
@@ -1228,6 +1293,45 @@ mod tests {
 		}
 		hashes.compute(&scene, &HashMap::default(), &slots);
 		assert_eq!(all(&hashes), first(&scene, &slots), "cleared, refilled with as many commands");
+	}
+
+	#[test]
+	fn appended_hashes_preserve_layer_origins_and_glyph_range_edits() {
+		use crate::scene::GlyphKey;
+
+		let paint = Paint::Solid(Rgba::BLACK);
+		let rect = Rect::new(4.25, 6.5, 20.0, 12.0);
+		let glyph = GlyphInstance { key: GlyphKey(1), x: 11.0, y: 14.0 };
+		let mut chunk = Scene::new();
+		chunk.fill(rect, Radii::ZERO, &paint);
+		chunk.push_layer(Layer::new(rect));
+		chunk.fill(rect, Radii::ZERO, &paint);
+		chunk.pop_layer();
+		chunk.glyphs(&[glyph], &paint);
+		let mut cached = chunk.clone();
+		cached.cache_hashes();
+		assert!(cached.cached_hashes.get(0, false).is_some());
+		assert!(cached.cached_hashes.get(2, true).is_some());
+
+		for under_layer in [false, true] {
+			let joined = |mut source: Scene| {
+				let mut scene = Scene::new();
+				if under_layer {
+					scene.push_layer(Layer::new(Rect::new(1.0, 2.0, 50.0, 40.0)));
+				}
+				scene.glyphs(&[glyph], &paint);
+				scene.append(&mut source);
+				scene.extend_glyphs(&[glyph], &paint);
+				if under_layer {
+					scene.pop_layer();
+				}
+				hashes_of(&scene)
+			};
+			let reused = joined(cached.clone());
+			let direct = joined(chunk.clone());
+			assert_eq!(reused.cmd, direct.cmd);
+			assert_eq!(reused.layer, direct.layer);
+		}
 	}
 
 	/// The hashes of `scene`, which draws no uploaded image and names no

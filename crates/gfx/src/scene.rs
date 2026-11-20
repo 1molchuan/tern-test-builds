@@ -722,7 +722,7 @@ pub struct Fragment {
 /// One recorded display-list entry.
 #[derive(Clone, Debug)]
 pub enum Cmd {
-	PushLayer(Box<Layer>),
+	PushLayer(Arc<Layer>),
 	PopLayer,
 	PushClip(Rect, Radii),
 	PopClip,
@@ -921,6 +921,8 @@ pub struct Scene {
 	reach:                    OnceLock<Reach>,
 	/// [`Self::stamp`], forgotten whenever what is recorded changes.
 	stamp:                    Stamp,
+	/// Static hashes from retained chunks. Direct recording leaves this empty.
+	pub(crate) cached_hashes: crate::damage::ChunkHashes,
 }
 
 impl fmt::Debug for Scene {
@@ -951,6 +953,28 @@ fn run_keys(acc: u64, glyphs: &[GlyphInstance]) -> u64 {
 	glyphs.iter().fold(acc, |acc, g| fold(acc, g.key.0))
 }
 
+/// Shifts `draw`'s payload ranges by where the payloads it indexes landed.
+#[inline]
+const fn rebase_cmd(draw: &mut Cmd, glyphs: usize, effects: usize, points: usize) {
+	match draw {
+		Cmd::Glyphs { range, .. } => {
+			range.start += glyphs;
+			range.end += glyphs;
+		},
+		Cmd::GlyphsEffects { range, effects: span, .. } => {
+			range.start += glyphs;
+			range.end += glyphs;
+			span.start += effects;
+			span.end += effects;
+		},
+		Cmd::Stroke { points: span, .. } => {
+			span.start += points;
+			span.end += points;
+		},
+		_ => {},
+	}
+}
+
 impl Scene {
 	/// An empty scene.
 	pub fn new() -> Self {
@@ -975,42 +999,70 @@ impl Scene {
 		self.nodes.clear();
 		self.reach = OnceLock::new();
 		self.stamp.forget();
+		self.cached_hashes.clear();
 	}
 
-	/// Copies `other`'s commands and their payloads here, in recording order.
+	/// Precomputes content hashes for repeated appends. Hashes inside a chunk's
+	/// own layers stay valid anywhere; its top-level hashes apply when the
+	/// destination also draws those commands at top level.
+	pub fn cache_hashes(&mut self) {
+		crate::damage::cache_scene_hashes(self);
+	}
+
+	/// Reuses a retained chunk, sharing its immutable layer payloads.
 	///
 	/// Layer and clip commands continue the destination's stack, just as if
 	/// the commands had been recorded directly into it.
-	pub fn append(&mut self, other: &Self) {
+	pub fn append_cached(&mut self, other: &Self) {
 		for lease in &other.leases {
 			self.retain_image(lease);
 		}
-		if other.cmds.is_empty() {
-			return;
+		let [glyphs, effects, points] = self.append_payloads(other);
+		let start = self.cmds.len();
+		self.cmds.extend_from_slice(&other.cmds);
+		if glyphs | effects | points != 0 {
+			for cmd in &mut self.cmds[start..] {
+				rebase_cmd(cmd, glyphs, effects, points);
+			}
 		}
+	}
+
+	/// Moves `other`'s commands and payloads here, in recording order, leaving
+	/// `other` empty while keeping its allocations for reuse.
+	///
+	/// Avoids cloning and then dropping every [`Cmd`] when the caller does not
+	/// retain `other`.
+	pub fn append(&mut self, other: &mut Self) {
+		for lease in other.leases.drain(..) {
+			if !self.leases.iter().any(|l| Arc::ptr_eq(&l.0, &lease.0)) {
+				self.leases.push(lease);
+			}
+		}
+		let [glyphs, effects, points] = self.append_payloads(other);
+		if glyphs | effects | points != 0 {
+			for cmd in &mut other.cmds {
+				rebase_cmd(cmd, glyphs, effects, points);
+			}
+		}
+		self.cmds.append(&mut other.cmds);
+		other.clear();
+	}
+
+	/// Copies the arenas and indexes shared by both append paths.
+	fn append_payloads(&mut self, other: &Self) -> [usize; 3] {
 		let cmd = self.cmds.len() as u32;
 		let images = self.images.len() as u32;
-		let (glyphs, effects, points) =
-			(self.glyphs.len(), self.glyph_effects.len(), self.points.len());
+		let offsets = [self.glyphs.len(), self.glyph_effects.len(), self.points.len()];
+		if other.cmds.is_empty() {
+			return offsets;
+		}
+		let glyphs = offsets[0];
 		self.glyphs.extend_from_slice(&other.glyphs);
 		self.glyph_effects.extend_from_slice(&other.glyph_effects);
 		self.points.extend_from_slice(&other.points);
-		self.cmds.extend(other.cmds.iter().cloned().map(|mut draw| {
-			let rebase = |range: &mut Range<usize>, by| {
-				range.start += by;
-				range.end += by;
-			};
-			match &mut draw {
-				Cmd::Glyphs { range, .. } => rebase(range, glyphs),
-				Cmd::GlyphsEffects { range, effects: span, .. } => {
-					rebase(range, glyphs);
-					rebase(span, effects);
-				},
-				Cmd::Stroke { points: span, .. } => rebase(span, points),
-				_ => {},
-			}
-			draw
-		}));
+		self
+			.cached_hashes
+			.append(cmd as usize, &other.cached_hashes);
 		self.refs.extend(
 			other
 				.refs
@@ -1040,6 +1092,7 @@ impl Scene {
 			self.reach = OnceLock::new();
 		}
 		self.stamp.forget();
+		offsets
 	}
 
 	/// True when nothing has been recorded.
@@ -1205,7 +1258,7 @@ impl Scene {
 			}
 		}
 		self.slots.extend(layer.slot);
-		self.push(Cmd::PushLayer(Box::new(layer)));
+		self.push(Cmd::PushLayer(Arc::new(layer)));
 	}
 
 	/// Ends the innermost group.
@@ -1231,6 +1284,11 @@ impl Scene {
 			.push(Ref { cmd: self.cmds.len() as u32, images: self.images.len() as u32 });
 		self.reach = OnceLock::new();
 		self.push(Cmd::Fragment { rect, fragment: fragment.clone() });
+	}
+
+	/// Command indices of the fragment references, in recording order.
+	pub(crate) fn fragment_commands(&self) -> impl ExactSizeIterator<Item = u32> + '_ {
+		self.refs.iter().map(|r| r.cmd)
 	}
 
 	/// The fragments this scene references (not those nested in them), in
@@ -1446,6 +1504,8 @@ impl Scene {
 				run.end = range.end;
 				*keys = run_keys(*keys, glyphs);
 			}
+			let last = self.cmds.len() - 1;
+			self.cached_hashes.invalidate(last);
 			self.stamp.forget();
 			return;
 		}
@@ -1647,8 +1707,22 @@ mod index_tests {
 		let mut chunk = Scene::new();
 		emit(&mut chunk);
 		let mut direct = scene.clone();
+		let mut moved = scene.clone();
 		emit(&mut direct);
-		scene.append(&chunk);
+		scene.append_cached(&chunk);
+		let capacity = chunk.cmds.capacity();
+		let layer = match &chunk.cmds[0] {
+			Cmd::PushLayer(layer) => Arc::as_ptr(layer),
+			_ => unreachable!(),
+		};
+		let start = moved.cmds.len();
+		moved.append(&mut chunk);
+		assert!(chunk.is_empty());
+		assert_eq!(chunk.cmds.capacity(), capacity);
+		assert!(matches!(&moved.cmds[start], Cmd::PushLayer(l) if Arc::as_ptr(l) == layer));
+		assert!(matches!(&scene.cmds[start], Cmd::PushLayer(l) if Arc::as_ptr(l) == layer));
+		assert_eq!(format!("{moved:?}"), format!("{direct:?}"));
+		assert_eq!(moved.reach().images, direct.reach().images);
 		assert_eq!(format!("{scene:?}"), format!("{direct:?}"));
 		assert_ne!(scene.stamp(), stamp);
 		assert_eq!(&*scene.reach().images, [ImageId(4), ImageId(3), ImageId(2), ImageId(5)]);

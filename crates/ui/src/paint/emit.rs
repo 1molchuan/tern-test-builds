@@ -98,6 +98,9 @@ pub(super) struct Listed {
 	pub(super) images: Vec<(gfx::ImageId, Option<u64>)>,
 	/// Last use or recording, to release idle copies.
 	pub(super) used:   u64,
+	/// Computes reusable hashes on first reuse, not for chunks discarded
+	/// before they ever appear in another recording.
+	hashed:            bool,
 	/// A stable candidate that must be emitted directly, e.g. one with a
 	/// nested fragment. Avoid speculatively copying it again.
 	blocked:           bool,
@@ -208,9 +211,10 @@ pub struct Emitter<'a> {
 	synced:             Option<u32>,
 	/// Whether boxes outside the clips are culled (tests turn it off).
 	cull:               bool,
-	/// Whether the document has a selection: its highlights may paint
-	/// where the text does not, so no paragraph is culled whole.
-	pub selecting:      bool,
+	/// The document's selection bounds when a selection is active, computed
+	/// once per build so paragraph painting does not rebuild endpoint ancestor
+	/// chains per paragraph.
+	pub selection:      Option<crate::input::Bounds>,
 	/// Restricts inline runs/decorations to this subtree during capture.
 	pub capture_root:   Option<NodeId>,
 	/// Mirror sources omit ancestor effects/clips (the destination applies
@@ -335,7 +339,7 @@ impl<'a> Emitter<'a> {
 			base: NO_CLIP,
 			synced: None,
 			cull,
-			selecting: crate::input::Bounds::new(doc).is_some(),
+			selection: crate::input::Bounds::new(doc),
 			capture_root: None,
 			capture_local: false,
 			capture_viewport: None,
@@ -522,6 +526,24 @@ impl<'a> Emitter<'a> {
 				Item::Box { node, geo, run, fold } => {
 					let geo = plan.geos[geo as usize];
 					self.sync(plan, geo.clip);
+					self.snap = geo.snap;
+					let view = self
+						.view
+						.and_then(|(rect, space)| (space == geo.space).then_some(rect));
+					if let Some(v) = view
+						&& root.is_none()
+						&& !reaches(self.doc.node(node), geo.origin[1], &v)
+						&& !crate::extension::affects_subtree(self.doc, node)
+						&& flow_extent(self.doc, node).is_some_and(|[top, bottom]| {
+							geo.origin[1] + bottom < v.y || v.bottom() < geo.origin[1] + top
+						})
+						&& !self.selects_subtree(node)
+					{
+						// Neither the box nor its run paints inside the clips.
+						self.mark_culled();
+						at += run as usize;
+						continue;
+					}
 					let end = at + run as usize;
 					if list
 						&& run >= MIN_LIST_RUN
@@ -531,23 +553,6 @@ impl<'a> Emitter<'a> {
 					{
 						at = end;
 						tail = last;
-						continue;
-					}
-					self.snap = geo.snap;
-					let view = self
-						.view
-						.and_then(|(rect, space)| (space == geo.space).then_some(rect));
-					if let Some(v) = view
-						&& root.is_none()
-						&& !self.selecting
-						&& !reaches(self.doc.node(node), geo.origin[1], &v)
-						&& !crate::extension::affects_subtree(self.doc, node)
-						&& flow_extent(self.doc, node).is_some_and(|[top, bottom]| {
-							geo.origin[1] + bottom < v.y || v.bottom() < geo.origin[1] + top
-						}) {
-						// Neither the box nor its run paints inside the clips.
-						self.mark_culled();
-						at += run as usize;
 						continue;
 					}
 					if fold {
@@ -576,9 +581,17 @@ impl<'a> Emitter<'a> {
 		}
 		self.bound.is_some()
 			&& self.capture_root.is_none()
-			&& !self.selecting
 			&& self.cull
 			&& self.listing.depth < MAX_LIST_DEPTH
+	}
+
+	/// A selection can affect a list or the culling of ink inside it only if
+	/// it reaches the subtree being painted.
+	pub(super) fn selects_subtree(&self, node: NodeId) -> bool {
+		self
+			.selection
+			.as_ref()
+			.is_some_and(|b| !b.excludes_subtree(self.doc, node))
 	}
 
 	/// Reports a draw (or a run) skipped against the current view.
@@ -605,7 +618,11 @@ impl<'a> Emitter<'a> {
 			_ => unreachable!("only boxes and layers start a list"),
 		};
 		let doc = self.doc;
-		if node == doc.root() || node == doc.body() || crate::extension::affects_subtree(doc, node) {
+		if node == doc.root()
+			|| node == doc.body()
+			|| crate::extension::affects_subtree(doc, node)
+			|| self.selects_subtree(node)
+		{
 			return None;
 		}
 		let geo = plan.geos[geo as usize];
@@ -655,7 +672,11 @@ impl<'a> Emitter<'a> {
 			}
 			let tail = list.tail;
 			self.listing.culled |= list.culled.is_some();
-			self.scene.append(&list.scene);
+			if !list.hashed {
+				list.scene.cache_hashes();
+				list.hashed = true;
+			}
+			self.scene.append_cached(&list.scene);
 			drop(lists);
 			self.counts.chunks_reused += 1;
 			if let Some(index) = tail.map(|offset| range.start + offset) {
@@ -689,9 +710,10 @@ impl<'a> Emitter<'a> {
 		let keep = !current.blocked && !self.settling && timed == self.timed.len();
 		self.settling |= settling;
 		std::mem::swap(self.scene, &mut scene);
-		self.scene.append(&scene);
-		if !keep {
-			scene.clear();
+		if keep {
+			self.scene.append_cached(&scene);
+		} else {
+			self.scene.append(&mut scene);
 			self.list_scratch.0[depth] = std::mem::take(&mut scene);
 			if !current.blocked {
 				return Some(tail);
@@ -711,6 +733,7 @@ impl<'a> Emitter<'a> {
 			stale: false,
 			images,
 			used: self.frame,
+			hashed: false,
 			blocked: current.blocked,
 		});
 		self.counts.chunks_recorded += u32::from(keep);
@@ -1131,22 +1154,26 @@ impl<'a> Emitter<'a> {
 		};
 		let n = self.doc.node(node);
 		let whole = gfx::Rect::new(0.0, 0.0, n.layout.width, n.layout.height);
-		let seen = {
+		let (seen, covered) = {
 			let fragments = self.doc.paint.fragments.borrow();
 			let state = &fragments[&node];
 			// A requested recording inside a kept recording shows the same
 			// part the enclosing recording references.
-			if state.windowed {
-				seen.or(state.seen)
-			} else {
-				None
-			}
+			let seen = state.windowed.then(|| seen.or(state.seen)).flatten();
+			let covered = state.scale == self.device
+				&& seen
+					.zip(state.window)
+					.is_some_and(|(view, window)| within(&view, &window));
+			(seen, covered)
 		};
-		// What of the root must show: all of its border box, or a windowed
-		// one's ink within the shown part.
-		let ink = seen.map(|_| source_ink(self.doc, node));
-		let want = seen.zip(ink).map(|(v, ink)| v.intersect(&ink));
-		let ink = ink.unwrap_or(whole);
+		// When the current window already covers everything shown, it also
+		// covers the wanted ink. Only a window that might move needs its bounds.
+		let ink = if seen.is_some() && !covered {
+			source_ink(self.doc, node)
+		} else {
+			whole
+		};
+		let want = seen.map(|v| if covered { v } else { v.intersect(&ink) });
 		let held = {
 			let mut fragments = self.doc.paint.fragments.borrow_mut();
 			let state = fragments
@@ -2476,6 +2503,59 @@ mod tests {
 		fn ui(&mut self) -> &mut Ui<Self> {
 			&mut self.ui
 		}
+	}
+
+	#[test]
+	fn selecting_text_does_not_reemit_lists_elsewhere() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut app = App { ui: Ui::new() };
+		let body = app.ui.body();
+		let lead = app.ui.create(Tag::Div);
+		let pane = app.ui.create(Tag::Div);
+		let live = app.ui.create(Tag::Div);
+		let stable = app.ui.create(Tag::Div);
+		assert!(
+			app.ui
+				.add_sheet("selection-lists.css", "body{margin:0;font:14px/20px sans-serif}")
+				.is_empty()
+		);
+		app.ui.set_viewport(200.0, 200.0, 1.0);
+		app.ui.append(body, lead);
+		app.ui.append_text(lead, "select this");
+		app.ui.append(body, pane);
+		app.ui.set_retention(pane, Retention::FRAGMENT);
+		app.ui.append(pane, live);
+		app.ui.append_text(live, "stream");
+		app.ui.append(pane, stable);
+		for word in ["a", "b", "c"] {
+			let row = app.ui.create(Tag::Div);
+			app.ui.append_text(row, word);
+			app.ui.append(stable, row);
+		}
+		app.ui.update(0.0);
+		app.ui.scene(&gpu, &mut renderer);
+		assert_eq!(app.ui.take_paint_counts().chunks_recorded, 1);
+
+		let pointer = Pointer::MOUSE;
+		let (x, y, button, mods) = (10.0, 10.0, PointerButton::Primary, Modifiers::default());
+		Ui::handle_input(&mut app, InputEvent::PointerDown {
+			x,
+			y,
+			button,
+			clicks: 2,
+			pointer,
+			mods,
+		});
+		Ui::handle_input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+		assert_eq!(crate::input::selection_text(&app.ui), "select");
+		app.ui.set_text(live, "streaming");
+		app.ui.update(16.0);
+		app.ui.scene(&gpu, &mut renderer);
+		let counts = app.ui.take_paint_counts();
+		assert_eq!((counts.recorded, counts.chunks_recorded, counts.chunks_reused), (1, 0, 1));
 	}
 
 	/// A bordered scroll pane of long rows under a sticky header: rows with
