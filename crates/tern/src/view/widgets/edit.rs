@@ -135,12 +135,16 @@ pub const fn editing(app: &Tern) -> bool {
 	app.widgets.editor.is_some()
 }
 
-/// Opens the editor: the bar opens and outlines itself, the gallery rises
-/// over a scrim, and keyboard focus goes to its first tile. Not in a window
-/// without a bar ([`super::has_bar`]).
+/// Opens the editor: the bar opens and outlines itself (shown again if it
+/// was put away, [`super::toggle`]), the gallery rises over a scrim, and
+/// keyboard focus goes to its first tile. Not in a window without a bar
+/// ([`super::has_bar`]).
 pub fn edit(app: &mut Tern) {
 	if editing(app) || !super::has_bar(app) {
 		return;
+	}
+	if app.session.settings.widgets_hidden {
+		app.session.set_widgets_hidden(false);
 	}
 	super::super::menus::close(app);
 	let body = app.ui.body();

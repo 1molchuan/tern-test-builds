@@ -1405,6 +1405,10 @@ pub struct Settings {
 	/// outlined or divided.
 	#[serde(deserialize_with = "crate::widgets::look_lenient")]
 	pub widget_look:             crate::widgets::Look,
+	/// The widget bar is put away (Show/hide widget bar,
+	/// `toggle_widget_bar`): it keeps [`Self::widgets`] for when it shows
+	/// again, as it does once its editor opens.
+	pub widgets_hidden:          bool,
 	/// tmux running in a pane has its status line drawn as Tern's own, in
 	/// the pane headers' look (`view::tmux`).
 	pub tmux_status:             bool,
@@ -1925,6 +1929,7 @@ impl Default for Settings {
 			unfocused_dim: DEFAULT_DIM,
 			widgets: Vec::new(),
 			widget_look: crate::widgets::Look::default(),
+			widgets_hidden: false,
 			tmux_status: true,
 			material: Material::default(),
 			opacity: DEFAULT_OPACITY,

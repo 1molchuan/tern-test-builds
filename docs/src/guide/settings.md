@@ -73,6 +73,7 @@ Keyboard shows the ones your keyboard and preset use.
 | **Focus Files** | ⇧⌘E (Ctrl+0) |
 | **Toggle tab orientation** | ⇧⌘S (Ctrl+Shift+\\) |
 | **Show/hide sidebar** | ⌘B (Ctrl+Alt+Shift+\\) |
+| **Show/hide widget bar** | ⌘J (Ctrl+Alt+Shift+J) |
 | **Peek at tabs** | ⌃⌥↓ (Ctrl+Alt+↓) |
 | **Mission Control** | ⌃⌥↑ (Ctrl+Alt+↑) |
 | **Quit Tern** | ⌘Q (Alt+F4) |

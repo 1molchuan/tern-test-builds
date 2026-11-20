@@ -121,7 +121,10 @@ placed there: Tern's own (directory, branch, CPU, memory, usage limits, a
 clock, …) and the ones plugins offer. The user adds, orders, restyles and
 removes them in the bar's editor (palette › **Edit widgets…**, or the same
 button in Settings › Appearance); a plugin only offers a widget, it never
-places one. The bar shows while it holds a widget; the phone shell has none.
+places one. The bar shows while it holds a widget, unless the user put it
+away (**Show/hide widget bar**, ⌘J or Ctrl+Alt+Shift+J, View › Hide Widget
+Bar, or the bar's menu): it keeps its widgets and comes back the same way or
+when its editor opens. The phone shell has none.
 Resting the pointer on a widget, or clicking it, shows its card above it; a
 plugin's widget's card lists its `title` line by line, or the rows of its
 view's `card`: labels, links and buttons whose clicks reach the plugin as

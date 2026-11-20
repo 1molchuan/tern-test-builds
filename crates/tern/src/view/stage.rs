@@ -2882,11 +2882,13 @@ pub fn sync_heads(app: &mut Tern) {
 }
 
 /// Whether the window names its panes' directories itself: the widget bar's
-/// Directory widget (the focused pane's; the quick terminal has no bar), or
-/// headers on `tab`'s panes.
+/// Directory widget (the focused pane's; the quick terminal has no bar, and
+/// a bar put away shows none), or headers on `tab`'s panes.
 fn places_shown(app: &Tern, tab: Option<&Tab>) -> bool {
 	let settings = &app.session.settings;
-	(!app.is_quick() && crate::widgets::holds(&settings.widgets, crate::widgets::Builtin::Cwd))
+	(!app.is_quick()
+		&& !settings.widgets_hidden
+		&& crate::widgets::holds(&settings.widgets, crate::widgets::Builtin::Cwd))
 		|| tab.is_some_and(|t| settings.pane_headers.shows(t.laid().len() > 1))
 }
 

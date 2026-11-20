@@ -190,12 +190,13 @@ fn follow(app: &mut Tern) {
 }
 
 /// Whether no card may show: the editor or a menu is open, or the window
-/// has no bar ([`super::has_bar`]) or an empty one.
+/// has no bar ([`super::has_bar`]), an empty one, or one put away.
 const fn blocked(app: &Tern) -> bool {
 	super::editing(app)
 		|| super::super::menus::is_open(app)
 		|| !super::has_bar(app)
 		|| app.widgets.slots.is_empty()
+		|| app.session.settings.widgets_hidden
 }
 
 /// What the pointer is over.

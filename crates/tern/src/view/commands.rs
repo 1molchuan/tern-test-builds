@@ -306,6 +306,9 @@ pub enum Command {
 	FocusTabs,
 	/// When panes wear their headers.
 	PaneHeaders(PaneHeaders),
+	/// Put the widget bar away, keeping its widgets, or show it again
+	/// ([`super::widgets::toggle`]).
+	WidgetBar,
 	/// Arrange, restyle, add and remove the widget bar's widgets.
 	EditWidgets,
 	/// How the widget bar sets its widgets apart.
@@ -507,7 +510,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 238] = [
+	pub const ALL: [Self; 239] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::KeepQuick,
@@ -696,6 +699,7 @@ impl Command {
 		Self::PaneHeaders(PaneHeaders::Never),
 		Self::PaneHeaders(PaneHeaders::Split),
 		Self::PaneHeaders(PaneHeaders::Always),
+		Self::WidgetBar,
 		Self::EditWidgets,
 		Self::WidgetLook(Look::Plain),
 		Self::WidgetLook(Look::Pills),
@@ -893,6 +897,7 @@ impl Command {
 			Self::PaneHeaders(PaneHeaders::Never) => "Pane headers: Never",
 			Self::PaneHeaders(PaneHeaders::Split) => "Pane headers: When split",
 			Self::PaneHeaders(PaneHeaders::Always) => "Pane headers: Always",
+			Self::WidgetBar => "Show/hide widget bar",
 			Self::EditWidgets => "Edit widgets…",
 			Self::WidgetLook(Look::Plain) => "Widget bar style: Plain",
 			Self::WidgetLook(Look::Pills) => "Widget bar style: Pills",
@@ -1182,6 +1187,7 @@ impl Command {
 			Self::PaneHeaders(PaneHeaders::Never) => "pane_headers:never",
 			Self::PaneHeaders(PaneHeaders::Split) => "pane_headers:split",
 			Self::PaneHeaders(PaneHeaders::Always) => "pane_headers:always",
+			Self::WidgetBar => "toggle_widget_bar",
 			Self::EditWidgets => "edit_widgets",
 			Self::WidgetLook(Look::Plain) => "widget_look:plain",
 			Self::WidgetLook(Look::Pills) => "widget_look:pills",
@@ -1468,6 +1474,7 @@ impl Command {
 			Self::TidyTabTitle => Icon::Wand,
 			Self::FocusTabs => Icon::TabsH,
 			Self::PaneHeaders(_) => Icon::Layers,
+			Self::WidgetBar => Icon::EyeOff,
 			Self::EditWidgets => Icon::Sliders,
 			Self::WidgetLook(_) => Icon::Sliders,
 			Self::InterfaceStyle => Icon::Layers,
@@ -1739,6 +1746,8 @@ impl Command {
 				cfg!(all(feature = "devtools", any(target_os = "macos", target_os = "linux", windows)))
 			},
 			Self::EditWidgets | Self::WidgetLook(_) => super::widgets::has_bar(app),
+			// A bar with widgets to put away.
+			Self::WidgetBar => super::widgets::hidden(app).is_some(),
 			// The devtools' meter.
 			Self::Fps => cfg!(feature = "devtools"),
 			// A desktop window's Files tree on a remote host (with a
@@ -2249,6 +2258,10 @@ impl Command {
 			},
 			Self::PaneHeaders(heads) => s.set_pane_headers(heads),
 			Self::WidgetLook(look) => s.set_widget_look(look),
+			Self::WidgetBar => {
+				palette::close(app);
+				super::widgets::toggle(app);
+			},
 			Self::EditWidgets => {
 				palette::close(app);
 				super::widgets::edit(app);

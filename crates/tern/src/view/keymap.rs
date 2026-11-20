@@ -851,6 +851,12 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("apple:cmd+b", "sqlite.browse.bold"),
 	("apple:cmd+b", "toggle_sidebar"),
 	("pc:ctrl+alt+shift+\\", "toggle_sidebar"),
+	// ⌘J puts the widget bar away or shows it again (VS Code's and Zed's
+	// key for the panel along the foot). PCs leave Ctrl+J to the program (a
+	// line feed) and Ctrl+Shift+J switches host: Ctrl+Alt+Shift+J, as the
+	// sidebar's Ctrl+Alt+Shift+\.
+	("apple:cmd+j", "toggle_widget_bar"),
+	("pc:ctrl+alt+shift+j", "toggle_widget_bar"),
 	("alt+shift+cmd+s", "save_as"),
 	// ⌘E as a view's chord keeps ⌘ on Ctrl: Ctrl+E, Obsidian's reading view
 	// key (Ctrl+Shift+E shows the Files pane, as VS Code's Explorer).

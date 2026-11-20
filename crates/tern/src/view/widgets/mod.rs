@@ -2,7 +2,8 @@
 //!
 //! The bar shows the widgets the settings place ([`crate::widgets`]), in
 //! order, while it holds any (`html.tn-widgets`; never in the phone shell
-//! or the quick terminal: [`has_bar`]):
+//! or the quick terminal: [`has_bar`]) and the user has not put it away
+//! ([`toggle`]: Show/hide widget bar, ⌘J):
 //! the focused pane's directory, branch, last command, scrollback and grid
 //! size ([`pane`]), plugins' status segments and widgets, the meters of the
 //! focused pane's host, providers' usage from omp, the agents at work, the
@@ -79,6 +80,8 @@ pub struct Widgets {
 	/// The widget whose menu previews a style (its key, the style's word):
 	/// the pointer or the keys rest on that style's item.
 	preview:   Option<(u64, &'static str)>,
+	/// [`hidden`] as the menu bar's Widget Bar item last showed it.
+	menu:      Option<bool>,
 }
 
 /// One widget in the bar.
@@ -134,6 +137,36 @@ pub const fn bar(app: &Tern) -> NodeId {
 	app.widgets.bar
 }
 
+/// Whether the user put the bar away ([`toggle`]), or `None` with no bar
+/// to put away: none in this window ([`has_bar`]), or no widget in it.
+pub fn hidden(app: &Tern) -> Option<bool> {
+	let settings = &app.session.settings;
+	(has_bar(app) && !settings.widgets.is_empty()).then_some(settings.widgets_hidden)
+}
+
+/// Puts the bar away, keeping its widgets, or shows it again, and saves it
+/// ([`Settings::widgets_hidden`](crate::settings::Settings::widgets_hidden)).
+/// The editor closes first; a toast names the keys that bring the bar back.
+pub fn toggle(app: &mut Tern) {
+	let Some(hidden) = hidden(app) else {
+		return;
+	};
+	if editing(app) {
+		done(app);
+	}
+	app.session.set_widgets_hidden(!hidden);
+	if !hidden {
+		let keys = super::commands::Command::WidgetBar.shortcut();
+		let sub = if keys.is_empty() {
+			String::from("Show widget bar in the palette brings it back")
+		} else {
+			format!("{keys} brings it back")
+		};
+		stencil_kit::toast(&mut app.ui, "Widget bar hidden", &sub);
+	}
+	sync(app);
+}
+
 /// Takes what the feeds brought (the window's wake for the widgets) and
 /// shows it; while a card shows, the wake may be its own background job's
 /// ([`feeds::Feeds::wake`]), so the card reads again.
@@ -162,7 +195,13 @@ pub fn sync(app: &mut Tern) {
 	reconcile(app);
 	cards::sync(app);
 	let editing = editing(app);
-	let shows = bar && (!app.widgets.slots.is_empty() || editing);
+	let away = app.session.settings.widgets_hidden;
+	let shows = bar && ((!app.widgets.slots.is_empty() && !away) || editing);
+	let menu = hidden(app);
+	if app.widgets.menu != menu {
+		app.widgets.menu = menu;
+		app.bar.set_bar(super::window::menu_bar(app));
+	}
 	let html = app.ui.root();
 	app.ui.toggle_class(html, "tn-widgets", shows);
 	let list = &app.session.settings.widgets;
@@ -517,6 +556,15 @@ fn bar_press(app: &mut Tern, ev: &mut Event) {
 			.lead(stencil_tern_icons::Icon::Sliders)
 			.on_click(|app: &mut Tern| edit(app)),
 	);
+	if hidden(app).is_some() {
+		let command = super::commands::Command::WidgetBar;
+		items.push(
+			MenuItem::new("Hide widget bar")
+				.lead(command.icon())
+				.sub(menus::keycaps(command))
+				.on_click(move |app: &mut Tern| command.run(app)),
+		);
+	}
 	menus::open_at(app, ev.x, ev.y, items);
 }
 
@@ -667,5 +715,21 @@ mod tests {
 		sync(&mut app);
 		assert_eq!(app.widgets.slots[0].root, kept, "a widget that stays keeps its element");
 		assert!(!app.ui.has_class(html, "tn-w-cwd"));
+	}
+
+	/// Put away, the bar keeps its widgets and leaves the place to the pane
+	/// headers; its editor shows it again.
+	#[test]
+	fn a_bar_put_away_keeps_its_widgets_until_it_shows_again() {
+		let mut app = app(&["cwd", "clock"]);
+		let html = app.ui.root();
+		toggle(&mut app);
+		assert_eq!(hidden(&app), Some(true));
+		assert!(!app.ui.has_class(html, "tn-widgets") && !app.ui.has_class(html, "tn-w-cwd"));
+		assert_eq!(app.session.settings.widgets, [Placed::new("cwd"), Placed::new("clock")]);
+		edit(&mut app);
+		done(&mut app);
+		assert_eq!(hidden(&app), Some(false));
+		assert!(app.ui.has_class(html, "tn-widgets") && app.ui.has_class(html, "tn-w-cwd"));
 	}
 }

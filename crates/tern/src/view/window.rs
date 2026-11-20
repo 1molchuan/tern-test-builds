@@ -44,6 +44,8 @@ const UPDATE_ITEM: &str = "update";
 const SECURE_ITEM: &str = "secure-keyboard-entry";
 /// The View menu's Hide/Show Sidebar item (⌘B).
 const SIDEBAR_ITEM: &str = "view.sidebar";
+/// The View menu's Hide/Show Widget Bar item (⌘J).
+const WIDGET_BAR_ITEM: &str = "view.widget-bar";
 /// The View menu's Files item (⌃⌘E).
 const FILES_ITEM: &str = "view.files";
 /// The View menu's Reveal Active File item.
@@ -202,15 +204,16 @@ pub fn set_home_indicator(app: &mut Tern, points: f64) {
 /// The platform's standard one with Check for Updates… (Restart to Update
 /// while a build is pending), Settings… and the Secure Keyboard Entry
 /// checkbox (as Terminal's) in the app menu, and Reopen Closed Tab in the
-/// File menu. Items show
-/// their command's chord in the keymap. The View menu's Sidebar item reads
-/// Show Sidebar while the vertical tab column hides, and is disabled with
-/// tabs along the top; its Files item reads Hide Files, checked, while the
-/// pane shows; Ask Carly… follows them. The Help menu opens the
-/// documentation site.
+/// File menu. Items show their command's chord in the keymap. The View
+/// menu's Sidebar item reads Show Sidebar while the vertical tab column
+/// hides, and is disabled with tabs along the top; its Widget Bar item reads
+/// Show Widget Bar while the bar is put away, and is disabled with no widget
+/// in it; its Files item reads Hide Files, checked, while the pane shows;
+/// Ask Carly… follows them. The Help menu opens the documentation site.
 pub fn menu_bar(app: &Tern) -> Option<Menu> {
 	let files = super::files::is_open(app);
 	let sidebar = super::sidebar::hidden(app);
+	let widget_bar = super::widgets::hidden(app);
 	cfg!(target_os = "macos").then(|| {
 		let settings =
 			with_keys(Action::new(SETTINGS_ITEM, Command::Preferences.label()), Command::Preferences);
@@ -257,6 +260,20 @@ pub fn menu_bar(app: &Tern) -> Option<Menu> {
 							Command::Sidebar,
 						)
 						.enabled(sidebar.is_some()),
+					)
+					.item(
+						with_keys(
+							Action::new(
+								WIDGET_BAR_ITEM,
+								if widget_bar == Some(true) {
+									"Show Widget Bar"
+								} else {
+									"Hide Widget Bar"
+								},
+							),
+							Command::WidgetBar,
+						)
+						.enabled(widget_bar.is_some()),
 					)
 					.item(
 						with_keys(
@@ -537,6 +554,8 @@ impl Doc for Tern {
 			self.render();
 		} else if id == SIDEBAR_ITEM {
 			Command::Sidebar.run(self);
+		} else if id == WIDGET_BAR_ITEM {
+			Command::WidgetBar.run(self);
 		} else if id == FILES_ITEM {
 			Command::Files.run(self);
 		} else if id == REVEAL_ITEM {

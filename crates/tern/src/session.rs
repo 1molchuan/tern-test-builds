@@ -4299,6 +4299,12 @@ impl Session {
 		self.save_settings();
 	}
 
+	/// Puts the widget bar away, or shows it again, and saves it.
+	pub fn set_widgets_hidden(&mut self, hidden: bool) {
+		self.settings.widgets_hidden = hidden;
+		self.save_settings();
+	}
+
 	/// Puts `widgets` in the widget bar, in order, and saves it.
 	pub fn set_widgets(&mut self, widgets: Vec<crate::widgets::Placed>) {
 		self.settings.widgets = widgets;

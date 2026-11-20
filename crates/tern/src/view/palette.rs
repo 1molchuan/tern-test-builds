@@ -1139,6 +1139,8 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 				Command::Files => super::files::toggle_label(super::files::is_open(app)),
 				Command::Sidebar if super::sidebar::hidden(app) == Some(true) => "Show sidebar",
 				Command::Sidebar => "Hide sidebar",
+				Command::WidgetBar if super::widgets::hidden(app) == Some(true) => "Show widget bar",
+				Command::WidgetBar => "Hide widget bar",
 				_ => command.label_in(app),
 			}
 			.to_owned(),

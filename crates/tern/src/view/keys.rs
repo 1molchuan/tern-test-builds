@@ -501,6 +501,8 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		Action::Run(Command::ReleaseScreen) => super::screen::controlled(app),
 		// With tabs along the top ⌘B reaches the view or the program.
 		Action::Run(Command::Sidebar) => super::vtabs::vertical(app),
+		// With no widget bar to put away ⌘J reaches the view or the program.
+		Action::Run(Command::WidgetBar) => Command::WidgetBar.available(app),
 		Action::Run(Command::Save | Command::SaveAs | Command::Revert | Command::GoToLine) => {
 			file.is_some_and(Mode::is_text)
 		},

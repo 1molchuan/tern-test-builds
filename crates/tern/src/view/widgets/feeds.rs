@@ -207,6 +207,10 @@ fn needs(app: &Tern) -> Needs {
 	if super::editing(app) {
 		return Needs { vitals: true, usage: true, clock: true };
 	}
+	// Put away, the bar shows nothing to feed.
+	if app.session.settings.widgets_hidden {
+		return Needs::default();
+	}
 	let mut needs = Needs::default();
 	for w in &app.session.settings.widgets {
 		match w.kind() {
