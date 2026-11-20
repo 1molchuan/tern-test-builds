@@ -1,6 +1,6 @@
 //! What a parked pane's card says ([`Digest`]): where its plan stands, what
 //! it does now or waits on, the trail of its tool calls, how full its
-//! context is and which files it edited.
+//! context is and which folders it edited.
 //!
 //! An agent's chat document says most of it ([`Chat`], read once per version
 //! of the document): the todo list its dock shows (else the transcript's
@@ -13,10 +13,15 @@
 //! command (`sed`, `git checkout`) is not known here, and neither are the
 //! oldest turns of a long transcript, which the terminal no longer holds.
 
-use std::path::{Path, PathBuf};
+use std::{
+	cmp::Reverse,
+	path::{Path, PathBuf},
+	sync::Arc,
+};
 
 use jiff::Timestamp;
 use serde_json::Value as Json;
+use stencil_hash::HashMap;
 use stencil_term::{
 	ProgressState,
 	status::Blocker,
@@ -105,13 +110,64 @@ pub(super) struct Tick {
 
 /// A file an agent's tools changed, and by how many lines.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Edit {
-	/// The file.
-	pub path:    PathBuf,
-	/// Lines added.
-	pub added:   u32,
-	/// Lines removed.
-	pub removed: u32,
+struct Edit {
+	path:    PathBuf,
+	added:   u32,
+	removed: u32,
+}
+
+/// A folder on a card's changes receipt.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Folder {
+	/// The directory, relative to the pane where possible.
+	pub label:   String,
+	/// Lines added by the pane's tools.
+	pub added:   u64,
+	/// Lines removed by the pane's tools.
+	pub removed: u64,
+}
+
+/// The two folders with the most line changes, and a count of the rest.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Receipt {
+	/// Folders in order of decreasing changes, ties by path.
+	pub folders: Vec<Folder>,
+	/// How many folders did not fit in the receipt.
+	pub more:    usize,
+}
+
+impl Receipt {
+	fn of(folders: HashMap<PathBuf, [u64; 2]>, cwd: &Path) -> Option<Arc<Self>> {
+		if folders.is_empty() {
+			return None;
+		}
+		let more = folders.len().saturating_sub(2);
+		let mut top = [None, None];
+		for (path, [added, removed]) in folders {
+			let ranked = (Reverse(added + removed), path, [added, removed]);
+			if top[0].as_ref().is_none_or(|first| &ranked < first) {
+				top[1] = top[0].replace(ranked);
+			} else if top[1].as_ref().is_none_or(|second| &ranked < second) {
+				top[1] = Some(ranked);
+			}
+		}
+		let folders = top
+			.into_iter()
+			.flatten()
+			.map(|(_, path, [added, removed])| {
+				let path = path.strip_prefix(cwd).unwrap_or(&path);
+				let label = if path.is_empty() {
+					String::from("./")
+				} else if path.parent().is_none() {
+					path.display().to_string()
+				} else {
+					format!("{}/", path.display())
+				};
+				Folder { label, added, removed }
+			})
+			.collect();
+		Some(Arc::new(Self { folders, more }))
+	}
 }
 
 /// The tool an agent runs now.
@@ -145,19 +201,27 @@ pub(super) struct Chat {
 	said:    Option<String>,
 	/// How full its context window is (0 to 1).
 	context: Option<f32>,
-	/// The files it changed, in the order it first touched them.
-	edits:   Vec<Edit>,
+	/// The changes receipt, shared with the visible card.
+	receipt: Option<Arc<Receipt>>,
 }
 
 impl Chat {
 	/// Reads chat document `doc` of an agent working in `cwd`, which its
 	/// tools' relative paths are under.
 	pub(super) fn read(doc: &Document, cwd: &Path) -> Self {
-		let mut reading = Reading { doc, cwd, chat: Self::default(), list: None, reply: None };
+		let mut reading = Reading {
+			doc,
+			cwd,
+			chat: Self::default(),
+			list: None,
+			reply: None,
+			folders: HashMap::default(),
+		};
 		if let Some(main) = doc.get("main") {
 			reading.walk(main);
 		}
-		let Reading { mut chat, list, reply, .. } = reading;
+		let Reading { mut chat, list, reply, folders, .. } = reading;
+		chat.receipt = Receipt::of(folders, cwd);
 		let dock = doc.get("dock");
 		let within = |test: &dyn Fn(&Node) -> bool| dock.and_then(|d| find(doc, d, &test));
 		// The dock's list is the current one; the transcript's are as they
@@ -180,31 +244,23 @@ impl Chat {
 		chat.trail.drain(..cut);
 		chat
 	}
-
-	/// Counts `edit` on its file.
-	fn touch(&mut self, edit: Edit) {
-		match self.edits.iter_mut().find(|e| e.path == edit.path) {
-			Some(known) => {
-				known.added += edit.added;
-				known.removed += edit.removed;
-			},
-			None => self.edits.push(edit),
-		}
-	}
 }
 
 /// A walk of a chat's transcript.
 struct Reading<'a> {
 	/// The document.
-	doc:   &'a Document,
+	doc:     &'a Document,
 	/// Where its agent works.
-	cwd:   &'a Path,
+	cwd:     &'a Path,
 	/// What it read so far.
-	chat:  Chat,
+	chat:    Chat,
 	/// The transcript's last todo list.
-	list:  Option<&'a Node>,
+	list:    Option<&'a Node>,
 	/// Its last reply.
-	reply: Option<&'a Node>,
+	reply:   Option<&'a Node>,
+	/// Added and removed lines by directory, discarded after building the
+	/// receipt.
+	folders: HashMap<PathBuf, [u64; 2]>,
 }
 
 impl<'a> Reading<'a> {
@@ -266,7 +322,17 @@ impl<'a> Reading<'a> {
 			_ => {},
 		}
 		for edit in edits {
-			chat.touch(edit);
+			let Some(folder) = edit.path.parent() else {
+				continue;
+			};
+			let added = u64::from(edit.added);
+			let removed = u64::from(edit.removed);
+			if let Some(lines) = self.folders.get_mut(folder) {
+				lines[0] += added;
+				lines[1] += removed;
+			} else {
+				self.folders.insert(folder.to_path_buf(), [added, removed]);
+			}
 		}
 	}
 
@@ -474,8 +540,8 @@ pub(super) struct Digest {
 	pub calls:   usize,
 	/// How full its context window is (0 to 1).
 	pub context: Option<f32>,
-	/// The files it changed.
-	pub edits:   Vec<Edit>,
+	/// The folders changed by its tools.
+	pub receipt: Option<Arc<Receipt>>,
 }
 
 impl Digest {
@@ -503,16 +569,8 @@ impl Digest {
 			trail,
 			calls,
 			context: read.and_then(|r| r.context),
-			edits: read.map_or_default(|r| r.edits.clone()),
+			receipt: read.and_then(|r| r.receipt.clone()),
 		}
-	}
-
-	/// Lines it added and removed, over every file.
-	pub fn changed(&self) -> (u32, u32) {
-		self
-			.edits
-			.iter()
-			.fold((0, 0), |(a, r), e| (a + e.added, r + e.removed))
 	}
 }
 
@@ -722,12 +780,12 @@ mod tests {
 	}
 
 	#[test]
-	fn edits_name_their_files_and_count_their_lines() {
+	fn a_receipt_ranks_folders_by_line_changes_and_counts_the_rest() {
 		let chat = read(
 			&json!([
 				// A link beats the target as written.
 				tool("e1", "edit", "done", json!({
-					"target": "src/a.rs:13-36", "targetKind": "path",
+					"target": "ignored/a.rs:13-36", "targetKind": "path",
 					"href": "file:///repo/src/a%20b.rs", "meta": ["+8 −1"],
 				})),
 				tool("e2", "edit", "done", json!({"target": "src/c.rs:1", "targetKind": "path", "meta": ["+3 -2"]})),
@@ -745,13 +803,11 @@ mod tests {
 			]),
 			&json!([]),
 		);
-		let edit = |path: &str, added, removed| Edit { path: PathBuf::from(path), added, removed };
-		assert_eq!(chat.edits, [
-			edit("/repo/src/a b.rs", 8, 1),
-			edit("/repo/src/c.rs", 4, 2),
-			edit("/repo/docs/new.md", 130, 0),
-			edit("/repo/lib/x.rs", 2, 0),
-			edit("/repo/lib/y.rs", 0, 3),
+		let receipt = chat.receipt.expect("the transcript records edits");
+		assert_eq!(receipt.more, 1);
+		assert_eq!(receipt.folders, [
+			Folder { label: String::from("docs/"), added: 130, removed: 0 },
+			Folder { label: String::from("src/"), added: 12, removed: 3 },
 		]);
 	}
 

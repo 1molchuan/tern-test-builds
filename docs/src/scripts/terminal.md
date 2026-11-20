@@ -147,7 +147,7 @@ there is no top-level scroll-position or clipboard field.
 | `inbox close` | Closes the inbox. |
 | `peek [strip\|mission\|close]` | Opens the tab strip or Mission Control, or returns to the terminal. Defaults to `strip`. |
 | `park` | Parks the focused pane in the current session's parked panes. |
-| `park hand` | Opens the parked panes at rest, dealt into their columns, with the most pressing card selected. |
+| `park hand` | Opens the parked panes at rest, dealt into their columns, with the first card in the leftmost occupied column selected. |
 | `park pick <n>` | Selects the open parked panes' card `n`, counting from 1 down each column in turn. |
 | `park deal` | Brings the selected card back beside the focused pane (with the parked panes closed, the first card). |
 | `park close` | Closes the parked panes at rest. |

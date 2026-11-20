@@ -21,8 +21,8 @@
 //! pass ([`fit`]), never while the hand moves, and only for a card that
 //! shows (in the pile's front): a big deck takes the faces of the few
 //! cards in sight, not of every parked pane. The hand's cards show no
-//! faces: only its preview of the card under the pointer does, whole
-//! ([`Face::content`]), and has that one taken again as its pane changes.
+//! faces: its hover preview does ([`Face::content`]). Output schedules a
+//! new frame only for the pane under the pointer ([`refresh_preview`]).
 //! Put away, the hand has the ones that went stale meanwhile taken again
 //! ([`want_changed`]). A failed one keeps the
 //! old face, and like a taken one it marks the screen version it tried
@@ -97,6 +97,22 @@ pub(super) struct Cover {
 	fragment: Arc<gfx::Fragment>,
 	left:     f32,
 	caret:    Option<f32>,
+}
+
+impl Cover {
+	/// Displays this recording, replacing the live preview's painter in place.
+	pub(super) fn install(self, ui: &mut stencil_ui::Ui<Tern>, node: NodeId) {
+		if let Some(mut current) = ui.painted_mut::<Self>(node) {
+			if Arc::ptr_eq(&current.fragment, &self.fragment) {
+				return;
+			}
+			*current = self;
+		} else {
+			ui.set_painted(node, self);
+			return;
+		}
+		ui.mark_paint(node);
+	}
 }
 
 impl Painted for Cover {
@@ -382,7 +398,7 @@ fn missed(app: &mut Tern, tried: Face) {
 /// Whether pane `pane`'s face shows: its card is in the pile's front, or
 /// the hand previews it.
 fn shown(app: &Tern, pane: u64) -> bool {
-	pile::parts(app, pane).is_some() || app.park.hand.looks_at(pane)
+	pile::parts(app, pane).is_some() || app.park.hand.previewed() == Some(pane)
 }
 
 /// Whether pane `pane`'s face shows an older screen than the pane's, or it
@@ -503,6 +519,11 @@ fn develop(app: &mut Tern, token: u64, recorded: Result<Arc<gfx::Fragment>, Snap
 			}
 		},
 	}
+	if app.park.hand.previewed() == Some(t.pane) {
+		// Output can arrive after the capture started. Publish this frame,
+		// then capture the newest screen without waiting for another wake.
+		refresh_preview(app);
+	}
 	if !app.park.due.is_empty() {
 		let now = app.ui.now;
 		app.ui.wake_at(now);
@@ -528,9 +549,22 @@ pub(super) fn want(app: &mut Tern, pane: u64) {
 	{
 		return;
 	}
-	app.park.due.push(pane);
+	if app.park.hand.previewed() == Some(pane) {
+		app.park.due.insert(0, pane);
+	} else {
+		app.park.due.push(pane);
+	}
 	let now = app.ui.now;
 	app.ui.wake_at(now);
+}
+
+/// Queues a new frame for the hovered pane when its screen has changed.
+pub(super) fn refresh_preview(app: &mut Tern) {
+	if let Some(pane) = app.park.hand.previewed()
+		&& stale(app, pane)
+	{
+		want(app, pane);
+	}
 }
 
 /// Queues every parked pane whose screen changed since its face.

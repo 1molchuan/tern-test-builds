@@ -5,7 +5,7 @@
 # dealt out over the dimmed stage (a shell's card in each of the needs-you,
 # working and idle columns, the first selected), the hand on its way out of
 # the pile, the second card picked, and that card dealt back beside the
-# focused pane. `park-table` deals agents' cards with their edit map.
+# focused pane. `park-table` deals agents' cards with folder receipts.
 size 1280 800
 ready
 run "ls -G"

@@ -1,0 +1,2 @@
+{"t": 0, "dir": "out", "verb": "pty", "body": "\u001b[48;2;166;42;48m\u001b[2J\u001b[HReceiving…\u001b[0m"}
+{"t": 1350, "dir": "out", "verb": "pty", "body": "\u001b[48;2;26;75;169m\u001b[2J\u001b[HReceived 64 KiB\u001b[0m"}

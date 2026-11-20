@@ -9,7 +9,7 @@
 //! ([`restart`]) the cards show the panes the session daemon kept, whose
 //! screens come after the window's first frames and whose views never
 //! painted in it. The hand's preview shows the pane of the card the pointer
-//! rests on.
+//! rests on, including output that arrives after it opens.
 
 #[cfg(unix)]
 mod checkout;
@@ -41,17 +41,10 @@ const PILE: &str = ".pk-card .pk-face";
 /// The picture in the hand's preview, while it shows.
 const PREVIEW: &str = ".pk-look.on .pk-lp";
 
-/// The share of the middle of the `nth` (from 0) of pictures `faces`
-/// ([`PILE`], [`PREVIEW`]) that differs from its most common color, in shot
-/// `name`: 0 for an empty one. A pile card's face reaches under the
-/// window's edge: the middle of the part in the window.
-#[expect(
-	clippy::cast_possible_truncation,
-	clippy::cast_sign_loss,
-	clippy::cast_precision_loss,
-	reason = "px in the shot, and a share"
-)]
-fn ink(session: &mut Session<Tern>, faces: &str, nth: usize, name: &str) -> f64 {
+/// The center pixels of the `nth` displayed picture in shot `name`,
+/// ignoring the part of a pile card that extends below the window.
+#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "px in the shot")]
+fn picture(session: &mut Session<Tern>, faces: &str, nth: usize, name: &str) -> Vec<[u8; 4]> {
 	let faces = run(session, &format!("dump {faces}")).expect("a dump");
 	let face = &faces["elements"][nth];
 	assert_eq!(face["visible"], serde_json::json!(true), "{faces:#}");
@@ -69,10 +62,16 @@ fn ink(session: &mut Session<Tern>, faces: &str, nth: usize, name: &str) -> f64 
 		(rect[0] + rect[2] * 3.0 / 4.0) as u32,
 		(rect[1] + tall * 3.0 / 4.0) as u32,
 	);
-	let pixels: Vec<[u8; 4]> = (y0..y1)
+	(y0..y1)
 		.flat_map(|y| (x0..x1).map(move |x| (x, y)))
 		.map(|(x, y)| image.pixels[(y * image.width + x) as usize].0)
-		.collect();
+		.collect()
+}
+
+/// The share of a picture with visible ink: 0 for a flat background.
+#[expect(clippy::cast_precision_loss, reason = "pixels in the shot")]
+fn ink(session: &mut Session<Tern>, faces: &str, nth: usize, name: &str) -> f64 {
+	let pixels = picture(session, faces, nth, name);
 	let mut counts = std::collections::HashMap::new();
 	for &p in &pixels {
 		*counts.entry(p).or_insert(0_usize) += 1;
@@ -156,21 +155,39 @@ fn a_wide_omp_pane_shows_its_chat() {
 }
 
 #[test]
-fn the_hand_previews_the_card_under_the_pointer() {
+fn the_preview_tracks_parked_output_without_moving_the_pointer() {
 	let mut session = boot("park-preview", 1200.0, 800.0);
-	for line in ["ready", "split right", "run \"seq 1 40\"", "park", "wait 300", "park hand"] {
+	for line in
+		["ready", "split right", "surface-play \"goldens/fixtures/park-live.jsonl\" paced", "park"]
+	{
 		run(&mut session, line);
 	}
+	let opened = session.app().ui.now;
+	run(&mut session, "park hand");
 	let previews = |session: &mut Session<Tern>| {
 		let shown = run(session, "tree .pk-look.on").expect("a tree");
 		shown["count"].as_u64().expect("a count")
 	};
 	assert_eq!(previews(&mut session), 0, "none until the pointer rests on a card");
-	for line in ["hover .pk-hc", "wait 400"] {
+	for line in ["hover .pk-hc", "wait 300"] {
 		run(&mut session, line);
 	}
-	let share = ink(&mut session, PREVIEW, 0, "park-preview");
-	assert!(share > 0.02, "the preview is empty ({share:.4} of it drawn)");
+	let initial = picture(&mut session, PREVIEW, 0, "park-preview-before");
+	let red = initial
+		.iter()
+		.filter(|p| p[0] > p[2].saturating_add(60))
+		.count();
+	assert!(red > initial.len() / 2, "the preview should show the first frame");
+
+	run(&mut session, "wait 200");
+	let updated = picture(&mut session, PREVIEW, 0, "park-preview-after");
+	assert!(session.app().ui.now - opened < 1000.0, "before the card summary refresh");
+	let blue = updated
+		.iter()
+		.filter(|p| p[2] > p[0].saturating_add(60))
+		.count();
+	assert!(blue > updated.len() / 2, "the preview should show the next terminal frame");
+
 	for line in ["move 4 4", "wait 300"] {
 		run(&mut session, line);
 	}

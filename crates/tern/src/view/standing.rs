@@ -1,8 +1,8 @@
 //! A pane's standing: what it asks of you, and for how long.
 //!
 //! [`Group`] sorts panes by that, most pressing first: the sections of the
-//! Agents widget's card ([`super::widgets`]) and the columns of the parked
-//! panes' hand ([`super::park`]), so both list the same panes alike.
+//! Agents widget's card ([`super::widgets`]). The parked-panes hand
+//! ([`super::park`]) uses the same standings in its own order.
 //! [`span`] tells how long a pane has been at it, or how long ago it stopped.
 
 use jiff::Timestamp;
@@ -40,11 +40,6 @@ impl Group {
 			Some(Mark::Done) => Self::Done,
 			Some(Mark::Bell) | None => Self::Idle,
 		}
-	}
-
-	/// Its place in [`Self::ALL`].
-	pub const fn index(self) -> usize {
-		self as usize
 	}
 
 	/// Its `data-group` value (`cards/agents.css`, `park.css`).

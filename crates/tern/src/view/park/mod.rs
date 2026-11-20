@@ -16,10 +16,9 @@
 //!
 //! **The hand.** ⌃⇧↑ (Parked panes) deals the pile's cards out over the
 //! stage, which stays put under a dimmed, blurred scrim ([`hand`]): a
-//! column a standing (needs you, failed, working, done, idle), each card
-//! saying what its pane is up to ([`digest`]), and under the columns the
-//! folders their agents changed with a thread from each card to its own
-//! ([`map`], [`table`]). ↓↑ go on to the next card and back, →← to the
+//! column a standing (needs you, done, failed, working, idle), each card
+//! saying what its pane is up to and which folders it changed ([`digest`]).
+//! ↓↑ go on to the next card and back, →← to the
 //! next column and back, each around the table's ends; ⏎ or ⌃⇧↑ again
 //! deals the selected card into the current tab beside its focused block
 //! (so does a click on an open card, or on one of the pile's); ⌫ closes its
@@ -42,7 +41,6 @@
 mod digest;
 mod face;
 mod hand;
-mod map;
 mod pile;
 mod table;
 mod turn;
@@ -254,7 +252,7 @@ pub fn deal_onto(app: &mut Tern, pane: u64, target: u64, place: Place) -> bool {
 	true
 }
 
-/// ⌃⇧↑: deals the hand out on its most pressing card; open, deals the
+/// ⌃⇧↑: opens the hand on the first card at the left; open, deals the
 /// selected card into the current tab.
 pub fn raise(app: &mut Tern) {
 	if app.park.hand.raised() {
@@ -318,8 +316,15 @@ pub fn sync(app: &mut Tern) {
 			hand::close(app);
 		} else {
 			hand::sync(app);
+			face::refresh_preview(app);
 		}
 	}
+}
+
+/// Refreshes the hovered pane and dodges the caret after screen-only output.
+pub(super) fn screens_changed(app: &mut Tern) {
+	pile::dodge(app);
+	face::refresh_preview(app);
 }
 
 /// The stage resized (the stage's size observer): the pile zooms and moves
@@ -355,7 +360,7 @@ pub enum Op {
 	/// Parks the focused pane (⌃⇧↓).
 	#[op("park")]
 	Park,
-	/// Opens the hand at rest on its most pressing card.
+	/// Opens the hand at rest on the first card at the left.
 	#[op("park hand")]
 	Hand,
 	/// Selects the hand's card `n`, counting down each column in turn (1 is
@@ -794,8 +799,8 @@ mod tests {
 		});
 	}
 
-	/// Each card stands in the column of its pane's standing, the columns
-	/// most pressing first, and the hand opens on the first one's card.
+	/// Each card stands in its column and the hand opens on the first card at
+	/// the left.
 	#[test]
 	fn the_hand_deals_each_card_into_its_standings_column() {
 		let (mut app, deck) = parked(3);
@@ -812,7 +817,7 @@ mod tests {
 		hand::show(&mut app, true);
 		app.ui.update(3000.0);
 		assert_eq!(app.park.hand.panes().collect::<Vec<_>>(), [b, c, a]);
-		assert_eq!(app.park.hand.selected(), Some(b), "on the most pressing card");
+		assert_eq!(app.park.hand.selected(), Some(b), "on the first card at the left");
 		let cards = hand_cards(&app);
 		let groups: Vec<String> = cards
 			.iter()
@@ -822,6 +827,19 @@ mod tests {
 			})
 			.collect();
 		assert_eq!(groups, ["waiting", "working", "idle"]);
+		let mut heads = app.ui.query_all(".pk-col").expect("parses");
+		heads.sort_by(|&a, &b| app.ui.rect(a).x.total_cmp(&app.ui.rect(b).x));
+		let headings: Vec<_> = heads
+			.iter()
+			.map(|&head| {
+				app.ui
+					.attr(head, "data-group")
+					.and_then(|v| v.text())
+					.unwrap()
+					.into_owned()
+			})
+			.collect();
+		assert_eq!(headings, ["waiting", "done", "failed", "working", "idle"]);
 		let lefts: Vec<f32> = cards.iter().map(|&card| app.ui.rect(card).x).collect();
 		assert!(lefts.is_sorted_by(|a, b| a < b), "a column each, in that order: {lefts:?}");
 		assert!(cards.iter().all(|&card| app.ui.has_class(card, "landed")), "dealt at rest");
@@ -881,8 +899,8 @@ mod tests {
 		assert_eq!(walk(&mut app, &[Key::Right, Key::Right, Key::Left]), [b, a, b]);
 	}
 
-	/// ⌃⇧↑ deals the cards out of the pile one after another, the edit map
-	/// showing once the last has landed; Esc flies them back together.
+	/// ⌃⇧↑ deals the cards out of the pile one after another; Esc flies
+	/// them back together.
 	#[test]
 	fn the_cards_fly_out_of_the_pile_one_after_another() {
 		use crate::view::commands::Command;
@@ -902,10 +920,10 @@ mod tests {
 		// A flight takes 320 ms; each card sets off 40 ms after the one before.
 		assert!(tick(&mut app, start + 330.0));
 		assert_eq!(landed(&app), [true, false, false]);
-		assert!(!app.ui.has_class(hand, "strung"));
+		assert!(!app.ui.has_class(hand, "at-rest"));
 		assert!(!tick(&mut app, start + 410.0), "dealt: no more frames");
 		assert_eq!(landed(&app), [true; 3]);
-		assert!(app.ui.has_class(hand, "strung"), "the edit map shows once they are dealt");
+		assert!(app.ui.has_class(hand, "at-rest"), "all cards have landed");
 		app.ui.update(start + 410.0);
 		press(&mut app, Key::Escape);
 		assert!(app.park.is_open(), "on its way down");

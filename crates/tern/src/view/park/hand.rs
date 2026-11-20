@@ -1,33 +1,27 @@
 //! The hand: the parked panes dealt out over the stage as a tableau.
 //!
 //! **Columns.** Each card goes to the column of its pane's standing
-//! ([`Group`], the Agents widget's card sorts alike): needs you, failed,
-//! working, done, idle; within one, the longest at it first while under
-//! way, the most recent first once stopped. A column's cards stand open
-//! while the stage has room for them ([`table`]); one too tall for it shuts
-//! the cards it cannot open to their name and one line, never the selected
-//! one.
+//! ([`Group`]): needs you, done, failed, working, idle. The selection starts
+//! at the top of the leftmost occupied column. Within a column, the longest at
+//! it first while under way, the most recent first once stopped. A column's
+//! cards stand open while the stage has room for them ([`table`]); one too tall
+//! for it shuts the cards it cannot open to their name and one line, never the
+//! selected one.
 //!
 //! **Faces.** An open card says what its pane is up to ([`Digest`]): its
 //! name and how long it has been in its state, where its plan stands (a box
 //! a todo), what it does now, waits on or ended with, the trail of its last
 //! tool calls (a tick each, taller the further it reached, red when it
 //! failed) and how full its context is. No picture of the pane: the pile's
-//! cards keep those, and the preview shows one.
-//!
-//! **The edit map.** Under the columns, the folders the cards' agents
-//! changed ([`map`]) and a thread from each card's plug at its column's foot
-//! to every folder it changed, in the card's color, as wide as the lines it
-//! changed there. A file two cards changed is a clash: its folder and their
-//! threads stand out, and a band under the folders names it. The selected
-//! card's threads are lit.
+//! cards keep those, and the preview shows one. A compact receipt beneath
+//! an agent's card lists its most changed folders.
 //!
 //! **The deal.** Opening deals the cards out of the pile one after another
 //! ([`STAGGER_MS`]), column by column: each flies back up from its place in
 //! the pile and turns over as it lands ([`turn::draw`]); then the plans and
-//! trails fill in, the threads drop and a clash pulses (`park.css`, under
-//! `.deal`). Putting the hand away flies them back together in half the
-//! time. Reduced motion, and scenarios opening it at rest, show it dealt.
+//! trails fill in (`park.css`, under `.deal`). Putting the hand away flies them
+//! back together in half the time. Reduced motion, and scenarios opening it at
+//! rest, show it dealt.
 //!
 //! **Keys.** Every arrow moves the selection while there is another card
 //! that way round: ↓↑ go to the next and the previous card, down each
@@ -40,8 +34,8 @@
 //!
 //! **The preview.** The pointer resting on a card ([`DWELL_MS`]) shows its
 //! pane as it looks now ([`face`]) beside the card, on its roomier side at
-//! the table's foot, taken again as the pane changes; moving on to another
-//! card shows that one at once.
+//! the table's foot. New pane output refreshes the preview on the next
+//! capture, independently of the card summary’s timer.
 //!
 //! **Size.** The table is laid out in its own px ([`table`]) and wears the
 //! interface's zoom; a stage larger than [`BASE`] scales it up a little
@@ -56,23 +50,19 @@ use jiff::Timestamp;
 use stencil_kit::{Kbd, motion::OUT};
 use stencil_ui::{
 	Event, Key, NodeId, PointerButton, Tag, TimerId, Ui,
-	css::{Length, Property as P, TransformFn, Value},
+	css::{Length, Property as P, TransformFn},
 	gfx, ui,
 };
 
 use super::{
 	Look, Tern,
-	digest::{Chat, Digest, Reach, Step, Tick, Went},
-	face,
-	map::{self, Map, Touch},
-	pile,
-	table::{self, Entry, Slot, Table, Wiring},
+	digest::{Chat, Digest, Reach, Receipt, Step, Tick, Went},
+	face, pile,
+	table::{self, COLUMNS, Entry, Slot, Table},
 	turn,
 };
 use crate::{
-	gitinfo,
 	plugins::ops::agents::chat,
-	session::hosts,
 	view::{
 		deck::{self, Deck},
 		guard, peek, stage,
@@ -91,15 +81,10 @@ const DEAL_MS: f64 = 360.0;
 const LEAVE_MS: f64 = 210.0;
 /// The part of its flight a card turns over in.
 const TURN: (f32, f32) = (0.35, 0.95);
-/// How long the deal settles after the last card lands (ms): the bars,
-/// threads and clash of `park.css`'s `.deal`.
-const SETTLE_MS: f64 = 1200.0;
+/// Time for the last card’s meters to fill (ms).
+const SETTLE_MS: f64 = 360.0;
 /// How often the open hand reads its panes again (ms).
 const REFRESH_MS: f64 = 1000.0;
-/// The most folders the edit map shows, and the least width it gives one.
-const FOLDERS: (usize, f32) = (7, 132.0);
-/// How many thread colors there are (`--lane-0` …, `park.css`).
-const SERIES: u8 = 6;
 /// The most todo boxes a plan draws apart; more join into one bar.
 const BOXES: usize = 24;
 /// Where a card not in the pile rises from: this far under its place.
@@ -216,8 +201,6 @@ struct Shown {
 	sub:    String,
 	/// What its pane is up to.
 	digest: Digest,
-	/// Its threads' color, when it changed files.
-	series: Option<u8>,
 }
 
 /// A card's parts.
@@ -253,16 +236,14 @@ struct Parts {
 	ticks:   NodeId,
 	/// How many calls it counts.
 	calls:   NodeId,
-	/// The foot's row.
-	foot:    NodeId,
 	/// The context meter.
 	context: NodeId,
 	/// Its fill.
 	fill:    NodeId,
 	/// Its percent.
 	full:    NodeId,
-	/// The lines changed, at the foot and on the shut card's line.
-	edits:   [NodeId; 2],
+	/// The pane’s changes receipt.
+	receipt: NodeId,
 	/// The shut card's line.
 	sum:     NodeId,
 	/// The back's icon host.
@@ -301,9 +282,6 @@ struct Read {
 	version: Option<u64>,
 	/// Where its agent works.
 	cwd:     PathBuf,
-	/// The checkout that is in (its directory outside one, or on another
-	/// machine).
-	root:    PathBuf,
 	/// What its chat says.
 	chat:    Chat,
 }
@@ -321,21 +299,6 @@ struct Head {
 	slot:  NodeId,
 }
 
-/// The edit map as drawn.
-#[derive(Default)]
-struct Drawn {
-	/// What it draws.
-	map:     Map,
-	/// Where.
-	wiring:  Wiring,
-	/// Each card's color then.
-	series:  Vec<(u64, u8)>,
-	/// The threads: the card's pane, the path, and whether it joins a clash.
-	threads: Vec<(u64, NodeId, bool)>,
-	/// The plugs: the card's pane and its node.
-	plugs:   Vec<(u64, NodeId)>,
-}
-
 /// The hand's views and state.
 #[derive(Default)]
 pub(super) struct Hand {
@@ -349,20 +312,10 @@ pub(super) struct Hand {
 	layer:    NodeId,
 	/// `.pk-heads`, the columns' heads.
 	heads_at: NodeId,
-	/// The heads, in [`Group::ALL`]'s order.
+	/// The heads, in [`COLUMNS`]'s order.
 	heads:    [Head; 5],
-	/// `svg.pk-wires`, the threads.
-	wires:    NodeId,
 	/// `.pk-cards`, the cards' layer.
 	cards_at: NodeId,
-	/// `.pk-plugs`.
-	plugs_at: NodeId,
-	/// `.pk-fds`, the folders.
-	folders:  NodeId,
-	/// `.pk-clash`, the band telling the clashes.
-	clash:    NodeId,
-	/// `.pk-keys`.
-	keys:     NodeId,
 	/// `.pk-look`, the preview: its box, its caption's name and place, and
 	/// its picture.
 	look:     [NodeId; 4],
@@ -399,10 +352,6 @@ pub(super) struct Hand {
 	laid:     Table,
 	/// The chats read.
 	reads:    Vec<Read>,
-	/// The cards' colors, kept while each has edits.
-	series:   Vec<(u64, u8)>,
-	/// The edit map as drawn.
-	drawn:    Drawn,
 	/// The next read of the panes.
 	refresh:  Option<TimerId>,
 	/// The end of the deal's settling.
@@ -445,9 +394,9 @@ impl Hand {
 		self.cards.iter().map(|c| c.pane)
 	}
 
-	/// Whether the preview shows pane `pane`: its face is worth taking.
-	pub(super) fn looks_at(&self, pane: u64) -> bool {
-		self.looking == Some(pane)
+	/// The pane currently shown in the preview, or waiting for its first image.
+	pub(super) const fn previewed(&self) -> Option<u64> {
+		self.looking
 	}
 
 	/// The column pane `pane`'s card stands in.
@@ -468,12 +417,8 @@ pub(super) fn mount(app: &mut Tern) {
 			<div ref=table class="pk-table">
 				<div ref=layer class="pk-tz">
 					<div ref=heads class="pk-heads" aria-hidden="true"/>
-					<svg ref=wires class="pk-wires" aria-hidden="true"/>
 					<div ref=cards class="pk-cards" role="listbox" aria-label="Parked panes"/>
-					<div ref=plugs class="pk-plugs" aria-hidden="true"/>
-					<div ref=folders class="pk-fds"/>
-					<div ref=clash class="pk-clash" role="status"/>
-					<div ref=keys class="pk-keys" aria-hidden="true">
+					<div class="pk-keys" aria-hidden="true">
 						<span><Kbd key="←"/><Kbd key="→"/>"column"</span>
 						<span><Kbd key="↑"/><Kbd key="↓"/>"card"</span>
 						<span><Kbd key="⏎"/>"deal into this tab"</span>
@@ -490,7 +435,7 @@ pub(super) fn mount(app: &mut Tern) {
 	);
 	stencil_kit::focus::contain(ui, r.root);
 	let mut heads = [Head::default(); 5];
-	for (head, group) in heads.iter_mut().zip(Group::ALL) {
+	for (head, group) in heads.iter_mut().zip(COLUMNS) {
 		let h = ui!(ui, r.heads =>
 			<div class="pk-col">
 				<i class="pk-cd"/>
@@ -512,18 +457,13 @@ pub(super) fn mount(app: &mut Tern) {
 	hand.layer = r.layer;
 	hand.heads_at = r.heads;
 	hand.heads = heads;
-	hand.wires = r.wires;
 	hand.cards_at = r.cards;
-	hand.plugs_at = r.plugs;
-	hand.folders = r.folders;
-	hand.clash = r.clash;
-	hand.keys = r.keys;
 	hand.look = [r.look, r.lookname, r.lookplace, r.lookpic];
 }
 
 // ------------------------------------------------------------ opening
 
-/// Opens the hand on its most pressing card; `deal` flies the cards out of
+/// Opens the hand on the first card at the left; `deal` flies the cards out of
 /// the pile, else it stands dealt at once (reduced motion, scenarios).
 pub(super) fn open(app: &mut Tern, deal: bool) {
 	if peek::is_open(app) {
@@ -569,7 +509,6 @@ fn start(app: &mut Tern, deal: bool) {
 	}
 	let root = hand.root;
 	app.ui.toggle_class(root, "deal", deal && open);
-	app.ui.remove_class(root, "strung");
 	app.ui.remove_class(root, "at-rest");
 	tick(app, now);
 }
@@ -680,11 +619,10 @@ fn fly(ui: &mut Ui<Tern>, card: &Card) {
 	ui.toggle_class(card.node, "landed", landed);
 }
 
-/// Every card is in its place: the edit map shows, and the deal settles.
+/// Every card is in its place; its meters finish filling.
 fn landed(app: &mut Tern) {
 	let root = app.park.hand.root;
 	app.park.hand.dealt = true;
-	app.ui.add_class(root, "strung");
 	app.ui.add_class(root, "at-rest");
 	if let Some(pane) = app.park.hand.over {
 		hover(app, pane, true);
@@ -711,19 +649,14 @@ fn closed(app: &mut Tern) {
 	for card in std::mem::take(&mut hand.cards) {
 		ui.remove(card.node);
 	}
-	for layer in [hand.wires, hand.plugs_at, hand.folders, hand.clash] {
-		ui.clear_children(layer);
-	}
-	hand.drawn = Drawn::default();
 	hand.reads.clear();
-	hand.series.clear();
 	for timer in [hand.refresh.take(), hand.settle.take(), hand.look_due.take()]
 		.into_iter()
 		.flatten()
 	{
 		ui.cancel_timer(timer);
 	}
-	for class in ["open", "deal", "strung", "at-rest"] {
+	for class in ["open", "deal", "at-rest"] {
 		ui.remove_class(hand.root, class);
 	}
 	pile::away(app, false);
@@ -753,7 +686,6 @@ fn read(app: &mut Tern) -> Vec<Seen> {
 	let hand = &mut park.hand;
 	let parked: Vec<u64> = s.park().cards().collect();
 	hand.reads.retain(|r| parked.contains(&r.pane));
-	hand.series.retain(|(pane, _)| parked.contains(pane));
 	let mut seen = Vec::with_capacity(parked.len());
 	for (deck, &pane) in parked.iter().enumerate() {
 		let Some(p) = s.pane(pane) else {
@@ -770,7 +702,6 @@ fn read(app: &mut Tern) -> Vec<Seen> {
 						pane,
 						version: None,
 						cwd: PathBuf::new(),
-						root: PathBuf::new(),
 						chat: Chat::default(),
 					});
 					hand.reads.len() - 1
@@ -778,12 +709,6 @@ fn read(app: &mut Tern) -> Vec<Seen> {
 			let read = &mut hand.reads[at];
 			if read.cwd != p.cwd {
 				read.cwd.clone_from(&p.cwd);
-				let checkout = if hosts::host_of(pane) == hosts::LOCAL {
-					gitinfo::root_of(&p.cwd)
-				} else {
-					None
-				};
-				read.root = checkout.unwrap_or_else(|| p.cwd.clone());
 				read.version = None;
 			}
 			if read.version != Some(doc.version()) {
@@ -800,7 +725,7 @@ fn read(app: &mut Tern) -> Vec<Seen> {
 			s.place(p).label
 		};
 		let since = digest.since;
-		seen.push(Seen { pane, shown: Shown { look, sub, digest, series: None }, since, deck });
+		seen.push(Seen { pane, shown: Shown { look, sub, digest }, since, deck });
 	}
 	seen.sort_by(|a, b| {
 		let (ga, gb) = (a.shown.digest.group, b.shown.digest.group);
@@ -809,26 +734,11 @@ fn read(app: &mut Tern) -> Vec<Seen> {
 		} else {
 			b.since.cmp(&a.since)
 		};
-		ga.cmp(&gb).then(by_time).then(a.deck.cmp(&b.deck))
+		table::column(ga)
+			.cmp(&table::column(gb))
+			.then(by_time)
+			.then(a.deck.cmp(&b.deck))
 	});
-	// A card keeps its color while it has edits; a new one takes the first
-	// free.
-	for seen in &mut seen {
-		if seen.shown.digest.edits.is_empty() {
-			hand.series.retain(|&(pane, _)| pane != seen.pane);
-			continue;
-		}
-		let known = hand.series.iter().find(|&&(pane, _)| pane == seen.pane);
-		let known = known.map(|&(_, series)| series);
-		let series = known.unwrap_or_else(|| {
-			let free = (0..SERIES).find(|s| !hand.series.iter().any(|&(_, used)| used == *s));
-			#[expect(clippy::cast_possible_truncation, reason = "under SERIES")]
-			let series = free.unwrap_or_else(|| (hand.series.len() % usize::from(SERIES)) as u8);
-			hand.series.push((seen.pane, series));
-			series
-		});
-		seen.shown.series = Some(series);
-	}
 	seen
 }
 
@@ -860,24 +770,20 @@ pub(super) fn sync(app: &mut Tern) {
 	}
 	let hand = &mut app.park.hand;
 	hand.cards = cards;
-	// The selection stays on its card; without one, the first card: the
-	// most pressing column's.
+	// Keep the selection on its card, or start in the leftmost occupied column.
 	if hand.selected.is_none_or(|pane| hand.group(pane).is_none()) {
 		hand.selected = hand.cards.first().map(|c| c.pane);
 	}
 	if let Some(pane) = hand.selected
 		&& let Some(group) = hand.group(pane)
 	{
-		hand.picked[group.index()] = Some(pane);
+		hand.picked[table::column(group)] = Some(pane);
 	}
 	lay(app);
-	// The previewed pane may be gone, or have changed since its picture.
-	if let Some(pane) = app.park.hand.looking {
-		if app.park.hand.group(pane).is_none() {
-			look(app, None);
-		} else if face::stale(app, pane) {
-			face::want(app, pane);
-		}
+	if let Some(pane) = app.park.hand.looking
+		&& app.park.hand.group(pane).is_none()
+	{
+		look(app, None);
 	}
 }
 
@@ -897,7 +803,7 @@ fn sync_geometry(app: &mut Tern) {
 	}
 	hand.geometry = geometry;
 	let [w, h] = geometry.table();
-	let (table, layer, wires) = (hand.table, hand.layer, hand.wires);
+	let (table, layer) = (hand.table, hand.layer);
 	let stage = geometry.stage;
 	app.ui
 		.style(table)
@@ -910,7 +816,6 @@ fn sync_geometry(app: &mut Tern) {
 		.set(P::Zoom, geometry.zoom)
 		.set(P::Width, w)
 		.set(P::Height, h);
-	app.ui.set_attr(wires, "viewBox", format!("0 0 {w} {h}"));
 }
 
 /// How many lines a card `wide` px gives `line`, what its block is about:
@@ -940,18 +845,22 @@ fn height(digest: &Digest, lines: u8) -> f32 {
 	if !digest.trail.is_empty() {
 		height += 28.0;
 	}
-	if digest.context.is_some() || !digest.edits.is_empty() {
+	if digest.context.is_some() {
 		height += 22.0;
+	}
+	if let Some(receipt) = &digest.receipt {
+		let rows = receipt.folders.len() + usize::from(receipt.more > 0);
+		// Top margin and vertical padding, then the 18 px rows in park.css.
+		height += [16.0, 34.0, 52.0, 70.0][rows];
 	}
 	height
 }
 
-/// Lays the table out for the cards as they show: each card's place, the
-/// columns' heads and the edit map.
+/// Places the cards and column headings.
 fn lay(app: &mut Tern) {
 	let hand = &mut app.park.hand;
 	let stage = hand.geometry.table();
-	let counts = Group::ALL.map(|group| {
+	let counts = COLUMNS.map(|group| {
 		let shown = hand.cards.iter().filter_map(|card| card.shown.as_ref());
 		shown.filter(|shown| shown.digest.group == group).count()
 	});
@@ -967,35 +876,12 @@ fn lay(app: &mut Tern) {
 		.iter()
 		.filter_map(|card| {
 			let digest = &card.shown.as_ref()?.digest;
-			Some(Entry {
-				pane:   card.pane,
-				group:  digest.group,
-				height: height(digest, card.lines),
-				edits:  !digest.edits.is_empty(),
-			})
+			Some(Entry { pane: card.pane, group: digest.group, height: height(digest, card.lines) })
 		})
 		.collect();
-	let touches: Vec<Touch<'_>> = hand
-		.cards
-		.iter()
-		.filter_map(|card| {
-			let edits = &card.shown.as_ref()?.digest.edits;
-			let read = hand.reads.iter().find(|r| r.pane == card.pane)?;
-			(!edits.is_empty()).then_some(Touch { pane: card.pane, root: &read.root, edits })
-		})
-		.collect();
-	#[expect(
-		clippy::cast_possible_truncation,
-		clippy::cast_sign_loss,
-		reason = "a count of folders"
-	)]
-	let room = ((stage[0] - 2.0 * table::PAD) / FOLDERS.1).max(1.0) as usize;
-	let map = map::map(&touches, room.min(FOLDERS.0));
-	let laid = table::deal(stage, &entries, hand.picked, table::reserve(&map));
-	let wiring = table::wire(stage, &entries, &laid, &map);
+	let laid = table::deal(stage, &entries, hand.picked);
 	place_cards(app, &laid);
 	place_heads(app, &laid);
-	draw_map(app, map, wiring);
 	mark(app);
 	app.park.hand.laid = laid;
 	draw_look(app);
@@ -1093,10 +979,7 @@ fn mount_card(app: &mut Tern, pane: u64) -> Card {
 						<span ref=at class="pk-at"/>
 					</div>
 					<div ref=sub class="pk-tt"/>
-					<div ref=sum class="pk-sum">
-						<span ref=sumline class="pk-sl"/>
-						<span ref=sumedits class="pk-ed"><i class="pk-sw"/><span/></span>
-					</div>
+					<div ref=sum class="pk-sum"/>
 					<div ref=plan class="pk-plan" aria-hidden="true"/>
 					<div ref=step class="pk-step"><b ref=count/><span ref=label/></div>
 					<div class="pk-now">
@@ -1107,14 +990,12 @@ fn mount_card(app: &mut Tern, pane: u64) -> Card {
 						<span ref=ticks class="pk-ticks" aria-hidden="true"/>
 						<span ref=calls class="pk-calls"/>
 					</div>
-					<div ref=foot class="pk-foot">
-						<span ref=context class="pk-ctx">
-							<span class="pk-cx">"ctx"</span>
-							<span class="pk-cb"><i ref=fill/></span>
-							<span ref=full class="pk-cp"/>
-						</span>
-						<span ref=edits class="pk-ed"><i class="pk-sw"/><span/></span>
+					<div ref=context class="pk-ctx">
+						<span class="pk-cx">"ctx"</span>
+						<span class="pk-cb"><i ref=fill/></span>
+						<span ref=full class="pk-cp"/>
 					</div>
+					<div ref=receipt class="pk-receipt"/>
 				</div>
 				<div class="pk-bk pk-tb" aria-hidden="true">
 					<span ref=bicon class="pk-ic"/>
@@ -1139,12 +1020,11 @@ fn mount_card(app: &mut Tern, pane: u64) -> Card {
 		trail:   r.trail,
 		ticks:   r.ticks,
 		calls:   r.calls,
-		foot:    r.foot,
 		context: r.context,
 		fill:    r.fill,
 		full:    r.full,
-		edits:   [r.edits, r.sumedits],
-		sum:     r.sumline,
+		receipt: r.receipt,
+		sum:     r.sum,
 		bicon:   r.bicon,
 		bname:   r.bname,
 	};
@@ -1227,11 +1107,6 @@ fn fill(ui: &mut Ui<Tern>, card: &Card, shown: &Shown) {
 		n => format!("{n} calls"),
 	};
 	ui.set_text(parts.calls, &calls);
-	// The foot: the context and the lines changed.
-	let (added, removed) = digest.changed();
-	let changed = changed(added, removed);
-	let edits = !digest.edits.is_empty();
-	ui.toggle_class(parts.foot, "off", digest.context.is_none() && !edits);
 	ui.toggle_class(parts.context, "off", digest.context.is_none());
 	if let Some(context) = digest.context {
 		let percent = (context * 100.0).round();
@@ -1244,16 +1119,8 @@ fn fill(ui: &mut Ui<Tern>, card: &Card, shown: &Shown) {
 		};
 		ui.set_attr(parts.context, "data-level", level);
 	}
-	for host in parts.edits {
-		ui.toggle_class(host, "off", !edits);
-		let &[swatch, text] = ui.children(host) else {
-			continue;
-		};
-		ui.set_text(text, &changed);
-		match shown.series {
-			Some(series) => ui.set_attr(swatch, "data-s", u32::from(series)),
-			None => ui.remove_attr(swatch, "data-s"),
-		}
+	if before.is_none_or(|b| b.digest.receipt != digest.receipt) {
+		fill_receipt(ui, parts.receipt, digest.receipt.as_deref());
 	}
 	// A shut card's line: where its plan stands, and what it is at.
 	let at = if digest.line.is_empty() {
@@ -1274,6 +1141,34 @@ fn fill(ui: &mut Ui<Tern>, card: &Card, shown: &Shown) {
 	ui.set_attr(card.node, "aria-label", label);
 }
 
+/// Shows a pane’s folder receipt, or hides its box when it has no edits.
+fn fill_receipt(ui: &mut Ui<Tern>, node: NodeId, receipt: Option<&Receipt>) {
+	ui.clear_children(node);
+	ui.toggle_class(node, "off", receipt.is_none());
+	let Some(receipt) = receipt else {
+		return;
+	};
+	for folder in &receipt.folders {
+		let added = (folder.added > 0).then(|| format!("+{}", folder.added));
+		let removed = (folder.removed > 0).then(|| format!("−{}", folder.removed));
+		ui!(ui, node =>
+			<div class="pk-receipt-row">
+				<span class="pk-receipt-dir" title={folder.label.clone()}>{folder.label.as_str()}</span>
+				<span class="pk-receipt-add">{added.unwrap_or_default()}</span>
+				<span class="pk-receipt-del">{removed.unwrap_or_default()}</span>
+			</div>
+		);
+	}
+	if receipt.more > 0 {
+		let suffix = if receipt.more == 1 {
+			"folder"
+		} else {
+			"folders"
+		};
+		ui!(ui, node => <div class="pk-receipt-more">{format!("+{} more {suffix}", receipt.more)}</div>);
+	}
+}
+
 /// The class of `tick`'s height on a trail.
 const fn reach(tick: Tick) -> &'static str {
 	match tick.reach {
@@ -1283,182 +1178,9 @@ const fn reach(tick: Tick) -> &'static str {
 	}
 }
 
-/// Lines added and removed as a card or a folder counts them (`+8 −1`).
-fn changed(added: u32, removed: u32) -> String {
-	match (added, removed) {
-		(0, 0) => String::from("±0"),
-		(added, 0) => format!("+{added}"),
-		(0, removed) => format!("−{removed}"),
-		(added, removed) => format!("+{added} −{removed}"),
-	}
-}
-
-// ------------------------------------------------------------ the edit map
-
-/// Draws the edit map `map` where `wiring` puts it: the folders, the cards'
-/// plugs, a thread from each plug to each folder its card changed, and the
-/// band telling the clashes. One already drawn the same way stays.
-fn draw_map(app: &mut Tern, map: Map, wiring: Wiring) {
-	let Tern { ui, park, .. } = app;
-	let hand = &mut park.hand;
-	let drawn = &hand.drawn;
-	if drawn.map == map && drawn.wiring == wiring && drawn.series == hand.series {
-		return;
-	}
-	for layer in [hand.wires, hand.plugs_at, hand.folders, hand.clash] {
-		ui.clear_children(layer);
-	}
-	let series = |pane: u64| {
-		let found = hand.series.iter().find(|&&(p, _)| p == pane);
-		found.map_or(0, |&(_, series)| u32::from(series))
-	};
-	let name = |pane: u64| {
-		let card = hand.cards.iter().find(|c| c.pane == pane);
-		let look = card.and_then(|c| Some(&c.shown.as_ref()?.look));
-		look.map_or_default(|look| look.code.clone().unwrap_or_else(|| look.title.clone()))
-	};
-	let most = map
-		.folders
-		.iter()
-		.map(map::Folder::lines)
-		.max()
-		.unwrap_or(0);
-	let mixed = map.mixed();
-	for (folder, rect) in map.folders.iter().zip(&wiring.folders) {
-		let root = folder
-			.root
-			.file_name()
-			.map_or_default(|name| name.to_string_lossy().into_owned());
-		// The folder's own name under its checkout's; the checkout itself
-		// goes by its own.
-		let (within, name) = if folder.dir.is_empty() {
-			("", format!("{root}/"))
-		} else {
-			(root.as_str(), folder.dir.clone())
-		};
-		let files = match folder.files {
-			1 => String::from("1 file"),
-			n => format!("{n} files"),
-		};
-		let others = match folder.others {
-			0 => String::new(),
-			n => format!("+{n}"),
-		};
-		let r = ui!(ui, hand.folders =>
-			<div class="pk-fd">
-				<div ref=checkout class="pk-fy">{within}</div>
-				<div class="pk-fn">
-					<b>{name.as_str()}</b>
-					<span class="pk-fo">{others.as_str()}</span>
-					<span ref=owners class="pk-own"/>
-				</div>
-				<div class="pk-fs">
-					<span>{changed(folder.added, folder.removed)}</span>
-					<span class="pk-ff">{files}</span>
-				</div>
-				<div ref=bar class="pk-fb"><i ref=add class="add"/><i ref=del class="del"/></div>
-			</div>
-		);
-		ui.set_attr(r.root, "title", folder.root.join(&folder.dir).display().to_string());
-		ui.toggle_class(r.root, "clash", !folder.clashing.is_empty());
-		ui.toggle_class(r.checkout, "off", !mixed);
-		ui.style(r.root)
-			.set(P::Left, rect.x)
-			.set(P::Top, rect.y)
-			.set(P::Width, rect.w)
-			.set(P::Height, rect.h);
-		for share in &folder.shares {
-			let owner = ui.create(Tag::I);
-			ui.set_attr(owner, "data-s", series(share.pane));
-			ui.append(r.owners, owner);
-		}
-		#[expect(clippy::cast_precision_loss, reason = "lines of code")]
-		let (lines, added, removed) =
-			(folder.lines() as f32, folder.added as f32, folder.removed as f32);
-		#[expect(clippy::cast_precision_loss, reason = "lines of code")]
-		let share = if most == 0 { 0.0 } else { lines / most as f32 };
-		ui.style(r.bar)
-			.set(P::Width, Length::Percent(share * 100.0));
-		ui.style(r.add).set(P::FlexGrow, Value::Number(added));
-		ui.style(r.del).set(P::FlexGrow, Value::Number(removed));
-	}
-	let mut plugs = Vec::with_capacity(wiring.plugs.len());
-	for plug in &wiring.plugs {
-		let node = ui.create(Tag::I);
-		ui.add_class(node, "pk-plug");
-		ui.set_attr(node, "data-s", series(plug.pane));
-		ui.style(node)
-			.set(P::Left, plug.at[0] - table::PLUG / 2.0)
-			.set(P::Top, plug.at[1] - table::PLUG / 2.0);
-		ui.append(hand.plugs_at, node);
-		plugs.push((plug.pane, node));
-	}
-	let mut threads = Vec::with_capacity(wiring.threads.len());
-	for (i, thread) in wiring.threads.iter().enumerate() {
-		let node = ui.create(Tag::Path);
-		let clash = map.folders[thread.folder].clashing.contains(&thread.pane);
-		ui.add_class(node, "pk-thr");
-		ui.toggle_class(node, "clash", clash);
-		ui.set_attr(node, "data-s", series(thread.pane));
-		ui.set_attr(node, "d", thread.path());
-		ui.set_attr(node, "pathLength", 1);
-		ui.set_attr(node, "stroke-width", thread.width);
-		ui.style(node).var("--i", i);
-		ui.append(hand.wires, node);
-		threads.push((thread.pane, node, clash));
-	}
-	if let (Some(band), Some(clash)) = (wiring.clashes, map.clashes.first()) {
-		let root = clash
-			.root
-			.file_name()
-			.map_or_default(|name| format!("{}/", name.to_string_lossy()));
-		let cards = match clash.by.len() {
-			2 => String::from("two cards"),
-			n => format!("{n} cards"),
-		};
-		let mut by = String::new();
-		for &(pane, added, removed) in &clash.by {
-			if !by.is_empty() {
-				by.push_str(" · ");
-			}
-			let _ = write!(by, "{} {}", name(pane), changed(added, removed));
-		}
-		if map.clashes.len() > 1 {
-			let _ = write!(by, " · and {} more", match map.clashes.len() - 1 {
-				1 => String::from("1 file"),
-				n => format!("{n} files"),
-			});
-		}
-		ui!(ui, hand.clash =>
-			<div class="pk-cl1">
-				<span class="pk-fr-root">{root.as_str()}</span><b>{clash.file.as_str()}</b>
-				{format!(" is edited by {cards} in the same checkout")}
-			</div>
-		);
-		ui!(ui, hand.clash => <div class="pk-cl2">{by}</div>);
-		ui.style(hand.clash)
-			.set(P::Left, band.x)
-			.set(P::Top, band.y)
-			.set(P::Width, band.w)
-			.set(P::Height, band.h);
-		// The stem up to the folder the file is in.
-		if let Some(folder) = wiring.folders.get(clash.folder) {
-			let stem = ui.create(Tag::I);
-			ui.add_class(stem, "pk-stem");
-			ui.style(stem)
-				.set(P::Left, folder.x + folder.w / 2.0 - band.x)
-				.set(P::Height, band.y - folder.y - folder.h);
-			ui.append(hand.clash, stem);
-		}
-	}
-	ui.toggle_class(hand.clash, "off", wiring.clashes.is_none());
-	ui.toggle_class(hand.folders, "off", map.folders.is_empty());
-	hand.drawn = Drawn { map, wiring, series: hand.series.clone(), threads, plugs };
-}
-
 // ------------------------------------------------------------ selection
 
-/// Marks the selected card, and lights its threads and the clashes'.
+/// Marks the selected card.
 fn mark(app: &mut Tern) {
 	let Tern { ui, park, .. } = app;
 	let hand = &park.hand;
@@ -1466,12 +1188,6 @@ fn mark(app: &mut Tern) {
 		let selected = Some(card.pane) == hand.selected;
 		ui.toggle_class(card.node, "sel", selected);
 		ui.set_attr(card.node, "aria-selected", if selected { "true" } else { "false" });
-	}
-	for &(pane, node, clash) in &hand.drawn.threads {
-		ui.toggle_class(node, "lit", clash || Some(pane) == hand.selected);
-	}
-	for &(pane, node) in &hand.drawn.plugs {
-		ui.toggle_class(node, "lit", Some(pane) == hand.selected);
 	}
 }
 
@@ -1482,7 +1198,7 @@ pub(super) fn select(app: &mut Tern, pane: u64) {
 		return;
 	};
 	hand.selected = Some(pane);
-	hand.picked[group.index()] = Some(pane);
+	hand.picked[table::column(group)] = Some(pane);
 	hand.level = None;
 	lay(app);
 }
@@ -1524,7 +1240,7 @@ fn along(app: &mut Tern, by: isize) {
 /// table of one column moves along it instead.
 fn across(app: &mut Tern, by: isize) {
 	let hand = &app.park.hand;
-	let columns: Vec<Group> = Group::ALL
+	let columns: Vec<Group> = COLUMNS
 		.into_iter()
 		.filter(|&group| hand.cards.iter().any(|c| hand.group(c.pane) == Some(group)))
 		.collect();
@@ -1633,33 +1349,26 @@ fn hover(app: &mut Tern, pane: u64, on: bool) {
 }
 
 /// Shows pane `pane`'s preview, or with none (and while the hand moves or
-/// is on its way down) hides it. A pane that changed since its picture has
-/// it taken again ([`face::want`]; [`pictured`] draws it).
+/// is on its way down) hides it. [`face::refresh_preview`] queues a capture
+/// if its contents changed.
 fn look(app: &mut Tern, pane: Option<u64>) {
 	let hand = &mut app.park.hand;
 	hand.looking = pane.filter(|_| hand.open && !hand.moving);
-	let Some(pane) = hand.looking else {
-		let node = hand.look[0];
-		app.ui.remove_class(node, "on");
-		return;
-	};
-	if face::stale(app, pane) {
-		face::want(app, pane);
-	}
+	face::refresh_preview(app);
 	draw_look(app);
 }
 
 /// Pane `pane`'s picture was taken: the preview showing that pane draws it.
 pub(super) fn pictured(app: &mut Tern, pane: u64) {
-	if app.park.hand.looks_at(pane) {
+	if app.park.hand.previewed() == Some(pane) {
 		draw_look(app);
 	}
 }
 
 /// Draws the preview of the pane it shows: its picture at the pane's
 /// proportions, as large as [`PREVIEW`] allows, beside its card on the
-/// roomier side, down at the table's foot: over the edit map rather than
-/// the cards. A pane without a picture yet shows none until one is taken
+/// roomier side, down at the table's foot. A pane without a picture yet
+/// shows none until one is taken
 /// ([`pictured`]).
 fn draw_look(app: &mut Tern) {
 	let hand = &app.park.hand;
@@ -1691,11 +1400,10 @@ fn draw_look(app: &mut Tern) {
 	};
 	let top = h - table::KEYS - ASIDE - CAPTION - size[1];
 	let (title, sub) = (shown.look.code.as_deref().unwrap_or(&shown.look.title), shown.sub.as_str());
-	let (title, sub) = (title.to_owned(), sub.to_owned());
 	let ui = &mut app.ui;
-	ui.set_text(name, &title);
-	ui.set_text(place, &sub);
-	ui.set_painted(picture, painter);
+	ui.set_text(name, title);
+	ui.set_text(place, sub);
+	painter.install(ui, picture);
 	ui.style(picture).set(P::Height, size[1]);
 	ui.style(node)
 		.set(P::Left, left)
@@ -1752,13 +1460,5 @@ mod tests {
 		assert_eq!(lines("$ cargo build", names, 200.0), 0, "a shell's command names it already");
 		assert_eq!(lines("Allow bash: git push -f?", names, 200.0), 1);
 		assert_eq!(lines("Allow bash: git push -f origin omp2", names, 200.0), 2);
-	}
-
-	#[test]
-	fn lines_changed_read_as_a_diff_stat() {
-		assert_eq!(changed(8, 1), "+8 −1");
-		assert_eq!(changed(8, 0), "+8");
-		assert_eq!(changed(0, 3), "−3");
-		assert_eq!(changed(0, 0), "±0");
 	}
 }

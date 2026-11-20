@@ -1571,9 +1571,9 @@ impl StencilView {
 		if self.ivars().cursor.replace(cursor) == cursor {
 			return;
 		}
-		let covered = self.window().is_some_and(|window| {
-			self.under_web_view(window.mouseLocationOutsideOfEventStream())
-		});
+		let covered = self
+			.window()
+			.is_some_and(|window| self.under_web_view(window.mouseLocationOutsideOfEventStream()));
 		if !covered {
 			ns_cursor(cursor).set();
 		}

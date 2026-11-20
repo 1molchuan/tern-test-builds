@@ -68,7 +68,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `peek` | Peek at tabs | ⌃⌥↓ | Ctrl+Alt+↓ | |
 | `mission_control` | Mission Control | ⌃⌥↑ | Ctrl+Alt+↑ | In Mission Control and the tab peek, the arrows or h/j/k/l move the selection, Home/End pick the first or last card, ⏎ or Space opens it, Esc closes |
 | `park_pane` | Park pane | ⌃⇧↓ | Ctrl+Shift+↓ | Takes the focused pane out of its tab into the session's parked panes; its program keeps running. With the parked panes open, closes them |
-| `parked_panes` | Parked panes | ⌃⇧↑ | Ctrl+Shift+↑ | Deals the session's parked panes out in columns by what they need from you, the most pressing card selected; open, brings the selected one back beside the focused pane. ↓↑ step through the cards and →← through the columns, ⏎ or Space brings the selected one back, ⌫ closes its pane, Esc puts them away; the pointer resting on a card previews its pane |
+| `parked_panes` | Parked panes | ⌃⇧↑ | Ctrl+Shift+↑ | Deals the session's parked panes out in columns by what they need from you, the first card in the leftmost occupied column selected; open, brings the selected one back beside the focused pane. ↓↑ step through the cards and →← through the columns, ⏎ or Space brings the selected one back, ⌫ closes its pane, Esc puts them away; the pointer resting on a card previews its pane |
 | `inbox` | Show needs-attention inbox | ⇧⌘I | Ctrl+Shift+I | |
 | `clear_inbox` | Clear needs-attention inbox | | | |
 

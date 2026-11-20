@@ -28,21 +28,12 @@
    under a dimmed, blurred scrim (.pk-away, its opacity inline), as a
    tableau (view/park/hand.rs). The table (.pk-table, the stage's box) holds
    a layer the view zooms (.pk-tz: the interface's zoom, and more on a large
-   stage) and lays out in its own px (view/park/table.rs): the columns'
-   heads (.pk-col, a standing each), the
-   cards (.pk-hc, placed and sized inline), the edit map under them (the
-   threads, svg.pk-wires; the cards' plugs, .pk-plug; the folders, .pk-fd;
-   the clashes' band, .pk-clash) and the keys' line (.pk-keys). A card
-   flies in from the pile on an inline transform, back up in its paper's
-   color, turns face up onto plain paper (.up) and lands (.landed); only at
-   rest (.at-rest) do changes of place ease. One card a column is open, the
-   others shut to their name and one line (.shut); a crowded column leaves
-   some out (.out). The selected card (.sel) wears the accent's ring. A
-   card's standing sets its tone (--pk-tone, by data-group), and a card
-   that changed files its color (--pk-s, by data-s on its swatch, plug,
-   threads and the folders' owner marks). While the hand is dealt (.deal)
-   the plans, trails and meters fill in as each card lands, then (.strung)
-   the folders rise, the threads draw and a clash pulses.
+   stage): standing columns (.pk-col), their cards (.pk-hc), the pane preview
+   (.pk-look) and the key hints (.pk-keys). Each card flies in from the pile,
+   turns face up (.up) and lands (.landed), then its meters fill in. Cards
+   show their full face and their own changes receipt (.pk-receipt) while
+   there is room, otherwise only their name and summary (.shut). A crowded
+   column leaves some out (.out). The picked card (.sel) has an accent ring.
 
    A card (.pk-c) has a face (.pk-fr) and a back (.pk-bk). The pile's face
    is its index and the pane's image; its back, the same index, so it stays
@@ -581,9 +572,9 @@
 	position: absolute;
 	inset: 0;
 	cursor: default;
-	background: var(--dim);
-	-webkit-backdrop-filter: blur(8px);
-	backdrop-filter: blur(8px);
+	background: var(--modal-dim);
+	-webkit-backdrop-filter: blur(5px) saturate(120%);
+	backdrop-filter: blur(5px) saturate(120%);
 }
 .pk-table {
 	position: absolute;
@@ -619,29 +610,9 @@
 		--pk-tone: var(--ok);
 		--pk-wash: var(--ok);
 	}
-	[data-s] {
-		--pk-s: var(--lane-0);
-	}
-	[data-s='1'] {
-		--pk-s: var(--lane-5);
-	}
-	[data-s='2'] {
-		--pk-s: var(--lane-1);
-	}
-	[data-s='3'] {
-		--pk-s: var(--lane-4);
-	}
-	[data-s='4'] {
-		--pk-s: var(--lane-6);
-	}
-	[data-s='5'] {
-		--pk-s: var(--lane-7);
-	}
 }
 .pk-heads,
-.pk-cards,
-.pk-plugs,
-.pk-fds {
+.pk-cards {
 	position: absolute;
 	inset: 0;
 	pointer-events: none;
@@ -714,10 +685,8 @@
 	position: absolute;
 	overflow: hidden;
 	border-radius: 10px;
-	background: var(--tn-pop, var(--card));
-	box-shadow:
-		0 0 0 1px var(--l3),
-		0 18px 44px -12px light-dark(rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.8));
+	background: var(--pop-glass, var(--pop-bg));
+	box-shadow: var(--pop-shadow);
 	pointer-events: none;
 	opacity: 0;
 	transform: translateY(6px);
@@ -775,28 +744,40 @@
 			transform 0.1s var(--out),
 			box-shadow 0.15s var(--ease);
 	}
-	/* face up, it lies on plain paper whatever its suit */
+	/* A face-up card shares Tern's popover material. The scrim blurs once
+	   for the table; individual cards do not reblur it. */
 	&.up .pk-c {
-		--pk-paper: var(--tn-pop, var(--card));
-		--pk-ink: var(--t1);
-		--pk-meta: var(--t3);
-		--pk-rule: var(--l3);
-		--pk-rim: var(--l2);
-		--pk-edge: rgb(255 255 255/0%);
-		--pk-drop: light-dark(rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0.8));
-		--pk-dim: 0%;
+		color: var(--t1);
+		background: var(--pop-glass, var(--pop-bg));
+		box-shadow: var(--pop-shadow);
+		&::after {
+			content: none;
+		}
 	}
-	&.landed:hover .pk-c {
-		--pk-rim: var(--l4);
-	}
-	&.sel .pk-c {
+	&.up.landed:hover .pk-c {
 		box-shadow:
-			0 0 0 2px var(--accent),
-			0 0 0 5px rgb(from var(--accent) r g b/18%),
-			0 10px 24px -14px var(--pk-drop);
+			0 0 0 1px var(--l4),
+			var(--pop-shadow);
+	}
+	&.up.sel .pk-c {
+		box-shadow:
+			0 0 0 1.5px var(--accent),
+			var(--pop-shadow);
 	}
 	&.landed:active .pk-c {
 		transform: scale(0.985);
+	}
+}
+
+@media (prefers-reduced-transparency: reduce) {
+	.pk-away {
+		background: var(--panel);
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
+	}
+	.pk-hc.up .pk-c,
+	.pk-look {
+		background: var(--pop-bg);
 	}
 }
 
@@ -848,17 +829,12 @@
 	color: var(--t3);
 }
 .pk-tt,
-.pk-sl {
+.pk-sum {
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
 .pk-sum {
 	display: none;
-	gap: 8px;
-	.pk-sl {
-		flex: 1;
-		min-width: 0;
-	}
 }
 /* shut: the name and one line */
 .pk-hc.shut {
@@ -867,11 +843,12 @@
 	.pk-step,
 	.pk-now,
 	.pk-trail,
-	.pk-foot {
+	.pk-ctx,
+	.pk-receipt {
 		display: none;
 	}
 	.pk-sum {
-		display: flex;
+		display: block;
 	}
 }
 /* the plan: a box a todo */
@@ -1004,21 +981,11 @@
 	font-variant-numeric: tabular-nums;
 	color: var(--t3);
 }
-/* the foot: how full the context is, and the lines it changed beside its
-   threads' color */
-/* the lines changed keep their room: the context's bar gives way first, and
-   on a narrow table (.narrow) only its share stays */
-.pk-foot {
-	display: flex;
-	align-items: center;
-	gap: 8px;
+/* Context meter. */
+.pk-ctx {
 	margin-top: 8px;
 	height: 14px;
 	font-size: 10.5px;
-}
-.pk-ctx {
-	flex: 0 1 auto;
-	min-width: 0;
 	display: flex;
 	align-items: center;
 	gap: 6px;
@@ -1055,23 +1022,41 @@
 .pk-cp {
 	color: var(--pk-full, var(--t3));
 }
-.pk-ed {
-	flex: none;
-	display: inline-flex;
-	align-items: center;
-	gap: 5px;
-	margin-left: auto;
-	white-space: nowrap;
+/* The pane's changes, grouped by folder. Keep the rows aligned so amounts
+   can be scanned even when a folder name is truncated. */
+.pk-receipt {
+	margin-top: 8px;
+	padding: 4px 8px;
+	border-radius: 6px;
+	background: var(--l1);
 	font-size: 10.5px;
-	font-variant-numeric: tabular-nums;
-	color: var(--t1);
-}
-.pk-sw {
-	flex: none;
-	width: 7px;
-	height: 7px;
-	border-radius: 2px;
-	background: var(--pk-s, var(--t4));
+	line-height: 18px;
+	white-space: nowrap;
+	.pk-receipt-row {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, max-content) minmax(0, max-content);
+		gap: 6px;
+		align-items: baseline;
+	}
+	.pk-receipt-dir {
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.pk-receipt-add,
+	.pk-receipt-del {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		text-align: right;
+	}
+	.pk-receipt-add {
+		color: var(--ok);
+	}
+	.pk-receipt-del {
+		color: var(--bad);
+	}
+	.pk-receipt-more {
+		color: var(--t3);
+	}
 }
 /* its back: its symbol and name on its paper */
 .pk-tb {
@@ -1092,183 +1077,6 @@
 	}
 }
 
-/* ---------- the edit map: threads from the cards' plugs to the folders
-   their agents changed, and the band telling a clash. It shows once the
-   cards are dealt (.strung) */
-.pk-wires,
-.pk-plugs,
-.pk-fds,
-.pk-clash,
-.pk-keys {
-	opacity: 0;
-	transition: opacity 0.12s var(--ease);
-	.pk-hand.strung & {
-		opacity: 1;
-	}
-}
-.pk-wires {
-	position: absolute;
-	left: 0;
-	top: 0;
-	width: 100%;
-	height: 100%;
-	pointer-events: none;
-}
-.pk-thr {
-	fill: none;
-	stroke: var(--pk-s);
-	stroke-opacity: 0.38;
-	transition: stroke-opacity 0.15s var(--ease);
-	&.lit {
-		stroke-opacity: 0.9;
-	}
-}
-.pk-plug {
-	position: absolute;
-	width: 9px;
-	height: 9px;
-	border-radius: 2px;
-	background: var(--pk-s);
-	box-shadow: 0 0 0 1.5px var(--tn-pop, var(--card));
-}
-.pk-fds.off {
-	display: none;
-}
-.pk-fd {
-	position: absolute;
-	box-sizing: border-box;
-	padding: 9px 10px 0;
-	border-radius: 8px;
-	font-size: 10.5px;
-	background: var(--tn-pop, var(--card));
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 6px 16px -10px light-dark(rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0.8));
-	&.clash {
-		background: color-mix(in oklab, var(--tn-pop, var(--card)), var(--warn) 9%);
-		box-shadow:
-			0 0 0 1.5px var(--warn),
-			0 6px 16px -10px light-dark(rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0.8));
-	}
-	/* a clash's ring, which pulses as the hand is dealt */
-	&.clash::after {
-		content: '';
-		position: absolute;
-		inset: -4px;
-		border-radius: 12px;
-		box-shadow: 0 0 0 2px var(--warn);
-		opacity: 0;
-		pointer-events: none;
-	}
-}
-/* a folder's checkout, where the folders are in more than one */
-.pk-fy {
-	height: 14px;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	color: var(--t3);
-	&.off {
-		display: none;
-	}
-}
-/* its name, how many more it stands for and who changed it */
-.pk-fn {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	height: 16px;
-	font-size: 11.5px;
-	white-space: nowrap;
-	b {
-		flex: 0 1 auto;
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		font-weight: 600;
-	}
-}
-.pk-fr-root {
-	color: var(--t3);
-}
-.pk-fo {
-	flex: none;
-	color: var(--t3);
-}
-.pk-own {
-	flex: none;
-	display: inline-flex;
-	gap: 3px;
-	margin-left: auto;
-	i {
-		width: 8px;
-		height: 8px;
-		border-radius: 2px;
-		background: var(--pk-s);
-	}
-}
-.pk-fs {
-	display: flex;
-	justify-content: space-between;
-	gap: 8px;
-	margin-top: 4px;
-	height: 14px;
-	white-space: nowrap;
-	font-variant-numeric: tabular-nums;
-}
-.pk-ff {
-	color: var(--t3);
-}
-.pk-fb {
-	display: flex;
-	gap: 2px;
-	margin-top: 8px;
-	min-width: 4px;
-	height: 5px;
-	i {
-		min-width: 0;
-		height: 100%;
-		border-radius: 1px;
-	}
-	.add {
-		background: var(--ok);
-	}
-	.del {
-		background: var(--bad);
-	}
-}
-.pk-clash {
-	position: absolute;
-	box-sizing: border-box;
-	padding: 5px 12px;
-	border-radius: 8px;
-	font: 400 11px/15px var(--mono);
-	background: color-mix(in oklab, var(--tn-pop, var(--card)), var(--warn) 14%);
-	box-shadow: 0 0 0 1px rgb(from var(--warn) r g b/40%);
-	&.off {
-		display: none;
-	}
-	b {
-		font-weight: 600;
-	}
-}
-.pk-cl1,
-.pk-cl2 {
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-.pk-cl2 {
-	color: var(--t3);
-}
-/* the stem from the band up to the folder its file is in */
-.pk-stem {
-	position: absolute;
-	bottom: 100%;
-	width: 2px;
-	margin-left: -1px;
-	background: var(--warn);
-}
 .pk-keys {
 	position: absolute;
 	left: 0;
@@ -1280,6 +1088,11 @@
 	font: 400 11.5px/18px var(--sans);
 	white-space: nowrap;
 	color: var(--t3);
+	opacity: 0;
+	transition: opacity 0.12s var(--ease);
+	.pk-hand.at-rest & {
+		opacity: 1;
+	}
 	span {
 		display: inline-flex;
 		align-items: center;
@@ -1287,57 +1100,16 @@
 	}
 }
 
-/* ---------- the deal: as each card lands its bars fill in; once all have,
-   the folders rise, the threads draw from the plugs down and a clash
-   pulses twice */
+/* ---------- the deal: as each card lands its bars fill in */
 .pk-hand.deal {
 	.pk-hc.landed .pk-plan,
 	.pk-hc.landed .pk-ticks,
 	.pk-hc.landed .pk-cb {
 		animation: pkFill 0.36s var(--out) both;
 	}
-	&.strung .pk-fd,
-	&.strung .pk-clash {
-		animation: pkRise 0.3s var(--out) both;
-	}
-	&.strung .pk-thr {
-		stroke-dasharray: 1;
-		animation: pkString 0.34s var(--out) both;
-		animation-delay: calc(80ms + var(--i, 0) * 25ms);
-	}
-	&.strung .pk-fd.clash::after {
-		animation: pkPulse 0.5s var(--ease) 0.55s 2;
-	}
 }
 @keyframes pkFill {
 	from {
 		transform: scaleX(0);
-	}
-}
-@keyframes pkRise {
-	from {
-		transform: translateY(8px);
-		opacity: 0;
-	}
-}
-@keyframes pkString {
-	from {
-		stroke-dashoffset: 1;
-	}
-	to {
-		stroke-dashoffset: 0;
-	}
-}
-@keyframes pkPulse {
-	0% {
-		transform: scale(0.98);
-		opacity: 0;
-	}
-	40% {
-		opacity: 0.9;
-	}
-	100% {
-		transform: scale(1.03);
-		opacity: 0;
 	}
 }

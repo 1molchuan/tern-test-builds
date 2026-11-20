@@ -1,14 +1,8 @@
-# The parked panes' hand as a tableau: a column a standing (needs you,
-# failed, working, done, idle), each agent's card saying where its plan
-# stands, what it does now or ended with, the trail of its tool calls and
-# how full its context is; a shell's, its command. Every card stands open
-# while its column has room. Under the columns the folders the agents
-# changed, a thread from each card's plug to its own, and the file two of
-# them changed told in a band. Then → → ↓ walk to the working column's
-# second card, and the pointer resting on it shows its pane in the preview;
-# a shorter window shuts the cards the working column has no room for, to
-# their names and lines; and the hand dealt again out of the pile, caught as
-# its cards fly and turn over, and as the threads draw.
+# The parked panes' hand in standing columns. Expanded agent cards show
+# their plan, current work, tool calls, context and a receipt for their
+# two most changed folders. Shells without edits have no receipt. Then
+# → → → ↓ selects EXT and hovering previews its pane. A shorter window
+# folds cards that do not fit. Finally the cards fly up from the pile.
 size 1440 900
 ready
 split right
@@ -32,10 +26,12 @@ park
 split right
 surface-play "goldens/fixtures/park-docs.jsonl"
 park
+feed "goldens/fixtures/park-rust.txt"
 wait 450
 park hand
 wait 100
 shot park-table
+key Right
 key Right
 key Right
 key Down
@@ -53,7 +49,5 @@ wait 300
 key Ctrl+Shift+Up
 wait 200
 shot park-table-dealing
-wait 400
-shot park-table-stringing
-wait 1500
+wait 800
 shot park-table-dealt

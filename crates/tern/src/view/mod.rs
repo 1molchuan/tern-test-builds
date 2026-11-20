@@ -1327,9 +1327,10 @@ impl Tern {
 
 	/// Re-syncs the views that read panes' screens after output that
 	/// changed nothing else: the stage's grids, then the line counts and
-	/// sizes the widget bar, the pane rows and the tabs show, the peek's
-	/// thumbnails and find's matches. The rest of the chrome, the theme and
-	/// the published structure depend on the session's state alone.
+	/// sizes the widget bar, the pane rows and the tabs show, previews in
+	/// tab peek and parked panes, and find's matches. The rest of the chrome,
+	/// the theme and the published structure depend on the session's state
+	/// alone.
 	fn render_screens(&mut self) {
 		let _span = tracing::trace_span!("screens").entered();
 		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -1343,7 +1344,7 @@ impl Tern {
 		tabdrag::sync(self);
 		phone::sync(self);
 		peek::screens_changed(self);
-		park::dodge(self);
+		park::screens_changed(self);
 		find::sync(self);
 	}
 
