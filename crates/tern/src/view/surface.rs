@@ -1748,8 +1748,7 @@ pub fn refresh_hidden(
 		grid.draw(ui, term);
 		changed = views.fit(ui, grid, term, cx, pane, false);
 	}
-	let ready =
-		grid.laid_out(ui) && !changed && views.mounted.iter().all(|m| !m.view.window_pending(ui));
+	let ready = settled_hidden(ui, grid, views) && !changed;
 	for m in &mut views.mounted {
 		// This pass isn't the program's visible viewport or an input event,
 		// but the media viewers its slots need (or let go of) are real.
@@ -1761,6 +1760,18 @@ pub fn refresh_hidden(
 		m.held.extend(media);
 	}
 	ready
+}
+
+/// Whether a hidden primary shows all it would where [`refresh_hidden`]
+/// left it.
+///
+/// Its grid is laid out from its blocks' heights as they are, and no
+/// view's window wants what it has not mounted. Views that never painted
+/// learn what their windows show only from a painted frame, so the answer
+/// before one is not final: a capture asks again once its frame was painted
+/// (`park::face`).
+pub fn settled_hidden(ui: &mut Ui<Tern>, grid: &Grid, views: &Views) -> bool {
+	grid.laid_out(ui) && views.mounted.iter().all(|m| !m.view.window_pending(ui))
 }
 
 /// Syncs and fits the darkroom copies only, returning actual window

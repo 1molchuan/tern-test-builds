@@ -1171,6 +1171,12 @@ pub fn sync(app: &mut Tern) {
 		.collect();
 	app.park.faces.retain(|f| parked.contains(&f.pane));
 	app.park.due.retain(|p| parked.contains(p));
+	// A face waiting for its pane's screen: the render that brings it may
+	// change nothing a frame would be drawn for.
+	if !app.park.due.is_empty() {
+		let now = app.ui.now;
+		app.ui.wake_at(now);
+	}
 	pile::sync(app);
 	if app.park.open {
 		if app.session.park().is_empty() {
@@ -1198,10 +1204,10 @@ pub fn fit(app: &mut Tern) {
 	face::fit(app);
 }
 
-/// Scenario readiness: no face capture is under way or waiting, and the
-/// hand and its cards are still.
-pub const fn ready(app: &Tern) -> bool {
-	app.park.taking.is_empty() && app.park.due.is_empty() && !app.park.moving() && !app.park.turning
+/// Scenario readiness: no face capture is under way or about to start
+/// ([`face::pending`]), and the hand and its cards are still.
+pub fn ready(app: &Tern) -> bool {
+	app.park.taking.is_empty() && !face::pending(app) && !app.park.moving() && !app.park.turning
 }
 
 // ------------------------------------------------------------ scenarios

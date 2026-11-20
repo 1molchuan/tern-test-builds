@@ -50,6 +50,7 @@ versions (`src/changelog.rs`).
 - Choosing Save when closing a new file on a remote host or in the web client saves it instead of closing without it
 - Password fields, such as the self-hosted API key in Settings › Hosts, show dots instead of what is typed, and Copy and Cut leave their text alone
 - A program you let receive files (`kitten transfer`) can only be sent the files you approved, no longer any other file it asks for
+- Parked pane cards no longer come up blank after Tern restarts
 
 #### omp & agent chats
 

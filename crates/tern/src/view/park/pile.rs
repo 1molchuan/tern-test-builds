@@ -328,8 +328,9 @@ pub fn sync(app: &mut Tern) {
 			fill(ui, card.parts, &look, card.look.as_ref());
 			card.look = Some(look);
 		}
-		// A card parked before this window opened has no face yet; one
-		// coming back from the cards left out may show an older look.
+		// A card parked before this window opened has no face yet (taken
+		// once its pane's screen came: `face::sitting`); one coming back
+		// from the cards left out may show an older look.
 		if hop || changed || (new && stale(app, pane)) {
 			wanted.push(pane);
 		}

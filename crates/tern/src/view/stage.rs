@@ -57,7 +57,7 @@ use stencil_kit::{
 	motion::{Frame, OUT, Pin, flip, frames, reveal, timing},
 };
 use stencil_term::{ProgressState, Terminal};
-use stencil_termview::{Grid, GridMenu, Options};
+use stencil_termview::{Cell, Grid, GridMenu, Options};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, InlineStyle, NodeId, Retention, TimerId,
@@ -1791,16 +1791,7 @@ fn warm(app: &mut Tern) -> bool {
 		return false;
 	}
 	app.stage.warm_at = now + WARM_GAP_MS;
-	// A grid that never laid out draws nothing until it has a cell: it
-	// takes one a grid on the stage measured, as the overview's darkroom
-	// does (`thumbs`); showing, it measures its own.
-	let Some(cell) = app
-		.session
-		.focus_id()
-		.and_then(|id| app.stage.grid(id))
-		.and_then(Grid::cell)
-		.or_else(|| app.stage.panes.iter().find_map(|v| v.body.grid()?.cell()))
-	else {
+	let Some(cell) = measured(app) else {
 		return false;
 	};
 	let Some(pane) = cold(app) else {
@@ -2790,15 +2781,24 @@ pub fn fit_floor(app: &mut Tern) {
 	}
 }
 
-/// The terminal cell (width, height px) of the focused grid's measure, else
-/// any grid's; none before a grid measured its cell.
-pub fn cell(app: &Tern) -> Option<(f32, f32)> {
+/// The cell a grid measured: the focused grid's, else any grid's.
+///
+/// None before one did. A grid that never laid out draws nothing until it
+/// has a cell, and showing it measures its own: one laid out out of sight
+/// (a pane warming up, a parked pane sitting for its card's face) takes
+/// this one ([`Grid::adopt_cell`]), as the overview's darkroom does
+/// (`thumbs`).
+pub fn measured(app: &Tern) -> Option<Cell> {
 	app.session
 		.focus_id()
 		.and_then(|id| app.stage.grid(id))
 		.and_then(Grid::cell)
 		.or_else(|| app.stage.panes.iter().find_map(|v| v.body.grid()?.cell()))
-		.map(stencil_termview::Cell::size)
+}
+
+/// The terminal cell (width, height px) a grid measured ([`measured`]).
+pub fn cell(app: &Tern) -> Option<(f32, f32)> {
+	measured(app).map(Cell::size)
 }
 
 /// Starts dragging split `split`'s divider.

@@ -9,20 +9,30 @@
 //! more out of sight (`.still`, as tab stills do in `thumbs`) and the next
 //! paint records it. Later captures lay a parked pane out out of sight at
 //! the size of its last capture, draw its grid there without resizing its
-//! program ([`surface::refresh_hidden`]) and capture that; while its views
-//! are still settling (a pane this window never showed, such as one parked
-//! before a restart: their windows measure what they show only after a
-//! painted frame), the capture's frame lets them and it is taken again, up
-//! to [`SETTLE_TRIES`] times. What a still mounts shows as arrived
-//! (`stage.css`). Captures run one at a time from a queue ([`want`]) in the
-//! post-layout pass ([`fit`]), never while the hand moves, and only for a
-//! card that shows (in the pile's front or the hand): a big deck takes the
-//! faces of the few cards in sight, not of every parked pane. A failed one
-//! keeps the old face, and like a taken one it marks the screen version it
-//! tried ([`stale`]): looking for changed faces never takes an unchanged
-//! pane again, so nothing asks for frames while no pane changes. Browser
-//! pages are native views no capture sees: their cards show their tile and
-//! are never queued.
+//! program ([`surface::refresh_hidden`]) and capture that. Views that never
+//! painted (a pane this window never showed, such as one parked before a
+//! restart) learn what their windows show only from a painted frame, so a
+//! capture counts once its views are settled both going into its frame and
+//! by what that frame painted ([`whole`]); until then the frame lets them
+//! settle and it is taken again, up to [`SETTLE_TRIES`] times. What a still
+//! mounts shows as arrived (`stage.css`).
+//!
+//! Captures run one at a time from a queue ([`want`]) in the post-layout
+//! pass ([`fit`]), never while the hand moves, and only for a card that
+//! shows (in the pile's front or the hand): a big deck takes the faces of
+//! the few cards in sight, not of every parked pane. A failed one keeps the
+//! old face, and like a taken one it marks the screen version it tried
+//! ([`stale`]): looking for changed faces never takes an unchanged pane
+//! again, so nothing asks for frames while no pane changes. Browser pages
+//! are native views no capture sees: their cards show their tile and are
+//! never queued.
+//!
+//! A pane is taken only once it can show itself ([`sitting`]). A window
+//! opened over the panes its daemon kept draws its first frames before
+//! their screens come, and a recording of a pane still empty is a face like
+//! any other: nothing later could tell that it shows nothing. Such a pane
+//! stays queued instead, its card showing its tile, and is taken on the
+//! first frame it can be.
 //!
 //! A face shows its pane from where its content starts ([`content_left`]):
 //! a terminal's rows at its left edge, omp's chat on the measure it
@@ -30,13 +40,12 @@
 
 use std::sync::Arc;
 
-use stencil_termview::Grid;
 use stencil_ui::{
 	InlineStyle, NodeId, PaintCx, Painted, css::Property as P, gfx, snapshot::SnapshotError,
 };
 
 use super::{Parts, Tern, paint, pile};
-use crate::view::{surface, thumbs};
+use crate::view::{stage, surface, thumbs};
 
 /// A pane's last captured recording.
 pub(super) struct Face {
@@ -81,8 +90,11 @@ impl Painted for Cover {
 }
 
 /// How many captures a hidden pane's face takes at most to settle
-/// ([`take`]).
-const SETTLE_TRIES: u8 = 4;
+/// ([`take`]): one for a pane whose views painted before, a few for one
+/// this window never showed (a long omp transcript's window takes three),
+/// each frame painting what the last one found missing. Past them the last
+/// recording is kept: views that never settle show what they have.
+const SETTLE_TRIES: u8 = 16;
 /// Room left under the caret's row in a face (px of the pane).
 const BELOW_CARET: f32 = 10.0;
 /// The smallest a face draws its pane, so its text stays legible: a face
@@ -186,67 +198,110 @@ fn version(app: &Tern, pane: u64) -> Option<u64> {
 		.map(|t| t.screen().version())
 }
 
+/// Whether pane `pane` shows by now what a face of it would: a program
+/// still running has its terminal. A window opened over the panes its
+/// daemon kept gets their screens after its first frames, the parked ones'
+/// among the last (no tab shows them: [`crate::session::Session::sync_order`]),
+/// and a remote host's come as it connects; until then the pane is empty.
+fn arrived(app: &Tern, pane: u64) -> bool {
+	app.session
+		.pane(pane)
+		.is_some_and(|p| p.term.is_some() || !p.body.is_program() || !p.alive())
+}
+
 /// The box a parked pane without a face is laid out at (a window reopened
 /// over panes parked before, whose faces were never taken here): its
 /// terminal's columns and rows at its grid's cell, which a grid that never
-/// laid out adopts from the focused one, as `thumbs` does; else the stage.
+/// laid out adopts from one that measured its own ([`stage::measured`]),
+/// none until one did; a pane that draws no terminal, the stage's box.
 fn first_size(app: &mut Tern, pane: u64) -> Option<[f32; 2]> {
-	let shared = app
-		.session
-		.focus_id()
-		.and_then(|id| app.stage.grid(id))
-		.and_then(Grid::cell);
+	let measured = stage::measured(app);
 	let Tern { ui, session, stage, .. } = app;
-	let stage_size = ui.box_size(stage.root());
-	let stage_size = [stage_size.w, stage_size.h];
 	let screen = session
 		.pane(pane)
 		.and_then(|p| p.term.as_ref().or(p.ended.as_ref()))
 		.map(|t| (t.screen().cols(), t.screen().rows()));
 	if let (Some(grid), Some((cols, rows))) = (stage.grid_mut(pane), screen) {
-		if grid.cell().is_none()
-			&& let Some(cell) = shared
-		{
+		if let Some(cell) = measured {
 			grid.adopt_cell(ui, cell);
 		}
-		if let Some(cell) = grid.cell() {
-			let (w, h) = cell.size();
-			let (px, py) = session.settings.padding();
-			return Some([f32::from(cols) * w + 2.0 * px, f32::from(rows) * h + 2.0 * py]);
-		}
+		let (w, h) = grid.cell()?.size();
+		let (px, py) = session.settings.padding();
+		return Some([f32::from(cols) * w + 2.0 * px, f32::from(rows) * h + 2.0 * py]);
 	}
-	(stage_size[0] > 0.0 && stage_size[1] > 0.0).then_some(stage_size)
+	let room = ui.box_size(stage.root());
+	Some([room.w, room.h])
 }
 
-/// Captures pane `pane`'s face now: from the stage while it shows, else
-/// laid out out of sight at the size it was last captured at (the first
-/// time, [`first_size`]), again while its views settle ([`SETTLE_TRIES`]).
+/// Where a face of pane `pane` can be taken now: its `.tn-pane` and, while
+/// it is out of sight, the box to lay it out at there (the size of its last
+/// capture; the first time, [`first_size`]). None while the pane cannot
+/// show itself: no view of it is mounted, its screen has not come
+/// ([`arrived`]), or nothing gives it a box yet (no grid measured a cell,
+/// the stage is not laid out).
+fn sitting(app: &mut Tern, pane: u64) -> Option<(NodeId, Option<[f32; 2]>)> {
+	let root = app.stage.pane_root(pane)?;
+	if !arrived(app, pane) {
+		return None;
+	}
+	if !app.ui.has_class(root, "off") {
+		return Some((root, None));
+	}
+	let room = app.ui.box_size(app.stage.root());
+	if room.w <= 0.0 || room.h <= 0.0 {
+		return None;
+	}
+	let known = app
+		.park
+		.face(pane)
+		.map(|f| f.size)
+		.filter(|s| s[0] > 0.0 && s[1] > 0.0);
+	let size = match known {
+		Some(size) => size,
+		None => first_size(app, pane)?,
+	};
+	(size[0] > 0.0 && size[1] > 0.0).then_some((root, Some(size)))
+}
+
+/// What asking for a capture of a pane came to ([`shoot`]).
+enum Shot {
+	/// Under way: [`develop`] gets its recording.
+	Taking,
+	/// The pane cannot show itself yet ([`sitting`]): it stays in the queue,
+	/// and each frame asks again ([`fit`]).
+	Waits,
+	/// No face comes of it: no capture sees it (a browser page), or it laid
+	/// out no box (tried at this screen, as a failed recording is).
+	Skipped,
+}
+
+/// Captures pane `pane`'s face: from the stage while it shows, else laid
+/// out out of sight at the size it was last captured at (the first time,
+/// [`first_size`]), again while its views settle ([`SETTLE_TRIES`]). A pane
+/// that cannot show itself yet ([`sitting`]) is queued, and taken once it
+/// can ([`fit`]).
 pub(super) fn take(app: &mut Tern, pane: u64) {
 	shoot(app, pane, 1);
 }
 
-/// [`take`]'s capture number `tries` of pane `pane`.
-fn shoot(app: &mut Tern, pane: u64, tries: u8) {
+/// [`take`]'s capture number `tries` of pane `pane`, which leaves the queue
+/// unless it [`Shot::Waits`].
+fn shoot(app: &mut Tern, pane: u64, tries: u8) -> Shot {
 	if app.park.taking.iter().any(|t| t.pane == pane) {
-		return;
+		return Shot::Taking;
 	}
-	app.park.due.retain(|&p| p != pane);
-	let Some(root) = app.stage.pane_root(pane) else {
-		return;
-	};
 	if app.stage.web(pane).is_some() {
-		return;
+		app.park.due.retain(|&p| p != pane);
+		return Shot::Skipped;
 	}
-	let off = app.ui.has_class(root, "off");
-	let hidden = if off {
-		let known = app
-			.park
-			.face(pane)
-			.map(|f| f.size)
-			.filter(|s| s[0] > 0.0 && s[1] > 0.0);
-		let Some(size) = known.or_else(|| first_size(app, pane)) else {
-			return;
-		};
+	let Some((root, at)) = sitting(app, pane) else {
+		if !app.park.due.contains(&pane) {
+			app.park.due.push(pane);
+		}
+		return Shot::Waits;
+	};
+	app.park.due.retain(|&p| p != pane);
+	let hidden = at.map(|size| {
 		let inline = app.ui.node(root).inline.clone();
 		let paused = app.ui.has_class(root, "sf-paused");
 		app.ui.set_style(
@@ -258,22 +313,21 @@ fn shoot(app: &mut Tern, pane: u64, tries: u8) {
 				.with(P::Height, size[1]),
 		);
 		app.ui.add_class(root, "sf-paused");
-		Some((inline, paused))
-	} else {
-		None
-	};
+		(inline, paused)
+	});
 	app.ui.add_class(root, "still");
-	crate::view::stage::retime_still(&mut app.ui, root);
-	let settled = !off || draw_hidden(app, pane);
+	stage::retime_still(&mut app.ui, root);
+	let settled = hidden.is_none() || draw_hidden(app, pane);
 	let size = app.ui.box_size(root);
 	let size = [size.w, size.h];
-	if size[0] <= 0.0 || size[1] <= 0.0 {
-		restore(app, root, hidden);
-		return;
-	}
 	let version = version(app, pane);
 	let left = content_left(app, pane, root);
 	let caret = caret_end(app, pane, root);
+	if size[0] <= 0.0 || size[1] <= 0.0 {
+		restore(app, root, hidden);
+		missed(app, Face { pane, size, left, caret, fragment: None, version });
+		return Shot::Skipped;
+	}
 	app.park.token = app.park.token.wrapping_add(1);
 	let token = app.park.token;
 	app.ui
@@ -292,6 +346,17 @@ fn shoot(app: &mut Tern, pane: u64, tries: u8) {
 		settled,
 		tries,
 	});
+	Shot::Taking
+}
+
+/// Marks the capture `tried` stands for, which came to nothing, as tried at
+/// its screen: its pane's card keeps the face it has (none: `tried`, which
+/// holds no recording) until the pane changes.
+fn missed(app: &mut Tern, tried: Face) {
+	match app.park.faces.iter_mut().find(|f| f.pane == tried.pane) {
+		Some(face) => face.version = tried.version,
+		None => app.park.faces.push(tried),
+	}
 }
 
 /// Whether pane `pane`'s card shows: in the pile's front or the hand.
@@ -342,7 +407,7 @@ fn restore(app: &mut Tern, root: NodeId, hidden: Option<(Option<Box<InlineStyle>
 		return;
 	}
 	app.ui.remove_class(root, "still");
-	crate::view::stage::retime_still(&mut app.ui, root);
+	stage::retime_still(&mut app.ui, root);
 	let Some((inline, paused)) = hidden else {
 		return;
 	};
@@ -356,18 +421,34 @@ fn restore(app: &mut Tern, root: NodeId, hidden: Option<(Option<Box<InlineStyle>
 	}
 }
 
+/// Whether hidden pane `pane` shows all it would in the box a capture laid
+/// it out at, now that the capture's frame is painted
+/// ([`surface::settled_hidden`]): views that never painted (a pane this
+/// window never showed) find out what their windows show from that frame,
+/// whatever [`draw_hidden`] made of them before it.
+fn whole(app: &mut Tern, pane: u64) -> bool {
+	let Tern { ui, stage, .. } = app;
+	stage
+		.grid(pane)
+		.zip(stage.surfaces(pane))
+		.is_none_or(|(grid, views)| surface::settled_hidden(ui, grid, views))
+}
+
 /// Keeps capture `token`'s recording as its pane's face when it succeeded
-/// (one taken before its views settled is taken again first), and wakes
-/// the next capture waiting.
+/// (one whose views had not settled, before its frame or by what that frame
+/// painted, is taken again first: [`whole`]), and wakes the next capture
+/// waiting.
 fn develop(app: &mut Tern, token: u64, recorded: Result<Arc<gfx::Fragment>, SnapshotError>) {
 	let Some(at) = app.park.taking.iter().position(|t| t.token == token) else {
 		return;
 	};
 	let t = app.park.taking.swap_remove(at);
+	// Before the pane leaves the box the recording was painted in.
+	let settled = t.settled && (t.hidden.is_none() || whole(app, t.pane));
 	restore(app, t.root, t.hidden);
 	let parked = app.session.parked(t.pane);
 	match recorded {
-		Ok(_) if parked && !t.settled && t.tries < SETTLE_TRIES => {
+		Ok(_) if parked && !settled && t.tries < SETTLE_TRIES => {
 			shoot(app, t.pane, t.tries + 1);
 		},
 		Ok(fragment) if parked => {
@@ -389,18 +470,15 @@ fn develop(app: &mut Tern, token: u64, recorded: Result<Arc<gfx::Fragment>, Snap
 		Err(error) => {
 			tracing::debug!(pane = t.pane, ?error, "parked face not captured");
 			if parked {
-				// Tried at this screen: kept until the pane changes.
-				match app.park.faces.iter_mut().find(|f| f.pane == t.pane) {
-					Some(f) => f.version = t.version,
-					None => app.park.faces.push(Face {
-						pane:     t.pane,
-						size:     t.size,
-						left:     t.left,
-						caret:    t.caret,
-						fragment: None,
-						version:  t.version,
-					}),
-				}
+				let tried = Face {
+					pane:     t.pane,
+					size:     t.size,
+					left:     t.left,
+					caret:    t.caret,
+					fragment: None,
+					version:  t.version,
+				};
+				missed(app, tried);
 			}
 		},
 	}
@@ -453,19 +531,31 @@ pub(super) fn want_changed(app: &mut Tern) {
 	}
 }
 
-/// Paid post-layout pass: starts the next waiting capture once none runs
-/// and the hand is still, dropping those whose cards no longer show.
+/// Whether a queued capture can start: its pane's screen has come
+/// ([`arrived`]). Scenarios wait for those, not for a screen still to come.
+pub(super) fn pending(app: &Tern) -> bool {
+	app.park.due.iter().any(|&pane| arrived(app, pane))
+}
+
+/// Paid post-layout pass: starts the first queued capture whose pane can
+/// show itself ([`sitting`]) once none runs and the hand is still, dropping
+/// those whose cards no longer show. The others stay queued for the frames
+/// to come, which ask for none themselves: what they wait for brings one (a
+/// screen that comes, with its render: [`super::sync`]).
 pub fn fit(app: &mut Tern) {
-	if !app.park.taking.is_empty() || app.park.moving() {
+	if app.park.due.is_empty() || !app.park.taking.is_empty() || app.park.moving() {
 		return;
 	}
-	while !app.park.due.is_empty() {
-		let pane = app.park.due.remove(0);
-		if app.session.parked(pane) && shown(app, pane) {
-			take(app, pane);
-			if !app.park.taking.is_empty() {
-				return;
-			}
+	let mut next = 0;
+	while let Some(&pane) = app.park.due.get(next) {
+		if !app.session.parked(pane) || !shown(app, pane) {
+			app.park.due.remove(next);
+			continue;
+		}
+		match shoot(app, pane, 1) {
+			Shot::Taking => return,
+			Shot::Waits => next += 1,
+			Shot::Skipped => {},
 		}
 	}
 }

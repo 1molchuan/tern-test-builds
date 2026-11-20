@@ -5,7 +5,13 @@
 //! mounts there (ones that came while it was parked, or a reopened
 //! window's) show as arrived, not at the first, invisible frame of their
 //! arrival. A wide omp pane, whose chat reads on a measure centered in the
-//! pane, shows that chat, not the empty margin left of it.
+//! pane, shows that chat, not the empty margin left of it. After a restart
+//! ([`restart`]) the cards show the panes the session daemon kept, whose
+//! screens come after the window's first frames and whose views never
+//! painted in it.
+
+#[cfg(unix)]
+mod checkout;
 
 use stencil_harness::{Session, Viewport};
 use stencil_image::{Format, Limits};
@@ -29,16 +35,21 @@ fn boot(name: &str, width: f32, height: f32) -> Session<Tern> {
 	session
 }
 
-/// The share of the middle of the hand's card `nth` face (from 0) that
-/// differs from its most common color, in shot `name`: 0 for an empty face.
+/// The faces of the hand's cards.
+const HAND: &str = ".pk-hc .pk-face";
+
+/// The share of the middle of the `nth` (from 0) of card faces `faces`
+/// ([`HAND`], the pile's) that differs from its most common color, in shot
+/// `name`: 0 for an empty face. A pile card's face reaches under the
+/// window's edge: the middle of the part in the window.
 #[expect(
 	clippy::cast_possible_truncation,
 	clippy::cast_sign_loss,
 	clippy::cast_precision_loss,
 	reason = "px in the shot, and a share"
 )]
-fn ink(session: &mut Session<Tern>, nth: usize, name: &str) -> f64 {
-	let faces = run(session, "dump .pk-hc .pk-face").expect("a dump");
+fn ink(session: &mut Session<Tern>, faces: &str, nth: usize, name: &str) -> f64 {
+	let faces = run(session, &format!("dump {faces}")).expect("a dump");
 	let face = &faces["elements"][nth];
 	assert_eq!(face["visible"], serde_json::json!(true), "{faces:#}");
 	let rect: Vec<f64> = (0..4)
@@ -47,12 +58,13 @@ fn ink(session: &mut Session<Tern>, nth: usize, name: &str) -> f64 {
 	let shot = run(session, &format!("shot {name}")).expect("a shot");
 	let png = std::fs::read(shot["png"].as_str().expect("its path")).expect("the shot");
 	let image = stencil_image::decode(Format::Png, &png, Limits::NONE).expect("a png");
+	let tall = rect[3].min(f64::from(image.height) - rect[1]);
 	// The middle half each way: clear of the turned card's corners.
 	let (x0, y0, x1, y1) = (
 		(rect[0] + rect[2] / 4.0) as u32,
-		(rect[1] + rect[3] / 4.0) as u32,
+		(rect[1] + tall / 4.0) as u32,
 		(rect[0] + rect[2] * 3.0 / 4.0) as u32,
-		(rect[1] + rect[3] * 3.0 / 4.0) as u32,
+		(rect[1] + tall * 3.0 / 4.0) as u32,
 	);
 	let pixels: Vec<[u8; 4]> = (y0..y1)
 		.flat_map(|y| (x0..x1).map(move |x| (x, y)))
@@ -113,7 +125,7 @@ fn omp_messages_that_came_while_parked_show() {
 	}
 	let state = park::state(session.app());
 	assert_eq!(state["cards"][0]["label"], serde_json::json!("omp"), "{state:#}");
-	let share = ink(&mut session, 0, "park-faces-omp-parked");
+	let share = ink(&mut session, HAND, 0, "park-faces-omp-parked");
 	assert!(share > 0.02, "the omp card's face is empty ({share:.4} of it drawn)");
 }
 
@@ -139,6 +151,165 @@ fn a_wide_omp_pane_shows_its_chat() {
 	}
 	let state = park::state(session.app());
 	assert_eq!(state["cards"][0]["label"], serde_json::json!("omp"), "{state:#}");
-	let share = ink(&mut session, 0, "park-faces-omp");
+	let share = ink(&mut session, HAND, 0, "park-faces-omp");
 	assert!(share > 0.02, "the omp card's face is empty ({share:.4} of it drawn)");
+}
+
+/// Tern restarted over a parked pane: a window quits, and another opens on
+/// what a real session daemon kept of it. The pile's card must show the
+/// pane, which that window gets from the daemon after its first frames
+/// and never showed.
+#[cfg(unix)]
+mod restart {
+	use std::{
+		path::PathBuf,
+		process::{Child, Command},
+		thread,
+		time::{Duration, Instant},
+	};
+
+	use stencil_harness::{Session, Viewport};
+	use stencil_tern::{
+		daemon::client::{Attach, Client},
+		view::{Tern, park},
+	};
+	use stencil_window::Json;
+
+	use super::{checkout, ink, run};
+
+	/// The faces of the pile's cards.
+	const PILE: &str = ".pk-card .pk-face";
+
+	/// A `tern daemon` on its own socket, killed when dropped.
+	struct Daemon {
+		/// The process.
+		child:  Child,
+		/// Its socket.
+		socket: PathBuf,
+	}
+
+	impl Drop for Daemon {
+		fn drop(&mut self) {
+			let _ = self.child.kill();
+			let _ = self.child.wait();
+			let _ = std::fs::remove_file(&self.socket);
+			let _ = std::fs::remove_file(self.socket.with_added_extension("state"));
+		}
+	}
+
+	/// Starts `tern daemon` on a fresh socket.
+	fn daemon(name: &str) -> Daemon {
+		let socket = std::env::temp_dir().join(format!("tern-{name}-{}.sock", std::process::id()));
+		let _ = std::fs::remove_file(&socket);
+		// A state file left by an earlier run would be restored.
+		let _ = std::fs::remove_file(socket.with_added_extension("state"));
+		let child = Command::new(checkout::tern())
+			.args(["daemon", "--socket"])
+			.arg(&socket)
+			.spawn()
+			.expect("the daemon starts");
+		Daemon { child, socket }
+	}
+
+	/// A window `name` at 1200×800 px showing what `daemon` keeps for
+	/// window key `park`, taken as `attach` says: its panes run in the
+	/// daemon, and their screens come from it after the window opened, as a
+	/// launched Tern's do.
+	fn attached(daemon: &Daemon, attach: Attach, name: &str) -> Session<Tern> {
+		let args = vec![String::from("--dir"), std::env::temp_dir().to_string_lossy().into_owned()];
+		let mut session = Session::<Tern>::new(args).expect("a GPU and a boot");
+		let deadline = Instant::now() + Duration::from_secs(10);
+		let (client, welcome) = loop {
+			match Client::connect_window(&daemon.socket, "park", attach) {
+				Ok(attached) => break attached,
+				Err(error) if Instant::now() >= deadline => {
+					panic!("no daemon on {}: {error}", daemon.socket.display())
+				},
+				Err(_) => thread::sleep(Duration::from_millis(20)),
+			}
+		};
+		session.app().session.attach(client, welcome);
+		let viewport = Viewport { width: 1200.0, height: 800.0, scale: 1.0 };
+		session
+			.open(name, std::env::temp_dir().join(format!("stencil-{name}")), viewport, false, "")
+			.expect("tern boots");
+		session
+	}
+
+	/// Runs `session`'s frames while its daemon's messages come in, until
+	/// its only parked pane's card has a face.
+	fn hear(session: &mut Session<Tern>) {
+		let deadline = Instant::now() + Duration::from_secs(10);
+		loop {
+			thread::sleep(Duration::from_millis(20));
+			run(session, "wait 100");
+			let state = park::state(session.app());
+			if state["cards"][0]["face"] == serde_json::json!(true) {
+				return;
+			}
+			assert!(Instant::now() < deadline, "the parked pane's card got no face: {state:#}");
+		}
+	}
+
+	/// A window on what `daemon` kept of one that quit: that one showed a
+	/// shell beside a pane in which `program` ran (a command line), parked.
+	fn restarted(daemon: &Daemon, name: &str, program: &str) -> Session<Tern> {
+		let mut before = attached(daemon, Attach::Fresh, &format!("{name}-before"));
+		let program = format!("run \"{program}\"");
+		for line in ["ready", "run \"seq 1 40\"", "split right", &program, "park"] {
+			run(&mut before, line);
+		}
+		hear(&mut before);
+		// Tern quits; the daemon keeps its session and the programs in it.
+		drop(before);
+		let mut after = attached(daemon, Attach::Restore, name);
+		hear(&mut after);
+		let state = park::state(after.app());
+		assert_eq!(state["cards"].as_array().map(Vec::len), Some(1), "{state:#}");
+		after
+	}
+
+	/// A file of the terminal-bound bytes of TSP recording `fixture` (of
+	/// `goldens/fixtures`) through its frame `until`: a program printing it
+	/// shows what the recorded one did.
+	fn printed(fixture: &str, until: u64) -> PathBuf {
+		let recording = checkout::crate_dir().join("goldens/fixtures").join(fixture);
+		let recording = std::fs::read_to_string(recording).expect("the recording");
+		let mut bytes = Vec::new();
+		for line in recording.lines().filter(|l| !l.trim().is_empty()) {
+			let message: Json = serde_json::from_str(line).expect("a JSON line");
+			let (verb, body) = (message["verb"].as_str().unwrap_or_default(), &message["body"]);
+			if message["dir"] != "out" || !matches!(verb, "q" | "o" | "t" | "s" | "f" | "x") {
+				continue;
+			}
+			bytes.extend_from_slice(format!("\x1b_tsp;{verb};{body}\x1b\\").as_bytes());
+			if verb == "f" && body["s"] == until {
+				break;
+			}
+		}
+		let file = std::env::temp_dir().join(format!("tern-{fixture}-{}.tsp", std::process::id()));
+		std::fs::write(&file, bytes).expect("the printed recording");
+		file
+	}
+
+	#[test]
+	fn a_parked_shell_shows_on_its_card() {
+		let daemon = daemon("park-restart");
+		let rows = "yes 'rows of a parked pane 0123456789' | head -60";
+		let mut session = restarted(&daemon, "park-restart", rows);
+		let share = ink(&mut session, PILE, 0, "park-restart");
+		assert!(share > 0.02, "the card's face is empty ({share:.4} of it drawn)");
+	}
+
+	#[test]
+	fn a_parked_omp_chat_shows_on_its_card() {
+		let daemon = daemon("park-restart-omp");
+		let chat = printed("omp-chat.jsonl", 3);
+		// The terminal's answers go nowhere; no alias of the shell's stands in.
+		let omp = format!("/bin/stty raw -echo; /bin/cat {}; /bin/cat >/dev/null", chat.display());
+		let mut session = restarted(&daemon, "park-restart-omp", &omp);
+		let share = ink(&mut session, PILE, 0, "park-restart-omp");
+		let _ = std::fs::remove_file(chat);
+		assert!(share > 0.02, "the card's face is empty ({share:.4} of it drawn)");
+	}
 }
