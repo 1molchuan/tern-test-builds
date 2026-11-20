@@ -1716,6 +1716,23 @@ fn an_updated_image_inside_a_cached_layer_matches_a_fresh_render() {
 }
 
 #[test]
+fn a_removed_image_inside_a_cached_layer_matches_a_fresh_render() {
+	let gpu = Gpu::new().expect("Metal device");
+	let mut renderer = Renderer::new(&gpu);
+	let model = vec![RED8; (IMG[0] * IMG[1]) as usize];
+	let image = upload(&gpu, &mut renderer, &model);
+	let scene = one_to_one(image, true);
+	render_image(&gpu, &mut renderer, &scene);
+	let before = render_image(&gpu, &mut renderer, &scene);
+	renderer.remove_image(image);
+	let after = render_image(&gpu, &mut renderer, &scene);
+	assert_ne!(after, before, "the layer's raster is redrawn");
+	// The same scene on a renderer that never had the image.
+	let mut fresh = Renderer::new(&gpu);
+	assert_eq!(after, render_image(&gpu, &mut fresh, &scene));
+}
+
+#[test]
 fn image_updates_clip_to_the_image_and_the_rows_given() {
 	let gpu = Gpu::new().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);

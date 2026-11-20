@@ -335,9 +335,11 @@ pub fn hash_of<T: Feed + ?Sized>(v: &T) -> u64 {
 /// and version, which
 /// [`Renderer::update_image`](crate::Renderer::update_image) bumps, so what
 /// draws an image rewritten in place reads as changed and misses the layer
-/// rasters cached from the old texels. A removed image hashes at version 0.
+/// rasters cached from the old texels. An absent (removed) image hashes apart
+/// from every version of a live one, so what drew it reads as changed once it
+/// is gone; ids are never reused, so no later image shares an id's hashes.
 pub fn image_hash(images: &FxHashMap<u64, ImageEntry>, id: ImageId) -> u64 {
-	mix(id.0, images.get(&id.0).map_or_default(|e| e.version))
+	hash_of(&(id.0, images.get(&id.0).map(|e| e.version)))
 }
 
 /// Hash of a filter chain, the content of the displacement maps it samples
