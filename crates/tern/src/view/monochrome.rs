@@ -8,10 +8,10 @@
 //! its exact coverage. The ink defaults to `currentColor`.
 //!
 //! Tern registers it at boot (the [`Monochrome`] plugin) as a CSS filter
-//! function over two registered filter passes (`monochrome.wgsl`): one drawing
-//! the ink, and for a stroke a second kind whose first pass takes each row's
-//! least alpha within the stroke and whose second draws the ink against the
-//! column of those (the stroke's square window, separably). Deck faces use
+//! function over two registered filter kinds (`monochrome.wgsl`): one drawing
+//! the ink, and one for a stroke with knockout. That kind's first pass takes
+//! each row's least alpha within the stroke; the second draws the ink against
+//! the column of those (the stroke's square window, separably). Deck faces use
 //! it ([`super::deck`], `deck.css`).
 
 use std::sync::{LazyLock, Once};
@@ -97,9 +97,11 @@ fn parse(input: &mut Parser<'_>) -> PResult<Vec<Value>> {
 pub fn filter(ink: stencil_ui::color::Rgba, knockout: f32, stroke: f32) -> gfx::Filter {
 	let [plain, stroked] = kinds();
 	let ink = ink.clamp().premultiply().0;
+	let knockout = knockout.clamp(0.0, 1.0);
 	gfx::Filter::Custom {
-		kind:   if stroke > 0.0 { stroked } else { plain },
-		params: smallvec![ink, [knockout.clamp(0.0, 1.0), stroke, 0.0, 0.0]],
+		// With no knockout there is no missing coverage for a stroke to restore.
+		kind:   if stroke > 0.0 && knockout != 0.0 { stroked } else { plain },
+		params: smallvec![ink, [knockout, stroke, 0.0, 0.0]],
 		aux:    None,
 		shape:  None,
 	}

@@ -6,11 +6,8 @@
 // extent are transparent. Without a whole device px of radius, or with a
 // clear color, the input stays as it is.
 
-// The most device px of radius (each pass takes `2 * radius + 1` taps).
-const OUTLINE_MAX: f32 = 256.0;
-
 // The radius in whole device px: rounded half away from zero, at most
-// `OUTLINE_MAX`.
+// `MAX_DILATE`.
 fn outline_px(radius: f32) -> i32 {
 	let x = radius * fp.v[14].z;
 	if !(x >= 0.0) {
@@ -18,7 +15,7 @@ fn outline_px(radius: f32) -> i32 {
 	}
 	let t = trunc(x);
 	let r = select(t, t + 1.0, x - t >= 0.5);
-	return i32(min(r, OUTLINE_MAX));
+	return i32(min(r, f32(MAX_DILATE)));
 }
 
 fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
@@ -27,26 +24,42 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 		return textureLoad(aux, q, 0);
 	}
 	let vertical = fp.n == 1;
+	var s = vec4f(0.0);
+	if vertical {
+		s = textureLoad(aux, q, 0);
+		if s.a == 1.0 {
+			return s;
+		}
+	}
 	let dir = select(vec2i(1, 0), vec2i(0, 1), vertical);
 	let ext = vec2i(fp.v[14].xy);
 	let at = select(q.x, q.y, vertical);
 	let size = select(ext.x, ext.y, vertical);
-	let cross_at = select(q.y, q.x, vertical);
-	let cross_size = select(ext.y, ext.x, vertical);
+	// The viewport is the used extent; only the taps along this axis
+	// can fall outside it.
 	let first = max(-n, -at);
-	// Clip once; an invalid perpendicular coordinate leaves no valid taps.
-	let last = select(min(n, size - 1 - at), -n - 1, cross_at < 0 || cross_at >= cross_size);
+	let last = min(n, size - 1 - at);
+	var p = q + dir * first;
+	var left = last - first + 1;
 	var m = 0.0;
-	for (var i = first; i <= last; i++) {
-		m = max(m, textureLoad(src, q + dir * i, 0).a);
+	for (; left >= 4; left -= 4) {
+		let a = textureLoad(src, p, 0).a;
+		let b = textureLoad(src, p + dir, 0).a;
+		let c = textureLoad(src, p + dir * 2, 0).a;
+		let d = textureLoad(src, p + dir * 3, 0).a;
+		m = max(m, max(max(a, b), max(c, d)));
 		// Normalized alpha cannot increase beyond one.
 		if m == 1.0 {
 			break;
 		}
+		p += dir * 4;
 	}
-	if fp.n == 0 {
+	for (; m < 1.0 && left > 0; left--) {
+		m = max(m, textureLoad(src, p, 0).a);
+		p += dir;
+	}
+	if !vertical {
 		return vec4f(m);
 	}
-	let s = textureLoad(aux, q, 0);
 	return s + fp.v[1] * m * (1.0 - s.a);
 }

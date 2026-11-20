@@ -19,18 +19,22 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 	let ext = vec2i(fp.v[14].xy);
 	let n = mono_stroke();
 	if fp.v[14].w > 1.0 && fp.n == 0 {
-		// One row of the square window's least alpha; taps past the extent
-		// count as 0.
-		var least = 0.0;
-		// Any tap beyond the extent makes the minimum zero; interior
-		// windows need neither per-tap bounds checks nor masked loads.
-		if q.x >= n && q.x < ext.x - n && q.y >= 0 && q.y < ext.y {
-			least = 1.0;
-			for (var i = -n; i <= n; i++) {
-				least = min(least, textureLoad(src, q + vec2i(i, 0), 0).a);
-				if least == 0.0 {
-					break;
-				}
+		// No column uses the row minima for a zero stroke or a window taller
+		// than the extent. Any tap past the extent makes the minimum zero.
+		if n == 0 || ext.y <= 2 * n || q.x < n || q.x >= ext.x - n || q.y < 0 || q.y >= ext.y {
+			return vec4f(0.0);
+		}
+		var least = min(1.0, textureLoad(src, q - vec2i(n, 0), 0).a);
+		if least != 0.0 {
+			// Check the far end next: either end may be past the silhouette.
+			// A gather at q's far corner puts q and its right neighbor in w and z.
+			let inv_size = 1.0 / vec2f(textureDimensions(src));
+			let uv = vec2f(q + 1) * inv_size;
+			let end = textureGather(3, src, lin, uv + vec2f(f32(n - 1) * inv_size.x, 0.0));
+			least = min(least, min(end.w, end.z));
+			for (var i = 1 - n; i < n - 1 && least != 0.0; i += 2) {
+				let taps = textureGather(3, src, lin, uv + vec2f(f32(i) * inv_size.x, 0.0));
+				least = min(least, min(taps.w, taps.z));
 			}
 		}
 		return vec4f(least);
@@ -43,12 +47,22 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 	let s = textureLoad(aux, q, 0);
 	let light = select(0.0, dot(s.rgb, vec3f(0.2126, 0.7152, 0.0722)) / s.a, s.a > 0.0);
 	var cover = s.a * (1.0 - fp.v[1].x * clamp(light, 0.0, 1.0));
-	if fp.v[14].w > 1.0 && n > 0 {
+	// A stroke cannot add to full ink.
+	if fp.v[14].w > 1.0 && n > 0 && cover != s.a {
 		var least = 0.0;
-		if q.y >= n && q.y < ext.y - n && q.x >= 0 && q.x < ext.x {
-			least = s.a;
-			for (var dy = -n; dy <= n && least != 0.0; dy++) {
-				least = min(least, textureLoad(src, q + vec2i(0, dy), 0).a);
+		// The source rows are already zero where the window crosses an x edge.
+		if all(q >= vec2i(n)) && all(q < ext - vec2i(n)) && s.a != 0.0 {
+			least = min(s.a, textureLoad(src, q - vec2i(0, n), 0).a);
+			if least != 0.0 {
+				// The same corner puts q and the texel below it in w and x.
+				let inv_size = 1.0 / vec2f(textureDimensions(src));
+				let uv = vec2f(q + 1) * inv_size;
+				let end = textureGather(3, src, lin, uv + vec2f(0.0, f32(n - 1) * inv_size.y));
+				least = min(least, min(end.w, end.x));
+				for (var dy = 1 - n; dy < n - 1 && least != 0.0; dy += 2) {
+					let taps = textureGather(3, src, lin, uv + vec2f(0.0, f32(dy) * inv_size.y));
+					least = min(least, min(taps.w, taps.x));
+				}
 			}
 		}
 		cover = max(cover, s.a - least);

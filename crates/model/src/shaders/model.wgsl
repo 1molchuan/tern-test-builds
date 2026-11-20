@@ -293,11 +293,10 @@ fn tap(t: texture_2d<f32>, s: sampler, c: Coords) -> vec4<f32> {
 	return select(vec4<f32>(0.0), vec4<f32>(texel.rgb / texel.a, texel.a), texel.a > 0.0);
 }
 
-// Whether slot `i` has a map that covers `uv` (once-only axes end at 0..=1).
-fn shows(i: u32, uv: vec2<f32>) -> bool {
-	let m = mat.maps[i];
+// Whether map `i` covers `uv` (once-only axes end at 0..=1).
+fn covers(i: u32, uv: vec2<f32>) -> bool {
 	let outside = (uv < vec2<f32>(0.0)) | (uv > vec2<f32>(1.0));
-	return m.flags.x > 0.5 && !any(outside & (m.flags.yz > vec2<f32>(0.5)));
+	return !any(outside & (mat.maps[i].flags.yz > vec2<f32>(0.5)));
 }
 
 // The channel map `i` reads of straight texel `t` (red without one).
@@ -364,13 +363,66 @@ fn encode(c: vec3<f32>) -> vec3<f32> {
 	return to_srgb(c);
 }
 
+// Color maps read as lighting uses them; unmapped fragments see white.
+fn color_tap(i: u32, t: texture_2d<f32>, s: sampler, in: VertexOut, d: Derivs) -> vec4<f32> {
+	if mat.maps[i].flags.x > 0.5 {
+		let c = coords(i, in, d);
+		if covers(i, c.uv) {
+			let color = color_of(i, tap(t, s, c));
+			return vec4<f32>(decode(color.rgb), color.a);
+		}
+	}
+	return vec4<f32>(1.0);
+}
+
+// Scalar maps modulate the material by 1 where there is no map.
+fn scalar_tap(i: u32, t: texture_2d<f32>, s: sampler, in: VertexOut, d: Derivs) -> f32 {
+	if mat.maps[i].flags.x > 0.5 {
+		let c = coords(i, in, d);
+		if covers(i, c.uv) {
+			return channel(i, tap(t, s, c));
+		}
+	}
+	return 1.0;
+}
+
+// The specular map modulates either the color (rgb) or strength (a).
+fn specular_tap(in: VertexOut, d: Derivs) -> vec4<f32> {
+	if mat.maps[SPECULAR].flags.x > 0.5 {
+		let c = coords(SPECULAR, in, d);
+		if covers(SPECULAR, c.uv) {
+			let texel = tap(specular_map, specular_sampler, c);
+			if mat.maps[SPECULAR].row1.w < -0.5 {
+				return vec4<f32>(decode(texel.rgb), 1.0);
+			}
+			return vec4<f32>(vec3<f32>(1.0), channel(SPECULAR, texel));
+		}
+	}
+	return vec4<f32>(1.0);
+}
+
+fn opaque_alpha() -> bool {
+	let mode = mat.options.z;
+	return mode > 0.5 && mode < 1.5;
+}
+
+fn alpha_input(base: f32, in: VertexOut, d: Derivs) -> f32 {
+	if opaque_alpha() {
+		return 1.0;
+	}
+	return base * scalar_tap(OPACITY, opacity_map, opacity_sampler, in, d);
+}
+
 // Albedo (decoded) and alpha: diffuse (or base) x vertex color (white when
-// the material ignores them) x straight texel (opaque white without a map)
+// the material ignores them) x decoded texel (opaque white without a map)
 // x `opacity`.
 fn albedo(texel: vec4<f32>, vertex: vec4<f32>, opacity: f32) -> vec4<f32> {
 	let d = select(u.base, mat.diffuse, mat.params.w > 0.5);
-	let color = select(vec4<f32>(1.0), vertex, mat.options.x > 0.5);
-	let rgb = decode(d.rgb) * decode(color.rgb) * decode(texel.rgb);
+	var color = vec4<f32>(1.0);
+	if mat.options.x > 0.5 {
+		color = vec4<f32>(decode(vertex.rgb), vertex.a);
+	}
+	let rgb = decode(d.rgb) * color.rgb * texel.rgb;
 	let a = clamp(d.a * color.a * texel.a * opacity, 0.0, 1.0);
 	return vec4<f32>(rgb, a);
 }
@@ -400,7 +452,7 @@ fn fogged(c: vec3<f32>, eye: vec3<f32>) -> vec3<f32> {
 // around the cutoff, rather than cutting hard.
 fn resolve_alpha(a: f32, width: f32, coverage: bool) -> f32 {
 	let mode = mat.options.z;
-	if mode > 0.5 && mode < 1.5 {
+	if opaque_alpha() {
 		return 1.0;
 	}
 	if mode > 1.5 && mode < 2.5 {
@@ -559,7 +611,7 @@ struct Taps {
 	occlusion: f32,
 	metallic:  f32,
 	roughness: f32,
-	// rgb: specular color, a: specular strength.
+	// rgb: decoded specular color, a: specular strength.
 	specular:  vec4<f32>,
 }
 
@@ -573,7 +625,7 @@ fn shade_pbr(n: vec3<f32>, ng: vec3<f32>, v: vec3<f32>, base: vec3<f32>, t: Taps
 	let ior = max(mat.pbr.z, 1.0);
 	let f0_ior = pow((ior - 1.0) / (ior + 1.0), 2.0);
 	let strength = max(mat.pbr.w * t.specular.a, 0.0);
-	let tint = to_linear(mat.pbr_color.rgb) * to_linear(t.specular.rgb);
+	let tint = to_linear(mat.pbr_color.rgb) * t.specular.rgb;
 	let f0_d = min(vec3<f32>(f0_ior) * tint, vec3<f32>(1.0)) * strength;
 	let f90_d = vec3<f32>(strength);
 	let f0 = mix(f0_d, base, metallic);
@@ -636,21 +688,13 @@ fn shade(in: VertexOut, front: bool, coverage: bool) -> vec4<f32> {
 	let dpx = dpdx(in.eye);
 	let dpy = dpdy(in.eye);
 	let d = derivs(in);
-	let diffuse_c = coords(DIFFUSE, in, d);
-	let diffuse_t = select(
-		vec4<f32>(1.0),
-		color_of(DIFFUSE, tap(diffuse_map, diffuse_sampler, diffuse_c)),
-		shows(DIFFUSE, diffuse_c.uv),
-	);
-	let opacity_c = coords(OPACITY, in, d);
-	let opacity_t = select(
-		1.0,
-		channel(OPACITY, tap(opacity_map, opacity_sampler, opacity_c)),
-		shows(OPACITY, opacity_c.uv),
-	);
+	let diffuse_t = color_tap(DIFFUSE, diffuse_map, diffuse_sampler, in, d);
 	let base = albedo(diffuse_t, in.color, mat.params.y);
-	let alpha_in = base.a * opacity_t;
-	let alpha_width = fwidth(alpha_in);
+	let alpha_in = alpha_input(base.a, in, d);
+	var alpha_width = 0.0;
+	if coverage && mat.options.z > 1.5 && mat.options.z < 2.5 {
+		alpha_width = fwidth(alpha_in);
+	}
 
 	// The fronts of this triangle's node wind as `facing` says.
 	let fronted = front == (in.facing > 0.0);
@@ -661,49 +705,6 @@ fn shade(in: VertexOut, front: bool, coverage: bool) -> vec4<f32> {
 	if mat.params.z > 0.5 {
 		return finish(base.rgb, alpha, in.eye);
 	}
-	// Unlit materials and discarded fragments need no lighting maps.
-	let normal_c = coords(NORMAL, in, d);
-	let normal_on = shows(NORMAL, normal_c.uv);
-	let normal_t = tap(normal_map, normal_sampler, normal_c);
-	let bump_c = coords(BUMP, in, d);
-	let bump_on = shows(BUMP, bump_c.uv);
-	let h0 = channel(BUMP, tap(bump_map, bump_sampler, bump_c));
-	let bump_x = Coords(bump_c.uv + bump_c.dx, bump_c.dx, bump_c.dy);
-	let bump_y = Coords(bump_c.uv + bump_c.dy, bump_c.dx, bump_c.dy);
-	let hx = channel(BUMP, tap(bump_map, bump_sampler, bump_x));
-	let hy = channel(BUMP, tap(bump_map, bump_sampler, bump_y));
-	let emissive_c = coords(EMISSIVE, in, d);
-	let emissive_t = select(
-		vec4<f32>(1.0),
-		color_of(EMISSIVE, tap(emissive_map, emissive_sampler, emissive_c)),
-		shows(EMISSIVE, emissive_c.uv),
-	);
-	let occlusion_c = coords(OCCLUSION, in, d);
-	let occlusion_t = select(
-		1.0,
-		channel(OCCLUSION, tap(occlusion_map, occlusion_sampler, occlusion_c)),
-		shows(OCCLUSION, occlusion_c.uv),
-	);
-	let metallic_c = coords(METALLIC, in, d);
-	let metallic_t = select(
-		1.0,
-		channel(METALLIC, tap(metallic_map, metallic_sampler, metallic_c)),
-		shows(METALLIC, metallic_c.uv),
-	);
-	let roughness_c = coords(ROUGHNESS, in, d);
-	let roughness_t = select(
-		1.0,
-		channel(ROUGHNESS, tap(roughness_map, roughness_sampler, roughness_c)),
-		shows(ROUGHNESS, roughness_c.uv),
-	);
-	let specular_c = coords(SPECULAR, in, d);
-	let specular_texel = tap(specular_map, specular_sampler, specular_c);
-	let specular_value = select(
-		vec4<f32>(1.0, 1.0, 1.0, channel(SPECULAR, specular_texel)),
-		vec4<f32>(specular_texel.rgb, 1.0),
-		mat.maps[SPECULAR].row1.w < -0.5,
-	);
-	let specular_t = select(vec4<f32>(1.0), specular_value, shows(SPECULAR, specular_c.uv));
 	let to_eye = select(vec3<f32>(0.0, 0.0, 1.0), normalize(-in.eye), dot(in.eye, in.eye) > 1e-20);
 	// The face's outward side: toward the eye on its front.
 	let face = cross(dpx, dpy);
@@ -729,72 +730,87 @@ fn shade(in: VertexOut, front: bool, coverage: bool) -> vec4<f32> {
 		side = -1.0;
 	}
 	var n = n0;
-	if normal_on {
-		let m = mat.maps[NORMAL];
-		let xy = (normal_t.xy * 2.0 - 1.0) * vec2<f32>(mat.sheen.w, mat.scales.z);
-		let z = normal_t.z * 2.0 - 1.0;
-		// The image's right and up in the map's vertex coordinates (its
-		// transform's 2×2 inverted, the image's rows running down).
-		let det = m.row0.x * m.row1.y - m.row0.y * m.row1.x;
-		var right = vec2<f32>(1.0, 0.0);
-		var up = vec2<f32>(0.0, 1.0);
-		if abs(det) > 1e-12 {
-			right = normalize(vec2<f32>(m.row1.y, -m.row1.x) / det);
-			up = normalize(vec2<f32>(m.row0.y, -m.row0.x) / det);
-		}
-		let along = right * xy.x + up * xy.y;
-		// Surface directions of +u and +v of those coordinates.
-		var t = vec3<f32>(0.0);
-		var b = vec3<f32>(0.0);
-		let given = in.tangent.xyz - n0 * dot(n0, in.tangent.xyz);
-		if abs(in.tangent.w) > 0.5 && dot(given, given) > 1e-12 {
-			t = normalize(given);
-			b = cross(n0, t) * sign(in.tangent.w) * u.mirror;
-		} else {
-			// The cotangent frame of the coordinates' screen derivatives.
-			let second = m.row0.w > 0.5;
-			let duv_x = select(d.uv0_x, d.uv1_x, second);
-			let duv_y = select(d.uv0_y, d.uv1_y, second);
-			let px = cross(dpy, n0);
-			let py = cross(n0, dpx);
-			t = px * duv_x.x + py * duv_y.x;
-			b = px * duv_x.y + py * duv_y.y;
-			let scale = max(dot(t, t), dot(b, b));
-			if scale > 1e-30 {
-				let k = select(1.0, -1.0, dot(n0, face) < 0.0) * inverseSqrt(scale);
-				t *= k;
-				b *= k;
+	if mat.maps[NORMAL].flags.x > 0.5 {
+		let normal_c = coords(NORMAL, in, d);
+		if covers(NORMAL, normal_c.uv) {
+			let normal_t = tap(normal_map, normal_sampler, normal_c);
+			let m = mat.maps[NORMAL];
+			let xy = (normal_t.xy * 2.0 - 1.0) * vec2<f32>(mat.sheen.w, mat.scales.z);
+			let z = normal_t.z * 2.0 - 1.0;
+			// The image's right and up in the map's vertex coordinates (its
+			// transform's 2×2 inverted, the image's rows running down).
+			let det = m.row0.x * m.row1.y - m.row0.y * m.row1.x;
+			var right = vec2<f32>(1.0, 0.0);
+			var up = vec2<f32>(0.0, 1.0);
+			if abs(det) > 1e-12 {
+				right = normalize(vec2<f32>(m.row1.y, -m.row1.x) / det);
+				up = normalize(vec2<f32>(m.row0.y, -m.row0.x) / det);
 			}
-		}
-		let perturbed = t * along.x + b * along.y + n0 * z;
-		if dot(perturbed, perturbed) > 1e-12 {
-			n = normalize(perturbed);
+			let along = right * xy.x + up * xy.y;
+			// Surface directions of +u and +v of those coordinates.
+			var t = vec3<f32>(0.0);
+			var b = vec3<f32>(0.0);
+			let given = in.tangent.xyz - n0 * dot(n0, in.tangent.xyz);
+			if abs(in.tangent.w) > 0.5 && dot(given, given) > 1e-12 {
+				t = normalize(given);
+				b = cross(n0, t) * sign(in.tangent.w) * u.mirror;
+			} else {
+				// The cotangent frame of the coordinates' screen derivatives.
+				let second = m.row0.w > 0.5;
+				let duv_x = select(d.uv0_x, d.uv1_x, second);
+				let duv_y = select(d.uv0_y, d.uv1_y, second);
+				let px = cross(dpy, n0);
+				let py = cross(n0, dpx);
+				t = px * duv_x.x + py * duv_y.x;
+				b = px * duv_x.y + py * duv_y.y;
+				let scale = max(dot(t, t), dot(b, b));
+				if scale > 1e-30 {
+					let k = select(1.0, -1.0, dot(n0, face) < 0.0) * inverseSqrt(scale);
+					t *= k;
+					b *= k;
+				}
+			}
+			let perturbed = t * along.x + b * along.y + n0 * z;
+			if dot(perturbed, perturbed) > 1e-12 {
+				n = normalize(perturbed);
+			}
 		}
 	}
 	n *= side;
 	let ng = n0 * side;
-	if bump_on {
-		// Heights in the coordinates' units, scaled to eye space by how
-		// much surface a unit of them covers here.
-		let second = mat.maps[BUMP].row0.w > 0.5;
-		let duv_x = select(d.uv0_x, d.uv1_x, second);
-		let duv_y = select(d.uv0_y, d.uv1_y, second);
-		let uv_area = abs(duv_x.x * duv_y.y - duv_x.y * duv_y.x);
-		let units = sqrt(length(face) / max(uv_area, 1e-20));
-		let k = mat.scales.x * units * side;
-		let r1 = cross(dpy, n);
-		let r2 = cross(n, dpx);
-		let det = dot(dpx, r1);
-		let grad = sign(det) * ((hx - h0) * k * r1 + (hy - h0) * k * r2);
-		let bumped = abs(det) * n - grad;
-		if uv_area > 1e-20 && dot(bumped, bumped) > 1e-30 {
-			n = normalize(bumped);
+	if mat.maps[BUMP].flags.x > 0.5 {
+		let bump_c = coords(BUMP, in, d);
+		if covers(BUMP, bump_c.uv) {
+			let h0 = channel(BUMP, tap(bump_map, bump_sampler, bump_c));
+			let bump_x = Coords(bump_c.uv + bump_c.dx, bump_c.dx, bump_c.dy);
+			let bump_y = Coords(bump_c.uv + bump_c.dy, bump_c.dx, bump_c.dy);
+			let hx = channel(BUMP, tap(bump_map, bump_sampler, bump_x));
+			let hy = channel(BUMP, tap(bump_map, bump_sampler, bump_y));
+			// Heights in the coordinates' units, scaled to eye space by how
+			// much surface a unit of them covers here.
+			let second = mat.maps[BUMP].row0.w > 0.5;
+			let duv_x = select(d.uv0_x, d.uv1_x, second);
+			let duv_y = select(d.uv0_y, d.uv1_y, second);
+			let uv_area = abs(duv_x.x * duv_y.y - duv_x.y * duv_y.x);
+			let units = sqrt(length(face) / max(uv_area, 1e-20));
+			let k = mat.scales.x * units * side;
+			let r1 = cross(dpy, n);
+			let r2 = cross(n, dpx);
+			let det = dot(dpx, r1);
+			let grad = sign(det) * ((hx - h0) * k * r1 + (hy - h0) * k * r2);
+			let bumped = abs(det) * n - grad;
+			if uv_area > 1e-20 && dot(bumped, bumped) > 1e-30 {
+				n = normalize(bumped);
+			}
 		}
 	}
+	let occlusion_t = scalar_tap(OCCLUSION, occlusion_map, occlusion_sampler, in, d);
 	let occlusion = 1.0 + mat.scales.y * (occlusion_t - 1.0);
 	let emission = select(to_linear_hdr(mat.emissive.rgb), mat.emissive.rgb, vrml());
-	let emissive = emission * clamp(mat.emissive.a, 0.0, 1.0) * decode(emissive_t.rgb);
-	let spec_map = decode(specular_t.rgb) * specular_t.a;
+	let emissive_t = color_tap(EMISSIVE, emissive_map, emissive_sampler, in, d);
+	let emissive = emission * clamp(mat.emissive.a, 0.0, 1.0) * emissive_t.rgb;
+	let specular_t = specular_tap(in, d);
+	let spec_map = specular_t.rgb * specular_t.a;
 	let spec_color = decode(mat.specular.rgb) * clamp(mat.specular.a, 0.0, 1.0) * spec_map;
 	if vrml() {
 		// ISO/IEC 14772-1 4.14.4: per light, ambient Iia·OD·Oa, diffuse
@@ -817,6 +833,8 @@ fn shade(in: VertexOut, front: bool, coverage: bool) -> vec4<f32> {
 		return finish(light, alpha, in.eye);
 	}
 	if mat.pbr_color.w > 0.5 {
+		let metallic_t = scalar_tap(METALLIC, metallic_map, metallic_sampler, in, d);
+		let roughness_t = scalar_tap(ROUGHNESS, roughness_map, roughness_sampler, in, d);
 		let taps = Taps(occlusion, metallic_t, roughness_t, specular_t);
 		let lit = shade_pbr(n, ng, to_eye, base.rgb, taps);
 		let light = fogged(lit.rgb + emissive, in.eye);
@@ -859,20 +877,9 @@ fn fs_lit_coverage(in: VertexOut, @builtin(front_facing) front: bool) -> @locati
 @fragment
 fn fs_unlit(in: VertexOut) -> @location(0) vec4<f32> {
 	let d = derivs(in);
-	let diffuse_c = coords(DIFFUSE, in, d);
-	let diffuse_t = select(
-		vec4<f32>(1.0),
-		color_of(DIFFUSE, tap(diffuse_map, diffuse_sampler, diffuse_c)),
-		shows(DIFFUSE, diffuse_c.uv),
-	);
-	let opacity_c = coords(OPACITY, in, d);
-	let opacity_t = select(
-		1.0,
-		channel(OPACITY, tap(opacity_map, opacity_sampler, opacity_c)),
-		shows(OPACITY, opacity_c.uv),
-	);
+	let diffuse_t = color_tap(DIFFUSE, diffuse_map, diffuse_sampler, in, d);
 	// VRML lines and points take no transparency (Table 4.5).
 	let base = albedo(diffuse_t, in.color, select(mat.params.y, 1.0, vrml()));
-	let alpha = resolve_alpha(base.a * opacity_t, 0.0, false);
+	let alpha = resolve_alpha(alpha_input(base.a, in, d), 0.0, false);
 	return finish(base.rgb, alpha, in.eye);
 }
