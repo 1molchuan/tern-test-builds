@@ -103,6 +103,145 @@
 			margin-top: 0;
 		}
 	}
+	/* the source switcher: what the review reads, a row over the head */
+	.gr-srcs {
+		flex: none;
+		padding: 8px 8px 0;
+	}
+	.gr-src {
+		width: 100%;
+		display: flex;
+		align-items: center;
+		gap: 9px;
+		padding: 6px 8px;
+		border-radius: 8px;
+		text-align: left;
+		color: var(--t1);
+		background: light-dark(var(--card), var(--raise));
+		box-shadow: inset 0 0 0 1px var(--l2);
+		transition:
+			background-color 0.15s var(--ease),
+			box-shadow 0.15s var(--ease);
+		&:hover {
+			box-shadow: inset 0 0 0 1px var(--l3);
+			transition:
+				background-color 0s,
+				box-shadow 0s;
+		}
+		&:focus-visible {
+			box-shadow:
+				inset 0 0 0 1px var(--accent),
+				0 0 0 3px rgb(from var(--accent) r g b/18%);
+		}
+	}
+	.gr-src-ic {
+		flex: none;
+		width: 24px;
+		height: 24px;
+		display: grid;
+		place-items: center;
+		border-radius: 6px;
+		color: var(--accent-ink);
+		background: rgb(from var(--accent) r g b/11%);
+		.ico {
+			width: 13px;
+			height: 13px;
+		}
+	}
+	.gr-src-t {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+	.gr-src-l,
+	.gr-src-d {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.gr-src-l {
+		font-size: 12.5px;
+		font-weight: 500;
+	}
+	.gr-src-d {
+		font-size: 11px;
+		color: var(--t3);
+	}
+	.gr-src-chev {
+		flex: none;
+		width: 12px;
+		height: 12px;
+		color: var(--t3);
+	}
+	/* a source's head: its file count where the side switch was */
+	.gr-files {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 12px;
+		font-weight: 500;
+		color: var(--t2);
+	}
+	/* how many of the side's files are marked reviewed */
+	.gr-read {
+		display: flex;
+		align-items: center;
+		gap: 5px;
+		margin-top: 6px;
+		font-size: 11.5px;
+		font-variant-numeric: tabular-nums;
+		color: var(--t3);
+		.ico {
+			width: 11px;
+			height: 11px;
+			color: var(--t4);
+		}
+		&.all {
+			color: var(--ok);
+			.ico {
+				color: var(--ok);
+			}
+		}
+	}
+	/* Send N comments to agent: the comments as one review to address */
+	.gr-ask {
+		margin-top: 8px;
+		height: 26px;
+		padding: 0 10px;
+		gap: 6px;
+		border-radius: 7px;
+		font-size: 12px;
+		.ico {
+			width: 12px;
+			height: 12px;
+		}
+	}
+	/* a file's reviewed check: green once marked; the row's name steps back */
+	.ki-row .gr-rv.on {
+		background: var(--ok-fill);
+	}
+	.ki-row.read {
+		.ki-name,
+		.ki-dir {
+			color: var(--t3);
+		}
+	}
+	/* the file's comments */
+	.ki-notes {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		font: 500 10.5px var(--mono);
+		font-variant-numeric: tabular-nums;
+		color: var(--accent-ink);
+		.ico {
+			width: 11px;
+			height: 11px;
+		}
+	}
 	.gr-keys {
 		flex: none;
 		display: grid;

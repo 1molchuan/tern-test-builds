@@ -391,25 +391,47 @@ impl Change {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkingFile {
 	/// Path.
-	pub path:          String,
+	pub path:           String,
 	/// The source of a rename or copy.
-	pub old_path:      Option<String>,
+	pub old_path:       Option<String>,
 	/// Index change against `HEAD`.
-	pub staged:        Option<Change>,
+	pub staged:         Option<Change>,
 	/// Worktree change against the index.
-	pub unstaged:      Option<Change>,
+	pub unstaged:       Option<Change>,
 	/// `(added, removed)` lines of the staged change (`None`: unchanged in
 	/// the index, or binary).
 	#[serde(default)]
-	pub staged_stat:   Option<(u32, u32)>,
+	pub staged_stat:    Option<(u32, u32)>,
 	/// `(added, removed)` lines of the unstaged change (`None`: unchanged in
 	/// the worktree, untracked, or binary).
 	#[serde(default)]
-	pub unstaged_stat: Option<(u32, u32)>,
+	pub unstaged_stat:  Option<(u32, u32)>,
 	/// How an unmerged path conflicts (`None` unless both sides are
 	/// [`Change::Conflicted`]).
 	#[serde(default)]
-	pub conflict:      Option<Conflict>,
+	pub conflict:       Option<Conflict>,
+	/// What the staged change was read from (the `HEAD` and index objects,
+	/// hashed): another stamp, another staged change. 0 unread (a host
+	/// running an older Tern).
+	#[serde(default)]
+	pub staged_stamp:   u64,
+	/// What the unstaged change was read from (the index object and the
+	/// worktree file's size and modification time, hashed): another stamp,
+	/// the file may have changed. 0 unread.
+	#[serde(default)]
+	pub unstaged_stamp: u64,
+}
+
+impl WorkingFile {
+	/// The stamp of its change in `scope` ([`Self::staged_stamp`],
+	/// [`Self::unstaged_stamp`]); 0 for a commit's or range's.
+	pub const fn stamp(&self, scope: &Scope) -> u64 {
+		match scope {
+			Scope::Staged => self.staged_stamp,
+			Scope::Unstaged => self.unstaged_stamp,
+			Scope::Commit(_) | Scope::Range { .. } | Scope::Compare { .. } => 0,
+		}
+	}
 }
 
 /// How an unmerged path conflicts: the status `XY` pairs `DD AU UD UA DU AA
@@ -500,6 +522,10 @@ pub struct FileChange {
 	pub dels:     u32,
 	/// Binary content.
 	pub binary:   bool,
+	/// What the change is (its modes and blob ids, hashed): another stamp,
+	/// another change. 0 unread.
+	#[serde(default)]
+	pub stamp:    u64,
 }
 
 /// A commit's full metadata and changes.
@@ -545,6 +571,47 @@ pub struct RangeDetail {
 	pub files:  Vec<FileChange>,
 }
 
+/// What a review reads instead of the working tree.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ReviewSource {
+	/// Branch (or any ref) `tip` against where it forked from `base`:
+	/// their merge base against `tip`, as a pull request shows it. `base`
+	/// `None`: the default branch (the `origin` remote's `HEAD`, else
+	/// `main` or `master`), or the tip's upstream when it is that branch.
+	Branch {
+		/// The branch reviewed.
+		tip:  String,
+		/// The branch it is compared with.
+		base: Option<String>,
+	},
+	/// One commit against its first parent.
+	Commit(Oid),
+	/// Commits `oldest` through `newest` as one change: `oldest^` against
+	/// `newest`.
+	Range {
+		/// The oldest commit.
+		oldest: Oid,
+		/// The newest commit.
+		newest: Oid,
+	},
+}
+
+/// A review source as read: the scope its files' diffs open in and the
+/// files.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewDetail {
+	/// What was asked for.
+	pub source:  ReviewSource,
+	/// The trees its diffs compare.
+	pub scope:   Scope,
+	/// The branch a branch source was compared with (`origin/main`).
+	pub base:    Option<String>,
+	/// Commits in it.
+	pub commits: u32,
+	/// Changed paths.
+	pub files:   Vec<FileChange>,
+}
+
 /// Which two trees a diff compares.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Scope {
@@ -561,6 +628,14 @@ pub enum Scope {
 	Staged,
 	/// The index against the worktree.
 	Unstaged,
+	/// `base` against `tip`: a branch's change since it forked (`base` is
+	/// its merge base with the branch it is compared with).
+	Compare {
+		/// The base commit.
+		base: Oid,
+		/// The tip commit.
+		tip:  Oid,
+	},
 }
 
 /// A request for one file's diff.

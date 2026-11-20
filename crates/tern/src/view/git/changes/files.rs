@@ -176,9 +176,30 @@ pub enum ListKind {
 	Unstaged,
 	/// Staged changes.
 	Staged,
+	/// A branch's changes since its merge base (a review's,
+	/// [`Scope::Compare`]).
+	Compare {
+		/// The merge base.
+		base: Oid,
+		/// The branch's tip.
+		tip:  Oid,
+	},
 }
 
 impl ListKind {
+	/// The list of files whose diffs open in `scope`.
+	pub fn of(scope: &Scope) -> Self {
+		match scope {
+			Scope::Commit(id) => Self::Commit(id.clone()),
+			Scope::Range { oldest, newest } => {
+				Self::Range { oldest: oldest.clone(), newest: newest.clone() }
+			},
+			Scope::Staged => Self::Staged,
+			Scope::Unstaged => Self::Unstaged,
+			Scope::Compare { base, tip } => Self::Compare { base: base.clone(), tip: tip.clone() },
+		}
+	}
+
 	/// The diff scope a row opens.
 	pub(super) fn scope(&self) -> Scope {
 		match self {
@@ -188,13 +209,14 @@ impl ListKind {
 			},
 			Self::Unstaged => Scope::Unstaged,
 			Self::Staged => Scope::Staged,
+			Self::Compare { base, tip } => Scope::Compare { base: base.clone(), tip: tip.clone() },
 		}
 	}
 
 	/// The context menu's scope.
 	const fn menu(&self) -> FileScope {
 		match self {
-			Self::Commit(_) | Self::Range { .. } => FileScope::Committed,
+			Self::Commit(_) | Self::Range { .. } | Self::Compare { .. } => FileScope::Committed,
 			Self::Unstaged => FileScope::Unstaged,
 			Self::Staged => FileScope::Staged,
 		}
@@ -203,7 +225,7 @@ impl ListKind {
 	/// Folder-key prefix (collapsed folders are remembered per list kind).
 	const fn prefix(&self) -> &'static str {
 		match self {
-			Self::Commit(_) | Self::Range { .. } => "c:",
+			Self::Commit(_) | Self::Range { .. } | Self::Compare { .. } => "c:",
 			Self::Unstaged => "u:",
 			Self::Staged => "s:",
 		}
@@ -432,6 +454,10 @@ struct Marks {
 	checked: Vec<String>,
 	/// The keyboard cursor's row.
 	cursor:  Option<usize>,
+	/// Paths marked reviewed (a review's list).
+	read:    Vec<String>,
+	/// Comments per path (a review's list).
+	notes:   Vec<(String, usize)>,
 }
 
 /// A mounted list.
@@ -462,7 +488,7 @@ pub fn mount(app: &mut Tern, sheet: Sheet, parent: NodeId, kind: ListKind, entri
 	let label = match kind {
 		ListKind::Unstaged => "Unstaged files",
 		ListKind::Staged => "Staged files",
-		ListKind::Commit(_) | ListKind::Range { .. } => "Changed files",
+		ListKind::Commit(_) | ListKind::Range { .. } | ListKind::Compare { .. } => "Changed files",
 	};
 	let host = ui!(&mut app.ui, parent =>
 		<div class="ki-list" class:tree={tree} tabindex="0" role="listbox" aria-label={label}
@@ -628,6 +654,11 @@ fn list_key(app: &mut Tern, sheet: Sheet, ev: &mut Event) {
 	};
 	let scroll = sheet.lists(app).map_or(ev.current, |l| l.scroll);
 	let stride = app.ui.zoom_of(ev.current).window(stride(app));
+	// A review's V marks the file reviewed (no type-ahead).
+	let review = match sheet {
+		Sheet::Block(id) if git::review::is(app, id) => Some(id),
+		_ => None,
+	};
 	let rows: Vec<_> = items
 		.iter()
 		.map(|item| match item {
@@ -676,7 +707,9 @@ fn list_key(app: &mut Tern, sheet: Sheet, ev: &mut Event) {
 			| Key::Left
 			| Key::Right),
 		) => Some(key),
-		Some(key @ Key::Char(ch)) if ch != 's' && ch != 'u' => Some(key),
+		Some(key @ Key::Char(ch)) if ch != 's' && ch != 'u' && (review.is_none() || ch != 'v') => {
+			Some(key)
+		},
 		_ => None,
 	};
 	let action = key
@@ -721,6 +754,11 @@ fn list_key(app: &mut Tern, sheet: Sheet, ev: &mut Event) {
 				app.render();
 			},
 			(Some(Key::Enter | Key::Space), Item::File { .. }) => open_item(app, sheet, i, at),
+			(Some(Key::Char('v')), Item::File { .. }) if review.is_some() => {
+				if let (Some(id), Some(p)) = (review, path) {
+					git::review::toggle_read(app, id, &p);
+				}
+			},
 			(Some(Key::Char('s')), _) if kind == ListKind::Unstaged => {
 				let paths = under(app);
 				if let Some(origin) = sheet.origin(app) {
@@ -802,6 +840,9 @@ fn marks(app: &Tern, sheet: Sheet, kind: &ListKind) -> Marks {
 			(Scope::Range { oldest, newest }, ListKind::Range { oldest: o2, newest: n2 }) => {
 				oldest == o2 && newest == n2
 			},
+			(Scope::Compare { base, tip }, ListKind::Compare { base: b2, tip: t2 }) => {
+				base == b2 && tip == t2
+			},
 			(Scope::Staged, ListKind::Staged) | (Scope::Unstaged, ListKind::Unstaged) => true,
 			_ => false,
 		};
@@ -812,7 +853,13 @@ fn marks(app: &Tern, sheet: Sheet, kind: &ListKind) -> Marks {
 	} else {
 		Vec::new()
 	};
-	Marks { active, checked, cursor: None }
+	let (read, notes) = match sheet {
+		Sheet::Block(id) if git::review::is(app, id) => {
+			(git::review::reviewed(app, id, &kind.scope()), git::review::comment_counts(app, id))
+		},
+		_ => (Vec::new(), Vec::new()),
+	};
+	Marks { active, checked, cursor: None, read, notes }
 }
 
 /// Re-fills the mounted rows of each list of `sheet` whose marks or items
@@ -896,9 +943,9 @@ fn mount_row(
 		return;
 	}
 	// A review stages as it reads: its rows check nothing for Stage
-	// selected.
-	let checks =
-		*kind == ListKind::Unstaged && !matches!(sheet, Sheet::Block(id) if git::review::is(app, id));
+	// selected, they mark files reviewed instead.
+	let review = matches!(sheet, Sheet::Block(id) if git::review::is(app, id));
+	let checks = *kind == ListKind::Unstaged && !review;
 	match item {
 		Item::Folder { key, path, label, depth, closed, count } => {
 			let r = ui!(&mut app.ui, host =>
@@ -927,15 +974,24 @@ fn mount_row(
 			let change = e.change;
 			let active = marks.active.as_deref() == Some(e.path.as_str());
 			let checked = marks.checked.iter().any(|p| p == &e.path);
+			let read = review && marks.read.iter().any(|p| p == &e.path);
+			let notes = marks
+				.notes
+				.iter()
+				.find(|(p, _)| p == &e.path)
+				.map_or(0, |&(_, n)| n);
 			let title = e
 				.old_path
 				.as_ref()
 				.map_or_else(|| e.path.clone(), |old| format!("{old} → {}", e.path));
 			let r = ui!(&mut app.ui, host =>
 				<div class="ki-row ki-file" class:on={active} class:focus={marks.cursor == Some(at)} class:dim={change.is_none()}
-					class:conflict={change == Some(Change::Conflicted)} title={title}>
+					class:conflict={change == Some(Change::Conflicted)} class:read={read} title={title}>
 					if checks {
 						<button ref=cb class="ki-cb" class:on={checked} tabindex="-1" role="checkbox" aria-checked={if checked { "true" } else { "false" }} aria-label="Select file" title="Select file  space"><i:check/></button>
+					}
+					if review {
+						<button ref=rv class="ki-cb gr-rv" class:on={read} tabindex="-1" role="checkbox" aria-checked={if read { "true" } else { "false" }} aria-label="Reviewed" title="Reviewed  V"><i:check/></button>
 					}
 					<span ref=st class="ki-st"/>
 					<span class="ki-path">
@@ -943,6 +999,9 @@ fn mount_row(
 						<span class="ki-name">{name.to_owned()}</span>
 						if let Some(old) = &e.old_path { <span class="ki-from">{format!("← {}", fmt::split_path(old).1)}</span> }
 					</span>
+					if notes > 0 {
+						<span class="ki-notes" title={fmt::count(notes, "comment", "comments")}><i:message/>{notes.to_string()}</span>
+					}
 					<span ref=stat class="ki-stat"/>
 					<span ref=acts class="ki-acts"/>
 				</div>
@@ -975,6 +1034,14 @@ fn mount_row(
 						Zeros::Omit,
 					);
 				}
+			}
+			if let (Some(rv), Sheet::Block(id)) = (r.rv, sheet) {
+				let p = e.path.clone();
+				app.ui
+					.on(rv, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
+						ev.stop();
+						git::review::toggle_read(app, id, &p);
+					});
 			}
 			if let Some(cb) = r.cb {
 				let p = e.path.clone();

@@ -645,11 +645,14 @@ pub fn sync_bar(app: &mut Tern, id: u64) {
 		super::phone::sync_bar(app, id);
 		return;
 	}
-	let next = open(app, id).and_then(|o| {
+	// The composer of a comment on them stands in its place.
+	let composing = super::comments::drafting(app, id);
+	let review = git::review::is(app, id);
+	let next = open(app, id).filter(|_| !composing).and_then(|o| {
 		let staged = match o.request.scope {
 			Scope::Staged => Some(true),
 			Scope::Unstaged => Some(false),
-			Scope::Commit(_) | Scope::Range { .. } => None,
+			Scope::Commit(_) | Scope::Range { .. } | Scope::Compare { .. } => None,
 		};
 		(o.mode == OpenMode::Diff && !o.rows.is_empty()).then(|| BarKey {
 			lines: o.line_selection().len(),
@@ -696,6 +699,12 @@ pub fn sync_bar(app: &mut Tern, id: u64) {
 				</span>
 			);
 		}
+	}
+	if review {
+		ui!(ui, r.acts =>
+			<button class="btn sm quiet" title="Comment on the picked lines  C"
+				on:click={move |app: &mut Tern, _| super::comment(app, id)}><i:message/>"Comment"</button>
+		);
 	}
 	ui!(ui, r.acts =>
 		<span class="kd-w">

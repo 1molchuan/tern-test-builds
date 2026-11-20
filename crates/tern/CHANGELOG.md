@@ -15,6 +15,10 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **Review comments**: in Review changes, comment on a line or a range of lines (pick them and press C, or click a line's +); comments show under their lines, follow them as the file changes, and stay after Tern restarts
+- **Review branches and commits**: Review changes can read the checked-out branch since it left the default branch, its pull request or a recent commit (switch at the top of its sheet); Review commit and Review branch in a git block's menus open one on any commit, commits selected together or branch
+- **Ask an agent from a review**: Ask agent sends your question with the file, lines and change around them to the agent working in the repository (starting one when there is none); Send comments to agent hands it every comment as one review to address
+- Mark files reviewed in Review changes (V, or the check before a file); the list counts reviewed files, and a file whose changes change again is no longer marked
 - **Show/hide widget bar** (⌘J; Ctrl+Alt+Shift+J on Windows and Linux) puts the widget bar away and brings it back with the same widgets; rebind it in Settings › Keyboard, or use View › Hide Widget Bar and the bar's right-click menu
 
 #### omp & agent chats

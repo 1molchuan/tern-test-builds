@@ -477,6 +477,8 @@ Where focus is in a git block or the Files pane's Changes or Refs tab; the diff 
 | git.stage | Stage / unstage the picked lines, else the file |
 | git.discard_lines | Discard the picked lines (asks first) |
 | git.discard_file | Discard the open file's unstaged changes (asks first) |
+| git.comment | A review's comment on the picked lines, else the cursor's line (C) |
+| git.mark_reviewed | Mark the file a review shows reviewed, or no longer (V) |
 
 ### SQLite blocks: `sqlite.*`
 

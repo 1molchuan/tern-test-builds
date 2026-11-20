@@ -8,8 +8,9 @@
 //! share with the graph (W, ↓/↑) otherwise go to the graph. Text fields
 //! keep every key without ⌘ or ⌃ (`keys`), and undo, redo, back and
 //! forward stay theirs too. A review (`git::review`) has no graph: ↓ / ↑
-//! (J K) move its diff's line cursor instead, and the change and file keys
-//! step through its side alone.
+//! (J K) move its diff's line cursor instead, the change and file keys
+//! step through its side alone, C comments on its lines and V marks its
+//! file reviewed.
 
 use stencil_git::{
 	model::Scope,
@@ -104,6 +105,11 @@ pub fn applies(app: &Tern, key: GitKey) -> bool {
 		GitKey::DiscardLines | GitKey::DiscardFile => {
 			open.is_some_and(|o| o.request.scope == Scope::Unstaged)
 		},
+		GitKey::Comment => reviewing && open.is_some_and(|o| o.mode == OpenMode::Diff),
+		GitKey::MarkReviewed => {
+			reviewing
+				&& open.is_some_and(|o| matches!(o.request.scope, Scope::Staged | Scope::Unstaged))
+		},
 	}
 }
 
@@ -158,6 +164,8 @@ pub fn run(app: &mut Tern, key: GitKey) {
 				changes::confirm_discard(app, &origin, &[path]);
 			}
 		},
+		GitKey::Comment => in_block(app, &origin, diff::comment),
+		GitKey::MarkReviewed => in_block(app, &origin, review::toggle_open_read),
 	}
 	app.render();
 }

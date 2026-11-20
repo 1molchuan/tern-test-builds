@@ -15,7 +15,7 @@ use crate::{
 	GitConfig, ai_stage,
 	model::{
 		Commit, CommitDetail, DiffDoc, DiffRequest, FileDoc, Oid, Operation, RangeDetail, RepoPrefs,
-		Scope, Snapshot, Update, Working,
+		ReviewDetail, ReviewSource, Scope, Snapshot, Update, Working,
 	},
 	ops::{Op, Outcome},
 };
@@ -53,6 +53,8 @@ pub enum Job {
 		/// Newest selected commit.
 		newest: Oid,
 	},
+	/// What a review source holds ([`Event::Review`]).
+	Review(ReviewSource),
 	/// One file's aligned diff, streamed: [`Event::DiffStream`] progress
 	/// (the sides' lines as they load), then [`Event::Diff`]. A newer
 	/// queued diff cancels it (no `Diff` event then).
@@ -128,6 +130,8 @@ pub enum Event {
 	Detail(Box<CommitDetail>),
 	/// A range's detail.
 	Range(Box<RangeDetail>),
+	/// A review source's files ([`Job::Review`]).
+	Review(Box<ReviewDetail>),
 	/// Lines of a streaming diff's sides that completed since the last
 	/// update; the last one before [`Event::Diff`] is `done`.
 	DiffStream(Box<Update>),

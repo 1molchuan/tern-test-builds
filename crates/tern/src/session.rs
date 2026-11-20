@@ -1283,6 +1283,9 @@ pub struct Session {
 	pub pulls:             crate::pulls::Pulls,
 	/// The Files pane's roots, engines and history ([`crate::filetree`]).
 	pub files:             crate::filetree::Files,
+	/// Reviews' comments and reviewed files per repository
+	/// ([`crate::reviews`]).
+	pub reviews:           crate::reviews::Reviews,
 	/// The repositories git blocks and the Files pane's git tabs show
 	/// ([`git`]).
 	pub repos:             stencil_git::repos::Repos,
@@ -1498,6 +1501,11 @@ impl Session {
 			git: crate::gitinfo::GitInfo::default(),
 			pulls: crate::pulls::Pulls::default(),
 			files: crate::filetree::Files::new(ephemeral),
+			reviews: crate::reviews::Reviews::new(if ephemeral {
+				None
+			} else {
+				crate::settings::config_dir().map(|dir| dir.join("reviews"))
+			}),
 			repos,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			agents: crate::agents::Agents::default(),
@@ -1818,14 +1826,27 @@ impl Session {
 
 	/// Tells the pull request reader ([`crate::pulls`]) which branches the
 	/// omp chats on screen work on: those of the active tab's visible panes
-	/// on this machine showing an omp surface in a known checkout.
+	/// on this machine showing an omp surface in a known checkout; and the
+	/// branch a visible review's repository on this machine is on (its
+	/// root), which it can review as that pull request.
 	pub fn watch_pulls(&mut self) {
 		let keys = self
 			.tab()
 			.map_or_default(Tab::visible)
 			.into_iter()
 			.filter_map(|id| {
-				let pane = self.pane(id).filter(|p| p.shows_omp())?;
+				let pane = self.pane(id)?;
+				if let Some(block) = pane.git().filter(|g| g.review) {
+					if hosts::host_of(id) != hosts::LOCAL {
+						return None;
+					}
+					let root = stencil_git::repos::Place::local(block.root.clone());
+					let branch = self.repos.get(&root)?.snap.head.branch()?.to_owned();
+					return Some((block.root.clone(), branch));
+				}
+				if !pane.shows_omp() {
+					return None;
+				}
 				let branch = self.checkout(pane)?.summary.branch.clone()?;
 				Some((pane.cwd.clone(), branch))
 			})

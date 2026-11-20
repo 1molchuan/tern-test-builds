@@ -1,0 +1,334 @@
+//! A review's comments on lines (`git::review`): the composer, and what the
+//! comments' buttons and the comment key do.
+//!
+//! A comment is on lines of one side of the open file's diff ([`Target`]):
+//! the picked lines, else the line its row's comment button (`.kd-ca`, on
+//! hover) or the line cursor is on (C, the picked-lines bar's Comment).
+//! The composer floats over the rows' foot (`.kd-cmt`, in place of the
+//! picked-lines bar) while the rows of its lines show it (`.cm`); ⌘↩
+//! (Ctrl+Enter) saves, Esc cancels, and Ask agent sends what it says as a
+//! question about the lines instead ([`ask_about`]). Comments show under
+//! their lines as rows of their own (`body`'s `Vis::Note` rows), each with
+//! Ask agent, Edit and Delete.
+//! They belong to what the review reads in the repository
+//! ([`crate::reviews`]): every review of the same shows them, after
+//! restarts too.
+
+use std::path::Path;
+
+use stencil_git::{model::Scope, repo::OpenMode};
+use stencil_kit::{KeyHandled, SubmitPolicy, TextArea, TextAreaHandle};
+use stencil_tern_icons::Icon;
+use stencil_ui::{Component, Key, NodeId, ui};
+
+use super::{DiffSnippet, body, nodes, surface, surface_mut};
+use crate::{
+	reviews::{self, Comment, Notes},
+	session::hosts::HostId,
+	view::{
+		Tern,
+		file::send::{fence, shown},
+		git::{self, fmt},
+		keymap,
+	},
+};
+
+/// The lines a comment is on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+	/// Their side.
+	pub side:  reviews::Side,
+	/// The first (1-based).
+	pub start: u32,
+	/// The last.
+	pub end:   u32,
+	/// The last one's text.
+	pub quote: String,
+}
+
+/// The comment being written in a review, its composer mounted.
+pub struct Draft {
+	/// The file and side of the diff it is on.
+	owner:   (String, Scope),
+	/// Its lines.
+	target:  Target,
+	/// The comment it rewrites (`None`: a new one).
+	editing: Option<u64>,
+	/// `.kd-cbox`.
+	root:    NodeId,
+	/// Its field.
+	field:   TextAreaHandle,
+}
+
+/// The file and side review `id`'s diff shows (none for a whole file or
+/// history).
+fn owner(app: &Tern, id: u64) -> Option<(String, Scope)> {
+	super::open(app, id)
+		.filter(|o| o.mode == OpenMode::Diff)
+		.map(|o| (o.request.path.clone(), o.request.scope.clone()))
+}
+
+/// Review `id`'s repository's comments, once read.
+fn notes(app: &Tern, id: u64) -> Option<&Notes> {
+	let root = git::root(app, id)?;
+	app.session.reviews.get(&root)
+}
+
+/// C, the picked-lines bar's Comment: writes a comment in review `id` on
+/// the picked lines, else on the line cursor's line.
+pub fn comment(app: &mut Tern, id: u64) {
+	if let Some(target) = body::comment_target(app, id, None) {
+		open(app, id, target, None);
+	}
+}
+
+/// A line's comment button in review `id`, on visual row `idx` (`old`: a
+/// split row's old half).
+pub(super) fn on_row(app: &mut Tern, id: u64, idx: usize, old: bool) {
+	if let Some(target) = body::comment_target(app, id, Some((idx, old))) {
+		open(app, id, target, None);
+	}
+}
+
+/// Edit, on comment `comment`'s header in review `id`.
+pub(super) fn edit(app: &mut Tern, id: u64, comment: u64) {
+	let Some(c) = notes(app, id).and_then(|n| n.comment(comment)).cloned() else {
+		return;
+	};
+	let (start, end) = surface(app, id)
+		.and_then(|d| d.body.note_lines(comment))
+		.unwrap_or((c.start, c.end));
+	let target = Target { side: c.side, start, end, quote: c.quote };
+	open(app, id, target, Some((comment, c.text)));
+}
+
+/// Delete, on comment `comment`'s header in review `id` (a composer
+/// editing it closes).
+pub(super) fn delete(app: &mut Tern, id: u64, comment: u64) {
+	let Some(root) = git::root(app, id) else {
+		return;
+	};
+	if !app.session.reviews.change(&root, |n| n.remove(comment)) {
+		return;
+	}
+	let editing = surface(app, id)
+		.and_then(|d| d.draft.as_ref())
+		.is_some_and(|d| d.editing == Some(comment));
+	if editing {
+		close(app, id);
+		super::focus(app, id);
+	}
+	app.render();
+}
+
+/// The lines of review `id`'s comment being written.
+pub(super) fn draft_lines(app: &Tern, id: u64) -> Option<(reviews::Side, u32, u32)> {
+	let d = surface(app, id)?.draft.as_ref()?;
+	Some((d.target.side, d.target.start, d.target.end))
+}
+
+/// Whether a comment is being written in block `id`.
+pub(super) fn drafting(app: &Tern, id: u64) -> bool {
+	surface(app, id).is_some_and(|d| d.draft.is_some())
+}
+
+/// Closes block `id`'s composer once its file no longer shows.
+pub(super) fn sync(app: &mut Tern, id: u64) {
+	let owner = owner(app, id);
+	let gone = surface(app, id)
+		.and_then(|d| d.draft.as_ref())
+		.is_some_and(|d| Some(&d.owner) != owner.as_ref());
+	if gone {
+		close(app, id);
+	}
+}
+
+/// Opens review `id`'s composer on `target`, rewriting `editing` (its id
+/// and text) when given; it takes the keys.
+fn open(app: &mut Tern, id: u64, target: Target, editing: Option<(u64, String)>) {
+	close(app, id);
+	let (Some(owner), Some(n)) = (owner(app, id), nodes(app, id)) else {
+		return;
+	};
+	let lines = Comment::lines_label(target.start, target.end);
+	let (title, action) = match editing {
+		Some(_) => (format!("Edit comment · {lines}"), "Save"),
+		None => (format!("Comment · {lines}"), "Comment"),
+	};
+	let file = fmt::split_path(&owner.0).1.to_owned();
+	let ui = &mut app.ui;
+	let r = ui!(ui, n.cmt =>
+		<div class="kd-cbox" role="dialog" aria-label={title.clone()}>
+			<div class="kd-ch">
+				<i:message/>
+				<span class="kd-cl">{title}</span>
+				<span class="kd-cf">{file}</span>
+			</div>
+			<div ref=field class="kd-cfield"/>
+			<div class="kd-cr">
+				<span class="kd-ck">{format!("{} to {}", keymap::chord_label("cmd+enter"), action.to_lowercase())}</span>
+				<span class="grow"/>
+				<button class="btn sm quiet" on:click={move |app: &mut Tern, _| cancel(app, id)}>"Cancel"</button>
+				<button class="btn sm quiet kd-ask" title="Send the lines and what you wrote to an agent in this repository"
+					on:click={move |app: &mut Tern, _| ask(app, id)}><i:sparkle/>"Ask agent"</button>
+				<button class="btn sm accent kd-save" on:click={move |app: &mut Tern, _| submit(app, id)}>{action}</button>
+			</div>
+		</div>
+	);
+	let (editing, text) = editing.map_or((None, String::new()), |(c, text)| (Some(c), text));
+	let field = TextArea::default()
+		.value(text)
+		.placeholder("Leave a comment, or ask an agent about these lines…")
+		.label("Comment")
+		.min_rows(3)
+		.max_rows(12)
+		.submit_policy(SubmitPolicy::PrimaryEnter)
+		.on_submit(move |app: &mut Tern, _| submit(app, id))
+		.on_key(move |app: &mut Tern, ev| {
+			if ev.key == Some(Key::Escape) {
+				cancel(app, id);
+				KeyHandled::Handled
+			} else {
+				KeyHandled::Continue
+			}
+		})
+		.mount(&mut app.ui, r.field);
+	if let Some(diff) = surface_mut(app, id) {
+		diff.draft = Some(Draft { owner, target, editing, root: r.root, field });
+	}
+	field.focus(&mut app.ui);
+	app.render();
+}
+
+/// Saves review `id`'s comment being written (an empty one stays open).
+fn submit(app: &mut Tern, id: u64) {
+	let Some(d) = surface(app, id).and_then(|d| d.draft.as_ref()) else {
+		return;
+	};
+	let value = d.field.value(&app.ui);
+	let text = value.trim();
+	if text.is_empty() {
+		return;
+	}
+	let (path, target, editing) = (d.owner.0.clone(), d.target.clone(), d.editing);
+	let Some(root) = git::root(app, id) else {
+		return;
+	};
+	let source = git::review::notes_source(app, id);
+	let at = fmt::now();
+	app.session.reviews.change(&root, |n| match editing {
+		Some(comment) => n.edit(comment, text, at),
+		None => {
+			let Target { side, start, end, quote } = target;
+			let text = text.to_owned();
+			n.add(Comment { id: 0, source, path, side, start, end, quote, text, at });
+			true
+		},
+	});
+	// The picked lines are commented on.
+	if editing.is_none() {
+		git::with_repo(app, id, |repo, _| repo.clear_rows());
+	}
+	close(app, id);
+	super::focus(app, id);
+	app.render();
+}
+
+/// Ask agent, in review `id`'s composer: sends what it says (nothing
+/// without text) as a question about its lines ([`ask_about`]) instead of
+/// saving it.
+fn ask(app: &mut Tern, id: u64) {
+	let Some(d) = surface(app, id).and_then(|d| d.draft.as_ref()) else {
+		return;
+	};
+	let question = d.field.value(&app.ui);
+	if question.trim().is_empty() {
+		return;
+	}
+	let (target, picked) = (d.target.clone(), d.editing.is_none());
+	close(app, id);
+	if picked {
+		git::with_repo(app, id, |repo, _| repo.clear_rows());
+	}
+	ask_about(app, id, &target, &question);
+}
+
+/// Ask agent, on comment `comment`'s header in review `id`: what it says,
+/// as a question about its lines ([`ask_about`]).
+pub(super) fn ask_comment(app: &mut Tern, id: u64, comment: u64) {
+	let Some(c) = notes(app, id).and_then(|n| n.comment(comment)).cloned() else {
+		return;
+	};
+	let (start, end) = surface(app, id)
+		.and_then(|d| d.body.note_lines(comment))
+		.unwrap_or((c.start, c.end));
+	let target = Target { side: c.side, start, end, quote: c.quote };
+	ask_about(app, id, &target, &c.text);
+}
+
+/// Sends `question` about `target`'s lines of review `id`'s open file to
+/// an agent in its repository (`git::review::ask_agent`), with the hunks
+/// holding the lines ([`super::hunk_snippet`]).
+fn ask_about(app: &mut Tern, id: u64, target: &Target, question: &str) {
+	let (Some(open), Some(root)) = (super::open(app, id), git::root(app, id)) else {
+		return;
+	};
+	let file = root.root.join(&open.request.path);
+	let snippet = super::hunk_snippet(app, id, target.side, target.start, target.end);
+	let (question, target, host) = (question.trim().to_owned(), target.clone(), root.host);
+	tracing::debug!(id, path = %file.display(), start = target.start, end = target.end, "lines asked about");
+	git::review::ask_agent(app, id, move |cwd| {
+		question_prompt(&question, &target, &file, snippet.as_ref(), host, cwd)
+	});
+}
+
+/// The prompt asking an agent working in `cwd` on `host` (the repository's)
+/// `question` about `target`'s lines of `file`: the question, then the
+/// lines, and the hunks holding them as a patch ([`DiffSnippet::prompt`]),
+/// else the last line's text.
+fn question_prompt(
+	question: &str,
+	target: &Target,
+	file: &Path,
+	snippet: Option<&DiffSnippet>,
+	host: HostId,
+	cwd: &Path,
+) -> String {
+	let side = match target.side {
+		reviews::Side::Old => "old",
+		reviews::Side::New => "new",
+	};
+	let lines = if target.start == target.end {
+		format!("{side} line {}", target.end)
+	} else {
+		format!("{side} lines {}-{}", target.start, target.end)
+	};
+	match snippet {
+		Some(snippet) => {
+			format!("{question}\n\nAbout {lines} of this change:\n{}", snippet.prompt(host, cwd))
+		},
+		None => {
+			let path = shown(file, host, host, cwd);
+			let fence = fence(&target.quote);
+			format!(
+				"{question}\n\nAbout {} ({lines}):\n{fence}\n{}\n{fence}\n",
+				path.display(),
+				target.quote
+			)
+		},
+	}
+}
+
+/// Closes review `id`'s composer unsaved, the keys back on the rows.
+fn cancel(app: &mut Tern, id: u64) {
+	close(app, id);
+	super::focus(app, id);
+	app.render();
+}
+
+/// Unmounts block `id`'s composer.
+fn close(app: &mut Tern, id: u64) {
+	if let Some(d) = surface_mut(app, id).and_then(|d| d.draft.take()) {
+		app.ui.remove(d.root);
+	}
+}

@@ -15,6 +15,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use stencil_git::{
+	model::ReviewSource,
 	notes::Level,
 	repos::{Place, Polled, Repos},
 	settings::GitSettings,
@@ -33,10 +34,15 @@ pub struct GitBlock {
 	/// Roots shown before, newest last.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub back:   Vec<PathBuf>,
-	/// A review of the working tree's changes (`view::git::review`): one
-	/// side's diffs and files, no graph, toolbar or composer.
+	/// A review (`view::git::review`): the working tree's changes or what
+	/// [`Self::source`] holds, diffs and files, no graph, toolbar or
+	/// composer.
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub review: bool,
+	/// What a review reads instead of the working tree: a branch against
+	/// its base, a pull request's, a commit or a range of them.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub source: Option<ReviewSource>,
 }
 
 impl GitBlock {
@@ -134,16 +140,17 @@ impl super::Session {
 		let focus = self.focus_id();
 		let id = self.id_on(root.host);
 		tracing::debug!(id, host = root.host, path = %root.root.display(), "git block opened");
-		let block = GitBlock { root: root.root, back: Vec::new(), review: false };
+		let block = GitBlock { root: root.root, back: Vec::new(), review: false, source: None };
 		self.push_pane(Pane::git_block(id, block));
 		self.put(focus, id, how);
 		id
 	}
 
-	/// Opens a review of the working tree at `root` (the Branch widget's
-	/// click, palette › Review changes) as the active tab's glimpse, over
-	/// the focused pane, and focuses it. Returns its id.
-	pub fn review_git(&mut self, root: Place) -> u64 {
+	/// Opens a review of the repository at `root` (the Branch widget's
+	/// click, palette › Review changes: its working tree; a commit menu's
+	/// Review: `source`) as the active tab's glimpse, over the focused
+	/// pane, and focuses it. Returns its id.
+	pub fn review_git(&mut self, root: Place, source: Option<ReviewSource>) -> u64 {
 		use super::file::Where;
 
 		if self.current_host() != root.host {
@@ -152,11 +159,24 @@ impl super::Session {
 		let focus = self.focus_id();
 		let id = self.id_on(root.host);
 		tracing::debug!(id, host = root.host, path = %root.root.display(), "git review opened");
-		let block = GitBlock { root: root.root, back: Vec::new(), review: true };
+		let block = GitBlock { root: root.root, back: Vec::new(), review: true, source };
 		self.push_pane(Pane::git_block(id, block));
 		self.put(focus, id, Where::Glimpse);
 		self.focus(id);
 		id
+	}
+
+	/// Has review `id` read `source` (`None`: the working tree).
+	pub fn set_review_source(&mut self, id: u64, source: Option<ReviewSource>) {
+		let Some(block) = self.pane_mut(id).and_then(Pane::git_mut) else {
+			return;
+		};
+		if block.source == source {
+			return;
+		}
+		tracing::debug!(id, ?source, "review source changed");
+		block.source = source;
+		self.touch();
 	}
 
 	/// Takes git block `id` to the repository at `root`, remembering where

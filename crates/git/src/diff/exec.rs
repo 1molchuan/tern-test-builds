@@ -128,6 +128,7 @@ pub fn diff(repo: &Repo, req: &DiffRequest) -> Result<DiffDoc, GitError> {
 			Scope::Unstaged => (String::from("index"), String::from("worktree")),
 			Scope::Commit(id) => (String::from("parent"), short(id).to_owned()),
 			Scope::Range { newest, .. } => (String::from("base"), short(newest).to_owned()),
+			Scope::Compare { base, tip } => (short(base).to_owned(), short(tip).to_owned()),
 		};
 		return Ok(DiffDoc {
 			request: req.clone(),
@@ -158,6 +159,11 @@ pub fn diff(repo: &Repo, req: &DiffRequest) -> Result<DiffDoc, GitError> {
 			let mut args: Vec<&str> = with(&["-M"]);
 			args.extend([base.as_str(), newest.as_str()]);
 			(git_diff(repo, &args, &paths)?, old_label, short(newest).to_owned())
+		},
+		Scope::Compare { base, tip } => {
+			let mut args: Vec<&str> = with(&["-M"]);
+			args.extend([base.as_str(), tip.as_str()]);
+			(git_diff(repo, &args, &paths)?, short(base).to_owned(), short(tip).to_owned())
 		},
 		Scope::Staged => (
 			git_diff(repo, &with(&["-M", "--cached"]), &paths)?,
@@ -248,6 +254,7 @@ pub fn whole(repo: &Repo, req: &DiffRequest) -> Result<FileDoc, GitError> {
 		Scope::Staged => Rev::Index,
 		Scope::Commit(id) => Rev::Commit(id.clone()),
 		Scope::Range { newest, .. } => Rev::Commit(newest.clone()),
+		Scope::Compare { tip, .. } => Rev::Commit(tip.clone()),
 	};
 	let mut doc = file(repo, &req.path, &rev)?;
 	if !doc.binary {
@@ -283,6 +290,7 @@ pub fn bases(repo: &Repo, req: &DiffRequest) -> Result<FileBases, GitError> {
 		Scope::Staged => old_side(Some(String::from("HEAD"))),
 		Scope::Commit(id) => old_side(first_parent(repo, id)?),
 		Scope::Range { oldest, .. } => old_side(first_parent(repo, oldest)?),
+		Scope::Compare { base, .. } => old_side(Some(base.clone())),
 	})
 }
 

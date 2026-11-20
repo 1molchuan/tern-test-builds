@@ -120,21 +120,30 @@ pub enum Vis {
 		/// New line.
 		new: u32,
 	},
+	/// A row of a note the viewer shows under a line (a review comment),
+	/// inserted by [`annotate`].
+	Note {
+		/// The note's index among the viewer's notes.
+		note: usize,
+		/// Which of the note's rows it is (0 first).
+		line: u32,
+	},
 }
 
 impl Vis {
-	/// The diff row this visual row shows (none for file lines, gaps and
-	/// revealed context).
+	/// The diff row this visual row shows (none for file lines, gaps,
+	/// revealed context and notes).
 	pub const fn row(self) -> Option<usize> {
 		match self {
 			Self::Hunk { row, .. } | Self::Line { row, .. } | Self::Pair { row } => Some(row),
-			Self::File { .. } | Self::Gap { .. } | Self::Ctx { .. } => None,
+			Self::File { .. } | Self::Gap { .. } | Self::Ctx { .. } | Self::Note { .. } => None,
 		}
 	}
 
 	/// Resolve this visual row against aligned input data in layout order.
 	///
-	/// File, gap and revealed-context rows do not correspond to an input row.
+	/// File, gap, revealed-context and note rows do not correspond to an
+	/// input row.
 	pub fn data<'a, 'text>(self, rows: &'a [RowData<'text>]) -> Option<&'a RowData<'text>> {
 		self.row().and_then(|row| rows.get(row))
 	}
@@ -425,6 +434,51 @@ pub fn unfold(layout: &Layout, regions: &[Region], reveal: &Reveal, hunk_count: 
 	Layout { vis, first }
 }
 
+/// A note's rows to insert into a layout ([`annotate`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Insert {
+	/// The visual row the note goes under.
+	pub after: usize,
+	/// The note's index among the viewer's notes.
+	pub note:  usize,
+	/// Its rows (at least one shows).
+	pub rows:  u32,
+}
+
+/// `layout` with notes' rows ([`Vis::Note`]) under the visual rows
+/// `inserts` name (sorted by [`Insert::after`]; notes under one row keep
+/// their order), and `seg`, each visual row's wrap segment, with a 0 for
+/// each note row (left empty when `seg` is: no wrap). Seeks to diff rows
+/// move with their rows.
+pub fn annotate(layout: &Layout, seg: &[u32], inserts: &[Insert]) -> (Layout, Vec<u32>) {
+	let added: usize = inserts.iter().map(|i| i.rows.max(1) as usize).sum();
+	let mut vis = Vec::with_capacity(layout.vis.len() + added);
+	let mut segs = Vec::with_capacity(if seg.is_empty() { 0 } else { seg.len() + added });
+	let mut moved = Vec::with_capacity(layout.vis.len());
+	let mut next = inserts.iter().peekable();
+	for (at, &v) in layout.vis.iter().enumerate() {
+		moved.push(vis.len());
+		vis.push(v);
+		if let Some(&s) = seg.get(at) {
+			segs.push(s);
+		}
+		while let Some(insert) = next.next_if(|i| i.after <= at) {
+			for line in 0..insert.rows.max(1) {
+				vis.push(Vis::Note { note: insert.note, line });
+				if !seg.is_empty() {
+					segs.push(0);
+				}
+			}
+		}
+	}
+	let first = layout
+		.first
+		.iter()
+		.map(|&at| moved.get(at).copied().unwrap_or(0))
+		.collect();
+	(Layout { vis, first }, segs)
+}
+
 /// Word wrap of `layout` on a fixed-width grid.
 ///
 /// Every visual row repeats once per `cols`-character segment of its text
@@ -511,5 +565,35 @@ mod tests {
 			Vis::Hunk { row: 0, hunk: 0 },
 		]);
 		assert_eq!(layout.first, [3]);
+	}
+
+	#[test]
+	fn notes_go_under_their_rows_and_shift_seeks() {
+		let rows = [
+			Row { kind: Kind::Hunk, old: false, new: false },
+			Row { kind: Kind::Context, old: true, new: true },
+			Row { kind: Kind::Context, old: true, new: true },
+		];
+		let base = split(&rows);
+		let inserts =
+			[Insert { after: 1, note: 0, rows: 2 }, Insert { after: 1, note: 1, rows: 1 }, Insert {
+				after: 2,
+				note:  2,
+				rows:  0,
+			}];
+		let (layout, seg) = annotate(&base, &[0, 0, 1], &inserts);
+		assert_eq!(layout.vis, [
+			Vis::Hunk { row: 0, hunk: 0 },
+			Vis::Pair { row: 1 },
+			Vis::Note { note: 0, line: 0 },
+			Vis::Note { note: 0, line: 1 },
+			Vis::Note { note: 1, line: 0 },
+			Vis::Pair { row: 2 },
+			Vis::Note { note: 2, line: 0 },
+		]);
+		assert_eq!(seg, [0, 0, 0, 0, 0, 1, 0]);
+		assert_eq!(layout.first, [0, 1, 5]);
+		let (_, seg) = annotate(&base, &[], &inserts);
+		assert!(seg.is_empty(), "no wrap stays unwrapped");
 	}
 }

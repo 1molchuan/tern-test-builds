@@ -36,6 +36,8 @@ sha2.workspace = true
 stencil-sys.workspace = true
 ureq.workspace = true
 tokio.workspace = true
+# The working tree's change stamps (`read`), kept by reviews across runs.
+xxhash-rust.workspace = true
 
 [lints]
 workspace = true

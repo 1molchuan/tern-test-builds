@@ -209,7 +209,8 @@ impl std::fmt::Debug for Blob {
 /// The revision a side of a change under `scope` is stored at.
 ///
 /// Returns git's `<rev>:<path>` revision (`None`: the worktree). The old side
-/// of a commit or range is its first parent (`<id>^`), the index is `:0`.
+/// of a commit or range is its first parent (`<id>^`), a comparison's its
+/// base, the index is `:0`.
 /// Viewers read a side's sibling files (a 3D model's textures) from the same
 /// place.
 pub fn side_rev(scope: &Scope, new: bool) -> Option<String> {
@@ -218,6 +219,8 @@ pub fn side_rev(scope: &Scope, new: bool) -> Option<String> {
 		(Scope::Commit(id), true) => id.clone(),
 		(Scope::Range { oldest, .. }, false) => format!("{oldest}^"),
 		(Scope::Range { newest, .. }, true) => newest.clone(),
+		(Scope::Compare { base, .. }, false) => base.clone(),
+		(Scope::Compare { tip, .. }, true) => tip.clone(),
 		(Scope::Staged, false) => String::from("HEAD"),
 		(Scope::Staged, true) | (Scope::Unstaged, false) => String::from(":0"),
 		(Scope::Unstaged, true) => return None,
@@ -255,6 +258,7 @@ pub fn sources(repo: &Repo, req: &DiffRequest) -> Result<(Source, Source), GitEr
 			let base = first_parent(repo, oldest)?.unwrap_or_else(|| EMPTY_TREE.to_owned());
 			(tree(&base), Source::Blob(format!("{newest}:{}", req.path)))
 		},
+		Scope::Compare { base, tip } => (tree(base), Source::Blob(format!("{tip}:{}", req.path))),
 		Scope::Staged => {
 			(Source::Blob(format!("HEAD:{old_path}")), Source::Blob(format!(":0:{}", req.path)))
 		},

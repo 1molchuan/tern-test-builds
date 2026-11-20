@@ -22,6 +22,9 @@
 //!   picked-lines bar; [`sheets`]: its View and changed-files sheets.
 //! - [`snippet`]: the selected or picked lines as a patch of just them, for
 //!   Send Selection to Agent ([`crate::view::file::send`]).
+//! - [`comments`]: a review's comments on lines: the composer, and what the
+//!   comments' buttons and the comment key do (the rows under the lines are
+//!   [`body`]'s).
 //!
 //! Every part keeps a key of what it last rendered and rebuilds only when
 //! it changes, so [`sync`] is cheap on unrelated renders. The text size is
@@ -29,6 +32,7 @@
 //! read alike.
 
 mod body;
+mod comments;
 mod head;
 mod history;
 pub mod media;
@@ -49,6 +53,7 @@ pub use self::{
 		Land, Step, cursor_hunk, decided, expand_context, land, landing, move_cursor,
 		toggle_all_context,
 	},
+	comments::comment,
 	head::{cycle_whitespace, hunk, step_file, toggle_wrap},
 	sheets::{files_sheet, view_sheet},
 	snippet::DiffSnippet,
@@ -93,6 +98,8 @@ struct Nodes {
 	mini:   NodeId,
 	/// `.kd-foot`: the picked-lines bar host.
 	foot:   NodeId,
+	/// `.kd-cmt`: the comment composer's host.
+	cmt:    NodeId,
 	/// `.kp-hpin`: the phone's pinned hunk bar.
 	pin:    NodeId,
 }
@@ -118,6 +125,8 @@ pub struct Diff {
 	pinch:   Option<f32>,
 	/// The phone's control row, pinned hunk bar and thumb bar.
 	phone:   phone::Phone,
+	/// The comment being written (a review's).
+	draft:   Option<comments::Draft>,
 }
 
 /// A step of the diff text size (⌘+ / ⌘- / ⌘0).
@@ -188,6 +197,7 @@ pub fn mount(app: &mut Tern, id: u64) {
 					on:pointerleave={move |app: &mut Tern, _| minimap::leave(app, id)}/>
 			</div>
 			<div ref=foot class="kd-foot"/>
+			<div ref=cmt class="kd-cmt"/>
 		</div>
 	);
 	let find = stencil_code::find::FindBar::mount(
@@ -227,6 +237,7 @@ pub fn mount(app: &mut Tern, id: u64) {
 		state:  r.state,
 		mini:   r.mini,
 		foot:   r.foot,
+		cmt:    r.cmt,
 		pin:    r.pin,
 	};
 	if let Some(diff) = surface_mut(app, id) {
@@ -358,6 +369,7 @@ pub fn sync(app: &mut Tern, id: u64) {
 		return;
 	};
 	let (was, root) = (diff.open, diff.n.root);
+	comments::sync(app, id);
 	if open(app, id).is_none() {
 		if was {
 			if let Some(diff) = surface_mut(app, id) {
@@ -460,8 +472,7 @@ pub fn picked_text(app: &Tern, id: u64) -> String {
 /// covers, on the sides it covers, else its picked rows; `None` without
 /// either, or while no diff shows.
 pub fn snippet(app: &Tern, id: u64) -> Option<DiffSnippet> {
-	let repo = super::repo(app, id)?;
-	let open = repo.open.as_ref()?;
+	let open = open(app, id)?;
 	let diff = surface(app, id)?;
 	let doc = diff.body.doc_ref().filter(|_| diff.open)?;
 	let mut picked = body::selected(app, id);
@@ -469,7 +480,33 @@ pub fn snippet(app: &Tern, id: u64) -> Option<DiffSnippet> {
 		let both = snippet::Picked { old: true, new: true };
 		picked = open.rows.iter().map(|&row| (row, both)).collect();
 	}
-	let runs = snippet::runs(doc, &picked);
+	snippet_of(app, id, &picked)
+}
+
+/// The hunks of block `id`'s diff holding any of lines `start..=end` on
+/// `side`, whole, for an agent asked about those lines; `None` for lines
+/// outside the hunks, or while no diff shows.
+pub(super) fn hunk_snippet(
+	app: &Tern,
+	id: u64,
+	side: crate::reviews::Side,
+	start: u32,
+	end: u32,
+) -> Option<DiffSnippet> {
+	snippet_of(app, id, &body::hunk_rows(app, id, side, start, end))
+}
+
+/// Rows `picked` of block `id`'s diff as a [`DiffSnippet`]; `None` for
+/// none, or while no diff shows.
+fn snippet_of(
+	app: &Tern,
+	id: u64,
+	picked: &std::collections::BTreeMap<usize, snippet::Picked>,
+) -> Option<DiffSnippet> {
+	let repo = super::repo(app, id)?;
+	let diff = surface(app, id)?;
+	let doc = diff.body.doc_ref().filter(|_| diff.open)?;
+	let runs = snippet::runs(doc, picked);
 	if runs.is_empty() {
 		return None;
 	}

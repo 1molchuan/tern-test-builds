@@ -48,6 +48,35 @@ identity, SSH and signing, git notifications, an external editor and the
 git executable. Its Repository, Git-flow, Large file storage and Sparse
 checkout sections apply to the repository in focus.
 
+## Reviewing
+
+**Review changes** reads your changes file after file: the working tree's,
+unstaged or staged, or, picked at the top of its sheet, the checked-out
+branch since it left the default branch (as a pull request shows it), the
+branch's pull request when `gh` knows one, or a recent commit. **Review
+commit** in a commit's menu in a git block reviews that commit, or every
+commit selected with it as one change; **Review branch** in a branch's menu
+reviews that branch.
+
+- **Comments**: pick lines in the gutter (click, ⇧-click or drag) and
+  press c, or **Comment** in the bar over the picked lines; or hover a
+  line and click its **+**. Write the comment and press ⌘↩ (Ctrl+Enter).
+  It shows under its lines, with Edit and Delete, and follows its line
+  when lines above it change. A comment whose line is gone says
+  **Outdated**.
+- **Ask an agent**: **Ask agent** in the comment box sends what you wrote
+  as a question about the lines, with the file, the line numbers and the
+  change around them, to the agent working in the repository (one is
+  started in it when there is none) and focuses it; a comment's own
+  **Ask agent** asks about it. **Send comments to agent** in the list asks
+  the agent to address every comment as one review.
+- **Reviewed files**: v, or the check before a file in the list, marks the
+  file reviewed. The list shows how many files are reviewed; a file whose
+  changes change again is no longer marked.
+
+Comments and reviewed files belong to what you review (a branch's stay as it
+gains commits) and stay with the repository after Tern restarts.
+
 ## AI help
 
 Git blocks can ask an AI model for help. It runs through

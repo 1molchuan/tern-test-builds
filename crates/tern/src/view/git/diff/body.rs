@@ -29,7 +29,13 @@
 //! review asks ([`land`], [`Land`]) once its diff shows; the cursor stays on
 //! its row while the same file and side reload, and goes with them.
 
-use std::{collections::BTreeMap, rc::Rc, sync::Arc, time::Duration};
+use std::{
+	collections::{BTreeMap, BTreeSet},
+	hash::{Hash, Hasher},
+	rc::Rc,
+	sync::Arc,
+	time::Duration,
+};
 
 use stencil_diff::layout::{self, Expand, Layout, Region, Reveal, STEP, Side, Vis};
 use stencil_git::{
@@ -44,11 +50,19 @@ use stencil_ui::{
 	ui,
 };
 
-use super::{font, minimap, model, nodes, snippet::Picked, split, surface, surface_mut};
-use crate::view::{
-	Tern,
-	git::{self, Origin, dialog, editor, fmt, menus, patch_view},
-	touch::{self, Haptic},
+use super::{
+	comments::{self, Target},
+	font, minimap, model, nodes,
+	snippet::Picked,
+	split, surface, surface_mut,
+};
+use crate::{
+	reviews::{self, Comment},
+	view::{
+		Tern,
+		git::{self, Origin, dialog, editor, fmt, menus, patch_view},
+		touch::{self, Haptic},
+	},
 };
 
 /// Glyph advance of the mono font per px of font size.
@@ -131,6 +145,11 @@ struct BodyKey {
 	wrap:   Option<u32>,
 	/// The unchanged lines revealed around the hunks.
 	reveal: Reveal,
+	/// A review's rows: each line offers a comment.
+	review: bool,
+	/// The comments under the lines (a fingerprint) and the scroller width
+	/// (px) their text wraps to; `None` without any.
+	notes:  Option<(u64, u32)>,
 }
 
 /// Per-row state a built row reflects.
@@ -146,6 +165,8 @@ struct SlotKey {
 	hunk:   bool,
 	/// The line cursor is on it.
 	cursor: bool,
+	/// It shows a line the comment being written is on.
+	draft:  bool,
 }
 
 /// The file and side a diff shows (`DiffRequest`'s path and scope): what a
@@ -253,6 +274,24 @@ pub struct Body {
 	cursor:  Option<Cursor>,
 	/// Where the cursor lands once this file's diff shows.
 	land:    Option<(Owner, Land)>,
+	/// The comments under the lines ([`Vis::Note`] rows), by note index.
+	notes:   Vec<NoteRow>,
+}
+
+/// A review's comment shown under its lines ([`Vis::Note`] rows): its
+/// header row, then a row per line of its text.
+#[derive(Clone, Debug)]
+struct NoteRow {
+	/// Its id ([`Comment::id`]).
+	id:       u64,
+	/// The lines it is on now ([`Comment::locate`]).
+	lines:    (u32, u32),
+	/// Its text, wrapped to the rows.
+	text:     Vec<String>,
+	/// When it was written (Unix seconds).
+	at:       i64,
+	/// Its line reads otherwise now and was not found nearby.
+	outdated: bool,
 }
 
 /// Expanded context: the lines revealed around one file's hunks.
@@ -278,6 +317,11 @@ impl Body {
 	/// The diff shown.
 	pub fn doc_ref(&self) -> Option<&DiffDoc> {
 		self.doc.as_deref()
+	}
+
+	/// The lines comment `id` shows on, while it shows.
+	pub(super) fn note_lines(&self, id: u64) -> Option<(u32, u32)> {
+		self.notes.iter().find(|n| n.id == id).map(|n| n.lines)
 	}
 }
 
@@ -514,6 +558,8 @@ pub fn sync(app: &mut Tern, id: u64) {
 		return;
 	};
 	let reveal = surface(app, id).map_or_default(|d| d.body.fold.reveal.clone());
+	let review = git::review::is(app, id);
+	let notes = notes_key(app, id, &show, n.scroll);
 	let key = BodyKey {
 		show: show.key(),
 		split: super::splits(app) && matches!(show, Show::Diff(_)),
@@ -523,7 +569,9 @@ pub fn sync(app: &mut Tern, id: u64) {
 				Scope::Staged | Scope::Unstaged => open.doc.as_ref().is_none_or(|d| d.patchable),
 				// Selection only, for Send Selection to Agent and Copy: the
 				// phone's thumb bar offers neither.
-				Scope::Commit(_) | Scope::Range { .. } => !crate::view::phone::on(app),
+				Scope::Commit(_) | Scope::Range { .. } | Scope::Compare { .. } => {
+					!crate::view::phone::on(app)
+				},
 			},
 		query: open.search.as_ref().map_or_default(|s| s.query.clone()),
 		wrap: (super::wraps(app) && matches!(show, Show::Diff(_))).then(|| {
@@ -531,6 +579,8 @@ pub fn sync(app: &mut Tern, id: u64) {
 			wrap_width([s.w, s.h])
 		}),
 		reveal,
+		review,
+		notes,
 	};
 	let Some(diff) = surface(app, id) else {
 		return;
@@ -563,6 +613,38 @@ pub fn sync(app: &mut Tern, id: u64) {
 	land_now(app, id);
 	fill(app, id);
 	minimap::marks(app, id);
+}
+
+/// The comments on review `id`'s open file in what it reads, oldest first
+/// (none in other blocks).
+fn comments_on(app: &Tern, id: u64) -> Vec<Comment> {
+	let Some(open) = super::open(app, id) else {
+		return Vec::new();
+	};
+	if !git::review::is(app, id) {
+		return Vec::new();
+	}
+	let source = git::review::notes_source(app, id);
+	git::root(app, id)
+		.and_then(|root| app.session.reviews.get(&root))
+		.map_or_default(|notes| notes.on(&source, &open.request.path).cloned().collect())
+}
+
+/// What review `id`'s comments make of its rows ([`BodyKey::notes`]):
+/// their fingerprint and the width of `scroll`, which their text wraps
+/// to, while a diff shows and the file has any.
+fn notes_key(app: &Tern, id: u64, show: &Show, scroll: NodeId) -> Option<(u64, u32)> {
+	if !matches!(show, Show::Diff(_)) {
+		return None;
+	}
+	let comments = comments_on(app, id);
+	if comments.is_empty() {
+		return None;
+	}
+	let mut h = rustc_hash::FxHasher::default();
+	comments.hash(&mut h);
+	let s = app.ui.client_size(scroll);
+	Some((h.finish(), wrap_width([s.w, s.h])))
 }
 
 /// The file and side block `id` has open.
@@ -871,6 +953,11 @@ fn rebuild(app: &mut Tern, id: u64, show: &Show, key: BodyKey) {
 		Show::Diff(doc) if content_changed => whole_sides(app, id, doc),
 		_ => None,
 	};
+	let comments = if key.notes.is_some() {
+		comments_on(app, id)
+	} else {
+		Vec::new()
+	};
 	let Some((ui, diff)) = split(app, id) else {
 		return;
 	};
@@ -921,7 +1008,7 @@ fn rebuild(app: &mut Tern, id: u64, show: &Show, key: BodyKey) {
 			_ => {},
 		}
 	}
-	shape(b, show, &key);
+	shape(b, show, &key, &comments);
 	let rows = b.layout.len();
 	let digits = b.layout_digits();
 	let gw = (digits as f32).mul_add(b.cw, 14.0 * b.pad).round();
@@ -957,12 +1044,14 @@ const fn wrap_width(size: [f32; 2]) -> u32 {
 	size[0].max(0.0).round() as u32
 }
 
-/// Applies the unchanged lines around the hunks (folded or revealed) and
-/// word wrap to the layout of a diff or file (recomputed from the full
-/// layout, so turning wrap off restores it), and measures its longest line.
-fn shape(b: &mut Body, show: &Show, key: &BodyKey) {
+/// Applies the unchanged lines around the hunks (folded or revealed), word
+/// wrap and `comments` (rows under their lines) to the layout of a diff or
+/// file (recomputed from the full layout, so turning wrap off restores
+/// it), and measures its longest line.
+fn shape(b: &mut Body, show: &Show, key: &BodyKey, comments: &[Comment]) {
 	b.seg.clear();
 	b.cols = 0;
+	b.notes.clear();
 	let base = match show {
 		Show::Diff(doc) => {
 			let full = if key.split {
@@ -991,6 +1080,7 @@ fn shape(b: &mut Body, show: &Show, key: &BodyKey) {
 	};
 	let Some(width) = key.wrap else {
 		b.layout = base;
+		place_notes(b, comments, key);
 		return;
 	};
 	b.kx = 0.0;
@@ -1019,6 +1109,74 @@ fn shape(b: &mut Body, show: &Show, key: &BodyKey) {
 	b.layout = layout;
 	b.seg = seg;
 	b.cols = cols;
+	place_notes(b, comments, key);
+}
+
+/// Puts `comments` under their lines ([`Vis::Note`] rows, [`NoteRow`]):
+/// each under the last row showing a line up to the one it ends on now
+/// ([`Comment::locate`]; a folded gap holding it, when hidden), its text
+/// wrapped to `key`'s notes width.
+fn place_notes(b: &mut Body, comments: &[Comment], key: &BodyKey) {
+	let (Some(doc), Some((_, width))) = (b.doc.clone(), key.notes) else {
+		return;
+	};
+	let known = model::known_lines(&doc);
+	let sides = b.sides.clone();
+	let cols = note_cols(b, width, key.split);
+	let mut inserts = Vec::with_capacity(comments.len());
+	for c in comments {
+		let now = c.locate(|no| side_text(sides.as_ref(), &known, c.side, no));
+		let (start, end) = now.unwrap_or((c.start, c.end));
+		let after = b
+			.layout
+			.vis
+			.iter()
+			.rposition(|&v| model::side_line(&doc, v, c.side).is_some_and(|no| no <= end))
+			.unwrap_or(0);
+		let text = model::wrap_note(&c.text, cols);
+		let rows = u32::try_from(text.len() + 1).unwrap_or(u32::MAX);
+		inserts.push(layout::Insert { after, note: b.notes.len(), rows });
+		b.notes.push(NoteRow {
+			id: c.id,
+			lines: (start, end),
+			text,
+			at: c.at,
+			outdated: now.is_none(),
+		});
+	}
+	inserts.sort_by_key(|i| i.after);
+	(b.layout, b.seg) = layout::annotate(&b.layout, &b.seg, &inserts);
+}
+
+/// The text of line `no` on `side`: from the whole `sides` once they
+/// streamed in, else the diff's own lines (`known`, [`model::known_lines`]).
+fn side_text<'a>(
+	sides: Option<&'a [Lines; 2]>,
+	known: &[BTreeMap<u32, &'a str>; 2],
+	side: reviews::Side,
+	no: u32,
+) -> Option<&'a str> {
+	let new = usize::from(side == reviews::Side::New);
+	match sides {
+		Some(sides) => sides[new].get((no as usize).checked_sub(1)?),
+		None => known[new].get(&no).copied(),
+	}
+}
+
+/// Characters per row of a comment's text in rows `width` px wide: its
+/// card starts past the gutters and pads its text.
+#[expect(
+	clippy::cast_precision_loss,
+	clippy::cast_possible_truncation,
+	clippy::cast_sign_loss,
+	reason = "px widths and a clamped column count"
+)]
+fn note_cols(b: &Body, width: u32, split: bool) -> usize {
+	let gw = (b.layout_digits() as f32).mul_add(b.cw, 14.0 * b.pad);
+	let gutters = if split { gw } else { gw * 2.0 };
+	let left = 20.0f32.mul_add(b.pad, gutters);
+	let text = 40.0f32.mul_add(-b.pad, width as f32 - left);
+	(text / b.cw.max(1.0)).floor().max(16.0) as usize
 }
 
 impl Body {
@@ -1358,7 +1516,7 @@ pub(super) fn top_hunk(app: &Tern, id: u64) -> Option<(usize, usize, String)> {
 			Vis::Line { row, .. } | Vis::Pair { row } => {
 				doc.hunks.partition_point(|h| h.row <= row).checked_sub(1)
 			},
-			Vis::File { .. } | Vis::Gap { .. } | Vis::Ctx { .. } => None,
+			Vis::File { .. } | Vis::Gap { .. } | Vis::Ctx { .. } | Vis::Note { .. } => None,
 		})
 		.unwrap_or(0);
 	let h = doc.hunks.get(hunk)?;
@@ -1371,13 +1529,10 @@ pub fn refit(app: &mut Tern, id: u64) {
 		return;
 	};
 	let size = app.ui.client_size(diff.n.scroll);
-	let size = [size.w, size.h];
-	let rewrap = diff
-		.body
-		.key
-		.as_ref()
-		.and_then(|k| k.wrap)
-		.is_some_and(|w| w != wrap_width(size));
+	let width = wrap_width([size.w, size.h]);
+	let rewrap = diff.body.key.as_ref().is_some_and(|k| {
+		k.wrap.is_some_and(|w| w != width) || k.notes.is_some_and(|(_, w)| w != width)
+	});
 	if rewrap {
 		sync(app, id);
 	}
@@ -1395,6 +1550,8 @@ struct Marks {
 	hunk:   usize,
 	/// The line cursor's visual row.
 	cursor: Option<usize>,
+	/// The lines the comment being written is on.
+	draft:  Option<(reviews::Side, u32, u32)>,
 }
 
 /// The per-row state inputs of block `id`'s open file.
@@ -1411,6 +1568,7 @@ fn marks(app: &Tern, id: u64) -> Option<Marks> {
 		cur: search.and_then(|s| s.hits.get(s.cur).copied()),
 		hunk: open.hunk,
 		cursor,
+		draft: comments::draft_lines(app, id),
 	})
 }
 
@@ -1479,8 +1637,12 @@ fn slot_key(b: &Body, idx: usize, m: &Marks) -> SlotKey {
 	let vis = b.layout.vis[idx];
 	let lit = row_lit(b, vis);
 	let cursor = m.cursor == Some(idx);
+	let draft = m
+		.draft
+		.zip(b.doc.as_ref())
+		.is_some_and(|((side, start, end), doc)| model::on_lines(doc, vis, side, start, end));
 	let Some(row) = vis.row() else {
-		return SlotKey { lit, picked: false, hit: 0, hunk: false, cursor };
+		return SlotKey { lit, picked: false, hit: 0, hunk: false, cursor, draft };
 	};
 	let change = b
 		.doc
@@ -1497,6 +1659,7 @@ fn slot_key(b: &Body, idx: usize, m: &Marks) -> SlotKey {
 		hit,
 		hunk: matches!(vis, Vis::Hunk { hunk, .. } if hunk == m.hunk),
 		cursor,
+		draft,
 	}
 }
 
@@ -1515,7 +1678,7 @@ fn row_lit(b: &Body, vis: Vis) -> bool {
 	let ctx = |no: u32, new: bool| hl.line_spans(no as usize - 1, new).is_some();
 	let split = b.key.as_ref().is_some_and(|k| k.split);
 	match vis {
-		Vis::Hunk { .. } | Vis::Gap { .. } => true,
+		Vis::Hunk { .. } | Vis::Gap { .. } | Vis::Note { .. } => true,
 		Vis::Line { row, side: s } => side(row, s != Side::Old),
 		Vis::Pair { row } => side(row, false) && side(row, true),
 		Vis::File { line } => hl.line_spans(line, true).is_some(),
@@ -1539,6 +1702,7 @@ fn build(
 	ui.toggle_class(node, "hit", key.hit > 0);
 	ui.toggle_class(node, "cur", key.hit == 2 || key.hunk);
 	ui.toggle_class(node, "kc", key.cursor);
+	ui.toggle_class(node, "cm", key.draft);
 	ui.toggle_class(node, "wc", b.seg.get(idx).is_some_and(|&s| s > 0));
 	let mut slot =
 		Slot { idx, item: slot_el, epoch: b.epoch, node, key, texts: Vec::new(), cells: Vec::new() };
@@ -1550,6 +1714,7 @@ fn build(
 		Vis::File { line } => file_row(ui, b, &mut slot, line),
 		gap @ Vis::Gap { .. } => gap_row(ui, id, node, gap),
 		Vis::Ctx { old, new } => ctx_row(ui, b, &mut slot, old, new),
+		Vis::Note { note, line } => note_row(ui, b, id, node, note, line),
 	}
 	ui.append(slot_el, node);
 	slot
@@ -1608,6 +1773,55 @@ fn gap_row(ui: &mut Ui<Tern>, id: u64, node: NodeId, gap: Vis) {
 	button(Expand::All, format!("Expand all {len} lines"));
 }
 
+/// Row `line` of comment `note` under its lines in review `id`: its
+/// header (the lines, when, Ask agent, Edit and Delete), else a row of its
+/// text.
+fn note_row(ui: &mut Ui<Tern>, b: &Body, id: u64, node: NodeId, note: usize, line: u32) {
+	let Some(n) = b.notes.get(note) else {
+		return;
+	};
+	ui.add_class(node, "nt");
+	ui.toggle_class(node, "top", line == 0);
+	ui.toggle_class(node, "end", line as usize == n.text.len());
+	let card = ui!(ui, node =>
+		<span class="kd-w"><span class="kd-nl"/><span ref=card class="kd-nc"/></span>
+	)
+	.card;
+	if line > 0 {
+		let text = n.text.get(line as usize - 1).cloned().unwrap_or_default();
+		ui!(ui, card => <span class="kd-nt">{text}</span>);
+		return;
+	}
+	let (comment, outdated) = (n.id, n.outdated);
+	ui!(ui, card =>
+		<span class="kd-nh">
+			<i:message class="kd-ni"/>
+			<span class="kd-nw">{Comment::lines_label(n.lines.0, n.lines.1)}</span>
+			if outdated {
+				<span class="kd-no" title="The line reads otherwise now">"Outdated"</span>
+			}
+			<span class="kd-nd">{fmt::short_date(n.at, fmt::now())}</span>
+			<span class="spacer"/>
+			<button class="kd-nb" title="Ask an agent in this repository about it" aria-label="Ask an agent about it"
+				on:click={move |app: &mut Tern, ev| { ev.stop(); comments::ask_comment(app, id, comment); }}><i:sparkle/></button>
+			<button class="kd-nb" title="Edit comment" aria-label="Edit comment"
+				on:click={move |app: &mut Tern, ev| { ev.stop(); comments::edit(app, id, comment); }}><i:pen/></button>
+			<button class="kd-nb bad" title="Delete comment" aria-label="Delete comment"
+				on:click={move |app: &mut Tern, ev| { ev.stop(); comments::delete(app, id, comment); }}><i:trash/></button>
+		</span>
+	);
+}
+
+/// A review line's comment button in `parent` (a row, or a split row's
+/// half), shown on hover: [`press`] takes it.
+fn comment_button(ui: &mut Ui<Tern>, b: &Body, parent: NodeId) {
+	if b.key.as_ref().is_some_and(|k| k.review) {
+		ui!(ui, parent =>
+			<button class="kd-ca" tabindex="-1" title="Comment on this line" aria-label="Comment on this line"><i:plus/></button>
+		);
+	}
+}
+
 /// A revealed unchanged line (old line `old`, new line `new`): unified,
 /// one row with both numbers; split, both halves.
 fn ctx_row(ui: &mut Ui<Tern>, b: &Body, slot: &mut Slot, old: u32, new: u32) {
@@ -1633,6 +1847,7 @@ fn ctx_row(ui: &mut Ui<Tern>, b: &Body, slot: &mut Slot, old: u32, new: u32) {
 			)
 			.cell;
 			ctx_code(ui, b, slot, c, no, text, new_side);
+			comment_button(ui, b, half);
 		}
 	} else {
 		ui.add_class(node, "ctx");
@@ -1646,6 +1861,7 @@ fn ctx_row(ui: &mut Ui<Tern>, b: &Body, slot: &mut Slot, old: u32, new: u32) {
 		)
 		.cell;
 		ctx_code(ui, b, slot, c, new, new_text, true);
+		comment_button(ui, b, node);
 	}
 }
 
@@ -1775,6 +1991,7 @@ fn unified_row(ui: &mut Ui<Tern>, b: &Body, slot: &mut Slot, row: usize, side: S
 	let t = code(ui, c, line, span, &tokens, mark, query, b.kx);
 	slot.texts.push(t);
 	slot.cells.push(c);
+	comment_button(ui, b, node);
 }
 
 /// A split row: old half and new half, the missing side hatched.
@@ -1816,6 +2033,7 @@ fn split_row(ui: &mut Ui<Tern>, b: &Body, slot: &mut Slot, row: usize, query: &s
 		let t = code(ui, c, line, span, &tokens, mark, query, b.kx);
 		slot.texts.push(t);
 		slot.cells.push(c);
+		comment_button(ui, b, half);
 	}
 }
 
@@ -1942,8 +2160,22 @@ fn diff_row_at(app: &mut Tern, id: u64, y: f32) -> Option<(usize, bool)> {
 }
 
 /// A press in block `id`'s rows: gutter presses pick (and start a drag
-/// pick), right-clicks open the rows menu.
+/// pick), right-clicks open the rows menu, a review line's comment button
+/// opens the composer on it (or on the picked lines it is among); a
+/// comment's own buttons are left to click.
 pub fn press(app: &mut Tern, id: u64, ev: &mut Event) {
+	if app.ui.closest(ev.target, ".kd-nb").is_some() {
+		return;
+	}
+	if ev.button == PointerButton::Primary && app.ui.closest(ev.target, ".kd-ca").is_some() {
+		ev.prevent();
+		ev.stop();
+		let old = app.ui.closest(ev.target, ".kd-h.o").is_some();
+		if let Some(idx) = row_at(app, id, ev.y) {
+			comments::on_row(app, id, idx, old);
+		}
+		return;
+	}
 	if ev.button == PointerButton::Primary {
 		follow_press(app, id, ev.y);
 	}
@@ -1993,6 +2225,121 @@ pub fn press(app: &mut Tern, id: u64, ev: &mut Event) {
 		app.ui.set_pointer_capture(scroll);
 	}
 	app.render();
+}
+
+/// The lines a comment in block `id` is on: with `at` (a line's comment
+/// button: its visual row, and whether on a split row's old half) the
+/// picked lines when its row is among them, else its own line; without,
+/// the picked lines, else the line cursor's line. `None` while no diff
+/// shows, or for rows without a line.
+pub(super) fn comment_target(app: &Tern, id: u64, at: Option<(usize, bool)>) -> Option<Target> {
+	let open = super::open(app, id)?;
+	let b = &surface(app, id)?.body;
+	let doc = b
+		.doc
+		.as_deref()
+		.filter(|d| d.request.path == open.request.path && d.request.scope == open.request.scope)?;
+	let picked = &open.rows;
+	let (idx, old) = match at {
+		Some((idx, old)) => {
+			let row = b.layout.vis.get(idx).copied().and_then(Vis::row);
+			if row.is_some_and(|row| picked.contains(&row)) {
+				return picked_target(doc, picked);
+			}
+			(idx, old)
+		},
+		None if !picked.is_empty() => return picked_target(doc, picked),
+		None => {
+			let owner = (open.request.path.clone(), open.request.scope.clone());
+			(b.cursor.as_ref().filter(|c| c.owner == owner)?.vis, false)
+		},
+	};
+	line_target(b, doc, *b.layout.vis.get(idx)?, old)
+}
+
+/// The rows of the hunks of block `id`'s diff holding any of lines
+/// `start..=end` on `side`, both sides of each: what an agent asked about
+/// those lines reads. Empty for lines outside the hunks.
+pub(super) fn hunk_rows(
+	app: &Tern,
+	id: u64,
+	side: reviews::Side,
+	start: u32,
+	end: u32,
+) -> BTreeMap<usize, Picked> {
+	let mut out = BTreeMap::new();
+	let Some(doc) = surface(app, id).and_then(|d| d.body.doc.as_deref()) else {
+		return out;
+	};
+	let both = Picked { old: true, new: true };
+	for hunk in &doc.hunks {
+		let rows = model::hunk_rows(doc, hunk.row);
+		let holds = rows.clone().any(|r| {
+			let row = &doc.rows[r];
+			let line = match side {
+				reviews::Side::Old => row.old.as_ref(),
+				reviews::Side::New => row.new.as_ref(),
+			};
+			line.is_some_and(|l| (start..=end).contains(&l.no))
+		});
+		if holds {
+			out.extend(rows.map(|r| (r, both)));
+		}
+	}
+	out
+}
+
+/// The lines diff rows `rows` of `doc` show: on the new side when any
+/// shows one there, else on the old side.
+fn picked_target(doc: &DiffDoc, rows: &BTreeSet<usize>) -> Option<Target> {
+	let on = |new: bool| {
+		rows
+			.iter()
+			.filter_map(|&r| doc.rows.get(r))
+			.filter_map(|r| if new { r.new.as_ref() } else { r.old.as_ref() })
+			.collect::<Vec<&Line>>()
+	};
+	let (side, lines) = match on(true) {
+		lines if !lines.is_empty() => (reviews::Side::New, lines),
+		_ => (reviews::Side::Old, on(false)),
+	};
+	let start = lines.iter().map(|l| l.no).min()?;
+	let last = lines.iter().max_by_key(|l| l.no)?;
+	Some(Target { side, start, end: last.no, quote: last.text.clone() })
+}
+
+/// The line visual row `vis` of `b` shows (a split row's old half's when
+/// `old`, or when it has no new one).
+fn line_target(b: &Body, doc: &DiffDoc, vis: Vis, old: bool) -> Option<Target> {
+	let one =
+		|side, line: &Line| Target { side, start: line.no, end: line.no, quote: line.text.clone() };
+	match vis {
+		Vis::Line { row, side } => {
+			let r = doc.rows.get(row)?;
+			if side == Side::Old {
+				r.old.as_ref().map(|l| one(reviews::Side::Old, l))
+			} else {
+				r.new.as_ref().map(|l| one(reviews::Side::New, l))
+			}
+		},
+		Vis::Pair { row } => {
+			let r = doc.rows.get(row)?;
+			match r.old.as_ref().filter(|_| old || r.new.is_none()) {
+				Some(l) => Some(one(reviews::Side::Old, l)),
+				None => r.new.as_ref().map(|l| one(reviews::Side::New, l)),
+			}
+		},
+		Vis::Ctx { old: o, new: n } => {
+			let [old_text, new_text] = b.ctx_text(vis)?;
+			let (side, no, text) = if old {
+				(reviews::Side::Old, o, old_text)
+			} else {
+				(reviews::Side::New, n, new_text)
+			};
+			Some(Target { side, start: no, end: no, quote: text.to_owned() })
+		},
+		Vis::Hunk { .. } | Vis::File { .. } | Vis::Gap { .. } | Vis::Note { .. } => None,
+	}
 }
 
 /// A primary press on block `id`'s rows takes a line cursor there with it

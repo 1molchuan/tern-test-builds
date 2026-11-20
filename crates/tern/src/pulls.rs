@@ -1,8 +1,10 @@
 //! The pull request of the branch each visible chat works on, for the chip
 //! in its composer bar (`stencil_surface::Tags::pull`): what omp's own
 //! terminal status line shows as its `pr` segment, found as omp finds it
-//! (`gh pr view --json number,url,title` in the chat's directory, in the
-//! user's own environment, [`stencil_login::env`]).
+//! (`gh pr view --json number,url,title,baseRefName` in the chat's
+//! directory, in the user's own environment, [`stencil_login::env`]); and
+//! of the branch a visible review's checkout is on, which it can review as
+//! that pull request (`view::git::review`).
 //!
 //! The session names the chats on screen once per poll ([`Pulls::watch`]):
 //! each a directory and the branch checked out there. One worker thread
@@ -34,6 +36,9 @@ pub struct Pull {
 	/// Its title.
 	#[serde(default)]
 	pub title:  String,
+	/// The branch it merges into (`main`; empty when `gh` did not say).
+	#[serde(default, rename = "baseRefName")]
+	pub base:   String,
 }
 
 /// A chat's directory and the branch checked out there.
@@ -174,15 +179,15 @@ fn work(asks: &Receiver<Vec<Key>>, answers: &Sender<(Key, Option<Pull>)>, wake: 
 	}
 }
 
-/// `gh pr view --json number,url,title` in `dir`: the pull request of the
-/// branch checked out there; `None` when it has none or `gh` can't say
-/// (missing, signed out, offline, not a GitHub repository).
+/// `gh pr view --json number,url,title,baseRefName` in `dir`: the pull
+/// request of the branch checked out there; `None` when it has none or `gh`
+/// can't say (missing, signed out, offline, not a GitHub repository).
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn ask(dir: &std::path::Path) -> Option<Pull> {
 	use stencil_io::bounded::{self, Bounded};
 
 	let _span = tracing::debug_span!("pull_request", path = %dir.display()).entered();
-	let args = ["pr", "view", "--json", "number,url,title"];
+	let args = ["pr", "view", "--json", "number,url,title,baseRefName"];
 	let mut command = std::process::Command::new("gh");
 	if let Some(env) = stencil_login::env::pane("gh", &args) {
 		command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
@@ -227,6 +232,7 @@ mod tests {
 				number: 4821,
 				url:    String::from("https://github.com/o/r/pull/4821"),
 				title:  String::from("Fix flaky park tests"),
+				base:   String::new(),
 			})
 		);
 		assert_eq!(parse(b"no pull requests found for branch \"main\""), None);

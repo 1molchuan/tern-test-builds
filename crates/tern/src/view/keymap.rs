@@ -246,11 +246,15 @@ pub enum GitKey {
 	DiscardLines,
 	/// Discard the open file's unstaged changes (asks first).
 	DiscardFile,
+	/// A review's comment on the picked lines, else the cursor's line.
+	Comment,
+	/// Mark the file a review shows reviewed, or no longer.
+	MarkReviewed,
 }
 
 impl GitKey {
 	/// Every git key.
-	pub const ALL: [Self; 27] = [
+	pub const ALL: [Self; 29] = [
 		Self::Find,
 		Self::NewBranch,
 		Self::Undo,
@@ -278,6 +282,8 @@ impl GitKey {
 		Self::Stage,
 		Self::DiscardLines,
 		Self::DiscardFile,
+		Self::Comment,
+		Self::MarkReviewed,
 	];
 
 	/// Its name in the keymap, after `git.`.
@@ -310,6 +316,8 @@ impl GitKey {
 			Self::Stage => "stage",
 			Self::DiscardLines => "discard_lines",
 			Self::DiscardFile => "discard_file",
+			Self::Comment => "comment",
+			Self::MarkReviewed => "mark_reviewed",
 		}
 	}
 
@@ -912,6 +920,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("s", "git.stage"),
 	("u", "git.stage"),
 	("x", "git.discard_lines"),
+	("c", "git.comment"),
+	("v", "git.mark_reviewed"),
 	("delete", "git.discard_file"),
 	("backspace", "git.discard_file"),
 ];

@@ -472,6 +472,8 @@ mod tests {
 			staged_stat: None,
 			unstaged_stat: None,
 			conflict: None,
+			staged_stamp: 0,
+			unstaged_stamp: 0,
 		}
 	}
 

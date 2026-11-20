@@ -138,6 +138,7 @@ pub fn scope_label(scope: &Scope, subject: Option<&str>) -> String {
 			None => format!("commit {}", short(id)),
 		},
 		Scope::Range { oldest, newest } => format!("range {}^..{}", short(oldest), short(newest)),
+		Scope::Compare { base, tip } => format!("range {}..{}", short(base), short(tip)),
 	}
 }
 

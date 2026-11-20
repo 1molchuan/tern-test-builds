@@ -381,6 +381,7 @@ pub(super) fn quit(app: &mut Tern, last: bool) {
 	crate::settings::flush();
 	if !app.session.files.headless {
 		app.session.files.store.flush_due(true);
+		crate::reviews::finish();
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		if last {
 			super::update::quitting(app);

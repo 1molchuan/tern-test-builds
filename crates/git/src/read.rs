@@ -45,8 +45,9 @@ use crate::{
 	GitError, Repo, graph,
 	model::{
 		Branch, Change, Commit, CommitDetail, Conflict, FileChange, Head, Operation, OperationKind,
-		RangeDetail, RefKind, RefLabel, Remote, RepoPrefs, Scope, Snapshot, Stash, Submodule,
-		SubmoduleState, Tag, Working, WorkingFile, Worktree, WorktreeKind,
+		RangeDetail, RefKind, RefLabel, Remote, RepoPrefs, ReviewDetail, ReviewSource, Scope,
+		Snapshot, Stash, Submodule, SubmoduleState, Tag, Working, WorkingFile, Worktree,
+		WorktreeKind,
 	},
 	ops::Gitflow,
 	ovnfs,
@@ -248,6 +249,91 @@ pub fn range_detail(repo: &Repo, oldest: &str, newest: &str) -> Result<RangeDeta
 	Ok(RangeDetail { oldest: oldest.to_owned(), newest: newest.to_owned(), files })
 }
 
+/// What review `source` holds: the scope its files' diffs open in, its
+/// files and how many commits it spans. A branch is compared from its merge
+/// base with the branch it is compared with ([`ReviewSource::Branch`]).
+pub fn review_detail(repo: &Repo, source: ReviewSource) -> Result<ReviewDetail, GitError> {
+	let missing = |what: &str| GitError::Invalid(format!("no branch or commit {what}"));
+	let (scope, base, from, to) = match &source {
+		ReviewSource::Commit(id) => (Scope::Commit(id.clone()), None, base_of(repo, id)?, id.clone()),
+		ReviewSource::Range { oldest, newest } => {
+			let scope = Scope::Range { oldest: oldest.clone(), newest: newest.clone() };
+			(scope, None, base_of(repo, oldest)?, newest.clone())
+		},
+		ReviewSource::Branch { tip, base } => {
+			let tip_id = commit_of(repo, tip).ok_or_else(|| missing(tip))?;
+			let base = match base {
+				Some(base) => base.clone(),
+				None => compare_base(repo, tip)
+					.ok_or_else(|| GitError::Invalid(format!("no branch to compare {tip} with")))?,
+			};
+			let base_id = commit_of(repo, &base).ok_or_else(|| missing(&base))?;
+			let fork = repo
+				.git(&["merge-base", &base_id, &tip_id])?
+				.trim()
+				.to_owned();
+			if fork.is_empty() {
+				return Err(GitError::Invalid(format!("{tip} and {base} share no history")));
+			}
+			let scope = Scope::Compare { base: fork.clone(), tip: tip_id.clone() };
+			(scope, Some(base), fork, tip_id)
+		},
+	};
+	let files = changes(repo, &from, &to)?;
+	let commits = count(repo, &from, &to)?;
+	Ok(ReviewDetail { source, scope, base, commits, files })
+}
+
+/// The commit `name` (a branch, tag or id) names, if any.
+fn commit_of(repo: &Repo, name: &str) -> Option<String> {
+	if name.starts_with('-') {
+		return None;
+	}
+	let out = repo
+		.git(&["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")])
+		.ok()?;
+	let id = out.trim();
+	is_oid(id).then(|| id.to_owned())
+}
+
+/// The branch `tip` is compared with by default: the `origin` remote's
+/// default branch, else `main` or `master` (local, then `origin`'s), unless
+/// that is `tip` itself; else `tip`'s upstream.
+fn compare_base(repo: &Repo, tip: &str) -> Option<String> {
+	let remote = repo
+		.git(&["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])
+		.ok()
+		.map(|name| name.trim().to_owned())
+		.filter(|name| !name.is_empty());
+	let named = ["main", "master", "origin/main", "origin/master"].map(str::to_owned);
+	remote
+		.into_iter()
+		.chain(named)
+		.filter(|name| name != tip)
+		.find(|name| commit_of(repo, name).is_some())
+		.or_else(|| {
+			let upstream = format!("{tip}@{{upstream}}");
+			repo
+				.git(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", &upstream])
+				.ok()
+				.map(|name| name.trim().to_owned())
+				.filter(|name| !name.is_empty())
+		})
+}
+
+/// The commits reachable from `tip` and not from `base` (every one when
+/// `base` is the empty tree).
+fn count(repo: &Repo, base: &str, tip: &str) -> Result<u32, GitError> {
+	let span = format!("{base}..{tip}");
+	let arg = if base == empty_tree(tip) {
+		tip
+	} else {
+		span.as_str()
+	};
+	let out = repo.git(&["rev-list", "--count", "--end-of-options", arg])?;
+	Ok(out.trim().parse().unwrap_or(0))
+}
+
 /// The newest `limit` commits of `HEAD` touching `path`, following renames;
 /// labels are left empty.
 pub fn file_history(repo: &Repo, path: &str, limit: usize) -> Result<Vec<Commit>, GitError> {
@@ -322,15 +408,20 @@ pub fn patch_path(
 	// on git (the in-process index diff missed staged paths on a live
 	// index-v4 worktree).
 	let range = match scope {
-		Scope::Commit(id) => Some((id, id)),
-		Scope::Range { oldest, newest } => Some((oldest, newest)),
+		Scope::Commit(id) => Some((None, id, id)),
+		Scope::Range { oldest, newest } => Some((None, oldest, newest)),
+		Scope::Compare { base, tip } => Some((Some(base), base, tip)),
 		Scope::Staged | Scope::Unstaged => None,
 	};
-	if let Some((base, head)) = range
+	if let Some((base, oldest, head)) = range
 		&& repo.config.encoding == crate::Encoding::Utf8
 	{
+		let base = match base {
+			Some(base) => base.clone(),
+			None => base_of(repo, oldest)?,
+		};
 		let options = stencil_vcs::DiffOptions {
-			base: Some(base_of(repo, base)?),
+			base: Some(base),
 			head: Some(head.clone()),
 			files: path.into_iter().map(str::to_owned).collect(),
 			..Default::default()
@@ -344,6 +435,7 @@ pub fn patch_path(
 			Scope::Range { oldest, newest } => {
 				crate::diff::git_diff(repo, &[&base_of(repo, oldest)?, newest], &paths)?
 			},
+			Scope::Compare { base, tip } => crate::diff::git_diff(repo, &[base, tip], &paths)?,
 			Scope::Staged => crate::diff::git_diff(repo, &["--cached", "-M"], &paths)?,
 			Scope::Unstaged => crate::diff::unstaged_patch(repo, path, &["-M"], &paths)?,
 		};
@@ -352,6 +444,7 @@ pub fn patch_path(
 	let bytes = match scope {
 		Scope::Commit(id) => tree_patch(repo, &base_of(repo, id)?, id)?,
 		Scope::Range { oldest, newest } => tree_patch(repo, &base_of(repo, oldest)?, newest)?,
+		Scope::Compare { base, tip } => tree_patch(repo, base, tip)?,
 		Scope::Staged => {
 			repo.git_bytes(&["diff", "--cached", "-M", "--no-color", "--no-ext-diff"], None)?
 		},
@@ -1172,7 +1265,8 @@ fn label(
 /// paths that git reports.
 fn working(repo: &Repo) -> Result<Working, GitError> {
 	let out = repo.git_bytes(&["status", "--porcelain=v2", "-z", "--untracked-files=all"], None)?;
-	let mut working = parse_status(&String::from_utf8_lossy(&out));
+	let mut working =
+		parse_status(&String::from_utf8_lossy(&out), |path| worktree_stat(&repo.abs(path)));
 	if !working.files.is_empty() {
 		let stats = |cached: bool| -> FxHashMap<String, (u32, u32)> {
 			let files: Vec<String> = working
@@ -1236,33 +1330,88 @@ fn parse_numstat(out: &str) -> FxHashMap<String, (u32, u32)> {
 	stats
 }
 
-/// Parses `status --porcelain=v2 -z` into files sorted by path.
-fn parse_status(out: &str) -> Working {
+/// The size and modification time (ns since the epoch) of the worktree
+/// file at `path` (a symlink's own); `None` when it is gone.
+fn worktree_stat(path: &Path) -> Option<(u64, u128)> {
+	let meta = fs::symlink_metadata(path).ok()?;
+	let modified = meta
+		.modified()
+		.ok()
+		.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+		.map_or(0, |d| d.as_nanos());
+	Some((meta.len(), modified))
+}
+
+/// A stamp of a change ([`WorkingFile::staged_stamp`],
+/// [`WorkingFile::unstaged_stamp`]): `parts` (status fields) and the
+/// worktree file's `stat`, hashed. Stable across runs: reviews keep it.
+fn stamp(parts: &[&str], stat: Option<(u64, u128)>) -> u64 {
+	let mut h = xxhash_rust::xxh3::Xxh3::new();
+	for part in parts {
+		h.update(part.as_bytes());
+		h.update(b"\0");
+	}
+	match stat {
+		Some((len, modified)) => {
+			h.update(&len.to_le_bytes());
+			h.update(&modified.to_le_bytes());
+		},
+		None => h.update(b"gone"),
+	}
+	h.digest()
+}
+
+/// Parses `status --porcelain=v2 -z` into files sorted by path, `stat`
+/// giving a path's worktree file for its unstaged change's stamp.
+fn parse_status(out: &str, stat: impl Fn(&str) -> Option<(u64, u128)>) -> Working {
 	let mut files = Vec::new();
 	let mut tokens = out.split('\0');
+	// The unstaged stamp of `path`, from the status `fields` naming its
+	// index side.
+	let worktree = |path: &str, fields: &[&str]| stamp(fields, stat(path));
 	while let Some(entry) = tokens.next() {
 		let file = match entry.as_bytes().first() {
-			Some(b'1') => ordinary(entry, 9).map(|(xy, path)| file(path, None, xy)),
-			Some(b'2') => {
-				ordinary(entry, 10).map(|(xy, path)| file(path, tokens.next().map(str::to_owned), xy))
-			},
-			Some(b'u') => ordinary(entry, 11).map(|(xy, path)| WorkingFile {
-				path:          path.to_owned(),
-				old_path:      None,
-				staged:        Some(Change::Conflicted),
-				unstaged:      Some(Change::Conflicted),
-				staged_stat:   None,
-				unstaged_stat: None,
-				conflict:      Conflict::from_xy(xy),
+			// 1 XY sub mH mI mW hH hI path
+			Some(b'1') => ordinary(entry, 9).map(|(xy, path, f)| {
+				let mut file = file(path, None, xy);
+				file.staged_stamp = stamp(&[f[3], f[4], f[6], f[7]], None);
+				if file.unstaged.is_some() {
+					file.unstaged_stamp = worktree(path, &[f[4], f[7]]);
+				}
+				file
+			}),
+			// 2 XY sub mH mI mW hH hI Xscore path, then the original path
+			Some(b'2') => ordinary(entry, 10).map(|(xy, path, f)| {
+				let from = tokens.next();
+				let mut file = file(path, from.map(str::to_owned), xy);
+				file.staged_stamp = stamp(&[f[3], f[4], f[6], f[7], from.unwrap_or_default()], None);
+				if file.unstaged.is_some() {
+					file.unstaged_stamp = worktree(path, &[f[4], f[7]]);
+				}
+				file
+			}),
+			// u XY sub m1 m2 m3 mW h1 h2 h3 path
+			Some(b'u') => ordinary(entry, 11).map(|(xy, path, f)| WorkingFile {
+				path:           path.to_owned(),
+				old_path:       None,
+				staged:         Some(Change::Conflicted),
+				unstaged:       Some(Change::Conflicted),
+				staged_stat:    None,
+				unstaged_stat:  None,
+				conflict:       Conflict::from_xy(xy),
+				staged_stamp:   stamp(&[f[7], f[8], f[9]], None),
+				unstaged_stamp: worktree(path, &[f[7], f[8], f[9]]),
 			}),
 			Some(b'?') => entry.get(2..).map(|path| WorkingFile {
-				path:          path.to_owned(),
-				old_path:      None,
-				staged:        None,
-				unstaged:      Some(Change::Untracked),
-				staged_stat:   None,
-				unstaged_stat: None,
-				conflict:      None,
+				path:           path.to_owned(),
+				old_path:       None,
+				staged:         None,
+				unstaged:       Some(Change::Untracked),
+				staged_stat:    None,
+				unstaged_stat:  None,
+				conflict:       None,
+				staged_stamp:   0,
+				unstaged_stamp: worktree(path, &[]),
 			}),
 			_ => None,
 		};
@@ -1272,11 +1421,11 @@ fn parse_status(out: &str) -> Working {
 	Working { files }
 }
 
-/// The `XY` field and path of a status entry with `fields` space-separated
-/// fields (the path is last and may contain spaces).
-fn ordinary(entry: &str, fields: usize) -> Option<(&[u8], &str)> {
+/// The `XY` field, path and fields of a status entry with `fields`
+/// space-separated fields (the path is last and may contain spaces).
+fn ordinary(entry: &str, fields: usize) -> Option<(&[u8], &str, Vec<&str>)> {
 	let parts: Vec<&str> = entry.splitn(fields, ' ').collect();
-	(parts.len() == fields).then(|| (parts[1].as_bytes(), parts[fields - 1]))
+	(parts.len() == fields).then(|| (parts[1].as_bytes(), parts[fields - 1], parts))
 }
 
 /// A [`WorkingFile`] from its `XY` status letters.
@@ -1289,6 +1438,8 @@ fn file(path: &str, old_path: Option<String>, xy: &[u8]) -> WorkingFile {
 		staged_stat: None,
 		unstaged_stat: None,
 		conflict: None,
+		staged_stamp: 0,
+		unstaged_stamp: 0,
 	}
 }
 
@@ -1369,6 +1520,7 @@ fn parse_changes(out: &str) -> Vec<FileChange> {
 	let mut tokens = out.split('\0');
 	while let Some(token) = tokens.next() {
 		if let Some(raw) = token.strip_prefix(':') {
+			let stamp = xxhash_rust::xxh3::xxh3_64(raw.as_bytes());
 			let status = raw.rsplit(' ').next().unwrap_or_default();
 			let change = match status.as_bytes().first() {
 				Some(b'A') => Change::Added,
@@ -1386,7 +1538,7 @@ fn parse_changes(out: &str) -> Vec<FileChange> {
 				(first, None)
 			};
 			index.insert(path.clone(), files.len());
-			files.push(FileChange { path, old_path, change, adds: 0, dels: 0, binary: false });
+			files.push(FileChange { path, old_path, change, adds: 0, dels: 0, binary: false, stamp });
 		} else if !token.is_empty() {
 			let mut parts = token.splitn(3, '\t');
 			let (adds, dels) = (parts.next().unwrap_or("-"), parts.next().unwrap_or("-"));
@@ -2080,6 +2232,30 @@ mod tests {
 	}
 
 	#[test]
+	fn a_branch_is_reviewed_from_where_it_forked() {
+		let t = TempRepo::new();
+		t.commit("a.txt", "1\n", "base");
+		t.git(&["checkout", "-q", "-b", "feature"]);
+		t.commit("f.txt", "1\n", "feature work");
+		t.git(&["checkout", "-q", "main"]);
+		t.commit("m.txt", "1\n", "main moves on");
+		t.git(&["checkout", "-q", "feature"]);
+		// Main merged into the branch: its changes are not the branch's.
+		t.git(&["merge", "-q", "--no-edit", "main"]);
+		let tip = t.commit("f.txt", "1\n2\n", "more work");
+
+		let branch = |tip: &str| ReviewSource::Branch { tip: tip.to_owned(), base: None };
+		let r = review_detail(&t.repo, branch("feature")).unwrap();
+		let paths: Vec<_> = r.files.iter().map(|f| f.path.as_str()).collect();
+		assert_eq!(paths, ["f.txt"]);
+		assert_eq!(r.base.as_deref(), Some("main"));
+		assert_eq!(r.commits, 3);
+		assert!(matches!(&r.scope, Scope::Compare { tip: at, .. } if *at == tip));
+		// Main has no other branch to be compared with here.
+		assert!(review_detail(&t.repo, branch("main")).is_err());
+	}
+
+	#[test]
 	fn file_history_follows_renames() {
 		let t = TempRepo::new();
 		let content = "line one\nline two\nline three\nline four\n";
@@ -2219,7 +2395,7 @@ mod tests {
 			.map(|(xy, _)| entry(xy, &format!("{xy} file")))
 			.collect();
 		out.push(format!("1 .M N... 100644 100644 100644 {z} {z} plain"));
-		let working = parse_status(&out.join("\0"));
+		let working = parse_status(&out.join("\0"), |_| None);
 		for (xy, conflict) in pairs {
 			let f = working
 				.files
@@ -2235,6 +2411,27 @@ mod tests {
 		for xy in ["MM", "A.", ".D", "R.", "??"] {
 			assert_eq!(Conflict::from_xy(xy.as_bytes()), None, "{xy}");
 		}
+	}
+
+	#[test]
+	fn stamps_change_with_the_change_they_stamp() {
+		let (head, a, b) = ("0".repeat(40), "a".repeat(40), "b".repeat(40));
+		let stamps = |index: &str, stat: Option<(u64, u128)>| {
+			let entry = format!("1 MM N... 100644 100644 100644 {head} {index} f");
+			let working = parse_status(&entry, |_| stat);
+			(working.files[0].staged_stamp, working.files[0].unstaged_stamp)
+		};
+		let (staged, unstaged) = stamps(&a, Some((3, 10)));
+		// The worktree file was written again: only the unstaged change may
+		// have changed.
+		let (staged2, unstaged2) = stamps(&a, Some((3, 11)));
+		assert_eq!(staged, staged2);
+		assert_ne!(unstaged, unstaged2);
+		// Staged again: both did.
+		let (staged3, unstaged3) = stamps(&b, Some((3, 10)));
+		assert_ne!(staged, staged3);
+		assert_ne!(unstaged, unstaged3);
+		assert_eq!(stamps(&a, Some((3, 10))), (staged, unstaged), "stable across reads");
 	}
 
 	#[test]

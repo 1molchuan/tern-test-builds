@@ -4,8 +4,12 @@
 //! and the unchanged lines outside the hunks ([`Region`]), folded into gap
 //! rows until revealed ([`Reveal`], [`unfold`]).
 
+use std::collections::BTreeMap;
+
 use stencil_diff::layout::{self, Kind, Layout, Region, Reveal, Row, Side, Vis};
 use stencil_git::model::{DiffDoc, DiffRow, Line, RowKind};
+
+use crate::reviews;
 
 /// Whether a diff row is a change (pickable, staged by line).
 pub const fn is_change(kind: RowKind) -> bool {
@@ -63,7 +67,11 @@ pub fn vis_width(doc: &DiffDoc, v: Vis) -> usize {
 		Vis::Line { row, side: Side::Old } => len(&doc.rows[row].old),
 		Vis::Line { row, .. } => len(&doc.rows[row].new),
 		Vis::Pair { row } => len(&doc.rows[row].old).max(len(&doc.rows[row].new)),
-		Vis::Hunk { .. } | Vis::File { .. } | Vis::Gap { .. } | Vis::Ctx { .. } => 0,
+		Vis::Hunk { .. }
+		| Vis::File { .. }
+		| Vis::Gap { .. }
+		| Vis::Ctx { .. }
+		| Vis::Note { .. } => 0,
 	}
 }
 
@@ -177,6 +185,83 @@ fn match_len(text: &str, query: &str) -> Option<usize> {
 		}
 	}
 	Some(t.offset())
+}
+
+/// The text of `doc`'s lines on the old (0) and new (1) side, by line
+/// number: what a comment's line is found by while the whole sides are
+/// not there.
+pub fn known_lines(doc: &DiffDoc) -> [BTreeMap<u32, &str>; 2] {
+	let mut known = [BTreeMap::new(), BTreeMap::new()];
+	for row in &doc.rows {
+		for (side, line) in [&row.old, &row.new].into_iter().enumerate() {
+			if let Some(line) = line {
+				known[side].insert(line.no, line.text.as_str());
+			}
+		}
+	}
+	known
+}
+
+/// The (first) line on `side` visual row `v` of `doc` shows: a folded
+/// gap's first; `None` for rows without one there.
+pub fn side_line(doc: &DiffDoc, v: Vis, side: reviews::Side) -> Option<u32> {
+	let new = side == reviews::Side::New;
+	let of = |row: usize| {
+		let r = doc.rows.get(row)?;
+		let line = if new { r.new.as_ref() } else { r.old.as_ref() };
+		line.map(|l| l.no)
+	};
+	match v {
+		Vis::Line { row, side: shows } => {
+			let on = if new {
+				shows != Side::Old
+			} else {
+				shows != Side::New
+			};
+			on.then(|| of(row)).flatten()
+		},
+		Vis::Pair { row } => of(row),
+		Vis::Ctx { old, new: n } | Vis::Gap { old, new: n, .. } => Some(if new { n } else { old }),
+		Vis::Hunk { .. } | Vis::File { .. } | Vis::Note { .. } => None,
+	}
+}
+
+/// Whether visual row `v` of `doc` shows one of lines `start..=end` on
+/// `side` (folded gaps show none).
+pub fn on_lines(doc: &DiffDoc, v: Vis, side: reviews::Side, start: u32, end: u32) -> bool {
+	!matches!(v, Vis::Gap { .. })
+		&& side_line(doc, v, side).is_some_and(|no| (start..=end).contains(&no))
+}
+
+/// A comment's `text` broken into rows of at most `cols` characters: at
+/// its line breaks, and after the last space that fits (mid-word when
+/// none does).
+pub fn wrap_note(text: &str, cols: usize) -> Vec<String> {
+	let cols = cols.max(1);
+	let text = text.replace('\t', "    ");
+	let mut out = Vec::new();
+	for line in text.trim_end().split('\n') {
+		let mut rest = line.trim_end();
+		while rest.chars().count() > cols {
+			let cut = rest
+				.char_indices()
+				.nth(cols)
+				.map_or(rest.len(), |(at, _)| at);
+			// A space right past the row ends it there.
+			let at = if rest[cut..].starts_with(' ') {
+				cut + 1
+			} else {
+				rest[..cut]
+					.rfind(' ')
+					.filter(|&space| space > 0)
+					.map_or(cut, |space| space + 1)
+			};
+			out.push(rest[..at].trim_end().to_owned());
+			rest = &rest[at..];
+		}
+		out.push(rest.to_owned());
+	}
+	out
 }
 
 /// What a minimap band marks.
@@ -479,5 +564,31 @@ mod tests {
 		let layout = split(&d);
 		let runs = bands(layout.len(), |i| band(&d, layout.vis[i]));
 		assert_eq!(runs, vec![(2, 1, Band::Changed), (3, 1, Band::Deleted), (4, 1, Band::Added)]);
+	}
+
+	#[test]
+	fn a_comment_goes_under_the_last_row_of_its_line_on_its_side() {
+		let d = doc();
+		let layout = unified(&d);
+		let under = |side, end| {
+			layout
+				.vis
+				.iter()
+				.rposition(|&v| side_line(&d, v, side).is_some_and(|no| no <= end))
+		};
+		// New line 2 (the changed line's new half) comes after the removed
+		// lines; old line 3 (removed) before the added ones.
+		assert_eq!(under(reviews::Side::New, 2), Some(4));
+		assert_eq!(under(reviews::Side::Old, 3), Some(3));
+		assert_eq!(under(reviews::Side::New, 4), Some(6));
+		assert!(on_lines(&d, layout.vis[5], reviews::Side::New, 2, 3));
+		assert!(!on_lines(&d, layout.vis[5], reviews::Side::Old, 2, 3));
+	}
+
+	#[test]
+	fn comment_text_wraps_at_spaces_and_mid_word_only_when_it_must() {
+		assert_eq!(wrap_note("one two three", 7), ["one two", "three"]);
+		assert_eq!(wrap_note("abcdefghij", 4), ["abcd", "efgh", "ij"]);
+		assert_eq!(wrap_note("a\n\nb\n", 10), ["a", "", "b"]);
 	}
 }

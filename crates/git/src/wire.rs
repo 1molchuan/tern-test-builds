@@ -394,6 +394,7 @@ mod tests {
 				adds:     1,
 				dels:     0,
 				binary:   false,
+				stamp:    0,
 			}],
 			tree:            Some(vec!["f".into()]),
 			conflicts:       Vec::new(),

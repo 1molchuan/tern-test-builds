@@ -24,8 +24,8 @@ use crate::{
 	asset::Blob,
 	model::{
 		Change, Commit, CommitDetail, DiffDoc, DiffRequest, FileDoc, LineSel, Oid, Progress,
-		RangeDetail, Record, RepoPrefs, Rev, RowKind, Scope, Snapshot, Update, Whitespace,
-		WorkingFile,
+		RangeDetail, Record, RepoPrefs, Rev, ReviewDetail, ReviewSource, RowKind, Scope, Snapshot,
+		Update, Whitespace, WorkingFile,
 	},
 	notes::{Level, Notes},
 	ops::{Op, Outcome},
@@ -422,6 +422,17 @@ pub struct Pending {
 	pub label:  String,
 }
 
+/// A review source as asked for and read ([`RepoSession::read_review`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewRead {
+	/// What was asked for.
+	pub source: ReviewSource,
+	/// What it holds, once read (the last read's while it is read again).
+	pub detail: Option<Rc<ReviewDetail>>,
+	/// Why it could not be read.
+	pub error:  Option<String>,
+}
+
 /// Latest ticket per request kind.
 #[derive(Clone, Copy, Debug, Default)]
 struct Tickets {
@@ -431,6 +442,8 @@ struct Tickets {
 	detail:   u64,
 	/// Range detail.
 	range:    u64,
+	/// Review source.
+	review:   u64,
 	/// Open diff.
 	diff:     u64,
 	/// Open file.
@@ -474,6 +487,8 @@ pub struct RepoSession {
 	pub detail:          Option<Rc<CommitDetail>>,
 	/// The selected range's detail.
 	pub range:           Option<Rc<RangeDetail>>,
+	/// The review source read last ([`Self::read_review`]).
+	pub review:          Option<ReviewRead>,
 	/// "View all files" in the commit detail.
 	pub all_files:       bool,
 	/// The diff surface.
@@ -605,6 +620,7 @@ impl RepoSession {
 			sel: Selection::None,
 			detail: None,
 			range: None,
+			review: None,
 			all_files: false,
 			open: None,
 			peek: None,
@@ -758,6 +774,14 @@ impl RepoSession {
 				}
 				self.range = Some(Rc::from(range));
 			},
+			Event::Review(detail) => {
+				if ticket != self.tickets.review {
+					return None;
+				}
+				let review = self.review.as_mut().filter(|r| r.source == detail.source)?;
+				review.detail = Some(Rc::from(detail));
+				review.error = None;
+			},
 			Event::DiffStream(update) => {
 				let open = self.open.as_mut().filter(|_| ticket == self.tickets.diff)?;
 				Sides::apply(&mut open.sides, ticket, *update);
@@ -886,6 +910,12 @@ impl RepoSession {
 			&& (ticket == t.diff || ticket == t.file || ticket == t.history)
 		{
 			open.error = Some(error.to_owned());
+			return;
+		}
+		if ticket == t.review
+			&& let Some(review) = &mut self.review
+		{
+			review.error = Some(error.to_owned());
 			return;
 		}
 		if ticket == t.patch
@@ -1215,6 +1245,20 @@ impl RepoSession {
 		}
 	}
 
+	/// Reads what review `source` holds into [`Self::review`] (again: a
+	/// branch's tip may have moved), the files read before for the same
+	/// source showing until it lands.
+	pub fn read_review(&mut self, source: ReviewSource) {
+		let detail = self
+			.review
+			.take()
+			.filter(|r| r.source == source)
+			.and_then(|r| r.detail);
+		self.tickets.review = self.worker.submit(Job::Review(source.clone()));
+		self.review = Some(ReviewRead { source, detail, error: None });
+		self.touch();
+	}
+
 	/// Selects a commit outside the graph (a stash entry) to show its
 	/// detail.
 	pub fn inspect(&mut self, id: &str) {
@@ -1284,7 +1328,7 @@ impl RepoSession {
 		let only = match scope {
 			Scope::Unstaged => &mut self.only.unstaged,
 			Scope::Staged => &mut self.only.staged,
-			Scope::Commit(_) | Scope::Range { .. } => return,
+			Scope::Commit(_) | Scope::Range { .. } | Scope::Compare { .. } => return,
 		};
 		*only = (*only != Some(kind)).then_some(kind);
 		self.touch();
@@ -1499,7 +1543,8 @@ impl RepoSession {
 
 	/// The files `]` / `[` step through for the open file's scope, in the
 	/// inspector's order: the unstaged then the staged working-tree files,
-	/// or the selected commit's (range's) files, each by path.
+	/// or the selected commit's (range's) files, or a review source's, each
+	/// by path.
 	pub fn file_list(&self) -> Vec<DiffRequest> {
 		let Some(open) = &self.open else {
 			return Vec::new();
@@ -1519,6 +1564,14 @@ impl RepoSession {
 			files.sort_by(|a, b| a.path.cmp(&b.path));
 			files
 		};
+		let reviewed = |scope: &Scope| {
+			self
+				.review
+				.as_ref()
+				.and_then(|r| r.detail.as_ref())
+				.filter(|d| d.scope == *scope)
+				.map(|d| committed(&d.files, scope))
+		};
 		match &open.home {
 			Scope::Staged | Scope::Unstaged => {
 				let mut files = self.working_files(&Scope::Unstaged);
@@ -1529,12 +1582,17 @@ impl RepoSession {
 				.detail
 				.as_ref()
 				.filter(|d| &d.id == id)
-				.map_or_default(|d| committed(&d.files, scope)),
+				.map(|d| committed(&d.files, scope))
+				.or_else(|| reviewed(scope))
+				.unwrap_or_default(),
 			scope @ Scope::Range { oldest, newest } => self
 				.range
 				.as_ref()
 				.filter(|r| &r.oldest == oldest && &r.newest == newest)
-				.map_or_default(|r| committed(&r.files, scope)),
+				.map(|r| committed(&r.files, scope))
+				.or_else(|| reviewed(scope))
+				.unwrap_or_default(),
+			scope @ Scope::Compare { .. } => reviewed(scope).unwrap_or_default(),
 		}
 	}
 
@@ -1545,7 +1603,7 @@ impl RepoSession {
 		let staged = match scope {
 			Scope::Staged => true,
 			Scope::Unstaged => false,
-			Scope::Commit(_) | Scope::Range { .. } => return Vec::new(),
+			Scope::Commit(_) | Scope::Range { .. } | Scope::Compare { .. } => return Vec::new(),
 		};
 		let mut files: Vec<DiffRequest> = self
 			.snap
@@ -2272,6 +2330,7 @@ pub fn rev_of(scope: &Scope) -> Rev {
 		Scope::Staged => Rev::Index,
 		Scope::Commit(id) => Rev::Commit(id.clone()),
 		Scope::Range { newest, .. } => Rev::Commit(newest.clone()),
+		Scope::Compare { tip, .. } => Rev::Commit(tip.clone()),
 	}
 }
 

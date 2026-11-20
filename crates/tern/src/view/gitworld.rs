@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use stencil_git::fixture;
 use stencil_git::{
 	ai_stage::Outcome,
-	model::{DiffDoc, DiffRequest, Head, RowKind, Scope, Snapshot, Whitespace},
+	model::{DiffDoc, DiffRequest, Head, ReviewSource, RowKind, Scope, Snapshot, Whitespace},
 	repo::{AiAsk, AiPanel, AiStaging, AiState, Open, OpenMode, RepoSession, Selection, Travel},
 };
 use stencil_harness::{CommandError, Settle};
@@ -88,6 +88,12 @@ pub enum Git {
 	/// Picks the open diff's first changed rows.
 	#[op("git pick {rows}")]
 	Pick(usize),
+	/// Reviews the git block's repository (a review over the tab, or the one
+	/// there): its working tree, its checked-out branch against its base, or
+	/// graph rows as commits, as the Branch widget, the source switcher and
+	/// a commit menu's Review do. Settles once read.
+	#[op("git review {source}")]
+	Review(ReviewOf),
 	/// Reveals unchanged lines around the open diff's current hunk, as Z does.
 	#[op("git context more")]
 	ContextMore,
@@ -161,6 +167,23 @@ pub enum Target {
 	/// prefix with a letter in it (all-digit words are rows).
 	#[op("{rev}")]
 	Rev(String),
+}
+
+/// What `git review` reviews.
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
+pub enum ReviewOf {
+	/// The working tree.
+	#[op("wip")]
+	Wip,
+	/// The checked-out branch against its base.
+	#[op("branch")]
+	Branch,
+	/// Graph row `n`'s commit (0-based).
+	#[op("{row}")]
+	Row(usize),
+	/// The commits of graph rows `a` through `b`, as one change.
+	#[op("{rows}")]
+	Rows(RowSpan),
 }
 
 /// Graph rows `first` through `last`, spelled `first..last`.
@@ -386,6 +409,12 @@ impl Git {
 					}
 				});
 			},
+			Self::Review(of) => {
+				let source = review_source(git::repo(app, id).ok_or_else(not_open)?, of)?;
+				git::review::open(app, &origin.root, source);
+				app.render();
+				return Ok(Settle::Until { done: settled, then: SETTLED_MS });
+			},
 			Self::ContextMore | Self::ContextAll => {
 				if git::repo(app, id).and_then(|r| r.open.as_ref()).is_none() {
 					return Err(CommandError::Failed(String::from("git context: no diff is open")));
@@ -476,6 +505,32 @@ fn need(app: &Tern) -> Result<(u64, Origin), CommandError> {
 	block(app)
 		.and_then(|id| Origin::block(app, id).map(|origin| (id, origin)))
 		.ok_or_else(|| CommandError::Failed(String::from("no git block (git open first)")))
+}
+
+/// What `git review` asks of `repo` reviews (`None`: its working tree).
+fn review_source(repo: &RepoSession, of: &ReviewOf) -> Result<Option<ReviewSource>, CommandError> {
+	let row = |n: usize| {
+		repo
+			.snap
+			.commits
+			.get(n)
+			.map(|c| c.id.clone())
+			.ok_or_else(|| CommandError::Failed(format!("git review: no graph row {n}")))
+	};
+	Ok(match of {
+		ReviewOf::Wip => None,
+		ReviewOf::Branch => {
+			let tip = repo.snap.head.branch().ok_or_else(|| {
+				CommandError::Failed(String::from("git review branch: HEAD is detached"))
+			})?;
+			Some(ReviewSource::Branch { tip: tip.to_owned(), base: None })
+		},
+		ReviewOf::Row(n) => Some(ReviewSource::Commit(row(*n)?)),
+		// Graph rows run newest first.
+		ReviewOf::Rows(span) => {
+			Some(ReviewSource::Range { oldest: row(span.last)?, newest: row(span.first)? })
+		},
+	})
 }
 
 /// The error for a block whose repository is not open.
@@ -784,8 +839,14 @@ fn settled(app: &Tern) -> bool {
 			app.session.repos.get(&linked).is_some_and(|r| r.ready)
 		}),
 	};
+	// A review's source reads in the background.
+	let review = repo
+		.review
+		.as_ref()
+		.is_none_or(|r| r.detail.is_some() || r.error.is_some());
 	repo.ready
 		&& detail
+		&& review
 		&& !git::landing(app)
 		&& repo
 			.peek
@@ -823,7 +884,7 @@ fn open_loaded(o: &Open) -> bool {
 fn scope_name(scope: &Scope) -> String {
 	match scope {
 		Scope::Commit(id) => format!("commit:{id}"),
-		Scope::Range { .. } => String::from("range"),
+		Scope::Range { .. } | Scope::Compare { .. } => String::from("range"),
 		Scope::Staged => String::from("staged"),
 		Scope::Unstaged => String::from("unstaged"),
 	}

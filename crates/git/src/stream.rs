@@ -430,7 +430,9 @@ pub fn diff(
 	if canceled() {
 		return Ok(None);
 	}
-	let in_process = matches!(req.scope, Scope::Commit(_) | Scope::Range { .. })
+	let committed =
+		matches!(req.scope, Scope::Commit(_) | Scope::Range { .. } | Scope::Compare { .. });
+	let in_process = committed
 		&& req.whitespace == Whitespace::Exact
 		&& !progress.binary
 		&& !progress.too_large
@@ -470,23 +472,26 @@ fn join<T>(handle: std::thread::ScopedJoinHandle<'_, T>) -> T {
 		.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
-/// The aligned diff of a commit or range from both sides' bytes, labeled
-/// as [`diff::diff`] labels it; `None` past [`MAX_EDIT`] changed lines.
+/// The aligned diff of a commit, range or comparison from both sides'
+/// bytes, labeled as [`diff::diff`] labels it; `None` past [`MAX_EDIT`]
+/// changed lines.
 fn align(
 	repo: &Repo,
 	req: &DiffRequest,
 	old: &[u8],
 	new: &[u8],
 ) -> Result<Option<DiffDoc>, GitError> {
-	let (oldest, newest, range) = match &req.scope {
-		Scope::Commit(id) => (id.as_str(), id.as_str(), false),
-		Scope::Range { oldest, newest } => (oldest.as_str(), newest.as_str(), true),
+	let (old_label, newest) = match &req.scope {
+		Scope::Commit(id) => match diff::first_parent(repo, id)? {
+			None => (String::from("empty"), id),
+			Some(parent) => (short(&parent).to_owned(), id),
+		},
+		Scope::Range { oldest, newest } => match diff::first_parent(repo, oldest)? {
+			None => (String::from("empty"), newest),
+			Some(_) => (format!("{}^", short(oldest)), newest),
+		},
+		Scope::Compare { base, tip } => (short(base).to_owned(), tip),
 		Scope::Staged | Scope::Unstaged => return Ok(None),
-	};
-	let old_label = match diff::first_parent(repo, oldest)? {
-		None => String::from("empty"),
-		Some(_) if range => format!("{}^", short(oldest)),
-		Some(parent) => short(&parent).to_owned(),
 	};
 	let Some(patch) = unified(old, new) else {
 		return Ok(None);

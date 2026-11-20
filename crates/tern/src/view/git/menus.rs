@@ -11,10 +11,10 @@
 use std::path::{Path, PathBuf};
 
 use stencil_git::{
-	model::{DiffRequest, Head, ResetMode, Scope, Snapshot, WorktreeKind},
+	model::{DiffRequest, Head, ResetMode, ReviewSource, Scope, Snapshot, WorktreeKind},
 	notes::Level,
 	ops::Op,
-	repo::{OpenMode, RowAction},
+	repo::{OpenMode, RowAction, Selection},
 };
 use stencil_kit::{MenuHandle, MenuItem};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -88,9 +88,25 @@ pub fn commit(app: &mut Tern, origin: &Origin, id: &str, x: f32, y: f32) {
 		.iter()
 		.find(|c| c.id == id)
 		.map_or_default(|c| c.subject.clone());
+	// The commits selected with it are reviewed as one change.
+	let review = match &repo.sel {
+		Selection::Commits { ids, .. } if ids.len() > 1 && ids.iter().any(|i| i == id) => {
+			ReviewSource::Range { oldest: ids[ids.len() - 1].clone(), newest: ids[0].clone() }
+		},
+		_ => ReviewSource::Commit(id.to_owned()),
+	};
+	let review_label = match &review {
+		ReviewSource::Range { .. } => String::from("Review selected commits"),
+		_ => String::from("Review commit"),
+	};
 	let branch = current(app, origin).unwrap_or_else(|| String::from("HEAD"));
 	let id = id.to_owned();
 	let mut items = vec![
+		MenuItem::new(review_label).lead(Icon::Diff).on_click({
+			let o = origin.clone();
+			move |app: &mut Tern| super::review::open(app, &o.root, Some(review.clone()))
+		}),
+		MenuItem::separator(),
 		item("Checkout this commit", Icon::Commit, {
 			let (o, id) = (origin.clone(), id.clone());
 			move |app| run(app, &o, Op::CheckoutDetached(id.clone()))
@@ -209,6 +225,11 @@ pub fn branch(app: &mut Tern, origin: &Origin, name: &str, remote: Option<&str>,
 	let cur = current.unwrap_or_else(|| String::from("HEAD"));
 	let full = remote.map_or_else(|| name.to_owned(), |r| format!("{r}/{name}"));
 	let mut items = Vec::new();
+	let (o, f) = (origin.clone(), full.clone());
+	items.push(item("Review branch", Icon::Diff, move |app| {
+		let branch = ReviewSource::Branch { tip: f.clone(), base: None };
+		super::review::open(app, &o.root, Some(branch));
+	}));
 	if !here {
 		let (o, f) = (origin.clone(), full.clone());
 		items.push(item("Checkout", Icon::Check, move |app| run(app, &o, Op::Checkout(f.clone()))));

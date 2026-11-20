@@ -147,13 +147,16 @@ use crate::{
 /// ([`Reply::Restart`]'s `failed`, [`RELAUNCHED_LEVEL`]).
 /// 59: windows hand a click on a button of a plugin's widget card to the
 /// plugin's host half ([`Request::WidgetAction`], [`WIDGET_ACTION_LEVEL`]).
+/// 61: git sessions read review sources, a branch against its base or
+/// commits (`stencil_git::worker::Job::Review`, [`GIT_REVIEW_LEVEL`]), and
+/// working-tree files and committed changes carry their stamps.
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 60;
+pub const VERSION: u32 = 61;
 
 /// The first level whose daemons answer [`Request::PaneSave`]: `tern
 /// record` takes each pane's whole scrollback from them, an older one's
@@ -229,6 +232,11 @@ pub const ATTENTION_LEVEL: u32 = 48;
 /// `crate::files::wire::Request::Search`; an older one drops it as an
 /// unknown request and never answers.
 pub const SEARCH_LEVEL: u32 = 47;
+
+/// The first level whose daemons read review sources for a window's git
+/// sessions (`stencil_git::worker::Job::Review`); an older one drops the job
+/// as a malformed request and never answers it.
+pub const GIT_REVIEW_LEVEL: u32 = 61;
 
 /// The first level whose daemons read diff previews for a window's git
 /// sessions (`stencil_git::worker::Job::Peek`); an older one drops the job

@@ -7946,6 +7946,7 @@ dependencies = [
  "ureq",
  "web-time",
  "xutf",
+ "xxhash-rust",
 ]
 
 [[package]]

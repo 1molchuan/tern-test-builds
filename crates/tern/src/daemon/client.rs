@@ -1365,6 +1365,15 @@ impl GitTrack {
 		self.events.lock().push_back((ticket, event));
 	}
 
+	/// Answers review source read `ticket` with why the daemon reads none
+	/// (it would drop the job unanswered).
+	fn review_too_old(&self, ticket: u64) {
+		let error = git_too_old(&self.host, "review branches and commits there");
+		let what = std::borrow::Cow::Borrowed("review");
+		let event = stencil_git::worker::Event::Failed { what, error };
+		self.events.lock().push_back((ticket, event));
+	}
+
 	/// Answers diff preview `ticket`: the daemon reads none (it would drop
 	/// the job unanswered), so the asker shows what it knows, with no error.
 	fn peek_unsupported(&self, ticket: u64) {
@@ -1509,6 +1518,15 @@ impl GitLine {
 			.is_some_and(|s| s.runs_git_peek())
 	}
 
+	/// Whether the current connection's daemon reads review sources.
+	fn runs_review(&self) -> bool {
+		self
+			.conn
+			.lock()
+			.upgrade()
+			.is_some_and(|s| s.runs_git_review())
+	}
+
 	/// Sends git session `id` `request` on the current connection in the
 	/// current epoch (callers hold `down`, so none is sent across
 	/// [`Self::end`]).
@@ -1632,6 +1650,7 @@ impl GitLine {
 		let host = shared.runs_git_host();
 		let blob = shared.runs_git_blob();
 		let peek = shared.runs_git_peek();
+		let review = shared.runs_git_review();
 		for (id, track) in tracks {
 			let Some(open) = track.open() else {
 				continue;
@@ -1654,6 +1673,12 @@ impl GitLine {
 				if !peek && matches!(job, stencil_git::worker::Job::Peek(_)) {
 					track.reads.lock().remove(&ticket);
 					track.peek_unsupported(ticket);
+					continue;
+				}
+				// Nor review sources.
+				if !review && matches!(job, stencil_git::worker::Job::Review(_)) {
+					track.reads.lock().remove(&ticket);
+					track.review_too_old(ticket);
 					continue;
 				}
 				self.send(id, &super::git::GitRequest::Job { ticket, job });
@@ -2374,6 +2399,12 @@ impl Shared {
 	/// Whether the daemon reads diff previews for git sessions.
 	pub(super) fn runs_git_peek(&self) -> bool {
 		self.level.load(Ordering::Relaxed) >= super::wire::GIT_PEEK_LEVEL
+	}
+
+	/// Whether the daemon reads review sources (a branch against its base,
+	/// commits) for git sessions.
+	pub(super) fn runs_git_review(&self) -> bool {
+		self.level.load(Ordering::Relaxed) >= super::wire::GIT_REVIEW_LEVEL
 	}
 
 	/// Opens every git session again on this connection, a reconnected
@@ -4776,6 +4807,11 @@ impl stencil_git::worker::Engine for GitSession {
 					// Nor diff previews.
 					Job::Peek(_) if !*down && !self.line.runs_peek() => {
 						self.track.peek_unsupported(ticket);
+						return ticket;
+					},
+					// Nor review sources.
+					Job::Review(_) if !*down && !self.line.runs_review() => {
+						self.track.review_too_old(ticket);
 						return ticket;
 					},
 					// Its answer could never come while the link is down.

@@ -1,19 +1,32 @@
-//! Reviews: a git block reading one side of the working tree's changes,
-//! the unstaged or the staged, file after file
-//! ([`GitBlock::review`](crate::session::git::GitBlock::review)).
+//! Reviews: a git block reading changes file after file
+//! ([`GitBlock::review`](crate::session::git::GitBlock::review)): one side
+//! of the working tree's, the unstaged or the staged, or what a branch, a
+//! pull request, a commit or a range of them holds
+//! ([`GitBlock::source`](crate::session::git::GitBlock::source)).
 //!
 //! A click on the Branch widget (palette › Review changes, [`toggle`])
 //! opens one on the focused pane's checkout as the tab's glimpse
 //! (`view::glimpse`): over the blocks, which dim under it, closing on Esc or
-//! a press outside it. The diff surface ([`super::diff`]) fills its left;
-//! its right is a sheet with the side switch (Unstaged | Staged, with their
-//! file counts) at its top, that side's files (the inspector's lists,
-//! [`super::changes::files`]) and the keys. No graph, toolbar, commit
-//! composer or bulk staging: a review reads, staging as it goes.
+//! a press outside it. A commit's or branch's menu in a git block opens
+//! one on that commit (the commits selected with it) or branch ([`open`]).
+//! The diff surface ([`super::diff`]) fills its left; its right is a sheet
+//! with the source switcher at its top (the working tree; the checked-out
+//! branch against its base, and its pull request when `gh` knows one,
+//! [`crate::pulls`]; a recent commit), the side switch (Unstaged | Staged,
+//! with their file counts) while it reads the working tree, the files
+//! (the inspector's lists, [`super::changes::files`]) and the keys. No
+//! graph, toolbar, commit composer or bulk staging: a review reads,
+//! staging the working tree as it goes.
 //!
-//! A file shows while the side has one ([`sync`]): the first when the
-//! review opens or the side switches, and when the open one leaves the
-//! side (staged by S, discarded, committed elsewhere) the one that took its
+//! A source is read by the repository's worker
+//! (`RepoSession::read_review`): a branch from its merge base with the
+//! branch it is compared with (its pull request's base, else the default
+//! branch), as a pull request shows it; again whenever a ref moved, so a
+//! branch gaining commits shows them.
+//!
+//! A file shows while the review has one ([`sync`]): the first when the
+//! review opens or what it reads switches, and when the open one leaves
+//! (staged by S, discarded, committed elsewhere) the one that took its
 //! place. Each lands the diff's line cursor on its first change.
 //!
 //! Keys (`keys::git`) with focus on the diff: ↓ ↑ (J K) move the line
@@ -21,8 +34,17 @@
 //! end; ⌥↓ ⌥↑ and ⌃↓ ⌃↑ the next or previous change ([`step_change`]), on
 //! into the adjacent file likewise; ] [ the next or previous file
 //! ([`step_file`]); S stages (U unstages) the picked lines, else the file.
-//! Only the side's files are stepped through. A press on the list opens its
-//! file and gives the diff the keys again.
+//! Only the review's files are stepped through. A press on the list opens
+//! its file and gives the diff the keys again.
+//!
+//! Comments: C (or a line's comment button, or the picked-lines bar's
+//! Comment) writes one on the picked lines, else the cursor's line; it
+//! shows under them with Edit and Delete ([`super::diff`]'s comments). V
+//! (or a list row's check) marks the file reviewed, until its change is
+//! another one: the list shows the marks and the comment counts, the sheet
+//! how many files are reviewed. Both belong to what the review reads (a
+//! branch by name) in the repository, kept across restarts
+//! ([`crate::reviews`]), read again as a review opens.
 //!
 //! The open file is the repository's, which every view of it shares: a
 //! review moves it only while it has focus, so one kept beside another git
@@ -35,21 +57,24 @@
 //!
 //! ```text
 //! div.ki.gr
-//!   div.ki-head    the side switch (.ki-seg.gr-side) · path / tree
-//!   div.ki-scroll  counts · the side's list
+//!   div.gr-srcs    the source switcher (button.gr-src)
+//!   div.ki-head    the side switch (.ki-seg.gr-side) or the file count · path / tree
+//!   div.ki-scroll  counts · reviewed · the files
 //!   div.gr-keys    the keys
 //! ```
 //!
-//! and `div.gr-empty` over the center, its card while the side is empty.
+//! and `div.gr-empty` over the center, its card while there is no file.
+
+use std::{fmt::Write as _, path::Path, rc::Rc};
 
 use stencil_git::{
-	model::{DiffRequest, Scope},
+	model::{DiffRequest, ReviewDetail, ReviewSource, Scope, WorkingFile, short},
 	repo::{OpenMode, RepoSession, adjacent},
 	repos::Place,
 };
-use stencil_kit::{Empty, Kbd, Segmented};
+use stencil_kit::{Empty, Kbd, MenuItem, Segmented, ToastLevel};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, NodeId, ScrollBehavior, ui};
+use stencil_ui::{Component, NodeId, ScrollBehavior, Ui, ui};
 
 use super::{
 	GitView,
@@ -58,14 +83,23 @@ use super::{
 		wip,
 	},
 	diff::{self, Land, Step},
+	menus,
 };
 use crate::{
-	session::Pane,
+	plugins::ops::agents,
+	reviews::{self, Part},
+	session::{Pane, file::Where, hosts},
 	view::{
-		Tern, git, guard,
+		Tern,
+		file::send::{self, shown},
+		git, guard,
 		keymap::{self, Action, GitKey},
+		stage,
 	},
 };
+
+/// Recent commits the source switcher offers.
+const COMMITS: usize = 12;
 
 /// The side of the working tree a review reads.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -86,14 +120,6 @@ impl Side {
 		}
 	}
 
-	/// The list its files show in.
-	const fn list(self) -> ListKind {
-		match self {
-			Self::Unstaged => ListKind::Unstaged,
-			Self::Staged => ListKind::Staged,
-		}
-	}
-
 	/// The switch's value for it.
 	const fn value(self) -> &'static str {
 		match self {
@@ -103,20 +129,34 @@ impl Side {
 	}
 }
 
+/// What a review reads now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Reading {
+	/// A side of the working tree.
+	Side(Side),
+	/// What a source holds.
+	Source(ReviewSource),
+}
+
 /// A review's view state (its block's [`GitView::review`](super::GitView)).
 #[derive(Default)]
 pub struct Review {
-	/// The side read; `None` until the repository was read (then the
-	/// unstaged side, or the staged one when only it has changes).
+	/// The working tree's side read; `None` until the repository was read
+	/// (then the unstaged side, or the staged one when only it has
+	/// changes).
 	side:   Option<Side>,
-	/// The open file's place in its side's list: the file that takes that
-	/// place shows when it leaves.
+	/// The open file's place in the review's files: the file that takes
+	/// that place shows when it leaves.
 	at:     usize,
 	/// The file (path and side) last seen open: another one lands the
 	/// cursor afresh.
 	seen:   Option<(String, Scope)>,
 	/// What the repository had open when the review first read it.
 	before: Option<Before>,
+	/// The source last asked of the repository and its refs then
+	/// ([`Snapshot::refs_sig`](stencil_git::model::Snapshot::refs_sig)):
+	/// asked again once a ref moved.
+	asked:  Option<(ReviewSource, u64)>,
 	/// Mounted parts.
 	n:      Nodes,
 	/// What the sheet last showed.
@@ -148,31 +188,45 @@ pub struct Ending {
 struct Nodes {
 	/// `.gr`, the sheet.
 	sheet: NodeId,
-	/// `.gr-empty`, over the center: the empty side's card.
+	/// `.gr-srcs`, the source switcher's row.
+	srcs:  NodeId,
+	/// `.gr-empty`, over the center: the card while there is no file.
 	empty: NodeId,
 	/// `.gr-keys`.
 	keys:  NodeId,
 }
 
 /// What the sheet shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Frame {
-	/// The side.
-	side:   Side,
-	/// Fingerprint of the working tree's status.
-	status: u64,
-	/// Files on each side: unstaged, staged.
-	counts: (usize, usize),
+	/// What the review reads.
+	reading: Reading,
+	/// The source's files once read ([`Reading::Source`]).
+	detail:  Option<Rc<ReviewDetail>>,
+	/// Why the source could not be read.
+	error:   Option<String>,
+	/// Fingerprint of the working tree's status (0 for a source).
+	status:  u64,
+	/// Files on each side of the working tree: unstaged, staged.
+	counts:  (usize, usize),
 	/// Files as a folder tree.
-	tree:   bool,
+	tree:    bool,
+	/// Files marked reviewed.
+	read:    usize,
+	/// Comments on what it reads.
+	notes:   usize,
+	/// The checked-out branch's pull request (its number), when `gh`
+	/// knows one.
+	pull:    Option<u64>,
 }
 
 impl Frame {
-	/// Files on its side.
-	const fn count(&self) -> usize {
-		match self.side {
-			Side::Unstaged => self.counts.0,
-			Side::Staged => self.counts.1,
+	/// Files it reads.
+	fn count(&self) -> usize {
+		match &self.reading {
+			Reading::Side(Side::Unstaged) => self.counts.0,
+			Reading::Side(Side::Staged) => self.counts.1,
+			Reading::Source(_) => self.detail.as_ref().map_or(0, |d| d.files.len()),
 		}
 	}
 }
@@ -197,7 +251,7 @@ pub fn toggle(app: &mut Tern) {
 	}
 	match git::checkout(app) {
 		Some(Ok(root)) => {
-			app.session.review_git(root);
+			app.session.review_git(root, None);
 		},
 		Some(Err(error)) => git::refuse(app, error),
 		None => return,
@@ -215,6 +269,7 @@ pub fn mount(app: &mut Tern, id: u64) {
 	let ui = &mut app.ui;
 	let r = ui!(ui, regions.inspector =>
 		<div class="ki gr" role="region" aria-label="Files to review">
+			<div ref=srcs class="gr-srcs"/>
 			<div ref=head class="ki-head"/>
 			<div ref=scroll class="ki-scroll"/>
 			<div ref=keys class="gr-keys"/>
@@ -224,18 +279,37 @@ pub fn mount(app: &mut Tern, id: u64) {
 	if let Some(view) = git::view_mut(app, id) {
 		view.inspector.panel.head = r.head;
 		view.inspector.panel.lists.scroll = r.scroll;
-		view.review.n = Nodes { sheet: r.root, empty, keys: r.keys };
+		view.review.n = Nodes { sheet: r.root, srcs: r.srcs, empty, keys: r.keys };
+	}
+}
+
+/// Reviews `source` (`None`: the working tree) in `root`'s repository: in
+/// the review over the tab when it shows that repository, else in a new one
+/// (a commit's or branch's menu's Review).
+pub fn open(app: &mut Tern, root: &Place, source: Option<ReviewSource>) {
+	let shown = app
+		.session
+		.glimpse()
+		.map(|g| g.pane)
+		.filter(|&id| is(app, id) && git::root(app, id).as_ref() == Some(root));
+	match shown {
+		Some(id) => set_source(app, id, source),
+		None => {
+			app.session.review_git(root.clone(), source);
+			app.render();
+		},
 	}
 }
 
 /// Syncs review `id` with its repository once it was read: picks the side,
-/// keeps a file of it open while the review has focus ([`follow`]), and
-/// rebuilds the sheet when the side's files changed.
+/// asks for its source's files, keeps a file open while the review has
+/// focus ([`follow`]), and rebuilds the sheet when its files changed.
 pub fn sync(app: &mut Tern, id: u64) {
 	let _span = tracing::trace_span!("git_review_sync", id).entered();
 	let Some(root) = git::root(app, id) else {
 		return;
 	};
+	let source = source_of(app, id);
 	let Some(repo) = app.session.repos.get(&root).filter(|r| r.ready) else {
 		return;
 	};
@@ -252,6 +326,18 @@ pub fn sync(app: &mut Tern, id: u64) {
 	let working = &repo.snap.working;
 	let counts = (working.unstaged().count(), working.staged().count());
 	let status = wip::fingerprint(working);
+	let refs = repo.snap.refs_sig;
+	let (detail, error) = repo
+		.review
+		.as_ref()
+		.filter(|r| Some(&r.source) == source.as_ref())
+		.map_or((None, None), |r| (r.detail.clone(), r.error.clone()));
+	let pull = repo
+		.snap
+		.head
+		.branch()
+		.and_then(|branch| app.session.pulls.get(&root.root, branch))
+		.map(|p| p.number);
 	let tree = app.session.settings.git.path_tree;
 	let focused = app.session.focus_id() == Some(id);
 	let Some(view) = git::view_mut(app, id) else {
@@ -268,14 +354,39 @@ pub fn sync(app: &mut Tern, id: u64) {
 		} else {
 			Side::Unstaged
 		});
-	view.inspector.panel.root = Some(root);
-	if focused {
-		follow(app, id, side);
+	view.inspector.panel.root = Some(root.clone());
+	let ask = source.clone().filter(|s| {
+		view
+			.review
+			.asked
+			.as_ref()
+			.is_none_or(|(a, at)| a != s || *at != refs)
+	});
+	if let Some(s) = &ask {
+		view.review.asked = Some((s.clone(), refs));
 	}
-	let next = Frame { side, status, counts, tree };
-	let shown = git::view(app, id).and_then(|v| v.review.shown);
-	if shown != Some(next) {
-		rebuild(app, id, &next, shown.is_none_or(|s| s.side != side));
+	if let Some(s) = ask {
+		app.session.repos.with(&root, |repo, _| repo.read_review(s));
+	}
+	if unread {
+		let host = crate::filetree::host_identity(&app.session, root.host);
+		app.session.reviews.open(&root, &host);
+	}
+	prune(app, id);
+	if focused {
+		follow(app, id);
+	}
+	let read = scope_of(app, id).map_or(0, |scope| reviewed(app, id, &scope).len());
+	let notes = comment_counts(app, id).iter().map(|&(_, n)| n).sum();
+	let (reading, status) = match source {
+		Some(source) => (Reading::Source(source), 0),
+		None => (Reading::Side(side), status),
+	};
+	let next = Frame { reading, detail, error, status, counts, tree, read, notes, pull };
+	let shown = git::view(app, id).and_then(|v| v.review.shown.clone());
+	if shown.as_ref() != Some(&next) {
+		let moved = shown.is_none_or(|s| s.reading != next.reading);
+		rebuild(app, id, &next, moved);
 		if let Some(view) = git::view_mut(app, id) {
 			view.review.shown = Some(next);
 		}
@@ -283,19 +394,80 @@ pub fn sync(app: &mut Tern, id: u64) {
 	files::refill(app, Sheet::Block(id));
 }
 
-/// Keeps a file of `side` open in review `id`: the open one while it is
-/// on the side (or shows its history), else the one at its place (the
-/// first when the review opens or the side switches), none on an empty
-/// side. A file the review sees open for the first time lands the cursor
-/// on its first change, unless the step that opened it asked for another
-/// landing.
-fn follow(app: &mut Tern, id: u64, side: Side) {
+/// What review `id` reads instead of the working tree.
+fn source_of(app: &Tern, id: u64) -> Option<ReviewSource> {
+	app.session
+		.pane(id)
+		.and_then(Pane::git)
+		.and_then(|g| g.source.clone())
+}
+
+/// What review `id`'s notes belong to ([`crate::reviews::Source`]).
+pub(in crate::view::git) fn notes_source(app: &Tern, id: u64) -> reviews::Source {
+	reviews::Source::of(source_of(app, id).as_ref())
+}
+
+/// What `source` holds, once review `id`'s repository read it.
+fn detail_of<'a>(app: &'a Tern, id: u64, source: &ReviewSource) -> Option<&'a Rc<ReviewDetail>> {
+	git::repo(app, id)?
+		.review
+		.as_ref()
+		.filter(|r| r.source == *source)?
+		.detail
+		.as_ref()
+}
+
+/// The trees review `id`'s files open in: its side's, else its source's
+/// once read.
+fn scope_of(app: &Tern, id: u64) -> Option<Scope> {
+	match source_of(app, id) {
+		None => Some(side(app, id).scope()),
+		Some(source) => detail_of(app, id, &source).map(|d| d.scope.clone()),
+	}
+}
+
+/// The files review `id` steps through, by path: its side's, else its
+/// source's once read.
+fn files_of(app: &Tern, id: u64) -> Vec<DiffRequest> {
+	let Some(repo) = git::repo(app, id) else {
+		return Vec::new();
+	};
+	let Some(source) = source_of(app, id) else {
+		return repo.working_files(&side(app, id).scope());
+	};
+	let Some(d) = detail_of(app, id, &source) else {
+		return Vec::new();
+	};
+	let mut files: Vec<DiffRequest> = d
+		.files
+		.iter()
+		.map(|f| DiffRequest {
+			path:       f.path.clone(),
+			old_path:   f.old_path.clone(),
+			scope:      d.scope.clone(),
+			whitespace: Default::default(),
+		})
+		.collect();
+	files.sort_by(|a, b| a.path.cmp(&b.path));
+	files
+}
+
+/// Keeps one of review `id`'s files open: the open one while it is among
+/// them (or shows its history), else the one at its place (the first
+/// when the review opens or what it reads switches), none without files;
+/// nothing while a source is being read. A file the review sees open for
+/// the first time lands the cursor on its first change, unless the step
+/// that opened it asked for another landing.
+fn follow(app: &mut Tern, id: u64) {
+	let Some(scope) = scope_of(app, id) else {
+		return;
+	};
+	let files = files_of(app, id);
 	let Some(repo) = git::repo(app, id) else {
 		return;
 	};
-	let files = repo.working_files(&side.scope());
 	let shown = repo.open.as_ref().and_then(|o| {
-		let scope = if o.mode == OpenMode::History {
+		let at = if o.mode == OpenMode::History {
 			&o.home
 		} else {
 			&o.request.scope
@@ -303,7 +475,7 @@ fn follow(app: &mut Tern, id: u64, side: Side) {
 		files
 			.iter()
 			.position(|f| f.path == o.request.path)
-			.filter(|_| *scope == side.scope())
+			.filter(|_| *at == scope)
 	});
 	let open = repo.open.is_some();
 	let at = git::view(app, id).map_or(0, |v| v.review.at);
@@ -336,6 +508,142 @@ fn follow(app: &mut Tern, id: u64, side: Side) {
 	}
 }
 
+/// The files with a change in `scope` as a review reading `source` (`None`:
+/// the working tree) sees them in `repo`, each with that change's stamp
+/// (`WorkingFile::stamp`, `FileChange::stamp`).
+fn stamps(repo: &RepoSession, source: Option<&ReviewSource>, scope: &Scope) -> Vec<(String, u64)> {
+	let Some(source) = source else {
+		return repo
+			.snap
+			.working
+			.files
+			.iter()
+			.filter(|f| changes(f, scope))
+			.map(|f| (f.path.clone(), f.stamp(scope)))
+			.collect();
+	};
+	repo
+		.review
+		.as_ref()
+		.filter(|r| r.source == *source)
+		.and_then(|r| r.detail.as_ref())
+		.filter(|d| d.scope == *scope)
+		.map_or_default(|d| d.files.iter().map(|f| (f.path.clone(), f.stamp)).collect())
+}
+
+/// Whether working-tree file `f` has a change in `scope`.
+const fn changes(f: &WorkingFile, scope: &Scope) -> bool {
+	match scope {
+		Scope::Unstaged => f.unstaged.is_some(),
+		Scope::Staged => f.staged.is_some(),
+		Scope::Commit(_) | Scope::Range { .. } | Scope::Compare { .. } => false,
+	}
+}
+
+/// Drops review `id`'s reviewed marks whose change is gone or another one
+/// since: on both sides of the working tree, or on its source once read.
+fn prune(app: &mut Tern, id: u64) {
+	let Some(root) = git::root(app, id) else {
+		return;
+	};
+	let source = source_of(app, id);
+	let Some(repo) = app.session.repos.get(&root) else {
+		return;
+	};
+	let scopes = match &source {
+		None => vec![Scope::Unstaged, Scope::Staged],
+		Some(s) => match detail_of(app, id, s) {
+			Some(d) => vec![d.scope.clone()],
+			None => return,
+		},
+	};
+	let parts: Vec<(Part, Vec<(String, u64)>)> = scopes
+		.iter()
+		.map(|scope| (Part::of(source.as_ref(), scope), stamps(repo, source.as_ref(), scope)))
+		.collect();
+	app.session.reviews.change(&root, |notes| {
+		let mut changed = false;
+		for (part, files) in &parts {
+			let stamp = |path: &str| files.iter().find(|(p, _)| p == path).map(|&(_, s)| s);
+			changed |= notes.prune(part, stamp);
+		}
+		changed
+	});
+}
+
+/// The files of review `id` marked reviewed in `scope`.
+pub(in crate::view::git) fn reviewed(app: &Tern, id: u64, scope: &Scope) -> Vec<String> {
+	let source = source_of(app, id);
+	let (Some(root), Some(repo)) = (git::root(app, id), git::repo(app, id)) else {
+		return Vec::new();
+	};
+	let Some(notes) = app.session.reviews.get(&root) else {
+		return Vec::new();
+	};
+	let part = Part::of(source.as_ref(), scope);
+	stamps(repo, source.as_ref(), scope)
+		.into_iter()
+		.filter(|(path, stamp)| notes.is_read(path, &part, *stamp))
+		.map(|(path, _)| path)
+		.collect()
+}
+
+/// The comments of what review `id` reads, per file: `(path, count)`.
+pub(in crate::view::git) fn comment_counts(app: &Tern, id: u64) -> Vec<(String, usize)> {
+	let source = notes_source(app, id);
+	let Some(notes) = git::root(app, id).and_then(|root| app.session.reviews.get(&root)) else {
+		return Vec::new();
+	};
+	let mut counts: Vec<(String, usize)> = Vec::new();
+	for c in notes.comments.iter().filter(|c| c.source == source) {
+		match counts.iter_mut().find(|(path, _)| *path == c.path) {
+			Some((_, n)) => *n += 1,
+			None => counts.push((c.path.clone(), 1)),
+		}
+	}
+	counts
+}
+
+/// A list row's check: marks file `path` reviewed in what review `id`
+/// reads, or no longer.
+pub fn toggle_read(app: &mut Tern, id: u64, path: &str) {
+	let (Some(scope), Some(root)) = (scope_of(app, id), git::root(app, id)) else {
+		return;
+	};
+	let source = source_of(app, id);
+	let Some(stamp) = git::repo(app, id)
+		.and_then(|repo| {
+			stamps(repo, source.as_ref(), &scope)
+				.into_iter()
+				.find(|(p, _)| p == path)
+		})
+		.map(|(_, stamp)| stamp)
+	else {
+		return;
+	};
+	let part = Part::of(source.as_ref(), &scope);
+	let read = app
+		.session
+		.reviews
+		.get(&root)
+		.is_some_and(|n| n.is_read(path, &part, stamp));
+	app.session
+		.reviews
+		.change(&root, |n| n.set_read(path, &part, stamp, !read));
+	app.render();
+}
+
+/// V: marks the file review `id` shows reviewed, or no longer.
+pub fn toggle_open_read(app: &mut Tern, id: u64) {
+	let Some(path) = git::repo(app, id)
+		.and_then(|r| r.open.as_ref())
+		.map(|o| o.request.path.clone())
+	else {
+		return;
+	};
+	toggle_read(app, id, &path);
+}
+
 /// What ending review `view` puts back ([`end`]); `None` for a block that
 /// is no review, or one that never read its repository.
 pub fn ending(view: &GitView) -> Option<Ending> {
@@ -362,14 +670,134 @@ pub fn end(app: &mut Tern, e: Ending) {
 	});
 }
 
-/// Remembers the open file's place `at` in review `id`'s side.
+/// The agent block an ask from repository `root` goes to: of the
+/// session's running agents (the one focused most recently first,
+/// [`send::targets`]), the first on its host working in it.
+fn agent_for(app: &Tern, root: &Place) -> Option<u64> {
+	send::targets(app).into_iter().find(|&pane| {
+		hosts::host_of(pane) == root.host
+			&& app
+				.session
+				.pane(pane)
+				.is_some_and(|p| p.cwd.starts_with(&root.root))
+	})
+}
+
+/// Sends `prompt` (written for an agent working in the directory it is
+/// given) from review `id` to an agent in its repository: the one working
+/// there ([`agent_for`]) as its next message, else a new one (Settings'
+/// agent command) started in the repository's root with it as its first.
+/// A review over the tab stays, as a block beside it; the agent takes
+/// focus. Why it could not, a toast says.
+pub(in crate::view::git) fn ask_agent(
+	app: &mut Tern,
+	id: u64,
+	prompt: impl FnOnce(&Path) -> String,
+) {
+	let Some(root) = git::root(app, id) else {
+		return;
+	};
+	let agent = agent_for(app, &root);
+	let cwd = agent
+		.and_then(|pane| app.session.pane(pane))
+		.map_or_else(|| root.root.clone(), |p| p.cwd.clone());
+	let text = prompt(cwd.as_path());
+	if app.session.glimpse().is_some_and(|g| g.pane == id) {
+		app.session.keep_glimpse(Where::Default);
+	}
+	let sent = match agent {
+		Some(pane) => agents::submit(app, pane, &text).map(|()| pane),
+		None => agents::start(app, cwd, None, text, None, false),
+	};
+	match sent {
+		Ok(pane) => {
+			tracing::debug!(id, pane, new = agent.is_none(), "review asked an agent");
+			app.session.focus(pane);
+			app.render();
+			stage::focus_grid(app);
+		},
+		Err(error) => {
+			tracing::warn!(id, error = %error, "review could not ask an agent");
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Couldn't ask the agent", &error);
+			app.render();
+		},
+	}
+}
+
+/// Send comments to agent (the sheet's button): asks an agent in review
+/// `id`'s repository to address every comment on what the review reads, as
+/// one review ([`ask_agent`]).
+fn request_edits(app: &mut Tern, id: u64) {
+	let Some(root) = git::root(app, id) else {
+		return;
+	};
+	let source = notes_source(app, id);
+	let mut comments: Vec<reviews::Comment> = app.session.reviews.get(&root).map_or_default(|n| {
+		n.comments
+			.iter()
+			.filter(|c| c.source == source)
+			.cloned()
+			.collect()
+	});
+	if comments.is_empty() {
+		return;
+	}
+	comments.sort_by(|a, b| (a.path.as_str(), a.start).cmp(&(b.path.as_str(), b.start)));
+	let what = match &source {
+		reviews::Source::Worktree => String::from("my uncommitted changes"),
+		reviews::Source::Branch { name } => format!("branch {name}"),
+		reviews::Source::Commit { id: commit } => format!("commit {}", short(commit)),
+		reviews::Source::Range { oldest, newest } => {
+			format!("commits {}..{}", short(oldest), short(newest))
+		},
+	};
+	tracing::debug!(id, comments = comments.len(), "review comments sent to an agent");
+	ask_agent(app, id, move |cwd| edits_prompt(&what, &comments, &root, cwd));
+}
+
+/// The prompt asking an agent working in `cwd` to address `comments` on
+/// `what` in repository `root`: each with its file, its lines (old ones
+/// are removed lines), its last line's text and what it says.
+fn edits_prompt(what: &str, comments: &[reviews::Comment], root: &Place, cwd: &Path) -> String {
+	let mut out = format!(
+		"Please address my review comments on {what}: change the code to resolve each, then tell me \
+		 what you changed.\n"
+	);
+	for (i, c) in comments.iter().enumerate() {
+		let path = root.root.join(&c.path);
+		let side = match c.side {
+			reviews::Side::Old => "old",
+			reviews::Side::New => "new",
+		};
+		let lines = if c.start == c.end {
+			format!("{side} line {}", c.end)
+		} else {
+			format!("{side} lines {}-{}", c.start, c.end)
+		};
+		let _ = write!(
+			out,
+			"\n{}. {} ({lines}):\n",
+			i + 1,
+			shown(&path, root.host, root.host, cwd).display()
+		);
+		if !c.quote.trim().is_empty() {
+			let _ = writeln!(out, "   > {}", c.quote.trim());
+		}
+		for line in c.text.lines() {
+			let _ = writeln!(out, "   {line}");
+		}
+	}
+	out
+}
+
+/// Remembers the open file's place `at` in review `id`'s files.
 fn set_at(app: &mut Tern, id: u64, at: usize) {
 	if let Some(view) = git::view_mut(app, id) {
 		view.review.at = at;
 	}
 }
 
-/// The side review `id` reads.
+/// The side of the working tree review `id` reads (or would).
 fn side(app: &Tern, id: u64) -> Side {
 	git::view(app, id)
 		.and_then(|v| v.review.side)
@@ -387,9 +815,151 @@ fn set_side(app: &mut Tern, id: u64, side: Side) {
 	}
 	view.review.side = Some(side);
 	view.review.at = 0;
-	follow(app, id, side);
+	follow(app, id);
 	diff::focus(app, id);
 	app.render();
+}
+
+/// Has review `id` read `source` (`None`: the working tree; the source
+/// switcher): its first file once read, the diff taking the keys.
+fn set_source(app: &mut Tern, id: u64, source: Option<ReviewSource>) {
+	if source_of(app, id) == source {
+		return;
+	}
+	app.session.set_review_source(id, source);
+	if let Some(view) = git::view_mut(app, id) {
+		view.review.at = 0;
+		view.review.asked = None;
+	}
+	app.render();
+	diff::focus(app, id);
+}
+
+/// The pull request of the branch review `id`'s repository has checked out,
+/// when `gh` knows one: its number, its title and the source reviewing it
+/// (against its base, `origin`'s copy of it when there is one).
+fn pull_request(app: &Tern, id: u64) -> Option<(u64, String, ReviewSource)> {
+	let root = git::root(app, id)?;
+	let repo = git::repo(app, id)?;
+	let branch = repo.snap.head.branch()?;
+	let pull = app.session.pulls.get(&root.root, branch)?;
+	let base = (!pull.base.is_empty()).then(|| {
+		repo
+			.snap
+			.branches
+			.iter()
+			.find(|b| b.remote.as_deref() == Some("origin") && b.short() == pull.base)
+			.map_or_else(|| pull.base.clone(), |b| b.name.clone())
+	});
+	let source = ReviewSource::Branch { tip: branch.to_owned(), base };
+	Some((pull.number, pull.title.clone(), source))
+}
+
+/// The source switcher's menu under `anchor`: the working tree, the
+/// checked-out branch against its base, its pull request, recent commits,
+/// and what the review reads now when none of those.
+fn source_menu(app: &mut Tern, id: u64, anchor: NodeId) {
+	let Some(repo) = git::repo(app, id) else {
+		return;
+	};
+	let now = source_of(app, id);
+	let pick =
+		|source: Option<ReviewSource>| move |app: &mut Tern| set_source(app, id, source.clone());
+	let mut items = vec![
+		MenuItem::new("Working tree")
+			.lead(Icon::Diff)
+			.detail("Unstaged and staged changes")
+			.radio(now.is_none())
+			.on_click(pick(None)),
+	];
+	let mut offered = vec![None];
+	if let Some(branch) = repo.snap.head.branch() {
+		let source = ReviewSource::Branch { tip: branch.to_owned(), base: None };
+		items.push(
+			MenuItem::new(format!("Branch {branch}"))
+				.lead(Icon::Branch)
+				.detail("Since it left the default branch")
+				.radio(now.as_ref() == Some(&source))
+				.on_click(pick(Some(source.clone()))),
+		);
+		offered.push(Some(source));
+	}
+	if let Some((number, title, source)) = pull_request(app, id) {
+		items.push(
+			MenuItem::new(format!("Pull request #{number}"))
+				.lead(Icon::Merge)
+				.detail(title)
+				.radio(now.as_ref() == Some(&source))
+				.on_click(pick(Some(source.clone()))),
+		);
+		offered.push(Some(source));
+	}
+	let commits: Vec<(String, String)> = repo
+		.snap
+		.commits
+		.iter()
+		.take(COMMITS)
+		.map(|c| (c.id.clone(), c.subject.clone()))
+		.collect();
+	if !commits.is_empty() {
+		items.push(MenuItem::section("Commits"));
+	}
+	for (commit, subject) in commits {
+		let source = ReviewSource::Commit(commit.clone());
+		items.push(
+			MenuItem::new(subject)
+				.lead(Icon::Commit)
+				.sub(short(&commit).to_owned())
+				.radio(now.as_ref() == Some(&source))
+				.on_click(pick(Some(source.clone()))),
+		);
+		offered.push(Some(source));
+	}
+	// A range, an older commit or another branch picked in a git block.
+	if !offered.contains(&now) {
+		let (icon, label, detail) = source_label(app, id);
+		items.insert(1, MenuItem::new(label).lead(icon).detail(detail).radio(true));
+	}
+	menus::toggle_below(app, anchor, items);
+}
+
+/// What review `id` reads, as its switcher names it: an icon, a label and
+/// a line saying more.
+fn source_label(app: &Tern, id: u64) -> (Icon, String, String) {
+	let Some(source) = source_of(app, id) else {
+		return (
+			Icon::Diff,
+			String::from("Working tree"),
+			String::from("Unstaged and staged changes"),
+		);
+	};
+	let detail = detail_of(app, id, &source);
+	let commits = detail.map(|d| git::fmt::count(d.commits as usize, "commit", "commits"));
+	match &source {
+		ReviewSource::Branch { tip, .. } => {
+			let pull = pull_request(app, id).filter(|(_, _, s)| *s == source);
+			let base = detail.and_then(|d| d.base.clone());
+			let more = match (base, commits) {
+				(Some(base), Some(commits)) => format!("{commits} since {base}"),
+				_ => String::from("Since it left its base branch"),
+			};
+			match pull {
+				Some((number, ..)) => (Icon::Merge, format!("Pull request #{number}"), more),
+				None => (Icon::Branch, format!("Branch {tip}"), more),
+			}
+		},
+		ReviewSource::Commit(commit) => {
+			let subject = git::repo(app, id)
+				.and_then(|r| r.snap.commits.iter().find(|c| c.id == *commit))
+				.map_or_default(|c| c.subject.clone());
+			(Icon::Commit, format!("Commit {}", short(commit)), subject)
+		},
+		ReviewSource::Range { oldest, newest } => (
+			Icon::History,
+			format!("Commits {}…{}", short(oldest), short(newest)),
+			commits.unwrap_or_default(),
+		),
+	}
 }
 
 /// Gives review `id` the keys: its diff while a file shows, else its
@@ -470,14 +1040,13 @@ fn change(app: &mut Tern, id: u64, delta: isize, edge: Option<Land>) {
 	app.render();
 }
 
-/// Opens the file `delta` away on review `id`'s side (from nowhere, the
-/// first), its cursor landing at `land`; false past either end.
+/// Opens the file `delta` away among review `id`'s files (from nowhere,
+/// the first), its cursor landing at `land`; false past either end.
 fn go_file(app: &mut Tern, id: u64, delta: isize, land: Land) -> bool {
-	let side = side(app, id);
+	let files = files_of(app, id);
 	let Some(repo) = git::repo(app, id) else {
 		return false;
 	};
-	let files = repo.working_files(&side.scope());
 	let at = repo.open.as_ref().and_then(|o| {
 		files
 			.iter()
@@ -499,9 +1068,10 @@ fn go_file(app: &mut Tern, id: u64, delta: isize, land: Land) -> bool {
 	true
 }
 
-/// Rebuilds review `id`'s sheet for `f`: the switch, the side's counts and
-/// files, the keys and the empty side's card; `moved` (another side)
-/// scrolls the list to the top.
+/// Rebuilds review `id`'s sheet for `f`: the source switcher, the side
+/// switch (or the file count), the counts and files, the keys and the card
+/// while there is no file; `moved` (another side or source) scrolls the
+/// list to the top.
 fn rebuild(app: &mut Tern, id: u64, f: &Frame, moved: bool) {
 	let _span = tracing::trace_span!("git_review_rebuild", id).entered();
 	let Some(view) = git::view(app, id) else {
@@ -517,16 +1087,80 @@ fn rebuild(app: &mut Tern, id: u64, f: &Frame, moved: bool) {
 	if let Some(view) = git::view_mut(app, id) {
 		view.inspector.panel.clear();
 	}
+	let (icon, label, more) = source_label(app, id);
 	let ui = &mut app.ui;
+	ui.clear_children(n.srcs);
 	ui.clear_children(head);
 	ui.clear_children(scroll);
 	if moved {
 		ui.scroll_to(scroll, 0.0, 0.0, ScrollBehavior::Instant);
 	}
+	ui!(ui, n.srcs =>
+		<button class="gr-src" title="What to review" aria-haspopup="menu"
+			on:click={move |app: &mut Tern, ev| source_menu(app, id, ev.current)}>
+			<span class="gr-src-ic">{icon}</span>
+			<span class="gr-src-t">
+				<span class="gr-src-l">{label.clone()}</span>
+				<span class="gr-src-d">{more}</span>
+			</span>
+			<i:chev class="gr-src-chev"/>
+		</button>
+	);
+	match &f.reading {
+		Reading::Side(side) => side_switch(ui, head, id, *side, f.counts),
+		Reading::Source(_) => {
+			ui!(ui, head =>
+				<span class="gr-files">"Files"<span class="gr-n">{f.count().to_string()}</span></span>
+			);
+		},
+	}
+	ui!(ui, head => <span class="grow"/>);
+	files::mount_mode(app, head, true);
+	let (entries, list) = match &f.reading {
+		Reading::Side(side) => {
+			let entries = git::repo(app, id).map_or_default(|r| entries(r, *side));
+			(entries, ListKind::of(&side.scope()))
+		},
+		Reading::Source(_) => match &f.detail {
+			Some(d) => (d.files.iter().map(Entry::committed).collect(), ListKind::of(&d.scope)),
+			None => (Vec::new(), ListKind::Unstaged),
+		},
+	};
+	if !entries.is_empty() {
+		let sum = ui!(&mut app.ui, scroll =>
+			<section class="ki-sec gr-sum">
+				<div ref=counts class="ki-counts"/>
+				<div class="gr-read" class:all={f.read == f.count()}>
+					<i:check/>{format!("{} of {} reviewed", f.read, f.count())}
+				</div>
+			</section>
+		);
+		if f.notes > 0 {
+			let label = format!("Send {} to agent", git::fmt::count(f.notes, "comment", "comments"));
+			ui!(&mut app.ui, sum.root =>
+				<button class="btn sm gr-ask" title="Ask an agent in this repository to address every comment"
+					on:click={move |app: &mut Tern, _| request_edits(app, id)}><i:sparkle/>{label}</button>
+			);
+		}
+		files::mount_counts(app, sum.counts, &entries, None);
+		files::mount(app, Sheet::Block(id), scroll, list, entries);
+	}
+	let stage = match f.reading {
+		Reading::Side(side) => Some(side),
+		Reading::Source(_) => None,
+	};
+	hints(app, n.keys, stage);
+	empty(app, n.empty, f, &label);
+	git::refocus(&mut app.ui, n.sheet, kept);
+}
+
+/// Mounts the side switch (Unstaged | Staged, with their file `counts`)
+/// of review `id`, on `side`, into its sheet's `head`.
+fn side_switch(ui: &mut Ui<Tern>, head: NodeId, id: u64, side: Side, counts: (usize, usize)) {
 	let seg = Segmented::default()
 		.option(Side::Unstaged.value(), "Unstaged")
 		.option(Side::Staged.value(), "Staged")
-		.value(f.side.value())
+		.value(side.value())
 		.on_change(move |app: &mut Tern, value| {
 			let side = if value == Side::Staged.value() {
 				Side::Staged
@@ -542,7 +1176,7 @@ fn rebuild(app: &mut Tern, id: u64, f: &Frame, moved: bool) {
 	let buttons = ui.children(seg.root).to_vec();
 	for (&button, (label, count)) in buttons[1..]
 		.iter()
-		.zip([("Unstaged", f.counts.0), ("Staged", f.counts.1)])
+		.zip([("Unstaged", counts.0), ("Staged", counts.1)])
 	{
 		ui!(ui, button => <span class="gr-n">{count.to_string()}</span>);
 		ui.set_attr(
@@ -551,20 +1185,6 @@ fn rebuild(app: &mut Tern, id: u64, f: &Frame, moved: bool) {
 			format!("{label}, {}", git::fmt::count(count, "file", "files")),
 		);
 	}
-	ui!(ui, head => <span class="grow"/>);
-	files::mount_mode(app, head, true);
-	let entries = git::repo(app, id).map_or_default(|r| entries(r, f.side));
-	if !entries.is_empty() {
-		let counts = ui!(&mut app.ui, scroll =>
-			<section class="ki-sec gr-sum"><div ref=counts class="ki-counts"/></section>
-		)
-		.counts;
-		files::mount_counts(app, counts, &entries, None);
-		files::mount(app, Sheet::Block(id), scroll, f.side.list(), entries);
-	}
-	hints(app, n.keys, f.side);
-	empty(app, n.empty, f);
-	git::refocus(&mut app.ui, n.sheet, kept);
 }
 
 /// The files on `side` of `repo`'s working tree, as its list shows them.
@@ -582,9 +1202,10 @@ fn entries(repo: &RepoSession, side: Side) -> Vec<Entry> {
 }
 
 /// Fills `keys` with the review's keys as the keymap binds them, each
-/// beside its reverse: the line, change and file keys (two of each), and
-/// the stage key of `side`.
-fn hints(app: &mut Tern, keys: NodeId, side: Side) {
+/// beside its reverse: the line, change and file keys (two of each), the
+/// stage key of the working tree's `side` (none for a source), the
+/// comment and the reviewed keys.
+fn hints(app: &mut Tern, keys: NodeId, side: Option<Side>) {
 	let map = keymap::current();
 	let chords = |key: GitKey, most: usize| -> Vec<String> {
 		let action = Action::Git(key);
@@ -593,16 +1214,18 @@ fn hints(app: &mut Tern, keys: NodeId, side: Side) {
 			.map(|keys| keymap::label(&keymap::caps(keys)))
 			.collect()
 	};
-	let stage = match side {
-		Side::Unstaged => "Stage",
-		Side::Staged => "Unstage",
-	};
-	let rows = [
+	let mut rows = vec![
 		("Line", chords(GitKey::NextLine, 2), chords(GitKey::PrevLine, 2)),
 		("Change", chords(GitKey::NextHunk, 2), chords(GitKey::PrevHunk, 2)),
 		("File", chords(GitKey::NextFile, 2), chords(GitKey::PrevFile, 2)),
-		(stage, chords(GitKey::Stage, 1), Vec::new()),
 	];
+	match side {
+		Some(Side::Unstaged) => rows.push(("Stage", chords(GitKey::Stage, 1), Vec::new())),
+		Some(Side::Staged) => rows.push(("Unstage", chords(GitKey::Stage, 1), Vec::new())),
+		None => {},
+	}
+	rows.push(("Comment", chords(GitKey::Comment, 1), Vec::new()));
+	rows.push(("Reviewed", chords(GitKey::MarkReviewed, 1), Vec::new()));
 	let ui = &mut app.ui;
 	ui.clear_children(keys);
 	for (what, ahead, back) in rows {
@@ -623,9 +1246,9 @@ fn hints(app: &mut Tern, keys: NodeId, side: Side) {
 	}
 }
 
-/// Fills `host` (`.gr-empty`) with the card of `f`'s side while it has no
-/// file, and shows it.
-fn empty(app: &mut Tern, host: NodeId, f: &Frame) {
+/// Fills `host` (`.gr-empty`) with the card of `f` while it has no file
+/// (`label` names its source), and shows it.
+fn empty(app: &mut Tern, host: NodeId, f: &Frame, label: &str) {
 	let ui = &mut app.ui;
 	ui.clear_children(host);
 	let none = f.count() == 0;
@@ -633,16 +1256,30 @@ fn empty(app: &mut Tern, host: NodeId, f: &Frame) {
 	if !none {
 		return;
 	}
-	let (title, body) = match f.side {
-		Side::Unstaged if f.counts.1 > 0 => (
-			"No unstaged changes",
+	let (icon, title, body) = match &f.reading {
+		Reading::Side(Side::Unstaged) if f.counts.1 > 0 => (
+			Icon::Check,
+			String::from("No unstaged changes"),
 			format!("{} staged.", git::fmt::count(f.counts.1, "file is", "files are")),
 		),
-		Side::Unstaged => ("No unstaged changes", String::from("The working tree is clean.")),
-		Side::Staged => ("Nothing staged", String::from("Files you stage show here.")),
+		Reading::Side(Side::Unstaged) => (
+			Icon::Check,
+			String::from("No unstaged changes"),
+			String::from("The working tree is clean."),
+		),
+		Reading::Side(Side::Staged) => {
+			(Icon::Check, String::from("Nothing staged"), String::from("Files you stage show here."))
+		},
+		Reading::Source(_) => match (&f.error, &f.detail) {
+			(Some(error), _) => (Icon::Warn, format!("Can't review {label}"), error.clone()),
+			(None, None) => (Icon::History, format!("Reading {label}…"), String::new()),
+			(None, Some(_)) => {
+				(Icon::Check, String::from("No changes"), format!("{label} changes no files."))
+			},
+		},
 	};
 	Empty::default()
-		.icon(Icon::Check)
+		.icon(icon)
 		.title(title)
 		.body(body)
 		.skin(stencil_kit::EmptySkin {
@@ -739,5 +1376,49 @@ mod tests {
 		assert_eq!(shown(&app, id), unstaged("c.txt"));
 		step_file(&mut app, id, -1);
 		assert_eq!(shown(&app, id), unstaged("a.txt"));
+	}
+
+	#[test]
+	fn a_branch_review_reads_its_files_since_its_base() {
+		let dir = tempfile::tempdir().expect("a directory");
+		let (mut app, id) = reviewing(dir.path());
+		let root = git::root(&app, id).expect("a repository");
+		// The edits go into a commit of a branch off main.
+		git(dir.path(), &["checkout", "-q", "-b", "feature"]);
+		git(dir.path(), &["commit", "-q", "-am", "edit"]);
+		app.session.repos.refresh(&root);
+		let branch = ReviewSource::Branch { tip: String::from("feature"), base: None };
+		set_source(&mut app, id, Some(branch));
+		settle(&mut app, |app| {
+			shown(app, id)
+				.is_some_and(|(path, scope)| path == "a.txt" && matches!(scope, Scope::Compare { .. }))
+		});
+		let files: Vec<String> = files_of(&app, id).into_iter().map(|f| f.path).collect();
+		assert_eq!(files, ["a.txt", "b.txt", "c.txt"]);
+		step_file(&mut app, id, 1);
+		assert_eq!(shown(&app, id).map(|(path, _)| path).as_deref(), Some("b.txt"));
+	}
+
+	#[test]
+	fn a_reviewed_file_is_unmarked_once_it_changes_again() {
+		let dir = tempfile::tempdir().expect("a directory");
+		let (mut app, id) = reviewing(dir.path());
+		let unstaged = |path: &str| Some((path.to_owned(), Scope::Unstaged));
+		settle(&mut app, |app| shown(app, id) == unstaged("a.txt"));
+		let root = git::root(&app, id).expect("a repository");
+		toggle_open_read(&mut app, id);
+		assert_eq!(reviewed(&app, id, &Scope::Unstaged), ["a.txt"]);
+
+		// Written again: another change to review.
+		std::fs::write(dir.path().join("a.txt"), "three\n").expect("write");
+		app.session.repos.refresh(&root);
+		settle(&mut app, |app| reviewed(app, id, &Scope::Unstaged).is_empty());
+		assert!(
+			app.session
+				.reviews
+				.get(&root)
+				.is_some_and(|n| n.read.is_empty()),
+			"the stale mark is gone"
+		);
 	}
 }

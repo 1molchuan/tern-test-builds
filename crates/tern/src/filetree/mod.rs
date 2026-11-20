@@ -677,7 +677,7 @@ pub fn show_root(session: &mut Session, key: RootKey) {
 }
 
 /// The persistence key of host `host`: `local`, or who acts there.
-fn host_identity(session: &Session, host: HostId) -> String {
+pub(crate) fn host_identity(session: &Session, host: HostId) -> String {
 	if host == LOCAL {
 		return String::from("local");
 	}

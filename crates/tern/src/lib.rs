@@ -96,6 +96,7 @@ pub mod pulls;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod push;
 pub mod record;
+pub mod reviews;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod sandbox;
 #[cfg(not(target_arch = "wasm32"))]

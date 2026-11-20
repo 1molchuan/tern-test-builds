@@ -180,6 +180,7 @@ const fn kind(job: &Job) -> &'static str {
 		Job::Refresh => "refresh",
 		Job::Detail { .. } => "detail",
 		Job::Range { .. } => "range",
+		Job::Review(_) => "review",
 		Job::Diff(_) => "diff",
 		Job::Peek(_) => "peek",
 		Job::File(_) => "file",
@@ -276,6 +277,9 @@ impl Runner {
 			Job::Range { oldest, newest } => read::range_detail(repo, &oldest, &newest)
 				.map(|range| Event::Range(Box::new(range)))
 				.map_err(|error| ("range", error)),
+			Job::Review(source) => read::review_detail(repo, source)
+				.map(|review| Event::Review(Box::new(review)))
+				.map_err(|error| ("review", error)),
 			Job::Diff(request) => return self.diff(ticket, &request),
 			Job::Peek(request) => diff::diff(repo, &request)
 				.map(|doc| Event::Peek(Peeked::Doc(Box::new(doc))))
