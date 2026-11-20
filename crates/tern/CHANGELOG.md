@@ -45,7 +45,7 @@ versions (`src/changelog.rs`).
 - Typing, pasting and resizing no longer freeze the window while the session daemon is busy or stops responding
 - An update that can't move the session daemon to the new build in place no longer ends its programs: Tern says why and asks before a restart that ends them
 - A kitty graphics image sent as a file or shared memory object of more than 400 MB is refused instead of read into memory
-- `sudo tern remote install` from a Tern another user could change (such as `~/.local/bin/tern`) no longer has the system service run it as root: it copies Tern to `/usr/local/lib/tern-remote` (Linux) or `/Library/Application Support/Tern` (macOS); `tern remote doctor` flags a service installed before, which installing again moves over
+- `sudo tern remote install` from a Tern another user could change (such as `~/.local/bin/tern`) no longer has the system service run it as root: it copies Tern to `/usr/local/lib/tern-remote` (Linux) or `/Library/Application Support/Tern` (macOS); `tern remote doctor` warns about a service installed before, which installing again moves over
 - Closing a tab or a session with unsaved changes in a file asks to save them, as closing the block does, instead of discarding them
 - Choosing Save when closing a new file on a remote host or in the web client saves it instead of closing without it
 - Password fields, such as the self-hosted API key in Settings › Hosts, show dots instead of what is typed, and Copy and Cut leave their text alone

@@ -906,6 +906,9 @@ mod host {
 			report.add(service_check(&service, user));
 			report.add(port_check(port, &service, user));
 			if !user {
+				if let Some(check) = program_check() {
+					report.add(check);
+				}
 				report.add(pam_check());
 			}
 		}
@@ -1298,6 +1301,22 @@ mod host {
 		service
 	}
 
+	/// A warning when the installed system service runs a Tern others than
+	/// root can change ([`serve::root_only_exe`]): root runs it for every
+	/// login, so whoever changes it becomes root. It keeps working, so the
+	/// run does not fail. `None` when the program is root's alone or no
+	/// system service is installed.
+	#[cfg(unix)]
+	fn program_check() -> Option<Check> {
+		let program = install::system_program()?;
+		let why = serve::root_only_exe(Path::new(&program)).err()?;
+		let fix = format!(
+			"sudo tern remote install (copies Tern to {} and points the service there)",
+			install::SYSTEM_COPY_DIR
+		);
+		Some(Check::warn("service program", format!("others can change it: {why}")).fix(fix))
+	}
+
 	/// Whether the service is installed and running.
 	#[cfg(unix)]
 	fn service_check(service: &Service, user: bool) -> Check {
@@ -1311,18 +1330,6 @@ mod host {
 				Check::fail("service", "not installed").fix("sudo tern remote install")
 			};
 		};
-		if !user
-			&& let Some(program) = install::system_program()
-			&& let Err(why) = serve::root_only_exe(Path::new(&program))
-		{
-			return Check::fail("service", format!("root runs a Tern others can change: {why}")).fix(
-				format!(
-					"sudo tern remote install (copies Tern to {} and points {} there)",
-					install::SYSTEM_COPY_DIR,
-					unit.display()
-				),
-			);
-		}
 		if service.active {
 			let pid = service.pid.map_or_default(|pid| format!(", pid {pid}"));
 			return Check::ok("service", format!("running ({}{pid})", unit.display()));
