@@ -66,7 +66,7 @@ use stencil_net::{
 };
 #[cfg(unix)]
 use stencil_os::strict;
-use stencil_sshkey::PublicKey;
+use stencil_sshkey::{AuthorizedKey, PublicKey};
 use stencil_sys::user::Account;
 use stencil_trace::{errln, outln};
 #[cfg(unix)]
@@ -1640,8 +1640,8 @@ struct Chosen {
 	key:        PublicKey,
 	/// The account it may act as.
 	account:    Account,
-	/// Every key the account's `authorized_keys` lists.
-	authorized: Vec<PublicKey>,
+	/// Every entry of the account's `authorized_keys` that counts.
+	authorized: Vec<AuthorizedKey>,
 }
 
 /// The first of the offered `keys` (at most [`MAX_KEYS`]) that may act as
@@ -1958,8 +1958,9 @@ struct Found {
 	account: Account,
 	/// Where its `authorized_keys` is.
 	path:    PathBuf,
-	/// The keys it lists with their fingerprints, or why it does not count.
-	keys:    Result<Vec<(String, PublicKey)>, String>,
+	/// The entries it lists with their keys' fingerprints, or why it does
+	/// not count.
+	keys:    Result<Vec<(String, AuthorizedKey)>, String>,
 }
 
 impl<'a> Checker<'a> {
@@ -1970,12 +1971,12 @@ impl<'a> Checker<'a> {
 
 	/// What the key with `fingerprint` (and `algorithm`, when known; else
 	/// the `authorized_keys` line listing it says) may do; when it may log
-	/// in, the account and every key its `authorized_keys` lists.
+	/// in, the account and every entry of its `authorized_keys` that counts.
 	fn check(
 		&mut self,
 		fingerprint: &str,
 		algorithm: Option<String>,
-	) -> (KeyCheck, Option<(Account, Vec<PublicKey>)>) {
+	) -> (KeyCheck, Option<(Account, Vec<AuthorizedKey>)>) {
 		let policy = self.policy;
 		let named = self.user.map(str::to_owned).or_else(|| {
 			self
@@ -1998,7 +1999,7 @@ impl<'a> Checker<'a> {
 		let (authorized, listed) = match &found.keys {
 			Err(why) => (Authorized::Unreadable(why.clone()), None),
 			Ok(keys) => match keys.iter().find(|(f, _)| f == fingerprint) {
-				Some((_, key)) => (Authorized::Listed, Some(key.algorithm().to_owned())),
+				Some((_, entry)) => (Authorized::Listed, Some(entry.key.algorithm().to_owned())),
 				None => (Authorized::Unlisted(found.path.clone()), None),
 			},
 		};
@@ -2022,10 +2023,10 @@ impl<'a> Checker<'a> {
 		let accounts = self.accounts;
 		let found = accounts.resolve(user).map(|account| Found {
 			path: accounts.authorized_path(&account),
-			keys: accounts.authorized_keys(&account).map(|keys| {
-				keys
+			keys: accounts.authorized_keys(&account).map(|entries| {
+				entries
 					.into_iter()
-					.map(|k| (proof::ssh::fingerprint(&k), k))
+					.map(|e| (proof::ssh::fingerprint(&e.key), e))
 					.collect()
 			}),
 			account,
@@ -2164,8 +2165,8 @@ impl Accounts<'_> {
 		}
 	}
 
-	/// The keys that may log in as `account`, or why its `authorized_keys`
-	/// does not count.
+	/// The `authorized_keys` entries whose keys may log in as `account`, or
+	/// why the file does not count.
 	#[cfg_attr(
 		windows,
 		expect(
@@ -2174,7 +2175,7 @@ impl Accounts<'_> {
 			reason = "only system mode looks in the home, and may refuse what it finds"
 		)
 	)]
-	fn authorized_keys(self, account: &Account) -> Result<Vec<PublicKey>, String> {
+	fn authorized_keys(self, account: &Account) -> Result<Vec<AuthorizedKey>, String> {
 		match self {
 			Self::Served { authorized, .. } => Ok(proof::ssh::authorized_keys(authorized)),
 			#[cfg(unix)]

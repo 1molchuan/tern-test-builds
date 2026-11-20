@@ -43,7 +43,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use stencil_sshkey::PublicKey;
+use stencil_sshkey::{AuthorizedKey, PublicKey};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use super::{
@@ -175,8 +175,10 @@ pub enum JoinError {
 /// What a target decides with: the embedding daemon's members, tickets and
 /// grants.
 pub trait JoinPolicy: Send + Sync {
-	/// The keys that may join as `user` (`None`: the target's choice).
-	fn authorized_keys(&self, user: Option<&str>) -> Vec<PublicKey>;
+	/// The `authorized_keys` entries whose keys may join as `user` (`None`:
+	/// the target's choice), with the options that say what a security key's
+	/// signature must attest.
+	fn authorized_keys(&self, user: Option<&str>) -> Vec<AuthorizedKey>;
 	/// Whether Tailscale identities may join at all.
 	fn tailscale(&self) -> bool;
 	/// Whether `principal`, proven by `method`, joins as `user`, with what
@@ -411,7 +413,7 @@ async fn admit(
 		.take(MAX_KEYS)
 		.enumerate()
 		.filter_map(|(at, key)| Some((at, PublicKey::from_openssh(key).ok()?)))
-		.find(|(_, key)| authorized.iter().any(|ok| ok.blob() == key.blob()));
+		.find(|(_, key)| authorized.iter().any(|ok| ok.key.blob() == key.blob()));
 	let Some((at, key)) = offered else {
 		return Err(Denial::NoKey);
 	};
@@ -539,8 +541,9 @@ mod tests {
 	}
 
 	impl JoinPolicy for Allow {
-		fn authorized_keys(&self, _user: Option<&str>) -> Vec<PublicKey> {
-			self.keys.clone()
+		fn authorized_keys(&self, _user: Option<&str>) -> Vec<AuthorizedKey> {
+			let entry = |key: &PublicKey| AuthorizedKey { options: Vec::new(), key: key.clone() };
+			self.keys.iter().map(entry).collect()
 		}
 
 		fn tailscale(&self) -> bool {

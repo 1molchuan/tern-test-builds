@@ -22,9 +22,9 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-#[cfg(feature = "server")]
-use stencil_sshkey::AuthorizedKey;
 use stencil_sshkey::{self as sshkey, Key, PrivateKey, PublicKey, Sshsig};
+#[cfg(feature = "server")]
+use stencil_sshkey::{AuthorizedKey, SkRequirement};
 
 use super::{ProofDomain, agent};
 
@@ -33,7 +33,9 @@ use super::{ProofDomain, agent};
 /// The login it admits forwards no ports, agents or X11 and runs no
 /// `~/.ssh/rc`. An entry with any other option (`command=`, `from=`,
 /// `restrict`, `no-pty`, `cert-authority`, …) is ignored: it cannot be
-/// honored. The checks from here on are the server's (feature `server`).
+/// honored. `no-touch-required` and `verify-required` are honored by
+/// [`verify`] ([`SkRequirement::OPTIONS`]). The checks from here on are the
+/// server's (feature `server`).
 #[cfg(feature = "server")]
 pub const HARMLESS_OPTIONS: [&str; 10] = [
 	"no-port-forwarding",
@@ -337,6 +339,9 @@ pub enum Reject {
 	WrongKey,
 	/// The signature does not verify over this connection's transcript.
 	BadSignature,
+	/// A security key signed without the touch (or the user verification)
+	/// the key's `authorized_keys` entry asks for.
+	NotAttested,
 	/// The proof is not an SSHSIG.
 	Malformed,
 }
@@ -349,40 +354,42 @@ impl std::fmt::Display for Reject {
 			Self::Unsupported => "key type not supported",
 			Self::WrongKey => "signature by another key",
 			Self::BadSignature => "signature does not verify",
+			Self::NotAttested => "security key not touched, or the user not verified",
 			Self::Malformed => "malformed proof",
 		})
 	}
 }
 
-/// The keys in `authorized_keys` at `path` that may log in (entries with
-/// options that cannot be honored left out); none when it is missing.
+/// The entries in `authorized_keys` at `path` whose keys may log in (those
+/// with options that cannot be honored left out); none when it is missing.
 #[cfg(feature = "server")]
-pub fn authorized_keys(path: &Path) -> Vec<PublicKey> {
+pub fn authorized_keys(path: &Path) -> Vec<AuthorizedKey> {
 	std::fs::read_to_string(path).map_or_default(|text| parse_authorized_keys(&text))
 }
 
-/// The keys in `authorized_keys` text that may log in (entries with options
-/// that cannot be honored left out).
+/// The entries in `authorized_keys` text whose keys may log in (those with
+/// options that cannot be honored left out).
 #[cfg(feature = "server")]
-pub fn parse_authorized_keys(text: &str) -> Vec<PublicKey> {
-	sshkey::authorized_keys(text)
-		.filter(honorable)
-		.map(|entry| entry.key)
-		.collect()
+pub fn parse_authorized_keys(text: &str) -> Vec<AuthorizedKey> {
+	sshkey::authorized_keys(text).filter(honorable).collect()
 }
 
-/// Whether every option on `entry` is honored by construction
-/// ([`HARMLESS_OPTIONS`]).
+/// Whether every option on `entry` is honored: by construction
+/// ([`HARMLESS_OPTIONS`]), or by [`verify`] ([`SkRequirement::OPTIONS`]).
 #[cfg(feature = "server")]
 fn honorable(entry: &AuthorizedKey) -> bool {
 	entry.options.iter().all(|opt| {
 		let name = opt.split('=').next().unwrap_or(opt).to_ascii_lowercase();
 		HARMLESS_OPTIONS.contains(&name.as_str())
+			|| SkRequirement::OPTIONS.iter().any(|o| opt.eq_ignore_ascii_case(o))
 	})
 }
 
 /// Checks a proof: `offered` is authorized, `signature` (SSHSIG PEM) is by
 /// it, in `domain`'s namespace, over `message`.
+///
+/// A security key's signature must also attest what the first entry listing
+/// the key asks ([`AuthorizedKey::sk_requirement`]).
 ///
 /// # Errors
 /// The first [`Reject`] that applies.
@@ -391,13 +398,13 @@ fn honorable(entry: &AuthorizedKey) -> bool {
 pub fn verify(
 	domain: &ProofDomain,
 	offered: &PublicKey,
-	authorized: &[PublicKey],
+	authorized: &[AuthorizedKey],
 	signature: &str,
 	message: &[u8],
 ) -> Result<(), Reject> {
-	if !authorized.iter().any(|k| k.blob() == offered.blob()) {
+	let Some(entry) = authorized.iter().find(|e| e.key.blob() == offered.blob()) else {
 		return Err(Reject::NotAuthorized);
-	}
+	};
 	if unsupported(offered).is_some() {
 		return Err(Reject::Unsupported);
 	}
@@ -406,8 +413,11 @@ pub fn verify(
 		return Err(Reject::WrongKey);
 	}
 	offered
-		.verify(&sig, domain.sshsig_namespace, message)
-		.map_err(|_| Reject::BadSignature)
+		.verify(&sig, domain.sshsig_namespace, message, entry.sk_requirement())
+		.map_err(|e| match e {
+			sshkey::Error::NotAttested => Reject::NotAttested,
+			_ => Reject::BadSignature,
+		})
 }
 
 // The service's checks and a Unix `ssh-agent`.
@@ -436,11 +446,16 @@ mod tests {
 		Credential { public: key.public().clone(), signer: Signer::File(Box::new(key.clone())) }
 	}
 
+	/// An `authorized_keys` entry listing `key` without options.
+	fn entry(key: &PublicKey) -> AuthorizedKey {
+		AuthorizedKey { options: Vec::new(), key: key.clone() }
+	}
+
 	#[test]
 	fn a_good_key_passes_and_wrong_keys_replays_and_junk_fail() {
 		let me = key("me@laptop");
 		let other = key("other");
-		let authorized = vec![me.public().clone()];
+		let authorized = vec![entry(me.public())];
 		let pem = me.public().to_openssh();
 		let (a, b, nonce) = ([1; 32], [2; 32], [3; 32]);
 		let message = transcript(&DOMAIN, &a, &nonce, "me", &pem);
@@ -505,12 +520,13 @@ mod tests {
 		);
 	}
 
-	#[test]
-	fn a_security_key_ecdsa_proof_from_the_agent_verifies_with_its_flags_and_counter() {
+	/// A security key's P-256 public half (a key standing in for its
+	/// device's) and what its agent answers for SSHSIG data with given flags
+	/// and counter.
+	fn security_key() -> (PublicKey, impl Fn(&[u8], u8, u32) -> Vec<u8>) {
 		use p256::ecdsa::signature::Signer as _;
 		use sha2::{Digest as _, Sha256};
 		const APPLICATION: &str = "ssh:";
-		// A P-256 key stands in for the security key's.
 		let ec = p256::ecdsa::SigningKey::from_slice(&[7; 32]).expect("key");
 		let mut blob = Vec::new();
 		for field in [
@@ -522,17 +538,14 @@ mod tests {
 			sshkey::put_string(&mut blob, field);
 		}
 		let sk = PublicKey::from_blob(&blob).expect("a security key");
-		assert_eq!(unsupported(&sk), None, "offered");
-		let message = transcript(&DOMAIN, &[1; 32], &[2; 32], "me", &sk.to_openssh());
-		let data = sshkey::sshsig_data(NAMESPACE, &message);
 		// What the agent answers: the key's signature over the application's
-		// and the data's hashes around its flags (user present) and counter,
-		// both also after the signature string.
-		let reply = |flags: u8, counter: u32| {
+		// and the data's hashes around its flags and counter, both also after
+		// the signature string.
+		let reply = move |data: &[u8], flags: u8, counter: u32| {
 			let mut signed = Sha256::digest(APPLICATION).to_vec();
 			signed.push(flags);
 			signed.extend_from_slice(&counter.to_be_bytes());
-			signed.extend_from_slice(Sha256::digest(&data).as_slice());
+			signed.extend_from_slice(Sha256::digest(data).as_slice());
 			let ecdsa: p256::ecdsa::Signature = ec.sign(&signed);
 			let (r, s) = ecdsa.split_bytes();
 			let mut body = Vec::new();
@@ -545,20 +558,54 @@ mod tests {
 			out.extend_from_slice(&counter.to_be_bytes());
 			out
 		};
-		let signed = Sshsig::new(&sk, NAMESPACE, agent_signature(reply(0x01, 7)).expect("decodes"));
-		assert_eq!(
-			verify(&DOMAIN, &sk, std::slice::from_ref(&sk), &signed.to_pem(), &message),
-			Ok(())
-		);
+		(sk, reply)
+	}
+
+	#[test]
+	fn a_security_key_ecdsa_proof_from_the_agent_verifies_with_its_flags_and_counter() {
+		let (sk, reply) = security_key();
+		assert_eq!(unsupported(&sk), None, "offered");
+		let authorized = [entry(&sk)];
+		let message = transcript(&DOMAIN, &[1; 32], &[2; 32], "me", &sk.to_openssh());
+		let data = sshkey::sshsig_data(NAMESPACE, &message);
+		// User present.
+		let signed = agent_signature(reply(&data, 0x01, 7)).expect("decodes");
+		let signed = Sshsig::new(&sk, NAMESPACE, signed);
+		assert_eq!(verify(&DOMAIN, &sk, &authorized, &signed.to_pem(), &message), Ok(()));
 		// The counter is signed: a proof claiming another one fails.
-		let mut forged = reply(0x01, 7);
+		let mut forged = reply(&data, 0x01, 7);
 		let last = forged.len() - 1;
 		forged[last] ^= 1;
 		let forged = Sshsig::new(&sk, NAMESPACE, forged).to_pem();
 		assert_eq!(
-			verify(&DOMAIN, &sk, std::slice::from_ref(&sk), &forged, &message),
+			verify(&DOMAIN, &sk, &authorized, &forged, &message),
 			Err(Reject::BadSignature)
 		);
+	}
+
+	#[test]
+	fn a_security_key_proof_attests_what_its_authorized_keys_entry_asks() {
+		let (sk, reply) = security_key();
+		let message = transcript(&DOMAIN, &[1; 32], &[2; 32], "me", &sk.to_openssh());
+		let data = sshkey::sshsig_data(NAMESPACE, &message);
+		let proof = |flags| Sshsig::new(&sk, NAMESPACE, reply(&data, flags, 7)).to_pem();
+		let line = |options: &str| format!("{options}{}\n", sk.to_openssh());
+		let check = |text: &str, flags| {
+			verify(&DOMAIN, &sk, &parse_authorized_keys(text), &proof(flags), &message)
+		};
+		// Untouched: refused unless the entry waives the touch.
+		assert_eq!(check(&line(""), 0x00), Err(Reject::NotAttested));
+		assert_eq!(check(&line("no-port-forwarding "), 0x00), Err(Reject::NotAttested));
+		assert_eq!(check(&line("no-touch-required "), 0x00), Ok(()));
+		assert_eq!(check(&line("No-Touch-Required,no-agent-forwarding "), 0x00), Ok(()));
+		// An option it cannot honor still leaves the entry out.
+		assert_eq!(check(&line("no-touch-required,no-pty "), 0x00), Err(Reject::NotAuthorized));
+		// Asking for the user verified: a touch alone is refused.
+		assert_eq!(check(&line("verify-required "), 0x01), Err(Reject::NotAttested));
+		assert_eq!(check(&line("verify-required "), 0x05), Ok(()));
+		// The first entry listing the key decides.
+		let both = [line(""), line("no-touch-required ")].concat();
+		assert_eq!(check(&both, 0x00), Err(Reject::NotAttested));
 	}
 
 	#[test]
@@ -585,7 +632,7 @@ mod tests {
 		let path = dir.path().join("authorized_keys");
 		std::fs::write(&path, &text).expect("write");
 		let allowed = authorized_keys(&path);
-		let ok = |k: &PrivateKey| allowed.iter().any(|a| a.blob() == k.public().blob());
+		let ok = |k: &PrivateKey| allowed.iter().any(|a| a.key.blob() == k.public().blob());
 		assert!(ok(&keys[0]) && ok(&keys[1]));
 		for (i, k) in keys.iter().enumerate().skip(2) {
 			assert!(!ok(k), "entry {i} has an option a proof cannot honor");
@@ -652,8 +699,8 @@ mod tests {
 		path
 	}
 
-	/// The keys the `authorized_keys` line in `path.pub` authorizes.
-	fn authorized(path: &Path) -> Vec<PublicKey> {
+	/// The entry the `authorized_keys` line in `path.pub` makes.
+	fn authorized(path: &Path) -> Vec<AuthorizedKey> {
 		let pub_path = path.with_added_extension("pub");
 		parse_authorized_keys(&std::fs::read_to_string(pub_path).expect("public key"))
 	}
@@ -664,7 +711,7 @@ mod tests {
 	/// goes on until one needed a leading zero byte (its top bit set) and one
 	/// was shorter than the curve's field, the encodings a fixed-width
 	/// conversion gets wrong.
-	fn proofs_verify(credential: &Credential, authorized: &[PublicKey]) {
+	fn proofs_verify(credential: &Credential, authorized: &[AuthorizedKey]) {
 		let field = match credential.public().key() {
 			Key::Ecdsa(sshkey::Curve::P256, _) => Some(32),
 			Key::Ecdsa(sshkey::Curve::P384, _) => Some(48),
@@ -764,7 +811,7 @@ Nob3J0LXA1MjEB
 		std::fs::write(&short, SHORT_P521).expect("key file");
 		let key = key_file(&short).expect("a P-521 key with a short scalar loads");
 		assert_eq!(key.public().comment(), "short-p521");
-		proofs_verify(&key, &[key.public().clone()]);
+		proofs_verify(&key, &[entry(key.public())]);
 	}
 
 	#[test]
@@ -814,7 +861,7 @@ Nob3J0LXA1MjEB
 		assert!(error.contains("1024-bit RSA"), "{error}");
 		let authorized = authorized(&weak);
 		assert_eq!(
-			verify(&DOMAIN, &authorized[0], &authorized, "junk", b"message"),
+			verify(&DOMAIN, &authorized[0].key, &authorized, "junk", b"message"),
 			Err(Reject::Unsupported)
 		);
 	}

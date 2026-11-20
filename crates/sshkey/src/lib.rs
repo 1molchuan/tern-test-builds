@@ -20,7 +20,7 @@
 //! let data = sshsig_data("tern-auth@stencil.so", b"challenge");
 //! let proof = Sshsig::new(key.public(), "tern-auth@stencil.so", key.sign(&data)?).to_pem();
 //! let sig = Sshsig::from_pem(&proof)?;
-//! key.public().verify(&sig, "tern-auth@stencil.so", b"challenge")?;
+//! key.public().verify(&sig, "tern-auth@stencil.so", b"challenge", SkRequirement::TOUCH)?;
 //! ```
 
 use std::{
@@ -48,6 +48,10 @@ pub enum Error {
 	Mismatch,
 	/// The signature is not by the key, over the data, in the namespace.
 	BadSignature,
+	/// A security key's genuine signature whose flags lack what the
+	/// [`SkRequirement`] asks: it was made without a touch, or without
+	/// verifying the user.
+	NotAttested,
 	/// RSA's private-key operation failed.
 	Sign(String),
 }
@@ -61,6 +65,9 @@ impl fmt::Display for Error {
 			Self::SecurityKey => f.write_str("a security key signs through ssh-agent"),
 			Self::Mismatch => f.write_str("the private key does not match its public key"),
 			Self::BadSignature => f.write_str("signature does not verify"),
+			Self::NotAttested => {
+				f.write_str("the security key was not touched, or did not verify the user")
+			},
 			Self::Sign(why) => write!(f, "cannot sign: {why}"),
 		}
 	}
@@ -93,6 +100,65 @@ const SK_ECDSA: &str = "sk-ecdsa-sha2-nistp256@openssh.com";
 pub const MIN_RSA_BITS: usize = 2048;
 /// The largest RSA modulus read (as OpenSSH's limit).
 const MAX_RSA_BITS: usize = 16384;
+
+/// A security key's signature flag: the user touched it.
+const USER_PRESENT: u8 = 0x01;
+/// A security key's signature flag: it verified the user (a PIN or a
+/// biometric).
+const USER_VERIFIED: u8 = 0x04;
+/// The `authorized_keys` option waiving a security key's touch.
+const NO_TOUCH_REQUIRED: &str = "no-touch-required";
+/// The `authorized_keys` option asking a security key to verify the user.
+const VERIFY_REQUIRED: &str = "verify-required";
+
+/// What a security key's signature must attest through its flags.
+///
+/// As sshd asks it of an `authorized_keys` entry
+/// ([`AuthorizedKey::sk_requirement`]): a touch unless the entry says
+/// `no-touch-required`, and the user verified when it says
+/// `verify-required`. Signatures by other keys carry no flags and need none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SkRequirement {
+	/// The flags that must be set.
+	flags: u8,
+}
+
+impl SkRequirement {
+	/// The `authorized_keys` options it is read from.
+	pub const OPTIONS: [&str; 2] = [NO_TOUCH_REQUIRED, VERIFY_REQUIRED];
+	/// A touch: what an entry without options asks.
+	pub const TOUCH: Self = Self { flags: USER_PRESENT };
+
+	/// What an entry with `options` asks, their names matched in any case
+	/// (as OpenSSH reads them).
+	fn of_options<S: AsRef<str>>(options: &[S]) -> Self {
+		let says = |name: &str| {
+			options
+				.iter()
+				.any(|o| o.as_ref().eq_ignore_ascii_case(name))
+		};
+		let mut flags = 0;
+		if !says(NO_TOUCH_REQUIRED) {
+			flags |= USER_PRESENT;
+		}
+		if says(VERIFY_REQUIRED) {
+			flags |= USER_VERIFIED;
+		}
+		Self { flags }
+	}
+
+	/// Whether a signature with `flags` attests what this asks.
+	///
+	/// # Errors
+	/// [`Error::NotAttested`] when it does not.
+	const fn check(self, flags: u8) -> Result<()> {
+		if flags & self.flags == self.flags {
+			Ok(())
+		} else {
+			Err(Error::NotAttested)
+		}
+	}
+}
 
 /// An ECDSA curve.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -303,22 +369,32 @@ impl PublicKey {
 		self.comment = comment.into();
 	}
 
-	/// Checks `sig`: by this key, in `namespace`, over `message`.
+	/// Checks `sig`: by this key, in `namespace`, over `message`, and, made
+	/// by a security key, attesting what `requirement` asks.
 	///
 	/// # Errors
-	/// [`Error::BadSignature`] when any of that fails; [`Error::Unsupported`]
-	/// for a [`Key::Other`] or an RSA key under [`MIN_RSA_BITS`].
-	pub fn verify(&self, sig: &Sshsig, namespace: &str, message: &[u8]) -> Result<()> {
+	/// [`Error::BadSignature`] when any of that fails; [`Error::NotAttested`]
+	/// for a security key's signature lacking a flag `requirement` asks for;
+	/// [`Error::Unsupported`] for a [`Key::Other`] or an RSA key under
+	/// [`MIN_RSA_BITS`].
+	pub fn verify(
+		&self,
+		sig: &Sshsig,
+		namespace: &str,
+		message: &[u8],
+		requirement: SkRequirement,
+	) -> Result<()> {
 		if sig.public != self.blob || sig.namespace != namespace {
 			return Err(Error::BadSignature);
 		}
 		let data = signed_data(namespace, &sig.hash, message)?;
-		self.verify_signature(&sig.signature, &data)
+		self.verify_signature(&sig.signature, &data, requirement)
 	}
 
 	/// Checks a signature blob (algorithm name and signature, SSH encoded)
-	/// by this key over `data`.
-	fn verify_signature(&self, blob: &[u8], data: &[u8]) -> Result<()> {
+	/// by this key over `data`; a security key's must also carry the flags
+	/// `requirement` asks for.
+	fn verify_signature(&self, blob: &[u8], data: &[u8], requirement: SkRequirement) -> Result<()> {
 		/// Any failure of the curve and RSA crates is a bad signature.
 		fn bad<E>(_: E) -> Error {
 			Error::BadSignature
@@ -364,16 +440,18 @@ impl PublicKey {
 			},
 			Key::SkEd25519(point, application) if name == SK_ED25519 => {
 				let sig = r.string()?;
-				let signed = sk_signed(application, &mut r, data)?;
-				ed25519_verify(point, sig, &signed)
+				let (signed, flags) = sk_signed(application, &mut r, data)?;
+				ed25519_verify(point, sig, &signed)?;
+				requirement.check(flags)
 			},
 			Key::SkEcdsaP256(point, application) if name == SK_ECDSA => {
 				let rs = ecdsa_signature(Curve::P256, r.string()?)?;
-				let signed = sk_signed(application, &mut r, data)?;
+				let (signed, flags) = sk_signed(application, &mut r, data)?;
 				p256::ecdsa::VerifyingKey::from_sec1_bytes(point)
 					.map_err(bad)?
 					.verify(&signed, &p256::ecdsa::Signature::from_slice(&rs).map_err(bad)?)
-					.map_err(bad)
+					.map_err(bad)?;
+				requirement.check(flags)
 			},
 			Key::Other(name) => Err(Error::Unsupported(name.clone())),
 			_ => Err(Error::BadSignature),
@@ -421,16 +499,17 @@ fn ed25519_verify(point: &[u8; 32], sig: &[u8], data: &[u8]) -> Result<()> {
 }
 
 /// What a security key signs for `data`: its application's hash, the flags
-/// and counter that follow its signature in `r`, and the data's hash.
-fn sk_signed(application: &str, r: &mut Reader<'_>, data: &[u8]) -> Result<Vec<u8>> {
-	let flags = r.take(1)?;
+/// and counter that follow its signature in `r`, and the data's hash; with
+/// those flags.
+fn sk_signed(application: &str, r: &mut Reader<'_>, data: &[u8]) -> Result<(Vec<u8>, u8)> {
+	let flags = r.u8()?;
 	let counter = r.take(4)?;
 	r.end()?;
 	let mut out = Sha256::digest(application.as_bytes()).to_vec();
-	out.extend_from_slice(flags);
+	out.push(flags);
 	out.extend_from_slice(counter);
 	out.extend_from_slice(Sha256::digest(data).as_slice());
-	Ok(out)
+	Ok((out, flags))
 }
 
 /// An RSA public key of a size that verifies.
@@ -807,6 +886,14 @@ pub struct AuthorizedKey {
 	pub key:     PublicKey,
 }
 
+impl AuthorizedKey {
+	/// What a security key's signature must attest to log in by this entry,
+	/// as its options say ([`SkRequirement::OPTIONS`]).
+	pub fn sk_requirement(&self) -> SkRequirement {
+		SkRequirement::of_options(&self.options)
+	}
+}
+
 /// The entries of `authorized_keys` text, lines that are blank, comments or
 /// unreadable left out.
 pub fn authorized_keys(text: &str) -> impl Iterator<Item = AuthorizedKey> + '_ {
@@ -1054,12 +1141,13 @@ mod tests {
 			// OpenSSH signs, this verifies.
 			let theirs = ok(ssh_keygen(&["-Y", "sign", "-n", NAMESPACE, "-f"], &path, message));
 			let sig = Sshsig::from_pem(&theirs).expect("ssh-keygen's SSHSIG reads");
-			assert_eq!(key.public().verify(&sig, NAMESPACE, message), Ok(()), "{kind}{bits}");
-			assert_eq!(
-				key.public().verify(&sig, NAMESPACE, b"another message"),
-				Err(Error::BadSignature)
-			);
-			assert_eq!(key.public().verify(&sig, "git", message), Err(Error::BadSignature));
+			let verify = |namespace: &str, message: &[u8]| {
+				key.public()
+					.verify(&sig, namespace, message, SkRequirement::TOUCH)
+			};
+			assert_eq!(verify(NAMESPACE, message), Ok(()), "{kind}{bits}");
+			assert_eq!(verify(NAMESPACE, b"another message"), Err(Error::BadSignature));
+			assert_eq!(verify("git", message), Err(Error::BadSignature));
 
 			// This signs, OpenSSH verifies.
 			let signature = key.sign(&sshsig_data(NAMESPACE, message)).expect("signs");
@@ -1092,6 +1180,99 @@ mod tests {
 		ok(ssh_keygen(&["-q", "-t", "ed25519", "-N", "secret", "-f"], &locked, b""));
 		let text = std::fs::read_to_string(&locked).expect("key");
 		assert_eq!(PrivateKey::from_openssh(&text).map(|_| ()), Err(Error::Encrypted));
+	}
+
+	/// A security key's FIDO application.
+	const APPLICATION: &str = "ssh:";
+
+	/// A security key's public half: its `algorithm`, its point's `fields`
+	/// and [`APPLICATION`].
+	fn security_key(algorithm: &str, fields: &[&[u8]]) -> PublicKey {
+		let mut blob = Vec::new();
+		put_string(&mut blob, algorithm.as_bytes());
+		for field in fields {
+			put_string(&mut blob, field);
+		}
+		put_string(&mut blob, APPLICATION.as_bytes());
+		PublicKey::from_blob(&blob).expect("a security key")
+	}
+
+	/// An SSHSIG by the security key `public` in [`NAMESPACE`] over
+	/// `message`, as its agent answers: `sign`'s signature over the
+	/// application's and the data's hashes around `flags` and a counter, both
+	/// also after the signature string.
+	fn sk_sshsig(public: &PublicKey, sign: &dyn Fn(&[u8]) -> Vec<u8>, flags: u8) -> Sshsig {
+		use sha2::Digest as _;
+		let counter = 7_u32.to_be_bytes();
+		let mut signed = Sha256::digest(APPLICATION).to_vec();
+		signed.push(flags);
+		signed.extend_from_slice(&counter);
+		signed.extend_from_slice(Sha256::digest(sshsig_data(NAMESPACE, b"message")).as_slice());
+		let mut blob = Vec::new();
+		put_string(&mut blob, public.algorithm().as_bytes());
+		put_string(&mut blob, &sign(&signed));
+		blob.push(flags);
+		blob.extend_from_slice(&counter);
+		Sshsig::new(public, NAMESPACE, blob)
+	}
+
+	#[test]
+	fn security_key_signatures_must_attest_what_the_entry_asks() {
+		use p256::ecdsa::signature::Signer as _;
+		let ed = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+		let ec = p256::ecdsa::SigningKey::from_slice(&[7; 32]).expect("key");
+		let ec_point = ec.verifying_key().to_sec1_point(false);
+		let ed_sign = |data: &[u8]| {
+			let sig: ed25519_dalek::Signature = ed.sign(data);
+			sig.to_bytes().to_vec()
+		};
+		let ec_sign = |data: &[u8]| {
+			let sig: p256::ecdsa::Signature = ec.sign(data);
+			ecdsa_body(sig.split_bytes())
+		};
+		type Sign<'a> = &'a dyn Fn(&[u8]) -> Vec<u8>;
+		let keys: [(PublicKey, Sign<'_>); 2] = [
+			(security_key(SK_ED25519, &[&ed.verifying_key().as_bytes()[..]]), &ed_sign),
+			(security_key(SK_ECDSA, &[&b"nistp256"[..], ec_point.as_bytes()]), &ec_sign),
+		];
+		let touch = SkRequirement::of_options::<&str>(&[]);
+		let no_touch = SkRequirement::of_options(&["NO-TOUCH-REQUIRED"]);
+		let verified = SkRequirement::of_options(&["no-pty", "verify-required"]);
+		let verified_only = SkRequirement::of_options(&["no-touch-required", "verify-required"]);
+		assert_eq!(touch, SkRequirement::TOUCH);
+		for (public, sign) in &keys {
+			let verify = |flags, requirement| {
+				let sig = sk_sshsig(public, *sign, flags);
+				public.verify(&sig, NAMESPACE, b"message", requirement)
+			};
+			let name = public.algorithm();
+			assert_eq!(verify(0x01, touch), Ok(()), "{name}: touched");
+			assert_eq!(verify(0x00, touch), Err(Error::NotAttested), "{name}: untouched");
+			assert_eq!(verify(0x04, touch), Err(Error::NotAttested), "{name}: untouched");
+			assert_eq!(verify(0x00, no_touch), Ok(()), "{name}: touch waived");
+			assert_eq!(verify(0x01, verified), Err(Error::NotAttested), "{name}: unverified");
+			assert_eq!(verify(0x04, verified), Err(Error::NotAttested), "{name}: untouched");
+			assert_eq!(verify(0x05, verified), Ok(()), "{name}: touched and verified");
+			assert_eq!(verify(0x04, verified_only), Ok(()), "{name}: verified");
+			assert_eq!(verify(0x01, verified_only), Err(Error::NotAttested), "{name}: unverified");
+			// The flags are signed: claiming a touch the key did not sign fails.
+			let mut claimed = sk_sshsig(public, *sign, 0x00);
+			let at = claimed.signature.len() - 5;
+			claimed.signature[at] = 0x01;
+			assert_eq!(
+				public.verify(&claimed, NAMESPACE, b"message", touch),
+				Err(Error::BadSignature),
+				"{name}: forged flags"
+			);
+		}
+
+		// An ordinary key's signature has no flags and needs none.
+		let key = PrivateKey::ed25519("").expect("key");
+		let signature = key
+			.sign(&sshsig_data(NAMESPACE, b"message"))
+			.expect("signs");
+		let sig = Sshsig::new(key.public(), NAMESPACE, signature);
+		assert_eq!(key.public().verify(&sig, NAMESPACE, b"message", verified), Ok(()));
 	}
 
 	#[test]

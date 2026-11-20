@@ -1094,7 +1094,7 @@ mod host {
 			.map_or_else(|_| key.to_owned(), |k| proof::ssh::fingerprint(&k));
 		let listed = proof::ssh::authorized_keys(authorized)
 			.iter()
-			.any(|k| proof::ssh::fingerprint(k) == fingerprint);
+			.any(|entry| proof::ssh::fingerprint(&entry.key) == fingerprint);
 		if !policy.allows(Method::SshKey, &fingerprint, &me.name, privilege) {
 			return Check::fail("key", format!("no rule lets {fingerprint} act as {}", me.name))
 				.fix(format!("an [[allow]] rule for {fingerprint} and user {}", me.name));
