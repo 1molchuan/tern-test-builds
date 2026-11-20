@@ -91,6 +91,7 @@ versions (`src/changelog.rs`).
 - Tern stays responsive and notices when a program exits after closing its terminal output (macOS and Linux)
 - A new split or tab no longer sometimes starts with a stray `%` line above zsh's first prompt
 - Keys typed while the hosts popover is open no longer go to the terminal behind it
+- `tree` and `eza --tree` on a folder of more than 5,000 entries show the top of the tree instead of an empty block, and count directories when the output doesn't
 - A plugin is no longer stopped for running too long when it was the machine, not the plugin, that was slow
 - A plugin asking for processes (`cx.procs`) gets them as they are after the call, no longer as of the sample before
 - The toolbar's line number follows the caret after a Markdown file switches to Source

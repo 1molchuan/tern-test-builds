@@ -1399,6 +1399,11 @@ fn tree_view(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<No
 		if depth == 0 && e.name == "." {
 			e.kind = Kind::Dir;
 		}
+		// Whatever has children is a directory, whatever its color says (eza
+		// prints no counts, and `LS_COLORS` may paint directories bold cyan).
+		if let Some(parent) = flat.last_mut().filter(|p| p.depth < depth) {
+			parent.entry.kind = Kind::Dir;
+		}
 		flat.push(Flat { depth, entry: e });
 	}
 	if flat.is_empty() {
@@ -1449,22 +1454,16 @@ fn nest(
 ) -> Vec<TreeNode> {
 	let mut out = Vec::new();
 	while let Some(f) = flat.get(*i).filter(|f| f.depth == depth) {
-		*i += 1;
-		let full = join(dir, &f.entry.name);
-		let children = if flat.get(*i).is_some_and(|n| n.depth > depth) {
-			nest(flat, i, depth + 1, Some(&full), cwd, shown)
-		} else {
-			Vec::new()
-		};
+		// Rows go to parents before their children, so a cut tree keeps its top.
 		if *shown >= MAX_ROWS {
-			continue;
+			*i = flat.len();
+			break;
 		}
 		*shown += 1;
-		let kind = if children.is_empty() {
-			f.entry.kind
-		} else {
-			Kind::Dir
-		};
+		*i += 1;
+		let full = join(dir, &f.entry.name);
+		let children = nest(flat, i, depth + 1, Some(&full), cwd, shown);
+		let kind = f.entry.kind;
 		let mut label = vec![path_label(&full, &f.entry.name, kind, cwd)];
 		if let Some(t) = &f.entry.target {
 			label.push(span(" → ", "muted"));
@@ -2676,6 +2675,37 @@ mod tests {
 		assert_eq!(top.as_array().unwrap().len(), 11);
 		assert_eq!(child(top, "my notes.txt")["icon"], "doc");
 		assert_eq!(child(top, "docs")["icon"], "folder");
+	}
+
+	#[test]
+	fn long_tree_keeps_its_top_and_counts_directories_by_their_children() {
+		// eza: no counts line, no colors here; 60 directories of 99 files each.
+		let mut out = String::from(".\n");
+		for d in 0..60 {
+			out += &format!("├── d{d:02}\n");
+			for f in 0..99 {
+				out += &format!("│   ├── f{f:02}.txt\n");
+			}
+		}
+		let node = run("eza --tree", &out).expect("view");
+		let roots = &find(&node, "tree")[0]["p"]["nodes"];
+		assert_eq!(tree_labels(roots), ["."]);
+		let top = &child(roots, ".")["children"];
+		assert_eq!(child(top, "d00")["icon"], "folder");
+		assert_eq!(tree_labels(&child(top, "d00")["children"]).len(), 99);
+		let shown = top
+			.as_array()
+			.unwrap()
+			.iter()
+			.map(|d| 1 + d["children"].as_array().unwrap().len())
+			.sum::<usize>();
+		assert_eq!(1 + shown, MAX_ROWS);
+		assert!(texts(&node).contains(&format!("… {} more (Raw shows everything)", 6001 - MAX_ROWS)));
+		let badges: Vec<&str> = find(&node, "badge")
+			.iter()
+			.map(|b| b["p"]["text"].as_str().unwrap())
+			.collect();
+		assert_eq!(badges, ["60 directories", "5940 files"]);
 	}
 
 	#[test]
