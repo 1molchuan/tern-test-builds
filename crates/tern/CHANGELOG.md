@@ -79,6 +79,10 @@ versions (`src/changelog.rs`).
 - Opening a page no longer sometimes fails with "WebKit encountered an internal error" (macOS)
 - Pages show their own cursors, such as the pointing hand over links and the text cursor over text, instead of switching back to the arrow as the pointer moves (macOS)
 
+#### Carly
+
+- A tab Carly gives its own program's title when reorganizing tabs (such as Claude Code) no longer keeps that title after the program quits or another block takes focus
+
 #### omp & agent chats
 
 - Resuming an omp session in cmd.exe, or another shell Tern has no quoting rules for, no longer types the file in quotes the shell doesn't read

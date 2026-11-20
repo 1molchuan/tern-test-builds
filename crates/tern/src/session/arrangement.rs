@@ -5,7 +5,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use super::{Launch, Park, Session, Tab, TabColor, hosts};
+use super::{Launch, Pane, Park, Session, Tab, TabColor, hosts};
 use crate::{
 	layout::{Axis, Corner, Dir, Floor, Node, Split},
 	limits::Limits,
@@ -470,7 +470,10 @@ impl Session {
 
 	/// Regroups tabs atomically without ending programs, keeping the previously
 	/// focused block. A parked block named by a group leaves its deck for the
-	/// group's tab.
+	/// group's tab. A group name that only repeats the title its tab shows
+	/// anyway (its focused block's [`label`](Pane::label), such as a
+	/// program's `Claude Code`) leaves the tab unnamed, so its title follows
+	/// its blocks instead of holding that one after the program quits.
 	pub fn arrange(&mut self, spec: &Arrange) -> Result<Arranged, String> {
 		let space = spec.session.unwrap_or(self.space);
 		if self.space_of(space).is_none() {
@@ -652,6 +655,15 @@ impl Session {
 			self.tabs[at].focus = focused.expect("focused block");
 		} else if let Some(at) = shown.and_then(|id| self.tabs.iter().position(|t| t.id == id)) {
 			self.active = at;
+		}
+		for (id, _) in groups.iter().filter(|(_, g)| g.name.is_some()) {
+			let Some(at) = self.tabs.iter().position(|t| t.id == *id) else {
+				continue;
+			};
+			let label = self.pane(self.tabs[at].focused_leaf()).map(Pane::label);
+			if label.is_some() && label == self.tabs[at].name {
+				self.tabs[at].name = None;
+			}
 		}
 		self.touch();
 		Ok(Arranged {
@@ -972,6 +984,35 @@ mod tests {
 				.iter()
 				.any(|e| matches!(e, crate::plugins::Event::TabClosed { .. }))
 		);
+	}
+
+	#[test]
+	fn arrange_leaves_a_name_repeating_its_blocks_title_unpinned() {
+		let (mut s, panes) = three();
+		s.pane_mut(panes[0]).expect("pane").title = String::from("Claude Code");
+		s.arrange(&Arrange {
+			tabs: vec![
+				TabGroup {
+					name: Some(String::from("Claude Code")),
+					blocks: vec![panes[0]],
+					..TabGroup::default()
+				},
+				TabGroup {
+					name: Some(String::from("Agents")),
+					blocks: vec![panes[1]],
+					..TabGroup::default()
+				},
+			],
+			..Arrange::default()
+		})
+		.expect("arrange");
+		let at = |s: &Session, pane| s.tab_of(pane).expect("arranged");
+		assert_eq!(s.tabs[at(&s, panes[0])].name, None);
+		assert_eq!(s.tab_title(&s.tabs[at(&s, panes[0])]), "Claude Code");
+		assert_eq!(s.tabs[at(&s, panes[1])].name.as_deref(), Some("Agents"));
+		// The program quits: the tab no longer shows its title.
+		s.pane_mut(panes[0]).expect("pane").title.clear();
+		assert_ne!(s.tab_title(&s.tabs[at(&s, panes[0])]), "Claude Code");
 	}
 
 	#[test]

@@ -252,7 +252,7 @@ fn build_registry() -> Vec<Builtin> {
 							"type": "object",
 							"properties": {
 								"tab": { "type": ["string", "integer"], "description": "Tab id, or string position/title; otherwise reuse the tab holding most blocks." },
-								"name": { "type": "string" },
+								"name": { "type": "string", "description": "Pins the tab's title until renamed, whatever runs there later; omit it to let the tab follow its focused block's title (a name repeating that title pins nothing)." },
 								"color": { "type": "string", "enum": ["red","orange","yellow","green","teal","blue","purple","pink"] },
 								"split": { "type": "string", "enum": ["columns","rows","grid"] },
 								"blocks": { "type": "array", "items": { "type": ["string","integer"] } }
