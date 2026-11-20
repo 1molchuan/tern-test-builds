@@ -708,6 +708,9 @@ pub struct NodeInput {
 	/// The text a selection covering the element copies in place of its
 	/// content ([`Document::set_copy_text`]).
 	copy_text:            Option<Box<str>>,
+	/// What a selection inside the element copies in place of its drawn
+	/// text ([`Document::set_copy_source`]).
+	copy_source:          Option<Rc<dyn SourceCopy>>,
 }
 
 /// What [`NodeInput::field`] reads for elements whose field state was never
@@ -846,6 +849,23 @@ pub trait SelectionSerializer {
 	/// item's marker (a list styled `list-style: none` drawing its own), so
 	/// it heads the item's line like a `::marker`.
 	fn before_is_marker(&self, doc: &Document, before: NodeId) -> bool;
+}
+
+/// What a selection inside an element copies in place of the text drawn
+/// there: the source it was drawn from, such as rendered Markdown's
+/// ([`Document::set_copy_source`]).
+pub trait SourceCopy {
+	/// The source a selection from `from` to `to` covers of the element:
+	/// `None` for an end outside it (the selection starts before it or ends
+	/// after it). `None` when the selection covers no source of it: the
+	/// element then copies the text drawn in it.
+	fn copy(&self, doc: &Document, from: Option<TextPos>, to: Option<TextPos>) -> Option<String>;
+}
+
+impl std::fmt::Debug for dyn SourceCopy {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str("SourceCopy")
+	}
 }
 
 /// The system edit menu of a document.
@@ -1439,10 +1459,12 @@ pub fn selection_range(doc: &crate::Document, text: NodeId) -> Option<(usize, us
 /// the document's [`SelectionSerializer`] spaces blocks apart), a list
 /// item's marker (`::marker`, or a `::before` the serializer calls one) on
 /// its first line, nested items indented by their parents' markers, table
-/// cells tab-separated with a row per line, and the copy text of an element
+/// cells tab-separated with a row per line, the copy text of an element
 /// covered whole in place of its content ([`Document::set_copy_text`], a
-/// formula's TeX); a claimed [`PaintedSelection`]'s text instead; empty when
-/// nothing is selected.
+/// formula's TeX), and the source of what is selected in an element with a
+/// [`SourceCopy`] ([`Document::set_copy_source`], a block of its own); a
+/// claimed [`PaintedSelection`]'s text instead; empty when nothing is
+/// selected.
 pub fn selection_text(doc: &crate::Document) -> String {
 	select::text(doc)
 }

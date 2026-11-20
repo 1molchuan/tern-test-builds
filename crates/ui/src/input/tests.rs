@@ -2964,6 +2964,46 @@ fn a_selection_serializer_spaces_blocks_and_names_markers() {
 	assert_eq!(selection_text(&app.ui), "intro\n\n- one\n  + two");
 }
 
+/// A selection reaching into an element copying its source copies what the
+/// source gives for the selection's ends in it (`None` for one outside),
+/// set apart from the text around it by a blank line.
+#[test]
+fn an_element_copying_its_source_copies_it_as_a_block() {
+	/// The ends it is given, as offsets in their text nodes.
+	struct Ends;
+	impl SourceCopy for Ends {
+		fn copy(
+			&self,
+			_doc: &Document,
+			from: Option<TextPos>,
+			to: Option<TextPos>,
+		) -> Option<String> {
+			let end =
+				|pos: Option<TextPos>| pos.map_or_else(|| "out".to_owned(), |p| p.offset.to_string());
+			Some(format!("[{}..{}]", end(from), end(to)))
+		}
+	}
+	let mut app = app();
+	let body = app.ui.body();
+	let before = el(&mut app, body, Tag::P);
+	app.ui.append_text(before, "intro");
+	let region = el(&mut app, body, Tag::Div);
+	let one = el(&mut app, region, Tag::P);
+	app.ui.append_text(one, "one");
+	let two = el(&mut app, region, Tag::P);
+	app.ui.append_text(two, "two");
+	let after = el(&mut app, body, Tag::P);
+	app.ui.append_text(after, "outro");
+	app.ui.set_copy_source(region, Some(Rc::new(Ends)));
+	app.ui.update(0.0);
+	select_between(&mut app, before, after);
+	assert_eq!(selection_text(&app.ui), "intro\n\n[out..out]\n\noutro");
+	select_between(&mut app, one, after);
+	assert_eq!(selection_text(&app.ui), "[0..out]\n\noutro");
+	select_between(&mut app, before, two);
+	assert_eq!(selection_text(&app.ui), "intro\n\n[out..3]");
+}
+
 /// A selection covering a typeset formula (an `svg` with no text) copies
 /// its copy text in place: inline within its line, a block formula on a
 /// line of its own; one covering an element with text copies its copy text

@@ -389,6 +389,53 @@ fn delimiters_split_per_construct_and_pair_up() {
 	assert_eq!(a.map(|r| r.kind), Some(RunKind::Text(Marks::EM | Marks::STRONG)));
 }
 
+/// What a copy of the text drawn from the start of `from` to the end of
+/// `to` (its first occurrence from there) takes of `src`.
+fn copy<'s>(src: &'s str, from: &str, to: &str) -> &'s str {
+	let (_, map) = parse_mapped(src, &Options::default(), &Definitions::default());
+	let a = src.find(from).expect("selection start");
+	let b = a + src[a..].find(to).expect("selection end") + to.len();
+	let offset = |at: usize| u32::try_from(at).expect("short source");
+	let range = map.copied(src, offset(a)..offset(b));
+	&src[range.start as usize..range.end as usize]
+}
+
+#[test]
+fn a_copy_takes_whole_the_constructs_it_cuts() {
+	let link = "See [the docs](https://x.io/a \"T\") now.";
+	assert_eq!(copy(link, "docs", "now"), "[the docs](https://x.io/a \"T\") now");
+	assert_eq!(copy(link, "the docs", "the docs"), "[the docs](https://x.io/a \"T\")");
+	// Within the link's text it is that text.
+	assert_eq!(copy(link, "he", "do"), "he do");
+	let prose = "Use **bold** and `code_span` here.";
+	assert_eq!(copy(prose, "ld", "co"), "**bold** and `code_span`");
+	assert_eq!(copy(prose, "ode", "spa"), "ode_spa");
+}
+
+#[test]
+fn a_copy_takes_the_syntax_of_the_blocks_it_starts_or_ends() {
+	assert_eq!(copy("## Title\n\nText\n", "Title", "Title"), "## Title");
+	assert_eq!(copy("## Title\n\nText\n", "Title", "Te"), "## Title\n\nTe");
+	let list = "- one\n- **two** items\n  - nested\n- three\n";
+	assert_eq!(copy(list, "one", "nested"), "- one\n- **two** items\n  - nested");
+	assert_eq!(copy(list, "ne", "three"), "ne\n- **two** items\n  - nested\n- three");
+	// Bold taken whole within the item's text leaves its marker.
+	assert_eq!(copy(list, "wo", "ite"), "**two** ite");
+}
+
+#[test]
+fn a_copy_takes_a_fence_or_table_whole_unless_within_it() {
+	let fence = "Run:\n\n```rust\nfn main() {}\nlet x = 1;\n```\n\nDone.\n";
+	let whole = "```rust\nfn main() {}\nlet x = 1;\n```";
+	assert_eq!(copy(fence, "main", "let x"), "main() {}\nlet x");
+	assert_eq!(copy(fence, "fn main", "= 1;"), whole);
+	assert_eq!(copy(fence, "Run", "main"), format!("Run:\n\n{whole}"));
+	assert_eq!(copy(fence, "x = 1", "Done"), format!("{whole}\n\nDone"));
+	let table = "| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n";
+	assert_eq!(copy(table, "2", "3"), table.trim_end());
+	assert_eq!(copy(table, "1", "1"), "1");
+}
+
 #[test]
 fn chunked_parses_with_definitions_equal_a_whole_parse() {
 	/// `doc` with every mermaid index zeroed (chunks number their own).

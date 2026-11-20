@@ -9,14 +9,16 @@
 //! lines (a blank line where the document's [`SelectionSerializer`] spaces
 //! blocks apart), tabs between table cells, and indents nested list items
 //! under their parent's marker. An element covered whole copies its
-//! [`Document::set_copy_text`] in place of its content.
+//! [`Document::set_copy_text`] in place of its content; an element with a
+//! [`Document::set_copy_source`] copies the source of what is selected in
+//! it.
 
 use std::{borrow::Cow, cmp::Ordering, ops::Range, rc::Rc};
 
 use smallvec::SmallVec;
 use stencil_textbuf::segment;
 
-use super::{Drag, PaintedSelection, Selection, SelectionSerializer, TextPos, Unit};
+use super::{Drag, PaintedSelection, Selection, SelectionSerializer, SourceCopy, TextPos, Unit};
 use crate::{
 	Document, NodeId, NodeKind, Tag,
 	css::{Keyword, Property, PseudoElement},
@@ -720,27 +722,50 @@ impl Bounds {
 	}
 }
 
+/// Whether `node` is not `display: none`.
+fn shown(doc: &Document, node: NodeId) -> bool {
+	!doc
+		.node(node)
+		.style
+		.computed
+		.is(Property::Display, Keyword::None)
+}
+
+/// Whether element `node` copies its source ([`Document::set_copy_source`]).
+fn copies_source(doc: &Document, node: NodeId) -> bool {
+	doc.node(node).input.copy_source.is_some()
+}
+
+/// The source a shown, selectable element copying its source
+/// ([`Document::set_copy_source`]) gives for the part of the selection
+/// inside it; `None` when it gives none.
+fn source_piece(doc: &Document, bounds: &Bounds, element: NodeId) -> Option<String> {
+	let source = doc.node(element).input.copy_source.as_deref()?;
+	if !shown(doc, element) || !selectable(doc, element) {
+		return None;
+	}
+	let from = bounds
+		.start_chain
+		.contains(&element)
+		.then_some(bounds.start);
+	let to = bounds.end_chain.contains(&element).then_some(bounds.end);
+	source.copy(doc, from, to).filter(|text| !text.is_empty())
+}
+
 /// What selected node `node` contributes to the copied text: the selected
 /// part of a shown text node, or the copy text
 /// ([`Document::set_copy_text`]) of a shown, selectable element the
 /// selection covers whole (the walk only visits elements after its start,
 /// a text node; one holding its end is covered in part).
 fn copied_piece<'a>(doc: &'a Document, bounds: &Bounds, node: NodeId) -> Option<Cow<'a, str>> {
-	let shown = |n: NodeId| {
-		!doc
-			.node(n)
-			.style
-			.computed
-			.is(Property::Display, Keyword::None)
-	};
 	let Some(text) = text_of(doc, node) else {
 		let copy = doc.node(node).input.copy_text.as_deref()?;
-		if !shown(node) || !selectable(doc, node) || bounds.end_chain.contains(&node) {
+		if !shown(doc, node) || !selectable(doc, node) || bounds.end_chain.contains(&node) {
 			return None;
 		}
 		return Some(Cow::Borrowed(copy));
 	};
-	if !shown(doc.parent(node)?) {
+	if !shown(doc, doc.parent(node)?) {
 		return None;
 	}
 	let (from, to) = bounds.range_in(doc, node)?;
@@ -829,18 +854,14 @@ fn indent(doc: &Document, node: NodeId, out: &mut String) {
 
 /// The line break between copied nodes `from` and `to` on different lines:
 /// a blank line when it leaves or enters a block the serializer spaces
-/// apart ([`SelectionSerializer::spaced`]).
+/// apart ([`SelectionSerializer::spaced`]) or an element copying its source
+/// ([`Document::set_copy_source`]).
 fn line_break(doc: &Document, from: NodeId, to: NodeId) -> &'static str {
-	let Some(serializer) = serializer(doc) else {
-		return "\n";
-	};
+	let serializer = serializer(doc);
+	let spaced = |n: NodeId| copies_source(doc, n) || serializer.is_some_and(|s| s.spaced(doc, n));
 	let (a, b) = (chain_of(doc, from), chain_of(doc, to));
 	let common = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-	if a[common..]
-		.iter()
-		.chain(&b[common..])
-		.any(|&n| serializer.spaced(doc, n))
-	{
+	if a[common..].iter().chain(&b[common..]).any(|&n| spaced(n)) {
 		"\n\n"
 	} else {
 		"\n"
@@ -863,8 +884,11 @@ pub(super) fn text(doc: &Document) -> String {
 	// from its item's text but heads the item's first line: no line break
 	// after it, a space when the marker has none.
 	let mut after_marker = false;
-	// The element whose copy text stands in for its content.
+	// The element whose copy text or source stands in for its content.
 	let mut replaced: Option<NodeId> = None;
+	// The walk starts at a text node, maybe inside an element copying its
+	// source: it is entered there.
+	let mut first = true;
 	walk(doc, bounds.start.node, bounds.end.node, |node| {
 		if let Some(element) = replaced {
 			if doc.ancestors(node).any(|a| a == element) {
@@ -872,12 +896,28 @@ pub(super) fn text(doc: &Document) -> String {
 			}
 			replaced = None;
 		}
-		let Some(piece) = copied_piece(doc, &bounds, node) else {
-			return;
+		let region = if std::mem::take(&mut first) {
+			bounds
+				.start_chain
+				.iter()
+				.copied()
+				.find(|&n| copies_source(doc, n))
+		} else {
+			Some(node).filter(|&n| copies_source(doc, n))
 		};
-		if !doc.node(node).is_text() {
-			replaced = Some(node);
-		}
+		let source = region.and_then(|r| Some((r, source_piece(doc, &bounds, r)?)));
+		let (node, piece) = if let Some((region, source)) = source {
+			replaced = Some(region);
+			(region, Cow::Owned(source))
+		} else {
+			let Some(piece) = copied_piece(doc, &bounds, node) else {
+				return;
+			};
+			if !doc.node(node).is_text() {
+				replaced = Some(node);
+			}
+			(node, piece)
+		};
 		// Content laid out outside any inline formatting context (a block
 		// formula) is a line of its own.
 		let holder = inline_layout(doc, node)
@@ -974,6 +1014,14 @@ impl Document {
 	/// or its content again (`None`).
 	pub fn set_copy_text(&mut self, node: NodeId, text: Option<Box<str>>) {
 		self.node_mut(node).input.copy_text = text;
+	}
+
+	/// Makes a selection inside element `node` copy the source `source`
+	/// gives for it in place of the text drawn there (rendered Markdown's),
+	/// set apart from what is copied around it by a blank line; or its drawn
+	/// text again (`None`).
+	pub fn set_copy_source(&mut self, node: NodeId, source: Option<Rc<dyn SourceCopy>>) {
+		self.node_mut(node).input.copy_source = source;
 	}
 
 	/// Sets how the selection copies where content conventions decide

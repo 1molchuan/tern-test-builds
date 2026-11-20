@@ -29,6 +29,11 @@
 //! offset into a rendered text node that starts at a given run (the kit
 //! builder's sink records which run starts each text node).
 //!
+//! Copying: [`SourceMap::copied`] widens the source of a rendered selection
+//! so it reads as the Markdown that draws it (a heading's `#`s, a list
+//! item's marker, a fence, a link's target), never cutting a construct's
+//! syntax in two.
+//!
 //! [`Document`]: crate::Document
 //! [`Block`]: crate::Block
 
@@ -270,6 +275,24 @@ pub struct Pos {
 	pub at:    u32,
 }
 
+/// Whether run `run` draws something a selection can hold: text, a soft
+/// break or an atom.
+fn visible(src: &str, run: &Run) -> bool {
+	run.is_stop() && run.width(src) > 0
+}
+
+/// The length of `s` as a source offset.
+fn len32(s: &str) -> u32 {
+	u32::try_from(s.len()).expect("source offsets fit u32")
+}
+
+/// The offset of the start of the line holding source offset `at`.
+fn line_start(src: &str, at: u32) -> u32 {
+	src[..at as usize]
+		.rfind(['\n', '\r'])
+		.map_or(0, |i| len32(&src[..=i]))
+}
+
 /// `range` of `src` (runs index the source they were parsed from).
 fn slice<'s>(src: &'s str, range: &Range<u32>) -> &'s str {
 	&src[range.start as usize..range.end as usize]
@@ -399,6 +422,130 @@ impl SourceMap {
 			RunKind::Marker | RunKind::Break => run.src.start,
 			_ if pos.at == 0 => run.src.start,
 			_ => run.src.end,
+		}
+	}
+
+	/// The source a copy of a rendered selection takes, `range` the source
+	/// bytes under it (its ends as text positions map to the source).
+	///
+	/// Its ends move off hidden syntax onto the text they select (an escape,
+	/// entity or atom they fall inside is taken whole), then it widens until
+	/// it cuts nothing:
+	///
+	/// - A leaf whose text it takes from the start takes the whole first line
+	///   with the leaf's syntax and its containers' prefixes (`## `, `- `, `>
+	///   `); one it takes to the end takes the leaf's closing syntax.
+	/// - A code block, table, display formula, diagram or HTML block is taken
+	///   whole when the selection holds all its text, reaches outside it, or (a
+	///   table) spans its rows; within it the text stays as written.
+	/// - An inline construct (emphasis, code span, link) is taken whole,
+	///   delimiters included, when the selection holds its content and more, or
+	///   all of it; a part of its content stays that text.
+	///
+	/// Empty (at the start) when the selection draws no text.
+	pub fn copied(&self, src: &str, range: Range<u32>) -> Range<u32> {
+		let mut a = self.visible_from(src, range.start);
+		let mut b = self.visible_to(src, range.end);
+		if a >= b {
+			return a..a;
+		}
+		// Leaves by what the selection draws: an inline construct taken
+		// whole at a leaf's start does not take the leaf's line.
+		for leaf in self.blocks.iter().filter(|block| block.kind.is_leaf()) {
+			self.widen_to_leaf(src, leaf, &mut a, &mut b);
+		}
+		loop {
+			let was = (a, b);
+			for pair in &self.pairs {
+				let open = &self.runs[pair.open as usize].src;
+				let close = &self.runs[pair.close as usize].src;
+				let inner = open.end..close.start;
+				let touches = a < inner.end && b > inner.start;
+				let part = a >= inner.start && b <= inner.end && (a, b) != (inner.start, inner.end);
+				if touches && !part {
+					a = a.min(open.start);
+					b = b.max(close.end);
+				}
+			}
+			if (a, b) == was {
+				return a..b;
+			}
+		}
+	}
+
+	/// Selection start `offset` moved right onto the text it selects: the
+	/// start of the first visible run ending after it, or of the escape,
+	/// entity, pad, soft break or atom it falls inside; the source's end
+	/// when nothing visible follows.
+	fn visible_from(&self, src: &str, offset: u32) -> u32 {
+		let from = self.runs.partition_point(|r| r.src.end <= offset);
+		let Some(run) = self.runs[from..].iter().find(|r| visible(src, r)) else {
+			return len32(src);
+		};
+		if run.src.start >= offset {
+			return run.src.start;
+		}
+		match run.kind {
+			RunKind::Text(_) => len32(&src[..src.floor_char_boundary(offset as usize)]),
+			_ => run.src.start,
+		}
+	}
+
+	/// Selection end `offset` moved left onto the text it selects: the end
+	/// of the last visible run starting before it, or of the escape, entity,
+	/// pad, soft break or atom it falls inside; 0 when nothing visible
+	/// precedes it.
+	fn visible_to(&self, src: &str, offset: u32) -> u32 {
+		let to = self.runs.partition_point(|r| r.src.start < offset);
+		let Some(run) = self.runs[..to].iter().rev().find(|r| visible(src, r)) else {
+			return 0;
+		};
+		if run.src.end <= offset {
+			return run.src.end;
+		}
+		match run.kind {
+			RunKind::Text(_) => len32(&src[..src.ceil_char_boundary(offset as usize)]),
+			_ => run.src.end,
+		}
+	}
+
+	/// Widens selection `a..b` (visible text) over `leaf`'s syntax as
+	/// [`Self::copied`] describes.
+	fn widen_to_leaf(&self, src: &str, leaf: &BlockSpan, a: &mut u32, b: &mut u32) {
+		let runs = &self.runs[leaf.runs.start as usize..leaf.runs.end as usize];
+		let (Some(first), Some(last)) =
+			(runs.iter().find(|r| visible(src, r)), runs.iter().rev().find(|r| visible(src, r)))
+		else {
+			return;
+		};
+		// A code block's text may end in a line ending, drawn as an empty
+		// last line: its text ends before that.
+		let (start, end) = (first.src.start, last.src.end);
+		let text = src[start as usize..end as usize].trim_end_matches(['\n', '\r']);
+		let end = start + len32(text);
+		if *a >= end || *b <= start {
+			return;
+		}
+		// Within its text, or holding all of it.
+		let inside = *a >= start && *b <= end;
+		let all = *a <= start && *b >= end;
+		let (from_start, to_end) = match &leaf.kind {
+			BlockKind::Code { .. } | BlockKind::Math | BlockKind::Mermaid | BlockKind::Html => {
+				let whole = !inside || all;
+				(whole, whole)
+			},
+			BlockKind::Table { rows } => {
+				let row = |at: u32| rows.iter().position(|row| row.contains(&at));
+				let whole = !inside || all || row(*a) != row(*b - 1);
+				(whole, whole)
+			},
+			_ => (*a <= start, *b >= end),
+		};
+		if from_start {
+			*a = (*a).min(line_start(src, leaf.span.start));
+		}
+		if to_end {
+			*b = (*b).max(leaf.span.end);
 		}
 	}
 

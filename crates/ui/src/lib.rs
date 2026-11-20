@@ -127,8 +127,8 @@ pub use input::{
 	FieldBehavior, FieldHighlight, FieldLine, FieldMetrics, Held, HostText, InputEvent, Key,
 	KeyEvent, KeyPress, Keymap, Modifiers, Pencil, PencilAction, PencilGesture, Physical, Pointer,
 	PointerButton, PointerEvent, PointerSample, PointerType, ScrollBehavior, ScrollBlock,
-	ScrollPhase, SelectionSerializer, Shortcut, ShortcutError, SwipeDirection, SwipeKind, TextPos,
-	WheelEvent,
+	ScrollPhase, SelectionSerializer, Shortcut, ShortcutError, SourceCopy, SwipeDirection,
+	SwipeKind, TextPos, WheelEvent,
 	spelling::{Misspelling, SpellChecker, SpellRequest},
 };
 pub use items::{ItemExtent, Items, ItemsRevision, MAX_EXTENT, Mount, Unmount, settle_items};
