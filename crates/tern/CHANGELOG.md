@@ -67,6 +67,7 @@ versions (`src/changelog.rs`).
 - Git blocks and Review changes on a Windows host attached from a Mac (or a browser tab) no longer fail to find the repository, from PowerShell and Git Bash alike
 - Review's Ask agent on a Windows host attached from a Mac reaches the agent already working in the repository instead of starting another
 - Drag selections stay on the text you pressed as terminal output scrolls, and live updates no longer clear selections in scrollback
+- Content nested inside a pane no longer waits for another repaint to update when the pane changes at the same time
 - A window that falls too far behind on output reconnects instead of letting memory grow; other windows keep receiving output
 - Typing, pasting and resizing no longer freeze the window while the session daemon is busy or stops responding
 - An update that can't move the session daemon to the new build in place no longer ends its programs: Tern says why and asks before a restart that ends them

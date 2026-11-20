@@ -1083,8 +1083,9 @@ impl<'a> Emitter<'a> {
 			if !fragments.values().any(|s| s.stale && s.barrier.is_some()) {
 				return;
 			}
-			// Recording one root may flag or settle a later one: collect all
-			// barrier positions, then check each at its turn.
+			// Recording an outer root can refresh a descendant or reuse an
+			// intermediate recording without visiting it. Check each barrier
+			// at its turn rather than skipping the outer root's subtree.
 			fragments
 				.iter()
 				.filter(|(_, state)| state.barrier.is_some())
@@ -1100,15 +1101,12 @@ impl<'a> Emitter<'a> {
 				.filter(|s| s.stale && s.barrier.is_some())
 				.map(|s| s.seen)
 		};
-		let mut next = 0;
 		for (at, node) in roots {
-			if at >= next
-				&& let Some(seen) = pending(node)
+			if let Some(seen) = pending(node)
 				&& let Some(end) = self.fragment_end(plan, at)
 			{
 				self.top();
 				self.record(plan, at, end, seen);
-				next = end + 1;
 			}
 		}
 	}

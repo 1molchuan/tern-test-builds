@@ -2315,6 +2315,50 @@ mod tests {
 		);
 	}
 
+	#[test]
+	fn simultaneous_repaints_reach_past_a_clean_nested_fragment() {
+		use std::array;
+
+		use stencil_color::Rgb8;
+
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		doc.set_viewport(32.0, 32.0, 1.0);
+		let errors = doc.add_sheet("t.css", "body{margin:0}.swatch{height:16px;background:#fff}");
+		assert!(errors.is_empty(), "{errors:?}");
+
+		let mut parent = doc.body();
+		let [_, panel, _, inner] = array::from_fn(|_| {
+			let root = doc.create(Tag::Div);
+			doc.append(parent, root);
+			doc.set_retention(root, Retention::FRAGMENT);
+			parent = root;
+			root
+		});
+		// Two stacked swatches: the upper one is behind a clean intermediate
+		// recording, the lower one belongs to the panel's own recording.
+		let swatches = [inner, panel].map(|root| {
+			let swatch = doc.create(Tag::Div);
+			doc.add_class(swatch, "swatch");
+			doc.append(root, swatch);
+			swatch
+		});
+		let mut paint = |doc: &mut Document, time| {
+			doc.update(time);
+			doc.scene(&gpu, &mut renderer);
+			let image = render(doc, &gpu, &mut renderer);
+			[8, 24].map(|y| image.pixels[y * 32 + 16].rgb())
+		};
+		assert_eq!(paint(&mut doc, 0.0), [Rgb8::WHITE; 2]);
+		for swatch in swatches {
+			doc.style(swatch).text(Property::BackgroundColor, "#000");
+		}
+		assert_eq!(paint(&mut doc, 16.0), [Rgb8::BLACK; 2]);
+	}
+
 	/// A barrier root restyled only inside its border box (its background)
 	/// keeps the recording around it; one restyled where the recording around
 	/// it draws (an outer shadow) records it again.
