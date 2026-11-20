@@ -1248,6 +1248,13 @@
 .sf-shell .sv-badge {
 	color: var(--t3);
 }
+/* a `/dev/null` redirect badge's icon, in place of omp's 🔇 label (shell.rs discard) */
+.sf-shell .sv-badge > .ico {
+	display: inline-block;
+	width: 1em;
+	height: 1em;
+	vertical-align: -0.15em;
+}
 /* Latest-setter notes are adjacent to their code, never a detached watch strip.
    The notes box grows into the line's free width beside the code while the first note's measured
    name/value prefix (--sv-note-min) fits there, else it wraps under the code. Values come cut to

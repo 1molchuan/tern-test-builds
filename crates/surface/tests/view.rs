@@ -1012,6 +1012,24 @@ fn shell_ordinary_card_is_one_command_segment_with_only_a_switch_and_menu() {
 }
 
 #[test]
+fn shell_dev_null_badge_draws_an_icon_instead_of_the_emoji() {
+	let mut presentation = shell_presentation(0);
+	presentation["rows"][0]["segments"]
+		.as_array_mut()
+		.expect("segments")
+		.push(json!({"text": " 🔇 err", "node": "0:0:1", "style": "redir badge badge-discard-err"}));
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "cmd", "k": "shell", "p": {"presentation": presentation}})]);
+	pane.sync();
+	let [badge] = all(&pane, ".sf-shell-visual .sv-badge")[..] else {
+		panic!("one badge")
+	};
+	assert!(!pane.app.ui.text_content(badge).contains('🔇'));
+	assert_eq!(all(&pane, ".sv-badge > .ico").len(), 1);
+	assert!(pane.app.ui.attr(badge, "aria-label").is_some(), "the icon's stream is named");
+}
+
+#[test]
 fn shell_running_parts_and_inner_failures_are_distinct_from_parent_scope() {
 	let mut pane = Pane::new();
 	pane.main(&[json!({"id": "cmd", "k": "shell", "p": {"presentation": shell_presentation(1)}})]);

@@ -1234,22 +1234,25 @@ fn segments<A: HasUi>(
 			}
 		}
 		let span = el(cx.ui, parent, Tag::Span, "sf-shell-segment");
-		let text = segment["text"].as_str().unwrap_or_default();
-		let text = if row.is_object() && Some(index) == last_text {
-			text
-				.strip_suffix('\n')
-				.map_or(text, |text| text.strip_suffix('\r').unwrap_or(text))
+		let styles = segment["style"].as_str().unwrap_or_default();
+		let devnull = styles.split_whitespace().find_map(discard);
+		if let Some((icon, _)) = devnull {
+			cx.ui.append_text(span, " ");
+			chips::append_icon(cx.ui, span, icon);
 		} else {
-			text
-		};
-		cx.ui.set_text(span, text);
+			let text = segment["text"].as_str().unwrap_or_default();
+			let text = if row.is_object() && Some(index) == last_text {
+				text
+					.strip_suffix('\n')
+					.map_or(text, |text| text.strip_suffix('\r').unwrap_or(text))
+			} else {
+				text
+			};
+			cx.ui.set_text(span, text);
+		}
 		execution_trail(cx, span, segment, row, trails, local);
 		let mut chip = false;
-		for style in segment["style"]
-			.as_str()
-			.unwrap_or_default()
-			.split_whitespace()
-		{
+		for style in styles.split_whitespace() {
 			let token = match style {
 				"cmd" | "fn" => "tk-function",
 				"flag" => "tk-operator",
@@ -1302,6 +1305,24 @@ fn segments<A: HasUi>(
 			},
 			activation,
 		);
+		if let Some((_, what)) = devnull {
+			cx.ui.set_attr(span, "aria-label", what);
+			if cx.ui.attr(span, "title").is_none() {
+				cx.ui.set_attr(span, "title", what);
+			}
+		}
+	}
+}
+
+/// The icon and spoken name that replace a `/dev/null` redirect badge's
+/// emoji label (` 🔇 err`), by the `badge-discard-*` style token omp tags it
+/// with: the glyphs omp's TUI draws from its Nerd Font.
+fn discard(style: &str) -> Option<(Icon, &'static str)> {
+	match style {
+		"badge-discard-out" => Some((Icon::MessageOff, "stdout to /dev/null")),
+		"badge-discard-err" => Some((Icon::WarnX, "stderr to /dev/null")),
+		"badge-discard-all" => Some((Icon::VolumeX, "stdout and stderr to /dev/null")),
+		_ => None,
 	}
 }
 
