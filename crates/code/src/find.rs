@@ -37,7 +37,7 @@ use stencil_textbuf::{
 	search::{Matcher, Query},
 };
 use stencil_thread::Wake;
-use stencil_ui::{Component, Event, EventKind, HasUi, Key, NodeId, Ui, ui};
+use stencil_ui::{Component, Event, EventKind, HasUi, Key, NodeId, Ui, gfx, ui};
 
 use crate::{
 	CodeHost, CodeMut, CodeView, edit, limits,
@@ -408,6 +408,9 @@ pub struct FindBar {
 	stale:       bool,
 	/// The host marks matches without the bar ([`CodeView::mark_matches`]).
 	marking:     bool,
+	/// How far below its host's top the bar stands when it has not dropped
+	/// (px), measured there: dropped, its box says nothing of that place.
+	inset:       f32,
 }
 
 impl FindBar {
@@ -539,6 +542,7 @@ impl FindBar {
 			shown: String::new(),
 			stale: false,
 			marking: false,
+			inset: 0.0,
 		}
 	}
 
@@ -798,19 +802,24 @@ impl FindBar {
 		starts.iter().step_by(step).copied()
 	}
 
-	/// Drops to the bottom-right when the current match sits under the bar
-	/// (`y`: the match row's top and bottom in viewport px).
-	pub fn avoid<A: 'static>(&self, ui: &mut Ui<A>, y: Option<(f32, f32)>) {
-		if self.docked {
+	/// Drops to the bottom-right while the current match (`at`: its box in
+	/// viewport px) sits under the bar's place at the top, and goes back up
+	/// once the match is clear of it.
+	pub fn avoid<A: 'static>(&mut self, ui: &mut Ui<A>, at: Option<gfx::Rect>) {
+		if self.docked || !self.open {
 			return;
 		}
+		let Some(at) = at else {
+			return;
+		};
 		let bar = ui.rect(self.root);
-		let covers = y.is_some_and(|(top, bottom)| top < bar.y + bar.h + 8.0 && bottom > bar.y - 8.0);
-		if covers {
-			ui.add_class(self.root, "low");
-		} else if y.is_some() {
-			ui.remove_class(self.root, "low");
+		let host = ui.parent(self.root).map_or(bar.y, |host| ui.rect(host).y);
+		if !ui.has_class(self.root, "low") {
+			self.inset = bar.y - host;
 		}
+		// Dropped, the bar keeps its left and right edges.
+		let home = gfx::Rect::new(bar.x, host + self.inset, bar.w, bar.h).outset(8.0);
+		ui.toggle_class(self.root, "low", home.intersects(&at));
 	}
 
 	/// Sets the range "in selection" searches (offsets in the searched
@@ -1290,19 +1299,45 @@ impl CodeView {
 
 	/// Moves the bar out of the way of the current match.
 	fn avoid_bar<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document) {
-		let start = self.find.hits.current.as_ref().map(|c| c.start);
+		let Some(current) = self.find.hits.current.clone() else {
+			return;
+		};
 		// Docked at the foot (a phone): the match goes to the upper third of
 		// what the bar leaves.
 		if self.find.docked() {
-			if let Some(at) = start {
-				let bar = ui.rect(self.find.root()).h;
-				let y = ((self.size[1] - bar).max(0.0) / 3.0).floor();
-				self.place(ui, doc, at, y);
-			}
+			let bar = ui.rect(self.find.root()).h;
+			let y = ((self.size[1] - bar).max(0.0) / 3.0).floor();
+			self.place(ui, doc, current.start, y);
 			return;
 		}
-		let y = start.and_then(|at| self.row_viewport(ui, doc, at));
-		self.find.avoid(ui, y);
+		let at = self.match_box(ui, doc, &current);
+		self.find.avoid(ui, at);
+	}
+
+	/// The viewport box of match `r` when the row it starts on is on screen:
+	/// its text on that row, or the full width of every row it runs over.
+	fn match_box<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+		r: &Range<usize>,
+	) -> Option<gfx::Rect> {
+		let m = self.metrics?;
+		let (_, row, start) = self.map.point(&doc.text, r.start);
+		let (_, end_row, end) = self.map.point(&doc.text, r.end);
+		let y = (row as f64).mul_add(f64::from(m.h), -self.offset());
+		if y < -f64::from(m.h) || y > f64::from(self.size[1]) {
+			return None;
+		}
+		let text = ui.rect(self.text_el);
+		let y = text.y + y as f32;
+		if end_row != row {
+			return Some(gfx::Rect::new(text.x, y, text.w, (end_row - row + 1) as f32 * m.h));
+		}
+		let gutter = self.gutter_cols(doc) as f32 * m.w;
+		let x = (f64::from(start) * f64::from(m.w) - self.scroll_x) as f32;
+		let w = end.saturating_sub(start).max(1) as f32 * m.w;
+		Some(gfx::Rect::new(text.x + gutter + x, y, w, m.h))
 	}
 }
 

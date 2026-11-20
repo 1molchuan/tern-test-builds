@@ -172,11 +172,10 @@ impl MarkdownEditor {
 		self.dirty = true;
 		self.epoch = ui.now;
 		overlay::update(self, ui);
-		let y = self
-			.editor
-			.coords_at_pos(ui, a, 1)
-			.map(|c| (c.y, c.y + c.h));
-		self.find.avoid(ui, y);
+		let mut rects = Vec::new();
+		self.editor.view().selection_rects(ui, a, h, &mut rects);
+		let at = rects.into_iter().reduce(|all, r| all.union(&r));
+		self.find.avoid(ui, at);
 	}
 }
 

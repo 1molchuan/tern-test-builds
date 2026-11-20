@@ -486,11 +486,6 @@
 		.ed-prog {
 			top: 0;
 		}
-		/* the find bar's host spans the text, so a bar moved low (off the current
-       match) sits at its bottom edge */
-		.ed-findhost {
-			bottom: 0;
-		}
 	}
 }
 

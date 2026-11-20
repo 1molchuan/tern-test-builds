@@ -116,10 +116,13 @@
 	white-space: pre;
 	pointer-events: none;
 }
+/* the find bar's host spans the view's height, so a bar moved low (off the
+   current match) sits at its bottom edge */
 .ed-findhost {
 	position: absolute;
 	top: 0;
 	right: 0;
+	bottom: 0;
 	z-index: 4;
 	pointer-events: none;
 }
