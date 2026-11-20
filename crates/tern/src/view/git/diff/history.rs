@@ -87,6 +87,7 @@ pub fn sync(app: &mut Tern, id: u64) {
 		ui.take_items(n.hspace);
 		ui.clear_children(n.hspace);
 		if let Some(list) = &commits {
+			ui.style(n.hspace).var("--kd-hrow", Length::Px(ROW_H));
 			ui.set_uniform_items_css(n.hspace, list.len(), ROW_H);
 			ui.set_items(n.hspace, Items {
 				mount:   Box::new(move |app: &mut Tern, i| row(app, id, i)),

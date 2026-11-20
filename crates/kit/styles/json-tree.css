@@ -5,7 +5,8 @@
 	.dt-json-row {
 		display: flex;
 		align-items: center;
-		gap: 4px;
+		--dt-json-gap: 4px;
+		gap: var(--dt-json-gap);
 		height: var(--dt-row, 24px);
 		padding-right: 6px;
 		white-space: nowrap;
@@ -33,7 +34,7 @@
 		&.kids.open::before { transform: rotate(90deg); }
 	}
 	.dt-json-key { color: var(--dt-prop, var(--t1)); }
-	.dt-json-colon { margin-left: -4px; color: var(--t3); }
+	.dt-json-colon { margin-left: calc(-1 * var(--dt-json-gap)); color: var(--t3); }
 	.dt-json-val {
 		min-width: 0;
 		overflow: hidden;

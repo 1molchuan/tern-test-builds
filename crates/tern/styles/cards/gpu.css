@@ -41,10 +41,9 @@
 		color: var(--t4);
 	}
 	.wgc-gpu-sv {
-		margin-right: 6px;
 		color: var(--t2);
-		&:last-child {
-			margin-right: 0;
+		&:not(:last-child) {
+			margin-right: 6px;
 		}
 	}
 

@@ -144,7 +144,7 @@ html.tn-phone {
 			&::before {
 				content: '';
 				position: absolute;
-				inset: 9px;
+				inset: calc((var(--tp-ctl) - 26px) / 2);
 				border-radius: 50%;
 				box-shadow: inset 0 0 0 1.5px var(--l4);
 				transition:

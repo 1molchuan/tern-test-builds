@@ -33,7 +33,7 @@ html.tn-phone {
 		}
 		.kit-web-nav {
 			gap: 0;
-			.kit-web-btn:nth-child(3) {
+			.kit-web-reload {
 				display: none;
 			}
 		}

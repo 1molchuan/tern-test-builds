@@ -839,7 +839,7 @@ html.tn-phone {
 			height: 19px;
 			color: var(--ink-pen);
 		}
-		> .ico:last-child {
+		> .ico.dw-go {
 			width: 14px;
 			height: 14px;
 			color: var(--t4);
@@ -940,12 +940,17 @@ html.tn-phone {
 			height: 17px;
 		}
 	}
+	/* a tab's leading edge, its icon's box and the room to its words: the empty line and a split tab's
+	   panes start under the words */
 	.dw-tabs {
+		--dw-lead: 20px;
+		--dw-dk: 28px;
+		--dw-gap: 14px;
 		display: flex;
 		flex-direction: column;
 	}
 	.dw-none {
-		padding: 4px 20px 8px 62px;
+		padding: 4px 20px 8px calc(var(--dw-lead) + var(--dw-dk) + var(--dw-gap));
 		font-size: 14px;
 		color: var(--t4);
 	}
@@ -957,14 +962,14 @@ html.tn-phone {
 		flex: none;
 		display: flex;
 		align-items: center;
-		gap: 14px;
+		gap: var(--dw-gap);
 		width: 100%;
 		min-height: 56px;
-		padding: 6px 14px 6px 20px;
+		padding: 6px 14px 6px var(--dw-lead);
 		text-align: left;
 		background-color: var(--page);
 		.tn-dk {
-			--dk: 28px;
+			--dk: var(--dw-dk);
 		}
 		&:focus-visible {
 			outline: none;
@@ -991,7 +996,7 @@ html.tn-phone {
 		flex: none;
 		display: grid;
 		place-items: center;
-		width: 28px;
+		width: var(--dw-dk);
 	}
 	.dw-tx {
 		flex: 1;
@@ -1060,14 +1065,15 @@ html.tn-phone {
 		gap: 12px;
 		width: 100%;
 		height: 44px;
-		padding: 0 16px 0 62px;
+		padding: 0 16px 0 calc(var(--dw-lead) + var(--dw-dk) + var(--dw-gap));
 		text-align: left;
 		/* opaque: its swipe's actions lie under it */
 		background-color: var(--page);
+		/* the guide, down the tab icon's middle */
 		&::before {
 			content: '';
 			position: absolute;
-			left: 34px;
+			left: calc(var(--dw-lead) + var(--dw-dk) / 2);
 			top: 0;
 			bottom: 0;
 			width: 1px;
@@ -1642,7 +1648,7 @@ html.tn-phone {
 			display: flex;
 			align-items: flex-start;
 			gap: 12px;
-			> span:last-child {
+			> .hl-step {
 				flex: 1;
 				min-width: 0;
 			}
@@ -2156,7 +2162,7 @@ html.tn-phone {
 			height: 16px;
 			color: var(--accent-ink);
 		}
-		> .ico:last-child {
+		> .ico.pn-chev {
 			width: 10px;
 			height: 10px;
 			color: var(--t3);

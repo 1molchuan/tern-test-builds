@@ -555,11 +555,11 @@ html.tn-phone {
 				border-radius: 18px;
 				color: var(--t2);
 			}
-			.kp-cm-meter,
-			.kp-cm-pill {
+			/* folded: the meter over the pill, the card's parts away */
+			&:not(.fold) > :is(.kp-cm-meter, .kp-cm-pill),
+			&.fold > :not(.kp-cm-meter):not(.kp-cm-pill) {
 				display: none;
 			}
-			/* folded: the meter over the pill, the card's parts away */
 			&.fold {
 				margin: 0 var(--ph-island) var(--ph-island);
 				padding: 0;
@@ -567,18 +567,10 @@ html.tn-phone {
 				-webkit-backdrop-filter: none;
 				backdrop-filter: none;
 				box-shadow: none;
-				> :not(.kp-cm-meter):not(.kp-cm-pill) {
-					display: none;
-				}
-				.kp-cm-meter {
-					display: flex;
-				}
-				.kp-cm-pill {
-					display: flex;
-				}
 			}
 		}
 		.kp-cm-meter {
+			display: flex;
 			justify-content: space-between;
 			gap: 12px;
 			padding: 0 18px 6px;
@@ -600,6 +592,7 @@ html.tn-phone {
 			}
 		}
 		.kp-cm-pill {
+			display: flex;
 			align-items: center;
 			gap: 4px;
 			height: 52px;

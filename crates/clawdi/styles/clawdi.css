@@ -94,11 +94,10 @@ body {
 .tdot {
 	width: 5px;
 	height: 5px;
-	margin-right: 4px;
 	background: #000;
 }
-.tdot:nth-child(3) {
-	margin-right: 0;
+.tdot + .tdot {
+	margin-left: 4px;
 }
 .count {
 	margin-left: 6px;
@@ -113,7 +112,7 @@ body {
 	background-repeat: no-repeat;
 	background-position: center;
 }
-.mark:last-child {
+.mark.anthropic {
 	/* The Anthropic mark is cropped to its glyphs (24 × 16.48). */
 	width: 19px;
 }

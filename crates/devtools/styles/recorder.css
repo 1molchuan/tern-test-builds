@@ -60,14 +60,14 @@
 			border-radius: 2px;
 		}
 		.dt-rec-replay {
-			.ico:nth-child(2) {
+			.ico.stop {
 				display: none;
 			}
 			&.on {
-				.ico:nth-child(1) {
+				.ico.play {
 					display: none;
 				}
-				.ico:nth-child(2) {
+				.ico.stop {
 					display: block;
 				}
 			}
@@ -145,15 +145,15 @@
 				height: 12px;
 			}
 		}
-		.run .dt-rec-st .ico:nth-child(1) {
+		.run .dt-rec-st .ico.st-run {
 			display: block;
 			color: var(--accent-ink);
 		}
-		.done .dt-rec-st .ico:nth-child(2) {
+		.done .dt-rec-st .ico.st-done {
 			display: block;
 			color: var(--ok);
 		}
-		.bad .dt-rec-st .ico:nth-child(3) {
+		.bad .dt-rec-st .ico.st-bad {
 			display: block;
 			color: var(--bad);
 		}

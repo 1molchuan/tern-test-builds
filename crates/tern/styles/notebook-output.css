@@ -472,7 +472,8 @@
 	position: relative;
 	display: flex;
 	align-items: center;
-	gap: 6px;
+	--nbo-jgap: 6px;
+	gap: var(--nbo-jgap);
 	height: 20px;
 	padding-left: calc(var(--d) * 14px + 16px);
 	white-space: nowrap;
@@ -499,7 +500,7 @@
 		color: var(--t2);
 	}
 	.c {
-		margin-left: -6px;
+		margin-left: calc(-1 * var(--nbo-jgap));
 		color: var(--t4);
 	}
 	.p {

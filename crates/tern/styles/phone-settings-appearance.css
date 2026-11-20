@@ -190,10 +190,13 @@ html.tn-phone {
 		position: relative;
 		display: flex;
 		align-items: center;
-		gap: 14px;
+		--ap-x: 12px;
+		--ap-gap: 14px;
+		--ap-sw: 60px;
+		gap: var(--ap-gap);
 		width: 100%;
 		min-height: var(--tp-row-lg);
-		padding: 8px 12px;
+		padding: 8px var(--ap-x);
 		border-radius: 12px;
 		background-color: transparent;
 		color: var(--t1);
@@ -201,7 +204,7 @@ html.tn-phone {
 		&::after {
 			content: '';
 			position: absolute;
-			left: 86px;
+			left: calc(var(--ap-x) + var(--ap-sw) + var(--ap-gap));
 			right: 0;
 			bottom: 0;
 			height: 1px;
@@ -232,7 +235,7 @@ html.tn-phone {
 		flex: none;
 		flex-direction: column;
 		justify-content: space-between;
-		width: 60px;
+		width: var(--ap-sw);
 		height: 40px;
 		padding: 6px 7px;
 		border-radius: 8px;

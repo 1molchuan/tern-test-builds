@@ -113,18 +113,19 @@ html.tn-phone {
 		display: flex;
 		flex: 1 1 auto;
 		min-width: 0;
+		--rw-inset: 3px;
 		height: var(--tp-ctl);
-		padding: 3px;
+		padding: var(--rw-inset);
 		border-radius: 999px;
 		background: var(--l1);
 	}
 	/* the thumb under the choice slides between the halves */
 	.sf-rw-thumb {
 		position: absolute;
-		top: 3px;
-		bottom: 3px;
-		left: 3px;
-		width: calc(50% - 3px);
+		top: var(--rw-inset);
+		bottom: var(--rw-inset);
+		left: var(--rw-inset);
+		width: calc(50% - var(--rw-inset));
 		border-radius: 999px;
 		background: rgb(from var(--accent) r g b/14%);
 		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/40%);

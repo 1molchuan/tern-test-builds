@@ -687,7 +687,7 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Nodes {
 			<span ref=host class="wgc-cwd-host"/>
 			<div class="wgc-tools">
 				<button class="wgc-act wgc-cwd-copy" title="Copy path" aria-label="Copy path"
-					on:click={|app: &mut Tern, ev| copy_path(app, ev)}><i:copy/><i:check/></button>
+					on:click={|app: &mut Tern, ev| copy_path(app, ev)}><i:copy class="wgc-ic-copy"/><i:check class="wgc-ic-done"/></button>
 			</div>
 		</div>
 	);

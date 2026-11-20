@@ -135,14 +135,12 @@
 		border-radius: 999px;
 	}
 }
-.ed-play .ico:last-child {
+.ed-play .ico.ed-resume {
 	display: none;
 }
 .ed-img.paused .ed-play .ico {
-	&:first-child {
-		display: none;
-	}
-	&:last-child {
+	display: none;
+	&.ed-resume {
 		display: block;
 	}
 }

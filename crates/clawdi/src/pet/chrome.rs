@@ -91,6 +91,7 @@ impl Chrome {
 		let dots = [0, 1, 2].map(|_| div(ui, thinking, "tdot"));
 		let openai = segment(ui, thinking, OPENAI_LOGO);
 		let anthropic = segment(ui, thinking, ANTHROPIC_LOGO);
+		ui.add_class(anthropic.logo, "anthropic");
 		let badge_canvas = div(ui, root, "canvas overlay");
 		let hits = [0, 1, 2].map(|_| div(ui, root, "hit stowed"));
 		Self {

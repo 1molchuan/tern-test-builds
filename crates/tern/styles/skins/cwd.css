@@ -3,8 +3,9 @@
 
    .wg-cwd-ico     the place's icon (folder, home, worktree, scratch, server)
    .wg-cwd-host    the machine, a small tag, for a pane on another one
-   .wg-cwd-p       the words: .wg-cwd-dim parents (.wg-cwd-gap: `…/` where
-                   the middle folds) and a strong .wg-cwd-leaf; or, in a
+   .wg-cwd-p       the words: .wg-cwd-dim parents (.wg-cwd-head: the first,
+                   .wg-cwd-gap: `…/` where the middle folds) and a strong
+                   .wg-cwd-leaf; or, in a
                    checkout (repo), .wg-cwd-repo › .wg-cwd-in
    `.off` parts aren't needed by this folder: each style keeps one shape. */
 
@@ -82,7 +83,7 @@
 	}
 
 	/* the path alone, no icon: the root's mark leads */
-	&[data-style='path'] .wg-cwd-dim:first-child {
+	&[data-style='path'] .wg-cwd-head {
 		color: var(--t3);
 	}
 

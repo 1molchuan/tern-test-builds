@@ -72,7 +72,7 @@ html.lay-studio {
 	min-width: 0;
 	display: flex;
 	align-items: center;
-	gap: 2px;
+	gap: var(--tb-gap);
 }
 /* tabs that overflow the strip scroll in place (a wheel or a trackpad
    either way, a touch pan; tabbar.rs sideways), the edges tabs hide past
@@ -117,8 +117,9 @@ html.lay-studio {
    float's pill sets its own. They answer the pointer as the kit's icon
    buttons do (base.css), and a press tints as well as dips; a button whose
    surface shows (.on, .open, aria-pressed) keeps its tint under the
-   pointer */
+   pointer. --tb-gap: the room between two of the strip's parts */
 #tabbar {
+	--tb-gap: 2px;
 	--tb-btn: 28px;
 	--tb-btn-r: 8px;
 }
@@ -324,7 +325,7 @@ html:is(.lay-tiles, .lay-float):not(.tn-update, .tn-cloud) #tabbar .tb-in > .tn-
 		gap: 1px;
 		height: var(--tb-btn);
 		max-width: 0;
-		margin-left: -2px;
+		margin-left: calc(-1 * var(--tb-gap));
 		padding: 0;
 		overflow: hidden;
 		opacity: 0;
@@ -611,9 +612,10 @@ html.lay-studio {
    tab) and + keep that distance from the first and the last tab */
 html.tabs-h:is(.lay-float, .lay-tiles) #tabbar {
 	.tn-session-tab {
-		margin-right: 13px;
+		--st-off: 13px;
+		margin-right: var(--st-off);
 		&::after {
-			right: -8px;
+			right: calc((var(--st-off) + var(--tb-gap) + 1px) / -2);
 		}
 	}
 	.tb-add {

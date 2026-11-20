@@ -119,7 +119,7 @@ impl Panel {
 						on:click={|dt: &mut Front, _| {
 							let on = !dt.model().animations.paused;
 							send(dt, Request::PauseAll(on));
-						}}><i:pause/><i:play/></button>
+						}}><i:pause class="pause"/><i:play class="play"/></button>
 					<span class="dt-sep" aria-hidden="true"/>
 					<span class="an-speed-label">"Speed"</span>
 				</div>
@@ -131,7 +131,7 @@ impl Panel {
 						<div class="an-who">
 							<button ref=play class="dt-tool sm an-play" title="Pause group"
 								aria-label="Pause group"
-								on:click={|dt: &mut Front, _| toggle_group(dt)}><i:pause/><i:play/></button>
+								on:click={|dt: &mut Front, _| toggle_group(dt)}><i:pause class="pause"/><i:play class="play"/></button>
 							<button class="dt-tool sm" title="Replay group" aria-label="Replay group"
 								on:click={|dt: &mut Front, _| {
 									let selected = dt.model().animations.selected;

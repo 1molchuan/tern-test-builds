@@ -441,7 +441,8 @@ body > .pop.closing {
 /* a row answers like a button (the tint lands with the pointer and eases out behind it) but never dips: a press deepens
    the tint on the pointerdown frame. transform stays in the list for the icon-sized skins that do dip (a tab strip, a rail) */
 .nav-row {
-	height: 32px;
+	--nav-row-h: 32px;
+	height: var(--nav-row-h);
 	width: 100%;
 	flex: none;
 	display: flex;
@@ -569,12 +570,12 @@ body > .pop.closing {
 		transform: translateX(-8px);
 	}
 	45% {
-		height: 32px;
+		height: var(--nav-row-h);
 		opacity: 0;
 		transform: translateX(-8px);
 	}
 	100% {
-		height: 32px;
+		height: var(--nav-row-h);
 		opacity: 1;
 		transform: none;
 	}

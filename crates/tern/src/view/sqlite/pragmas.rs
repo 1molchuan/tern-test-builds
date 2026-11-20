@@ -489,7 +489,7 @@ fn mount_row(ui: &mut Ui<Tern>, list: NodeId, p: &'static Pragma, id: u64) -> Ro
 	let r = ui!(ui, list =>
 		<div class="sq-pr-row">
 			<div class="sq-pr-l">
-				<div class="sq-pr-lt"><span class="sq-pr-dot"/><span>{p.label}</span><span class="sq-pr-n mono">{p.name}</span></div>
+				<div class="sq-pr-lt"><span class="sq-pr-dot"/><span class="sq-pr-label">{p.label}</span><span class="sq-pr-n mono">{p.name}</span></div>
 				<div class="sq-pr-help">{p.help}</div>
 			</div>
 			<div ref=ctl class="sq-pr-c"/>

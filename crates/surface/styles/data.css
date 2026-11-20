@@ -626,6 +626,8 @@
 
 /* ---------- tree: rows at the surface line height, 14px per level, guides, turning chevrons */
 .sf-tree {
+	--sf-tree-step: 14px;
+	--sf-tree-tw: 16px;
 	display: flex;
 	flex-direction: column;
 	min-width: 0;
@@ -644,7 +646,7 @@
 	gap: 6px;
 	height: calc(var(--sf-lh) + 6px);
 	min-width: 0;
-	padding: 0 6px 0 calc(var(--d) * 14px);
+	padding: 0 6px 0 calc(var(--d) * var(--sf-tree-step));
 	border-radius: 5px;
 	white-space: nowrap;
 }
@@ -655,8 +657,8 @@
 	flex: none;
 	display: grid;
 	place-items: center;
-	width: 16px;
-	height: 16px;
+	width: var(--sf-tree-tw);
+	height: var(--sf-tree-tw);
 	padding: 0;
 	border: 0;
 	border-radius: 4px;
@@ -724,9 +726,13 @@
 	position: absolute;
 	top: 0;
 	bottom: 0;
-	left: 8px;
-	width: calc(var(--d) * 14px);
-	background: repeating-linear-gradient(90deg, var(--l2) 0 1px, transparent 1px 14px);
+	left: calc(var(--sf-tree-tw) / 2);
+	width: calc(var(--d) * var(--sf-tree-step));
+	background: repeating-linear-gradient(
+		90deg,
+		var(--l2) 0 1px,
+		transparent 1px var(--sf-tree-step)
+	);
 	pointer-events: none;
 }
 
@@ -749,7 +755,7 @@
 	position: absolute;
 	top: 0;
 	bottom: 0;
-	left: calc(8px + var(--d) * 14px);
+	left: calc(var(--sf-tree-tw) / 2 + var(--d) * var(--sf-tree-step));
 	width: 1px;
 	background: var(--l2);
 	pointer-events: none;

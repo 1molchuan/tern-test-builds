@@ -1090,7 +1090,9 @@
 	box-sizing: border-box;
 	width: 420px;
 	max-width: calc(100% - 16px);
-	padding: 10px 12px;
+	--hc-y: 10px;
+	--hc-x: 12px;
+	padding: var(--hc-y) var(--hc-x);
 	overflow: hidden;
 	border-radius: 10px;
 	/* the popovers' material (.sf-ov-card above): the host's popover glass where it names one */

@@ -7,10 +7,11 @@
    folds, the prompt stepper) are termview's (`.tv.touch`, termview.css). */
 
 html.tn-phone {
+	--sf-block-bar-h: 36px;
 	.sf-block-bar {
 		top: 0;
 		gap: 2px;
-		height: 36px;
+		height: var(--sf-block-bar-h);
 		margin: 0;
 		padding: 0 2px 0 3px;
 		border-radius: 999px;
@@ -21,7 +22,7 @@ html.tn-phone {
 		pointer-events: auto;
 	}
 	.sf-block-bar + .sf-block-body {
-		margin-top: -36px;
+		margin-top: calc(-1 * var(--sf-block-bar-h));
 	}
 	.sf-block-lens {
 		display: none;
@@ -29,6 +30,7 @@ html.tn-phone {
 
 	/* Native | Raw: two equal segments, the thumb slides between them */
 	.sf-block-seg {
+		--sf-block-opt-w: 62px;
 		position: relative;
 		gap: 0;
 		height: 30px;
@@ -40,7 +42,7 @@ html.tn-phone {
 			position: absolute;
 			left: 2px;
 			top: 2px;
-			width: 62px;
+			width: var(--sf-block-opt-w);
 			height: 26px;
 			border-radius: 999px;
 			background: rgb(from var(--accent) r g b/18%);
@@ -48,7 +50,7 @@ html.tn-phone {
 			transition: transform 0.6s spring(400ms, 0.15);
 		}
 		&[data-on='raw']::before {
-			transform: translateX(62px);
+			transform: translateX(100%);
 		}
 	}
 	.sf-block-opt {
@@ -57,7 +59,7 @@ html.tn-phone {
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		width: 62px;
+		width: var(--sf-block-opt-w);
 		height: 44px;
 		margin: -9px 0;
 		padding: 0;

@@ -247,6 +247,9 @@ html.tn-phone {
 			font: 13px/1.6 var(--code-font, var(--tv-font, var(--mono)));
 			color: var(--t1);
 			user-select: text;
+			/* the line numbers' column and its gap to the text: folds and kept-side labels start where the text does */
+			--ed-mg-no: 40px;
+			--ed-mg-gap: 12px;
 		}
 		/* the file's lines and each side's code thicken with the terminal's
 		   Thicken text (file.css does the compare sides); labels and cards
@@ -259,8 +262,8 @@ html.tn-phone {
 		}
 		.ed-mg-no {
 			flex: none;
-			width: 40px;
-			padding-right: 12px;
+			width: var(--ed-mg-no);
+			padding-right: var(--ed-mg-gap);
 			text-align: right;
 			font-variant-numeric: tabular-nums;
 			color: var(--t4);
@@ -272,7 +275,7 @@ html.tn-phone {
 			word-break: break-all;
 		}
 		.ed-mg-fold {
-			padding: 4px 0 4px 52px;
+			padding: 4px 0 4px calc(var(--ed-mg-no) + var(--ed-mg-gap));
 			font: italic 12px/18px var(--sans);
 			color: var(--t4);
 		}
@@ -283,7 +286,7 @@ html.tn-phone {
 			box-shadow: inset 2px 0 0 var(--ok);
 		}
 		.ed-mg-res-t {
-			padding: 3px 12px 0 52px;
+			padding: 3px 12px 0 calc(var(--ed-mg-no) + var(--ed-mg-gap));
 			font: 12px/18px var(--sans);
 			color: var(--ok);
 			user-select: none;

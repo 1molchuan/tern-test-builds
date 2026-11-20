@@ -254,14 +254,18 @@
 
 	/* ---------- recent commits */
 	.wgc-git-list {
+		/* a commit's lead columns, the dot and the sha, and the gap after each */
+		--wgc-git-dot: 6px;
+		--wgc-git-sha: 50px;
+		--wgc-git-gap: 8px;
 		display: flex;
 		flex-direction: column;
 	}
 	.wgc-git-commit {
 		display: grid;
-		grid-template-columns: 6px 50px minmax(0, 1fr) auto;
+		grid-template-columns: var(--wgc-git-dot) var(--wgc-git-sha) minmax(0, 1fr) auto;
 		align-items: center;
-		column-gap: 8px;
+		column-gap: var(--wgc-git-gap);
 		height: 22px;
 		&.head {
 			.wgc-git-subj {
@@ -289,8 +293,8 @@
 	}
 	.wgc-git-dot {
 		box-sizing: border-box;
-		width: 6px;
-		height: 6px;
+		width: var(--wgc-git-dot);
+		height: var(--wgc-git-dot);
 		border: 1.5px solid var(--l4);
 		border-radius: 999px;
 	}
@@ -310,7 +314,7 @@
 		color: var(--t4);
 	}
 	.wgc-git-by {
-		margin: -4px 0 3px 72px;
+		margin: -4px 0 3px calc(var(--wgc-git-dot) + var(--wgc-git-sha) + 2 * var(--wgc-git-gap));
 		overflow: hidden;
 		white-space: nowrap;
 		text-overflow: ellipsis;

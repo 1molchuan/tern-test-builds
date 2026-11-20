@@ -487,6 +487,9 @@ impl Grid {
 		ui.set_attr(root, "tabindex", 0);
 		ui.set_attr(root, "aria-multiselectable", "true");
 		let scroller = el(ui, Tag::Div, "gr-scroll", root);
+		ui.style(scroller)
+			.var("--gr-head-h", format!("{HEADER_HEIGHT}px").as_str())
+			.var("--gr-extra-h", format!("{EXTRA_HEIGHT}px").as_str());
 		let body = el(ui, Tag::Div, "gr-body", scroller);
 		let head = el(ui, Tag::Div, "gr-head", body);
 		ui.set_attr(head, "role", "row");

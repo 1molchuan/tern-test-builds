@@ -676,7 +676,8 @@ fn slide(ui: &mut Ui<Tern>, page: NodeId, share: f32) {
 	);
 }
 
-/// Measures the open sheet's detents in the window as it is.
+/// Measures the open sheet's detents in the window as it is, and tells the
+/// sheets Medium's height (`--ps-mid` on the root, px).
 fn measure(app: &mut Tern) {
 	let Some(o) = app.phone_sheet.open.as_mut() else {
 		return;
@@ -684,6 +685,10 @@ fn measure(app: &mut Tern) {
 	let vh = app.ui.viewport.h;
 	let h = app.ui.rect(o.root).h;
 	o.geom = Geom::of(vh, h, o.medium);
+	let html = app.ui.root();
+	app.ui
+		.style(html)
+		.var("--ps-mid", format!("{}px", (vh * MEDIUM).max(MEDIUM_MIN)).as_str());
 }
 
 /// Puts the sheet (`nodes`: it, its foot and the scrim) at offset `at`.

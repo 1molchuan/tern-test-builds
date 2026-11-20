@@ -22,7 +22,8 @@
 }
 .tree-row {
 	position: relative;
-	height: 24px;
+	--tree-row-h: 24px;
+	height: var(--tree-row-h);
 	width: 100%;
 	flex: none;
 	display: flex;
@@ -180,7 +181,8 @@
 
 /* docked pane: the tree as a flush pane inside #panel */
 .tree-pane {
-	width: 232px;
+	--tree-pane-w: 232px;
+	width: var(--tree-pane-w);
 	flex: none;
 	display: flex;
 	flex-direction: column;
@@ -232,5 +234,5 @@ html.side-docked {
 	}
 }
 html.side-collapsed .tree-pane {
-	margin-left: -232px;
+	margin-left: calc(-1 * var(--tree-pane-w));
 }

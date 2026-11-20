@@ -306,10 +306,12 @@ html.tn-phone {
 		gap: 8px;
 		height: 56px;
 		padding: 0 6px;
+		--pr-pmore: 44px;
 	}
+	/* as wide as ⋯ at the other end: the title stays centred */
 	.pr-phs {
 		flex: none;
-		width: 44px;
+		width: var(--pr-pmore);
 	}
 	.pr-pt {
 		flex: 1;
@@ -333,8 +335,8 @@ html.tn-phone {
 	}
 	.pr-pmore {
 		flex: none;
-		width: 44px;
-		height: 44px;
+		width: var(--pr-pmore);
+		height: var(--pr-pmore);
 		display: flex;
 		align-items: center;
 		justify-content: center;

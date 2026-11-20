@@ -2432,7 +2432,7 @@
    (tern prefs.css): it leaves through the edge facing the new choice while the new one's enters
    from the edge facing the old, on one spring, so across neighbours it is one fill whose two ends
    move. A plate waits collapsed against the edge nearer the chosen segment: the left by default,
-   the right for the segments before it (the :has() ladder) */
+   the right for the segments before it */
 .sf-chat-reader .sf-prefs .pf-seg {
 	position: relative;
 	z-index: 0;
@@ -2487,13 +2487,7 @@
 		clip-path 0.4s spring(0.4s, 0.15),
 		opacity 0s;
 }
-.sf-chat-reader .sf-prefs .pf-seg:has(> button.on:nth-child(2)) > button:nth-child(-n + 1)::before,
-.sf-chat-reader .sf-prefs .pf-seg:has(> button.on:nth-child(3)) > button:nth-child(-n + 2)::before,
-.sf-chat-reader .sf-prefs .pf-seg:has(> button.on:nth-child(4)) > button:nth-child(-n + 3)::before,
-.sf-chat-reader .sf-prefs .pf-seg:has(> button.on:nth-child(5)) > button:nth-child(-n + 4)::before,
-.sf-chat-reader .sf-prefs .pf-seg:has(> button.on:nth-child(6)) > button:nth-child(-n + 5)::before,
-.sf-chat-reader .sf-prefs .pf-seg:has(> button.on:nth-child(7)) > button:nth-child(-n + 6)::before,
-.sf-chat-reader .sf-prefs .pf-seg:has(> button.on:nth-child(8)) > button:nth-child(-n + 7)::before {
+.sf-chat-reader .sf-prefs .pf-seg > button:has(~ button.on)::before {
 	transform: translateX(100%);
 	clip-path: inset(0 100% 0 0);
 }
@@ -2734,5 +2728,5 @@
 
 /* ---------- a chain of thoughts (omp-transcript.css): a follower's message closes the main gap */
 .sf-chat-reader.sf-main > .sf-thought-tail {
-	margin-top: -20px;
+	margin-top: calc(-1 * var(--rd-gap));
 }

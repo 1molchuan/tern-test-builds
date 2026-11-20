@@ -444,7 +444,7 @@
 	align-items: center;
 	gap: 4px;
 	max-width: 460px;
-	padding: 4px 4px 4px 10px;
+	padding: 4px;
 	border-radius: 10px;
 	.btn.sm {
 		height: 24px;
@@ -454,6 +454,7 @@
 .mde-card-url {
 	flex: 1 1 auto;
 	min-width: 0;
+	padding-left: 6px;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -464,7 +465,6 @@
 	flex: 1;
 	min-width: 280px;
 	height: 26px;
-	margin-left: -6px;
 	padding: 0 8px;
 	border-radius: 7px;
 	font: 12px var(--mono);

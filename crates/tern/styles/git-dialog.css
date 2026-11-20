@@ -417,18 +417,11 @@
 		background: rgb(from var(--accent) r g b/10%);
 		color: var(--t1);
 	}
+	/* a folder's chevron, the row's only icon of its own (the lead icon is the completion's, above) */
 	> .ico {
-		width: 14px;
-		height: 14px;
-		flex: none;
-		color: var(--t3);
-	}
-	&.repo > .ico:first-child {
-		color: var(--ok);
-	}
-	&.dir > .ico:last-child {
 		width: 11px;
 		height: 11px;
+		flex: none;
 		color: var(--t4);
 	}
 	.nm {

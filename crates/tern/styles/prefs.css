@@ -275,7 +275,8 @@
 	}
 	&:not(.wide) {
 		.pf-nav {
-			padding: 8px 16px 0;
+			--pf-margin: 16px;
+			padding: 8px var(--pf-margin) 0;
 		}
 		/* the bare ×: its glyph, not its hit box, ends on the margin */
 		.pf-close {
@@ -298,7 +299,7 @@
 			flex-wrap: nowrap;
 			height: 36px;
 			min-height: 0;
-			margin: 0 -16px;
+			margin: 0 calc(-1 * var(--pf-margin));
 			padding: 0 10px;
 			overflow-x: auto;
 			overflow-y: hidden;
@@ -405,7 +406,7 @@
 	/* segmented: the chosen segment's plate (::before) leaves through the edge facing the new choice while the
 	   new one's enters from the edge facing the old, on one spring, so across neighbours it is one thumb whose
 	   two ends travel; the labels change on the same spring. A plate waits collapsed against the edge nearer
-	   the chosen segment: the left by default, the right for the segments before it (the :has() ladder) */
+	   the chosen segment: the left by default, the right for the segments before it */
 	.pf-seg {
 		position: relative;
 		z-index: 0;
@@ -468,13 +469,7 @@
 					0 0 0 4px rgb(from var(--accent) r g b/18%);
 			}
 		}
-		&:has(> button.on:nth-child(2)) > button:nth-child(-n + 1)::before,
-		&:has(> button.on:nth-child(3)) > button:nth-child(-n + 2)::before,
-		&:has(> button.on:nth-child(4)) > button:nth-child(-n + 3)::before,
-		&:has(> button.on:nth-child(5)) > button:nth-child(-n + 4)::before,
-		&:has(> button.on:nth-child(6)) > button:nth-child(-n + 5)::before,
-		&:has(> button.on:nth-child(7)) > button:nth-child(-n + 6)::before,
-		&:has(> button.on:nth-child(8)) > button:nth-child(-n + 7)::before {
+		> button:has(~ button.on)::before {
 			transform: translateX(100%);
 			clip-path: inset(0 100% -3px 0);
 		}

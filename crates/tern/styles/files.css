@@ -16,6 +16,13 @@
 	background: var(--panel);
 	box-shadow: inset -1px 0 0 var(--l2);
 	color: var(--t2);
+	/* a row's parts, for what lines up with them (the skeleton, the rename field): its inset, the chevron, the
+	   icon and the gap after each; --ft-lbl is where a top-level row's label starts */
+	--ft-in: 10px;
+	--ft-tw: 10px;
+	--ft-ic: 14px;
+	--ft-gap: 7px;
+	--ft-lbl: calc(var(--ft-in) + var(--ft-tw) + var(--ft-ic) + 2 * var(--ft-gap));
 	&.on {
 		display: flex;
 	}
@@ -99,25 +106,35 @@
 /* the tools overlay the header's right end (.ft-tools): at rest the name keeps all but the Hide button's room (and a
    pressed pin's, .pinned); on hover the rest fade in beside it with opacity alone. The title gives them their room
    and a long name gives way in its middle, keeping its tail (.mid: span.h ends in the ellipsis, span.t stays whole;
-   view/files/mod.rs name_tail): --ft-tl is how far before the title's end the tools start (their 18px lead-in, then
-   the first button); each plugin button (--ft-pb counts them, .ft-plugins) adds its 26px and a 7px gap */
+   view/files/mod.rs name_tail): --ft-tl is how far before the title's end the tools start (their lead-in, then
+   the first button). The sums are of the tools' own sizes: a button and the gap after it (--ft-hs), the overlay's
+   inset from the header's end and its lead-in; --ft-kept counts the buttons shown at rest (Hide, and a pressed
+   pin), --ft-rv those that fade in beside them (pin, new, collapse and More; More alone in a narrow pane) and
+   --ft-pb the plugins' (.ft-plugins) */
 .ft-head {
+	--ft-hb: 26px;
+	--ft-hg: 7px;
+	--ft-hs: calc(var(--ft-hb) + var(--ft-hg));
+	--ft-he: 6px;
+	--ft-hl: 18px;
+	--ft-kept: 1;
+	--ft-rv: 4;
+	--ft-tl: calc(var(--ft-hl) - var(--ft-hg) + (var(--ft-rv) + var(--ft-pb, 0)) * var(--ft-hs));
 	position: relative;
 	height: 40px;
 	flex: none;
 	display: flex;
 	align-items: center;
-	gap: 7px;
-	padding: 0 39px 0 12px;
+	gap: var(--ft-hg);
+	padding: 0 calc(var(--ft-he) + var(--ft-kept) * var(--ft-hs)) 0 12px;
 	box-shadow: inset 0 -1px 0 var(--l1);
 	min-width: 0;
-	--ft-tl: calc(143px + var(--ft-pb, 0) * 33px);
 	&.pinned {
-		padding-right: 72px;
-		--ft-tl: calc(110px + var(--ft-pb, 0) * 33px);
+		--ft-kept: 2;
+		--ft-rv: 3;
 	}
 	.ft.narrow & {
-		--ft-tl: calc(44px + var(--ft-pb, 0) * 33px);
+		--ft-rv: 1;
 	}
 }
 .ft-gl {
@@ -190,7 +207,7 @@
 	transition: padding-right 0s 0.15s;
 	.ft:hover &,
 	.ft-head:focus-within & {
-		padding-right: calc(var(--ft-tl) - 10px);
+		padding-right: calc(var(--ft-tl) - var(--ft-hl) + 8px);
 		transition: padding-right 0s;
 	}
 }
@@ -199,18 +216,18 @@
 	z-index: 1;
 	top: 0;
 	bottom: 0;
-	right: 6px;
+	right: var(--ft-he);
 	display: flex;
 	align-items: center;
-	gap: 7px;
-	padding-left: 18px;
+	gap: var(--ft-hg);
+	padding-left: var(--ft-hl);
 }
 /* a hidden tool is also scaled to nothing (no hits over the name), once its fade out ends: by `scale`, so the
    press keeps the button's own transform (the kit's .icon-btn). These rules set the whole transition list, so
    they carry the kit's recipe too: the plate there at once, gone over .15s, the press let go over .3s */
 .ft-hb {
-	width: 26px;
-	height: 26px;
+	width: var(--ft-hb);
+	height: var(--ft-hb);
 	flex: none;
 	color: var(--t3);
 	opacity: 0;
@@ -270,7 +287,7 @@
 	display: none;
 	flex: none;
 	align-items: center;
-	gap: 7px;
+	gap: var(--ft-hg);
 	&.on {
 		display: flex;
 	}
@@ -468,7 +485,8 @@
    The hover tint is there at once and leaves over .15s; a press tints deeper (a row never scales) */
 .ft-row {
 	cursor: default;
-	padding-left: 10px;
+	gap: var(--ft-gap);
+	padding-left: var(--ft-in);
 	padding-right: 8px;
 	transition: background-color 0.15s var(--ease);
 	&:hover {
@@ -485,6 +503,7 @@
 	.tw {
 		display: block;
 		visibility: visible;
+		width: var(--ft-tw);
 	}
 	&.leaf .tw {
 		visibility: hidden;
@@ -500,15 +519,15 @@
 	position: relative;
 	display: flex;
 	flex: none;
-	width: 14px;
-	height: 14px;
+	width: var(--ft-ic);
+	height: var(--ft-ic);
 	color: var(--t3);
 	background-repeat: no-repeat;
 	background-position: center;
 	background-size: contain;
 	svg {
-		width: 14px;
-		height: 14px;
+		width: var(--ft-ic);
+		height: var(--ft-ic);
 	}
 	.ft-row.link &::after {
 		content: '';
@@ -528,7 +547,7 @@
 	display: block;
 	color: inherit;
 	height: 100%;
-	line-height: 24px;
+	line-height: var(--tree-row-h);
 	.sep {
 		padding: 0 3px;
 		color: var(--t4);
@@ -861,13 +880,14 @@
 	height: 24px;
 	display: flex;
 	align-items: center;
-	gap: 7px;
-	padding: 0 10px 0 27px;
+	gap: var(--ft-gap);
+	/* past a row's inset and its chevron */
+	padding: 0 10px 0 calc(var(--ft-in) + var(--ft-tw) + var(--ft-gap));
 	opacity: 0;
 	animation: ft-appear 0.2s 0.12s var(--ease) forwards;
 	.sk-ic {
-		width: 14px;
-		height: 14px;
+		width: var(--ft-ic);
+		height: var(--ft-ic);
 		border-radius: 4px;
 		background: var(--l2);
 	}
@@ -956,15 +976,20 @@
 }
 
 /* the inline rename field and the phantom new entry (view/files/ops.rs) */
-/* over the row's label: the row's indent (10 + --d × 14) + chevron (10 + 7) + icon (14 + 7), less the field's padding */
+/* over the row's label at its depth (--d, 14px a level): where the label starts, less the field's padding; its
+   message hangs from the same edge */
+.ft-rename,
+.ft-rename-msg {
+	--ft-rn-pad: 6px;
+	left: calc(var(--ft-lbl) - var(--ft-rn-pad) + var(--d, 0) * 14px);
+}
 .ft-rename {
 	position: absolute;
 	z-index: 5;
-	left: calc(42px + var(--d, 0) * 14px);
 	right: 8px;
 	height: 24px;
 	margin-top: 0;
-	padding: 0 6px;
+	padding: 0 var(--ft-rn-pad);
 	border-radius: 6px;
 	font-size: 12.5px;
 	color: var(--t1);
@@ -973,9 +998,10 @@
 		0 0 0 1px var(--accent),
 		0 0 0 4px rgb(from var(--accent) r g b/18%);
 	outline: none;
+	/* the new entry's field starts at the row's inset and types where a label would */
 	&.phantom {
-		left: calc(10px + var(--d, 0) * 14px);
-		padding-left: 38px;
+		left: calc(var(--ft-in) + var(--d, 0) * 14px);
+		padding-left: calc(var(--ft-lbl) - var(--ft-in));
 		background-color: var(--panel);
 		background-image: none;
 	}
@@ -983,7 +1009,6 @@
 .ft-rename-msg {
 	position: absolute;
 	z-index: 6;
-	left: calc(42px + var(--d, 0) * 14px);
 	right: 8px;
 	margin-top: 2px;
 	padding: 3px 7px;
@@ -1322,7 +1347,7 @@ html.tn-phone .fb {
 		gap: 6px;
 		min-width: 0;
 		height: 36px;
-		padding: 0 10px 0 10px;
+		padding: 0 10px;
 		border-radius: 18px;
 		background-color: rgb(255 255 255 / 4.5%);
 		box-shadow: inset 0 0 0 1px var(--l2);
@@ -1428,6 +1453,11 @@ html.tn-phone .fb {
 		display: none;
 	}
 	.fb-row {
+		/* the row's inset, its icon and the gap after it: the separator and a rename's message start at the name */
+		--fb-in: 16px;
+		--fb-ic: 28px;
+		--fb-gap: 12px;
+		--fb-tx: calc(var(--fb-in) + var(--fb-ic) + var(--fb-gap));
 		position: relative;
 		height: 56px;
 		overflow: hidden;
@@ -1436,7 +1466,7 @@ html.tn-phone .fb {
 		&::after {
 			content: '';
 			position: absolute;
-			left: 56px;
+			left: var(--fb-tx);
 			right: 0;
 			bottom: 0;
 			height: 1px;
@@ -1485,8 +1515,8 @@ html.tn-phone .fb {
 		inset: 0;
 		display: flex;
 		align-items: center;
-		gap: 12px;
-		padding: 0 14px 0 16px;
+		gap: var(--fb-gap);
+		padding: 0 14px 0 var(--fb-in);
 		&.settle {
 			transition: transform 0.45s spring(500ms, 0.15);
 		}
@@ -1518,8 +1548,8 @@ html.tn-phone .fb {
 		flex: none;
 		display: grid;
 		place-items: center;
-		width: 28px;
-		height: 28px;
+		width: var(--fb-ic);
+		height: var(--fb-ic);
 		color: var(--t3);
 		.ico,
 		svg {
@@ -1784,7 +1814,7 @@ html.tn-phone .fb {
 		position: absolute;
 		z-index: 3;
 		top: 100%;
-		left: 56px;
+		left: var(--fb-tx);
 		right: 16px;
 		padding: 6px 0;
 		background: var(--page);

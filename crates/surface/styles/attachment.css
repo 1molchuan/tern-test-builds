@@ -174,11 +174,14 @@
 	&[data-variant='chip'] {
 		display: flex;
 		align-items: center;
-		gap: 10px;
+		--att-pad: 8px;
+		--att-tile: 36px;
+		--att-gap: 10px;
+		gap: var(--att-gap);
 		width: 280px;
 		max-width: 100%;
 		min-height: 52px;
-		padding: 8px 6px 8px 8px;
+		padding: 8px 6px 8px var(--att-pad);
 		border-radius: var(--r-card);
 		background: var(--card);
 		box-shadow:
@@ -190,8 +193,8 @@
 			display: grid;
 			place-items: center;
 			flex: none;
-			width: 36px;
-			height: 36px;
+			width: var(--att-tile);
+			height: var(--att-tile);
 			overflow: hidden;
 			border-radius: var(--r-ctl);
 			background: rgb(from var(--tc) r g b / 11%);
@@ -209,7 +212,7 @@
 			letter-spacing: -0.003em;
 		}
 		.att-bar {
-			left: 54px;
+			left: calc(var(--att-pad) + var(--att-tile) + var(--att-gap));
 			right: 14px;
 			bottom: 6px;
 		}

@@ -233,17 +233,6 @@ html.tn-phone {
 		.tn-ct-meta {
 			font-size: var(--tp-meta);
 		}
-		.tn-ct-sw {
-			width: 51px;
-			height: 31px;
-			.knob {
-				width: 27px;
-				height: 27px;
-			}
-			&.on .knob {
-				left: 22px;
-			}
-		}
 		.tn-ct-last {
 			margin-top: 10px;
 			padding: 8px 10px;
@@ -365,7 +354,7 @@ html.tn-phone {
 			gap: 12px;
 			font-size: var(--tp-text);
 			color: var(--t2);
-			> span:first-child {
+			.pf-db-cl {
 				width: 96px;
 			}
 			.pf-db-color {

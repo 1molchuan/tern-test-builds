@@ -795,6 +795,7 @@ fn touch_row<A: 'static>(
 		let cell = ui.create(Tag::Span);
 		ui.add_class(cell, "ed-hx-b");
 		ui.toggle_class(cell, "z", b == 0);
+		ui.toggle_class(cell, "half", i == ROW / 2);
 		ui.toggle_class(cell, "sel", tinted && !picked);
 		ui.toggle_class(cell, "on", picked);
 		buf.clear();

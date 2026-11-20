@@ -131,8 +131,9 @@ mod tests {
 	use crate::{SHEETS, sheets::BASE};
 
 	/// Custom properties kit's widgets set inline (`ui.style(el).var(..)`):
-	/// a segmented control's segment count, a tree node's depth.
-	const INLINE: &[&str] = &["--n", "--d"];
+	/// a segmented control's segment count, a tree node's depth, a grid's
+	/// header and filter row heights.
+	const INLINE: &[&str] = &["--n", "--d", "--gr-head-h", "--gr-extra-h"];
 
 	/// The custom properties `text` reads through `var()` without a
 	/// fallback.

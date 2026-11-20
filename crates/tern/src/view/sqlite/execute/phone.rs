@@ -190,6 +190,7 @@ pub fn mount(ui: &mut Ui<Tern>, root: NodeId, frame: NodeId, id: u64) -> Phone {
 			<div ref=body class="sqq-res-body"/>
 		</section>
 	);
+	ui.style(s.root).var("--sqq-peek", &format!("{PEEK}px"));
 	for b in [s.export, s.close] {
 		ui.on(b, EventKind::PointerDown, |_app: &mut Tern, ev| ev.stop());
 	}

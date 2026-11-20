@@ -216,8 +216,10 @@ html.lay-studio {
    place (directory unless the caption says it, git part: place.css), split
    buttons */
 html.lay-studio {
+	/* the head's height, and the find bar's step under it; the variants below set it */
+	--tn-head-h: 30px;
 	.tn-head {
-		height: 30px;
+		height: var(--tn-head-h);
 		gap: 7px;
 		padding: 0 5px 0 10px;
 		box-shadow: none;
@@ -261,7 +263,7 @@ html.lay-studio {
 		}
 	}
 	.tn-find.below-head {
-		margin-top: 30px;
+		margin-top: var(--tn-head-h);
 	}
 	&.tn-themed .tn-head {
 		transition:
@@ -368,6 +370,9 @@ html.lay-studio.dense-islands {
 /* ---------- vertical: session groups down the left under the lights; the
    titlebar shrinks to the sidebar's width (session button, `+`) */
 html.lay-studio.tabs-v {
+	/* the head is level with the titlebar row beside it (#tabbar over the column): --tn-bar, over the head's zoom
+     (view/zoom.rs); the find bar under it and pip.css's --pip-head-* alike. Islands' head is the card's own 32px */
+	--tn-head-h: calc(var(--tn-bar) / var(--tn-zoom, 1));
 	#tabbar {
 		right: auto;
 		width: var(--vt-w);
@@ -389,24 +394,11 @@ html.lay-studio.tabs-v {
 		top: 0;
 		left: calc(var(--vt-room) * var(--tn-zoom, 1));
 	}
-	/* the head is level with the titlebar row beside it (#tabbar over the column): --tn-bar, over the head's zoom
-     (view/zoom.rs); the find bar under it and pip.css's --pip-head-* alike. Islands' head is the card's own 32px */
-	.tn-head {
-		height: calc(var(--tn-bar) / var(--tn-zoom, 1));
-	}
-	.tn-find.below-head {
-		margin-top: calc(var(--tn-bar) / var(--tn-zoom, 1));
-	}
 	&.dense-islands {
+		--tn-head-h: 32px;
 		.tn-stage {
 			top: var(--tn-island-gap);
 			left: calc(var(--vt-room) * var(--tn-zoom, 1) - var(--tn-island-gap));
-		}
-		.tn-head {
-			height: 32px;
-		}
-		.tn-find.below-head {
-			margin-top: 32px;
 		}
 	}
 	/* auto-hidden (tabs.css): the column takes its head along, so the panes
@@ -415,29 +407,20 @@ html.lay-studio.tabs-v {
      tabs.css), which take that row's trailing end */
 	&.tabs-auto,
 	&.csd {
+		--tn-head-h: 30px;
 		.tn-stage {
 			top: var(--tn-bar);
 			--pip-head-top: 30px;
 			--pip-head-min: 0px;
 		}
-		.tn-head,
 		.ft-head {
-			height: 30px;
-		}
-		.tn-find.below-head {
-			margin-top: 30px;
+			height: var(--tn-head-h);
 		}
 		&.dense-islands {
 			.tn-stage {
 				top: calc(var(--tn-bar) - var(--tn-island-gap));
 				--pip-head-top: 30px;
 				--pip-head-min: 0px;
-			}
-			.tn-head {
-				height: 30px;
-			}
-			.tn-find.below-head {
-				margin-top: 30px;
 			}
 		}
 	}

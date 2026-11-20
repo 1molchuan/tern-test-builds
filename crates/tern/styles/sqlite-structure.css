@@ -129,7 +129,7 @@
 		color: var(--t1);
 	}
 	&.nested {
-		padding-left: 30px;
+		padding-left: calc(12px + var(--sq-st-nest));
 	}
 }
 
@@ -151,10 +151,10 @@
 		}
 	}
 	&.obj.nested .sq-st-c.name {
-		padding-left: 18px;
+		padding-left: var(--sq-st-nest);
 	}
 	&.field.nested .sq-st-c.name {
-		padding-left: 63px;
+		padding-left: calc(var(--sq-st-field) + var(--sq-st-nest));
 	}
 }
 
@@ -376,7 +376,7 @@
 		background: var(--accent);
 	}
 }
-.sq-pr-row.changed .sq-pr-lt > span:nth-child(2) {
+.sq-pr-row.changed .sq-pr-label {
 	color: var(--accent-ink);
 }
 .sq-pr-c {

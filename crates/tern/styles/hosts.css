@@ -871,7 +871,7 @@ html.lay-rail.tabs-h .tn-peers {
 			color: var(--ok);
 			background: rgb(from var(--ok) r g b/14%);
 			box-shadow: none;
-			.ico:first-child {
+			.ico.ok {
 				display: block;
 			}
 		}
@@ -905,7 +905,7 @@ html.lay-rail.tabs-h .tn-peers {
 			color: #fff;
 			background: var(--bad-fill);
 			box-shadow: none;
-			.ico:last-child {
+			.ico.no {
 				display: block;
 			}
 		}

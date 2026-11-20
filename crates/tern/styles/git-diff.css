@@ -197,7 +197,7 @@
 			}
 		}
 		/* unified | split: the two halves of one track, the chosen half on the thumb's raised face */
-		.icon-btn[aria-pressed]:nth-child(-n + 2) {
+		.icon-btn:is(.kd-lay-u, .kd-lay-s) {
 			position: relative;
 			z-index: 0;
 			width: 26px;
@@ -226,7 +226,7 @@
 				}
 			}
 		}
-		.icon-btn[aria-pressed]:nth-child(1) {
+		.icon-btn.kd-lay-u {
 			padding-left: 2px;
 			border-radius: 7px 0 0 7px;
 			box-shadow:
@@ -237,7 +237,7 @@
 				right: 0;
 			}
 		}
-		.icon-btn[aria-pressed]:nth-child(2) {
+		.icon-btn.kd-lay-s {
 			padding-right: 2px;
 			border-radius: 0 7px 7px 0;
 			box-shadow:
@@ -248,7 +248,7 @@
 				left: 0;
 			}
 		}
-		.icon-btn[aria-pressed]:nth-child(-n + 2):focus-visible {
+		.icon-btn:is(.kd-lay-u, .kd-lay-s):focus-visible {
 			z-index: 1;
 			box-shadow:
 				0 0 0 1px var(--accent),
@@ -533,10 +533,6 @@
 	   (--kd-fs), so no cell width */
 	.kd-r :is(.kd-g, .kd-pm, .kd-c) {
 		-stencil-font-thicken: var(--tv-thicken, none);
-	}
-	.kd-r.u .kd-g.n,
-	.kd-r .kd-g.n {
-		margin-left: 0;
 	}
 }
 
@@ -1005,7 +1001,7 @@
 	}
 }
 
-/* ---------- history list (rows 48px: diff/history.rs ROW_H) */
+/* ---------- history list (the row stride is --kd-hrow: diff/history.rs ROW_H) */
 .gb-surface {
 	.kd-hist {
 		display: none;
@@ -1054,7 +1050,7 @@
 		padding: 4px 0;
 	}
 	.kd-hs {
-		height: 48px;
+		height: var(--kd-hrow);
 		padding: 2px 6px;
 	}
 	.kd-hr {

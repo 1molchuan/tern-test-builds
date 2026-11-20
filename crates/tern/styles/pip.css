@@ -8,11 +8,13 @@
    starts below: its px at the font size's zoom, at least --pip-head-min window
    px, as studio.css sizes it: vertical tabs' head is the zoomed titlebar,
    --tn-bar, layouts.css). The strip follows the font size with the
-   header it is (stage.css); pip.rs scales its STRIP and the browser bar alike. */
+   header it is (stage.css); pip.rs scales its STRIP and the browser bar alike.
+   --pip-strip is the strip's height, for the find bar under it. */
 
 .tn-stage {
 	--pip-inset: 12px;
 	--pip-r: 12px;
+	--pip-strip: 24px;
 	--pip-head-top: 30px;
 	html.lay-studio.tabs-v & {
 		--pip-head-top: 38px;
@@ -153,8 +155,8 @@ html.dense-islands .tn-stage .tn-pane.pip::before {
 html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 	display: flex;
 	flex: none;
-	height: 24px;
-	gap: 6px;
+	height: var(--pip-strip);
+	gap: var(--hp-gap);
 	padding: 0 3px 0 9px;
 	font-size: 11.5px;
 	color: var(--t3);
@@ -163,9 +165,10 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 	background: none;
 	border-radius: 0;
 	transition: opacity 0.3s var(--ease);
-	/* the buttons' hover plate (layouts.css) travels this strip's pitch: 20px buttons, 6px apart */
+	/* the buttons' hover plate (layouts.css) travels this strip's pitch: a button and the gap to the next */
+	--pip-hb: 20px;
 	--hp-gap: 6px;
-	--hp-d: 26px;
+	--hp-d: calc(var(--pip-hb) + var(--hp-gap));
 }
 .tn-stage .tn-pane {
 	&.pip {
@@ -193,8 +196,8 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 			display: none;
 		}
 		.tn-hb {
-			width: 20px;
-			height: 20px;
+			width: var(--pip-hb);
+			height: var(--pip-hb);
 			border-radius: 6px;
 			.ico {
 				width: 12px;
@@ -486,7 +489,7 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 }
 /* The find bar on a PiP sits under its strip. */
 .tn-find.below-strip {
-	margin-top: 24px;
+	margin-top: var(--pip-strip);
 }
 /* a tab's Deck icon carries a small floating card while PiPs float over it */
 .tn-dk .tn-dk-pip {
@@ -525,7 +528,7 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 /* a browser PiP's page keeps its layout size (the size it had as a split,
    --pip-nw × --pip-nh) and is scaled to the card: no reflow, no reload;
    expanded, pip.rs sets the card's room as that size at scale 1. It
-   sits 1px inside the card's sides and bottom (pip.rs EDGE) so the rim
+   sits a hairline inside the card's sides and bottom (--pip-edge: pip.rs EDGE) so the rim
    frames it, its bottom corners rounded like the card's (--pip-pr, in the
    page's own px) */
 .tn-stage .tn-pane {
@@ -533,7 +536,7 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 		flex: none;
 		width: var(--pip-nw);
 		height: var(--pip-nh);
-		margin: 0 1px;
+		margin: 0 var(--pip-edge);
 		transform: scale(var(--pip-s));
 		transform-origin: 0 0;
 		border-radius: 0 0 var(--pip-pr) var(--pip-pr);

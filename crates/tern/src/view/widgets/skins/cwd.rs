@@ -117,7 +117,7 @@ fn crumbs(path: &str, keep: usize) -> El {
 		(dir.to_owned(), String::new(), false)
 	};
 	El::span("wg-cwd-p").kids([
-		El::span("wg-cwd-dim").text(head),
+		El::span("wg-cwd-dim wg-cwd-head").text(head),
 		El::span("wg-cwd-dim wg-cwd-gap")
 			.class_if("off", !folded)
 			.text("…/"),

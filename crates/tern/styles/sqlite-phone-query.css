@@ -16,7 +16,7 @@ html.tn-phone {
 	/* A page header: title, mono line, at most two trailing icons. */
 	.sqq-head {
 		display: grid;
-		grid-template-columns: 44px 1fr 88px;
+		grid-template-columns: var(--tp-ctl) 1fr calc(2 * var(--tp-ctl));
 		align-items: center;
 		min-height: 52px;
 		padding: 0 8px;
@@ -220,7 +220,7 @@ html.tn-phone {
 		box-shadow: 0 -8px 30px rgba(0,0,0,.35);
 		transition: transform 500ms spring(500ms, 0);
 		&.medium { transform: translateY(0); }
-		&.peek { transform: translateY(calc(100% - 56px - var(--bp-clear))); }
+		&.peek { transform: translateY(calc(100% - var(--sqq-peek) - var(--bp-clear))); }
 		&.peek .sqq-res-body { opacity: 0; }
 		/* Clear of the home indicator's strip under the page, shadow and all. */
 		&.down { transform: translateY(calc(100% + 96px)); }
@@ -233,7 +233,7 @@ html.tn-phone {
 		display: flex;
 		align-items: center;
 		gap: 4px;
-		min-height: 56px;
+		min-height: var(--sqq-peek);
 		padding: 8px 8px 4px 16px;
 		position: relative;
 		flex: none;

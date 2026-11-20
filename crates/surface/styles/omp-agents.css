@@ -16,6 +16,12 @@
 
 html.tn-phone {
 	/* ---------- Task card rows */
+	/* a row and the line under it share the room kept for the chevron at the end and the
+	   text's start past the glyph */
+	.sf-agent {
+		--ag-end: 34px;
+		--ag-text: 22px;
+	}
 	.sf-agent-row.ag-enter {
 		position: relative;
 		align-items: flex-start;
@@ -23,7 +29,7 @@ html.tn-phone {
 		min-height: 58px;
 		box-sizing: border-box;
 		margin: 0 -6px;
-		padding: 11px 34px 0 6px;
+		padding: 11px var(--ag-end) 0 6px;
 		border-radius: 10px;
 		> .sf-agent-g {
 			height: 18px;
@@ -57,8 +63,8 @@ html.tn-phone {
 		> .sf-agent-task {
 			display: block;
 			order: 10;
-			flex: 1 0 calc(100% - 22px);
-			margin-left: 22px;
+			flex: 1 0 calc(100% - var(--ag-text));
+			margin-left: var(--ag-text);
 			font-size: 13px;
 			line-height: 18px;
 			color: var(--t3);
@@ -67,7 +73,7 @@ html.tn-phone {
 	/* running, it is the line under the row's first: the tool and intent */
 	.sf-agent-row.ag-enter + .sf-agent-now {
 		position: relative;
-		margin: -29px 34px 11px 22px;
+		margin: -29px var(--ag-end) 11px var(--ag-text);
 		font-size: 13px;
 		line-height: 18px;
 		pointer-events: none;

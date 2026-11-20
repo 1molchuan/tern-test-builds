@@ -36,6 +36,9 @@ html.tn-phone {
 		}
 	}
 	.pf.ph {
+		/* the head: 54px, 14px down (under the grabber); a pushed page's bar lies over it */
+		--pf-head-y: 14px;
+		--pf-head-h: 54px;
 		.ph-grab {
 			display: none;
 		}
@@ -51,14 +54,14 @@ html.tn-phone {
 			border-radius: 999px;
 			background: var(--l4);
 		}
-		/* the head: the title and Done, 54px under the grabber */
+		/* the head: the title and Done */
 		.pf-nav {
 			gap: 0;
-			padding: 14px 0 0;
+			padding: var(--pf-head-y) 0 0;
 			box-shadow: inset 0 -1px 0 var(--l1);
 		}
 		.pf-brand {
-			height: 54px;
+			height: var(--pf-head-h);
 			gap: 8px;
 			padding: 0 12px 0 20px;
 		}
@@ -375,7 +378,7 @@ html.tn-phone {
 		}
 		/* omp's editor over the page: a pushed page filling the sheet, the back capsule in its head */
 		.pf-editor {
-			padding: 68px 0 0;
+			padding: calc(var(--pf-head-y) + var(--pf-head-h)) 0 0;
 			background: var(--panel);
 			-webkit-backdrop-filter: none;
 			backdrop-filter: none;
@@ -428,11 +431,11 @@ html.tn-phone {
 		.ph-pbar {
 			display: none;
 			position: absolute;
-			top: 14px;
+			top: var(--pf-head-y);
 			left: 0;
 			right: 0;
 			z-index: 9;
-			height: 54px;
+			height: var(--pf-head-h);
 			align-items: center;
 			padding: 0 12px;
 		}
@@ -441,7 +444,7 @@ html.tn-phone {
 			display: flex;
 		}
 		&.ph-own .pf-editor {
-			padding-top: 14px;
+			padding-top: var(--pf-head-y);
 		}
 		.ph-back {
 			display: inline-flex;
@@ -495,6 +498,9 @@ html.tn-phone {
 	   full width with a clear button, the whole error wrapping under it; Submit a white pill. */
 	.sf-region.sf-dock .sf-col[data-role='omp.overlay.hook-input'] {
 		--hi-x: 20px;
+		/* the head's room for Cancel at its end; the clear button's disc */
+		--hi-end: 104px;
+		--hi-clear: 36px;
 		margin: 0;
 		padding: 0 0 calc(var(--tn-home) * 0.4);
 		border-radius: 28px 28px 0 0;
@@ -504,7 +510,7 @@ html.tn-phone {
 			inset 0 1px 0 var(--glass-hi);
 		> .sf-col[data-role='omp.hook-input.head'] {
 			gap: 6px;
-			padding: 18px 104px 4px var(--hi-x);
+			padding: 18px var(--hi-end) 4px var(--hi-x);
 			box-shadow: none;
 			.sf-row {
 				align-items: center;
@@ -529,7 +535,8 @@ html.tn-phone {
 			}
 		}
 		.sf-text[data-role='omp.hook-input.detail'] {
-			margin-right: -84px;
+			/* under the head line it runs to the sheet's inset, past Cancel's room */
+			margin-right: calc(var(--hi-x) - var(--hi-end));
 			font: 14px/1.45 var(--sans);
 			color: var(--t3);
 		}
@@ -542,7 +549,7 @@ html.tn-phone {
 			.sf-input.focused {
 				--sf-lh: 24px;
 				height: 52px;
-				padding: 0 52px 0 16px;
+				padding: 0 calc(var(--hi-clear) + 16px) 0 16px;
 				border-radius: 16px;
 				background-color: var(--l1);
 				box-shadow: inset 0 0 0 1px var(--l2);
@@ -577,8 +584,8 @@ html.tn-phone {
 			right: 28px;
 			display: grid;
 			place-items: center;
-			width: 36px;
-			height: 36px;
+			width: var(--hi-clear);
+			height: var(--hi-clear);
 			padding: 0;
 			border: 0;
 			border-radius: 50%;
@@ -643,6 +650,9 @@ html.tn-phone {
 		height: 100%;
 	}
 	.sf-region:is(.sf-dock, .sf-layer) .sf .sf-col[data-role='omp.overlay.hook-editor'] {
+		/* the head bar (the actions, the title between them): 48px, 8px down */
+		--he-bar-y: 8px;
+		--he-bar-h: 48px;
 		position: relative;
 		display: flex;
 		flex-direction: column;
@@ -651,20 +661,20 @@ html.tn-phone {
 		> .sf-col[data-role='omp.hook-editor.head'] {
 			order: 0;
 			gap: 4px;
-			padding: 66px 20px 10px;
+			padding: calc(var(--he-bar-y) + var(--he-bar-h) + 10px) 20px 10px;
 			box-shadow: none;
 		}
 		.sf-text:is([data-role='omp.hook-editor.title'], [data-role='omp.hook-editor.eyebrow']) {
 			position: absolute;
-			top: 8px;
+			top: var(--he-bar-y);
 			left: 112px;
 			right: 112px;
-			height: 48px;
+			height: var(--he-bar-h);
 			overflow: hidden;
 			text-align: center;
 			white-space: nowrap;
 			text-overflow: ellipsis;
-			font: 600 17px/48px var(--sans);
+			font: 600 17px/var(--he-bar-h) var(--sans);
 			letter-spacing: -0.02em;
 			color: var(--t1);
 		}
@@ -785,10 +795,10 @@ html.tn-phone {
 		/* the actions are the head: Cancel left, Submit right; Open in editor gone */
 		> .sf-row[data-role='omp.actions'] {
 			position: absolute;
-			top: 8px;
+			top: var(--he-bar-y);
 			left: 12px;
 			right: 12px;
-			height: 48px;
+			height: var(--he-bar-h);
 			gap: 8px;
 			padding: 0;
 			box-shadow: none;

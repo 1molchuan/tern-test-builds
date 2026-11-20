@@ -25,6 +25,7 @@
 	--cn-gut: calc(3 * var(--sf-cw, 7.2px));
 	--cn-gap: calc(0.75 * var(--sf-lh, 17px));
 	--cn-head: var(--omp-mdHeading, var(--t1));
+	--cn-pill: calc(var(--sf-lh, 17px) + 4px);
 	--cn-pane: var(--tn-pop, var(--console-pane));
 	--cn-box: light-dark(var(--white-alpha-5), var(--white-alpha-02));
 	--cn-strip: light-dark(var(--black-alpha-03), var(--black-alpha-25));
@@ -1047,8 +1048,8 @@
    column (omp-composer.css) in the line's place */
 .sf-chat-console .sf-row[data-role='omp.hud.activity'],
 .sf-chat-console.sf-dock > .sf-col[data-role='omp.hud.status'] {
-	/* the pills row over it: its pill (a line + 4px), 6px margin, the dock's gap */
-	--sf-hud-clear: calc(var(--sf-lh) + 14px);
+	/* the pills row over it: its pill, 6px margin, the dock's gap */
+	--sf-hud-clear: calc(var(--cn-pill) + 10px);
 	min-height: var(--sf-lh);
 	margin: 0 0 6px max(0px, (100% - 1040px) / 2);
 	font: inherit;
@@ -1118,7 +1119,7 @@
 	margin: 0 0 6px calc(max(0px, (100% - 1040px) / 2) + var(--cn-gut));
 }
 .sf-chat-console .sf-row:is([data-role='omp.hud.pill'], [data-role='omp.queue.item']) {
-	height: calc(var(--sf-lh) + 4px);
+	height: var(--cn-pill);
 	border-radius: 4px;
 	font: inherit;
 }
@@ -1134,9 +1135,7 @@
    transcript's text so the prompt's ❯ lines up with it. The box is omp's
    `line` row, or the editor itself when an older omp sends it bare */
 .sf-chat-console .sf-col[data-role='omp.editor'],
-.sf-chat-console .sf-col[data-role^='omp.editor.'],
-[data-theme] .sf-chat-console .sf-col[data-role='omp.editor'],
-[data-theme] .sf-chat-console .sf-col[data-role^='omp.editor.'] {
+.sf-chat-console .sf-col[data-role^='omp.editor.'] {
 	margin: 0;
 	min-height: 0;
 	padding: 0;

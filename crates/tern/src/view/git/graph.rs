@@ -658,6 +658,14 @@ pub fn mount(app: &mut Tern, id: u64) {
 	ui.on(r.scroller, EventKind::Scroll, move |app: &mut Tern, _| on_scroll(app, id));
 	let on_phone = crate::view::phone::on(app);
 	let ui = &mut app.ui;
+	ui.style(r.root)
+		.var("--kg-phone-row", Length::Px(PHONE_ROW_H))
+		.var("--kg-phone-lanes", PHONE_LANES)
+		.var("--kg-lane0", Length::Px(lane_x(0)))
+		.var("--kg-line", Length::Px(LINE_W))
+		.var("--kg-av-r", Length::Px(AVATAR_R))
+		.var("--kg-av-ring", Length::Px(AVATAR_RING))
+		.var("--kg-band-inset", Length::Px(BAND_INSET));
 	ui.set_uniform_items(r.rows, 0, if on_phone { PHONE_ROW_H } else { ROW_H });
 	ui.set_items(r.rows, Items {
 		mount:   Box::new(move |app: &mut Tern, item| mount_row(app, id, item)),

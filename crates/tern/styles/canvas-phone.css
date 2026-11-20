@@ -95,7 +95,7 @@ html.tn-phone {
 	.cv-tools.cv-lifted {
 		position: fixed;
 		z-index: 90;
-		bottom: calc(max(55vh, 300px) + var(--ps-in, 8px) + 12px);
+		bottom: calc(var(--ps-mid) + var(--ps-in, 8px) + 12px);
 		display: flex;
 		align-items: center;
 		background: var(--cb-glass);

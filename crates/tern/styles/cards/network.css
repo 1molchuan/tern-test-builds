@@ -117,17 +117,12 @@
 		height: 20px;
 		margin: 0 -4px 0 -2px;
 		color: var(--t4);
-		svg:last-child {
-			display: none;
+		.wgc-ic-done {
+			color: var(--ok);
 		}
-		&.done {
-			svg:first-child {
-				display: none;
-			}
-			svg:last-child {
-				display: block;
-				color: var(--ok);
-			}
+		&:not(.done) .wgc-ic-done,
+		&.done .wgc-ic-copy {
+			display: none;
 		}
 	}
 	.wgc-network-mono {

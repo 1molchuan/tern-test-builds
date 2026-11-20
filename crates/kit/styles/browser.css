@@ -7,13 +7,14 @@
 	display: flex;
 	flex-direction: column;
 	background: var(--panel);
+	--kit-web-bar-h: 34px;
 }
 .kit-web-bar {
 	flex: none;
 	display: flex;
 	align-items: center;
 	gap: 4px;
-	height: 34px;
+	height: var(--kit-web-bar-h);
 	padding: 0 6px;
 	box-shadow: inset 0 -1px 0 var(--l1);
 }
@@ -326,7 +327,7 @@
 .kit-web-prog {
 	position: absolute;
 	left: 0;
-	top: 32px;
+	top: calc(var(--kit-web-bar-h) - 2px);
 	height: 2px;
 	width: 0;
 	border-radius: 0 2px 2px 0;

@@ -49,7 +49,8 @@ html.tn-phone {
 		justify-content: center;
 		width: 3ch;
 		border-radius: 6px;
-		&:nth-child(6) {
+		/* the first byte of the row's second half (hex/touch.rs) */
+		&.half {
 			margin-left: 1ch;
 		}
 		&.z {
@@ -87,7 +88,8 @@ html.tn-phone {
 	.ed-hx-fold {
 		display: flex;
 		align-items: center;
-		gap: 8px;
+		--ed-hx-gap: 8px;
+		gap: var(--ed-hx-gap);
 		width: 100%;
 		height: 32px;
 		margin: 4px 0;
@@ -101,11 +103,9 @@ html.tn-phone {
 		> span {
 			white-space: pre;
 		}
-		> .ed-hx-mn + span {
-			margin-left: -8px;
-		}
+		> .ed-hx-mn + span,
 		> span + .ed-hx-mn {
-			margin-left: -8px;
+			margin-left: calc(-1 * var(--ed-hx-gap));
 		}
 		.ed-hx-chev {
 			width: 14px;

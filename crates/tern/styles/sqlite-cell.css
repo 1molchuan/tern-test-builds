@@ -348,14 +348,14 @@
 	}
 }
 
-/* the hex editor: rows of 20px (hex.rs ROW_H), bytes as wide as the Data Browser font needs (em) */
+/* the hex editor: rows of --sq-hex-row (hex.rs ROW_H), bytes as wide as the Data Browser font needs (em) */
 .sq-hex {
 	display: none;
 	position: relative;
 	flex: 1;
 	min-height: 0;
 	outline: none;
-	font: var(--sq-ce-font, 12px)/20px var(--mono);
+	font: var(--sq-ce-font, 12px)/var(--sq-hex-row) var(--mono);
 	color: var(--t1);
 	font-variant-numeric: tabular-nums;
 	&.on {
@@ -377,7 +377,7 @@
 	position: absolute;
 	left: 0;
 	right: 0;
-	height: 20px;
+	height: var(--sq-hex-row);
 	display: flex;
 	align-items: center;
 	padding: 0 12px;

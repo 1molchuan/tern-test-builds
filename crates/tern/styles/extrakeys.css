@@ -265,7 +265,11 @@ html.tn-touch {
 		z-index: 1;
 		bottom: calc(100% + 2px);
 		display: flex;
-		padding: 4px;
+		/* an alternate's cell and the padding around the row of them: the highlight is one cell */
+		--ek-iw: 44px;
+		--ek-ih: 48px;
+		--ek-pad: 4px;
+		padding: var(--ek-pad);
 		border-radius: 14px;
 		background: var(--pop-bg);
 		box-shadow:
@@ -280,10 +284,10 @@ html.tn-touch {
 	}
 	.ek-hl {
 		position: absolute;
-		left: 4px;
-		top: 4px;
-		width: 44px;
-		height: 48px;
+		left: var(--ek-pad);
+		top: var(--ek-pad);
+		width: var(--ek-iw);
+		height: var(--ek-ih);
 		border-radius: 10px;
 		background: var(--accent-fill);
 		transition:
@@ -295,8 +299,8 @@ html.tn-touch {
 	}
 	.ek-i {
 		position: relative;
-		width: 44px;
-		height: 48px;
+		width: var(--ek-iw);
+		height: var(--ek-ih);
 		display: flex;
 		align-items: center;
 		justify-content: center;

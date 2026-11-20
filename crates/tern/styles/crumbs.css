@@ -76,7 +76,11 @@
 		}
 	}
 
+	/* a row's parts, named for the notes that line up with its name: the twisty, the icon, the gap after each */
 	.tn-crumbs-list {
+		--crumbs-tw: 10px;
+		--crumbs-ic: 14px;
+		--crumbs-gap: 6px;
 		flex: 1;
 		min-height: 0;
 		overflow: auto;
@@ -87,7 +91,7 @@
 		position: relative;
 		display: flex;
 		align-items: center;
-		gap: 6px;
+		gap: var(--crumbs-gap);
 		height: 24px;
 		padding-right: 10px;
 		font-size: 12.5px;
@@ -98,12 +102,12 @@
 			flex: none;
 			display: grid;
 			place-items: center;
-			width: 10px;
-			height: 10px;
+			width: var(--crumbs-tw);
+			height: var(--crumbs-tw);
 			color: var(--t4);
 			.ico {
-				width: 10px;
-				height: 10px;
+				width: var(--crumbs-tw);
+				height: var(--crumbs-tw);
 				transition: transform 0.2s var(--out);
 			}
 		}
@@ -114,11 +118,11 @@
 			flex: none;
 			display: grid;
 			place-items: center;
-			width: 14px;
+			width: var(--crumbs-ic);
 			color: var(--t3);
 			.ico {
-				width: 14px;
-				height: 14px;
+				width: var(--crumbs-ic);
+				height: var(--crumbs-ic);
 			}
 		}
 		.nm {
@@ -149,7 +153,7 @@
 		line-height: 24px;
 		padding-right: 10px;
 		/* lined up with the names: the twisty and the icon before them */
-		margin-left: 36px;
+		margin-left: calc(var(--crumbs-tw) + var(--crumbs-ic) + 2 * var(--crumbs-gap));
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;

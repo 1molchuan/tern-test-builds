@@ -347,7 +347,6 @@ html.tn-phone {
 	.sf-pl.gap {
 		align-items: center;
 		gap: 12px;
-		width: calc(100% - 24px);
 		min-height: var(--tp-row, 44px);
 		margin: 6px 12px;
 		padding: 0 12px;

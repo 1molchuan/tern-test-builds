@@ -555,6 +555,9 @@
 	}
 }
 .sq-ei-lists {
+	/* a list's caption and the gap under it: the move buttons between the lists center on the lists alone */
+	--sq-ei-cap-h: 26px;
+	--sq-ei-gap: 6px;
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.35fr);
 	gap: 8px;
@@ -564,12 +567,12 @@
 .sq-ei-side {
 	display: flex;
 	flex-direction: column;
-	gap: 6px;
+	gap: var(--sq-ei-gap);
 	min-width: 0;
 	min-height: 0;
 }
 .sq-ei-cap {
-	min-height: 26px;
+	min-height: var(--sq-ei-cap-h);
 	gap: 6px;
 }
 .sq-ei-cap-t {
@@ -597,7 +600,7 @@
 .sq-ei-mid {
 	flex-direction: column;
 	justify-content: center;
-	padding-top: 32px;
+	padding-top: calc(var(--sq-ei-cap-h) + var(--sq-ei-gap));
 }
 .sq-ei-name {
 	min-width: 0;

@@ -48,17 +48,12 @@
 		background: var(--l1);
 	}
 	.wgc-cwd-copy {
-		svg:last-child {
+		&:not(.done) .wgc-ic-done,
+		&.done .wgc-ic-copy {
 			display: none;
 		}
 		&.done {
 			color: var(--ok);
-			svg:first-child {
-				display: none;
-			}
-			svg:last-child {
-				display: block;
-			}
 		}
 	}
 

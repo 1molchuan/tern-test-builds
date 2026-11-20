@@ -706,7 +706,8 @@ impl BrowserView {
 	/// Mounts browser view `id` showing `page` under `parent`.
 	///
 	/// DOM: `<div class="kit-web"><div class="kit-web-bar" role="toolbar">`
-	/// back, forward, reload (`button.icon-btn.kit-web-btn`), the address
+	/// back, forward, reload (`button.icon-btn.kit-web-btn`, reload also
+	/// `.kit-web-reload`), the address
 	/// field (`input.kit-web-url`) with its predicted searches' list
 	/// (`.pop.kit-web-sugg`, `.mi` rows, `.sel` highlighted) in
 	/// `.kit-web-addr`, where the page loads from (`.kit-web-via`: icon,
@@ -809,6 +810,7 @@ impl BrowserView {
 			ui.add_class(button, "kit-web-btn");
 			ui.on(button, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
 		}
+		ui.add_class(reload, "kit-web-reload");
 		ui.on(back, EventKind::Click, move |app: &mut A, _| go(app, id, Some(WebNav::Back)));
 		ui.on(forward, EventKind::Click, move |app: &mut A, _| go(app, id, Some(WebNav::Forward)));
 		ui.on(reload, EventKind::Click, move |app: &mut A, _| go(app, id, None));

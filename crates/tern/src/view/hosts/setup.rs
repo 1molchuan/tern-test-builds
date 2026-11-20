@@ -124,7 +124,7 @@ pub(super) fn mount(app: &mut Tern, card: NodeId, foot: Option<NodeId>) {
 	for (_, label) in STEPS {
 		let row = ui!(ui, r.list =>
 			<li class="tn-hd-stp">
-				<span class="mk" aria-hidden="true"><i:check/><i:x/></span>
+				<span class="mk" aria-hidden="true"><i:check class="ok"/><i:x class="no"/></span>
 				<div class="tx">
 					<span class="lb">{label}</span>
 					<span ref=note class="nt"/>

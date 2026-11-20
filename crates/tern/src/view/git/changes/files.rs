@@ -497,6 +497,9 @@ pub fn mount(app: &mut Tern, sheet: Sheet, parent: NodeId, kind: ListKind, entri
 	)
 	.root;
 	app.ui.set_state(host, TreeNav::default());
+	app.ui
+		.style(host)
+		.var("--ki-row", stencil_ui::css::Length::Px(ROW));
 	app.ui.set_uniform_items_css(host, items.len(), stride);
 	app.ui.set_items(host, Items {
 		mount:   Box::new(move |app: &mut Tern, at| mount_slot(app, sheet, host, at)),

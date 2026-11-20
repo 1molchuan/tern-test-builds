@@ -373,17 +373,18 @@
 	position: absolute;
 	inset: 0;
 	.tp-pane.multi & {
-		top: calc(30px * var(--tn-zoom, 1));
+		top: var(--tp-head);
 	}
 }
 .tp-pane.multi {
+	--tp-head: calc(30px * var(--tn-zoom, 1));
 	&::before {
 		content: '';
 		position: absolute;
 		left: 0;
 		right: 0;
 		top: 0;
-		height: calc(30px * var(--tn-zoom, 1));
+		height: var(--tp-head);
 		background: var(--l1);
 	}
 	&.on::before {

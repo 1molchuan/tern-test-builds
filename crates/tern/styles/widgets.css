@@ -213,9 +213,10 @@
 /* ---------- the last command: the live dot while it works; finishing, the
    dot folds away as the line morphs into how it ended (`✓ 412ms`) */
 .wg-run {
+	--wg-run-gap: 6px;
 	display: inline-flex;
 	align-items: center;
-	gap: 6px;
+	gap: var(--wg-run-gap);
 	min-width: 0;
 	color: var(--t3);
 	transition: color 0.24s var(--ease);
@@ -234,7 +235,7 @@
 	}
 	&.idle .sdot {
 		width: 0;
-		margin-right: -6px;
+		margin-right: calc(-1 * var(--wg-run-gap));
 		opacity: 0;
 	}
 	.wg-say {
@@ -653,12 +654,9 @@ html.tn-wl-outline #widgetbar {
 	.wg-row {
 		gap: 6px;
 	}
-	.wg:not([data-widget='spacer']) {
-		height: 22px;
-		padding: 0 9px;
-		border-radius: 999px;
-	}
-	/* a tile's drop gap: its preview's width plus the capsule's padding */
+	/* a tile's drop gap takes the capsule's box: its preview's width plus the
+	   capsule's padding */
+	.wg:not([data-widget='spacer']),
 	.wg-gap:not(.flex) {
 		height: 22px;
 		padding: 0 9px;
@@ -696,13 +694,15 @@ html.tn-wl-outline #widgetbar .wg:not([data-widget='spacer']) {
 	}
 }
 html.tn-wl-divided #widgetbar {
+	--wg-sep: 21px;
 	.wg-row {
-		gap: 21px;
+		gap: var(--wg-sep);
 	}
+	/* the 1px hairline, centered in the gap before the widget */
 	.wg.next::before {
 		content: '';
 		position: absolute;
-		left: -11px;
+		left: calc((var(--wg-sep) + 1px) / -2);
 		top: 4px;
 		bottom: 4px;
 		width: 1px;

@@ -1219,7 +1219,7 @@
 	}
 }
 
-/* ---------- file rows (24px: changes/files.rs ROW) */
+/* ---------- file rows (their height is --ki-row: changes/files.rs ROW) */
 .ki {
 	.ki-list {
 		position: relative;
@@ -1227,7 +1227,7 @@
 	}
 	.ki-row {
 		position: relative;
-		height: 24px;
+		height: var(--ki-row);
 		display: flex;
 		align-items: center;
 		gap: 7px;

@@ -973,7 +973,7 @@ fn phone_colors(app: &mut Tern, sec: NodeId, label: &str, fields: [ColorField; 2
 	paint(app);
 	for ((get, set), what) in fields.into_iter().zip(["Text", "Background"]) {
 		let field =
-			ui!(&mut app.ui, r.ed => <label class="pf-db-cf"><span>{what}</span></label>).root;
+			ui!(&mut app.ui, r.ed => <label class="pf-db-cf"><span class="pf-db-cl">{what}</span></label>).root;
 		color(app, field, &format!("{label} {}", what.to_lowercase()), "Theme", get, set);
 	}
 	app.ui

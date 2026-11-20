@@ -489,7 +489,7 @@ pub fn mount(app: &mut Tern) {
 						inbox::open(app);
 					}}>
 					<i:bell/><span class="lbl">"Needs you"</span><span ref=ncount class="dw-ncount"/>
-					<i:chev-r/>
+					<i:chev-r class="dw-go"/>
 				</button>
 				<div ref=spaces class="dw-spaces"/>
 				<button class="dw-row dw-new tp-press" on:click={|app: &mut Tern, _| run(app, Command::NewSession)}>
@@ -561,8 +561,8 @@ pub fn mount(app: &mut Tern) {
 				<h1 id="tn-hello-t" class="hl-t">"Connect your computer"</h1>
 				<p class="hl-lead">"Tern here runs the sessions on your computer."</p>
 				<ol class="hl-steps">
-					<li><span class="hl-n">"1"</span><span>"On your computer, open Tern and choose "<b>"Connect from mobile…"</b>" in the command palette."</span></li>
-					<li><span class="hl-n">"2"</span><span>{step}</span></li>
+					<li><span class="hl-n">"1"</span><span class="hl-step">"On your computer, open Tern and choose "<b>"Connect from mobile…"</b>" in the command palette."</span></li>
+					<li><span class="hl-n">"2"</span><span class="hl-step">{step}</span></li>
 				</ol>
 				<div class="hl-acts">
 					<button ref=scan class="btn accent hl-add hl-scan tp-press tp-btn" on:click={|app: &mut Tern, _| {

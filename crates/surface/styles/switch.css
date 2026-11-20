@@ -7,6 +7,13 @@
 	cursor: default;
 	user-select: none;
 	color: var(--t1);
+	/* the track, the knob in it (and as wide as it swells while held) and the inset around it:
+	   the knob's travel follows from these */
+	--sw-w: 36px;
+	--sw-h: 22px;
+	--sw-knob: 18px;
+	--sw-held: 22px;
+	--sw-in: 2px;
 
 	/* a labeled switch fills its row: label left, control right */
 	&.row {
@@ -36,8 +43,8 @@
 	/* kit's track: knob white in both themes, the accent when on */
 	.sf-switch-track {
 		position: relative;
-		width: 36px;
-		height: 22px;
+		width: var(--sw-w);
+		height: var(--sw-h);
 		flex: none;
 		border-radius: 999px;
 		background: light-dark(var(--l3), rgb(255 255 255 / 13%));
@@ -48,10 +55,10 @@
 	}
 	.sf-switch-knob {
 		position: absolute;
-		top: 2px;
-		left: 2px;
-		width: 18px;
-		height: 18px;
+		top: var(--sw-in);
+		left: var(--sw-in);
+		width: var(--sw-knob);
+		height: var(--sw-knob);
 		/* a pill, not 50%: the knob widens while held and must stay a capsule */
 		border-radius: 999px;
 		background: white;
@@ -71,7 +78,7 @@
 	}
 	/* held: the knob swells toward its travel (from the far end when on) */
 	&:active .sf-switch-knob {
-		width: 22px;
+		width: var(--sw-held);
 	}
 	&.on {
 		.sf-switch-track {
@@ -79,15 +86,20 @@
 			box-shadow: inset 0 0 0 1px rgb(0 0 0 / 4%);
 		}
 		.sf-switch-knob {
-			left: 16px;
+			left: calc(var(--sw-w) - var(--sw-knob) - var(--sw-in));
 		}
 		&:active .sf-switch-knob {
-			left: 12px;
+			left: calc(var(--sw-w) - var(--sw-held) - var(--sw-in));
 		}
 	}
 
 	/* B: compact, label right, for dense lists */
 	&[data-variant='compact'] {
+		--sw-w: 26px;
+		--sw-h: 15px;
+		--sw-knob: 12px;
+		--sw-held: 15px;
+		--sw-in: 1.5px;
 		gap: 8px;
 		&.row {
 			display: inline-flex;
@@ -96,29 +108,10 @@
 		.sf-switch-text {
 			flex: 0 1 auto;
 		}
-		.sf-switch-track {
-			width: 26px;
-			height: 15px;
-		}
 		.sf-switch-knob {
-			top: 1.5px;
-			left: 1.5px;
-			width: 12px;
-			height: 12px;
 			box-shadow:
 				0 0.5px 2px rgb(0 0 0 / 25%),
 				0 0 0 0.5px rgb(0 0 0 / 6%);
-		}
-		&:active .sf-switch-knob {
-			width: 15px;
-		}
-		&.on {
-			.sf-switch-knob {
-				left: 12.5px;
-			}
-			&:active .sf-switch-knob {
-				left: 9.5px;
-			}
 		}
 	}
 
@@ -181,22 +174,12 @@
 		}
 	}
 
+	/* a disabled knob does not swell when held */
 	&.disabled {
+		--sw-held: var(--sw-knob);
 		opacity: 0.45;
 		.sf-switch-knob {
 			transition: none;
-		}
-		&:active .sf-switch-knob {
-			width: 18px;
-		}
-		&[data-variant='compact']:active .sf-switch-knob {
-			width: 12px;
-		}
-		&.on:active .sf-switch-knob {
-			left: 16px;
-		}
-		&[data-variant='compact'].on:active .sf-switch-knob {
-			left: 12.5px;
 		}
 		.sf-switch-opt:hover {
 			color: var(--t3);

@@ -1694,17 +1694,20 @@
 .sf-mt-ring .mark[data-tone] {
 	stroke: var(--tc);
 }
+/* blocks: rows of ten */
 .sf-mt-blocks {
+	--mt-block: 8px;
+	--mt-gap: 2px;
 	display: flex;
 	flex-wrap: wrap;
 	flex: none;
-	width: 98px;
-	gap: 2px;
+	width: calc(10 * var(--mt-block) + 9 * var(--mt-gap));
+	gap: var(--mt-gap);
 }
 .sf-mt-blocks i {
 	display: block;
-	width: 8px;
-	height: 8px;
+	width: var(--mt-block);
+	height: var(--mt-block);
 	border-radius: 2px;
 	background-color: var(--l2);
 	transition: background-color 0.3s var(--ease);

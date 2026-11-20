@@ -64,13 +64,16 @@ html.tn-phone {
 			0 -1px 0 var(--l2),
 			0 -12px 32px -16px rgba(0, 0, 0, 0.45);
 		animation: tnFindDock 0.5s var(--out);
+		/* the room the query's field keeps at its end for the count, and the replace field at its start for its icon */
+		--find-count: 92px;
+		--find-lead: 40px;
 		.find-row {
 			gap: 6px;
 			min-height: var(--tp-ctl);
 		}
 		.find-search {
 			height: var(--tp-ctl);
-			padding: 0 92px 0 12px;
+			padding: 0 var(--find-count) 0 12px;
 			border-radius: 12px;
 			background-color: var(--l1);
 		}
@@ -81,7 +84,7 @@ html.tn-phone {
 		.find-count {
 			position: relative;
 			min-width: 84px;
-			margin-left: -92px;
+			margin-left: calc(-1 * var(--find-count));
 			padding: 0 8px 0 0;
 			pointer-events: none;
 			font: 400 var(--tp-meta) / 1 var(--mono);
@@ -109,13 +112,13 @@ html.tn-phone {
 				z-index: 1;
 				width: 18px;
 				height: 18px;
-				margin: 0 -40px 0 13px;
+				margin: 0 calc(-1 * var(--find-lead)) 0 13px;
 				color: var(--t3);
 				pointer-events: none;
 			}
 			.find-in {
 				height: var(--tp-ctl);
-				padding: 0 12px 0 40px;
+				padding: 0 12px 0 var(--find-lead);
 				border-radius: 12px;
 				font: 400 16px/var(--tp-ctl) var(--mono);
 			}

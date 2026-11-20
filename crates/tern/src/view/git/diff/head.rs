@@ -303,9 +303,9 @@ fn tools(app: &mut Tern, id: u64, tools: NodeId, g: NodeId, next: &HeadKey) {
 		);
 		ui!(ui, g =>
 			<span class="kd-w">
-				<button class="icon-btn" class:on={!split} aria-pressed={if split { "false" } else { "true" }} title="Unified" aria-label="Unified view"
+				<button class="icon-btn kd-lay-u" class:on={!split} aria-pressed={if split { "false" } else { "true" }} title="Unified" aria-label="Unified view"
 					on:click={move |app: &mut Tern, _| set_split(app, false)}><i:unified/></button>
-				<button class="icon-btn" class:on={split} aria-pressed={if split { "true" } else { "false" }} title="Side by side" aria-label="Split view"
+				<button class="icon-btn kd-lay-s" class:on={split} aria-pressed={if split { "true" } else { "false" }} title="Side by side" aria-label="Split view"
 					on:click={move |app: &mut Tern, _| set_split(app, true)}><i:split/></button>
 				<span class="kd-sep"/>
 			</span>

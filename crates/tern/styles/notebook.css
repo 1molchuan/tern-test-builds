@@ -102,7 +102,7 @@
    neighbours it is one plate whose two ends travel (the settings' segmented thumb). With the
    pointer outside the bar a plate rests in place, faded; inside it waits clipped against the edge
    nearer the pointer: the left by default, the right for the tools before the hovered one (the
-   :has() ladder) */
+   :has(~ :hover) rule) */
 .nb-acts {
 	flex: none;
 	display: flex;
@@ -158,26 +158,7 @@
 		clip-path 0.25s spring(0.25s, 0.15),
 		opacity 0s linear 0.25s;
 }
-.nb-acts:has(> :nth-child(2):hover) > .nb-hb:nth-child(-n + 1)::before,
-.nb-acts:has(> :nth-child(3):hover) > .nb-hb:nth-child(-n + 2)::before,
-.nb-acts:has(> :nth-child(4):hover) > .nb-hb:nth-child(-n + 3)::before,
-.nb-acts:has(> :nth-child(5):hover) > .nb-hb:nth-child(-n + 4)::before,
-.nb-acts:has(> :nth-child(6):hover) > .nb-hb:nth-child(-n + 5)::before,
-.nb-acts:has(> :nth-child(7):hover) > .nb-hb:nth-child(-n + 6)::before,
-.nb-acts:has(> :nth-child(8):hover) > .nb-hb:nth-child(-n + 7)::before,
-.nb-acts:has(> :nth-child(9):hover) > .nb-hb:nth-child(-n + 8)::before,
-.nb-acts:has(> :nth-child(10):hover) > .nb-hb:nth-child(-n + 9)::before,
-.nb-acts:has(> :nth-child(11):hover) > .nb-hb:nth-child(-n + 10)::before,
-.nb-acts:has(> :nth-child(12):hover) > .nb-hb:nth-child(-n + 11)::before,
-.nb-acts:has(> :nth-child(13):hover) > .nb-hb:nth-child(-n + 12)::before,
-.nb-acts:has(> :nth-child(14):hover) > .nb-hb:nth-child(-n + 13)::before,
-.nb-acts:has(> :nth-child(15):hover) > .nb-hb:nth-child(-n + 14)::before,
-.nb-acts:has(> :nth-child(16):hover) > .nb-hb:nth-child(-n + 15)::before,
-.nb-acts:has(> :nth-child(17):hover) > .nb-hb:nth-child(-n + 16)::before,
-.nb-acts:has(> :nth-child(18):hover) > .nb-hb:nth-child(-n + 17)::before,
-.nb-acts:has(> :nth-child(19):hover) > .nb-hb:nth-child(-n + 18)::before,
-.nb-acts:has(> :nth-child(20):hover) > .nb-hb:nth-child(-n + 19)::before,
-.nb-acts:has(> :nth-child(21):hover) > .nb-hb:nth-child(-n + 20)::before {
+.nb-acts > .nb-hb:has(~ :hover)::before {
 	transform: translateX(100%);
 	clip-path: inset(0 100% 0 0);
 }

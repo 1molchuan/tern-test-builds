@@ -92,7 +92,7 @@ fn fill(app: &mut Tern) {
 			<button class="pn-dir tp-press tp-btn" type="button" aria-haspopup="dialog"
 				aria-label={format!("Starts in {dir}. Choose a folder")}
 				on:click={|app: &mut Tern, _| pick_folder(app)}>
-				<i:folder/><span class="pn-dl">{dir}</span><i:chev/>
+				<i:folder/><span class="pn-dl">{dir}</span><i:chev class="pn-chev"/>
 			</button>
 			<div ref=seg class="pn-seg" role="radiogroup" aria-label="Where it opens"/>
 		</div>

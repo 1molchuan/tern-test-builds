@@ -344,13 +344,14 @@
 		padding: 0 12px 0 10px;
 	}
 }
-/* a commit's lane bar, closing the band graph.rs paints from its node (BAND_INSET) */
+/* a commit's lane bar, closing the band graph.rs paints from its node (its inset and the lane
+   line's width arrive from there) */
 .kg-bar {
 	position: absolute;
 	left: 0;
-	top: 3px;
-	bottom: 3px;
-	width: 2px;
+	top: var(--kg-band-inset);
+	bottom: var(--kg-band-inset);
+	width: var(--kg-line);
 	background: var(--lc);
 }
 .kg-subj {
@@ -415,18 +416,18 @@
 	}
 }
 
-/* lane avatar: a 16px disc in a 2px ring of its lane color (graph.rs AVATAR_R, AVATAR_RING), centered on the 24px row */
+/* lane avatar: a disc in a ring of its lane color (graph.rs AVATAR_R, AVATAR_RING), centered on the row */
 .kg-av.av-img {
 	position: absolute;
-	top: 4px;
-	width: 16px;
-	height: 16px;
+	top: calc(50% - var(--kg-av-r));
+	width: calc(2 * var(--kg-av-r));
+	height: calc(2 * var(--kg-av-r));
 	font-size: 10px;
 	z-index: 1;
 	--av-ring: var(--lc);
 	box-shadow:
-		0 0 0 2px var(--av-ring),
-		0 0 0 2px rgb(from var(--av-ring) r g b/0%);
+		0 0 0 var(--kg-av-ring) var(--av-ring),
+		0 0 0 var(--kg-av-ring) rgb(from var(--av-ring) r g b/0%);
 	transition: box-shadow 0.15s var(--ease);
 	&.head {
 		--av-ring: var(--accent);
@@ -434,7 +435,7 @@
 	/* its row under the pointer: the ring gains a halo, at once */
 	.kg-row:hover & {
 		box-shadow:
-			0 0 0 2px var(--av-ring),
+			0 0 0 var(--kg-av-ring) var(--av-ring),
 			0 0 0 4.5px rgb(from var(--av-ring) r g b/24%);
 		transition: box-shadow 0s;
 	}
@@ -774,10 +775,11 @@
 		&::before {
 			content: '';
 			position: absolute;
-			left: 16px;
+			/* the first lane's line (graph.rs lane_x, LINE_W) */
+			left: calc(var(--kg-lane0) - var(--kg-line) / 2);
 			top: 0;
 			bottom: 0;
-			width: 2px;
+			width: var(--kg-line);
 			background: var(--l2);
 		}
 	}
@@ -1317,9 +1319,7 @@ html.glass .gb {
 		clip-path 0.3s spring(300ms, 0.15),
 		opacity 0s linear 0.3s;
 }
-.gb-grp:has(> .gb-tb:nth-child(2):hover) > .gb-tb:not(.sy):nth-child(-n + 1)::before,
-.gb-grp:has(> .gb-tb:nth-child(3):hover) > .gb-tb:not(.sy):nth-child(-n + 2)::before,
-.gb-grp:has(> .gb-tb:nth-child(4):hover) > .gb-tb:not(.sy):nth-child(-n + 3)::before {
+.gb-grp > .gb-tb:not(.sy):has(~ .gb-tb:hover)::before {
 	transform: translateX(100%);
 	clip-path: inset(0 100% 0 0);
 }

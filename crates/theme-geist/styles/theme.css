@@ -243,7 +243,6 @@ svg {
 	outline: none;
 }
 :focus-visible {
-	outline: none;
 	box-shadow:
 		0 0 0 1px var(--accent),
 		0 0 0 4px rgb(from var(--accent) r g b/18%);

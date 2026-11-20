@@ -164,8 +164,9 @@
 		}
 	}
 	.sf-row[data-role='omp.tray.peek.head'] {
+		--sf-tray-head-gap: 8px;
 		align-items: center;
-		gap: 8px;
+		gap: var(--sf-tray-head-gap);
 		height: 26px;
 		min-width: 0;
 		[data-role='omp.tray.name'] {
@@ -177,7 +178,7 @@
 			margin-left: 0;
 		}
 		[data-role='omp.tray.time'] + [data-role='omp.tray.tools'] {
-			margin-left: -8px;
+			margin-left: calc(-1 * var(--sf-tray-head-gap));
 		}
 		/* the done card's look has no meta to fill the line: its close button keeps to the end */
 		> [data-role='omp.tray.name'] + .sf-button {
@@ -311,6 +312,8 @@
 	/* the cards meet the composer; only cards that overflow get the scrubber's 12px lane under them */
 	.sf-tray-cards {
 		position: relative;
+		/* the MAIN bar's lane at the row's left: the cards share what is left */
+		--sf-tray-main-w: 20px;
 		flex: none;
 		height: 64px;
 		overflow: hidden;
@@ -326,8 +329,7 @@
 		position: relative;
 		display: flex;
 		height: 64px;
-		/* the MAIN bar's lane: the cards share what is left */
-		margin-left: 20px;
+		margin-left: var(--sf-tray-main-w);
 		overflow-x: auto;
 		overflow-y: hidden;
 		scroll-snap-type: x mandatory;
@@ -336,7 +338,7 @@
 			outline: none;
 		}
 	}
-	/* the MAIN bar (tray.rs `main_bar`): 20px at the row's left, never scrolling, a hairline
+	/* the MAIN bar (tray.rs `main_bar`): its lane at the row's left, never scrolling, a hairline
 	   before the first card, MAIN reading bottom to top. On the main session it marks where you
 	   are, quiet; while you view a subagent (.live) it is the way back */
 	.sf-tray-main {
@@ -349,7 +351,7 @@
 		   too, or MAIN sits right of the middle */
 		place-content: center;
 		place-items: center;
-		width: 20px;
+		width: var(--sf-tray-main-w);
 		height: 64px;
 		padding: 0;
 		border: 0;
@@ -504,8 +506,9 @@
 	/* line 1: dot, name, elapsed (a job: its id before it) */
 	.sf-row[data-role='omp.tray.head'] {
 		flex: none;
+		--sf-tray-head-gap: 7px;
 		align-items: center;
-		gap: 7px;
+		gap: var(--sf-tray-head-gap);
 		height: 16px;
 		min-width: 0;
 	}
@@ -590,19 +593,14 @@
 	   gap before the name truncates */
 	&.bare .sf-tray-strip {
 		.sf-row[data-role='omp.tray.head'] {
-			gap: 5px;
-		}
-		.sf-row[data-role='omp.tray.head']
-			> [data-role='omp.tray.time']
-			+ [data-role='omp.tray.tools'] {
-			margin-left: -5px;
+			--sf-tray-head-gap: 5px;
 		}
 		.sf-row[data-role='omp.tray.tools'] > .sf-icon {
 			display: none;
 		}
 	}
 	.sf-row[data-role='omp.tray.head'] > [data-role='omp.tray.time'] + [data-role='omp.tray.tools'] {
-		margin-left: -7px;
+		margin-left: calc(-1 * var(--sf-tray-head-gap));
 	}
 
 	/* line 2: tool · what it does */

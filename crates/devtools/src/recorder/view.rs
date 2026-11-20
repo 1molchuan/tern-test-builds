@@ -100,7 +100,7 @@ impl Panel {
 					<button ref=replay class="dt-rec-btn dt-rec-replay" title="Replay the steps  ⌘⏎"
 						aria-label="Replay"
 						on:click={|dt: &mut Front, _| toggle_replay(dt)}>
-						<i:play/><i:stop/><span ref=replay_text>"Replay"</span>
+						<i:play class="play"/><i:stop class="stop"/><span ref=replay_text>"Replay"</span>
 					</button>
 					<button ref=speed class="dt-rec-btn" title="Replay speed"
 						aria-label="Replay speed" aria-haspopup="menu"
@@ -282,7 +282,7 @@ fn mount_row(ui: &mut Ui<Front>, list: NodeId, before: NodeId, i: usize) -> Row 
 	let r = ui!(ui, list =>
 		<div class="dt-rec-step" role="listitem">
 			<span class="n" aria-hidden="true">{(i + 1).to_string()}</span>
-			<span class="dt-rec-st" aria-hidden="true"><i:play/><i:check/><i:x-circle/></span>
+			<span class="dt-rec-st" aria-hidden="true"><i:play class="st-run"/><i:check class="st-done"/><i:x-circle class="st-bad"/></span>
 			<span ref=tools class="dt-rec-tools">
 				<button class="dt-tool sm" title="Add a wait after" aria-label="Add a wait after"
 					on:click={move |dt: &mut Front, _| {

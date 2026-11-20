@@ -31,31 +31,41 @@
 .sf-chat-spine.sf-main {
 	--sp-node: var(--tv-bg, var(--panel));
 	--sp-pad: max(16px, min(40px, 4%));
+	--sp-pad-y: 28px;
+	--sp-gap: 18px;
+	/* the rail's gutter: blocks indent by it; a node is a disc at its left edge, or a dot centered
+	   in the disc's box */
+	--sp-gutter: 40px;
+	--sp-disc: 28px;
+	--sp-dot: 14px;
+	--sp-dot-x: calc((var(--sp-disc) - var(--sp-dot)) / 2 - var(--sp-gutter));
+	--sp-dot-y: calc((var(--sp-disc) - var(--sp-dot)) / 2);
 	box-sizing: border-box;
 	width: 100%;
 	max-width: var(--sp-col);
 	margin: 0 auto;
-	padding: 28px var(--sp-pad) 28px;
-	gap: 18px;
+	padding: var(--sp-pad-y) var(--sp-pad);
+	gap: var(--sp-gap);
 }
+/* the rail: through the discs' centers, from the first one's */
 .sf-chat-spine.sf-main::before {
 	content: '';
 	position: absolute;
-	left: calc(var(--sp-pad) + 13.5px);
-	top: 42px;
-	bottom: 28px;
+	left: calc(var(--sp-pad) + var(--sp-disc) / 2 - 0.5px);
+	top: calc(var(--sp-pad-y) + var(--sp-disc) / 2);
+	bottom: var(--sp-pad-y);
 	width: 1px;
 	pointer-events: none;
 	background: linear-gradient(180deg, var(--l2), var(--l2) calc(100% - 150px), transparent);
 }
 .sf-chat-spine.sf-main > * {
 	position: relative;
-	margin-left: 40px;
+	margin-left: var(--sp-gutter);
 }
 .sf-chat-spine.sf-main > .sf-spacer {
 	margin-left: 0;
 }
-/* nodes: a 28px box on the rail, left of the block */
+/* nodes: the disc's box on the rail, left of the block */
 .sf-chat-spine.sf-main > .sf-card[data-role^='omp.user']::before,
 .sf-chat-spine.sf-main
 	> :is(
@@ -69,10 +79,10 @@
 	content: '';
 	position: absolute;
 	z-index: 1;
-	left: -40px;
+	left: calc(-1 * var(--sp-gutter));
 	top: 0;
-	width: 28px;
-	height: 28px;
+	width: var(--sp-disc);
+	height: var(--sp-disc);
 	border-radius: 50%;
 	pointer-events: none;
 }
@@ -86,10 +96,10 @@
 		.sf-card:not([data-role^='omp.user']):not([data-role='omp.welcome'])
 	)::before,
 .sf-chat-spine.sf-main > [data-role^='omp.assistant'] > :is(.sf-section, .sf-card)::before {
-	left: -33px;
-	top: 7px;
-	width: 14px;
-	height: 14px;
+	left: var(--sp-dot-x);
+	top: var(--sp-dot-y);
+	width: var(--sp-dot);
+	height: var(--sp-dot);
 	background: radial-gradient(circle, var(--t4) 0 2px, var(--sp-node) 2.5px);
 	box-shadow: inset 0 0 0 1px var(--l3);
 }
@@ -107,10 +117,10 @@
 	content: '';
 	position: absolute;
 	z-index: 1;
-	left: -33px;
+	left: var(--sp-dot-x);
 	top: 5px;
-	width: 14px;
-	height: 14px;
+	width: var(--sp-dot);
+	height: var(--sp-dot);
 	border-radius: 50%;
 	pointer-events: none;
 	background: radial-gradient(circle, var(--t4) 0 2px, var(--sp-node) 2.5px);
@@ -160,10 +170,10 @@
 	content: 'π';
 	position: absolute;
 	z-index: 1;
-	left: -40px;
+	left: calc(-1 * var(--sp-gutter));
 	top: 0;
-	width: 28px;
-	height: 28px;
+	width: var(--sp-disc);
+	height: var(--sp-disc);
 	border-radius: 50%;
 	font: 500 14px/28px var(--sans);
 	text-align: center;
@@ -244,7 +254,7 @@
 	display: none;
 }
 .sf-chat-spine.sf-main > .sf-thought-tail {
-	margin-top: -18px;
+	margin-top: calc(-1 * var(--sp-gap));
 }
 /* Expand thoughts (omp-transcript.css): a finished thought has no head row, so its dot centers
    on the first line */
@@ -262,8 +272,8 @@
 .sf-chat-spine.sf-main > .sf-row[data-role='omp.recap'] > .sf-icon {
 	position: absolute;
 	z-index: 2;
-	left: -33px;
-	top: 7px;
+	left: var(--sp-dot-x);
+	top: var(--sp-dot-y);
 	margin: 0;
 	background: var(--sp-node);
 }
@@ -447,10 +457,10 @@
 .sf-chat-spine.sf-main > .sf-tool > .sf-tool-head > .sf-tool-ic {
 	position: absolute;
 	z-index: 1;
-	left: -40px;
+	left: calc(-1 * var(--sp-gutter));
 	top: 0;
-	width: 28px;
-	height: 28px;
+	width: var(--sp-disc);
+	height: var(--sp-disc);
 	border-radius: 50%;
 	color: var(--t3);
 	background: var(--sp-node);
@@ -549,9 +559,6 @@
 	margin: 2px 0 0 -6px;
 	font: 12px/1 var(--sans);
 	color: var(--t3);
-}
-.sf-chat-spine.sf-main > .sf-tool.clamped.tail > .sf-tool-more {
-	margin: 2px 0 0 -6px;
 }
 .sf-chat-spine .sf-tool-more .kbd {
 	margin-left: 2px;
@@ -703,8 +710,8 @@
 .sf-chat-spine.sf-main > .sf-row[data-role^='omp.notice.'] > .sf-icon {
 	position: absolute;
 	z-index: 2;
-	left: -33px;
-	top: 7px;
+	left: var(--sp-dot-x);
+	top: var(--sp-dot-y);
 	margin: 0;
 	background: var(--sp-node);
 }
@@ -716,10 +723,6 @@
 .sf-chat-spine.sf-main > [data-role^='omp.assistant'] > .sf-card[data-role='omp.error']::before {
 	right: auto;
 	bottom: auto;
-	left: -33px;
-	top: 7px;
-	width: 14px;
-	height: 14px;
 	background: radial-gradient(circle, var(--sf-bad) 0 2.5px, var(--sp-node) 3px);
 	box-shadow: inset 0 0 0 1px rgb(from var(--sf-bad) r g b/50%);
 }
@@ -1309,12 +1312,12 @@
 .sf-chat-spine .sf-image[data-role='omp.welcome.logo'] {
 	position: absolute;
 	z-index: 1;
-	left: -40px;
+	left: calc(-1 * var(--sp-gutter));
 	top: 0;
 	display: grid;
 	place-items: center;
-	width: 28px;
-	height: 28px;
+	width: var(--sp-disc);
+	height: var(--sp-disc);
 	margin: 0;
 	border-radius: 50%;
 	background: var(--sp-node);
@@ -2263,7 +2266,7 @@
 .sf-chat-spine .sf-picker.lay-tree .pk-lead::before {
 	content: '';
 	position: absolute;
-	left: 7.5px;
+	left: calc(50% - 0.5px);
 	top: 0;
 	bottom: 0;
 	width: 1px;

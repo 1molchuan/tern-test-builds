@@ -1450,6 +1450,7 @@ fn page_vars(app: &Tern, s: InlineStyle, bx: gfx::Rect, p: &Placed) -> InlineSty
 		.with_var("--pip-nh", Length::Px(nh.round()))
 		.with_var("--pip-s", scale)
 		.with_var("--pip-pr", Length::Px(pr))
+		.with_var("--pip-edge", Length::Px(EDGE))
 }
 
 /// Sets `PiP` `pane`'s resting transform unless it already shows it.

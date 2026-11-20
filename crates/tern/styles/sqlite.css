@@ -38,7 +38,7 @@
 	display: flex;
 	align-items: center;
 	gap: 6px;
-	height: 34px;
+	height: var(--sq-bar-h);
 	min-width: 0;
 	padding: 0 6px 0 10px;
 	font-size: 12.5px;
@@ -174,7 +174,7 @@
    newly hovered tool while that one's enters from the edge facing the old, on one snappy spring
    (the settings' segmented thumb). With the pointer outside the row a plate rests in place, faded;
    inside it waits clipped against the edge nearer the pointer: the left by default, the right for
-   the tools before the hovered one (the :has() ladder). A tool on its own just shows its plate */
+   the tools before the hovered one (:has(~ :hover)). A tool on its own just shows its plate */
 .sq-hb {
 	position: relative;
 	z-index: 0;
@@ -225,19 +225,7 @@
 		clip-path 0.25s spring(0.25s, 0.15),
 		opacity 0s linear 0.25s;
 }
-.sq-hbs:has(> :nth-child(2):hover) > .sq-hb:nth-child(-n + 1)::before,
-.sq-hbs:has(> :nth-child(3):hover) > .sq-hb:nth-child(-n + 2)::before,
-.sq-hbs:has(> :nth-child(4):hover) > .sq-hb:nth-child(-n + 3)::before,
-.sq-hbs:has(> :nth-child(5):hover) > .sq-hb:nth-child(-n + 4)::before,
-.sq-hbs:has(> :nth-child(6):hover) > .sq-hb:nth-child(-n + 5)::before,
-.sq-hbs:has(> :nth-child(7):hover) > .sq-hb:nth-child(-n + 6)::before,
-.sq-hbs:has(> :nth-child(8):hover) > .sq-hb:nth-child(-n + 7)::before,
-.sq-hbs:has(> :nth-child(9):hover) > .sq-hb:nth-child(-n + 8)::before,
-.sq-hbs:has(> :nth-child(10):hover) > .sq-hb:nth-child(-n + 9)::before,
-.sq-hbs:has(> :nth-child(11):hover) > .sq-hb:nth-child(-n + 10)::before,
-.sq-hbs:has(> :nth-child(12):hover) > .sq-hb:nth-child(-n + 11)::before,
-.sq-hbs:has(> :nth-child(13):hover) > .sq-hb:nth-child(-n + 12)::before,
-.sq-hbs:has(> :nth-child(14):hover) > .sq-hb:nth-child(-n + 13)::before {
+.sq-hbs > .sq-hb:has(~ :hover)::before {
 	transform: translateX(100%);
 	clip-path: inset(0 100% 0 0);
 }
@@ -330,6 +318,7 @@ html:not(.tn-phone) .tn-sql .fld {
 
 /* body */
 .tn-sql {
+	--sq-bar-h: 34px;
 	position: relative;
 	flex: 1;
 	min-width: 0;
@@ -473,7 +462,7 @@ html:not(.tn-phone) .tn-sql .fld {
 	display: none;
 	position: absolute;
 	left: 0;
-	top: calc(34px * var(--tn-zoom, 1));
+	top: calc(var(--sq-bar-h) * var(--tn-zoom, 1));
 	right: 0;
 	bottom: 0;
 	z-index: 5;
@@ -632,6 +621,9 @@ html:not(.tn-phone) .tn-sql .fld {
 	}
 }
 .sq-st-list {
+	/* a field's name indent, and what a schema node adds to the rows under it */
+	--sq-st-field: 45px;
+	--sq-st-nest: 18px;
 	flex: 1;
 	min-height: 0;
 	overflow: auto;
@@ -747,7 +739,7 @@ html:not(.tn-phone) .tn-sql .fld {
 }
 .sq-st-row.field {
 	.sq-st-c.name {
-		padding-left: 45px;
+		padding-left: var(--sq-st-field);
 	}
 	.sq-st-n {
 		color: var(--t2);

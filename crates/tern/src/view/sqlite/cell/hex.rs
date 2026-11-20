@@ -143,6 +143,7 @@ impl HexEditor {
 				</div>
 			</div>
 		);
+		ui.style(r.root).var("--sq-hex-row", &format!("{ROW_H}px"));
 		ui.set_edit_context(r.root, Some(EditContext { multiline: true, read_only: false }));
 		ui.on(r.root, stencil_ui::EventKind::BeforeInput, move |app: &mut Tern, ev: &mut Event| {
 			before_input(app, id, ev);

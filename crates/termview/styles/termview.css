@@ -631,8 +631,9 @@ html.tn-phone .tn-pane.agent .tv.touch .tv-step {
 	position: absolute;
 	display: flex;
 	align-items: center;
-	height: 44px;
-	margin-top: calc(var(--tv-lh, 17px) / 2 - 22px);
+	--tv-chip-h: 44px;
+	height: var(--tv-chip-h);
+	margin-top: calc((var(--tv-lh, 17px) - var(--tv-chip-h)) / 2);
 	padding: 0;
 	pointer-events: auto;
 	cursor: default;

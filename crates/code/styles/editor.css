@@ -167,8 +167,10 @@
    viewport window has edges, deepening under the pointer at once and easing
    back; the text stops short of it. */
 .ed-code.railed {
+	--ed-rail-inset: 3px;
+	--ed-rail-w: 12px;
 	> .ed-text {
-		right: 17px;
+		right: calc(var(--ed-rail-inset) + var(--ed-rail-w) + 2px);
 	}
 	/* the find bar floats clear of the rail */
 	> .ed-findhost {
@@ -180,8 +182,8 @@
 		display: block;
 		top: 4px;
 		bottom: 4px;
-		right: 3px;
-		width: 12px;
+		right: var(--ed-rail-inset);
+		width: var(--ed-rail-w);
 		opacity: 1;
 		border-radius: 4px;
 		background: light-dark(var(--l1), var(--white-alpha-03));

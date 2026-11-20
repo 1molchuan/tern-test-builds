@@ -483,7 +483,7 @@ impl Network {
 					<span class="wgc-k">{k}</span>
 					<span class="wgc-v wgc-network-ip">{ip.to_string()}</span>
 					<button ref=copy class="wgc-act wgc-network-copy" aria-label="Copy IP address" title="Copy IP address">
-						<i:copy/><i:check/>
+						<i:copy class="wgc-ic-copy"/><i:check class="wgc-ic-done"/>
 					</button>
 				</div>
 			);

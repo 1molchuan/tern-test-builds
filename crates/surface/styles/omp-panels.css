@@ -310,6 +310,8 @@
 	--chart-10: oklch(from var(--accent) calc(l - 0.12) calc(c * 0.7) calc(h + 25));
 	--cell: 11px;
 	--gap: 3px;
+	/* a heatmap's day-label column */
+	--rls: 19px;
 	/* a line or area plot's height, a donut's diameter */
 	--ph: 112px;
 	--ring: 112px;
@@ -336,7 +338,7 @@
 		position: relative;
 		flex: none;
 		height: 14px;
-		margin-left: 22px;
+		margin-left: calc(var(--rls) + var(--gap));
 	}
 	.ml {
 		position: absolute;
@@ -359,8 +361,7 @@
 		gap: var(--gap);
 	}
 	.rls {
-		width: 18px;
-		margin-right: 1px;
+		width: var(--rls);
 	}
 	.rl {
 		height: var(--cell);
@@ -1155,7 +1156,7 @@
 .sf-col[data-role='omp.jobs.hovercard'] {
 	gap: 0;
 	min-width: 0;
-	margin: -10px -12px;
+	margin: calc(0px - var(--hc-y)) calc(0px - var(--hc-x));
 	> .sf-row[data-role='omp.job.tiles'] {
 		margin: 0;
 		border-radius: 0;
@@ -1324,11 +1325,14 @@
 		font-variant-numeric: tabular-nums;
 	}
 }
-/* a provider: who in the left column, its quota windows on the right */
-.sf-row[data-role='omp.usage.provider'] {
+/* a provider: who in the left column, its quota windows on the right; the footnotes under the
+   providers keep the same columns */
+.sf-row:is([data-role='omp.usage.provider'], [data-role='omp.usage.footnote']) {
 	display: grid;
 	grid-template-columns: 188px minmax(0, 1fr);
 	column-gap: 24px;
+}
+.sf-row[data-role='omp.usage.provider'] {
 	row-gap: 4px;
 	align-items: start;
 	padding: 10px 0;
@@ -1430,9 +1434,6 @@
 }
 /* providers without a row (untouched, unreadable, quota-less): a quiet line each on the same columns */
 .sf-row[data-role='omp.usage.footnote'] {
-	display: grid;
-	grid-template-columns: 188px minmax(0, 1fr);
-	column-gap: 24px;
 	align-items: baseline;
 	padding: 2px 0;
 	font: 12.5px/1.4 var(--sans);
@@ -2545,6 +2546,7 @@
 		color: var(--t2);
 	}
 	[data-role='omp.login.code'] {
+		--login-track: 0.16em;
 		position: relative;
 		justify-content: center;
 		align-items: center;
@@ -2562,12 +2564,12 @@
 		.sf-t-mono,
 		&.sf-text {
 			font: 600 28px/76px var(--tv-font, var(--mono));
-			letter-spacing: 0.16em;
+			letter-spacing: var(--login-track);
 			font-variant-numeric: tabular-nums;
 		}
 		/* the tracking trails the last glyph; give it back so the code sits centered */
 		> .sf-text {
-			margin-right: -0.16em;
+			margin-right: calc(0px - var(--login-track));
 		}
 		> .sf-icon {
 			position: absolute;
@@ -2735,7 +2737,6 @@
 	/* the groups and the Close row share one wrapping column (no wrapper to scroll on its own), so the
      row sticks to the sheet's bottom edge while the groups scroll under it; it carries the body's
      bottom padding, and its fill (two layers of the sheet glass, near opaque) fades in over its top */
-	padding-bottom: 0 !important;
 	> .sf-col > .sf-row[data-role='omp.actions'] {
 		flex: 1 0 100%;
 		justify-content: flex-end;
@@ -4848,6 +4849,8 @@
 	/* text: prose lines wrap beside their number */
 	.sf-list[data-role='omp.review.text']:not(.virtual) {
 		--sf-row: 24px;
+		/* the number column; a note under a line starts past it */
+		--rv-gutter: 52px;
 		.sf-item {
 			align-items: flex-start;
 			white-space: pre-wrap;
@@ -4865,11 +4868,11 @@
 		}
 		.sf-item-value {
 			align-items: flex-start;
-			min-width: 52px;
+			min-width: var(--rv-gutter);
 			padding-top: 4px;
 		}
 		.sf-item[data-tone='warning'] {
-			margin-left: 52px;
+			margin-left: var(--rv-gutter);
 		}
 	}
 	/* ---- the note composer, docked at the foot of the lines */

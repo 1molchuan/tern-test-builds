@@ -583,6 +583,10 @@
 	display: flex;
 	flex-direction: column;
 	outline: none;
+	/* the bar's height and the room under the frame (both follow the font size): the side
+	   buttons stand midway between them */
+	--lb-bar: 48px;
+	--lb-under: 32px;
 	background: rgba(6, 6, 8, 0.95);
 	-webkit-backdrop-filter: blur(14px) saturate(120%);
 	backdrop-filter: blur(14px) saturate(120%);
@@ -599,7 +603,7 @@
 	display: flex;
 	align-items: center;
 	gap: 10px;
-	height: 48px;
+	height: var(--lb-bar);
 	zoom: var(--tn-zoom, 1);
 	padding: 0 10px 0 calc(max(84px, var(--tl-inset, 0px)) / var(--tn-zoom, 1));
 }
@@ -652,7 +656,7 @@
 	min-height: 0;
 	display: flex;
 	animation: tnLbZoom 0.24s var(--out);
-	margin: 0 calc(72px * var(--tn-zoom, 1)) calc(32px * var(--tn-zoom, 1));
+	margin: 0 calc(72px * var(--tn-zoom, 1)) calc(var(--lb-under) * var(--tn-zoom, 1));
 }
 @keyframes tnLbZoom {
 	from {
@@ -679,7 +683,7 @@
 	display: none;
 	width: 40px;
 	height: 40px;
-	margin-top: -4px;
+	margin-top: calc((var(--lb-bar) - var(--lb-under) - 40px) / 2);
 	border-radius: 50%;
 	zoom: var(--tn-zoom, 1);
 	background: rgba(255, 255, 255, 0.08);
