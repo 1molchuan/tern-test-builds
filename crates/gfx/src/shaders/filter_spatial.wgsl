@@ -59,7 +59,8 @@ fn spatial_sample(device: vec2f) -> vec4f {
 // 0 (a crop read in place): boundaries stay in target device px, only the
 // texture address moves.
 fn spatial_sample_at(device: vec2f, at: vec2f) -> vec4f {
-	return spatial_texel(device, at) * spatial_coverage(device);
+	let coverage = spatial_coverage(device);
+	return spatial_texel(device, at) * coverage;
 }
 
 fn spatial_sample_local(local: vec2f) -> vec4f {
@@ -70,5 +71,6 @@ fn spatial_sample_local_at(local: vec2f, at: vec2f) -> vec4f {
 	let projected = spatial_device(local);
 	// Fold validity into scalar coverage to keep the fetch and color scaling
 	// outside divergent control flow, including in multi-tap filters.
-	return spatial_texel(projected.xy, at) * select(spatial_coverage(projected.xy), 0.0, projected.z <= 1e-6);
+	let coverage = select(spatial_coverage(projected.xy), 0.0, projected.z <= 1e-6);
+	return spatial_texel(projected.xy, at) * coverage;
 }

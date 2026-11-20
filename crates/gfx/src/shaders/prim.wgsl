@@ -554,7 +554,6 @@ fn fs_prim(in: VOut) -> @location(0) vec4f {
 	let pr = prims[in.idx];
 	let p = in.p;
 	let fp = in.pos.xy - g.viewport;
-	let pc = pixel_center(p);
 	var clip = 1.0;
 	if pr.clip != NONE {
 		clip = clip_cov(pr.clip, p);
@@ -570,14 +569,16 @@ fn fs_prim(in: VOut) -> @location(0) vec4f {
 		case 1u: {
 			s = shaded_color(shade_shadow(pr, p));
 		}
-		case 2u: {
-			s = shaded_fill(glyph_texel(pr, pc).r);
-		}
-		case 3u: {
-			s = Shaded(glyph_texel(pr, pc), 1.0, INK_ALPHA);
+		case 2u, 3u: {
+			let texel = glyph_texel(pr, pixel_center(p));
+			if pr.kind == 3u {
+				s = Shaded(texel, 1.0, INK_ALPHA);
+			} else {
+				s = shaded_fill(texel.r);
+			}
 		}
 		case 4u: {
-			let uv = pr.p1.xy + (pc - pr.rect.xy) / pr.rect.zw * pr.p1.zw;
+			let uv = pr.p1.xy + (pixel_center(p) - pr.rect.xy) / pr.rect.zw * pr.p1.zw;
 			// p0.z: nearest sampling (pixel-accurate zoom), as a texel fetch:
 			// GLSL binds a texture to one sampler, so `tex` takes only `lin`.
 			var c: vec4f;
@@ -594,7 +595,7 @@ fn fs_prim(in: VOut) -> @location(0) vec4f {
 			s = shaded_color(c * (pr.p0.x * rrect_cov(p, pr.rect, pr.r0, pr.r1)));
 		}
 		case 5u: {
-			let uv = pr.p1.xy + (pc - pr.rect.xy) / pr.rect.zw * pr.p1.zw;
+			let uv = pr.p1.xy + (pixel_center(p) - pr.rect.xy) / pr.rect.zw * pr.p1.zw;
 			let c = textureSampleLevel(tex, lin, uv, 0.0);
 			let a = select(c.r, c.a, pr.p0.y > 0.5);
 			let inside = rrect_cov(p, pr.rect, vec4f(0.0), vec4f(0.0));
@@ -607,7 +608,7 @@ fn fs_prim(in: VOut) -> @location(0) vec4f {
 			s = shaded_fill(edge_cov(shape_sample(pr.extra, p).z * g.scale));
 		}
 		case 8u, 9u: {
-			s = shade_glyph_effect(pr, pc);
+			s = shade_glyph_effect(pr, pixel_center(p));
 		}
 		case 10u: {
 			if RETAINED_PATHS {

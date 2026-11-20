@@ -42,21 +42,34 @@ fn selector(i: i32) -> i32 {
 	return i32((u.selector[k >> 4u][(k >> 2u) & 3u] >> ((k & 3u) * 8u)) & 255u);
 }
 
-// Every channel's gradient word at lattice index `j` (0..256). A
-// variable-component read fetches the whole vector (16 bytes per lane), the
-// noise's bottleneck at high frequencies, so the octave loop only uses this
-// on stitch seams.
+// Every channel's gradient word at lattice index `j` (0..256).
 fn words(j: u32) -> vec4<u32> {
-	return vec4<u32>(u.gradients[j >> 2u][j & 3u], u.gradients[(256u + j) >> 2u][j & 3u], u.gradients[(512u + j) >> 2u][j & 3u], u.gradients[(768u + j) >> 2u][j & 3u]);
+	let k = j >> 2u;
+	let c = j & 3u;
+	return vec4<u32>(u.gradients[k][c], u.gradients[k + 64u][c], u.gradients[k + 128u][c], u.gradients[k + 192u][c]);
 }
 
-// Word `(j + 1) % 256` of `channel`'s gradients, given `a`, the vector
-// holding word `j`: from `a` unless `j` is its last word, else the next
-// vector's first, read as one constant component (4 bytes).
-fn next_word(a: vec4<u32>, channel: u32, j: u32) -> u32 {
+struct GradientColumn {
+	lo: vec4<u32>,
+	hi: vec4<u32>,
+}
+
+// The vertically adjacent gradients at `j` and `(j + 1) % 256`.
+// Adjacent words share a vector unless `j` is its last word.
+fn adjacent_words(j: u32) -> GradientColumn {
+	let k = j >> 2u;
 	let c = j & 3u;
-	let next = u.gradients[(channel * 256u + ((j + 1u) & 255u)) >> 2u].x;
-	return select(select(a.y, a.z, c == 1u), select(a.w, next, c == 3u), c >= 2u);
+	let a0 = u.gradients[k];
+	let a1 = u.gradients[k + 64u];
+	let a2 = u.gradients[k + 128u];
+	let a3 = u.gradients[k + 192u];
+	let lo = vec4<u32>(a0[c], a1[c], a2[c], a3[c]);
+	if c == 3u {
+		let n = (k + 1u) & 63u;
+		return GradientColumn(lo, vec4<u32>(u.gradients[n].x, u.gradients[n + 64u].x, u.gradients[n + 128u].x, u.gradients[n + 192u].x));
+	}
+	let b = select(vec4<u32>(a0.y, a1.y, a2.y, a3.y), vec4<u32>(a0.z, a1.z, a2.z, a3.z), c == 1u);
+	return GradientColumn(lo, select(b, vec4<u32>(a0.w, a1.w, a2.w, a3.w), c == 2u));
 }
 
 // A gradient word decoded from Skia's 16-bit fixed point.
@@ -88,53 +101,49 @@ fn noise(p: vec2<f32>) -> vec4<f32> {
 	var stitch = u.stitch;
 	var sum = vec4<f32>(0.0);
 	var ratio = 1.0;
-	for (var octave = 0u; octave < u.octaves; octave++) {
-		var lo = floor(v);
-		var hi = lo + 1.0;
+	let stitched = (u.flags & STITCH) != 0u;
+	let fractal = (u.flags & FRACTAL) != 0u;
+	// Blink caps octaves at nine even if the SVG asks for more.
+	let octaves = min(u.octaves, 9u);
+	for (var octave = 0u; octave < octaves; octave++) {
+		let lo = floor(v);
 		let f = v - lo;
-		if (u.flags & STITCH) != 0u {
-			lo -= select(vec2<f32>(0.0), stitch, lo >= stitch);
-			hi -= select(vec2<f32>(0.0), stitch, hi >= stitch);
+		var l = vec2<i32>(lo) & vec2<i32>(255);
+		var h = l + 1;
+		if stitched {
+			let hi = lo + 1.0;
+			l = vec2<i32>(lo - select(vec2<f32>(0.0), stitch, lo >= stitch)) & vec2<i32>(255);
+			h = vec2<i32>(hi - select(vec2<f32>(0.0), stitch, hi >= stitch)) & vec2<i32>(255);
+			stitch *= 2.0;
 		}
-		// The cell's high corners are the lattice indices after the low ones
-		// (their gradient words follow in the same tables) except on a stitch
-		// seam, which redoes the cell with general reads.
-		let l = vec2<i32>(lo);
-		let h = vec2<i32>(hi);
-		let kx = u32(l.x & 255);
+		let kx = u32(l.x);
 		let sx = u.selector[kx >> 4u];
 		let ix = i32((sx[(kx >> 2u) & 3u] >> ((kx & 3u) * 8u)) & 255u);
 		let j00 = u32((ix + l.y) & 255);
-		let a0 = u.gradients[j00 >> 2u];
-		let a1 = u.gradients[(256u + j00) >> 2u];
-		let a2 = u.gradients[(512u + j00) >> 2u];
-		let a3 = u.gradients[(768u + j00) >> 2u];
-		let w00 = vec4<u32>(a0[j00 & 3u], a1[j00 & 3u], a2[j00 & 3u], a3[j00 & 3u]);
-		let ky = (kx + 1u) & 255u;
-		let sy = select(sx[(ky >> 2u) & 3u], u.selector[ky >> 4u].x, (ky & 15u) == 0u);
-		let iy = i32((sy >> ((ky & 3u) * 8u)) & 255u);
-		let j10 = u32((iy + l.y) & 255);
-		let c0 = u.gradients[j10 >> 2u];
-		let c1 = u.gradients[(256u + j10) >> 2u];
-		let c2 = u.gradients[(512u + j10) >> 2u];
-		let c3 = u.gradients[(768u + j10) >> 2u];
-		let w10 = vec4<u32>(c0[j10 & 3u], c1[j10 & 3u], c2[j10 & 3u], c3[j10 & 3u]);
-		let w01 = vec4<u32>(next_word(a0, 0u, j00), next_word(a1, 1u, j00), next_word(a2, 2u, j00), next_word(a3, 3u, j00));
-		let w11 = vec4<u32>(next_word(c0, 0u, j10), next_word(c1, 1u, j10), next_word(c2, 2u, j10), next_word(c3, 3u, j10));
-		var c = cell(w00, w10, w01, w11, f);
-		if (u.flags & STITCH) != 0u && any(((h - l) & vec2<i32>(255)) != vec2<i32>(1)) {
+		var left: GradientColumn;
+		var right: GradientColumn;
+		// On a stitch seam, the high corner need not follow the low one
+		// in the permutation or gradient tables.
+		if stitched && any(((h - l) & vec2<i32>(255)) != vec2<i32>(1)) {
 			let iy = selector(h.x);
-			c = cell(w00, words(u32((iy + l.y) & 255)), words(u32((ix + h.y) & 255)), words(u32((iy + h.y) & 255)), f);
+			left = GradientColumn(words(j00), words(u32((ix + h.y) & 255)));
+			right = GradientColumn(words(u32((iy + l.y) & 255)), words(u32((iy + h.y) & 255)));
+		} else {
+			let ky = (kx + 1u) & 255u;
+			let sy = select(sx[(ky >> 2u) & 3u], u.selector[ky >> 4u].x, (ky & 15u) == 0u);
+			let iy = i32((sy >> ((ky & 3u) * 8u)) & 255u);
+			left = adjacent_words(j00);
+			right = adjacent_words(u32((iy + l.y) & 255));
 		}
-		if (u.flags & FRACTAL) == 0u {
+		var c = cell(left.lo, right.lo, left.hi, right.hi, f);
+		if !fractal {
 			c = abs(c);
 		}
 		sum += c * ratio;
 		v *= 2.0;
-		stitch *= 2.0;
 		ratio *= 0.5;
 	}
-	if (u.flags & FRACTAL) != 0u {
+	if fractal {
 		sum = sum * 0.5 + 0.5;
 	}
 	let c = saturate(sum);
@@ -161,6 +170,10 @@ fn to_linear(c: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fs_turbulence(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 	let stored = floor(noise((u.offset + pos.xy) / u.scale) * 255.0 + 0.5) / 255.0;
+	// With neither filter, the premultiplied bytes go straight to the RGBA8 target.
+	if (u.flags & (LINEAR | MATRIX)) == 0u {
+		return stored;
+	}
 	var c = unpremultiply(stored);
 	var linear = (u.flags & LINEAR) != 0u;
 	if (u.flags & MATRIX) != 0u {
