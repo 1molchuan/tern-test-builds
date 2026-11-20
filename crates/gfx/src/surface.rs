@@ -206,12 +206,6 @@ impl Surface {
 		#[cfg(any(target_os = "macos", target_os = "ios"))] layer: NonNull<c_void>,
 	) -> Result<Self, Error> {
 		let caps = inner.caps();
-		tracing::debug!(
-			formats = ?caps.formats,
-			pacings = ?caps.pacings,
-			translucent = caps.translucent,
-			"surface created"
-		);
 		// Prefer the internal format on Android so a direct pass can share
 		// its pipelines.
 		let formats = if cfg!(target_os = "android") {
@@ -222,7 +216,10 @@ impl Surface {
 		let format = formats
 			.into_iter()
 			.find(|format| caps.formats.contains(format))
-			.ok_or(Error::NoSurfaceFormat)?;
+			.ok_or_else(|| {
+				tracing::warn!(formats = ?caps.formats, "the surface offers no 8-bit format");
+				Error::NoSurfaceFormat
+			})?;
 		let defaults = RenderOptions::default();
 		let config = SurfaceConfig {
 			format,
@@ -231,6 +228,14 @@ impl Surface {
 			opaque: true,
 			latency: defaults.frame_latency,
 		};
+		tracing::info!(
+			?format,
+			pacing = ?config.pacing,
+			formats = ?caps.formats,
+			pacings = ?caps.pacings,
+			translucent = caps.translucent,
+			"surface created"
+		);
 		Ok(Self {
 			inner,
 			config,

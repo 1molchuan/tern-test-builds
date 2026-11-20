@@ -94,18 +94,41 @@ impl Drop for SwapHandle {
 #[derive(Debug, Default)]
 struct SwapState {
 	/// Acquire semaphores free for the next acquire.
-	free:     Vec<vk::Semaphore>,
+	free:             Vec<vk::Semaphore>,
 	/// Every acquire semaphore made.
-	all:      Vec<vk::Semaphore>,
+	all:              Vec<vk::Semaphore>,
 	/// Images acquired and not presented, with their pending semaphores.
-	held:     Vec<(u32, vk::Semaphore)>,
+	held:             Vec<(u32, vk::Semaphore)>,
 	/// The swapchain no longer matches its window.
-	outdated: bool,
+	outdated:         bool,
 	/// The system took the surface away.
-	lost:     bool,
+	lost:             bool,
 	/// The display's transform differs from the swapchain's: suboptimal
 	/// reports are expected.
-	rotated:  bool,
+	rotated:          bool,
+	/// The driver called the swapchain suboptimal: it is replaced at the
+	/// next acquire, once the image at hand is shown.
+	suboptimal:       bool,
+	/// It replaced a swapchain the driver called suboptimal: when it is
+	/// called so too, it stays.
+	after_suboptimal: bool,
+}
+
+impl SwapState {
+	/// The driver called the swapchain suboptimal (an acquire or a present
+	/// did, the window's transform aside). The image it gave still shows:
+	/// Vulkan counts a suboptimal acquire a success, and some window
+	/// systems call every swapchain suboptimal (Mesa's Wayland swapchains
+	/// while the compositor's preferred buffer modifiers are out of reach,
+	/// Xwayland's while it copies), where waiting for an optimal one would
+	/// show nothing. One replacement is tried; a replacement called
+	/// suboptimal in turn is kept.
+	fn suboptimal(&mut self) {
+		if !self.after_suboptimal {
+			self.suboptimal = true;
+			self.outdated = true;
+		}
+	}
 }
 
 /// A configured swapchain: its images and semaphores.
@@ -213,7 +236,7 @@ impl Swapchain {
 			Ok(false) => {},
 			Ok(true) => {
 				if !self.turned(&mut state) {
-					state.outdated = true;
+					state.suboptimal();
 				}
 			},
 			Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => state.outdated = true,
@@ -566,6 +589,7 @@ impl backend::Surface<Vulkan> for Surface {
 			capabilities.current_transform
 		};
 		let old = self.swapchain.take();
+		let after_suboptimal = old.as_ref().is_some_and(|old| old.state.lock().suboptimal);
 		let info = vk::SwapchainCreateInfoKHR::default()
 			.surface(self.handle.raw)
 			.min_image_count(image_count(
@@ -622,8 +646,11 @@ impl backend::Surface<Vulkan> for Surface {
 				},
 			}
 		}
-		let state =
-			SwapState { rotated: capabilities.current_transform != transform, ..SwapState::default() };
+		let state = SwapState {
+			rotated: capabilities.current_transform != transform,
+			after_suboptimal,
+			..SwapState::default()
+		};
 		self.swapchain = Some(Arc::new(Swapchain {
 			core: Arc::clone(&core),
 			handle,
@@ -690,13 +717,11 @@ impl backend::Surface<Vulkan> for Surface {
 				Acquired::Ready(Self::drawable(&swapchain, index, semaphore))
 			},
 			Ok((index, true)) => {
-				if swapchain.turned(&mut state) {
-					drop(state);
-					return Acquired::Ready(Self::drawable(&swapchain, index, semaphore));
+				if !swapchain.turned(&mut state) {
+					state.suboptimal();
 				}
-				state.held.push((index, semaphore));
-				state.outdated = true;
-				Acquired::Outdated
+				drop(state);
+				Acquired::Ready(Self::drawable(&swapchain, index, semaphore))
 			},
 			Err(vk::Result::TIMEOUT | vk::Result::NOT_READY) => {
 				state.free.push(semaphore);
@@ -729,7 +754,7 @@ impl backend::Surface<Vulkan> for Surface {
 mod tests {
 	use ash::vk::{CompositeAlphaFlagsKHR as A, Extent2D};
 
-	use super::{composite_alpha, hidden, image_count};
+	use super::{SwapState, composite_alpha, hidden, image_count};
 
 	#[test]
 	fn a_window_without_area_takes_no_swapchain() {
@@ -738,6 +763,19 @@ mod tests {
 		assert!(!hidden(Extent2D { width: 1, height: 1 }));
 		// Wayland leaves the size to the swapchain, up to the device's limit.
 		assert!(!hidden(Extent2D { width: 16384, height: 16384 }));
+	}
+
+	#[test]
+	fn a_suboptimal_swapchain_is_replaced_once_and_its_replacement_kept() {
+		let mut first = SwapState::default();
+		first.suboptimal();
+		assert!(first.outdated, "the first suboptimal report replaces the swapchain");
+		// A window system that calls every swapchain suboptimal would
+		// otherwise replace one per frame.
+		let mut replacement =
+			SwapState { after_suboptimal: first.suboptimal, ..SwapState::default() };
+		replacement.suboptimal();
+		assert!(!replacement.outdated, "the replacement stays");
 	}
 
 	#[test]

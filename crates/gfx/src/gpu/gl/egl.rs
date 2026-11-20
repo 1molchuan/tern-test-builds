@@ -421,6 +421,15 @@ impl Display {
 				.unwrap_or(0)
 		};
 		let alpha = attribute(egl::ALPHA_SIZE) == 8;
+		tracing::info!(
+			id = attribute(egl::CONFIG_ID),
+			red = attribute(egl::RED_SIZE),
+			green = attribute(egl::GREEN_SIZE),
+			blue = attribute(egl::BLUE_SIZE),
+			alpha = attribute(egl::ALPHA_SIZE),
+			samples = attribute(egl::SAMPLES),
+			"gl window config"
+		);
 		Ok(WindowConfig {
 			config,
 			translucent: alpha && !cfg!(target_os = "android"),
@@ -429,8 +438,8 @@ impl Display {
 		})
 	}
 
-	/// The best config of the API for `window`: matching an X window's
-	/// visual, with alpha elsewhere.
+	/// The best config of the API for `window`: single-sampled, matching an
+	/// X window's visual, with alpha where one has it.
 	fn window_config_of(&self, window: Window) -> Result<egl::Config, Error> {
 		let renderable = if self.desktop {
 			egl::OPENGL_BIT
@@ -469,17 +478,23 @@ impl Display {
 				.and_then(|xcb| xcb.visual(connection, window)),
 			_ => None,
 		};
-		let fits = |config: &egl::Config| match visual {
-			Some(visual) => attribute(*config, egl::NATIVE_VISUAL_ID) == visual as i32,
-			None => true,
+		let fits = |config: &egl::Config| {
+			// A multisampled window takes no blit of the frame
+			// (`glBlitFramebuffer` into it fails): the window would stay black.
+			attribute(*config, egl::SAMPLE_BUFFERS) == 0
+				&& match visual {
+					Some(visual) => attribute(*config, egl::NATIVE_VISUAL_ID) == visual as i32,
+					None => true,
+				}
 		};
 		// Alpha first (it composites where the window system can), then
-		// any.
+		// any; among those, the first in EGL's order (the fewest samples,
+		// depth and stencil bits).
 		configs
 			.iter()
 			.copied()
 			.filter(fits)
-			.max_by_key(|&config| attribute(config, egl::ALPHA_SIZE) == 8)
+			.min_by_key(|&config| attribute(config, egl::ALPHA_SIZE) != 8)
 			.ok_or_else(|| Error::CreateSurface("no EGL config draws to the window".to_owned()))
 	}
 

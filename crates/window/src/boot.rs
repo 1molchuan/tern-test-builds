@@ -1,14 +1,18 @@
 //! The app's main window launch ([`run`]): its GPU device opens on a
 //! thread of its own ([`open_gpu`]) while the app boots and the platform
 //! launches, and the window it shows the app in attaches once both are
-//! ready.
+//! ready. On Linux the device must also present to that window: where it
+//! cannot, the device of the other graphics API (Vulkan or OpenGL) draws
+//! instead (`presentable`).
 
 use std::rc::Rc;
 
 use serde_json::Value as Json;
 use stencil_platform::{Event, Host, WindowOptions};
 use stencil_thread::{Builder, Qos};
-use stencil_ui::gfx::{Gpu, GpuChoice};
+#[cfg(target_os = "linux")]
+use stencil_ui::gfx::Surface;
+use stencil_ui::gfx::{Gpu, GpuChoice, GpuOptions};
 
 use crate::{App, DocWindow};
 
@@ -47,25 +51,7 @@ pub fn open_gpu(choice: fn() -> GpuChoice) -> std::io::Result<GpuOpening> {
 	Builder::new("stencil-gpu-open", Qos::Interactive).spawn(move || {
 		let _span = tracing::debug_span!("gpu_open").entered();
 		let options = crate::gpu_options(choice()).map_err(|err| err.to_string());
-		let gpu = options.and_then(|options| {
-			// Linux: on the display server connection the window presents to
-			// (GL binds its EGL display to it); Vulkan alone would not need it.
-			#[cfg(target_os = "linux")]
-			let gpu = match stencil_platform::gpu_display() {
-				// SAFETY: the platform's connection lives for the process.
-				Ok(stencil_platform::GpuDisplay::Wayland(display)) => unsafe {
-					Gpu::new_on_wayland(display, options)
-				},
-				// SAFETY: as above.
-				Ok(stencil_platform::GpuDisplay::Xcb { connection, screen }) => unsafe {
-					Gpu::new_on_xcb(connection, screen, options)
-				},
-				Err(_) => Gpu::with_options(options),
-			};
-			#[cfg(not(target_os = "linux"))]
-			let gpu = Gpu::with_options(options);
-			gpu.map_err(|err| err.to_string())
-		});
+		let gpu = options.and_then(|options| open(options).map_err(|err| err.to_string()));
 		crate::perf::launch_mark("gpu");
 		// The renderer's pipelines compile here, beside the boot, instead of
 		// on the main thread as the window attaches.
@@ -74,6 +60,83 @@ pub fn open_gpu(choice: fn() -> GpuChoice) -> std::io::Result<GpuOpening> {
 		}
 		gpu
 	})
+}
+
+/// Opens the device `options` pick, on the display server connection the
+/// windows present to (GL binds its EGL display to it; Vulkan alone would
+/// not need it).
+#[cfg(target_os = "linux")]
+fn open(options: GpuOptions) -> Result<Gpu, stencil_ui::gfx::Error> {
+	match stencil_platform::gpu_display() {
+		// SAFETY: the platform's connection lives for the process.
+		Ok(stencil_platform::GpuDisplay::Wayland(display)) => unsafe {
+			Gpu::new_on_wayland(display, options)
+		},
+		// SAFETY: as above.
+		Ok(stencil_platform::GpuDisplay::Xcb { connection, screen }) => unsafe {
+			Gpu::new_on_xcb(connection, screen, options)
+		},
+		Err(_) => Gpu::with_options(options),
+	}
+}
+
+/// Opens the device `options` pick.
+#[cfg(not(target_os = "linux"))]
+fn open(options: GpuOptions) -> Result<Gpu, stencil_ui::gfx::Error> {
+	Gpu::with_options(options)
+}
+
+/// `gpu` and its surface on the app's main window `host` shows
+/// ([`crate::window::checked_surface`]); or, when `gpu` cannot make one, the
+/// device of another graphics API (Vulkan's in place of OpenGL's, or
+/// OpenGL's in place of Vulkan's) and its surface, so a driver that opens a
+/// device but cannot present to the window draws with the other API rather
+/// than taking the window down. The reason is logged. Without a surface
+/// from either, `gpu` and none: the window refuses it as it attaches,
+/// saying why.
+#[cfg(target_os = "linux")]
+fn presentable<A: App>(gpu: Gpu, host: &Host, translucent: bool) -> (Gpu, Option<Surface>) {
+	let error = match crate::window::checked_surface(&gpu, host, translucent) {
+		Ok(surface) => return (gpu, Some(surface)),
+		Err(error) => error,
+	};
+	tracing::warn!(
+		gpu = %gpu.info,
+		%error,
+		"the gpu cannot present to the window; trying another graphics api"
+	);
+	let without = Some(gpu.api());
+	let other = crate::gpu_options(A::gpu_choice())
+		.map_err(|err| err.to_string())
+		.and_then(|options| open(GpuOptions { without, ..options }).map_err(|err| err.to_string()));
+	let other = match other {
+		Ok(other) => other,
+		Err(err) => {
+			tracing::error!(error = %err, "no other graphics api opens a device");
+			return (gpu, None);
+		},
+	};
+	match crate::window::checked_surface(&other, host, translucent) {
+		Ok(surface) => {
+			tracing::warn!(
+				failed = %gpu.info,
+				gpu = %other.info,
+				"drawing with another graphics api"
+			);
+			drop(gpu);
+			other.warm();
+			(other, Some(surface))
+		},
+		Err(err) => {
+			tracing::error!(
+				gpu = %other.info,
+				error = %err,
+				"the other graphics api cannot present to the window either"
+			);
+			drop(other);
+			(gpu, None)
+		},
+	}
 }
 
 /// Starts the app's main window, delivering the launch's open requests
@@ -125,10 +188,15 @@ impl<A: App> stencil_platform::App for Launch<A> {
 		let gpu = opened::<A>(gpu);
 		tracing::info!(app = A::NAME, "window opening");
 		let _span = tracing::debug_span!("window_attach").entered();
-		self
-			.window
-			.insert(DocWindow::app(Rc::new(gpu), app, &options).opening(opens))
-			.attached(host);
+		#[cfg(target_os = "linux")]
+		let (gpu, surface) = presentable::<A>(gpu, host, options.translucent());
+		let window = DocWindow::app(Rc::new(gpu), app, &options).opening(opens);
+		#[cfg(target_os = "linux")]
+		let window = match surface {
+			Some(surface) => window.presenting(surface),
+			None => window,
+		};
+		self.window.insert(window).attached(host);
 	}
 
 	fn resized(&mut self, host: &mut Host, size: stencil_platform::Size, scale: f64) {

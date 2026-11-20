@@ -28,6 +28,7 @@ pub fn gpu_options(choice: GpuChoice) -> Result<GpuOptions, GpuEnvError> {
 	Ok(GpuOptions {
 		choice:           gpu_preference()?.unwrap_or(choice),
 		split_frame_data: forced("STENCIL_GPU_SPLIT"),
+		without:          None,
 	})
 }
 

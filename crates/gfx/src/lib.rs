@@ -214,6 +214,10 @@ pub struct GpuOptions {
 	/// together (`Some(false)`); `None` splits them on `VMware`'s SVGA 3D
 	/// adapter only, whose driver misreads bindings at nonzero offsets.
 	pub split_frame_data: Option<bool>,
+	/// A graphics API not to draw with, whatever else picks it: one whose
+	/// device opened but could not present to the app's window (OpenGL
+	/// or OpenGL ES leaves out both).
+	pub without:          Option<gpu::Api>,
 }
 
 /// The device every renderer draws on.
@@ -409,6 +413,12 @@ impl Apis {
 	}
 }
 
+/// Whether `a` and `b` are the same graphics API, OpenGL and OpenGL ES
+/// counting as one ([`GpuOptions::without`]).
+fn same_api(a: gpu::Api, b: gpu::Api) -> bool {
+	a == b || (a.is_gl() && b.is_gl())
+}
+
 /// The APIs `STENCIL_GPU_API` names (a comma list in order of preference):
 /// read once per process, its unknown names warned of once.
 fn named_apis() -> Option<Apis> {
@@ -428,7 +438,11 @@ fn named_apis() -> Option<Apis> {
 	target_arch = "wasm32",
 	expect(clippy::future_not_send, reason = "WebGPU handles are JS objects of the page's thread")
 )]
-async fn pick(desc: gpu::InstanceDesc, choice: GpuChoice) -> Result<Picked, Error> {
+async fn pick(
+	desc: gpu::InstanceDesc,
+	choice: GpuChoice,
+	without: Option<gpu::Api>,
+) -> Result<Picked, Error> {
 	// `STENCIL_GPU_API=vulkan,gl` (a comma list) picks the APIs outright, in
 	// its order, with no driver defaults ([`rank`]): an escape hatch for
 	// drivers that open but draw wrong or slowly.
@@ -436,6 +450,9 @@ async fn pick(desc: gpu::InstanceDesc, choice: GpuChoice) -> Result<Picked, Erro
 	let mut adapters = gpu::Adapter::list(desc).await;
 	if let Some(forced) = forced {
 		adapters.retain(|adapter| forced.contains(adapter.info().api));
+	}
+	if let Some(without) = without {
+		adapters.retain(|adapter| !same_api(adapter.info().api, without));
 	}
 	let mut cpu_missing = false;
 	if choice == GpuChoice::Cpu {
@@ -904,8 +921,8 @@ impl Gpu {
 		)
 	)]
 	async fn open_with(desc: gpu::InstanceDesc, options: GpuOptions) -> Result<Self, Error> {
-		let GpuOptions { choice, split_frame_data } = options;
-		let Picked { first, rest, cpu, cpu_missing } = pick(desc, choice).await?;
+		let GpuOptions { choice, split_frame_data, without } = options;
+		let Picked { first, rest, cpu, cpu_missing } = pick(desc, choice, without).await?;
 		let mut rest = rest.into_iter();
 		let mut candidate = first;
 		let device = loop {
@@ -966,6 +983,12 @@ impl Gpu {
 			);
 		}
 		Ok(Self { device, info, split_frame_data, pipelines: parking_lot::Mutex::new(None) })
+	}
+
+	/// The graphics API the device draws with.
+	#[must_use]
+	pub fn api(&self) -> gpu::Api {
+		self.device.info().api
 	}
 
 	/// Whether the device was lost: its driver removed or reset it (a hang

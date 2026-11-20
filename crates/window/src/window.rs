@@ -110,7 +110,8 @@ pub struct DocWindow<D: Doc> {
 	pub(crate) gpu:         Rc<Gpu>,
 	/// This window's renderer.
 	pub(crate) renderer:    Renderer,
-	/// Swapchain on the window (from [`PlatformApp::attached`] on).
+	/// Swapchain on the window (from [`PlatformApp::attached`] on, or before
+	/// it on Linux: `presenting`).
 	surface:                Option<Surface>,
 	/// The surface may not show the document's last frame: before the first
 	/// frame, after a resize, and after a frame that did not present. While
@@ -861,6 +862,16 @@ impl<D: Doc> DocWindow<D> {
 	#[must_use]
 	pub fn opening(mut self, opens: Vec<Event>) -> Self {
 		self.opens = opens;
+		self
+	}
+
+	/// Presents with `surface`, made on the window this attaches to with
+	/// the window's device ([`checked_surface`]), instead of making its own
+	/// as it attaches.
+	#[cfg(target_os = "linux")]
+	#[must_use]
+	pub(crate) fn presenting(mut self, surface: Surface) -> Self {
+		self.surface = Some(surface);
 		self
 	}
 
@@ -1701,6 +1712,51 @@ impl<D: Doc> DocWindow<D> {
 	}
 }
 
+/// A surface of `gpu` on the window `host` shows: its Wayland surface or X
+/// window, unconfigured.
+#[cfg(target_os = "linux")]
+fn linux_surface(gpu: &Gpu, host: &Host) -> Result<Surface, stencil_ui::gfx::Error> {
+	match host.gpu_surface() {
+		// SAFETY: the connection lives for the process, and the window's
+		// surface until it closes, which ends its app and drops the GPU
+		// surface first.
+		stencil_platform::GpuSurface::Wayland { display, surface } => unsafe {
+			Surface::from_wayland(gpu, display, surface)
+		},
+		// SAFETY: as above, for the X window.
+		stencil_platform::GpuSurface::Xcb { connection, screen, window } => unsafe {
+			Surface::from_xcb(gpu, connection, screen, window)
+		},
+	}
+}
+
+/// A surface of `gpu` on the window `host` shows, configured for the
+/// window's size (compositing with alpha when `translucent` and it can):
+/// whether the device can present to the window at all, asked before the
+/// app's main window is built on it ([`DocWindow::presenting`]).
+///
+/// # Errors
+/// The device's, when it cannot make the surface or its swapchain.
+#[cfg(target_os = "linux")]
+pub(crate) fn checked_surface(
+	gpu: &Gpu,
+	host: &Host,
+	translucent: bool,
+) -> Result<Surface, stencil_ui::gfx::Error> {
+	let scope = gpu.error_scope();
+	let surface = linux_surface(gpu, host).map(|mut surface| {
+		// As the window will (`attached`), before the swapchain is made.
+		if translucent {
+			surface.set_opaque(gpu, false);
+		}
+		let (size, scale) = (host.size(), host.scale());
+		let px = |v: f64| (v * scale).round() as u32;
+		surface.configure(gpu, px(f64::from(size.w)), px(f64::from(size.h)));
+		surface
+	});
+	scope.end().and(surface)
+}
+
 impl<D: Doc> PlatformApp for DocWindow<D> {
 	fn attached(&mut self, host: &mut Host) {
 		crate::perf::launch_mark("attached");
@@ -1718,18 +1774,12 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		#[cfg(windows)]
 		// SAFETY: the host's window outlives this app, which owns the surface.
 		let surface = unsafe { Surface::from_hwnd(&self.gpu, host.hwnd()) };
+		// The app's main window comes with the surface its launch checked
+		// (`crate::boot`).
 		#[cfg(target_os = "linux")]
-		let surface = match host.gpu_surface() {
-			// SAFETY: the connection lives for the process, and the window's
-			// surface until it closes, which ends this app and drops the GPU
-			// surface first.
-			stencil_platform::GpuSurface::Wayland { display, surface } => unsafe {
-				Surface::from_wayland(&self.gpu, display, surface)
-			},
-			// SAFETY: as above, for the X window.
-			stencil_platform::GpuSurface::Xcb { connection, screen, window } => unsafe {
-				Surface::from_xcb(&self.gpu, connection, screen, window)
-			},
+		let surface = match self.surface.take() {
+			Some(surface) => Ok(surface),
+			None => linux_surface(&self.gpu, host),
 		};
 		#[cfg(target_os = "android")]
 		// SAFETY: the activity's window lives until `surface_destroyed`, which
@@ -1857,7 +1907,13 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			#[cfg(not(target_os = "android"))]
 			{
 				let px = |v: f64| (v * scale).round() as u32;
-				surface.configure(&self.gpu, px(f64::from(size.w)), px(f64::from(size.h)));
+				let (width, height) = (px(f64::from(size.w)), px(f64::from(size.h)));
+				// On Linux the same size would only make the swapchain anew:
+				// the window's state changed, or its launch configured it
+				// ([`checked_surface`]).
+				if !cfg!(target_os = "linux") || surface.size() != (width, height) {
+					surface.configure(&self.gpu, width, height);
+				}
 			}
 			#[cfg(target_os = "android")]
 			{

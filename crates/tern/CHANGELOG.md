@@ -17,6 +17,7 @@ versions (`src/changelog.rs`).
 
 #### Linux
 
+- Windows no longer stay black on some systems since 0.9.28; when the chosen graphics API can't draw into the window, Tern switches to the other one
 - Reveal actions say "File Manager" instead of Finder (File Explorer on Windows), in the Files pane, file, board and git menus, the palette, processes, downloads and the folder and disk widgets
 - Reveal in File Manager no longer freezes Tern while the file manager starts, selects files whose names hold `#` or `%`, and no longer needs `gdbus`
 
