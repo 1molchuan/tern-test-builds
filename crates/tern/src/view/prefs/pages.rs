@@ -139,6 +139,14 @@ pub fn general(app: &mut Tern) {
 		|s| s.focus_crosses_tabs,
 		|s, v| s.focus_crosses_tabs = v,
 	);
+	switch(
+		app,
+		sec,
+		"Move focus left into Files",
+		"Moving focus left from a block along the left edge focuses the Files pane while it shows.",
+		|s| s.focus_enters_files,
+		|s, v| s.focus_enters_files = v,
+	);
 
 	let sec = section(app, "Selection");
 	switch(

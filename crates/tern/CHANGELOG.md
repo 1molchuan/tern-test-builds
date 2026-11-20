@@ -17,6 +17,7 @@ versions (`src/changelog.rs`).
 
 - **Folder changes on parked cards**: each agent’s card shows where it edited files and how many lines it added or removed
 - Moving focus towards the window's edge from a block already along it can select the previous or next tab (Settings › General › Move focus past the edge to the next tab)
+- Turning off Settings › General › Move focus left into Files keeps ⌥⌘← (Ctrl+Alt+Shift+←) at the left edge on your blocks instead of moving into Files
 
 #### Browser blocks
 

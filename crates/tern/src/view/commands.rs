@@ -2871,9 +2871,10 @@ pub fn select_all(app: &mut Tern) -> bool {
 
 /// Moves focus to the pane in direction `dir`.
 ///
-/// The Files pane, left of the stage, is the left edge's neighbor: ← from
-/// a block along that edge goes into it while it shows, → from it goes back
-/// to the block along that edge focused last. With nothing further that
+/// The Files pane, left of the stage, is the left edge's neighbor while
+/// [`settings::Settings::focus_enters_files`] is on: ← from a block along
+/// that edge goes into it while it shows. → from it goes back to the block
+/// along that edge focused last, either way. With nothing further that
 /// way, a move along the tab list (←/→ under tabs along the top, ↑/↓ beside
 /// side tabs) selects the previous or next tab while
 /// [`settings::Settings::focus_crosses_tabs`] is on
@@ -2894,7 +2895,10 @@ pub fn focus_dir(app: &mut Tern, dir: Dir) {
 	}
 	if app.session.focus_dir(dir) {
 		app.render();
-	} else if dir == Dir::Left && super::files::shows(app) {
+	} else if dir == Dir::Left
+		&& app.session.settings.focus_enters_files
+		&& super::files::shows(app)
+	{
 		super::files::enter(app);
 	} else if crosses_tabs(app, dir) && app.session.cross_tab(dir) {
 		app.render();

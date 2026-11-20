@@ -1379,6 +1379,12 @@ pub struct Settings {
 	/// between tabs along the top, ↑ and ↓ between side tabs
 	/// (`view::commands::focus_dir`).
 	pub focus_crosses_tabs:      bool,
+	/// The Files pane is the left edge's neighbor for the focus keys: moving
+	/// focus left from a block along the stage's left edge focuses it while
+	/// it shows (Settings › General › Move focus left into Files). Off, the
+	/// focus keys stay on the blocks; → still leaves a focused Files pane
+	/// (`view::commands::focus_dir`).
+	pub focus_enters_files:      bool,
 	/// Icons worn in place of programs' own on tabs, the palette's pane rows
 	/// and parked cards (Settings › Appearance › Program icons), by the
 	/// program's key (`codex`, `vim`: its icons' `data-program`) or its
@@ -1935,6 +1941,7 @@ impl Default for Settings {
 			wheel_tabs: false,
 			global_tab_numbers: false,
 			focus_crosses_tabs: false,
+			focus_enters_files: true,
 			program_icons: BTreeMap::new(),
 			system_title_bar: false,
 			system_traffic_lights: true,
