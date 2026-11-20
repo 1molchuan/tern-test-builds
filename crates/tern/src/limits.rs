@@ -5,13 +5,19 @@
 //! ([`Sandbox::launcher`]), on the pane's host: every pane of the tab shares
 //! one sandbox, named after the tab ([`TabLimits::sandbox`]), so the ceilings
 //! hold for the tab as a whole. How a host enforces them is the launcher's
-//! (`crate::sandbox`): a Linux VM per tab with Apple's `container` on macOS,
-//! a systemd scope's cgroup on Linux, a job object on Windows. Changing a
-//! tab's ceilings restarts its panes in a sandbox that has the new ones.
+//! (`crate::sandbox`): on macOS a governor process per tab, which has Tern's
+//! root helper ([`HELPER`]) put the kernel's per-process caps on them, else
+//! stops and kills them itself; a systemd scope's cgroup on Linux; a job
+//! object on Windows. Changing a tab's ceilings restarts its panes in a
+//! sandbox that has the new ones.
 
-use std::num::{NonZeroU16, NonZeroU32};
+use std::{
+	num::{NonZeroU16, NonZeroU32},
+	path::PathBuf,
+};
 
 use serde::{Deserialize, Serialize};
+use stencil_platform::{AgentError, Daemon};
 
 /// A tab's resource ceilings; both `None` ([`Limits::is_none`]): its panes
 /// run as any other's.
@@ -104,7 +110,7 @@ impl TabLimits {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sandbox {
 	/// `tern-<scope hash>-<tab>`: ASCII letters, digits and `-`, a valid
-	/// container, systemd unit and job object name.
+	/// systemd unit, job object and file name.
 	pub name:   String,
 	/// Its ceilings.
 	pub limits: Limits,
@@ -128,41 +134,62 @@ impl Sandbox {
 	}
 }
 
-/// Readies the spawn of `program` for its tab's ceilings `limits` on this
-/// machine, returning the command line it runs under.
+/// Tern's root helper on macOS: `tern sandbox --helper`, launch daemon
+/// `so.stencil.tern.sandbox`.
 ///
-/// A shell becomes the sandbox's own ([`guest_shell`]); the command line is
-/// this executable's [`Sandbox::launcher`] for the sandbox named in `scope`
-/// (the session daemon's socket, or the process starting the pane). Empty
-/// for no ceilings.
+/// It sets the kernel's per-process CPU and memory caps on the tabs'
+/// processes for their governors (`crate::sandbox`). Tern's bundle metadata
+/// (`view::world::BUNDLE`) bundles it; [`register_helper`] registers it, and
+/// the user allows it in Login Items ([`allow_helper`]).
+pub const HELPER: Daemon = Daemon::new("sandbox", &["sandbox", "--helper"]);
+
+/// Where [`HELPER`] listens: `/var/run/so.stencil.tern.sandbox.sock`.
+pub fn helper_socket() -> PathBuf {
+	HELPER.socket(&stencil_platform::app_identity().id)
+}
+
+/// Has macOS know [`HELPER`], which asks the user once to allow it in Login
+/// Items.
+///
+/// A no-op when it knows it, outside a bundle carrying it (a development
+/// build) and on other systems. Limiting a tab on this Mac does it
+/// ([`crate::session::Session::limit_tab`]).
+pub fn register_helper() {
+	match stencil_platform::register_daemon(&HELPER) {
+		Ok(()) | Err(AgentError::Unavailable | AgentError::Disabled) => {},
+		Err(error) => tracing::warn!(error = %error, "the limits helper didn't register"),
+	}
+}
+
+/// Whether this Mac knows [`HELPER`] (its bundle carries it) but doesn't run
+/// it: not registered yet, or waiting for the user to allow it.
+pub fn helper_held_back() -> bool {
+	matches!(stencil_platform::daemon_registered(&HELPER), Ok(false) | Err(AgentError::Disabled))
+}
+
+/// Asks the user to allow [`HELPER`]: registers it and opens Login Items,
+/// where they do.
+pub fn allow_helper() {
+	register_helper();
+	stencil_platform::open_login_items();
+}
+
+/// The command line a pane's program runs under to be held to its tab's
+/// ceilings `limits` on this machine; empty for no ceilings.
+///
+/// It is this executable's [`Sandbox::launcher`] for the sandbox named in
+/// `scope` (the session daemon's socket, or the process starting the pane).
 ///
 /// # Errors
 /// When this executable's path cannot be read.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn confine(
-	program: &mut String,
-	limits: Option<&TabLimits>,
-	scope: &str,
-) -> Result<Vec<String>, String> {
+pub fn confine(limits: Option<&TabLimits>, scope: &str) -> Result<Vec<String>, String> {
 	let Some(limits) = limits else {
 		return Ok(Vec::new());
 	};
-	if let Some(guest) = guest_shell(program) {
-		guest.clone_into(program);
-	}
 	let exe = std::env::current_exe()
 		.map_err(|e| format!("cannot find tern to start the tab's sandbox: {e}"))?;
 	Ok(limits.sandbox(scope).launcher(&exe.to_string_lossy()))
-}
-
-/// The shell a sandboxed pane runs in place of shell `program`, if any.
-///
-/// On macOS the Linux VM's `bash` (the host's shell does not exist there;
-/// it falls back to `sh` in an image without bash); `None` elsewhere, where
-/// the sandbox runs the host's own programs, and for a program that is no
-/// shell.
-pub fn guest_shell(program: &str) -> Option<&'static str> {
-	(cfg!(target_os = "macos") && !crate::profile::login_args(program).is_empty()).then_some("bash")
 }
 
 /// FNV-1a over `text`, folded to 32 bits: a short stable tag, not a

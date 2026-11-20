@@ -23,6 +23,11 @@
 //! starts agents on demand ([`start_agent`]); other systems have no such
 //! agents.
 //!
+//! A [`Daemon`] is a helper the system runs as root, on macOS a launch
+//! daemon the bundle carries, which launchd starts when a process connects
+//! to its socket once the user allowed it in Login Items
+//! ([`register_daemon`], [`open_login_items`]). Other systems have none.
+//!
 //! On Windows a login command ([`register_login_command`]) is such a `Run`
 //! value for a program and arguments known only at run time (an [`Agent`]'s
 //! are fixed): [`login_command`] reads it back as words,
@@ -39,6 +44,7 @@
 
 #[cfg(windows)]
 use std::path::Path;
+use std::path::PathBuf;
 
 /// A helper process the system runs for the app from its bundle.
 ///
@@ -74,6 +80,43 @@ impl Agent {
 	/// (`com.example.app.daemon`).
 	pub fn label(&self, app_id: &str) -> String {
 		format!("{app_id}.{}", self.name)
+	}
+}
+
+/// A helper the system runs as root for the app from its bundle, on demand.
+///
+/// On macOS launch daemon `<bundle id>.<name>`
+/// (`Contents/Library/LaunchDaemons/<label>.plist`, which `<app> bundle`
+/// writes from [`daemon_plist`](crate::daemon_plist)): the app's executable
+/// with [`Daemon::args`], which launchd starts as root when a process
+/// connects to [`Daemon::socket`], once [`register_daemon`] registered it and
+/// the user allowed it in Login Items. Declared in
+/// [`BundleConfig::daemons`](crate::BundleConfig::daemons).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Daemon {
+	/// Unique among the app's daemons: the last component of its label.
+	pub name: &'static str,
+	/// The app executable's arguments.
+	pub args: &'static [&'static str],
+}
+
+impl Daemon {
+	/// Daemon `name`, running the app's executable with `args`.
+	pub const fn new(name: &'static str, args: &'static [&'static str]) -> Self {
+		Self { name, args }
+	}
+
+	/// Its launchd label in the app whose bundle id is `app_id`
+	/// (`com.example.app.helper`).
+	pub fn label(&self, app_id: &str) -> String {
+		format!("{app_id}.{}", self.name)
+	}
+
+	/// The socket it listens on in the app whose bundle id is `app_id`:
+	/// `/var/run/<label>.sock`, which launchd makes, open to every local
+	/// user, and hands it when it starts it.
+	pub fn socket(&self, app_id: &str) -> PathBuf {
+		PathBuf::from(format!("/var/run/{}.sock", self.label(app_id)))
 	}
 }
 
@@ -217,6 +260,60 @@ pub fn unregister_login_agent(agent: &Agent) -> Result<(), AgentError> {
 		let _ = agent;
 		Err(AgentError::Unavailable)
 	}
+}
+
+/// Registers the app's root `daemon` with the system, which from then on
+/// runs it on demand once the user allowed it; a no-op when registered.
+///
+/// # Errors
+/// [`AgentError::Unavailable`] off macOS and outside a bundle carrying the
+/// daemon, [`AgentError::Disabled`] while it waits for the user to allow it
+/// in Login Items (the system says so once, as it registers),
+/// [`AgentError::Failed`] when the system refuses.
+#[cfg_attr(
+	not(target_os = "macos"),
+	expect(clippy::missing_const_for_fn, reason = "the macOS body asks the system")
+)]
+pub fn register_daemon(daemon: &Daemon) -> Result<(), AgentError> {
+	#[cfg(target_os = "macos")]
+	{
+		crate::mac::agent::register_daemon(daemon)
+	}
+	#[cfg(not(target_os = "macos"))]
+	{
+		let _ = daemon;
+		Err(AgentError::Unavailable)
+	}
+}
+
+/// Whether the system runs the app's root `daemon` on demand now:
+/// registered ([`register_daemon`]) and allowed.
+///
+/// # Errors
+/// As [`register_daemon`]: [`AgentError::Disabled`] while it waits for the
+/// user to allow it.
+#[cfg_attr(
+	not(target_os = "macos"),
+	expect(clippy::missing_const_for_fn, reason = "the macOS body asks the system")
+)]
+pub fn daemon_registered(daemon: &Daemon) -> Result<bool, AgentError> {
+	#[cfg(target_os = "macos")]
+	{
+		crate::mac::agent::daemon_registered(daemon)
+	}
+	#[cfg(not(target_os = "macos"))]
+	{
+		let _ = daemon;
+		Err(AgentError::Unavailable)
+	}
+}
+
+/// Opens the settings where the user allows the app's agents and daemons:
+/// System Settings › General › Login Items & Extensions on macOS; a no-op
+/// elsewhere.
+pub fn open_login_items() {
+	#[cfg(target_os = "macos")]
+	crate::mac::agent::open_login_items();
 }
 
 /// Repairs `agent`'s autostart entry where a build from October to

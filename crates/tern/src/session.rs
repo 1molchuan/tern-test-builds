@@ -2281,7 +2281,7 @@ impl Session {
 		let (mut program, mut args, mut cwd) = (program.to_owned(), args.to_vec(), cwd.to_path_buf());
 		// This process's panes share each tab's sandbox.
 		let scope = format!("window-{}", std::process::id());
-		let sandbox = match crate::limits::confine(&mut program, limits.as_ref(), &scope) {
+		let sandbox = match crate::limits::confine(limits.as_ref(), &scope) {
 			Ok(sandbox) => sandbox,
 			Err(error) => {
 				let pane = self.panes.iter_mut().find(|p| p.id == id);
@@ -3676,7 +3676,9 @@ impl Session {
 
 	/// Holds tab `id` to `limits` (none: lifts them): its programs restart,
 	/// each in the tab's sandbox with the new ceilings, or outside any. Asks
-	/// nothing; `view::guard::limit` confirms first.
+	/// nothing; `view::guard::limit` confirms first. On a Mac, a tab of this
+	/// machine given limits registers Tern's limits helper
+	/// ([`crate::limits::register_helper`]).
 	pub fn limit_tab(&mut self, id: u64, limits: Limits) {
 		let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
 			return;
@@ -3685,6 +3687,9 @@ impl Session {
 			return;
 		}
 		tracing::debug!(id, ?limits, "tab limits changed");
+		if !limits.is_none() && !self.ephemeral && hosts::on_this_machine(hosts::host_of(id)) {
+			crate::limits::register_helper();
+		}
 		tab.limits = limits;
 		let blocks = tab.blocks();
 		for pane in blocks {

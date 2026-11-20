@@ -4807,11 +4807,7 @@ impl Daemon {
 		} else {
 			(spawn.program.clone(), spawn.args.clone())
 		};
-		let sandbox = crate::limits::confine(
-			&mut program,
-			spawn.limits.as_ref(),
-			&self.socket.to_string_lossy(),
-		)?;
+		let sandbox = crate::limits::confine(spawn.limits.as_ref(), &self.socket.to_string_lossy())?;
 		// A window cannot know a remote home: a bare `~` (a window's
 		// "nothing to inherit" on another machine) is this machine's start
 		// folder, `~/…` expands here, and a directory that is gone starts

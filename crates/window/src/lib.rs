@@ -256,9 +256,9 @@ use stencil_platform as platform;
 pub use stencil_platform::Tray;
 pub use stencil_platform::{
 	AccelMods, Accelerator, Action, Agent, AppIcon, AppIdentity, Associations, BundleConfig, Check,
-	Chrome, Clipboard, ClipboardData, DesktopEntry, Display, Event, FileRole, FileType, Host,
-	HostError, Image, Level, MacBundle, Material, Menu, MenuItem, PlistValue, Point, Rect, Role,
-	RoleItem, Size, Submenu, SubmenuKind, UrlScheme, WindowOptions,
+	Chrome, Clipboard, ClipboardData, Daemon, DesktopEntry, Display, Event, FileRole, FileType,
+	Host, HostError, Image, Level, MacBundle, Material, Menu, MenuItem, PlistValue, Point, Rect,
+	Role, RoleItem, Size, Submenu, SubmenuKind, UrlScheme, WindowOptions,
 };
 #[cfg(feature = "share")]
 pub use stencil_platform::{ShareData, ShareMenu};

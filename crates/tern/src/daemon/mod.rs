@@ -661,7 +661,7 @@ pub mod open;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod outbox;
 #[cfg(not(target_arch = "wasm32"))]
-mod process;
+pub(crate) mod process;
 pub mod procs;
 pub mod profile;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]

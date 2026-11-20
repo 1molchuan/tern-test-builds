@@ -51,7 +51,9 @@ fn at(path: &Path) -> impl FnOnce(io::Error) -> BundleError + '_ {
 /// `Contents/MacOS/<exe>` copied from `exe`, `Contents/Info.plist`
 /// declaring `associations` at `version`, `Contents/PkgInfo`, the app's
 /// launch agents in `Contents/Library/LaunchAgents`
-/// ([`stencil_platform::agent_plist`]), and the app icon (`<exe>.icns`
+/// ([`stencil_platform::agent_plist`]), its launch daemons in
+/// `Contents/Library/LaunchDaemons` ([`stencil_platform::daemon_plist`]),
+/// and the app icon (`<exe>.icns`
 /// holding `icns`, when given) and the file types' document icons in
 /// `Contents/Resources`. An app with a helper
 /// ([`stencil_platform::MacBundle::helper`]) gets it as well
@@ -114,6 +116,15 @@ pub fn write(
 			fs::write(&path, text).map_err(at(&path))?;
 		}
 	}
+	if !app.bundle.daemons.is_empty() {
+		let daemons = contents.join("Library/LaunchDaemons");
+		fs::create_dir_all(&daemons).map_err(at(&daemons))?;
+		for daemon in app.bundle.daemons {
+			let path = daemons.join(format!("{}.plist", daemon.label(&app.id)));
+			let text = stencil_platform::daemon_plist(app, daemon, &exe_name);
+			fs::write(&path, text).map_err(at(&path))?;
+		}
+	}
 	let icons: Vec<&PathBuf> = associations
 		.file_types
 		.iter()
@@ -157,18 +168,20 @@ fn write_app(contents: &Path, exe: &Path, exe_name: &str, info: &str) -> Result<
 mod tests {
 	use std::fs;
 
-	use stencil_platform::{Agent, AppIdentity, Associations, BundleConfig, MacBundle};
+	use stencil_platform::{Agent, AppIdentity, Associations, BundleConfig, Daemon, MacBundle};
 
 	#[test]
-	fn the_helper_app_runs_its_own_executable_and_agents_run_the_app() {
+	fn the_helper_app_runs_its_own_executable_and_agents_and_daemons_run_the_app() {
 		const AGENTS: &[Agent] =
 			&[Agent::new("daemon", &["daemon"]), Agent::login("login", &["daemon", "--login"])];
+		const DAEMONS: &[Daemon] = &[Daemon::new("root", &["root"])];
 		let app = AppIdentity {
 			id:     "so.stencil.example".into(),
 			name:   "Example".into(),
 			icon:   None,
 			bundle: BundleConfig {
 				agents: AGENTS,
+				daemons: DAEMONS,
 				mac: MacBundle { helper: Some("Tray"), ..MacBundle::DEFAULT },
 				..BundleConfig::DEFAULT
 			},
@@ -196,6 +209,8 @@ mod tests {
 		assert!(daemon.contains("<string>Contents/MacOS/example</string>"), "{daemon}");
 		let login = read("Contents/Library/LaunchAgents/so.stencil.example.login.plist");
 		assert!(login.contains("<string>Contents/MacOS/example</string>"), "{login}");
+		let root = read("Contents/Library/LaunchDaemons/so.stencil.example.root.plist");
+		assert!(root.contains("<string>Contents/MacOS/example</string>"), "{root}");
 		assert_eq!(read("Contents/MacOS/example"), "the app");
 		assert!(read("Contents/Info.plist").contains("<string>so.stencil.example</string>"));
 	}

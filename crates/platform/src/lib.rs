@@ -393,8 +393,8 @@ pub use accesskit;
 #[cfg(target_os = "linux")]
 pub use agent::repair_login_agent;
 pub use agent::{
-	Agent, AgentError, agent_process, login_agent_registered, register_login_agent, start_agent,
-	unregister_login_agent,
+	Agent, AgentError, Daemon, agent_process, daemon_registered, login_agent_registered,
+	open_login_items, register_daemon, register_login_agent, start_agent, unregister_login_agent,
 };
 #[cfg(windows)]
 pub use agent::{login_command, register_login_command, unregister_login_command};
@@ -438,7 +438,7 @@ pub use mac::{Host, Proxy, Window};
 pub use menu::Tray;
 pub use menu::{Action, Check, Menu, MenuItem, Role, RoleItem, Submenu, SubmenuKind};
 pub use permission::{Permission, permission, request_permission};
-pub use plist::{PlistValue, agent_plist, helper_bundle, helper_plist};
+pub use plist::{PlistValue, agent_plist, daemon_plist, helper_bundle, helper_plist};
 pub(crate) use points::{Point64, Rect64, Size64};
 pub use power::saving_power;
 #[cfg(feature = "share")]

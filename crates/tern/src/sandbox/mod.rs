@@ -6,8 +6,12 @@
 //! ([`crate::limits::Sandbox::launcher`]), on its pseudoterminal and with its
 //! environment. Every pane of the tab names the same sandbox, so the
 //! ceilings hold for the tab as a whole. How depends on the host:
-//! - macOS: a Linux VM per tab made with Apple's `container`, the program a
-//!   session in it (`macos`);
+//! - macOS: a governor process per tab that holds the tab's processes to its
+//!   ceilings (`macos`; `tern sandbox --govern NAME`, started by the first
+//!   launcher): through the kernel's per-process caps, which Tern's root helper
+//!   sets (`helper`; `tern sandbox --helper`, launch daemon
+//!   [`crate::limits::HELPER`]), else by stopping them briefly and killing the
+//!   largest;
 //! - Linux: a systemd user scope per tab, its cgroup holding the program
 //!   (`linux`);
 //! - Windows: a named job object per tab holding the launcher and the program
@@ -17,6 +21,8 @@
 //! when the sandbox can't be made it says why on the pane and exits
 //! nonzero, never running the program outside it.
 
+#[cfg(target_os = "macos")]
+mod helper;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -43,11 +49,22 @@ use crate::limits::Limits;
 /// How `tern sandbox` is used, for a usage error.
 const USAGE: &str = "usage: tern sandbox --name NAME [--cpus N] [--memory MIB] -- PROGRAM [ARG…]";
 
-/// Runs `tern sandbox …`: the program in its sandbox, exiting as it exits.
+/// Runs `tern sandbox …`: the program in its sandbox, exiting as it exits
+/// (on macOS also a tab's governor, `--govern NAME`, and the root helper,
+/// `--helper`).
 ///
 /// 128 + the signal on Unix when one ended it; 2 for a usage error, nonzero
 /// with a message when the sandbox can't be made.
 pub fn main() -> ExitCode {
+	#[cfg(target_os = "macos")]
+	{
+		if std::env::args_os().skip(2).eq([helper::HELPER_FLAG]) {
+			return helper::serve();
+		}
+		if let Some(name) = governor(std::env::args_os().skip(2)) {
+			return macos::govern(&name);
+		}
+	}
 	let args = match parse(std::env::args_os().skip(2)) {
 		Ok(args) => args,
 		Err(usage) => {
@@ -156,12 +173,7 @@ fn parse(words: impl IntoIterator<Item = OsString>) -> Result<Args, Usage> {
 				if name.is_some() {
 					return Err(Usage::Twice(flag));
 				}
-				let valid = !value.is_empty()
-					&& !value.starts_with('-')
-					&& value
-						.bytes()
-						.all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
-				if !valid {
+				if !valid_name(&value) {
 					return Err(Usage::Name(value.into_owned()));
 				}
 				name = Some(value.into_owned());
@@ -201,8 +213,33 @@ fn parse(words: impl IntoIterator<Item = OsString>) -> Result<Args, Usage> {
 	})
 }
 
-/// The directory a sandbox keeps its launchers' lock (and on macOS the
-/// sessions' state) in: `<cache>/sandbox/<name>`.
+/// Whether `name` can name a sandbox: ASCII letters, digits and `-` (never
+/// first).
+fn valid_name(name: &str) -> bool {
+	!name.is_empty()
+		&& !name.starts_with('-')
+		&& name
+			.bytes()
+			.all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+/// The sandbox a governor's command line (`--govern NAME`, after `sandbox`)
+/// names; `None` for any other command line.
+#[cfg(target_os = "macos")]
+fn governor(mut words: impl Iterator<Item = OsString>) -> Option<String> {
+	if words.next()? != macos::GOVERN {
+		return None;
+	}
+	let name = words
+		.next()?
+		.into_string()
+		.ok()
+		.filter(|name| valid_name(name))?;
+	words.next().is_none().then_some(name)
+}
+
+/// The directory a sandbox keeps its launchers' lock (and on macOS its
+/// panes' notes and governor's lock) in: `<cache>/sandbox/<name>`.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn state_dir(name: &str) -> Option<std::path::PathBuf> {
 	stencil_sys::user::Env::current()
@@ -222,19 +259,6 @@ fn lock(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
 		.open(dir.join("lock"))?;
 	file.lock()?;
 	Ok(file)
-}
-
-/// The ceilings for a message: `4 vCPU, 8 GB`.
-#[cfg(target_os = "macos")]
-fn describe(cpus: u16, memory_mib: u32) -> String {
-	let memory = if memory_mib.is_multiple_of(1024) {
-		format!("{} GB", memory_mib / 1024)
-	} else if memory_mib > 1024 {
-		format!("{:.1} GB", f64::from(memory_mib) / 1024.0)
-	} else {
-		format!("{memory_mib} MB")
-	};
-	format!("{cpus} vCPU, {memory}")
 }
 
 #[cfg(test)]

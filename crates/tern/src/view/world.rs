@@ -1111,6 +1111,7 @@ pub const BUNDLE: stencil_window::BundleConfig = stencil_window::BundleConfig {
 		),
 	],
 	agents:       &[crate::daemon::AGENT, crate::daemon::LOGIN],
+	daemons:      &[crate::limits::HELPER],
 	associations: super::file::associations,
 	mac:          stencil_window::MacBundle {
 		// Web views are a browser: they load plain `http://` from anywhere

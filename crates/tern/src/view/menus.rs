@@ -941,9 +941,10 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, x: f32, y: f32) {
 /// The tab menus' resource limit rows for tab `id`: a vCPU slider (Off,
 /// then 1 up to the host's logical CPUs) and a RAM slider (Off, then
 /// [`RAM_GIB`] up to its memory), both disabled with the reason as their
-/// tooltip where the tab's host cannot limit it. On a Mac, a dim note says
-/// a limited tab runs in a Linux VM. The sliders move the menu's draft
-/// ([`draft`]).
+/// tooltip where the tab's host cannot limit it. The sliders move the menu's
+/// draft ([`draft`]). On this Mac, while Tern's limits helper waits to be
+/// allowed, a row under them opens Login Items for it
+/// ([`crate::limits::allow_helper`]).
 fn limit_rows(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	let s = &app.session;
 	let Some(tab) = s.tabs.iter().find(|t| t.id == id) else {
@@ -965,8 +966,12 @@ fn limit_rows(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 		limit_row("vCPU", Icon::Cpu, cpu, why.as_deref()),
 		limit_row("RAM", Icon::Ram, ram, why.as_deref()),
 	];
-	if cfg!(target_os = "macos") && local && why.is_none() {
-		rows.push(MenuItem::section("A limited tab runs in a Linux VM"));
+	if local && why.is_none() && crate::limits::helper_held_back() {
+		rows.push(
+			MenuItem::new("Allow the limits helper in Login Items")
+				.detail("The kernel then holds limits; without it Tern pauses programs")
+				.on_click(|_| crate::limits::allow_helper()),
+		);
 	}
 	rows
 }

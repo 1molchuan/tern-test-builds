@@ -2,7 +2,8 @@
 //! `Contents/Library/LaunchAgents`, registered through `SMAppService` and
 //! started with `launchctl kickstart` (`SMAppService` registers a job but
 //! starts none that is not run at load, and launchd has no public API that
-//! does).
+//! does); launch daemons in its `Contents/Library/LaunchDaemons`, registered
+//! the same way and started by launchd on demand.
 
 use std::{
 	path::{Path, PathBuf},
@@ -15,7 +16,7 @@ use objc2::rc::Retained;
 use objc2_foundation::{NSBundle, NSString};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 
-use crate::{Agent, AgentError};
+use crate::{Agent, AgentError, Daemon};
 
 /// How long [`kickstart`] waits for launchd to get a job it spawns past
 /// `xpcproxy`, which checks the program against the job's launch
@@ -26,31 +27,70 @@ const SPAWN: Duration = Duration::from_secs(1);
 /// throttles a job that just failed (10 s).
 const THROTTLED: Duration = Duration::from_secs(30);
 
-/// `agent`'s launchd label and its `SMAppService` in the main bundle.
+/// The launchd label `label` gives for the main bundle's id, and its plist's
+/// file name, when the bundle carries that plist in `Contents/Library/<dir>`.
 ///
 /// # Errors
 /// [`AgentError::Unavailable`] when the process runs from no bundle, or
-/// from one that does not carry the agent.
-fn service(agent: &Agent) -> Result<(String, Retained<SMAppService>), AgentError> {
+/// from one that does not carry it.
+fn carried(dir: &str, label: impl FnOnce(&str) -> String) -> Result<(String, String), AgentError> {
 	let Some(bundle) = super::main_bundle() else {
 		return Err(AgentError::Unavailable);
 	};
 	let Some(id) = bundle.bundleIdentifier() else {
 		return Err(AgentError::Unavailable);
 	};
-	let label = agent.label(&id.to_string());
+	let label = label(&id.to_string());
 	let plist = format!("{label}.plist");
-	// `SMAppService` reads only the main bundle's agents; one that lacks the
+	// `SMAppService` reads only the main bundle's jobs; one that lacks the
 	// file (a development build's directory, an older bundle) has none.
 	let carried = PathBuf::from(bundle.bundlePath().to_string())
-		.join("Contents/Library/LaunchAgents")
+		.join("Contents/Library")
+		.join(dir)
 		.join(&plist);
 	if !carried.is_file() {
 		return Err(AgentError::Unavailable);
 	}
+	Ok((label, plist))
+}
+
+/// `agent`'s launchd label and its `SMAppService` in the main bundle.
+///
+/// # Errors
+/// As [`carried`].
+fn service(agent: &Agent) -> Result<(String, Retained<SMAppService>), AgentError> {
+	let (label, plist) = carried("LaunchAgents", |id| agent.label(id))?;
 	// SAFETY: a class method taking the plist's file name in the main bundle.
 	let service = unsafe { SMAppService::agentServiceWithPlistName(&NSString::from_str(&plist)) };
 	Ok((label, service))
+}
+
+/// `daemon`'s launchd label and its `SMAppService` in the main bundle.
+///
+/// # Errors
+/// As [`carried`].
+fn daemon_service(daemon: &Daemon) -> Result<(String, Retained<SMAppService>), AgentError> {
+	let (label, plist) = carried("LaunchDaemons", |id| daemon.label(id))?;
+	// SAFETY: a class method taking the plist's file name in the main bundle.
+	let service = unsafe { SMAppService::daemonServiceWithPlistName(&NSString::from_str(&plist)) };
+	Ok((label, service))
+}
+
+/// See [`crate::register_daemon`].
+pub fn register_daemon(daemon: &Daemon) -> Result<(), AgentError> {
+	let (label, service) = daemon_service(daemon)?;
+	enable_service("launch daemon", &label, &service)
+}
+
+/// See [`crate::daemon_registered`].
+pub fn daemon_registered(daemon: &Daemon) -> Result<bool, AgentError> {
+	allowed(&daemon_service(daemon)?.1)
+}
+
+/// See [`crate::open_login_items`].
+pub fn open_login_items() {
+	// SAFETY: a class method that only opens System Settings.
+	unsafe { SMAppService::openSystemSettingsLoginItems() };
 }
 
 /// See [`crate::agent_process`].
@@ -185,7 +225,11 @@ pub fn unregister(agent: &Agent) -> Result<(), AgentError> {
 
 /// See [`crate::login_agent_registered`].
 pub fn registered(agent: &Agent) -> Result<bool, AgentError> {
-	let (_, service) = service(agent)?;
+	allowed(&service(agent)?.1)
+}
+
+/// Whether `service` runs: registered and allowed.
+fn allowed(service: &SMAppService) -> Result<bool, AgentError> {
 	// SAFETY: a property read on a live service.
 	match unsafe { service.status() } {
 		SMAppServiceStatus::Enabled => Ok(true),
@@ -197,7 +241,14 @@ pub fn registered(agent: &Agent) -> Result<bool, AgentError> {
 /// Registers `agent` unless it is, and returns its label once enabled.
 fn enable(agent: &Agent) -> Result<String, AgentError> {
 	let (label, service) = service(agent)?;
-	// An agent never registered reads as not found too (macOS 27), not only
+	enable_service("launch agent", &label, &service)?;
+	Ok(label)
+}
+
+/// Registers `service`, the `what` (launch agent or daemon) of job
+/// `label`, unless it is, and returns once it is enabled.
+fn enable_service(what: &str, label: &str, service: &SMAppService) -> Result<(), AgentError> {
+	// A job never registered reads as not found too (macOS 27), not only
 	// as not registered; the bundle carries it, so either way it registers.
 	// SAFETY: a property read on a live service.
 	let status = unsafe { service.status() };
@@ -206,7 +257,7 @@ fn enable(agent: &Agent) -> Result<String, AgentError> {
 			// SAFETY: registering a live service; failures come back as `NSError`.
 			let registered = unsafe { service.registerAndReturnError() };
 			if registered.is_ok() {
-				tracing::info!(label, "launch agent registered");
+				tracing::info!(label, "{what} registered");
 			}
 			registered
 		} else {
@@ -214,16 +265,15 @@ fn enable(agent: &Agent) -> Result<String, AgentError> {
 		};
 	// SAFETY: as above.
 	match (unsafe { service.status() }, registered) {
-		(SMAppServiceStatus::Enabled, _) => Ok(label),
+		(SMAppServiceStatus::Enabled, _) => Ok(()),
 		(SMAppServiceStatus::RequiresApproval, _) => Err(AgentError::Disabled),
 		(_, Err(error)) => Err(AgentError::Failed(format!(
-			"cannot register launch agent {label}: {}",
+			"cannot register {what} {label}: {}",
 			error.localizedDescription()
 		))),
-		(other, Ok(())) => Err(AgentError::Failed(format!(
-			"launch agent {label} is not enabled (status {})",
-			other.0
-		))),
+		(other, Ok(())) => {
+			Err(AgentError::Failed(format!("{what} {label} is not enabled (status {})", other.0)))
+		},
 	}
 }
 

@@ -7,7 +7,8 @@
 //! session of its own for this process or for a child about to exec;
 //! [`spawn_detached`] starts a child that outlives this process's session.
 //! On Windows [`age`] says how long ago this process was created, and
-//! [`started`] when another one was.
+//! [`started`] when another one was; on macOS [`bsd_info`] reads another
+//! process's record and [`children`] lists its children.
 //!
 //! [`Signal`] exists on every target (it serializes, so a request to signal
 //! a process on another machine can cross a wire); the calls exist on Unix
@@ -271,6 +272,38 @@ pub fn started(pid: u32) -> Option<std::time::SystemTime> {
 	// SAFETY: a fresh handle nothing else owns.
 	let process = unsafe { OwnedHandle::from_raw_handle(process) };
 	crate::fs::file_time(created(process.as_raw_handle())?)
+}
+
+/// Process `pid`'s BSD record (`proc_pidinfo` with `PROC_PIDTBSDINFO`): its
+/// parent, state, flags, owner and start (which `exec` keeps). `None` when
+/// there is no such process, it is a zombie, or it may not be read.
+#[cfg(target_os = "macos")]
+pub fn bsd_info(pid: u32) -> Option<libc::proc_bsdinfo> {
+	let pid = libc::c_int::try_from(pid).ok()?;
+	let size = libc::c_int::try_from(size_of::<libc::proc_bsdinfo>()).ok()?;
+	// SAFETY: plain data, valid all zeroes.
+	let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+	// SAFETY: `info` is writable for `size` bytes, what PROC_PIDTBSDINFO
+	// fills.
+	let written =
+		unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+	(written == size).then_some(info)
+}
+
+/// The children of process `pid` (`proc_listpids` with `PROC_PPID_ONLY`),
+/// listed into `room`: as many as fit there.
+#[cfg(target_os = "macos")]
+pub fn children(pid: u32, room: &mut [libc::pid_t]) -> impl Iterator<Item = u32> + '_ {
+	/// `PROC_PPID_ONLY` (`sys/proc_info.h`), which libc does not name.
+	const PPID_ONLY: u32 = 6;
+	let size = libc::c_int::try_from(size_of_val(room)).unwrap_or(libc::c_int::MAX);
+	// SAFETY: `room` is valid for writes of `size` bytes.
+	let written = unsafe { libc::proc_listpids(PPID_ONLY, pid, room.as_mut_ptr().cast(), size) };
+	let count = usize::try_from(written).unwrap_or(0) / size_of::<libc::pid_t>();
+	room[..count.min(room.len())]
+		.iter()
+		.filter_map(|&child| u32::try_from(child).ok())
+		.filter(|&child| child > 0)
 }
 
 /// Makes this process the leader of a new session and of a new process group

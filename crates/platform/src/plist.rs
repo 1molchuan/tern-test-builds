@@ -14,7 +14,8 @@ use std::borrow::Cow;
 use serde::{Serialize, Serializer, ser::SerializeMap};
 
 use crate::{
-	Agent, AppIdentity, Associations, FileRole, FileType, UrlScheme, associations::folder_action,
+	Agent, AppIdentity, Associations, Daemon, FileRole, FileType, UrlScheme,
+	associations::folder_action,
 };
 
 mod ser;
@@ -65,6 +66,31 @@ pub fn agent_plist(app: &AppIdentity, agent: &Agent, executable: &str) -> String
 		run_at_load:           agent.at_login.then_some(true),
 	})
 	.expect("launch agent metadata uses supported plist types")
+}
+
+/// The plist of `app`'s launch daemon `daemon` ([`Daemon`]), at
+/// `Contents/Library/LaunchDaemons/<label>.plist` in the bundle whose
+/// executable is `executable`.
+///
+/// launchd makes its socket ([`Daemon::socket`], open to every local user)
+/// and runs `Contents/MacOS/<executable>` as root with the daemon's
+/// arguments when a process connects, handing it the socket as `Listener`
+/// (`launch_activate_socket`); nothing keeps it alive. System Settings lists
+/// it under the app.
+pub fn daemon_plist(app: &AppIdentity, daemon: &Daemon, executable: &str) -> String {
+	ser::to_string(&LaunchDaemon {
+		label:     daemon.label(&app.id),
+		program:   format!("Contents/MacOS/{executable}"),
+		arguments: Sequence(std::iter::once(executable).chain(daemon.args.iter().copied())),
+		bundles:   [app.id.as_str()],
+		sockets:   Sockets {
+			listener: Socket {
+				path: daemon.socket(&app.id).to_string_lossy().into_owned(),
+				mode: 0o666,
+			},
+		},
+	})
+	.expect("launch daemon metadata uses supported plist types")
 }
 
 /// Where `app`'s helper is in its bundle; `None` when it has none.
@@ -430,6 +456,37 @@ fn document_icon(kind: &FileType) -> Option<Cow<'_, str>> {
 		.as_ref()?
 		.file_name()
 		.map(|name| name.to_string_lossy())
+}
+
+#[derive(Serialize)]
+struct LaunchDaemon<'a, I: Iterator + Clone>
+where
+	I::Item: Serialize,
+{
+	#[serde(rename = "Label")]
+	label:     String,
+	#[serde(rename = "BundleProgram")]
+	program:   String,
+	#[serde(rename = "ProgramArguments", bound(serialize = "I::Item: Serialize"))]
+	arguments: Sequence<I>,
+	#[serde(rename = "AssociatedBundleIdentifiers")]
+	bundles:   [&'a str; 1],
+	#[serde(rename = "Sockets")]
+	sockets:   Sockets,
+}
+
+#[derive(Serialize)]
+struct Sockets {
+	#[serde(rename = "Listener")]
+	listener: Socket,
+}
+
+#[derive(Serialize)]
+struct Socket {
+	#[serde(rename = "SockPathName")]
+	path: String,
+	#[serde(rename = "SockPathMode")]
+	mode: u32,
 }
 
 #[derive(Serialize)]

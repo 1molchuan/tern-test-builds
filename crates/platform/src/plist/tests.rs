@@ -212,6 +212,23 @@ fn the_apps_mac_policy_and_own_keys_are_declared() {
 }
 
 #[test]
+fn a_daemon_runs_as_root_when_its_socket_is_used() {
+	assert_eq!(
+		parse(&daemon_plist(&app(), &Daemon::new("helper", &["sandbox", "--helper"]), "example")),
+		json!({
+			"Label": "so.stencil.example.helper",
+			"BundleProgram": "Contents/MacOS/example",
+			"ProgramArguments": ["example", "sandbox", "--helper"],
+			"AssociatedBundleIdentifiers": ["so.stencil.example"],
+			"Sockets": {"Listener": {
+				"SockPathName": "/var/run/so.stencil.example.helper.sock",
+				"SockPathMode": 438
+			}}
+		})
+	);
+}
+
+#[test]
 fn login_agent_runs_at_load() {
 	let mut expected = expected_agent(json!(["example", "daemon", "--login"]));
 	expected["Label"] = json!("so.stencil.example.login");

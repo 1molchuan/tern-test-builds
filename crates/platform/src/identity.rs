@@ -7,7 +7,7 @@
 
 use std::{fmt, sync::OnceLock};
 
-use crate::{Agent, Associations, PlistValue};
+use crate::{Agent, Associations, Daemon, PlistValue};
 
 /// Who the app is.
 #[derive(Clone, Debug)]
@@ -37,6 +37,10 @@ pub struct BundleConfig {
 	/// ([`start_agent`](crate::start_agent)): generated macOS bundles carry
 	/// their launch agents.
 	pub agents:       &'static [Agent],
+	/// Helpers the system runs as root for the app from its bundle
+	/// ([`register_daemon`](crate::register_daemon)): generated macOS
+	/// bundles carry their launch daemons.
+	pub daemons:      &'static [Daemon],
 	/// The URL schemes, file types and folders the app handles: registered
 	/// for the user ([`register_associations`](crate::register_associations))
 	/// and declared by generated bundles.
@@ -50,11 +54,12 @@ pub struct BundleConfig {
 }
 
 impl BundleConfig {
-	/// No usage descriptions, agents or associations; [`MacBundle::DEFAULT`]
-	/// and [`DesktopEntry::DEFAULT`].
+	/// No usage descriptions, agents, daemons or associations;
+	/// [`MacBundle::DEFAULT`] and [`DesktopEntry::DEFAULT`].
 	pub const DEFAULT: Self = Self {
 		usage:        &[],
 		agents:       &[],
+		daemons:      &[],
 		associations: Associations::default,
 		mac:          MacBundle::DEFAULT,
 		desktop:      DesktopEntry::DEFAULT,

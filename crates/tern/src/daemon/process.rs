@@ -106,9 +106,10 @@ pub(super) fn argv(pid: u32) -> Option<Vec<String>> {
 }
 
 /// Its environment, `NAME=value` each ([`procargs`]; empty when
-/// unreadable: another user's process).
+/// unreadable: another user's process). The macOS sandbox reads it too, for
+/// its tab's mark.
 #[cfg(target_os = "macos")]
-pub(super) fn environ(pid: u32) -> Vec<String> {
+pub fn environ(pid: u32) -> Vec<String> {
 	procargs(pid).map_or_default(|(_, env)| env)
 }
 
@@ -133,21 +134,9 @@ pub(super) fn runs_replaced(pid: u32, program: &std::path::Path) -> bool {
 	let Ok(made) = std::fs::metadata(program).and_then(|m| m.created()) else {
 		return false;
 	};
-	let (Ok(pid), Ok(size)) = (
-		libc::c_int::try_from(pid),
-		libc::c_int::try_from(std::mem::size_of::<libc::proc_bsdinfo>()),
-	) else {
+	let Some(info) = stencil_sys::process::bsd_info(pid) else {
 		return false;
 	};
-	// SAFETY: the struct is plain data, valid all zeroes.
-	let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-	// SAFETY: `info` is writable for `size` bytes, what PROC_PIDTBSDINFO
-	// fills.
-	let written =
-		unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
-	if written != size {
-		return false;
-	}
 	let started = std::time::UNIX_EPOCH
 		+ std::time::Duration::from_secs(info.pbi_start_tvsec)
 		+ std::time::Duration::from_micros(info.pbi_start_tvusec);
@@ -252,23 +241,10 @@ pub(super) fn cwd(pid: u32) -> Option<String> {
 	(end > 0).then(|| String::from_utf8_lossy(&bytes[..end]).into_owned())
 }
 
-/// Its children (`proc_listpids` with `PROC_PPID_ONLY`).
+/// Its children (the first 64, [`stencil_sys::process::children`]).
 #[cfg(target_os = "macos")]
 fn children(pid: u32) -> Vec<u32> {
-	/// `PROC_PPID_ONLY` (`sys/proc_info.h`), which libc does not name.
-	const PPID_ONLY: u32 = 6;
-	let mut pids = [0 as libc::pid_t; 64];
-	let Ok(size) = libc::c_int::try_from(std::mem::size_of_val(&pids)) else {
-		return Vec::new();
-	};
-	// SAFETY: `pids` is valid for writes of `size` bytes.
-	let written = unsafe { libc::proc_listpids(PPID_ONLY, pid, pids.as_mut_ptr().cast(), size) };
-	let count = usize::try_from(written).unwrap_or(0) / std::mem::size_of::<libc::pid_t>();
-	pids[..count.min(pids.len())]
-		.iter()
-		.filter_map(|&p| u32::try_from(p).ok())
-		.filter(|&p| p > 0)
-		.collect()
+	stencil_sys::process::children(pid, &mut [0; 64]).collect()
 }
 
 /// Its name (`/proc/PID/comm`).
