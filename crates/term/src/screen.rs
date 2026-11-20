@@ -57,7 +57,10 @@ pub use self::{
 	url::CellUrl,
 };
 use self::{
-	history::LastVisitedPrompt, links::HyperlinkPool, osc::PromptSettings, selection::Selection,
+	history::LastVisitedPrompt,
+	links::HyperlinkPool,
+	osc::PromptSettings,
+	selection::{Selection, SelectionState},
 };
 use crate::{
 	cell::{Cell, Color, Line, Multicell, Pen, Prompt, Style, Width},
@@ -482,7 +485,7 @@ pub struct Screen {
 	/// Last printed character, for REP.
 	last_char:           Option<char>,
 	/// Current selection.
-	selection:           Option<Selection>,
+	selection:           SelectionState,
 	/// Answers to queries (DA, DSR) waiting to be written to the program.
 	replies:             Vec<u8>,
 	/// Settings from the embedder.
@@ -682,7 +685,7 @@ impl Screen {
 			shift: 0,
 			title: String::new(),
 			last_char: None,
-			selection: None,
+			selection: SelectionState::None,
 			replies: Vec::new(),
 			palette: Palette::new(config.theme),
 			config,
@@ -947,7 +950,7 @@ impl Screen {
 		let row = usize::from(row);
 		self
 			.visible_line(row)
-			.map_or_default(|line| Self::line_runs(line, self.selection, self.abs_row(row)))
+			.map_or_default(|line| Self::line_runs(line, self.selection.range(), self.abs_row(row)))
 	}
 
 	/// The runs of `line`, absolute line `abs`, with `selection` highlighted
@@ -1230,7 +1233,7 @@ impl Screen {
 		self.tabs = resized_tabs(&self.tabs, cols);
 		self.offset = self.offset.min(self.history.len());
 		self.last_visited_prompt = None;
-		self.selection = None;
+		self.selection = SelectionState::None;
 		self.rewrap_pager(cols);
 
 		// content by scrolling the top row into the scrollback.
@@ -1625,6 +1628,16 @@ impl Screen {
 		self.clear_scrolled_multicells(top, bottom, n);
 		self.reline_within(top, bottom);
 		let add_to_history = add_to_history && top == 0 && !self.alt_screen();
+		let end = self.pushed + bottom as u64 + 1;
+		if !add_to_history {
+			self
+				.selection
+				.scroll(self.pushed + top as u64..end, -(n as i64));
+		} else if bottom + 1 < self.rows {
+			// The history and the scrolling rows keep their absolute numbers.
+			// Only the fixed rows below the margin acquire new ones.
+			self.selection.scroll(end..u64::MAX, n as i64);
+		}
 		if top == 0 && bottom + 1 == self.grid.len() {
 			self.grid.rotate_left(n);
 		} else {
@@ -1653,6 +1666,15 @@ impl Screen {
 		if n == 0 {
 			return;
 		}
+		let start = self.pushed + top as u64;
+		let end = self.pushed + bottom as u64 + 1;
+		self.selection.scroll(start..end, n as i64);
+		self.rotate_down(top, bottom, n);
+	}
+
+	/// Moves the grid cells after selection accounting, shared with scrollback
+	/// restoration.
+	fn rotate_down(&mut self, top: usize, bottom: usize, n: usize) {
 		self.clear_scrolled_multicells(top, bottom, n);
 		self.reline_within(top, bottom);
 		if top == 0 && bottom + 1 == self.grid.len() {
@@ -1709,15 +1731,28 @@ impl Screen {
 		let n = count.min(limit).min(self.bottom + 1 - self.top);
 		self.graphics_scroll(n as i32, self.top, self.bottom);
 		for _ in 0..n {
-			let popped = fill.then(|| self.pop_history()).flatten();
-			self.index_down(self.top, self.bottom, 1);
-			if let Some(mut line) = popped {
+			if let Some(mut line) = fill.then(|| self.pop_history()).flatten() {
+				// The popped row becomes grid row zero. The scrolling rows keep
+				// their absolute numbers, except the discarded bottom row. Fixed
+				// rows outside the margins now have absolute numbers one smaller.
+				let old_top = self.pushed + 1;
+				if self.top > 0 {
+					self
+						.selection
+						.scroll(old_top..old_top + self.top as u64, -1);
+				}
+				self
+					.selection
+					.scroll(old_top + self.bottom as u64..u64::MAX, -1);
+				self.rotate_down(self.top, self.bottom, 1);
 				line.fit(self.cols);
 				line.wrapped = false;
 				self.grid[0] = line;
 				// The rest of a block this line was part of is still in the
 				// scrollback, so its cells cannot refer to it any more.
 				self.clear_multicells_in(0, 0, self.cols, false);
+			} else {
+				self.index_down(self.top, self.bottom, 1);
 			}
 		}
 	}
@@ -1958,7 +1993,7 @@ impl Screen {
 		self.active_link = 0;
 		self.offset = 0;
 		self.relined += 1;
-		self.selection = None;
+		self.selection = SelectionState::None;
 		self.reached = 0;
 		self.extra_cursors.clear();
 		self.graphics_switch_buffer();
@@ -2018,7 +2053,7 @@ impl Screen {
 		self.tabs = default_tabs(self.cols);
 		self.cursor_reset();
 		self.saved = [None, None];
-		self.selection = None;
+		self.selection = SelectionState::None;
 		self.extra_cursors.clear();
 		self.extra_cursor_color = [ExtraCursorColor::None; 2];
 		self.key_flags = [KeyFlagStack::new(), KeyFlagStack::new()];

@@ -177,7 +177,7 @@ impl Screen {
 	/// terminal wrapped them; a rectangle selection is never one.
 	#[must_use]
 	pub fn selection_url(&self) -> Option<String> {
-		let selection = self.selection.filter(|s| !s.rectangle)?;
+		let selection = self.selection.range().filter(|s| !s.rectangle)?;
 		self.url_of(&self.text_for_range(selection, true, false).concat())
 	}
 

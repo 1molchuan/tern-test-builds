@@ -930,10 +930,7 @@ impl Screen {
 		if let Some(run) = &mut self.elided.running {
 			shift(&mut run.start);
 		}
-		if self
-			.selection
-			.is_some_and(|s| s.start.line.max(s.end.line) >= at)
-		{
+		if self.selection.extent().is_some_and(|(_, last)| last >= at) {
 			self.set_selection(None);
 		}
 		self.last_visited_prompt = None;

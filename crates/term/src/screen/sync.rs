@@ -79,7 +79,7 @@ impl Screen {
 			version:     NEXT_VERSION.fetch_add(1, Ordering::Relaxed),
 			lines:       self.grid.iter().cloned().collect(),
 			first:       self.pushed,
-			selection:   self.selection,
+			selection:   self.selection.range(),
 			cursor:      self.cursor_cell_at(0),
 			show_cursor: self.modes.show_cursor,
 			shape:       self.cursor_shape,

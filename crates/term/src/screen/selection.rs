@@ -8,6 +8,8 @@
 //! this crate keeps one selection in absolute coordinates instead, which is
 //! what a single-cursor terminal needs and what makes "follow the text" free.
 
+use std::ops::Range;
+
 use super::Screen;
 use crate::{
 	cell::{Cell, Width},
@@ -30,6 +32,63 @@ pub enum SelectionMode {
 	Char,
 	Word,
 	Line,
+}
+
+/// A plain press tracks its cell immediately, but selects nothing until the
+/// drag leaves it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SelectionState {
+	None,
+	Pressed(Point),
+	Range(Selection),
+}
+
+impl SelectionState {
+	pub(super) const fn extent(self) -> Option<(u64, u64)> {
+		match self {
+			Self::None => None,
+			Self::Pressed(p) => Some((p.line, p.line)),
+			Self::Range(range) => Some(range.extent()),
+		}
+	}
+
+	/// Moves text within `region` (absolute rows). A selection crossing a margin
+	/// or losing rows at the far edge no longer describes one contiguous piece
+	/// of text.
+	pub(super) fn scroll(&mut self, region: Range<u64>, delta: i64) {
+		let Some((first, last)) = self.extent() else {
+			return;
+		};
+		if last < region.start || first >= region.end {
+			return;
+		}
+		let kept = if delta < 0 {
+			region.start + delta.unsigned_abs()..region.end
+		} else {
+			region.start..region.end.saturating_sub(delta.unsigned_abs())
+		};
+		if !kept.contains(&first) || !kept.contains(&last) {
+			*self = Self::None;
+			return;
+		}
+		let shift = |p: &mut Point| p.line = p.line.wrapping_add_signed(delta);
+		match self {
+			Self::Pressed(p) => shift(p),
+			Self::Range(s) => {
+				shift(&mut s.start);
+				shift(&mut s.end);
+				shift(&mut s.anchor);
+			},
+			Self::None => unreachable!(),
+		}
+	}
+
+	pub(super) const fn range(self) -> Option<Selection> {
+		match self {
+			Self::Range(range) => Some(range),
+			_ => None,
+		}
+	}
 }
 
 /// A selection: the cells it covers and the input that produced them.
@@ -170,9 +229,24 @@ impl Screen {
 	/// Makes `selection` the selection, taking a new [`Screen::version`]
 	/// when it differs.
 	pub(super) fn set_selection(&mut self, selection: Option<Selection>) {
-		if self.selection != selection {
-			self.selection = selection;
+		let state = selection.map_or(SelectionState::None, SelectionState::Range);
+		if self.selection != state {
+			self.selection = state;
 			self.touch();
+		}
+	}
+
+	/// Anchors a mouse drag on the text under the press without selecting a cell
+	/// yet.
+	pub fn begin_selection(&mut self, at: (u16, u16)) {
+		self.clear_selection();
+		self.selection = SelectionState::Pressed(self.point(at));
+	}
+
+	/// Releases a plain click's unused anchor; a drag keeps its selected text.
+	pub fn finish_selection(&mut self) {
+		if matches!(self.selection, SelectionState::Pressed(_)) {
+			self.selection = SelectionState::None;
 		}
 	}
 
@@ -187,20 +261,21 @@ impl Screen {
 	/// [`select_rectangle`](Self::select_rectangle)).
 	#[must_use]
 	pub fn is_rectangle_selection(&self) -> bool {
-		self.selection.is_some_and(|s| s.rectangle)
+		self.selection.range().is_some_and(|s| s.rectangle)
 	}
 
 	/// Moves the selection's loose end to `to`, extending by `mode` and
-	/// keeping the anchor set by the last [`select`](Self::select),
+	/// keeping the anchor set by the last
+	/// [`begin_selection`](Self::begin_selection), [`select`](Self::select),
 	/// [`select_word`](Self::select_word), [`select_line`](Self::select_line)
 	pub fn extend_selection(&mut self, to: (u16, u16), mode: SelectionMode) {
-		let Some(selection) = self.selection else {
-			self.select(to, to);
-			return;
-		};
 		let to = self.point(to);
-		let anchor = selection.anchor;
-		let rectangle = selection.rectangle;
+		let (anchor, rectangle) = match self.selection {
+			SelectionState::Pressed(anchor) if anchor != to => (anchor, false),
+			SelectionState::Range(range) => (range.anchor, range.rectangle),
+			// A click, or the selected text was overwritten during the drag.
+			_ => return,
+		};
 		let extended = match mode {
 			SelectionMode::Char => Selection::new(anchor, to, mode, rectangle),
 			SelectionMode::Word => {
@@ -282,7 +357,7 @@ impl Screen {
 	/// more below it. `None` without a selection.
 	#[must_use]
 	pub fn selection_ends(&self) -> Option<((i64, u16), (i64, u16))> {
-		let selection = self.selection?;
+		let selection = self.selection.range()?;
 		let top = self.abs_row(0).cast_signed();
 		let end = |p: Point| {
 			(p.line.cast_signed() - top, u16::try_from(p.col.min(self.cols - 1)).unwrap_or(u16::MAX))
@@ -296,7 +371,7 @@ impl Screen {
 	/// Returns whether the moved end is now the first cell; without a
 	/// selection, selects `to` alone.
 	pub fn move_selection_end(&mut self, start: bool, to: (u16, u16)) -> bool {
-		let Some(selection) = self.selection else {
+		let Some(selection) = self.selection.range() else {
 			self.select(to, to);
 			return start;
 		};
@@ -313,7 +388,7 @@ impl Screen {
 	/// Whether anything is selected (without extracting its text).
 	#[must_use]
 	pub const fn has_selection(&self) -> bool {
-		self.selection.is_some()
+		self.selection.range().is_some()
 	}
 
 	/// The selected text: wrapped rows join without a newline, other rows end
@@ -321,7 +396,7 @@ impl Screen {
 	/// selections according to `strip_trailing_spaces`.
 	#[must_use]
 	pub fn selection_text(&self) -> Option<String> {
-		let selection = self.selection?;
+		let selection = self.selection.range()?;
 		let strip = match self.config.strip_trailing_spaces {
 			StripTrailingSpaces::Never => false,
 			StripTrailingSpaces::Always => true,
@@ -343,7 +418,7 @@ impl Screen {
 		insert_newlines: bool,
 		strip_trailing_whitespace: bool,
 	) -> Vec<String> {
-		self.selection.map_or_default(|selection| {
+		self.selection.range().map_or_default(|selection| {
 			self.text_for_range(selection, insert_newlines, strip_trailing_whitespace)
 		})
 	}
@@ -446,8 +521,8 @@ impl Screen {
 		if row >= self.rows {
 			return;
 		}
-		let abs = self.abs_row(row);
-		if self.selection.is_some_and(|s| {
+		let abs = self.pushed + row as u64;
+		if self.selection.range().is_some_and(|s| {
 			let (first, last) = s.extent();
 			first <= abs && abs <= last
 		}) {
@@ -459,11 +534,11 @@ impl Screen {
 	/// scrollback: its text is gone, so the selection cannot be shown or
 	/// copied any more.
 	pub(super) fn forget_evicted_selection(&mut self) {
-		let Some(selection) = self.selection else {
+		let Some((_, last)) = self.selection.extent() else {
 			return;
 		};
 		let oldest = self.pushed - self.history.len() as u64;
-		if selection.end.line < oldest {
+		if last < oldest {
 			self.set_selection(None);
 		}
 	}
@@ -830,6 +905,71 @@ mod tests {
 		assert_eq!(s.selection_text().as_deref(), Some("ab"));
 		s.select_rectangle((0, 0), (0, 4));
 		assert_eq!(s.selection_text().as_deref(), Some("ab   "));
+	}
+
+	#[test]
+	fn drag_anchors_before_the_first_move_and_does_not_restart_after_erasure() {
+		let mut s = screen(10, 2, "first\r\nsecond");
+		s.begin_selection((0, 1));
+		s.extend_selection((0, 1), SelectionMode::Char);
+		assert!(!s.has_selection(), "a plain press does not select a cell");
+		s.feed(b"\r\nthird");
+		s.extend_selection((0, 2), SelectionMode::Char);
+		assert_eq!(s.selection_text().as_deref(), Some("irst\nsec"));
+		s.feed(b"\x1b[H\x1b[K");
+		s.extend_selection((1, 2), SelectionMode::Char);
+		assert_eq!(s.selection_text(), None);
+	}
+
+	#[test]
+	fn writes_intersect_the_live_grid_not_the_scrolled_viewport() {
+		let mut s = screen(10, 3, "old\r\none\r\ntwo\r\nend");
+		s.scroll_display(1);
+		s.select((0, 0), (0, 2));
+		s.feed(b"\x1b[Hnew");
+		assert_eq!(s.selection_text().as_deref(), Some("old"));
+		s.select((1, 0), (1, 2));
+		assert_eq!(s.selection_text().as_deref(), Some("new"));
+		s.feed(b"\r\x1b[K");
+		assert_eq!(s.selection_text(), None);
+	}
+
+	#[test]
+	fn regional_scroll_moves_the_text_and_drag_anchor_or_cancels_a_split_range() {
+		for buffer in ["", "\x1b[?1049h"] {
+			let mut s = screen(10, 5, buffer);
+			s.feed(b"a\r\nb\r\nc\r\nd\r\ne\x1b[2;4r");
+			s.begin_selection((3, 0));
+			s.feed(b"\x1b[S");
+			s.extend_selection((1, 0), SelectionMode::Char);
+			assert_eq!(s.selection_text().as_deref(), Some("c\nd"));
+			s.feed(b"\x1b[T");
+			assert_eq!(s.selection_ends(), Some(((2, 0), (3, 0))));
+			s.extend_selection((3, 0), SelectionMode::Char);
+			assert_eq!(s.selection_text().as_deref(), Some("d"));
+			s.feed(b"\x1b[T");
+			assert_eq!(s.selection_text(), None, "the bottom row was discarded");
+
+			s.select_line(0);
+			s.feed(b"\x1b[2S");
+			assert_eq!(s.selection_text().as_deref(), Some("a"));
+			s.select((0, 0), (2, 0));
+			s.feed(b"\x1b[S");
+			assert_eq!(s.selection_text(), None, "the range straddled a margin");
+		}
+	}
+
+	#[test]
+	fn fixed_footer_keeps_its_text_when_a_region_pushes_and_restores_history() {
+		let mut s = screen(10, 4, "a\r\nb\r\nc\r\nfooter\x1b[1;3r");
+		s.select_line(3);
+		s.feed(b"\x1b[2S");
+		assert_eq!(s.selection_text().as_deref(), Some("footer"));
+		s.feed(b"\x1b[2+T");
+		assert_eq!(s.selection_text().as_deref(), Some("footer"));
+		s.select((0, 0), (2, 0));
+		s.feed(b"\x1b[2S\x1b[2+T");
+		assert_eq!(s.selection_text().as_deref(), Some("a\nb\nc"));
 	}
 
 	#[test]

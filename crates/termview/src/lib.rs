@@ -875,8 +875,6 @@ pub struct Grid {
 	/// The grid never takes keyboard focus nor reports focus to its
 	/// program ([`Grid::set_keyless`]).
 	keyless:       bool,
-	/// Where a selection drag started while the primary button is down.
-	press:         Option<(u16, u16)>,
 	/// A primary press on surface content is down (its release may finish
 	/// a document text selection).
 	surface_press: bool,
@@ -2358,7 +2356,6 @@ impl Grid {
 		for fx in [self.fx, self.fx_top] {
 			ui.update_painted::<Effects, _>(fx, |fx| fx.0.clear());
 		}
-		self.press = None;
 		self.pointer = None;
 		self.held = None;
 		self.wheel = 0.0;
@@ -4791,35 +4788,17 @@ fn grid_press<A: 'static>(
 			grid.mode = SelectionMode::Line;
 		},
 		// Shift extends the selection from its anchor, by what made it.
-		_ if ev.mods.shift && screen.selection_text().is_some() => {
+		_ if ev.mods.shift && screen.has_selection() => {
 			screen.extend_selection(at, grid.mode);
 		},
 		_ => {
-			screen.clear_selection();
+			screen.begin_selection(at);
 			grid.mode = SelectionMode::Char;
 		},
 	}
-	grid.press = Some(at);
 	grid.pointer = Some((ev.x, ev.y));
 	grid.draw(ui, term);
 	Pressed::Done
-}
-
-/// Moves a selection drag's loose end to visible cell `at`: the first move
-/// of a plain drag selects from the press, later ones (and word or line
-/// drags) extend from the anchor by the drag's mode.
-fn drag_to(grid: &Grid, term: &mut Terminal, at: (u16, u16)) {
-	let Some(from) = grid.press else {
-		return;
-	};
-	let screen = term.screen_mut();
-	if grid.mode == SelectionMode::Char && screen.selection_text().is_none() {
-		if at != from {
-			screen.select(from, at);
-		}
-	} else {
-		screen.extend_selection(at, grid.mode);
-	}
 }
 
 impl Grid {
@@ -4847,7 +4826,7 @@ fn autoscroll<A: TermHost>(app: &mut A, id: u64) {
 		return;
 	};
 	grid.auto = false;
-	let (Some(_), Some((x, y)), Some(m)) = (grid.press, grid.pointer, grid.metrics) else {
+	let (Some((x, y)), Some(m)) = (grid.pointer, grid.metrics) else {
 		return;
 	};
 	let (up, beyond) = grid.beyond(ui, y);
@@ -4857,7 +4836,7 @@ fn autoscroll<A: TermHost>(app: &mut A, id: u64) {
 	}
 	grid.scroll_by(ui, term, if up { lines } else { -lines });
 	if let Some((at, _)) = grid.cell_at(ui, term, x, y) {
-		drag_to(grid, term, at);
+		term.screen_mut().extend_selection(at, grid.mode);
 	}
 	grid.draw(ui, term);
 	grid.auto = true;
@@ -4900,15 +4879,15 @@ fn pointermove<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 		}
 		return;
 	}
-	if grid.press.is_none() && !term.screen().mouse_reporting() {
+	if grid.pointer.is_none() && !term.screen().mouse_reporting() {
 		return;
 	}
 	let Some((at, px)) = grid.cell_at(ui, term, ev.x, ev.y) else {
 		return;
 	};
-	if grid.press.is_some() {
+	if grid.pointer.is_some() {
 		grid.pointer = Some((ev.x, ev.y));
-		drag_to(grid, term, at);
+		term.screen_mut().extend_selection(at, grid.mode);
 		grid.draw(ui, term);
 		if !grid.auto && grid.beyond(ui, ev.y).1 > 0.0 {
 			grid.auto = true;
@@ -4948,7 +4927,7 @@ fn url_hover<A: 'static>(
 	let opens = ev.mods.primary || (plain && !ev.mods.shift && !screen.mouse_reporting());
 	// A marker of long output clicks without ⌘.
 	let marks = !ev.mods.shift && !screen.mouse_reporting();
-	let at = (grid.press.is_none() && grid.touch.is_none() && !Grid::on_surface(ui, ev.target))
+	let at = (grid.pointer.is_none() && grid.touch.is_none() && !Grid::on_surface(ui, ev.target))
 		.then(|| grid.cell_at(ui, term, ev.x, ev.y).map(|(at, _)| at))
 		.flatten();
 	if at.is_none() || at != grid.tip_at {
@@ -5028,7 +5007,10 @@ fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 		};
 		let link = grid.link.take();
 		let marker = grid.marker.take();
-		let dragged = grid.press.take().is_some();
+		let dragged = grid.pointer.take().is_some();
+		if dragged && let Some(term) = term.as_deref_mut() {
+			term.screen_mut().finish_selection();
+		}
 		let surface = std::mem::take(&mut grid.surface_press);
 		// Surface text the press selected (a drag, or a finger's long press:
 		// no tap).
@@ -5038,7 +5020,6 @@ fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 		let surface_selected = surface_text.is_some();
 		let touch = grid.touch.take();
 		let tap = touch.is_some_and(|t| !t.panned) && !surface_selected;
-		grid.pointer = None;
 		// A pan the finger flicked off coasts on.
 		if let Some(t) = touch.filter(|t| t.panned)
 			&& ev.time - t.last <= FLICK_REST_MS

@@ -290,7 +290,10 @@ impl Screen {
 		line.fit(self.cols);
 		self.grid.pop_back();
 		self.grid.push_front(line);
-		self.forget_evicted_selection();
+		// Only the old last row (one past the new grid) was lost.
+		self
+			.selection
+			.scroll(self.pushed + self.rows as u64..u64::MAX, -1);
 		true
 	}
 

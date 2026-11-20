@@ -71,24 +71,11 @@ struct Inner {
 	window:  (usize, usize),
 	/// Whether rows changed since the window was last extracted.
 	stale:   bool,
-	/// The selection drag under way, while the primary button is down.
-	drag:    Option<Drag>,
+	/// Last cell under the pointer while dragging.
+	drag:    Option<(usize, u16)>,
 	/// What the last press selected by (double click: words, triple:
 	/// lines), which a drag and a shift-click extend by.
 	mode:    SelectionMode,
-}
-
-/// A selection drag: the (line, column) pressed and the last one the
-/// pointer was over.
-#[derive(Clone, Copy)]
-struct Drag {
-	/// The cell pressed.
-	from:      (usize, u16),
-	/// The cell the selection last reached.
-	at:        (usize, u16),
-	/// Whether it selected yet: a plain press selects nothing until the
-	/// pointer leaves its cell.
-	selecting: bool,
 }
 
 /// The selection of one [`Mini`] as the document's
@@ -374,65 +361,40 @@ impl Inner {
 	/// click selects the word, a triple click the line, shift extends the
 	/// selection and a plain press drops it; a drag goes on from here.
 	fn press(&mut self, at: (usize, u16), clicks: u32, shift: bool) {
-		let selecting = match clicks {
+		let row = self.reveal(at.0);
+		match clicks {
 			2 => {
-				let row = self.reveal(at.0);
 				self.screen.select_word((row, at.1));
 				self.mode = SelectionMode::Word;
-				true
 			},
 			n if n >= 3 => {
-				let row = self.reveal(at.0);
 				self.screen.select_line(row);
 				self.mode = SelectionMode::Line;
-				true
 			},
 			_ if shift && self.screen.has_selection() => {
-				self.extend(at);
-				true
+				self.screen.extend_selection((row, at.1), self.mode);
 			},
 			_ => {
-				self.screen.clear_selection();
+				self.screen.begin_selection((row, at.1));
 				self.mode = SelectionMode::Char;
-				false
 			},
-		};
+		}
 		self.scroll_to(0);
-		self.drag = Some(Drag { from: at, at, selecting });
+		self.drag = Some(at);
 	}
 
 	/// Moves a drag's loose end to cell `at`: the first move of a plain
 	/// drag off its cell selects from the press, later ones (and word or
 	/// line drags) extend from the anchor. Whether the selection changed.
 	fn drag_to(&mut self, at: (usize, u16)) -> bool {
-		let Some(drag) = self.drag else {
-			return false;
-		};
-		if drag.at == at {
+		if self.drag.is_none_or(|last| last == at) {
 			return false;
 		}
-		let selecting = if drag.selecting {
-			self.extend(at);
-			true
-		} else if at != drag.from {
-			// Anchor at the press, then reach `at`: the two may not show in
-			// one screenful.
-			let row = self.reveal(drag.from.0);
-			self.screen.select((row, drag.from.1), (row, drag.from.1));
-			self.extend(at);
-			true
-		} else {
-			false
-		};
-		self.scroll_to(0);
-		self.drag = Some(Drag { at, selecting, ..drag });
-		true
-	}
-
-	/// Extends the selection from its anchor to cell `at` by the mode.
-	fn extend(&mut self, at: (usize, u16)) {
 		let row = self.reveal(at.0);
 		self.screen.extend_selection((row, at.1), self.mode);
+		self.scroll_to(0);
+		self.drag = Some(at);
+		true
 	}
 }
 
@@ -485,6 +447,7 @@ impl PaintedSelection for Claim {
 			return;
 		};
 		inner.drag = None;
+		inner.screen.finish_selection();
 		if inner.screen.has_selection() {
 			inner.screen.clear_selection();
 			inner.repaint(doc);
@@ -545,6 +508,7 @@ fn hook<A: HasUi>(ui: &mut Ui<A>, root: NodeId, inner: &Rc<RefCell<Inner>>) {
 		ui.on(root, kind, move |_app: &mut A, _ev: &mut Event| {
 			if let Ok(mut inner) = released.try_borrow_mut() {
 				inner.drag = None;
+				inner.screen.finish_selection();
 			}
 		});
 	}

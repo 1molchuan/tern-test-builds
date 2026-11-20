@@ -226,7 +226,7 @@ impl Screen {
 			}
 		}
 		self.trim_history();
-		self.selection = None;
+		self.clear_selection();
 		self.last_visited_prompt = None;
 		Ok(())
 	}
