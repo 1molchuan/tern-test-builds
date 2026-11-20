@@ -6,9 +6,9 @@ use std::{fmt, ops::Range, ptr::NonNull, sync::Arc};
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{
 	MTLBlitCommandEncoder, MTLBuffer, MTLClearColor, MTLCommandBuffer, MTLCommandEncoder,
-	MTLCounterDontSample, MTLIndexType, MTLLoadAction, MTLOrigin, MTLRenderCommandEncoder,
-	MTLRenderPassDescriptor, MTLSamplerState, MTLScissorRect, MTLSize, MTLStoreAction, MTLViewport,
-	MTLWinding,
+	MTLCounterDontSample, MTLCullMode, MTLIndexType, MTLLoadAction, MTLOrigin,
+	MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLSamplerState, MTLScissorRect, MTLSize,
+	MTLStoreAction, MTLViewport, MTLWinding,
 };
 use smallvec::SmallVec;
 
@@ -16,7 +16,7 @@ use super::{
 	Metal, Obj,
 	device::Shared,
 	done::Done,
-	pipeline::{FRAGMENT, MAX_BUFFERS, Pipeline, Placed, Table, VERTEX, vertex_slot},
+	pipeline::{FRAGMENT, MAX_BUFFERS, Pipeline, Placed, SizedArrays, Table, VERTEX, vertex_slot},
 	resources::{Bindings, Bound, Buffer, Texture},
 	stopwatch::Stamped,
 };
@@ -55,13 +55,75 @@ impl fmt::Debug for Commands {
 	}
 }
 
+type SizeWords = SmallVec<[u32; 8]>;
+
+/// Per-stage sizes bytes still present in the encoder's argument table.
+struct Sizes {
+	/// Whether a draw must check the sizes required by its pipeline.
+	dirty:  bool,
+	/// The bindings that supply the byte lengths for each group.
+	groups: [Option<Bindings>; MAX_GROUPS],
+	last:   [Option<(u8, SizeWords)>; 2],
+}
+
+impl Sizes {
+	const EMPTY: Self = Self {
+		dirty:  false,
+		groups: [const { None }; MAX_GROUPS],
+		last:   [None, None],
+	};
+
+	fn pipeline(
+		&mut self,
+		previous: Option<&[Option<SizedArrays>; 2]>,
+		next: &[Option<SizedArrays>; 2],
+	) {
+		if !self.dirty {
+			self.dirty = [VERTEX, FRAGMENT].into_iter().any(|stage| {
+				next[stage].is_some() && previous.is_none_or(|old| old[stage] != next[stage])
+			});
+		}
+	}
+
+	fn bind(&mut self, group: u32, bindings: &Bindings, used_groups: u8) {
+		let Some(set) = self.groups.get_mut(group as usize) else {
+			return;
+		};
+		// The slices point into the shared Arc, so equality here is identity,
+		// not a comparison of entries. Dynamic offsets do not change sizes.
+		if set
+			.as_ref()
+			.is_some_and(|set| std::ptr::eq(set.entries(), bindings.entries()))
+		{
+			return;
+		}
+		// Keep even an unused group for a later pipeline with the same layout.
+		*set = Some(bindings.clone());
+		self.dirty |= used_groups & (1 << group) != 0;
+	}
+
+	fn overwrite(&mut self, stage: usize, slot: usize) {
+		let last = &mut self.last[stage];
+		if last.as_ref().is_some_and(|(at, _)| usize::from(*at) == slot) {
+			*last = None;
+			self.dirty = true;
+		}
+	}
+
+	fn upload(&mut self, stage: usize, slot: u8, values: SizeWords) -> Option<&[u32]> {
+		let last = &mut self.last[stage];
+		if last.as_ref().is_some_and(|(at, words)| *at == slot && *words == values) {
+			return None;
+		}
+		Some(last.insert((slot, values)).1.as_slice())
+	}
+}
+
 /// What a pass has set, so a bind sets only what changed.
 struct State {
 	pipeline: Option<Pipeline>,
-	/// What is bound at each group, for the sizes of its storage arrays.
-	groups:   [Option<Bindings>; MAX_GROUPS],
-	/// The sizes buffers are to be set again before the next draw.
-	sizes:    bool,
+	cull:     Option<MTLCullMode>,
+	sizes:    Sizes,
 	/// Per stage and buffer slot: the buffer's address and the offset set.
 	buffers:  [[(usize, usize); MAX_BUFFERS as usize]; 2],
 	/// Per stage and texture slot: the texture's address.
@@ -75,8 +137,8 @@ struct State {
 impl State {
 	const EMPTY: Self = Self {
 		pipeline: None,
-		groups:   [const { None }; MAX_GROUPS],
-		sizes:    false,
+		cull:     None,
+		sizes:    Sizes::EMPTY,
 		buffers:  [[(0, 0); MAX_BUFFERS as usize]; 2],
 		textures: [[0; TEXTURES]; 2],
 		samplers: [[0; SAMPLERS]; 2],
@@ -110,6 +172,7 @@ impl State {
 			}
 		}
 		*set = (addr, offset);
+		self.sizes.overwrite(stage, slot);
 	}
 
 	/// Sets `texture` in slot `slot` of `stage`'s table, unless it is there.
@@ -164,46 +227,42 @@ impl State {
 	/// Sets each stage's sizes buffer: the bytes bound for each
 	/// runtime-sized array its function reads.
 	fn sizes(&mut self, render: &ProtocolObject<dyn MTLRenderCommandEncoder>) {
-		if !std::mem::take(&mut self.sizes) {
+		if !std::mem::take(&mut self.sizes.dirty) {
 			return;
 		}
 		let Some(pipeline) = &self.pipeline else {
 			return;
 		};
-		let piped = pipeline.piped();
-		for stage in [VERTEX, FRAGMENT] {
-			let (sized, Some(slot)) = (&piped.sized[stage], piped.slots.sizes[stage]) else {
+		for (stage, arrays) in pipeline.piped().sized.iter().enumerate() {
+			let Some(SizedArrays { slot, entries }) = arrays else {
 				continue;
 			};
-			if sized.is_empty() {
-				continue;
-			}
-			let sizes: SmallVec<[u32; 8]> = sized
+			let values = entries
 				.iter()
 				.map(|&(group, entry)| {
-					self.groups[usize::from(group)]
+					self.sizes.groups[usize::from(group)]
 						.as_ref()
 						.and_then(|bindings| bindings.entries().get(usize::from(entry)))
 						.map_or(0, |bound| bound.size().min(u64::from(u32::MAX)) as u32)
 				})
 				.collect();
-			let bytes = NonNull::from(&sizes[..]).cast();
-			let len = size_of_val(&sizes[..]);
+			let Some(sizes) = self.sizes.upload(stage, *slot, values) else {
+				continue;
+			};
+			let bytes = NonNull::from(sizes).cast();
+			let len = size_of_val(sizes);
+			let slot = usize::from(*slot);
 			// SAFETY: `len` bytes at `bytes`, which Metal copies, into a slot
 			// inside the table (well under the 4 KiB `setBytes` takes).
 			unsafe {
 				if stage == VERTEX {
-					render.setVertexBytes_length_atIndex(bytes, len, usize::from(slot));
+					render.setVertexBytes_length_atIndex(bytes, len, slot);
 				} else {
-					render.setFragmentBytes_length_atIndex(bytes, len, usize::from(slot));
+					render.setFragmentBytes_length_atIndex(bytes, len, slot);
 				}
 			}
-		}
-		// The table now holds bytes, not a buffer, at the sizes slots.
-		for stage in [VERTEX, FRAGMENT] {
-			if let Some(slot) = piped.slots.sizes[stage] {
-				self.buffers[stage][usize::from(slot)] = (0, 0);
-			}
+			// This slot holds bytes rather than the buffer previously bound.
+			self.buffers[stage][slot] = (0, 0);
 		}
 	}
 }
@@ -271,24 +330,6 @@ impl Drop for Commands {
 	}
 }
 
-/// Empties `desc` of what a pass set and the next might not, once its
-/// encoder copied it: it must not keep a pass's textures (a drawable's
-/// among them) or stopwatch alive. Every pass sets the rest itself.
-fn clear(desc: &MTLRenderPassDescriptor) {
-	// SAFETY: attachment 0 exists on every device, and sample buffer
-	// attachment 0 wherever a pass could set it.
-	unsafe {
-		let color = desc.colorAttachments().objectAtIndexedSubscript(0);
-		color.setTexture(None);
-		color.setResolveTexture(None);
-		desc.depthAttachment().setTexture(None);
-		let samples = desc.sampleBufferAttachments().objectAtIndexedSubscript(0);
-		samples.setSampleBuffer(None);
-		samples.setStartOfVertexSampleIndex(MTLCounterDontSample);
-		samples.setEndOfFragmentSampleIndex(MTLCounterDontSample);
-	}
-}
-
 /// The store action of a color attachment kept or discarded, resolved or
 /// not.
 const fn store_action(store: Store, resolve: bool) -> MTLStoreAction {
@@ -327,18 +368,19 @@ impl backend::Commands<Metal> for Commands {
 			color.setResolveTexture(Some(resolve.raw()));
 		}
 		color.setStoreAction(store_action(desc.store, desc.resolve.is_some()));
-		if let Some(depth) = desc.depth {
+		let depth = desc.depth.map(|depth| {
 			let attachment = raw.depthAttachment();
 			attachment.setTexture(Some(depth.raw()));
 			attachment.setLoadAction(MTLLoadAction::Clear);
 			attachment.setClearDepth(1.0);
 			attachment.setStoreAction(MTLStoreAction::DontCare);
-		}
-		if let Some(stamp) = desc.stamp {
-			// SAFETY: attachment 0 exists wherever counters are sampled; the
-			// sample indices are inside the stopwatch's buffer (two per lap).
+			attachment
+		});
+		let samples = desc.stamp.map(|stamp| {
+			// SAFETY: attachment 0 exists wherever counters are sampled.
+			let samples = unsafe { raw.sampleBufferAttachments().objectAtIndexedSubscript(0) };
+			// SAFETY: the indices are inside the stopwatch's buffer (two per lap).
 			unsafe {
-				let samples = raw.sampleBufferAttachments().objectAtIndexedSubscript(0);
 				samples.setSampleBuffer(Some(stamp.watch.samples()));
 				let index = 2 * stamp.lap as usize;
 				samples.setStartOfVertexSampleIndex(if stamp.begin {
@@ -360,11 +402,29 @@ impl backend::Commands<Metal> for Commands {
 				begin: stamp.begin,
 				end:   stamp.end,
 			});
-		}
+			samples
+		});
 		let render = self
 			.buffer()
 			.and_then(|buffer| buffer.renderCommandEncoderWithDescriptor(&raw));
-		clear(&raw);
+		// The encoder copied the descriptor. Clear only the attachments this
+		// pass used, so the descriptor keeps no resources alive and does not
+		// touch its lazily created depth or sample attachments when unused.
+		color.setTexture(None);
+		if desc.resolve.is_some() {
+			color.setResolveTexture(None);
+		}
+		if let Some(depth) = depth {
+			depth.setTexture(None);
+		}
+		if let Some(samples) = samples {
+			samples.setSampleBuffer(None);
+			// SAFETY: neither stage should sample without a sample buffer.
+			unsafe {
+				samples.setStartOfVertexSampleIndex(MTLCounterDontSample);
+				samples.setEndOfFragmentSampleIndex(MTLCounterDontSample);
+			}
+		}
 		let Some(render) = render else {
 			if self.buffer.is_none() {
 				return;
@@ -435,13 +495,25 @@ impl backend::Commands<Metal> for Commands {
 			return;
 		}
 		let piped = pipeline.piped();
+		let previous = self.state.pipeline.as_ref().map(Pipeline::piped);
 		render.setRenderPipelineState(&piped.state);
-		render.setCullMode(piped.cull);
-		if let Some(depth) = &piped.depth {
+		if self.state.cull != Some(piped.cull) {
+			render.setCullMode(piped.cull);
+			self.state.cull = Some(piped.cull);
+		}
+		// The front admits only pipelines matching this pass's depth attachment.
+		if let Some(depth) = piped.depth.as_deref()
+			&& !previous
+				.and_then(|old| old.depth.as_deref())
+				.is_some_and(|old| std::ptr::eq(old, depth))
+		{
 			render.setDepthStencilState(Some(depth));
 		}
+		self
+			.state
+			.sizes
+			.pipeline(previous.map(|old| &old.sized), &piped.sized);
 		self.state.pipeline = Some(pipeline.clone());
-		self.state.sizes = true;
 	}
 
 	fn bind(&mut self, group: u32, bindings: &Bindings, offsets: &[u32]) {
@@ -452,7 +524,8 @@ impl backend::Commands<Metal> for Commands {
 		let Some(pipeline) = state.pipeline.clone() else {
 			return;
 		};
-		let Some(entries) = pipeline.piped().slots.groups.get(group as usize) else {
+		let piped = pipeline.piped();
+		let Some(entries) = piped.slots.groups.get(group as usize) else {
 			return;
 		};
 		let mut dynamic = offsets.iter();
@@ -502,10 +575,7 @@ impl backend::Commands<Metal> for Commands {
 				_ => {},
 			}
 		}
-		if let Some(slot) = state.groups.get_mut(group as usize) {
-			*slot = Some(bindings.clone());
-		}
-		state.sizes = true;
+		state.sizes.bind(group, bindings, piped.sized_groups);
 	}
 
 	fn vertices(&mut self, slot: u32, buffer: &Buffer, offset: u64) {
@@ -632,9 +702,93 @@ impl backend::Commands<Metal> for Commands {
 #[cfg(test)]
 mod tests {
 	use objc2_metal::MTLStoreAction;
+	use smallvec::smallvec;
 
-	use super::store_action;
+	use super::{Bindings, FRAGMENT, SizedArrays, Sizes, VERTEX, store_action};
 	use crate::gpu::types::Store;
+
+	fn sized(slot: u8, entries: &[(u8, u8)]) -> [Option<SizedArrays>; 2] {
+		[Some(SizedArrays { slot, entries: entries.into() }), None]
+	}
+
+	#[test]
+	fn a_buffer_invalidates_sizes_only_in_its_stage_and_slot() {
+		let mut sizes = Sizes::EMPTY;
+		assert!(sizes.upload(VERTEX, 3, smallvec![64]).is_some());
+		assert!(sizes.upload(FRAGMENT, 3, smallvec![64]).is_some());
+
+		sizes.overwrite(VERTEX, 4);
+		assert!(!sizes.dirty);
+		assert!(sizes.upload(VERTEX, 3, smallvec![64]).is_none());
+
+		sizes.overwrite(VERTEX, 3);
+		assert!(sizes.dirty);
+		assert!(sizes.upload(FRAGMENT, 3, smallvec![64]).is_none());
+		assert!(sizes.upload(VERTEX, 3, smallvec![64]).is_some());
+	}
+
+	#[test]
+	fn a_pipeline_switch_rechecks_a_different_array_list_or_slot() {
+		let mut sizes = Sizes::EMPTY;
+		let first = sized(3, &[(0, 0)]);
+		let expanded = sized(3, &[(0, 0), (0, 1)]);
+		let moved = sized(4, &[(0, 0), (0, 1)]);
+
+		assert!(sizes.upload(VERTEX, 3, smallvec![64]).is_some());
+		sizes.pipeline(Some(&first), &expanded);
+		assert!(std::mem::take(&mut sizes.dirty));
+		assert!(sizes.upload(VERTEX, 3, smallvec![64, 128]).is_some());
+
+		sizes.pipeline(Some(&expanded), &moved);
+		assert!(std::mem::take(&mut sizes.dirty));
+		assert!(sizes.upload(VERTEX, 4, smallvec![64, 128]).is_some());
+	}
+
+	#[test]
+	fn a_pipeline_switch_reuses_identical_slot_and_bytes() {
+		let mut sizes = Sizes::EMPTY;
+		let first = sized(3, &[(0, 0)]);
+		let same = sized(3, &[(0, 0)]);
+		let another_array = sized(3, &[(0, 1)]);
+
+		assert!(sizes.upload(VERTEX, 3, smallvec![64]).is_some());
+		sizes.pipeline(Some(&first), &same);
+		assert!(!sizes.dirty);
+		sizes.pipeline(Some(&same), &another_array);
+		assert!(sizes.dirty);
+		assert!(sizes.upload(VERTEX, 3, smallvec![64]).is_none());
+	}
+
+	#[test]
+	fn rebinding_the_same_group_with_a_dynamic_offset_preserves_sizes() {
+		let mut sizes = Sizes::EMPTY;
+		let bindings = Bindings::new(&[]);
+		let same = bindings.clone();
+		let used = SizedArrays::groups(&sized(3, &[(0, 1)]));
+
+		sizes.bind(0, &bindings, used);
+		assert!(std::mem::take(&mut sizes.dirty));
+		sizes.bind(0, &same, used);
+		assert!(!sizes.dirty);
+
+		sizes.pipeline(None, &sized(3, &[(0, 1)]));
+		sizes.bind(0, &same, used);
+		assert!(sizes.dirty);
+	}
+
+	#[test]
+	fn a_texture_only_group_does_not_dirty_sizes() {
+		let mut sizes = Sizes::EMPTY;
+		let bindings = Bindings::new(&[]);
+		let pipeline = sized(3, &[(0, 0)]);
+		let used = SizedArrays::groups(&pipeline);
+
+		sizes.bind(1, &bindings, used);
+		assert!(!sizes.dirty);
+		sizes.pipeline(None, &pipeline);
+		sizes.bind(1, &Bindings::new(&[]), used);
+		assert!(sizes.dirty);
+	}
 
 	#[test]
 	fn a_resolve_stores_what_the_pass_keeps() {

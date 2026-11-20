@@ -367,16 +367,43 @@ pub(super) fn newest_msl(raw: &ProtocolObject<dyn MTLDevice>) -> MTLLanguageVers
 #[derive(Clone)]
 pub struct Pipeline(Arc<Piped>);
 
+/// The slot and the ordered group/entry indices of the runtime-sized arrays
+/// read by one stage.
+#[derive(PartialEq, Eq)]
+pub(super) struct SizedArrays {
+	/// The buffer argument that holds the byte lengths.
+	pub(super) slot:    u8,
+	/// Each array's group and entry index, in shader order.
+	pub(super) entries: Box<[(u8, u8)]>,
+}
+
+impl SizedArrays {
+	fn at(slot: Option<u8>, entries: Box<[(u8, u8)]>) -> Option<Self> {
+		let slot = slot?;
+		(!entries.is_empty()).then_some(Self { slot, entries })
+	}
+
+	/// The groups whose bindings supply the sizes bytes.
+	pub(super) fn groups(stages: &[Option<Self>; 2]) -> u8 {
+		stages
+			.iter()
+			.flatten()
+			.flat_map(|arrays| arrays.entries.iter())
+			.fold(0, |groups, &(group, _)| groups | (1 << group))
+	}
+}
+
 /// What a pipeline sets on the encoder.
 pub(super) struct Piped {
-	pub(super) state:     Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
-	pub(super) slots:     Arc<Slots>,
-	pub(super) primitive: MTLPrimitiveType,
-	pub(super) cull:      MTLCullMode,
-	pub(super) depth:     Option<Retained<ProtocolObject<dyn MTLDepthStencilState>>>,
-	/// Per stage, the group and entry of each runtime-sized array it reads,
-	/// in the order of its sizes buffer.
-	pub(super) sized:     [Box<[(u8, u8)]>; 2],
+	pub(super) state:        Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+	pub(super) slots:        Arc<Slots>,
+	pub(super) primitive:    MTLPrimitiveType,
+	pub(super) cull:         MTLCullMode,
+	pub(super) depth:        Option<Retained<ProtocolObject<dyn MTLDepthStencilState>>>,
+	/// Where each stage reads its runtime-sized array lengths, if any.
+	pub(super) sized:        [Option<SizedArrays>; 2],
+	/// A bit per group referenced by either stage's sizes buffer.
+	pub(super) sized_groups: u8,
 }
 
 impl fmt::Debug for Pipeline {
@@ -488,6 +515,10 @@ impl Pipeline {
 			None => shared.raw.newRenderPipelineStateWithDescriptor_error(&raw),
 		}
 		.map_err(|error| fail(error.localizedDescription().to_string()))?;
+		let sized = [
+			SizedArrays::at(slots.sizes[VERTEX], vertex_sized),
+			SizedArrays::at(slots.sizes[FRAGMENT], fragment_sized),
+		];
 		Ok(Self(Arc::new(Piped {
 			state,
 			slots: Arc::clone(slots),
@@ -504,7 +535,8 @@ impl Pipeline {
 			depth: desc
 				.depth
 				.map(|depth| Retained::clone(&shared.depth_states[depth_index(depth)])),
-			sized: [vertex_sized, fragment_sized],
+			sized_groups: SizedArrays::groups(&sized),
+			sized,
 		})))
 	}
 
