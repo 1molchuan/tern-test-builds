@@ -48,7 +48,9 @@
 //! whole `.app`, signature intact), owned by root and writable by root
 //! alone, and points the service there; the service's self-update then
 //! updates that copy. Installing again over an older service whose unit or
-//! property list names another executable rewrites that file.
+//! property list names another executable rewrites that file, and over a
+//! property list (the system's or the user's) that lacks
+//! `MaterializeDatalessFiles` adds that key, keeping the rest.
 //!
 //! Existing files are left alone (a policy is never overwritten; `--allow`
 //! then only says what the kept policy lacks). With `--prefix` everything
@@ -91,6 +93,10 @@ const USER_UNIT: &str = include_str!("../../../dist/tern-remote-user.service");
 /// The launchd daemon or agent.
 #[cfg(unix)]
 const PLIST: &str = include_str!("../../../dist/so.stencil.tern.remote.plist");
+/// The [`PLIST`] entry that lets the service's sessions download cloud-only
+/// files they read; [`add_dataless`] adds it to a property list from before.
+#[cfg(unix)]
+const DATALESS: &str = "\t<key>MaterializeDatalessFiles</key>\n\t<true/>\n";
 /// `/etc/pam.d/tern` for macOS.
 #[cfg(unix)]
 const PAM_MACOS: &str = include_str!("../../../dist/pam.d/tern-macos");
@@ -275,6 +281,22 @@ fn program(checked: Result<PathBuf, String>) -> Program {
 #[cfg(unix)]
 fn stale(text: &str, exe: &Path) -> bool {
 	runs(text).is_none_or(|program| Path::new(&program) != exe)
+}
+
+/// Property list `text` with [`DATALESS`] added at the end of its
+/// dictionary; `None` when it sets `MaterializeDatalessFiles` either way, or
+/// is no property list (a systemd unit).
+#[cfg(unix)]
+fn add_dataless(text: &str) -> Option<String> {
+	if text.contains("<key>MaterializeDatalessFiles</key>") {
+		return None;
+	}
+	let end = text.rfind("</dict>")?;
+	let mut out = String::with_capacity(text.len() + DATALESS.len());
+	out.push_str(&text[..end]);
+	out.push_str(DATALESS);
+	out.push_str(&text[end..]);
+	Some(out)
 }
 
 /// The program a unit or property list (`text`) runs: the word before its
@@ -937,20 +959,43 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		env:   &env,
 		home:  account.as_ref().map(|a| a.home.as_path()),
 	};
-	let service_file = system_service_path();
+	let service_file = match &account {
+		Some(account) => user_service_path(&account.home),
+		None => system_service_path(),
+	};
+	// Whether the service file in place may be rewritten: the system's, or
+	// the user's own, never a staged one.
+	let rewrites = system || (args.user && !staging);
 	let mut rewrote = false;
 	for file in files(&service, Path::new("/")) {
 		let path = under(&prefix, &file.path);
+		let old = if rewrites && file.path == service_file {
+			fs::read_to_string(&path).ok()
+		} else {
+			None
+		};
 		if system
-			&& file.path == service_file
-			&& let Ok(old) = fs::read_to_string(&path)
-			&& stale(&old, &exe)
+			&& let Some(old) = &old
+			&& stale(old, &exe)
 		{
 			if let Err(error) = replace(&file) {
 				return fail(&format!("{}: {error}", path.display()));
 			}
-			let was = runs(&old).unwrap_or_else(|| String::from("no tern"));
+			let was = runs(old).unwrap_or_else(|| String::from("no tern"));
 			println!("rewrote {} (it ran {was}; it runs {} now)", path.display(), exe.display());
+			rewrote = true;
+			continue;
+		}
+		if let Some(text) = old.as_deref().and_then(add_dataless) {
+			// Its mode stays: one holding proxy credentials is its owner's alone.
+			let mode = fs::metadata(&path).map_or(file.mode, |m| m.mode() & 0o7777);
+			if let Err(error) = replace(&File { path: file.path, text, mode }) {
+				return fail(&format!("{}: {error}", path.display()));
+			}
+			println!(
+				"rewrote {} (its sessions download cloud-only files they read now)",
+				path.display()
+			);
 			rewrote = true;
 			continue;
 		}
@@ -973,8 +1018,14 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		system_next(&under(&prefix, &access), existing, &allow);
 	}
 	if rewrote {
-		println!("Restart a running service to have it run the new program:");
-		if cfg!(target_os = "macos") {
+		println!("Restart a running service for the change to apply:");
+		if let Some(account) = &account {
+			println!(
+				"  launchctl bootout gui/{uid}/{LAUNCHD_LABEL}; launchctl bootstrap gui/{uid} {}",
+				service_file.display(),
+				uid = account.uid
+			);
+		} else if cfg!(target_os = "macos") {
 			println!(
 				"  sudo launchctl bootout system/{LAUNCHD_LABEL}; sudo launchctl bootstrap system \
 				 /{LAUNCHD_PLIST_PATH}"
@@ -1582,6 +1633,26 @@ mod tests {
 		assert!(!stale(&unit.text, Path::new("/usr/local/bin/tern")), "{}", unit.text);
 		assert!(stale(&unit.text, Path::new("/usr/local/lib/tern-remote/tern")));
 		assert!(stale("garbage", Path::new("/usr/local/bin/tern")), "names no program");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_property_list_from_before_gains_materialize_dataless_files_and_keeps_the_rest() {
+		let current = plist(&system(&[], &[]), &[], Path::new("/var/log/tern-remote.log"));
+		assert_eq!(add_dataless(&current), None, "a new install has the key");
+		let before = current.replace(DATALESS, "");
+		let added = add_dataless(&before).expect("an older plist lacks it");
+		assert_eq!(added.matches("<key>MaterializeDatalessFiles</key>").count(), 1);
+		assert!(added.trim_end().ends_with("<true/>\n</dict>\n</plist>"), "{added}");
+		assert_eq!(runs(&added), runs(&before), "it runs the same program");
+		assert_eq!(installed_in(&added), installed_in(&before));
+		assert_eq!(add_dataless(&added), None, "a second install changes nothing");
+		let off = current.replace(
+			"<key>MaterializeDatalessFiles</key>\n\t<true/>",
+			"<key>MaterializeDatalessFiles</key>\n\t<false/>",
+		);
+		assert_eq!(add_dataless(&off), None, "a choice to turn it off stays");
+		assert_eq!(add_dataless(UNIT), None, "a systemd unit is no property list");
 	}
 
 	/// A system service for `/usr/local/bin/tern` in `/etc/tern`.
