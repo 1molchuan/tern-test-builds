@@ -4177,6 +4177,15 @@ impl Canvas {
 			self.plan_folded(cx, sh, cursor, parent, layer, bounds, shift, opacity, glyph_scale);
 			return;
 		}
+		let backdrop = if layer.backdrop.is_empty() {
+			None
+		} else {
+			layer
+				.shape
+				.as_ref()
+				.map(|s| (s.bounds(), Radii::ZERO))
+				.or(layer.backdrop_shape)
+		};
 		// Minified far below 1 texel per pixel: box-filter down so bilinear
 		// compositing does not alias.
 		let factor = minify_factor(scale / (parent.scale * transform_scale(&m, &need_src)));
@@ -4310,12 +4319,33 @@ impl Canvas {
 			}
 			self.plan_cmds(cx, sh, cursor, &mut surf, false);
 			self.flush_backdrops(cx.device, sh, &mut surf);
-			self.emit(surf);
+			// A culled or backdrop-only foreground would just clear its
+			// raster to transparent. Only filters or destination-in can
+			// make that transparent foreground affect the parent.
+			let empty = unfiltered && !destination_in && surf.segs.is_empty();
+			if !empty {
+				self.emit(surf);
+			}
 			self.chain.pop();
 			if let Some(saved) = saved {
 				let mine = std::mem::replace(&mut self.ops, saved);
-				parent.segs.push(Seg::Ops(mine));
+				if !mine.is_empty() {
+					parent.segs.push(Seg::Ops(mine));
+				}
 				self.hold -= 1;
+			}
+			if empty {
+				if direct {
+					if let Some(entry) = self.cache.remove(&key) {
+						self.give_back(entry.target, frame);
+					}
+				} else {
+					self.release(target);
+				}
+				if let Some((shape, radii)) = backdrop {
+					self.plan_backdrop(cx, sh, parent, layer, &m, shape, radii, opacity);
+				}
+				return;
 			}
 			let mut ops = Vec::new();
 			let filtered = if unfiltered {
@@ -4389,13 +4419,7 @@ impl Canvas {
 		let base = rebase(origin);
 		let near = Rect::new(origin[0] - base[0], origin[1] - base[1], src.w, src.h);
 		let near_used = Rect { w: uw as f32 * factor / scale, h: uh as f32 * factor / scale, ..near };
-		if !layer.backdrop.is_empty()
-			&& let Some((shape, radii)) = layer
-				.shape
-				.as_ref()
-				.map(|s| (s.bounds(), Radii::ZERO))
-				.or(layer.backdrop_shape)
-		{
+		if let Some((shape, radii)) = backdrop {
 			self.plan_backdrop(cx, sh, parent, layer, &m, shape, radii, opacity);
 		}
 		let (mask_kind, mask_geo, mask_base, mask_n) =

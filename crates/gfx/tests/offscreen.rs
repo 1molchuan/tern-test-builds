@@ -5,9 +5,9 @@ use std::sync::Arc;
 use glam::{Mat4, Vec3};
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{
-	AtlasGeometry, FillRule, Filter, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, Gpu, Image,
-	ImageData, ImageFormat, ImageId, ImageRegion, Layer, LineCap, Paint, PathBuilder, Radii, Rect,
-	RenderOptions, Renderer, Sampling, Scene, Shadow, StrokeStyle,
+	AtlasGeometry, BlendMode, FillRule, Filter, GlyphImage, GlyphInstance, GlyphKey, GlyphSource,
+	Gpu, Image, ImageData, ImageFormat, ImageId, ImageRegion, Layer, LineCap, Paint, PathBuilder,
+	Radii, Rect, RenderOptions, Renderer, Sampling, Scene, Shadow, StrokeStyle,
 };
 
 /// Every key rasterizes to an opaque 3x3 block whose top sits 3 px above the
@@ -1643,6 +1643,76 @@ fn batched_backdrops_match_each_backdrop_rendered_alone() {
 			assert!(d <= 1, "through {through}, pane {i}: batched differs by {d}");
 		}
 	}
+}
+
+#[test]
+fn backdrop_only_panes_do_not_rasterize_a_transparent_foreground() {
+	let gpu = Gpu::new().expect("GPU device");
+	let mut renderer = Renderer::new(&gpu);
+	let mut reference = Renderer::new(&gpu);
+	let frame = |r: &mut Renderer, scene: &Scene| {
+		r.render_to_image(&gpu, scene, &mut Blocks, 250, 160, 1.0, Rgba::TRANSPARENT)
+	};
+	for (color, ink, passes, backdrops) in [
+		(Rgba::WHITE, Rgba::TRANSPARENT, 3, 19),
+		(Rgba::WHITE, RED, 2, 0),
+		(Rgba::WHITE, Rgba::TRANSPARENT, 1, 0),
+		(Rgba::WHITE, Rgba::TRANSPARENT, 0, 0),
+		(RED, Rgba::TRANSPARENT, 3, 19),
+	] {
+		let mut scene = Scene::new();
+		scene.fill(Rect::new(0.0, 0.0, 250.0, 160.0), Radii::ZERO, &Paint::Solid(color));
+		let mut expected = scene.clone();
+		for i in 0..19 {
+			let (x, y) = ((i % 5) as f32 * 50.0, (i / 5) as f32 * 40.0);
+			// Different widths prevent the foreground rasters from sharing
+			// a cache entry solely because their content moved.
+			let rect = Rect::new(x + 5.0, y + 5.0, 20.0 + i as f32, 24.0);
+			let mut pane = Layer::new(rect);
+			pane.backdrop = vec![Filter::Brightness(0.0)];
+			pane.backdrop_shape = Some((rect, Radii::ZERO));
+			let foreground = if i == 0 { ink } else { Rgba::TRANSPARENT };
+			scene.push_layer(pane);
+			scene.fill(rect, Radii::ZERO, &Paint::Solid(foreground));
+			scene.pop_layer();
+			let shown = if foreground == Rgba::TRANSPARENT {
+				Rgba::BLACK
+			} else {
+				foreground
+			};
+			expected.fill(rect, Radii::ZERO, &Paint::Solid(shown));
+		}
+		assert_eq!(frame(&mut renderer, &scene), frame(&mut reference, &expected));
+		let timings = renderer.frame_timings();
+		assert_eq!(timings.backdrops, backdrops);
+		// A new backdrop batch needs one extraction/filter pass between two
+		// root passes. A foreground change redraws only its old or new ink.
+		assert_eq!(timings.passes, passes);
+	}
+}
+
+#[test]
+fn blank_layers_can_still_erase_or_generate_pixels() {
+	let rect = Rect::new(4.0, 4.0, 8.0, 8.0);
+	let mut layer = Layer::new(rect);
+	layer.blend = BlendMode::DestinationIn;
+	let mut scene = Scene::new();
+	scene.push_layer(layer);
+	scene.pop_layer();
+	let erased = render(&scene, 16, 16, Rgba::WHITE);
+	assert_eq!(erased.pixel(8, 8), Rgba8([0; 4]));
+	assert_eq!(erased.pixel(0, 0), Rgba8([255; 4]));
+
+	let mut layer = Layer::new(rect);
+	layer.filters = vec![Filter::ColorMatrix([[0.0, 0.0, 0.0, 0.0, 1.0], [0.0; 5], [0.0; 5], [
+		0.0, 0.0, 0.0, 0.0, 1.0,
+	]])];
+	scene.clear();
+	scene.push_layer(layer);
+	scene.pop_layer();
+	let tinted = render(&scene, 16, 16, Rgba::WHITE);
+	assert_eq!(tinted.pixel(8, 8), Rgba8([255, 0, 0, 255]));
+	assert_eq!(tinted.pixel(0, 0), Rgba8([255; 4]));
 }
 
 #[test]
