@@ -2935,6 +2935,24 @@ mod tests {
 					mobile.fragments.get(placer.id).is_none(),
 					"msaa {msaa}, {format:?}: a fragment that only places others needs no canvas"
 				);
+
+				// The same fragment must move behind new paint on the next drawable.
+				let rect = Rect::new(0.0, 0.0, 24.0, 32.0);
+				let sample = (264 * (origin[1] + 4) + origin[0] + 4) as usize;
+				for covered in [false, true] {
+					let mut scene = Scene::new();
+					scene.fragment(rect, &fragment);
+					if covered {
+						fill(&mut scene, rect, Rgba::WHITE);
+					}
+					let compose = placement.immediate(&gpu, mobile.samples(), clear);
+					let (pixels, _) = render(&mut mobile, &gpu, &scene, compose);
+					assert_eq!(
+						pixels.as_chunks::<4>().0[sample] == [255; 4],
+						covered,
+						"msaa {msaa}, {format:?}: white overlay on the retained fragment"
+					);
+				}
 			}
 		}
 	}

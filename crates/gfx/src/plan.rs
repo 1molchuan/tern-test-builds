@@ -1311,26 +1311,17 @@ fn layer_geometry(
 	})
 }
 
-/// Structural inputs of [`fragment_refs`] and, when `present`, the
-/// present-pass hoist. The caller compares the referenced arcs separately.
-/// Drawing commands are immaterial to visibility; the hoist only needs
-/// to know where they occur, which the gaps in `structure` tell it.
-pub(crate) fn fragment_layout(scene: &Scene, present: bool) -> u64 {
+/// Structural inputs to the window graph: reference visibility and whether
+/// its final pass may draw fragments over the root. Command positions and the
+/// total length capture ordinary paint between or after references.
+pub(crate) fn fragment_layout(scene: &Scene) -> u64 {
 	let mut h = FxHasher::default();
-	let before_last = scene.structure_to_last_fragment();
-	if before_last.is_empty() {
+	if scene.structure_to_last_fragment().is_empty() {
 		return h.finish();
 	}
-	let structure = if present {
-		h.write_usize(scene.cmds.len());
-		scene.structure()
-	} else {
-		before_last
-	};
-	for &at in structure {
-		if present {
-			h.write_u32(at);
-		}
+	h.write_usize(scene.cmds.len());
+	for &at in scene.structure() {
+		h.write_u32(at);
 		match &scene.cmds[at as usize] {
 			Cmd::Fragment { rect, .. } => {
 				h.write_u8(0);

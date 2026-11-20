@@ -2343,7 +2343,7 @@ impl WindowGraph {
 	fn remember_root(&mut self, scene: &Scene, inputs: GraphFrame, stable: bool) {
 		self.frame = stable.then_some(inputs);
 		self.root_stamp = scene.stamp();
-		self.root_layout = crate::plan::fragment_layout(scene, inputs.compose == Compose::Present);
+		self.root_layout = crate::plan::fragment_layout(scene);
 		if !self.versions_known {
 			self.root_refs.clear();
 			self.root_refs.extend(scene.fragments().map(Arc::downgrade));
@@ -2371,12 +2371,11 @@ impl WindowGraph {
 		if !self.versions_known {
 			return ReuseGraph::Neither;
 		}
-		let present = inputs.compose == Compose::Present;
 		let stamp = scene.stamp();
 		let epochs = [sh.image_epoch, sh.slots.epoch()];
 		let mut visible = self.frame == Some(inputs)
 			&& (stamp == self.root_stamp
-				|| crate::plan::fragment_layout(scene, present) == self.root_layout)
+				|| crate::plan::fragment_layout(scene) == self.root_layout)
 			&& (self.epochs[1] == epochs[1]
 				|| self.geometry.iter().all(|(&id, &hash)| sh.slots.hash(id) == hash));
 		self.check.clear();
@@ -2415,7 +2414,7 @@ impl WindowGraph {
 					if new.version <= old.version || !same_references(old, new) {
 						return ReuseGraph::Neither;
 					}
-					visible = visible && same_fragment_layout(old, new, present);
+					visible = visible && same_fragment_layout(old, new);
 					*old = Arc::clone(new);
 					if self.nodes.contains_key(&id) {
 						self.check.insert(id);
@@ -2439,7 +2438,7 @@ impl WindowGraph {
 			if self.repeated.get(&id) == Some(&true) || !same_references(old, new) {
 				return ReuseGraph::Neither;
 			}
-			visible = visible && same_fragment_layout(old, new, present);
+			visible = visible && same_fragment_layout(old, new);
 			*old = Arc::clone(new);
 			if self.nodes.contains_key(&id) {
 				self.check.insert(id);
@@ -2476,10 +2475,9 @@ fn same_references(old: &Fragment, new: &Fragment) -> bool {
 
 /// Whether replacing the selected recording with the same references
 /// preserves every visibility / hoist decision based on its local scene.
-fn same_fragment_layout(old: &Fragment, new: &Fragment, present: bool) -> bool {
+fn same_fragment_layout(old: &Fragment, new: &Fragment) -> bool {
 	old.size.map(f32::to_bits) == new.size.map(f32::to_bits)
-		&& crate::plan::fragment_layout(&old.scene, present)
-			== crate::plan::fragment_layout(&new.scene, present)
+		&& crate::plan::fragment_layout(&old.scene) == crate::plan::fragment_layout(&new.scene)
 }
 
 /// The canvases being scheduled, plus the frame inputs their plans consume.
