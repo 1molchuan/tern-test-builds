@@ -9,6 +9,7 @@
 
 use std::{
 	cell::{Cell, RefCell},
+	ptr,
 	sync::{Arc, atomic::AtomicBool},
 };
 
@@ -43,7 +44,7 @@ use objc2_quartz_core::{
 
 use super::{
 	a11y::Accessibility,
-	cursor::ns_cursor,
+	cursor::{self, ns_cursor},
 	drag::{self, DropTarget, Outgoing, Source},
 	host::Host,
 	input::{
@@ -558,8 +559,10 @@ define_class!(
 		}
 
 		#[unsafe(method(cursorUpdate:))]
-		fn cursor_update(&self, _event: &NSEvent) {
-			ns_cursor(self.ivars().cursor.get()).set();
+		fn cursor_update(&self, event: &NSEvent) {
+			if !self.under_web_view(event.locationInWindow()) {
+				ns_cursor(self.ivars().cursor.get()).set();
+			}
 		}
 
 		#[unsafe(method(mouseMoved:))]
@@ -1562,11 +1565,26 @@ impl StencilView {
 		iv.timer.replace(Some(timer));
 	}
 
-	/// Applies a changed cursor; tracking callbacks restore it on re-entry.
+	/// Applies a changed cursor, unless a web view takes the pointer (its
+	/// page shows its own); tracking callbacks restore it on re-entry.
 	pub(crate) fn set_cursor(&self, cursor: Cursor) {
-		if self.ivars().cursor.replace(cursor) != cursor {
+		if self.ivars().cursor.replace(cursor) == cursor {
+			return;
+		}
+		let covered = self.window().is_some_and(|window| {
+			self.under_web_view(window.mouseLocationOutsideOfEventStream())
+		});
+		if !covered {
 			ns_cursor(cursor).set();
 		}
+	}
+
+	/// Whether a web view above this view takes the pointer at `at` (window
+	/// coordinates). Both get its moves (each owns a tracking area there),
+	/// so the app's cursor would replace the page's on every move.
+	fn under_web_view(&self, at: NSPoint) -> bool {
+		cursor::owner(self, at)
+			.is_some_and(|hit| !ptr::eq(&*hit, &**self) && hit.isDescendantOf(self))
 	}
 
 	/// The `NSEvent` currently being dispatched, if any.
@@ -2467,7 +2485,9 @@ impl StencilView {
 
 	/// Hover or drag movement of the mouse or a pen (`tabletPoint:` too).
 	fn pointer_moved(&self, event: &NSEvent) {
-		ns_cursor(self.ivars().cursor.get()).set();
+		if !self.under_web_view(event.locationInWindow()) {
+			ns_cursor(self.ivars().cursor.get()).set();
+		}
 		let moved = Event::PointerMove {
 			pos:     self.event_pos(event),
 			pressed: NSEvent::pressedMouseButtons() & 0b111 != 0,

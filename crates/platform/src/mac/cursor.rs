@@ -14,12 +14,22 @@ use std::{
 use objc2::{AnyThread, ClassType, rc::Retained, runtime::Sel, sel};
 use objc2_app_kit::{
 	NSCursor, NSCursorFrameResizeDirections as Directions, NSCursorFrameResizePosition as Position,
-	NSImage,
+	NSImage, NSView,
 };
 use objc2_foundation::{NSPoint, NSSize};
 
 use super::menu;
 use crate::{Cursor, CursorId, custom_cursor};
+
+/// The view whose cursor shows at `at` (in `view`'s window's coordinates):
+/// the one the pointer hits there. A web view above the app's view takes the
+/// pointer, except where its container passes it on (a hole, a page taking
+/// no pointer input), so the app's view and a page never both claim a point.
+pub fn owner(view: &NSView, at: NSPoint) -> Option<Retained<NSView>> {
+	// `hitTest:` takes a point in the receiver's superview, here the
+	// window's frame view, which fills the window in its coordinates.
+	view.window()?.contentView()?.hitTest(at)
+}
 
 /// The `NSCursor` for `cursor`.
 pub fn ns_cursor(cursor: Cursor) -> Retained<NSCursor> {

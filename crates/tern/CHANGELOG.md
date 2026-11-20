@@ -53,6 +53,7 @@ versions (`src/changelog.rs`).
 - Parked pane cards no longer come up blank after Tern restarts
 - The find bar in a file no longer disappears or flips between top and bottom as you type: it moves to the bottom-right only while it would cover the current match
 
+- Pages show their own cursors, such as the pointing hand over links and the text cursor over text, instead of switching back to the arrow as the pointer moves (macOS)
 #### omp & agent chats
 
 - Resuming an omp session in cmd.exe, or another shell Tern has no quoting rules for, no longer types the file in quotes the shell doesn't read

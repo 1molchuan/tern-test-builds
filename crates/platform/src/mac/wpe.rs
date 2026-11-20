@@ -50,7 +50,7 @@
 use std::{
 	cell::{Cell, RefCell},
 	ffi::c_void,
-	ptr::NonNull,
+	ptr::{self, NonNull},
 	rc::{Rc, Weak},
 	sync::LazyLock,
 };
@@ -83,7 +83,7 @@ use stencil_thread::Wake;
 
 use super::{
 	clipboard,
-	cursor::ns_cursor,
+	cursor::{self, ns_cursor},
 	input,
 	view::StencilView,
 	webview::{Placement, Target, WebFrame, by_rank},
@@ -557,8 +557,10 @@ define_class!(
 		}
 
 		#[unsafe(method(cursorUpdate:))]
-		fn cursor_update(&self, _event: &NSEvent) {
-			ns_cursor(self.ivars().cursor.get()).set();
+		fn cursor_update(&self, event: &NSEvent) {
+			if self.shows_cursor(event.locationInWindow()) {
+				ns_cursor(self.ivars().cursor.get()).set();
+			}
 		}
 
 		#[unsafe(method(mouseExited:))]
@@ -739,18 +741,23 @@ impl PageView {
 	}
 
 	/// Shows `cursor` while the pointer is over the page: at once when it
-	/// is, and whenever it comes back.
+	/// is, and on every move over it (the host reports only changes).
 	fn set_cursor(&self, cursor: Cursor) {
 		if self.ivars().cursor.replace(cursor) == cursor {
 			return;
 		}
-		let over = self.window().is_some_and(|window| {
-			let at = self.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
-			self.mouse_inRect(at, self.bounds())
-		});
+		let over = self
+			.window()
+			.is_some_and(|window| self.shows_cursor(window.mouseLocationOutsideOfEventStream()));
 		if over {
 			ns_cursor(cursor).set();
 		}
+	}
+
+	/// Whether the page takes the pointer at `at` (window coordinates): not
+	/// in a hole cut in it, nor while it takes no pointer input.
+	fn shows_cursor(&self, at: NSPoint) -> bool {
+		cursor::owner(self, at).is_some_and(|hit| ptr::eq(&*hit, &**self))
 	}
 
 	/// The web view it shows, while it exists.
@@ -790,6 +797,9 @@ impl PageView {
 		let Some(web) = self.web() else {
 			return;
 		};
+		if self.shows_cursor(event.locationInWindow()) {
+			ns_cursor(self.ivars().cursor.get()).set();
+		}
 		let (x, y) = self.at(&web, event);
 		let buttons = self.ivars().buttons.get();
 		let held = held(event.modifierFlags());
