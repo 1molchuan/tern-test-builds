@@ -19,10 +19,10 @@
 use std::sync::{Arc, LazyLock};
 
 use glam::DVec2;
-use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Map, Value};
 use stencil_color::Rgba8;
 use stencil_encoding::base64::decode_forgiving;
+use stencil_hash::{HashMap, HashSet};
 
 use super::{
 	Align, Arrow, Asset, AssetId, Bind, Color, Crop, Curve, Dash, Easing, FORMAT, FillStyle, Form,
@@ -252,10 +252,10 @@ struct Import<'a> {
 	ids:     &'a mut Ids,
 	files:   Option<&'a Map<String, Value>>,
 	/// Old id → new id, for every old shape.
-	mapped:  FxHashMap<&'a str, Id>,
+	mapped:  HashMap<&'a str, Id>,
 	/// Asset key or data URL → the asset decoded from it (`None`: unusable).
-	sources: FxHashMap<&'a str, Option<AssetId>>,
-	assets:  FxHashMap<AssetId, Asset>,
+	sources: HashMap<&'a str, Option<AssetId>>,
+	assets:  HashMap<AssetId, Asset>,
 }
 
 impl<'a> Import<'a> {
@@ -263,9 +263,9 @@ impl<'a> Import<'a> {
 		Self {
 			ids,
 			files,
-			mapped: FxHashMap::default(),
-			sources: FxHashMap::default(),
-			assets: FxHashMap::default(),
+			mapped: HashMap::default(),
+			sources: HashMap::default(),
+			assets: HashMap::default(),
 		}
 	}
 
@@ -280,8 +280,8 @@ impl<'a> Import<'a> {
 		let mut shapes: Vec<Shape> = Vec::with_capacity(olds.len());
 		let mut fresh: Vec<bool> = Vec::with_capacity(olds.len());
 		// Scene group id → its rectangle's position in `shapes`.
-		let mut scenes: FxHashMap<Id, usize> = FxHashMap::default();
-		let mut taken: FxHashSet<Id> = FxHashSet::default();
+		let mut scenes: HashMap<Id, usize> = HashMap::default();
+		let mut taken: HashSet<Id> = HashSet::default();
 		for old in olds {
 			let Some(converted) = self.convert(old) else {
 				continue;
@@ -325,8 +325,7 @@ impl<'a> Import<'a> {
 
 		// Parents that were not imported (unknown kinds, dangling ids) leave
 		// their children on the page.
-		let present: FxHashMap<Id, usize> =
-			shapes.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
+		let present: HashMap<Id, usize> = shapes.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
 		for shape in &mut shapes {
 			if shape.parent.is_some_and(|p| !present.contains_key(&p)) {
 				shape.parent = None;
@@ -347,8 +346,8 @@ impl<'a> Import<'a> {
 	fn fold_binds(
 		&self,
 		shapes: &mut [Shape],
-		present: &FxHashMap<Id, usize>,
-		scenes: &FxHashMap<Id, usize>,
+		present: &HashMap<Id, usize>,
+		scenes: &HashMap<Id, usize>,
 		binds: &[OldBind<'a>],
 	) {
 		for bind in binds {
@@ -687,10 +686,10 @@ fn decode_data_url(url: &str) -> Option<Asset> {
 /// Assigns keys to shapes whose old index was missing or malformed (after
 /// their valid siblings, in file order) and puts each scene's rectangle
 /// behind the tile's former children.
-fn assign_indexes(shapes: &mut [Shape], fresh: &[bool], scenes: &FxHashMap<Id, usize>) {
+fn assign_indexes(shapes: &mut [Shape], fresh: &[bool], scenes: &HashMap<Id, usize>) {
 	let is_card =
 		|shapes: &[Shape], i: usize| shapes[i].parent.is_some_and(|p| scenes.get(&p) == Some(&i));
-	let mut top: FxHashMap<Option<Id>, ZIndex> = FxHashMap::default();
+	let mut top: HashMap<Option<Id>, ZIndex> = HashMap::default();
 	for (i, shape) in shapes.iter().enumerate() {
 		if fresh[i] || is_card(shapes, i) {
 			continue;
@@ -710,7 +709,7 @@ fn assign_indexes(shapes: &mut [Shape], fresh: &[bool], scenes: &FxHashMap<Id, u
 			shape.index = key;
 		}
 	}
-	let mut lowest: FxHashMap<Id, ZIndex> = FxHashMap::default();
+	let mut lowest: HashMap<Id, ZIndex> = HashMap::default();
 	for (i, shape) in shapes.iter().enumerate() {
 		let Some(group) = shape.parent.filter(|p| scenes.contains_key(p)) else {
 			continue;

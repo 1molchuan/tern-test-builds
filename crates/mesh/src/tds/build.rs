@@ -3,7 +3,7 @@
 //! group.
 
 use glam::{Mat3, Mat4, Vec3};
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 use super::{
 	EDGE_AB, EDGE_BC, EDGE_CA, Face, NO_GROUP, Scene, TriMesh, WRAP_U, WRAP_V, Z_UP_TO_Y_UP,
@@ -19,7 +19,7 @@ const MAX_VERTICES: usize = 1 << 25;
 pub(super) fn build(scene: &Scene) -> Mesh {
 	let base = Z_UP_TO_Y_UP * Mat4::from_scale(Vec3::splat(scene.scale));
 	let worlds = keyframer::worlds(&scene.nodes);
-	let mut placements: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
+	let mut placements: HashMap<&str, Vec<usize>> = HashMap::default();
 	for (i, node) in scene.nodes.iter().enumerate() {
 		if node.kind == Kind::Object {
 			placements.entry(node.name.as_str()).or_default().push(i);
@@ -65,7 +65,7 @@ struct Builder<'s> {
 	/// What is drawn.
 	scene:     &'s Scene,
 	/// Scene material index by name (the first of a name wins).
-	by_name:   FxHashMap<&'s str, usize>,
+	by_name:   HashMap<&'s str, usize>,
 	/// Per scene material, its index in `materials` once a face uses it.
 	used:      Vec<Option<usize>>,
 	/// Materials in first-use order.
@@ -97,13 +97,13 @@ struct Builder<'s> {
 	/// Scratch: see `start`.
 	around:    Vec<u32>,
 	/// Scratch: output vertex by (vertex, smoothing mask, seam shifts).
-	vertices:  FxHashMap<(u16, u32, u8), u32>,
+	vertices:  HashMap<(u16, u32, u8), u32>,
 }
 
 impl<'s> Builder<'s> {
 	/// An empty mesh for `scene`.
 	fn new(scene: &'s Scene) -> Self {
-		let mut by_name = FxHashMap::default();
+		let mut by_name = HashMap::default();
 		for (i, entry) in scene.materials.iter().enumerate() {
 			by_name.entry(entry.material.name.as_str()).or_insert(i);
 		}
@@ -124,7 +124,7 @@ impl<'s> Builder<'s> {
 			material: Vec::new(),
 			start: Vec::new(),
 			around: Vec::new(),
-			vertices: FxHashMap::default(),
+			vertices: HashMap::default(),
 		}
 	}
 

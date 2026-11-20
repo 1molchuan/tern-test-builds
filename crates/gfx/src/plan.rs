@@ -19,17 +19,17 @@ use std::{
 };
 
 use glam::{Affine2, Mat2, Mat3, Mat4, Vec2, Vec3, Vec4};
-use rustc_hash::{FxHashMap, FxHasher};
 use stencil_color::{PremulRgba, Rgba};
+use stencil_hash::HashMap;
 
 use crate::{
 	Rect,
 	atlas::Lookup,
 	bins,
 	canvas::{Access, Canvas, FragViews, Published, View},
-	gpu,
 	custom::{FilterKind, MAX_FILTER_PARAMS, MAX_SPATIAL_PARAMS, PaintFill, PaintKind, PaintRecord},
 	damage::{Feed, composite_params, filters_hash, hash_of, mix},
+	gpu,
 	gpu_types::{Comp, FParams, Globals, NONE, Prim, fmode, kind},
 	limits::{MAX_TAPS, MAX_TILE_SEGMENTS},
 	raster::{axis_aligned, transform_scale},
@@ -104,7 +104,7 @@ fn append_draw(draws: &mut Vec<Draw>, pipe: Pipe, tex: Tex, range: Range<u32>, b
 
 /// What a plan for `view` depends on of it: equal keys plan the same view.
 fn view_key(view: &View) -> u64 {
-	let mut h = rustc_hash::FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	for v in view.px {
 		h.write_u32(v);
 	}
@@ -132,7 +132,7 @@ const fn bind_epoch(sh: &Shared) -> u64 {
 
 /// How `layer` composites besides its raster and where it lands: what of a
 /// layer's composite its items' hashes take on.
-fn composite_look(layer: &Layer, images: &FxHashMap<u64, crate::renderer::ImageEntry>) -> u64 {
+fn composite_look(layer: &Layer, images: &HashMap<u64, crate::renderer::ImageEntry>) -> u64 {
 	mix(composite_params(layer, images), filters_hash(&layer.filters, images))
 }
 
@@ -286,9 +286,9 @@ struct SlotSite {
 #[derive(Debug, Default)]
 pub(crate) struct Leaves {
 	/// The last plan's leaves with their items (`None`: drew nothing).
-	prev:               FxHashMap<u64, Option<(Rect, u64)>>,
+	prev:               HashMap<u64, Option<(Rect, u64)>>,
 	/// This plan's.
-	cur:                FxHashMap<u64, Option<(Rect, u64)>>,
+	cur:                HashMap<u64, Option<(Rect, u64)>>,
 	/// [`view_key`] of the view `cur` was planned for.
 	view:               Option<u64>,
 	/// This plan records its leaves: a fragment canvas planning into its
@@ -1315,7 +1315,7 @@ fn layer_geometry(
 /// its final pass may draw fragments over the root. Command positions and the
 /// total length capture ordinary paint between or after references.
 pub(crate) fn fragment_layout(scene: &Scene) -> u64 {
-	let mut h = FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	if scene.structure_to_last_fragment().is_empty() {
 		return h.finish();
 	}
@@ -1359,12 +1359,13 @@ pub(crate) fn fragment_layout(scene: &Scene) -> u64 {
 /// Slots that can change a reference's visibility or raster geometry.
 /// Slots in scenes without references or after the last one cannot.
 pub(crate) fn fragment_slots(scene: &Scene) -> impl Iterator<Item = SlotId> + '_ {
-	scene.structure_to_last_fragment().iter().filter_map(|&at| {
-		match &scene.cmds[at as usize] {
+	scene
+		.structure_to_last_fragment()
+		.iter()
+		.filter_map(|&at| match &scene.cmds[at as usize] {
 			Cmd::PushLayer(layer) => layer.slot,
 			_ => None,
-		}
-	})
+		})
 }
 
 /// Calls `f` with every fragment reference of `scene` that can show, the
@@ -1456,7 +1457,7 @@ type Bits = [u32; 7];
 /// walks of this thread, by the address of their scene.
 #[derive(Debug, Default)]
 struct Analyses {
-	by_scene: FxHashMap<usize, Analysed>,
+	by_scene: HashMap<usize, Analysed>,
 	/// Entries at which those of dropped fragments are next looked for.
 	sweep:    usize,
 }
@@ -1564,7 +1565,8 @@ fn walk_refs(
 					walked.slots.push((id, slots.hash(id)));
 				}
 				let values = slots.values(layer);
-				let Some(g) = layer_geometry(layer, values.1, values, visible, level.scale, device, max)
+				let Some(g) =
+					layer_geometry(layer, values.1, values, visible, level.scale, device, max)
 				else {
 					skipped = 1;
 					continue;
@@ -1759,7 +1761,7 @@ fn project_bounds(m: &Mat4, r: &Rect) -> Option<Rect> {
 #[derive(Debug, Default)]
 pub(crate) struct FragmentTiles {
 	frame:     u64,
-	bounds:    FxHashMap<TileProjection, ProjectedTiles>,
+	bounds:    HashMap<TileProjection, ProjectedTiles>,
 	#[cfg(test)]
 	projected: usize,
 }
@@ -2110,7 +2112,10 @@ impl Canvas {
 		undo_comps.clear();
 		let items = &mut self.items[0];
 		for u in uses.iter() {
-			let Some(p) = frags.get(u.id).filter(|p| p.generation != u.seen.generation) else {
+			let Some(p) = frags
+				.get(u.id)
+				.filter(|p| p.generation != u.seen.generation)
+			else {
 				continue;
 			};
 			for (at, &t) in u.items.clone().zip(&tiles[u.tiles.clone()]) {
@@ -2245,7 +2250,9 @@ impl Canvas {
 			}
 			self.leaves.redrawn += 1;
 			std::mem::swap(&mut surf.clips, &mut self.leaves.clips[d.clips]);
-			surf.segs.push(Seg::Draws(std::mem::take(&mut self.leaves.draws)));
+			surf
+				.segs
+				.push(Seg::Draws(std::mem::take(&mut self.leaves.draws)));
 			surf.pending = None;
 			let missing = self.missing;
 			self.plan_leaf(cx, sh, surf, d.at);
@@ -2300,7 +2307,10 @@ impl Canvas {
 		full: bool,
 	) -> Option<Vec<[u32; 4]>> {
 		crate::damage::tile_hashes(&self.items[0], origin, scale, [w, h], 0, &mut self.tile_scratch);
-		let mut rects = self.redraw.take().unwrap_or_else(|| std::mem::take(&mut self.rect_scratch));
+		let mut rects = self
+			.redraw
+			.take()
+			.unwrap_or_else(|| std::mem::take(&mut self.rect_scratch));
 		rects.clear();
 		if full {
 			self.rect_scratch = rects;
@@ -2884,7 +2894,15 @@ impl Canvas {
 			.path_memo
 			.append(path, rule, stroke, transform, support, surf.scale, &mut self.data)
 			.or_else(|| {
-				self.path_tiles.append(path, rule, stroke, transform, support, surf.scale, &mut self.data)
+				self.path_tiles.append(
+					path,
+					rule,
+					stroke,
+					transform,
+					support,
+					surf.scale,
+					&mut self.data,
+				)
 			})
 	}
 
@@ -4478,11 +4496,15 @@ impl Canvas {
 				}
 			}
 		} else {
-			for (i, bounds, hash) in
-				self
-					.fragment_tiles
-					.items(frame, &m, origin, src, surf.bounds, (rs, spread, nx), &f.tiles)
-			{
+			for (i, bounds, hash) in self.fragment_tiles.items(
+				frame,
+				&m,
+				origin,
+				src,
+				surf.bounds,
+				(rs, spread, nx),
+				&f.tiles,
+			) {
 				items.push((bounds, mix(hash, how)));
 				if direct {
 					used_tiles.push(i as u32);
@@ -4684,7 +4706,7 @@ impl Canvas {
 		let read = Rect::new(origin[0], origin[1], ext[0] as f32 / rs, ext[1] as f32 / rs);
 		// The band's identity: the canvas, the texels it covers and the
 		// filters; and what it shows: the canvas tiles it reads.
-		let mut h = rustc_hash::FxHasher::default();
+		let mut h = stencil_hash::hasher();
 		h.write_u64(id.get());
 		for v in [x0, y0, x1, y1] {
 			h.write_i64(v);
@@ -4694,7 +4716,7 @@ impl Canvas {
 		let key = h.finish();
 		let tile = i64::from(crate::damage::TILE);
 		let nx = i64::from(px[0].div_ceil(crate::damage::TILE).max(1));
-		let mut h = rustc_hash::FxHasher::default();
+		let mut h = stencil_hash::hasher();
 		for ty in (y0 - ay).div_euclid(tile)..=(y1 - 1 - ay).div_euclid(tile) {
 			for tx in (x0 - ax).div_euclid(tile)..=(x1 - 1 - ax).div_euclid(tile) {
 				let i = usize::try_from(ty * nx + tx).unwrap_or(usize::MAX);
@@ -4865,7 +4887,7 @@ impl Canvas {
 		// lands, and every item drawn so far under the region in each surface
 		// the backdrop sees (up to its backdrop root).
 		let (root, maps) = self.chain_maps();
-		let mut h = rustc_hash::FxHasher::default();
+		let mut h = stencil_hash::hasher();
 		filters_hash(&layer.backdrop, &sh.images).feed(&mut h);
 		(shape, radii).feed(&mut h);
 		layer.shape.feed(&mut h);

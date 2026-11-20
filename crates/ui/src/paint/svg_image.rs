@@ -6,9 +6,9 @@
 
 use std::{rc::Rc, sync::Arc};
 
-use rustc_hash::FxHashMap;
 use smallvec::{SmallVec, smallvec};
 use stencil_encoding::base64::decode_forgiving;
+use stencil_hash::HashMap;
 
 use crate::{Document, NodeId, gfx, text as txt};
 
@@ -118,7 +118,7 @@ struct Entry {
 /// Source cache independent of device scale or destination dimensions.
 #[derive(Default)]
 pub struct UrlCache {
-	entries: FxHashMap<String, Entry>,
+	entries: HashMap<String, Entry>,
 	/// The host's loader for everything but text-free `data:` SVG.
 	loader:  Option<Rc<dyn UrlLoader>>,
 	/// How many entries are [`State::Pending`].

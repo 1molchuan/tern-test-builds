@@ -7,8 +7,8 @@
 //!   (`lvp_icd.<arch>.json`) is installed: Debian, Ubuntu and Fedora ship it in
 //!   `mesa-vulkan-drivers`, Arch in `vulkan-swrast`, and machines that run a
 //!   GPU vendor's own driver often lack it ([`lavapipe_installed`]).
-//! - The renderer's GL adapter is EGL's display, which comes up
-//!   on the GPU's driver unless Mesa is told to rasterize in software
+//! - The renderer's GL adapter is EGL's display, which comes up on the GPU's
+//!   driver unless Mesa is told to rasterize in software
 //!   (`LIBGL_ALWAYS_SOFTWARE`, read as each display initializes). Under
 //!   libglvnd the vendor that answers must be Mesa, too: NVIDIA's comes first
 //!   and ignores that variable, so `__EGL_VENDOR_LIBRARY_FILENAMES` (read once,

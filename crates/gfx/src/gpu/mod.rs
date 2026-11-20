@@ -103,7 +103,7 @@ use backend::{
 	Surface as _,
 };
 use parking_lot::Mutex;
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 #[cfg(any(target_os = "linux", target_os = "android", windows, test))]
 pub use self::either::{Draws, Either, Pairable};
@@ -218,7 +218,7 @@ struct Core<B: Backend> {
 	layouts: AtomicU32,
 	/// Every distinct group of the layouts so far, with its number (from
 	/// 1): groups of equal entries share one, and their bindings.
-	shapes:  Mutex<FxHashMap<Arc<[Entry]>, u32>>,
+	shapes:  Mutex<HashMap<Arc<[Entry]>, u32>>,
 }
 
 /// An open device. Cloning shares it.

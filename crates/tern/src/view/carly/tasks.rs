@@ -9,7 +9,7 @@
 
 use std::{
 	cell::{Cell, RefCell, RefMut},
-	collections::{HashMap, HashSet},
+	collections::HashSet,
 	fmt::Write as _,
 	hash::{Hash, Hasher},
 	path::Path,
@@ -23,6 +23,7 @@ use serde_json::{Value as Json, json};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_carly::schedule::Lease;
 use stencil_carly::schedule::{By, Outcome, Run, Schedule, Task, TaskId, When};
+use stencil_hash::HashMap;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_plugins::{
 	api::json::{from_json, to_json_at},
@@ -353,7 +354,7 @@ pub fn rows(app: &Tern) -> Vec<TaskRow> {
 /// Fingerprints task rows to invalidate the Settings page.
 pub fn digest(app: &Tern) -> u64 {
 	let store = store(app);
-	let mut hash = std::collections::hash_map::DefaultHasher::new();
+	let mut hash = stencil_hash::hasher();
 	Zoned::now().date().hash(&mut hash);
 	for task in store.tasks() {
 		task.id.hash(&mut hash);

@@ -19,6 +19,7 @@ name = "tern-tray"
 path = "src/bin/tern-tray.rs"
 
 [dependencies]
+stencil-hash.workspace = true
 flume.workspace = true
 # The devtools (`devtools` in the keymap) and the FPS meter (`devtools`
 # feature); on the web the crate is the FPS meter alone.
@@ -112,8 +113,6 @@ stencil-webview.workspace = true
 stencil-window = { workspace = true, features = ["associations", "webview"] }
 thiserror.workspace = true
 tracing.workspace = true
-# Content identity (FxHash): the file hub, notebook output images and pages.
-rustc-hash.workspace = true
 # The process profiler (`profiling`): Rust symbols in sampled stacks.
 rustc-demangle.workspace = true
 web-time.workspace = true

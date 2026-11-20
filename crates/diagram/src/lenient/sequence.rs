@@ -31,7 +31,7 @@
 
 use std::{fmt::Write, iter, ops::Range};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use stencil_hash::{HashMap, HashSet};
 
 use super::{header, keyword, starts_with_word};
 use crate::{Edit, apply_edits};
@@ -251,7 +251,7 @@ fn rename(source: &str, body: usize) -> Option<String> {
 	// A keyword-led message is taken for one only when the diagram names its
 	// sender elsewhere, so `box`, `loop` or `alt` labels that hold an arrow
 	// stay as written.
-	let named: FxHashSet<&str> = statements
+	let named: HashSet<&str> = statements
 		.iter()
 		.filter(|statement| !statement.keyword_sender)
 		.flat_map(|statement| statement.refs.iter().map(|mention| mention.id))
@@ -268,18 +268,18 @@ fn rename(source: &str, body: usize) -> Option<String> {
 	if renamed.is_empty() {
 		return None;
 	}
-	let mut taken: FxHashSet<String> = statements
+	let mut taken: HashSet<String> = statements
 		.iter()
 		.flat_map(|statement| &statement.refs)
 		.map(|mention| mention.id.to_owned())
 		.collect();
-	let names: FxHashMap<&str, String> = renamed
+	let names: HashMap<&str, String> = renamed
 		.into_iter()
 		.map(|id| (id, fresh_id(id, &mut taken)))
 		.collect();
 
 	let mut edits = Vec::new();
-	let mut seen = FxHashSet::default();
+	let mut seen = HashSet::default();
 	for statement in &statements {
 		let mut declarations = String::new();
 		for mention in &statement.refs {
@@ -312,7 +312,7 @@ fn rename(source: &str, body: usize) -> Option<String> {
 /// declarations then go before that statement in the same order.
 fn renamed<'a>(statements: &[Statement<'a>]) -> Vec<&'a str> {
 	let mut renamed: Vec<&str> = Vec::new();
-	let mut seen = FxHashSet::default();
+	let mut seen = HashSet::default();
 	for statement in statements {
 		let mut added = Vec::new();
 		for mention in &statement.refs {
@@ -339,7 +339,7 @@ fn renamed<'a>(statements: &[Statement<'a>]) -> Vec<&'a str> {
 
 /// A keyword-free id for `id` that no participant uses: `_` and its letters
 /// and digits, other characters as `_` (`End User` → `_End_User`).
-fn fresh_id(id: &str, taken: &mut FxHashSet<String>) -> String {
+fn fresh_id(id: &str, taken: &mut HashSet<String>) -> String {
 	let base: String = iter::once('_')
 		.chain(
 			id.chars()

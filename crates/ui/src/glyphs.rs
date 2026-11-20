@@ -11,7 +11,7 @@
 
 use std::{ops::Range, rc::Rc};
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 use crate::{Document, NodeId, gfx, layout, text};
 
@@ -38,7 +38,7 @@ pub struct GlyphSnapshot {
 	pub clusters: Vec<GlyphCluster>,
 	/// Cluster index by `(span, cluster)`: the text node (or text-holding
 	/// element) and the source byte offset its shaper reported.
-	pub lookup:   FxHashMap<(NodeId, u32), usize>,
+	pub lookup:   HashMap<(NodeId, u32), usize>,
 	/// How many glyphs the clusters hold.
 	pub len:      usize,
 }

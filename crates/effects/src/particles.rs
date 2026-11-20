@@ -13,8 +13,8 @@ use std::{
 	sync::OnceLock,
 };
 
-use rustc_hash::FxHashMap;
 use stencil_color::Rgba;
+use stencil_hash::HashMap;
 use stencil_ui::{
 	ComputedStyle, Document, ElementExtension, ExtensionDesc, ExtensionId, Interest, NodeId,
 	PaintCx,
@@ -701,7 +701,7 @@ impl CssRun {
 /// particle buffers; runs go with their owning nodes.
 #[derive(Default)]
 struct Runs {
-	runs: Option<Box<FxHashMap<NodeId, CssRun>>>,
+	runs: Option<Box<HashMap<NodeId, CssRun>>>,
 }
 
 impl Runs {

@@ -83,8 +83,12 @@ impl Eclipse {
 	fn new(gpu: &Gpu, size: [u32; 2], draws: Draws) -> Box<dyn RawFrame> {
 		let device = &gpu.device;
 		let format = Format::Bgra8;
-		let target =
-			device.texture(&TextureDesc::new("ui eclipse", format, size, Uses::TARGET | Uses::COPY_SRC));
+		let target = device.texture(&TextureDesc::new(
+			"ui eclipse",
+			format,
+			size,
+			Uses::TARGET | Uses::COPY_SRC,
+		));
 		let (data, particles) = scene(size[0] as f32, size[1] as f32, 600.0);
 		let block = std::mem::size_of_val(&data) as u64;
 		let buffer = uniform_buffer(gpu, "ui eclipse scene", bytemuck::cast_slice(&data));

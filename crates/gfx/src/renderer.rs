@@ -13,10 +13,10 @@
 //! rendered on planning threads add recorders of their own, submitted
 //! before it (after the one holding the levels below them). Each canvas's
 //! per-frame arrays go straight into its streams, so no frame records a
-//! copy for them. The GPU frame timer's start timestamp goes to the first fragment
-//! canvas in submission order; when it begins no pass (or none plans) the
-//! root canvas's first pass or the final drawable pass takes it, and the passes
-//! of the other fragment canvases then precede the timed span.
+//! copy for them. The GPU frame timer's start timestamp goes to the first
+//! fragment canvas in submission order; when it begins no pass (or none plans)
+//! the root canvas's first pass or the final drawable pass takes it, and the
+//! passes of the other fragment canvases then precede the timed span.
 
 #[cfg(target_arch = "wasm32")]
 use std::rc::Rc;
@@ -28,10 +28,11 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use rustc_hash::FxHashMap;
 use stencil_color::Rgba;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_color::{PremulRgba8, Rgba8};
+use stencil_hash::HashMap;
+
 use crate::{
 	Gpu, Presented, RenderOptions, Surface,
 	atlas::{Atlas, AtlasGeometry},
@@ -420,10 +421,10 @@ pub struct Pipelines {
 	/// Pipelines drawing a window frame's root canvas straight into a
 	/// drawable of a format besides [`TARGET_FORMAT`] ([`Self::drawable`]).
 	drawables:                Vec<Raster>,
-	blit:                     FxHashMap<Format, gpu::Pipeline>,
+	blit:                     HashMap<Format, gpu::Pipeline>,
 	/// [`Self::blit`]'s copy blended over what the final pass holds, for the
 	/// fragment canvases it draws itself, by drawable format and samples.
-	blit_over:                FxHashMap<(Format, u32), gpu::Pipeline>,
+	blit_over:                HashMap<(Format, u32), gpu::Pipeline>,
 	/// The pipelines of the registered filter passes, by
 	/// [`FilterKind::slot`].
 	filters:                  Vec<gpu::Pipeline>,
@@ -446,7 +447,7 @@ pub struct Shared {
 	pub(crate) atlas:           Atlas,
 	/// 1x1 transparent placeholder target.
 	pub(crate) dummy:           Target,
-	pub(crate) images:          FxHashMap<u64, ImageEntry>,
+	pub(crate) images:          HashMap<u64, ImageEntry>,
 	/// Changes to externally addressable image contents.
 	pub(crate) image_epoch:     u64,
 	pub(crate) path_store:      crate::path::PathStore,
@@ -454,14 +455,14 @@ pub struct Shared {
 	pub(crate) slots:           crate::slots::Slots,
 	free_images:                FreeImages,
 	retired_images:             Arc<Mutex<Vec<ImageId>>>,
-	image_leases:               FxHashMap<u64, Weak<ImageRetirement>>,
+	image_leases:               HashMap<u64, Weak<ImageRetirement>>,
 	next_image:                 u64,
-	pub(crate) svg_rasters:     FxHashMap<u64, SvgRasterCache>,
+	pub(crate) svg_rasters:     HashMap<u64, SvgRasterCache>,
 	/// The SVG noise pipeline, built when the first noise draws.
 	pub(crate) turbulence_pipe: Option<crate::turbulence_render::TurbulencePipe>,
 	/// External render nodes' renders, by [`crate::node::NodeRef::key`].
 	#[cfg(feature = "custom-gpu")]
-	pub(crate) nodes:           FxHashMap<usize, crate::node::NodeGpu>,
+	pub(crate) nodes:           HashMap<usize, crate::node::NodeGpu>,
 	/// What each kind of render node keeps per renderer
 	/// ([`crate::NodeUpload::state`]).
 	#[cfg(feature = "custom-gpu")]
@@ -469,7 +470,7 @@ pub struct Shared {
 	/// Scratch of [`crate::node::Shared::retire_nodes`]: surviving render
 	/// image -> last frame drawn, kept for its capacity.
 	#[cfg(feature = "custom-gpu")]
-	pub(crate) drawn:           FxHashMap<u64, u64>,
+	pub(crate) drawn:           HashMap<u64, u64>,
 	/// Counter of planned frames (window frames and side renders).
 	pub(crate) frame:           u64,
 	pub(crate) max_dim:         u32,
@@ -720,11 +721,7 @@ const fn storage(binding: u32) -> Entry {
 }
 
 const fn texture(binding: u32, array: bool) -> Entry {
-	Entry {
-		binding,
-		stages: Stages::Fragment,
-		kind: EntryKind::Texture { array, filterable: true },
-	}
+	Entry { binding, stages: Stages::Fragment, kind: EntryKind::Texture { array, filterable: true } }
 }
 
 /// PCI vendor id of `VMware`'s virtual `SVGA 3D` display adapter.
@@ -865,8 +862,8 @@ impl Pipelines {
 			base,
 			msaa: None,
 			drawables: Vec::new(),
-			blit: FxHashMap::default(),
-			blit_over: FxHashMap::default(),
+			blit: HashMap::default(),
+			blit_over: HashMap::default(),
 			filters: Vec::new(),
 			sampler,
 		};
@@ -881,7 +878,11 @@ impl Pipelines {
 	/// The bindings that sample `texture`, for a draw of the primitive and
 	/// composite pipelines and for a filter pass's source or auxiliary
 	/// texture ([`TEXTURE_GROUP`]).
-	pub(crate) fn texture_bind(&self, device: &gpu::Device, texture: &gpu::Texture) -> gpu::Bindings {
+	pub(crate) fn texture_bind(
+		&self,
+		device: &gpu::Device,
+		texture: &gpu::Texture,
+	) -> gpu::Bindings {
 		device.bindings(&self.main_layout, 1, &[Bind::Texture(texture)])
 	}
 
@@ -1471,7 +1472,12 @@ impl Shared {
 
 	/// Registers `texture` (a `size` [`TARGET_FORMAT`] texture) as an image;
 	/// returns its id.
-	fn insert_texture(&mut self, device: &gpu::Device, texture: gpu::Texture, size: [u32; 2]) -> u64 {
+	fn insert_texture(
+		&mut self,
+		device: &gpu::Device,
+		texture: gpu::Texture,
+		size: [u32; 2],
+	) -> u64 {
 		let bind = self.pipes.texture_bind(device, &texture);
 		let id = self.next_image;
 		self.next_image += 1;
@@ -1584,22 +1590,22 @@ impl Renderer {
 			pipes,
 			atlas,
 			dummy,
-			images: FxHashMap::default(),
+			images: HashMap::default(),
 			image_epoch: 0,
 			path_store: crate::path::PathStore::new(device),
 			slots: crate::slots::Slots::default(),
 			free_images: FreeImages::default(),
 			retired_images: Arc::new(Mutex::new(Vec::new())),
-			image_leases: FxHashMap::default(),
+			image_leases: HashMap::default(),
 			next_image: 1,
-			svg_rasters: FxHashMap::default(),
+			svg_rasters: HashMap::default(),
 			turbulence_pipe: None,
 			#[cfg(feature = "custom-gpu")]
-			nodes: FxHashMap::default(),
+			nodes: HashMap::default(),
 			#[cfg(feature = "custom-gpu")]
-			node_states: FxHashMap::default(),
+			node_states: HashMap::default(),
 			#[cfg(feature = "custom-gpu")]
-			drawn: FxHashMap::default(),
+			drawn: HashMap::default(),
 			frame: 0,
 			max_dim: device.caps().max_texture_size,
 			edge: 1.0,
@@ -2122,9 +2128,7 @@ impl Renderer {
 		if let Some(drawn) = &mut self.drawn
 			&& let Some(Work { rendered, commands }) = drawn.work.take()
 		{
-			self
-				.fragments
-				.submit_ahead(&gpu.device, rendered, commands);
+			self.fragments.submit_ahead(&gpu.device, rendered, commands);
 		}
 	}
 
@@ -2737,7 +2741,13 @@ impl Renderer {
 	/// Submits a side render's `commands` after the fragment canvases' and
 	/// ends its frame for the scratch canvas `i` and the fragments it
 	/// planned.
-	fn submit_side_render(&mut self, gpu: &Gpu, commands: gpu::Commands, i: usize, rendered: Rendered) {
+	fn submit_side_render(
+		&mut self,
+		gpu: &Gpu,
+		commands: gpu::Commands,
+		i: usize,
+		rendered: Rendered,
+	) {
 		let frame = self.sh.frame;
 		rendered.submit(&gpu.device, commands, None);
 		let scratch = &mut self.scratch[i];
@@ -2936,7 +2946,8 @@ mod tests {
 					"msaa {msaa}, {format:?}: a fragment that only places others needs no canvas"
 				);
 
-				// The same fragment must move behind new paint on the next drawable.
+				// The same fragment must move behind new paint on the next
+				// drawable.
 				let rect = Rect::new(0.0, 0.0, 24.0, 32.0);
 				let sample = (264 * (origin[1] + 4) + origin[0] + 4) as usize;
 				for covered in [false, true] {

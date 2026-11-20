@@ -17,7 +17,7 @@
 
 use std::{borrow::Borrow, collections::VecDeque, hash::Hash};
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 /// A least-recently-used cache holding at most `budget` total weight.
 ///
@@ -25,7 +25,7 @@ use rustc_hash::FxHashMap;
 /// [`Lru::get`] or [`Lru::retain`] does not change it.
 pub struct Lru<K, V> {
 	/// The use stamp, weight and value, by key.
-	map:    FxHashMap<K, (u64, usize, V)>,
+	map:    HashMap<K, (u64, usize, V)>,
 	/// Uses as `(stamp, key)`, oldest first. A use is stale once its key's
 	/// stamp moved on or the key left; stale uses are skipped and, past twice
 	/// the kept keys, swept, so a use costs O(1) amortized.
@@ -41,7 +41,7 @@ pub struct Lru<K, V> {
 impl<K: Eq + Hash + Clone, V> Lru<K, V> {
 	/// An empty cache keeping at most `budget` total weight.
 	pub fn new(budget: usize) -> Self {
-		Self { map: FxHashMap::default(), log: VecDeque::new(), stamp: 0, weight: 0, budget }
+		Self { map: HashMap::default(), log: VecDeque::new(), stamp: 0, weight: 0, budget }
 	}
 
 	/// The value under `key`, now the most recently used.

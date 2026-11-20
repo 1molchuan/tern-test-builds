@@ -1,6 +1,6 @@
 //! Age- and size-bounded bitmap cache for custom procedural painters.
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 use crate::gfx;
 
@@ -36,7 +36,7 @@ struct Entry {
 /// memory.
 #[derive(Default)]
 pub struct MaskCache {
-	entries: FxHashMap<(u64, [u32; 2], bool), Entry>,
+	entries: HashMap<(u64, [u32; 2], bool), Entry>,
 	/// `(last use, bytes)` of masks, reused by eviction.
 	ages:    Vec<(u64, usize)>,
 	/// Premultiplied RGBA raster buffer, reused across misses.

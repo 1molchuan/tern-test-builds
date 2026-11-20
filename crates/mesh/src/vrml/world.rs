@@ -12,8 +12,8 @@
 use std::{borrow::Cow, rc::Rc};
 
 use glam::{Mat3, Mat4, Quat, Vec3};
-use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_color::Rgba8;
+use stencil_hash::{HashMap, HashSet};
 
 use super::{
 	Version,
@@ -418,9 +418,9 @@ pub struct World {
 	/// `IS` links.
 	pub(super) links:  Vec<Link>,
 	/// What the fields routes and links reach affect, by node.
-	written:           FxHashMap<NodeId, u8>,
+	written:           HashMap<NodeId, u8>,
 	/// The declarations routes (and the links behind them) reach.
-	reached:           FxHashSet<(NodeId, usize)>,
+	reached:           HashSet<(NodeId, usize)>,
 	/// Bindable stacks.
 	pub(super) stacks: Stacks,
 	/// The input was a prefix.
@@ -557,8 +557,8 @@ impl World {
 			declared:      Vec::new(),
 			routes:        Vec::new(),
 			links:         Vec::new(),
-			written:       FxHashMap::default(),
-			reached:       FxHashSet::default(),
+			written:       HashMap::default(),
+			reached:       HashSet::default(),
 			stacks:        Stacks::default(),
 			partial:       input == Input::Partial,
 			skipped:       parsed.skipped,
@@ -580,11 +580,11 @@ impl World {
 		};
 		let mut convert = Convert {
 			world:      &mut world,
-			ids:        FxHashMap::default(),
-			protos:     FxHashMap::default(),
-			serials:    FxHashMap::default(),
+			ids:        HashMap::default(),
+			protos:     HashMap::default(),
+			serials:    HashMap::default(),
 			links:      Vec::new(),
-			route_keys: FxHashSet::default(),
+			route_keys: HashSet::default(),
 			skipped:    0,
 		};
 		let roots = parsed.roots.iter().map(|root| convert.node(root)).collect();
@@ -958,7 +958,7 @@ impl World {
 	}
 
 	/// What the fields routes and links reach affect, by node.
-	pub(super) const fn written(&self) -> &FxHashMap<NodeId, u8> {
+	pub(super) const fn written(&self) -> &HashMap<NodeId, u8> {
 		&self.written
 	}
 
@@ -975,7 +975,7 @@ impl World {
 	/// Finds what routes (and the `IS` links behind them) reach and what
 	/// that affects ([`eval::effect`]).
 	fn analyze(&mut self) {
-		let mut reached: FxHashSet<(NodeId, usize)> = FxHashSet::default();
+		let mut reached: HashSet<(NodeId, usize)> = HashSet::default();
 		let mut work: Vec<(NodeId, usize)> = self.routes.iter().map(|r| (r.to, r.into)).collect();
 		while let Some((id, field)) = work.pop() {
 			if !reached.insert((id, field)) {
@@ -1166,15 +1166,15 @@ struct Convert<'w, 'a> {
 	/// The world filled.
 	world:      &'w mut World,
 	/// Parse-tree nodes converted, by address.
-	ids:        FxHashMap<*const syntax::Node<'a>, NodeId>,
+	ids:        HashMap<*const syntax::Node<'a>, NodeId>,
 	/// Prototypes' interfaces, by address.
-	protos:     FxHashMap<*const syntax::Proto<'a>, u32>,
+	protos:     HashMap<*const syntax::Proto<'a>, u32>,
 	/// Instances by serial.
-	serials:    FxHashMap<u32, NodeId>,
+	serials:    HashMap<u32, NodeId>,
 	/// `IS` statements to resolve once every instance is known.
 	links:      Vec<(NodeId, syntax::Link<'a>)>,
 	/// The routes kept, for constant-time duplicate detection.
-	route_keys: FxHashSet<Route>,
+	route_keys: HashSet<Route>,
 	/// Constructs dropped: fields a node does not declare, routes and links
 	/// that do not match.
 	skipped:    usize,

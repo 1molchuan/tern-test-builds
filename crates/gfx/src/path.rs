@@ -16,7 +16,7 @@ use std::{
 
 use glam::{Affine2, DVec2, Mat2, Vec2};
 use parking_lot::Mutex;
-use rustc_hash::{FxHashMap, FxHasher};
+use stencil_hash::HashMap;
 use tiny_skia::{PathSegment, Stroke};
 
 use crate::{
@@ -225,7 +225,7 @@ struct Prepared {
 impl Path {
 	/// Retains path geometry without rasterizing or flattening it.
 	pub(crate) fn from_skia(path: tiny_skia::Path) -> Self {
-		let mut hash = FxHasher::default();
+		let mut hash = stencil_hash::hasher();
 		for segment in path.segments() {
 			match segment {
 				PathSegment::MoveTo(p) => {
@@ -957,8 +957,7 @@ impl Tiles {
 		for (i, (bin, reference)) in bins.enumerate() {
 			let [factor, first] = self.splits[i];
 			if factor > 0 {
-				out[records + 2 * i] =
-					[(offset + records + 2 * first as usize) as f32, 0.0, 0.0, 0.0];
+				out[records + 2 * i] = [(offset + records + 2 * first as usize) as f32, 0.0, 0.0, 0.0];
 				out[records + 2 * i + 1] = [0.0, factor as f32, 0.0, 0.0];
 				continue;
 			}
@@ -1242,9 +1241,9 @@ pub struct TileCache {
 	/// Strokes drawn lately ([`Self::stroke_token`]).
 	strokes: Vec<Stroked>,
 	/// The outlines drawn, by what they depend on.
-	shapes:  FxHashMap<Shape, Outline>,
+	shapes:  HashMap<Shape, Outline>,
 	/// Rows of the placements drawn.
-	cached:  FxHashMap<Placed, Cached>,
+	cached:  HashMap<Placed, Cached>,
 	/// Evicted row buffers kept for their allocations.
 	spare:   Vec<Vec<[f32; 4]>>,
 	/// Bytes the cached placements hold.
@@ -1570,7 +1569,7 @@ pub(crate) struct PathStore {
 	next:   usize,
 	full:   bool,
 	cache:  TileCache,
-	shapes: FxHashMap<Shape, (Path, Option<Stored>)>,
+	shapes: HashMap<Shape, (Path, Option<Stored>)>,
 	rows:   Vec<[f32; 4]>,
 }
 
@@ -1598,7 +1597,7 @@ impl PathStore {
 			next: 1,
 			full: false,
 			cache: TileCache::default(),
-			shapes: FxHashMap::default(),
+			shapes: HashMap::default(),
 			rows: Vec::new(),
 		}
 	}
@@ -1676,7 +1675,7 @@ impl PathStore {
 			curves: path.hash(),
 			stroke: self.cache.stroke_token(stroke),
 			linear: transform.matrix2.to_cols_array().map(f32::to_bits),
-			scale: scale.to_bits(),
+			scale:  scale.to_bits(),
 		};
 		if let Some((known, store)) = self.shapes.get(&key)
 			&& (Arc::ptr_eq(&known.0, &path.0) || known.0.path == path.0.path)
@@ -1777,7 +1776,8 @@ impl Stored {
 		// Rebased cropped grids can round their reference points differently.
 		// Keep the original inline path unless the old encoder uses this
 		// exact grid, including the origin it sends the shader.
-		if origin != [self.extent[0], self.extent[1]] || width != self.width || height != self.height {
+		if origin != [self.extent[0], self.extent[1]] || width != self.width || height != self.height
+		{
 			return None;
 		}
 		let base = data.len();
@@ -1802,10 +1802,10 @@ struct MemoKey {
 impl MemoKey {
 	fn new(path: &Path, stroke: Option<&Stroke>, t: Affine2, scale: f32) -> Self {
 		Self {
-			path: Arc::as_ptr(&path.0).addr(),
+			path:   Arc::as_ptr(&path.0).addr(),
 			stroke: stroke.map(|stroke| std::ptr::from_ref(stroke).addr()),
 			linear: t.matrix2.to_cols_array().map(f32::to_bits),
-			scale: scale.to_bits(),
+			scale:  scale.to_bits(),
 		}
 	}
 }
@@ -1823,8 +1823,8 @@ struct Request {
 #[derive(Debug, Default)]
 pub(crate) struct PathMemo {
 	recording: Option<(u64, u32, u64)>,
-	shapes:    FxHashMap<MemoKey, Option<Stored>>,
-	pending:   FxHashMap<MemoKey, Request>,
+	shapes:    HashMap<MemoKey, Option<Stored>>,
+	pending:   HashMap<MemoKey, Request>,
 }
 
 impl PathMemo {
@@ -1843,7 +1843,7 @@ impl PathMemo {
 		let key = (scene.stamp(), scale.to_bits(), store.epoch());
 		if self.recording != Some(key) {
 			self.shapes.clear();
-			if self.recording.is_none_or(|(stamp, _, _)| stamp != key.0) {
+			if self.recording.is_none_or(|(stamp, ..)| stamp != key.0) {
 				self.pending.clear();
 			}
 			self.recording = Some(key);
@@ -1852,20 +1852,28 @@ impl PathMemo {
 					break;
 				}
 				let (path, stroke, transform) = match cmd {
-					Cmd::FillPath { path, transform, .. } | Cmd::PushPathClip { path, transform, .. } =>
-						(path, None, *transform),
-					Cmd::StrokePath { path, stroke, transform, .. } =>
-						(path, Some(stroke.as_ref()), *transform),
+					Cmd::FillPath { path, transform, .. }
+					| Cmd::PushPathClip { path, transform, .. } => (path, None, *transform),
+					Cmd::StrokePath { path, stroke, transform, .. } => {
+						(path, Some(stroke.as_ref()), *transform)
+					},
 					_ => unreachable!("only path commands are indexed"),
 				};
-				self.shapes
+				self
+					.shapes
 					.entry(MemoKey::new(path, stroke, transform, scale))
 					.or_insert_with(|| store.keep(device, path, stroke, transform, scale));
 			}
 		}
 		for (key, request) in self.pending.drain() {
 			self.shapes.entry(key).or_insert_with(|| {
-				store.keep(device, &request.path, request.stroke.as_ref(), request.transform, request.scale)
+				store.keep(
+					device,
+					&request.path,
+					request.stroke.as_ref(),
+					request.transform,
+					request.scale,
+				)
 			});
 		}
 	}
@@ -1883,7 +1891,9 @@ impl PathMemo {
 		self.recording?;
 		let key = MemoKey::new(path, stroke, transform, scale);
 		match self.shapes.get(&key) {
-			Some(stored) => stored.and_then(|stored| stored.append(path, rule, transform, visible, scale, data)),
+			Some(stored) => {
+				stored.and_then(|stored| stored.append(path, rule, transform, visible, scale, data))
+			},
 			None => {
 				if self.pending.len() < STORE_SHAPES {
 					self.pending.entry(key).or_insert_with(|| Request {
@@ -1933,10 +1943,14 @@ mod tests {
 			builder.finish().unwrap()
 		};
 		let path = circle();
-		let first = store.keep(&gpu.device, &path, None, Affine2::IDENTITY, 2.0).unwrap();
+		let first = store
+			.keep(&gpu.device, &path, None, Affine2::IDENTITY, 2.0)
+			.unwrap();
 		let used = store.next;
 		let move_by = Affine2::from_translation(Vec2::splat(4.0));
-		let second = store.keep(&gpu.device, &circle(), None, move_by, 2.0).unwrap();
+		let second = store
+			.keep(&gpu.device, &circle(), None, move_by, 2.0)
+			.unwrap();
 		assert_eq!((first.at, store.next), (second.at, used), "no upload on the second canvas");
 		let visible = Rect::new(0.0, 0.0, 96.0, 96.0);
 		let mut data = Vec::new();

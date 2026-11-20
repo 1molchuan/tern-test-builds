@@ -604,8 +604,7 @@ fn site_of(href: &str) -> String {
 
 /// FNV-1a of `s`.
 fn hash(s: &str) -> u64 {
-	s.bytes()
-		.fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+	stencil_hash::fnv1a_64(s.as_bytes())
 }
 
 /// " target" when `t` is not empty.

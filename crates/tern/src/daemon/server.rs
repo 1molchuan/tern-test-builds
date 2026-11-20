@@ -65,7 +65,6 @@ use bytes::Bytes;
 #[cfg(windows)]
 use flume::RecvTimeoutError;
 use flume::{Receiver, Sender};
-use rustc_hash::FxHashSet;
 use stencil_files::{proto as fs, worker::Worker};
 use stencil_lens::Registry;
 use stencil_screen::{Failure, FailureKind, proto as screen};
@@ -804,7 +803,7 @@ struct Client {
 	sizes:      HashMap<u64, (u16, u16, u16, u16)>,
 	/// The panes whose mirror it brought into sync ([`Request::Sync`]), if
 	/// it pulls its screens ([`Client::pulls`]): only theirs reach it.
-	synced:     FxHashSet<u64>,
+	synced:     stencil_hash::HashSet<u64>,
 	/// The panes it shows now, as it last said ([`Request::Shown`]).
 	shown:      Vec<u64>,
 	/// It follows what the panes ask of their user
@@ -890,7 +889,7 @@ struct Daemon {
 	/// crashed, quit, its connection lost) and that no window showed since:
 	/// a launch beside another window takes their sessions
 	/// ([`Daemon::dropped_for_launch`]).
-	dropped:        FxHashSet<String>,
+	dropped:        stencil_hash::HashSet<String>,
 	/// The next window's id block.
 	next_block:     u64,
 	/// The colors programs get.
@@ -1440,7 +1439,7 @@ impl Daemon {
 			clients: HashMap::new(),
 			waits: Vec::new(),
 			layouts: BTreeMap::new(),
-			dropped: FxHashSet::default(),
+			dropped: stencil_hash::HashSet::default(),
 			next_block: 1,
 			theme: Theme::default(),
 			focused: None,
@@ -2831,7 +2830,7 @@ impl Daemon {
 					json: false,
 					closed: false,
 					sizes: HashMap::new(),
-					synced: FxHashSet::default(),
+					synced: stencil_hash::HashSet::default(),
 					shown: Vec::new(),
 					attention: false,
 					#[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -4667,7 +4666,8 @@ impl Daemon {
 				exited: p.exited,
 				keep_open: p.keep_open,
 				screen: Bytes::from(screen_bytes),
-			}) || !client.send(&Reply::PasswordInput { pane, on: p.password_input() }) {
+			}) || !client.send(&Reply::PasswordInput { pane, on: p.password_input() })
+			{
 				return;
 			}
 			if let Some(view) = view

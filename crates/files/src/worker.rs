@@ -41,7 +41,7 @@ use std::{
 
 use flume::RecvTimeoutError;
 use parking_lot::{Condvar, Mutex};
-use rustc_hash::{FxHashMap, FxHashSet};
+use stencil_hash::{HashMap, HashSet};
 use stencil_thread::{Builder, Qos, Wake};
 use stencil_vcs::{FileStatus, Repo, git::GitRepo};
 
@@ -454,16 +454,16 @@ struct Root {
 	/// The configured quiet folders strictly inside the root, relative to it.
 	quiet:               Vec<RelPath>,
 	/// What the front end last saw of each listed folder.
-	cache:               FxHashMap<RelPath, Listing>,
+	cache:               HashMap<RelPath, Listing>,
 	/// Cached folders replayable once after a warm activation.
-	replay:              FxHashSet<RelPath>,
+	replay:              HashSet<RelPath>,
 	/// Folders being read, and whether the front end asked (a full listing
 	/// goes out) or the watcher did (a delta).
-	reading:             FxHashMap<RelPath, bool>,
+	reading:             HashMap<RelPath, bool>,
 	/// Folders to re-read, and when.
-	due:                 FxHashMap<RelPath, Instant>,
+	due:                 HashMap<RelPath, Instant>,
 	/// When each folder was last read.
-	last_read:           FxHashMap<RelPath, Instant>,
+	last_read:           HashMap<RelPath, Instant>,
 	/// The watcher.
 	watch:               Option<watch::TreeWatch>,
 	/// Whether the watcher is live.
@@ -530,7 +530,7 @@ struct Main {
 	/// Since when it is hidden.
 	hidden_at:  Option<Instant>,
 	/// Resolved projects.
-	projects:   FxHashMap<PathBuf, PathBuf>,
+	projects:   HashMap<PathBuf, PathBuf>,
 	/// Into `files-git`.
 	git:        Option<flume::Sender<GitJob>>,
 	/// Into `files-op`.
@@ -563,7 +563,7 @@ impl Main {
 			opts: Opts::default(),
 			shown: true,
 			hidden_at: None,
-			projects: FxHashMap::default(),
+			projects: HashMap::default(),
 			git: None,
 			ops: None,
 			generation: Arc::new(AtomicU64::new(0)),
@@ -876,11 +876,11 @@ impl Main {
 			repo_dirty: false,
 			excludes,
 			quiet,
-			cache: FxHashMap::default(),
-			replay: FxHashSet::default(),
-			reading: FxHashMap::default(),
-			due: FxHashMap::default(),
-			last_read: FxHashMap::default(),
+			cache: HashMap::default(),
+			replay: HashSet::default(),
+			reading: HashMap::default(),
+			due: HashMap::default(),
+			last_read: HashMap::default(),
 			watch: None,
 			live: true,
 			status: StatusMap::default(),
@@ -1489,7 +1489,7 @@ fn child_rel(dir: &[u8], name: &[u8]) -> RelPath {
 
 /// Whether folder `dir` is ignored and whether it is a symlink, from its
 /// parent's cached listing.
-fn entry_facts(cache: &FxHashMap<RelPath, Listing>, dir: &[u8]) -> (bool, bool) {
+fn entry_facts(cache: &HashMap<RelPath, Listing>, dir: &[u8]) -> (bool, bool) {
 	if dir.is_empty() {
 		return (false, false);
 	}

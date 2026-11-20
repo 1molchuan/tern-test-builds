@@ -9,7 +9,6 @@
 
 use std::hash::{Hash, Hasher};
 
-use rustc_hash::FxHasher;
 use stencil_git::{
 	model::{Change, Operation, Scope, Working},
 	ops::Op,
@@ -61,7 +60,7 @@ struct Staging {
 
 /// A cheap fingerprint of `working` (paths, renames and both sides).
 pub(in crate::view::git) fn fingerprint(working: &Working) -> u64 {
-	let mut h = FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	for f in &working.files {
 		f.path.hash(&mut h);
 		f.old_path.hash(&mut h);

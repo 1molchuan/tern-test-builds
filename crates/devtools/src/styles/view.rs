@@ -22,7 +22,7 @@
 
 use std::{ops::Range, rc::Rc};
 
-use rustc_hash::FxHashSet;
+use stencil_hash::HashSet;
 use stencil_icons::Icon;
 use stencil_kit::{
 	Checkbox, CheckboxHandle, ColorPicker, Completion, Empty, InlineEdit, ListboxReveal, ListboxRow,
@@ -220,7 +220,7 @@ pub struct Panel {
 	/// The new rule last opened ([`super::Model::fresh`]).
 	fresh:         u64,
 	/// Expanded shorthands, by block and index.
-	expanded:      FxHashSet<(BlockRef, usize)>,
+	expanded:      HashSet<(BlockRef, usize)>,
 	/// The Computed box model.
 	c_box:         NodeId,
 	/// The Computed filter.
@@ -234,7 +234,7 @@ pub struct Panel {
 	/// Rendered rows.
 	c_rows:        Vec<ComputedRow>,
 	/// Rows with their trace open.
-	c_open:        FxHashSet<Property>,
+	c_open:        HashSet<Property>,
 	/// Version last rendered.
 	c_seen:        Option<u64>,
 	/// The box model rendered.
@@ -367,14 +367,14 @@ impl Panel {
 			editing: None,
 			deferred: false,
 			fresh: 0,
-			expanded: FxHashSet::default(),
+			expanded: HashSet::default(),
 			c_box: c.cbox,
 			c_filter: c_filter.input,
 			c_all,
 			c_empty: c.cempty,
 			c_list: c.clist,
 			c_rows: Vec::new(),
-			c_open: FxHashSet::default(),
+			c_open: HashSet::default(),
 			c_seen: None,
 			c_box_shown: None,
 			c_box_drawn: false,

@@ -41,7 +41,7 @@
 //! [`InputState::tooltip_warm`]: stencil_ui::input::InputState::tooltip_warm
 //! [`InputState::dismissals`]: stencil_ui::input::InputState::dismissals
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 use stencil_term::Kind;
 use stencil_ui::{
 	AttrValue, HasUi, InlineStyle, NodeId, Tag, Ui,
@@ -98,7 +98,7 @@ struct Card {
 #[derive(Default)]
 pub struct Hover {
 	/// Drawn elements with a card: nodes' and their parts'.
-	hosts:      FxHashMap<NodeId, Host>,
+	hosts:      HashMap<NodeId, Host>,
 	/// What the pointer does.
 	watch:      HoverWatch<NodeId>,
 	/// [`stencil_ui::input::InputState::dismissals`] as last seen (`None`

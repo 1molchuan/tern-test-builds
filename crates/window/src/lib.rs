@@ -526,10 +526,10 @@ const FRAME_HEARTBEAT_MS: f64 = 250.0;
 /// The document environment as of the last frame.
 #[derive(PartialEq)]
 struct FrameStamp {
-	viewport: stencil_ui::gfx::Size,
-	scale: f32,
+	viewport:    stencil_ui::gfx::Size,
+	scale:       f32,
 	preferences: Preferences,
-	occluded: bool,
+	occluded:    bool,
 	/// The user's input hold began or ended
 	/// ([`stencil_ui::anim::FramePolicy::interacting`]): apps look again at
 	/// what they put off while the user acts.
@@ -541,27 +541,27 @@ struct FrameStamp {
 /// `STENCIL_CHECK_FRAME_TIERS=1` runs skipped stages too and asserts that
 /// they neither change the document nor ask for further frames.
 pub struct FrameState {
-	stamp:        Option<FrameStamp>,
-	last_app:     f64,
-	generation:   u64,
-	invalidated:  bool,
-	continued:    bool,
+	stamp:       Option<FrameStamp>,
+	last_app:    f64,
+	generation:  u64,
+	invalidated: bool,
+	continued:   bool,
 	/// The last app tick or fit changed the document. The next frame drawn
 	/// lets the app see those writes, without asking for a frame.
-	changed:      bool,
-	check:        bool,
+	changed:     bool,
+	check:       bool,
 }
 
 impl Default for FrameState {
 	fn default() -> Self {
 		Self {
-			stamp: None,
-			last_app: f64::NEG_INFINITY,
-			generation: 0,
+			stamp:       None,
+			last_app:    f64::NEG_INFINITY,
+			generation:  0,
 			invalidated: true,
-			continued: false,
-			changed: false,
-			check: std::env::var_os("STENCIL_CHECK_FRAME_TIERS").is_some_and(|on| on == "1"),
+			continued:   false,
+			changed:     false,
+			check:       std::env::var_os("STENCIL_CHECK_FRAME_TIERS").is_some_and(|on| on == "1"),
 		}
 	}
 }
@@ -582,10 +582,10 @@ impl FrameState {
 		let requested = doc.app_frame_pending();
 		let ui = doc.ui();
 		let stamp = FrameStamp {
-			viewport: ui.viewport,
-			scale: ui.scale,
+			viewport:    ui.viewport,
+			scale:       ui.scale,
 			preferences: ui.preferences(),
-			occluded: ui.occluded(),
+			occluded:    ui.occluded(),
 			interacting: ui.frame_policy().interacting,
 		};
 		let changed = std::mem::take(&mut self.changed);
@@ -692,12 +692,12 @@ impl FrameState {
 
 /// App-phase result passed to the document phase of the same frame.
 pub struct FrameTick {
-	app: bool,
+	app:         bool,
 	/// The app requested another frame from its tick.
 	pub ticking: bool,
 	/// The app's tick changed the document.
-	changed: bool,
-	check: bool,
+	changed:     bool,
+	check:       bool,
 }
 
 /// Work done and follow-up needed after a document's frame update.
@@ -705,11 +705,11 @@ pub struct FrameWork {
 	/// The app or document requested another frame.
 	pub more: bool,
 	/// The document stages ran (including on app frames).
-	updated: bool,
+	updated:  bool,
 	/// The app may have queued effects for its host.
-	sync: bool,
+	sync:     bool,
 	/// Run and verify skipped work on this frame.
-	check: bool,
+	check:    bool,
 }
 
 impl FrameWork {
@@ -728,9 +728,7 @@ fn assert_frame_clean(doc: &Document, generation: u64, flushes: u64, stage: &str
 
 #[cfg(test)]
 mod frame_tests {
-	use stencil_ui::{
-		Event, EventKind, HasUi, InputEvent, Modifiers, Pointer, Tag, Ui, anim::Pace,
-	};
+	use stencil_ui::{Event, EventKind, HasUi, InputEvent, Modifiers, Pointer, Tag, Ui, anim::Pace};
 
 	use super::{Doc, FrameState, FrameWork};
 
@@ -796,7 +794,9 @@ mod frame_tests {
 			..Default::default()
 		});
 		step(state, doc, 20.0);
-		doc.ui.next_timer_due().expect("paced opacity requested a sample")
+		doc.ui
+			.next_timer_due()
+			.expect("paced opacity requested a sample")
 	}
 
 	fn animated(property: &str, from: &str, to: &str) -> Probe {
@@ -841,9 +841,10 @@ mod frame_tests {
 		let mut doc = animated("opacity", ".2", ".9");
 		let body = doc.ui.body();
 		let target = doc.ui.children(body)[0];
-		doc.ui.on(target, EventKind::PointerEnter, |doc: &mut Probe, _: &mut Event| {
-			doc.hover += 1;
-		});
+		doc.ui
+			.on(target, EventKind::PointerEnter, |doc: &mut Probe, _: &mut Event| {
+				doc.hover += 1;
+			});
 		let mut state = FrameState { check: false, ..FrameState::default() };
 		let due = paced_slot(&mut doc, &mut state);
 		let (ticks, fits) = (doc.ticks, doc.fits);
@@ -861,15 +862,12 @@ mod frame_tests {
 
 		// Input routes through the same invalidation; its handler runs and the
 		// following frame refreshes the app and host stages.
-		Ui::handle_input(
-			&mut doc,
-			InputEvent::PointerMove {
-				x: 12.0,
-				y: 12.0,
-				pointer: Pointer::MOUSE,
-				mods: Modifiers::default(),
-			},
-		);
+		Ui::handle_input(&mut doc, InputEvent::PointerMove {
+			x:       12.0,
+			y:       12.0,
+			pointer: Pointer::MOUSE,
+			mods:    Modifiers::default(),
+		});
 		state.invalidate();
 		assert_app_frame(&step(&mut state, &mut doc, due + 2.0));
 		assert_eq!((doc.ticks, doc.hover), (ticks + 2, 1));

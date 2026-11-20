@@ -13,8 +13,6 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-#[cfg(not(target_arch = "wasm32"))]
-use rustc_hash::FxHasher;
 use stencil_ui::{EventKind, InlineStyle, NodeId, PointerButton, Tag, Ui, css::Property as P};
 use stencil_webview::{WebDocument as _, WebEvent};
 
@@ -122,7 +120,7 @@ pub fn file_url(path: &Path) -> String {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write(runtime: &Path, content: Content<'_>, dark: bool) -> std::io::Result<PathBuf> {
 	let html = page(content, dark);
-	let mut h = FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	h.write(html.as_bytes());
 	let dir = runtime.join("notebook-html");
 	std::fs::create_dir_all(&dir)?;

@@ -17,10 +17,10 @@
 use std::sync::Arc;
 
 use glam::DVec2;
-use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 use stencil_color::Rgba8;
 use stencil_encoding::base64::{Engine as _, STANDARD};
+use stencil_hash::{HashMap, HashSet};
 use stencil_image::{Bitmap, Format, Limits, svg::Svg};
 use stencil_text::SvgFonts;
 
@@ -80,7 +80,7 @@ impl ClipData {
 
 	/// The top-level shapes' ids.
 	fn roots(&self) -> Vec<Id> {
-		let ids: FxHashSet<Id> = self.shapes.iter().map(|s| s.id).collect();
+		let ids: HashSet<Id> = self.shapes.iter().map(|s| s.id).collect();
 		self
 			.shapes
 			.iter()
@@ -292,9 +292,9 @@ pub fn gather(core: &Core, ids: &[Id]) -> Option<ClipData> {
 	for &root in &roots {
 		order.extend(core.subtree(root));
 	}
-	let set: FxHashSet<Id> = order.iter().copied().collect();
+	let set: HashSet<Id> = order.iter().copied().collect();
 	// Top-level keys in paint order, whatever groups they came from.
-	let root_keys: FxHashMap<Id, ZIndex> = roots
+	let root_keys: HashMap<Id, ZIndex> = roots
 		.iter()
 		.copied()
 		.zip(ZIndex::n_between(None, None, roots.len()))
@@ -403,7 +403,7 @@ pub fn insert(core: &mut Core, shapes: &[Shape], assets: &[Asset], offset: DVec2
 /// the drag). Remembers the top-level shapes as copies of the ones they
 /// were made from, for the next duplicate or paste to step on from.
 pub fn place(core: &mut Core, shapes: &[Shape], assets: &[Asset], offset: DVec2) -> Vec<Id> {
-	let map: FxHashMap<Id, Id> = shapes.iter().map(|s| (s.id, core.ids.mint())).collect();
+	let map: HashMap<Id, Id> = shapes.iter().map(|s| (s.id, core.ids.mint())).collect();
 	let parent = core
 		.focus
 		.filter(|&f| matches!(core.doc.shape(f).map(|s| &s.kind), Some(Kind::Group)));
@@ -420,7 +420,7 @@ pub fn place(core: &mut Core, shapes: &[Shape], assets: &[Asset], offset: DVec2)
 		.last()
 		.and_then(|&id| core.doc.shape(id));
 	let keys = ZIndex::n_between(top.map(|s| &s.index), None, roots.len());
-	let root_keys: FxHashMap<Id, ZIndex> = roots.iter().map(|s| s.id).zip(keys).collect();
+	let root_keys: HashMap<Id, ZIndex> = roots.iter().map(|s| s.id).zip(keys).collect();
 	let mut ops: Vec<Op> = Vec::with_capacity(assets.len() + shapes.len());
 	for asset in assets {
 		let new = core.doc.asset(asset.id).is_none()

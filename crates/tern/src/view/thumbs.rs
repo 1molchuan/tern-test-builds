@@ -38,7 +38,6 @@ use std::{
 	sync::Arc,
 };
 
-use rustc_hash::FxHasher;
 use stencil_term::SurfaceId;
 use stencil_ui::{
 	AttrValue, InlineStyle, NodeId, NodeKind, PaintCx, Painted, Retention,
@@ -382,8 +381,8 @@ impl Painted for NativeThumb {
 /// ([`sync_native`]), not every output batch.
 /// CSS clock values and dirty bits are deliberately excluded: animation is
 /// not a content signal and must not turn a static native card into a loop.
-fn native_stamp(app: &Tern, node: NodeId, hash: &mut FxHasher) {
-	struct Sink<'a>(&'a mut FxHasher);
+fn native_stamp(app: &Tern, node: NodeId, hash: &mut stencil_hash::ContentHasher) {
+	struct Sink<'a>(&'a mut stencil_hash::ContentHasher);
 	impl std::fmt::Write for Sink<'_> {
 		fn write_str(&mut self, s: &str) -> std::fmt::Result {
 			self.0.write(s.as_bytes());
@@ -452,7 +451,7 @@ pub fn sync(app: &mut Tern) {
 		};
 		panes.extend(super::pip::thumbs(tab, size));
 		let pips: Vec<_> = tab.pips.iter().map(|p| p.pane).collect();
-		let mut hash = FxHasher::default();
+		let mut hash = stencil_hash::hasher();
 		tab.focus.hash(&mut hash);
 		pips.hash(&mut hash);
 		for &(id, r) in &panes {
@@ -500,7 +499,7 @@ pub fn sync(app: &mut Tern) {
 /// closed one skips the walk and [`open`] takes it afresh.
 fn sync_native(app: &mut Tern) {
 	for at in 0..app.thumbs.frames.len() {
-		let mut hash = FxHasher::default();
+		let mut hash = stencil_hash::hasher();
 		for &(id, _) in &app.thumbs.frames[at].panes {
 			if let Some((_, body)) = app.stage.native_body(id) {
 				native_stamp(app, body, &mut hash);
@@ -525,7 +524,7 @@ fn fresh(app: &Tern, f: &Frame) -> bool {
 /// What a still of a `size` px stage taken with look `look` showing layout
 /// `shape` is stamped with.
 fn still_stamp(look: u64, size: [f32; 2], shape: u64) -> u64 {
-	let mut hash = FxHasher::default();
+	let mut hash = stencil_hash::hasher();
 	look.hash(&mut hash);
 	size.map(f32::to_bits).hash(&mut hash);
 	shape.hash(&mut hash);
@@ -538,7 +537,7 @@ fn stamp(app: &Tern, f: &Frame) -> u64 {
 }
 
 fn stamp_native(app: &Tern, f: &Frame, native: (u64, u64)) -> u64 {
-	let mut hash = FxHasher::default();
+	let mut hash = stencil_hash::hasher();
 	app.thumbs.geometry.hash(&mut hash);
 	f.shape.hash(&mut hash);
 	native.hash(&mut hash);

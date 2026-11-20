@@ -7,6 +7,7 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
+stencil-hash.workspace = true
 merman.workspace = true
 # Guards the fallback faces loaded on demand ([`Fonts`]).
 parking_lot.workspace = true
@@ -15,7 +16,6 @@ parking_lot.workspace = true
 # workspace manifest).
 phf_shared_0_13.workspace = true
 resvg.workspace = true
-rustc-hash.workspace = true
 serde_json.workspace = true
 skrifa.workspace = true
 stencil-color.workspace = true

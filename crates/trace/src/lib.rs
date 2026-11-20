@@ -38,8 +38,8 @@
 //!   an error, then run the previous hook. With [`Config::with_crash_reports`]
 //!   a panic also leaves a bounded crash report for the app to send
 //!   ([`crash`]): `<dir>/crashes/<ms>-<pid>.json`.
-//! - **`log` records** (naga, ureq, rustls) arrive as events of their
-//!   module's target.
+//! - **`log` records** (naga, ureq, rustls) arrive as events of their module's
+//!   target.
 //!
 //! In a browser the log is the console (`localStorage.STENCIL_LOG` sets its
 //! directives) and there is no file or profile.

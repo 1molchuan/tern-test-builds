@@ -179,9 +179,7 @@ impl Default for Flame {
 
 /// A stable 64-bit hash of `text` (FNV-1a): colors stay put across runs.
 fn hash(text: &str) -> u64 {
-	text
-		.bytes()
-		.fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+	stencil_hash::fnv1a_64(text.as_bytes())
 }
 
 /// A shade in `-0.07..=0.07` picked by `text`.

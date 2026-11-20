@@ -18,7 +18,7 @@
 
 pub mod view;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use stencil_hash::{HashMap, HashSet};
 use stencil_ui::{
 	Document, NodeId,
 	anim::{AnimControl, AnimId, AnimInfo, AnimKind, AnimPlayState, Direction, Fill},
@@ -359,12 +359,12 @@ pub enum Request {
 #[derive(Debug, Default)]
 pub struct State {
 	/// Recorded effects → their group.
-	owner:   FxHashMap<AnimId, u64>,
+	owner:   HashMap<AnimId, u64>,
 	/// Effects [`Request::Clear`] dropped while they were still on the
 	/// document: not recorded again.
-	cleared: FxHashSet<AnimId>,
+	cleared: HashSet<AnimId>,
 	/// Effects the agent paused (resumed by [`detach`]).
-	held:    FxHashSet<AnimId>,
+	held:    HashSet<AnimId>,
 	/// The last group id issued.
 	next:    u64,
 	/// The drawer showed the panel at the last publish.
@@ -516,7 +516,7 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 /// the document; returns whether the model changed.
 fn sync(state: &mut State, doc: &mut Document, model: &mut Model) -> bool {
 	let list = doc.animations();
-	let present: FxHashSet<AnimId> = list.iter().map(|a| a.id).collect();
+	let present: HashSet<AnimId> = list.iter().map(|a| a.id).collect();
 	state.cleared.retain(|id| present.contains(id));
 	let mut changed = false;
 	let mut pause = Vec::new();

@@ -7,12 +7,12 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
+stencil-hash.workspace = true
 glam.workspace = true
 # Apple Freeform pasteboard flavors (ink, shapes, text, images) for paste.
 libfreeform.workspace = true
 # CPU rasterization of PNG exports.
 resvg.workspace = true
-rustc-hash.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

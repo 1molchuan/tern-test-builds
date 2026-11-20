@@ -10,7 +10,6 @@ mod math_table;
 use std::sync::{Arc, LazyLock};
 
 use parking_lot::RwLock;
-use rustc_hash::FxHashMap;
 use skrifa::{
 	FontRef, GlyphId, MetadataProvider, OutlineGlyphCollection, Tag,
 	charmap::Charmap,
@@ -22,6 +21,7 @@ use skrifa::{
 		tables::gsub::{AlternateSubstFormat1, SubstitutionSubtables},
 	},
 };
+use stencil_hash::HashMap;
 
 use self::math_table::MathTable;
 pub use self::math_table::{Assembly, Constants, Construction, Part};
@@ -76,7 +76,7 @@ pub struct Font {
 	unit:             f32,
 	math:             MathTable,
 	ssty:             Vec<AlternateSubstFormat1<'static>>,
-	outlines:         RwLock<FxHashMap<u16, Arc<Outline>>>,
+	outlines:         RwLock<HashMap<u16, Arc<Outline>>>,
 	/// Outer contours wind counterclockwise in font space (y up).
 	counterclockwise: bool,
 }

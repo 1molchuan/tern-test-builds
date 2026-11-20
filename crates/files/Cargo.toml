@@ -7,12 +7,12 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
+stencil-hash.workspace = true
 flume.workspace = true
 memchr.workspace = true
 # The engine protocol's messages (`src/pb.rs`, generated from
 # `proto/files.proto`).
 prost.workspace = true
-rustc-hash.workspace = true
 # `Trashed` in undo records and `path`'s raw name bytes (plain data on every
 # target).
 stencil-os.workspace = true

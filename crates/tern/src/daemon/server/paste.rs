@@ -17,8 +17,8 @@ use std::{
 };
 
 use bytes::Bytes;
+use stencil_hash::stable_hash;
 use stencil_sys::user::Env;
-use xxhash_rust::xxh3::xxh3_64;
 
 use super::Daemon;
 use crate::browse;
@@ -83,7 +83,7 @@ fn save(png: &[u8]) -> io::Result<PathBuf> {
 		.recursive(true)
 		.create(&dir)?;
 	prune(&dir);
-	let path = dir.join(format!("{:016x}.png", xxh3_64(png)));
+	let path = dir.join(format!("{:016x}.png", stable_hash(png)));
 	if !path.exists() {
 		// Whole or not at all: a file cut short would be reused.
 		let partial = path.with_extension("part");

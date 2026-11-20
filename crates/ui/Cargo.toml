@@ -23,11 +23,11 @@ inspect = []
 strip-css = []
 
 [dependencies]
+stencil-hash.workspace = true
 accesskit.workspace = true
 glam.workspace = true
 jiff.workspace = true
 parking_lot.workspace = true
-rustc-hash.workspace = true
 slotmap.workspace = true
 smallvec.workspace = true
 stencil-color.workspace = true

@@ -3,7 +3,7 @@
 use std::{cell::RefCell, cmp::Reverse, rc::Rc};
 
 use glam::{DAffine2, DVec2};
-use rustc_hash::{FxHashMap, FxHashSet};
+use stencil_hash::{HashMap, HashSet};
 
 use super::{Editing, Request, Style, tools::laser::Trail};
 use crate::{
@@ -98,7 +98,7 @@ pub struct Core {
 /// was built at: a newer version builds it again.
 #[derive(Default)]
 struct Skeletons {
-	built: FxHashMap<Id, (u64, Rc<Skeleton>)>,
+	built: HashMap<Id, (u64, Rc<Skeleton>)>,
 	/// At this many entries the next insert first drops the stale ones.
 	limit: usize,
 }
@@ -165,7 +165,7 @@ impl Core {
 	/// Only arrows the change did not write carry their bends along.
 	fn upkeep(&self, change: &Change) -> Change {
 		let mut touched: Vec<Id> = Vec::new();
-		let mut written = FxHashSet::default();
+		let mut written = HashSet::default();
 		for op in &change.ops {
 			match op {
 				Op::Put(shape) => {
@@ -176,7 +176,7 @@ impl Core {
 				Op::PutAsset(_) | Op::RemoveAsset(_) | Op::Meta(_) => {},
 			}
 		}
-		let mut seen = FxHashSet::default();
+		let mut seen = HashSet::default();
 		let mut arrows = Vec::new();
 		let mut stack = touched;
 		while let Some(id) = stack.pop() {
@@ -459,7 +459,7 @@ impl Core {
 	/// `ids` without those inside another of them.
 	#[must_use]
 	pub fn roots(&self, ids: &[Id]) -> Vec<Id> {
-		let set: FxHashSet<Id> = ids.iter().copied().collect();
+		let set: HashSet<Id> = ids.iter().copied().collect();
 		let mut out: Vec<Id> = ids
 			.iter()
 			.copied()
@@ -694,7 +694,7 @@ impl Core {
 	/// leave empty go too).
 	pub fn delete(&mut self, ids: &[Id]) {
 		let mut gone: Vec<Id> = Vec::new();
-		let mut set = FxHashSet::default();
+		let mut set = HashSet::default();
 		for &id in ids {
 			for d in self.subtree(id) {
 				if self.doc.shape(d).is_some() && set.insert(d) {

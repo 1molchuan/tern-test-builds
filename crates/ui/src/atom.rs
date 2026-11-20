@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 /// An interned string; equality and hashing are integer compares.
 ///
@@ -17,7 +17,7 @@ thread_local! {
 }
 
 struct Interner {
-	ids:     FxHashMap<Rc<str>, u32>,
+	ids:     HashMap<Rc<str>, u32>,
 	strings: Vec<Rc<str>>,
 }
 

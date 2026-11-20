@@ -22,7 +22,7 @@
 use std::collections::VecDeque;
 
 use glam::{Mat3, Mat4, Vec3};
-use rustc_hash::{FxHashMap, FxHashSet};
+use stencil_hash::{HashMap, HashSet};
 
 use super::{
 	eval::BINDABLE,
@@ -59,21 +59,21 @@ pub(super) struct Events {
 	/// The timestamp of the events being processed.
 	stamp:              Option<f64>,
 	/// The eventOuts that sent at `stamp` (§4.10.3).
-	sent:               FxHashSet<(NodeId, usize)>,
+	sent:               HashSet<(NodeId, usize)>,
 	/// Events on their way to eventIns.
 	queue:              VecDeque<(NodeId, usize, Value)>,
 	/// Routes by the eventOut they leave: the eventIns they reach.
-	routes:             FxHashMap<(NodeId, usize), Vec<(NodeId, usize)>>,
+	routes:             HashMap<(NodeId, usize), Vec<(NodeId, usize)>>,
 	/// `IS` links by interface (instance, declaration): the body nodes'
 	/// declarations events to it go to.
-	inward:             FxHashMap<(NodeId, usize), Vec<(NodeId, usize)>>,
+	inward:             HashMap<(NodeId, usize), Vec<(NodeId, usize)>>,
 	/// `IS` links by body node declaration: the interfaces its events leave
 	/// through.
-	outward:            FxHashMap<(NodeId, usize), Vec<(NodeId, usize)>>,
+	outward:            HashMap<(NodeId, usize), Vec<(NodeId, usize)>>,
 	/// Time-dependent nodes.
 	pub(super) timers:  Vec<(NodeId, Timed)>,
 	/// Their runs.
-	pub(super) clocks:  FxHashMap<NodeId, Clock>,
+	pub(super) clocks:  HashMap<NodeId, Clock>,
 	/// Clips whose `duration_changed` is still to be sent (loaded or
 	/// attached since).
 	durations:          Vec<NodeId>,
@@ -81,7 +81,7 @@ pub(super) struct Events {
 	started:            bool,
 	/// Per `Viewpoint`: the user's view relative to it when another was
 	/// bound over it (§6.53), for un-jumping back.
-	relative:           FxHashMap<NodeId, Mat4>,
+	relative:           HashMap<NodeId, Mat4>,
 	/// The `Viewpoint` the next jump returns to with its stored view.
 	pub(super) unjump:  Option<NodeId>,
 	/// Requests for the viewer, until drained.

@@ -45,8 +45,8 @@ mod tests;
 use std::rc::Rc;
 
 use glam::{DMat3, DMat4, DQuat, DVec3};
-use rustc_hash::FxHashMap;
 use stencil_color::Rgba8;
+use stencil_hash::HashMap;
 
 use self::{
 	geometry::{Piece, Shape},
@@ -119,11 +119,11 @@ struct Builder<'s, 't, 'a> {
 	/// Output index runs.
 	groups:    Groups,
 	/// Output materials by key.
-	materials: FxHashMap<MaterialKey, Option<usize>>,
+	materials: HashMap<MaterialKey, Option<usize>>,
 	/// Embedded images decoded so far.
 	videos:    Videos,
 	/// Decoded geometry several models share.
-	cache:     FxHashMap<u32, Rc<Piece>>,
+	cache:     HashMap<u32, Rc<Piece>>,
 	/// Polygon triangulation scratch.
 	tri:       Triangulator,
 	/// Maya wrote the file.
@@ -139,9 +139,9 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 			axes: DMat4::from_mat3(scene.axes),
 			mesh: Mesh::default(),
 			groups: Groups::default(),
-			materials: FxHashMap::default(),
+			materials: HashMap::default(),
 			videos: Videos::default(),
-			cache: FxHashMap::default(),
+			cache: HashMap::default(),
 			tri: Triangulator::default(),
 			maya: scene
 				.application()

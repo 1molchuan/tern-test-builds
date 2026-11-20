@@ -371,7 +371,11 @@ pub fn start_tab(
 	StartTab {
 		spec,
 		typed: (0..machine.tab.panes.len())
-			.map(|n| sessions.get(&n).and_then(|file| super::resume_line(Some(""), file)))
+			.map(|n| {
+				sessions
+					.get(&n)
+					.and_then(|file| super::resume_line(Some(""), file))
+			})
 			.collect(),
 		focus: machine.tab.focus,
 		color: machine.tab.color,

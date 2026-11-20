@@ -30,7 +30,6 @@ use std::{
 use bytemuck::Zeroable;
 use glam::{Mat3, Mat4, Vec3};
 use parking_lot::Mutex;
-use rustc_hash::{FxHashMap, FxHasher};
 use stencil_gfx::{
 	ImageData, NodeEncode, NodeState, NodeUpload, Radii, Rect, RenderNode, Scene,
 	gpu::{
@@ -39,6 +38,7 @@ use stencil_gfx::{
 		Step, Store, TextureDesc, TextureWrite, UNIFORM_ALIGN, Uses, VertexFormat, VertexLayout,
 	},
 };
+use stencil_hash::HashMap;
 
 use crate::model::{
 	MAX_MODEL_LIGHTS, Model, ModelAlpha, ModelBackground, ModelChannel, ModelFog, ModelLight,
@@ -415,12 +415,10 @@ impl ModelPipes {
 			label:  "stencil model",
 			groups: &[&VIEW_GROUP, &material_group()],
 		});
-		let backdrop_layout =
-			device.layout(&LayoutDesc { label: "stencil model backdrop", groups: &[&BACKDROP_GROUP] });
-		let shader = device.shader(
-			"stencil model",
-			&stencil_gfx::patch_wgsl(include_str!("shaders/model.wgsl")),
-		);
+		let backdrop_layout = device
+			.layout(&LayoutDesc { label: "stencil model backdrop", groups: &[&BACKDROP_GROUP] });
+		let shader = device
+			.shader("stencil model", &stencil_gfx::patch_wgsl(include_str!("shaders/model.wgsl")));
 		let pipeline = |(topology, pass, cull): (Topology, Pass, Cull)| {
 			let coverage = pass == Pass::Coverage && samples > 1;
 			let (primitive, step, vertex, fragment) = match topology {
@@ -435,7 +433,9 @@ impl ModelPipes {
 					},
 				),
 				Topology::Lines => (gpu::Topology::Lines, Step::Vertex, "vs_mesh", "fs_unlit"),
-				Topology::Points => (gpu::Topology::TriangleStrip, Step::Instance, "vs_point", "fs_unlit"),
+				Topology::Points => {
+					(gpu::Topology::TriangleStrip, Step::Instance, "vs_point", "fs_unlit")
+				},
 			};
 			(primitive, step, vertex, fragment, pass, cull, coverage)
 		};
@@ -582,7 +582,7 @@ impl SharedTexture {
 /// remembers.
 fn shared_texture(
 	device: &gpu::Device,
-	textures: &mut FxHashMap<(usize, bool), SharedTexture>,
+	textures: &mut HashMap<(usize, bool), SharedTexture>,
 	model: &Model,
 	at: usize,
 ) -> Arc<gpu::Texture> {
@@ -631,8 +631,13 @@ fn texture(device: &gpu::Device, model: &Model, at: usize) -> gpu::Texture {
 		..TextureDesc::new("stencil model map", TARGET_FORMAT, size, Uses::SAMPLED | Uses::COPY_DST)
 	});
 	for (level, &([w, h], bytes)) in levels.iter().enumerate() {
-		let to =
-			TextureWrite { at: [0, 0], size: [w, h], layer: 0, mip: level as u32, stride: w * 4 };
+		let to = TextureWrite {
+			at:     [0, 0],
+			size:   [w, h],
+			layer:  0,
+			mip:    level as u32,
+			stride: w * 4,
+		};
 		device.write_texture(&texture, &to, bytes);
 	}
 	texture
@@ -683,7 +688,7 @@ impl ModelGpu {
 	fn new(
 		device: &gpu::Device,
 		pipes: &ModelPipes,
-		textures: &mut FxHashMap<(usize, bool), SharedTexture>,
+		textures: &mut HashMap<(usize, bool), SharedTexture>,
 		model: &Arc<Model>,
 	) -> Self {
 		let _span = tracing::debug_span!(
@@ -760,13 +765,8 @@ impl ModelGpu {
 			let u = material_uniform(m);
 			slot[..size_of::<MaterialUniform>()].copy_from_slice(bytemuck::bytes_of(&u));
 		}
-		let material_buf = buffer(
-			device,
-			"stencil model materials",
-			BufferUses::UNIFORM,
-			&uniforms,
-			MATERIAL_SLOT,
-		);
+		let material_buf =
+			buffer(device, "stencil model materials", BufferUses::UNIFORM, &uniforms, MATERIAL_SLOT);
 		let maps: Vec<Arc<gpu::Texture>> = (0..model.textures().len())
 			.map(|at| shared_texture(device, textures, model, at))
 			.collect();
@@ -780,13 +780,13 @@ impl ModelGpu {
 				let uniform = Bind::buffer(&material_buf, i as u64 * MATERIAL_SLOT, block);
 				let textures = slots.iter().map(|map| {
 					Bind::Texture(
-						map
-							.and_then(|map| maps.get(map.texture as usize))
+						map.and_then(|map| maps.get(map.texture as usize))
 							.map_or(&pipes.white, |upload| &**upload),
 					)
 				});
 				let samplers = slots.iter().map(|map| {
-					let sampler = map.map_or_default(|map| 3 * address(map.wrap[0]) + address(map.wrap[1]));
+					let sampler =
+						map.map_or_default(|map| 3 * address(map.wrap[0]) + address(map.wrap[1]));
 					Bind::Sampler(&pipes.samplers[sampler])
 				});
 				let binds: Vec<Bind<'_>> = std::iter::once(uniform)
@@ -924,7 +924,7 @@ struct ModelTarget {
 /// Identity of what a draw of `model` shows: the model, its view and state
 /// version ([`RenderNode::version`]; gfx keys renders by size and scale).
 fn render_key(model: &Model, view: &ModelView, version: u64) -> u64 {
-	let mut h = FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	h.write_u64(model.id());
 	let floats = view
 		.clip
@@ -1341,10 +1341,10 @@ struct ModelCache {
 	/// Built when the first model is drawn.
 	pipes:    Option<ModelPipes>,
 	/// Uploaded models and their renders' resources, by [`Model::id`].
-	models:   FxHashMap<u64, ModelGpu>,
+	models:   HashMap<u64, ModelGpu>,
 	/// Model textures shared by every model built from the same image, by
 	/// the image's address and whether its mips average colors.
-	textures: FxHashMap<(usize, bool), SharedTexture>,
+	textures: HashMap<(usize, bool), SharedTexture>,
 	/// Multisampled attachments of renders, per size.
 	targets:  Vec<ModelTarget>,
 }
@@ -1484,9 +1484,7 @@ impl RenderNode for ModelNode {
 		let device = cx.device;
 		let (frame, id, size, scale) = (cx.frame, cx.render, cx.px, cx.scale);
 		let cache = cx.state::<ModelCache>();
-		let pipes: &ModelPipes = cache
-			.pipes
-			.get_or_insert_with(|| ModelPipes::new(device));
+		let pipes: &ModelPipes = cache.pipes.get_or_insert_with(|| ModelPipes::new(device));
 		let data = cache
 			.models
 			.entry(model.id())
@@ -1500,9 +1498,7 @@ impl RenderNode for ModelNode {
 				at
 			},
 			None => {
-				data
-					.renders
-					.push(ModelRender::new(device, pipes, size, id));
+				data.renders.push(ModelRender::new(device, pipes, size, id));
 				data.renders.len() - 1
 			},
 		};

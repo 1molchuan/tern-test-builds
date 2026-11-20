@@ -62,9 +62,9 @@ use std::{
 	rc::{Rc, Weak},
 };
 
-use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use smallvec::SmallVec;
 use stencil_color::Rgba;
+use stencil_hash::{HashMap, HashSet};
 
 #[cfg(feature = "inspect")]
 pub use self::trace::{
@@ -297,7 +297,7 @@ impl MatchSig {
 				.iter()
 				.filter_map(|(name, value)| {
 					let text = value.text()?;
-					let mut hasher = FxHasher::default();
+					let mut hasher = stencil_hash::hasher();
 					text.hash(&mut hasher);
 					Some((*name, hasher.finish()))
 				})
@@ -363,7 +363,7 @@ impl MatchSig {
 
 /// Custom properties in scope for an element (`--name` → raw token text),
 /// inherited by sharing.
-pub type Vars = FxHashMap<Rc<str>, Rc<str>>;
+pub type Vars = HashMap<Rc<str>, Rc<str>>;
 
 /// Computed values of every longhand for one element or pseudo-element.
 #[derive(Clone, Debug, PartialEq)]
@@ -630,7 +630,7 @@ pub struct Styles {
 	/// Rules by subject feature.
 	index: RuleIndex,
 	/// `@keyframes` by name (later definitions win).
-	keyframes: FxHashMap<String, css::Keyframes>,
+	keyframes: HashMap<String, css::Keyframes>,
 	/// Longhands declared by any keyframe, conservatively retained after
 	/// removal.
 	keyframe_properties: Longhands,
@@ -664,9 +664,9 @@ pub struct Styles {
 	walk: Walk,
 	/// Opted-in boundaries, so ordinary eager documents do no hidden-effect
 	/// bookkeeping. Freed nodes leave it ([`freed`]).
-	hidden_roots: FxHashSet<NodeId>,
+	hidden_roots: HashSet<NodeId>,
 	/// The `hidden_roots` that hid ([`hides`]) at the last restyle.
-	hiding: FxHashSet<NodeId>,
+	hiding: HashSet<NodeId>,
 	/// `hidden_roots` whose [`hides`] may have changed since the last
 	/// restyle (repeats allowed): the only ones it re-checks.
 	hiding_dirty: Vec<NodeId>,
@@ -680,14 +680,14 @@ pub struct Styles {
 	pub(crate) demand_resolution: bool,
 	/// Shared `::selection` styles, with a weak handle on the vars they were
 	/// computed from ([`Styles::cache_selection`]).
-	selection_cache: FxHashMap<SelectionKey, (Weak<Vars>, Rc<ComputedStyle>)>,
+	selection_cache: HashMap<SelectionKey, (Weak<Vars>, Rc<ComputedStyle>)>,
 	/// `selection_cache` size at which the next insert drops dead entries.
 	selection_prune: usize,
 	/// Elements whose styles read the viewport ([`note_viewport`]), so a
 	/// resize visits them instead of the document ([`viewport_changed`]).
 	/// Freed nodes leave it; one whose styles stopped reading goes at the
 	/// next resize.
-	viewport_readers: FxHashSet<NodeId>,
+	viewport_readers: HashSet<NodeId>,
 }
 
 impl Default for Styles {
@@ -695,7 +695,7 @@ impl Default for Styles {
 		let mut styles = Self {
 			dirty: true,
 			index: RuleIndex::default(),
-			keyframes: FxHashMap::default(),
+			keyframes: HashMap::default(),
 			keyframe_properties: [0; WORDS],
 			sheets: Vec::new(),
 			deps: AncestorDeps::default(),
@@ -708,16 +708,16 @@ impl Default for Styles {
 			full: true,
 			initial: initial_style(),
 			walk: Walk::default(),
-			hidden_roots: FxHashSet::default(),
-			hiding: FxHashSet::default(),
+			hidden_roots: HashSet::default(),
+			hiding: HashSet::default(),
 			hiding_dirty: Vec::new(),
 			hiding_moved: Vec::new(),
 			#[cfg(test)]
 			hiding_examined: 0,
 			demand_resolution: false,
-			selection_cache: FxHashMap::default(),
+			selection_cache: HashMap::default(),
 			selection_prune: SELECTION_PRUNE_MIN,
-			viewport_readers: FxHashSet::default(),
+			viewport_readers: HashSet::default(),
 		};
 		sheet::load_user_agent(&mut styles);
 		styles
@@ -872,7 +872,7 @@ struct VarMask(u64);
 impl VarMask {
 	/// The filter bit of `name`.
 	fn bit(name: &str) -> u64 {
-		let mut hasher = FxHasher::default();
+		let mut hasher = stencil_hash::hasher();
 		name.hash(&mut hasher);
 		1 << (hasher.finish() % 64)
 	}
@@ -1525,7 +1525,7 @@ pub(crate) fn hidden_boundary(nodes: &Nodes, node: NodeId) -> bool {
 pub(crate) fn hidden_boundary_memo(
 	nodes: &Nodes,
 	node: NodeId,
-	memo: &mut FxHashMap<NodeId, bool>,
+	memo: &mut HashMap<NodeId, bool>,
 	path: &mut Vec<NodeId>,
 ) -> bool {
 	path.clear();
@@ -2098,7 +2098,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	let (resibling, resibling_below) = if pass.placement.any() && n.pseudo.is_none() {
 		// `+` selectors see only the previous sibling: whether it changed.
 		let prev = pass.prev.map_or_default(|p| {
-			let mut hasher = FxHasher::default();
+			let mut hasher = stencil_hash::hasher();
 			hash_sibling(doc, p, &mut hasher);
 			hasher.finish() | 1
 		});
@@ -2817,7 +2817,7 @@ fn sign_children(doc: &mut Document, parent: NodeId, from: usize) -> (Option<usi
 		if c.pseudo.is_some() || c.is_text() {
 			continue;
 		}
-		let mut hasher = FxHasher::default();
+		let mut hasher = stencil_hash::hasher();
 		place.hash(&mut hasher);
 		hash_sibling(doc, child, &mut hasher);
 		// 0 stands for a child never hashed.
@@ -2837,7 +2837,7 @@ fn sign_children(doc: &mut Document, parent: NodeId, from: usize) -> (Option<usi
 
 /// Hashes element `c` as selectors testing it as a sibling see it: its
 /// identity and tag and the classes, attributes and state flags they test.
-fn hash_sibling(doc: &Document, c: NodeId, hasher: &mut FxHasher) {
+fn hash_sibling(doc: &Document, c: NodeId, hasher: &mut stencil_hash::ContentHasher) {
 	let deps = &doc.styles.deps;
 	let n = &doc.nodes[c];
 	c.hash(hasher);

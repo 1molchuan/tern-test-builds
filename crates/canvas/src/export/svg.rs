@@ -6,9 +6,9 @@
 use std::fmt::Write as _;
 
 use glam::{DAffine2, DVec2};
-use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_color::Rgba;
 use stencil_encoding::base64::{Engine as _, STANDARD};
+use stencil_hash::{HashMap, HashSet};
 use stencil_text::{FaceId, FontSystem};
 use usvg::fontdb;
 
@@ -103,14 +103,14 @@ fn roots(doc: &Doc, ids: Option<&[Id]>) -> Vec<Id> {
 	let Some(ids) = ids else {
 		return doc.children(None).to_vec();
 	};
-	let listed: FxHashSet<Id> = ids
+	let listed: HashSet<Id> = ids
 		.iter()
 		.copied()
 		.filter(|&id| doc.shape(id).is_some())
 		.collect();
 	// Whether a shape has a listed ancestor, memoized so deep chains cost
 	// one walk in all.
-	let mut covered: FxHashMap<Id, bool> = FxHashMap::default();
+	let mut covered: HashMap<Id, bool> = HashMap::default();
 	let mut chain: Vec<Id> = Vec::new();
 	let mut roots: Vec<Id> = Vec::new();
 	for &id in &listed {
@@ -163,11 +163,11 @@ fn placement(shape: &Shape) -> DAffine2 {
 #[derive(Default)]
 struct Faces {
 	/// (bold, italic, character) already looked up.
-	seen:   FxHashSet<(bool, bool, char)>,
+	seen:   HashSet<(bool, bool, char)>,
 	/// Styles (bold, italic) whose primary face is known.
-	style:  FxHashSet<(bool, bool)>,
+	style:  HashSet<(bool, bool)>,
 	/// The faces loaded for outlining and their ids in its database.
-	loaded: FxHashMap<FaceId, fontdb::ID>,
+	loaded: HashMap<FaceId, fontdb::ID>,
 }
 
 /// Text placed in a shape's local space.

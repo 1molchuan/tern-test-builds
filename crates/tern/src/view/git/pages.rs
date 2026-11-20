@@ -32,12 +32,12 @@
 
 use std::{fmt::Write as _, rc::Rc};
 
-use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_git::{
 	model::{Commit, Head, Oid, PullMode, ResetMode, WorktreeKind, short},
 	ops::Op,
 	repo::Selection,
 };
+use stencil_hash::{HashMap, HashSet};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, NodeId, PointerButton, ScrollBehavior, gfx, ui};
 
@@ -106,7 +106,7 @@ pub struct State {
 	/// The refs digest's filter.
 	filter:           String,
 	/// Folded branch folders and remotes (by name) and sections.
-	folded:           FxHashSet<String>,
+	folded:           HashSet<String>,
 	/// Mounted nodes, once on the phone.
 	nodes:            Option<Nodes>,
 	/// What the bar and header last showed.
@@ -788,7 +788,7 @@ fn refs_model(app: &Tern, id: u64) -> Option<RefsModel> {
 		.filter(|b| b.remote.is_none())
 		.collect();
 	let mut rows = Vec::new();
-	let mut seen_folders = FxHashSet::default();
+	let mut seen_folders = HashSet::default();
 	for b in local.iter().filter(|b| hit(&b.name)) {
 		let folder = b.name.split_once('/').map(|(f, _)| format!("{f}/"));
 		if let Some(f) = &folder {
@@ -1321,8 +1321,8 @@ pub fn open_branch(app: &mut Tern, id: u64, b: BranchRef) {
 }
 
 /// The rows reachable from `tip` among `commits` (by `index` of id).
-fn reach(commits: &[Commit], index: &FxHashMap<&str, usize>, tip: &str) -> FxHashSet<usize> {
-	let mut seen = FxHashSet::default();
+fn reach(commits: &[Commit], index: &HashMap<&str, usize>, tip: &str) -> HashSet<usize> {
+	let mut seen = HashSet::default();
 	let mut todo: Vec<usize> = index.get(tip).copied().into_iter().collect();
 	while let Some(i) = todo.pop() {
 		if !seen.insert(i) {
@@ -1348,7 +1348,7 @@ fn page_model(app: &Tern, id: u64) -> Option<PageModel> {
 		.find(|x| x.name == b.name && x.remote == b.remote)?;
 	let head = snap.head.branch().unwrap_or("HEAD").to_owned();
 	let commits = &snap.commits;
-	let index: FxHashMap<&str, usize> = commits
+	let index: HashMap<&str, usize> = commits
 		.iter()
 		.enumerate()
 		.map(|(i, c)| (c.id.as_str(), i))
@@ -1358,7 +1358,7 @@ fn page_model(app: &Tern, id: u64) -> Option<PageModel> {
 		.head
 		.oid()
 		.map_or_default(|h| reach(commits, &index, h));
-	let pick = |a: &FxHashSet<usize>, b: &FxHashSet<usize>| {
+	let pick = |a: &HashSet<usize>, b: &HashSet<usize>| {
 		let mut rows: Vec<usize> = a.difference(b).copied().collect();
 		rows.sort_unstable();
 		rows
@@ -1838,7 +1838,7 @@ pub fn branch_actions_for(
 		// Fast-forward only when the checked-out branch is an ancestor.
 		let behind_only = snap.head.oid().is_some_and(|h| {
 			tip.as_deref().is_some_and(|t| {
-				let index: FxHashMap<&str, usize> = snap
+				let index: HashMap<&str, usize> = snap
 					.commits
 					.iter()
 					.enumerate()

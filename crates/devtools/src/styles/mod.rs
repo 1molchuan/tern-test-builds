@@ -23,7 +23,7 @@
 pub mod source;
 pub mod view;
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 use stencil_ui::{
 	Cascade, DeclStatus, Document, NodeId, TracedDeclaration, TracedRule,
 	css::{self, DeclValue, Keyword, MediaQuery, Property, PseudoElement, Value},
@@ -352,11 +352,11 @@ pub struct State {
 	/// `.cls` classes seen on the element since it was selected.
 	classes:   Vec<String>,
 	/// Disabled `element.style` declarations per element.
-	inline:    FxHashMap<NodeId, Vec<String>>,
+	inline:    HashMap<NodeId, Vec<String>>,
 	/// Rules shown from source alone.
 	ghosts:    Vec<Ghost>,
 	/// Rules last shown, for ghosting one an edit empties.
-	rules:     FxHashMap<BlockRef, RuleInfo>,
+	rules:     HashMap<BlockRef, RuleInfo>,
 }
 
 /// Applies `request`.

@@ -12,8 +12,8 @@
 
 use std::{ops::Range, rc::Rc};
 
-use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::{SmallVec, smallvec};
+use stencil_hash::{HashMap, HashSet};
 use stencil_ui::{NodeId, Tag, Ui, css::Property as P};
 
 use super::{
@@ -272,7 +272,7 @@ impl<A: 'static> Renderer<'_, A> {
 	/// A child wanted later is moved past, never stripped: freeing a section
 	/// that the reordered blocks still need would free their DOM with it.
 	fn sync_doms(&mut self, container: NodeId, doms: &[NodeId]) -> bool {
-		let mut pending: FxHashSet<NodeId> = doms.iter().copied().collect();
+		let mut pending: HashSet<NodeId> = doms.iter().copied().collect();
 		let mut written = false;
 		let mut at = 0;
 		for &dom in doms {
@@ -331,7 +331,7 @@ impl<A: 'static> Renderer<'_, A> {
 		let root_dom = self.tree.get(root).dom;
 		let children = self.tree.get(root).children.clone();
 		let mut plan: Vec<(Option<NodeId>, Vec<DescId>)> = Vec::new();
-		let mut used = FxHashSet::default();
+		let mut used = HashSet::default();
 		for c in children {
 			let dom = self.tree.get(c).dom;
 			let section = self
@@ -626,7 +626,7 @@ struct PreMatch {
 	/// The content index where the matched run starts.
 	index:   usize,
 	/// Matched descriptions and their content index.
-	matched: FxHashMap<DescId, usize>,
+	matched: HashMap<DescId, usize>,
 	/// The matched descriptions, in order.
 	matches: Vec<DescId>,
 }
@@ -640,7 +640,7 @@ impl PreMatch {
 		let mut cur = parent;
 		let mut desc_i = tree.get(cur).children.len();
 		let mut f_i = content.child_count();
-		let mut matched = FxHashMap::default();
+		let mut matched = HashMap::default();
 		let mut matches = Vec::new();
 		'outer: while f_i > 0 {
 			let desc = loop {
@@ -712,13 +712,13 @@ struct Updater {
 	/// The node's content.
 	content: Fragment,
 	/// The identities of the content's children (built on first need).
-	wanted:  Option<FxHashSet<usize>>,
+	wanted:  Option<HashSet<usize>>,
 	/// Direct children skipped over that the content still holds, by
 	/// identity.
-	stash:   FxHashMap<usize, DescId>,
+	stash:   HashMap<usize, DescId>,
 	/// The direct children ahead of the index when first needed, by
 	/// identity.
-	later:   Option<FxHashMap<usize, DescId>>,
+	later:   Option<HashMap<usize, DescId>>,
 }
 
 impl Updater {
@@ -736,7 +736,7 @@ impl Updater {
 			code,
 			content,
 			wanted: None,
-			stash: FxHashMap::default(),
+			stash: HashMap::default(),
 			later: None,
 		}
 	}

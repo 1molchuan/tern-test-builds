@@ -43,7 +43,7 @@
 
 use std::rc::Rc;
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 use super::{
 	interface::{self, Access, FieldType},
@@ -528,7 +528,7 @@ fn parse_limited<'a>(
 ) -> Parsed<'a> {
 	let mut parser = Parser {
 		lex: Lexer::new(bytes, input == Input::Partial),
-		defs: vec![FxHashMap::default()],
+		defs: vec![HashMap::default()],
 		protos: Vec::new(),
 		env: Env::default(),
 		routes: Vec::new(),
@@ -545,7 +545,7 @@ fn parse_limited<'a>(
 		chain: Vec::new(),
 		requires: Vec::new(),
 		remote: Vec::new(),
-		externs: FxHashMap::default(),
+		externs: HashMap::default(),
 		homes: Vec::new(),
 		home: None,
 	};
@@ -627,7 +627,7 @@ struct Parser<'a> {
 	lex:        Lexer<'a>,
 	/// `DEF` names: the file's, then one scope per prototype body or
 	/// interface being parsed; `USE` looks only in the last.
-	defs:       Vec<FxHashMap<&'a [u8], Rc<Node<'a>>>>,
+	defs:       Vec<HashMap<&'a [u8], Rc<Node<'a>>>>,
 	/// Prototypes in scope, later declarations last.
 	protos:     Protos<'a>,
 	/// The field values of the instance whose body is being parsed.
@@ -661,7 +661,7 @@ struct Parser<'a> {
 	/// The first url of each `EXTERNPROTO` url list with no local url.
 	remote:     Vec<String>,
 	/// The top-level prototypes of each external file read, by path.
-	externs:    FxHashMap<String, Option<usize>>,
+	externs:    HashMap<String, Option<usize>>,
 	/// The top-level prototypes of external files (`Proto::home`).
 	homes:      Vec<Rc<Protos<'a>>>,
 	/// The external file whose top level is being read (`Proto::home`).
@@ -880,7 +880,7 @@ impl<'a> Parser<'a> {
 		}
 		self.lex.next();
 		self.depth += 1;
-		self.defs.push(FxHashMap::default());
+		self.defs.push(HashMap::default());
 		let decls = self.interface();
 		self.defs.pop();
 		self.depth -= 1;
@@ -978,7 +978,7 @@ impl<'a> Parser<'a> {
 		let env = std::mem::take(&mut self.env);
 		let routes = std::mem::take(&mut self.routes);
 		let home = self.home.replace(index);
-		self.defs.push(FxHashMap::default());
+		self.defs.push(HashMap::default());
 		while let Some(tok) = self.lex.next() {
 			match tok {
 				Tok::Word(b"PROTO") => self.proto(),
@@ -1154,7 +1154,7 @@ impl<'a> Parser<'a> {
 			None => None,
 		};
 		let protos = self.protos.len();
-		self.defs.push(FxHashMap::default());
+		self.defs.push(HashMap::default());
 		let mut nodes = Vec::new();
 		while let Some(tok) = self.lex.peek() {
 			match tok {

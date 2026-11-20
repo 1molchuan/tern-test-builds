@@ -304,9 +304,7 @@ fn tag(id: &str) -> String {
 	if id.encode_utf16().count() <= MAX_TAG {
 		return id.to_owned();
 	}
-	let hash = id.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-		(hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-	});
+	let hash = stencil_hash::fnv1a_64(id.as_bytes());
 	format!("#{hash:016x}")
 }
 

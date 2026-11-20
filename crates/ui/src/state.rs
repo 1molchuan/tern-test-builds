@@ -14,8 +14,8 @@
 
 use std::any::{Any, TypeId};
 
-use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
+use stencil_hash::HashMap;
 
 use crate::{Document, NodeId};
 
@@ -26,7 +26,7 @@ type Slots = SmallVec<[(TypeId, Box<dyn Any>); 1]>;
 #[derive(Default)]
 pub struct NodeStates {
 	/// The nodes holding any, with each type's value.
-	map: FxHashMap<NodeId, Slots>,
+	map: HashMap<NodeId, Slots>,
 }
 
 impl NodeStates {

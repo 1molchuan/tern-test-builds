@@ -21,7 +21,6 @@
 
 use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
 
-use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_color::{Rgba, Rgba8};
 use stencil_db::sqlite::{
 	Value,
@@ -29,6 +28,7 @@ use stencil_db::sqlite::{
 	ops::{Engine, Op, Reply, Ticket},
 	project::BrowseSettings,
 };
+use stencil_hash::{HashMap, HashSet};
 use stencil_kit::{
 	ColorWell, ColorWellHandle, Combo, ComboHandle, NumberField, NumberHandle, NumberRange,
 	grid::{Align as GridAlign, CellStyle},
@@ -100,7 +100,7 @@ type Undecided = (bool, usize, usize, String);
 type Slot = (bool, usize, usize);
 
 /// Cell texts by condition, looked up by borrowed text.
-type ByText<V> = FxHashMap<Slot, V>;
+type ByText<V> = HashMap<Slot, V>;
 
 /// The pattern of a `/regex/` filter (DB4S: wrapped in `/`, longer than
 /// two characters).
@@ -149,10 +149,10 @@ pub struct Styles {
 	/// The filter escape character.
 	escape:  Option<char>,
 	/// SQLite's verdicts on conditions Rust could not decide.
-	decided: ByText<FxHashMap<Box<str>, bool>>,
+	decided: ByText<HashMap<Box<str>, bool>>,
 	/// Undecided conditions painting met, to ask SQLite (painting holds
 	/// the styles shared).
-	asked:   RefCell<ByText<FxHashSet<Box<str>>>>,
+	asked:   RefCell<ByText<HashSet<Box<str>>>>,
 	/// The batch the engine decides: its op and the conditions asked, in
 	/// order.
 	pending: Option<(Ticket, Vec<Undecided>)>,
@@ -172,8 +172,8 @@ impl Styles {
 			columns: compile(&settings.cond_formats),
 			rows: compile(&settings.row_id_formats),
 			escape,
-			decided: FxHashMap::default(),
-			asked: RefCell::new(FxHashMap::default()),
+			decided: HashMap::default(),
+			asked: RefCell::new(HashMap::default()),
 			pending: None,
 		}
 	}

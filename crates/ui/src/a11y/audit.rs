@@ -3,7 +3,7 @@
 //! tooltip.
 
 use accesskit::{Node, Role};
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 use crate::{Document, NodeId};
 
@@ -78,7 +78,7 @@ pub fn audit(doc: &mut Document) -> Vec<Finding> {
 	doc.flush();
 	let tree = doc.accessibility_tree(None);
 	let root = tree.tree.as_ref().map_or(super::WINDOW, |info| info.root);
-	let nodes: FxHashMap<accesskit::NodeId, &Node> =
+	let nodes: HashMap<accesskit::NodeId, &Node> =
 		tree.nodes.iter().map(|(id, node)| (*id, node)).collect();
 	let mut out = Vec::new();
 	let mut stack = vec![root];

@@ -76,7 +76,6 @@ use std::{
 	str::FromStr,
 };
 
-use rustc_hash::FxHasher;
 use serde_json::{Value, json};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_harness::{CommandError, Settle};
@@ -1528,7 +1527,7 @@ impl FitKey {
 		}
 		let screen = term.screen();
 		let surfaces = screen.surfaces();
-		let mut hash = FxHasher::default();
+		let mut hash = stencil_hash::hasher();
 		(
 			surfaces.len(),
 			surfaces.blob_version(),
@@ -1567,7 +1566,7 @@ impl FitKey {
 impl Cx {
 	/// Window inputs to the pane's fit other than its clock.
 	pub(super) fn fit_context(&self) -> u64 {
-		let mut hash = FxHasher::default();
+		let mut hash = stencil_hash::hasher();
 		[
 			self.dark,
 			self.reduce_motion,

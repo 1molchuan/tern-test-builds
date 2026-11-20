@@ -17,7 +17,7 @@
 
 use std::ops::{Deref, DerefMut};
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 use stencil_ui::{NodeId, Ui};
 
 /// How an `elapsed` timer reads.
@@ -200,9 +200,9 @@ struct Shown {
 #[derive(Default)]
 pub struct Timers {
 	/// The timers.
-	map:       FxHashMap<String, (NodeId, Timer)>,
+	map:       HashMap<String, (NodeId, Timer)>,
 	/// What the last ticks wrote, by element.
-	shown:     FxHashMap<NodeId, Shown>,
+	shown:     HashMap<NodeId, Shown>,
 	/// No text changes before this document time (infinite: none ever);
 	/// `None` until a tick finds it.
 	next:      Option<f64>,
@@ -212,7 +212,7 @@ pub struct Timers {
 }
 
 impl Deref for Timers {
-	type Target = FxHashMap<String, (NodeId, Timer)>;
+	type Target = HashMap<String, (NodeId, Timer)>;
 
 	fn deref(&self) -> &Self::Target {
 		&self.map

@@ -58,8 +58,8 @@ use std::{
 	sync::OnceLock,
 };
 
-use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use smallvec::SmallVec;
+use stencil_hash::{HashMap, HashSet};
 use stencil_ui::{
 	ComputedStyle, Document, ElementExtension, ExtensionDesc, ExtensionId, InlinePaintCx, Interest,
 	NodeId, SpanMemo,
@@ -277,7 +277,7 @@ struct Glyphs {
 	/// Its extension id.
 	id:                 ExtensionId,
 	/// Effect owners and what they apply.
-	entries:            FxHashMap<NodeId, Entry>,
+	entries:            HashMap<NodeId, Entry>,
 	/// Bumped whenever a node without an entry gains one or a live subtree
 	/// lands under another parent than it left ([`Self::attached`]): a
 	/// [`SpanMemo`] resolved under another value may name the wrong owner.
@@ -285,17 +285,17 @@ struct Glyphs {
 	/// resolves again, and no other memo's owner changes.
 	owners:             u64,
 	/// Live detached subtrees and the parent each left.
-	left:               FxHashMap<NodeId, NodeId>,
+	left:               HashMap<NodeId, NodeId>,
 	/// How many entries are timed ([`Entry::timed`]).
 	active:             usize,
 	/// Tick scratch is retained rather than allocating every frame.
 	dirty:              Vec<NodeId>,
 	/// Replacements waiting for the next flush to publish their new glyphs.
-	morphs:             FxHashMap<NodeId, PendingMorph>,
+	morphs:             HashMap<NodeId, PendingMorph>,
 	/// Sparse CSS owners registered by style finalization.
-	css_nodes:          FxHashSet<NodeId>,
+	css_nodes:          HashSet<NodeId>,
 	/// CSS owners whose style changed since the last publication.
-	css_dirty:          FxHashSet<NodeId>,
+	css_dirty:          HashSet<NodeId>,
 	/// Published document geometry and text at the last CSS publication.
 	css_layout:         [u64; 2],
 	/// Reduced motion at the last CSS publication.
@@ -315,14 +315,14 @@ impl Glyphs {
 	fn new(id: ExtensionId) -> Self {
 		Self {
 			id,
-			entries: FxHashMap::default(),
+			entries: HashMap::default(),
 			owners: 0,
-			left: FxHashMap::default(),
+			left: HashMap::default(),
 			active: 0,
 			dirty: Vec::new(),
-			morphs: FxHashMap::default(),
-			css_nodes: FxHashSet::default(),
-			css_dirty: FxHashSet::default(),
+			morphs: HashMap::default(),
+			css_nodes: HashSet::default(),
+			css_dirty: HashSet::default(),
 			css_layout: [0; 2],
 			css_reduced: false,
 			reach: RefCell::default(),
@@ -487,7 +487,8 @@ impl Glyphs {
 		}
 		let mut morphs = std::mem::take(&mut self.morphs);
 		for (target, morph) in morphs.drain() {
-			if !doc.reduced_motion && doc.contains(target)
+			if !doc.reduced_motion
+				&& doc.contains(target)
 				&& let Some(entry) = morph.publish(self, doc, target)
 			{
 				self.hold(doc, target, entry);
@@ -983,9 +984,9 @@ struct Reach {
 	built: bool,
 	/// Every node at, inside or above an owner, and enabled owners' anchors;
 	/// absent nodes are untouched by effects.
-	marks: FxHashMap<NodeId, Mark>,
+	marks: HashMap<NodeId, Mark>,
 	/// `(node, owner)` for each inclusive ancestor `node` of each owner.
-	above: FxHashSet<(NodeId, NodeId)>,
+	above: HashSet<(NodeId, NodeId)>,
 	/// Retained traversal scratch: a node and its nearest owner.
 	stack: Vec<(NodeId, NodeId)>,
 }
@@ -1002,7 +1003,7 @@ struct Mark {
 
 impl Reach {
 	/// Describes `entries` in `doc`.
-	fn build(&mut self, doc: &Document, entries: &FxHashMap<NodeId, Entry>) {
+	fn build(&mut self, doc: &Document, entries: &HashMap<NodeId, Entry>) {
 		self.marks.clear();
 		self.above.clear();
 		for (&target, entry) in entries {
@@ -1068,8 +1069,8 @@ impl TextStamp {
 			.layout()
 			.has_out_of_flow_descendants();
 		Self {
-			target: revisions(doc, target),
-			holder: holder.map(|holder| (holder, revisions(doc, holder))),
+			target:   revisions(doc, target),
+			holder:   holder.map(|holder| (holder, revisions(doc, holder))),
 			external: if escaped { document_layout } else { 0 },
 		}
 	}
@@ -1079,17 +1080,17 @@ impl TextStamp {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct CssMotion {
 	/// The element selecting the effect.
-	owner:     NodeId,
+	owner:       NodeId,
 	/// The effect it selects.
-	mode:      TextEffect,
+	mode:        TextEffect,
 	/// None uses the automatic text-duration clock; Some uses CSS progress.
-	progress:  Option<f32>,
+	progress:    Option<f32>,
 	/// Stagger as a fraction of the whole run.
-	stagger:   f32,
+	stagger:     f32,
 	/// Where arriving clusters start from.
-	from:      gfx::GlyphEffect,
+	from:        gfx::GlyphEffect,
 	/// The automatic clock's duration in ms.
-	duration:  f64,
+	duration:    f64,
 	/// The target revisions at which the fingerprint was computed.
 	stamp:       TextStamp,
 	/// [`text_layout`] of the entry's target when its snapshot was captured.
@@ -1097,7 +1098,7 @@ struct CssMotion {
 	/// The owner's box resolves percentage offsets and blur.
 	size:        [f32; 2],
 	/// Numeric roll direction: 1 rolls up, -1 down.
-	direction: f32,
+	direction:   f32,
 }
 
 /// The CSS owner chosen while resolving a text replacement.
@@ -1163,7 +1164,12 @@ impl PendingMorph {
 		// Keep the old presentation in the new anchor's space (e.g. a
 		// right-aligned label moves its own box when its width changes).
 		let delta = [self.origin[0] - origin[0], self.origin[1] - origin[1]];
-		for glyph in self.old.clusters.iter_mut().flat_map(|cluster| &mut cluster.glyphs) {
+		for glyph in self
+			.old
+			.clusters
+			.iter_mut()
+			.flat_map(|cluster| &mut cluster.glyphs)
+		{
 			glyph.at[0] += delta[0];
 			glyph.at[1] += delta[1];
 			glyph.paint_offset[0] += delta[0];
@@ -1495,12 +1501,15 @@ impl DocumentGlyphEffects for Document {
 	fn glyph_effects_active(&self, node: NodeId) -> bool {
 		state(self).is_some_and(|glyphs| {
 			glyphs.morphs.get(&node).is_some_and(|morph| {
-				!self.reduced_motion && match morph.drive {
-					MorphDrive::Programmatic(_) => true,
-					MorphDrive::Css(css) => !css.controlled
-						|| (css_progress(self, css.owner) < 1.0
-							&& self.anim().running().contains(&css.owner)),
-				}
+				!self.reduced_motion
+					&& match morph.drive {
+						MorphDrive::Programmatic(_) => true,
+						MorphDrive::Css(css) => {
+							!css.controlled
+								|| (css_progress(self, css.owner) < 1.0
+									&& self.anim().running().contains(&css.owner))
+						},
+					}
 			}) || glyphs.entries.get(&node).is_some_and(|entry| {
 				entry.timed()
 					|| entry
@@ -1799,7 +1808,7 @@ fn css_config(doc: &Document, owner: NodeId, was_controlled: bool, direction: f3
 /// ancestor (scrolling) keeps a capture valid and only an owner's own text
 /// layout changing re-captures.
 fn text_layout(doc: &Document, target: NodeId) -> u64 {
-	let mut h = FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	let first = layout::inline_layout(doc, target).map(|(holder, _)| holder);
 	let anchor = if doc.node(target).layout().has_box {
 		target
@@ -1823,7 +1832,7 @@ fn text_layout(doc: &Document, target: NodeId) -> u64 {
 /// [`Document::capture_glyphs`] order.
 fn hash_holders(
 	doc: &Document,
-	h: &mut FxHasher,
+	h: &mut stencil_hash::ContentHasher,
 	node: NodeId,
 	anchor: NodeId,
 	skip: Option<NodeId>,
@@ -1842,7 +1851,7 @@ fn hash_holders(
 /// keeping only runs inside `within` when given.
 fn hash_holder(
 	doc: &Document,
-	h: &mut FxHasher,
+	h: &mut stencil_hash::ContentHasher,
 	holder: NodeId,
 	anchor: NodeId,
 	within: Option<NodeId>,
@@ -1912,11 +1921,17 @@ fn apply_css(entry: &mut Entry, css: CssMotion) {
 
 /// One em of travel when no vertical distance was authored.
 fn numeric_offset(snapshot: &GlyphSnapshot, offset: f32, direction: f32) -> f32 {
-	direction * if offset == 0.0 {
-		snapshot.clusters.iter().flat_map(|c| &c.glyphs).next().map_or(16.0, |g| g.size)
-	} else {
-		offset.abs()
-	}
+	direction
+		* if offset == 0.0 {
+			snapshot
+				.clusters
+				.iter()
+				.flat_map(|c| &c.glyphs)
+				.next()
+				.map_or(16.0, |g| g.size)
+		} else {
+			offset.abs()
+		}
 }
 
 /// Intercepts ordinary DOM text updates only for CSS-selected morph/numeric
@@ -1993,7 +2008,11 @@ fn match_morph(
 	new: &GlyphSnapshot,
 	numeric: bool,
 ) -> (Vec<Option<usize>>, Vec<bool>) {
-	let previous = if numeric { &old.clusters[..live] } else { &old.clusters };
+	let previous = if numeric {
+		&old.clusters[..live]
+	} else {
+		&old.clusters
+	};
 	let (matched, mut used) = match_clusters(previous, &new.clusters, numeric);
 	used.resize(old.clusters.len(), false);
 	(matched, used)
@@ -2021,7 +2040,7 @@ fn match_clusters(
 			}
 		}
 	} else {
-		let mut candidates: FxHashMap<&str, VecDeque<usize>> = FxHashMap::default();
+		let mut candidates: HashMap<&str, VecDeque<usize>> = HashMap::default();
 		for (i, cluster) in old.iter().enumerate() {
 			if !cluster.text.is_empty() {
 				candidates.entry(&cluster.text).or_default().push_back(i);
@@ -2074,7 +2093,9 @@ mod tests {
 	fn label(text: &str) -> (Document, NodeId) {
 		<crate::Effects as stencil_ui::Plugin>::register();
 		let mut doc = Document::new();
-		stencil_theme_geist::GEIST.register_fonts(&mut doc.fonts).expect("the Geist faces parse");
+		stencil_theme_geist::GEIST
+			.register_fonts(&mut doc.fonts)
+			.expect("the Geist faces parse");
 		assert!(
 			doc.add_sheet(
 				"glyph.css",
@@ -2153,9 +2174,11 @@ mod tests {
 		doc.append(doc.body(), pane);
 		doc.append(pane, node);
 		assert!(
-			doc.add_sheet("pane.css", "#pane{width:400px;height:300px} \
-				#label{width:220px;height:40px;overflow:hidden}")
-				.is_empty()
+			doc.add_sheet(
+				"pane.css",
+				"#pane{width:400px;height:300px} #label{width:220px;height:40px;overflow:hidden}"
+			)
+			.is_empty()
 		);
 		doc.set_attr(pane, "id", "pane");
 		doc.set_attr(node, "id", "label");
@@ -2565,10 +2588,13 @@ mod tests {
 	fn a_css_numeric_write_publishes_new_glyphs_only_at_flush() {
 		let (mut doc, node) = label("12.3");
 		// Replacing a digit must keep its advance on every backend.
-		doc.set_style(node, concat!(
-			"white-space:nowrap;font-family:'Ioskeley Mono Term';",
-			"-stencil-text-effect:numeric;-stencil-text-duration:100ms",
-		));
+		doc.set_style(
+			node,
+			concat!(
+				"white-space:nowrap;font-family:'Ioskeley Mono Term';",
+				"-stencil-text-effect:numeric;-stencil-text-duration:100ms",
+			),
+		);
 		doc.flush();
 		doc.take_flush_times();
 		let boxes = doc.layout_revision(node);

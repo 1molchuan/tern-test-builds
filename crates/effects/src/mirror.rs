@@ -10,7 +10,7 @@
 
 use std::{cell::RefCell, sync::OnceLock};
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 use stencil_ui::{
 	ComputedStyle, Document, ElementExtension, ExtensionDesc, ExtensionId, Interest, NodeId,
 	PaintCx,
@@ -146,7 +146,7 @@ struct Mirror {
 /// Only CSS-enabled hosts enter the map; ordinary nodes allocate nothing.
 #[derive(Default)]
 struct State {
-	entries:  FxHashMap<NodeId, Mirror>,
+	entries:  HashMap<NodeId, Mirror>,
 	order:    Vec<NodeId>,
 	captures: u64,
 }

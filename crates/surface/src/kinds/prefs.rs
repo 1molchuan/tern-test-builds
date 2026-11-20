@@ -53,8 +53,8 @@
 //! div.pf-scroll > div.pf-doc, div.pf-top, div.pf-editor]` (the sheet shows
 //! `.pf-close`, the page `.pf-top`).
 
-use rustc_hash::FxHashMap;
 use serde_json::{Map, Value, json};
+use stencil_hash::HashMap;
 use stencil_kit::{Kbd, keycap, prefs};
 use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
@@ -105,7 +105,7 @@ struct Pf {
 	editor:   Option<NodeId>,
 	/// `.pf-preview` of each section drawn that children are placed after,
 	/// by section id.
-	previews: FxHashMap<String, NodeId>,
+	previews: HashMap<String, NodeId>,
 	/// The sections children are placed after, as the document was drawn.
 	slotted:  Vec<String>,
 	/// `.pf-extra` (other children), when drawn.
@@ -117,9 +117,9 @@ struct Pf {
 	/// Page and query of the document drawn (a change re-runs `arrive`).
 	place:    Option<(String, String)>,
 	/// Rows drawn by id: element and the row JSON drawn.
-	rows:     FxHashMap<String, (NodeId, Value)>,
+	rows:     HashMap<String, (NodeId, Value)>,
 	/// Section title elements by section id.
-	sections: FxHashMap<String, NodeId>,
+	sections: HashMap<String, NodeId>,
 	/// The element with the focus ring and its id.
 	focus:    Option<(String, NodeId)>,
 	/// The focus id last scrolled to.

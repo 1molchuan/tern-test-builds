@@ -12,8 +12,10 @@
 //! sensors map the bearing onto their virtual geometry in their frame at
 //! the press. An `Anchor` acts on release over its geometry.
 
+use std::collections::HashSet;
+
 use glam::{DQuat, DVec3, Mat3, Mat4, Quat, Vec3, Vec4};
-use rustc_hash::{FxHashMap, FxHashSet};
+use stencil_hash::HashMap;
 
 use super::{
 	eval::{orthonormal, rig_frame},
@@ -34,9 +36,9 @@ const POINTING: [&[u8]; 4] = [b"TouchSensor", b"PlaneSensor", b"CylinderSensor",
 pub(super) struct Sensors {
 	/// `ProximitySensor`s the viewer is in: the position and orientation
 	/// they sent last (in their frame).
-	inside:  FxHashMap<NodeId, (Vec3, Quat)>,
+	inside:  HashMap<NodeId, (Vec3, Quat)>,
 	/// `VisibilitySensor`s whose box is in view.
-	visible: FxHashSet<NodeId>,
+	visible: HashSet<NodeId>,
 	/// The viewer's position at the last sensing, and its time.
 	last:    Option<(Vec3, f64)>,
 	/// `TouchSensor`s the pointer is over.

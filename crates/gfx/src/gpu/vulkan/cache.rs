@@ -17,7 +17,6 @@
 //! anew, so it has no entry and every launch builds cold ([`Judged::Empty`]).
 
 use std::{
-	hash::{DefaultHasher, Hash, Hasher},
 	sync::{
 		Arc,
 		atomic::{AtomicBool, AtomicU64, Ordering},
@@ -124,9 +123,7 @@ pub fn fits(blob: &[u8], identity: &Identity) -> bool {
 
 /// A hash of pipeline cache data, to tell whether it changed.
 fn digest(data: &[u8]) -> u64 {
-	let mut hasher = DefaultHasher::new();
-	data.hash(&mut hasher);
-	hasher.finish()
+	stencil_hash::hash(data)
 }
 
 /// What a device's [`Saver`] last saw and kept.

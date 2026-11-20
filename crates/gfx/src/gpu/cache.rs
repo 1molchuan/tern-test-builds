@@ -16,13 +16,15 @@
 //! The folder is the app's ([`set_dir`]); without one nothing is kept.
 
 use std::{
-	hash::{DefaultHasher, Hash, Hasher},
+	hash::{Hash, Hasher},
 	path::{Path, PathBuf},
 	sync::OnceLock,
 };
 
+use stencil_hash::StableHasher;
+
 /// Bumped when the entry layout changes.
-const LAYOUT: u32 = 2;
+const LAYOUT: u32 = 3;
 
 /// Where entries are kept, once named.
 static DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -56,9 +58,8 @@ impl Key {
 	/// was built from and what built it.
 	pub fn new(kind: &'static str, inputs: &impl Hash) -> Self {
 		let hash = |seed: u8| {
-			// `DefaultHasher::new` hashes alike in every process of a build.
-			let mut hasher = DefaultHasher::new();
-			(seed, LAYOUT, kind, inputs).hash(&mut hasher);
+			let mut hasher = StableHasher::with_seed(u64::from(seed));
+			(LAYOUT, kind, inputs).hash(&mut hasher);
 			hasher.finish()
 		};
 		Self { kind, name: hash(0), check: hash(1) }

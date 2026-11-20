@@ -22,7 +22,6 @@
 
 use std::collections::{HashSet, hash_map::Entry};
 
-use rustc_hash::FxHashMap;
 use stencil_clawdi::agents::{AgentNews, Ask, FileEdit};
 use stencil_term::{
 	status::{Blocker, State},
@@ -42,7 +41,7 @@ use crate::{
 #[derive(Default)]
 pub struct Watch {
 	/// The agent panes, by id.
-	panes:   FxHashMap<u64, Watched>,
+	panes:   stencil_hash::HashMap<u64, Watched>,
 	/// The models of its working sessions, as last reported.
 	working: Vec<String>,
 }

@@ -168,9 +168,7 @@ pub fn guest_shell(program: &str) -> Option<&'static str> {
 /// FNV-1a over `text`, folded to 32 bits: a short stable tag, not a
 /// security boundary.
 fn fnv(text: &str) -> u32 {
-	let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-		(hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-	});
+	let hash = stencil_hash::fnv1a_64(text.as_bytes());
 	#[expect(clippy::cast_possible_truncation, reason = "folding the halves together")]
 	let folded = (hash ^ (hash >> 32)) as u32;
 	folded

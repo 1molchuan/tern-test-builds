@@ -67,12 +67,12 @@
 
 use std::{fmt::Write as _, path::Path, sync::Arc};
 
-use rustc_hash::FxHashSet;
 use stencil_code::{
 	OpenTarget, within,
 	work::{self, Budget, Handle, Task},
 };
 use stencil_color::Rgba;
+use stencil_hash::HashSet;
 use stencil_icons::Icon;
 use stencil_kit::{IconButton, Segmented, SegmentedHandle};
 use stencil_mesh::{
@@ -306,7 +306,7 @@ impl Task for Decode {
 #[derive(Default)]
 struct Requests {
 	/// Asked and not answered.
-	pending: FxHashSet<String>,
+	pending: HashSet<String>,
 	/// Not sent to the host yet.
 	queue:   Vec<String>,
 }

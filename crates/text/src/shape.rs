@@ -6,8 +6,8 @@ use std::hash::{Hash, Hasher};
 use harfrust::{
 	Direction, Feature, ShapeOptions, ShapePlan, Tag, UnicodeBuffer, font::FontFuncs, script,
 };
-use rustc_hash::{FxHashMap, FxHasher};
 use smallvec::SmallVec;
+use stencil_hash::HashMap;
 
 use crate::{backend::Advances, fonts::FontSystem};
 
@@ -57,17 +57,17 @@ struct Entry {
 pub struct ShapeCache {
 	/// Current generation by hash of the key; collisions resolved by comparing
 	/// keys.
-	entries:  FxHashMap<u64, SmallVec<[Entry; 1]>>,
+	entries:  HashMap<u64, SmallVec<[Entry; 1]>>,
 	/// Number of entries in `entries`.
 	len:      usize,
 	/// Previous generation; hits move back into `entries`.
-	previous: FxHashMap<u64, SmallVec<[Entry; 1]>>,
+	previous: HashMap<u64, SmallVec<[Entry; 1]>>,
 	/// Reused input buffer.
 	buffer:   Option<UnicodeBuffer>,
 	/// Backend advances by (instance, size bits).
-	advances: FxHashMap<(u32, u32), Advances>,
+	advances: HashMap<(u32, u32), Advances>,
 	/// Shape plans by (instance, script, flags).
-	plans:    FxHashMap<(u32, Option<harfrust::Script>, u8), ShapePlan>,
+	plans:    HashMap<(u32, Option<harfrust::Script>, u8), ShapePlan>,
 }
 
 impl ShapeCache {
@@ -95,7 +95,7 @@ impl FontSystem {
 		out: &mut Vec<ShapedGlyph>,
 	) {
 		let hash = {
-			let mut hasher = FxHasher::default();
+			let mut hasher = stencil_hash::hasher();
 			text.hash(&mut hasher);
 			font.hash(&mut hasher);
 			size.to_bits().hash(&mut hasher);

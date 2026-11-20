@@ -14,8 +14,8 @@
 
 use std::sync::Arc;
 
-use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_code::work;
+use stencil_hash::{HashMap, HashSet};
 use stencil_markdown_view::Picture;
 use stencil_thread::Wake;
 use stencil_ui::{HasUi, ImageKey, Ui, gfx, text::SvgFonts};
@@ -49,11 +49,11 @@ enum Decoded {
 /// The pictures of one view (see the module docs).
 pub(crate) struct Pictures {
 	/// Images by source as written.
-	by_src:   FxHashMap<String, Asset>,
+	by_src:   HashMap<String, Asset>,
 	/// Sources to ask the host for.
 	requests: Vec<String>,
 	/// Sources whose state changed since the last [`Self::take_landed`].
-	landed:   FxHashSet<String>,
+	landed:   HashSet<String>,
 	/// Wakes the window when a decode lands.
 	waker:    Wake,
 	/// The document's fonts SVG `<text>` draws with, as of the last
@@ -66,9 +66,9 @@ impl Pictures {
 	/// call [`Self::land`]).
 	pub(crate) fn new(waker: Wake) -> Self {
 		Self {
-			by_src: FxHashMap::default(),
+			by_src: HashMap::default(),
 			requests: Vec::new(),
-			landed: FxHashSet::default(),
+			landed: HashSet::default(),
 			waker,
 			fonts: None,
 		}
@@ -161,7 +161,7 @@ impl Pictures {
 	}
 
 	/// The sources whose picture changed since the last call.
-	pub(crate) fn take_landed(&mut self) -> FxHashSet<String> {
+	pub(crate) fn take_landed(&mut self) -> HashSet<String> {
 		std::mem::take(&mut self.landed)
 	}
 

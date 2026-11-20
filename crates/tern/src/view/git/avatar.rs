@@ -11,8 +11,8 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use rustc_hash::FxHashMap;
 use stencil_git::{avatars, repos::Repos};
+use stencil_hash::HashMap;
 use stencil_ui::{
 	ImageKey, NodeId, PaintCx, Painted, Ui,
 	gfx::{self, ImageData, ImageFormat},
@@ -24,7 +24,7 @@ use crate::view::Tern;
 const PRUNE_AT: usize = 64;
 
 /// Uploaded pictures by lowercase email, shared with the painters.
-type Images = Rc<RefCell<FxHashMap<String, ImageKey>>>;
+type Images = Rc<RefCell<HashMap<String, ImageKey>>>;
 
 /// The avatar registry.
 #[derive(Default)]
@@ -32,7 +32,7 @@ pub struct Avatars {
 	/// Uploaded pictures.
 	images: Images,
 	/// Mounted discs by lowercase email (pruned as they detach).
-	nodes:  FxHashMap<String, Vec<NodeId>>,
+	nodes:  HashMap<String, Vec<NodeId>>,
 	/// The followed repository's host, which fetches the pictures.
 	host:   u8,
 	/// The followed repository's GitHub `(owner, repo)`, for the API

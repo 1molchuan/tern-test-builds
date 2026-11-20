@@ -39,8 +39,8 @@ use accesskit::{
 	Toggled, TreeId, TreeInfo, TreeUpdate,
 };
 use glam::{Mat4, Vec3, Vec4};
-use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
+use stencil_hash::{HashMap, HashSet};
 
 use super::{
 	Content, Listeners, Names, WINDOW, key, names,
@@ -66,7 +66,7 @@ pub(super) const MOVED: u8 = 1 << 1;
 #[derive(Default)]
 pub(super) struct Record {
 	/// Changed nodes ([`CHANGED`] / [`MOVED`] bits).
-	pub(super) nodes:    FxHashMap<NodeId, u8>,
+	pub(super) nodes:    HashMap<NodeId, u8>,
 	/// The nodes of `nodes` with [`CHANGED`], in the order they changed
 	/// (for incremental scans, see [`super::A11yState::scanned`]).
 	pub(super) changed:  Vec<NodeId>,
@@ -353,36 +353,36 @@ impl Out {
 struct Entry {
 	/// DOM parent it was built under (a move re-derives its subtree: names
 	/// and context follow ancestry).
-	parent: Option<NodeId>,
+	parent:  Option<NodeId>,
 	/// Context it was built in.
-	ctx:    Ctx,
+	ctx:     Ctx,
 	/// Its output is out of date: rebuild it.
-	stale:  bool,
+	stale:   bool,
 	/// Its geometry changed: refresh its bounds and its subtree's.
-	moved:  bool,
+	moved:   bool,
 	/// A descendant is stale or moved: descend.
-	below:  bool,
+	below:   bool,
 	/// Invalidation pass of `marks`.
-	pass:   u64,
+	pass:    u64,
 	/// Walk-ups through it in `pass` ([`MARK_NODE`], …).
-	marks:  u8,
+	marks:   u8,
 	/// Its children were walked (exposed with content, or ignored).
-	walked: bool,
+	walked:  bool,
 	/// Its frame when built or refreshed (`None` without a box).
-	frame:  Option<Frame>,
+	frame:   Option<Frame>,
 	/// It may be a space root ([`spaced`], exposed or an empty generic).
-	spaced: bool,
+	spaced:  bool,
 	/// A text node's: what it showed of its parent's style when built.
-	shown:  Option<Shown>,
+	shown:   Option<Shown>,
 	/// Its content space → its space matrix while it is a space root
 	/// ([`Walk::root`]).
-	space:  Option<Box<Mat4>>,
+	space:   Option<Box<Mat4>>,
 	/// The platform holds it (reachable from the window in the last update).
-	live:   bool,
+	live:    bool,
 	/// Its output.
-	out:    Out,
+	out:     Out,
 	/// Text runs of a text field, edit context or painter (its node's children).
-	runs:   Vec<(AkId, Node)>,
+	runs:    Vec<(AkId, Node)>,
 	/// Local geometry and segmentation for runs supplied by a painter.
 	painted: Option<Box<PaintedRuns>>,
 }
@@ -401,10 +401,10 @@ impl TextBox {
 	fn of(n: &DomNode) -> Self {
 		let l = &n.layout;
 		Self {
-			size: gfx::Size::new(l.width, l.height),
-			border: l.border,
+			size:    gfx::Size::new(l.width, l.height),
+			border:  l.border,
 			padding: l.padding,
-			boxed: l.has_box,
+			boxed:   l.has_box,
 		}
 	}
 
@@ -416,12 +416,12 @@ impl TextBox {
 /// The painted window's local geometry and run segmentation. Its strings,
 /// character lengths, word starts and selection stay in the AccessKit nodes.
 struct PaintedRuns {
-	source:       Weak<crate::painted::Slot>,
-	generation:   u64,
-	segments:     Vec<text::Run>,
-	line_rects:   Vec<gfx::Rect>,
-	local:        TextBox,
-	matrix:       Mat4,
+	source:     Weak<crate::painted::Slot>,
+	generation: u64,
+	segments:   Vec<text::Run>,
+	line_rects: Vec<gfx::Rect>,
+	local:      TextBox,
+	matrix:     Mat4,
 }
 
 impl PaintedRuns {
@@ -491,25 +491,25 @@ impl Entry {
 struct Scratch {
 	/// Border box → space matrices of the nodes visited so far
 	/// ([`Walk::matrix`]).
-	matrices: FxHashMap<NodeId, Mat4>,
+	matrices:              HashMap<NodeId, Mat4>,
 	/// Spaces of the nodes visited so far ([`Walk::space`]).
-	spaces:   FxHashMap<NodeId, Option<NodeId>>,
+	spaces:                HashMap<NodeId, Option<NodeId>>,
 	/// The space roots on the walk's path with their content space → space
 	/// matrix ([`Walk::root`]).
-	roots:    FxHashMap<NodeId, Mat4>,
+	roots:                 HashMap<NodeId, Mat4>,
 	/// Child ids of the nodes being built (a stack of sibling lists).
-	kids:     Vec<AkId>,
+	kids:                  Vec<AkId>,
 	/// A text field's runs.
-	runs:     Vec<text::Run>,
+	runs:                  Vec<text::Run>,
 	/// Walk-up marks of the invalidation pass on nodes without an entry
 	/// ([`Cache::bare`]).
-	bare:     FxHashMap<NodeId, u8>,
+	bare:                  HashMap<NodeId, u8>,
 	/// Whether a node is or is below a recorded node, memoized for the
 	/// invalidation pass ([`Cache::under`]).
-	under:    FxHashMap<NodeId, bool>,
+	under:                 HashMap<NodeId, bool>,
 	/// The nodes the last update built or refreshed, in walk order.
 	#[cfg(test)]
-	visited:  Vec<NodeId>,
+	visited:               Vec<NodeId>,
 	/// Painted windows segmented, including when their bytes fit old runs.
 	#[cfg(test)]
 	painted_segmentations: usize,
@@ -519,7 +519,7 @@ struct Scratch {
 #[derive(Default)]
 pub(super) struct Cache {
 	/// What the walk made of each node it visited.
-	entries:    FxHashMap<NodeId, Entry>,
+	entries:    HashMap<NodeId, Entry>,
 	/// The window node the platform holds (`None` before the first update).
 	window:     Option<Node>,
 	/// The focus the platform holds.
@@ -530,15 +530,15 @@ pub(super) struct Cache {
 	refs:       Refs,
 	/// Elements with an `id` and `<label for>`s, with their `id` and `for`
 	/// (what `refs` is collected from).
-	holders:    FxHashMap<NodeId, Held>,
+	holders:    HashMap<NodeId, Held>,
 	/// Elements with `aria-labelledby` or `aria-describedby`.
-	referrers:  FxHashSet<NodeId>,
+	referrers:  HashSet<NodeId>,
 	/// Boxes whose place in their space follows the scroll or position of a
 	/// space root without their ancestors' frames changing: sticky boxes,
 	/// fixed boxes in a space root's content space and boxes placed outside
 	/// their space root. A change or move of one of their ancestors (all
 	/// their place derives from) refreshes them.
-	dependents: FxHashSet<NodeId>,
+	dependents: HashSet<NodeId>,
 	/// Nodes freed since the last update, which forgets them
 	/// ([`Cache::sweep`]).
 	freed:      Vec<NodeId>,
@@ -634,7 +634,7 @@ impl Cache {
 		self.scratch.bare.clear();
 		let changes = &record.nodes;
 		let mut refs_dirty = false;
-		let mut ids: FxHashSet<&str> = FxHashSet::default();
+		let mut ids: HashSet<&str> = HashSet::default();
 		let mut labels: Vec<NodeId> = Vec::new();
 		for (&id, &bits) in changes {
 			let Some(n) = doc.nodes.get(id) else {
@@ -667,7 +667,7 @@ impl Cache {
 		}
 		refs_dirty = refs_dirty || self.holds_within(doc, &record.subtrees);
 		// Ids whose target changed, `<label for>` values whose label did.
-		let mut keys: FxHashSet<Box<str>> = FxHashSet::default();
+		let mut keys: HashSet<Box<str>> = HashSet::default();
 		let mut label_keys: Vec<Box<str>> = Vec::new();
 		if refs_dirty {
 			self.holders.retain(|&h, _| doc.contains(h));
@@ -725,7 +725,7 @@ impl Cache {
 		if self.holders.is_empty() {
 			return false;
 		}
-		let mut seen = FxHashSet::default();
+		let mut seen = HashSet::default();
 		let mut freed = false;
 		let mut stack = Vec::new();
 		for &root in roots {
@@ -749,7 +749,7 @@ impl Cache {
 
 	/// Whether node `id` or one of its ancestors is among the recorded
 	/// `changes` (memoized for the pass in [`Scratch::under`]).
-	fn under(&mut self, doc: &Document, changes: &FxHashMap<NodeId, u8>, id: NodeId) -> bool {
+	fn under(&mut self, doc: &Document, changes: &HashMap<NodeId, u8>, id: NodeId) -> bool {
 		let under = &mut self.scratch.under;
 		let mut path: SmallVec<[NodeId; 32]> = SmallVec::new();
 		let mut at = Some(id);
@@ -781,7 +781,7 @@ impl Cache {
 		doc: &'d Document,
 		names: &Names,
 		id: NodeId,
-		ids: &mut FxHashSet<&'d str>,
+		ids: &mut HashSet<&'d str>,
 		labels: &mut Vec<NodeId>,
 	) {
 		let pass = self.pass;
@@ -878,8 +878,8 @@ impl Cache {
 
 /// Calls `f` with every key whose value differs between `old` and `new`.
 fn changed_keys(
-	old: &FxHashMap<Box<str>, NodeId>,
-	new: &FxHashMap<Box<str>, NodeId>,
+	old: &HashMap<Box<str>, NodeId>,
+	new: &HashMap<Box<str>, NodeId>,
 	mut f: impl FnMut(&str),
 ) {
 	for (k, v) in new {
@@ -916,7 +916,7 @@ struct Sink {
 	dropped:  Vec<AkId>,
 	/// The children the platform holds of nodes whose children changed or
 	/// that stopped being exposed.
-	old_kids: FxHashMap<AkId, Vec<AkId>>,
+	old_kids: HashMap<AkId, Vec<AkId>>,
 }
 
 impl Sink {
@@ -943,8 +943,8 @@ impl Sink {
 			self.dropped.extend_from_slice(old);
 			return;
 		}
-		let old_set: FxHashSet<AkId> = old.iter().copied().collect();
-		let new_set: FxHashSet<AkId> = new.iter().copied().collect();
+		let old_set: HashSet<AkId> = old.iter().copied().collect();
+		let new_set: HashSet<AkId> = new.iter().copied().collect();
 		self
 			.added
 			.extend(new.iter().copied().filter(|k| !old_set.contains(k)));
@@ -980,7 +980,7 @@ pub(super) fn update(
 		Walk { doc, names: Names::new(), cache, sink: Sink::default(), focused: doc.focused() };
 	w.visit(doc.root(), Ctx::default(), false, force);
 	let window = window(doc, title, w.cache.scratch.kids.split_off(0));
-	let mut claimed = FxHashSet::default();
+	let mut claimed = HashSet::default();
 	match w.cache.window.replace(window) {
 		Some(old) => {
 			let window = w.cache.window.as_ref().expect("window");
@@ -1375,7 +1375,7 @@ impl Walk<'_> {
 
 	/// Sends node `start` and everything below it the platform does not hold
 	/// yet, marking it held; its children are `claimed` (they stay held).
-	fn reach(&mut self, start: AkId, claimed: &mut FxHashSet<AkId>) {
+	fn reach(&mut self, start: AkId, claimed: &mut HashSet<AkId>) {
 		let mut stack = vec![start];
 		while let Some(id) = stack.pop() {
 			let node = if id == WINDOW {
@@ -1406,7 +1406,7 @@ impl Walk<'_> {
 
 	/// Forgets that the platform holds node `start` and the nodes below it
 	/// not `claimed` by another parent.
-	fn release(&mut self, start: AkId, claimed: &FxHashSet<AkId>) {
+	fn release(&mut self, start: AkId, claimed: &HashSet<AkId>) {
 		let mut stack = vec![start];
 		while let Some(id) = stack.pop() {
 			let Some(e) = key(id).and_then(|node| self.cache.entries.get_mut(&node)) else {
@@ -1432,7 +1432,7 @@ impl Walk<'_> {
 	/// Settles which nodes the platform holds after the children of held
 	/// nodes changed: sends the subtrees that joined, releases those that
 	/// left without joining another parent.
-	fn settle(&mut self, mut claimed: FxHashSet<AkId>) {
+	fn settle(&mut self, mut claimed: HashSet<AkId>) {
 		let added = std::mem::take(&mut self.sink.added);
 		let dropped = std::mem::take(&mut self.sink.dropped);
 		claimed.extend(added.iter().copied());
@@ -1620,7 +1620,12 @@ impl Walk<'_> {
 		let exposed = matches!(out, Out::Exposed(_));
 		self.commit(id, ctx, out, runs, walked, frame, rootable);
 		if exposed && let Some(painted) = painted {
-			self.cache.entries.get_mut(&id).expect("committed entry").painted = Some(painted);
+			self
+				.cache
+				.entries
+				.get_mut(&id)
+				.expect("committed entry")
+				.painted = Some(painted);
 		}
 	}
 
@@ -1965,7 +1970,10 @@ impl Walk<'_> {
 		let matrix = self.matrix(id);
 		if let Some(e) = self.cache.entries.get_mut(&id)
 			&& let Some(old) = e.out.node()
-			&& e.painted.as_ref().is_some_and(|painted| painted.holds(content))
+			&& e
+				.painted
+				.as_ref()
+				.is_some_and(|painted| painted.holds(content))
 		{
 			let mut painted = e.painted.take().expect("held painted runs");
 			if let Some(value) = old.value() {
@@ -1978,13 +1986,23 @@ impl Walk<'_> {
 			if painted.place(doc, id, content, matrix) {
 				painted.remap(out, |_, _| {});
 			}
-			self.cache.scratch.kids.extend(out.iter().map(|(id, _)| *id));
+			self
+				.cache
+				.scratch
+				.kids
+				.extend(out.iter().map(|(id, _)| *id));
 			return painted;
 		}
 		let mut window = content.text(doc, id);
 		window.clamp_selection();
-		let mut old = self.cache.entries.get_mut(&id).and_then(|e| e.painted.take());
-		let mut segments = old.as_mut().map_or_else(Vec::new, |old| std::mem::take(&mut old.segments));
+		let mut old = self
+			.cache
+			.entries
+			.get_mut(&id)
+			.and_then(|e| e.painted.take());
+		let mut segments = old
+			.as_mut()
+			.map_or_else(Vec::new, |old| std::mem::take(&mut old.segments));
 		#[cfg(test)]
 		{
 			self.cache.scratch.painted_segmentations += 1;
@@ -2208,14 +2226,14 @@ mod trim_tests {
 
 	#[test]
 	fn trim_shrinks_after_peak_but_not_steady() {
-		let mut m: FxHashMap<u32, u64> = (0..100_000).map(|i| (i, 0)).collect();
+		let mut m: HashMap<u32, u64> = (0..100_000).map(|i| (i, 0)).collect();
 		m.retain(|&k, _| k < 10_000);
 		m.trim();
 		assert!(m.capacity() <= 4 * m.len(), "{} for {}", m.capacity(), m.len());
 		let cap = m.capacity();
 		m.trim();
 		assert_eq!(m.capacity(), cap);
-		let mut small: FxHashMap<u32, u64> = (0..500).map(|i| (i, 0)).collect();
+		let mut small: HashMap<u32, u64> = (0..500).map(|i| (i, 0)).collect();
 		small.clear();
 		let cap = small.capacity();
 		small.trim();
@@ -2325,7 +2343,7 @@ mod update_tests {
 		app.ui.append(main, grid);
 		let reads = Rc::new(std::cell::Cell::new(0));
 		app.ui.set_painted(grid, Cells {
-			text: format!("{}\nend", "a".repeat(256)),
+			text:  format!("{}\nend", "a".repeat(256)),
 			stamp: 1,
 			reads: Rc::clone(&reads),
 		});
@@ -2371,7 +2389,7 @@ mod update_tests {
 		assert_eq!(count(&app), 2, "a new generation resegments");
 
 		app.ui.set_painted(grid, Cells {
-			text: "replacement".into(),
+			text:  "replacement".into(),
 			stamp: 2,
 			reads: Rc::clone(&reads),
 		});

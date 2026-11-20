@@ -18,7 +18,7 @@
 use std::sync::{Arc, OnceLock};
 
 use parking_lot::Mutex;
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 use stencil_mesh::{Face, FontFamily, FontQuery, FontSource};
 use stencil_ui::text::{Family, FontRegistrations, FontSystem, TextStyle};
 
@@ -53,11 +53,11 @@ struct Inner {
 	/// they stand for.
 	styles:   Vec<(Vec<FontFamily>, bool, bool, TextStyle)>,
 	/// Per (index into `styles`, character): the face that draws it.
-	faces:    FxHashMap<(usize, char), Option<Face>>,
+	faces:    HashMap<(usize, char), Option<Face>>,
 	/// Per face id: its outline-complete bytes, serialized once and shared by
 	/// every character it draws (an installed face may have to be
 	/// rebuilt into a whole font file to carry outlines).
-	outlines: FxHashMap<u32, Option<Arc<dyn AsRef<[u8]> + Send + Sync>>>,
+	outlines: HashMap<u32, Option<Arc<dyn AsRef<[u8]> + Send + Sync>>>,
 }
 
 impl Inner {
@@ -66,8 +66,8 @@ impl Inner {
 		Self {
 			text:     fonts.font_system(),
 			styles:   Vec::new(),
-			faces:    FxHashMap::default(),
-			outlines: FxHashMap::default(),
+			faces:    HashMap::default(),
+			outlines: HashMap::default(),
 		}
 	}
 

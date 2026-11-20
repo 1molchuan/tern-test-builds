@@ -8,7 +8,7 @@ use std::{
 	sync::{LazyLock, OnceLock},
 };
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 use stencil_thread::Qos;
 use syntect::{
 	parsing::{ParseState, Scope, ScopeStack, SyntaxDefinition, SyntaxReference, SyntaxSet},
@@ -415,8 +415,8 @@ fn scope_token(scope: Scope) -> Option<Token> {
 
 thread_local! {
 	/// Scope → category, per thread.
-	static SCOPE_CACHE: RefCell<FxHashMap<Scope, Option<Token>>> =
-		RefCell::new(FxHashMap::default());
+	static SCOPE_CACHE: RefCell<HashMap<Scope, Option<Token>>> =
+		RefCell::new(HashMap::default());
 }
 
 /// The category of a scope stack: its innermost categorized scope.

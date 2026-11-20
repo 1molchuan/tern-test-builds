@@ -28,8 +28,8 @@ use std::{
 	time::SystemTime,
 };
 
-use rustc_hash::{FxHashMap, FxHasher};
 use stencil_encoding::base64::{decode_forgiving, decode_head};
+use stencil_hash::HashMap;
 use stencil_image::{Format, Limits, PremulBitmap};
 use stencil_markdown_view::{MarkdownView, OnImage, Picture};
 use stencil_notebook::MimeBundle;
@@ -193,7 +193,7 @@ struct Results {
 #[derive(Default)]
 struct State {
 	/// Entries by key.
-	entries:  FxHashMap<Key, Entry>,
+	entries:  HashMap<Key, Entry>,
 	/// Where decodes report, once one job was asked for.
 	#[cfg(not(target_arch = "wasm32"))]
 	results:  Option<Results>,
@@ -791,7 +791,7 @@ pub(crate) fn fetch(url: &str) -> Result<Vec<u8>, String> {
 
 /// A 64-bit hash of `bytes`.
 fn hash(bytes: &[u8]) -> u64 {
-	let mut h = FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	h.write(bytes);
 	h.finish()
 }

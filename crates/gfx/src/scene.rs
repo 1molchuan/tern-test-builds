@@ -12,8 +12,8 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use rustc_hash::{FxHashSet, FxHasher};
 use stencil_color::Rgba;
+use stencil_hash::HashSet;
 
 use crate::{Rect, limits::MAX_SHAPES};
 
@@ -939,7 +939,7 @@ impl fmt::Debug for Scene {
 
 /// `acc` with `value` folded in.
 fn fold(acc: u64, value: u64) -> u64 {
-	let mut h = FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	h.write_u64(acc);
 	h.write_u64(value);
 	h.finish()
@@ -1011,8 +1011,15 @@ impl Scene {
 			}
 			draw
 		}));
-		self.refs.extend(other.refs.iter().map(|r| Ref { cmd: cmd + r.cmd, images: images + r.images }));
-		self.structure.extend(other.structure.iter().map(|&at| cmd + at));
+		self.refs.extend(
+			other
+				.refs
+				.iter()
+				.map(|r| Ref { cmd: cmd + r.cmd, images: images + r.images }),
+		);
+		self
+			.structure
+			.extend(other.structure.iter().map(|&at| cmd + at));
 		self.paths.extend(other.paths.iter().map(|&at| cmd + at));
 		self.glyph_runs.extend(
 			other
@@ -1139,7 +1146,7 @@ impl Scene {
 	/// reference or a node, or is cleared.
 	fn reach(&self) -> &Reach {
 		self.reach.get_or_init(|| {
-			let mut seen = FxHashSet::default();
+			let mut seen = HashSet::default();
 			Reach {
 				images: self
 					.image_dependencies()

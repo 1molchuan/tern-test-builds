@@ -24,7 +24,7 @@
 //! thought folds, so every chain stays open: its messages sit against one
 //! another and its heads hide.
 
-use rustc_hash::FxHashSet;
+use stencil_hash::HashSet;
 use stencil_term::{
 	Document, Kind, Node,
 	surface::part::{self, Chat},
@@ -104,16 +104,16 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node, rescan: bool) {
 fn rescan_chains<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) -> Vec<(String, Chain)> {
 	let mut found = chains(cx.doc(), main);
 	let old = std::mem::take(&mut cx.st.thoughts);
-	let leads: FxHashSet<&str> = found.iter().map(|(lead, _)| lead.as_str()).collect();
-	let more: FxHashSet<&str> = found
+	let leads: HashSet<&str> = found.iter().map(|(lead, _)| lead.as_str()).collect();
+	let more: HashSet<&str> = found
 		.iter()
 		.flat_map(|(_, c)| c.more.iter().map(String::as_str))
 		.collect();
-	let tails: FxHashSet<&str> = found
+	let tails: HashSet<&str> = found
 		.iter()
 		.flat_map(|(_, c)| c.tails.iter().map(String::as_str))
 		.collect();
-	let gone: FxHashSet<&str> = found
+	let gone: HashSet<&str> = found
 		.iter()
 		.flat_map(|(_, c)| c.gone.iter().map(String::as_str))
 		.collect();
@@ -132,7 +132,7 @@ fn rescan_chains<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) -> Vec<(String, Chai
 				cx.ui.remove(sum);
 			}
 		}
-		let unmark = |ids: &[String], keep: &FxHashSet<&str>, class: &str, ui: &mut Ui<A>| {
+		let unmark = |ids: &[String], keep: &HashSet<&str>, class: &str, ui: &mut Ui<A>| {
 			for id in ids.iter().filter(|id| !keep.contains(id.as_str())) {
 				if let Some(e) = el(id) {
 					ui.toggle_class(e, class, false);

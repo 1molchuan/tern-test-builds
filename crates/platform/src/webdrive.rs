@@ -165,9 +165,7 @@ pub fn allow_rules(hosts: &[String]) -> String {
 /// FNV-1a of `text`: a short stable name for a rule list.
 #[cfg_attr(windows, allow(dead_code, reason = "WebView2 has no content rule lists"))]
 pub fn fnv(text: &str) -> u64 {
-	text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-		(hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-	})
+	stencil_hash::fnv1a_64(text.as_bytes())
 }
 
 #[cfg(test)]

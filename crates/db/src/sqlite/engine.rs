@@ -5,8 +5,7 @@
 //! runs it on its worker thread, a daemon in a session of its own.
 
 use std::{
-	collections::{HashMap, HashSet, hash_map::DefaultHasher},
-	hash::{Hash, Hasher},
+	collections::{HashMap, HashSet},
 	path::{Path, PathBuf},
 	sync::{
 		Arc,
@@ -677,9 +676,7 @@ fn cut(value: &mut Value, max: usize) -> Option<u64> {
 
 /// A blob's thumbnail key.
 fn content_hash(bytes: &[u8]) -> u64 {
-	let mut h = DefaultHasher::new();
-	bytes.hash(&mut h);
-	h.finish()
+	stencil_hash::hash(bytes)
 }
 
 /// A small premultiplied rendition of image `bytes` (DB4S's preview).

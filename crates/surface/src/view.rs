@@ -96,8 +96,8 @@ use std::{
 	},
 };
 
-use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use serde_json::{Value, json};
+use stencil_hash::{HashMap, HashSet};
 use stencil_kit::motion::{Frame, frames, timing};
 use stencil_markdown_view::OnImage;
 use stencil_term::{
@@ -974,9 +974,9 @@ fn hidden_thought(node: &Node) -> bool {
 #[derive(Default)]
 pub struct LocalState {
 	/// State of keyed nodes, grouped by parent id.
-	keyed: FxHashMap<String, FxHashMap<String, bool>>,
+	keyed: HashMap<String, HashMap<String, bool>>,
 	/// State of nodes without a `key`.
-	ids:   FxHashMap<String, bool>,
+	ids:   HashMap<String, bool>,
 }
 
 impl LocalState {
@@ -1215,25 +1215,25 @@ pub struct State {
 	pub(crate) page:        Option<crate::page::Page>,
 	/// File texts the host read ([`View::file_read`]), or why not, waiting
 	/// for the kind that asked ([`State::take_read`]).
-	reads:                  FxHashMap<ReadId, Result<String, String>>,
+	reads:                  HashMap<ReadId, Result<String, String>>,
 	/// The composer is folded ([`Env::focused`] was false last sync).
 	folded:                 bool,
 	/// The composer's text rows' heights when last measured open (px), to
 	/// unfold back to.
-	fold_h:                 FxHashMap<NodeId, f32>,
+	fold_h:                 HashMap<NodeId, f32>,
 	/// Height motions, canceled when focus changes again before they land.
-	fold_anims:             FxHashMap<NodeId, AnimId>,
+	fold_anims:             HashMap<NodeId, AnimId>,
 	/// New unfocused rows measured at the frame's first layout, then folded.
 	fold_due:               Vec<NodeId>,
 	/// When the unfold under way lands (document ms): its caps come off at
 	/// the first sync or timer after it.
 	unfold_end:             Option<f64>,
 	/// Drawn nodes by id.
-	pub nodes:              FxHashMap<String, Mounted>,
+	pub nodes:              HashMap<String, Mounted>,
 	/// Drawn nodes whose parent let go of them while the document still
 	/// holds them elsewhere ([`release`]): kept, element and all, for the
 	/// parent they moved to; dropped when the sync ends undrawn.
-	orphans:                FxHashMap<String, Mounted>,
+	orphans:                HashMap<String, Mounted>,
 	/// Elements still showing after what they drew left ([`Ghost`]).
 	ghosts:                 Vec<Ghost>,
 	/// While [`drop_node`] lets go of a ghost's subtree: the ghost's
@@ -1269,7 +1269,7 @@ pub struct State {
 	/// it changed meanwhile) and its notice still up, kept over the dock
 	/// ([`kinds::chrome::lift`]) and taken down with its node
 	/// ([`kinds::chrome::prune`]).
-	pub(crate) toasts:      FxHashMap<String, kinds::chrome::Toasted>,
+	pub(crate) toasts:      HashMap<String, kinds::chrome::Toasted>,
 	/// A copy of a view shown elsewhere ([`View::mount_copy`]): it shows no
 	/// toasts, which the view it copies shows once.
 	pub(crate) copy:        bool,
@@ -1289,7 +1289,7 @@ pub struct State {
 	/// Pane fractions the user dragged a `split` to, by sibling-scoped
 	/// `key` (else id), until the program changes its `sizes`
 	/// ([`kinds::split`]).
-	pub splits:             FxHashMap<String, Vec<f32>>,
+	pub splits:             HashMap<String, Vec<f32>>,
 	/// [`Surface::listens`] at the last sync: controls flip only then.
 	pub(crate) listens:     bool,
 	/// The regions' scope token ([`SCOPE_ATTR`]), which the program's
@@ -1304,12 +1304,12 @@ pub struct State {
 	pub timers:             Timers,
 	/// `elapsed` nodes a kind shows in another format than the one sent
 	/// (`kinds::motion::reformat`), by node id.
-	pub(crate) formats:     FxHashMap<String, Format>,
+	pub(crate) formats:     HashMap<String, Format>,
 	/// Mounted `rate` values: element, easing, unit and whether the text
 	/// of its settled value is written (a tick then skips it).
-	pub rates:              FxHashMap<String, (NodeId, Rate, String, bool)>,
+	pub rates:              HashMap<String, (NodeId, Rate, String, bool)>,
 	/// Streaming `md` nodes typing out, by id ([`kinds::md::pace`]).
-	pub(crate) typing:      FxHashMap<String, kinds::md::Typing>,
+	pub(crate) typing:      HashMap<String, kinds::md::Typing>,
 	/// The `web` nodes' pages: which are live, which has the keyboard
 	/// ([`kinds::web`]).
 	pub(crate) webs:        kinds::web::Webs,
@@ -1318,14 +1318,14 @@ pub struct State {
 	/// Pointer actions waiting for the document.
 	acts:                   Vec<Act>,
 	/// `actions` of nodes that have them.
-	actions:                FxHashMap<String, Actions>,
+	actions:                HashMap<String, Actions>,
 	/// Fits due in this pass, children before parents.
 	fits:                   Vec<String>,
 	/// Nodes whose fit follows width, viewport, their rows' window or every
 	/// pass.
-	fitters:                FxHashMap<String, FitWhen>,
+	fitters:                HashMap<String, FitWhen>,
 	/// Nodes with a `max.h` bound, whose cut [`clip_fades`] shows.
-	clips:                  FxHashSet<String>,
+	clips:                  HashSet<String>,
 	/// Region widths at the last fit.
 	widths:                 [f32; 3],
 	/// The regions' layout revisions when the last fit pass left every
@@ -1338,10 +1338,10 @@ pub struct State {
 	spacing:                (f32, f32),
 	/// `main`: the work fold's heads by their run's first block
 	/// ([`crate::fold`]).
-	pub folds:              FxHashMap<String, fold::Head>,
+	pub folds:              HashMap<String, fold::Head>,
 	/// `main`: chains of consecutive thoughts by their lead section
 	/// ([`crate::thoughts`]).
-	pub thoughts:           FxHashMap<String, thoughts::Chain>,
+	pub thoughts:           HashMap<String, thoughts::Chain>,
 	/// Last `reveal` serial handled.
 	reveal:                 u64,
 	/// Last `scroll` serial handled; `None` until the first sync, which
@@ -1428,7 +1428,7 @@ pub struct State {
 	/// of its next fit.
 	back:                   bool,
 	/// The engine virtual containers in the regions ([`State::track_items`]).
-	tracked:                FxHashSet<NodeId>,
+	tracked:                HashSet<NodeId>,
 	/// What the last [`View::fit`] left ([`Settled`]), when it changed
 	/// nothing in the UI document (else `None`): while it holds and nothing
 	/// local waits, a fit is idle ([`State::fit_idle`]).
@@ -1675,7 +1675,7 @@ struct Blocks {
 	/// stamped later changed since.
 	subtree:  u64,
 	/// Each block's item key by id: never reused for another block.
-	keys:     FxHashMap<Arc<str>, u64>,
+	keys:     HashMap<Arc<str>, u64>,
 	/// The last key handed out.
 	next_key: u64,
 	/// The blocks' content as their estimates count it.
@@ -1690,7 +1690,7 @@ struct Blocks {
 	/// Scratch for the next window, reused across sync and fit.
 	next:     Vec<NodeId>,
 	/// The blocks ever mounted: one mounted again scrolled back into view.
-	listed:   FxHashSet<Arc<str>>,
+	listed:   HashSet<Arc<str>>,
 }
 
 impl Blocks {
@@ -1699,14 +1699,14 @@ impl Blocks {
 		Self {
 			version:  u64::MAX,
 			subtree:  0,
-			keys:     FxHashMap::default(),
+			keys:     HashMap::default(),
 			next_key: 0,
 			wraps:    Wraps::default(),
 			sigs:     Vec::new(),
 			prompts:  Vec::new(),
 			order:    Vec::new(),
 			next:     Vec::new(),
-			listed:   FxHashSet::default(),
+			listed:   HashSet::default(),
 		}
 	}
 }
@@ -2274,14 +2274,14 @@ impl View {
 			press: None,
 			hold: None,
 			page: None,
-			reads: FxHashMap::default(),
+			reads: HashMap::default(),
 			folded: false,
-			fold_h: FxHashMap::default(),
-			fold_anims: FxHashMap::default(),
+			fold_h: HashMap::default(),
+			fold_anims: HashMap::default(),
 			fold_due: Vec::new(),
 			unfold_end: None,
-			nodes: FxHashMap::default(),
-			orphans: FxHashMap::default(),
+			nodes: HashMap::default(),
+			orphans: HashMap::default(),
 			ghosts: Vec::new(),
 			ghosting: None,
 			removing: None,
@@ -2294,7 +2294,7 @@ impl View {
 			blob_version: 0,
 			images_version: 0,
 			runs: kinds::run::Runs::default(),
-			toasts: FxHashMap::default(),
+			toasts: HashMap::default(),
 			copy: false,
 			out: Vec::new(),
 			dirty: false,
@@ -2302,27 +2302,27 @@ impl View {
 			raw: LocalState::default(),
 			checks: LocalState::default(),
 			listens: false,
-			splits: FxHashMap::default(),
+			splits: HashMap::default(),
 			scope,
 			sheets_version: 0,
 			sheets: Vec::new(),
 			timers: Timers::default(),
-			formats: FxHashMap::default(),
-			rates: FxHashMap::default(),
-			typing: FxHashMap::default(),
+			formats: HashMap::default(),
+			rates: HashMap::default(),
+			typing: HashMap::default(),
 			webs: kinds::web::Webs::default(),
 			refit: Vec::new(),
 			acts: Vec::new(),
-			actions: FxHashMap::default(),
+			actions: HashMap::default(),
 			fits: Vec::new(),
-			fitters: FxHashMap::default(),
-			clips: FxHashSet::default(),
+			fitters: HashMap::default(),
+			clips: HashSet::default(),
 			widths: [0.0; 3],
 			fit_layout: None,
 			flow: 0.0,
 			spacing: (0.0, 0.0),
-			folds: FxHashMap::default(),
-			thoughts: FxHashMap::default(),
+			folds: HashMap::default(),
+			thoughts: HashMap::default(),
 			reveal: 0,
 			scroll: None,
 			pin: None,
@@ -2358,7 +2358,7 @@ impl View {
 			paced: false,
 			fill: None,
 			back: false,
-			tracked: FxHashSet::default(),
+			tracked: HashSet::default(),
 			settled: None,
 			composer: RefCell::default(),
 			hover: crate::hovercard::Hover::default(),
@@ -3226,9 +3226,7 @@ impl View {
 		}
 		let st = self.st.borrow();
 		// A tray's closer look takes the Escape first ([`View::close_look`]).
-		if list_at_caret(ui, &st)
-			|| kinds::work::popover_open(&st, ui)
-			|| crate::tray::look_open(&st)
+		if list_at_caret(ui, &st) || kinds::work::popover_open(&st, ui) || crate::tray::look_open(&st)
 		{
 			return false;
 		}
@@ -4028,7 +4026,7 @@ fn sync_sheets<A: 'static>(ui: &mut Ui<A>, st: &mut State, surface: &Surface) ->
 	}
 	let mut next = Vec::with_capacity(sheets.len());
 	for sheet in sheets {
-		let mut hasher = FxHasher::default();
+		let mut hasher = stencil_hash::hasher();
 		sheet.css.hash(&mut hasher);
 		let hash = hasher.finish();
 		if !installed.contains(&(sheet.name.clone(), hash)) {
@@ -5336,7 +5334,7 @@ fn is_prompt(block: &Node) -> bool {
 /// arguments into a tool, leaves it be.
 fn decor_sig(doc: &Document, block: &Node) -> u64 {
 	let role = Props(block.props()).str("role").unwrap_or_default();
-	let mut h = FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	block.kind().as_str().hash(&mut h);
 	role.hash(&mut h);
 	Props(block.props()).str("chatPart").hash(&mut h);
@@ -5453,7 +5451,7 @@ fn blocks<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, rebuild: bool, decor: &mut 
 /// these, reading a block's content again only once its `subtree` stamp
 /// moved.
 #[derive(Default)]
-pub(crate) struct Wraps(FxHashMap<Arc<str>, Wrap>);
+pub(crate) struct Wraps(HashMap<Arc<str>, Wrap>);
 
 impl Wraps {
 	/// The rows block `id`'s content takes wrapped at `cols` columns,
@@ -5643,7 +5641,7 @@ fn mount_main<A: HasUi>(
 	let window = &ids[wanted.clone()];
 	let same = m.kids.len() == window.len() && m.kids.iter().zip(window).all(|(a, b)| **a == **b);
 	if !same {
-		let live: FxHashSet<&str> = window.iter().map(|id| &**id).collect();
+		let live: HashSet<&str> = window.iter().map(|id| &**id).collect();
 		for old in std::mem::take(&mut m.kids) {
 			if !live.contains(old.as_str()) {
 				release(cx.ui, cx.st, cx.surface.doc(), &old, node.id());
@@ -7018,7 +7016,7 @@ const FIT_ROUNDS: usize = 3;
 
 /// Runs the fits of `due` once each, deepest first.
 fn run_fits<A: HasUi>(cx: &mut Cx<'_, A>, mut due: Vec<String>) {
-	let mut seen = FxHashSet::default();
+	let mut seen = HashSet::default();
 	due.retain(|id| seen.insert(id.clone()));
 	due.retain(|id| {
 		let Some(m) = cx.st.nodes.get_mut(id) else {

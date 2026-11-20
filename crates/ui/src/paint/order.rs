@@ -301,17 +301,17 @@ impl Sig {
 			order.transform |= transform_slot;
 		}
 		Self {
-			look:             order,
-			has_box:          n.layout.has_box,
-			skipped:          n.layout.skipped(),
-			parent:           layout::layout_parent(doc, node),
-			hide_scrollbar:   n.style.hide_scrollbar,
+			look: order,
+			has_box: n.layout.has_box,
+			skipped: n.layout.skipped(),
+			parent: layout::layout_parent(doc, node),
+			hide_scrollbar: n.style.hide_scrollbar,
 			// Hidden and clip share Look's clip/scroll bits, but only hidden
 			// is a sticky scrollport. A change must patch and reindex the
 			// descendant dependencies, not merely replay their old inputs.
 			scroll_container: geometry::is_scroll_container(&n.style.computed),
-			effects:          !order.transform && local_effects(doc, node, &look),
-			fold:             folds(doc, node, n, &look),
+			effects: !order.transform && local_effects(doc, node, &look),
+			fold: folds(doc, node, n, &look),
 			slotted,
 		}
 	}
@@ -401,38 +401,38 @@ impl Slots {
 #[derive(Clone, Copy, Debug)]
 struct Rec {
 	/// What the order read of it.
-	sig:     Sig,
+	sig:       Sig,
 	/// Its arena entries.
-	slots:   Slots,
+	slots:     Slots,
 	/// The geometry its descendants position against (the content side of
 	/// its box); [`NONE`] without a box.
-	by_node: u32,
+	by_node:   u32,
 	/// Offset of its first item: a context's first, a box's box item.
-	items:   u32,
+	items:     u32,
 	/// For a context, the enclosing context that its item offset counts
 	/// from. Copying a whole context leaves its descendants' offsets valid.
 	enclosing: Option<NodeId>,
 	/// Its items: a context's, or a box's box item with its run.
-	len:     u32,
+	len:       u32,
 	/// Offset of its first step.
-	steps:   u32,
+	steps:     u32,
 	/// Its steps: a context's own (the walk of its subtree included), or a
 	/// box's from its `Place` through the walk of its subtree.
-	walked:  u32,
+	walked:    u32,
 	/// Offset of its first deferred entry ([`Plan::escapes`]).
-	esc:     u32,
+	esc:       u32,
 	/// Its deferred entries: a context's own (nested contexts' included), or
 	/// those of a box's walk.
-	escaped: u32,
+	escaped:   u32,
 	/// A context's offset of its first in-flow item, from its first item.
-	flow:    u32,
+	flow:      u32,
 	/// Arena entries its part uses, for garbage accounting.
-	live:    u32,
+	live:      u32,
 	/// Whether the last walk to reach it made it a box with a part of its
 	/// own (in flow, or positioned with `z-index: auto`) rather than a
 	/// stacking context: [`Plan::collect`] copies the part of one that
 	/// reads the same without reading the node again.
-	boxed:   bool,
+	boxed:     bool,
 }
 
 impl Rec {
@@ -661,16 +661,16 @@ struct Dependencies {
 	live_links:  usize,
 	/// A step enters `ready` at most once per replay, without clearing a
 	/// plan-sized bitmap each time.
-	scheduled: Vec<u32>,
-	epoch:     u32,
+	scheduled:   Vec<u32>,
+	epoch:       u32,
 	/// Step indices are topological: the smallest ready step runs first.
-	ready:     BinaryHeap<Reverse<u32>>,
+	ready:       BinaryHeap<Reverse<u32>>,
 	/// Steps scheduled and not run yet.
-	pending:   u32,
+	pending:     u32,
 	/// Once many steps are scheduled (a scrolled or moved subtree), the
 	/// step the rest are found from by walking `scheduled`, in place of
 	/// `ready`.
-	sweep:     Option<u32>,
+	sweep:       Option<u32>,
 }
 
 impl Dependencies {
@@ -1155,8 +1155,7 @@ impl Plan {
 			rec = self.recs.get(enclosing)?;
 			at += rec.items as usize;
 		}
-		matches!(self.items.get(at), Some(Item::Push { node: n, .. }) if *n == node)
-			.then_some(at)
+		matches!(self.items.get(at), Some(Item::Push { node: n, .. }) if *n == node).then_some(at)
 	}
 
 	/// Whether applying a slot transform can move boxes in their local
@@ -1551,7 +1550,8 @@ impl Plan {
 				Step::Untransformed { node } | Step::Scrollbar { node, .. } => d.node(node, id),
 			}
 			let links = d.users.len() - before;
-			d.locations.push(StepLocation { at: index(at), links: index(links) });
+			d.locations
+				.push(StepLocation { at: index(at), links: index(links) });
 		}
 		d.unlinked = unlinked;
 	}
@@ -2115,10 +2115,8 @@ impl Plan {
 		let flow = old.map(|[i, s, e]| [i + rec.flow, s, e]);
 		rec.by_node = geo;
 		self.recs.insert(node, rec);
-		let outside = std::mem::replace(
-			&mut self.ctx,
-			Ctx { node: Some(node), items, steps, esc, old },
-		);
+		let outside =
+			std::mem::replace(&mut self.ctx, Ctx { node: Some(node), items, steps, esc, old });
 		self.items.push(Item::Box { node, geo, run: 0, fold });
 
 		let mut lists = self.lists.pop().unwrap_or_default();

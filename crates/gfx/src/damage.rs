@@ -11,8 +11,8 @@
 use std::hash::Hasher;
 
 use glam::{Mat4, Vec3, Vec4};
-use rustc_hash::{FxHashMap, FxHasher};
 use stencil_color::Rgba;
+use stencil_hash::{ContentHasher, HashMap, hasher};
 
 use crate::{
 	Rect,
@@ -33,7 +33,7 @@ const MOST: (u64, u64) = (3, 4);
 
 /// Combines two hashes (order matters).
 pub fn mix(a: u64, b: u64) -> u64 {
-	let mut h = FxHasher::default();
+	let mut h = hasher();
 	h.write_u64(a);
 	h.write_u64(b);
 	h.finish()
@@ -42,29 +42,29 @@ pub fn mix(a: u64, b: u64) -> u64 {
 /// Feeds a value's pixel-relevant content into a hasher.
 pub trait Feed {
 	/// Writes `self` into `h`.
-	fn feed(&self, h: &mut FxHasher);
+	fn feed(&self, h: &mut ContentHasher);
 }
 
 impl Feed for f32 {
-	fn feed(&self, h: &mut FxHasher) {
+	fn feed(&self, h: &mut ContentHasher) {
 		h.write_u32(self.to_bits());
 	}
 }
 
 impl Feed for u64 {
-	fn feed(&self, h: &mut FxHasher) {
+	fn feed(&self, h: &mut ContentHasher) {
 		h.write_u64(*self);
 	}
 }
 
 impl Feed for bool {
-	fn feed(&self, h: &mut FxHasher) {
+	fn feed(&self, h: &mut ContentHasher) {
 		h.write_u8(u8::from(*self));
 	}
 }
 
 impl<T: Feed, const N: usize> Feed for [T; N] {
-	fn feed(&self, h: &mut FxHasher) {
+	fn feed(&self, h: &mut ContentHasher) {
 		for v in self {
 			v.feed(h);
 		}
@@ -72,7 +72,7 @@ impl<T: Feed, const N: usize> Feed for [T; N] {
 }
 
 impl<T: Feed> Feed for [T] {
-	fn feed(&self, h: &mut FxHasher) {
+	fn feed(&self, h: &mut ContentHasher) {
 		h.write_usize(self.len());
 		for v in self {
 			v.feed(h);
@@ -81,7 +81,7 @@ impl<T: Feed> Feed for [T] {
 }
 
 impl<T: Feed> Feed for Option<T> {
-	fn feed(&self, h: &mut FxHasher) {
+	fn feed(&self, h: &mut ContentHasher) {
 		match self {
 			None => h.write_u8(0),
 			Some(v) => {
@@ -93,39 +93,39 @@ impl<T: Feed> Feed for Option<T> {
 }
 
 impl<A: Feed, B: Feed> Feed for (A, B) {
-	fn feed(&self, h: &mut FxHasher) {
+	fn feed(&self, h: &mut ContentHasher) {
 		self.0.feed(h);
 		self.1.feed(h);
 	}
 }
 
 impl Feed for Rect {
-	fn feed(&self, h: &mut FxHasher) {
+	fn feed(&self, h: &mut ContentHasher) {
 		[self.x, self.y, self.w, self.h].feed(h);
 	}
 }
 
 impl Feed for Radii {
-	fn feed(&self, h: &mut FxHasher) {
+	fn feed(&self, h: &mut ContentHasher) {
 		[self.tl, self.tr, self.br, self.bl].feed(h);
 	}
 }
 
 impl Feed for Rgba {
-	fn feed(&self, h: &mut FxHasher) {
+	fn feed(&self, h: &mut ContentHasher) {
 		self.0.feed(h);
 	}
 }
 
 impl Feed for Stop {
-	fn feed(&self, h: &mut FxHasher) {
+	fn feed(&self, h: &mut ContentHasher) {
 		self.offset.feed(h);
 		self.color.feed(h);
 	}
 }
 
 impl Feed for Tile {
-	fn feed(&self, h: &mut FxHasher) {
+	fn feed(&self, h: &mut ContentHasher) {
 		self.origin.feed(h);
 		self.size.feed(h);
 		self.repeat.feed(h);
@@ -134,7 +134,7 @@ impl Feed for Tile {
 }
 
 impl Feed for ShapeSet {
-	fn feed(&self, h: &mut FxHasher) {
+	fn feed(&self, h: &mut ContentHasher) {
 		self.smoothness.feed(h);
 		h.write_usize(self.shapes.len());
 		for shape in self.shapes.iter() {
@@ -146,7 +146,7 @@ impl Feed for ShapeSet {
 }
 
 impl Feed for GlyphEffect {
-	fn feed(&self, h: &mut FxHasher) {
+	fn feed(&self, h: &mut ContentHasher) {
 		self.offset.feed(h);
 		self.scale.feed(h);
 		self.opacity.feed(h);
@@ -155,7 +155,7 @@ impl Feed for GlyphEffect {
 }
 
 impl Feed for Paint {
-	fn feed(&self, h: &mut FxHasher) {
+	fn feed(&self, h: &mut ContentHasher) {
 		match self {
 			Self::Solid(c) => {
 				h.write_u8(0);
@@ -221,7 +221,7 @@ impl Feed for Paint {
 }
 
 impl Feed for Shadow {
-	fn feed(&self, h: &mut FxHasher) {
+	fn feed(&self, h: &mut ContentHasher) {
 		self.offset.feed(h);
 		self.blur.feed(h);
 		self.spread.feed(h);
@@ -231,14 +231,14 @@ impl Feed for Shadow {
 }
 
 impl Feed for Dash {
-	fn feed(&self, h: &mut FxHasher) {
+	fn feed(&self, h: &mut ContentHasher) {
 		self.pattern.feed(h);
 		self.offset.feed(h);
 	}
 }
 
 impl Feed for Filter {
-	fn feed(&self, h: &mut FxHasher) {
+	fn feed(&self, h: &mut ContentHasher) {
 		match self {
 			Self::ColorMatrix(rows) => {
 				h.write_u8(7);
@@ -285,7 +285,7 @@ impl Feed for Filter {
 }
 
 impl Feed for Mask {
-	fn feed(&self, h: &mut FxHasher) {
+	fn feed(&self, h: &mut ContentHasher) {
 		match self {
 			Self::Linear { start, end, stops, repeating } => {
 				h.write_u8(0);
@@ -313,20 +313,20 @@ impl Feed for Mask {
 }
 
 impl Feed for BlendMode {
-	fn feed(&self, h: &mut FxHasher) {
+	fn feed(&self, h: &mut ContentHasher) {
 		h.write_u8(*self as u8);
 	}
 }
 
 impl Feed for Mat4 {
-	fn feed(&self, h: &mut FxHasher) {
+	fn feed(&self, h: &mut ContentHasher) {
 		self.to_cols_array().feed(h);
 	}
 }
 
 /// Hash of `v`.
 pub fn hash_of<T: Feed + ?Sized>(v: &T) -> u64 {
-	let mut h = FxHasher::default();
+	let mut h = hasher();
 	v.feed(&mut h);
 	h.finish()
 }
@@ -338,14 +338,14 @@ pub fn hash_of<T: Feed + ?Sized>(v: &T) -> u64 {
 /// rasters cached from the old texels. An absent (removed) image hashes apart
 /// from every version of a live one, so what drew it reads as changed once it
 /// is gone; ids are never reused, so no later image shares an id's hashes.
-pub fn image_hash(images: &FxHashMap<u64, ImageEntry>, id: ImageId) -> u64 {
+pub fn image_hash(images: &HashMap<u64, ImageEntry>, id: ImageId) -> u64 {
 	hash_of(&(id.0, images.get(&id.0).map(|e| e.version)))
 }
 
 /// Hash of a filter chain, the content of the displacement maps it samples
 /// ([`image_hash`]) included.
-pub fn filters_hash(filters: &[Filter], images: &FxHashMap<u64, ImageEntry>) -> u64 {
-	let mut h = FxHasher::default();
+pub fn filters_hash(filters: &[Filter], images: &HashMap<u64, ImageEntry>) -> u64 {
+	let mut h = hasher();
 	filters.feed(&mut h);
 	for f in filters {
 		if let Some(map) = f.image() {
@@ -444,7 +444,7 @@ const fn rel(r: &Rect, o: Origin) -> Rect {
 /// Hash of what `layer`'s own raster depends on besides its content (how it
 /// composites — transform, opacity, blend, mask, backdrop — is excluded),
 /// relative to its [`anchor`].
-fn raster_params(layer: &Layer, images: &FxHashMap<u64, ImageEntry>, h: &mut FxHasher) {
+fn raster_params(layer: &Layer, images: &HashMap<u64, ImageEntry>, h: &mut ContentHasher) {
 	let o = Origin::of(layer);
 	[o.snapped(layer.bounds.w), o.snapped(layer.bounds.h)].feed(h);
 	layer.clip.map(|(r, radii)| (rel(&r, o), radii)).feed(h);
@@ -457,12 +457,12 @@ fn raster_params(layer: &Layer, images: &FxHashMap<u64, ImageEntry>, h: &mut FxH
 
 /// Hash of everything about `layer` that affects its composite into the
 /// parent besides the raster itself and where it lands (its transform).
-pub fn composite_params(layer: &Layer, images: &FxHashMap<u64, ImageEntry>) -> u64 {
+pub fn composite_params(layer: &Layer, images: &HashMap<u64, ImageEntry>) -> u64 {
 	composite_with_opacity(layer, layer.opacity, images)
 }
 
-fn composite_with_opacity(layer: &Layer, opacity: f32, images: &FxHashMap<u64, ImageEntry>) -> u64 {
-	let mut h = FxHasher::default();
+fn composite_with_opacity(layer: &Layer, opacity: f32, images: &HashMap<u64, ImageEntry>) -> u64 {
+	let mut h = hasher();
 	opacity.feed(&mut h);
 	layer.blend.feed(&mut h);
 	layer.mask.feed(&mut h);
@@ -482,7 +482,7 @@ fn composite_with_opacity(layer: &Layer, opacity: f32, images: &FxHashMap<u64, I
 /// with both anchors.
 fn placement(layer: &Layer, m: &Mat4, parent: Origin) -> u64 {
 	let o = anchor(layer);
-	let mut h = FxHasher::default();
+	let mut h = hasher();
 	if m.x_axis.w == 0.0 && m.y_axis.w == 0.0 && m.z_axis.w == 0.0 && m.w_axis.w == 1.0 {
 		let at = m.transform_point3(Vec3::new(o[0], o[1], 0.0));
 		let mut moved = *m;
@@ -525,10 +525,10 @@ pub struct SceneHashes {
 	open:               OpenLayers,
 }
 
-/// [`SceneHashes`]'s scratch stack of open layers; `FxHasher` has no
-/// `Debug`, so it prints its depth.
+/// [`SceneHashes`]'s scratch stack of open layers;
+/// `ContentHasher` has no `Debug`, so it prints its depth.
 #[derive(Default)]
-struct OpenLayers(Vec<(usize, FxHasher, usize, Origin)>);
+struct OpenLayers(Vec<(usize, ContentHasher, usize, Origin)>);
 
 impl std::fmt::Debug for OpenLayers {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -547,7 +547,7 @@ impl SceneHashes {
 	pub fn compute(
 		&mut self,
 		scene: &Scene,
-		images: &FxHashMap<u64, ImageEntry>,
+		images: &HashMap<u64, ImageEntry>,
 		slots: &crate::slots::Slots,
 	) {
 		let n = scene.cmds.len();
@@ -570,12 +570,12 @@ impl SceneHashes {
 		let mut backdrops = 0usize;
 		let open = &mut self.open.0;
 		open.clear();
-		let mut top = FxHasher::default();
+		let mut top = hasher();
 		for (i, cmd) in scene.cmds.iter().enumerate() {
 			let origin = open.last().map_or(Origin::CANVAS, |o| o.3);
 			let own = match cmd {
 				Cmd::PushLayer(layer) => {
-					let mut h = FxHasher::default();
+					let mut h = hasher();
 					raster_params(layer, images, &mut h);
 					backdrops += usize::from(!layer.backdrop.is_empty());
 					open.push((i, h, backdrops, Origin::of(layer)));
@@ -665,7 +665,7 @@ impl SceneHashes {
 fn glyphs_hash(run: &[GlyphInstance], o: Origin) -> u64 {
 	let word =
 		|g: &GlyphInstance| u64::from(o.x(g.x).to_bits()) | u64::from(o.y(g.y).to_bits()) << 32;
-	let mut lanes: [FxHasher; LANES] = Default::default();
+	let mut lanes: [_; LANES] = std::array::from_fn(|_| hasher());
 	let (chunks, rest) = run.as_chunks::<LANES>();
 	for chunk in chunks {
 		for (lane, g) in lanes.iter_mut().zip(chunk) {
@@ -673,7 +673,7 @@ fn glyphs_hash(run: &[GlyphInstance], o: Origin) -> u64 {
 			lane.write_u64(word(g));
 		}
 	}
-	let mut h = FxHasher::default();
+	let mut h = hasher();
 	h.write_usize(run.len());
 	for g in rest {
 		h.write_u64(g.key.0);
@@ -691,8 +691,8 @@ const LANES: usize = 4;
 /// Hash of a command showing what can change under an unchanged recording
 /// (an image's texels, a render node's version), its geometry hashed from
 /// `o`; `None` for every other command, which [`cmd_hash`] hashes.
-fn live_hash(cmd: &Cmd, images: &FxHashMap<u64, ImageEntry>, o: Origin) -> Option<u64> {
-	let mut h = FxHasher::default();
+fn live_hash(cmd: &Cmd, images: &HashMap<u64, ImageEntry>, o: Origin) -> Option<u64> {
+	let mut h = hasher();
 	match cmd {
 		Cmd::Image { rect, radii, image, opacity, sampling } => {
 			h.write_u8(8);
@@ -726,7 +726,7 @@ fn live_hash(cmd: &Cmd, images: &FxHashMap<u64, ImageEntry>, o: Origin) -> Optio
 /// [`SceneHashes::compute`] keeps its result while the scene is unchanged.
 /// Layers and what [`live_hash`] hashes are the caller's.
 fn cmd_hash(scene: &Scene, cmd: &Cmd, o: Origin) -> u64 {
-	let mut h = FxHasher::default();
+	let mut h = hasher();
 	match cmd {
 		Cmd::PushLayer(_) | Cmd::PopLayer | Cmd::Image { .. } | Cmd::Mask { .. } => {},
 		#[cfg(feature = "custom-gpu")]
@@ -1016,7 +1016,13 @@ mod tests {
 		}
 		cur[11] = 7;
 		let mut rects = Vec::new();
-		damaged_tiles(&prev, &cur, [4 * TILE, 3 * TILE - 10], &mut rects, &mut DamageScratch::default());
+		damaged_tiles(
+			&prev,
+			&cur,
+			[4 * TILE, 3 * TILE - 10],
+			&mut rects,
+			&mut DamageScratch::default(),
+		);
 		normalize(&mut rects);
 		rects.sort_unstable();
 		assert_eq!(rects, vec![[TILE, 0, 2 * TILE, 2 * TILE], [3 * TILE, 2 * TILE, TILE, TILE - 10]]);
@@ -1063,14 +1069,14 @@ mod tests {
 		scene.push_layer(plain); // 9: unclosed ancestors still see descendants.
 		scene.push_layer(glass); // 10
 		let mut hashes = SceneHashes::default();
-		hashes.compute(&scene, &FxHashMap::default(), &crate::slots::Slots::default());
+		hashes.compute(&scene, &HashMap::default(), &crate::slots::Slots::default());
 		for (at, end, backdrop) in
 			[(1, 9, true), (2, 6, true), (3, 5, false), (6, 8, false), (9, 11, true), (10, 11, false)]
 		{
 			assert_eq!(hashes.end[at], end, "layer {at}");
 			assert_eq!(hashes.backdrop_below[at], backdrop, "layer {at}");
 		}
-		hashes.compute(&Scene::new(), &FxHashMap::default(), &crate::slots::Slots::default());
+		hashes.compute(&Scene::new(), &HashMap::default(), &crate::slots::Slots::default());
 		assert!(hashes.end.is_empty());
 		assert!(hashes.backdrop_below.is_empty());
 	}
@@ -1091,7 +1097,7 @@ mod tests {
 			s.glyphs(&moved, &paint);
 			s.pop_layer();
 			let mut h = SceneHashes::default();
-			h.compute(&s, &FxHashMap::default(), &crate::slots::Slots::default());
+			h.compute(&s, &HashMap::default(), &crate::slots::Slots::default());
 			(h.cmd[1], h.layer[0])
 		};
 		// Lengths around the lane count: full chunks, remainders, both.
@@ -1128,7 +1134,7 @@ mod tests {
 			s.fill(Rect::new(x, 0.0, 5.0, 5.0), Radii::ZERO, &Paint::Solid(Rgba::BLACK));
 			s.pop_layer();
 			let mut h = SceneHashes::default();
-			h.compute(&s, &FxHashMap::default(), &crate::slots::Slots::default());
+			h.compute(&s, &HashMap::default(), &crate::slots::Slots::default());
 			(h.layer[0], h.cmd[2])
 		};
 		let (a, a_item) = build(0.0, 1.0);
@@ -1150,7 +1156,7 @@ mod tests {
 		s.pop_layer();
 		let hashes = |slots: &Slots| {
 			let mut h = SceneHashes::default();
-			h.compute(&s, &FxHashMap::default(), slots);
+			h.compute(&s, &HashMap::default(), slots);
 			(h.layer[0], h.cmd[2])
 		};
 		let mut slots = Slots::default();
@@ -1191,7 +1197,7 @@ mod tests {
 		};
 		let first = |scene: &Scene, slots: &Slots| {
 			let mut hashes = SceneHashes::default();
-			hashes.compute(scene, &FxHashMap::default(), slots);
+			hashes.compute(scene, &HashMap::default(), slots);
 			all(&hashes)
 		};
 		let id = SlotId::next();
@@ -1209,18 +1215,18 @@ mod tests {
 		scene.glyphs(&run, &paint);
 		let mut slots = Slots::default();
 		let mut hashes = SceneHashes::default();
-		hashes.compute(&scene, &FxHashMap::default(), &slots);
+		hashes.compute(&scene, &HashMap::default(), &slots);
 		slots.set(id, SlotValue { opacity: Some(0.5), transform: None });
-		hashes.compute(&scene, &FxHashMap::default(), &slots);
+		hashes.compute(&scene, &HashMap::default(), &slots);
 		assert_eq!(all(&hashes), first(&scene, &slots), "unchanged, under a new slot value");
 		scene.extend_glyphs(&run, &paint);
-		hashes.compute(&scene, &FxHashMap::default(), &slots);
+		hashes.compute(&scene, &HashMap::default(), &slots);
 		assert_eq!(all(&hashes), first(&scene, &slots), "a run joined in place: as many commands");
 		scene.clear();
 		for x in (0..6_u8).map(f32::from) {
 			scene.fill(Rect::new(x, 0.0, 3.0, 3.0), Radii::ZERO, &paint);
 		}
-		hashes.compute(&scene, &FxHashMap::default(), &slots);
+		hashes.compute(&scene, &HashMap::default(), &slots);
 		assert_eq!(all(&hashes), first(&scene, &slots), "cleared, refilled with as many commands");
 	}
 
@@ -1228,7 +1234,7 @@ mod tests {
 	/// slot with a value.
 	fn hashes_of(scene: &Scene) -> SceneHashes {
 		let mut hashes = SceneHashes::default();
-		hashes.compute(scene, &FxHashMap::default(), &crate::slots::Slots::default());
+		hashes.compute(scene, &HashMap::default(), &crate::slots::Slots::default());
 		hashes
 	}
 
@@ -1359,7 +1365,7 @@ mod tests {
 		assert_ne!(deep[1], rest[1], "and the nested one");
 		assert_eq!(deep[2], rest[2]);
 		assert_eq!(showing(&hashes, Some(outside.id)), rest, "a reference outside every layer");
-		hashes.compute(&scene, &FxHashMap::default(), &crate::slots::Slots::default());
+		hashes.compute(&scene, &HashMap::default(), &crate::slots::Slots::default());
 		assert_eq!(showing(&hashes, Some(nested.id)), deep, "hashed again unchanged");
 		// Its reference lies where the first scene had none.
 		let mut other = Scene::new();
@@ -1367,7 +1373,7 @@ mod tests {
 		other.fill(at, Radii::ZERO, &Paint::Solid(Rgba::BLACK));
 		other.fragment(at, &inside);
 		other.pop_layer();
-		hashes.compute(&other, &FxHashMap::default(), &crate::slots::Slots::default());
+		hashes.compute(&other, &HashMap::default(), &crate::slots::Slots::default());
 		assert_ne!(
 			hashes.layer_showing(&other, 0, |_| 1),
 			hashes.layer_showing(&other, 0, |_| 2),

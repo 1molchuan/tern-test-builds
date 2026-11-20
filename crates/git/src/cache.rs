@@ -12,7 +12,9 @@ use std::{
 	sync::atomic::{AtomicU64, Ordering},
 };
 
-use crate::{graph, model::Snapshot, read::Fnv};
+use stencil_hash::Fnv64;
+
+use crate::{graph, model::Snapshot};
 
 /// Commits kept per cached snapshot.
 pub const CACHED_COMMITS: usize = 500;
@@ -58,7 +60,7 @@ pub fn store(dir: &Path, snapshot: &Snapshot) -> io::Result<()> {
 
 /// The cache file of the repository at `root`.
 fn file(dir: &Path, root: &Path) -> PathBuf {
-	let mut hash = Fnv::new();
+	let mut hash = Fnv64::new();
 	hash.write(root.as_os_str().as_encoded_bytes());
 	dir.join("snapshots-v1")
 		.join(format!("{:016x}.json", hash.finish()))

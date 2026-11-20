@@ -64,18 +64,12 @@ impl Rng {
 /// congruent shapes still differ by id.
 #[must_use]
 pub fn seed(id: Id, geometry: impl IntoIterator<Item = f64>) -> u32 {
-	let mut hash: u32 = 0x811c_9dc5;
-	let mut eat = |bytes: [u8; 8]| {
-		for b in bytes {
-			hash ^= u32::from(b);
-			hash = hash.wrapping_mul(0x0100_0193);
-		}
-	};
-	eat(id.0.to_le_bytes());
+	let mut hash = stencil_hash::Fnv32::new();
+	hash.write(&id.0.to_le_bytes());
 	for v in geometry {
-		eat(((v * 100.0).round() as i64).to_le_bytes());
+		hash.write(&((v * 100.0).round() as i64).to_le_bytes());
 	}
-	((u64::from(hash) % MAX_SEED) + 1) as u32
+	((u64::from(hash.finish()) % MAX_SEED) + 1) as u32
 }
 
 /// Samples the cubic into `out` (end included, start excluded) with a count

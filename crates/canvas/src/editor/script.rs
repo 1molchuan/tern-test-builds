@@ -19,7 +19,7 @@
 use std::sync::Arc;
 
 use glam::{DAffine2, DVec2};
-use rustc_hash::FxHashSet;
+use stencil_hash::HashSet;
 
 use super::{
 	Command, Core, Editor, Measure, StyleEdit, commands, edit, style,
@@ -551,7 +551,7 @@ impl Batch<'_> {
 	/// known to exist and be unlocked.
 	fn targets(&self, ids: &[Id]) -> Result<Vec<Id>, ScriptError> {
 		let core = &self.editor.core;
-		let mut seen = FxHashSet::default();
+		let mut seen = HashSet::default();
 		let mut unique = Vec::with_capacity(ids.len());
 		for &id in ids {
 			if core.doc.shape(id).is_none() {
@@ -618,7 +618,7 @@ fn local(
 /// back: rewrites their records in `ops` (the moved ones) or adds them.
 fn detach(core: &Core, roots: &[Id], ops: &mut Vec<Op>) {
 	let moving: Vec<Id> = roots.iter().flat_map(|&id| core.subtree(id)).collect();
-	let set: FxHashSet<Id> = moving.iter().copied().collect();
+	let set: HashSet<Id> = moving.iter().copied().collect();
 	let stays = |bind: Option<Bind>| bind.is_some_and(|b| !set.contains(&b.target));
 	for id in moving {
 		let Some(shape) = core.doc.shape(id) else {

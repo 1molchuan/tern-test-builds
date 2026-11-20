@@ -130,6 +130,7 @@ pub(crate) use scroll::{align_axis, programmatic_scroller};
 pub(crate) use select::Bounds;
 pub use shortcut::{KeyPress, Shortcut, ShortcutError};
 use smallvec::SmallVec;
+use stencil_hash::HashSet;
 pub use stencil_input::{
 	Blob, Code, Cursor, DragData, DragKinds, DragOps, DropOp, EditCommand, EventKind, Held, Key,
 	Keymap, Modifiers, PencilAction, PencilGesture, Pointer, PointerButton, PointerType,
@@ -1000,7 +1001,7 @@ pub struct InputState {
 	/// have.
 	moved_all: bool,
 	/// Scratch of [`crate::paint::shows_moves`].
-	moved_seen: rustc_hash::FxHashSet<NodeId>,
+	moved_seen: HashSet<NodeId>,
 	/// A pointer pressed or moved focus last (Blink `LastFocusType() ==
 	/// kMouse`, and any primary press: `focus::pointer_pressed`).
 	last_focus_mouse: bool,
@@ -1585,7 +1586,7 @@ type HitTest<'a> = &'a dyn Fn(&Document, f32, f32) -> Hits;
 /// are known in viewport coordinates.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct HoverMove {
-	pub(crate) node: NodeId,
+	pub(crate) node:   NodeId,
 	pub(crate) inside: bool,
 	pub(crate) bounds: Option<crate::gfx::Rect>,
 }

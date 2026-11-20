@@ -103,8 +103,8 @@ use std::{
 use parking_lot::Mutex;
 #[cfg(not(target_arch = "wasm32"))]
 use parking_lot::{Condvar, MutexGuard};
-use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_color::Rgba;
+use stencil_hash::{HashMap, HashSet};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::Qos;
 use web_time::Instant;
@@ -200,7 +200,7 @@ pub struct Published {
 /// The fragment canvases a plan may composite, as published so far this
 /// frame.
 #[derive(Debug, Default)]
-pub struct FragViews(FxHashMap<FragmentId, Arc<Published>>);
+pub struct FragViews(HashMap<FragmentId, Arc<Published>>);
 
 impl FragViews {
 	/// What fragment `id`'s canvas published, if it has a target.
@@ -595,16 +595,16 @@ pub struct Canvas {
 	/// The previous plan's instances, which its glyph runs index.
 	pub(crate) prev_prims: Vec<Prim>,
 	/// Glyph runs planned this plan, by content key.
-	pub(crate) runs: FxHashMap<u64, crate::plan::GlyphRun>,
+	pub(crate) runs: HashMap<u64, crate::plan::GlyphRun>,
 	/// The previous plan's glyph runs, reusable by identical runs.
-	pub(crate) prev_runs: FxHashMap<u64, crate::plan::GlyphRun>,
+	pub(crate) prev_runs: HashMap<u64, crate::plan::GlyphRun>,
 	/// The layers this plan looked up in the raster cache, by the index of
 	/// their command: their content and whether no raster of it was there
 	/// (`Canvas::plan_layer`).
-	pub(crate) layers: FxHashMap<usize, (u64, bool)>,
+	pub(crate) layers: HashMap<usize, (u64, bool)>,
 	/// The previous plan's `layers`: one that found no raster then and holds
 	/// other content now draws without a raster.
-	pub(crate) prev_layers: FxHashMap<usize, (u64, bool)>,
+	pub(crate) prev_layers: HashMap<usize, (u64, bool)>,
 	pub(crate) comps: Vec<Comp>,
 	pub(crate) data: Vec<[f32; 4]>,
 	pub(crate) globals: Vec<Globals>,
@@ -618,11 +618,11 @@ pub struct Canvas {
 	/// Targets by `Tex::Pool` index (`None`: taken out this frame). Free
 	/// ones idle for [`POOL_FRAMES`] move to the [`Recycler`].
 	pub(crate) pool: Vec<Option<Target>>,
-	pub(crate) cache: FxHashMap<u64, CacheEntry>,
+	pub(crate) cache: HashMap<u64, CacheEntry>,
 	/// Cached backdrop-filter results by input key.
-	pub(crate) backdrops: FxHashMap<u64, BackdropEntry>,
+	pub(crate) backdrops: HashMap<u64, BackdropEntry>,
 	/// Textures holding backdrop-filter results, by id (`Tex::Backdrop`).
-	pub(crate) backdrop_atlases: FxHashMap<u64, BackdropAtlas>,
+	pub(crate) backdrop_atlases: HashMap<u64, BackdropAtlas>,
 	/// Next backdrop atlas id.
 	pub(crate) next_atlas: u64,
 	device: gpu::Device,
@@ -651,10 +651,10 @@ pub struct Canvas {
 	pub(crate) missing: u64,
 	/// Glyph commands (by content hash) the last prepass placed in full:
 	/// the atlas epoch then and their pages.
-	glyph_cmds: FxHashMap<u64, (u64, PageSet)>,
+	glyph_cmds: HashMap<u64, (u64, PageSet)>,
 	/// The map `glyph_cmds` was before the last prepass, emptied: kept for
 	/// its allocation.
-	glyph_scratch: FxHashMap<u64, (u64, PageSet)>,
+	glyph_scratch: HashMap<u64, (u64, PageSet)>,
 	/// What the last prepass derived from a fragment recording, reused
 	/// while the same recording plans again ([`Self::prepare_recording`]).
 	prepared: Option<Prepared>,
@@ -718,8 +718,8 @@ fn place_glyphs(
 	sh: &mut Shared,
 	gpu: &Gpu,
 	scene: &Scene,
-	prev: &FxHashMap<u64, (u64, PageSet)>,
-	out: &mut FxHashMap<u64, (u64, PageSet)>,
+	prev: &HashMap<u64, (u64, PageSet)>,
+	out: &mut HashMap<u64, (u64, PageSet)>,
 	glyphs: &mut dyn GlyphSource,
 ) -> (bool, Option<(u64, PageSet)>) {
 	let frame = sh.frame;
@@ -903,10 +903,10 @@ impl Canvas {
 			hold: 0,
 			prims: Vec::new(),
 			prev_prims: Vec::new(),
-			runs: FxHashMap::default(),
-			prev_runs: FxHashMap::default(),
-			layers: FxHashMap::default(),
-			prev_layers: FxHashMap::default(),
+			runs: HashMap::default(),
+			prev_runs: HashMap::default(),
+			layers: HashMap::default(),
+			prev_layers: HashMap::default(),
 			comps: Vec::new(),
 			data: Vec::new(),
 			globals: Vec::new(),
@@ -915,9 +915,9 @@ impl Canvas {
 			path_tiles: crate::path::TileCache::default(),
 			path_memo: crate::path::PathMemo::default(),
 			pool: Vec::new(),
-			cache: FxHashMap::default(),
-			backdrops: FxHashMap::default(),
-			backdrop_atlases: FxHashMap::default(),
+			cache: HashMap::default(),
+			backdrops: HashMap::default(),
+			backdrop_atlases: HashMap::default(),
 			next_atlas: 0,
 			#[cfg(feature = "custom-gpu")]
 			device: device.clone(),
@@ -932,8 +932,8 @@ impl Canvas {
 			node_passes: Vec::new(),
 			timings: crate::FrameTimings::default(),
 			missing: 0,
-			glyph_cmds: FxHashMap::default(),
-			glyph_scratch: FxHashMap::default(),
+			glyph_cmds: HashMap::default(),
+			glyph_scratch: HashMap::default(),
 			prepared: None,
 			replay: crate::plan::Replay::default(),
 			leaves: crate::plan::Leaves::default(),
@@ -964,7 +964,9 @@ impl Canvas {
 	/// Places the paths of `scene` at the canvas's base raster scale. A
 	/// nested raster whose scale differs first uses inline rows.
 	pub(crate) fn prepare_paths(&mut self, sh: &mut Shared, gpu: &Gpu, scene: &Scene, scale: f32) {
-		self.path_memo.prepare(&mut sh.path_store, &gpu.device, scene, scale);
+		self
+			.path_memo
+			.prepare(&mut sh.path_store, &gpu.device, scene, scale);
 	}
 
 	/// [`Self::prepare`] of fragment `recording`, `key` hashing what its
@@ -1548,8 +1550,8 @@ impl Canvas {
 		let mut whole = true;
 		if buf.split {
 			for region in Region::ALL {
-				whole &=
-					buf.raws[region as usize].write(sizes[region as usize], |view| write(view, region, 0));
+				whole &= buf.raws[region as usize]
+					.write(sizes[region as usize], |view| write(view, region, 0));
 			}
 			self.held = whole;
 			return;
@@ -1575,7 +1577,11 @@ impl Canvas {
 	/// Lets go of frame streams that grew, once no upload came for
 	/// [`POOL_FRAMES`]: the next upload makes them again.
 	fn shrink_frame_data(&mut self) {
-		if self.frame_data.as_ref().is_some_and(|d| d.buf.caps != FIRST_CAPS) {
+		if self
+			.frame_data
+			.as_ref()
+			.is_some_and(|d| d.buf.caps != FIRST_CAPS)
+		{
 			self.frame_data = None;
 			self.held = false;
 		}
@@ -2173,7 +2179,7 @@ pub struct FragCanvas {
 #[derive(Debug, Default)]
 pub struct Schedule {
 	/// The newest recording of every fragment drawn.
-	latest:  FxHashMap<FragmentId, Arc<Fragment>>,
+	latest:  HashMap<FragmentId, Arc<Fragment>>,
 	/// Canvases to plan per dependency level: each canvas in a level after
 	/// every canvas it draws that plans too. Levels past the frame's last
 	/// are empty (kept for their allocations).
@@ -2184,7 +2190,7 @@ pub struct Schedule {
 	/// Canvases scheduled only because canvases they draw plan, with those
 	/// canvases (a range of `waiting`): each plans only when one of them
 	/// then shows something it did not draw ([`Fragments::settle`]).
-	waits:   FxHashMap<FragmentId, Range<usize>>,
+	waits:   HashMap<FragmentId, Range<usize>>,
 	/// The canvases `waits` names, one run per waiting canvas.
 	waiting: Vec<FragmentId>,
 	/// The final pass composites the scene's top-level fragments
@@ -2239,24 +2245,24 @@ struct Scheduling {
 	/// The fragments being walked ([`post_order`]).
 	stack:     Vec<FragmentId>,
 	/// The fragments walked ([`post_order`]).
-	visited:   FxHashSet<FragmentId>,
+	visited:   HashSet<FragmentId>,
 	/// The scale each fragment's references want and what they show of it.
-	wanted:    FxHashMap<FragmentId, (f32, Seen)>,
+	wanted:    HashMap<FragmentId, (f32, Seen)>,
 	/// Ideal scale, raster scale, window and extent of every fragment that
 	/// shows.
-	views:     FxHashMap<FragmentId, RasterView>,
+	views:     HashMap<FragmentId, RasterView>,
 	/// The fragments each one's window draws: a range of `kid_ids`.
-	kids:      FxHashMap<FragmentId, Range<usize>>,
+	kids:      HashMap<FragmentId, Range<usize>>,
 	/// The fragments `kids` names, one run per parent.
 	kid_ids:   Vec<FragmentId>,
 	/// The fragments whose references were walked.
-	done:      FxHashSet<FragmentId>,
+	done:      HashSet<FragmentId>,
 	/// The dependency level of every canvas that plans.
-	level_of:  FxHashMap<FragmentId, usize>,
+	level_of:  HashMap<FragmentId, usize>,
 	/// The images listed for a recording so far ([`FragCanvas::deps`]).
-	image_set: FxHashSet<ImageId>,
+	image_set: HashSet<ImageId>,
 	/// The slots listed for a recording so far ([`FragCanvas::deps`]).
-	slot_set:  FxHashSet<crate::SlotId>,
+	slot_set:  HashSet<crate::SlotId>,
 	/// The clips open around the commands [`Hoisting::walk`] is at.
 	clips:     Vec<Option<[i32; 4]>>,
 	/// The last frame's schedule, with its window's graph still attached.
@@ -2294,41 +2300,41 @@ struct GraphNode {
 /// the recordings or checking the other visible canvases.
 #[derive(Debug, Default)]
 struct WindowGraph {
-	versions_known: bool,
-	frame:        Option<GraphFrame>,
-	root_stamp:   u64,
-	root_layout:  u64,
-	root_refs:    Vec<Weak<Fragment>>,
+	versions_known:     bool,
+	frame:              Option<GraphFrame>,
+	root_stamp:         u64,
+	root_layout:        u64,
+	root_refs:          Vec<Weak<Fragment>>,
 	/// Ids met more than once by discovery and whether their effective arcs
 	/// differed. A changed root reference needs a unique occurrence; a
 	/// publication can also replace repeated occurrences of a single arc.
-	repeated:     FxHashMap<FragmentId, bool>,
-	nodes:        FxHashMap<FragmentId, GraphNode>,
+	repeated:           HashMap<FragmentId, bool>,
+	nodes:              HashMap<FragmentId, GraphNode>,
 	/// Membership of the last window plan, even if a side render replaces
 	/// `nodes` before the window's draw reaches the present pass.
-	visible:      FxHashSet<FragmentId>,
+	visible:            HashSet<FragmentId>,
 	/// Slot values read by reference visibility, as opposed to pixels alone.
-	geometry:     FxHashMap<crate::SlotId, u64>,
-	epochs:       [u64; 2],
-	image_users:  FxHashSet<FragmentId>,
-	slot_users:   FxHashSet<FragmentId>,
+	geometry:           HashMap<crate::SlotId, u64>,
+	epochs:             [u64; 2],
+	image_users:        HashSet<FragmentId>,
+	slot_users:         HashSet<FragmentId>,
 	#[cfg(feature = "custom-gpu")]
-	node_users:   FxHashSet<FragmentId>,
-	publications: FxHashSet<FragmentId>,
-	retry:        FxHashSet<FragmentId>,
+	node_users:         HashSet<FragmentId>,
+	publications:       HashSet<FragmentId>,
+	retry:              HashSet<FragmentId>,
 	/// Reused queues for a delta visit, and whether each queued canvas has
 	/// a reason of its own or was only reached by a dependency edge.
-	check:        FxHashSet<FragmentId>,
-	dirty:        FxHashMap<FragmentId, bool>,
-	queue:        Vec<FragmentId>,
-	last_window:  Option<Instant>,
+	check:              HashSet<FragmentId>,
+	dirty:              HashMap<FragmentId, bool>,
+	queue:              Vec<FragmentId>,
+	last_window:        Option<Instant>,
 	membership_changed: bool,
 	#[cfg(test)]
-	discoveries:  usize,
+	discoveries:        usize,
 	#[cfg(test)]
-	walks:        usize,
+	walks:              usize,
 	#[cfg(test)]
-	checked:      usize,
+	checked:            usize,
 }
 
 /// What the window schedule can keep. Visibility can move (for example
@@ -2365,7 +2371,7 @@ impl WindowGraph {
 		scene: &Scene,
 		inputs: GraphFrame,
 		sh: &Shared,
-		newest: &FxHashMap<FragmentId, Arc<Fragment>>,
+		newest: &HashMap<FragmentId, Arc<Fragment>>,
 		out: &mut Schedule,
 	) -> ReuseGraph {
 		if !self.versions_known {
@@ -2374,10 +2380,12 @@ impl WindowGraph {
 		let stamp = scene.stamp();
 		let epochs = [sh.image_epoch, sh.slots.epoch()];
 		let mut visible = self.frame == Some(inputs)
-			&& (stamp == self.root_stamp
-				|| crate::plan::fragment_layout(scene) == self.root_layout)
+			&& (stamp == self.root_stamp || crate::plan::fragment_layout(scene) == self.root_layout)
 			&& (self.epochs[1] == epochs[1]
-				|| self.geometry.iter().all(|(&id, &hash)| sh.slots.hash(id) == hash));
+				|| self
+					.geometry
+					.iter()
+					.all(|(&id, &hash)| sh.slots.hash(id) == hash));
 		self.check.clear();
 		self.check.extend(self.retry.drain());
 		if self.epochs[0] != epochs[0] {
@@ -2409,7 +2417,10 @@ impl WindowGraph {
 				// Visibility uses the original arc's size even when a
 				// publication overrides the recording it draws.
 				visible &= old.size.map(f32::to_bits) == current.size.map(f32::to_bits);
-				let new = newest.get(&id).filter(|p| p.version > current.version).unwrap_or(current);
+				let new = newest
+					.get(&id)
+					.filter(|p| p.version > current.version)
+					.unwrap_or(current);
 				if !Arc::ptr_eq(old, new) {
 					if new.version <= old.version || !same_references(old, new) {
 						return ReuseGraph::Neither;
@@ -2444,11 +2455,18 @@ impl WindowGraph {
 				self.check.insert(id);
 			}
 		}
-		if visible { ReuseGraph::Visibility } else { ReuseGraph::Versions }
+		if visible {
+			ReuseGraph::Visibility
+		} else {
+			ReuseGraph::Versions
+		}
 	}
 
 	fn dependents(&mut self, id: FragmentId, canvas: &FragCanvas) {
-		let has_images = canvas.images.as_ref().is_some_and(|(_, ids)| !ids.is_empty());
+		let has_images = canvas
+			.images
+			.as_ref()
+			.is_some_and(|(_, ids)| !ids.is_empty());
 		if has_images {
 			self.image_users.insert(id);
 		} else {
@@ -2470,7 +2488,10 @@ impl WindowGraph {
 
 /// Whether replacing the selected recording preserves its outgoing edges.
 fn same_references(old: &Fragment, new: &Fragment) -> bool {
-	old.scene.fragments().map(Arc::as_ptr).eq(new.scene.fragments().map(Arc::as_ptr))
+	old.scene
+		.fragments()
+		.map(Arc::as_ptr)
+		.eq(new.scene.fragments().map(Arc::as_ptr))
 }
 
 /// Whether replacing the selected recording with the same references
@@ -2484,7 +2505,7 @@ fn same_fragment_layout(old: &Fragment, new: &Fragment) -> bool {
 struct SchedulingWork<'a> {
 	sh:     &'a Shared,
 	device: &'a gpu::Device,
-	map:    &'a mut FxHashMap<FragmentId, FragCanvas>,
+	map:    &'a mut HashMap<FragmentId, FragCanvas>,
 	born:   &'a mut u64,
 	scale:  f32,
 	now:    Option<Instant>,
@@ -2577,15 +2598,24 @@ impl Scheduling {
 		for &id in queue.iter() {
 			let node = &nodes[&id];
 			let (_, raster, window, px) = node.view;
-			let f = work.map.get_mut(&id).expect("a showing fragment has a canvas");
+			let f = work
+				.map
+				.get_mut(&id)
+				.expect("a showing fragment has a canvas");
 			let frag = &out.latest[&id];
-			let below = node.kids.iter().filter_map(|k| level_of.get(k)).max().copied();
+			let below = node
+				.kids
+				.iter()
+				.filter_map(|k| level_of.get(k))
+				.max()
+				.copied();
 			if !dirty[&id] {
 				debug_assert!(below.is_some(), "a waiting canvas has a scheduled child");
 				// Nothing of its own changed: only what it composites.
 				f.same = !f.canvas.full_redraw && f.complete;
 				let first = out.waiting.len();
-				out.waiting.extend(node.kids.iter().filter(|k| level_of.contains_key(*k)));
+				out.waiting
+					.extend(node.kids.iter().filter(|k| level_of.contains_key(*k)));
 				out.waits.insert(id, first..out.waiting.len());
 			}
 			f.draws.clear();
@@ -2651,29 +2681,29 @@ pub struct Rendered {
 	/// Recorders in submission order (children first): one per canvas
 	/// rendered on a planning worker, and before a level's worker recorders
 	/// the caller's thread's so far (the levels below).
-	pub(crate) closed:  Vec<gpu::Commands>,
+	pub(crate) closed:   Vec<gpu::Commands>,
 	/// The recorder the canvases rendered on the caller's thread since the
 	/// last of `closed` recorded into: left open for the frame's own canvas
 	/// ([`Self::take_commands`]), submitted last.
-	pub(crate) open:    Option<gpu::Commands>,
+	pub(crate) open:     Option<gpu::Commands>,
 	/// What every fragment canvas publishes now that these rendered
 	/// ([`Self::take_views`]; `None` when none did).
-	views:              Option<FragViews>,
+	views:               Option<FragViews>,
 	/// The canvases the present pass draws over the frame's own, which
 	/// planned without them ([`Schedule::pieces`]); `None` when that canvas
 	/// composites every fragment itself.
-	pub(crate) pieces:  Option<Vec<Piece>>,
+	pub(crate) pieces:   Option<Vec<Piece>>,
 	/// The fragments rendered, children before their parents.
-	pub(crate) planned: Vec<FragmentId>,
+	pub(crate) planned:  Vec<FragmentId>,
 	/// Of those, the ones that replayed their last plan
 	/// ([`Canvas::replay_plan`]).
 	pub(crate) replayed: u32,
 	/// Render passes they began.
-	pub(crate) passes:  u32,
+	pub(crate) passes:   u32,
 	/// Instanced draws they issued.
-	pub(crate) draws:   u32,
+	pub(crate) draws:    u32,
 	/// The frame's start timestamp was written by one of them.
-	pub(crate) stamped: bool,
+	pub(crate) stamped:  bool,
 }
 
 impl Rendered {
@@ -2773,14 +2803,14 @@ type Encoded = (gpu::Commands, Recorded, bool);
 /// ([`Self::end_frame`], [`Self::trim`]).
 #[derive(Debug, Default)]
 pub struct Fragments {
-	map:        FxHashMap<FragmentId, FragCanvas>,
+	map:        HashMap<FragmentId, FragCanvas>,
 	/// Canvases created so far: seeds each new canvas's generations, so a
 	/// canvas made again for an id never repeats a generation of the one
 	/// dropped before it (parents key their copies by id and generation).
 	born:       u64,
 	/// Recordings published newer than the references scenes may still hold
 	/// ([`Self::publish`]): the newest version of their id is drawn.
-	newest:     FxHashMap<FragmentId, Arc<Fragment>>,
+	newest:     HashMap<FragmentId, Arc<Fragment>>,
 	/// Scratch of [`Self::end_frame`]: the canvases the frame did not draw.
 	hidden:     Vec<Hidden>,
 	/// What of those stays ([`Self::set_options`]).
@@ -2868,9 +2898,9 @@ fn retained(now: Instant, budget: u64, max_age: Duration, hidden: &mut [Hidden])
 fn latest_versions(
 	scene: &Scene,
 	depth: usize,
-	published: &FxHashMap<FragmentId, Arc<Fragment>>,
-	latest: &mut FxHashMap<FragmentId, Arc<Fragment>>,
-	repeated: &mut FxHashMap<FragmentId, bool>,
+	published: &HashMap<FragmentId, Arc<Fragment>>,
+	latest: &mut HashMap<FragmentId, Arc<Fragment>>,
+	repeated: &mut HashMap<FragmentId, bool>,
 ) {
 	if depth >= MAX_DEPTH {
 		return;
@@ -2896,9 +2926,9 @@ fn latest_versions(
 /// fragment being walked (itself or an ancestor) are cut.
 fn post_order(
 	scene: &Scene,
-	latest: &FxHashMap<FragmentId, Arc<Fragment>>,
+	latest: &HashMap<FragmentId, Arc<Fragment>>,
 	stack: &mut Vec<FragmentId>,
-	seen: &mut FxHashSet<FragmentId>,
+	seen: &mut HashSet<FragmentId>,
 	order: &mut Vec<FragmentId>,
 ) {
 	if stack.len() >= MAX_DEPTH {
@@ -2959,7 +2989,7 @@ fn meet(a: [i32; 4], b: [i32; 4]) -> [i32; 4] {
 /// overlap it, rounded clips, references inside layers or drawn scaled.
 struct Hoisting<'a> {
 	/// The newest recording of every fragment the frame draws.
-	latest: &'a FxHashMap<FragmentId, Arc<Fragment>>,
+	latest: &'a HashMap<FragmentId, Arc<Fragment>>,
 	/// Device px per logical px of the frame.
 	scale:  f32,
 	/// The fragments being walked: a reference to one of them is cut, as
@@ -3156,8 +3186,8 @@ impl FragCanvas {
 		&mut self,
 		recording: &Arc<Fragment>,
 		sh: &Shared,
-		image_set: &mut FxHashSet<ImageId>,
-		slot_set: &mut FxHashSet<crate::SlotId>,
+		image_set: &mut HashSet<ImageId>,
+		slot_set: &mut HashSet<crate::SlotId>,
 	) -> u64 {
 		let slots = &sh.slots;
 		let epochs = [sh.image_epoch, slots.epoch()];
@@ -3167,9 +3197,13 @@ impl FragCanvas {
 			.is_some_and(|(r, _)| same_recording(r, recording));
 		let has_nodes = {
 			#[cfg(feature = "custom-gpu")]
-			{ !self.nodes.is_empty() }
+			{
+				!self.nodes.is_empty()
+			}
 			#[cfg(not(feature = "custom-gpu"))]
-			{ false }
+			{
+				false
+			}
 		};
 		let images_changed = self.dep_epochs[0] != epochs[0]
 			&& self.images.as_ref().is_some_and(|(_, ids)| !ids.is_empty());
@@ -3261,7 +3295,7 @@ impl FragCanvas {
 	/// it changed in, one this canvas did not plan in included (a side render
 	/// after window frames whose present pass drew it as a piece, or the
 	/// reverse).
-	fn composites_stale(&self, kids: &[FragmentId], map: &FxHashMap<FragmentId, Self>) -> bool {
+	fn composites_stale(&self, kids: &[FragmentId], map: &HashMap<FragmentId, Self>) -> bool {
 		kids.iter().any(|kid| {
 			let now = map.get(kid).and_then(Shown::of);
 			self
@@ -3725,17 +3759,7 @@ impl Fragments {
 
 		out.clear_composition();
 		let Scheduling {
-			all,
-			stack,
-			visited,
-			wanted,
-			views,
-			kids,
-			kid_ids,
-			done,
-			clips,
-			graph,
-			..
+			all, stack, visited, wanted, views, kids, kid_ids, done, clips, graph, ..
 		} = scheduling;
 		graph.frame = None;
 		#[cfg(test)]
@@ -3763,7 +3787,7 @@ impl Fragments {
 		// Raster scales, parents first: a fragment's references draw at its
 		// own canvas's scale.
 		let max = sh.max_dim as f32;
-		let want = |wanted: &mut FxHashMap<FragmentId, (f32, Seen)>,
+		let want = |wanted: &mut HashMap<FragmentId, (f32, Seen)>,
 		            f: &Arc<Fragment>,
 		            s: f32,
 		            visible: Rect| {
@@ -3833,8 +3857,7 @@ impl Fragments {
 				let (s, seen) = wanted.get(&id).copied().unwrap_or_default();
 				let prev = work.map.get(&id);
 				let prior = prev.map(|p| (p.ideal, p.scale));
-				let Some((ideal, raster, full)) = raster_of(prior, s, scale, frag.size, max)
-				else {
+				let Some((ideal, raster, full)) = raster_of(prior, s, scale, frag.size, max) else {
 					continue;
 				};
 				if prior.is_some_and(|(old_ideal, _)| old_ideal != ideal) {
@@ -3930,9 +3953,11 @@ impl Fragments {
 			node.parents.clear();
 			node.kids.clear();
 			if let Some(run) = kids.get(&id) {
-				node
-					.kids
-					.extend(kid_ids[run.clone()].iter().filter(|k| views.contains_key(*k)));
+				node.kids.extend(
+					kid_ids[run.clone()]
+						.iter()
+						.filter(|k| views.contains_key(*k)),
+				);
 			}
 			if !scheduling.side {
 				graph.read_slots(&latest[&id].scene, &sh.slots);
@@ -4180,12 +4205,7 @@ impl Fragments {
 			rendered.submit(device, commands, Some(drawable));
 			return None;
 		}
-		self.send_ahead(Outgoing {
-			device: device.clone(),
-			rendered,
-			commands,
-			show: Some(drawable),
-		})
+		self.send_ahead(Outgoing { device: device.clone(), rendered, commands, show: Some(drawable) })
 	}
 
 	/// Hands `cargo`, a frame to submit, to the courier; `None` when the
@@ -4427,7 +4447,10 @@ impl Fragments {
 			}
 			if changed {
 				let visible = graph.visible.contains(&id);
-				if f.on_screen && !visible && let Some(last) = previous {
+				if f.on_screen
+					&& !visible
+					&& let Some(last) = previous
+				{
 					f.shown = f.shown.max(last);
 				}
 				f.on_screen = visible;
@@ -4895,8 +4918,9 @@ impl<C: Cargo> std::fmt::Debug for Flight<C> {
 /// The renderer's courier thread: submits frames for the caller, one
 /// [`Flight`] at a time in the order sent, so a present that waits for the
 /// GPU, and what an API that replays a recorder at submission then does,
-/// runs beside the caller instead of in its frame. Started on the first flight, parked on [`Desk::ready`] between
-/// flights and joined on drop; flights still queued then are dropped.
+/// runs beside the caller instead of in its frame. Started on the first flight,
+/// parked on [`Desk::ready`] between flights and joined on drop; flights still
+/// queued then are dropped.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 struct Courier {
@@ -5516,8 +5540,8 @@ mod tests {
 	/// The pieces of `scene` in a 100 x 100 px frame at `scale` and the
 	/// fragments that hoist, when the present pass can composite it.
 	fn hoisted(scene: &Scene, scale: f32) -> Option<(Vec<Piece>, Vec<FragmentId>)> {
-		let mut latest = FxHashMap::default();
-		latest_versions(scene, 0, &FxHashMap::default(), &mut latest, &mut Default::default());
+		let mut latest = HashMap::default();
+		latest_versions(scene, 0, &HashMap::default(), &mut latest, &mut Default::default());
 		let (mut stack, mut clips, mut pieces, mut hoists) =
 			(Vec::new(), Vec::new(), Vec::new(), Vec::new());
 		let mut hoisting = Hoisting {

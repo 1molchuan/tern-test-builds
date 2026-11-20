@@ -18,7 +18,7 @@ mod patch_tests;
 
 use std::{hash::Hash, ops::Range, rc::Rc};
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 /// A run of tokens sharing one edit classification, in forward order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -205,11 +205,11 @@ pub fn myers_diff_bounded<T: PartialEq>(old: &[T], new: &[T], max_edit: usize) -
 /// Interns tokens as dense ids under exact equality.
 pub fn intern<T: Eq + Hash + Copy>(old: &[T], new: &[T]) -> (Vec<u32>, Vec<u32>) {
 	/// The id of `token`, assigning the next one on first sight.
-	fn assign<T: Eq + Hash + Copy>(ids: &mut FxHashMap<T, u32>, token: T) -> u32 {
+	fn assign<T: Eq + Hash + Copy>(ids: &mut HashMap<T, u32>, token: T) -> u32 {
 		let next = ids.len() as u32;
 		*ids.entry(token).or_insert(next)
 	}
-	let mut ids = FxHashMap::default();
+	let mut ids = HashMap::default();
 	ids.reserve(old.len() + new.len());
 	let old_ids = old.iter().map(|&token| assign(&mut ids, token)).collect();
 	let new_ids = new.iter().map(|&token| assign(&mut ids, token)).collect();

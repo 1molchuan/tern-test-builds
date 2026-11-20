@@ -5,7 +5,7 @@
 //! `skel:joints` order) after the animation's blend shape weights.
 
 use glam::{DMat3, DMat4, DQuat, DVec3};
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 use super::{
 	compose::Index,
@@ -45,7 +45,7 @@ impl Scene<'_, '_, '_> {
 			return None;
 		}
 		let rest = self.matrices(&skel, "restTransforms");
-		let by_name: FxHashMap<&str, usize> =
+		let by_name: HashMap<&str, usize> =
 			joints.iter().enumerate().map(|(i, j)| (&**j, i)).collect();
 		let parent = |j: usize| -> Option<usize> {
 			joints[j]
@@ -69,7 +69,7 @@ impl Scene<'_, '_, '_> {
 			.next()
 			.map(|t| t.prim)
 			.or_else(|| animation.map(<[Name]>::to_vec));
-		let mut shape_weights: FxHashMap<Box<str>, f32> = FxHashMap::default();
+		let mut shape_weights: HashMap<Box<str>, f32> = HashMap::default();
 		if let Some(anim) = source.and_then(|p| self.stage.prim_at(&p)) {
 			let names = self.tokens(&anim, "joints").unwrap_or_default();
 			let t = self.doubles(&anim, "translations").unwrap_or_default();
@@ -196,12 +196,7 @@ impl Scene<'_, '_, '_> {
 
 	/// Adds the mesh's blend shapes (`skel:blendShapes` with their
 	/// `skel:blendShapeTargets`) at the animation's weights.
-	fn blend_shapes(
-		&mut self,
-		mesh: &Index,
-		points: &mut [f32],
-		weights: &FxHashMap<Box<str>, f32>,
-	) {
+	fn blend_shapes(&mut self, mesh: &Index, points: &mut [f32], weights: &HashMap<Box<str>, f32>) {
 		if weights.is_empty() {
 			return;
 		}

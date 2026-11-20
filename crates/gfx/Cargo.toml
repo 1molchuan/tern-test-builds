@@ -9,11 +9,11 @@ authors.workspace = true
 # `glam` and `usvg` are public dependencies, re-exported from `lib.rs`;
 # tiny-skia and resvg stay private.
 [dependencies]
+stencil-hash.workspace = true
 bytemuck.workspace = true
 glam.workspace = true
 parking_lot.workspace = true
 resvg.workspace = true
-rustc-hash.workspace = true
 smallvec.workspace = true
 stencil-color.workspace = true
 stencil-geom.workspace = true

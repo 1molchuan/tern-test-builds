@@ -107,7 +107,7 @@ mod overview;
 
 use std::{
 	cell::RefCell,
-	hash::{DefaultHasher, Hash, Hasher},
+	hash::{Hash, Hasher},
 	ops::Range,
 	rc::{Rc, Weak},
 	sync::{
@@ -116,8 +116,8 @@ use std::{
 	},
 };
 
-use rustc_hash::FxHashMap;
 use stencil_cache::Lru;
+use stencil_hash::HashMap;
 use stencil_highlight::{Grammar, Job, Spans};
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
@@ -206,7 +206,7 @@ pub fn recall(key: u64) -> Option<Vec<Spans>> {
 
 /// The key a [`Memo`] keeps a highlight of `content` with `grammar` under.
 pub fn memo_key(grammar: &Grammar, content: impl Hash) -> u64 {
-	let mut h = DefaultHasher::new();
+	let mut h = stencil_hash::hasher();
 	grammar.hash(&mut h);
 	content.hash(&mut h);
 	h.finish()
@@ -744,7 +744,7 @@ struct CodeState {
 	/// The lines' numbers.
 	numbering: Numbering,
 	/// Marked lines (by index).
-	marks:     FxHashMap<usize, Mark>,
+	marks:     HashMap<usize, Mark>,
 	/// The folds, sorted and apart.
 	folds:     Vec<Fold>,
 	/// The drawn rows, in order.
@@ -1099,7 +1099,7 @@ impl CodeState {
 		let (text, ranges, wrap) = (&self.text, &self.ranges, self.wrap);
 		let stamp = |item: Item| match item {
 			Item::Line(index) => {
-				let mut h = rustc_hash::FxHasher::default();
+				let mut h = stencil_hash::hasher();
 				drawn(&text[ranges[index].clone()]).hash(&mut h);
 				h.finish()
 			},
@@ -1174,7 +1174,7 @@ impl CodeState {
 		window: Range<usize>,
 	) {
 		let was: Vec<NodeId> = self.rows.iter().map(|row| row.el).collect();
-		let mut old: FxHashMap<u64, Row> = std::mem::take(&mut self.rows)
+		let mut old: HashMap<u64, Row> = std::mem::take(&mut self.rows)
 			.into_iter()
 			.map(|row| (row.key, row))
 			.collect();
@@ -1620,7 +1620,7 @@ fn folds(p: Props<'_>, numbering: &Numbering, n: usize, old: &[Fold]) -> Vec<Fol
 /// a level ([`heat_level`]), a `wash` score that is no number reading as 0;
 /// no tone reads as `accent` unless the mark has a heat or a wash, an
 /// unknown one always does.
-fn marks(p: Props<'_>, numbering: &Numbering) -> FxHashMap<usize, Mark> {
+fn marks(p: Props<'_>, numbering: &Numbering) -> HashMap<usize, Mark> {
 	p.arr("marks")
 		.iter()
 		.filter_map(|v| {

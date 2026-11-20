@@ -5,8 +5,8 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
+use stencil_hash::{HashMap, HashSet};
 use stencil_ui::{EventKind, InlineStyle, NodeId, Tag, Ui};
 
 use crate::view::Tern;
@@ -69,9 +69,9 @@ pub enum Row {
 #[derive(Default)]
 struct State {
 	/// Paths folded or unfolded against the default.
-	flipped: FxHashSet<String>,
+	flipped: HashSet<String>,
 	/// Paths listing more than [`PAGE`] children.
-	limits:  FxHashMap<String, usize>,
+	limits:  HashMap<String, usize>,
 }
 
 impl State {
@@ -271,7 +271,7 @@ mod tests {
 	fn rows(value: &Value, flipped: &[&str]) -> Vec<Row> {
 		let state = State {
 			flipped: flipped.iter().map(|s| (*s).to_owned()).collect(),
-			limits:  FxHashMap::default(),
+			limits:  HashMap::default(),
 		};
 		flatten(value, &|p, d| state.open(p, d), &|p| state.limit(p))
 	}

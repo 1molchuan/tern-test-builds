@@ -111,9 +111,12 @@ impl GpuTimer {
 	/// The stamp of the frame's last render pass (the end; also the start
 	/// when `first` because no earlier pass took it).
 	pub fn last_pass(&self, first: bool) -> Option<gpu::Stamp<'_>> {
-		self
-			.cur
-			.map(|lap| gpu::Stamp { watch: &self.watch, lap: lap as u32, begin: first, end: true })
+		self.cur.map(|lap| gpu::Stamp {
+			watch: &self.watch,
+			lap:   lap as u32,
+			begin: first,
+			end:   true,
+		})
 	}
 
 	/// Ends this frame's lap after submission and collects finished ones.

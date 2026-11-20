@@ -24,8 +24,8 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
+use stencil_hash::HashMap;
 use stencil_thread::{Builder, Qos};
 use windows::Win32::Graphics::DirectWrite::{
 	DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FACE_TYPE_CFF,
@@ -141,7 +141,7 @@ struct Collection {
 	/// The family each [`family_key`] of a localized family name names,
 	/// listed on the first lookup: `fonts`' families, then the typographic
 	/// families of names `fonts` lacks.
-	families:    Option<FxHashMap<String, FamilyAt>>,
+	families:    Option<HashMap<String, FamilyAt>>,
 }
 
 /// Where a family is: its collection and index there.
@@ -159,7 +159,7 @@ impl Collection {
 		let families = self.families.get_or_insert_with(|| {
 			let _span = tracing::debug_span!("font_discovery").entered();
 			let start = Instant::now();
-			let mut families = FxHashMap::default();
+			let mut families = HashMap::default();
 			list_families(&self.fonts, false, &mut families);
 			if let Some(typographic) = &self.typographic {
 				list_families(typographic, true, &mut families);
@@ -250,7 +250,7 @@ pub fn installed_generation() -> u64 {
 fn list_families(
 	fonts: &IDWriteFontCollection,
 	typographic: bool,
-	families: &mut FxHashMap<String, FamilyAt>,
+	families: &mut HashMap<String, FamilyAt>,
 ) {
 	// SAFETY: plain getter on a live collection.
 	let count = unsafe { fonts.GetFontFamilyCount() };
@@ -397,7 +397,7 @@ type FileKey = (usize, Box<[u8]>, u32);
 #[derive(Default)]
 pub struct Installed {
 	/// File and face index → loaded face.
-	loaded: FxHashMap<FileKey, FaceId>,
+	loaded: HashMap<FileKey, FaceId>,
 }
 
 impl Installed {

@@ -76,8 +76,8 @@ mod attrs;
 use std::sync::{Arc, LazyLock};
 
 use glam::{Affine2, Mat4, Vec2, Vec4};
-use rustc_hash::FxHashMap;
 use stencil_color::Rgba;
+use stencil_hash::HashMap;
 
 use self::attrs::Name;
 use super::{convert, emit::Emitter, geometry};
@@ -157,7 +157,7 @@ fn parse_view(n: &Node) -> View {
 
 /// [`parse_view`] of `svg` element `n` (node `node`), parsed again only when
 /// the value of `viewBox` or `preserveAspectRatio` differs from the one kept.
-fn kept_view(kept: &mut FxHashMap<NodeId, CachedPath>, node: NodeId, n: &Node) -> View {
+fn kept_view(kept: &mut HashMap<NodeId, CachedPath>, node: NodeId, n: &Node) -> View {
 	let values = [attrs::value(n, Name::ViewBox), attrs::value(n, Name::PreserveAspectRatio)];
 	let entry = kept.entry(node).or_default();
 	if let Some((last, view)) = &entry.view
@@ -172,7 +172,7 @@ fn kept_view(kept: &mut FxHashMap<NodeId, CachedPath>, node: NodeId, n: &Node) -
 
 /// The `transform` attribute of `n` (node `node`) as a matrix, parsed again
 /// only when its value differs from the one kept; identity when absent.
-fn kept_transform(kept: &mut FxHashMap<NodeId, CachedPath>, node: NodeId, n: &Node) -> Affine2 {
+fn kept_transform(kept: &mut HashMap<NodeId, CachedPath>, node: NodeId, n: &Node) -> Affine2 {
 	let Some(value) = attrs::value(n, Name::Transform) else {
 		return Affine2::IDENTITY;
 	};
@@ -689,7 +689,7 @@ const fn geometry_attrs(tag: Tag) -> &'static [Name] {
 /// its GPU caches) when the segments come out the same. `None` for
 /// non-shapes and degenerate shapes.
 fn kept_outline(
-	kept: &mut FxHashMap<NodeId, CachedPath>,
+	kept: &mut HashMap<NodeId, CachedPath>,
 	scratch: &mut Path,
 	node: NodeId,
 	n: &Node,
@@ -1433,7 +1433,7 @@ mod tests {
 
 	/// The outline kept for shape `node` after a paint at viewport `vp`.
 	fn outlined(
-		kept: &mut FxHashMap<NodeId, CachedPath>,
+		kept: &mut HashMap<NodeId, CachedPath>,
 		scratch: &mut Path,
 		doc: &Document,
 		node: NodeId,
@@ -1448,7 +1448,7 @@ mod tests {
 
 	/// The outline of shape `node` built with nothing kept.
 	fn fresh(doc: &Document, node: NodeId, vp: [f32; 2]) -> Vec<path::Seg> {
-		outlined(&mut FxHashMap::default(), &mut Path::default(), doc, node, vp)
+		outlined(&mut HashMap::default(), &mut Path::default(), doc, node, vp)
 	}
 
 	#[test]
@@ -1476,7 +1476,7 @@ mod tests {
 		let vp = [100.0, 100.0];
 		for (tag, attrs, changes) in cases {
 			let (mut doc, _, node) = document(tag, attrs);
-			let mut kept = FxHashMap::default();
+			let mut kept = HashMap::default();
 			let mut scratch = Path::default();
 			let mut before = outlined(&mut kept, &mut scratch, &doc, node, vp);
 			for &(name, value) in changes {
@@ -1497,7 +1497,7 @@ mod tests {
 	#[test]
 	fn an_outline_follows_the_viewport_and_the_computed_radii() {
 		let (mut doc, _, node) = document(Tag::Rect, &[("width", "50%"), ("height", "10")]);
-		let mut kept = FxHashMap::default();
+		let mut kept = HashMap::default();
 		let mut scratch = Path::default();
 		let narrow = outlined(&mut kept, &mut scratch, &doc, node, [100.0, 100.0]);
 		let wide = outlined(&mut kept, &mut scratch, &doc, node, [200.0, 100.0]);
@@ -1513,8 +1513,8 @@ mod tests {
 	#[test]
 	fn a_changed_view_or_transform_attribute_parses_again() {
 		let (mut doc, svg, node) = document(Tag::G, &[("transform", "translate(4 2)")]);
-		let mut kept = FxHashMap::default();
-		let view = |kept: &mut FxHashMap<NodeId, CachedPath>, doc: &Document| {
+		let mut kept = HashMap::default();
+		let view = |kept: &mut HashMap<NodeId, CachedPath>, doc: &Document| {
 			kept_view(kept, svg, doc.node(svg))
 		};
 		let meet = attrs::Aspect { align: Some([0.5, 0.5]), slice: false };
@@ -1530,7 +1530,7 @@ mod tests {
 		doc.remove_attr(svg, "viewBox");
 		assert_eq!(view(&mut kept, &doc), None);
 
-		let origin = |kept: &mut FxHashMap<NodeId, CachedPath>, doc: &Document| {
+		let origin = |kept: &mut HashMap<NodeId, CachedPath>, doc: &Document| {
 			kept_transform(kept, node, doc.node(node)).transform_point2(Vec2::ZERO)
 		};
 		assert_eq!(origin(&mut kept, &doc), Vec2::new(4.0, 2.0));

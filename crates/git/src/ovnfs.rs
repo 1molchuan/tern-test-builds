@@ -47,8 +47,8 @@ use std::{
 	time::Duration,
 };
 
-use rustc_hash::FxHashSet;
 use serde::{Deserialize, de::DeserializeOwned};
+use stencil_hash::HashSet;
 use stencil_thread::{Builder, Qos};
 
 use crate::{
@@ -521,7 +521,7 @@ fn changes(there: &Repo, paths: &[String]) -> usize {
 fn fetch_missing(repo: &Repo, checkouts: &mut [Worktree]) {
 	let lacking =
 		|checkouts: &[Worktree]| missing(repo, checkouts.iter().filter_map(|c| c.head.as_deref()));
-	let lacks = |absent: &FxHashSet<String>, checkout: &Worktree| {
+	let lacks = |absent: &HashSet<String>, checkout: &Worktree| {
 		checkout
 			.head
 			.as_ref()
@@ -558,10 +558,10 @@ fn fetch_missing(repo: &Repo, checkouts: &mut [Worktree]) {
 
 /// Which of `oids` name no object of `repo` (all of them when git cannot
 /// say).
-fn missing<'a>(repo: &Repo, oids: impl Iterator<Item = &'a str>) -> FxHashSet<String> {
-	let oids: FxHashSet<&str> = oids.collect();
+fn missing<'a>(repo: &Repo, oids: impl Iterator<Item = &'a str>) -> HashSet<String> {
+	let oids: HashSet<&str> = oids.collect();
 	if oids.is_empty() {
-		return FxHashSet::default();
+		return HashSet::default();
 	}
 	let mut input = String::new();
 	for oid in &oids {

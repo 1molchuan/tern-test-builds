@@ -18,12 +18,12 @@ gfx = ["dep:stencil-gfx"]
 svg = ["dep:fontdb"]
 
 [dependencies]
+stencil-hash.workspace = true
 fontdb = { workspace = true, optional = true }
 harfrust.workspace = true
 # Process-wide caches: face bytes shared by font systems, DirectWrite's
 # registered faces.
 parking_lot.workspace = true
-rustc-hash.workspace = true
 skrifa.workspace = true
 smallvec.workspace = true
 stencil-color.workspace = true

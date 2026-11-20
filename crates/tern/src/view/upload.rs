@@ -19,9 +19,9 @@ use std::{
 };
 
 use flume::{Receiver, Sender};
+use stencil_hash::StableHasher;
 use stencil_kit::ToastLevel;
 use stencil_ui::NodeId;
-use xxhash_rust::xxh3::Xxh3;
 
 use super::Tern;
 use crate::{
@@ -321,7 +321,7 @@ fn cache_dir(hash: u64) -> String {
 /// The xxh3 of the file at `path`'s bytes, read in pieces.
 fn hash_file(path: &Path) -> io::Result<u64> {
 	let mut file = fs::File::open(path)?;
-	let mut hasher = Xxh3::new();
+	let mut hasher = StableHasher::new();
 	let mut buf = vec![0; 1 << 16];
 	loop {
 		match file.read(&mut buf) {
@@ -351,7 +351,6 @@ pub(super) fn remote_path(root: &str, rel: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-	use xxhash_rust::xxh3::xxh3_64;
 
 	use super::*;
 
@@ -365,7 +364,7 @@ mod tests {
 		fs::write(&b, &bytes).unwrap();
 		fs::write(&c, b"other").unwrap();
 		let hash = |p: &Path| hash_file(p).expect("the file reads");
-		assert_eq!(hash(&a), xxh3_64(&bytes));
+		assert_eq!(hash(&a), stencil_hash::stable_hash(&bytes));
 		assert_eq!(cache_dir(hash(&a)), cache_dir(hash(&b)));
 		assert_ne!(cache_dir(hash(&a)), cache_dir(hash(&c)));
 		// The daemon prunes the folders directly in `ATTACHMENTS`.

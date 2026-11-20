@@ -24,7 +24,7 @@
 
 use std::fmt::Write as _;
 
-use rustc_hash::FxHashSet;
+use stencil_hash::HashSet;
 use stencil_term::{
 	Document, Kind, Node,
 	surface::part::{self, Chat},
@@ -109,7 +109,7 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node, region: NodeId, rescan: b
 	} else {
 		Vec::new()
 	};
-	let keep: FxHashSet<&str> = runs.iter().map(|r| r.ids[0].as_str()).collect();
+	let keep: HashSet<&str> = runs.iter().map(|r| r.ids[0].as_str()).collect();
 	let ui = &mut *cx.ui;
 	cx.st.folds.retain(|key, head| {
 		let kept = keep.contains(key.as_str());
@@ -120,7 +120,7 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node, region: NodeId, rescan: b
 	});
 	// Blocks outside every run lose the marks (toggling, not remove + add,
 	// so a mark that stays never restarts its arrival).
-	let work: FxHashSet<&str> = runs
+	let work: HashSet<&str> = runs
 		.iter()
 		.flat_map(|r| r.ids.iter().map(String::as_str))
 		.collect();

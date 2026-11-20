@@ -602,8 +602,8 @@ impl Inherited {
 /// independently; changing the coat clears only the spots.
 #[derive(Default)]
 struct GeometryCache {
-	spots: HashMap<usize, SpotPaths>,
-	paper: HashMap<usize, VecDeque<(u64, Option<gfx::Path>)>>,
+	spots:       HashMap<usize, SpotPaths>,
+	paper:       HashMap<usize, VecDeque<(u64, Option<gfx::Path>)>>,
 	#[cfg(test)]
 	spot_builds: usize,
 }
@@ -658,7 +658,10 @@ impl GeometryCache {
 			// Fixed clips are already retained by the immutable pose.
 			return clip.path(progress);
 		};
-		let known = self.paper.entry(std::ptr::from_ref(clip).addr()).or_default();
+		let known = self
+			.paper
+			.entry(std::ptr::from_ref(clip).addr())
+			.or_default();
 		if let Some((_, path)) = known.iter().find(|(key, _)| *key == height) {
 			return path.clone();
 		}
@@ -876,7 +879,12 @@ impl Recorder<'_> {
 		}
 		let key = std::ptr::from_ref(node).addr();
 		let tint = self.colors.pattern_tint;
-		if !self.paths.spots.get_mut(&key).is_some_and(|p| p.update_tint(tint)) {
+		if !self
+			.paths
+			.spots
+			.get_mut(&key)
+			.is_some_and(|p| p.update_tint(tint))
+		{
 			let mirror_x_cells = node.number("data-patch-mirror-x") as i32;
 			let is_stretch_body = stretch_end && element == "body";
 			let mapping = if is_stretch_body {
@@ -886,12 +894,8 @@ impl Recorder<'_> {
 			};
 			let stamp_missing = matches!(self.pose.name.as_str(), "jump-ing" | "jump-start")
 				&& matches!(element, "leg-fl" | "leg-fr");
-			let target = SpotTarget {
-				mapping,
-				is_stretch_body,
-				stamp_missing,
-				frame: node.patch_frame(),
-			};
+			let target =
+				SpotTarget { mapping, is_stretch_body, stamp_missing, frame: node.patch_frame() };
 			let mut cached = self.paths.spots.remove(&key).unwrap_or_default();
 			cached.tint = tint;
 			cached.runs.clear();
@@ -906,7 +910,11 @@ impl Recorder<'_> {
 			};
 			for (at, spot) in spots.iter().enumerate() {
 				let raw = hex_color(&spot.color);
-				if cached.palette.last().is_none_or(|&(_, before)| before != raw) {
+				if cached
+					.palette
+					.last()
+					.is_none_or(|&(_, before)| before != raw)
+				{
 					cached.palette.push((at, raw));
 				}
 				let color = Tint::apply(tint, raw);
@@ -931,7 +939,9 @@ impl Recorder<'_> {
 		let transform = affine(ctm);
 		for run in &self.paths.spots[&key].runs {
 			if let Some(path) = &run.path {
-				self.scene.fill_path(path, FillRule::NonZero, transform, &solid(run.color));
+				self
+					.scene
+					.fill_path(path, FillRule::NonZero, transform, &solid(run.color));
 			}
 		}
 	}

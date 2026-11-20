@@ -7,8 +7,8 @@
 
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-use rustc_hash::FxHashMap;
 use stencil_color::{Rgb8, Rgba8};
+use stencil_hash::HashMap;
 use stencil_ui::{
 	Handle, NodeId, PaintCx, Painted, Tag, Ui,
 	css::{Property, Value},
@@ -216,7 +216,7 @@ type TreeKey = (AnyIcon, u32, bool, Option<Rgba8>);
 
 /// Parsed drawings by key; independent of rendered size. `None` caches a
 /// parse failure.
-type TreeCache = FxHashMap<TreeKey, Option<Rc<ParsedIcon>>>;
+type TreeCache = HashMap<TreeKey, Option<Rc<ParsedIcon>>>;
 
 /// Mixed icons parsed in this many colors at most; a color past them starts
 /// the cache over (a `color` transition must not grow it without bound).
@@ -224,9 +224,9 @@ const MIXED_COLORS: usize = 64;
 
 thread_local! {
 	/// Parsed trees of every icon but the mixed ones.
-	static TREES: RefCell<TreeCache> = RefCell::new(FxHashMap::default());
+	static TREES: RefCell<TreeCache> = RefCell::new(HashMap::default());
 	/// Parsed trees of mixed icons, one per current color.
-	static MIXED: RefCell<TreeCache> = RefCell::new(FxHashMap::default());
+	static MIXED: RefCell<TreeCache> = RefCell::new(HashMap::default());
 }
 
 /// The parsed tree for `icon` at `stroke_width`, a mixed icon's

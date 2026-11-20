@@ -12,7 +12,7 @@ use std::{
 
 use ash::{ext, khr, vk};
 use parking_lot::Mutex;
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 use super::{
 	Vulkan,
@@ -189,9 +189,9 @@ pub struct Core {
 	/// Keeps the pipeline cache between launches.
 	pub cache:           Saver,
 	/// Set layouts by their entries.
-	pub set_layouts:     Mutex<FxHashMap<Box<[Entry]>, Arc<SetLayout>>>,
+	pub set_layouts:     Mutex<HashMap<Box<[Entry]>, Arc<SetLayout>>>,
 	/// Render passes by what they do, with their render area granularity.
-	pub render_passes:   Mutex<FxHashMap<PassKey, RenderPass>>,
+	pub render_passes:   Mutex<HashMap<PassKey, RenderPass>>,
 	/// Where faults are raised.
 	pub faults:          Arc<Faults>,
 	descriptors:         Mutex<DescriptorPools>,

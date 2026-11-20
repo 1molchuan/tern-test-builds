@@ -15,8 +15,8 @@
 //! recomputed, keeping their hard edges.
 
 use glam::DVec3;
-use rustc_hash::FxHashMap;
 use stencil_color::Rgba8;
+use stencil_hash::HashMap;
 
 use super::tree::Node;
 use crate::{
@@ -395,7 +395,7 @@ pub fn mesh(node: Node, shapes: &[Shape], uv1: Option<&[u8]>, tri: &mut Triangul
 	let with_tangents = authored.is_some() && tangents.is_some();
 
 	let mut groups = Groups::default();
-	let mut lookup: FxHashMap<Key, u32> = FxHashMap::default();
+	let mut lookup: HashMap<Key, u32> = HashMap::default();
 	let m = &mut piece.mesh;
 	let points = &mut piece.points;
 	let mut out_uvs = uv0.map(|_| Vec::new());
@@ -608,7 +608,7 @@ fn corner_edges(polygons: &Polygons, edges: Option<&[i32]>) -> Vec<u32> {
 		let (a, b) = (polygons.cp[c], polygons.cp[polygons.next(c)]);
 		(a.min(b), a.max(b))
 	};
-	let mut map: FxHashMap<(u32, u32), u32> = FxHashMap::default();
+	let mut map: HashMap<(u32, u32), u32> = HashMap::default();
 	for (e, &c) in edges.unwrap_or_default().iter().enumerate() {
 		if let Ok(c) = usize::try_from(c)
 			&& c < polygons.cp.len()
@@ -698,7 +698,7 @@ fn computed_normals(
 	}
 	let classes: Vec<u32> = match stale {
 		Some(stale) => {
-			let mut ids: FxHashMap<(u32, [u32; 3]), u32> = FxHashMap::default();
+			let mut ids: HashMap<(u32, [u32; 3]), u32> = HashMap::default();
 			(0..corners)
 				.map(|c| {
 					let n = stale
@@ -753,7 +753,7 @@ fn edge_classes(polygons: &Polygons, smooth: impl Fn(usize) -> bool) -> Vec<u32>
 		}
 		x
 	}
-	let mut first: FxHashMap<(u32, u32), usize> = FxHashMap::default();
+	let mut first: HashMap<(u32, u32), usize> = HashMap::default();
 	for c in 0..n {
 		let d = polygons.next(c);
 		let (a, b) = (polygons.cp[c], polygons.cp[d]);

@@ -8,7 +8,7 @@ use accesskit::{
 	TreeUpdate,
 };
 use accesskit_consumer::{NodeRef, Tree, TreeChangeHandler};
-use rustc_hash::FxHashSet;
+use stencil_hash::HashSet;
 
 use super::{Pending, WINDOW, node_id};
 use crate::{
@@ -92,7 +92,7 @@ impl TreeChangeHandler for Quiet {
 struct Platform {
 	tree: Tree,
 	/// Every id an update carried.
-	sent: FxHashSet<accesskit::NodeId>,
+	sent: HashSet<accesskit::NodeId>,
 }
 
 impl Platform {

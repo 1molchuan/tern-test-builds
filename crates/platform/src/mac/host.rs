@@ -130,7 +130,8 @@ impl Host {
 	}
 
 	/// The `CAMetalLayer*` backing the view, for
-	/// `stencil_gfx::Surface::from_metal_layer`. Valid for the life of the process.
+	/// `stencil_gfx::Surface::from_metal_layer`. Valid for the life of the
+	/// process.
 	pub fn metal_layer(&self) -> NonNull<c_void> {
 		NonNull::from(&*self.layer).cast()
 	}
@@ -146,9 +147,9 @@ impl Host {
 	/// Whether any of the window shows on screen: false while other windows
 	/// cover it, it is minimized, on another Space, or the app is hidden.
 	/// Frames may still run then, but the layer hands out no drawable for
-	/// them (the renderer reads the same state), so nothing they paint shows. True
-	/// too while a window that shows once attached attaches: its first frame
-	/// presents ahead of the window (a layer that never presented has a
+	/// them (the renderer reads the same state), so nothing they paint shows.
+	/// True too while a window that shows once attached attaches: its first
+	/// frame presents ahead of the window (a layer that never presented has a
 	/// drawable free), so the window comes up with it.
 	pub fn visible(&self) -> bool {
 		self.view.opening()

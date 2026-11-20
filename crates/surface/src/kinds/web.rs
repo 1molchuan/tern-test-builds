@@ -55,8 +55,8 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
+use stencil_hash::{HashMap, HashSet};
 use stencil_kit::browser::Page;
 use stencil_markdown::{Length, LengthUnit};
 use stencil_term::Node;
@@ -198,13 +198,13 @@ struct Parked {
 #[derive(Default)]
 pub struct Webs {
 	/// The drawn `web` nodes' ids.
-	mounted: FxHashSet<String>,
+	mounted: HashSet<String>,
 	/// The ids of the ones with a web view.
 	live:    Vec<String>,
 	/// The one whose page has the keyboard.
 	focused: Option<String>,
 	/// Pages whose element went, by node id ([`Parked`]).
-	parked:  FxHashMap<String, Parked>,
+	parked:  HashMap<String, Parked>,
 	/// Nodes in view while the pane is not shown: they start once it is.
 	waiting: Vec<String>,
 	/// The elements marked as native holes over the live pages.
@@ -679,7 +679,7 @@ fn floating<A: 'static>(ui: &Ui<A>, regions: [NodeId; 3]) -> impl Iterator<Item 
 }
 
 /// Node `id`'s `web` state among `nodes`.
-fn web_of<'a>(nodes: &'a mut FxHashMap<String, Mounted>, id: &str) -> Option<&'a mut Web> {
+fn web_of<'a>(nodes: &'a mut HashMap<String, Mounted>, id: &str) -> Option<&'a mut Web> {
 	nodes.get_mut(id)?.state.as_mut()?.downcast_mut()
 }
 

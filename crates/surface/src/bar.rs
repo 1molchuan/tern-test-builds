@@ -141,9 +141,16 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let extras = child(doc, bar, "extras");
 	if cx.st.bar.merged.is_none()
 		&& extras.is_none_or(|n| n.kind() == Kind::Status)
-		&& steps.iter().flatten().all(|&item| !cx.ui.has_class(item, "sf-cut"))
+		&& steps
+			.iter()
+			.flatten()
+			.all(|&item| !cx.ui.has_class(item, "sf-cut"))
 		&& place.is_none_or(|place| {
-			cx.ui.node(place).style().computed.is(Property::MaxWidth, Keyword::None)
+			cx.ui
+				.node(place)
+				.style()
+				.computed
+				.is(Property::MaxWidth, Keyword::None)
 		})
 		&& fits_whole(cx.ui, el)
 	{
@@ -264,9 +271,11 @@ fn shows_whole<A: 'static>(ui: &Ui<A>, el: NodeId, drop: Atom) -> bool {
 	let left = l.border[3] + l.padding[3];
 	let right = l.width - l.border[1] - l.padding[1];
 	l.scroll_width <= l.width - l.border[3] - l.border[1] + SLACK
-		&& l.inline.iter().chain(&l.anonymous).all(|inline| {
-			inline.origin[0] + inline.paragraph.max_content <= right + SLACK
-		})
+		&& l
+			.inline
+			.iter()
+			.chain(&l.anonymous)
+			.all(|inline| inline.origin[0] + inline.paragraph.max_content <= right + SLACK)
 		&& ui.children(el).iter().all(|&child| {
 			let n = ui.node(child);
 			if n.classes.contains(&drop) {

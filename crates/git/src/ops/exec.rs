@@ -3,6 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+use stencil_hash::HashSet;
+
 use super::{Gitflow, Op, Outcome};
 use crate::{
 	GitConfig, GitError, Repo, base_command,
@@ -396,8 +398,7 @@ fn discard(repo: &Repo, paths: &[String]) -> Result<Outcome, GitError> {
 		return Ok(toast("Nothing to discard"));
 	}
 	let listed = git(repo, &with_paths(&["ls-files", "-z"], paths))?;
-	let indexed: rustc_hash::FxHashSet<&str> =
-		listed.split('\0').filter(|p| !p.is_empty()).collect();
+	let indexed: HashSet<&str> = listed.split('\0').filter(|p| !p.is_empty()).collect();
 	let (tracked, untracked): (Vec<String>, Vec<String>) = paths
 		.iter()
 		.cloned()

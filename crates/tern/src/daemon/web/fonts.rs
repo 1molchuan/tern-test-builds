@@ -26,9 +26,9 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use rustc_hash::FxHashMap;
 use sha2::{Digest as _, Sha256};
 use stencil_encoding::hex;
+use stencil_hash::HashMap;
 use stencil_ui::text::{FaceData, FaceId, FontSystem, TextStyle};
 
 use super::{Body, Head, Response, Server, log, origin_allowed, respond, send};
@@ -69,13 +69,13 @@ struct Inner {
 	text:  FontSystem,
 	/// Per family list looked up in, per character: the face drawing it, or
 	/// none.
-	chars: FxHashMap<String, FxHashMap<char, Option<Served>>>,
+	chars: HashMap<String, HashMap<char, Option<Served>>>,
 	/// Per face of `text`: its file, read and digested once for every
 	/// character it draws (an installed face may have to be rebuilt into a
 	/// whole font file to carry its outlines).
-	faces: FxHashMap<FaceId, Option<Served>>,
+	faces: HashMap<FaceId, Option<Served>>,
 	/// The files served, by id.
-	files: FxHashMap<Arc<str>, FaceData>,
+	files: HashMap<Arc<str>, FaceData>,
 }
 
 impl Inner {
@@ -91,9 +91,9 @@ impl Inner {
 		stencil_termview::add_symbols(&mut text);
 		Some(Self {
 			text,
-			chars: FxHashMap::default(),
-			faces: FxHashMap::default(),
-			files: FxHashMap::default(),
+			chars: HashMap::default(),
+			faces: HashMap::default(),
+			files: HashMap::default(),
 		})
 	}
 

@@ -97,12 +97,12 @@ mod plugin;
 pub mod retention;
 #[cfg(feature = "capture")]
 pub mod screenshot;
+mod scroll_glide;
 pub mod snapshot;
 mod state;
 pub mod style;
 mod tree;
 mod visibility;
-mod scroll_glide;
 mod wheel_scroll;
 
 pub use atom::Atom;
@@ -147,6 +147,7 @@ pub use painted::Painted;
 pub use painter_animation::PainterTimeline;
 pub use plugin::Plugin;
 pub use retention::Retention;
+pub use scroll_glide::ScrollGlide;
 pub use stencil_color as color;
 pub use stencil_css as css;
 pub use stencil_css::{FilterFnId, ImageFnId, PaintSourceId};
@@ -168,7 +169,6 @@ pub use style::{
 pub use tree::{
 	AttrValue, Dirty, Document, ElementState, ImageKey, Node, NodeId, NodeKind, Nodes, Tag, Ui,
 };
-pub use scroll_glide::ScrollGlide;
 pub use wheel_scroll::WheelScroll;
 
 /// What `ui!`'s expansion reaches through `$crate`; not public API.

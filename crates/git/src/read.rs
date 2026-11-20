@@ -39,7 +39,7 @@ use std::{
 	path::{Component, Path, PathBuf},
 };
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use stencil_hash::{Fnv64, HashMap, HashSet, StableHasher, stable_hash};
 
 use crate::{
 	GitError, Repo, graph,
@@ -506,31 +506,6 @@ pub fn head_message(repo: &Repo) -> Result<(String, String), GitError> {
 	Ok(split_message(&out))
 }
 
-/// FNV-1a: a hash that is stable across processes and releases (ref
-/// signatures, cache file names).
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Fnv(u64);
-
-impl Fnv {
-	/// The offset basis.
-	pub(crate) const fn new() -> Self {
-		Self(0xcbf2_9ce4_8422_2325)
-	}
-
-	/// Mixes in `bytes`.
-	pub(crate) fn write(&mut self, bytes: &[u8]) {
-		for &byte in bytes {
-			self.0 ^= u64::from(byte);
-			self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
-		}
-	}
-
-	/// The digest so far.
-	pub(crate) const fn finish(self) -> u64 {
-		self.0
-	}
-}
-
 /// The per-worktree and the shared git directory.
 struct Dirs {
 	/// `HEAD`, `MERGE_HEAD`, `rebase-merge/`, … live here.
@@ -661,7 +636,7 @@ fn signature<'a>(
 	head: &HeadRef,
 	common: &Path,
 ) -> u64 {
-	let mut hash = Fnv::new();
+	let mut hash = Fnv64::new();
 	for (name, oid) in refs {
 		hash.write(name.as_bytes());
 		hash.write(&[0]);
@@ -1005,7 +980,7 @@ fn name_worktrees(entries: &mut [WorktreeEntry]) {
 	let mut depth = vec![1; parts.len()];
 	loop {
 		let names: Vec<String> = parts.iter().zip(&depth).map(|(p, &d)| name(p, d)).collect();
-		let mut uses: FxHashMap<&str, usize> = FxHashMap::default();
+		let mut uses: HashMap<&str, usize> = HashMap::default();
 		for n in &names {
 			*uses.entry(n).or_default() += 1;
 		}
@@ -1098,7 +1073,7 @@ fn tips<'a>(
 	tags: &'a [Tag],
 	worktrees: &'a [Worktree],
 ) -> Vec<&'a str> {
-	let mut seen = FxHashSet::default();
+	let mut seen = HashSet::default();
 	head
 		.oid()
 		.into_iter()
@@ -1165,7 +1140,7 @@ fn unpushed(
 	tips: &[&str],
 	checkouts: &ovnfs::Remotes,
 	walk: bool,
-) -> Result<Option<FxHashSet<String>>, GitError> {
+) -> Result<Option<HashSet<String>>, GitError> {
 	if !walk {
 		return Ok(None);
 	}
@@ -1185,7 +1160,7 @@ fn unpushed(
 }
 
 /// Sets [`Commit::local`]: in `unpushed`, or everywhere when it is `None`.
-fn mark_local(commits: &mut [Commit], unpushed: Option<&FxHashSet<String>>) {
+fn mark_local(commits: &mut [Commit], unpushed: Option<&HashSet<String>>) {
 	for commit in commits {
 		commit.local = unpushed.is_none_or(|set| set.contains(&commit.id));
 	}
@@ -1201,7 +1176,7 @@ fn label(
 	tags: &[Tag],
 	worktrees: &[Worktree],
 ) {
-	let mut at: FxHashMap<&str, Vec<RefLabel>> = FxHashMap::default();
+	let mut at: HashMap<&str, Vec<RefLabel>> = HashMap::default();
 	let new = |kind, name: &str, local, head| RefLabel {
 		kind,
 		name: name.to_owned(),
@@ -1268,7 +1243,7 @@ fn working(repo: &Repo) -> Result<Working, GitError> {
 	let mut working =
 		parse_status(&String::from_utf8_lossy(&out), |path| worktree_stat(&repo.abs(path)));
 	if !working.files.is_empty() {
-		let stats = |cached: bool| -> FxHashMap<String, (u32, u32)> {
+		let stats = |cached: bool| -> HashMap<String, (u32, u32)> {
 			let files: Vec<String> = working
 				.files
 				.iter()
@@ -1279,7 +1254,7 @@ fn working(repo: &Repo) -> Result<Working, GitError> {
 				.flat_map(|f| std::iter::once(f.path.clone()).chain(f.old_path.clone()))
 				.collect();
 			if files.is_empty() {
-				return FxHashMap::default();
+				return HashMap::default();
 			}
 			let mut args =
 				vec!["--literal-pathspecs", "diff", "--numstat", "-z", "-M", "--no-ext-diff"];
@@ -1309,8 +1284,8 @@ fn working(repo: &Repo) -> Result<Working, GitError> {
 
 /// Parses `diff --numstat -z` into `path → (added, removed)`, keyed by the
 /// new path of a rename; binary files are left out.
-fn parse_numstat(out: &str) -> FxHashMap<String, (u32, u32)> {
-	let mut stats = FxHashMap::default();
+fn parse_numstat(out: &str) -> HashMap<String, (u32, u32)> {
+	let mut stats = HashMap::default();
 	let mut tokens = out.split('\0');
 	while let Some(token) = tokens.next() {
 		let mut parts = token.splitn(3, '\t');
@@ -1346,7 +1321,7 @@ fn worktree_stat(path: &Path) -> Option<(u64, u128)> {
 /// [`WorkingFile::unstaged_stamp`]): `parts` (status fields) and the
 /// worktree file's `stat`, hashed. Stable across runs: reviews keep it.
 fn stamp(parts: &[&str], stat: Option<(u64, u128)>) -> u64 {
-	let mut h = xxhash_rust::xxh3::Xxh3::new();
+	let mut h = StableHasher::new();
 	for part in parts {
 		h.update(part.as_bytes());
 		h.update(b"\0");
@@ -1516,11 +1491,11 @@ fn changes(repo: &Repo, base: &str, target: &str) -> Result<Vec<FileChange>, Git
 /// path`, or an empty path then old and new for renames).
 fn parse_changes(out: &str) -> Vec<FileChange> {
 	let mut files: Vec<FileChange> = Vec::new();
-	let mut index: FxHashMap<String, usize> = FxHashMap::default();
+	let mut index: HashMap<String, usize> = HashMap::default();
 	let mut tokens = out.split('\0');
 	while let Some(token) = tokens.next() {
 		if let Some(raw) = token.strip_prefix(':') {
-			let stamp = xxhash_rust::xxh3::xxh3_64(raw.as_bytes());
+			let stamp = stable_hash(raw.as_bytes());
 			let status = raw.rsplit(' ').next().unwrap_or_default();
 			let change = match status.as_bytes().first() {
 				Some(b'A') => Change::Added,

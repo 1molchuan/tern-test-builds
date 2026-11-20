@@ -29,7 +29,9 @@
 //! The harness plays scenarios under a phone's viewport and reports these
 //! per shot (`<app> audit`).
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::HashSet;
+
+use stencil_hash::HashMap;
 
 use super::audit::interactive;
 use crate::{
@@ -184,7 +186,7 @@ pub fn audit(doc: &mut Document) -> Report {
 /// the opaque ones (a fill or frosted glass that hides what lies under it).
 struct Paint {
 	/// Each box's place in the paint order, bottom to top.
-	index:  FxHashMap<NodeId, usize>,
+	index:  HashMap<NodeId, usize>,
 	/// The opaque boxes on screen: place, element and border box.
 	opaque: Vec<(usize, NodeId, Rect)>,
 }
@@ -193,8 +195,7 @@ impl Paint {
 	/// Reads `doc`'s paint order.
 	fn new(doc: &Document, screen: Rect) -> Self {
 		let order = paint::paint_order(doc);
-		let index: FxHashMap<NodeId, usize> =
-			order.iter().enumerate().map(|(i, &n)| (n, i)).collect();
+		let index: HashMap<NodeId, usize> = order.iter().enumerate().map(|(i, &n)| (n, i)).collect();
 		let opaque = order
 			.iter()
 			.enumerate()
@@ -266,8 +267,8 @@ fn targets(doc: &Document, elements: &[NodeId], screen: Rect) -> Vec<NodeId> {
 		.filter(|(_, node)| interactive(node.role()))
 		.filter_map(|(id, _)| super::element(doc, *id))
 		.collect();
-	let mut seen: FxHashSet<NodeId> = out.iter().copied().collect();
-	let holders: FxHashSet<NodeId> = out.iter().flat_map(|&t| doc.ancestors(t)).collect();
+	let mut seen: HashSet<NodeId> = out.iter().copied().collect();
+	let holders: HashSet<NodeId> = out.iter().flat_map(|&t| doc.ancestors(t)).collect();
 	let surface = screen.w * screen.h * SURFACE;
 	for &node in elements {
 		let listeners = doc.a11y.listeners(node);
@@ -480,7 +481,7 @@ struct Lattice {
 	/// On the control.
 	own:    usize,
 	/// On each other element, where the control shows.
-	others: FxHashMap<NodeId, usize>,
+	others: HashMap<NodeId, usize>,
 }
 
 /// Hit-tests a [`GRID`]×[`GRID`] lattice over `part` of control `node`:
@@ -497,7 +498,7 @@ fn sample(
 	screen: Rect,
 ) -> Option<Lattice> {
 	let place = paint.place(doc, node).unwrap_or(0);
-	let mut lattice = Lattice { own: 0, others: FxHashMap::default() };
+	let mut lattice = Lattice { own: 0, others: HashMap::default() };
 	let mut veiled = 0;
 	for i in 0..GRID {
 		for j in 0..GRID {
@@ -656,7 +657,7 @@ fn overlaps(doc: &Document, paint: &Paint, texts: &[Text], report: &mut Report) 
 
 /// Finds keycaps that show and resize handles a tap reaches.
 fn pointer_leftovers(doc: &Document, elements: &[NodeId], screen: Rect, report: &mut Report) {
-	let mut keycaps: FxHashSet<NodeId> = FxHashSet::default();
+	let mut keycaps: HashSet<NodeId> = HashSet::default();
 	for &node in elements {
 		let n = doc.node(node);
 		let rect = doc.rect_now(node);

@@ -20,7 +20,6 @@
 
 use std::hash::{Hash, Hasher};
 
-use rustc_hash::FxHasher;
 use stencil_ui::{
 	Event, InlineStyle, NodeId, PointerButton, Ui,
 	css::{Property as P, TransformFn},
@@ -385,7 +384,7 @@ fn draw_hidden(app: &mut Tern, pane: u64) {
 /// What a pane's terminal shows, as a number that changes with it: its
 /// screen, scroll and surfaces.
 fn stamp(term: &stencil_term::Terminal) -> u64 {
-	let mut hash = FxHasher::default();
+	let mut hash = stencil_hash::hasher();
 	let screen = term.screen();
 	screen.version().hash(&mut hash);
 	screen.graphics_generation().hash(&mut hash);

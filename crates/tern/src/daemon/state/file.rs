@@ -26,7 +26,7 @@ use std::{
 
 use bytes::Bytes;
 use prost::Message as _;
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 use xxhash_rust::xxh3::{xxh3_64, xxh3_128};
 
 use crate::{
@@ -92,7 +92,7 @@ struct Open {
 	/// Its length.
 	len:    u64,
 	/// The chunks its last record uses, by their bytes' hash.
-	chunks: FxHashMap<u128, pb::Chunk>,
+	chunks: HashMap<u128, pb::Chunk>,
 	/// Their bytes.
 	live:   u64,
 	/// The last record's checksum.
@@ -104,7 +104,7 @@ impl Open {
 	/// written.
 	fn create(path: &Path, state: &State) -> io::Result<(Self, usize)> {
 		let mut out = MAGIC.to_vec();
-		let laid = lay_out(state, 0, &FxHashMap::default(), &mut out);
+		let laid = lay_out(state, 0, &HashMap::default(), &mut out);
 		super::write(path, &out)?;
 		let file = OpenOptions::new().append(true).open(path)?;
 		let open =
@@ -139,7 +139,7 @@ impl Open {
 /// What [`lay_out`] laid out.
 struct Laid {
 	/// The chunks the record uses, by their bytes' hash.
-	chunks: FxHashMap<u128, pb::Chunk>,
+	chunks: HashMap<u128, pb::Chunk>,
 	/// Their bytes.
 	live:   u64,
 	/// Bytes of chunks new to the file.
@@ -150,14 +150,9 @@ struct Laid {
 
 /// Appends `state`'s chunks that `known` (those in the file already) lacks
 /// to `out`, which goes at `base` in the file, then its record and trailer.
-fn lay_out(
-	state: &State,
-	base: u64,
-	known: &FxHashMap<u128, pb::Chunk>,
-	out: &mut Vec<u8>,
-) -> Laid {
+fn lay_out(state: &State, base: u64, known: &HashMap<u128, pb::Chunk>, out: &mut Vec<u8>) -> Laid {
 	let start = out.len();
-	let mut chunks = FxHashMap::default();
+	let mut chunks = HashMap::default();
 	let mut put = |bytes: &[u8]| {
 		let key = xxh3_128(bytes);
 		*chunks.entry(key).or_insert_with(|| {

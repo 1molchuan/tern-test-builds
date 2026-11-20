@@ -10,8 +10,9 @@ use stencil_layout::{
 };
 
 use super::{
-	AnonKey, InlineLayout, computed, same_line_geometry,
+	AnonKey, InlineLayout, computed,
 	convert::{BORDER, MARGIN, PADDING, edges},
+	same_line_geometry,
 	tree::{Kind, Ref, Tree, decode, is_float, request, tid},
 };
 use crate::{
@@ -348,7 +349,11 @@ impl AnonBox {
 		if before.min_content != paragraph.min_content
 			|| before.max_content != paragraph.max_content
 			|| !same_line_geometry(before, &paragraph)
-			|| !old.segments.iter().copied().eq(line_segments(&paragraph, 0))
+			|| !old
+				.segments
+				.iter()
+				.copied()
+				.eq(line_segments(&paragraph, 0))
 		{
 			self.results.push((None, paragraph));
 			return None;

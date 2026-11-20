@@ -34,8 +34,8 @@ use objc2_core_text::{
 	kCTFontManagerRegisteredFontsChangedNotification, kCTFontSymbolicTrait, kCTFontTraitsAttribute,
 	kCTFontVariationAttribute, kCTFontWeightTrait,
 };
-use rustc_hash::{FxHashMap, FxHasher};
 use smallvec::SmallVec;
+use stencil_hash::HashMap;
 
 pub use self::raster::{glyph_mask, rasterize};
 use super::shared::SharedFaces;
@@ -213,8 +213,8 @@ struct Member {
 thread_local! {
 	/// The faces of installed families by [`family_key`], as of an
 	/// [`installed_generation`]: listing them makes a font of each.
-	static MEMBERS: RefCell<FxHashMap<String, (u64, Vec<Member>)>> =
-		RefCell::new(FxHashMap::default());
+	static MEMBERS: RefCell<HashMap<String, (u64, Vec<Member>)>> =
+		RefCell::new(HashMap::default());
 }
 
 /// The descriptor of the face CSS font matching (CSS Fonts 4 §5.2: width
@@ -410,7 +410,7 @@ pub fn register_font_folder(dir: &Path) -> usize {
 /// The installed families by [`family_key`], spelled as CoreText lists them,
 /// as of an [`installed_generation`]: listing them is a round trip to the
 /// font server, which [`prefetch_families`] takes off the main thread.
-static FAMILIES: parking_lot::Mutex<Option<(u64, FxHashMap<String, String>)>> =
+static FAMILIES: parking_lot::Mutex<Option<(u64, HashMap<String, String>)>> =
 	parking_lot::Mutex::new(None);
 
 /// Lists the installed families now (on the caller's thread), so the first
@@ -420,7 +420,7 @@ pub fn prefetch_families() {
 }
 
 /// [`FAMILIES`], listed again when fonts were installed since.
-fn families_now() -> parking_lot::MutexGuard<'static, Option<(u64, FxHashMap<String, String>)>> {
+fn families_now() -> parking_lot::MutexGuard<'static, Option<(u64, HashMap<String, String>)>> {
 	let generation = installed_generation();
 	let mut families = FAMILIES.lock();
 	if families.as_ref().is_none_or(|(at, _)| *at != generation) {
@@ -439,7 +439,7 @@ fn installed_family(key: &str) -> Option<String> {
 
 /// The installed families by [`family_key`] (the first spelling CoreText
 /// lists for a key).
-fn list_families() -> FxHashMap<String, String> {
+fn list_families() -> HashMap<String, String> {
 	let _span = tracing::debug_span!("font_discovery").entered();
 	let start = std::time::Instant::now();
 	// SAFETY: plain CoreText query returning an array of CFStrings.
@@ -447,7 +447,7 @@ fn list_families() -> FxHashMap<String, String> {
 	// SAFETY: the array holds only CFStrings.
 	let names = unsafe { names.cast_unchecked::<CFString>() };
 	tracing::info!(count = names.len(), elapsed = ?start.elapsed(), "font database loaded");
-	let mut families = FxHashMap::default();
+	let mut families = HashMap::default();
 	for name in names.iter() {
 		let name = name.to_string();
 		families.entry(family_key(&name)).or_insert(name);
@@ -712,7 +712,7 @@ fn shaping_sfnt(font: &CTFont, postscript: &str) -> FaceData {
 		return data;
 	}
 	let data = FaceData::from(sfnt_from_tables(font, Tables::Shaping));
-	let mut hasher = FxHasher::default();
+	let mut hasher = stencil_hash::hasher();
 	hasher.write(&data);
 	let data = SHAPING_BY_CONTENT.share((data.len(), hasher.finish()), data);
 	SHAPING_BY_NAME.share(postscript.to_owned(), data)
@@ -803,7 +803,7 @@ pub struct Advances {
 	/// CoreText font at the CSS size with the instance's variations.
 	font:   Cf<CTFont>,
 	/// Glyph → advance in 16.16 px.
-	glyphs: FxHashMap<u32, i32>,
+	glyphs: HashMap<u32, i32>,
 }
 
 impl Advances {
@@ -812,7 +812,7 @@ impl Advances {
 	pub fn new(face: &mut Face, font: &FontInstance, size: f32) -> Option<Self> {
 		let base = face.platform.base(&face.data)?;
 		let font = derive(base, f64::from(size), None, &font.variations);
-		Some(Self { font: Cf(font), glyphs: FxHashMap::default() })
+		Some(Self { font: Cf(font), glyphs: HashMap::default() })
 	}
 
 	/// harfrust callbacks reading these advances.

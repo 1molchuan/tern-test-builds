@@ -22,8 +22,8 @@ use std::{
 	sync::Arc,
 };
 
-use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use stencil_diagram::{Diagram, Fonts, Parsed};
+use stencil_hash::{HashMap, HashSet};
 use stencil_kit::Theme;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::{Builder, Qos};
@@ -202,7 +202,7 @@ impl<T> Used<T> {
 
 /// Drops the entries that no painter shows and that no insertion or use has
 /// kept for [`IDLE`] insertions, once the cache holds over [`SWEEP_AT`].
-fn sweep<T>(cache: &mut FxHashMap<(u64, Theme), Used<T>>) {
+fn sweep<T>(cache: &mut HashMap<(u64, Theme), Used<T>>) {
 	if cache.len() <= SWEEP_AT {
 		return;
 	}
@@ -213,15 +213,15 @@ fn sweep<T>(cache: &mut FxHashMap<(u64, Theme), Used<T>>) {
 }
 
 /// Rendered diagrams per (source hash, theme); `None` caches a render failure.
-type DiagramCache = FxHashMap<(u64, Theme), Used<Option<Arc<Diagram>>>>;
+type DiagramCache = HashMap<(u64, Theme), Used<Option<Arc<Diagram>>>>;
 
 thread_local! {
 	/// Rendered diagrams per (source hash, theme).
-	static DIAGRAMS: RefCell<DiagramCache> = RefCell::new(FxHashMap::default());
+	static DIAGRAMS: RefCell<DiagramCache> = RefCell::new(HashMap::default());
 	/// Cache insertions so far, the age of [`Used`] entries.
 	static CLOCK: Cell<u64> = const { Cell::new(0) };
 	/// Painters alive per source hash: their diagrams stay cached.
-	static SHOWN: RefCell<FxHashMap<u64, usize>> = RefCell::new(FxHashMap::default());
+	static SHOWN: RefCell<HashMap<u64, usize>> = RefCell::new(HashMap::default());
 	/// The retained drawing worker and cache of this (UI) thread.
 	static DRAWINGS: RefCell<Drawings> = RefCell::new(Drawings::new());
 	/// The page fonts ([`crate::adopt_fonts`]) for diagrams laid out
@@ -300,19 +300,15 @@ struct Drawings {
 	/// Runs the jobs.
 	worker:  Worker,
 	/// Keys sent and not received yet, including theme prefetches.
-	pending: FxHashSet<(u64, Theme)>,
+	pending: HashSet<(u64, Theme)>,
 	/// Retained drawings; `None` caches a preparation failure.
-	ready:   FxHashMap<(u64, Theme), Used<Option<Rc<gfx::Svg>>>>,
+	ready:   HashMap<(u64, Theme), Used<Option<Rc<gfx::Svg>>>>,
 }
 
 impl Drawings {
 	/// Starts the worker.
 	fn new() -> Self {
-		Self {
-			worker:  Worker::spawn(),
-			pending: FxHashSet::default(),
-			ready:   FxHashMap::default(),
-		}
+		Self { worker: Worker::spawn(), pending: HashSet::default(), ready: HashMap::default() }
 	}
 
 	/// Queues each source/theme once, independent of its rendered size.
@@ -522,7 +518,7 @@ pub fn settle_diagrams() -> bool {
 
 /// Hash of a diagram source.
 fn source_hash(source: &str) -> u64 {
-	let mut hasher = FxHasher::default();
+	let mut hasher = stencil_hash::hasher();
 	source.hash(&mut hasher);
 	hasher.finish()
 }
@@ -652,7 +648,7 @@ impl Painted for DiagramPaint {
 		let Some(drawing) = drawing(cx, &diagram, key) else {
 			return;
 		};
-		let mut hasher = FxHasher::default();
+		let mut hasher = stencil_hash::hasher();
 		key.hash(&mut hasher);
 		let fit = self.fit;
 		cx.retained(hasher.finish(), 0, rect, move |cx| {

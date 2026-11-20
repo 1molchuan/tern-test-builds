@@ -44,7 +44,6 @@ use std::{
 	sync::Arc,
 };
 
-use rustc_hash::FxHashMap;
 use stencil_code::{
 	MenuContext, Metrics, TICKS,
 	find::{FindBar, FindDirection, FindOption, FindSkin, FindTarget, Hits, Mode, parse_offset},
@@ -54,6 +53,7 @@ use stencil_code::{
 	work::{self, Budget, Handle, Task},
 };
 use stencil_encoding::hex;
+use stencil_hash::HashMap;
 use stencil_kit::rail::{self, Drag, Hit, Mark, Tone};
 use stencil_thread::Wake;
 use stencil_ui::{
@@ -386,7 +386,7 @@ struct Pager {
 	/// Its size.
 	len:      usize,
 	/// Held pages and when each was last shown.
-	pages:    FxHashMap<u64, (Arc<[u8]>, u64)>,
+	pages:    HashMap<u64, (Arc<[u8]>, u64)>,
 	/// The use clock.
 	clock:    u64,
 	/// The read running.
@@ -406,7 +406,7 @@ impl Pager {
 		Self {
 			source,
 			len,
-			pages: FxHashMap::default(),
+			pages: HashMap::default(),
 			clock: 0,
 			reading: None,
 			inflight: Vec::new(),

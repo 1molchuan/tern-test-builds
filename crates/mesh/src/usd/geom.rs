@@ -8,8 +8,8 @@
 use std::{borrow::Cow, rc::Rc};
 
 use glam::{DMat3, DMat4, DQuat, DVec3};
-use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_color::Rgba8;
+use stencil_hash::{HashMap, HashSet};
 
 use super::{
 	compose::{Index, MAX_DEPTH, Stage, Target},
@@ -374,11 +374,11 @@ pub(super) struct Scene<'s, 'r, 'a> {
 	/// Materials by number.
 	materials:        Vec<Material>,
 	/// Material numbers by key.
-	keys:             FxHashMap<MatKey, usize>,
+	keys:             HashMap<MatKey, usize>,
 	/// Materials read, by path.
-	shaded:           FxHashMap<Vec<Name>, Option<Rc<Shaded>>>,
+	shaded:           HashMap<Vec<Name>, Option<Rc<Shaded>>>,
 	/// Collections read, by prim and name.
-	collections:      FxHashMap<CollectionKey, Option<Rc<Collection>>>,
+	collections:      HashMap<CollectionKey, Option<Rc<Collection>>>,
 	/// Polygon triangulation scratch.
 	tri:              Triangulator,
 	/// The first camera's world transform and field of view.
@@ -406,9 +406,9 @@ pub(super) fn build(stage: &mut Stage<'_, '_>) -> Mesh {
 		stage,
 		geo: Geo::new(None),
 		materials: Vec::new(),
-		keys: FxHashMap::default(),
-		shaded: FxHashMap::default(),
-		collections: FxHashMap::default(),
+		keys: HashMap::default(),
+		shaded: HashMap::default(),
+		collections: HashMap::default(),
 		tri: Triangulator::default(),
 		camera: None,
 		root,
@@ -1293,7 +1293,7 @@ impl Scene<'_, '_, '_> {
 			Some((world, rotations)) => (world, Some(rotations)),
 			None => (ctx.world, None),
 		};
-		let holes: FxHashSet<usize> = self
+		let holes: HashSet<usize> = self
 			.ints(index, "holeIndices")
 			.unwrap_or_default()
 			.into_iter()
@@ -1577,7 +1577,7 @@ impl Scene<'_, '_, '_> {
 				}
 			}
 		} else if let Some(tets) = self.ints(index, "tetVertexIndices") {
-			let mut count: FxHashMap<[u32; 3], (u32, [u32; 3])> = FxHashMap::default();
+			let mut count: HashMap<[u32; 3], (u32, [u32; 3])> = HashMap::default();
 			for t in tets.as_chunks::<4>().0 {
 				let [Some(a), Some(b), Some(c), Some(d)] = t.map(valid) else {
 					continue;
@@ -1826,7 +1826,7 @@ impl Scene<'_, '_, '_> {
 			Value::Int64s(v) => Some(v.clone()),
 			v => v.ints().map(|i| i.iter().map(|&x| i64::from(x)).collect()),
 		});
-		let mut hidden: FxHashSet<i64> = self
+		let mut hidden: HashSet<i64> = self
 			.stage
 			.attr(index, "invisibleIds")
 			.and_then(|a| match &*a.value {

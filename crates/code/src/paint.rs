@@ -28,8 +28,8 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
+use stencil_hash::HashMap;
 use stencil_highlight::Token;
 use stencil_kit::caret::{self, CaretShape};
 use stencil_ui::{
@@ -532,12 +532,12 @@ struct ClusterCache {
 	/// ASCII clusters: arena index + 1 (0: not yet laid out).
 	ascii: [u32; 128],
 	/// Other clusters by text.
-	other: FxHashMap<Box<str>, u32>,
+	other: HashMap<Box<str>, u32>,
 }
 
 impl Default for ClusterCache {
 	fn default() -> Self {
-		Self { arena: Vec::new(), ascii: [0; 128], other: FxHashMap::default() }
+		Self { arena: Vec::new(), ascii: [0; 128], other: HashMap::default() }
 	}
 }
 

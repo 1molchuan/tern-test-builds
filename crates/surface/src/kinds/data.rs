@@ -103,8 +103,8 @@ use std::{
 	rc::Rc,
 };
 
-use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use serde_json::{Value, json};
+use stencil_hash::{HashMap, HashSet};
 use stencil_kit::{
 	DisclosureClasses, DisclosureRow,
 	grid::{
@@ -258,7 +258,7 @@ fn render_facts<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) {
 
 /// A content stamp of a raw item: changes with its source.
 fn stamp(value: &Value) -> u64 {
-	let mut h = FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	value.to_string().hash(&mut h);
 	h.finish()
 }
@@ -313,7 +313,7 @@ fn kv<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			.max()
 			.unwrap_or(0);
 		if sans {
-			let mut h = FxHasher::default();
+			let mut h = stencil_hash::hasher();
 			for k in items
 				.iter()
 				.filter_map(Value::as_object)
@@ -375,8 +375,7 @@ fn kv<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		0..items.len()
 	};
 	s.version = Some(node.version());
-	let mut old: FxHashMap<usize, KvItem> =
-		s.items.drain(..).map(|item| (item.index, item)).collect();
+	let mut old: HashMap<usize, KvItem> = s.items.drain(..).map(|item| (item.index, item)).collect();
 	let mut order = Vec::with_capacity(range.len());
 	for (i, item) in items.iter().enumerate().take(range.end).skip(range.start) {
 		let item = item.as_object().map(Props);
@@ -1007,7 +1006,7 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	}
 	let raw = p.arr("rows");
 	if s.version != Some(node.version()) {
-		let mut seen = FxHashSet::default();
+		let mut seen = HashSet::default();
 		s.indices.clear();
 		s.ids.clear();
 		s.natural = vec![0; s.cols.len()];
@@ -1244,7 +1243,7 @@ fn head_state(s: &Table) -> Tri {
 	if s.picked.is_empty() {
 		return Tri::Off;
 	}
-	let picked: FxHashSet<&str> = s.picked.iter().map(String::as_str).collect();
+	let picked: HashSet<&str> = s.picked.iter().map(String::as_str).collect();
 	let mut enabled = s.ids.iter().filter(|(_, dis)| !dis).peekable();
 	if enabled.peek().is_some() && enabled.all(|(id, _)| picked.contains(id.as_str())) {
 		Tri::On
@@ -1787,7 +1786,7 @@ fn find_rows(node: &Node) -> Vec<(Option<&str>, String)> {
 			let cols: Vec<Col> = p.arr("cols").iter().filter_map(Col::parse).collect();
 			let heads: Vec<String> = cols.iter().map(|c| text::plain(&c.head)).collect();
 			rows.push((None, heads.join("\n")));
-			let mut seen = FxHashSet::default();
+			let mut seen = HashSet::default();
 			for row in p
 				.arr("rows")
 				.iter()
@@ -1808,7 +1807,7 @@ fn find_rows(node: &Node) -> Vec<(Option<&str>, String)> {
 				rows.push((Some(id), texts.join("\n")));
 			}
 		},
-		Kind::Tree => tree_find_rows(p.arr("nodes"), &mut FxHashSet::default(), &mut rows),
+		Kind::Tree => tree_find_rows(p.arr("nodes"), &mut HashSet::default(), &mut rows),
 		_ => {},
 	}
 	rows
@@ -1818,7 +1817,7 @@ fn find_rows(node: &Node) -> Vec<(Option<&str>, String)> {
 /// (by their `open` prop) to `rows`, in preorder.
 fn tree_find_rows<'a>(
 	nodes: &'a [Value],
-	seen: &mut FxHashSet<&'a str>,
+	seen: &mut HashSet<&'a str>,
 	rows: &mut Vec<(Option<&'a str>, String)>,
 ) {
 	for p in nodes.iter().filter_map(|v| v.as_object().map(Props)) {
@@ -2129,11 +2128,11 @@ fn in_sight<A: 'static>(ui: &mut Ui<A>, el: NodeId, main: NodeId) -> bool {
 #[derive(Default)]
 struct Tree {
 	/// Items mounted, by item id.
-	items:   FxHashMap<String, Item>,
+	items:   HashMap<String, Item>,
 	/// Local open state by item id (the user's chevron clicks).
-	open:    FxHashMap<String, bool>,
+	open:    HashMap<String, bool>,
 	/// Program open props persist independently of the mounted rows.
-	props:   FxHashMap<String, Option<bool>>,
+	props:   HashMap<String, Option<bool>>,
 	/// Cheap visible-preorder metadata, rebuilt only on source/disclosure
 	/// changes.
 	rows:    Vec<TreeRow>,
@@ -2225,7 +2224,7 @@ fn tree<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool)
 		.map_or_default(|(_, items)| Rc::clone(items));
 	let source = if is_json { &items[..] } else { p.arr("nodes") };
 	if t.version != Some(node.version()) {
-		let mut seen = FxHashSet::default();
+		let mut seen = HashSet::default();
 		let mut rows = Vec::new();
 		tree_rows(source, 0, true, t, &mut seen, &mut Vec::new(), &mut rows);
 		t.open.retain(|id, _| seen.contains(id.as_str()));
@@ -2236,7 +2235,7 @@ fn tree<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool)
 	ui.set_uniform_items(el, t.rows.len(), stride * zoom);
 	let range = ui.wanted_items(el);
 	let mut roots = Vec::with_capacity(range.len());
-	let mut mounted = FxHashSet::default();
+	let mut mounted = HashSet::default();
 	for row in &t.rows[range.clone()] {
 		let Some(p) = tree_props(source, &row.path) else {
 			continue;
@@ -2284,11 +2283,11 @@ fn tree_rows<'a>(
 	depth: usize,
 	visible: bool,
 	t: &mut Tree,
-	seen: &mut FxHashSet<&'a str>,
+	seen: &mut HashSet<&'a str>,
 	path: &mut Vec<usize>,
 	rows: &mut Vec<TreeRow>,
 ) {
-	let mut sibling_ids = FxHashSet::default();
+	let mut sibling_ids = HashSet::default();
 	let siblings = nodes
 		.iter()
 		.filter_map(|v| v.as_object()?.get("id")?.as_str())
@@ -2442,7 +2441,7 @@ mod tests {
 				0,
 				true,
 				tree,
-				&mut FxHashSet::default(),
+				&mut HashSet::default(),
 				&mut Vec::new(),
 				&mut rows,
 			);

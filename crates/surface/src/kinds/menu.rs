@@ -32,8 +32,8 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
+use stencil_hash::HashMap;
 use stencil_term::Node;
 use stencil_ui::{EventKind, HasUi, NodeId, PointerButton, Tag, Ui, gfx};
 
@@ -116,7 +116,7 @@ pub(crate) fn open<A: HasUi>(
 		.set_attr(pop, "data-align", if opts.end { "end" } else { "start" });
 	// One click handler for every level: the innermost row hit.
 	let marks: Rc<Marks> = Rc::new({
-		let mut m = FxHashMap::default();
+		let mut m = HashMap::default();
 		collect(items, &mut m);
 		m
 	});
@@ -175,7 +175,7 @@ pub(crate) fn open<A: HasUi>(
 }
 
 /// Every row's `checked` and `radio` group, by id.
-type Marks = FxHashMap<String, (Option<bool>, Option<String>)>;
+type Marks = HashMap<String, (Option<bool>, Option<String>)>;
 
 /// Records every row's mark state by id.
 fn collect(items: &[Item], out: &mut Marks) {
@@ -320,9 +320,9 @@ struct Local {
 	/// Opened or closed by the pointer.
 	open:   Option<bool>,
 	/// Check rows flipped, by id.
-	checks: FxHashMap<String, bool>,
+	checks: HashMap<String, bool>,
 	/// Radio groups' picked row, by group.
-	radios: FxHashMap<String, String>,
+	radios: HashMap<String, String>,
 }
 
 /// A drawn `menu` node.
@@ -472,7 +472,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		end:     p.str("align") == Some("end"),
 	};
 	// Radio rows' groups, to remember a pick by group.
-	let mut groups = FxHashMap::default();
+	let mut groups = HashMap::default();
 	radio_groups(&items, &mut groups);
 	let (pid, plocal) = (id.clone(), Rc::clone(&local));
 	let pick: Pick<A> =
@@ -508,7 +508,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 }
 
 /// Every radio row's group, by id.
-fn radio_groups(items: &[Item], out: &mut FxHashMap<String, String>) {
+fn radio_groups(items: &[Item], out: &mut HashMap<String, String>) {
 	for i in items {
 		if let Some(g) = &i.radio {
 			out.insert(i.act.clone(), g.clone());

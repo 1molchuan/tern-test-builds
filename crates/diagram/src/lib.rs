@@ -31,12 +31,12 @@ use merman::{
 use parking_lot::Mutex;
 // Listed only for its features ("One build" in the workspace manifest).
 use phf_shared_0_13 as _;
-use rustc_hash::FxHashMap;
 use skrifa::{
 	MetadataProvider,
 	instance::{LocationRef, Size},
 };
 use stencil_color::{PremulRgba8, Rgba8};
+use stencil_hash::HashMap;
 use stencil_text::{FaceData, FaceId, Family, FontSystem, TextStyle};
 use usvg::{
 	fontdb,
@@ -246,9 +246,9 @@ struct FontsInner {
 	page:   u32,
 	/// Per non-ASCII character seen: the face it draws in, `None` when
 	/// nothing maps it.
-	glyphs: FxHashMap<char, Option<Glyph>>,
+	glyphs: HashMap<char, Option<Glyph>>,
 	/// Database faces of the fallback faces loaded so far, by text-stack face.
-	loaded: FxHashMap<FaceId, fontdb::ID>,
+	loaded: HashMap<FaceId, fontdb::ID>,
 }
 
 /// The face a non-ASCII character draws in.
@@ -372,8 +372,8 @@ impl Fonts {
 			db: Arc::new(db),
 			text,
 			page,
-			glyphs: FxHashMap::default(),
-			loaded: FxHashMap::default(),
+			glyphs: HashMap::default(),
+			loaded: HashMap::default(),
 		}))
 	}
 
@@ -399,7 +399,7 @@ impl Fonts {
 		text: &str,
 	) -> (Arc<fontdb::Database>, usvg::FallbackSelectionFn<'static>) {
 		let mut inner = self.0.lock();
-		let faces: FxHashMap<char, fontdb::ID> = text
+		let faces: HashMap<char, fontdb::ID> = text
 			.chars()
 			.filter_map(|ch| Some((ch, inner.glyph(ch)?.fallback?)))
 			.collect();

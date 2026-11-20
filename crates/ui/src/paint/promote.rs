@@ -12,8 +12,8 @@
 //! frame: promotion under it stops until it has been calm for a while
 //! ([`Load`]).
 
-use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
+use stencil_hash::HashMap;
 
 use super::{WalkStamp, convert, emit, look::Look};
 use crate::{Document, NodeId, css::Property, gfx, layout, retention::Recording, visibility};
@@ -48,15 +48,15 @@ const CALM_MS: f64 = 400.0;
 #[derive(Default)]
 pub(super) struct Promotion {
 	/// Promoted roots.
-	promoted:    FxHashMap<NodeId, Promoted>,
+	promoted:    HashMap<NodeId, Promoted>,
 	/// Targets not drawn as barriers when promoted, until a document time.
-	refused:     FxHashMap<NodeId, f64>,
+	refused:     HashMap<NodeId, f64>,
 	/// The earliest demotion due, while a promoted root idles.
 	due:         Option<f64>,
 	/// How busy each root with something to promote under it is.
-	loads:       FxHashMap<NodeId, Load>,
+	loads:       HashMap<NodeId, Load>,
 	/// Consecutive builds the painters in the last build asked to repaint.
-	timed:       FxHashMap<NodeId, Timed>,
+	timed:       HashMap<NodeId, Timed>,
 	/// The running effects at the last assessment.
 	sources:     Vec<Source>,
 	/// Scratch for the running effects in the next build.
@@ -67,7 +67,7 @@ pub(super) struct Promotion {
 	/// Cached targets under each enclosing root.
 	groups:      Vec<Group>,
 	/// Repaint walk boundaries from the same assessment as `groups`.
-	stops:       FxHashMap<NodeId, Stop>,
+	stops:       HashMap<NodeId, Stop>,
 	/// Number of assessments, for tests pinning reuse across effect ticks.
 	#[cfg(test)]
 	assessments: usize,

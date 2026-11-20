@@ -18,8 +18,8 @@
 //! a busy synthetic history (12 lanes) lay out in about 10 ms in release
 //! builds (`cargo test -p stencil-git --release -- --ignored graph`).
 
-use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
+use stencil_hash::HashMap;
 
 use crate::model::Commit;
 
@@ -201,7 +201,7 @@ fn free_lane(lanes: &mut Vec<Option<Lane<'_>>>, start: usize) -> usize {
 fn trunk(commits: &[Commit], head: Option<&str>) -> Vec<bool> {
 	let mut on = vec![false; commits.len()];
 	let Some(head) = head else { return on };
-	let index: FxHashMap<&str, usize> = commits
+	let index: HashMap<&str, usize> = commits
 		.iter()
 		.enumerate()
 		.map(|(i, c)| (c.id.as_str(), i))

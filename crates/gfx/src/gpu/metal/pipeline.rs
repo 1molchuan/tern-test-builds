@@ -17,7 +17,7 @@ use objc2_metal::{
 	MTLVertexStepFunction,
 };
 use parking_lot::Mutex;
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 use super::{
 	Metal,
@@ -198,7 +198,7 @@ pub struct Shader(Arc<Module>);
 struct Module {
 	label:     Box<str>,
 	wgsl:      Wgsl,
-	functions: Mutex<FxHashMap<String, Retained<ProtocolObject<dyn MTLFunction>>>>,
+	functions: Mutex<HashMap<String, Retained<ProtocolObject<dyn MTLFunction>>>>,
 }
 
 impl fmt::Debug for Shader {

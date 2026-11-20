@@ -381,7 +381,9 @@ fn honorable(entry: &AuthorizedKey) -> bool {
 	entry.options.iter().all(|opt| {
 		let name = opt.split('=').next().unwrap_or(opt).to_ascii_lowercase();
 		HARMLESS_OPTIONS.contains(&name.as_str())
-			|| SkRequirement::OPTIONS.iter().any(|o| opt.eq_ignore_ascii_case(o))
+			|| SkRequirement::OPTIONS
+				.iter()
+				.any(|o| opt.eq_ignore_ascii_case(o))
 	})
 }
 
@@ -577,10 +579,7 @@ mod tests {
 		let last = forged.len() - 1;
 		forged[last] ^= 1;
 		let forged = Sshsig::new(&sk, NAMESPACE, forged).to_pem();
-		assert_eq!(
-			verify(&DOMAIN, &sk, &authorized, &forged, &message),
-			Err(Reject::BadSignature)
-		);
+		assert_eq!(verify(&DOMAIN, &sk, &authorized, &forged, &message), Err(Reject::BadSignature));
 	}
 
 	#[test]

@@ -7,8 +7,8 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
+stencil-hash.workspace = true
 bytemuck.workspace = true
-rustc-hash.workspace = true
 stencil-fonts-symbols.workspace = true
 stencil-icons.workspace = true
 stencil-kit.workspace = true

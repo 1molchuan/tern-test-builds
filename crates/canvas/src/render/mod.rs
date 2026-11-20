@@ -50,8 +50,8 @@ use std::{
 };
 
 use glam::{DAffine2, DVec2, Mat4, Vec3};
-use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use stencil_gfx as gfx;
+use stencil_hash::{HashMap, HashSet};
 use stencil_text::FontSmoothing;
 use stencil_ui::PaintCx;
 
@@ -158,20 +158,20 @@ struct Drawn {
 	/// The visible tiles then.
 	span:  Span,
 	/// The ones drawn.
-	tiles: FxHashSet<(i64, i64)>,
+	tiles: HashSet<(i64, i64)>,
 }
 
 /// Draws one canvas, keeping what it can between frames.
 #[derive(Debug, Default)]
 pub struct Renderer {
 	/// Per-shape caches, keyed by id.
-	entries:   FxHashMap<Id, Entry>,
+	entries:   HashMap<Id, Entry>,
 	/// Per-preview caches, keyed by the preview shape's id.
-	previews:  FxHashMap<Id, Entry>,
+	previews:  HashMap<Id, Entry>,
 	/// Caches of the overlay's in-place shapes, keyed by their own id.
-	inplace:   FxHashMap<Id, Entry>,
+	inplace:   HashMap<Id, Entry>,
 	/// The wet stroke's baked chunks, keyed by their `Arc`'s address.
-	wet:       FxHashMap<usize, (Arc<geom::Path>, Option<gfx::Path>)>,
+	wet:       HashMap<usize, (Arc<geom::Path>, Option<gfx::Path>)>,
 	/// Decoded image assets.
 	images:    Images,
 	/// Emission scratch.
@@ -299,9 +299,9 @@ impl Renderer {
 				if d.tiles.len() == d.span.len() {
 					self.backdrop = Some(Backdrop { grid: d.grid, span: d.span });
 				}
-				FxHashSet::default()
+				HashSet::default()
 			},
-			None => FxHashSet::default(),
+			None => HashSet::default(),
 		};
 		let backdrop = self.backdrop.and_then(|b| {
 			let span = b.grid.span(visible).intersect(&b.span)?;
@@ -353,8 +353,8 @@ impl Renderer {
 			.union(&grid.rect(span.x1, span.y1));
 		layout.ids.clear();
 		doc.query(tiles.inflate(QUERY_MARGIN / rz), &mut layout.ids);
-		let hidden: FxHashSet<Id> = frame.overlay.hidden.iter().copied().collect();
-		let faded: FxHashSet<Id> = frame.overlay.faded.iter().copied().collect();
+		let hidden: HashSet<Id> = frame.overlay.hidden.iter().copied().collect();
+		let faded: HashSet<Id> = frame.overlay.faded.iter().copied().collect();
 		layout.items.clear();
 		for &id in &layout.ids {
 			if hidden.contains(&id) {
@@ -461,7 +461,7 @@ impl Renderer {
 			// per shape in paint order its entry's build, placement, opacity
 			// and picture. Pictures are fetched here (decoding as emission
 			// would) so the version holds what emission will find.
-			let mut version = FxHasher::default();
+			let mut version = stencil_hash::hasher();
 			version.write_u64(*rev);
 			paper.hash(&mut version);
 			for &i in bucket {
@@ -670,7 +670,7 @@ impl Renderer {
 
 /// The [`PaintCx::retained`] key of tile `(x, y)` of `grid`.
 fn tile_key(grid: Grid, x: i64, y: i64) -> u64 {
-	let mut h = FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	h.write_u64(grid.zoom.to_bits());
 	h.write_u64(grid.scale.to_bits());
 	h.write_i64(x);

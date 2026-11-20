@@ -17,7 +17,7 @@
 
 use std::{borrow::Cow, rc::Rc};
 
-use rustc_hash::FxHashMap;
+use stencil_hash::{HashMap, HashSet};
 
 use super::{
 	layer::{Elem, Layer, ListOp, Name, Names, PrimSpec, Reference, Value, field, parse_path},
@@ -197,11 +197,11 @@ pub struct Stage<'r, 'a> {
 	/// Layers by number.
 	pub layers:   Vec<Loaded>,
 	/// Layer number by identifier (None: unavailable).
-	layer_ids:    FxHashMap<String, Option<u32>>,
+	layer_ids:    HashMap<String, Option<u32>>,
 	/// Layer stacks by number; 0 the root's.
 	stacks:       Vec<Stack>,
 	/// Stack by root layer.
-	stack_of:     FxHashMap<u32, u32>,
+	stack_of:     HashMap<u32, u32>,
 	/// Files to fetch.
 	pub requires: Vec<String>,
 	/// Arcs and layers that could not be used.
@@ -210,7 +210,7 @@ pub struct Stage<'r, 'a> {
 	/// earliest sample.
 	pub time:     Option<f64>,
 	/// Prim indices looked up by path.
-	cache:        FxHashMap<Vec<Name>, Option<Rc<Index>>>,
+	cache:        HashMap<Vec<Name>, Option<Rc<Index>>>,
 }
 
 impl<'r, 'a> Stage<'r, 'a> {
@@ -220,13 +220,13 @@ impl<'r, 'a> Stage<'r, 'a> {
 			resolver,
 			names,
 			layers: Vec::new(),
-			layer_ids: FxHashMap::default(),
+			layer_ids: HashMap::default(),
 			stacks: Vec::new(),
-			stack_of: FxHashMap::default(),
+			stack_of: HashMap::default(),
 			requires: Vec::new(),
 			skipped: 0,
 			time: None,
-			cache: FxHashMap::default(),
+			cache: HashMap::default(),
 		};
 		stage.time = field(layer.meta(), "startTimeCode").and_then(Value::real);
 		let tcps = rate(&layer);
@@ -779,7 +779,7 @@ impl<'r, 'a> Stage<'r, 'a> {
 	/// stronger ones' additions, sorted by the strongest `primOrder`.
 	pub fn child_names(&self, index: &Index) -> Vec<Name> {
 		let mut names: Vec<Name> = Vec::new();
-		let mut seen = rustc_hash::FxHashSet::default();
+		let mut seen = HashSet::default();
 		for o in index.opinions.iter().rev() {
 			let layer = &self.layers[o.layer as usize].layer;
 			for &c in &layer.specs[o.spec as usize].children {

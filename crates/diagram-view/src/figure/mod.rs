@@ -44,9 +44,9 @@ use std::{
 	sync::{Arc, LazyLock},
 };
 
-use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use stencil_color::{PremulRgba8, Rgba8};
 use stencil_diagram::Fonts;
+use stencil_hash::{HashMap, HashSet};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::Qos;
 use stencil_ui::{ComputedStyle, NodeId, PaintCx, Painted, Ui, VarColor, gfx, text::Family};
@@ -312,15 +312,15 @@ struct Figures {
 	/// Prepares drawings.
 	worker:  Worker,
 	/// Keys sent and not received yet.
-	pending: FxHashSet<u64>,
+	pending: HashSet<u64>,
 	/// Finished drawings by key, `None` for a source that did not parse.
-	done:    FxHashMap<u64, Option<Rc<Drawing>>>,
+	done:    HashMap<u64, Option<Rc<Drawing>>>,
 	/// Keys of [`Self::done`], oldest first.
 	order:   VecDeque<u64>,
 	/// Figure states by (markdown root, fence position).
-	states:  FxHashMap<(NodeId, usize), Rc<RefCell<State>>>,
+	states:  HashMap<(NodeId, usize), Rc<RefCell<State>>>,
 	/// Whether a finished source parses, by hash, with its intrinsic size.
-	checked: FxHashMap<u64, Option<[f32; 2]>>,
+	checked: HashMap<u64, Option<[f32; 2]>>,
 }
 
 thread_local! {
@@ -332,11 +332,11 @@ impl Figures {
 	fn new() -> Self {
 		Self {
 			worker:  Worker::new(),
-			pending: FxHashSet::default(),
-			done:    FxHashMap::default(),
+			pending: HashSet::default(),
+			done:    HashMap::default(),
 			order:   VecDeque::new(),
-			states:  FxHashMap::default(),
-			checked: FxHashMap::default(),
+			states:  HashMap::default(),
+			checked: HashMap::default(),
 		}
 	}
 
@@ -394,7 +394,7 @@ pub fn settle_figures() -> bool {
 
 /// Hash of `value` (figure keys).
 pub(crate) fn hash(value: impl Hash) -> u64 {
-	let mut hasher = FxHasher::default();
+	let mut hasher = stencil_hash::hasher();
 	value.hash(&mut hasher);
 	hasher.finish()
 }

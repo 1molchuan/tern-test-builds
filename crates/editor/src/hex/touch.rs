@@ -23,8 +23,8 @@
 
 use std::{fmt::Write as _, ops::Range};
 
-use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_code::{Feel, limits};
+use stencil_hash::{HashMap, HashSet};
 use stencil_icons::Icon;
 use stencil_kit::{
 	motion::{Frame as Keys, SpringAnimation, SpringCallbacks, SpringRun},
@@ -233,9 +233,9 @@ pub(super) struct Touch {
 	/// A flick coasting.
 	flick:   Option<Flick>,
 	/// Each seen page's zero runs.
-	runs:    FxHashMap<u64, Vec<Range<u64>>>,
+	runs:    HashMap<u64, Vec<Range<u64>>>,
 	/// The folds opened (their first rows).
-	open:    FxHashSet<u64>,
+	open:    HashSet<u64>,
 	/// The fold opening and when it began (ms).
 	opening: Option<(Range<u64>, f64)>,
 	/// The inspected byte.
@@ -299,8 +299,8 @@ impl Touch {
 			pan:     None,
 			panned:  false,
 			flick:   None,
-			runs:    FxHashMap::default(),
-			open:    FxHashSet::default(),
+			runs:    HashMap::default(),
+			open:    HashSet::default(),
 			opening: None,
 			picked:  None,
 			shown:   Vec::new(),

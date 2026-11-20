@@ -20,8 +20,8 @@
 //! - The menus answer with local actions (`agent:<verb>[:<id>]`, [`local`]):
 //!   they act on other nodes than the one the menu is for, or confirm first.
 
-use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
+use stencil_hash::{HashMap, HashSet};
 use stencil_term::{
 	Document, Kind, Node,
 	surface::part::{self, Chat},
@@ -69,11 +69,11 @@ pub(crate) struct Agents {
 	/// there too.
 	at:       (f32, f32),
 	/// Hub pickers switched to their tree, by node id.
-	treed:    FxHashSet<String>,
+	treed:    HashSet<String>,
 	/// The open hub's rows: each agent's status dot.
-	dots:     FxHashMap<String, String>,
+	dots:     HashMap<String, String>,
 	/// The picker element listened on for a row's hold.
-	held:     FxHashSet<NodeId>,
+	held:     HashSet<NodeId>,
 	/// A hub action asked for before the hub opened (`kill`, the agent): it
 	/// runs on that agent as the hub's Agents tab draws.
 	pending:  Option<(String, String)>,
@@ -414,7 +414,10 @@ fn quick_jump<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event) {
 			..MenuItem::new(format!("{LOCAL}main"), "Main")
 		});
 	}
-	let carded = ag.carded.iter().filter(|c| ag.roster.1.iter().all(|a| a.id != c.id));
+	let carded = ag
+		.carded
+		.iter()
+		.filter(|c| ag.roster.1.iter().all(|a| a.id != c.id));
 	for a in ag.roster.1.iter().chain(carded) {
 		items.push(MenuItem {
 			icon: Some(status_icon(&a.status).into()),
@@ -424,7 +427,14 @@ fn quick_jump<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event) {
 	}
 	items.push(MenuItem { row: MenuRow::Separator, ..MenuItem::default() });
 	items.push(MenuItem { icon: Some("users".into()), ..MenuItem::new(HUB_ACT, "All agents…") });
-	if ag.running && ag.roster.1.iter().chain(&ag.carded).any(|a| a.status == "running") {
+	if ag.running
+		&& ag
+			.roster
+			.1
+			.iter()
+			.chain(&ag.carded)
+			.any(|a| a.status == "running")
+	{
 		items.push(MenuItem {
 			icon: Some("stop".into()),
 			danger: true,

@@ -17,7 +17,7 @@ use std::{
 
 use glow::HasContext;
 use parking_lot::Mutex;
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 use super::{
 	commands::GlCommands,
@@ -254,7 +254,7 @@ pub struct Worker {
 	pub(super) features: Features,
 	pub(super) shared:   Arc<Shared>,
 	/// Framebuffers by attachments.
-	fbos:                FxHashMap<Attachments, glow::NativeFramebuffer>,
+	fbos:                HashMap<Attachments, glow::NativeFramebuffer>,
 	/// Framebuffers copies attach layers to: read and draw.
 	pub(super) scratch:  [glow::NativeFramebuffer; 2],
 	/// The vertex array of pipelines without vertex buffers.
@@ -356,7 +356,7 @@ impl Worker {
 				extra,
 				features,
 				shared,
-				fbos: FxHashMap::default(),
+				fbos: HashMap::default(),
 				scratch,
 				empty,
 				queries: Vec::new(),

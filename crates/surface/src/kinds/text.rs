@@ -20,7 +20,6 @@
 
 use std::hash::{Hash, Hasher};
 
-use rustc_hash::FxHasher;
 use stencil_term::Node;
 use stencil_ui::{HasUi, NodeId, Ui};
 
@@ -94,7 +93,7 @@ struct TextState {
 /// with its row, a text keeps it; a sibling growing, shrinking, coming or
 /// going, or the row resizing, changes it.
 fn row<A: 'static>(ui: &Ui<A>, el: NodeId) -> u64 {
-	let mut h = FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	if let Some(parent) = ui.parent(el) {
 		ui.client_size(parent).w.to_bits().hash(&mut h);
 		if let Some(outer) = ui.parent(parent) {

@@ -6,7 +6,7 @@
 //! transitions stay listed and a control brings one back, as an inspector
 //! replays a hover's transition after it ended.
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 use super::{
 	AnimId,
@@ -223,8 +223,8 @@ impl Document {
 	/// The elements holding the CSS effects among `controls` (WAAPI ones
 	/// are in [`super::AnimState::waapi`]), found in one pass over the
 	/// elements with effects.
-	fn anim_owners(&self, controls: &[(AnimId, AnimControl)]) -> FxHashMap<AnimId, NodeId> {
-		let mut owners = FxHashMap::default();
+	fn anim_owners(&self, controls: &[(AnimId, AnimControl)]) -> HashMap<AnimId, NodeId> {
+		let mut owners = HashMap::default();
 		if controls
 			.iter()
 			.all(|(id, _)| self.anim.waapi.contains_key(id))

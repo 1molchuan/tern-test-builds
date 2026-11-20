@@ -7,8 +7,8 @@ use std::{
 	rc::Rc,
 };
 
-use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use smallvec::SmallVec;
+use stencil_hash::{HashMap, HashSet};
 
 use crate::{
 	Atom, AttrValue, Document, ElementState, Node, NodeId, Nodes, Tag,
@@ -435,13 +435,13 @@ struct SiblingPrefix {
 #[derive(Debug, Default)]
 struct PrefixIndex {
 	/// By the last compound's first class.
-	by_class:  FxHashMap<Atom, Vec<SiblingPrefix>>,
+	by_class:  HashMap<Atom, Vec<SiblingPrefix>>,
 	/// By its tag, when it names no class.
-	by_tag:    FxHashMap<Tag, Vec<SiblingPrefix>>,
+	by_tag:    HashMap<Tag, Vec<SiblingPrefix>>,
 	/// A last compound naming neither, linked by `>` to a compound naming a
 	/// class (`.log > *`): by that class, tested on the children of the
 	/// elements having it.
-	by_parent: FxHashMap<Atom, Vec<SiblingPrefix>>,
+	by_parent: HashMap<Atom, Vec<SiblingPrefix>>,
 	/// Everything else.
 	rest:      Vec<SiblingPrefix>,
 }
@@ -536,7 +536,7 @@ impl Relaxed {
 #[derive(Debug, Default)]
 struct RelaxedSet {
 	/// Compounds requiring a class, by their first one.
-	by_class: FxHashMap<Atom, Vec<Relaxed>>,
+	by_class: HashMap<Atom, Vec<Relaxed>>,
 	/// Compounds requiring no class.
 	rest:     Vec<Relaxed>,
 }
@@ -674,7 +674,7 @@ impl HasAnchor {
 #[derive(Debug, Default)]
 struct HasAnchors {
 	/// By the first class of their filter.
-	by_class:   FxHashMap<Atom, Vec<HasAnchor>>,
+	by_class:   HashMap<Atom, Vec<HasAnchor>>,
 	/// Those whose filter names no class.
 	rest:       Vec<HasAnchor>,
 	/// Whether there is one.
@@ -770,11 +770,11 @@ const HAS_BELOW: usize = 64;
 #[derive(Debug, Default)]
 struct HasArgs {
 	/// By the compound's first class.
-	by_class:   FxHashMap<Atom, Vec<(CompiledCompound, u32)>>,
+	by_class:   HashMap<Atom, Vec<(CompiledCompound, u32)>>,
 	/// By its tag, when it names no class.
-	by_tag:     FxHashMap<Tag, Vec<(CompiledCompound, u32)>>,
+	by_tag:     HashMap<Tag, Vec<(CompiledCompound, u32)>>,
 	/// By an attribute it tests (`id` for an id), when it names neither.
-	by_attr:    FxHashMap<Atom, Vec<(CompiledCompound, u32)>>,
+	by_attr:    HashMap<Atom, Vec<(CompiledCompound, u32)>>,
 	/// The arguments filed, with their group.
 	sets:       Vec<(Box<[CompiledCompound]>, u32)>,
 	/// How many times the groups changed: the groups an element was found
@@ -875,9 +875,9 @@ impl HasArgs {
 #[derive(Debug, Default)]
 pub(super) struct AncestorDeps {
 	/// Descendant invalidation entries by class.
-	descendant_classes:  FxHashMap<Atom, Vec<DescendantEntry>>,
+	descendant_classes:  HashMap<Atom, Vec<DescendantEntry>>,
 	/// Descendant invalidation entries by attribute name (`id` included).
-	descendant_attrs:    FxHashMap<Atom, Vec<DescendantEntry>>,
+	descendant_attrs:    HashMap<Atom, Vec<DescendantEntry>>,
 	/// Descendant invalidation entries by state flag ([`STATES`] order).
 	descendant_states:   [Vec<DescendantEntry>; 5],
 	/// Descendant invalidation entries of ancestor compounds holding a
@@ -897,21 +897,21 @@ pub(super) struct AncestorDeps {
 	/// flip a `:has()` anywhere below its parent.
 	has_contexts:        RelaxedSet,
 	/// Interned subjects of the entries.
-	subjects:            FxHashSet<Subject>,
+	subjects:            HashSet<Subject>,
 	/// Every descendant entry added, by feature, filter and subject address
 	/// ([`AncestorDeps::add_descendant`]): adding one stays O(1) instead of
 	/// scanning its list, which made compiling large sheets quadratic.
-	descendant_seen:     FxHashSet<(DescendantKey, Relaxed, usize)>,
+	descendant_seen:     HashSet<(DescendantKey, Relaxed, usize)>,
 	/// Classes any selector tests, on any compound: toggling another one
 	/// cannot change what anything matches.
-	classes:             FxHashSet<Atom>,
+	classes:             HashSet<Atom>,
 	/// Per state flag ([`STATES`] order), every compound testing it, relaxed:
 	/// flipping the flag on an element meeting none changes no match.
 	state_compounds:     [RelaxedSet; 5],
 	/// Attribute names any selector tests, on any compound (`id` included):
 	/// changing another attribute of an SVG element cannot change what it
 	/// matches, so [`super::attr_changed`] skips the re-match.
-	pub selector_attrs:  FxHashSet<Atom>,
+	pub selector_attrs:  HashSet<Atom>,
 	/// Attribute names with an exact value tested by an ancestor filter.
 	pub bloom_values:    BloomValues,
 	/// Selector prefixes up to a subject or ancestor compound that tests the
@@ -931,10 +931,10 @@ pub(super) struct AncestorDeps {
 	/// Classes tested on an element's siblings: on a `+` step's previous
 	/// sibling and in `:nth-child(… of S)` filters. Only these (with
 	/// [`AncestorDeps::sibling_attrs`]) make a change among siblings.
-	pub sibling_classes: FxHashSet<Atom>,
+	pub sibling_classes: HashSet<Atom>,
 	/// Attribute names tested on siblings (`id` included), as
 	/// [`AncestorDeps::sibling_classes`].
-	pub sibling_attrs:   FxHashSet<Atom>,
+	pub sibling_attrs:   HashSet<Atom>,
 	/// State flags tested on siblings (`.a:hover + .b`), as
 	/// [`AncestorDeps::sibling_classes`].
 	pub sibling_states:  ElementState,
@@ -1096,7 +1096,7 @@ impl AncestorDeps {
 		let n = &doc.nodes[node];
 		let has = |name: Atom| n.attr(name).and_then(AttrValue::text).is_some();
 		let cx = MatchCx { doc };
-		let mut hasher = FxHasher::default();
+		let mut hasher = stencil_hash::hasher();
 		for (index, entry) in self.descendant_has.iter().enumerate() {
 			if !entry.filter.matches(n.tag(), n.classes.as_slice(), &has) {
 				continue;
@@ -2399,7 +2399,7 @@ fn is_last_child(doc: &Document, id: NodeId) -> bool {
 /// Hashes one bloom feature (`kind` separates tags, ids, classes and
 /// attributes).
 fn feature_hash(kind: u8, value: impl Hash) -> u32 {
-	let mut hasher = FxHasher::default();
+	let mut hasher = stencil_hash::hasher();
 	kind.hash(&mut hasher);
 	value.hash(&mut hasher);
 	let h = hasher.finish();
@@ -2590,7 +2590,7 @@ const MEMO_CAP: usize = 256;
 thread_local! {
 	/// Compiled ad-hoc selector lists by source text. Per thread because atoms
 	/// are interned per thread.
-	static MEMO: RefCell<FxHashMap<Box<str>, Compiled>> = RefCell::new(FxHashMap::default());
+	static MEMO: RefCell<HashMap<Box<str>, Compiled>> = RefCell::new(HashMap::default());
 }
 
 /// The compiled list for `selectors`, parsing it only on first use.

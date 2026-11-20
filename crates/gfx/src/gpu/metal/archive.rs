@@ -31,8 +31,8 @@ use std::{
 use objc2::{available, rc::Retained, runtime::ProtocolObject};
 use objc2_foundation::{NSArray, NSError, NSProcessInfo, NSURL};
 use objc2_metal::{
-	MTLBinaryArchive, MTLBinaryArchiveDescriptor, MTLDevice, MTLLanguageVersion,
-	MTLPipelineOption, MTLRenderPipelineDescriptor, MTLRenderPipelineState,
+	MTLBinaryArchive, MTLBinaryArchiveDescriptor, MTLDevice, MTLLanguageVersion, MTLPipelineOption,
+	MTLRenderPipelineDescriptor, MTLRenderPipelineState,
 };
 use parking_lot::{Mutex, RwLock};
 
@@ -258,7 +258,9 @@ impl Archive {
 		let state = state?;
 		let added = {
 			let _write = self.lock.write();
-			self.raw.addRenderPipelineFunctionsWithDescriptor_error(desc)
+			self
+				.raw
+				.addRenderPipelineFunctionsWithDescriptor_error(desc)
 		};
 		match added {
 			Ok(()) => {
@@ -324,21 +326,26 @@ impl Archive {
 	/// pipelines are compiled again next launch.
 	fn save(&self) {
 		let _span = tracing::debug_span!("metal_binary_archive_save").entered();
-		let tmp = self.path.with_extension(format!("{}.tmp", std::process::id()));
+		let tmp = self
+			.path
+			.with_extension(format!("{}.tmp", std::process::id()));
 		let write = || -> Result<u64, String> {
 			if let Some(dir) = self.path.parent() {
 				std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
 			}
 			let _ = std::fs::remove_file(&tmp);
-			let url = NSURL::from_file_path(&tmp)
-				.ok_or_else(|| "no file URL for the archive".to_owned())?;
+			let url =
+				NSURL::from_file_path(&tmp).ok_or_else(|| "no file URL for the archive".to_owned())?;
 			{
 				let _write = self.lock.write();
-				self.raw
+				self
+					.raw
 					.serializeToURL_error(&url)
 					.map_err(|error| error.localizedDescription().to_string())?;
 			}
-			let bytes = std::fs::metadata(&tmp).map_err(|error| error.to_string())?.len();
+			let bytes = std::fs::metadata(&tmp)
+				.map_err(|error| error.to_string())?
+				.len();
 			if bytes > MAX_BYTES {
 				return Err(format!("{bytes} bytes, past the {MAX_BYTES} kept"));
 			}

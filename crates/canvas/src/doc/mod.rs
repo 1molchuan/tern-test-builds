@@ -16,8 +16,8 @@ use std::sync::{
 };
 
 use glam::{DAffine2, DVec2};
-use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
+use stencil_hash::{HashMap, HashSet};
 
 pub use self::history::{Entry, History, Write};
 use self::spatial::Grid;
@@ -90,7 +90,7 @@ impl Doc {
 		let undo = self.records.apply(change);
 		// The undo ops in reverse are in forward order; the first one per
 		// record holds its state before the change.
-		let mut seen = FxHashSet::default();
+		let mut seen = HashSet::default();
 		let mut touched = Vec::with_capacity(undo.ops.len());
 		for op in undo.ops.iter().rev() {
 			let entry = match op {
@@ -251,23 +251,23 @@ struct Node {
 #[derive(Debug, Default)]
 struct Paint {
 	order: Vec<Id>,
-	depth: FxHashMap<Id, usize>,
+	depth: HashMap<Id, usize>,
 }
 
 /// Everything [`Doc`] derives from its records.
 #[derive(Debug, Default)]
 struct Derived {
-	nodes:      FxHashMap<Id, Node>,
+	nodes:      HashMap<Id, Node>,
 	/// Resolved parent → children sorted by `(index, id)`.
-	children:   FxHashMap<Option<Id>, Vec<Id>>,
+	children:   HashMap<Option<Id>, Vec<Id>>,
 	/// Recorded parent → the shapes naming it, whether or not it exists or
 	/// is a group: who to re-resolve when it comes, goes or changes kind.
-	kids:       FxHashMap<Id, Vec<Id>>,
+	kids:       HashMap<Id, Vec<Id>>,
 	/// Target → arrows bound to it, sorted.
-	bound:      FxHashMap<Id, Vec<Id>>,
+	bound:      HashMap<Id, Vec<Id>>,
 	grid:       Grid,
 	/// Shapes on a cycle of parent links (normally none).
-	on_cycle:   FxHashSet<Id>,
+	on_cycle:   HashSet<Id>,
 	paint:      OnceLock<Paint>,
 	/// [`Doc::content`], computed on first ask after a change.
 	content:    OnceLock<Option<Rect>>,
@@ -313,7 +313,7 @@ fn insert_sorted(list: &mut Vec<Id>, item: Id) {
 }
 
 /// Removes `item` from the list under `key`, dropping the emptied list.
-fn unlist<K: std::hash::Hash + Eq + Copy>(map: &mut FxHashMap<K, Vec<Id>>, key: K, item: Id) {
+fn unlist<K: std::hash::Hash + Eq + Copy>(map: &mut HashMap<K, Vec<Id>>, key: K, item: Id) {
 	if let Some(list) = map.get_mut(&key) {
 		if let Some(at) = list.iter().position(|&x| x == item) {
 			list.remove(at);
@@ -384,8 +384,8 @@ impl Derived {
 
 		// 1. Bookkeeping by record: parent links, bindings, who to re-resolve.
 		let mut resolve: Vec<Id> = Vec::with_capacity(touched.len());
-		let mut queued: FxHashSet<Id> = FxHashSet::default();
-		let mut reorder: FxHashSet<Id> = FxHashSet::default();
+		let mut queued: HashSet<Id> = HashSet::default();
+		let mut reorder: HashSet<Id> = HashSet::default();
 		for &(id, old) in touched {
 			let new = records.shape(id);
 			let (old_parent, new_parent) = (old.and_then(|s| s.parent), new.and_then(|s| s.parent));
@@ -460,9 +460,9 @@ impl Derived {
 
 		// 3. Children lists: removals, then insertions in sorted order.
 		let structural = placements.iter().any(|p| p.relist);
-		let mut dirty: FxHashSet<Id> = FxHashSet::default();
-		let mut leaving: FxHashMap<Option<Id>, FxHashSet<Id>> = FxHashMap::default();
-		let mut entering: FxHashMap<Option<Id>, Vec<Id>> = FxHashMap::default();
+		let mut dirty: HashSet<Id> = HashSet::default();
+		let mut leaving: HashMap<Option<Id>, HashSet<Id>> = HashMap::default();
+		let mut entering: HashMap<Option<Id>, Vec<Id>> = HashMap::default();
 		for p in placements.iter().filter(|p| p.relist) {
 			if let Some(before) = p.before {
 				leaving.entry(before).or_default().insert(p.id);
@@ -546,7 +546,7 @@ impl Derived {
 				roots.iter().map(|&id| (self.chain_len(id), id)).collect();
 			by_depth.sort_unstable();
 			by_depth.dedup();
-			let mut done: FxHashSet<Id> = FxHashSet::default();
+			let mut done: HashSet<Id> = HashSet::default();
 			let mut stack: Vec<Id> = Vec::new();
 			for (_, root) in by_depth {
 				if done.contains(&root) {
@@ -578,7 +578,7 @@ impl Derived {
 
 		// 6. Group bounds, deepest first, for every group whose descendants
 		// changed and its ancestors.
-		let mut groups: FxHashSet<Id> = FxHashSet::default();
+		let mut groups: HashSet<Id> = HashSet::default();
 		for id in dirty {
 			let mut at = Some(id);
 			while let Some(g) = at {
@@ -625,7 +625,7 @@ impl Derived {
 
 	/// Recomputes a non-group's page bounds and files them in the grid; a
 	/// group's wait for the group pass. Marks the groups to recompute.
-	fn refresh_bounds(&mut self, shape: &Shape, id: Id, node: Node, dirty: &mut FxHashSet<Id>) {
+	fn refresh_bounds(&mut self, shape: &Shape, id: Id, node: Node, dirty: &mut HashSet<Id>) {
 		dirty.extend(node.parent);
 		if is_group(shape) {
 			self.grid.remove(id);
@@ -643,7 +643,7 @@ impl Derived {
 		let _span = tracing::debug_span!("paint_order", shapes = self.nodes.len()).entered();
 		let mut paint = Paint {
 			order: Vec::with_capacity(self.nodes.len()),
-			depth: FxHashMap::with_capacity_and_hasher(self.nodes.len(), Default::default()),
+			depth: HashMap::with_capacity_and_hasher(self.nodes.len(), Default::default()),
 		};
 		let list = |parent: Option<Id>| self.children.get(&parent).map_or_default(Vec::as_slice);
 		// (group being walked, its children, next child)

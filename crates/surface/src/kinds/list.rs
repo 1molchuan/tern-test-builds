@@ -40,8 +40,8 @@
 
 use std::ops::Range;
 
-use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
+use stencil_hash::HashMap;
 use stencil_kit::Kbds;
 use stencil_term::{Document, Kind, Node, RevealAt};
 use stencil_ui::{Event, EventKind, HasUi, NodeId, ScrollBehavior, Tag, Ui, css::Property as P};
@@ -577,8 +577,7 @@ impl ListState {
 		if same {
 			return false;
 		}
-		let mut old: FxHashMap<String, Row> =
-			self.rows.drain(..).map(|r| (r.id.clone(), r)).collect();
+		let mut old: HashMap<String, Row> = self.rows.drain(..).map(|r| (r.id.clone(), r)).collect();
 		self.rows = ids
 			.iter()
 			.filter_map(|id| {
@@ -861,7 +860,7 @@ fn build_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, el: NodeId) -> ListDom 
 /// does not scroll itself or does not show `item`.
 fn scroll_to_item<A: 'static>(
 	ui: &mut Ui<A>,
-	nodes: &FxHashMap<String, Mounted>,
+	nodes: &HashMap<String, Mounted>,
 	ls: &ListState,
 	item: &str,
 	at: RevealAt,

@@ -11,15 +11,15 @@ use std::{
 };
 
 use harfrust::{ShaperData, ShaperInstance, Tag, Variation};
-#[cfg(portable)]
-use rustc_hash::FxHashSet;
-use rustc_hash::{FxHashMap, FxHasher};
 use skrifa::{
 	MetadataProvider,
 	instance::{LocationRef, NormalizedCoord, Size},
 	string::StringId,
 };
 use smallvec::SmallVec;
+use stencil_hash::HashMap;
+#[cfg(portable)]
+use stencil_hash::HashSet;
 
 use crate::{
 	backend::{self, FaceHandle, SizedHandle},
@@ -269,7 +269,7 @@ pub struct Face {
 	/// Platform backend state of the face.
 	pub platform: FaceHandle,
 	/// Codepoint → glyph (0 = missing) cache.
-	cmap:         FxHashMap<u32, u16>,
+	cmap:         HashMap<u32, u16>,
 }
 
 impl Face {
@@ -315,7 +315,7 @@ impl Face {
 			apple_ui,
 			color: color.unwrap_or(has_color),
 			platform,
-			cmap: FxHashMap::default(),
+			cmap: HashMap::default(),
 		})
 	}
 
@@ -538,7 +538,7 @@ pub struct SizedFont {
 /// synthetic italic, or the [`backend::installed_generation`] of a miss,
 /// retried once the installed fonts change (a font installed while the app
 /// runs resolves without a restart).
-type WeightCache = FxHashMap<(u16, bool), Result<(FaceId, bool), u64>>;
+type WeightCache = HashMap<(u16, bool), Result<(FaceId, bool), u64>>;
 
 /// A family entry matched to a face.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -626,31 +626,31 @@ pub struct FontSystem {
 	/// Loaded faces.
 	pub(crate) faces:         Vec<Face>,
 	/// Registered `@font-face` families by lowercase name.
-	families:                 FxHashMap<String, SmallVec<[FaceId; 4]>>,
+	families:                 HashMap<String, SmallVec<[FaceId; 4]>>,
 	/// System family lookups: name → (weight, italic) → face and synthetic
 	/// italic.
-	system:                   FxHashMap<String, WeightCache>,
+	system:                   HashMap<String, WeightCache>,
 	/// Face names that name no family ([`FontSystem::face_name`]) → how they
 	/// read, or the [`backend::installed_generation`] of a miss.
-	face_names:               FxHashMap<String, Result<FaceName, u64>>,
+	face_names:               HashMap<String, Result<FaceName, u64>>,
 	/// Installed faces the DirectWrite or portable backend loaded (CoreText
 	/// keeps them itself).
 	#[cfg(not(coretext))]
 	pub(crate) installed:     backend::Installed,
 	/// System faces by PostScript name.
 	#[cfg_attr(not(coretext), expect(dead_code, reason = "no system faces without CoreText"))]
-	pub(crate) by_postscript: FxHashMap<String, FaceId>,
+	pub(crate) by_postscript: HashMap<String, FaceId>,
 	/// Generic/system family → registered family (lowercase) used when the
 	/// platform has no such font.
-	aliases:                  FxHashMap<Family, String>,
+	aliases:                  HashMap<Family, String>,
 	/// Resolved family chains by hash of their [`Chain`] key, collisions
 	/// told apart by comparing it: valid while the registered families,
 	/// aliases and installed fonts stand (cleared when one changes).
-	chains:                   FxHashMap<u64, SmallVec<[Chain; 1]>>,
+	chains:                   HashMap<u64, SmallVec<[Chain; 1]>>,
 	/// The [`backend::installed_generation`] `chains` were resolved at.
 	chains_generation:        u64,
 	/// Cascade fallback: (codepoint, primary face, presentation) → face.
-	fallbacks:                FxHashMap<(u32, FaceId, Presentation), Option<FaceId>>,
+	fallbacks:                HashMap<(u32, FaceId, Presentation), Option<FaceId>>,
 	/// Registrations that changed what the cascade answers
 	/// ([`FontSystem::cascade_generation`]).
 	cascade:                  u64,
@@ -665,19 +665,19 @@ pub struct FontSystem {
 	missing:                  Option<MissingHook>,
 	/// The characters `missing` was told of.
 	#[cfg(portable)]
-	told:                     FxHashSet<char>,
+	told:                     HashSet<char>,
 	/// Interned font instances.
 	pub(crate) fonts:         Vec<FontInstance>,
 	/// (face, wght bits, opsz bits, synthetic italic) → instance id.
-	font_ids:                 FxHashMap<(FaceId, u32, u32, bool), u32>,
+	font_ids:                 HashMap<(FaceId, u32, u32, bool), u32>,
 	/// Interned sized fonts.
 	pub(crate) sized:         Vec<SizedFont>,
 	/// (instance, px bits) → sized id.
-	sized_ids:                FxHashMap<(u32, u32), u32>,
+	sized_ids:                HashMap<(u32, u32), u32>,
 	/// (instance, size bits) → metrics.
-	metrics:                  FxHashMap<(u32, u32), FontMetrics>,
+	metrics:                  HashMap<(u32, u32), FontMetrics>,
 	/// (instance, glyph) → its ink in ems ([`FontSystem::ink`]).
-	pub(crate) inks:          FxHashMap<(u32, u16), Option<[f32; 4]>>,
+	pub(crate) inks:          HashMap<(u32, u16), Option<[f32; 4]>>,
 	/// Shaping results and reusable buffers.
 	pub(crate) shaping:       ShapeCache,
 	/// The registration calls that succeeded, in order
@@ -699,16 +699,16 @@ impl FontSystem {
 	pub fn new() -> Self {
 		Self {
 			faces: Vec::new(),
-			families: FxHashMap::default(),
-			system: FxHashMap::default(),
-			face_names: FxHashMap::default(),
-			by_postscript: FxHashMap::default(),
+			families: HashMap::default(),
+			system: HashMap::default(),
+			face_names: HashMap::default(),
+			by_postscript: HashMap::default(),
 			#[cfg(not(coretext))]
 			installed: backend::Installed::new(),
-			aliases: FxHashMap::default(),
-			chains: FxHashMap::default(),
+			aliases: HashMap::default(),
+			chains: HashMap::default(),
 			chains_generation: 0,
-			fallbacks: FxHashMap::default(),
+			fallbacks: HashMap::default(),
 			cascade: 0,
 			symbols: Symbols::Unregistered,
 			#[cfg(portable)]
@@ -716,13 +716,13 @@ impl FontSystem {
 			#[cfg(portable)]
 			missing: None,
 			#[cfg(portable)]
-			told: FxHashSet::default(),
+			told: HashSet::default(),
 			fonts: Vec::new(),
-			font_ids: FxHashMap::default(),
+			font_ids: HashMap::default(),
 			sized: Vec::new(),
-			sized_ids: FxHashMap::default(),
-			metrics: FxHashMap::default(),
-			inks: FxHashMap::default(),
+			sized_ids: HashMap::default(),
+			metrics: HashMap::default(),
+			inks: HashMap::default(),
 			shaping: ShapeCache::default(),
 			registrations: Vec::new(),
 			#[cfg(feature = "svg")]
@@ -1097,7 +1097,7 @@ impl FontSystem {
 		}
 		let weight = style.weight.to_bits();
 		let hash = {
-			let mut hasher = FxHasher::default();
+			let mut hasher = stencil_hash::hasher();
 			style.families.hash(&mut hasher);
 			weight.hash(&mut hasher);
 			style.italic.hash(&mut hasher);

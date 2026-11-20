@@ -43,8 +43,8 @@
 use std::{cell::Cell, ops::Range, rc::Rc, sync::Arc};
 
 use glam::Mat4;
-use rustc_hash::FxHashMap;
 use stencil_color::Rgba;
+use stencil_hash::HashMap;
 
 use super::{
 	Caches, PaintCx, background, convert,
@@ -84,23 +84,23 @@ pub(super) struct ListScratch([gfx::Scene; MAX_LIST_DEPTH]);
 
 /// A canvas-less slice of a fragment recording.
 pub(super) struct Listed {
-	scene:     gfx::Scene,
-	key:       ListKey,
+	scene:             gfx::Scene,
+	key:               ListKey,
 	/// The input view when a draw was skipped or a painter may have read it.
-	culled:    Option<ListView>,
+	culled:            Option<ListView>,
 	/// Offset of the last visited box or scrollbar in a plain run: its clip
 	/// chain stays pushed for whatever follows. A whole layer leaves its
 	/// entry chain pushed as it was.
-	tail:      Option<usize>,
+	tail:              Option<usize>,
 	/// The subtree changed through one of the recording invalidation walks.
-	pub(super) stale: bool,
+	pub(super) stale:  bool,
 	/// Own samples (nested painter recordings track their own).
 	pub(super) images: Vec<(gfx::ImageId, Option<u64>)>,
 	/// Last use or recording, to release idle copies.
 	pub(super) used:   u64,
 	/// A stable candidate that must be emitted directly, e.g. one with a
 	/// nested fragment. Avoid speculatively copying it again.
-	blocked: bool,
+	blocked:           bool,
 }
 
 #[derive(PartialEq, Eq)]
@@ -136,14 +136,13 @@ struct ListView {
 /// report their view dependence as well, so an outer list never loses it.
 #[derive(Default)]
 struct Listing {
-	depth:     usize,
+	depth:    usize,
 	/// A plain run may push and pop its own clips, not the clips it started
 	/// with. A layer may not sync to a chain that escapes its base at all.
-	clip_min:  usize,
-	culled:    bool,
-	blocked:   bool,
+	clip_min: usize,
+	culled:   bool,
+	blocked:  bool,
 }
-
 
 /// Scene writer for one build.
 pub struct Emitter<'a> {
@@ -164,13 +163,13 @@ pub struct Emitter<'a> {
 	/// Painters' retained sub-scenes ([`super::PaintCx::retained`]).
 	pub retained:       &'a mut super::retained::Cache,
 	/// SVG `text` boxes in user space, measured while painting.
-	pub texts:          &'a mut FxHashMap<NodeId, gfx::Rect>,
+	pub texts:          &'a mut HashMap<NodeId, gfx::Rect>,
 	/// User-space SVG outlines retained across scene rebuilds.
-	pub svg_paths:      &'a mut FxHashMap<NodeId, super::svg::CachedPath>,
+	pub svg_paths:      &'a mut HashMap<NodeId, super::svg::CachedPath>,
 	/// Reused glyph buffer.
 	pub glyphs:         &'a mut Vec<gfx::GlyphInstance>,
 	/// Raster scales of layer roots at the last build: `(ideal, used)`.
-	raster:             &'a mut FxHashMap<NodeId, super::Raster>,
+	raster:             &'a mut HashMap<NodeId, super::Raster>,
 	/// Texels per CSS px of the current layer's raster (the device scale at
 	/// the root): glyph sizes and pixel snapping follow it.
 	pub scale:          f32,
@@ -301,9 +300,8 @@ impl<'a> Emitter<'a> {
 		frame: u64,
 		timed: &'a mut Vec<NodeId>,
 	) -> Self {
-		let Caches {
-			masks, urls, texts, svg_paths, raster, glyphs, clips, retained, list_scratch,
-		} = caches;
+		let Caches { masks, urls, texts, svg_paths, raster, glyphs, clips, retained, list_scratch } =
+			caches;
 		#[cfg(test)]
 		let cull = !doc.paint.unculled;
 		#[cfg(not(test))]
@@ -621,16 +619,16 @@ impl<'a> Emitter<'a> {
 		let matrix = |m: Mat4| m.to_cols_array().map(f32::to_bits);
 		let key = ListKey {
 			origin: geo.origin.map(f32::to_bits),
-			snap: geo.snap.map(f32::to_bits),
-			scale: self.scale.to_bits(),
+			snap:   geo.snap.map(f32::to_bits),
+			scale:  self.scale.to_bits(),
 			device: self.device.to_bits(),
 			offset: self.offset.map(f32::to_bits),
-			clips: [self.base, geo.clip],
-			len: range.len(),
-			depth: self.listing.depth,
-			layer: layer.map(|space| ListLayer {
-				outer: matrix(plan.spaces[geo.space as usize].to_viewport),
-				local: self.local.map(matrix),
+			clips:  [self.base, geo.clip],
+			len:    range.len(),
+			depth:  self.listing.depth,
+			layer:  layer.map(|space| ListLayer {
+				outer:     matrix(plan.spaces[geo.space as usize].to_viewport),
+				local:     self.local.map(matrix),
 				transform: space.map(|s| matrix(plan.spaces[s as usize].transform)),
 			}),
 		};
@@ -638,9 +636,11 @@ impl<'a> Emitter<'a> {
 			([rect.x, rect.y, rect.w, rect.h].map(f32::to_bits), space == geo.space)
 		};
 		let view = ListView {
-			clip: self.view.map(|(rect, space)| bits(rect, space)),
-			bound: self.bound.map(|(rect, space, _)| bits(rect, space)),
-			at_bound: self.bound.is_some_and(|(_, _, depth)| depth == self.clips.layers.len()),
+			clip:     self.view.map(|(rect, space)| bits(rect, space)),
+			bound:    self.bound.map(|(rect, space, _)| bits(rect, space)),
+			at_bound: self
+				.bound
+				.is_some_and(|(_, _, depth)| depth == self.clips.layers.len()),
 		};
 		let mut lists = doc.paint.lists.borrow_mut();
 		if let Some(list) = lists.get_mut(&node)
@@ -676,11 +676,8 @@ impl<'a> Emitter<'a> {
 		};
 		scene.clear();
 		std::mem::swap(self.scene, &mut scene);
-		let listing = Listing {
-			depth: depth + 1,
-			clip_min: self.clips.active.len(),
-			..Listing::default()
-		};
+		let listing =
+			Listing { depth: depth + 1, clip_min: self.clips.active.len(), ..Listing::default() };
 		let parent = std::mem::replace(&mut self.listing, listing);
 		let settling = std::mem::take(&mut self.settling);
 		let timed = self.timed.len();
@@ -873,7 +870,9 @@ impl<'a> Emitter<'a> {
 		let seen = view.map(|v| v.translate(-origin[0], -origin[1]));
 		let windowed_barrier = {
 			let mut fragments = self.doc.paint.fragments.borrow_mut();
-			let state = fragments.get_mut(&node).expect("fragment roots keep their state");
+			let state = fragments
+				.get_mut(&node)
+				.expect("fragment roots keep their state");
 			state.seen = seen.filter(|_| state.windowed);
 			state.barrier = barrier.map(|mut placement| {
 				placement.windowed = state.windowed;
@@ -885,7 +884,9 @@ impl<'a> Emitter<'a> {
 		let (fragment, at) = self.record(plan, push, end, seen);
 		if windowed_barrier {
 			let mut fragments = self.doc.paint.fragments.borrow_mut();
-			let state = fragments.get_mut(&node).expect("fragment roots keep their state");
+			let state = fragments
+				.get_mut(&node)
+				.expect("fragment roots keep their state");
 			if let Some(placement) = &mut state.barrier {
 				placement.window = state.window;
 			}
@@ -974,7 +975,12 @@ impl<'a> Emitter<'a> {
 			checks
 				.iter()
 				.copied()
-				.chain(fragments.iter().filter(|(_, s)| windowed(s)).map(|(&node, _)| node))
+				.chain(
+					fragments
+						.iter()
+						.filter(|(_, s)| windowed(s))
+						.map(|(&node, _)| node),
+				)
 				.filter_map(|node| Some((plan.push(node)?, node)))
 				.collect()
 		};
@@ -1130,7 +1136,11 @@ impl<'a> Emitter<'a> {
 			let state = &fragments[&node];
 			// A requested recording inside a kept recording shows the same
 			// part the enclosing recording references.
-			if state.windowed { seen.or(state.seen) } else { None }
+			if state.windowed {
+				seen.or(state.seen)
+			} else {
+				None
+			}
 		};
 		// What of the root must show: all of its border box, or a windowed
 		// one's ink within the shown part.
@@ -1150,13 +1160,12 @@ impl<'a> Emitter<'a> {
 			let held_window = state.window.filter(|window| {
 				same_scale && want.is_some_and(|w| w.is_empty() || within(&w, window))
 			});
-			let whole_box = state.window.is_none()
-				&& want.is_none_or(|w| w.is_empty() || within(&w, &whole));
+			let whole_box =
+				state.window.is_none() && want.is_none_or(|w| w.is_empty() || within(&w, &whole));
 			match state.last.take() {
 				Some(last)
 					if current
-						&& (held_window.is_some()
-							|| (whole_box && last.size == [whole.w, whole.h])) =>
+						&& (held_window.is_some() || (whole_box && last.size == [whole.w, whole.h])) =>
 				{
 					state.last = Some(Arc::clone(&last));
 					// Kept only while recording build after build.
@@ -1482,10 +1491,13 @@ impl<'a> Emitter<'a> {
 		// A registered URL lens can start drawing when an external source
 		// appears, without restyling this layer or altering an existing sample.
 		if self.listing.depth != 0
-			&& [Property::Filter, Property::BackdropFilter].into_iter().any(|p| {
-				convert::filter_list(style, p).iter().any(|f| matches!(f, crate::css::FilterFn::Url(_)))
-			})
-		{
+			&& [Property::Filter, Property::BackdropFilter]
+				.into_iter()
+				.any(|p| {
+					convert::filter_list(style, p)
+						.iter()
+						.any(|f| matches!(f, crate::css::FilterFn::Url(_)))
+				}) {
 			self.listing.blocked = true;
 		}
 		super::filters::filters(
@@ -1685,8 +1697,8 @@ impl<'a> Emitter<'a> {
 		let own = view.is_none_or(|v| !outside(&border.outset(look.spill as f32), &v));
 		// Whether its painted content may show.
 		let draws = painted.is_some() && view.zip(ink).is_none_or(|(v, ink)| !outside(&ink, &v));
-		self.listing.culled |= (!own && (look.decorated || look.outline))
-			|| (painted.is_some() && !draws);
+		self.listing.culled |=
+			(!own && (look.decorated || look.outline)) || (painted.is_some() && !draws);
 		if let Some(v) = view
 			&& !own
 			&& !draws
@@ -3740,7 +3752,9 @@ mod tests {
 		painted(&mut doc, &gpu, &mut renderer);
 		let pane_before = doc.fragment(pane).expect("recorded");
 		let block_before = doc.fragment(block).expect("recorded");
-		let window = doc.paint.fragments.borrow()[&block].window.expect("clipped");
+		let window = doc.paint.fragments.borrow()[&block]
+			.window
+			.expect("clipped");
 		assert!(window.y > 0.0 && window.h > 140.0, "scrolling left room: {window:?}");
 		let image_before = render(&mut doc, &gpu, &mut renderer);
 
@@ -3776,7 +3790,9 @@ mod tests {
 			build(&mut doc, t, &gpu, &mut renderer);
 		}
 		assert!(doc.anim.value_slots.forces_space(row));
-		let window = doc.paint.fragments.borrow()[&block].window.expect("clipped");
+		let window = doc.paint.fragments.borrow()[&block]
+			.window
+			.expect("clipped");
 		assert_eq!(build(&mut doc, 100.0, &gpu, &mut renderer).0, 0, "the turn records nothing");
 		let slotted = render(&mut doc, &gpu, &mut renderer);
 		doc.mark_repaint(row);
@@ -3787,7 +3803,9 @@ mod tests {
 		let pane_before = doc.fragment(pane).expect("recorded");
 		assert_eq!(build(&mut doc, 750.0, &gpu, &mut renderer), (2, 0));
 		assert!(!std::sync::Arc::ptr_eq(&pane_before, &doc.fragment(pane).expect("recorded")));
-		let grown = doc.paint.fragments.borrow()[&block].window.expect("clipped");
+		let grown = doc.paint.fragments.borrow()[&block]
+			.window
+			.expect("clipped");
 		assert!(grown.right() > window.right(), "the translating slot grew the window");
 		let image = render(&mut doc, &gpu, &mut renderer);
 		assert_eq!(image.pixel(140, 50), Rgba8([204, 0, 0, 255]), "the moved box shows");

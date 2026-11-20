@@ -97,7 +97,7 @@ pub struct Disk {
 	pub size:  u64,
 	/// The file's inode (0 where the platform has none).
 	pub inode: u64,
-	/// Content identity: `FxHash` over the bytes in 1 MiB blocks.
+	/// Content identity: XXH3-64 over the bytes in 1 MiB blocks.
 	pub hash:  u64,
 }
 

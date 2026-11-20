@@ -12,7 +12,7 @@
 
 pub mod view;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use stencil_hash::{HashMap, HashSet};
 use stencil_ui::{Document, NodeId, NodeKind, gfx::CanvasMemory};
 
 use crate::{agent::Cx, node};
@@ -237,16 +237,16 @@ pub(crate) const fn publish(_state: &mut State, _cx: &mut Cx<'_>, _model: &mut M
 fn take(cx: &mut Cx<'_>) -> Snapshot {
 	let overlay = cx.core.overlay.root();
 	let doc = cx.target.document();
-	let skip: FxHashSet<NodeId> = overlay
+	let skip: HashSet<NodeId> = overlay
 		.map_or_default(|root| subtree(doc, root))
 		.into_iter()
 		.collect();
-	let attached: FxHashSet<NodeId> = subtree(doc, doc.root())
+	let attached: HashSet<NodeId> = subtree(doc, doc.root())
 		.into_iter()
 		.filter(|n| !skip.contains(n))
 		.collect();
 	let mut out = Snapshot::default();
-	let mut tags: FxHashMap<&'static str, (usize, usize)> = FxHashMap::default();
+	let mut tags: HashMap<&'static str, (usize, usize)> = HashMap::default();
 	let mut roots = Vec::new();
 	let mut listening = Vec::new();
 	for (id, n) in doc.nodes.iter() {

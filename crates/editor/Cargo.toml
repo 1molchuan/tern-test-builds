@@ -7,12 +7,12 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
+stencil-hash.workspace = true
 bytemuck.workspace = true
 memchr.workspace = true
 # The document view reads `.docx` parts (XML in a ZIP package, whose reader
 # `stencil-mesh` shares).
 quick-xml.workspace = true
-rustc-hash.workspace = true
 smallvec.workspace = true
 stencil-code.workspace = true
 stencil-color.workspace = true

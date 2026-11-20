@@ -15,6 +15,7 @@ name = "bench"
 required-features = ["bench"]
 
 [dependencies]
+stencil-hash.workspace = true
 flume.workspace = true
 bytemuck.workspace = true
 # The surface documents' node indexes (`surface::doc`).

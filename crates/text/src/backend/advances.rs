@@ -3,12 +3,12 @@
 //! DirectWrite's natural measuring mode.
 
 use harfrust::font::{BuiltinFontFuncs, FontFuncs};
-use rustc_hash::FxHashMap;
 use skrifa::{
 	GlyphId, MetadataProvider,
 	instance::{LocationRef, Size},
 	metrics::GlyphMetrics,
 };
+use stencil_hash::HashMap;
 
 use crate::fonts::{Face, FontInstance};
 
@@ -18,7 +18,7 @@ pub struct Advances {
 	/// Size in CSS px.
 	size:   f32,
 	/// Glyph → advance in 16.16 px.
-	glyphs: FxHashMap<u32, i32>,
+	glyphs: HashMap<u32, i32>,
 }
 
 impl Advances {
@@ -28,7 +28,7 @@ impl Advances {
 		reason = "matches the CoreText backend, whose face load can fail"
 	)]
 	pub fn new(_face: &mut Face, _font: &FontInstance, size: f32) -> Option<Self> {
-		Some(Self { size, glyphs: FxHashMap::default() })
+		Some(Self { size, glyphs: HashMap::default() })
 	}
 
 	/// harfrust callbacks reading advances of `font` from `face`'s bytes.
@@ -46,7 +46,7 @@ pub struct AdvanceFuncs<'a> {
 	/// Scaled metrics at the instance's variation position.
 	metrics: GlyphMetrics<'a>,
 	/// Glyph → advance in 16.16 px.
-	glyphs:  &'a mut FxHashMap<u32, i32>,
+	glyphs:  &'a mut HashMap<u32, i32>,
 }
 
 impl FontFuncs for AdvanceFuncs<'_> {

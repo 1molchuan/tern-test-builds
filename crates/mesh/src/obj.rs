@@ -9,8 +9,8 @@
 //! statements are read by one [`MtlReader`] both inline (a fence carrying
 //! its own colors) and for [`crate::Mesh::apply_library`].
 
-use rustc_hash::FxHashMap;
 use stencil_color::Rgba8;
+use stencil_hash::HashMap;
 
 use crate::{
 	Input,
@@ -311,7 +311,7 @@ struct Parser {
 	/// `vn` normals, unit length (or zero).
 	normals:      Vec<[f32; 3]>,
 	/// Output vertex per corner key [v, vt, vn, smoothing group].
-	corners:      FxHashMap<[u32; 4], u32>,
+	corners:      HashMap<[u32; 4], u32>,
 	/// Output positions.
 	out_pos:      Vec<[f32; 3]>,
 	/// Output normals.
@@ -325,7 +325,7 @@ struct Parser {
 	/// Whether any output vertex has a `vt`.
 	any_uv:       bool,
 	/// Smoothing accumulator slot per (v, group).
-	smooth_ids:   FxHashMap<[u32; 2], u32>,
+	smooth_ids:   HashMap<[u32; 2], u32>,
 	/// The current smoothing group (0: off).
 	smoothing:    u32,
 	/// Index runs per (primitive, material).
@@ -333,7 +333,7 @@ struct Parser {
 	/// Materials in first-use order.
 	materials:    Vec<Material>,
 	/// Material index by name.
-	material_id:  FxHashMap<String, usize>,
+	material_id:  HashMap<String, usize>,
 	/// The material `usemtl` selected.
 	material:     Option<usize>,
 	/// `mtllib` names.
@@ -762,7 +762,7 @@ pub struct MtlReader {
 	/// Definitions in file order, first of a name only.
 	defs:    Vec<Material>,
 	/// Definition index by name.
-	names:   FxHashMap<String, usize>,
+	names:   HashMap<String, usize>,
 	/// Per definition: its `illum` model has no highlights (1), so its
 	/// specular is zeroed when reading finishes, whatever the order.
 	dull:    Vec<bool>,

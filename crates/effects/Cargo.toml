@@ -10,7 +10,7 @@ authors.workspace = true
 reduce-transparency = ["stencil-ui/reduce-transparency"]
 
 [dependencies]
-rustc-hash.workspace = true
+stencil-hash.workspace = true
 smallvec.workspace = true
 stencil-color.workspace = true
 stencil-ui.workspace = true

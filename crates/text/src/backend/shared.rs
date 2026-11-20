@@ -14,7 +14,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 use crate::fonts::FaceData;
 
@@ -22,7 +22,7 @@ use crate::fonts::FaceData;
 type Bytes = dyn AsRef<[u8]> + Send + Sync;
 
 /// Face bytes by `K`, held weakly: entries outlive no face.
-pub struct SharedFaces<K>(LazyLock<Mutex<FxHashMap<K, Weak<Bytes>>>>);
+pub struct SharedFaces<K>(LazyLock<Mutex<HashMap<K, Weak<Bytes>>>>);
 
 impl<K: Hash + Eq> SharedFaces<K> {
 	/// No bytes yet.

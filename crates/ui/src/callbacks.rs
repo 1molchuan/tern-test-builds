@@ -5,7 +5,7 @@
 //! [`run_callbacks`], which the host calls once per frame after
 //! [`crate::Document::update`].
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 use crate::{Ui, anim::AnimId};
 
@@ -36,7 +36,7 @@ pub(crate) struct Callbacks<A> {
 	/// Timers as `(due ms, id, callback)`, unordered.
 	timers:   Vec<(f64, u64, Callback<A>)>,
 	/// Callbacks waiting for WAAPI animations to finish.
-	finish:   FxHashMap<AnimId, Vec<Callback<A>>>,
+	finish:   HashMap<AnimId, Vec<Callback<A>>>,
 	/// Changes waiting for an extension's frame capture
 	/// ([`Ui::after_capture`]).
 	captured: Vec<Callback<A>>,
@@ -51,7 +51,7 @@ impl<A> Default for Callbacks<A> {
 	fn default() -> Self {
 		Self {
 			timers: Vec::new(),
-			finish: FxHashMap::default(),
+			finish: HashMap::default(),
 			captured: Vec::new(),
 			#[cfg(feature = "capture")]
 			shots: Vec::new(),

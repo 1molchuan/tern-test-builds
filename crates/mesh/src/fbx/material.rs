@@ -10,9 +10,9 @@
 
 use std::sync::Arc;
 
-use rustc_hash::FxHashMap;
 use stencil_color::{linear_to_srgb, srgb_to_linear};
 use stencil_encoding::base64::decode_lenient;
+use stencil_hash::HashMap;
 
 use super::{
 	scene::{Prop, Scene},
@@ -21,7 +21,7 @@ use super::{
 use crate::{AlphaMode, Channel, Map, MapSource, Material, Pbr, Slot, Wrap, resolve};
 
 /// Embedded video content already decoded, by object.
-pub type Videos = FxHashMap<u32, Option<Arc<[u8]>>>;
+pub type Videos = HashMap<u32, Option<Arc<[u8]>>>;
 
 /// The material slot a classic (Lambert/Phong) property's texture fills.
 const fn classic_slot(prop: &[u8]) -> Option<Slot> {

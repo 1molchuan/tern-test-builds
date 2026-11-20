@@ -23,9 +23,9 @@ use std::{
 	rc::Rc,
 };
 
-use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use stencil_color::Rgba;
+use stencil_hash::{HashMap, HashSet};
 
 use super::{
 	background, convert,
@@ -976,7 +976,7 @@ pub fn capture_glyphs(doc: &mut Document, target: NodeId) -> GlyphSnapshot {
 		)
 	};
 	let mut holders = Vec::new();
-	let mut seen = FxHashSet::default();
+	let mut seen = HashSet::default();
 	if let Some((holder, _)) = layout::inline_layout(doc, target) {
 		holders.push(holder);
 		seen.insert(holder);
@@ -990,7 +990,7 @@ pub fn capture_glyphs(doc: &mut Document, target: NodeId) -> GlyphSnapshot {
 		stack.extend(node.children.iter().rev().copied());
 	}
 	let mut snapshot =
-		GlyphSnapshot { anchor, clusters: Vec::new(), lookup: FxHashMap::default(), len: 0 };
+		GlyphSnapshot { anchor, clusters: Vec::new(), lookup: HashMap::default(), len: 0 };
 	let mut fonts = std::mem::take(&mut doc.fonts);
 	for holder in holders {
 		let relative = doc.relative_origin(holder, anchor);

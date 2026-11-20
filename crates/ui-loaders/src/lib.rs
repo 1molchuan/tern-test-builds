@@ -25,7 +25,7 @@ use std::{
 	sync::Once,
 };
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use stencil_hash::{HashMap, HashSet};
 use stencil_image::svg::Svg;
 use stencil_ui::{
 	HasUi, ImageLimits, Plugin, Ui, UrlLoader, UrlResource, decode_image_url, gfx,
@@ -55,9 +55,9 @@ pub struct FileLoader {
 #[derive(Default)]
 struct State {
 	/// URLs a worker is loading.
-	loading: FxHashSet<String>,
+	loading: HashSet<String>,
 	/// Finished loads the document has not taken yet.
-	done:    FxHashMap<String, UrlResource>,
+	done:    HashMap<String, UrlResource>,
 	/// Finished loads not yet reported to the document.
 	arrived: Vec<String>,
 }

@@ -4,7 +4,7 @@
 //! 3ds Max, which objects linked to them inherit.
 
 use glam::{Mat3, Mat4, Quat, Vec3};
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 use super::{Chunks, Reader, text};
 
@@ -246,7 +246,7 @@ pub(super) fn worlds(nodes: &[Node]) -> Vec<Mat4> {
 		.map(|n| Mat4::from_scale_rotation_translation(n.scale, n.rotation, n.position))
 		.collect();
 	let first = compose(&parents, &locals);
-	let mut targets: FxHashMap<(Kind, &str), usize> = FxHashMap::default();
+	let mut targets: HashMap<(Kind, &str), usize> = HashMap::default();
 	for (i, node) in nodes.iter().enumerate() {
 		if matches!(node.kind, Kind::Target | Kind::SpotTarget) {
 			targets.entry((node.kind, node.name.as_str())).or_insert(i);
@@ -287,7 +287,7 @@ pub(super) fn worlds(nodes: &[Node]) -> Vec<Mat4> {
 /// Every node's parent: the node its parent id names, None for roots, for
 /// ids no node has, and to break cycles.
 fn parents(nodes: &[Node]) -> Vec<Option<usize>> {
-	let mut by_id: FxHashMap<u16, usize> = FxHashMap::default();
+	let mut by_id: HashMap<u16, usize> = HashMap::default();
 	for (i, node) in nodes.iter().enumerate() {
 		by_id.entry(node.id).or_insert(i);
 	}

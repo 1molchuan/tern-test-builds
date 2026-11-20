@@ -45,7 +45,7 @@
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
 use glam::{DAffine2, DVec2};
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 use stencil_ui::{Cursor, Key, Modifiers, PointerType};
 
 use super::{
@@ -276,7 +276,7 @@ enum State {
 #[derive(Debug, Default)]
 struct Brush {
 	/// Page-space skeletons by shape, with the version each was built at.
-	shapes: FxHashMap<Id, (u64, Skeleton)>,
+	shapes: HashMap<Id, (u64, Skeleton)>,
 	/// The area last tested.
 	area:   Region,
 	/// Scratch for spatial queries.

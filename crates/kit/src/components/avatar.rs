@@ -255,10 +255,7 @@ pub fn initials(name: &str) -> String {
 
 /// A stable hue (`0..360`) for `key` (FNV-1a).
 pub fn avatar_hue(key: &str) -> u32 {
-	let hash = key
-		.bytes()
-		.fold(2_166_136_261_u32, |h, b| (h ^ u32::from(b)).wrapping_mul(16_777_619));
-	hash % 360
+	stencil_hash::fnv1a_32(key.as_bytes()) % 360
 }
 
 /// The mark gradient for `key` (a person's email, a repository's name).

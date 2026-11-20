@@ -40,8 +40,8 @@
 
 use std::hash::{Hash, Hasher};
 
-use rustc_hash::{FxHashMap, FxHasher};
 use serde_json::{Value, json};
+use stencil_hash::HashMap;
 use stencil_term::Document;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -146,11 +146,11 @@ pub(crate) struct Phone {
 	/// `null` where none applies): the stops stay hidden.
 	leveled:  bool,
 	/// The roles of the roles scope by id.
-	role_map: FxHashMap<String, Role>,
+	role_map: HashMap<String, Role>,
 	/// Per fact column: the unit a phone fact shows after its value.
 	units:    Vec<String>,
 	/// What [`render`] last drew from: scopes, actions, current, roles.
-	seen:     FxHashMap<&'static str, u64>,
+	seen:     HashMap<&'static str, u64>,
 	/// The role whose page is pushed.
 	open:     Option<String>,
 	/// The page drawn: its role's hash and the pending removal.
@@ -208,7 +208,7 @@ fn attr<A: 'static>(ui: &Ui<A>, n: NodeId, name: &str) -> Option<String> {
 
 /// A stable hash of `v`.
 fn hash<T: Hash>(v: &T) -> u64 {
-	let mut h = FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	v.hash(&mut h);
 	h.finish()
 }
@@ -247,7 +247,7 @@ fn title_case(s: &str) -> String {
 /// The roles of omp's roles scope from its `items` and `order`: each
 /// `role:`/`chain:` row with the `fallback:<key>:<i>` rows of its key.
 fn read_roles(items: &[Value], order: &[Value]) -> Vec<Role> {
-	let by_id: FxHashMap<&str, Props<'_>> = items
+	let by_id: HashMap<&str, Props<'_>> = items
 		.iter()
 		.filter_map(|v| {
 			let p = Props(v.as_object()?);
@@ -343,7 +343,7 @@ const fn reorder_acts(from: usize, to: usize) -> (&'static str, usize) {
 }
 
 /// The item `id` of the picker's catalog (`items`, then `itemsAdd`).
-fn find_item<'a>(drawn: &'a FxHashMap<&'static str, Value>, id: &str) -> Option<&'a Value> {
+fn find_item<'a>(drawn: &'a HashMap<&'static str, Value>, id: &str) -> Option<&'a Value> {
 	let is = |v: &&Value| v.get("id").and_then(Value::as_str) == Some(id);
 	drawn
 		.get("items")
@@ -359,7 +359,7 @@ fn find_item<'a>(drawn: &'a FxHashMap<&'static str, Value>, id: &str) -> Option<
 }
 
 /// The head prop `key` (`title`, `subtitle`, `icon`, `placeholder`, `noun`).
-fn head<'a>(drawn: &'a FxHashMap<&'static str, Value>, key: &str) -> Option<&'a Value> {
+fn head<'a>(drawn: &'a HashMap<&'static str, Value>, key: &str) -> Option<&'a Value> {
 	let at = ["title", "subtitle", "icon", "placeholder", "noun"]
 		.iter()
 		.position(|k| *k == key)?;
@@ -474,9 +474,9 @@ pub(super) fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, f: Frame) -> Phone {
 		roles: false,
 		models: false,
 		leveled: false,
-		role_map: FxHashMap::default(),
+		role_map: HashMap::default(),
 		units: Vec::new(),
-		seen: FxHashMap::default(),
+		seen: HashMap::default(),
 		open: None,
 		page_key: 0,
 		fb_rows: Vec::new(),
@@ -494,7 +494,7 @@ pub(super) fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, f: Frame) -> Phone {
 // ---------------------------------------------------------------- render
 
 /// Whether `key`'s hash `h` differs from what was drawn (and records it).
-fn moved(seen: &mut FxHashMap<&'static str, u64>, key: &'static str, h: u64) -> bool {
+fn moved(seen: &mut HashMap<&'static str, u64>, key: &'static str, h: u64) -> bool {
 	seen.insert(key, h) != Some(h)
 }
 
@@ -502,7 +502,7 @@ fn moved(seen: &mut FxHashMap<&'static str, u64>, key: &'static str, h: u64) -> 
 pub(super) fn render<A: 'static>(
 	ui: &mut Ui<A>,
 	ph: &mut Phone,
-	drawn: &FxHashMap<&'static str, Value>,
+	drawn: &HashMap<&'static str, Value>,
 	leveled: bool,
 ) {
 	let f = ph.f;
@@ -567,7 +567,7 @@ pub(super) fn render<A: 'static>(
 
 /// The scope control: Models | Roles for omp's model hub, chips for other
 /// scoped pickers, none without scopes.
-fn draw_seg<A: 'static>(ui: &mut Ui<A>, ph: &Phone, drawn: &FxHashMap<&'static str, Value>) {
+fn draw_seg<A: 'static>(ui: &mut Ui<A>, ph: &Phone, drawn: &HashMap<&'static str, Value>) {
 	ui.clear_children(ph.seg);
 	let scopes = drawn
 		.get("scopes")
@@ -622,7 +622,7 @@ fn draw_seg<A: 'static>(ui: &mut Ui<A>, ph: &Phone, drawn: &FxHashMap<&'static s
 fn draw_footer<A: 'static>(
 	ui: &mut Ui<A>,
 	ph: &Phone,
-	drawn: &FxHashMap<&'static str, Value>,
+	drawn: &HashMap<&'static str, Value>,
 	strip: bool,
 ) {
 	let bar = ph.f.bar;
@@ -667,7 +667,7 @@ fn draw_footer<A: 'static>(
 /// The thinking stops on the model sheet: shown once the composer's effort
 /// chip is found ([`fit`]), the session's level (or the stop just tapped)
 /// lit.
-fn draw_think<A: 'static>(ui: &mut Ui<A>, ph: &mut Phone, drawn: &FxHashMap<&'static str, Value>) {
+fn draw_think<A: 'static>(ui: &mut Ui<A>, ph: &mut Phone, drawn: &HashMap<&'static str, Value>) {
 	let on = ph.models && !ph.leveled && ph.effort.is_some();
 	ui.toggle_class(ph.think, "sf-hidden", !on);
 	ui.toggle_class(ph.f.root, "ph-think", on);
@@ -977,7 +977,7 @@ type Entry = (String, String, bool);
 fn open_peek<A: 'static>(
 	ui: &mut Ui<A>,
 	ph: &mut Phone,
-	drawn: &FxHashMap<&'static str, Value>,
+	drawn: &HashMap<&'static str, Value>,
 	item: Option<&str>,
 	card: bool,
 	entries: &[Entry],
@@ -1027,7 +1027,7 @@ fn close_peek<A: 'static>(ui: &mut Ui<A>, ph: &mut Phone) {
 fn draw_card<A: 'static>(
 	ui: &mut Ui<A>,
 	parent: NodeId,
-	drawn: &FxHashMap<&'static str, Value>,
+	drawn: &HashMap<&'static str, Value>,
 	v: &Value,
 ) {
 	let Some(p) = v.as_object().map(Props) else {
@@ -1119,7 +1119,7 @@ fn draw_card<A: 'static>(
 }
 
 /// What a long press on row `item` offers.
-fn row_menu(ph: &Phone, drawn: &FxHashMap<&'static str, Value>, item: &str) -> Vec<Entry> {
+fn row_menu(ph: &Phone, drawn: &HashMap<&'static str, Value>, item: &str) -> Vec<Entry> {
 	if let Some(role) = ph.role_map.get(item).filter(|_| ph.roles) {
 		if role.chain() {
 			return vec![
@@ -1180,7 +1180,7 @@ pub(super) fn fit<A: 'static>(
 	st: &State,
 	doc: &Document,
 	ph: &mut Phone,
-	drawn: &FxHashMap<&'static str, Value>,
+	drawn: &HashMap<&'static str, Value>,
 ) -> bool {
 	let effort = if ph.models && !ph.leveled {
 		effort::session(st, doc)

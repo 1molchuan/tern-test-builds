@@ -48,7 +48,7 @@ mod waapi;
 
 use std::{rc::Rc, time::Duration};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use stencil_hash::{HashMap, HashSet};
 
 use self::effect::{Effect, Kind};
 pub(crate) use self::events::Motion;
@@ -272,28 +272,28 @@ pub struct KeyframeSpec {
 #[derive(Clone, Debug, Default)]
 pub struct NodeAnim {
 	/// Effects in composite order.
-	effects:     Vec<Effect>,
+	effects:      Vec<Effect>,
 	/// Sampled values by property (sorted), applied over the base style.
-	overlay:     Vec<(Property, Value)>,
+	overlay:      Vec<(Property, Value)>,
 	/// Listed in [`AnimState::running`].
-	queued:      bool,
+	queued:       bool,
 	/// Listed in [`AnimState::effect_nodes`].
-	indexed:     bool,
+	indexed:      bool,
 	/// Running CSS effects may park, or CSS effects need their first reveal.
-	parkable:    bool,
+	parkable:     bool,
 	/// CSS may retarget tracks without changing their effect ids.
 	tracks_epoch: u64,
 	/// CSS animations configured while unrendered, awaiting reveal.
-	pending_css: bool,
+	pending_css:  bool,
 	/// The element did not render at its last style change (`display: none`
 	/// on it or an ancestor).
-	hidden:      bool,
+	hidden:       bool,
 	/// The element was disconnected since its last style: its next style
 	/// change has no before-change style (no transitions).
-	fresh:       bool,
+	fresh:        bool,
 	/// Timeline times `[from, until)` over which its last [`refresh`] found
 	/// every running effect holding still: [`tick`] skips it in between.
-	still:       [f64; 2],
+	still:        [f64; 2],
 }
 
 impl NodeAnim {
@@ -364,13 +364,13 @@ pub struct AnimState {
 	/// Last issued effect id.
 	next_id:                u64,
 	/// Live WAAPI animations → their node.
-	waapi:                  FxHashMap<AnimId, NodeId>,
+	waapi:                  HashMap<AnimId, NodeId>,
 	/// Nodes with effects that advance with time.
 	running:                Vec<NodeId>,
 	/// Nodes with attached effects (paused/filling included) or CSS effects
 	/// awaiting reveal. Hidden boundaries manage them through this sparse
 	/// index without traversing their clean descendants.
-	effect_nodes:           FxHashSet<NodeId>,
+	effect_nodes:           HashSet<NodeId>,
 	/// Earliest [`Effect::next_change`] of the running effects, gathered
 	/// since the last [`tick`] (an effect started or restyled after it
 	/// included).
@@ -391,14 +391,14 @@ pub struct AnimState {
 	stack:                  Vec<NodeId>,
 	/// Nodes with CSS animations configured while unrendered
 	/// ([`NodeAnim::pending_css`]), awaiting a reveal to start.
-	pending:                FxHashSet<NodeId>,
+	pending:                HashSet<NodeId>,
 	/// [`hide_deferred`]'s answers per walked node: it or an ancestor hides
 	/// ([`crate::style::hidden_boundary_memo`]). Kept across passes; a
 	/// boundary that starts or stops hiding ([`crate::style::hiding_changed`])
 	/// and a lifted subtree's root ([`lifted`]) drop the answers they may
 	/// turn ([`forget_below`]), a disconnected subtree drops its nodes'
 	/// answers ([`disconnected`]), a freed node drops its own.
-	below_hidden:           FxHashMap<NodeId, bool>,
+	below_hidden:           HashMap<NodeId, bool>,
 	/// Reused ancestor path of that walk.
 	path:                   Vec<NodeId>,
 	/// Changed candidates or ancestry since the last deferred parking scan.
@@ -415,7 +415,7 @@ pub struct AnimState {
 	policy:                 FramePolicy,
 	/// The `animation-delay` (ms) each node's descendants' CSS animations run
 	/// with instead of their own ([`Document::retime_subtree`]).
-	delays:                 FxHashMap<NodeId, f64>,
+	delays:                 HashMap<NodeId, f64>,
 	/// Ended and canceled CSS effects awaiting their events.
 	pub(crate) motion:      Motion,
 }
@@ -963,8 +963,7 @@ pub(crate) fn freed(state: &mut AnimState, node: NodeId, anim: &NodeAnim) {
 /// skipped, and the walk for a hidden boundary above visits each ancestor
 /// once while the same boundaries hide and nothing moves, not once per pass.
 pub(crate) fn hide_deferred(doc: &mut Document) {
-	if doc.anim.hide_epoch == doc.anim.hide_seen && !crate::style::hiding_changed_since_park(doc)
-	{
+	if doc.anim.hide_epoch == doc.anim.hide_seen && !crate::style::hiding_changed_since_park(doc) {
 		return;
 	}
 	doc.anim.hide_seen = doc.anim.hide_epoch;
@@ -1035,7 +1034,7 @@ pub(crate) fn hide_deferred(doc: &mut Document) {
 /// `stack` is scratch.
 fn forget_below(
 	nodes: &Nodes,
-	memo: &mut FxHashMap<NodeId, bool>,
+	memo: &mut HashMap<NodeId, bool>,
 	node: NodeId,
 	stack: &mut Vec<NodeId>,
 ) {
@@ -1058,7 +1057,7 @@ fn forget_below(
 /// element (not a generated pseudo-element), the delay (ms) the nearest
 /// ancestor in `delays` gives its CSS animations
 /// ([`Document::retime_subtree`]; meaningful only when no ancestor hides it).
-fn ancestors(nodes: &Nodes, delays: &FxHashMap<NodeId, f64>, node: NodeId) -> (bool, Option<f64>) {
+fn ancestors(nodes: &Nodes, delays: &HashMap<NodeId, f64>, node: NodeId) -> (bool, Option<f64>) {
 	let Some(n) = nodes.get(node) else {
 		return (false, None);
 	};

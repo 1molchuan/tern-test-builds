@@ -17,7 +17,7 @@
 
 use std::{borrow::Cow, sync::Arc};
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 use crate::{
 	Error, Files, Input, Lookup, MapSource, Mesh, Slot, resolve,
@@ -136,7 +136,7 @@ impl<'a> Resolver<'a> {
 	/// found wins), listing packages not read yet in [`Mesh::requires`]; a
 	/// map left without any candidate is dropped (counted as skipped).
 	pub fn embed(&self, mesh: &mut Mesh) {
-		let mut found: FxHashMap<String, Arc<[u8]>> = FxHashMap::default();
+		let mut found: HashMap<String, Arc<[u8]>> = HashMap::default();
 		let Mesh { materials, requires, stats, .. } = mesh;
 		for material in materials {
 			for slot in Slot::ALL {

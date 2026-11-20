@@ -44,8 +44,8 @@
 
 use std::{fmt::NumBuffer, ops::Range, rc::Rc};
 
-use rustc_hash::FxHashMap;
 use serde_json::Value;
+use stencil_hash::HashMap;
 use stencil_highlight::{Grammar, Spans};
 use stencil_term::Node;
 use stencil_ui::{
@@ -839,7 +839,7 @@ fn draw<A: 'static>(ui: &mut Ui<A>, s: &mut DiffState, dom: Dom, split: bool) {
 	if wanted.is_empty() {
 		wanted.push(Line::Empty);
 	}
-	let mut kept: FxHashMap<Line, NodeId> = std::mem::take(&mut s.rows).into_iter().collect();
+	let mut kept: HashMap<Line, NodeId> = std::mem::take(&mut s.rows).into_iter().collect();
 	let reused: Vec<Option<NodeId>> = wanted.iter().map(|l| kept.remove(l)).collect();
 	// Gone before any row is built: a line a new row draws may have been
 	// drawn by one of these.

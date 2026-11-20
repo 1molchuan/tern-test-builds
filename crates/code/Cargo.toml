@@ -7,9 +7,9 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
+stencil-hash.workspace = true
 flume.workspace = true
 parking_lot.workspace = true
-rustc-hash.workspace = true
 smallvec.workspace = true
 stencil-diff.workspace = true
 stencil-icons.workspace = true

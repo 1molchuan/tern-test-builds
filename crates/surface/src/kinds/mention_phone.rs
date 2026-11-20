@@ -24,7 +24,7 @@ use std::{
 	rc::{Rc, Weak},
 };
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 use stencil_term::{Document, Kind, Node};
 use stencil_ui::{EditCommand, Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui};
 
@@ -54,7 +54,7 @@ struct Back {
 struct Shared {
 	back:  Option<Back>,
 	/// File rows' paths by item id.
-	files: FxHashMap<String, String>,
+	files: HashMap<String, String>,
 	/// The file read the peek waits for.
 	read:  Option<ReadId>,
 }

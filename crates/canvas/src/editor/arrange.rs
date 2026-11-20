@@ -6,7 +6,7 @@
 use std::f64::consts::FRAC_PI_2;
 
 use glam::{DAffine2, DVec2};
-use rustc_hash::FxHashSet;
+use stencil_hash::HashSet;
 
 use super::{Core, transform};
 use crate::{
@@ -100,7 +100,7 @@ impl Axis {
 /// Moves the selection in paint order among its siblings, rewriting as
 /// few keys as it can.
 pub fn reorder(core: &mut Core, order: Order) -> bool {
-	let selected: FxHashSet<Id> = movable(core).into_iter().collect();
+	let selected: HashSet<Id> = movable(core).into_iter().collect();
 	let mut parents: Vec<Option<Id>> = selected.iter().map(|&id| core.parent(id)).collect();
 	parents.sort_unstable();
 	parents.dedup();

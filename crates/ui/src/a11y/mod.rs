@@ -140,9 +140,9 @@ use std::rc::Rc;
 
 pub use accesskit;
 use accesskit::{ActionRequest, TextSelection, TreeUpdate};
-use rustc_hash::{FxHashMap, FxHashSet};
 use slotmap::{Key, KeyData};
 use smallvec::SmallVec;
+use stencil_hash::{HashMap, HashSet};
 
 use self::build::Trim;
 use crate::{
@@ -340,7 +340,7 @@ pub enum Pending {
 #[derive(Default)]
 pub struct A11yState {
 	/// Elements with handlers that make them actionable.
-	listeners: FxHashMap<NodeId, Listeners>,
+	listeners: HashMap<NodeId, Listeners>,
 	/// Changes since the last update.
 	changes:   Changes,
 	/// Window title of the last update.
@@ -356,11 +356,11 @@ pub struct A11yState {
 	/// Nodes the checks found outside the focus of the last update, each
 	/// with its parent (so a check stops at the first one it meets).
 	/// Cleared by each update and when one of them moves.
-	outside:   FxHashSet<NodeId>,
+	outside:   HashSet<NodeId>,
 	/// The incremental walk's state.
 	cache:     build::Cache,
 	/// Elements whose text they paint themselves.
-	contents:  FxHashMap<NodeId, Content>,
+	contents:  HashMap<NodeId, Content>,
 }
 
 /// Changes recorded for the next incremental update.
@@ -765,7 +765,7 @@ impl Document {
 /// Whether node `id` (live or not) is `focus` or inside it. The walk up
 /// stops at the first node of `outside` (see [`A11yState::outside`]), where
 /// the nodes it passed join it when it does not reach `focus`.
-fn within(nodes: &Nodes, outside: &mut FxHashSet<NodeId>, id: NodeId, focus: NodeId) -> bool {
+fn within(nodes: &Nodes, outside: &mut HashSet<NodeId>, id: NodeId, focus: NodeId) -> bool {
 	let mut path: SmallVec<[NodeId; 32]> = SmallVec::new();
 	let mut at = Some(id);
 	while let Some(node) = at {

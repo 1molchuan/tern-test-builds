@@ -7,7 +7,7 @@ use std::{
 	rc::Rc,
 };
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 use super::{
 	Longhands, Styles,
@@ -445,15 +445,15 @@ pub struct Reload<E> {
 #[derive(Debug, Default)]
 struct Buckets {
 	/// By `#id`.
-	ids:     FxHashMap<Box<str>, Vec<Entry>>,
+	ids:     HashMap<Box<str>, Vec<Entry>>,
 	/// By `.class`.
-	classes: FxHashMap<Atom, Vec<Entry>>,
+	classes: HashMap<Atom, Vec<Entry>>,
 	/// By type selector.
-	tags:    FxHashMap<Tag, Vec<Entry>>,
+	tags:    HashMap<Tag, Vec<Entry>>,
 	/// By attribute name, then exact value (`[name=value]`).
-	values:  FxHashMap<Atom, FxHashMap<Box<str>, Vec<Entry>>>,
+	values:  HashMap<Atom, HashMap<Box<str>, Vec<Entry>>>,
 	/// By attribute name.
-	attrs:   FxHashMap<Atom, Vec<Entry>>,
+	attrs:   HashMap<Atom, Vec<Entry>>,
 	/// `:root`.
 	root:    Vec<Entry>,
 }
@@ -485,7 +485,7 @@ impl Buckets {
 			.values_mut()
 			.chain(self.classes.values_mut())
 			.chain(self.tags.values_mut())
-			.chain(self.values.values_mut().flat_map(FxHashMap::values_mut))
+			.chain(self.values.values_mut().flat_map(HashMap::values_mut))
 			.chain(self.attrs.values_mut())
 		{
 			let before = entries.len();

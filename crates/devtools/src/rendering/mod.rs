@@ -18,7 +18,7 @@ pub mod view;
 
 use std::{borrow::Cow, collections::VecDeque};
 
-use rustc_hash::FxHashSet;
+use stencil_hash::HashSet;
 use stencil_ui::{Document, NodeId};
 use stencil_window::Emulation;
 
@@ -368,13 +368,13 @@ fn add(flashes: &mut Vec<Flash>, doc: &Document, overlay: &Overlay, nodes: &[Nod
 /// The attached elements of `nodes` (outside the overlay) none of whose
 /// descendants are among them.
 fn deepest(doc: &Document, overlay: &Overlay, nodes: &[NodeId]) -> Vec<NodeId> {
-	let set: FxHashSet<NodeId> = nodes
+	let set: HashSet<NodeId> = nodes
 		.iter()
 		.take(CHANGED)
 		.copied()
 		.filter(|n| doc.contains(*n) && doc.is_attached(*n) && !overlay.contains(doc, *n))
 		.collect();
-	let mut covered = FxHashSet::default();
+	let mut covered = HashSet::default();
 	for node in &set {
 		for above in doc.ancestors(*node) {
 			if !covered.insert(above) {

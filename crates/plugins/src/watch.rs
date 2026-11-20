@@ -6,7 +6,6 @@
 //! a watch is not live (network volumes, Linux running out of watches).
 
 use std::{
-	collections::hash_map::DefaultHasher,
 	fs,
 	hash::{Hash, Hasher},
 	path::{Path, PathBuf},
@@ -222,7 +221,7 @@ impl Drop for Poll {
 /// A hash of every path, size and modification time under `roots`
 /// (symlinks followed, depth- and count-limited).
 fn fingerprint(roots: &[PathBuf]) -> u64 {
-	fn walk(dir: &Path, depth: usize, seen: &mut usize, h: &mut DefaultHasher) {
+	fn walk(dir: &Path, depth: usize, seen: &mut usize, h: &mut stencil_hash::ContentHasher) {
 		let Ok(read) = fs::read_dir(dir) else {
 			return;
 		};
@@ -250,7 +249,7 @@ fn fingerprint(roots: &[PathBuf]) -> u64 {
 			}
 		}
 	}
-	let mut h = DefaultHasher::new();
+	let mut h = stencil_hash::hasher();
 	let mut seen = 0;
 	for root in roots {
 		root.hash(&mut h);

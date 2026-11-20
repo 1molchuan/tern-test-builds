@@ -39,8 +39,8 @@
 //!   unbind what they bound, so the next pass can render into what this one
 //!   sampled.
 //! - **Shaders** go through naga's HLSL writer and FXC ([`fxc`]), compiled once
-//!   per process and kept on disk ([`crate::set_shader_cache`]); pipelines are built
-//!   on several threads at once.
+//!   per process and kept on disk ([`crate::set_shader_cache`]); pipelines are
+//!   built on several threads at once.
 //! - **Surfaces** are flip-model swapchains made for composition on a
 //!   `DirectComposition` visual over the window's client area, below its child
 //!   windows, with premultiplied alpha. Presenting is part of submitting.
@@ -63,11 +63,9 @@ mod stopwatch;
 mod stream;
 mod surface;
 
-use std::{
-	sync::{
-		OnceLock,
-		atomic::{AtomicBool, Ordering},
-	},
+use std::sync::{
+	OnceLock,
+	atomic::{AtomicBool, Ordering},
 };
 
 pub use self::{

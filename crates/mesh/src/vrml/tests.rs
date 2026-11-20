@@ -5,8 +5,8 @@ use std::{
 };
 
 use glam::{Mat3, Mat4, Quat, Vec2, Vec3};
-use rustc_hash::FxHashMap;
 use stencil_color::Rgba8;
+use stencil_hash::HashMap;
 
 use super::{eval::MAX_SHAPES, geometry::WHITE, syntax::Fields, *};
 use crate::{
@@ -1029,7 +1029,7 @@ fn closed_extrusions_are_seamless() {
 		ring(8, 5.0, true)
 	));
 	let uvs = mesh.uvs.as_ref().unwrap();
-	let mut by_position: FxHashMap<[u32; 3], Vec<usize>> = FxHashMap::default();
+	let mut by_position: HashMap<[u32; 3], Vec<usize>> = HashMap::default();
 	for (i, p) in mesh.positions.iter().enumerate() {
 		by_position.entry(p.map(f32::to_bits)).or_default().push(i);
 	}

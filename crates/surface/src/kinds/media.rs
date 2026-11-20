@@ -39,8 +39,8 @@ use std::{
 	},
 };
 
-use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_cache::Lru;
+use stencil_hash::{HashMap, HashSet};
 use stencil_image::{Format, Limits};
 use stencil_markdown_view::MarkdownHandle;
 use stencil_term::{Kind, Node, Surfaces};
@@ -246,7 +246,7 @@ enum CachedData {
 /// One shared raster decode/upload. Active images are never evicted.
 struct CachedImage {
 	data:  CachedData,
-	users: FxHashSet<String>,
+	users: HashSet<String>,
 	epoch: u64,
 }
 
@@ -277,7 +277,7 @@ type Completed = (Result<Upload, Missing>, Vec<String>);
 /// idle queue. Keys cannot cross UI documents. Blob ids are content hashes;
 /// callers still check the blob store before reusing a cached upload.
 pub(crate) struct ImageCache {
-	entries:  FxHashMap<String, CachedImage>,
+	entries:  HashMap<String, CachedImage>,
 	/// Unused entries by id, least recently released first, weighted by their
 	/// resident bytes. Unbudgeted: [`ImageCache::trim`] evicts so the GPU
 	/// frames of what goes are released too.
@@ -285,16 +285,16 @@ pub(crate) struct ImageCache {
 	/// Skip the active-entry eviction walk once every decoder has finished.
 	decoding: usize,
 	/// Mounted thumbnails by key ([`thumb`]).
-	thumbs:   FxHashMap<String, thumb::Host>,
+	thumbs:   HashMap<String, thumb::Host>,
 }
 
 impl Default for ImageCache {
 	fn default() -> Self {
 		Self {
-			entries:  FxHashMap::default(),
+			entries:  HashMap::default(),
 			idle:     Lru::new(usize::MAX),
 			decoding: 0,
-			thumbs:   FxHashMap::default(),
+			thumbs:   HashMap::default(),
 		}
 	}
 }
@@ -330,7 +330,7 @@ impl ImageCache {
 		self.decoding += 1;
 		self.entries.insert(id.to_owned(), CachedImage {
 			data: CachedData::Loading(Job::start(bytes)),
-			users: FxHashSet::from_iter([node.to_owned()]),
+			users: HashSet::<_>::from_iter([node.to_owned()]),
 			epoch,
 		});
 		Acquired::Loading { epoch, start: true }

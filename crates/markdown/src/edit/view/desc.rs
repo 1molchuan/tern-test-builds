@@ -12,8 +12,8 @@
 
 use std::rc::Rc;
 
-use rustc_hash::FxHashMap;
 use stencil_color::Rgba8;
+use stencil_hash::HashMap;
 use stencil_ui::{Document, NodeId, NodeKind};
 
 use crate::edit::model::{Mark, Node};
@@ -115,7 +115,7 @@ pub(super) struct Tree {
 	dead:       Vec<DescId>,
 	/// The description of each DOM node that draws one (outer and text
 	/// nodes).
-	pub by_dom: FxHashMap<NodeId, DescId>,
+	pub by_dom: HashMap<NodeId, DescId>,
 	/// The document's description.
 	pub root:   DescId,
 	/// Custom views destroyed since the host last heard of them.
@@ -129,7 +129,7 @@ impl Tree {
 			slots:  Vec::new(),
 			free:   Vec::new(),
 			dead:   Vec::new(),
-			by_dom: FxHashMap::default(),
+			by_dom: HashMap::default(),
 			root:   0,
 			gone:   Vec::new(),
 		};

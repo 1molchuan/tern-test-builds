@@ -11,7 +11,9 @@
 //! (a shorthand left `var()`-unresolved covers its longhands, `all` every
 //! longhand) or, for a custom property, its name.
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::HashSet;
+
+use stencil_hash::HashMap;
 
 use super::{
 	matching::Bloom,
@@ -245,7 +247,7 @@ struct Trace {
 	/// Per longhand: `(run, declaration)` of the last to declare it.
 	longhands: Vec<Option<(usize, usize)>>,
 	/// Per custom property name: its last declaration.
-	customs:   FxHashMap<String, (usize, usize)>,
+	customs:   HashMap<String, (usize, usize)>,
 }
 
 impl Trace {
@@ -288,7 +290,7 @@ impl Trace {
 		let mut trace = Self {
 			runs,
 			longhands: vec![None; Property::LONGHAND_CAPACITY],
-			customs: FxHashMap::default(),
+			customs: HashMap::default(),
 		};
 		let mut hints_due = true;
 		for r in RULES..trace.runs.len() {
@@ -496,12 +498,12 @@ struct Blocked {
 	/// Per longhand.
 	longhands: Vec<bool>,
 	/// Custom property names.
-	customs:   FxHashSet<String>,
+	customs:   HashSet<String>,
 }
 
 impl Blocked {
 	fn new() -> Self {
-		Self { longhands: vec![false; Property::LONGHAND_CAPACITY], customs: FxHashSet::default() }
+		Self { longhands: vec![false; Property::LONGHAND_CAPACITY], customs: HashSet::default() }
 	}
 
 	/// Adds what `trace`'s element declares (`inherit`, and `unset` of an

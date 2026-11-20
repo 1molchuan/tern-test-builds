@@ -25,7 +25,7 @@
 //! The document is current at once: ids, events, focus and the DOM are the
 //! new view's; only what is painted catches up.
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use stencil_hash::{HashMap, HashSet};
 use stencil_kit::motion::{
 	Frame, frames,
 	layout::{self, Carrier, LAYOUT_MS, LAYOUT_MS_MAX, LayoutRun, Travel},
@@ -48,22 +48,22 @@ use crate::{
 #[derive(Default)]
 pub struct Transitions {
 	/// Containers drawn, by node id.
-	containers: FxHashSet<String>,
+	containers: HashSet<String>,
 	/// Drawn nodes' `motionKey`s, by node id.
-	keys:       FxHashMap<String, String>,
+	keys:       HashMap<String, String>,
 	/// What [`collect`] listed, by container id.
-	scopes:     FxHashMap<String, Scope>,
+	scopes:     HashMap<String, Scope>,
 	/// The container id and key of each keyed element [`collect`] listed.
-	owners:     FxHashMap<NodeId, (String, String)>,
+	owners:     HashMap<NodeId, (String, String)>,
 	/// The boxes [`before`] took, by container id then key, until [`play`].
-	before:     Option<FxHashMap<String, FxHashMap<String, Rect>>>,
+	before:     Option<HashMap<String, HashMap<String, Rect>>>,
 	/// Keyed elements the sync let go of ([`leave`]): container id, key and
 	/// element.
 	held:       Vec<(String, String, NodeId)>,
 	/// Runs under way, by container id.
-	runs:       FxHashMap<String, Run>,
+	runs:       HashMap<String, Run>,
 	/// Duplicate keys logged, by container id and key.
-	warned:     FxHashSet<(String, String)>,
+	warned:     HashSet<(String, String)>,
 	/// The document version [`collect`] last listed.
 	version:    u64,
 }
@@ -87,9 +87,9 @@ struct Scope {
 	/// Its `transitionMs`.
 	ms:         f64,
 	/// Its keyed elements by key, keys drawn twice left out.
-	keyed:      FxHashMap<String, NodeId>,
+	keyed:      HashMap<String, NodeId>,
 	/// Keys drawn more than once.
-	duplicates: FxHashSet<String>,
+	duplicates: HashSet<String>,
 }
 
 /// A container's run under way.
@@ -173,7 +173,7 @@ pub fn before<A: HasUi>(cx: &mut Cx<'_, A>) {
 		return;
 	}
 	let now = ui.now;
-	let mut all = FxHashMap::default();
+	let mut all = HashMap::default();
 	for (id, scope) in &t.scopes {
 		let Some(origin) = sized(ui, scope.el) else {
 			continue;
@@ -211,11 +211,7 @@ pub fn leave<A: 'static>(ui: &mut Ui<A>, st: &mut State, el: NodeId) -> bool {
 }
 
 /// The nearest container above node `id`.
-fn container_of<'a>(
-	doc: &Document,
-	containers: &'a FxHashSet<String>,
-	id: &str,
-) -> Option<&'a str> {
+fn container_of<'a>(doc: &Document, containers: &'a HashSet<String>, id: &str) -> Option<&'a str> {
 	let mut at = doc.get(id)?.parent();
 	while let Some(parent) = at {
 		if let Some(found) = containers.get(parent) {
@@ -237,7 +233,7 @@ pub fn collect<A: HasUi>(cx: &mut Cx<'_, A>) {
 	if t.containers.is_empty() && t.scopes.is_empty() && t.held.is_empty() && t.runs.is_empty() {
 		return;
 	}
-	let mut scopes: FxHashMap<String, Scope> = t
+	let mut scopes: HashMap<String, Scope> = t
 		.containers
 		.iter()
 		.filter_map(|id| {
@@ -246,8 +242,8 @@ pub fn collect<A: HasUi>(cx: &mut Cx<'_, A>) {
 			Some((id.clone(), Scope {
 				el,
 				ms,
-				keyed: FxHashMap::default(),
-				duplicates: FxHashSet::default(),
+				keyed: HashMap::default(),
+				duplicates: HashSet::default(),
 			}))
 		})
 		.collect();
@@ -384,7 +380,7 @@ pub fn play<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let now = ui.now;
 	// Containers keyed in an outer one move but keep their new size: their
 	// own boxes travel inside them unscaled.
-	let containers: FxHashSet<NodeId> = t.scopes.values().map(|s| s.el).collect();
+	let containers: HashSet<NodeId> = t.scopes.values().map(|s| s.el).collect();
 	let mut plays = Vec::new();
 	for (id, scope) in &t.scopes {
 		let Some(was) = before.get(id) else {
@@ -405,7 +401,7 @@ pub fn play<A: HasUi>(cx: &mut Cx<'_, A>) {
 		if plan.enters.is_empty() && plan.moves.iter().all(|(_, travel)| travel.is_still()) {
 			continue;
 		}
-		let mut travels: FxHashMap<NodeId, (String, Travel, bool)> = FxHashMap::default();
+		let mut travels: HashMap<NodeId, (String, Travel, bool)> = HashMap::default();
 		for (key, mut travel) in plan.moves {
 			let el = scope.keyed[&key];
 			if containers.contains(&el) {
@@ -458,7 +454,7 @@ pub fn play<A: HasUi>(cx: &mut Cx<'_, A>) {
 fn animate<A: 'static>(ui: &mut Ui<A>, movers: &[Mover], ms: f64, unzoom: f64) -> Vec<AnimId> {
 	let samples = layout::samples(ms);
 	let at = timing(ms, TimingFunction::Linear, Fill::None);
-	let moving: FxHashSet<NodeId> = movers.iter().map(|m| m.el).collect();
+	let moving: HashSet<NodeId> = movers.iter().map(|m| m.el).collect();
 	let mut anims = Vec::new();
 	for m in movers {
 		let places: Vec<_> = samples

@@ -13,7 +13,6 @@
 //! [`block`] says so when one is named.
 
 use glam::DVec2;
-use rustc_hash::FxHashSet;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use stencil_canvas::{
@@ -23,6 +22,7 @@ use stencil_canvas::{
 	model::{Color, Dash, Form, Head, Id, Kind, Look, Paper, Pen, Route, Shape, Swatch},
 	view::CanvasView,
 };
+use stencil_hash::HashSet;
 use stencil_plugins::catalog::CANVAS;
 
 use super::Phase;
@@ -712,7 +712,7 @@ impl Script {
 				));
 			},
 		};
-		let mut seen = FxHashSet::default();
+		let mut seen = HashSet::default();
 		if let Some(twice) = items.iter().flatten().find(|&&id| !seen.insert(id)) {
 			return Err(format!("shape {twice} is in the layout twice"));
 		}
@@ -906,7 +906,7 @@ impl Script {
 	/// the notes.
 	fn report(self, editor: &Editor) -> Value {
 		let doc = editor.doc();
-		let mut seen = FxHashSet::default();
+		let mut seen = HashSet::default();
 		let touched: Vec<Id> = self
 			.touched
 			.into_iter()
@@ -1099,7 +1099,7 @@ fn grid(frames: &[Rect], cols: usize, gap: f64, start: DVec2) -> Vec<DVec2> {
 
 /// Notes on the arrows among `touched` or attached to them whose two shapes
 /// touch or overlap: such an arrow draws short or not at all.
-fn cramped(editor: &Editor, touched: &FxHashSet<Id>) -> Vec<String> {
+fn cramped(editor: &Editor, touched: &HashSet<Id>) -> Vec<String> {
 	let doc = editor.doc();
 	tree(doc, doc.children(None))
 		.into_iter()

@@ -2,7 +2,7 @@
 //! and page-granular LRU eviction. Each array starts small and grows toward
 //! its page count as glyphs fill it ([`Sheet::grow`]).
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 use crate::{
 	Gpu,
@@ -117,7 +117,6 @@ struct Sheet {
 	backoff:   u64,
 }
 
-
 /// A `layers`-layer `edge`² array texture of `format`.
 fn array_texture(device: &gpu::Device, format: Format, edge: u32, layers: u32) -> gpu::Texture {
 	device.texture(&TextureDesc {
@@ -163,7 +162,8 @@ impl Sheet {
 		}
 		tracing::debug!(from = old, to = layers, format = ?self.format, "growing the glyph atlas");
 		let texture = array_texture(&gpu.device, self.format, self.edge, layers);
-		// No room for more pages: the ones it has stay, and evict as full ones do.
+		// No room for more pages: the ones it has stay, and evict as full ones
+		// do.
 		if texture.is_void() {
 			return false;
 		}
@@ -252,7 +252,7 @@ impl Sheet {
 pub struct Atlas {
 	mono:     Sheet,
 	color:    Sheet,
-	glyphs:   FxHashMap<u64, Option<GlyphSlot>>,
+	glyphs:   HashMap<u64, Option<GlyphSlot>>,
 	/// Bumped whenever placed glyphs move or vanish (page eviction, clear):
 	/// slots read under one epoch stay valid while it lasts.
 	epoch:    u64,
@@ -302,14 +302,14 @@ impl Atlas {
 		let sheet =
 			|format, pages: u32| Sheet::new(device, format, edge, 1, pages.clamp(1, caps.max_layers));
 		Self {
-			mono:     sheet(Format::R8, geo.mono_pages),
-			color:    sheet(Format::Rgba8, geo.color_pages),
-			glyphs:   FxHashMap::default(),
-			epoch:    0,
-			textures: 0,
-			unplaced: 0,
+			mono:                 sheet(Format::R8, geo.mono_pages),
+			color:                sheet(Format::Rgba8, geo.color_pages),
+			glyphs:               HashMap::default(),
+			epoch:                0,
+			textures:             0,
+			unplaced:             0,
 			#[cfg(test)]
-			lookups: 0,
+			lookups:              0,
 		}
 	}
 
@@ -484,13 +484,7 @@ impl Atlas {
 		};
 		gpu.device.write_texture(
 			&sheet.texture,
-			&TextureWrite {
-				at:     [x, y],
-				size:   [w, h],
-				layer:  page,
-				mip:    0,
-				stride,
-			},
+			&TextureWrite { at: [x, y], size: [w, h], layer: page, mip: 0, stride },
 			&img.data,
 		);
 		if let Some(p) = evicted {

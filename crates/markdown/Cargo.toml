@@ -11,7 +11,7 @@ authors.workspace = true
 # model, transactions, commands and input rules over the parser's tree, and
 # its view: the tree rendered into a stencil-ui document.
 editor = [
-	"dep:rustc-hash",
+	"dep:stencil-hash",
 	"dep:smallvec",
 	"dep:stencil-textbuf",
 	"dep:stencil-ui",
@@ -20,8 +20,8 @@ editor = [
 ]
 
 [dependencies]
+stencil-hash = { workspace = true, optional = true }
 memchr.workspace = true
-rustc-hash = { workspace = true, optional = true }
 smallvec = { workspace = true, optional = true }
 stencil-color.workspace = true
 stencil-textbuf = { workspace = true, optional = true }

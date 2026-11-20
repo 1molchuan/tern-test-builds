@@ -22,21 +22,21 @@
 
 use std::hash::{Hash, Hasher};
 
-use rustc_hash::{FxHashMap, FxHasher};
 use smallvec::SmallVec;
+use stencil_hash::HashMap;
 
 use crate::{Document, Extents, NodeId};
 
-type ItemMemos = FxHashMap<u64, Memo>;
+type ItemMemos = HashMap<u64, Memo>;
 
 /// What the items of virtual containers left behind ([`crate::memo`]).
 #[derive(Default)]
 pub struct Memos {
 	/// By live keyed container, then by logical item key.
-	items:   FxHashMap<NodeId, ItemMemos>,
+	items:   HashMap<NodeId, ItemMemos>,
 	/// Mounted containers' original locations, before bottom-up teardown
 	/// can shift their sibling indices. Removed with the container.
-	sites:   FxHashMap<NodeId, Site>,
+	sites:   HashMap<NodeId, Site>,
 	/// Elements that may take state back before the next layout.
 	pending: Vec<NodeId>,
 }
@@ -51,8 +51,8 @@ struct Memo {
 	epoch: u32,
 	/// Snapshot only once per layout, while the item is still as laid out.
 	pass:  Option<u64>,
-	sizes: FxHashMap<u64, RememberedSize>,
-	lists: FxHashMap<u64, Retained>,
+	sizes: HashMap<u64, RememberedSize>,
+	lists: HashMap<u64, Retained>,
 }
 
 impl Memo {
@@ -98,7 +98,7 @@ struct Site {
 /// One step down through a child that is not a keyed item. Keyed item
 /// boundaries start their own memo instead of extending this path.
 fn step(path: u64, index: u64) -> u64 {
-	let mut h = FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	h.write_u64(path);
 	h.write_u64(index);
 	h.finish()
@@ -106,7 +106,7 @@ fn step(path: u64, index: u64) -> u64 {
 
 /// Ordinary child indices, built once per parent per snapshot/restore.
 #[derive(Default)]
-struct Indices(FxHashMap<NodeId, FxHashMap<NodeId, u64>>);
+struct Indices(HashMap<NodeId, HashMap<NodeId, u64>>);
 
 impl Indices {
 	fn index(&mut self, doc: &Document, parent: NodeId, child: NodeId) -> u64 {
@@ -127,10 +127,10 @@ impl Indices {
 /// may be empty when it resumes. Class order is immaterial.
 fn identity(doc: &Document, node: NodeId) -> u64 {
 	let n = &doc.nodes[node];
-	let mut h = FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	n.tag().hash(&mut h);
 	let classes = n.classes.iter().fold(0_u64, |sum, class| {
-		let mut h = FxHasher::default();
+		let mut h = stencil_hash::hasher();
 		class.hash(&mut h);
 		sum.wrapping_add(h.finish())
 	});
@@ -141,7 +141,7 @@ fn identity(doc: &Document, node: NodeId) -> u64 {
 
 /// Remembered CV sizes additionally require the same child structure.
 fn fingerprint(doc: &Document, node: NodeId) -> u64 {
-	let mut h = FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	h.write_u64(identity(doc, node));
 	doc.nodes[node]
 		.children

@@ -906,11 +906,7 @@ fn chips(ui: &mut Ui<Tern>, parent: NodeId, tags: &[String], due: Option<Date>, 
 /// The tone a tag's chip takes: the same for the same tag everywhere.
 pub(super) fn tone(tag: &str) -> u64 {
 	// FNV-1a over the lowercase name: stable across runs and builds.
-	let hash = tag
-		.to_lowercase()
-		.bytes()
-		.fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
-	hash % TONES
+	stencil_hash::fnv1a_64(tag.to_lowercase().as_bytes()) % TONES
 }
 
 /// Days since 1970-01-01 (proleptic Gregorian; Howard Hinnant's

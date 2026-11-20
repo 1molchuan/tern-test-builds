@@ -5,8 +5,8 @@
 
 use std::sync::Arc;
 
-use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
+use stencil_hash::HashMap;
 
 use crate::{NodeId, gfx};
 
@@ -15,7 +15,7 @@ use crate::{NodeId, gfx};
 #[derive(Default)]
 pub struct Cache {
 	/// Recordings by node, then by the painter's key.
-	nodes:   FxHashMap<NodeId, FxHashMap<u64, Entry>>,
+	nodes:   HashMap<NodeId, HashMap<u64, Entry>>,
 	/// Renderer canvases of dropped recordings, removed at the next build.
 	removed: Vec<gfx::FragmentId>,
 }

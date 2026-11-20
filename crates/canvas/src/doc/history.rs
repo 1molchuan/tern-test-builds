@@ -2,7 +2,7 @@
 
 use std::collections::{VecDeque, hash_map};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use stencil_hash::{HashMap, HashSet};
 
 use crate::model::{Asset, AssetId, Change, Id, Meta, Op, Shape};
 
@@ -40,12 +40,12 @@ struct Step {
 	/// The last write per record, in first-write order.
 	forward:  Vec<Op>,
 	/// Where each record's write sits in `forward`.
-	written:  FxHashMap<Record, usize>,
+	written:  HashMap<Record, usize>,
 	/// Per record, the write restoring it as it was before the step, in
 	/// first-write order (undo runs them reversed).
 	inverse:  Vec<Op>,
 	/// The records `inverse` restores.
-	restored: FxHashSet<Record>,
+	restored: HashSet<Record>,
 }
 
 impl Step {
@@ -89,7 +89,7 @@ impl<'a> Entry<'a> {
 	/// Each record the step wrote, in first-write order.
 	#[must_use]
 	pub fn writes(self) -> Vec<Write<'a>> {
-		let before: FxHashMap<Record, &Op> = self
+		let before: HashMap<Record, &Op> = self
 			.0
 			.inverse
 			.iter()

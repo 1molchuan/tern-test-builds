@@ -205,7 +205,7 @@ pub fn sync(app: &mut Tern) {
 		.and_then(|r| r.filter.as_ref())
 		.map_or_default(|f| (f.query.clone(), f.generation, f.answered, f.done));
 	let found = results(app);
-	let mut h = rustc_hash::FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	4u8.hash(&mut h);
 	query.hash(&mut h);
 	found.hash(&mut h);

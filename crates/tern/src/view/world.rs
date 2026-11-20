@@ -1431,7 +1431,7 @@ fn instance_lock(args: &[String]) -> Option<String> {
 /// ([`hand_over`]).
 #[cfg(any(windows, target_os = "linux"))]
 fn instance_id(socket: &Path) -> String {
-	let hash = xxhash_rust::xxh3::xxh3_64(socket.as_os_str().as_encoded_bytes());
+	let hash = stencil_hash::stable_hash(socket.as_os_str().as_encoded_bytes());
 	format!("so.stencil.tern-{hash:016x}")
 }
 

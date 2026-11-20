@@ -37,7 +37,6 @@ use std::{
 	hash::{Hash, Hasher},
 };
 
-use rustc_hash::FxHasher;
 use stencil_term::{
 	Document, Kind, Node,
 	surface::part::{self, Chat},
@@ -198,7 +197,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			if cx.ui.text_content(m.el) != text {
 				cx.ui.set_text(m.el, &text);
 			}
-			cx.st.rates.insert(node.id().to_owned(), (m.el, rate, unit, false));
+			cx.st
+				.rates
+				.insert(node.id().to_owned(), (m.el, rate, unit, false));
 		},
 		_ => {},
 	}
@@ -417,7 +418,7 @@ fn frames_in(elapsed: f64) -> f64 {
 /// The raster cache key of loop `frame` in `color` at `k` device px per user
 /// unit and sub-pixel `phase`.
 fn frame_key(frame: u32, color: [f32; 4], k: f32, phase: [f32; 2]) -> u64 {
-	let mut h = FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	("sf-spindle", frame, color.map(f32::to_bits), k.to_bits(), phase.map(f32::to_bits))
 		.hash(&mut h);
 	h.finish()
@@ -717,7 +718,7 @@ struct Progress {
 mod tests {
 	use std::cell::Cell;
 
-	use rustc_hash::FxHashSet;
+	use stencil_hash::HashSet;
 
 	use super::{REST_MS, SPINDLE_FRAMES, SPINDLE_MS, Spindle, frame_key, loop_frame, quarter};
 
@@ -731,7 +732,7 @@ mod tests {
 		let (color, k) = ([0.9, 0.9, 0.9, 1.0], 0.25);
 		let x = 40.25;
 		let mut y = 300.5_f32;
-		let mut keys = FxHashSet::default();
+		let mut keys = HashSet::default();
 		let mut misses = (0, 0);
 		let mut now = 0.0;
 		for i in 0..2 * SPINDLE_FRAMES {

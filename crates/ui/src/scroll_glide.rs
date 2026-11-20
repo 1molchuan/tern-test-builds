@@ -55,7 +55,11 @@ impl ScrollGlide {
 	/// ends the glide.
 	pub fn step(&mut self, now: f64, to: f64) -> Option<f64> {
 		let run = self.run?;
-		let t = if run.ms > 0.0 { (now - run.start) / run.ms } else { 1.0 };
+		let t = if run.ms > 0.0 {
+			(now - run.start) / run.ms
+		} else {
+			1.0
+		};
 		if t >= 1.0 {
 			self.run = None;
 			return Some(to);

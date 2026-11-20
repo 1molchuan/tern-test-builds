@@ -15,7 +15,7 @@ pub mod view;
 
 use std::{borrow::Cow, fmt::Write as _};
 
-use rustc_hash::FxHashSet;
+use stencil_hash::HashSet;
 use stencil_ui::{
 	AttrValue, Document, ElementState, EventKind, InlineStyle, NodeId, NodeKind, ScrollBlock,
 	css::{self, Keyword, Property},
@@ -368,7 +368,7 @@ type Place = Option<(NodeId, Option<NodeId>)>;
 #[derive(Debug, Default)]
 pub struct State {
 	/// Expanded elements.
-	expanded:  FxHashSet<NodeId>,
+	expanded:  HashSet<NodeId>,
 	/// `html` and `body` were expanded.
 	init:      bool,
 	/// A request changed what shows: republish now.
@@ -1051,7 +1051,7 @@ const fn shows_pseudo(pseudo: css::PseudoElement) -> bool {
 
 /// Appends the rows of the expanded tree from `<html>` to `out`, skipping
 /// `skip` (the overlay).
-fn flatten(doc: &Document, skip: Option<NodeId>, expanded: &FxHashSet<NodeId>, out: &mut Vec<Row>) {
+fn flatten(doc: &Document, skip: Option<NodeId>, expanded: &HashSet<NodeId>, out: &mut Vec<Row>) {
 	let mut stack = vec![Step::Enter(doc.root(), 0)];
 	while let Some(step) = stack.pop() {
 		let (node, depth) = match step {
@@ -1253,7 +1253,7 @@ fn search(doc: &Document, skip: Option<NodeId>, query: &str) -> Vec<NodeId> {
 	}
 	let tag_only = query.starts_with('<');
 	let q = query.trim_start_matches('<').to_lowercase();
-	let selected: FxHashSet<NodeId> = doc
+	let selected: HashSet<NodeId> = doc
 		.query_all(query)
 		.map_or_default(|v| v.into_iter().collect());
 	let hit = |s: &str| s.to_lowercase().contains(&q);

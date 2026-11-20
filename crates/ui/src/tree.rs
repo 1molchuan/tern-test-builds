@@ -8,9 +8,9 @@ use std::{
 	rc::Rc,
 };
 
-use rustc_hash::{FxHashMap, FxHashSet};
 use slotmap::SlotMap;
 use smallvec::SmallVec;
+use stencil_hash::{HashMap, HashSet};
 
 use crate::{
 	Atom, Event, EventKind, InlineStyle, a11y, anim, css, gfx, input, layout, paint, style, text,
@@ -817,9 +817,9 @@ pub struct Document {
 	/// Fonts for shaping and glyph rasterization.
 	pub fonts: text::FontSystem,
 	/// Registered images.
-	pub images: FxHashMap<ImageKey, ImageEntry>,
+	pub images: HashMap<ImageKey, ImageEntry>,
 	/// Optional seek hooks for time-driven custom painters.
-	pub(crate) painter_timelines: FxHashMap<NodeId, crate::PainterTimeline>,
+	pub(crate) painter_timelines: HashMap<NodeId, crate::PainterTimeline>,
 	/// Element extensions' instances and the built-ins' state
 	/// ([`crate::extension`]).
 	pub(crate) extensions: crate::extension::Extensions,
@@ -856,29 +856,30 @@ pub struct Document {
 	/// `content-visibility` relevance ([`crate::visibility`]).
 	pub(crate) visibility: crate::visibility::VisibilityState,
 	/// Engine virtual containers by container element ([`crate::items`]).
-	pub(crate) virtuals: FxHashMap<NodeId, crate::items::Virtual>,
+	pub(crate) virtuals: HashMap<NodeId, crate::items::Virtual>,
 	/// Nested host layout batches defer persistent item measurements.
 	pub(crate) layout_batch: u32,
 	/// Containers laid out while a batch was open, measured at its commit.
-	pub(crate) item_measurements: FxHashSet<NodeId>,
+	pub(crate) item_measurements: HashSet<NodeId>,
 	/// Scroll anchors by scroll container ([`crate::anchor`]).
-	pub(crate) anchors: FxHashMap<NodeId, crate::anchor::Anchor>,
+	pub(crate) anchors: HashMap<NodeId, crate::anchor::Anchor>,
 	/// What virtualized items' elements left behind ([`crate::memo`]).
 	pub(crate) memos: crate::memo::Memos,
 	/// Components' typed per-node state ([`crate::state`]).
 	pub(crate) states: crate::state::NodeStates,
 	/// Drivers' and extensions' typed per-document state, one value per type
 	/// ([`Document::ext`]).
-	exts: FxHashMap<TypeId, Box<dyn Any>>,
+	exts: HashMap<TypeId, Box<dyn Any>>,
 	/// Elements inserted since the last layout: where they were laid out
 	/// last (elsewhere, or never) is not where they are, so no scroll anchor
 	/// is chosen on them ([`crate::anchor`]).
-	pub(crate) unplaced: FxHashSet<NodeId>,
+	pub(crate) unplaced: HashSet<NodeId>,
 	/// Change counter (see [`Document::generation`]).
 	generation: u64,
 	/// See [`Document::structure_generation`].
 	structure: u64,
-	/// Changes to scroll offsets and overscroll (see [`Document::placement_epoch`]).
+	/// Changes to scroll offsets and overscroll (see
+	/// [`Document::placement_epoch`]).
 	pub(crate) scroll_epoch: u64,
 }
 
@@ -917,8 +918,8 @@ impl Document {
 			app_wakes: SmallVec::new(),
 			occluded: false,
 			fonts: text::FontSystem::new(),
-			images: FxHashMap::default(),
-			painter_timelines: FxHashMap::default(),
+			images: HashMap::default(),
+			painter_timelines: HashMap::default(),
 			extensions: crate::extension::Extensions::new(),
 			next_image: 0,
 			styles: style::Styles::default(),
@@ -936,14 +937,14 @@ impl Document {
 			screenshot: crate::screenshot::ScreenshotState::default(),
 			native_views: crate::native_view::NativeViews::default(),
 			visibility: crate::visibility::VisibilityState::default(),
-			virtuals: FxHashMap::default(),
+			virtuals: HashMap::default(),
 			layout_batch: 0,
-			item_measurements: FxHashSet::default(),
-			anchors: FxHashMap::default(),
+			item_measurements: HashSet::default(),
+			anchors: HashMap::default(),
 			memos: crate::memo::Memos::default(),
 			states: crate::state::NodeStates::default(),
-			exts: FxHashMap::default(),
-			unplaced: FxHashSet::default(),
+			exts: HashMap::default(),
+			unplaced: HashSet::default(),
 			generation: 0,
 			structure: 0,
 			scroll_epoch: 0,
@@ -1821,19 +1822,19 @@ type NodeHandlers<A> = SmallVec<[(EventKind, Handler<A>); 2]>;
 /// ([`Ui::on`], [`Ui::on_capture`], [`Ui::remove`]) live here.
 pub struct Ui<A: 'static> {
 	pub(crate) doc: Document,
-	handlers: FxHashMap<NodeId, NodeHandlers<A>>,
+	handlers: HashMap<NodeId, NodeHandlers<A>>,
 	/// Capture-phase handlers ([`Ui::on_capture`]).
-	captures: FxHashMap<NodeId, NodeHandlers<A>>,
+	captures: HashMap<NodeId, NodeHandlers<A>>,
 	/// How many capture-phase handlers each kind has: dispatch walks the
 	/// capture phase only for these.
-	capturing: FxHashMap<EventKind, usize>,
+	capturing: HashMap<EventKind, usize>,
 	/// Timers and animation-finish callbacks ([`crate::callbacks`]).
 	pub(crate) callbacks: crate::callbacks::Callbacks<A>,
 	/// One-shot callbacks waiting for retained subtree captures.
 	pub(crate) snapshot_callbacks: crate::snapshot::SnapshotCallbacks<A>,
 	/// Item builders of closure-driven virtual containers
 	/// ([`Ui::set_items`]).
-	pub(crate) items: FxHashMap<NodeId, crate::items::Items<A>>,
+	pub(crate) items: HashMap<NodeId, crate::items::Items<A>>,
 	/// The open light-dismiss popups ([`Ui::light_dismiss`]).
 	pub(crate) popups: crate::input::dismiss::Popups<A>,
 	/// Size observers ([`Ui::observe_size`]), in registration order.
@@ -1851,12 +1852,12 @@ impl<A: 'static> Ui<A> {
 	pub fn new() -> Self {
 		Self {
 			doc:                Document::new(),
-			handlers:           FxHashMap::default(),
-			captures:           FxHashMap::default(),
-			capturing:          FxHashMap::default(),
+			handlers:           HashMap::default(),
+			captures:           HashMap::default(),
+			capturing:          HashMap::default(),
 			callbacks:          crate::callbacks::Callbacks::default(),
 			snapshot_callbacks: crate::snapshot::SnapshotCallbacks::default(),
-			items:              FxHashMap::default(),
+			items:              HashMap::default(),
 			popups:             crate::input::dismiss::Popups::default(),
 			size_observers:     Vec::new(),
 		}

@@ -10,12 +10,12 @@
 
 use std::rc::Rc;
 
-use rustc_hash::FxHashSet;
 use stencil_git::{
 	model::{Commit, CommitDetail, Oid, RangeDetail, RefLabel, Stash, short},
 	ops::Op,
 	repo::{AiAsk, AiPanel, AiState, RepoSession},
 };
+use stencil_hash::HashSet;
 use stencil_markdown_view::MarkdownView;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -171,7 +171,7 @@ pub fn mount(app: &mut Tern, id: u64, c: &CommitFrame) {
 			if c.all
 				&& let Some(tree) = &d.tree
 			{
-				let changed: FxHashSet<&str> = d.files.iter().map(|f| f.path.as_str()).collect();
+				let changed: HashSet<&str> = d.files.iter().map(|f| f.path.as_str()).collect();
 				entries.extend(
 					tree
 						.iter()
@@ -911,7 +911,7 @@ pub fn mount_range(app: &mut Tern, id: u64, f: &RangeFrame) {
 	let (newest, oldest) = (f.ids[0].clone(), f.ids[n - 1].clone());
 	let span = format!("{}..{}", short(&oldest), short(&newest));
 	super::mount_head(app, id, Icon::Layers, &format!("{n} commits"), &span);
-	let authors: FxHashSet<&str> = f.commits.iter().map(|c| c.email.as_str()).collect();
+	let authors: HashSet<&str> = f.commits.iter().map(|c| c.email.as_str()).collect();
 	let (first, last) = (
 		f.commits.iter().map(|c| c.time).min().unwrap_or_default(),
 		f.commits.iter().map(|c| c.time).max().unwrap_or_default(),

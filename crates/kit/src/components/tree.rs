@@ -44,7 +44,6 @@ use std::{
 	rc::Rc,
 };
 
-use rustc_hash::FxHasher;
 use stencil_icons::{AnyIcon, IconSet};
 use stencil_ui::{Component, EventKind, Handle, HasUi, Key, NodeId, ScrollBlock, Tag, Ui};
 
@@ -514,7 +513,7 @@ impl TreeItem {
 
 	/// A hash of what the row paints (not state: selection, open).
 	fn signature(&self) -> u64 {
-		let mut h = FxHasher::default();
+		let mut h = stencil_hash::hasher();
 		(self.icon, &self.label, &self.meta, &self.badge).hash(&mut h);
 		(self.section, self.current, self.children.is_empty()).hash(&mut h);
 		h.finish()

@@ -6,8 +6,8 @@
 use std::{ops::Range, sync::Arc};
 
 use glam::{Mat3, Mat4};
-use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_color::Rgba8;
+use stencil_hash::{HashMap, HashSet};
 
 use crate::obj;
 
@@ -117,9 +117,9 @@ pub struct Mesh {
 #[derive(Clone, Default)]
 pub struct Files {
 	/// Files read, by path.
-	found:  FxHashMap<String, Arc<[u8]>>,
+	found:  HashMap<String, Arc<[u8]>>,
 	/// Files looked for that could not be read.
-	absent: FxHashSet<String>,
+	absent: HashSet<String>,
 	/// Where text glyphs come from; None: text draws nothing.
 	fonts:  Option<Arc<dyn FontSource>>,
 }
@@ -1384,7 +1384,7 @@ impl Mesh {
 		if defs.is_empty() {
 			return;
 		}
-		let mut by_name: FxHashMap<&str, &Material> = FxHashMap::default();
+		let mut by_name: HashMap<&str, &Material> = HashMap::default();
 		for def in defs {
 			by_name.entry(def.name.as_str()).or_insert(def);
 		}
@@ -1406,7 +1406,7 @@ pub struct Groups {
 	/// skip the lookup.
 	last:  Option<usize>,
 	/// Group position by key.
-	index: FxHashMap<Key, usize>,
+	index: HashMap<Key, usize>,
 }
 
 /// What a [`Group`] collects: a part's primitive, material, whether its

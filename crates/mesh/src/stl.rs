@@ -34,8 +34,8 @@
 
 use std::collections::hash_map::Entry;
 
-use rustc_hash::FxHashMap;
 use stencil_color::Rgba8;
+use stencil_hash::HashMap;
 
 use crate::{
 	Error, Input,
@@ -215,7 +215,7 @@ struct Builder {
 	/// Vertices carry colors.
 	colored:      bool,
 	/// Position bits and color → vertex.
-	welds:        FxHashMap<([u32; 3], [u8; 4]), u32>,
+	welds:        HashMap<([u32; 3], [u8; 4]), u32>,
 	/// Triangles per material.
 	groups:       Groups,
 	/// Materials (ASCII solids, binary color conventions).
@@ -243,7 +243,7 @@ impl Builder {
 				Vec::new()
 			},
 			colored,
-			welds: FxHashMap::with_capacity_and_hasher(vertices, Default::default()),
+			welds: HashMap::with_capacity_and_hasher(vertices, Default::default()),
 			groups: Groups::default(),
 			materials: Vec::new(),
 			triangulator: Triangulator::default(),

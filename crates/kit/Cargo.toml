@@ -12,7 +12,7 @@ authors.workspace = true
 serde = ["dep:serde"]
 
 [dependencies]
-rustc-hash.workspace = true
+stencil-hash.workspace = true
 serde = { workspace = true, optional = true }
 # Browser views: a search engine's predicted searches (`browser::predictions`).
 serde_json.workspace = true

@@ -22,7 +22,6 @@ use std::{
 	hash::{Hash, Hasher},
 };
 
-use rustc_hash::FxHasher;
 use stencil_files::{
 	kind::FileKind,
 	listing::Flags,
@@ -309,7 +308,7 @@ fn ext(name: &str) -> &str {
 
 /// What the rows show, as a comparable key.
 fn key(app: &Tern, repo: Option<&Place>) -> u64 {
-	let mut h = FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	let p = &app.tree.phone;
 	p.dir.hash(&mut h);
 	(p.sort as u8).hash(&mut h);

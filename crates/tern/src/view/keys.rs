@@ -713,8 +713,10 @@ pub fn install(app: &mut Tern) {
 	app.ui.on_capture(body, EventKind::KeyDown, follow_numbers);
 	app.ui.on_capture(body, EventKind::KeyUp, follow_numbers);
 	// omp's ←← and Escape echoes, ahead of the composer's own keys.
-	app.ui.on_capture(body, EventKind::KeyDown, super::surface::tray_keys);
-	app.ui.on_capture(body, EventKind::KeyUp, super::surface::tray_keys);
+	app.ui
+		.on_capture(body, EventKind::KeyDown, super::surface::tray_keys);
+	app.ui
+		.on_capture(body, EventKind::KeyUp, super::surface::tray_keys);
 }
 
 /// The document's capture-phase key listener: shows or hides the tabs'

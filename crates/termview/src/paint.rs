@@ -25,10 +25,7 @@
 //! `--tv-sel-a`/`--tv-sel-b` the selection takes the wash's color at its
 //! height in the window.
 
-use std::{
-	cell::OnceCell,
-	hash::{BuildHasher, BuildHasherDefault, DefaultHasher},
-};
+use std::cell::OnceCell;
 
 use stencil_term::{Attrs, PLACEHOLDER_CHAR, Palette, Run, Underline};
 use stencil_ui::{
@@ -589,7 +586,7 @@ pub fn paint_retained(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 	};
 	frame.inks.sync(cx.style);
 	let washed = frame.inks.sel_grad.is_some();
-	let version = BuildHasherDefault::<DefaultHasher>::default().hash_one((
+	let version = stencil_hash::hash((
 		cx.generation(),
 		washed.then(|| (window_y.to_bits(), cx.doc.viewport.h.to_bits())),
 	));

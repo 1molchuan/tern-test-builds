@@ -22,8 +22,8 @@
 use std::rc::Rc;
 
 use glam::{Affine2, DVec2, Mat4, Vec2, Vec3};
-use rustc_hash::FxHashSet;
 use stencil_gfx as gfx;
+use stencil_hash::HashSet;
 use stencil_ui::{Event, EventKind, NodeId, PaintCx, Painted, Ui, VarColor};
 
 use super::{CanvasEvent, CanvasHost, Inner, chrome, inner_of, input, settle};
@@ -159,7 +159,7 @@ impl Boxes {
 		};
 		self.anchor = content.min();
 		let least = content.w.max(content.h) * LEAST;
-		let chosen: FxHashSet<Id> = selection.iter().copied().collect();
+		let chosen: HashSet<Id> = selection.iter().copied().collect();
 		let mut rest = gfx::PathBuilder::new();
 		let mut picked = gfx::PathBuilder::new();
 		for &id in doc.paint_order() {

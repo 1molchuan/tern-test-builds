@@ -73,8 +73,8 @@ use std::{
 	sync::Arc,
 };
 
-use rustc_hash::FxHashMap;
 use stencil_color::Rgba;
+use stencil_hash::{HashMap, HashSet};
 
 pub use self::{
 	background::stops as gradient_stops,
@@ -568,11 +568,11 @@ pub struct Caches {
 	masks:        MaskCache,
 	urls:         svg_image::UrlCache,
 	/// SVG `text` boxes (user space) measured at their last paint.
-	texts:        FxHashMap<NodeId, gfx::Rect>,
+	texts:        HashMap<NodeId, gfx::Rect>,
 	/// User-space SVG geometry and its scale-aware preparation caches.
-	svg_paths:    FxHashMap<NodeId, svg::CachedPath>,
+	svg_paths:    HashMap<NodeId, svg::CachedPath>,
 	/// Per transformed layer root: its raster at the last build.
-	raster:       FxHashMap<NodeId, Raster>,
+	raster:       HashMap<NodeId, Raster>,
 	glyphs:       Vec<gfx::GlyphInstance>,
 	/// The emitter's clip bookkeeping: pushed clips, enclosing layers and
 	/// the chain scratch.
@@ -597,9 +597,9 @@ pub struct PaintState {
 	corners: Option<WindowCorners>,
 	/// Fragment roots ([`Recording::Fragment`]) with their recordings,
 	/// updated by the emitter while it reads the document.
-	fragments: RefCell<FxHashMap<NodeId, Fragmented>>,
+	fragments: RefCell<HashMap<NodeId, Fragmented>>,
 	/// Copied display-list subsequences inside fragment recordings.
-	lists: RefCell<FxHashMap<NodeId, emit::Listed>>,
+	lists: RefCell<HashMap<NodeId, emit::Listed>>,
 	/// Roots promoted automatically for ambient motion ([`promote`]).
 	promotion: promote::Promotion,
 	/// The focused text field's caret blink slot ([`CaretSlot`]).
@@ -608,7 +608,7 @@ pub struct PaintState {
 	/// renderer canvas id and last recording version, resumed when they are
 	/// turned on again (the renderer then finds its canvas) and dropped with
 	/// the node.
-	parked: FxHashMap<NodeId, (gfx::FragmentId, u64)>,
+	parked: HashMap<NodeId, (gfx::FragmentId, u64)>,
 	/// Renderer canvases of fragment roots removed since the last build,
 	/// which drops them ([`gfx::Renderer::remove_fragment`]).
 	removed_fragments: Vec<gfx::FragmentId>,
@@ -627,7 +627,7 @@ pub struct PaintState {
 	/// url(#id)`, keyed by id without `#` ([`Document::set_filter_source`]):
 	/// displacement lenses the app registers (the page's `#lens` /
 	/// `#xlens`). Unregistered or not yet uploaded lenses are skipped.
-	filter_sources: FxHashMap<Atom, Lens>,
+	filter_sources: HashMap<Atom, Lens>,
 	/// Whether the last build painted something time-based (caret, scrollbar
 	/// fade, animating painters) and wants another frame.
 	pub animating: bool,
@@ -1098,8 +1098,8 @@ impl Document {
 /// newest one. What moves, resizes or restyles a barrier itself starts a
 /// walk above it (`shifted_fragments`, `Emitter::check_barriers`).
 fn stale_up(
-	fragments: &mut FxHashMap<NodeId, Fragmented>,
-	lists: &mut FxHashMap<NodeId, emit::Listed>,
+	fragments: &mut HashMap<NodeId, Fragmented>,
+	lists: &mut HashMap<NodeId, emit::Listed>,
 	nodes: impl Iterator<Item = NodeId>,
 ) {
 	for at in nodes {
@@ -1330,7 +1330,7 @@ fn shifted_fragments(doc: &Document, plan: &mut order::Plan) {
 	// Boxes moved together (a scrolled list's rows and their contents) share
 	// ancestors: each is walked once, as are those above it (a walk that
 	// meets another's path would mark what that one marked).
-	let mut walked = rustc_hash::FxHashSet::default();
+	let mut walked = HashSet::default();
 	let kept = plan.take_shifted(|node| {
 		if !doc.contains(node) {
 			return;

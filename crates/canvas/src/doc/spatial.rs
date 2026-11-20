@@ -8,7 +8,7 @@
 //! long strokes across the board) live in a separate list every query
 //! checks, so they do not bloat thousands of cells.
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 use crate::{geom::Rect, model::Id};
 
@@ -73,9 +73,9 @@ enum Place {
 /// The grid.
 #[derive(Debug, Default)]
 pub(super) struct Grid {
-	cells: FxHashMap<(i32, i32), Vec<Entry>>,
+	cells: HashMap<(i32, i32), Vec<Entry>>,
 	big:   Vec<(Id, Rect)>,
-	at:    FxHashMap<Id, Place>,
+	at:    HashMap<Id, Place>,
 }
 
 impl Grid {

@@ -4,7 +4,7 @@
 //!
 //! # Content identity
 //!
-//! A file's [`Disk::hash`] is `FxHash` over its bytes in fixed [`BLOCK`]s (and
+//! A file's [`Disk::hash`] is XXH3-64 over its bytes in fixed [`BLOCK`]s (and
 //! its length), so a read and a write of the same bytes agree however the
 //! bytes arrived: [`Blocks`] reads whole blocks, [`BlockWriter`] writes
 //! them.
@@ -25,14 +25,13 @@ use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::{
 	borrow::Cow,
 	fs::{self, File, OpenOptions},
-	hash::Hasher as _,
 	io::{self, Read as _, Seek as _, SeekFrom, Write as _},
 	path::{Path, PathBuf},
 	sync::atomic::{AtomicU64, Ordering},
 	time::UNIX_EPOCH,
 };
 
-use rustc_hash::FxHasher;
+use stencil_hash::StableHasher;
 
 use super::wire::{Disk, EntryKind, Stat as WireStat};
 
@@ -159,7 +158,7 @@ pub fn dir_writable(dir: &Path) -> bool {
 /// whole.
 pub struct ContentHash {
 	/// The running hash.
-	hasher: FxHasher,
+	hasher: StableHasher,
 	/// Bytes hashed.
 	len:    u64,
 }
@@ -167,19 +166,19 @@ pub struct ContentHash {
 impl ContentHash {
 	/// A hash of nothing yet.
 	pub const fn new() -> Self {
-		Self { hasher: FxHasher::default(), len: 0 }
+		Self { hasher: StableHasher::new(), len: 0 }
 	}
 
 	/// Hashes the next block.
 	pub fn block(&mut self, bytes: &[u8]) {
-		self.hasher.write(bytes);
+		self.hasher.update(bytes);
 		self.len += bytes.len() as u64;
 	}
 
 	/// The hash of everything hashed.
 	pub fn finish(mut self) -> u64 {
-		self.hasher.write_u64(self.len);
-		self.hasher.finish()
+		self.hasher.update(&self.len.to_le_bytes());
+		self.hasher.digest()
 	}
 }
 

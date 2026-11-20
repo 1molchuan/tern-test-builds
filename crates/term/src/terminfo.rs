@@ -765,12 +765,7 @@ mod tests {
 
 	/// FNV-1a, for pinning a blob without embedding it.
 	fn fnv1a(data: &[u8]) -> u64 {
-		let mut hash = 0xcbf2_9ce4_8422_2325u64;
-		for byte in data {
-			hash ^= u64::from(*byte);
-			hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-		}
-		hash
+		stencil_hash::fnv1a_64(data)
 	}
 
 	#[test]

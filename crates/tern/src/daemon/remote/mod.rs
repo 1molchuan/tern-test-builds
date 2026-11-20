@@ -266,19 +266,17 @@
 //!   another user's, writable by others, or a symlink; it is changed under a
 //!   lock, through a private temporary file and a rename.
 //! - **Logins installing code as root**: the system service updates over the
-//!   link only to the newest build the build service (its own
-//!   `TERN_BUILD_URL`, over TLS) names to a token the client lends, never to
-//!   a build, link or checksum a client sends; a login can choose only when
-//!   the host takes the newest build. The token is used for that request
-//!   and kept nowhere.
+//!   link only to the newest build the build service (its own `TERN_BUILD_URL`,
+//!   over TLS) names to a token the client lends, never to a build, link or
+//!   checksum a client sends; a login can choose only when the host takes the
+//!   newest build. The token is used for that request and kept nowhere.
 //!
 //! Trusted, not defended against:
 //! - The host's root, the target user's own processes (they can connect to
 //!   their own daemon and claim any identity for panes they start), and
-//!   `tailscaled`: a Tailscale identity is as good as the tailnet's. Root
-//!   sees the short-lived Stencil access token a window lends the system
-//!   service to update it, as it sees everything typed in that user's
-//!   sessions.
+//!   `tailscaled`: a Tailscale identity is as good as the tailnet's. Root sees
+//!   the short-lived Stencil access token a window lends the system service to
+//!   update it, as it sees everything typed in that user's sessions.
 //! - The network below Tailscale: the interface check relies on the host not
 //!   accepting tailnet-addressed packets from other interfaces. Linux answers
 //!   packets for a local address on any interface (the weak host model);

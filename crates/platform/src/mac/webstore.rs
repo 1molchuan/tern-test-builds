@@ -254,14 +254,7 @@ fn store(name: &str, mtm: MainThreadMarker) -> Retained<WKWebsiteDataStore> {
 /// The data store id of profile `name`: the same for a name in every run
 /// (FNV-1a, 128 bits, as an RFC 9562 version 8 UUID).
 fn profile_id(name: &str) -> [u8; 16] {
-	/// The 128-bit FNV offset basis.
-	const OFFSET: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
-	/// The 128-bit FNV prime.
-	const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
-	let hash = "stencil.webview.profile:"
-		.bytes()
-		.chain(name.bytes())
-		.fold(OFFSET, |hash, byte| (hash ^ u128::from(byte)).wrapping_mul(PRIME));
+	let hash = stencil_hash::fnv1a_128(format!("stencil.webview.profile:{name}").as_bytes());
 	let mut id = hash.to_be_bytes();
 	id[6] = (id[6] & 0x0f) | 0x80;
 	id[8] = (id[8] & 0x3f) | 0x80;

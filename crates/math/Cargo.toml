@@ -7,8 +7,8 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
+stencil-hash.workspace = true
 parking_lot.workspace = true
-rustc-hash.workspace = true
 skrifa.workspace = true
 stencil-color.workspace = true
 tracing.workspace = true

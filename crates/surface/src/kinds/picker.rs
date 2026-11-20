@@ -58,8 +58,8 @@ use std::{
 	time::Duration,
 };
 
-use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use serde_json::{Value, json};
+use stencil_hash::{HashMap, HashSet};
 use stencil_term::{Node, RevealAt};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -260,7 +260,7 @@ fn fact_px(s: &str) -> f32 {
 }
 
 /// Sets each `text` column's [`Column::natural`] width from `items`' values.
-fn measure_columns(columns: &mut [Column], items: &FxHashMap<String, Item>) {
+fn measure_columns(columns: &mut [Column], items: &HashMap<String, Item>) {
 	for col in columns {
 		col.natural = col.width;
 		if col.fmt != Fmt::Text {
@@ -537,7 +537,7 @@ struct DrawnRow {
 }
 
 /// Mounted `elapsed` timers (`State::timers`).
-type Timers = FxHashMap<String, (NodeId, Timer)>;
+type Timers = HashMap<String, (NodeId, Timer)>;
 
 /// The `State::timers` key of the `elapsed` fact in column `col` of the
 /// row of entry `entry` of picker `id`.
@@ -574,7 +574,7 @@ impl Density {
 
 /// The height of entry `e` (the region's CSS px, which its zoom
 /// multiplies) at `density`.
-fn entry_h(layout: Layout, items: &FxHashMap<String, Item>, e: &Entry, density: Density) -> f32 {
+fn entry_h(layout: Layout, items: &HashMap<String, Item>, e: &Entry, density: Density) -> f32 {
 	match e {
 		Entry::Group { .. } => density.group_h(),
 		Entry::Item(id) => layout.row_h(items.get(id), density),
@@ -584,7 +584,7 @@ fn entry_h(layout: Layout, items: &FxHashMap<String, Item>, e: &Entry, density: 
 /// The virtual-container key of entry `e` at index `i`: an item by its id,
 /// a group header by its place.
 fn entry_key(e: &Entry, i: usize) -> u64 {
-	let mut h = FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	match e {
 		Entry::Item(id) => (0u8, id).hash(&mut h),
 		Entry::Group { .. } => (1u8, i).hash(&mut h),
@@ -661,10 +661,10 @@ struct PickerState {
 	id:           String,
 	dom:          Option<Dom>,
 	/// Last drawn value of each prop group (skip rebuilds when equal).
-	drawn:        FxHashMap<&'static str, Value>,
-	items:        FxHashMap<String, Item>,
+	drawn:        HashMap<&'static str, Value>,
+	items:        HashMap<String, Item>,
 	entries:      Vec<Entry>,
-	hits:         FxHashMap<String, Vec<(usize, usize)>>,
+	hits:         HashMap<String, Vec<(usize, usize)>>,
 	columns:      Vec<Column>,
 	/// Some column has a head label.
 	heads:        bool,
@@ -680,7 +680,7 @@ struct PickerState {
 	/// The row clicked last (a second click activates before the program
 	/// answers with `selected`).
 	clicked:      Option<String>,
-	current:      FxHashSet<String>,
+	current:      HashSet<String>,
 	confirm:      bool,
 	generation:   u64,
 	/// The row set changed: rows drawn this generation stagger in.
@@ -994,13 +994,13 @@ impl PickerState {
 /// What drawing a row needs.
 struct Ctx<'a> {
 	layout:     Layout,
-	items:      &'a FxHashMap<String, Item>,
-	hits:       &'a FxHashMap<String, Vec<(usize, usize)>>,
+	items:      &'a HashMap<String, Item>,
+	hits:       &'a HashMap<String, Vec<(usize, usize)>>,
 	columns:    &'a [Column],
 	/// The column heads a group header carries (the first one; the sticky
 	/// copy always does).
 	heads:      Option<&'a [Column]>,
-	current:    &'a FxHashSet<String>,
+	current:    &'a HashSet<String>,
 	stagger:    Option<usize>,
 	generation: u64,
 	/// The row was hidden until now: its meters grow in.
@@ -1589,7 +1589,7 @@ pub(crate) fn level_of<'a>(st: &'a mut State, id: &str) -> Option<&'a mut picker
 pub(super) fn phone_of<'a>(
 	st: &'a mut State,
 	id: &str,
-) -> Option<(&'a mut picker_phone::Phone, &'a FxHashMap<&'static str, Value>)> {
+) -> Option<(&'a mut picker_phone::Phone, &'a HashMap<&'static str, Value>)> {
 	let ps = picker_state(st, id)?;
 	Some((ps.phone.as_mut()?, &ps.drawn))
 }
@@ -1676,7 +1676,7 @@ fn click<A: 'static>(
 // ---------------------------------------------------------------- render
 
 /// Whether prop `key` differs from what was drawn (and records it).
-fn changed(drawn: &mut FxHashMap<&'static str, Value>, key: &'static str, v: &Value) -> bool {
+fn changed(drawn: &mut HashMap<&'static str, Value>, key: &'static str, v: &Value) -> bool {
 	if drawn.get(key) == Some(v) {
 		return false;
 	}
@@ -2898,7 +2898,7 @@ mod tests {
 			natural: fmt.width(),
 		};
 		let mut cols = vec![col("model", Fmt::Text, 2.0), col("thinking", Fmt::Dim, 1.0)];
-		let items: FxHashMap<_, _> =
+		let items: HashMap<_, _> =
 			[("role:smol", "anthropic/claude-haiku-4-5"), ("role:tiny", "auto → x")]
 				.into_iter()
 				.filter_map(|(id, model)| {

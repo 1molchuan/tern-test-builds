@@ -39,4 +39,8 @@ disallowed-types = [
 	{ path = "chrono::NaiveDateTime", reason = "use `jiff` instead", allow-invalid = true },
 	{ path = "chrono::Utc", reason = "use `jiff` instead", allow-invalid = true },
 	{ path = "chrono::Local", reason = "use `jiff` instead", allow-invalid = true },
+	{ path = "rustc_hash::FxHashMap", reason = "use `stencil_hash::HashMap`", allow-invalid = true },
+	{ path = "rustc_hash::FxHashSet", reason = "use `stencil_hash::HashSet`", allow-invalid = true },
+	{ path = "rustc_hash::FxHasher", reason = "use `stencil_hash::hasher` (in memory) or `stencil_hash::StableHasher` (stored or sent)", allow-invalid = true },
+	{ path = "std::hash::DefaultHasher", reason = "use `stencil_hash::hasher` (in memory) or `stencil_hash::StableHasher` (stored or sent)" },
 ]

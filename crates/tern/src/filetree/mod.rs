@@ -965,7 +965,7 @@ impl Held {
 /// A node's folder and name, hashed.
 fn fingerprint(tree: &Tree, ix: NodeIx) -> u64 {
 	use std::hash::{Hash, Hasher};
-	let mut h = std::hash::DefaultHasher::new();
+	let mut h = stencil_hash::hasher();
 	tree.parent(ix).hash(&mut h);
 	tree.name(ix).hash(&mut h);
 	h.finish()

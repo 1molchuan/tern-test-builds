@@ -5,7 +5,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 use crate::{ComputedStyle, Document, NodeId, text};
 
@@ -36,7 +36,7 @@ pub struct Memo {
 }
 
 /// Per-node [`Memo`]s, dropped with their nodes.
-pub type Memos = RefCell<FxHashMap<NodeId, Memo>>;
+pub type Memos = RefCell<HashMap<NodeId, Memo>>;
 
 /// `node`'s font for computed `style`: the memo while it holds (no
 /// allocation), else resolved through [`text::FontSystem::metrics`] (cached

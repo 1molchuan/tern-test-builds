@@ -31,8 +31,8 @@
 //! alone (element extension transforms, such as `stencil-effects`'
 //! `-stencil-follow`, move content at paint only).
 
-use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
+use stencil_hash::HashMap;
 
 use crate::{
 	Document, Node, NodeId,
@@ -121,7 +121,7 @@ pub struct VisibilityState {
 	/// The `auto` elements a whole walk from a moved box reached (not
 	/// descending into skipped contents), by box: valid until a child list,
 	/// `auto` or skipped state the walk depends on changes ([`restructured`]).
-	pub found:   FxHashMap<NodeId, Vec<NodeId>>,
+	pub found:   HashMap<NodeId, Vec<NodeId>>,
 	/// Scratch state of [`affected`], reused across checks.
 	scratch:     Scratch,
 	/// Memoized placements, reused across checks.
@@ -164,7 +164,7 @@ impl Default for VisibilityState {
 			touched:   Vec::new(),
 			lazy:      true,
 			measuring: Vec::new(),
-			found:     FxHashMap::default(),
+			found:     HashMap::default(),
 			scratch:   Scratch::default(),
 			geometry:  Geometry::default(),
 			walk:      0,
@@ -306,7 +306,7 @@ pub struct Place {
 #[derive(Default)]
 pub struct Geometry {
 	/// Placements by box.
-	memo:  FxHashMap<NodeId, Place>,
+	memo:  HashMap<NodeId, Place>,
 	/// Scratch chain of unplaced ancestors.
 	chain: Vec<NodeId>,
 }
@@ -899,7 +899,11 @@ mod tests {
 				let gfx::Size { w, h } = doc.box_size(node);
 				let top = (clip.y - y).clamp(0.0, h);
 				let across = clip.w > 0.0 && x <= clip.right() && x + w >= clip.x;
-				let bottom = if across { (clip.bottom() - y).clamp(top, h) } else { top };
+				let bottom = if across {
+					(clip.bottom() - y).clamp(top, h)
+				} else {
+					top
+				};
 				assert_eq!(doc.visible_part(node), Some([top, bottom]));
 			}
 		}

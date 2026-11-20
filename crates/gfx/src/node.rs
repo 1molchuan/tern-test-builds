@@ -18,13 +18,13 @@ use std::{
 	sync::{Arc, Weak},
 };
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 use crate::{
 	Gpu,
 	canvas::Canvas,
-	gpu::{self, Format},
 	damage::mix,
+	gpu::{self, Format},
 	renderer::{Shared, TARGET_FORMAT},
 	scene::Scene,
 };
@@ -72,7 +72,7 @@ type BoxedState = Box<dyn NodeState + Send + Sync>;
 type BoxedState = Box<dyn NodeState>;
 
 /// Every [`NodeState`] of a renderer, by type.
-pub type NodeStates = FxHashMap<TypeId, BoxedState>;
+pub type NodeStates = HashMap<TypeId, BoxedState>;
 
 /// What [`RenderNode::prepare`] uploads with.
 #[derive(Debug)]

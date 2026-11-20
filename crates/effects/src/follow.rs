@@ -17,7 +17,7 @@ use std::{
 	sync::OnceLock,
 };
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 use stencil_ui::{
 	ComputedStyle, Document, ElementExtension, ExtensionDesc, ExtensionId, Interest, NodeId,
 	css::{
@@ -220,7 +220,7 @@ fn target_value(value: &Value, style: &ComputedStyle, size: [f32; 2]) -> [f64; 2
 /// node in the document.
 #[derive(Default)]
 struct Extension {
-	entries: FxHashMap<NodeId, Entry>,
+	entries: HashMap<NodeId, Entry>,
 	dirty:   Vec<NodeId>,
 	samples: Vec<(Property, Value)>,
 	active:  bool,

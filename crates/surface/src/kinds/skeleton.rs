@@ -22,7 +22,6 @@
 
 use std::hash::{Hash, Hasher};
 
-use rustc_hash::FxHasher;
 use stencil_kit::{Empty, PlaceholderShape};
 use stencil_term::Node;
 use stencil_ui::{HasUi, NodeId, css::Length};
@@ -96,7 +95,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		return;
 	}
 	ui.clear_children(el);
-	let mut hasher = FxHasher::default();
+	let mut hasher = stencil_hash::hasher();
 	node.id().hash(&mut hasher);
 	let placeholder = match shape {
 		"avatar" => PlaceholderShape::Avatar,

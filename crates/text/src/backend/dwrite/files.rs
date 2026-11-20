@@ -14,7 +14,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 use windows::Win32::{
 	Foundation::{E_INVALIDARG, E_NOTIMPL},
 	Graphics::DirectWrite::{
@@ -118,8 +118,8 @@ impl Drop for Mapped {
 }
 
 /// Bytes of registered faces DirectWrite may read, by registration key.
-static REGISTERED: LazyLock<Mutex<FxHashMap<u64, FaceData>>> =
-	LazyLock::new(|| Mutex::new(FxHashMap::default()));
+static REGISTERED: LazyLock<Mutex<HashMap<u64, FaceData>>> =
+	LazyLock::new(|| Mutex::new(HashMap::default()));
 
 /// The next registration key.
 static NEXT: AtomicU64 = AtomicU64::new(1);

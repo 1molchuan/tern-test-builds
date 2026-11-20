@@ -8,8 +8,8 @@
 use std::rc::Rc;
 
 use glam::{DMat3, DMat4, DQuat, DVec3, DVec4};
-use rustc_hash::FxHashMap;
 use stencil_color::{Rgba8, linear_to_srgb};
+use stencil_hash::HashMap;
 
 use super::{
 	data::{Data, Values},
@@ -99,11 +99,11 @@ pub struct Builder<'a, 'd> {
 	/// Each node's world transform.
 	world:           Vec<DMat4>,
 	/// Decoded primitives by (mesh, primitive).
-	geometry:        FxHashMap<(usize, usize), Option<Rc<Geometry>>>,
+	geometry:        HashMap<(usize, usize), Option<Rc<Geometry>>>,
 	/// Joint matrices by skin.
-	skins:           FxHashMap<usize, Rc<Vec<DMat4>>>,
+	skins:           HashMap<usize, Rc<Vec<DMat4>>>,
 	/// Output material by glTF material (None: the default material).
-	slots:           FxHashMap<Option<usize>, usize>,
+	slots:           HashMap<Option<usize>, usize>,
 	/// Where model space's origin is in the file's world.
 	origin:          DVec3,
 	/// The mesh being built.
@@ -123,9 +123,9 @@ impl<'a, 'd> Builder<'a, 'd> {
 			data,
 			materials: Materials::new(root),
 			world: world_matrices(&root.nodes),
-			geometry: FxHashMap::default(),
-			skins: FxHashMap::default(),
-			slots: FxHashMap::default(),
+			geometry: HashMap::default(),
+			skins: HashMap::default(),
+			slots: HashMap::default(),
 			origin: DVec3::ZERO,
 			mesh: Mesh::default(),
 			groups: Groups::default(),

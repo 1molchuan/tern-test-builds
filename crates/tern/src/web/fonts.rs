@@ -24,8 +24,8 @@
 use std::sync::Arc;
 
 use parking_lot::Mutex;
-use rustc_hash::FxHashSet;
 use serde::Deserialize;
+use stencil_hash::HashSet;
 use stencil_thread::Wake;
 use wasm_bindgen::{JsCast as _, JsValue};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
@@ -53,7 +53,7 @@ struct State {
 	/// A lookup of `wanted` is on its way out.
 	scheduled: bool,
 	/// The faces asked for, by id: each loads once.
-	asked:     FxHashSet<String>,
+	asked:     HashSet<String>,
 	/// Faces loaded, waiting for [`land`].
 	landed:    Vec<Landed>,
 	/// Wakes the window when a face lands.

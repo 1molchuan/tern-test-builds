@@ -27,8 +27,8 @@
 //! what was read is used and the missing records are counted in
 //! [`crate::Stats::skipped`].
 
-use rustc_hash::FxHashMap;
 use stencil_color::Rgba8;
+use stencil_hash::HashMap;
 
 use crate::{
 	Error, Input,
@@ -774,7 +774,7 @@ struct Body {
 	/// (table material, texture) pairs parts use.
 	combos:       Vec<(u32, u32)>,
 	/// Position of each pair in `combos`.
-	combo_index:  FxHashMap<(u32, u32), usize>,
+	combo_index:  HashMap<(u32, u32), usize>,
 	/// Primitives using each pair.
 	combo_uses:   Vec<usize>,
 	/// The `material` table.
@@ -1370,7 +1370,7 @@ impl Body {
 				self.uvs = vec![[0.0; 2]; count];
 				self.has_uv = true;
 			}
-			let mut shared: FxHashMap<CornerKey, u32> = FxHashMap::default();
+			let mut shared: HashMap<CornerKey, u32> = HashMap::default();
 			for i in &mut indices {
 				let corner = self.corners[*i as usize];
 				if corner.is_plain() {

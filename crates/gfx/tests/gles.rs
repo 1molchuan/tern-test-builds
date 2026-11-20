@@ -167,10 +167,8 @@ fn every_entry_point_translates_to_glsl() {
 	let caps = limits::wgsl();
 	let mut modules = Vec::new();
 	for (rows_name, rows) in PATH_ROWS {
-		modules.push((
-			format!("prim, {rows_name}"),
-			format!("{caps}{SHAPES}{COMMON}\n{PRIM}\n{rows}"),
-		));
+		modules
+			.push((format!("prim, {rows_name}"), format!("{caps}{SHAPES}{COMMON}\n{PRIM}\n{rows}")));
 		modules.push((
 			format!("composite, {rows_name}"),
 			format!(

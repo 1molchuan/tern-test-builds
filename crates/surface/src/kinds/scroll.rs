@@ -30,8 +30,8 @@
 //! inert surface scrolls the same. The program scrolls the view with the
 //! `scroll` op (`["scroll", id, "end"]` pins it again).
 
-use rustc_hash::FxHashSet;
 use serde_json::Value;
+use stencil_hash::HashSet;
 use stencil_kit::scrollbar;
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
@@ -127,7 +127,7 @@ struct Pin {
 	/// Where a jump's glide is heading (window px).
 	glide:  f32,
 	/// While unpinned: the ids of the children that have been in view.
-	seen:   FxHashSet<String>,
+	seen:   HashSet<String>,
 	/// Just unpinned from following the end: every child drawn so far
 	/// counts as seen.
 	caught: bool,

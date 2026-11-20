@@ -29,7 +29,7 @@ pub mod welcome;
 
 use std::path::Path;
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 use tern_sdk::ui::{self, Node, Span};
 
 use crate::{
@@ -147,7 +147,7 @@ impl Main {
 				}
 			}
 		} else {
-			let mut old: FxHashMap<u64, (u64, Node<Msg>)> = self
+			let mut old: HashMap<u64, (u64, Node<Msg>)> = self
 				.built
 				.drain(..)
 				.zip(self.nodes.drain(..))

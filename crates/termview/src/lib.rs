@@ -2192,8 +2192,14 @@ impl Grid {
 		if self.caret_classes.replace(Some(classes)) == Some(classes) {
 			return;
 		}
-		let names =
-			["caret-block", "caret-soft", "caret-bar", "caret-underline", "caret-steady", "caret-fade"];
+		let names = [
+			"caret-block",
+			"caret-soft",
+			"caret-bar",
+			"caret-underline",
+			"caret-steady",
+			"caret-fade",
+		];
 		for (class, on) in names.into_iter().zip(classes) {
 			ui.toggle_class(self.dock, class, on);
 		}

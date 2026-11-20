@@ -35,8 +35,8 @@
 
 use std::{cell::RefCell, fmt::Write as _, rc::Rc};
 
-use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
+use stencil_hash::HashMap;
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_textbuf::segment;
@@ -290,7 +290,7 @@ struct ExecutionAnchor {
 
 #[derive(Default)]
 struct Trails {
-	anchors:       FxHashMap<String, ExecutionAnchor>,
+	anchors:       HashMap<String, ExecutionAnchor>,
 	now:           f64,
 	clock_ns:      f64,
 	allow_new:     bool,
@@ -343,7 +343,7 @@ struct Shell {
 	inspector:    Option<Inspector>,
 	/// Inspector replay buttons and their action values.
 	buttons:      Vec<(NodeId, String)>,
-	rows:         FxHashMap<String, DrawnRow>,
+	rows:         HashMap<String, DrawnRow>,
 	row_key:      String,
 	panes:        [Option<NodeId>; 2],
 	titles:       [Option<NodeId>; 2],
@@ -970,7 +970,7 @@ fn pinned(rows: &[Placed], off: f32, cap: usize) -> Vec<usize> {
 fn placed<A: 'static>(
 	ui: &mut Ui<A>,
 	pane: NodeId,
-	rows: &FxHashMap<String, DrawnRow>,
+	rows: &HashMap<String, DrawnRow>,
 ) -> Vec<Placed> {
 	let origin = ui.rect(pane).y;
 	ui.children(pane)

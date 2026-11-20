@@ -24,12 +24,12 @@
 //! command mode) takes a Replace back, and a Replace all, however many
 //! cells it changed, in one step. Output matches are found, never replaced.
 
-use std::{collections::HashMap, ops::Range};
+use std::ops::Range;
 
-use rustc_hash::FxHashSet;
 use stencil_code::find::{
 	FindBar, FindDirection, FindOption, FindSkin, FindTarget, ReplaceScope, thousands,
 };
+use stencil_hash::{HashMap, HashSet};
 use stencil_notebook::CellKind;
 use stencil_tern_icons::Icon;
 use stencil_textbuf::{
@@ -228,7 +228,7 @@ pub struct Find {
 	/// this (cell index, place, byte).
 	resume:    Option<(usize, Place, usize)>,
 	/// Markdown and raw cells showing their source for their matches.
-	opened:    FxHashSet<u32>,
+	opened:    HashSet<u32>,
 	/// Bumped when the query or options change.
 	rev:       u64,
 	/// The current match scrolls into view after the next sync.

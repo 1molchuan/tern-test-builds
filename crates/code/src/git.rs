@@ -59,7 +59,6 @@
 
 use std::{ops::Range, sync::Arc};
 
-use rustc_hash::FxHasher;
 use smallvec::SmallVec;
 use stencil_textbuf::{ChangeSet, Rope};
 
@@ -347,7 +346,7 @@ fn runs_to_hunks(runs: &[stencil_diff::Run], old_at: usize, new_at: usize, out: 
 /// The hash of one line's text.
 fn hash_line(line: &str) -> u64 {
 	use std::hash::Hasher as _;
-	let mut h = FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	h.write(line.as_bytes());
 	h.finish()
 }

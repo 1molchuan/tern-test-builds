@@ -27,7 +27,7 @@ use std::{
 };
 
 use js_sys::{Array, Object, Reflect, Uint8Array, Uint32Array, WebAssembly};
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 use sys::{
 	Dict, GpuAdapter, GpuBindGroup, GpuBindGroupLayout, GpuBuffer, GpuDevice, GpuOutOfMemoryError,
 	GpuPipelineLayout, GpuQueue, GpuRenderPipeline, GpuSampler, GpuShaderModule, GpuTexture,
@@ -383,7 +383,7 @@ pub struct Device {
 	lost:       Rc<Lost>,
 	/// Bind group layouts by their entries, so bindings made for a group of
 	/// one layout bind to an equal group of any other.
-	groups:     RefCell<FxHashMap<Vec<Entry>, GpuBindGroupLayout>>,
+	groups:     RefCell<HashMap<Vec<Entry>, GpuBindGroupLayout>>,
 	/// The command buffers of a submission, kept for the next.
 	submission: Array,
 	/// The `uncapturederror` handler, held for as long as the device is

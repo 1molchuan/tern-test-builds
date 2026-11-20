@@ -7,7 +7,7 @@ use merman::svg::{
 	DeterministicTextMeasurer, MeasurementProfileId, TextMeasurementPolicy, TextMeasurementProfile,
 	TextMeasurementProfileIdentity, TextMeasurer, TextMetrics, TextStyle, WrapMode,
 };
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 /// Ioskeley Mono advance width in em (600 units per 1000 for every glyph but
 /// the long arrows and zero-width marks, which [`Advances`] lists).
@@ -36,7 +36,7 @@ const MONO_BBOX_HEIGHT_EM: f64 = MONO_ASCENT_EM + MONO_DESCENT_EM;
 /// Ioskeley Mono's long arrows (`1.2em`) and zero-width marks, and the
 /// characters it lacks in the faces the text stack falls back to for them
 /// ([`crate::Fonts`]).
-pub type Advances = FxHashMap<char, f64>;
+pub type Advances = HashMap<char, f64>;
 
 /// The measurement policy for [`render`](crate::render): a character
 /// advances `0.6em`, or its own advance where `advances` lists one, plus the

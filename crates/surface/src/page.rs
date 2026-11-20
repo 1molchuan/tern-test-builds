@@ -38,7 +38,7 @@ use std::{
 	rc::{Rc, Weak},
 };
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 use stencil_tern_icons::Icon;
 use stencil_ui::{EventKind, HasUi, Key, Modifiers, NodeId, ScrollBlock, Tag, Ui};
 
@@ -101,7 +101,7 @@ struct Parts {
 	body:  NodeId,
 	bar:   NodeId,
 	/// Each line row's text, which Find searches.
-	texts: FxHashMap<NodeId, String>,
+	texts: HashMap<NodeId, String>,
 	/// The diff's file, which its unchanged lines are read from.
 	file:  Option<String>,
 	/// The diff's own lines by their number in the file now (context and
@@ -162,7 +162,7 @@ pub fn open<A: HasUi>(rc: &Weak<RefCell<State>>, st: &mut State, ui: &mut Ui<A>,
 		root,
 		body,
 		bar,
-		texts: FxHashMap::default(),
+		texts: HashMap::default(),
 		file: None,
 		known: Vec::new(),
 		gaps: Vec::new(),

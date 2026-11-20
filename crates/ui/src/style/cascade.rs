@@ -7,8 +7,8 @@ use std::{
 	rc::{Rc, Weak},
 };
 
-use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
+use stencil_hash::HashMap;
 
 use super::{
 	ComputedStyle, InlineStyle, Longhands, Vars, for_each_longhand,
@@ -590,7 +590,7 @@ const RESOLUTIONS: usize = 2048;
 #[derive(Default)]
 struct Resolutions {
 	/// The results.
-	entries:       FxHashMap<ResolutionKey, Resolution>,
+	entries:       HashMap<ResolutionKey, Resolution>,
 	/// [`css::registrations`] when they were computed.
 	registrations: usize,
 }

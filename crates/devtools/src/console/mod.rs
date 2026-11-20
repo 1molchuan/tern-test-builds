@@ -20,7 +20,7 @@ pub mod view;
 
 use std::collections::VecDeque;
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 use stencil_ui::NodeId;
 
 #[cfg(feature = "console-luau")]
@@ -51,7 +51,7 @@ pub struct Model {
 	/// Errors among the entries, repeats included.
 	pub errors:     u32,
 	/// Children of the values the front-end expanded, by handle.
-	pub props:      FxHashMap<u32, Vec<Prop>>,
+	pub props:      HashMap<u32, Vec<Prop>>,
 	/// The answer to the last [`Request::Complete`].
 	pub completion: Completion,
 	/// The last element `inspect()` revealed, numbered so the front-end

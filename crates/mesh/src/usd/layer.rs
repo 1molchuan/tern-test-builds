@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 /// An interned prim, variant set or variant name.
 pub type Name = u32;
@@ -14,7 +14,7 @@ pub type Name = u32;
 #[derive(Default)]
 pub struct Names {
 	/// Name by text.
-	map:  FxHashMap<Box<str>, Name>,
+	map:  HashMap<Box<str>, Name>,
 	/// Text by name.
 	list: Vec<Box<str>>,
 }
@@ -380,14 +380,14 @@ pub struct Layer {
 	/// Every prim and variant spec.
 	pub specs:    Vec<PrimSpec>,
 	/// Child prim spec by parent spec and name.
-	pub children: FxHashMap<(u32, Name), u32>,
+	pub children: HashMap<(u32, Name), u32>,
 }
 
 impl Default for Layer {
 	fn default() -> Self {
 		Self {
 			specs:    vec![PrimSpec { complete: true, ..PrimSpec::default() }],
-			children: FxHashMap::default(),
+			children: HashMap::default(),
 		}
 	}
 }

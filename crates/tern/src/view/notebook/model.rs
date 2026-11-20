@@ -16,9 +16,9 @@ use std::{
 	time::Duration,
 };
 
-use rustc_hash::FxHashMap;
 use serde_json::{Map, Value};
 use stencil_code::{Document, FileMeta, Kind};
+use stencil_hash::HashMap;
 use stencil_notebook::{Cell as NbCell, CellKind, MimeBundle, Notebook, outputs::Outputs};
 use stencil_textbuf::{Rope, encoding};
 
@@ -56,7 +56,7 @@ pub struct Cells {
 	/// The cells.
 	list: Vec<Cell>,
 	/// Each cell's position, by key.
-	at:   FxHashMap<u32, usize>,
+	at:   HashMap<u32, usize>,
 	/// Changes whenever the set, order or build of the cells does.
 	rev:  u64,
 }

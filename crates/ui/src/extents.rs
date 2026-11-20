@@ -41,7 +41,7 @@
 
 use std::{borrow::Borrow, hash::Hash, ops::Range};
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 /// One item's laid-out extent.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -165,7 +165,7 @@ impl Fenwick {
 pub struct Extents<K> {
 	items:     Vec<Item<K>>,
 	/// Index of each key in `items`.
-	positions: FxHashMap<K, usize>,
+	positions: HashMap<K, usize>,
 	/// Each item's [`Item::span`].
 	sums:      Fenwick,
 	/// 1 for each item that takes room.
@@ -186,7 +186,7 @@ impl<K> Default for Extents<K> {
 	fn default() -> Self {
 		Self {
 			items:     Vec::new(),
-			positions: FxHashMap::default(),
+			positions: HashMap::default(),
 			sums:      Fenwick::default(),
 			rooms:     Fenwick::default(),
 			gap:       0.0,

@@ -35,7 +35,6 @@ use std::{
 	time::Duration,
 };
 
-use rustc_hash::FxHashSet;
 use stencil_color::{Rgb8, Rgba};
 use stencil_git::{
 	graph::{Segment, Y},
@@ -43,6 +42,7 @@ use stencil_git::{
 	ops::Op,
 	repo::Selection,
 };
+use stencil_hash::HashSet;
 use stencil_kit::{Empty, MenuItem, Theme};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -1219,11 +1219,11 @@ fn sync_states(app: &mut Tern, id: u64, snap: &Snapshot, wips: usize) {
 	let g = &mut view.graph;
 	// The selected working tree: `Some(None)` the block's own, `Some(root)`
 	// a linked one's.
-	let (ids, tree): (FxHashSet<&str>, Option<Option<&Path>>) = match &repo.sel {
+	let (ids, tree): (HashSet<&str>, Option<Option<&Path>>) = match &repo.sel {
 		Selection::Commits { ids, .. } => (ids.iter().map(String::as_str).collect(), None),
-		Selection::Wip => (FxHashSet::default(), Some(None)),
-		Selection::Worktree(root) => (FxHashSet::default(), Some(Some(root.as_path()))),
-		Selection::None => (FxHashSet::default(), None),
+		Selection::Wip => (HashSet::default(), Some(None)),
+		Selection::Worktree(root) => (HashSet::default(), Some(Some(root.as_path()))),
+		Selection::None => (HashSet::default(), None),
 	};
 	let (hits, cur): (&[usize], Option<usize>) = repo
 		.search

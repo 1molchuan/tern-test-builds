@@ -31,6 +31,7 @@ stencil-acpchat = { path = "crates/acpchat" }
 stencil-app = { path = "crates/app" }
 stencil-board = { path = "crates/board" }
 stencil-cache = { path = "crates/cache" }
+stencil-hash = { path = "crates/hash" }
 stencil-canvas = { path = "crates/canvas" }
 stencil-carly = { path = "crates/carly" }
 stencil-chrome = { path = "crates/chrome" }
@@ -534,7 +535,6 @@ resvg = "0.49.0"
 # stencil-platform: Rust symbol names in process profiles (legacy and v0
 # mangling).
 rustc-demangle = "0.1.28"
-rustc-hash = "2.1.3"
 # stencil-image and stencil-hpatch: pure-Rust Zstandard codecs.
 ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
 # stencil-db: the engine behind Tern's database block, SQLite compiled in

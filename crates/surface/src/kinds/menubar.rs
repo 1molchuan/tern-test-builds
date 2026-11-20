@@ -27,8 +27,8 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
+use stencil_hash::HashMap;
 use stencil_term::Node;
 use stencil_ui::{EventKind, HasUi, NodeId, PointerButton, Tag, Ui};
 
@@ -87,9 +87,9 @@ struct Local {
 	/// The menu shown open.
 	shown:  Option<String>,
 	/// Check rows the pointer flipped, by menu id then row id.
-	checks: FxHashMap<String, FxHashMap<String, bool>>,
+	checks: HashMap<String, HashMap<String, bool>>,
 	/// Radio groups' picked row, by menu id then group.
-	radios: FxHashMap<String, FxHashMap<String, String>>,
+	radios: HashMap<String, HashMap<String, String>>,
 	/// Every row's `checked` prop, depth first: a change drops the flips.
 	marks:  Vec<Option<bool>>,
 	/// The drawn titles, in order.
@@ -138,7 +138,7 @@ fn apply(items: &mut [Item], local: &Local, id: &str) {
 }
 
 /// Every radio row's group, by row id.
-fn radio_groups(items: &[Item], out: &mut FxHashMap<String, String>) {
+fn radio_groups(items: &[Item], out: &mut HashMap<String, String>) {
 	for i in items {
 		if let (Some(_), Some(group)) = (i.checked, &i.radio) {
 			out.insert(i.act.clone(), group.clone());
@@ -381,7 +381,7 @@ fn draw_menu<A: HasUi>(
 		}
 	});
 
-	let mut groups = FxHashMap::default();
+	let mut groups = HashMap::default();
 	radio_groups(&mb.items, &mut groups);
 	let (pl, nid, mid) = (Rc::clone(local), node.to_owned(), mb.id.clone());
 	let pick: Pick<A> =

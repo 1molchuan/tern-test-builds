@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use bevy_mikktspace::{Geometry, StdOps, TangentSpace};
-use rustc_hash::FxHashMap;
 use stencil_color::{Rgba, Rgba8, css};
 use stencil_gfx::{ImageData, ImageFormat};
+use stencil_hash::HashMap;
 use stencil_mesh::{
 	AlphaMode, Blend, Channel, Environment, Light, LightKind, Map, MapSource, Material, Mesh, Pbr,
 	Pixels, Primitive, Slot, Wrap,
@@ -148,8 +148,8 @@ fn hint(name: &str) -> Option<String> {
 /// or by the url a map names. One [`Texture`] may serve any number of maps.
 #[derive(Clone, Debug, Default)]
 pub struct Textures {
-	by_map:  FxHashMap<(usize, Slot), Texture>,
-	by_file: FxHashMap<String, Texture>,
+	by_map:  HashMap<(usize, Slot), Texture>,
+	by_file: HashMap<String, Texture>,
 }
 
 impl Textures {
@@ -205,9 +205,9 @@ struct Loaded {
 struct Images {
 	list:     Vec<Arc<ImageData>>,
 	/// Index by image address.
-	by_image: FxHashMap<usize, u32>,
+	by_image: HashMap<usize, u32>,
 	/// Embedded images built so far, by pixels address (None: unusable).
-	embedded: FxHashMap<usize, Option<Loaded>>,
+	embedded: HashMap<usize, Option<Loaded>>,
 }
 
 impl Images {
@@ -301,7 +301,7 @@ pub fn build(mesh: &Mesh, textures: &Textures) -> Built {
 		loaded: Vec::with_capacity(mesh.materials.len()),
 		fallbacks: Vec::with_capacity(mesh.materials.len()),
 		masks,
-		panoramas: FxHashMap::default(),
+		panoramas: HashMap::default(),
 	};
 	let mut materials: Vec<ModelMaterial> = Vec::with_capacity(mesh.materials.len() + 1);
 	for (at, m) in mesh.materials.iter().enumerate() {
@@ -331,7 +331,7 @@ pub fn build(mesh: &Mesh, textures: &Textures) -> Built {
 	// Copies of materials drawn without their maps (parts lacking texture
 	// coordinates), lit by another scope's lights, or drawing lines and
 	// points, made when a part needs one.
-	let mut variants: FxHashMap<(Option<usize>, bool, u32, bool), u32> = FxHashMap::default();
+	let mut variants: HashMap<(Option<usize>, bool, u32, bool), u32> = HashMap::default();
 	let mut parts = Vec::with_capacity(mesh.parts.len());
 	for part in &mesh.parts {
 		let source = part.material.filter(|&m| m < mesh.materials.len());
@@ -506,7 +506,7 @@ struct Look {
 	/// Per [`Mesh::scopes`] entry: the lights of its parts' materials.
 	masks:     Vec<[u32; 4]>,
 	/// Panorama images by url.
-	panoramas: FxHashMap<String, u32>,
+	panoramas: HashMap<String, u32>,
 }
 
 impl Look {
@@ -739,7 +739,7 @@ fn tangents(
 	}
 	let Faces { spans: faces, out, .. } = geometry;
 	let mut assigned = vec![false; vertices.len()];
-	let mut copies: FxHashMap<(u32, [u32; 4]), u32> = FxHashMap::default();
+	let mut copies: HashMap<(u32, [u32; 4]), u32> = HashMap::default();
 	for (face, &(start, _)) in faces.iter().enumerate() {
 		for corner in 0..3 {
 			let tangent = out[face * 3 + corner];

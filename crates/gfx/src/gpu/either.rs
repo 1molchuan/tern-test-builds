@@ -80,7 +80,11 @@ const APIS: [Api; 6] =
 /// Whether `named` (`STENCIL_GPU_API`'s APIs) names an API of a backend
 /// that `draws` with it.
 fn names(named: Option<Apis>, draws: fn(Api) -> bool) -> bool {
-	named.is_some_and(|named| APIS.into_iter().any(|api| draws(api) && named.contains(api)))
+	named.is_some_and(|named| {
+		APIS
+			.into_iter()
+			.any(|api| draws(api) && named.contains(api))
+	})
 }
 
 /// Which of a pair's two backends list adapters.

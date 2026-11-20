@@ -54,12 +54,12 @@ use std::{
 	sync::Arc,
 };
 
-use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_code::{
 	limits::{IMAGE_GPU_BUDGET, IMAGE_PIXELS, IMAGE_TILE, IMAGE_UPLOAD_BYTES},
 	work::{Budget, Handle, Task},
 };
 use stencil_color::PremulRgba8;
+use stencil_hash::{HashMap, HashSet};
 use stencil_image::{
 	Bitmap, Format, Info, Limits, PremulBitmap, Tile, decode, decode_reduced, halve, halve_premul,
 	info, thumbnail, tile,
@@ -698,7 +698,7 @@ pub struct Pyramid {
 	/// small), shared with the worker copying them for upload.
 	levels:     Vec<Option<Arc<[Tile<PremulRgba8>]>>>,
 	/// Tiles on the GPU.
-	resident:   FxHashMap<Cell3, Resident>,
+	resident:   HashMap<Cell3, Resident>,
 	/// Bytes on the GPU.
 	bytes:      usize,
 	/// Frame counter for the LRU.
@@ -708,11 +708,11 @@ pub struct Pyramid {
 	/// Full-resolution tiles being cut.
 	crop:       Option<Handle<(u32, u32, PremulBitmap)>>,
 	/// Tiles the running crop was asked for.
-	asked:      FxHashSet<(u32, u32)>,
+	asked:      HashSet<(u32, u32)>,
 	/// Built levels' tiles being copied for upload.
 	copy:       Option<Handle<(Cell3, PremulBitmap)>>,
 	/// Tiles the running copy was asked for.
-	copying:    FxHashSet<Cell3>,
+	copying:    HashSet<Cell3>,
 	/// Scratch: the cells needed this frame.
 	needed:     Vec<Cell3>,
 	/// The view the last update settled for, while nothing it read
@@ -745,14 +745,14 @@ impl Pyramid {
 			sharp: false,
 			sizes,
 			levels,
-			resident: FxHashMap::default(),
+			resident: HashMap::default(),
 			bytes: 0,
 			clock: 0,
 			queue: VecDeque::new(),
 			crop: None,
-			asked: FxHashSet::default(),
+			asked: HashSet::default(),
 			copy: None,
-			copying: FxHashSet::default(),
+			copying: HashSet::default(),
 			needed: Vec::new(),
 			rest: None,
 		}

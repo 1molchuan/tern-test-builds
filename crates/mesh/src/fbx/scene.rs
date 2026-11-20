@@ -11,7 +11,7 @@
 //! "Transform"` or the current take's).
 
 use glam::{DMat3, DMat4};
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 use super::tree::{Node, Tree, Value, float, int};
 
@@ -144,7 +144,7 @@ pub struct Scene<'t, 'a> {
 	/// Links out of each object (its targets).
 	targets:      Adjacency<'a>,
 	/// `Definitions` property templates by object kind.
-	templates:    FxHashMap<&'a [u8], Node<'t, 'a>>,
+	templates:    HashMap<&'a [u8], Node<'t, 'a>>,
 	/// File axes to right-handed Y-up (rows: right, up, front).
 	pub axes:     DMat3,
 	/// The `GlobalSettings` properties, if any.
@@ -154,7 +154,7 @@ pub struct Scene<'t, 'a> {
 	/// Legacy files: each object's `Channel: "Transform"` node.
 	channels:     Vec<Option<Node<'t, 'a>>>,
 	/// Bind pose matrices (`Pose: "BindPose"`) by object.
-	poses:        FxHashMap<u32, DMat4>,
+	poses:        HashMap<u32, DMat4>,
 	/// The application that wrote the file (`Original|ApplicationName`).
 	application:  Option<&'a [u8]>,
 }
@@ -185,7 +185,7 @@ impl<'t, 'a> Scene<'t, 'a> {
 			return Self::legacy(tree);
 		}
 		let mut objects = Vec::new();
-		let mut keys: FxHashMap<Key<'a>, u32> = FxHashMap::default();
+		let mut keys: HashMap<Key<'a>, u32> = HashMap::default();
 		for node in objects_node.iter().flat_map(|o| o.children()) {
 			let key = match node.values().first() {
 				Some(&Value::Int(id)) => Key::Id(id),
@@ -230,7 +230,7 @@ impl<'t, 'a> Scene<'t, 'a> {
 			pairs_in.push((dst, Link { object: src, prop }));
 			pairs_out.push((src, Link { object: dst, prop }));
 		}
-		let mut templates = FxHashMap::default();
+		let mut templates = HashMap::default();
 		let definitions = root.child(b"Definitions");
 		for ty in definitions
 			.iter()
@@ -252,7 +252,7 @@ impl<'t, 'a> Scene<'t, 'a> {
 			.child(b"GlobalSettings")
 			.or_else(|| objects_node.and_then(|o| o.child(b"GlobalSettings")))
 			.and_then(|g| g.child_any(&[b"Properties70", b"Properties60"]));
-		let mut poses = FxHashMap::default();
+		let mut poses = HashMap::default();
 		for pose in objects
 			.iter()
 			.filter(|o| o.kind == b"Pose" && o.class == b"BindPose")
@@ -303,7 +303,7 @@ impl<'t, 'a> Scene<'t, 'a> {
 	fn legacy(tree: &'t Tree<'a>) -> Self {
 		let root = tree.root();
 		let mut objects = Vec::new();
-		let mut keys: FxHashMap<&'a [u8], u32> = FxHashMap::default();
+		let mut keys: HashMap<&'a [u8], u32> = HashMap::default();
 		let mut pairs = Vec::new();
 		for node in root.children().filter(|n| n.name() == b"Model") {
 			let Some(full) = node.string(0) else {
@@ -392,12 +392,12 @@ impl<'t, 'a> Scene<'t, 'a> {
 			objects,
 			sources: Adjacency::new(count, &sources),
 			targets: Adjacency::new(count, &targets),
-			templates: FxHashMap::default(),
+			templates: HashMap::default(),
 			axes: DMat3::IDENTITY,
 			settings: None,
 			legacy: true,
 			channels,
-			poses: FxHashMap::default(),
+			poses: HashMap::default(),
 			application: None,
 		}
 	}

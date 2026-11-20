@@ -105,7 +105,7 @@ pub fn sync(app: &mut Tern, repo: Option<&Place>) {
 		empty(app, "Not a git checkout");
 		return;
 	};
-	let mut h = rustc_hash::FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	2u8.hash(&mut h);
 	prefix.hash(&mut h);
 	let Some(snap) = app

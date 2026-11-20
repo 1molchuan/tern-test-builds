@@ -120,8 +120,8 @@ mod markdown;
 
 use std::{borrow::Cow, ops::Range, rc::Rc};
 
-use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
+use stencil_hash::HashMap;
 use stencil_highlight::{Grammar, Spans, Token};
 use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
@@ -1485,7 +1485,7 @@ fn field_lines<A: 'static>(ui: &Ui<A>, runs: &[Run], text: &str) -> Option<Vec<F
 	}
 	// The box of each character laid out, by its text bytes, in text order:
 	// one pass over the layout, however long the text.
-	let starts: FxHashMap<NodeId, usize> = runs.iter().map(|r| (r.node, r.start)).collect();
+	let starts: HashMap<NodeId, usize> = runs.iter().map(|r| (r.node, r.start)).collect();
 	let mut drawn: Vec<(Range<usize>, gfx::Rect)> = ui
 		.char_rects(pos_of(runs, 0)?, pos_of(runs, text.len())?)
 		.into_iter()

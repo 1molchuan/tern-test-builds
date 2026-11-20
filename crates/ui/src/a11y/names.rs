@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use accesskit::Role;
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 use super::{Names, roles};
 use crate::{
@@ -17,10 +17,10 @@ use crate::{
 #[derive(Default)]
 pub(super) struct Refs {
 	/// Attached elements by `id` (the first in slot order wins).
-	pub(super) ids:    FxHashMap<Box<str>, NodeId>,
+	pub(super) ids:    HashMap<Box<str>, NodeId>,
 	/// `<label>` elements by their `for` value (the first in slot order
 	/// wins).
-	pub(super) labels: FxHashMap<Box<str>, NodeId>,
+	pub(super) labels: HashMap<Box<str>, NodeId>,
 }
 
 impl Refs {
@@ -31,8 +31,8 @@ impl Refs {
 		names: &Names,
 		holders: impl Iterator<Item = NodeId>,
 	) -> Self {
-		let mut ids = FxHashMap::default();
-		let mut labels = FxHashMap::default();
+		let mut ids = HashMap::default();
+		let mut labels = HashMap::default();
 		for node in holders {
 			let Some(n) = doc.nodes.get(node) else {
 				continue;

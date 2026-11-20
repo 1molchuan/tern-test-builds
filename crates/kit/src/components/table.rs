@@ -7,7 +7,7 @@ use std::{
 	rc::Rc,
 };
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 use stencil_ui::{EventKind, HasUi, Items, NodeId, PointerButton, Tag, Ui};
 
 use super::{decorative_glyph, rows};
@@ -403,7 +403,7 @@ pub fn reconcile_rows<A: 'static, K: Eq + Hash, S>(
 	mut render: impl FnMut(&mut Ui<A>, usize, K, Option<S>) -> S,
 	node_of: impl Fn(&S) -> NodeId,
 ) -> Vec<S> {
-	let mut old: FxHashMap<K, S> = old.into_iter().map(|row| (key_of(&row), row)).collect();
+	let mut old: HashMap<K, S> = old.into_iter().map(|row| (key_of(&row), row)).collect();
 	ui.set_uniform_items(body, count, stride);
 	let range = ui.wanted_items(body);
 	let mut rows = Vec::with_capacity(range.len());

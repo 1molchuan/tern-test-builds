@@ -28,7 +28,6 @@
 //! two-sided (`solid` FALSE); it never collides, which the caller enforces.
 
 use glam::{Vec2, Vec3};
-use rustc_hash::FxHashMap;
 use skrifa::{
 	FontRef, GlyphId, MetadataProvider, OutlineGlyphCollection, Tag,
 	charmap::Charmap,
@@ -37,6 +36,7 @@ use skrifa::{
 	outline::{DrawSettings, OutlinePen},
 	raw::{TableProvider, tables::vmtx::Vmtx},
 };
+use stencil_hash::HashMap;
 
 use super::{
 	geometry::{Built, Geometry, Polys},
@@ -81,7 +81,7 @@ pub fn build<'a>(node: impl Fields<'a>, textured: bool, fonts: Option<&dyn FontS
 
 	// Each character's face, the faces deduplicated.
 	let mut faces: Vec<Face> = Vec::new();
-	let mut face_of: FxHashMap<char, Option<usize>> = FxHashMap::default();
+	let mut face_of: HashMap<char, Option<usize>> = HashMap::default();
 	for c in strings
 		.iter()
 		.flat_map(|s| s.chars())
@@ -160,7 +160,7 @@ pub fn build<'a>(node: impl Fields<'a>, textured: bool, fonts: Option<&dyn FontS
 	let starts = layout(&style, &natural, wanted, max_extent);
 
 	// Glyph outlines, filled once per glyph.
-	let mut filled: FxHashMap<(usize, GlyphId), Option<Fill>> = FxHashMap::default();
+	let mut filled: HashMap<(usize, GlyphId), Option<Fill>> = HashMap::default();
 	let mut polys = Polys {
 		uvs: textured.then(Vec::new),
 		normals: Some(Vec::new()),
@@ -763,7 +763,7 @@ fn fill(contours: &[Vec<Vec2>]) -> Option<Fill> {
 	traps.append(&mut open);
 
 	// Every corner's x at each height, for the T-junctions.
-	let mut corners: FxHashMap<u64, Vec<f64>> = FxHashMap::default();
+	let mut corners: HashMap<u64, Vec<f64>> = HashMap::default();
 	for t in &traps {
 		let (l, r) = (&edges[t.left], &edges[t.right]);
 		for y in [t.y0, t.y1] {
@@ -778,7 +778,7 @@ fn fill(contours: &[Vec<Vec2>]) -> Option<Fill> {
 		xs.dedup();
 	}
 	let mut out = Fill::default();
-	let mut ids: FxHashMap<[u32; 2], u32> = FxHashMap::default();
+	let mut ids: HashMap<[u32; 2], u32> = HashMap::default();
 	let (mut bottom, mut top) = (Vec::new(), Vec::new());
 	for t in &traps {
 		let (l, r) = (&edges[t.left], &edges[t.right]);

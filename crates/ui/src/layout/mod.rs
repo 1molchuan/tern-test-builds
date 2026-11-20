@@ -372,8 +372,8 @@ fn computed(doc: &Document, node: NodeId) -> Rc<ComputedStyle> {
 	Rc::clone(&doc.nodes[node].style.computed)
 }
 
-/// The last layout and scroll state used by transform-independent geometry reads.
-/// Compare only after flushing any pending layout changes.
+/// The last layout and scroll state used by transform-independent geometry
+/// reads. Compare only after flushing any pending layout changes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlacementEpoch {
 	layout:   u64,
@@ -390,9 +390,9 @@ impl Document {
 	/// root's layout revision: equal keys permit skipping those reads.
 	pub fn placement_epoch(&self) -> PlacementEpoch {
 		PlacementEpoch {
-			layout: self.layout_revision(self.root()),
-			pass: self.layout.pass,
-			scroll: self.scroll_epoch,
+			layout:   self.layout_revision(self.root()),
+			pass:     self.layout.pass,
+			scroll:   self.scroll_epoch,
 			viewport: self.viewport,
 		}
 	}

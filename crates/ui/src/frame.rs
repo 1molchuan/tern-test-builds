@@ -248,7 +248,10 @@ impl Document {
 	pub fn set_time(&mut self, now_ms: f64) {
 		self.now = now_ms;
 		self.app_wakes.retain(|at| *at > now_ms);
-		self.wake = self.wake.filter(|&at| at > now_ms).or_else(|| self.app_wake());
+		self.wake = self
+			.wake
+			.filter(|&at| at > now_ms)
+			.or_else(|| self.app_wake());
 	}
 
 	/// Asks the driver for a frame at document time `at_ms` (each request

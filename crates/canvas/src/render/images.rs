@@ -4,8 +4,8 @@
 
 use std::sync::Arc;
 
-use rustc_hash::FxHashMap;
 use stencil_gfx as gfx;
+use stencil_hash::HashMap;
 use stencil_image::{Format, Limits, PremulBitmap};
 use stencil_ui::PaintCx;
 
@@ -55,7 +55,7 @@ pub(super) enum Found {
 /// Decoded assets, the least recently drawn dropped past a byte budget.
 #[derive(Debug)]
 pub(super) struct Images {
-	slots:   FxHashMap<AssetId, Slot>,
+	slots:   HashMap<AssetId, Slot>,
 	/// Bytes of decoded pixels held.
 	bytes:   usize,
 	/// The most bytes held once this frame's images are spared.
@@ -74,7 +74,7 @@ impl Default for Images {
 
 impl Images {
 	fn with_budget(budget: usize) -> Self {
-		Self { slots: FxHashMap::default(), bytes: 0, budget, frame: 0, decoded: false }
+		Self { slots: HashMap::default(), bytes: 0, budget, frame: 0, decoded: false }
 	}
 
 	/// Starts a frame: one decode is allowed per frame so a board full of

@@ -7,12 +7,12 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
+stencil-hash.workspace = true
 bytemuck.workspace = true
 jiff.workspace = true
 flume.workspace = true
 parking_lot.workspace = true
 regex.workspace = true
-rustc-hash.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 stencil-color.workspace = true
@@ -37,7 +37,6 @@ stencil-sys.workspace = true
 ureq.workspace = true
 tokio.workspace = true
 # The working tree's change stamps (`read`), kept by reviews across runs.
-xxhash-rust.workspace = true
 
 [lints]
 workspace = true

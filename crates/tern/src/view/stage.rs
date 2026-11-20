@@ -3488,7 +3488,7 @@ pub fn fit(app: &mut Tern) {
 	let shown = super::surface::Cx::of(app, true);
 	let window_context = shown.fit_context();
 	let context = |pane: &Pane, run_code: bool| {
-		let mut hash = rustc_hash::FxHasher::default();
+		let mut hash = stencil_hash::hasher();
 		// Raw inputs to PaneCx: session.version covers git, pulls and profiles;
 		// the terminal key covers the surface title and paste mode.
 		(

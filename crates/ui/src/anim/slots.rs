@@ -12,8 +12,8 @@
 //! nothing dirty; the paint stage pushes the values to the renderer.
 use std::rc::Rc;
 
-use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
+use stencil_hash::HashMap;
 
 use super::{Refresh, effect::Kind};
 use crate::{
@@ -43,20 +43,20 @@ pub struct ValueSlot {
 	/// parent at the last full emit ([`paint::slot_contained`]).
 	pub(crate) allowance: Option<gfx::Rect>,
 	/// Inputs that made this node eligible for its slot.
-	eligibility: SlotKey,
+	eligibility:          SlotKey,
 	/// Layout pass and sampled transform in the node's border-box space.
-	transform: Option<(u64, Option<gfx::glam::Mat4>)>,
+	transform:            Option<(u64, Option<gfx::glam::Mat4>)>,
 	/// Motion class with a whole-run containment proof.
-	motion: Option<Envelope>,
+	motion:               Option<Envelope>,
 	/// The last attempted proof against the exact emitted allowance.
-	proof: Option<Proof>,
+	proof:                Option<Proof>,
 }
 
 /// The document's value slots.
 #[derive(Default)]
 pub struct ValueSlots {
 	/// Slot per animated node.
-	slots:               FxHashMap<NodeId, ValueSlot>,
+	slots:               HashMap<NodeId, ValueSlot>,
 	/// Slots released since the last push: the renderer forgets them.
 	pub(crate) released: Vec<gfx::SlotId>,
 	/// Some slot's value may differ from the renderer's.
@@ -66,7 +66,7 @@ pub struct ValueSlots {
 	pub(crate) off:      bool,
 	/// Ticks that fell back to measuring the current transformed ink.
 	#[cfg(test)]
-	containment_checks: usize,
+	containment_checks:  usize,
 }
 
 impl ValueSlots {
@@ -127,7 +127,13 @@ impl ValueSlots {
 	}
 
 	/// Gives `node` a slot of its own.
-	fn create(&mut self, node: NodeId, drives: Drives, eligibility: SlotKey, motion: Option<Envelope>) {
+	fn create(
+		&mut self,
+		node: NodeId,
+		drives: Drives,
+		eligibility: SlotKey,
+		motion: Option<Envelope>,
+	) {
 		self.slots.insert(node, ValueSlot {
 			id: gfx::SlotId::next(),
 			drives,
@@ -223,9 +229,8 @@ impl Envelope {
 		// The base (including no transform) can hold between active intervals.
 		let mut min = [0.0_f32; 2];
 		let mut max = [0.0_f32; 2];
-		let values = std::iter::once(base.get(track.property)).chain(
-			track.frames.iter().filter_map(|f| f.value.as_ref()),
-		);
+		let values = std::iter::once(base.get(track.property))
+			.chain(track.frames.iter().filter_map(|f| f.value.as_ref()));
 		for value in values {
 			if none_transform(value) {
 				continue;
@@ -243,9 +248,11 @@ impl Envelope {
 				TransformFn::Scale(x, y, 1.0) if x.abs() <= 1.0 && y.abs() <= 1.0 => Primitive::Scale,
 				TransformFn::Translate(x, y, z)
 					if z.is_zero()
-						&& [x, y].iter().all(|l| l.split().is_some_and(|(u, v)| {
-							matches!(u, Unit::Px | Unit::Percent) && v.abs() < 1e6
-						})) =>
+						&& [x, y].iter().all(|l| {
+							l.split().is_some_and(|(u, v)| {
+								matches!(u, Unit::Px | Unit::Percent) && v.abs() < 1e6
+							})
+						}) =>
 				{
 					let m = css::function_matrix(primitive, &cx, w, h);
 					for (i, v) in [m[12], m[13]].into_iter().enumerate() {
@@ -279,7 +286,11 @@ impl Envelope {
 		let parent = layout::layout_parent(doc, node)?;
 		if doc.ancestors(node).find(|&p| doc.node(p).layout.has_box) != Some(parent)
 			|| crate::extension::affects_subtree(doc, node)
-			|| doc.anim.value_slots.transformed().any(|c| c != node && doc.ancestors(c).any(|p| p == node))
+			|| doc
+				.anim
+				.value_slots
+				.transformed()
+				.any(|c| c != node && doc.ancestors(c).any(|p| p == node))
 		{
 			return None;
 		}
@@ -289,7 +300,10 @@ impl Envelope {
 		let bounds = match self {
 			Self::Disc => {
 				let [ox, oy] = paint::geometry::origin(
-					&n.style.computed, Property::TransformOrigin, n.layout.width, n.layout.height,
+					&n.style.computed,
+					Property::TransformOrigin,
+					n.layout.width,
+					n.layout.height,
 				);
 				let x = (ink.x - ox).abs().max((ink.right() - ox).abs());
 				let y = (ink.y - oy).abs().max((ink.bottom() - oy).abs());
@@ -302,15 +316,19 @@ impl Envelope {
 		};
 		// A finite margin covers floating-point interpolation and projection
 		// at ordinary CSS coordinates; huge coordinates retain the fallback.
-		let edge = bounds.right().abs().max(bounds.bottom().abs())
-			.max(bounds.x.abs()).max(bounds.y.abs());
+		let edge = bounds
+			.right()
+			.abs()
+			.max(bounds.bottom().abs())
+			.max(bounds.x.abs())
+			.max(bounds.y.abs());
 		let bounds = bounds.outset(1.0 / 64.0 + edge * 16.0 * f32::EPSILON);
 		(edge < 1e6
 			&& bounds.x >= allowance.x
 			&& bounds.y >= allowance.y
 			&& bounds.right() <= allowance.right()
 			&& bounds.bottom() <= allowance.bottom())
-			.then_some(bounds)
+		.then_some(bounds)
 	}
 }
 
@@ -322,20 +340,22 @@ fn none_transform(value: &Value) -> bool {
 fn bounded_easing(easing: TimingFunction) -> bool {
 	match easing {
 		TimingFunction::Linear | TimingFunction::Steps(..) => true,
-		TimingFunction::CubicBezier(_, a, _, b) => (0.0..=1.0).contains(&a) && (0.0..=1.0).contains(&b),
+		TimingFunction::CubicBezier(_, a, _, b) => {
+			(0.0..=1.0).contains(&a) && (0.0..=1.0).contains(&b)
+		},
 		TimingFunction::Spring { .. } => false,
 	}
 }
 
 /// Inputs to the transform policy other than the current interpolated value.
 struct SlotKey {
-	base: Rc<ComputedStyle>,
-	effects: SmallVec<[u64; 4]>,
-	tracks: u64,
-	box_size: gfx::Size,
-	parent: Option<NodeId>,
+	base:        Rc<ComputedStyle>,
+	effects:     SmallVec<[u64; 4]>,
+	tracks:      u64,
+	box_size:    gfx::Size,
+	parent:      Option<NodeId>,
 	environment: u64,
-	layout: u64,
+	layout:      u64,
 }
 
 impl SlotKey {
@@ -369,7 +389,11 @@ impl SlotKey {
 			&& self.environment == doc.paint.slot_environment_epoch
 			&& self.layout == doc.layout.pass()
 			&& self.tracks == n.anim.tracks_epoch
-			&& self.effects.iter().copied().eq(n.anim.effects.iter().map(|effect| effect.id))
+			&& self
+				.effects
+				.iter()
+				.copied()
+				.eq(n.anim.effects.iter().map(|effect| effect.id))
 	}
 }
 
@@ -488,7 +512,11 @@ pub(super) fn refreshed(doc: &mut Document, node: NodeId, result: Refresh) {
 		return;
 	}
 	let held = doc.anim.value_slots.get(node).map(|s| s.drives);
-	let want = if result.running { qualifies(doc, node) } else { None };
+	let want = if result.running {
+		qualifies(doc, node)
+	} else {
+		None
+	};
 	match (held, want) {
 		(None, None) => {
 			if result.changed && !style::repaint_overlay(doc, node) {
@@ -498,7 +526,12 @@ pub(super) fn refreshed(doc: &mut Document, node: NodeId, result: Refresh) {
 		(Some(held), Some(want)) if held == want => {
 			let eligibility = SlotKey::of(doc, node);
 			let motion = want.transform.then(|| Envelope::of(doc, node)).flatten();
-			let slot = doc.anim.value_slots.slots.get_mut(&node).expect("held slot");
+			let slot = doc
+				.anim
+				.value_slots
+				.slots
+				.get_mut(&node)
+				.expect("held slot");
 			slot.eligibility = eligibility;
 			slot.motion = motion;
 			slot.proof = None;
@@ -539,15 +572,17 @@ fn slot_tick(doc: &mut Document, node: NodeId, drives: Drives) {
 			|| paint::geometry::has_transform(style)
 	};
 	let old_layer = drives.transform && layer(doc);
-	let proof = if drives.transform { proved_ink(doc, node) } else { None };
+	let proof = if drives.transform {
+		proved_ink(doc, node)
+	} else {
+		None
+	};
 	let tracks_hover = drives.transform && doc.input.hover_move_end().is_some();
 	let envelope = if tracks_hover {
-		proof
-			.filter(|(_, hit)| *hit)
-			.and_then(|(bounds, _)| {
-				let parent = layout::layout_parent(doc, node)?;
-				paint::map_hover_bounds(doc, parent, &bounds)
-			})
+		proof.filter(|(_, hit)| *hit).and_then(|(bounds, _)| {
+			let parent = layout::layout_parent(doc, node)?;
+			paint::map_hover_bounds(doc, parent, &bounds)
+		})
 	} else {
 		None
 	};
@@ -564,7 +599,12 @@ fn slot_tick(doc: &mut Document, node: NodeId, drives: Drives) {
 		let value = (transforms == 0).then(|| {
 			(pass, paint::geometry::transform(&n.style.computed, n.layout.width, n.layout.height))
 		});
-		let slot = doc.anim.value_slots.slots.get_mut(&node).expect("live slot");
+		let slot = doc
+			.anim
+			.value_slots
+			.slots
+			.get_mut(&node)
+			.expect("live slot");
 		slot.transform = value;
 		if transforms != 0 {
 			slot.proof = None;
@@ -574,7 +614,8 @@ fn slot_tick(doc: &mut Document, node: NodeId, drives: Drives) {
 			let old = old_hit?;
 			Some(old.union(&paint::hover_bounds(doc, node)?))
 		});
-		doc.input.moved_within(node, if transforms == 0 { bounds } else { None });
+		doc.input
+			.moved_within(node, if transforms == 0 { bounds } else { None });
 		if old_layer != layer(doc) {
 			doc.changed(node);
 		}
@@ -711,7 +752,12 @@ mod tests {
 			@keyframes p{from{background-position:0px 0px}to{background-position:20px 0px}}",
 		);
 		doc.update(0.0);
-		let before = doc.node(node).style.computed.get(P::BackgroundPosition).clone();
+		let before = doc
+			.node(node)
+			.style
+			.computed
+			.get(P::BackgroundPosition)
+			.clone();
 		let generation = doc.generation();
 		doc.take_flush_times();
 		doc.update(100.0);
@@ -780,11 +826,15 @@ mod tests {
 			doc.update(0.0);
 			doc.update(16.0);
 			assert!(slotted(&doc, node));
-			doc.anim.value_slots.allow(node, Some(crate::gfx::Rect::new(0.0, 0.0, 40.0, 40.0)));
+			doc.anim
+				.value_slots
+				.allow(node, Some(crate::gfx::Rect::new(0.0, 0.0, 40.0, 40.0)));
 			let fallback = doc.anim.value_slots.containment_checks;
 			doc.update(50.0);
 			assert_eq!(doc.anim.value_slots.containment_checks, fallback + 1);
-			doc.anim.value_slots.allow(node, Some(crate::gfx::Rect::new(0.0, 0.0, 300.0, 200.0)));
+			doc.anim
+				.value_slots
+				.allow(node, Some(crate::gfx::Rect::new(0.0, 0.0, 300.0, 200.0)));
 			let fallback = doc.anim.value_slots.containment_checks;
 			let snapshot = Rc::as_ptr(&doc.node(node).style.computed);
 			for t in [250.0, 500.0, 750.0] {
@@ -793,7 +843,9 @@ mod tests {
 				assert_eq!(Rc::as_ptr(&doc.node(node).style.computed), snapshot);
 				assert!(crate::paint::slot_contained(&doc, node), "t={t} {transform}");
 			}
-			doc.anim.value_slots.allow(node, Some(crate::gfx::Rect::new(0.0, 0.0, 40.0, 40.0)));
+			doc.anim
+				.value_slots
+				.allow(node, Some(crate::gfx::Rect::new(0.0, 0.0, 40.0, 40.0)));
 			doc.update(850.0);
 			assert_eq!(doc.anim.value_slots.containment_checks, fallback + 1);
 		}

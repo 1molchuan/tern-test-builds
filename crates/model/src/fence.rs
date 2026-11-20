@@ -45,8 +45,8 @@ use std::{
 	sync::Arc,
 };
 
-use rustc_hash::{FxHashMap, FxHasher};
 use stencil_diagram_view::figure::STREAM_MS;
+use stencil_hash::HashMap;
 use stencil_mesh::{Files, Format, Input, MapSource, Mesh, Stats, Viewpoint, vrml::World};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::Qos;
@@ -56,7 +56,7 @@ use crate::{Built, ModelFonts, ModelStage, Texture, Textures, Wheel, build};
 
 /// Hash of `value` (fence keys).
 fn hash(value: impl Hash) -> u64 {
-	let mut hasher = FxHasher::default();
+	let mut hasher = stencil_hash::hasher();
 	value.hash(&mut hasher);
 	hasher.finish()
 }
@@ -357,9 +357,9 @@ struct Models {
 	/// The next job id.
 	next:    u64,
 	/// Fence states by (markdown root, fence position).
-	states:  FxHashMap<(NodeId, usize), Rc<RefCell<State>>>,
+	states:  HashMap<(NodeId, usize), Rc<RefCell<State>>>,
 	/// Finished sources' models by key, `None` for one that is code.
-	checked: FxHashMap<u64, Option<Shape>>,
+	checked: HashMap<u64, Option<Shape>>,
 	/// Keys of [`Self::checked`], oldest first.
 	order:   VecDeque<u64>,
 }
@@ -369,8 +369,8 @@ thread_local! {
 		worker:  Worker::new(),
 		pending: 0,
 		next:    0,
-		states:  FxHashMap::default(),
-		checked: FxHashMap::default(),
+		states:  HashMap::default(),
+		checked: HashMap::default(),
 		order:   VecDeque::new(),
 	});
 }
@@ -682,7 +682,9 @@ mod tests {
 		assert_eq!(live.viewpoints(), [(0, String::from("Front"))], "the stage runs the world");
 		assert!(live.modes().len() > 1, "no NavigationInfo: WALK, then any mode");
 		// Text alone is a model: the app's fonts draw it.
-		stencil_theme_geist::GEIST.register_fonts(&mut app.ui.fonts).expect("the Geist faces parse");
+		stencil_theme_geist::GEIST
+			.register_fonts(&mut app.ui.fonts)
+			.expect("the Geist faces parse");
 		crate::adopt_fonts(&app.ui.fonts);
 		let wrl = "#VRML V2.0 utf8\nShape { geometry Text { string \"Hi\" } }\n";
 		let Fence::Model(state) = fence(&mut app.ui, root, 1, Format::Vrml, wrl, false) else {

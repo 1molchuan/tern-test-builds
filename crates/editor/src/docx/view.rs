@@ -8,8 +8,8 @@
 
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-use rustc_hash::FxHashMap;
 use stencil_code::{OpenTarget, work};
+use stencil_hash::HashMap;
 use stencil_highlight::Fill;
 use stencil_icons::Icon;
 use stencil_markdown_view::{Builder, Hooks, Images};
@@ -30,7 +30,7 @@ pub struct DocxView {
 	/// The read under way.
 	reading:    Option<work::Handle<Result<Docx, String>>>,
 	/// The document's pictures by the source its Markdown names them with.
-	media:      FxHashMap<String, Arc<[u8]>>,
+	media:      HashMap<String, Arc<[u8]>>,
 	/// Their decodes, shared with the renderer's image hook.
 	pictures:   Rc<RefCell<Pictures>>,
 	/// The drawn images still waiting for their pictures.
@@ -66,7 +66,7 @@ impl DocxView {
 			col:        r.col,
 			bytes:      None,
 			reading:    None,
-			media:      FxHashMap::default(),
+			media:      HashMap::default(),
 			pictures:   Rc::new(RefCell::new(Pictures::new(waker.clone()))),
 			images:     Images::default(),
 			highlights: Vec::new(),

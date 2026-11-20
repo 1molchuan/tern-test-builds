@@ -60,8 +60,8 @@ use std::{
 	sync::atomic::{AtomicU64, Ordering},
 };
 
-use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
+use stencil_hash::HashMap;
 
 use crate::{
 	Document, Extents, HasUi, NodeId, ScrollBehavior, ScrollBlock, Ui,
@@ -193,11 +193,11 @@ pub struct Virtual {
 	/// Their elements, `span` per item, in order.
 	elements:    Vec<NodeId>,
 	/// Element-to-place bindings, bounded by the mounted window.
-	places:      FxHashMap<NodeId, usize>,
+	places:      HashMap<NodeId, usize>,
 	/// Their keys (keyed items), to follow them through edits.
 	keys:        Vec<u64>,
 	/// Mounted elements that committed a real measurement, by current key.
-	recorded:    FxHashMap<NodeId, u64>,
+	recorded:    HashMap<NodeId, u64>,
 	/// The items the clip viewport reaches.
 	wanted:      Range<usize>,
 	/// The container's resolved CSS padding, shared with emitted geometry.
@@ -225,9 +225,9 @@ impl Virtual {
 			span: 1,
 			window: 0..0,
 			elements: Vec::new(),
-			places: FxHashMap::default(),
+			places: HashMap::default(),
 			keys: Vec::new(),
-			recorded: FxHashMap::default(),
+			recorded: HashMap::default(),
 			wanted: 0..0,
 			css: [0.0; 4],
 			axis: 1,

@@ -40,8 +40,8 @@ use std::{
 };
 
 use glam::{Affine2, Mat3, Mat4, Quat, Vec2, Vec3};
-use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use stencil_color::Rgba8;
+use stencil_hash::{HashMap, HashSet};
 
 use super::{
 	geometry::{self, Dots, Geometry, Polys, Strokes, WHITE, rotation},
@@ -339,21 +339,21 @@ pub(super) struct Eval {
 	/// Shape instances whose vertices can change.
 	shapes: Vec<ShapeRecord>,
 	/// Shape records by the nodes their vertices depend on.
-	deps: FxHashMap<NodeId, Vec<u32>>,
+	deps: HashMap<NodeId, Vec<u32>>,
 	/// The nodes `Collision` proxies' triangles depend on (a change
 	/// re-derives them).
-	proxy_deps: FxHashSet<NodeId>,
+	proxy_deps: HashSet<NodeId>,
 	/// Light instances, indexed like the mesh's lights.
 	lights: Vec<LightRecord>,
 	/// Dynamic materials.
 	materials: Vec<MaterialRecord>,
 	/// Where nodes sit (first instance).
-	placements: FxHashMap<NodeId, Placement>,
+	placements: HashMap<NodeId, Placement>,
 	/// Nodes in parts of the scene that draw, shapes' parts included: what
 	/// a change can affect.
-	visited: FxHashSet<NodeId>,
+	visited: HashSet<NodeId>,
 	/// Rig nodes by the node that moves them.
-	moving: FxHashSet<NodeId>,
+	moving: HashSet<NodeId>,
 	/// Folders urls are relative to (0: the model's).
 	bases: Vec<String>,
 	/// The first `Viewpoint`, `NavigationInfo`, `Background` and `Fog` in
@@ -376,7 +376,7 @@ pub(super) struct Eval {
 	/// instances, in walk order.
 	pub(super) environmental: Vec<SensorRecord>,
 	/// Indices into [`Eval::environmental`] by sensor.
-	pub(super) sensor_index: FxHashMap<NodeId, usize>,
+	pub(super) sensor_index: HashMap<NodeId, usize>,
 	/// A pointing-device sensor or `Anchor` is in a part that draws.
 	pub(super) pointing: bool,
 }
@@ -410,7 +410,7 @@ impl Eval {
 			visits: 0,
 			placed_lights: 0,
 			scopes: vec![Vec::new()],
-			scope_ids: FxHashMap::default(),
+			scope_ids: HashMap::default(),
 			info: None,
 		};
 		let root = Frame {
@@ -516,7 +516,7 @@ impl Eval {
 		}
 		let mut nodes: Vec<Option<Mat4>> = Vec::with_capacity(self.rig.len());
 		let mut frames: Vec<Mat4> = Vec::with_capacity(self.rig.len());
-		let mut levels: FxHashMap<u32, usize> = FxHashMap::default();
+		let mut levels: HashMap<u32, usize> = HashMap::default();
 		for rig in &self.rig {
 			if matches!(rig.kind, RigKind::Root) {
 				nodes.push(Some(Mat4::IDENTITY));
@@ -794,7 +794,7 @@ struct Walk<'w> {
 	/// Scoped light sets (sorted light indices); 0 is empty.
 	scopes:        Vec<Vec<u32>>,
 	/// Scope ids by set.
-	scope_ids:     FxHashMap<Vec<u32>, u32>,
+	scope_ids:     HashMap<Vec<u32>, u32>,
 	/// The first `WorldInfo` (read order, node).
 	info:          Option<(u32, NodeId)>,
 }
@@ -1373,9 +1373,9 @@ struct Scene {
 	/// Materials.
 	materials:     Vec<Material>,
 	/// Materials by [`look_hash`] (candidates; `same_look` decides).
-	looks:         FxHashMap<u64, Vec<usize>>,
+	looks:         HashMap<u64, Vec<usize>>,
 	/// Decoded `PixelTexture` images by node (`USE` shares one).
-	pixels:        FxHashMap<NodeId, Option<Arc<Pixels>>>,
+	pixels:        HashMap<NodeId, Option<Arc<Pixels>>>,
 	/// Polygon triangulation scratch.
 	triangulate:   Triangulator,
 	/// Faces emitted.
@@ -1627,7 +1627,7 @@ impl Scene {
 			},
 			None => vec![Vec3::ZERO; p.corners.len()],
 		};
-		let mut seen: FxHashMap<[u32; 7], u32> = FxHashMap::default();
+		let mut seen: HashMap<[u32; 7], u32> = HashMap::default();
 		let mut ids = Vec::new();
 		let mut flat: Vec<[f32; 3]> = Vec::new();
 		let mut tris: Vec<u32> = Vec::new();
@@ -1703,7 +1703,7 @@ impl Scene {
 			return;
 		}
 		let placed: Vec<Vec3> = s.points.iter().map(|&q| m.transform_point3(q)).collect();
-		let mut seen: FxHashMap<[u32; 2], u32> = FxHashMap::default();
+		let mut seen: HashMap<[u32; 2], u32> = HashMap::default();
 		let mut ids = Vec::new();
 		let mut emitted = 0;
 		let mut start = 0;
@@ -1841,7 +1841,7 @@ fn unit3(c: [f32; 3]) -> [f32; 3] {
 fn look_hash(m: &Material) -> u64 {
 	// −0 and 0 look the same.
 	let bits = |v: f32| (v + 0.0).to_bits();
-	let mut h = FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	m.defined.hash(&mut h);
 	m.diffuse.map(|c| c.map(bits)).hash(&mut h);
 	m.specular.map(|c| c.map(bits)).hash(&mut h);

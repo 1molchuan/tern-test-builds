@@ -7,7 +7,6 @@
 
 use std::{cell::RefCell, hash::Hasher, rc::Rc, sync::Arc};
 
-use rustc_hash::FxHasher;
 use stencil_color::{PremulRgba8, Rgba};
 use stencil_ui::{
 	ImageKey, PaintCx, Painted, VarColor,
@@ -166,7 +165,7 @@ fn checkerboard(cx: &mut PaintCx<'_>, lines: Lines, image: Rect, shown: Rect) {
 	let scale = cx.scale.max(0.1);
 	let side = (CHECK_TILE * scale).round() as u32;
 	let square = (CHECK * scale).round().max(1.0) as u32;
-	let mut hash = FxHasher::default();
+	let mut hash = stencil_hash::hasher();
 	hash.write(b"ed-img-check");
 	hash.write(&a.0);
 	hash.write(&b.0);

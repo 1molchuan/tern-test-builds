@@ -20,7 +20,7 @@ use std::{
 	sync::atomic::{AtomicU64, Ordering},
 };
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 use crate::{
 	listing::{Flags, Kind, Listing},
@@ -129,7 +129,7 @@ pub struct Tree {
 	/// Entries of `kids` no run uses.
 	kid_garbage:  usize,
 	/// Why listings failed.
-	errors:       FxHashMap<NodeIx, String>,
+	errors:       HashMap<NodeIx, String>,
 	/// Git status of every changed path (paths relative to the root).
 	status:       StatusMap,
 	/// Bumps on every change.
@@ -168,7 +168,7 @@ impl Tree {
 			name_garbage: 0,
 			kids:         Vec::new(),
 			kid_garbage:  0,
-			errors:       FxHashMap::default(),
+			errors:       HashMap::default(),
 			status:       StatusMap::default(),
 			generation:   next_generation(),
 			scratch:      Vec::new(),
@@ -609,7 +609,7 @@ impl Tree {
 	) -> (Self, Vec<NodeIx>) {
 		let mut tree = Self::new();
 		let mut kids: Vec<Vec<NodeIx>> = vec![Vec::new()];
-		let mut index: FxHashMap<(NodeIx, &'a [u8]), NodeIx> = FxHashMap::default();
+		let mut index: HashMap<(NodeIx, &'a [u8]), NodeIx> = HashMap::default();
 		let paths = paths.into_iter();
 		let mut nodes = Vec::with_capacity(paths.size_hint().0);
 		for (path, is_dir) in paths {

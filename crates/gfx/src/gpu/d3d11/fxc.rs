@@ -12,7 +12,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 use windows::{
 	Win32::{
 		Foundation::HMODULE,
@@ -141,7 +141,7 @@ type Compiled = Arc<OnceLock<Result<Arc<[u8]>, String>>>;
 #[derive(Debug, Default)]
 pub(super) struct Compiler {
 	fxc:      OnceLock<Result<Fxc, String>>,
-	compiled: Mutex<FxHashMap<Key, Compiled>>,
+	compiled: Mutex<HashMap<Key, Compiled>>,
 }
 
 impl Compiler {

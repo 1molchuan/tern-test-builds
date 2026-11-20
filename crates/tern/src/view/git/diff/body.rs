@@ -641,7 +641,7 @@ fn notes_key(app: &Tern, id: u64, show: &Show, scroll: NodeId) -> Option<(u64, u
 	if comments.is_empty() {
 		return None;
 	}
-	let mut h = rustc_hash::FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	comments.hash(&mut h);
 	let s = app.ui.client_size(scroll);
 	Some((h.finish(), wrap_width([s.w, s.h])))

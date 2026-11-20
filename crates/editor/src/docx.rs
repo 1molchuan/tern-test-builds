@@ -31,7 +31,7 @@ mod view;
 use std::{fmt::Write as _, sync::Arc};
 
 use quick_xml::{Reader, XmlVersion, events::Event};
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 use stencil_mesh::{resolve, zip::Archive};
 pub use view::DocxView;
 
@@ -53,7 +53,7 @@ pub struct Docx {
 	/// The pictures it shows, by the source its Markdown names them with
 	/// (their path in the package); one that could not be read is left out
 	/// (the renderer shows its alt text).
-	pub media:    FxHashMap<String, Arc<[u8]>>,
+	pub media:    HashMap<String, Arc<[u8]>>,
 }
 
 /// Why a document could not be read.
@@ -96,7 +96,7 @@ pub fn parse(bytes: &[u8]) -> Result<Docx, DocxError> {
 	if let Some(body) = document.child(0, "body") {
 		writer.blocks(&cx, body);
 	}
-	let mut media = FxHashMap::default();
+	let mut media = HashMap::default();
 	for src in writer.pictures {
 		let read = archive.find(&src).map(|entry| {
 			archive
@@ -335,7 +335,7 @@ fn push_text(els: &mut [El], open: &[usize], text: &str) {
 
 /// A part's relationships: id → (type, target, external).
 #[derive(Debug, Default)]
-struct Rels(FxHashMap<String, (String, String, bool)>);
+struct Rels(HashMap<String, (String, String, bool)>);
 
 impl Rels {
 	/// The relationships of part `path` (`word/document.xml` →
@@ -428,12 +428,12 @@ struct Style {
 
 /// The document's styles by id.
 #[derive(Debug, Default)]
-struct Styles(FxHashMap<String, Style>);
+struct Styles(HashMap<String, Style>);
 
 impl Styles {
 	/// Reads `word/styles.xml`.
 	fn read(tree: &Tree) -> Self {
-		let mut styles = FxHashMap::default();
+		let mut styles = HashMap::default();
 		for el in tree.children(0).filter(|&el| tree.tag(el) == "style") {
 			let Some(id) = tree.attr(el, "styleId") else {
 				continue;
@@ -566,12 +566,12 @@ struct Level {
 
 /// The numbering definitions: numbering id → its levels.
 #[derive(Debug, Default)]
-struct Numbering(FxHashMap<String, FxHashMap<u8, Level>>);
+struct Numbering(HashMap<String, HashMap<u8, Level>>);
 
 impl Numbering {
 	/// Reads `word/numbering.xml`.
 	fn read(tree: &Tree) -> Self {
-		let mut abstracts: FxHashMap<&str, FxHashMap<u8, Level>> = FxHashMap::default();
+		let mut abstracts: HashMap<&str, HashMap<u8, Level>> = HashMap::default();
 		for el in tree.children(0).filter(|&el| tree.tag(el) == "abstractNum") {
 			let Some(id) = tree.attr(el, "abstractNumId") else {
 				continue;
@@ -729,7 +729,7 @@ struct Writer {
 	/// The open list's content indents, one per level.
 	lists:    Vec<usize>,
 	/// The next number of each numbering's level.
-	counters: FxHashMap<(String, u8), u32>,
+	counters: HashMap<(String, u8), u32>,
 	/// The fields the runs are inside, innermost last.
 	fields:   Vec<Field>,
 	/// The pictures named, in order, each once.

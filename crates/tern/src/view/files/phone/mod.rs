@@ -35,7 +35,6 @@ mod rows;
 mod search;
 
 use std::{
-	collections::HashMap,
 	fmt::Write as _,
 	path::{Path, PathBuf},
 };
@@ -45,6 +44,7 @@ use stencil_files::{
 	proto::{Prio, rel_of},
 };
 use stencil_git::repos::{Opening, Place};
+use stencil_hash::HashMap;
 use stencil_kit::{Segmented, SegmentedHandle, rows as vrows};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, EventKind, Items, Key, NodeId, ui};
@@ -859,7 +859,7 @@ fn set_scope(app: &mut Tern, scope: Scope) {
 /// A cheap fingerprint of what the chrome shows.
 fn chrome_key(app: &Tern, repo: Option<&Place>) -> u64 {
 	use std::hash::{Hash, Hasher};
-	let mut h = rustc_hash::FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	let p = &app.tree.phone;
 	p.dir.hash(&mut h);
 	p.over.hash(&mut h);

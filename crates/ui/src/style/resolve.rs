@@ -5,7 +5,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 use super::Vars;
 use crate::css::{self, Property, Scheme, Value};
@@ -21,7 +21,7 @@ const CAPACITY: usize = 4096;
 #[derive(Default)]
 struct Memo {
 	/// Entries per property.
-	parsed:        FxHashMap<Property, FxHashMap<Box<str>, Option<Expanded>>>,
+	parsed:        HashMap<Property, HashMap<Box<str>, Option<Expanded>>>,
 	/// Entries across properties.
 	len:           usize,
 	/// [`css::registrations`] when the entries were parsed.

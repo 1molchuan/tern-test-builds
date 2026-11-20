@@ -49,7 +49,7 @@ use std::{
 	sync::Arc,
 };
 
-use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
+use stencil_hash::{HashMap, HashSet};
 use stencil_highlight::{Fill, Grammar, Job, Token};
 use stencil_icons::Icon;
 use stencil_markdown::edit::{
@@ -146,7 +146,7 @@ fn grammar_of(node: &Node) -> Option<Cow<'_, str>> {
 
 /// The key of `text` highlighted as `lang`.
 fn key(lang: &str, text: &str) -> u64 {
-	let mut h = FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	lang.hash(&mut h);
 	text.hash(&mut h);
 	h.finish()
@@ -202,13 +202,13 @@ struct Highlighter {
 	waker:     Wake,
 	/// Texts by [`key`]: those the view draws (and those it drew since the
 	/// last [`KitViews::tick`]).
-	blocks:    FxHashMap<u64, Block>,
+	blocks:    HashMap<u64, Block>,
 	/// Highlighted lines by [`key`] of grammar and line.
-	lines:     FxHashMap<u64, Line>,
+	lines:     HashMap<u64, Line>,
 	/// The previous generation of `lines`; hits move back into `lines`.
-	old_lines: FxHashMap<u64, Line>,
+	old_lines: HashMap<u64, Line>,
 	/// The class of each token, shared by every highlight.
-	classes:   FxHashMap<Token, Rc<str>>,
+	classes:   HashMap<Token, Rc<str>>,
 	/// A job started since the last [`KitViews::tick`] (texts no longer
 	/// drawn are dropped then).
 	started:   bool,
@@ -344,7 +344,7 @@ pub struct KitViews {
 	assets:  Rc<RefCell<Pictures>>,
 	/// What the views drew, by element (code blocks: those the view drew
 	/// itself, decorated).
-	drawn:   FxHashMap<NodeId, Drawn>,
+	drawn:   HashMap<NodeId, Drawn>,
 	/// Code highlighting.
 	code:    Highlighter,
 	/// The builder's code highlight cache (unused: no code block is built).
@@ -352,7 +352,7 @@ pub struct KitViews {
 	/// README `<details>` the user toggled, by their HTML block's text and
 	/// their place among its details: open or not ([`Self::set_details`]),
 	/// whatever their `open` attribute says, through redraws.
-	details: FxHashMap<(Box<str>, usize), bool>,
+	details: HashMap<(Box<str>, usize), bool>,
 	/// An HTML block was drawn again or a `<details>` toggled: the blocks
 	/// README HTML spans are folded and aligned anew ([`super::wraps`]).
 	folds:   bool,
@@ -366,15 +366,15 @@ impl KitViews {
 			assets:  Rc::new(RefCell::new(Pictures::new(waker.clone()))),
 			code:    Highlighter {
 				waker:     waker.clone(),
-				blocks:    FxHashMap::default(),
-				lines:     FxHashMap::default(),
-				old_lines: FxHashMap::default(),
-				classes:   FxHashMap::default(),
+				blocks:    HashMap::default(),
+				lines:     HashMap::default(),
+				old_lines: HashMap::default(),
+				classes:   HashMap::default(),
 				started:   false,
 			},
-			drawn:   FxHashMap::default(),
+			drawn:   HashMap::default(),
 			fills:   Vec::new(),
-			details: FxHashMap::default(),
+			details: HashMap::default(),
 			folds:   false,
 		}
 	}
@@ -425,7 +425,7 @@ impl KitViews {
 			return images_busy || code_busy;
 		}
 		let doc = view.doc().clone();
-		let mut live = FxHashSet::default();
+		let mut live = HashSet::default();
 		let mut redraw = Vec::new();
 		let shown: &Ui<A> = ui;
 		self.drawn.retain(|&dom, drawn| {

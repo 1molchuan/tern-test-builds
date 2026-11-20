@@ -1,11 +1,11 @@
 //! The collapsed folders and remotes of the Refs and Changes trees, probed
 //! without building a key per row.
 
-use rustc_hash::FxHashSet;
+use stencil_hash::HashSet;
 
 /// The keys of the collapsed folders (`prefix + folder path`).
 #[derive(Default)]
-pub struct Keys(FxHashSet<String>);
+pub struct Keys(HashSet<String>);
 
 impl Keys {
 	/// Collapses `key`, or opens it when it is collapsed.
@@ -30,7 +30,7 @@ impl FromIterator<String> for Keys {
 /// Looks keys up through one reused buffer.
 pub struct Probe<'a> {
 	/// The collapsed keys.
-	keys: &'a FxHashSet<String>,
+	keys: &'a HashSet<String>,
 	/// The key last probed.
 	buf:  String,
 }

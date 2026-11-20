@@ -9,8 +9,8 @@
 //! subset construction. Every state of every expression lives in the
 //! schema's one table, addressed by [`ContentMatch`].
 
-use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
+use stencil_hash::HashMap;
 
 use super::{
 	fragment::Fragment,
@@ -583,7 +583,7 @@ pub fn compile(expr: &str, states: &mut Vec<State>) -> Result<u16, ExprError> {
 		return Err(ExprError::Syntax("unexpected trailing text"));
 	}
 	let nfa = Nfa::build(&parsed);
-	let mut labeled = FxHashMap::default();
+	let mut labeled = HashMap::default();
 	let start = nfa.null_from(0);
 	Ok(explore(&nfa, start, &mut labeled, states))
 }
@@ -592,7 +592,7 @@ pub fn compile(expr: &str, states: &mut Vec<State>) -> Result<u16, ExprError> {
 fn explore(
 	nfa: &Nfa,
 	set: Vec<usize>,
-	labeled: &mut FxHashMap<Vec<usize>, u16>,
+	labeled: &mut HashMap<Vec<usize>, u16>,
 	states: &mut Vec<State>,
 ) -> u16 {
 	let mut out: Vec<(NodeType, Vec<usize>)> = Vec::new();

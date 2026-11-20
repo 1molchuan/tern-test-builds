@@ -28,12 +28,12 @@
 
 use std::{cmp::Ordering, path::PathBuf};
 
-use rustc_hash::FxHashSet;
 use stencil_git::{
 	model::{Branch, Head, Oid, OperationKind, SubmoduleState, WorktreeKind, short},
 	ops::Op,
 	repos::Place,
 };
+use stencil_hash::HashSet;
 use stencil_kit::{
 	DotState, NavGroup, NavGroupHandle, Selection, StatusDot, TreeDriver, TreeNav, TreeNavAction,
 	TreeNavRow, TreeNodes, TreeSelectMode,
@@ -143,7 +143,7 @@ pub struct Refs {
 	/// The filter text.
 	query: String,
 	/// Sections folded while filtering (reset with the filter).
-	shut: FxHashSet<Kind>,
+	shut: HashSet<Kind>,
 	/// What each section last showed.
 	shown: [Option<Section>; 6],
 	/// What the chrome (foot) last showed.

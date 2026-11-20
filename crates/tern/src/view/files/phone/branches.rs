@@ -43,7 +43,7 @@ pub fn sync(app: &mut Tern, repo: Option<&Place>) {
 		return;
 	};
 	let snap = &r.snap;
-	let mut h = rustc_hash::FxHasher::default();
+	let mut h = stencil_hash::hasher();
 	3u8.hash(&mut h);
 	app.tree.phone.over.hash(&mut h);
 	app.tree.phone.refs_q.hash(&mut h);

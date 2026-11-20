@@ -6,7 +6,7 @@ use std::{
 	sync::atomic::{AtomicU64, Ordering},
 };
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 
 use crate::{Layer, damage::hash_of};
 
@@ -35,7 +35,7 @@ pub struct SlotValue {
 /// The renderer's slot values ([`crate::Renderer::set_slot`]).
 #[derive(Debug, Default)]
 pub struct Slots {
-	values: FxHashMap<SlotId, SlotValue>,
+	values: HashMap<SlotId, SlotValue>,
 	epoch:  u64,
 }
 
@@ -62,7 +62,8 @@ impl Slots {
 		let v = layer.slot.and_then(|id| self.values.get(&id));
 		(
 			v.and_then(|v| v.opacity).unwrap_or(layer.opacity),
-			v.and_then(|v| v.transform.as_ref()).unwrap_or(&layer.transform),
+			v.and_then(|v| v.transform.as_ref())
+				.unwrap_or(&layer.transform),
 		)
 	}
 
@@ -83,10 +84,7 @@ impl Slots {
 
 	/// Hash of slot `id`'s value (0 without one).
 	pub(crate) fn hash(&self, id: SlotId) -> u64 {
-		self
-			.values
-			.get(&id)
-			.map_or(0, value_hash)
+		self.values.get(&id).map_or(0, value_hash)
 	}
 }
 

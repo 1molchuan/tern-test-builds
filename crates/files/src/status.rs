@@ -5,7 +5,9 @@
 //! run ([`StatusMap::diff`]); the front end applies those deltas to its own
 //! copy ([`StatusMap::apply`]) and reads it when rows are created.
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::HashSet;
+
+use stencil_hash::HashMap;
 
 /// A path's git state, weakest to strongest (folders show the strongest of
 /// their descendants).
@@ -73,11 +75,11 @@ impl StatusDelta {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StatusMap {
 	/// Each changed path's own status.
-	own:       FxHashMap<Box<[u8]>, Status>,
+	own:       HashMap<Box<[u8]>, Status>,
 	/// Untracked folders `git status` reported collapsed.
-	untracked: FxHashSet<Box<[u8]>>,
+	untracked: HashSet<Box<[u8]>>,
 	/// The strongest status at or below each folder that has one.
-	agg:       FxHashMap<Box<[u8]>, Status>,
+	agg:       HashMap<Box<[u8]>, Status>,
 }
 
 impl StatusMap {
@@ -201,13 +203,13 @@ impl StatusMap {
 
 	/// Heap bytes held (for `state.files.mem`).
 	pub fn bytes(&self) -> usize {
-		let keys = |m: &FxHashMap<Box<[u8]>, Status>| m.keys().map(|k| k.len() + 24).sum::<usize>();
+		let keys = |m: &HashMap<Box<[u8]>, Status>| m.keys().map(|k| k.len() + 24).sum::<usize>();
 		keys(&self.own) + keys(&self.agg) + self.untracked.iter().map(|k| k.len() + 16).sum::<usize>()
 	}
 }
 
 /// Raises `map[at]` to at least `status`.
-fn raise(map: &mut FxHashMap<Box<[u8]>, Status>, at: &[u8], status: Status) {
+fn raise(map: &mut HashMap<Box<[u8]>, Status>, at: &[u8], status: Status) {
 	match map.get_mut(at) {
 		Some(old) => *old = (*old).max(status),
 		None => {

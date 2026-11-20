@@ -7,12 +7,12 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
+stencil-hash.workspace = true
 draco-core.workspace = true
 glam.workspace = true
 lz4_flex.workspace = true
 miniz_oxide.workspace = true
 quick-xml.workspace = true
-rustc-hash.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 skrifa.workspace = true

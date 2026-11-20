@@ -12,9 +12,9 @@ use std::{
 };
 
 use fontdb::{Database, FaceInfo, ID, Source, Style};
-use rustc_hash::{FxHashMap, FxHashSet};
 use skrifa::MetadataProvider;
 use smallvec::SmallVec;
+use stencil_hash::{HashMap, HashSet};
 use stencil_thread::{Builder, Qos};
 
 use super::FaceHandle;
@@ -50,7 +50,7 @@ struct Index {
 	/// Face headers (names, style, weight, file and collection index).
 	db:    Database,
 	/// [`family_key`] of every family and PostScript name → faces.
-	names: FxHashMap<String, SmallVec<[ID; 4]>>,
+	names: HashMap<String, SmallVec<[ID; 4]>>,
 	/// Every face once, in coverage-scan order (normal width, upright,
 	/// regular weight first) with its cmap blocks, computed on the first scan
 	/// that reaches the face.
@@ -66,8 +66,8 @@ impl Index {
 		for dir in dirs {
 			db.load_fonts_dir(dir);
 		}
-		let mut names: FxHashMap<String, SmallVec<[ID; 4]>> = FxHashMap::default();
-		let mut seen = FxHashSet::default();
+		let mut names: HashMap<String, SmallVec<[ID; 4]>> = HashMap::default();
+		let mut seen = HashSet::default();
 		let mut order = Vec::new();
 		for face in db.faces() {
 			// Overlapping directories and symlinked files list a face twice.
@@ -204,15 +204,15 @@ pub struct Installed {
 	/// Faces of `dirs`, searched before the platform's.
 	extra:     Option<Index>,
 	/// (file, collection index) → loaded face.
-	loaded:    FxHashMap<(PathBuf, u32), FaceId>,
+	loaded:    HashMap<(PathBuf, u32), FaceId>,
 	/// Preferred fallback family → its regular face, when installed.
-	preferred: FxHashMap<&'static str, Option<FaceId>>,
+	preferred: HashMap<&'static str, Option<FaceId>>,
 	/// Faces earlier coverage scans picked, tried before scanning again.
 	scanned:   Vec<FaceId>,
 	/// (codepoint, presentation) → installed face covering it (or none),
 	/// whatever the primary face, so every codepoint is searched once per
 	/// presentation.
-	chars:     FxHashMap<(u32, Presentation), Option<FaceId>>,
+	chars:     HashMap<(u32, Presentation), Option<FaceId>>,
 }
 
 impl Installed {
@@ -235,10 +235,10 @@ impl Installed {
 		Self {
 			dirs:      Vec::new(),
 			extra:     None,
-			loaded:    FxHashMap::default(),
-			preferred: FxHashMap::default(),
+			loaded:    HashMap::default(),
+			preferred: HashMap::default(),
 			scanned:   Vec::new(),
-			chars:     FxHashMap::default(),
+			chars:     HashMap::default(),
 		}
 	}
 

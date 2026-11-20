@@ -55,6 +55,7 @@ tray = []
 locale = []
 
 [dependencies]
+stencil-hash.workspace = true
 accesskit.workspace = true
 bytemuck.workspace = true
 serde.workspace = true

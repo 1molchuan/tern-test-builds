@@ -318,9 +318,7 @@ fn mark<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 		.occurrence
 		.as_ref()
 		.zip(drawn.glyphs)
-		.map_or_default(|((query, _), glyphs)| {
-			occurrence(cx.ui, glyphs.target, query, glyphs.nth)
-		});
+		.map_or_default(|((query, _), glyphs)| occurrence(cx.ui, glyphs.target, query, glyphs.nth));
 	found.unmark(cx.ui);
 	if lines.is_empty() {
 		found.boxes = vec![local(r)];

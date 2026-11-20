@@ -3,7 +3,7 @@
 
 use std::{ops::Range, slice::IterMut};
 
-use rustc_hash::FxHashMap;
+use stencil_hash::HashMap;
 use stencil_ui::{NodeId, Ui};
 
 use super::{cells::CellView, model::Model};
@@ -22,7 +22,7 @@ pub struct Views {
 	/// `list`'s search marks.
 	marks: Vec<Option<Mark>>,
 	/// Each view's position in `list`, by cell key.
-	at:    FxHashMap<u32, usize>,
+	at:    HashMap<u32, usize>,
 }
 
 impl Views {
@@ -62,7 +62,7 @@ impl Views {
 	/// change, an undo) are removed, new cells' views mounted in `list`, and
 	/// the rest keep their views, now in the model's order.
 	pub fn rebuild(&mut self, ui: &mut Ui<Tern>, list: NodeId, block: u64, model: &Model) {
-		let mut kept: FxHashMap<u32, (CellView, Option<Mark>)> = FxHashMap::default();
+		let mut kept: HashMap<u32, (CellView, Option<Mark>)> = HashMap::default();
 		for (cv, mark) in self.list.drain(..).zip(self.marks.drain(..)) {
 			if model
 				.get(cv.key)

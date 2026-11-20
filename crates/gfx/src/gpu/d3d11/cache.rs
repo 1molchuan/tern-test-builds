@@ -17,7 +17,10 @@ pub fn key(source: &str, entry: &str, profile: &str, flags: u32, compiler: &str)
 /// and the size it records match); `None` otherwise.
 pub fn load(key: Key, dir: &Path) -> Option<Vec<u8>> {
 	let dxbc = key.load(dir)?;
-	let size = dxbc.get(24..28).and_then(|size| size.try_into().ok()).map(u32::from_le_bytes);
+	let size = dxbc
+		.get(24..28)
+		.and_then(|size| size.try_into().ok())
+		.map(u32::from_le_bytes);
 	if !dxbc.starts_with(b"DXBC") || size != Some(dxbc.len() as u32) {
 		tracing::warn!(path = %key.path(dir).display(), "FXC cache entry is damaged");
 		return None;

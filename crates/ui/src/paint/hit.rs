@@ -7,8 +7,8 @@
 //! while they hold) miss the point is passed over with its whole run.
 
 use glam::Vec2;
-use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
+use stencil_hash::HashSet;
 
 use super::{
 	convert,
@@ -460,38 +460,40 @@ pub(crate) fn shows_moves(
 	doc: &Document,
 	moved: &[crate::input::HoverMove],
 	[x, y]: [f32; 2],
-	seen: &mut FxHashSet<NodeId>,
+	seen: &mut HashSet<NodeId>,
 ) -> bool {
 	seen.clear();
 	let root = doc.root();
-	moved.iter().any(|&crate::input::HoverMove { node, inside, bounds }| {
-		if bounds.is_some_and(|r| x < r.x || y < r.y || x > r.right() || y > r.bottom()) {
-			return false;
-		}
-		if !doc.contains(node) {
-			// Removed: its parent's children changed when it left.
-			return false;
-		}
-		let mut top = node;
-		let mut at = if inside { Some(node) } else { doc.parent(node) };
-		while let Some(a) = at {
-			if !seen.insert(a) {
+	moved
+		.iter()
+		.any(|&crate::input::HoverMove { node, inside, bounds }| {
+			if bounds.is_some_and(|r| x < r.x || y < r.y || x > r.right() || y > r.bottom()) {
 				return false;
 			}
-			let n = doc.node(a);
-			if n.layout.has_box && Look::of_node(n).clip == [true, true] {
-				let m = geometry::to_viewport(doc, a);
-				let local = gfx::Rect::new(-1.0, -1.0, n.layout.width + 2.0, n.layout.height + 2.0);
-				let r = geometry::map_rect(&m, &local);
-				let finite = [r.x, r.y, r.w, r.h].iter().all(|v| v.is_finite());
-				return !finite || (x >= r.x && y >= r.y && x <= r.right() && y <= r.bottom());
+			if !doc.contains(node) {
+				// Removed: its parent's children changed when it left.
+				return false;
 			}
-			top = a;
-			at = doc.parent(a);
-		}
-		// No clip above: anywhere in the document, unless detached.
-		top == root
-	})
+			let mut top = node;
+			let mut at = if inside { Some(node) } else { doc.parent(node) };
+			while let Some(a) = at {
+				if !seen.insert(a) {
+					return false;
+				}
+				let n = doc.node(a);
+				if n.layout.has_box && Look::of_node(n).clip == [true, true] {
+					let m = geometry::to_viewport(doc, a);
+					let local = gfx::Rect::new(-1.0, -1.0, n.layout.width + 2.0, n.layout.height + 2.0);
+					let r = geometry::map_rect(&m, &local);
+					let finite = [r.x, r.y, r.w, r.h].iter().all(|v| v.is_finite());
+					return !finite || (x >= r.x && y >= r.y && x <= r.right() && y <= r.bottom());
+				}
+				top = a;
+				at = doc.parent(a);
+			}
+			// No clip above: anywhere in the document, unless detached.
+			top == root
+		})
 }
 
 /// Maps a motion footprint to the viewport without discarding projected
@@ -541,10 +543,12 @@ pub(crate) fn hover_bounds(doc: &Document, node: NodeId) -> Option<gfx::Rect> {
 	}
 	let clipped = || {
 		convert::overflow_clip(&n.style.computed) == [true, true]
-			&& n.children.iter().all(|&c| border_hit(doc, c) && {
-				let cs = &doc.node(c).style.computed;
-				!cs.is(Property::Display, Keyword::Inline)
-					&& !cs.is(Property::Display, Keyword::Contents)
+			&& n.children.iter().all(|&c| {
+				border_hit(doc, c) && {
+					let cs = &doc.node(c).style.computed;
+					!cs.is(Property::Display, Keyword::Inline)
+						&& !cs.is(Property::Display, Keyword::Contents)
+				}
 			})
 	};
 	if !n.children.is_empty() && !clipped() {
