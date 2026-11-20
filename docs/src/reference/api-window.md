@@ -1714,18 +1714,19 @@ Dotted paths name nested fields (`carly.model`, `sqlite.drop.quoted`);
 | `keybinds()` | User keybind overrides, not the effective keymap |
 | `bind(chord, action_or_actions)` | Binds an action or priority-ordered action array |
 | `unbind(chord)` | Writes an empty override, leaving the keys to the program |
+| `reset(chord)` | Drops the chord's override, however spelled, restoring its default bindings |
 
 Unknown keys, invalid types/enums and overlapping paths fail without changing
 preferences. Nested object patches merge; `keybinds` replaces the entire override
 map. Numeric values within their storage type clamp through the existing settings
 clamp. Null/nil clears optional preferences; `get` returns nil for them.
 `list` retains unset keys as `tern.json.null`. Headless sessions remain ephemeral.
-Remove a chord from a replacement `keybinds` map to restore its default binding;
 `cx.actions:keys()` shows the effective bindings.
 
 ```lua
 cx.settings:set_many({["carly.model"] = "@smol", notebook = {start_on_open = true}})
 cx.settings:bind("cmd+shift+h", "new_tab")
+cx.settings:reset("cmd+shift+h")
 local font = cx.settings:describe("terminal.font_size")
 ```
 

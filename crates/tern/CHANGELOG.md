@@ -31,6 +31,7 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - Installing a plugin from git shows the commit it installed and keeps a record of the repository and commit in the plugin's folder
+- `cx.settings:reset(chord)` gives a shortcut back its default bindings
 
 #### iOS & Android
 
@@ -111,6 +112,7 @@ versions (`src/changelog.rs`).
 #### Carly
 
 - A tab Carly gives its own program's title when reorganizing tabs (such as Claude Code) no longer keeps that title after the program quits or another block takes focus
+- Undoing a shortcut change with Carly gives the shortcut back its default instead of leaving it unbound or pinned to a copy of today's default
 
 #### omp & agent chats
 

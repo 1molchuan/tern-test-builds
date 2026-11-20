@@ -5,7 +5,9 @@ use serde_json::{Map, Value, json};
 use stencil_plugins::api::json as lua_json;
 
 use super::{Shared, borrow};
-use crate::plugins::ops::settings::{bind, canonical, describe, list, lookup, set_many, tree};
+use crate::plugins::ops::settings::{
+	bind, canonical, describe, list, lookup, reset, set_many, tree,
+};
 
 /// A scoped window's preferences.
 pub(super) struct SettingsCx<'a> {
@@ -79,6 +81,10 @@ impl UserData for SettingsCx<'_> {
 			let mut app = borrow(&cx.app)?;
 			bind(&mut app, &chord, json!([])).map_err(mlua::Error::runtime)
 		});
+		methods.add_method("reset", |_, cx, chord: String| {
+			let mut app = borrow(&cx.app)?;
+			reset(&mut app, &chord).map_err(mlua::Error::runtime)
+		});
 	}
 }
 
@@ -145,6 +151,16 @@ mod tests {
 				assert(cx.settings:keybinds()["cmd+shift+h"] == "new_tab")
 				cx.settings:unbind("cmd+shift+h")
 				assert(#cx.settings:keybinds()["cmd+shift+h"] == 0)
+				cx.settings:reset("shift+cmd+h")
+				assert(cx.settings:keybinds()["cmd+shift+h"] == nil)
+				local default = cx.actions:keys()["ctrl+shift+left"]
+				cx.settings:bind("ctrl+shift+left", "new_tab")
+				assert(cx.actions:keys()["ctrl+shift+left"][1] == "new_tab")
+				cx.settings:reset("shift+ctrl+left")
+				local restored = cx.actions:keys()["ctrl+shift+left"]
+				assert((default and default[1]) == (restored and restored[1]))
+				assert(next(cx.settings:keybinds()) == nil)
+				assert(not pcall(function() cx.settings:reset("ctrl+nope") end))
 				cx.settings:set("theme_dark", nil)
 				assert(cx.settings:get("theme_dark") == nil)
 			"#,

@@ -97,13 +97,13 @@ fn build_registry() -> Vec<Builtin> {
 				description: String::from(
 					"Inspect structured Tern objects without moving focus: window/current session or \
 					 all sessions, hosts with identity and connection state, tabs with split layouts, \
-					 panes (including agents, files, boards and screen blocks), every setting with its \
-					 value, type, choices, range, side and description (plus the theme names; with \
-					 host, the settings a remote host keeps itself, as it saved them), or cached \
-					 process samples from this machine (not remote hosts). For a block's contents use \
-					 object=block or read_block. Processes use the existing background sampler, never \
-					 sample synchronously; the first sample waits up to 10 seconds, later calls can \
-					 return cached data.",
+					 panes (including agents, files, boards and screen blocks), every setting's value \
+					 and which the user changed (with prefix, also their type, choices, range, side \
+					 and description; plus the theme names; with host, the settings a remote host \
+					 keeps itself, as it saved them), or cached process samples from this machine \
+					 (not remote hosts). For a block's contents use object=block or read_block. \
+					 Processes use the existing background sampler, never sample synchronously; the \
+					 first sample waits up to 10 seconds, later calls can return cached data.",
 				),
 				parameters:  json!({
 					"type": "object",
@@ -111,6 +111,7 @@ fn build_registry() -> Vec<Builtin> {
 						"object": { "type": "string", "enum": ["window","sessions","hosts","tabs","panes","agents","settings","processes","block"], "default": "window" },
 						"all_sessions": { "type": "boolean", "description": "Include tabs/panes from every session; sessions always lists every session." },
 						"host": { "type": ["string","integer"], "description": "object=settings: a remote host by name or id, to list the settings that machine keeps itself (side host or both). Default: this window's settings." },
+						"prefix": { "type": "string", "description": "object=settings: only the settings whose dotted keys start with it (a key such as keybinds, a section such as notebook, or font for font_size and font_family), each with its type, choices, range, side and description." },
 						"block": block,
 						"rows": { "type": "integer", "minimum": 1, "maximum": 500 },
 						"from": { "type": "integer", "minimum": 1 },
@@ -128,15 +129,15 @@ fn build_registry() -> Vec<Builtin> {
 				label:       "Configure preferences".into(),
 				description: String::from(
 					"Change persisted settings in one patch. Keys and values are the ones inspect \
-					 object=settings lists: dotted keys (nested objects work too), each value of its \
-					 listed type, choices and range, null only where nullable. The whole patch \
-					 validates before applying through Tern's normal save path: an unknown key or \
-					 invalid value rejects all of it. Shell and new-block settings affect future \
-					 blocks; scrollback updates live terminals. With host, the patch goes to that \
-					 remote machine's own settings, which its daemon saves: only settings of side host \
-					 or both (inspect object=settings with the same host lists them); its shell, start \
-					 folder and agent settings apply to blocks started there from then on. Answers \
-					 with the changed settings' new values.",
+					 object=settings lists: dotted keys (nested objects work too), each value of the \
+					 type, choices and range it lists with prefix, null only where nullable. The \
+					 whole patch validates before applying through Tern's normal save path: an \
+					 unknown key or invalid value rejects all of it. Shell and new-block settings \
+					 affect future blocks; scrollback updates live terminals. With host, the patch \
+					 goes to that remote machine's own settings, which its daemon saves: only \
+					 settings of side host or both (inspect object=settings with the same host lists \
+					 them); its shell, start folder and agent settings apply to blocks started there \
+					 from then on. Answers with the changed settings' new values.",
 				),
 				parameters:  json!({
 					"type": "object",
@@ -1119,24 +1120,26 @@ fn json_answer(value: Value) -> Answer {
 	Answer::ok(value.to_string())
 }
 
-/// `inspect object="settings"`: every setting's catalog entry, the theme
-/// names `theme_dark` and `theme_light` take, and whether changes persist.
-fn preferences(app: &Tern) -> Result<Value, String> {
-	Ok(json!({
-		"settings": ops::settings::catalog(&app.session.settings)?,
-		"themes": app.session.themes.iter().map(|theme| theme.name.as_str()).collect::<Vec<_>>(),
-		"ephemeral": app.session.ephemeral(),
-	}))
+/// `inspect object="settings"`: the [`ops::settings::overview`] of the
+/// settings starting with `prefix`, the theme names `theme_dark` and
+/// `theme_light` take, and whether changes persist.
+fn preferences(app: &Tern, prefix: &str) -> Result<Value, String> {
+	let mut answer = ops::settings::overview(&app.session.settings, prefix)?;
+	let themes: Vec<_> = app.session.themes.iter().map(|theme| theme.name.as_str()).collect();
+	answer.insert(String::from("themes"), json!(themes));
+	answer.insert(String::from("ephemeral"), json!(app.session.ephemeral()));
+	Ok(Value::Object(answer))
 }
 
 /// `inspect object="settings"`: the window's, or with `host` a remote
 /// host's own once its daemon answers.
 fn settings(app: &mut Tern, args: &Value) -> Outcome {
+	let prefix = args.get("prefix").and_then(Value::as_str).unwrap_or_default();
 	match remote_host(app, args) {
-		Ok(None) => preferences(app)
+		Ok(None) => preferences(app, prefix)
 			.map_or_else(Answer::err, json_answer)
 			.into(),
-		Ok(Some(host)) => host_wait(ops::settings::inspect_host(app, host)),
+		Ok(Some(host)) => host_wait(ops::settings::inspect_host(app, host, prefix)),
 		Err(why) => Answer::err(why).into(),
 	}
 }

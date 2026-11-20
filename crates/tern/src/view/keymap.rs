@@ -1736,6 +1736,23 @@ pub fn reset(settings: &mut Settings, action: &Action) {
 	}
 }
 
+/// Takes the entry of `spelled`'s keys out of `keybinds`, however it is
+/// spelled there, so the keys run their defaults (the preset's and
+/// plugins') again: what `cx.settings:reset` does.
+///
+/// # Errors
+///
+/// `spelled` names no keys on `keyboard`.
+pub fn reset_keys(
+	keybinds: &mut BTreeMap<String, Binding>,
+	keyboard: Keyboard,
+	spelled: &str,
+) -> Result<(), String> {
+	let keys = keybind_keys(keyboard, spelled).map_err(|err| format!("`{spelled}`: {err}"))?;
+	keybinds.retain(|other, _| keybind_keys(keyboard, other).ok().is_none_or(|other| other != keys));
+	Ok(())
+}
+
 /// Makes `keys` run `actions` in priority order (none: nothing, so they
 /// reach the view or program) in `settings`' `keybinds`: their entry,
 /// however spelled, is replaced, along with, when they run anything, the

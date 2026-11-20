@@ -107,23 +107,32 @@ fn native_objects_preferences_sessions_and_actions() {
 	assert_eq!(window.app().session.settings.font_size, 14);
 	assert_eq!(window.app().session.settings.shell, "/bin/sh");
 	assert_eq!(window.app().session.settings.agent_command, agent_command);
-	let catalog = tool(&mut window, "inspect", json!({"object":"settings"}));
-	assert!(!catalog["themes"].as_array().unwrap().is_empty());
-	let settings = catalog["settings"].as_object().unwrap();
-	for (key, entry) in settings {
-		assert!(!entry["doc"].as_str().unwrap().is_empty(), "{key}");
-		assert!(entry.get("value").is_some(), "{key}");
-	}
+	let overview = tool(&mut window, "inspect", json!({"object":"settings"}));
+	assert!(!overview["themes"].as_array().unwrap().is_empty());
+	let settings = overview["settings"].as_object().unwrap();
 	for (key, value) in configured["settings"].as_object().unwrap() {
-		assert_eq!(&settings[key]["value"], value, "{key}");
+		assert_eq!(&settings[key], value, "{key}");
 	}
+	let changed = overview["changed"].as_array().unwrap();
+	assert!(changed.contains(&json!("notebook.start_on_open")));
+	assert!(!changed.contains(&json!("frame_rate")));
+	let notebook = tool(&mut window, "inspect", json!({"object":"settings", "prefix":"notebook"}));
+	for (key, entry) in notebook["settings"].as_object().unwrap() {
+		assert!(key.starts_with("notebook."), "{key}");
+		assert!(!entry["doc"].as_str().unwrap().is_empty(), "{key}");
+		assert_eq!(&entry["value"], &settings[key], "{key}");
+	}
+	let layout = tool(&mut window, "inspect", json!({"object":"settings", "prefix":"layout"}));
 	assert!(
-		settings["layout"]["enum"]
+		layout["settings"]["layout"]["enum"]
 			.as_array()
 			.unwrap()
 			.contains(&json!("Studio"))
 	);
-	assert_eq!(settings["opacity"]["range"], json!({"min": 0, "max": 100}));
+	let opacity = tool(&mut window, "inspect", json!({"object":"settings", "prefix":"opacity"}));
+	assert_eq!(opacity["settings"]["opacity"]["range"], json!({"min": 0, "max": 100}));
+	let unknown = answer(&mut window, "inspect", json!({"object":"settings", "prefix":"no_such_"}));
+	assert_eq!(unknown["error"], true, "{unknown}");
 	for patch in [
 		json!({"font_size":15, "layout":"typo"}),
 		json!({"font_size":15, "opacity":101}),
@@ -134,7 +143,7 @@ fn native_objects_preferences_sessions_and_actions() {
 		assert_eq!(rejected["error"], true, "{rejected}");
 		assert_eq!(
 			tool(&mut window, "inspect", json!({"object":"settings"})),
-			catalog,
+			overview,
 			"invalid patch applied partially"
 		);
 	}

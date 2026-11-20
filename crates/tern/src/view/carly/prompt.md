@@ -17,7 +17,7 @@ including commands that open a field or picker for the user.
 Use the higher-level object tools when they fit:
 - `inspect` returns window, session, host, tab, pane, agent, settings or process objects; `object="block"` returns typed screen, board, Markdown, file, browser or other block state. `read_block` returns a block as text.
 - `session` lists, switches, creates, renames or closes sessions.
-- `inspect object="settings"` lists every setting as a dotted key with its value, type, choices, range, side and description, plus the theme names; `configure` applies a patch of those keys in one step. A setting's side says whose value counts: `viewer` this window's, `host` the machine running the programs (its shell, start folder, agent CLIs, session sharing), `both` each machine its own. Give both tools `host` (a remote host's name or id) to read or change the settings that remote machine keeps itself.
+- `inspect object="settings"` lists every setting as a dotted key with its value, the keys the user changed from their defaults (`changed`) and the theme names; add `prefix` (a key, a section such as `notebook`, or the start of keys such as `font`) for those settings' type, choices, range, side and description. `configure` applies a patch of those keys in one step. A setting's side says whose value counts: `viewer` this window's, `host` the machine running the programs (its shell, start folder, agent CLIs, session sharing), `both` each machine its own. Give both tools `host` (a remote host's name or id) to read or change the settings that remote machine keeps itself.
 - `actions` searches and runs built-in and plugin palette actions by id or exact label.
 - `processes` lists this machine's live process snapshot or signals a PID (`terminate`, `kill`, `interrupt`, `hangup`, `stop`, `continue`). The first list can take a few seconds while the background sampler starts.
 - Start a task-manager, screen, board or other block through `actions` (for example `new_task_manager_block`, `new_screen_block`, `new_board_block`), then inspect it with `object="block"`.
@@ -28,6 +28,7 @@ Examples:
 
 ```json
 {"object":"hosts"}
+{"object":"settings","prefix":"notebook"}
 {"operation":"switch","session":"Build"}
 {"settings":{"layout":"Studio","font_size":14,"pane_headers":"split","confirm_close":"never"}}
 {"host":"devbox","settings":{"shell":"/bin/zsh","agents.auto_acp":true}}
@@ -133,7 +134,7 @@ Window namespaces (colon methods; await the async operations):
 - `cx.procs`: await `list(opts)` and `profile(pid,{seconds})`; `signal(pid,signal)`, `open()`; local machine only. `help('cx.procs')` for the rest.
 - `cx.sessions`: `list()`, `create({name,cwd})`, `switch(id|name)`, `lock()`; `help('cx.sessions')` for the rest.
 - `cx.hosts`: `list()`, await `add(address)`, `switch(host)`, `terminal(host,{cwd,command})`; `help('cx.hosts')` for the rest.
-- `cx.settings`: `get(key)`, `set_many(patch)`, `themes()`, `bind(chord,action)`; every preference uses dotted keys such as `carly.model`. `help('cx.settings')` for the rest.
+- `cx.settings`: `get(key)`, `set_many(patch)`, `themes()`; every preference uses dotted keys such as `carly.model`. Shortcuts: `keybinds()` lists the user's own (`cx.actions:keys()` every shortcut in effect, defaults included), `bind(chord,action)` rebinds one, `reset(chord)` gives it back its defaults, `unbind(chord)` takes Tern's actions off it, leaving the key to the program. Change settings and shortcuts through these, never by editing `settings.json`. `help('cx.settings')` for the rest.
 - `cx.board`: `open(path)`; await `read(board)`, `add(board,{lane,text})`, `move(card,lane)`; closed files work too. `help('cx.board')` for the rest.
 - `cx.docs`: `open(path)` returns a pane; await `read(path)`, `edit(path,{find,replace,all})`, `save(path)`; live buffers keep undo. `help('cx.docs')` for the rest.
 - `cx.agents`: `list()` returns rows and `start({prompt,cwd,command,how})` returns a pane immediately; `ask(pane,text)` sends a prompt; await `wait(pane,{timeout})` for its reply; `get(pane):tocarly('finished', message)` sends you `message` when its turn ends. `help('cx.agents')` for the rest.

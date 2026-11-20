@@ -73,32 +73,62 @@ pub fn list(settings: &Settings, prefix: &str) -> Result<Value, String> {
 	serde_json::to_value(values).map_err(|error| error.to_string())
 }
 
-/// Every preference as a dotted key with its value and [`meta`]: what
-/// Carly's `inspect object="settings"` reads instead of a typed schema.
-pub fn catalog(settings: &Settings) -> Result<Map<String, Value>, String> {
-	let Value::Object(values) = list(settings, "")? else {
-		return Err(String::from("settings must serialize as an object"));
-	};
-	values
-		.into_iter()
-		.map(|(key, value)| {
-			let mut entry = meta(&key)?;
-			entry.insert(String::from("value"), value);
-			Ok((key, Value::Object(entry)))
-		})
-		.collect()
+/// What Carly's `inspect object="settings"` reads instead of a typed schema:
+/// `settings`, each preference whose dotted key starts with `prefix` by that
+/// key, and `changed`, those of them off their defaults (what
+/// `settings.json` keeps). Without a prefix each preference is its value
+/// alone, which keeps the whole tree short enough to read in one answer;
+/// with one, its [`meta`] and `value`.
+///
+/// # Errors
+///
+/// No preference starts with `prefix`.
+pub fn overview(settings: &Settings, prefix: &str) -> Result<Map<String, Value>, String> {
+	overview_where(settings, prefix, |_| true)
 }
 
-/// [`catalog`]'s entries a machine keeps for itself (side `host` or
-/// `both`): what `inspect object="settings"` lists for a remote host.
-pub fn host_catalog(settings: &Settings) -> Result<Map<String, Value>, String> {
-	let mut entries = catalog(settings)?;
-	entries.retain(|key, _| side::of(key).is_some_and(side::Side::host));
-	Ok(entries)
+/// [`overview`] of the preferences a machine keeps for itself (side `host`
+/// or `both`): what `inspect object="settings"` lists for a remote host.
+pub fn host_overview(settings: &Settings, prefix: &str) -> Result<Map<String, Value>, String> {
+	overview_where(settings, prefix, |key| side::of(key).is_some_and(side::Side::host))
+}
+
+fn overview_where(
+	settings: &Settings,
+	prefix: &str,
+	keep: impl Fn(&str) -> bool,
+) -> Result<Map<String, Value>, String> {
+	let (Value::Object(values), Value::Object(defaults)) =
+		(list(settings, prefix)?, list(&Settings::default(), prefix)?)
+	else {
+		return Err(String::from("settings must serialize as an object"));
+	};
+	let mut entries = Map::new();
+	let mut changed = Vec::new();
+	for (key, value) in values.into_iter().filter(|(key, _)| keep(key)) {
+		if defaults.get(&key) != Some(&value) {
+			changed.push(key.clone());
+		}
+		let entry = if prefix.is_empty() {
+			value
+		} else {
+			let mut entry = meta(&key)?;
+			entry.insert(String::from("value"), value);
+			Value::Object(entry)
+		};
+		entries.insert(key, entry);
+	}
+	if entries.is_empty() {
+		return Err(format!("No setting starts with `{prefix}`."));
+	}
+	Ok(Map::from_iter([
+		(String::from("settings"), Value::Object(entries)),
+		(String::from("changed"), json!(changed)),
+	]))
 }
 
 /// A preference's type, choices, effective range, nullability, side and Rust
-/// documentation, shared by `describe` and [`catalog`]; absent facts are
+/// documentation, shared by `describe` and [`overview`]; absent facts are
 /// left out.
 fn meta(key: &str) -> Result<Map<String, Value>, String> {
 	let shape = schema::shape(key);
@@ -433,7 +463,21 @@ pub fn bind(app: &mut Tern, chord: &str, actions: Value) -> Result<(), String> {
 	set_many(app, &Map::from_iter([(String::from("keybinds"), keybinds)]))
 }
 
-/// A `configure` patch (the keys [`catalog`] lists, dotted or nested) as
+/// Drops `chord`'s entry from the keybinds, however spelled there, so its
+/// default bindings run again.
+///
+/// # Errors
+///
+/// `chord` names no keys.
+pub fn reset(app: &mut Tern, chord: &str) -> Result<(), String> {
+	let settings = &app.session.settings;
+	let mut keybinds = settings.keybinds.clone();
+	crate::view::keymap::reset_keys(&mut keybinds, settings.keyboard(), chord)?;
+	let keybinds = serde_json::to_value(keybinds).map_err(|error| error.to_string())?;
+	set_many(app, &Map::from_iter([(String::from("keybinds"), keybinds)]))
+}
+
+/// A `configure` patch (the keys [`overview`] lists, dotted or nested) as
 /// its leaves by canonical dotted key.
 ///
 /// # Errors
@@ -557,16 +601,17 @@ fn host_patch(base: &Settings, patch: &Map<String, Value>) -> Result<HostPatch, 
 }
 
 /// Starts `inspect object="settings"` for remote host `host`: asks its
-/// daemon for its settings afresh.
+/// daemon for its settings afresh, to answer those starting with `prefix`
+/// ([`host_overview`]).
 ///
 /// # Errors
 ///
 /// What [`Session::request_host_prefs`] refuses.
 ///
 /// [`Session::request_host_prefs`]: crate::session::Session::request_host_prefs
-pub fn inspect_host(app: &mut Tern, host: HostId) -> Result<HostWait, String> {
+pub fn inspect_host(app: &mut Tern, host: HostId, prefix: &str) -> Result<HostWait, String> {
 	let ticket = app.session.request_host_prefs(host, None)?;
-	Ok(HostWait::new(host, ticket, None))
+	Ok(HostWait::new(host, ticket, Want::Settings(prefix.to_owned())))
 }
 
 /// Sends a `configure` patch to remote host `host`, whose daemon applies it
@@ -592,7 +637,16 @@ pub fn configure_host(
 	let patch = host_patch(&base, patch)?;
 	let json = Value::Object(patch.tree).to_string();
 	let ticket = app.session.request_host_prefs(host, Some(json))?;
-	Ok(HostWait::new(host, ticket, Some(patch.expected)))
+	Ok(HostWait::new(host, ticket, Want::Saved(patch.expected)))
+}
+
+/// What a [`HostWait`] answers once the host did.
+enum Want {
+	/// `inspect`: its settings starting with this prefix ([`host_overview`]).
+	Settings(String),
+	/// `configure`: the patched leaves, with the values the host holds once
+	/// it saved them.
+	Saved(BTreeMap<String, Value>),
 }
 
 /// `inspect object="settings"` or `configure` for a remote host, waiting
@@ -601,15 +655,14 @@ pub struct HostWait {
 	host:     HostId,
 	/// The answer it waits for: [`HostPrefs::rev`] reaching it.
 	ticket:   u64,
-	/// For `configure`, the patched leaves and the values the host holds
-	/// once it saved them.
-	expected: Option<BTreeMap<String, Value>>,
+	/// What it answers with.
+	want:     Want,
 	deadline: Instant,
 }
 
 impl HostWait {
-	fn new(host: HostId, ticket: u64, expected: Option<BTreeMap<String, Value>>) -> Self {
-		Self { host, ticket, expected, deadline: Instant::now() + HOST_WAIT }
+	fn new(host: HostId, ticket: u64, want: Want) -> Self {
+		Self { host, ticket, want, deadline: Instant::now() + HOST_WAIT }
 	}
 
 	/// The answer once the host answered: its settings for `inspect`, the
@@ -663,8 +716,13 @@ impl HostWait {
 					.unwrap_or_else(|| format!("{name} did not say its settings.")),
 			);
 		};
-		let Some(expected) = &self.expected else {
-			return Ok(json!({ "host": name, "settings": host_catalog(settings)? }));
+		let expected = match &self.want {
+			Want::Settings(prefix) => {
+				let mut answer = host_overview(settings, prefix)?;
+				answer.insert(String::from("host"), json!(name));
+				return Ok(Value::Object(answer));
+			},
+			Want::Saved(expected) => expected,
 		};
 		let saved = tree(settings)?;
 		let mut values = Map::new();
@@ -687,6 +745,22 @@ mod tests {
 
 	fn patch(value: Value) -> Map<String, Value> {
 		value.as_object().expect("an object").clone()
+	}
+
+	#[test]
+	fn overview_lists_values_marks_changes_and_describes_under_a_prefix() {
+		let settings =
+			Settings { font_size: 17, shell: String::from("/bin/zsh"), ..Settings::default() };
+		let all = overview(&settings, "").expect("every setting");
+		assert_eq!(all["settings"]["font_size"], 17);
+		assert_eq!(all["changed"], json!(["font_size", "shell"]));
+		let font = overview(&settings, "terminal.font_size").expect("one setting");
+		assert_eq!(font["settings"]["font_size"]["value"], 17);
+		assert_eq!(font["settings"]["font_size"]["type"], "integer");
+		let host = host_overview(&settings, "").expect("the host's settings");
+		assert!(host["settings"].get("font_size").is_none());
+		assert_eq!(host["changed"], json!(["shell"]));
+		assert!(overview(&settings, "no_such_").is_err());
 	}
 
 	#[test]
@@ -717,7 +791,7 @@ mod tests {
 	fn host_wait_answers_saved_values_or_why_the_host_refused() {
 		let sent = host_patch(&Settings::default(), &patch(json!({"shell": "/bin/zsh"})))
 			.expect("a host leaf");
-		let wait = HostWait::new(1, 1, Some(sent.expected));
+		let wait = HostWait::new(1, 1, Want::Saved(sent.expected));
 		let saved = Settings { shell: String::from("/bin/zsh"), ..Settings::default() };
 		let prefs = |settings, error: Option<&str>| HostPrefs {
 			settings: Some(settings),
