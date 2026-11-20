@@ -13,10 +13,55 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Plugins
+
+- Installing a plugin from git shows the commit it installed and keeps a record of the repository and commit in the plugin's folder
+
+### Changed
+
+- Restart session daemon (palette and menu bar) asks before ending programs when the daemon can't keep them running, such as on Windows
+
+#### omp & agent chats
+
+- A link that resumes an omp session (from a web page or a document) asks before it opens the session in a new tab
+
+#### Plugins
+
+- `tern plugin install` and Settings › Plugins refuse plain `http://` sources; use `https://`
+
+#### Remote
+
+- A Connect from mobile code opened from a link or the camera asks before it trusts the computer's key and connects; a phone asks in the scanner's Pair card
+- Signing in to a host with a security key needs a touch of the key, as ssh does; `authorized_keys` entries with `no-touch-required` or `verify-required` now count and are honored
+
 ### Fixed
 
 - Git blocks and Review changes on a Windows host attached from a Mac (or a browser tab) no longer fail to find the repository, from PowerShell and Git Bash alike
 - Review's Ask agent on a Windows host attached from a Mac reaches the agent already working in the repository instead of starting another
+- A window that falls too far behind on output reconnects instead of letting memory grow; other windows keep receiving output
+- Typing, pasting and resizing no longer freeze the window while the session daemon is busy or stops responding
+- An update that can't move the session daemon to the new build in place no longer ends its programs: Tern says why and asks before a restart that ends them
+- A kitty graphics image sent as a file or shared memory object of more than 400 MB is refused instead of read into memory
+- `sudo tern remote install` from a Tern another user could change (such as `~/.local/bin/tern`) no longer has the system service run it as root: it copies Tern to `/usr/local/lib/tern-remote` (Linux) or `/Library/Application Support/Tern` (macOS); `tern remote doctor` flags a service installed before, which installing again moves over
+- Closing a tab or a session with unsaved changes in a file asks to save them, as closing the block does, instead of discarding them
+- Choosing Save when closing a new file on a remote host or in the web client saves it instead of closing without it
+- Password fields, such as the self-hosted API key in Settings › Hosts, show dots instead of what is typed, and Copy and Cut leave their text alone
+- A program you let receive files (`kitten transfer`) can only be sent the files you approved, no longer any other file it asks for
+
+#### omp & agent chats
+
+- Resuming an omp session in cmd.exe, or another shell Tern has no quoting rules for, no longer types the file in quotes the shell doesn't read
+
+#### Linux
+
+- A large paste from another Tern on Wayland is no longer cut short
+- Other users of the machine can no longer take or fake the files and links a second `tern` hands to the running one
+
+#### iOS & Android
+
+- Newly opened overlays no longer appear behind a pane
 
 ## 0.9.29
 
