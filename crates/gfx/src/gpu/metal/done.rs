@@ -16,7 +16,7 @@ use objc2_foundation::{NSError, NSUnderlyingErrorKey};
 use objc2_metal::{MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus};
 use parking_lot::Mutex;
 
-use super::{Obj, device::Shared, stopwatch::Stamped, upload::Staged};
+use super::{Obj, device::Shared, stopwatch::Stamped};
 
 /// Command buffers this process committed, on any device.
 static COMMITTED: AtomicU64 = AtomicU64::new(0);
@@ -24,9 +24,9 @@ static COMMITTED: AtomicU64 = AtomicU64::new(0);
 /// How many Metal command buffers this process committed so far, on every
 /// device.
 ///
-/// A window frame's cost in command buffers (including its present and
-/// uploads) is the difference over the frame. A relaxed atomic load,
-/// cheap enough to poll every frame.
+/// A window frame's cost in command buffers (one, its present included,
+/// when it wrote no buffer or texture) is the difference over the frame. A
+/// relaxed atomic load, cheap enough to poll every frame.
 pub fn committed_command_buffers() -> u64 {
 	COMMITTED.load(Ordering::Relaxed)
 }
@@ -34,28 +34,11 @@ pub fn committed_command_buffers() -> u64 {
 /// What a committed command buffer settles once it completed.
 #[derive(Default)]
 pub(super) struct Done {
-	/// Stream buffers it bound, so their rings cannot reuse them.
+	/// Buffers it reads that a ring hands out again once nothing holds
+	/// them: stream buffers it bound, staging chunks it copies from.
 	pub(super) held:   Vec<Arc<Obj<ProtocolObject<dyn MTLBuffer>>>>,
-	/// Staging chunks it reads, so the upload belt cannot reuse them.
-	pub(super) staged: Staged,
 	/// Timestamps its passes write.
 	pub(super) stamps: Vec<Stamped>,
-}
-
-impl Done {
-	/// Keeps a stream slab out of its ring through completion and returns its
-	/// index so deferred binds can refer to it without another retain.
-	pub(super) fn hold(&mut self, slab: Arc<Obj<ProtocolObject<dyn MTLBuffer>>>) -> usize {
-		self
-			.held
-			.iter()
-			.position(|known| Arc::ptr_eq(known, &slab))
-			.unwrap_or_else(|| {
-				let index = self.held.len();
-				self.held.push(slab);
-				index
-			})
-	}
 }
 
 /// Commits `buffer`, settling `done` when it completed: counts and raises
@@ -86,7 +69,6 @@ pub(super) fn commit(
 			stamp.ran(ran);
 		}
 		drop(done.held);
-		drop(done.staged);
 		shared.release_command_buffer();
 		drop(shared);
 		flight.leave();
