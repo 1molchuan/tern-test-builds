@@ -18,7 +18,8 @@
 # their receiver, and the live update, which uses Android 16's API: the
 # platform must be android-36 or newer). A pinned D8 packages it with
 # rustls-platform-verifier's Android trust manager and its Kotlin runtime into
-# classes.dex. The APK is aligned and signed.
+# classes.dex. Android maps the uncompressed libraries directly from the signed
+# APK: both their ELF load segments and their ZIP offsets support 16 KiB pages.
 #
 # The manifest's version is $TERN_VERSION (the release, as package-tern.sh
 # sets it), else the workspace's; its version code MAJOR*10000+MINOR*100+PATCH.
@@ -117,7 +118,7 @@ rustup target add "$target" >/dev/null
 # Only this build links the library as a shared object: desktop builds of
 # stencil-tern keep it an rlib.
 cargo rustc -p stencil-tern --lib --crate-type cdylib --target "$target" ${flags[@]+"${flags[@]}"} \
-	${cargo_args[@]+"${cargo_args[@]}"}
+	${cargo_args[@]+"${cargo_args[@]}"} -- -C link-arg=-Wl,-z,max-page-size=16384,-z,common-page-size=16384
 
 tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
 platform=$(ls -d "$ANDROID_HOME"/platforms/android-* | sort -V | tail -1)
@@ -316,10 +317,19 @@ java -cp "$deps/$r8" com.android.tools.r8.D8 --release --min-api "$ANDROID_API" 
 	--output "$work/apk" "$work/stencil-platform.jar" "$work/verifier/classes.jar" "$deps/$kotlin" \
 	${push_jars[@]+"${push_jars[@]}"}
 "$ANDROID_NDK_TOOLCHAIN/bin/llvm-strip" "$strip" \
-	-o "$work/apk/lib/arm64-v8a/libtern.so" "target/$target/$profile/libstencil_tern.so"
+	-o "$work/apk/lib/arm64-v8a/libtern.so" "${CARGO_TARGET_DIR:-target}/$target/$profile/libstencil_tern.so"
 # The C++ runtime the C++ dependencies (Luau, SQLite's tooling) link to.
 cp "$ANDROID_NDK_TOOLCHAIN/sysroot/usr/lib/$target/libc++_shared.so" "$work/apk/lib/arm64-v8a/"
-(cd "$work/apk" && zip -qr "$work/unsigned.apk" lib classes*.dex)
+# zipalign cannot fix a misaligned ELF (including a prebuilt library from the NDK).
+for lib in "$work"/apk/lib/*/*.so; do
+	if ! "$ANDROID_NDK_TOOLCHAIN/bin/llvm-readelf" --elf-output-style=JSON -l "$lib" |
+		jq -e '[.[0].ProgramHeaders[].ProgramHeader | select(.Type.Name == "PT_LOAD")] |
+			length > 0 and all(.[]; .Alignment >= 16384 and (.Offset % 16384 == .VirtualAddress % 16384))' >/dev/null; then
+		echo "build.sh: $lib has invalid 16 KiB ELF load alignment" >&2
+		exit 1
+	fi
+done
+(cd "$work/apk" && zip -q -0 "$work/unsigned.apk" lib/*/*.so && zip -q "$work/unsigned.apk" classes*.dex)
 
 if [[ -n ${TERN_ANDROID_KEYSTORE:-} ]]; then
 	key=(--ks "$TERN_ANDROID_KEYSTORE" --ks-pass env:TERN_ANDROID_KEYSTORE_PASSWORD
@@ -336,6 +346,7 @@ else
 fi
 
 mkdir -p "$out"
-"$tools/zipalign" -f -p 4 "$work/unsigned.apk" "$work/aligned.apk"
+"$tools/zipalign" -f -P 16 4 "$work/unsigned.apk" "$work/aligned.apk"
 "$tools/apksigner" sign "${key[@]}" --out "$out/Tern.apk" "$work/aligned.apk"
+"$tools/zipalign" -c -P 16 4 "$out/Tern.apk"
 echo "$out/Tern.apk"

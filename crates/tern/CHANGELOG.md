@@ -110,6 +110,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Newly opened overlays no longer appear behind a pane
+- Tern runs without page-size compatibility mode on Android devices that use 16 KiB memory pages
 - Holding a finger on a chat's composer offers Paste, wherever on it the finger lands, instead of the pane's menu or nothing
 - Paste from Tern's menus and Terminal Actions on iPhone and iPad no longer does nothing when the copy was made in another app a while ago: the system's Paste button shows, and a tap pastes
 - A picture copied in Safari or Photos on iPhone and iPad pastes as the picture, no longer as its link or not at all (WebP, HEIC)
