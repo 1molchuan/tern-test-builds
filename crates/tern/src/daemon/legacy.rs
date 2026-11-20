@@ -275,6 +275,7 @@ impl<'a> Reader<'a> {
 			lenses:        bits & 8 != 0,
 			complete:      bits & 16 != 0,
 			fold_lines:    NonZeroU32::new(crate::profile::FOLD_OUTPUT_LINES),
+			no_tray:       false,
 		})
 	}
 

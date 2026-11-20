@@ -48,7 +48,8 @@ use crate::{
 const VERSION: u64 = 1;
 /// Unacknowledged frames a sender may have in flight.
 const CREDITS: u64 = 2;
-/// Features the `hello` reply lists.
+/// Features the `hello` reply lists ([`Screen::surface_features`] leaves
+/// `tray` out while [`SurfaceEnv::no_tray`]).
 const FEATURES: [&str; 12] = [
 	"blobs",
 	"settle",
@@ -207,9 +208,22 @@ impl Screen {
 
 	/// Sets what the `hello` reply tells programs, and whether surfaces are
 	/// modeled at all (when not, every TSP message is ignored). Sends
-	/// nothing: the host reports `theme`/`motion` changes itself.
+	/// nothing: the host reports `theme`/`motion`/`features` changes itself.
 	pub const fn set_surface_env(&mut self, env: SurfaceEnv) {
 		self.surfaces.env = env;
+	}
+
+	/// The features the `hello` reply lists under the current
+	/// [`SurfaceEnv`]: every one this terminal has, but `tray` while
+	/// [`SurfaceEnv::no_tray`]. A host sends them in a `features` event
+	/// when that changes.
+	#[must_use]
+	pub fn surface_features(&self) -> Vec<&'static str> {
+		let no_tray = self.surfaces.env.no_tray;
+		FEATURES
+			.into_iter()
+			.filter(|&feature| !(no_tray && feature == "tray"))
+			.collect()
 	}
 
 	/// Models surfaces even when [`SurfaceEnv::enabled`] is false: for a
@@ -552,7 +566,7 @@ impl Screen {
 					"term": term,
 					"ver": ver,
 					"kinds": kinds,
-					"features": FEATURES,
+					"features": self.surface_features(),
 					"apc": APC_LIMIT,
 					"credits": CREDITS,
 					"cols": self.cols,

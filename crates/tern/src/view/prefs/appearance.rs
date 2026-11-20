@@ -515,6 +515,16 @@ fn programs(app: &mut Tern) {
 		|s| s.keep_composer_open,
 		|s, v| s.keep_composer_open = v,
 	);
+	switch(
+		app,
+		sec,
+		"Agents tray",
+		"omp's running subagents and background jobs show as cards over the composer. Off, they \
+		 show as before the tray: counts of the running agents and jobs over the composer, a click \
+		 on one opening the agents or the jobs list. Running sessions switch at once.",
+		|s| s.agents_tray,
+		|s, v| s.agents_tray = v,
+	);
 	segmented(
 		app,
 		sec,

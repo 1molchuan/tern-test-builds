@@ -173,6 +173,9 @@ message SurfaceEnv {
   // (protocol 41); unset (an older window): 100,000. Ignored while
   // `whole_output` is set.
   uint32 fold_lines = 8;
+  // The "Agents tray" setting is off: `hello` leaves out the `tray`
+  // feature; unset (an older window): the tray.
+  bool no_tray = 9;
 }
 
 // A plugin block type a pane runs in place of a program (protocol 14).

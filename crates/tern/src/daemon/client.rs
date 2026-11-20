@@ -3934,6 +3934,7 @@ impl Client {
 			lenses,
 			complete,
 			fold_lines,
+			no_tray,
 		} = env;
 		self.shared.send(&Request::Surfaces {
 			enabled,
@@ -3943,6 +3944,7 @@ impl Client {
 			complete,
 			hour12,
 			fold_lines,
+			no_tray,
 		});
 	}
 

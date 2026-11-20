@@ -20,6 +20,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - **Copy link to session** (⌥⇧⌘C; Ctrl+Alt+Shift+C on Windows and Linux) in an omp chat's and its tab's right-click menu: opening the link later brings Tern forward on that chat wherever it moved, or resumes the session once its block has closed
+- Agents tray setting (Settings › Appearance › Programs): turn it off to see running subagents and background jobs as the earlier "N agents running" counters over the composer
 
 #### Plugins
 

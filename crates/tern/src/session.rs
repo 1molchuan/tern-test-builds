@@ -1375,6 +1375,7 @@ impl Session {
 		let native_surfaces = settings.native_surfaces;
 		let command_lenses = settings.command_lenses;
 		let native_completion = settings.native_completion;
+		let no_tray = !settings.agents_tray;
 		let fold_lines = NonZeroU32::new(settings.fold_output_lines);
 		let scrollback = settings.scrollback_lines;
 		let native_prompt = settings.native_prompt;
@@ -1491,6 +1492,7 @@ impl Session {
 				lenses: command_lenses,
 				complete: native_completion,
 				fold_lines,
+				no_tray,
 			},
 			clock_origin: (!ephemeral).then(Instant::now),
 			git: crate::gitinfo::GitInfo::default(),
@@ -4043,9 +4045,10 @@ impl Session {
 	}
 
 	/// Follows the window's appearance and Reduce Motion for program
-	/// surfaces: every screen (and the daemons') answers `hello` with them,
-	/// and programs with an open surface get `theme`/`motion` events when
-	/// they flip.
+	/// surfaces, with the surface settings: every screen (and the daemons')
+	/// answers `hello` with them, and programs with an open surface get
+	/// `theme`/`motion` events when they flip, and a `features` event when
+	/// the agents tray is turned on or off.
 	pub fn set_surface_view(&mut self, dark: bool, reduce_motion: bool) {
 		let env = stencil_term::SurfaceEnv {
 			enabled: self.settings.native_surfaces,
@@ -4055,6 +4058,7 @@ impl Session {
 			lenses: self.settings.command_lenses,
 			complete: self.settings.native_completion,
 			fold_lines: NonZeroU32::new(self.settings.fold_output_lines),
+			no_tray: !self.settings.agents_tray,
 		};
 		let was = self.surface_env;
 		if env == was {
@@ -4074,6 +4078,10 @@ impl Session {
 				if env.reduce_motion != was.reduce_motion {
 					screen
 						.surface_event(&serde_json::json!({"ev": "motion", "reduce": env.reduce_motion}));
+				}
+				if env.no_tray != was.no_tray {
+					let features = screen.surface_features();
+					screen.surface_event(&serde_json::json!({"ev": "features", "features": features}));
 				}
 			});
 		}

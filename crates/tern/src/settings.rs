@@ -1483,6 +1483,11 @@ pub struct Settings {
 	/// omp's context line along the composer's top edge shows (a click
 	/// opens the context panel); off, the composer draws none.
 	pub context_bar:             bool,
+	/// omp's running subagents and background jobs show as the tray's cards
+	/// over the composer (the `tray` surface feature); off, Tern leaves the
+	/// feature out and omp shows them as before the tray, as counts over
+	/// the composer. Running sessions follow at once. On by default.
+	pub agents_tray:             bool,
 	/// omp's composer stays open while its pane is not the one being typed
 	/// in; off (the default), it folds to one row.
 	pub keep_composer_open:      bool,
@@ -1951,6 +1956,7 @@ impl Default for Settings {
 			expand_thoughts: false,
 			surface_wrap: true,
 			context_bar: true,
+			agents_tray: true,
 			keep_composer_open: false,
 			composer_text: ComposerText::default(),
 			surface_chat: Chat::default(),

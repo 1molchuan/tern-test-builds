@@ -210,7 +210,7 @@ own. Some kinds send events of their own without an `actions` prop:
 Every terminal → program message is an `e` event, `ESC _ tsp;e;{…} ESC \`
 (OSC 877 through a Windows ConPTY, see [Transport](transport.md#windows)). An
 event about one surface carries its id as `sf`: every event below but
-`theme`, `motion`, and a `gone` answering an `adopt`; an `error` has it when
+`theme`, `motion`, `features`, and a `gone` answering an `adopt`; an `error` has it when
 the rejected message named a surface.
 
 | Event | Payload | When |
@@ -219,6 +219,7 @@ the rejected message named a surface.
 | `resize` | `cols`, `cell` (`{"w","h"}`), `visible` | The pane's live surface was first drawn, or the pane's width in columns or its cell size changed. A pane shown in several windows (another computer, a phone, a browser) has one width, that of the window the user worked in last, and only it is reported; the first one may then only come with a change, the `hello` reply's `cols` standing until then. Only needed for `rows` and ANSI-width decisions. |
 | `theme` | `dark` | The appearance switched. |
 | `motion` | `reduce` | Reduce Motion was toggled. |
+| `features` | `features` | The terminal's features changed (a setting: Tern's Agents tray drops `tray`). The list replaces the `hello` reply's; describe again what depends on them. |
 | `visible` | `visible` | The pane was hidden (another tab) or shown again: pause expensive work. |
 | `toggle`, `select`, `activate`, `action` | above (`item` for list items, tabs, table rows and what the kinds above pick; `checked` from a check or radio menu row; a `toggle` from `select`, `menu`, `menubar` or `trace` carries `open` instead of `collapsed`) | A user action. |
 | `change` | `id`, `value`, `checked`, `name?`, `values?`; from `prefs`: `id`, `item`, `value`; from the other kinds above: `id`, `value` (with `item` from `questions`, `on` from `message`) | The user flipped an `el` checkbox or radio ([HTML Elements](../elements/el.md#the-change-event)), changed a `prefs` row's value, or changed a control kind's value (a select, switch, slider, calendar or date, a pager's page, a split's sizes, a carousel's slide, a `multi` table's picks, a reaction, an answer). |
@@ -250,7 +251,7 @@ The algorithm, with a worked example, is in
 Whatever the terminal writes to the pty is typed text to a shell, so Tern
 sends only what a program reads:
 
-- Events Tern originates (`ack`, `resize`, `visible`, `theme`, `motion`,
+- Events Tern originates (`ack`, `resize`, `visible`, `theme`, `motion`, `features`,
   pointer and view events) go out only while some surface of the pane is open,
   and an event that names a surface only while that surface is open.
 - A surface opened with `listen:false` never hears anything: no acks, events

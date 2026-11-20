@@ -111,6 +111,7 @@ const fn surfaces_of(settings: &Settings) -> SurfaceEnv {
 		lenses:        settings.command_lenses,
 		complete:      settings.native_completion,
 		fold_lines:    NonZeroU32::new(settings.fold_output_lines),
+		no_tray:       !settings.agents_tray,
 	}
 }
 
@@ -3114,9 +3115,18 @@ impl Daemon {
 				complete,
 				hour12,
 				fold_lines,
+				no_tray,
 			} => {
-				let surfaces =
-					SurfaceEnv { enabled, dark, reduce_motion, hour12, lenses, complete, fold_lines };
+				let surfaces = SurfaceEnv {
+					enabled,
+					dark,
+					reduce_motion,
+					hour12,
+					lenses,
+					complete,
+					fold_lines,
+					no_tray,
+				};
 				self.dirty |= !self.told || surfaces != self.surfaces;
 				self.surfaces = surfaces;
 				self.told = true;
@@ -7493,6 +7503,7 @@ done
 			complete:      false,
 			hour12:        false,
 			fold_lines:    None,
+			no_tray:       false,
 		}));
 		heard(&new);
 		heard(&old);
@@ -7690,6 +7701,7 @@ done
 			complete:      false,
 			hour12:        false,
 			fold_lines:    None,
+			no_tray:       false,
 		}));
 		heard(&first);
 		// A program starts a timer, then prints nothing more.
@@ -7777,6 +7789,7 @@ done
 			complete:      false,
 			hour12:        false,
 			fold_lines:    None,
+			no_tray:       false,
 		}));
 		heard(&first);
 		// A surface holding more than a grid ever does (an omp chat).

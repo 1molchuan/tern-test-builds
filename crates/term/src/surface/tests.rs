@@ -738,6 +738,14 @@ fn hello_is_answered_only_when_enabled_and_for_version_one() {
 	assert_eq!(kinds.len(), 77);
 	assert!(kinds.contains(&json!("web")), "programs gate inline web pages on it");
 	assert!(kinds.contains(&json!("doc")), "programs gate editable documents on it");
+	// With the host's tray off, programs are told to show their running work
+	// themselves.
+	s.set_surface_env(SurfaceEnv { no_tray: true, ..env });
+	s.feed(&hello);
+	let replies = messages(&s.take_replies());
+	let features = replies[0].1["features"].as_array().expect("the features");
+	assert!(!features.contains(&json!("tray")), "{features:?}");
+	assert!(features.contains(&json!("pace")), "only the tray goes");
 }
 
 #[test]

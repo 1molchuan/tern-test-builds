@@ -539,6 +539,8 @@ pub enum Request {
 		/// Long command output folds past this many lines (the "Fold output
 		/// longer than" setting); `None` keeps it whole: no budget, no folds.
 		fold_lines:    Option<NonZeroU32>,
+		/// The "Agents tray" setting is off: `hello` leaves out `tray`.
+		no_tray:       bool,
 	},
 	/// Keep pane `pane` after its program exits (its screen and exit status
 	/// stay until it is killed), or let it go as usual.
@@ -2929,7 +2931,16 @@ impl TryFrom<pb::Theme> for Theme {
 
 impl From<SurfaceEnv> for pb::SurfaceEnv {
 	fn from(env: SurfaceEnv) -> Self {
-		let SurfaceEnv { enabled, dark, reduce_motion, hour12, lenses, complete, fold_lines } = env;
+		let SurfaceEnv {
+			enabled,
+			dark,
+			reduce_motion,
+			hour12,
+			lenses,
+			complete,
+			fold_lines,
+			no_tray,
+		} = env;
 		Self {
 			enabled,
 			dark,
@@ -2940,6 +2951,7 @@ impl From<SurfaceEnv> for pb::SurfaceEnv {
 			// Older daemons read only this.
 			whole_output: fold_lines.is_none(),
 			fold_lines: fold_lines.map_or_default(NonZeroU32::get),
+			no_tray,
 		}
 	}
 }
@@ -2955,6 +2967,7 @@ impl From<pb::SurfaceEnv> for SurfaceEnv {
 			hour12,
 			whole_output,
 			fold_lines,
+			no_tray,
 		} = pb;
 		let fold_lines = if whole_output {
 			None
@@ -2962,7 +2975,7 @@ impl From<pb::SurfaceEnv> for SurfaceEnv {
 			// An older window sends no length: the default one.
 			NonZeroU32::new(fold_lines).or(NonZeroU32::new(profile::FOLD_OUTPUT_LINES))
 		};
-		Self { enabled, dark, reduce_motion, hour12, lenses, complete, fold_lines }
+		Self { enabled, dark, reduce_motion, hour12, lenses, complete, fold_lines, no_tray }
 	}
 }
 
@@ -3495,9 +3508,19 @@ impl From<&Request> for pb::Request {
 				complete,
 				hour12,
 				fold_lines,
+				no_tray,
 			} => Kind::Surfaces(
-				SurfaceEnv { enabled, dark, reduce_motion, hour12, lenses, complete, fold_lines }
-					.into(),
+				SurfaceEnv {
+					enabled,
+					dark,
+					reduce_motion,
+					hour12,
+					lenses,
+					complete,
+					fold_lines,
+					no_tray,
+				}
+				.into(),
 			),
 			&Request::SetKeepOpen { pane, on } => Kind::SetKeepOpen(request::SetKeepOpen { pane, on }),
 			&Request::Inspect { id } => Kind::Inspect(request::Inspect { id }),
@@ -3711,9 +3734,26 @@ impl TryFrom<pb::Request> for Request {
 			Kind::CancelList(m) => Self::CancelList { id: m.id },
 			Kind::Whoami(m) => Self::Whoami { pane: m.pane },
 			Kind::Surfaces(m) => {
-				let SurfaceEnv { enabled, dark, reduce_motion, hour12, lenses, complete, fold_lines } =
-					m.into();
-				Self::Surfaces { enabled, dark, reduce_motion, lenses, complete, hour12, fold_lines }
+				let SurfaceEnv {
+					enabled,
+					dark,
+					reduce_motion,
+					hour12,
+					lenses,
+					complete,
+					fold_lines,
+					no_tray,
+				} = m.into();
+				Self::Surfaces {
+					enabled,
+					dark,
+					reduce_motion,
+					lenses,
+					complete,
+					hour12,
+					fold_lines,
+					no_tray,
+				}
 			},
 			Kind::SetKeepOpen(m) => Self::SetKeepOpen { pane: m.pane, on: m.on },
 			Kind::Inspect(m) => Self::Inspect { id: m.id },
@@ -4683,6 +4723,7 @@ mod tests {
 				complete:      true,
 				hour12:        false,
 				fold_lines:    None,
+				no_tray:       true,
 			},
 			Request::Surfaces {
 				enabled:       false,
@@ -4692,6 +4733,7 @@ mod tests {
 				complete:      false,
 				hour12:        true,
 				fold_lines:    NonZeroU32::new(5_000),
+				no_tray:       false,
 			},
 			Request::SetKeepOpen { pane: 7, on: true },
 			Request::SetKeepOpen { pane: 7, on: false },

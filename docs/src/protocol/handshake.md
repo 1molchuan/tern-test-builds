@@ -76,7 +76,7 @@ session option `@tern-tsp` while it does. Inside tmux (`TMUX` set):
 | `v` | The version the terminal picked from your list (`1`). |
 | `term`, `ver` | The terminal and its version: `tern` and the same version as `TERM_PROGRAM_VERSION`. |
 | `kinds` | Every node kind it draws ([Elements](../elements/index.md)). Fall back per kind: a kind not listed can be described another way, or as pre-rendered `rows`. |
-| `features` | Behavior a kind alone doesn't imply (below). |
+| `features` | Behavior a kind alone doesn't imply (below). `features` events update it. |
 | `apc` | The largest body to send in one message (65536 bytes); [chunk](transport.md#chunking) larger ones. |
 | `credits` | How many frames you may have unacknowledged (2; [Flow control](operations.md#flow-control)). |
 | `cols`, `cell` | The pane's width in columns and its cell size in pixels. You only need them for `rows` fallback and ANSI-width decisions; `resize` events update them. |
@@ -99,7 +99,7 @@ Terminal features:
 | `flow` | `mode:"flow"` surfaces ([Modes](surfaces.md#modes)) and `listen:false` ([Open and close](surfaces.md#open-and-close)). |
 | `font` | `o` takes `font:"sans"` to draw a surface in the UI face ([Open and close](surfaces.md#open-and-close)). A Tern without the feature draws every surface mono. |
 | `pace` | An `md` with `stream:true` types the text it receives out at a steady pace, so send each `append` as it arrives rather than pacing the text yourself ([Markdown](../elements/text.md)). Under Reduce Motion, and once `stream` ends, it shows whole. |
-| `tray` | A `col` with `role:"omp.tray"` in the `dock` is a row of live cards over the composer that Tern lays out, scrolls, selects and moves through by keyboard itself, telling you what the user asked for with `tray.*` actions ([Tray](surfaces.md#tray)). Without the feature, describe your running work another way. |
+| `tray` | A `col` with `role:"omp.tray"` in the `dock` is a row of live cards over the composer that Tern lays out, scrolls, selects and moves through by keyboard itself, telling you what the user asked for with `tray.*` actions ([Tray](surfaces.md#tray)). Without the feature, describe your running work another way. Tern leaves it out while its Agents tray setting is off, and a `features` event tells you when that changes. |
 
 ## Other queries
 

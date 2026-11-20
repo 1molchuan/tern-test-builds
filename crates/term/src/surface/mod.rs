@@ -536,6 +536,13 @@ pub struct SurfaceEnv {
 	/// keeps at least as many in the scrollback; `None` keeps every line as
 	/// it comes. Folds made before stay.
 	pub fold_lines:    Option<NonZeroU32>,
+	/// Leave the `tray` feature out of the `hello` reply: programs show
+	/// their running agents and jobs their own way instead of in the
+	/// host's tray. A change reaches programs already running as a
+	/// `features` event the host sends ([`Screen::surface_features`]).
+	///
+	/// [`Screen::surface_features`]: crate::Screen::surface_features
+	pub no_tray:       bool,
 }
 
 /// The program name and version a host announces to its children
