@@ -52,9 +52,10 @@ const CALL: Duration = Context::Window.budget();
 /// Most inputs a formatter's cache keeps before it starts over.
 const CACHE_MAX: usize = 256;
 /// The `tern.on` names the window context knows.
-const EVENTS: [&str; 19] = [
+const EVENTS: [&str; 20] = [
 	"window_start",
 	"canvas_action",
+	"canvas_resized",
 	"widget_action",
 	"budget",
 	"agent_state",
@@ -1595,6 +1596,35 @@ pub(super) fn canvas_action(app: &mut Tern, owner: &str, event: &serde_json::Val
 	})
 }
 
+/// Runs every one of `owner`'s `canvas_resized` handlers on `event`: the
+/// user let go of a split they dragged in one of its canvases.
+pub(super) fn canvas_resized(app: &mut Tern, owner: &str, event: &serde_json::Value) {
+	with(app, true, |w, app| {
+		let Some(p) = w.plugins.iter().find(|p| p.vm.id() == owner) else {
+			return;
+		};
+		let funcs: Vec<Function> = p
+			.handlers
+			.borrow()
+			.events
+			.iter()
+			.filter(|(name, _)| name == "canvas_resized")
+			.map(|(_, func)| func.clone())
+			.collect();
+		for func in &funcs {
+			invoke(
+				p,
+				app,
+				"canvas_resized",
+				CALL,
+				func,
+				|lua| Ok(MultiValue::from_vec(vec![Value::Table(super::canvas_table(lua, event)?)])),
+				|_| Ok(()),
+			);
+		}
+	});
+}
+
 /// Runs only `plugin`'s `widget_action` handlers on `action`, a click on a
 /// button of one of its widget cards, stopping at the first truthy result.
 pub(super) fn widget_action(app: &mut Tern, plugin: &str, action: &widget::WidgetAction) -> bool {
@@ -2057,5 +2087,99 @@ mod tests {
 			(String::from("codex"), stencil_tern_icons::Icon::ProviderOpenai),
 			(String::from("npm"), stencil_tern_icons::Icon::Box),
 		]);
+	}
+
+	/// A canvas split the user let go of keeps its shares as its `sizes`
+	/// (what `cx.canvas:get` reads and a recreated canvas draws), and every
+	/// `canvas_resized` handler of its owner hears of it with them.
+	#[test]
+	fn a_canvas_split_let_go_of_keeps_its_shares_and_tells_its_owner() {
+		use serde_json::json;
+		use stencil_plugins::{
+			block::canvas::{self, Change},
+			catalog::CANVAS,
+		};
+
+		let dir = tempfile::tempdir().expect("tmp");
+		let entry = r#"
+			local tern = require("tern")
+			local seen
+			tern.on("canvas_resized", function(ev, cx)
+				local kept = cx.canvas:get(ev.pane).view.p.sizes
+				seen = string.format("%s %s %s %s %s", ev.owner, ev.node, ev.sizes[1],
+					ev.sizes[2], kept[1])
+			end)
+			tern.on("canvas_resized", function(ev, cx)
+				cx:toast("info", seen .. ", also heard")
+			end)
+		"#;
+		std::fs::write(dir.path().join("window.luau"), entry).expect("entry");
+		let package = Package {
+			dir:      dir.path().to_path_buf(),
+			manifest: manifest::Manifest {
+				schema: 1,
+				id: String::from("probe"),
+				name: String::from("Probe"),
+				version: String::from("0.1.0"),
+				window: Some(String::from("window.luau")),
+				..manifest::Manifest::default()
+			},
+			css:      String::new(),
+		};
+		let paths = Paths { plugins: dir.path().to_path_buf(), data: dir.path().join("data") };
+		let plugin = WindowPlugin::start(
+			&package,
+			"window.luau",
+			&paths,
+			"test",
+			stencil_thread::Wake::Noop,
+			&Children::default(),
+		)
+		.expect("the entry loads");
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		app.plugins = Window { plugins: vec![plugin], live: true, ..Window::default() };
+		app.plugins.rebuild();
+		let pane = app
+			.session
+			.new_plugin_block(
+				crate::session::hosts::LOCAL,
+				CANVAS,
+				Vec::new(),
+				None,
+				crate::session::file::Where::Beside,
+			)
+			.expect("a canvas");
+		let open = Change::from_value(&json!({
+			"owner": "probe", "title": "Tasks",
+			"view": {"k": "split", "p": {"key": "regions", "dir": "col", "sizes": [0.4, 0.6]},
+				"c": [{"k": "col"}, {"k": "col"}]},
+		}))
+		.expect("a canvas change");
+		app.session.write_canvas(pane, canvas::envelope(&open));
+		// Handlers' toasts as the window shows them (rendering takes them out
+		// of the session's queue).
+		let shown = |app: &Tern| -> Vec<String> {
+			let ui = &app.ui;
+			ui.children(ui.body())
+				.iter()
+				.copied()
+				.filter(|&node| ui.has_class(node, "toast"))
+				.map(|node| ui.text_content(node))
+				.collect()
+		};
+		let before = shown(&app).len();
+		// What the split sends as the user lets go of its handle.
+		let release = json!({"ev": "change", "id": "main.regions", "value": [0.55, 0.45]});
+		crate::plugins::canvas_event(&mut app, pane, release);
+		let kept = crate::plugins::cx::canvas::get(&app.session, pane)
+			.and_then(|c| c.view)
+			.expect("the canvas's view");
+		assert_eq!(kept["p"]["sizes"], json!([0.55, 0.45]));
+		assert_eq!(kept["p"]["dir"], "col", "the rest of the split as it was");
+		assert_eq!(shown(&app)[before..], ["probe main.regions 0.55 0.45 0.55, also heard"]);
+		// A `change` of a node that is no split: nothing kept, nobody told.
+		let other = json!({"ev": "change", "id": "main.regions.0", "value": [1.0]});
+		crate::plugins::canvas_event(&mut app, pane, other);
+		assert_eq!(shown(&app).len(), before + 1);
 	}
 }

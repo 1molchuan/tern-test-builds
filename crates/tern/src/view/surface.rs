@@ -909,8 +909,11 @@ impl Views {
 			}
 			for out in m.held.drain(..).chain(m.view.take()) {
 				match out {
+					// Clicks, and splits let go of (`change`), go to the
+					// canvas's owner.
 					Output::Event(event) if canvas => {
-						if event.get("ev").and_then(Value::as_str) == Some("action") {
+						let ev = event.get("ev").and_then(Value::as_str);
+						if matches!(ev, Some("action" | "change")) {
 							asks.push(Ask::Canvas { pane, event });
 						}
 					},
@@ -2267,7 +2270,7 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 				app.ui.copy(text);
 				super::touch::haptic(app, super::touch::Haptic::Success);
 			},
-			Ask::Canvas { pane, event } => crate::plugins::canvas_action(app, pane, event),
+			Ask::Canvas { pane, event } => crate::plugins::canvas_event(app, pane, event),
 			Ask::Open { pane, target, mods } => app.open_url(pane, &target, mods),
 			Ask::OpenRow { pane, target } => {
 				app.ui.clear_selection();

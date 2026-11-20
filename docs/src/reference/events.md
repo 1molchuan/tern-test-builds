@@ -301,6 +301,7 @@ ends that happened meanwhile (at most 64 per plugin). The payload:
 | `session_ended` | `(ev, cx)` | `{session: number, name: string, shown: boolean}` |
 | `budget` | `(ev, cx)` | `{hook: string, state: "paused" \| "resumed", ms: number?, paused_ms: number?}` |
 | `canvas_action` | `(ev, cx) -> boolean?` | `CanvasAction`: `{pane, owner, act, node, value?, mods?, text?, title?, about?}` |
+| `canvas_resized` | `(ev, cx)` | `CanvasResized`: `{pane, owner, node, sizes}` |
 | `widget_action` | `(ev, cx) -> boolean?` | `{widget: string, row: string, act: string}`; see [`widget_action`](#widget_action) |
 | `process_exit` | `(ev, cx)` | See [`unload` and `process_exit`](#unload-and-process_exit) |
 | `unload` | `(cx)` | None |
@@ -477,6 +478,22 @@ collapse, open or zoom, which arrives as a custom action.
 | `mods` | Modifiers held, when any |
 | `text` | The clicked node's text |
 | `title`, `about` | The canvas's title and purpose |
+
+### `canvas_resized`
+
+The user let go of a `split` handle they dragged in a canvas this plugin
+owns ([Canvas cx](api-window.md#canvas-cx)), or double-clicked one back to
+the split's `sizes`, and the panes moved; in the window where they did,
+once per release. Every handler of the owner runs. By then the canvas keeps
+the new shares as the split's `sizes`: `cx.canvas:get(ev.pane)` reads them,
+and the split keeps them when the canvas is recreated.
+
+| Field | Meaning |
+| --- | --- |
+| `pane` | The canvas pane |
+| `owner` | The plugin id that opened it |
+| `node` | The split's id, as a click reports it |
+| `sizes` | One share per pane, as drawn (minimums applied), summing to 1 |
 
 ### `widget_action`
 

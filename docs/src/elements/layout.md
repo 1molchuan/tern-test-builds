@@ -632,7 +632,9 @@ The panes follow the pointer at once, and the split keeps the user's fractions, 
 `sizes` that differs from the last one drawn; then `sizes` wins. To persist a layout, store `value` and pass it as
 `sizes` next time; keep a separate default if a double click should go back to it. A split on a closed surface or
 one opened with `listen = false` (see [Surfaces](../protocol/surfaces.md#open-and-close)) draws its handles but does
-not move and sends nothing.
+not move and sends nothing. In a [canvas](../reference/api-window.md#canvas-cx) Tern keeps `value` as the split's
+`sizes` itself and tells the owning window plugin with
+[`canvas_resized`](../reference/events.md#canvas_resized).
 
 ```lua
 -- event(state, ev, cx)

@@ -133,6 +133,36 @@ tern.command({
 	end,
 })
 
+tern.command({
+	id = "canvas_split",
+	title = "Hello canvas split",
+	icon = "sparkle",
+	run = function(cx)
+		local pane, err = cx.canvas:open({
+			title = "Hello split",
+			about = "Dragging the divider keeps its shares.",
+			how = "tab",
+			view = tern.ui.node("split", { key = "regions", dir = "col", grow = 1, sizes = { 0.4, 0.6 } }, {
+				tern.ui.col({ tern.ui.node("text", { key = "top", text = "Top" }) }),
+				tern.ui.col({ tern.ui.node("text", { key = "bottom", text = "Bottom" }) }),
+			}),
+		})
+		if not pane then
+			cx:toast("error", "Canvas not opened", err)
+		end
+	end,
+})
+
+-- A divider let go of: the canvas already keeps the shares as the split's
+-- sizes; the top pane says its share, read back from the canvas.
+tern.on("canvas_resized", function(ev, cx)
+	local sizes = cx.canvas:get(ev.pane).view.p.sizes
+	local share = math.floor(sizes[1] * 100 + 0.5)
+	cx.canvas:set(ev.pane, { set = {
+		["0.top"] = tern.ui.node("text", { text = string.format("Top %d%% of %s", share, ev.node) }),
+	} })
+end)
+
 tern.on("canvas_action", function(ev, cx)
 	if ev.act ~= "retry" then
 		return false

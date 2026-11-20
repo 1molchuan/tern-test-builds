@@ -838,6 +838,7 @@ a fresh `cx`, except `window_start`, which receives only `cx`.
 | `session_ended` | `({session, name, shown}, cx)`: a session went away (closed here, elsewhere or by `tern kill session`, or ended by an `--end-on-success` block that exited 0); when it was the one shown (`shown`), the window already shows the session it showed before |
 | `budget` | `({hook, state, ms?, paused_ms?}, cx)`: one of this plugin's own hooks paused for running over its budget (`state = "paused"`, its budget `ms`, the pause `paused_ms`) or resumed (`state = "resumed"`) |
 | `canvas_action` | `(ev: CanvasAction, cx) -> boolean?`, only for canvases owned by this plugin |
+| `canvas_resized` | `(ev: CanvasResized, cx)`: the user let go of a `split` they dragged (or reset) in a canvas this plugin owns; the canvas already keeps `ev.sizes` as the split's `sizes` ([Canvas cx](#canvas-cx)) |
 | `widget_action` | `(ev: {widget, row, act}, cx) -> boolean?`: a click on a button of one of this plugin's widget cards ([Widget cards](#widget-cards)); the first truthy return takes it |
 | `process_exit` | `({pid, status, stdout, stderr, timed_out}, cx)`: a `tern.process.run` child a previous VM of this plugin in this window started ended after that VM was gone ([Events](events.md#unload-and-process_exit)) |
 | `unload` | `(cx)`: a reload is about to replace this plugin's VM in this window, or the plugin is being turned off |
@@ -1153,6 +1154,7 @@ type CanvasAction = {
 	value: string?, mods: { string }?,
 	text: string?, title: string?, about: string?,
 }
+type CanvasResized = { pane: number, owner: string, node: string, sizes: { number } }
 ```
 
 `open` accepts either a `view` tree built with `tern.ui`, or Markdown `md`,
@@ -1179,13 +1181,33 @@ sending, as do fields the table doesn't declare (`owner` included) and a
 images (no blob transport). State survives daemon restarts; reloading a
 plugin does not reset its canvases.
 
-Only `action` events reach the owner in the clicking window. Register
+Of clicks, only `action` events reach the owner, in the clicking window. Register
 `tern.on("canvas_action", function(ev, cx) ... end)` in a plugin. The
 first truthy return consumes the click; no handler or all falsy returns
 toast `Nothing handles “<act>” here`. Toggle and selection are local.
 `cx.session:event(pane, {ev = "action", id = node, act = name})` delivers
 the same action without a pointer, after the calling handler returns, for
 example from a test command.
+
+A [`split`](../elements/layout.md#split) in a canvas follows the user's
+drag. When they let go of a handle that moved (or double-click one back to
+`sizes`), the canvas keeps the new shares as that split's `sizes`, in every
+window: `get` reads them, and the split keeps them when the canvas is
+recreated or Tern restarts. Then the owner's
+`tern.on("canvas_resized", function(ev, cx) ... end)` handlers all run in
+that window with `{pane, owner, node, sizes}`: `node` is the split's id as
+a click reports it (`main.regions` for a root split keyed `regions`) and
+`sizes` one share per pane, summing to 1. Store `sizes` to carry the
+layout to another canvas, or pass it as the split's `sizes` when you build
+the view anew. Carly's canvases keep the shares without an event.
+
+```lua
+tern.on("canvas_resized", function(ev, cx)
+	if ev.node == "main.regions" then
+		state.regions = ev.sizes -- the next view passes `sizes = state.regions`
+	end
+end)
+```
 
 Carly registers `tern.carly.on_canvas(fn)` in her conversation VM, with
 the same payload, a fresh ordinary-capability context and a 50 ms budget.

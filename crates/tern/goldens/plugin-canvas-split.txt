@@ -1,0 +1,14 @@
+# A window plugin's canvas split, dragged 120px and let go of: the canvas keeps the shares as the split's sizes, and
+# hello's canvas_resized handler hears of it and reads them back (408 of the split's 721px: 57%).
+size 1280 800
+ready
+plugins fixtures
+plugins run plugin.hello.canvas_split
+plugins expect "Top"
+move 640 345
+down 640 345
+move 640 400
+move 640 465
+up 640 465
+plugins expect "Top 57% of main.regions"
+shot plugin-canvas-split

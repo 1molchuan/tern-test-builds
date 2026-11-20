@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Plugins
+
+- A split dragged in a plugin's canvas keeps its new sizes: `cx.canvas:get` reads them, a recreated canvas draws them, and the owning plugin hears of it through the new `canvas_resized` event
+
 ### Fixed
 
 - Content that scales into place no longer stays slightly blurry until the next scroll

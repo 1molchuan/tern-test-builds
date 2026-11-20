@@ -267,6 +267,52 @@ impl Canvas {
 		node.props().get("text")?.as_str().map(str::to_owned)
 	}
 
+	/// The update keeping `sizes`, the shares a surface `change` event says
+	/// the user dragged split `id` to (a wire id of the [tree](Self::tree)
+	/// this canvas draws, as for [`Self::node_text`]), as that split's
+	/// `sizes`: the canvas draws them again whenever it is drawn anew, and
+	/// its owner reads them back. `None` when `id` names no `split` here, or
+	/// `sizes` is not a list of numbers.
+	#[must_use]
+	pub fn resize(&self, id: &str, sizes: &Value) -> Option<Change> {
+		if !sizes
+			.as_array()
+			.is_some_and(|shares| shares.iter().all(Value::is_number))
+		{
+			return None;
+		}
+		let (mut view, mut dock) = (self.view.clone(), self.dock.clone());
+		let main = view.as_mut().and_then(|root| {
+			let at = format!("main.{}", child_key(root, 1));
+			node_at(root, &at, id)
+		});
+		let (node, docked) = match main {
+			Some(node) => (node, false),
+			None => {
+				let root = dock.as_mut()?;
+				let at = format!("dock.{}", child_key(root, 0));
+				(node_at(root, &at, id)?, true)
+			},
+		};
+		if node.get("k").and_then(Value::as_str) != Some("split") {
+			return None;
+		}
+		let props = node
+			.as_object_mut()?
+			.entry("p")
+			.or_insert_with(|| json!({}));
+		if props.is_null() {
+			*props = json!({});
+		}
+		props.as_object_mut()?.insert("sizes".into(), sizes.clone());
+		Some(Change {
+			owner: self.owner.clone(),
+			view: if docked { None } else { view },
+			dock: if docked { dock } else { None },
+			..Change::default()
+		})
+	}
+
 	fn validate(&self) -> Result<Doc, String> {
 		owner(&self.owner)?;
 		text_limits(Some(&self.title), Some(&self.about))?;
@@ -388,6 +434,29 @@ fn nodes(node: &Value, depth: usize, count: &mut usize) -> Result<(), String> {
 		}
 	}
 	Ok(())
+}
+
+/// The node at wire id `id` in `node`, itself at wire id `at`: a child's id
+/// is its parent's, a dot and its key or index.
+fn node_at<'a>(node: &'a mut Value, at: &str, id: &str) -> Option<&'a mut Value> {
+	if at == id {
+		return Some(node);
+	}
+	if !id
+		.strip_prefix(at)
+		.is_some_and(|rest| rest.starts_with('.'))
+	{
+		return None;
+	}
+	node
+		.get_mut("c")?
+		.as_array_mut()?
+		.iter_mut()
+		.enumerate()
+		.find_map(|(i, child)| {
+			let child_at = format!("{at}.{}", child_key(child, i));
+			node_at(child, &child_at, id)
+		})
 }
 
 fn child_key(node: &Value, index: usize) -> String {
@@ -722,6 +791,51 @@ mod tests {
 		assert_eq!(canvas.node_text("main.1"), None, "a column has no text");
 		assert_eq!(canvas.node_text("main.10"), None);
 		assert_eq!(canvas.node_text("retry"), None);
+	}
+
+	#[test]
+	fn a_dragged_split_keeps_its_shares_as_sizes_in_the_view_or_the_dock() {
+		let split = |key: &str, a: Value, b: Value| json!({"k": "split", "p": {"key": key, "dir": "col", "sizes": [0.4, 0.6]}, "c": [a, b]});
+		let inner = split("inner", text("a", "A"), text("b", "B"));
+		let mut canvas = Canvas::default();
+		canvas
+			.apply(change(json!({
+				"view": split("regions", text("top", "Tasks"), inner),
+				"dock": {"k": "row", "c": [split("bar", text("l", "L"), text("r", "R"))]},
+			})))
+			.unwrap();
+		let dock = canvas.dock.clone();
+		let resized = canvas
+			.resize("main.regions", &json!([0.7, 0.3]))
+			.expect("the root split");
+		assert_eq!(resized.dock, None, "the dock stays as it is");
+		canvas.apply(resized).unwrap();
+		assert_eq!(canvas.view.as_ref().unwrap()["p"]["sizes"], json!([0.7, 0.3]));
+		assert_eq!(canvas.view.as_ref().unwrap()["p"]["key"], "regions");
+		let resized = canvas
+			.resize("main.regions.inner", &json!([0.25, 0.75]))
+			.expect("a nested split");
+		canvas.apply(resized).unwrap();
+		let view = canvas.view.as_ref().unwrap();
+		assert_eq!(
+			(&view["p"]["sizes"], &view["c"][1]["p"]["sizes"]),
+			(&json!([0.7, 0.3]), &json!([0.25, 0.75]))
+		);
+		assert_eq!(canvas.dock, dock);
+		let resized = canvas
+			.resize("dock.0.bar", &json!([0.5, 0.5]))
+			.expect("a split in the dock");
+		assert_eq!(resized.view, None, "the view stays as it is");
+		canvas.apply(resized).unwrap();
+		assert_eq!(canvas.dock.as_ref().unwrap()["c"][0]["p"]["sizes"], json!([0.5, 0.5]));
+		assert!(
+			canvas
+				.resize("main.regions.top", &json!([0.5, 0.5]))
+				.is_none(),
+			"not a split"
+		);
+		assert!(canvas.resize("main.region", &json!([0.5, 0.5])).is_none(), "no such node");
+		assert!(canvas.resize("main.regions", &json!("wide")).is_none(), "not shares");
 	}
 
 	#[test]

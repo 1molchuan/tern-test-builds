@@ -1719,6 +1719,19 @@ export type CanvasAction = {
 	owner: string,
 }
 
+--- Window only: `canvas_resized` payload: the user let go of a split they dragged (or reset) in a canvas this plugin
+--- owns. The canvas already keeps `sizes` as that split's `sizes`.
+export type CanvasResized = {
+	--- Canvas pane.
+	pane: number,
+	--- Creating owner.
+	owner: string,
+	--- The split's node id, as a click reports it (`main.regions`).
+	node: string,
+	--- One share per pane, as drawn, summing to 1.
+	sizes: { number },
+}
+
 --- A native or Ready plugin block available on the current host.
 export type BlockTypeInfo = {
 	--- Fully qualified block kind.
@@ -2470,8 +2483,8 @@ declare tern: {
 	--- for `focus`, `pane_created`, `pane_closed`, `tab_created`, `tab_closed`, `command_started`, `command_finished`, `cwd`,
 	--- `title`, `agent_finished`, `agent_state` (AgentStateEvent), `float_moved` (FloatMovedEvent), `session_ended`
 	--- (SessionEndedEvent), `budget` (BudgetEvent), `canvas_action(ev: CanvasAction, cx) -> boolean?` (truthy
-	--- consumes the owner's click) and `widget_action(ev: WidgetActionEvent, cx) -> boolean?` (truthy takes the
-	--- click; none toasts).
+	--- consumes the owner's click), `canvas_resized` (CanvasResized; every owner handler runs) and
+	--- `widget_action(ev: WidgetActionEvent, cx) -> boolean?` (truthy takes the click; none toasts).
 	--- `window_start` runs once per plugin per window. The `spawn` and `reopen` waits (50 ms) count from when the
 	--- request is queued.
 	on: (name: string, fn: (...any) -> ...any) -> (),

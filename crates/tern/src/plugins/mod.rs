@@ -159,17 +159,61 @@ pub const fn carly_context(_: &mut Tern) -> String {
 	String::new()
 }
 
-/// Delivers a canvas click to its owner in this window, or its durable
-/// fallback.
+/// Delivers a canvas surface's `event`: a click to its owner in this
+/// window, or its durable fallback; a split let go of to the canvas, which
+/// keeps its shares, and to its owner (`canvas_resized`).
 #[cfg(not(target_arch = "wasm32"))]
-pub fn canvas_action(app: &mut crate::view::Tern, pane: u64, event: serde_json::Value) {
-	if event.get("ev").and_then(serde_json::Value::as_str) != Some("action") {
+pub fn canvas_event(app: &mut crate::view::Tern, pane: u64, event: serde_json::Value) {
+	let ev = event.get("ev").and_then(serde_json::Value::as_str);
+	if ev != Some("action") && ev != Some("change") {
 		return;
 	}
 	// The canvas as its latest update left it, updates still queued here
 	// included.
-	if let Some(canvas) = cx::canvas::get(&app.session, pane) {
+	let Some(canvas) = cx::canvas::get(&app.session, pane) else {
+		return;
+	};
+	if ev == Some("action") {
 		deliver_canvas_action(app, pane, &canvas, &event);
+	} else {
+		canvas_resized(app, pane, &canvas, &event);
+	}
+}
+
+/// The user let go of a split they dragged (or reset) in canvas `pane`, a
+/// surface `change` event naming it: its shares become the split's `sizes`
+/// in the canvas, so it draws them again when it is drawn anew and
+/// `cx.canvas:get` reads them, then the owner's `canvas_resized` handlers
+/// hear of it in this window (Carly keeps the sizes and hears nothing). A
+/// `change` of another node does nothing.
+#[cfg(not(target_arch = "wasm32"))]
+fn canvas_resized(
+	app: &mut crate::view::Tern,
+	pane: u64,
+	canvas: &stencil_plugins::block::canvas::Canvas,
+	event: &serde_json::Value,
+) {
+	use serde_json::{Value, json};
+
+	let Some(node) = event.get("id").and_then(Value::as_str) else {
+		return;
+	};
+	let Some(sizes) = event.get("value") else {
+		return;
+	};
+	let Some(update) = canvas.resize(node, sizes) else {
+		return;
+	};
+	if let Err(error) = canvas.clone().apply(update.clone()) {
+		tracing::warn!(pane, node, %error, "cannot keep a canvas split's sizes");
+		return;
+	}
+	tracing::debug!(pane, node, "canvas split resized");
+	app.session
+		.write_canvas(pane, stencil_plugins::block::canvas::envelope(&update));
+	if canvas.owner != "carly" {
+		let payload = json!({"pane": pane, "owner": canvas.owner, "node": node, "sizes": sizes});
+		window::canvas_resized(app, &canvas.owner, &payload);
 	}
 }
 
@@ -213,9 +257,10 @@ fn deliver_canvas_action(
 
 /// Delivers a click on a Carly-owned canvas to Carly
 /// ([`crate::view::carly::act`]); the web client runs no window Lua, so other
-/// owners' clicks toast.
+/// owners' clicks toast, and a split let go of keeps its shares only in this
+/// view.
 #[cfg(target_arch = "wasm32")]
-pub fn canvas_action(app: &mut Tern, pane: u64, event: serde_json::Value) {
+pub fn canvas_event(app: &mut Tern, pane: u64, event: serde_json::Value) {
 	use serde_json::{Value, json};
 
 	if event.get("ev").and_then(Value::as_str) != Some("action") {
