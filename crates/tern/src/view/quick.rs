@@ -149,6 +149,8 @@ pub fn options() -> WindowOptions {
 		non_activating: true,
 		all_spaces: true,
 		visible: false,
+		#[cfg(target_os = "macos")]
+		text_accessories: false,
 		..WindowOptions::default()
 	}
 }

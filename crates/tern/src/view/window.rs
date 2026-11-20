@@ -96,6 +96,9 @@ pub fn options() -> WindowOptions {
 		// Tern's own window controls unless the settings pick the system's
 		// title bar ([`super::csd`]).
 		chrome: Chrome::Client,
+		// Avoid the macOS input-source popup implicated in keyboard freezes.
+		#[cfg(target_os = "macos")]
+		text_accessories: false,
 		..WindowOptions::default()
 	}
 }

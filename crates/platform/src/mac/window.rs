@@ -582,6 +582,7 @@ pub fn open_window(mtm: MainThreadMarker, options: &WindowOptions, app: Box<dyn 
 		background:       options.background,
 		chrome:           options.chrome,
 		translucent:      options.translucent(),
+		text_accessories: options.text_accessories,
 	});
 	let effect = material.map(|material| {
 		let (container, effect) = vibrancy(mtm, content, material, &view);

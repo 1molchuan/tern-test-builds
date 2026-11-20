@@ -24,10 +24,10 @@ use objc2_app_kit::{
 	NSAllRomanInputSourcesLocaleIdentifier, NSAppearanceCustomization, NSAppearanceNameAqua,
 	NSAppearanceNameDarkAqua, NSApplication, NSColor, NSDragOperation, NSDraggingContext,
 	NSDraggingInfo, NSDraggingSession, NSDraggingSource, NSEvent, NSEventModifierFlags, NSMenu,
-	NSMenuItem, NSResponder, NSScreen, NSTextInputClient, NSTouch, NSTouchPhase, NSTouchTypeMask,
-	NSTrackingArea, NSTrackingAreaOptions, NSView, NSViewFrameDidChangeNotification,
-	NSViewLayerContentsPlacement, NSViewLayerContentsRedrawPolicy, NSWorkspace,
-	NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
+	NSMenuItem, NSResponder, NSScreen, NSTextCursorAccessoryPlacement, NSTextInputClient, NSTouch,
+	NSTouchPhase, NSTouchTypeMask, NSTrackingArea, NSTrackingAreaOptions, NSView,
+	NSViewFrameDidChangeNotification, NSViewLayerContentsPlacement, NSViewLayerContentsRedrawPolicy,
+	NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
 };
 #[cfg(feature = "tray")]
 use objc2_app_kit::{NSCellImagePosition, NSStatusBar, NSStatusItem, NSVariableStatusItemLength};
@@ -96,6 +96,8 @@ pub struct ViewConfig {
 	/// A vibrancy material or the desktop ([`Chrome::Bare`]) shows through:
 	/// the view and its layer are non-opaque over a clear background.
 	pub translucent:      bool,
+	/// Whether AppKit displays caret accessories for this text input client.
+	pub text_accessories: bool,
 }
 
 /// The app together with the host handle it is called with.
@@ -1009,6 +1011,15 @@ define_class!(
 	// SAFETY: all required methods are implemented with the protocol's
 	// signatures; out-pointers are checked for null before writing.
 	unsafe impl NSTextInputClient for StencilView {
+		#[unsafe(method(preferredTextAccessoryPlacement))]
+		fn preferred_text_accessory_placement(&self) -> NSTextCursorAccessoryPlacement {
+			if self.ivars().config.text_accessories {
+				NSTextCursorAccessoryPlacement::Unspecified
+			} else {
+				NSTextCursorAccessoryPlacement::Invisible
+			}
+		}
+
 		#[unsafe(method(insertText:replacementRange:))]
 		fn insert_text(&self, string: &AnyObject, _replacement: NSRange) {
 			let text = ns_text(string);

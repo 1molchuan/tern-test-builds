@@ -111,6 +111,7 @@ versions (`src/changelog.rs`).
 
 #### macOS
 
+- Tern hides macOS’s caret badges to work around intermittent keyboard freezes, without changing the setting for other apps
 - Opening or reading a cloud-only iCloud Drive, Desktop & Documents, Google Drive or Dropbox file in a pane downloads it instead of failing with "Resource deadlock avoided", locally and over Tern Remote (run `tern remote install` again to update a remote service installed before)
 
 #### Linux

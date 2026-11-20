@@ -627,6 +627,9 @@ pub struct WindowOptions {
 	/// over its scale; `None` centers the window on its monitor's work
 	/// area).
 	pub position:         Option<Point>,
+	/// Whether macOS shows its caret accessories in the window's own text input.
+	#[cfg(target_os = "macos")]
+	pub text_accessories: bool,
 }
 
 /// Who draws a window's title bar, controls and borders (`Host::decorations`,
@@ -795,23 +798,25 @@ impl WindowOptions {
 impl Default for WindowOptions {
 	fn default() -> Self {
 		Self {
-			title:            String::new(),
-			size:             Size::new(1440.0, 900.0),
-			min_size:         Size::new(720.0, 480.0),
-			background:       stencil_color::Rgba::WHITE,
-			titlebar_height:  0.0,
+			title: String::new(),
+			size: Size::new(1440.0, 900.0),
+			min_size: Size::new(720.0, 480.0),
+			background: stencil_color::Rgba::WHITE,
+			titlebar_height: 0.0,
 			traffic_lights_x: 0.0,
-			chrome:           Chrome::System,
-			resizable:        true,
-			material:         None,
-			opaque:           false,
-			level:            Level::Normal,
-			non_activating:   false,
-			all_spaces:       false,
-			click_through:    false,
-			visible:          true,
-			accessory:        false,
-			position:         None,
+			chrome: Chrome::System,
+			resizable: true,
+			material: None,
+			opaque: false,
+			level: Level::Normal,
+			non_activating: false,
+			all_spaces: false,
+			click_through: false,
+			visible: true,
+			accessory: false,
+			position: None,
+			#[cfg(target_os = "macos")]
+			text_accessories: true,
 		}
 	}
 }
