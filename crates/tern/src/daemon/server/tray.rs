@@ -425,7 +425,7 @@ mod tests {
 	use super::{
 		super::{
 			Note, Store, channel,
-			tests::{fed_pane, heard, join},
+			tests::{Frames, fed_pane, heard, join},
 		},
 		*,
 	};
@@ -465,7 +465,7 @@ mod tests {
 		kind: ClientKind,
 		window: &str,
 		identity: Option<Identity>,
-	) -> flume::Receiver<bytes::Bytes> {
+	) -> Frames {
 		let rx = join(daemon, conn);
 		let hello = Request::Hello {
 			version: wire::VERSION,
@@ -481,7 +481,7 @@ mod tests {
 
 	/// What the window behind `rx` was asked to show since it was last
 	/// read.
-	fn shows(rx: &flume::Receiver<bytes::Bytes>) -> Vec<Show> {
+	fn shows(rx: &Frames) -> Vec<Show> {
 		heard(rx)
 			.into_iter()
 			.filter_map(|reply| match reply {

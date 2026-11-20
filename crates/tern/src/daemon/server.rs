@@ -1,5 +1,5 @@
 //! The daemon's side (see the [module docs](super)): one loop over the
-//! notes other threads and tasks send, a reader and a writer task per attached
+//! notes other threads and tasks send, a connection task per attached
 //! window, and each pane's terminal reading its pseudoterminal (on Unix a
 //! thread only while output flows, `stencil_term`'s poller otherwise),
 //! which queues the output and sends a note ([`Note::Pane`]) for the loop
@@ -77,7 +77,9 @@ use stencil_term::{
 use super::{
 	QUICK_WINDOW,
 	identity::{IDENTITY_ENV, Identity, PANE_ENV, PANE_SOCKET_ENV, WINDOW_KEY_ENV},
-	json, process,
+	json,
+	outbox::{Budget, Outbox},
+	process,
 	relay::Relay,
 	state::{self, Handle, Opening, Reopen, Store},
 	tmux,
@@ -328,7 +330,7 @@ enum Note {
 	Keepalive(Sender<super::keepalive::Decision>),
 	/// A window connected; frames for it go to this sender. Its process,
 	/// where the system says.
-	Joined(u64, Sender<Bytes>, Option<u32>),
+	Joined(u64, Outbox, Option<u32>),
 	/// A window sent a request.
 	Request(u64, Request),
 	/// A JSON script ([`json`]) said hello.
@@ -449,19 +451,6 @@ struct Notes {
 }
 
 impl Notes {
-	/// Another handle on the same channel and wake socket.
-	#[cfg_attr(
-		windows,
-		allow(clippy::unnecessary_wraps, reason = "cloning the Unix wake socket may fail")
-	)]
-	fn try_clone(&self) -> io::Result<Self> {
-		Ok(Self {
-			tx:                self.tx.clone(),
-			#[cfg(unix)]
-			poke:              self.poke.try_clone()?,
-		})
-	}
-
 	/// Sends `note` and wakes the loop; false once the loop is gone.
 	fn send(&self, note: Note) -> bool {
 		let sent = self.tx.send(note).is_ok();
@@ -737,8 +726,8 @@ impl Pane {
 
 /// One connection: a window, a script, or a client on another machine.
 struct Client {
-	/// Its writer task's queue.
-	tx:         Sender<Bytes>,
+	/// Its byte-budgeted reply queue, shared with its workers.
+	tx:         Outbox,
 	/// It said hello with the right version.
 	ready:      bool,
 	/// The protocol level its hello gave ([`wire::VERSION`] of its build).
@@ -850,6 +839,14 @@ impl Client {
 			since: self.since,
 			window: Some(self.window.clone()),
 		}
+	}
+
+	/// Queues a reply in this connection's protocol. False if it has left
+	/// or fallen behind; a reply its protocol skips is not a send failure.
+	fn send(&self, reply: &Reply) -> bool {
+		self
+			.frame(reply)
+			.is_none_or(|frame| self.tx.send(frame).is_ok())
 	}
 
 	/// `reply` as a frame for it: protobuf, or for a JSON script the
@@ -1175,7 +1172,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 			})
 			.expect("cannot start daemon blob cache pruning");
 	}
-	let mut daemon = Daemon::new(socket, Store::new(state::path(socket)), notes.try_clone()?);
+	let mut daemon = Daemon::new(socket, Store::new(state::path(socket)), notes);
 	// Its machine has a user, who is told there while they are at it.
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	daemon.push.idle_from(stencil_platform::user_idle);
@@ -1219,7 +1216,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	if process {
 		daemon.tray = tray::Tray::of(socket, settings.tray_icon, &daemon.notes);
 	}
-	accept(listener, notes)?;
+	accept(listener, Arc::clone(&daemon.notes))?;
 	match handoff {
 		#[cfg(unix)]
 		Some(handoff) => daemon.take_over(handoff),
@@ -1238,7 +1235,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	}
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	{
-		let keeper_notes = daemon.notes.try_clone()?;
+		let keeper_notes = Arc::clone(&daemon.notes);
 		super::keepalive::start(move || {
 			let (tx, rx) = flume::bounded(1);
 			if !keeper_notes.send(Note::Keepalive(tx)) {
@@ -1277,11 +1274,8 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	Ok(signal)
 }
 
-/// Starts the accept task: each window gets a reader task (requests to the
-/// loop) and a writer task (frames from the loop).
-fn accept(listener: Listener, notes: Notes) -> io::Result<()> {
-	use tokio::io::AsyncWriteExt as _;
-
+/// Starts the accept task: each window gets a connection task.
+fn accept(listener: Listener, notes: Arc<Notes>) -> io::Result<()> {
 	let mut listener = listener.into_async()?;
 	stencil_io::io(stencil_thread::Qos::User).spawn(async move {
 		for id in 1u64.. {
@@ -1293,104 +1287,111 @@ fn accept(listener: Listener, notes: Notes) -> io::Result<()> {
 					continue;
 				},
 			};
-			let reader_notes = match notes.try_clone() {
-				Ok(notes) => notes,
-				Err(error) => {
-					tracing::warn!(id, error = %error, "cannot prepare daemon client");
-					continue;
-				},
-			};
-			let (frames, queue) = flume::unbounded::<Bytes>();
 			let pid = transport::client_pid(&stream).ok();
-			// While saving, keep answering and immediately hanging up until
-			// the claim goes, so clients do not take this daemon for gone early.
-			if !notes.send(Note::Joined(id, frames, pid)) {
-				continue;
-			}
-			let (mut reader, mut writer) = tokio::io::split(stream);
-			let closed = Arc::new(tokio::sync::Notify::new());
-			let writer_closed = Arc::clone(&closed);
-			tokio::spawn(async move {
-				while let Ok(frame) = queue.recv_async().await {
-					if let Err(error) = wire::write_frame_async(&mut writer, &frame).await {
-						tracing::debug!(id, error = %error, "daemon client writer ended");
-						break;
-					}
-				}
-				let _ = writer.shutdown().await;
-				writer_closed.notify_one();
-			});
-			tokio::spawn(async move {
-				// Every key typed into a pane crosses this task.
-				// Picked by the first frame.
-				let mut is_json = None;
-				loop {
-					let payload = tokio::select! {
-						() = closed.notified() => {
-							reader_notes.send(Note::Gone(id));
-							return;
-						},
-						payload = wire::read_frame_async(&mut reader) => payload,
-					};
-					let note = match payload {
-						Ok(payload) => {
-							let is_json = *is_json.get_or_insert_with(|| json::opens(&payload));
-							let decoded = if payload.len() <= INLINE_DECODE {
-								decode_request(id, payload, is_json)
-							} else {
-								let (done, result) = flume::bounded(1);
-								stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
-									let _ = done.send(decode_request(id, payload, is_json));
-								});
-								let decoded = tokio::select! {
-									() = closed.notified() => {
-										reader_notes.send(Note::Gone(id));
-										return;
-									},
-									decoded = result.recv_async() => decoded,
-								};
-								match decoded {
-									Ok(decoded) => decoded,
-									Err(error) => {
-										tracing::error!(id, %error, "daemon request decoder ended");
-										reader_notes.send(Note::Gone(id));
-										return;
-									},
-								}
-							};
-							match decoded {
-								Ok(note) => note,
-								Err(DecodeError::Unknown) => {
-									tracing::debug!(id, "request of a newer protocol ignored");
-									continue;
-								},
-								Err(error @ DecodeError::Malformed) => {
-									tracing::warn!(id, error = %error, "malformed daemon request");
-									Note::Gone(id)
-								},
-							}
-						},
-						Err(error) => {
-							if !matches!(
-								error.kind(),
-								io::ErrorKind::UnexpectedEof
-									| io::ErrorKind::ConnectionReset
-									| io::ErrorKind::BrokenPipe
-							) {
-								tracing::warn!(id, error = %error, "cannot read daemon request");
-							}
-							Note::Gone(id)
-						},
-					};
-					let gone = matches!(note, Note::Gone(_));
-					if !reader_notes.send(note) || gone {
-						return;
-					}
-				}
-			});
+			tokio::spawn(connection(id, stream, pid, Arc::clone(&notes), Budget::default()));
 		}
 	});
 	Ok(())
+}
+
+/// Relays requests and replies for one window. A read EOF still lets its
+/// queued replies finish. Overflow, in contrast, drops even a blocked
+/// write: the receiver can't continue from the missing frame.
+async fn connection(
+	id: u64,
+	stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+	pid: Option<u32>,
+	notes: Arc<Notes>,
+	budget: Budget,
+) {
+	use tokio::io::AsyncWriteExt as _;
+
+	let (frames, queue) = budget.channel();
+	// While saving, keep answering and immediately hanging up until the
+	// claim goes, so clients do not take this daemon for gone early.
+	if !notes.send(Note::Joined(id, frames, pid)) {
+		return;
+	}
+	let (reader, mut writer) = tokio::io::split(stream);
+	let drain = async {
+		while let Ok(frame) = queue.recv_async().await {
+			if let Err(error) = wire::write_frame_async(&mut writer, frame.as_ref()).await {
+				tracing::debug!(id, error = %error, "daemon client writer ended");
+				break;
+			}
+		}
+		let _ = writer.shutdown().await;
+	};
+	let outbound = async {
+		tokio::select! {
+			biased;
+			() = budget.overflowed() => tracing::debug!(id, "daemon client reply budget exceeded"),
+			() = drain => {},
+		}
+	};
+	tokio::pin!(outbound);
+	let read_ended = tokio::select! {
+		() = &mut outbound => false,
+		() = read_requests(id, reader, &notes) => true,
+	};
+	notes.send(Note::Gone(id));
+	if read_ended {
+		// Once the loop has processed Gone, its last queued reply (e.g. a
+		// script's answer) can still be on its way to the socket.
+		outbound.await;
+	}
+}
+
+/// Reads a window's requests in order until it leaves; the first picks
+/// the connection's protocol.
+async fn read_requests(id: u64, mut reader: impl tokio::io::AsyncRead + Unpin, notes: &Notes) {
+	let mut is_json = None;
+	loop {
+		let payload = match wire::read_frame_async(&mut reader).await {
+			Ok(payload) => payload,
+			Err(error) => {
+				if !matches!(
+					error.kind(),
+					io::ErrorKind::UnexpectedEof
+						| io::ErrorKind::ConnectionReset
+						| io::ErrorKind::BrokenPipe
+				) {
+					tracing::warn!(id, error = %error, "cannot read daemon request");
+				}
+				return;
+			},
+		};
+		let is_json = *is_json.get_or_insert_with(|| json::opens(&payload));
+		let decoded = if payload.len() <= INLINE_DECODE {
+			decode_request(id, payload, is_json)
+		} else {
+			let (done, result) = flume::bounded(1);
+			stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
+				let _ = done.send(decode_request(id, payload, is_json));
+			});
+			match result.recv_async().await {
+				Ok(decoded) => decoded,
+				Err(error) => {
+					tracing::error!(id, %error, "daemon request decoder ended");
+					return;
+				},
+			}
+		};
+		match decoded {
+			Ok(note) => {
+				if !notes.send(note) {
+					return;
+				}
+			},
+			Err(DecodeError::Unknown) => {
+				tracing::debug!(id, "request of a newer protocol ignored");
+			},
+			Err(error @ DecodeError::Malformed) => {
+				tracing::warn!(id, error = %error, "malformed daemon request");
+				return;
+			},
+		}
+	}
 }
 
 /// Decodes one request on the IO driver for small frames, or the CPU pool for
@@ -3478,10 +3479,8 @@ impl Daemon {
 
 	/// Sends `reply` to client `to`.
 	fn send(&self, to: u64, reply: &Reply) {
-		if let Some(client) = self.clients.get(&to)
-			&& let Some(frame) = client.frame(reply)
-		{
-			let _ = client.tx.send(frame);
+		if let Some(client) = self.clients.get(&to) {
+			client.send(reply);
 		}
 	}
 
@@ -3921,7 +3920,7 @@ impl Daemon {
 				let Some(client) = self.clients.get_mut(&from) else {
 					return;
 				};
-				let refuse = |tx: &Sender<Bytes>, why: String| {
+				let refuse = |tx: &Outbox, why: String| {
 					let result = Err(OmpFailure::Refused(why));
 					send_omp(tx, id, &OmpReply::Posted { ticket, result });
 				};
@@ -4415,7 +4414,7 @@ impl Daemon {
 		} else {
 			u32::try_from(shown.len()).unwrap_or(u32::MAX)
 		};
-		let mut frames = vec![Reply::Welcome {
+		if !client.send(&Reply::Welcome {
 			ids,
 			layout,
 			panes: count,
@@ -4426,57 +4425,79 @@ impl Daemon {
 			plugins: catalog,
 			window: Some(client.window.clone()),
 			room: crate::limits::this_room(),
-		}];
+		}) {
+			return;
+		}
 		if pulls {
 			let panes = shown.iter().map(|&(pane, _)| pane).collect();
-			frames.push(Reply::Panes { epoch: self.epoch, panes });
+			if !client.send(&Reply::Panes { epoch: self.epoch, panes }) {
+				return;
+			}
 		} else if screens {
 			// An older network window waits for every screen before it
 			// connects: a large one goes bare first, whole after the rest.
 			let bare_first = kind == ClientKind::Remote && version < wire::LATE_SNAPSHOTS;
+			let snapshot = |pane, p: &Pane, bytes: Vec<u8>| Reply::Snapshot {
+				pane,
+				cols: p.term.screen().cols(),
+				rows: p.term.screen().rows(),
+				exited: p.exited,
+				keep_open: p.keep_open,
+				screen: Bytes::from(bytes),
+			};
 			let mut whole = Vec::new();
 			for &(pane, p) in &shown {
 				let screen = p.term.screen();
-				let snapshot = |bytes: Vec<u8>| Reply::Snapshot {
-					pane,
-					cols: screen.cols(),
-					rows: screen.rows(),
-					exited: p.exited,
-					keep_open: p.keep_open,
-					screen: Bytes::from(bytes),
-				};
 				let saved = screen.save();
-				if bare_first && saved.len() > BARE_OVER {
-					frames.push(snapshot(screen.save_bare()));
-					whole.push(snapshot(saved));
+				let bytes = if bare_first && saved.len() > BARE_OVER {
+					// Remember the pane, not a full screen per pane outside
+					// the connection's budget.
+					whole.push((pane, p));
+					screen.save_bare()
 				} else {
-					frames.push(snapshot(saved));
+					saved
+				};
+				if !client.send(&snapshot(pane, p, bytes)) {
+					return;
 				}
 			}
-			frames.extend(whole);
+			for (pane, p) in whole {
+				if !client.send(&snapshot(pane, p, p.term.screen().save())) {
+					return;
+				}
+			}
 			for &(pane, p) in &shown {
 				let screen = p.term.screen();
-				frames.push(Reply::History {
+				if !client.send(&Reply::History {
 					pane,
 					cols: screen.cols(),
 					bytes: Bytes::from(screen.save_history()),
 					top: 0,
 					more: false,
 					generation: 0,
-				});
+				}) {
+					return;
+				}
 			}
 			// After every history: the handshake reads only the snapshots.
 			for &(pane, p) in &shown {
-				frames.push(Reply::PasswordInput { pane, on: p.password_input() });
+				if !client.send(&Reply::PasswordInput { pane, on: p.password_input() }) {
+					return;
+				}
 			}
 			// After the mirrors' snapshots: what the key's tmux clients show.
-			frames.extend(tmux_views);
+			for view in tmux_views {
+				if !client.send(&view) {
+					return;
+				}
+			}
 		}
 		// After the handshake's snapshots: what the plugins' host halves show
 		// in the widget bar.
-		frames.extend(widgets);
-		for frame in frames.iter().filter_map(|frame| client.frame(frame)) {
-			let _ = client.tx.send(frame);
+		if let Some(widgets) = widgets
+			&& !client.send(&widgets)
+		{
+			return;
 		}
 		let shown: Vec<u64> = shown.into_iter().map(|(pane, _)| pane).collect();
 		// No list names the tray: a build from before it would not read
@@ -4629,36 +4650,39 @@ impl Daemon {
 			}
 		});
 		let replayed = replay.is_some();
-		let mut frames = replay.unwrap_or_default();
 		let screen = p.term.screen();
-		let (lines, generation) = if replayed {
+		let (lines, generation) = if let Some(frames) = replay {
+			for frame in frames {
+				if client.tx.send(frame).is_err() {
+					return;
+				}
+			}
 			(0, 0)
 		} else {
 			let screen_bytes = saved.unwrap_or_else(|| screen.save());
-			let mut fresh = vec![
-				Reply::Snapshot {
-					pane,
-					cols: screen.cols(),
-					rows: screen.rows(),
-					exited: p.exited,
-					keep_open: p.keep_open,
-					screen: Bytes::from(screen_bytes),
-				},
-				Reply::PasswordInput { pane, on: p.password_input() },
-			];
-			fresh.extend(view);
-			frames.extend(fresh.iter().filter_map(|reply| client.frame(reply)));
+			if !client.send(&Reply::Snapshot {
+				pane,
+				cols: screen.cols(),
+				rows: screen.rows(),
+				exited: p.exited,
+				keep_open: p.keep_open,
+				screen: Bytes::from(screen_bytes),
+			}) || !client.send(&Reply::PasswordInput { pane, on: p.password_input() }) {
+				return;
+			}
+			if let Some(view) = view
+				&& !client.send(&view)
+			{
+				return;
+			}
 			(scrollback_end(screen), numbering)
 		};
 		let synced = Reply::Synced { pane, seq: p.seq, lines, replayed, gone: false, generation };
-		frames.extend(client.frame(&synced));
-		tracing::debug!(id = from, pane, replayed, frames = frames.len(), "pane synced");
-		let Some(client) = self.clients.get_mut(&from) else {
-			return;
-		};
-		client.synced.insert(pane);
-		for frame in frames {
-			let _ = client.tx.send(frame);
+		if client.send(&synced)
+			&& let Some(client) = self.clients.get_mut(&from)
+		{
+			client.synced.insert(pane);
+			tracing::debug!(id = from, pane, replayed, "pane synced");
 		}
 	}
 
@@ -4758,9 +4782,7 @@ impl Daemon {
 				.filter(|(_, p)| p.window == client.window && (tmux || p.shadow.is_none()))
 				.map(|(&pane, _)| pane)
 				.collect();
-			if let Some(frame) = client.frame(&Reply::Panes { epoch: self.epoch, panes }) {
-				let _ = client.tx.send(frame);
-			}
+			client.send(&Reply::Panes { epoch: self.epoch, panes });
 		}
 	}
 
@@ -5361,14 +5383,7 @@ const DIR_BATCH: usize = 1024;
 
 /// The listing thread: `root`'s children or tree to `tx` as
 /// [`Reply::Dir`] batches, until done or `stop`.
-fn list(
-	id: u64,
-	root: &Path,
-	depth: Depth,
-	dirs_only: bool,
-	stop: &AtomicBool,
-	tx: &Sender<Bytes>,
-) {
+fn list(id: u64, root: &Path, depth: Depth, dirs_only: bool, stop: &AtomicBool, tx: &Outbox) {
 	let name = root.to_string_lossy().into_owned();
 	let send = |entries: Vec<browse::Entry>, done: bool, error: Option<String>| {
 		queue(tx, &Reply::Dir { id, root: name.clone(), entries, done, error })
@@ -5450,14 +5465,14 @@ fn epoch() -> u64 {
 	u64::from_le_bytes(bytes)
 }
 
-/// Queues `reply` on a client's writer; false once that writer is gone.
-fn queue(tx: &Sender<Bytes>, reply: &Reply) -> bool {
+/// Queues `reply` on a client's writer; false if it left or fell behind.
+fn queue(tx: &Outbox, reply: &Reply) -> bool {
 	framed(reply).is_none_or(|frame| tx.send(frame).is_ok())
 }
 
 /// Sends process session `id`'s reply (`super::procs::ProcsReply` JSON) on
 /// a client's frame queue.
-fn send_procs(tx: &Sender<Bytes>, id: u64, json: serde_json::Result<String>) {
+fn send_procs(tx: &Outbox, id: u64, json: serde_json::Result<String>) {
 	match json {
 		Ok(json) => {
 			queue(tx, &Reply::Procs { id, json });
@@ -5467,7 +5482,7 @@ fn send_procs(tx: &Sender<Bytes>, id: u64, json: serde_json::Result<String>) {
 }
 
 /// Sends profile session `id`'s `reply` on a client's frame queue.
-fn send_profile(tx: &Sender<Bytes>, id: u64, reply: &super::profile::ProfileReply) {
+fn send_profile(tx: &Outbox, id: u64, reply: &super::profile::ProfileReply) {
 	match serde_json::to_string(reply) {
 		Ok(json) => {
 			queue(tx, &Reply::Profile { id, json });
@@ -5478,7 +5493,7 @@ fn send_profile(tx: &Sender<Bytes>, id: u64, reply: &super::profile::ProfileRepl
 
 /// Sends omp session `id`'s `reply` on a client's frame queue (from the
 /// loop or a post's thread).
-fn send_omp(tx: &Sender<Bytes>, id: u64, reply: &super::omp::OmpReply) {
+fn send_omp(tx: &Outbox, id: u64, reply: &super::omp::OmpReply) {
 	match serde_json::to_string(reply) {
 		Ok(json) => {
 			queue(tx, &Reply::Omp { id, json });
@@ -5491,7 +5506,7 @@ fn send_omp(tx: &Sender<Bytes>, id: u64, reply: &super::omp::OmpReply) {
 /// [`Reply::Events`](stencil_carly::remote::Reply::Events) gets the next
 /// number and is kept in her backlog.
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
-fn carly_deliver(hosted: &mut Hosted, tx: &Sender<Bytes>, mut reply: stencil_carly::remote::Reply) {
+fn carly_deliver(hosted: &mut Hosted, tx: &Outbox, mut reply: stencil_carly::remote::Reply) {
 	let numbered = if let stencil_carly::remote::Reply::Events { seq, .. } = &mut reply {
 		hosted.seq += 1;
 		*seq = hosted.seq;
@@ -5517,7 +5532,7 @@ fn carly_deliver(hosted: &mut Hosted, tx: &Sender<Bytes>, mut reply: stencil_car
 /// still waiting on a window (replaying answered ones would run tools
 /// twice; the conversation shows again through her history).
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
-fn carly_catch_up(hosted: &mut Hosted, tx: &Sender<Bytes>, seen: Option<u64>) {
+fn carly_catch_up(hosted: &mut Hosted, tx: &Outbox, seen: Option<u64>) {
 	use stencil_carly::{Event, remote::Reply as CarlyReply};
 
 	let Some(seen) = seen else {
@@ -5564,7 +5579,7 @@ fn actor_dir(actor: &super::identity::Actor) -> String {
 /// Sends git session `id`'s `reply` on a client's frame queue (from the
 /// loop or a thread of its own).
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
-fn send_git(tx: &Sender<Bytes>, id: u64, reply: &super::git::GitReply) {
+fn send_git(tx: &Outbox, id: u64, reply: &super::git::GitReply) {
 	if let Some(json) = git_json(id, reply, GIT_REPLY_MAX) {
 		queue(tx, &Reply::Git { id, json });
 	}
@@ -5802,16 +5817,19 @@ mod tests {
 		assert_eq!(without_panes("not json", &[3]), "not json");
 	}
 
+	/// Frames still charged to one test connection until read or dropped.
+	pub(super) type Frames = crate::daemon::outbox::Inbox;
+
 	/// Connection `id` joining `daemon` without a transport; its frames
 	/// arrive on the receiver.
-	pub(super) fn join(daemon: &mut Daemon, id: u64) -> Receiver<Bytes> {
-		let (tx, rx) = flume::unbounded();
+	pub(super) fn join(daemon: &mut Daemon, id: u64) -> Frames {
+		let (tx, rx) = Budget::default().channel();
 		daemon.note(Note::Joined(id, tx, None));
 		rx
 	}
 
 	/// The replies waiting on `rx`.
-	pub(super) fn heard(rx: &Receiver<Bytes>) -> Vec<Reply> {
+	pub(super) fn heard(rx: &Frames) -> Vec<Reply> {
 		let mut replies = Vec::new();
 		while let Ok(frame) = rx.try_recv() {
 			let mut stream = frame.as_ref();
@@ -5820,6 +5838,90 @@ mod tests {
 			replies.push(Reply::decode(Bytes::from(payload)).expect("decodes"));
 		}
 		replies
+	}
+
+	#[tokio::test]
+	async fn a_stalled_window_disconnects_mid_frame_while_its_peer_keeps_receiving_output() {
+		use tokio::io::{AsyncReadExt as _, duplex};
+
+		tokio::time::timeout(Duration::from_secs(5), async {
+			let (wakeup, notes) = channel().expect("channel");
+			let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+			let (stream, mut stalled) = duplex(4);
+			let task =
+				tokio::spawn(connection(1, stream, None, Arc::clone(&daemon.notes), Budget::new(1024)));
+
+			// No panes yet: a window before the pull protocol gets just its
+			// welcome.
+			let version = wire::PULL_LEVEL - 1;
+			let hello = Request::Hello {
+				version,
+				identity: None,
+				kind: ClientKind::Window,
+				window: String::new(),
+				fresh: false,
+			};
+			wire::write_frame_async(&mut stalled, &hello.frame().expect("hello"))
+				.await
+				.expect("connected");
+			daemon.note(wakeup.rx.recv_async().await.expect("joined"));
+			daemon.note(wakeup.rx.recv_async().await.expect("hello"));
+			let welcome = wire::read_frame_async(&mut stalled).await.expect("welcome");
+			assert!(matches!(Reply::decode(welcome.into()), Ok(Reply::Welcome { .. })));
+			let healthy = hello_at(&mut daemon, 2, version);
+			heard(&healthy);
+			fed_pane(&mut daemon, 7, "");
+
+			// Individually each output fits. Reading only the prefix proves
+			// the first has left the queue but is still in the stalled write.
+			let first = Bytes::from_static(&[b'a'; 640]);
+			let second = Bytes::from_static(&[b'b'; 640]);
+			written(&mut daemon, 7, &first);
+			let len = stalled.read_u32_le().await.expect("frame in flight");
+			assert!(len >= 640);
+			written(&mut daemon, 7, &second);
+			task.await.expect("overflow ends both directions");
+			let gone = wakeup.rx.try_recv().expect("detach");
+			assert!(matches!(gone, Note::Gone(1)));
+			daemon.note(gone);
+			assert!(wakeup.rx.try_recv().is_err(), "only one detach");
+			let mut tail = Vec::new();
+			stalled.read_to_end(&mut tail).await.expect("closed");
+			assert!(tail.len() < len as usize, "closed without waiting for the reader");
+
+			let third = Bytes::from_static(b"still attached");
+			written(&mut daemon, 7, &third);
+			assert_eq!(outputs(&heard(&healthy)), [(1, first), (2, second), (3, third)]);
+		})
+		.await
+		.expect("a stalled write must not hold the connection open");
+	}
+
+	#[tokio::test]
+	async fn a_half_closed_connection_still_receives_its_final_reply() {
+		use tokio::io::{AsyncWriteExt as _, duplex};
+
+		tokio::time::timeout(Duration::from_secs(5), async {
+			let (wakeup, notes) = channel().expect("channel");
+			let (stream, mut window) = duplex(4);
+			let task = tokio::spawn(connection(1, stream, None, Arc::new(notes), Budget::default()));
+			let Note::Joined(1, tx, _) = wakeup.rx.recv_async().await.expect("connection") else {
+				panic!("expected join");
+			};
+			window.shutdown().await.expect("no more requests");
+			assert!(matches!(wakeup.rx.recv_async().await, Ok(Note::Gone(1))));
+			tx.send(Reply::Quit.frame().expect("quit"))
+				.expect("last reply");
+			drop(tx);
+			let frame = wire::read_frame_async(&mut window)
+				.await
+				.expect("still receiving");
+			assert_eq!(Reply::decode(frame.into()), Ok(Reply::Quit));
+			task.await.expect("drained");
+			assert!(wakeup.rx.try_recv().is_err(), "only one detach");
+		})
+		.await
+		.expect("the final reply must drain");
 	}
 
 	/// A stand-in for `omp auth-gateway stdio` answering by the request's
@@ -5859,7 +5961,7 @@ done
 	/// The omp answers on `rx` within `wait`: (session, ticket, result).
 	#[cfg(unix)]
 	fn omp_answers(
-		rx: &Receiver<Bytes>,
+		rx: &Frames,
 		count: usize,
 		wait: Duration,
 	) -> Vec<(u64, u64, Result<serde_json::Value, super::super::omp::OmpFailure>)> {
@@ -5964,7 +6066,7 @@ done
 
 	/// The hosted Carly replies waiting on `rx`.
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
-	fn carly_heard(rx: &Receiver<Bytes>) -> Vec<stencil_carly::remote::Reply> {
+	fn carly_heard(rx: &Frames) -> Vec<stencil_carly::remote::Reply> {
 		use super::super::omp::OmpReply;
 		heard(rx)
 			.into_iter()
@@ -6018,7 +6120,7 @@ done
 			let json = serde_json::to_string(request).unwrap();
 			daemon.note(Note::Request(from, Request::Omp { id, json }));
 		};
-		let fresh = |rx: &Receiver<Bytes>| {
+		let fresh = |rx: &Frames| {
 			carly_heard(rx).into_iter().find_map(|reply| match reply {
 				CarlyReply::Opened { fresh, .. } => Some(fresh),
 				_ => None,
@@ -6074,7 +6176,7 @@ done
 	}
 
 	/// Window `id` joined and welcomed; its frames arrive on the receiver.
-	pub(super) fn welcomed(daemon: &mut Daemon, id: u64) -> Receiver<Bytes> {
+	pub(super) fn welcomed(daemon: &mut Daemon, id: u64) -> Frames {
 		let rx = join(daemon, id);
 		daemon.note(Note::Request(id, Request::Hello {
 			version:  wire::VERSION,
@@ -6110,7 +6212,7 @@ done
 	}
 
 	/// The profile replies waiting on `rx`: (session, reply).
-	fn profile_replies(rx: &Receiver<Bytes>) -> Vec<(u64, super::super::profile::ProfileReply)> {
+	fn profile_replies(rx: &Frames) -> Vec<(u64, super::super::profile::ProfileReply)> {
 		heard(rx)
 			.into_iter()
 			.filter_map(|reply| match reply {
@@ -6127,7 +6229,7 @@ done
 	fn profile_until_done(
 		daemon: &mut Daemon,
 		wakeup: &Wakeup,
-		rx: &Receiver<Bytes>,
+		rx: &Frames,
 	) -> Vec<(u64, super::super::profile::ProfileReply)> {
 		use super::super::profile::ProfileReply;
 		let deadline = Instant::now() + Duration::from_secs(20);
@@ -7016,7 +7118,7 @@ done
 	}
 
 	/// A daemon with window 1 joined, its notes' receiver and its frames.
-	fn git_daemon() -> (Daemon, Wakeup, flume::Receiver<Bytes>) {
+	fn git_daemon() -> (Daemon, Wakeup, Frames) {
 		let (wakeup, notes) = channel().expect("channel");
 		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
 		let rx = join(&mut daemon, 1);
@@ -7042,7 +7144,7 @@ done
 	fn git_reply<T>(
 		daemon: &mut Daemon,
 		wakeup: &Wakeup,
-		rx: &flume::Receiver<Bytes>,
+		rx: &Frames,
 		mut pick: impl FnMut(u64, super::super::git::GitReply) -> Option<T>,
 	) -> T {
 		let deadline = Instant::now() + Duration::from_secs(20);
@@ -7380,7 +7482,7 @@ done
 	fn run_until(
 		daemon: &mut Daemon,
 		wakeup: &Wakeup,
-		rxs: &[&Receiver<Bytes>],
+		rxs: &[&Frames],
 		mut done: impl FnMut(&Daemon, &[Vec<Reply>]) -> bool,
 	) -> Vec<Vec<Reply>> {
 		let mut seen = vec![Vec::new(); rxs.len()];
@@ -7621,7 +7723,7 @@ done
 		// for it: it alone gets what the pane holds, nothing for the rest.
 		let unknown = "0".repeat(64);
 		daemon.note(Note::Request(1, Request::Blobs { pane, ids: vec![id, unknown] }));
-		let blobs_of = |rx: &Receiver<Bytes>| -> Vec<Reply> {
+		let blobs_of = |rx: &Frames| -> Vec<Reply> {
 			heard(rx)
 				.into_iter()
 				.filter(|r| matches!(r, Reply::Blob { .. }))
@@ -8232,7 +8334,7 @@ done
 
 	/// Window `id` of the first key saying hello at protocol level
 	/// `version`; its welcome waits on the receiver.
-	fn hello_at(daemon: &mut Daemon, id: u64, version: u32) -> Receiver<Bytes> {
+	fn hello_at(daemon: &mut Daemon, id: u64, version: u32) -> Frames {
 		let rx = join(daemon, id);
 		daemon.note(Note::Request(id, Request::Hello {
 			version,
@@ -8248,7 +8350,7 @@ done
 	/// `epoch`; what it hears.
 	fn synced(
 		daemon: &mut Daemon,
-		rx: &Receiver<Bytes>,
+		rx: &Frames,
 		id: u64,
 		pane: u64,
 		epoch: u64,
@@ -8659,7 +8761,7 @@ done
 	/// in numbering `generation`; what it hears.
 	fn paged(
 		daemon: &mut Daemon,
-		rx: &Receiver<Bytes>,
+		rx: &Frames,
 		id: u64,
 		pane: u64,
 		(before, generation): (u64, u64),
@@ -8807,7 +8909,7 @@ done
 	}
 
 	/// The attention summaries among the replies waiting on `rx`.
-	fn summaries(rx: &Receiver<Bytes>) -> Vec<wire::Summary> {
+	fn summaries(rx: &Frames) -> Vec<wire::Summary> {
 		heard(rx)
 			.into_iter()
 			.filter_map(|reply| match reply {
@@ -8819,7 +8921,7 @@ done
 
 	/// Window `id`, welcomed, follows the panes' attention; the summary it
 	/// hears at once, and when it asked.
-	fn follower(daemon: &mut Daemon, id: u64) -> (Receiver<Bytes>, wire::Summary, Instant) {
+	fn follower(daemon: &mut Daemon, id: u64) -> (Frames, wire::Summary, Instant) {
 		let rx = welcomed(daemon, id);
 		daemon.note(Note::Request(id, Request::Attention { on: true }));
 		let at = Instant::now();
@@ -8830,14 +8932,14 @@ done
 
 	/// What follower `rx` hears once the loop turns [`attention::SUMMARY_EVERY`]
 	/// after `at`, which moves there.
-	fn told(daemon: &mut Daemon, rx: &Receiver<Bytes>, at: &mut Instant) -> Vec<wire::Summary> {
+	fn told(daemon: &mut Daemon, rx: &Frames, at: &mut Instant) -> Vec<wire::Summary> {
 		*at += attention::SUMMARY_EVERY;
 		daemon.attention_due(*at);
 		summaries(rx)
 	}
 
 	/// The one summary follower `rx` hears of a change ([`told`]).
-	fn told_once(daemon: &mut Daemon, rx: &Receiver<Bytes>, at: &mut Instant) -> wire::Summary {
+	fn told_once(daemon: &mut Daemon, rx: &Frames, at: &mut Instant) -> wire::Summary {
 		let mut heard = told(daemon, rx, at);
 		assert_eq!(heard.len(), 1, "the changes of a stretch in one summary");
 		heard.remove(0)

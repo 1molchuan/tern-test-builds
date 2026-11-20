@@ -249,6 +249,11 @@
 //! connection asks; and no replay spans a renumbering. Older windows get
 //! the screens pushed as above.
 //!
+//! Each connection has a byte limit on queued replies, including writes in
+//! progress. The remote service shares its limit across that viewer's streams.
+//! A viewer over the limit is disconnected rather than skipping frames or
+//! blocking other viewers; its window reconnects and syncs as above.
+//!
 //! A pane's screen that meets an `image` node naming a blob it lacks reads
 //! it from the blob cache of the pane's machine, and then relays it like
 //! one the program sent. A window's mirror that still lacks one (sent while
@@ -650,6 +655,8 @@ pub mod notebook;
 pub mod omp;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod open;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod outbox;
 #[cfg(not(target_arch = "wasm32"))]
 mod process;
 pub mod procs;

@@ -81,7 +81,7 @@ use super::{
 	wire::{Error, Reply, Request},
 };
 pub use crate::files::hub::Access;
-use crate::pb;
+use crate::{daemon::outbox::Outbox, pb};
 
 /// How long after its last change a canvas is saved (as a note is).
 pub const AUTOSAVE: Duration = crate::files::hub::AUTOSAVE;
@@ -159,9 +159,9 @@ impl std::error::Error for FlushError {}
 
 /// How a hub reaches one window.
 #[derive(Clone)]
-pub enum Sink {
+pub(crate) enum Sink {
 	/// A daemon connection's writer queue: replies go as frames.
-	Frames(Sender<Bytes>),
+	Frames(Outbox),
 	/// An in-process window: replies go as values.
 	Values(Arc<dyn Fn(Reply) + Send + Sync>),
 }
@@ -173,8 +173,10 @@ impl Sink {
 		match self {
 			Self::Frames(tx) => {
 				for part in reply.split(piece) {
-					if let Some(frame) = frame(&part) {
-						let _ = tx.send(frame);
+					if let Some(frame) = frame(&part)
+						&& tx.send(frame).is_err()
+					{
+						break;
 					}
 				}
 			},
@@ -379,14 +381,14 @@ impl Hub {
 
 	/// An in-process window joins with `access`, its replies going to
 	/// `sink`: its connection id (apart from any daemon connection's).
-	pub fn attach(&self, access: Access, sink: Sink) -> u64 {
+	pub(crate) fn attach(&self, access: Access, sink: Sink) -> u64 {
 		let conn = self.next_conn.fetch_add(1, Ordering::Relaxed);
 		self.join(conn, access, sink);
 		conn
 	}
 
 	/// Connection `conn` joins with `access`; replies to it go to `sink`.
-	pub fn join(&self, conn: u64, access: Access, sink: Sink) {
+	pub(crate) fn join(&self, conn: u64, access: Access, sink: Sink) {
 		let _ = self.tx.send(Msg::Join(conn, access, sink));
 	}
 

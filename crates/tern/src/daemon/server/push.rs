@@ -823,7 +823,6 @@ mod tests {
 		path::Path,
 	};
 
-	use bytes::Bytes;
 	use flume::Receiver;
 	use parking_lot::Mutex;
 	use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
@@ -831,7 +830,7 @@ mod tests {
 	use super::{
 		super::{
 			Wakeup, channel,
-			tests::{fed_pane, heard, join, welcomed, written},
+			tests::{Frames, fed_pane, heard, join, welcomed, written},
 		},
 		*,
 	};
@@ -870,7 +869,7 @@ mod tests {
 	/// A phone: connection `conn` of `daemon` through the network service,
 	/// which verified it as `who`, welcomed; its frames arrive on the
 	/// receiver.
-	fn phone(daemon: &mut Daemon, conn: u64, who: &str) -> Receiver<Bytes> {
+	fn phone(daemon: &mut Daemon, conn: u64, who: &str) -> Frames {
 		let rx = join(daemon, conn);
 		let hop = Hop::new(who, Method::Tailscale, "phone", "desk", "alice");
 		daemon.note(Note::Request(conn, Request::Hello {
@@ -1028,7 +1027,7 @@ mod tests {
 	/// A daemon with pane 7 whose phone (connection 2, kept by its
 	/// receiver, its app away) handed it a grant at `url` that asks for its
 	/// live surface.
-	fn live(url: &str) -> (Wakeup, Daemon, PushGrant, Receiver<Bytes>) {
+	fn live(url: &str) -> (Wakeup, Daemon, PushGrant, Frames) {
 		let (wakeup, mut daemon) = daemon();
 		let phone = phone(&mut daemon, 2, "alice@github");
 		let given = PushGrant { activity: true, ..grant(url) };

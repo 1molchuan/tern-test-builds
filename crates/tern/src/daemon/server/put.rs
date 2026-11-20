@@ -13,9 +13,8 @@ use std::{
 };
 
 use bytes::Bytes;
-use flume::Sender;
 
-use super::{Daemon, Reply, expand_home};
+use super::{Daemon, Outbox, Reply, expand_home};
 use crate::daemon::wire;
 
 /// A [`Request::Put`]'s piece of its file.
@@ -33,7 +32,7 @@ pub(super) struct Chunk {
 /// One chunk for the writer thread.
 pub(super) struct PutJob {
 	/// The client's writer.
-	tx:     Sender<Bytes>,
+	tx:     Outbox,
 	/// The request to answer.
 	id:     u64,
 	/// The file, home expanded.
@@ -168,7 +167,7 @@ fn attachments(target: &Path) {
 }
 
 /// Sends `reply` to a client's writer.
-fn answer(tx: &Sender<Bytes>, reply: Reply) {
+fn answer(tx: &Outbox, reply: Reply) {
 	super::queue(tx, &reply);
 }
 

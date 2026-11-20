@@ -74,6 +74,7 @@ use tokio::net::UnixStream;
 use tokio::{
 	io::{AsyncRead, AsyncWrite},
 	sync::{Notify, Semaphore, mpsc, watch},
+	task::JoinSet,
 };
 
 #[cfg(windows)]
@@ -91,6 +92,7 @@ use super::{access::Pam, login};
 use crate::{
 	daemon::{
 		identity::{self, Hop, Identity, Method, sanitize},
+		outbox::{Budget, Inbox, Outbox, SendError},
 		transport::AsyncClientStream,
 		wire::{self, Reply, Request, Route},
 	},
@@ -2453,10 +2455,10 @@ fn login_helper(user: &str, from: &str, identity: &str, pam: Pam) -> io::Result<
 	}
 }
 
-/// A reply stream's [`writer`]: the frames for it, and its send priority.
+/// A reply stream's writer: the frames for it, and its send priority.
 struct Lane {
 	/// Frames to write, in order.
-	frames:   mpsc::UnboundedSender<Bytes>,
+	frames:   Outbox,
 	/// Its priority, which changes as its pane comes on screen or leaves it
 	/// ([`Lanes::show`]).
 	priority: watch::Sender<i32>,
@@ -2554,9 +2556,10 @@ async fn proxy(
 	let (from_daemon, to_daemon) = tokio::io::split(daemon);
 	let lanes = Mutex::new(Lanes::default());
 	let tally = Arc::new(Tally::default());
+	let writers = Writers::new(Budget::default(), codec, Arc::clone(&tally));
 	let outcome = tokio::select! {
 		result = upstream(recv, greeting, to_daemon, identity, &lanes) => result,
-		result = downstream(conn, send, from_daemon, &lanes, codec, &tally) => result,
+		result = downstream(conn, send, from_daemon, &lanes, writers) => result,
 		result = tunnel::accept(conn, forward) => result,
 	};
 	tracing::debug!(
@@ -2639,27 +2642,27 @@ fn stamp(
 	}
 }
 
-/// Daemon replies to the client's streams, in `codec`, their bytes counted
-/// in `tally`.
+/// Daemon replies to the client's streams. A full lane ends the connection
+/// rather than delivering a later frame after a missing one.
 #[tracing::instrument(level = "trace", skip_all, name = "remote_downstream")]
 async fn downstream(
 	conn: &Conn,
 	send: SendStream,
 	mut from_daemon: impl AsyncRead + Unpin,
 	lanes: &Mutex<Lanes>,
-	codec: Codec,
-	tally: &Arc<Tally>,
+	mut writers: Writers,
 ) -> io::Result<()> {
-	let control = writer(async move { Ok(send) }, codec, FRONT_PRIORITY, Arc::clone(tally));
+	let control = writers.spawn(async move { Ok(send) }, FRONT_PRIORITY);
 	loop {
-		let payload = Bytes::from(read_frame(&mut from_daemon, wire::MAX_FRAME).await?);
+		let payload = match read_frame(&mut from_daemon, wire::MAX_FRAME).await {
+			Ok(payload) => Bytes::from(payload),
+			Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => break,
+			Err(error) => return Err(error),
+		};
 		// A reply this build cannot read goes down control: the client
 		// decides what it is.
 		let Some(route) = Reply::decode(payload.clone()).ok().and_then(|r| r.route()) else {
-			control
-				.frames
-				.send(payload)
-				.map_err(|_| io::Error::other("the control stream closed"))?;
+			control.frames.send(payload).map_err(io::Error::other)?;
 			continue;
 		};
 		let mut lanes = lanes.lock();
@@ -2682,50 +2685,78 @@ async fn downstream(
 					.map_err(io::Error::other)?;
 				Ok(stream)
 			};
-			writer(open, codec, priority, Arc::clone(tally))
+			writers.spawn(open, priority)
 		});
-		// A stream the client stopped only loses that pane or screen.
-		let _ = lane.frames.send(payload);
+		match lane.frames.send(payload) {
+			// A stream the client stopped only loses its own replies.
+			Ok(()) | Err(SendError::Closed) => {},
+			Err(full @ SendError::Full) => return Err(io::Error::other(full)),
+		}
 	}
+
+	// The daemon can close immediately after a final reply. Finish the
+	// streams before proxy closes QUIC, but don't keep a dead session open
+	// indefinitely for a peer that stopped reading.
+	drop(control);
+	lanes.lock().open.clear();
+	let _ = tokio::time::timeout(Duration::from_secs(1), async {
+		while writers.jobs.join_next().await.is_some() {}
+	})
+	.await;
+	Ok(())
 }
 
-/// A task writing frames in `codec` to the stream `open` yields, at
-/// `priority` until the returned lane asks for another, fed by the lane's
-/// channel (so one slow stream never holds up the others); what it writes
-/// is counted in `tally`.
-fn writer(
-	open: impl Future<Output = io::Result<SendStream>> + Send + 'static,
-	codec: Codec,
-	priority: i32,
-	tally: Arc<Tally>,
-) -> Lane {
-	let (frames, mut rx) = mpsc::unbounded_channel::<Bytes>();
-	let (priority, mut asked) = watch::channel(priority);
-	tokio::spawn(tracing::Instrument::instrument(
-		async move {
-			let mut stream = match open.await {
-				Ok(stream) => stream,
-				Err(error) => {
-					tracing::debug!(kind = ?error.kind(), "cannot open remote reply stream");
-					return;
-				},
-			};
-			let written = match Compressor::new(codec) {
-				Ok(mut compressor) => {
-					write_lane(&mut stream, &mut rx, &mut asked, &mut compressor, &tally).await
-				},
-				Err(error) => Err(error),
-			};
-			match written {
-				Ok(()) => {
-					let _ = stream.finish();
-				},
-				Err(error) => tracing::debug!(kind = ?error.kind(), "remote reply writer ended"),
-			}
-		},
-		tracing::trace_span!("remote_writer"),
-	));
-	Lane { frames, priority }
+/// All the reply writers of one viewer, including control. Dropping this
+/// set aborts even writers still opening streams or draining closed lanes.
+struct Writers {
+	/// Shared by every lane, including the frame each is writing.
+	budget: Budget,
+	/// Writer tasks, scoped to this viewer.
+	jobs:   JoinSet<()>,
+	/// The negotiated codec, with a separate compressor for each stream.
+	codec:  Codec,
+	/// Bytes written by this connection.
+	tally:  Arc<Tally>,
+}
+
+impl Writers {
+	/// One attachment's writers; no other viewer spends this budget.
+	fn new(budget: Budget, codec: Codec, tally: Arc<Tally>) -> Self {
+		Self { budget, jobs: JoinSet::new(), codec, tally }
+	}
+
+	/// Starts a writer at `priority` for the stream `open` yields.
+	fn spawn(
+		&mut self,
+		open: impl Future<Output = io::Result<SendStream>> + Send + 'static,
+		priority: i32,
+	) -> Lane {
+		// Don't retain finished tasks as screen sessions come and go.
+		while self.jobs.try_join_next().is_some() {}
+		let (frames, rx) = self.budget.channel();
+		let (priority, mut asked) = watch::channel(priority);
+		let codec = self.codec;
+		let tally = Arc::clone(&self.tally);
+		self.jobs.spawn(tracing::Instrument::instrument(
+			async move {
+				let written: io::Result<()> = async {
+					let mut stream = open.await?;
+					let mut compressor = Compressor::new(codec)?;
+					write_lane(&mut stream, &rx, &mut asked, &mut compressor, &tally).await?;
+					stream.finish().map_err(io::Error::other)?;
+					// A QUIC connection close discards unacknowledged replies.
+					let _ = stream.stopped().await;
+					Ok(())
+				}
+				.await;
+				if let Err(error) = written {
+					tracing::debug!(kind = ?error.kind(), "remote reply writer ended");
+				}
+			},
+			tracing::trace_span!("remote_writer"),
+		));
+		Lane { frames, priority }
+	}
 }
 
 /// Writes the frames `rx` brings to `stream` until its lane closes, giving
@@ -2733,7 +2764,7 @@ fn writer(
 /// too).
 async fn write_lane(
 	stream: &mut SendStream,
-	rx: &mut mpsc::UnboundedReceiver<Bytes>,
+	rx: &Inbox,
 	asked: &mut watch::Receiver<i32>,
 	compressor: &mut Compressor,
 	tally: &Tally,
@@ -2745,12 +2776,13 @@ async fn write_lane(
 			Ok(()) = asked.changed() => {
 				let _ = stream.set_priority(*asked.borrow_and_update());
 			},
-			frame = rx.recv() => {
-				let Some(frame) = frame else {
+			frame = rx.recv_async() => {
+				let Ok(frame) = frame else {
 					return Ok(());
 				};
-				let payload = frame.len() + 4;
-				let mut wire = compressor.frame(frame)?;
+				let payload = frame.bytes.len() + 4;
+				// Move the bytes, not the charge: it lives through the last chunk's write.
+				let mut wire = compressor.frame(frame.bytes)?;
 				tally.add(wire.bytes() as u64, payload as u64);
 				let mut chunks = wire.chunks();
 				while !chunks.is_empty() {
@@ -3036,7 +3068,7 @@ mod tests {
 		let mut asked = Vec::new();
 		for route in [Route::Pane(1), Route::Pane(2), Route::History(1), Route::Screen(9)] {
 			let (priority, rx) = watch::channel(lanes.priority(route));
-			let (frames, _) = mpsc::unbounded_channel();
+			let (frames, _) = Budget::default().channel();
 			lanes.open.insert(route, Lane { frames, priority });
 			asked.push(rx);
 		}
@@ -3055,6 +3087,109 @@ mod tests {
 		assert_eq!(lanes.priority(Route::History(3)), HISTORY_PRIORITY, "scrollback stays last");
 		lanes.show(&[]);
 		assert_eq!(now(&asked), [PANE_PRIORITY, PANE_PRIORITY, HISTORY_PRIORITY, FRONT_PRIORITY]);
+	}
+
+	/// The same two frames fit separately, but not together. Either send
+	/// path must end the attachment if the other spent its headroom first.
+	#[tokio::test(flavor = "current_thread")]
+	async fn control_and_pane_backlogs_share_one_remote_attachment_limit() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let host = NodeKey::load_or_create(dir.path(), KeyFiles::TERN).expect("host key");
+		let bind = SocketAddr::from(([127, 0, 0, 1], 0));
+		let config = tls::server_config(&host, &profile::tls(IDLE, true)).expect("config");
+		let endpoint = Endpoint::server(config, bind).expect("bind");
+		let client = Endpoint::client(bind).expect("client");
+		let accept = async {
+			Conn::from(
+				endpoint
+					.accept()
+					.await
+					.expect("connection")
+					.await
+					.expect("handshake"),
+			)
+		};
+		let (conn, peer) = tokio::join!(
+			accept,
+			dial(&client, host.fingerprint(), endpoint.local_addr().expect("addr")),
+		);
+		let stream = || async {
+			let (mut request, recv) = peer.open_bi().await.expect("control");
+			request.write_all(b"!").await.expect("opens the stream");
+			let (send, _request) = conn.accept_bi().await.expect("control");
+			(send, recv)
+		};
+		let pane = Reply::Output { pane: 7, bytes: Bytes::from(vec![7; 320]), seq: 0 }.encode();
+		let control = Reply::Error { id: 3, error: "x".repeat(320) }.encode();
+		let writers = || Writers::new(Budget::new(512), Codec::None, Arc::default());
+
+		// A daemon that closes right behind its last reply still gets it
+		// through the writer and onto the peer's control stream.
+		let mut daemon = Vec::new();
+		write_frame(&mut daemon, &control).await.expect("frame");
+		let (send, mut recv) = stream().await;
+		let lanes = Mutex::default();
+		let (ended, heard) = tokio::join!(
+			downstream(&conn, send, &daemon[..], &lanes, writers()),
+			read_frame(&mut recv, wire::MAX_FRAME),
+		);
+		ended.expect("orderly EOF");
+		assert_eq!(heard.expect("final reply"), control);
+
+		// Reading these frames from a slice doesn't yield to the writer:
+		// they are pending together, independent of the machine's link.
+		for (first, second) in [(&pane, &control), (&control, &pane)] {
+			daemon.clear();
+			write_frame(&mut daemon, first).await.expect("first");
+			write_frame(&mut daemon, second).await.expect("second");
+			let (send, _recv) = stream().await;
+			let ended = downstream(&conn, send, &daemon[..], &Mutex::default(), writers())
+				.await
+				.expect_err("the attachment must end rather than skip a frame");
+			assert!(matches!(
+				ended
+					.get_ref()
+					.and_then(|cause| cause.downcast_ref::<SendError>()),
+				Some(SendError::Full)
+			));
+		}
+	}
+
+	#[tokio::test(flavor = "current_thread")]
+	async fn a_stopped_reply_lane_releases_its_backlog_for_other_streams() {
+		let mut writers = Writers::new(Budget::new(512), Codec::None, Arc::default());
+		let stopped = async { Err(io::ErrorKind::BrokenPipe.into()) };
+		let lane = writers.spawn(stopped, PANE_PRIORITY);
+		let frame = Bytes::from(vec![0; 400]);
+		lane.frames.send(frame.clone()).expect("queued before stop");
+		writers
+			.jobs
+			.join_next()
+			.await
+			.expect("writer")
+			.expect("stopped");
+
+		let (opening, canceled) = tokio::sync::oneshot::channel::<()>();
+		let other = writers.spawn(
+			async move {
+				let _opening = opening;
+				std::future::pending().await
+			},
+			FRONT_PRIORITY,
+		);
+		other
+			.frames
+			.send(frame.clone())
+			.expect("the other stream still fits");
+		assert!(matches!(lane.frames.send(frame.clone()), Err(SendError::Closed)));
+		assert!(matches!(other.frames.send(frame), Err(SendError::Full)));
+		drop(writers);
+		assert!(
+			tokio::time::timeout(Duration::from_secs(1), canceled)
+				.await
+				.expect("the attachment does not leave stream opens behind")
+				.is_err()
+		);
 	}
 
 	#[test]

@@ -20,7 +20,10 @@ use super::{
 	hub::{Access, FlushError, Hub, Sink, Tuning},
 	wire::{Assembler, Error, Reply, Request},
 };
-use crate::{daemon::wire::Reply as DaemonReply, session::hosts::LOCAL};
+use crate::{
+	daemon::{outbox::Budget, wire::Reply as DaemonReply},
+	session::hosts::LOCAL,
+};
 
 /// How long a test waits for the hub.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -668,13 +671,13 @@ fn a_snapshot_too_large_for_a_frame_comes_in_pieces() {
 		w.edit(Change { ops: vec![Op::PutAsset(pic.clone()), Op::Put(image(&mut ids, pic.id))] });
 	w.until(|w| w.acked(n));
 	// A daemon connection opens it.
-	let (tx, frames) = flume::unbounded();
+	let (tx, frames) = Budget::default().channel();
 	hub.join(1, Access::Edit, Sink::Frames(tx));
 	hub.request(1, Request::Open { id: 7, canvas: name.clone(), client: 2 });
 	let mut assembler = Assembler::default();
 	let mut pieces = 0;
 	let reply = loop {
-		let frame = frames.recv_timeout(PATIENCE).expect("a frame");
+		let frame = frames.recv_timeout(PATIENCE).expect("a frame").bytes;
 		assert!(frame.len() <= 256 + 128, "a frame of {} bytes", frame.len());
 		let Ok(DaemonReply::Canvas(reply)) = DaemonReply::decode(frame.slice(4..)) else {
 			panic!("a canvas reply");

@@ -134,7 +134,7 @@ use super::{
 		SaveFailure, note_id,
 	},
 };
-use crate::pb;
+use crate::{daemon::outbox::Outbox, pb};
 
 /// How long a clean buffer nobody shows is kept for a window reconnecting.
 pub const LINGER: Duration = Duration::from_secs(120);
@@ -184,9 +184,9 @@ const IN_PROCESS: u64 = 1 << 62;
 
 /// How a hub reaches one window.
 #[derive(Clone)]
-pub enum Sink {
+pub(crate) enum Sink {
 	/// A daemon connection's writer queue: replies go as frames.
-	Frames(Sender<Bytes>),
+	Frames(Outbox),
 	/// An in-process window: replies go as values.
 	Values(Arc<dyn Fn(Reply) + Send + Sync>),
 }
@@ -497,14 +497,14 @@ impl Hub {
 
 	/// An in-process window joins with `access`, its replies going to
 	/// `sink`: its connection id (apart from any daemon connection's).
-	pub fn attach(&self, access: Access, sink: Sink) -> u64 {
+	pub(crate) fn attach(&self, access: Access, sink: Sink) -> u64 {
 		let conn = self.next_conn.fetch_add(1, Ordering::Relaxed);
 		self.join(conn, access, sink);
 		conn
 	}
 
 	/// Connection `conn` joins with `access`; replies to it go to `sink`.
-	pub fn join(&self, conn: u64, access: Access, sink: Sink) {
+	pub(crate) fn join(&self, conn: u64, access: Access, sink: Sink) {
 		let _ = self.tx.send(Msg::Join(conn, access, sink));
 	}
 

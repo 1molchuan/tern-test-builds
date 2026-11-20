@@ -23,8 +23,8 @@ use std::{
 	time::{Duration, Instant},
 };
 
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 use bytes::Bytes;
-use flume::Sender;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use parking_lot::Mutex;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -34,7 +34,7 @@ use stencil_notebook::{
 	store,
 };
 
-use super::{Daemon, queue};
+use super::{Daemon, Outbox, queue};
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use super::{Note, park};
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -318,7 +318,7 @@ fn stop(kernels: Vec<Hosted>) {
 }
 
 /// Sends notebook session `id` `reply`.
-fn send_notebook(tx: &Sender<Bytes>, id: u64, reply: &NotebookReply) {
+fn send_notebook(tx: &Outbox, id: u64, reply: &NotebookReply) {
 	match serde_json::to_string(reply) {
 		Ok(json) => {
 			queue(tx, &Reply::Notebook { id, json });
@@ -582,8 +582,7 @@ impl Daemon {
 			send_notebook(&tx, id, &NotebookReply::Failed(why));
 			return;
 		}
-		let lost =
-			|tx: &Sender<Bytes>| send_notebook(tx, id, &NotebookReply::Attached { running: None });
+		let lost = |tx: &Outbox| send_notebook(tx, id, &NotebookReply::Attached { running: None });
 		let Some((mut hosted, backlog)) = self.kernels.parked.adopt(&key) else {
 			lost(&tx);
 			return;
@@ -821,7 +820,6 @@ mod tests {
 	};
 
 	use bytes::Bytes;
-	use flume::Receiver;
 	use stencil_notebook::{
 		Output, Stream,
 		kernel::{Event, Execute, FigureFormat, Request as KernelRequest},
@@ -831,7 +829,10 @@ mod tests {
 	use crate::daemon::{
 		identity::{Hop, Identity, Method},
 		notebook::{NotebookReply, NotebookRequest, Running},
-		server::{Daemon, Note, Store, Wakeup, channel},
+		server::{
+			Daemon, Note, Store, Wakeup, channel,
+			tests::{Frames, join},
+		},
 		wire::{self, ClientKind, Reply, Request},
 	};
 
@@ -859,9 +860,8 @@ mod tests {
 
 	/// Window `id` joined as `identity` with window key `window`; its frames
 	/// arrive on the receiver.
-	fn window(daemon: &mut Daemon, id: u64, identity: Option<Identity>) -> Receiver<Bytes> {
-		let (tx, rx) = flume::unbounded();
-		daemon.note(Note::Joined(id, tx, None));
+	fn window(daemon: &mut Daemon, id: u64, identity: Option<Identity>) -> Frames {
+		let rx = join(daemon, id);
 		daemon.note(Note::Request(id, Request::Hello {
 			version:  wire::VERSION,
 			identity: None,
@@ -888,7 +888,7 @@ mod tests {
 	}
 
 	/// The notebook replies waiting on `rx`.
-	fn replies(rx: &Receiver<Bytes>) -> Vec<NotebookReply> {
+	fn replies(rx: &Frames) -> Vec<NotebookReply> {
 		let mut out = Vec::new();
 		while let Ok(frame) = rx.try_recv() {
 			let mut stream = frame.as_ref();
@@ -905,7 +905,7 @@ mod tests {
 	fn until(
 		wakeup: &Wakeup,
 		daemon: &mut Daemon,
-		rx: &Receiver<Bytes>,
+		rx: &Frames,
 		log: &mut Vec<NotebookReply>,
 		done: impl Fn(&[NotebookReply]) -> bool,
 	) {
@@ -963,7 +963,7 @@ mod tests {
 		wakeup: &Wakeup,
 		daemon: &mut Daemon,
 		from: u64,
-		rx: &Receiver<Bytes>,
+		rx: &Frames,
 		nonce: u128,
 		python: &Path,
 	) {

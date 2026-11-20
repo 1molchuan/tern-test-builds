@@ -476,12 +476,13 @@ impl Exe {
 mod tests {
 	use std::path::Path;
 
+	#[cfg(unix)]
 	use bytes::Bytes;
 
 	use super::{
 		super::{
 			Note, Store, Wakeup, channel,
-			tests::{fed_pane, heard, join, written},
+			tests::{Frames, fed_pane, heard, join, written},
 		},
 		*,
 	};
@@ -530,7 +531,7 @@ mod tests {
 		kind: ClientKind,
 		identity: Option<Identity>,
 		relaunches: bool,
-	) -> flume::Receiver<Bytes> {
+	) -> Frames {
 		let rx = join(daemon, conn);
 		let hello = Request::Hello {
 			version: wire::VERSION,
@@ -685,7 +686,7 @@ mod tests {
 	/// Connection `conn` of `daemon` says hello as a window of this machine
 	/// at protocol level `version`; what it then hears arrives on the
 	/// receiver.
-	fn window_at(daemon: &mut Daemon, conn: u64, version: u32) -> flume::Receiver<Bytes> {
+	fn window_at(daemon: &mut Daemon, conn: u64, version: u32) -> Frames {
 		let rx = join(daemon, conn);
 		let hello = Request::Hello {
 			version,

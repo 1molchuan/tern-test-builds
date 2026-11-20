@@ -30,7 +30,6 @@ use std::{
 };
 
 use bytes::Bytes;
-use flume::Sender;
 use stencil_db::sqlite::{
 	Db,
 	conn::{Entry, Target},
@@ -38,7 +37,7 @@ use stencil_db::sqlite::{
 };
 
 use self::stage::Staging;
-use super::{Daemon, Note, park, queue};
+use super::{Daemon, Note, Outbox, park, queue};
 use crate::daemon::{
 	identity::Actor,
 	sqlite::{SqliteReply, SqliteRequest},
@@ -324,7 +323,7 @@ impl Feed {
 
 	/// Keeps numbered event `(seq, json)` for a resume and sends it to the
 	/// holding session on `tx`.
-	fn emit(&mut self, tx: Option<&Sender<Bytes>>, (seq, json): (u64, String)) {
+	fn emit(&mut self, tx: Option<&Outbox>, (seq, json): (u64, String)) {
 		self.backlog.push(seq, Bytes::from(json.clone()));
 		if let Some(tx) = tx {
 			queue(tx, &Reply::Sqlite { id: self.owner.1, json });
@@ -334,7 +333,7 @@ impl Feed {
 	/// Sends the exported files' chunks the window's credit allows to the
 	/// holding session on `tx` (none: its window is gone, and so are the
 	/// files), then the held events whose files all went.
-	fn stream(&mut self, tx: Option<&Sender<Bytes>>) {
+	fn stream(&mut self, tx: Option<&Outbox>) {
 		match tx {
 			Some(tx) => {
 				for chunk in self.staging.chunks() {
@@ -503,7 +502,7 @@ impl Feeds {
 }
 
 /// Sends SQLite session `id` `reply`.
-fn send_sqlite(tx: &Sender<Bytes>, id: u64, reply: &SqliteReply) {
+fn send_sqlite(tx: &Outbox, id: u64, reply: &SqliteReply) {
 	match serde_json::to_string(reply) {
 		Ok(json) => {
 			queue(tx, &Reply::Sqlite { id, json });
@@ -797,7 +796,6 @@ mod tests {
 	};
 
 	use bytes::Bytes;
-	use flume::Receiver;
 	use stencil_db::sqlite::{
 		Db, Value,
 		conn::{OpenOptions, Source, Target},
@@ -808,7 +806,10 @@ mod tests {
 	use super::{MAX_SQLITES, PARK_GRACE, TOO_MANY};
 	use crate::daemon::{
 		identity::{Hop, Identity, Method},
-		server::{Daemon, Note, Store, Wakeup, channel},
+		server::{
+			Daemon, Note, Store, Wakeup, channel,
+			tests::{Frames, join},
+		},
 		sqlite::{SqliteReply, SqliteRequest},
 		wire::{self, ClientKind, Reply, Request},
 	};
@@ -824,9 +825,8 @@ mod tests {
 
 	/// Window `id` joined as `identity` with window key `w`; its frames
 	/// arrive on the receiver.
-	fn window(daemon: &mut Daemon, id: u64, identity: Option<Identity>) -> Receiver<Bytes> {
-		let (tx, rx) = flume::unbounded();
-		daemon.note(Note::Joined(id, tx, None));
+	fn window(daemon: &mut Daemon, id: u64, identity: Option<Identity>) -> Frames {
+		let rx = join(daemon, id);
 		daemon.note(Note::Request(id, Request::Hello {
 			version:  wire::VERSION,
 			identity: None,
@@ -853,7 +853,7 @@ mod tests {
 	}
 
 	/// The SQLite replies waiting on `rx`.
-	fn replies(rx: &Receiver<Bytes>) -> Vec<SqliteReply> {
+	fn replies(rx: &Frames) -> Vec<SqliteReply> {
 		let mut out = Vec::new();
 		while let Ok(frame) = rx.try_recv() {
 			let mut stream = frame.as_ref();
@@ -870,7 +870,7 @@ mod tests {
 	fn until(
 		wakeup: &Wakeup,
 		daemon: &mut Daemon,
-		rx: &Receiver<Bytes>,
+		rx: &Frames,
 		log: &mut Vec<SqliteReply>,
 		done: impl Fn(&[SqliteReply]) -> bool,
 	) {
@@ -915,7 +915,7 @@ mod tests {
 	impl Rig<'_> {
 		/// Runs `op` under `ticket` on client `from`'s session 1 (frames on
 		/// `rx`): its reply and that event's number.
-		fn run(&mut self, from: u64, rx: &Receiver<Bytes>, ticket: Ticket, op: Op) -> (OpReply, u64) {
+		fn run(&mut self, from: u64, rx: &Frames, ticket: Ticket, op: Op) -> (OpReply, u64) {
 			send(self.daemon, from, 1, &SqliteRequest::Op { ticket, op: Box::new(op) });
 			let mut log = Vec::new();
 			until(self.wakeup, self.daemon, rx, &mut log, |log| done(log, ticket).is_some());
@@ -926,14 +926,7 @@ mod tests {
 
 		/// Opens `target` with `caps` on client `from`'s session 1 (block 7,
 		/// nonce `nonce`, ticket 1) and waits for it.
-		fn open(
-			&mut self,
-			from: u64,
-			rx: &Receiver<Bytes>,
-			target: Target,
-			caps: PageCaps,
-			nonce: u128,
-		) {
+		fn open(&mut self, from: u64, rx: &Frames, target: Target, caps: PageCaps, nonce: u128) {
 			send(self.daemon, from, 1, &SqliteRequest::Open {
 				ticket: 1,
 				op: Box::new(open_op(target)),
@@ -1257,12 +1250,7 @@ mod tests {
 
 	/// Uploads `bytes` as upload `upload` of client 1's session 1 in
 	/// [`crate::daemon::sqlite::TRANSFER_CHUNK`]s: what the daemon answered.
-	fn upload(
-		daemon: &mut Daemon,
-		rx: &Receiver<Bytes>,
-		upload: u64,
-		bytes: &[u8],
-	) -> Vec<SqliteReply> {
+	fn upload(daemon: &mut Daemon, rx: &Frames, upload: u64, bytes: &[u8]) -> Vec<SqliteReply> {
 		use stencil_encoding::base64::{Engine as _, STANDARD};
 		let chunks: Vec<&[u8]> = bytes
 			.chunks(crate::daemon::sqlite::TRANSFER_CHUNK)

@@ -1,0 +1,226 @@
+//! Outgoing replies share a byte budget per viewer, across its writers and
+//! through the last socket write. An overrun ends the connection: dropping a
+//! frame and continuing would leave the viewer's mirror out of sequence.
+
+use std::{
+	ops::Deref,
+	sync::{Arc, Weak},
+};
+
+use bytes::Bytes;
+use flume::{Receiver, Sender};
+use parking_lot::Mutex;
+use tokio::sync::Notify;
+
+use super::wire::MAX_FRAME;
+
+/// Ordinary output, separate from the allowance for large snapshots and
+/// images so their following sync/control replies still have room.
+const BACKLOG: usize = 16 << 20;
+/// Even a tiny frame occupies a channel entry and owns a buffer handle.
+const MIN_CHARGE: usize = 256;
+
+#[derive(Debug, Default)]
+struct Usage {
+	bytes: usize,
+	large: usize,
+	full:  bool,
+}
+
+#[derive(Debug)]
+struct Account {
+	limit: usize,
+	bulk:  usize,
+	usage: Mutex<Usage>,
+	wake:  Notify,
+}
+
+/// The capacity shared by all outgoing lanes of one connection.
+#[derive(Debug)]
+pub(crate) struct Budget(Arc<Account>);
+
+impl Default for Budget {
+	fn default() -> Self {
+		Self::new(BACKLOG)
+	}
+}
+
+impl Budget {
+	/// Large replies (including pieces of one snapshot) can together occupy
+	/// one maximum-sized wire frame, in addition to `bytes` of ordinary output.
+	pub(super) fn new(bytes: usize) -> Self {
+		Self::with_limits(bytes, MAX_FRAME + size_of::<u32>())
+	}
+
+	fn with_limits(limit: usize, bulk: usize) -> Self {
+		Self(Arc::new(Account { limit, bulk, usage: Mutex::default(), wake: Notify::new() }))
+	}
+
+	/// An ordered lane charged to this viewer, not a new budget.
+	pub(crate) fn channel(&self) -> (Outbox, Inbox) {
+		let (tx, rx) = flume::unbounded();
+		let lane = Arc::new(Lane { account: Arc::clone(&self.0), tx: Mutex::new(Some(tx)) });
+		let inbox = Inbox { rx, lane: Arc::downgrade(&lane) };
+		(Outbox(lane), inbox)
+	}
+
+	/// Wakes the connection supervisor on overrun, including one before it
+	/// waited.
+	pub(super) async fn overflowed(&self) {
+		let wake = self.0.wake.notified();
+		tokio::pin!(wake);
+		wake.as_mut().enable();
+		if !self.0.usage.lock().full {
+			wake.await;
+		}
+	}
+}
+
+/// The receiver holds the lane weakly: the last producer going away must
+/// finish the writer after it drains its final replies.
+#[derive(Debug)]
+struct Lane {
+	account: Arc<Account>,
+	tx:      Mutex<Option<Sender<Frame>>>,
+}
+
+/// A producer of ordered replies for one viewer.
+#[derive(Clone, Debug)]
+pub(crate) struct Outbox(Arc<Lane>);
+
+/// Why a reply cannot be delivered on this lane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum SendError {
+	/// The viewer must reconnect and resynchronize.
+	#[error("client output backlog exceeded")]
+	Full,
+	/// The writer for this lane has stopped.
+	#[error("client output stream closed")]
+	Closed,
+}
+
+impl Outbox {
+	/// Enqueues a frame without waiting for a socket or for capacity.
+	pub(crate) fn send(&self, bytes: Bytes) -> Result<(), SendError> {
+		let tx = self.0.tx.lock();
+		let tx = tx.as_ref().ok_or(SendError::Closed)?;
+		let account = &self.0.account;
+		let size = bytes.len().max(MIN_CHARGE);
+		{
+			let mut usage = account.usage.lock();
+			if usage.full {
+				return Err(SendError::Full);
+			}
+			let (held, limit) = if size > account.limit {
+				(&mut usage.large, account.bulk)
+			} else {
+				(&mut usage.bytes, account.limit)
+			};
+			if size > limit - *held {
+				usage.full = true;
+				drop(usage);
+				account.wake.notify_waiters();
+				return Err(SendError::Full);
+			}
+			*held += size;
+		}
+		let charge = Charge { account: Arc::clone(account), size };
+		tx.send(Frame { bytes, _charge: charge })
+			.map_err(|_| SendError::Closed)
+	}
+}
+
+/// A frame and its reservation, kept together until written or discarded.
+#[derive(Debug)]
+pub(crate) struct Frame {
+	/// The original encoded bytes; a compressor may take them without copying.
+	pub(crate) bytes: Bytes,
+	_charge:          Charge,
+}
+
+impl AsRef<[u8]> for Frame {
+	fn as_ref(&self) -> &[u8] {
+		&self.bytes
+	}
+}
+
+#[derive(Debug)]
+struct Charge {
+	account: Arc<Account>,
+	size:    usize,
+}
+
+impl Drop for Charge {
+	fn drop(&mut self) {
+		let mut usage = self.account.usage.lock();
+		if self.size > self.account.limit {
+			usage.large -= self.size;
+		} else {
+			usage.bytes -= self.size;
+		}
+	}
+}
+
+/// The sole writer of a lane. Retiring it releases queued bytes even if a
+/// file worker or a remote stream map still holds a producer.
+#[derive(Debug)]
+pub(crate) struct Inbox {
+	rx:   Receiver<Frame>,
+	lane: Weak<Lane>,
+}
+
+impl Deref for Inbox {
+	type Target = Receiver<Frame>;
+
+	fn deref(&self) -> &Self::Target {
+		&self.rx
+	}
+}
+
+impl Drop for Inbox {
+	fn drop(&mut self) {
+		if let Some(lane) = self.lane.upgrade() {
+			lane.tx.lock().take();
+		}
+		// The receiver now owns the last reference to the channel, so dropping
+		// it (and thus its queued Frames) returns their capacity to other lanes.
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[tokio::test]
+	async fn in_flight_and_queued_replies_share_one_limit_across_lanes() {
+		let budget = Budget::new(1024);
+		let (pane, reader) = budget.channel();
+		let (control, _control) = budget.channel();
+		pane.send(Bytes::from(vec![0; 768])).unwrap();
+		let writing = reader.try_recv().unwrap();
+		control.send(Bytes::from_static(b"ack")).unwrap();
+		assert_eq!(pane.send(Bytes::from_static(b"next")), Err(SendError::Full));
+		budget.overflowed().await;
+		drop(writing);
+		assert_eq!(control.send(Bytes::new()), Err(SendError::Full));
+	}
+
+	#[test]
+	fn retiring_a_lane_releases_its_snapshot_without_closing_its_viewer() {
+		let budget = Budget::with_limits(512, 2048);
+		let (pane, reader) = budget.channel();
+		let (control, replies) = budget.channel();
+		let piece = Bytes::from(vec![0; 1024]);
+		control.send(Bytes::from_static(b"welcome")).unwrap();
+		pane.send(piece.clone()).unwrap();
+		pane.send(piece.clone()).unwrap();
+		control.send(Bytes::from_static(b"synced")).unwrap();
+		drop(reader);
+		assert_eq!(pane.send(piece.clone()), Err(SendError::Closed));
+		control.send(piece.clone()).unwrap();
+		control.send(piece.clone()).unwrap();
+		assert_eq!(replies.try_recv().unwrap().as_ref(), b"welcome");
+		assert_eq!(replies.try_recv().unwrap().as_ref(), b"synced");
+		assert_eq!(control.send(piece), Err(SendError::Full));
+	}
+}
