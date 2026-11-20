@@ -201,7 +201,8 @@ pub(in crate::view::git) fn tree_view(app: &Tern, id: u64) -> Option<&View> {
 }
 
 /// Rebuilds block `id`'s header and body for `frame`; `moved` (a new
-/// subject) scrolls to the top and animates the body in.
+/// subject) scrolls to the top and animates the body in, else the body
+/// stays where it was scrolled.
 fn rebuild(app: &mut Tern, id: u64, frame: Option<&Frame>, moved: bool) {
 	let _span = tracing::trace_span!("git_inspector_rebuild", id).entered();
 	let Some(region) = git::view(app, id).map(|v| v.regions.inspector) else {
@@ -229,15 +230,17 @@ fn rebuild(app: &mut Tern, id: u64, frame: Option<&Frame>, moved: bool) {
 		app.ui.remove(pill);
 	}
 	let phone = crate::view::phone::on(app);
+	let [left, top] = if moved {
+		[0.0; 2]
+	} else {
+		app.ui.node(scroll).scroll
+	};
 	app.ui.toggle_class(sheet, "gp-ki", phone);
 	app.ui.clear_children(head);
 	app.ui.clear_children(scroll);
 	app.ui.toggle_class(scroll, "enter", moved);
 	app.ui
 		.toggle_class(sheet, "ki-wip", matches!(frame, Some(Frame::Tree(_))));
-	if moved {
-		app.ui.scroll_to(scroll, 0.0, 0.0, ScrollBehavior::Instant);
-	}
 	match frame {
 		None => {},
 		Some(Frame::Commit(c)) if phone => detail::mount_phone(app, id, c),
@@ -254,6 +257,9 @@ fn rebuild(app: &mut Tern, id: u64, frame: Option<&Frame>, moved: bool) {
 			changes::mount_view(app, Sheet::Block(id), acts, &t.root, &t.view);
 		},
 	}
+	// Mounting lays out the half-built body (a list measures its zoom),
+	// clamping its offset.
+	app.ui.scroll_to(scroll, left, top, ScrollBehavior::Instant);
 	// Focus was on a part that is gone: the same control of the same
 	// subject's new frame takes it, else the new frame's files, else
 	// (nothing selected) the graph.

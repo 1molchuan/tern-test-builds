@@ -351,7 +351,8 @@ pub fn keep(ui: &mut Ui<Tern>, region: NodeId) -> Option<Kept> {
 
 /// Puts focus back on the rebuilt `region`'s control `kept` was (the one
 /// with its name, else the one at its place), so a control that rebuilds
-/// its own row keeps the keyboard.
+/// its own row keeps the keyboard. The view stays put: the user moved
+/// nothing (a tall list taking focus back would scroll to its top).
 pub fn refocus(ui: &mut Ui<Tern>, region: NodeId, kept: Option<Kept>) {
 	let Some(kept) = kept else {
 		return;
@@ -371,7 +372,7 @@ pub fn refocus(ui: &mut Ui<Tern>, region: NodeId, kept: Option<Kept>) {
 		.get(kept.index.min(all.len().saturating_sub(1)))
 		.copied();
 	if let Some(node) = same.or(near) {
-		stencil_kit::focus::focus(ui, node);
+		ui.focus(node);
 	}
 }
 

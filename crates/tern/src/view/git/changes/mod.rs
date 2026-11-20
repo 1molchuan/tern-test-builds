@@ -186,7 +186,8 @@ pub(in crate::view::git) fn follow(app: &mut Tern, dir: Place) -> (Place, View) 
 }
 
 /// Rebuilds the header and body for `next`; `moved` (another repository)
-/// scrolls to the top, animates the body in and remounts the composer.
+/// scrolls to the top, animates the body in and remounts the composer,
+/// else the body stays where it was scrolled.
 fn rebuild(app: &mut Tern, next: Option<&(Place, View)>, moved: bool) {
 	let _span = tracing::trace_span!("git_changes_rebuild").entered();
 	let host = tab_body(app, FilesTab::Changes);
@@ -201,18 +202,23 @@ fn rebuild(app: &mut Tern, next: Option<&(Place, View)>, moved: bool) {
 	if moved {
 		composer::unmount(app, Sheet::Changes);
 	}
+	let [left, top] = if moved {
+		[0.0; 2]
+	} else {
+		app.ui.node(scroll).scroll
+	};
 	app.ui.clear_children(head);
 	app.ui.clear_children(scroll);
 	app.ui.toggle_class(scroll, "enter", moved);
-	if moved {
-		app.ui.scroll_to(scroll, 0.0, 0.0, ScrollBehavior::Instant);
-	}
 	if let Some((root, view)) = next {
 		// No branch tag: the pane is narrow, and the Refs tab and the
 		// block's toolbar name the branch.
 		let acts = inspector::eyebrow(&mut app.ui, head, Icon::Diff, "Working tree", "");
 		mount_view(app, Sheet::Changes, acts, root, view);
 	}
+	// Mounting lays out the half-built body (a list measures its zoom),
+	// clamping its offset.
+	app.ui.scroll_to(scroll, left, top, ScrollBehavior::Instant);
 	// The control focus was on (a list, a button) takes it again.
 	git::refocus(&mut app.ui, host, kept);
 }
@@ -355,7 +361,7 @@ mod tests {
 	};
 
 	use stencil_git::repo::RepoSession;
-	use stencil_ui::{InputEvent, Key, Modifiers, Ui};
+	use stencil_ui::{InputEvent, Key, Modifiers, ScrollBehavior, Ui};
 
 	use super::*;
 	use crate::{session::Session, settings::Settings};
@@ -527,5 +533,44 @@ mod tests {
 		assert_eq!(shown_repo(&app).composer.summary, "fix: one line");
 		assert!(!app.ui.has_class(note, "show"));
 		assert!(app.ui.attr(commit, "disabled").is_none());
+	}
+
+	/// Staging from the focused Unstaged list rebuilds the tab with the
+	/// list keeping the keys, and the tab stays where it was scrolled.
+	#[test]
+	fn staging_from_the_focused_list_keeps_the_scroll() {
+		let repo = TempRepo::new("scroll");
+		for i in 0..80 {
+			std::fs::write(repo.0.join(format!("f{i:02}.txt")), "x\n").expect("write");
+		}
+		let mut app = changes_app(&repo.0);
+		let staged = |app: &Tern| {
+			shown_repo(app)
+				.snap
+				.working
+				.files
+				.iter()
+				.filter(|f| f.staged.is_some())
+				.count()
+		};
+		settle(&mut app, |app| shown_repo(app).snap.working.files.len() == 81);
+		let scroll = app.git.changes.panel.lists.scroll;
+		let list = app.ui.query_all(".ki-list").expect("selector")[0];
+		app.ui.focus(list);
+		Ui::dispatch_pending(&mut app);
+		app.render();
+		app.ui.scroll_to(scroll, 0.0, 600.0, ScrollBehavior::Instant);
+		app.render();
+		let before = app.ui.node(scroll).scroll[1];
+		assert!(before > 500.0, "the tab scrolls: {before}");
+
+		input(&mut app, InputEvent::KeyDown {
+			key:      Key::Char('s'),
+			mods:     Modifiers::default(),
+			repeat:   false,
+			physical: Default::default(),
+		});
+		settle(&mut app, |app| staged(app) == 2);
+		assert_eq!(app.ui.node(scroll).scroll[1], before);
 	}
 }
