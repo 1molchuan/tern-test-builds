@@ -69,12 +69,13 @@ fn nested_rules_flatten_in_source_order_with_trailing_declarations_last() {
 #[test]
 fn ampersand_forms_resolve_to_flat_selectors() {
 	let sheet = parse(
-		".a .b{>.c{color:red}+.d{color:red}&:hover::before{color:red}.ctx \
+		".a .b{>.c{color:red}+.d{color:red}~.e{color:red}&:hover::before{color:red}.ctx \
 		 &{color:red}span&{color:red}&>&{color:red}}",
 	);
 	let selectors: Vec<&str> = vec![
 		".a .b > .c",
 		".a .b + .d",
+		".a .b ~ .e",
 		".a .b:hover::before",
 		".ctx .a .b",
 		".a span.b",
@@ -252,7 +253,7 @@ fn invalid_nesting_is_reported_and_the_rest_applies() {
 	}
 	// A bad declaration or nested rule drops alone.
 	let (sheet, errors) =
-		parse_stylesheet(".a{nope:1;.b{color:red}~.c{color:red}opacity:0}", "t.css");
+		parse_stylesheet(".a{nope:1;.b{color:red}%.c{color:red}opacity:0}", "t.css");
 	assert_eq!(errors.len(), 2, "{errors:?}");
 	let kept: Vec<_> = sheet.rules.iter().flat_map(properties).collect();
 	assert_eq!(kept, [Property::Color, Property::Opacity]);

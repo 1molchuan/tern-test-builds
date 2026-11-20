@@ -141,7 +141,7 @@ fn is_where_and_not_take_complex_selectors() {
 	assert_eq!(specificity(":not(table.x th)"), pack_specificity((0, 1, 2)));
 	assert_eq!(specificity(":where(table.x th, .a .b .c)"), pack_specificity((0, 0, 0)));
 	// Round trip through the serializer.
-	for src in [":where(table.x th)", ":is(.a > .b, .c + .d)", ":not(.off *)"] {
+	for src in [":where(table.x th)", ":is(.a > .b, .c + .d)", ":not(.off *)", ".a ~ .b:has(~ .c)"] {
 		assert_eq!(parse_selectors(src).unwrap()[0].to_string(), src);
 	}
 	// What an argument may not hold.
@@ -161,11 +161,17 @@ fn has_takes_relative_selectors() {
 	assert_eq!(first(".a:has(> #b, .c .d)").specificity, pack_specificity((1, 1, 0)));
 	assert_eq!(first(":has(+ li.x)").specificity, pack_specificity((0, 1, 1)));
 	// Each argument's first combinator links it to the anchor.
-	let PseudoClass::Has(args) = &first(":has(img, > .a, + .b .c)").parts[0].1.pseudo[0] else {
+	let PseudoClass::Has(args) = &first(":has(img, > .a, + .b .c, ~ .d)").parts[0].1.pseudo[0]
+	else {
 		panic!("has")
 	};
 	let links: Vec<_> = args.iter().map(|s| s.parts[0].0).collect();
-	assert_eq!(links, [Combinator::Descendant, Combinator::Child, Combinator::NextSibling]);
+	assert_eq!(links, [
+		Combinator::Descendant,
+		Combinator::Child,
+		Combinator::NextSibling,
+		Combinator::SubsequentSibling
+	]);
 	assert_eq!(args[2].parts[1].0, Combinator::Descendant);
 	// No `:has()` within a `:has()`, however deep; no pseudo-element, no
 	// empty argument.

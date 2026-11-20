@@ -991,13 +991,14 @@ impl Display for Declaration {
 // Selectors and media queries
 // ---------------------------------------------------------------------------
 
-/// The text joining two compounds: ` `, ` > ` or ` + `.
+/// The text joining two compounds: ` `, ` > `, ` + ` or ` ~ `.
 impl Display for Combinator {
 	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
 		f.write_str(match self {
 			Self::Descendant => " ",
 			Self::Child => " > ",
 			Self::NextSibling => " + ",
+			Self::SubsequentSibling => " ~ ",
 		})
 	}
 }
@@ -1117,6 +1118,7 @@ impl Display for PseudoClass {
 					match selector.parts.first() {
 						Some((Combinator::Child, _)) => f.write_str("> ")?,
 						Some((Combinator::NextSibling, _)) => f.write_str("+ ")?,
+						Some((Combinator::SubsequentSibling, _)) => f.write_str("~ ")?,
 						_ => {},
 					}
 					write!(f, "{selector}")?;

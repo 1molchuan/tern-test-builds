@@ -561,6 +561,121 @@ fn hover_state_restyles_the_next_sibling() {
 }
 
 #[test]
+fn a_later_sibling_follows_the_state_and_class_of_any_earlier_one() {
+	let mut doc = doc_with(".p:hover ~ .x{opacity:.5} .i.on ~ .i{margin-left:5px}");
+	let body = doc.body();
+	let row = el(&mut doc, body, Tag::Div, "");
+	let p = el(&mut doc, row, Tag::Div, "p i");
+	let gap = el(&mut doc, row, Tag::Div, "i");
+	let x = el(&mut doc, row, Tag::Div, "x i");
+	assert_eq!(style(&mut doc, x).number(Property::Opacity), Some(1.0));
+	doc.node_mut(p).element_state.set(ElementState::HOVER, true);
+	doc.mark_style(p);
+	assert_eq!(style(&mut doc, x).number(Property::Opacity), Some(0.5), "two siblings on");
+	doc.node_mut(p)
+		.element_state
+		.set(ElementState::HOVER, false);
+	doc.mark_style(p);
+	assert_eq!(style(&mut doc, x).number(Property::Opacity), Some(1.0));
+	// Only what comes after the `.on` one follows it.
+	doc.add_class(gap, "on");
+	assert_eq!(px(&style(&mut doc, p), Property::MarginLeft), 0.0);
+	assert_eq!(px(&style(&mut doc, gap), Property::MarginLeft), 0.0);
+	assert_eq!(px(&style(&mut doc, x), Property::MarginLeft), 5.0);
+	doc.remove_class(gap, "on");
+	assert_eq!(px(&style(&mut doc, x), Property::MarginLeft), 0.0);
+}
+
+#[test]
+fn a_later_sibling_follows_earlier_ones_coming_going_and_moving() {
+	// The `~` in a run of sibling steps (`.a ~ * + .c`), inside `:is()` and
+	// before an ancestor compound all look past the previous sibling.
+	let mut doc = doc_with(
+		".a ~ .b{margin-left:1px} .a ~ .k + .c{margin-top:2px} :is(.a ~ .d){margin-right:3px} .a ~ \
+		 .t .e{margin-bottom:4px}",
+	);
+	let body = doc.body();
+	let row = el(&mut doc, body, Tag::Div, "");
+	let k = el(&mut doc, row, Tag::Div, "k");
+	let b = el(&mut doc, row, Tag::Div, "b");
+	let k2 = el(&mut doc, row, Tag::Div, "k");
+	let c = el(&mut doc, row, Tag::Div, "c");
+	let d = el(&mut doc, row, Tag::Div, "d");
+	let t = el(&mut doc, row, Tag::Div, "t");
+	let e = el(&mut doc, t, Tag::Div, "e");
+	let all = |doc: &mut Document| {
+		[
+			px(&style(doc, b), Property::MarginLeft),
+			px(&style(doc, c), Property::MarginTop),
+			px(&style(doc, d), Property::MarginRight),
+			px(&style(doc, e), Property::MarginBottom),
+		]
+	};
+	assert_eq!(all(&mut doc), [0.0; 4]);
+	let a = el(&mut doc, row, Tag::Div, "a");
+	assert_eq!(all(&mut doc), [0.0; 4], "an `.a` after them all");
+	doc.detach(a);
+	doc.insert_before(row, a, Some(k));
+	assert_eq!(all(&mut doc), [1.0, 2.0, 3.0, 4.0], "moved to the front");
+	doc.detach(a);
+	doc.insert_before(row, a, Some(k2));
+	assert_eq!(all(&mut doc), [0.0, 2.0, 3.0, 4.0], "now after the `.b`");
+	doc.remove(a);
+	assert_eq!(all(&mut doc), [0.0; 4], "gone");
+}
+
+#[test]
+fn has_with_a_later_sibling_argument_follows_every_sibling_after_the_anchor() {
+	let mut doc = doc_with(
+		".b{margin-left:1px} .b:has(~ .b:hover){margin-left:5px} .b:has(~ .on > \
+		 .dot){margin-top:2px} .b:has(+ .b ~ .end){margin-right:3px}",
+	);
+	let body = doc.body();
+	let row = el(&mut doc, body, Tag::Div, "");
+	let kids: Vec<NodeId> = (0..5).map(|_| el(&mut doc, row, Tag::Div, "b")).collect();
+	let dot = el(&mut doc, kids[3], Tag::Span, "dot");
+	let left = |doc: &mut Document, kids: &[NodeId]| -> Vec<f32> {
+		kids
+			.iter()
+			.map(|&k| px(&style(doc, k), Property::MarginLeft))
+			.collect()
+	};
+	assert_eq!(left(&mut doc, &kids), [1.0; 5]);
+	doc.node_mut(kids[2])
+		.element_state
+		.set(ElementState::HOVER, true);
+	doc.mark_style(kids[2]);
+	assert_eq!(left(&mut doc, &kids), [5.0, 5.0, 1.0, 1.0, 1.0], "the ones before the hovered one");
+	doc.node_mut(kids[2])
+		.element_state
+		.set(ElementState::HOVER, false);
+	doc.node_mut(kids[4])
+		.element_state
+		.set(ElementState::HOVER, true);
+	doc.mark_style(kids[2]);
+	doc.mark_style(kids[4]);
+	assert_eq!(left(&mut doc, &kids), [5.0, 5.0, 5.0, 5.0, 1.0], "the pointer moved on");
+	doc.remove(kids[4]);
+	assert_eq!(left(&mut doc, &kids[..4]), [1.0; 4], "the hovered one left");
+	// A child of a later sibling, and a `~` after a `+` step.
+	let top = |doc: &mut Document, k: NodeId| px(&style(doc, k), Property::MarginTop);
+	assert_eq!(top(&mut doc, kids[0]), 0.0);
+	doc.add_class(kids[3], "on");
+	assert_eq!([top(&mut doc, kids[0]), top(&mut doc, kids[3])], [2.0, 0.0]);
+	doc.remove(dot);
+	assert_eq!(top(&mut doc, kids[0]), 0.0);
+	let right = |doc: &mut Document, k: NodeId| px(&style(doc, k), Property::MarginRight);
+	let end = el(&mut doc, row, Tag::Div, "end");
+	assert_eq!(
+		[right(&mut doc, kids[0]), right(&mut doc, kids[2]), right(&mut doc, kids[3])],
+		[3.0, 3.0, 0.0],
+		"`kids[3]` has no `.b` right after it"
+	);
+	doc.remove(end);
+	assert_eq!(right(&mut doc, kids[0]), 0.0);
+}
+
+#[test]
 fn media_query_follows_viewport() {
 	let mut doc = doc_with("#s{width:244px} @media (max-width:1360px){#s{width:224px}}");
 	let body = doc.body();
@@ -1409,6 +1524,9 @@ fn is_empty_and_sibling_combinators_match() {
 	assert!(!doc.matches(body, ":empty"), "a, b and c are children");
 	assert!(doc.matches(b, ".a + .b") && doc.matches(c, ".on + .c"));
 	assert!(!doc.matches(c, ".a + .c"), "a is not c's previous sibling");
+	assert!(doc.matches(c, ".a ~ .c") && doc.matches(c, ".a ~ .on ~ .c"));
+	assert!(!doc.matches(a, ".c ~ .a") && !doc.matches(a, "* ~ .a"), "nothing before a");
+	assert!(doc.matches(a, ":has(~ .c)") && !doc.matches(c, ":has(~ .a)"));
 }
 
 #[test]

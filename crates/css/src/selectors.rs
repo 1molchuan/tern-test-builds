@@ -1,7 +1,7 @@
 //! Selector model: compound selectors joined by descendant/child/sibling
 //! combinators, an optional trailing pseudo-element, and Selectors 4
 //! specificity. `:not()`, `:is()` and `:where()` take complex selectors
-//! (`:where(table.x th)`), `:has()` relative ones (`:has(> img, + .x)`);
+//! (`:where(table.x th)`), `:has()` relative ones (`:has(> img, + .x, ~ .y)`);
 //! `:nth-child(… of S)` takes compounds.
 //!
 //! Selectors of nested rules ([`nested_selector_list`]) resolve `&` against
@@ -27,6 +27,17 @@ pub enum Combinator {
 	Child,
 	/// `+`: the immediately preceding element sibling.
 	NextSibling,
+	/// `~`: any preceding element sibling.
+	SubsequentSibling,
+}
+
+impl Combinator {
+	/// Whether the compound before it is tested on a sibling (`+`, `~`)
+	/// rather than on an ancestor.
+	#[must_use]
+	pub const fn is_sibling(self) -> bool {
+		matches!(self, Self::NextSibling | Self::SubsequentSibling)
+	}
 }
 
 /// Attribute selector operator.
@@ -138,7 +149,8 @@ pub enum PseudoClass {
 	/// `:has(<relative-selector>#)`: some element related to this one (its
 	/// anchor) as an argument says matches it. Each argument's first
 	/// combinator links it to the anchor: a descendant (none written), a
-	/// child (`>`) or the next sibling (`+`). Never inside another `:has()`.
+	/// child (`>`), the next sibling (`+`) or any later sibling (`~`). Never
+	/// inside another `:has()`.
 	Has(Vec<Selector>),
 }
 
@@ -157,7 +169,7 @@ impl PseudoClass {
 			Self::Not(list) | Self::Is(list) | Self::Where(list) | Self::Has(list) => {
 				list.iter().any(|s| {
 					s.parts.iter().any(|(combinator, c)| {
-						*combinator == Combinator::NextSibling || c.pseudo.iter().any(Self::is_structural)
+						combinator.is_sibling() || c.pseudo.iter().any(Self::is_structural)
 					})
 				})
 			},
@@ -373,7 +385,7 @@ pub fn selector_list(input: &mut Parser<'_>) -> PResult<Vec<Selector>> {
 /// Parses a nested rule's selector list against `parents`, the enclosing
 /// rule's selectors, as CSS Nesting reads it: `&` is the parent (`&.on`,
 /// `.ctx &`, `& + &`), a selector without one is relative to it (`.x` is
-/// `& .x`, `> .x` is `& > .x`).
+/// `& .x`, `> .x` is `& > .x`, `~ .x` is `& ~ .x`).
 ///
 /// Each `&` expands to every parent selector in turn (a selector with two
 /// `&` under two parents yields four). Specificity follows the spec rather
@@ -556,6 +568,7 @@ fn draft(input: &mut Parser<'_>, place: Place) -> PResult<Draft> {
 				match token {
 					Token::Delim('>') => Ok(Combinator::Child),
 					Token::Delim('+') => Ok(Combinator::NextSibling),
+					Token::Delim('~') => Ok(Combinator::SubsequentSibling),
 					t => unexpected(&t),
 				}
 			})
@@ -593,6 +606,11 @@ fn draft(input: &mut Parser<'_>, place: Place) -> PResult<Draft> {
 				},
 				Some(Token::Delim('+')) => {
 					next = Some(Combinator::NextSibling);
+					input.skip_whitespace();
+					break;
+				},
+				Some(Token::Delim('~')) => {
+					next = Some(Combinator::SubsequentSibling);
 					input.skip_whitespace();
 					break;
 				},

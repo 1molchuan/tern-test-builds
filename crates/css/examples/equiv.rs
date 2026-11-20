@@ -217,6 +217,7 @@ fn selector_text(selector: &Selector) -> String {
 				Combinator::Descendant => " ",
 				Combinator::Child => " > ",
 				Combinator::NextSibling => " + ",
+				Combinator::SubsequentSibling => " ~ ",
 			});
 		}
 		if let Some(tag) = &compound.tag {
