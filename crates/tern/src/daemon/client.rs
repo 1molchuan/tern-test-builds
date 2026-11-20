@@ -524,21 +524,124 @@ impl Transport for Silent {
 	}
 }
 
-/// The local daemon's socket (a named pipe on Windows).
+/// Bytes of requests a [`Socket`] holds behind the one being written before
+/// its senders wait for room. A daemon that reads keeps the queue near empty,
+/// and the frame being written does not count (a paste of any size goes at
+/// once); this much builds up only while the daemon reads nothing, far more
+/// than typing into a stuck daemon queues, and it paces bulk senders.
 #[cfg(not(target_arch = "wasm32"))]
-struct Socket(Mutex<Stream>);
+const SEND_BUDGET: usize = 64 << 20;
+
+/// The local daemon's socket (a named pipe on Windows), written by a thread of
+/// its own in the order requests were sent ([`Socket::open`]), so the threads
+/// sending them (the window's UI thread: every key, paste and resize) never
+/// wait on a daemon slow to read, unless its budget's worth already waits.
+#[cfg(not(target_arch = "wasm32"))]
+struct Socket {
+	/// Frames for the writer thread, oldest first; `None` ends the connection
+	/// once the frames before it went out.
+	frames: Sender<Option<Bytes>>,
+	/// What waits in `frames`.
+	queued: Arc<Queued>,
+}
+
+/// The bytes waiting for a [`Socket`]'s writer thread.
+#[cfg(not(target_arch = "wasm32"))]
+struct Queued {
+	/// Bytes sent and not yet taken by the writer; `None` once it ended.
+	bytes:  Mutex<Option<usize>>,
+	/// Signaled as the writer takes a frame, and as it ends.
+	room:   parking_lot::Condvar,
+	/// The most bytes waiting before senders wait too ([`SEND_BUDGET`]).
+	budget: usize,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Socket {
+	/// Starts the thread writing what is sent to `stream`, the clone of the
+	/// connection the reader thread does not read, holding at most `budget`
+	/// bytes ([`SEND_BUDGET`]) behind the frame it writes.
+	///
+	/// # Errors
+	/// When the thread cannot start.
+	fn open(mut stream: Stream, budget: usize) -> io::Result<Self> {
+		let (frames, queue) = flume::unbounded::<Option<Bytes>>();
+		let queued =
+			Arc::new(Queued { bytes: Mutex::new(Some(0)), room: parking_lot::Condvar::new(), budget });
+		let writer = Arc::clone(&queued);
+		stencil_thread::Builder::new("tern-daemon-writer", stencil_thread::Qos::User).spawn(
+			move || {
+				// Every key typed into a pane crosses this thread.
+				while let Ok(frame) = queue.recv() {
+					let Some(frame) = frame else {
+						let _ = stream.shutdown(std::net::Shutdown::Both);
+						break;
+					};
+					writer.took(frame.len());
+					if let Err(error) = wire::write_frame(&mut stream, &frame) {
+						tracing::debug!(error = %error, "daemon connection writer ended");
+						break;
+					}
+				}
+				writer.end();
+			},
+		)?;
+		Ok(Self { frames, queued })
+	}
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Queued {
+	/// Queues `frame` on `frames` once its budget has room for it (alone, a
+	/// frame always fits); drops it once the writer ended.
+	fn push(&self, frames: &Sender<Option<Bytes>>, frame: Bytes) {
+		let mut bytes = self.bytes.lock();
+		let mut waited = false;
+		loop {
+			let Some(waiting) = *bytes else {
+				return;
+			};
+			if waiting == 0 || waiting + frame.len() <= self.budget {
+				*bytes = Some(waiting + frame.len());
+				// Under the lock: frames go out in the order they were let in.
+				let _ = frames.send(Some(frame));
+				return;
+			}
+			if !std::mem::replace(&mut waited, true) {
+				tracing::warn!(waiting, "the session daemon is not reading; holding requests for it");
+			}
+			self.room.wait(&mut bytes);
+		}
+	}
+
+	/// The writer took a frame of `len` bytes to write.
+	fn took(&self, len: usize) {
+		if let Some(waiting) = self.bytes.lock().as_mut() {
+			*waiting -= len;
+		}
+		self.room.notify_all();
+	}
+
+	/// The writer ended: nothing is let in any more, nor waits for room.
+	fn end(&self) {
+		*self.bytes.lock() = None;
+		self.room.notify_all();
+	}
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Transport for Socket {
 	fn send(&self, request: &Request) {
-		// Built before taking the lock: the writer waits only for the write.
+		// Encoded on the sending thread: the writer only writes.
 		if let Ok(frame) = request.frame() {
-			let _ = wire::write_frame(&mut *self.0.lock(), &frame);
+			self.queued.push(&self.frames, frame);
 		}
 	}
 
 	fn close(&self) {
-		let _ = self.0.lock().shutdown(std::net::Shutdown::Both);
+		// After every request sent before it: a window closing for good says
+		// so ([`Client::close_window`]) before it detaches.
+		let _ = self.frames.send(None);
 	}
 
 	fn rtt(&self) -> Option<Duration> {
@@ -3066,7 +3169,7 @@ impl Client {
 		else {
 			return Err(io::Error::new(io::ErrorKind::InvalidData, "the daemon did not say hello"));
 		};
-		let shared = Arc::new(Shared::new(Box::new(Socket(Mutex::new(stream.try_clone()?)))));
+		let shared = Arc::new(Shared::new(Box::new(Socket::open(stream.try_clone()?, SEND_BUDGET)?)));
 		shared.welcomed(conn, version, room);
 		#[cfg(target_os = "macos")]
 		if let Some(pid) = peer {
@@ -6074,6 +6177,45 @@ mod tests {
 	};
 
 	use super::*;
+
+	/// Requests reach a daemon that reads nothing without holding up their
+	/// sender, past any socket buffer; once the budget's worth waits, a
+	/// sender waits for room. They arrive in the order sent, the close after
+	/// them.
+	#[cfg(unix)]
+	#[test]
+	fn the_socket_writes_in_order_without_holding_up_senders() {
+		let (ours, mut daemons) = std::os::unix::net::UnixStream::pair().expect("pair");
+		let socket = Arc::new(Socket::open(ours, 1024).expect("writer"));
+		let input = |pane, len| Request::Input { pane, bytes: Bytes::from(vec![b'x'; len]) };
+		socket.send(&input(1, 8 << 20));
+		socket.send(&input(2, 600));
+		let (done, sent) = flume::bounded(1);
+		let sender = Arc::clone(&socket);
+		stencil_thread::Builder::new("socket-test-sender", stencil_thread::Qos::User)
+			.spawn(move || {
+				sender.send(&input(3, 600));
+				let _ = done.send(());
+			})
+			.expect("sender");
+		assert!(
+			sent.recv_timeout(Duration::from_millis(100)).is_err(),
+			"a sender waits while the budget is full"
+		);
+		for expected in 1..=3 {
+			let frame = wire::read_frame(&mut daemons).expect("a frame");
+			match Request::decode(Bytes::from(frame)).expect("a request") {
+				Request::Input { pane, .. } => assert_eq!(pane, expected),
+				other => panic!("unexpected request {other:?}"),
+			}
+		}
+		sent
+			.recv_timeout(Duration::from_secs(10))
+			.expect("the sender went on");
+		socket.close();
+		let end = wire::read_frame(&mut daemons).expect_err("the connection ends");
+		assert_eq!(end.kind(), io::ErrorKind::UnexpectedEof);
+	}
 
 	/// Classified replies accumulate consumer bits; the batch signal adds none.
 	#[test]
