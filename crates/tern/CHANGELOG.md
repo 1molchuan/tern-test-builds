@@ -50,6 +50,7 @@ versions (`src/changelog.rs`).
 - Bash commands that send output to `/dev/null` show an icon for the silenced stream (stdout, stderr or both), as omp's terminal does, instead of the 🔇 emoji
 - omp's Background jobs sheet shows a job's command with the step that is running marked, and the output of a job that pipes or redirects it in a tab beside Output
 - A picture pasted into omp goes as it was copied (JPEG, GIF, WebP) instead of as a much larger PNG, so photos send sooner from a phone
+- While you view a subagent, pressing ← again on the agents tray's MAIN bar takes you back to the main session, as ⏎ does
 
 #### Plugins
 

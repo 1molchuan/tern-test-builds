@@ -159,7 +159,7 @@
 //! (Home/End the ends), the row scrolling to the selection at once
 //! ([`Reveal::Step`]: a glide would trail a held arrow), the open look
 //! following the selection; while the user views a subagent the MAIN bar is
-//! the row's first slot, ⏎ on it going back to the main session with the
+//! the row's first slot, ⏎ or ← on it going back to the main session with the
 //! keyboard staying on it (there it is no stop, only where the keyboard
 //! went back from). ↑ does
 //! nothing and ↓ goes back to the composer (in the done card's list they
@@ -1488,7 +1488,8 @@ fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event)
 		},
 		Key::Up => (Vec::new(), Then::Stay),
 		Key::Down | Key::Tab => (Vec::new(), Then::HandBack),
-		Key::Enter if on_main => (Vec::new(), Then::Main),
+		// ← past the first card onto the bar stops there; ← again goes back.
+		Key::Enter | Key::Left if on_main => (Vec::new(), Then::Main),
 		// The dots tier moves along its dots, the card floating over each.
 		Key::Left | Key::Right | Key::Home | Key::End if t.tier == Tier::Dots => {
 			let path: Vec<usize> = t.dotted.iter().map(|&(_, i)| i).collect();

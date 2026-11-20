@@ -1383,12 +1383,13 @@ fn the_keyboard_enters_on_the_viewed_agents_card_and_reaches_main_from_the_first
 	key(&mut p, Key::Home);
 	assert_eq!(selected(&p), None, "the MAIN bar has the keyboard");
 	assert!(p.app.ui.has_class(main_bar(&p), "sel"));
+	let exit = json!({"ev": "action", "id": "n.focus.exit", "act": "focus:Main", "sf": "s1"});
+	assert_eq!(key(&mut p, Key::Enter), [exit.clone()], "⏎ on the bar goes back");
 	key(&mut p, Key::Right);
 	assert_eq!(selected(&p).as_deref(), Some("a"));
-	key(&mut p, Key::Left);
-	assert_eq!(key(&mut p, Key::Enter), [
-		json!({"ev": "action", "id": "n.focus.exit", "act": "focus:Main", "sf": "s1"})
-	]);
+	assert_eq!(key(&mut p, Key::Left), [] as [Value; 0], "← from the first card stops on the bar");
+	assert!(p.app.ui.has_class(main_bar(&p), "sel"));
+	assert_eq!(key(&mut p, Key::Left), [exit], "← again goes back");
 	unview(&mut p);
 	assert_eq!(p.app.ui.focused(), Some(strip(&p)), "the keyboard stays, to switch on");
 	assert!(p.app.ui.has_class(main_bar(&p), "sel"), "on the MAIN bar");
