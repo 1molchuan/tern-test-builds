@@ -262,9 +262,10 @@ browser driver even for a snapshot.",
 dir`). list shows the \
 		 running daemon's plugins, else the directory's.
 install copies a package there: SRC is an https://, \
-		 http://, git@ or
+		 git@ or
 ssh:// URL or github.com/OWNER/REPO[/PATH] (cloned with git; the package
-is directory PATH of the clone), else a directory (a leading ~ is the home
+is directory PATH of the clone, and the commit installed is printed and
+recorded in the copy), else a directory (a leading ~ is the home
 directory); --force replaces an installed copy,
 never a linked one. link uses a package where it is (a <id>.path file
 names it). Each change reloads the daemon's plugins; reload does so alone
@@ -1070,7 +1071,16 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			if json {
 				print_json(&added)?;
 			} else {
-				out(&format!("installed {} {} → {}", added.id, added.version, added.dir.display()));
+				let commit = added
+					.commit
+					.as_deref()
+					.map_or_default(|c| format!(" ({})", crate::short_commit(c)));
+				out(&format!(
+					"installed {} {}{commit} → {}",
+					added.id,
+					added.version,
+					added.dir.display()
+				));
 			}
 			reloaded(&args.window(), json);
 			Ok(ExitCode::SUCCESS)

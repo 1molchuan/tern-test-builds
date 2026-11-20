@@ -7,16 +7,19 @@
 //!
 //! An installed package is a copy at `<plugins>/<id>`; a linked one stays
 //! where it is, named by `<plugins>/<id>.path`. Every change is staged in a
-//! dot-named sibling (which the loader skips) and renamed into place.
+//! dot-named sibling (which the loader skips) and renamed into place. A
+//! copy installed from git holds a [`ORIGIN`] file naming the repository
+//! and the commit it came from; the loader reads only the files a manifest
+//! names, so it never sees that one.
 
 use std::{
 	fs, io,
 	path::{Path, PathBuf},
-	process::{Command, Stdio},
+	process::{Command, Output, Stdio},
 	time::{SystemTime, UNIX_EPOCH},
 };
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use stencil_plugins::{
 	catalog::{Catalog, Entry, Status},
 	manifest::{self, Manifest},
@@ -27,6 +30,9 @@ use crate::{daemon::script::Script, settings::Settings};
 /// What a mutating verb says when no daemon runs to reload.
 pub const NO_DAEMON: &str = "no daemon running; changes apply at next start";
 
+/// The file in a copy installed from git that holds its [`Origin`].
+const ORIGIN: &str = ".tern-origin.json";
+
 /// A package `install` or `link` put in place.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Added {
@@ -36,6 +42,22 @@ pub struct Added {
 	pub version: String,
 	/// Where it lives now: the copy, or the linked directory.
 	pub dir:     PathBuf,
+	/// The full id of the commit installed from git; `None` for a local
+	/// directory or a link.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub commit:  Option<String>,
+}
+
+/// Where a copy installed from git came from, kept in it as [`ORIGIN`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Origin {
+	/// The repository cloned.
+	url:    String,
+	/// The package's directory in the repository; its root when `None`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	path:   Option<String>,
+	/// The full id of the commit installed.
+	commit: String,
 }
 
 /// The plugins directory ([`super::dir`]).
@@ -198,26 +220,35 @@ fn first_line(text: &str) -> &str {
 
 /// Installs the package at `source` as `<plugins>/<id>`.
 ///
-/// A git source (an `https://`, `http://`, `git@` or `ssh://` URL, or
+/// A git source (an `https://`, `git@` or `ssh://` URL, or
 /// `github.com/OWNER/REPO[/PATH]`, whose package is the clone's directory
-/// PATH) is cloned first, anything else is a local directory. `force`
-/// replaces an installed copy of the same id.
+/// PATH) is cloned first, and the copy records the repository and the
+/// commit installed; anything else is a local directory. `force` replaces
+/// an installed copy of the same id.
 ///
 /// # Errors
-/// When `source` is not a valid package, git fails, PATH is not a directory
-/// inside the clone, the id is already installed (always when linked), or
-/// copying fails.
+/// When `source` is an `http://` URL, is not a valid package, git fails,
+/// PATH is not a directory inside the clone, the id is already installed
+/// (always when linked), or copying fails.
 pub fn install(source: &str, force: bool) -> io::Result<Added> {
+	let git = remote(source)?;
 	let plugins = plugins_dir()?;
-	let fetched = remote(source).map(|git| git.fetch()).transpose()?;
-	let from = match &fetched {
-		Some((_, dir)) => dir.clone(),
-		None => local_dir(source)?,
-	};
-	let manifest = validate(&from)?;
+	match git {
+		Some(git) => {
+			let fetched = git.fetch()?;
+			put(&plugins, &fetched.dir, Some(&fetched.origin), force)
+		},
+		None => put(&plugins, &local_dir(source)?, None, force),
+	}
+}
+
+/// Installs the package in directory `from` as `<plugins>/<id>`, with
+/// `origin` recorded in the copy ([`install`]).
+fn put(plugins: &Path, from: &Path, origin: Option<&Origin>, force: bool) -> io::Result<Added> {
+	let manifest = validate(from)?;
 	let id = manifest.id.clone();
 	let dest = plugins.join(&id);
-	let found = manifest::load(&plugins)
+	let found = manifest::load(plugins)
 		.packages
 		.into_iter()
 		.find(|p| p.id() == id)
@@ -225,7 +256,7 @@ pub fn install(source: &str, force: bool) -> io::Result<Added> {
 	let linked = plugins.join(format!("{id}.path")).is_file()
 		|| found
 			.as_deref()
-			.is_some_and(|dir| dir.parent() != Some(plugins.as_path()));
+			.is_some_and(|dir| dir.parent() != Some(plugins));
 	let at = found.as_deref().unwrap_or(&dest).display();
 	if linked {
 		return Err(io::Error::new(
@@ -239,15 +270,19 @@ pub fn install(source: &str, force: bool) -> io::Result<Added> {
 			format!("{id} is already installed ({at}); --force replaces it"),
 		));
 	}
-	fs::create_dir_all(&plugins)?;
-	let staging = Scratch(sibling(&plugins, &id, "new"));
+	fs::create_dir_all(plugins)?;
+	let staging = Scratch(sibling(plugins, &id, "new"));
 	remove_any(&staging.0).or_else(absent)?;
-	copy(&from, &staging.0)?;
+	copy(from, &staging.0)?;
+	if let Some(origin) = origin {
+		let text = serde_json::to_vec_pretty(origin).map_err(io::Error::other)?;
+		fs::write(staging.0.join(ORIGIN), text)?;
+	}
 	replace(&staging.0, &dest)?;
 	if let Some(old) = found.filter(|dir| *dir != dest) {
 		remove_any(&old)?;
 	}
-	Ok(Added { id, version: manifest.version, dir: dest })
+	Ok(Added { id, version: manifest.version, dir: dest, commit: origin.map(|o| o.commit.clone()) })
 }
 
 /// Removes installed package `id` (a directory in the plugins directory).
@@ -314,7 +349,7 @@ pub fn link(dir: &str) -> io::Result<Added> {
 	fs::rename(&staging, &file).inspect_err(|_| {
 		let _ = fs::remove_file(&staging);
 	})?;
-	Ok(Added { id, version: manifest.version, dir: target })
+	Ok(Added { id, version: manifest.version, dir: target, commit: None })
 }
 
 /// Removes linked package `id`'s `.path` file (the package stays where it
@@ -385,40 +420,85 @@ struct Git {
 	dir: Option<String>,
 }
 
+/// A repository [`Git::fetch`] cloned.
+struct Fetched {
+	/// The clone, removed when dropped.
+	_clone: Scratch,
+	/// The package's directory in the clone.
+	dir:    PathBuf,
+	/// The repository and the commit cloned.
+	origin: Origin,
+}
+
 impl Git {
-	/// A shallow clone of the repository, and the package's directory in it.
+	/// A shallow clone of the repository, the package's directory in it and
+	/// the commit checked out.
 	///
 	/// # Errors
 	/// When git fails, or `dir` is missing, a file or outside the clone.
-	fn fetch(&self) -> io::Result<(Scratch, PathBuf)> {
+	fn fetch(&self) -> io::Result<Fetched> {
 		let scratch = clone(&self.url)?;
 		let dir = match &self.dir {
 			Some(dir) => inside(&scratch.0, dir, &self.url)?,
 			None => scratch.0.clone(),
 		};
-		Ok((scratch, dir))
+		let rev_parse = git()
+			.arg("-C")
+			.arg(&scratch.0)
+			.args(["rev-parse", "--verify", "HEAD"])
+			.output();
+		let head = ran(rev_parse, &format!("git rev-parse HEAD in the clone of {}", self.url))?;
+		let commit = String::from_utf8_lossy(&head.stdout).trim().to_owned();
+		let url = without_credentials(&self.url);
+		let origin = Origin { url, path: self.dir.clone(), commit };
+		Ok(Fetched { _clone: scratch, dir, origin })
+	}
+}
+
+/// `url` without the user part an `https://` URL may carry: often an
+/// access token, which a record on disk must not keep.
+fn without_credentials(url: &str) -> String {
+	let Some(rest) = url.strip_prefix("https://") else {
+		return url.to_owned();
+	};
+	let host = rest.find('/').unwrap_or(rest.len());
+	match rest[..host].rfind('@') {
+		Some(at) => format!("https://{}", &rest[at + 1..]),
+		None => url.to_owned(),
 	}
 }
 
 /// The git source `source` names; `None` for a local path. A URL is cloned
 /// as written; `github.com/OWNER/REPO/PATH` clones the repository and takes
 /// the package from PATH.
-fn remote(source: &str) -> Option<Git> {
-	if ["https://", "http://", "git@", "ssh://"]
+///
+/// # Errors
+/// For an `http://` URL: a plugin runs with the user's access, so it is
+/// never fetched over a connection anyone on the way can rewrite.
+fn remote(source: &str) -> io::Result<Option<Git>> {
+	if source.starts_with("http://") {
+		return Err(io::Error::new(
+			io::ErrorKind::InvalidInput,
+			format!("{source} is plain http, which anyone on the network can alter; use https://"),
+		));
+	}
+	if ["https://", "git@", "ssh://"]
 		.iter()
 		.any(|scheme| source.starts_with(scheme))
 	{
-		return Some(Git { url: source.to_owned(), dir: None });
+		return Ok(Some(Git { url: source.to_owned(), dir: None }));
 	}
-	let path = source.strip_prefix("github.com/")?;
+	let Some(path) = source.strip_prefix("github.com/") else {
+		return Ok(None);
+	};
 	let (repo, dir) = match path.match_indices('/').nth(1) {
 		Some((at, _)) => (&path[..at], path[at + 1..].trim_matches('/')),
 		None => (path, ""),
 	};
-	Some(Git {
+	Ok(Some(Git {
 		url: format!("https://github.com/{repo}"),
 		dir: (!dir.is_empty()).then(|| dir.to_owned()),
-	})
+	}))
 }
 
 /// Directory `dir` of the clone at `root`, which may not lead out of it
@@ -437,27 +517,42 @@ fn inside(root: &Path, dir: &str, url: &str) -> io::Result<PathBuf> {
 fn clone(url: &str) -> io::Result<Scratch> {
 	let scratch =
 		Scratch(std::env::temp_dir().join(format!("tern-plugin-{}-{}", std::process::id(), nanos())));
-	let mut git = Command::new("git");
-	// Settings › Plugins installs from the windowed `tern.exe` too.
-	let output = stencil_sys::console::windowless(&mut git)
+	let output = git()
 		.args(["clone", "--depth", "1", "--quiet", "--"])
 		.arg(url)
 		.arg(&scratch.0)
+		.output();
+	ran(output, &format!("git clone {url}"))?;
+	Ok(scratch)
+}
+
+/// A git command that never prompts and opens no console window.
+fn git() -> Command {
+	let mut git = Command::new("git");
+	// Settings › Plugins installs from the windowed `tern.exe` too.
+	stencil_sys::console::windowless(&mut git)
 		.env("GIT_TERMINAL_PROMPT", "0")
-		.stdin(Stdio::null())
-		.output()
-		.map_err(|error| {
-			if error.kind() == io::ErrorKind::NotFound {
-				io::Error::new(io::ErrorKind::NotFound, "installing from git needs git")
-			} else {
-				error
-			}
-		})?;
+		.stdin(Stdio::null());
+	git
+}
+
+/// The output of a [`git`] run, which `what` names in errors.
+///
+/// # Errors
+/// When git is missing, cannot run or fails.
+fn ran(output: io::Result<Output>, what: &str) -> io::Result<Output> {
+	let output = output.map_err(|error| {
+		if error.kind() == io::ErrorKind::NotFound {
+			io::Error::new(io::ErrorKind::NotFound, "installing from git needs git")
+		} else {
+			error
+		}
+	})?;
 	if !output.status.success() {
 		let why = String::from_utf8_lossy(&output.stderr);
-		return Err(io::Error::other(format!("git clone {url} failed: {}", why.trim())));
+		return Err(io::Error::other(format!("{what} failed: {}", why.trim())));
 	}
-	Ok(scratch)
+	Ok(output)
 }
 
 /// Local directory `path` (`~` or `~/…` under the home directory, else
@@ -505,12 +600,13 @@ fn not_found(id: &str, plugins: &Path) -> io::Error {
 }
 
 /// Copies directory `from` to new directory `to`, following symbolic
-/// links and leaving out `.git`.
+/// links and leaving out `.git` and [`ORIGIN`] (which only the install
+/// that fetched a copy may write).
 fn copy(from: &Path, to: &Path) -> io::Result<()> {
 	fs::create_dir(to)?;
 	for entry in fs::read_dir(from)? {
 		let entry = entry?;
-		if entry.file_name() == ".git" {
+		if entry.file_name() == ".git" || entry.file_name() == ORIGIN {
 			continue;
 		}
 		let source = entry.path();
@@ -594,18 +690,113 @@ mod tests {
 		let git = |url: &str, dir: Option<&str>| {
 			Some(Git { url: url.to_owned(), dir: dir.map(str::to_owned) })
 		};
-		for url in ["https://example.com/p.git", "http://h/p", "git@github.com:o/p.git", "ssh://h/p"]
-		{
-			assert_eq!(remote(url), git(url, None));
+		for url in ["https://example.com/p.git", "git@github.com:o/p.git", "ssh://h/p"] {
+			assert_eq!(remote(url).unwrap(), git(url, None));
 		}
-		assert_eq!(remote("github.com/o/p"), git("https://github.com/o/p", None));
-		assert_eq!(remote("github.com/o/p/"), git("https://github.com/o/p", None));
+		assert_eq!(remote("github.com/o/p").unwrap(), git("https://github.com/o/p", None));
+		assert_eq!(remote("github.com/o/p/").unwrap(), git("https://github.com/o/p", None));
 		assert_eq!(
-			remote("github.com/o/p/plugins/examples/x/"),
+			remote("github.com/o/p/plugins/examples/x/").unwrap(),
 			git("https://github.com/o/p", Some("plugins/examples/x"))
 		);
-		assert_eq!(remote("plugins/github.com/o"), None);
-		assert_eq!(remote("./hello"), None);
+		assert_eq!(remote("plugins/github.com/o").unwrap(), None);
+		assert_eq!(remote("./hello").unwrap(), None);
+	}
+
+	#[test]
+	fn recorded_urls_keep_no_credentials() {
+		assert_eq!(without_credentials("https://tok:x@github.com/o/p"), "https://github.com/o/p");
+		for url in ["https://github.com/o/p@v", "git@github.com:o/p.git", "ssh://git@h/p"] {
+			assert_eq!(without_credentials(url), url);
+		}
+	}
+
+	#[test]
+	fn plain_http_sources_are_refused() {
+		let error = install("http://example.com/x.git", false).unwrap_err();
+		assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+		assert!(error.to_string().contains("https://"), "{error}");
+	}
+
+	/// Writes a package with id `id` in `dir`.
+	fn write_package(dir: &Path, id: &str) {
+		fs::create_dir_all(dir).unwrap();
+		fs::write(
+			dir.join("plugin.toml"),
+			format!(
+				"schema = 1\nid = \"{id}\"\nname = \"{id}\"\nversion = \"1\"\nhost = \"host.luau\"\n"
+			),
+		)
+		.unwrap();
+		fs::write(dir.join("host.luau"), "").unwrap();
+	}
+
+	/// Runs git in `dir`; its output, trimmed.
+	fn run_git(dir: &Path, args: &[&str]) -> String {
+		let output = Command::new("git")
+			.current_dir(dir)
+			.args(args)
+			.output()
+			.unwrap();
+		assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+		String::from_utf8(output.stdout).unwrap().trim().to_owned()
+	}
+
+	/// The ids `plugins` loads, with no problem in it.
+	fn loaded(plugins: &Path) -> Vec<String> {
+		let installed = manifest::load(plugins);
+		assert!(installed.problems.is_empty(), "{:?}", installed.problems);
+		installed
+			.packages
+			.iter()
+			.map(|p| p.id().to_owned())
+			.collect()
+	}
+
+	#[test]
+	fn a_git_install_records_the_commit_it_installed() {
+		let tmp = tempfile::tempdir().unwrap();
+		let repo = tmp.path().join("repo");
+		write_package(&repo.join("plugins/x"), "x");
+		run_git(&repo, &["init", "--quiet"]);
+		run_git(&repo, &["config", "user.name", "Test"]);
+		run_git(&repo, &["config", "user.email", "test@example.invalid"]);
+		run_git(&repo, &["config", "commit.gpgsign", "false"]);
+		run_git(&repo, &["add", "."]);
+		run_git(&repo, &["commit", "--quiet", "-m", "x"]);
+		let head = run_git(&repo, &["rev-parse", "HEAD"]);
+		let url = repo.display().to_string();
+
+		let fetched = Git { url: url.clone(), dir: Some("plugins/x".into()) }
+			.fetch()
+			.unwrap();
+		let plugins = tmp.path().join("plugins");
+		let added = put(&plugins, &fetched.dir, Some(&fetched.origin), false).unwrap();
+
+		assert_eq!(added.commit.as_deref(), Some(head.as_str()));
+		let record = fs::read_to_string(added.dir.join(ORIGIN)).unwrap();
+		assert_eq!(serde_json::from_str::<Origin>(&record).unwrap(), Origin {
+			url,
+			path: Some("plugins/x".into()),
+			commit: head
+		});
+		assert_eq!(loaded(&plugins), ["x"]);
+	}
+
+	#[test]
+	fn a_directory_install_records_no_origin() {
+		let tmp = tempfile::tempdir().unwrap();
+		let source = tmp.path().join("source");
+		write_package(&source, "x");
+		// A copy of a git install carries the record it no longer matches.
+		fs::write(source.join(ORIGIN), r#"{"url": "u", "commit": "c"}"#).unwrap();
+		let plugins = tmp.path().join("plugins");
+
+		let added = put(&plugins, &source, None, false).unwrap();
+
+		assert_eq!(added.commit, None);
+		assert!(!added.dir.join(ORIGIN).exists());
+		assert_eq!(loaded(&plugins), ["x"]);
 	}
 
 	#[test]

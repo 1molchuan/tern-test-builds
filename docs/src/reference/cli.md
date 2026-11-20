@@ -173,9 +173,10 @@ tern plugin install https://example.com/me/tern-k8s.git --force
 Copies a package into the plugins folder as `<plugins>/<id>`, named after
 the manifest id, then reloads.
 
-`SRC` is a git source when it starts with `https://`, `http://`, `git@` or
-`ssh://`, or is `github.com/OWNER/REPO[/PATH]` (`https://github.com/OWNER/REPO`
-is cloned, and the package is its directory `PATH`).
+`SRC` is a git source when it starts with `https://`, `git@` or `ssh://`, or
+is `github.com/OWNER/REPO[/PATH]` (`https://github.com/OWNER/REPO` is cloned,
+and the package is its directory `PATH`). An `http://` URL is refused: a
+plugin runs with your access, so it is never fetched over plain HTTP.
 Git sources are cloned with `git clone --depth 1 --quiet` into a temporary
 directory, with `GIT_TERMINAL_PROMPT=0` so a private repository fails instead
 of asking for a password. Anything else is a local directory, relative to
@@ -188,16 +189,22 @@ the manifest passes every
 [text rule](manifest.md#how-the-manifest-is-read), the entries it names
 exist, and the style sheets it names can be read and fit the size limit.
 The copy follows symbolic links, leaves out
-`.git`, is staged in a dot-named sibling the loader skips, and is renamed
-into place; replacing an existing copy moves the old one aside first and
-puts it back if the rename fails.
+`.git` and `.tern-origin.json`, is staged in a dot-named sibling the loader
+skips, and is renamed into place; replacing an existing copy moves the old
+one aside first and puts it back if the rename fails. A copy from git gets a
+`.tern-origin.json` recording where it came from: `url` (the repository,
+without any user or token an `https://` URL carries),
+`path` (the package's directory in it, when there is one) and `commit` (the
+full id of the commit installed).
 
 | Flag | Meaning |
 | --- | --- |
 | `--force` | Replace an installed package with the same id. If that package lives in a differently named folder inside the plugins folder, the old folder is removed after the new copy is in place |
 
-Output: `installed ID VERSION → DIR`. `--json` prints
-`{"id", "version", "dir"}`.
+Output: `installed ID VERSION → DIR`; from git,
+`installed ID VERSION (COMMIT) → DIR` with the commit shortened. `--json`
+prints `{"id", "version", "dir"}`, from git with `"commit"`, the full commit
+id.
 
 | Error | Cause |
 | --- | --- |
@@ -210,6 +217,7 @@ Output: `installed ID VERSION → DIR`. `--json` prints
 | `DIR is not a plugin: missing entry FILE` | An entry named in the manifest is absent |
 | `DIR is not a plugin: cannot read style FILE: <io error>` | A style sheet named in the manifest is absent or unreadable |
 | `DIR is not a plugin: styles are larger than 256 KiB` | The style sheets together are too large |
+| `SRC is plain http, which anyone on the network can alter; use https://` | `SRC` starts with `http://` |
 | `installing from git needs git` | `git` is not on `PATH` |
 | `git clone URL failed: <git's stderr>` | The clone failed |
 | `no directory PATH in URL` | The clone has no `PATH` |

@@ -58,7 +58,8 @@ tern plugin install SRC [--force]
 
 | SRC | Treated as |
 | --- | --- |
-| Starts with `https://`, `http://`, `git@` or `ssh://` | A git URL, cloned as written. |
+| Starts with `https://`, `git@` or `ssh://` | A git URL, cloned as written. |
+| Starts with `http://` | Refused: a plugin runs with your access, so it is never fetched over plain HTTP, which anyone on the network can alter. Use `https://`. |
 | Starts with `github.com/` | `github.com/OWNER/REPO`, cloned from `https://github.com/OWNER/REPO`; anything after `REPO` is the package's directory in it (`github.com/stencil-hq/tern-sdk/plugins/examples/jsonx`). |
 | Anything else | A directory, relative to the current directory. |
 
@@ -71,6 +72,21 @@ repositories. A failed clone reports `git clone URL failed:` and git's
 message. To install a tag or branch other than the default, clone it
 yourself and install the directory.
 
+`install` prints the commit it installed from git, shortened, beside the
+version (`--json` gives the full id as `commit`), and records the
+repository, the package's directory in it and the full commit id in
+`.tern-origin.json` inside the copy:
+
+```json
+{
+  "url": "https://github.com/stencil-hq/tern-sdk",
+  "path": "plugins/examples/jsonx",
+  "commit": "<full commit id>"
+}
+```
+
+A package installed from a local directory, or linked, has no such file.
+
 Before copying, `install` checks the package without running any Lua:
 `plugin.toml` must parse under schema 1, and the `host` and `window` entries
 and every `styles` file must exist. A package that fails reports `DIR is not
@@ -80,9 +96,10 @@ command prints after the copy.
 The package is installed as `<plugins>/<id>`, named after its manifest `id`
 whatever the source directory is called:
 
-1. The source is copied, following symbolic links and leaving out `.git`,
-   into a dot-named staging directory beside the destination (the loader
-   skips dot names, so a half-finished copy is never loaded).
+1. The source is copied, following symbolic links and leaving out `.git`
+   and `.tern-origin.json`, into a dot-named staging directory beside the
+   destination (the loader skips dot names, so a half-finished copy is never
+   loaded). A git install writes its `.tern-origin.json` there.
 2. An existing copy is moved aside to another dot-named directory, the new
    copy is renamed into place, and the old one is removed. If the rename
    fails, the old copy is moved back.
