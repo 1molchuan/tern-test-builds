@@ -172,7 +172,7 @@ impl Panel {
 						on:click={|dt: &mut Front, _| start_rename(dt)}><i:type/></button>
 					<button class="dt-tool sm dt-src-del" title="Delete snippet" aria-label="Delete snippet"
 						on:click={|dt: &mut Front, _| delete_snippet(dt)}><i:trash/></button>
-					<button class="dt-tool sm dt-src-reveal" title="Reveal in Finder" aria-label="Reveal in Finder"
+					<button class="dt-tool sm dt-src-reveal" title={stencil_platform::REVEAL} aria-label={stencil_platform::REVEAL}
 						on:click={|dt: &mut Front, _| reveal_in_finder(dt)}><i:folder-open/></button>
 					<button class="dt-tool sm dt-src-save" title="Save  ⌘S" aria-label="Save"
 						on:click={|dt: &mut Front, _| save(dt)}><i:save/></button>

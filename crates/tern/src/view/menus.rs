@@ -695,7 +695,7 @@ pub(super) fn link_items(
 				},
 			));
 			items.push(
-				MenuItem::new(stencil_editor::file::REVEAL)
+				MenuItem::new(stencil_platform::REVEAL)
 					.lead(Icon::FolderGo)
 					.on_click(move |app: &mut Tern| app.system.reveal_path(shown.clone())),
 			);

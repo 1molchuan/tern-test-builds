@@ -221,7 +221,7 @@ pub fn text_of(bytes: &[u8]) -> String {
 }
 
 /// The `file://` URI of `path`, percent-encoded.
-fn file_uri(path: &std::path::Path) -> String {
+pub(super) fn file_uri(path: &std::path::Path) -> String {
 	use std::os::unix::ffi::OsStrExt;
 	let mut uri = String::from("file://");
 	for &byte in path.as_os_str().as_bytes() {

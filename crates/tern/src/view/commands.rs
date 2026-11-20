@@ -450,7 +450,7 @@ pub enum Command {
 	/// Browse the focused file's folder from its location's crumbs, as a
 	/// click on its name does.
 	BrowseFolder,
-	/// Show the focused file in Finder.
+	/// Show the focused file in Finder (the platform's file manager).
 	RevealFile,
 	/// Open the focused file in its default app.
 	OpenFileOutside,
@@ -968,7 +968,7 @@ impl Command {
 			Self::ReopenWithEncoding => "Reopen with encoding…",
 			Self::LineEndings => "Convert line endings…",
 			Self::BrowseFolder => "Browse folder…",
-			Self::RevealFile => "Reveal file in Finder",
+			Self::RevealFile => stencil_platform::in_file_manager!("Reveal file"),
 			Self::OpenFileOutside => "Open file in default app",
 			Self::CopyFilePath => "Copy file path",
 			Self::SendSelectionToAgent => "Send selection to agent",

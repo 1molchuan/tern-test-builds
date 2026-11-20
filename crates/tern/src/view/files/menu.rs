@@ -67,9 +67,9 @@ fn transfer_rows(local: bool, folder: bool) -> Vec<MenuItem<Tern>> {
 	items
 }
 
-/// Reveal in Finder (local roots only).
+/// Reveal in Finder, or the platform's file manager (local roots only).
 fn reveal_row() -> MenuItem<Tern> {
-	row("Reveal in Finder", Icon::FolderGo, "alt+cmd+r", ops::reveal_in_finder)
+	row(stencil_platform::REVEAL, Icon::FolderGo, "alt+cmd+r", ops::reveal_in_finder)
 }
 
 /// Whether the shown root is on this Mac.
@@ -277,7 +277,8 @@ fn general(app: &Tern) -> Vec<MenuItem<Tern>> {
 	if local(app) {
 		items.extend([
 			MenuItem::separator(),
-			row("Reveal Root in Finder", Icon::FolderGo, "", reveal_root).disabled(!has_root),
+			row(stencil_platform::in_file_manager!("Reveal Root"), Icon::FolderGo, "", reveal_root)
+				.disabled(!has_root),
 		]);
 	} else if has_root {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]

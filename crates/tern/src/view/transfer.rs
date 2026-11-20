@@ -636,7 +636,7 @@ fn finished(app: &mut Tern, job: u64) {
 			ToastLevel::Info,
 			&format!("Opened a copy of {}", j.label),
 			"Changes stay on this device",
-			reveal_label(),
+			REVEAL_LABEL,
 			"",
 			move |app: &mut Tern| app.system.reveal_path(copy.clone()),
 		);
@@ -663,20 +663,14 @@ fn finished(app: &mut Tern, job: u64) {
 		ToastLevel::Success,
 		&text,
 		&sub,
-		reveal_label(),
+		REVEAL_LABEL,
 		"",
 		move |app: &mut Tern| app.system.reveal_path(first.clone()),
 	);
 }
 
-/// The button that shows a file in Finder (the file manager).
-const fn reveal_label() -> &'static str {
-	if cfg!(target_os = "macos") {
-		"Show in Finder"
-	} else {
-		"Show in file manager"
-	}
-}
+/// The toast button that shows a file in Finder (the file manager).
+const REVEAL_LABEL: &str = stencil_platform::in_file_manager!("Show");
 
 /// Job `job` failed on `failure`: an error toast says so, its command
 /// hears why, and a download's half-written file goes.

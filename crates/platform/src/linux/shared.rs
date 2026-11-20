@@ -438,9 +438,9 @@ pub struct Shared {
 	pub seat:     Seat,
 	/// Cross-thread wakes and messages.
 	pub waker:    Arc<Waker>,
-	/// The desktop's settings and notifications on the session bus, served
-	/// by a thread that ends once this is dropped; `None` when it cannot
-	/// start.
+	/// The desktop's settings, notifications and file manager on the
+	/// session bus, served by a thread that ends once this is dropped; `None`
+	/// when it cannot start.
 	pub desktop:  Option<super::desktop::Desktop>,
 	/// The desktop's settings.
 	pub settings: Cell<DesktopSettings>,

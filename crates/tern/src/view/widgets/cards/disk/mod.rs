@@ -376,11 +376,7 @@ struct Parts {
 impl Parts {
 	/// Mounts the card's skeleton into `body`.
 	fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Self {
-		let open_label = if cfg!(target_os = "macos") {
-			"Show in Finder"
-		} else {
-			"Open in the file manager"
-		};
+		let open_label = stencil_platform::in_file_manager!("Show");
 		let viewbox = format!("0 0 {} {}", SPARK.0, SPARK.1);
 		let head = ui!(ui, body =>
 			<div class="wgc-head">

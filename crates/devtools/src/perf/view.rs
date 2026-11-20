@@ -277,7 +277,7 @@ impl Panel {
 					<span ref=saved class="perf-saved" hidden="true">
 						<span ref=saved_path class="perf-path"/>
 						<span ref=saved_size class="perf-size"/>
-						<button class="dt-tool sm" title="Reveal trace in Finder" aria-label="Reveal trace in Finder"
+						<button class="dt-tool sm" title={REVEAL_TRACE} aria-label={REVEAL_TRACE}
 							on:click={|dt: &mut Front, _| reveal(dt)}><i:folder-open/></button>
 						<button class="dt-tool sm" title="Open ui.perfetto.dev" aria-label="Open ui.perfetto.dev"
 							on:click={|dt: &mut Front, _| dt.effect(Effect::Open(PERFETTO.to_owned()))}><i:globe/></button>
@@ -632,6 +632,9 @@ fn toggle_recording(dt: &mut Front) {
 	let on = dt.model().perf.recording.is_none();
 	dt.send(Top::Perf(Request::Record(on)));
 }
+
+/// The saved trace's reveal button label: "Reveal trace in Finder" on macOS.
+const REVEAL_TRACE: &str = stencil_platform::in_file_manager!("Reveal trace");
 
 /// Reveals the saved trace in Finder / Explorer.
 fn reveal(dt: &mut Front) {

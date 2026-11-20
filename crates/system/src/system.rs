@@ -622,7 +622,8 @@ impl System {
 		self.shell(Call::OpenPath(path.into()));
 	}
 
-	/// Shows `path` selected in Finder / Explorer.
+	/// Shows `path` selected in Finder / File Explorer / the Linux desktop's
+	/// file manager (`stencil_platform::REVEAL` names the action).
 	pub fn reveal_path(&mut self, path: impl Into<PathBuf>) {
 		self.shell(Call::RevealPath(path.into()));
 	}

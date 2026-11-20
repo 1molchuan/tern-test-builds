@@ -37,6 +37,34 @@ pub fn user_idle() -> Option<Duration> {
 	seconds.and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
 }
 
+/// An action's label naming the system's file manager, the place
+/// `Host::reveal_path` and `Host::open_path` of a folder show: `$action` in
+/// Finder on macOS, in File Explorer on Windows and in the File Manager
+/// elsewhere (Linux desktops ship different ones). A `&'static str`, so it
+/// also fits `const` items.
+///
+/// ```
+/// // "Open in Finder" on macOS.
+/// const OPEN: &str = stencil_platform::in_file_manager!("Open");
+/// ```
+#[macro_export]
+macro_rules! in_file_manager {
+	($action:literal) => {
+		if cfg!(target_os = "macos") {
+			concat!($action, " in Finder")
+		} else if cfg!(windows) {
+			concat!($action, " in File Explorer")
+		} else {
+			concat!($action, " in File Manager")
+		}
+	};
+}
+
+/// The label of the action that shows a file selected in the system's file
+/// manager (`Host::reveal_path`): "Reveal in Finder" on macOS
+/// ([`in_file_manager!`](crate::in_file_manager)).
+pub const REVEAL: &str = in_file_manager!("Reveal");
+
 /// Why a host service did not run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostError {

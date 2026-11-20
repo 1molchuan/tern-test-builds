@@ -173,12 +173,13 @@
 //!   URI lists); the primary selection (`Host::set_primary`,
 //!   `Host::primary_text`, Linux only) is `primary-selection-unstable-v1`'s on
 //!   Wayland and `PRIMARY` on X11, pasted on a middle click unless the desktop
-//!   turned that off (`Host::middle_paste`); dialogs and opening and revealing
-//!   files go through the freedesktop tools (`zenity` or `kdialog`, `xdg-open`,
-//!   `gdbus`); notifications, the desktop's settings and secrets are the
-//!   notification server's, the settings portal's and the Secret Service's,
-//!   spoken to over D-Bus directly; the trash is the freedesktop.org trash
-//!   specification's, implemented directly.
+//!   turned that off (`Host::middle_paste`); dialogs and opening files go
+//!   through the freedesktop tools (`zenity` or `kdialog`, `xdg-open`);
+//!   notifications, the desktop's settings, revealing files and secrets are the
+//!   notification server's, the settings portal's, the file manager's
+//!   (`org.freedesktop.FileManager1`, else `xdg-open` of the folder) and the
+//!   Secret Service's, spoken to over D-Bus directly; the trash is the
+//!   freedesktop.org trash specification's, implemented directly.
 //! - wasm32: [`run`] attaches to an HTML canvas and returns a [`Mount`]; the
 //!   browser's event loop drives the [`App`] until it is unmounted. The window
 //!   menu has no visible bar (its accelerators apply), context menus are an
@@ -452,7 +453,7 @@ pub use stencil_input::{
 };
 pub use system::{
 	AppPhase, Display, HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake,
-	PowerEvent, Progress, user_idle,
+	PowerEvent, Progress, REVEAL, user_idle,
 };
 #[cfg(feature = "notifications")]
 pub use system::{

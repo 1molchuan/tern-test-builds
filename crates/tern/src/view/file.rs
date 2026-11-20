@@ -4194,12 +4194,7 @@ fn block_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 			MenuItem::separator(),
 		]);
 		if local {
-			items.push(action_item(
-				id,
-				stencil_editor::file::REVEAL,
-				Icon::FolderGo,
-				FileAction::Reveal,
-			));
+			items.push(action_item(id, stencil_platform::REVEAL, Icon::FolderGo, FileAction::Reveal));
 		}
 		items.push(
 			MenuItem::new("Reveal in Files")
@@ -4288,7 +4283,7 @@ fn folder_items(app: &mut Tern, id: u64, i: usize) -> Vec<MenuItem<Tern>> {
 	if crate::session::hosts::on_this_machine(file.host) {
 		let shown = dir.clone();
 		items.push(
-			MenuItem::new(stencil_editor::file::REVEAL)
+			MenuItem::new(stencil_platform::REVEAL)
 				.lead(Icon::FolderGo)
 				.on_click(move |app: &mut Tern| app.system.reveal_path(shown.clone())),
 		);

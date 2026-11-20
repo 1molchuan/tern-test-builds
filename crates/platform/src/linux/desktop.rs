@@ -1,18 +1,18 @@
-//! Desktop services beyond the compositor. Opening and revealing go
-//! through the freedesktop command line tools every desktop ships
-//! (`xdg-open`, the file manager's D-Bus interface through `gdbus`); missing
-//! tools report [`HostError::Failed`] with what is missing. The settings
-//! portal and the notification server are spoken to over one session bus
-//! connection, served by a thread of its own ([`Desktop`]), which the
-//! host holds and which closes it once dropped. Nothing here blocks the
-//! event loop on something that waits for the user.
+//! Desktop services beyond the compositor. Opening goes through the
+//! freedesktop command line tool every desktop ships (`xdg-open`); a missing
+//! tool reports [`HostError::Failed`] with what is missing. The settings
+//! portal, the notification server and the file manager (revealing) are
+//! spoken to over one session bus connection, served by a thread of its own
+//! ([`Desktop`]), which the host holds and which closes it once dropped.
+//! Nothing here blocks the event loop on something that waits for the user.
 
 #[cfg(feature = "notifications")]
 use std::collections::HashMap;
 use std::{
 	future::{Future, poll_fn},
+	io::ErrorKind,
 	num::NonZeroUsize,
-	path::Path,
+	path::{Path, PathBuf},
 	pin::Pin,
 	process::{Command, Stdio},
 	sync::Arc,
@@ -27,7 +27,10 @@ use zbus::{
 	connection::Builder as BusBuilder, message::Type as MessageType,
 };
 
-use super::shared::{DesktopSettings, Message, Waker};
+use super::{
+	payload::file_uri,
+	shared::{DesktopSettings, Message, Waker},
+};
 use crate::HostError;
 #[cfg(feature = "notifications")]
 use crate::{Event, Notification, app_identity};
@@ -54,6 +57,10 @@ const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 /// The longest a call on the bus may take.
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// The file manager's bus name and interface.
+const FILE_MANAGER: &str = "org.freedesktop.FileManager1";
+/// The file manager's object.
+const FILE_MANAGER_PATH: &str = "/org/freedesktop/FileManager1";
 
 /// Starts `program` with `args` detached (reaped by a thread), without the
 /// CPU renderer's software GL ([`crate::software_gl::scrub`]): what it opens
@@ -89,35 +96,6 @@ fn spawn(program: &str, args: &[&str]) -> Result<(), HostError> {
 	Ok(())
 }
 
-/// Runs `program` with `args` to completion; its standard output.
-fn run(program: &str, args: &[&str]) -> Result<String, HostError> {
-	let started = std::time::Instant::now();
-	let output = Command::new(program)
-		.args(args)
-		.stdin(Stdio::null())
-		.output()
-		.map_err(|err| {
-			tracing::warn!(program, error = %err, "cannot run a program");
-			HostError::Failed(format!("{program}: {err}"))
-		})?;
-	tracing::debug!(
-		program,
-		status = %output.status,
-		elapsed = ?started.elapsed(),
-		"program finished"
-	);
-	if output.status.success() {
-		Ok(String::from_utf8_lossy_owned(output.stdout))
-	} else {
-		let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-		Err(HostError::Failed(if message.is_empty() {
-			format!("{program} failed ({})", output.status)
-		} else {
-			message
-		}))
-	}
-}
-
 /// Opens `url` with its scheme's handler (`xdg-open`); text without a
 /// scheme is refused rather than run.
 pub fn open_url(url: &str) -> Result<(), HostError> {
@@ -141,43 +119,60 @@ pub fn open_path(path: &Path) -> Result<(), HostError> {
 	spawn("xdg-open", &[&path.to_string_lossy()])
 }
 
-/// Shows `path` selected in the file manager (`FileManager1.ShowItems`),
-/// else opens its folder.
-pub fn reveal_path(path: &Path) -> Result<(), HostError> {
+/// Shows `path` selected in the file manager, asked over the session bus by
+/// `desktop`'s thread ([`show_item`]); without one (no session bus) opens
+/// its folder instead.
+pub fn reveal_path(desktop: Option<&Desktop>, path: &Path) -> Result<(), HostError> {
 	if !path.exists() {
 		return Err(HostError::Failed(format!("{} does not exist", path.display())));
 	}
-	let items = format!("['file://{}']", path.to_string_lossy().replace('\'', "\\'"));
-	let shown = run("gdbus", &[
-		"call",
-		"--session",
-		"--dest",
-		"org.freedesktop.FileManager1",
-		"--object-path",
-		"/org/freedesktop/FileManager1",
-		"--method",
-		"org.freedesktop.FileManager1.ShowItems",
-		&items,
-		"",
-	]);
-	match shown {
-		Ok(_) => Ok(()),
-		Err(err) => {
-			tracing::debug!(error = %err, "cannot show the item, opening its folder");
-			spawn("xdg-open", &[&path.parent().unwrap_or(path).to_string_lossy()])
-		},
-	}
+	let path = std::path::absolute(path)
+		.map_err(|err| HostError::Failed(format!("{}: {err}", path.display())))?;
+	let asked =
+		desktop.is_some_and(|desktop| desktop.requests.send(Request::Reveal(path.clone())).is_ok());
+	if asked { Ok(()) } else { open_folder(&path) }
 }
 
-/// The desktop's settings and notifications on the session bus, over one
-/// connection served by a thread of its own (`stencil-desktop`), which
-/// closes it and ends once this is dropped.
+/// Opens the folder holding `path` (`xdg-open`): revealing without a file
+/// manager on the session bus.
+fn open_folder(path: &Path) -> Result<(), HostError> {
+	spawn("xdg-open", &[&path.parent().unwrap_or(path).to_string_lossy()])
+}
+
+/// Asks the file manager on `conn` to show absolute `path` selected in its
+/// folder (`org.freedesktop.FileManager1.ShowItems`), on the I/O runtime so
+/// the desktop's thread goes on serving while a file manager starts. Opens
+/// the folder instead when no file manager answers on the bus; one that
+/// takes past [`TIMEOUT`] to start is left to show the item itself.
+fn show_item(conn: &Connection, path: PathBuf) {
+	let conn = conn.clone();
+	stencil_io::io(Qos::User).spawn(async move {
+		let uri = file_uri(&path);
+		// No startup notification id: the call carries no user activation.
+		let body = (&[uri.as_str()][..], "");
+		let shown = conn
+			.call_method(Some(FILE_MANAGER), FILE_MANAGER_PATH, Some(FILE_MANAGER), "ShowItems", &body)
+			.await;
+		match shown {
+			Ok(_) => tracing::debug!("the file manager shows a revealed item"),
+			Err(zbus::Error::InputOutput(error)) if error.kind() == ErrorKind::TimedOut => {
+				tracing::debug!("the file manager is slow to show a revealed item");
+			},
+			Err(error) => {
+				tracing::debug!(%error, "no file manager on the session bus: opening the folder");
+				if let Err(error) = open_folder(&path) {
+					tracing::warn!(%error, "cannot open a revealed item's folder");
+				}
+			},
+		}
+	});
+}
+
+/// The desktop's settings, notifications and file manager on the session
+/// bus, over one connection served by a thread of its own
+/// (`stencil-desktop`), which closes it and ends once this is dropped.
 pub struct Desktop {
 	/// To the thread.
-	#[cfg_attr(
-		not(feature = "notifications"),
-		expect(dead_code, reason = "held only so that dropping it ends the thread")
-	)]
 	requests: flume::Sender<Request>,
 }
 
@@ -189,6 +184,8 @@ enum Request {
 	/// Close this process's notification with this id.
 	#[cfg(feature = "notifications")]
 	Close(String),
+	/// Show this absolute path selected in the file manager.
+	Reveal(PathBuf),
 }
 
 impl Desktop {
@@ -277,7 +274,8 @@ fn follow(conn: &Connection, interface: &'static str, path: &'static str) -> Opt
 
 /// The desktop's thread: connects to the session bus, follows the settings
 /// portal and the notification server and serves the windows' requests
-/// until the [`Desktop`] is dropped or the bus goes away.
+/// until the [`Desktop`] is dropped or the bus goes away (the reveals left
+/// then open their folders: [`open_unrevealed`]).
 fn serve(waker: Arc<Waker>, inbox: &flume::Receiver<Request>) {
 	let conn = {
 		// The connection's tasks and timers run on the shared I/O runtime.
@@ -288,6 +286,7 @@ fn serve(waker: Arc<Waker>, inbox: &flume::Receiver<Request>) {
 		Ok(conn) => conn,
 		Err(error) => {
 			tracing::debug!(%error, "no desktop settings or notifications: no session D-Bus");
+			open_unrevealed(inbox);
 			return;
 		},
 	};
@@ -310,6 +309,7 @@ fn serve(waker: Arc<Waker>, inbox: &flume::Receiver<Request>) {
 			},
 			#[cfg(feature = "notifications")]
 			Wake::Request(Ok(Request::Close(id))) => state.close(&conn, &id),
+			Wake::Request(Ok(Request::Reveal(path))) => show_item(&conn, path),
 			Wake::Request(Err(_)) => break,
 			Wake::Bus(Some(Ok(message))) => state.handle(&message),
 			Wake::Bus(Some(Err(error))) => {
@@ -317,6 +317,7 @@ fn serve(waker: Arc<Waker>, inbox: &flume::Receiver<Request>) {
 			},
 			Wake::Bus(None) => {
 				tracing::debug!("the session D-Bus closed: the desktop services ended");
+				open_unrevealed(inbox);
 				return;
 			},
 		}
@@ -324,6 +325,23 @@ fn serve(waker: Arc<Waker>, inbox: &flume::Receiver<Request>) {
 	drop(streams);
 	if let Err(error) = wait(conn.close()) {
 		tracing::debug!(%error, "cannot close the desktop services' connection");
+	}
+}
+
+/// Opens the folders of the reveals asked for while the desktop's thread
+/// ended without a session bus; the ones asked later find the thread gone
+/// and open theirs themselves ([`reveal_path`]).
+fn open_unrevealed(inbox: &flume::Receiver<Request>) {
+	for request in inbox.drain() {
+		match request {
+			Request::Reveal(path) => {
+				if let Err(error) = open_folder(&path) {
+					tracing::warn!(%error, "cannot open a revealed item's folder");
+				}
+			},
+			#[cfg(feature = "notifications")]
+			Request::Notify(..) | Request::Close(_) => {},
+		}
 	}
 }
 

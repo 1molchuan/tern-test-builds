@@ -480,7 +480,7 @@ fn more_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 			&& hosts::on_this_machine(hosts::host_of(id));
 		let reveal = path.clone();
 		items.push(
-			MenuItem::new("Reveal in Finder")
+			MenuItem::new(stencil_platform::REVEAL)
 				.lead(Icon::Folder)
 				.disabled(!exists)
 				.on_click(move |app: &mut Tern| app.system.reveal_path(reveal.clone())),

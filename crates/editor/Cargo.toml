@@ -30,7 +30,8 @@ stencil-math.workspace = true
 stencil-mesh.workspace = true
 stencil-model.workspace = true
 # `Keymap`: the host's keyboard conventions (shortcut labels, ⌃-click, drop
-# copy); `path::file_url` for the external view's page.
+# copy) and the file manager's name (`REVEAL`); `path::file_url` for the
+# external view's page.
 stencil-platform.workspace = true
 stencil-os.workspace = true
 stencil-text = { workspace = true, features = ["svg"] }

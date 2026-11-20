@@ -1961,13 +1961,8 @@ fn row_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 		}
 	}
 	if let Some(exe) = exe {
-		let label = if cfg!(target_os = "macos") {
-			"Reveal in Finder"
-		} else {
-			"Show in Folder"
-		};
 		items.push(
-			MenuItem::new(label)
+			MenuItem::new(stencil_platform::REVEAL)
 				.lead(Icon::FolderGo)
 				.on_click(move |app: &mut Tern| app.system.reveal_path(exe.clone())),
 		);

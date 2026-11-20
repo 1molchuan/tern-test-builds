@@ -3259,7 +3259,7 @@ impl FileView {
 			MenuEntry::new("View as Hex", FileAction::ViewAsHex)
 		});
 		rows.push(MenuEntry::separator());
-		rows.push(MenuEntry::new(REVEAL, FileAction::Reveal));
+		rows.push(MenuEntry::new(stencil_platform::REVEAL, FileAction::Reveal));
 		rows.push(MenuEntry::new("Open in Default App", FileAction::OpenOutside));
 		rows.push(MenuEntry::new("Copy Path", FileAction::CopyPath));
 		rows.push(MenuEntry::new("Copy Relative Path", FileAction::CopyRelativePath));
@@ -3289,16 +3289,6 @@ pub fn line_col(text: &stencil_textbuf::Rope, at: usize) -> (u32, u32) {
 	let col = text.byte_to_char(at) - text.byte_to_char(start);
 	(u32::try_from(line).unwrap_or(u32::MAX), u32::try_from(col).unwrap_or(u32::MAX))
 }
-
-/// "Reveal in Finder" where there is a Finder: the `⋯` menu's row, and the
-/// hosts' block and folder menus.
-pub const REVEAL: &str = if cfg!(target_os = "macos") {
-	"Reveal in Finder"
-} else if cfg!(windows) {
-	"Show in Explorer"
-} else {
-	"Show in folder"
-};
 
 /// Encodings a reopen offers, by `encoding_rs` label and name.
 pub const ENCODINGS: &[(&str, &str)] = &[

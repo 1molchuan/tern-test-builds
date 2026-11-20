@@ -63,13 +63,7 @@ const FIXED_AGO: [i64; RECENT] = [2, 14, 60 * 3, 60 * 26, 60 * 24 * 9];
 const MOST: u32 = 20_000;
 
 /// How the system's file manager is named on its button.
-const FILE_MANAGER: &str = if cfg!(target_os = "macos") {
-	"Open in Finder"
-} else if cfg!(windows) {
-	"Open in Explorer"
-} else {
-	"Open folder"
-};
+const FILE_MANAGER: &str = stencil_platform::in_file_manager!("Open");
 
 /// The marker files that say what a folder holds, and what they say: the
 /// first four found show, in this order.

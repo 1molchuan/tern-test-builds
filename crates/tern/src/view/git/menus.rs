@@ -617,12 +617,7 @@ fn this_machine_items(app: &Tern, origin: &Origin, p: &str, items: &mut Vec<Menu
 		let (o, p) = (origin.clone(), p.to_owned());
 		move |app| open_default(app, &o, &p)
 	}));
-	let reveal_label = if cfg!(target_os = "macos") {
-		"Show in Finder"
-	} else {
-		"Show in file manager"
-	};
-	items.push(item(reveal_label, Icon::Folder, {
+	items.push(item(stencil_platform::in_file_manager!("Show"), Icon::Folder, {
 		let (o, p) = (origin.clone(), p.to_owned());
 		move |app| reveal_file(app, &o, &p)
 	}));

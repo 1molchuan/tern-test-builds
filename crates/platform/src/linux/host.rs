@@ -451,9 +451,10 @@ impl Host {
 	}
 
 	/// Shows `path` selected in the file manager
-	/// (`org.freedesktop.FileManager1`), else opens its folder.
+	/// (`org.freedesktop.FileManager1` on the session bus), else opens its
+	/// folder (`xdg-open`).
 	pub fn reveal_path(&mut self, path: &Path) -> Result<(), HostError> {
-		desktop::reveal_path(path)
+		desktop::reveal_path(self.win.shared.desktop.as_ref(), path)
 	}
 
 	/// Moves `path` to the trash (the freedesktop.org trash specification,
