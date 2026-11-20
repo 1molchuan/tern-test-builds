@@ -550,9 +550,13 @@ html.tn-phone {
 		color: var(--t3);
 		transition: transform 0.35s spring(500ms, 0);
 	}
+	/* the prefs' add form shares the name (git-prefs.css): its padding would push the + aside */
 	.gp-add {
+		display: grid;
+		place-items: center;
 		width: 44px;
 		height: 44px;
+		padding: 0;
 		border-radius: 999px;
 		background-color: var(--gp-face);
 		box-shadow: inset 0 0 0 1px var(--l1);

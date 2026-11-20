@@ -70,6 +70,7 @@ versions (`src/changelog.rs`).
 - A program you let receive files (`kitten transfer`) can only be sent the files you approved, no longer any other file it asks for
 - Parked pane cards no longer come up blank after Tern restarts
 - The find bar in a file no longer disappears or flips between top and bottom as you type: it moves to the bottom-right only while it would cover the current match
+- Labels and icons no longer sit a few pixels off center in an omp chat's main button (such as the ask's Submit), the agents tray's MAIN bar, Studio's picker buttons, a glimpse's header buttons and Git's + buttons on a phone
 
 #### Browser blocks
 
@@ -81,7 +82,6 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Resuming an omp session in cmd.exe, or another shell Tern has no quoting rules for, no longer types the file in quotes the shell doesn't read
-- The label of an omp chat's main button, such as the ask's Submit, no longer sits a few pixels right of center (Reader style)
 
 #### Linux
 

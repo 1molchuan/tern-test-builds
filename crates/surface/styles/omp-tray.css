@@ -345,6 +345,9 @@
 		top: 0;
 		z-index: 2;
 		display: grid;
+		/* the label's track is as wide as the label before it turns, wider than the bar: centered
+		   too, or MAIN sits right of the middle */
+		place-content: center;
 		place-items: center;
 		width: 20px;
 		height: 64px;

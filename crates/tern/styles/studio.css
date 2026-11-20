@@ -722,7 +722,7 @@ html.lay-studio {
 		padding: 0 10px;
 		&.primary {
 			height: 30px;
-			padding: 0 6px 0 14px;
+			padding: 0 14px;
 		}
 	}
 	.pk-badge,

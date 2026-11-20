@@ -109,8 +109,9 @@
 	.tn-zoomb {
 		display: none;
 	}
+	/* the icon button's own grid: a flex box would set the icon at its start */
 	.tn-gl {
-		display: inline-flex;
+		display: grid;
 	}
 	.tn-gl-foot {
 		display: flex;
