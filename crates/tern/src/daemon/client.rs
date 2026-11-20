@@ -155,6 +155,38 @@ pub enum Restart {
 	Restored,
 }
 
+/// What [`Client::restart_local`] may do to the programs the daemon runs:
+/// the consent its caller has from its user.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Programs {
+	/// Keep them running: the daemon becomes this build in place, or else
+	/// runs on unchanged ([`RestartError::Kept`]). What a restart whose
+	/// user was told everything keeps running, or was told nothing, does.
+	Keep,
+	/// End them if it must: in place where it can, else the daemon stops
+	/// and this build's restores what it saved. Its user was told they end,
+	/// or nothing would be lost.
+	MayEnd,
+	/// End them: never in place, which keeps the daemon's process (macOS:
+	/// renewing the code identity privacy holds against its programs).
+	End,
+}
+
+/// Why [`Client::restart_local`] did not restart the daemon.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum RestartError {
+	/// It could not become this build in place, which was all
+	/// [`Programs::Keep`] allowed: it runs on unchanged, its programs with
+	/// it. Why.
+	#[error("{0}")]
+	Kept(String),
+	/// The restart failed: why.
+	#[error("{0}")]
+	Failed(String),
+}
+
 /// What [`Client::restart`] (`tern restart`) did.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2851,35 +2883,41 @@ impl Client {
 	/// (its protocol level `version`, from the welcome), as this build's,
 	/// and attaches to it as a window of key `window`.
 	///
-	/// Asked to (`in_place`), a daemon that [`upgrades_in_place`] becomes
-	/// this executable ([`Request::Upgrade`]) and keeps every program running
-	/// ([`Restart::HandedOver`]), unless the restart moves it under Tern's
-	/// launch agent (macOS: `Client::moves_to_agent`). Else, or when that
-	/// fails, it is asked to stop ([`Request::Stop`]: its programs end and
-	/// it saves its state), and once its socket closed this executable's
-	/// daemon starts ([`start_daemon`]: the launch agent's where it can)
-	/// and restores what it saved ([`Restart::Restored`]). The window keeps
-	/// its key ([`Attach::Restore`]).
+	/// Unless `programs` is [`Programs::End`], a daemon that
+	/// [`upgrades_in_place`] becomes this executable ([`Request::Upgrade`])
+	/// and keeps every program running ([`Restart::HandedOver`]), unless the
+	/// restart moves it under Tern's launch agent (macOS:
+	/// `Client::moves_to_agent`). Where it cannot, or that fails,
+	/// [`Programs::Keep`] leaves it running unchanged, this client still
+	/// attached ([`RestartError::Kept`]); otherwise it is asked to stop
+	/// ([`Request::Stop`]: its programs end and it saves its state), and
+	/// once its socket closed this executable's daemon starts
+	/// ([`start_daemon`]: the launch agent's where it can) and restores what
+	/// it saved ([`Restart::Restored`]). The window keeps its key
+	/// ([`Attach::Restore`]).
 	///
 	/// # Errors
-	/// When the executable or the socket's directory is unknown, the old
-	/// daemon still accepts connections after [`STOP`], the new daemon
-	/// cannot start, or it never answers.
+	/// [`RestartError::Kept`] as above; [`RestartError::Failed`] when the
+	/// executable or the socket's directory is unknown, the old daemon
+	/// still accepts connections after [`STOP`], the new daemon cannot
+	/// start, or it never answers.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn restart_local(
 		&self,
 		window: &str,
 		version: u32,
-		in_place: bool,
-	) -> Result<(Self, Welcome, Restart), String> {
-		let path = super::socket_path().ok_or("no directory for the daemon's socket")?;
-		let how = self.restart_unattached(version, in_place)?;
+		programs: Programs,
+	) -> Result<(Self, Welcome, Restart), RestartError> {
+		let Some(path) = super::socket_path() else {
+			return Err(RestartError::Failed(String::from("no directory for the daemon's socket")));
+		};
+		let how = self.restart_unattached(version, programs)?;
 		let within = match how {
 			Restart::HandedOver => UPGRADE,
 			Restart::Restored => STARTUP,
 		};
-		let (client, welcome) =
-			Self::await_daemon(&path, window, within, Attach::Restore).map_err(|e| e.to_string())?;
+		let (client, welcome) = Self::await_daemon(&path, window, within, Attach::Restore)
+			.map_err(|e| RestartError::Failed(e.to_string()))?;
 		Ok((client, welcome, how))
 	}
 
@@ -2890,42 +2928,73 @@ impl Client {
 	/// this executable's started in its place ([`Restart::Restored`]).
 	///
 	/// # Errors
-	/// When the daemon stops for its user (it told this client to quit: a
-	/// successor would undo that stop), the executable or the socket's
-	/// directory is unknown, the old daemon still accepts connections
-	/// after [`STOP`], or the new daemon cannot start.
+	/// [`RestartError::Kept`]: it could not become this build in place,
+	/// all [`Programs::Keep`] allowed, and runs on unchanged.
+	/// [`RestartError::Failed`]: the daemon stops for its user (it told this
+	/// client to quit: a successor would undo that stop), the executable or
+	/// the socket's directory is unknown, the old daemon still accepts
+	/// connections after [`STOP`], or the new daemon cannot start.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub fn restart_unattached(&self, version: u32, in_place: bool) -> Result<Restart, String> {
+	pub fn restart_unattached(
+		&self,
+		version: u32,
+		programs: Programs,
+	) -> Result<Restart, RestartError> {
+		let stopped = || RestartError::Failed(String::from("the sessions were stopped"));
 		if self.quit_requested() {
-			return Err(String::from("the sessions were stopped"));
+			return Err(stopped());
 		}
-		let path = super::socket_path().ok_or("no directory for the daemon's socket")?;
-		let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-		#[cfg(target_os = "macos")]
-		let to_agent = self.moves_to_agent();
-		#[cfg(not(target_os = "macos"))]
-		let to_agent = false;
-		if to_agent {
-			tracing::info!("moving the session daemon under its launch agent");
-		} else if in_place && upgrades_in_place(version) {
-			match self.upgrade(&exe) {
+		let exe = std::env::current_exe().map_err(|e| RestartError::Failed(e.to_string()))?;
+		if programs != Programs::End {
+			let why = match self.in_place(&exe, version) {
 				Ok(()) => return Ok(Restart::HandedOver),
-				Err(error) => tracing::warn!(error = %error, "session daemon did not upgrade in place"),
+				Err(why) => why,
+			};
+			if programs == Programs::Keep {
+				return Err(RestartError::Kept(why));
 			}
 		}
+		let Some(path) = super::socket_path() else {
+			return Err(RestartError::Failed(String::from("no directory for the daemon's socket")));
+		};
 		// It refuses to become another build while it stops for its user:
 		// nor is one started in its place.
 		if self.quit_requested() || super::held_on(&path) {
-			return Err(String::from("the sessions were stopped"));
+			return Err(stopped());
 		}
 		#[cfg(unix)]
 		outlive_pane(&path);
 		self.shared.send(&Request::Stop);
 		if !gone_within(&path, STOP) {
-			return Err(String::from("the session daemon did not stop"));
+			return Err(RestartError::Failed(String::from("the session daemon did not stop")));
 		}
-		start_daemon(&exe, &path).map_err(|e| format!("could not start the daemon: {e}"))?;
+		start_daemon(&exe, &path)
+			.map_err(|e| RestartError::Failed(format!("could not start the daemon: {e}")))?;
 		Ok(Restart::Restored)
+	}
+
+	/// Has the daemon (protocol level `version`) become `exe`'s build in
+	/// place for [`Client::restart_unattached`], where it can: done, or why
+	/// not (it [`upgrades_in_place`] not, moves under Tern's launch agent,
+	/// or [`Client::upgrade`] failed), in its user's words.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn in_place(&self, exe: &Path, version: u32) -> Result<(), String> {
+		#[cfg(target_os = "macos")]
+		if self.moves_to_agent() {
+			tracing::info!("moving the session daemon under its launch agent");
+			return Err(String::from("it moves under Tern's launch agent, which starts it afresh"));
+		}
+		if !upgrades_in_place(version) {
+			return Err(String::from(if cfg!(unix) {
+				"it runs a Tern too old to hand itself over"
+			} else {
+				"on Windows a running daemon cannot hand itself over"
+			}));
+		}
+		self.upgrade(exe).map_err(|error| {
+			tracing::warn!(error = %error, "session daemon did not upgrade in place");
+			error.to_string()
+		})
 	}
 
 	/// Whether [`Client::restart_local`] moves this client's daemon, on this
@@ -6445,6 +6514,60 @@ mod tests {
 			.map(drop)
 			.expect_err("nobody answers");
 		assert!(matches!(ConnectError::from(error), ConnectError::Silent));
+	}
+
+	/// Why [`Refusing`] cannot become another build in place.
+	#[cfg(unix)]
+	const NO_HANDOFF: &str = "cannot write the handoff file";
+
+	/// A daemon that answers an upgrade in place with why it cannot
+	/// ([`NO_HANDOFF`]) and keeps every request it gets.
+	#[cfg(unix)]
+	struct Refusing {
+		/// What it got.
+		sent:   Arc<Mutex<Vec<Request>>>,
+		/// The client's side it answers.
+		shared: Weak<Shared>,
+	}
+
+	#[cfg(unix)]
+	impl Transport for Refusing {
+		fn send(&self, request: &Request) {
+			self.sent.lock().push(request.clone());
+			if let (Request::Upgrade { id, .. }, Some(shared)) = (request, self.shared.upgrade()) {
+				shared.apply(Reply::Error { id: *id, error: String::from(NO_HANDOFF) });
+			}
+		}
+
+		fn close(&self) {}
+
+		fn rtt(&self) -> Option<Duration> {
+			None
+		}
+	}
+
+	/// A restart that may only keep the daemon's programs running leaves a
+	/// daemon that cannot become this build in place running unchanged,
+	/// saying why: it is never asked to stop.
+	#[cfg(unix)]
+	#[test]
+	fn a_restart_keeping_programs_never_stops_a_daemon_that_cannot_hand_over() {
+		let sent = Arc::new(Mutex::new(Vec::new()));
+		let shared = Arc::new_cyclic(|this| {
+			Shared::new(Box::new(Refusing { sent: Arc::clone(&sent), shared: this.clone() }))
+		});
+		shared.welcomed(0, wire::VERSION, None);
+		let client = Client::from_shared(shared);
+
+		let refused = client.restart_unattached(wire::HANDOFF, Programs::Keep);
+		assert_eq!(refused, Err(RestartError::Kept(String::from(NO_HANDOFF))));
+		let requests = std::mem::take(&mut *sent.lock());
+		assert!(matches!(requests.as_slice(), [Request::Upgrade { .. }]), "{requests:?}");
+
+		let too_old = client.restart_unattached(wire::HANDOFF - 1, Programs::Keep);
+		assert!(matches!(too_old, Err(RestartError::Kept(_))), "{too_old:?}");
+		let requests = std::mem::take(&mut *sent.lock());
+		assert!(requests.is_empty(), "nothing asked of a daemon too old: {requests:?}");
 	}
 
 	/// An omp session's answers come by ticket; a cancelled post's and

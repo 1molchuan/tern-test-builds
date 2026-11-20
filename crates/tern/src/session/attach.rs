@@ -61,7 +61,7 @@ use super::{
 use crate::daemon::websocket::redial;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::daemon::{
-	client::{Attach, ConnectError, Restart},
+	client::{Attach, ConnectError, Programs, Restart, RestartError},
 	wire,
 };
 use crate::{
@@ -830,19 +830,23 @@ impl Session {
 	}
 
 	/// Restarts this machine's attached daemon as this build's
-	/// ([`Client::restart_local`]) and takes its panes' screens afresh: one
-	/// that upgrades in place, when that may be (`in_place`), keeps every
-	/// program running; else its programs end, agent panes resume their omp
-	/// sessions, agents and editors start again and the rest come back as
-	/// shells under their scrollback. Other windows reconnect
-	/// by themselves.
+	/// ([`Client::restart_local`]) and takes its panes' screens afresh, doing
+	/// to its programs only what `programs` allows: one that upgrades in
+	/// place, unless they must end ([`Programs::End`]), keeps every program
+	/// running; else, where they may end, they do: agent panes resume their
+	/// omp sessions, agents and editors start again and the rest come back
+	/// as shells under their scrollback. Other windows reconnect by
+	/// themselves. Toasts say how it went.
+	///
+	/// Why the daemon runs on unchanged, still attached, when it could not
+	/// become this build in place and [`Programs::Keep`] allowed nothing
+	/// else: the caller may offer the restart that ends its programs.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub fn restart_daemon(&mut self, in_place: bool) {
-		let _span = tracing::debug_span!("daemon_restart").entered();
-		let Some(client) = self.host(LOCAL).and_then(|h| h.client.clone()) else {
-			return;
-		};
-		match client.restart_local(&self.window_key, self.daemon_version, in_place) {
+	pub fn restart_daemon(&mut self, programs: Programs) -> Option<String> {
+		let _span = tracing::debug_span!("daemon_restart", ?programs).entered();
+		let client = self.host(LOCAL).and_then(|h| h.client.clone())?;
+		let mut kept = None;
+		match client.restart_local(&self.window_key, self.daemon_version, programs) {
 			Ok((client, welcome, restart)) => {
 				self.drop_terminals(LOCAL, "The session daemon restarted");
 				self.join_host(LOCAL, client, welcome, true);
@@ -859,7 +863,17 @@ impl Session {
 					pane:  None,
 				});
 			},
-			Err(error) => {
+			Err(RestartError::Kept(why)) => {
+				tracing::warn!(why = %why, "session daemon kept running its build");
+				self.toasts.push(Toast {
+					level: ToastLevel::Error,
+					text:  String::from("The session daemon couldn't become this build in place"),
+					sub:   format!("{why} · every program kept running"),
+					pane:  None,
+				});
+				kept = Some(why);
+			},
+			Err(RestartError::Failed(error)) => {
 				tracing::warn!(error = %error, "cannot restart session daemon");
 				self.toasts.push(Toast {
 					level: ToastLevel::Error,
@@ -870,6 +884,7 @@ impl Session {
 			},
 		}
 		self.touch();
+		kept
 	}
 
 	/// Keeps the older daemon [`Session::stale_daemon`] names: this window's

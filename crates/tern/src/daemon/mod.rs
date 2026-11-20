@@ -110,8 +110,11 @@
 //! file ([`wire::Handoff`]). The new image (`tern daemon --handoff PATH`)
 //! takes the socket and every pane over as they were: the programs stay
 //! the process's children and keep running, and windows reconnect to the
-//! same socket. A daemon that cannot (older, on Windows, or the `exec`
-//! failed) is stopped and restored as after a crash.
+//! same socket. A daemon that cannot (older, on Windows, its handoff file
+//! unwritable, or the `exec` failed) is stopped and restored as after a
+//! crash only when the window's user let its programs end or nothing would
+//! be lost ([`client::Programs`]); otherwise it runs on unchanged, and the
+//! window says why and offers that restart.
 //!
 //! `tern restart` asks the daemon to
 //! [`Restart`](wire::Request::Restart) Tern: every local window that said

@@ -3,9 +3,10 @@
 //! icon, the text beside and under it and the menu ([`tray`]); the ids its
 //! rows report back ([`Choice`]); and what Stop Sessions… says: its
 //! question ([`stop_question`]) and why nothing stopped ([`refusal`],
-//! [`unreachable`]).
+//! [`unreachable`]); and Restart Session Daemon's question once the daemon
+//! could not become the new build in place ([`restart_question`]).
 
-use stencil_platform::{Action, Menu, MessageBox, MessageKind, Tray};
+use stencil_platform::{Action, DialogResult, Menu, MessageBox, MessageKind, Tray};
 
 use super::{has_window, icon::Icons};
 use crate::{
@@ -27,9 +28,13 @@ const ROW_WIDTH: usize = 64;
 /// The index of Stop among [`stop_question`]'s buttons.
 pub(super) const STOP_BUTTON: usize = 0;
 
-/// The index of Cancel among [`stop_question`]'s buttons: the default one,
-/// so that the Return that chose the menu row cannot also end the programs.
+/// The index of Cancel among [`stop_question`]'s and [`restart_question`]'s
+/// buttons: the default one, so that the Return that chose the menu row
+/// cannot also end the programs.
 const CANCEL_BUTTON: usize = 1;
+
+/// The index of Restart among [`restart_question`]'s buttons.
+const RESTART_BUTTON: usize = 0;
 
 /// The system whose tray shows the icon: they differ in what stands beside
 /// it ([`title`]).
@@ -368,6 +373,31 @@ pub(super) fn stop_question(programs: u32, working: u32) -> MessageBox {
 		cancel:   Some(CANCEL_BUTTON),
 		checkbox: None,
 	}
+}
+
+/// The question Restart Session Daemon asks when the daemon could not
+/// become the new build in place (`why`) and runs on unchanged: whether to
+/// restart it ending its programs.
+pub(super) fn restart_question(why: &str) -> MessageBox {
+	MessageBox {
+		kind:     MessageKind::Warning,
+		title:    Some(String::from(NAME)),
+		message:  String::from("Restart the session daemon and end its programs?"),
+		detail:   Some(format!(
+			"It couldn't become this build in place ({why}) and kept running as it was. Restarting \
+			 it ends the programs it runs: omp sessions resume, agents and editors start again, \
+			 other panes come back as shells with their scrollback."
+		)),
+		buttons:  vec![String::from("Restart"), String::from("Cancel")],
+		default:  CANCEL_BUTTON,
+		cancel:   Some(CANCEL_BUTTON),
+		checkbox: None,
+	}
+}
+
+/// Whether [`restart_question`] closed with `result` by its Restart button.
+pub(super) const fn restart_confirmed(result: &DialogResult) -> bool {
+	matches!(result, DialogResult::Message { button, .. } if *button == RESTART_BUTTON)
 }
 
 /// A box saying `headline` and `detail` under it, with OK alone: why Stop
@@ -737,5 +767,21 @@ mod tests {
 				.detail
 				.is_some_and(|detail| detail.starts_with("1 agent is mid-turn."))
 		);
+	}
+
+	#[test]
+	fn only_the_restart_button_lets_the_programs_end() {
+		let question = restart_question("cannot write the handoff file");
+		assert_eq!(question.buttons[RESTART_BUTTON], "Restart");
+		assert_eq!(question.default, CANCEL_BUTTON, "Return keeps the programs");
+		assert!(
+			question
+				.detail
+				.is_some_and(|detail| detail.contains("(cannot write the handoff file)"))
+		);
+		let pressed = |button| DialogResult::Message { button, checked: false };
+		assert!(restart_confirmed(&pressed(RESTART_BUTTON)));
+		assert!(!restart_confirmed(&pressed(CANCEL_BUTTON)));
+		assert!(!restart_confirmed(&DialogResult::Unshown));
 	}
 }

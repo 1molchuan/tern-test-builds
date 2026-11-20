@@ -25,7 +25,7 @@ use super::{
 use crate::{
 	daemon::{
 		self,
-		client::{AttentionFeed, Client, Restarted},
+		client::{AttentionFeed, Client, Programs, RestartError, Restarted},
 		wire::{Show, Stop, Summary},
 	},
 	settings::Settings,
@@ -42,8 +42,9 @@ pub(super) enum Job {
 	Show(Show),
 	/// Restart to Update: Tern again, as installed now.
 	Update,
-	/// Restart Session Daemon: as this build, in place where it can.
-	RestartDaemon,
+	/// Restart Session Daemon: as this build, doing to its programs only
+	/// this. Answered with [`Note::Kept`] when it ran on unchanged.
+	RestartDaemon(Programs),
 	/// Stop Sessions…: ask the daemon to stop, `confirmed` once its user
 	/// answered the question. Answered with [`Note::Stop`].
 	Stop {
@@ -69,6 +70,10 @@ pub(super) enum Note {
 	/// The daemon's answer to a [`Job::Stop`]; `None`: it gave none in the
 	/// time a request gets.
 	Stop(Option<Stop>),
+	/// A [`Job::RestartDaemon`] that could only keep the programs found
+	/// the daemon could not become this build in place, and left it
+	/// running unchanged: why.
+	Kept(String),
 }
 
 /// What the daemon last said.
@@ -183,7 +188,12 @@ impl Worker {
 			match job {
 				Job::Show(what) => show(&self.client, &self.shared, what),
 				Job::Update => update(&self.client),
-				Job::RestartDaemon => restart_daemon(&self.client, self.version, &self.shared),
+				Job::RestartDaemon(programs) => {
+					if let Some(why) = restart_daemon(&self.client, self.version, &self.shared, programs)
+					{
+						self.tell(Note::Kept(why));
+					}
+				},
 				Job::Stop { confirmed } => {
 					let answer = self.client.shutdown(confirmed);
 					if let Some(note) = stop_note(answer, self.client.quit_requested()) {
@@ -335,18 +345,37 @@ fn update(client: &Client) {
 }
 
 /// Restart Session Daemon, as the palette's command for this machine's
-/// daemon: it becomes this build in place, else stops and this build's
+/// daemon, doing to its programs only what `programs` allows: it becomes
+/// this build in place, else, where they may end, stops and this build's
 /// starts and restores what it saved. Either ends this connection; the
 /// helper outlives it until the new daemon runs ([`Shared::over`]), which
-/// starts a tray of its own.
-fn restart_daemon(client: &Client, version: u32, shared: &Shared) {
+/// starts a tray of its own. Why the daemon runs on unchanged, when
+/// [`Programs::Keep`] allowed nothing but an upgrade in place that could
+/// not be.
+fn restart_daemon(
+	client: &Client,
+	version: u32,
+	shared: &Shared,
+	programs: Programs,
+) -> Option<String> {
 	shared.restarting.store(true, Ordering::Release);
-	match client.restart_unattached(version, true) {
-		Ok(how) => tracing::info!(?how, "session daemon restarted"),
-		Err(error) => tracing::warn!(error = %error, "cannot restart the session daemon"),
-	}
+	let kept = match client.restart_unattached(version, programs) {
+		Ok(how) => {
+			tracing::info!(?how, "session daemon restarted");
+			None
+		},
+		Err(RestartError::Kept(why)) => {
+			tracing::warn!(why = %why, "the session daemon kept running its build");
+			Some(why)
+		},
+		Err(error) => {
+			tracing::warn!(error = %error, "cannot restart the session daemon");
+			None
+		},
+	};
 	shared.restarting.store(false, Ordering::Release);
 	shared.wake.wake();
+	kept
 }
 
 /// Starts Tern, detached from this process (the helper, `tern quick`), so

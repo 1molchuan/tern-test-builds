@@ -26,8 +26,16 @@
 //! per window in a toast instead). The
 //! palette's Restart session daemon (listed whenever the daemon can become
 //! this build, [`restartable`], outdated or not) runs [`restart`]
-//! ([`Session::restart_daemon`]). New Window stays shut beside an outdated
+//! ([`Session::restart_daemon`]), which asks first when programs would end
+//! and something would be lost. New Window stays shut beside an outdated
 //! daemon ([`refuse_window`] offers the restart instead).
+//!
+//! A restart ends programs only with its user's word or when nothing is
+//! lost ([`Programs`]): one that promised, or did not say, that everything
+//! keeps running only ever upgrades in place. A daemon that can't (its
+//! handoff failed, it timed out) runs on unchanged with the window
+//! attached; a toast says why, and a dialog offers the restart that ends
+//! its programs.
 //!
 //! On macOS a daemon process keeps the code identity it started with, even
 //! once it became this build in place, and macOS privacy (TCC) holds it
@@ -56,6 +64,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, ui};
 
 use super::Tern;
+use crate::daemon::client::Programs;
 
 /// Asks once whether to replace the older daemon
 /// [`Session::stale_daemon`](crate::session::Session::stale_daemon) names;
@@ -134,8 +143,8 @@ static ASKED: AtomicBool = AtomicBool::new(false);
 /// What a window does about an outdated daemon ([`upgrade`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Upgrade {
-	/// Restarts it at once.
-	Now,
+	/// Restarts it at once, doing to its programs only this.
+	Now(Programs),
 	/// Asks whether to restart it, in a dialog at every launch.
 	Ask,
 	/// Offers to restart it, in a toast.
@@ -145,13 +154,14 @@ enum Upgrade {
 /// What a window does about an outdated daemon.
 ///
 /// A packaged window (`packaged`) restarts it at once when every program
-/// keeps running (`keeps_programs`), the way an update finishes, or after
-/// Restart to Update (`restarted`: its user chose to update) when the
-/// restart loses nothing it runs (`loses_nothing`, which asks the daemon:
-/// called only then). Otherwise it asks. A development build only offers it
-/// in a toast: its executable is a checkout's, which the daemon should not
-/// come to run unasked, and one attaching to an installed Tern's daemon is
-/// routine.
+/// keeps running (`keeps_programs`), the way an update finishes, keeping
+/// them ([`Programs::Keep`]), or after Restart to Update (`restarted`: its
+/// user chose to update) when the restart loses nothing it runs
+/// (`loses_nothing`, which asks the daemon: called only then), which may
+/// end them ([`Programs::MayEnd`]). Otherwise it asks. A development build
+/// only offers it in a toast: its executable is a checkout's, which the
+/// daemon should not come to run unasked, and one attaching to an installed
+/// Tern's daemon is routine.
 fn upgrade(
 	packaged: bool,
 	keeps_programs: bool,
@@ -160,10 +170,37 @@ fn upgrade(
 ) -> Upgrade {
 	if !packaged {
 		Upgrade::Offer
-	} else if keeps_programs || (restarted && loses_nothing()) {
-		Upgrade::Now
+	} else if keeps_programs {
+		Upgrade::Now(Programs::Keep)
+	} else if restarted && loses_nothing() {
+		Upgrade::Now(Programs::MayEnd)
 	} else {
 		Upgrade::Ask
+	}
+}
+
+/// What a restart whose user was told whether programs keep running
+/// (`keeps_programs`, what the toast or dialog said) may do to them.
+const fn told(keeps_programs: bool) -> Programs {
+	if keeps_programs {
+		Programs::Keep
+	} else {
+		Programs::MayEnd
+	}
+}
+
+/// What a restart whose user was told nothing about its programs may do
+/// to them ([`restart`]): keep them where the daemon becomes this build in
+/// place (`keeps_programs`), else end them when that loses nothing
+/// (`loses_nothing`, which asks the daemon: called only then). `None`: its
+/// user is asked first.
+fn untold(keeps_programs: bool, loses_nothing: impl FnOnce() -> bool) -> Option<Programs> {
+	if keeps_programs {
+		Some(Programs::Keep)
+	} else if loses_nothing() {
+		Some(Programs::MayEnd)
+	} else {
+		None
 	}
 }
 
@@ -187,9 +224,9 @@ pub fn offer(app: &mut Tern) {
 	let session = &app.session;
 	let packaged = crate::commit().is_some();
 	match upgrade(packaged, keeps_programs, restarted, || session.daemon_restart_loses_nothing()) {
-		Upgrade::Now => {
-			tracing::info!(keeps_programs, restarted, "restarting the outdated session daemon");
-			app.session.restart_daemon(true);
+		Upgrade::Now(programs) => {
+			tracing::info!(?programs, restarted, "restarting the outdated session daemon");
+			restart_with(app, programs);
 		},
 		Upgrade::Ask if !ASKED.swap(true, Ordering::Relaxed) => ask_restart(app, keeps_programs),
 		Upgrade::Ask => {},
@@ -197,8 +234,8 @@ pub fn offer(app: &mut Tern) {
 	}
 }
 
-/// Offers [`restart`] in a toast (`keeps_programs`: the daemon's programs
-/// keep running).
+/// Offers to restart the outdated daemon in a toast (`keeps_programs`: the
+/// daemon's programs keep running, as it says).
 fn offer_restart(app: &mut Tern, keeps_programs: bool) {
 	let sub = if keeps_programs {
 		"Restart it to finish updating: everything keeps running"
@@ -213,12 +250,12 @@ fn offer_restart(app: &mut Tern, keeps_programs: bool) {
 		sub,
 		"Restart",
 		"",
-		restart,
+		move |app: &mut Tern| restart_with(app, told(keeps_programs)),
 	);
 }
 
 /// Asks whether to restart the outdated daemon (`keeps_programs`: its
-/// programs keep running).
+/// programs keep running, as it says).
 fn ask_restart(app: &mut Tern, keeps_programs: bool) {
 	let ends = if keeps_programs {
 		"Everything it runs keeps running."
@@ -241,9 +278,40 @@ fn ask_restart(app: &mut Tern, keeps_programs: bool) {
 		checkbox: None,
 	};
 	app.system
+		.message_box_then(question, move |app: &mut Tern, result| {
+			if matches!(result, DialogResult::Message { button: 0, .. }) {
+				restart_with(app, told(keeps_programs));
+			}
+		});
+}
+
+/// Asks whether to restart the daemon and end its programs, which it
+/// can't become this build without (`kept`: why its upgrade in place just
+/// failed); Restart does it ([`Programs::MayEnd`]).
+fn ask_ending(app: &mut Tern, kept: Option<&str>) {
+	const ENDS: &str = "Restarting it ends the programs it runs: omp sessions resume, agents and \
+	                    editors start again, other panes come back as shells with their scrollback.";
+	let detail = match kept {
+		Some(why) => format!(
+			"It couldn't become this build in place ({why}) and kept running as it was. {ENDS}"
+		),
+		None => format!("It can't become this build in place. {ENDS}"),
+	};
+	let question = MessageBox {
+		kind:     MessageKind::Warning,
+		title:    Some(String::from("Session daemon")),
+		message:  String::from("Restart the session daemon and end its programs?"),
+		detail:   Some(detail),
+		buttons:  vec![String::from("Restart"), String::from("Cancel")],
+		// Cancel: the Return that chose the restart can't also end them.
+		default:  1,
+		cancel:   Some(1),
+		checkbox: None,
+	};
+	app.system
 		.message_box_then(question, |app: &mut Tern, result| {
 			if matches!(result, DialogResult::Message { button: 0, .. }) {
-				restart(app);
+				restart_with(app, Programs::MayEnd);
 			}
 		});
 }
@@ -264,9 +332,29 @@ pub fn refuse_window(app: &mut Tern) {
 	);
 }
 
-/// Restarts the outdated daemon as this build's.
+/// Restarts the daemon as this build's, its user told nothing about its
+/// programs.
+///
+/// The palette's Restart session daemon, [`refuse_window`]'s and other
+/// toasts: in place keeping them, else ending them only when that loses
+/// nothing ([`untold`]), else asking first ([`ask_ending`]).
 pub fn restart(app: &mut Tern) {
-	app.session.restart_daemon(true);
+	let keeps_programs = app.session.daemon_restart_keeps_programs();
+	let session = &app.session;
+	match untold(keeps_programs, || session.daemon_restart_loses_nothing()) {
+		Some(programs) => restart_with(app, programs),
+		None => ask_ending(app, None),
+	}
+}
+
+/// Restarts the daemon as this build's, doing to its programs only what
+/// `programs` allows; when it could only keep them and the daemon could
+/// not become this build in place, offers the restart that ends them
+/// ([`ask_ending`]).
+fn restart_with(app: &mut Tern, programs: Programs) {
+	if let Some(why) = app.session.restart_daemon(programs) {
+		ask_ending(app, Some(&why));
+	}
 	app.render();
 }
 
@@ -396,7 +484,7 @@ fn renew_daemon(app: &mut Tern) {
 #[cfg(target_os = "macos")]
 fn renew_now(app: &mut Tern) {
 	tracing::info!("restarting the session daemon under this build's code identity");
-	app.session.restart_daemon(false);
+	app.session.restart_daemon(Programs::End);
 	app.render();
 }
 
@@ -416,11 +504,14 @@ mod tests {
 				answer
 			}
 		};
-		// An upgrade in place keeps everything: no need to ask the daemon.
-		assert_eq!(upgrade(true, true, false, loses(false)), Upgrade::Now);
+		// An upgrade in place keeps everything: no need to ask the daemon,
+		// and it may only keep them, even after Restart to Update.
+		assert_eq!(upgrade(true, true, false, loses(false)), Upgrade::Now(Programs::Keep));
+		assert_eq!(upgrade(true, true, true, loses(true)), Upgrade::Now(Programs::Keep));
 		assert_eq!(asked.get(), 0);
-		// After Restart to Update, a restart that ends nothing goes ahead.
-		assert_eq!(upgrade(true, false, true, loses(true)), Upgrade::Now);
+		// After Restart to Update, a restart that ends nothing goes ahead
+		// and may end what rests.
+		assert_eq!(upgrade(true, false, true, loses(true)), Upgrade::Now(Programs::MayEnd));
 		assert_eq!(upgrade(true, false, true, loses(false)), Upgrade::Ask);
 		assert_eq!(asked.get(), 2);
 		// Without an update the user decides, whatever runs.
@@ -430,5 +521,25 @@ mod tests {
 		assert_eq!(upgrade(false, true, true, loses(true)), Upgrade::Offer);
 		assert_eq!(upgrade(false, false, false, loses(true)), Upgrade::Offer);
 		assert_eq!(asked.get(), 2);
+	}
+
+	#[test]
+	fn a_restart_ends_programs_only_when_its_user_was_told_or_nothing_is_lost() {
+		// The toast and the dialog: what their text said.
+		assert_eq!(told(true), Programs::Keep);
+		assert_eq!(told(false), Programs::MayEnd);
+		// The palette says nothing about programs.
+		let asked = Cell::new(false);
+		let loses = |answer: bool| {
+			let asked = &asked;
+			move || {
+				asked.set(true);
+				answer
+			}
+		};
+		assert_eq!(untold(true, loses(false)), Some(Programs::Keep));
+		assert!(!asked.get(), "keeping them needs no question to the daemon");
+		assert_eq!(untold(false, loses(true)), Some(Programs::MayEnd));
+		assert_eq!(untold(false, loses(false)), None, "its user is asked first");
 	}
 }

@@ -42,16 +42,20 @@
 //! settings' own writer, and the check marks follow `settings.json` as any
 //! Tern changes it. Stop Sessions… asks the daemon, which says whether
 //! programs run; then the helper asks its user, naming what the daemon
-//! said ends, before it asks the daemon again, confirmed (`stop`).
+//! said ends, before it asks the daemon again, confirmed (`stop`). Restart
+//! Session Daemon keeps every program running: the daemon becomes this
+//! build in place, or else runs on unchanged and the helper asks its user
+//! whether to restart it ending them ([`menu::restart_question`]).
 //!
 //! # How it ends
 //!
 //! With its connection: when the daemon stops, when it says quit (the
 //! setting turned off, Stop Sessions…, a newer build's daemon taking over
 //! with a helper of its own), or when the socket drops. The one exception
-//! is Restart Session Daemon where the daemon cannot become the new build
-//! in place: the helper outlives the daemon it stopped until the new one
-//! runs, then leaves the tray to that one's helper.
+//! is Restart Session Daemon its user let end the programs, where the
+//! daemon cannot become the new build in place: the helper outlives the
+//! daemon it stopped until the new one runs, then leaves the tray to that
+//! one's helper.
 
 use std::{process::ExitCode, sync::Arc, time::Duration};
 
@@ -70,7 +74,7 @@ use self::{
 use crate::{
 	daemon::{
 		self,
-		client::Client,
+		client::{Client, Programs},
 		wire::{ClientKind, Show, Summary},
 	},
 	settings,
@@ -119,6 +123,9 @@ struct Helper {
 	stop:    Flow,
 	/// The box [`Self::stop`] has up.
 	dialog:  Option<DialogId>,
+	/// The question whether to restart the daemon ending its programs
+	/// ([`menu::restart_question`]), while it is up.
+	restart: Option<DialogId>,
 	/// Watches `settings.json` for as long as the helper runs.
 	_watch:  Option<FileWatch>,
 }
@@ -175,6 +182,7 @@ pub fn main() -> ExitCode {
 		tray: None,
 		stop: Flow::default(),
 		dialog: None,
+		restart: None,
 	};
 	// The window is the tray's anchor and is never shown.
 	let options = WindowOptions {
@@ -248,7 +256,8 @@ impl Helper {
 			Choice::ShareSessions => Job::ShareSessions(!self.shown.share_sessions),
 			Choice::StartAtLogin => Job::StartAtLogin(self.shown.login != Login::On),
 			Choice::Update => Job::Update,
-			Choice::RestartDaemon => Job::RestartDaemon,
+			// The row says nothing of programs ending: only once asked.
+			Choice::RestartDaemon => Job::RestartDaemon(Programs::Keep),
 			Choice::Stop => {
 				let step = self.stop.chosen();
 				self.step(host, step);
@@ -311,6 +320,15 @@ impl App for Helper {
 				self.step(host, step);
 				true
 			},
+			Event::Dialog { id, result } if self.restart == Some(id) => {
+				self.restart = None;
+				#[cfg(target_os = "macos")]
+				host.hide_app();
+				if menu::restart_confirmed(&result) {
+					self.ask(Job::RestartDaemon(Programs::MayEnd));
+				}
+				true
+			},
 			_ => false,
 		}
 	}
@@ -329,6 +347,10 @@ impl App for Helper {
 					let step = self.stop.heard(answer);
 					self.step(host, step);
 				},
+				Note::Kept(why) if self.restart.is_none() => {
+					self.restart = Some(host.message_box(&menu::restart_question(&why)));
+				},
+				Note::Kept(_) => {},
 			}
 		}
 		self.summary = self.shared.summary();
