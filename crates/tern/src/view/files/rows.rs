@@ -522,10 +522,12 @@ impl Fill<'_> {
 			slot.meta_s.clone_from(&self.text);
 			ui.set_text(slot.meta, &self.text);
 		}
-		// Status.
+		// Folders draw a CSS dot; files show the status glyph.
+		if slot.status != status || (slot.bits ^ bits) & Bit::DIR != 0 {
+			ui.set_text(slot.st, if dir { "" } else { status.glyph() });
+		}
 		if slot.status != status {
 			slot.status = status;
-			ui.set_text(slot.st, if dir { "" } else { status.glyph() });
 			for (s, class) in [
 				(Status::Untracked, "s-new"),
 				(Status::Staged, "s-stg"),

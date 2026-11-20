@@ -3,11 +3,6 @@
 ready
 files fixture git
 ready
-# One folder at a time: listings landing in another order hand the pane's pooled row elements out
-# differently.
-files expand src
-files expand src/view
-files expand notes
-files expand target
+files expand src src/view notes target
 files wait
 shot files-git
