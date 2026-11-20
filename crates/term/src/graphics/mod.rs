@@ -758,6 +758,7 @@ impl Graphics {
 					&medium_name(&name),
 					cmd.data_offset,
 					cmd.data_size,
+					MAX_DATA_SZ,
 				) {
 					Ok(data) => {
 						self.loading.buf = data;

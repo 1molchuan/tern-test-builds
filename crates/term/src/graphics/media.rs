@@ -56,7 +56,10 @@ pub fn decode_png(data: &[u8]) -> Result<Bitmap, (Code, String)> {
 ///
 /// `name` is the payload of the command interpreted as a path. `size` and
 /// `offset` are the `S` and `O` keys: zero must be passed for "not given", in
-/// which case the whole file from `offset` on is read.
+/// which case the whole file from `offset` on is read. At most `limit` bytes
+/// are taken (`MAX_DATA_SZ`, as for a direct upload): a range holding more is
+/// refused before anything is read, so a client naming a huge file or object
+/// cannot make the terminal hold it.
 ///
 /// Errors are the code and message to put into the reply.
 pub fn read_medium(
@@ -64,11 +67,12 @@ pub fn read_medium(
 	name: &str,
 	offset: u32,
 	size: u32,
+	limit: usize,
 ) -> Result<Vec<u8>, (Code, String)> {
 	match kind {
-		Transmission::Shm => read_shm(name, offset, size),
+		Transmission::Shm => read_shm(name, offset, size, limit),
 		Transmission::File | Transmission::TempFile => {
-			let data = read_file(name, offset, size);
+			let data = read_file(name, offset, size, limit);
 			// A temporary file is deleted whether or not it could be read, as
 			// long as it is where temporary files belong and carries the marker
 			// that says the client meant it to be temporary.
@@ -85,8 +89,27 @@ pub fn read_medium(
 	}
 }
 
-/// Read the data of a regular file.
-fn read_file(name: &str, offset: u32, size: u32) -> Result<Vec<u8>, (Code, String)> {
+/// Where the bytes a medium of `len` bytes yields for the `O` (`offset`) and
+/// `S` (`size`, 0: to the end) keys start, and how many there are, both cut at
+/// its end.
+///
+/// # Errors
+/// [`Code::EBig`] when there are more than `limit`.
+fn span(len: u64, offset: u32, size: u32, limit: usize) -> Result<(u64, usize), (Code, String)> {
+	let start = u64::from(offset).min(len);
+	let rest = len - start;
+	let count = match size {
+		0 => rest,
+		size => rest.min(u64::from(size)),
+	};
+	match usize::try_from(count) {
+		Ok(count) if count <= limit => Ok((start, count)),
+		_ => Err((Code::EBig, "Too much data".to_string())),
+	}
+}
+
+/// Read the data of a regular file: at most `limit` bytes ([`span`]).
+fn read_file(name: &str, offset: u32, size: u32, limit: usize) -> Result<Vec<u8>, (Code, String)> {
 	let path = Path::new(name);
 	// Check without opening so that a FIFO or device file cannot block us.
 	let meta = std::fs::metadata(path).map_err(|e| open_error(&e))?;
@@ -102,21 +125,19 @@ fn read_file(name: &str, offset: u32, size: u32) -> Result<Vec<u8>, (Code, Strin
 		);
 		return Err((Code::EPerm, "Permission denied to read image file".to_string()));
 	}
+	let (start, count) = span(meta.len(), offset, size, limit)?;
 	let mut file = std::fs::File::open(path).map_err(|e| open_error(&e))?;
+	if start != 0 {
+		file
+			.seek(SeekFrom::Start(start))
+			.map_err(|e| read_error(&e))?;
+	}
 	let mut data = Vec::new();
-	if offset != 0 {
-		file
-			.seek(SeekFrom::Start(u64::from(offset)))
-			.map_err(|e| read_error(&e))?;
-	}
-	if size == 0 {
-		file.read_to_end(&mut data).map_err(|e| read_error(&e))?;
-	} else {
-		file
-			.take(u64::from(size))
-			.read_to_end(&mut data)
-			.map_err(|e| read_error(&e))?;
-	}
+	// No more than was checked: a file growing meanwhile yields no more.
+	file
+		.take(count as u64)
+		.read_to_end(&mut data)
+		.map_err(|e| read_error(&e))?;
 	Ok(data)
 }
 
@@ -190,9 +211,10 @@ fn is_path_in_temp_dir(path: &Path) -> bool {
 		.any(|c| real.starts_with(c))
 }
 
-/// Read a POSIX shared memory object and unlink it, as kitty does.
+/// Read a POSIX shared memory object (at most `limit` bytes, [`span`]) and
+/// unlink it, as kitty does.
 #[cfg(unix)]
-fn read_shm(name: &str, offset: u32, size: u32) -> Result<Vec<u8>, (Code, String)> {
+fn read_shm(name: &str, offset: u32, size: u32, limit: usize) -> Result<Vec<u8>, (Code, String)> {
 	use std::os::fd::FromRawFd;
 	let cname = std::ffi::CString::new(name).map_err(|_| {
 		(
@@ -211,30 +233,32 @@ fn read_shm(name: &str, offset: u32, size: u32) -> Result<Vec<u8>, (Code, String
 	}
 	// SAFETY: fd is a fresh, valid descriptor that nothing else owns.
 	let file = unsafe { std::fs::File::from_raw_fd(fd) };
-	let result = mapped(&file, offset, size);
+	let result = mapped(&file, offset, size, limit);
 	// SAFETY: shm_unlink only reads the NUL terminated name.
 	unsafe { crate::shm::unlink(cname.as_ptr()) };
 	result
 }
 
-/// Bytes `offset..offset + size` (`size` 0: to the end, either cut at the
-/// end) of shared memory object `file`. Read through a mapping: macOS cannot
-/// read(2) a shared memory object (ENXIO).
+/// The bytes of shared memory object `file` the `O` and `S` keys name, at
+/// most `limit` ([`span`]). Read through a mapping: macOS cannot read(2) a
+/// shared memory object (ENXIO).
 #[cfg(unix)]
-fn mapped(file: &std::fs::File, offset: u32, size: u32) -> Result<Vec<u8>, (Code, String)> {
+fn mapped(
+	file: &std::fs::File,
+	offset: u32,
+	size: u32,
+	limit: usize,
+) -> Result<Vec<u8>, (Code, String)> {
 	use std::os::fd::AsRawFd as _;
 	let len = file.metadata().map_err(|e| read_error(&e))?.len();
-	let len = usize::try_from(len).map_err(|_| read_error(&std::io::Error::other("too large")))?;
-	let start = usize::try_from(offset).unwrap_or(usize::MAX).min(len);
-	let end = match size {
-		0 => len,
-		size => start
-			.saturating_add(usize::try_from(size).unwrap_or(usize::MAX))
-			.min(len),
-	};
-	if start == end {
+	let (start, count) = span(len, offset, size, limit)?;
+	if count == 0 {
 		return Ok(Vec::new());
 	}
+	let len = usize::try_from(len).map_err(|_| read_error(&std::io::Error::other("too large")))?;
+	// `start + count` is at most `len`, which fits.
+	let start = start as usize;
+	let end = start + count;
 	// SAFETY: maps `len` readable bytes of the open object; unmapped below,
 	// once, before returning.
 	let map = unsafe {
@@ -253,7 +277,12 @@ fn mapped(file: &std::fs::File, offset: u32, size: u32) -> Result<Vec<u8>, (Code
 
 /// Shared memory objects do not exist on this platform.
 #[cfg(not(unix))]
-fn read_shm(_name: &str, _offset: u32, _size: u32) -> Result<Vec<u8>, (Code, String)> {
+fn read_shm(
+	_name: &str,
+	_offset: u32,
+	_size: u32,
+	_limit: usize,
+) -> Result<Vec<u8>, (Code, String)> {
 	Err((Code::ENotSup, "POSIX shared memory is not supported on this platform".to_string()))
 }
 
@@ -296,7 +325,7 @@ pub fn write_shm(name: &str, data: &[u8]) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-	use super::*;
+	use super::{super::MAX_DATA_SZ, *};
 
 	#[test]
 	fn inflate_requires_the_exact_size() {
@@ -345,10 +374,12 @@ mod tests {
 	#[test]
 	fn non_regular_files_are_refused() {
 		let dir = std::env::temp_dir();
-		let (code, msg) = read_medium(Transmission::File, dir.to_str().unwrap(), 0, 0).unwrap_err();
+		let (code, msg) =
+			read_medium(Transmission::File, dir.to_str().unwrap(), 0, 0, MAX_DATA_SZ).unwrap_err();
 		assert_eq!(code, Code::EPerm);
 		assert_eq!(msg, "Permission denied to read image file");
-		let (code, _) = read_medium(Transmission::File, "/definitely/not/here", 0, 0).unwrap_err();
+		let (code, _) =
+			read_medium(Transmission::File, "/definitely/not/here", 0, 0, MAX_DATA_SZ).unwrap_err();
 		assert_eq!(code, Code::EBadF);
 	}
 
@@ -357,11 +388,34 @@ mod tests {
 		let path = std::env::temp_dir().join("stencil-graphics-offset-test");
 		std::fs::write(&path, b"0123456789").unwrap();
 		let name = path.to_str().unwrap();
-		assert_eq!(read_medium(Transmission::File, name, 0, 0).unwrap(), b"0123456789");
-		assert_eq!(read_medium(Transmission::File, name, 3, 4).unwrap(), b"3456");
-		assert_eq!(read_medium(Transmission::File, name, 8, 0).unwrap(), b"89");
-		assert_eq!(read_medium(Transmission::File, name, 20, 4).unwrap(), b"");
+		let read = |offset, size| read_medium(Transmission::File, name, offset, size, MAX_DATA_SZ);
+		assert_eq!(read(0, 0).unwrap(), b"0123456789");
+		assert_eq!(read(3, 4).unwrap(), b"3456");
+		assert_eq!(read(8, 0).unwrap(), b"89");
+		assert_eq!(read(20, 4).unwrap(), b"");
 		let _ = std::fs::remove_file(&path);
+	}
+
+	/// A file or object holding more than the limit for the range asked is
+	/// refused (kitty's `EFBIG`) instead of read; a range within it reads.
+	#[test]
+	fn media_past_the_limit_are_refused() {
+		let path = std::env::temp_dir().join("stencil-graphics-limit-test");
+		std::fs::write(&path, b"0123456789").unwrap();
+		let name = path.to_str().unwrap();
+		let read = |offset, size, limit| read_medium(Transmission::File, name, offset, size, limit);
+		assert_eq!(read(0, 0, 9).unwrap_err().0, Code::EBig);
+		assert_eq!(read(0, 10, 9).unwrap_err().0, Code::EBig);
+		assert_eq!(read(2, 0, 8).unwrap(), b"23456789");
+		assert_eq!(read(0, 9, 9).unwrap(), b"012345678");
+		let _ = std::fs::remove_file(&path);
+		#[cfg(unix)]
+		{
+			let shm = format!("/stencil-graphics-limit-{}", std::process::id());
+			if write_shm(&shm, b"shared memory payload").is_ok() {
+				assert_eq!(read_medium(Transmission::Shm, &shm, 0, 0, 4).unwrap_err().0, Code::EBig);
+			}
+		}
 	}
 
 	#[test]
@@ -369,7 +423,7 @@ mod tests {
 		let named = std::env::temp_dir().join("tty-graphics-protocol-delete-me");
 		std::fs::write(&named, b"payload").unwrap();
 		assert_eq!(
-			read_medium(Transmission::TempFile, named.to_str().unwrap(), 0, 0).unwrap(),
+			read_medium(Transmission::TempFile, named.to_str().unwrap(), 0, 0, MAX_DATA_SZ).unwrap(),
 			b"payload"
 		);
 		assert!(!named.exists(), "a temporary file carrying the marker must be deleted");
@@ -377,7 +431,7 @@ mod tests {
 		let unnamed = std::env::temp_dir().join("stencil-graphics-keep-me");
 		std::fs::write(&unnamed, b"payload").unwrap();
 		assert_eq!(
-			read_medium(Transmission::TempFile, unnamed.to_str().unwrap(), 0, 0).unwrap(),
+			read_medium(Transmission::TempFile, unnamed.to_str().unwrap(), 0, 0, MAX_DATA_SZ).unwrap(),
 			b"payload"
 		);
 		assert!(unnamed.exists(), "a file without the marker must be kept");
@@ -392,16 +446,13 @@ mod tests {
 		// shared memory objects at all; the failure path is checked regardless.
 		// macOS rounds an object up to its page size, so the read names the
 		// size, as clients do (`S`).
+		let read =
+			|name: &str, offset, size| read_medium(Transmission::Shm, name, offset, size, MAX_DATA_SZ);
 		if write_shm(&name, b"shared memory payload").is_ok() {
-			assert_eq!(read_medium(Transmission::Shm, &name, 7, 6).unwrap(), b"memory");
+			assert_eq!(read(&name, 7, 6).unwrap(), b"memory");
 			// The object was unlinked, so a second read fails.
-			assert_eq!(read_medium(Transmission::Shm, &name, 0, 0).unwrap_err().0, Code::EBadF);
+			assert_eq!(read(&name, 0, 0).unwrap_err().0, Code::EBadF);
 		}
-		assert_eq!(
-			read_medium(Transmission::Shm, "/stencil-graphics-not-here", 0, 0)
-				.unwrap_err()
-				.0,
-			Code::EBadF
-		);
+		assert_eq!(read("/stencil-graphics-not-here", 0, 0).unwrap_err().0, Code::EBadF);
 	}
 }
