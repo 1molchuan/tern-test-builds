@@ -24,15 +24,10 @@ fn mirror(x: i32, n: i32) -> i32 {
 	if n <= 1 {
 		return 0;
 	}
-	let period = 2 * n;
-	var m = x % period;
-	if m < 0 {
-		m += period;
-	}
-	if m >= n {
-		m = period - 1 - m;
-	}
-	return m;
+	// The reflection repeats the edge texels, so -1 maps like 0.
+	let period = 2u * u32(n);
+	let m = u32(select(x, ~x, x < 0)) % period;
+	return i32(min(m, period - 1u - m));
 }
 
 // Flags bit 1: a color matrix folded into this pass (columns v8..v11, bias
@@ -69,13 +64,25 @@ fn merged_offset(p: i32, margin: i32, extent: i32, size: i32, inside: bool) -> i
 	if inside {
 		return 2 * (p - margin) + 1;
 	}
-	return mirrored_offset(p, margin, extent, size, false) + mirrored_offset(p + 1, margin, extent, size, false);
+	if size <= 1 {
+		return 0;
+	}
+	let a = clamp(p, 0, extent) - margin;
+	let b = clamp(p + 1, 0, extent) - margin;
+	// After reflecting the negative axis, the pair is still adjacent
+	// unless clamped to the same texel or straddling -1 and 0.
+	let first = u32(max(select(a, ~b, a < 0), 0));
+	let period = 2u * u32(size);
+	let m = first % period;
+	// At the period boundary the last and first texels both map to 0.
+	let next = min(m + u32(a != b && b != 0), period - 1u);
+	return i32(min(m, period - 1u - m) + min(next, period - 1u - next));
 }
 
-// Source coordinates of a merged extraction tap: region origin `o` plus
-// half the summed offsets (sx, sy).
-fn extract_uv(o: vec2f, sx: i32, sy: i32, dims: vec2f) -> vec2f {
-	return (o + vec2f(vec2i(sx, sy)) * 0.5 + vec2f(0.5)) / dims;
+// One coordinate of a merged extraction tap: region origin plus half the
+// sum of the two mirrored offsets.
+fn extract_coord(origin: f32, offset: i32, dim: f32) -> f32 {
+	return (origin + f32(offset) * 0.5 + 0.5) / dim;
 }
 
 @fragment
@@ -192,25 +199,42 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 			let hi = min(extent, margin + size - vec2i(1));
 			let inside_x = p0.x >= margin.x && last.x <= hi.x;
 			let inside_y = p0.y >= margin.y && last.y <= hi.y;
+			if f == 1 {
+				let m = vec2i(
+					mirrored_offset(p0.x, margin.x, extent.x, size.x, inside_x),
+					mirrored_offset(p0.y, margin.y, extent.y, size.y, inside_y),
+				);
+				return post(textureLoad(src, origin + m, 0));
+			}
 			// A folded color matrix clamps each input separately, so only
 			// merge box taps when no matrix is present.
-			if f > 1 && (f % 2) == 0 && (fp.flags & 2u) == 0u {
+			if (f & 1) == 0 && (fp.flags & 2u) == 0u {
 				let dims = vec2f(textureDimensions(src));
 				var box = vec4f(0.0);
 				let o = vec2f(origin);
+				let end = p0.x + f;
 				for (var dy = 0; dy < f; dy += 2) {
 					let sy = merged_offset(p0.y + dy, margin.y, extent.y, size.y, inside_y);
+					let v = extract_coord(o.y, sy, dims.y);
 					var px = p0.x;
 					// Eight taps per iteration so their fetches overlap.
-					for (; px + 16 <= p0.x + f; px += 16) {
-						let c0 = textureSampleLevel(src, lin, extract_uv(o, merged_offset(px, margin.x, extent.x, size.x, inside_x), sy, dims), 0.0);
-						let c1 = textureSampleLevel(src, lin, extract_uv(o, merged_offset(px + 2, margin.x, extent.x, size.x, inside_x), sy, dims), 0.0);
-						let c2 = textureSampleLevel(src, lin, extract_uv(o, merged_offset(px + 4, margin.x, extent.x, size.x, inside_x), sy, dims), 0.0);
-						let c3 = textureSampleLevel(src, lin, extract_uv(o, merged_offset(px + 6, margin.x, extent.x, size.x, inside_x), sy, dims), 0.0);
-						let c4 = textureSampleLevel(src, lin, extract_uv(o, merged_offset(px + 8, margin.x, extent.x, size.x, inside_x), sy, dims), 0.0);
-						let c5 = textureSampleLevel(src, lin, extract_uv(o, merged_offset(px + 10, margin.x, extent.x, size.x, inside_x), sy, dims), 0.0);
-						let c6 = textureSampleLevel(src, lin, extract_uv(o, merged_offset(px + 12, margin.x, extent.x, size.x, inside_x), sy, dims), 0.0);
-						let c7 = textureSampleLevel(src, lin, extract_uv(o, merged_offset(px + 14, margin.x, extent.x, size.x, inside_x), sy, dims), 0.0);
+					for (; px + 16 <= end; px += 16) {
+						let sx0 = merged_offset(px, margin.x, extent.x, size.x, inside_x);
+						let sx1 = merged_offset(px + 2, margin.x, extent.x, size.x, inside_x);
+						let sx2 = merged_offset(px + 4, margin.x, extent.x, size.x, inside_x);
+						let sx3 = merged_offset(px + 6, margin.x, extent.x, size.x, inside_x);
+						let sx4 = merged_offset(px + 8, margin.x, extent.x, size.x, inside_x);
+						let sx5 = merged_offset(px + 10, margin.x, extent.x, size.x, inside_x);
+						let sx6 = merged_offset(px + 12, margin.x, extent.x, size.x, inside_x);
+						let sx7 = merged_offset(px + 14, margin.x, extent.x, size.x, inside_x);
+						let c0 = textureSampleLevel(src, lin, vec2f(extract_coord(o.x, sx0, dims.x), v), 0.0);
+						let c1 = textureSampleLevel(src, lin, vec2f(extract_coord(o.x, sx1, dims.x), v), 0.0);
+						let c2 = textureSampleLevel(src, lin, vec2f(extract_coord(o.x, sx2, dims.x), v), 0.0);
+						let c3 = textureSampleLevel(src, lin, vec2f(extract_coord(o.x, sx3, dims.x), v), 0.0);
+						let c4 = textureSampleLevel(src, lin, vec2f(extract_coord(o.x, sx4, dims.x), v), 0.0);
+						let c5 = textureSampleLevel(src, lin, vec2f(extract_coord(o.x, sx5, dims.x), v), 0.0);
+						let c6 = textureSampleLevel(src, lin, vec2f(extract_coord(o.x, sx6, dims.x), v), 0.0);
+						let c7 = textureSampleLevel(src, lin, vec2f(extract_coord(o.x, sx7, dims.x), v), 0.0);
 						box += c0;
 						box += c1;
 						box += c2;
@@ -220,8 +244,9 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 						box += c6;
 						box += c7;
 					}
-					for (; px < p0.x + f; px += 2) {
-						box += textureSampleLevel(src, lin, extract_uv(o, merged_offset(px, margin.x, extent.x, size.x, inside_x), sy, dims), 0.0);
+					for (; px < end; px += 2) {
+						let sx = merged_offset(px, margin.x, extent.x, size.x, inside_x);
+						box += textureSampleLevel(src, lin, vec2f(extract_coord(o.x, sx, dims.x), v), 0.0);
 					}
 				}
 				return box * (4.0 / f32(f * f));

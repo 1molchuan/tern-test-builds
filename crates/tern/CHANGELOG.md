@@ -99,6 +99,7 @@ versions (`src/changelog.rs`).
 - Staging, selecting or marking files reviewed in Files › Changes, a Git block's file list or Review changes no longer scrolls the list back to the top
 - Expanding or collapsing folders in Files no longer doubles a folder’s Git dot or makes a modified file’s dot disappear
 - Labels and icons no longer sit a few pixels off center in an omp chat's main button (such as the ask's Submit), the agents tray's MAIN bar, Studio's picker buttons, a glimpse's header buttons and Git's + buttons on a phone
+- Backdrop blurs and effects drawn with OpenGL (Linux and Android without Vulkan) no longer pull wrong colors in from past their edges
 
 #### Browser blocks
 
