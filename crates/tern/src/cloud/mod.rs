@@ -58,10 +58,12 @@ pub const WORK_WINDOW: &str = "tern-cloud";
 /// What login shell `shell` is typed to resume omp session `file`.
 ///
 /// `shell` is the shell's program (empty: the user's; `None`: one Tern
-/// doesn't know, a remote host's default). The line is `omp --resume
-/// 'FILE'` quoted for it. In a shell of no known flavor (cmd.exe, xonsh, …)
-/// the file goes bare when no shell reads anything in it as syntax, else
-/// `None`; `None` too for a file that is no session file.
+/// can't name, a remote host's default). The line is `omp --resume 'FILE'`
+/// quoted for it, a shell Tern can't name taken for a POSIX one where the
+/// file is a POSIX path. In a named shell of no known flavor (cmd.exe,
+/// xonsh, …), or one Tern can't name on a Windows host, the file goes bare
+/// when no shell reads anything in it as syntax, else `None`; `None` too
+/// for a file that is no session file.
 pub fn resume_line(shell: Option<&str>, file: &str) -> Option<String> {
 	crate::daemon::typed_resume(shell, file)
 }
@@ -137,24 +139,27 @@ mod tests {
 		assert_eq!(project_name(Path::new("/")), "project");
 		assert_eq!(project_name(&Path::new("/w").join("x".repeat(80))).len(), 64);
 	}
-	/// A shell of no known flavor (cmd.exe, where `'` quotes nothing and
-	/// `&` runs a command), or one Tern doesn't know, is typed a file only
-	/// bare, when it holds nothing any shell reads as syntax; the known
-	/// flavors quote a file holding `'`, spaces and `&` as one argument, on
-	/// disk or not.
+	/// A named shell of no known flavor (cmd.exe, where `'` quotes nothing
+	/// and `&` runs a command), or one Tern can't name on a Windows host, is
+	/// typed a file only bare, when it holds nothing any shell reads as
+	/// syntax; the known flavors, and a shell Tern can't name on a host of
+	/// POSIX paths, quote a file holding `'`, spaces and `&` as one
+	/// argument, on disk or not.
 	#[test]
 	fn a_resume_is_typed_only_in_a_shell_tern_quotes_for() {
 		// An absolute path on every system.
 		let root = if cfg!(windows) { "C:/" } else { "/" };
-		let unknown = [
-			None,
+		let named = [
 			Some("cmd.exe"),
 			Some(r"C:\Windows\System32\cmd.exe"),
 			Some("/usr/bin/xonsh"),
 			Some("elvish"),
 		];
+		// A shell Tern can't name, on a host whose paths are Windows'.
+		let unknown: &[Option<&str>] = if cfg!(windows) { &[None] } else { &[] };
+		let unknown = named.iter().chain(unknown).copied();
 		let plain = format!("{root}home/me/.omp/sessions/1_a-b.c.jsonl");
-		for shell in unknown {
+		for shell in unknown.clone() {
 			let bare = format!("omp --resume {plain}");
 			assert_eq!(resume_line(shell, &plain), Some(bare), "{shell:?}");
 		}
@@ -166,7 +171,7 @@ mod tests {
 		let special = " '\"&|;<>()$%!^~*?#{}[]`=,@+é\t";
 		for c in special.chars() {
 			let file = format!("{root}s/a{c}b.jsonl");
-			for shell in unknown {
+			for shell in unknown.clone() {
 				assert_eq!(resume_line(shell, &file), None, "{shell:?}: {file}");
 			}
 		}
@@ -180,6 +185,13 @@ mod tests {
 			("nu", format!(r#"omp --resume "{root}s/it's a b&calc&.jsonl""#)),
 		] {
 			assert_eq!(resume_line(Some(shell), &file), Some(line), "{shell}");
+		}
+		// A remote host's default shell: POSIX quotes for a POSIX path, never
+		// for a drive path, even one in a `file:` URL's form.
+		let posix = r"omp --resume '/s/it'\''s a b&calc&.jsonl'";
+		if cfg!(unix) {
+			assert_eq!(resume_line(None, "/s/it's a b&calc&.jsonl").as_deref(), Some(posix));
+			assert_eq!(resume_line(None, "/C:/s/a b&calc&.jsonl"), None);
 		}
 		assert_eq!(resume_line(Some("/bin/zsh"), "relative.jsonl"), None, "no session file");
 		assert_eq!(resume_line(None, "relative.jsonl"), None, "no session file");

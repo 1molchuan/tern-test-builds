@@ -689,10 +689,13 @@ pub(super) fn typed_reopen(
 /// What login shell `shell` is typed to resume omp session `file`.
 ///
 /// `shell` is a program path or name (empty: this host's
-/// [`crate::profile::shell`]; `None`: a shell Tern doesn't know). The line
-/// is `omp --resume 'FILE'` quoted for the shell's [`Flavor`], as
-/// [`typed_reopen`] quotes. In a shell of no known flavor (cmd.exe, xonsh,
-/// an unknown one) the file goes bare when it holds nothing any shell reads
+/// [`crate::profile::shell`]; `None`: one Tern can't name, a remote host's
+/// default). The line is `omp --resume 'FILE'` quoted for the shell's
+/// [`Flavor`], as [`typed_reopen`] quotes. A shell Tern can't name is taken
+/// for a POSIX one where the file is a POSIX path ([`posix_path`]): its host
+/// is not Windows, and the login shells there read those quotes. In a named
+/// shell of no known flavor (cmd.exe, xonsh), or one Tern can't name on a
+/// Windows host, the file goes bare when it holds nothing any shell reads
 /// as syntax ([`plain_in_every_shell`]). `None` otherwise, and for a file
 /// that is no [`session_file`]. The file may be on another host: whether it
 /// is on disk is the caller's to check.
@@ -700,12 +703,23 @@ pub(super) fn typed_reopen(
 pub fn typed_resume(shell: Option<&str>, file: &str) -> Option<String> {
 	let handle = Handle::Omp { file: session_file(file)?.to_owned(), restore: false };
 	let reopen = Reopen::Resume;
-	let Some(shell) = shell.and_then(Flavor::of) else {
+	let flavor = match shell {
+		Some(shell) => Flavor::of(shell),
+		None => posix_path(file).then_some(Flavor::Posix),
+	};
+	let Some(shell) = flavor else {
 		return plain_in_every_shell(file).then(|| format!("omp {} {file}", reopen.flag()));
 	};
 	let mut line = format!("{} {} ", handle.typed_prefix(shell), reopen.flag());
 	shell.quoted_into(handle.text(), &mut line);
 	Some(line)
+}
+
+/// Whether `file` is a path as hosts other than Windows write them: rooted
+/// at `/`, and no drive in a `file:` URL's form (`/C:/x`).
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn posix_path(file: &str) -> bool {
+	file.starts_with('/') && crate::pathlink::windows_absolute(file).is_none()
 }
 
 /// Whether `word` reaches a command as itself unquoted in every shell:
