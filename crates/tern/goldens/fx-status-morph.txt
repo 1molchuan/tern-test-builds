@@ -1,13 +1,10 @@
-# Last-command widget morph: the widget bar's running command (live dot) morphs into how it ended when it finishes,
-# `build` → `✓ 2.0s` (frozen ~60, ~120 and ~180 ms in), then at rest; a failing one (`check`) ends
-# in red the same way. A command starting shows at once.
-ready
+# Last-command widget: play command starts and exits on the document clock,
+# so the live and mid-transition frames show the same phases under load.
 widgets classic
-run "build() { sleep 2; }; check() { sleep 2; return 1; }; clear"
-run "build"
+surface-play "goldens/fixtures/status-morph.jsonl" paced
+wait 400
 shot fx-status-morph-running
-freeze-anims
-ready
+wait 1600
 motion-at 60
 shot fx-status-morph-60
 motion-at 120
@@ -17,8 +14,6 @@ shot fx-status-morph-180
 motion-at 600
 shot fx-status-morph-rest
 thaw
-run "check"
-freeze-anims
-ready
+wait 3000
 motion-at 600
 shot fx-status-morph-failed

@@ -9,6 +9,7 @@ tab new
 surface-play "goldens/fixtures/omp-app-git.jsonl" until s:2#4
 tab new
 surface-play "goldens/fixtures/omp-tools.jsonl" until 39
+surface-highlighted
 tab 1
 peek mission
 wait 300

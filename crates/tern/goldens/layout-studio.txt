@@ -10,7 +10,8 @@ running "btop"
 tab new
 run "git log --oneline -6 --color=always"
 tab new
-run "ls -G"
+run "ls -G" done
+wait 700
 shot layout-studio
 tab new
 tab new
@@ -20,4 +21,6 @@ tab new
 tab new
 tab new
 tab new
+ready
+wait 700
 shot layout-studio-many

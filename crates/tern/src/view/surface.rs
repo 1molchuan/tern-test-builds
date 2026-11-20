@@ -1808,6 +1808,19 @@ pub fn sync_copies(
 	ready
 }
 
+/// Whether the focused pane's mounted diffs have received their syntax spans.
+pub(super) fn highlighted(app: &Tern) -> bool {
+	app.session
+		.focus_id()
+		.and_then(|id| app.stage.surfaces(id))
+		.is_none_or(|views| {
+			views
+				.mounted
+				.iter()
+				.all(|m| !m.view.pending_diff_highlights())
+		})
+}
+
 /// Acknowledges only the sequences in a successful thumbnail capture.
 /// Updates received while the GPU capture was pending remain unacknowledged.
 pub fn acknowledge(views: &mut Views, term: &mut Terminal, captured: &[(SurfaceId, u64)]) {

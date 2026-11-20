@@ -271,9 +271,9 @@ impl Runner {
 			|| self.status == Some(Status::Busy)
 	}
 
-	/// What the chip shows: its state, label and title.
-	pub fn chip(&self) -> (Chip, String, String) {
-		let chip = if self.dead.is_some() {
+	/// The kernel state shown in the toolbar.
+	pub(super) fn chip_state(&self) -> Chip {
+		if self.dead.is_some() {
 			Chip::Dead
 		} else if self.starting.is_some() {
 			Chip::Starting
@@ -286,7 +286,12 @@ impl Runner {
 				Some(Status::Starting) | None => Chip::Starting,
 				Some(Status::Idle) => Chip::Idle,
 			}
-		};
+		}
+	}
+
+	/// What the chip shows: its state, label and title.
+	pub fn chip(&self) -> (Chip, String, String) {
+		let chip = self.chip_state();
 		let label = self.info.as_ref().map_or_else(
 			|| {
 				self

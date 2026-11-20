@@ -10,7 +10,9 @@ files wait
 hover ".ft-row[data-name='rows.rs']"
 wait 1000
 file wait peek
+wait 300
 shot glimpse-hover
 click ".ft-row[data-name='rows.rs']"
+file wait
 wait 600
 shot glimpse-hover-promoted

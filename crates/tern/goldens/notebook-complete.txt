@@ -7,4 +7,6 @@ notebook new
 zoom
 notebook type import o
 notebook complete
+# Sample the end of the kernel dot's 300 ms transition to idle.
+motion-at 300
 shot notebook-complete

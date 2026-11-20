@@ -1881,6 +1881,8 @@ pub fn settled(app: &Tern) -> bool {
 	app.stage.notebook_views_ref().all(|v| {
 		v.phase != Phase::Loading
 			&& !v.busy()
+			// The process can answer side requests before announcing readiness.
+			&& v.kernel.chip_state() != kernel::Chip::Starting
 			&& !sheets::waiting(v)
 			&& !phone::waiting(v)
 			&& v.file.as_ref().is_none_or(io::File::idle)

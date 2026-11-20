@@ -326,6 +326,9 @@ pub enum World {
 	/// ([`super::surface`]).
 	#[op(flatten)]
 	SurfacePlay(super::surface::Play),
+	/// Waits for background syntax highlighting in the focused pane's diffs.
+	#[op("surface-highlighted")]
+	SurfaceHighlighted,
 	/// Surfaces' media viewers ([`super::surface_media::Script`]).
 	#[op(flatten)]
 	SurfaceMedia(super::surface_media::Script),
@@ -903,6 +906,10 @@ impl scenario::World for World {
 			Self::SurfacePlay(play) => {
 				app.render();
 				return play.run(app);
+			},
+			Self::SurfaceHighlighted => {
+				app.render();
+				return Ok(Settle::Until { done: super::surface::highlighted, then: SETTLED_MS });
 			},
 			Self::SurfaceMedia(script) => return script.run(app),
 			Self::Feed(file) => {

@@ -219,8 +219,9 @@ notifications.
 | --- | --- |
 | `feed "<path>"` | Prints a text fixture into the focused pane as terminal output. |
 | `surface-play "<path>" [from <frame>] [until <frame>] [paced [<times>]]` | Replays a JSON-lines surface recording, optionally bounded by frames or at its recorded pace. |
+| `surface-highlighted` | Waits for syntax highlighting in the focused pane's mounted diffs before capturing the pane. |
 
-These commands read an existing path directly, otherwise resolve it under the
+The replay commands read an existing path directly, otherwise resolve it under the
 fixture root. `feed` reads UTF-8, converts line endings to CR LF, removes the
 last newline and expands literal `\e` and `\a` to Escape and Bell. Both
 commands restart the focused pane with a silent replay program when necessary,

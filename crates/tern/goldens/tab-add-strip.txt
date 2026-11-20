@@ -26,6 +26,7 @@ shot tab-add-strip-drag
 drop 100 400 text "tern-block:new_shell_block" copy
 drag-end copy
 up
+ready
 wait 500
 shot tab-add-strip-dropped
 layout float

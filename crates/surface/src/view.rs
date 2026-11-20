@@ -3147,6 +3147,16 @@ impl View {
 			})
 	}
 
+	/// Whether diffs mounted in this view still have syntax spans arriving.
+	pub fn pending_diff_highlights(&self) -> bool {
+		self
+			.st
+			.borrow()
+			.nodes
+			.values()
+			.any(kinds::diff::highlight_pending)
+	}
+
 	/// Whether raster callbacks still need to land before a headless capture.
 	pub fn pending_images(&self) -> bool {
 		self.st.borrow().images.pending_images()
