@@ -15,48 +15,49 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Review comments**: in Review changes, comment on a line or a range of lines (pick them and press C, or click a line's +); comments show under their lines, follow them as the file changes, and stay after Tern restarts
-- **Review branches and commits**: Review changes can read the checked-out branch since it left the default branch, its pull request or a recent commit (switch at the top of its sheet); Review commit and Review branch in a git block's menus open one on any commit, commits selected together or branch
-- **Ask an agent from a review**: Ask agent sends your question with the file, lines and change around them to the agent working in the repository (starting one when there is none); Send comments to agent hands it every comment as one review to address
-- Mark files reviewed in Review changes (V, or the check before a file); the list counts reviewed files, and a file whose changes change again is no longer marked
-- **Show/hide widget bar** (⌘J; Ctrl+Alt+Shift+J on Windows and Linux) puts the widget bar away and brings it back with the same widgets; rebind it in Settings › Keyboard, or use View › Hide Widget Bar and the bar's right-click menu
+- **Show/hide widget bar** (⌘J; Ctrl+Alt+Shift+J on Windows and Linux) puts the widget bar away and brings it back with its widgets; also in View › Hide Widget Bar and the bar's right-click menu
+
+#### Review changes
+
+- **Review comments**: comment on a line or a range (select it and press C, or click a line's +); comments stay with their lines as the file changes, and across restarts
+- **Review a branch or commit**: switch Review changes to the checked-out branch, its pull request or a recent commit, or open any commit or branch from a git block's Review commit and Review branch
+- **Ask agent** about the lines you picked: your question goes with the file and change to the repository's agent, starting one if needed; Send comments to agent hands it every comment as one review
+- Mark files reviewed (V, or the check before a file); a file whose changes change again loses its mark
 
 #### omp & agent chats
 
-- **Copy link to session** (⌥⇧⌘C; Ctrl+Alt+Shift+C on Windows and Linux) in an omp chat's and its tab's right-click menu: opening the link later brings Tern forward on that chat wherever it moved, or resumes the session once its block has closed
-- Agents tray setting (Settings › Appearance › Programs): turn it off to see running subagents and background jobs as the earlier "N agents running" counters over the composer
+- **Copy link to session** (⌥⇧⌘C; Ctrl+Alt+Shift+C on Windows and Linux) in an omp chat's or tab's right-click menu: the link brings you back to that chat later, or resumes its session once the block has closed
+- Agents tray setting (Settings › Appearance › Programs): turn it off to get back the "N agents running" counters over the composer
 
 #### Plugins
 
-- `tern.ui.md(text, opts)`: `cwd` sets the folder shell blocks run in, `run = false` turns Run off, `icons = true` draws Run and Copy as icons, `head = "always"` keeps the code head shown
-- A split dragged in a plugin's canvas keeps its new sizes: `cx.canvas:get` reads them, a recreated canvas draws them, and the owning plugin hears of it through the new `canvas_resized` event
+- `tern.ui.md(text, opts)` code blocks: `cwd` sets where Run runs, `run = false` turns Run off, `icons = true` shows Run and Copy as icons, `head = "always"` keeps the head shown
+- `canvas_resized` event: a split the user drags in a plugin's canvas keeps its sizes, which `cx.canvas:get` reads and a recreated canvas keeps
 - `cx.canvas:reveal(pane, { heading = … })` scrolls a canvas to a Markdown heading
 
 ### Fixed
 
-- Markdown files draw README HTML as GitHub does: centered logos and headings, linked badges, sized and inline `<img>` images, `<picture>`, HTML tables and `<details>`, closed until you click its summary
-- Web images in Markdown files load, SVG badges such as shields.io show their text, `/`-rooted image paths load from the repository root, and images ending in `#gh-dark-mode-only` or `#gh-light-mode-only` show only in that appearance
-- `#heading` links in Markdown files jump to the heading GitHub's anchor names, including repeated and emoji headings, and links to another file's heading (`guide.md#setup`) open it there
-- Content that scales into place no longer stays slightly blurry until the next scroll
-- Screenshots and the theme switch no longer show an earlier picture of a pane that redrew meanwhile
-- lazygit's commit graph and other git graphs drawn with kitty's branch symbols no longer show empty boxes in place of their lines, curves and commit circles
+- lazygit's commit graph, and others drawn with kitty's branch symbols, no longer show empty boxes in place of their lines and commit circles
+- Markdown files, omp chats and `tern.ui.md` views draw README HTML as GitHub does: centered logos and headings, linked badges, `<img>`, `<picture>`, tables and collapsible `<details>`
+- Images in Markdown files load from the web and from `/`-rooted repository paths, SVG badges such as shields.io show their text, and `#gh-dark-mode-only` or `#gh-light-mode-only` images show only in that appearance
+- `#heading` links scroll to the heading GitHub's anchor names would, repeated and emoji headings included, in Markdown files, chats and plugin views; `guide.md#setup` opens that file there
+- Content that scales into place, such as an omp chat after a rewind (Esc Esc), no longer stays blurry until you scroll
+- Screenshots and the theme switch no longer show an outdated picture of a pane
+- Menus on Windows and Linux say Reveal in File Explorer and Reveal in File Manager, not Reveal in Finder
 
 #### omp & agent chats
 
-- Copying text you selected in an omp chat copies the Markdown it was written in, so pasting into the prompt keeps headings, list markers, links and code fences
-- In the Spine chat style, the agents tray no longer shows through the composer over its attachment chips and prompt
-- README HTML in chats is drawn rather than shown as source, and a `#heading` link scrolls to the heading
+- Copying a selection in an omp chat copies its Markdown, so pasting into the prompt keeps headings, list markers, links and code fences
+- In the Spine chat style, the agents tray no longer shows through the composer over its prompt and attachment chips
 
 #### Plugins
 
-- A block opened `over` a pane puts that pane back in its slot however it closes (⌘W, the tab's ×, `cx.layout:close`, `tern close`, from another window); closing its tab closes both, and Reopen Closed Tab brings them back as they were
-- `tern.ui.md` draws README HTML, and a `#heading` link scrolls the view to the heading instead of opening it elsewhere
+- A block opened `over` a pane puts that pane back however it closes (⌘W, the tab's ×, `cx.layout:close`, `tern close`, another window); closing the tab closes both, and Reopen Closed Tab restores them
 
 #### Linux
 
-- Windows no longer stay black on some systems since 0.9.28; when the chosen graphics API can't draw into the window, Tern switches to the other one
-- Reveal actions say "File Manager" instead of Finder (File Explorer on Windows), in the Files pane, file, board and git menus, the palette, processes, downloads and the folder and disk widgets
-- Reveal in File Manager no longer freezes Tern while the file manager starts, selects files whose names hold `#` or `%`, and no longer needs `gdbus`
+- Tern's windows no longer stay black on some systems since 0.9.28: when the chosen graphics API can't draw into the window, Tern switches to the other one
+- Reveal in File Manager no longer freezes Tern while the file manager starts, selects files whose names contain `#` or `%`, and no longer needs `gdbus`
 
 #### iOS & Android
 
