@@ -2,18 +2,16 @@
 //!
 //! # Mapping
 //!
-//! - **Recording is the encoding.** A [`Commands`] owns one `MTLCommandBuffer`,
-//!   made when it first records something, and encodes into it as the front
-//!   calls: consecutive passes share it, copies go through a blit encoder.
+//! - **Encoding.** Consecutive passes and copies share a Metal command buffer.
+//!   Most recorders encode as the front calls. Steady-state macOS window
+//!   recorders save owned calls for the courier to encode before submission.
 //!   Submitting commits the buffers in order; presenting schedules the drawable
-//!   on the last one (or, while the layer presents with Core Animation
-//!   transactions, presents it once that buffer is scheduled).
+//!   on the last one (or, with Core Animation transactions, presents it once
+//!   that buffer is scheduled).
 //! - **Streams** write straight into shared-storage buffers the GPU reads in
 //!   place (managed storage on a discrete GPU), from a ring that grows only
-//!   while every buffer of it is still read by submitted work: a buffer is free
-//!   again once the completion handler of the last command buffer that bound it
-//!   dropped its hold. A binding of a stream reads the buffer the stream holds
-//!   as it is bound.
+//!   while all its slabs are held by recorders or submitted work. Each bind
+//!   snapshots the current slab, holding it through encoding and completion.
 //! - **Writes** to buffers and textures go through a staging belt into one blit
 //!   command buffer per batch, committed ahead of the next submission: the
 //!   glyph uploads of a frame cost a copy into the belt and a blit each.

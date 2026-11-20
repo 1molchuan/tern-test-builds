@@ -1,5 +1,4 @@
-//! A recorder ([`Commands`]): one Metal command buffer, encoded into as the
-//! front records.
+//! Metal command encoding, immediate or deferred to the window courier.
 
 use std::{fmt, ops::Range, ptr::NonNull, sync::Arc};
 
@@ -21,8 +20,8 @@ use super::{
 	stopwatch::Stamped,
 };
 use crate::gpu::{
-	backend,
-	types::{Load, MAX_GROUPS, PassDesc, Store, TextureCopy},
+	backend::{self, Commands as _},
+	types::{Load, MAX_DYNAMIC, MAX_GROUPS, PassDesc, Stamp, Store, TextureCopy},
 };
 
 /// Textures of a stage's argument table the encoder state tracks.
@@ -30,20 +29,21 @@ const TEXTURES: usize = 31;
 /// Samplers of a stage's argument table.
 const SAMPLERS: usize = 16;
 
-/// A recorder: one command buffer, made when first needed, which
-/// consecutive passes and copies share.
+/// Records passes and copies into one Metal command buffer.
 pub struct Commands {
-	shared: Arc<Shared>,
-	buffer: Option<Obj<ProtocolObject<dyn MTLCommandBuffer>>>,
-	render: Option<Obj<ProtocolObject<dyn MTLRenderCommandEncoder>>>,
-	blit:   Option<Obj<ProtocolObject<dyn MTLBlitCommandEncoder>>>,
+	shared:   Arc<Shared>,
+	buffer:   Option<Obj<ProtocolObject<dyn MTLCommandBuffer>>>,
+	render:   Option<Obj<ProtocolObject<dyn MTLRenderCommandEncoder>>>,
+	blit:     Option<Obj<ProtocolObject<dyn MTLBlitCommandEncoder>>>,
 	/// The descriptor every pass begins from, emptied of its resources
 	/// once its encoder copied it.
-	pass:   Option<Obj<MTLRenderPassDescriptor>>,
+	pass:     Option<Obj<MTLRenderPassDescriptor>>,
 	/// What the buffer's completion settles.
-	done:   Done,
+	done:     Done,
+	/// Window passes saved for the courier to encode.
+	deferred: Option<Recorded>,
 	/// The draw state of the pass being encoded.
-	state:  Box<State>,
+	state:    Box<State>,
 }
 
 impl fmt::Debug for Commands {
@@ -51,7 +51,108 @@ impl fmt::Debug for Commands {
 		f.debug_struct("Commands")
 			.field("buffer", &self.buffer)
 			.field("in_pass", &self.render.is_some())
+			.field("deferred", &self.deferred.is_some())
 			.finish_non_exhaustive()
+	}
+}
+
+/// Commands with owned resources, but no Metal encoders yet. Pass and copy
+/// descriptors live off the main list so the frequent draw and bind ops
+/// do not pay for their size.
+#[derive(Default)]
+struct Recorded {
+	labels: String,
+	ops:    Vec<Op>,
+	passes: Vec<RecordedPass>,
+	copies: Vec<RecordedCopy>,
+	/// Stream buffers as of each bind; indices into `Commands::done.held`.
+	slabs:  Vec<usize>,
+}
+
+enum Op {
+	BeginPass(usize),
+	EndPass,
+	Viewport([f32; 4]),
+	Scissor([u32; 4]),
+	Pipeline(Pipeline),
+	Bind(u32, Bindings, [u32; MAX_DYNAMIC], usize),
+	Vertices(u32, Buffer, u64),
+	Indices(Buffer, u64),
+	Draw(Range<u32>, Range<u32>),
+	DrawIndexed(Range<u32>, i32, Range<u32>),
+	Copy(usize),
+}
+
+struct RecordedPass {
+	label:   Range<usize>,
+	color:   Texture,
+	resolve: Option<Texture>,
+	depth:   Option<Texture>,
+	load:    Load,
+	store:   Store,
+	area:    Option<[u32; 4]>,
+	stamp:   Option<Stamped>,
+}
+
+struct RecordedCopy {
+	src:    Texture,
+	src_at: [u32; 2],
+	dst:    Texture,
+	dst_at: [u32; 2],
+	size:   [u32; 2],
+	layers: u32,
+}
+
+impl Recorded {
+	/// Encodes the saved calls with the resources captured when recorded.
+	fn encode(self, commands: &mut Commands) {
+		let Self { labels, ops, passes, copies, slabs } = self;
+		for op in ops {
+			match op {
+				Op::BeginPass(i) => {
+					let pass = &passes[i];
+					commands.begin_pass(&PassDesc {
+						label:   &labels[pass.label.clone()],
+						color:   &pass.color,
+						resolve: pass.resolve.as_ref(),
+						depth:   pass.depth.as_ref(),
+						load:    pass.load,
+						store:   pass.store,
+						area:    pass.area,
+						stamp:   pass.stamp.as_ref().map(|stamp| Stamp {
+							watch: &stamp.watch,
+							lap:   stamp.lap,
+							begin: stamp.begin,
+							end:   stamp.end,
+						}),
+					});
+				},
+				Op::EndPass => commands.end_pass(),
+				Op::Viewport(viewport) => commands.viewport(viewport),
+				Op::Scissor(scissor) => commands.scissor(scissor),
+				Op::Pipeline(pipeline) => commands.pipeline(&pipeline),
+				Op::Bind(group, bindings, offsets, at) => {
+					commands.bind_now(group, &bindings, &offsets, Some(&slabs[at..]));
+				},
+				Op::Vertices(slot, buffer, offset) => commands.vertices(slot, &buffer, offset),
+				Op::Indices(buffer, offset) => commands.indices(&buffer, offset),
+				Op::Draw(vertices, instances) => commands.draw(vertices, instances),
+				Op::DrawIndexed(indices, base, instances) => {
+					commands.draw_indexed(indices, base, instances);
+				},
+				Op::Copy(i) => {
+					let copy = &copies[i];
+					commands.copy_now(&TextureCopy {
+						src:    &copy.src,
+						src_at: copy.src_at,
+						dst:    &copy.dst,
+						dst_at: copy.dst_at,
+						size:   copy.size,
+						layers: copy.layers,
+					});
+				},
+			}
+		}
 	}
 }
 
@@ -67,11 +168,8 @@ struct Sizes {
 }
 
 impl Sizes {
-	const EMPTY: Self = Self {
-		dirty:  false,
-		groups: [const { None }; MAX_GROUPS],
-		last:   [None, None],
-	};
+	const EMPTY: Self =
+		Self { dirty: false, groups: [const { None }; MAX_GROUPS], last: [None, None] };
 
 	fn pipeline(
 		&mut self,
@@ -104,7 +202,10 @@ impl Sizes {
 
 	fn overwrite(&mut self, stage: usize, slot: usize) {
 		let last = &mut self.last[stage];
-		if last.as_ref().is_some_and(|(at, _)| usize::from(*at) == slot) {
+		if last
+			.as_ref()
+			.is_some_and(|(at, _)| usize::from(*at) == slot)
+		{
 			*last = None;
 			self.dirty = true;
 		}
@@ -112,7 +213,10 @@ impl Sizes {
 
 	fn upload(&mut self, stage: usize, slot: u8, values: SizeWords) -> Option<&[u32]> {
 		let last = &mut self.last[stage];
-		if last.as_ref().is_some_and(|(at, words)| *at == slot && *words == values) {
+		if last
+			.as_ref()
+			.is_some_and(|(at, words)| *at == slot && *words == values)
+		{
 			return None;
 		}
 		Some(last.insert((slot, values)).1.as_slice())
@@ -277,8 +381,26 @@ impl Commands {
 			blit: None,
 			pass: None,
 			done: Done::default(),
+			deferred: None,
 			state: Box::new(State::EMPTY),
 		}
+	}
+
+	/// Saves calls without opening an encoder on the caller's thread.
+	pub(super) fn recorded(shared: Arc<Shared>) -> Self {
+		let mut commands = Self::new(shared);
+		commands.deferred = Some(Recorded::default());
+		commands
+	}
+
+	/// Encodes a window recording before submission. Uploads remain queued
+	/// until the device commits them before the render buffers.
+	pub(in crate::gpu) fn encode_recording(&mut self) {
+		let Some(recorded) = self.deferred.take().filter(|r| !r.ops.is_empty()) else {
+			return;
+		};
+		let _span = tracing::trace_span!("metal_encode_recording").entered();
+		objc2::rc::autoreleasepool(|_| recorded.encode(self));
 	}
 
 	/// Its command buffer, made now if it has none; `None` (raised) when
@@ -300,9 +422,9 @@ impl Commands {
 		}
 	}
 
-	/// Its command buffer, every encoder ended, and what the buffer's
-	/// completion settles; `None` when it recorded nothing.
+	/// Its command buffer with all encoders closed, or none for no work.
 	pub(super) fn finish(mut self) -> Option<(Obj<ProtocolObject<dyn MTLCommandBuffer>>, Done)> {
+		debug_assert!(self.deferred.is_none(), "recorded work must be encoded before submission");
 		self.end_pass_encoder();
 		self.end_blit();
 		let buffer = self.buffer.take()?;
@@ -343,6 +465,27 @@ const fn store_action(store: Store, resolve: bool) -> MTLStoreAction {
 
 impl backend::Commands<Metal> for Commands {
 	fn begin_pass(&mut self, desc: &PassDesc<'_, Metal>) {
+		if let Some(recorded) = &mut self.deferred {
+			recorded.ops.push(Op::BeginPass(recorded.passes.len()));
+			let start = recorded.labels.len();
+			recorded.labels.push_str(desc.label);
+			recorded.passes.push(RecordedPass {
+				label:   start..recorded.labels.len(),
+				color:   desc.color.clone(),
+				resolve: desc.resolve.cloned(),
+				depth:   desc.depth.cloned(),
+				load:    desc.load,
+				store:   desc.store,
+				area:    desc.area,
+				stamp:   desc.stamp.map(|stamp| Stamped {
+					watch: stamp.watch.clone(),
+					lap:   stamp.lap,
+					begin: stamp.begin,
+					end:   stamp.end,
+				}),
+			});
+			return;
+		}
 		self.end_blit();
 		let raw = Obj::clone(
 			self
@@ -455,10 +598,19 @@ impl backend::Commands<Metal> for Commands {
 	}
 
 	fn end_pass(&mut self) {
-		self.end_pass_encoder();
+		if let Some(recorded) = &mut self.deferred {
+			recorded.ops.push(Op::EndPass);
+		} else {
+			self.end_pass_encoder();
+		}
 	}
 
-	fn viewport(&mut self, [x, y, width, height]: [f32; 4]) {
+	fn viewport(&mut self, viewport: [f32; 4]) {
+		if let Some(recorded) = &mut self.deferred {
+			recorded.ops.push(Op::Viewport(viewport));
+			return;
+		}
+		let [x, y, width, height] = viewport;
 		if let Some(render) = &self.render {
 			render.setViewport(MTLViewport {
 				originX: f64::from(x),
@@ -471,7 +623,12 @@ impl backend::Commands<Metal> for Commands {
 		}
 	}
 
-	fn scissor(&mut self, [x, y, width, height]: [u32; 4]) {
+	fn scissor(&mut self, scissor: [u32; 4]) {
+		if let Some(recorded) = &mut self.deferred {
+			recorded.ops.push(Op::Scissor(scissor));
+			return;
+		}
+		let [x, y, width, height] = scissor;
 		if let Some(render) = &self.render {
 			render.setScissorRect(MTLScissorRect {
 				x:      x as usize,
@@ -483,6 +640,10 @@ impl backend::Commands<Metal> for Commands {
 	}
 
 	fn pipeline(&mut self, pipeline: &Pipeline) {
+		if let Some(recorded) = &mut self.deferred {
+			recorded.ops.push(Op::Pipeline(pipeline.clone()));
+			return;
+		}
 		let Some(render) = &self.render else {
 			return;
 		};
@@ -517,68 +678,34 @@ impl backend::Commands<Metal> for Commands {
 	}
 
 	fn bind(&mut self, group: u32, bindings: &Bindings, offsets: &[u32]) {
-		let Self { render, state, done, .. } = self;
-		let Some(render) = render.as_deref() else {
-			return;
-		};
-		let Some(pipeline) = state.pipeline.clone() else {
-			return;
-		};
-		let piped = pipeline.piped();
-		let Some(entries) = piped.slots.groups.get(group as usize) else {
-			return;
-		};
-		let mut dynamic = offsets.iter();
-		for (placed, bound) in entries.iter().zip(bindings.entries()) {
-			let &Placed { table, dynamic: is_dynamic, at, .. } = placed;
-			let extra = if is_dynamic {
-				dynamic.next().map_or(0, |&offset| u64::from(offset))
-			} else {
-				0
-			};
-			match (table, bound) {
-				(Table::Buffer, Bound::Buffer { buffer, offset, .. }) => {
-					for (stage, slot) in at.iter().enumerate() {
-						if let Some(slot) = slot {
-							let offset = (offset + extra) as usize;
-							state.buffer(render, stage, usize::from(*slot), buffer.raw(), offset);
-						}
-					}
-				},
-				(Table::Buffer, Bound::Stream { stream, offset, .. }) => {
-					let slab = stream.get();
-					for (stage, slot) in at.iter().enumerate() {
-						if let Some(slot) = slot {
-							let offset = (offset + extra) as usize;
-							state.buffer(render, stage, usize::from(*slot), &slab, offset);
-						}
-					}
-					// Out of the stream's ring until the command buffer completed.
-					if !done.held.iter().any(|held| Arc::ptr_eq(held, &slab)) {
-						done.held.push(slab);
-					}
-				},
-				(Table::Texture, Bound::Texture(texture)) => {
-					for (stage, slot) in at.iter().enumerate() {
-						if let Some(slot) = slot {
-							state.texture(render, stage, usize::from(*slot), texture);
-						}
-					}
-				},
-				(Table::Sampler, Bound::Sampler(sampler)) => {
-					for (stage, slot) in at.iter().enumerate() {
-						if let Some(slot) = slot {
-							state.sampler(render, stage, usize::from(*slot), sampler.raw());
-						}
-					}
-				},
-				_ => {},
+		if let Some(recorded) = &mut self.deferred {
+			let start = recorded.slabs.len();
+			// A stream can advance before submission. Hold its current slab
+			// now, exactly as the eager bind does, through completion.
+			for entry in bindings.entries() {
+				if let Bound::Stream { stream, .. } = entry {
+					recorded.slabs.push(self.done.hold(stream.get()));
+				}
 			}
+			let mut fixed = [0; MAX_DYNAMIC];
+			for (slot, &offset) in fixed.iter_mut().zip(offsets) {
+				*slot = offset;
+			}
+			recorded
+				.ops
+				.push(Op::Bind(group, bindings.clone(), fixed, start));
+		} else {
+			self.bind_now(group, bindings, offsets, None);
 		}
-		state.sizes.bind(group, bindings, piped.sized_groups);
 	}
 
 	fn vertices(&mut self, slot: u32, buffer: &Buffer, offset: u64) {
+		if let Some(recorded) = &mut self.deferred {
+			recorded
+				.ops
+				.push(Op::Vertices(slot, buffer.clone(), offset));
+			return;
+		}
 		if let Some(render) = self.render.as_deref() {
 			self
 				.state
@@ -587,10 +714,18 @@ impl backend::Commands<Metal> for Commands {
 	}
 
 	fn indices(&mut self, buffer: &Buffer, offset: u64) {
+		if let Some(recorded) = &mut self.deferred {
+			recorded.ops.push(Op::Indices(buffer.clone(), offset));
+			return;
+		}
 		self.state.index = Some((buffer.clone(), offset));
 	}
 
 	fn draw(&mut self, vertices: Range<u32>, instances: Range<u32>) {
+		if let Some(recorded) = &mut self.deferred {
+			recorded.ops.push(Op::Draw(vertices, instances));
+			return;
+		}
 		let Some(render) = &self.render else {
 			return;
 		};
@@ -624,6 +759,12 @@ impl backend::Commands<Metal> for Commands {
 	}
 
 	fn draw_indexed(&mut self, indices: Range<u32>, base_vertex: i32, instances: Range<u32>) {
+		if let Some(recorded) = &mut self.deferred {
+			recorded
+				.ops
+				.push(Op::DrawIndexed(indices, base_vertex, instances));
+			return;
+		}
 		let (Some(render), Some(pipeline), Some((buffer, offset))) =
 			(&self.render, &self.state.pipeline, &self.state.index)
 		else {
@@ -660,6 +801,98 @@ impl backend::Commands<Metal> for Commands {
 			));
 			return;
 		}
+		if let Some(recorded) = &mut self.deferred {
+			recorded.ops.push(Op::Copy(recorded.copies.len()));
+			recorded.copies.push(RecordedCopy {
+				src:    copy.src.clone(),
+				src_at: copy.src_at,
+				dst:    copy.dst.clone(),
+				dst_at: copy.dst_at,
+				size:   copy.size,
+				layers: copy.layers,
+			});
+		} else {
+			self.copy_now(copy);
+		}
+	}
+}
+
+impl Commands {
+	/// Binds live stream slabs for eager encoding or the snapshots from
+	/// each bind when replaying.
+	fn bind_now(
+		&mut self,
+		group: u32,
+		bindings: &Bindings,
+		offsets: &[u32],
+		slabs: Option<&[usize]>,
+	) {
+		let mut slabs = slabs.map(<[usize]>::iter);
+		let Self { render, state, done, .. } = self;
+		let Some(render) = render.as_deref() else {
+			return;
+		};
+		let Some(pipeline) = state.pipeline.clone() else {
+			return;
+		};
+		let piped = pipeline.piped();
+		let Some(entries) = piped.slots.groups.get(group as usize) else {
+			return;
+		};
+		let mut dynamic = offsets.iter();
+		for (placed, bound) in entries.iter().zip(bindings.entries()) {
+			let &Placed { table, dynamic: is_dynamic, at, .. } = placed;
+			let extra = if is_dynamic {
+				dynamic.next().map_or(0, |&offset| u64::from(offset))
+			} else {
+				0
+			};
+			let snapshot = if matches!(bound, Bound::Stream { .. }) {
+				slabs.as_mut().map(|slabs| *slabs.next().unwrap())
+			} else {
+				None
+			};
+			match (table, bound) {
+				(Table::Buffer, Bound::Buffer { buffer, offset, .. }) => {
+					for (stage, slot) in at.iter().enumerate() {
+						if let Some(slot) = slot {
+							let offset = (offset + extra) as usize;
+							state.buffer(render, stage, usize::from(*slot), buffer.raw(), offset);
+						}
+					}
+				},
+				(Table::Buffer, Bound::Stream { stream, offset, .. }) => {
+					let index = snapshot.unwrap_or_else(|| done.hold(stream.get()));
+					let slab = &done.held[index];
+					for (stage, slot) in at.iter().enumerate() {
+						if let Some(slot) = slot {
+							let offset = (offset + extra) as usize;
+							state.buffer(render, stage, usize::from(*slot), slab, offset);
+						}
+					}
+				},
+				(Table::Texture, Bound::Texture(texture)) => {
+					for (stage, slot) in at.iter().enumerate() {
+						if let Some(slot) = slot {
+							state.texture(render, stage, usize::from(*slot), texture);
+						}
+					}
+				},
+				(Table::Sampler, Bound::Sampler(sampler)) => {
+					for (stage, slot) in at.iter().enumerate() {
+						if let Some(slot) = slot {
+							state.sampler(render, stage, usize::from(*slot), sampler.raw());
+						}
+					}
+				},
+				_ => {},
+			}
+		}
+		state.sizes.bind(group, bindings, piped.sized_groups);
+	}
+
+	/// Encodes a validated texture copy.
+	fn copy_now(&mut self, copy: &TextureCopy<'_, Metal>) {
 		if self.blit.is_none() {
 			let Some(buffer) = self.buffer() else {
 				return;

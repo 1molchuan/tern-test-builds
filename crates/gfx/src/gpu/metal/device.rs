@@ -163,6 +163,11 @@ fn depth_state(
 }
 
 impl Device {
+	/// Creates a recorder for a window frame the courier will encode.
+	pub(in crate::gpu) fn recorded_commands(&self) -> Commands {
+		Commands::recorded(Arc::clone(&self.shared))
+	}
+
 	/// Opens `raw`.
 	pub(super) fn open(
 		raw: &Retained<ProtocolObject<dyn MTLDevice>>,

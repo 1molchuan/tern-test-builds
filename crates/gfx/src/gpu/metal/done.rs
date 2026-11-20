@@ -41,6 +41,18 @@ pub(super) struct Done {
 	pub(super) stamps: Vec<Stamped>,
 }
 
+impl Done {
+	/// Keeps a stream slab out of its ring through encoding and GPU completion.
+	pub(super) fn hold(&mut self, slab: Arc<Obj<ProtocolObject<dyn MTLBuffer>>>) -> usize {
+		if let Some(at) = self.held.iter().position(|held| Arc::ptr_eq(held, &slab)) {
+			return at;
+		}
+		let at = self.held.len();
+		self.held.push(slab);
+		at
+	}
+}
+
 /// Commits `buffer`, settling `done` when it completed: counts and raises
 /// its failure, answers its timestamps and lets go of what it held.
 pub(super) fn commit(

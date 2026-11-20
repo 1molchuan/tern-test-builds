@@ -231,6 +231,14 @@ impl<B: Backend> Clone for Device<B> {
 	}
 }
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+impl Device<Native> {
+	/// Records an owned window command list without calling Metal encoders.
+	pub(crate) fn recorded_commands(&self) -> Commands<Native> {
+		Commands { raw: Some(self.0.raw.recorded_commands()), faults: Arc::clone(&self.0.faults) }
+	}
+}
+
 impl<B: Backend> Device<B> {
 	/// What the device can do.
 	#[must_use]
@@ -951,6 +959,17 @@ pub struct Commands<B: Backend = Native> {
 	raw:    Option<B::Commands>,
 	/// Where calls that break the contract are raised.
 	faults: Arc<Faults>,
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+impl Commands<Native> {
+	/// Encodes a deferred command list on this thread; eager recorders are
+	/// unchanged.
+	pub(crate) fn encode_recording(&mut self) {
+		if let Some(raw) = &mut self.raw {
+			raw.encode_recording();
+		}
+	}
 }
 
 impl<B: Backend> Commands<B> {

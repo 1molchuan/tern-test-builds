@@ -37,8 +37,8 @@ use crate::{
 	Gpu, Presented, RenderOptions, Surface,
 	atlas::{Atlas, AtlasGeometry},
 	canvas::{
-		Access, Canvas, Compose, Env, FragViews, Fragments, Piece, Published, Recorded, Recycler,
-		Rendered, View,
+		Access, Canvas, Compose, Encoding, Env, FragViews, Fragments, Piece, Published, Recorded,
+		Recycler, Rendered, View,
 	},
 	custom::{FilterDesc, FilterKind, PaintDesc, PaintKind},
 	damage::mix,
@@ -1299,17 +1299,19 @@ fn sane_scale(scale: f32) -> f32 {
 
 /// What a frame plans into a canvas ([`plan_into`]).
 struct Frame<'a, 'g> {
-	scene:   &'a Scene,
-	glyphs:  &'a mut (dyn GlyphSource + 'g),
+	scene:    &'a Scene,
+	glyphs:   &'a mut (dyn GlyphSource + 'g),
 	/// Size of the canvas target, device px.
-	px:      [u32; 2],
+	px:       [u32; 2],
 	/// Device px per logical px.
-	scale:   f32,
-	clear:   Rgba,
+	scale:    f32,
+	clear:    Rgba,
 	/// The frame's start timestamp, for the first fragment canvas.
-	stamp:   Option<&'a Stamp>,
+	stamp:    Option<&'a Stamp>,
 	/// Who composites the fragments the scene references at its top level.
-	compose: Compose,
+	compose:  Compose,
+	/// Where the serial render work is encoded.
+	encoding: Encoding,
 }
 
 /// Starts a frame and plans `frame.scene` into `canvas`: the serial prepass
@@ -1330,7 +1332,7 @@ fn plan_into(
 	gpu: &Gpu,
 	frame: Frame<'_, '_>,
 ) -> (Rendered, FragViews) {
-	let Frame { scene, glyphs, px, scale, clear, stamp, compose } = frame;
+	let Frame { scene, glyphs, px, scale, clear, stamp, compose, encoding } = frame;
 	let shared = shared_mut(sh);
 	shared.begin_frame();
 	shared.path_store.begin_frame(&gpu.device);
@@ -1347,7 +1349,7 @@ fn plan_into(
 	canvas.prepare(shared, gpu, scene, glyphs);
 	drop(span);
 	let start = web_time::Instant::now();
-	let mut rendered = fragments.render(sh, gpu, &schedule, stamp);
+	let mut rendered = fragments.render(sh, gpu, &schedule, stamp, encoding);
 	let fragments_ms = ms_since(start);
 	rendered.pieces = schedule.pieces().map(<[Piece]>::to_vec);
 	fragments.recycle(schedule);
@@ -1965,7 +1967,16 @@ impl Renderer {
 		let Some(placement) = Placement::of(surface) else {
 			return false;
 		};
-		self.draw_frame(gpu, placement, scene, glyphs, scale, clear, Compose::Present);
+		self.draw_frame(
+			gpu,
+			placement,
+			scene,
+			glyphs,
+			scale,
+			clear,
+			Compose::Present,
+			Encoding::Here,
+		);
 		true
 	}
 
@@ -1996,7 +2007,15 @@ impl Renderer {
 		} else {
 			placement.immediate(gpu, self.samples(), clear)
 		};
-		self.draw_frame(gpu, placement, scene, glyphs, scale, clear, compose);
+		#[cfg(any(target_os = "macos", target_os = "ios"))]
+		let encoding = if cfg!(target_os = "macos") && self.shows_ahead(surface) {
+			Encoding::Ahead
+		} else {
+			Encoding::Here
+		};
+		#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+		let encoding = Encoding::Here;
+		self.draw_frame(gpu, placement, scene, glyphs, scale, clear, compose, encoding);
 		self.present(gpu, surface)
 	}
 
@@ -2233,7 +2252,16 @@ impl Renderer {
 		self.drop_drawn(gpu);
 		self.root.timings.acquire_ms = 0.0;
 		let placement = Placement { size: [w, h], origin: None, format, opaque: None };
-		self.draw_frame(gpu, placement, scene, glyphs, scale, clear, Compose::Present);
+		self.draw_frame(
+			gpu,
+			placement,
+			scene,
+			glyphs,
+			scale,
+			clear,
+			Compose::Present,
+			Encoding::Here,
+		);
 		if let Some(drawn) = self.drawn.take() {
 			self.submit_frame(gpu, &target, drawn, None);
 		}
@@ -2297,6 +2325,7 @@ impl Renderer {
 			clear,
 			stamp,
 			compose: Compose::Present,
+			encoding: Encoding::Here,
 		})
 	}
 
@@ -2320,6 +2349,7 @@ impl Renderer {
 		scale: f32,
 		clear: Rgba,
 		compose: Compose,
+		encoding: Encoding,
 	) {
 		let Placement { size: [w, h], origin, format, .. } = placement;
 		let ms = ms_since;
@@ -2340,6 +2370,7 @@ impl Renderer {
 			clear,
 			stamp: stamp.as_ref(),
 			compose,
+			encoding,
 		});
 		let direct = self.root.drawable.is_some();
 		let blit_params = (!direct).then(|| {
@@ -2506,8 +2537,8 @@ impl Renderer {
 
 	/// [`Self::submit_frame`] on the courier thread
 	/// ([`Fragments::show_ahead`]). This thread records the final pass; the
-	/// courier submits the frame's recorders and presents `drawable` with
-	/// them. The frame ends once it has ([`Self::finish_shown`]); `surface`
+	/// courier encodes deferred passes, submits the frame and presents
+	/// `drawable`. The frame ends at [`Self::finish_shown`]; `surface`
 	/// waits for it too. [`FrameTimings::present_ms`](crate::FrameTimings) is
 	/// the handing over and what this thread waited for the frame before.
 	#[cfg(not(target_arch = "wasm32"))]
@@ -2744,6 +2775,7 @@ impl Renderer {
 				clear,
 				stamp: None,
 				compose: Compose::Canvas,
+				encoding: Encoding::Here,
 			});
 		let mut commands = rendered.take_commands(&gpu.device);
 		let canvas = &mut self.scratch[i].canvas;
@@ -2866,6 +2898,67 @@ mod tests {
 		}
 	}
 
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn deferred_frames_show_uploaded_glyphs_and_preserve_retained_pixels() {
+		use crate::GlyphInstance;
+
+		struct Blocks;
+		impl GlyphSource for Blocks {
+			fn rasterize(&mut self, key: GlyphKey) -> Option<GlyphImage> {
+				Some(GlyphImage {
+					width:  3,
+					height: 3,
+					left:   0,
+					top:    3,
+					data:   vec![if key.0 == 1 { 255 } else { 128 }; 9],
+					color:  false,
+				})
+			}
+		}
+
+		let gpu = Gpu::new().unwrap();
+		let size = [32, 24];
+		let placement = Placement { size, origin: None, format: Format::Bgra8, opaque: None };
+		let mut renderer = Renderer::new(&gpu);
+		let mut reference = Renderer::new(&gpu);
+		let target = renderer.offscreen_target(&gpu.device, size, placement.format);
+		for key in [1, 2] {
+			let mut scene = Scene::new();
+			scene.fill(Rect::new(2.0, 2.0, 5.0, 5.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+			scene.glyphs(
+				&[GlyphInstance { key: GlyphKey(key), x: 12.0 + key as f32, y: 12.0 }],
+				&Paint::Solid(Rgba::WHITE),
+			);
+			renderer.draw_frame(
+				&gpu,
+				placement,
+				&scene,
+				&mut Blocks,
+				1.0,
+				Rgba::BLACK,
+				Compose::Present,
+				Encoding::Ahead,
+			);
+			let drawn = renderer.drawn.take().unwrap();
+			renderer.submit_frame(&gpu, &target, drawn, None);
+			renderer.end_window_frame();
+			reference.render_offscreen(&gpu, &scene, &mut Blocks, size[0], size[1], 1.0, Rgba::BLACK);
+			let pixels = renderer.offscreen_texels(&gpu);
+			assert_eq!(pixels, reference.offscreen_texels(&gpu));
+			let glyph = (9 * size[0] as usize + 12 + key as usize) * 4;
+			assert_eq!(
+				pixels[glyph..glyph + 4],
+				if key == 1 {
+					[255; 4]
+				} else {
+					[128, 128, 128, 255]
+				}
+			);
+		}
+		assert_eq!(gpu.failures(), 0);
+	}
+
 	#[test]
 	fn mobile_drawables_match_retained_pixels_without_the_extra_pass() {
 		let gpu = Gpu::new().unwrap();
@@ -2926,7 +3019,16 @@ mod tests {
 					// previous frame.
 					renderer.offscreen = None;
 					let target = renderer.offscreen_target(&gpu.device, [264, 140], format);
-					renderer.draw_frame(gpu, placement, scene, &mut NoGlyphs, 1.0, clear, compose);
+					renderer.draw_frame(
+						gpu,
+						placement,
+						scene,
+						&mut NoGlyphs,
+						1.0,
+						clear,
+						compose,
+						Encoding::Here,
+					);
 					let drawn = renderer.drawn.take().unwrap();
 					renderer.submit_frame(gpu, &target, drawn, None);
 					renderer.end_window_frame();

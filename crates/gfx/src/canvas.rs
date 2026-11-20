@@ -2678,6 +2678,8 @@ impl Shown {
 /// submission ([`Fragments::render`], then [`Self::submit`]).
 #[derive(Debug, Default)]
 pub struct Rendered {
+	/// How to open a serial recorder after the last one was cut.
+	encoding:            Encoding,
 	/// Recorders in submission order (children first): one per canvas
 	/// rendered on a planning worker, and before a level's worker recorders
 	/// the caller's thread's so far (the levels below).
@@ -2706,6 +2708,27 @@ pub struct Rendered {
 	pub(crate) stamped:  bool,
 }
 
+/// Where the serial recorders of a frame encode their passes.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum Encoding {
+	/// Encode as the canvas records.
+	#[default]
+	Here,
+	/// Record owned calls for the window courier to encode.
+	#[cfg(any(target_os = "macos", target_os = "ios"))]
+	Ahead,
+}
+
+impl Encoding {
+	fn commands(self, device: &gpu::Device) -> gpu::Commands {
+		match self {
+			Self::Here => device.commands(),
+			#[cfg(any(target_os = "macos", target_os = "ios"))]
+			Self::Ahead => device.recorded_commands(),
+		}
+	}
+}
+
 impl Rendered {
 	/// What every fragment canvas publishes after [`Fragments::render`], for
 	/// the frame's own canvas to composite; `None` when the frame rendered
@@ -2724,14 +2747,29 @@ impl Rendered {
 		commands: gpu::Commands,
 		present: Option<gpu::Drawable>,
 	) {
-		device.submit(self.closed.into_iter().chain(self.open).chain([commands]), present);
+		let Self { closed, open, .. } = self;
+		// Complete native encoding before submission. Metal still commits the
+		// upload batch separately, ahead of the render buffers.
+		#[cfg(any(target_os = "macos", target_os = "ios"))]
+		let (closed, open, commands) = {
+			let (mut closed, mut open, mut commands) = (closed, open, commands);
+			for recorder in closed.iter_mut().chain(&mut open).chain([&mut commands]) {
+				recorder.encode_recording();
+			}
+			(closed, open, commands)
+		};
+		let _span = tracing::trace_span!("submit_passes", present = present.is_some()).entered();
+		device.submit(closed.into_iter().chain(open).chain([commands]), present);
 	}
 
 	/// The recorder the frame's own canvas records into after the fragment
 	/// canvases: their open one ([`Self::open`]), else a new one.
 	/// [`Self::submit`] submits it.
 	pub(crate) fn take_commands(&mut self, device: &gpu::Device) -> gpu::Commands {
-		self.open.take().unwrap_or_else(|| device.commands())
+		self
+			.open
+			.take()
+			.unwrap_or_else(|| self.encoding.commands(device))
 	}
 
 	/// Sets the open recorder, if any, aside as the next in submission: a
@@ -4063,8 +4101,9 @@ impl Fragments {
 		gpu: &Gpu,
 		schedule: &Schedule,
 		stamp: Option<&Stamp>,
+		encoding: Encoding,
 	) -> Rendered {
-		let mut out = Rendered::default();
+		let mut out = Rendered { encoding, ..Rendered::default() };
 		if schedule.order.is_empty() {
 			return out;
 		}
@@ -4145,7 +4184,9 @@ impl Fragments {
 		} else {
 			views
 		};
-		let commands = out.open.get_or_insert_with(|| device.commands());
+		let commands = out
+			.open
+			.get_or_insert_with(|| out.encoding.commands(device));
 		let mut writes = stamp.map(Stamp::writes);
 		let recorded = f.render(sh, device, views, id, recording, commands, &mut writes);
 		if stamp.is_some() && writes.is_none() {
@@ -4799,7 +4840,6 @@ impl Cargo for Outgoing {
 		let Self { device, rendered, commands, show } = self;
 		// The system may hold this thread until the GPU finished the frame
 		// before (Android's buffer queue does).
-		let _span = tracing::trace_span!("submit_passes", present = show.is_some()).entered();
 		rendered.submit(&device, commands, show);
 	}
 }
