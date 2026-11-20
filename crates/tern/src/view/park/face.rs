@@ -201,8 +201,9 @@ fn version(app: &Tern, pane: u64) -> Option<u64> {
 /// Whether pane `pane` shows by now what a face of it would: a program
 /// still running has its terminal. A window opened over the panes its
 /// daemon kept gets their screens after its first frames, the parked ones'
-/// among the last (no tab shows them: [`crate::session::Session::sync_order`]),
-/// and a remote host's come as it connects; until then the pane is empty.
+/// after those of the tab it shows
+/// ([`crate::session::Session::sync_order`]), and a remote host's come as
+/// it connects; until then the pane is empty.
 fn arrived(app: &Tern, pane: u64) -> bool {
 	app.session
 		.pane(pane)

@@ -1784,16 +1784,17 @@ impl Session {
 		self.attached.restoring = false;
 		let mut restored = Restored::default();
 		for id in ids {
-			changed |= self.apply_host(id, &order[..shown], &mut restored);
+			changed |= self.apply_host(id, &order, shown, &mut restored);
 		}
 		changed | self.restore_history()
 	}
 
 	/// The panes (tagged ids) in the order the window wants their screens,
 	/// and how many lead it on screen: the focused pane, the rest of its
-	/// tab's, those of the current space's other tabs (the nearest first),
-	/// then the other spaces' tabs'. The stage warms panes up in this order
-	/// too (`view::stage`).
+	/// tab's, the current space's parked panes (their cards show them:
+	/// [`Park::newest`]), those of its other tabs (the nearest first), then
+	/// the other spaces' tabs' and parked panes. The stage warms the tabs'
+	/// panes up in this order too (`view::stage`).
 	pub(crate) fn sync_order(&self) -> (Vec<u64>, usize) {
 		fn add(order: &mut Vec<u64>, tab: &Tab) {
 			for pane in std::iter::once(tab.focus).chain(tab.visible()) {
@@ -1807,6 +1808,7 @@ impl Session {
 			add(&mut order, tab);
 		}
 		let shown = order.len();
+		order.extend(self.park().newest());
 		let mut near = self.space_tabs(self.space);
 		near.sort_by_key(|&i| i.abs_diff(self.active));
 		for i in near {
@@ -1816,6 +1818,7 @@ impl Session {
 			for tab in self.tabs.iter().filter(|t| t.space == space.id) {
 				add(&mut order, tab);
 			}
+			order.extend(space.park.newest());
 		}
 		(order, shown)
 	}
@@ -1942,18 +1945,23 @@ impl Session {
 
 	/// Gives host `host`'s panes that wait for a terminal the screens that
 	/// came for them (those marked lost with their host's last connection
-	/// included, and those a reconnect re-sent, [`Update::Resync`]): those
-	/// on screen (`shown`, tagged ids) all, the others a few a poll
-	/// ([`RESTORES`], [`RESTORE_BUDGET`]); true when one was.
+	/// included, and those a reconnect re-sent, [`Update::Resync`]), in the
+	/// order the window wants them (`order`, tagged ids:
+	/// [`Session::sync_order`]): the first `shown`, on screen, all; the
+	/// others a few a poll ([`RESTORES`], [`RESTORE_BUDGET`]); true when one
+	/// was.
 	fn restore_screens(
 		&mut self,
 		host: HostId,
 		daemon: &Client,
 		config: &stencil_term::Config,
-		shown: &[u64],
+		order: &[u64],
+		shown: usize,
 		restored: &mut Restored,
 	) -> bool {
-		let mut waiting: Vec<usize> = self
+		// Each with its place in the order: past it, as the session lists them.
+		let place = |id: u64| order.iter().position(|&p| p == id).unwrap_or(order.len());
+		let mut waiting: Vec<(usize, usize)> = self
 			.panes
 			.iter()
 			.enumerate()
@@ -1963,13 +1971,13 @@ impl Session {
 						|| (p.term.is_none() && p.body.is_program() && p.exited.is_none()))
 					&& daemon.screen_waits(native(p.id))
 			})
-			.map(|(i, _)| i)
+			.map(|(i, p)| (place(p.id), i))
 			.collect();
-		waiting.sort_by_key(|&i| !shown.contains(&self.panes[i].id));
+		waiting.sort_unstable();
 		let mut changed = false;
-		for i in waiting {
+		for (at, i) in waiting {
 			let pane = &mut self.panes[i];
-			let on_screen = shown.contains(&pane.id);
+			let on_screen = at < shown;
 			if !on_screen && !restored.room() {
 				self.attached.restoring = true;
 				break;
@@ -1988,9 +1996,16 @@ impl Session {
 		changed
 	}
 
-	/// Applies what host `host`'s daemon sent since the last call; `shown`:
-	/// the panes on screen (tagged ids).
-	fn apply_host(&mut self, host: HostId, shown: &[u64], restored: &mut Restored) -> bool {
+	/// Applies what host `host`'s daemon sent since the last call; `order`:
+	/// the panes as the window wants their screens (tagged ids), the first
+	/// `shown` on screen ([`Session::sync_order`]).
+	fn apply_host(
+		&mut self,
+		host: HostId,
+		order: &[u64],
+		shown: usize,
+		restored: &mut Restored,
+	) -> bool {
 		let _span = tracing::trace_span!("daemon_updates", host).entered();
 		let Some(daemon) = self.host(host).and_then(|h| h.client.clone()) else {
 			return false;
@@ -2182,7 +2197,7 @@ impl Session {
 		}
 		// After the updates: a lost host has no screens to give.
 		if self.host(host).is_some_and(|h| h.client.is_some()) {
-			changed |= self.restore_screens(host, &daemon, &config, shown, restored);
+			changed |= self.restore_screens(host, &daemon, &config, order, shown, restored);
 			changed |= self.start_gone(host, &daemon);
 		}
 		changed | self.hear_host(host)

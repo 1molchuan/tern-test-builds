@@ -44,6 +44,18 @@ impl Park {
 		self.quiet.iter().chain(&self.calling).copied()
 	}
 
+	/// Every card, each stack's newest first, stack 2 ahead: the cards a
+	/// view with room for few shows lead, so their screens are the first
+	/// the window asks for ([`Session::sync_order`]).
+	pub fn newest(&self) -> impl Iterator<Item = u64> + '_ {
+		self
+			.calling
+			.iter()
+			.rev()
+			.chain(self.quiet.iter().rev())
+			.copied()
+	}
+
 	/// The card dealt first: the head of stack 1, else of stack 2.
 	pub fn first(&self) -> Option<u64> {
 		self.cards().next()
@@ -497,6 +509,36 @@ mod tests {
 	/// A session whose shells never start (no wake).
 	fn session() -> Session {
 		Session::new(Settings::default(), PathBuf::from("/tmp"), true)
+	}
+
+	/// The window wants its parked panes' screens right after those of the
+	/// tab it shows (their cards show them), ahead of its other tabs'; a
+	/// session it does not show, its tabs' then its deck's.
+	#[test]
+	fn parked_panes_screens_follow_the_shown_tabs() {
+		let mut s = session();
+		let home = s.space;
+		let behind = s.focus_id().expect("a pane");
+		s.new_tab();
+		let shown = s.focus_id().expect("a tab's pane");
+		let mut parked = Vec::new();
+		for _ in 0..3 {
+			s.split(Axis::Row);
+			parked.push(s.focus_id().expect("a split"));
+		}
+		for &pane in &parked {
+			assert!(s.park_pane(pane));
+		}
+		s.record(parked[0], Alert::Waiting, String::from("Allow edit?"));
+		s.new_space(None);
+		let away = s.focus_id().expect("a session's pane");
+		s.split(Axis::Row);
+		let away_parked = s.focus_id().expect("a split");
+		assert!(s.park_pane(away_parked));
+		s.switch_space(home);
+		let (order, on_screen) = s.sync_order();
+		assert_eq!(order, [shown, parked[0], parked[2], parked[1], behind, away, away_parked]);
+		assert_eq!(on_screen, 1);
 	}
 
 	/// A session whose tab is `a | b`, focus on `b`.
