@@ -575,11 +575,13 @@ fn vertex_descriptor(buffers: &[VertexLayout<'_>]) -> Retained<MTLVertexDescript
 			for attribute in buffer.attributes {
 				let raw = attributes.objectAtIndexedSubscript(attribute.location as usize);
 				raw.setFormat(match attribute.format {
+					VertexFormat::F32 => MTLVertexFormat::Float,
 					VertexFormat::F32x2 => MTLVertexFormat::Float2,
 					VertexFormat::F32x3 => MTLVertexFormat::Float3,
 					VertexFormat::F32x4 => MTLVertexFormat::Float4,
 					VertexFormat::Unorm8x4 => MTLVertexFormat::UChar4Normalized,
 					VertexFormat::U32 => MTLVertexFormat::UInt,
+					VertexFormat::I32x2 => MTLVertexFormat::Int2,
 				});
 				raw.setOffset(attribute.offset as usize);
 				raw.setBufferIndex(index);

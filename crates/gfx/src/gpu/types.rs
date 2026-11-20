@@ -295,6 +295,8 @@ pub struct LayoutDesc<'a> {
 /// The type of a vertex attribute.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum VertexFormat {
+	/// `f32` from one float.
+	F32,
 	/// `vec2f` from two floats.
 	F32x2,
 	/// `vec3f` from three floats.
@@ -305,6 +307,8 @@ pub enum VertexFormat {
 	Unorm8x4,
 	/// `u32`.
 	U32,
+	/// `vec2i` from two 32-bit signed integers.
+	I32x2,
 }
 
 /// One attribute of a vertex buffer: WGSL's `@location(location)`.

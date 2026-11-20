@@ -104,11 +104,13 @@ pub const fn mip_filter(filter: Filter) -> vk::SamplerMipmapMode {
 /// The vertex attribute format of `format`.
 pub const fn vertex_format(format: VertexFormat) -> vk::Format {
 	match format {
+		VertexFormat::F32 => vk::Format::R32_SFLOAT,
 		VertexFormat::F32x2 => vk::Format::R32G32_SFLOAT,
 		VertexFormat::F32x3 => vk::Format::R32G32B32_SFLOAT,
 		VertexFormat::F32x4 => vk::Format::R32G32B32A32_SFLOAT,
 		VertexFormat::Unorm8x4 => vk::Format::R8G8B8A8_UNORM,
 		VertexFormat::U32 => vk::Format::R32_UINT,
+		VertexFormat::I32x2 => vk::Format::R32G32_SINT,
 	}
 }
 

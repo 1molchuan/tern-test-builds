@@ -112,11 +112,13 @@ pub fn anisotropy(wanted: u16, filter: Filter, mips: Filter) -> u16 {
 /// `GPUVertexFormat` of `format`.
 pub const fn vertex_format(format: VertexFormat) -> &'static str {
 	match format {
+		VertexFormat::F32 => "float32",
 		VertexFormat::F32x2 => "float32x2",
 		VertexFormat::F32x3 => "float32x3",
 		VertexFormat::F32x4 => "float32x4",
 		VertexFormat::Unorm8x4 => "unorm8x4",
 		VertexFormat::U32 => "uint32",
+		VertexFormat::I32x2 => "sint32x2",
 	}
 }
 

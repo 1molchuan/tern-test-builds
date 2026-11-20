@@ -25,8 +25,9 @@ use windows::{
 			ID3D11RasterizerState, ID3D11VertexShader,
 		},
 		Dxgi::Common::{
-			DXGI_FORMAT, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R32G32_FLOAT,
-			DXGI_FORMAT_R32G32B32_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT,
+			DXGI_FORMAT, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R32_UINT,
+			DXGI_FORMAT_R32G32_FLOAT, DXGI_FORMAT_R32G32_SINT, DXGI_FORMAT_R32G32B32_FLOAT,
+			DXGI_FORMAT_R32G32B32A32_FLOAT,
 		},
 	},
 	core::s,
@@ -183,11 +184,13 @@ fn stages(desc: &PipelineDesc<'_, Direct3D11>) -> Result<Stages, Error> {
 /// The format of a vertex attribute.
 const fn vertex_format(format: VertexFormat) -> DXGI_FORMAT {
 	match format {
+		VertexFormat::F32 => DXGI_FORMAT_R32_FLOAT,
 		VertexFormat::F32x2 => DXGI_FORMAT_R32G32_FLOAT,
 		VertexFormat::F32x3 => DXGI_FORMAT_R32G32B32_FLOAT,
 		VertexFormat::F32x4 => DXGI_FORMAT_R32G32B32A32_FLOAT,
 		VertexFormat::Unorm8x4 => DXGI_FORMAT_R8G8B8A8_UNORM,
 		VertexFormat::U32 => DXGI_FORMAT_R32_UINT,
+		VertexFormat::I32x2 => DXGI_FORMAT_R32G32_SINT,
 	}
 }
 

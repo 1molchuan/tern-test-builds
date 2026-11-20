@@ -183,11 +183,13 @@ pub const fn mag_filter(filter: Filter) -> i32 {
 #[must_use]
 pub const fn attribute(format: VertexFormat) -> (i32, u32, bool, bool) {
 	match format {
+		VertexFormat::F32 => (1, glow::FLOAT, false, false),
 		VertexFormat::F32x2 => (2, glow::FLOAT, false, false),
 		VertexFormat::F32x3 => (3, glow::FLOAT, false, false),
 		VertexFormat::F32x4 => (4, glow::FLOAT, false, false),
 		VertexFormat::Unorm8x4 => (4, glow::UNSIGNED_BYTE, true, false),
 		VertexFormat::U32 => (1, glow::UNSIGNED_INT, false, true),
+		VertexFormat::I32x2 => (2, glow::INT, false, true),
 	}
 }
 
