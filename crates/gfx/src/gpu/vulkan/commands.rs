@@ -126,9 +126,9 @@ impl Commands {
 			&& self.open.as_ref().is_some_and(|open| !open.skipped)
 	}
 
-	/// Opens a debug label named `label`, in debug builds.
+	/// Opens a debug label named `label`, with the validation layers on.
 	fn label(&self, label: &str) -> bool {
-		let (Some(debug), true) = (&self.core.debug, cfg!(debug_assertions)) else {
+		let Some(debug) = &self.core.debug else {
 			return false;
 		};
 		let Ok(name) = CString::new(label) else {

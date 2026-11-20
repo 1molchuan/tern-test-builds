@@ -168,7 +168,8 @@ pub struct Core {
 	pub swapchain:       Option<khr::swapchain::Device>,
 	/// Dynamic rendering, where the device has it.
 	pub rendering:       Option<Rendering>,
-	/// Object names and labels, in debug builds with `VK_EXT_debug_utils`.
+	/// Object names and labels, with the validation layers and
+	/// `VK_EXT_debug_utils`.
 	pub debug:           Option<ext::debug_utils::Device>,
 	/// Device memory.
 	pub memory:          Allocator,
@@ -372,9 +373,9 @@ impl Core {
 		Error::Gpu(format!("{what}: the device is lost"))
 	}
 
-	/// Names `object` for debuggers, in debug builds.
+	/// Names `object` for debuggers, with the validation layers on.
 	pub fn name(&self, object: impl vk::Handle, label: &str) {
-		if !cfg!(debug_assertions) || label.is_empty() {
+		if label.is_empty() {
 			return;
 		}
 		let (Some(debug), Ok(name)) = (&self.debug, CString::new(label)) else {
@@ -1290,7 +1291,8 @@ impl Device {
 		tracing::info!(bytes = kept.as_ref().map_or(0, Vec::len), warm, "vulkan pipeline cache");
 		let core = Core {
 			swapchain: presents.then(|| khr::swapchain::Device::new(raw, &device)),
-			debug: (cfg!(debug_assertions) && instance.debug)
+			debug: instance
+				.debug
 				.then(|| ext::debug_utils::Device::new(raw, &device)),
 			fault: use_fault.then(|| ext::device_fault::Device::new(raw, &device)),
 			memory: allocator,

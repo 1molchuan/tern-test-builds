@@ -33,7 +33,10 @@ pub struct Instance {
 	pub version: u32,
 	/// `VK_KHR_surface`, where the loader has it.
 	pub surface: Option<khr::surface::Instance>,
-	/// `VK_EXT_debug_utils`: object names and pass labels for debuggers.
+	/// `VK_EXT_debug_utils`: object names and pass labels for debuggers. On
+	/// only with the validation layers: some drivers advertise it and crash
+	/// in its calls (the Android emulator's
+	/// `vk_common_SetDebugUtilsObjectNameEXT`).
 	pub debug:   bool,
 	/// What reports the validation layers' messages.
 	messenger:   Option<(ext::debug_utils::Instance, vk::DebugUtilsMessengerEXT)>,
@@ -123,7 +126,7 @@ impl Instance {
 			&& layers
 				.iter()
 				.any(|layer| layer.layer_name_as_c_str() == Ok(VALIDATION));
-		let debug = (validate || cfg!(debug_assertions)) && has(&extensions, ext::debug_utils::NAME);
+		let debug = validate && has(&extensions, ext::debug_utils::NAME);
 		let mut wanted: Vec<&CStr> = vec![khr::surface::NAME];
 		#[cfg(target_os = "android")]
 		wanted.push(khr::android_surface::NAME);
@@ -161,7 +164,7 @@ impl Instance {
 			},
 		};
 		let enabled_has = |name: &CStr| has(&extensions, name);
-		let messenger = (validate && debug).then(|| {
+		let messenger = debug.then(|| {
 			let utils = ext::debug_utils::Instance::new(&entry, &raw);
 			let info = vk::DebugUtilsMessengerCreateInfoEXT::default()
 				.message_severity(
