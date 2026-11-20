@@ -139,6 +139,45 @@ pub fn windows_absolute(path: &str) -> Option<&str> {
 		.then(|| stencil_editor::file::drive_path(path))
 }
 
+/// `path` below directory `dir` (empty for `dir` itself), as written in
+/// `path`; `None` when it is not `dir` or inside it.
+///
+/// Two Windows paths rooted at a drive or a server ([`windows_absolute`])
+/// compare by Windows' rules on any machine: either separator, letters in
+/// any case. A remote Windows host's pane seen from a Mac reports `C:\x\y`
+/// where its git names the checkout `C:/x`.
+pub fn below<'a>(path: &'a Path, dir: &Path) -> Option<&'a Path> {
+	fn rooted(path: &str) -> Option<(&str, &str)> {
+		windows_root(path).filter(|(root, _)| !root.is_empty())
+	}
+	let windows = (path.to_str().and_then(rooted), dir.to_str().and_then(rooted));
+	let ((root, mut rest), (dir_root, dir_rest)) = match windows {
+		(Some(path), Some(dir)) => (path, dir),
+		(None, None) => return path.strip_prefix(dir).ok(),
+		_ => return None,
+	};
+	let sep = |c: char| c == '/' || c == '\\';
+	let same = |a: &str, b: &str| {
+		a.len() == b.len()
+			&& a
+				.chars()
+				.zip(b.chars())
+				.all(|(a, b)| a.eq_ignore_ascii_case(&b) || (sep(a) && sep(b)))
+	};
+	if !same(root, dir_root) {
+		return None;
+	}
+	for name in dir_rest.split(sep).filter(|n| !n.is_empty() && *n != ".") {
+		rest = rest.trim_start_matches(sep);
+		let (first, after) = rest.split_at(rest.find(sep).unwrap_or(rest.len()));
+		if !same(first, name) {
+			return None;
+		}
+		rest = after;
+	}
+	Some(Path::new(rest.trim_start_matches(sep)))
+}
+
 /// `path` under directory `dir` when relative.
 ///
 /// A Windows path rooted at a drive or a server ([`windows_absolute`])
@@ -564,6 +603,24 @@ mod tests {
 		assert_eq!(at(r"\x\y", Path::new(r"D:\proj")), Path::new(r"D:\x\y"));
 		// `~` is still the home directory.
 		assert_eq!(at("~/notes.txt", cwd), Path::new("/home/me/notes.txt"));
+	}
+
+	#[test]
+	fn below_compares_windows_paths_by_windows_rules_on_any_machine() {
+		let at = |path: &'static str, dir: &str| below(Path::new(path), Path::new(dir));
+		// A Windows host's shell and its git spell one checkout two ways.
+		assert_eq!(at(r"C:\Users\me\repo\src", "C:/Users/me/repo"), Some(Path::new("src")));
+		assert_eq!(at(r"c:\users\ME\Repo", "C:/Users/me/repo"), Some(Path::new("")));
+		assert_eq!(at("/C:/Users/me/repo/a/b", r"C:\Users\me\repo\"), Some(Path::new("a/b")));
+		assert_eq!(at(r"C:\x", r"C:\"), Some(Path::new("x")));
+		assert_eq!(at(r"\\Server\share\x\y", r"\\server\share\x"), Some(Path::new("y")));
+		// A sibling sharing the name's start, another drive, a POSIX path.
+		assert_eq!(at(r"C:\Users\me\repo2", "C:/Users/me/repo"), None);
+		assert_eq!(at(r"D:\Users\me\repo", "C:/Users/me/repo"), None);
+		assert_eq!(at("/home/me/repo", "C:/Users/me/repo"), None);
+		// POSIX paths keep their own rules.
+		assert_eq!(at("/home/me/repo/src", "/home/me/repo"), Some(Path::new("src")));
+		assert_eq!(at("/home/me/Repo", "/home/me/repo"), None);
 	}
 
 	#[test]

@@ -28,7 +28,8 @@
 # TERN_PROMPT_ENV and the file that tells the style later in
 # TERN_PROMPT_FILE) has the terminal draw the prompt: see native-prompt.bash,
 # next to this file. `wsl` says Tern on Windows started the shell in WSL: the
-# directory goes as Windows names it (_ksi_wsl_url).
+# directory goes as Windows names it (_ksi_wsl_url), as it does from Git Bash,
+# MSYS2 and Cygwin (_ksi_cygwin_url).
 #
 # TERN_PATH_PREPEND names directories (a PATH-style list) the terminal wants
 # first on PATH: they go first once the startup files, which may rebuild PATH,
@@ -153,6 +154,10 @@ for _ksi_flag in $_ksi_value; do
 		wsl) _ksi_wsl=${WSL_DISTRO_NAME-} ;;
 	esac
 done
+# 1 in Git Bash, MSYS2 or Cygwin: a shell on Windows that names directories
+# as Unix does (/c/x).
+_ksi_cygwin=0
+case ${OSTYPE-} in msys* | cygwin*) _ksi_cygwin=1 ;; esac
 builtin unset _ksi_value _ksi_flag _ksi_inject
 
 # What the trap knows of the command line: 1 while one runs and until the
@@ -204,22 +209,46 @@ _ksi_set_title() {
 # The directory last reported, which `_ksi_preexec` compares with.
 _ksi_pwd=''
 
+# Drive $1's path $2 as a file URL's path writes it (RFC 8089), percent-
+# encoded: drive c's /x is /C:/x.
+_ksi_drive_url() {
+	builtin local lower=abcdefghijklmnopqrstuvwxyz upper=ABCDEFGHIJKLMNOPQRSTUVWXYZ drive=$1
+	if [[ $lower == *"$drive"* ]]; then
+		lower=${lower%%"$drive"*}
+		drive=${upper:${#lower}:1}
+	fi
+	builtin printf '/%s:' "$drive"
+	_ksi_url "${2:-/}"
+}
+
 # A directory in WSL as Windows names it, in a file URL with no host, percent-
 # encoded: a drive's mount as the drive (/mnt/c/x is /C:/x), anything else in
 # the distribution's share (//wsl.localhost/<distribution>/home/me).
 _ksi_wsl_url() {
 	if [[ $1 == /mnt/[a-zA-Z] || $1 == /mnt/[a-zA-Z]/* ]]; then
-		builtin local lower=abcdefghijklmnopqrstuvwxyz upper=ABCDEFGHIJKLMNOPQRSTUVWXYZ
-		builtin local drive="${1:5:1}" rest="${1:6}"
-		if [[ $lower == *"$drive"* ]]; then
-			lower=${lower%%"$drive"*}
-			drive=${upper:${#lower}:1}
-		fi
-		builtin printf '/%s:' "$drive"
-		_ksi_url "${rest:-/}"
+		_ksi_drive_url "${1:5:1}" "${1:6}"
 	else
 		builtin printf '//wsl.localhost/'
 		_ksi_url "$_ksi_wsl$1"
+	fi
+}
+
+# A directory in Git Bash, MSYS2 or Cygwin as Windows names it, in a file URL's
+# path, percent-encoded: a drive's mount as the drive (/c/x, and Cygwin's
+# /cygdrive/c/x, are /C:/x), anything else (/tmp, /usr) where cygpath finds it
+# in the mount table. A Windows host's Tern, and any window showing its panes
+# (a Mac's, where /c/x is a Unix path), read it as Windows does.
+_ksi_cygwin_url() {
+	if [[ $1 =~ ^(/cygdrive)?/([a-zA-Z])(/.*)?$ ]]; then
+		_ksi_drive_url "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
+		return
+	fi
+	builtin local windows
+	windows=$(builtin command cygpath -m "$1" 2>/dev/null) || windows=$1
+	if [[ $windows =~ ^([a-zA-Z]):(/.*)?$ ]]; then
+		_ksi_drive_url "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+	else
+		_ksi_url "$windows"
 	fi
 }
 
@@ -228,6 +257,8 @@ _ksi_report_cwd() {
 	(( _ksi_cwd )) || return 0
 	if [[ -n $_ksi_wsl ]]; then
 		_ksi_osc "7;file://$(\_ksi_wsl_url "$PWD")"
+	elif (( _ksi_cygwin )); then
+		_ksi_osc "7;file://${HOSTNAME:-localhost}$(\_ksi_cygwin_url "$PWD")"
 	else
 		_ksi_osc "7;file://${HOSTNAME:-localhost}$(\_ksi_url "$PWD")"
 	fi

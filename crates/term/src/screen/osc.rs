@@ -692,8 +692,12 @@ fn parse_osc7(url: &str) -> (Option<PathBuf>, Option<String>) {
 	(Some(path), host)
 }
 
-/// system names it ([`windows_path`] on Windows), and the URL's authority; a
-/// non-URL, or an empty path, is `None`.
+///
+/// The path is spelled as the shell's machine names it: [`windows_path`] on
+/// Windows, and on any machine for a drive path (`/C:/x`, [`drive_url`]),
+/// which only a Windows shell reports: a Mac or browser window showing a
+/// remote Windows host's pane hands it back to that host, whose git and file
+/// system read `C:\x`, not `/C:/x`.
 fn path_from_osc7(url: &str) -> Option<(String, PathBuf)> {
 	let (host, path) = if let Some(rest) = url.strip_prefix("kitty-shell-cwd://") {
 		let slash = rest.find('/')?;
@@ -709,7 +713,7 @@ fn path_from_osc7(url: &str) -> Option<(String, PathBuf)> {
 	if path.is_empty() {
 		return None;
 	}
-	let path = if cfg!(windows) {
+	let path = if cfg!(windows) || drive_url(&path) {
 		windows_path(&path)
 	} else {
 		path
@@ -735,17 +739,24 @@ fn windows_path(path: &str) -> String {
 		}
 		return native;
 	}
-	let drive = bytes.len() >= 3
-		&& bytes[0] == b'/'
-		&& bytes[1].is_ascii_alphabetic()
-		&& bytes[2] == b':'
-		&& matches!(bytes.get(3), None | Some(b'/'));
+	let drive = drive_url(path);
 	let mut native = if drive { &path[1..] } else { path }.replace('/', "\\");
 	// `C:` alone is the drive's current directory, not its root.
 	if drive && native.len() == 2 {
 		native.push('\\');
 	}
 	native
+}
+
+/// Whether a file URL's path is RFC 8089's form of a Windows drive path:
+/// `/C:` or `/C:/x`.
+fn drive_url(path: &str) -> bool {
+	let bytes = path.as_bytes();
+	bytes.len() >= 3
+		&& bytes[0] == b'/'
+		&& bytes[1].is_ascii_alphabetic()
+		&& bytes[2] == b':'
+		&& matches!(bytes.get(3), None | Some(b'/'))
 }
 
 /// `urllib.parse.unquote` for UTF-8: `%XX` becomes its byte, everything else
@@ -1005,13 +1016,22 @@ mod tests {
 			"//wsl.localhost/Ubuntu/home/me/a b"
 		};
 		assert_eq!((screen.cwd(), screen.cwd_host()), (Some(Path::new(share)), None));
-		osc(&mut screen, "\x1b]7;file:///C:/Users/me\x07");
-		let drive = if cfg!(windows) {
-			r"C:\Users\me"
-		} else {
-			"/C:/Users/me"
-		};
-		assert_eq!((screen.cwd(), screen.cwd_host()), (Some(Path::new(drive)), None));
+	}
+
+	#[test]
+	fn osc7_names_a_windows_drive_as_windows_does_on_any_machine() {
+		// PowerShell on a remote Windows host, seen from a Mac: the host's
+		// git and file system read the directory only as Windows spells it.
+		let mut screen = Screen::new(10, 2);
+		osc(&mut screen, "\x1b]7;file://DESKTOP-1/C%3A/Users/me/My%20Repo\x07");
+		let want = (Some(Path::new(r"C:\Users\me\My Repo")), Some("DESKTOP-1"));
+		assert_eq!((screen.cwd(), screen.cwd_host()), want);
+		osc(&mut screen, "\x1b]7;file:///d:\x07");
+		assert_eq!(screen.cwd(), Some(Path::new(r"d:\")));
+		// A colon further on is no drive.
+		osc(&mut screen, "\x1b]7;file:///C:x/y\x07");
+		let colon = if cfg!(windows) { r"\C:x\y" } else { "/C:x/y" };
+		assert_eq!(screen.cwd(), Some(Path::new(colon)));
 	}
 
 	#[test]

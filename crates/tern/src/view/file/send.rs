@@ -19,6 +19,7 @@ use std::path::Path;
 
 use super::FileRef;
 use crate::{
+	pathlink,
 	plugins::ops::agents::{AgentScope, agents},
 	session::{Pane, hosts},
 	view::{
@@ -87,7 +88,8 @@ impl FileSnippet {
 }
 
 /// `path` on host `on` as an agent running in `cwd` on `host` reads it:
-/// relative to `cwd` when under it on the same machine, else whole.
+/// relative to `cwd` when under it on the same machine
+/// ([`pathlink::below`]), else whole.
 pub(crate) fn shown<'a>(
 	path: &'a Path,
 	on: hosts::HostId,
@@ -95,7 +97,7 @@ pub(crate) fn shown<'a>(
 	cwd: &Path,
 ) -> &'a Path {
 	(host == on)
-		.then(|| path.strip_prefix(cwd).ok())
+		.then(|| pathlink::below(path, cwd))
 		.flatten()
 		.filter(|rel| !rel.as_os_str().is_empty())
 		.unwrap_or(path)

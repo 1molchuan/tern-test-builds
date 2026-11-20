@@ -13,6 +13,11 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Git blocks and Review changes on a Windows host attached from a Mac (or a browser tab) no longer fail to find the repository, from PowerShell and Git Bash alike
+- Review's Ask agent on a Windows host attached from a Mac reaches the agent already working in the repository instead of starting another
+
 ## 0.9.29
 
 ### Added

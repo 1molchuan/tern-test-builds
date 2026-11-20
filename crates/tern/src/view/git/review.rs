@@ -86,6 +86,7 @@ use super::{
 	menus,
 };
 use crate::{
+	pathlink,
 	plugins::ops::agents,
 	reviews::{self, Part},
 	session::{Pane, file::Where, hosts},
@@ -679,7 +680,7 @@ fn agent_for(app: &Tern, root: &Place) -> Option<u64> {
 			&& app
 				.session
 				.pane(pane)
-				.is_some_and(|p| p.cwd.starts_with(&root.root))
+				.is_some_and(|p| pathlink::below(&p.cwd, &root.root).is_some())
 	})
 }
 
