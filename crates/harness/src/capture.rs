@@ -70,8 +70,9 @@ pub fn capture(
 	let (scene, glyphs) = doc.frame(gpu, renderer);
 	let first = renderer.render_to_image(gpu, scene, &mut *glyphs, px(w), px(h), scale, clear);
 	// Glyphs the atlas had no room for draw in the next frame, which makes
-	// room and which the window renders at once.
-	let image = if renderer.missing_glyphs() {
+	// room, and fragment canvases held at a coarse raster scale draw at the
+	// exact one; the window renders that frame at once.
+	let image = if renderer.missing_glyphs() || renderer.settling() {
 		renderer.render_to_image(gpu, scene, glyphs, px(w), px(h), scale, clear)
 	} else {
 		first

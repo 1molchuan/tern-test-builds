@@ -1460,8 +1460,10 @@ impl<D: Doc> DocWindow<D> {
 			host.request_frame();
 		}
 		// Glyphs the atlas had no room for draw next frame, which makes
-		// room: render it even when nothing else changes.
-		if self.renderer.missing_glyphs() {
+		// room, and fragment canvases held at a coarse raster scale through a
+		// zoom draw at the exact one: render it even when nothing else
+		// changes.
+		if self.renderer.missing_glyphs() || self.renderer.settling() {
 			self.stale = true;
 			host.request_frame();
 		}

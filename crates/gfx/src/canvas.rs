@@ -2159,6 +2159,12 @@ pub struct FragCanvas {
 	/// it last planned: only canvases it composites or its slots changed,
 	/// so it may replay that plan ([`Canvas::replay_plan`]).
 	same:              bool,
+	/// The fragments its window draws, as last scheduled.
+	draws:             Vec<FragmentId>,
+	/// What each fragment its last plan drew showed then ([`Shown`]): one
+	/// that shows something else since needs it planned again, whichever
+	/// frame it changed in ([`Self::composites_stale`]).
+	composited:        Vec<(FragmentId, Option<Shown>)>,
 }
 
 /// What a frame plans of the fragments its scene draws
@@ -2177,12 +2183,10 @@ pub struct Schedule {
 	order:   Vec<FragmentId>,
 	/// Canvases scheduled only because canvases they draw plan, with those
 	/// canvases (a range of `waiting`): each plans only when one of them
-	/// shows something new ([`Fragments::settle`]).
+	/// then shows something it did not draw ([`Fragments::settle`]).
 	waits:   FxHashMap<FragmentId, Range<usize>>,
 	/// The canvases `waits` names, one run per waiting canvas.
 	waiting: Vec<FragmentId>,
-	/// What every scheduled canvas showed parents before this frame.
-	shown:   FxHashMap<FragmentId, Option<Shown>>,
 	/// The final pass composites the scene's top-level fragments
 	/// ([`Compose::hoists`], and the scene allowed it): `pieces` in paint
 	/// order over the frame's own canvas, which plans without them.
@@ -2204,7 +2208,6 @@ impl Schedule {
 		self.order.clear();
 		self.waits.clear();
 		self.waiting.clear();
-		self.shown.clear();
 	}
 
 	/// Discards the graph of a side render or an invalidated window.
@@ -2515,6 +2518,12 @@ impl Scheduling {
 			}
 			let (ideal, raster, window, px) = node.view;
 			let hoists = node.hoists;
+			// What it draws changed in frames it did not plan in: its last
+			// plan shows that out of date, though nothing it draws plans now.
+			let map = &*work.map;
+			let stale = map
+				.get(&id)
+				.is_some_and(|f| f.composites_stale(&node.kids, map));
 			let frag = &out.latest[&id];
 			let f = work.map.entry(id).or_insert_with(|| {
 				*work.born += 1;
@@ -2535,9 +2544,10 @@ impl Scheduling {
 				&& f.px == px
 				&& f.window.at == window.at
 				&& f.complete;
-			let own = !placed || f.deps != deps;
+			let own = !placed || f.deps != deps || stale;
 			if own {
-				// Only its slots changed: it may replay its last plan.
+				// Only its slots or what it composites changed: it may replay
+				// its last plan.
 				f.same = placed && f.content == f.images_hash;
 				f.content = f.images_hash;
 				f.deps = deps;
@@ -2580,7 +2590,8 @@ impl Scheduling {
 				out.waiting.extend(node.kids.iter().filter(|k| level_of.contains_key(*k)));
 				out.waits.insert(id, first..out.waiting.len());
 			}
-			out.shown.insert(id, Shown::of(f));
+			f.draws.clear();
+			f.draws.extend_from_slice(&node.kids);
 			f.version = frag.version;
 			f.size = frag.size;
 			f.scale = raster;
@@ -2783,6 +2794,9 @@ pub struct Fragments {
 	scheduling: Scheduling,
 	/// Frames that rendered canvases so far ([`Self::epoch`]).
 	epoch:      u64,
+	/// The last frame kept a canvas at a raster scale its references no
+	/// longer want ([`Self::settling`]).
+	settling:   bool,
 	/// The thread submitting frames off the caller's
 	/// ([`Self::submit_ahead`], [`Self::show_ahead`]).
 	#[cfg(not(target_arch = "wasm32"))]
@@ -3238,7 +3252,26 @@ impl FragCanvas {
 			content: 0,
 			images_hash: 0,
 			same: false,
+			draws: Vec::new(),
+			composited: Vec::new(),
 		}
+	}
+
+	/// Whether one of `kids` (fragments its window draws) shows parents
+	/// something else than when this canvas's last plan drew it, or that plan
+	/// drew none of it: the canvas then shows it out of date, whatever frame
+	/// it changed in, one this canvas did not plan in included (a side render
+	/// after window frames whose present pass drew it as a piece, or the
+	/// reverse).
+	fn composites_stale(&self, kids: &[FragmentId], map: &FxHashMap<FragmentId, Self>) -> bool {
+		kids.iter().any(|kid| {
+			let now = map.get(kid).and_then(Shown::of);
+			self
+				.composited
+				.iter()
+				.find(|(id, _)| id == kid)
+				.is_none_or(|&(_, then)| then != now)
+		})
 	}
 
 	/// Estimated wall time (ms) of rendering it this frame: its last
@@ -3601,6 +3634,14 @@ impl Fragments {
 		self.epoch
 	}
 
+	/// Whether the last frame's schedule kept a canvas at a raster scale its
+	/// references no longer want: the scale it held while they zoomed
+	/// ([`crate::raster_scale`]), which a frame scheduled the same settles at
+	/// the exact one.
+	pub(crate) const fn settling(&self) -> bool {
+		self.settling
+	}
+
 	/// What every fragment canvas published so far.
 	pub(crate) fn views(&self) -> FragViews {
 		FragViews(
@@ -3662,7 +3703,7 @@ impl Fragments {
 		// passes of the frame before must not see.
 		#[cfg(not(target_arch = "wasm32"))]
 		debug_assert!(self.ahead.is_none(), "a frame plans once the last one's passes are submitted");
-		let Self { map, born, newest, scheduling, .. } = self;
+		let Self { map, born, newest, scheduling, settling, .. } = self;
 		let mut out = std::mem::take(&mut scheduling.spare);
 		out.clear_plans();
 		let inputs = GraphFrame {
@@ -3678,6 +3719,8 @@ impl Fragments {
 			scheduling.graph.reuse(scene, inputs, sh, newest, &mut out)
 		};
 		if matches!(reuse, ReuseGraph::Visibility) {
+			// The graph holds only while every raster is the exact one.
+			*settling = false;
 			scheduling.plan_graph(&mut work, &mut out, false);
 			return out;
 		}
@@ -3798,7 +3841,8 @@ impl Fragments {
 				};
 				if prior.is_some_and(|(old_ideal, _)| old_ideal != ideal) {
 					// Motion may have kept a coarser raster. Even if no inputs
-					// change next frame, that frame settles at the exact scale.
+					// change next frame, that frame settles at the exact scale,
+					// which the renderer asks for ([`Self::settling`]).
 					stable &= raster_of(Some((ideal, raster)), s, scale, frag.size, max)
 						.is_some_and(|(_, next, _)| next == raster);
 				}
@@ -3861,6 +3905,7 @@ impl Fragments {
 		graph.node_users.clear();
 		graph.check.clear();
 		graph.retry.clear();
+		*settling = !stable;
 		if !scheduling.side {
 			graph.membership_changed = true;
 			graph.visible.clear();
@@ -3929,20 +3974,23 @@ impl Fragments {
 	/// The canvases of `level` (of `schedule`) that plan, once the levels
 	/// below it rendered: a canvas scheduled only because canvases it draws
 	/// plan ([`Schedule::waits`]) plans only when one of them now shows
-	/// something new ([`Shown`]: pixels, size, raster scale, window;
-	/// one dropped mid-frame counts as new). The others keep their last
-	/// plan and drop the view scheduled for them. Called by
-	/// [`Self::render`] before each level.
+	/// something its last plan did not draw ([`Shown`]: pixels, size, raster
+	/// scale, window; one dropped mid-frame counts as new), whichever frame
+	/// that plan was. The others keep their last plan and drop the view
+	/// scheduled for them. Each canvas that plans notes what it draws
+	/// ([`FragCanvas::composited`]). Called by [`Self::render`] before each
+	/// level.
 	pub(crate) fn settle(&mut self, schedule: &Schedule, level: &[FragmentId]) -> Vec<FragmentId> {
 		let mut out = Vec::with_capacity(level.len());
 		for &id in level {
 			let new = schedule.waits.get(&id).is_none_or(|run| {
-				schedule.waiting[run.clone()].iter().any(|k| {
-					let before = schedule.shown.get(k).copied().flatten();
-					self.map.get(k).is_none_or(|f| Shown::of(f) != before)
-				})
+				self
+					.map
+					.get(&id)
+					.is_none_or(|f| f.composites_stale(&schedule.waiting[run.clone()], &self.map))
 			});
 			if new {
+				self.note_composited(id);
 				out.push(id);
 			} else if let Some(f) = self.map.get_mut(&id) {
 				tracing::trace!(?id, "fragment canvas kept: what it draws shows nothing new");
@@ -3950,6 +3998,29 @@ impl Fragments {
 			}
 		}
 		out
+	}
+
+	/// Notes what the fragments canvas `id` draws show as it plans, the
+	/// levels below it rendered ([`FragCanvas::composited`]).
+	fn note_composited(&mut self, id: FragmentId) {
+		let Some(mut seen) = self
+			.map
+			.get_mut(&id)
+			.map(|f| std::mem::take(&mut f.composited))
+		else {
+			return;
+		};
+		seen.clear();
+		if let Some(f) = self.map.get(&id) {
+			seen.extend(
+				f.draws
+					.iter()
+					.map(|&kid| (kid, self.map.get(&kid).and_then(Shown::of))),
+			);
+		}
+		if let Some(f) = self.map.get_mut(&id) {
+			f.composited = seen;
+		}
 	}
 
 	/// Plans, uploads and records every canvas `schedule` plans, level by
@@ -5316,7 +5387,7 @@ mod tests {
 		assert_eq!(second.order, [lone.id]);
 		assert_eq!(second.levels.concat(), [lone.id], "no level keeps the last frame's canvases");
 		assert!(second.latest.keys().eq([&lone.id]));
-		assert!(second.waits.is_empty() && second.shown.len() == 1);
+		assert!(second.waits.is_empty());
 	}
 
 	/// A freshly assembled root and a leaf publication keep the same graph.
@@ -5365,6 +5436,76 @@ mod tests {
 		let graph = &delta.fragments.scheduling.graph;
 		assert_eq!(graph.walks, 2);
 		assert_eq!(graph.discoveries, 1, "a move does not rediscover the recordings");
+	}
+
+	/// A side render after window frames draws what a fresh renderer draws.
+	/// The present pass of those frames drew the leaf as a piece, so the
+	/// canvas of the recording that only places it planned in none of them,
+	/// while the leaf redrew there (a newer version published through the
+	/// kept recording, as the UI publishes a barrier's): the side render
+	/// plans that canvas again, though nothing it draws plans in it.
+	#[test]
+	fn side_renders_draw_what_window_frames_changed_under_them() {
+		let gpu = Gpu::new().unwrap();
+		let id = FragmentId::next();
+		let outer = recording([48.0, 36.0], |s| {
+			s.fragment(Rect::new(4.0, 2.0, 40.0, 30.0), &fragment(1, id));
+		});
+		let mut scene = Scene::new();
+		scene.fragment(Rect::new(8.0, 8.0, 48.0, 36.0), &outer);
+		let side = |renderer: &mut Renderer| {
+			renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK)
+		};
+		let mut renderer = Renderer::new(&gpu);
+		side(&mut renderer);
+		let planned = renderer.fragments.get(outer.id).unwrap().planned;
+		renderer.publish_fragment(&fragment(2, id));
+		for _ in 0..2 {
+			renderer.render_offscreen(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
+		}
+		let leaf = renderer.fragments.get(id).unwrap().version;
+		assert_eq!(leaf, 2, "the window frames drew the new leaf");
+		let wrapper = renderer.fragments.get(outer.id).unwrap().planned;
+		assert_eq!(wrapper, planned, "as a piece, under no canvas of the wrapper");
+		let after = side(&mut renderer);
+		let mut fresh = Renderer::new(&gpu);
+		fresh.publish_fragment(&fragment(2, id));
+		let expected = side(&mut fresh);
+		for (i, (p, q)) in after.pixels.iter().zip(&expected.pixels).enumerate() {
+			assert_eq!(p.0, q.0, "pixel {} {}", i % 64, i / 64);
+		}
+	}
+
+	/// A canvas whose references zoom keeps its raster through a small
+	/// growth (it spares a raster every frame of the motion), so the frame
+	/// the zoom stops on shows it magnified, coarse. That frame asks for
+	/// another ([`Renderer::settling`]), which draws it at the exact scale
+	/// though nothing changed, and the frame after rests.
+	#[test]
+	fn a_raster_held_through_a_zoom_settles_on_the_next_frame() {
+		let gpu = Gpu::new().unwrap();
+		let mut renderer = Renderer::new(&gpu);
+		let id = FragmentId::next();
+		let leaf = fragment(1, id);
+		// Drawn at `k` times its size: its reference wants `k` texels per px.
+		let scene_at = |k: f32| {
+			let mut scene = Scene::new();
+			scene.fragment(Rect::new(4.0, 4.0, 40.0 * k, 30.0 * k), &leaf);
+			scene
+		};
+		let raster = |renderer: &Renderer| renderer.fragments.get(id).unwrap().scale;
+		frame(&mut renderer, &gpu, &scene_at(0.5));
+		assert_eq!(raster(&renderer), 0.5);
+		assert!(!renderer.settling(), "a first raster is exact");
+		let zoomed = scene_at(0.53);
+		frame(&mut renderer, &gpu, &zoomed);
+		assert_eq!(raster(&renderer), 0.5, "held through the zoom");
+		assert!(renderer.settling(), "the frame the zoom stopped on asks for another");
+		let t = frame(&mut renderer, &gpu, &zoomed);
+		assert!((raster(&renderer) - 0.53).abs() < 1e-4, "drawn at the exact scale");
+		assert_eq!(t.canvases, 1, "the held canvas drew again, nothing else changed");
+		assert!(!renderer.settling());
+		assert_eq!(frame(&mut renderer, &gpu, &zoomed).canvases, 0, "then it rests");
 	}
 
 	/// A recording of `size` drawing what `record` records.

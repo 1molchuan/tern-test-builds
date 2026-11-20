@@ -15,6 +15,9 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Content that scales into place no longer stays slightly blurry until the next scroll
+- Screenshots and the theme switch no longer show an earlier picture of a pane that redrew meanwhile
+
 #### Linux
 
 - Windows no longer stay black on some systems since 0.9.28; when the chosen graphics API can't draw into the window, Tern switches to the other one

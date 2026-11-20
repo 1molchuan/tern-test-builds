@@ -1811,6 +1811,16 @@ impl Renderer {
 		self.sh.atlas.overflowed(self.sh.frame)
 	}
 
+	/// Whether the last frame kept a fragment canvas at a raster scale its
+	/// references no longer want: one held through their zoom, which spares
+	/// a raster every frame of the motion ([`crate::raster_scale`]), drawn
+	/// at the exact scale by the next frame. Render one even when the scene
+	/// is unchanged, or the canvas stays coarse (blurred, magnified) until
+	/// something else draws.
+	pub fn settling(&self) -> bool {
+		self.fragments.settling()
+	}
+
 	/// Drops every glyph in the atlas and every cached layer raster.
 	///
 	/// Glyph keys and layer cache keys are only meaningful to the producer
