@@ -18,6 +18,10 @@ versions (`src/changelog.rs`).
 - Content that scales into place no longer stays slightly blurry until the next scroll
 - Screenshots and the theme switch no longer show an earlier picture of a pane that redrew meanwhile
 
+#### Plugins
+
+- A block opened `over` a pane puts that pane back in its slot however it closes (⌘W, the tab's ×, `cx.layout:close`, `tern close`, from another window); closing its tab closes both, and Reopen Closed Tab brings them back as they were
+
 #### Linux
 
 - Windows no longer stay black on some systems since 0.9.28; when the chosen graphics API can't draw into the window, Tern switches to the other one

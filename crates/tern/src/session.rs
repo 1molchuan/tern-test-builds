@@ -2852,20 +2852,28 @@ impl Session {
 	}
 
 	/// Closes tab `index` and ends its programs; Reopen closed tab brings
-	/// it back ([`Self::reopen_closed_tab`]).
+	/// it back ([`Self::reopen_closed_tab`]). Blocks opened over its panes
+	/// close first, each giving its slot back to the pane it covered
+	/// ([`Self::uncover_tab`]): the tab closes, and reopens, as it was under
+	/// them.
 	pub fn close_tab(&mut self, index: usize) {
+		let covering = self.uncover_tab(index);
+		self.end(&covering);
 		self.keep_closed(index);
 		self.drop_tab(index);
 	}
 
 	/// Closes tab `index` and ends its programs, for good: it went to
-	/// another machine, or its session closed.
+	/// another machine, or its session closed. The panes blocks opened over
+	/// its panes had parked end with it ([`Self::uncover_tab`]).
 	pub fn drop_tab(&mut self, index: usize) {
 		if index >= self.tabs.len() {
 			return;
 		}
+		let mut ended = self.uncover_tab(index);
 		let tab = self.remove_tab(index);
-		self.end(&tab.blocks());
+		ended.extend(tab.blocks());
+		self.end(&ended);
 		self.touch();
 	}
 

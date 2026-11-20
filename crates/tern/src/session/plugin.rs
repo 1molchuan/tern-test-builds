@@ -1210,6 +1210,47 @@ mod tests {
 	}
 
 	#[test]
+	fn closing_the_tab_of_blocks_over_a_pane_closes_it_as_it_was_under_them() {
+		use crate::{
+			layout::Axis,
+			session::{file::Where, hosts::native},
+		};
+		let (mut s, _, local, _) = routing_session();
+		s.switch_host(super::LOCAL);
+		s.split(Axis::Row);
+		let beside = s.focus_id().unwrap();
+		s.focus(local);
+		let over = s
+			.new_plugin_block(super::LOCAL, "hello.counter", Vec::new(), None, Where::Over(local))
+			.unwrap();
+		let top = s
+			.new_plugin_block(super::LOCAL, "hello.counter", Vec::new(), None, Where::Over(over))
+			.unwrap();
+		assert_eq!(s.tab().unwrap().root.leaves(), vec![top, beside]);
+		assert!(s.parked(local) && s.parked(over));
+		// Published with the structure, so `tern close` and other windows
+		// give the pane back too.
+		assert_eq!(s.structure(super::LOCAL).covers, [
+			(native(over), native(local)),
+			(native(top), native(over))
+		]);
+		s.close_tab(s.active);
+		for pane in [local, over, top, beside] {
+			assert!(s.pane(pane).is_none(), "nothing left in the deck");
+		}
+		assert!(s.reopen_closed_tab(None));
+		let leaves = s.tab().unwrap().root.leaves();
+		assert_eq!(leaves.len(), 2);
+		assert!(
+			leaves
+				.iter()
+				.all(|&id| s.pane(id).is_some_and(|p| p.plugin.is_none())),
+			"the covered shell back in its slot, beside the other"
+		);
+		assert_host_layouts(&s);
+	}
+
+	#[test]
 	fn plugin_block_rows_need_a_ready_type() {
 		let mut s = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
 		assert_eq!(

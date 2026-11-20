@@ -988,14 +988,15 @@ place.
 `target`'s slot when `cx:new_block`'s `opts` or `cx.canvas:open`'s spec
 gives one), as a program run in that pane would take it over. The pane
 leaves sight, parked in its session's deck with its program still running.
-When the new block closes (`cx:exit`, ⌘W, its program exiting), the pane
-goes back into that same slot, under its own id, and takes focus. With
-nothing focused, `over` is `default`; over a floating pane it opens beside
-the pane that one floats over. A pane dealt out of the deck meanwhile stays
-where it was dealt, and the block just closes; so does a block parked or
-floated since. Only the window that opened the block puts the pane back:
-after that window restarts, or when the block closes in another window of
-the session, the pane stays in the deck.
+When the new block closes, by any route (`cx:exit`, ⌘W,
+`cx.layout:close`, `tern close`, its program exiting, in any window of the
+session, before or after a restart), the pane goes back into that same
+slot, under its own id and with its state, and takes focus. Closing the
+tab puts the pane back too, and it closes with the tab: Reopen closed tab
+brings the tab back as it was under the block. With nothing focused,
+`over` is `default`; over a floating pane it opens beside the pane that one
+floats over. A pane dealt out of the deck meanwhile stays where it was
+dealt, and the block just closes; so does a block parked or floated since.
 
 Layout and session changes replicate to the other windows of the session;
 focus stays this window's own.

@@ -257,6 +257,11 @@ pub struct Structure {
 	pub(crate) panes:         Vec<SavedPane>,
 	/// The tab each session showed last (session id, tab id).
 	pub(crate) recent:        Vec<(u64, u64)>,
+	/// Blocks opened over a pane, each with the pane it parked until it
+	/// closes (block, pane: [`Session::open_over`]): whoever closes the
+	/// block (a window, `tern close`) puts that pane back in its slot.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub(crate) covers:        Vec<(u64, u64)>,
 	/// The remote session the window showed (local structure only).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	shown:                    Option<Shown>,
@@ -1371,6 +1376,12 @@ impl Session {
 				.map(|p| SavedPane::of(p, native(p.id)))
 				.collect(),
 			recent,
+			covers: self
+				.covers
+				.iter()
+				.filter(|&&(block, under)| on(block) && on(under))
+				.map(|&(block, under)| (native(block), native(under)))
+				.collect(),
 			shown,
 			reveal: None,
 			window: (host == LOCAL)
@@ -1563,6 +1574,16 @@ impl Session {
 		self.rescue_orphans(host, s.active.map(tag));
 		self.refill_spaces(&closed);
 		self.note_skipped(&skipped);
+		// The covers come with the structure: a block another window or a
+		// script closed gave its pane back there.
+		let known: HashSet<u64> = self.panes.iter().map(|p| p.id).collect();
+		self.covers.retain(|&(block, _)| host_of(block) != host);
+		self.covers.extend(
+			s.covers
+				.into_iter()
+				.map(|(block, under)| (tag(block), tag(under)))
+				.filter(|(block, under)| known.contains(block) && known.contains(under)),
+		);
 		if mode != Adopt::Update {
 			self.recent.retain(|&x, _| host_of(x) != host);
 			self

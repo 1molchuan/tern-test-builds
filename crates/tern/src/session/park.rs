@@ -112,7 +112,7 @@ impl Park {
 	}
 
 	/// Takes card `pane` out of the deck.
-	pub(super) fn remove(&mut self, pane: u64) {
+	pub(crate) fn remove(&mut self, pane: u64) {
 		self.retain(|id| id != pane);
 	}
 
@@ -410,6 +410,27 @@ impl Session {
 			tab.focus = under;
 		}
 		true
+	}
+
+	/// Gives every block opened over a pane of tab `index` (in its split
+	/// tree) its slot back to the pane it covered ([`Self::uncover`]), the
+	/// latest first so a block over a block over a pane unwinds to that
+	/// pane. Returns those blocks, now in no tab: the caller ends them.
+	pub(super) fn uncover_tab(&mut self, index: usize) -> Vec<u64> {
+		let mut covering = Vec::new();
+		while let Some(block) = self.tabs.get(index).and_then(|tab| {
+			self
+				.covers
+				.iter()
+				.rev()
+				.map(|&(block, _)| block)
+				.find(|&block| tab.root.contains(block))
+		}) {
+			if self.uncover(block) {
+				covering.push(block);
+			}
+		}
+		covering
 	}
 
 	/// Moves parked pane `pane` to place `nth` (clamped to the last) of its

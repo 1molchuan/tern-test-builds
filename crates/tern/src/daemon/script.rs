@@ -2012,9 +2012,14 @@ impl Structure {
 	/// Closes pane `pane`: the previous pane in reading order takes its
 	/// focus (a closed `PiP` gives it to its owner); its `PiPs` follow the pane
 	/// taking its area over. The last pane closes its tab, unless a `PiP`
-	/// floats over it: that lands as the tab's pane. False when it is in no
-	/// tab.
+	/// floats over it: that lands as the tab's pane. A block opened over a
+	/// pane gives its slot back to that pane instead ([`Self::uncover`]).
+	/// False when it is in no tab.
 	fn close(&mut self, pane: u64) -> bool {
+		if self.uncover(pane) {
+			self.panes.retain(|p| p.id != pane);
+			return true;
+		}
 		let Some(at) = self.tab_of(pane) else {
 			return false;
 		};
@@ -2040,6 +2045,35 @@ impl Structure {
 			}
 		}
 		self.panes.retain(|p| p.id != pane);
+		self
+			.covers
+			.retain(|&(block, under)| block != pane && under != pane);
+		true
+	}
+
+	/// Block `pane` was opened over a pane (a window's `Session::open_over`)
+	/// and still sits in a tab's split tree: puts that pane back into its
+	/// slot, out of its deck, with `pane`'s `PiPs` and the tab's focus when
+	/// `pane` had it; true then. False, the cover forgotten and nothing else
+	/// changed, when that pane left the deck or `pane` left the split tree.
+	fn uncover(&mut self, pane: u64) -> bool {
+		let Some(at) = self.covers.iter().position(|&(block, _)| block == pane) else {
+			return false;
+		};
+		let (_, under) = self.covers.remove(at);
+		let Some(at) = self.tabs.iter().position(|t| t.root.contains(pane)) else {
+			return false;
+		};
+		let Some(space) = self.spaces.iter_mut().find(|s| s.park.holds(under)) else {
+			return false;
+		};
+		space.park.remove(under);
+		let tab = &mut self.tabs[at];
+		tab.root.replace(pane, under);
+		layout::rebind(&mut tab.pips, pane, under);
+		if tab.focus == pane {
+			tab.focus = under;
+		}
 		true
 	}
 
@@ -2060,10 +2094,27 @@ impl Structure {
 		}
 	}
 
-	/// Closes tab `at`; returns its panes (leaves and `PiPs`).
+	/// Closes tab `at`; returns its panes (leaves and `PiPs`). Blocks
+	/// opened over its panes give their slots back first
+	/// ([`Self::uncover`]), so the panes they parked close with it.
 	fn close_tab(&mut self, at: usize) -> Vec<u64> {
-		let ended = self.drop_tab(at).blocks();
+		let mut ended = Vec::new();
+		while let Some(block) = self
+			.covers
+			.iter()
+			.rev()
+			.map(|&(block, _)| block)
+			.find(|&block| self.tabs[at].root.contains(block))
+		{
+			if self.uncover(block) {
+				ended.push(block);
+			}
+		}
+		ended.extend(self.drop_tab(at).blocks());
 		self.panes.retain(|p| !ended.contains(&p.id));
+		self
+			.covers
+			.retain(|(block, under)| !ended.contains(block) && !ended.contains(under));
 		ended
 	}
 
@@ -2619,6 +2670,46 @@ mod tests {
 		assert_eq!(s.active, Some(11));
 		assert!(s.panes.iter().all(|p| p.id != 2 && p.id != 3));
 		assert!(!s.close(99));
+	}
+
+	/// Pane `under` parked in session 1's deck and block `block` in its slot
+	/// (a window's `Session::open_over`), as the window publishes it.
+	fn cover(s: &mut Structure, under: u64, block: u64) {
+		let at = s.tab_of(under).expect("a leaf");
+		assert!(s.tabs[at].root.replace(under, block));
+		s.tabs[at].focus = block;
+		s.spaces[0].park.quiet.push(under);
+		s.panes.push(pane(block));
+		s.covers.push((block, under));
+		let json = serde_json::to_string(&*s).expect("serializes");
+		*s = serde_json::from_str(&json).expect("parses");
+	}
+
+	#[test]
+	fn closing_a_block_opened_over_a_pane_puts_that_pane_back_in_its_slot() {
+		let mut s = structure();
+		// In a split: 3 goes back beside 2, focused.
+		let before = s.tabs[0].root.clone();
+		cover(&mut s, 3, 30);
+		assert_eq!(s.tabs[0].root.leaves(), [2, 30]);
+		assert!(s.close(30));
+		assert_eq!((s.tabs[0].root.clone(), s.tabs[0].focus), (before, 3));
+		assert!(s.spaces[0].park.is_empty() && s.covers.is_empty());
+		assert!(s.panes.iter().all(|p| p.id != 30));
+		// A tab's only block: the tab stays, with 4 in it, under a block
+		// over a block over it.
+		cover(&mut s, 4, 31);
+		cover(&mut s, 31, 32);
+		assert!(s.close(32));
+		assert!(s.close(31));
+		assert_eq!((s.tabs[1].id, s.tabs[1].root.clone(), s.tabs[1].focus), (11, Node::Leaf(4), 4));
+		assert!(s.spaces[0].park.is_empty() && s.covers.is_empty());
+		// Its session ending ends the pane under the block with it.
+		cover(&mut s, 4, 33);
+		let mut ended = s.remove_session(1);
+		ended.sort_unstable();
+		assert_eq!(ended, [2, 3, 4, 33]);
+		assert!(s.covers.is_empty());
 	}
 
 	#[test]
