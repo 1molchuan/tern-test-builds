@@ -985,6 +985,27 @@ fn damage_reuses_backdrops_away_from_changes_and_recomputes_under_them() {
 }
 
 #[test]
+fn backdrop_over_a_changed_clear_color_matches_a_fresh_render() {
+	let gpu = Gpu::new().expect("Metal device");
+	let mut renderer = Renderer::new(&gpu);
+	// The pane blurs the bare clear color, a block aside; the scene stays the
+	// same while the clear color keeps its red and alpha but turns blue.
+	let pane = Rect::new(10.0, 10.0, 40.0, 40.0);
+	let mut scene = Scene::new();
+	scene.fill(Rect::new(20.0, 20.0, 10.0, 10.0), Radii::ZERO, &Paint::Solid(Rgba::BLACK));
+	let mut glass = Layer::new(pane);
+	glass.backdrop = vec![Filter::Blur(3.0)];
+	glass.backdrop_shape = Some((pane, Radii::all(6.0)));
+	scene.push_layer(glass);
+	scene.fill(pane, Radii::all(6.0), &Paint::Solid(Rgba::new(1.0, 1.0, 1.0, 0.25)));
+	scene.pop_layer();
+	for clear in [Rgba::new(0.0, 1.0, 0.0, 1.0), Rgba::new(0.0, 0.0, 1.0, 1.0)] {
+		let retained = renderer.render_to_image(&gpu, &scene, &mut Blocks, 200, 60, 1.0, clear);
+		assert_eq!(retained, render(&scene, 200, 60, clear), "clear {clear:?}");
+	}
+}
+
+#[test]
 fn changing_layer_shadows_after_texture_reuse_matches_fresh_renders() {
 	let gpu = Gpu::new().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);

@@ -4871,7 +4871,8 @@ impl Canvas {
 		layer.shape.feed(&mut h);
 		(m, layer.clip).feed(&mut h);
 		(parent.origin, parent.scale).feed(&mut h);
-		[rx0, ry0, rx1, ry1, parent.clear[0] as f32, parent.clear[3] as f32].feed(&mut h);
+		[rx0, ry0, rx1, ry1].feed(&mut h);
+		parent.clear.map(f64::to_bits).feed(&mut h);
 		let mut root_read = None;
 		for (i, map) in (root..self.chain.len()).zip(&maps) {
 			let s = self.chain[i];
