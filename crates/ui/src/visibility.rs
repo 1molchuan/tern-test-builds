@@ -384,7 +384,6 @@ pub fn check(doc: &mut Document) -> bool {
 	let mut scratch = std::mem::take(&mut doc.visibility.scratch);
 	let mut geometry = std::mem::take(&mut doc.visibility.geometry);
 	geometry.clear();
-	let focus = Focus::of(doc);
 	let changed = if !full && affected(doc, &moved, &mut scratch) {
 		for &c in &touched {
 			if !scratch.containers.contains(&c) {
@@ -392,12 +391,20 @@ pub fn check(doc: &mut Document) -> bool {
 			}
 		}
 		let mut changed = false;
-		for &id in &scratch.auto {
-			changed |= judge(doc, &mut geometry, &focus, id);
+		if !scratch.auto.is_empty() {
+			let focus = Focus::of(doc);
+			for &id in &scratch.auto {
+				changed |= judge(doc, &mut geometry, &focus, id);
+			}
 		}
 		changed | crate::items::check(doc, &mut geometry, &scratch.containers)
 	} else {
-		let changed = relevance(doc, &mut geometry, &focus);
+		let changed = if doc.visibility.auto.is_empty() {
+			false
+		} else {
+			let focus = Focus::of(doc);
+			relevance(doc, &mut geometry, &focus)
+		};
 		scratch.containers.clear();
 		scratch.containers.extend(doc.virtuals.keys().copied());
 		changed | crate::items::check(doc, &mut geometry, &scratch.containers)
@@ -429,6 +436,7 @@ fn affected(doc: &mut Document, moved: &[NodeId], scratch: &mut Scratch) -> bool
 	// Nodes this walk reached carry its count: a stamp, not a hash set.
 	doc.visibility.walk += 1;
 	let walk = doc.visibility.walk;
+	let has_auto = !doc.visibility.auto.is_empty();
 	let mut budget = 4 * (doc.visibility.auto.len() + doc.virtuals.len()) + 256;
 	// Walks (cached or not) collected from: past one, they may overlap.
 	let mut walks = 0_usize;
@@ -449,7 +457,7 @@ fn affected(doc: &mut Document, moved: &[NodeId], scratch: &mut Scratch) -> bool
 		if std::mem::replace(&mut doc.nodes[m].visibility.walked, walk) == walk {
 			continue;
 		}
-		if doc.nodes[m].visibility.holds == Holds::No {
+		if !has_auto || doc.nodes[m].visibility.holds == Holds::No {
 			continue;
 		}
 		walks += 1;
@@ -509,7 +517,7 @@ fn affected(doc: &mut Document, moved: &[NodeId], scratch: &mut Scratch) -> bool
 			remember(doc, m, &auto[from..]);
 		}
 	}
-	if stamped {
+	if stamped && !doc.virtuals.is_empty() {
 		// Containers are few: found from each up, not by the walks.
 		candidates.clear();
 		candidates.extend(doc.virtuals.keys().copied());

@@ -237,6 +237,11 @@ struct Parsed {
 	declarations: Box<[Declaration]>,
 	/// One declares `content` (or `all`).
 	has_content:  bool,
+	/// One declares a custom property (`--*`).
+	has_custom:   bool,
+	/// Hash filter of custom property names referenced via `var()` in any
+	/// unresolved declaration of this rule (same bit mapping as [`VarMask`]).
+	var_reads:    u64,
 	/// Longhands these declarations could set, including shorthands and `all`.
 	properties:   Longhands,
 }
@@ -253,11 +258,24 @@ impl Parsed {
 		let has_content = declarations
 			.iter()
 			.any(|d| matches!(d.property, Property::Content | Property::All));
+		let mut has_custom = false;
+		let mut var_reads = 0u64;
 		let mut properties = [0; WORDS];
 		for declaration in &declarations {
 			note_property(&mut properties, declaration.property);
+			match &declaration.value {
+				DeclValue::Custom { .. } => has_custom = true,
+				DeclValue::Unresolved(raw) => var_reads |= super::VarMask::of_raw(raw),
+				DeclValue::Value(_) => {},
+			}
 		}
-		Self { declarations: declarations.into_boxed_slice(), has_content, properties }
+		Self {
+			declarations: declarations.into_boxed_slice(),
+			has_content,
+			has_custom,
+			var_reads,
+			properties,
+		}
 	}
 }
 
@@ -318,6 +336,17 @@ impl Rule {
 	/// Whether it declares `content` (or `all`).
 	pub(super) fn has_content(&self) -> bool {
 		self.parsed().has_content
+	}
+
+	/// Whether it declares any custom property (`--*`).
+	pub(super) fn has_custom(&self) -> bool {
+		self.parsed().has_custom
+	}
+
+	/// Bitmask of custom property names referenced via `var()` in unresolved
+	/// declarations of this rule.
+	pub(super) fn var_reads(&self) -> u64 {
+		self.parsed().var_reads
 	}
 
 	/// [`Self::declarations`] and what follows from them.

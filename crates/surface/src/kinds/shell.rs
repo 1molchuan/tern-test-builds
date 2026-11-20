@@ -778,11 +778,11 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	s.fold = fold;
 	let panes = s.panes;
 	// The panes' content keeps its natural height under the clamp: measured
-	// as if unscrolled.
+	// as if unscrolled. Layout is already up to date when `fit` runs.
 	let (mut top, mut bottom) = (f32::INFINITY, f32::NEG_INFINITY);
 	for (pane, off) in panes.into_iter().zip(s.window.off) {
 		if let Some(pane) = pane {
-			let rect = cx.ui.rect(pane);
+			let rect = cx.ui.rect_now(pane);
 			top = top.min(rect.y + off);
 			bottom = bottom.max(rect.y + off + rect.h);
 		}
@@ -967,12 +967,8 @@ fn pinned(rows: &[Placed], off: f32, cap: usize) -> Vec<usize> {
 }
 
 /// Pane `pane`'s drawn rows, px down from its top.
-fn placed<A: 'static>(
-	ui: &mut Ui<A>,
-	pane: NodeId,
-	rows: &HashMap<String, DrawnRow>,
-) -> Vec<Placed> {
-	let origin = ui.rect(pane).y;
+fn placed<A: 'static>(ui: &Ui<A>, pane: NodeId, rows: &HashMap<String, DrawnRow>) -> Vec<Placed> {
+	let origin = ui.rect_now(pane).y;
 	ui.children(pane)
 		.iter()
 		.filter_map(|&row| {

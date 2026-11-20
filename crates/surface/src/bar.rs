@@ -244,7 +244,9 @@ fn end_caption<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, usage: Option<NodeId>) 
 	// fit that moved nothing restyles nothing.
 	match usage.filter(|&u| !ui.has_class(u, "sf-cut")) {
 		Some(usage) => {
-			ui.flush();
+			if ui.needs_flush() {
+				ui.flush();
+			}
 			let l = ui.node(el).layout();
 			let end = l.width - l.border[1] - ui.node(usage).layout().x;
 			let end = cx.st.css(end.max(0.0));

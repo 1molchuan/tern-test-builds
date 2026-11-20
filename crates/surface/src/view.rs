@@ -906,6 +906,11 @@ pub struct FitWhen {
 	pub scroll:   bool,
 	/// On every fit pass (overlays following anchors).
 	pub always:   bool,
+	/// When any of the view's dock or layer regions laid out (a tray whose
+	/// tier and context line follow the pane's height and the composer's box,
+	/// without running on steady frames when nothing in the dock or layer
+	/// moved).
+	pub regions:  bool,
 	/// When this engine virtual container the kind mounts rows into wants
 	/// other items than it holds, or its items' extents moved
 	/// ([`stencil_ui::Document::items_revision`]): rows following the clip
@@ -1053,6 +1058,9 @@ pub struct Mounted {
 	items:        Option<ItemsRevision>,
 	/// Subtree layout revision consumed by the last completed fit.
 	layout:       u64,
+	/// Dock and layer layout revisions consumed by the last completed fit
+	/// ([`FitWhen::regions`]).
+	region_rev:   [u64; 2],
 	/// Whether the pointer handlers of `actions` are attached.
 	handlers:     bool,
 	/// The [`State::pass`] that last drew it.
@@ -1084,8 +1092,10 @@ impl Mounted {
 	/// since the last pass took it ([`fit_pass`]): its subtree's layout, its
 	/// box's size, what its clip viewports show of it, its rows' extents.
 	/// Reads the layout as last flushed and takes nothing.
-	fn fitted<A: 'static>(&self, ui: &Ui<A>, when: FitWhen) -> bool {
+	fn fitted<A: 'static>(&self, ui: &Ui<A>, regions: [NodeId; 3], when: FitWhen) -> bool {
 		ui.layout_revision(self.el) == self.layout
+			&& (!when.regions
+				|| [ui.layout_revision(regions[1]), ui.layout_revision(regions[2])] == self.region_rev)
 			&& (!when.box_size || {
 				let gfx::Size { w, h } = ui.box_size(self.el);
 				self.size == [w, h]
@@ -1341,6 +1351,9 @@ pub struct State {
 	/// fitter but its `refit` fitted to the layout; `None` once a fitter is
 	/// registered or changed since.
 	fit_layout:             Option<[u64; 3]>,
+	/// Document placement epoch when the last fit pass read every scroll
+	/// fitter's `visible_part` (`None` until taken or once a fitter changes).
+	fit_placement:          Option<PlacementEpoch>,
 	/// `main`'s width its extents were last taken at ([`respace`]).
 	flow:                   f32,
 	/// `main`: resolved row gap and content top, in px.
@@ -1892,10 +1905,12 @@ impl State {
 			&& (same_placement
 				|| (regions.map(|el| ui.layout_revision(el)) == settled.layout
 					&& regions.map(|el| fit_sight(ui, el)) == settled.sight
-					&& self
-						.fitters
-						.iter()
-						.all(|(id, when)| self.nodes.get(id).is_none_or(|m| m.fitted(ui, *when)))))
+					&& self.fitters.iter().all(|(id, when)| {
+						self
+							.nodes
+							.get(id)
+							.is_none_or(|m| m.fitted(ui, regions, *when))
+					})))
 			&& spacing(ui, regions[0]) == self.spacing
 			&& !ui
 				.children(regions[2])
@@ -1943,10 +1958,12 @@ impl State {
 			Some(old) => {
 				*old = when;
 				self.fit_layout = None;
+				self.fit_placement = None;
 			},
 			None => {
 				self.fitters.insert(id.to_owned(), when);
 				self.fit_layout = None;
+				self.fit_placement = None;
 			},
 		}
 	}
@@ -2328,6 +2345,7 @@ impl View {
 			clips: HashSet::default(),
 			widths: [0.0; 3],
 			fit_layout: None,
+			fit_placement: None,
 			flow: 0.0,
 			spacing: (0.0, 0.0),
 			folds: HashMap::default(),
@@ -5890,6 +5908,7 @@ impl Mounted {
 			sight: None,
 			items: None,
 			layout: 0,
+			region_rev: [0; 2],
 			handlers: false,
 			drawn: 0,
 			state: None,
@@ -6960,22 +6979,32 @@ fn spacing<A: 'static>(ui: &Ui<A>, main: NodeId) -> (f32, f32) {
 fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	// The blocks just mounted, the bar's fit and a reveal wrote: the
 	// triggers below read the layout with them in.
-	cx.ui.flush();
+	if cx.ui.frame_layout_pending() {
+		cx.ui.flush();
+	}
 	let widths = cx.st.regions.map(|el| cx.ui.box_size(el).w);
 	let resized = widths != cx.st.widths;
 	cx.st.widths = widths;
 	let regions = cx.st.regions;
 	let mut layout = regions.map(|el| cx.ui.layout_revision(el));
+	let placement = cx.ui.placement_epoch();
 	// No box in any region moved since the last pass left the fitters
 	// fitted: only those watching their box, scrolling, rows or every pass
 	// can be due (a box size is compared with the one the last check took).
 	let still = !resized && cx.st.fit_layout == Some(layout);
+	// No layout pass, scroll or viewport change since the last pass: no
+	// box's visible interval or box size moved, so skip ancestor walks.
+	let same_placement = still && cx.st.fit_placement == Some(placement);
 	// A fitter registered while the fits run clears it again.
 	cx.st.fit_layout = Some(layout);
+	cx.st.fit_placement = Some(placement);
 	let mut due = std::mem::take(&mut cx.st.refit);
 	due.append(&mut cx.st.fits);
 	let ui = &*cx.ui;
 	for (id, when) in &cx.st.fitters {
+		if same_placement && !when.always && when.items.is_none() {
+			continue;
+		}
 		if still && !when.box_size && !when.scroll && !when.always && when.items.is_none() {
 			continue;
 		}
@@ -6983,15 +7012,21 @@ fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		let laid_out = m
 			.as_ref()
 			.is_some_and(|m| ui.layout_revision(m.el) != m.layout);
+		let region_moved = when.regions
+			&& m
+				.as_ref()
+				.is_some_and(|m| [layout[1], layout[2]] != m.region_rev);
 		// Taken on every pass, so a size is compared with the last one seen
 		// even when another trigger runs the fit.
-		let boxed = when.box_size
+		let boxed = !same_placement
+			&& when.box_size
 			&& m.as_mut().is_some_and(|m| {
 				let gfx::Size { w, h } = ui.box_size(m.el);
 				let size = [w, h];
 				std::mem::replace(&mut m.size, size) != size
 			});
-		let scrolled = when.scroll
+		let scrolled = !same_placement
+			&& when.scroll
 			&& m.as_mut().is_some_and(|m| {
 				let sight = ui.visible_part(m.el);
 				std::mem::replace(&mut m.sight, sight) != sight
@@ -7003,7 +7038,14 @@ fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 				.is_some_and(|m| std::mem::replace(&mut m.items, revision) != revision);
 			moved || ui.items_pending(c)
 		});
-		if laid_out || boxed || scrolled || windowed || (resized && when.resize) || when.always {
+		if laid_out
+			|| region_moved
+			|| boxed
+			|| scrolled
+			|| windowed
+			|| (resized && when.resize)
+			|| when.always
+		{
 			due.push(id.clone());
 		}
 	}
@@ -7019,13 +7061,12 @@ fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		let now = regions.map(|el| cx.ui.layout_revision(el));
 		if cx.ui.needs_flush() || now != layout || cx.st.fit_layout.is_none() {
 			layout = now;
-			for id in cx.st.fitters.keys() {
-				if cx
-					.st
-					.nodes
-					.get(id)
-					.is_some_and(|m| cx.ui.layout_revision(m.el) != m.layout)
-				{
+			cx.st.fit_placement = None;
+			for (id, when) in &cx.st.fitters {
+				if cx.st.nodes.get(id).is_some_and(|m| {
+					cx.ui.layout_revision(m.el) != m.layout
+						|| (when.regions && [now[1], now[2]] != m.region_rev)
+				}) {
 					cx.st.refit.push(id.clone());
 				}
 			}
@@ -7036,7 +7077,11 @@ fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		due = std::mem::take(&mut cx.st.refit);
 	}
 	if cx.st.fit_layout.is_some() {
-		cx.st.fit_layout = (!cx.ui.needs_flush()).then_some(layout);
+		let clean = !cx.ui.needs_flush();
+		cx.st.fit_layout = clean.then_some(layout);
+		if !clean || cx.ui.placement_epoch() != placement {
+			cx.st.fit_placement = None;
+		}
 	}
 	if !cx.st.refit.is_empty() {
 		let now = cx.ui.now;
@@ -7052,7 +7097,9 @@ fn clip_fades<A: HasUi>(cx: &mut Cx<'_, A>) {
 	if cx.st.clips.is_empty() {
 		return;
 	}
-	cx.ui.flush();
+	if cx.ui.needs_flush() {
+		cx.ui.flush();
+	}
 	let (ui, st) = (&mut *cx.ui, &mut *cx.st);
 	st.clips.retain(|id| {
 		let Some(m) = st.nodes.get(id) else {
@@ -7083,6 +7130,9 @@ fn run_fits<A: HasUi>(cx: &mut Cx<'_, A>, mut due: Vec<String>) {
 		m.layout = cx.ui.layout_revision(m.el);
 		false
 	});
+	if due.is_empty() {
+		return;
+	}
 	// Deepest first (stable, so siblings keep their queue order): a card
 	// measures its body only after the output inside it rewrapped, whatever
 	// order the fitters map yields on a resize.
@@ -7116,14 +7166,21 @@ fn run_fits<A: HasUi>(cx: &mut Cx<'_, A>, mut due: Vec<String>) {
 		}
 		// Every fitter observes its final output, not a transient natural size
 		// restored by `unfit`. Stable writes must not schedule itself again.
-		cx.ui.flush();
+		if cx.ui.needs_flush() {
+			cx.ui.flush();
+		}
 		for (_, id) in level {
 			with_mounted(cx, id, kinds::settle);
 		}
-		cx.ui.flush();
+		if cx.ui.needs_flush() {
+			cx.ui.flush();
+		}
+		let region_rev =
+			[cx.ui.layout_revision(cx.st.regions[1]), cx.ui.layout_revision(cx.st.regions[2])];
 		for (_, id) in level {
 			if let Some(m) = cx.st.nodes.get_mut(id) {
 				m.layout = cx.ui.layout_revision(m.el);
+				m.region_rev = region_rev;
 				// What the fit drew for, not what the pass began with: a
 				// sibling's fit can push the node out of sight before the
 				// host scrolls it back, which the pass-start reading equals.

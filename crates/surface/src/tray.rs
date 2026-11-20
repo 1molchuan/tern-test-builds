@@ -635,8 +635,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		let t = m.state::<Tray>();
 		*t = Tray { dom: Some(dom), ..Tray::default() };
 	}
-	// Every pass: the tier follows the pane's height and the composer's.
-	m.fit = Some(FitWhen { box_size: true, resize: true, always: true, ..FitWhen::default() });
+	// Follows the pane's height (layer) and the composer's box (dock), plus
+	// its own size and width resizes, without keeping settled panes dirty.
+	m.fit = Some(FitWhen { box_size: true, resize: true, regions: true, ..FitWhen::default() });
 	let doc = cx.doc();
 	let p = Props(node.props());
 	let mut cards = Vec::new();
@@ -1284,7 +1285,9 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 			send(st, &key, r.map(Ask::Open).into_iter().collect());
 			return;
 		}
-		open_cards(ui, t, dot);
+		if open_cards(ui, t, dot) {
+			st.refit.push(key.clone());
+		}
 	});
 	let key = id.to_owned();
 	cx.on(float, EventKind::Click, move |st, ui, ev| {
@@ -1604,7 +1607,9 @@ fn fold<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
 	if t.opened && !t.hover.iter().any(|&h| h) {
 		t.opened = false;
 		t.close_at = None;
-		apply(ui, t);
+		if apply(ui, t) {
+			st.refit.push(id.to_owned());
+		}
 	}
 }
 
@@ -2422,12 +2427,12 @@ fn tier<A: 'static>(
 /// The cards come in for the user (←←, the dots' `+N` or a dot) and take
 /// the keyboard, item `sel` selected (else where the selection rests);
 /// without room for cards the keyboard goes to the dots.
-fn open_cards<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, sel: Option<usize>) {
+fn open_cards<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, sel: Option<usize>) -> bool {
 	if !t.phone && !t.wants && !t.opened {
 		t.opened = true;
 		t.close_at = None;
 	}
-	apply(ui, t);
+	let changed = apply(ui, t);
 	match sel.filter(|&i| i < t.cards.len()) {
 		Some(i) => {
 			t.on_main = false;
@@ -2437,16 +2442,19 @@ fn open_cards<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, sel: Option<usize>) {
 		None => enter(ui, t),
 	}
 	draw(ui, t);
+	changed
 }
 
 /// Shows the tier the room and the main agent ask for ([`Tray::shown_tier`])
-/// and marks the viewed agent's card ([`mark`]).
-fn apply<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
+/// and marks the viewed agent's card ([`mark`]). True when the tier changed.
+fn apply<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) -> bool {
 	let tier = t.shown_tier();
-	if tier != t.tier {
+	let changed = tier != t.tier;
+	if changed {
 		set_tier(ui, t, tier);
 	}
 	mark(ui, t);
+	changed
 }
 
 /// The status row before the tray carries the dots tier's dots
@@ -2564,7 +2572,9 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		if t.backable() != was {
 			draw(cx.ui, t);
 		}
-		apply(cx.ui, t);
+		if apply(cx.ui, t) {
+			cx.st.refit.push(id.clone());
+		}
 	}
 	changed |= hid != cx.ui.has_class(dock, "sf-tray-viewed");
 	let shown = !cx.ui.has_class(el, "sf-hidden") && !cx.ui.has_class(el, "empty");
@@ -2768,6 +2778,7 @@ pub fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64>
 	}
 	// The cards follow the main agent and what is live once they settled.
 	let want = t.want();
+	let mut tier_changed = false;
 	if want != t.wants {
 		let at = t.want_since + if want { CARDS_IN_MS } else { CARDS_OUT_MS };
 		if now >= at {
@@ -2777,7 +2788,7 @@ pub fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64>
 				t.opened = true;
 				t.close_at = None;
 			}
-			apply(ui, t);
+			tier_changed |= apply(ui, t);
 		} else {
 			due(Some(at));
 		}
@@ -2792,7 +2803,7 @@ pub fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64>
 			if now >= at {
 				t.opened = false;
 				t.close_at = None;
-				apply(ui, t);
+				tier_changed |= apply(ui, t);
 			} else {
 				due(Some(at));
 			}
@@ -2809,6 +2820,9 @@ pub fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64>
 			}
 		}
 		due(t.rest_at(now));
+		if tier_changed {
+			st.refit.push(id);
+		}
 		return next;
 	}
 	if !t.rested {
@@ -2817,6 +2831,9 @@ pub fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64>
 		draw(ui, t);
 	}
 	due(rest(ui, t, now));
+	if tier_changed {
+		st.refit.push(id);
+	}
 	next
 }
 
@@ -2856,8 +2873,11 @@ pub fn enter_keys<A: 'static>(st: &mut State, ui: &mut Ui<A>) -> bool {
 		t.opened = true;
 		t.close_at = None;
 	}
-	apply(ui, t);
+	let changed = apply(ui, t);
 	enter(ui, t);
+	if changed {
+		st.refit.push(id);
+	}
 	true
 }
 

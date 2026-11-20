@@ -31,7 +31,7 @@ use std::rc::Rc;
 use serde_json::{Value, json};
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, HasUi, NodeId, Tag, Ui};
+use stencil_ui::{Event, EventKind, HasUi, NodeId, Tag, Ui, css::Length};
 
 use crate::{
 	icons,
@@ -479,17 +479,17 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		return;
 	};
 	let ui = &mut *cx.ui;
-	let base = ui.rect(el);
-	let bar_r = ui.rect(bar);
+	let base = ui.rect_now(el);
+	let bar_r = ui.rect_now(bar);
 	let on = nav.els.iter().copied().find(|&it| ui.has_class(it, "on"));
 	let (x, w) = on.map_or((0.0, 0.0), |it| {
-		let r = ui.rect(it);
+		let r = ui.rect_now(it);
 		(r.x - bar_r.x, r.w)
 	});
 	let st = &*cx.st;
 	ui.style(bar)
-		.var("--ink-x", format!("{}px", st.css(x)).as_str())
-		.var("--ink-w", format!("{}px", st.css(w)).as_str());
+		.var("--ink-x", Length::Px(st.css(x)))
+		.var("--ink-w", Length::Px(st.css(w)));
 	ui.toggle_class(bar, "inked", on.is_some());
 	// A `pills` menu hangs under its item (the menu helper's anchor).
 	let Some(pop) = nav.pop.filter(|_| nav.links) else {
@@ -503,8 +503,8 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	else {
 		return;
 	};
-	let r = ui.rect(item);
-	let pop_w = ui.rect(pop).w;
+	let r = ui.rect_now(item);
+	let pop_w = ui.rect_now(pop).w;
 	// Under its item, kept inside the nav's box when it fits there; the
 	// panel starts a little left of its link, as its tiles' inset.
 	let mut left = r.x - base.x - 12.0;
@@ -512,6 +512,5 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		left = left.min(base.w - pop_w);
 	}
 	let left = left.max(0.0);
-	ui.style(pop)
-		.var("--pop-x", format!("{}px", st.css(left)).as_str());
+	ui.style(pop).var("--pop-x", Length::Px(st.css(left)));
 }

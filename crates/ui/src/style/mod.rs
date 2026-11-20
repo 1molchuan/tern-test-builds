@@ -900,11 +900,23 @@ impl VarMask {
 		Self(mask)
 	}
 
+	/// Bitmask of every custom property name referenced via `var()` in `raw`.
+	pub(super) fn of_raw(raw: &str) -> u64 {
+		let mut mask = 0u64;
+		css::for_each_var(raw, |name| mask |= Self::bit(name));
+		mask
+	}
+
 	/// Whether declared value `raw` may read one of the variables.
 	fn read_by(self, raw: &str) -> bool {
 		let mut hit = false;
 		css::for_each_var(raw, |name| hit |= self.0 & Self::bit(name) != 0);
 		hit
+	}
+
+	/// Whether a precomputed `var_reads` bitmask overlaps with `self`.
+	const fn overlaps(self, mask: u64) -> bool {
+		self.0 & mask != 0
 	}
 }
 
@@ -2134,12 +2146,14 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 			|| cascade_dirty
 			|| flags.contains(Dirty::STYLE));
 	// A change of the parent's inherited values leaves alone a child whose
-	// own declarations do not read the changed ones.
+	// own declarations do not read the changed ones. When only custom
+	// properties changed (`changed` all zeros), no longhand changed, so
+	// `keeps_style` trivially holds without walking the element's declarations.
 	let keep = pass.recascade
 		&& clean
 		&& pass
 			.prune
-			.is_some_and(|changed| keeps_style(doc, node, &changed));
+			.is_some_and(|changed| changed == [0; WORDS] || keeps_style(doc, node, &changed));
 	// A child declaring none of the changed ones, all independent, takes
 	// them over as they are ([`adopts`]).
 	let adopt = pass.recascade
@@ -2427,10 +2441,18 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	// last synchronization: a host with none before or after has nothing to
 	// synchronize (no child list to search).
 	let generated = |s: &NodeStyle| s.before.is_some() || s.after.is_some() || s.marker.is_some();
+	let vars_only = change.inherit && !change.vars.is_empty() && change.prune == Some([0; WORDS]);
+	let pseudo_needs_vars = |doc: &Document| {
+		let n = &doc.nodes[node];
+		generated(&n.style)
+			|| n.style.cache.matched.iter().any(|m| {
+				m.pseudo.is_some() && (change.vars.overlaps(m.rule.var_reads()) || m.rule.has_custom())
+			})
+	};
 	let pseudo = !styled
 		|| pass.full
 		|| rules_changed
-		|| change.inherit
+		|| (change.inherit && (!vars_only || pseudo_needs_vars(doc)))
 		|| (need_cascade && pseudo_reads_viewport(&doc.nodes[node].style));
 	let had = generated(&doc.nodes[node].style);
 	if pseudo {
@@ -3482,25 +3504,42 @@ enum Revar {
 fn revar(doc: &Document, node: NodeId, parent: VarMask) -> Revar {
 	let n = &doc.nodes[node];
 	let base = &n.style.base;
-	let hints = presentational_hints(n);
-	let input = CascadeInput {
-		matched:     &n.style.cache.matched,
-		pseudo:      None,
-		inline:      n.inline.as_deref(),
-		hints:       &hints,
-		parent:      n.parent.map(|p| &*doc.nodes[p].style.computed),
-		initial:     &doc.styles.initial,
-		viewport:    doc.viewport,
-		blockify:    false,
-		svg_content: n.tag().is_some_and(Tag::is_svg_content),
-		old_vars:    Some(&base.vars),
-		reads_reset: Cell::new(false),
+	let has_own_custom = n.style.cache.own_vars
+		|| n
+			.style
+			.cache
+			.matched
+			.iter()
+			.any(|m| m.pseudo.is_none() && m.rule.has_custom())
+		|| n.inline.as_deref().is_some_and(|i| {
+			i.rest()
+				.iter()
+				.any(|d| matches!(d.value, DeclValue::Custom { .. }))
+		});
+	let vars = if has_own_custom {
+		let hints = presentational_hints(n);
+		let input = CascadeInput {
+			matched:     &n.style.cache.matched,
+			pseudo:      None,
+			inline:      n.inline.as_deref(),
+			hints:       &hints,
+			parent:      n.parent.map(|p| &*doc.nodes[p].style.computed),
+			initial:     &doc.styles.initial,
+			viewport:    doc.viewport,
+			blockify:    false,
+			svg_content: n.tag().is_some_and(Tag::is_svg_content),
+			old_vars:    Some(&base.vars),
+			reads_reset: Cell::new(false),
+		};
+		cascade::custom_vars(&input)
+	} else {
+		n.parent
+			.map_or_default(|p| Rc::clone(&doc.nodes[p].style.computed.vars))
 	};
-	let vars = cascade::custom_vars(&input);
 	if Rc::ptr_eq(&vars, &base.vars) {
 		return Revar::Same;
 	}
-	let changed = if n.style.cache.own_vars {
+	let changed = if has_own_custom {
 		VarMask::between(&base.vars, &vars)
 	} else {
 		parent
@@ -3510,10 +3549,13 @@ fn revar(doc: &Document, node: NodeId, parent: VarMask) -> Revar {
 		.cache
 		.matched
 		.iter()
-		.flat_map(|m| m.rule.declarations().iter())
-		.chain(n.inline.as_deref().map_or_default(InlineStyle::rest))
-		.chain(&hints)
-		.any(|d| matches!(&d.value, DeclValue::Unresolved(raw) if changed.read_by(raw)));
+		.any(|m| changed.overlaps(m.rule.var_reads()))
+		|| n.inline.as_deref().is_some_and(|inline| {
+			inline
+				.rest()
+				.iter()
+				.any(|d| matches!(&d.value, DeclValue::Unresolved(raw) if changed.read_by(raw)))
+		});
 	if reads {
 		return Revar::Cascade;
 	}
