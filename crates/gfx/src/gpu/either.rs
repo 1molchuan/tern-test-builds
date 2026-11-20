@@ -547,8 +547,8 @@ impl<A: Pairable, B: Pairable> Commands<Either<A, B>> for Either<A::Commands, B:
 }
 
 impl<A: Stream, B: Stream> Stream for Either<A, B> {
-	fn write(&mut self, len: u64, fill: impl FnOnce(&mut [u8])) {
-		each!(self, stream => stream.write(len, fill), stream.write(len, fill));
+	fn write(&mut self, len: u64, fill: impl FnOnce(&mut [u8])) -> Result<(), Error> {
+		each!(self, stream => stream.write(len, fill), stream.write(len, fill))
 	}
 }
 

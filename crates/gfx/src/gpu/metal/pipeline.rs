@@ -1,7 +1,11 @@
 //! Shaders, layouts and render pipelines: WGSL translated to MSL with the
 //! slots a layout assigns, compiled by the device's Metal compiler.
 
-use std::{collections::BTreeMap, fmt, sync::Arc};
+use std::{
+	collections::{BTreeMap, hash_map},
+	fmt,
+	sync::{Arc, OnceLock},
+};
 
 use naga::{
 	ShaderStage,
@@ -17,6 +21,7 @@ use objc2_metal::{
 	MTLVertexStepFunction,
 };
 use parking_lot::Mutex;
+use smallvec::SmallVec;
 use stencil_hash::HashMap;
 
 use super::{
@@ -50,7 +55,7 @@ pub(super) const fn vertex_slot(slot: u32) -> usize {
 }
 
 /// The argument table an entry is bound in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Table {
 	Buffer,
 	Texture,
@@ -58,7 +63,7 @@ pub(super) enum Table {
 }
 
 /// Where a layout entry is bound.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Placed {
 	/// The WGSL binding number.
 	pub(super) binding: u32,
@@ -80,6 +85,8 @@ pub(super) struct Slots {
 	pub(super) sizes:   [Option<u8>; 2],
 	/// Per stage, the buffer slots taken (sizes included).
 	pub(super) buffers: [u8; 2],
+	/// Hash of the structural fields, computed once for shader cache lookups.
+	fingerprint:        u64,
 }
 
 impl Slots {
@@ -125,7 +132,9 @@ impl Slots {
 				));
 			}
 		}
-		Ok(Self { groups: placed, sizes, buffers: [next[VERTEX][0], next[FRAGMENT][0]] })
+		let buffers = [next[VERTEX][0], next[FRAGMENT][0]];
+		let fingerprint = stencil_hash::hash((&placed, sizes, buffers));
+		Ok(Self { groups: placed, sizes, buffers, fingerprint })
 	}
 
 	/// The resources of `stage` as naga's MSL writer binds them.
@@ -151,8 +160,8 @@ impl Slots {
 
 	/// The group and entry index of each runtime-sized array `module`
 	/// reads, in the order of its sizes buffer (its global variables').
-	fn sized(&self, module: &naga::Module) -> Result<Box<[(u8, u8)]>, Error> {
-		module
+	fn sized(&self, stage: usize, module: &naga::Module) -> Result<Option<SizedArrays>, Error> {
+		let entries = module
 			.global_variables
 			.iter()
 			.filter(|(_, var)| {
@@ -168,8 +177,11 @@ impl Slots {
 					.position(|placed| placed.binding == binding.binding)?;
 				Some((binding.group as u8, entry as u8))
 			})
-			.collect::<Option<_>>()
-			.ok_or_else(|| Error::Gpu("a runtime-sized array outside the layout".to_owned()))
+			.collect::<Option<SmallVec<[(u8, u8); MAX_BUFFERS as usize]>>>()
+			.ok_or_else(|| Error::Gpu("a runtime-sized array outside the layout".to_owned()))?;
+		Ok(self.sizes[stage]
+			.filter(|_| !entries.is_empty())
+			.map(|slot| SizedArrays { slot, entries: entries.as_slice().into() }))
 	}
 }
 
@@ -188,17 +200,87 @@ impl Layout {
 
 /// A stage's function, and the group and entry of each runtime-sized array
 /// it reads, in the order of its sizes buffer.
-type Compiled = (Retained<ProtocolObject<dyn MTLFunction>>, Box<[(u8, u8)]>);
+type Compiled = (Retained<ProtocolObject<dyn MTLFunction>>, Option<SizedArrays>);
+type Flight = OnceLock<Result<Compiled, Error>>;
+type ConstantKey = (Box<str>, u64);
 
-/// A WGSL module and the Metal functions compiled from it so far, by their
-/// MSL source. Cloning shares it.
+/// A borrowed specialization key. Like `Wgsl::stage`, use the last value for
+/// each name. Strictly sorted inputs need no duplicate search.
+#[derive(Clone, Copy)]
+struct Constants<'a> {
+	values: &'a [(&'a str, f64)],
+	sorted: bool,
+}
+
+impl<'a> Constants<'a> {
+	fn new(values: &'a [(&'a str, f64)]) -> Self {
+		Self { values, sorted: values.windows(2).all(|pair| pair[0].0 < pair[1].0) }
+	}
+
+	fn effective(self) -> impl Iterator<Item = (&'a str, u64)> {
+		self
+			.values
+			.iter()
+			.enumerate()
+			.filter_map(move |(i, &(name, value))| {
+				(self.sorted || !self.values[i + 1..].iter().any(|&(later, _)| later == name))
+					.then_some((name, value.to_bits()))
+			})
+	}
+
+	fn fingerprint(self) -> u64 {
+		// Only bucket selection; `matches` still compares the full names and
+		// bits.
+		self
+			.effective()
+			.fold(0, |hash, constant| hash ^ stencil_hash::hash(constant))
+	}
+
+	fn matches(self, cached: &[ConstantKey]) -> bool {
+		if self.sorted {
+			return self
+				.effective()
+				.eq(cached.iter().map(|(name, bits)| (name.as_ref(), *bits)));
+		}
+		self.effective().try_fold(0, |count, (name, bits)| {
+			let index = cached
+				.binary_search_by(|(key, _)| key.as_ref().cmp(name))
+				.ok()?;
+			(cached[index].1 == bits).then_some(count + 1)
+		}) == Some(cached.len())
+	}
+
+	fn owned(self) -> Box<[ConstantKey]> {
+		let mut values: Box<[_]> = self
+			.effective()
+			.map(|(name, bits)| (Box::<str>::from(name), bits))
+			.collect();
+		if !self.sorted {
+			values.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+		}
+		values
+	}
+}
+
+/// Indexed by the device's registry ID, MSL version, stage and a content hash.
+/// Lookups check equality inside the bucket without allocating an owned key.
+type Functions = HashMap<(u64, MTLLanguageVersion, ShaderStage, u64), SmallVec<[Cached; 1]>>;
+
+struct Cached {
+	entry:     Box<str>,
+	slots:     Arc<Slots>,
+	constants: Box<[ConstantKey]>,
+	flight:    Arc<Flight>,
+}
+
+/// A WGSL module and its compiled Metal specializations. Cloning shares them.
 #[derive(Clone)]
 pub struct Shader(Arc<Module>);
 
 struct Module {
 	label:     Box<str>,
 	wgsl:      Wgsl,
-	functions: Mutex<HashMap<String, Retained<ProtocolObject<dyn MTLFunction>>>>,
+	functions: Mutex<Functions>,
 }
 
 impl fmt::Debug for Shader {
@@ -219,7 +301,64 @@ impl Shader {
 	/// at the slots of `slots`, and the runtime-sized arrays it reads.
 	fn function(
 		&self,
-		shared: &Shared,
+		raw: &ProtocolObject<dyn MTLDevice>,
+		version: MTLLanguageVersion,
+		stage: ShaderStage,
+		entry: &str,
+		constants: &[(&str, f64)],
+		slots: &Arc<Slots>,
+	) -> Result<Compiled, Error> {
+		let constants = Constants::new(constants);
+		let fingerprint = stencil_hash::hash((entry, slots.fingerprint, constants.fingerprint()));
+		let key = (raw.registryID(), version, stage, fingerprint);
+		let flight = {
+			let mut functions = self.0.functions.lock();
+			let bucket = functions.entry(key).or_default();
+			if let Some(cached) = bucket.iter().find(|cached| {
+				cached.entry.as_ref() == entry
+					&& (Arc::ptr_eq(&cached.slots, slots) || cached.slots.as_ref() == slots.as_ref())
+					&& constants.matches(&cached.constants)
+			}) {
+				if let Some(Ok(compiled)) = cached.flight.get() {
+					return Ok(compiled.clone());
+				}
+				Arc::clone(&cached.flight)
+			} else {
+				let flight = Arc::new(Flight::new());
+				bucket.push(Cached {
+					entry:     entry.into(),
+					slots:     Arc::clone(slots),
+					constants: constants.owned(),
+					flight:    Arc::clone(&flight),
+				});
+				flight
+			}
+		};
+		flight
+			.get_or_init(|| {
+				let result = self.compile(raw, version, stage, entry, constants.values, slots);
+				if result.is_err() {
+					// Waiters see this attempt's diagnostic, but later calls may
+					// retry.
+					if let hash_map::Entry::Occupied(mut bucket) = self.0.functions.lock().entry(key) {
+						bucket
+							.get_mut()
+							.retain(|cached| !Arc::ptr_eq(&cached.flight, &flight));
+						if bucket.get().is_empty() {
+							bucket.remove();
+						}
+					}
+				}
+				result
+			})
+			.clone()
+	}
+
+	/// Prepare and compile a cache miss outside the cache lock.
+	fn compile(
+		&self,
+		raw: &ProtocolObject<dyn MTLDevice>,
+		version: MTLLanguageVersion,
 		stage: ShaderStage,
 		entry: &str,
 		constants: &[(&str, f64)],
@@ -232,7 +371,7 @@ impl Shader {
 		} else {
 			FRAGMENT
 		};
-		let options = options(shared.msl, entry, slots.resources(index));
+		let options = options(version, entry, slots.resources(index));
 		let pipeline_options = msl::PipelineOptions {
 			entry_point: Some((stage, entry.to_owned())),
 			..msl::PipelineOptions::default()
@@ -245,18 +384,13 @@ impl Shader {
 			.next()
 			.and_then(Result::ok)
 			.ok_or_else(|| Error::Gpu(format!("shader {label}: `{entry}` was not written")))?;
-		let sized = slots.sized(&module)?;
-		if let Some(function) = self.0.functions.lock().get(&source) {
-			return Ok((Retained::clone(function), sized));
-		}
-		// Compiled outside the lock: pipelines build in parallel.
+		let sized = slots.sized(index, &module)?;
 		let compile = MTLCompileOptions::new();
-		compile.setLanguageVersion(shared.msl);
+		compile.setLanguageVersion(version);
 		if available!(macos = 11.0, ios = 13.0) {
 			compile.setPreserveInvariance(true);
 		}
-		let library = shared
-			.raw
+		let library = raw
 			.newLibraryWithSource_options_error(&NSString::from_str(&source), Some(&compile))
 			.map_err(|error| {
 				tracing::debug!(shader = %label, entry, %source, "MSL Metal rejected");
@@ -265,11 +399,6 @@ impl Shader {
 		let function = library
 			.newFunctionWithName(&NSString::from_str(&name))
 			.ok_or_else(|| Error::Gpu(format!("shader {label}: no function `{name}`")))?;
-		self
-			.0
-			.functions
-			.lock()
-			.insert(source, Retained::clone(&function));
 		Ok((function, sized))
 	}
 }
@@ -369,20 +498,15 @@ pub struct Pipeline(Arc<Piped>);
 
 /// The slot and the ordered group/entry indices of the runtime-sized arrays
 /// read by one stage.
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct SizedArrays {
 	/// The buffer argument that holds the byte lengths.
 	pub(super) slot:    u8,
 	/// Each array's group and entry index, in shader order.
-	pub(super) entries: Box<[(u8, u8)]>,
+	pub(super) entries: Arc<[(u8, u8)]>,
 }
 
 impl SizedArrays {
-	fn at(slot: Option<u8>, entries: Box<[(u8, u8)]>) -> Option<Self> {
-		let slot = slot?;
-		(!entries.is_empty()).then_some(Self { slot, entries })
-	}
-
 	/// The groups whose bindings supply the sizes bytes.
 	pub(super) fn groups(stages: &[Option<Self>; 2]) -> u8 {
 		stages
@@ -473,12 +597,17 @@ impl Pipeline {
 		if usize::from(slots.buffers[VERTEX]) + desc.buffers.len() > usize::from(MAX_BUFFERS) {
 			return Err(fail("its bindings and vertex buffers pass 31 buffers".to_owned()));
 		}
-		let (vertex, vertex_sized) =
-			desc
-				.shader
-				.function(shared, ShaderStage::Vertex, desc.vertex, &[], slots)?;
+		let (vertex, vertex_sized) = desc.shader.function(
+			&shared.raw,
+			shared.msl,
+			ShaderStage::Vertex,
+			desc.vertex,
+			&[],
+			slots,
+		)?;
 		let (fragment, fragment_sized) = desc.shader.function(
-			shared,
+			&shared.raw,
+			shared.msl,
 			ShaderStage::Fragment,
 			desc.fragment,
 			desc.constants,
@@ -515,10 +644,7 @@ impl Pipeline {
 			None => shared.raw.newRenderPipelineStateWithDescriptor_error(&raw),
 		}
 		.map_err(|error| fail(error.localizedDescription().to_string()))?;
-		let sized = [
-			SizedArrays::at(slots.sizes[VERTEX], vertex_sized),
-			SizedArrays::at(slots.sizes[FRAGMENT], fragment_sized),
-		];
+		let sized = [vertex_sized, fragment_sized];
 		Ok(Self(Arc::new(Piped {
 			state,
 			slots: Arc::clone(slots),
@@ -553,12 +679,20 @@ impl Pipeline {
 
 #[cfg(test)]
 mod tests {
-	use naga::ShaderStage;
+	use std::sync::{Arc, Barrier};
 
-	use super::{FRAGMENT, MAX_BUFFERS, Placed, Slots, Table, VERTEX, vertex_slot};
+	use naga::ShaderStage;
+	use objc2::rc::{Retained, autoreleasepool};
+	use objc2_metal::{MTLCreateSystemDefaultDevice, MTLLanguageVersion};
+	use stencil_thread::{Builder, Qos};
+
+	use super::{
+		Constants, FRAGMENT, MAX_BUFFERS, Placed, Shader, Slots, Table, VERTEX, newest_msl,
+		vertex_slot,
+	};
 	use crate::gpu::{
 		shader::Wgsl,
-		types::{Entry, EntryKind, Stages},
+		types::{Entry, EntryKind, Error, Stages},
 	};
 
 	const fn entry(binding: u32, stages: Stages, kind: EntryKind) -> Entry {
@@ -567,6 +701,101 @@ mod tests {
 
 	const UNIFORM: EntryKind = EntryKind::Uniform { size: 16, dynamic: true };
 	const TEXTURE: EntryKind = EntryKind::Texture { array: false, filterable: true };
+
+	#[test]
+	fn specialization_keys_use_last_values_and_exact_bits() {
+		let canonical = Constants::new(&[("a", -0.0), ("b", 1.0)]);
+		let repeated = Constants::new(&[("a", 0.0), ("b", 1.0), ("a", -0.0)]);
+		let owned = canonical.owned();
+		assert_eq!(canonical.fingerprint(), repeated.fingerprint());
+		assert!(repeated.matches(&owned));
+		assert!(canonical.matches(&repeated.owned()));
+
+		assert!(!Constants::new(&[("a", 0.0), ("b", 1.0)]).matches(&owned));
+		assert!(!Constants::new(&[("b", 1.0), ("b", 1.0)]).matches(&owned));
+		assert!(!Constants::new(&[("a", -0.0), ("b", 1.0), ("c", 1.0)]).matches(&owned));
+	}
+
+	#[test]
+	fn simultaneous_specializations_share_the_metal_function_and_sizes() {
+		autoreleasepool(|_| {
+			let raw = MTLCreateSystemDefaultDevice().expect("a Metal device");
+			let version = newest_msl(&raw);
+			let shader = Shader::new(
+				"test",
+				"
+				override BIAS: f32 = 0.0;
+				override GAIN: f32 = 1.0;
+				@group(0) @binding(4) var<storage, read> values: array<vec4f>;
+				@fragment fn fs() -> @location(0) vec4f {
+					return values[0u] * GAIN + vec4f(BIAS);
+				}
+				",
+			)
+			.unwrap();
+			let entries = [entry(4, Stages::Fragment, EntryKind::Storage)];
+			let slots = Arc::new(Slots::place(&[&entries]).unwrap());
+			let equivalent_slots = Arc::new(Slots::place(&[&entries]).unwrap());
+
+			for _ in 0..2 {
+				let failed =
+					shader.function(&raw, version, ShaderStage::Fragment, "missing", &[], &slots);
+				assert_eq!(
+					failed.err(),
+					Some(Error::Gpu("shader has no Fragment entry point `missing`".to_owned()))
+				);
+				assert!(shader.0.functions.lock().is_empty());
+			}
+
+			let ready = Barrier::new(2);
+			let (first, concurrent) = std::thread::scope(|scope| {
+				let worker = Builder::new("metal-cache-test", Qos::User)
+					.spawn_scoped(scope, || {
+						autoreleasepool(|_| {
+							ready.wait();
+							shader.function(
+								&raw,
+								version,
+								ShaderStage::Fragment,
+								"fs",
+								&[("GAIN", 1.0), ("BIAS", 0.0), ("GAIN", 2.0)],
+								&equivalent_slots,
+							)
+						})
+					})
+					.unwrap();
+				ready.wait();
+				let first = shader.function(
+					&raw,
+					version,
+					ShaderStage::Fragment,
+					"fs",
+					&[("BIAS", 0.0), ("GAIN", 2.0)],
+					&slots,
+				);
+				(first.unwrap(), worker.join().unwrap().unwrap())
+			});
+			assert_eq!(Retained::as_ptr(&first.0), Retained::as_ptr(&concurrent.0));
+			let sized = first.1.unwrap();
+			assert_eq!(sized.slot, 1);
+			assert_eq!(&*sized.entries, &[(0, 0)]);
+			assert!(Arc::ptr_eq(&sized.entries, &concurrent.1.unwrap().entries));
+
+			if version > MTLLanguageVersion::Version2_1 {
+				let older = shader
+					.function(
+						&raw,
+						MTLLanguageVersion::Version2_1,
+						ShaderStage::Fragment,
+						"fs",
+						&[("BIAS", 0.0), ("GAIN", 2.0)],
+						&slots,
+					)
+					.unwrap();
+				assert!(!Arc::ptr_eq(&sized.entries, &older.1.unwrap().entries));
+			}
+		});
+	}
 
 	#[test]
 	fn each_stage_numbers_its_own_tables_group_after_group() {
@@ -644,7 +873,8 @@ mod tests {
 		])
 		.unwrap();
 		let (module, _) = wgsl.stage(ShaderStage::Fragment, "fs", &[]).unwrap();
-		assert_eq!(&*slots.sized(&module).unwrap(), &[(0, 1), (1, 0)]);
+		let sized = slots.sized(FRAGMENT, &module).unwrap().unwrap();
+		assert_eq!(&*sized.entries, &[(0, 1), (1, 0)]);
 		let resources = slots.resources(FRAGMENT);
 		assert_eq!(resources.sizes_buffer, Some(3));
 		let late = naga::ResourceBinding { group: 0, binding: 4 };

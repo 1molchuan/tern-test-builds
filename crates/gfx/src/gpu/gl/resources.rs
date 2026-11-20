@@ -21,7 +21,7 @@ use super::{
 use crate::gpu::{
 	backend::Stream,
 	shader::Wgsl,
-	types::{Blend, DepthState, Entry, Format, Lap, MAX_GROUPS, Step},
+	types::{Blend, DepthState, Entry, Error, Format, Lap, MAX_GROUPS, Step},
 };
 
 /// Where the device's thread takes its work.
@@ -120,18 +120,22 @@ pub struct GlStream {
 }
 
 impl Stream for GlStream {
-	fn write(&mut self, len: u64, fill: impl FnOnce(&mut [u8])) {
+	fn write(&mut self, len: u64, fill: impl FnOnce(&mut [u8])) -> Result<(), Error> {
 		let len = len.min(self.buffer.size) as usize;
 		let mut bytes = self.spare.lock().take().unwrap_or_default();
 		// What a write leaves past its length is undefined: only growth is
 		// zeroed.
 		bytes.resize(len, 0);
 		fill(&mut bytes);
-		let _ = self.buffer.tx.send(Msg::WriteStream {
-			buffer: Arc::clone(&self.buffer),
-			bytes,
-			spare: Arc::clone(&self.spare),
-		});
+		self
+			.buffer
+			.tx
+			.send(Msg::WriteStream {
+				buffer: Arc::clone(&self.buffer),
+				bytes,
+				spare: Arc::clone(&self.spare),
+			})
+			.map_err(|_| Error::Gpu("the OpenGL device is gone".to_owned()))
 	}
 }
 

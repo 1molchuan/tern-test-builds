@@ -331,8 +331,8 @@ pub trait Commands<B: Backend>: Sendable + Debug + 'static {
 ///
 /// The memory a write fills is the fastest the API offers for data written
 /// once and read by the GPU the same frame (memory the GPU reads in place,
-/// a renamed buffer, the queue's own staging): no write waits for the GPU,
-/// and none disturbs submitted work.
+/// a renamed buffer, the queue's own staging). Writes normally proceed
+/// without waiting for the GPU and never disturb submitted work.
 pub trait Stream: Sendable + Debug + 'static {
 	/// Replaces its contents: `fill` writes the first `len` bytes into
 	/// memory that may not be read back, and the rest is undefined. Passes
@@ -341,8 +341,9 @@ pub trait Stream: Sendable + Debug + 'static {
 	/// replays its last plan binds its streams again without writing them).
 	/// Every recorder that bound it before was [submitted](Device::submit)
 	/// or dropped by now, and what was submitted still reads the contents
-	/// it bound.
-	fn write(&mut self, len: u64, fill: impl FnOnce(&mut [u8]));
+	/// it bound. A synchronous failure is returned, even if `fill` has
+	/// already run; errors discovered later are raised on the device's faults.
+	fn write(&mut self, len: u64, fill: impl FnOnce(&mut [u8])) -> Result<(), Error>;
 }
 
 /// GPU timestamps of pass boundaries, a pair per lap

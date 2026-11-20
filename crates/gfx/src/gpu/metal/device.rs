@@ -89,7 +89,10 @@ pub(super) struct Shared {
 	lost:                    AtomicBool,
 	lost_reason:             Mutex<Option<String>>,
 	/// Buffer and texture writes waiting for the next submission.
-	pub(super) uploads:      Mutex<Uploads>,
+	uploads:                 Mutex<Uploads>,
+	/// A taken batch must reach the queue before another submission may
+	/// take later writes. Writers can continue staging during encoding.
+	upload_order:            Mutex<()>,
 	/// Depth states by [`pipeline::depth_index`].
 	pub(super) depth_states: [Retained<ProtocolObject<dyn MTLDepthStencilState>>; 4],
 	/// The counter set pass timestamps sample, where passes sample at their
@@ -237,6 +240,7 @@ impl Device {
 				lost: AtomicBool::new(false),
 				lost_reason: Mutex::new(None),
 				uploads: Mutex::new(Uploads::default()),
+				upload_order: Mutex::default(),
 				depth_states,
 				timestamps,
 				tick_ns,
@@ -267,14 +271,13 @@ fn timestamp_counters(
 }
 
 impl Shared {
-	/// Commits the writes waiting for a submission, if any, ahead of
-	/// whatever is committed next. The lock is held across the commit, so
-	/// a submission that finds no writes waiting knows those before it are
-	/// committed.
-	pub(super) fn flush_uploads(self: &Arc<Self>) {
-		let mut uploads = self.uploads.lock();
-		if let Some((buffer, staged)) = uploads.take() {
-			done::commit(self, &buffer, Done { held: staged, ..Done::default() });
+	/// Commits pending writes and waits for an earlier fused batch to be
+	/// committed, without waiting for GPU completion.
+	fn flush_uploads(self: &Arc<Self>) {
+		let _order = self.upload_order.lock();
+		let batch = self.uploads.lock().take();
+		if let Some((buffer, staged)) = batch {
+			done::commit(self, &buffer, Done { staged, ..Done::default() });
 		}
 	}
 
@@ -424,18 +427,44 @@ impl backend::Device<Metal> for Device {
 	) -> Result<(), Error> {
 		autoreleasepool(|_| {
 			let shared = &self.shared;
-			shared.flush_uploads();
 			if let Some(archive) = &shared.archive {
 				archive.tick();
 			}
-			// Each is committed once the next is known: the last carries the
-			// present.
-			let mut last = None;
-			for commands in commands {
-				if let Some(next) = commands.finish()
-					&& let Some((buffer, done)) = last.replace(next)
-				{
-					done::commit(shared, &buffer, done);
+			let mut commands = commands.into_iter().filter(Commands::has_work).peekable();
+			let mut first = commands.next();
+			let has_tail = first.is_some() && commands.peek().is_some();
+			let mut upload_order = {
+				let order = shared.upload_order.lock();
+				let batch = shared.uploads.lock().take();
+				match (batch, first.as_mut()) {
+					(Some((buffer, staged)), Some(first)) if first.can_prepend_uploads(shared) => {
+						first.prepend_uploads(buffer, staged);
+						Some(order)
+					},
+					(Some((buffer, staged)), _) => {
+						done::commit(shared, &buffer, Done { staged, ..Done::default() });
+						None
+					},
+					(None, _) => None,
+				}
+			};
+			let mut last = first.and_then(Commands::finish);
+			if has_tail {
+				if let Some(order) = upload_order.take() {
+					// Queue the fused batch before encoding any further
+					// recorders or advancing the caller's iterator.
+					if let Some((buffer, done)) = last.take() {
+						done::commit(shared, &buffer, done);
+					}
+					drop(order);
+				}
+				// The last command buffer carries the present.
+				for commands in commands {
+					if let Some(next) = commands.finish()
+						&& let Some((buffer, done)) = last.replace(next)
+					{
+						done::commit(shared, &buffer, done);
+					}
 				}
 			}
 			let Some(drawable) = present else {
@@ -453,6 +482,7 @@ impl backend::Device<Metal> for Device {
 				// Inside the Core Animation transaction the window resizes in:
 				// the drawable shows with the window's new size.
 				done::commit(shared, &buffer, done);
+				drop(upload_order);
 				buffer.waitUntilScheduled();
 				drawable.raw().present();
 			} else {

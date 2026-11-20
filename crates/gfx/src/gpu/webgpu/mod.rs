@@ -964,20 +964,17 @@ pub struct Stream {
 }
 
 impl super::backend::Stream for Stream {
-	fn write(&mut self, len: u64, fill: impl FnOnce(&mut [u8])) {
+	fn write(&mut self, len: u64, fill: impl FnOnce(&mut [u8])) -> Result<(), Error> {
 		let len = (len as usize).min(self.scratch.len());
 		fill(&mut self.scratch[..len]);
 		// The queue takes whole words; the bytes past `len` are undefined.
 		let words = (map::aligned(len as u64) as usize).min(self.scratch.len());
 		if words == 0 {
-			return;
+			return Ok(());
 		}
-		if let Err(error) = self
+		self
 			.shared
 			.write(&self.buffer.0.raw, 0, &self.scratch[..words])
-		{
-			self.shared.faults.raise(error);
-		}
 	}
 }
 

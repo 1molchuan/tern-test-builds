@@ -24,9 +24,9 @@ static COMMITTED: AtomicU64 = AtomicU64::new(0);
 /// How many Metal command buffers this process committed so far, on every
 /// device.
 ///
-/// A window frame's cost in command buffers (one, its present included,
-/// when it wrote no buffer or texture) is the difference over the frame. A
-/// relaxed atomic load, cheap enough to poll every frame.
+/// A window frame's cost in command buffers is the difference over the
+/// frame. A deferred frame with one recorder uses one buffer for uploads,
+/// drawing and present. Cheap enough to poll every frame.
 pub fn committed_command_buffers() -> u64 {
 	COMMITTED.load(Ordering::Relaxed)
 }
@@ -34,21 +34,22 @@ pub fn committed_command_buffers() -> u64 {
 /// What a committed command buffer settles once it completed.
 #[derive(Default)]
 pub(super) struct Done {
-	/// Buffers it reads that a ring hands out again once nothing holds
-	/// them: stream buffers it bound, staging chunks it copies from.
+	/// Stream buffers it bound, which cannot be reused while held.
 	pub(super) held:   Vec<Arc<Obj<ProtocolObject<dyn MTLBuffer>>>>,
+	/// Staging chunks read by the upload blit, if attached to this buffer.
+	pub(super) staged: Vec<Arc<Obj<ProtocolObject<dyn MTLBuffer>>>>,
 	/// Timestamps its passes write.
 	pub(super) stamps: Vec<Stamped>,
 }
 
 impl Done {
 	/// Keeps a stream slab out of its ring through encoding and GPU completion.
-	pub(super) fn hold(&mut self, slab: Arc<Obj<ProtocolObject<dyn MTLBuffer>>>) -> usize {
-		if let Some(at) = self.held.iter().position(|held| Arc::ptr_eq(held, &slab)) {
+	pub(super) fn hold(&mut self, slab: &Arc<Obj<ProtocolObject<dyn MTLBuffer>>>) -> usize {
+		if let Some(at) = self.held.iter().position(|held| Arc::ptr_eq(held, slab)) {
 			return at;
 		}
 		let at = self.held.len();
-		self.held.push(slab);
+		self.held.push(Arc::clone(slab));
 		at
 	}
 }
@@ -81,6 +82,7 @@ pub(super) fn commit(
 			stamp.ran(ran);
 		}
 		drop(done.held);
+		drop(done.staged);
 		shared.release_command_buffer();
 		drop(shared);
 		flight.leave();

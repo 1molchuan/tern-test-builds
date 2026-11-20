@@ -80,27 +80,18 @@ pub(super) fn stream(
 	})
 }
 
-impl Stream {
-	/// Raises `error`: the write did not happen, `fill` did not run.
-	fn fail(&self, error: Error) {
-		self.shared.faults.raise(error);
-	}
-}
-
 impl backend::Stream for Stream {
-	fn write(&mut self, len: u64, fill: impl FnOnce(&mut [u8])) {
+	fn write(&mut self, len: u64, fill: impl FnOnce(&mut [u8])) -> Result<(), Error> {
 		let len = (len as usize).min(self.width);
 		if let Some(shadow) = &self.shadow {
 			fill(&mut shadow.lock()[..len]);
-			return;
+			return Ok(());
 		}
 		let Some(raw) = &self.raw else {
-			self.fail(Error::Gpu("stream write: no buffer".to_owned()));
-			return;
+			return Err(Error::Gpu("stream write: no buffer".to_owned()));
 		};
 		if self.shared.gone() {
-			self.fail(Error::Gpu("stream write: the Direct3D 11 device is lost".to_owned()));
-			return;
+			return Err(Error::Gpu("stream write: the Direct3D 11 device is lost".to_owned()));
 		}
 		let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
 		let result = {
@@ -113,13 +104,7 @@ impl backend::Stream for Stream {
 					.Map(raw, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut mapped))
 			}
 		};
-		if let Err(error) = result {
-			// Raised even when the error lost the device (which raises the
-			// loss): a fault during a write is how the front knows the write
-			// did not happen.
-			self.fail(self.shared.error("stream write", &error));
-			return;
-		}
+		result.map_err(|error| self.shared.error("stream write", &error))?;
 		// SAFETY: the mapping holds the buffer's `width` bytes, which this
 		// thread alone writes until the unmap below (nothing reads the
 		// stream until it is bound again, after this returns).
@@ -128,5 +113,6 @@ impl backend::Stream for Stream {
 		let immediate = self.shared.immediate.lock();
 		// SAFETY: the buffer mapped above.
 		unsafe { immediate.context.Unmap(raw, 0) };
+		Ok(())
 	}
 }

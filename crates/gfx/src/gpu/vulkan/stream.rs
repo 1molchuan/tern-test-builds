@@ -161,25 +161,24 @@ impl Stream {
 	}
 
 	/// The region to write next, growing the ring when every one is read.
-	fn region(&mut self) -> usize {
+	fn region(&mut self) -> Result<usize, Error> {
 		// Whatever bound the current region was submitted by now.
 		self.busy[self.current] = self.core.submitted();
 		self.core.poll();
+		if self.core.lost() {
+			return Err(Core::gone("stream write"));
+		}
 		if let Some(region) = choose(&self.busy, self.current, self.core.completed()) {
-			return region;
+			return Ok(region);
 		}
 		if self.busy.len() < MAX_REGIONS {
 			let regions = self.busy.len() + 1;
-			match ring(&self.core, self.stride, regions, self.usage, &self.label) {
-				Ok(ring) => {
-					tracing::debug!(label = self.label, regions, "stream grows");
-					// Work in flight holds the old buffer through its sets.
-					self.ring = ring;
-					self.busy = vec![0; regions];
-					return 0;
-				},
-				Err(error) => self.core.faults.raise(error),
-			}
+			let ring = ring(&self.core, self.stride, regions, self.usage, &self.label)?;
+			tracing::debug!(label = self.label, regions, "stream grows");
+			// Work in flight holds the old buffer through its sets.
+			self.ring = ring;
+			self.busy = vec![0; regions];
+			return Ok(0);
 		}
 		// The GPU is frames behind: wait for the region read longest ago.
 		let (oldest, &serial) = self
@@ -189,17 +188,19 @@ impl Stream {
 			.min_by_key(|(_, serial)| **serial)
 			.unwrap_or((0, &0));
 		self.core.wait_for(serial);
-		oldest
+		if self.core.lost() {
+			return Err(Core::gone("stream write"));
+		}
+		Ok(oldest)
 	}
 }
 
 impl backend::Stream for Stream {
-	fn write(&mut self, len: u64, fill: impl FnOnce(&mut [u8])) {
-		let region = self.region();
-		self.current = region;
+	fn write(&mut self, len: u64, fill: impl FnOnce(&mut [u8])) -> Result<(), Error> {
+		let region = self.region()?;
 		let base = region as u64 * self.stride;
 		let Some(mapped) = self.ring.allocation.mapped else {
-			return;
+			return Err(Error::Gpu(format!("stream {}: memory not mapped", self.label)));
 		};
 		// SAFETY: the region lies inside the buffer, which is mapped whole, and
 		// no submitted work reads it; only this stream writes it.
@@ -210,7 +211,9 @@ impl backend::Stream for Stream {
 			)
 		};
 		fill(bytes);
+		self.current = region;
 		*self.shared.view.lock() = StreamView { ring: Arc::clone(&self.ring), base };
+		Ok(())
 	}
 }
 

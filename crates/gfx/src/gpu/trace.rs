@@ -271,8 +271,9 @@ impl Commands<Trace> for TraceCommands {
 }
 
 impl Stream for Handle {
-	fn write(&mut self, len: u64, fill: impl FnOnce(&mut [u8])) {
+	fn write(&mut self, len: u64, fill: impl FnOnce(&mut [u8])) -> Result<(), Error> {
 		fill(&mut vec![0; len as usize]);
+		Ok(())
 	}
 }
 

@@ -12,9 +12,9 @@
 //!   place (managed storage on a discrete GPU), from a ring that grows only
 //!   while all its slabs are held by recorders or submitted work. Each bind
 //!   snapshots the current slab, holding it through encoding and completion.
-//! - **Writes** to buffers and textures go through a staging belt into one blit
-//!   command buffer per batch, committed ahead of the next submission: the
-//!   glyph uploads of a frame cost a copy into the belt and a blit each.
+//! - **Writes** to buffers and textures go through a staging belt and one blit
+//!   encoder per batch. The next submission continues that command buffer if
+//!   its first recorder is deferred; otherwise it commits the batch separately.
 //! - **Bindings** keep their resources in the order of their group's entries;
 //!   binding them places each at the slots the current pipeline's layout gives
 //!   its entry in the vertex and fragment argument tables, setting only what
@@ -44,6 +44,8 @@ use std::{fmt, ops::Deref};
 use objc2::{Message, rc::Retained};
 use objc2_foundation::NSString;
 
+#[cfg(test)]
+pub(crate) use self::stream::fail_next_stream_allocation;
 pub use self::{
 	adapter::Adapter,
 	commands::Commands,

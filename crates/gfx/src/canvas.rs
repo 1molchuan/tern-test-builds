@@ -1418,11 +1418,22 @@ impl Canvas {
 	/// Puts this plan's instances, data and uniforms where its passes read
 	/// them: written straight into the canvas's streams (grown as needed),
 	/// which the passes recorded next bind. Every recorder that bound them
-	/// for an earlier plan was submitted by now: a frame is submitted before
-	/// the next one plans.
-	pub(crate) fn upload(&mut self, sh: &Shared) {
+	/// for an earlier plan was submitted by now. Returns whether every
+	/// stream was written; a failed upload must not be encoded.
+	pub(crate) fn upload(&mut self, sh: &Shared) -> bool {
 		self.stage(sh);
 		self.uploaded = sh.frame;
+		self.held
+	}
+
+	/// Invalidates retained pixels and rasters predicted by an unencoded plan.
+	pub(crate) fn abandon_plan(&mut self, frame: u64) {
+		self.held = false;
+		self
+			.frame_data
+			.take_if(|data| data.buf.raws.iter().any(gpu::Stream::is_void));
+		self.drop_rasters(frame);
+		self.drop_shadows();
 	}
 
 	/// Whether a replayed plan whose arrays are unchanged
@@ -1545,15 +1556,10 @@ impl Canvas {
 			},
 		};
 		let buf = &mut d.buf;
-		// A void stream (the GPU had no room for it) takes nothing: this frame
-		// draws without its arrays.
-		let mut whole = true;
 		if buf.split {
-			for region in Region::ALL {
-				whole &= buf.raws[region as usize]
-					.write(sizes[region as usize], |view| write(view, region, 0));
-			}
-			self.held = whole;
+			self.held = Region::ALL.into_iter().all(|region| {
+				buf.raws[region as usize].write(sizes[region as usize], |view| write(view, region, 0))
+			});
 			return;
 		}
 		// Up to the end of each stream's last region: the unused tails of the
@@ -1565,13 +1571,15 @@ impl Canvas {
 			};
 			let len = offsets[last as usize] + sizes[last as usize];
 			let stream = buf.stream(last);
-			whole &= buf.raws[stream].write(len, |view| {
+			if !buf.raws[stream].write(len, |view| {
 				for &region in regions {
 					write(view, region, offsets[region as usize] as usize);
 				}
-			});
+			}) {
+				return;
+			}
 		}
-		self.held = whole;
+		self.held = true;
 	}
 
 	/// Lets go of frame streams that grew, once no upload came for
@@ -1789,7 +1797,7 @@ impl Canvas {
 				(_, None) => {},
 			}
 		}
-		Recorded { passes, draws: draws_issued, replayed: false }
+		Recorded { passes, draws: draws_issued, ..Recorded::default() }
 	}
 
 	/// Records the final pass [`Self::encode`] leaves to the drawable into
@@ -2679,33 +2687,35 @@ impl Shown {
 #[derive(Debug, Default)]
 pub struct Rendered {
 	/// How to open a serial recorder after the last one was cut.
-	encoding:            Encoding,
+	encoding:                 Encoding,
 	/// Recorders in submission order (children first): one per canvas
 	/// rendered on a planning worker, and before a level's worker recorders
 	/// the caller's thread's so far (the levels below).
-	pub(crate) closed:   Vec<gpu::Commands>,
+	pub(crate) closed:        Vec<gpu::Commands>,
 	/// The recorder the canvases rendered on the caller's thread since the
 	/// last of `closed` recorded into: left open for the frame's own canvas
 	/// ([`Self::take_commands`]), submitted last.
-	pub(crate) open:     Option<gpu::Commands>,
+	pub(crate) open:          Option<gpu::Commands>,
 	/// What every fragment canvas publishes now that these rendered
 	/// ([`Self::take_views`]; `None` when none did).
-	views:               Option<FragViews>,
+	views:                    Option<FragViews>,
 	/// The canvases the present pass draws over the frame's own, which
 	/// planned without them ([`Schedule::pieces`]); `None` when that canvas
 	/// composites every fragment itself.
-	pub(crate) pieces:   Option<Vec<Piece>>,
+	pub(crate) pieces:        Option<Vec<Piece>>,
 	/// The fragments rendered, children before their parents.
-	pub(crate) planned:  Vec<FragmentId>,
+	pub(crate) planned:       Vec<FragmentId>,
 	/// Of those, the ones that replayed their last plan
 	/// ([`Canvas::replay_plan`]).
-	pub(crate) replayed: u32,
+	pub(crate) replayed:      u32,
 	/// Render passes they began.
-	pub(crate) passes:   u32,
+	pub(crate) passes:        u32,
 	/// Instanced draws they issued.
-	pub(crate) draws:    u32,
+	pub(crate) draws:         u32,
 	/// The frame's start timestamp was written by one of them.
-	pub(crate) stamped:  bool,
+	pub(crate) stamped:       bool,
+	/// A canvas could not write all of its frame streams.
+	pub(crate) upload_failed: bool,
 }
 
 /// Where the serial recorders of a frame encode their passes.
@@ -2748,16 +2758,6 @@ impl Rendered {
 		present: Option<gpu::Drawable>,
 	) {
 		let Self { closed, open, .. } = self;
-		// Complete native encoding before submission. Metal still commits the
-		// upload batch separately, ahead of the render buffers.
-		#[cfg(any(target_os = "macos", target_os = "ios"))]
-		let (closed, open, commands) = {
-			let (mut closed, mut open, mut commands) = (closed, open, commands);
-			for recorder in closed.iter_mut().chain(&mut open).chain([&mut commands]) {
-				recorder.encode_recording();
-			}
-			(closed, open, commands)
-		};
 		let _span = tracing::trace_span!("submit_passes", present = present.is_some()).entered();
 		device.submit(closed.into_iter().chain(open).chain([commands]), present);
 	}
@@ -2785,9 +2785,10 @@ impl Rendered {
 /// ([`Canvas::replay_plan`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Recorded {
-	pub(crate) passes:   u32,
-	pub(crate) draws:    u32,
-	pub(crate) replayed: bool,
+	pub(crate) passes:        u32,
+	pub(crate) draws:         u32,
+	pub(crate) replayed:      bool,
+	pub(crate) upload_failed: bool,
 }
 
 /// The smallest rect (`[x, y, w, h]`) holding all of `rects`; `None` for
@@ -3391,6 +3392,17 @@ impl FragCanvas {
 			canvas.plan(sh, device, frags, Some(id), &recording.scene, view);
 			self.planned = sh.frame;
 		}
+		if !canvas.encodes_nothing() {
+			if replayed && !canvas.replay.patched && canvas.holds_upload() {
+				canvas.keep_upload(sh);
+			} else if !canvas.upload(sh) {
+				canvas.abandon_plan(sh.frame);
+				self.planned = sh.frame;
+				self.complete = false;
+				self.published = None;
+				return Recorded { upload_failed: true, ..Recorded::default() };
+			}
+		}
 		self.complete = canvas.missing == 0;
 		// A moved window's new target is new pixels too, whatever it redraws.
 		if canvas.redraw.as_ref().is_none_or(|r| !r.is_empty()) || canvas.shift.is_some() {
@@ -3409,13 +3421,6 @@ impl FragCanvas {
 				blank:      canvas.blank(),
 			})
 		});
-		if !canvas.encodes_nothing() {
-			if replayed && !canvas.replay.patched && canvas.holds_upload() {
-				canvas.keep_upload(sh);
-			} else {
-				canvas.upload(sh);
-			}
-		}
 		let mut recorded = canvas.encode(Env { sh, frags }, commands, stamp);
 		recorded.replayed = replayed;
 		self.cost = Some(ms_since(start));
@@ -4196,6 +4201,7 @@ impl Fragments {
 		out.passes += recorded.passes;
 		out.draws += recorded.draws;
 		out.replayed += u32::from(recorded.replayed);
+		out.upload_failed |= recorded.upload_failed;
 		out.planned.push(id);
 	}
 
@@ -4437,6 +4443,7 @@ impl Fragments {
 			out.passes += recorded.passes;
 			out.draws += recorded.draws;
 			out.replayed += u32::from(recorded.replayed);
+			out.upload_failed |= recorded.upload_failed;
 			out.stamped |= stamped;
 			out.planned.push(id);
 		}
@@ -6286,7 +6293,7 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 		assert_eq!(canvas.memory().frame_data, 0);
 		canvas.age_pool(&renderer.sh, POOL_FRAMES);
 		assert_eq!(canvas.memory().frame_data, 0);
-		canvas.upload(&renderer.sh);
+		assert!(canvas.upload(&renderer.sh));
 		assert!(canvas.memory().frame_data > 0);
 	}
 

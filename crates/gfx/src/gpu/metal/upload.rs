@@ -1,6 +1,7 @@
 //! Writes ordered with submissions ([`Uploads`]): bytes and texels are
-//! copied into a staging belt and blitted into place by one command buffer
-//! per batch, which the next submission commits ahead of its own.
+//! copied into a staging belt and blitted into place by one encoder per
+//! batch. The next submission can continue encoding into that command buffer
+//! after the blit ends.
 
 use std::sync::Arc;
 

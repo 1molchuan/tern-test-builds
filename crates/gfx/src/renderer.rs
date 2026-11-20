@@ -1953,7 +1953,7 @@ impl Renderer {
 	/// costing the frame none of its time. A frame drawn before and never
 	/// presented is submitted without its copy and dropped; one the screen
 	/// shows already uploads nothing for its root canvas. False when the
-	/// surface has nothing to draw for (unconfigured or empty).
+	/// surface has nothing to draw for or a frame stream could not be written.
 	pub fn draw(
 		&mut self,
 		gpu: &Gpu,
@@ -1977,7 +1977,7 @@ impl Renderer {
 			Compose::Present,
 			Encoding::Here,
 		);
-		true
+		self.drawn.is_some()
 	}
 
 	/// Draws and presents together when the host expects a drawable to be
@@ -2033,8 +2033,8 @@ impl Renderer {
 	/// Skips the frame, also dropping it, as [`Presented::Hidden`] while the
 	/// surface has nothing to show it in (unconfigured, empty or occluded)
 	/// and as [`Presented::Late`] when no drawable came in time, nothing was
-	/// drawn since the last present, or the surface changed size or format
-	/// since the draw.
+	/// drawn since the last present, an upload failed, or the surface
+	/// changed size or format since the draw.
 	///
 	/// On Android and macOS the frame is shown ahead ([`SHOW_AHEAD`]),
 	/// unless it presents inside its Core Animation transaction: its passes
@@ -2264,9 +2264,9 @@ impl Renderer {
 		);
 		if let Some(drawn) = self.drawn.take() {
 			self.submit_frame(gpu, &target, drawn, None);
+			self.root.timings.present_ms = 0.0;
+			self.end_window_frame();
 		}
-		self.root.timings.present_ms = 0.0;
-		self.end_window_frame();
 	}
 
 	/// A renderable stand-in for the swapchain, with readback for tests.
@@ -2427,10 +2427,8 @@ impl Renderer {
 				mix(mix(key, (shows[0] << 32) | shows[1]), (shows[2] << 32) | shows[3])
 			})
 		});
-		if !self.root.encodes_nothing() || composed != self.composed {
-			self.frame_version += 1;
-		}
-		self.composed = composed;
+		let version =
+			self.frame_version + u64::from(!self.root.encodes_nothing() || composed != self.composed);
 		let color = |c: Rgba| c.premultiply().0;
 		// Only under pieces: a pass that draws nothing takes no timestamp on
 		// Apple GPUs.
@@ -2445,15 +2443,20 @@ impl Renderer {
 		};
 		// A frame the screen shows already presents nothing: its root canvas
 		// records nothing either (the version stood), so it needs no upload.
-		let screen = Screen { version: self.frame_version, placement, background };
+		let screen = Screen { version, placement, background };
 		let shown = placement.opaque.is_some() && self.screen == Some(screen);
 		// After the fragment canvases rendered on this thread: in their
 		// recorder while it is open, else in one of its own, submitted right
 		// after theirs.
 		let mut commands = rendered.take_commands(&gpu.device);
-		if !shown {
-			self.root.upload(&self.sh);
+		if rendered.upload_failed || (!shown && !self.root.upload(&self.sh)) {
+			self.root.abandon_plan(self.sh.frame);
+			rendered.submit(&gpu.device, commands, None);
+			self.end_window_frame();
+			return;
 		}
+		self.frame_version = version;
+		self.composed = composed;
 		drop(span);
 		// The fragment canvases' share is `fragments_ms` (`plan_into`).
 		let t = &mut self.root.timings;
@@ -2751,8 +2754,8 @@ impl Renderer {
 	/// Starts a side render of `scene` (`px` device px at `scale`) and plans
 	/// it ([`plan_into`]) into the scratch canvas of its size; records that
 	/// canvas's passes after the fragment canvases' in their open recorder
-	/// (else a new one). Returns the recorder, the scratch canvas index and
-	/// the fragment canvases' work.
+	/// (else a new one). If uploads fail, submits any completed fragment
+	/// work but leaves the scratch canvas undrawn.
 	fn side_render(
 		&mut self,
 		gpu: &Gpu,
@@ -2761,7 +2764,7 @@ impl Renderer {
 		px: [u32; 2],
 		scale: f32,
 		clear: Rgba,
-	) -> (gpu::Commands, usize, Rendered) {
+	) -> Option<(gpu::Commands, usize, Rendered)> {
 		// Writes and side renders follow the drawn frame's passes, as they would
 		// once submitted.
 		self.settle(gpu);
@@ -2779,12 +2782,16 @@ impl Renderer {
 			});
 		let mut commands = rendered.take_commands(&gpu.device);
 		let canvas = &mut self.scratch[i].canvas;
-		canvas.upload(&self.sh);
+		if rendered.upload_failed || !canvas.upload(&self.sh) {
+			canvas.abandon_plan(self.sh.frame);
+			self.submit_side_render(gpu, commands, i, rendered);
+			return None;
+		}
 		let env = Env { sh: &self.sh, frags: &views };
 		let own = canvas.encode(env, &mut commands, &mut None);
 		canvas.timings.passes = rendered.passes + own.passes;
 		canvas.timings.draws = rendered.draws + own.draws;
-		(commands, i, rendered)
+		Some((commands, i, rendered))
 	}
 
 	/// Submits a side render's `commands` after the fragment canvases' and
@@ -2815,6 +2822,7 @@ impl Renderer {
 	/// for [`Scene::image`], freed with [`Self::remove_image`]. Screen
 	/// transitions capture the frame they play over with it. Like every side
 	/// render it draws a scratch canvas of its size, never the window's.
+	/// A failed upload returns a missing image rather than stale pixels.
 	#[expect(clippy::too_many_arguments, reason = "one frame's full inputs")]
 	pub fn render_to_texture(
 		&mut self,
@@ -2829,7 +2837,11 @@ impl Renderer {
 		let w = width_px.clamp(1, self.sh.max_dim);
 		let h = height_px.clamp(1, self.sh.max_dim);
 		let _span = tracing::trace_span!("render_to_texture", width = w, height = h).entered();
-		let (mut commands, i, rendered) = self.side_render(gpu, scene, glyphs, [w, h], scale, clear);
+		let Some((mut commands, i, rendered)) =
+			self.side_render(gpu, scene, glyphs, [w, h], scale, clear)
+		else {
+			return ImageId(0);
+		};
 		let texture = gpu.device.texture(&TextureDesc::new(
 			"stencil captured frame",
 			TARGET_FORMAT,
@@ -2868,10 +2880,14 @@ impl Renderer {
 		let w = width_px.clamp(1, self.sh.max_dim);
 		let h = height_px.clamp(1, self.sh.max_dim);
 		let _span = tracing::trace_span!("render_to_image", width = w, height = h).entered();
-		let (commands, i, rendered) = self.side_render(gpu, scene, glyphs, [w, h], scale, clear);
-		self.submit_side_render(gpu, commands, i, rendered);
 		let mut out =
 			crate::Image { width: w, height: h, pixels: vec![Rgba8::TRANSPARENT; (w * h) as usize] };
+		let Some((commands, i, rendered)) =
+			self.side_render(gpu, scene, glyphs, [w, h], scale, clear)
+		else {
+			return out;
+		};
+		self.submit_side_render(gpu, commands, i, rendered);
 		let Some(frame) = self.scratch[i].canvas.frame_texture() else {
 			return out;
 		};
@@ -2896,6 +2912,34 @@ mod tests {
 		fn rasterize(&mut self, _: GlyphKey) -> Option<GlyphImage> {
 			None
 		}
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_failed_frame_upload_skips_the_frame_and_retries_the_same_scene() {
+		let gpu = Gpu::new().unwrap();
+		let mut renderer = Renderer::new(&gpu);
+		let size = [16, 16];
+		let placement = Placement { size, origin: None, format: Format::Bgra8, opaque: None };
+		let mut scene = Scene::new();
+		scene.fill(Rect::new(2.0, 2.0, 10.0, 10.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+
+		crate::gpu::metal::fail_next_stream_allocation();
+		renderer.draw_frame(
+			&gpu,
+			placement,
+			&scene,
+			&mut NoGlyphs,
+			1.0,
+			Rgba::BLACK,
+			Compose::Present,
+			Encoding::Ahead,
+		);
+		assert!(renderer.drawn.is_none(), "an incomplete frame must not be presented");
+
+		renderer.render_offscreen(&gpu, &scene, &mut NoGlyphs, size[0], size[1], 1.0, Rgba::BLACK);
+		let offset = (4 * size[0] as usize + 4) * 4;
+		assert_eq!(&renderer.offscreen_texels(&gpu)[offset..offset + 4], &[255; 4]);
 	}
 
 	#[cfg(target_os = "macos")]

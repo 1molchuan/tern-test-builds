@@ -18,6 +18,7 @@ use super::{
 	pipeline::{FRAGMENT, MAX_BUFFERS, Pipeline, Placed, SizedArrays, Table, VERTEX, vertex_slot},
 	resources::{Bindings, Bound, Buffer, Texture},
 	stopwatch::Stamped,
+	stream::Slab,
 };
 use crate::gpu::{
 	backend::{self, Commands as _},
@@ -225,8 +226,20 @@ impl Sizes {
 
 /// What a pass has set, so a bind sets only what changed.
 struct State {
-	pipeline: Option<Pipeline>,
-	cull:     Option<MTLCullMode>,
+	pipeline:  Option<Pipeline>,
+	cull:      Option<MTLCullMode>,
+	arguments: Arguments,
+	/// The index buffer and the offset of index 0.
+	index:     Option<(Buffer, u64)>,
+}
+
+impl State {
+	const EMPTY: Self =
+		Self { pipeline: None, cull: None, arguments: Arguments::EMPTY, index: None };
+}
+
+/// The cached arguments of the two shader stages.
+struct Arguments {
 	sizes:    Sizes,
 	/// Per stage and buffer slot: the buffer's address and the offset set.
 	buffers:  [[(usize, usize); MAX_BUFFERS as usize]; 2],
@@ -234,19 +247,14 @@ struct State {
 	textures: [[usize; TEXTURES]; 2],
 	/// Per stage and sampler slot: the sampler's address.
 	samplers: [[usize; SAMPLERS]; 2],
-	/// The index buffer and the offset of index 0.
-	index:    Option<(Buffer, u64)>,
 }
 
-impl State {
+impl Arguments {
 	const EMPTY: Self = Self {
-		pipeline: None,
-		cull:     None,
 		sizes:    Sizes::EMPTY,
 		buffers:  [[(0, 0); MAX_BUFFERS as usize]; 2],
 		textures: [[0; TEXTURES]; 2],
 		samplers: [[0; SAMPLERS]; 2],
-		index:    None,
 	};
 
 	/// Sets `buffer` at `offset` in slot `slot` of `stage`'s table, unless
@@ -330,13 +338,10 @@ impl State {
 
 	/// Sets each stage's sizes buffer: the bytes bound for each
 	/// runtime-sized array its function reads.
-	fn sizes(&mut self, render: &ProtocolObject<dyn MTLRenderCommandEncoder>) {
+	fn sizes(&mut self, render: &ProtocolObject<dyn MTLRenderCommandEncoder>, pipeline: &Pipeline) {
 		if !std::mem::take(&mut self.sizes.dirty) {
 			return;
 		}
-		let Some(pipeline) = &self.pipeline else {
-			return;
-		};
 		for (stage, arrays) in pipeline.piped().sized.iter().enumerate() {
 			let Some(SizedArrays { slot, entries }) = arrays else {
 				continue;
@@ -393,14 +398,13 @@ impl Commands {
 		commands
 	}
 
-	/// Encodes a window recording before submission. Uploads remain queued
-	/// until the device commits them before the render buffers.
-	pub(in crate::gpu) fn encode_recording(&mut self) {
+	/// Encodes a window recording on the submitting thread.
+	fn encode_recording(&mut self) {
 		let Some(recorded) = self.deferred.take().filter(|r| !r.ops.is_empty()) else {
 			return;
 		};
 		let _span = tracing::trace_span!("metal_encode_recording").entered();
-		objc2::rc::autoreleasepool(|_| recorded.encode(self));
+		recorded.encode(self);
 	}
 
 	/// Its command buffer, made now if it has none; `None` (raised) when
@@ -422,9 +426,30 @@ impl Commands {
 		}
 	}
 
+	/// Whether this recorder already has native or deferred work.
+	pub(super) fn has_work(&self) -> bool {
+		self.buffer.is_some() || self.deferred.as_ref().is_some_and(|r| !r.ops.is_empty())
+	}
+
+	/// Whether this recorder can start encoding after a pending upload blit.
+	pub(super) fn can_prepend_uploads(&self, shared: &Arc<Shared>) -> bool {
+		self.deferred.is_some() && Arc::ptr_eq(&self.shared, shared)
+	}
+
+	/// Continues in the upload buffer once its blit encoder has ended.
+	pub(super) fn prepend_uploads(
+		&mut self,
+		buffer: Obj<ProtocolObject<dyn MTLCommandBuffer>>,
+		staged: Vec<Arc<Slab>>,
+	) {
+		debug_assert!(self.deferred.is_some() && self.buffer.is_none());
+		self.buffer = Some(buffer);
+		self.done.staged = staged;
+	}
+
 	/// Its command buffer with all encoders closed, or none for no work.
 	pub(super) fn finish(mut self) -> Option<(Obj<ProtocolObject<dyn MTLCommandBuffer>>, Done)> {
-		debug_assert!(self.deferred.is_none(), "recorded work must be encoded before submission");
+		self.encode_recording();
 		self.end_pass_encoder();
 		self.end_blit();
 		let buffer = self.buffer.take()?;
@@ -672,6 +697,7 @@ impl backend::Commands<Metal> for Commands {
 		}
 		self
 			.state
+			.arguments
 			.sizes
 			.pipeline(previous.map(|old| &old.sized), &piped.sized);
 		self.state.pipeline = Some(pipeline.clone());
@@ -684,7 +710,7 @@ impl backend::Commands<Metal> for Commands {
 			// now, exactly as the eager bind does, through completion.
 			for entry in bindings.entries() {
 				if let Bound::Stream { stream, .. } = entry {
-					recorded.slabs.push(self.done.hold(stream.get()));
+					recorded.slabs.push(stream.hold(&mut self.done));
 				}
 			}
 			let mut fixed = [0; MAX_DYNAMIC];
@@ -707,9 +733,13 @@ impl backend::Commands<Metal> for Commands {
 			return;
 		}
 		if let Some(render) = self.render.as_deref() {
-			self
-				.state
-				.buffer(render, VERTEX, vertex_slot(slot), buffer.raw(), offset as usize);
+			self.state.arguments.buffer(
+				render,
+				VERTEX,
+				vertex_slot(slot),
+				buffer.raw(),
+				offset as usize,
+			);
 		}
 	}
 
@@ -733,7 +763,7 @@ impl backend::Commands<Metal> for Commands {
 			return;
 		};
 		let primitive = pipeline.piped().primitive;
-		self.state.sizes(render);
+		self.state.arguments.sizes(render, pipeline);
 		let (start, count) = (vertices.start as usize, vertices.len());
 		let (base, instance_count) = (instances.start as usize, instances.len());
 		// SAFETY: the front draws only with complete state: a pipeline, every
@@ -771,9 +801,8 @@ impl backend::Commands<Metal> for Commands {
 			return;
 		};
 		let primitive = pipeline.piped().primitive;
-		let (buffer, offset) = (buffer.clone(), *offset);
-		self.state.sizes(render);
-		let first = offset as usize + indices.start as usize * size_of::<u32>();
+		self.state.arguments.sizes(render, pipeline);
+		let first = *offset as usize + indices.start as usize * size_of::<u32>();
 		// SAFETY: as for `draw`; the indices lie inside the index buffer.
 		unsafe {
 			render
@@ -832,10 +861,11 @@ impl Commands {
 		let Some(render) = render.as_deref() else {
 			return;
 		};
-		let Some(pipeline) = state.pipeline.clone() else {
+		let Some(pipeline) = &state.pipeline else {
 			return;
 		};
 		let piped = pipeline.piped();
+		let arguments = &mut state.arguments;
 		let Some(entries) = piped.slots.groups.get(group as usize) else {
 			return;
 		};
@@ -857,38 +887,38 @@ impl Commands {
 					for (stage, slot) in at.iter().enumerate() {
 						if let Some(slot) = slot {
 							let offset = (offset + extra) as usize;
-							state.buffer(render, stage, usize::from(*slot), buffer.raw(), offset);
+							arguments.buffer(render, stage, usize::from(*slot), buffer.raw(), offset);
 						}
 					}
 				},
 				(Table::Buffer, Bound::Stream { stream, offset, .. }) => {
-					let index = snapshot.unwrap_or_else(|| done.hold(stream.get()));
+					let index = snapshot.unwrap_or_else(|| stream.hold(done));
 					let slab = &done.held[index];
 					for (stage, slot) in at.iter().enumerate() {
 						if let Some(slot) = slot {
 							let offset = (offset + extra) as usize;
-							state.buffer(render, stage, usize::from(*slot), slab, offset);
+							arguments.buffer(render, stage, usize::from(*slot), slab, offset);
 						}
 					}
 				},
 				(Table::Texture, Bound::Texture(texture)) => {
 					for (stage, slot) in at.iter().enumerate() {
 						if let Some(slot) = slot {
-							state.texture(render, stage, usize::from(*slot), texture);
+							arguments.texture(render, stage, usize::from(*slot), texture);
 						}
 					}
 				},
 				(Table::Sampler, Bound::Sampler(sampler)) => {
 					for (stage, slot) in at.iter().enumerate() {
 						if let Some(slot) = slot {
-							state.sampler(render, stage, usize::from(*slot), sampler.raw());
+							arguments.sampler(render, stage, usize::from(*slot), sampler.raw());
 						}
 					}
 				},
 				_ => {},
 			}
 		}
-		state.sizes.bind(group, bindings, piped.sized_groups);
+		arguments.sizes.bind(group, bindings, piped.sized_groups);
 	}
 
 	/// Encodes a validated texture copy.

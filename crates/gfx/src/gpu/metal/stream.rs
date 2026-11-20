@@ -1,6 +1,6 @@
 //! Per-frame data ([`Stream`]): buffers the CPU fills and the GPU reads in
-//! place, from a ring that grows only while submitted work reads every
-//! buffer of it.
+//! place, from a ring that grows when every buffer is current or held by
+//! recorded work.
 
 use std::{fmt, sync::Arc};
 
@@ -8,7 +8,7 @@ use objc2::runtime::ProtocolObject;
 use objc2_metal::{MTLBuffer, MTLDevice, MTLResource, MTLResourceOptions};
 use parking_lot::Mutex;
 
-use super::{Obj, device::Shared};
+use super::{Obj, device::Shared, done::Done};
 use crate::gpu::{backend, types::Error};
 
 /// One buffer of a stream's ring.
@@ -19,9 +19,9 @@ pub(super) type Slab = Obj<ProtocolObject<dyn MTLBuffer>>;
 pub(super) struct Current(Mutex<Arc<Slab>>);
 
 impl Current {
-	/// The buffer passes binding the stream now read.
-	pub(super) fn get(&self) -> Arc<Slab> {
-		Arc::clone(&self.0.lock())
+	/// Keeps the current buffer in the recorder and returns its index.
+	pub(super) fn hold(&self, done: &mut Done) -> usize {
+		done.hold(&self.0.lock())
 	}
 }
 
@@ -74,6 +74,17 @@ impl fmt::Debug for Stream {
 	}
 }
 
+#[cfg(test)]
+thread_local! {
+	static FAIL_NEXT_SLAB: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Makes the next stream allocation on this test thread return out of memory.
+#[cfg(test)]
+pub(crate) fn fail_next_stream_allocation() {
+	FAIL_NEXT_SLAB.set(true);
+}
+
 /// A buffer of `size` bytes the CPU writes and the GPU reads in place:
 /// shared memory, or (on a discrete GPU) managed memory that Metal copies
 /// into video memory as the CPU says it wrote it. Write-combined, as the
@@ -87,10 +98,15 @@ fn slab(shared: &Shared, label: &str, size: u64) -> Result<Slab, Error> {
 	let options = storage
 		| MTLResourceOptions::CPUCacheModeWriteCombined
 		| MTLResourceOptions::HazardTrackingModeUntracked;
+	let out_of_memory = || Error::OutOfMemory(format!("stream {label}: {size} bytes"));
+	#[cfg(test)]
+	if FAIL_NEXT_SLAB.replace(false) {
+		return Err(out_of_memory());
+	}
 	let raw = shared
 		.raw
 		.newBufferWithLength_options(size.max(1) as usize, options)
-		.ok_or_else(|| Error::OutOfMemory(format!("stream {label}: {size} bytes")))?;
+		.ok_or_else(out_of_memory)?;
 	if let Some(label) = super::label(label) {
 		raw.setLabel(Some(&label));
 	}
@@ -123,24 +139,14 @@ impl Stream {
 }
 
 impl backend::Stream for Stream {
-	fn write(&mut self, len: u64, fill: impl FnOnce(&mut [u8])) {
+	fn write(&mut self, len: u64, fill: impl FnOnce(&mut [u8])) -> Result<(), Error> {
 		let (shared, label, size) = (&self.shared, &*self.label, self.size);
 		// The current buffer is held by `current`, so this is another one.
-		let slab = match self.ring.free(|| slab(shared, label, size)) {
-			Ok(slab) => slab,
-			Err(error) => {
-				// No room for another: once the GPU ran what was submitted,
-				// nothing reads the current one any more.
-				shared.faults.raise(error);
-				shared.flight.wait_idle();
-				self.current.get()
-			},
-		};
+		let slab = self.ring.free(|| slab(shared, label, size))?;
 		let len = len.min(size) as usize;
-		// SAFETY: the buffer holds `size` bytes of CPU-visible memory that no
-		// submitted work reads (the ring hands out only buffers nothing else
-		// holds, or the current one once the GPU is idle) and that no
-		// recorder binds until `current` hands it out below.
+		// SAFETY: the buffer holds `size` bytes of CPU-visible memory. The
+		// ring hands out only buffers no recorder holds, and no recorder
+		// can bind this one until it is published below.
 		let bytes =
 			unsafe { std::slice::from_raw_parts_mut(slab.contents().as_ptr().cast::<u8>(), len) };
 		fill(bytes);
@@ -149,6 +155,7 @@ impl backend::Stream for Stream {
 			slab.didModifyRange(objc2_foundation::NSRange::new(0, len));
 		}
 		*self.current.0.lock() = slab;
+		Ok(())
 	}
 }
 
@@ -156,7 +163,57 @@ impl backend::Stream for Stream {
 mod tests {
 	use std::sync::Arc;
 
-	use super::Ring;
+	use objc2::rc::autoreleasepool;
+	use objc2_metal::{MTLBuffer, MTLCreateSystemDefaultDevice};
+
+	use super::{Done, Error, Ring, fail_next_stream_allocation};
+	use crate::gpu::{
+		BufferUses,
+		backend::{Device as _, Stream as _},
+		faults::Faults,
+		metal::Device,
+	};
+
+	#[test]
+	fn a_failed_write_keeps_the_published_buffer_and_unsubmitted_snapshots() {
+		const SIZE: usize = 4;
+		autoreleasepool(|_| {
+			let raw = MTLCreateSystemDefaultDevice().expect("a Metal device");
+			let device = Device::open(&raw, Arc::new(Faults::default())).unwrap();
+			let mut stream = device
+				.stream("test", SIZE as u64, BufferUses::UNIFORM)
+				.unwrap();
+			let mut unsubmitted = Done::default();
+
+			stream.write(SIZE as u64, |bytes| bytes.fill(1)).unwrap();
+			let first = stream.current().hold(&mut unsubmitted);
+			stream.write(SIZE as u64, |bytes| bytes.fill(2)).unwrap();
+			let current = stream.current().hold(&mut unsubmitted);
+
+			// Neither slab can be reused: both snapshots are still held and
+			// the second is also published. The next write must allocate.
+			fail_next_stream_allocation();
+			let mut filled = false;
+			let result = stream.write(SIZE as u64, |bytes| {
+				filled = true;
+				bytes.fill(3);
+			});
+			assert_eq!(result, Err(Error::OutOfMemory("stream test: 4 bytes".to_owned())));
+			assert!(!filled);
+			assert_eq!(stream.current().hold(&mut unsubmitted), current);
+			for (at, value) in [(first, 1), (current, 2)] {
+				// SAFETY: these CPU-visible buffers each hold SIZE initialized
+				// bytes. The test owns the stream and has submitted no work.
+				let bytes = unsafe {
+					std::slice::from_raw_parts(
+						unsubmitted.held[at].contents().as_ptr().cast::<u8>(),
+						SIZE,
+					)
+				};
+				assert_eq!(bytes, &[value; SIZE]);
+			}
+		});
+	}
 
 	#[test]
 	fn a_buffer_submitted_work_holds_is_never_handed_out() {

@@ -847,8 +847,7 @@ pub struct Stream<B: Backend = Native> {
 	raw:    Option<B::Stream>,
 	size:   u64,
 	uses:   BufferUses,
-	/// Where its failed writes are raised: a write during which the device
-	/// raised a fault did not take.
+	/// Where a failed write raises its error.
 	faults: Arc<Faults>,
 }
 
@@ -859,20 +858,27 @@ impl<B: Backend> Stream<B> {
 		self.size
 	}
 
+	/// Whether the device could not make this stream.
+	pub(crate) const fn is_void(&self) -> bool {
+		self.raw.is_none()
+	}
+
 	/// Replaces its contents: `fill` writes the first `len` bytes, into
 	/// memory it must not read back, and the rest is undefined. Passes that
 	/// [bind](Pass::bind) it afterwards read the new contents; every
 	/// recorder that bound it before must have been
-	/// [submitted](Device::submit) or dropped. False, with `fill` not run,
-	/// when the stream is void.
+	/// [submitted](Device::submit) or dropped. Returns `false` when the
+	/// stream is void or the backend could not complete the write.
 	pub fn write(&mut self, len: u64, fill: impl FnOnce(&mut [u8])) -> bool {
 		debug_assert!(len <= self.size, "writing past the stream");
 		let Some(raw) = &mut self.raw else {
 			return false;
 		};
-		let mark = self.faults.mark();
-		raw.write(len.min(self.size), fill);
-		self.faults.mark() == mark
+		if let Err(error) = raw.write(len.min(self.size), fill) {
+			self.faults.raise(error);
+			return false;
+		}
+		true
 	}
 }
 
@@ -959,17 +965,6 @@ pub struct Commands<B: Backend = Native> {
 	raw:    Option<B::Commands>,
 	/// Where calls that break the contract are raised.
 	faults: Arc<Faults>,
-}
-
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-impl Commands<Native> {
-	/// Encodes a deferred command list on this thread; eager recorders are
-	/// unchanged.
-	pub(crate) fn encode_recording(&mut self) {
-		if let Some(raw) = &mut self.raw {
-			raw.encode_recording();
-		}
-	}
 }
 
 impl<B: Backend> Commands<B> {
