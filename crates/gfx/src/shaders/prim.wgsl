@@ -6,10 +6,14 @@ struct VOut {
 	@location(1) @interpolate(flat) idx: u32,
 };
 
+fn quad_corner(v: u32) -> vec2f {
+	return vec2f(f32(v & 1u), f32(v >> 1u));
+}
+
 @vertex
 fn vs_prim(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> VOut {
 	let pr = prims[i];
-	let corner = vec2f(f32(v & 1u), f32(v >> 1u));
+	let corner = quad_corner(v);
 	let p = pr.quad.xy + corner * pr.quad.zw;
 	var o: VOut;
 	o.pos = vec4f(to_ndc(p), 0.0, 1.0);
@@ -33,7 +37,7 @@ struct FillOut {
 @vertex
 fn vs_fill(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> FillOut {
 	let pr = prims[i];
-	let corner = vec2f(f32(v & 1u), f32(v >> 1u));
+	let corner = quad_corner(v);
 	let p = pr.quad.xy + corner * pr.quad.zw;
 	var o: FillOut;
 	o.pos = vec4f(to_ndc(p), 0.0, 1.0);
@@ -44,6 +48,43 @@ fn vs_fill(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Fi
 	o.color = pr.color;
 	o.clip = pr.clip;
 	return o;
+}
+
+// The planner has removed the AA fringe and proved the clip covers the rect.
+struct SolidOut {
+	@builtin(position) pos: vec4f,
+	@location(0) @interpolate(flat) color: vec4f,
+};
+
+@vertex
+fn vs_solid(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> SolidOut {
+	let pr = prims[i];
+	let p = pr.quad.xy + quad_corner(v) * pr.quad.zw;
+	return SolidOut(vec4f(to_ndc(p), 0.0, 1.0), pr.color);
+}
+
+@fragment
+fn fs_solid(in: SolidOut) -> @location(0) vec4f {
+	return in.color;
+}
+
+struct ImageOut {
+	@builtin(position) pos: vec4f,
+	@location(0) uv: vec2f,
+	@location(1) @interpolate(flat) opacity: f32,
+};
+
+@vertex
+fn vs_image(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> ImageOut {
+	let pr = prims[i];
+	let corner = quad_corner(v);
+	let p = pr.quad.xy + corner * pr.quad.zw;
+	return ImageOut(vec4f(to_ndc(p), 0.0, 1.0), corner, pr.p0.x);
+}
+
+@fragment
+fn fs_image(in: ImageOut) -> @location(0) vec4f {
+	return textureSampleLevel(tex, lin, in.uv, 0.0) * in.opacity;
 }
 
 // `paint_main` follows this file: the built-in paints (prim_paint.wgsl), or

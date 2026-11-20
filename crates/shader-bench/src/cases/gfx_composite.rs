@@ -32,6 +32,10 @@ pub fn cases() -> Vec<Case> {
 	};
 	vec![
 		case("gfx_composite.blit", LAYERS, false, |i, l| l.opacity = 0.3 + 0.02 * i as f32),
+		case("gfx_composite.unfiltered", LAYERS, false, |_, _| {}),
+		case("gfx_composite.neutral_filter", LAYERS, false, |_, l| {
+			l.filters = vec![Filter::Brightness(1.0)];
+		}),
 		case("gfx_composite.rotate", LAYERS, false, rotate),
 		case("gfx_composite.perspective", LAYERS, false, |i, l| {
 			l.opacity = 0.5;

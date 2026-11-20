@@ -143,6 +143,10 @@ pub enum Pipe {
 	Rect,
 	/// Solid rounded fills, without border-pattern machinery.
 	Fill,
+	/// Pixel-aligned solid rectangle with no edge or clip coverage.
+	Solid,
+	/// Pixel-aligned RGBA image with linear sampling and opacity only.
+	Image,
 	/// Analytic box shadows without the other primitives' shading.
 	Shadow,
 	/// Layer/backdrop composite with a blend mode.
@@ -386,6 +390,8 @@ pub struct Raster {
 	text:               gpu::Pipeline,
 	rect:               gpu::Pipeline,
 	fill:               gpu::Pipeline,
+	solid:              gpu::Pipeline,
+	image:              gpu::Pipeline,
 	shadow:             gpu::Pipeline,
 	comp_normal:        gpu::Pipeline,
 	comp_multiply:      gpu::Pipeline,
@@ -1129,6 +1135,9 @@ impl Raster {
 		let text = simple("stencil text", "vs_prim", "fs_text");
 		let rect = simple("stencil rect", "vs_prim", "fs_rect");
 		let fill = simple("stencil fill", "vs_fill", "fs_fill");
+		// These fragments read no clip overrides.
+		let solid = Spec { pathless: false, ..simple("stencil solid", "vs_solid", "fs_solid") };
+		let image = Spec { pathless: false, ..simple("stencil image", "vs_image", "fs_image") };
 		let shadow = simple("stencil shadow", "vs_prim", "fs_shadow");
 		let filter = Spec {
 			label: "stencil filter",
@@ -1153,6 +1162,8 @@ impl Raster {
 			text,
 			rect,
 			fill,
+			solid,
+			image,
 			shadow,
 			comp_normal,
 			comp_multiply,
@@ -1170,6 +1181,8 @@ impl Raster {
 			text,
 			rect,
 			fill,
+			solid,
+			image,
 			shadow,
 			comp_normal,
 			comp_multiply,
@@ -1189,6 +1202,8 @@ impl Raster {
 			text,
 			rect,
 			fill,
+			solid,
+			image,
 			shadow,
 			comp_normal,
 			comp_multiply,
@@ -1234,6 +1249,8 @@ impl Raster {
 			Pipe::Text => &self.text,
 			Pipe::Rect => &self.rect,
 			Pipe::Fill => &self.fill,
+			Pipe::Solid => &self.solid,
+			Pipe::Image => &self.image,
 			Pipe::Shadow => &self.shadow,
 			Pipe::Comp(BlendMode::Normal) => &self.comp_normal,
 			Pipe::Comp(BlendMode::Multiply) => &self.comp_multiply,

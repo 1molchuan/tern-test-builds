@@ -17,7 +17,9 @@ const SIZE: [u32; 2] = [2560, 1600];
 pub fn cases() -> Vec<Case> {
 	let msaa = RenderOptions { msaa: 4, ..RenderOptions::default() };
 	vec![
-		Case::scene("gfx_prim.fills", SIZE, |_, _| fills()).scale(2.0),
+		Case::scene("gfx_prim.fills", SIZE, |_, _| fills(Radii::all(8.0))).scale(2.0),
+		Case::scene("gfx_prim.square_fills", SIZE, |_, _| fills(Radii::ZERO)).scale(2.0),
+		Case::scene("gfx_prim.panel_outlines", SIZE, |_, _| panel_outlines()).scale(2.0),
 		Case::scene("gfx_prim.borders", SIZE, |_, _| borders()).scale(2.0),
 		Case::scene("gfx_prim.shadows", SIZE, |_, _| shadows(12.0, false)).scale(2.0),
 		Case::scene("gfx_prim.shadows_inset", SIZE, |_, _| shadows(8.0, true)).scale(2.0),
@@ -60,9 +62,29 @@ fn grid(w: f32, h: f32, layers: u32, mut f: impl FnMut(Rect, u32)) {
 	}
 }
 
-fn fills() -> Scene {
+fn fills(radii: Radii) -> Scene {
 	let mut s = Scene::new();
-	grid(64.0, 40.0, 6, |r, i| s.fill(r, Radii::all(8.0), &Paint::Solid(color(i))));
+	grid(64.0, 40.0, 6, |r, i| s.fill(r, radii, &Paint::Solid(color(i))));
+	s
+}
+
+/// Pane-sized rounded outlines, drawn both as borders and as CSS inset shadows.
+fn panel_outlines() -> Scene {
+	let mut s = Scene::new();
+	grid(600.0, 360.0, 8, |r, i| {
+		let radii = Radii::all(10.0);
+		if i % 2 == 0 {
+			s.ring(r, radii, 1.0, &Paint::Solid(color(i)));
+		} else {
+			s.shadow(r, radii, &Shadow {
+				offset: [0.0; 2],
+				blur:   0.0,
+				spread: 1.0,
+				color:  color(i),
+				inset:  true,
+			});
+		}
+	});
 	s
 }
 

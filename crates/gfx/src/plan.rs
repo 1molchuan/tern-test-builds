@@ -575,43 +575,68 @@ fn clips_pathless(clips: &[ClipEntry], kept: usize) -> bool {
 
 /// A render target being planned (the root or a layer).
 struct Surf {
-	target:      Tex,
-	origin:      [f32; 2],
-	extent:      [u32; 2],
+	target:        Tex,
+	origin:        [f32; 2],
+	extent:        [u32; 2],
 	/// Texels per logical px of the render target.
-	scale:       f32,
+	scale:         f32,
+	/// Exact quads can replace analytic coverage on this pixel grid.
+	single_sample: bool,
 	/// Density at which the producer's glyph keys and bearings were baked.
-	glyph_scale: f32,
-	bounds:      Rect,
-	globals:     u32,
-	clear:       [f64; 4],
+	glyph_scale:   f32,
+	bounds:        Rect,
+	globals:       u32,
+	clear:         [f64; 4],
 	/// Clip stack; each entry is the intersection of the whole chain.
-	clips:       Vec<ClipEntry>,
-	segs:        Vec<Seg>,
+	clips:         Vec<ClipEntry>,
+	segs:          Vec<Seg>,
 	/// Index into `Canvas::items` (the chain depth), `usize::MAX` for
 	/// scratch surfaces that record no items.
-	depth:       usize,
+	depth:         usize,
 	/// Bounds of what the current command drew so far.
-	pending:     Option<Rect>,
+	pending:       Option<Rect>,
 	/// Origin the scene's command hashes are relative to here
 	/// ([`crate::damage::anchor`]; the root's is zero), in this surface's px.
-	anchor:      [f32; 2],
+	anchor:        [f32; 2],
 	/// What moves the scene's local px into this surface's px: minus the
 	/// [`rebase`] of a layer's raster origin, zero elsewhere.
-	offset:      [f32; 2],
+	offset:        [f32; 2],
 	/// A see-through layer's surface (its backdrop work can run up front).
-	through:     bool,
+	through:       bool,
 	/// Backdrop recomputation waiting to be flushed.
-	batch:       Option<BackdropBatch>,
+	batch:         Option<BackdropBatch>,
 	/// The current command left glyphs out for want of atlas room.
-	missing:     bool,
+	missing:       bool,
 	/// Opacity of the layers folded into this surface around the current
 	/// command (`Canvas::plan_folded`), which what it draws takes on: 1
 	/// outside any.
-	alpha:       f32,
+	alpha:         f32,
 }
 
 impl Surf {
+	/// Both ends of each axis fall exactly on the target's device pixel grid.
+	fn pixel_aligned(&self, rect: [f32; 4]) -> bool {
+		(0..2).all(|axis| {
+			let lo = (rect[axis] - self.origin[axis]) * self.scale;
+			let hi = (rect[axis] + rect[axis + 2] - self.origin[axis]) * self.scale;
+			lo.fract() == 0.0 && hi.fract() == 0.0
+		})
+	}
+
+	/// An identity-filter raster can disappear only if its resolved pixels land
+	/// 1:1 and its parent's clip doesn't apply partial coverage to the group.
+	/// Clipping each overlapping child separately would darken that edge.
+	fn can_inline_filtered(&self, rect: Rect, scale: f32) -> bool {
+		let bounds = r4(&rect);
+		if !self.single_sample || self.scale != scale || !self.pixel_aligned(bounds) {
+			return false;
+		}
+		let (kept, _) = kept_clips(&self.clips, &Span::of(&bounds));
+		self.clips[..kept].iter().all(|clip| {
+			clip.pathless && clip.radii == Radii::ZERO && self.pixel_aligned(r4(&clip.rect))
+		})
+	}
+
 	/// Logical rect that can still receive pixels (bounds ∩ clip).
 	fn visible(&self) -> Rect {
 		self
@@ -836,6 +861,10 @@ fn op_touches(op: &Op, t: Tex) -> bool {
 		Op::Compose { target, slots, .. } => *target == t || slots.iter().any(|s| drawn(&s.draws)),
 		Op::Extract { target, src, .. } => *target == t || *src == t,
 	}
+}
+
+fn rect_contains(outer: [f32; 4], inner: [f32; 4]) -> bool {
+	(0..2).all(|a| outer[a] <= inner[a] && outer[a] + outer[a + 2] >= inner[a] + inner[a + 2])
 }
 
 const fn r4(r: &Rect) -> [f32; 4] {
@@ -1116,6 +1145,16 @@ fn on_texels(origin: [f32; 2], shift: [f32; 2], scale: f32, parent: &Surf) -> bo
 		let texel = (origin[axis] + shift[axis] - parent.origin[axis]) * scale;
 		(texel - texel.round()).abs() * PHASES <= 1.0
 	})
+}
+
+/// An identity step at the density of the surface being filtered. It still
+/// establishes a backdrop root even when it needs no filter pass.
+fn identity_filter(filter: &Filter, scale: f32) -> bool {
+	match *filter {
+		Filter::Saturate(v) | Filter::Brightness(v) | Filter::Opacity(v) => v == 1.0,
+		Filter::Blur(s) => s * scale < 0.2,
+		_ => false,
+	}
 }
 
 /// How much a raster seen at `density` texels per parent pixel is halved
@@ -2418,6 +2457,7 @@ impl Canvas {
 			origin,
 			extent,
 			scale,
+			single_sample: sh.pipes.passes().samples == 1,
 			glyph_scale: scale,
 			bounds: Rect::new(origin[0], origin[1], size[0] / scale, size[1] / scale),
 			globals,
@@ -2759,40 +2799,33 @@ impl Canvas {
 		if c.m != translation.to_cols_array() {
 			return false;
 		}
-		let span = |r: [f32; 4], a: usize| (r[a], r[a] + r[a + 2]);
-		let contains = |outer: [f32; 4], inner: [f32; 4]| {
-			(0..2).all(|a| {
-				let (o_lo, o_hi) = span(outer, a);
-				let (i_lo, i_hi) = span(inner, a);
-				o_lo <= i_lo && o_hi >= i_hi
-			})
-		};
-		if !contains(c.quad, c.src) {
+		if !rect_contains(c.quad, c.src) {
 			return false;
 		}
-		if c.shape[2] > 0.0 && (c.sr0 != [0.0; 4] || c.sr1 != [0.0; 4] || !contains(c.shape, c.src)) {
+		if c.shape[2] > 0.0
+			&& (c.sr0 != [0.0; 4] || c.sr1 != [0.0; 4] || !rect_contains(c.shape, c.src))
+		{
 			return false;
 		}
 		let bounds = [c.src[0] + c.m[12], c.src[1] + c.m[13], c.src[2], c.src[3]];
-		for axis in 0..2 {
-			let lo = (bounds[axis] - surf.origin[axis]) * surf.scale;
-			let hi = (bounds[axis] + bounds[axis + 2] - surf.origin[axis]) * surf.scale;
-			if lo.fract() != 0.0 || hi.fract() != 0.0 {
-				return false;
-			}
-		}
-		let mut clip = if c.params[2] < 0.0 {
+		let clip = if c.params[2] < 0.0 {
 			NONE
 		} else {
 			c.params[2] as u32
 		};
+		surf.pixel_aligned(bounds) && self.square_clips_contain(clip, bounds)
+	}
+
+	/// At pixel-aligned edges every covered pixel center lies at least half a
+	/// pixel inside a containing square clip, beyond its coverage ramp.
+	fn square_clips_contain(&self, mut clip: u32, bounds: [f32; 4]) -> bool {
 		while clip != NONE {
 			let at = clip as usize;
 			let record = self.data[at + 3];
 			if record[0] > 0.5
 				|| self.data[at + 1] != [0.0; 4]
 				|| self.data[at + 2] != [0.0; 4]
-				|| !contains(self.data[at], bounds)
+				|| !rect_contains(self.data[at], bounds)
 			{
 				return false;
 			}
@@ -2815,7 +2848,13 @@ impl Canvas {
 			/ surf.scale
 	}
 
-	fn push_prim(&mut self, surf: &mut Surf, mut p: Prim, tex: Tex) {
+	fn push_prim(&mut self, surf: &mut Surf, p: Prim, tex: Tex) {
+		self.push_prim_quads(surf, p, tex, &[]);
+	}
+
+	/// Emits one draw, optionally restricted to disjoint strips of the original
+	/// quad.
+	fn push_prim_quads(&mut self, surf: &mut Surf, mut p: Prim, tex: Tex, quads: &[Rect]) {
 		if surf.alpha < 1.0 {
 			// A folded layer's opacity (`Self::folded` admits only what
 			// scales with these): an image's own, else the solid color.
@@ -2827,15 +2866,38 @@ impl Canvas {
 		}
 		let (kept, _) = kept_clips(&surf.clips, &Span::of(&p.quad));
 		p.clip = clip_index(&surf.clips, kept);
+		let pipe = match p.kind {
+			kind::RRECT if p.paint == NONE && p.p0 == [0.0; 4] => Some(Pipe::Solid),
+			kind::IMAGE if p.p0[1] == 0.0 && p.p0[2] == 0.0 => Some(Pipe::Image),
+			_ => None,
+		};
+		let pipe = if let Some(pipe) = pipe
+			&& surf.single_sample
+			&& p.r0 == [0.0; 4]
+			&& p.r1 == [0.0; 4]
+			&& surf.pixel_aligned(p.rect)
+			&& self.square_clips_contain(p.clip, p.rect)
+		{
+			// No fringe or clip coverage. The rasterizer supplies the exact edge.
+			p.quad = p.rect;
+			pipe
+		} else {
+			match self.prim_pipe(p.kind, clips_pathless(&surf.clips, kept), p.paint) {
+				Pipe::Rect if p.p0 == [0.0; 4] => Pipe::Fill,
+				pipe => pipe,
+			}
+		};
 		let quad = Rect::new(p.quad[0], p.quad[1], p.quad[2], p.quad[3]);
 		surf.touch(quad);
-		let idx = self.prims.len() as u32;
-		let pipe = match self.prim_pipe(p.kind, clips_pathless(&surf.clips, kept), p.paint) {
-			Pipe::Rect if p.p0 == [0.0; 4] => Pipe::Fill,
-			pipe => pipe,
-		};
-		self.prims.push(p);
-		surf.add_draw(pipe, tex, idx..idx + 1, quad);
+		let start = self.prims.len() as u32;
+		if quads.is_empty() {
+			self.prims.push(p);
+		} else {
+			self
+				.prims
+				.extend(quads.iter().map(|r| Prim { quad: r4(r), ..p }));
+		}
+		surf.add_draw(pipe, tex, start..self.prims.len() as u32, quad);
 	}
 
 	fn push_comp(&mut self, surf: &mut Surf, mut comp: Comp, pipe: Pipe, tex: Tex) {
@@ -3154,6 +3216,101 @@ impl Canvas {
 		(base, PremulRgba::default())
 	}
 
+	/// Subtracts a fully covered part of `inner` from `quad`. In either the
+	/// horizontal or the vertical straight band of a rounded rect the shader's
+	/// ellipse branch cannot run: distance there is just distance to the box.
+	/// Keep the wider saving, measured in the part the surface can see.
+	fn outline_strips(
+		quad: Rect,
+		inner: Rect,
+		radii: Radii,
+		visible: Rect,
+		pad: f32,
+		scale: f32,
+	) -> Option<[Rect; 4]> {
+		let view = quad.intersect(&visible);
+		let min_area = (32.0 / scale) * (32.0 / scale);
+		if view.w * view.h < min_area || inner.is_empty() {
+			return None;
+		}
+
+		// Also guard the shader's subtraction of large coordinates (e.g.
+		// a long scrolled layer) when its f32 precision exceeds a pixel.
+		let magnitude = (inner.x.abs() + inner.w)
+			.max(inner.y.abs() + inner.h)
+			.max(quad.x.abs() + quad.w)
+			.max(quad.y.abs() + quad.h);
+		let pad = pad.max(8.0 * f32::EPSILON * magnitude);
+		let (l, r) = (inner.x + pad, inner.right() - pad);
+		let (t, b) = (inner.y + pad, inner.bottom() - pad);
+		let area = |l: f32, t: f32, r: f32, b: f32| {
+			(r.min(view.right()) - l.max(view.x)).max(0.0)
+				* (b.min(view.bottom()) - t.max(view.y)).max(0.0)
+		};
+		let (xl, xr) = (l + radii.tl[0].max(radii.bl[0]), r - radii.tr[0].max(radii.br[0]));
+		let (yt, yb) = (t + radii.tl[1].max(radii.tr[1]), b - radii.bl[1].max(radii.br[1]));
+		let horizontal = area(l, yt, r, yb);
+		let vertical = area(xl, t, xr, b);
+		// An extra three instances should buy at least a 32x32 device-pixel
+		// patch and a material fraction of the visible quad.
+		if horizontal.max(vertical) < min_area.max(view.w * view.h * 0.125) {
+			return None;
+		}
+		let (l, t, r, b) = if horizontal >= vertical {
+			(l, yt, r, yb)
+		} else {
+			(xl, t, xr, b)
+		};
+		let (l, t) = (l.max(quad.x), t.max(quad.y));
+		let (r, b) = (r.min(quad.right()), b.min(quad.bottom()));
+		let strips = [
+			Rect::new(quad.x, quad.y, quad.w, t - quad.y),
+			Rect::new(quad.x, t, l - quad.x, b - t),
+			Rect::new(r, t, quad.right() - r, b - t),
+			Rect::new(quad.x, b, quad.w, quad.bottom() - b),
+		];
+		// Vertex position is origin + size. If a difference can't reconstruct
+		// its endpoint in f32, don't risk a rasterization crack or doubled seam.
+		(strips[0].bottom() == t
+			&& strips[1].right() == l
+			&& strips[1].bottom() == b
+			&& strips[2].right() == quad.right()
+			&& strips[3].bottom() == quad.bottom())
+		.then_some(strips)
+	}
+
+	/// Only the raster quads change; the instances share the full outline's
+	/// shading coordinates, clip, damage bounds, and draw range.
+	fn push_outline(&mut self, surf: &mut Surf, p: Prim, quad: Rect, inner: Rect, radii: Radii) {
+		let pad = self.clip_pad(surf);
+		let visible = surf.visible().outset(pad);
+		let Some(mut strips) = Self::outline_strips(quad, inner, radii, visible, pad, surf.scale)
+		else {
+			return self.push_prim(surf, p, Tex::Dummy);
+		};
+		let mut n = 0;
+		for i in 0..strips.len() {
+			if !strips[i].is_empty() {
+				strips.swap(n, i);
+				n += 1;
+			}
+		}
+		if n == 0 {
+			// A spread/offset shadow's entire quad can fall in the hole.
+			// Keep the command's original damage item even without a draw.
+			surf.touch(quad);
+		} else {
+			self.push_prim_quads(surf, p, Tex::Dummy, &strips[..n]);
+		}
+	}
+
+	fn push_border(&mut self, surf: &mut Surf, p: Prim, quad: Rect, rect: Rect, radii: Radii) {
+		let [t, r, b, l] = p.p0;
+		// Match shade_rrect's inner rect, including subtraction order.
+		let inner = Rect::new(rect.x + l, rect.y + t, rect.w - r - l, rect.h - t - b);
+		self.push_outline(surf, p, quad, inner, radii.inset(p.p0));
+	}
+
 	/// Fill (`widths` zero) or uniform ring.
 	fn rrect(
 		&mut self,
@@ -3172,7 +3329,8 @@ impl Canvas {
 		if paint_idx == NONE && color.0[3] <= 0.0 {
 			return;
 		}
-		let (r0, r1) = radii4(&radii.clamped(&rect));
+		let radii = radii.clamped(&rect);
+		let (r0, r1) = radii4(&radii);
 		let mut p = prim(kind::RRECT);
 		p.quad = r4(&quad);
 		p.rect = r4(&rect);
@@ -3181,7 +3339,12 @@ impl Canvas {
 		p.p0 = widths;
 		p.color = color;
 		p.paint = paint_idx;
-		self.push_prim(surf, p, Tex::Dummy);
+		// Registered paint WGSL receives the entire Prim, including quad.
+		if widths == [0.0; 4] || self.custom_paint(paint_idx).is_some() {
+			self.push_prim(surf, p, Tex::Dummy);
+		} else {
+			self.push_border(surf, p, quad, rect, radii);
+		}
 	}
 
 	fn border(
@@ -3200,7 +3363,8 @@ impl Canvas {
 			return;
 		}
 		let extra = self.push_data(&colors.map(|c| faded(c.clamp().premultiply(), surf.alpha).0));
-		let (r0, r1) = radii4(&radii.clamped(&rect));
+		let radii = radii.clamped(&rect);
+		let (r0, r1) = radii4(&radii);
 		let mut p = prim(kind::RRECT);
 		p.quad = r4(&quad);
 		p.rect = r4(&rect);
@@ -3210,7 +3374,7 @@ impl Canvas {
 		p.p1 = styles.map(|s| s as u8 as f32);
 		p.color = colors[0].clamp().premultiply();
 		p.extra = extra;
-		self.push_prim(surf, p, Tex::Dummy);
+		self.push_border(surf, p, quad, rect, radii);
 	}
 
 	fn shadow(&mut self, scale: f32, surf: &mut Surf, rect: Rect, radii: Radii, s: &Shadow) {
@@ -3233,7 +3397,8 @@ impl Canvas {
 			return;
 		}
 		let shape = Rect { w: shape.w.max(0.0), h: shape.h.max(0.0), ..shape };
-		let (s0, s1) = radii4(&shape_radii.clamped(&shape));
+		let shape_radii = shape_radii.clamped(&shape);
+		let (s0, s1) = radii4(&shape_radii);
 		let (b0, b1) = radii4(&box_radii);
 		let extra = self.push_data(&[b0, b1]);
 		let mut p = prim(kind::SHADOW);
@@ -3245,7 +3410,16 @@ impl Canvas {
 		p.p1 = r4(&rect);
 		p.color = s.color.clamp().premultiply();
 		p.extra = extra;
-		self.push_prim(surf, p, Tex::Dummy);
+		if !s.inset {
+			// The unshifted box masks out the shadow, even with blur.
+			self.push_outline(surf, p, quad, rect, box_radii);
+		} else if sigma == 0.0 {
+			// Here the translated/spread shape cuts the hole. A blurred
+			// inset never quite reaches full coverage (truncated Gaussian).
+			self.push_outline(surf, p, quad, shape, shape_radii);
+		} else {
+			self.push_prim(surf, p, Tex::Dummy);
+		}
 	}
 
 	/// Plans a glyph run whose command hashes to `hash`. A run planned last
@@ -3789,8 +3963,7 @@ impl Canvas {
 		at: usize,
 		most: usize,
 	) -> Option<[f32; 2]> {
-		let plain = layer.filters.is_empty()
-			&& layer.backdrop.is_empty()
+		let plain = layer.backdrop.is_empty()
 			&& layer.mask.is_none()
 			&& layer.blend == BlendMode::Normal
 			&& !self.hashes.backdrop_below[at]
@@ -3982,19 +4155,30 @@ impl Canvas {
 			snap_transform(&to_parent, origin_of(need), scale, parent)
 		};
 		let fold = (scale, opacity);
-		if let Some(shift) = self.folded(cx, sh, parent, layer, &m, fold, at, FOLD_UNITS) {
-			let bounds = &layer.bounds;
+		let unfiltered = layer.filters.iter().all(|f| identity_filter(f, scale));
+		let origin = origin_of(need);
+		let need_src =
+			Rect::new(origin[0], origin[1], need[2] as f32 / scale, need[3] as f32 / scale);
+		// As with no filter, a folded group's colors blend into the parent
+		// without rounding through an intermediate RGBA8 raster.
+		let foldable_filters = layer.filters.is_empty()
+			|| (unfiltered
+				&& parent.can_inline_filtered(need_src.translate(m.w_axis.x, m.w_axis.y), scale));
+		if foldable_filters
+			&& let Some(shift) = self.folded(cx, sh, parent, layer, &m, fold, at, FOLD_UNITS)
+		{
+			// Removing a filtered raster must keep its texel-rounded reach,
+			// including any padding reserved for a subthreshold blur.
+			let bounds = if layer.filters.is_empty() {
+				&layer.bounds
+			} else {
+				&need_src
+			};
 			self.plan_folded(cx, sh, cursor, parent, layer, bounds, shift, opacity, glyph_scale);
 			return;
 		}
-		// Minified far below 1 texel per pixel (a raster scale lagging a zoom,
-		// or clamped): box-filter down so bilinear compositing does not alias.
-		let need_src = Rect::new(
-			origin_of(need)[0],
-			origin_of(need)[1],
-			need[2] as f32 / scale,
-			need[3] as f32 / scale,
-		);
+		// Minified far below 1 texel per pixel: box-filter down so bilinear
+		// compositing does not alias.
 		let factor = minify_factor(scale / (parent.scale * transform_scale(&m, &need_src)));
 		let frame = sh.frame;
 		// A see-through layer's raster depends on its ancestors' content (the
@@ -4044,6 +4228,7 @@ impl Canvas {
 				.is_some_and(|&(was, missed)| missed && was != content);
 		self.layers.insert(at, (content, !hit));
 		if restless
+			&& foldable_filters
 			&& let Some(shift) = self.folded(cx, sh, parent, layer, &m, fold, at, usize::MAX)
 			&& on_texels([need_src.x, need_src.y], shift, scale, parent)
 		{
@@ -4073,7 +4258,7 @@ impl Canvas {
 			let (w, h) = (rect[2] as u32, rect[3] as u32);
 			let origin = origin_of(rect);
 			let rel = shift(rect, [-grid[0], -grid[1]]);
-			let direct = cacheable && layer.filters.is_empty() && factor == 1.0;
+			let direct = cacheable && unfiltered && factor == 1.0;
 			let target = if direct {
 				self.insert_cache(sh, cx.device, key, rel, scale, [fx, fy], factor, [w, h]);
 				Tex::Cache(key)
@@ -4133,19 +4318,23 @@ impl Canvas {
 				self.hold -= 1;
 			}
 			let mut ops = Vec::new();
-			let space = DispSpace::identity(layer.bounds, origin);
-			let filtered = self.apply_filters(
-				cx.device,
-				sh,
-				scale,
-				target,
-				[w, h],
-				&layer.filters,
-				false,
-				&space,
-				&mut ops,
-				true,
-			);
+			let filtered = if unfiltered {
+				target
+			} else {
+				let space = DispSpace::identity(layer.bounds, origin);
+				self.apply_filters(
+					cx.device,
+					sh,
+					scale,
+					target,
+					[w, h],
+					&layer.filters,
+					false,
+					&space,
+					&mut ops,
+					true,
+				)
+			};
 			if filtered != target {
 				self.release(target);
 			}
@@ -5230,12 +5419,7 @@ impl Canvas {
 		let mut cur = input;
 		for f in filters {
 			// Identity steps cost a pass and change nothing.
-			let noop = match *f {
-				Filter::Saturate(v) | Filter::Brightness(v) | Filter::Opacity(v) => v == 1.0,
-				Filter::Blur(s) => s * scale < 0.2,
-				_ => false,
-			};
-			if noop {
+			if identity_filter(f, scale) {
 				continue;
 			}
 			let next = match *f {
@@ -5967,10 +6151,14 @@ mod tests {
 	/// How many passes `scene` plans into targets other than the frame's,
 	/// and the instances it draws.
 	fn planned(scene: &Scene) -> (usize, Vec<Prim>) {
+		planned_at_scale(scene, 1.0)
+	}
+
+	fn planned_at_scale(scene: &Scene, scale: f32) -> (usize, Vec<Prim>) {
 		let gpu = Gpu::new().unwrap();
 		let mut renderer = Renderer::new(&gpu);
 		let mut glyphs = NoGlyphs;
-		renderer.plan_frame(&gpu, scene, &mut glyphs, 64, 64, 1.0, Rgba::TRANSPARENT, None);
+		renderer.plan_frame(&gpu, scene, &mut glyphs, 64, 64, scale, Rgba::TRANSPARENT, None);
 		let rasters = renderer
 			.root
 			.ops
@@ -5978,6 +6166,33 @@ mod tests {
 			.filter(|op| matches!(op, Op::Pass { target, .. } if *target != Tex::Frame))
 			.count();
 		(rasters, renderer.root.prims.clone())
+	}
+
+	#[test]
+	fn identity_filter_layers_fold_at_their_raster_density() {
+		let rasters = |filters: Vec<Filter>, scale| {
+			let mut scene = Scene::new();
+			let rect = Rect::new(2.0, 2.0, 10.0, 10.0);
+			scene.push_layer(Layer { filters, ..Layer::new(rect) });
+			scene.fill(rect, Radii::ZERO, &Paint::Solid(Rgba::new(1.0, 1.0, 1.0, 1.0)));
+			scene.pop_layer();
+			planned_at_scale(&scene, scale).0
+		};
+		assert_eq!(
+			rasters(
+				vec![
+					Filter::Opacity(1.0),
+					Filter::Saturate(1.0),
+					Filter::Brightness(1.0),
+					Filter::Blur(0.0),
+					Filter::Blur(0.1),
+				],
+				1.0
+			),
+			0
+		);
+		assert!(rasters(vec![Filter::Blur(0.1)], 2.0) > 0);
+		assert!(rasters(vec![Filter::Brightness(1.0), Filter::Opacity(0.99)], 1.0) > 0);
 	}
 
 	#[test]

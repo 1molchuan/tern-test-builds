@@ -443,6 +443,66 @@ fn outer_shadow_darkens_outside_but_not_inside_the_box() {
 }
 
 #[test]
+fn outline_strips_match_full_quads_at_edges_and_seams() {
+	use stencil_gfx::LineStyle;
+
+	let (w, h, scale) = (224, 160, 2.0);
+	let draw = |s: &mut Scene| {
+		let rect = Rect::new(9.25, 10.5, 84.5, 54.75);
+		let radii = Radii { tl: [18.0, 8.0], tr: [5.0, 12.0], br: [16.0, 6.0], bl: [2.0, 15.0] };
+		let shadow = Shadow {
+			offset: [5.5, -3.25],
+			blur:   6.0,
+			spread: 1.5,
+			color:  Rgba::BLACK.with_alpha(0.65),
+			inset:  false,
+		};
+		s.shadow(rect, radii, &shadow);
+		s.shadow(rect, radii, &Shadow { blur: 0.0, spread: 4.0, inset: true, ..shadow });
+		s.border(rect, radii, [1.5, 3.0, 0.75, 5.0], [RED.with_alpha(0.6); 4], [
+			LineStyle::Solid,
+			LineStyle::Dashed,
+			LineStyle::Solid,
+			LineStyle::Dotted,
+		]);
+		s.ring(rect.outset(-7.0), Radii::all(9.0), 1.25, &Paint::Solid(RED.with_alpha(0.5)));
+	};
+	let scene = |tiled| {
+		let mut s = Scene::new();
+		s.push_clip(Rect::new(-1.5, -3.25, 115.0, 85.0), Radii::all(40.0));
+		if tiled {
+			// Only 16x16 device pixels visible per draw, so the planner
+			// keeps one full quad. Compare away from these extra clip edges.
+			for y in (0..h).step_by(16) {
+				for x in (0..w).step_by(16) {
+					s.push_clip(Rect::new(x as f32 / scale, y as f32 / scale, 8.0, 8.0), Radii::ZERO);
+					draw(&mut s);
+					s.pop_clip();
+				}
+			}
+		} else {
+			draw(&mut s);
+		}
+		s.pop_clip();
+		s
+	};
+	let gpu = Gpu::new().expect("GPU device");
+	let (outline, reference) = (scene(false), scene(true));
+	for msaa in [1, 4] {
+		let mut renderer = renderer_with(&gpu, true, msaa);
+		let mut render = |s| renderer.render_to_image(&gpu, s, &mut Blocks, w, h, scale, Rgba::WHITE);
+		let (actual, expected) = (render(&outline), render(&reference));
+		for y in (0..h).step_by(16) {
+			for x in (0..w).step_by(16) {
+				let patch = Rect::new(x as f32 + 2.0, y as f32 + 2.0, 12.0, 12.0);
+				let diff = max_diff_in(&actual, &expected, patch);
+				assert!(diff <= 1, "{msaa}x MSAA, tile ({x},{y}): max channel difference {diff}");
+			}
+		}
+	}
+}
+
+#[test]
 fn inset_hairline_shadow_draws_one_pixel_inside() {
 	let mut scene = Scene::new();
 	let shadow = Shadow { offset: [0.0, 0.0], blur: 0.0, spread: 1.0, color: RED, inset: true };
@@ -451,6 +511,24 @@ fn inset_hairline_shadow_draws_one_pixel_inside() {
 	assert_eq!(img.pixel(4, 10), Rgba8([255, 0, 0, 255]));
 	assert_eq!(img.pixel(5, 10), Rgba8([255, 255, 255, 255]));
 	assert_eq!(img.pixel(3, 10), Rgba8([255, 255, 255, 255]));
+}
+
+#[test]
+fn neutral_filters_keep_group_coverage_under_a_fractional_clip() {
+	let rect = Rect::new(0.0, 0.0, 32.0, 24.0);
+	let mut scene = Scene::new();
+	scene.push_clip(Rect::new(4.25, 0.0, 20.0, 24.0), Radii::ZERO);
+	scene.push_layer(Layer { filters: vec![Filter::Opacity(1.0)], ..Layer::new(rect) });
+	for color in [Rgba::WHITE, RED] {
+		scene.fill(rect, Radii::ZERO, &Paint::Solid(color));
+	}
+	scene.pop_layer();
+	scene.pop_clip();
+	let image = render(&scene, 32, 24, Rgba::BLACK);
+	// White underneath red may not leak through the group's fractional edge.
+	let Rgba8([r, g, b, _]) = image.pixel(4, 10);
+	assert!(r > 0 && r < 255);
+	assert_eq!((g, b), (0, 0));
 }
 
 #[test]
@@ -1658,6 +1736,32 @@ fn nearest_sampling_magnifies_texels_into_exact_blocks() {
 		Rgba::BLACK,
 	);
 	assert_eq!(again, img);
+}
+
+#[test]
+fn aligned_quads_match_analytic_coverage_at_fractional_device_scale() {
+	let gpu = Gpu::new().expect("GPU device");
+	let mut renderer = Renderer::new(&gpu);
+	let id = quad_image(&gpu, &mut renderer);
+	let rect = Rect::new(-4.0, 8.0, 40.0, 32.0);
+	let surround = PathBuilder::from_rect(rect.outset(4.0)).unwrap();
+	let mut draw = |path_clip| {
+		let mut scene = Scene::new();
+		// The surrounding path covers every pixel of both draws, but needs
+		// the general shader. The coincident square clip alone does not.
+		if path_clip {
+			scene.push_path_clip(&surround, FillRule::NonZero, glam::Affine2::IDENTITY);
+		}
+		scene.push_clip(rect, Radii::ZERO);
+		scene.fill(rect, Radii::ZERO, &Paint::Solid(RED.with_alpha(0.4)));
+		scene.image(rect, Radii::ZERO, id, 0.7, Sampling::Linear);
+		scene.pop_clip();
+		if path_clip {
+			scene.pop_clip();
+		}
+		renderer.render_to_image(&gpu, &scene, &mut Blocks, 64, 64, 1.25, Rgba::BLACK)
+	};
+	assert_eq!(draw(false), draw(true));
 }
 
 /// Size of the images the update tests rewrite.
