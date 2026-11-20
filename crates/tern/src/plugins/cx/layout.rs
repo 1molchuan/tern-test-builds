@@ -235,16 +235,7 @@ pub(super) fn launch(spec: Option<&Table>) -> mlua::Result<Launch> {
 /// Moves pane `pane`'s nearest divider toward `side` by about `cells` of
 /// its cells (negative: the other way); false when no split runs that way.
 fn resize(app: &mut Tern, pane: u64, side: Dir, cells: f64) -> bool {
-	let side = if cells < 0.0 {
-		match side {
-			Dir::Left => Dir::Right,
-			Dir::Right => Dir::Left,
-			Dir::Up => Dir::Down,
-			Dir::Down => Dir::Up,
-		}
-	} else {
-		side
-	};
+	let side = if cells < 0.0 { side.opposite() } else { side };
 	let s = &app.session;
 	let Some(tab) = s.tabs.iter().find(|t| t.root.contains(pane)) else {
 		return false;

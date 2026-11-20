@@ -1372,6 +1372,13 @@ pub struct Settings {
 	/// across sessions). Tabs along the top keep the current session's
 	/// numbers: [`Session::numbered_tabs`](crate::session::Session).
 	pub global_tab_numbers:      bool,
+	/// The focus keys go on to the next tab: moving focus further towards
+	/// the window's edge from a block along it selects the previous or next
+	/// tab and focuses its block along the edge it comes in from (Settings ›
+	/// General › Move focus past the edge to the next tab). ← and → move
+	/// between tabs along the top, ↑ and ↓ between side tabs
+	/// (`view::commands::focus_dir`).
+	pub focus_crosses_tabs:      bool,
 	/// Icons worn in place of programs' own on tabs, the palette's pane rows
 	/// and parked cards (Settings › Appearance › Program icons), by the
 	/// program's key (`codex`, `vim`: its icons' `data-program`) or its
@@ -1927,6 +1934,7 @@ impl Default for Settings {
 			tabs_autohide: false,
 			wheel_tabs: false,
 			global_tab_numbers: false,
+			focus_crosses_tabs: false,
 			program_icons: BTreeMap::new(),
 			system_title_bar: false,
 			system_traffic_lights: true,

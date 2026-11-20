@@ -15,6 +15,8 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- Moving focus towards the window's edge from a block already along it can select the previous or next tab (Settings › General › Move focus past the edge to the next tab)
+
 #### Browser blocks
 
 - **Instant pages**: a page you've opened before shows at once while it loads, and one you closed in the last 3 minutes comes back without reloading

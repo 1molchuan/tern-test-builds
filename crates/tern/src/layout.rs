@@ -53,7 +53,7 @@ pub enum Dir {
 
 impl Dir {
 	/// The axis a move in this direction crosses.
-	const fn axis(self) -> Axis {
+	pub const fn axis(self) -> Axis {
 		match self {
 			Self::Left | Self::Right => Axis::Row,
 			Self::Up | Self::Down => Axis::Column,
@@ -61,8 +61,18 @@ impl Dir {
 	}
 
 	/// Whether it points towards the end of its axis (right, down).
-	const fn forward(self) -> bool {
+	pub const fn forward(self) -> bool {
 		matches!(self, Self::Right | Self::Down)
+	}
+
+	/// The direction pointing the other way.
+	pub const fn opposite(self) -> Self {
+		match self {
+			Self::Left => Self::Right,
+			Self::Right => Self::Left,
+			Self::Up => Self::Down,
+			Self::Down => Self::Up,
+		}
 	}
 }
 

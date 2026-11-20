@@ -130,6 +130,15 @@ pub fn general(app: &mut Tern) {
 	);
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	start_folder(app, sec);
+	switch(
+		app,
+		sec,
+		"Move focus past the edge to the next tab",
+		"Moving focus further towards the window's edge from a block along it selects the previous \
+		 or next tab: ← and → with tabs along the top, ↑ and ↓ with side tabs.",
+		|s| s.focus_crosses_tabs,
+		|s, v| s.focus_crosses_tabs = v,
+	);
 
 	let sec = section(app, "Selection");
 	switch(

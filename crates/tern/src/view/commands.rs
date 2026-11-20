@@ -2869,13 +2869,23 @@ pub fn select_all(app: &mut Tern) -> bool {
 	true
 }
 
-/// Moves focus to the pane in direction `dir`. The Files pane, left of the
-/// stage, is the left edge's neighbor: ← from a block along that edge goes
-/// into it while it shows, → from it goes back to the block along that
-/// edge focused last; up and down stay in it.
+/// Moves focus to the pane in direction `dir`.
+///
+/// The Files pane, left of the stage, is the left edge's neighbor: ← from
+/// a block along that edge goes into it while it shows, → from it goes back
+/// to the block along that edge focused last. With nothing further that
+/// way, a move along the tab list (←/→ under tabs along the top, ↑/↓ beside
+/// side tabs) selects the previous or next tab while
+/// [`settings::Settings::focus_crosses_tabs`] is on
+/// ([`Session::cross_tab`](crate::session::Session::cross_tab)).
 pub fn focus_dir(app: &mut Tern, dir: Dir) {
 	if super::files::has_focus(app) {
-		if dir == Dir::Right && app.session.focus_edge(Dir::Left) {
+		let moved = if dir == Dir::Right {
+			app.session.focus_edge(Dir::Left)
+		} else {
+			crosses_tabs(app, dir) && app.session.cross_tab(dir)
+		};
+		if moved {
 			app.ui.blur();
 			app.render();
 			super::stage::focus_grid(app);
@@ -2886,7 +2896,21 @@ pub fn focus_dir(app: &mut Tern, dir: Dir) {
 		app.render();
 	} else if dir == Dir::Left && super::files::shows(app) {
 		super::files::enter(app);
+	} else if crosses_tabs(app, dir) && app.session.cross_tab(dir) {
+		app.render();
 	}
+}
+
+/// Whether a focus move in direction `dir` that finds nothing goes on to
+/// the next tab: [`settings::Settings::focus_crosses_tabs`] is on and `dir`
+/// runs along the tab list.
+fn crosses_tabs(app: &Tern, dir: Dir) -> bool {
+	let along = if vtabs::vertical(app) {
+		Axis::Column
+	} else {
+		Axis::Row
+	};
+	app.session.settings.focus_crosses_tabs && dir.axis() == along
 }
 
 /// Moves the focused pane's nearest divider in direction `dir`.

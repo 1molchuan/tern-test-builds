@@ -3087,6 +3087,21 @@ impl Session {
 		next.inspect(|&id| self.focus(id)).is_some()
 	}
 
+	/// Selects the current space's tab before the active one (`dir` left or
+	/// up) or after it (right or down), wrapping, and focuses its block along
+	/// the edge focus comes in from ([`Self::focus_edge`]): the focus keys
+	/// going on past a tab's edge ([`Settings::focus_crosses_tabs`]). False
+	/// when the space has no other tab.
+	pub fn cross_tab(&mut self, dir: Dir) -> bool {
+		let step = if dir.forward() { 1 } else { -1 };
+		let Some(index) = self.cycled_tab(step).filter(|&i| i != self.active) else {
+			return false;
+		};
+		self.select_tab(index);
+		self.focus_edge(dir.opposite());
+		true
+	}
+
 	/// How recently pane `id` had focus: higher is more recent, 0 when it
 	/// never had it.
 	pub fn focus_recency(&self, id: u64) -> usize {
@@ -5396,6 +5411,27 @@ pub(crate) mod tests {
 		assert!(s.focus_dir(Dir::Left));
 		assert!(s.focus_dir(Dir::Right));
 		assert_eq!(s.focus_id(), Some(top));
+	}
+
+	#[test]
+	fn crossing_tabs_lands_on_the_block_along_the_edge_it_enters() {
+		let mut s = session();
+		assert!(!s.cross_tab(Dir::Right), "a lone tab has nowhere to go");
+		let left = s.focus_id().expect("a pane");
+		s.split(Axis::Row);
+		let right = s.focus_id().expect("a pane");
+		s.new_tab();
+		let first = s.focus_id().expect("a pane");
+		s.split(Axis::Row);
+		s.split(Axis::Column);
+		s.select_tab(0);
+		s.focus(left);
+		assert!(s.cross_tab(Dir::Right));
+		assert_eq!(s.focus_id(), Some(first), "the next tab's block along its left edge");
+		assert!(s.cross_tab(Dir::Left));
+		assert_eq!(s.focus_id(), Some(right), "the edge it comes in from, not the tab's focus");
+		assert!(s.cross_tab(Dir::Left), "wraps past the first tab");
+		assert_eq!(s.active, 1);
 	}
 
 	#[test]
