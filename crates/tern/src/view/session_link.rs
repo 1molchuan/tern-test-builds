@@ -12,9 +12,11 @@
 //! moved since: in this window, else (a session on this machine) in the one
 //! the daemon says holds it, which a worker asks it to show
 //! ([`Show::Pane`]). Once no pane runs the session any more, it resumes in
-//! a new tab (`omp --resume`) in a session on its host. A link that names no
-//! session file (an omp that never reported one) finds the pane it ran in
-//! while that still shows an omp chat.
+//! a new tab (`omp --resume`) in a session on its host, once the user
+//! agrees: any page or document can offer the link
+//! ([`super::ask::resume_session`]). A link that names no session file (an
+//! omp that never reported one) finds the pane it ran in while that still
+//! shows an omp chat.
 
 use std::path::Path;
 
@@ -368,9 +370,10 @@ pub fn poll(app: &mut Tern) {
 	}
 }
 
-/// Resumes omp session file `session` in a new tab of a session on host
-/// `host` (the current one when it is that host's), Tern brought forward;
-/// a toast says why when there is nothing to resume.
+/// Asks whether to resume omp session file `session` in a new tab on host
+/// `host` ([`super::ask::resume_session`]), whose Resume
+/// [`resume_confirmed`] it; a toast says why when there is nothing to
+/// resume.
 fn resume(app: &mut Tern, host: HostId, session: Option<&str>) {
 	let Some(file) = session else {
 		stencil_kit::toast_level(
@@ -381,32 +384,83 @@ fn resume(app: &mut Tern, host: HostId, session: Option<&str>) {
 		);
 		return;
 	};
-	if host == LOCAL && !Path::new(file).is_file() {
-		stencil_kit::toast_level(
-			&mut app.ui,
-			ToastLevel::Error,
-			"The session is gone",
-			&format!("{file} is no longer on {}.", hosts::THIS_MACHINE),
-		);
-		return;
+	if resumable(app, host, file).is_some() {
+		let on = host_label(app, host);
+		super::ask::resume_session(app, host, file.to_owned(), &on);
 	}
-	if hosts::host_of(app.session.space) != host {
-		let Some(space) = app.session.host_spaces(host).first().map(|s| s.id) else {
-			stencil_kit::toast_level(
-				&mut app.ui,
-				ToastLevel::Error,
-				"Couldn't resume the session",
-				"Its host has no session open in this window.",
-			);
-			return;
-		};
+}
+
+/// Resumes omp session file `file` in a new tab of a session on host
+/// `host`, the user having agreed to the link's question.
+///
+/// The session is the current one when it is that host's; Tern is brought
+/// forward. A toast says why when it no longer can.
+pub fn resume_confirmed(app: &mut Tern, host: HostId, file: &str) {
+	let Some((space, line)) = resumable(app, host, file) else {
+		return;
+	};
+	if let Some(space) = space {
 		app.session.switch_space(space);
 	}
-	let line = crate::cloud::resume_line(&app.session.settings.shell, file);
 	app.session
 		.new_tab_with(Launch { command: Some(line), ..Launch::default() });
 	stencil_kit::toast(&mut app.ui, "Resumed the session", "Its block had closed.");
 	super::notices::bring_forward(app, None);
+}
+
+/// How omp session file `file` resumes on host `host`: the session to
+/// switch to first (`None`: the current one) and the line its shell is
+/// typed. `None`, a toast saying why, when the file is gone, the host has
+/// no session open in this window or Tern can't quote for its shell.
+fn resumable(app: &mut Tern, host: HostId, file: &str) -> Option<(Option<u64>, String)> {
+	let on = host_label(app, host);
+	let fail = |app: &mut Tern, title: &str, why: &str| {
+		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, title, why);
+	};
+	if host == LOCAL && !Path::new(file).is_file() {
+		fail(app, "The session is gone", &format!("{file} is no longer on {on}."));
+		return None;
+	}
+	let space = if hosts::host_of(app.session.space) == host {
+		None
+	} else {
+		let Some(space) = app.session.host_spaces(host).first().map(|s| s.id) else {
+			let why = "Its host has no session open in this window.";
+			fail(app, "Couldn't resume the session", why);
+			return None;
+		};
+		Some(space)
+	};
+	let shell = shell_on(app, host);
+	let Some(line) = crate::cloud::resume_line(shell.as_deref(), file) else {
+		let why = format!("Tern doesn't know how {on}'s shell quotes {file}. Resume it there.");
+		fail(app, "Couldn't resume the session", &why);
+		return None;
+	};
+	Some((space, line))
+}
+
+/// The login shell a new block on host `host` runs, as its setting names
+/// it: this window's for this machine (empty: the baked one), a remote
+/// host's as its daemon said. `None`, a shell Tern doesn't know, while a
+/// remote host's is unknown, which its own default (an empty setting) is
+/// too.
+fn shell_on(app: &Tern, host: HostId) -> Option<String> {
+	if host == LOCAL {
+		return Some(app.session.settings.shell.clone());
+	}
+	let prefs = app.session.host(host)?.prefs.as_ref()?;
+	let shell = &prefs.settings.as_ref()?.shell;
+	(!shell.is_empty()).then(|| shell.clone())
+}
+
+/// How prose names host `host` mid-sentence: [`hosts::THIS_MACHINE`] or its
+/// name.
+fn host_label(app: &Tern, host: HostId) -> String {
+	match app.session.host(host) {
+		Some(h) if host != LOCAL => h.name.clone(),
+		_ => hosts::THIS_MACHINE.to_owned(),
+	}
 }
 
 #[cfg(test)]

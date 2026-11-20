@@ -157,6 +157,8 @@ struct Found {
 	left:    Option<NodeId>,
 	/// The countdown's next tick.
 	timer:   Option<stencil_ui::TimerId>,
+	/// The system opened it (no camera ran): Cancel closes the sheet.
+	linked:  bool,
 }
 
 /// What the sheet shows.
@@ -492,17 +494,39 @@ fn mounted(app: &mut Tern) -> Nodes {
 
 /// Opens the phone's "Pair a computer" sheet and starts the camera.
 fn open_phone(app: &mut Tern) {
+	if mount_phone(app) {
+		start(app);
+	}
+}
+
+/// Opens the phone's "Pair a computer" sheet; `false` when it was open
+/// already or did not open (off the phone shell).
+fn mount_phone(app: &mut Tern) -> bool {
 	if app.scan.phone.is_some() {
-		return;
+		return false;
 	}
 	let spec = Spec::new("Pair a computer")
 		.large_only()
 		.class("tn-pp")
 		.on_close(closed_phone);
 	phone_sheet::open(app, spec, build_phone);
-	if app.scan.phone.is_some() {
-		app.scan.open = true;
-		start(app);
+	if app.scan.phone.is_none() {
+		return false;
+	}
+	app.scan.open = true;
+	true
+}
+
+/// Asks on the phone whether to pair with the host pairing link `url` names.
+///
+/// The system opened the link (the camera app read it, a page linked to
+/// it): the sheet shows its confirm card, no camera running. Pair pairs
+/// ([`super::pair::confirmed`]); Cancel closes the sheet. Phone shell only.
+pub fn confirm(app: &mut Tern, url: String) {
+	mount_phone(app);
+	found(app, url);
+	if let Some(f) = app.scan.found.as_mut() {
+		f.linked = true;
 	}
 }
 
@@ -656,7 +680,7 @@ fn found(app: &mut Tern, url: String) {
 		.left
 	});
 	ui.remove_attr(p.pair, "disabled");
-	app.scan.found = Some(Found { url, expires, card: r.root, left, timer: None });
+	app.scan.found = Some(Found { url, expires, card: r.root, left, timer: None, linked: false });
 	countdown(app);
 	sync_phone(app);
 }
@@ -721,7 +745,8 @@ fn countdown(app: &mut Tern) {
 	}
 }
 
-/// Cancel: the waiting code goes and the camera looks again.
+/// Cancel: the waiting code goes and the camera looks again, or for a code
+/// the system opened the sheet closes.
 fn cancel(app: &mut Tern) {
 	let Some(f) = app.scan.found.take() else {
 		return;
@@ -730,7 +755,11 @@ fn cancel(app: &mut Tern) {
 		app.ui.cancel_timer(timer);
 	}
 	app.ui.remove(f.card);
-	start(app);
+	if f.linked {
+		phone_sheet::close(app);
+	} else {
+		start(app);
+	}
 }
 
 /// Pair: the sheet closes and the phone pairs with the waiting code's host.
@@ -740,7 +769,7 @@ fn pair(app: &mut Tern) {
 	};
 	touch::haptic(app, Haptic::Success);
 	phone_sheet::close(app);
-	super::pair::open_url(app, &url);
+	super::pair::confirmed(app, &url);
 }
 
 /// Add a host by address: the Add host flow instead.

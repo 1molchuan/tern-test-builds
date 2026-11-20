@@ -11,8 +11,10 @@
 //! restarting a tab's programs under new resource limits ([`limit`]),
 //! releasing a cloud machine or stopping a send to cloud ([`super::cloud`]),
 //! a discovery's sign-ins and machine ([`discover_sign_ins`],
-//! [`discard_discovery`]), and erasing browser blocks' website data
-//! ([`clear_web_data`], [`delete_profile`]).
+//! [`discard_discovery`]), erasing browser blocks' website data
+//! ([`clear_web_data`], [`delete_profile`]), and what a `tern://` link from
+//! outside Tern asks for: resuming an omp session ([`resume_session`]) and
+//! pairing with a host ([`pair`]).
 //! Each message box's answer runs `answer` with what it asked.
 //!
 //! [`Settings::clipboard_write`]: crate::settings::Settings::clipboard_write
@@ -142,6 +144,19 @@ enum Ask {
 		/// The machine's sandbox.
 		sandbox: String,
 	},
+	/// A `tern://omp` link resumes omp session file `file` in a new tab on
+	/// host `host`: button 0 does.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	Resume {
+		/// The host.
+		host: HostId,
+		/// The session file.
+		file: String,
+	},
+	/// A `tern://pair` link pairs with the host it names: button 0 pins its
+	/// key, saves the host and connects.
+	#[cfg(not(target_arch = "wasm32"))]
+	Pair(crate::daemon::remote::pair::Link),
 }
 
 /// Asks about the clipboard writes programs made under Ask
@@ -572,6 +587,62 @@ pub fn delete_profile(app: &mut Tern, name: &str) {
 	ask(app, question, Ask::DeleteProfile(name.to_owned()));
 }
 
+/// Asks whether to resume omp session file `file` in a new tab on host
+/// `host` (named `on`), which a `tern://omp` link from outside Tern asks
+/// for ([`super::session_link`]): Resume or Cancel, Cancel the default.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+pub fn resume_session(app: &mut Tern, host: HostId, file: String, on: &str) {
+	let question = MessageBox {
+		kind:     MessageKind::Warning,
+		title:    Some(String::from("Resume omp session?")),
+		message:  format!("Resume this omp session in a new tab on {on}?"),
+		detail:   Some(format!(
+			"{}\n\nA link opened outside Tern asks to run omp --resume with this file. Resume only a \
+			 session you expect.",
+			paste::replace_controls(&file)
+		)),
+		buttons:  vec![String::from("Resume"), String::from("Cancel")],
+		default:  1,
+		cancel:   Some(1),
+		checkbox: None,
+	};
+	ask(app, question, Ask::Resume { host, file });
+}
+
+/// Asks whether to pair with the host pairing link `link` names: Pair or
+/// Cancel, Cancel the default.
+///
+/// The link reached Tern from outside it (the system opened it, the desktop
+/// scanner read it); the question shows its name, address and host key.
+/// Pairing trusts the key, saves the host and connects with this device's
+/// keys ([`super::pair::pair`]).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn pair(app: &mut Tern, link: crate::daemon::remote::pair::Link) {
+	let name = paste::replace_controls(&link.name);
+	let mut facts = vec![format!("Address: {}", link.spec())];
+	if !link.addrs.is_empty() {
+		let addrs: Vec<String> = link.addrs.iter().map(ToString::to_string).collect();
+		facts.push(format!("Network: {}", addrs.join(", ")));
+	}
+	facts.push(format!("Host key: {}", link.fingerprint));
+	let question = MessageBox {
+		kind:     MessageKind::Warning,
+		title:    Some(String::from("Pair with computer?")),
+		message:  format!("Pair with “{name}”?"),
+		detail:   Some(format!(
+			"{}\n\nTern trusts this host key for {name}, saves the host and connects as {} with your \
+			 keys. Pair only with a computer showing you this code now.",
+			facts.join("\n"),
+			paste::replace_controls(&link.user)
+		)),
+		buttons:  vec![String::from("Pair"), String::from("Cancel")],
+		default:  1,
+		cancel:   Some(1),
+		checkbox: None,
+	};
+	ask(app, question, Ask::Pair(link));
+}
+
 /// Shows `question`, whose answer runs [`answer`] with `ask`.
 fn ask(app: &mut Tern, question: MessageBox, ask: Ask) {
 	app.system
@@ -584,15 +655,29 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 		app.asks.copying.retain(|p| *p != pane);
 	}
 	// Nobody saw the question (Linux without a dialog tool): a paste held
-	// back for it would vanish without a word.
-	if matches!(result, DialogResult::Unshown) && matches!(ask, Ask::Paste { .. }) {
-		stencil_kit::toast_level(
-			&mut app.ui,
-			stencil_kit::ToastLevel::Error,
-			"Couldn't ask before pasting",
-			"Install zenity or kdialog, or turn off Settings › Terminal › Confirm risky pastes.",
-		);
-		return;
+	// back for it, or a link's request, would vanish without a word.
+	if matches!(result, DialogResult::Unshown) {
+		let unasked = match ask {
+			Ask::Paste { .. } => Some((
+				"Couldn't ask before pasting",
+				"Install zenity or kdialog, or turn off Settings › Terminal › Confirm risky pastes.",
+			)),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			Ask::Resume { .. } => Some((
+				"Couldn't ask before resuming the session",
+				"Install zenity or kdialog so Tern can ask before it acts on a link.",
+			)),
+			#[cfg(not(target_arch = "wasm32"))]
+			Ask::Pair(_) => Some((
+				"Couldn't ask before pairing",
+				"Install zenity or kdialog so Tern can ask before it acts on a link.",
+			)),
+			_ => None,
+		};
+		if let Some((title, detail)) = unasked {
+			stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, title, detail);
+			return;
+		}
 	}
 	let DialogResult::Message { button, .. } = *result else {
 		return;
@@ -637,6 +722,12 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 		Ask::DiscoverSignIns { root, fix } if button == 0 => {
 			super::cloud::start_discovery(app, root, fix);
 		},
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		Ask::Resume { host, file } if button == 0 => {
+			super::session_link::resume_confirmed(app, host, &file);
+		},
+		#[cfg(not(target_arch = "wasm32"))]
+		Ask::Pair(link) if button == 0 => super::pair::pair(app, &link),
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		Ask::DiscardDiscovery { sandbox } => {
 			if button == 0 {
