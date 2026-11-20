@@ -16,8 +16,11 @@ name: Tern
 # every binary embeds its JS glue and the wasm's SRI hash (TERN_WEB_PKG,
 # package-tern.sh), and the wasm is published beside the packages as the
 # build's `web` file, which build.stencil.so serves to `tern web serve`'s
-# pages. Every job but `testflight` runs on Linux: macOS, Windows and
-# Android builds are cross-compiled, signed, notarized and packaged there.
+# pages. Nothing is published, to build.stencil.so or TestFlight, unless the
+# commit passes the CI gate (.github/workflows/ci.yml: formatting, clippy and
+# tests), which the `ci` job runs beside the builds. Every build job but
+# `testflight` runs on Linux: macOS, Windows and Android builds are
+# cross-compiled, signed, notarized and packaged there.
 # x86_64 Linux jobs run on vmon runners (`vmon-small`: the base `ci` image;
 # `vmon-large/from=stencil-ci`: tools/ci/vmon/stencil_ci_template.py, which
 # bakes the toolchains, SDKs, Docker images and a pre-built checkout at the
@@ -68,6 +71,13 @@ jobs:
                  echo "publish=false" >>"$GITHUB_OUTPUT"
               fi
               echo "version=$version" >>"$GITHUB_OUTPUT"
+   # The gate of every push to main, for this commit: `publish` and
+   # `testflight` wait for it; the builds run beside it, so a passing release
+   # costs no extra time.
+   ci:
+      name: CI
+      uses: ./.github/workflows/ci.yml
+
 
    # The web client in release mode, as `just tern-web` builds it; only the
    # wasm-bindgen glue and the wasm leave the job.
@@ -376,7 +386,7 @@ jobs:
    publish:
       name: Publish to build.stencil.so
       if: needs.version.outputs.publish == 'true'
-      needs: [version, build]
+      needs: [version, build, ci]
       runs-on: vmon-small
       permissions:
          contents: read
@@ -430,10 +440,11 @@ jobs:
    # App Store; a release tag also uploads it to App Store Connect, which
    # hands it to TestFlight's testers once processed. The build number is the
    # run's, new to App Store Connect every run. Its artifacts are named apart
-   # from tern-*, which the publish job uploads to build.stencil.so.
+   # from tern-*, which the publish job uploads to build.stencil.so. It waits
+   # for the CI gate, as `publish` does: a release tag uploads.
    testflight:
       name: Build for TestFlight
-      needs: version
+      needs: [version, ci]
       runs-on: blacksmith-12vcpu-macos-26
       steps:
          - uses: useblacksmith/checkout@v1
