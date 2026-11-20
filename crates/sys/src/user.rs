@@ -1,6 +1,7 @@
 //! Who the process runs as and where a user's files go.
 //!
-//! The user's ids, password database entry ([`Account`]), name and home, the
+//! The user's ids and a local connection's peer's ([`peer_uid`]), password
+//! database entry ([`Account`]), name and home, the
 //! machine's host name, and an app's
 //! configuration, cache, state and runtime directories under each system's
 //! conventions (`~/Library` on Apple systems, `%APPDATA%` and
@@ -16,6 +17,11 @@
 //! ```
 
 use std::{ffi::OsString, path::PathBuf};
+#[cfg(unix)]
+use std::{
+	io,
+	os::fd::{AsFd, AsRawFd as _},
+};
 
 /// Environment variables directories are resolved from.
 #[derive(Clone, Copy)]
@@ -210,6 +216,52 @@ pub fn gid() -> libc::gid_t {
 #[cfg(unix)]
 pub fn is_root() -> bool {
 	uid() == 0
+}
+
+/// The effective user id of the process at the other end of `socket`: who
+/// a local service is talking to.
+///
+/// `socket` is a connected Unix-domain socket; the kernel recorded the id
+/// when the connection was made (`SO_PEERCRED` on Linux and Android,
+/// `getpeereid` elsewhere).
+///
+/// # Errors
+/// When `socket` is no connected Unix-domain socket, or the system call
+/// fails.
+#[cfg(unix)]
+pub fn peer_uid(socket: impl AsFd) -> io::Result<libc::uid_t> {
+	let fd = socket.as_fd().as_raw_fd();
+	#[cfg(any(target_os = "linux", target_os = "android"))]
+	{
+		// SAFETY: `ucred` is plain integers, for which all zeroes is valid.
+		let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
+		let mut len =
+			libc::socklen_t::try_from(size_of::<libc::ucred>()).map_err(io::Error::other)?;
+		// SAFETY: `fd` is borrowed, so open for the call; the out-buffer holds
+		// `len` bytes.
+		let rc = unsafe {
+			libc::getsockopt(
+				fd,
+				libc::SOL_SOCKET,
+				libc::SO_PEERCRED,
+				(&raw mut cred).cast(),
+				&raw mut len,
+			)
+		};
+		if rc != 0 {
+			return Err(io::Error::last_os_error());
+		}
+		Ok(cred.uid)
+	}
+	#[cfg(not(any(target_os = "linux", target_os = "android")))]
+	{
+		let (mut uid, mut gid) = (0, 0);
+		// SAFETY: `fd` is borrowed, so open for the call; two out-parameters.
+		if unsafe { libc::getpeereid(fd, &raw mut uid, &raw mut gid) } != 0 {
+			return Err(io::Error::last_os_error());
+		}
+		Ok(uid)
+	}
 }
 
 /// A local user, from the password database.
@@ -481,6 +533,15 @@ mod tests {
 		assert_eq!(me.uid, uid());
 		assert_eq!(Account::lookup(&me.name).as_ref(), Some(&me));
 		assert!(Account::lookup("no-such-user-example-test").is_none());
+	}
+
+	/// Both ends of a connection within this process run as this user.
+	#[cfg(unix)]
+	#[test]
+	fn a_peer_in_this_process_is_this_user() {
+		let (a, b) = std::os::unix::net::UnixStream::pair().expect("pair");
+		assert_eq!(peer_uid(&a).expect("peer"), uid());
+		assert_eq!(peer_uid(&b).expect("peer"), uid());
 	}
 
 	#[test]

@@ -231,7 +231,7 @@ impl AsyncListener {
 				loop {
 					let (stream, _) = self.socket.accept().await?;
 					// Another user's connection is closed unheard.
-					if peer_uid(&stream).is_ok_and(|peer| admits(peer, self.me)) {
+					if stencil_sys::user::peer_uid(&stream).is_ok_and(|peer| admits(peer, self.me)) {
 						widen(&stream);
 						break Ok(stream);
 					}
@@ -464,27 +464,6 @@ const fn admits(peer: libc::uid_t, me: libc::uid_t) -> bool {
 	peer == me || peer == 0
 }
 
-/// The user id of the process at the other end of `stream`.
-///
-/// # Errors
-/// When the system call fails.
-#[cfg(unix)]
-pub(in crate::daemon) fn peer_uid(stream: &impl AsRawFd) -> io::Result<libc::uid_t> {
-	#[cfg(any(target_os = "linux", target_os = "android"))]
-	{
-		Ok(peer_cred(stream)?.uid)
-	}
-	#[cfg(not(any(target_os = "linux", target_os = "android")))]
-	{
-		let (mut uid, mut gid) = (0, 0);
-		// SAFETY: a valid socket and two out-parameters.
-		if unsafe { libc::getpeereid(stream.as_raw_fd(), &raw mut uid, &raw mut gid) } != 0 {
-			return Err(io::Error::last_os_error());
-		}
-		Ok(uid)
-	}
-}
-
 /// The process at the other end of `stream`: on the client side, the
 /// daemon (to stop it when it is another build's,
 /// [`super::client::Client::replace`]).
@@ -592,8 +571,6 @@ fn peer_cred(stream: &impl AsRawFd) -> io::Result<libc::ucred> {
 
 #[cfg(all(test, unix))]
 mod tests {
-	use std::os::unix::net::UnixStream;
-
 	use super::*;
 
 	#[test]
@@ -601,9 +578,6 @@ mod tests {
 		assert!(admits(501, 501));
 		assert!(admits(0, 501), "the network service's proxy");
 		assert!(!admits(502, 501));
-		// Our own connection passes the real check.
-		let (a, _b) = UnixStream::pair().expect("pair");
-		assert_eq!(peer_uid(&a).expect("peer"), stencil_sys::user::uid());
 	}
 
 	#[test]

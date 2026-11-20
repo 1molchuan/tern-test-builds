@@ -157,7 +157,7 @@ pub(super) fn connect_owned(socket: &Path, uid: libc::uid_t) -> io::Result<UnixS
 		));
 	}
 	let stream = UnixStream::connect(socket)?;
-	let peer = crate::daemon::transport::peer_uid(&stream)?;
+	let peer = stencil_sys::user::peer_uid(&stream)?;
 	if peer != uid {
 		return Err(io::Error::new(
 			io::ErrorKind::PermissionDenied,
