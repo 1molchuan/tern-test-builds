@@ -13,7 +13,11 @@
 //!   [`TransferAction::Ask`] and waits for [`Transfers::permit`].
 //! * `ac=receive` — the remote wants to read files from this machine. The
 //!   remote first lists the paths it wants and the session then asks the
-//!   embedder for confirmation with that list attached.
+//!   embedder for confirmation with that list attached. Once confirmed, the
+//!   session answers with a listing of what those paths expand to, and only
+//!   names byte-equal to an entry of that listing may then be read: anything
+//!   else, including a listed name with extra `..` segments or a trailing
+//!   slash, is refused with `EPERM` without touching the file system.
 //!
 //! Files are created, patched and removed on the calling thread, exactly as
 //! kitty does it: [`Transfers::handle`] is synchronous and returns the escape
@@ -27,7 +31,7 @@
 //! transmission are both supported.
 
 use std::{
-	collections::{HashMap, VecDeque},
+	collections::{HashMap, HashSet, VecDeque},
 	fs::{File, Metadata, OpenOptions},
 	io::{self, Read, Seek, Write},
 	path::{Component, Path, PathBuf},
@@ -1449,6 +1453,9 @@ struct ActiveSend {
 	pending:       Option<PendingChunk>,
 	/// Whether the file listing has been sent.
 	metadata_sent: bool,
+	/// Names of the entries the listing sent, exactly as sent; the only names
+	/// `file` commands may read once the listing is out.
+	listed:        HashSet<Box<str>>,
 }
 
 impl ActiveSend {
@@ -1466,6 +1473,7 @@ impl ActiveSend {
 			active:        None,
 			pending:       None,
 			metadata_sent: false,
+			listed:        HashSet::new(),
 		}
 	}
 
@@ -1485,9 +1493,17 @@ impl ActiveSend {
 	}
 
 	/// Adds a file the remote asked for once the listing has been sent.
+	///
+	/// Only names the listing sent are served, compared byte for byte, so the
+	/// approval covers exactly what the user saw expanded; any other name is
+	/// refused before the file system is consulted, which keeps refusals from
+	/// revealing whether the path exists.
 	fn add_file(&mut self, ftc: &Ftc) -> Result<(), TransferError> {
 		if self.queued.len() > MAX_QUEUED_FILES {
 			return Err(TransferError::new("EINVAL", "Too many queued files"));
+		}
+		if !self.listed.contains(ftc.name.as_str()) {
+			return Err(TransferError::new("EPERM", "File was not in the approved listing"));
 		}
 		let file = SourceFile::new(ftc).map_err(|err| {
 			TransferError::from_io(&err, "Failed to add send file").for_file(&ftc.file_id)
@@ -2087,6 +2103,7 @@ impl Transfers {
 				Ok(mut ftc) => {
 					id.clone_into(&mut ftc.id);
 					out.reply(&ftc);
+					session.listed.insert(ftc.name.into_boxed_str());
 				},
 			}
 		}
@@ -2601,6 +2618,26 @@ mod tests {
 			.into_iter()
 			.find(|ftc| ftc.action == Act::File && ftc.name == name)
 			.unwrap_or_else(|| panic!("no listing entry for {name}"))
+	}
+
+	/// Opens an outgoing session for `specs` and approves it.
+	fn approved_send(t: &mut Transfers, id: &str, specs: &[&Path]) {
+		let count = specs.len().to_string();
+		step(t, &[("ac", "receive"), ("id", id), ("sz", &count)]);
+		for (index, spec) in specs.iter().enumerate() {
+			step(t, &[
+				("ac", "file"),
+				("id", id),
+				("fid", &format!("c{index}")),
+				("n", &b64(&path_to_string(spec))),
+			]);
+		}
+		answer(t, id, true);
+	}
+
+	/// Asks an outgoing session for the contents of `name`.
+	fn request(t: &mut Transfers, id: &str, file_id: &str, name: &str) -> Vec<TransferAction> {
+		step(t, &[("ac", "file"), ("id", id), ("fid", file_id), ("n", &b64(name))])
 	}
 
 	#[test]
@@ -3271,6 +3308,98 @@ mod tests {
 			.find(|ftc| ftc.name == path_to_string(&sub.join("inner/b")))
 			.unwrap();
 		assert_eq!(nested.parent, inner.status);
+	}
+
+	#[test]
+	fn outgoing_serves_only_listed_names() {
+		let dir = TempDir::new("outgoing-listed");
+		let notes = dir.join("notes.txt");
+		std::fs::write(&notes, b"notes").unwrap();
+		let secret = dir.join("id_ed25519");
+		std::fs::write(&secret, b"private key").unwrap();
+		let mut t = machine(&dir);
+
+		approved_send(&mut t, "r1", &[notes.as_path()]);
+		let actions = request(&mut t, "r1", "f1", &path_to_string(&notes));
+		assert_eq!(payloads(&actions), b"notes".to_vec(), "a listed file is sent");
+		let actions = request(&mut t, "r1", "f2", &path_to_string(&secret));
+		assert!(payloads(&actions).is_empty(), "an unlisted file is not sent");
+		let refused = statuses(&actions);
+		assert_eq!(refused.len(), 1, "got {refused:?}");
+		assert_eq!(refused[0].0, "f2", "the refusal names the requested file");
+		assert!(refused[0].1.starts_with("EPERM:"), "got {refused:?}");
+		assert_eq!(dones(&actions), vec![("r1".to_owned(), false)]);
+
+		// A missing path is refused identically, so a refusal tells nothing
+		// about what exists.
+		approved_send(&mut t, "r2", &[notes.as_path()]);
+		let actions = request(&mut t, "r2", "f2", &path_to_string(&dir.join("missing")));
+		assert_eq!(statuses(&actions), refused);
+	}
+
+	#[test]
+	fn outgoing_refuses_names_that_leave_the_listing() {
+		let dir = TempDir::new("outgoing-escape");
+		let shared = dir.join("shared");
+		std::fs::create_dir_all(&shared).unwrap();
+		std::fs::write(shared.join("a"), b"a").unwrap();
+		let private = dir.join("private");
+		std::fs::create_dir_all(&private).unwrap();
+		std::fs::write(private.join("secret"), b"secret").unwrap();
+		let link = shared.join("link");
+		stencil_sys::fs::symlink(&private, &link, LinkTo::Dir).unwrap();
+		let shared_name = path_to_string(&shared);
+		let mut t = machine(&dir);
+
+		// Listed entries are served; the listed symlink sends where it points,
+		// not what is behind it.
+		approved_send(&mut t, "r0", &[shared.as_path()]);
+		let actions = request(&mut t, "r0", "f1", &path_to_string(&shared.join("a")));
+		assert_eq!(payloads(&actions), b"a".to_vec());
+		let actions = request(&mut t, "r0", "f2", &path_to_string(&link));
+		assert_eq!(payloads(&actions), path_to_string(&private).into_bytes());
+
+		let outside = [
+			format!("{shared_name}/../private/secret"),
+			path_to_string(&link.join("secret")),
+			path_to_string(&private.join("secret")),
+			format!("{shared_name}/a/"),
+		];
+		for (index, name) in outside.iter().enumerate() {
+			let id = format!("r{}", index + 1);
+			approved_send(&mut t, &id, &[shared.as_path()]);
+			let actions = request(&mut t, &id, "f1", name);
+			assert!(payloads(&actions).is_empty(), "{name} must not be sent");
+			let refused = statuses(&actions);
+			assert_eq!(refused.len(), 1, "{name}: {refused:?}");
+			assert_eq!(refused[0].0, "f1", "{name}: {refused:?}");
+			assert!(refused[0].1.starts_with("EPERM:"), "{name}: {refused:?}");
+			assert_eq!(dones(&actions), vec![(id.clone(), false)]);
+		}
+	}
+
+	#[test]
+	fn outgoing_requests_before_approval_or_after_refusal_read_nothing() {
+		let dir = TempDir::new("outgoing-unapproved");
+		let notes = dir.join("notes.txt");
+		std::fs::write(&notes, b"notes").unwrap();
+		let notes_name = path_to_string(&notes);
+		let mut t = machine(&dir);
+
+		// Before the answer, a `file` beyond the announced list ends the session.
+		step(&mut t, &[("ac", "receive"), ("id", "r1"), ("sz", "1")]);
+		let actions = request(&mut t, "r1", "c1", &notes_name);
+		assert_eq!(asks(&actions).len(), 1);
+		let actions = request(&mut t, "r1", "c2", &notes_name);
+		assert!(payloads(&actions).is_empty(), "nothing is read before approval");
+		assert!(one_status(&actions).starts_with("EINVAL:"));
+		assert_eq!(dones(&actions), vec![("r1".to_owned(), false)]);
+
+		// A refused session is gone, so later requests are ignored.
+		step(&mut t, &[("ac", "receive"), ("id", "r2"), ("sz", "1")]);
+		request(&mut t, "r2", "c1", &notes_name);
+		answer(&mut t, "r2", false);
+		assert!(request(&mut t, "r2", "c1", &notes_name).is_empty());
 	}
 
 	#[test]
