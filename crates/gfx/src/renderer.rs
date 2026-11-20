@@ -2954,6 +2954,9 @@ impl Renderer {
 	}
 }
 
+#[cfg(all(test, windows))]
+mod benchmark;
+
 #[cfg(test)]
 mod tests {
 	use super::*;

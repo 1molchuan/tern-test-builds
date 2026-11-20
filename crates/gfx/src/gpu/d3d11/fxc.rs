@@ -8,7 +8,7 @@
 
 use std::{
 	ffi::{CString, c_void},
-	sync::{Arc, OnceLock},
+	sync::{Arc, LazyLock, OnceLock},
 };
 
 use parking_lot::Mutex;
@@ -74,7 +74,7 @@ impl Fxc {
 	}
 
 	/// The DXBC of `hlsl`'s entry point for `profile`.
-	fn compile(&self, hlsl: &Hlsl, profile: &str) -> Result<Vec<u8>, String> {
+	fn compile(&self, hlsl: &Hlsl, profile: &str) -> Result<Arc<[u8]>, String> {
 		let entry = CString::new(hlsl.entry.as_str()).map_err(|e| e.to_string())?;
 		let profile = CString::new(profile).map_err(|e| e.to_string())?;
 		let mut code = None;
@@ -98,7 +98,7 @@ impl Fxc {
 			)
 		};
 		match (result.ok(), code) {
-			(Ok(()), Some(code)) => Ok(bytes(&code).to_vec()),
+			(Ok(()), Some(code)) => Ok(Arc::from(bytes(&code))),
 			(result, _) => {
 				let message = errors.as_ref().map_or_else(String::new, |errors| {
 					String::from_utf8_lossy(bytes(errors))
@@ -135,39 +135,27 @@ fn identity(module: HMODULE) -> String {
 /// A stage's bytecode once compiled, shared by every pipeline using it.
 type Compiled = Arc<OnceLock<Result<Arc<[u8]>, String>>>;
 
-/// Compiles stages once per process and once per cache folder: pipelines
-/// built at once on several threads that share a stage wait for one
-/// compile of it.
-#[derive(Debug, Default)]
-pub(super) struct Compiler {
-	fxc:      OnceLock<Result<Fxc, String>>,
-	compiled: Mutex<HashMap<Key, Compiled>>,
-}
+static FXC: LazyLock<Result<Fxc, String>> = LazyLock::new(Fxc::load);
+static COMPILED: LazyLock<Mutex<HashMap<Key, Compiled>>> = LazyLock::new(Mutex::default);
 
-impl Compiler {
-	/// The DXBC of `hlsl` for `profile`, from memory, the cache folder
-	/// ([`crate::set_shader_cache`]) or FXC.
-	pub(super) fn bytecode(&self, hlsl: &Hlsl, profile: &str) -> Result<Arc<[u8]>, String> {
-		let fxc = self
-			.fxc
-			.get_or_init(Fxc::load)
-			.as_ref()
-			.map_err(Clone::clone)?;
-		let key = cache::key(&hlsl.source, &hlsl.entry, profile, FLAGS, &fxc.identity);
-		let cell = Arc::clone(self.compiled.lock().entry(key).or_default());
-		cell
-			.get_or_init(|| {
-				let dir = crate::gpu::cache::dir();
-				if let Some(code) = dir.and_then(|dir| cache::load(key, dir)) {
-					return Ok(code.into());
-				}
-				let _span = tracing::debug_span!("fxc", entry = %hlsl.entry, profile).entered();
-				let code = fxc.compile(hlsl, profile)?;
-				if let Some(dir) = dir {
-					key.store(dir, &code);
-				}
-				Ok(code.into())
-			})
-			.clone()
-	}
+/// The DXBC of `hlsl` for `profile`, shared across devices. Concurrent
+/// requests for the same stage wait for one disk read or compile.
+pub(super) fn bytecode(hlsl: &Hlsl, profile: &str) -> Result<Arc<[u8]>, String> {
+	let fxc = FXC.as_ref().map_err(Clone::clone)?;
+	let key = cache::key(&hlsl.source, &hlsl.entry, profile, FLAGS, &fxc.identity);
+	let cell = Arc::clone(COMPILED.lock().entry(key).or_default());
+	cell
+		.get_or_init(|| {
+			let dir = crate::gpu::cache::dir();
+			if let Some(code) = dir.and_then(|dir| cache::load(key, dir)) {
+				return Ok(code.into());
+			}
+			let _span = tracing::debug_span!("fxc", entry = %hlsl.entry, profile).entered();
+			let code = fxc.compile(hlsl, profile)?;
+			if let Some(dir) = dir {
+				key.store(dir, &code);
+			}
+			Ok(code)
+		})
+		.clone()
 }

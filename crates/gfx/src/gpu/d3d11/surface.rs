@@ -38,7 +38,7 @@ use windows::{
 			},
 			Dxgi::{
 				Common::{
-					DXGI_ALPHA_MODE, DXGI_ALPHA_MODE_IGNORE, DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT,
+					DXGI_ALPHA_MODE, DXGI_ALPHA_MODE_IGNORE, DXGI_ALPHA_MODE_PREMULTIPLIED,
 					DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
 				},
 				DXGI_MWA_NO_ALT_ENTER, DXGI_PRESENT, DXGI_PRESENT_ALLOW_TEARING, DXGI_PRESENT_TEST,
@@ -55,6 +55,7 @@ use windows::{
 
 use super::{
 	Direct3D11,
+	context::Immediate,
 	device::Shared,
 	resources::{Texture, dxgi_format},
 };
@@ -79,6 +80,31 @@ pub(super) struct Chain {
 	waited:   AtomicBool,
 }
 
+impl Chain {
+	/// Updates presentation under the context's lock. New waitable chains
+	/// default to a maximum frame latency of one and start in FIFO here.
+	fn configure_present(
+		&self,
+		config: &SurfaceConfig,
+		previous: Option<SurfaceConfig>,
+	) -> windows::core::Result<()> {
+		if config.latency != previous.map_or(1, |previous| previous.latency) {
+			// SAFETY: every chain is created with the frame latency waitable flag.
+			unsafe { self.raw.SetMaximumFrameLatency(config.latency) }?;
+		}
+		if config.pacing != previous.map_or(Pacing::Fifo, |previous| previous.pacing) {
+			let (interval, flags) = match config.pacing {
+				Pacing::Fifo => (1, DXGI_PRESENT(0)),
+				Pacing::Immediate if self.tearing => (0, DXGI_PRESENT_ALLOW_TEARING),
+				Pacing::Mailbox | Pacing::Immediate => (0, DXGI_PRESENT(0)),
+			};
+			self.interval.store(interval, Ordering::Relaxed);
+			self.flags.store(flags.0, Ordering::Relaxed);
+		}
+		Ok(())
+	}
+}
+
 /// The frame latency waitable object of a swapchain, closed with it.
 #[derive(Debug)]
 struct Waitable(HANDLE);
@@ -96,9 +122,34 @@ impl Drop for Waitable {
 struct Swap {
 	chain:    Arc<Chain>,
 	waitable: Waitable,
+	/// The chain's alpha mode, which can differ from what was requested.
 	alpha:    DXGI_ALPHA_MODE,
+	config:   SurfaceConfig,
 	/// Its back buffer: `GetBuffer(0)` is always the one to render into.
 	texture:  Texture,
+}
+
+impl Swap {
+	fn keeps_buffers(&self, config: &SurfaceConfig, alpha: DXGI_ALPHA_MODE) -> bool {
+		self.alpha == alpha
+			&& self.config.size == config.size
+			&& self.config.format == config.format
+			&& buffer_count(self.config.latency) == buffer_count(config.latency)
+	}
+}
+
+/// One renderable buffer in addition to the frames that may be queued.
+/// The configured latency is already bounded to 1–3.
+fn buffer_count(latency: u32) -> u32 {
+	latency + 1
+}
+
+/// Releases the context's bindings and flushes deferred destruction after
+/// the surface drops its back-buffer view.
+fn flush_back_buffer(immediate: &mut Immediate) {
+	immediate.clear_state();
+	// SAFETY: the caller holds the context's lock.
+	unsafe { immediate.context.Flush() };
 }
 
 /// The `DirectComposition` tree a composition swapchain shows on: a visual
@@ -245,7 +296,7 @@ impl Surface {
 	fn create(
 		&mut self,
 		mut desc: DXGI_SWAP_CHAIN_DESC1,
-	) -> windows::core::Result<(Arc<Chain>, Waitable)> {
+	) -> windows::core::Result<(Arc<Chain>, Waitable, DXGI_ALPHA_MODE)> {
 		let shared = Arc::clone(&self.shared);
 		let composed = self.composition.as_ref().map(|composition| {
 			made_with(&mut self.tearing, desc, |desc| {
@@ -303,22 +354,37 @@ impl Surface {
 			occluded: AtomicBool::new(false),
 			waited: AtomicBool::new(false),
 		};
-		Ok((Arc::new(chain), waitable))
+		Ok((Arc::new(chain), waitable, desc.AlphaMode))
 	}
 
-	/// The swapchain of `config` and its back buffer: the old one resized
-	/// where its alpha mode stays, else a new one.
+	/// Applies `config` under the context's lock. Keeps existing buffers
+	/// when possible; only an alpha-mode change requires a new chain.
 	fn swap(
 		&mut self,
-		config: &SurfaceConfig,
-		format: DXGI_FORMAT,
+		config: SurfaceConfig,
 		alpha: DXGI_ALPHA_MODE,
+		immediate: &mut Immediate,
 	) -> windows::core::Result<Swap> {
+		let old = match self.swap.take() {
+			Some(mut swap) if swap.keeps_buffers(&config, alpha) => {
+				if let Err(error) = swap.chain.configure_present(&config, Some(swap.config)) {
+					drop(swap);
+					flush_back_buffer(immediate);
+					return Err(error);
+				}
+				swap.config = config;
+				return Ok(swap);
+			},
+			old => old,
+		};
+
 		let [width, height] = config.size;
-		let buffers = (config.latency + 1).clamp(2, 4);
-		let (chain, waitable) = match self.swap.take() {
-			Some(Swap { chain, waitable, alpha: old, texture }) if old == alpha => {
+		let buffers = buffer_count(config.latency);
+		let format = dxgi_format(config.format);
+		let (chain, waitable, alpha, previous) = match old {
+			Some(Swap { chain, waitable, alpha: old, config: previous, texture }) if old == alpha => {
 				drop(texture);
+				flush_back_buffer(immediate);
 				// The flags it was made with, which a resize keeps.
 				let flags: DXGI_SWAP_CHAIN_FLAG = if chain.tearing {
 					DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT
@@ -333,33 +399,32 @@ impl Surface {
 						.raw
 						.ResizeBuffers(buffers, width, height, format, flags)
 				}?;
-				(chain, waitable)
+				(chain, waitable, alpha, Some(previous))
 			},
-			_ => self.create(DXGI_SWAP_CHAIN_DESC1 {
-				Width:       width,
-				Height:      height,
-				Format:      format,
-				Stereo:      false.into(),
-				SampleDesc:  DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-				BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-				BufferCount: buffers,
-				Scaling:     DXGI_SCALING_STRETCH,
-				SwapEffect:  DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
-				AlphaMode:   alpha,
-				Flags:       0,
-			})?,
+			old => {
+				if let Some(old) = old {
+					drop(old);
+					flush_back_buffer(immediate);
+				}
+				let (chain, waitable, alpha) = self.create(DXGI_SWAP_CHAIN_DESC1 {
+					Width:       width,
+					Height:      height,
+					Format:      format,
+					Stereo:      false.into(),
+					SampleDesc:  DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+					BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+					BufferCount: buffers,
+					Scaling:     DXGI_SCALING_STRETCH,
+					SwapEffect:  DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+					AlphaMode:   alpha,
+					Flags:       0,
+				})?;
+				(chain, waitable, alpha, None)
+			},
 		};
-		let (interval, flags) = match config.pacing {
-			Pacing::Fifo => (1, DXGI_PRESENT(0)),
-			Pacing::Mailbox => (0, DXGI_PRESENT(0)),
-			Pacing::Immediate if chain.tearing => (0, DXGI_PRESENT_ALLOW_TEARING),
-			Pacing::Immediate => (0, DXGI_PRESENT(0)),
-		};
-		chain.interval.store(interval, Ordering::Relaxed);
-		chain.flags.store(flags.0, Ordering::Relaxed);
+		chain.configure_present(&config, previous)?;
 		// SAFETY: plain swapchain calls; the view is of its back buffer.
 		let texture = unsafe {
-			chain.raw.SetMaximumFrameLatency(config.latency)?;
 			let raw = chain.raw.GetBuffer::<ID3D11Texture2D>(0)?;
 			let mut rtv = None;
 			self
@@ -369,13 +434,8 @@ impl Surface {
 			let rtv = rtv.ok_or_else(|| windows::core::Error::from_hresult(E_FAIL))?;
 			Texture::back_buffer(raw, rtv, config.format, config.size)
 		};
-		// A window's own swapchain ignores alpha.
-		let alpha = if self.composition.is_some() {
-			alpha
-		} else {
-			DXGI_ALPHA_MODE_IGNORE
-		};
-		Ok(Swap { chain, waitable, alpha, texture })
+		self.starved = false;
+		Ok(Swap { chain, waitable, alpha, config, texture })
 	}
 }
 
@@ -394,26 +454,21 @@ impl backend::Surface<Direct3D11> for Surface {
 
 	fn configure(&mut self, config: &SurfaceConfig) -> Result<(), Error> {
 		self.shared.live()?;
-		let shared = Arc::clone(&self.shared);
-		// The swapchain's calls go with the context's, under its lock; and
-		// nothing may hold the old back buffer through the context (its
-		// bindings, or its deferred destruction until a flush).
-		let immediate = shared.immediate.lock();
-		// SAFETY: plain context calls under its lock.
-		unsafe {
-			immediate.context.ClearState();
-			immediate.context.Flush();
+		let config = SurfaceConfig { latency: config.latency.clamp(1, 3), ..*config };
+		if self.swap.as_ref().is_some_and(|swap| swap.config == config) {
+			return Ok(());
 		}
-		let format = dxgi_format(config.format);
 		let alpha = if config.opaque || self.composition.is_none() {
 			DXGI_ALPHA_MODE_IGNORE
 		} else {
 			DXGI_ALPHA_MODE_PREMULTIPLIED
 		};
-		let swap = self.swap(config, format, alpha);
+		let shared = Arc::clone(&self.shared);
+		// Swapchain calls are serialized with the immediate context's calls.
+		let mut immediate = shared.immediate.lock();
+		let swap = self.swap(config, alpha, &mut immediate);
 		drop(immediate);
 		self.swap = Some(swap.map_err(|error| shared.error("surface configuration", &error))?);
-		self.starved = false;
 		Ok(())
 	}
 

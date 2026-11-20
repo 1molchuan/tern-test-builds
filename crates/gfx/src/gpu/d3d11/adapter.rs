@@ -39,8 +39,9 @@ use windows::{
 use super::{
 	Direct3D11,
 	context::Immediate,
-	device::{Device, Shared},
+	device::{Device, Features, Shared},
 	hlsl::{Class, REGISTERS},
+	stream,
 };
 use crate::gpu::{
 	backend::{self, Wait},
@@ -48,8 +49,12 @@ use crate::gpu::{
 	types::{AdapterInfo, AdapterKind, Api, Caps, Error},
 };
 
-/// Microsoft's PCI vendor id: WARP's, and the Basic Render Driver's.
+/// Microsoft's PCI vendor id.
 const MICROSOFT: u32 = 0x1414;
+
+/// The Microsoft Basic Render Driver's device id. The software flag
+/// distinguishes WARP from the device Windows exposes for display.
+const WARP: u32 = 0x008c;
 
 /// PCI vendor ids of virtual machines' display adapters: `VMware`,
 /// Parallels, `VirtualBox`, `virtio` (QEMU) and Red Hat's QXL.
@@ -64,8 +69,10 @@ const LEVELS: [D3D_FEATURE_LEVEL; 2] = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVE
 pub struct Adapter {
 	raw:      IDXGIAdapter1,
 	info:     AdapterInfo,
-	/// WARP: its device goes without the GPU timeout.
+	/// Software adapters go without the GPU timeout.
 	software: bool,
+	/// The Microsoft WARP software adapter, not another CPU renderer.
+	warp:     bool,
 	/// The debug layer is wanted.
 	validate: bool,
 }
@@ -189,6 +196,7 @@ fn probe(raw: IDXGIAdapter1, validate: bool) -> Option<Adapter> {
 		.unwrap_or(desc.Description.len());
 	let name = String::from_utf16_lossy(&desc.Description[..name_len]);
 	let software = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0;
+	let warp = software && desc.VendorId == MICROSOFT && desc.DeviceId == WARP;
 	// Without a GPU Windows lists WARP twice, once as hardware: keep the
 	// one that says it is software.
 	if desc.VendorId == MICROSOFT && !software && name.contains("Microsoft Basic Render Driver") {
@@ -220,7 +228,7 @@ fn probe(raw: IDXGIAdapter1, validate: bool) -> Option<Adapter> {
 		low_power: false,
 		headless: false,
 	};
-	Some(Adapter { raw, info, software, validate })
+	Some(Adapter { raw, info, software, warp, validate })
 }
 
 /// WARP's adapter, for systems that list none.
@@ -288,18 +296,22 @@ fn sample_counts(device: &ID3D11Device, format: DXGI_FORMAT, resolves: bool) -> 
 	counts
 }
 
-/// Whether the device's driver binds windows of constant buffers.
-fn offsetting(device: &ID3D11Device) -> bool {
+/// Whether the driver supports constant-buffer windows and partial updates,
+/// respectively, from one feature query.
+fn constant_buffers(device: &ID3D11Device) -> (bool, bool) {
 	let mut options = D3D11_FEATURE_DATA_D3D11_OPTIONS::default();
 	// SAFETY: the feature's struct, of its size.
-	unsafe {
+	let result = unsafe {
 		device.CheckFeatureSupport(
 			D3D11_FEATURE_D3D11_OPTIONS,
 			(&raw mut options).cast::<c_void>(),
 			size_of::<D3D11_FEATURE_DATA_D3D11_OPTIONS>() as u32,
 		)
+	};
+	if result.is_err() {
+		return (false, false);
 	}
-	.is_ok_and(|()| options.ConstantBufferOffsetting.as_bool())
+	(options.ConstantBufferOffsetting.as_bool(), options.ConstantBufferPartialUpdate.as_bool())
 }
 
 /// Whether presents through `factory` may tear.
@@ -377,7 +389,11 @@ impl Adapter {
 			timestamps:         true,
 			parallel_pipelines: true,
 		};
-		let features = [offsetting(&device), tearing(&factory)];
+		let (offsetting, partial_constant_update) = constant_buffers(&device);
+		let tearing = tearing(&factory);
+		let mapped_storage = self.warp && stream::supports_mapped_storage(&device1, &context);
+		let features =
+			Features { offsetting, partial_constant_update, tearing, mapped_storage, warp: self.warp };
 		let messages = if self.validate {
 			device.cast::<ID3D11InfoQueue>().ok()
 		} else {
@@ -385,8 +401,10 @@ impl Adapter {
 		};
 		tracing::info!(
 			adapter = %self.info.name,
-			offsetting = features[0],
-			tearing = features[1],
+			offsetting,
+			partial_constant_update,
+			tearing,
+			mapped_storage,
 			"Direct3D 11 device"
 		);
 		let shared = Shared::new(

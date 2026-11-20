@@ -15,13 +15,14 @@ use windows::{
 				D3D11_BOX, D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
 				D3D11_MESSAGE, D3D11_MESSAGE_SEVERITY_CORRUPTION, D3D11_MESSAGE_SEVERITY_ERROR,
 				D3D11_MESSAGE_SEVERITY_WARNING, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
-				ID3D11Device1, ID3D11InfoQueue,
+				ID3D11Device1, ID3D11InfoQueue, ID3D11Texture2D,
 			},
 			Dxgi::{
-				Common::DXGI_SAMPLE_DESC, DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED,
-				DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_DRIVER_INTERNAL_ERROR,
-				DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL,
-				DXGI_QUERY_VIDEO_MEMORY_INFO, IDXGIAdapter1, IDXGIAdapter3, IDXGIFactory2,
+				Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC},
+				DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET,
+				DXGI_ERROR_DRIVER_INTERNAL_ERROR, DXGI_MEMORY_SEGMENT_GROUP_LOCAL,
+				DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, DXGI_QUERY_VIDEO_MEMORY_INFO, IDXGIAdapter1,
+				IDXGIAdapter3, IDXGIFactory2,
 			},
 		},
 	},
@@ -30,9 +31,8 @@ use windows::{
 
 use super::{
 	Direct3D11,
-	commands::Commands,
+	commands::{Commands, Pool},
 	context::Immediate,
-	fxc::Compiler,
 	pipeline::{self, Layout, Pipeline, Shader},
 	resources::{self, Bindings, Buffer, Sampler, Texture},
 	stopwatch::Stopwatch,
@@ -56,26 +56,42 @@ const REMOVALS: [(HRESULT, &str); 4] = [
 	(DXGI_ERROR_DRIVER_INTERNAL_ERROR, "the driver failed"),
 ];
 
+/// Optional driver and factory capabilities detected when opening a device.
+pub(super) struct Features {
+	pub offsetting:              bool,
+	pub partial_constant_update: bool,
+	pub tearing:                 bool,
+	/// WARP can map buffers with raw views.
+	pub mapped_storage:          bool,
+	/// This device runs on Microsoft's WARP software adapter.
+	pub warp:                    bool,
+}
+
 /// What a device and every resource of it share.
 #[derive(Debug)]
 pub(super) struct Shared {
-	pub device:     ID3D11Device1,
-	pub adapter:    IDXGIAdapter1,
+	pub device: ID3D11Device1,
+	pub adapter: IDXGIAdapter1,
 	/// The factory of `adapter`, which makes swapchains for it.
-	pub factory:    IDXGIFactory2,
-	pub immediate:  Mutex<Immediate>,
-	pub caps:       Caps,
+	pub factory: IDXGIFactory2,
+	pub immediate: Mutex<Immediate>,
+	pub caps: Caps,
 	/// The driver binds windows of constant buffers
 	/// (`*SetConstantBuffers1`).
 	pub offsetting: bool,
+	/// The driver updates ranges of constant buffers (`UpdateSubresource1`).
+	pub partial_constant_update: bool,
 	/// Presents may tear (`DXGI_FEATURE_PRESENT_ALLOW_TEARING`).
-	pub tearing:    bool,
-	pub faults:     Arc<Faults>,
-	pub compiler:   Compiler,
+	pub tearing: bool,
+	/// WARP accepted a mapped buffer with a raw shader resource view.
+	pub mapped_storage: bool,
+	warp: bool,
+	pub faults: Arc<Faults>,
+	commands: Arc<Pool>,
 	/// The debug layer's messages, under validation.
-	pub messages:   Option<ID3D11InfoQueue>,
-	lost:           AtomicBool,
-	reason:         Mutex<Option<String>>,
+	pub messages: Option<ID3D11InfoQueue>,
+	lost: AtomicBool,
+	reason: Mutex<Option<String>>,
 }
 
 impl Shared {
@@ -86,11 +102,12 @@ impl Shared {
 		factory: IDXGIFactory2,
 		immediate: Immediate,
 		caps: Caps,
-		features: [bool; 2],
+		features: Features,
 		faults: Arc<Faults>,
 		messages: Option<ID3D11InfoQueue>,
 	) -> Self {
-		let [offsetting, tearing] = features;
+		let Features { offsetting, partial_constant_update, tearing, mapped_storage, warp } =
+			features;
 		Self {
 			device,
 			adapter,
@@ -98,9 +115,12 @@ impl Shared {
 			immediate: Mutex::new(immediate),
 			caps,
 			offsetting,
+			partial_constant_update,
 			tearing,
+			mapped_storage,
+			warp,
 			faults,
-			compiler: Compiler::default(),
+			commands: Arc::default(),
 			messages,
 			lost: AtomicBool::new(false),
 			reason: Mutex::new(None),
@@ -219,6 +239,35 @@ impl Shared {
 	}
 }
 
+/// One CPU-readable staging texture, keyed by its exact extent and format.
+#[derive(Debug)]
+pub(super) struct Readback {
+	size:   [u32; 2],
+	format: DXGI_FORMAT,
+	raw:    ID3D11Texture2D,
+}
+
+impl Readback {
+	fn new(shared: &Shared, size: [u32; 2], format: DXGI_FORMAT) -> Result<Self, Error> {
+		let desc = D3D11_TEXTURE2D_DESC {
+			Width:          size[0],
+			Height:         size[1],
+			MipLevels:      1,
+			ArraySize:      1,
+			Format:         format,
+			SampleDesc:     DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+			Usage:          D3D11_USAGE_STAGING,
+			BindFlags:      0,
+			CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+			MiscFlags:      0,
+		};
+		let mut raw = None;
+		// SAFETY: a complete description and a valid out slot.
+		let result = unsafe { shared.device.CreateTexture2D(&desc, None, Some(&mut raw)) };
+		Ok(Self { size, format, raw: shared.made("readback", result, raw)? })
+	}
+}
+
 /// An open device. Cloning is the front's: it shares one.
 #[derive(Debug)]
 pub struct Device(pub(super) Arc<Shared>);
@@ -236,11 +285,11 @@ impl Device {
 		if shared.gone() {
 			return Ok(());
 		}
-		immediate.stamps.poll(&immediate.context, false);
+		immediate.poll_stamps();
 		for commands in commands {
 			immediate.replay(shared, &commands);
 		}
-		immediate.stamps.close(&immediate.context);
+		immediate.close_stamps();
 		match present {
 			Some(drawable) => surface::present(shared, &drawable)?,
 			// SAFETY: hands the replayed work to the GPU.
@@ -336,44 +385,96 @@ impl backend::Device<Direct3D11> for Device {
 	}
 
 	fn write_buffer(&self, buffer: &Buffer, offset: u64, bytes: &[u8]) -> Result<(), Error> {
+		use windows::Win32::Graphics::Direct3D11::D3D11_COPY_DISCARD;
+
 		self.0.live()?;
+		let Some(end) = offset
+			.checked_add(bytes.len() as u64)
+			.filter(|&end| end <= buffer.0.size)
+		else {
+			return Err(Error::Gpu("buffer write past the buffer".to_owned()));
+		};
+		if bytes.is_empty() {
+			return Ok(());
+		}
 		if let Some(max) = &buffer.0.max_index {
 			max.fetch_max(resources::largest_index(bytes), Ordering::Relaxed);
 		}
 		let start = offset as usize;
-		let end = start + bytes.len();
-		let immediate = self.0.immediate.lock();
+		let end = end as usize;
+		let mut immediate = self.0.immediate.lock();
+		let immediate = &mut *immediate;
+		let raw = buffer.0.raw.as_ref();
 		if let Some(shadow) = &buffer.0.shadow {
 			let mut shadow = shadow.lock();
-			let Some(range) = shadow.get_mut(start..end) else {
-				return Err(Error::Gpu("buffer write past the buffer".to_owned()));
+			// The bounded update costs an additional context call. Keep
+			// the single full upload for one window or a large write.
+			let upload = if raw.is_some()
+				&& self.0.partial_constant_update
+				&& shadow.len() > crate::gpu::types::UNIFORM_ALIGN as usize
+			{
+				let range = resources::constant_range(start..end);
+				if range.len() <= shadow.len() / 2 {
+					let upload = resources::constant_upload(
+						&self.0,
+						&mut immediate.constant_upload,
+						range.len() as u32,
+					)?;
+					Some((upload, range))
+				} else {
+					None
+				}
+			} else {
+				None
 			};
-			range.copy_from_slice(bytes);
-			if let Some(raw) = &buffer.0.raw {
-				// SAFETY: the shadow holds the whole constant buffer (its
-				// width), which the call copies.
-				unsafe {
-					immediate
-						.context
-						.UpdateSubresource(raw, 0, None, shadow.as_ptr().cast(), 0, 0);
+			shadow[start..end].copy_from_slice(bytes);
+			if let Some(raw) = raw {
+				if let Some((upload, range)) = upload {
+					let offset = range.start as u32;
+					let region = resources::buffer_region(0, range.len() as u32);
+					let bytes = &shadow[range];
+					// Partial constant updates require DISCARD or NO_OVERWRITE.
+					// Discard only the upload buffer, then copy the defined
+					// region in order without discarding adjacent constants.
+					// SAFETY: both default buffers contain these aligned ranges;
+					// the updated shadow provides every byte of the source.
+					unsafe {
+						immediate.context.UpdateSubresource1(
+							upload,
+							0,
+							Some(&raw const region),
+							bytes.as_ptr().cast(),
+							0,
+							0,
+							D3D11_COPY_DISCARD.0 as u32,
+						);
+						immediate.context.CopySubresourceRegion(
+							raw,
+							0,
+							offset,
+							0,
+							0,
+							upload,
+							0,
+							Some(&raw const region),
+						);
+					}
+				} else {
+					// SAFETY: the shadow holds the entire constant buffer,
+					// which the call copies.
+					unsafe {
+						immediate
+							.context
+							.UpdateSubresource(raw, 0, None, shadow.as_ptr().cast(), 0, 0);
+					}
 				}
 			}
 			return Ok(());
 		}
-		let Some(raw) = &buffer.0.raw else {
+		let Some(raw) = raw else {
 			return Ok(());
 		};
-		if end as u64 > buffer.0.size {
-			return Err(Error::Gpu("buffer write past the buffer".to_owned()));
-		}
-		let region = D3D11_BOX {
-			left:   start as u32,
-			top:    0,
-			front:  0,
-			right:  end as u32,
-			bottom: 1,
-			back:   1,
-		};
+		let region = resources::buffer_region(start as u32, end as u32);
 		// SAFETY: the region lies in the buffer and `bytes` holds it; the
 		// call copies them.
 		unsafe {
@@ -391,7 +492,7 @@ impl backend::Device<Direct3D11> for Device {
 
 	fn commands(&self) -> Result<Commands, Error> {
 		self.0.live()?;
-		Ok(Commands::default())
+		Ok(self.0.commands.recorder())
 	}
 
 	fn submit(
@@ -406,27 +507,15 @@ impl backend::Device<Direct3D11> for Device {
 		self.0.live()?;
 		let [x, y, width, height] = rect;
 		let inner = &texture.0;
-		let desc = D3D11_TEXTURE2D_DESC {
-			Width:          width,
-			Height:         height,
-			MipLevels:      1,
-			ArraySize:      1,
-			Format:         inner.format,
-			SampleDesc:     DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-			Usage:          D3D11_USAGE_STAGING,
-			BindFlags:      0,
-			CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
-			MiscFlags:      0,
-		};
-		let mut staging = None;
-		// SAFETY: a complete description and a valid out slot.
-		let result = unsafe {
-			self
-				.0
-				.device
-				.CreateTexture2D(&desc, None, Some(&mut staging))
-		};
-		let staging = self.0.made("readback", result, staging)?;
+		let size = [width, height];
+		let row = width as usize * inner.texel as usize;
+		let bytes = row * height as usize;
+		// Reuse at most one staging target on WARP. Oversized and
+		// non-WARP reads allocate their target outside the context lock.
+		let reuse = self.0.warp && bytes <= 16 * 1024 * 1024;
+		let temporary = (!reuse)
+			.then(|| Readback::new(&self.0, size, inner.format))
+			.transpose()?;
 		let region = D3D11_BOX {
 			left:   x,
 			top:    y,
@@ -435,26 +524,25 @@ impl backend::Device<Direct3D11> for Device {
 			bottom: y + height,
 			back:   1,
 		};
-		let row = width as usize * inner.texel as usize;
-		let mut texels = vec![0; row * height as usize];
-		let immediate = self.0.immediate.lock();
+		let mut texels = vec![0; bytes];
+		let mut immediate = self.0.immediate.lock();
+		let Immediate { context, readback, .. } = &mut *immediate;
+		let staging = if let Some(temporary) = &temporary {
+			&temporary.raw
+		} else {
+			readback.take_if(|r| r.size != size || r.format != inner.format);
+			let cached = match readback {
+				Some(cached) => cached,
+				None => readback.insert(Readback::new(&self.0, size, inner.format)?),
+			};
+			&cached.raw
+		};
 		let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
 		// SAFETY: the region lies in mip 0 of the texture (the front checks
 		// it); mapping for reading waits for the copy.
 		let result = unsafe {
-			immediate.context.CopySubresourceRegion(
-				&staging,
-				0,
-				0,
-				0,
-				0,
-				&inner.raw,
-				0,
-				Some(&raw const region),
-			);
-			immediate
-				.context
-				.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+			context.CopySubresourceRegion(staging, 0, 0, 0, 0, &inner.raw, 0, Some(&raw const region));
+			context.Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
 		};
 		result.map_err(|error| self.0.error("readback", &error))?;
 		for (line, out) in texels.chunks_exact_mut(row.max(1)).enumerate() {
@@ -472,7 +560,7 @@ impl backend::Device<Direct3D11> for Device {
 			out.copy_from_slice(source);
 		}
 		// SAFETY: the texture mapped above.
-		unsafe { immediate.context.Unmap(&staging, 0) };
+		unsafe { context.Unmap(staging, 0) };
 		Ok(texels)
 	}
 
@@ -481,9 +569,33 @@ impl backend::Device<Direct3D11> for Device {
 	}
 
 	fn wait(&self) {
-		let mut immediate = self.0.immediate.lock();
-		if !self.0.gone() {
-			immediate.wait(&self.0);
+		let shared = &*self.0;
+		let mut immediate = shared.immediate.lock();
+		if shared.gone() {
+			return;
+		}
+		let point = match immediate.signal_fence(shared) {
+			Ok(None) => return immediate.wait_query(shared),
+			point => point,
+		};
+		drop(immediate);
+
+		let waited = point.and_then(|point| point.map_or(Ok(()), |point| point.wait()));
+		let mut immediate = shared.immediate.lock();
+		match waited {
+			Ok(()) => immediate.poll_stamps(),
+			Err(error) => {
+				immediate.disable_fence();
+				if REMOVALS.iter().any(|(removal, _)| *removal == error.code()) {
+					shared.lose();
+				}
+				if self.lost() {
+					immediate.poll_stamps();
+				} else {
+					tracing::debug!(%error, "D3D11 fence wait failed; using event queries");
+					immediate.wait_query(shared);
+				}
+			},
 		}
 	}
 

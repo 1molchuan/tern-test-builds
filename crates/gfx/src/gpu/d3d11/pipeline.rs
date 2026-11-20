@@ -35,6 +35,7 @@ use windows::{
 use super::{
 	Direct3D11,
 	device::Shared,
+	fxc,
 	hlsl::{self, Class, Hlsl, Registers},
 	resources::label,
 };
@@ -144,7 +145,7 @@ struct Stages {
 }
 
 /// Both stages of `desc`.
-fn stages(shared: &Shared, desc: &PipelineDesc<'_, Direct3D11>) -> Result<Stages, Error> {
+fn stages(desc: &PipelineDesc<'_, Direct3D11>) -> Result<Stages, Error> {
 	let shader = &desc.shader.0;
 	let options = &desc.layout.0.options;
 	let fail =
@@ -172,13 +173,9 @@ fn stages(shared: &Shared, desc: &PipelineDesc<'_, Direct3D11>) -> Result<Stages
 		options,
 	)
 	.map_err(|e| fail(desc.fragment, e))?;
-	let vs_code = shared
-		.compiler
-		.bytecode(&vs, hlsl::profile(ShaderStage::Vertex))
-		.map_err(|e| fail(desc.vertex, e))?;
-	let ps_code = shared
-		.compiler
-		.bytecode(&ps, hlsl::profile(ShaderStage::Fragment))
+	let vs_code =
+		fxc::bytecode(&vs, hlsl::profile(ShaderStage::Vertex)).map_err(|e| fail(desc.vertex, e))?;
+	let ps_code = fxc::bytecode(&ps, hlsl::profile(ShaderStage::Fragment))
 		.map_err(|e| fail(desc.fragment, e))?;
 	Ok(Stages { vs, vs_code, ps_code })
 }
@@ -362,7 +359,7 @@ pub(super) fn pipeline(
 ) -> Result<Pipeline, Error> {
 	shared.live()?;
 	let what = format!("pipeline {}", desc.label);
-	let Stages { vs, vs_code, ps_code } = stages(shared, desc)?;
+	let Stages { vs, vs_code, ps_code } = stages(desc)?;
 	let (mut vertex, mut pixel, mut input) = (None, None, None);
 	// SAFETY: FXC's bytecode for the vertex and pixel stages; no class
 	// linkage.

@@ -1,6 +1,9 @@
 //! Textures, buffers, samplers and the bindings of a group.
 
-use std::sync::{Arc, atomic::AtomicU32};
+use std::{
+	ops::Range,
+	sync::{Arc, atomic::AtomicU32},
+};
 
 use parking_lot::Mutex;
 use windows::{
@@ -11,7 +14,7 @@ use windows::{
 		},
 		Direct3D11::{
 			D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_DEPTH_STENCIL, D3D11_BIND_INDEX_BUFFER,
-			D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BIND_VERTEX_BUFFER,
+			D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BIND_VERTEX_BUFFER, D3D11_BOX,
 			D3D11_BUFFER_DESC, D3D11_BUFFEREX_SRV, D3D11_BUFFEREX_SRV_FLAG_RAW,
 			D3D11_COMPARISON_NEVER, D3D11_DEPTH_STENCIL_VIEW_DESC, D3D11_DEPTH_STENCIL_VIEW_DESC_0,
 			D3D11_DSV_DIMENSION_TEXTURE2D, D3D11_DSV_DIMENSION_TEXTURE2DMS, D3D11_FILTER,
@@ -39,9 +42,8 @@ use crate::gpu::types::{
 	TextureDesc, UNIFORM_ALIGN, Uses,
 };
 
-/// Bytes of a buffer's contents kept in memory: uniform buffers and streams,
-/// for drivers without constant buffer offsetting (and uniform buffers'
-/// writes everywhere). Shared by the buffer and the bindings reading it.
+/// Uniform bytes kept on the CPU: buffers retain them for writes, and
+/// bindings use them on drivers without constant buffer offsetting.
 pub(super) type Shadow = Arc<Mutex<Vec<u8>>>;
 
 /// Most bytes a shader reads of one constant buffer binding.
@@ -302,7 +304,7 @@ pub(super) fn largest_index(bytes: &[u8]) -> u32 {
 }
 
 /// The bind and misc flags of a buffer bound as `uses`.
-fn buffer_flags(uses: BufferUses) -> (u32, u32) {
+pub(super) fn buffer_flags(uses: BufferUses) -> (u32, u32) {
 	let mut bind = 0;
 	let mut misc = 0;
 	for (flag, use_) in [
@@ -326,12 +328,54 @@ fn buffer_flags(uses: BufferUses) -> (u32, u32) {
 /// read 4 at a time).
 pub(super) fn buffer_width(size: u64, uses: BufferUses) -> Result<u32, Error> {
 	let align = if uses == BufferUses::UNIFORM {
-		UNIFORM_ALIGN
+		UNIFORM_ALIGN as u32
 	} else {
 		16
 	};
-	u32::try_from(size.max(1).next_multiple_of(align))
-		.map_err(|_| Error::OutOfMemory(format!("a buffer of {size} bytes")))
+	u32::try_from(size.max(1))
+		.ok()
+		.and_then(|size| size.checked_next_multiple_of(align))
+		.ok_or_else(|| Error::OutOfMemory(format!("a buffer of {size} bytes")))
+}
+
+/// A D3D box addressing the half-open byte range of a buffer.
+pub(super) fn buffer_region(start: u32, end: u32) -> D3D11_BOX {
+	D3D11_BOX { left: start, top: 0, front: 0, right: end, bottom: 1, back: 1 }
+}
+
+/// The whole constants touched by `written`, including untouched bytes
+/// at either end. The shadow is padded to a whole constant.
+pub(super) fn constant_range(written: Range<usize>) -> Range<usize> {
+	let start = written.start / 16 * 16;
+	let end = written.end.next_multiple_of(16);
+	start..end
+}
+
+/// A reusable constant buffer for DISCARD uploads. Only the bytes to copy
+/// into the real constant buffer need to be defined on each use.
+pub(super) fn constant_upload<'a>(
+	shared: &Shared,
+	cached: &'a mut Option<(ID3D11Buffer, u32)>,
+	needed: u32,
+) -> Result<&'a ID3D11Buffer, Error> {
+	if cached.as_ref().is_none_or(|(_, width)| *width < needed) {
+		let width = needed.next_power_of_two().max(UNIFORM_ALIGN as u32);
+		let desc = D3D11_BUFFER_DESC {
+			ByteWidth:           width,
+			Usage:               D3D11_USAGE_DEFAULT,
+			BindFlags:           D3D11_BIND_CONSTANT_BUFFER.0 as u32,
+			CPUAccessFlags:      0,
+			MiscFlags:           0,
+			StructureByteStride: 0,
+		};
+		let mut raw = None;
+		// SAFETY: a complete description and a valid out slot. The contents
+		// are not used until uploaded.
+		let result = unsafe { shared.device.CreateBuffer(&desc, None, Some(&mut raw)) };
+		let raw = shared.made("constant buffer upload", result, raw)?;
+		*cached = Some((raw, width));
+	}
+	Ok(&cached.as_ref().expect("constant upload buffer").0)
 }
 
 /// A buffer of `desc` holding `contents`, else zeros.
@@ -483,7 +527,22 @@ pub struct Bindings(pub(super) Arc<[Bound]>);
 fn parts(source: &Source<'_, Direct3D11>) -> (Option<ID3D11Buffer>, Option<Shadow>) {
 	match source {
 		Source::Buffer(buffer) => (buffer.0.raw.clone(), buffer.0.shadow.clone()),
-		Source::Stream(stream) => (stream.raw.clone(), stream.shadow.clone()),
+		Source::Stream(stream) => stream.parts(),
+	}
+}
+
+/// The shader-resource descriptor for a raw buffer window.
+pub(super) fn raw_view_desc(offset: u64, size: u64) -> D3D11_SHADER_RESOURCE_VIEW_DESC {
+	D3D11_SHADER_RESOURCE_VIEW_DESC {
+		Format:        DXGI_FORMAT_R32_TYPELESS,
+		ViewDimension: D3D_SRV_DIMENSION_BUFFEREX,
+		Anonymous:     D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
+			BufferEx: D3D11_BUFFEREX_SRV {
+				FirstElement: (offset / 4) as u32,
+				NumElements:  size.div_ceil(4).max(1) as u32,
+				Flags:        D3D11_BUFFEREX_SRV_FLAG_RAW.0 as u32,
+			},
+		},
 	}
 }
 
@@ -495,17 +554,7 @@ fn raw_view(
 	size: u64,
 ) -> Result<ID3D11ShaderResourceView, Error> {
 	let buffer = buffer.ok_or_else(|| Error::Gpu("a storage binding of a uniform buffer".into()))?;
-	let view = D3D11_SHADER_RESOURCE_VIEW_DESC {
-		Format:        DXGI_FORMAT_R32_TYPELESS,
-		ViewDimension: D3D_SRV_DIMENSION_BUFFEREX,
-		Anonymous:     D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
-			BufferEx: D3D11_BUFFEREX_SRV {
-				FirstElement: (offset / 4) as u32,
-				NumElements:  size.div_ceil(4).max(1) as u32,
-				Flags:        D3D11_BUFFEREX_SRV_FLAG_RAW.0 as u32,
-			},
-		},
-	};
+	let view = raw_view_desc(offset, size);
 	let mut srv = None;
 	// SAFETY: a buffer made with raw views allowed, viewed within its bytes
 	// (the front keeps bindings inside their buffers, whose widths are whole
@@ -572,7 +621,7 @@ pub(super) fn bindings(
 
 #[cfg(test)]
 mod tests {
-	use super::{buffer_width, filter, largest_index};
+	use super::{buffer_width, constant_range, filter, largest_index};
 	use crate::gpu::types::{BufferUses, Filter, SamplerDesc};
 
 	#[test]
@@ -595,7 +644,27 @@ mod tests {
 		assert_eq!(buffer_width(1, BufferUses::UNIFORM), Ok(256));
 		assert_eq!(buffer_width(257, BufferUses::UNIFORM), Ok(512));
 		assert_eq!(buffer_width(20, BufferUses::STORAGE | BufferUses::VERTEX), Ok(32));
-		assert!(buffer_width(u64::MAX / 2, BufferUses::VERTEX).is_err());
+		assert!(buffer_width(u64::MAX, BufferUses::VERTEX).is_err());
+		assert!(buffer_width(u64::from(u32::MAX), BufferUses::UNIFORM).is_err());
+	}
+
+	#[test]
+	fn partial_writes_include_neighbors_and_constant_buffer_padding() {
+		let mut shadow = [1; 256];
+		shadow[12..20].fill(2);
+		let range = constant_range(12..20);
+		assert_eq!(range, 0..32);
+		let mut expected = [1; 32];
+		expected[12..20].fill(2);
+		assert_eq!(&shadow[range], &expected);
+
+		shadow[240..].fill(0);
+		shadow[248..252].fill(3);
+		let range = constant_range(248..252);
+		assert_eq!(range, 240..256);
+		let mut expected = [0; 16];
+		expected[8..12].fill(3);
+		assert_eq!(&shadow[range], &expected);
 	}
 
 	#[test]

@@ -2,6 +2,8 @@
 //! commands on it.
 
 use std::{
+	ffi::c_void,
+	mem::MaybeUninit,
 	ops::Range,
 	sync::{Arc, atomic::Ordering},
 	time::Duration,
@@ -9,17 +11,18 @@ use std::{
 
 use windows::{
 	Win32::{
-		Foundation::RECT,
+		Foundation::{E_FAIL, HANDLE, RECT},
 		Graphics::{
 			Direct3D11::{
 				D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_VERTEX_BUFFER, D3D11_BOX, D3D11_BUFFER_DESC,
-				D3D11_CLEAR_DEPTH, D3D11_CPU_ACCESS_WRITE, D3D11_MAP_WRITE_DISCARD,
-				D3D11_MAPPED_SUBRESOURCE, D3D11_QUERY_EVENT, D3D11_SUBRESOURCE_DATA,
-				D3D11_USAGE_DYNAMIC, D3D11_USAGE_IMMUTABLE, D3D11_VIEWPORT, ID3D11Buffer,
-				ID3D11DepthStencilView, ID3D11DeviceContext1, ID3D11Multithread, ID3D11Query,
-				ID3D11SamplerState, ID3D11ShaderResourceView, ID3DUserDefinedAnnotation,
+				D3D11_CLEAR_DEPTH, D3D11_CPU_ACCESS_WRITE, D3D11_FENCE_FLAG_NONE,
+				D3D11_MAP_WRITE_DISCARD, D3D11_MAPPED_SUBRESOURCE, D3D11_QUERY_EVENT,
+				D3D11_SUBRESOURCE_DATA, D3D11_USAGE_DYNAMIC, D3D11_USAGE_IMMUTABLE, D3D11_VIEWPORT,
+				ID3D11Buffer, ID3D11DepthStencilView, ID3D11Device5, ID3D11DeviceContext1,
+				ID3D11DeviceContext4, ID3D11Fence, ID3D11Multithread, ID3D11Query,
+				ID3D11ShaderResourceView, ID3DUserDefinedAnnotation,
 			},
-			Dxgi::Common::DXGI_FORMAT_R32_UINT,
+			Dxgi::{Common::DXGI_FORMAT_R32_UINT, DXGI_ERROR_DEVICE_REMOVED},
 		},
 	},
 	core::{BOOL, Interface, PCWSTR},
@@ -27,10 +30,10 @@ use windows::{
 
 use super::{
 	commands::{Begin, Command, Commands, Stamp, TexelCopy},
-	device::Shared,
+	device::{Readback, Shared},
 	hlsl::REGISTERS,
 	pipeline::{IOTA_SLOT, Pipeline},
-	resources::{Bindings, Bound, Buffer, Resource, Shadow, Window},
+	resources::{Bindings, Bound, Buffer, Resource, Shadow},
 	stopwatch::{self, Stamps},
 };
 use crate::gpu::types::{Error, MAX_DYNAMIC, MAX_VERTEX_BUFFERS};
@@ -38,24 +41,121 @@ use crate::gpu::types::{Error, MAX_DYNAMIC, MAX_VERTEX_BUFFERS};
 /// Nothing, for every resource register of a stage.
 static NO_VIEWS: [Option<ID3D11ShaderResourceView>; 128] = [const { None }; 128];
 
+/// A group's staged COM pointers, with one mask per shader stage. A slot
+/// absent from a stage's mask must not be passed to D3D11 for that stage.
+struct RegisterBatch<const N: usize> {
+	values: [MaybeUninit<*mut c_void>; N],
+	stages: [u128; 2],
+}
+
+impl<const N: usize> RegisterBatch<N> {
+	fn new() -> Self {
+		Self { values: [MaybeUninit::uninit(); N], stages: [0; 2] }
+	}
+
+	fn set<T: Interface>(&mut self, register: usize, value: Option<&T>, bound: &Bound) {
+		self.values[register].write(value.map_or(std::ptr::null_mut(), Interface::as_raw));
+		let bit = 1_u128 << register;
+		if bound.vertex {
+			self.stages[0] |= bit;
+		}
+		if bound.fragment {
+			self.stages[1] |= bit;
+		}
+	}
+
+	fn runs(&self, stage: usize) -> impl Iterator<Item = Range<usize>> {
+		runs(self.stages[stage])
+	}
+
+	fn ptr(&self, register: usize) -> *const *mut c_void {
+		self.values[register..].as_ptr().cast()
+	}
+}
+
+/// Contiguous runs of set bits, in register order.
+fn runs(mut mask: u128) -> impl Iterator<Item = Range<usize>> {
+	std::iter::from_fn(move || {
+		if mask == 0 {
+			return None;
+		}
+		let start = mask.trailing_zeros() as usize;
+		let end = start + (mask >> start).trailing_ones() as usize;
+		mask &= u128::MAX.unbounded_shl(end as u32);
+		Some(start..end)
+	})
+}
+
+/// The device's fence and submission sequence, used only under the context
+/// lock.
+#[derive(Debug)]
+struct Fence {
+	context: ID3D11DeviceContext4,
+	raw:     ID3D11Fence,
+	value:   u64,
+}
+
+impl Fence {
+	fn new(shared: &Shared, context: &ID3D11DeviceContext1) -> Option<Self> {
+		let device = shared.device.cast::<ID3D11Device5>().ok()?;
+		let context = context.cast::<ID3D11DeviceContext4>().ok()?;
+		let mut raw = None;
+		// SAFETY: a private, initially unsignaled fence and a valid out slot.
+		unsafe { device.CreateFence(0, D3D11_FENCE_FLAG_NONE, &mut raw) }.ok()?;
+		Some(Self { context, raw: raw?, value: 0 })
+	}
+}
+
+/// One fence value that can be waited for without the context lock.
+pub(super) struct FencePoint {
+	raw:   ID3D11Fence,
+	value: u64,
+}
+
+impl FencePoint {
+	/// Waits for this point on the GPU, without accessing the context.
+	pub(super) fn wait(&self) -> windows::core::Result<()> {
+		// SAFETY: the fence is live and Signal has queued this value.
+		// A null event requests a synchronous wait.
+		unsafe {
+			self
+				.raw
+				.SetEventOnCompletion(self.value, HANDLE::default())?;
+			match self.raw.GetCompletedValue() {
+				u64::MAX => Err(windows::core::Error::from_hresult(DXGI_ERROR_DEVICE_REMOVED)),
+				value if value < self.value => Err(windows::core::Error::from_hresult(E_FAIL)),
+				_ => Ok(()),
+			}
+		}
+	}
+}
+
 /// The immediate context and what lives with it. Whatever touches the
 /// context holds the device's one lock on this, without a timeout.
 #[derive(Debug)]
 pub(super) struct Immediate {
-	pub context: ID3D11DeviceContext1,
+	pub context:         ID3D11DeviceContext1,
 	/// Pass labels for GPU debuggers, in debug builds.
-	annotation:  Option<ID3DUserDefinedAnnotation>,
+	annotation:          Option<ID3DUserDefinedAnnotation>,
+	/// Shader and fixed-function state persists across passes.
+	pipeline:            Option<Pipeline>,
 	/// The buffer of 0, 1, 2, … at both of its slots ([`IOTA_SLOT`]).
-	iota:        [Option<ID3D11Buffer>; 2],
+	iota:                [Option<ID3D11Buffer>; 2],
 	/// Its elements.
-	iota_len:    u32,
+	iota_len:            u32,
 	/// Per constant buffer register, where the driver lacks constant buffer
 	/// offsetting: the buffer each bind copies its window into, and its
 	/// size.
-	scratch:     Vec<(Option<ID3D11Buffer>, u64)>,
-	pub stamps:  Stamps,
-	/// Ends [`Self::wait`].
-	event:       Option<ID3D11Query>,
+	scratch:             Vec<(Option<ID3D11Buffer>, u64)>,
+	/// The reusable source buffer for partial constant-buffer uploads.
+	pub constant_upload: Option<(ID3D11Buffer, u32)>,
+	/// WARP's staging target for repeated synchronous reads.
+	pub readback:        Option<Readback>,
+	stamps:              Stamps,
+	/// Uninitialized until the first explicit wait; `Some(None)` uses queries.
+	fence:               Option<Option<Fence>>,
+	/// Ends [`Self::wait_query`] on drivers without a fence.
+	event:               Option<ID3D11Query>,
 }
 
 /// What a replay has set for the pass being replayed.
@@ -92,21 +192,33 @@ impl Immediate {
 		Self {
 			context,
 			annotation,
+			pipeline: None,
 			iota: [None, None],
 			iota_len: 0,
 			scratch: vec![(None, 0); REGISTERS[0] as usize],
+			constant_upload: None,
+			readback: None,
 			stamps: Stamps::default(),
+			fence: None,
 			event: None,
 		}
+	}
+
+	/// Clears the context for a back-buffer change and forgets cached state.
+	pub(super) fn clear_state(&mut self) {
+		// SAFETY: the caller holds the immediate-context lock.
+		unsafe { self.context.ClearState() };
+		self.pipeline = None;
 	}
 
 	/// Replays `commands`.
 	pub(super) fn replay(&mut self, shared: &Shared, commands: &Commands) {
 		self.bind_indices();
 		let mut state = State::default();
-		for command in &commands.list {
+		let recorded = &commands.recorded;
+		for command in &recorded.list {
 			match command {
-				Command::Begin(begin) => self.begin(shared, begin, &mut state),
+				Command::Begin(index) => self.begin(shared, &recorded.passes[*index], &mut state),
 				Command::End => self.end(shared, &mut state),
 				Command::Viewport(rect) => self.viewport(*rect),
 				Command::Scissor(rect) => self.scissor(*rect),
@@ -165,7 +277,7 @@ impl Immediate {
 						);
 					}
 				},
-				Command::Copy(copy) => self.copy(copy),
+				Command::Copy(index) => self.copy(&recorded.copies[*index]),
 			}
 		}
 	}
@@ -365,31 +477,54 @@ impl Immediate {
 	}
 
 	/// Draws with `pipeline` from here on.
-	fn pipeline<'a>(&self, pipeline: &'a Pipeline, state: &mut State<'a>) {
+	fn pipeline<'a>(&mut self, pipeline: &'a Pipeline, state: &mut State<'a>) {
+		let inner = &pipeline.0;
 		if let Some(current) = state.pipeline {
-			if Arc::ptr_eq(&current.0, &pipeline.0) {
+			if Arc::ptr_eq(&current.0, inner) {
 				return;
 			}
-			if current.0.strides != pipeline.0.strides {
-				state.dirty = u8::MAX;
+			for (slot, (old, new)) in current.0.strides.iter().zip(&inner.strides).enumerate() {
+				if old != new {
+					state.dirty |= 1 << slot;
+				}
 			}
-		} else {
-			state.dirty = u8::MAX;
-		}
-		let inner = &pipeline.0;
-		// SAFETY: live shaders and states of one pipeline.
-		unsafe {
-			self.context.VSSetShader(Some(&inner.vertex), None);
-			self.context.PSSetShader(Some(&inner.pixel), None);
-			self.context.IASetInputLayout(inner.input.as_ref());
-			self.context.IASetPrimitiveTopology(inner.topology);
-			self.context.RSSetState(Some(&inner.rasterizer));
-			self
-				.context
-				.OMSetBlendState(Some(&inner.blend), None, u32::MAX);
-			self.context.OMSetDepthStencilState(Some(&inner.depth), 0);
 		}
 		state.pipeline = Some(pipeline);
+		let current = self.pipeline.as_ref().map(|pipeline| &pipeline.0);
+		if current.is_some_and(|current| Arc::ptr_eq(current, inner)) {
+			return;
+		}
+		fn changed<T: Interface>(current: Option<&T>, next: Option<&T>) -> bool {
+			current.map(Interface::as_raw) != next.map(Interface::as_raw)
+		}
+		// SAFETY: live shader and state objects. Only this method sets them;
+		// ClearState also clears our reference to the previous pipeline.
+		unsafe {
+			if changed(current.map(|p| &p.vertex), Some(&inner.vertex)) {
+				self.context.VSSetShader(Some(&inner.vertex), None);
+			}
+			if changed(current.map(|p| &p.pixel), Some(&inner.pixel)) {
+				self.context.PSSetShader(Some(&inner.pixel), None);
+			}
+			if changed(current.and_then(|p| p.input.as_ref()), inner.input.as_ref()) {
+				self.context.IASetInputLayout(inner.input.as_ref());
+			}
+			if current.is_none_or(|p| p.topology != inner.topology) {
+				self.context.IASetPrimitiveTopology(inner.topology);
+			}
+			if changed(current.map(|p| &p.rasterizer), Some(&inner.rasterizer)) {
+				self.context.RSSetState(Some(&inner.rasterizer));
+			}
+			if changed(current.map(|p| &p.blend), Some(&inner.blend)) {
+				self
+					.context
+					.OMSetBlendState(Some(&inner.blend), None, u32::MAX);
+			}
+			if changed(current.map(|p| &p.depth), Some(&inner.depth)) {
+				self.context.OMSetDepthStencilState(Some(&inner.depth), 0);
+			}
+		}
+		self.pipeline = Some(pipeline.clone());
 	}
 
 	/// Sets the vertex buffers the slots changed to (or whose strides
@@ -398,20 +533,43 @@ impl Immediate {
 		let Some(pipeline) = state.pipeline else {
 			return;
 		};
-		let dirty = std::mem::take(&mut state.dirty);
-		for (slot, vertex) in state.vertex.iter().enumerate() {
-			let Some((buffer, offset)) = vertex.filter(|_| dirty & (1 << slot) != 0) else {
+		let mut dirty = std::mem::take(&mut state.dirty);
+		if dirty == 0 {
+			return;
+		}
+		let mut buffers = [MaybeUninit::<*mut c_void>::uninit(); MAX_VERTEX_BUFFERS];
+		let mut offsets = [MaybeUninit::<u32>::uninit(); MAX_VERTEX_BUFFERS];
+		for slot in 0..MAX_VERTEX_BUFFERS {
+			if dirty & (1 << slot) == 0 {
 				continue;
-			};
-			let stride = pipeline.0.strides[slot];
-			// SAFETY: one live buffer, stride and offset.
+			}
+			if let Some((buffer, offset)) = state.vertex[slot] {
+				buffers[slot].write(
+					buffer
+						.0
+						.raw
+						.as_ref()
+						.map_or(std::ptr::null_mut(), Interface::as_raw),
+				);
+				offsets[slot].write(offset);
+			} else {
+				dirty &= !(1 << slot);
+			}
+		}
+		let context = Interface::as_raw(&self.context);
+		let vtable = Interface::vtable(&*self.context);
+		for slots in runs(u128::from(dirty)) {
+			let first = slots.start;
+			// SAFETY: each set bit supplies one initialized buffer pointer,
+			// stride and offset. The recorded buffers outlive the call.
 			unsafe {
-				self.context.IASetVertexBuffers(
-					slot as u32,
-					1,
-					Some(std::ptr::from_ref(&buffer.0.raw)),
-					Some(&raw const stride),
-					Some(&raw const offset),
+				(vtable.IASetVertexBuffers)(
+					context,
+					first as u32,
+					slots.len() as u32,
+					buffers[first..].as_ptr().cast(),
+					pipeline.0.strides[first..].as_ptr(),
+					offsets[first..].as_ptr().cast(),
 				);
 			}
 		}
@@ -433,9 +591,14 @@ impl Immediate {
 		let Some(bases) = pipeline.0.layout.0.registers.bases.get(group as usize) else {
 			return;
 		};
+		let mut views = RegisterBatch::<{ REGISTERS[1] as usize }>::new();
+		let mut samplers = RegisterBatch::<{ REGISTERS[2] as usize }>::new();
+		let mut constants = RegisterBatch::<{ REGISTERS[0] as usize }>::new();
+		let mut first_constants = [0; REGISTERS[0] as usize];
+		let mut counts = [0; REGISTERS[0] as usize];
 		let mut dynamic = offsets.iter();
 		for bound in bindings.0.iter() {
-			let register = bases[bound.class as usize] + bound.local;
+			let register = (bases[bound.class as usize] + bound.local) as usize;
 			match &bound.resource {
 				Resource::Constant(window) => {
 					let extra = if window.dynamic {
@@ -443,95 +606,82 @@ impl Immediate {
 					} else {
 						0
 					};
-					self.constant(shared, register, bound, window, window.offset + u64::from(extra));
-				},
-				Resource::View(view) => {
-					let views = Some(std::slice::from_ref(view));
-					// SAFETY: one live view (or none) at a register below 128.
-					unsafe {
-						if bound.vertex {
-							self.context.VSSetShaderResources(register, views);
-							state.views[0] = state.views[0].max(register + 1);
-						}
-						if bound.fragment {
-							self.context.PSSetShaderResources(register, views);
-							state.views[1] = state.views[1].max(register + 1);
+					let offset = window.offset + u64::from(extra);
+					if shared.offsetting {
+						first_constants[register] = (offset / 16) as u32;
+						counts[register] = (window.size / 16) as u32;
+						constants.set(register, window.buffer.as_ref(), bound);
+					} else if let Some(shadow) = &window.shadow {
+						if let Err(error) =
+							self.copy_window(shared, register, shadow, offset, window.size)
+						{
+							shared.raise("uniform binding", &error);
+						} else {
+							constants.set(register, self.scratch[register].0.as_ref(), bound);
 						}
 					}
 				},
-				Resource::Sampler(sampler) => {
-					self.sampler(register, bound, std::slice::from_ref(sampler));
-				},
+				Resource::View(view) => views.set(register, view.as_ref(), bound),
+				Resource::Sampler(sampler) => samplers.set(register, sampler.as_ref(), bound),
 			}
 		}
-	}
 
-	/// Binds `samplers` (one) at `register`.
-	fn sampler(&self, register: u32, bound: &Bound, samplers: &[Option<ID3D11SamplerState>]) {
-		let samplers = Some(samplers);
-		// SAFETY: one live sampler at a register below 16.
-		unsafe {
-			if bound.vertex {
-				self.context.VSSetSamplers(register, samplers);
-			}
-			if bound.fragment {
-				self.context.PSSetSamplers(register, samplers);
-			}
-		}
-	}
-
-	/// Binds `window` of a uniform block, `offset` bytes in, at `register`.
-	fn constant(
-		&mut self,
-		shared: &Shared,
-		register: u32,
-		bound: &Bound,
-		window: &Window,
-		offset: u64,
-	) {
-		if shared.offsetting {
-			let first = (offset / 16) as u32;
-			let count = (window.size / 16) as u32;
-			let buffer = Some(std::ptr::from_ref(&window.buffer));
-			// SAFETY: one buffer, first constant and count; the window lies
-			// in the buffer (whole 256-byte windows, 4096 constants at most).
+		let context = Interface::as_raw(&self.context);
+		let vtable = Interface::vtable(&*self.context);
+		let vtable1 = Interface::vtable(&self.context);
+		for stage in 0..2 {
+			let vertex = stage == 0;
+			let set_views = if vertex {
+				vtable.VSSetShaderResources
+			} else {
+				vtable.PSSetShaderResources
+			};
+			let set_samplers = if vertex {
+				vtable.VSSetSamplers
+			} else {
+				vtable.PSSetSamplers
+			};
+			let set_constants = if vertex {
+				vtable.VSSetConstantBuffers
+			} else {
+				vtable.PSSetConstantBuffers
+			};
+			let set_windows = if vertex {
+				vtable1.VSSetConstantBuffers1
+			} else {
+				vtable1.PSSetConstantBuffers1
+			};
+			// SAFETY: each run only includes slots initialized for this stage.
+			// Bindings and scratch own the COM objects until these calls return.
 			unsafe {
-				if bound.vertex {
-					self.context.VSSetConstantBuffers1(
-						register,
-						1,
-						buffer,
-						Some(&raw const first),
-						Some(&raw const count),
+				for slots in views.runs(stage) {
+					set_views(context, slots.start as u32, slots.len() as u32, views.ptr(slots.start));
+					state.views[stage] = state.views[stage].max(slots.end as u32);
+				}
+				for slots in samplers.runs(stage) {
+					set_samplers(
+						context,
+						slots.start as u32,
+						slots.len() as u32,
+						samplers.ptr(slots.start),
 					);
 				}
-				if bound.fragment {
-					self.context.PSSetConstantBuffers1(
-						register,
-						1,
-						buffer,
-						Some(&raw const first),
-						Some(&raw const count),
-					);
+				for slots in constants.runs(stage) {
+					let start = slots.start;
+					let count = slots.len() as u32;
+					if shared.offsetting {
+						set_windows(
+							context,
+							start as u32,
+							count,
+							constants.ptr(start),
+							first_constants[start..].as_ptr(),
+							counts[start..].as_ptr(),
+						);
+					} else {
+						set_constants(context, start as u32, count, constants.ptr(start));
+					}
 				}
-			}
-			return;
-		}
-		let Some(shadow) = &window.shadow else {
-			return;
-		};
-		if let Err(error) = self.copy_window(shared, register, shadow, offset, window.size) {
-			shared.raise("uniform binding", &error);
-			return;
-		}
-		let buffers = Some(std::slice::from_ref(&self.scratch[register as usize].0));
-		// SAFETY: one live constant buffer.
-		unsafe {
-			if bound.vertex {
-				self.context.VSSetConstantBuffers(register, buffers);
-			}
-			if bound.fragment {
-				self.context.PSSetConstantBuffers(register, buffers);
 			}
 		}
 	}
@@ -542,12 +692,12 @@ impl Immediate {
 	fn copy_window(
 		&mut self,
 		shared: &Shared,
-		register: u32,
+		register: usize,
 		shadow: &Shadow,
 		offset: u64,
 		size: u64,
 	) -> windows::core::Result<()> {
-		let scratch = &mut self.scratch[register as usize];
+		let scratch = &mut self.scratch[register];
 		if scratch.0.is_none() || scratch.1 < size {
 			let desc = D3D11_BUFFER_DESC {
 				ByteWidth:           size as u32,
@@ -616,9 +766,44 @@ impl Immediate {
 		}
 	}
 
-	/// Blocks until the GPU ran everything submitted, then reads every
-	/// timestamp.
-	pub(super) fn wait(&mut self, shared: &Shared) {
+	/// Queues and flushes a fence point after work submitted so far.
+	pub(super) fn signal_fence(
+		&mut self,
+		shared: &Shared,
+	) -> windows::core::Result<Option<FencePoint>> {
+		let Some(fence) = self
+			.fence
+			.get_or_insert_with(|| Fence::new(shared, &self.context))
+		else {
+			return Ok(None);
+		};
+		fence.value += 1;
+		// SAFETY: this context and fence belong to the same device; the
+		// caller holds the immediate-context lock.
+		unsafe {
+			fence.context.Signal(&fence.raw, fence.value)?;
+			self.context.Flush();
+		}
+		Ok(Some(FencePoint { raw: fence.raw.clone(), value: fence.value }))
+	}
+
+	/// Uses queries for future waits after a fence call fails.
+	pub(super) fn disable_fence(&mut self) {
+		self.fence = Some(None);
+	}
+
+	/// Closes the timestamp batch from this submission.
+	pub(super) fn close_stamps(&mut self) {
+		self.stamps.close(&self.context);
+	}
+
+	/// Reads timestamps ready now, without flushing pending work.
+	pub(super) fn poll_stamps(&mut self) {
+		self.stamps.poll(&self.context);
+	}
+
+	/// Waits with an event query on drivers without a fence.
+	pub(super) fn wait_query(&mut self, shared: &Shared) {
 		let event = match &self.event {
 			Some(event) => event.clone(),
 			None => match stopwatch::query(&shared.device, D3D11_QUERY_EVENT) {
@@ -629,11 +814,15 @@ impl Immediate {
 				},
 			},
 		};
-		// SAFETY: an event query, not in flight.
-		unsafe { self.context.End(&event) };
+		// SAFETY: an event query, not in flight. Flush once so that
+		// GetData need not try to submit pending work on every poll.
+		unsafe {
+			self.context.End(&event);
+			self.context.Flush();
+		}
 		let mut spins = 0_u32;
 		loop {
-			match stopwatch::result::<BOOL>(&self.context, &event, 0) {
+			match stopwatch::result::<BOOL>(&self.context, &event) {
 				Ok(Some(_)) => break,
 				Ok(None) if spins < 64 => {
 					spins += 1;
@@ -646,7 +835,7 @@ impl Immediate {
 				},
 			}
 		}
-		self.stamps.poll(&self.context, true);
+		self.poll_stamps();
 	}
 }
 
@@ -668,7 +857,15 @@ const fn count(range: &Range<u32>) -> u32 {
 
 #[cfg(test)]
 mod tests {
-	use super::indexed_end;
+	use super::{indexed_end, runs};
+
+	#[test]
+	fn binding_runs_keep_unset_registers_out_of_each_call() {
+		let sparse = 0b11_0010 | (1_u128 << 127);
+		assert!(runs(sparse).eq([1..2, 4..6, 127..128]));
+		assert!(runs(u128::MAX).eq([0..128]));
+		assert!(runs(0).next().is_none());
+	}
 
 	#[test]
 	fn indexed_draws_reach_past_their_largest_index_from_their_base() {

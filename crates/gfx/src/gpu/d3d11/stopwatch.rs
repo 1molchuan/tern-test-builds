@@ -131,7 +131,6 @@ pub(super) struct Stamps {
 pub(super) fn result<T: Default>(
 	context: &ID3D11DeviceContext,
 	query: &ID3D11Query,
-	flags: u32,
 ) -> windows::core::Result<Option<T>> {
 	let mut data = T::default();
 	// SAFETY: `GetData` writes at most `size_of::<T>()` bytes into `data`,
@@ -144,7 +143,7 @@ pub(super) fn result<T: Default>(
 			Interface::as_raw(query),
 			(&raw mut data).cast::<c_void>(),
 			size_of::<T>() as u32,
-			flags,
+			D3D11_ASYNC_GETDATA_DONOTFLUSH.0 as u32,
 		)
 	};
 	if code == S_FALSE {
@@ -213,16 +212,10 @@ impl Stamps {
 	}
 
 	/// Reads the submissions the GPU finished, oldest first, into their
-	/// laps; `flush` lets the reads push pending work to the GPU. A read
-	/// that fails (a lost device) gives up every stamp in flight.
-	pub(super) fn poll(&mut self, context: &ID3D11DeviceContext, flush: bool) {
-		let flags = if flush {
-			0
-		} else {
-			D3D11_ASYNC_GETDATA_DONOTFLUSH.0 as u32
-		};
+	/// laps, without flushing. A failed read gives up every stamp in flight.
+	pub(super) fn poll(&mut self, context: &ID3D11DeviceContext) {
 		while let Some(batch) = self.submitted.front() {
-			match Self::read(context, batch, flags) {
+			match Self::read(context, batch) {
 				Ok(true) => {},
 				Ok(false) => return,
 				Err(_) => {
@@ -244,18 +237,14 @@ impl Stamps {
 	}
 
 	/// Reads `batch` into its laps once all of it is ready: whether it was.
-	fn read(
-		context: &ID3D11DeviceContext,
-		batch: &Batch,
-		flags: u32,
-	) -> windows::core::Result<bool> {
-		let clock = result::<D3D11_QUERY_DATA_TIMESTAMP_DISJOINT>(context, &batch.disjoint, flags)?;
+	fn read(context: &ID3D11DeviceContext, batch: &Batch) -> windows::core::Result<bool> {
+		let clock = result::<D3D11_QUERY_DATA_TIMESTAMP_DISJOINT>(context, &batch.disjoint)?;
 		let Some(clock) = clock else {
 			return Ok(false);
 		};
 		let mut ticks = Vec::with_capacity(batch.stamps.len());
 		for stamp in &batch.stamps {
-			match result::<u64>(context, &stamp.query, flags)? {
+			match result::<u64>(context, &stamp.query)? {
 				Some(at) => ticks.push(at),
 				None => return Ok(false),
 			}

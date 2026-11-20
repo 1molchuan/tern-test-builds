@@ -14,21 +14,24 @@
 //!   command lists natively (most but NVIDIA's emulate them in the runtime),
 //!   reset all state at every `FinishCommandList`, and could not pick registers
 //!   by the pipeline bound at replay; a frame's few hundred calls replay in
-//!   microseconds. Replay keeps resources alive by their reference counts until
-//!   it ran; Direct3D 11 itself keeps what submitted work reads.
-//! - **Streams** are dynamic buffers rewritten with `Map(WRITE_DISCARD)`: the
-//!   driver renames them, so a write never waits for the GPU or disturbs
-//!   submitted work, and the fill writes once, straight into the memory the GPU
-//!   reads. The map and unmap take the context's lock; the fill runs without
-//!   it.
+//!   microseconds. Recorders return empty storage to the device for reuse.
+//!   Direct3D 11 keeps what submitted work reads.
+//! - **Uniform streams** use `Map(WRITE_DISCARD)` where constant buffers can be
+//!   offset. The fill runs outside the context lock, and the mapping is
+//!   released even if it panics. **Storage streams** normally fill reusable CPU
+//!   memory and upload to a default buffer. WARP uses discard maps too if it
+//!   can create, view and map a dynamic raw buffer.
 //! - **Bindings** keep their group's resources in the entries' order with their
 //!   register relative to the group's base registers; binding them adds the
 //!   bases the current pipeline's layout gives the group ([`hlsl::Registers`]).
-//!   Uniform blocks bind 256-byte windows of a constant buffer with
-//!   `*SetConstantBuffers1`; where the driver lacks constant buffer offsetting,
-//!   uniform buffers and streams live in memory and each bind copies its window
-//!   into a renamed scratch constant buffer of its register. Storage arrays are
-//!   raw views of a buffer.
+//!   Adjacent slots of each stage and register file are bound together; gaps
+//!   leave existing bindings alone. Uniform blocks bind 256-byte windows of a
+//!   constant buffer with `*SetConstantBuffers1`; where the driver lacks
+//!   constant buffer offsetting, uniform buffers and streams live in memory and
+//!   each bind copies its window into a renamed scratch constant buffer of its
+//!   register. Storage arrays are raw views of a buffer. Small writes to larger
+//!   GPU-backed uniform buffers upload only the affected constants where the
+//!   driver supports partial updates.
 //! - **`vertex_index` and `instance_index`** come from a buffer of 0, 1, 2, …
 //!   bound at two vertex slots of its own (see [`hlsl`]), grown during replay
 //!   before a draw that reads past it: as far as its last vertex or instance,
@@ -37,13 +40,20 @@
 //! - **Passes** set their attachments, clear, and at their end resolve
 //!   (`ResolveSubresource`), discard (`DiscardView`) what is not kept, and
 //!   unbind what they bound, so the next pass can render into what this one
-//!   sampled.
+//!   sampled. Shaders and fixed-function state stay bound across passes until
+//!   they change or the context is cleared.
 //! - **Shaders** go through naga's HLSL writer and FXC ([`fxc`]), compiled once
 //!   per process and kept on disk ([`crate::set_shader_cache`]); pipelines are
 //!   built on several threads at once.
 //! - **Surfaces** are flip-model swapchains made for composition on a
 //!   `DirectComposition` visual over the window's client area, below its child
 //!   windows, with premultiplied alpha. Presenting is part of submitting.
+//!   Pacing and frame-latency changes reuse the back buffers when possible.
+//! - **Waiting** signals a fence under the context lock, then waits without it.
+//!   Drivers without fences use an event query, flushed once before polling.
+//!   Completed timestamps are read after either wait.
+//! - **Readback** on WARP reuses one bounded staging texture for reads of the
+//!   same format and size.
 //! - **Device removal**, from whatever call reports it, marks the device lost
 //!   with the reason the system gives and raises it once as a fault; every
 //!   later call returns doing nothing.

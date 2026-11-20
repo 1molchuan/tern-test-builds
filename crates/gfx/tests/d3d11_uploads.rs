@@ -1,0 +1,154 @@
+//! Direct3D 11 uploads and replay checked through actual draw results.
+
+#![cfg(windows)]
+
+use stencil_gfx::gpu::{
+	Adapter, Bind, BufferDesc, BufferUses, Cull, Device, Entry, EntryKind, Format, InstanceDesc,
+	LayoutDesc, Load, PassDesc, PipelineDesc, Stages, TextureCopy, TextureDesc, TextureWrite,
+	Topology, Uses, d3d11::Direct3D11,
+};
+
+fn device() -> Device<Direct3D11> {
+	pollster::block_on(async {
+		for adapter in Adapter::<Direct3D11>::list(InstanceDesc::default()).await {
+			if let Ok(device) = adapter.open().await {
+				return device;
+			}
+		}
+		panic!("no Direct3D 11 device");
+	})
+}
+
+#[test]
+fn uploads_do_not_change_draws_already_submitted() {
+	let device = device();
+	let mark = device.faults().mark();
+	let shader = device.shader(
+		"upload colors",
+		"
+		@group(0) @binding(0) var<uniform> colors: array<vec4u, 2>;
+		@group(0) @binding(1) var<storage, read> blue: array<u32>;
+		@group(0) @binding(2) var<storage, read> alpha: array<u32>;
+
+		@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+			let p = array(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+			return vec4f(p[i], 0.0, 1.0);
+		}
+		@fragment fn ps() -> @location(0) vec4f {
+			let rgba = vec4u(colors[0].x + colors[1].x, colors[1].y, blue[0], alpha[0]);
+			return vec4f(rgba) / 255.0;
+		}
+	",
+	);
+	let entry = |binding, kind| Entry { binding, stages: Stages::Fragment, kind };
+	let layout = device.layout(&LayoutDesc {
+		label:  "upload colors",
+		groups: &[&[
+			entry(0, EntryKind::Uniform { size: 32, dynamic: false }),
+			entry(1, EntryKind::Storage),
+			entry(2, EntryKind::Storage),
+		]],
+	});
+	let pipe = device.pipeline(&PipelineDesc {
+		label:             "upload colors",
+		layout:            &layout,
+		shader:            &shader,
+		vertex:            "vs",
+		fragment:          "ps",
+		constants:         &[],
+		buffers:           &[],
+		topology:          Topology::Triangles,
+		cull:              Cull::None,
+		format:            Format::Rgba8,
+		blend:             None,
+		depth:             None,
+		samples:           1,
+		alpha_to_coverage: false,
+	});
+	let mut colors = [0_u8; 256];
+	colors[0] = 10;
+	colors[16] = 22;
+	colors[20] = 64;
+	let uniform = device.buffer(
+		&BufferDesc {
+			label: "color uniform",
+			size:  colors.len() as u64,
+			uses:  BufferUses::UNIFORM,
+		},
+		Some(&colors),
+	);
+	let alpha = device.buffer(
+		&BufferDesc { label: "alpha", size: 4, uses: BufferUses::STORAGE },
+		Some(&255_u32.to_le_bytes()),
+	);
+	let mut blue = device.stream("blue", 16, BufferUses::STORAGE);
+	assert!(blue.write(4, |bytes| bytes.copy_from_slice(&96_u32.to_le_bytes())));
+	let bindings = device.bindings(&layout, 0, &[
+		Bind::buffer(&uniform, 0, 32),
+		Bind::stream(&blue, 0, 4),
+		Bind::buffer(&alpha, 0, 4),
+	]);
+	let size = [1, 1];
+	let target =
+		device.texture(&TextureDesc::new("draw", Format::Rgba8, size, Uses::TARGET | Uses::COPY_SRC));
+	let snapshot = device.texture(&TextureDesc::new(
+		"old pixel",
+		Format::Rgba8,
+		size,
+		Uses::COPY_DST | Uses::COPY_SRC,
+	));
+	let draw = |copy_old| {
+		let mut commands = device.commands();
+		{
+			let mut pass =
+				commands.pass(&PassDesc::new("upload colors", &target, Load::Clear([0.0; 4])));
+			pass.pipeline(&pipe);
+			pass.bind(0, &bindings, &[]);
+			pass.draw(0..3, 0..1);
+		}
+		if copy_old {
+			commands.copy(&TextureCopy {
+				src: &target,
+				src_at: [0; 2],
+				dst: &snapshot,
+				dst_at: [0; 2],
+				size,
+				layers: 1,
+			});
+		}
+		device.submit([commands], None);
+	};
+
+	draw(true);
+	device.write_buffer(&uniform, 20, &128_u32.to_le_bytes());
+	assert!(blue.write(4, |bytes| bytes.copy_from_slice(&160_u32.to_le_bytes())));
+	draw(false);
+	device.wait();
+	assert_eq!(device.faults().take_since(mark), None);
+	assert_eq!(device.read_texture(&snapshot, [0, 0, 1, 1]), [32, 64, 96, 255]);
+	assert_eq!(device.read_texture(&target, [0, 0, 1, 1]), [32, 128, 160, 255]);
+}
+
+#[test]
+fn readback_preserves_pixels_when_the_extent_or_format_changes() {
+	let device = device();
+	let mark = device.faults().mark();
+	let make = |format, pixels: &[u8]| {
+		let size = [3, 2];
+		let desc = TextureDesc::new("readback source", format, size, Uses::COPY_SRC | Uses::COPY_DST);
+		let texture = device.texture(&desc);
+		let stride = (pixels.len() / 2) as u32;
+		let write = TextureWrite { at: [0, 0], size, layer: 0, mip: 0, stride };
+		device.write_texture(&texture, &write, pixels);
+		texture
+	};
+	let rgba = make(Format::Rgba8, &[
+		1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+	]);
+	let red = make(Format::R8, &[1, 2, 3, 4, 5, 6]);
+	assert_eq!(device.read_texture(&rgba, [1, 0, 1, 2]), [5, 6, 7, 8, 17, 18, 19, 20]);
+	assert_eq!(device.read_texture(&rgba, [1, 1, 2, 1]), [17, 18, 19, 20, 21, 22, 23, 24]);
+	assert_eq!(device.read_texture(&red, [1, 1, 2, 1]), [5, 6]);
+	assert_eq!(device.read_texture(&rgba, [1, 1, 2, 1]), [17, 18, 19, 20, 21, 22, 23, 24]);
+	assert_eq!(device.faults().take_since(mark), None);
+}
