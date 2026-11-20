@@ -5,14 +5,15 @@
 //! Selections and drags other clients offer are read through pipes on the
 //! main thread (bounded by [`READ_TIMEOUT`]); what this process offers is
 //! written from a short-lived thread per request, so a slow reader never
-//! stalls the windows. Reading this process's own offer would wait on
-//! itself, so its own selection and drag are answered from memory.
+//! stalls the windows, whole into a reader's descriptor blocking or not
+//! (bounded by [`WRITE_TIMEOUT`]). Reading this process's own offer would
+//! wait on itself, so its own selection and drag are answered from memory.
 
 use std::{
 	cell::{Cell, RefCell},
 	fs::File,
-	io::{Read, Write},
-	os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
+	io::{self, ErrorKind, PipeReader, PipeWriter, Read, Write},
+	os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
 	sync::Arc,
 	time::{Duration, Instant},
 };
@@ -49,6 +50,10 @@ use crate::{
 
 /// Longest wait for another client to hand over offered data.
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Longest another client may leave the pipe of this process's offer full
+/// before the rest of the offer is dropped.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What an offer from another client carries (user data of its
 /// `wl_data_offer` or `zwp_primary_selection_offer_v1`).
@@ -465,14 +470,63 @@ impl Data {
 		};
 		tracing::debug!(mime, bytes = bytes.len(), "serving an offer");
 		let spawned = Builder::new("stencil-clipboard", Qos::User).spawn(move || {
-			if let Err(err) = File::from(fd).write_all(&bytes) {
-				tracing::debug!(error = %err, bytes = bytes.len(), "cannot write an offer");
+			match write_offer(&mut File::from(fd), &bytes, WRITE_TIMEOUT) {
+				// The reader took what it wanted and closed its end.
+				Ok(()) => {},
+				Err(err) if err.kind() == ErrorKind::BrokenPipe => {},
+				Err(err) if err.kind() == ErrorKind::TimedOut => {
+					tracing::warn!(bytes = bytes.len(), "another client left an offer unread");
+				},
+				Err(err) => {
+					tracing::debug!(error = %err, bytes = bytes.len(), "cannot write an offer");
+				},
 			}
 		});
 		if let Err(err) = spawned {
 			tracing::warn!(error = %err, "cannot start the clipboard thread");
 		}
 	}
+}
+
+/// Writes all of `bytes` into `pipe`, the descriptor a reader handed over,
+/// whose flags stay as the reader set them (they belong to the file
+/// description both share): when it is non-blocking and full, waits for
+/// room, giving up with [`ErrorKind::TimedOut`] once the reader left it full
+/// for `stall`. A reader that closed its end fails it with
+/// [`ErrorKind::BrokenPipe`].
+fn write_offer(pipe: &mut (impl Write + AsFd), bytes: &[u8], stall: Duration) -> io::Result<()> {
+	let mut rest = bytes;
+	let mut deadline = Instant::now() + stall;
+	while !rest.is_empty() {
+		match pipe.write(rest) {
+			Ok(0) => return Err(ErrorKind::WriteZero.into()),
+			Ok(n) => {
+				rest = &rest[n..];
+				deadline = Instant::now() + stall;
+			},
+			Err(err) if err.kind() == ErrorKind::Interrupted => {},
+			Err(err) if err.kind() == ErrorKind::WouldBlock => {
+				let left = deadline.saturating_duration_since(Instant::now());
+				if left.is_zero() {
+					return Err(ErrorKind::TimedOut.into());
+				}
+				wait_for(pipe.as_fd(), libc::POLLOUT, left);
+			},
+			Err(err) => return Err(err),
+		}
+	}
+	Ok(())
+}
+
+/// Waits at most `left` for `fd` to become ready for `events` (`POLLIN`,
+/// `POLLOUT`), fail or hang up; the caller's next call says which.
+fn wait_for(fd: BorrowedFd<'_>, events: libc::c_short, left: Duration) {
+	let mut pollfd = libc::pollfd { fd: fd.as_raw_fd(), events, revents: 0 };
+	// Rounded up: a wait shorter than a millisecond would not wait at all.
+	let millis = i32::try_from(left.as_micros().div_ceil(1000)).unwrap_or(i32::MAX);
+	// SAFETY: one initialized entry, whose descriptor is borrowed, so open
+	// for the call.
+	unsafe { libc::poll(&raw mut pollfd, 1, millis) };
 }
 
 /// A data source offering every flavor of `payload`.
@@ -520,17 +574,39 @@ fn offer_text(conn: &Connection, offer: &impl Offer) -> Option<String> {
 	Some(payload::text_of(&bytes))
 }
 
+/// The pipe another client writes an offer into: its read end
+/// non-blocking, for [`receive`]'s deadline, and its write end blocking, as
+/// a writer may expect of the descriptor it is handed.
+fn offer_pipe() -> io::Result<(PipeReader, PipeWriter)> {
+	let (read, write) = io::pipe()?;
+	set_nonblocking(read.as_fd())?;
+	Ok((read, write))
+}
+
+/// Makes reads and writes on `fd` return [`ErrorKind::WouldBlock`] instead
+/// of waiting (`O_NONBLOCK`).
+fn set_nonblocking(fd: BorrowedFd<'_>) -> io::Result<()> {
+	let fd = fd.as_raw_fd();
+	// SAFETY: `fd` is borrowed, so open for the call; F_GETFL takes no
+	// argument.
+	let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+	// SAFETY: as above; F_SETFL takes the new status flags.
+	if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+		return Err(io::Error::last_os_error());
+	}
+	Ok(())
+}
+
 /// Reads `mime` of `offer` from its owner through a pipe, for at most
 /// [`READ_TIMEOUT`].
 fn receive(conn: &Connection, offer: &impl Offer, mime: &str) -> Option<Vec<u8>> {
-	let mut fds = [0; 2];
-	// SAFETY: `fds` has room for the two descriptors.
-	if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } != 0 {
-		tracing::warn!(error = %std::io::Error::last_os_error(), "cannot create an offer pipe");
-		return None;
-	}
-	// SAFETY: both descriptors were just created and are owned here.
-	let (read, write) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+	let (mut file, write) = match offer_pipe() {
+		Ok(pipe) => pipe,
+		Err(err) => {
+			tracing::warn!(error = %err, "cannot create an offer pipe");
+			return None;
+		},
+	};
 	offer.ask(mime.to_owned(), write.as_fd());
 	drop(write);
 	if let Err(err) = conn.flush() {
@@ -538,7 +614,6 @@ fn receive(conn: &Connection, offer: &impl Offer, mime: &str) -> Option<Vec<u8>>
 		return None;
 	}
 	let deadline = Instant::now() + READ_TIMEOUT;
-	let mut file = File::from(read);
 	let mut bytes = Vec::new();
 	let mut chunk = [0u8; 8192];
 	loop {
@@ -548,18 +623,15 @@ fn receive(conn: &Connection, offer: &impl Offer, mime: &str) -> Option<Vec<u8>>
 				return Some(bytes);
 			},
 			Ok(n) => bytes.extend_from_slice(&chunk[..n]),
-			Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+			Err(err) if err.kind() == ErrorKind::WouldBlock => {
 				let left = deadline.saturating_duration_since(Instant::now());
 				if left.is_zero() {
 					tracing::warn!(mime, bytes = bytes.len(), "timed out receiving an offer");
 					return None;
 				}
-				let mut pollfd =
-					libc::pollfd { fd: file.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-				// SAFETY: one initialized entry.
-				unsafe { libc::poll(&mut pollfd, 1, left.as_millis().min(i32::MAX as u128) as i32) };
+				wait_for(file.as_fd(), libc::POLLIN, left);
 			},
-			Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {},
+			Err(err) if err.kind() == ErrorKind::Interrupted => {},
 			Err(err) => {
 				tracing::warn!(mime, error = %err, "cannot read an offer");
 				return None;
@@ -802,5 +874,66 @@ mod tests {
 		assert!(ops.contains(DropOp::Copy) && ops.contains(DropOp::Move));
 		assert_eq!(drag_ops(DndAction::empty()), DragOps::NONE);
 		assert_eq!(dnd_actions(DragOps::LINK), DndAction::Copy, "links travel as copies");
+	}
+
+	/// Whether `fd`'s status flags make it non-blocking.
+	fn nonblocking(fd: BorrowedFd<'_>) -> bool {
+		// SAFETY: `fd` is borrowed, so open for the call; F_GETFL takes no
+		// argument.
+		let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) };
+		assert!(flags >= 0, "F_GETFL: {}", io::Error::last_os_error());
+		flags & libc::O_NONBLOCK != 0
+	}
+
+	/// The owner of an offer gets a blocking write end, so a writer that
+	/// expects one does not stop at a full pipe; only the reading side
+	/// waits with a deadline.
+	#[test]
+	fn offers_are_asked_into_a_blocking_write_end() {
+		let (read, write) = offer_pipe().expect("pipe");
+		assert!(!nonblocking(write.as_fd()), "the owner's end blocks");
+		assert!(nonblocking(read.as_fd()), "the reading end does not");
+	}
+
+	/// An offer several times a pipe's capacity reaches a reader that drains
+	/// slowly, whole, through a descriptor the reader made non-blocking.
+	#[test]
+	fn an_offer_reaches_a_slow_reader_whole() {
+		let (mut read, mut write) = io::pipe().expect("pipe");
+		set_nonblocking(write.as_fd()).expect("non-blocking");
+		let offer: Vec<u8> = (0..1u32 << 20).map(|i| (i % 251) as u8).collect();
+		let reader = Builder::new("test-offer-reader", Qos::User)
+			.spawn(move || {
+				let mut got = Vec::new();
+				let mut chunk = [0u8; 16 * 1024];
+				loop {
+					match read.read(&mut chunk) {
+						Ok(0) => break got,
+						Ok(n) => got.extend_from_slice(&chunk[..n]),
+						Err(err) if err.kind() == ErrorKind::Interrupted => {},
+						Err(err) => panic!("reading the offer: {err}"),
+					}
+					std::thread::sleep(Duration::from_millis(1));
+				}
+			})
+			.expect("spawn");
+		write_offer(&mut write, &offer, Duration::from_secs(5)).expect("written whole");
+		drop(write);
+		let got = reader.join().expect("reader");
+		assert_eq!(got.len(), offer.len());
+		assert!(got == offer, "the bytes arrive as offered");
+	}
+
+	/// A reader that never reads holds the writer only until its deadline.
+	#[test]
+	fn an_offer_nobody_reads_is_given_up() {
+		let (_read, mut write) = io::pipe().expect("pipe");
+		set_nonblocking(write.as_fd()).expect("non-blocking");
+		let stall = Duration::from_millis(100);
+		let start = Instant::now();
+		let error = write_offer(&mut write, &vec![7; 1 << 20], stall).expect_err("never read");
+		assert_eq!(error.kind(), ErrorKind::TimedOut);
+		let waited = start.elapsed();
+		assert!(waited >= stall && waited < Duration::from_secs(5), "waited {waited:?}");
 	}
 }
