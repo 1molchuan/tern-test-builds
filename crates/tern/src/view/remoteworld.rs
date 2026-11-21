@@ -589,12 +589,17 @@ fn loopback(app: &mut Tern, address: &str) -> Result<bool, String> {
 	static STARTED: AtomicUsize = AtomicUsize::new(0);
 	let n = STARTED.fetch_add(1, Ordering::Relaxed);
 	let name = format!("tern-loopback-{}-{n}", std::process::id());
-	let mut dir = std::env::temp_dir().join(&name);
+	let dir = std::env::temp_dir().join(&name);
 	// An app's container (the iOS simulator's) lies deeper than a socket's
 	// path may run: `/tmp` is short.
-	if std::os::unix::net::SocketAddr::from_pathname(crate::daemon::private_socket(&dir)).is_err() {
-		dir = std::path::Path::new("/tmp").join(&name);
-	}
+	#[cfg(unix)]
+	let dir = if std::os::unix::net::SocketAddr::from_pathname(crate::daemon::private_socket(&dir))
+		.is_err()
+	{
+		std::path::Path::new("/tmp").join(&name)
+	} else {
+		dir
+	};
 	std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
 	let socket = crate::daemon::private_socket(&dir);
 	app.script.keep_loopback(socket.clone(), dir);
