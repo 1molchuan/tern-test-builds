@@ -3311,6 +3311,59 @@ fn a_drag_beside_nested_blocks_selects_up_to_the_line_level_with_it() {
 	assert_eq!(selection_text(&app.ui), "head\none");
 }
 
+/// A pointer selection whose anchor lies in a `user-select: contain` block
+/// stays inside it even when the drag leaves the block; a drag that starts
+/// outside every contain root still reaches into one.
+#[test]
+fn a_contain_selection_stays_in_its_block() {
+	let mut app = app();
+	let errors = app.ui.add_sheet(
+		"select.css",
+		"html,body{margin:0;font:16px/20px sans-serif}p{margin:0}.contain{user-select:contain}",
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let a = el(&mut app, body, Tag::P);
+	app.ui.add_class(a, "contain");
+	app.ui.append_text(a, "alpha");
+	let b = el(&mut app, body, Tag::P);
+	app.ui.append_text(b, "beta");
+	app.ui.update(0.0);
+
+	// A press at A's start dragged down past B's text ends at A's end.
+	send_real(&mut app, InputEvent::PointerDown {
+		x:       1.0,
+		y:       10.0,
+		button:  PointerButton::Primary,
+		clicks:  1,
+		pointer: Pointer::MOUSE,
+		mods:    Modifiers::default(),
+	});
+	send_real(&mut app, move_at(300.0, 30.0));
+	assert_eq!(selection_text(&app.ui), "alpha", "no text of B");
+	send_real(&mut app, InputEvent::PointerUp {
+		x:       300.0,
+		y:       30.0,
+		button:  PointerButton::Primary,
+		pointer: Pointer::MOUSE,
+		mods:    Modifiers::default(),
+	});
+
+	// A press in B dragged up over A selects into A: containment binds only
+	// selections that start inside it.
+	send_real(&mut app, InputEvent::PointerDown {
+		x:       5.0,
+		y:       30.0,
+		button:  PointerButton::Primary,
+		clicks:  1,
+		pointer: Pointer::MOUSE,
+		mods:    Modifiers::default(),
+	});
+	send_real(&mut app, move_at(1.0, 10.0));
+	let text = selection_text(&app.ui);
+	assert!(text.contains("alpha"), "selected into A: {text:?}");
+}
+
 /// A selected list copies one item per line, each headed by its marker
 /// (laid out apart from the item's text), a nested list's items too,
 /// indented by their parent item's marker.

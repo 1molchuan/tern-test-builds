@@ -46,6 +46,7 @@ versions (`src/changelog.rs`).
 - Restart session daemon (palette and menu bar) asks before ending programs when the daemon can't keep them running, such as on Windows
 - Large panel outlines, solid backgrounds, and rectangular images take less GPU time to redraw
 - macOS: a tab with vCPU or RAM limits runs on your Mac instead of in a Linux VM, with your own shell and tools. Once you allow Tern's limits helper in Login Items (the tab menu offers it), the kernel holds each of the tab's programs to the limits; until then Tern pauses them briefly to hold the vCPU limit and ends the largest when they go over the RAM limit
+- A text selection you start in a pane stays in that pane when you drag past its edge
 
 #### Browser blocks
 

@@ -53,6 +53,15 @@ pub(super) fn selectable(doc: &Document, node: NodeId) -> bool {
 	true
 }
 
+/// The nearest inclusive ancestor element of `node` whose computed
+/// `user-select` is `contain`: a selection started inside it stays inside
+/// it ([`moving_position`]). Nearer `text`, `all` and `auto` values are
+/// looked past.
+pub(super) fn contain_root(doc: &Document, node: NodeId) -> Option<NodeId> {
+	doc.inclusive_ancestors(node)
+		.find(|&n| doc.node(n).style.computed.keyword(Property::UserSelect) == Some(Keyword::Contain))
+}
+
 /// Whether a pointer press on `target` may start a document selection
 /// (selectable, and not inside a button or text field).
 pub(super) fn can_start(doc: &Document, target: NodeId) -> bool {
@@ -239,13 +248,38 @@ pub(super) fn position_from_point(
 		.then_some(at)
 }
 
-/// The selectable text position under (or nearest to) viewport point
-/// `pos`, hit testing the element there (a dragged selection handle's).
-pub(super) fn position_at(doc: &Document, pos: [f32; 2]) -> Option<TextPos> {
-	let element = paint::hit_test(doc, pos[0], pos[1])
+/// The element under viewport point `pos` (the root when nothing is).
+fn element_at(doc: &Document, pos: [f32; 2]) -> NodeId {
+	paint::hit_test(doc, pos[0], pos[1])
 		.and_then(|node| super::dispatch::element_of(doc, node))
-		.unwrap_or_else(|| doc.root());
-	position_from_point(doc, element, pos)
+		.unwrap_or_else(|| doc.root())
+}
+
+/// Whether `node` is `root` or lies inside it.
+fn within(doc: &Document, root: NodeId, node: NodeId) -> bool {
+	doc.inclusive_ancestors(node).any(|n| n == root)
+}
+
+/// The selectable text position for a selection's moving end at viewport
+/// point `pos` over `element`, `kept` being the end that stays: when `kept`
+/// lies inside a [`contain_root`] and the pointer is outside it, the end is
+/// held inside that root (its nearest selectable position) instead.
+pub(super) fn moving_position(
+	doc: &Document,
+	element: NodeId,
+	kept: TextPos,
+	pos: [f32; 2],
+) -> Option<TextPos> {
+	match contain_root(doc, kept.node) {
+		Some(root) if !within(doc, root, element) => position_from_point(doc, root, pos),
+		_ => position_from_point(doc, element, pos),
+	}
+}
+
+/// [`moving_position`] for a viewport point over no known element (a
+/// dragged selection handle's), hit testing the element there.
+pub(super) fn position_at_kept(doc: &Document, kept: TextPos, pos: [f32; 2]) -> Option<TextPos> {
+	moving_position(doc, element_at(doc, pos), kept, pos)
 }
 
 /// Where text node `node` sits in the IFC that lays it out: the holder, the
@@ -450,9 +484,11 @@ pub(super) fn pointer_down(
 	};
 	let (anchor, focus, unit, origin) = match clicks {
 		0 | 1 => match doc.input.selection {
-			// Shift extends from the anchor while its text is still there.
+			// Shift extends from the anchor while its text is still there,
+			// held inside its `user-select: contain` root.
 			Some(selection) if extend && doc.contains(selection.anchor.node) => {
-				(selection.anchor, at, Unit::Char, (selection.anchor, selection.anchor))
+				let focus = moving_position(doc, target, selection.anchor, pos).unwrap_or(at);
+				(selection.anchor, focus, Unit::Char, (selection.anchor, selection.anchor))
 			},
 			_ => (at, at, Unit::Char, (at, at)),
 		},
@@ -469,7 +505,10 @@ pub(super) fn pointer_down(
 	Some(Drag::Text { unit, origin })
 }
 
-/// Pointer moved to `pos` over `element` while selecting.
+/// Pointer moved to `pos` over `element` while selecting. A selection whose
+/// anchor lies inside a `user-select: contain` root stays inside it: the
+/// moving end is placed at the nearest selectable position in the root
+/// while the pointer is outside it.
 pub(super) fn drag(
 	doc: &mut Document,
 	element: NodeId,
@@ -477,7 +516,7 @@ pub(super) fn drag(
 	origin: (TextPos, TextPos),
 	pos: [f32; 2],
 ) {
-	let Some(at) = position_from_point(doc, element, pos) else {
+	let Some(at) = moving_position(doc, element, origin.0, pos) else {
 		return;
 	};
 	let (anchor, focus) = match unit {

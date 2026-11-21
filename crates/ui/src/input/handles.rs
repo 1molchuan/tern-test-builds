@@ -388,7 +388,7 @@ fn drag_end<A: HasUi>(app: &mut A, grab: Grab, aim: [f32; 2]) -> Option<End> {
 	let doc: &mut Document = app.ui();
 	match (grab.owner, grab.fixed) {
 		(Owner::Text, Fixed::Text(fixed)) => {
-			let at = select::position_at(doc, aim)?;
+			let at = select::position_at_kept(doc, fixed, aim)?;
 			if at != fixed && doc.contains(fixed.node) {
 				select::set_selection(doc, Some(Selection { anchor: fixed, focus: at }));
 			}
