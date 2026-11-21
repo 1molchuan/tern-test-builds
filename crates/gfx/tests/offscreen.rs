@@ -1831,7 +1831,15 @@ fn aligned_quads_match_analytic_coverage_at_fractional_device_scale() {
 		}
 		renderer.render_to_image(&gpu, &scene, &mut Blocks, 64, 64, 1.25, Rgba::BLACK)
 	};
-	assert_eq!(draw(false), draw(true));
+	// The general shader's analytic coverage is exact only up to f32: at
+	// scale 1.25 the centers half a device px inside an edge sit at logical
+	// positions f32 cannot hold (8.4 on the top row), so a strict IEEE
+	// rasterizer (lavapipe) covers them 1 - 5e-7. The image's 0.7 opacity
+	// puts channels on 8-bit rounding boundaries, where that flips a level;
+	// coverage the aligned path got wrong would cost far more.
+	let (aligned, general) = (draw(false), draw(true));
+	let diff = max_diff_in(&aligned, &general, Rect::new(0.0, 0.0, 64.0, 64.0));
+	assert!(diff <= 1, "max channel difference {diff}");
 }
 
 /// Size of the images the update tests rewrite.

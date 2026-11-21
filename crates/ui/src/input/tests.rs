@@ -1810,9 +1810,25 @@ fn tab_moves_focus_in_tree_order() {
 }
 
 /// A focused, laid-out `<textarea>` with declarations `css` (monospace UA
-/// font, no padding or border), logging its Input events.
+/// font, no padding or border), logging its Input events. Without a
+/// platform monospace font (the portable backend resolves the generics
+/// through aliases) `monospace` is the Ioskeley Mono fixture, so widths
+/// stay fixed-pitch everywhere.
 fn textarea_app(css: &str) -> (App, NodeId) {
 	let mut app = app();
+	let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../text/tests/fixtures");
+	app.ui
+		.fonts
+		.add_face(
+			"Ioskeley Mono Term",
+			&fixtures.join("IoskeleyMonoTerm-Regular.ttf"),
+			(400.0, 400.0),
+			false,
+		)
+		.expect("the fixture face");
+	app.ui
+		.fonts
+		.alias(crate::text::Family::Named("monospace".to_owned()), "Ioskeley Mono Term");
 	let sheet = format!("html,body{{margin:0}}textarea{{padding:0;border:0;{css}}}");
 	let errors = app.ui.add_sheet("textarea.css", &sheet);
 	assert!(errors.is_empty(), "{errors:?}");

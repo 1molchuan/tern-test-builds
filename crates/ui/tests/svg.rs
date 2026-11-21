@@ -296,7 +296,12 @@ fn mask_reveals_filled_outline() {
 }
 
 /// SVG text fill, transforms and anchors. resvg has no CoreGraphics font
-/// smoothing, so the text opts into `antialiased` like the page does.
+/// smoothing, so the text opts into `antialiased` like the page does. Off
+/// macOS glyphs rasterize like Chrome's on Linux, which ignores the opt-in:
+/// light hinting snaps stems and baselines to whole pixels (an `l` a pixel
+/// wider than resvg draws it) and Linux's mask gamma darkens edges, so the
+/// edges differ more there; a misplaced run, anchor or fill still costs
+/// tens per inked pixel.
 #[test]
 fn text_fill() {
 	let Some(gpu) = gpu() else { return };
@@ -305,7 +310,12 @@ fn text_fill() {
 <g class="note" transform="translate(20,40)"><text x="0" y="0" font-size="21">Hello ink</text><text x="0" y="24" font-size="14">second line</text></g>
 <g class="note" transform="translate(150,30) rotate(-8)"><text x="0" y="0" font-size="16" text-anchor="middle">tilted</text></g>
 </svg>"#;
-	check(&gpu, "text", svg, svg, 0.0, 0.5, 8.0);
+	let (max_all, max_ink) = if cfg!(target_os = "macos") {
+		(0.5, 8.0)
+	} else {
+		(0.6, 10.0)
+	};
+	check(&gpu, "text", svg, svg, 0.0, max_all, max_ink);
 }
 
 /// `clip-path: inset()` on a group clips against its fill box (the page's
