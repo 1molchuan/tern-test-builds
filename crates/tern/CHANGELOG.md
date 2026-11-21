@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.30
+
 ### Added
 
 - Moving focus past the window's edge from a block along it can select the previous or next tab (Settings › General › Move focus past the edge to the next tab)
