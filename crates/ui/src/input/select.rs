@@ -507,7 +507,7 @@ fn extend_unit(
 /// Replaces the document selection (releasing a painted one) and repaints
 /// what changed. An end in a removed text node (a drag whose start was
 /// re-rendered away) selects nothing.
-pub(super) fn set_selection(doc: &mut Document, selection: Option<Selection>) {
+pub fn set_selection(doc: &mut Document, selection: Option<Selection>) {
 	if let Some(painted) = doc.input.painted.take() {
 		painted.release(doc);
 	}

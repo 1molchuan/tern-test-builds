@@ -71,6 +71,9 @@ struct ParagraphInfo {
 	/// every content generation reuses the same allocation.
 	rects:       Vec<gfx::Rect>,
 	decorations: Vec<Decoration>,
+	/// Least top and most bottom over every line box: the bounds hold each
+	/// whole box, so they hold the selection highlights painted inside them
+	/// too.
 	top:         f32,
 	bottom:      f32,
 	grow:        f32,
@@ -313,8 +316,8 @@ impl ParagraphInfo {
 				&& line.height >= 0.0;
 			previous = line.y;
 			height = height.max(line.height);
-			top = top.min(line.y);
-			bottom = bottom.max(line.y + line.height);
+			top = top.min(line.y.min(line.y + line.height));
+			bottom = bottom.max(line.y.max(line.y + line.height));
 			for run in &line.runs {
 				grow = grow.max(reach(run.size));
 			}
@@ -370,7 +373,9 @@ impl ParagraphInfo {
 		start.min(end)..end
 	}
 
-	/// Whether the paragraph at vertical origin `y` may paint inside `view`.
+	/// Whether the paragraph at vertical origin `y` may paint inside `view`:
+	/// some line box, and so any selection highlight inside it, intersects
+	/// the view.
 	fn shows(&self, y: f32, view: gfx::Rect) -> bool {
 		self.top <= self.bottom
 			&& !(y + self.bottom + self.grow < view.y || view.bottom() < y + self.top - self.grow)
@@ -530,8 +535,8 @@ pub fn paint_inline(
 
 /// Whether the inline content of IFC root `root` (not a text field), whose
 /// border box is at `origin`, may paint inside `view`: some paragraph
-/// [`ParagraphInfo::shows`] in it, or an unusual line layout prevents ruling
-/// out the selection's highlights.
+/// [`ParagraphInfo::shows`] in it. The bounds hold every line box, so they
+/// cover the selection highlights inside them.
 pub fn may_paint(e: &Emitter<'_>, root: NodeId, origin: [f32; 2], view: gfx::Rect) -> bool {
 	if extension::affects_subtree(e.doc, root) {
 		return true;
@@ -545,16 +550,14 @@ pub fn may_paint(e: &Emitter<'_>, root: NodeId, origin: [f32; 2], view: gfx::Rec
 		.iter()
 		.chain(&n.layout.anonymous)
 		.zip(&cache.paragraphs)
-		.any(|(inline, info)| {
-			info.shows(by + inline.origin[1], view) || (!info.ordered && e.selects_subtree(root))
-		})
+		.any(|(inline, info)| info.shows(by + inline.origin[1], view))
 }
 
 /// Vertical extent `[top, bottom]` the inline content of IFC root `root` may
-/// paint over without a selection, relative to its border box before its
-/// own scroll offset: the union of its paragraphs'
-/// [`ParagraphInfo::shows`] bounds. Empty (`top > bottom`) without lines,
-/// infinite when some bound is not finite.
+/// paint over, relative to its border box before its own scroll offset: the
+/// union of its paragraphs' [`ParagraphInfo::shows`] bounds, which hold
+/// every line box and so the selection highlights inside them. Empty
+/// (`top > bottom`) without lines, infinite when some bound is not finite.
 pub fn extent(doc: &Document, root: NodeId) -> [f32; 2] {
 	if extension::affects_subtree(doc, root) {
 		return [f32::NEG_INFINITY, f32::INFINITY];
@@ -670,7 +673,6 @@ fn paragraph(
 	let dy = by + inline.origin[1];
 	if let Some(v) = view
 		&& !info.shows(dy, v)
-		&& (info.ordered || !e.selects_subtree(root))
 	{
 		e.mark_culled();
 		return;

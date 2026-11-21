@@ -128,6 +128,8 @@ pub use host_text::{FieldLine, HostText};
 pub use scroll::{ScrollBehavior, ScrollBlock};
 pub(crate) use scroll::{align_axis, programmatic_scroller};
 pub(crate) use select::Bounds;
+#[cfg(test)]
+pub(crate) use select::set_selection;
 pub use shortcut::{KeyPress, Shortcut, ShortcutError};
 use smallvec::SmallVec;
 use stencil_hash::HashSet;

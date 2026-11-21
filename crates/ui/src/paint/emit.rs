@@ -536,9 +536,7 @@ impl<'a> Emitter<'a> {
 						&& !crate::extension::affects_subtree(self.doc, node)
 						&& flow_extent(self.doc, node).is_some_and(|[top, bottom]| {
 							geo.origin[1] + bottom < v.y || v.bottom() < geo.origin[1] + top
-						})
-						&& !self.selects_subtree(node)
-					{
+						}) {
 						// Neither the box nor its run paints inside the clips.
 						self.mark_culled();
 						at += run as usize;
@@ -585,8 +583,9 @@ impl<'a> Emitter<'a> {
 			&& self.listing.depth < MAX_LIST_DEPTH
 	}
 
-	/// A selection can affect a list or the culling of ink inside it only if
-	/// it reaches the subtree being painted.
+	/// A selection can affect a list only if it reaches the subtree being
+	/// painted: lists hold highlight runs, while box culling holds the line
+	/// boxes the highlights lie in.
 	pub(super) fn selects_subtree(&self, node: NodeId) -> bool {
 		self
 			.selection
@@ -1952,14 +1951,15 @@ fn cullable(doc: &Document, node: NodeId, n: &Node) -> bool {
 }
 
 /// Vertical extent `[top, bottom]` that box `node` and the items of its run
-/// ([`Item::Box`]) may paint over without a selection, relative to its
-/// border-box top in its coordinate space: its own box with outer shadows
-/// and outline, its inline content and `svg` content, and its in-flow
-/// descendants, those under its overflow clip bounded by it. Empty when
-/// nothing paints, infinite while unbounded; `None` when the run must paint
-/// wherever it lies (painted content without ink bounds draws anywhere, the
-/// root paints the canvas). Cached per content generation, which every
-/// change in the subtree bumps (scrolling included).
+/// ([`Item::Box`]) may paint over, relative to its border-box top in its
+/// coordinate space: its own box with outer shadows and outline, its inline
+/// content and `svg` content, and its in-flow descendants, those under its
+/// overflow clip bounded by it. Its inline content's bounds hold every line
+/// box, and so the selection highlights inside them. Empty when nothing
+/// paints, infinite while unbounded; `None` when the run must paint wherever
+/// it lies (painted content without ink bounds draws anywhere, the root
+/// paints the canvas). Cached per content generation, which every change in
+/// the subtree bumps (scrolling included).
 pub(super) fn flow_extent(doc: &Document, node: NodeId) -> Option<[f32; 2]> {
 	let n = doc.node(node);
 	let generation = n.paint.generation;
@@ -2490,6 +2490,7 @@ mod tests {
 		Retention, ScrollPhase, Tag, Ui,
 		css::{Length, Property as P, Value},
 		gfx,
+		input::{Selection, TextPos},
 	};
 
 	/// An app driving a document by input.
@@ -3098,6 +3099,44 @@ mod tests {
 		Ui::handle_input(&mut app, up);
 		settle(&mut app, &mut t, &gpu, &mut renderer, "spring back");
 		assert_eq!(app.ui.node(pane).input.overscroll, [0.0; 2], "sprung back");
+	}
+
+	/// A selection over the pane's rows paints the same culled as unculled.
+	#[test]
+	fn culled_painting_keeps_selection_highlights() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			eprintln!("no GPU; skipping");
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+
+		let mut doc = Document::new();
+		let [pane, _] = scroll_page(&mut doc);
+		doc.update(0.0);
+		let mut texts = Vec::new();
+		let mut stack: Vec<NodeId> = doc.children(pane).iter().rev().copied().collect();
+		while let Some(n) = stack.pop() {
+			if doc.node(n).is_text() {
+				texts.push(n);
+			} else {
+				stack.extend(doc.children(n).iter().rev().copied());
+			}
+		}
+		let anchor = TextPos::new(texts[0], 0);
+		let last = texts.len() - 1;
+		let mut focus = TextPos::new(texts[last], 0);
+		crate::input::set_selection(&mut doc, Some(Selection { anchor, focus }));
+		doc.update(0.0);
+		paint(&mut doc, &gpu, &mut renderer, "selected at rest");
+
+		doc.set_scroll(pane, 0.0, 1000.0);
+		doc.update(16.0);
+		paint(&mut doc, &gpu, &mut renderer, "scrolled into the selected rows");
+
+		focus = TextPos::new(texts[last / 2], 0);
+		crate::input::set_selection(&mut doc, Some(Selection { anchor, focus }));
+		doc.update(32.0);
+		paint(&mut doc, &gpu, &mut renderer, "selection moved to another row");
 	}
 
 	/// A long paragraph of nested decorated spans for retained-geometry tests.
