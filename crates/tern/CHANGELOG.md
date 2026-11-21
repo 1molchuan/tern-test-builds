@@ -121,7 +121,7 @@ versions (`src/changelog.rs`).
 - Resuming an omp session in cmd.exe, or another shell Tern has no quoting rules for, no longer types the file in quotes the shell doesn't read
 - An omp question in an agent chat sends on one Enter instead of stopping at its Other answer first
 - Scrolling a chat no longer stops working after Find (⌘F) jumps to a match or a table's selected row comes into view
-- Text selected across a long agent chat no longer makes scrolling and live updates stutter until you clear the selection
+- Selecting text across a long agent chat no longer stutters while you drag, and the selection no longer slows scrolling and live updates until you clear it
 
 #### macOS
 

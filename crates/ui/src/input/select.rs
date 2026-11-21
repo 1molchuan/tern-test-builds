@@ -530,11 +530,26 @@ pub fn set_selection(doc: &mut Document, selection: Option<Selection>) {
 	if ranged(old) || ranged(doc.input.ordered) {
 		doc.visibility.dirty = true;
 	}
-	if let Some(range) = old {
-		repaint(doc, range);
-	}
-	if let Some(range) = doc.input.ordered {
-		repaint(doc, range);
+	// A text node strictly inside both ranges is selected whole in both, so its
+	// highlight is unchanged: when the ranges overlap, repaint only what each
+	// moving end added or dropped.
+	if let (Some((s0, e0)), Some((s1, e1))) = (old, doc.input.ordered)
+		&& doc.contains(s0.node)
+		&& doc.contains(e0.node)
+		&& doc.contains(s1.node)
+		&& doc.contains(e1.node)
+		&& cmp_pos(doc, s1, e0) != Ordering::Greater
+		&& cmp_pos(doc, s0, e1) != Ordering::Greater
+	{
+		repaint(doc, ordered(doc, s0, s1));
+		repaint(doc, ordered(doc, e0, e1));
+	} else {
+		if let Some(range) = old {
+			repaint(doc, range);
+		}
+		if let Some(range) = doc.input.ordered {
+			repaint(doc, range);
+		}
 	}
 }
 
@@ -604,6 +619,15 @@ pub(super) fn cmp_nodes(doc: &Document, a: NodeId, b: NodeId) -> Ordering {
 /// Document order of two text positions.
 fn cmp_pos(doc: &Document, a: TextPos, b: TextPos) -> Ordering {
 	cmp_nodes(doc, a.node, b.node).then(a.offset.cmp(&b.offset))
+}
+
+/// Orders two positions into a range [`repaint`] accepts.
+fn ordered(doc: &Document, a: TextPos, b: TextPos) -> (TextPos, TextPos) {
+	if cmp_pos(doc, a, b) == Ordering::Less {
+		(a, b)
+	} else {
+		(b, a)
+	}
 }
 
 /// Visits nodes in tree order from `from` through `to` (inclusive).

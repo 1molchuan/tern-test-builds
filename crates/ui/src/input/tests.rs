@@ -4,7 +4,7 @@
 //! extents and snap positions).
 
 use super::{scroll::apply, *};
-use crate::{AttrValue, Document, ElementState, InputTuning, NodeId, Tag, Ui};
+use crate::{AttrValue, Dirty, Document, ElementState, InputTuning, NodeId, Tag, Ui};
 
 /// The input tuning test documents run with (their host config's default).
 fn tuning() -> InputTuning {
@@ -3183,6 +3183,64 @@ fn selection_bounds_match_brute_force_tree_order() {
 			);
 		}
 	}
+}
+
+/// Clears every node's [`Dirty::PAINT`] bit as a paint build does, so a
+/// following `set_selection` is judged from a clean baseline (an update alone
+/// never builds the display list).
+fn clear_paint(app: &mut App) {
+	let mut stack = vec![app.ui.root()];
+	while let Some(node) = stack.pop() {
+		app.ui.node_mut(node).dirty.remove(Dirty::PAINT);
+		let children = app.ui.children(node).to_vec();
+		stack.extend(children);
+	}
+}
+
+/// Extending a selection with the moving end repaints only the segment that
+/// end added or dropped, while a selection moving to a disjoint range still
+/// repaints both ranges whole.
+#[test]
+fn extending_a_selection_repaints_only_the_end_that_moved() {
+	let mut app = app();
+	let body = app.ui.body();
+	let list = el(&mut app, body, Tag::Div);
+	let texts: Vec<NodeId> = (0..40)
+		.map(|i| {
+			let row = el(&mut app, list, Tag::Div);
+			app.ui.append_text(row, &format!("row-{i}"))
+		})
+		.collect();
+	app.ui.update(0.0);
+
+	let select = |app: &mut App, anchor: usize, focus: usize| {
+		super::select::set_selection(
+			&mut app.ui,
+			Some(Selection {
+				anchor: TextPos::new(texts[anchor], 0),
+				focus:  TextPos::new(texts[focus], 0),
+			}),
+		);
+	};
+	let marked = |app: &App, node: NodeId| app.ui.node(node).dirty.contains(Dirty::PAINT);
+
+	select(&mut app, 2, 30);
+	clear_paint(&mut app);
+
+	select(&mut app, 2, 31);
+	assert!(marked(&app, texts[30]), "the old focus's row is repainted");
+	assert!(marked(&app, texts[31]), "the new focus's row is repainted");
+	for (i, &text) in texts.iter().enumerate().take(25).skip(5) {
+		assert!(!marked(&app, text), "row {i} is inside both ranges and unchanged");
+	}
+
+	clear_paint(&mut app);
+	select(&mut app, 35, 38);
+	assert!(marked(&app, texts[2]), "the disjoint old range is repainted whole");
+	assert!(marked(&app, texts[15]), "the disjoint old range is repainted whole");
+	assert!(marked(&app, texts[30]), "the disjoint old range is repainted whole");
+	assert!(marked(&app, texts[35]), "the disjoint new range is repainted whole");
+	assert!(marked(&app, texts[38]), "the disjoint new range is repainted whole");
 }
 
 /// Text re-rendered under a drag selection (a live view refreshing) takes
