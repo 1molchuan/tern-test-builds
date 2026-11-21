@@ -221,7 +221,10 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 	let mut next = Vec::with_capacity(sheets.len());
 	for (i, info) in sheets.iter().enumerate() {
 		let old = model.sheets.iter().find(|m| m.name == info.name);
-		let unchanged = state.signature.get(i) == signature.get(i)
+		// Address and length say nothing across an edit: a reverted source
+		// of the edit's length can come back at the address it had.
+		let unchanged = !edited
+			&& state.signature.get(i) == signature.get(i)
 			&& model.sheets.get(i).is_some_and(|m| m.name == info.name);
 		let source = match old {
 			Some(m) if unchanged || &*m.source == info.source => Rc::clone(&m.source),
