@@ -1,9 +1,13 @@
 //! Virtual containers over laid-out documents: pulled and closure-driven.
 
+use std::rc::Rc;
+
 use stencil_hash::{HashMap, HashSet};
 
 use crate::{
-	Document, HasUi, Items, MAX_EXTENT, NodeId, ScrollBehavior, ScrollBlock, Tag, Ui, run_callbacks,
+	Document, HasUi, Items, MAX_EXTENT, NodeId, ScrollBehavior, ScrollBlock, Tag, Ui,
+	input::{Selection, TextPos, selection_text, set_selection},
+	run_callbacks,
 };
 
 /// A 300px scroller holding an empty container: `(doc, scroller, container)`.
@@ -644,4 +648,173 @@ fn percentage_padding_matches_virtual_slots_and_reveal_positions() {
 	d.reveal_item(c, 5, ScrollBlock::Start);
 	assert_eq!(d.node(s).scroll[1], 213.0, "canonical target minus scroll padding");
 	assert_eq!(shown_at(&d, s, row), 7.0, "item reveal honors resolved CSS and scroll padding");
+}
+
+/// A copied container keeps only the items holding the selection's ends
+/// mounted; the app supplies the text of the covered items between them and
+/// copying joins it, a blank line around each inserted text.
+#[test]
+fn a_copied_container_mounts_only_its_selection_ends_and_copies_the_rest() {
+	let (mut d, _s, c) = scroller(".r{height:40px}");
+	d.set_uniform_items(c, 200, 40.0);
+	d.set_items_copied(c, true);
+	d.flush();
+	let wanted = d.wanted_items(c);
+	assert!(wanted.contains(&3), "{wanted:?}");
+	let mut elements = Vec::new();
+	for i in wanted.clone() {
+		let el = d.create(Tag::Div);
+		d.add_class(el, "r");
+		d.append_text(el, &format!("row {i}"));
+		d.insert_before(c, el, None);
+		elements.push(el);
+	}
+	let end_el = d.create(Tag::Div);
+	d.add_class(end_el, "r");
+	d.append_text(end_el, "row 150");
+	d.insert_before(c, end_el, None);
+	d.set_mounted_items_held(c, wanted.start, &elements, &[(150, end_el)]);
+	d.flush();
+	let start_text = d.children(d.item_element(c, 3).expect("item 3"))[0];
+	let end_text = d.children(end_el)[0];
+	let len = d.text_content(end_text).len();
+	set_selection(
+		&mut d,
+		Some(Selection { anchor: TextPos::new(start_text, 0), focus: TextPos::new(end_text, len) }),
+	);
+	d.flush();
+
+	assert!(d.wanted_items(c).end < 100, "the whole covered range stays unwanted");
+	assert_eq!(d.held_items(c).as_slice(), [150usize].as_slice());
+	assert_eq!(d.children(c).len(), d.mounted_items(c).len() + 1, "the window plus the held end");
+	assert!(d.item_element(c, 100).is_none(), "nothing from the covered middle mounts");
+	let missing = d.missing_item_texts(c);
+	assert!(missing.contains(&100), "{missing:?}");
+	for &i in &missing {
+		d.set_item_text(c, i, Rc::from(format!("row {i}")), false);
+	}
+	assert!(d.missing_item_texts(c).is_empty());
+	assert!(!d.items_pending(c), "everything mounted and supplied");
+
+	// Plain items join with a line break, mounted or inserted alike.
+	let expected = (3..151)
+		.map(|i| format!("row {i}"))
+		.collect::<Vec<_>>()
+		.join("\n");
+	assert_eq!(selection_text(&d), expected);
+}
+
+/// Without `set_items_copied`, a selection still wants (and mounts) every
+/// item it covers, as before.
+#[test]
+fn an_uncopied_container_still_mounts_the_whole_covered_range() {
+	let (mut d, _s, c) = scroller(".r{height:40px}");
+	d.set_uniform_items(c, 200, 40.0);
+	d.flush();
+	let wanted = d.wanted_items(c);
+	let mut elements = Vec::new();
+	for i in wanted.clone() {
+		let el = d.create(Tag::Div);
+		d.add_class(el, "r");
+		d.append_text(el, &format!("row {i}"));
+		d.insert_before(c, el, None);
+		elements.push(el);
+	}
+	let end_el = d.create(Tag::Div);
+	d.add_class(end_el, "r");
+	d.append_text(end_el, "row 150");
+	d.insert_before(c, end_el, None);
+	d.set_mounted_items_held(c, wanted.start, &elements, &[(150, end_el)]);
+	d.flush();
+	let start_text = d.children(d.item_element(c, 3).expect("item 3"))[0];
+	let end_text = d.children(end_el)[0];
+	let len = d.text_content(end_text).len();
+	set_selection(
+		&mut d,
+		Some(Selection { anchor: TextPos::new(start_text, 0), focus: TextPos::new(end_text, len) }),
+	);
+	d.flush();
+
+	let w = d.wanted_items(c);
+	assert!(w.start <= 3 && w.end >= 151, "the whole covered range is wanted: {w:?}");
+	assert!(d.held_items(c).is_empty(), "no held ends without copying");
+	assert!(d.missing_item_texts(c).is_empty());
+}
+
+/// A restamped copied item's stored text no longer matches, so it is missing
+/// again until the app supplies it anew.
+#[test]
+fn a_restamped_copied_item_loses_its_stored_text() {
+	let (mut d, _s, c) = scroller(".r{height:40px}");
+	d.sync_items(c, (0..200).map(|k| (k, 1)), |_, _| 40.0);
+	d.set_items_copied(c, true);
+	d.flush();
+	let wanted = d.wanted_items(c);
+	let mut elements = Vec::new();
+	for i in wanted.clone() {
+		let el = d.create(Tag::Div);
+		d.add_class(el, "r");
+		d.append_text(el, &format!("row {i}"));
+		d.insert_before(c, el, None);
+		elements.push(el);
+	}
+	let end_el = d.create(Tag::Div);
+	d.add_class(end_el, "r");
+	d.append_text(end_el, "row 150");
+	d.insert_before(c, end_el, None);
+	d.set_mounted_items_held(c, wanted.start, &elements, &[(150, end_el)]);
+	d.flush();
+	let start_text = d.children(d.item_element(c, 0).expect("item 0"))[0];
+	let end_text = d.children(end_el)[0];
+	let len = d.text_content(end_text).len();
+	set_selection(
+		&mut d,
+		Some(Selection { anchor: TextPos::new(start_text, 0), focus: TextPos::new(end_text, len) }),
+	);
+	d.flush();
+
+	let missing = d.missing_item_texts(c);
+	assert!(!missing.is_empty(), "{missing:?}");
+	for &i in &missing {
+		d.set_item_text(c, i, Rc::from(format!("row {i}")), false);
+	}
+	assert!(d.missing_item_texts(c).is_empty(), "all supplied");
+	d.restamp_item(c, 100, 2, || 40.0);
+	assert!(d.missing_item_texts(c).contains(&100), "the restamped item is missing again");
+	d.set_item_text(c, 100, Rc::from("row 100 again"), false);
+	assert!(!d.missing_item_texts(c).contains(&100));
+}
+
+/// A stored text marked `spaced` copies with a blank line around it, as an
+/// element copying its source does; an unspaced one joins with a line break.
+#[test]
+fn a_spaced_stored_item_copies_with_blank_lines_around_it() {
+	let (mut d, _s, c) = scroller(".r{height:40px}");
+	d.set_uniform_items(c, 4, 40.0);
+	d.set_items_copied(c, true);
+	d.flush();
+	// Only items 0 and 3 are mounted, 3 for the selection's end.
+	let first = d.create(Tag::Div);
+	d.add_class(first, "r");
+	d.append_text(first, "row 0");
+	d.insert_before(c, first, None);
+	let last = d.create(Tag::Div);
+	d.add_class(last, "r");
+	d.append_text(last, "row 3");
+	d.insert_before(c, last, None);
+	d.set_mounted_items_held(c, 0, &[first], &[(3, last)]);
+	d.flush();
+	let start_text = d.children(first)[0];
+	let end_text = d.children(last)[0];
+	let len = d.text_content(end_text).len();
+	set_selection(
+		&mut d,
+		Some(Selection { anchor: TextPos::new(start_text, 0), focus: TextPos::new(end_text, len) }),
+	);
+	d.flush();
+	let missing = d.missing_item_texts(c);
+	assert_eq!(missing, vec![1, 2], "the covered items between the ends");
+	d.set_item_text(c, 1, Rc::from("row 1"), false);
+	d.set_item_text(c, 2, Rc::from("row 2"), true);
+	assert_eq!(selection_text(&d), "row 0\nrow 1\n\nrow 2\n\nrow 3");
 }

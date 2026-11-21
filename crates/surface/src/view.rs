@@ -45,8 +45,12 @@
 //! content rows, [`Wraps`]), picks the blocks `main`'s clip viewport
 //! reaches after each layout and positions them by the persistent model. The
 //! view mounts the blocks it wants ([`mount_main`]) as it syncs and fits. A
-//! frame streaming into one block restamps only the blocks stamped since
-//! the last sync. The host holds its viewport's top on what shows there
+//! selection spanning the transcript keeps only the blocks holding its
+//! ends mounted ([`stencil_ui::Document::set_items_copied`]), copying the
+//! blocks between from the surface document
+//! ([`stencil_ui::Document::set_item_text`]). A frame streaming into one
+//! block restamps only the blocks stamped since the last sync. The host
+//! holds its viewport's top on what shows there
 //! ([`stencil_ui::Document::set_scroll_anchor`]: a box, or a block by its
 //! slot), so blocks measured shorter or taller than estimated move the viewport
 //! with what it shows rather than shift what it shows. Nested columns lay their
@@ -1714,9 +1718,10 @@ struct Blocks {
 	/// Whether each block is a prompt ([`is_prompt`]), in `main`'s order:
 	/// [`View::marks`] reads these instead of every block's props.
 	prompts:  Vec<bool>,
-	/// The blocks' elements mounted in `main`, in order.
+	/// The blocks' elements mounted in `main` — the window and the engine's
+	/// held blocks — in child order.
 	order:    Vec<NodeId>,
-	/// Scratch for the next window, reused across sync and fit.
+	/// Scratch for the next child order, reused across sync and fit.
 	next:     Vec<NodeId>,
 	/// The blocks ever mounted: one mounted again scrolled back into view.
 	listed:   HashSet<Arc<str>>,
@@ -5524,6 +5529,7 @@ fn blocks<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, rebuild: bool, decor: &mut 
 			.sync_items(main, ids.iter().map(|id| (keys[id], stamp(id))), |i, _| {
 				wraps.rows(doc, &ids[i], cols).max(ESTIMATE_LINES) * line
 			});
+		cx.ui.set_items_copied(main, true);
 		b.sigs.clear();
 		b.prompts.clear();
 		for id in ids {
@@ -5747,8 +5753,14 @@ impl<F: FnMut(usize, bool)> Lines<F> {
 /// Mounts `main`'s blocks `wanted` (the engine's window, clamped to the
 /// blocks) as its children in order, releasing the blocks leaving it and
 /// drawing the ones staying (a block stamped since is patched), and tells
-/// the engine ([`stencil_ui::Document::set_mounted_items`]). True when the
-/// blocks mounted changed.
+/// the engine ([`stencil_ui::Document::set_mounted_items_held`]). Beyond the
+/// window it mounts the blocks the engine holds
+/// ([`stencil_ui::Document::held_items`]: a pinned block, and in a copied
+/// container those holding the selection's ends), so a selection spanning
+/// the transcript keeps only its ends mounted; the text of the blocks
+/// between comes from the surface document
+/// ([`stencil_ui::Document::set_item_text`]). True when the blocks mounted
+/// changed.
 fn mount_main<A: HasUi>(
 	cx: &mut Cx<'_, A>,
 	node: &Node,
@@ -5759,47 +5771,109 @@ fn mount_main<A: HasUi>(
 	let ids = node.children();
 	let wanted = wanted.start.min(ids.len())..wanted.end.min(ids.len());
 	let wanted = paced(cx, wanted);
-	let window = &ids[wanted.clone()];
-	let same = m.kids.len() == window.len() && m.kids.iter().zip(window).all(|(a, b)| **a == **b);
+	// The blocks the engine keeps mounted outside the window, ascending.
+	let mut held = cx.ui.held_items(main);
+	held.retain(|i| *i < ids.len() && !wanted.contains(i));
+	// Their place among the children: before the window when they precede
+	// it, after it when they follow.
+	let ordered = || {
+		held
+			.iter()
+			.copied()
+			.filter(|&i| i < wanted.start)
+			.chain(wanted.clone())
+			.chain(held.iter().copied().filter(|&i| i >= wanted.end))
+	};
+	let same = m.kids.len() == held.len() + (wanted.end - wanted.start)
+		&& m
+			.kids
+			.iter()
+			.zip(ordered())
+			.all(|(a, i)| a.as_str() == &*ids[i]);
 	if !same {
-		let live: HashSet<&str> = window.iter().map(|id| &**id).collect();
+		let live: HashSet<&str> = ordered().map(|i| &*ids[i]).collect();
 		for old in std::mem::take(&mut m.kids) {
 			if !live.contains(old.as_str()) {
 				release(cx.ui, cx.st, cx.surface.doc(), &old, node.id());
 			}
 		}
 	}
-	let mut els = std::mem::take(&mut cx.st.blocks.next);
-	els.clear();
-	els.reserve(window.len());
-	for id in window {
-		// A block mounted before scrolls back into the window rather than
-		// arriving: `.sf-back` skips its arrival animations, which would
-		// fade in every block a scroll remounts.
-		let back = !cx.st.nodes.contains_key(&**id) && cx.st.blocks.listed.contains(id);
-		let Some(el) = sync_node(cx, id) else {
+	let mut order = std::mem::take(&mut cx.st.blocks.next);
+	order.clear();
+	order.reserve(held.len() + wanted.len());
+	// What `order` mounts, by block index: held blocks before the window, the
+	// window as far as it mounts, held blocks after it.
+	let mut mounted = Vec::with_capacity(held.len() + wanted.len());
+	for i in held.iter().copied().filter(|&i| i < wanted.start) {
+		if let Some(el) = mount_block(cx, &ids[i]) {
+			order.push(el);
+			mounted.push(i);
+		}
+	}
+	let first = order.len();
+	for i in wanted.clone() {
+		let Some(el) = mount_block(cx, &ids[i]) else {
 			break;
 		};
-		if back {
-			cx.ui.add_class(el, "sf-back");
-		}
-		els.push(el);
+		order.push(el);
+		mounted.push(i);
 	}
-	let window = &window[..els.len()];
+	let len = order.len() - first;
+	for i in held.iter().copied().filter(|&i| i >= wanted.end) {
+		if let Some(el) = mount_block(cx, &ids[i]) {
+			order.push(el);
+			mounted.push(i);
+		}
+	}
+	let held_pairs: Vec<(usize, NodeId)> = mounted
+		.iter()
+		.zip(&order)
+		.filter(|&(i, _)| !wanted.contains(i))
+		.map(|(&i, &el)| (i, el))
+		.collect();
 	if !same {
 		m.kids.clear();
-		m.kids.extend(window.iter().map(|id| id.to_string()));
-		cx.st.blocks.listed.extend(window.iter().cloned());
+		m.kids.extend(mounted.iter().map(|&i| ids[i].to_string()));
+		cx.st
+			.blocks
+			.listed
+			.extend(mounted.iter().map(|&i| Arc::clone(&ids[i])));
 	}
-	let range = wanted.start..wanted.start + els.len();
-	if els == cx.st.blocks.order && cx.ui.mounted_items(main) == range {
-		cx.st.blocks.next = els;
+	let range = wanted.start..wanted.start + len;
+	// The selected blocks the app keeps unmounted: copying takes their text
+	// from the surface document instead of mounting every block between a
+	// selection's ends.
+	let doc = cx.doc();
+	for i in cx.ui.missing_item_texts(main) {
+		let Some(block) = ids.get(i).and_then(|id| doc.get(id)) else {
+			continue;
+		};
+		let text: Rc<str> = Rc::from(copy_text(doc, block));
+		// An md block copies its source in the DOM ([`kinds::md`]): its text
+		// is set apart by a blank line like it.
+		cx.ui.set_item_text(main, i, text, block.kind() == Kind::Md);
+	}
+	if order == cx.st.blocks.order && cx.ui.mounted_items(main) == range {
+		cx.st.blocks.next = order;
 		return false;
 	}
-	place(cx.ui, main, &els);
-	cx.ui.set_mounted_items(main, range.start, &els);
-	cx.st.blocks.next = std::mem::replace(&mut cx.st.blocks.order, els);
+	place(cx.ui, main, &order);
+	cx.ui
+		.set_mounted_items_held(main, range.start, &order[first..first + len], &held_pairs);
+	cx.st.blocks.next = std::mem::replace(&mut cx.st.blocks.order, order);
 	true
+}
+
+/// Mounts or draws block `id` of `main` ([`sync_node`]). A block mounted
+/// before scrolls back rather than arriving: `.sf-back` skips its arrival
+/// animations, which would fade in every block a scroll remounts.
+fn mount_block<A: HasUi>(cx: &mut Cx<'_, A>, id: &Arc<str>) -> Option<NodeId> {
+	let back = !cx.st.nodes.contains_key(&**id) && cx.st.blocks.listed.contains(id);
+	let el = sync_node(cx, id)?;
+	if back {
+		cx.ui.add_class(el, "sf-back");
+	}
+	Some(el)
 }
 
 /// The part of `wanted` (indices into `main`'s blocks) to mount now: all of

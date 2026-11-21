@@ -23,6 +23,13 @@
 //! - closure-driven: [`Ui::set_items`] registers how to build and release item
 //!   `i`, and [`settle_items`] (run by [`crate::run_callbacks`]) does the rest.
 //!
+//! A container can opt into copying without mounting its selection
+//! ([`Document::set_items_copied`]): a selection then keeps only the items
+//! holding its ends mounted ([`Document::held_items`]) and the app supplies
+//! the text of the selected items between them
+//! ([`Document::missing_item_texts`], [`Document::set_item_text`]), which
+//! copying inserts.
+//!
 //! Measurements are committed after layout-dependent work finishes.
 //! [`Document::begin_layout_batch`] lets a host read intermediate layouts
 //! while fitting content without publishing those sizes to the persistent
@@ -58,6 +65,7 @@ mod tests;
 use std::{
 	collections::hash_map::Entry,
 	ops::Range,
+	rc::Rc,
 	sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -183,39 +191,56 @@ pub struct VirtualGroup {
 /// The state of one virtual container.
 pub struct Virtual {
 	/// The items' extents.
-	model:       Model,
+	model:    Model,
 	/// Identifies this model of the items ([`ItemsRevision`]): taken anew
 	/// whenever the model is replaced.
-	instance:    u64,
+	instance: u64,
 	/// DOM children per item (a grid row's cells).
-	span:        usize,
+	span:     usize,
 	/// The items mounted.
-	window:      Range<usize>,
+	window:   Range<usize>,
 	/// Their elements, `span` per item, in order.
-	elements:    Vec<NodeId>,
+	elements: Vec<NodeId>,
 	/// Element-to-place bindings, bounded by the mounted window.
-	places:      HashMap<NodeId, usize>,
+	places:   HashMap<NodeId, usize>,
 	/// Their keys (keyed items), to follow them through edits.
-	keys:        Vec<u64>,
+	keys:     Vec<u64>,
 	/// Mounted elements that committed a real measurement, by current key.
-	recorded:    HashMap<NodeId, u64>,
+	recorded: HashMap<NodeId, u64>,
 	/// The items the clip viewport reaches.
-	wanted:      Range<usize>,
+	wanted:   Range<usize>,
 	/// The container's resolved CSS padding, shared with emitted geometry.
-	css:         [f32; 4],
+	css:      [f32; 4],
 	/// The axis items stack along: 1 the block axis (y), 0 a flex row's
 	/// inline axis (x).
-	axis:        usize,
+	axis:     usize,
 	/// Item px per scrolled px (1 below [`MAX_EXTENT`]).
-	scale:       f32,
+	scale:    f32,
 	/// The viewport's start below the items' origin as last checked: real
 	/// px and item px.
-	view:        (f32, f32),
+	view:     (f32, f32),
 	/// The item kept mounted wherever the window is
 	/// ([`Document::pin_item`]; closure-driven containers).
-	pinned:      Option<usize>,
-	/// The pinned item and its element while outside the window.
-	pin_element: Option<(usize, NodeId)>,
+	pinned:   Option<usize>,
+	/// Items mounted outside `window` and their elements, ascending: the
+	/// pinned item and, in a copied container, those holding the
+	/// selection's ends ([`Document::set_mounted_items_held`]).
+	held:     SmallVec<[(usize, NodeId); 3]>,
+	/// Whether selection copying reads this container's unmounted selected
+	/// items through [`Document::set_item_text`] instead of mounting every
+	/// item between the selection's ends.
+	copied:   bool,
+	/// The items inside this container holding the selection's ends,
+	/// ascending ([`Self::end_items`]).
+	ends:     SmallVec<[usize; 2]>,
+	/// The item range the document selection covers here (what a
+	/// non-copied selection keeps mounted).
+	covered:  Range<usize>,
+	/// Copy text of unmounted covered items, keyed by item key (uniform
+	/// items: their index) with the content stamp it was stored at and
+	/// whether it is set apart by a blank line; a different stamp makes it
+	/// missing again ([`Document::set_item_text`]).
+	texts:    HashMap<u64, (u64, bool, Rc<str>)>,
 }
 
 impl Virtual {
@@ -235,7 +260,11 @@ impl Virtual {
 			scale: 1.0,
 			view: (0.0, 0.0),
 			pinned: None,
-			pin_element: None,
+			held: SmallVec::new(),
+			copied: false,
+			ends: SmallVec::new(),
+			covered: 0..0,
+			texts: HashMap::default(),
 		}
 	}
 
@@ -272,9 +301,9 @@ impl Virtual {
 		self.window == (0..len) && self.elements.len() == len * self.span
 	}
 
-	/// Whether an element is part of the mounted item window or its pin.
+	/// Whether an element is part of the mounted item window or a held item.
 	pub(crate) fn owns(&self, element: NodeId) -> bool {
-		self.places.contains_key(&element) || self.pin_element.is_some_and(|(_, el)| el == element)
+		self.places.contains_key(&element) || self.held.iter().any(|&(_, el)| el == element)
 	}
 
 	/// Groups direct children by mounted item, positioned only by cached sizes.
@@ -282,9 +311,7 @@ impl Virtual {
 		let mut groups = SmallVec::new();
 		let mut first = 0;
 		for (end, &child) in children.iter().enumerate() {
-			let index = if let Some((index, el)) = self.pin_element
-				&& el == child
-			{
+			let index = if let Some(&(index, _)) = self.held.iter().find(|&&(_, el)| el == child) {
 				Some(index)
 			} else if let Some(&place) = self.places.get(&child)
 				&& (place + 1).is_multiple_of(self.span)
@@ -322,9 +349,7 @@ impl Virtual {
 		if self.span != 1 {
 			return None;
 		}
-		if let Some((i, el)) = self.pin_element
-			&& el == element
-		{
+		if let Some(&(i, _)) = self.held.iter().find(|&&(_, el)| el == element) {
 			return (i < e.len()).then(|| *e.key(i));
 		}
 		let p = *self.places.get(&element)?;
@@ -414,9 +439,7 @@ impl Virtual {
 		let el = doc
 			.inclusive_ancestors(node)
 			.find(|&n| doc.nodes[n].parent == Some(c))?;
-		if let Some((index, pinned)) = self.pin_element
-			&& pinned == el
-		{
+		if let Some(&(index, _)) = self.held.iter().find(|&&(_, h)| h == el) {
 			return Some(index);
 		}
 		let item = *self.places.get(&el)? / self.span;
@@ -426,12 +449,13 @@ impl Virtual {
 		}
 	}
 
-	/// The items of container `c` the document selection (`bounds`) keeps
-	/// mounted: from the one holding its start (the first when it starts
-	/// before `c`) to the one holding its end (the last when it ends after
-	/// `c`). So a selection keeps its text however far its ends scroll, or
-	/// it spans: an end whose text node left the document would select
-	/// nothing, and copying reads the selected text from the document.
+	/// The item range the document selection (`bounds`) covers in `c`: from
+	/// the one holding its start (the first when it starts before `c`) to
+	/// the one holding its end (the last when it ends after `c`). A
+	/// non-copied container keeps every one of them mounted so copying reads
+	/// the text from the document; a copied one keeps only the items holding
+	/// the ends mounted ([`Self::end_items`]) and copies the rest through
+	/// [`Document::set_item_text`].
 	fn selected(
 		&self,
 		doc: &Document,
@@ -452,6 +476,119 @@ impl Virtual {
 		};
 		let (first, last) = (at(start.node, 0)?, at(end.node, last)?);
 		(first <= last).then_some(first..last + 1)
+	}
+
+	/// The items inside `c` holding the selection's ends (`bounds`),
+	/// ascending, deduplicated: what a copied container keeps mounted
+	/// around a selection. An end outside `c` holds nothing here.
+	fn end_items(
+		&self,
+		doc: &Document,
+		c: NodeId,
+		bounds: &crate::input::Bounds,
+	) -> SmallVec<[usize; 2]> {
+		let (start, end) = bounds.ends();
+		let mut out: SmallVec<[usize; 2]> = SmallVec::new();
+		for node in [start.node, end.node] {
+			if let Some(i) = self.item_of(doc, c, node)
+				&& !out.contains(&i)
+			{
+				out.push(i);
+			}
+		}
+		out.sort_unstable();
+		out
+	}
+
+	/// The items the app must mount outside `wanted`, ascending: the pinned
+	/// item and, in a copied container, those holding the selection's ends.
+	fn held_wanted(&self) -> SmallVec<[usize; 3]> {
+		let out_of_window = |i: usize| i < self.model.len() && !self.wanted.contains(&i);
+		let mut out: SmallVec<[usize; 3]> = SmallVec::new();
+		if let Some(p) = self.pinned.filter(|&p| out_of_window(p)) {
+			out.push(p);
+		}
+		if self.copied {
+			for &e in &self.ends {
+				if out_of_window(e) && !out.contains(&e) {
+					out.push(e);
+				}
+			}
+		}
+		out.sort_unstable();
+		out.dedup();
+		out
+	}
+
+	/// Whether selection copying keeps only this container's selection-end
+	/// items mounted ([`Document::set_items_copied`]).
+	pub(crate) const fn copied(&self) -> bool {
+		self.copied
+	}
+
+	/// The item range the document selection covers in this container.
+	pub(crate) fn covered(&self) -> Range<usize> {
+		self.covered.clone()
+	}
+
+	/// Indices in `covered` that are neither in the mounted window nor held
+	/// and lack a current stored text (ascending).
+	fn missing_texts(&self) -> Vec<usize> {
+		if !self.copied {
+			return Vec::new();
+		}
+		self
+			.covered
+			.clone()
+			.filter(|&i| !self.window.contains(&i) && !self.held.iter().any(|&(h, _)| h == i))
+			.filter(|&i| !self.has_text(i))
+			.collect()
+	}
+
+	/// The key a stored text of item `index` lives under ([`Self::texts`]).
+	fn text_key(&self, index: usize) -> Option<u64> {
+		match &self.model {
+			Model::Keyed(e) => (index < e.len()).then(|| *e.key(index)),
+			Model::Uniform { len, .. } => (index < *len).then_some(index as u64),
+		}
+	}
+
+	/// Item `index`'s content stamp now (a uniform item's never changes
+	/// within its length).
+	fn stamp_at(&self, index: usize) -> Option<u64> {
+		match &self.model {
+			Model::Keyed(e) => (index < e.len()).then(|| e.stamp(index)),
+			Model::Uniform { len, .. } => (index < *len).then_some(0),
+		}
+	}
+
+	/// Whether a stored text for item `index` still matches its content
+	/// stamp.
+	fn has_text(&self, index: usize) -> bool {
+		let (Some(key), Some(stamp)) = (self.text_key(index), self.stamp_at(index)) else {
+			return false;
+		};
+		self.texts.get(&key).is_some_and(|(s, ..)| *s == stamp)
+	}
+
+	/// The stored copy text of unmounted covered item `index` and whether it
+	/// is set apart by a blank line, current for its content stamp
+	/// ([`Document::set_item_text`]).
+	pub(crate) fn stored_text(&self, index: usize) -> Option<(bool, &Rc<str>)> {
+		if !self.copied || !self.covered.contains(&index) {
+			return None;
+		}
+		if self.window.contains(&index) || self.held.iter().any(|&(h, _)| h == index) {
+			return None;
+		}
+		if !self.has_text(index) {
+			return None;
+		}
+		let key = self.text_key(index)?;
+		self
+			.texts
+			.get(&key)
+			.map(|(_, spaced, text)| (*spaced, text))
 	}
 
 	/// Moves the keyed measurement model out when its container unmounts.
@@ -507,13 +644,13 @@ impl Virtual {
 
 	/// Whether the app already told exactly this ([`Document::mount`]): the
 	/// items from `first` as `elements`, under the keys they have now, with
-	/// `pin`. Nothing is bound or measured anew then.
-	fn holds(&self, first: usize, elements: &[NodeId], pin: Option<(usize, NodeId)>) -> bool {
+	/// `held`. Nothing is bound or measured anew then.
+	fn holds(&self, first: usize, elements: &[NodeId], held: &[(usize, NodeId)]) -> bool {
 		let len = self.model.len();
 		let first = first.min(len);
 		let end = (first + elements.len() / self.span).min(len);
 		self.window == (first..end)
-			&& self.pin_element == pin
+			&& self.held.as_slice() == held
 			&& self.elements == elements[..(end - first) * self.span]
 			&& match &self.model {
 				Model::Keyed(e) => self.keys.iter().eq((first..end).map(|i| e.key(i))),
@@ -521,13 +658,19 @@ impl Virtual {
 			}
 	}
 
-	/// Whether the mounted items (and the pinned one) differ from what the
-	/// viewport wants.
+	/// Whether the mounted items (and the held ones) differ from what the
+	/// viewport wants, or a copied selection still lacks item text.
 	fn pending(&self) -> bool {
-		let pin_out = self
-			.pinned
-			.filter(|&p| p < self.model.len() && !self.wanted.contains(&p));
-		self.wanted != self.window || pin_out != self.pin_element.map(|(i, _)| i)
+		if self.wanted != self.window {
+			return true;
+		}
+		let wanted = self.held_wanted();
+		if wanted.len() != self.held.len()
+			|| wanted.iter().zip(&self.held).any(|(a, &(b, _))| *a != b)
+		{
+			return true;
+		}
+		!self.missing_texts().is_empty()
 	}
 
 	/// Follows the mounted items through a change of the sequence until the
@@ -594,7 +737,6 @@ fn measure(doc: &Document, c: NodeId, v: &Virtual) -> (f32, SmallVec<[Taken; 32]
 	};
 	let mut taken: SmallVec<[Taken; 32]> = SmallVec::new();
 	if span == 1 {
-		let pin = v.pin_element.map(|(_, el)| el);
 		// The decorations since the last item: where they start, where the
 		// last one ends and the part of that after its box.
 		let mut decor: Option<(f32, f32, f32)> = None;
@@ -615,7 +757,7 @@ fn measure(doc: &Document, c: NodeId, v: &Virtual) -> (f32, SmallVec<[Taken; 32]
 					taken.push(item);
 				}
 				place += 1;
-			} else if Some(el) != pin
+			} else if !v.held.iter().any(|&(_, h)| h == el)
 				&& !n.is_text()
 				&& n.pseudo.is_none()
 				&& n.layout.has_box
@@ -749,6 +891,12 @@ pub fn check(doc: &mut Document, geometry: &mut Geometry, containers: &[NodeId])
 		let selected = selection
 			.as_ref()
 			.and_then(|bounds| doc.virtuals.get(&c)?.selected(doc, c, bounds));
+		let ends = selection.as_ref().map_or_else(SmallVec::new, |bounds| {
+			doc.virtuals
+				.get(&c)
+				.filter(|v| v.copied)
+				.map_or_else(SmallVec::new, |v| v.end_items(doc, c, bounds))
+		});
 		let Some(v) = doc.virtuals.get_mut(&c) else {
 			continue;
 		};
@@ -786,12 +934,28 @@ pub fn check(doc: &mut Document, geometry: &mut Geometry, containers: &[NodeId])
 		} else {
 			0..v.model.len()
 		};
-		if let Some(held) = selected {
-			v.wanted = if v.wanted.is_empty() {
-				held
+		if v.copied {
+			if let Some(covered) = selected {
+				v.covered = covered;
+				v.ends = ends;
+				let mut texts = std::mem::take(&mut v.texts);
+				texts.retain(|key, _| v.index_of(*key).is_some_and(|i| v.covered.contains(&i)));
+				v.texts = texts;
 			} else {
-				v.wanted.start.min(held.start)..v.wanted.end.max(held.end)
-			};
+				v.covered = 0..0;
+				v.ends.clear();
+				v.texts.clear();
+			}
+		} else {
+			v.covered = 0..0;
+			v.ends.clear();
+			if let Some(held) = selected {
+				v.wanted = if v.wanted.is_empty() {
+					held
+				} else {
+					v.wanted.start.min(held.start)..v.wanted.end.max(held.end)
+				};
+			}
 		}
 		if mapped_move {
 			doc.mark_layout(c);
@@ -904,9 +1068,15 @@ impl Document {
 			Entry::Occupied(e) if same(&e.get().model) => return,
 			Entry::Occupied(mut e) => {
 				let v = e.get_mut();
+				let len_changed = !matches!(&v.model, Model::Uniform { len: l, .. } if *l == len);
 				v.model = model;
 				v.instance = INSTANCES.fetch_add(1, Ordering::Relaxed);
 				v.recorded.clear();
+				if len_changed {
+					v.ends.clear();
+					v.covered = 0..0;
+					v.texts.clear();
+				}
 			},
 			// One laid out as a plain box before (`set_uniform_items_css` reads
 			// its zoom first) lays out again with its extent.
@@ -1014,33 +1184,105 @@ impl Document {
 			.map_or_default(|v| v.window.clone())
 	}
 
-	/// Whether `container`'s mounted items differ from the wanted ones.
+	/// Whether `container`'s mounted items differ from the wanted ones, a
+	/// held item is missing, or a copied selection still lacks item text.
 	pub fn items_pending(&self, container: NodeId) -> bool {
 		self.virtuals.get(&container).is_some_and(Virtual::pending)
+	}
+
+	/// Items outside [`Document::wanted_items`] the app mounts as well,
+	/// ascending: the pinned item ([`Document::pin_item`]) and, in a copied
+	/// container, those holding the selection's ends.
+	pub fn held_items(&self, container: NodeId) -> SmallVec<[usize; 3]> {
+		self
+			.virtuals
+			.get(&container)
+			.map_or_else(SmallVec::new, Virtual::held_wanted)
+	}
+
+	/// Opts `container` into copying its unmounted selected items through
+	/// [`Document::set_item_text`]: a selection then keeps only the items
+	/// holding its ends mounted ([`Document::held_items`]), not every item
+	/// between.
+	pub fn set_items_copied(&mut self, container: NodeId, on: bool) {
+		let Some(v) = self.virtuals.get_mut(&container) else {
+			return;
+		};
+		if v.copied == on {
+			return;
+		}
+		v.copied = on;
+		if !on {
+			v.ends.clear();
+			v.covered = 0..0;
+			v.texts.clear();
+		}
+		self.visibility.touch(container);
+	}
+
+	/// Unmounted items of a copied container the selection covers whose
+	/// text copying still lacks, ascending.
+	pub fn missing_item_texts(&self, container: NodeId) -> Vec<usize> {
+		self
+			.virtuals
+			.get(&container)
+			.map_or_else(Vec::new, Virtual::missing_texts)
+	}
+
+	/// The text copying uses for unmounted item `index` of a copied
+	/// container while the selection covers it (whole item, set apart by a
+	/// blank line). `spaced`: the item is set apart from what is copied
+	/// around it by a blank line, as an element copying its source is
+	/// ([`Document::set_copy_source`]); otherwise it joins its neighbors
+	/// with a line break.
+	pub fn set_item_text(&mut self, container: NodeId, index: usize, text: Rc<str>, spaced: bool) {
+		let Some(v) = self.virtuals.get_mut(&container) else {
+			return;
+		};
+		if !v.copied || !v.covered.contains(&index) {
+			return;
+		}
+		let (Some(key), Some(stamp)) = (v.text_key(index), v.stamp_at(index)) else {
+			return;
+		};
+		v.texts.insert(key, (stamp, spaced, text));
 	}
 
 	/// Reports that `container`'s children are now exactly the items
 	/// `first..` as `elements` (item span each, in order). Elements must be
 	/// the container's children; other children are not items.
 	pub fn set_mounted_items(&mut self, container: NodeId, first: usize, elements: &[NodeId]) {
-		self.mount(container, first, elements, None);
+		self.mount(container, first, elements, &[]);
 	}
 
-	/// [`Self::set_mounted_items`] with the pinned item and its element
-	/// outside the window.
+	/// [`Document::set_mounted_items`] plus the held items mounted outside the
+	/// window as `(index, element)`, each a child of the container placed before
+	/// the window's elements when its index precedes the window, after them
+	/// otherwise.
+	pub fn set_mounted_items_held(
+		&mut self,
+		container: NodeId,
+		first: usize,
+		elements: &[NodeId],
+		held: &[(usize, NodeId)],
+	) {
+		self.mount(container, first, elements, held);
+	}
+
+	/// [`Self::set_mounted_items`] with the held items outside the window.
 	fn mount(
 		&mut self,
 		container: NodeId,
 		first: usize,
 		elements: &[NodeId],
-		pin: Option<(usize, NodeId)>,
+		held: &[(usize, NodeId)],
 	) {
 		// Told what it holds already (a view syncing rows that all stayed):
 		// no item left or came, so nothing is laid out or checked again.
 		if self
 			.virtuals
 			.get(&container)
-			.is_some_and(|v| v.holds(first, elements, pin))
+			.is_some_and(|v| v.holds(first, elements, held))
 		{
 			return;
 		}
@@ -1051,7 +1293,7 @@ impl Document {
 			v.elements
 				.iter()
 				.copied()
-				.filter(|el| !elements.contains(el))
+				.filter(|el| !elements.contains(el) && !held.iter().any(|&(_, h)| h == *el))
 				.collect()
 		});
 		for el in leaving {
@@ -1087,15 +1329,24 @@ impl Document {
 				.and_then(|place| v.keys.get(*place / v.span))
 				== Some(&*key)
 		});
-		let old = std::mem::replace(&mut v.pin_element, pin);
+		let old = std::mem::replace(&mut v.held, SmallVec::from_slice(held));
 		debug_assert!(
 			elements
 				.iter()
 				.all(|&el| self.nodes[el].parent == Some(container)),
 			"mounted items are the container's children"
 		);
-		if old != pin {
-			for (_, el) in [old, pin].into_iter().flatten() {
+		debug_assert!(
+			held
+				.iter()
+				.all(|&(_, el)| self.nodes[el].parent == Some(container)),
+			"held items are the container's children"
+		);
+		if old.as_slice() != held {
+			for &(_, el) in &old {
+				self.mark_layout(el);
+			}
+			for &(_, el) in held {
 				self.mark_layout(el);
 			}
 		}
@@ -1254,7 +1505,7 @@ impl Document {
 	pub fn item_element(&self, container: NodeId, index: usize) -> Option<NodeId> {
 		let v = self.virtuals.get(&container)?;
 		v.element(index)
-			.or_else(|| v.pin_element.filter(|&(i, _)| i == index).map(|(_, el)| el))
+			.or_else(|| v.held.iter().find(|&&(i, _)| i == index).map(|&(_, el)| el))
 	}
 
 	/// The mounted item `el` (an item's element or inside one) belongs to.
@@ -1263,9 +1514,7 @@ impl Document {
 		let item = self
 			.inclusive_ancestors(el)
 			.find(|&a| self.nodes[a].parent == Some(container))?;
-		if let Some((i, el)) = v.pin_element
-			&& el == item
-		{
+		if let Some(&(i, _)) = v.held.iter().find(|&&(_, h)| h == item) {
 			return Some(i);
 		}
 		if v.elements.len() != v.window.len() * v.span {
@@ -1368,7 +1617,9 @@ pub fn settle_items<A: HasUi>(app: &mut A) -> bool {
 	pending
 }
 
-/// Mounts `c`'s wanted items through its closures, releasing the others.
+/// Mounts `c`'s wanted items through its closures, releasing the others,
+/// and keeps the held items (the pinned one, and a copied container's
+/// selection-end items) mounted outside the window.
 fn fill<A: HasUi>(app: &mut A, c: NodeId) {
 	let Some(mut items) = app.ui().items.remove(&c) else {
 		return;
@@ -1377,31 +1628,33 @@ fn fill<A: HasUi>(app: &mut A, c: NodeId) {
 		app.ui().items.insert(c, items);
 		return;
 	};
-	let (wanted, window, old) = (v.wanted.clone(), v.window.clone(), v.elements.clone());
-	let (pinned, old_pin) = (v.pinned.filter(|&p| p < v.model.len()), v.pin_element);
-	// Old window items leave, the pinned one staying as the pin.
-	let mut pin = None;
+	let (wanted, window, old, old_held) =
+		(v.wanted.clone(), v.window.clone(), v.elements.clone(), v.held.clone());
+	let held_wanted = app.ui().held_items(c);
+	// Old window items leave: the ones the app keeps as held stay, the rest
+	// are released.
+	let mut held_keep: SmallVec<[(usize, NodeId); 3]> = SmallVec::new();
 	for (k, i) in window.clone().enumerate() {
 		if wanted.contains(&i) {
 			continue;
 		}
-		if Some(i) == pinned {
-			pin = Some((i, old[k]));
+		if held_wanted.contains(&i) {
+			held_keep.push((i, old[k]));
 		} else {
 			app.ui().detach(old[k]);
 			(items.unmount)(app, i, old[k]);
 		}
 	}
-	// The old pin stays, returns into the window or leaves.
-	let mut returning = None;
-	if let Some((i, el)) = old_pin {
-		if Some(i) != pinned {
+	// Old held items stay held, return into the window or leave.
+	let mut returning: SmallVec<[(usize, NodeId); 3]> = SmallVec::new();
+	for &(i, el) in &old_held {
+		if wanted.contains(&i) {
+			returning.push((i, el));
+		} else if held_wanted.contains(&i) {
+			held_keep.push((i, el));
+		} else {
 			app.ui().detach(el);
 			(items.unmount)(app, i, el);
-		} else if wanted.contains(&i) {
-			returning = Some((i, el));
-		} else {
-			pin = Some((i, el));
 		}
 	}
 	let mut elements = Vec::with_capacity(wanted.len());
@@ -1412,30 +1665,48 @@ fn fill<A: HasUi>(app: &mut A, c: NodeId) {
 			fresh.push(false);
 			continue;
 		}
-		let el = match returning {
-			Some((r, el)) if r == i => el,
-			_ => (items.mount)(app, i),
+		let el = match returning.iter().position(|&(index, _)| index == i) {
+			Some(pos) => returning.swap_remove(pos).1,
+			None => (items.mount)(app, i),
 		};
 		elements.push(el);
 		fresh.push(true);
 	}
-	if let Some(p) = pinned
-		&& !wanted.contains(&p)
-		&& pin.is_none()
-	{
-		let el = (items.mount)(app, p);
-		app.ui().append(c, el);
-		pin = Some((p, el));
+	// Every held item the viewport wants mounted, kept or newly built.
+	let mut held: SmallVec<[(usize, NodeId); 3]> = SmallVec::new();
+	for &i in &held_wanted {
+		let el = match held_keep.iter().position(|&(index, _)| index == i) {
+			Some(pos) => held_keep.swap_remove(pos).1,
+			None => (items.mount)(app, i),
+		};
+		held.push((i, el));
 	}
 	let ui = app.ui();
-	// Kept items stay in order: place the new ones before their successors.
+	// Place the item children in index order: held items before the window
+	// when they precede it, after it when they follow.
+	let mut placed: Vec<(usize, NodeId, bool)> = Vec::with_capacity(held.len() + elements.len());
+	placed.extend(
+		held
+			.iter()
+			.filter(|&&(i, _)| i < wanted.start)
+			.map(|&(i, el)| (i, el, true)),
+	);
+	for (k, &el) in elements.iter().enumerate() {
+		placed.push((wanted.start + k, el, fresh[k]));
+	}
+	placed.extend(
+		held
+			.iter()
+			.filter(|&&(i, _)| i >= wanted.end)
+			.map(|&(i, el)| (i, el, true)),
+	);
 	let mut next = None;
-	for (k, &el) in elements.iter().enumerate().rev() {
-		if fresh[k] {
+	for &(_, el, place) in placed.iter().rev() {
+		if place {
 			ui.insert_before(c, el, next);
 		}
 		next = Some(el);
 	}
-	ui.mount(c, wanted.start, &elements, pin);
+	ui.mount(c, wanted.start, &elements, held.as_slice());
 	ui.items.insert(c, items);
 }

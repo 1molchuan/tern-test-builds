@@ -1053,6 +1053,42 @@ fn line_break(doc: &Document, from: NodeId, to: NodeId) -> &'static str {
 	}
 }
 
+/// Appends the stored copy text of `c`'s covered items in `range`, joining
+/// each with what precedes it: a blank line between two inserted texts when
+/// either is spaced, else a line break; and a blank line with a DOM piece
+/// (`last`, the last DOM node, or the piece the next one sees through
+/// `after`) when the inserted text is spaced or [`line_break`] enters a
+/// spaced element from `c` down to that piece. Missing texts are skipped
+/// (the app supplies them on its next pass). Whether anything was appended.
+fn append_stored(
+	doc: &Document,
+	c: NodeId,
+	range: Range<usize>,
+	last: Option<NodeId>,
+	out: &mut String,
+	after: &mut Option<(NodeId, bool)>,
+) -> bool {
+	let mut any = false;
+	for index in range {
+		let Some((spaced, text)) = doc.virtuals.get(&c).and_then(|v| v.stored_text(index)) else {
+			continue;
+		};
+		if !out.is_empty() {
+			let sep = if let Some((_, prev_spaced)) = *after {
+				if prev_spaced || spaced { "\n\n" } else { "\n" }
+			} else {
+				let dom_spaced = last.is_some_and(|node| line_break(doc, c, node) == "\n\n");
+				if spaced || dom_spaced { "\n\n" } else { "\n" }
+			};
+			out.push_str(sep);
+		}
+		out.push_str(text);
+		*after = Some((c, spaced));
+		any = true;
+	}
+	any
+}
+
 /// The selected text (see [`super::selection_text`]).
 pub(super) fn text(doc: &Document) -> String {
 	if let Some(painted) = &doc.input.painted {
@@ -1074,7 +1110,71 @@ pub(super) fn text(doc: &Document) -> String {
 	// The walk starts at a text node, maybe inside an element copying its
 	// source: it is entered there.
 	let mut first = true;
+	// Copied containers whose unmounted covered items the walk still owes
+	// text: the container, its covered range and the next covered item to
+	// emit.
+	let mut copies: Vec<(NodeId, Range<usize>, usize)> = Vec::new();
+	// The last inserted stored text's container and spacing, to join the
+	// next DOM piece with it.
+	let mut after: Option<(NodeId, bool)> = None;
+	let any_copied = doc.virtuals.values().any(|v| v.copied());
 	walk(doc, bounds.start.node, bounds.end.node, |node| {
+		// Leave the copied containers this node is not inside: emit the
+		// covered items they still owe after the last one the walk visited.
+		if !copies.is_empty() {
+			copies.retain(|(c, covered, next)| {
+				if doc.inclusive_ancestors(node).any(|n| n == *c) {
+					return true;
+				}
+				if append_stored(doc, *c, *next..covered.end, last, &mut out, &mut after) {
+					after_marker = false;
+				}
+				false
+			});
+		}
+		// Enter the copied containers this node lies in, so items they hold
+		// that the walk never reaches still copy.
+		if any_copied {
+			for c in doc.inclusive_ancestors(node) {
+				if copies.iter().any(|&(cc, ..)| cc == c) {
+					continue;
+				}
+				let Some(v) = doc.virtuals.get(&c) else {
+					continue;
+				};
+				if v.copied() {
+					let covered = v.covered();
+					if !covered.is_empty() {
+						copies.push((c, covered.clone(), covered.start));
+					}
+				}
+			}
+		}
+		// An item element of a copied container: emit the covered items
+		// between the last one emitted and this one.
+		if any_copied
+			&& let Some(c) = doc.parent(node)
+			&& let Some(v) = doc.virtuals.get(&c)
+			&& v.copied()
+			&& let Some(index) = doc.item_index(c, node)
+		{
+			if let Some(state) = copies.iter_mut().find(|(cc, ..)| *cc == c) {
+				let high = index.min(state.1.end);
+				if append_stored(doc, c, state.2..high, last, &mut out, &mut after) {
+					after_marker = false;
+				}
+				state.2 = state.2.max(index + 1).min(state.1.end);
+			} else {
+				let covered = v.covered();
+				let high = index.min(covered.end);
+				let mut next = covered.start;
+				if append_stored(doc, c, next..high, last, &mut out, &mut after) {
+					after_marker = false;
+				}
+				next = next.max(index + 1).min(covered.end);
+				copies.push((c, covered, next));
+			}
+		}
 		if let Some(element) = replaced {
 			if doc.ancestors(node).any(|a| a == element) {
 				return;
@@ -1106,7 +1206,16 @@ pub(super) fn text(doc: &Document) -> String {
 		let cell = cell_of(doc, node);
 		let breaks = |from: Option<NodeId>| from.map_or("\n", |from| line_break(doc, from, node));
 		let empty_item = after_marker && last.is_some_and(|last| ends_empty_item(doc, last, node));
-		if !out.is_empty() && Some(holder) != last_holder && after_marker && !empty_item {
+		if !out.is_empty()
+			&& let Some((c, spaced)) = after.take()
+		{
+			// A DOM piece follows an inserted text: a blank line when the
+			// inserted text is spaced or the DOM side enters a spaced
+			// element from the container down to this piece.
+			let blank = spaced || line_break(doc, c, node) == "\n\n";
+			out.push_str(if blank { "\n\n" } else { "\n" });
+			after_marker = false;
+		} else if !out.is_empty() && Some(holder) != last_holder && after_marker && !empty_item {
 			if !out.ends_with(char::is_whitespace) && !piece.starts_with(char::is_whitespace) {
 				out.push(' ');
 			}
@@ -1142,6 +1251,9 @@ pub(super) fn text(doc: &Document) -> String {
 		after_marker = in_marker(doc, node);
 		out.push_str(&piece);
 	});
+	for (c, covered, next) in copies {
+		append_stored(doc, c, next..covered.end, last, &mut out, &mut after);
+	}
 	out
 }
 

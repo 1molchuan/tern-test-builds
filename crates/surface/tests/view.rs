@@ -500,8 +500,16 @@ fn text_blocks(n: usize) -> Value {
 	json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]])
 }
 
+/// `n` one-line md blocks for `main`, `m0` … `m{n-1}`, reading `para 0` … .
+fn md_blocks(n: usize) -> Value {
+	let blocks: Vec<Value> = (0..n)
+		.map(|i| json!({"id": format!("m{i}"), "k": "md", "p": {"text": format!("para {i}")}}))
+		.collect();
+	json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]])
+}
+
 #[test]
-fn a_selection_keeps_its_blocks_mounted_while_the_transcript_scrolls_away() {
+fn a_selection_keeps_its_text_while_the_transcript_scrolls_away() {
 	let mut pane = Pane::new();
 	pane.frame(text_blocks(400));
 	pane.sync_range(0.0, 300.0);
@@ -513,19 +521,50 @@ fn a_selection_keeps_its_blocks_mounted_while_the_transcript_scrolls_away() {
 	pane.release((b.x + 40.0, b.y + b.h / 2.0));
 	let selected = stencil_ui::input::selection_text(&pane.app.ui);
 	assert!(selected.starts_with("block 1\n") && selected.contains("block 3\n"), "{selected:?}");
-	// Far down the transcript, the selected blocks stay mounted, so the
-	// selection keeps its text to copy.
+	// Far down the transcript, only the blocks holding the selection's ends
+	// (t1, t4) stay mounted, so the selection keeps its text to copy; a
+	// block between them (t2) is not mounted, its text read from the
+	// surface document instead.
 	let height = pane.view.height(&mut pane.app.ui);
 	pane.sync_range(height - 300.0, height);
 	pane.sync();
 	assert!(pane.el("t399").is_some(), "the end is drawn");
-	assert!(pane.el("t1").is_some(), "the selection's blocks stay mounted");
+	assert!(pane.el("t1").is_some(), "the block holding the selection's start stays mounted");
+	assert!(pane.el("t4").is_some(), "the block holding the selection's end stays mounted");
+	assert!(pane.el("t2").is_none(), "a block between the ends is unmounted");
 	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), selected);
 	// Let go, they unmount again.
 	pane.app.ui.clear_selection();
 	pane.sync_range(height - 300.0, height);
 	pane.sync();
 	assert!(pane.el("t1").is_none(), "unselected blocks far away unmount");
+}
+
+#[test]
+fn a_selection_across_md_blocks_keeps_its_text_while_the_transcript_scrolls_away() {
+	let mut pane = Pane::new();
+	pane.frame(md_blocks(400));
+	pane.sync_range(0.0, 300.0);
+	pane.sync();
+	let (first, last) = (pane.el("m1").expect("m1 drawn"), pane.el("m4").expect("m4 drawn"));
+	let (a, b) = (pane.app.ui.rect(first), pane.app.ui.rect(last));
+	pane.press((a.x + 1.0, a.y + a.h / 2.0), 1);
+	pane.move_to((b.x + 40.0, b.y + b.h / 2.0));
+	pane.release((b.x + 40.0, b.y + b.h / 2.0));
+	let selected = stencil_ui::input::selection_text(&pane.app.ui);
+	assert!(selected.contains("para 1") && selected.contains("para 3"), "{selected:?}");
+	// Scrolled far away, the blocks holding the selection's ends stay
+	// mounted and the ones between come from the surface document. An md
+	// block copies its source in the DOM, so its text is set apart by a
+	// blank line either way and the copy text does not change.
+	let height = pane.view.height(&mut pane.app.ui);
+	pane.sync_range(height - 300.0, height);
+	pane.sync();
+	assert!(pane.el("m399").is_some(), "the end is drawn");
+	assert!(pane.el("m1").is_some(), "the block holding the selection's start stays mounted");
+	assert!(pane.el("m4").is_some(), "the block holding the selection's end stays mounted");
+	assert!(pane.el("m2").is_none(), "a block between the ends is unmounted");
+	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), selected);
 }
 
 #[test]
