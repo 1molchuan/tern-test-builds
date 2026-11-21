@@ -141,6 +141,7 @@ versions (`src/changelog.rs`).
 
 - The keyboard no longer freezes now and then: Tern hides macOS's caret badges in its own windows, leaving the setting alone for other apps
 - A new terminal on a busy Mac no longer sometimes opens blank, its shell stuck before the first prompt
+- Switching to a tab with a web page no longer freezes the window: showing a page's frame from its own thread no longer deadlocks against the main thread's Core Animation commit when the page and the window change at once
 - Tern no longer occasionally freezes while several terminals open and close at the same moment
 - Opening a cloud-only iCloud Drive, Desktop & Documents, Google Drive or Dropbox file in a pane downloads it instead of failing with "Resource deadlock avoided", locally and over Tern Remote (run `tern remote install` again to update a remote service installed before)
 

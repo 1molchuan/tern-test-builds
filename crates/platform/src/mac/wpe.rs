@@ -301,6 +301,12 @@ unsafe impl Sync for Layer {}
 /// ([`Screen::hold`]) while a change of its own to it waits for its
 /// commit: its resizes, and the frames it shows itself. Meanwhile frames
 /// wait for the main thread, as they do while it grabs them.
+///
+/// Commits take Core Animation's own locks in its order: the context lock
+/// before the transaction lock, as the run loop's flush of a commit does.
+/// So no commit here pre-takes `+[CATransaction lock]`: a commit elsewhere
+/// may hold the context lock while it waits for the transaction lock, and
+/// pre-taking it here inverts that order and deadlocks.
 pub struct Screen {
 	/// The layer.
 	layer: Layer,
@@ -325,29 +331,6 @@ thread_local! {
 	static HELD: RefCell<Vec<std::sync::Weak<Screen>>> = const { RefCell::new(Vec::new()) };
 	/// The main run loop's observer that lets them go after each commit.
 	static RELEASER: RefCell<Option<CFRetained<CFRunLoopObserver>>> = const { RefCell::new(None) };
-}
-
-/// Core Animation's own lock (`+[CATransaction lock]`), while it lives.
-/// Wherever a screen's layer changes, it is taken before the screen's
-/// state: one order on every thread, so a transaction or commit that holds
-/// it and fits a screen ([`Screen::fit`]) never waits for a thread that
-/// holds the state and waits for it.
-struct Locked;
-
-impl Locked {
-	/// Takes the lock (recursive: a commit inside takes it again).
-	fn take() -> Self {
-		// SAFETY: released once, by `drop`, on this thread.
-		unsafe { CATransaction::lock() };
-		Self
-	}
-}
-
-impl Drop for Locked {
-	fn drop(&mut self) {
-		// SAFETY: taken by `take` on this thread.
-		unsafe { CATransaction::unlock() };
-	}
 }
 
 /// Where the main run loop's commit observer (Core Animation's,
@@ -407,7 +390,6 @@ impl Screen {
 
 	/// Fits the layer to `bounds`, the view's (main thread).
 	fn fit(self: &Arc<Self>, bounds: NSRect) {
-		let _locked = Locked::take();
 		let mut state = self.state.lock();
 		if self.layer.0.frame() != bounds {
 			self.hold(&mut state);
@@ -421,7 +403,6 @@ impl Screen {
 	/// Makes `shown` the layer's contents in the main thread's transaction;
 	/// the buffer it replaces, to hand back.
 	fn put(self: &Arc<Self>, shown: Shown) -> Option<usize> {
-		let _locked = Locked::take();
 		let mut state = self.state.lock();
 		self.hold(&mut state);
 		let contents: &AnyObject = match &shown {
@@ -440,9 +421,6 @@ impl Screen {
 	/// Shows `surface`, GPU buffer `key`, at once from any thread, in a
 	/// transaction of its own, unless the main thread is to show it.
 	pub fn show_now(&self, key: usize, surface: &Surface) -> ShowNow {
-		// Held through the commit: the main thread holds nothing of the
-		// layer's back from here on.
-		let _locked = Locked::take();
 		let mut state = self.state.lock();
 		if state.grabbed || state.held {
 			return ShowNow::Deferred;
