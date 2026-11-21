@@ -3058,6 +3058,133 @@ fn selection_bounds_exclude_subtrees_outside_the_selection() {
 	assert!(!bounds.excludes_subtree(doc, mid), "a subtree between the endpoints");
 }
 
+/// [`select::Bounds::range_in`] and [`select::Bounds::excludes_subtree`]
+/// match brute-force ancestor-chain comparison on every node across wide
+/// sibling containers, mixed nesting depths, ancestor/descendant endpoints,
+/// non-selectable subtrees, and single-node selections.
+#[test]
+fn selection_bounds_match_brute_force_tree_order() {
+	fn collect_nodes(doc: &Document, node: NodeId, out: &mut Vec<NodeId>) {
+		out.push(node);
+		for &child in doc.children(node) {
+			collect_nodes(doc, child, out);
+		}
+	}
+
+	fn ref_range_in(
+		doc: &Document,
+		start: TextPos,
+		end: TextPos,
+		node: NodeId,
+	) -> Option<(usize, usize)> {
+		let crate::NodeKind::Text(text) = &doc.node(node).kind else {
+			return None;
+		};
+		let len = text.len();
+		let from = if node == start.node {
+			start.offset
+		} else if super::select::cmp_nodes(doc, node, start.node) == std::cmp::Ordering::Greater {
+			0
+		} else {
+			return None;
+		};
+		let to = if node == end.node {
+			end.offset.min(len)
+		} else if super::select::cmp_nodes(doc, node, end.node) == std::cmp::Ordering::Less {
+			len
+		} else {
+			return None;
+		};
+		(from < to
+			&& doc
+				.parent(node)
+				.is_some_and(|p| super::select::selectable(doc, p)))
+		.then_some((from, to))
+	}
+
+	fn ref_excludes_subtree(doc: &Document, start: TextPos, end: TextPos, root: NodeId) -> bool {
+		if root == start.node || root == end.node {
+			return false;
+		}
+		let after_end = super::select::cmp_nodes(doc, root, end.node) == std::cmp::Ordering::Greater
+			&& !doc.inclusive_ancestors(end.node).any(|a| a == root);
+		let before_start = super::select::cmp_nodes(doc, root, start.node)
+			== std::cmp::Ordering::Less
+			&& !doc.inclusive_ancestors(start.node).any(|a| a == root);
+		after_end || before_start
+	}
+
+	let mut app = app();
+	let errors = app
+		.ui
+		.add_sheet("select.css", ".noselect{user-select:none}");
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let list = el(&mut app, body, Tag::Div);
+	let mut items = Vec::new();
+	let mut deep_texts = Vec::new();
+	for i in 0..40 {
+		let item = el(&mut app, list, Tag::Div);
+		if i % 7 == 0 {
+			app.ui.add_class(item, "noselect");
+		}
+		app.ui.append_text(item, &format!("item-{i}"));
+		if i % 3 == 0 {
+			let wrap = el(&mut app, item, Tag::Section);
+			let inner = el(&mut app, wrap, Tag::Span);
+			let leaf = app.ui.append_text(inner, &format!("deep-{i}"));
+			deep_texts.push(leaf);
+		}
+		items.push(item);
+	}
+	// Detached subtree to cover disjoint-tree comparisons.
+	let detached = app.ui.create(Tag::Div);
+	let detached_text = app.ui.append_text(detached, "orphan");
+	app.ui.update(0.0);
+
+	let shallow_start = app.ui.children(items[5])[0];
+	let deep_end = deep_texts[deep_texts.len() - 2];
+	let deep_start = deep_texts[2];
+	let shallow_end = app.ui.children(items[30])[0];
+	let same_text = app.ui.children(items[12])[0];
+	// Ancestor/descendant endpoint case: an element endpoint and a text
+	// descendant inside its subtree.
+	let ancestor_el = items[15];
+	let descendant_text = app
+		.ui
+		.children(app.ui.children(app.ui.children(ancestor_el)[1])[0])[0];
+
+	let cases = [
+		(TextPos::new(shallow_start, 2), TextPos::new(deep_end, 4)),
+		(TextPos::new(deep_start, 1), TextPos::new(shallow_end, 5)),
+		(TextPos::new(same_text, 1), TextPos::new(same_text, 6)),
+		(TextPos::new(ancestor_el, 0), TextPos::new(descendant_text, 4)),
+	];
+
+	for (anchor, focus) in cases {
+		super::select::set_selection(&mut app.ui, Some(Selection { anchor, focus }));
+		let doc = app.ui.document();
+		let bounds = super::select::Bounds::new(doc).expect("the selection has bounds");
+		let (start, end) = bounds.ends();
+		let mut all = Vec::new();
+		collect_nodes(doc, doc.root(), &mut all);
+		all.push(detached);
+		all.push(detached_text);
+		for node in all {
+			assert_eq!(
+				bounds.range_in(doc, node),
+				ref_range_in(doc, start, end, node),
+				"range_in mismatch for {node:?} with {start:?}..{end:?}",
+			);
+			assert_eq!(
+				bounds.excludes_subtree(doc, node),
+				ref_excludes_subtree(doc, start, end, node),
+				"excludes_subtree mismatch for {node:?} with {start:?}..{end:?}",
+			);
+		}
+	}
+}
+
 /// Text re-rendered under a drag selection (a live view refreshing) takes
 /// the selection's start with it: the drag selects nothing from then on.
 #[test]

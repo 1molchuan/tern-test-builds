@@ -13,9 +13,10 @@
 //! [`Document::set_copy_source`] copies the source of what is selected in
 //! it.
 
-use std::{borrow::Cow, cmp::Ordering, ops::Range, rc::Rc};
+use std::{borrow::Cow, cell::OnceCell, cmp::Ordering, ops::Range, rc::Rc};
 
 use smallvec::SmallVec;
+use stencil_hash::HashMap;
 use stencil_textbuf::segment;
 
 use super::{Drag, PaintedSelection, Selection, SelectionSerializer, SourceCopy, TextPos, Unit};
@@ -593,7 +594,7 @@ fn compare_chains(doc: &Document, ca: &[NodeId], cb: &[NodeId]) -> Ordering {
 }
 
 /// Tree order of two nodes (ancestors first).
-fn cmp_nodes(doc: &Document, a: NodeId, b: NodeId) -> Ordering {
+pub(super) fn cmp_nodes(doc: &Document, a: NodeId, b: NodeId) -> Ordering {
 	if a == b {
 		return Ordering::Equal;
 	}
@@ -645,6 +646,94 @@ fn walk(doc: &Document, from: NodeId, to: NodeId, mut visit: impl FnMut(NodeId))
 	}
 }
 
+/// Sibling order at one level of an endpoint's ancestor chain: each child of
+/// `chain[i]` mapped to its index, paired with the index of `chain[i + 1]`.
+struct LevelOrder {
+	/// Child node → position in `doc.children(chain[i])`.
+	indices:     HashMap<NodeId, u32>,
+	/// Position of `chain[i + 1]` in `doc.children(chain[i])`.
+	chain_index: u32,
+}
+
+impl LevelOrder {
+	/// Builds the sibling index map for parent `parent` with chain child
+	/// `chain_child`.
+	fn new(doc: &Document, parent: NodeId, chain_child: NodeId) -> Self {
+		let children = doc.children(parent);
+		let mut indices = HashMap::with_capacity_and_hasher(children.len(), Default::default());
+		let mut chain_index = 0;
+		for (idx, &child) in children.iter().enumerate() {
+			let idx = idx as u32;
+			indices.insert(child, idx);
+			if child == chain_child {
+				chain_index = idx;
+			}
+		}
+		Self { indices, chain_index }
+	}
+}
+
+/// Which endpoint of a [`Bounds`] a tree-order query compares against.
+#[derive(Clone, Copy)]
+enum Which {
+	/// Selection start endpoint.
+	Start,
+	/// Selection end endpoint.
+	End,
+}
+
+/// Tree-order placement of a queried node relative to a selection endpoint.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Placement {
+	/// The node is the endpoint itself.
+	At,
+	/// The node is a strict ancestor of the endpoint (precedes it in tree
+	/// order, while its subtree still holds it).
+	Ancestor,
+	/// The node lies in a subtree strictly before the endpoint.
+	Before,
+	/// The node lies strictly after the endpoint in tree order (including a
+	/// strict descendant of the endpoint).
+	After,
+	/// The node shares no ancestor with the endpoint (different trees).
+	Disjoint,
+}
+
+/// One selection endpoint's root-first ancestor chain paired with lazily built
+/// sibling-index tables at each parent level.
+struct Chain {
+	/// Root-first ancestor chain ending at the endpoint node.
+	nodes:  SmallVec<[NodeId; 32]>,
+	/// Lazily populated sibling indices for `nodes[i]` (`i < nodes.len() - 1`).
+	levels: Box<[OnceCell<LevelOrder>]>,
+}
+
+impl Chain {
+	/// Precomputes the root-first ancestor chain for `node` with empty lazy
+	/// sibling tables.
+	fn new(doc: &Document, node: NodeId) -> Self {
+		let nodes = chain_of(doc, node);
+		let levels = (1..nodes.len()).map(|_| OnceCell::new()).collect();
+		Self { nodes, levels }
+	}
+
+	/// Whether `node` lies on this ancestor chain.
+	fn contains(&self, node: NodeId) -> bool {
+		self.nodes.contains(&node)
+	}
+
+	/// Ancestors on this chain, root first.
+	fn iter(&self) -> impl Iterator<Item = NodeId> + '_ {
+		self.nodes.iter().copied()
+	}
+
+	/// Lazily populates and returns the sibling-index table at `depth`.
+	fn level(&self, doc: &Document, depth: usize) -> &LevelOrder {
+		self.levels[depth]
+			.get_or_init(|| LevelOrder::new(doc, self.nodes[depth], self.nodes[depth + 1]))
+	}
+}
+
 /// The document selection's endpoints with their ancestor chains
 /// precomputed, so paint can ask the selected range of each text span, and
 /// skip whole subtrees outside it, without rebuilding chains per span.
@@ -653,10 +742,10 @@ pub struct Bounds {
 	start:       TextPos,
 	/// Selection end in tree order.
 	end:         TextPos,
-	/// Root-first ancestor chain of `start.node`.
-	start_chain: SmallVec<[NodeId; 32]>,
-	/// Root-first ancestor chain of `end.node`.
-	end_chain:   SmallVec<[NodeId; 32]>,
+	/// Root-first ancestor chain of `start.node` and its lazy level tables.
+	start_chain: Chain,
+	/// Root-first ancestor chain of `end.node` and its lazy level tables.
+	end_chain:   Chain,
 }
 
 impl Bounds {
@@ -670,8 +759,8 @@ impl Bounds {
 		Some(Self {
 			start,
 			end,
-			start_chain: chain_of(doc, start.node),
-			end_chain: chain_of(doc, end.node),
+			start_chain: Chain::new(doc, start.node),
+			end_chain: Chain::new(doc, end.node),
 		})
 	}
 
@@ -680,27 +769,67 @@ impl Bounds {
 		(self.start, self.end)
 	}
 
+	/// Orders `node` against the chosen endpoint without allocating a chain or
+	/// scanning siblings after the divergence level's table is built.
+	fn order(&self, doc: &Document, node: NodeId, end: Which) -> Placement {
+		if !doc.contains(node) {
+			return Placement::Disjoint;
+		}
+		let chain = match end {
+			Which::Start => &self.start_chain,
+			Which::End => &self.end_chain,
+		};
+		let nodes = &chain.nodes;
+		let last = nodes.len() - 1;
+		// Linear scan over the inline ≤~32-node chain avoids hashing and
+		// per-Bounds map allocation for single-query `selection_range` calls.
+		let mut prev: Option<NodeId> = None;
+		let mut cur = node;
+		loop {
+			if let Some(depth) = nodes.iter().position(|&n| n == cur) {
+				let Some(child) = prev else {
+					return if depth == last {
+						Placement::At
+					} else {
+						Placement::Ancestor
+					};
+				};
+				if depth == last {
+					return Placement::After;
+				}
+				let level = chain.level(doc, depth);
+				return match level.indices.get(&child) {
+					Some(&idx) if idx < level.chain_index => Placement::Before,
+					Some(&idx) if idx > level.chain_index => Placement::After,
+					_ => Placement::Disjoint,
+				};
+			}
+			let Some(parent) = doc.parent(cur) else {
+				return Placement::Disjoint;
+			};
+			prev = Some(cur);
+			cur = parent;
+		}
+	}
+
 	/// The selected byte range of text node `text` (see
 	/// [`super::selection_range`]).
 	pub(crate) fn range_in(&self, doc: &Document, text: NodeId) -> Option<(usize, usize)> {
 		let len = text_of(doc, text)?.len();
 		let from = if text == self.start.node {
 			self.start.offset
-		} else {
-			let chain = chain_of(doc, text);
-			if compare_chains(doc, &chain, &self.start_chain) != Ordering::Greater {
-				return None;
-			}
+		} else if self.order(doc, text, Which::Start) == Placement::After {
 			0
+		} else {
+			return None;
 		};
 		let to = if text == self.end.node {
 			self.end.offset.min(len)
-		} else {
-			let chain = chain_of(doc, text);
-			if compare_chains(doc, &chain, &self.end_chain) != Ordering::Less {
-				return None;
-			}
+		} else if matches!(self.order(doc, text, Which::End), Placement::Before | Placement::Ancestor)
+		{
 			len
+		} else {
+			return None;
 		};
 		(from < to && doc.parent(text).is_some_and(|p| selectable(doc, p))).then_some((from, to))
 	}
@@ -713,12 +842,8 @@ impl Bounds {
 		if root == self.start.node || root == self.end.node {
 			return false;
 		}
-		let chain = chain_of(doc, root);
-		let after_end = compare_chains(doc, &chain, &self.end_chain) == Ordering::Greater
-			&& !self.end_chain.contains(&root);
-		let before_start = compare_chains(doc, &chain, &self.start_chain) == Ordering::Less
-			&& !self.start_chain.contains(&root);
-		after_end || before_start
+		self.order(doc, root, Which::End) == Placement::After
+			|| self.order(doc, root, Which::Start) == Placement::Before
 	}
 }
 
@@ -744,11 +869,8 @@ fn source_piece(doc: &Document, bounds: &Bounds, element: NodeId) -> Option<Stri
 	if !shown(doc, element) || !selectable(doc, element) {
 		return None;
 	}
-	let from = bounds
-		.start_chain
-		.contains(&element)
-		.then_some(bounds.start);
-	let to = bounds.end_chain.contains(&element).then_some(bounds.end);
+	let from = bounds.start_chain.contains(element).then_some(bounds.start);
+	let to = bounds.end_chain.contains(element).then_some(bounds.end);
 	source.copy(doc, from, to).filter(|text| !text.is_empty())
 }
 
@@ -760,7 +882,7 @@ fn source_piece(doc: &Document, bounds: &Bounds, element: NodeId) -> Option<Stri
 fn copied_piece<'a>(doc: &'a Document, bounds: &Bounds, node: NodeId) -> Option<Cow<'a, str>> {
 	let Some(text) = text_of(doc, node) else {
 		let copy = doc.node(node).input.copy_text.as_deref()?;
-		if !shown(doc, node) || !selectable(doc, node) || bounds.end_chain.contains(&node) {
+		if !shown(doc, node) || !selectable(doc, node) || bounds.end_chain.contains(node) {
 			return None;
 		}
 		return Some(Cow::Borrowed(copy));
@@ -897,11 +1019,7 @@ pub(super) fn text(doc: &Document) -> String {
 			replaced = None;
 		}
 		let region = if std::mem::take(&mut first) {
-			bounds
-				.start_chain
-				.iter()
-				.copied()
-				.find(|&n| copies_source(doc, n))
+			bounds.start_chain.iter().find(|&n| copies_source(doc, n))
 		} else {
 			Some(node).filter(|&n| copies_source(doc, n))
 		};
