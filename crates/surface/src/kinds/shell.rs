@@ -13,6 +13,16 @@
 //! `inspector` prop it also mounts replay controls, the replay message and the
 //! output retained up to the replay cursor.
 //!
+//! `steps` turns the command into a stream selector: every segment with an
+//! execution node (`executionNode`, else its `node`, else its row's) is a
+//! button (`.sv-step[role=button][data-exec]`) emitting `select:<node>` of
+//! that node, and hovering one marks all of its step's segments
+//! (`.sv-step-hover`). A chip with an `expanded` form still only emits
+//! `expand:<node>`. There is no details panel and no gutter inspect button:
+//! tips, effects and notes are tooltips. `focus` lists the execution nodes of
+//! the step whose output the host shows; their segments draw `.sv-focus`
+//! (`aria-current`), re-marked on every props pass.
+//!
 //! `preview: {lines}` clamps the command to that many drawn lines under an
 //! Expand button (which opens a folded parent disclosure, else expands in
 //! place, then offers "Show less"); an open disclosure and the inspector show
@@ -27,7 +37,7 @@
 //! [button.sf-shell-menu-trigger, div.sf-menu-pop]], div.sf-shell-pins >
 //! div.sf-shell-row*, div.sf-shell-panes >
 //! [div.sf-shell-original?, div.sf-shell-visual] > div.sf-shell-row*],
-//! button.sf-shell-more, div.sf-shell-details,
+//! button.sf-shell-more, div.sf-shell-details (empty in step mode),
 //! (inspector) div.sf-shell-replay, div.sf-shell-message,
 //! div.sf-shell-output]`, each row `div.sf-shell-row > [span.sf-shell-g,
 //! span.sf-shell-effects, span.sf-shell-line > [span.sf-shell-t,
@@ -164,9 +174,35 @@ impl Reference {
 
 #[cfg(test)]
 mod tests {
-	use serde_json::json;
+	use serde_json::{Value, json};
 
-	use super::{Follow, Placed, Reference, Window, note_value, pinned, scroll, window};
+	use super::{
+		Follow, Placed, Reference, StepHit, Window, focused, note_value, pinned, scroll, step_hit,
+		window,
+	};
+
+	#[test]
+	fn a_step_is_the_segments_execution_node_and_an_expanding_chip_keeps_its_own() {
+		let row = json!({"node": "0:0:3"});
+		let hit = |segment: &Value, chip| step_hit(segment, &row, chip).map(StepHit::value);
+		let curl = json!({"node": "0:0:31", "text": "curl"});
+		assert_eq!(step_hit(&curl, &row, false), Some(StepHit::Select("0:0:31")));
+		let arg = json!({"node": "0:0:40", "executionNode": "0:0:31"});
+		assert_eq!(hit(&arg, false).as_deref(), Some("select:0:0:31"), "the command runs it");
+		let pipe = json!({"text": " | "});
+		assert_eq!(hit(&pipe, false).as_deref(), Some("select:0:0:3"), "the row's command");
+		assert_eq!(step_hit(&pipe, &json!({}), false), None, "nothing runs it");
+		let chip = json!({"node": "0:0:44", "executionNode": "0:0:31", "expanded": "x"});
+		assert_eq!(step_hit(&chip, &row, true), Some(StepHit::Expand("0:0:44")));
+		assert_eq!(hit(&chip, true).as_deref(), Some("expand:0:0:44"));
+		assert_eq!(hit(&chip, false).as_deref(), Some("select:0:0:31"), "only chips expand");
+		let tip = json!({"node": "0:0:51", "tip": "exit 1"});
+		assert_eq!(hit(&tip, true).as_deref(), Some("select:0:0:51"), "a tip chip is a step");
+		let focus = [String::from("0:0:31"), String::from("0:0:32")];
+		assert!(focused("0:0:32", &focus));
+		assert!(!focused("0:0:3", &focus), "a parent is not its stages");
+		assert!(!focused("1:0:31", &focus), "units stay distinct");
+	}
 
 	#[test]
 	fn native_identity_keeps_unit_and_source_distinct() {
@@ -281,6 +317,15 @@ struct Local {
 	length:        u64,
 	cursor:        u64,
 	active_trails: Vec<NodeId>,
+	/// Step mode (`steps` prop): a segment selects the command running it.
+	steps:         bool,
+	/// Every drawn segment that has an execution node, with that node: what
+	/// step hover and `focus` mark.
+	step_spans:    Vec<(NodeId, String)>,
+	/// The execution nodes of the step whose output the host shows (`focus`).
+	focus:         Vec<String>,
+	/// The execution node of the step under the pointer.
+	step_hover:    Option<String>,
 }
 
 struct ExecutionAnchor {
@@ -352,7 +397,8 @@ struct Shell {
 	seen:         bool,
 	playhead:     Option<NodeId>,
 	trails:       Trails,
-	shape:        Option<(bool, bool)>,
+	/// What the panes were drawn for: raw view, split panes, step mode.
+	shape:        Option<(bool, bool, bool)>,
 	selection:    Option<String>,
 	/// The first visual row's trailing spacer: the switch and menu's room,
 	/// a flex item so the row's code, notes and meta all stop before them.
@@ -492,25 +538,11 @@ fn link<A: HasUi>(
 	reference: Reference,
 	local: &Rc<RefCell<Local>>,
 	id: &str,
-	mut detail: String,
+	detail: String,
 	activation: Option<bool>,
 ) {
 	if reference.node.is_none() && reference.range.is_none() && detail.is_empty() {
 		return;
-	}
-	if activation.is_some() {
-		if !detail.is_empty() {
-			detail.push('\n');
-		}
-		if let Some(node) = &reference.node {
-			let _ = write!(detail, "AST node {node}");
-		}
-		if let Some((lo, hi)) = reference.range {
-			if reference.node.is_some() {
-				detail.push_str(" · ");
-			}
-			let _ = write!(detail, "Source UTF-16 [{lo}, {hi})");
-		}
 	}
 	local
 		.borrow_mut()
@@ -568,6 +600,121 @@ fn link<A: HasUi>(
 			ev.prevent();
 			ev.stop();
 			select(st, ui, &l, reference.clone(), &detail, &key, expand);
+		}
+	});
+}
+
+/// What activating a segment does in step mode ([`step_hit`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StepHit<'a> {
+	/// A chip with an `expanded` form: expand that node (`expand:<node>`).
+	Expand(&'a str),
+	/// Select the step, the command running the segment (`select:<node>`).
+	Select(&'a str),
+}
+
+impl StepHit<'_> {
+	/// The `shell-viz` action value it emits.
+	fn value(self) -> String {
+		match self {
+			Self::Expand(node) => format!("expand:{node}"),
+			Self::Select(node) => format!("select:{node}"),
+		}
+	}
+}
+
+/// What activating `segment` of `row` does in step mode: a chip that
+/// expands keeps expanding its own node, any other segment selects its
+/// execution node ([`execution_node`]); none without one.
+fn step_hit<'a>(segment: &'a Value, row: &'a Value, chip: bool) -> Option<StepHit<'a>> {
+	if chip && segment["expanded"].is_string() {
+		return segment["node"]
+			.as_str()
+			.or_else(|| row["node"].as_str())
+			.map(StepHit::Expand);
+	}
+	execution_node(segment, row).map(StepHit::Select)
+}
+
+/// Whether the step of execution node `exec` is one the host shows.
+fn focused(exec: &str, focus: &[String]) -> bool {
+	focus.iter().any(|node| node == exec)
+}
+
+/// Marks every drawn step segment focused (`sv-focus`, `aria-current`) or
+/// hovered (`sv-step-hover`), dropping replaced spans first. Runs on each
+/// props pass, so a new `focus` lands even when no row changed.
+fn apply_steps<A: 'static>(ui: &mut Ui<A>, local: &mut Local) {
+	local.step_spans.retain(|(el, _)| ui.contains(*el));
+	for (el, exec) in &local.step_spans {
+		let focus = local.steps && focused(exec, &local.focus);
+		ui.toggle_class(*el, "sv-focus", focus);
+		if focus {
+			ui.set_attr(*el, "aria-current", "true");
+		} else {
+			ui.remove_attr(*el, "aria-current");
+		}
+		let hover = local.steps && local.step_hover.as_deref() == Some(exec.as_str());
+		ui.toggle_class(*el, "sv-step-hover", hover);
+	}
+}
+
+/// Binds segment `span` in step mode: it joins its step's hover and focus
+/// marks (`exec`), and `hit` makes it a button emitting [`StepHit::value`].
+/// Only `lead`, the first segment of its step on the row, is a tab stop.
+fn step<A: HasUi>(
+	cx: &mut Cx<'_, A>,
+	span: NodeId,
+	exec: Option<&str>,
+	hit: Option<StepHit<'_>>,
+	lead: bool,
+	local: &Rc<RefCell<Local>>,
+	id: &str,
+) {
+	if let Some(exec) = exec {
+		cx.ui.set_attr(span, "data-exec", exec.to_owned());
+		local.borrow_mut().step_spans.push((span, exec.to_owned()));
+	}
+	let Some(hit) = hit else {
+		return;
+	};
+	let tab = lead || matches!(hit, StepHit::Expand(_));
+	cx.ui.set_attr(span, "role", "button");
+	cx.ui
+		.set_attr(span, "tabindex", if tab { "0" } else { "-1" });
+	if let StepHit::Select(exec) = hit {
+		cx.ui.add_class(span, "sv-step");
+		let (l, node) = (Rc::clone(local), exec.to_owned());
+		cx.on(span, EventKind::PointerEnter, move |st: &mut State, ui, _| {
+			let mut l = l.borrow_mut();
+			l.step_hover = Some(node.clone());
+			apply_steps(ui, &mut l);
+			st.dirty = true;
+		});
+		let (l, node) = (Rc::clone(local), exec.to_owned());
+		cx.on(span, EventKind::PointerLeave, move |st: &mut State, ui, _| {
+			let mut l = l.borrow_mut();
+			if l.step_hover.as_deref() == Some(node.as_str()) {
+				l.step_hover = None;
+				apply_steps(ui, &mut l);
+				st.dirty = true;
+			}
+		});
+	}
+	let (key, value) = (id.to_owned(), hit.value());
+	cx.on(span, EventKind::Click, move |st: &mut State, ui, ev| {
+		if crate::view::click_selected(ui) {
+			return;
+		}
+		ev.stop();
+		action(st, &key, &value);
+	});
+	let (key, value) = (id.to_owned(), hit.value());
+	cx.on(span, EventKind::KeyDown, move |st: &mut State, _, ev| {
+		if matches!(ev.key, Some(Key::Enter | Key::Space)) {
+			ev.prevent();
+			ev.stop();
+			action(st, &key, &value);
 		}
 	});
 }
@@ -1212,6 +1359,10 @@ fn segments<A: HasUi>(
 	trails: &mut Trails,
 ) {
 	let mut failed = Vec::new();
+	let steps = local.borrow().steps;
+	// The previous segment's step: a step's first segment on the row is its
+	// tab stop.
+	let mut previous = None;
 	let row_reference = Reference::read(row);
 	let last_text = values.iter().rposition(|segment| {
 		segment["text"]
@@ -1276,31 +1427,32 @@ fn segments<A: HasUi>(
 			cx.ui.set_attr(span, "data-language", lang.to_owned());
 		}
 		let expanded = segment["expanded"].as_str();
-		let detail = expanded
-			.or_else(|| segment["tip"].as_str())
-			.unwrap_or_default();
+		let tip = segment["tip"].as_str();
 		let reference = Reference::within(segment, &row_reference);
-		let activation = if chip && expanded.is_some() {
-			Some(true)
-		} else if chip && segment["tip"].is_string() {
-			Some(false)
+		if steps {
+			// No details panel: a tip is only the tooltip.
+			link(cx, span, original, reference, local, id, String::new(), None);
+			let lead = node.is_some() && node != previous;
+			step(cx, span, node, step_hit(segment, row, chip), lead, local, id);
+			previous = node;
+			if let Some(tip) = tip.filter(|tip| !tip.is_empty()) {
+				cx.ui.set_attr(span, "title", tip.to_owned());
+			}
 		} else {
-			None
-		};
-		link(
-			cx,
-			span,
-			original,
-			reference,
-			local,
-			id,
-			if activation.is_some() {
-				detail.to_owned()
+			let activation = if chip && expanded.is_some() {
+				Some(true)
+			} else if chip && tip.is_some() {
+				Some(false)
+			} else {
+				None
+			};
+			let detail = if activation.is_some() {
+				expanded.or(tip).unwrap_or_default().to_owned()
 			} else {
 				String::new()
-			},
-			activation,
-		);
+			};
+			link(cx, span, original, reference, local, id, detail, activation);
+		}
 		if let Some((_, what)) = devnull {
 			cx.ui.set_attr(span, "aria-label", what);
 			if cx.ui.attr(span, "title").is_none() {
@@ -1395,6 +1547,7 @@ fn patch_row<A: HasUi>(
 ) {
 	let row = drawn.el;
 	let fresh = drawn.marker.is_none();
+	let steps = local.borrow().steps;
 	let cell = cx.st.css(cx.env.cell.0);
 	let note_resize =
 		!original && drawn.cell != cell && !row_values(value, "annotations").is_empty();
@@ -1457,7 +1610,7 @@ fn patch_row<A: HasUi>(
 		let marker = el(cx.ui, drawn.gutter, Tag::Span, "sf-shell-mark");
 		cx.ui.set_attr(marker, "aria-hidden", "true");
 		drawn.marker = Some(marker);
-		if !original {
+		if !original && !steps {
 			let inspect = el(cx.ui, drawn.gutter, Tag::Button, "sf-shell-node-select");
 			cx.ui.set_attr(inspect, "type", "button");
 			cx.ui.set_attr(inspect, "aria-label", "Inspect command");
@@ -1479,20 +1632,12 @@ fn patch_row<A: HasUi>(
 			let chip = el(cx.ui, drawn.effects, Tag::Span, "sf-shell-effect");
 			cx.ui
 				.set_text(chip, effect["glyph"].as_str().unwrap_or_default());
-			link(
-				cx,
-				chip,
-				original,
-				Reference::read(value),
-				local,
-				id,
-				format!(
-					"{}: {}",
-					effect["label"].as_str().unwrap_or_default(),
-					effect["why"].as_str().unwrap_or_default()
-				),
-				Some(false),
+			let detail = format!(
+				"{}: {}",
+				effect["label"].as_str().unwrap_or_default(),
+				effect["why"].as_str().unwrap_or_default()
 			);
+			tip_or_link(cx, chip, original, Reference::read(value), local, id, detail, steps);
 		}
 	}
 	if changed("depth") {
@@ -1544,6 +1689,7 @@ fn draw_notes<A: HasUi>(
 	cell: f32,
 ) {
 	cx.ui.clear_children(notes);
+	let steps = local.borrow().steps;
 	let annotations = row_values(value, "annotations");
 	// The first note's prefix: its name, separator, value and one rounding
 	// cell. Spacing stays outside so short values do not become ellipses
@@ -1603,7 +1749,27 @@ fn draw_notes<A: HasUi>(
 			let _ = write!(detail, "\nSetter event: {seq}");
 		}
 		let reference = Reference::within(annotation, &row_reference);
-		link(cx, note, false, reference, local, id, detail, Some(false));
+		tip_or_link(cx, note, false, reference, local, id, detail, steps);
+	}
+}
+
+/// Binds an effect chip or a note: its `detail` only as the tooltip in step
+/// mode (no details panel there), else a [`link`] opening the details.
+fn tip_or_link<A: HasUi>(
+	cx: &mut Cx<'_, A>,
+	element: NodeId,
+	original: bool,
+	reference: Reference,
+	local: &Rc<RefCell<Local>>,
+	id: &str,
+	detail: String,
+	steps: bool,
+) {
+	if steps {
+		link(cx, element, original, reference, local, id, String::new(), None);
+		cx.ui.set_attr(element, "title", detail);
+	} else {
+		link(cx, element, original, reference, local, id, detail, Some(false));
 	}
 }
 
@@ -1719,6 +1885,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		shell.expanded = false;
 	}
 	cx.ui.toggle_class(root, "sv-inspector", inspector);
+	let steps = props.flag("steps");
+	cx.ui.toggle_class(root, "sv-steps", steps);
 	if inspector && shell.inspector.is_none() {
 		shell.inspector = Some(mount_inspector(cx, root, shell, id));
 	} else if !inspector && let Some(parts) = shell.inspector.take() {
@@ -1813,6 +1981,25 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				.map(|node| Reference { node: Some(node), range: None });
 			shell.selection = selected;
 		}
+		if local.steps != steps {
+			local.steps = steps;
+			local.step_hover = None;
+		}
+		local.focus.clear();
+		local.focus.extend(
+			props
+				.get("focus")
+				.and_then(Value::as_array)
+				.into_iter()
+				.flatten()
+				.filter_map(Value::as_str)
+				.map(str::to_owned),
+		);
+		// Step mode has no details panel.
+		if steps && let Some(details) = local.details {
+			cx.ui.set_text(details, "");
+			cx.ui.remove_class(details, "open");
+		}
 	}
 	// A run starts with its first retained record: before that nothing ran
 	// (the command may still stream in), so nothing dims, although an
@@ -1901,7 +2088,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		}
 		cx.ui.set_text(parts.message, &text);
 	}
-	let shape = (view == "raw", split);
+	let shape = (view == "raw", split, steps);
 	let Some(body) = shell.body else {
 		return;
 	};
@@ -1954,4 +2141,5 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	cx.ui
 		.toggle_class(root, "sv-trailing", !local.active_trails.is_empty());
 	refresh_links(cx.ui, &mut local);
+	apply_steps(cx.ui, &mut local);
 }

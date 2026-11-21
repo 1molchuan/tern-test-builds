@@ -3758,9 +3758,10 @@
 /* ---------- jobs: a master–detail split under the head, edge to edge like the palette's list |
    preview — the job tree (a type icon tinted by status) beside the selected job on a faint tint
    past a hairline: its status line, what it is for, its command in a soft well (the shell
-   visualization of a traced command, its running step in view, else the plain code), one quiet
-   line of facts, and the output pane, with a tab per place the command writes (its own output, a
-   pipe, a redirected file) once it has more than one. It wraps into a stack when the card is too narrow
+   visualization of a traced command, its running step in view, else the plain code; each of its
+   steps picks the output shown below, the shown one tinted), one quiet line of facts, and the
+   output pane under one header line naming the source it shows (its own output, a pipe, a
+   redirected file). It wraps into a stack when the card is too narrow
    for both (no container queries: flex-wrap, so a narrow split pane stacks as a narrow window
    does); the one hairline is the detail's own outer shadow, clipped by the split, so it reads as a
    divider on its left side by side and on its top once stacked. */
@@ -3916,19 +3917,84 @@
 			}
 		}
 	}
-	/* the output pane: its sources as tabs once the command writes somewhere besides its own
-	   output, what the shown one is, and its text; with nothing yet, the same well holds one
-	   quiet centered line */
+	/* the output pane: one header line over its text (with nothing yet, the same well holds one
+	   quiet centered line). The header names the shown source in a quiet menu of every place the
+	   command writes (its own output, each pipe, each redirected file), then where that is in muted
+	   mono, cut with an ellipsis before it can push the right edge off, and at the right edge how
+	   the pane picks: "Following" (its dot pulses while the followed source flows, tone pending),
+	   or "Follow live" while the user pinned a step in the command above */
 	.sf-col[data-role='omp.jobs.out'] {
+		gap: 6px;
+	}
+	.sf-row[data-role='omp.jobs.source'] {
+		flex-wrap: nowrap;
+		align-items: center;
 		gap: 8px;
-		> .sf-tabs {
-			max-width: 100%;
+		min-width: 0;
+		min-height: 24px;
+		> .sf-menu {
+			flex: none;
+			align-self: center;
+			margin-left: -6px;
+			> .sf-menu-trigger {
+				gap: 4px;
+				height: 22px;
+				padding: 0 6px;
+				border-radius: 6px;
+				font: 500 12px/1 var(--sans);
+				color: var(--t1);
+			}
+		}
+		> .sf-spacer {
+			flex: 1 0 0;
+			min-width: 0;
+			height: 0;
+		}
+		> .sf-button {
+			height: 22px;
+			padding: 0 8px;
+			margin-right: -8px;
+			border-radius: 6px;
+			font: 500 12px/1 var(--sans);
+			color: var(--accent);
 		}
 	}
 	.sf-text[data-role='omp.jobs.stream'] {
 		color: var(--t3);
 		.sf-t-mono {
 			font-size: 11.5px;
+		}
+	}
+	.sf-row[data-role='omp.jobs.source'] > .sf-text[data-role='omp.jobs.stream'] {
+		flex: 0 1 auto;
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+	.sf-text[data-role='omp.jobs.follow'] {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		font: 500 11.5px/16px var(--sans);
+		letter-spacing: 0;
+		color: var(--t3);
+		white-space: nowrap;
+		&::before {
+			content: '';
+			width: 6px;
+			height: 6px;
+			border-radius: 50%;
+			background: var(--t4);
+		}
+		&[data-tone='pending'] {
+			color: var(--t2);
+			&::before {
+				background: var(--live);
+				box-shadow: 0 0 0 3px rgb(from var(--live) r g b / 16%);
+				animation: sf-pulse 1.6s var(--ease) infinite;
+			}
 		}
 	}
 	.sf-text[data-role='omp.jobs.label'] {
@@ -3995,6 +4061,14 @@
 @media (max-width: 760px) {
 	.sf-overlay[data-role='omp.overlay.jobs'] .sf-col[data-role='omp.jobs.detail'] {
 		min-height: 0;
+	}
+}
+.sf-still .sf-overlay[data-role='omp.overlay.jobs'] .sf-text[data-role='omp.jobs.follow']::before {
+	animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+	.sf-overlay[data-role='omp.overlay.jobs'] .sf-text[data-role='omp.jobs.follow']::before {
+		animation: none;
 	}
 }
 

@@ -2015,7 +2015,98 @@ fn shell_setter_annotation_details_expose_full_retained_value_and_scope_on_keybo
 	assert!(detail.contains(&recorded));
 	assert!(detail.contains("Scope: global"));
 	assert!(detail.contains("Original length: 200"));
-	assert!(detail.contains("Source UTF-16"));
+	assert!(
+		!detail.contains("Source UTF-16") && !detail.contains("AST node"),
+		"no AST decoration: {detail}"
+	);
+}
+
+#[test]
+fn shell_steps_select_execution_nodes_mark_hover_and_focus_without_details() {
+	let mut pane = Pane::new();
+	let shell = |focus: &[&str]| {
+		json!({"id": "cmd", "k": "shell", "p": {
+			"presentation": shell_presentation(1), "steps": true, "focus": focus,
+		}})
+	};
+	pane.main(&[shell(&["0:0:32"])]);
+	pane.sync();
+	pane.events();
+	assert!(
+		pane
+			.app
+			.ui
+			.has_class(pane.el("cmd").expect("shell"), "sv-steps")
+	);
+	assert!(with_class(&pane, "sf-shell-node-select").is_empty(), "no gutter inspect button");
+	let step =
+		|pane: &Pane, exec: &str| all(pane, &format!(".sf-shell-visual [data-exec='{exec}']"));
+	let attr = |pane: &Pane, el: NodeId, name: &str| {
+		pane
+			.app
+			.ui
+			.attr(el, name)
+			.and_then(|value| value.text())
+			.map(|text| text.to_string())
+	};
+	let curl = step(&pane, "0:0:31");
+	assert_eq!(curl.len(), 3, "curl, its flags and its URL chip");
+	let [name, flags, _] = curl[..] else {
+		panic!("curl's segments")
+	};
+	assert_eq!(attr(&pane, name, "role").as_deref(), Some("button"));
+	assert_eq!(attr(&pane, name, "tabindex").as_deref(), Some("0"));
+	assert_eq!(attr(&pane, flags, "tabindex").as_deref(), Some("-1"), "one tab stop per step");
+	// Every segment of step `exec` has `class` (`Some(true)`), none has it
+	// (`Some(false)`), or some do.
+	let marked = |pane: &Pane, exec: &str, class: &str| {
+		let els = step(pane, exec);
+		let on = els
+			.iter()
+			.filter(|el| pane.app.ui.has_class(**el, class))
+			.count();
+		(on == els.len() || on == 0).then_some(on > 0)
+	};
+	assert_eq!(marked(&pane, "0:0:32", "sv-focus"), Some(true), "the shown step is focused");
+	assert_eq!(marked(&pane, "0:0:31", "sv-focus"), Some(false));
+	// The pipe operator belongs to the pipeline, the row's command.
+	assert!(!step(&pane, "0:0:3").is_empty());
+
+	let rect = pane.app.ui.rect(name);
+	pane.move_to((rect.x + 2.0, rect.y + rect.h / 2.0));
+	assert_eq!(marked(&pane, "0:0:31", "sv-step-hover"), Some(true), "hover marks the step");
+	assert_eq!(marked(&pane, "0:0:32", "sv-step-hover"), Some(false));
+
+	pane.click(flags);
+	let events = pane.events();
+	let values: Vec<_> = events
+		.iter()
+		.filter(|event| event["act"] == "shell-viz")
+		.map(|event| event["value"].as_str().unwrap_or_default().to_owned())
+		.collect();
+	assert_eq!(values, ["select:0:0:31"], "a segment selects the command running it");
+	assert_eq!(only_text(&pane, ".sf-shell-details"), "", "no details panel");
+
+	let chip = all(&pane, ".sf-shell-visual .sv-chip[data-node='0:0:31']")[0];
+	pane.click(chip);
+	let values: Vec<_> = pane
+		.events()
+		.iter()
+		.filter(|event| event["act"] == "shell-viz")
+		.map(|event| event["value"].as_str().unwrap_or_default().to_owned())
+		.collect();
+	assert_eq!(values, ["expand:0:0:31"], "an expanding chip only expands");
+	assert_eq!(only_text(&pane, ".sf-shell-details"), "");
+	for el in with_class(&pane, "sf-shell-segment") {
+		let title = attr(&pane, el, "title").unwrap_or_default();
+		assert!(!title.contains("AST node") && !title.contains("UTF-16"), "{title}");
+	}
+
+	// A new focus with the same rows moves the marks.
+	pane.frame(json!([["set", "cmd", {"focus": ["0:0:31"]}]]));
+	pane.sync();
+	assert_eq!(marked(&pane, "0:0:31", "sv-focus"), Some(true));
+	assert_eq!(marked(&pane, "0:0:32", "sv-focus"), Some(false));
 }
 
 #[test]

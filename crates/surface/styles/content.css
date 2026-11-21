@@ -1233,6 +1233,41 @@
 .sf-shell-segment.linked {
 	background: color-mix(in srgb, var(--accent) 5%, transparent);
 }
+/* step mode (`steps`, shell.rs step): the command picks the output its host shows. A step reads
+   as clickable without reading as a link (no underline or ink of its own): a pointer, and on
+   hover one soft wash across every segment the same command runs (.sv-step-hover), so a pipeline
+   stage lights as one piece. The shown step (.sv-focus) keeps a calm accent tint and a thin
+   underline, both in the ink's own alpha so they hold in light and dark; they layer under the
+   running weight (.active), dimming and the failure × rather than replacing them, though a
+   focused step stays readable while the rest of a running command dims. Notes and effects are
+   only tooltips here. */
+.sf-shell.sv-steps .sv-step {
+	cursor: pointer;
+}
+.sf-shell.sv-steps .sf-shell-segment.sv-step-hover {
+	background: rgb(from var(--t1) r g b / 7%);
+}
+.sf-shell.sv-steps .sf-shell-segment.sv-focus {
+	background: rgb(from var(--accent) r g b / 11%);
+	text-decoration-line: underline;
+	text-decoration-color: rgb(from var(--accent) r g b / 55%);
+}
+.sf-shell.sv-steps .sf-shell-segment.sv-focus.sv-step-hover {
+	background: rgb(from var(--accent) r g b / 17%);
+}
+.sf-shell.sv-steps:is(.sv-running, .sv-trailing)
+	.sf-shell-row
+	.sf-shell-segment.sv-focus:not(.active) {
+	opacity: 0.8;
+}
+.sf-shell.sv-steps :is(.sf-shell-annotation, .sf-shell-effect) {
+	cursor: default;
+}
+@media (prefers-contrast: more) {
+	.sf-shell.sv-steps .sf-shell-segment.sv-focus {
+		text-decoration-color: var(--accent);
+	}
+}
 .sf-shell [tabindex]:focus-visible {
 	outline: 1px solid var(--accent);
 	outline-offset: 1px;

@@ -4,7 +4,8 @@
 # command in mono, one line), a mono meta line (kind · id · time) and a chevron. A tap on the
 # benchmark pushes its page in the sheet: "‹ Jobs" back, "Job" over its id, the status pill and
 # runtime, what it is for over its caption, the command's shell visualization, Directory / PID as
-# rows, the Output | m0.log tabs on the log the command writes and its following tail, with Cancel
+# rows, the output header following the newest pass's log (run-3.log menu, path and size,
+# Following) and its tail, with Cancel
 # job as the footer. Then the failed lint run's page (no Cancel, its plain command, exit code and
 # output), then back to the list, then no jobs at all.
 size 390 844 3

@@ -876,6 +876,8 @@ Check `supports("shell")`; unsupported hosts can use `code` with `lang = "bash"`
 | `replayEpoch` | Monotonic UI epoch changed only by explicit seek/reset/live or restart-from-end Play; ordinary playback ticks, speed changes, pause/resume and Step do not change it |
 | `liveOrigin` | Set only when this mount observed actual live execution, never for historical loading; allows a first already-completed snapshot to show its fast-command trail |
 | `stream` | `true` while the command text is still streaming in: its last line is provisional, a caret marks the write head and the preview follows it. Like `md`'s `stream` |
+| `steps` | `true` makes the command a stream selector: every segment with an execution node (`executionNode`, else `node`, else its row's `node`) is a button emitting `select:<that node>`, and hovering one washes every segment of its step. Chips with `expanded` still emit only `expand:<node>`. No details panel and no gutter inspect button; tips, effects and notes are tooltips. The host decides what a selection shows (omp: that step's output) |
+| `focus` | Execution-node keys of the step whose output the host shows now; their segments are tinted and underlined (`.sv-focus`, `aria-current`). A changed `focus` re-marks them even when no row changed |
 | `preview` | `{lines}`: clamp the command to that many drawn lines (wrapped lines count) under an Expand button. The window follows a cursor: the write head while `stream`, the playhead while the command runs, the first failed command once it ends, else the top, keeping two lines around it. Scrolled down, it pins the scope heads (`for`, `if`, …) enclosing its first line above itself, the innermost third of its lines at most. Inside a folded tool/card the button opens it; elsewhere it expands in place, then offers "Show less". The switch and menu stay on the first visible line; an open disclosure and the inspector show every line. omp passes `{lines: 6}`, as for a plain command |
 
 **Code and source links.** Normal code clicks and drags perform ordinary text
@@ -1013,7 +1015,7 @@ Controls emit ordinary TSP actions **on the shell node id**:
 | `play`, `pause`, `step`, `reset`, `live` | Inspector/Advanced replay only |
 | `speed:0.5`, `speed:1`, `speed:2`, `speed:4` | Replay timestamp multiplier |
 | `seek:42` | Apply 42 retained records; update `replayEpoch` |
-| `select:0:0:31`, `expand:0:0:31` | Explicit chip/note/gutter actions, never ordinary code clicks |
+| `select:0:0:31`, `expand:0:0:31` | Explicit chip/note/gutter actions, never ordinary code clicks; with `steps`, a click or Enter/Space on any segment selects its execution node |
 
 The advanced seek slider has no visible counter; Left/Right step, Home resets
 and End returns live. No retained history disables replay with an explicit reason.
@@ -1027,7 +1029,8 @@ Producer preferences remain canonical; no local fake playback.
 `.sf-shell-visual`, `.sf-shell-row`, `.sf-shell-line`, `.sf-shell-segment`,
 `.sf-shell-segment.active`, `.sf-shell-trail`, `.sf-shell-playhead`,
 `.sf-shell-node-select`, `.sf-shell-annotations`, `.sf-shell-annotation`,
-`.sf-shell-output`, `.sf-shell-details.open`. Syntax uses existing `.tk-*` colors.
+`.sf-shell-output`, `.sf-shell-details.open`; step mode: `.sf-shell.sv-steps`,
+`.sv-step[data-exec]`, `.sv-step-hover`, `.sv-focus`. Syntax uses existing `.tk-*` colors.
 
 ### Fixture interactions
 

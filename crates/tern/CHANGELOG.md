@@ -27,6 +27,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Hovering a thought shows a Copy button in its corner that copies the thought's text, folded or not
+- **Pick a command's output by clicking it**: in a bash card and the Background jobs sheet, clicking any part of the command shows the output that step writes (its pipe, its file or its share of the output), and until you click, the view follows whatever is writing now
 
 #### Plugins
 

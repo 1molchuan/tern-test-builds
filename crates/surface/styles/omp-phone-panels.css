@@ -617,6 +617,28 @@ html.tn-phone .sf-overlay.ph[data-role='omp.overlay.jobs'] {
 	.sf-text[data-role='omp.jobs.stream'] .sf-t-mono {
 		font-size: 13px;
 	}
+	/* the output's header line at touch size: the source menu and Follow live a thumb's height */
+	.sf-row[data-role='omp.jobs.source'] {
+		gap: 10px;
+		min-height: 36px;
+		> .sf-menu > .sf-menu-trigger,
+		> .sf-button {
+			height: 34px;
+			padding: 0 10px;
+			border-radius: 10px;
+			font-size: 15px;
+		}
+		> .sf-menu {
+			margin-left: -10px;
+		}
+		> .sf-button {
+			margin-right: -10px;
+		}
+	}
+	.sf-text[data-role='omp.jobs.follow'] {
+		font-size: 13px;
+		line-height: 18px;
+	}
 	.sf-text[data-role='omp.jobs.label'] {
 		font: 500 13px/18px var(--sans);
 	}
