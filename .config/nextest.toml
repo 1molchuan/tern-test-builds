@@ -18,6 +18,14 @@ slow-timeout = { period = "60s", terminate-after = 4 }
 filter = 'binary_id(stencil-tern::idle)'
 threads-required = "num-test-threads"
 
+# stencil-app's accessibility audit plays every golden scenario in one test:
+# 30 s on a Mac, 165 s on CI's Linux runner (llvmpipe draws each frame on
+# the CPU), and past the 240 s limit once the rest of the suite shares its
+# cores. Nothing else runs beside it.
+[[profile.default.overrides]]
+filter = 'binary_id(stencil-app::a11y)'
+threads-required = "num-test-threads"
+
 # Drawing tests share the Mac's GPU. A macOS VM's paravirtual GPU (CI's
 # runner) reports "GPU Hang" on command buffers of processes that submit
 # while another does, then ignores that process's later submissions, so
