@@ -1080,9 +1080,10 @@ impl FontSystem {
 		if self.faces.is_empty() {
 			backend::latin(self);
 		}
-		let first = self.faces.first().expect(
-			"no font resolves or is installed: register one with FontSystem::add_face_data",
-		);
+		let first = self
+			.faces
+			.first()
+			.expect("no font resolves or is installed: register one with FontSystem::add_face_data");
 		Resolved { face: 0, synthetic: style.italic && !first.italic, weight: style.weight }
 	}
 
