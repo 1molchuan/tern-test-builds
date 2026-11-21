@@ -89,6 +89,7 @@ versions (`src/changelog.rs`).
 - A program you let receive files (`kitten transfer`) can only be sent the files you approved, no longer any other file it asks for
 - Parked pane cards no longer come up blank after Tern restarts
 - Parked panes: an agent's card and its preview no longer show an empty chat with only its composer after the agent started or ended a turn while parked
+- Find in a long agent message scrolls to the match instead of stopping at the message's top when the match is far down it
 - The find bar in a file no longer disappears or flips between top and bottom as you type: it moves to the bottom-right only while it would cover the current match
 - A new terminal on a busy Mac no longer sometimes opens blank, its shell stuck before the first prompt
 - Tern no longer occasionally freezes on macOS while several terminals open and close at the same moment

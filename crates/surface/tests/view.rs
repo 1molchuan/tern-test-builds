@@ -5937,7 +5937,13 @@ fn cold_nested_transcripts_code_and_markdown_mount_only_visible_content() {
 				}),
 			);
 			pane.sync_range(0.0, 300.0);
-			pane.sync_range(0.0, 300.0);
+			// The pane around `main` is the host's to scroll: it goes where the
+			// view measured the match.
+			assert_eq!(pane.scroll_top(), 0.0, "{kind}: the host's scroller left alone");
+			let (top, _) = pane.view.hit_offset().expect("where the match is");
+			assert!(top > 300.0, "{kind}: out of the host's sight: {top}");
+			pane.sync_range(top - 100.0, top + 200.0);
+			pane.sync_range(top - 100.0, top + 200.0);
 			assert!(laid_out(&pane, "row-10049"), "{kind}: find reveals unseen source");
 			assert!(pane.view.hit_offset().is_some(), "{kind}: revealed match has actual geometry");
 		} else {

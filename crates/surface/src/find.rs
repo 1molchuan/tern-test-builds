@@ -269,7 +269,7 @@ fn mark<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 		let node = cx.doc().get(&found.hit.id)?;
 		let mut mounted = cx.st.nodes.remove(&found.hit.id)?;
 		let target = match mounted.kind {
-			stencil_term::Kind::Md => kinds::md::reveal_hit(cx, node, &mounted, query, *nth).map(Ok),
+			stencil_term::Kind::Md => kinds::md::reveal_hit(cx, node, &mounted, query, *nth),
 			stencil_term::Kind::Code => kinds::code::reveal_hit(cx, &mut mounted, query, *nth).map(Ok),
 			stencil_term::Kind::Diff => kinds::diff::reveal_hit(cx, &mounted, query, *nth).map(Ok),
 			stencil_term::Kind::Kv | stencil_term::Kind::Table | stencil_term::Kind::Tree => {

@@ -94,6 +94,7 @@ use stencil_termview::pathlink::{self, Found};
 use stencil_ui::{
 	Component, EventKind, HasUi, NodeId, ScrollBlock, SourceCopy, Tag, TextPos, Ui,
 	css::{Keyword, Property},
+	gfx,
 };
 
 pub(crate) use self::typing::Typing;
@@ -670,14 +671,17 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 /// The element drawing a find occurrence (its code line, list item or
 /// table row, else its chunk) and the occurrence's number within it,
 /// scrolled into view inside `main` so it is laid out (the pane around
-/// `main` is the host's to scroll).
+/// `main` is the host's to scroll). While its chunk, or a lazy block in it,
+/// lays nothing out (far from the viewport: `content-visibility: auto`),
+/// the box standing in for it instead (viewport px): where the host scrolls
+/// to, the occurrence marked once laid out there.
 pub(crate) fn reveal_hit<A: HasUi>(
 	cx: &mut Cx<'_, A>,
 	node: &Node,
 	m: &Mounted,
 	query: &crate::find::Query,
 	nth: usize,
-) -> Option<(NodeId, usize)> {
+) -> Option<Result<(NodeId, usize), gfx::Rect>> {
 	let byte = query
 		.find_in(Props(node.props()).str("text")?)
 		.nth(nth)?
@@ -696,11 +700,21 @@ pub(crate) fn reveal_hit<A: HasUi>(
 		.find_in(&state.source[..chunk.start + range.start])
 		.count();
 	// The nearest box around the target: a code line is an inline span.
-	if let Some(el) = view.source_element(cx.ui, local) {
+	let el = view.source_element(cx.ui, local);
+	if let Some(el) = el {
 		cx.ui
 			.scroll_into_view_within(el, cx.st.regions[0], ScrollBlock::Nearest);
 	}
-	Some((target, nth.saturating_sub(skipped)))
+	let standing_in = cx
+		.ui
+		.inclusive_ancestors(el.unwrap_or(target))
+		.take_while(|&n| n != m.el)
+		.filter(|&n| cx.ui.skips_contents(n))
+		.last();
+	if let Some(away) = standing_in {
+		return Some(Err(cx.ui.rect(away)));
+	}
+	Some(Ok((target, nth.saturating_sub(skipped))))
 }
 
 /// Hides the runs of node `id` (still in the document) as it unmounts.
