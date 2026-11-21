@@ -1175,13 +1175,10 @@ fn key_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event, down: bool) {
 	settle(app, &inner, true);
 }
 
-/// Whether `mods` hold this platform's command key alone.
+/// Whether `mods` hold this platform's command key alone: ⌘, or a PC's
+/// Ctrl, which hosts report as `primary` too.
 const fn accel(mods: Modifiers) -> bool {
-	if cfg!(any(target_os = "macos", target_os = "ios")) {
-		mods.primary && !mods.secondary && !mods.alt
-	} else {
-		mods.secondary && !mods.primary && !mods.alt
-	}
+	mods.primary && !mods.secondary && !mods.alt
 }
 
 /// An Apple Pencil gesture while the canvas holds focus.

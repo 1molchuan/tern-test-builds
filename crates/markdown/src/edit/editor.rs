@@ -702,12 +702,8 @@ impl Editor {
 				}
 				return true;
 			}
-			let link_mod = if self.mac {
-				mods.primary
-			} else {
-				mods.secondary
-			};
-			if link_mod
+			// ⌘-click, or Ctrl-click on a PC: hosts report both as `primary`.
+			if mods.primary
 				&& let Some(&a) = chain.iter().find(|&&n| ui.node(n).tag() == Some(Tag::A))
 				&& let Some(href) = self.link_href(ui, a)
 			{

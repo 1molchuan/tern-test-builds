@@ -36,11 +36,8 @@ pub(super) fn wire<A: CanvasHost>(ui: &mut Ui<A>, area: NodeId, key: u64) {
 		let Some(inner) = inner_of(app, key) else {
 			return;
 		};
-		let commit_key = if cfg!(any(target_os = "macos", target_os = "ios")) {
-			ev.mods.primary
-		} else {
-			ev.mods.secondary
-		};
+		// ⌘, or a PC's Ctrl: hosts report both as `primary`.
+		let commit_key = ev.mods.primary;
 		// A note's keys go on to its neighbours, as in tldraw.
 		let side = match ev.key {
 			Some(Key::Tab) if !commit_key && !ev.mods.alt => Some(if ev.mods.shift {

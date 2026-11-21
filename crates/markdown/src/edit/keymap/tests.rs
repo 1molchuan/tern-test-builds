@@ -78,8 +78,14 @@ fn type_text(s: &EditorState, text: &str) -> EditorState {
 fn parses_key_names() {
 	let meta = Modifiers { primary: true, ..Modifiers::default() };
 	let ctrl = Modifiers { secondary: true, ..Modifiers::default() };
-	assert_eq!(parse_chord("Mod-b", true), Ok(Shortcut { key: Key::Char('b'), mods: meta }));
-	assert_eq!(parse_chord("Mod-b", false), Ok(Shortcut { key: Key::Char('b'), mods: ctrl }));
+	let b = |mods| Ok(Shortcut { key: Key::Char('b'), mods });
+	// `Mod` is the command key hosts report as primary: ⌘, or a PC's Ctrl,
+	// where `Cmd` is the Super key.
+	assert_eq!(parse_chord("Mod-b", true), b(meta));
+	assert_eq!(parse_chord("Mod-b", false), b(meta));
+	assert_eq!(parse_chord("Ctrl-b", true), b(ctrl));
+	assert_eq!(parse_chord("Ctrl-b", false), b(meta));
+	assert_eq!(parse_chord("Cmd-b", false), b(ctrl));
 	assert_eq!(parse_chord("Mod-B", true), parse_chord("Mod-b", true));
 	assert_eq!(
 		parse_chord("Mod-Shift-z", true),
@@ -117,16 +123,17 @@ fn handles_key_presses_through_their_chords() {
 		km.handle(&s, &KeyPress::new(Key::Char('k'), meta), None)
 			.is_none()
 	);
-	// ⌘B on Linux is Ctrl.
+	// ⌘B on a PC is Ctrl+B, which hosts report as primary too; Super+B is
+	// not bound.
 	let pc = Keymap::new(false);
 	assert!(
 		pc.handle(&s, &KeyPress::new(Key::Char('b'), meta), None)
-			.is_none()
-	);
-	let ctrl = Modifiers { secondary: true, ..Modifiers::default() };
-	assert!(
-		pc.handle(&s, &KeyPress::new(Key::Char('b'), ctrl), None)
 			.is_some()
+	);
+	let sup = Modifiers { secondary: true, ..Modifiers::default() };
+	assert!(
+		pc.handle(&s, &KeyPress::new(Key::Char('b'), sup), None)
+			.is_none()
 	);
 }
 

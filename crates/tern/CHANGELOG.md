@@ -88,6 +88,7 @@ versions (`src/changelog.rs`).
 - `tree` and `eza --tree` on a folder of more than 5,000 entries show the top of the tree instead of an empty block, and count directories when the output doesn't
 - The find bar in a file no longer disappears or flips between top and bottom as you type: it moves to the bottom-right only while it would cover the current match
 - The toolbar's line number follows the caret after a Markdown file switches to Source
+- In Markdown files, Ctrl-click opens a link and Ctrl shortcuts for lists, headings and code blocks work (Windows and Linux)
 - Content inside a pane no longer stays out of date until the next repaint when the pane changes at the same moment
 - A window keeps its last frame on screen when the GPU runs out of memory for the next one (macOS and iOS)
 - Backdrop blurs and effects drawn with OpenGL (Linux, and Android without Vulkan) no longer pull in wrong colors from past their edges

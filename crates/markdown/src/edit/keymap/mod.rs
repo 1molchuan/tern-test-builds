@@ -47,10 +47,11 @@ pub enum ChordError {
 ///
 /// A name is `-`-joined modifiers (`Mod`, `Cmd`/`Meta`/`m`,
 /// `Ctrl`/`Control`/`c`, `Alt`/`a`, `Shift`/`s`) and a key (`Enter`,
-/// `Backspace`, `ArrowUp`, `Space`, a character…). `Mod` is ⌘ on macOS
-/// (`mac`), Ctrl elsewhere. A letter is matched case-insensitively (keys
-/// report letters in lower case with Shift as a modifier), so `Mod-B` is
-/// `Mod-b`.
+/// `Backspace`, `ArrowUp`, `Space`, a character…). `Mod` is the command
+/// key, which hosts report as `primary`: ⌘ on macOS (`mac`), Ctrl elsewhere,
+/// where `Ctrl` is that key too and `Cmd` the Super key (`secondary`). A
+/// letter is matched case-insensitively (keys report letters in lower case
+/// with Shift as a modifier), so `Mod-B` is `Mod-b`.
 ///
 /// # Errors
 ///
@@ -73,15 +74,11 @@ pub fn parse_chord(name: &str, mac: bool) -> Result<Chord, ChordError> {
 	let mut mods = Modifiers::default();
 	for m in mods_part.split('-').filter(|m| !m.is_empty()) {
 		match m {
-			"Mod" => {
-				if mac {
-					mods.primary = true;
-				} else {
-					mods.secondary = true;
-				}
-			},
-			"Cmd" | "Meta" | "m" => mods.primary = true,
-			"Ctrl" | "Control" | "c" => mods.secondary = true,
+			"Mod" => mods.primary = true,
+			"Cmd" | "Meta" | "m" if mac => mods.primary = true,
+			"Cmd" | "Meta" | "m" => mods.secondary = true,
+			"Ctrl" | "Control" | "c" if mac => mods.secondary = true,
+			"Ctrl" | "Control" | "c" => mods.primary = true,
 			"Alt" | "a" => mods.alt = true,
 			"Shift" | "s" => mods.shift = true,
 			_ => return Err(ChordError::Modifier(name.to_owned(), m.to_owned())),

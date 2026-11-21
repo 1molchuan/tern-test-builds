@@ -63,13 +63,9 @@ fn mount(src: &str) -> T {
 	T { ui, ed }
 }
 
-/// ⌘ on macOS, Ctrl elsewhere.
+/// ⌘ on macOS, Ctrl elsewhere: hosts report both as `primary`.
 fn mod_key() -> Modifiers {
-	if cfg!(target_os = "macos") {
-		Modifiers { primary: true, ..Modifiers::default() }
-	} else {
-		Modifiers { secondary: true, ..Modifiers::default() }
-	}
+	Modifiers { primary: true, ..Modifiers::default() }
 }
 
 /// Shift.

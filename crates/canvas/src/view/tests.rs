@@ -261,11 +261,8 @@ fn command_enter_commits_and_blur_after_an_escape_commits_nothing() {
 	app.edit_label();
 	let text = app.text();
 	app.ui.set_input_value(text, "Saved");
-	let accel = if cfg!(any(target_os = "macos", target_os = "ios")) {
-		Modifiers { primary: true, ..Modifiers::default() }
-	} else {
-		Modifiers { secondary: true, ..Modifiers::default() }
-	};
+	// ⌘, or a PC's Ctrl: hosts report both as `primary`.
+	let accel = Modifiers { primary: true, ..Modifiers::default() };
 	app.key(Key::Enter, accel);
 	assert_eq!(app.label(), "Saved");
 	app.edit_label();
@@ -337,11 +334,8 @@ fn copy_and_cut_keys_hand_the_clip_to_the_host() {
 	let mut app = App::new(boxed(), Options::default());
 	let surface = app.view().surface();
 	app.ui.focus(surface);
-	let accel = if cfg!(any(target_os = "macos", target_os = "ios")) {
-		Modifiers { primary: true, ..Modifiers::default() }
-	} else {
-		Modifiers { secondary: true, ..Modifiers::default() }
-	};
+	// ⌘, or a PC's Ctrl: hosts report both as `primary`.
+	let accel = Modifiers { primary: true, ..Modifiers::default() };
 	app.key(Key::Char('a'), accel);
 	app.key(Key::Char('x'), accel);
 	let clip = app.log.iter().find_map(|e| match e {
@@ -404,11 +398,8 @@ fn shift_command_c_copies_as_png() {
 	let mut app = App::new(boxed(), Options::default());
 	let surface = app.view().surface();
 	app.ui.focus(surface);
-	let accel = if cfg!(any(target_os = "macos", target_os = "ios")) {
-		Modifiers { primary: true, ..Modifiers::default() }
-	} else {
-		Modifiers { secondary: true, ..Modifiers::default() }
-	};
+	// ⌘, or a PC's Ctrl: hosts report both as `primary`.
+	let accel = Modifiers { primary: true, ..Modifiers::default() };
 	app.key(Key::Char('a'), accel);
 	app.key(Key::Char('C'), Modifiers { shift: true, ..accel });
 	assert!(app.log.contains(&CanvasEvent::CopyAs(ImageFormat::Png)));
@@ -428,11 +419,8 @@ fn shift_command_v_lands_the_paste_it_brings_in_place() {
 		editor.doc().shape(editor.selection()[0]).expect("pasted").x
 	};
 	let original = x(&app);
-	let accel = if cfg!(any(target_os = "macos", target_os = "ios")) {
-		Modifiers { primary: true, shift: true, ..Modifiers::default() }
-	} else {
-		Modifiers { secondary: true, shift: true, ..Modifiers::default() }
-	};
+	// ⇧⌘, or a PC's Ctrl+Shift: hosts report both as `primary`.
+	let accel = Modifiers { primary: true, shift: true, ..Modifiers::default() };
 	app.key(Key::Char('V'), accel);
 	// A clipboard holding only the canvas's own clip.
 	let board = stencil_ui::ClipboardData {
