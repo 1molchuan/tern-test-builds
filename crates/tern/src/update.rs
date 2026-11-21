@@ -2268,12 +2268,10 @@ pub(crate) mod tests {
 		assert_eq!(settled(&store, &install, &store.load()), Status::Installed(release));
 		assert_eq!(install_ready(&install, &store).expect("again"), None);
 		assert!(!store.build_dir("20260930-120000-abcdef0").exists());
-		// The old build waits aside for the next start's sweep.
+		// The old build waits aside for the next start's sweep, which leaves
+		// only the new one (the app bundle or the executable).
 		install.sweep();
-		assert_eq!(
-			fs::read_dir(&install.dir).expect("dir").count(),
-			if install.bundle.is_some() { 1 } else { 2 }
-		);
+		assert_eq!(fs::read_dir(&install.dir).expect("dir").count(), 1);
 	}
 
 	/// With Update automatically off a quit leaves the downloaded build

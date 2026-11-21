@@ -1492,12 +1492,16 @@ mod tests {
 		};
 		assert!(pc.keyboard().is_pc());
 		assert_eq!(titles(pc), ["Rendered  Ctrl+E", "Source  Ctrl+E"]);
-		let apple = crate::settings::Settings {
-			shell: String::from("/bin/sh"),
-			..crate::settings::Settings::default()
-		};
-		assert!(!apple.keyboard().is_pc());
-		assert_eq!(titles(apple), ["Rendered  ⌘E", "Source  ⌘E"]);
+		// A Mac's own keys.
+		#[cfg(target_os = "macos")]
+		{
+			let apple = crate::settings::Settings {
+				shell: String::from("/bin/sh"),
+				..crate::settings::Settings::default()
+			};
+			assert!(!apple.keyboard().is_pc());
+			assert_eq!(titles(apple), ["Rendered  ⌘E", "Source  ⌘E"]);
+		}
 	}
 
 	/// With Settings open and focus outside it, Close block's key closes

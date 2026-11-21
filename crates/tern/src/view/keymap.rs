@@ -2282,7 +2282,10 @@ mod tests {
 		assert_eq!(map.get(&keys("ctrl+b")), [Action::Run(Command::NewTab)]);
 	}
 
+	// `bind`, `unbind` and `reset` read keys on the host's keyboard: these spell
+	// a Mac's.
 	#[test]
+	#[cfg(target_os = "macos")]
 	fn edits_write_only_what_differs_from_the_defaults_and_reset_undoes_them() {
 		let split = Action::Run(Command::SplitRight);
 		let down = Action::Run(Command::SplitDown);
@@ -2736,7 +2739,8 @@ mod tests {
 		assert_eq!(map.get(&keys("alt+a>alt+a")), []);
 		// The defaults the Keyboard page resets to send it too.
 		let tmux = preset(KeymapPreset::Tmux, "ctrl+a");
-		assert_eq!(Keymap::defaults(&tmux).get(&keys("ctrl+a>ctrl+a")), send(0x01));
+		let twice = keybind_keys(tmux.keyboard(), "ctrl+a>ctrl+a").expect("parses");
+		assert_eq!(Keymap::defaults(&tmux).get(&twice), send(0x01));
 	}
 
 	#[test]
@@ -2765,7 +2769,10 @@ mod tests {
 		assert_eq!(map.get(&keys("ctrl+g>g")), [Action::Run(Command::GotoDirectory)]);
 	}
 
+	// `bind`, `unbind` and `reset` read keys on the host's keyboard: these spell
+	// a Mac's.
 	#[test]
+	#[cfg(target_os = "macos")]
 	fn recording_over_a_prefix_says_what_it_took_and_reset_gives_it_back() {
 		let mut settings = preset(KeymapPreset::Tmux, DEFAULT_PREFIX);
 		let new_tab = Action::Run(Command::NewTab);

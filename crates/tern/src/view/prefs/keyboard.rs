@@ -998,14 +998,18 @@ mod tests {
 			.filter(|r| r.label.starts_with("Show tab"))
 			.collect();
 		assert_eq!(numbered.len(), 1, "one row for ⌘1…9 and ⌥1…9");
-		let caps: Vec<_> = numbered[0].chords.iter().map(|c| c.caps.clone()).collect();
-		assert_eq!(caps, [vec!["⌘", "1–9"], vec!["⌥", "1–9"]]);
-		assert_eq!(numbered[0].chords[0].binds.len(), 18, "⌘ by character and by position");
-		let tab = rows
-			.iter()
-			.find(|r| r.label == "New tab")
-			.expect("new tab row");
-		assert_eq!(tab.chords[0].caps, ["⌘", "T"], "the chord menus show comes first");
+		// A Mac's own keys; a PC's read Ctrl in ⌘'s place.
+		#[cfg(target_os = "macos")]
+		{
+			let caps: Vec<_> = numbered[0].chords.iter().map(|c| c.caps.clone()).collect();
+			assert_eq!(caps, [vec!["⌘", "1–9"], vec!["⌥", "1–9"]]);
+			assert_eq!(numbered[0].chords[0].binds.len(), 18, "⌘ by character and by position");
+			let tab = rows
+				.iter()
+				.find(|r| r.label == "New tab")
+				.expect("new tab row");
+			assert_eq!(tab.chords[0].caps, ["⌘", "T"], "the chord menus show comes first");
+		}
 		// Unbound commands get a row to record a shortcut on.
 		assert!(
 			rows
