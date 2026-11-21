@@ -100,7 +100,11 @@ pub fn filter(ink: stencil_ui::color::Rgba, knockout: f32, stroke: f32) -> gfx::
 	let knockout = knockout.clamp(0.0, 1.0);
 	gfx::Filter::Custom {
 		// With no knockout there is no missing coverage for a stroke to restore.
-		kind:   if stroke > 0.0 && knockout != 0.0 { stroked } else { plain },
+		kind:   if stroke > 0.0 && knockout != 0.0 {
+			stroked
+		} else {
+			plain
+		},
 		params: smallvec![ink, [knockout, stroke, 0.0, 0.0]],
 		aux:    None,
 		shape:  None,

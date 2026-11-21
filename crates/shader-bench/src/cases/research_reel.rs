@@ -68,15 +68,15 @@ const ALPHA: Blend = Blend {
 };
 
 struct Reel {
-	target:   gpu::Texture,
-	_atlas:   gpu::Texture,
-	globals:  gpu::Bindings,
-	atlas:    gpu::Bindings,
-	rect:     gpu::Pipeline,
-	glyph:    gpu::Pipeline,
-	rects:    gpu::Buffer,
-	glyphs:   gpu::Buffer,
-	batches:  Vec<Batch>,
+	target:  gpu::Texture,
+	_atlas:  gpu::Texture,
+	globals: gpu::Bindings,
+	atlas:   gpu::Bindings,
+	rect:    gpu::Pipeline,
+	glyph:   gpu::Pipeline,
+	rects:   gpu::Buffer,
+	glyphs:  gpu::Buffer,
+	batches: Vec<Batch>,
 }
 
 impl Reel {
@@ -98,7 +98,13 @@ impl Reel {
 		));
 		device.write_texture(
 			&atlas,
-			&TextureWrite { at: [0, 0], size: [ATLAS, ATLAS], layer: 0, mip: 0, stride: ATLAS },
+			&TextureWrite {
+				at:     [0, 0],
+				size:   [ATLAS, ATLAS],
+				layer:  0,
+				mip:    0,
+				stride: ATLAS,
+			},
 			texels,
 		);
 		let sampler = device.sampler(&SamplerDesc {
@@ -344,40 +350,40 @@ impl List {
 
 const fn hex(rgb: u32, a: f32) -> [f32; 4] {
 	[
-		((rgb >> 16) & 0xFF) as f32 / 255.0,
-		((rgb >> 8) & 0xFF) as f32 / 255.0,
-		(rgb & 0xFF) as f32 / 255.0,
+		((rgb >> 16) & 0xff) as f32 / 255.0,
+		((rgb >> 8) & 0xff) as f32 / 255.0,
+		(rgb & 0xff) as f32 / 255.0,
 		a,
 	]
 }
 
-const BG_BASE: [f32; 4] = hex(0x0A0C12, 1.0);
-const BG_EDITOR: [f32; 4] = hex(0x0D1017, 1.0);
-const BG_PANEL: [f32; 4] = hex(0x0B0E15, 1.0);
+const BG_BASE: [f32; 4] = hex(0x0a0c12, 1.0);
+const BG_EDITOR: [f32; 4] = hex(0x0d1017, 1.0);
+const BG_PANEL: [f32; 4] = hex(0x0b0e15, 1.0);
 const BG_FLOAT: [f32; 4] = hex(0x141926, 1.0);
-const BG_HOVER: [f32; 4] = hex(0xFFFFFF, 0.045);
-const BG_ACTIVE: [f32; 4] = hex(0x7AA2F7, 0.12);
-const BORDER: [f32; 4] = hex(0xFFFFFF, 0.07);
-const BORDER_FOCUS: [f32; 4] = hex(0x7AA2F7, 0.55);
+const BG_HOVER: [f32; 4] = hex(0xffffff, 0.045);
+const BG_ACTIVE: [f32; 4] = hex(0x7aa2f7, 0.12);
+const BORDER: [f32; 4] = hex(0xffffff, 0.07);
+const BORDER_FOCUS: [f32; 4] = hex(0x7aa2f7, 0.55);
 const SHADOW: [f32; 4] = hex(0x000000, 0.44);
-const FG: [f32; 4] = hex(0xC9D1E3, 1.0);
-const FG_MUTED: [f32; 4] = hex(0x8A93A8, 1.0);
+const FG: [f32; 4] = hex(0xc9d1e3, 1.0);
+const FG_MUTED: [f32; 4] = hex(0x8a93a8, 1.0);
 const FG_FAINT: [f32; 4] = hex(0x596079, 1.0);
-const ACCENT: [f32; 4] = hex(0x7AA2F7, 1.0);
-const CYAN: [f32; 4] = hex(0x7DCFFF, 1.0);
-const GREEN: [f32; 4] = hex(0x9ECE6A, 1.0);
-const YELLOW: [f32; 4] = hex(0xE0AF68, 1.0);
-const ORANGE: [f32; 4] = hex(0xFF9E64, 1.0);
-const RED: [f32; 4] = hex(0xF7768E, 1.0);
-const PURPLE: [f32; 4] = hex(0xBB9AF7, 1.0);
-const TEAL: [f32; 4] = hex(0x73DACA, 1.0);
-const SELECTION: [f32; 4] = hex(0x7AA2F7, 0.24);
-const LINE_HIGHLIGHT: [f32; 4] = hex(0xFFFFFF, 0.032);
-const CARET: [f32; 4] = hex(0x82AAFF, 1.0);
-const INDENT_GUIDE: [f32; 4] = hex(0xFFFFFF, 0.05);
-const SCROLLBAR: [f32; 4] = hex(0xAAB6D8, 0.28);
-const COMMENT: [f32; 4] = hex(0x565F89, 1.0);
-const PUNCT: [f32; 4] = hex(0x7480A8, 1.0);
+const ACCENT: [f32; 4] = hex(0x7aa2f7, 1.0);
+const CYAN: [f32; 4] = hex(0x7dcfff, 1.0);
+const GREEN: [f32; 4] = hex(0x9ece6a, 1.0);
+const YELLOW: [f32; 4] = hex(0xe0af68, 1.0);
+const ORANGE: [f32; 4] = hex(0xff9e64, 1.0);
+const RED: [f32; 4] = hex(0xf7768e, 1.0);
+const PURPLE: [f32; 4] = hex(0xbb9af7, 1.0);
+const TEAL: [f32; 4] = hex(0x73daca, 1.0);
+const SELECTION: [f32; 4] = hex(0x7aa2f7, 0.24);
+const LINE_HIGHLIGHT: [f32; 4] = hex(0xffffff, 0.032);
+const CARET: [f32; 4] = hex(0x82aaff, 1.0);
+const INDENT_GUIDE: [f32; 4] = hex(0xffffff, 0.05);
+const SCROLLBAR: [f32; 4] = hex(0xaab6d8, 0.28);
+const COMMENT: [f32; 4] = hex(0x565f89, 1.0);
+const PUNCT: [f32; 4] = hex(0x7480a8, 1.0);
 const PALETTE: [[f32; 4]; 8] = [ACCENT, CYAN, GREEN, YELLOW, ORANGE, RED, PURPLE, TEAL];
 
 /// The oblique shear of comments (`editor_view`).
@@ -480,8 +486,15 @@ impl Atlas {
 		let baseline = y + ((line_h - face.px * 0.96) * 0.5 + face.px * 0.76).round();
 		let mut pen = x;
 		for ch in text.bytes() {
-			let Some(g) = ch.checked_sub(33).and_then(|i| face.glyphs.get(usize::from(i))) else {
-				pen += if face.mono { face.px * 0.6 } else { face.px * 0.28 };
+			let Some(g) = ch
+				.checked_sub(33)
+				.and_then(|i| face.glyphs.get(usize::from(i)))
+			else {
+				pen += if face.mono {
+					face.px * 0.6
+				} else {
+					face.px * 0.28
+				};
 				continue;
 			};
 			let [r, gr, b, a] = color;
@@ -498,7 +511,11 @@ impl Atlas {
 				a,
 				slant,
 			]);
-			pen += if face.mono { face.px * 0.6 } else { g.size[0] + g.left * 2.0 };
+			pen += if face.mono {
+				face.px * 0.6
+			} else {
+				g.size[0] + g.left * 2.0
+			};
 		}
 		pen
 	}
@@ -508,11 +525,10 @@ impl Atlas {
 /// stem, a bar and a diagonal, chosen by a hash. Returns width, height, top
 /// (px above the baseline) and coverage rows.
 fn raster(px: f32, ch: u8, seed: u32) -> (u32, u32, u32, Vec<u8>) {
-	let hash = (u32::from(ch) ^ (seed << 8)).wrapping_mul(0x9E37_79B9);
+	let hash = (u32::from(ch) ^ (seed << 8)).wrapping_mul(0x9e37_79b9);
 	let bits = hash >> 12;
-	let tall = ch.is_ascii_uppercase()
-		|| ch.is_ascii_digit()
-		|| b"bdfhklt()[]{}|/\\!?#$%&@".contains(&ch);
+	let tall =
+		ch.is_ascii_uppercase() || ch.is_ascii_digit() || b"bdfhklt()[]{}|/\\!?#$%&@".contains(&ch);
 	let low = b"gjpqy".contains(&ch);
 	let small = b".,:;'`\"-_=~^*+".contains(&ch);
 	let (top, h) = if small {
@@ -524,7 +540,11 @@ fn raster(px: f32, ch: u8, seed: u32) -> (u32, u32, u32, Vec<u8>) {
 	let w = (px * (0.34 + (bits % 8) as f32 * 0.025)).round();
 	let half = px * 0.05;
 	let (rx, ry) = ((w * 0.5 - half - 0.5).max(1.0), (h * 0.5 - half - 0.5).max(1.0));
-	let stem = if bits & 8 == 0 { half + 0.5 } else { w - half - 0.5 };
+	let stem = if bits & 8 == 0 {
+		half + 0.5
+	} else {
+		w - half - 0.5
+	};
 	let bar = h * (0.3 + ((bits >> 4) % 4) as f32 * 0.12);
 	let pick = (bits >> 6) % 7 + 1;
 	let mut data = Vec::with_capacity((w * h) as usize);
@@ -557,9 +577,30 @@ fn raster(px: f32, ch: u8, seed: u32) -> (u32, u32, u32, Vec<u8>) {
 const KEYWORDS: [&str; 12] =
 	["fn", "let", "mut", "pub", "impl", "match", "if", "else", "for", "in", "return", "struct"];
 const IDENTS: [&str; 24] = [
-	"render", "batch", "glyph", "atlas", "rect", "clip", "scale", "device", "queue", "buffer",
-	"texture", "width", "height", "color", "pass", "layout", "instances", "view", "encoder",
-	"metrics", "baseline", "advance", "cursor", "selection",
+	"render",
+	"batch",
+	"glyph",
+	"atlas",
+	"rect",
+	"clip",
+	"scale",
+	"device",
+	"queue",
+	"buffer",
+	"texture",
+	"width",
+	"height",
+	"color",
+	"pass",
+	"layout",
+	"instances",
+	"view",
+	"encoder",
+	"metrics",
+	"baseline",
+	"advance",
+	"cursor",
+	"selection",
 ];
 const PUNCTS: [&str; 10] = ["(", ")", " {", "}", ";", "&", "::", ".", ", ", " = "];
 const WORDS: [&str; 10] =
@@ -603,7 +644,7 @@ fn code_line(rng: &mut Rng, cols: u32) -> (u32, Vec<(String, [f32; 4], f32)>) {
 fn frame() -> (List, Vec<u8>) {
 	let atlas = Atlas::new();
 	let mut l = List::default();
-	let mut rng = Rng(0x5EED);
+	let mut rng = Rng(0x5eed);
 	l.fill(lr(0.0, 0.0, 1280.0, 800.0), BG_BASE);
 	// Title bar and tabs.
 	l.fill(lr(0.0, 0.0, 1280.0, 34.0), BG_PANEL);
@@ -732,7 +773,7 @@ fn frame() -> (List, Vec<u8>) {
 /// then rotated strokes, circles and rings over them.
 fn rects() -> (List, Vec<u8>) {
 	let mut l = List::default();
-	let mut rng = Rng(0xEC7);
+	let mut rng = Rng(0xec7);
 	l.fill([0.0, 0.0, SIZE[0] as f32, SIZE[1] as f32], BG_EDITOR);
 	for row in 0..20 {
 		for col in 0..32 {
@@ -791,7 +832,7 @@ fn shadows() -> (List, Vec<u8>) {
 fn text() -> (List, Vec<u8>) {
 	let atlas = Atlas::new();
 	let mut l = List::default();
-	let mut rng = Rng(0x7E47);
+	let mut rng = Rng(0x7e47);
 	l.fill([0.0, 0.0, SIZE[0] as f32, SIZE[1] as f32], BG_EDITOR);
 	let advance = atlas.faces[MONO].px * 0.6;
 	let line_h = 20.0 * S;

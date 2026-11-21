@@ -21,8 +21,8 @@ struct Source {
 /// omp's web search (`web-search.ts`): `Web search` · the query, inline
 /// while it runs; settled, `N sources` with the answer as Markdown (key
 /// `answer`) and an `omp.tool.sources` grid of `omp.tool.source` rows (domain
-/// mark, linked title, muted domain). Codex's `openPage` reads like omp's URL read
-/// (`Read` · the URL) and `findInPage` like its grep (`Grep` · the pattern
+/// mark, linked title, muted domain). Codex's `openPage` reads like omp's URL
+/// read (`Read` · the URL) and `findInPage` like its grep (`Grep` · the pattern
 /// `in <url>`); Codex reports no results, so its calls stay inline heads.
 pub(super) fn web_search(tool: &Tool, _cx: &Cx<'_>) -> Card {
 	let action = input_value(tool, "action");

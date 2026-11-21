@@ -100,10 +100,10 @@ fn build_registry() -> Vec<Builtin> {
 					 panes (including agents, files, boards and screen blocks), every setting's value \
 					 and which the user changed (with prefix, also their type, choices, range, side \
 					 and description; plus the theme names; with host, the settings a remote host \
-					 keeps itself, as it saved them), or cached process samples from this machine \
-					 (not remote hosts). For a block's contents use object=block or read_block. \
-					 Processes use the existing background sampler, never sample synchronously; the \
-					 first sample waits up to 10 seconds, later calls can return cached data.",
+					 keeps itself, as it saved them), or cached process samples from this machine (not \
+					 remote hosts). For a block's contents use object=block or read_block. Processes \
+					 use the existing background sampler, never sample synchronously; the first sample \
+					 waits up to 10 seconds, later calls can return cached data.",
 				),
 				parameters:  json!({
 					"type": "object",
@@ -130,14 +130,14 @@ fn build_registry() -> Vec<Builtin> {
 				description: String::from(
 					"Change persisted settings in one patch. Keys and values are the ones inspect \
 					 object=settings lists: dotted keys (nested objects work too), each value of the \
-					 type, choices and range it lists with prefix, null only where nullable. The \
-					 whole patch validates before applying through Tern's normal save path: an \
-					 unknown key or invalid value rejects all of it. Shell and new-block settings \
-					 affect future blocks; scrollback updates live terminals. With host, the patch \
-					 goes to that remote machine's own settings, which its daemon saves: only \
-					 settings of side host or both (inspect object=settings with the same host lists \
-					 them); its shell, start folder and agent settings apply to blocks started there \
-					 from then on. Answers with the changed settings' new values.",
+					 type, choices and range it lists with prefix, null only where nullable. The whole \
+					 patch validates before applying through Tern's normal save path: an unknown key \
+					 or invalid value rejects all of it. Shell and new-block settings affect future \
+					 blocks; scrollback updates live terminals. With host, the patch goes to that \
+					 remote machine's own settings, which its daemon saves: only settings of side host \
+					 or both (inspect object=settings with the same host lists them); its shell, start \
+					 folder and agent settings apply to blocks started there from then on. Answers \
+					 with the changed settings' new values.",
 				),
 				parameters:  json!({
 					"type": "object",
@@ -1125,7 +1125,12 @@ fn json_answer(value: Value) -> Answer {
 /// `theme_light` take, and whether changes persist.
 fn preferences(app: &Tern, prefix: &str) -> Result<Value, String> {
 	let mut answer = ops::settings::overview(&app.session.settings, prefix)?;
-	let themes: Vec<_> = app.session.themes.iter().map(|theme| theme.name.as_str()).collect();
+	let themes: Vec<_> = app
+		.session
+		.themes
+		.iter()
+		.map(|theme| theme.name.as_str())
+		.collect();
 	answer.insert(String::from("themes"), json!(themes));
 	answer.insert(String::from("ephemeral"), json!(app.session.ephemeral()));
 	Ok(Value::Object(answer))
@@ -1134,7 +1139,10 @@ fn preferences(app: &Tern, prefix: &str) -> Result<Value, String> {
 /// `inspect object="settings"`: the window's, or with `host` a remote
 /// host's own once its daemon answers.
 fn settings(app: &mut Tern, args: &Value) -> Outcome {
-	let prefix = args.get("prefix").and_then(Value::as_str).unwrap_or_default();
+	let prefix = args
+		.get("prefix")
+		.and_then(Value::as_str)
+		.unwrap_or_default();
 	match remote_host(app, args) {
 		Ok(None) => preferences(app, prefix)
 			.map_or_else(Answer::err, json_answer)

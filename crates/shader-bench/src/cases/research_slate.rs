@@ -76,13 +76,13 @@ struct Text {
 }
 
 struct Slate {
-	target:    gpu::Texture,
-	_atlases:  [gpu::Texture; 2],
-	atlas:     gpu::Bindings,
-	params:    gpu::Bindings,
-	pipeline:  gpu::Pipeline,
-	glyphs:    gpu::Buffer,
-	layers:    Vec<Range<u32>>,
+	target:   gpu::Texture,
+	_atlases: [gpu::Texture; 2],
+	atlas:    gpu::Bindings,
+	params:   gpu::Bindings,
+	pipeline: gpu::Pipeline,
+	glyphs:   gpu::Buffer,
+	layers:   Vec<Range<u32>>,
 }
 
 impl Slate {
@@ -110,8 +110,7 @@ impl Slate {
 		let (color, mask) = (&text.atlas.color, &text.atlas.mask);
 		let color_atlas =
 			atlas_texture("research slate color atlas", Format::Rgba8, COLOR_ATLAS, color, 4);
-		let mask_atlas =
-			atlas_texture("research slate mask atlas", Format::R8, MASK_ATLAS, mask, 1);
+		let mask_atlas = atlas_texture("research slate mask atlas", Format::R8, MASK_ATLAS, mask, 1);
 		let sampler = device.sampler(&SamplerDesc {
 			label:      "research slate atlas",
 			address:    [Address::Clamp; 2],
@@ -150,7 +149,11 @@ impl Slate {
 			vertex: "vs_main",
 			fragment: "fs_main",
 			constants: &[],
-			buffers: &[VertexLayout { stride: 28, step: Step::Instance, attributes: &ATTRS }],
+			buffers: &[VertexLayout {
+				stride:     28,
+				step:       Step::Instance,
+				attributes: &ATTRS,
+			}],
 			topology: Topology::TriangleStrip,
 			cull: Cull::None,
 			format,
@@ -361,7 +364,10 @@ impl Atlas {
 		let baseline = (y + (line_h - face.px) * 0.5 + face.px * 0.8).round() as i32;
 		let mut pen = x;
 		for ch in text.bytes() {
-			let Some(g) = ch.checked_sub(33).and_then(|i| face.glyphs.get(usize::from(i))) else {
+			let Some(g) = ch
+				.checked_sub(33)
+				.and_then(|i| face.glyphs.get(usize::from(i)))
+			else {
 				pen += face.px * if face.mono { 0.6 } else { 0.27 };
 				continue;
 			};
@@ -371,7 +377,11 @@ impl Atlas {
 				color,
 				MASK | srgb << 16,
 			));
-			pen += if face.mono { face.px * 0.6 } else { (g.size[0] as i32 + g.left * 2) as f32 };
+			pen += if face.mono {
+				face.px * 0.6
+			} else {
+				(g.size[0] as i32 + g.left * 2) as f32
+			};
 		}
 		pen
 	}
@@ -390,18 +400,24 @@ impl Atlas {
 		let g = &self.emoji[size][index % EMOJI_COUNT];
 		let side = g.size[1] as f32;
 		let baseline = (y + (line_h - side) * 0.5 + side * 0.875).round() as i32;
-		out.push(glyph([x.round() as i32, baseline - g.top], g, 0xFFFF_FFFF, COLOR));
+		out.push(glyph([x.round() as i32, baseline - g.top], g, 0xffff_ffff, COLOR));
 		x + side * 1.1
 	}
 
 	/// The pen after `text` without laying it out.
 	fn width(&self, face: usize, text: &str) -> f32 {
 		let face = &self.faces[face];
-		text.bytes()
-			.map(|ch| match ch.checked_sub(33).and_then(|i| face.glyphs.get(usize::from(i))) {
-				_ if face.mono => face.px * 0.6,
-				Some(g) => (g.size[0] as i32 + g.left * 2) as f32,
-				None => face.px * 0.27,
+		text
+			.bytes()
+			.map(|ch| {
+				match ch
+					.checked_sub(33)
+					.and_then(|i| face.glyphs.get(usize::from(i)))
+				{
+					_ if face.mono => face.px * 0.6,
+					Some(g) => (g.size[0] as i32 + g.left * 2) as f32,
+					None => face.px * 0.27,
+				}
 			})
 			.sum()
 	}
@@ -424,11 +440,10 @@ fn glyph(pos: [i32; 2], g: &Cached, color: u32, content_type_with_srgb: u32) -> 
 /// anti-aliased mix of a bowl, a stem, a bar and a diagonal chosen by a
 /// hash. Returns width, height, top (px above the baseline) and rows.
 fn raster(px: f32, ch: u8, seed: u32) -> (u32, u32, i32, Vec<u8>) {
-	let hash = (u32::from(ch) ^ (seed << 8)).wrapping_mul(0x9E37_79B9);
+	let hash = (u32::from(ch) ^ (seed << 8)).wrapping_mul(0x9e37_79b9);
 	let bits = hash >> 12;
-	let tall = ch.is_ascii_uppercase()
-		|| ch.is_ascii_digit()
-		|| b"bdfhklt()[]{}|/\\!?#$%&@".contains(&ch);
+	let tall =
+		ch.is_ascii_uppercase() || ch.is_ascii_digit() || b"bdfhklt()[]{}|/\\!?#$%&@".contains(&ch);
 	let low = b"gjpqy".contains(&ch);
 	let small = b".,:;'`\"-_=~^*+".contains(&ch);
 	let (top, h) = if small {
@@ -440,7 +455,11 @@ fn raster(px: f32, ch: u8, seed: u32) -> (u32, u32, i32, Vec<u8>) {
 	let w = (px * (0.34 + (bits % 8) as f32 * 0.025)).round().max(2.0);
 	let half = (px * 0.05).max(0.45);
 	let (rx, ry) = ((w * 0.5 - half - 0.5).max(1.0), (h * 0.5 - half - 0.5).max(1.0));
-	let stem = if bits & 8 == 0 { half + 0.5 } else { w - half - 0.5 };
+	let stem = if bits & 8 == 0 {
+		half + 0.5
+	} else {
+		w - half - 0.5
+	};
 	let bar = h * (0.3 + ((bits >> 4) % 4) as f32 * 0.12);
 	let pick = (bits >> 6) % 7 + 1;
 	let mut data = Vec::with_capacity((w * h) as usize);
@@ -471,14 +490,10 @@ fn raster(px: f32, ch: u8, seed: u32) -> (u32, u32, i32, Vec<u8>) {
 /// A synthetic straight-alpha RGBA emoji of `side` px: a shaded disc with
 /// two eyes and a mouth, hue by `index`.
 fn face_emoji(side: u32, index: usize) -> Vec<u8> {
-	let hues = [
-		[255, 204, 77],
-		[255, 120, 90],
-		[120, 200, 255],
-		[150, 230, 120],
-		[230, 140, 255],
-		[255, 170, 200],
-	];
+	let hues =
+		[[255, 204, 77], [255, 120, 90], [120, 200, 255], [150, 230, 120], [230, 140, 255], [
+			255, 170, 200,
+		]];
 	let [r, g, b] = hues[index % hues.len()];
 	let s = side as f32;
 	let radius = s * 0.46;
@@ -489,8 +504,7 @@ fn face_emoji(side: u32, index: usize) -> Vec<u8> {
 			let disc = (radius + 0.5 - dx.hypot(dy)).clamp(0.0, 1.0);
 			let eye = |ex: f32| (s * 0.07 + 0.5 - (dx - ex).hypot(dy + s * 0.1)).clamp(0.0, 1.0);
 			let arc = (dx.hypot(dy - s * 0.02) - s * 0.24).abs();
-			let mouth =
-				(s * 0.035 + 0.5 - arc).clamp(0.0, 1.0) * f32::from(u8::from(dy > s * 0.08));
+			let mouth = (s * 0.035 + 0.5 - arc).clamp(0.0, 1.0) * f32::from(u8::from(dy > s * 0.08));
 			let dark = eye(-s * 0.15).max(eye(s * 0.15)).max(mouth);
 			let shade = 1.0 - 0.35 * ((dx + dy) / (2.0 * radius)).clamp(-1.0, 1.0).max(0.0);
 			let channel = |c: u8| (f32::from(c) * shade * (1.0 - dark * 0.8)).round() as u8;
@@ -507,16 +521,37 @@ fn argb(rgb: u32, a: f32) -> u32 {
 	((a * 255.0).round() as u32) << 24 | rgb
 }
 
-const TEXT: u32 = 0xF5F5F6;
-const TEXT_SECONDARY: u32 = 0xA3A3AC;
-const TEXT_TERTIARY: u32 = 0x63636D;
-const ACCENT: u32 = 0x5AB4FF;
-const CODE: u32 = 0x9FD8C9;
+const TEXT: u32 = 0xf5f5f6;
+const TEXT_SECONDARY: u32 = 0xa3a3ac;
+const TEXT_TERTIARY: u32 = 0x63636d;
+const ACCENT: u32 = 0x5ab4ff;
+const CODE: u32 = 0x9fd8c9;
 
 const WORDS: [&str; 24] = [
-	"the", "notes", "slate", "glyph", "atlas", "renders", "every", "line", "with", "a", "mask",
-	"and", "soft", "dilation", "below", "eighteen", "pixels", "while", "retina", "text", "stays",
-	"sharp", "cyanotype", "margins",
+	"the",
+	"notes",
+	"slate",
+	"glyph",
+	"atlas",
+	"renders",
+	"every",
+	"line",
+	"with",
+	"a",
+	"mask",
+	"and",
+	"soft",
+	"dilation",
+	"below",
+	"eighteen",
+	"pixels",
+	"while",
+	"retina",
+	"text",
+	"stays",
+	"sharp",
+	"cyanotype",
+	"margins",
 ];
 
 /// A sentence of `words` words.
@@ -550,7 +585,11 @@ fn paragraph(
 	let text = sentence(rng, words);
 	let mut line = String::new();
 	for word in text.split(' ') {
-		let next = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
+		let next = if line.is_empty() {
+			word.to_owned()
+		} else {
+			format!("{line} {word}")
+		};
 		if !line.is_empty() && atlas.width(face, &next) > width {
 			atlas.text(out, face, x, y, line_h, &line, color, srgb);
 			y += line_h;
@@ -571,7 +610,7 @@ fn paragraph(
 /// an open menu (overlay layer).
 fn page() -> Text {
 	let atlas = Atlas::new();
-	let mut rng = Rng(0x51A7E);
+	let mut rng = Rng(0x51a7e);
 	let mut out = Vec::new();
 	let s = 2.0;
 	// Sidebar.
@@ -579,7 +618,11 @@ fn page() -> Text {
 		let y = (60.0 + i as f32 * 250.0) * s;
 		atlas.text(&mut out, MICRO, 20.0 * s, y, 24.0 * s, label, argb(TEXT_TERTIARY, 1.0), WEB);
 		for row in 0..7 {
-			let color = if i == 1 && row == 2 { TEXT } else { TEXT_SECONDARY };
+			let color = if i == 1 && row == 2 {
+				TEXT
+			} else {
+				TEXT_SECONDARY
+			};
 			let words = 2 + rng.below(3);
 			let title = sentence(&mut rng, words);
 			let row_y = y + (26.0 + row as f32 * 30.0) * s;
@@ -639,7 +682,7 @@ fn page() -> Text {
 /// 18 px, so every glyph dilates.
 fn small(srgb: u32) -> Text {
 	let atlas = Atlas::new();
-	let mut rng = Rng(0x5A11);
+	let mut rng = Rng(0x5a11);
 	let mut out = Vec::new();
 	let colors = [TEXT, TEXT_SECONDARY, TEXT_TERTIARY, ACCENT];
 	let mut y = 8.0;
@@ -659,7 +702,7 @@ fn small(srgb: u32) -> Text {
 /// Display text (64 and 96 px): large mask bitmaps, which never dilate.
 fn large(srgb: u32) -> Text {
 	let atlas = Atlas::new();
-	let mut rng = Rng(0x1A26E);
+	let mut rng = Rng(0x1a26e);
 	let mut out = Vec::new();
 	let mut y = 0.0;
 	let mut p = 0;

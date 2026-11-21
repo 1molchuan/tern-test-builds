@@ -13,9 +13,9 @@ use std::ops::Range;
 use stencil_gfx::{
 	Gpu,
 	gpu::{
-		self, Attribute, Bind, Blend, BufferDesc, BufferUses, Cull, Entry, EntryKind, Factor,
-		Format, LayoutDesc, Load, PassDesc, PipelineDesc, Stages, Step, Store, TextureDesc,
-		Topology, Uses, VertexFormat, VertexLayout,
+		self, Attribute, Bind, Blend, BufferDesc, BufferUses, Cull, Entry, EntryKind, Factor, Format,
+		LayoutDesc, Load, PassDesc, PipelineDesc, Stages, Step, Store, TextureDesc, Topology, Uses,
+		VertexFormat, VertexLayout,
 	},
 };
 
@@ -92,12 +92,12 @@ struct Paper {
 /// The scene draws after the grid: one mesh, drawn by range with the
 /// scene, highlight (multiply) and overlay pipelines.
 struct Board {
-	vertices:  gpu::Buffer,
-	indices:   gpu::Buffer,
-	normal:    gpu::Pipeline,
-	multiply:  gpu::Pipeline,
-	overlay:   gpu::Pipeline,
-	ranges:    [Range<u32>; 3],
+	vertices: gpu::Buffer,
+	indices:  gpu::Buffer,
+	normal:   gpu::Pipeline,
+	multiply: gpu::Pipeline,
+	overlay:  gpu::Pipeline,
+	ranges:   [Range<u32>; 3],
 }
 
 /// `wgpu::BlendState::ALPHA_BLENDING`.
@@ -108,25 +108,19 @@ const ALPHA: Blend = Blend {
 
 /// `multiply_blend`: highlighter pigment multiplied into the light board;
 /// alpha keeps the destination.
-const MULTIPLY: Blend = Blend {
-	color: [Factor::Dst, Factor::OneMinusSrcAlpha],
-	alpha: [Factor::Zero, Factor::One],
-};
+const MULTIPLY: Blend =
+	Blend { color: [Factor::Dst, Factor::OneMinusSrcAlpha], alpha: [Factor::Zero, Factor::One] };
 
 /// `vertex_layout`: `tess::Vertex` (page-space position, straight RGBA8).
-const VERTEX_ATTRS: [Attribute; 2] = [
-	Attribute { location: 0, offset: 0, format: VertexFormat::F32x2 },
-	Attribute { location: 1, offset: 8, format: VertexFormat::Unorm8x4 },
-];
+const VERTEX_ATTRS: [Attribute; 2] =
+	[Attribute { location: 0, offset: 0, format: VertexFormat::F32x2 }, Attribute {
+		location: 1,
+		offset:   8,
+		format:   VertexFormat::Unorm8x4,
+	}];
 
 impl Paper {
-	fn new(
-		gpu: &Gpu,
-		pattern: Pattern,
-		zoom: f32,
-		theme: Theme,
-		scene: bool,
-	) -> Box<dyn RawFrame> {
+	fn new(gpu: &Gpu, pattern: Pattern, zoom: f32, theme: Theme, scene: bool) -> Box<dyn RawFrame> {
 		let device = &gpu.device;
 		let format = Format::Bgra8;
 		let target = device.texture(&TextureDesc::new(
@@ -297,7 +291,9 @@ struct Mesh {
 
 impl Mesh {
 	fn vertex(&mut self, p: [f32; 2], color: [u8; 4]) {
-		self.vertices.push([p[0].to_bits(), p[1].to_bits(), u32::from_le_bytes(color)]);
+		self
+			.vertices
+			.push([p[0].to_bits(), p[1].to_bits(), u32::from_le_bytes(color)]);
 	}
 
 	/// A convex fill: a fan around the centroid.
@@ -313,7 +309,8 @@ impl Mesh {
 		}
 		let count = points.len() as u32;
 		for i in 0..count {
-			self.indices
+			self
+				.indices
 				.extend([base, base + 1 + i, base + 1 + (i + 1) % count]);
 		}
 	}
@@ -390,7 +387,7 @@ fn board() -> (Mesh, [Range<u32>; 3]) {
 		[0xe9, 0xd5, 0xff, 0xff],
 	];
 	const INK: [u8; 4] = [0x1e, 0x1e, 0x1e, 0xff];
-	let mut rng = Rng(0xCA17A5);
+	let mut rng = Rng(0xca17a5);
 	let mut mesh = Mesh::default();
 	let (x0, y0) = (PAN[0], PAN[1]);
 	for i in 0..24 {
@@ -414,7 +411,11 @@ fn board() -> (Mesh, [Range<u32>; 3]) {
 				p
 			})
 			.collect();
-		let color = if i % 4 == 0 { [0xe0, 0x3e, 0x3e, 0xff] } else { INK };
+		let color = if i % 4 == 0 {
+			[0xe0, 0x3e, 0x3e, 0xff]
+		} else {
+			INK
+		};
 		mesh.stroke(&points, rng.range(2.0, 4.0), color, false);
 	}
 	for _ in 0..10 {
@@ -433,8 +434,9 @@ fn board() -> (Mesh, [Range<u32>; 3]) {
 	let normal = 0..mesh.indices.len() as u32;
 	for _ in 0..8 {
 		let (x, y) = (x0 + rng.range(40.0, 900.0), y0 + rng.range(40.0, 760.0));
-		let points: Vec<[f32; 2]> =
-			(0..60).map(|i| [x + i as f32 * 5.0, y + (i as f32 * 0.2).sin() * 3.0]).collect();
+		let points: Vec<[f32; 2]> = (0..60)
+			.map(|i| [x + i as f32 * 5.0, y + (i as f32 * 0.2).sin() * 3.0])
+			.collect();
 		mesh.stroke(&points, 20.0, [0xff, 0xe0, 0x66, 0x80], false);
 	}
 	let highlight = normal.end..mesh.indices.len() as u32;

@@ -1,6 +1,7 @@
 //! D3D11 throughput with and without CPU pixel transfers. Set
 //! `$env:STENCIL_GPU_API = "d3d11"` in PowerShell, then run
-//! `cargo test -p stencil-gfx --release --lib d3d11_offscreen_throughput -- --ignored --nocapture`.
+//! `cargo test -p stencil-gfx --release --lib d3d11_offscreen_throughput --
+//! --ignored --nocapture`.
 
 use std::{hash::Hasher, hint::black_box, path::PathBuf, time::Instant};
 

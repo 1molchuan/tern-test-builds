@@ -1749,7 +1749,11 @@ pub fn reset_keys(
 	spelled: &str,
 ) -> Result<(), String> {
 	let keys = keybind_keys(keyboard, spelled).map_err(|err| format!("`{spelled}`: {err}"))?;
-	keybinds.retain(|other, _| keybind_keys(keyboard, other).ok().is_none_or(|other| other != keys));
+	keybinds.retain(|other, _| {
+		keybind_keys(keyboard, other)
+			.ok()
+			.is_none_or(|other| other != keys)
+	});
 	Ok(())
 }
 
