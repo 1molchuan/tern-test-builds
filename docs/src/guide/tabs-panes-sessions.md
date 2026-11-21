@@ -62,8 +62,8 @@ done, failed, working, idle. Selection starts in the leftmost occupied column. A
 what it is doing or waiting on, its recent tool calls and how full its
 context is; a shell's shows its command. Beneath each agent's summary,
 its two most changed folders show lines added and removed, with a count
-of any other folders it edited. Rest the pointer on a card to see
-its pane update as it prints. ↓↑ step through the cards and →← through the columns; ⏎ brings
+of any other folders it edited. The selected card, or one the pointer
+rests on, shows its pane updating as it prints. ↓↑ step through the cards and →← through the columns; ⏎ brings
 the selected one back beside the focused block, ⌫ closes its pane and Esc
 puts the cards away.
 

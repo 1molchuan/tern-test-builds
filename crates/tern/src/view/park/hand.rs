@@ -32,7 +32,8 @@
 //! tab, ⌫ closes its pane (guarded), Esc puts the hand away. A click on an
 //! open card deals it; on a shut one, picks it, which opens it.
 //!
-//! **The preview.** The pointer resting on a card ([`DWELL_MS`]) shows its
+//! **The preview.** The selected card's pane shows in a preview, and the
+//! pointer resting on another card ([`DWELL_MS`]) shows that one's
 //! pane as it looks now ([`face`]) beside the card, on its roomier side at
 //! the table's foot. New pane output refreshes the preview on the next
 //! capture, independently of the card summary’s timer.
@@ -624,9 +625,9 @@ fn landed(app: &mut Tern) {
 	let root = app.park.hand.root;
 	app.park.hand.dealt = true;
 	app.ui.add_class(root, "at-rest");
-	if let Some(pane) = app.park.hand.over {
-		hover(app, pane, true);
-	}
+	let hand = &app.park.hand;
+	let target = hand.over.or(hand.selected);
+	look(app, target);
 	if app.ui.has_class(root, "deal") {
 		let timer = app.ui.after(SETTLE_MS, move |app: &mut Tern| {
 			app.park.hand.settle = None;
@@ -1201,6 +1202,10 @@ pub(super) fn select(app: &mut Tern, pane: u64) {
 	hand.picked[table::column(group)] = Some(pane);
 	hand.level = None;
 	lay(app);
+	// The preview follows the selection while the pointer rests on no card.
+	if app.park.hand.over.is_none() {
+		look(app, Some(pane));
+	}
 }
 
 /// A click on pane `pane`'s card: an open one is dealt, a shut one picked.
@@ -1329,7 +1334,7 @@ fn hover(app: &mut Tern, pane: u64, on: bool) {
 	} else {
 		return;
 	}
-	let (over, looking) = (hand.over, hand.looking);
+	let (over, looking) = (hand.over.or(hand.selected), hand.looking);
 	if let Some(timer) = hand.look_due.take() {
 		app.ui.cancel_timer(timer);
 	}
@@ -1342,8 +1347,9 @@ fn hover(app: &mut Tern, pane: u64, on: bool) {
 	let wait = if on { DWELL_MS } else { LINGER_MS };
 	let timer = app.ui.after(wait, |app: &mut Tern| {
 		app.park.hand.look_due = None;
-		let over = app.park.hand.over;
-		look(app, over);
+		let hand = &app.park.hand;
+		let target = hand.over.or(hand.selected);
+		look(app, target);
 	});
 	app.park.hand.look_due = Some(timer);
 }

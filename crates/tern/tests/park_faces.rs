@@ -9,7 +9,8 @@
 //! ([`restart`]) the cards show the panes the session daemon kept, whose
 //! screens come after the window's first frames and whose views never
 //! painted in it. The hand's preview shows the pane of the card the pointer
-//! rests on, including output that arrives after it opens.
+//! rests on, else of the selected card, including output that arrives
+//! after it opens.
 
 #[cfg(unix)]
 mod checkout;
@@ -155,7 +156,7 @@ fn a_wide_omp_pane_shows_its_chat() {
 }
 
 #[test]
-fn the_preview_tracks_parked_output_without_moving_the_pointer() {
+fn the_selected_card_previews_its_live_output_without_the_pointer() {
 	let mut session = boot("park-preview", 1200.0, 800.0);
 	for line in
 		["ready", "split right", "surface-play \"goldens/fixtures/park-live.jsonl\" paced", "park"]
@@ -168,10 +169,8 @@ fn the_preview_tracks_parked_output_without_moving_the_pointer() {
 		let shown = run(session, "tree .pk-look.on").expect("a tree");
 		shown["count"].as_u64().expect("a count")
 	};
-	assert_eq!(previews(&mut session), 0, "none until the pointer rests on a card");
-	for line in ["hover .pk-hc", "wait 300"] {
-		run(&mut session, line);
-	}
+	// The pointer never comes onto a card: the selection alone previews.
+	run(&mut session, "wait 300");
 	let initial = picture(&mut session, PREVIEW, 0, "park-preview-before");
 	let red = initial
 		.iter()
@@ -191,7 +190,7 @@ fn the_preview_tracks_parked_output_without_moving_the_pointer() {
 	for line in ["move 4 4", "wait 300"] {
 		run(&mut session, line);
 	}
-	assert_eq!(previews(&mut session), 0, "gone once the pointer left the card");
+	assert_eq!(previews(&mut session), 1, "the selected card keeps its preview");
 }
 
 /// Tern restarted over a parked pane: a window quits, and another opens on

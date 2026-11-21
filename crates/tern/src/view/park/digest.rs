@@ -181,6 +181,17 @@ struct Tool {
 	target: String,
 }
 
+/// The last thing an agent's transcript shows it doing, in document order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Latest {
+	/// A thought, with the last line it streamed.
+	Thinking(String),
+	/// Reply text, with its last line.
+	Writing(String),
+	/// A tool call that ended: its verb, what it worked on and how it went.
+	Tool { title: String, target: String, went: Went },
+}
+
 /// What an agent's chat says, read once per version of its document.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Chat {
@@ -192,6 +203,8 @@ pub(super) struct Chat {
 	calls:   usize,
 	/// The tool running now.
 	running: Option<Tool>,
+	/// What it did last, for a turn between tool calls.
+	latest:  Option<Latest>,
 	/// What it asks you: its composer's question, else what the tool
 	/// waiting for approval would do.
 	asks:    Option<String>,
@@ -215,6 +228,7 @@ impl Chat {
 			chat: Self::default(),
 			list: None,
 			reply: None,
+			replying: false,
 			folders: HashMap::default(),
 		};
 		if let Some(main) = doc.get("main") {
@@ -249,18 +263,20 @@ impl Chat {
 /// A walk of a chat's transcript.
 struct Reading<'a> {
 	/// The document.
-	doc:     &'a Document,
+	doc:      &'a Document,
 	/// Where its agent works.
-	cwd:     &'a Path,
+	cwd:      &'a Path,
 	/// What it read so far.
-	chat:    Chat,
+	chat:     Chat,
 	/// The transcript's last todo list.
-	list:    Option<&'a Node>,
+	list:     Option<&'a Node>,
 	/// Its last reply.
-	reply:   Option<&'a Node>,
+	reply:    Option<&'a Node>,
+	/// The walk is inside a reply: its text is what the agent writes.
+	replying: bool,
 	/// Added and removed lines by directory, discarded after building the
 	/// receipt.
-	folders: HashMap<PathBuf, [u64; 2]>,
+	folders:  HashMap<PathBuf, [u64; 2]>,
 }
 
 impl<'a> Reading<'a> {
@@ -278,12 +294,37 @@ impl<'a> Reading<'a> {
 			},
 			_ => {},
 		}
-		if part::chat(node) == Some(Part::Reply) {
-			self.reply = Some(node);
+		match part::chat(node) {
+			Some(Part::Thought) => {
+				let head = text(node, "head");
+				let body = self
+					.doc
+					.children(node)
+					.filter(|child| Some(child.id()) != head)
+					.map(|child| content(self.doc, child))
+					.collect::<Vec<_>>()
+					.join("\n");
+				if let Some(line) = tail(&body) {
+					self.chat.latest = Some(Latest::Thinking(line));
+				}
+				return;
+			},
+			Some(Part::Note) => return,
+			Some(Part::Reply) => self.reply = Some(node),
+			_ => {},
 		}
+		if self.replying && matches!(node.kind(), Kind::Md | Kind::Text) {
+			if let Some(line) = tail(&content(self.doc, node)) {
+				self.chat.latest = Some(Latest::Writing(line));
+			}
+			return;
+		}
+		let replying = self.replying;
+		self.replying |= part::chat(node) == Some(Part::Reply);
 		for child in self.doc.children(node) {
 			self.walk(child);
 		}
+		self.replying = replying;
 	}
 
 	/// Counts tool call `node`: its tick, what it runs, asks or failed at,
@@ -321,6 +362,11 @@ impl<'a> Reading<'a> {
 			"error" => chat.failed = Some(target()),
 			_ => {},
 		}
+		chat.latest = (went != Went::Running).then(|| Latest::Tool {
+			title: text(node, "title").unwrap_or(name).to_owned(),
+			target: target(),
+			went,
+		});
 		for edit in edits {
 			let Some(folder) = edit.path.parent() else {
 				continue;
@@ -503,6 +549,19 @@ fn gist(text: &str) -> Option<String> {
 	Some(line[..end].to_owned())
 }
 
+/// The last line of `text` that says something, at most its last [`GIST`]
+/// chars: where streaming text stands.
+fn tail(text: &str) -> Option<String> {
+	let line = text.lines().map(str::trim).rfind(|line| !line.is_empty())?;
+	let start = line
+		.char_indices()
+		.rev()
+		.nth(GIST.saturating_sub(1))
+		.map_or(0, |(at, _)| at);
+	let cut = if start > 0 { "…" } else { "" };
+	Some(format!("{cut}{}", &line[start..]))
+}
+
 /// How long `ms` is, as a running timer shows it (`8s`, `1m 12s`, `1h 02m`).
 fn timer(ms: i64) -> String {
 	let secs = (ms / 1000).max(0);
@@ -656,8 +715,20 @@ fn doing(s: &Session, p: &Pane, read: Option<&Chat>, group: Group) -> (String, O
 					};
 					(head, tool.target.clone())
 				},
-				None if read.is_some() => (String::from("working"), message.unwrap_or_default()),
-				None => (String::from("running"), command().or(message).unwrap_or_default()),
+				None => match read.and_then(|r| r.latest.as_ref()) {
+					Some(Latest::Thinking(line)) => (String::from("thinking"), line.clone()),
+					Some(Latest::Writing(line)) => (String::from("writing"), line.clone()),
+					Some(Latest::Tool { title, target, went }) => {
+						let how = if *went == Went::Wrong {
+							"failed"
+						} else {
+							"done"
+						};
+						(format!("{title} · {how}"), target.clone())
+					},
+					None if read.is_some() => (String::from("working"), message.unwrap_or_default()),
+					None => (String::from("running"), command().or(message).unwrap_or_default()),
+				},
 			};
 			(head, percent, line)
 		},
@@ -832,6 +903,38 @@ mod tests {
 		assert_eq!(chat.said.as_deref(), Some("Draft is up."));
 		assert_eq!(chat.asks.as_deref(), Some("Allow `git push -f`?"));
 		assert_eq!(chat.context, Some(0.71));
+	}
+
+	#[test]
+	fn between_tool_calls_the_card_says_what_the_agent_did_last() {
+		let reply = |c: Json| {
+			read(&json!([{"id": "r", "k": "col", "p": {"chatPart": "reply"}, "c": c}]), &json!([]))
+				.latest
+		};
+		let thought = json!({"id": "t", "k": "section", "p": {"chatPart": "thought", "head": "t.h"}, "c": [
+			{"id": "t.h", "k": "text", "p": {"text": "Thinking"}},
+			{"id": "t.b", "k": "md", "p": {"text": "First idea.\nCheck the scroll buffer"}},
+		]});
+		assert_eq!(
+			reply(json!([thought.clone()])),
+			Some(Latest::Thinking(String::from("Check the scroll buffer")))
+		);
+		let bash = tool("b", "bash", "done", json!({"title": "Bash", "target": "cargo test"}));
+		assert_eq!(
+			reply(json!([thought.clone(), bash.clone()])),
+			Some(Latest::Tool {
+				title:  String::from("Bash"),
+				target: String::from("cargo test"),
+				went:   Went::Well,
+			})
+		);
+		let text = json!({"id": "w", "k": "md", "p": {"text": "Fixed it; the buffer"}});
+		assert_eq!(
+			reply(json!([bash, text])),
+			Some(Latest::Writing(String::from("Fixed it; the buffer")))
+		);
+		let running = tool("r", "bash", "running", json!({"title": "Bash"}));
+		assert_eq!(reply(json!([thought, running])), None, "a running tool says itself");
 	}
 
 	#[test]

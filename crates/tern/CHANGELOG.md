@@ -39,7 +39,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
-- **Parked panes as a table**: ⌃⇧↑ (Ctrl+Shift+↑) deals parked panes into columns by what they need from you (needs you, done, failed, working, idle). An agent's card shows where its plan stands, what it is doing or waiting on, its recent tool calls and how full its context is; rest the pointer on a card to preview live terminal output
+- **Parked panes as a table**: ⌃⇧↑ (Ctrl+Shift+↑) deals parked panes into columns by what they need from you (needs you, done, failed, working, idle). An agent's card shows where its plan stands, what it is doing or waiting on, its recent tool calls and how full its context is; the selected card, or the one under the pointer, previews its live terminal output
 - Parked panes: ↓↑ step through the cards and →← through the columns, ⏎ brings the selected one back and Esc puts them away; ↑ no longer brings a card back and ↓ no longer closes them
 - Restart session daemon (palette and menu bar) asks before ending programs when the daemon can't keep them running, such as on Windows
 - Large panel outlines, solid backgrounds, and rectangular images take less GPU time to redraw
