@@ -30,12 +30,9 @@ fn entry(name: &str, exe: &str, args: &[&str]) -> String {
 		exec.push(' ');
 		exec.push_str(&quoted(arg));
 	}
-	// One line of the entry per source line: rustfmt's `format_strings`
-	// rewraps a longer literal and can split a `\n` into `\` + `n`.
-	format!(
-		"[Desktop Entry]\nType=Application\nName={name}\nExec={exec}\nNoDisplay=true\\
-		 nX-GNOME-Autostart-enabled=true\n"
-	)
+	// Kept short of a line: rustfmt's `format_strings` rewraps a longer
+	// literal and can split a `\n` into `\` + `n`, which wrote [`MALFORMED`].
+	format!("[Desktop Entry]\nType=Application\nName={name}\nExec={exec}\n{LAST_LINES}")
 }
 
 /// What builds from October to November 2026 wrote in place of [`entry`]'s
@@ -44,7 +41,7 @@ fn entry(name: &str, exe: &str, args: &[&str]) -> String {
 const MALFORMED: &str = "NoDisplay=true\\\n\t\t nX-GNOME-Autostart-enabled=true\n";
 
 /// [`entry`]'s last two lines, which [`repair`] puts in place of [`MALFORMED`].
-const REPAIRED: &str = "NoDisplay=true\nX-GNOME-Autostart-enabled=true\n";
+const LAST_LINES: &str = "NoDisplay=true\nX-GNOME-Autostart-enabled=true\n";
 
 /// Whether autostart entry `text` is turned off (`Hidden=true` or
 /// `X-GNOME-Autostart-enabled=false` in its `[Desktop Entry]` group).
@@ -125,7 +122,7 @@ pub fn repair(agent: &Agent) -> Result<bool, AgentError> {
 	if !text.contains(MALFORMED) || turned_off(&text) {
 		return Ok(false);
 	}
-	save(&path, &text.replace(MALFORMED, REPAIRED))?;
+	save(&path, &text.replace(MALFORMED, LAST_LINES))?;
 	tracing::info!(path = %path.display(), "malformed autostart entry repaired");
 	Ok(true)
 }
@@ -165,9 +162,9 @@ mod tests {
 	#[test]
 	fn malformed_entries_repair_to_what_is_written_now() {
 		let now = entry("Example", "/bin/example", &[]);
-		assert!(now.ends_with(REPAIRED));
-		let malformed = now.replace(REPAIRED, MALFORMED);
+		assert!(now.ends_with(LAST_LINES));
+		let malformed = now.replace(LAST_LINES, MALFORMED);
 		assert!(!turned_off(&malformed));
-		assert_eq!(malformed.replace(MALFORMED, REPAIRED), now);
+		assert_eq!(malformed.replace(MALFORMED, LAST_LINES), now);
 	}
 }

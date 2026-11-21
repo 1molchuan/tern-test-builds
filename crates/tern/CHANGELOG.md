@@ -144,6 +144,7 @@ versions (`src/changelog.rs`).
 #### Linux
 
 - A large paste from another Tern on Wayland is no longer cut short
+- Start at login, turned on in Settings › Sessions, works again
 
 #### iOS & Android
 
