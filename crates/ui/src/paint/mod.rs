@@ -1518,6 +1518,7 @@ fn invalidate(doc: &mut Document, frame: u64) {
 	let recordings =
 		!doc.paint.fragments.get_mut().is_empty() || !doc.paint.lists.get_mut().is_empty();
 	let stamp = WalkStamp::stale(frame);
+	let mut window_cache: HashMap<NodeId, bool> = HashMap::default();
 	for &id in &dirty {
 		let Some(n) = doc.nodes.get_mut(id) else {
 			continue;
@@ -1540,15 +1541,17 @@ fn invalidate(doc: &mut Document, frame: u64) {
 			at = pn.parent;
 		}
 		if recordings {
-			stale_from(doc, id, content, stamp);
+			stale_from(doc, id, content, stamp, &mut window_cache);
 		}
 	}
 	doc.paint.dirty_nodes = dirty;
 }
 
 /// Nearest windowed fragment root strictly above `id` whose recorded window
-/// `id`'s ink cannot reach, so `stale_from` stops before it.
-fn window_skip(doc: &Document, id: NodeId) -> Option<NodeId> {
+/// `id`'s ink cannot reach, so `stale_from` stops before it. Whether a
+/// boxed node's ink misses the root's window is memoized in `ink` for the
+/// `invalidate` call, within which geometry is fixed.
+fn window_skip(doc: &Document, id: NodeId, ink: &mut HashMap<NodeId, bool>) -> Option<NodeId> {
 	let (w, win) = {
 		let fragments = doc.paint.fragments.borrow();
 		if fragments.get(&id).is_some_and(|s| s.barrier.is_some()) {
@@ -1559,6 +1562,9 @@ fn window_skip(doc: &Document, id: NodeId) -> Option<NodeId> {
 			let node = at?;
 			if let Some(state) = fragments.get(&node) {
 				if state.windowed && state.last.is_some() {
+					if state.stale {
+						return None;
+					}
 					break (node, state.window?);
 				}
 				return None;
@@ -1581,42 +1587,54 @@ fn window_skip(doc: &Document, id: NodeId) -> Option<NodeId> {
 		}
 		b = doc.nodes[b].parent?;
 	}
+	if let Some(&misses) = ink.get(&b) {
+		return misses.then_some(w);
+	}
+	let misses = ink_misses_window(doc, b, w, win);
+	ink.insert(b, misses);
+	misses.then_some(w)
+}
+
+/// Whether the ink of boxed node `b`, mapped up into the border-box space of
+/// windowed root `w` with the same filters and effect checks as the paint
+/// walk, misses `w`'s recorded window `win`.
+fn ink_misses_window(doc: &Document, b: NodeId, w: NodeId, win: gfx::Rect) -> bool {
 	if crate::extension::affects_subtree(doc, w)
 		|| crate::extension::affects_subtree(doc, b)
 		|| doc.anim.value_slots.forces_space(b)
 	{
-		return None;
+		return false;
 	}
 	let finite =
 		|r: gfx::Rect| r.x.is_finite() && r.y.is_finite() && r.w.is_finite() && r.h.is_finite();
 	let mut rect = emit::ink(doc, b);
 	if !finite(rect) {
-		return None;
+		return false;
 	}
 	let mut cur = b;
 	loop {
 		let (Some(parent), m) = geometry::to_parent(doc, cur) else {
-			return None;
+			return false;
 		};
 		rect = geometry::map_rect(&m, &rect);
 		if !finite(rect) {
-			return None;
+			return false;
 		}
 		if parent == w {
 			break;
 		}
 		if doc.anim.value_slots.forces_space(parent) || crate::extension::affects_subtree(doc, parent)
 		{
-			return None;
+			return false;
 		}
 		let pn = &doc.nodes[parent];
 		rect = filters::filter_bounds(&pn.style.computed, pn.layout.width, pn.layout.height, rect);
 		if !finite(rect) {
-			return None;
+			return false;
 		}
 		cur = parent;
 	}
-	(rect.is_empty() || rect.intersect(&win).is_empty()).then_some(w)
+	rect.is_empty() || rect.intersect(&win).is_empty()
 }
 
 /// Marks stale the fragment recordings repainted node `id` shows in, in
@@ -1633,8 +1651,14 @@ fn window_skip(doc: &Document, id: NodeId) -> Option<NodeId> {
 /// before that root, leaving its recording and those around it as they are;
 /// the window records it when it moves there. Walks from several nodes meet
 /// once: above a node one walked past, the others' would mark the same.
-fn stale_from(doc: &mut Document, id: NodeId, content: bool, stamp: WalkStamp) {
-	let stop = window_skip(doc, id);
+fn stale_from(
+	doc: &mut Document,
+	id: NodeId,
+	content: bool,
+	stamp: WalkStamp,
+	ink: &mut HashMap<NodeId, bool>,
+) {
+	let stop = window_skip(doc, id, ink);
 	let PaintState { fragments, lists, barriers, .. } = &mut doc.paint;
 	let fragments = fragments.get_mut();
 	let lists = lists.get_mut();
