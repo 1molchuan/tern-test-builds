@@ -18,6 +18,19 @@ slow-timeout = { period = "60s", terminate-after = 4 }
 filter = 'binary_id(stencil-tern::idle)'
 threads-required = "num-test-threads"
 
+# Drawing tests share the Mac's GPU. A macOS VM's paravirtual GPU (CI's
+# runner) reports "GPU Hang" on command buffers of processes that submit
+# while another does, then ignores that process's later submissions, so
+# readbacks come back blank in whichever test was unlucky; one at a time,
+# none hang. Applies to every profile.
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "macos")'
+filter = 'package(stencil-gfx) | package(stencil-effects)'
+test-group = "gpu"
+
+[test-groups]
+gpu = { max-threads = 1 }
+
 [profile.ci]
 failure-output = "immediate-final"
 fail-fast = false
