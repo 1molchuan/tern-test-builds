@@ -1525,16 +1525,23 @@ fn a_pasted_image_reaches_a_program_there_that_reads_no_pastes_as_a_file_on_the_
 	attach(&mut app, &dir, &server);
 	let pane = app.session.focus_id().expect("the host's shell");
 	// Bracketed pastes but no paste events, as Claude Code or omp behind
-	// tmux: such a program reads the clipboard itself, the host's.
+	// tmux: such a program reads the clipboard itself, the host's. The
+	// shell's own prompt turns bracketed paste on too (bash 5.1+, zsh) and
+	// off to run the line, so the wait is for what the program prints once
+	// it turned it on: a paste the host takes before that is not bracketed.
 	let got = dir.join("got");
 	type_into(
 		&mut app.session,
 		pane,
-		&format!("stty raw -echo; printf '\\033[?2004h'; exec cat > '{}'\r", got.display()),
+		&format!(
+			"stty raw -echo; printf '\\033[?2004hready %s' $((6*7)); exec cat > '{}'\r",
+			got.display()
+		),
 	);
-	view_until(&mut app, "bracketed paste on", |app| {
+	view_until(&mut app, "the program's bracketed paste", |app| {
 		let screen = app.session.pane(pane)?.term.as_ref()?.screen();
-		screen.bracketed_paste().then_some(())
+		let printed = screen.scrollback_text().contains("ready 42");
+		(printed && screen.bracketed_paste()).then_some(())
 	});
 	view::stage::focus_grid(&mut app);
 	let pixels: Arc<[Rgba8]> = Arc::from(vec![Rgba8::new(255, 0, 0, 255); 4]);
