@@ -20,7 +20,8 @@
 //! counter-scaled so text keeps its size), and new keys fade in where they
 //! are. An update landing mid-run starts the next run from where the boxes
 //! show. Keys drawn twice in one container animate none of them (logged
-//! once per key). Reduced motion (or `.sf-still`) runs nothing.
+//! once per key). Reduced motion (or `.sf-still`) runs nothing, and neither
+//! does a view out of sight ([`State::motionless`]).
 //!
 //! The document is current at once: ids, events, focus and the DOM are the
 //! new view's; only what is painted catches up.
@@ -144,9 +145,9 @@ pub fn forget(st: &mut State, id: &str) {
 	st.transitions.keys.remove(id);
 }
 
-/// Whether motion is off: reduced motion, or the regions hold still.
+/// Whether motion is off ([`State::motionless`]).
 fn still<A: 'static>(ui: &Ui<A>, st: &State) -> bool {
-	ui.reduced_motion || ui.has_class(st.regions[0], "sf-still")
+	st.motionless(ui)
 }
 
 /// `r` in the px of a container whose border box is at `origin`.

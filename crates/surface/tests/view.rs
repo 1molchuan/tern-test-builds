@@ -9056,6 +9056,47 @@ fn reduced_motion_keeps_a_plain_fade_and_a_node_without_an_exit_goes_at_once() {
 }
 
 #[test]
+fn a_view_out_of_sight_shows_what_comes_to_and_leaves_its_dock_at_once() {
+	let mut pane = Pane::new();
+	let line = json!({"id": "act", "k": "row", "p": {"role": "omp.hud.activity"}, "c": [
+		{"id": "act.todo", "k": "text", "p": {"role": "omp.hud.todo", "text": "Plan 2/4"}},
+	]});
+	pane.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "said", "k": "text", "p": {"text": "The transcript so far"}},
+		]}],
+		["add", "dock", "s1", null, {"id": "dock", "k": "col"}],
+	]));
+	pane.sync();
+	// Its pane leaves the screen, and a turn starts meanwhile: the activity
+	// line comes to the dock.
+	pane.app.ui.set_style(pane.host, "margin-top:240px");
+	pane.hide(true);
+	pane.unseen = true;
+	pane.frame(json!([["add", "act", "dock", null, line]]));
+	// The host lays the pane out where nothing sees it for a picture of it (a
+	// thumbnail, a parked pane's face) and draws it there: `main` last showed
+	// nowhere, and the picture is taken at once.
+	pane.app.ui.style(pane.host).clear(Property::Display);
+	pane.sync();
+	elapse(&mut pane, 16.0);
+	let region = pane.region();
+	let shown = pane.app.ui.rect(region).y;
+	elapse(&mut pane, 2000.0);
+	assert_eq!(
+		shown,
+		pane.app.ui.rect(region).y,
+		"the transcript shows in its place at once, not gliding there from the window's top"
+	);
+	// The turn ends: the line goes at once, leaving no ghost in the picture.
+	let act = pane.el("act").expect("line drawn");
+	pane.frame(json!([["del", "act"], ["add", "act", "dock", null, {"id": "act", "k": "col"}]]));
+	pane.sync();
+	assert!(!pane.app.ui.contains(act), "it does not stay to leave");
+	assert!(with_class(&pane, "sf-ghost").is_empty());
+}
+
+#[test]
 fn a_new_intent_keeps_the_old_text_over_it_until_it_has_left() {
 	let mut pane = Pane::new();
 	let label = |text: &str| json!({"spans": [{"t": text}], "role": "omp.working.label"});

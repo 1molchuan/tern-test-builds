@@ -75,6 +75,9 @@ pub struct Pane {
 	pub phone:           bool,
 	/// The host attaches to the prompt ([`stencil_surface::Env::attach`]).
 	pub attach:          bool,
+	/// The host draws the pane out of sight, for a picture of it
+	/// ([`stencil_surface::Env::visible`] off).
+	pub unseen:          bool,
 	/// The host element `main` flows in: unclipped, or a scroller
 	/// ([`Pane::clip`]).
 	pub host:            NodeId,
@@ -140,6 +143,7 @@ impl Pane {
 			native: true,
 			phone: false,
 			attach: false,
+			unseen: false,
 			host: main,
 		}
 	}
@@ -223,7 +227,7 @@ impl Pane {
 			cell:              self.cell,
 			advance:           self.cell.0,
 			now:               self.now,
-			visible:           true,
+			visible:           !self.unseen,
 			sized_headings:    false,
 			split_diffs:       false,
 			tab_width:         TAB_WIDTH,

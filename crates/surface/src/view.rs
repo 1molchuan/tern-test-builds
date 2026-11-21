@@ -1263,6 +1263,11 @@ pub struct State {
 	/// While [`drop_node`] lets go of a removed element's subtree: that
 	/// element, whose removal takes its descendants' elements with it.
 	removing:               Option<NodeId>,
+	/// [`Env::visible`] at the last sync. Out of sight, a host lays the view
+	/// out only for a picture of it (a thumbnail, a parked pane's face), so
+	/// what comes to the dock or leaves it does so at once
+	/// ([`State::motionless`]).
+	visible:                bool,
 	/// New dock children to reveal once laid out ([`glide_in`]).
 	arrivals:               Vec<NodeId>,
 	/// A glide of `main` waiting for the host to move it ([`Flip`]).
@@ -2325,6 +2330,7 @@ impl View {
 			ghosts: Vec::new(),
 			ghosting: None,
 			removing: None,
+			visible: false,
 			arrivals: Vec::new(),
 			flip: None,
 			flip_anim: None,
@@ -2490,6 +2496,7 @@ impl View {
 		st.native_edit = env.native_editing && st.features.edit;
 		st.plain_links = env.plain_links;
 		st.phone = env.phone;
+		st.visible = env.visible;
 		st.listens = surface.listens();
 		// A new font, zoom or cell redraws every node; colors are CSS
 		// variables.
@@ -5999,9 +6006,10 @@ fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId> {
 			cx.ui.set_attr(el, "data-id", id.to_owned());
 			// Drawn again while its last element is still leaving: that exit
 			// ends now, the new element in its room. A new dock child is
-			// revealed once laid out, what it pushes up gliding ([`Flip`]).
+			// revealed once laid out, what it pushes up gliding ([`Flip`]);
+			// out of sight it is simply there.
 			let took = revive(cx.ui, cx.st, id);
-			if node.parent() == Some("dock") && cx.st.drawn.is_some() && !took {
+			if node.parent() == Some("dock") && cx.st.drawn.is_some() && !took && cx.st.visible {
 				cx.st.arrivals.push(el);
 				if cx.st.flip.is_none() {
 					arm_flip(cx.ui, cx.st, None);
@@ -6246,9 +6254,9 @@ fn var_ms<A: 'static>(ui: &Ui<A>, el: NodeId, name: &str) -> Option<f64> {
 }
 
 /// How long dropped `el` leaves for ([`Ghost`]): its `--sf-exit` when it is
-/// laid out in the dock.
+/// laid out in the dock of a view in sight ([`State::visible`]).
 fn exit_ms<A: 'static>(ui: &Ui<A>, st: &State, el: NodeId) -> Option<f64> {
-	if !ui.contains(el) || !ui.node(el).layout().has_box {
+	if !st.visible || !ui.contains(el) || !ui.node(el).layout().has_box {
 		return None;
 	}
 	let ms = var_ms(ui, el, "--sf-exit")?;
@@ -6290,9 +6298,15 @@ fn revive<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: &str) -> bool {
 }
 
 /// Arms a [`Flip`] of `main` from where it shows now (the last layout, a
-/// running flip included, which this one takes over).
+/// running flip included, which this one takes over). None while `main`
+/// shows nowhere to glide from: its view is out of sight
+/// ([`State::visible`]), or that layout gave it no box (a pane just laid
+/// out again, whose transcript would glide in from the window's top).
 fn arm_flip<A: 'static>(ui: &mut Ui<A>, st: &mut State, ms: Option<f64>) {
 	let main = st.regions[0];
+	if !st.visible || !ui.node(main).layout().has_box {
+		return;
+	}
 	let from = ui.rect_now(main).y;
 	if let Some(anim) = st.flip_anim.take() {
 		ui.anim_cancel(anim);
@@ -6317,8 +6331,7 @@ fn settle_flip<A: 'static>(ui: &mut Ui<A>, st: &mut State) -> bool {
 		st.flip = (flip.tries > 0).then_some(flip);
 		return st.flip.is_some();
 	}
-	let still = ui.reduced_motion || ui.has_class(main, "sf-still");
-	if !still {
+	if !st.motionless(ui) {
 		#[expect(clippy::cast_possible_truncation, reason = "a spring's duration in seconds")]
 		let easing = TimingFunction::Spring { duration: (ms / 1000.0) as f32, bounce: 0.0 };
 		st.flip_anim = Some(ui.animate(
@@ -6380,7 +6393,7 @@ fn glide_in<A: HasUi>(cx: &mut Cx<'_, A>) {
 			continue;
 		};
 		ms = Some(ms.map_or(glide, |m: f64| m.max(glide)));
-		if ui.reduced_motion || ui.has_class(cx.st.regions[0], "sf-still") {
+		if cx.st.motionless(ui) {
 			continue;
 		}
 		let h = cx.st.css(ui.node(el).layout().height);
@@ -6462,6 +6475,15 @@ pub(crate) fn swap_text<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Option<(NodeI
 }
 
 impl State {
+	/// Whether the view plays none of its own motion (the dock's reveals and
+	/// glides, layout transitions): motion is reduced (the system's, or the
+	/// host's `.sf-still`), or the view is out of sight ([`Env::visible`]),
+	/// where a host lays it out only for a picture of it and what arrived
+	/// shows as arrived.
+	pub(crate) fn motionless<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		ui.reduced_motion || ui.has_class(self.regions[0], "sf-still") || !self.visible
+	}
+
 	/// Keeps `el`, a part of a drawn node its CSS plays out (a label's old
 	/// text), for `ms` before removing it ([`Ghost`]).
 	pub(crate) fn linger<A: 'static>(&mut self, ui: &mut Ui<A>, el: NodeId, ms: f64) {
