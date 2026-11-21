@@ -39,7 +39,7 @@ pub use dwrite::{
 };
 #[cfg(portable)]
 pub use portable::{
-	FaceHandle, Installed, SizedHandle, fallback, glyph_mask, installed_generation, rasterize,
+	FaceHandle, Installed, SizedHandle, fallback, glyph_mask, installed_generation, latin, rasterize,
 	system,
 };
 

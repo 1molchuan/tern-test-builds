@@ -325,6 +325,14 @@ pub fn system(
 	load(fonts, pick).map(|face| (face, synthetic))
 }
 
+/// An installed face drawing Latin text (the preferred families for `a`,
+/// else the first installed face mapping it): what text draws with when
+/// nothing registered or aliased resolves, as fontconfig's default font
+/// does for Chrome on Linux.
+pub fn latin(fonts: &mut FontSystem) -> Option<FaceId> {
+	search(fonts, 'a', Presentation::Text)
+}
+
 /// Cascade fallback for `ch` in `presentation` after `primary`: the first
 /// cascade-only face ([`FontSystem::add_fallback_data`], in registration
 /// order) that maps it, then installed faces: the preferred families of its

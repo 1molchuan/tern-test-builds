@@ -1068,13 +1068,20 @@ impl FontSystem {
 	}
 
 	/// What `style` draws with when none of its families resolves: the
-	/// system UI font, then the first registered face.
+	/// system UI font, then the first registered face (with none registered,
+	/// an installed face drawing Latin where the system UI font needs an
+	/// alias: the portable backend's `latin`).
 	fn last_resort(&mut self, style: &TextStyle) -> Resolved {
 		if let Some(found) = self.resolve(&Family::SystemUi, style.weight, style.italic) {
 			return found;
 		}
+		// Loading it makes it the first face.
+		#[cfg(portable)]
+		if self.faces.is_empty() {
+			backend::latin(self);
+		}
 		let first = self.faces.first().expect(
-			"no font resolves and none is registered: register one with FontSystem::add_face_data",
+			"no font resolves or is installed: register one with FontSystem::add_face_data",
 		);
 		Resolved { face: 0, synthetic: style.italic && !first.italic, weight: style.weight }
 	}

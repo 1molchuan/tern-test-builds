@@ -26,7 +26,7 @@ use skrifa::{
 use stencil_color::Rgb8;
 use tiny_skia::PathBuilder;
 
-pub use self::system::{Installed, fallback, installed_generation, system};
+pub use self::system::{Installed, fallback, installed_generation, latin, system};
 use super::{
 	color,
 	outline::{self, PathPen},
