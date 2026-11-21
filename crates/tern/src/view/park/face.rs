@@ -79,7 +79,15 @@ impl Face {
 	/// top).
 	pub fn painter(&self) -> Option<Cover> {
 		let fragment = self.fragment.clone()?;
-		Some(Cover { fragment, left: self.left, caret: self.caret })
+		Some(Cover { fragment, left: self.left, caret: self.caret, scale: None })
+	}
+
+	/// The hand's preview's painter: the pane at `scale` from where its
+	/// content starts, its latest rows in view: down to its caret's row,
+	/// else its foot.
+	pub fn glimpse(&self, scale: f32) -> Option<Cover> {
+		let fragment = self.fragment.clone()?;
+		Some(Cover { fragment, left: self.left, caret: self.caret, scale: Some(scale) })
 	}
 
 	/// The part of the pane's box its content takes (px): a box of these
@@ -92,18 +100,21 @@ impl Face {
 	}
 }
 
-/// A face's recording covering a card's face ([`Face::painter`]).
+/// A face's recording covering a card's face ([`Face::painter`]), or drawn
+/// at a set scale in the hand's preview ([`Face::glimpse`]).
 pub(super) struct Cover {
 	fragment: Arc<gfx::Fragment>,
 	left:     f32,
 	caret:    Option<f32>,
+	/// The preview's scale; none covers the box ([`covering`]).
+	scale:    Option<f32>,
 }
 
 impl Cover {
 	/// Displays this recording, replacing the live preview's painter in place.
 	pub(super) fn install(self, ui: &mut stencil_ui::Ui<Tern>, node: NodeId) {
 		if let Some(mut current) = ui.painted_mut::<Self>(node) {
-			if Arc::ptr_eq(&current.fragment, &self.fragment) {
+			if Arc::ptr_eq(&current.fragment, &self.fragment) && current.scale == self.scale {
 				return;
 			}
 			*current = self;
@@ -117,7 +128,7 @@ impl Cover {
 
 impl Painted for Cover {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		cover(&self.fragment, self.left, self.caret, cx.scene, cx.content);
+		cover(self, cx.scene, cx.content);
 	}
 }
 
@@ -138,14 +149,19 @@ const CONTENT: f32 = 0.4;
 
 /// The scale a face of `rect` draws a `size` px pane at: covering it, and
 /// no smaller than [`MIN_SCALE`].
-fn scale(size: [f32; 2], rect: [f32; 2]) -> f32 {
+fn covering(size: [f32; 2], rect: [f32; 2]) -> f32 {
 	(rect[0] / size[0]).max(rect[1] / size[1]).max(MIN_SCALE)
 }
 
+/// Where the rows a face shows end (px of the pane): its caret's row (and a
+/// little room), else `otherwise`.
+fn rows_end(caret: Option<f32>, otherwise: f32) -> f32 {
+	caret.map_or(otherwise, |c| c + BELOW_CARET)
+}
+
 /// The top of the part of a `size` px pane a face `shown` px of the pane
-/// tall shows: the rows down to `caret` (and a little room), else the top.
-fn top_shown(size: [f32; 2], caret: Option<f32>, shown: f32) -> f32 {
-	let end = caret.map_or(shown, |c| c + BELOW_CARET);
+/// tall shows, ending at `end` ([`rows_end`]) as far as the pane allows.
+fn top_shown(size: [f32; 2], end: f32, shown: f32) -> f32 {
 	(end - shown).clamp(0.0, (size[1] - shown).max(0.0))
 }
 
@@ -156,24 +172,26 @@ fn left_shown(size: [f32; 2], left: f32, shown: f32) -> f32 {
 	left.clamp(0.0, (size[0] - shown).max(0.0))
 }
 
-/// Draws recording `fragment` of a pane over `rect`, covering it from
-/// `left` ([`left_shown`]) down to `caret` ([`top_shown`]).
-fn cover(
-	fragment: &Arc<gfx::Fragment>,
-	left: f32,
-	caret: Option<f32>,
-	scene: &mut gfx::Scene,
-	rect: gfx::Rect,
-) {
-	let size = fragment.size;
+/// Draws `face`'s recording of a pane over `rect` from where its content
+/// starts ([`left_shown`]): a card's face covered by it down to its caret's
+/// row, else from its top; the preview at its scale, down to its caret's
+/// row, else to its foot, where its latest output is ([`top_shown`]).
+fn cover(face: &Cover, scene: &mut gfx::Scene, rect: gfx::Rect) {
+	let size = face.fragment.size;
 	if size[0] <= 0.0 || size[1] <= 0.0 {
 		return;
 	}
-	let k = scale(size, [rect.w, rect.h]);
-	let x = rect.x - left_shown(size, left, rect.w / k) * k;
-	let y = rect.y - top_shown(size, caret, rect.h / k) * k;
+	let (k, end) = match face.scale {
+		Some(k) => (k, rows_end(face.caret, size[1])),
+		None => {
+			let k = covering(size, [rect.w, rect.h]);
+			(k, rows_end(face.caret, rect.h / k))
+		},
+	};
+	let x = rect.x - left_shown(size, face.left, rect.w / k) * k;
+	let y = rect.y - top_shown(size, end, rect.h / k) * k;
 	scene.push_clip(rect, gfx::Radii::ZERO);
-	scene.fragment(gfx::Rect::new(x, y, size[0] * k, size[1] * k), fragment);
+	scene.fragment(gfx::Rect::new(x, y, size[0] * k, size[1] * k), &face.fragment);
 	scene.pop_clip();
 }
 
@@ -617,13 +635,15 @@ mod tests {
 	fn a_face_frames_the_rows_down_to_the_caret() {
 		let size = [800.0, 600.0];
 		// A full terminal: its caret near the bottom shows the bottom.
-		assert_eq!(top_shown(size, Some(590.0), 200.0), 400.0);
+		assert_eq!(top_shown(size, rows_end(Some(590.0), 200.0), 200.0), 400.0);
 		// A fresh one: the caret near the top keeps the top.
-		assert_eq!(top_shown(size, Some(60.0), 200.0), 0.0);
-		// No caret (a full-screen program, a native block): the top.
-		assert_eq!(top_shown(size, None, 200.0), 0.0);
+		assert_eq!(top_shown(size, rows_end(Some(60.0), 200.0), 200.0), 0.0);
+		// No caret (a full-screen program, a native block): a card's face
+		// shows the top, the preview the foot, where the latest output is.
+		assert_eq!(top_shown(size, rows_end(None, 200.0), 200.0), 0.0);
+		assert_eq!(top_shown(size, rows_end(None, size[1]), 200.0), 400.0);
 		// A face taller than the pane shows it whole.
-		assert_eq!(top_shown(size, Some(590.0), 900.0), 0.0);
+		assert_eq!(top_shown(size, rows_end(Some(590.0), 900.0), 900.0), 0.0);
 	}
 
 	#[test]

@@ -42,6 +42,7 @@ versions (`src/changelog.rs`).
 
 - **Parked panes as a table**: ⌃⇧↑ (Ctrl+Shift+↑) deals parked panes into columns by what they need from you (needs you, done, failed, working, idle). An agent's card shows where its plan stands, what it is doing or waiting on, its recent tool calls and how full its context is; the selected card, or the one under the pointer, previews its live terminal output
 - Parked panes: ↓↑ step through the cards and →← through the columns, ⏎ brings the selected one back and Esc puts them away; ↑ no longer brings a card back and ↓ no longer closes them
+- Parked panes: a card's preview covers the half of the screen the card isn't in, showing the pane's latest output at full size as a see-through ghost, instead of a small thumbnail beside the card
 - Restart session daemon (palette and menu bar) asks before ending programs when the daemon can't keep them running, such as on Windows
 - Large panel outlines, solid backgrounds, and rectangular images take less GPU time to redraw
 - macOS: a tab with vCPU or RAM limits runs on your Mac instead of in a Linux VM, with your own shell and tools. Once you allow Tern's limits helper in Login Items (the tab menu offers it), the kernel holds each of the tab's programs to the limits; until then Tern pauses them briefly to hold the vCPU limit and ends the largest when they go over the RAM limit

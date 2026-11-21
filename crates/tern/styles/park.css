@@ -679,8 +679,9 @@
 	}
 }
 
-/* ---------- the preview: the pane of the card under the pointer, beside it
-   at the table's foot; the pointer goes through it */
+/* ---------- the preview: the pane of the card under the pointer, a ghost
+   over the half of the table the card is not in, its latest rows at their
+   own size (view/park/hand.rs `ghost`); the pointer goes through it */
 .pk-look {
 	position: absolute;
 	overflow: hidden;
@@ -694,7 +695,7 @@
 		opacity 0.12s var(--ease),
 		transform 0.16s var(--out);
 	&.on {
-		opacity: 1;
+		opacity: 0.84;
 		transform: none;
 	}
 }
@@ -778,6 +779,9 @@
 	.pk-hc.up .pk-c,
 	.pk-look {
 		background: var(--pop-bg);
+	}
+	.pk-look.on {
+		opacity: 1;
 	}
 }
 

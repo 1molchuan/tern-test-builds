@@ -34,9 +34,11 @@
 //!
 //! **The preview.** The selected card's pane shows in a preview, and the
 //! pointer resting on another card ([`DWELL_MS`]) shows that one's
-//! pane as it looks now ([`face`]) beside the card, on its roomier side at
-//! the table's foot. New pane output refreshes the preview on the next
-//! capture, independently of the card summary’s timer.
+//! pane as it looks now ([`face`]): a translucent ghost over the half of
+//! the table the card is not in, its latest rows at their own size
+//! ([`ghost`]). The pointer goes through it to the cards under it. New
+//! pane output refreshes the preview on the next capture, independently of
+//! the card summary’s timer.
 //!
 //! **Size.** The table is laid out in its own px ([`table`]) and wears the
 //! interface's zoom; a stage larger than [`BASE`] scales it up a little
@@ -106,12 +108,9 @@ const DWELL_MS: f64 = 180.0;
 /// How long the preview stays once the pointer left its card (ms): the way
 /// to the next card does not blink it.
 const LINGER_MS: f64 = 120.0;
-/// The most of the table's width and height the preview's picture takes,
-/// and its greatest size (px).
-const PREVIEW: ([f32; 2], [f32; 2]) = ([0.46, 0.56], [640.0, 480.0]);
 /// The preview's caption (px, `park.css`).
 const CAPTION: f32 = 26.0;
-/// Room between the preview and the card it shows, and the table's edges.
+/// Room between the preview and the table's middle and edges.
 const ASIDE: f32 = 12.0;
 
 /// The stage and the zoom the hand is laid out for.
@@ -1371,11 +1370,45 @@ pub(super) fn pictured(app: &mut Tern, pane: u64) {
 	}
 }
 
-/// Draws the preview of the pane it shows: its picture at the pane's
-/// proportions, as large as [`PREVIEW`] allows, beside its card on the
-/// roomier side, down at the table's foot. A pane without a picture yet
-/// shows none until one is taken
-/// ([`pictured`]).
+/// Where the preview goes and how large it draws its pane ([`ghost`]), in
+/// the table's px.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Ghost {
+	left:   f32,
+	top:    f32,
+	width:  f32,
+	/// The picture's height, under the caption.
+	height: f32,
+	/// The pane's px per table px.
+	scale:  f32,
+}
+
+/// The preview of a pane whose content is `content` px, for the card at
+/// `card` on a `table` px table drawn at `zoom`: over the half of the table
+/// the card is not in (the foot, unless the card sits low), centered on the
+/// card, the pane at its own size on screen, smaller only to fit the
+/// table's width, and cut to its latest rows when taller than the half.
+fn ghost(table: [f32; 2], zoom: f32, content: [f32; 2], card: gfx::Rect) -> Ghost {
+	let [w, h] = table;
+	let scale = (1.0 / zoom).min((w - 2.0 * table::PAD) / content[0].max(1.0));
+	let width = content[0] * scale;
+	let left = (card.x + card.w / 2.0 - width / 2.0)
+		.clamp(table::PAD, (w - table::PAD - width).max(table::PAD));
+	let middle = h / 2.0;
+	let low = card.y + card.h / 2.0 > middle;
+	let (from, to) = if low {
+		(ASIDE, middle - ASIDE)
+	} else {
+		(middle, h - table::KEYS - ASIDE)
+	};
+	let height = (content[1] * scale).min((to - from - CAPTION).max(0.0));
+	// High, it sits on the keys' line; low, it hangs from the table's top.
+	let top = if low { from } else { to - CAPTION - height };
+	Ghost { left, top, width, height, scale }
+}
+
+/// Draws the preview of the pane it shows where [`ghost`] puts it. A pane
+/// without a picture yet shows none until one is taken ([`pictured`]).
 fn draw_look(app: &mut Tern) {
 	let hand = &app.park.hand;
 	let [node, name, place, picture] = hand.look;
@@ -1384,38 +1417,25 @@ fn draw_look(app: &mut Tern) {
 		.and_then(|pane| hand.cards.iter().find(|c| c.pane == pane));
 	let shown = card.and_then(|card| {
 		let face = app.park.face(card.pane)?;
-		Some((card, face.painter()?, face.content(), card.shown.as_ref()?))
+		let slot = gfx::Rect::new(card.slot.left, card.slot.top, hand.laid.width, card.slot.height);
+		let at = ghost(hand.geometry.table(), hand.geometry.zoom, face.content(), slot);
+		Some((at, face.glimpse(at.scale)?, card.shown.as_ref()?))
 	});
-	let Some((card, painter, content, shown)) = shown else {
+	let Some((at, painter, shown)) = shown else {
 		app.ui.remove_class(node, "on");
 		return;
 	};
-	let [w, h] = hand.geometry.table();
-	let before = card.slot.left - ASIDE - table::PAD;
-	let after = w - table::PAD - (card.slot.left + hand.laid.width + ASIDE);
-	let most = [
-		(w * PREVIEW.0[0]).min(PREVIEW.1[0]).min(before.max(after)),
-		(h * PREVIEW.0[1]).min(PREVIEW.1[1]),
-	];
-	let by = (most[0] / content[0]).min(most[1] / content[1]).min(1.0);
-	let size = [content[0] * by, content[1] * by];
-	let left = if after >= before {
-		card.slot.left + hand.laid.width + ASIDE
-	} else {
-		card.slot.left - ASIDE - size[0]
-	};
-	let top = h - table::KEYS - ASIDE - CAPTION - size[1];
 	let (title, sub) = (shown.look.code.as_deref().unwrap_or(&shown.look.title), shown.sub.as_str());
 	let ui = &mut app.ui;
 	ui.set_text(name, title);
 	ui.set_text(place, sub);
 	painter.install(ui, picture);
-	ui.style(picture).set(P::Height, size[1]);
+	ui.style(picture).set(P::Height, at.height);
 	ui.style(node)
-		.set(P::Left, left)
-		.set(P::Top, top)
-		.set(P::Width, size[0]);
-	ui.toggle_class(node, "on", size[0] >= 1.0 && size[1] >= 1.0);
+		.set(P::Left, at.left)
+		.set(P::Top, at.top)
+		.set(P::Width, at.width);
+	ui.toggle_class(node, "on", at.width >= 1.0 && at.height >= 1.0);
 }
 
 #[cfg(test)]
@@ -1456,6 +1476,30 @@ mod tests {
 		assert_eq!(grow([2880.0, 946.0]), 1.1);
 		assert_eq!(grow([1656.0, 1720.0]), 1.15);
 		assert_eq!(grow([4000.0, 3000.0]), GROW);
+	}
+
+	#[test]
+	fn the_preview_ghosts_the_cards_other_half_at_the_panes_own_size() {
+		let table = [1400.0, 900.0];
+		let high = gfx::Rect::new(900.0, 46.0, 240.0, 220.0);
+		// A 600 × 1600 pane at zoom 1: full size, cut to the foot half.
+		let at = ghost(table, 1.0, [600.0, 1600.0], high);
+		assert_eq!(at.scale, 1.0);
+		assert_eq!((at.left, at.width), (720.0, 600.0), "centered on the card");
+		// One wider than the card's room keeps inside the table.
+		assert_eq!(ghost(table, 1.0, [1000.0, 1600.0], high).left, 1400.0 - table::PAD - 1000.0);
+		assert_eq!(at.top + CAPTION + at.height, 900.0 - table::KEYS - ASIDE, "on the keys' line");
+		assert_eq!(at.top, 450.0, "from the table's middle");
+		// A zoomed table draws the pane at its own size on screen.
+		assert_eq!(ghost(table, 1.25, [1000.0, 1600.0], high).scale, 0.8);
+		// A pane wider than the table shrinks to fit its width.
+		let wide = ghost(table, 1.0, [2736.0, 400.0], high);
+		assert_eq!((wide.left, wide.width, wide.scale), (table::PAD, 1368.0, 0.5));
+		assert_eq!(wide.height, 200.0, "a short pane keeps its own height");
+		// A card low on the table: the ghost hangs over the top half.
+		let low = ghost(table, 1.0, [600.0, 1600.0], gfx::Rect::new(40.0, 600.0, 240.0, 200.0));
+		assert_eq!((low.top, low.left), (ASIDE, table::PAD));
+		assert_eq!(low.top + CAPTION + low.height, 450.0 - ASIDE);
 	}
 
 	#[test]
