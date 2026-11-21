@@ -1510,6 +1510,9 @@ impl Win {
 /// The whole device units `rect` (points) covers at `scale`, rounded
 /// outward, as `[x, y, width, height]`; `None` when it covers none.
 pub fn outward(rect: &Rect64, scale: f64) -> Option<[i32; 4]> {
+	if rect.width <= 0.0 || rect.height <= 0.0 {
+		return None;
+	}
 	let x0 = (rect.x * scale).floor();
 	let y0 = (rect.y * scale).floor();
 	let x1 = ((rect.x + rect.width) * scale).ceil();
