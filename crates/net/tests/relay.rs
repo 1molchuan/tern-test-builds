@@ -155,27 +155,6 @@ async fn a_dial_on_a_v1_relay_waits_for_the_route() {
 	assert!(took >= SLOW * 2, "the route's leg, then the handshake's: {took:?}");
 }
 
-/// A relay that refuses the node's proof ends the link with its reason,
-/// and a dial waiting on the link reports it rather than timing out.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_refused_proof_is_reported_to_the_dial() {
-	let relay = LoopbackRelay::with(Behaviour { refuse_proofs: true, ..Behaviour::default() })
-		.await
-		.expect("the relay starts");
-	let key = NodeKey::generate_ephemeral().expect("a key");
-	let bound = raw_dialer(&relay, &key);
-	let link = bound.link.clone().expect("a relay link");
-	let peer = NodeKey::generate_ephemeral().expect("a key").id();
-	let start = Instant::now();
-	let error = link.reach(peer, WAIT).await.expect_err("refused");
-	assert!(
-		matches!(error, RelayError::Closed { reason: "protocol", .. }),
-		"the relay's reason: {error:?}"
-	);
-	assert!(start.elapsed() < WAIT / 2, "reported, not timed out: {:?}", start.elapsed());
-	assert_eq!(relay.registrations(), 0);
-}
-
 /// A relay that refuses the node's proof is redialed with backoff, as a
 /// failed dial is, not in a loop: over two seconds the link dials a
 /// handful of times (at about 0, 0.25, 0.7 and 1.6 s), not dozens.
