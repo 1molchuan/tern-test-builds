@@ -63,9 +63,9 @@ pub(super) struct Face {
 	/// How far into the box its content started (px, [`content_left`]):
 	/// the face shows it from there.
 	left:         f32,
-	/// How far down the box its caret's row ended (px): the face shows the
-	/// rows up to there, where a terminal's latest output is.
-	caret:        Option<f32>,
+	/// How far down the box its latest rows ended (px, [`latest_end`]): the
+	/// face shows the rows up to there.
+	latest:       Option<f32>,
 	/// The recording, once one succeeded.
 	pub fragment: Option<Arc<gfx::Fragment>>,
 	/// The screen version it shows, or a failed capture last tried (none:
@@ -75,19 +75,18 @@ pub(super) struct Face {
 
 impl Face {
 	/// The face's painter: the pane scaled to cover the card's face from
-	/// where its content starts, down to its caret's row (else from its
+	/// where its content starts, down to its latest rows (else from its
 	/// top).
 	pub fn painter(&self) -> Option<Cover> {
 		let fragment = self.fragment.clone()?;
-		Some(Cover { fragment, left: self.left, caret: self.caret, scale: None })
+		Some(Cover { fragment, left: self.left, latest: self.latest, scale: None })
 	}
 
 	/// The hand's preview's painter: the pane at `scale` from where its
-	/// content starts, its latest rows in view: down to its caret's row,
-	/// else its foot.
+	/// content starts, down to its latest rows, else its foot.
 	pub fn glimpse(&self, scale: f32) -> Option<Cover> {
 		let fragment = self.fragment.clone()?;
-		Some(Cover { fragment, left: self.left, caret: self.caret, scale: Some(scale) })
+		Some(Cover { fragment, left: self.left, latest: self.latest, scale: Some(scale) })
 	}
 
 	/// The part of the pane's box its content takes (px): a box of these
@@ -105,7 +104,7 @@ impl Face {
 pub(super) struct Cover {
 	fragment: Arc<gfx::Fragment>,
 	left:     f32,
-	caret:    Option<f32>,
+	latest:   Option<f32>,
 	/// The preview's scale; none covers the box ([`covering`]).
 	scale:    Option<f32>,
 }
@@ -138,10 +137,10 @@ impl Painted for Cover {
 /// each frame painting what the last one found missing. Past them the last
 /// recording is kept: views that never settle show what they have.
 const SETTLE_TRIES: u8 = 16;
-/// Room left under the caret's row in a face (px of the pane).
-const BELOW_CARET: f32 = 10.0;
+/// Room left under the latest rows in a face (px of the pane).
+const BELOW_LATEST: f32 = 10.0;
 /// The smallest a face draws its pane, so its text stays legible: a face
-/// then shows the start of the rows by the caret, not the whole pane.
+/// then shows the start of the rows by its latest, not the whole pane.
 const MIN_SCALE: f32 = 0.42;
 /// The least share of a pane's width its content counts as taking
 /// ([`Face::content`]).
@@ -153,10 +152,10 @@ fn covering(size: [f32; 2], rect: [f32; 2]) -> f32 {
 	(rect[0] / size[0]).max(rect[1] / size[1]).max(MIN_SCALE)
 }
 
-/// Where the rows a face shows end (px of the pane): its caret's row (and a
+/// Where the rows a face shows end (px of the pane): its latest rows (and a
 /// little room), else `otherwise`.
-fn rows_end(caret: Option<f32>, otherwise: f32) -> f32 {
-	caret.map_or(otherwise, |c| c + BELOW_CARET)
+fn rows_end(latest: Option<f32>, otherwise: f32) -> f32 {
+	latest.map_or(otherwise, |end| end + BELOW_LATEST)
 }
 
 /// The top of the part of a `size` px pane a face `shown` px of the pane
@@ -173,26 +172,40 @@ fn left_shown(size: [f32; 2], left: f32, shown: f32) -> f32 {
 }
 
 /// Draws `face`'s recording of a pane over `rect` from where its content
-/// starts ([`left_shown`]): a card's face covered by it down to its caret's
-/// row, else from its top; the preview at its scale, down to its caret's
-/// row, else to its foot, where its latest output is ([`top_shown`]).
+/// starts ([`left_shown`]): a card's face covered by it down to its latest
+/// rows, else from its top; the preview at its scale, down to its latest
+/// rows, else to its foot ([`top_shown`]).
 fn cover(face: &Cover, scene: &mut gfx::Scene, rect: gfx::Rect) {
 	let size = face.fragment.size;
 	if size[0] <= 0.0 || size[1] <= 0.0 {
 		return;
 	}
-	let (k, end) = match face.scale {
-		Some(k) => (k, rows_end(face.caret, size[1])),
-		None => {
-			let k = covering(size, [rect.w, rect.h]);
-			(k, rows_end(face.caret, rect.h / k))
-		},
+	let (k, end) = if let Some(k) = face.scale {
+		(k, rows_end(face.latest, size[1]))
+	} else {
+		let k = covering(size, [rect.w, rect.h]);
+		(k, rows_end(face.latest, rect.h / k))
 	};
 	let x = rect.x - left_shown(size, face.left, rect.w / k) * k;
 	let y = rect.y - top_shown(size, end, rect.h / k) * k;
 	scene.push_clip(rect, gfx::Radii::ZERO);
 	scene.fragment(gfx::Rect::new(x, y, size[0] * k, size[1] * k), &face.fragment);
 	scene.pop_clip();
+}
+
+/// How far down pane view `root` its latest rows end (px): where what its
+/// surfaces show ends ([`surface::bottom`]), an omp chat's transcript above
+/// its dock however short; else its caret's row, where a terminal's latest
+/// output is.
+fn latest_end(app: &mut Tern, pane: u64, root: NodeId) -> Option<f32> {
+	let views_end = {
+		let Tern { ui, stage, .. } = &mut *app;
+		stage
+			.surfaces(pane)
+			.and_then(|views| surface::bottom(ui, views))
+			.map(|y| y - ui.rect(root).y)
+	};
+	views_end.or_else(|| caret_end(app, pane, root))
 }
 
 /// How far down pane view `root` its caret's row ends (px), when its grid
@@ -230,8 +243,8 @@ pub(super) struct Taking {
 	size:     [f32; 2],
 	/// Where its content starts ([`Face::left`]).
 	left:     f32,
-	/// Where its caret's row ends ([`Face::caret`]).
-	caret:    Option<f32>,
+	/// Where its latest rows end ([`latest_end`]).
+	latest:   Option<f32>,
 	/// The screen version it captures.
 	version:  Option<u64>,
 	/// The pane was laid out out of sight for it: its inline style and
@@ -376,10 +389,10 @@ fn shoot(app: &mut Tern, pane: u64, tries: u8) -> Shot {
 	let size = [size.w, size.h];
 	let version = version(app, pane);
 	let left = content_left(app, pane, root);
-	let caret = caret_end(app, pane, root);
+	let latest = latest_end(app, pane, root);
 	if size[0] <= 0.0 || size[1] <= 0.0 {
 		restore(app, root, hidden);
-		missed(app, Face { pane, size, left, caret, fragment: None, version });
+		missed(app, Face { pane, size, left, latest, fragment: None, version });
 		return Shot::Skipped;
 	}
 	app.park.token = app.park.token.wrapping_add(1);
@@ -394,7 +407,7 @@ fn shoot(app: &mut Tern, pane: u64, tries: u8) -> Shot {
 		root,
 		size,
 		left,
-		caret,
+		latest,
 		version,
 		hidden,
 		settled,
@@ -511,7 +524,7 @@ fn develop(app: &mut Tern, token: u64, recorded: Result<Arc<gfx::Fragment>, Snap
 				pane:     t.pane,
 				size:     t.size,
 				left:     t.left,
-				caret:    t.caret,
+				latest:   t.latest,
 				fragment: Some(thumbs::keep(&fragment)),
 				version:  t.version,
 			};
@@ -529,7 +542,7 @@ fn develop(app: &mut Tern, token: u64, recorded: Result<Arc<gfx::Fragment>, Snap
 					pane:     t.pane,
 					size:     t.size,
 					left:     t.left,
-					caret:    t.caret,
+					latest:   t.latest,
 					fragment: None,
 					version:  t.version,
 				};
@@ -638,7 +651,7 @@ mod tests {
 		assert_eq!(top_shown(size, rows_end(Some(590.0), 200.0), 200.0), 400.0);
 		// A fresh one: the caret near the top keeps the top.
 		assert_eq!(top_shown(size, rows_end(Some(60.0), 200.0), 200.0), 0.0);
-		// No caret (a full-screen program, a native block): a card's face
+		// Nothing known (a full-screen program): a card's face
 		// shows the top, the preview the foot, where the latest output is.
 		assert_eq!(top_shown(size, rows_end(None, 200.0), 200.0), 0.0);
 		assert_eq!(top_shown(size, rows_end(None, size[1]), 200.0), 400.0);

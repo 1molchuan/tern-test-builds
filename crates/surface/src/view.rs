@@ -3235,6 +3235,18 @@ impl View {
 			.reduce(f32::min)
 	}
 
+	/// Where what `main` shows ends: the bottom edge (viewport px) of its
+	/// last child with a box, where a chat's transcript ends above the dock.
+	/// `None` while it shows nothing.
+	pub fn bottom<A: 'static>(&self, ui: &mut Ui<A>) -> Option<f32> {
+		let main = self.st.borrow().regions[0];
+		(0..ui.children(main).len()).rev().find_map(|i| {
+			let el = ui.children(main)[i];
+			let r = ui.rect(el);
+			(r.w > 0.0 && r.h > 0.0).then_some(r.y + r.h)
+		})
+	}
+
 	/// The natural height of `main` (px, after layout).
 	pub fn height<A: 'static>(&self, ui: &mut Ui<A>) -> f32 {
 		let main = self.st.borrow().regions[0];

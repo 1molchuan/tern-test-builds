@@ -143,6 +143,34 @@ pub(super) fn deal(stage: [f32; 2], entries: &[Entry], picked: [Option<u64>; 5])
 	table
 }
 
+/// A shown column's stretch of the table and where its cards end: the
+/// table under that is free.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Clear {
+	pub left:  f32,
+	pub right: f32,
+	/// Its last shown card's foot; an empty column's slot's.
+	pub foot:  f32,
+}
+
+/// The shown columns of `laid`, left to right, with where their cards end.
+pub(super) fn clears(laid: &Table) -> Vec<Clear> {
+	laid
+		.columns
+		.iter()
+		.filter(|column| column.shown)
+		.map(|column| {
+			let foot = laid
+				.slots
+				.iter()
+				.filter(|slot| slot.shown && (slot.left - column.left).abs() < 0.5)
+				.map(|slot| slot.top + slot.height)
+				.fold(TOP + HEAD + SHUT, f32::max);
+			Clear { left: column.left, right: column.left + laid.width, foot }
+		})
+		.collect()
+}
+
 /// Stands one column's `cards` (indexes into `entries` and `slots`) from
 /// `top` down to `floor` at most: its card `at` open, and every other the
 /// column has room for, from its top; returns how many it leaves out.

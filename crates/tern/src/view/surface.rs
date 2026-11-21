@@ -1726,6 +1726,17 @@ pub fn left(ui: &mut Ui<Tern>, views: &Views, band: [f32; 2]) -> Option<f32> {
 		.reduce(f32::min)
 }
 
+/// Where the content pane `views` show ends (viewport px): the lowest end
+/// of their `main` regions' content ([`View::bottom`]), `None` while they
+/// show none.
+pub fn bottom(ui: &mut Ui<Tern>, views: &Views) -> Option<f32> {
+	views
+		.mounted
+		.iter()
+		.filter_map(|m| m.view.bottom(ui))
+		.reduce(f32::max)
+}
+
 /// Refreshes a hidden primary at its real, temporarily laid-out geometry.
 ///
 /// Unlike `fit`, this never resizes the terminal, moves its input field,
