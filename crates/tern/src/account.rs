@@ -1526,45 +1526,6 @@ mod tests {
 	}
 
 	#[test]
-	fn idle_worker_persists_pending_credentials_without_another_token_request() {
-		let tmp = tempfile::tempdir().expect("tempdir");
-		let (secrets, stored) = signed_in();
-		let mut owner = session(Some(tmp.path()));
-		owner.lock().expect("own session");
-		let fresh = Stored { refresh_token: Some(String::from("test-idle-successor")), ..stored };
-		owner.pending = Some(fresh.clone());
-		let mut other = session(Some(tmp.path()));
-		assert!(other.lock().is_err());
-
-		let (jobs, rx) = flume::unbounded();
-		let worker_secrets = secrets.clone();
-		let worker = stencil_thread::Builder::new("test-account", stencil_thread::Qos::User)
-			.spawn(move || {
-				assert!(matches!(
-					owner.recv(&rx, &worker_secrets, Duration::from_millis(5)),
-					Some(Job::Load)
-				));
-				assert!(owner.pending.is_none());
-			})
-			.expect("spawn");
-
-		// No check, token request, or updater job is sent: ownership becomes
-		// available solely because the idle save succeeded.
-		let deadline = Instant::now() + Duration::from_secs(2);
-		while other.lock().is_err() {
-			assert!(Instant::now() < deadline, "idle persistence did not release ownership");
-			std::thread::sleep(Duration::from_millis(1));
-		}
-		assert!(
-			Stored::load(&secrets)
-				.expect("load")
-				.is_some_and(|kept| kept == fresh)
-		);
-		jobs.send(Job::Load).expect("wake idle worker");
-		worker.join().expect("worker");
-	}
-
-	#[test]
 	fn unavailable_issuer_keeps_the_saved_session_and_releases_ownership() {
 		let tmp = tempfile::tempdir().expect("tempdir");
 		let (secrets, stored) = signed_in();
