@@ -39,12 +39,22 @@ fn rect(session: &mut Session<Tern>, selector: &str) -> [f64; 4] {
 	}
 }
 
-/// Asserts the active tab shows whole inside the strip.
+/// Where an edge at `x` (px) paints: on whole px, halves rounding up, as
+/// boxes and their clips are pixel-snapped (from 1/64 px, which also absorbs
+/// the sums of the dump's rounded numbers).
+fn painted(x: f64) -> f64 {
+	((x * 64.0).round() / 64.0 + 0.5).floor()
+}
+
+/// Asserts the active tab paints whole inside the strip. Compared where
+/// they paint: the strip's scroll extent is whole px too, so scrolled to
+/// its end it leaves the last tab's own edge up to a pixel past the strip's
+/// when their fractions differ, both painting on the same pixel.
 fn active_shown(session: &mut Session<Tern>, when: &str) {
 	let strip = rect(session, STRIP);
 	let on = rect(session, ACTIVE);
 	assert!(
-		on[0] >= strip[0] - 0.5 && on[0] + on[2] <= strip[0] + strip[2] + 0.5,
+		painted(on[0]) >= painted(strip[0]) && painted(on[0] + on[2]) <= painted(strip[0] + strip[2]),
 		"{when}, the active tab at {on:?} is scrolled out of the strip at {strip:?}"
 	);
 }

@@ -1294,8 +1294,10 @@ fn accept(listener: Listener, notes: Arc<Notes>) -> io::Result<()> {
 }
 
 /// Relays requests and replies for one window. A read EOF still lets its
-/// queued replies finish. Overflow, in contrast, drops even a blocked
-/// write: the receiver can't continue from the missing frame.
+/// queued replies finish, and a failed write (the window stopped reading)
+/// still lets the requests it sent before it hung up be read. Overflow, in
+/// contrast, drops even a blocked write: the receiver can't continue from
+/// the missing frame.
 async fn connection(
 	id: u64,
 	stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
@@ -1324,14 +1326,27 @@ async fn connection(
 	let outbound = async {
 		tokio::select! {
 			biased;
-			() = budget.overflowed() => tracing::debug!(id, "daemon client reply budget exceeded"),
-			() = drain => {},
+			() = budget.overflowed() => {
+				tracing::debug!(id, "daemon client reply budget exceeded");
+				true
+			},
+			() = drain => false,
 		}
 	};
 	tokio::pin!(outbound);
+	let requests = read_requests(id, reader, &notes);
+	tokio::pin!(requests);
 	let read_ended = tokio::select! {
-		() = &mut outbound => false,
-		() = read_requests(id, reader, &notes) => true,
+		overflowed = &mut outbound => {
+			// A window closing for good says so, then shuts its socket both
+			// ways, which on Linux fails a write here before the read takes
+			// what it said.
+			if !overflowed {
+				requests.await;
+			}
+			false
+		},
+		() = &mut requests => true,
 	};
 	notes.send(Note::Gone(id));
 	if read_ended {
@@ -7897,12 +7912,15 @@ done
 			"\x1b_tsp;f;{{\"sf\":\"s1\",\"s\":1,\"ops\":[[\"add\",\"main\",\"s1\",null,{{\"id\":\"\
 			 main\",\"k\":\"text\",\"p\":{{\"text\":\"{text}\"}}}}]]}}\x1b\\"
 		);
+		// From a file: Linux caps one argument at 128 KiB (`MAX_ARG_STRLEN`).
+		let output = run.path().join("output").to_string_lossy().into_owned();
+		std::fs::write(&output, format!("{open}{frame}")).expect("output");
 		let pane = 5;
 		let spawn = Spawn {
 			pane,
 			cwd: run.path().to_string_lossy().into_owned(),
 			program: String::from("/bin/sh"),
-			args: ["-c", r#"printf '%s%s' "$1" "$2"; sleep 30"#, "sh", open, &frame]
+			args: ["-c", r#"cat "$1"; sleep 30"#, "sh", &output]
 				.map(String::from)
 				.to_vec(),
 			cols: 80,

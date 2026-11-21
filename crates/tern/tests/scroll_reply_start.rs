@@ -13,11 +13,12 @@ use stencil_window::Json;
 
 /// Turns in the transcript.
 const TURNS: usize = 4;
-/// Its default key: ⌘↑ on Apple keyboards, Ctrl+Shift+Z on PCs.
+/// Its default key: ⌘↑ on Apple keyboards, Ctrl+Shift+Z on PCs, where the
+/// harness's `Meta` (the shortcut key) is Ctrl; its `ctrl` is the Super key.
 const KEY: &str = if cfg!(target_os = "macos") {
 	"key Meta+ArrowUp"
 } else {
-	"key ctrl+shift+z"
+	"key Meta+Shift+z"
 };
 
 /// Runs control line `line`; panics on an error.
