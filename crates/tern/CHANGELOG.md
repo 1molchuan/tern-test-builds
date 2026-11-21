@@ -148,6 +148,7 @@ versions (`src/changelog.rs`).
 
 - A large paste from another Tern on Wayland is no longer cut short
 - Start at login, turned on in Settings › Sessions, works again
+- A window you close for good no longer sometimes leaves its shells running for a later launch to reopen
 
 #### iOS & Android
 

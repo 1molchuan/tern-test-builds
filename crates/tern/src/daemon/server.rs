@@ -5935,6 +5935,36 @@ mod tests {
 		.expect("the final reply must drain");
 	}
 
+	/// A window closing for good says so and hangs up: what it said is read
+	/// even when a reply to it fails first.
+	#[tokio::test]
+	async fn a_request_sent_before_a_hang_up_is_read_after_a_failed_reply() {
+		use tokio::io::duplex;
+
+		tokio::time::timeout(Duration::from_secs(5), async {
+			let (wakeup, notes) = channel().expect("channel");
+			let (stream, mut window) = duplex(64);
+			let task = tokio::spawn(connection(1, stream, None, Arc::new(notes), Budget::default()));
+			let Note::Joined(1, tx, _) = wakeup.rx.recv_async().await.expect("connection") else {
+				panic!("expected join");
+			};
+			tx.send(Reply::Quit.frame().expect("quit"))
+				.expect("a reply");
+			wire::write_frame_async(&mut window, &Request::CloseWindow.frame().expect("close"))
+				.await
+				.expect("sent");
+			drop(window);
+			assert!(matches!(
+				wakeup.rx.recv_async().await,
+				Ok(Note::Request(1, Request::CloseWindow))
+			));
+			assert!(matches!(wakeup.rx.recv_async().await, Ok(Note::Gone(1))));
+			task.await.expect("ended");
+		})
+		.await
+		.expect("the connection must end");
+	}
+
 	/// A stand-in for `omp auth-gateway stdio` answering by the request's
 	/// `model`: `later` after a pause (out of order), `hold` never, anything
 	/// else at once; each answer echoes the model.
