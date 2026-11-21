@@ -23,7 +23,9 @@ fn root(name: &str) -> std::path::PathBuf {
 /// and settings (plugins') live in an empty home. Its panes' programs run in
 /// the headless session's private home (`stencil_login::home`): no user
 /// startup files, so no prompt theme redrawing on its own (async git
-/// segments, clocks).
+/// segments, clocks). On macOS they run the stock zsh whatever the runner's
+/// `SHELL`: its /bin/bash 3.2 never loads Tern's shell integration, so no
+/// directory or command would be reported.
 ///
 /// Call it first in the only test of its binary: it sets `HOME`.
 pub fn session(name: &str) -> Session<Tern> {
@@ -37,6 +39,8 @@ pub fn session(name: &str) -> Session<Tern> {
 	unsafe {
 		std::env::set_var("HOME", &home);
 		std::env::set_var("STENCIL_PERF_NODES", "1");
+		#[cfg(target_os = "macos")]
+		std::env::set_var("SHELL", "/bin/zsh");
 	}
 	let args = vec![String::from("--dir"), work.to_string_lossy().into_owned()];
 	let mut session = Session::<Tern>::new(args).expect("a GPU and a boot");
