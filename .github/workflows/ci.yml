@@ -110,6 +110,20 @@ jobs:
          - name: Clippy
            run: just clippy
 
+         # The test build compiles stencil-tern's library and its unit-test
+         # crate side by side, ~6 GB of rustc each, which with the rest of
+         # the build outgrows the runner's 16 GB (rustc was SIGKILLed); swap
+         # takes the overlap instead.
+         - name: Add swap
+           run: |
+              if [[ -z $(swapon --noheadings --show) ]]; then
+                 sudo fallocate -l 16G /swapfile
+                 sudo chmod 600 /swapfile
+                 sudo mkswap /swapfile
+                 sudo swapon /swapfile
+              fi
+              free -g
+
          - name: Test
            run: just test
 
