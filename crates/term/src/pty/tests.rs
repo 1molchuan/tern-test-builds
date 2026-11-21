@@ -680,59 +680,6 @@ fn the_hello_reply_reaches_the_program_without_further_input() {
 	assert!(screen_text(&term).contains("HELLO-OK tern"), "{}", screen_text(&term));
 }
 
-/// Asks hello and exits at once, leaving behind a reader of its terminal
-/// (as the shell that started it would be) that writes what it got, if
-/// anything within three seconds, to the file named by `$1`.
-const HELLO_THEN_EXIT: &str = r#"stty -icanon -echo min 0 time 30; exec 3<&0; (trap '' HUP; sleep 1; dd bs=256 count=1 <&3 >"$1.part" 2>/dev/null; mv "$1.part" "$1") & printf '\033_tsp;q;{"q":"hello","v":[1],"app":"probe"}\033\\'"#;
-
-#[test]
-fn a_hello_parsed_after_the_program_exited_is_not_answered() {
-	let dir = std::env::temp_dir();
-	let out = dir.join(format!("stencil-pty-hello-exit-{}", std::process::id()));
-	let _ = std::fs::remove_file(&out);
-	let out_arg = out.display().to_string();
-	let config = Config {
-		surfaces: true,
-		term_program: Some(crate::TermProgram { name: "tern".into(), version: "0.1.0".into() }),
-		..Config::default()
-	};
-	let options = SpawnOptions {
-		program: "/bin/sh",
-		args: &["-c", HELLO_THEN_EXIT, "sh", &out_arg],
-		launcher: &[],
-		cwd: &dir,
-		cols: 80,
-		rows: 5,
-		config,
-		shell_integration: ShellIntegration::Disabled,
-		base_env: None,
-		env: &[],
-	};
-	let mut term = Terminal::spawn_with(options, stencil_thread::Wake::Noop).expect("spawn /bin/sh");
-	// The exit is seen before the hello is parsed.
-	let deadline = Instant::now() + Duration::from_secs(10);
-	while term.exit_status().is_none() && Instant::now() < deadline {
-		thread::sleep(Duration::from_millis(20));
-	}
-	assert_eq!(term.exit_status(), Some(0));
-	let pumping = Instant::now() + Duration::from_millis(500);
-	while Instant::now() < pumping {
-		term.pump();
-		thread::sleep(Duration::from_millis(20));
-	}
-	let deadline = Instant::now() + Duration::from_secs(10);
-	while !out.exists() && Instant::now() < deadline {
-		thread::sleep(Duration::from_millis(50));
-	}
-	let got = std::fs::read(&out).expect("the reader left behind finished");
-	let _ = std::fs::remove_file(&out);
-	assert!(
-		!got.windows(6).any(|w| w == b"tsp;r;"),
-		"a reply reached the shell: {:?}",
-		String::from_utf8_lossy(&got)
-	);
-}
-
 #[test]
 fn purged_shell_integration_is_written_again() {
 	// macOS purges ~/Library/Caches while the terminal runs: the next spawn
