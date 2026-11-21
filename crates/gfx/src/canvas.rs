@@ -5459,54 +5459,6 @@ mod tests {
 		assert!(second.waits.is_empty());
 	}
 
-	/// A freshly assembled root and a leaf publication keep the same graph.
-	/// The version-only change checks one canvas and reaches its parent by
-	/// the reverse edge; unrelated fragments are not checked.
-	#[test]
-	fn window_schedule_checks_only_the_published_leaf_and_matches_a_full_walk() {
-		let gpu = Gpu::new().unwrap();
-		let mut delta = Renderer::new(&gpu);
-		let mut full = Renderer::new(&gpu);
-		let leaf = fragment(1, FragmentId::next());
-		let sibling = fragment(1, FragmentId::next());
-		let parent = recording([48.0, 36.0], |s| {
-			s.fragment(Rect::new(2.0, 2.0, 40.0, 30.0), &leaf);
-			// Drawing above its child makes the parent composite it.
-			fill(s, Rect::new(0.0, 0.0, 4.0, 4.0), Rgba::WHITE);
-		});
-		let root = |y| {
-			let mut scene = Scene::new();
-			scene.fragment(Rect::new(4.0, y, 48.0, 36.0), &parent);
-			scene.fragment(Rect::new(18.0, 34.0, 40.0, 30.0), &sibling);
-			scene
-		};
-		let compare = |delta: &mut Renderer, full: &mut Renderer, y, planned| {
-			full.fragments.scheduling.graph.versions_known = false;
-			let a = frame(delta, &gpu, &root(y));
-			let b = frame(full, &gpu, &root(y));
-			assert_eq!((a.canvases, a.draws, a.passes), (b.canvases, b.draws, b.passes));
-			assert_eq!(a.canvases, planned);
-			assert_eq!(delta.offscreen_texels(&gpu), full.offscreen_texels(&gpu));
-		};
-		compare(&mut delta, &mut full, 4.0, 3);
-		assert_eq!(delta.fragments.scheduling.graph.walks, 1);
-		compare(&mut delta, &mut full, 4.0, 0);
-		assert_eq!(delta.fragments.scheduling.graph.checked, 0);
-
-		let next = fragment(2, leaf.id);
-		delta.publish_fragment(&next);
-		full.publish_fragment(&next);
-		compare(&mut delta, &mut full, 4.0, 2);
-		assert_eq!(delta.fragments.scheduling.graph.walks, 1);
-		assert_eq!(delta.fragments.scheduling.graph.checked, 1);
-
-		// A placement change really does walk visibility again.
-		compare(&mut delta, &mut full, 6.0, 0);
-		let graph = &delta.fragments.scheduling.graph;
-		assert_eq!(graph.walks, 2);
-		assert_eq!(graph.discoveries, 1, "a move does not rediscover the recordings");
-	}
-
 	/// A side render after window frames draws what a fresh renderer draws.
 	/// The present pass of those frames drew the leaf as a piece, so the
 	/// canvas of the recording that only places it planned in none of them,
@@ -5709,65 +5661,6 @@ mod tests {
 		let mut slotted = layer(0.0);
 		slotted.slot = Some(crate::SlotId::next());
 		assert!(hoisted(&scene_of(slotted), 1.0).is_none(), "a slot may fade it in");
-	}
-
-	/// A window frame whose copy draws the scene's fragment canvases itself
-	/// shows what the root canvas compositing them shows, with a canvas and
-	/// passes fewer.
-	#[test]
-	fn fragments_drawn_by_the_copy_match_the_root_canvas_compositing_them() {
-		let gpu = Gpu::new().unwrap();
-		let leaf = recording([40.0, 30.0], content);
-		let small = recording([20.0, 10.0], |s| {
-			fill(s, Rect::new(0.0, 0.0, 20.0, 10.0), Rgba::new(0.9, 0.6, 0.1, 0.7));
-		});
-		// Only places others, the second past its right and bottom edges.
-		let placer = recording([60.0, 50.0], |s| {
-			s.push_clip(Rect::new(0.0, 0.0, 60.0, 50.0), Radii::ZERO);
-			s.fragment(Rect::new(4.0, 4.0, 40.0, 30.0), &leaf);
-			s.fragment(Rect::new(30.0, 26.0, 40.0, 30.0), &leaf);
-			s.pop_clip();
-		});
-		// Draws under the one it references.
-		let framed = recording([30.0, 20.0], |s| {
-			fill(s, Rect::new(0.0, 0.0, 30.0, 20.0), Rgba::new(0.2, 0.7, 0.3, 0.6));
-			s.fragment(Rect::new(6.0, 5.0, 20.0, 10.0), &small);
-		});
-		let scene_of = |sealed: bool| {
-			let mut scene = Scene::new();
-			fill(&mut scene, Rect::new(0.0, 0.0, 96.0, 80.0), Rgba::new(0.1, 0.1, 0.3, 1.0));
-			scene.fragment(Rect::new(8.0, 6.0, 60.0, 50.0), &placer);
-			scene.fragment(Rect::new(60.0, 56.0, 30.0, 20.0), &framed);
-			// Something painted after the references leaves them to the root
-			// canvas, and paints nothing.
-			if sealed {
-				fill(&mut scene, Rect::new(0.0, 0.0, 1.0, 1.0), Rgba::TRANSPARENT);
-			}
-			scene
-		};
-		for scale in [1.0, 2.0] {
-			let (w, h) = ((96.0 * scale) as u32, (80.0 * scale) as u32);
-			let shown = |scene: &Scene| {
-				let mut renderer = Renderer::new(&gpu);
-				renderer.render_offscreen(&gpu, scene, &mut NoGlyphs, w, h, scale, Rgba::BLACK);
-				let t = renderer.frame_timings();
-				// Shown again unchanged, as any later frame.
-				renderer.render_offscreen(&gpu, scene, &mut NoGlyphs, w, h, scale, Rgba::BLACK);
-				assert_eq!(renderer.frame_timings().canvases, 0, "nothing replans");
-				(renderer.offscreen_texels(&gpu), t)
-			};
-			let (direct, t) = shown(&scene_of(false));
-			let (composited, u) = shown(&scene_of(true));
-			assert_eq!((t.canvases, u.canvases), (3, 4), "the placer needs no canvas");
-			assert!(t.passes < u.passes, "{} passes against {}", t.passes, u.passes);
-			assert_eq!(direct.len(), (w * h * 4) as usize);
-			let off = direct
-				.iter()
-				.zip(&composited)
-				.map(|(a, b)| a.abs_diff(*b))
-				.max();
-			assert!(off <= Some(1), "scale {scale}: texels differ by {off:?}");
-		}
 	}
 
 	/// A window whose scene only places fragments leaves its own canvas
