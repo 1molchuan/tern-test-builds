@@ -32,10 +32,7 @@ use stencil_term::{
 };
 
 use crate::{
-	plugins::{
-		cx::agents::content,
-		ops::agents::{chat, find, role},
-	},
+	plugins::ops::agents::{chat, content, find, role},
 	session::{Pane, Session},
 	view::standing::{Group, span},
 };
@@ -438,12 +435,16 @@ impl<'a> Reading<'a> {
 	/// else its `path` target without the lines it names (`src/a.rs:13-36`),
 	/// under the agent's directory.
 	fn path(&self, node: &Node) -> Option<PathBuf> {
-		let linked = text(node, "href")
-			.and_then(|href| url::Url::parse(href).ok())
-			.filter(|url| url.scheme() == "file")
-			.and_then(|url| url.to_file_path().ok());
-		if linked.is_some() {
-			return linked;
+		// The web client has no file URLs to read: its cards go by the target.
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			let linked = text(node, "href")
+				.and_then(|href| url::Url::parse(href).ok())
+				.filter(|url| url.scheme() == "file")
+				.and_then(|url| url.to_file_path().ok());
+			if linked.is_some() {
+				return linked;
+			}
 		}
 		if text(node, "targetKind") != Some("path") {
 			return None;

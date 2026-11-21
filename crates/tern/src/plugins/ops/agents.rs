@@ -25,6 +25,41 @@ pub fn role(node: &Node) -> &str {
 		.unwrap_or("")
 }
 
+/// Plain message content, excluding UI chrome, finished thoughts, omp's turn
+/// extras (`omp.user.tool…`, `omp.user.time`) and tool output.
+pub fn text(doc: &Document, node: &Node, out: &mut String) {
+	let r = role(node);
+	if (part::chat(node) == Some(part::Chat::Thought) && !part::live(node))
+		|| r.starts_with("omp.user.tool")
+		|| r == "omp.user.time"
+		|| node.kind() == Kind::Tool
+	{
+		return;
+	}
+	if let Some(value) = node.props().get("text").and_then(Json::as_str) {
+		out.push_str(value);
+		out.push('\n');
+	} else if let Some(spans) = node.props().get("spans").and_then(Json::as_array) {
+		for span in spans {
+			if let Some(value) = span.get("t").and_then(Json::as_str) {
+				out.push_str(value);
+			}
+		}
+		out.push('\n');
+	}
+	for child in doc.children(node) {
+		text(doc, child, out);
+	}
+}
+
+/// The plain text of `node`'s subtree, without UI chrome, finished thoughts
+/// and tool output.
+pub fn content(doc: &Document, node: &Node) -> String {
+	let mut value = String::new();
+	text(doc, node, &mut value);
+	value.trim_end().to_owned()
+}
+
 /// The first shown node at or below `node` (depth first) that passes `test`.
 pub fn find<'a>(
 	doc: &'a Document,

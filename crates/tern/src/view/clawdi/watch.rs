@@ -29,10 +29,7 @@ use stencil_term::{
 };
 
 use crate::{
-	plugins::{
-		cx::agents::content,
-		ops::agents::{chat, find, role},
-	},
+	plugins::ops::agents::{chat, content, find, role},
 	program::Program,
 	session::{Pane, Session},
 };

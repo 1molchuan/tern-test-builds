@@ -19,7 +19,9 @@ use stencil_term::{
 
 use super::{Caller, Shared, app_id, borrow, lua_id, resolve_spec};
 use crate::{
-	plugins::ops::agents::{self as ops, AgentScope, agents, chat, exited, find, pane_info, role},
+	plugins::ops::agents::{
+		self as ops, AgentScope, agents, chat, content, exited, find, pane_info, role, text,
+	},
 	session::Pane,
 	view::Tern,
 };
@@ -52,41 +54,6 @@ impl UserData for Agent {
 			agents.call_method::<u32>("_tocarly", (lua_id(agent.pane), event, message))
 		});
 	}
-}
-
-/// Plain message content, excluding UI chrome, finished thoughts, omp's turn
-/// extras (`omp.user.tool…`, `omp.user.time`) and tool output.
-fn text(doc: &Document, node: &Node, out: &mut String) {
-	let r = role(node);
-	if (part::chat(node) == Some(Chat::Thought) && !part::live(node))
-		|| r.starts_with("omp.user.tool")
-		|| r == "omp.user.time"
-		|| node.kind() == Kind::Tool
-	{
-		return;
-	}
-	if let Some(value) = node.props().get("text").and_then(Json::as_str) {
-		out.push_str(value);
-		out.push('\n');
-	} else if let Some(spans) = node.props().get("spans").and_then(Json::as_array) {
-		for span in spans {
-			if let Some(value) = span.get("t").and_then(Json::as_str) {
-				out.push_str(value);
-			}
-		}
-		out.push('\n');
-	}
-	for child in doc.children(node) {
-		text(doc, child, out);
-	}
-}
-
-/// The plain text of `node`'s subtree, without UI chrome, finished thoughts
-/// and tool output.
-pub fn content(doc: &Document, node: &Node) -> String {
-	let mut value = String::new();
-	text(doc, node, &mut value);
-	value.trim_end().to_owned()
 }
 
 /// The message role a chat part takes in a transcript: a prompt is the
