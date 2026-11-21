@@ -45,11 +45,8 @@ impl Panel {
 			</div>
 		);
 		ui.on(r.root, EventKind::KeyDown, |dt: &mut Front, ev| {
-			let cmd = if cfg!(target_os = "macos") {
-				ev.mods.primary
-			} else {
-				ev.mods.secondary
-			};
+			// ⌘, or a PC's Ctrl: hosts report both as `primary`.
+			let cmd = ev.mods.primary;
 			if cmd && ev.key == Some(Key::Enter) {
 				dt.send(Top::Audits(Request::Run));
 				ev.prevent();

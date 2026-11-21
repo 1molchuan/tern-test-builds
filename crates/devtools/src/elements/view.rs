@@ -597,13 +597,9 @@ fn tree_hover(dt: &mut Front, ev: &mut Event) {
 	}
 }
 
-/// Whether `ev` is ⌘ (Ctrl off macOS).
+/// Whether `ev` is ⌘ (Ctrl off macOS, which hosts report as `primary` too).
 const fn cmd(ev: &Event) -> bool {
-	if cfg!(target_os = "macos") {
-		ev.mods.primary
-	} else {
-		ev.mods.secondary
-	}
+	ev.mods.primary
 }
 
 /// Keys anywhere in the panel: ⌘F, ⌘Z, ⇧⌘Z.

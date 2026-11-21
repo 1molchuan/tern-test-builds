@@ -749,19 +749,20 @@ fn list_click(dt: &mut Front, ev: &Event) {
 	}
 }
 
-/// The panel's own keys: ⌘K / Ctrl+L clear.
+/// The panel's own keys: ⌘K and ⌃L clear (Ctrl+K and Ctrl+L on a PC).
 fn key(dt: &mut Front, ev: &mut Event) {
 	let Some(Key::Char(c)) = ev.key else {
 		return;
 	};
 	let mods = ev.mods;
-	let cmd = if cfg!(target_os = "macos") {
-		mods.primary
+	// A PC's Ctrl is the command key: hosts report it as `primary`.
+	let ctrl = if cfg!(target_os = "macos") {
+		mods.secondary && !mods.primary
 	} else {
-		mods.secondary
+		mods.primary && !mods.secondary
 	};
-	let clear = (cmd && !mods.shift && c.eq_ignore_ascii_case(&'k'))
-		|| (mods.secondary && !mods.primary && c.eq_ignore_ascii_case(&'l'));
+	let clear = (mods.primary && !mods.shift && c.eq_ignore_ascii_case(&'k'))
+		|| (ctrl && c.eq_ignore_ascii_case(&'l'));
 	if clear {
 		ev.prevent();
 		ev.stop();

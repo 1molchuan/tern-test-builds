@@ -121,11 +121,8 @@ impl Panel {
 			dt.send(Top::Highlight(None));
 		});
 		ui.on(r.root, EventKind::KeyDown, |dt: &mut Front, ev| {
-			let cmd = if cfg!(target_os = "macos") {
-				ev.mods.primary
-			} else {
-				ev.mods.secondary
-			};
+			// ⌘, or a PC's Ctrl: hosts report both as `primary`.
+			let cmd = ev.mods.primary;
 			let handled = match ev.key {
 				Some(Key::Char(c)) if cmd && c.eq_ignore_ascii_case(&'r') => {
 					dt.send(Top::Application(Request::Refresh));

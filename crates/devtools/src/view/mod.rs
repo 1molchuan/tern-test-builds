@@ -519,11 +519,7 @@ impl Front {
 			return;
 		};
 		let mods = event.mods;
-		let cmd = if cfg!(target_os = "macos") {
-			mods.primary
-		} else {
-			mods.secondary
-		};
+		let cmd = mods.primary;
 		let target = event.target;
 		let typing = self
 			.ui

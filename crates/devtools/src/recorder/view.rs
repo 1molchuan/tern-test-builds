@@ -412,11 +412,7 @@ fn save(dt: &mut Front) {
 
 /// The panel's keys: ⌘E records, ⌘⏎ replays, ⇧⌘C copies.
 fn keys(dt: &mut Front, ev: &mut Event) {
-	let cmd = if cfg!(target_os = "macos") {
-		ev.mods.primary
-	} else {
-		ev.mods.secondary
-	};
+	let cmd = ev.mods.primary;
 	if !cmd {
 		return;
 	}

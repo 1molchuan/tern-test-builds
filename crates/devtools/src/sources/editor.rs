@@ -76,11 +76,7 @@ impl File {
 /// Whether `press` is ⌘ (Ctrl off macOS) with `key` and no other modifier.
 pub fn command(press: &KeyPress, key: UiKey) -> bool {
 	let mods = press.mods;
-	let cmd = if cfg!(target_os = "macos") {
-		mods.primary
-	} else {
-		mods.secondary
-	};
+	let cmd = mods.primary;
 	let same = match (&press.key, &key) {
 		(UiKey::Char(a), UiKey::Char(b)) => a.eq_ignore_ascii_case(b),
 		(a, b) => a == b,

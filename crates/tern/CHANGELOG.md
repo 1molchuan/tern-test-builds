@@ -89,6 +89,8 @@ versions (`src/changelog.rs`).
 - The find bar in a file no longer disappears or flips between top and bottom as you type: it moves to the bottom-right only while it would cover the current match
 - The toolbar's line number follows the caret after a Markdown file switches to Source
 - In Markdown files, Ctrl-click opens a link and Ctrl shortcuts for lists, headings and code blocks work (Windows and Linux)
+- Developer tools take their shortcuts, such as Ctrl+Shift+C to pick an element, on Ctrl instead of the Super key (Windows and Linux)
+- Reverting a stylesheet in developer tools' Changes shows the original again in Sources, instead of sometimes keeping the edit there
 - Content inside a pane no longer stays out of date until the next repaint when the pane changes at the same moment
 - A window keeps its last frame on screen when the GPU runs out of memory for the next one (macOS and iOS)
 - Backdrop blurs and effects drawn with OpenGL (Linux, and Android without Vulkan) no longer pull in wrong colors from past their edges
