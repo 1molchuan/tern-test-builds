@@ -47,7 +47,9 @@
 //! without a repaint (sticky ones against a scrollport outside) make it
 //! stale. A windowed root ([`Recording::Windowed`]) records
 //! only the part of its ink near what shows, for content far taller than
-//! its pane.
+//! its pane; a change whose ink lies outside that recorded window leaves the
+//! recording, and those around it, as they are, and the window records it
+//! when it moves there.
 
 mod background;
 mod convert;
@@ -1544,6 +1546,79 @@ fn invalidate(doc: &mut Document, frame: u64) {
 	doc.paint.dirty_nodes = dirty;
 }
 
+/// Nearest windowed fragment root strictly above `id` whose recorded window
+/// `id`'s ink cannot reach, so `stale_from` stops before it.
+fn window_skip(doc: &Document, id: NodeId) -> Option<NodeId> {
+	let (w, win) = {
+		let fragments = doc.paint.fragments.borrow();
+		if fragments.get(&id).is_some_and(|s| s.barrier.is_some()) {
+			return None;
+		}
+		let mut at = doc.nodes[id].parent;
+		loop {
+			let node = at?;
+			if let Some(state) = fragments.get(&node) {
+				if state.windowed && state.last.is_some() {
+					break (node, state.window?);
+				}
+				return None;
+			}
+			let n = &doc.nodes[node];
+			if convert::display_none(&n.style.computed) {
+				return None;
+			}
+			at = n.parent;
+		}
+	};
+
+	let mut b = id;
+	loop {
+		if b == w {
+			return None;
+		}
+		if doc.nodes[b].layout.has_box {
+			break;
+		}
+		b = doc.nodes[b].parent?;
+	}
+	if crate::extension::affects_subtree(doc, w)
+		|| crate::extension::affects_subtree(doc, b)
+		|| doc.anim.value_slots.forces_space(b)
+	{
+		return None;
+	}
+	let finite =
+		|r: gfx::Rect| r.x.is_finite() && r.y.is_finite() && r.w.is_finite() && r.h.is_finite();
+	let mut rect = emit::ink(doc, b);
+	if !finite(rect) {
+		return None;
+	}
+	let mut cur = b;
+	loop {
+		let (Some(parent), m) = geometry::to_parent(doc, cur) else {
+			return None;
+		};
+		rect = geometry::map_rect(&m, &rect);
+		if !finite(rect) {
+			return None;
+		}
+		if parent == w {
+			break;
+		}
+		if doc.anim.value_slots.forces_space(parent) || crate::extension::affects_subtree(doc, parent)
+		{
+			return None;
+		}
+		let pn = &doc.nodes[parent];
+		rect = filters::filter_bounds(&pn.style.computed, pn.layout.width, pn.layout.height, rect);
+		if !finite(rect) {
+			return None;
+		}
+		cur = parent;
+	}
+	(rect.is_empty() || rect.intersect(&win).is_empty()).then_some(w)
+}
+
 /// Marks stale the fragment recordings repainted node `id` shows in, in
 /// build `frame`: its own when it is a fragment root whose `content`
 /// changed, and those of the roots above it up to the first barrier
@@ -1554,14 +1629,20 @@ fn invalidate(doc: &mut Document, frame: u64) {
 /// A `display: none` box above `id` ends the walk too: nothing under it
 /// paints, so no recording around it shows the change, and showing it again
 /// repaints that box itself (its own recording, when it is a root, is marked
-/// for then). Walks from several nodes meet once: above a node one walked
-/// past, the others' would mark the same.
+/// for then). A change outside a windowed root's recorded window stops
+/// before that root, leaving its recording and those around it as they are;
+/// the window records it when it moves there. Walks from several nodes meet
+/// once: above a node one walked past, the others' would mark the same.
 fn stale_from(doc: &mut Document, id: NodeId, content: bool, stamp: WalkStamp) {
+	let stop = window_skip(doc, id);
 	let PaintState { fragments, lists, barriers, .. } = &mut doc.paint;
 	let fragments = fragments.get_mut();
 	let lists = lists.get_mut();
 	let mut at = Some(id);
 	while let Some(node) = at {
+		if stop == Some(node) {
+			return;
+		}
 		if let Some(list) = lists.get_mut(&node) {
 			list.stale = true;
 		}
@@ -1577,10 +1658,15 @@ fn stale_from(doc: &mut Document, id: NodeId, content: bool, stamp: WalkStamp) {
 			}
 		}
 		let n = &mut doc.nodes[node];
-		if (node != id && convert::display_none(&n.style.computed)) || n.paint.walked == stamp {
+		if node != id && convert::display_none(&n.style.computed) {
 			return;
 		}
-		n.paint.walked = stamp;
+		if stop.is_none() {
+			if n.paint.walked == stamp {
+				return;
+			}
+			n.paint.walked = stamp;
+		}
 		at = n.parent;
 	}
 }
@@ -2499,6 +2585,110 @@ mod tests {
 		assert!(
 			ours == render(&mut fresh, &gpu, &mut fresh_renderer),
 			"the moved recording paints like a fresh one"
+		);
+	}
+
+	/// Restyling a row outside a windowed root's recorded window keeps the
+	/// recording; restyling a row inside the window records it again.
+	#[test]
+	fn windowed_root_skips_repaints_outside_its_window() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let [_host, rows] = windowed_page(&mut doc, 0.0);
+		let mut paint = |doc: &mut Document, t: f64| {
+			doc.update(t);
+			doc.scene(&gpu, &mut renderer);
+			let counts = std::mem::take(&mut doc.paint_counts);
+			(counts.recorded, counts.reused)
+		};
+		assert_eq!(paint(&mut doc, 0.0), (1, 0));
+		let kept = doc.fragment(rows).expect("recorded");
+		let outside = doc.children(rows)[80];
+		doc.style(outside).text(Property::BackgroundColor, "#c33");
+		assert_eq!(paint(&mut doc, 16.0), (0, 1), "outside row keeps the recording");
+		let now = doc.fragment(rows).expect("still recorded");
+		assert!(std::sync::Arc::ptr_eq(&kept, &now));
+		let inside = doc.children(rows)[1];
+		doc.style(inside).text(Property::BackgroundColor, "#3c3");
+		assert_eq!(paint(&mut doc, 32.0), (1, 0), "inside row records again");
+	}
+
+	/// A skipped repaint outside a windowed root's window does not stamp
+	/// shared ancestors below the root, so a simultaneous repaint inside the
+	/// window still reaches the root and updates its pixels.
+	#[test]
+	fn windowed_root_simultaneous_outside_and_inside_repaints() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let [_, rows] = windowed_page(&mut doc, -1600.0);
+		let items = doc.children(rows).to_vec();
+		let wrap = doc.create(Tag::Div);
+		doc.append(rows, wrap);
+		for item in items {
+			doc.append(wrap, item);
+		}
+		let paint = |doc: &mut Document, renderer: &mut gfx::Renderer, t: f64| {
+			doc.update(t);
+			doc.scene(&gpu, renderer);
+			let counts = std::mem::take(&mut doc.paint_counts);
+			(counts.recorded, counts.reused)
+		};
+		assert_eq!(paint(&mut doc, &mut renderer, 0.0), (1, 0));
+		let before = render(&mut doc, &gpu, &mut renderer);
+		let outside = doc.children(wrap)[1];
+		let inside = doc.children(wrap)[81];
+		doc.style(outside).text(Property::BackgroundColor, "#c33");
+		doc.style(inside).text(Property::BackgroundColor, "#3c3");
+		assert_eq!(
+			paint(&mut doc, &mut renderer, 16.0),
+			(1, 0),
+			"inside repaint reaches the windowed root"
+		);
+		let after = render(&mut doc, &gpu, &mut renderer);
+		assert!(before != after, "rendered pixels show the inside change");
+	}
+
+	/// After an outside repaint was skipped, moving the host so that row
+	/// enters the window records again and renders like a fresh document.
+	#[test]
+	fn windowed_root_records_skipped_change_when_moved_into_view() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let [host, rows] = windowed_page(&mut doc, 0.0);
+		let mut paint = |doc: &mut Document, t: f64| {
+			doc.update(t);
+			doc.scene(&gpu, &mut renderer);
+			let counts = std::mem::take(&mut doc.paint_counts);
+			(counts.recorded, counts.reused)
+		};
+		assert_eq!(paint(&mut doc, 0.0), (1, 0));
+		let outside = doc.children(rows)[80];
+		doc.style(outside).text(Property::BackgroundColor, "#c33");
+		assert_eq!(paint(&mut doc, 16.0), (0, 1), "outside change is skipped");
+		doc.style(host).set(Property::Top, -1600.0);
+		assert_eq!(paint(&mut doc, 32.0), (1, 0), "moving to the row records again");
+		let ours = render(&mut doc, &gpu, &mut renderer);
+		let mut fresh = Document::new();
+		let [_, fresh_rows] = windowed_page(&mut fresh, -1600.0);
+		let fresh_outside = fresh.children(fresh_rows)[80];
+		fresh
+			.style(fresh_outside)
+			.text(Property::BackgroundColor, "#c33");
+		let mut fresh_renderer = gfx::Renderer::new(&gpu);
+		fresh.update(0.0);
+		fresh.scene(&gpu, &mut fresh_renderer);
+		assert!(
+			ours == render(&mut fresh, &gpu, &mut fresh_renderer),
+			"the moved recording paints the previously skipped change like a fresh one"
 		);
 	}
 
