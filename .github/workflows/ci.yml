@@ -80,11 +80,13 @@ jobs:
            with:
               tool: just,cargo-nextest
 
-         # The software renderers drawing tests open (see above), and the jq
-         # `just test`'s doctest step counts doctest targets with.
-         - name: Install Mesa's software renderers
+         # The software renderers drawing tests open (see above), a font for
+         # the text they lay out (the image has none: every text test failed
+         # with "no font resolves"), as tools/linux/Dockerfile installs, and
+         # the jq `just test`'s doctest step counts doctest targets with.
+         - name: Install Mesa's software renderers and a font
            run: |
-              packages=(mesa-vulkan-drivers libvulkan1 libegl1 libegl-mesa0 libgl1-mesa-dri jq)
+              packages=(mesa-vulkan-drivers libvulkan1 libegl1 libegl-mesa0 libgl1-mesa-dri fonts-dejavu-core jq)
               dpkg -s "${packages[@]}" >/dev/null 2>&1 ||
                  { sudo apt-get update && sudo apt-get install -y --no-install-recommends "${packages[@]}"; }
 
