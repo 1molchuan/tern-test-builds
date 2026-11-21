@@ -15,53 +15,52 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Folder changes on parked cards**: each agent’s card shows where it edited files and how many lines it added or removed
-- Moving focus towards the window's edge from a block already along it can select the previous or next tab (Settings › General › Move focus past the edge to the next tab)
-- Turning off Settings › General › Move focus left into Files keeps ⌥⌘← (Ctrl+Alt+Shift+←) at the left edge on your blocks instead of moving into Files
+- Moving focus past the window's edge from a block along it can select the previous or next tab (Settings › General › Move focus past the edge to the next tab)
+- Turn off Settings › General › Move focus left into Files to keep ⌥⌘← (Ctrl+Alt+Shift+←) on your blocks at the window's left edge
 
 #### Browser blocks
 
 - **Instant pages**: a page you've opened before shows at once while it loads, and one you closed in the last 3 minutes comes back without reloading
-- Resting the pointer on a link or typing an address starts connecting to the site, so its page loads sooner
 
 #### omp & agent chats
 
-- Hovering a thought shows a Copy button in its corner that copies the thought's text, folded or not
-- **Pick a command's output by clicking it**: in a bash card and the Background jobs sheet, clicking any part of the command shows the output that step writes (its pipe, its file or its share of the output), and until you click, the view follows whatever is writing now
+- **Pick a command's output**: in a bash card or the Background jobs sheet, click any step of a command to see the output it writes (its pipe, its file or its share of the output); the running step is marked, and until you pick one the view follows whatever is writing
+- Hovering a thought shows a Copy button that copies its text, folded or not
 
 #### Plugins
 
-- Installing a plugin from git shows the commit it installed and keeps a record of the repository and commit in the plugin's folder
+- Installing a plugin from git shows the commit it installed and records the repository and commit in the plugin's folder
 - `cx.settings:reset(chord)` gives a shortcut back its default bindings
 
 #### iOS & Android
 
-- **Attach from the +**: the + in a chat's composer, beside the model, attaches from Photo Library, Take Photo or Choose Files; it replaces the image button
+- **Attach from the +**: the + beside the model in a chat's composer attaches from Photo Library, Take Photo or Choose Files, in place of the image button
 
 ### Changed
 
-- **Parked panes as a table**: ⌃⇧↑ (Ctrl+Shift+↑) deals parked panes into columns by what they need from you (needs you, done, failed, working, idle). An agent's card shows where its plan stands, what it is doing or waiting on, its recent tool calls and how full its context is; the selected card, or the one under the pointer, previews its live terminal output
-- Parked panes: ↓↑ step through the cards and →← through the columns, ⏎ brings the selected one back and Esc puts them away; ↑ no longer brings a card back and ↓ no longer closes them
-- Parked panes: a card's preview fills the empty room under the cards with the pane's latest output at full size (an agent's newest messages, however short its chat) as a see-through ghost, instead of a small thumbnail beside the card
-- Restart session daemon (palette and menu bar) asks before ending programs when the daemon can't keep them running, such as on Windows
-- Large panel outlines, solid backgrounds, and rectangular images take less GPU time to redraw
-- macOS: a tab with vCPU or RAM limits runs on your Mac instead of in a Linux VM, with your own shell and tools. Once you allow Tern's limits helper in Login Items (the tab menu offers it), the kernel holds each of the tab's programs to the limits; until then Tern pauses them briefly to hold the vCPU limit and ends the largest when they go over the RAM limit
 - A text selection you start in a pane stays in that pane when you drag past its edge
+- Frames take less time to draw: large outlines, solid backgrounds and images use less GPU time, Direct3D 11 and OpenGL do less work per frame, and so does an omp chat's agents tray once it settles
+
+#### Parked panes
+
+- **Parked panes as a table**: ⌃⇧↑ (Ctrl+Shift+↑) deals parked panes into columns by what they need from you: needs you, done, failed, working, idle. An agent's card shows where its plan stands, what it is doing or waiting on, its recent tool calls, how full its context is, and the folders it edited with the lines it added and removed
+- The selected card, or the one under the pointer, previews its pane's latest output at full size (an agent's newest messages) as a see-through ghost in the room under the cards
+- ↓↑ step through the cards and →← through the columns, ⏎ brings the selected pane back and Esc puts them away; ↑ no longer brings a card back and ↓ no longer closes them
 
 #### Browser blocks
 
-- Pages open faster: ABKit starts with Tern and keeps a page ready, and new frames reach the screen without waiting on the rest of the window
+- Pages open sooner: ABKit starts with Tern and keeps a page ready, resting the pointer on a link or typing an address starts connecting to the site, and new frames reach the screen without waiting on the rest of the window
+- ABKit runs one process per page instead of one per site the page visits, and a closed page's process ends with it (3 minutes later while the page is kept to reopen)
 - An ABKit too old for this Tern is set aside for the system's engine until it updates
-- ABKit runs one process per page instead of one per site a page visits, and a closed page's process ends with it (3 minutes later while the page is kept to reopen)
 
 #### omp & agent chats
 
 - A link that resumes an omp session on another host, or from a file outside omp's sessions folder, asks before it opens the session in a new tab
-- Bash commands that send output to `/dev/null` show an icon for the silenced stream (stdout, stderr or both), as omp's terminal does, instead of the 🔇 emoji
-- omp's Background jobs sheet shows a job's command with the step that is running marked, and the output of a job that pipes or redirects it in a tab beside Output
 - A picture pasted into omp goes as it was copied (JPEG, GIF, WebP) instead of as a much larger PNG, so photos send sooner from a phone
-- While you view a subagent, pressing ← again on the agents tray's MAIN bar takes you back to the main session, as ⏎ does
-- Web search sources show as a grid of cards; page excerpts of a search without an answer show inside each card once you unfold the search, instead of as loose text under every source
+- Web search sources show as a grid of cards; a search without an answer shows each page's excerpt in its card once you unfold the search, instead of as loose text under every source
+- Commands that send output to `/dev/null` show an icon for the silenced stream (stdout, stderr or both), as omp's terminal does, instead of the 🔇 emoji
+- While you view a subagent, ← again on the agents tray's MAIN bar takes you back to the main session, as ⏎ does
+- In the Reader chat style, the description of each file in an edit reads as prose instead of code
 
 #### Plugins
 
@@ -70,85 +69,97 @@ versions (`src/changelog.rs`).
 #### Remote
 
 - A Connect from mobile code opened from a link or the camera asks before it trusts the computer's key and connects; a phone asks in the scanner's Pair card
-- Signing in to a host with a security key needs a touch of the key, as ssh does; `authorized_keys` entries with `no-touch-required` or `verify-required` now count and are honored
+- Signing in to a host with a security key needs a touch of the key, as ssh does, and the `authorized_keys` options `no-touch-required` and `verify-required` are honored
+
+#### macOS
+
+- **Tab limits without a VM**: a tab with vCPU or RAM limits runs your own shell and tools on your Mac instead of in a Linux VM. Once you allow Tern's limits helper in Login Items (the tab menu offers it), the kernel holds each of the tab's programs to the limits; until then Tern pauses them briefly to hold the vCPU limit and ends the largest when they go over the RAM limit
 
 ### Fixed
 
-- Git blocks and Review changes on a Windows host attached from a Mac (or a browser tab) no longer fail to find the repository, from PowerShell and Git Bash alike
-- Review's Ask agent on a Windows host attached from a Mac reaches the agent already working in the repository instead of starting another
-- Drag selections stay on the text you pressed as terminal output scrolls, and live updates no longer clear selections in scrollback
-- Content nested inside a pane no longer waits for another repaint to update when the pane changes at the same time
-- A window that falls too far behind on output reconnects instead of letting memory grow; other windows keep receiving output
-- On macOS and iOS, a window keeps its last frame on screen if the next one runs out of GPU memory for drawing data
 - Typing, pasting and resizing no longer freeze the window while the session daemon is busy or stops responding
-- An update that can't move the session daemon to the new build in place no longer ends its programs: Tern says why and asks before a restart that ends them
-- A kitty graphics image sent as a file or shared memory object of more than 400 MB is refused instead of read into memory
-- `sudo tern remote install` from a Tern another user could change (such as `~/.local/bin/tern`) no longer has the system service run it as root: it copies Tern to `/usr/local/lib/tern-remote` (Linux) or `/Library/Application Support/Tern` (macOS); `tern remote doctor` warns about a service installed before, which installing again moves over
-- Closing a tab or a session with unsaved changes in a file asks to save them, as closing the block does, instead of discarding them
-- Choosing Save when closing a new file on a remote host or in the web client saves it instead of closing without it
-- Password fields, such as the self-hosted API key in Settings › Hosts, show dots instead of what is typed, and Copy and Cut leave their text alone
-- A program you let receive files (`kitten transfer`) can only be sent the files you approved, no longer any other file it asks for
-- Parked pane cards no longer come up blank after Tern restarts
-- Parked panes: an agent's card and its preview no longer show an empty chat with only its composer after the agent started or ended a turn while parked
-- Find in a long agent message scrolls to the match instead of stopping at the message's top when the match is far down it
-- The find bar in a file no longer disappears or flips between top and bottom as you type: it moves to the bottom-right only while it would cover the current match
-- A new terminal on a busy Mac no longer sometimes opens blank, its shell stuck before the first prompt
-- Tern no longer occasionally freezes on macOS while several terminals open and close at the same moment
+- An update or Restart session daemon (palette and menu bar) no longer ends your programs when the daemon can't keep them running, such as on Windows: Tern says why and asks first
+- A window that falls too far behind on output reconnects instead of letting memory grow, and other windows keep receiving output
+- Closing a tab or session asks to save files with unsaved changes, as closing the block does, instead of discarding them; choosing Save for a new file on a remote host or in the web client no longer closes it unsaved
+- Drag selections stay on the text you pressed as terminal output scrolls, and live updates no longer clear selections in scrollback
 - Tern stays responsive and notices when a program exits after closing its terminal output (macOS and Linux)
 - A new split or tab no longer sometimes starts with a stray `%` line above zsh's first prompt
 - Keys typed while the hosts popover is open no longer go to the terminal behind it
 - `tree` and `eza --tree` on a folder of more than 5,000 entries show the top of the tree instead of an empty block, and count directories when the output doesn't
-- A plugin is no longer stopped for running too long when it was the machine, not the plugin, that was slow
-- A plugin asking for processes (`cx.procs`) gets them as they are after the call, no longer as of the sample before
+- The find bar in a file no longer disappears or flips between top and bottom as you type: it moves to the bottom-right only while it would cover the current match
 - The toolbar's line number follows the caret after a Markdown file switches to Source
-- On a phone, the first tap on a newly opened merge card now applies your choice
-- Staging, selecting or marking files reviewed in Files › Changes, a Git block's file list or Review changes no longer scrolls the list back to the top
-- Expanding or collapsing folders in Files no longer doubles a folder’s Git dot or makes a modified file’s dot disappear
-- Labels and icons no longer sit a few pixels off center in an omp chat's main button (such as the ask's Submit), the agents tray's MAIN bar, Studio's picker buttons, a glimpse's header buttons and Git's + buttons on a phone
-- Backdrop blurs and effects drawn with OpenGL (Linux and Android without Vulkan) no longer pull wrong colors in from past their edges
+- Content inside a pane no longer stays out of date until the next repaint when the pane changes at the same moment
+- A window keeps its last frame on screen when the GPU runs out of memory for the next one (macOS and iOS)
+- Backdrop blurs and effects drawn with OpenGL (Linux, and Android without Vulkan) no longer pull in wrong colors from past their edges
+- Labels and icons in several buttons, such as an omp chat's Submit and the agents tray's MAIN bar, no longer sit a few pixels off center
+
+#### Security
+
+- `sudo tern remote install` no longer has the system service run as root a Tern another user could change (such as `~/.local/bin/tern`): it runs a copy in `/usr/local/lib/tern-remote` (Linux) or `/Library/Application Support/Tern` (macOS); `tern remote doctor` warns about a service installed before, which installing again moves over
+- A program you let receive files (`kitten transfer`) can be sent only the files you approved, no longer any other file it asks for
+- Other users of the machine can no longer take or fake the files and links a second `tern` hands to the running one (Linux)
+- A kitty graphics image sent as a file or shared memory object of more than 400 MB is refused instead of read into memory
+- Password fields, such as the self-hosted API key in Settings › Hosts, show dots instead of what is typed, and Copy and Cut leave their text alone
+
+#### Parked panes
+
+- Cards no longer come up blank after Tern restarts, or show an agent's chat empty but for its composer after the agent started or ended a turn while parked
 
 #### Browser blocks
 
-- Opening a page no longer sometimes waits 2 seconds or more on "Loading…" before it starts loading (macOS)
+- Opening a page no longer sometimes waits 2 seconds or more on "Loading…" or fails with "WebKit encountered an internal error" (macOS)
 - Pages in many languages, such as wikipedia.org, no longer take 3 seconds or more to appear (macOS)
-- Opening a page no longer sometimes fails with "WebKit encountered an internal error" (macOS)
 - Pages show their own cursors, such as the pointing hand over links and the text cursor over text, instead of switching back to the arrow as the pointer moves (macOS)
 
-#### Carly
+#### Git & Review changes
 
-- A tab Carly gives its own program's title when reorganizing tabs (such as Claude Code) no longer keeps that title after the program quits or another block takes focus
-- Undoing a shortcut change with Carly gives the shortcut back its default instead of leaving it unbound or pinned to a copy of today's default
+- On a Windows host attached from a Mac or a browser tab, Git blocks and Review changes find the repository from PowerShell and Git Bash alike, and Review's Ask agent reaches the agent already working there instead of starting another
+- Staging, selecting or marking files reviewed in Files › Changes, a Git block's file list or Review changes no longer scrolls the list back to the top
+- Expanding or collapsing folders in Files no longer doubles a folder's Git dot or hides a modified file's dot
 
 #### omp & agent chats
 
+- Find (⌘F) in a chat scrolls to a match far down a long message instead of stopping at the message's top, and scrolling no longer stops working after Find jumps to a match or a table's selected row comes into view
+- Selecting text across a long agent chat no longer stutters while you drag, or slows scrolling and live updates until you clear it
+- An omp question sends on one Enter instead of stopping at its Other answer first
 - Resuming an omp session in cmd.exe, or another shell Tern has no quoting rules for, no longer types the file in quotes the shell doesn't read
-- An omp question in an agent chat sends on one Enter instead of stopping at its Other answer first
-- Scrolling a chat no longer stops working after Find (⌘F) jumps to a match or a table's selected row comes into view
-- Selecting text across a long agent chat no longer stutters while you drag, and the selection no longer slows scrolling and live updates until you clear it
+
+#### Plugins
+
+- A plugin is no longer stopped for running too long when it was the machine, not the plugin, that was slow
+- `cx.procs` returns processes as they are after the call, no longer as of the sample before
+
+#### Carly
+
+- A tab Carly titled after its program when reorganizing tabs (such as Claude Code) no longer keeps that title after the program quits or another block takes focus
+- Undoing a shortcut change with Carly gives the shortcut back its default instead of leaving it unbound or pinned to a copy of today's default
 
 #### macOS
 
-- Tern hides macOS’s caret badges to work around intermittent keyboard freezes, without changing the setting for other apps
-- Opening or reading a cloud-only iCloud Drive, Desktop & Documents, Google Drive or Dropbox file in a pane downloads it instead of failing with "Resource deadlock avoided", locally and over Tern Remote (run `tern remote install` again to update a remote service installed before)
+- The keyboard no longer freezes now and then: Tern hides macOS's caret badges in its own windows, leaving the setting alone for other apps
+- A new terminal on a busy Mac no longer sometimes opens blank, its shell stuck before the first prompt
+- Tern no longer occasionally freezes while several terminals open and close at the same moment
+- Opening a cloud-only iCloud Drive, Desktop & Documents, Google Drive or Dropbox file in a pane downloads it instead of failing with "Resource deadlock avoided", locally and over Tern Remote (run `tern remote install` again to update a remote service installed before)
 
 #### Linux
 
 - A large paste from another Tern on Wayland is no longer cut short
-- Other users of the machine can no longer take or fake the files and links a second `tern` hands to the running one
 
 #### iOS & Android
 
-- Newly opened overlays no longer appear behind a pane
-- Tern runs without page-size compatibility mode on Android devices that use 16 KiB memory pages
-- Holding a finger on a chat's composer offers Paste, wherever on it the finger lands, instead of the pane's menu or nothing
 - Paste from Tern's menus and Terminal Actions on iPhone and iPad no longer does nothing when the copy was made in another app a while ago: the system's Paste button shows, and a tap pastes
-- A picture copied in Safari or Photos on iPhone and iPad pastes as the picture, no longer as its link or not at all (WebP, HEIC)
-- A picture copied in another app pastes on Android
+- Holding a finger anywhere on a chat's composer offers Paste instead of the pane's menu or nothing
+- Pictures copied in Safari or Photos paste as pictures on iPhone and iPad, no longer as links or not at all (WebP, HEIC), and pictures copied in other apps paste on Android
 - Keys typed while a sheet is open on a phone no longer go to the terminal behind it
+- Newly opened overlays no longer appear behind a pane
+- The first tap on a newly opened merge card applies your choice
+- Tern runs without page-size compatibility mode on Android devices that use 16 KiB memory pages
 
 ### Removed
 
-- Parked panes: dragging a card to reorder them; the table sorts cards by what they need from you
+#### Parked panes
+
+- Dragging cards to reorder them: the table sorts cards by what they need from you
 
 ## 0.9.29
 
