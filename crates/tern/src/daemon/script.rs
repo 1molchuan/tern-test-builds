@@ -56,6 +56,8 @@ use crate::{
 			BOARD_SIZE, BROWSER_SIZE, CANVAS_SIZE, FILE_SIZE, NOTEBOOK_SIZE, PROCS_SIZE, PROFILE_SIZE,
 			SCREEN_SIZE, SQLITE_SIZE, TERMINAL_SIZE,
 		},
+		place::{TargetKind, classify_target},
+		profiler::{ProfileBlock, Take as ProfileTake},
 		sqlite::{SqliteBlock, Start, Startup, Target as SqliteTarget},
 	},
 };
@@ -1331,29 +1333,48 @@ impl Script {
 		let mut last: Option<u64> = None;
 		for target in files {
 			let path = Path::new(&target.path);
-			// Databases, data files and DB4S projects open in SQLite blocks,
-			// as a window's own open does (`view::file::open`); a line of a
-			// CSV file is in its text.
-			let line = target.goto().is_some() && crate::settings::sqlite::is_text_table(path);
-			if !line && settings.sqlite.opens(path) {
-				let block = database_block(path, false, Startup::default())?;
-				let (id, reused) = self.place_database(block, place, anchor, last);
-				if !reused {
-					last = Some(id);
-				}
-				blocks.push(id);
-				continue;
-			}
-			// Notebooks open in notebook blocks, as a window's own open does
-			// (`view::notebook::opens`).
-			if is_notebook(path) {
-				let block = NotebookBlock::new(PathBuf::from(&target.path));
-				let (id, reused) = self.place_notebook(block, place, anchor, last);
-				if !reused {
-					last = Some(id);
-				}
-				blocks.push(id);
-				continue;
+			match classify_target(path, target.goto().is_some(), &settings.sqlite) {
+				TargetKind::Profile => {
+					let process = path
+						.file_name()
+						.and_then(|n| n.to_str())
+						.and_then(|n| n.split(['.', '-']).next())
+						.unwrap_or(crate::session::profiler::TITLE)
+						.to_owned();
+					let block = ProfileBlock {
+						path: PathBuf::from(&target.path),
+						process,
+						pid: 0,
+						take: ProfileTake::Recorded { ms: 0 },
+						inverted: false,
+						show_idle: false,
+					};
+					let (id, reused) = self.place_profile(block, place, anchor, last);
+					if !reused {
+						last = Some(id);
+					}
+					blocks.push(id);
+					continue;
+				},
+				TargetKind::Sqlite => {
+					let block = database_block(path, false, Startup::default())?;
+					let (id, reused) = self.place_database(block, place, anchor, last);
+					if !reused {
+						last = Some(id);
+					}
+					blocks.push(id);
+					continue;
+				},
+				TargetKind::Notebook => {
+					let block = NotebookBlock::new(PathBuf::from(&target.path));
+					let (id, reused) = self.place_notebook(block, place, anchor, last);
+					if !reused {
+						last = Some(id);
+					}
+					blocks.push(id);
+					continue;
+				},
+				TargetKind::File => {},
 			}
 			let goto = target.goto();
 			let reuse = matches!(place, P::Default | P::Preview)
@@ -1574,6 +1595,62 @@ impl Script {
 			end_on_success: false,
 		};
 		// A notebook has no preview block: it opens beside.
+		let place = if place == open::Place::Preview {
+			open::Place::Default
+		} else {
+			place
+		};
+		self.place_pane(pane, place, anchor, last);
+		(id, false)
+	}
+
+	/// Puts profile `block` where `place` says (after `last` in a batch,
+	/// else beside `anchor`, else in a tab of its own), unless
+	/// ([`open::Place::Default`]) a block shows the same profile already.
+	/// Returns the block and whether it was one already there.
+	fn place_profile(
+		&mut self,
+		block: ProfileBlock,
+		place: open::Place,
+		anchor: Option<u64>,
+		last: Option<u64>,
+	) -> (u64, bool) {
+		let reuse = matches!(place, open::Place::Default | open::Place::Preview)
+			.then(|| self.structure.showing_profile(&block.path))
+			.flatten();
+		if let Some(id) = reuse {
+			return (id, true);
+		}
+		let cwd = block
+			.path
+			.parent()
+			.map_or_else(|| PathBuf::from("/"), Path::to_path_buf);
+		let id = self.id();
+		let pane = SavedPane {
+			id,
+			cwd,
+			command: None,
+			browser: None,
+			profile: None,
+			private: false,
+			zoom: None,
+			sent: 0,
+			file: None,
+			procs: None,
+			git: None,
+			sqlite: None,
+			notebook: None,
+			board: None,
+			canvas: None,
+			screen: None,
+			profiler: Some(block),
+			carly: false,
+			restored: false,
+			note: None,
+			plugin: None,
+			end_on_success: false,
+		};
+		// A profile has no preview block: it opens beside.
 		let place = if place == open::Place::Preview {
 			open::Place::Default
 		} else {
@@ -1844,14 +1921,6 @@ fn database_block(path: &Path, read_only: bool, mut startup: Startup) -> io::Res
 		SqliteBlock::new(SqliteTarget::File { path: path.to_path_buf(), read_only }, Start::Open);
 	block.startup = Some(startup);
 	Ok(block)
-}
-
-/// Whether `path` names a Jupyter notebook (`.ipynb`), which opens in a
-/// notebook block.
-fn is_notebook(path: &Path) -> bool {
-	path
-		.extension()
-		.is_some_and(|e| e.eq_ignore_ascii_case("ipynb"))
 }
 
 /// A request that cannot be done as asked.
@@ -2491,6 +2560,21 @@ impl Structure {
 	fn showing_notebook(&self, path: &Path) -> Option<u64> {
 		let shows = |p: &&SavedPane| {
 			p.notebook.as_ref().is_some_and(|b| b.path == path) && self.tab_of(p.id).is_some()
+		};
+		let shown = self.shown_tab_of(self.space);
+		self
+			.panes
+			.iter()
+			.filter(shows)
+			.min_by_key(|p| self.tab_of(p.id) != shown)
+			.map(|p| p.id)
+	}
+
+	/// The profile block of a tab holding the profile at `path`,
+	/// preferring the tab shown.
+	fn showing_profile(&self, path: &Path) -> Option<u64> {
+		let shows = |p: &&SavedPane| {
+			p.profiler.as_ref().is_some_and(|b| b.path == path) && self.tab_of(p.id).is_some()
 		};
 		let shown = self.shown_tab_of(self.space);
 		self

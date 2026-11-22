@@ -101,6 +101,58 @@ impl Place {
 	}
 }
 
+/// Which block kind a file path opens as by default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetKind {
+	/// Chrome/V8 CPU profile (`.cpuprofile`) opened in a profiler block.
+	Profile,
+	/// `SQLite` database, data file, or `DB4S` project opened in a `SQLite`
+	/// block.
+	Sqlite,
+	/// Jupyter notebook (`.ipynb`) opened in a notebook block.
+	Notebook,
+	/// Plain, source, or Markdown file opened in a file block.
+	File,
+}
+
+/// Whether `path` names a Chrome/V8 CPU profile (`.cpuprofile`).
+pub fn is_profile(path: &Path) -> bool {
+	path
+		.extension()
+		.is_some_and(|ext| ext.eq_ignore_ascii_case("cpuprofile"))
+}
+
+/// Whether `path` names a Jupyter notebook (`.ipynb`).
+pub fn is_notebook(path: &Path) -> bool {
+	path
+		.extension()
+		.is_some_and(|ext| ext.eq_ignore_ascii_case("ipynb"))
+}
+
+/// Classifies `path` into the block kind it opens as (`Profile`, `Sqlite`,
+/// `Notebook`, or `File`).
+///
+/// When `has_line` is true (a jump to a line number, e.g. `data.csv:42`), text
+/// table files (CSV/TSV) open as text [`TargetKind::File`] instead of a
+/// [`TargetKind::Sqlite`] table.
+pub fn classify_target(
+	path: &Path,
+	has_line: bool,
+	sqlite: &crate::settings::sqlite::SqliteSettings,
+) -> TargetKind {
+	if is_profile(path) {
+		return TargetKind::Profile;
+	}
+	let line = has_line && crate::settings::sqlite::is_text_table(path);
+	if !line && sqlite.opens(path) {
+		return TargetKind::Sqlite;
+	}
+	if is_notebook(path) {
+		return TargetKind::Notebook;
+	}
+	TargetKind::File
+}
+
 /// The path `rest` below a root, `None` for the root itself.
 fn below(rest: &Path) -> Option<String> {
 	(!rest.is_empty()).then(|| rest.display().to_string())
@@ -194,6 +246,73 @@ mod tests {
 		assert_eq!(
 			linked("/work/alias", root, "/work/stencil", Some("fix-scroll")),
 			("alias".to_owned(), Icon::Folder)
+		);
+	}
+}
+
+#[cfg(test)]
+mod target_tests {
+	use super::*;
+	use crate::settings::sqlite::SqliteSettings;
+
+	#[test]
+	fn profiles_and_notebooks_are_recognized_by_extension_case_insensitively() {
+		assert_eq!(
+			classify_target(Path::new("x.cpuprofile"), false, &SqliteSettings::default()),
+			TargetKind::Profile
+		);
+		assert_eq!(
+			classify_target(Path::new("x.CPUPROFILE"), false, &SqliteSettings::default()),
+			TargetKind::Profile
+		);
+		assert_eq!(
+			classify_target(Path::new("x.ipynb"), false, &SqliteSettings::default()),
+			TargetKind::Notebook
+		);
+		assert_eq!(
+			classify_target(Path::new("x.IPYNB"), false, &SqliteSettings::default()),
+			TargetKind::Notebook
+		);
+		assert!(is_profile(Path::new("x.cpuprofile")));
+		assert!(is_notebook(Path::new("x.ipynb")));
+	}
+
+	#[test]
+	fn sqlite_files_open_as_sqlite() {
+		assert_eq!(
+			classify_target(Path::new("x.sqlite"), false, &SqliteSettings::default()),
+			TargetKind::Sqlite
+		);
+		assert_eq!(
+			classify_target(Path::new("x.db"), false, &SqliteSettings::default()),
+			TargetKind::Sqlite
+		);
+		assert_eq!(
+			classify_target(Path::new("x.sqbpro"), false, &SqliteSettings::default()),
+			TargetKind::Sqlite
+		);
+	}
+
+	#[test]
+	fn csv_files_open_as_sqlite_but_as_file_with_a_line() {
+		let dir = tempfile::tempdir().expect("temp dir");
+		let path = dir.path().join("data.csv");
+		std::fs::write(&path, "a,b\n1,2\n").expect("writes csv");
+		assert_eq!(classify_target(&path, false, &SqliteSettings::default()), TargetKind::Sqlite);
+		assert_eq!(classify_target(&path, true, &SqliteSettings::default()), TargetKind::File);
+		let missing = dir.path().join("missing.csv");
+		assert_eq!(classify_target(&missing, false, &SqliteSettings::default()), TargetKind::File);
+	}
+
+	#[test]
+	fn plain_and_source_files_open_as_file() {
+		assert_eq!(
+			classify_target(Path::new("x.rs"), false, &SqliteSettings::default()),
+			TargetKind::File
+		);
+		assert_eq!(
+			classify_target(Path::new("x.md"), false, &SqliteSettings::default()),
+			TargetKind::File
 		);
 	}
 }
