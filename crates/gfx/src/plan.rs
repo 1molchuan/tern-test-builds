@@ -397,16 +397,24 @@ struct Deferred {
 pub struct GlyphRun {
 	/// Its instances in `Canvas::prims` (`prev_prims` once the next plan
 	/// starts).
-	prims:  Range<u32>,
+	prims:   Range<u32>,
 	/// Bounds of the emitted glyphs.
-	bounds: Option<Rect>,
+	bounds:  Option<Rect>,
 	/// Atlas epoch its slots were read under.
-	epoch:  u64,
+	epoch:   u64,
 	/// Extent of the emitted glyphs' quads (`None` without any).
-	span:   Option<Span>,
+	span:    Option<Span>,
 	/// The clip and paint indices every instance holds, when all hold the
 	/// same (`Canvas::clip_run`).
-	wrote:  Option<(u32, u32)>,
+	wrote:   Option<(u32, u32)>,
+	/// Visible rect this entry was planned for when clipped or culled.
+	vis:     Rect,
+	/// Whether any glyph in the run was culled by `vis` (so `prims` only
+	/// holds the visible subset).
+	clipped: bool,
+	/// Unclipped span of all valid glyphs in the run, retained when culled
+	/// offscreen so subsequent offscreen frames stay O(1).
+	full:    Option<Span>,
 }
 
 /// The extent of some quads as a clip's interior test reads it: their least
@@ -433,6 +441,24 @@ impl Span {
 			lo: [self.lo[0].min(quad.lo[0]), self.lo[1].min(quad.lo[1])],
 			hi: [self.hi[0].max(quad.hi[0]), self.hi[1].max(quad.hi[1])],
 		}
+	}
+
+	/// Whether every quad in this span lies within non-empty `vis`.
+	fn inside(self, vis: &Rect) -> bool {
+		!vis.is_empty()
+			&& self.lo[0] >= vis.x
+			&& self.lo[1] >= vis.y
+			&& self.hi[0] <= vis.right()
+			&& self.hi[1] <= vis.bottom()
+	}
+
+	/// Whether every quad in this span is disjoint from non-empty `vis`.
+	fn disjoint(self, vis: &Rect) -> bool {
+		!vis.is_empty()
+			&& (self.hi[0] <= vis.x
+				|| self.lo[0] >= vis.right()
+				|| self.hi[1] <= vis.y
+				|| self.lo[1] >= vis.bottom())
 	}
 }
 
@@ -3468,10 +3494,12 @@ impl Canvas {
 		}
 	}
 
-	/// Plans a glyph run whose command hashes to `hash`. A run planned last
-	/// frame with the same content, scale and visible rect (under the same
-	/// atlas epoch) copies last frame's instances instead of looking every
-	/// glyph up again; only the clip and paint indices are this frame's.
+	/// Plans a glyph run whose command hashes to `hash`. An unclipped run
+	/// planned last frame with the same content, scale and anchor (under the
+	/// same atlas epoch) copies last frame's instances whenever it still
+	/// lies within the visible rect (or culls in O(1) when disjoint from
+	/// it), and a clipped run reuses its instances when the visible rect
+	/// matches; only the clip and paint indices are this frame's.
 	fn glyph_run(
 		&mut self,
 		cx: &Cx<'_>,
@@ -3500,28 +3528,68 @@ impl Canvas {
 			self.prim_pipe(kind::GLYPH, pathless, paint_idx)
 		};
 		let start = self.prims.len() as u32;
-		let key = mix(hash, hash_of(&((vis, (scale, surf.glyph_scale)), (surf.anchor, surf.alpha))));
+		let offset = surf.offset.map(|v| if v == 0.0 { 0.0 } else { v });
+		let key =
+			mix(hash, hash_of(&(((scale, surf.glyph_scale), (surf.anchor, offset)), surf.alpha)));
 		let epoch = sh.atlas.epoch();
 		if let Some(run) = self.prev_runs.get(&key).filter(|r| r.epoch == epoch) {
-			let run = run.clone();
-			self
-				.prims
-				.extend_from_slice(&self.prev_prims[run.prims.start as usize..run.prims.end as usize]);
-			let wrote = self.clip_run(surf, start, run.span, run.wrote, paint_idx);
-			// Its pages were marked used by the prepass (`Canvas::prepare`).
-			let end = self.prims.len() as u32;
-			if let Some(bounds) = run.bounds {
-				surf.touch(bounds);
-				surf.add_draw(pipe, Tex::Dummy, start..end, bounds);
+			let hit = if !run.clipped {
+				if let Some(span) = run.span {
+					if span.disjoint(&vis) {
+						self.runs.insert(key, GlyphRun {
+							prims: start..start,
+							bounds: None,
+							epoch,
+							span: None,
+							wrote: None,
+							vis,
+							clipped: true,
+							full: Some(span),
+						});
+						return;
+					}
+					run.vis == vis || span.inside(&vis)
+				} else {
+					self
+						.runs
+						.insert(key, GlyphRun { prims: start..start, wrote: None, ..run.clone() });
+					return;
+				}
+			} else if run.full.is_some_and(|s| s.disjoint(&vis)) {
+				self.runs.insert(key, GlyphRun {
+					prims: start..start,
+					bounds: None,
+					span: None,
+					wrote: None,
+					vis,
+					..run.clone()
+				});
+				return;
+			} else {
+				run.vis == vis
+			};
+			if hit {
+				let run = run.clone();
+				self.prims.extend_from_slice(
+					&self.prev_prims[run.prims.start as usize..run.prims.end as usize],
+				);
+				let wrote = self.clip_run(surf, start, run.span, run.wrote, paint_idx);
+				// Its pages were marked used by the prepass (`Canvas::prepare`).
+				let end = self.prims.len() as u32;
+				if let Some(bounds) = run.bounds {
+					surf.touch(bounds);
+					surf.add_draw(pipe, Tex::Dummy, start..end, bounds);
+				}
+				self
+					.runs
+					.insert(key, GlyphRun { prims: start..end, wrote, ..run });
+				return;
 			}
-			self
-				.runs
-				.insert(key, GlyphRun { prims: start..end, wrote, ..run });
-			return;
 		}
 		let missing = self.missing;
 		let mut bounds: Option<Rect> = None;
 		let mut span: Option<Span> = None;
+		let mut clipped = false;
 		// The run's effects, sliced once (when its first glyph would).
 		let run_effects = effects
 			.as_ref()
@@ -3569,7 +3637,11 @@ impl Canvas {
 			}
 			let quad = ink.outset(3.0 * e.blur.max(0.0));
 			if !quad.intersects(&vis) {
+				clipped = true;
 				continue;
+			}
+			if !(quad.x + quad.w > quad.x && quad.y + quad.h > quad.y) {
+				clipped = true;
 			}
 			let mut p = prim(if slot.color {
 				kind::GLYPH_COLOR
@@ -3611,9 +3683,16 @@ impl Canvas {
 		surf.missing |= self.missing != missing;
 		// A glyph without room is retried next frame, not frozen out.
 		if self.missing == missing {
-			self
-				.runs
-				.insert(key, GlyphRun { prims: start..end, bounds, epoch, span, wrote });
+			self.runs.insert(key, GlyphRun {
+				prims: start..end,
+				bounds,
+				epoch,
+				span,
+				wrote,
+				vis,
+				clipped,
+				full: if clipped { None } else { span },
+			});
 		}
 	}
 
