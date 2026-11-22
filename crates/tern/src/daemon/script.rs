@@ -42,7 +42,7 @@ use super::{
 	client::{Client, EventFeed, Update},
 	identity::{PANE_ENV, PANE_SOCKET_ENV, WINDOW_KEY_ENV},
 	open::{self, Target, Watch},
-	wire::{self, ClientInfo, ClientKind, Events, PaneInfo, ProcessInfo, Spawn, Until},
+	wire::{self, ClientInfo, ClientKind, Events, Inspect, PaneInfo, ProcessInfo, Spawn, Until},
 };
 use crate::{
 	layout::{self, Axis, Corner, Dir, Node, Pip, Place, Removed, Side},
@@ -406,24 +406,27 @@ pub struct Inspection {
 #[derive(Debug)]
 pub struct Script {
 	/// The connection.
-	client:    Client,
+	client:           Client,
 	/// The daemon's socket.
-	socket:    PathBuf,
+	socket:           PathBuf,
 	/// The window key this script connected for.
-	key:       String,
+	key:              String,
 	/// The next id of this connection's block.
-	next:      u64,
+	next:             u64,
 	/// The structure as loaded, then as edited.
-	structure: Structure,
+	structure:        Structure,
 	/// Every pane the daemon runs.
-	panes:     Vec<PaneInfo>,
+	panes:            Vec<PaneInfo>,
 	/// Every client that said hello.
-	clients:   Vec<ClientInfo>,
+	clients:          Vec<ClientInfo>,
 	/// The daemon keeps a structure for this script's window key.
-	held:      bool,
+	held:             bool,
 	/// The daemon's plugin catalog (JSON) as it said hello; `None` from a
 	/// daemon without plugins.
-	plugins:   Option<String>,
+	plugins:          Option<String>,
+	/// Canonical layout JSON (with `reveal: None`) already on the daemon,
+	/// used to skip redundant `Request::Layout` publishes when nothing changed.
+	published_layout: Option<String>,
 }
 
 impl Script {
@@ -525,6 +528,7 @@ impl Script {
 			clients: Vec::new(),
 			held: false,
 			plugins: welcome.plugins,
+			published_layout: None,
 		};
 		script.reload()?;
 		Ok(script)
@@ -559,6 +563,12 @@ impl Script {
 	pub fn reload(&mut self) -> io::Result<()> {
 		let _span = tracing::debug_span!("script_reload").entered();
 		let inspect = self.client.inspect()?;
+		self.apply_inspect(inspect);
+		Ok(())
+	}
+
+	/// Applies an [`Inspect`] snapshot from the daemon into this script.
+	fn apply_inspect(&mut self, inspect: Inspect) {
 		self.held = inspect.layout.is_some();
 		self.structure = inspect
 			.layout
@@ -577,9 +587,12 @@ impl Script {
 			.unwrap_or_default();
 		// A focus asked for earlier is not asked for again.
 		self.structure.reveal = None;
+		self.published_layout = inspect
+			.layout
+			.as_ref()
+			.and_then(|_| serde_json::to_string(&self.structure).ok());
 		self.panes = inspect.panes;
 		self.clients = inspect.clients;
-		Ok(())
 	}
 
 	/// Every session, tab and block.
@@ -912,26 +925,58 @@ impl Script {
 	/// When a program could not start (nothing is published then) or the
 	/// daemon does not answer.
 	fn commit(&mut self, started: bool, ended: &[u64]) -> io::Result<()> {
-		if started {
+		let fresh = if started {
 			// A failed start is answered before this question.
-			self.client.inspect()?;
+			let inspect = self.client.inspect()?;
 			let failed = self.client.updates().into_iter().find_map(|u| match u {
 				Update::Failed { error, .. } => Some(error),
 				_ => None,
 			});
 			if let Some(error) = failed {
-				self.reload()?;
+				self.apply_inspect(inspect);
 				return Err(io::Error::other(format!("the program could not start: {error}")));
 			}
-		}
+			Some(inspect)
+		} else {
+			None
+		};
+		let had_reveal = self.structure.reveal.is_some();
 		let json = serde_json::to_string(&self.structure).map_err(io::Error::other)?;
-		self.client.publish(json);
+		let layout_changed = had_reveal || self.published_layout.as_deref() != Some(json.as_str());
+		if layout_changed {
+			self.client.publish(json.clone());
+			self.held = true;
+			if had_reveal {
+				self.structure.reveal = None;
+				self.published_layout = serde_json::to_string(&self.structure).ok();
+			} else {
+				self.published_layout = Some(json);
+			}
+		}
 		// Windows drop the blocks from the structure before their
 		// programs end.
 		for &pane in ended {
 			self.client.kill(pane);
 		}
-		self.reload()
+		if !layout_changed && !started && ended.is_empty() {
+			return Ok(());
+		}
+		if !ended.is_empty() {
+			return self.reload();
+		}
+		if layout_changed {
+			// Fence the published layout on the daemon and refresh pane/client
+			// lists without re-decoding the structure we just serialized.
+			let inspect = self.client.inspect()?;
+			self.held = inspect.layout.is_some();
+			self.panes = inspect.panes;
+			self.clients = inspect.clients;
+		} else if let Some(inspect) = fresh {
+			self.held = inspect.layout.is_some();
+			self.panes = inspect.panes;
+			self.clients = inspect.clients;
+		}
+		Ok(())
 	}
 
 	/// Waits until the daemon applied everything sent so far.
