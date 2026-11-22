@@ -73,6 +73,8 @@ struct Fold {
 	more:        Option<NodeId>,
 	/// Hidden line count last drawn in the affordance.
 	more_at:     Option<usize>,
+	/// `--sf-clamp` CSS px currently set on `body`.
+	clamp_px:    Option<f32>,
 	/// The node's sibling-scoped local-state identity.
 	key:         LocalKey<'static>,
 	/// Whether the head toggles.
@@ -660,9 +662,11 @@ fn clamp<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted, estimate: Option<f32>) {
 			cx.ui.add_class(el, "clamped");
 			// On the body: the card's own inline style is the common
 			// props', which every `set` replaces.
-			cx.ui
-				.style(body)
-				.var("--sf-clamp", Length::Px(cx.st.css(clamp)));
+			let css = cx.st.css(clamp);
+			if s.clamp_px != Some(css) {
+				s.clamp_px = Some(css);
+				cx.ui.style(body).var("--sf-clamp", Length::Px(css));
+			}
 			if s.more_at == Some(hidden) {
 				return;
 			}

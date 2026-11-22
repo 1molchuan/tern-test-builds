@@ -2551,7 +2551,9 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	};
 	let ui = &mut *cx.ui;
 	let zoom = cx.st.zoom;
-	ui.flush();
+	if ui.frame_layout_pending() {
+		ui.flush();
+	}
 	let ps = m.state::<PickerState>();
 	if ps.at_composer {
 		let composer = composer.filter(|&c| ui.contains(c) && ui.is_attached(c));
@@ -2633,7 +2635,9 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	// once another scope or tab shows, it keeps its height, so typing or
 	// switching does not make it jump.
 	if ui.has_class(root, "sz-md") {
-		ui.flush();
+		if ui.frame_layout_pending() {
+			ui.flush();
+		}
 		// The scroller's own extent is never under its height: measure the
 		// rows' box and the scroller's padding around it instead.
 		let chrome = ui.box_size(dom.sheet).h - ui.client_size(dom.scroll).h;

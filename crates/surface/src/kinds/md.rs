@@ -505,6 +505,20 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	s.run_code = run_code;
 	s.code = code;
 	s.math = math;
+	if !pass.first
+		&& !pass.props
+		&& !stream
+		&& !s.stream
+		&& shown == s.shown
+		&& s.wrap == wrap
+		&& s
+			.chunks
+			.iter()
+			.all(|c| !c.dirty && c.view.is_some() && c.estimate.is_some())
+	{
+		m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
+		return;
+	}
 	draw(cx, node.id(), el, s);
 	m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
 }

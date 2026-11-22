@@ -1725,6 +1725,12 @@ struct Blocks {
 	next:     Vec<NodeId>,
 	/// The blocks ever mounted: one mounted again scrolled back into view.
 	listed:   HashSet<Arc<str>>,
+	/// Scratch block indices mounted in `main`, reused across sync and fit.
+	mounted:   Vec<usize>,
+	/// Scratch `(index, el)` pairs for held blocks outside `main`'s window.
+	held:      Vec<(usize, NodeId)>,
+	/// Scratch previous `m.kids` buffer reused when mounted blocks change.
+	prev_kids: Vec<String>,
 }
 
 impl Blocks {
@@ -1741,6 +1747,9 @@ impl Blocks {
 			order:    Vec::new(),
 			next:     Vec::new(),
 			listed:   HashSet::default(),
+			mounted:  Vec::new(),
+			held:     Vec::new(),
+			prev_kids: Vec::new(),
 		}
 	}
 }
@@ -3161,16 +3170,20 @@ impl View {
 	/// Raster readiness is reported separately by [`Self::pending_images`].
 	pub fn window_pending<A: 'static>(&self, ui: &Ui<A>) -> bool {
 		let st = self.st.borrow();
-		std::iter::once(&st.regions[0])
-			.chain(&st.tracked)
-			.any(|&c| ui.contains(c) && ui.items_pending(c))
+		(ui.contains(st.regions[0]) && ui.items_pending(st.regions[0]))
+			|| st
+				.tracked
+				.iter()
+				.any(|&c| ui.contains(c) && ui.items_pending(c))
 			|| st.fill.is_some()
 			|| !st.refit.is_empty()
-			|| st.fitters.keys().any(|id| {
-				st.nodes
-					.get(id)
-					.is_some_and(|m| ui.layout_revision(m.el) != m.layout)
-			})
+			|| (!st.fitters.is_empty()
+				&& st.fit_layout != Some(st.regions.map(|el| ui.layout_revision(el)))
+				&& st.fitters.keys().any(|id| {
+					st.nodes
+						.get(id)
+						.is_some_and(|m| ui.layout_revision(m.el) != m.layout)
+				}))
 	}
 
 	/// Whether diffs mounted in this view still have syntax spans arriving.
@@ -5784,30 +5797,49 @@ fn mount_main<A: HasUi>(
 			.chain(wanted.clone())
 			.chain(held.iter().copied().filter(|&i| i >= wanted.end))
 	};
-	let same = m.kids.len() == held.len() + (wanted.end - wanted.start)
+	let ordered_len = held.len() + (wanted.end - wanted.start);
+	let same = m.kids.len() == ordered_len
 		&& m
 			.kids
 			.iter()
 			.zip(ordered())
 			.all(|(a, i)| a.as_str() == &*ids[i]);
 	if !same {
-		let live: HashSet<&str> = ordered().map(|i| &*ids[i]).collect();
-		for old in std::mem::take(&mut m.kids) {
-			if !live.contains(old.as_str()) {
-				release(cx.ui, cx.st, cx.surface.doc(), &old, node.id());
+		let mut prev_kids = std::mem::take(&mut cx.st.blocks.prev_kids);
+		std::mem::swap(&mut prev_kids, &mut m.kids);
+		if ordered_len <= 16 {
+			for old in prev_kids.drain(..) {
+				if !ordered().any(|i| &*ids[i] == old.as_str()) {
+					release(cx.ui, cx.st, cx.surface.doc(), &old, node.id());
+				}
+			}
+		} else {
+			let mut live = HashSet::with_capacity_and_hasher(ordered_len, Default::default());
+			live.extend(ordered().map(|i| &*ids[i]));
+			for old in prev_kids.drain(..) {
+				if !live.contains(old.as_str()) {
+					release(cx.ui, cx.st, cx.surface.doc(), &old, node.id());
+				}
 			}
 		}
+		cx.st.blocks.prev_kids = prev_kids;
 	}
 	let mut order = std::mem::take(&mut cx.st.blocks.next);
 	order.clear();
-	order.reserve(held.len() + wanted.len());
+	order.reserve(ordered_len);
 	// What `order` mounts, by block index: held blocks before the window, the
 	// window as far as it mounts, held blocks after it.
-	let mut mounted = Vec::with_capacity(held.len() + wanted.len());
+	let mut mounted = std::mem::take(&mut cx.st.blocks.mounted);
+	mounted.clear();
+	let mut held_pairs = std::mem::take(&mut cx.st.blocks.held);
+	held_pairs.clear();
 	for i in held.iter().copied().filter(|&i| i < wanted.start) {
 		if let Some(el) = mount_block(cx, &ids[i]) {
 			order.push(el);
-			mounted.push(i);
+			held_pairs.push((i, el));
+			if !same {
+				mounted.push(i);
+			}
 		}
 	}
 	let first = order.len();
@@ -5816,28 +5848,29 @@ fn mount_main<A: HasUi>(
 			break;
 		};
 		order.push(el);
-		mounted.push(i);
+		if !same {
+			mounted.push(i);
+		}
 	}
 	let len = order.len() - first;
 	for i in held.iter().copied().filter(|&i| i >= wanted.end) {
 		if let Some(el) = mount_block(cx, &ids[i]) {
 			order.push(el);
-			mounted.push(i);
+			held_pairs.push((i, el));
+			if !same {
+				mounted.push(i);
+			}
 		}
 	}
-	let held_pairs: Vec<(usize, NodeId)> = mounted
-		.iter()
-		.zip(&order)
-		.filter(|&(i, _)| !wanted.contains(i))
-		.map(|(&i, &el)| (i, el))
-		.collect();
 	if !same {
 		m.kids.clear();
-		m.kids.extend(mounted.iter().map(|&i| ids[i].to_string()));
-		cx.st
-			.blocks
-			.listed
-			.extend(mounted.iter().map(|&i| Arc::clone(&ids[i])));
+		m.kids.reserve(mounted.len());
+		for &i in &mounted {
+			m.kids.push(ids[i].to_string());
+			if !cx.st.blocks.listed.contains(&*ids[i]) {
+				cx.st.blocks.listed.insert(Arc::clone(&ids[i]));
+			}
+		}
 	}
 	let range = wanted.start..wanted.start + len;
 	// The selected blocks the app keeps unmounted: copying takes their text
@@ -5855,12 +5888,16 @@ fn mount_main<A: HasUi>(
 	}
 	if order == cx.st.blocks.order && cx.ui.mounted_items(main) == range {
 		cx.st.blocks.next = order;
+		cx.st.blocks.mounted = mounted;
+		cx.st.blocks.held = held_pairs;
 		return false;
 	}
 	place(cx.ui, main, &order);
 	cx.ui
 		.set_mounted_items_held(main, range.start, &order[first..first + len], &held_pairs);
 	cx.st.blocks.next = std::mem::replace(&mut cx.st.blocks.order, order);
+	cx.st.blocks.mounted = mounted;
+	cx.st.blocks.held = held_pairs;
 	true
 }
 
@@ -7253,70 +7290,140 @@ fn clip_fades<A: HasUi>(cx: &mut Cx<'_, A>) {
 /// Fit rounds one [`fit_pass`] runs at most.
 const FIT_ROUNDS: usize = 3;
 
+/// Whether `kind` restores natural geometry in [`kinds::unfit`].
+const fn has_unfit(kind: Kind) -> bool {
+	matches!(kind, Kind::Text | Kind::Status | Kind::Breadcrumb)
+}
+
+/// Whether `kind` runs layout-dependent work in [`kinds::fit`].
+const fn has_fit(kind: Kind) -> bool {
+	matches!(
+		kind,
+		Kind::Card
+			| Kind::Text
+			| Kind::Diff
+			| Kind::Code
+			| Kind::Shell
+			| Kind::Ansi
+			| Kind::Rows
+			| Kind::Kv
+			| Kind::Table
+			| Kind::Tree
+			| Kind::Json
+			| Kind::Md
+			| Kind::Doc
+			| Kind::Editor
+			| Kind::Input
+			| Kind::Status
+			| Kind::Overlay
+			| Kind::Picker
+			| Kind::Effort
+			| Kind::Prefs
+			| Kind::Tool
+			| Kind::Checklist
+			| Kind::Chart
+			| Kind::Breadcrumb
+			| Kind::Nav
+			| Kind::Skeleton
+			| Kind::Select
+			| Kind::Web
+			| Kind::Col
+			| Kind::Menu
+			| Kind::Menubar
+	)
+}
+
+/// Whether `kind` runs post-fit settling in [`kinds::settle`].
+const fn has_settle(kind: Kind) -> bool {
+	matches!(
+		kind,
+		Kind::Ansi
+			| Kind::Rows
+			| Kind::Editor
+			| Kind::Input
+			| Kind::Code
+			| Kind::List
+			| Kind::Tabs
+			| Kind::Md
+			| Kind::Scroll
+	)
+}
+
 /// Runs the fits of `due` once each, deepest first.
 fn run_fits<A: HasUi>(cx: &mut Cx<'_, A>, mut due: Vec<String>) {
-	let mut seen = HashSet::default();
-	due.retain(|id| seen.insert(id.clone()));
-	due.retain(|id| {
-		let Some(m) = cx.st.nodes.get_mut(id) else {
-			return false;
-		};
-		if cx.ui.layout_ready(m.el) {
-			return true;
-		}
-		// Placeholder geometry cannot fit content. Becoming laid out changes
-		// this revision and schedules the callback with real dimensions.
-		m.layout = cx.ui.layout_revision(m.el);
-		false
-	});
 	if due.is_empty() {
+		return;
+	}
+	if due.len() > 1 {
+		let mut seen = HashSet::default();
+		due.retain(|id| seen.insert(id.clone()));
+	}
+	let doc = cx.doc();
+	let mut items: Vec<(usize, Kind, String)> = Vec::with_capacity(due.len());
+	for id in due {
+		let Some(m) = cx.st.nodes.get_mut(&id) else {
+			continue;
+		};
+		if !cx.ui.layout_ready(m.el) {
+			// Placeholder geometry cannot fit content. Becoming laid out changes
+			// this revision and schedules the callback with real dimensions.
+			m.layout = cx.ui.layout_revision(m.el);
+			continue;
+		}
+		let kind = m.kind;
+		let mut depth = 0_usize;
+		let mut at = doc.get(&id).and_then(Node::parent);
+		while let Some(parent) = at {
+			depth += 1;
+			at = doc.get(parent).and_then(Node::parent);
+		}
+		items.push((depth, kind, id));
+	}
+	if items.is_empty() {
 		return;
 	}
 	// Deepest first (stable, so siblings keep their queue order): a card
 	// measures its body only after the output inside it rewrapped, whatever
 	// order the fitters map yields on a resize.
-	let doc = cx.doc();
-	let mut due: Vec<(usize, String)> = due
-		.into_iter()
-		.map(|id| {
-			let mut depth = 0_usize;
-			let mut at = doc.get(&id).and_then(Node::parent);
-			while let Some(parent) = at {
-				depth += 1;
-				at = doc.get(parent).and_then(Node::parent);
+	items.sort_by_key(|(depth, _, _)| std::cmp::Reverse(*depth));
+	for level in items.chunk_by(|a, b| a.0 == b.0) {
+		if level.iter().any(|(_, k, _)| has_unfit(*k)) {
+			// Siblings read one layout: restore natural sizes together, measure,
+			// then apply their fits before any parent reads their new geometry.
+			for (_, k, id) in level {
+				if has_unfit(*k) {
+					with_mounted(cx, id, kinds::unfit);
+				}
 			}
-			(depth, id)
-		})
-		.collect();
-	due.sort_by_key(|(depth, _)| std::cmp::Reverse(*depth));
-	for level in due.chunk_by(|a, b| a.0 == b.0) {
-		// Siblings read one layout: restore natural sizes together, measure,
-		// then apply their fits before any parent reads their new geometry.
-		for (_, id) in level {
-			with_mounted(cx, id, kinds::unfit);
+			// Only when one restored something: the layout the fits measure is
+			// otherwise the one the pass (or the level before) just flushed.
+			if cx.ui.needs_flush() {
+				cx.ui.flush();
+			}
 		}
-		// Only when one restored something: the layout the fits measure is
-		// otherwise the one the pass (or the level before) just flushed.
-		if cx.ui.needs_flush() {
-			cx.ui.flush();
+		for (_, k, id) in level {
+			if has_fit(*k) {
+				with_mounted(cx, id, kinds::fit);
+			}
 		}
-		for (_, id) in level {
-			with_mounted(cx, id, kinds::fit);
-		}
-		// Every fitter observes its final output, not a transient natural size
-		// restored by `unfit`. Stable writes must not schedule itself again.
-		if cx.ui.needs_flush() {
-			cx.ui.flush();
-		}
-		for (_, id) in level {
-			with_mounted(cx, id, kinds::settle);
+		if level.iter().any(|(_, k, _)| has_settle(*k)) {
+			// Every fitter observes its final output, not a transient natural size
+			// restored by `unfit`. Stable writes must not schedule itself again.
+			if cx.ui.needs_flush() {
+				cx.ui.flush();
+			}
+			for (_, k, id) in level {
+				if has_settle(*k) {
+					with_mounted(cx, id, kinds::settle);
+				}
+			}
 		}
 		if cx.ui.needs_flush() {
 			cx.ui.flush();
 		}
 		let region_rev =
 			[cx.ui.layout_revision(cx.st.regions[1]), cx.ui.layout_revision(cx.st.regions[2])];
-		for (_, id) in level {
+		for (_, _, id) in level {
 			if let Some(m) = cx.st.nodes.get_mut(id) {
 				m.layout = cx.ui.layout_revision(m.el);
 				m.region_rev = region_rev;

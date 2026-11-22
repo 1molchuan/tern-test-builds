@@ -1464,7 +1464,9 @@ fn range_rects<A: 'static>(
 fn relayout<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId) {
 	// The cards first: whether a margin shows moves the text's lines.
 	let ranges = draw_cards(ui, live, el);
-	ui.flush();
+	if ui.frame_layout_pending() {
+		ui.flush();
+	}
 	let z = px_scale(ui, live.scroll);
 	let o = ui.rect_now(live.hls);
 	let local = |r: gfx::Rect| [(r.x - o.x) / z, (r.y - o.y) / z, r.w / z, r.h / z];
@@ -1501,7 +1503,9 @@ fn relayout<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId) {
 	live.tints.set(ui, live.hls, "sf-doc-hl", &tints);
 	live.hits = hits;
 	// Cards: measured, then stacked from their quotes' lines.
-	ui.flush();
+	if ui.frame_layout_pending() {
+		ui.flush();
+	}
 	let mut heights = Vec::with_capacity(live.cards.len());
 	for card in &live.cards {
 		heights.push(ui.rect_now(card.el).h / z);

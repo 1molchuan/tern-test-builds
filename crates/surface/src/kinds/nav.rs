@@ -81,6 +81,10 @@ struct Nav {
 	/// A `pills` menu waits for the next props pass to open (the menu
 	/// helper draws with the sync's context).
 	pending: bool,
+	/// `--ink-x` and `--ink-w` CSS px set on `bar`.
+	ink:     Option<(f32, f32)>,
+	/// `--pop-x` CSS px set on `pop`.
+	pop_x:   Option<f32>,
 }
 
 impl Nav {
@@ -247,6 +251,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			stack.extend(cx.ui.children(n).iter().copied());
 		}
 		nav.pop = Some(pop);
+		nav.pop_x = None;
 		cx.ui.toggle_class(el, "has-pop", true);
 	}
 	cx.st.refit.push(node.id().to_owned());
@@ -264,8 +269,10 @@ fn build_bar<A: 'static>(ui: &mut Ui<A>, el: NodeId, nav: &mut Nav) {
 	// A `pills` menu hangs inside its item: gone before the items go.
 	if let Some(pop) = nav.pop.take() {
 		ui.remove(pop);
+		nav.pop_x = None;
 	}
 	ui.clear_children(bar);
+	nav.ink = None;
 	nav.els.clear();
 	for item in &nav.items {
 		let it = ui.create(Tag::Div);
@@ -322,6 +329,7 @@ fn draw<A: 'static>(ui: &mut Ui<A>, el: NodeId, nav: &mut Nav) {
 	if drawn != open {
 		if let Some(pop) = nav.pop.take() {
 			ui.remove(pop);
+			nav.pop_x = None;
 		}
 		if let Some(item) = open
 			.as_deref()
@@ -329,6 +337,7 @@ fn draw<A: 'static>(ui: &mut Ui<A>, el: NodeId, nav: &mut Nav) {
 		{
 			if nav.links {
 				nav.pop = Some(build_panel(ui, el, item));
+				nav.pop_x = None;
 			} else {
 				nav.pending = true;
 			}
@@ -341,7 +350,9 @@ fn draw<A: 'static>(ui: &mut Ui<A>, el: NodeId, nav: &mut Nav) {
 				.as_deref()
 				.and_then(|o| nav.items.iter().find(|i| i.id == o)),
 		) {
-		for (sub, &entry) in item.subs.iter().zip(ui.children(pop).to_vec().iter()) {
+		for i in 0..item.subs.len().min(ui.children(pop).len()) {
+			let sub = &item.subs[i];
+			let entry = ui.children(pop)[i];
 			let on = active.as_deref() == Some(sub.id.as_str());
 			ui.toggle_class(entry, "on", on);
 			if on {
@@ -472,9 +483,7 @@ fn pick<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, sub: &str) {
 /// item, from their drawn boxes.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let el = m.el;
-	let Some(nav) = m.get::<Nav>() else {
-		return;
-	};
+	let nav = m.state::<Nav>();
 	let Some(bar) = nav.bar else {
 		return;
 	};
@@ -487,9 +496,14 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		(r.x - bar_r.x, r.w)
 	});
 	let st = &*cx.st;
-	ui.style(bar)
-		.var("--ink-x", Length::Px(st.css(x)))
-		.var("--ink-w", Length::Px(st.css(w)));
+	let ix = st.css(x);
+	let iw = st.css(w);
+	if nav.ink != Some((ix, iw)) {
+		ui.style(bar)
+			.var("--ink-x", Length::Px(ix))
+			.var("--ink-w", Length::Px(iw));
+		nav.ink = Some((ix, iw));
+	}
 	ui.toggle_class(bar, "inked", on.is_some());
 	// A `pills` menu hangs under its item (the menu helper's anchor).
 	let Some(pop) = nav.pop.filter(|_| nav.links) else {
@@ -512,5 +526,8 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		left = left.min(base.w - pop_w);
 	}
 	let left = left.max(0.0);
-	ui.style(pop).var("--pop-x", Length::Px(st.css(left)));
+	if nav.pop_x != Some(st.css(left)) {
+		ui.style(pop).var("--pop-x", Length::Px(st.css(left)));
+		nav.pop_x = Some(st.css(left));
+	}
 }

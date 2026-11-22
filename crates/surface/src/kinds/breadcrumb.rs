@@ -28,7 +28,11 @@
 //! (`infra-…-eu-west`), cut in [`fit`] from the width the label gets; the
 //! full label is then the crumb's tooltip.
 
-use std::{cell::Cell, ops::Range, rc::Rc};
+use std::{
+	cell::Cell,
+	ops::Range,
+	rc::Rc,
+};
 
 use serde_json::{Value, json};
 use stencil_term::Node;
@@ -451,18 +455,28 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
 			if shown != l.shown {
 				cx.ui.set_text(l.el, &shown);
 				l.shown = shown;
-			}
-			if cols <= 2 {
+				if cols <= 2 {
+					break;
+				}
+				// The room taken before any cut: a cut label's box shrinks with
+				// its text, so its own width would never be caught up with.
+				cx.ui.flush();
+			} else if cols <= 2 {
 				break;
 			}
-			// The room taken before any cut: a cut label's box shrinks with
-			// its text, so its own width would never be caught up with.
-			cx.ui.flush();
 			if cx.ui.scroll_size(l.el).w <= room + 0.5 {
 				break;
 			}
 			cols -= 1;
 		}
-		cx.ui.set_attr(l.crumb, "title", l.full.clone());
+		if cx
+			.ui
+			.attr(l.crumb, "title")
+			.and_then(|v| v.text())
+			.as_deref()
+			!= Some(l.full.as_str())
+		{
+			cx.ui.set_attr(l.crumb, "title", l.full.clone());
+		}
 	}
 }

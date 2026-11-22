@@ -359,87 +359,90 @@ struct Line {
 #[derive(Default)]
 struct Ed {
 	/// The scroller.
-	scroll:   Option<NodeId>,
+	scroll:     Option<NodeId>,
 	/// The text flow.
-	text:     Option<NodeId>,
+	text:       Option<NodeId>,
 	/// The caret beam.
-	caret:    Option<NodeId>,
+	caret:      Option<NodeId>,
 	/// The vim mode chip.
-	mode:     Option<NodeId>,
+	mode:       Option<NodeId>,
 	/// Content drawn.
-	drawn:    Option<Drawn>,
+	drawn:      Option<Drawn>,
 	/// Mode label drawn.
-	shown:    Option<String>,
+	shown:      Option<String>,
 	/// `maxLines` applied.
-	lines:    Option<usize>,
+	lines:      Option<usize>,
 	/// The text's grammar (`lang`).
-	grammar:  Option<Grammar>,
+	grammar:    Option<Grammar>,
 	/// The text's lines while it has a grammar.
-	code:     Vec<Line>,
+	code:       Vec<Line>,
 	/// The running highlight.
-	hl:       Option<Hl>,
+	hl:         Option<Hl>,
 	/// The text's Markdown structure while it draws its Markdown.
-	preview:  Option<Preview>,
+	preview:    Option<Preview>,
 	/// The node has the document's focus: its syntax shows at the caret.
-	focused:  bool,
+	focused:    bool,
 	/// The program's caret (UTF-16, within the text) as drawn: as last
 	/// sent, or where a native edit just moved it.
-	cursor:   usize,
+	cursor:     usize,
 	/// The program's caret as it last sent it.
-	reported: usize,
+	reported:   usize,
 	/// The text and caret expected once the program reads the input sent
 	/// to it ([`editing::Predict`]).
-	predict:  Predict,
+	predict:    Predict,
 	/// The text's geometry as last read for the host's text system
 	/// ([`host_text`]); dropped when the text draws anew.
-	geom:     Option<Geom>,
+	geom:       Option<Geom>,
 	/// The program's selection anchor as last sent.
-	anchor:   Option<usize>,
+	anchor:     Option<usize>,
 	/// The decorations as last sent.
-	decor:    Vec<Decor>,
+	decor:      Vec<Decor>,
 	/// ⌫ at a token's end takes the whole token ([`Ed::sel_for`]; a
 	/// phone's, where there is no word-wise delete to reach for).
-	atomic:   bool,
+	atomic:     bool,
 	/// The program edits modally (a vim `mode`) or not at all (`readonly`):
 	/// native editing steps aside.
-	modal:    bool,
+	modal:      bool,
 	/// The native selection, drawn instead of the program's caret and
 	/// anchor; dropped when the text changes.
-	sel:      Option<Sel>,
+	sel:        Option<Sel>,
 	/// The word (text bytes) a double click selected, while its button
 	/// stays down: moves extend the selection from it by words.
-	word:     Option<(usize, usize)>,
+	word:       Option<(usize, usize)>,
 	/// A finger held in the focused field ([`hold`]), until it lifts.
-	hold:     Option<Hold>,
+	hold:       Option<Hold>,
 	/// The x (viewport px) a run of ↑/↓ keeps to.
-	goal:     Option<f32>,
+	goal:       Option<f32>,
 	/// Where the caret is drawn: its offset from the text flow's padding
 	/// box (layout px, [`place_caret`]).
-	at:       [f32; 2],
+	at:         [f32; 2],
 	/// The IME composition drawn at the caret ([`compose`]).
-	preedit:  Option<Preedit>,
+	preedit:    Option<Preedit>,
 	/// Typing kept for a program that cannot read input yet.
-	ahead:    Ahead,
+	ahead:      Ahead,
 	/// The host's text interaction draws the caret and selection
 	/// ([`set_hosted`]): the typing expected at the caret draws there
 	/// ([`Ed::expected_typing`]).
-	hosted:   bool,
+	hosted:     bool,
+	/// Gutter padding applied to `text` (`PaddingLeft` in CSS px), when
+	/// non-zero.
+	gutter_pad: Option<f32>,
 	/// The addons drawn.
-	addons:   Option<Addons>,
+	addons:     Option<Addons>,
 	/// Their elements, removed when the addons change.
-	parts:    Vec<NodeId>,
+	parts:      Vec<NodeId>,
 	/// A secret field's eye button.
-	eye:      Option<NodeId>,
+	eye:        Option<NodeId>,
 	/// The program's text while the field is `secret` (what is drawn may
 	/// be its dots).
-	secret:   Option<String>,
+	secret:     Option<String>,
 	/// A secret field shows its text.
-	showing:  bool,
+	showing:    bool,
 	/// The `reveal` prop last drawn (`None` before the first draw or while
 	/// not secret).
-	reveal:   Option<bool>,
+	reveal:     Option<bool>,
 	/// The node's local-state identity while secret (the eye's choice).
-	key:      Option<LocalKey<'static>>,
+	key:        Option<LocalKey<'static>>,
 }
 
 /// A finger's long press in the focused field ([`hold`]).
@@ -2664,7 +2667,15 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 			.filter(|&child| cx.ui.has_class(child, "sf-ed-gutter"))
 			.map(|child| cx.ui.box_size(child).w)
 			.fold(0.0_f32, f32::max);
-		cx.ui.style(flow).set(P::PaddingLeft, cx.st.css(width));
+		if width > 0.0 {
+			let pad = cx.st.css(width);
+			if ed.gutter_pad != Some(pad) {
+				ed.gutter_pad = Some(pad);
+				cx.ui.style(flow).set(P::PaddingLeft, pad);
+			}
+		} else if ed.gutter_pad.take().is_some() {
+			cx.ui.style(flow).clear(P::PaddingLeft);
+		}
 	}
 	place_caret(cx.ui, ed, cx.st.zoom);
 }
@@ -2745,7 +2756,9 @@ fn place_gutters<A: 'static>(ui: &mut Ui<A>, ed: &Ed, zoom: f32) {
 			.and_then(|offset| offset.parse::<usize>().ok());
 		let rect = offset.and_then(|offset| pos_of(&runs, offset).and_then(|pos| ui.caret_rect(pos)));
 		let top = rect.map_or_default(|rect| (rect.y - origin.y) / (scale * zoom).max(f32::EPSILON));
-		ui.style(gutter).set(P::Top, top);
+		if top != 0.0 || ui.node(gutter).inline.is_some() {
+			ui.style(gutter).set(P::Top, top);
+		}
 	}
 }
 

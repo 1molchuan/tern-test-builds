@@ -289,15 +289,19 @@ pub(crate) fn fit<A: 'static>(ui: &mut Ui<A>, root: NodeId) {
 	}
 	let mut pending = vec![root];
 	while let Some(node) = pending.pop() {
-		for child in ui.children(node).to_vec() {
+		for i in 0..ui.children(node).len() {
+			let child = ui.children(node)[i];
 			if ui.has_class(child, "sf-menu-pop") {
 				if !ui.has_class(child, "sf-menu-subpop") {
-					let end = ui
-						.attr(child, "data-align")
-						.and_then(|v| v.text())
-						.as_deref()
-						== Some("end");
-					stencil_kit::menu_place_inline(ui, node, child, end, bounds);
+					let size = ui.box_size(child);
+					if size.w > 0.0 && size.h > 0.0 {
+						let end = ui
+							.attr(child, "data-align")
+							.and_then(|v| v.text())
+							.as_deref()
+							== Some("end");
+						stencil_kit::menu_place_inline(ui, node, child, end, bounds);
+					}
 				}
 			} else {
 				pending.push(child);

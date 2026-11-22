@@ -86,6 +86,8 @@ struct Tool {
 	more_at:     Option<(usize, bool)>,
 	/// Icon and status drawn.
 	shown:       (Option<Icon>, String),
+	/// `--sf-clamp` CSS px currently set on `body`.
+	clamp_px:    Option<f32>,
 	/// Actions drawn (id, label).
 	shown_acts:  Vec<(String, String)>,
 	/// The node's sibling-scoped local-state identity.
@@ -971,9 +973,11 @@ fn clamp<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted, estimate: Option<f32>) -
 	// On the body: the tool's own inline style is the common props', which
 	// every `set` replaces, and the body would lay out unclamped until the
 	// next fit.
-	cx.ui
-		.style(body)
-		.var("--sf-clamp", Length::Px(cx.st.css(clamp)));
+	let css = cx.st.css(clamp);
+	if s.clamp_px != Some(css) {
+		s.clamp_px = Some(css);
+		cx.ui.style(body).var("--sf-clamp", Length::Px(css));
+	}
 	let lift = if tail { natural - clamp } else { 0.0 };
 	if s.more_at == Some((hidden, tail)) {
 		return lift;
