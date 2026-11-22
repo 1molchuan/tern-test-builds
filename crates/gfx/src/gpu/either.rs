@@ -140,30 +140,48 @@ impl Listing {
 /// Every resource a device is handed was made by that device, so by its
 /// backend.
 #[cold]
-fn foreign() -> ! {
-	panic!("a gpu resource was used with another backend's device")
+fn foreign_error() -> Error {
+	Error::Gpu(String::from("a gpu resource was used with another backend's device"))
+}
+
+/// An open device of either backend, carrying its [`Faults`] sink so
+/// mismatched handles raise faults instead of panicking.
+#[derive(Debug)]
+pub struct EitherDevice<A, B> {
+	raw:    Either<A, B>,
+	faults: Arc<Faults>,
+}
+
+/// A command recorder of either backend, skipping passes or draws handed a
+/// resource from the other backend.
+#[derive(Debug)]
+pub struct EitherCommands<A, B> {
+	raw:      Either<A, B>,
+	faults:   Arc<Faults>,
+	skipped:  bool,
+	poisoned: bool,
 }
 
 impl<A, B> Either<A, B> {
 	/// The first backend's value.
 	///
-	/// # Panics
+	/// # Errors
 	/// When it is the second's: resources of two devices were mixed.
-	fn a(&self) -> &A {
+	fn try_a(&self) -> Result<&A, Error> {
 		match self {
-			Self::A(a) => a,
-			Self::B(_) => foreign(),
+			Self::A(a) => Ok(a),
+			Self::B(_) => Err(foreign_error()),
 		}
 	}
 
 	/// The second backend's value.
 	///
-	/// # Panics
+	/// # Errors
 	/// When it is the first's: resources of two devices were mixed.
-	fn b(&self) -> &B {
+	fn try_b(&self) -> Result<&B, Error> {
 		match self {
-			Self::A(_) => foreign(),
-			Self::B(b) => b,
+			Self::A(_) => Err(foreign_error()),
+			Self::B(b) => Ok(b),
 		}
 	}
 }
@@ -181,8 +199,8 @@ impl<A: Backend, B: Backend> Handles for Either<A, B> {
 impl<A: Pairable, B: Pairable> Backend for Either<A, B> {
 	type Adapter = Either<A::Adapter, B::Adapter>;
 	type Bindings = Either<A::Bindings, B::Bindings>;
-	type Commands = Either<A::Commands, B::Commands>;
-	type Device = Either<A::Device, B::Device>;
+	type Commands = EitherCommands<A::Commands, B::Commands>;
+	type Device = EitherDevice<A::Device, B::Device>;
 	type Drawable = Either<A::Drawable, B::Drawable>;
 	type Pipeline = Either<A::Pipeline, B::Pipeline>;
 	type Surface = Either<A::Surface, B::Surface>;
@@ -213,11 +231,20 @@ impl<A: Pairable, B: Pairable> Adapter<Either<A, B>> for Either<A::Adapter, B::A
 		}
 	}
 
-	fn open(&self, faults: Arc<Faults>) -> Wait<'_, Result<Either<A::Device, B::Device>, Error>> {
+	fn open(
+		&self,
+		faults: Arc<Faults>,
+	) -> Wait<'_, Result<EitherDevice<A::Device, B::Device>, Error>> {
 		Box::pin(async move {
 			match self {
-				Self::A(adapter) => adapter.open(faults).await.map(Either::A),
-				Self::B(adapter) => adapter.open(faults).await.map(Either::B),
+				Self::A(adapter) => adapter
+					.open(Arc::clone(&faults))
+					.await
+					.map(|raw| EitherDevice { raw: Either::A(raw), faults }),
+				Self::B(adapter) => adapter
+					.open(Arc::clone(&faults))
+					.await
+					.map(|raw| EitherDevice { raw: Either::B(raw), faults }),
 			}
 		})
 	}
@@ -227,31 +254,38 @@ impl<A: Pairable, B: Pairable> Adapter<Either<A, B>> for Either<A::Adapter, B::A
 /// for each side: `$side` is the accessor of that side's value.
 macro_rules! narrow {
 	($pass:ident, $pipeline:ident, $binds:ident, $copy:ident, $side:ident, $T:ident) => {
-		fn $pass<'a, A: Backend, B: Backend>(desc: &PassDesc<'a, Either<A, B>>) -> PassDesc<'a, $T> {
-			PassDesc {
+		fn $pass<'a, A: Backend, B: Backend>(
+			desc: &PassDesc<'a, Either<A, B>>,
+		) -> Result<PassDesc<'a, $T>, Error> {
+			Ok(PassDesc {
 				label:   desc.label,
-				color:   desc.color.$side(),
-				resolve: desc.resolve.map(Either::$side),
-				depth:   desc.depth.map(Either::$side),
+				color:   desc.color.$side()?,
+				resolve: desc.resolve.map(Either::$side).transpose()?,
+				depth:   desc.depth.map(Either::$side).transpose()?,
 				load:    desc.load,
 				store:   desc.store,
 				area:    desc.area,
-				stamp:   desc.stamp.map(|stamp| Stamp {
-					watch: stamp.watch.$side(),
-					lap:   stamp.lap,
-					begin: stamp.begin,
-					end:   stamp.end,
-				}),
-			}
+				stamp:   desc
+					.stamp
+					.map(|stamp| {
+						Ok(Stamp {
+							watch: stamp.watch.$side()?,
+							lap:   stamp.lap,
+							begin: stamp.begin,
+							end:   stamp.end,
+						})
+					})
+					.transpose()?,
+			})
 		}
 
 		fn $pipeline<'a, A: Backend, B: Backend>(
 			desc: &PipelineDesc<'a, Either<A, B>>,
-		) -> PipelineDesc<'a, $T> {
-			PipelineDesc {
+		) -> Result<PipelineDesc<'a, $T>, Error> {
+			Ok(PipelineDesc {
 				label:             desc.label,
-				layout:            desc.layout.$side(),
-				shader:            desc.shader.$side(),
+				layout:            desc.layout.$side()?,
+				shader:            desc.shader.$side()?,
 				vertex:            desc.vertex,
 				fragment:          desc.fragment,
 				constants:         desc.constants,
@@ -263,48 +297,50 @@ macro_rules! narrow {
 				depth:             desc.depth,
 				samples:           desc.samples,
 				alpha_to_coverage: desc.alpha_to_coverage,
-			}
+			})
 		}
 
-		fn $binds<'a, A: Backend, B: Backend>(binds: &[Bind<'a, Either<A, B>>]) -> Vec<Bind<'a, $T>> {
+		fn $binds<'a, A: Backend, B: Backend>(
+			binds: &[Bind<'a, Either<A, B>>],
+		) -> Result<Vec<Bind<'a, $T>>, Error> {
 			binds
 				.iter()
 				.map(|bind| match bind {
-					Bind::Buffer { source, offset, size } => Bind::Buffer {
+					Bind::Buffer { source, offset, size } => Ok(Bind::Buffer {
 						source: match source {
-							Source::Buffer(buffer) => Source::Buffer(buffer.$side()),
-							Source::Stream(stream) => Source::Stream(stream.$side()),
+							Source::Buffer(buffer) => Source::Buffer(buffer.$side()?),
+							Source::Stream(stream) => Source::Stream(stream.$side()?),
 						},
 						offset: *offset,
 						size:   *size,
-					},
-					Bind::Texture(texture) => Bind::Texture(texture.$side()),
-					Bind::Sampler(sampler) => Bind::Sampler(sampler.$side()),
+					}),
+					Bind::Texture(texture) => Ok(Bind::Texture(texture.$side()?)),
+					Bind::Sampler(sampler) => Ok(Bind::Sampler(sampler.$side()?)),
 				})
-				.collect()
+				.collect::<Result<Vec<_>, Error>>()
 		}
 
 		fn $copy<'a, A: Backend, B: Backend>(
 			copy: &TextureCopy<'a, Either<A, B>>,
-		) -> TextureCopy<'a, $T> {
-			TextureCopy {
-				src:    copy.src.$side(),
+		) -> Result<TextureCopy<'a, $T>, Error> {
+			Ok(TextureCopy {
+				src:    copy.src.$side()?,
 				src_at: copy.src_at,
-				dst:    copy.dst.$side(),
+				dst:    copy.dst.$side()?,
 				dst_at: copy.dst_at,
 				size:   copy.size,
 				layers: copy.layers,
-			}
+			})
 		}
 	};
 }
 
-narrow!(pass_a, pipeline_a, binds_a, copy_a, a, A);
-narrow!(pass_b, pipeline_b, binds_b, copy_b, b, B);
+narrow!(pass_a, pipeline_a, binds_a, copy_a, try_a, A);
+narrow!(pass_b, pipeline_b, binds_b, copy_b, try_b, B);
 
 /// Runs the same call on whichever backend's device this is.
 macro_rules! each {
-	($self:ident, $device:ident => $a:expr, $b:expr) => {
+	($self:expr, $device:ident => $a:expr, $b:expr) => {
 		match $self {
 			Either::A($device) => $a,
 			Either::B($device) => $b,
@@ -312,17 +348,17 @@ macro_rules! each {
 	};
 }
 
-impl<A: Pairable, B: Pairable> Device<Either<A, B>> for Either<A::Device, B::Device> {
+impl<A: Pairable, B: Pairable> Device<Either<A, B>> for EitherDevice<A::Device, B::Device> {
 	fn caps(&self) -> Caps {
-		each!(self, device => device.caps(), device.caps())
+		each!(&self.raw, device => device.caps(), device.caps())
 	}
 
 	fn texture(&self, desc: &TextureDesc<'_>) -> Result<Either<A::Texture, B::Texture>, Error> {
-		each!(self, device => device.texture(desc).map(Either::A), device.texture(desc).map(Either::B))
+		each!(&self.raw, device => device.texture(desc).map(Either::A), device.texture(desc).map(Either::B))
 	}
 
 	fn sampler(&self, desc: &SamplerDesc<'_>) -> Result<Either<A::Sampler, B::Sampler>, Error> {
-		each!(self, device => device.sampler(desc).map(Either::A), device.sampler(desc).map(Either::B))
+		each!(&self.raw, device => device.sampler(desc).map(Either::A), device.sampler(desc).map(Either::B))
 	}
 
 	fn buffer(
@@ -330,7 +366,7 @@ impl<A: Pairable, B: Pairable> Device<Either<A, B>> for Either<A::Device, B::Dev
 		desc: &BufferDesc<'_>,
 		contents: Option<&[u8]>,
 	) -> Result<Either<A::Buffer, B::Buffer>, Error> {
-		each!(self, device =>
+		each!(&self.raw, device =>
 			device.buffer(desc, contents).map(Either::A),
 			device.buffer(desc, contents).map(Either::B))
 	}
@@ -341,28 +377,28 @@ impl<A: Pairable, B: Pairable> Device<Either<A, B>> for Either<A::Device, B::Dev
 		size: u64,
 		uses: BufferUses,
 	) -> Result<Either<A::Stream, B::Stream>, Error> {
-		each!(self, device =>
+		each!(&self.raw, device =>
 			device.stream(label, size, uses).map(Either::A),
 			device.stream(label, size, uses).map(Either::B))
 	}
 
 	fn shader(&self, label: &str, wgsl: &str) -> Result<Either<A::Shader, B::Shader>, Error> {
-		each!(self, device =>
+		each!(&self.raw, device =>
 			device.shader(label, wgsl).map(Either::A),
 			device.shader(label, wgsl).map(Either::B))
 	}
 
 	fn layout(&self, desc: &LayoutDesc<'_>) -> Result<Either<A::Layout, B::Layout>, Error> {
-		each!(self, device => device.layout(desc).map(Either::A), device.layout(desc).map(Either::B))
+		each!(&self.raw, device => device.layout(desc).map(Either::A), device.layout(desc).map(Either::B))
 	}
 
 	fn pipeline(
 		&self,
 		desc: &PipelineDesc<'_, Either<A, B>>,
 	) -> Result<Either<A::Pipeline, B::Pipeline>, Error> {
-		each!(self, device =>
-			device.pipeline(&pipeline_a(desc)).map(Either::A),
-			device.pipeline(&pipeline_b(desc)).map(Either::B))
+		each!(&self.raw, device =>
+			device.pipeline(&pipeline_a(desc)?).map(Either::A),
+			device.pipeline(&pipeline_b(desc)?).map(Either::B))
 	}
 
 	fn bindings(
@@ -371,9 +407,9 @@ impl<A: Pairable, B: Pairable> Device<Either<A, B>> for Either<A::Device, B::Dev
 		group: u32,
 		binds: &[Bind<'_, Either<A, B>>],
 	) -> Result<Either<A::Bindings, B::Bindings>, Error> {
-		each!(self, device =>
-			device.bindings(layout.a(), group, &binds_a(binds)).map(Either::A),
-			device.bindings(layout.b(), group, &binds_b(binds)).map(Either::B))
+		each!(&self.raw, device =>
+			device.bindings(layout.try_a()?, group, &binds_a(binds)?).map(Either::A),
+			device.bindings(layout.try_b()?, group, &binds_b(binds)?).map(Either::B))
 	}
 
 	fn write_texture(
@@ -382,9 +418,9 @@ impl<A: Pairable, B: Pairable> Device<Either<A, B>> for Either<A::Device, B::Dev
 		to: &TextureWrite,
 		texels: &[u8],
 	) -> Result<(), Error> {
-		each!(self, device =>
-			device.write_texture(texture.a(), to, texels),
-			device.write_texture(texture.b(), to, texels))
+		each!(&self.raw, device =>
+			device.write_texture(texture.try_a()?, to, texels),
+			device.write_texture(texture.try_b()?, to, texels))
 	}
 
 	fn write_buffer(
@@ -393,41 +429,59 @@ impl<A: Pairable, B: Pairable> Device<Either<A, B>> for Either<A::Device, B::Dev
 		offset: u64,
 		bytes: &[u8],
 	) -> Result<(), Error> {
-		each!(self, device =>
-			device.write_buffer(buffer.a(), offset, bytes),
-			device.write_buffer(buffer.b(), offset, bytes))
+		each!(&self.raw, device =>
+			device.write_buffer(buffer.try_a()?, offset, bytes),
+			device.write_buffer(buffer.try_b()?, offset, bytes))
 	}
 
-	fn commands(&self) -> Result<Either<A::Commands, B::Commands>, Error> {
-		each!(self, device => device.commands().map(Either::A), device.commands().map(Either::B))
+	fn commands(&self) -> Result<EitherCommands<A::Commands, B::Commands>, Error> {
+		let raw = each!(&self.raw, device => device.commands().map(Either::A), device.commands().map(Either::B));
+		Ok(EitherCommands {
+			raw:      raw?,
+			faults:   Arc::clone(&self.faults),
+			skipped:  false,
+			poisoned: false,
+		})
 	}
 
 	fn submit(
 		&self,
-		commands: impl IntoIterator<Item = Either<A::Commands, B::Commands>>,
+		commands: impl IntoIterator<Item = EitherCommands<A::Commands, B::Commands>>,
 		present: Option<Either<A::Drawable, B::Drawable>>,
 	) -> Result<(), Error> {
-		match self {
-			Self::A(device) => device.submit(
-				commands.into_iter().map(|commands| match commands {
-					Either::A(commands) => commands,
-					Either::B(_) => foreign(),
-				}),
-				present.map(|drawable| match drawable {
-					Either::A(drawable) => drawable,
-					Either::B(_) => foreign(),
-				}),
-			),
-			Self::B(device) => device.submit(
-				commands.into_iter().map(|commands| match commands {
-					Either::A(_) => foreign(),
-					Either::B(commands) => commands,
-				}),
-				present.map(|drawable| match drawable {
-					Either::A(_) => foreign(),
-					Either::B(drawable) => drawable,
-				}),
-			),
+		match &self.raw {
+			Either::A(device) => {
+				let mut commands_out: Vec<A::Commands> = Vec::new();
+				for commands in commands {
+					match commands.raw {
+						Either::A(commands) => commands_out.push(commands),
+						Either::B(_) => return Err(foreign_error()),
+					}
+				}
+				let present_out = present
+					.map(|drawable| match drawable {
+						Either::A(drawable) => Ok(drawable),
+						Either::B(_) => Err(foreign_error()),
+					})
+					.transpose()?;
+				device.submit(commands_out, present_out)
+			},
+			Either::B(device) => {
+				let mut commands_out: Vec<B::Commands> = Vec::new();
+				for commands in commands {
+					match commands.raw {
+						Either::B(commands) => commands_out.push(commands),
+						Either::A(_) => return Err(foreign_error()),
+					}
+				}
+				let present_out = present
+					.map(|drawable| match drawable {
+						Either::A(_) => Err(foreign_error()),
+						Either::B(drawable) => Ok(drawable),
+					})
+					.transpose()?;
+				device.submit(commands_out, present_out)
+			},
 		}
 	}
 
@@ -437,112 +491,171 @@ impl<A: Pairable, B: Pairable> Device<Either<A, B>> for Either<A::Device, B::Dev
 		texture: &Either<A::Texture, B::Texture>,
 		rect: [u32; 4],
 	) -> Result<Vec<u8>, Error> {
-		each!(self, device =>
-			device.read_texture(texture.a(), rect),
-			device.read_texture(texture.b(), rect))
+		each!(&self.raw, device =>
+			device.read_texture(texture.try_a()?, rect),
+			device.read_texture(texture.try_b()?, rect))
 	}
 
 	fn stopwatch(&self, laps: u32) -> Option<Either<A::Stopwatch, B::Stopwatch>> {
-		each!(self, device =>
+		each!(&self.raw, device =>
 			device.stopwatch(laps).map(Either::A),
 			device.stopwatch(laps).map(Either::B))
 	}
 
 	#[cfg(not(target_arch = "wasm32"))]
 	fn wait(&self) {
-		each!(self, device => device.wait(), device.wait());
+		each!(&self.raw, device => device.wait(), device.wait());
 	}
 
 	fn lost(&self) -> bool {
-		each!(self, device => device.lost(), device.lost())
+		each!(&self.raw, device => device.lost(), device.lost())
 	}
 
 	fn lost_reason(&self) -> Option<String> {
-		each!(self, device => device.lost_reason(), device.lost_reason())
+		each!(&self.raw, device => device.lost_reason(), device.lost_reason())
 	}
 
 	fn hangs(&self) -> u64 {
-		each!(self, device => device.hangs(), device.hangs())
+		each!(&self.raw, device => device.hangs(), device.hangs())
 	}
 
 	fn failures(&self) -> u64 {
-		each!(self, device => device.failures(), device.failures())
+		each!(&self.raw, device => device.failures(), device.failures())
 	}
 
 	fn allocated(&self) -> Option<u64> {
-		each!(self, device => device.allocated(), device.allocated())
+		each!(&self.raw, device => device.allocated(), device.allocated())
 	}
 
 	unsafe fn surface(
 		&self,
 		target: SurfaceTarget,
 	) -> Result<Either<A::Surface, B::Surface>, Error> {
-		match self {
+		match &self.raw {
 			// SAFETY: the caller's contract is this function's.
-			Self::A(device) => unsafe { device.surface(target) }.map(Either::A),
+			Either::A(device) => unsafe { device.surface(target) }.map(Either::A),
 			// SAFETY: as above.
-			Self::B(device) => unsafe { device.surface(target) }.map(Either::B),
+			Either::B(device) => unsafe { device.surface(target) }.map(Either::B),
 		}
 	}
 }
 
-impl<A: Pairable, B: Pairable> Commands<Either<A, B>> for Either<A::Commands, B::Commands> {
+impl<A: Pairable, B: Pairable> Commands<Either<A, B>> for EitherCommands<A::Commands, B::Commands> {
 	fn begin_pass(&mut self, desc: &PassDesc<'_, Either<A, B>>) {
-		each!(self, commands =>
-			commands.begin_pass(&pass_a(desc)),
-			commands.begin_pass(&pass_b(desc)));
+		self.poisoned = false;
+		let raw = each!(&mut self.raw, commands =>
+			pass_a(desc).map(|desc| commands.begin_pass(&desc)),
+			pass_b(desc).map(|desc| commands.begin_pass(&desc)));
+		match raw {
+			Ok(()) => self.skipped = false,
+			Err(e) => {
+				self.faults.raise(e);
+				self.skipped = true;
+			},
+		}
 	}
 
 	fn end_pass(&mut self) {
-		each!(self, commands => commands.end_pass(), commands.end_pass());
+		if self.skipped {
+			self.skipped = false;
+			self.poisoned = false;
+			return;
+		}
+		self.poisoned = false;
+		each!(&mut self.raw, commands => commands.end_pass(), commands.end_pass());
 	}
 
 	fn viewport(&mut self, rect: [f32; 4]) {
-		each!(self, commands => commands.viewport(rect), commands.viewport(rect));
+		if self.skipped {
+			return;
+		}
+		each!(&mut self.raw, commands => commands.viewport(rect), commands.viewport(rect));
 	}
 
 	fn scissor(&mut self, rect: [u32; 4]) {
-		each!(self, commands => commands.scissor(rect), commands.scissor(rect));
+		if self.skipped {
+			return;
+		}
+		each!(&mut self.raw, commands => commands.scissor(rect), commands.scissor(rect));
 	}
 
 	fn pipeline(&mut self, pipeline: &Either<A::Pipeline, B::Pipeline>) {
-		each!(self, commands =>
-			commands.pipeline(pipeline.a()),
-			commands.pipeline(pipeline.b()));
+		if self.skipped {
+			return;
+		}
+		let raw = each!(&mut self.raw, commands =>
+			pipeline.try_a().map(|pipeline| commands.pipeline(pipeline)),
+			pipeline.try_b().map(|pipeline| commands.pipeline(pipeline)));
+		if let Err(e) = raw {
+			self.faults.raise(e);
+			self.poisoned = true;
+		}
 	}
 
 	fn bind(&mut self, group: u32, bindings: &Either<A::Bindings, B::Bindings>, offsets: &[u32]) {
-		each!(self, commands =>
-			commands.bind(group, bindings.a(), offsets),
-			commands.bind(group, bindings.b(), offsets));
+		if self.skipped {
+			return;
+		}
+		let raw = each!(&mut self.raw, commands =>
+			bindings.try_a().map(|bindings| commands.bind(group, bindings, offsets)),
+			bindings.try_b().map(|bindings| commands.bind(group, bindings, offsets)));
+		if let Err(e) = raw {
+			self.faults.raise(e);
+			self.poisoned = true;
+		}
 	}
 
 	fn vertices(&mut self, slot: u32, buffer: &Either<A::Buffer, B::Buffer>, offset: u64) {
-		each!(self, commands =>
-			commands.vertices(slot, buffer.a(), offset),
-			commands.vertices(slot, buffer.b(), offset));
+		if self.skipped {
+			return;
+		}
+		let raw = each!(&mut self.raw, commands =>
+			buffer.try_a().map(|buffer| commands.vertices(slot, buffer, offset)),
+			buffer.try_b().map(|buffer| commands.vertices(slot, buffer, offset)));
+		if let Err(e) = raw {
+			self.faults.raise(e);
+			self.poisoned = true;
+		}
 	}
 
 	fn indices(&mut self, buffer: &Either<A::Buffer, B::Buffer>, offset: u64) {
-		each!(self, commands =>
-			commands.indices(buffer.a(), offset),
-			commands.indices(buffer.b(), offset));
+		if self.skipped {
+			return;
+		}
+		let raw = each!(&mut self.raw, commands =>
+			buffer.try_a().map(|buffer| commands.indices(buffer, offset)),
+			buffer.try_b().map(|buffer| commands.indices(buffer, offset)));
+		if let Err(e) = raw {
+			self.faults.raise(e);
+			self.poisoned = true;
+		}
 	}
 
 	fn draw(&mut self, vertices: Range<u32>, instances: Range<u32>) {
-		each!(self, commands =>
+		if self.skipped || self.poisoned {
+			return;
+		}
+		each!(&mut self.raw, commands =>
 			commands.draw(vertices, instances),
 			commands.draw(vertices, instances));
 	}
 
 	fn draw_indexed(&mut self, indices: Range<u32>, base_vertex: i32, instances: Range<u32>) {
-		each!(self, commands =>
+		if self.skipped || self.poisoned {
+			return;
+		}
+		each!(&mut self.raw, commands =>
 			commands.draw_indexed(indices, base_vertex, instances),
 			commands.draw_indexed(indices, base_vertex, instances));
 	}
 
 	fn copy(&mut self, copy: &TextureCopy<'_, Either<A, B>>) {
-		each!(self, commands => commands.copy(&copy_a(copy)), commands.copy(&copy_b(copy)));
+		let raw = each!(&mut self.raw, commands =>
+			copy_a(copy).map(|copy| commands.copy(&copy)),
+			copy_b(copy).map(|copy| commands.copy(&copy)));
+		if let Err(e) = raw {
+			self.faults.raise(e);
+		}
 	}
 }
 
@@ -675,9 +788,46 @@ mod tests {
 		let mut commands = device.commands();
 		drop(commands.pass(&PassDesc::new("pass", &color, Load::Load)));
 		device.submit([commands], None);
-		let Either::B(second) = &device.0.raw else {
+		let Either::B(second) = &device.0.raw.raw else {
 			panic!("the second adapter opens the second backend's device");
 		};
 		assert_eq!(second.calls(), [Call::BeginPass, Call::EndPass, Call::Submit(1)]);
+	}
+
+	#[test]
+	fn mixing_resources_across_backends_raises_faults_instead_of_panicking() {
+		type Two = Either<Trace, Trace>;
+		let adapters = pollster::block_on(Adapter::<Two>::list(InstanceDesc::default()));
+		assert_eq!(adapters.len(), 2);
+		let dev_a = pollster::block_on(adapters[0].open()).unwrap();
+		let dev_b = pollster::block_on(adapters[1].open()).unwrap();
+		let color_a = dev_a.texture(&TextureDesc::new(
+			"color",
+			Format::Rgba8,
+			[4, 4],
+			Uses::TARGET | Uses::COPY_SRC | Uses::COPY_DST,
+		));
+		let mark = dev_b.faults().mark();
+		let mut cmds_b = dev_b.commands();
+		drop(cmds_b.pass(&PassDesc::new("pass", &color_a, Load::Load)));
+		dev_b.write_texture(
+			&color_a,
+			&crate::gpu::TextureWrite {
+				at:     [0, 0],
+				size:   [1, 1],
+				layer:  0,
+				mip:    0,
+				stride: 4,
+			},
+			&[0; 4],
+		);
+		let _ = dev_b.read_texture(&color_a, [0, 0, 1, 1]);
+		let cmds_a = dev_a.commands();
+		dev_b.submit([cmds_a], None);
+		assert!(dev_b.faults().take_since(mark).is_some(), "foreign handles must raise faults");
+		let Either::B(second) = &dev_b.0.raw.raw else {
+			panic!("the second adapter opens the second backend's device");
+		};
+		assert_eq!(second.calls(), []);
 	}
 }
