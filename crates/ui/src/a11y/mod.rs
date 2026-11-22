@@ -429,6 +429,9 @@ impl A11yState {
 
 	/// `node`'s subscriptions.
 	fn listeners(&self, node: NodeId) -> Listeners {
+		if self.listeners.is_empty() {
+			return Listeners::default();
+		}
 		self.listeners.get(&node).copied().unwrap_or_default()
 	}
 

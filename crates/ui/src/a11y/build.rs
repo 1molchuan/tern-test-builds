@@ -507,6 +507,17 @@ struct Scratch {
 	/// Whether a node is or is below a recorded node, memoized for the
 	/// invalidation pass ([`Cache::under`]).
 	under:                 HashMap<NodeId, bool>,
+	/// The `<label>` elements of the last invalidation pass
+	/// ([`Cache::invalidate`]).
+	labels:                Vec<NodeId>,
+	/// The nodes the last invalidation pass renames ([`Cache::invalidate`]).
+	renamed:               Vec<NodeId>,
+	/// Reference-holder ids in document order ([`Cache::invalidate`]).
+	order:                 Vec<NodeId>,
+	/// The nodes of a subtree walk ([`Cache::holds_within`]).
+	stack:                 Vec<NodeId>,
+	/// The nodes a subtree walk saw ([`Cache::holds_within`]).
+	seen:                  HashSet<NodeId>,
 	/// The nodes the last update built or refreshed, in walk order.
 	#[cfg(test)]
 	visited:               Vec<NodeId>,
@@ -635,24 +646,40 @@ impl Cache {
 		let changes = &record.nodes;
 		let mut refs_dirty = false;
 		let mut ids: HashSet<&str> = HashSet::default();
-		let mut labels: Vec<NodeId> = Vec::new();
+		let mut labels = std::mem::take(&mut self.scratch.labels);
+		labels.clear();
 		for (&id, &bits) in changes {
 			let Some(n) = doc.nodes.get(id) else {
 				continue;
 			};
 			if bits & CHANGED != 0 {
-				match held(n, &names) {
-					Some(held) if self.holders.get(&id) != Some(&held) => {
-						self.holders.insert(id, held);
+				if n.attrs.is_empty() {
+					if !self.holders.is_empty() && self.holders.remove(&id).is_some() {
 						refs_dirty = true;
-					},
-					Some(_) => {},
-					None => refs_dirty |= self.holders.remove(&id).is_some(),
-				}
-				if names::refers(n, &names) {
-					self.referrers.insert(id);
+					}
+					if !self.referrers.is_empty() {
+						self.referrers.remove(&id);
+					}
 				} else {
-					self.referrers.remove(&id);
+					let (id_attr, for_attr, refers) = names::scan_node_refs(n, &names);
+					if id_attr.is_some() || for_attr.is_some() {
+						let held = self.holders.get(&id).is_some_and(|(h_id, h_for)| {
+							h_id.as_deref() == id_attr && h_for.as_deref() == for_attr
+						});
+						if !held {
+							self
+								.holders
+								.insert(id, (id_attr.map(Into::into), for_attr.map(Into::into)));
+							refs_dirty = true;
+						}
+					} else if !self.holders.is_empty() && self.holders.remove(&id).is_some() {
+						refs_dirty = true;
+					}
+					if refers {
+						self.referrers.insert(id);
+					} else if !self.referrers.is_empty() {
+						self.referrers.remove(&id);
+					}
 				}
 			}
 			if n.pseudo.is_some() {
@@ -662,24 +689,27 @@ impl Cache {
 				self.touch_node(doc, &names, id, &mut ids, &mut labels);
 			}
 			if bits & MOVED != 0 {
-				self.touch_geometry(doc, id);
+				if bits & CHANGED != 0 {
+					if let Some(e) = self.entries.get_mut(&id) {
+						e.moved = true;
+					}
+				} else {
+					self.touch_geometry(doc, id);
+				}
 			}
 		}
 		refs_dirty = refs_dirty || self.holds_within(doc, &record.subtrees);
 		// Ids whose target changed, `<label for>` values whose label did.
-		let mut keys: HashSet<Box<str>> = HashSet::default();
-		let mut label_keys: Vec<Box<str>> = Vec::new();
-		if refs_dirty {
+		let new_refs = if refs_dirty {
 			self.holders.retain(|&h, _| doc.contains(h));
-			let mut order: Vec<NodeId> = self.holders.keys().copied().collect();
+			let order = &mut self.scratch.order;
+			order.clear();
+			order.extend(self.holders.keys().copied());
 			order.sort_unstable();
-			let refs = Refs::collect(doc, &names, order.into_iter());
-			changed_keys(&self.refs.ids, &refs.ids, |k| {
-				keys.insert(k.into());
-			});
-			changed_keys(&self.refs.labels, &refs.labels, |k| label_keys.push(k.into()));
-			self.refs = refs;
-		}
+			Some(Refs::collect_held(doc, &self.holders, order))
+		} else {
+			None
+		};
 		if !self.dependents.is_empty() && !changes.is_empty() {
 			// Their place derives from their ancestors' boxes, scroll offsets
 			// and styles (the sticky scroller, the containing block, the
@@ -693,58 +723,79 @@ impl Cache {
 			}
 			self.dependents = dependents;
 		}
-		let mut renamed: Vec<NodeId> = Vec::new();
-		for &label in &labels {
-			if let Some(target) = names::label_for(doc.node(label), &names) {
-				label_keys.push(target.into());
+		let mut renamed = std::mem::take(&mut self.scratch.renamed);
+		renamed.clear();
+		{
+			let mut keys: HashSet<&str> = HashSet::default();
+			let mut label_keys: Vec<&str> = Vec::new();
+			let old_refs = new_refs.map(|refs| std::mem::replace(&mut self.refs, refs));
+			if let Some(prev) = &old_refs {
+				changed_keys(&prev.ids, &self.refs.ids, |k| {
+					keys.insert(k);
+				});
+				changed_keys(&prev.labels, &self.refs.labels, |k| label_keys.push(k));
 			}
-			fields_in(doc, label, &mut renamed);
+			for &label in &labels {
+				if let Some(target) = names::label_for(doc.node(label), &names) {
+					label_keys.push(target);
+				}
+				fields_in(doc, label, &mut renamed);
+			}
+			if !label_keys.is_empty() {
+				for (&h, (h_id, _)) in &self.holders {
+					if let Some(id) = h_id.as_deref()
+						&& label_keys.iter().any(|k| *k == id)
+						&& doc
+							.nodes
+							.get(h)
+							.is_some_and(|n| n.tag().is_some_and(Tag::is_text_field))
+					{
+						renamed.push(h);
+					}
+				}
+			}
+			if !ids.is_empty() || !keys.is_empty() {
+				renamed.extend(self.referrers.iter().copied().filter(|&r| {
+					doc.nodes.get(r).is_some_and(|n| {
+						names::refers_to(n, &names, |id| ids.contains(id) || keys.contains(id))
+					})
+				}));
+			}
 		}
-		for key in &label_keys {
-			renamed.extend(self.holders.keys().copied().filter(|&h| {
-				doc.nodes.get(h).is_some_and(|n| {
-					n.tag().is_some_and(Tag::is_text_field) && names::id_of(n, &names) == Some(&**key)
-				})
-			}));
-		}
-		if !ids.is_empty() || !keys.is_empty() {
-			renamed.extend(self.referrers.iter().copied().filter(|&r| {
-				doc.nodes.get(r).is_some_and(|n| {
-					names::refers_to(n, &names, |id| ids.contains(id) || keys.contains(id))
-				})
-			}));
-		}
-		for id in renamed {
+		for id in renamed.drain(..) {
 			self.touch_name(doc, id);
 		}
+		self.scratch.labels = labels;
+		self.scratch.renamed = renamed;
 	}
 
 	/// Whether a reference holder is inside one of subtrees `roots` (which
 	/// were attached or detached), or left with a freed one.
-	fn holds_within(&self, doc: &Document, roots: &[NodeId]) -> bool {
-		if self.holders.is_empty() {
+	fn holds_within(&mut self, doc: &Document, roots: &[NodeId]) -> bool {
+		if roots.is_empty() || self.holders.is_empty() {
 			return false;
 		}
-		let mut seen = HashSet::default();
+		let (holders, scratch) = (&self.holders, &mut self.scratch);
 		let mut freed = false;
-		let mut stack = Vec::new();
+		scratch.seen.clear();
+		scratch.stack.clear();
 		for &root in roots {
 			if !doc.contains(root) {
 				freed = true;
 				continue;
 			}
-			if !seen.insert(root) {
+			if roots.len() > 1 && !scratch.seen.insert(root) {
 				continue;
 			}
-			stack.push(root);
-			while let Some(node) = stack.pop() {
-				if self.holders.contains_key(&node) {
+			scratch.stack.push(root);
+			while let Some(node) = scratch.stack.pop() {
+				if holders.contains_key(&node) {
 					return true;
 				}
-				stack.extend_from_slice(&doc.node(node).children);
+				scratch.stack.extend_from_slice(&doc.node(node).children);
 			}
 		}
-		freed && self.holders.keys().any(|&h| !doc.contains(h))
+		freed && holders.keys().any(|&h| !doc.contains(h))
 	}
 
 	/// Whether node `id` or one of its ancestors is among the recorded
@@ -772,10 +823,6 @@ impl Cache {
 		hit
 	}
 
-	/// Node `id` changed: it goes stale with the ancestors whose names come
-	/// from their content; the others descend to it (gathering their
-	/// children again). Collects the ids and `<label>`s among them (elements
-	/// naming themselves after those are renamed).
 	fn touch_node<'d>(
 		&mut self,
 		doc: &'d Document,
@@ -785,10 +832,14 @@ impl Cache {
 		labels: &mut Vec<NodeId>,
 	) {
 		let pass = self.pass;
+		let check_ids = !self.referrers.is_empty();
 		let mut at = Some(id);
 		while let Some(node) = at {
 			let n = doc.node(node);
-			if let Some(key) = names::id_of(n, names) {
+			if check_ids
+				&& !n.attrs.is_empty()
+				&& let Some(key) = names::id_of(n, names)
+			{
 				ids.insert(key);
 			}
 			if n.tag() == Some(Tag::Label) && !labels.contains(&node) {
@@ -876,11 +927,10 @@ impl Cache {
 	}
 }
 
-/// Calls `f` with every key whose value differs between `old` and `new`.
-fn changed_keys(
-	old: &HashMap<Box<str>, NodeId>,
-	new: &HashMap<Box<str>, NodeId>,
-	mut f: impl FnMut(&str),
+fn changed_keys<'a>(
+	old: &'a HashMap<Box<str>, NodeId>,
+	new: &'a HashMap<Box<str>, NodeId>,
+	mut f: impl FnMut(&'a str),
 ) {
 	for (k, v) in new {
 		if old.get(k) != Some(v) {
@@ -1047,6 +1097,7 @@ impl Cache {
 		s.roots.trim();
 		s.bare.trim();
 		s.under.trim();
+		s.seen.trim();
 	}
 }
 
@@ -1096,6 +1147,29 @@ fn info() -> TreeInfo {
 	}
 }
 
+/// What `refresh` needs of an entry, read in one lookup.
+#[derive(Clone, Copy)]
+struct Refresh {
+	/// Its geometry changed: refresh its bounds and its subtree's.
+	own:         bool,
+	/// A descendant is stale or moved: descend.
+	below:       bool,
+	/// Its children were walked (exposed with content, or ignored).
+	walked:      bool,
+	/// Its frame when built or refreshed (`None` without a box).
+	frame:       Option<Frame>,
+	/// It may be a space root ([`spaced`], exposed or an empty generic).
+	spaced:      bool,
+	/// Its content space → its space matrix while it is a space root.
+	space:       Option<Mat4>,
+	/// Its output is exposed.
+	exposed:     bool,
+	/// It has a painted window to remap.
+	has_painted: bool,
+	/// It has runs of its own.
+	has_runs:    bool,
+}
+
 /// One update's walk.
 struct Walk<'a> {
 	/// The document.
@@ -1110,12 +1184,17 @@ struct Walk<'a> {
 	focused: Option<NodeId>,
 }
 
-impl Walk<'_> {
+impl<'a> Walk<'a> {
 	/// Visits `id` and its subtree in context `ctx` (`moved`: an ancestor's
 	/// frame moved; `force`: rebuild everything), pushing what it
 	/// contributes to the current sibling list.
 	fn visit(&mut self, id: NodeId, ctx: Ctx, moved: bool, force: bool) {
 		let n = self.doc.node(id);
+		self.visit_node(id, n, ctx, moved, force);
+	}
+
+	/// Visits node `id` (`n`) and its subtree in context `ctx`.
+	fn visit_node(&mut self, id: NodeId, n: &'a DomNode, ctx: Ctx, moved: bool, force: bool) {
 		if n.pseudo.is_some() {
 			return;
 		}
@@ -1125,7 +1204,18 @@ impl Walk<'_> {
 		if force || e.stale || e.ctx != ctx || e.parent != n.parent {
 			self.build(id, ctx, moved, force);
 		} else if moved || e.moved || e.below {
-			self.refresh(id, ctx, moved);
+			let info = Refresh {
+				own:         e.moved,
+				below:       e.below,
+				walked:      e.walked,
+				frame:       e.frame,
+				spaced:      e.spaced,
+				space:       e.space.as_deref().copied(),
+				exposed:     matches!(e.out, Out::Exposed(_)),
+				has_painted: e.painted.is_some(),
+				has_runs:    !e.runs.is_empty(),
+			};
+			self.refresh(id, n, ctx, moved, info);
 		} else {
 			e.out.contribute(id, &mut self.cache.scratch.kids);
 		}
@@ -1165,7 +1255,7 @@ impl Walk<'_> {
 			{
 				self.build(child, ctx, moved.inline, force);
 			} else {
-				self.visit(child, ctx, moved.child(c), force);
+				self.visit_node(child, c, ctx, moved.child(c), force);
 			}
 		}
 	}
@@ -1199,8 +1289,12 @@ impl Walk<'_> {
 					if old != new {
 						self.sink.nodes.push((ak, new.clone()));
 					}
-					for (run, node) in &runs {
-						let held = e.runs.iter().find(|(id, _)| id == run);
+					for (i, (run, node)) in runs.iter().enumerate() {
+						let held = e
+							.runs
+							.get(i)
+							.filter(|(id, _)| id == run)
+							.or_else(|| e.runs.iter().find(|(id, _)| id == run));
 						if held.is_none_or(|(_, held)| held != node) {
 							self.sink.nodes.push((*run, node.clone()));
 						}
@@ -1229,22 +1323,23 @@ impl Walk<'_> {
 
 	/// Revisits valid entry `id` whose frame or subtree changed: refreshes
 	/// its bounds (`moved`: an ancestor's frame moved) and its children.
-	fn refresh(&mut self, id: NodeId, ctx: Ctx, moved: bool) {
+	fn refresh(&mut self, id: NodeId, n: &'a DomNode, ctx: Ctx, moved: bool, info: Refresh) {
 		#[cfg(test)]
 		self.cache.scratch.visited.push(id);
 		let doc = self.doc;
-		let n = doc.node(id);
-		let e = &self.cache.entries[&id];
-		let (own, below, walked, old_frame) = (e.moved, e.below, e.walked, e.frame);
-		let (spaced, old_space) = (e.spaced, e.space.as_deref().copied());
-		let exposed = matches!(e.out, Out::Exposed(_));
+		let (own, below, walked, old_frame) = (info.own, info.below, info.walked, info.frame);
+		let (spaced, old_space) = (info.spaced, info.space);
+		let exposed = info.exposed;
 		let any = moved || own;
 		// Editable runs follow their own layout, and scroll roles and actions
 		// follow the scroll range. Both are rebuilt rather than moved.
-		if any && ((e.painted.is_none() && !e.runs.is_empty()) || (own && scrolls(n))) {
+		if any && ((!info.has_painted && info.has_runs) || (own && scrolls(n))) {
 			return self.build(id, ctx, moved, false);
 		}
-		let painted = if any && let Some(painted) = &e.painted {
+		let painted = if any
+			&& info.has_painted
+			&& let Some(painted) = &self.cache.entries[&id].painted
+		{
 			let Some(content) = doc.a11y.content(id).filter(|c| painted.holds(c)) else {
 				return self.build(id, ctx, moved, false);
 			};
@@ -1270,10 +1365,10 @@ impl Walk<'_> {
 			NodeKind::Element(_) => self.bounds(id, n),
 		});
 		let transform = (any && exposed).then(|| space.as_ref().map(ak_affine));
-		let frame = match (any, n.layout.has_box && !n.is_text()) {
-			(true, true) => Some(self.frame(id, n)),
-			(true, false) => None,
-			(false, _) => old_frame,
+		let frame = if any {
+			(n.layout.has_box && !n.is_text()).then(|| self.frame(id, n))
+		} else {
+			old_frame
 		};
 		let inner = match &n.kind {
 			NodeKind::Element(tag) => self.inner(id, *tag, ctx),
@@ -1284,37 +1379,39 @@ impl Walk<'_> {
 			Some(_) => Moved::of(any && frame != old_frame, own, perspective(n)),
 			None => Moved::all(any),
 		};
-		let kids = (walked && (below || children.inline)).then(|| {
-			let start = self.cache.scratch.kids.len();
+		let start = self.cache.scratch.kids.len();
+		let walked_kids = walked && (below || children.inline);
+		if walked_kids {
 			for &child in &n.children {
-				self.visit(child, inner, children.child(doc.node(child)), false);
+				let c = doc.node(child);
+				self.visit_node(child, c, inner, children.child(c), false);
 			}
-			self.cache.scratch.kids.split_off(start)
-		});
+		}
 		let painted = painted.map(|content| (content, self.matrix(id)));
 		let e = self.cache.entries.get_mut(&id).expect("refreshed entry");
+		let kids = &self.cache.scratch.kids[start..];
 		// Exposure follows the children of generic elements.
-		let regroup = kids.as_ref().is_some_and(|kids| match &e.out {
-			Out::Nothing => !kids.is_empty(),
-			Out::Exposed(node) => {
-				kids.is_empty() && node.role() == Role::GenericContainer && node.label().is_none()
-			},
-			Out::Ignored(_) => false,
-		});
+		let regroup = walked_kids
+			&& match &e.out {
+				Out::Nothing => !kids.is_empty(),
+				Out::Exposed(node) => {
+					kids.is_empty() && node.role() == Role::GenericContainer && node.label().is_none()
+				},
+				Out::Ignored(_) => false,
+			};
 		if regroup {
+			self.cache.scratch.kids.truncate(start);
 			return self.build(id, ctx, moved, false);
 		}
 		let ak = node_id(id);
 		let mut changed = false;
 		match &mut e.out {
 			Out::Exposed(node) => {
-				if let Some(kids) = kids
-					&& node.children() != kids.as_slice()
-				{
+				if walked_kids && node.children() != kids {
 					if e.live {
-						self.sink.diff(ak, node.children(), &kids);
+						self.sink.diff(ak, node.children(), kids);
 					}
-					node.set_children(kids);
+					node.set_children(kids.to_vec());
 					changed = true;
 				}
 				if let Some(bounds) = bounds.map(|b| b.map(ak_rect))
@@ -1340,12 +1437,14 @@ impl Walk<'_> {
 				}
 			},
 			Out::Ignored(ids) => {
-				if let Some(kids) = kids {
-					*ids = kids;
+				if walked_kids && ids.as_slice() != kids {
+					ids.clear();
+					ids.extend_from_slice(kids);
 				}
 			},
 			Out::Nothing => {},
 		}
+		self.cache.scratch.kids.truncate(start);
 		if let Some((content, matrix)) = painted
 			&& let Some(painted) = &mut e.painted
 			&& painted.place(doc, id, content, matrix)
@@ -1357,8 +1456,10 @@ impl Walk<'_> {
 				}
 			});
 		}
-		e.frame = frame;
-		e.set_space(space);
+		if any {
+			e.frame = frame;
+			e.set_space(space);
+		}
 		e.moved = false;
 		e.below = false;
 		e.out.contribute(id, &mut self.cache.scratch.kids);
@@ -2096,6 +2197,9 @@ impl Walk<'_> {
 	/// space root, `None` for the viewport. Its bounds are in that root's
 	/// content space.
 	fn space(&mut self, id: NodeId) -> Option<NodeId> {
+		if self.cache.scratch.roots.is_empty() {
+			return None;
+		}
 		if let Some(space) = self.cache.scratch.spaces.get(&id) {
 			return *space;
 		}

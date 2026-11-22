@@ -37,16 +37,53 @@ impl Refs {
 			let Some(n) = doc.nodes.get(node) else {
 				continue;
 			};
+			if n.attrs.is_empty() {
+				continue;
+			}
 			let id = id_of(n, names);
 			let label_for = label_for(n, names);
 			if (id.is_none() && label_for.is_none()) || !doc.is_attached(node) {
 				continue;
 			}
 			if let Some(id) = id {
-				ids.entry(id.into()).or_insert(node);
+				if !ids.contains_key(id) {
+					ids.insert(id.into(), node);
+				}
 			}
 			if let Some(target) = label_for {
-				labels.entry(target.into()).or_insert(node);
+				if !labels.contains_key(target) {
+					labels.insert(target.into(), node);
+				}
+			}
+		}
+		Self { ids, labels }
+	}
+
+	/// Collects the references of the attached elements among `holders` in
+	/// the given `order`.
+	pub(super) fn collect_held(
+		doc: &Document,
+		holders: &HashMap<NodeId, (Option<Box<str>>, Option<Box<str>>)>,
+		order: &[NodeId],
+	) -> Self {
+		let mut ids = HashMap::default();
+		let mut labels = HashMap::default();
+		for &node in order {
+			if !doc.is_attached(node) {
+				continue;
+			}
+			let Some((id, target)) = holders.get(&node) else {
+				continue;
+			};
+			if let Some(id) = id {
+				if !ids.contains_key(id.as_ref()) {
+					ids.insert(id.clone(), node);
+				}
+			}
+			if let Some(target) = target {
+				if !labels.contains_key(target.as_ref()) {
+					labels.insert(target.clone(), node);
+				}
 			}
 		}
 		Self { ids, labels }
@@ -70,6 +107,32 @@ pub(super) fn label_for<'a>(n: &'a Node, names: &Names) -> Option<&'a str> {
 /// (`aria-labelledby`, `aria-describedby`).
 pub(super) fn refers(n: &Node, names: &Names) -> bool {
 	n.attr(names.aria_labelledby).is_some() || n.attr(names.aria_describedby).is_some()
+}
+
+/// Scans `n`'s attributes once for an `id`, a `<label for>` target, and
+/// whether it refers to other elements (`aria-labelledby`,
+/// `aria-describedby`).
+pub(super) fn scan_node_refs<'a>(
+	n: &'a Node,
+	names: &Names,
+) -> (Option<&'a str>, Option<&'a str>, bool) {
+	let mut id = None;
+	let mut label_for = None;
+	let mut refers = false;
+	let is_label = n.tag() == Some(Tag::Label);
+	for (attr, value) in &n.attrs {
+		if *value == AttrValue::Bool(false) {
+			continue;
+		}
+		if *attr == names.id {
+			id = str_value(value);
+		} else if is_label && *attr == names.for_ {
+			label_for = str_value(value);
+		} else if *attr == names.aria_labelledby || *attr == names.aria_describedby {
+			refers = true;
+		}
+	}
+	(id, label_for, refers)
 }
 
 /// Whether `n`'s `aria-labelledby` or `aria-describedby` lists an id `hit`
