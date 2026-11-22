@@ -614,9 +614,79 @@ pub fn buffer(
 			}
 		},
 		(None, Some(contents)) => write_buffer(core, &buffer, 0, contents)?,
-		(None, None) => write_buffer(core, &buffer, 0, &vec![0; desc.size as usize])?,
+		(None, None) => zero_buffer(core, &buffer, desc.size)?,
 	}
 	Ok(buffer)
+}
+
+/// How an unmapped device-local buffer of `size` bytes is zero-initialized.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ZeroFillPlan {
+	/// Nothing to write (`size == 0`).
+	Empty,
+	/// Full GPU-side `vkCmdFillBuffer(..., 0, vk::WHOLE_SIZE, 0)`.
+	FillWhole,
+	/// Tiny `1..=3` byte stack-backed `write_buffer`.
+	CopySmall(usize),
+	/// GPU-side `vkCmdFillBuffer` for the 4-byte-aligned prefix plus a
+	/// `1..=3` byte staging copy for the unaligned tail.
+	FillAndTail { aligned: u64, tail: u64 },
+}
+
+/// Chooses the zero-allocation GPU zero-fill strategy for `size` bytes.
+const fn zero_fill_plan(size: u64) -> ZeroFillPlan {
+	if size == 0 {
+		ZeroFillPlan::Empty
+	} else if size < 4 {
+		ZeroFillPlan::CopySmall(size as usize)
+	} else if size.is_multiple_of(4) {
+		ZeroFillPlan::FillWhole
+	} else {
+		let aligned = size & !3;
+		ZeroFillPlan::FillAndTail { aligned, tail: size - aligned }
+	}
+}
+
+/// Zero-initializes an unmapped device-local buffer without allocating a CPU
+/// zero buffer.
+fn zero_buffer(core: &Arc<Core>, buffer: &Buffer, size: u64) -> Result<(), Error> {
+	match zero_fill_plan(size) {
+		ZeroFillPlan::Empty => Ok(()),
+		ZeroFillPlan::FillWhole => core.upload(|core, uploads| {
+			let cb = uploads.cb(core)?;
+			// SAFETY: the upload buffer records outside any pass; `size` is a
+			// non-zero multiple of 4 and the buffer was created with
+			// `TRANSFER_DST`.
+			unsafe {
+				buffer_barrier(core, cb, true);
+				core
+					.raw
+					.cmd_fill_buffer(cb, buffer.0.raw, 0, vk::WHOLE_SIZE, 0);
+				buffer_barrier(core, cb, false);
+			}
+			uploads.keep(Keep::Buffer(buffer.clone()));
+			Ok(())
+		}),
+		ZeroFillPlan::CopySmall(len) => write_buffer(core, buffer, 0, &[0u8; 4][..len]),
+		ZeroFillPlan::FillAndTail { aligned, tail } => core.upload(|core, uploads| {
+			let (staging, from) = uploads.stage(core, tail, |into| into.fill(0))?;
+			let cb = uploads.cb(core)?;
+			let region = vk::BufferCopy { src_offset: from, dst_offset: aligned, size: tail };
+			// SAFETY: the upload buffer records outside any pass; `aligned` is a
+			// non-zero multiple of 4, `[0, aligned)` and `[aligned, size)` are
+			// disjoint, and the buffer was created with `TRANSFER_DST`.
+			unsafe {
+				buffer_barrier(core, cb, true);
+				core.raw.cmd_fill_buffer(cb, buffer.0.raw, 0, aligned, 0);
+				core
+					.raw
+					.cmd_copy_buffer(cb, staging, buffer.0.raw, &[region]);
+				buffer_barrier(core, cb, false);
+			}
+			uploads.keep(Keep::Buffer(buffer.clone()));
+			Ok(())
+		}),
+	}
 }
 
 /// The barrier around a transfer write into a buffer: `before` it, earlier
