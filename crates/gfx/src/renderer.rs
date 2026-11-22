@@ -1964,8 +1964,10 @@ impl Renderer {
 	/// them all draws at the refresh and presents once one comes back, the wait
 	/// costing the frame none of its time. A frame drawn before and never
 	/// presented is submitted without its copy and dropped; one the screen
-	/// shows already uploads nothing for its root canvas. False when the
-	/// surface has nothing to draw for or a frame stream could not be written.
+	/// shows already uploads nothing for its root canvas (on macOS, encoding is
+	/// deferred to the courier thread after setup unless `surface` presents
+	/// inside a Core Animation transaction, as [`Self::render_surface`] does).
+	/// False when the surface has nothing to draw
 	pub fn draw(
 		&mut self,
 		gpu: &Gpu,
@@ -1979,16 +1981,8 @@ impl Renderer {
 		let Some(placement) = Placement::of(surface) else {
 			return false;
 		};
-		self.draw_frame(
-			gpu,
-			placement,
-			scene,
-			glyphs,
-			scale,
-			clear,
-			Compose::Present,
-			Encoding::Here,
-		);
+		let encoding = self.frame_encoding(surface);
+		self.draw_frame(gpu, placement, scene, glyphs, scale, clear, Compose::Present, encoding);
 		self.drawn.is_some()
 	}
 
@@ -2019,14 +2013,7 @@ impl Renderer {
 		} else {
 			placement.immediate(gpu, self.samples(), clear)
 		};
-		#[cfg(any(target_os = "macos", target_os = "ios"))]
-		let encoding = if cfg!(target_os = "macos") && self.shows_ahead(surface) {
-			Encoding::Ahead
-		} else {
-			Encoding::Here
-		};
-		#[cfg(not(any(target_os = "macos", target_os = "ios")))]
-		let encoding = Encoding::Here;
+		let encoding = self.frame_encoding(surface);
 		self.draw_frame(gpu, placement, scene, glyphs, scale, clear, compose, encoding);
 		self.present(gpu, surface)
 	}
@@ -2209,6 +2196,23 @@ impl Renderer {
 	)]
 	fn shows_ahead(&self, surface: &Surface) -> bool {
 		SHOW_AHEAD && self.fragments.past_setup() && !surface.presents_with_transaction()
+	}
+
+	/// How a window frame's serial passes encode for `surface`.
+	#[cfg(any(target_os = "macos", target_os = "ios"))]
+	fn frame_encoding(&self, surface: &Surface) -> Encoding {
+		if cfg!(target_os = "macos") && self.shows_ahead(surface) {
+			Encoding::Ahead
+		} else {
+			Encoding::Here
+		}
+	}
+
+	/// How a window frame's serial passes encode for `surface`.
+	#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+	#[expect(clippy::unused_self, reason = "macOS reads setup and layer transaction state")]
+	const fn frame_encoding(&self, _surface: &Surface) -> Encoding {
+		Encoding::Here
 	}
 
 	/// Returns once the window frame the courier is showing

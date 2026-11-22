@@ -1,4 +1,4 @@
-//! A deferred Metal frame can upload, draw and present in one command buffer.
+//! Deferred Metal drawing fuses uploads with the drawing command buffer.
 #![cfg(target_os = "macos")]
 
 use std::ptr::NonNull;
@@ -28,24 +28,18 @@ impl GlyphSource for Blocks {
 	}
 }
 
-/// Renders and presents a moving square and, optionally, a new glyph.
-fn present(
-	gpu: &Gpu,
-	renderer: &mut Renderer,
-	surface: &mut Surface,
-	x: f32,
-	glyph: Option<GlyphKey>,
-) -> Presented {
+/// A moving square and, optionally, a new glyph.
+fn scene(x: f32, glyph: Option<GlyphKey>) -> Scene {
 	let mut scene = Scene::new();
 	scene.fill(Rect::new(x, 4.0, 16.0, 16.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 	if let Some(key) = glyph {
 		scene.glyphs(&[GlyphInstance { key, x, y: 28.0 }], &Paint::Solid(Rgba::WHITE));
 	}
-	renderer.render_surface(gpu, surface, &scene, &mut Blocks, 1.0, Rgba::BLACK)
+	scene
 }
 
 #[test]
-fn presented_frames_commit_one_command_buffer_each() {
+fn frames_fuse_glyph_uploads_into_their_drawing_submission() {
 	let gpu = Gpu::new().expect("GPU device");
 	if gpu.info.backend != "Metal" {
 		return;
@@ -60,22 +54,42 @@ fn presented_frames_commit_one_command_buffer_each() {
 	// The first frame sets up on this thread; the frames after it go to the
 	// renderer's courier, as a window's do.
 	for x in [0.0, 4.0] {
-		assert_eq!(present(&gpu, &mut renderer, &mut surface, x, None), Presented::Shown);
+		assert_eq!(
+			renderer.render_surface(
+				&gpu,
+				&mut surface,
+				&scene(x, None),
+				&mut Blocks,
+				1.0,
+				Rgba::BLACK
+			),
+			Presented::Shown
+		);
 	}
 	// The second one's command buffer is committed beside this thread.
 	surface.settle();
-	for upload in [false, true] {
-		let before = committed_command_buffers();
-		for i in 0..FRAMES {
-			let x = 8.0 + 4.0 * i as f32;
-			let glyph = upload.then_some(GlyphKey(i + 1));
-			assert_eq!(present(&gpu, &mut renderer, &mut surface, x, glyph), Presented::Shown);
+	for held in [false, true] {
+		for upload in [false, true] {
+			let before = committed_command_buffers();
+			for i in 0..FRAMES {
+				let x = 8.0 + 4.0 * i as f32;
+				let glyph = upload.then_some(GlyphKey(i + 1 + u64::from(held) * FRAMES));
+				let scene = scene(x, glyph);
+				let shown = if held {
+					assert!(renderer.draw(&gpu, &surface, &scene, &mut Blocks, 1.0, Rgba::BLACK));
+					renderer.submit_drawn(&gpu);
+					renderer.present(&gpu, &mut surface)
+				} else {
+					renderer.render_surface(&gpu, &mut surface, &scene, &mut Blocks, 1.0, Rgba::BLACK)
+				};
+				assert_eq!(shown, Presented::Shown);
+			}
+			surface.settle();
+			assert_eq!(
+				committed_command_buffers() - before,
+				FRAMES * (1 + u64::from(held)),
+				"no separate upload buffer (held={held}, uploads={upload})",
+			);
 		}
-		surface.settle();
-		assert_eq!(
-			committed_command_buffers() - before,
-			FRAMES,
-			"one command buffer per presented frame, including glyph uploads: {upload}"
-		);
 	}
 }
