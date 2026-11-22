@@ -999,34 +999,38 @@ fn reaches_children(doc: &Document, set: &Longhands) -> bool {
 #[derive(Debug, Default)]
 struct Walk {
 	/// Counting bloom filter of the ancestors of the element being visited.
-	bloom:    Bloom,
+	bloom:                Bloom,
 	/// Subjects of the descendant invalidation sets of the visited element's
 	/// ancestors whose tested features changed: a descendant matching one
 	/// re-matches.
-	subjects: Vec<(Subject, NodeId)>,
+	subjects:             Vec<(Subject, NodeId)>,
 	/// The hidden boundary requested by an explicit style read.
-	resolve:  Option<NodeId>,
+	resolve:              Option<NodeId>,
 	/// An element stopped being `display: none`.
-	revealed: bool,
+	revealed:             bool,
 	/// Styled elements that became `display: none`.
-	hid:      Vec<NodeId>,
+	hid:                  Vec<NodeId>,
 	/// The elements whose children the walk is in, outermost first: the
 	/// walk's own stack ([`visit`]), kept for its allocation.
-	frames:   Vec<Frame>,
-	/// The latest cascade results, for elements whose cascade inputs equal
-	/// theirs ([`Walk::shared_style`]); kept across walks, so an element
-	/// added later (a streamed row and its tokens) takes the style an
-	/// identical earlier one computed.
-	shared:   Vec<Shared>,
-	/// The entry of `shared` the next result replaces once it is full.
-	oldest:   usize,
+	frames:               Vec<Frame>,
+	/// Fixed 16×4 set-associative MRU/LRU cache of cascade results, allocated
+	/// lazily on first insert.
+	shared:               Vec<Option<Shared>>,
+	/// Viewport size the kept results were computed under.
+	shared_viewport:      gfx::Size,
+	/// Property/function registration count the kept results were computed
+	/// under.
+	shared_registrations: usize,
 	/// Reused buffer of [`sheet::match_rules`].
-	matched:  Vec<Matched>,
+	matched:              Vec<Matched>,
 }
 
-/// How many cascade results a walk keeps for sharing: enough for the
-/// distinct token kinds of a code line or the row kinds of a list.
-const SHARED: usize = 8;
+/// Number of hash buckets in [`Walk::shared`].
+const SHARED_BUCKETS: usize = 16;
+/// Ways per bucket in [`Walk::shared`].
+const SHARED_WAYS: usize = 4;
+/// Total entries in [`Walk::shared`].
+const SHARED_SLOTS: usize = SHARED_BUCKETS * SHARED_WAYS;
 
 /// A cascade result kept for elements with the same inputs ([`Walk::shared`]).
 #[derive(Debug)]
@@ -1044,8 +1048,10 @@ struct Shared {
 	blockify:    bool,
 	/// It was its first style: the cascade had no previous custom properties.
 	first:       bool,
-	/// The viewport it was computed in (`vw` / `vh`).
-	viewport:    gfx::Size,
+	/// Hash of `(element_rules, blockify)` for bucket lookup.
+	hash:        u64,
+	/// Whether any matched element rule declares a custom property.
+	has_custom:  bool,
 }
 
 impl Shared {
@@ -1065,6 +1071,32 @@ impl Shared {
 	}
 }
 
+/// Hashes the element rules of `matched` together with `blockify`.
+fn hash_shared(matched: &[Matched], blockify: bool) -> u64 {
+	let mut hasher = stencil_hash::hasher();
+	blockify.hash(&mut hasher);
+	for m in matched {
+		if m.pseudo.is_none() {
+			Rc::as_ptr(&m.rule).addr().hash(&mut hasher);
+			m.specificity.hash(&mut hasher);
+		}
+	}
+	hasher.finish()
+}
+
+/// Whether `kept` (element rules only) equals the element rules of `all`.
+fn element_rules_eq(kept: &[Matched], all: &[Matched]) -> bool {
+	let mut iter = all.iter().filter(|m| m.pseudo.is_none());
+	for a in kept {
+		let Some(b) = iter.next() else {
+			return false;
+		};
+		if !(Rc::ptr_eq(&a.rule, &b.rule) && a.specificity == b.specificity) {
+			return false;
+		}
+	}
+	iter.next().is_none()
+}
 impl Walk {
 	/// A base style a cascade gave an earlier element that equals what the
 	/// cascade would compute for element `node` (no inline style,
@@ -1086,56 +1118,72 @@ impl Walk {
 	/// was a first style too or the map is the parent's (the one both
 	/// cascades return then).
 	fn shared_style(
-		&self,
+		&mut self,
 		doc: &Document,
 		node: NodeId,
 		parent: &Rc<ComputedStyle>,
 		blockify: bool,
 	) -> Option<Rc<ComputedStyle>> {
+		if self.shared.is_empty() {
+			return None;
+		}
 		let n = &doc.nodes[node];
+		let matched = &n.style.cache.matched;
+		let hash = hash_shared(matched, blockify);
+		let base = (hash as usize & (SHARED_BUCKETS - 1)) * SHARED_WAYS;
 		let styled = n.style.cache.styled;
-		self
-			.shared
-			.iter()
-			.find(|s| {
-				let vars = || {
-					if styled {
-						Rc::ptr_eq(&n.style.base.vars, &s.style.vars)
-					} else {
-						s.first || Rc::ptr_eq(&s.style.vars, &parent.vars)
-					}
-				};
-				s.blockify == blockify
-					&& s.viewport == doc.viewport
-					&& vars()
-					&& s.matched == n.style.cache.matched
-					&& s.reads_like(parent)
-			})
-			.map(|s| Rc::clone(&s.style))
+		for way in 0..SHARED_WAYS {
+			let Some(s) = &self.shared[base + way] else {
+				break;
+			};
+			if s.hash != hash || s.blockify != blockify {
+				continue;
+			}
+			let vars_ok = if !s.has_custom {
+				Rc::ptr_eq(&s.style.vars, &parent.vars)
+			} else if styled {
+				Rc::ptr_eq(&n.style.base.vars, &s.style.vars)
+			} else {
+				s.first || Rc::ptr_eq(&s.style.vars, &parent.vars)
+			};
+			if vars_ok && element_rules_eq(&s.matched, matched) && s.reads_like(parent) {
+				let style = Rc::clone(&s.style);
+				if way > 0 {
+					self.shared[base..=base + way].rotate_right(1);
+				}
+				return Some(style);
+			}
+		}
+		None
 	}
 
 	/// Keeps cascade result `kept` of an element with `matched` rules for
-	/// later elements, replacing the oldest when full (reusing its rule
-	/// list's allocation). `kept` comes without the rules, which are copied
-	/// from `matched`.
+	/// later elements, replacing the least-recently-used entry in its bucket
+	/// (reusing its rule list's allocation). `kept` comes without the rules,
+	/// which are copied from `matched` (element rules only).
 	fn keep_shared(&mut self, matched: &[Matched], mut kept: Shared) {
-		if self.shared.len() < SHARED {
-			kept.matched = matched.to_vec();
-			self.shared.push(kept);
-			return;
+		if self.shared.is_empty() {
+			self.shared.resize_with(SHARED_SLOTS, || None);
 		}
-		let entry = &mut self.shared[self.oldest];
-		kept.matched = std::mem::take(&mut entry.matched);
-		kept.matched.clear();
-		kept.matched.extend_from_slice(matched);
-		*entry = kept;
-		self.oldest = (self.oldest + 1) % SHARED;
+		kept.hash = hash_shared(matched, kept.blockify);
+		kept.has_custom = matched
+			.iter()
+			.any(|m| m.pseudo.is_none() && m.rule.has_custom());
+		let base = (kept.hash as usize & (SHARED_BUCKETS - 1)) * SHARED_WAYS;
+		let mut recycled = self.shared[base + SHARED_WAYS - 1]
+			.take()
+			.map(|s| s.matched)
+			.unwrap_or_default();
+		recycled.clear();
+		recycled.extend(matched.iter().filter(|m| m.pseudo.is_none()).cloned());
+		kept.matched = recycled;
+		self.shared[base..base + SHARED_WAYS].rotate_right(1);
+		self.shared[base] = Some(kept);
 	}
 
 	/// Drops the kept cascade results (their rules were replaced).
 	fn forget_shared(&mut self) {
 		self.shared.clear();
-		self.oldest = 0;
 	}
 }
 
@@ -1185,16 +1233,24 @@ fn restyle_for(doc: &mut Document, resolve: Option<NodeId>) {
 	// Longhands registered since the last restyle: styles computed from now
 	// on start from groups that hold them ([`groups`]).
 	let initial = initial_style();
-	if !Rc::ptr_eq(&initial, &doc.styles.initial) {
+	let initial_changed = !Rc::ptr_eq(&initial, &doc.styles.initial);
+	if initial_changed {
 		doc.styles.initial = initial;
 		doc.extensions.refresh_undeclared();
 	}
 	doc.styles.dirty = false;
 	let full = std::mem::take(&mut doc.styles.full);
 	let mut walk = std::mem::take(&mut doc.styles.walk);
-	if full {
-		// New sheets: the kept results' rules are gone; let them go.
+	let registrations = css::registrations();
+	if full
+		|| initial_changed
+		|| walk.shared_viewport != doc.viewport
+		|| walk.shared_registrations != registrations
+	{
+		// New sheets, viewport resize, or registrations: drop stale entries.
 		walk.forget_shared();
+		walk.shared_viewport = doc.viewport;
+		walk.shared_registrations = registrations;
 	}
 	walk.bloom.ensure(doc.styles.deps.bloom_values);
 	walk.subjects.clear();
@@ -2109,12 +2165,16 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	// re-match every sibling and its whole subtree.
 	let (resibling, resibling_below) = if pass.placement.any() && n.pseudo.is_none() {
 		// `+` selectors see only the previous sibling: whether it changed.
-		let prev = pass.prev.map_or_default(|p| {
-			let mut hasher = stencil_hash::hasher();
-			hash_sibling(doc, p, &mut hasher);
-			hasher.finish() | 1
-		});
-		let adjacent = std::mem::replace(&mut doc.nodes[node].style.cache.prev, prev) != prev;
+		let adjacent = if doc.styles.deps.has_adjacent() || doc.nodes[node].style.cache.prev != 0 {
+			let prev = pass.prev.map_or_default(|p| {
+				let mut hasher = stencil_hash::hasher();
+				hash_sibling(doc, p, &mut hasher);
+				hasher.finish() | 1
+			});
+			std::mem::replace(&mut doc.nodes[node].style.cache.prev, prev) != prev
+		} else {
+			false
+		};
 		doc.styles
 			.deps
 			.sibling_change(doc, node, pass.placement, adjacent, &walk.bloom)
@@ -2353,6 +2413,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 				blockify,
 				svg_content: n.tag().is_some_and(Tag::is_svg_content),
 				old_vars: styled.then_some(&n.style.base.vars),
+				old_values: styled.then_some(&n.style.base.values),
 				reads_reset: Cell::new(false),
 			};
 			let own = cascade(&input);
@@ -2399,7 +2460,8 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 				style: Rc::clone(&n.style.base),
 				blockify,
 				first: !styled,
-				viewport: doc.viewport,
+				hash: 0,
+				has_custom: false,
 			};
 			walk.keep_shared(&n.style.cache.matched, kept);
 		}
@@ -3529,6 +3591,7 @@ fn revar(doc: &Document, node: NodeId, parent: VarMask) -> Revar {
 			blockify:    false,
 			svg_content: n.tag().is_some_and(Tag::is_svg_content),
 			old_vars:    Some(&base.vars),
+			old_values:  None,
 			reads_reset: Cell::new(false),
 		};
 		cascade::custom_vars(&input)
@@ -3590,29 +3653,37 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 	let host = Rc::clone(&n.style.computed);
 	let matched = n.style.cache.matched.as_slice();
 	let styles = &doc.styles;
-	let run = |kind: PseudoElement, parent: &ComputedStyle, blockify: bool| {
-		cascade(&CascadeInput {
-			matched,
-			pseudo: Some(kind),
-			inline: None,
-			hints: &[],
-			parent: Some(parent),
-			initial: &styles.initial,
-			viewport: doc.viewport,
-			blockify,
-			svg_content: false,
-			old_vars: None,
-			reads_reset: Cell::new(false),
-		})
-	};
+	let run =
+		|kind: PseudoElement, parent: &ComputedStyle, blockify: bool, old_values: Option<&Values>| {
+			cascade(&CascadeInput {
+				matched,
+				pseudo: Some(kind),
+				inline: None,
+				hints: &[],
+				parent: Some(parent),
+				initial: &styles.initial,
+				viewport: doc.viewport,
+				blockify,
+				svg_content: false,
+				old_vars: None,
+				old_values,
+				reads_reset: Cell::new(false),
+			})
+		};
 	let rendered = !host.is(Property::Display, Keyword::None);
 	let replaced = n
 		.tag()
 		.is_some_and(|t| t.is_text_field() || matches!(t, Tag::Img | Tag::Svg) || t.is_svg_content());
 	let host_flex = is_flex_or_grid(&host);
 	let content_box = |kind: PseudoElement| {
+		let old_values = match kind {
+			PseudoElement::Before => n.style.before.as_deref(),
+			PseudoElement::After => n.style.after.as_deref(),
+			_ => None,
+		}
+		.map(|s| &s.values);
 		(rendered && !replaced && rules_for(matched, kind).any(|m| m.rule.has_content()))
-			.then(|| run(kind, &host, host_flex))
+			.then(|| run(kind, &host, host_flex, old_values))
 			.filter(generates_box)
 	};
 	let before = content_box(PseudoElement::Before);
@@ -3620,13 +3691,20 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 	let marker = (rendered
 		&& host.is(Property::Display, Keyword::ListItem)
 		&& !host.is(Property::ListStyleType, Keyword::None))
-	.then(|| run(PseudoElement::Marker, &host, false));
+	.then(|| run(PseudoElement::Marker, &host, false, n.style.marker.as_deref().map(|s| &s.values)));
 	let field = n.tag().is_some_and(Tag::is_text_field);
 	let placeholder = (field
 		&& rules_for(matched, PseudoElement::Placeholder)
 			.next()
 			.is_some())
-	.then(|| run(PseudoElement::Placeholder, &host, false));
+	.then(|| {
+		run(
+			PseudoElement::Placeholder,
+			&host,
+			false,
+			n.style.placeholder.as_deref().map(|s| &s.values),
+		)
+	});
 	// Highlight pseudo-elements paint only in text fields: their spelling
 	// marks and atoms. Each keeps the host's text color, mark color or
 	// background unless its rules set one.
@@ -3641,7 +3719,8 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 			.is_some())
 	.then(|| {
 		let kind = PseudoElement::SpellingError;
-		let mut style = run(kind, &host, false);
+		let old = n.style.spelling_error.as_deref().map(|s| &s.values);
+		let mut style = run(kind, &host, false, old);
 		if !declares(kind, &[Property::TextDecorationColor, Property::TextDecoration]) {
 			let red = Value::Color(crate::input::spelling::MARK_COLOR);
 			style.set(Property::TextDecorationColor, red);
@@ -3654,7 +3733,13 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 			if let Some(kind @ PseudoElement::Highlight(name)) = m.pseudo
 				&& !highlights.iter().any(|(h, _)| *h == name)
 			{
-				let mut style = run(kind, &host, false);
+				let old = n
+					.style
+					.highlights
+					.iter()
+					.find(|(h, _)| *h == name)
+					.map(|(_, s)| &s.values);
+				let mut style = run(kind, &host, false, old);
 				if !declares(kind, &[Property::Color]) {
 					style.set(Property::Color, Value::Keyword(Keyword::CurrentColor));
 				}
@@ -3687,7 +3772,7 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 		cached.or_else(|| {
 			let mut parent = (*styles.initial).clone();
 			parent.vars = Rc::clone(&host.vars);
-			let mut style = run(PseudoElement::Selection, &parent, false);
+			let mut style = run(PseudoElement::Selection, &parent, false, None);
 			let sets_color = selection_rules
 				.iter()
 				.flat_map(|m| m.rule.declarations().iter())
