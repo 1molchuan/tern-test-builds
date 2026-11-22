@@ -533,8 +533,9 @@ pub fn open_window(mtm: MainThreadMarker, options: &WindowOptions, app: Box<dyn 
 	// window on close.
 	unsafe { window.setReleasedWhenClosed(false) };
 	// Apps restore their own sessions; avoid AppKit encoding state on every
-	// frame change.
+	// frame change and snapshotting the window's restoration state.
 	window.setRestorable(false);
+	window.disableSnapshotRestoration();
 	window.setTitle(&NSString::from_str(&options.title));
 	if !system {
 		window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
