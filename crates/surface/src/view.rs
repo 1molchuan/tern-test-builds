@@ -1703,28 +1703,28 @@ struct Filling {
 struct Blocks {
 	/// `main`'s `version` (its child list) `keys` and `sigs` follow;
 	/// `u64::MAX`: take them again.
-	version:  u64,
+	version:   u64,
 	/// `main`'s `subtree` stamp they were brought up to: only blocks
 	/// stamped later changed since.
-	subtree:  u64,
+	subtree:   u64,
 	/// Each block's item key by id: never reused for another block.
-	keys:     HashMap<Arc<str>, u64>,
+	keys:      HashMap<Arc<str>, u64>,
 	/// The last key handed out.
-	next_key: u64,
+	next_key:  u64,
 	/// The blocks' content as their estimates count it.
-	wraps:    Wraps,
+	wraps:     Wraps,
 	/// Each block's [`decor_sig`], in `main`'s order.
-	sigs:     Vec<u64>,
+	sigs:      Vec<u64>,
 	/// Whether each block is a prompt ([`is_prompt`]), in `main`'s order:
 	/// [`View::marks`] reads these instead of every block's props.
-	prompts:  Vec<bool>,
+	prompts:   Vec<bool>,
 	/// The blocks' elements mounted in `main` — the window and the engine's
 	/// held blocks — in child order.
-	order:    Vec<NodeId>,
+	order:     Vec<NodeId>,
 	/// Scratch for the next child order, reused across sync and fit.
-	next:     Vec<NodeId>,
+	next:      Vec<NodeId>,
 	/// The blocks ever mounted: one mounted again scrolled back into view.
-	listed:   HashSet<Arc<str>>,
+	listed:    HashSet<Arc<str>>,
 	/// Scratch block indices mounted in `main`, reused across sync and fit.
 	mounted:   Vec<usize>,
 	/// Scratch `(index, el)` pairs for held blocks outside `main`'s window.
@@ -1737,18 +1737,18 @@ impl Blocks {
 	/// Nothing taken yet.
 	fn new() -> Self {
 		Self {
-			version:  u64::MAX,
-			subtree:  0,
-			keys:     HashMap::default(),
-			next_key: 0,
-			wraps:    Wraps::default(),
-			sigs:     Vec::new(),
-			prompts:  Vec::new(),
-			order:    Vec::new(),
-			next:     Vec::new(),
-			listed:   HashSet::default(),
-			mounted:  Vec::new(),
-			held:     Vec::new(),
+			version:   u64::MAX,
+			subtree:   0,
+			keys:      HashMap::default(),
+			next_key:  0,
+			wraps:     Wraps::default(),
+			sigs:      Vec::new(),
+			prompts:   Vec::new(),
+			order:     Vec::new(),
+			next:      Vec::new(),
+			listed:    HashSet::default(),
+			mounted:   Vec::new(),
+			held:      Vec::new(),
 			prev_kids: Vec::new(),
 		}
 	}
@@ -7385,7 +7385,7 @@ fn run_fits<A: HasUi>(cx: &mut Cx<'_, A>, mut due: Vec<String>) {
 	// Deepest first (stable, so siblings keep their queue order): a card
 	// measures its body only after the output inside it rewrapped, whatever
 	// order the fitters map yields on a resize.
-	items.sort_by_key(|(depth, _, _)| std::cmp::Reverse(*depth));
+	items.sort_by_key(|(depth, ..)| std::cmp::Reverse(*depth));
 	for level in items.chunk_by(|a, b| a.0 == b.0) {
 		if level.iter().any(|(_, k, _)| has_unfit(*k)) {
 			// Siblings read one layout: restore natural sizes together, measure,

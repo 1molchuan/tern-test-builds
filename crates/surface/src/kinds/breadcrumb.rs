@@ -28,11 +28,7 @@
 //! (`infra-…-eu-west`), cut in [`fit`] from the width the label gets; the
 //! full label is then the crumb's tooltip.
 
-use std::{
-	cell::Cell,
-	ops::Range,
-	rc::Rc,
-};
+use std::{cell::Cell, ops::Range, rc::Rc};
 
 use serde_json::{Value, json};
 use stencil_term::Node;
