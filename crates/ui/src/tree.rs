@@ -1276,18 +1276,26 @@ impl Document {
 	/// (their styles, layout and paint records) is not dropped here but
 	/// handed over in batches of at most [`REAP_NODES`], for the caller to
 	/// drop when it has the time ([`Ui::discard`]).
+	/// Returns early for an id that is no longer live, so touching a removed
+	/// subtree's storage is a no-op.
 	fn free(&mut self, id: NodeId, mut kept: Option<&mut Vec<Vec<Node>>>) {
+		if !self.contains(id) {
+			return;
+		}
 		crate::memo::leaving(self, id);
 		self.retain_item_models(id);
 		if let Some(parent) = self.unlink(id) {
 			crate::extension::unlinked(self, id, parent, false);
 		}
-		let mut stack = vec![id];
+		let mut remaining = kept.as_ref().map_or(0, |_| self.subtree_len(id));
+		let mut stack = SmallVec::<[NodeId; 32]>::new();
+		stack.push(id);
 		while let Some(node) = stack.pop() {
 			let Some(n) = self.nodes.get_mut(node) else {
 				continue;
 			};
-			stack.append(&mut n.children);
+			stack.extend_from_slice(&n.children);
+			n.children.clear();
 			let tracked = n.tracked;
 			self.layout.freed(&n.layout);
 			anim::freed(&mut self.anim, node, &n.anim);
@@ -1297,25 +1305,53 @@ impl Document {
 				crate::extension::removed(self, node, tracked);
 			}
 			self.paint.forget(node);
-			self.painter_timelines.remove(&node);
+			if !self.painter_timelines.is_empty() {
+				self.painter_timelines.remove(&node);
+			}
 			self.input.cancel_wheel(node);
-			self.unplaced.remove(&node);
-			self.item_measurements.remove(&node);
-			self.anchors.remove(&node);
+			if !self.unplaced.is_empty() {
+				self.unplaced.remove(&node);
+			}
+			if !self.item_measurements.is_empty() {
+				self.item_measurements.remove(&node);
+			}
+			if !self.anchors.is_empty() {
+				self.anchors.remove(&node);
+			}
 			self.a11y.freed(node);
 			self.states.freed(node);
 			if let Some(freed) = self.nodes.take(node)
 				&& let Some(kept) = &mut kept
 			{
+				let need = remaining.clamp(1, REAP_NODES);
 				if kept.last().is_none_or(|batch| batch.len() >= REAP_NODES) {
-					kept.push(Vec::new());
+					kept.push(Vec::with_capacity(need));
+				} else if let Some(batch) = kept.last_mut() {
+					let room = REAP_NODES - batch.len();
+					batch.reserve_exact(need.min(room));
 				}
 				if let Some(batch) = kept.last_mut() {
 					batch.push(freed);
 				}
+				remaining = remaining.saturating_sub(1);
 			}
 		}
 		self.prune_native_views();
+	}
+
+	/// Counts the live nodes in `id`'s subtree, `id` included.
+	fn subtree_len(&self, id: NodeId) -> usize {
+		let mut count = 0;
+		let mut stack = SmallVec::<[NodeId; 32]>::new();
+		stack.push(id);
+		while let Some(node) = stack.pop() {
+			let Some(n) = self.nodes.get(node) else {
+				continue;
+			};
+			count += 1;
+			stack.extend_from_slice(&n.children);
+		}
+		count
 	}
 
 	/// Moves nested measurement models out before unlinking their owners.
