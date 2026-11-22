@@ -25,7 +25,7 @@ use parking_lot::{Condvar, Mutex};
 use super::{
 	Metal, Obj,
 	archive::Archive,
-	commands::Commands,
+	commands::{Commands, RecordingPool},
 	done::{self, Done},
 	pipeline::{self, Layout, Pipeline, Shader},
 	resources::{self, Bindings, Buffer, Sampler, Texture},
@@ -103,6 +103,11 @@ pub(super) struct Shared {
 	/// Where pipelines are looked up before they compile and kept for the
 	/// next launch, when the app named a folder ([`Archive`]).
 	pub(super) archive:      Option<Arc<Archive>>,
+	/// Window recordings' storage between frames.
+	pub(super) recordings:   RecordingPool,
+	/// The largest readback staging buffer of at most [`READBACK_KEEP`]
+	/// bytes, idle: the next readback that fits copies into it.
+	readback:                Mutex<Option<Staging>>,
 }
 
 /// The command buffers in flight, which [`Device::wait`] waits out.
@@ -245,6 +250,8 @@ impl Device {
 				timestamps,
 				tick_ns,
 				archive,
+				recordings: RecordingPool::default(),
+				readback: Mutex::new(None),
 			};
 			Ok(Self { shared: Arc::new(shared) })
 		})

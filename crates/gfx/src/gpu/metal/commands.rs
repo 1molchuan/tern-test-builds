@@ -9,6 +9,7 @@ use objc2_metal::{
 	MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLSamplerState, MTLScissorRect, MTLSize,
 	MTLStoreAction, MTLViewport, MTLWinding,
 };
+use parking_lot::Mutex;
 use smallvec::SmallVec;
 
 use super::{
@@ -104,11 +105,63 @@ struct RecordedCopy {
 	layers: u32,
 }
 
+/// Most idle recordings a device keeps for the next window frames.
+const IDLE_RECORDINGS: usize = 16;
+/// Most bytes of capacity an idle recording keeps: an unusually large
+/// frame's storage is let go.
+const RECORDING_KEEP: usize = 512 << 10;
+
+/// Window recordings' storage, emptied after encoding and handed to the next
+/// window recorder so a frame's lists grow once, not every frame.
+#[derive(Default)]
+pub(super) struct RecordingPool(Mutex<Vec<Recorded>>);
+
+impl RecordingPool {
+	/// An empty recording, with the capacity of an earlier frame's when one
+	/// is idle.
+	fn take(&self) -> Recorded {
+		self.0.lock().pop().unwrap_or_default()
+	}
+
+	/// Empties `recorded` (letting go of the resources its calls held) and
+	/// keeps its storage unless it is unusually large or enough are idle.
+	fn give(&self, mut recorded: Recorded) {
+		let bytes = recorded.bytes();
+		if bytes == 0 || bytes > RECORDING_KEEP {
+			return;
+		}
+		recorded.clear();
+		let mut idle = self.0.lock();
+		if idle.len() < IDLE_RECORDINGS {
+			idle.push(recorded);
+		}
+	}
+}
+
 impl Recorded {
-	/// Encodes the saved calls with the resources captured when recorded.
-	fn encode(self, commands: &mut Commands) {
+	/// Bytes of capacity its lists hold.
+	const fn bytes(&self) -> usize {
+		self.labels.capacity()
+			+ self.ops.capacity() * size_of::<Op>()
+			+ self.passes.capacity() * size_of::<RecordedPass>()
+			+ self.copies.capacity() * size_of::<RecordedCopy>()
+			+ self.slabs.capacity() * size_of::<usize>()
+	}
+
+	/// Forgets every call, keeping the capacity.
+	fn clear(&mut self) {
+		self.labels.clear();
+		self.ops.clear();
+		self.passes.clear();
+		self.copies.clear();
+		self.slabs.clear();
+	}
+
+	/// Encodes the saved calls with the resources captured when recorded,
+	/// leaving the ops list empty with its capacity.
+	fn encode(&mut self, commands: &mut Commands) {
 		let Self { labels, ops, passes, copies, slabs } = self;
-		for op in ops {
+		for op in ops.drain(..) {
 			match op {
 				Op::BeginPass(i) => {
 					let pass = &passes[i];
@@ -393,18 +446,23 @@ impl Commands {
 
 	/// Saves calls without opening an encoder on the caller's thread.
 	pub(super) fn recorded(shared: Arc<Shared>) -> Self {
+		let recorded = shared.recordings.take();
 		let mut commands = Self::new(shared);
-		commands.deferred = Some(Recorded::default());
+		commands.deferred = Some(recorded);
 		commands
 	}
 
-	/// Encodes a window recording on the submitting thread.
+	/// Encodes a window recording on the submitting thread and hands its
+	/// storage back to the device's pool.
 	fn encode_recording(&mut self) {
-		let Some(recorded) = self.deferred.take().filter(|r| !r.ops.is_empty()) else {
+		let Some(mut recorded) = self.deferred.take() else {
 			return;
 		};
-		let _span = tracing::trace_span!("metal_encode_recording").entered();
-		recorded.encode(self);
+		if !recorded.ops.is_empty() {
+			let _span = tracing::trace_span!("metal_encode_recording").entered();
+			recorded.encode(self);
+		}
+		self.shared.recordings.give(recorded);
 	}
 
 	/// Its command buffer, made now if it has none; `None` (raised) when
@@ -470,6 +528,10 @@ impl Drop for Commands {
 		// Metal requires encoders ended before their command buffer goes.
 		self.end_pass_encoder();
 		self.end_blit();
+		// A window recording never submitted: its storage still serves.
+		if let Some(recorded) = self.deferred.take() {
+			self.shared.recordings.give(recorded);
+		}
 		// Unsubmitted (`finish` takes a submitted one).
 		if self.buffer.is_some() {
 			self.shared.release_command_buffer();
@@ -964,11 +1026,64 @@ impl Commands {
 
 #[cfg(test)]
 mod tests {
-	use objc2_metal::MTLStoreAction;
+	use std::sync::Arc;
+
+	use objc2::rc::autoreleasepool;
+	use objc2_metal::{MTLCreateSystemDefaultDevice, MTLStoreAction};
 	use smallvec::smallvec;
 
-	use super::{Bindings, FRAGMENT, SizedArrays, Sizes, VERTEX, store_action};
-	use crate::gpu::types::Store;
+	use super::{
+		Bindings, FRAGMENT, RECORDING_KEEP, Recorded, RecordingPool, SizedArrays, Sizes, VERTEX,
+		store_action,
+	};
+	use crate::gpu::{
+		backend::{Commands as _, Device as _},
+		faults::Faults,
+		metal::Device,
+		types::{Format, Load, PassDesc, Store, TextureDesc, Uses},
+	};
+
+	#[test]
+	fn a_submitted_window_recording_hands_its_storage_to_the_next() {
+		autoreleasepool(|_| {
+			let raw = MTLCreateSystemDefaultDevice().expect("a Metal device");
+			let device = Device::open(&raw, Arc::new(Faults::default())).unwrap();
+			let target = device
+				.texture(&TextureDesc::new("target", Format::Rgba8, [4, 4], Uses::TARGET))
+				.unwrap();
+			let mut commands = device.recorded_commands();
+			for _ in 0..64 {
+				commands.begin_pass(&PassDesc::new("pass", &target, Load::Load));
+				commands.viewport([0.0, 0.0, 4.0, 4.0]);
+				commands.end_pass();
+			}
+			device.submit([commands], None).unwrap();
+			let next = device.recorded_commands();
+			let recorded = next.deferred.as_ref().expect("a window recorder");
+			assert!(recorded.ops.is_empty() && recorded.ops.capacity() >= 64 * 3);
+			assert!(recorded.passes.is_empty() && recorded.passes.capacity() >= 64);
+			assert!(recorded.labels.is_empty() && recorded.labels.capacity() >= 64 * 4);
+			drop(next);
+			device.wait();
+		});
+	}
+
+	#[test]
+	fn the_pool_lets_go_of_empty_and_oversized_recordings() {
+		let pool = RecordingPool::default();
+		pool.give(Recorded::default());
+		assert!(pool.0.lock().is_empty(), "nothing to keep");
+		let mut huge = Recorded::default();
+		huge.labels.reserve(RECORDING_KEEP + 1);
+		pool.give(huge);
+		assert!(pool.0.lock().is_empty(), "an unusually large frame's storage goes");
+		let mut usual = Recorded::default();
+		usual.labels.push_str("pass");
+		usual.slabs.push(3);
+		pool.give(usual);
+		let kept = pool.take();
+		assert!(kept.labels.is_empty() && kept.slabs.is_empty() && kept.labels.capacity() >= 4);
+	}
 
 	fn sized(slot: u8, entries: &[(u8, u8)]) -> [Option<SizedArrays>; 2] {
 		[Some(SizedArrays { slot, entries: entries.into() }), None]

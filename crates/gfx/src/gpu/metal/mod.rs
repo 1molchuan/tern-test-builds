@@ -4,10 +4,11 @@
 //!
 //! - **Encoding.** Consecutive passes and copies share a Metal command buffer.
 //!   Most recorders encode as the front calls. Steady-state macOS window
-//!   recorders save owned calls for the courier to encode before submission.
-//!   Submitting commits the buffers in order; presenting schedules the drawable
-//!   on the last one (or, with Core Animation transactions, presents it once
-//!   that buffer is scheduled).
+//!   recorders save owned calls for the courier to encode before submission;
+//!   their lists go back to the device once encoded, so the next window frame
+//!   records into storage already grown. Submitting commits the buffers in
+//!   order; presenting schedules the drawable on the last one (or, with Core
+//!   Animation transactions, presents it once that buffer is scheduled).
 //! - **Streams** write straight into shared-storage buffers the GPU reads in
 //!   place (managed storage on a discrete GPU), from a ring that grows only
 //!   while all its slabs are held by recorders or submitted work. Each bind
