@@ -950,6 +950,16 @@ impl Tern {
 			return;
 		}
 		self.screens_stale = false;
+		self.render_host_and_theme();
+		self.render_chrome_layout();
+		self.render_stage();
+		self.render_chrome_details();
+		self.render_overlays_and_effects();
+	}
+
+	/// Sets the host config and the appearance the settings and the system
+	/// select, syncs the plugin CSS and applies the phone shell.
+	fn render_host_and_theme(&mut self) {
 		let settings = &self.session.settings;
 		let host = stencil_ui::HostConfig {
 			prefs: stencil_ui::HostPrefs {
@@ -972,6 +982,11 @@ impl Tern {
 		self.apply_theme(true);
 		plugins::sync_css(self);
 		phone::apply(self);
+	}
+
+	/// Syncs the chrome's layout views (shell, zoom, pickers, tabs, sidebar,
+	/// sessions, picture, hosts).
+	fn render_chrome_layout(&mut self) {
 		shell::sync(self);
 		zoom::sync(self);
 		picker::sync_style(self);
@@ -980,14 +995,21 @@ impl Tern {
 		sessions::sync(self);
 		picture::sync(self);
 		hosts::sync(self);
-		tabbar::sync(self);
+	}
+
+	/// Syncs the stage, the secure keyboard entry and the window controls.
+	fn render_stage(&mut self) {
 		stage::sync(self);
 		secure::sync(self);
 		// After the stage's files marked the window edited.
 		csd::sync(self);
-		// The stage fits the grids to their panes: the views naming grid
-		// sizes (the widget bar, the tabs' details) catch up in this same
-		// render rather than with whatever renders next.
+	}
+
+	/// Syncs the chrome's detail views after the stage: the tab bar once (tab
+	/// details, the Find tool's pressed state and the widget bar see closed
+	/// panes and updated grid state in this render), then the drag, phone and
+	/// block views.
+	fn render_chrome_details(&mut self) {
 		tabbar::sync(self);
 		tabdrag::sync(self);
 		phone::sync(self);
@@ -998,6 +1020,11 @@ impl Tern {
 		git::sync(self);
 		prefs::sync(self);
 		files::sync(self);
+	}
+
+	/// Syncs the overlays, effects, toasts and clipboard writes and publishes
+	/// the session.
+	fn render_overlays_and_effects(&mut self) {
 		peek::sync(self);
 		park::sync(self);
 		find::sync(self);
