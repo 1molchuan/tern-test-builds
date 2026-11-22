@@ -39,6 +39,7 @@ use crate::{
 		wire::TmuxView,
 	},
 	profile,
+	session::shell_events::HandleTracker,
 };
 
 /// Whether a window at protocol level `level` takes tmux views and mirrors.
@@ -608,8 +609,7 @@ impl Daemon {
 			prompt: None,
 			wrote_at: Instant::now(),
 			window,
-			handle: None,
-			restores: false,
+			handles: HandleTracker::new(),
 			typed: None,
 			plugin: None,
 			inbox: Some(inbox),

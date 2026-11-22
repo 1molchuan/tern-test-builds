@@ -327,6 +327,9 @@ pub struct Pane {
 	/// the window it moved from knew: what an omp that reported its session
 	/// before this window saw its output runs (`Pane::omp_session`).
 	pub listed_omp_session:  Option<String>,
+	/// Chat session handle tracked from OSC 1337 user variables across OSC 133
+	/// command boundaries (`shell_events`).
+	handles:                 shell_events::HandleTracker,
 	/// The exited program's screen, its surfaces closed (kept to draw the
 	/// transcript it left without its live parts).
 	pub ended:               Option<Terminal>,
@@ -423,6 +426,7 @@ impl Pane {
 			agent_error: None,
 			carly_turn: false,
 			listed_omp_session: None,
+			handles: shell_events::HandleTracker::new(),
 			term: None,
 			cwd,
 			cwd_host: None,
@@ -745,6 +749,9 @@ impl Pane {
 	/// neither said one.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub fn omp_session(&self) -> Option<&str> {
+		if let Some(shell_events::SessionHandle::Omp { file, .. }) = &self.handles.handle {
+			return Some(file.as_str());
+		}
 		self
 			.term
 			.as_ref()
@@ -752,9 +759,9 @@ impl Pane {
 				t.screen()
 					.user_vars()
 					.iter()
-					.find(|(name, _)| name == crate::daemon::OMP_SESSION_VAR)
+					.find(|(name, _)| name == shell_events::OMP_SESSION_VAR)
 			})
-			.and_then(|(_, file)| crate::daemon::session_file(file))
+			.and_then(|(_, file)| shell_events::parse_omp_session(file))
 			.or(self.listed_omp_session.as_deref())
 	}
 
@@ -4710,28 +4717,37 @@ impl Session {
 			// the pane's screen alone unless it changed what other views
 			// read of the surfaces (below); every other event is state.
 			let mut streamed = false;
+			use shell_events::{HandleVar, ShellEvent};
 			for event in events {
-				if matches!(event, Event::SurfaceChanged(_))
+				let classified = shell_events::classify_event(event);
+				if matches!(classified, ShellEvent::SurfaceChanged(_))
 					&& (pane.surfaced || !term.screen().surfaces().listening())
 				{
 					streamed = true;
 					continue;
 				}
 				changed = true;
-				match event {
-					Event::Bell => {
+				match classified {
+					ShellEvent::HandleVar(var) => {
+						let cleared_omp = matches!(var, HandleVar::OmpSession(None));
+						pane.handles.apply_var(var);
+						if cleared_omp {
+							pane.listed_omp_session = None;
+						}
+					},
+					ShellEvent::Bell => {
 						pane.bells += 1;
 						if !seen {
 							alerts.push(AlertChange::New(pane.id, Alert::Bell, None));
 						}
 					},
-					Event::TitleChanged { title, .. } => {
+					ShellEvent::TitleChanged { title } => {
 						self
 							.plugin_events
 							.push(crate::plugins::Event::Title { pane: pane.id, title: title.clone() });
 						pane.title = title;
 					},
-					Event::CwdChanged { path, host } => {
+					ShellEvent::CwdChanged { path, host } => {
 						pane.cwd_reported = true;
 						let Some(path) = path else {
 							continue;
@@ -4749,12 +4765,13 @@ impl Session {
 					},
 					// A pane running here (a mirror's shell is the daemon's
 					// to observe).
-					Event::PromptState { state, new_prompt } => {
+					ShellEvent::PromptState { state, new_prompt } => {
 						self
 							.prompts
 							.observe(pane.id, &pane.cwd, Some(state), new_prompt);
 					},
-					Event::CommandStarted { cmdline } => {
+					ShellEvent::CommandStarted { cmdline } => {
+						pane.handles.command_started();
 						self.completions.push(Completing::Moved(pane.id));
 						self
 							.plugin_events
@@ -4772,7 +4789,7 @@ impl Session {
 						pane.surfaced = false;
 						pane.reports = false;
 					},
-					Event::SurfaceChanged(_)
+					ShellEvent::SurfaceChanged(_)
 						if !pane.surfaced && term.screen().surfaces().listening() =>
 					{
 						pane.surfaced = true;
@@ -4785,7 +4802,8 @@ impl Session {
 							pane.title.clear();
 						}
 					},
-					Event::CommandFinished { exit_status } => {
+					ShellEvent::CommandFinished { exit_status, .. } => {
+						let _ = pane.handles.command_finished();
 						self.completions.push(Completing::Moved(pane.id));
 						// A program that died mid-work leaves its progress up.
 						pane.reports = false;
@@ -4842,7 +4860,7 @@ impl Session {
 						pane.ran.truncate(RAN);
 						pane.last = Some(Finished { line: run.line, status: exit_status, took });
 					},
-					Event::Notification(n) => {
+					ShellEvent::Notification(n) => {
 						let shown = self.settings.notifications
 							&& !self
 								.filters
@@ -4862,11 +4880,11 @@ impl Session {
 						}
 						toasts.push(Toast { level: ToastLevel::Info, text, sub, pane: Some(pane.id) });
 					},
-					Event::Progress { state, percent } => {
+					ShellEvent::Other(Event::Progress { state, percent }) => {
 						pane.progress = (state != ProgressState::Unset).then_some((state, percent));
 						pane.reports = true;
 					},
-					Event::Status(Update { record, entered }) => {
+					ShellEvent::Status(Update { record, entered }) => {
 						pane.reports |= record.is_some();
 						let (state, msg) = record.map_or_default(|r| {
 							let state = r.state;
@@ -4912,7 +4930,7 @@ impl Session {
 						}
 					},
 					// Only Linux has a primary selection.
-					Event::ClipboardWrite { target, data }
+					ShellEvent::Other(Event::ClipboardWrite { target, data })
 						if target == ClipboardTarget::Clipboard || cfg!(target_os = "linux") =>
 					{
 						let text = data
@@ -4934,37 +4952,43 @@ impl Session {
 							_ => {},
 						}
 					},
-					Event::ClipboardRead(request) => {
+					ShellEvent::ClipboardRead(request) => {
 						term.respond(|s| s.clipboard_read_denied(&request));
 					},
-					Event::ClipboardPermission(request) => {
+					ShellEvent::ClipboardPermission(request) => {
 						term
 							.respond(|s| s.resolve_clipboard_permission(&request, PermissionAnswer::Deny));
 					},
 					// Only the window showing the focused pane answers (the
 					// daemon never does); unanswered, the widget falls back to
 					// the shell's own listing.
-					Event::Completion(request) if seen && self.settings.native_completion => {
+					ShellEvent::Other(Event::Completion(request))
+						if seen && self.settings.native_completion =>
+					{
 						term.write(&stencil_term::completion::ack(request.id));
 						self
 							.completions
 							.push(Completing::Asked { pane: pane.id, request });
 					},
-					Event::CompletionEnded(id) if seen => {
+					ShellEvent::Other(Event::CompletionEnded(id)) if seen => {
 						self
 							.completions
 							.push(Completing::Ended { pane: pane.id, id });
 					},
-					Event::CompletionFound(found) if seen => {
+					ShellEvent::Other(Event::CompletionFound(found)) if seen => {
 						self
 							.completions
 							.push(Completing::Found { pane: pane.id, found });
 					},
-					Event::TransferRequest(request) => {
+					ShellEvent::TransferRequest(request) => {
 						term.respond(|s| s.permit_transfer(&request.id, false));
 					},
-					Event::MediaNamed(named) => self.named_media.push((pane.id, named)),
-					_ => {},
+					ShellEvent::Other(Event::MediaNamed(named)) => {
+						self.named_media.push((pane.id, named))
+					},
+					ShellEvent::CloseNotification(_)
+					| ShellEvent::SurfaceChanged(_)
+					| ShellEvent::Other(_) => {},
 				}
 			}
 			if streamed {
@@ -5184,6 +5208,7 @@ mod record;
 #[cfg(not(target_arch = "wasm32"))]
 mod relaunch;
 pub mod screen;
+pub mod shell_events;
 pub mod sqlite;
 pub mod tmux;
 mod web;

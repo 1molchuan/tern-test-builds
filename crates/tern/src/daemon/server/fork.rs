@@ -57,6 +57,7 @@ impl Daemon {
 		let block = op.block;
 		let source = self.panes.get(&block).ok_or(ForkError::NotFound(block))?;
 		let handle = source
+			.handles
 			.handle
 			.as_ref()
 			.filter(|handle| handle.exists())

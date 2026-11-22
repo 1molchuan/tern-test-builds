@@ -97,6 +97,7 @@ use crate::{
 	},
 	limits::TabLimits,
 	profile,
+	session::shell_events::{self, HandleTracker, ShellEvent},
 	settings::Settings,
 };
 
@@ -538,18 +539,10 @@ struct Pane {
 	/// When its program last wrote (or started).
 	wrote_at:  Instant,
 	/// The window key whose windows show it.
-	window:    String,
-	/// The session of the chat it runs, as that chat reported it: an omp's
-	/// session file ([`state::OMP_SESSION_VAR`]) or a `tern acp` chat's
-	/// `<agent>:<session>` ([`state::ACP_SESSION_VAR`]); its program, or the
-	/// command its shell runs. Forgotten as its shell starts or finishes a
-	/// command, so a restore resumes a chat only while it ran (or after it
-	/// ended without its user quitting it: [`Pane::cut_off`]).
-	handle:    Option<Handle>,
-	/// The omp it runs said it understands `--restore`
-	/// ([`state::OMP_RESTORE_VAR`]), which its session reports hand their
-	/// [`Handle::Omp`]; forgotten with an omp's handle.
-	restores:  bool,
+	window:      String,
+	/// Chat session handle and `--restore` flag tracked from OSC 1337 user
+	/// variables across OSC 133 command boundaries (`shell_events`).
+	handles:     HandleTracker,
 	/// What its shell is typed at its first prompt to open a chat session
 	/// ([`state::typed_reopen`]) or run a program again
 	/// ([`state::typed_rerun`]): a restored shell's, the chat or program it
@@ -693,7 +686,7 @@ impl Pane {
 			keep_open: self.keep_open,
 			title: screen.title().to_owned(),
 			followed: self.tmux.dir.is_some(),
-			omp_session_file: match &self.handle {
+			omp_session_file: match &self.handles.handle {
 				Some(Handle::Omp { file, .. }) => Some(file.clone()),
 				_ => None,
 			},
@@ -2965,7 +2958,7 @@ impl Daemon {
 				let output = self
 					.panes
 					.values()
-					.filter(|pane| matches!(pane.handle, Some(Handle::Omp { .. })))
+					.filter(|pane| matches!(pane.handles.handle, Some(Handle::Omp { .. })))
 					.map(|pane| pane.wrote_at);
 				let decision = super::keepalive::decide(Instant::now(), output, None);
 				let _ = reply.send(decision);
@@ -4927,8 +4920,7 @@ impl Daemon {
 			prompt: spawn.prompt,
 			wrote_at: Instant::now(),
 			window,
-			handle: None,
-			restores: false,
+			handles: HandleTracker::new(),
 			typed: None,
 			plugin: None,
 			inbox: None,
@@ -5276,7 +5268,6 @@ fn login_shell(settings: &Settings, args: &[String]) -> (String, Vec<String>) {
 /// reported and whether a new prompt came ([`Observed`]). What the program
 /// asks of its user goes to the pane's [`Attention`].
 fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed) {
-	use stencil_term::Event as Term;
 	let term = &mut pane.term;
 	let mut heard = Vec::new();
 	let mut hooks = Vec::new();
@@ -5285,31 +5276,10 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed) {
 	// again once the events are through.
 	let mut asked = false;
 	for event in term.events() {
-		match event {
-			Term::UserVar { name, value } if name == state::OMP_RESTORE_VAR => {
-				pane.restores = value.as_deref() == Some("1");
-			},
-			Term::UserVar { name, value } if name == state::OMP_SESSION_VAR => {
-				if let Some(file) = value.as_deref().and_then(state::session_file) {
-					let restore = pane.restores;
-					pane.handle = Some(Handle::Omp { file: file.to_owned(), restore });
-				} else {
-					pane.restores = false;
-					if matches!(pane.handle, Some(Handle::Omp { .. })) {
-						pane.handle = None;
-					}
-				}
-			},
-			Term::UserVar { name, value } if name == state::ACP_SESSION_VAR => {
-				match value.as_deref().and_then(state::acp_session) {
-					Some(session) => pane.handle = Some(Handle::Acp(session.to_owned())),
-					None if matches!(pane.handle, Some(Handle::Acp(_))) => pane.handle = None,
-					None => {},
-				}
-			},
-			Term::CommandStarted { cmdline } => {
-				pane.handle = None;
-				pane.restores = false;
+		match shell_events::classify_event(event) {
+			ShellEvent::HandleVar(var) => pane.handles.apply_var(var),
+			ShellEvent::CommandStarted { cmdline } => {
+				pane.handles.command_started();
 				pane.cut_off = None;
 				// The chat it typed runs: the keys typed meanwhile are its.
 				if let Some(typed) = pane.typed.take()
@@ -5324,29 +5294,30 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed) {
 				hooks.push(Hook::Started { line: cmdline.clone(), cwd });
 				pane.running = Some((cmdline, Instant::now()));
 			},
-			Term::CommandFinished { exit_status } => {
-				let handle = pane.handle.take();
-				pane.restores = false;
+			ShellEvent::CommandFinished { exit_status, quit } => {
+				let handle = pane.handles.command_finished();
 				pane.attention.answered();
 				asked = true;
 				if let Some((line, began)) = pane.running.take() {
 					let took_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
-					pane.cut_off = (!state::quit(exit_status)).then(|| (line.clone(), handle));
+					pane.cut_off = (!quit).then(|| (line.clone(), handle));
 					hooks.push(Hook::Finished { line, status: exit_status, took_ms });
 				}
 			},
-			Term::ClipboardRead(request) => term.respond(|s| s.clipboard_read_denied(&request)),
-			Term::ClipboardPermission(request) => {
+			ShellEvent::ClipboardRead(request) => term.respond(|s| s.clipboard_read_denied(&request)),
+			ShellEvent::ClipboardPermission(request) => {
 				term.respond(|s| {
 					s.resolve_clipboard_permission(&request, stencil_term::PermissionAnswer::Deny);
 				});
 			},
-			Term::TransferRequest(request) => term.respond(|s| s.permit_transfer(&request.id, false)),
-			Term::TitleChanged { title, .. } => {
+			ShellEvent::TransferRequest(request) => {
+				term.respond(|s| s.permit_transfer(&request.id, false));
+			},
+			ShellEvent::TitleChanged { title } => {
 				hooks.push(Hook::Title(title.clone()));
 				heard.push(Event::TitleChanged { pane: id, title });
 			},
-			Term::CwdChanged { path, .. } => {
+			ShellEvent::CwdChanged { path, .. } => {
 				let cwd = path.map_or_default(|p| p.to_string_lossy().into_owned());
 				if !cwd.is_empty() {
 					hooks.push(Hook::Cwd(cwd.clone()));
@@ -5354,25 +5325,25 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed) {
 				heard.push(Event::CwdChanged { pane: id, cwd, followed: false });
 				observed.get_or_insert((None, false));
 			},
-			Term::PromptState { state, new_prompt } => {
+			ShellEvent::PromptState { state, new_prompt } => {
 				let seen = observed.get_or_insert((None, false));
 				*seen = (Some(state), seen.1 || new_prompt);
 			},
-			Term::Bell => heard.push(Event::Bell { pane: id }),
-			Term::Status(update) => {
+			ShellEvent::Bell => heard.push(Event::Bell { pane: id }),
+			ShellEvent::Status(update) => {
 				pane.attention.reported(update);
 				asked = true;
 			},
-			Term::Notification(notification) => {
+			ShellEvent::Notification(notification) => {
 				pane.attention.notified(notification, term.screen());
 				asked = true;
 			},
-			Term::CloseNotification(_) => {
+			ShellEvent::CloseNotification(_) => {
 				pane.attention.answered();
 				asked = true;
 			},
-			Term::SurfaceChanged(_) => asked = true,
-			_ => {},
+			ShellEvent::SurfaceChanged(_) => asked = true,
+			ShellEvent::Other(_) => {},
 		}
 	}
 	if asked {
@@ -8350,8 +8321,7 @@ done
 			prompt: None,
 			wrote_at: Instant::now(),
 			window: window.to_owned(),
-			handle: None,
-			restores: false,
+			handles: HandleTracker::new(),
 			typed: None,
 			plugin: None,
 			inbox: Some(inbox),

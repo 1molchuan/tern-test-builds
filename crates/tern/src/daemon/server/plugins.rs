@@ -31,7 +31,7 @@ use super::{Daemon, Identity, Note, PluginLaunch, Reply, Spawn, state::Opening};
 use super::{Pane, attention::Attention, expand_home, replay::Replay};
 use crate::settings::Settings;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
-use crate::{plugins, profile};
+use crate::{plugins, profile, session::shell_events::HandleTracker};
 
 /// A pane event for the plugins' host hooks (`tern.on`).
 pub(super) enum Hook {
@@ -200,8 +200,7 @@ impl Daemon {
 				prompt: None,
 				wrote_at: Instant::now(),
 				window,
-				handle: None,
-				restores: false,
+				handles: HandleTracker::new(),
 				typed: None,
 				plugin: Some(launch.clone()),
 				limits: None,

@@ -77,7 +77,12 @@ use stencil_term::{Config, Prompt, Screen};
 
 use self::file::Log;
 use super::wire::{PaneState, State};
-
+pub use crate::session::shell_events::parse_omp_session as session_file;
+#[cfg(doc)]
+use crate::session::shell_events::{ACP_SESSION_VAR, OMP_RESTORE_VAR, command_was_quit as quit};
+pub(super) use crate::session::shell_events::{
+	SessionHandle as Handle, parse_acp_session as acp_session,
+};
 /// How often output is saved at most (a new structure is saved at once).
 pub(super) const SAVE_EVERY: Duration = Duration::from_secs(10);
 /// The least time between two saves a run of structure changes (a split
@@ -92,32 +97,9 @@ pub(super) const PANE_HISTORY_CAP: usize = 2 << 20;
 const STATE_CAP: usize = 64 << 20;
 /// The file's name in the state directory.
 const FILE: &str = "daemon.state";
-/// The OSC 1337 user variable omp sets to its session file's absolute path.
-pub const OMP_SESSION_VAR: &str = "omp_session_file";
-/// The OSC 1337 user variable an omp that understands `--restore` sets to
-/// `1` before each [`OMP_SESSION_VAR`] report ([`Reopen::Restore`]).
-pub(super) const OMP_RESTORE_VAR: &str = "omp_restore";
-/// The OSC 1337 user variable `tern acp` sets to its chat's
-/// `<agent>:<session>` ([`acp_session`]).
-pub(super) const ACP_SESSION_VAR: &str = "tern_acp_session";
 /// The first argument after `-c COMMAND` in a POSIX shell's (its `$0`) or
 /// fish's (`$argv[1]`) relaunched agent command.
 const RELAUNCHED: &str = "tern";
-
-/// The session a chat in a pane reported, which a relaunch reopens.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Handle {
-	/// An omp's session file.
-	Omp {
-		/// The file ([`session_file`]).
-		file:    String,
-		/// That omp understands `--restore` ([`OMP_RESTORE_VAR`]), which a
-		/// restart reopens it with ([`Handle::reopen`]).
-		restore: bool,
-	},
-	/// A `tern acp` chat's `<agent>:<session>` ([`acp_session`]).
-	Acp(String),
-}
 
 impl Handle {
 	/// The command a relaunch runs in place of the pane's own: none for an
@@ -478,33 +460,6 @@ const fn powershell_quote(c: char) -> bool {
 	matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}')
 }
 
-/// `value` when it can be an omp session file: an absolute path ending in
-/// `.jsonl`, without control characters.
-pub fn session_file(value: &str) -> Option<&str> {
-	let path = Path::new(value);
-	(path.is_absolute()
-		&& path.extension().is_some_and(|ext| ext == "jsonl")
-		&& !value.chars().any(char::is_control))
-	.then_some(value)
-}
-
-/// `value` when it can be a `tern acp` chat's session: `<agent>:<session>`,
-/// the agent's id lowercase (`[a-z0-9][a-z0-9._-]{0,63}`), the session 1 to
-/// 256 of `[A-Za-z0-9._:@+=/-]`, so it stays whole inside every quoting a
-/// relaunch uses.
-pub(super) fn acp_session(value: &str) -> Option<&str> {
-	let (agent, session) = value.split_once(':')?;
-	let agent_ok = (1..=64).contains(&agent.len())
-		&& agent.bytes().enumerate().all(|(i, b)| {
-			b.is_ascii_lowercase() || b.is_ascii_digit() || (i > 0 && matches!(b, b'.' | b'_' | b'-'))
-		});
-	let session_ok = (1..=256).contains(&session.len())
-		&& session
-			.bytes()
-			.all(|b| b.is_ascii_alphanumeric() || b"._:@+=/-".contains(&b));
-	(agent_ok && session_ok).then_some(value)
-}
-
 /// `value` when it can name a fork's handoff (`--handoff TOKEN`).
 ///
 /// The handoff is a file in the forked `tern acp` chat's cache: 1 to 64 of
@@ -644,15 +599,6 @@ fn relaunch_in(
 		},
 	}
 	Some(relaunched)
-}
-
-/// Whether a shell command that ended with exit status `status` was quit by
-/// its user: 0, or 130 (128 + SIGINT: Ctrl+C), as omp and `tern acp` end on
-/// a quit. Any other end (a shutdown's SIGTERM, a crash) cuts it off: saves
-/// keep it, with the chat it reported, as though it still ran
-/// ([`PaneState::cut_off`]), so a restore brings it back.
-pub(super) const fn quit(status: i32) -> bool {
-	matches!(status, 0 | 130)
 }
 
 /// What a login shell `program` (its `args` run no command) is typed at its

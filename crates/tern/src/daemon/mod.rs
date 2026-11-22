@@ -679,7 +679,8 @@ pub mod sqlite;
 #[cfg(not(target_arch = "wasm32"))]
 mod state;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-pub(crate) use state::{OMP_SESSION_VAR, session_file, typed_resume};
+pub(crate) use state::{session_file, typed_resume};
+pub mod sync;
 #[cfg(not(target_arch = "wasm32"))]
 mod tmux;
 #[cfg(not(target_arch = "wasm32"))]

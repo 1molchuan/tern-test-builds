@@ -49,6 +49,7 @@ use crate::{
 		wire::{Handoff, HandoffChild, HandoffPane, PaneState},
 	},
 	profile,
+	session::shell_events::HandleTracker,
 };
 
 /// The plugins' `tern.process.run` children a handover passes on.
@@ -296,8 +297,7 @@ impl Daemon {
 				prompt: saved.prompt,
 				wrote_at: Instant::now(),
 				window: pane.window,
-				restores: saved.omp_restore && handle.is_some(),
-				handle,
+				handles: HandleTracker { restores: saved.omp_restore && handle.is_some(), handle },
 				typed: None,
 				plugin: None,
 				inbox: None,
