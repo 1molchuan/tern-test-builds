@@ -30,6 +30,12 @@
 //! under it. Each step ticks, a step that wraps around gives a light
 //! impact, and a query matching nothing a warning.
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::{
+	Arc,
+	atomic::{AtomicBool, Ordering},
+};
+
 use stencil_code::find::{FindBar, FindDirection, FindOption, FindSkin, FindTarget};
 use stencil_surface::find::{self as surface_find, Query};
 use stencil_term::Marker;
@@ -41,6 +47,8 @@ use stencil_ui::{
 	gfx, ui,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::woken::Source;
 use super::{
 	Tern, phone,
 	surface::NodeHit,
@@ -70,33 +78,69 @@ impl Hit {
 
 /// Gap between a covered match and the bar moved below it (px).
 const DODGE_GAP: f32 = 6.0;
+/// Scrollback length above which interactive typing debounces and searches
+/// off the UI thread over a shared [`stencil_term::SearchSnapshot`].
+#[cfg(not(target_arch = "wasm32"))]
+const ASYNC_SEARCH_THRESHOLD: usize = 1024;
+/// Debounce interval for off-thread scrollback search (ms, document clock).
+#[cfg(not(target_arch = "wasm32"))]
+const SEARCH_DEBOUNCE_MS: f64 = 40.0;
+
+/// Cached identity of the last completed search so `n`/`N` steps in O(1)
+/// while the screen is unchanged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SearchCache {
+	pane:           u64,
+	query:          String,
+	screen_version: u64,
+}
+
+/// Completed off-thread scrollback search handed back via [`Source::Find`].
+#[cfg(not(target_arch = "wasm32"))]
+struct SearchDone {
+	generation:     u64,
+	pane:           u64,
+	screen_version: u64,
+	query:          String,
+	hits:           Vec<(i64, u16, u16)>,
+}
 
 /// The mounted find bar and its state.
 #[derive(Default)]
 pub struct Find {
 	/// `.tn-find`; `[hidden]` while closed.
-	root:    NodeId,
+	root:       NodeId,
 	/// The query field.
-	input:   NodeId,
+	input:      NodeId,
 	/// The live match count.
-	count:   NodeId,
+	count:      NodeId,
 	/// The pane searched, while open.
-	pane:    Option<u64>,
+	pane:       Option<u64>,
 	/// The query searched, when not empty.
-	query:   Option<Query>,
+	query:      Option<Query>,
 	/// Every match of the query, oldest first.
-	hits:    Vec<Hit>,
+	hits:       Vec<Hit>,
 	/// The current match.
-	current: Option<usize>,
+	current:    Option<usize>,
 	/// The current match is in a surface whose view has yet to measure it:
 	/// [`follow`] scrolls to it once it has.
-	pending: bool,
+	pending:    bool,
 	/// The pointer rests on the bar.
-	hovered: bool,
+	hovered:    bool,
 	/// How far the bar is moved down, out of the current match's way (px).
-	nudge:   f32,
+	nudge:      f32,
 	/// The bar's place in the stage (right, top), as percentages.
-	place:   (f32, f32),
+	place:      (f32, f32),
+	/// Monotonic counter invalidating stale debounced or background searches.
+	generation: u64,
+	/// Identity of `hits` so stepping on an unchanged screen skips re-scan.
+	cached:     Option<SearchCache>,
+	/// Cancellation flag for the active background search worker.
+	#[cfg(not(target_arch = "wasm32"))]
+	cancel:     Arc<AtomicBool>,
+	/// Channel receiving the active background search's cell hits.
+	#[cfg(not(target_arch = "wasm32"))]
+	pending_rx: Option<flume::Receiver<SearchDone>>,
 }
 
 #[derive(Clone, Copy)]
@@ -236,7 +280,7 @@ pub fn state(app: &Tern) -> Option<(String, usize, Option<usize>, f32)> {
 pub fn set_query(app: &mut Tern, query: &str) {
 	let input = app.find.input;
 	app.ui.set_input_value(input, query);
-	apply(app);
+	apply_sync(app);
 }
 
 /// Keeps the bar at its pane's top-right corner; closes it when the pane is
@@ -356,7 +400,19 @@ pub fn follow(app: &mut Tern) {
 }
 
 /// Clears pane `id`'s marks and the current match.
+/// Cancels any debounced or running background scrollback search.
+fn cancel_search(app: &mut Tern) {
+	app.find.generation = app.find.generation.wrapping_add(1);
+	#[cfg(not(target_arch = "wasm32"))]
+	{
+		app.find.cancel.store(true, Ordering::Relaxed);
+		app.find.pending_rx = None;
+	}
+}
+
 fn unmark(app: &mut Tern, id: u64) {
+	cancel_search(app);
+	app.find.cached = None;
 	app.find.hits.clear();
 	app.find.current = None;
 	app.find.pending = false;
@@ -372,10 +428,11 @@ fn unmark(app: &mut Tern, id: u64) {
 	}
 }
 
-/// Marks the query in pane `id` and collects its matches; false without a
-/// running program.
+/// Marks the query in pane `id` and collects its matches synchronously; false
+/// without a running program.
 fn search(app: &mut Tern, id: u64) -> bool {
 	let _span = tracing::trace_span!("pane_find", id).entered();
+	cancel_search(app);
 	let text = app.ui.input_value(app.find.input).to_owned();
 	let marker = (!text.is_empty())
 		.then(|| Marker::itext(&text, 1).ok())
@@ -391,6 +448,7 @@ fn search(app: &mut Tern, id: u64) -> bool {
 		screen.unfold_matches(marker);
 	}
 	screen.set_marker(marker);
+	let screen_version = screen.version();
 	let mut hits: Vec<Hit> = screen
 		.marker_hits()
 		.into_iter()
@@ -407,12 +465,13 @@ fn search(app: &mut Tern, id: u64) -> bool {
 	hits.sort_by_key(Hit::row);
 	app.find.hits = hits;
 	app.find.query = query;
+	app.find.cached = Some(SearchCache { pane: id, query: text, screen_version });
 	true
 }
 
-/// Marks the query in the pane, counts the matches and makes the newest
-/// the current one.
-fn apply(app: &mut Tern) {
+/// Marks the query synchronously, updates the count, and reveals the newest
+/// match.
+fn apply_sync(app: &mut Tern) {
 	let Some(id) = app.find.pane else {
 		return;
 	};
@@ -426,14 +485,159 @@ fn apply(app: &mut Tern) {
 	show(app, id);
 }
 
-/// Moves to the older (`back`) or newer match, wrapping around; marks are
-/// refreshed first for output printed since.
+/// Marks the query in the pane, counts the matches and makes the newest
+/// the current one. Large scrollbacks highlight visible matches immediately
+/// via the O(1) virtual marker and debounce the full scan onto a worker pool.
+fn apply(app: &mut Tern) {
+	let Some(id) = app.find.pane else {
+		return;
+	};
+	#[cfg(not(target_arch = "wasm32"))]
+	{
+		let text = app.ui.input_value(app.find.input).to_owned();
+		let history_len = app
+			.session
+			.pane(id)
+			.and_then(|p| p.term.as_ref())
+			.map_or(0, |t| t.screen().history_len());
+		if !text.is_empty() && history_len > ASYNC_SEARCH_THRESHOLD {
+			cancel_search(app);
+			app.find.cached = None;
+			let marker = Marker::itext(&text, 1).ok();
+			if let Some(term) = app.session.pane_mut(id).and_then(|p| p.term.as_mut()) {
+				// O(1) virtual marker highlights visible rows on frame 0.
+				term.screen_mut().set_marker(marker);
+			}
+			let generation = app.find.generation;
+			app.ui.after(SEARCH_DEBOUNCE_MS, move |app: &mut Tern| {
+				start_async_search(app, generation);
+			});
+			return;
+		}
+	}
+	apply_sync(app);
+}
+
+/// Dispatches an off-thread scrollback scan over an [`Arc`]-shared
+/// [`stencil_term::SearchSnapshot`] once the typing debounce settles.
+#[cfg(not(target_arch = "wasm32"))]
+fn start_async_search(app: &mut Tern, generation: u64) {
+	if app.find.generation != generation {
+		return;
+	}
+	let Some(id) = app.find.pane else {
+		return;
+	};
+	let text = app.ui.input_value(app.find.input).to_owned();
+	if text.is_empty() {
+		apply_sync(app);
+		return;
+	}
+	let Some(marker) = Marker::itext(&text, 1).ok() else {
+		return;
+	};
+	let Some(term) = app.session.pane_mut(id).and_then(|p| p.term.as_mut()) else {
+		return;
+	};
+	let screen = term.screen_mut();
+	screen.unfold_matches(&marker);
+	screen.set_marker(Some(marker.clone()));
+	let screen_version = screen.version();
+	let snap = screen.search_snapshot();
+	let cancel = Arc::new(AtomicBool::new(false));
+	app.find.cancel = Arc::clone(&cancel);
+	let (tx, rx) = flume::bounded(1);
+	app.find.pending_rx = Some(rx);
+	let wake = app
+		.woken
+		.as_ref()
+		.map_or_else(|| app.session.waker_for(Source::Find), |woken| woken.tagged(Source::Find));
+	stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
+		if let Some(hits) = snap.find_hits(&marker, &cancel) {
+			let _ = tx.send(SearchDone { generation, pane: id, screen_version, query: text, hits });
+			wake.wake();
+		}
+	});
+}
+
+/// Applies completed background scrollback search results ([`Source::Find`]).
+pub fn poll(app: &mut Tern) -> bool {
+	#[cfg(target_arch = "wasm32")]
+	{
+		let _ = app;
+		false
+	}
+	#[cfg(not(target_arch = "wasm32"))]
+	{
+		let done = match app.find.pending_rx.as_ref().map(flume::Receiver::try_recv) {
+			Some(Ok(done)) => {
+				app.find.pending_rx = None;
+				done
+			},
+			Some(Err(flume::TryRecvError::Disconnected)) => {
+				app.find.pending_rx = None;
+				return false;
+			},
+			Some(Err(flume::TryRecvError::Empty)) | None => return false,
+		};
+		if done.generation != app.find.generation || app.find.pane != Some(done.pane) {
+			return false;
+		}
+		let query = Query::new(&done.query);
+		let mut hits: Vec<Hit> = done
+			.hits
+			.into_iter()
+			.map(|(r, c, n)| Hit::Cells(r, c, n))
+			.collect();
+		if let (Some(query), Some(term), Some(views)) = (
+			&query,
+			app.session.pane(done.pane).and_then(|p| p.term.as_ref()),
+			app.stage.surfaces(done.pane),
+		) {
+			hits.extend(
+				super::surface::find_hits(term, views, query)
+					.into_iter()
+					.map(Hit::Node),
+			);
+		}
+		hits.sort_by_key(Hit::row);
+		app.find.hits = hits;
+		app.find.query = query;
+		app.find.cached = Some(SearchCache {
+			pane:           done.pane,
+			query:          done.query,
+			screen_version: done.screen_version,
+		});
+		let root = app.find.root;
+		if app.find.query.is_some() && app.find.hits.is_empty() && !app.ui.has_class(root, "none") {
+			touch::haptic(app, Haptic::Warning);
+		}
+		app.find.current = app.find.hits.len().checked_sub(1);
+		show(app, done.pane);
+		true
+	}
+}
+
+/// Moves to the older (`back`) or newer match, wrapping around; reuses the
+/// cached hit list in O(1) while the screen has not changed since.
 pub fn step(app: &mut Tern, back: bool) {
 	let Some(id) = app.find.pane else {
 		return;
 	};
 	let was = app.find.current.and_then(|i| app.find.hits.get(i).cloned());
-	if !search(app, id) {
+	let text = app.ui.input_value(app.find.input);
+	let screen_version = app
+		.session
+		.pane(id)
+		.and_then(|p| p.term.as_ref())
+		.map(|t| t.screen().version());
+	let cache_hit = screen_version.is_some_and(|v| {
+		app.find
+			.cached
+			.as_ref()
+			.is_some_and(|c| c.pane == id && c.screen_version == v && c.query == text)
+	});
+	if !cache_hit && !search(app, id) {
 		return;
 	}
 	let n = app.find.hits.len();

@@ -1100,6 +1100,14 @@ impl Tern {
 	/// Drains selected producers and cross-fed consumers in dependency order.
 	fn poll_then(&mut self, sources: Sources, screens: fn(&mut Self)) {
 		let _span = tracing::trace_span!("view_poll").entered();
+		self.poll_producers(sources);
+		self.poll_session_and_find(sources, screens);
+		self.poll_shared_and_tail(sources);
+	}
+
+	/// Drains source-gated service, file, host, account and agent producers in
+	/// producer→consumer order.
+	fn poll_producers(&mut self, sources: Sources) {
 		#[cfg(target_arch = "wasm32")]
 		if sources.has(Source::WebFonts) {
 			crate::web::fonts::land(self);
@@ -1220,16 +1228,35 @@ impl Tern {
 		if sources.has(Source::Carly) {
 			carly::poll_news(self);
 		}
-		if sources.has(Source::Runs) && runs::poll(self) {
-			screens(self);
+	}
+
+	/// Drains shell runs, background scrollback search results and the session,
+	/// re-syncing screens once when any changed without a full render.
+	fn poll_session_and_find(&mut self, sources: Sources, screens: fn(&mut Self)) {
+		let mut changed = false;
+		if sources.has(Source::Runs) {
+			changed |= runs::poll(self);
+		}
+		if sources.has(Source::Find) {
+			changed |= find::poll(self);
 		}
 		if sources.has(Source::Session) {
 			match self.session.poll() {
-				Polled::State => self.render(),
-				Polled::Screens => screens(self),
+				Polled::State => {
+					self.render();
+					changed = false;
+				},
+				Polled::Screens => changed = true,
 				Polled::Nothing => {},
 			}
 		}
+		if changed {
+			screens(self);
+		}
+	}
+
+	/// Drains shared cross-producer consumers and the common window tail.
+	fn poll_shared_and_tail(&mut self, sources: Sources) {
 		// Shared checks consume state changed by any producer. Carly's agent
 		// traffic is source-gated above; her tool waits can depend on PTYs,
 		// browser scripts or files and must see every drain.
