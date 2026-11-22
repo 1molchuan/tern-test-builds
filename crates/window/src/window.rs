@@ -158,7 +158,8 @@ pub struct DocWindow<D: Doc> {
 	/// App time of a deferred accessibility update, independent of UI timers.
 	a11y_due:               Option<f64>,
 	/// App time (ms) of the last accessibility update sent: deferrable
-	/// changes wait until [`a11y::DEFER_MS`] after it.
+	/// changes wait until [`a11y::DEFER_MS`] after it. While the user is
+	/// interacting, they wait until [`a11y::INTERACTING_DEFER_MS`] instead.
 	a11y_sent:              f64,
 	/// The user or an assistive technology acted ([`echoed`]) since the last
 	/// urgent accessibility update sent: a change at the focused element
@@ -2238,9 +2239,15 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 						true
 					},
 					a11y::Pending::Urgent | a11y::Pending::Deferrable => {
-						let wait = self.a11y_sent + a11y::DEFER_MS - self.now;
+						let due = if interacting && matches!(pending, a11y::Pending::Deferrable) {
+							(self.a11y_sent + a11y::INTERACTING_DEFER_MS)
+								.min((self.input_at + INPUT_HOLD_MS).max(self.a11y_sent + a11y::DEFER_MS))
+						} else {
+							self.a11y_sent + a11y::DEFER_MS
+						};
+						let wait = due - self.now;
 						if wait > 0.0 {
-							self.a11y_due = Some(self.a11y_sent + a11y::DEFER_MS);
+							self.a11y_due = Some(due);
 							host.request_frame_after(wait / 1000.0);
 						}
 						wait <= 0.0
@@ -2253,6 +2260,10 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 					host.update_accessibility(update);
 				}
 			}
+		} else if !host.accessibility_active() {
+			self.a11y_due = None;
+		} else if let Some(due) = self.a11y_due.filter(|due| *due > self.now) {
+			host.request_frame_after((due - self.now) / 1000.0);
 		}
 		// Animations and scrolls want the next refresh, and so does the app's
 		// tick unless it is paced ([`Self::paced`]), which holds back timers

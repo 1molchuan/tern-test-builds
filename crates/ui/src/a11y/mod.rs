@@ -316,6 +316,10 @@ impl Listeners {
 /// updates: [`Pending::Deferrable`] changes reach the platform at most this
 /// often (10 Hz), however often the document changes.
 pub const DEFER_MS: f64 = 100.0;
+/// Like [`DEFER_MS`], but while the user is actively interacting:
+/// [`Pending::Deferrable`] changes reach the platform at most this often (2.5
+/// Hz) during interaction, reverting to [`DEFER_MS`] once interaction pauses.
+pub const INTERACTING_DEFER_MS: f64 = 400.0;
 
 /// How soon the changes since the last [`Document::accessibility_update`]
 /// should reach the platform (see [Updates](self#updates)).
