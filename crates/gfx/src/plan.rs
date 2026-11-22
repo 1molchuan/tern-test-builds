@@ -782,21 +782,20 @@ fn emit_segs(
 	segs: Vec<Seg>,
 ) {
 	let mut cleared = false;
-	// Index in `out` of the last pass while it is still the last op: the
-	// draws of later segments can join it.
-	let mut open: Option<usize> = None;
+	// The last drawing pass, held off `out` so hoistable op segments append
+	// directly before it without shifting elements.
+	let mut open: Option<Op> = None;
 	for seg in segs {
 		match seg {
 			Seg::Draws(draws) => {
 				if draws.is_empty() {
 					continue;
 				}
-				if let Some(Op::Pass { draws: drawn, .. }) = open.and_then(|i| out.get_mut(i)) {
+				if let Some(Op::Pass { draws: drawn, .. }) = open.as_mut() {
 					drawn.extend(draws);
 					continue;
 				}
-				open = Some(out.len());
-				out.push(Op::Pass {
+				open = Some(Op::Pass {
 					target,
 					extent,
 					globals,
@@ -806,20 +805,18 @@ fn emit_segs(
 				cleared = true;
 			},
 			Seg::Ops(ops) => {
-				if let Some(i) = open
-					&& let Some(Op::Pass { draws: drawn, .. }) = out.get(i)
+				if let Some(Op::Pass { draws: drawn, .. }) = open.as_ref()
 					&& !ops
 						.iter()
 						.any(|op| op_touches(op, target) || overwrites(op, drawn))
 				{
-					// Moved before the open pass, which stays last.
-					let n = ops.len();
+					// Appended directly before the held open pass, which stays last.
 					out.extend(ops);
-					out[i..].rotate_right(n);
-					open = Some(i + n);
 					continue;
 				}
-				open = None;
+				if let Some(pass) = open.take() {
+					out.push(pass);
+				}
 				if !cleared && ops.iter().any(|op| op_touches(op, target)) {
 					out.push(Op::Pass {
 						target,
@@ -833,6 +830,9 @@ fn emit_segs(
 				out.extend(ops);
 			},
 		}
+	}
+	if let Some(pass) = open.take() {
+		out.push(pass);
 	}
 	if !cleared {
 		out.push(Op::Pass { target, extent, globals, clear: Some(clear), draws: Vec::new() });
@@ -6334,5 +6334,157 @@ mod tests {
 		// The scene nothing drew is walked every time.
 		assert_eq!(refs(&outer, whole, 2.0, &slots).len(), 1);
 		assert_eq!(WALKS.get(), walks + 5);
+	}
+
+	#[test]
+	fn emit_segs_hoists_independent_ops_before_open_pass() {
+		let extent = [64, 64];
+		let clear = [0.0; 4];
+		let draw = |tex, range| Draw {
+			pipe: Pipe::Solid,
+			tex,
+			range,
+			bounds: Rect::new(0.0, 0.0, 10.0, 10.0),
+		};
+		let copy = |src, dst| Op::Copy { src, dst, extent };
+		let mut out = vec![copy(Tex::Pool(9), Tex::Pool(10))];
+		emit_segs(&mut out, Tex::Frame, extent, 0, clear, vec![
+			Seg::Draws(Vec::new()),
+			Seg::Draws(vec![draw(Tex::Pool(0), 0..1)]),
+			Seg::Ops(vec![copy(Tex::Pool(1), Tex::Pool(2))]),
+			Seg::Ops(vec![copy(Tex::Pool(3), Tex::Pool(4))]),
+			Seg::Draws(vec![draw(Tex::Dummy, 1..2)]),
+		]);
+		assert_eq!(out.len(), 4);
+		assert!(matches!(out[0], Op::Copy { src: Tex::Pool(9), dst: Tex::Pool(10), .. }));
+		assert!(matches!(out[1], Op::Copy { src: Tex::Pool(1), dst: Tex::Pool(2), .. }));
+		assert!(matches!(out[2], Op::Copy { src: Tex::Pool(3), dst: Tex::Pool(4), .. }));
+		match &out[3] {
+			Op::Pass { target, clear: pass_clear, draws, .. } => {
+				assert_eq!(*target, Tex::Frame);
+				assert_eq!(*pass_clear, Some(clear));
+				assert_eq!(draws.len(), 2);
+				assert_eq!(draws[0].range, 0..1);
+				assert_eq!(draws[1].range, 1..2);
+			},
+			other => panic!("expected hoisted pass last, got {other:?}"),
+		}
+	}
+
+	#[test]
+	fn emit_segs_flushes_open_pass_on_touch_and_overwrite() {
+		let extent = [64, 64];
+		let clear = [1.0, 0.0, 0.0, 1.0];
+		let draw = |tex, range| Draw {
+			pipe: Pipe::Solid,
+			tex,
+			range,
+			bounds: Rect::new(0.0, 0.0, 10.0, 10.0),
+		};
+		// Op touching `target` flushes the open pass and leaves the next pass
+		// uncleared.
+		let mut out = Vec::new();
+		emit_segs(&mut out, Tex::Frame, extent, 0, clear, vec![
+			Seg::Draws(vec![draw(Tex::Dummy, 0..1)]),
+			Seg::Ops(vec![Op::Copy { src: Tex::Frame, dst: Tex::Pool(1), extent }]),
+			Seg::Draws(vec![draw(Tex::Dummy, 1..2)]),
+		]);
+		assert_eq!(out.len(), 3);
+		assert!(matches!(&out[0], Op::Pass { clear: Some(_), draws, .. } if draws.len() == 1));
+		assert!(matches!(out[1], Op::Copy { src: Tex::Frame, dst: Tex::Pool(1), .. }));
+		assert!(matches!(&out[2], Op::Pass { clear: None, draws, .. } if draws.len() == 1));
+
+		// Op overwriting a texture read by the open pass also flushes it before
+		// the op.
+		let mut out = Vec::new();
+		emit_segs(&mut out, Tex::Frame, extent, 0, clear, vec![
+			Seg::Draws(vec![draw(Tex::Pool(0), 0..1)]),
+			Seg::Ops(vec![Op::Copy { src: Tex::Pool(2), dst: Tex::Pool(0), extent }]),
+			Seg::Draws(vec![draw(Tex::Pool(0), 1..2)]),
+		]);
+		assert_eq!(out.len(), 3);
+		assert!(matches!(&out[0], Op::Pass { clear: Some(_), draws, .. } if draws.len() == 1));
+		assert!(matches!(out[1], Op::Copy { src: Tex::Pool(2), dst: Tex::Pool(0), .. }));
+		assert!(matches!(&out[2], Op::Pass { clear: None, draws, .. } if draws.len() == 1));
+	}
+
+	#[test]
+	fn emit_segs_places_clear_pass_before_target_touch_or_at_end() {
+		let extent = [32, 32];
+		let clear = [0.5; 4];
+		// Op touching `target` before any draws triggers an empty clear pass
+		// first.
+		let mut out = Vec::new();
+		emit_segs(&mut out, Tex::Frame, extent, 0, clear, vec![Seg::Ops(vec![Op::Copy {
+			src: Tex::Frame,
+			dst: Tex::Pool(0),
+			extent,
+		}])]);
+		assert_eq!(out.len(), 2);
+		assert!(matches!(&out[0], Op::Pass { clear: Some(_), draws, .. } if draws.is_empty()));
+		assert!(matches!(out[1], Op::Copy { src: Tex::Frame, dst: Tex::Pool(0), .. }));
+
+		// No draws and only independent ops: clear pass goes at the end.
+		let mut out = Vec::new();
+		emit_segs(&mut out, Tex::Frame, extent, 0, clear, vec![Seg::Ops(vec![Op::Copy {
+			src: Tex::Pool(1),
+			dst: Tex::Pool(2),
+			extent,
+		}])]);
+		assert_eq!(out.len(), 2);
+		assert!(matches!(out[0], Op::Copy { src: Tex::Pool(1), dst: Tex::Pool(2), .. }));
+		assert!(matches!(&out[1], Op::Pass { clear: Some(_), draws, .. } if draws.is_empty()));
+	}
+
+	#[test]
+	fn replay_record_slots_preaggregates_pinned_slots() {
+		let mut slots = Slots::default();
+		let all_sited = SlotId::next();
+		let partial = SlotId::next();
+		let unsited = SlotId::next();
+		slots.set(all_sited, crate::SlotValue { opacity: Some(0.5), transform: None });
+		slots.set(partial, crate::SlotValue { opacity: Some(0.25), transform: None });
+		slots.set(unsited, crate::SlotValue { opacity: Some(0.75), transform: None });
+
+		let make_site = |slot| SlotSite {
+			slot,
+			cmd: 0,
+			comp: 0,
+			transform: Mat4::IDENTITY,
+			opacity: 0.5,
+			placed: 0,
+			clip: 0,
+			key: None,
+			items: 0..0,
+			hashes: 0..0,
+		};
+
+		let mut replay = Replay::default();
+		replay.reset();
+		replay.sites.push(make_site(all_sited));
+		replay.sites.push(make_site(all_sited));
+		replay.sites.push(make_site(partial));
+		replay.record_slots(
+			[all_sited, all_sited, partial, partial, unsited, unsited, unsited].into_iter(),
+			&slots,
+		);
+		assert_eq!(replay.slots.len(), 2);
+		assert!(!replay.slots.iter().any(|&(s, _)| s == all_sited));
+		assert!(replay.slots.contains(&(partial, slots.hash(partial))));
+		assert!(replay.slots.contains(&(unsited, slots.hash(unsited))));
+
+		replay.reset();
+		replay.record_slots(std::iter::empty(), &slots);
+		assert!(replay.slots.is_empty());
+	}
+
+	#[test]
+	fn rects_union_computes_tight_bounding_box() {
+		assert_eq!(rects_union(&[]), None);
+		assert_eq!(rects_union(&[[10, 20, 30, 40]]), Some([10, 20, 30, 40]));
+		assert_eq!(
+			rects_union(&[[10, 50, 20, 10], [5, 10, 15, 20], [40, 25, 10, 50]]),
+			Some([5, 10, 45, 65]),
+		);
 	}
 }
