@@ -51,6 +51,7 @@
 //! ([`stencil_surface::View::returned`]).
 
 use stencil_editor::FileView;
+use stencil_hash::{HashMap, HashSet};
 use stencil_kit::{
 	DotState, Empty, Kbds, StatusDot,
 	browser::BrowserView,
@@ -633,32 +634,34 @@ pub struct Drag {
 #[derive(Default)]
 pub struct Stage {
 	/// `.tn-stage`.
-	root:     NodeId,
+	root:       NodeId,
 	/// Every pane of every tab.
-	panes:    Vec<PaneView>,
+	panes:      Vec<PaneView>,
+	/// Index of [`Self::panes`] by pane id.
+	pane_index: HashMap<u64, usize>,
 	/// Divider grips by split id.
-	dividers: Vec<(u64, NodeId)>,
+	dividers:   Vec<(u64, NodeId)>,
 	/// A divider drag in progress.
-	drag:     Option<Drag>,
+	drag:       Option<Drag>,
 	/// The arrangement last laid out.
-	laid:     Option<Laid>,
+	laid:       Option<Laid>,
 	/// A rearrangement under way.
-	motion:   Option<Motion>,
+	motion:     Option<Motion>,
 	/// A tab switch the stage still lags behind.
-	lag:      Option<Lag>,
+	lag:        Option<Lag>,
 	/// The pane warming up out of sight.
-	warming:  Option<Warming>,
+	warming:    Option<Warming>,
 	/// When the next warm-up may start (document ms).
-	warm_at:  f64,
+	warm_at:    f64,
 	/// The font settings the faces were last set from ([`sync_face`]).
-	face:     Option<Faces>,
+	face:       Option<Faces>,
 	/// The tab and pane focused at the last sync ([`hand_off_focus`]).
-	focus:    Option<(u64, u64)>,
+	focus:      Option<(u64, u64)>,
 	/// Counts focus handoffs, so a finished one leaves a newer one's classes.
-	handoffs: u64,
+	handoffs:   u64,
 	/// The pane a press just focused: its program's composer stays folded
 	/// until the press ends ([`typed_in`]).
-	pressed:  Option<u64>,
+	pressed:    Option<u64>,
 }
 
 impl Stage {
@@ -672,11 +675,44 @@ impl Stage {
 		self.drag.is_some()
 	}
 
+	/// Mounted pane view `id` in O(1).
+	fn pane(&self, id: u64) -> Option<&PaneView> {
+		self.pane_index.get(&id).and_then(|&i| self.panes.get(i))
+	}
+
+	/// Mounted pane view `id`, mutably, in O(1).
+	fn pane_mut(&mut self, id: u64) -> Option<&mut PaneView> {
+		self
+			.pane_index
+			.get(&id)
+			.copied()
+			.and_then(|i| self.panes.get_mut(i))
+	}
+
+	/// Appends `view` and records its index in [`Self::pane_index`].
+	fn push_pane(&mut self, view: PaneView) {
+		let idx = self.panes.len();
+		self.pane_index.insert(view.id, idx);
+		self.panes.push(view);
+	}
+
+	/// Retains panes matching `f`, rebuilding [`Self::pane_index`] if any were
+	/// dropped.
+	fn retain_panes(&mut self, f: impl FnMut(&PaneView) -> bool) {
+		let before = self.panes.len();
+		self.panes.retain(f);
+		if self.panes.len() != before {
+			self.pane_index.clear();
+			for (i, v) in self.panes.iter().enumerate() {
+				self.pane_index.insert(v.id, i);
+			}
+		}
+	}
+
 	/// Pane `id`'s grid, or tmux pane mirror `id`'s overlay grid
 	/// ([`super::tmux`]).
 	pub fn grid_mut(&mut self, id: u64) -> Option<&mut Grid> {
-		let at = self.panes.iter().position(|v| v.id == id);
-		match at {
+		match self.pane_index.get(&id).copied() {
 			Some(at) => self.panes[at].body.grid_mut(),
 			None => self.panes.iter_mut().find_map(|v| v.tmux.grid_mut(id)),
 		}
@@ -684,8 +720,7 @@ impl Stage {
 
 	/// Pane `id`'s grid, or tmux pane mirror `id`'s overlay grid.
 	pub fn grid(&self, id: u64) -> Option<&Grid> {
-		let found = self.panes.iter().find(|v| v.id == id);
-		match found {
+		match self.pane(id) {
 			Some(v) => v.body.grid(),
 			None => self.panes.iter().find_map(|v| v.tmux.grid(id)),
 		}
@@ -715,20 +750,12 @@ impl Stage {
 
 	/// Browser block `id`'s view.
 	pub fn web(&self, id: u64) -> Option<&BrowserView> {
-		self
-			.panes
-			.iter()
-			.find(|v| v.id == id)
-			.and_then(|v| v.body.web())
+		self.pane(id).and_then(|v| v.body.web())
 	}
 
 	/// Browser block `id`'s view.
 	pub fn web_mut(&mut self, id: u64) -> Option<&mut BrowserView> {
-		self
-			.panes
-			.iter_mut()
-			.find(|v| v.id == id)
-			.and_then(|v| v.body.web_mut())
+		self.pane_mut(id).and_then(|v| v.body.web_mut())
 	}
 
 	/// Every browser block's view with its block's id.
@@ -746,20 +773,12 @@ impl Stage {
 
 	/// File block `id`'s view.
 	pub fn file(&self, id: u64) -> Option<&FileView> {
-		self
-			.panes
-			.iter()
-			.find(|v| v.id == id)
-			.and_then(|v| v.body.file())
+		self.pane(id).and_then(|v| v.body.file())
 	}
 
 	/// File block `id`'s view.
 	pub fn file_mut(&mut self, id: u64) -> Option<&mut FileView> {
-		self
-			.panes
-			.iter_mut()
-			.find(|v| v.id == id)
-			.and_then(|v| v.body.file_mut())
+		self.pane_mut(id).and_then(|v| v.body.file_mut())
 	}
 
 	/// Every terminal grid with its pane's id and root (`.tn-pane`).
@@ -780,20 +799,12 @@ impl Stage {
 
 	/// Task-manager block `id`'s view.
 	pub fn procs(&self, id: u64) -> Option<&super::procs::ProcsView> {
-		self
-			.panes
-			.iter()
-			.find(|v| v.id == id)
-			.and_then(|v| v.body.procs())
+		self.pane(id).and_then(|v| v.body.procs())
 	}
 
 	/// Task-manager block `id`'s view.
 	pub fn procs_mut(&mut self, id: u64) -> Option<&mut super::procs::ProcsView> {
-		self
-			.panes
-			.iter_mut()
-			.find(|v| v.id == id)
-			.and_then(|v| v.body.procs_mut())
+		self.pane_mut(id).and_then(|v| v.body.procs_mut())
 	}
 
 	/// Every task-manager block's view.
@@ -808,20 +819,12 @@ impl Stage {
 
 	/// Screen block `id`'s view.
 	pub fn screen(&self, id: u64) -> Option<&super::screen::ScreenView> {
-		self
-			.panes
-			.iter()
-			.find(|v| v.id == id)
-			.and_then(|v| v.body.screen())
+		self.pane(id).and_then(|v| v.body.screen())
 	}
 
 	/// Screen block `id`'s view, mutably.
 	pub fn screen_mut(&mut self, id: u64) -> Option<&mut super::screen::ScreenView> {
-		self
-			.panes
-			.iter_mut()
-			.find(|v| v.id == id)
-			.and_then(|v| v.body.screen_mut())
+		self.pane_mut(id).and_then(|v| v.body.screen_mut())
 	}
 
 	/// Every screen block's view.
@@ -836,20 +839,12 @@ impl Stage {
 
 	/// Git block `id`'s view.
 	pub fn git(&self, id: u64) -> Option<&super::git::GitView> {
-		self
-			.panes
-			.iter()
-			.find(|v| v.id == id)
-			.and_then(|v| v.body.git())
+		self.pane(id).and_then(|v| v.body.git())
 	}
 
 	/// Git block `id`'s view, mutably.
 	pub fn git_mut(&mut self, id: u64) -> Option<&mut super::git::GitView> {
-		self
-			.panes
-			.iter_mut()
-			.find(|v| v.id == id)
-			.and_then(|v| v.body.git_mut())
+		self.pane_mut(id).and_then(|v| v.body.git_mut())
 	}
 
 	/// Every git block's view, mutably.
@@ -867,20 +862,12 @@ impl Stage {
 
 	/// SQLite block `id`'s view.
 	pub fn sqlite(&self, id: u64) -> Option<&super::sqlite::SqliteView> {
-		self
-			.panes
-			.iter()
-			.find(|v| v.id == id)
-			.and_then(|v| v.body.sqlite())
+		self.pane(id).and_then(|v| v.body.sqlite())
 	}
 
 	/// SQLite block `id`'s view, mutably.
 	pub fn sqlite_mut(&mut self, id: u64) -> Option<&mut super::sqlite::SqliteView> {
-		self
-			.panes
-			.iter_mut()
-			.find(|v| v.id == id)
-			.and_then(|v| v.body.sqlite_mut())
+		self.pane_mut(id).and_then(|v| v.body.sqlite_mut())
 	}
 
 	/// Every SQLite block's view.
@@ -895,20 +882,12 @@ impl Stage {
 
 	/// Notebook block `id`'s view.
 	pub fn notebook(&self, id: u64) -> Option<&super::notebook::NotebookView> {
-		self
-			.panes
-			.iter()
-			.find(|v| v.id == id)
-			.and_then(|v| v.body.notebook())
+		self.pane(id).and_then(|v| v.body.notebook())
 	}
 
 	/// Notebook block `id`'s view, mutably.
 	pub fn notebook_mut(&mut self, id: u64) -> Option<&mut super::notebook::NotebookView> {
-		self
-			.panes
-			.iter_mut()
-			.find(|v| v.id == id)
-			.and_then(|v| v.body.notebook_mut())
+		self.pane_mut(id).and_then(|v| v.body.notebook_mut())
 	}
 
 	/// Every notebook block's view.
@@ -923,20 +902,12 @@ impl Stage {
 
 	/// Board block `id`'s view.
 	pub fn board(&self, id: u64) -> Option<&super::board::BoardView> {
-		self
-			.panes
-			.iter()
-			.find(|v| v.id == id)
-			.and_then(|v| v.body.board())
+		self.pane(id).and_then(|v| v.body.board())
 	}
 
 	/// Board block `id`'s view, mutably.
 	pub fn board_mut(&mut self, id: u64) -> Option<&mut super::board::BoardView> {
-		self
-			.panes
-			.iter_mut()
-			.find(|v| v.id == id)
-			.and_then(|v| v.body.board_mut())
+		self.pane_mut(id).and_then(|v| v.body.board_mut())
 	}
 
 	/// Every board block's view.
@@ -951,20 +922,12 @@ impl Stage {
 
 	/// Carly block `id`'s view.
 	pub fn carly(&self, id: u64) -> Option<&super::carly::block::CarlyView> {
-		self
-			.panes
-			.iter()
-			.find(|v| v.id == id)
-			.and_then(|v| v.body.carly())
+		self.pane(id).and_then(|v| v.body.carly())
 	}
 
 	/// Carly block `id`'s view, mutably.
 	pub fn carly_mut(&mut self, id: u64) -> Option<&mut super::carly::block::CarlyView> {
-		self
-			.panes
-			.iter_mut()
-			.find(|v| v.id == id)
-			.and_then(|v| v.body.carly_mut())
+		self.pane_mut(id).and_then(|v| v.body.carly_mut())
 	}
 
 	/// Every Carly block's view.
@@ -979,20 +942,12 @@ impl Stage {
 
 	/// Canvas block `id`'s view.
 	pub fn canvas(&self, id: u64) -> Option<&super::canvas::CanvasBlockView> {
-		self
-			.panes
-			.iter()
-			.find(|v| v.id == id)
-			.and_then(|v| v.body.canvas())
+		self.pane(id).and_then(|v| v.body.canvas())
 	}
 
 	/// Canvas block `id`'s view, mutably.
 	pub fn canvas_mut(&mut self, id: u64) -> Option<&mut super::canvas::CanvasBlockView> {
-		self
-			.panes
-			.iter_mut()
-			.find(|v| v.id == id)
-			.and_then(|v| v.body.canvas_mut())
+		self.pane_mut(id).and_then(|v| v.body.canvas_mut())
 	}
 
 	/// Every canvas block's view.
@@ -1007,20 +962,12 @@ impl Stage {
 
 	/// Profile block `id`'s view.
 	pub fn profiler(&self, id: u64) -> Option<&super::profiler::ProfilerView> {
-		self
-			.panes
-			.iter()
-			.find(|v| v.id == id)
-			.and_then(|v| v.body.profiler())
+		self.pane(id).and_then(|v| v.body.profiler())
 	}
 
 	/// Profile block `id`'s view, mutably.
 	pub fn profiler_mut(&mut self, id: u64) -> Option<&mut super::profiler::ProfilerView> {
-		self
-			.panes
-			.iter_mut()
-			.find(|v| v.id == id)
-			.and_then(|v| v.body.profiler_mut())
+		self.pane_mut(id).and_then(|v| v.body.profiler_mut())
 	}
 
 	/// Every profile block's view.
@@ -1035,8 +982,7 @@ impl Stage {
 
 	/// Pane `id`'s surface views, or tmux pane mirror `id`'s overlay's.
 	pub fn surfaces(&self, id: u64) -> Option<&super::surface::Views> {
-		let found = self.panes.iter().find(|v| v.id == id);
-		match found {
+		match self.pane(id) {
 			Some(v) => Some(&v.surfaces),
 			None => self.panes.iter().find_map(|v| v.tmux.surfaces(id)),
 		}
@@ -1045,8 +991,7 @@ impl Stage {
 	/// Pane `id`'s grid with its surface views, or tmux pane mirror `id`'s
 	/// overlay's.
 	pub fn surfaces_mut(&mut self, id: u64) -> Option<(&mut Grid, &mut super::surface::Views)> {
-		let at = self.panes.iter().position(|v| v.id == id);
-		match at {
+		match self.pane_index.get(&id).copied() {
 			Some(at) => {
 				let v = &mut self.panes[at];
 				Some((v.body.grid_mut()?, &mut v.surfaces))
@@ -1064,7 +1009,7 @@ impl Stage {
 	/// Pane `id`'s crashed page that fills it: its screen surface's, or the
 	/// cover of a developer crash ([`crash_pane`]).
 	pub(super) fn crash_page(&self, id: u64) -> Option<&stencil_surface::View> {
-		let v = self.panes.iter().find(|v| v.id == id)?;
+		let v = self.pane(id)?;
 		v.crash
 			.as_ref()
 			.map(|cover| &cover.view)
@@ -1074,7 +1019,7 @@ impl Stage {
 
 	/// Pane `id`'s `.tn-pane`.
 	pub fn pane_root(&self, id: u64) -> Option<NodeId> {
-		self.panes.iter().find(|v| v.id == id).map(|v| v.root)
+		self.pane(id).map(|v| v.root)
 	}
 
 	/// Pane `id`'s `.tn-pane` and `.tn-body` when its body draws no
@@ -1082,9 +1027,8 @@ impl Stage {
 	/// show a still of that body.
 	pub fn native_body(&self, id: u64) -> Option<(NodeId, NodeId)> {
 		self
-			.panes
-			.iter()
-			.find(|v| v.id == id && v.body.grid().is_none())
+			.pane(id)
+			.filter(|v| v.body.grid().is_none())
 			.map(|v| (v.root, v.inner))
 	}
 }
@@ -1465,7 +1409,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	super::files::drag::attach_pane_body(ui, r.body, id);
 	super::panedrag::attach_pane(ui, r.root, id);
 	super::pip::attach(ui, r.root, id);
-	app.stage.panes.push(PaneView {
+	app.stage.push_pane(PaneView {
 		id,
 		root: r.root,
 		bar: r.bar,
@@ -1544,9 +1488,7 @@ pub fn crash_pane(app: &mut Tern, pane: u64, why: &str) -> Result<(), String> {
 	app.render();
 	let Tern { ui, stage, session, .. } = app;
 	let mounted = stage
-		.panes
-		.iter_mut()
-		.find(|v| v.id == pane)
+		.pane_mut(pane)
 		.ok_or_else(|| format!("crash-pane: pane {pane} is not mounted"))?;
 	if let Some(term) = session.pane(pane).and_then(|p| p.term.as_ref())
 		&& term
@@ -1761,7 +1703,7 @@ fn cold(app: &Tern) -> Option<u64> {
 	let one = super::phone::on(app);
 	let (order, _) = app.session.sync_order();
 	order.into_iter().find(|&id| {
-		let view = app.stage.panes.iter().find(|v| v.id == id);
+		let view = app.stage.pane(id);
 		let tab = app.session.tab_of(id).map(|at| &app.session.tabs[at]);
 		view.is_some_and(|v| !v.warm && v.body.grid().is_some())
 			&& app
@@ -1902,7 +1844,7 @@ fn end_warm(app: &mut Tern) {
 	let due = app.ui.now + WARM_GAP_MS;
 	app.stage.warm_at = due;
 	app.ui.wake_at(due);
-	let Some(view) = app.stage.panes.iter_mut().find(|v| v.id == w.pane) else {
+	let Some(view) = app.stage.pane_mut(w.pane) else {
 		return;
 	};
 	view.warm |= w.tries > 0;
@@ -2011,19 +1953,20 @@ pub fn sync(app: &mut Tern) {
 			});
 		}
 	}
+	let alive_set: HashSet<u64> = alive.iter().copied().collect();
 	// Reviews that end put back their repository's open file.
 	let ended: Vec<super::git::review::Ending> = app
 		.stage
 		.panes
 		.iter()
-		.filter(|v| !alive.contains(&v.id))
+		.filter(|v| !alive_set.contains(&v.id))
 		.filter_map(|v| v.body.git())
 		.filter_map(super::git::review::ending)
 		.collect();
 	let ui = &mut app.ui;
 	let mut ghosts = Vec::new();
-	app.stage.panes.retain(|v| {
-		let keep = alive.contains(&v.id);
+	app.stage.retain_panes(|v| {
+		let keep = alive_set.contains(&v.id);
 		if !keep {
 			// A closed pane's last frame stays to slide out.
 			tracing::debug!(id = v.id, "pane view closed");
@@ -2634,8 +2577,7 @@ fn ripple(
 	let id = view.id;
 	view.ripple = Some(ui.after(kind.ms(), move |app: &mut Tern| {
 		let Tern { ui, stage, .. } = app;
-		let found = stage.panes.iter_mut().find(|v| v.id == id);
-		if let Some(view) = found {
+		if let Some(view) = stage.pane_mut(id) {
 			view.ripple = None;
 			end_ripple(ui, view);
 		}
@@ -2654,8 +2596,7 @@ fn finish(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView) {
 	let id = view.id;
 	view.finish = Some(ui.after(FINISH_MS, move |app: &mut Tern| {
 		let Tern { ui, stage, .. } = app;
-		let found = stage.panes.iter_mut().find(|v| v.id == id);
-		if let Some(view) = found {
+		if let Some(view) = stage.pane_mut(id) {
 			view.finish = None;
 			ui.remove_class(view.root, "finished");
 		}
@@ -2685,8 +2626,7 @@ fn end_ripple(ui: &mut stencil_ui::Ui<Tern>, view: &PaneView) {
 /// files dropped onto it went in ([`super::files::drag`]).
 pub fn drop_ripple(app: &mut Tern, id: u64, x: f32, y: f32) {
 	let Tern { ui, stage, .. } = app;
-	let found = stage.panes.iter_mut().find(|v| v.id == id);
-	if let Some(view) = found {
+	if let Some(view) = stage.pane_mut(id) {
 		ripple(ui, view, Ripple::Drop, Some((x, y)));
 	}
 }
@@ -3517,9 +3457,14 @@ pub fn fit(app: &mut Tern) {
 	let mut resized = false;
 	let Tern { ui, session, stage, .. } = app;
 	let version = session.version;
+	let visible_set: HashSet<u64> = visible.iter().copied().collect();
 	let mut plans = Vec::new();
 	for view in &mut stage.panes {
-		let Some(grid) = view.body.grid_mut().filter(|_| visible.contains(&view.id)) else {
+		let Some(grid) = view
+			.body
+			.grid_mut()
+			.filter(|_| visible_set.contains(&view.id))
+		else {
 			view.surfaces.clear_fit();
 			continue;
 		};
@@ -3545,7 +3490,11 @@ pub fn fit(app: &mut Tern) {
 		resize(session, &plans);
 	}
 	for view in &mut stage.panes {
-		let Some(grid) = view.body.grid_mut().filter(|_| visible.contains(&view.id)) else {
+		let Some(grid) = view
+			.body
+			.grid_mut()
+			.filter(|_| visible_set.contains(&view.id))
+		else {
 			continue;
 		};
 		let prep = plans
@@ -3668,13 +3617,14 @@ pub fn tick(app: &mut Tern) -> bool {
 	}
 	let mut frames = warm(app);
 	let visible = shown(app).map_or_default(Tab::visible);
+	let visible_set: HashSet<u64> = visible.iter().copied().collect();
 	let typed = typed_in(app, shown(app).map(|t| t.focus));
 	let places = places_shown(app, shown(app));
 	let window = app.session.window_focused;
 	let shown = super::surface::Cx::of(app, true);
 	let Tern { ui, session, stage, .. } = app;
 	for view in &mut stage.panes {
-		if !visible.contains(&view.id) {
+		if !visible_set.contains(&view.id) {
 			continue;
 		}
 		if let Some(cover) = &mut view.crash {

@@ -44,6 +44,7 @@ use stencil_editor::{
 	Bar, Crumb, EditorHost, EditorMut, Failure, FailureKind, FileAction, FileView, Load, SaveFailed,
 	SaveRequest, Status,
 };
+use stencil_hash::HashMap;
 use stencil_kit::{MenuHandle, MenuItem};
 use stencil_system::{DialogResult, MessageBox, MessageKind, SaveDialog};
 use stencil_textbuf::{ChangeSet, Rope, Transaction};
@@ -90,62 +91,68 @@ const SETTLE_MS: f64 = 400.0;
 #[derive(Default)]
 pub struct Files {
 	/// The file service client (one link per host).
-	client:      client::Files,
+	client:       client::Files,
 	/// Hosts linked so far, with the daemon connection each goes through
 	/// (`None`: this machine's in-process hub).
-	linked:      Vec<(HostId, Option<Client>)>,
+	linked:       Vec<(HostId, Option<Client>)>,
 	/// This machine runs its hub in-process (no daemon).
-	local:       bool,
+	local:        bool,
 	/// Every open document.
-	docs:        Vec<Doc>,
+	docs:         Vec<Doc>,
+	/// Index of [`Self::docs`] by document id.
+	doc_index:    HashMap<u64, usize>,
 	/// What each block shows: block id, the session's epoch for it, doc.
-	blocks:      Vec<Shown>,
+	blocks:       Vec<Shown>,
+	/// Index of [`Self::blocks`] by block id.
+	block_index:  HashMap<u64, usize>,
 	/// The blocks a dialog asks about, one entry per dialog waiting for an
 	/// answer (no auto-save meanwhile).
-	asking:      Vec<u64>,
+	asking:       Vec<u64>,
 	/// Blocks told once that they are read-only.
-	told:        Vec<u64>,
+	told:         Vec<u64>,
 	/// The window's waker, for the documents' highlighters.
-	waker:       stencil_thread::Wake,
+	waker:        stencil_thread::Wake,
 	/// Byte fetches for other things than a document's own bytes.
-	fetches:     Vec<Fetch>,
+	fetches:      Vec<Fetch>,
 	/// Downloads of the web images rendered Markdown shows.
-	web:         web::Downloads,
+	web:          web::Downloads,
 	/// Files opened lately, newest first (the Files scope lists them on
 	/// top).
-	recent:      Vec<FileRef>,
+	recent:       Vec<FileRef>,
 	/// Notes closed whose Undo has not run out: deleted when it does.
-	closing:     Vec<ClosedNote>,
+	closing:      Vec<ClosedNote>,
 	/// New notes waiting for their (empty) text to load, and what they
 	/// start out holding ([`seeded_note`]).
-	seeds:       Vec<(FileRef, String)>,
+	seeds:        Vec<(FileRef, String)>,
 	/// A recording of where the views stand is due ([`record_soon`]).
-	recording:   bool,
+	recording:    bool,
 	/// The auto-save delay's timer is set ([`arm_auto_save`]).
-	auto_timer:  bool,
+	auto_timer:   bool,
 	/// Blocks' own documents ([`open_document`]).
-	handles:     Vec<Bound>,
+	handles:      Vec<Bound>,
+	/// Index of [`Self::handles`] by [`DocHandle`] id.
+	handle_index: HashMap<u64, usize>,
 	/// The last [`DocHandle`] given out.
-	last_handle: u64,
+	last_handle:  u64,
 	/// Stats [`stat`] asked, by ticket, and where each answer goes.
-	stats:       Vec<(u64, StatReply)>,
+	stats:        Vec<(u64, StatReply)>,
 	/// Byte fetches of blocks that ended ([`fetch_bytes`]): block, key,
 	/// bytes or why not.
-	arrived:     Vec<(u64, String, Fetched)>,
+	arrived:      Vec<(u64, String, Fetched)>,
 	/// A pasted clipboard image, while the focused rendered Markdown view
 	/// takes the paste ([`paste_markdown_image`]).
-	pasted:      Option<stencil_window::Image>,
+	pasted:       Option<stencil_window::Image>,
 	/// The document the Files pane's hover card holds open ([`hold_peek`]).
-	peeked:      Option<u64>,
+	peeked:       Option<u64>,
 	/// The phone's file pages' ways back ([`phone::Pages`]).
-	pages:       phone::Pages,
+	pages:        phone::Pages,
 	/// A tab or session closing as its blocks' unsaved text is settled
 	/// ([`guard_close`]).
-	settling:    Settling,
+	settling:     Settling,
 	/// Loads stop after each document's first chunk ([`hold_loads`]).
-	hold:        bool,
+	hold:         bool,
 	/// The events held back meanwhile, in order.
-	held:        Vec<FileEvent>,
+	held:         Vec<FileEvent>,
 }
 
 /// Where closing a tab or session stands with the unsaved text of its file
@@ -191,9 +198,7 @@ pub(super) fn hold_peek(app: &mut Tern, file: Option<&FileRef>) -> bool {
 			d.id
 		} else {
 			let id = files.client.open(file, false);
-			files
-				.docs
-				.push(Doc::new(id, file.clone(), Kind::guess(&file.path)));
+			files.push_doc(Doc::new(id, file.clone(), Kind::guess(&file.path)));
 			id
 		}),
 		None => None,
@@ -206,7 +211,7 @@ pub(super) fn hold_peek(app: &mut Tern, file: Option<&FileRef>) -> bool {
 /// one.
 pub(super) fn peeked(app: &Tern) -> Option<Peeked> {
 	let id = app.files.peeked?;
-	let doc = app.files.docs.iter().find(|d| d.id == id)?;
+	let doc = app.files.doc(id)?;
 	if doc.error.is_some() || matches!(doc.load, Load::Failed(_)) {
 		return Some(Peeked::Other);
 	}
@@ -223,7 +228,7 @@ pub(super) fn peeked(app: &Tern) -> Option<Peeked> {
 /// `peeked` has no text to give.
 pub(super) fn peeked_git(app: &Tern) -> Option<PeekGit> {
 	let id = app.files.peeked?;
-	let doc = app.files.docs.iter().find(|d| d.id == id)?;
+	let doc = app.files.doc(id)?;
 	let failed = doc.error.is_some() || matches!(doc.load, Load::Failed(_));
 	(!failed && doc.text.is_some() && doc.load == Load::Ready).then(|| doc.peek_git())
 }
@@ -1059,7 +1064,7 @@ fn follow(app: &mut Tern, from: &FileRef, to: &FileRef) -> bool {
 	// file's contents are identical) and the edits stay local until a
 	// save writes them at the new path.
 	for id in moved {
-		if let Some(shown) = app.files.blocks.iter_mut().find(|s| s.id == id)
+		if let Some(shown) = app.files.block_mut(id)
 			&& let Some(block) = app.session.pane(id).and_then(Pane::file)
 		{
 			shown.epoch = block.epoch;
@@ -1128,6 +1133,15 @@ pub fn sync(app: &mut Tern) {
 		record::leave_tables(app);
 	}
 	let Tern { ui, stage, files, session, system, crumbs, .. } = app;
+	let auto_save = matches!(session.settings.files.auto_save, AutoSave::AfterDelay(_));
+	let line_height = if files.blocks.is_empty() {
+		0.0
+	} else {
+		let settings = &session.settings;
+		let scale = ui.scale;
+		let row = crate::profile::row_height(&mut ui.fonts, settings, settings.font_size, scale);
+		row / f32::from(settings.font_size)
+	};
 	let mut placed = Vec::new();
 	let mut viewed = Vec::new();
 	let mut want_hex = Vec::new();
@@ -1135,7 +1149,7 @@ pub fn sync(app: &mut Tern) {
 		let Some(block) = session.pane(shown.id).and_then(Pane::file) else {
 			continue;
 		};
-		let Some(doc) = files.docs.iter().find(|d| d.id == shown.doc) else {
+		let Some(doc) = files.doc(shown.doc) else {
 			continue;
 		};
 		let Some(view) = stage.file_mut(shown.id) else {
@@ -1157,20 +1171,18 @@ pub fn sync(app: &mut Tern) {
 				.collect()
 		};
 		let mut status = status(doc, block, trail, now);
-		status.auto_save = matches!(session.settings.files.auto_save, AutoSave::AfterDelay(_));
+		status.auto_save = auto_save;
 		view.set_touch(ui, phone_on);
 		view.status(ui, &status, now);
 		let settings = &session.settings;
-		let scale = ui.scale;
-		let row = crate::profile::row_height(&mut ui.fonts, settings, settings.font_size, scale);
 		let prefs = stencil_editor::Prefs {
-			font:         settings.font_size,
-			line_height:  row / f32::from(settings.font_size),
-			cell_width:   settings.adjust_cell_width,
-			wrap:         wraps_block(settings, block),
+			font: settings.font_size,
+			line_height,
+			cell_width: settings.adjust_cell_width,
+			wrap: wraps_block(settings, block),
 			line_numbers: settings.files.line_numbers,
-			cursor:       settings.cursor.style(settings.cursor.editors),
-			ime:          settings.editor_ime,
+			cursor: settings.cursor.style(settings.cursor.editors),
+			ime: settings.editor_ime,
 		};
 		view.set_prefs(ui, doc.text.as_ref().map(|t| t.borrow()).as_deref(), prefs);
 		match (&doc.text, &doc.bytes, &doc.pages) {
@@ -1229,8 +1241,8 @@ pub fn sync(app: &mut Tern) {
 			viewed.push(shown.id);
 		}
 	}
-	for shown in &mut files.blocks {
-		if let Some(&(_, first)) = placed.iter().find(|(id, _)| *id == shown.id) {
+	for (id, first) in placed {
+		if let Some(shown) = files.block_mut(id) {
 			shown.placed = true;
 			shown.first = first;
 		}
@@ -1243,11 +1255,10 @@ pub fn sync(app: &mut Tern) {
 		}
 	}
 	// Pending caret targets were applied once their text arrived.
-	for shown in files.blocks.clone() {
+	for shown in &files.blocks {
 		let ready = files
-			.docs
-			.iter()
-			.any(|d| d.id == shown.doc && d.text.is_some() && d.load == Load::Ready);
+			.doc(shown.doc)
+			.is_some_and(|d| d.text.is_some() && d.load == Load::Ready);
 		if ready && let Some(block) = session.pane_mut(shown.id).and_then(Pane::file_mut) {
 			block.goto = None;
 			block.heading = None;
@@ -1356,15 +1367,20 @@ pub fn tick(app: &mut Tern, visible: &[u64], window: bool) -> bool {
 /// once its diff landed ([`FirstChange`]); whether any moved.
 fn first_changes(app: &mut Tern, visible: &[u64]) -> bool {
 	let Tern { ui, stage, files, .. } = app;
-	let Files { blocks, docs, .. } = files;
+	let Files { blocks, block_index, docs, doc_index, .. } = files;
 	let mut moved = false;
-	for shown in blocks
-		.iter_mut()
-		.filter(|s| s.first != FirstChange::Off && visible.contains(&s.id))
-	{
-		let Some(doc) = docs
-			.iter()
-			.find(|d| d.id == shown.doc && d.load == Load::Ready)
+	for &id in visible {
+		let Some(&idx) = block_index.get(&id) else {
+			continue;
+		};
+		let shown = &mut blocks[idx];
+		if shown.first == FirstChange::Off {
+			continue;
+		}
+		let Some(doc) = doc_index
+			.get(&shown.doc)
+			.and_then(|&i| docs.get(i))
+			.filter(|d| d.load == Load::Ready)
 		else {
 			continue;
 		};
@@ -1393,18 +1409,14 @@ fn each_view(
 	mut f: impl FnMut(&mut Ui<Tern>, &mut FileView, Option<&mut Document>),
 ) {
 	let Tern { ui, stage, files, .. } = app;
-	for shown in &files.blocks {
-		if !visible.contains(&shown.id) {
+	for &id in visible {
+		let Some(shown) = files.block(id) else {
 			continue;
-		}
+		};
 		let Some(view) = stage.file_mut(shown.id) else {
 			continue;
 		};
-		let text = files
-			.docs
-			.iter()
-			.find(|d| d.id == shown.doc)
-			.and_then(|d| d.text.as_ref());
+		let text = files.doc(shown.doc).and_then(|d| d.text.as_ref());
 		let mut doc = text.map(|t| t.borrow_mut());
 		f(ui, view, doc.as_deref_mut());
 	}
@@ -1437,9 +1449,8 @@ fn record(app: &mut Tern, only: Option<u64>) -> bool {
 		.filter(|s| s.placed && only.is_none_or(|id| id == s.id))
 	{
 		let Some(text) = files
-			.docs
-			.iter()
-			.find(|d| d.id == shown.doc && d.load == Load::Ready)
+			.doc(shown.doc)
+			.filter(|d| d.load == Load::Ready)
 			.and_then(|d| d.text.as_ref())
 		else {
 			continue;
@@ -1552,9 +1563,8 @@ fn held_back(files: &Files, event: &FileEvent) -> bool {
 	};
 	files.held.iter().any(|e| held_doc(e) == Some(doc))
 		|| files
-			.docs
-			.iter()
-			.any(|d| d.id == doc && matches!(d.load, Load::Loading { done, .. } if done > 0))
+			.doc(doc)
+			.is_some_and(|d| matches!(d.load, Load::Loading { done, .. } if done > 0))
 }
 
 /// The document a load's event is for (its metadata, a chunk, its end).
@@ -1633,8 +1643,8 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			true
 		},
 		FileEvent::Loaded { doc } => {
-			let Files { docs, seeds, client: files, .. } = &mut app.files;
-			let Some(d) = docs.iter_mut().find(|d| d.id == doc) else {
+			let Files { docs, doc_index, seeds, client: files, .. } = &mut app.files;
+			let Some(d) = doc_index.get(&doc).copied().and_then(|i| docs.get_mut(i)) else {
 				return false;
 			};
 			d.load = Load::Ready;
@@ -1863,7 +1873,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				phone::saved(app);
 			}
 			for (handle, created) in handles {
-				if let Some(b) = app.files.handles.iter_mut().find(|b| b.handle == handle) {
+				if let Some(b) = app.files.handle_mut(handle) {
 					b.save = SaveState::Saved { created };
 				}
 			}
@@ -1885,7 +1895,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 						SaveState::Failed(error.to_string())
 					},
 				};
-				if let Some(b) = app.files.handles.iter_mut().find(|b| b.handle == handle) {
+				if let Some(b) = app.files.handle_mut(handle) {
 					b.save = state;
 				}
 				return true;
@@ -1978,7 +1988,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				text.borrow_mut().meta.read_only = Some(reason.clone());
 			}
 			for (handle, _) in savers {
-				if let Some(b) = app.files.handles.iter_mut().find(|b| b.handle == handle) {
+				if let Some(b) = app.files.handle_mut(handle) {
 					b.save = SaveState::Failed(reason.clone());
 				}
 			}
@@ -2000,11 +2010,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			}
 			let name = d.file.name().to_owned();
 			let Tern { ui, stage, files, .. } = app;
-			let text = files
-				.docs
-				.iter()
-				.find(|d| d.id == doc)
-				.and_then(|d| d.text.clone());
+			let text = files.doc(doc).and_then(|d| d.text.clone());
 			for shown in files.blocks.iter().filter(|s| s.doc == doc) {
 				if let Some(view) = stage.file_mut(shown.id) {
 					view.set_git_bases(ui, text.as_ref().map(|t| t.borrow()).as_deref(), bases.clone());
@@ -2059,14 +2065,15 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				}
 				return true;
 			}
-			let Some(d) = app
-				.files
-				.docs
-				.iter_mut()
-				.find(|d| d.id == ticket || d.fetch.as_ref().is_some_and(|f| f.0 == ticket))
-			else {
+			let Some(at) = app.files.doc_index.get(&ticket).copied().or_else(|| {
+				app.files
+					.docs
+					.iter()
+					.position(|d| d.fetch.as_ref().is_some_and(|f| f.0 == ticket))
+			}) else {
 				return false;
 			};
+			let d = &mut app.files.docs[at];
 			d.error = Some(error.clone());
 			// A binary its blocks show (from disk, read whole, paged) follows
 			// its file there as a text does ([`watched`]).
@@ -2692,13 +2699,11 @@ fn bind_blocks(app: &mut Tern) {
 		.iter()
 		.filter_map(|p| p.file().map(|b| (p.id, b.epoch, b.file.clone(), b.kind)))
 		.collect();
-	files
-		.blocks
-		.retain(|s| blocks.iter().any(|(id, ..)| *id == s.id));
-	files.handles.retain(|b| session.pane(b.block).is_some());
+	files.retain_blocks(|s| blocks.iter().any(|(id, ..)| *id == s.id));
+	files.retain_handles(|b| session.pane(b.block).is_some());
 	files.arrived.retain(|(b, ..)| session.pane(*b).is_some());
 	for (id, epoch, file, kind) in blocks {
-		let bound = files.blocks.iter().find(|s| s.id == id).copied();
+		let bound = files.block(id).copied();
 		if bound.is_some_and(|s| s.epoch == epoch) || !files.is_linked(file.host) {
 			continue;
 		}
@@ -2706,21 +2711,18 @@ fn bind_blocks(app: &mut Tern) {
 			d.id
 		} else {
 			let doc = files.client.open(&file, true);
-			files.docs.push(Doc::new(doc, file.clone(), kind));
+			files.push_doc(Doc::new(doc, file.clone(), kind));
 			doc
 		};
 		if let Some(view) = stage.file_mut(id) {
 			view.reset(ui);
-			if let Some(d) = files.docs.iter().find(|d| d.id == doc) {
+			if let Some(d) = files.doc(doc) {
 				let text = d.text.as_ref().map(|t| t.borrow());
 				view.set_git_bases(ui, text.as_deref(), d.git.clone());
 			}
 		}
 		let shown = Shown { id, epoch, doc, placed: false, first: FirstChange::Off, kind: None };
-		match files.blocks.iter_mut().find(|s| s.id == id) {
-			Some(s) => *s = shown,
-			None => files.blocks.push(shown),
-		}
+		files.upsert_block(shown);
 	}
 	files.bind_handles();
 	files.close_unused();
@@ -2734,9 +2736,13 @@ fn bind_blocks(app: &mut Tern) {
 /// stands.
 fn follow_kinds(app: &mut Tern) {
 	let Tern { session, files, .. } = app;
-	let Files { blocks, docs, .. } = files;
+	let Files { blocks, docs, doc_index, .. } = files;
 	for shown in blocks {
-		let Some(kind) = docs.iter().find(|d| d.id == shown.doc).map(|d| d.kind) else {
+		let Some(kind) = doc_index
+			.get(&shown.doc)
+			.and_then(|&i| docs.get(i))
+			.map(|d| d.kind)
+		else {
 			continue;
 		};
 		if shown.kind != Some(kind) {
@@ -2776,17 +2782,146 @@ impl Files {
 		self.docs.iter().find(|d| &d.file == file)
 	}
 
-	/// Document `id`, mutably.
+	/// Document `id` in O(1).
+	fn doc(&self, id: u64) -> Option<&Doc> {
+		self.doc_index.get(&id).and_then(|&i| self.docs.get(i))
+	}
+
+	/// Document `id`, mutably, in O(1).
 	fn doc_mut(&mut self, id: u64) -> Option<&mut Doc> {
-		self.docs.iter_mut().find(|d| d.id == id)
+		self
+			.doc_index
+			.get(&id)
+			.copied()
+			.and_then(|i| self.docs.get_mut(i))
+	}
+
+	/// Bound block `id` in O(1).
+	fn block(&self, id: u64) -> Option<&Shown> {
+		self.block_index.get(&id).and_then(|&i| self.blocks.get(i))
+	}
+
+	/// Bound block `id`, mutably, in O(1).
+	fn block_mut(&mut self, id: u64) -> Option<&mut Shown> {
+		self
+			.block_index
+			.get(&id)
+			.copied()
+			.and_then(|i| self.blocks.get_mut(i))
+	}
+
+	/// Handle `h`'s binding in O(1), closing handles included.
+	fn handle(&self, h: DocHandle) -> Option<&Bound> {
+		self
+			.handle_index
+			.get(&h.0)
+			.and_then(|&i| self.handles.get(i))
+	}
+
+	/// Handle `h`'s binding, mutably, in O(1), closing handles included.
+	fn handle_mut(&mut self, h: DocHandle) -> Option<&mut Bound> {
+		self
+			.handle_index
+			.get(&h.0)
+			.copied()
+			.and_then(|i| self.handles.get_mut(i))
+	}
+
+	/// Appends `doc` and records its index in [`Self::doc_index`].
+	fn push_doc(&mut self, doc: Doc) {
+		let idx = self.docs.len();
+		self.doc_index.insert(doc.id, idx);
+		self.docs.push(doc);
+	}
+
+	/// Retains documents matching `f`, rebuilding [`Self::doc_index`] if any
+	/// were dropped.
+	fn retain_docs(&mut self, f: impl FnMut(&Doc) -> bool) {
+		let before = self.docs.len();
+		self.docs.retain(f);
+		if self.docs.len() != before {
+			self.rebuild_doc_index();
+		}
+	}
+
+	/// Rebuilds [`Self::doc_index`] from [`Self::docs`].
+	fn rebuild_doc_index(&mut self) {
+		self.doc_index.clear();
+		for (i, d) in self.docs.iter().enumerate() {
+			self.doc_index.insert(d.id, i);
+		}
+	}
+
+	/// Inserts or replaces `shown` in [`Self::blocks`], keeping
+	/// [`Self::block_index`] in sync.
+	fn upsert_block(&mut self, shown: Shown) {
+		if let Some(&idx) = self.block_index.get(&shown.id) {
+			self.blocks[idx] = shown;
+		} else {
+			let idx = self.blocks.len();
+			self.block_index.insert(shown.id, idx);
+			self.blocks.push(shown);
+		}
+	}
+
+	/// Retains blocks matching `f`, rebuilding [`Self::block_index`] if any
+	/// were dropped.
+	fn retain_blocks(&mut self, f: impl FnMut(&Shown) -> bool) {
+		let before = self.blocks.len();
+		self.blocks.retain(f);
+		if self.blocks.len() != before {
+			self.rebuild_block_index();
+		}
+	}
+
+	/// Rebuilds [`Self::block_index`] from [`Self::blocks`].
+	fn rebuild_block_index(&mut self) {
+		self.block_index.clear();
+		for (i, s) in self.blocks.iter().enumerate() {
+			self.block_index.insert(s.id, i);
+		}
+	}
+
+	/// Appends `bound` and records its index in [`Self::handle_index`].
+	fn push_handle(&mut self, bound: Bound) {
+		let idx = self.handles.len();
+		self.handle_index.insert(bound.handle.0, idx);
+		self.handles.push(bound);
+	}
+
+	/// Removes handle `h` from [`Self::handles`], preserving order and
+	/// rebuilding [`Self::handle_index`].
+	fn remove_handle(&mut self, h: DocHandle) {
+		if let Some(&idx) = self.handle_index.get(&h.0) {
+			self.handles.remove(idx);
+			self.rebuild_handle_index();
+		}
+	}
+
+	/// Retains handles matching `f`, rebuilding [`Self::handle_index`] if any
+	/// were dropped.
+	fn retain_handles(&mut self, f: impl FnMut(&Bound) -> bool) {
+		let before = self.handles.len();
+		self.handles.retain(f);
+		if self.handles.len() != before {
+			self.rebuild_handle_index();
+		}
+	}
+
+	/// Rebuilds [`Self::handle_index`] from [`Self::handles`].
+	fn rebuild_handle_index(&mut self) {
+		self.handle_index.clear();
+		for (i, b) in self.handles.iter().enumerate() {
+			self.handle_index.insert(b.handle.0, i);
+		}
 	}
 
 	/// Closes document `doc` and unbinds its blocks: the next sync opens
 	/// their file afresh ([`bind_blocks`]).
 	fn reopen(&mut self, doc: u64) {
-		self.docs.retain(|d| d.id != doc);
+		self.retain_docs(|d| d.id != doc);
 		self.client.close(doc);
-		self.blocks.retain(|s| s.doc != doc);
+		self.retain_blocks(|s| s.doc != doc);
 		for b in &mut self.handles {
 			if b.doc == Some(doc) {
 				b.doc = None;
@@ -2797,7 +2932,7 @@ impl Files {
 	/// Binds every handle whose host's hub is linked to its file's document,
 	/// opening it as needed.
 	fn bind_handles(&mut self) {
-		let Self { client, linked, docs, handles, .. } = self;
+		let Self { client, linked, docs, doc_index, handles, .. } = self;
 		let waiting = handles
 			.iter_mut()
 			.filter(|b| b.doc.is_none() && linked.iter().any(|(h, _)| *h == b.file.host));
@@ -2806,6 +2941,8 @@ impl Files {
 				d.id
 			} else {
 				let doc = client.open(&b.file, b.create);
+				let idx = docs.len();
+				doc_index.insert(doc, idx);
 				docs.push(Doc::new(doc, b.file.clone(), Kind::guess(&b.file.path)));
 				doc
 			};
@@ -2815,7 +2952,8 @@ impl Files {
 
 	/// Closes the documents no block shows and no handle binds.
 	fn close_unused(&mut self) {
-		let Self { client, blocks, handles, docs, peeked, .. } = self;
+		let Self { client, blocks, handles, docs, doc_index, peeked, .. } = self;
+		let before = docs.len();
 		docs.retain(|d| {
 			let used = blocks.iter().any(|s| s.doc == d.id)
 				|| handles.iter().any(|b| b.doc == Some(d.id))
@@ -2825,31 +2963,32 @@ impl Files {
 			}
 			used
 		});
+		if docs.len() != before {
+			doc_index.clear();
+			for (i, d) in docs.iter().enumerate() {
+				doc_index.insert(d.id, i);
+			}
+		}
 	}
 
 	/// Handle `h`'s binding, unless it was closed.
 	fn bound(&self, h: DocHandle) -> Option<&Bound> {
-		self.handles.iter().find(|b| b.handle == h && !b.closing)
+		self.handle(h).filter(|b| !b.closing)
 	}
 
 	/// Handle `h`'s binding, mutably, unless it was closed.
 	fn bound_mut(&mut self, h: DocHandle) -> Option<&mut Bound> {
-		self
-			.handles
-			.iter_mut()
-			.find(|b| b.handle == h && !b.closing)
+		self.handle_mut(h).filter(|b| !b.closing)
 	}
 
 	/// The document handle `h` binds.
 	fn doc_of_handle(&self, h: DocHandle) -> Option<&Doc> {
-		let doc = self.bound(h)?.doc?;
-		self.docs.iter().find(|d| d.id == doc)
+		self.doc(self.bound(h)?.doc?)
 	}
 
 	/// The document block `id` shows.
 	fn doc_of_block(&self, id: u64) -> Option<&Doc> {
-		let shown = self.blocks.iter().find(|s| s.id == id)?;
-		self.docs.iter().find(|d| d.id == shown.doc)
+		self.doc(self.block(id)?.doc)
 	}
 
 	/// Gives the service the window's waker (and the documents' highlighters
@@ -3411,7 +3550,7 @@ pub fn window_blurred(app: &mut Tern) {
 /// hot-exit journal.
 fn auto_save(app: &mut Tern, doc: u64) {
 	let files = &app.files;
-	let Some(d) = files.docs.iter().find(|d| d.id == doc) else {
+	let Some(d) = files.doc(doc) else {
 		return;
 	};
 	let blocks: Vec<u64> = files
@@ -3728,7 +3867,7 @@ pub fn open_document(app: &mut Tern, block: u64, file: &FileRef, create: bool) -
 	tracing::debug!(
 		handle = handle.0, block, path = %file.path.display(), "block document opened"
 	);
-	files.handles.push(Bound {
+	files.push_handle(Bound {
 		handle,
 		block,
 		file: file.clone(),
@@ -3829,9 +3968,7 @@ pub fn save_document(
 /// that never saved, or is gone).
 pub fn document_save_state(app: &Tern, h: DocHandle) -> SaveState {
 	app.files
-		.handles
-		.iter()
-		.find(|b| b.handle == h)
+		.handle(h)
 		.map_or(SaveState::Idle, |b| b.save.clone())
 }
 
@@ -3851,14 +3988,13 @@ pub fn revert_document(app: &mut Tern, h: DocHandle) {
 /// loaded are sent; the document closes when no file block shows it and
 /// no other handle binds it.
 pub fn close_document(app: &mut Tern, h: DocHandle) {
-	let Some(at) = app.files.handles.iter().position(|b| b.handle == h) else {
+	let Some(b) = app.files.handle_mut(h) else {
 		return;
 	};
-	let b = &mut app.files.handles[at];
 	if b.text.is_some() || b.saving.is_some() {
 		b.closing = true;
 	} else {
-		app.files.handles.remove(at);
+		app.files.remove_handle(h);
 	}
 	app.files.close_unused();
 }
@@ -3945,10 +4081,7 @@ fn flush_handles(app: &mut Tern) -> bool {
 		if b.text.is_none() && b.saving.is_none() {
 			continue;
 		}
-		let Some(doc) = b
-			.doc
-			.and_then(|id| app.files.docs.iter().find(|d| d.id == id))
-		else {
+		let Some(doc) = b.doc.and_then(|id| app.files.doc(id)) else {
 			continue;
 		};
 		let id = doc.id;
@@ -3994,8 +4127,7 @@ fn flush_handles(app: &mut Tern) -> bool {
 	}
 	let before = app.files.handles.len();
 	app.files
-		.handles
-		.retain(|b| !b.closing || b.text.is_some() || b.saving.is_some());
+		.retain_handles(|b| !b.closing || b.text.is_some() || b.saving.is_some());
 	if app.files.handles.len() != before {
 		app.files.close_unused();
 	}
@@ -5145,17 +5277,12 @@ impl CodeHost for Tern {
 				.filter(|s| s.doc == doc && s.id != id)
 				.map(|s| s.id)
 				.collect();
-			for other in others {
-				if let (Some(view), Some(text)) = (
-					self.stage.file_mut(other),
-					self
-						.files
-						.docs
-						.iter()
-						.find(|d| d.id == doc)
-						.and_then(|d| d.text.clone()),
-				) {
-					view.show(&mut self.ui, Some(&text.borrow()));
+			let text = self.files.doc(doc).and_then(|d| d.text.clone());
+			if let Some(text) = text {
+				for other in others {
+					if let Some(view) = self.stage.file_mut(other) {
+						view.show(&mut self.ui, Some(&text.borrow()));
+					}
 				}
 			}
 		}
@@ -5313,7 +5440,7 @@ impl CodeHost for Tern {
 			super::git::editor::stage(self, id, hunk);
 			return;
 		}
-		let Some(doc) = self.files.blocks.iter().find(|s| s.id == id).map(|s| s.doc) else {
+		let Some(doc) = self.files.block(id).map(|s| s.doc) else {
 			return;
 		};
 		self.files.client.stage(doc, hunk);
@@ -5409,10 +5536,7 @@ impl EditorHost for Tern {
 		let Self { ui, stage, files, .. } = self;
 		let view = stage.file_mut(id)?;
 		let doc = files
-			.blocks
-			.iter()
-			.find(|s| s.id == id)
-			.and_then(|s| files.docs.iter().find(|d| d.id == s.doc))
+			.doc_of_block(id)
 			.and_then(|d| d.text.as_ref())
 			.map(|t| DocMut::from(t.borrow_mut()));
 		Some(EditorMut { ui, view, doc })
