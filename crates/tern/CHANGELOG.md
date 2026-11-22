@@ -13,6 +13,21 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Menu bar gains File, Shell, and View commands for tabs, splits, zoom, and Find on macOS, and shows on Windows when Settings › Appearance › System title bar is on (with menu accelerators on Linux)
+
+### Changed
+
+- Searching a long scrollback stays responsive while you type and steps between matches without re-scanning unchanged output
+- Resizing a window or dragging a split stays smooth over long scrollbacks
+- Streaming output and live command blocks (`git log`, `rg`, `tree`, `find`, `tail -f`, `docker logs`, `journalctl`) use less CPU per frame
+- Splitting, focusing, and switching tabs no longer pause while the session daemon saves scrollback in the background, and a stalled local or remote daemon no longer freezes the window
+
+### Fixed
+
+- Pressing Esc dismisses open overlays such as the hosts popover consistently without leaking keys to the terminal behind them
+
 ## 0.9.30
 
 ### Added
