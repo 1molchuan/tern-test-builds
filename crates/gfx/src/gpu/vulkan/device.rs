@@ -129,10 +129,59 @@ struct Flights {
 	fences: Vec<vk::Fence>,
 }
 
-/// Descriptor pools; the last has room, as far as anyone knows.
+/// One descriptor pool and how many live descriptor sets belong to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PoolEntry {
+	raw:  vk::DescriptorPool,
+	live: usize,
+}
+
+/// Descriptor pools; newer pools are tried first and drained non-last pools are
+/// reclaimed.
 #[derive(Debug, Default)]
 pub struct DescriptorPools {
-	pools: Vec<vk::DescriptorPool>,
+	pools: Vec<PoolEntry>,
+}
+
+impl DescriptorPools {
+	/// Tries allocating from existing pools in reverse order (newest first),
+	/// incrementing `live` on the pool that succeeds.
+	fn try_allocate<T>(
+		&mut self,
+		mut alloc: impl FnMut(vk::DescriptorPool) -> Result<T, vk::Result>,
+	) -> Result<Option<(vk::DescriptorPool, T)>, vk::Result> {
+		for entry in self.pools.iter_mut().rev() {
+			match alloc(entry.raw) {
+				Ok(set) => {
+					entry.live += 1;
+					return Ok(Some((entry.raw, set)));
+				},
+				Err(vk::Result::ERROR_OUT_OF_POOL_MEMORY | vk::Result::ERROR_FRAGMENTED_POOL) => {},
+				Err(e) => return Err(e),
+			}
+		}
+		Ok(None)
+	}
+
+	/// Records a newly created pool with one live set already allocated from it.
+	fn push_allocated(&mut self, raw: vk::DescriptorPool) {
+		self.pools.push(PoolEntry { raw, live: 1 });
+	}
+
+	/// Decrements `pool`'s live count and removes it when drained and not the
+	/// sole remaining pool. Returns `true` when the caller must destroy `pool`.
+	fn release(&mut self, pool: vk::DescriptorPool) -> bool {
+		let Some(at) = self.pools.iter().position(|entry| entry.raw == pool) else {
+			return false;
+		};
+		let entry = &mut self.pools[at];
+		entry.live = entry.live.saturating_sub(1);
+		if entry.live == 0 && self.pools.len() > 1 {
+			self.pools.remove(at);
+			return true;
+		}
+		false
+	}
 }
 
 /// Limits the backend works within.
@@ -459,16 +508,17 @@ impl Core {
 	) -> Result<(vk::DescriptorPool, vk::DescriptorSet), Error> {
 		let mut pools = self.descriptors.lock();
 		let layouts = [layout];
-		if let Some(&pool) = pools.pools.last() {
-			let info = vk::DescriptorSetAllocateInfo::default()
-				.descriptor_pool(pool)
-				.set_layouts(&layouts);
-			// SAFETY: the pool is used under the lock only.
-			match unsafe { self.raw.allocate_descriptor_sets(&info) } {
-				Ok(sets) => return Ok((pool, sets[0])),
-				Err(vk::Result::ERROR_OUT_OF_POOL_MEMORY | vk::Result::ERROR_FRAGMENTED_POOL) => {},
-				Err(e) => return Err(self.error("allocating a descriptor set", e)),
-			}
+		if let Some((pool, set)) = pools
+			.try_allocate(|pool| {
+				let info = vk::DescriptorSetAllocateInfo::default()
+					.descriptor_pool(pool)
+					.set_layouts(&layouts);
+				// SAFETY: the pool is used under the lock only.
+				unsafe { self.raw.allocate_descriptor_sets(&info) }.map(|sets| sets[0])
+			})
+			.map_err(|e| self.error("allocating a descriptor set", e))?
+		{
+			return Ok((pool, set));
 		}
 		let sizes = [
 			(vk::DescriptorType::UNIFORM_BUFFER, POOL_SETS / 2),
@@ -486,21 +536,37 @@ impl Core {
 		// SAFETY: `info` is complete.
 		let pool = unsafe { self.raw.create_descriptor_pool(&info, None) }
 			.map_err(|e| self.error("creating a descriptor pool", e))?;
-		pools.pools.push(pool);
 		let info = vk::DescriptorSetAllocateInfo::default()
 			.descriptor_pool(pool)
 			.set_layouts(&layouts);
-		// SAFETY: as above.
-		let sets = unsafe { self.raw.allocate_descriptor_sets(&info) }
-			.map_err(|e| self.error("allocating a descriptor set", e))?;
+		// SAFETY: the pool is new and used under the lock only.
+		let sets = match unsafe { self.raw.allocate_descriptor_sets(&info) } {
+			Ok(sets) => sets,
+			Err(e) => {
+				// SAFETY: nothing was allocated from the pool.
+				unsafe { self.raw.destroy_descriptor_pool(pool, None) };
+				return Err(self.error("allocating a descriptor set", e));
+			},
+		};
+		pools.push_allocated(pool);
 		Ok((pool, sets[0]))
 	}
 
 	/// Frees a descriptor set no work reads any more.
 	pub fn free_set(&self, pool: vk::DescriptorPool, set: vk::DescriptorSet) {
-		let _pools = self.descriptors.lock();
-		// SAFETY: the pool allows freeing sets and is used under the lock.
-		let _ = unsafe { self.raw.free_descriptor_sets(pool, &[set]) };
+		let destroy = {
+			let mut pools = self.descriptors.lock();
+			// SAFETY: the pool allows freeing sets and is used under the lock.
+			let _ = unsafe { self.raw.free_descriptor_sets(pool, &[set]) };
+			pools.release(pool)
+		};
+		if destroy {
+			// SAFETY: `live` reached 0 and `pool` was removed under the lock, so
+			// no live descriptor set belongs to it, no thread can allocate from
+			// it, and `free_set` only runs after GPU work reading its sets has
+			// completed.
+			unsafe { self.raw.destroy_descriptor_pool(pool, None) };
+		}
 	}
 
 	/// The render pass of `key`, made once.
@@ -1050,8 +1116,8 @@ impl Drop for Core {
 			for (_, layout) in self.set_layouts.get_mut().drain() {
 				self.raw.destroy_descriptor_set_layout(layout.raw, None);
 			}
-			for pool in self.descriptors.get_mut().pools.drain(..) {
-				self.raw.destroy_descriptor_pool(pool, None);
+			for entry in self.descriptors.get_mut().pools.drain(..) {
+				self.raw.destroy_descriptor_pool(entry.raw, None);
 			}
 			self.raw.destroy_pipeline_cache(self.pipeline_cache, None);
 			self.memory.destroy(&self.raw);
@@ -1455,5 +1521,78 @@ impl backend::Device<Vulkan> for Device {
 	unsafe fn surface(&self, target: SurfaceTarget) -> Result<Surface, Error> {
 		// SAFETY: the caller's contract is this function's.
 		unsafe { surface::surface(&self.core, target) }
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use ash::vk::{self, Handle as _};
+
+	use super::DescriptorPools;
+
+	fn pool(id: u64) -> vk::DescriptorPool {
+		vk::DescriptorPool::from_raw(id)
+	}
+
+	#[test]
+	fn descriptor_pools_retry_earlier_pools_before_growing() {
+		let mut pools = DescriptorPools::default();
+		pools.push_allocated(pool(1));
+		pools.push_allocated(pool(2));
+
+		// Pool 2 is full, pool 1 has room: tries 2 then falls back to 1.
+		let mut visited = Vec::new();
+		let got = pools.try_allocate(|p| {
+			visited.push(p);
+			if p == pool(2) {
+				Err(vk::Result::ERROR_OUT_OF_POOL_MEMORY)
+			} else {
+				Ok(42_u32)
+			}
+		});
+		assert_eq!(got, Ok(Some((pool(1), 42))));
+		assert_eq!(visited, [pool(2), pool(1)]);
+		assert_eq!(pools.pools[0].live, 2);
+		assert_eq!(pools.pools[1].live, 1);
+
+		// When all pools are fragmented/full, returns Ok(None) so caller creates
+		// a new pool.
+		let none = pools.try_allocate::<u32>(|_| Err(vk::Result::ERROR_FRAGMENTED_POOL));
+		assert_eq!(none, Ok(None));
+
+		// Non-pool errors stop immediately without trying earlier pools.
+		let mut visited = Vec::new();
+		let err = pools.try_allocate::<u32>(|p| {
+			visited.push(p);
+			Err(vk::Result::ERROR_OUT_OF_HOST_MEMORY)
+		});
+		assert_eq!(err, Err(vk::Result::ERROR_OUT_OF_HOST_MEMORY));
+		assert_eq!(visited, [pool(2)]);
+	}
+
+	#[test]
+	fn descriptor_pools_reclaim_drained_non_last_pools_and_keep_one_warm() {
+		let mut pools = DescriptorPools::default();
+		pools.push_allocated(pool(1));
+		pools.push_allocated(pool(2));
+
+		// Draining pool 1 while pool 2 exists destroys pool 1.
+		assert!(pools.release(pool(1)));
+		assert_eq!(pools.pools.len(), 1);
+		assert_eq!(pools.pools[0].raw, pool(2));
+		assert_eq!(pools.pools[0].live, 1);
+
+		// Draining the sole remaining pool keeps it warm instead of destroying
+		// it.
+		assert!(!pools.release(pool(2)));
+		assert_eq!(pools.pools.len(), 1);
+		assert_eq!(pools.pools[0].live, 0);
+
+		// Allocating from that warm pool brings live back to 1.
+		assert_eq!(pools.try_allocate(|_| Ok(7_u32)), Ok(Some((pool(2), 7))));
+		assert_eq!(pools.pools[0].live, 1);
+
+		// Unknown pool handle is a no-op.
+		assert!(!pools.release(pool(99)));
 	}
 }
