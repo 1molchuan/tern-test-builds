@@ -32,6 +32,7 @@ const MAX_RECTS: usize = 24;
 const MOST: (u64, u64) = (3, 4);
 
 /// Combines two hashes (order matters).
+#[inline]
 pub fn mix(a: u64, b: u64) -> u64 {
 	let mut h = hasher();
 	h.write_u64(a);
@@ -417,17 +418,31 @@ impl Origin {
 
 	/// `v`, a length or a distance from the origin, as it is hashed.
 	const fn snapped(self, v: f32) -> f32 {
-		(v + self.snap) - self.snap
+		if self.snap == 0.0 {
+			v + 0.0
+		} else {
+			(v + self.snap) - self.snap
+		}
 	}
 
 	/// Horizontal position `x` from the origin.
 	const fn x(self, x: f32) -> f32 {
-		self.snapped(x - self.at[0])
+		debug_assert!(self.snap != 0.0 || self.at[0] == 0.0 && self.at[1] == 0.0);
+		if self.snap == 0.0 {
+			x + 0.0
+		} else {
+			self.snapped(x - self.at[0])
+		}
 	}
 
 	/// Vertical position `y` from the origin.
 	const fn y(self, y: f32) -> f32 {
-		self.snapped(y - self.at[1])
+		debug_assert!(self.snap != 0.0 || self.at[0] == 0.0 && self.at[1] == 0.0);
+		if self.snap == 0.0 {
+			y + 0.0
+		} else {
+			self.snapped(y - self.at[1])
+		}
 	}
 
 	/// The point `[x, y]` from the origin.
@@ -559,6 +574,9 @@ pub struct SceneHashes {
 	refs:               Vec<u32>,
 	/// (Push index, subtree hasher, backdrop count at push, local origin.)
 	open:               OpenLayers,
+	/// Indices of `Cmd::PushLayer` commands from the previous pass, reset on the
+	/// next.
+	layers:             Vec<usize>,
 }
 
 /// [`SceneHashes`]'s scratch stack of open layers;
@@ -590,14 +608,33 @@ impl SceneHashes {
 		let stamp = scene.stamp();
 		let same = self.source == stamp && self.kept.len() == n;
 		self.source = stamp;
-		self.cmd.clear();
-		self.cmd.resize(n, 0);
-		self.layer.clear();
-		self.layer.resize(n, 0);
-		self.end.clear();
-		self.end.resize(n, n);
-		self.backdrop_below.clear();
-		self.backdrop_below.resize(n, false);
+		if self.cmd.len() < n {
+			self.cmd.resize(n, 0);
+		} else {
+			self.cmd.truncate(n);
+		}
+		if self.layer.len() < n {
+			self.layer.resize(n, 0);
+		} else {
+			self.layer.truncate(n);
+		}
+		if self.end.len() != n {
+			self.end.clear();
+			self.end.resize(n, n);
+		}
+		if self.backdrop_below.len() < n {
+			self.backdrop_below.resize(n, false);
+		} else {
+			self.backdrop_below.truncate(n);
+		}
+		for &at in &self.layers {
+			if at < n {
+				self.layer[at] = 0;
+				self.end[at] = n;
+				self.backdrop_below[at] = false;
+			}
+		}
+		self.layers.clear();
 		if !same {
 			self.refs.clear();
 			self.refs.extend(scene.fragment_commands());
@@ -607,25 +644,31 @@ impl SceneHashes {
 		let mut backdrops = 0usize;
 		let open = &mut self.open.0;
 		open.clear();
-		for (i, cmd) in scene.cmds.iter().enumerate() {
-			let origin = open.last().map_or(Origin::CANVAS, |o| o.3);
+		let mut origin = Origin::CANVAS;
+		for (i, (cmd, cmd_out)) in scene.cmds.iter().zip(self.cmd.iter_mut()).enumerate() {
 			let own = match cmd {
 				Cmd::PushLayer(layer) => {
 					let mut h = hasher();
 					raster_params(layer, images, &mut h);
 					backdrops += usize::from(!layer.backdrop.is_empty());
-					open.push((i, h, backdrops, Origin::of(layer)));
+					origin = Origin::of(layer);
+					open.push((i, h, backdrops, origin));
+					self.layers.push(i);
+					*cmd_out = 0;
 					continue;
 				},
 				Cmd::PopLayer => {
 					let Some((at, h, before, _)) = open.pop() else {
+						*cmd_out = 0;
 						continue;
 					};
+					origin = open.last().map_or(Origin::CANVAS, |o| o.3);
 					self.end[at] = i + 1;
 					self.backdrop_below[at] = backdrops != before;
 					let content = h.finish();
 					self.layer[at] = content;
 					let Cmd::PushLayer(layer) = &scene.cmds[at] else {
+						*cmd_out = 0;
 						continue;
 					};
 					let (opacity, transform) = slots.values(layer);
@@ -642,7 +685,7 @@ impl SceneHashes {
 						.unwrap_or_else(|| cmd_hash(scene, cmd, origin)),
 				},
 			};
-			self.cmd[i] = own;
+			*cmd_out = own;
 			if let Some((_, parent, ..)) = open.last_mut() {
 				parent.write_u64(own);
 			}
@@ -650,6 +693,7 @@ impl SceneHashes {
 		// Unbalanced pushes: close them like the planner does (at the end).
 		while let Some((at, h, before, _)) = open.pop() {
 			self.backdrop_below[at] = backdrops != before;
+			self.end[at] = n;
 			self.layer[at] = h.finish();
 		}
 		self.backdrops = backdrops > 0;
@@ -698,24 +742,30 @@ impl SceneHashes {
 /// multiply per word, so glyphs are dealt round-robin to [`LANES`]
 /// independent hashers, two words per glyph.
 fn glyphs_hash(run: &[GlyphInstance], o: Origin) -> u64 {
+	static EMPTY_LANE: std::sync::LazyLock<u64> = std::sync::LazyLock::new(|| hasher().finish());
 	let word =
 		|g: &GlyphInstance| u64::from(o.x(g.x).to_bits()) | u64::from(o.y(g.y).to_bits()) << 32;
-	let mut lanes: [_; LANES] = std::array::from_fn(|_| hasher());
 	let (chunks, rest) = run.as_chunks::<LANES>();
-	for chunk in chunks {
-		for (lane, g) in lanes.iter_mut().zip(chunk) {
-			lane.write_u64(g.key.0);
-			lane.write_u64(word(g));
+	let lane_hashes = if chunks.is_empty() {
+		[*EMPTY_LANE; LANES]
+	} else {
+		let mut lanes: [_; LANES] = std::array::from_fn(|_| hasher());
+		for chunk in chunks {
+			for (lane, g) in lanes.iter_mut().zip(chunk) {
+				lane.write_u64(g.key.0);
+				lane.write_u64(word(g));
+			}
 		}
-	}
+		lanes.map(|lane| lane.finish())
+	};
 	let mut h = hasher();
 	h.write_usize(run.len());
 	for g in rest {
 		h.write_u64(g.key.0);
 		h.write_u64(word(g));
 	}
-	for lane in &lanes {
-		h.write_u64(lane.finish());
+	for lane in lane_hashes {
+		h.write_u64(lane);
 	}
 	h.finish()
 }
@@ -727,33 +777,37 @@ const LANES: usize = 4;
 /// (an image's texels, a render node's version), its geometry hashed from
 /// `o`; `None` for every other command, which [`cmd_hash`] hashes.
 fn live_hash(cmd: &Cmd, images: &HashMap<u64, ImageEntry>, o: Origin) -> Option<u64> {
-	let mut h = hasher();
 	match cmd {
 		Cmd::Image { rect, radii, image, opacity, sampling } => {
+			let mut h = hasher();
 			h.write_u8(8);
 			rel(rect, o).feed(&mut h);
 			radii.feed(&mut h);
 			h.write_u64(image_hash(images, *image));
 			opacity.feed(&mut h);
 			h.write_u8(*sampling as u8);
+			Some(h.finish())
 		},
 		#[cfg(feature = "custom-gpu")]
 		Cmd::Node { rect, radii, node } => {
+			let mut h = hasher();
 			h.write_u8(19);
 			rel(rect, o).feed(&mut h);
 			radii.feed(&mut h);
 			h.write_usize(node.key());
 			h.write_u64(node.0.version());
+			Some(h.finish())
 		},
 		Cmd::Mask { rect, mask, paint } => {
+			let mut h = hasher();
 			h.write_u8(9);
 			rel(rect, o).feed(&mut h);
 			h.write_u64(image_hash(images, *mask));
 			paint.feed(&mut h);
+			Some(h.finish())
 		},
-		_ => return None,
+		_ => None,
 	}
-	Some(h.finish())
 }
 
 /// Keeps hashes that depend only on the recorded commands and their origin,
@@ -912,8 +966,17 @@ pub fn tile_hashes(
 ) {
 	let nx = w.div_ceil(TILE) as usize;
 	let ny = h.div_ceil(TILE) as usize;
-	out.clear();
-	out.resize(nx * ny, seed);
+	if nx == 0 || ny == 0 {
+		out.clear();
+		return;
+	}
+	let len = nx * ny;
+	if out.len() == len {
+		out.fill(seed);
+	} else {
+		out.clear();
+		out.resize(len, seed);
+	}
 	let t = TILE as f32;
 	for (r, hash) in items {
 		let x0 = ((r.x - origin[0]) * scale / t).floor().max(0.0);
@@ -926,8 +989,13 @@ pub fn tile_hashes(
 		let (x0, y0) = (x0 as usize, y0 as usize);
 		let x1 = (x1 as usize).min(nx - 1);
 		let y1 = (y1 as usize).min(ny - 1);
-		for ty in y0..=y1 {
-			for tile in &mut out[ty * nx + x0..=ty * nx + x1] {
+		if x0 == x1 && y0 == y1 {
+			let tile = &mut out[y0 * nx + x0];
+			*tile = mix(*tile, *hash);
+			continue;
+		}
+		for row in out[y0 * nx..(y1 + 1) * nx].chunks_exact_mut(nx) {
+			for tile in &mut row[x0..=x1] {
 				*tile = mix(*tile, *hash);
 			}
 		}
@@ -958,10 +1026,12 @@ pub fn damaged_tiles(
 	let DamageScratch { open, next } = scratch;
 	open.clear();
 	next.clear();
-	// Extend runs with equal columns from the preceding row.
+	// Extend runs with equal columns from the preceding row; both `open` and
+	// this row's runs are strictly ascending in `x`.
 	for (ty, row) in cur.chunks(nx.max(1)).enumerate() {
 		let y = ty as u32 * TILE;
 		let mut tx = 0;
+		let mut open_idx = 0;
 		while tx < row.len() {
 			if row[tx] == prev[ty * nx + tx] {
 				tx += 1;
@@ -973,18 +1043,23 @@ pub fn damaged_tiles(
 			}
 			let x = start as u32 * TILE;
 			let rw = (tx - start) as u32 * TILE;
-			if let Some(i) = open
-				.iter()
-				.position(|r| r[0] == x && r[2] == rw && r[1] + r[3] == y)
+			while open_idx < open.len() && open[open_idx][0] < x {
+				out.push(open[open_idx]);
+				open_idx += 1;
+			}
+			if let Some(&r) = open.get(open_idx)
+				&& r[0] == x
+				&& r[2] == rw
+				&& r[1] + r[3] == y
 			{
-				let mut r = open.swap_remove(i);
-				r[3] += TILE;
-				next.push(r);
+				next.push([r[0], r[1], r[2], r[3] + TILE]);
+				open_idx += 1;
 			} else {
 				next.push([x, y, rw, TILE]);
 			}
 		}
-		out.append(open);
+		out.extend_from_slice(&open[open_idx..]);
+		open.clear();
 		std::mem::swap(open, next);
 	}
 	out.append(open);
@@ -1013,19 +1088,29 @@ pub fn normalize(rects: &mut Vec<[u32; 4]>) {
 		[x, y, r - x, bt - y]
 	};
 	let area = |r: &[u32; 4]| u64::from(r[2]) * u64::from(r[3]);
+	if rects.len() <= 1 {
+		return;
+	}
+	// Merging `i < j` into `rects[i]` preserves `rects[i][0]`, and `remove(j)`
+	// keeps all remaining elements sorted by `x`.
+	rects.sort_unstable_by_key(|r| (r[0], r[1]));
 	loop {
 		let mut merged = false;
-		'outer: for i in 0..rects.len() {
-			for j in i + 1..rects.len() {
+		let mut i = 0;
+		while i < rects.len() {
+			let mut j = i + 1;
+			while j < rects.len() && rects[j][0] <= rects[i][0] + rects[i][2] {
 				let u = union(&rects[i], &rects[j]);
 				let cheap = area(&u) <= (area(&rects[i]) + area(&rects[j])) * 5 / 4;
 				if overlap(&rects[i], &rects[j]) || (touch(&rects[i], &rects[j]) && cheap) {
 					rects[i] = u;
-					rects.swap_remove(j);
+					rects.remove(j);
 					merged = true;
-					break 'outer;
+				} else {
+					j += 1;
 				}
 			}
+			i += 1;
 		}
 		if merged {
 			continue;
@@ -1033,19 +1118,28 @@ pub fn normalize(rects: &mut Vec<[u32; 4]>) {
 		if rects.len() <= MAX_RECTS {
 			break;
 		}
-		// Merge the pair whose union adds the least area.
+		// Merge the pair whose union adds the least area. For sorted `x`,
+		// `rects[j][0] > ri` guarantees `extra >= (rects[j][0] - ri) * h_i`.
 		let mut best = (0, 1, u64::MAX);
-		for i in 0..rects.len() {
+		'best: for i in 0..rects.len() {
+			let ri = rects[i][0] + rects[i][2];
+			let hi = u64::from(rects[i][3]);
 			for j in i + 1..rects.len() {
+				if rects[j][0] > ri && u64::from(rects[j][0] - ri) * hi >= best.2 {
+					break;
+				}
 				let u = union(&rects[i], &rects[j]);
 				let extra = area(&u).saturating_sub(area(&rects[i]) + area(&rects[j]));
 				if extra < best.2 {
 					best = (i, j, extra);
+					if extra == 0 {
+						break 'best;
+					}
 				}
 			}
 		}
 		rects[best.0] = union(&rects[best.0], &rects[best.1]);
-		rects.swap_remove(best.1);
+		rects.remove(best.1);
 	}
 }
 
@@ -1091,6 +1185,91 @@ mod tests {
 		normalize(&mut rects);
 		rects.sort_unstable();
 		assert_eq!(rects, vec![[TILE, 0, 2 * TILE, 2 * TILE], [3 * TILE, 2 * TILE, TILE, TILE - 10]]);
+	}
+	#[test]
+	fn damaged_tiles_merges_vertical_runs_across_interleaved_rows() {
+		// 6x5 grid with multiple disjoint runs per row:
+		// row 0: [0..1], [2..4], [5..6]
+		// row 1: [0..1], [2..4], [5..6] (all three extend vertically)
+		// row 2: [0..2], [4..6]         (left widens at x=0; middle ends; right
+		// shifts) row 3: [0..2], [4..6]         (both extend vertically)
+		// row 4:         [4..6]         (left ends; right extends and clamps in
+		// y)
+		let (nx, ny) = (6, 5);
+		let prev = vec![0_u64; nx * ny];
+		let mut cur = prev.clone();
+		let mark = |cur: &mut [u64], ty: usize, cols: &[usize]| {
+			for &tx in cols {
+				cur[ty * nx + tx] = 1;
+			}
+		};
+		mark(&mut cur, 0, &[0, 2, 3, 5]);
+		mark(&mut cur, 1, &[0, 2, 3, 5]);
+		mark(&mut cur, 2, &[0, 1, 4, 5]);
+		mark(&mut cur, 3, &[0, 1, 4, 5]);
+		mark(&mut cur, 4, &[4, 5]);
+		let mut rects = Vec::new();
+		damaged_tiles(
+			&prev,
+			&cur,
+			[nx as u32 * TILE - 12, ny as u32 * TILE - 20],
+			&mut rects,
+			&mut DamageScratch::default(),
+		);
+		rects.sort_unstable();
+		assert_eq!(rects, vec![
+			[0, 0, TILE, 2 * TILE],
+			[0, 2 * TILE, 2 * TILE, 2 * TILE],
+			[2 * TILE, 0, 2 * TILE, 2 * TILE],
+			[4 * TILE, 2 * TILE, 2 * TILE - 12, 3 * TILE - 20],
+			[5 * TILE, 0, TILE - 12, 2 * TILE],
+		],);
+	}
+
+	#[test]
+	fn normalize_checkerboard_and_scattered_rects_are_disjoint_bounded_and_covering() {
+		let mut orig = Vec::new();
+		// 20x24 checkerboard: 240 diagonal-touching tiles.
+		for ty in 0..20_u32 {
+			for tx in 0..24_u32 {
+				if (tx + ty).is_multiple_of(2) {
+					orig.push([tx * 16, ty * 16, 16, 16]);
+				}
+			}
+		}
+		// Plus scattered overlapping rects across the grid.
+		for k in 0..25_u32 {
+			orig.push([k * 13, (k * 7) % 280, 22, 19]);
+		}
+		assert!(orig.len() > 240);
+		let mut rects = orig.clone();
+		normalize(&mut rects);
+		assert!(rects.len() <= MAX_RECTS, "count {} exceeds {MAX_RECTS}", rects.len());
+		let overlap = |a: &[u32; 4], b: &[u32; 4]| {
+			a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+		};
+		for i in 0..rects.len() {
+			for j in i + 1..rects.len() {
+				assert!(!overlap(&rects[i], &rects[j]), "overlap: {:?} vs {:?}", rects[i], rects[j]);
+			}
+		}
+		// Since output rects are pairwise disjoint, every original rect's area
+		// must equal the sum of its intersections with the output rects.
+		for o in &orig {
+			let ox1 = o[0] + o[2];
+			let oy1 = o[1] + o[3];
+			let covered: u64 = rects
+				.iter()
+				.map(|r| {
+					let x0 = o[0].max(r[0]);
+					let y0 = o[1].max(r[1]);
+					let x1 = ox1.min(r[0] + r[2]);
+					let y1 = oy1.min(r[1] + r[3]);
+					u64::from(x1.saturating_sub(x0)) * u64::from(y1.saturating_sub(y0))
+				})
+				.sum();
+			assert_eq!(covered, u64::from(o[2]) * u64::from(o[3]), "uncovered rect {o:?}");
+		}
 	}
 
 	#[test]
