@@ -118,6 +118,7 @@ mod presets;
 pub mod sqlite;
 
 use std::{
+	borrow::Cow,
 	cell::RefCell,
 	collections::{BTreeMap, HashMap, HashSet},
 	fmt::{self, Write},
@@ -161,7 +162,7 @@ pub enum Action {
 	/// Scroll to the top (`true`) or bottom, outside full-screen programs.
 	Edge(bool),
 	/// Write these bytes to the focused program.
-	Send(Rc<[u8]>),
+	Send(Cow<'static, [u8]>),
 	/// Apply a text editing command to the focused editor or field.
 	Edit(EditCommand),
 	/// A code or hex view chord (the view runs it).
@@ -572,358 +573,358 @@ fn escape(bytes: &[u8]) -> String {
 /// default, it is `apple:` only and a `pc:` row gives the action its PC
 /// chord, after Windows Terminal, VS Code or kitty where they have one
 /// (`pc:ctrl+,` opens the preferences, Alt+Shift+arrows move a divider).
-pub const DEFAULTS: &[(&str, &str)] = &[
-	("pc:ctrl+shift+p", "palette"),
-	("apple:cmd+k", "palette"),
+pub const DEFAULTS: &[(&str, Action)] = &[
+	("pc:ctrl+shift+p", Action::Palette),
+	("apple:cmd+k", Action::Palette),
 	// VS Code's pair: ⇧⌘P lists the commands, ⌘P opens a file (below). PCs
 	// keep Ctrl+Shift+P for the palette (Ctrl+P is the shell's); kitty's
 	// help key lists the commands there.
-	("apple:shift+cmd+p", "show_commands"),
-	("pc:ctrl+shift+f1", "show_commands"),
-	("pc:ctrl+shift+t", "new_tab"),
-	("cmd+t", "new_tab"),
-	("cmd+n", "new_window"),
+	("apple:shift+cmd+p", Action::Run(Command::ShowCommands)),
+	("pc:ctrl+shift+f1", Action::Run(Command::ShowCommands)),
+	("pc:ctrl+shift+t", Action::Run(Command::NewTab)),
+	("cmd+t", Action::Run(Command::NewTab)),
+	("cmd+n", Action::Run(Command::NewWindow)),
 	// The quick terminal keeps its terminal as a tab of the main window
 	// (elsewhere the keys stay the focused view's or program's).
-	("apple:cmd+enter", "keep_quick"),
-	("pc:ctrl+alt+enter", "keep_quick"),
+	("apple:cmd+enter", Action::Run(Command::KeepQuick)),
+	("pc:ctrl+alt+enter", Action::Run(Command::KeepQuick)),
 	// Carly: ⌘ tapped twice (on PCs Ctrl, in ⌘'s place).
-	("cmd>cmd", "carly"),
-	("apple:ctrl+cmd+k", "switch_session"),
-	("pc:ctrl+shift+space", "switch_session"),
-	("pc:ctrl+shift+h", "open_scrollback"),
-	("apple:ctrl+cmd+h", "switch_host"),
-	("pc:ctrl+shift+j", "switch_host"),
-	("apple:ctrl+cmd+n", "add_remote_host"),
-	("pc:ctrl+shift+y", "add_remote_host"),
-	("apple:shift+cmd+t", "new_shell_block"),
-	("pc:ctrl+shift+`", "new_shell_block"),
-	("shift+cmd+a", "new_agent_block"),
-	("shift+cmd+b", "new_browser_block"),
-	("alt+shift+cmd+b", "new_browser_pip"),
-	("alt+cmd+g", "new_git_block"),
+	("cmd>cmd", Action::Run(Command::Carly)),
+	("apple:ctrl+cmd+k", Action::Run(Command::SwitchSession)),
+	("pc:ctrl+shift+space", Action::Run(Command::SwitchSession)),
+	("pc:ctrl+shift+h", Action::Run(Command::OpenScrollback)),
+	("apple:ctrl+cmd+h", Action::Run(Command::SwitchHost)),
+	("pc:ctrl+shift+j", Action::Run(Command::SwitchHost)),
+	("apple:ctrl+cmd+n", Action::Run(Command::AddRemoteHost)),
+	("pc:ctrl+shift+y", Action::Run(Command::AddRemoteHost)),
+	("apple:shift+cmd+t", Action::Run(Command::NewShellBlock)),
+	("pc:ctrl+shift+`", Action::Run(Command::NewShellBlock)),
+	("shift+cmd+a", Action::Run(Command::NewAgentBlock)),
+	("shift+cmd+b", Action::Run(Command::NewBrowserBlock)),
+	("alt+shift+cmd+b", Action::Run(Command::NewBrowserPip)),
+	("alt+cmd+g", Action::Run(Command::NewGitBlock)),
 	#[cfg(not(target_arch = "wasm32"))]
-	("alt+cmd+k", "new_board_block"),
-	("alt+cmd+e", "new_canvas_block"),
-	("pc:ctrl+f2", "editor.select_all_occurrences"),
+	("alt+cmd+k", Action::Run(Command::NewBoardBlock)),
+	("alt+cmd+e", Action::Run(Command::NewCanvasBlock)),
+	("pc:ctrl+f2", Action::Code(CodeChord::SelectAllMatches)),
 	// Subword keys on PCs (the editor's ⌃⌥ lands on the Windows key
 	// there); Ctrl+Alt+Shift+←→ stay focus moves.
-	("pc:ctrl+alt+left", "editor.subword_left"),
-	("pc:ctrl+alt+right", "editor.subword_right"),
-	("pc:ctrl+alt+backspace", "editor.delete_subword_backward"),
+	("pc:ctrl+alt+left", Action::Code(CodeChord::SubwordMove(false))),
+	("pc:ctrl+alt+right", Action::Code(CodeChord::SubwordMove(true))),
+	("pc:ctrl+alt+backspace", Action::Code(CodeChord::SubwordDelete(false))),
 	// Joining lines on PCs: the editor's ⌃J lands on the Windows key there.
-	("pc:ctrl+j", "editor.join_lines"),
+	("pc:ctrl+j", Action::Code(CodeChord::JoinLines)),
 	// Code views take ⌘L for selecting lines; elsewhere it focuses the
 	// location field. (PCs: the editor's Ctrl+L, the field's Ctrl+Shift+L.)
-	("apple:cmd+l", "editor.select_line"),
-	("cmd+l", "focus_address"),
-	("pc:ctrl+shift+enter", "split_right"),
-	("cmd+d", "editor.add_next_occurrence"),
-	("cmd+d", "markdown.duplicate_block"),
-	("cmd+d", "split_right"),
-	("pc:ctrl+shift+o", "split_down"),
-	("apple:shift+cmd+d", "split_down"),
-	("pc:ctrl+shift+w", "close_pane"),
-	("cmd+w", "close_pane"),
-	("pc:ctrl+shift+q", "close_tab"),
-	("alt+cmd+w", "close_tab"),
+	("apple:cmd+l", Action::Code(CodeChord::SelectLine)),
+	("cmd+l", Action::Run(Command::FocusAddress)),
+	("pc:ctrl+shift+enter", Action::Run(Command::SplitRight)),
+	("cmd+d", Action::Code(CodeChord::AddNext)),
+	("cmd+d", Action::Markdown(MarkdownChord::Duplicate)),
+	("cmd+d", Action::Run(Command::SplitRight)),
+	("pc:ctrl+shift+o", Action::Run(Command::SplitDown)),
+	("apple:shift+cmd+d", Action::Run(Command::SplitDown)),
+	("pc:ctrl+shift+w", Action::Run(Command::ClosePane)),
+	("cmd+w", Action::Run(Command::ClosePane)),
+	("pc:ctrl+shift+q", Action::Run(Command::CloseTab)),
+	("alt+cmd+w", Action::Run(Command::CloseTab)),
 	// A browser's ⇧⌘T and Ctrl+Shift+T are New shell block's and New
 	// tab's here: ⌥ joins ⇧⌘T, and PCs (where that lands on Rename tab)
 	// take U, for undo.
-	("apple:alt+shift+cmd+t", "reopen_closed_tab"),
-	("pc:ctrl+alt+shift+u", "reopen_closed_tab"),
-	("pc:ctrl+shift+r", "zoom"),
-	("apple:shift+cmd+enter", "zoom"),
-	("apple:ctrl+cmd+=", "equalize"),
-	("pc:alt+shift+=", "equalize"),
+	("apple:alt+shift+cmd+t", Action::Run(Command::ReopenClosedTab)),
+	("pc:ctrl+alt+shift+u", Action::Run(Command::ReopenClosedTab)),
+	("pc:ctrl+shift+r", Action::Run(Command::Zoom)),
+	("apple:shift+cmd+enter", Action::Run(Command::Zoom)),
+	("apple:ctrl+cmd+=", Action::Run(Command::Equalize)),
+	("pc:alt+shift+=", Action::Run(Command::Equalize)),
 	// In a browser block ⌘[ ⌘] go back and forward in its page, as in
 	// Safari (mouse utilities send them for the side buttons); PCs take
 	// Chrome's Alt+← Alt+→. Elsewhere ⌘[ ⌘] step through the blocks.
-	("apple:cmd+[", "browser.back"),
-	("pc:alt+left", "browser.back"),
-	("apple:cmd+]", "browser.forward"),
-	("pc:alt+right", "browser.forward"),
-	("pc:ctrl+shift+]", "next_pane"),
-	("cmd+]", "next_pane"),
-	("pc:ctrl+shift+[", "previous_pane"),
-	("cmd+[", "previous_pane"),
-	("pc:ctrl+alt+shift+left", "focus_pane:left"),
-	("alt+cmd+left", "focus_pane:left"),
-	("pc:ctrl+alt+shift+right", "focus_pane:right"),
-	("alt+cmd+right", "focus_pane:right"),
-	("pc:ctrl+alt+shift+up", "focus_pane:up"),
-	("alt+cmd+up", "focus_pane:up"),
-	("pc:ctrl+alt+shift+down", "focus_pane:down"),
-	("alt+cmd+down", "focus_pane:down"),
-	("pc:ctrl+shift+right", "next_tab"),
-	("pc:ctrl+shift+left", "previous_tab"),
-	("apple:ctrl+cmd+left", "resize_split:left"),
-	("apple:ctrl+cmd+right", "resize_split:right"),
-	("apple:ctrl+cmd+up", "resize_split:up"),
-	("apple:ctrl+cmd+down", "resize_split:down"),
+	("apple:cmd+[", Action::Browser(BrowserKey::Back)),
+	("pc:alt+left", Action::Browser(BrowserKey::Back)),
+	("apple:cmd+]", Action::Browser(BrowserKey::Forward)),
+	("pc:alt+right", Action::Browser(BrowserKey::Forward)),
+	("pc:ctrl+shift+]", Action::Run(Command::NextPane)),
+	("cmd+]", Action::Run(Command::NextPane)),
+	("pc:ctrl+shift+[", Action::Run(Command::PrevPane)),
+	("cmd+[", Action::Run(Command::PrevPane)),
+	("pc:ctrl+alt+shift+left", Action::Focus(Dir::Left)),
+	("alt+cmd+left", Action::Focus(Dir::Left)),
+	("pc:ctrl+alt+shift+right", Action::Focus(Dir::Right)),
+	("alt+cmd+right", Action::Focus(Dir::Right)),
+	("pc:ctrl+alt+shift+up", Action::Focus(Dir::Up)),
+	("alt+cmd+up", Action::Focus(Dir::Up)),
+	("pc:ctrl+alt+shift+down", Action::Focus(Dir::Down)),
+	("alt+cmd+down", Action::Focus(Dir::Down)),
+	("pc:ctrl+shift+right", Action::Run(Command::NextTab)),
+	("pc:ctrl+shift+left", Action::Run(Command::PrevTab)),
+	("apple:ctrl+cmd+left", Action::Resize(Dir::Left)),
+	("apple:ctrl+cmd+right", Action::Resize(Dir::Right)),
+	("apple:ctrl+cmd+up", Action::Resize(Dir::Up)),
+	("apple:ctrl+cmd+down", Action::Resize(Dir::Down)),
 	// Code views keep the editor's line duplication on ⌥⇧↑↓, and take
 	// Alt+Shift+←→ for expand / shrink selection (the editor's ⌃⇧←→ land
 	// on the Windows key there).
-	("pc:alt+shift+up", "editor.duplicate_lines_up"),
-	("pc:alt+shift+down", "editor.duplicate_lines_down"),
-	("pc:alt+shift+left", "editor.shrink_selection"),
-	("pc:alt+shift+right", "editor.expand_selection"),
-	("pc:alt+shift+left", "resize_split:left"),
-	("pc:alt+shift+right", "resize_split:right"),
-	("pc:alt+shift+up", "resize_split:up"),
-	("pc:alt+shift+down", "resize_split:down"),
-	("apple:alt+shift+cmd+left", "move_pane:left"),
-	("apple:alt+shift+cmd+right", "move_pane:right"),
-	("apple:alt+shift+cmd+up", "move_pane:up"),
-	("apple:alt+shift+cmd+down", "move_pane:down"),
+	("pc:alt+shift+up", Action::Code(CodeChord::DuplicateLines(false))),
+	("pc:alt+shift+down", Action::Code(CodeChord::DuplicateLines(true))),
+	("pc:alt+shift+left", Action::Code(CodeChord::Shrink)),
+	("pc:alt+shift+right", Action::Code(CodeChord::Expand)),
+	("pc:alt+shift+left", Action::Resize(Dir::Left)),
+	("pc:alt+shift+right", Action::Resize(Dir::Right)),
+	("pc:alt+shift+up", Action::Resize(Dir::Up)),
+	("pc:alt+shift+down", Action::Resize(Dir::Down)),
+	("apple:alt+shift+cmd+left", Action::Run(Command::MovePane(Dir::Left))),
+	("apple:alt+shift+cmd+right", Action::Run(Command::MovePane(Dir::Right))),
+	("apple:alt+shift+cmd+up", Action::Run(Command::MovePane(Dir::Up))),
+	("apple:alt+shift+cmd+down", Action::Run(Command::MovePane(Dir::Down))),
 	// Focus's keys on the ones Fn turns the arrows into.
-	("pc:ctrl+alt+shift+home", "move_pane:left"),
-	("pc:ctrl+alt+shift+end", "move_pane:right"),
-	("pc:ctrl+alt+shift+page_up", "move_pane:up"),
-	("pc:ctrl+alt+shift+page_down", "move_pane:down"),
-	("apple:ctrl+cmd+p", "pip"),
-	("pc:ctrl+alt+shift+p", "pip"),
-	("apple:ctrl+alt+cmd+p", "pip_stash_all"),
-	("pc:ctrl+shift+;", "pip_stash_all"),
-	("apple:shift+cmd+]", "next_tab"),
-	("apple:shift+cmd+[", "previous_tab"),
-	("pc:ctrl+shift+1", "goto_tab:1"),
-	("cmd+1", "goto_tab:1"),
-	("alt+1", "goto_tab:1"),
-	("pc:ctrl+shift+2", "goto_tab:2"),
-	("cmd+2", "goto_tab:2"),
-	("alt+2", "goto_tab:2"),
-	("pc:ctrl+shift+3", "goto_tab:3"),
-	("cmd+3", "goto_tab:3"),
-	("alt+3", "goto_tab:3"),
-	("pc:ctrl+shift+4", "goto_tab:4"),
-	("cmd+4", "goto_tab:4"),
-	("alt+4", "goto_tab:4"),
-	("pc:ctrl+shift+5", "goto_tab:5"),
-	("cmd+5", "goto_tab:5"),
-	("alt+5", "goto_tab:5"),
-	("pc:ctrl+shift+6", "goto_tab:6"),
-	("cmd+6", "goto_tab:6"),
-	("alt+6", "goto_tab:6"),
-	("pc:ctrl+shift+7", "goto_tab:7"),
-	("cmd+7", "goto_tab:7"),
-	("alt+7", "goto_tab:7"),
-	("pc:ctrl+shift+8", "goto_tab:8"),
-	("cmd+8", "goto_tab:8"),
-	("alt+8", "goto_tab:8"),
-	("pc:ctrl+shift+9", "goto_tab:9"),
-	("cmd+9", "goto_tab:9"),
-	("alt+9", "goto_tab:9"),
-	("pc:ctrl+shift+0", "goto_tab:10"),
+	("pc:ctrl+alt+shift+home", Action::Run(Command::MovePane(Dir::Left))),
+	("pc:ctrl+alt+shift+end", Action::Run(Command::MovePane(Dir::Right))),
+	("pc:ctrl+alt+shift+page_up", Action::Run(Command::MovePane(Dir::Up))),
+	("pc:ctrl+alt+shift+page_down", Action::Run(Command::MovePane(Dir::Down))),
+	("apple:ctrl+cmd+p", Action::Run(Command::Pip)),
+	("pc:ctrl+alt+shift+p", Action::Run(Command::Pip)),
+	("apple:ctrl+alt+cmd+p", Action::Run(Command::PipStashAll)),
+	("pc:ctrl+shift+;", Action::Run(Command::PipStashAll)),
+	("apple:shift+cmd+]", Action::Run(Command::NextTab)),
+	("apple:shift+cmd+[", Action::Run(Command::PrevTab)),
+	("pc:ctrl+shift+1", Action::Tab(0)),
+	("cmd+1", Action::Tab(0)),
+	("alt+1", Action::Tab(0)),
+	("pc:ctrl+shift+2", Action::Tab(1)),
+	("cmd+2", Action::Tab(1)),
+	("alt+2", Action::Tab(1)),
+	("pc:ctrl+shift+3", Action::Tab(2)),
+	("cmd+3", Action::Tab(2)),
+	("alt+3", Action::Tab(2)),
+	("pc:ctrl+shift+4", Action::Tab(3)),
+	("cmd+4", Action::Tab(3)),
+	("alt+4", Action::Tab(3)),
+	("pc:ctrl+shift+5", Action::Tab(4)),
+	("cmd+5", Action::Tab(4)),
+	("alt+5", Action::Tab(4)),
+	("pc:ctrl+shift+6", Action::Tab(5)),
+	("cmd+6", Action::Tab(5)),
+	("alt+6", Action::Tab(5)),
+	("pc:ctrl+shift+7", Action::Tab(6)),
+	("cmd+7", Action::Tab(6)),
+	("alt+7", Action::Tab(6)),
+	("pc:ctrl+shift+8", Action::Tab(7)),
+	("cmd+8", Action::Tab(7)),
+	("alt+8", Action::Tab(7)),
+	("pc:ctrl+shift+9", Action::Tab(8)),
+	("cmd+9", Action::Tab(8)),
+	("alt+9", Action::Tab(8)),
+	("pc:ctrl+shift+0", Action::Tab(9)),
 	// By physical key too: where the digit row types
 	// `&é"'…` alone (AZERTY), ⌘ and ⌥ still pick tabs by position.
 	// Ctrl+Shift+N needs none: Shift types the digit there.
-	("cmd+digit_1", "goto_tab:1"),
-	("cmd+digit_2", "goto_tab:2"),
-	("cmd+digit_3", "goto_tab:3"),
-	("cmd+digit_4", "goto_tab:4"),
-	("cmd+digit_5", "goto_tab:5"),
-	("cmd+digit_6", "goto_tab:6"),
-	("cmd+digit_7", "goto_tab:7"),
-	("cmd+digit_8", "goto_tab:8"),
-	("cmd+digit_9", "goto_tab:9"),
-	("alt+digit_1", "goto_tab:1"),
-	("alt+digit_2", "goto_tab:2"),
-	("alt+digit_3", "goto_tab:3"),
-	("alt+digit_4", "goto_tab:4"),
-	("alt+digit_5", "goto_tab:5"),
-	("alt+digit_6", "goto_tab:6"),
-	("alt+digit_7", "goto_tab:7"),
-	("alt+digit_8", "goto_tab:8"),
-	("alt+digit_9", "goto_tab:9"),
-	("pc:ctrl+shift+.", "move_tab_right"),
-	("pc:ctrl+shift+,", "move_tab_left"),
-	("pc:ctrl+alt+shift+t", "rename_tab"),
-	("apple:shift+cmd+r", "rename_tab"),
-	("ctrl+shift+tab", "show_previous_tab"),
-	("ctrl+alt+down", "peek"),
-	("ctrl+alt+up", "mission_control"),
+	("cmd+digit_1", Action::Tab(0)),
+	("cmd+digit_2", Action::Tab(1)),
+	("cmd+digit_3", Action::Tab(2)),
+	("cmd+digit_4", Action::Tab(3)),
+	("cmd+digit_5", Action::Tab(4)),
+	("cmd+digit_6", Action::Tab(5)),
+	("cmd+digit_7", Action::Tab(6)),
+	("cmd+digit_8", Action::Tab(7)),
+	("cmd+digit_9", Action::Tab(8)),
+	("alt+digit_1", Action::Tab(0)),
+	("alt+digit_2", Action::Tab(1)),
+	("alt+digit_3", Action::Tab(2)),
+	("alt+digit_4", Action::Tab(3)),
+	("alt+digit_5", Action::Tab(4)),
+	("alt+digit_6", Action::Tab(5)),
+	("alt+digit_7", Action::Tab(6)),
+	("alt+digit_8", Action::Tab(7)),
+	("alt+digit_9", Action::Tab(8)),
+	("pc:ctrl+shift+.", Action::Run(Command::MoveTabRight)),
+	("pc:ctrl+shift+,", Action::Run(Command::MoveTabLeft)),
+	("pc:ctrl+alt+shift+t", Action::Run(Command::Rename)),
+	("apple:shift+cmd+r", Action::Run(Command::Rename)),
+	("ctrl+shift+tab", Action::Run(Command::ShowPreviousTab)),
+	("ctrl+alt+down", Action::Run(Command::Peek)),
+	("ctrl+alt+up", Action::Run(Command::MissionControl)),
 	// Virtual machines' release keys (⌃⌥, PCs Ctrl+Alt) with Esc; pressed
 	// twice, the chord goes to the screen's host (`view::screen`).
-	("ctrl+alt+escape", "release_screen"),
+	("ctrl+alt+escape", Action::Run(Command::ReleaseScreen)),
 	// Ctrl+Shift+↑↓ on every keyboard (on PCs they used to scroll a line).
-	("apple:ctrl+shift+down", "park_pane"),
-	("pc:ctrl+shift+down", "park_pane"),
-	("apple:ctrl+shift+up", "parked_panes"),
-	("pc:ctrl+shift+up", "parked_panes"),
+	("apple:ctrl+shift+down", Action::Run(Command::ParkPane)),
+	("pc:ctrl+shift+down", Action::Run(Command::ParkPane)),
+	("apple:ctrl+shift+up", Action::Run(Command::ParkedPanes)),
+	("pc:ctrl+shift+up", Action::Run(Command::ParkedPanes)),
 	// Ctrl+Shift+C and Ctrl+Shift+V copy and paste where text is edited too
 	// (editors, text fields), so a terminal's keys never run anything else
 	// there.
-	("pc:ctrl+shift+c", "copy"),
-	("pc:ctrl+shift+c", "edit.copy"),
-	("pc:ctrl+shift+v", "paste"),
-	("pc:ctrl+shift+v", "edit.paste"),
+	("pc:ctrl+shift+c", Action::Run(Command::Copy)),
+	("pc:ctrl+shift+c", Action::Edit(EditCommand::Copy)),
+	("pc:ctrl+shift+v", Action::Run(Command::Paste)),
+	("pc:ctrl+shift+v", Action::Edit(EditCommand::Paste)),
 	// Windows Terminal's and conhost's (and CUA's) Insert chords.
-	("pc:ctrl+insert", "copy"),
-	("pc:ctrl+insert", "edit.copy"),
-	("pc:shift+insert", "paste"),
-	("pc:shift+insert", "edit.paste"),
-	("pc:ctrl+shift+s", "paste_selection"),
+	("pc:ctrl+insert", Action::Run(Command::Copy)),
+	("pc:ctrl+insert", Action::Edit(EditCommand::Copy)),
+	("pc:shift+insert", Action::Run(Command::Paste)),
+	("pc:shift+insert", Action::Edit(EditCommand::Paste)),
+	("pc:ctrl+shift+s", Action::Run(Command::PasteSelection)),
 	// A link back to the focused omp chat. PCs share Ctrl+Alt+Shift+C with a
 	// canvas block's Copy as PNG, which a chat never has focus in.
-	("apple:alt+shift+cmd+c", "copy_session_link"),
-	("pc:ctrl+alt+shift+c", "copy_session_link"),
+	("apple:alt+shift+cmd+c", Action::Run(Command::CopySessionLink)),
+	("pc:ctrl+alt+shift+c", Action::Run(Command::CopySessionLink)),
 	// A terminal's text (a field or editor keeps its own ⌘A); PCs' Ctrl+A
 	// is the program's and Ctrl+Shift+A New agent block.
-	("apple:cmd+a", "select_all"),
-	("pc:ctrl+alt+shift+a", "select_all"),
+	("apple:cmd+a", Action::Run(Command::SelectAll)),
+	("pc:ctrl+alt+shift+a", Action::Run(Command::SelectAll)),
 	// In a git block ⌘F finds in the open diff or searches the graph.
-	("cmd+f", "git.find"),
-	("cmd+f", "find"),
-	("pc:f3", "find_older"),
-	("pc:f3", "editor.find_next"),
-	("pc:shift+f3", "find_newer"),
-	("pc:shift+f3", "editor.find_previous"),
-	("cmd+g", "find_older"),
-	("apple:shift+cmd+g", "find_newer"),
-	("shift+cmd+g", "editor.find_previous"),
-	("shift+cmd+g", "goto_directory"),
-	("pc:ctrl+shift+page_up", "scroll_page_up"),
-	("pc:ctrl+shift+page_down", "scroll_page_down"),
-	("pc:ctrl+shift+home", "scroll_top"),
-	("pc:ctrl+shift+end", "scroll_bottom"),
-	("apple:cmd+page_up", "scroll_page_up"),
-	("apple:cmd+page_down", "scroll_page_down"),
-	("apple:cmd+home", "scroll_top"),
-	("apple:cmd+end", "scroll_bottom"),
+	("cmd+f", Action::Git(GitKey::Find)),
+	("cmd+f", Action::Run(Command::Find)),
+	("pc:f3", Action::FindStep(true)),
+	("pc:f3", Action::Code(CodeChord::FindStep(false))),
+	("pc:shift+f3", Action::FindStep(false)),
+	("pc:shift+f3", Action::Code(CodeChord::FindStep(true))),
+	("cmd+g", Action::FindStep(true)),
+	("apple:shift+cmd+g", Action::FindStep(false)),
+	("shift+cmd+g", Action::Code(CodeChord::FindStep(true))),
+	("shift+cmd+g", Action::Run(Command::GotoDirectory)),
+	("pc:ctrl+shift+page_up", Action::Run(Command::PageUp)),
+	("pc:ctrl+shift+page_down", Action::Run(Command::PageDown)),
+	("pc:ctrl+shift+home", Action::Run(Command::ScrollTop)),
+	("pc:ctrl+shift+end", Action::Run(Command::ScrollBottom)),
+	("apple:cmd+page_up", Action::Run(Command::PageUp)),
+	("apple:cmd+page_down", Action::Run(Command::PageDown)),
+	("apple:cmd+home", Action::Run(Command::ScrollTop)),
+	("apple:cmd+end", Action::Run(Command::ScrollBottom)),
 	// In a chat (omp's) the replies are what a prompt jump goes back to.
-	("pc:ctrl+shift+z", "reply_start"),
-	("pc:ctrl+shift+z", "previous_prompt"),
-	("apple:cmd+up", "reply_start"),
-	("apple:cmd+up", "previous_prompt"),
-	("pc:ctrl+shift+x", "next_prompt"),
-	("apple:cmd+down", "next_prompt"),
-	("shift+cmd+k", "clear"),
+	("pc:ctrl+shift+z", Action::Run(Command::ReplyStart)),
+	("pc:ctrl+shift+z", Action::Run(Command::PromptUp)),
+	("apple:cmd+up", Action::Run(Command::ReplyStart)),
+	("apple:cmd+up", Action::Run(Command::PromptUp)),
+	("pc:ctrl+shift+x", Action::Run(Command::PromptDown)),
+	("apple:cmd+down", Action::Run(Command::PromptDown)),
+	("shift+cmd+k", Action::Run(Command::Clear)),
 	// Terminal.app's line editing, as text: a program speaking the kitty
 	// keyboard protocol gets it too, not a ⌘ chord it may not bind.
-	("apple:cmd+left", "text:\\x01"),
-	("apple:cmd+right", "text:\\x05"),
-	("apple:cmd+backspace", "text:\\x15"),
-	("apple:alt+cmd+p", "insert_path"),
-	("pc:ctrl+shift+/", "insert_path"),
+	("apple:cmd+left", Action::Send(Cow::Borrowed(b"\x01"))),
+	("apple:cmd+right", Action::Send(Cow::Borrowed(b"\x05"))),
+	("apple:cmd+backspace", Action::Send(Cow::Borrowed(b"\x15"))),
+	("apple:alt+cmd+p", Action::Run(Command::InsertPath)),
+	("pc:ctrl+shift+/", Action::Run(Command::InsertPath)),
 	// Ctrl+Shift font keys by position: where ⇧0 types `=` (Turkish Q),
 	// Ctrl+Shift+0 stays tab 10.
-	("pc:ctrl+shift+equal", "increase_font_size"),
-	("apple:cmd+=", "increase_font_size"),
-	("apple:shift+cmd+=", "increase_font_size"),
-	("pc:ctrl+shift+minus", "decrease_font_size"),
-	("cmd+-", "decrease_font_size"),
-	("pc:ctrl+shift+backspace", "reset_font_size"),
-	("apple:cmd+0", "reset_font_size"),
-	("apple:ctrl+cmd+t", "theme"),
-	("pc:ctrl+shift+m", "theme"),
-	("ctrl+cmd+l", "next_layout"),
-	("ctrl+cmd+e", "files"),
-	("apple:shift+cmd+e", "focus_files"),
-	("pc:ctrl+digit_0", "focus_files"),
-	("shift+cmd+i", "inbox"),
+	("pc:ctrl+shift+equal", Action::Run(Command::FontUp)),
+	("apple:cmd+=", Action::Run(Command::FontUp)),
+	("apple:shift+cmd+=", Action::Run(Command::FontUp)),
+	("pc:ctrl+shift+minus", Action::Run(Command::FontDown)),
+	("cmd+-", Action::Run(Command::FontDown)),
+	("pc:ctrl+shift+backspace", Action::Run(Command::FontReset)),
+	("apple:cmd+0", Action::Run(Command::FontReset)),
+	("apple:ctrl+cmd+t", Action::Run(Command::Theme)),
+	("pc:ctrl+shift+m", Action::Run(Command::Theme)),
+	("ctrl+cmd+l", Action::Run(Command::NextLayout)),
+	("ctrl+cmd+e", Action::Run(Command::Files)),
+	("apple:shift+cmd+e", Action::Run(Command::FocusFiles)),
+	("pc:ctrl+digit_0", Action::Run(Command::FocusFiles)),
+	("shift+cmd+i", Action::Run(Command::Inbox)),
 	// Chrome's: ⌥⌘I, and F12 everywhere (PCs' Ctrl+Shift+I is the inbox):
 	// in a browser block its page's inspector, elsewhere Tern's own.
-	("apple:alt+cmd+i", "inspect_page"),
-	("apple:alt+cmd+i", "devtools"),
-	("f12", "inspect_page"),
-	("f12", "devtools"),
-	("apple:cmd+,", "preferences"),
-	("pc:ctrl+,", "preferences"),
-	("pc:ctrl+shift+f2", "open_config"),
-	("pc:ctrl+shift+f5", "reload_config"),
-	("apple:cmd+q", "quit"),
-	("pc:alt+f4", "quit"),
-	("apple:cmd+o", "open_file"),
-	("apple:cmd+p", "open_file"),
-	("apple:shift+cmd+o", "open_database_read_only"),
+	("apple:alt+cmd+i", Action::Run(Command::InspectPage)),
+	("apple:alt+cmd+i", Action::Run(Command::Devtools)),
+	("f12", Action::Run(Command::InspectPage)),
+	("f12", Action::Run(Command::Devtools)),
+	("apple:cmd+,", Action::Run(Command::Preferences)),
+	("pc:ctrl+,", Action::Run(Command::Preferences)),
+	("pc:ctrl+shift+f2", Action::Run(Command::OpenConfig)),
+	("pc:ctrl+shift+f5", Action::Run(Command::ReloadConfig)),
+	("apple:cmd+q", Action::Run(Command::Quit)),
+	("pc:alt+f4", Action::Run(Command::Quit)),
+	("apple:cmd+o", Action::Run(Command::OpenFile)),
+	("apple:cmd+p", Action::Run(Command::OpenFile)),
+	("apple:shift+cmd+o", Action::Run(Command::OpenDatabaseReadOnly)),
 	// DB4S's Ctrl+Shift+O splits down on PCs (Windows Terminal's).
-	("pc:ctrl+alt+shift+o", "open_database_read_only"),
-	("pc:ctrl+f12", "open_file"),
+	("pc:ctrl+alt+shift+o", Action::Run(Command::OpenDatabaseReadOnly)),
+	("pc:ctrl+f12", Action::Run(Command::OpenFile)),
 	// VS Code's Find in Files. PCs' Ctrl+Shift+F finds in the pane (⌘F's
 	// chord there): Ctrl+Alt+Shift+F searches the project.
-	("apple:shift+cmd+f", "search_project"),
-	("pc:ctrl+alt+shift+f", "search_project"),
-	("alt+cmd+n", "new_note"),
-	("cmd+z", "reopen_note"),
+	("apple:shift+cmd+f", Action::Run(Command::SearchProject)),
+	("pc:ctrl+alt+shift+f", Action::Run(Command::SearchProject)),
+	("alt+cmd+n", Action::Run(Command::NewNote)),
+	("cmd+z", Action::Run(Command::ReopenNote)),
 	// Save keeps ⌘ on Ctrl as the editors' chords do: Ctrl+S, as in every
 	// PC editor (Ctrl+Shift+S pastes the selection in a terminal). Plain
 	// Ctrl+S reaches the program elsewhere (XOFF).
-	("apple:cmd+s", "save"),
-	("pc:ctrl+s", "save"),
-	("apple:shift+cmd+s", "toggle_tab_orientation"),
-	("pc:ctrl+shift+\\", "toggle_tab_orientation"),
+	("apple:cmd+s", Action::Run(Command::Save)),
+	("pc:ctrl+s", Action::Run(Command::Save)),
+	("apple:shift+cmd+s", Action::Run(Command::ToggleTabOrientation)),
+	("pc:ctrl+shift+\\", Action::Run(Command::ToggleTabOrientation)),
 	// ⌘B is a new branch in a git block and bold in a Markdown view or a
 	// SQLite sheet; elsewhere it hides or shows the vertical tab column
 	// (cmux's and VS Code's sidebar key). PCs leave Ctrl+B to the program
 	// and Ctrl+Shift+B opens a browser block: the column takes Ctrl+Alt+Shift
 	// beside its orientation's Ctrl+Shift+\.
-	("apple:cmd+b", "git.new_branch"),
-	("apple:cmd+b", "markdown.bold"),
-	("apple:cmd+b", "sqlite.browse.bold"),
-	("apple:cmd+b", "toggle_sidebar"),
-	("pc:ctrl+alt+shift+\\", "toggle_sidebar"),
+	("apple:cmd+b", Action::Git(GitKey::NewBranch)),
+	("apple:cmd+b", Action::Markdown(MarkdownChord::Bold)),
+	("apple:cmd+b", Action::Sqlite(SqliteChord::Browse(sqlite::browse::Key::Bold))),
+	("apple:cmd+b", Action::Run(Command::Sidebar)),
+	("pc:ctrl+alt+shift+\\", Action::Run(Command::Sidebar)),
 	// ⌘J puts the widget bar away or shows it again (VS Code's and Zed's
 	// key for the panel along the foot). PCs leave Ctrl+J to the program (a
 	// line feed) and Ctrl+Shift+J switches host: Ctrl+Alt+Shift+J, as the
 	// sidebar's Ctrl+Alt+Shift+\.
-	("apple:cmd+j", "toggle_widget_bar"),
-	("pc:ctrl+alt+shift+j", "toggle_widget_bar"),
-	("alt+shift+cmd+s", "save_as"),
+	("apple:cmd+j", Action::Run(Command::WidgetBar)),
+	("pc:ctrl+alt+shift+j", Action::Run(Command::WidgetBar)),
+	("alt+shift+cmd+s", Action::Run(Command::SaveAs)),
 	// ⌘E as a view's chord keeps ⌘ on Ctrl: Ctrl+E, Obsidian's reading view
 	// key (Ctrl+Shift+E shows the Files pane, as VS Code's Explorer).
-	("apple:cmd+e", "toggle_source"),
-	("pc:ctrl+e", "toggle_source"),
-	("ctrl+g", "go_to_line"),
-	("alt+z", "toggle_wrap"),
+	("apple:cmd+e", Action::Run(Command::ToggleSource)),
+	("pc:ctrl+e", Action::Run(Command::ToggleSource)),
+	("ctrl+g", Action::Run(Command::GoToLine)),
+	("alt+z", Action::Run(Command::ToggleWrap)),
 	// Cursor's ⌘L adds the selection to its chat; ⌘L selects the line here.
-	("alt+cmd+l", "send_selection_to_agent"),
-	("alt+f5", "next_change"),
-	("alt+shift+f5", "previous_change"),
+	("alt+cmd+l", Action::Run(Command::SendSelectionToAgent)),
+	("alt+f5", Action::Run(Command::NextChange)),
+	("alt+shift+f5", Action::Run(Command::PrevChange)),
 	// Git keys, in a git block or the Files pane's Changes and Refs tabs.
 	// Undo, redo, back and forward take the PC's own keys there (Ctrl
 	// chords reach no program in a git block); back and forward are VS
 	// Code's, as ⌘[ ⌘] step through panes. ⌘B is above, with the sidebar.
-	("pc:ctrl+b", "git.new_branch"),
-	("apple:cmd+z", "git.undo"),
-	("pc:ctrl+z", "git.undo"),
-	("apple:shift+cmd+z", "git.redo"),
-	("pc:ctrl+y", "git.redo"),
-	("apple:ctrl+minus", "git.back"),
-	("pc:alt+left", "git.back"),
-	("apple:ctrl+shift+minus", "git.forward"),
-	("pc:alt+right", "git.forward"),
-	("j", "git.next_commit"),
-	("down", "git.next_commit"),
-	("k", "git.previous_commit"),
-	("up", "git.previous_commit"),
-	("space", "git.peek"),
-	("w", "git.toggle_wrap"),
-	("w", "git.select_working_tree"),
-	("c", "git.commit_message"),
-	("r", "git.refresh"),
-	("/", "git.filter_refs"),
-	("j", "git.next_line"),
-	("down", "git.next_line"),
-	("k", "git.previous_line"),
-	("up", "git.previous_line"),
-	("alt+down", "git.next_hunk"),
-	("alt+up", "git.previous_hunk"),
-	("ctrl+down", "git.next_hunk"),
-	("ctrl+up", "git.previous_hunk"),
-	("]", "git.next_file"),
-	("[", "git.previous_file"),
-	("b", "git.cycle_whitespace"),
-	("z", "git.expand_context"),
-	("shift+z", "git.toggle_all_context"),
-	("e", "git.edit_file"),
-	("s", "git.stage"),
-	("u", "git.stage"),
-	("x", "git.discard_lines"),
-	("c", "git.comment"),
-	("v", "git.mark_reviewed"),
-	("delete", "git.discard_file"),
-	("backspace", "git.discard_file"),
+	("pc:ctrl+b", Action::Git(GitKey::NewBranch)),
+	("apple:cmd+z", Action::Git(GitKey::Undo)),
+	("pc:ctrl+z", Action::Git(GitKey::Undo)),
+	("apple:shift+cmd+z", Action::Git(GitKey::Redo)),
+	("pc:ctrl+y", Action::Git(GitKey::Redo)),
+	("apple:ctrl+minus", Action::Git(GitKey::Back)),
+	("pc:alt+left", Action::Git(GitKey::Back)),
+	("apple:ctrl+shift+minus", Action::Git(GitKey::Forward)),
+	("pc:alt+right", Action::Git(GitKey::Forward)),
+	("j", Action::Git(GitKey::NextCommit)),
+	("down", Action::Git(GitKey::NextCommit)),
+	("k", Action::Git(GitKey::PrevCommit)),
+	("up", Action::Git(GitKey::PrevCommit)),
+	("space", Action::Git(GitKey::Peek)),
+	("w", Action::Git(GitKey::Wrap)),
+	("w", Action::Git(GitKey::SelectWip)),
+	("c", Action::Git(GitKey::Composer)),
+	("r", Action::Git(GitKey::Refresh)),
+	("/", Action::Git(GitKey::FilterRefs)),
+	("j", Action::Git(GitKey::NextLine)),
+	("down", Action::Git(GitKey::NextLine)),
+	("k", Action::Git(GitKey::PrevLine)),
+	("up", Action::Git(GitKey::PrevLine)),
+	("alt+down", Action::Git(GitKey::NextHunk)),
+	("alt+up", Action::Git(GitKey::PrevHunk)),
+	("ctrl+down", Action::Git(GitKey::NextHunk)),
+	("ctrl+up", Action::Git(GitKey::PrevHunk)),
+	("]", Action::Git(GitKey::NextFile)),
+	("[", Action::Git(GitKey::PrevFile)),
+	("b", Action::Git(GitKey::Whitespace)),
+	("z", Action::Git(GitKey::ExpandContext)),
+	("shift+z", Action::Git(GitKey::AllContext)),
+	("e", Action::Git(GitKey::Edit)),
+	("s", Action::Git(GitKey::Stage)),
+	("u", Action::Git(GitKey::Stage)),
+	("x", Action::Git(GitKey::DiscardLines)),
+	("c", Action::Git(GitKey::Comment)),
+	("v", Action::Git(GitKey::MarkReviewed)),
+	("delete", Action::Git(GitKey::DiscardFile)),
+	("backspace", Action::Git(GitKey::DiscardFile)),
 ];
 
 /// Bindings in display order: keys (one chord, or a sequence) with their
@@ -1007,7 +1008,7 @@ impl Keymap {
 					return None;
 				}
 				let byte = control(&physical(keyboard, &keys[0]))?;
-				Some((twice, vec![Action::Send(Rc::from([byte].as_slice()))]))
+				Some((twice, vec![Action::Send(Cow::Owned(vec![byte]))]))
 			})
 			.collect();
 		for (keys, actions) in sends {
@@ -1022,9 +1023,8 @@ impl Keymap {
 		let spelled = prefix_spelled(keyboard, settings, errors);
 		let prefix = keybind_chord(keyboard, spelled).expect("the prefix parses");
 		let parse = |keys: &str| vec![keys.parse::<Shortcut>().expect("default shortcuts parse")];
-		let defaults = DEFAULTS.iter().filter_map(|&(keys, name)| {
-			let action = name.parse().expect("default actions parse");
-			Some((default_keys(keyboard, keys, &prefix, Scope::Tern)?, action))
+		let defaults = DEFAULTS.iter().filter_map(|(keys, action)| {
+			Some((default_keys(keyboard, keys, &prefix, Scope::Tern)?, action.clone()))
 		});
 		let editor = stencil_code::keys::DEFAULTS
 			.iter()
@@ -1990,7 +1990,7 @@ mod tests {
 		assert_eq!(first(Key::Left, false, false, true, true), Some(Action::Focus(Dir::Left)));
 		// ⌘← ⌘→ ⌘⌫ are bound as text, which the grid never encodes as a
 		// kitty keyboard protocol ⌘ chord.
-		let text = |bytes: &[u8]| Some(Action::Send(Rc::from(bytes)));
+		let text = |bytes: &'static [u8]| Some(Action::Send(Cow::Borrowed(bytes)));
 		assert_eq!(cmd(Key::Left), text(b"\x01"));
 		assert_eq!(cmd(Key::Right), text(b"\x05"));
 		assert_eq!(cmd(Key::Backspace), text(b"\x15"));
@@ -2555,7 +2555,7 @@ mod tests {
 	#[test]
 	fn text_actions_round_trip_their_escapes() {
 		let action: Action = "text:\\e[A\\x00\\\\".parse().expect("parses");
-		assert_eq!(action, Action::Send(b"\x1b[A\x00\\".as_slice().into()));
+		assert_eq!(action, Action::Send(Cow::Borrowed(b"\x1b[A\x00\\")));
 		assert_eq!(action.to_string(), "text:\\x1b[A\\x00\\\\");
 		assert!("text:\\q".parse::<Action>().is_err());
 		assert!("text:\\x1".parse::<Action>().is_err());
@@ -2682,7 +2682,7 @@ mod tests {
 		assert!(!map.starts(&keys("ctrl+b")));
 		assert_eq!(map.get(&keys("ctrl+a>%")), [Action::Run(Command::SplitRight)]);
 		assert_eq!(map.get(&keys("ctrl+a>0")), [Action::Tab(0)]);
-		assert_eq!(map.get(&keys("ctrl+a>ctrl+a")), [Action::Send(Rc::from(b"\x01".as_slice()))]);
+		assert_eq!(map.get(&keys("ctrl+a>ctrl+a")), [Action::Send(Cow::Borrowed(b"\x01"))]);
 		assert_eq!(
 			map.keys(&Action::Run(Command::NewTab)).next(),
 			Some(keys("ctrl+a>c").as_slice()),
@@ -2710,7 +2710,7 @@ mod tests {
 
 	#[test]
 	fn a_ctrl_prefix_of_keybinds_pressed_twice_sends_itself() {
-		let send = |byte: u8| vec![Action::Send(Rc::from([byte].as_slice()))];
+		let send = |byte: u8| vec![Action::Send(Cow::Owned(vec![byte]))];
 		// Sequences of the user's own, without tmux's table.
 		let settings = user(&[("ctrl+a>c", one("new_tab")), ("ctrl+space>x", one("close_pane"))]);
 		for keyboard in [Keyboard::Apple, Keyboard::Windows, Keyboard::Linux] {
@@ -2816,6 +2816,26 @@ mod tests {
 			} else {
 				assert!(ghostty.keys(&Action::Run(Command::Paste)).next().is_none());
 			}
+		}
+	}
+
+	#[test]
+	fn every_default_row_parses_on_apple_and_pc_and_round_trips_action() {
+		let prefix = "ctrl+b".parse::<Shortcut>().expect("prefix parses");
+		for keyboard in [Keyboard::Apple, Keyboard::Windows, Keyboard::Linux] {
+			let mut active = 0usize;
+			for (keys, action) in DEFAULTS {
+				if let Some(parsed) = default_keys(keyboard, keys, &prefix, Scope::Tern) {
+					assert!(!parsed.is_empty(), "{keyboard:?}: `{keys}` parsed to empty sequence");
+					active += 1;
+				}
+				assert_eq!(
+					action.to_string().parse::<Action>(),
+					Ok(action.clone()),
+					"default action {action:?} failed Display/FromStr round-trip"
+				);
+			}
+			assert!(active > 0, "{keyboard:?}: no default rows active");
 		}
 	}
 }
