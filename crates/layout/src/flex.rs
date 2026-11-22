@@ -58,10 +58,10 @@ struct FlexItem {
 
 	/// Its minimum main size, the content-based automatic minimum included.
 	resolved_minimum_main_size: f32,
-	/// The first measurement of its content along the main axis this pass
-	/// and its answer ([`measure_main`]): the flex base size, the automatic
+	/// The first two measurements of its content along the main axis this pass
+	/// and their answers ([`measure_main`]): the flex base size, the automatic
 	/// minimum and the container's intrinsic main size often ask the same.
-	measured:                   Option<(MainMeasure, f32)>,
+	measured:                   [Option<(MainMeasure, f32)>; 2],
 
 	/// Its relative offset in the container's flex axes (width = main for rows).
 	relative_inset: Size<f32>,
@@ -132,21 +132,21 @@ impl FlexItem {
 	}
 }
 
-/// The main size of item `node`'s content for `request`: `measured`'s answer
-/// when that is the same request (the tree answers the same within one
-/// pass of the container), else asked of the tree, and remembered when it
-/// is the item's first.
+/// The main size of item `node`'s content for `request`: an answer in
+/// `measured` when one is for the same request (the tree answers the same
+/// within one pass of the container), else asked of the tree, and remembered
+/// in the first empty slot.
 fn measure_main(
 	tree: &mut impl LayoutTree,
 	node: NodeId,
-	measured: &mut Option<(MainMeasure, f32)>,
+	measured: &mut [Option<(MainMeasure, f32)>; 2],
 	dir: FlexDirection,
 	request: MainMeasure,
 ) -> f32 {
-	if let Some((asked, size)) = *measured
-		&& asked == request
-	{
-		return size;
+	for (asked, size) in measured.iter().flatten() {
+		if *asked == request {
+			return *size;
+		}
 	}
 	let size = tree.measure_child_size(
 		node,
@@ -157,8 +157,8 @@ fn measure_main(
 		main_axis(dir),
 		Line::FALSE,
 	);
-	if measured.is_none() {
-		*measured = Some((request, size));
+	if let Some(slot) = measured.iter_mut().find(|slot| slot.is_none()) {
+		*slot = Some((request, size));
 	}
 	size
 }
@@ -772,7 +772,7 @@ fn generate_anonymous_flex_items(
 			frozen: false,
 
 			resolved_minimum_main_size: 0.0,
-			measured: None,
+			measured: [None; 2],
 			hypothetical_inner_size: Size::ZERO,
 			hypothetical_outer_size: Size::ZERO,
 			target_size: Size::ZERO,
@@ -1037,6 +1037,17 @@ fn determine_flex_base_size(
 			.main(dir);
 
 		child.resolved_minimum_main_size = style_min_main_size.unwrap_or_else(|| {
+			let min_cap = child.size.main(dir).maybe_min(child.max_size.main(dir));
+			let pb_main = padding_border_axes_sums.main(dir);
+
+			// No measurement can beat a content box already at or above its cap,
+			// nor one that can never shrink below its padding and border.
+			if let (Some(cap), Some(pb)) = (min_cap, pb_main)
+				&& cap <= pb
+			{
+				return pb;
+			}
+
 			let min_content_main_size = {
 				let child_available_space =
 					Size { width: AvailableSpace::MinContent, height: AvailableSpace::MinContent }
