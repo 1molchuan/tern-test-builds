@@ -790,6 +790,19 @@ struct CustomPass<'a> {
 	space:  Option<(&'a DispSpace, bool)>,
 }
 
+/// Bounding box of non-empty damage rects `[x, y, w, h]`.
+fn rects_union(rects: &[[u32; 4]]) -> Option<[u32; 4]> {
+	let &[x0, y0, w0, h0] = rects.first()?;
+	let (mut x, mut y, mut r, mut b) = (x0, y0, x0 + w0, y0 + h0);
+	for &[rx, ry, rw, rh] in &rects[1..] {
+		x = x.min(rx);
+		y = y.min(ry);
+		r = r.max(rx + rw);
+		b = b.max(ry + rh);
+	}
+	Some([x, y, r - x, b - y])
+}
+
 /// Appends the passes of a surface drawing `segs` into `target`: one pass
 /// per draw segment, the work of op segments between them. An op segment
 /// that neither touches the target nor overwrites a texture the pass
@@ -2224,10 +2237,14 @@ impl Canvas {
 		let kept = &self.leaves.kept_bounds;
 		let clash = !kept.is_empty()
 			&& redraw.as_ref().is_none_or(|rects| {
-				kept.iter().any(|b| {
-					rects
-						.iter()
-						.any(|&r| crate::canvas::bounds_reach(b, origin, scale, r))
+				rects_union(rects).is_some_and(|u| {
+					kept.iter().any(|b| {
+						crate::canvas::bounds_reach(b, origin, scale, u)
+							&& (rects.len() == 1
+								|| rects
+									.iter()
+									.any(|&r| crate::canvas::bounds_reach(b, origin, scale, r)))
+					})
 				})
 			});
 		if clash {
@@ -2294,15 +2311,22 @@ impl Canvas {
 			self.damage(px, origin, scale);
 		}
 		let all = !self.root_reads.is_empty() || self.read_mid.first().copied().unwrap_or(true);
+		let redraw_union = (!all)
+			.then(|| self.redraw.as_deref().and_then(rects_union))
+			.flatten();
 		let deferred = std::mem::take(&mut self.leaves.deferred);
 		let mut segs = std::mem::replace(&mut surf.segs, std::mem::take(&mut self.leaves.segs));
 		let clips = std::mem::take(&mut surf.clips);
 		for d in &deferred {
 			let reached = all
 				|| self.redraw.as_ref().is_none_or(|rects| {
-					rects
-						.iter()
-						.any(|&r| crate::canvas::bounds_reach(&d.bounds, origin, scale, r))
+					redraw_union.is_some_and(|u| {
+						crate::canvas::bounds_reach(&d.bounds, origin, scale, u)
+							&& (rects.len() == 1
+								|| rects
+									.iter()
+									.any(|&r| crate::canvas::bounds_reach(&d.bounds, origin, scale, r)))
+					})
 				});
 			if !reached {
 				self.leaves.kept += 1;
