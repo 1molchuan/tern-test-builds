@@ -38,7 +38,7 @@ use parking_lot::RwLock;
 use regex_automata as _;
 pub use stencil_term::{Invocation, Lens, Lenses, OutputLine};
 
-pub use self::collect::{Ctx, collect};
+pub use self::collect::{Ctx, Incremental, collect, collect_done, stream};
 use self::command::Command;
 
 pub mod build;

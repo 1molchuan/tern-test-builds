@@ -3,18 +3,20 @@
 //! SQL shells (`sqlite3`, `psql`, `mysql`, `duckdb`) and table formatters
 //! (`column -t`, `csvlook`).
 
+use std::{collections::VecDeque, path::PathBuf};
+
 use serde_json::{Map, Value};
 use stencil_term::{Lens, OutputLine};
 
 use crate::{
-	Builtin, Ctx, Family,
+	Builtin, Ctx, Family, Incremental,
 	build::{
 		self, Align, Col, MAX_ROWS, Node, NodeExt, Span, badge, card, code, col, lang_of, md,
 		overflow, row, rule, section, span, table, text,
 	},
-	collect,
+	collect_done,
 	command::Command,
-	parse,
+	parse, stream,
 };
 
 /// Column ids of tables whose columns come from the output.
@@ -105,27 +107,31 @@ pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 	let ctx = Ctx::of(cmd);
 	match cmd.program.as_str() {
 		"cat" | "bat" | "batcat" | "head" | "tail" => {
-			if Show::read(&cmd.program, &cmd.args)?.follow {
-				Some(collect("view.follow", follow, ctx))
+			let show = Show::read(&cmd.program, &cmd.args)?;
+			if show.follow {
+				Some(stream(
+					"view.follow",
+					FollowStream::new(show.files.into_iter().map(str::to_owned).collect(), ctx.cwd),
+				))
 			} else {
-				Some(collect("view.file", file, ctx))
+				Some(collect_done("view.file", file, ctx))
 			}
 		},
-		"diff" | "colordiff" if unified(&cmd.args) => Some(collect("view.diff", diff, ctx)),
+		"diff" | "colordiff" if unified(&cmd.args) => Some(collect_done("view.diff", diff, ctx)),
 		"jq" | "jaq" | "gojq" | "yq" | "gron"
 			if !cmd
 				.args
 				.iter()
 				.any(|a| matches!(a.as_str(), "-h" | "--seq" | "--stream")) =>
 		{
-			Some(collect("view.json", json, ctx))
+			Some(collect_done("view.json", json, ctx))
 		},
 		"sqlite3" | "psql" | "mysql" | "mariadb" | "duckdb" => {
 			Sql::read(&cmd.program, &cmd.args)?;
-			Some(collect("view.sql", sql, ctx))
+			Some(collect_done("view.sql", sql, ctx))
 		},
 		"column" | "csvlook" if tabular(&cmd.program, &cmd.args) => {
-			Some(collect("view.table", tabled, ctx))
+			Some(collect_done("view.table", tabled, ctx))
 		},
 		_ => None,
 	}
@@ -714,26 +720,64 @@ fn grid(head: Vec<String>, rows: Vec<Vec<String>>) -> Option<Node> {
 	Some(col(out))
 }
 
-/// `view.follow`: the followed files' lines with level badges and muted
-/// timestamps, updated live; a rule names each file of several.
-fn follow(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<Node> {
-	let show = Show::read(&ctx.program, &ctx.args)?;
-	let skip = lines.len().saturating_sub(MAX_ROWS);
-	let mut out = Vec::new();
-	if skip > 0 {
-		out.push(overflow(skip));
+/// Incremental state for `view.follow` (`tail -f`): parses each committed log
+/// line once into a bounded ring buffer of [`Node`]s.
+struct FollowStream {
+	files:   Vec<String>,
+	cwd:     Option<PathBuf>,
+	nodes:   VecDeque<Node>,
+	skipped: usize,
+}
+
+impl FollowStream {
+	const fn new(files: Vec<String>, cwd: Option<PathBuf>) -> Self {
+		Self { files, cwd, nodes: VecDeque::new(), skipped: 0 }
 	}
-	for line in &lines[skip..] {
+
+	/// Renders one non-empty followed log line as a rule (file header) or log
+	/// entry.
+	fn render_line(&self, t: &str) -> Node {
+		match header(t).filter(|n| self.files.iter().any(|f| f == n)) {
+			Some(name) => rule(vec![build::path(name, self.cwd.as_deref())]),
+			None => entry(t),
+		}
+	}
+}
+
+impl Incremental for FollowStream {
+	fn push(&mut self, line: &OutputLine) {
 		let t = line.text.as_str();
 		if t.is_empty() {
-			continue;
+			return;
 		}
-		match header(t).filter(|n| show.files.contains(n)) {
-			Some(name) => out.push(rule(vec![build::path(name, ctx.cwd.as_deref())])),
-			None => out.push(entry(t)),
+		if self.nodes.len() == MAX_ROWS {
+			self.nodes.pop_front();
+			self.skipped += 1;
 		}
+		self.nodes.push_back(self.render_line(t));
 	}
-	(!out.is_empty()).then(|| build::lines(out))
+
+	fn view(&mut self, tail: &[OutputLine], _status: Option<i32>) -> Option<Node> {
+		let extra: Vec<Node> = tail
+			.iter()
+			.map(|l| l.text.as_str())
+			.filter(|t| !t.is_empty())
+			.map(|t| self.render_line(t))
+			.collect();
+		let total = self.skipped + self.nodes.len() + extra.len();
+		if total == 0 {
+			return None;
+		}
+		let skip = total.saturating_sub(MAX_ROWS);
+		let drop_committed = skip.saturating_sub(self.skipped);
+		let mut out = Vec::with_capacity((total - skip) + usize::from(skip > 0));
+		if skip > 0 {
+			out.push(overflow(skip));
+		}
+		out.extend(self.nodes.iter().skip(drop_committed).cloned());
+		out.extend(extra);
+		Some(build::lines(out))
+	}
 }
 
 /// Severity of a log line.

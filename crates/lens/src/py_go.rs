@@ -10,7 +10,7 @@ use stencil_term::{Lens, OutputLine};
 use crate::{
 	Builtin, Ctx, Family,
 	build::{self, Align, Col, Diag, Item, MAX_ROWS, Node, NodeExt, Severity, Span, TreeNode, span},
-	collect,
+	collect, collect_done,
 	command::Command,
 	parse,
 };
@@ -88,12 +88,17 @@ pub const FAMILY: Family = Family {
 /// Opens the Python/Go lens for a recognized command.
 pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 	let program = cmd.program.as_str();
-	let (id, view): (&'static str, View) = if program == "pytest" || program == "py.test" {
-		pytest_lens(&cmd.args)?
+	let (id, view, live): (&'static str, View, bool) = if program == "pytest" || program == "py.test"
+	{
+		let (id, view) = pytest_lens(&cmd.args)?;
+		(id, view, true)
 	} else if versioned(program, "python") {
 		let (module, args) = module(cmd)?;
 		match module {
-			"pytest" => pytest_lens(args)?,
+			"pytest" => {
+				let (id, view) = pytest_lens(args)?;
+				(id, view, true)
+			},
 			"pip" => pip(args)?,
 			_ => return None,
 		}
@@ -102,13 +107,20 @@ pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 	} else {
 		match program {
 			"uv" => uv(cmd)?,
-			"ruff" if cmd.sub(&[]) == Some("check") => ("py.lint", lint),
-			"mypy" | "pyright" | "flake8" => ("py.lint", lint),
-			"go" => go(cmd)?,
+			"ruff" if cmd.sub(&[]) == Some("check") => ("py.lint", lint, true),
+			"mypy" | "pyright" | "flake8" => ("py.lint", lint, true),
+			"go" => {
+				let (id, view) = go(cmd)?;
+				(id, view, true)
+			},
 			_ => return None,
 		}
 	};
-	Some(collect(id, view, Ctx::of(cmd)))
+	Some(if live {
+		collect(id, view, Ctx::of(cmd))
+	} else {
+		collect_done(id, view, Ctx::of(cmd))
+	})
 }
 
 /// `name` is `base` or `base` with a version suffix (`python3`, `python3.12`,
@@ -160,31 +172,31 @@ fn pytest_lens(args: &[String]) -> Option<(&'static str, View)> {
 
 /// `py.pkg` for `pip list|freeze|show|install` (`args` start at pip's own
 /// options).
-fn pip(args: &[String]) -> Option<(&'static str, View)> {
+fn pip(args: &[String]) -> Option<(&'static str, View, bool)> {
 	let (at, sub) = word(args, PIP_VALUED)?;
-	let view: View = match sub {
+	let (view, live): (View, bool) = match sub {
 		"list" => match format(&args[at + 1..]) {
 			Some("json") => return None,
-			Some("freeze") => pip_freeze,
-			_ => pip_list,
+			Some("freeze") => (pip_freeze, false),
+			_ => (pip_list, false),
 		},
-		"freeze" => pip_freeze,
-		"show" => pip_show,
-		"install" => install,
+		"freeze" => (pip_freeze, false),
+		"show" => (pip_show, false),
+		"install" => (install, true),
 		_ => return None,
 	};
-	Some(("py.pkg", view))
+	Some(("py.pkg", view, live))
 }
 
 /// `py.pkg` for `uv pip list|freeze|install`, `uv tree`, `uv sync`, `uv add`.
-fn uv(cmd: &Command<'_>) -> Option<(&'static str, View)> {
-	let view: View = match cmd.sub(UV_VALUED)? {
+fn uv(cmd: &Command<'_>) -> Option<(&'static str, View, bool)> {
+	let (view, live): (View, bool) = match cmd.sub(UV_VALUED)? {
 		"pip" => return pip(cmd.rest(UV_VALUED)),
-		"tree" => uv_tree,
-		"sync" | "add" => install,
+		"tree" => (uv_tree, false),
+		"sync" | "add" => (install, true),
 		_ => return None,
 	};
-	Some(("py.pkg", view))
+	Some(("py.pkg", view, live))
 }
 
 /// `go.test` for `go test` (not `-json`), `go.build` for `go

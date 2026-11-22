@@ -55,40 +55,48 @@ const SHA: &str = "mono warning";
 
 /// Characters `--graph` draws its lanes with.
 const LANES: &[char] = &['*', '|', '/', '\\', '_', '-', '.', ' '];
-
-/// What a history command prints, fixed when it opens.
-#[derive(Debug)]
-enum View {
+/// Incremental state for a history command, fixed when it opens.
+enum HistoryState {
 	/// `git log`: a card per commit (whole messages, file output), or a table
 	/// for one-line commits and `--graph` lanes.
-	Log { oneline: bool, graph: bool, cards: bool },
+	Log { parser: LogParser, cards: bool },
 	/// `git show <rev>…`: a card per commit.
-	Show { oneline: bool },
+	Show { parser: LogParser },
 	/// `git show <rev>:<path>`: the blob (or tree listing) at `path`.
-	File(String),
+	File { path: String, lines: Vec<String> },
 	/// `git reflog [show]`.
-	Reflog,
+	Reflog { entries: Vec<OwnedRefEntry> },
 	/// `git stash list`.
-	StashList,
+	StashList { items: Vec<Item> },
 	/// `git stash show [-p]`.
-	StashShow,
+	StashShow { lines: Vec<String> },
 	/// `git blame <path>`.
-	Blame,
+	Blame { rows: Vec<OwnedBlameLine>, valid: bool },
 	/// `git shortlog`.
-	Shortlog,
+	Shortlog { lines: Vec<String> },
 }
 
-/// A history lens: collects the output text and reads it according to its
-/// [`View`] on every tick.
+/// A history lens: parses committed output incrementally as lines arrive and
+/// overlays the live `tail` on top of committed state in `view`, skipping
+/// unchanged ticks via revision tracking.
 struct History {
 	id:      &'static str,
-	view:    View,
+	state:   HistoryState,
 	cwd:     Option<PathBuf>,
-	lines:   Vec<String>,
 	/// Decorations git painted in its remote-branch color: what tells a
 	/// remote `fork/main` from a local `feature/main`, which read alike.
 	remotes: HashSet<String>,
+	/// Uncommitted live tail lines while running.
+	tail:    Vec<OutputLine>,
 	status:  Option<i32>,
+	/// Total committed lines delivered.
+	lines:   usize,
+	/// Monotonic revision bumped on every line, changed tail, or finish.
+	rev:     u64,
+	/// Revision `cached` was built from.
+	viewed:  Option<u64>,
+	/// Cached view from `viewed`.
+	cached:  Option<Node>,
 }
 
 impl Lens for History {
@@ -96,64 +104,186 @@ impl Lens for History {
 		self.id
 	}
 
+	fn dirty(&self) -> bool {
+		self.viewed != Some(self.rev)
+	}
+
 	fn line(&mut self, line: &OutputLine) {
-		if matches!(self.view, View::Log { .. } | View::Show { .. } | View::Reflog) {
-			remote_refs(line, &mut self.remotes);
+		self.lines += 1;
+		self.rev += 1;
+		match &mut self.state {
+			HistoryState::Log { parser, .. } | HistoryState::Show { parser } => {
+				remote_refs(line, &mut self.remotes);
+				parser.push(&line.text);
+			},
+			HistoryState::Reflog { entries } => {
+				remote_refs(line, &mut self.remotes);
+				if let Some(entry) = RefEntry::parse(&line.text) {
+					entries.push(entry.into_owned());
+				}
+			},
+			HistoryState::StashList { items } => {
+				if items.len() < MAX_ROWS
+					&& let Some(item) = stash_item(&line.text)
+				{
+					items.push(item);
+				}
+			},
+			HistoryState::Blame { rows, valid } => {
+				if *valid {
+					match BlameLine::parse(&line.text) {
+						Some(row) => rows.push(row.into_owned()),
+						None => *valid = false,
+					}
+				}
+			},
+			HistoryState::File { lines, .. }
+			| HistoryState::StashShow { lines }
+			| HistoryState::Shortlog { lines } => {
+				lines.push(line.text.clone());
+			},
 		}
-		self.lines.push(line.text.clone());
+	}
+
+	fn tail(&mut self, lines: Vec<OutputLine>) {
+		if self.tail != lines {
+			self.tail = lines;
+			self.rev += 1;
+		}
 	}
 
 	fn finish(&mut self, status: i32) {
 		self.status = Some(status);
+		self.tail.clear();
+		self.rev += 1;
 	}
 
 	fn view(&mut self) -> Option<Node> {
-		let _span =
-			tracing::trace_span!("lens_parse", lens = self.id, lines = self.lines.len()).entered();
+		if self.viewed == Some(self.rev) {
+			return self.cached.clone();
+		}
+		let _span = tracing::trace_span!("lens_parse", lens = self.id, lines = self.lines).entered();
 		let now = now();
 		let cwd = self.cwd.as_deref();
-		let view = match &self.view {
-			View::Log { oneline, graph, cards } => {
-				let mut log = history(&self.lines, *oneline, *graph);
-				log.remotes(&self.remotes);
+		let view = match &self.state {
+			HistoryState::Log { parser, cards } => {
+				let mut extra_remotes = HashSet::new();
+				for l in &self.tail {
+					remote_refs(l, &mut extra_remotes);
+				}
+				let overlay = (!self.tail.is_empty()).then(|| parser.overlay(&self.tail));
+				let view_log = LogView {
+					base:    &parser.log,
+					overlay: overlay.as_ref(),
+					remotes: &self.remotes,
+					extra:   &extra_remotes,
+				};
 				if *cards {
-					commit_cards(&log, cwd, now, true)
+					commit_cards(&view_log, cwd, now, true)
 				} else {
-					log_table(&log, now)
+					log_table(&view_log, now)
 				}
 			},
-			View::Show { oneline } => {
-				let mut log = history(&self.lines, *oneline, false);
-				log.remotes(&self.remotes);
-				commit_cards(&log, cwd, now, false)
+			HistoryState::Show { parser } => {
+				let mut extra_remotes = HashSet::new();
+				for l in &self.tail {
+					remote_refs(l, &mut extra_remotes);
+				}
+				let overlay = (!self.tail.is_empty()).then(|| parser.overlay(&self.tail));
+				let view_log = LogView {
+					base:    &parser.log,
+					overlay: overlay.as_ref(),
+					remotes: &self.remotes,
+					extra:   &extra_remotes,
+				};
+				commit_cards(&view_log, cwd, now, false)
 			},
-			View::File(path) => {
+			HistoryState::File { path, lines } => {
 				if self.status.is_some_and(|s| s != 0) {
 					None
+				} else if self.tail.is_empty() {
+					blob(lines, path, cwd)
 				} else {
-					blob(&self.lines, path, cwd)
+					let all = joined_texts(lines, &self.tail);
+					blob(&all, path, cwd)
 				}
 			},
-			View::Reflog => reflog(&self.lines, &self.remotes),
-			View::StashList => stash_list(&self.lines),
-			View::StashShow => {
-				let files = files("stash", &self.lines, cwd);
+			HistoryState::Reflog { entries } => {
+				let mut extra_remotes = HashSet::new();
+				let mut tail_entries = Vec::new();
+				for l in &self.tail {
+					remote_refs(l, &mut extra_remotes);
+					if let Some(e) = RefEntry::parse(&l.text) {
+						tail_entries.push(e.into_owned());
+					}
+				}
+				reflog_rows(entries, &tail_entries, &self.remotes, &extra_remotes)
+			},
+			HistoryState::StashList { items } => {
+				let mut out = items.clone();
+				for l in &self.tail {
+					if out.len() >= MAX_ROWS {
+						break;
+					}
+					if let Some(item) = stash_item(&l.text) {
+						out.push(item);
+					}
+				}
+				(!out.is_empty()).then(|| build::list(out))
+			},
+			HistoryState::StashShow { lines } => {
+				let files = if self.tail.is_empty() {
+					files("stash", lines, cwd)
+				} else {
+					let all = joined_texts(lines, &self.tail);
+					files("stash", &all, cwd)
+				};
 				(!files.is_empty()).then(|| build::col(files))
 			},
-			View::Blame => blame(&self.lines, now),
-			View::Shortlog => shortlog(&self.lines),
+			HistoryState::Blame { rows, valid } => {
+				if *valid {
+					let tail_rows: Option<Vec<OwnedBlameLine>> = self
+						.tail
+						.iter()
+						.map(|l| BlameLine::parse(&l.text).map(BlameLine::into_owned))
+						.collect();
+					tail_rows.and_then(|tail_rows| blame_rows(rows, &tail_rows, now))
+				} else {
+					None
+				}
+			},
+			HistoryState::Shortlog { lines } => {
+				if self.tail.is_empty() {
+					shortlog(lines)
+				} else {
+					let all = joined_texts(lines, &self.tail);
+					shortlog(&all)
+				}
+			},
 		};
+		self.viewed = Some(self.rev);
 		if view.is_none() && self.status.is_some() {
-			let failed = matches!(&self.view, View::File(_)) && self.status.is_some_and(|s| s != 0);
+			let failed =
+				matches!(&self.state, HistoryState::File { .. }) && self.status.is_some_and(|s| s != 0);
 			let reason = if failed {
 				"command failed"
 			} else {
 				"output not recognized"
 			};
-			tracing::debug!(lens = self.id, lines = self.lines.len(), reason, "lens fell back");
+			tracing::debug!(lens = self.id, lines = self.lines, reason, "lens fell back");
 		}
+		self.cached.clone_from(&view);
 		view
 	}
+}
+
+/// Concatenates committed `lines` with live `tail` texts for views that read a
+/// small whole buffer.
+fn joined_texts(lines: &[String], tail: &[OutputLine]) -> Vec<String> {
+	let mut all = Vec::with_capacity(lines.len() + tail.len());
+	all.extend_from_slice(lines);
+	all.extend(tail.iter().map(|l| l.text.clone()));
+	all
 }
 
 /// Git's history: commits, stashes, blame and authors.
@@ -183,7 +313,7 @@ pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 	}
 	let oneline = oneline(cmd)?;
 	let rest = cmd.rest(GLOBAL);
-	let (id, view) = match cmd.sub(GLOBAL)? {
+	let (id, state) = match cmd.sub(GLOBAL)? {
 		"log" => {
 			let graph = cmd.flag(&["--graph"]);
 			let files = cmd.flag(FILE_OUTPUT);
@@ -193,11 +323,13 @@ pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 			// Medium-family commits print whole messages, which a card
 			// shows; `--graph` lanes only line up in a table.
 			let cards = files || !(oneline || graph);
-			("git.log", View::Log { oneline, graph, cards })
+			("git.log", HistoryState::Log { parser: LogParser::new(oneline, graph), cards })
 		},
 		"show" => match blob_path(rest) {
-			Some(path) => ("git.show", View::File(path.to_owned())),
-			None => ("git.show", View::Show { oneline }),
+			Some(path) => {
+				("git.show", HistoryState::File { path: path.to_owned(), lines: Vec::new() })
+			},
+			None => ("git.show", HistoryState::Show { parser: LogParser::new(oneline, false) }),
 		},
 		"reflog" => {
 			let action = rest
@@ -209,13 +341,13 @@ pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 			{
 				return None;
 			}
-			("git.reflog", View::Reflog)
+			("git.reflog", HistoryState::Reflog { entries: Vec::new() })
 		},
 		"stash" => match rest.first().map(String::as_str) {
 			Some("list") if !has_format(cmd) && !cmd.flag(FILE_OUTPUT) => {
-				("git.stash", View::StashList)
+				("git.stash", HistoryState::StashList { items: Vec::new() })
 			},
-			Some("show") => ("git.stash", View::StashShow),
+			Some("show") => ("git.stash", HistoryState::StashShow { lines: Vec::new() }),
 			_ => return None,
 		},
 		"blame" => {
@@ -224,26 +356,29 @@ pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 			if cmd.flag(&porcelain) || rest.iter().any(|a| a == "-c") {
 				return None;
 			}
-			("git.blame", View::Blame)
+			("git.blame", HistoryState::Blame { rows: Vec::new(), valid: true })
 		},
 		"shortlog" => {
 			if has_format(cmd) {
 				return None;
 			}
-			("git.shortlog", View::Shortlog)
+			("git.shortlog", HistoryState::Shortlog { lines: Vec::new() })
 		},
 		_ => return None,
 	};
 	Some(Box::new(History {
 		id,
-		view,
+		state,
 		cwd: cmd.cwd.map(Path::to_path_buf),
-		lines: Vec::new(),
 		remotes: HashSet::new(),
+		tail: Vec::new(),
 		status: None,
+		lines: 0,
+		rev: 0,
+		viewed: None,
+		cached: None,
 	}))
 }
-
 /// Whether commits print one per line (`--oneline`, `--pretty=oneline`), or
 /// `None` for a format the lenses can't read (`--format=%h`,
 /// `--pretty=format:…`, `email`, `raw`, …). The last format option wins, as in
@@ -349,19 +484,18 @@ impl Ref {
 			Self::Other(name) => span(name.clone(), "mark muted"),
 		}
 	}
-}
 
-/// Turns the branches git painted as remote ones (`remotes`) into remotes.
-fn retag(refs: &mut [Ref], remotes: &HashSet<String>) {
-	for r in refs {
-		if let Ref::Branch(name) = r
-			&& remotes.contains(name.as_str())
-		{
-			*r = Ref::Remote(std::mem::take(name));
+	/// Like [`Self::chip`], painting local-looking branches that git colored red
+	/// (`remotes` or `extra`) as remote branches.
+	fn chip_with(&self, remotes: &HashSet<String>, extra: &HashSet<String>) -> Span {
+		match self {
+			Self::Branch(name) if remotes.contains(name.as_str()) || extra.contains(name.as_str()) => {
+				span(name.clone(), "mark error")
+			},
+			_ => self.chip(),
 		}
 	}
 }
-
 /// Adds the decorations `line` paints in git's remote-branch color (red) to
 /// `remotes`. Decorations follow the object name in parentheses; a red line
 /// of a diff starts red, so it adds nothing.
@@ -382,10 +516,10 @@ fn remote_refs(line: &OutputLine, remotes: &mut HashSet<String>) {
 }
 
 /// `refs` as chips, each preceded by a space.
-fn chips(refs: &[Ref]) -> Vec<Span> {
+fn chips(refs: &[Ref], remotes: &HashSet<String>, extra: &HashSet<String>) -> Vec<Span> {
 	refs
 		.iter()
-		.flat_map(|r| [span(" ", ""), r.chip()])
+		.flat_map(|r| [span(" ", ""), r.chip_with(remotes, extra)])
 		.collect()
 }
 
@@ -478,76 +612,147 @@ struct Log {
 
 impl Log {
 	/// The commits, in output order.
+	#[cfg(test)]
 	fn commits(&self) -> impl Iterator<Item = &Commit> {
 		self.entries.iter().filter_map(|e| match e {
 			Entry::Commit(c) => Some(c),
 			Entry::Lanes(_) => None,
 		})
 	}
-
-	/// Reads the branches git painted as remote ones as remotes ([`retag`]).
-	fn remotes(&mut self, remotes: &HashSet<String>) {
-		if remotes.is_empty() {
-			return;
-		}
-		for entry in &mut self.entries {
-			if let Entry::Commit(c) = entry {
-				retag(&mut c.refs, remotes);
-			}
-		}
-	}
 }
 
 /// Where the medium-format reader is inside a commit.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Part {
 	Header,
 	Message,
 	Files,
 }
 
-/// Reads `log`/`show` output: commits in the medium family (`commit <sha>`,
-/// `Merge:`, `Author:`, `Date:`, a blank line, the indented message, then file
-/// output) or one per line (`--oneline`, file output following), with `--graph`
-/// lanes split off every line.
-fn history(lines: &[String], oneline: bool, graph: bool) -> Log {
-	let mut log = Log::default();
-	let mut part = Part::Header;
-	let mut width = 0;
-	let mut current: Option<usize> = None;
-	for text in lines {
-		let run = if graph {
+/// Sink for [`LogCursor::feed`]: either committed [`Log`] storage or an
+/// ephemeral [`LogOverlay`] for the live tail.
+trait LogSink {
+	/// Current number of entries in the stream.
+	fn entries_len(&self) -> usize;
+	/// Appends a new commit or lane-only row.
+	fn push_entry(&mut self, entry: Entry);
+	/// Mutable handle to the commit at `idx`, cloning at most one committed
+	/// commit into an overlay when needed.
+	fn commit_mut(&mut self, idx: usize) -> Option<&mut Commit>;
+	/// Appends a pre-commit line (such as a tag header in `git show`).
+	fn push_pre(&mut self, line: String);
+}
+
+impl LogSink for Log {
+	fn entries_len(&self) -> usize {
+		self.entries.len()
+	}
+
+	fn push_entry(&mut self, entry: Entry) {
+		self.entries.push(entry);
+	}
+
+	fn commit_mut(&mut self, idx: usize) -> Option<&mut Commit> {
+		match self.entries.get_mut(idx) {
+			Some(Entry::Commit(commit)) => Some(commit),
+			_ => None,
+		}
+	}
+
+	fn push_pre(&mut self, line: String) {
+		self.pre.push(line);
+	}
+}
+
+/// Ephemeral overlay holding changes from uncommitted `tail` lines on top of a
+/// committed [`Log`], cloning at most the single in-progress commit.
+struct LogOverlay<'a> {
+	base:    &'a Log,
+	updated: Option<(usize, Entry)>,
+	extra:   Vec<Entry>,
+	pre:     Vec<String>,
+}
+
+impl LogSink for LogOverlay<'_> {
+	fn entries_len(&self) -> usize {
+		self.base.entries.len() + self.extra.len()
+	}
+
+	fn push_entry(&mut self, entry: Entry) {
+		self.extra.push(entry);
+	}
+
+	fn commit_mut(&mut self, idx: usize) -> Option<&mut Commit> {
+		if let Some(rel) = idx.checked_sub(self.base.entries.len()) {
+			return match self.extra.get_mut(rel) {
+				Some(Entry::Commit(commit)) => Some(commit),
+				_ => None,
+			};
+		}
+		if self.updated.as_ref().is_none_or(|(at, _)| *at != idx) {
+			let entry = self.base.entries.get(idx)?.clone();
+			self.updated = Some((idx, entry));
+		}
+		match &mut self.updated.as_mut()?.1 {
+			Entry::Commit(commit) => Some(commit),
+			_ => None,
+		}
+	}
+
+	fn push_pre(&mut self, line: String) {
+		self.pre.push(line);
+	}
+}
+
+/// Parser cursor for one `git log` / `git show` stream.
+#[derive(Clone, Copy, Debug)]
+struct LogCursor {
+	oneline: bool,
+	graph:   bool,
+	part:    Part,
+	width:   usize,
+	current: Option<usize>,
+}
+
+impl LogCursor {
+	/// Feeds one logical output line into `sink`.
+	fn feed(&mut self, text: &str, sink: &mut impl LogSink) {
+		let run = if self.graph {
 			text.len() - text.trim_start_matches(LANES).len()
 		} else {
 			0
 		};
 		let (lanes, rest) = text.split_at(run);
-		let head = if graph && !lanes.contains('*') {
+		let head = if self.graph && !lanes.contains('*') {
 			None
-		} else if oneline {
+		} else if self.oneline {
 			oneline_commit(rest)
 		} else {
 			medium_commit(rest)
 		};
 		if let Some(mut commit) = head {
-			width = run;
+			self.width = run;
 			lanes.trim_end().clone_into(&mut commit.graph);
-			current = Some(log.entries.len());
-			log.entries.push(Entry::Commit(commit));
-			part = if oneline { Part::Files } else { Part::Header };
-			continue;
+			self.current = Some(sink.entries_len());
+			sink.push_entry(Entry::Commit(commit));
+			self.part = if self.oneline {
+				Part::Files
+			} else {
+				Part::Header
+			};
+			return;
 		}
-		if graph && rest.is_empty() && lanes.contains(['/', '\\', '_']) {
-			log.entries.push(Entry::Lanes(lanes.trim_end().to_owned()));
-			continue;
+		if self.graph && rest.is_empty() && lanes.contains(['/', '\\', '_']) {
+			sink.push_entry(Entry::Lanes(lanes.trim_end().to_owned()));
+			return;
 		}
-		let Some(Entry::Commit(commit)) = current.and_then(|i| log.entries.get_mut(i)) else {
-			log.pre.push(text.clone());
-			continue;
+		let Some(commit) = self.current.and_then(|i| sink.commit_mut(i)) else {
+			sink.push_pre(text.to_owned());
+			return;
 		};
-		let rest = &text[run.min(width)..];
-		match part {
-			Part::Header if rest.trim().is_empty() => part = Part::Message,
+		let rest = &text[run.min(self.width)..];
+		match self.part {
+			Part::Header if rest.trim().is_empty() => self.part = Part::Message,
 			Part::Header => {
 				if let Some((key, value)) = rest.split_once(':') {
 					let value = value.trim();
@@ -559,19 +764,130 @@ fn history(lines: &[String], oneline: bool, graph: bool) -> Log {
 					}
 				}
 			},
-			Part::Message if graph || rest.is_empty() || rest.starts_with("    ") => {
+			Part::Message if self.graph || rest.is_empty() || rest.starts_with("    ") => {
 				let line = rest
 					.strip_prefix("    ")
 					.unwrap_or_else(|| rest.trim_start());
 				commit.message.push(line.to_owned());
 			},
 			Part::Message | Part::Files => {
-				part = Part::Files;
-				commit.files.push(text.clone());
+				self.part = Part::Files;
+				commit.files.push(text.to_owned());
 			},
 		}
 	}
-	log
+}
+
+/// Incremental `git log` / `git show` parser accumulating commits in O(1)
+/// amortized per line.
+#[derive(Debug)]
+struct LogParser {
+	cursor:       LogCursor,
+	log:          Log,
+	#[cfg(test)]
+	parsed_lines: usize,
+}
+
+impl LogParser {
+	/// Empty parser for a log or show stream.
+	fn new(oneline: bool, graph: bool) -> Self {
+		Self {
+			cursor: LogCursor { oneline, graph, part: Part::Header, width: 0, current: None },
+			log: Log::default(),
+			#[cfg(test)]
+			parsed_lines: 0,
+		}
+	}
+
+	/// Parses one committed line into the log.
+	fn push(&mut self, text: &str) {
+		#[cfg(test)]
+		{
+			self.parsed_lines += 1;
+		}
+		self.cursor.feed(text, &mut self.log);
+	}
+
+	/// Parses uncommitted `tail` lines into an ephemeral overlay without
+	/// mutating committed state.
+	fn overlay(&self, tail: &[OutputLine]) -> LogOverlay<'_> {
+		let mut cursor = self.cursor;
+		let mut overlay =
+			LogOverlay { base: &self.log, updated: None, extra: Vec::new(), pre: Vec::new() };
+		for line in tail {
+			cursor.feed(&line.text, &mut overlay);
+		}
+		overlay
+	}
+}
+
+/// Borrowed view over a committed [`Log`] plus an optional live [`LogOverlay`].
+struct LogView<'a> {
+	base:    &'a Log,
+	overlay: Option<&'a LogOverlay<'a>>,
+	remotes: &'a HashSet<String>,
+	extra:   &'a HashSet<String>,
+}
+
+impl LogView<'_> {
+	/// Total entries across committed state and overlay.
+	fn entry_count(&self) -> usize {
+		self.base.entries.len() + self.overlay.map_or(0, |o| o.extra.len())
+	}
+
+	/// Every entry in output order, substituting the overlay's updated copy if
+	/// the tail continued the last committed commit.
+	fn entries(&self) -> impl Iterator<Item = &Entry> {
+		let updated = self.overlay.and_then(|o| o.updated.as_ref());
+		let base = self
+			.base
+			.entries
+			.iter()
+			.enumerate()
+			.map(move |(i, entry)| match updated {
+				Some((at, _)) if *at == i => entry,
+				_ => entry,
+			});
+		let extra = self.overlay.into_iter().flat_map(|o| o.extra.iter());
+		base.chain(extra)
+	}
+
+	/// The commits in output order.
+	fn commits(&self) -> impl Iterator<Item = &Commit> {
+		self.entries().filter_map(|e| match e {
+			Entry::Commit(c) => Some(c),
+			Entry::Lanes(_) => None,
+		})
+	}
+
+	/// Pre-commit lines joined with `\n`.
+	fn pre_joined(&self) -> String {
+		let extra = self.overlay.map_or(&[][..], |o| o.pre.as_slice());
+		if extra.is_empty() {
+			return self.base.pre.join("\n");
+		}
+		let mut out = self.base.pre.join("\n");
+		for line in extra {
+			if !out.is_empty() {
+				out.push('\n');
+			}
+			out.push_str(line);
+		}
+		out
+	}
+}
+
+/// Reads `log`/`show` output: commits in the medium family (`commit <sha>`,
+/// `Merge:`, `Author:`, `Date:`, a blank line, the indented message, then file
+/// output) or one per line (`--oneline`, file output following), with `--graph`
+/// lanes split off every line.
+#[cfg(test)]
+fn history(lines: &[String], oneline: bool, graph: bool) -> Log {
+	let mut parser = LogParser::new(oneline, graph);
+	for text in lines {
+		parser.push(text);
+	}
+	parser.log
 }
 
 /// A `commit <sha> [(refs)]` header.
@@ -602,11 +918,10 @@ fn oneline_commit(line: &str) -> Option<Commit> {
 
 /// The commit table of `git log`: graph lanes (with `--graph`), sha, subject
 /// with ref chips, author and relative date (when the format prints them).
-fn log_table(log: &Log, now: i64) -> Option<Node> {
+fn log_table(log: &LogView<'_>, now: i64) -> Option<Node> {
 	log.commits().next()?;
-	let entries = &log.entries;
-	let graph = entries
-		.iter()
+	let graph = log
+		.entries()
 		.any(|e| !matches!(e, Entry::Commit(c) if c.graph.is_empty()));
 	let authors = log.commits().any(|c| !c.author.is_empty());
 	let dates = log.commits().any(|c| !c.date.is_empty());
@@ -622,8 +937,8 @@ fn log_table(log: &Log, now: i64) -> Option<Node> {
 	if dates {
 		cols.push(Col { priority: 1, align: Align::End, ..Col::new("date", "Date") });
 	}
-	let rows = entries
-		.iter()
+	let rows = log
+		.entries()
 		.take(MAX_ROWS)
 		.map(|entry| {
 			let mut row = Vec::with_capacity(cols.len());
@@ -641,7 +956,7 @@ fn log_table(log: &Log, now: i64) -> Option<Node> {
 			row.push(vec![span(short(&commit.sha), SHA)]);
 			let tone = if commit.merge.is_empty() { "" } else { "muted" };
 			let mut subject = vec![span(commit.subject(), tone)];
-			subject.extend(chips(&commit.refs));
+			subject.extend(chips(&commit.refs, log.remotes, log.extra));
 			row.push(subject);
 			if authors {
 				row.push(vec![span(commit.author_name(), "muted")]);
@@ -652,7 +967,7 @@ fn log_table(log: &Log, now: i64) -> Option<Node> {
 			row
 		})
 		.collect();
-	Some(with_overflow(build::table(cols, rows), entries.len()))
+	Some(with_overflow(build::table(cols, rows), log.entry_count()))
 }
 
 /// `node`, followed by an overflow line when `total` exceeds what a view shows.
@@ -667,7 +982,7 @@ fn with_overflow(node: Node, total: usize) -> Node {
 /// A bare card per commit (`log`, `show`): sha, subject and refs in the head;
 /// author, date and parents as kv (on one line when `inline`, as a log reads);
 /// the message body as markdown; then the commit's diffs or stats.
-fn commit_cards(log: &Log, cwd: Option<&Path>, now: i64, inline: bool) -> Option<Node> {
+fn commit_cards(log: &LogView<'_>, cwd: Option<&Path>, now: i64, inline: bool) -> Option<Node> {
 	let total = log.commits().count();
 	if total == 0 {
 		return None;
@@ -678,14 +993,14 @@ fn commit_cards(log: &Log, cwd: Option<&Path>, now: i64, inline: bool) -> Option
 		MAX_MESSAGES
 	};
 	let mut nodes = Vec::new();
-	let pre = log.pre.join("\n");
+	let pre = log.pre_joined();
 	if !pre.trim().is_empty() {
 		nodes.push(build::text(vec![span(pre.trim_end(), "muted")]).prop("wrap", true));
 	}
 	nodes.extend(
 		log.commits()
 			.take(cap)
-			.map(|c| commit_card(c, cwd, now, inline)),
+			.map(|c| commit_card(c, log.remotes, log.extra, cwd, now, inline)),
 	);
 	if total > cap {
 		nodes.push(build::overflow(total - cap));
@@ -694,10 +1009,17 @@ fn commit_cards(log: &Log, cwd: Option<&Path>, now: i64, inline: bool) -> Option
 }
 
 /// One commit as a bare card, its kv on one line when `inline`.
-fn commit_card(commit: &Commit, cwd: Option<&Path>, now: i64, inline: bool) -> Node {
+fn commit_card(
+	commit: &Commit,
+	remotes: &HashSet<String>,
+	extra: &HashSet<String>,
+	cwd: Option<&Path>,
+	now: i64,
+	inline: bool,
+) -> Node {
 	let mut head =
 		vec![span(short(&commit.sha), SHA), span(" ", ""), span(commit.subject(), "strong")];
-	head.extend(chips(&commit.refs));
+	head.extend(chips(&commit.refs, remotes, extra));
 	let mut meta = Vec::new();
 	if !commit.author.is_empty() {
 		meta.push((vec![span("Author", "")], vec![span(commit.author.clone(), "")]));
@@ -948,25 +1270,66 @@ impl<'a> RefEntry<'a> {
 		Some(Self { sha, refs, selector, action, message })
 	}
 
+	/// Converts this borrowed reflog entry into owned storage for incremental
+	/// accumulation.
+	fn into_owned(self) -> OwnedRefEntry {
+		OwnedRefEntry {
+			sha:      self.sha.to_owned(),
+			refs:     self.refs,
+			selector: self.selector.to_owned(),
+			action:   self.action.to_owned(),
+			message:  self.message.to_owned(),
+		}
+	}
+
+	/// The action's tone: new commits succeed, resets are destructive, rebases
+	/// rewrite, checkouts move.
+	#[cfg(test)]
+	fn tone(&self) -> &'static str {
+		action_tone(self.action)
+	}
+}
+
+/// Owned form of [`RefEntry`] stored incrementally as lines arrive.
+struct OwnedRefEntry {
+	sha:      String,
+	refs:     Vec<Ref>,
+	selector: String,
+	action:   String,
+	message:  String,
+}
+
+impl OwnedRefEntry {
 	/// The action's tone: new commits succeed, resets are destructive, rebases
 	/// rewrite, checkouts move.
 	fn tone(&self) -> &'static str {
-		match self.action.split([' ', ':']).next().unwrap_or_default() {
-			"commit" | "initial" => "success",
-			"checkout" | "switch" | "branch" | "clone" => "info",
-			"rebase" | "cherry-pick" | "revert" => "warning",
-			"reset" => "error",
-			"merge" | "pull" | "fetch" => "accent",
-			_ => "muted",
-		}
+		action_tone(&self.action)
+	}
+}
+
+/// The action's tone: new commits succeed, resets are destructive, rebases
+/// rewrite, checkouts move.
+fn action_tone(action: &str) -> &'static str {
+	match action.split([' ', ':']).next().unwrap_or_default() {
+		"commit" | "initial" => "success",
+		"checkout" | "switch" | "branch" | "clone" => "info",
+		"rebase" | "cherry-pick" | "revert" => "warning",
+		"reset" => "error",
+		"merge" | "pull" | "fetch" => "accent",
+		_ => "muted",
 	}
 }
 
 /// The reflog as a table: sha, selector, action chip, message; branches git
-/// painted as remote ones read as `remotes`.
-fn reflog(lines: &[String], remotes: &HashSet<String>) -> Option<Node> {
-	let mut entries: Vec<RefEntry<'_>> = lines.iter().filter_map(|l| RefEntry::parse(l)).collect();
-	if entries.is_empty() {
+/// painted as remote ones read as `remotes` or `extra`.
+fn reflog_rows(
+	committed: &[OwnedRefEntry],
+	tail: &[OwnedRefEntry],
+	remotes: &HashSet<String>,
+	extra: &HashSet<String>,
+) -> Option<Node> {
+	let total = committed.len() + tail.len();
+	if total == 0 {
 		return None;
 	}
 	let cols = vec![
@@ -975,62 +1338,59 @@ fn reflog(lines: &[String], remotes: &HashSet<String>) -> Option<Node> {
 		Col { priority: 7, ..Col::new("action", "Action") },
 		Col { priority: 10, grow: 1.0, ..Col::new("message", "Message") },
 	];
-	let rows = entries
-		.iter_mut()
+	let rows = committed
+		.iter()
+		.chain(tail)
 		.take(MAX_ROWS)
 		.map(|e| {
-			retag(&mut e.refs, remotes);
-			let mut message = vec![span(e.message, "")];
-			message.extend(chips(&e.refs));
+			let mut message = vec![span(e.message.as_str(), "")];
+			message.extend(chips(&e.refs, remotes, extra));
 			let action = if e.action.is_empty() {
 				Vec::new()
 			} else {
-				vec![span(e.action, &format!("mark {}", e.tone()))]
+				vec![span(e.action.as_str(), &format!("mark {}", e.tone()))]
 			};
-			vec![vec![span(e.sha, SHA)], vec![span(e.selector, "mono")], action, message]
+			vec![
+				vec![span(e.sha.as_str(), SHA)],
+				vec![span(e.selector.as_str(), "mono")],
+				action,
+				message,
+			]
 		})
 		.collect();
-	Some(with_overflow(build::table(cols, rows), entries.len()))
+	Some(with_overflow(build::table(cols, rows), total))
 }
 
-/// `git stash list` as a list: message, the branch and base commit it was made
-/// on, and its `stash@{n}`.
-fn stash_list(lines: &[String]) -> Option<Node> {
-	let items: Vec<Item> = lines
-		.iter()
-		.filter_map(|line| {
-			let (selector, rest) = line.split_once(": ")?;
-			if !selector.contains("@{") {
-				return None;
-			}
-			let (label, detail) = if let Some(rest) = rest.strip_prefix("WIP on ") {
-				let (branch, commit) = rest.split_once(": ").unwrap_or((rest, ""));
-				let (sha, subject) = commit
-					.split_once(' ')
-					.filter(|(s, _)| is_sha(s))
-					.unwrap_or(("", commit));
-				let mut detail = vec![span(format!("WIP on {branch}"), "muted")];
-				if !sha.is_empty() {
-					detail.push(span(" · ", "muted"));
-					detail.push(span(sha, "mono muted"));
-				}
-				(subject, detail)
-			} else if let Some(rest) = rest.strip_prefix("On ") {
-				let (branch, message) = rest.split_once(": ").unwrap_or(("", rest));
-				(message, vec![span(format!("on {branch}"), "muted")])
-			} else {
-				(rest, Vec::new())
-			};
-			Some(Item {
-				label: vec![span(label, "")],
-				detail,
-				value: vec![span(selector, "mono muted")],
-				..Item::default()
-			})
-		})
-		.take(MAX_ROWS)
-		.collect();
-	(!items.is_empty()).then(|| build::list(items))
+/// Parses one `git stash list` line into a list item.
+fn stash_item(line: &str) -> Option<Item> {
+	let (selector, rest) = line.split_once(": ")?;
+	if !selector.contains("@{") {
+		return None;
+	}
+	let (label, detail) = if let Some(rest) = rest.strip_prefix("WIP on ") {
+		let (branch, commit) = rest.split_once(": ").unwrap_or((rest, ""));
+		let (sha, subject) = commit
+			.split_once(' ')
+			.filter(|(s, _)| is_sha(s))
+			.unwrap_or(("", commit));
+		let mut detail = vec![span(format!("WIP on {branch}"), "muted")];
+		if !sha.is_empty() {
+			detail.push(span(" · ", "muted"));
+			detail.push(span(sha, "mono muted"));
+		}
+		(subject, detail)
+	} else if let Some(rest) = rest.strip_prefix("On ") {
+		let (branch, message) = rest.split_once(": ").unwrap_or(("", rest));
+		(message, vec![span(format!("on {branch}"), "muted")])
+	} else {
+		(rest, Vec::new())
+	};
+	Some(Item {
+		label: vec![span(label, "")],
+		detail,
+		value: vec![span(selector, "mono muted")],
+		..Item::default()
+	})
 }
 
 /// One line of default `git blame` output: `[^]<sha> [path] [orig] (<author>
@@ -1078,17 +1438,37 @@ impl<'a> BlameLine<'a> {
 			code: code.strip_prefix(' ').unwrap_or(code),
 		})
 	}
+
+	/// Converts this borrowed blame line into owned storage for incremental
+	/// accumulation.
+	fn into_owned(self) -> OwnedBlameLine {
+		OwnedBlameLine {
+			sha:      self.sha.to_owned(),
+			boundary: self.boundary,
+			author:   self.author.to_owned(),
+			date:     self.date.to_owned(),
+			line:     self.line,
+			code:     self.code.to_owned(),
+		}
+	}
+}
+
+/// Owned form of [`BlameLine`] stored incrementally as lines arrive.
+struct OwnedBlameLine {
+	sha:      String,
+	boundary: bool,
+	author:   String,
+	date:     String,
+	line:     u32,
+	code:     String,
 }
 
 /// `git blame` as a table: the commit (sha and author) and its age on the first
 /// line of each run of lines from the same commit, the line number, and the
 /// code.
-fn blame(lines: &[String], now: i64) -> Option<Node> {
-	let parsed: Vec<BlameLine<'_>> = lines
-		.iter()
-		.map(|l| BlameLine::parse(l))
-		.collect::<Option<_>>()?;
-	if parsed.is_empty() {
+fn blame_rows(committed: &[OwnedBlameLine], tail: &[OwnedBlameLine], now: i64) -> Option<Node> {
+	let total = committed.len() + tail.len();
+	if total == 0 {
 		return None;
 	}
 	let cols = vec![
@@ -1097,31 +1477,36 @@ fn blame(lines: &[String], now: i64) -> Option<Node> {
 		Col { priority: 8, align: Align::End, ..Col::new("line", "Line") },
 		Col { priority: 10, grow: 1.0, ..Col::new("code", "") },
 	];
-	let rows = parsed
+	let mut prev_sha: Option<&str> = None;
+	let rows = committed
 		.iter()
-		.enumerate()
+		.chain(tail)
 		.take(MAX_ROWS)
-		.map(|(i, b)| {
-			let first = i == 0 || parsed[i - 1].sha != b.sha;
+		.map(|b| {
+			let first = prev_sha != Some(b.sha.as_str());
+			prev_sha = Some(b.sha.as_str());
 			let (commit, age) = if first {
 				let sha = if b.boundary {
-					format!("^{}", short(b.sha))
+					format!("^{}", short(&b.sha))
 				} else {
-					short(b.sha).to_owned()
+					short(&b.sha).to_owned()
 				};
-				let commit = vec![span(sha, "mono muted"), span(" ", ""), span(b.author, "")];
-				let age = match epoch(b.date) {
+				let commit = vec![span(sha, "mono muted"), span(" ", ""), span(b.author.as_str(), "")];
+				let age = match epoch(&b.date) {
 					Some(t) => span(ago(now, t, Format::COMPACT), age_tone(now - t)),
-					None => span(b.date, "muted"),
+					None => span(b.date.as_str(), "muted"),
 				};
 				(commit, vec![age])
 			} else {
 				(Vec::new(), Vec::new())
 			};
-			vec![commit, age, vec![span(b.line.to_string(), "num muted")], vec![span(b.code, "mono")]]
+			vec![commit, age, vec![span(b.line.to_string(), "num muted")], vec![span(
+				b.code.as_str(),
+				"mono",
+			)]]
 		})
 		.collect();
-	Some(with_overflow(build::table(cols, rows), parsed.len()))
+	Some(with_overflow(build::table(cols, rows), total))
 }
 
 /// Style of an age: this week's changes stand out, older ones fade.
@@ -1857,6 +2242,62 @@ mod tests {
 		assert_eq!(when("2 days ago", 0), "2 days ago");
 	}
 
+	#[test]
+	fn streaming_matches_batch_and_parses_each_line_once() {
+		for (cmd, fixture) in [
+			("git log -n 20", LOG_MEDIUM),
+			("git log --decorate", LOG_DECORATE),
+			("git log --oneline --graph --decorate -n 20", LOG_GRAPH),
+			("git log -p -n 2", LOG_PATCH),
+			("git reflog -n 20", REFLOG),
+			("git stash list", STASH_LIST),
+			("git blame -L 1,40 Cargo.toml", BLAME),
+		] {
+			let all = testing::lines(fixture);
+			let batch = view(cmd, fixture);
+			let mut streamed = lens(cmd).expect("recognized");
+			for (i, line) in all.iter().enumerate() {
+				streamed.line(line);
+				// Feed a live tail window of upcoming lines and render on every
+				// tick.
+				let tail = all[i + 1..(i + 4).min(all.len())].to_vec();
+				streamed.tail(tail);
+				let _ = streamed.view();
+			}
+			streamed.finish(0);
+			assert_eq!(streamed.view().expect("streamed view"), batch, "{cmd}");
+		}
+
+		// Verify LogParser parses every committed line once regardless of live
+		// ticks.
+		let mut parser = LogParser::new(false, false);
+		let all = testing::lines(LOG_MEDIUM);
+		for (i, line) in all.iter().enumerate() {
+			parser.push(&line.text);
+			let _ = parser.overlay(&all[i + 1..(i + 3).min(all.len())]);
+		}
+		assert_eq!(parser.parsed_lines, all.len());
+	}
+
+	#[test]
+	fn history_dirty_tracks_lines_and_tail() {
+		let mut h = lens("git log --oneline").expect("recognized");
+		let lines = testing::lines(LOG_ONELINE);
+		assert!(h.dirty());
+		h.line(&lines[0]);
+		let first = h.view();
+		assert!(!h.dirty());
+		h.tail(Vec::new());
+		assert!(!h.dirty());
+		assert_eq!(h.view(), first);
+		h.tail(vec![lines[1].clone()]);
+		assert!(h.dirty());
+		let with_tail = h.view();
+		assert_ne!(with_tail, first);
+		assert!(!h.dirty());
+		h.tail(vec![lines[1].clone()]);
+		assert!(!h.dirty());
+	}
 	#[test]
 	fn age_tones_follow_recency() {
 		assert_eq!(age_tone(86_400), "accent");

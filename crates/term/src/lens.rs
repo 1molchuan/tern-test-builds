@@ -52,6 +52,19 @@ pub trait Lens: Send {
 	fn keeps(&self) -> bool {
 		false
 	}
+	/// Whether this lens produces views while the command is still running;
+	/// non-live lenses return `false` so the screen skips extracting the scratch
+	/// tail, invoking [`Lens::view`], and scheduling [`LENS_TICK`] wakeups until
+	/// [`Lens::finish`].
+	fn live(&self) -> bool {
+		true
+	}
+	/// Whether the lens's output may have changed since the last [`Lens::view`]
+	/// call; returning `false` lets the screen skip rebuilding and patching the
+	/// native view when nothing changed.
+	fn dirty(&self) -> bool {
+		true
+	}
 	/// The block surface was allocated (or resumed after a snapshot restore).
 	fn opened(&mut self, block: SurfaceId) {
 		let _ = block;

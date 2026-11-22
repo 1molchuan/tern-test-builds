@@ -11,7 +11,7 @@ use stencil_term::{Attrs, Lens, OutputLine};
 use crate::{
 	Builtin, Ctx, Family,
 	build::{self, Align, Cell, Col, Item, MAX_ROWS, Node, NodeExt, Span, Truncate, span},
-	collect,
+	collect, collect_done,
 	command::Command,
 	parse,
 };
@@ -92,32 +92,33 @@ pub const FAMILY: Family = Family {
 /// A lens for the system command lines this family reads.
 pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 	let lens = |id: &'static str, f: View| Some(collect(id, f, Ctx::of(cmd)));
+	let done = |id: &'static str, f: View| Some(collect_done(id, f, Ctx::of(cmd)));
 	let bare = cmd.positional().next().is_none();
 	match cmd.program.as_str() {
 		"ps" => lens("sys.ps", ps),
 		"pgrep" if cmd.flag(&["-l", "-a", "--list-name", "--list-full"]) => lens("sys.ps", ps),
-		"df" if !cmd.flag(&["--output"]) => lens("sys.df", df),
-		"env" | "printenv" if bare && !cmd.flag(&["-0", "--null"]) => lens("sys.env", env),
-		"export" if cmd.args.iter().all(|a| a == "-p") => lens("sys.env", env),
+		"df" if !cmd.flag(&["--output"]) => done("sys.df", df),
+		"env" | "printenv" if bare && !cmd.flag(&["-0", "--null"]) => done("sys.env", env),
+		"export" if cmd.args.iter().all(|a| a == "-p") => done("sys.env", env),
 		"lsof" if cmd.args.iter().any(|a| a.starts_with("-i")) && !cmd.flag(&["-t", "-F"]) => {
 			lens("sys.sockets", sockets)
 		},
 		"netstat" if !cmd.flag(NETSTAT_OTHER) => lens("sys.sockets", sockets),
 		"ss" if !cmd.flag(&["-s", "--summary"]) => lens("sys.sockets", sockets),
-		"uptime" if !cmd.flag(&["-p", "--pretty", "-s", "--since"]) => lens("sys.load", load),
-		"free" | "vm_stat" if bare => lens("sys.load", load),
-		"sysctl" if cmd.positional().eq(["vm.loadavg"]) => lens("sys.load", load),
-		"uname" if cmd.flag(&["-a", "--all"]) => lens("sys.info", info),
-		"sw_vers" if cmd.args.is_empty() => lens("sys.info", info),
+		"uptime" if !cmd.flag(&["-p", "--pretty", "-s", "--since"]) => done("sys.load", load),
+		"free" | "vm_stat" if bare => done("sys.load", load),
+		"sysctl" if cmd.positional().eq(["vm.loadavg"]) => done("sys.load", load),
+		"uname" if cmd.flag(&["-a", "--all"]) => done("sys.info", info),
+		"sw_vers" if cmd.args.is_empty() => done("sys.info", info),
 		"hostnamectl"
 			if matches!(cmd.positional().next(), None | Some("status")) && !cmd.flag(&["--json"]) =>
 		{
-			lens("sys.info", info)
+			done("sys.info", info)
 		},
-		"lsb_release" if !cmd.flag(&["-s", "--short"]) => lens("sys.info", info),
-		"history" => lens("sys.history", history),
-		"fc" if cmd.flag(&["-l"]) => lens("sys.history", history),
-		"cal" if !cmd.flag(&["-j"]) => lens("sys.cal", cal),
+		"lsb_release" if !cmd.flag(&["-s", "--short"]) => done("sys.info", info),
+		"history" => done("sys.history", history),
+		"fc" if cmd.flag(&["-l"]) => done("sys.history", history),
+		"cal" if !cmd.flag(&["-j"]) => done("sys.cal", cal),
 		"brew" if !cmd.flag(&["--json"]) => match cmd.sub(&[])? {
 			"list" | "ls" if cmd.rest(&[]).iter().all(|a| a.starts_with('-')) => {
 				lens("sys.brew", brew)

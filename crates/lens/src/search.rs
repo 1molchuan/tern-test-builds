@@ -2,17 +2,20 @@
 //! file, each file a section of line-numbered code runs with the match lines
 //! marked; `-l` becomes a list of paths and `-c` a count table.
 
-use std::{ops::Range, path::Path};
+use std::{
+	ops::Range,
+	path::{Path, PathBuf},
+};
 
 use regex::{Regex, RegexBuilder};
 use serde_json::json;
 use stencil_term::{Color, Lens, OutputLine};
 
 use crate::{
-	Builtin, Ctx, Family,
+	Builtin, Family, Incremental,
 	build::{self, Align, Col, Item, MAX_ROWS, Node, NodeExt},
-	collect,
 	command::Command,
+	stream,
 };
 
 /// Options of `git` itself that take a value, so `git -C dir grep` finds
@@ -125,13 +128,9 @@ pub const FAMILY: Family = Family {
 
 /// Opens `search.grep` for a recognized search command.
 pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
-	mode(cmd)?;
-	let ctx = Ctx {
-		cwd:     cmd.cwd.map(Path::to_path_buf),
-		args:    cmd.args.clone(),
-		program: cmd.program.clone(),
-	};
-	Some(collect("search.grep", view, ctx))
+	let mode = mode(cmd)?;
+	let state = Search::new(mode, format!("{}: ", cmd.program), cmd.cwd.map(Path::to_path_buf));
+	Some(stream("search.grep", state))
 }
 
 /// The tool behind `program`/`args`, and the options it was given (`git grep`'s
@@ -407,7 +406,7 @@ fn is_file(path: &str, cwd: Option<&Path>) -> bool {
 }
 
 /// One contiguous stretch of lines of a file.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Run {
 	start: Option<u32>,
 	text:  Vec<String>,
@@ -417,20 +416,47 @@ struct Run {
 }
 
 /// A file's hits.
+#[derive(Clone)]
 struct File {
 	path:    String,
 	runs:    Vec<Run>,
 	matches: usize,
 }
 
-/// A parsed output line.
-struct Hit<'a> {
-	path:    Option<&'a str>,
-	number:  Option<u32>,
-	text:    &'a str,
-	/// Byte offset of `text` in the line, for match styles.
-	at:      usize,
-	matched: bool,
+impl File {
+	/// Appends `hit` (with its match `ranges` in `hit.text`) to this file.
+	fn push(&mut self, broken: &mut bool, hit: &Hit<'_>, ranges: Vec<Range<usize>>) {
+		let next = self
+			.runs
+			.last()
+			.and_then(|r| Some(r.start? + r.text.len() as u32));
+		let contiguous = !*broken && (hit.number.is_none() || next == hit.number);
+		let run = match self.runs.last_mut() {
+			Some(run) if contiguous => run,
+			_ => self
+				.runs
+				.push_mut(Run { start: hit.number, ..Run::default() }),
+		};
+		*broken = false;
+		run.text.push(hit.text.to_owned());
+		if hit.matched {
+			let line = match run.start {
+				Some(start) => start + run.text.len() as u32 - 1,
+				None => run.text.len() as u32,
+			};
+			self.matches += ranges.len().max(1);
+			run.marks.push((line, ranges));
+		}
+	}
+}
+
+/// Sink for incremental match parsing: either committed [`Results`] or an
+/// ephemeral [`ResultsOverlay`] for the live tail.
+trait ResultsSink {
+	/// Marks the current run broken (on `--` or a new file header).
+	fn break_run(&mut self);
+	/// Appends `hit` (with its match `ranges` in `hit.text`) to `path`.
+	fn push(&mut self, path: &str, hit: &Hit<'_>, ranges: Vec<Range<usize>>);
 }
 
 /// Files and their runs, in output order.
@@ -441,8 +467,11 @@ struct Results {
 	broken: bool,
 }
 
-impl Results {
-	/// Appends `hit` (with its match `ranges` in `hit.text`) to `path`.
+impl ResultsSink for Results {
+	fn break_run(&mut self) {
+		self.broken = true;
+	}
+
 	fn push(&mut self, path: &str, hit: &Hit<'_>, ranges: Vec<Range<usize>>) {
 		let file = match self.files.last_mut() {
 			Some(file) if file.path == path => file,
@@ -453,28 +482,60 @@ impl Results {
 					.push_mut(File { path: path.to_owned(), runs: Vec::new(), matches: 0 })
 			},
 		};
-		let next = file
-			.runs
-			.last()
-			.and_then(|r| Some(r.start? + r.text.len() as u32));
-		let contiguous = !self.broken && (hit.number.is_none() || next == hit.number);
-		let run = match file.runs.last_mut() {
-			Some(run) if contiguous => run,
-			_ => file
-				.runs
-				.push_mut(Run { start: hit.number, ..Run::default() }),
-		};
-		self.broken = false;
-		run.text.push(hit.text.to_owned());
-		if hit.matched {
-			let line = match run.start {
-				Some(start) => start + run.text.len() as u32 - 1,
-				None => run.text.len() as u32,
-			};
-			file.matches += ranges.len().max(1);
-			run.marks.push((line, ranges));
-		}
+		file.push(&mut self.broken, hit, ranges);
 	}
+}
+
+/// Ephemeral overlay holding live `tail` match lines on top of committed
+/// [`Results`], cloning at most the single last [`File`] when continued.
+struct ResultsOverlay<'a> {
+	base:    &'a Results,
+	updated: Option<File>,
+	extra:   Vec<File>,
+	broken:  bool,
+}
+
+impl<'a> ResultsOverlay<'a> {
+	/// Empty overlay starting from `base`'s run state.
+	const fn new(base: &'a Results) -> Self {
+		Self { base, updated: None, extra: Vec::new(), broken: base.broken }
+	}
+}
+
+impl ResultsSink for ResultsOverlay<'_> {
+	fn break_run(&mut self) {
+		self.broken = true;
+	}
+
+	fn push(&mut self, path: &str, hit: &Hit<'_>, ranges: Vec<Range<usize>>) {
+		let file = if self.extra.last().is_some_and(|f| f.path == path) {
+			self.extra.last_mut().expect("checked non-empty")
+		} else if self.extra.is_empty() && self.updated.as_ref().is_some_and(|f| f.path == path) {
+			self.updated.as_mut().expect("checked Some")
+		} else if self.extra.is_empty()
+			&& self.updated.is_none()
+			&& self.base.files.last().is_some_and(|f| f.path == path)
+		{
+			let cloned = self.base.files.last().expect("checked Some").clone();
+			self.updated.insert(cloned)
+		} else {
+			self.broken = true;
+			self
+				.extra
+				.push_mut(File { path: path.to_owned(), runs: Vec::new(), matches: 0 })
+		};
+		file.push(&mut self.broken, hit, ranges);
+	}
+}
+
+/// A parsed output line.
+struct Hit<'a> {
+	path:    Option<&'a str>,
+	number:  Option<u32>,
+	text:    &'a str,
+	/// Byte offset of `text` in the line, for match styles.
+	at:      usize,
+	matched: bool,
 }
 
 /// Whether `color` is the red search tools paint matches with.
@@ -593,31 +654,186 @@ fn prefixed<'a>(mode: &Mode, line: &'a OutputLine, last: Option<&str>) -> Option
 	(!mode.numbers || hit.number.is_some()).then_some(Hit { path: Some(&text[..end]), ..hit })
 }
 
-/// Search results as a column: summary, then a section per file.
-fn view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node> {
-	let cmd = Command {
-		program: ctx.program.clone(),
-		args:    ctx.args.clone(),
-		env:     Vec::new(),
-		cwd:     ctx.cwd.as_deref(),
-		line:    "",
-	};
-	let mode = mode(&cmd)?;
-	let error = format!("{}: ", ctx.program);
-	let lines: Vec<&OutputLine> = lines
-		.iter()
-		.filter(|l| !l.text.starts_with(&error))
-		.collect();
-	let cwd = ctx.cwd.as_deref();
-	let node = match mode.output {
-		Output::Files => files(&lines, cwd),
-		Output::Counts => counts(&mode, &lines, cwd),
-		Output::Matches => matches(&mode, &lines, cwd),
-	};
-	match (node, status) {
-		(Some(node), _) => Some(node),
-		(None, Some(1)) => Some(build::text(vec![build::span("No matches", "muted")])),
-		(None, _) => None,
+/// Incremental parser state for `search.grep`, specialized by output mode.
+enum SearchState {
+	/// `-l` file path list.
+	Files { paths: Vec<String> },
+	/// `-c` per-file match count rows plus running totals.
+	Counts { rows: Vec<(String, u64)>, total: u64, hit: usize },
+	/// Grouped match and context runs plus the current heading/prefixed path.
+	Matches { results: Results, current: Option<String> },
+}
+
+/// Incremental `search.grep` lens state: compiles `Mode` (including its regex)
+/// once in `open` and parses each committed line once in [`Incremental::push`].
+struct Search {
+	mode:         Mode,
+	error:        String,
+	cwd:          Option<PathBuf>,
+	state:        SearchState,
+	#[cfg(test)]
+	parsed_lines: usize,
+}
+
+impl Search {
+	/// Creates incremental state for `mode`.
+	fn new(mode: Mode, error: String, cwd: Option<PathBuf>) -> Self {
+		let state = match mode.output {
+			Output::Files => SearchState::Files { paths: Vec::new() },
+			Output::Counts => SearchState::Counts { rows: Vec::new(), total: 0, hit: 0 },
+			Output::Matches => SearchState::Matches { results: Results::default(), current: None },
+		};
+		Self {
+			mode,
+			error,
+			cwd,
+			state,
+			#[cfg(test)]
+			parsed_lines: 0,
+		}
+	}
+}
+
+impl Incremental for Search {
+	fn push(&mut self, line: &OutputLine) {
+		if line.text.starts_with(&self.error) {
+			return;
+		}
+		#[cfg(test)]
+		{
+			self.parsed_lines += 1;
+		}
+		match &mut self.state {
+			SearchState::Files { paths } => {
+				if !line.text.is_empty() {
+					paths.push(line.text.clone());
+				}
+			},
+			SearchState::Counts { rows, total, hit } => {
+				if let Some((path, n)) = parse_count(&self.mode, &line.text) {
+					*total += n;
+					if n > 0 {
+						*hit += 1;
+					}
+					rows.push((path.to_owned(), n));
+				}
+			},
+			SearchState::Matches { results, current } => {
+				feed_match(&self.mode, line, results, current);
+			},
+		}
+	}
+
+	fn view(&mut self, tail: &[OutputLine], status: Option<i32>) -> Option<Node> {
+		let cwd = self.cwd.as_deref();
+		let node = match &self.state {
+			SearchState::Files { paths } => {
+				let extra: Vec<&str> = tail
+					.iter()
+					.map(|l| l.text.as_str())
+					.filter(|t| !t.is_empty() && !t.starts_with(&self.error))
+					.collect();
+				render_files(paths, &extra, cwd)
+			},
+			SearchState::Counts { rows, total, hit } => {
+				let mut extra = Vec::new();
+				let mut extra_total = 0;
+				let mut extra_hit = 0;
+				for l in tail {
+					if l.text.starts_with(&self.error) {
+						continue;
+					}
+					if let Some((path, n)) = parse_count(&self.mode, &l.text) {
+						extra_total += n;
+						if n > 0 {
+							extra_hit += 1;
+						}
+						extra.push((path, n));
+					}
+				}
+				render_counts(rows, *total + extra_total, *hit + extra_hit, &extra, cwd)
+			},
+			SearchState::Matches { results, current } => {
+				if tail.is_empty() {
+					render_matches(results.files.iter(), results.files.len(), cwd)
+				} else {
+					let mut overlay = ResultsOverlay::new(results);
+					let mut cur = current.clone();
+					for l in tail {
+						if !l.text.starts_with(&self.error) {
+							feed_match(&self.mode, l, &mut overlay, &mut cur);
+						}
+					}
+					let keep = results.files.len() - usize::from(overlay.updated.is_some());
+					let count = keep + usize::from(overlay.updated.is_some()) + overlay.extra.len();
+					let files = results.files[..keep]
+						.iter()
+						.chain(overlay.updated.iter())
+						.chain(overlay.extra.iter());
+					render_matches(files, count, cwd)
+				}
+			},
+		};
+		match (node, status) {
+			(Some(node), _) => Some(node),
+			(None, Some(1)) => Some(build::text(vec![build::span("No matches", "muted")])),
+			(None, _) => None,
+		}
+	}
+}
+
+/// Parses one `-c` count line into `(path, count)`.
+fn parse_count<'a>(mode: &'a Mode, text: &'a str) -> Option<(&'a str, u64)> {
+	match (mode.prefixed, text.rsplit_once(':')) {
+		(true, Some((path, n))) => Some((path, n.parse().ok()?)),
+		(false, _) => Some((mode.single.as_deref()?, text.parse().ok()?)),
+		(true, None) => None,
+	}
+}
+
+/// Feeds one match/context/header line into `sink`, updating `current`.
+fn feed_match(
+	mode: &Mode,
+	line: &OutputLine,
+	sink: &mut impl ResultsSink,
+	current: &mut Option<String>,
+) {
+	let text = line.text.as_str();
+	if text == "--" {
+		sink.break_run();
+		return;
+	}
+	if mode.heading {
+		if text.is_empty() {
+			*current = None;
+			return;
+		}
+		let numbered = mode.numbers && number(text).is_some();
+		let path = match current.take() {
+			Some(path) if styled_path(line).is_none_or(|p| p != text) => path,
+			_ if numbered => mode.single.clone().unwrap_or_default(),
+			_ => {
+				*current = Some(text.to_owned());
+				sink.break_run();
+				return;
+			},
+		};
+		let hit = body(mode, text, 0, None);
+		sink.push(&path, &hit, match_ranges(mode, line, &hit));
+		*current = Some(path);
+	} else if mode.prefixed {
+		let Some(hit) = prefixed(mode, line, current.as_deref()) else {
+			return;
+		};
+		let path = hit.path.unwrap_or_default();
+		sink.push(path, &hit, match_ranges(mode, line, &hit));
+		*current = Some(path.to_owned());
+	} else {
+		if text.is_empty() {
+			return;
+		}
+		let hit = body(mode, text, 0, None);
+		sink.push(mode.single.as_deref().unwrap_or_default(), &hit, match_ranges(mode, line, &hit));
 	}
 }
 
@@ -636,53 +852,44 @@ fn tally(matches: usize, files: usize) -> String {
 }
 
 /// `-l`: the paths as a list.
-fn files(lines: &[&OutputLine], cwd: Option<&Path>) -> Option<Node> {
-	let paths: Vec<&str> = lines
-		.iter()
-		.map(|l| l.text.as_str())
-		.filter(|t| !t.is_empty())
-		.collect();
-	if paths.is_empty() {
+fn render_files(committed: &[String], extra: &[&str], cwd: Option<&Path>) -> Option<Node> {
+	let total = committed.len() + extra.len();
+	if total == 0 {
 		return None;
 	}
-	let shown = paths.len().min(MAX_ROWS);
-	let items = paths[..shown]
+	let shown = total.min(MAX_ROWS);
+	let items = committed
 		.iter()
+		.map(String::as_str)
+		.chain(extra.iter().copied())
+		.take(shown)
 		.map(|p| Item {
-			label: vec![build::path(*p, cwd)],
+			label: vec![build::path(p, cwd)],
 			icon: Some("file".into()),
 			..Item::default()
 		})
 		.collect();
-	let mut c = vec![
-		build::text(vec![build::span(plural(paths.len(), "file"), "muted")]),
-		build::list(items),
-	];
-	if shown < paths.len() {
-		c.push(build::overflow(paths.len() - shown));
+	let mut c =
+		vec![build::text(vec![build::span(plural(total, "file"), "muted")]), build::list(items)];
+	if shown < total {
+		c.push(build::overflow(total - shown));
 	}
 	Some(build::col(c))
 }
 
 /// `-c`: path and count per line as a table.
-fn counts(mode: &Mode, lines: &[&OutputLine], cwd: Option<&Path>) -> Option<Node> {
-	let rows: Vec<(&str, u64)> = lines
-		.iter()
-		.filter_map(|l| {
-			let t = l.text.as_str();
-			match (mode.prefixed, t.rsplit_once(':')) {
-				(true, Some((path, n))) => Some((path, n.parse().ok()?)),
-				(false, _) => Some((mode.single.as_deref()?, t.parse().ok()?)),
-				(true, None) => None,
-			}
-		})
-		.collect();
-	if rows.is_empty() {
+fn render_counts(
+	committed: &[(String, u64)],
+	total: u64,
+	hit: usize,
+	extra: &[(&str, u64)],
+	cwd: Option<&Path>,
+) -> Option<Node> {
+	let count = committed.len() + extra.len();
+	if count == 0 {
 		return None;
 	}
-	let total: u64 = rows.iter().map(|r| r.1).sum();
-	let hit = rows.iter().filter(|r| r.1 > 0).count();
-	let shown = rows.len().min(MAX_ROWS);
+	let shown = count.min(MAX_ROWS);
 	let cols = vec![Col { grow: 1.0, ..Col::new("path", "Path") }, Col {
 		align: Align::End,
 		priority: 1,
@@ -690,9 +897,12 @@ fn counts(mode: &Mode, lines: &[&OutputLine], cwd: Option<&Path>) -> Option<Node
 	}];
 	let table = build::table(
 		cols,
-		rows[..shown]
+		committed
 			.iter()
-			.map(|&(p, n)| {
+			.map(|(p, n)| (p.as_str(), *n))
+			.chain(extra.iter().copied())
+			.take(shown)
+			.map(|(p, n)| {
 				vec![vec![build::path(p, cwd)], vec![build::span(
 					n.to_string(),
 					if n > 0 { "num" } else { "muted" },
@@ -701,71 +911,30 @@ fn counts(mode: &Mode, lines: &[&OutputLine], cwd: Option<&Path>) -> Option<Node
 			.collect(),
 	);
 	let mut c = vec![build::text(vec![build::span(tally(total as usize, hit), "muted")]), table];
-	if shown < rows.len() {
-		c.push(build::overflow(rows.len() - shown));
+	if shown < count {
+		c.push(build::overflow(count - shown));
 	}
 	Some(build::col(c))
 }
 
 /// Match and context lines grouped by file into code runs.
-fn matches(mode: &Mode, lines: &[&OutputLine], cwd: Option<&Path>) -> Option<Node> {
-	let mut results = Results::default();
-	let mut current: Option<String> = None;
-	for line in lines {
-		let text = line.text.as_str();
-		if text == "--" {
-			results.broken = true;
-			continue;
-		}
-		if mode.heading {
-			if text.is_empty() {
-				current = None;
-				continue;
-			}
-			let numbered = mode.numbers && number(text).is_some();
-			let path = match current.take() {
-				Some(path) if styled_path(line).is_none_or(|p| p != text) => path,
-				_ if numbered => mode.single.clone().unwrap_or_default(),
-				_ => {
-					current = Some(text.to_owned());
-					results.broken = true;
-					continue;
-				},
-			};
-			let hit = body(mode, text, 0, None);
-			results.push(&path, &hit, match_ranges(mode, line, &hit));
-			current = Some(path);
-		} else if mode.prefixed {
-			let Some(hit) = prefixed(mode, line, current.as_deref()) else {
-				continue;
-			};
-			let path = hit.path.unwrap_or_default();
-			results.push(path, &hit, match_ranges(mode, line, &hit));
-			current = Some(path.to_owned());
-		} else {
-			if text.is_empty() {
-				continue;
-			}
-			let hit = body(mode, text, 0, None);
-			results.push(
-				mode.single.as_deref().unwrap_or_default(),
-				&hit,
-				match_ranges(mode, line, &hit),
-			);
-		}
-	}
-	if results.files.is_empty() {
+fn render_matches<'a>(
+	files: impl Iterator<Item = &'a File> + Clone,
+	file_count: usize,
+	cwd: Option<&Path>,
+) -> Option<Node> {
+	if file_count == 0 {
 		return None;
 	}
 	// A lone file's section head already says how many matches it holds.
 	let mut c = Vec::new();
-	if results.files.len() > 1 {
-		let total: usize = results.files.iter().map(|f| f.matches).sum();
-		c.push(build::text(vec![build::span(tally(total, results.files.len()), "muted")]));
+	if file_count > 1 {
+		let total: usize = files.clone().map(|f| f.matches).sum();
+		c.push(build::text(vec![build::span(tally(total, file_count), "muted")]));
 	}
 	let mut budget = MAX_ROWS;
 	let mut hidden = 0;
-	for file in results.files {
+	for file in files {
 		let shown: usize = file.runs.iter().map(|r| r.text.len()).sum();
 		if budget == 0 {
 			hidden += shown;
@@ -781,11 +950,11 @@ fn matches(mode: &Mode, lines: &[&OutputLine], cwd: Option<&Path>) -> Option<Nod
 
 /// One file's section: path and match count in the head, code runs separated by
 /// `⋯` rules.
-fn section(file: File, cwd: Option<&Path>, budget: &mut usize, hidden: &mut usize) -> Node {
+fn section(file: &File, cwd: Option<&Path>, budget: &mut usize, hidden: &mut usize) -> Node {
 	let lang = build::lang_of(&file.path);
 	let lang = Some(lang.as_str());
 	let mut body = Vec::new();
-	for run in file.runs {
+	for run in &file.runs {
 		if *budget == 0 {
 			*hidden += run.text.len();
 			continue;
@@ -822,17 +991,21 @@ fn section(file: File, cwd: Option<&Path>, budget: &mut usize, hidden: &mut usiz
 		body,
 	)
 	.prop("collapsible", true)
-	.key(file.path)
+	.key(file.path.clone())
 }
 
 #[cfg(test)]
 mod tests {
+	use std::path::Path;
+
 	use serde_json::Value;
 	use stencil_term::{Invocation, Lenses};
 
+	use super::{Search, mode};
 	use crate::{
-		Registry,
+		Command, Registry,
 		build::Node,
+		collect::Incremental,
 		testing::{find, recognize, view},
 	};
 
@@ -1057,5 +1230,45 @@ mod tests {
 		assert_eq!(recognize("grep -Z -r foo .").as_deref(), None);
 		assert_eq!(recognize("rg --null foo").as_deref(), None);
 		assert_eq!(recognize("grep -q foo x").as_deref(), None);
+	}
+	#[test]
+	fn streaming_matches_batch_and_parses_each_line_once() {
+		let cases = [
+			("rg -C 1 'pub '", include_str!("../tests/fixtures/search/rg_heading.txt")),
+			("rg -l 'pub enum'", include_str!("../tests/fixtures/search/rg_l.txt")),
+			("rg -c 'pub '", include_str!("../tests/fixtures/search/rg_c.txt")),
+			("grep -rn 'pub '", include_str!("../tests/fixtures/search/grep_rn.txt")),
+		];
+		for (line, fixture) in cases {
+			let all = crate::testing::lines(fixture);
+			let batch = run(line, fixture, 0);
+			let mut lens = Registry::default()
+				.open(&Invocation { line, typed: line, cwd: Some(Path::new("/tmp")) })
+				.expect("recognized");
+			for (i, l) in all.iter().enumerate() {
+				lens.line(l);
+				let tail = all[i + 1..(i + 3).min(all.len())].to_vec();
+				lens.tail(tail);
+				let _ = lens.view();
+			}
+			lens.finish(0);
+			assert_eq!(lens.view().expect("streamed view"), batch, "{line}");
+		}
+
+		// Verify Search parses every committed line once across repeated live
+		// ticks.
+		let cmd = Command::parse(&Invocation {
+			line:  "rg -C 1 'pub '",
+			typed: "rg -C 1 'pub '",
+			cwd:   Some(Path::new("/tmp")),
+		})
+		.expect("cmd");
+		let mut state = Search::new(mode(&cmd).expect("mode"), "rg: ".into(), None);
+		let all = crate::testing::lines(include_str!("../tests/fixtures/search/rg_heading.txt"));
+		for (i, l) in all.iter().enumerate() {
+			state.push(l);
+			let _ = state.view(&all[i + 1..(i + 3).min(all.len())], None);
+		}
+		assert_eq!(state.parsed_lines, all.len());
 	}
 }

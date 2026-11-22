@@ -5,11 +5,14 @@
 
 use stencil_term::{Attrs, Color, Lens, OutputLine, Underline};
 
+#[cfg(test)]
+use crate::collect;
 use crate::{
-	Builtin, Ctx, Family,
+	Builtin, Ctx, Family, Incremental,
 	build::{self, Col, MAX_ROWS, Node, NodeExt, Span, TreeNode},
-	collect,
+	collect_done,
 	command::Command,
+	stream,
 };
 
 /// Programs whose help opens a pager or a manual instead of printing.
@@ -96,14 +99,15 @@ pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 			Some("list-unit-files") => ("docs.systemd", systemctl_files),
 			_ => return None,
 		},
-		"journalctl" if journal_lines(cmd) => ("docs.systemd", journal),
+		"journalctl" if journal_lines(cmd) => {
+			return Some(stream("docs.systemd", JournalStream::default()));
+		},
 		_ if help_request(cmd) => ("docs.help", help),
 		_ => return None,
 	};
-	Some(collect(id, f, Ctx::of(cmd)))
+	Some(collect_done(id, f, Ctx::of(cmd)))
 }
-
-/// A view builder handed to [`collect`].
+/// A view builder handed to [`collect_done`].
 type View = fn(&[OutputLine], Option<i32>, &Ctx) -> Option<Node>;
 
 /// `man <page>` or `man <section> <page>`, without options (`-k`, `-f`, `-w`
@@ -1076,16 +1080,102 @@ fn table_with_footer(table: Node, hidden: usize, rest: &[OutputLine]) -> Node {
 	build::col(c)
 }
 
-/// `journalctl`: journal lines as a log table, one per boot; shown while it
-/// runs (`-f`).
-fn journal(lines: &[OutputLine], _: Option<i32>, _: &Ctx) -> Option<Node> {
-	let lines: Vec<&OutputLine> = lines.iter().filter(|l| !l.text.trim().is_empty()).collect();
-	if lines.is_empty() {
-		return None;
-	}
-	Some(log_view(&lines))
+/// Owned form of [`LogLine`] accumulated incrementally as journal lines arrive.
+enum OwnedLogLine {
+	Entry { time: String, host: String, unit: String, msg: String, tone: &'static str },
+	Boot(String),
+	Note(String),
 }
 
+impl LogLine<'_> {
+	fn into_owned(self) -> OwnedLogLine {
+		match self {
+			Self::Entry { time, host, unit, msg, tone } => OwnedLogLine::Entry {
+				time: time.to_owned(),
+				host: host.to_owned(),
+				unit: unit.to_owned(),
+				msg: msg.to_owned(),
+				tone,
+			},
+			Self::Boot(id) => OwnedLogLine::Boot(id.to_owned()),
+			Self::Note(note) => OwnedLogLine::Note(note.to_owned()),
+		}
+	}
+}
+
+/// Incremental state for `journalctl` (`docs.systemd`): parses each committed
+/// journal line once in [`Incremental::push`].
+#[derive(Default)]
+struct JournalStream {
+	entries:    Vec<OwnedLogLine>,
+	first_host: Option<String>,
+	many_hosts: bool,
+}
+
+impl Incremental for JournalStream {
+	fn push(&mut self, line: &OutputLine) {
+		if line.text.trim().is_empty() {
+			return;
+		}
+		let parsed = log_line(line).into_owned();
+		if let OwnedLogLine::Entry { host, .. } = &parsed
+			&& !host.is_empty()
+		{
+			match &self.first_host {
+				None => self.first_host = Some(host.clone()),
+				Some(first) if first != host => self.many_hosts = true,
+				Some(_) => {},
+			}
+		}
+		self.entries.push(parsed);
+	}
+
+	fn view(&mut self, tail: &[OutputLine], _status: Option<i32>) -> Option<Node> {
+		let mut extra = Vec::new();
+		let mut many = self.many_hosts;
+		let mut first = self.first_host.as_deref();
+		for line in tail {
+			if line.text.trim().is_empty() {
+				continue;
+			}
+			let parsed = log_line(line);
+			if let LogLine::Entry { host, .. } = parsed
+				&& !host.is_empty()
+			{
+				match first {
+					None => first = Some(host),
+					Some(f) if f != host => many = true,
+					Some(_) => {},
+				}
+			}
+			extra.push(parsed.into_owned());
+		}
+		if self.entries.is_empty() && extra.is_empty() {
+			return None;
+		}
+		Some(render_journal(&self.entries, &extra, many))
+	}
+}
+
+/// `journalctl`: journal lines as a log table, one per boot; shown while it
+/// runs (`-f`).
+/// Renders journal lines attached to a `systemctl status` unit card.
+fn log_view(lines: &[&OutputLine]) -> Node {
+	let mut s = JournalStream::default();
+	for line in lines {
+		s.push(line);
+	}
+	render_journal(&s.entries, &[], s.many_hosts)
+}
+
+#[cfg(test)]
+fn journal(lines: &[OutputLine], status: Option<i32>, _: &Ctx) -> Option<Node> {
+	let mut s = JournalStream::default();
+	for line in lines {
+		s.push(line);
+	}
+	s.view(&[], status)
+}
 /// One line of journal output.
 enum LogLine<'a> {
 	/// `time host unit[pid]: message` (the time and unit empty for continuation
@@ -1177,21 +1267,14 @@ const fn color_tone(c: Color) -> &'static str {
 
 /// Journal lines as a table per boot (time, unit, message toned by priority),
 /// hosts shown when they differ.
-fn log_view(lines: &[&OutputLine]) -> Node {
-	let parsed: Vec<LogLine<'_>> = lines.iter().map(|l| log_line(l)).collect();
-	let mut hosts = parsed.iter().filter_map(|l| match l {
-		LogLine::Entry { host, .. } if !host.is_empty() => Some(*host),
-		_ => None,
-	});
-	let first = hosts.next();
-	let many = hosts.any(|h| Some(h) != first);
+fn render_journal(committed: &[OwnedLogLine], extra: &[OwnedLogLine], many: bool) -> Node {
 	let mut c = Vec::new();
 	let mut rows: Vec<Vec<Vec<Span>>> = Vec::new();
 	let mut shown = 0;
 	let mut hidden = 0;
-	for line in parsed {
+	for line in committed.iter().chain(extra) {
 		match line {
-			LogLine::Boot(id) => {
+			OwnedLogLine::Boot(id) => {
 				flush_log(&mut c, &mut rows, many);
 				let label = if id.is_empty() {
 					"Boot".to_owned()
@@ -1200,19 +1283,19 @@ fn log_view(lines: &[&OutputLine]) -> Node {
 				};
 				c.push(build::rule(vec![build::span(label, "muted")]));
 			},
-			LogLine::Note(note) => {
+			OwnedLogLine::Note(note) => {
 				flush_log(&mut c, &mut rows, many);
-				c.push(build::text(vec![build::span(note, "muted")]));
+				c.push(build::text(vec![build::span(note.as_str(), "muted")]));
 			},
-			LogLine::Entry { .. } if shown == MAX_ROWS => hidden += 1,
-			LogLine::Entry { time, host, unit, msg, tone } => {
+			OwnedLogLine::Entry { .. } if shown == MAX_ROWS => hidden += 1,
+			OwnedLogLine::Entry { time, host, unit, msg, tone } => {
 				shown += 1;
-				let mut row = vec![vec![build::span(time, "muted")]];
+				let mut row = vec![vec![build::span(time.as_str(), "muted")]];
 				if many {
-					row.push(vec![build::span(host, "muted")]);
+					row.push(vec![build::span(host.as_str(), "muted")]);
 				}
-				row.push(vec![build::span(unit, "accent")]);
-				row.push(vec![build::span(msg, tone)]);
+				row.push(vec![build::span(unit.as_str(), "accent")]);
+				row.push(vec![build::span(msg.as_str(), tone)]);
 				rows.push(row);
 			},
 		}
@@ -1227,7 +1310,6 @@ fn log_view(lines: &[&OutputLine]) -> Node {
 		build::col(c)
 	}
 }
-
 /// Emits the pending journal rows as a table.
 fn flush_log(out: &mut Vec<Node>, rows: &mut Vec<Vec<Vec<Span>>>, hosts: bool) {
 	if rows.is_empty() {

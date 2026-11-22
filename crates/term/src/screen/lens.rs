@@ -129,7 +129,7 @@ impl Capture {
 
 /// Hands the rows `scratch` scrolled off to `emit`, joining them in `line`.
 fn drain_history(scratch: &mut Screen, line: &mut OutputLine, emit: &mut dyn FnMut(&OutputLine)) {
-	if scratch.history.len() == 0 {
+	if scratch.history.is_empty() {
 		return;
 	}
 	for row in std::mem::take(&mut scratch.history).into_lines() {
@@ -229,10 +229,10 @@ fn end_line(line: &mut OutputLine, emit: &mut dyn FnMut(&OutputLine)) {
 
 /// The ops putting `view` in as the native view of block document `doc` (its
 /// `native` child, before `raw`), `None` removing it. A view whose nodes carry
-/// no ids of their own patches the one there ([`patch`]), so a view that grew
-/// with its command's output costs what it gained, and what stayed keeps its
-/// drawing and the state the reader gave it (a folded card); any other view
-/// replaces it.
+/// no ids of their own patches the children of the one there by place
+/// ([`patch_children`]), so a view that grew with its command's output costs
+/// what it gained, and what stayed keeps its drawing and the state the reader
+/// gave it (a folded card); any other view replaces it.
 fn native_ops(doc: &Document, view: Option<Value>, ops: &mut Vec<Value>) {
 	let old = doc.get("native");
 	let Some(mut view) = view else {
@@ -241,27 +241,51 @@ fn native_ops(doc: &Document, view: Option<Value>, ops: &mut Vec<Value>) {
 		}
 		return;
 	};
-	let named = assign_ids(&mut view, "native.0".into());
+	if let Some(old) = old
+		&& !has_own_id(&view)
+	{
+		patch_children(doc, old, vec![view], ops);
+		return;
+	}
+	assign_ids(&mut view, "native.0".into());
 	let mut native = Map::new();
 	native.insert("id".into(), "native".into());
 	native.insert("k".into(), "col".into());
 	native.insert("c".into(), Value::Array(vec![view]));
 	let native = Value::Object(native);
-	match old {
-		Some(old) if !named => patch(doc, old, native, ops),
-		old => {
-			if old.is_some() {
-				ops.push(json!(["del", "native"]));
-			}
-			ops.push(Value::Array(vec![
-				"add".into(),
-				"native".into(),
-				"b".into(),
-				"raw".into(),
-				native,
-			]));
-		},
+	if old.is_some() {
+		ops.push(json!(["del", "native"]));
 	}
+	ops.push(Value::Array(vec!["add".into(), "native".into(), "b".into(), "raw".into(), native]));
+}
+
+/// Whether `node` or any descendant carries a non-empty `"id"` of its own.
+fn has_own_id(node: &Value) -> bool {
+	let Some(object) = node.as_object() else {
+		return false;
+	};
+	if object
+		.get("id")
+		.and_then(Value::as_str)
+		.is_some_and(|id| !id.is_empty())
+	{
+		return true;
+	}
+	object
+		.get("c")
+		.and_then(Value::as_array)
+		.is_some_and(|children| children.iter().any(has_own_id))
+}
+
+/// Whether `id` equals `"{parent}.{index}"`, without allocating.
+fn is_positional_id(id: &str, parent: &str, index: usize) -> bool {
+	let Some(rest) = id.strip_prefix(parent).and_then(|s| s.strip_prefix('.')) else {
+		return false;
+	};
+	if rest.is_empty() || (rest.len() > 1 && rest.starts_with('0')) {
+		return false;
+	}
+	rest.bytes().all(|b| b.is_ascii_digit()) && rest.parse::<usize>() == Ok(index)
 }
 
 /// The ops turning document node `old` into wire node `new` of the same id and
@@ -295,13 +319,21 @@ fn patch(doc: &Document, old: &Node, new: Value, ops: &mut Vec<Value>) {
 		Some(Value::Array(kids)) => kids,
 		_ => Vec::new(),
 	};
+	patch_children(doc, old, kids, ops);
+}
+
+/// The ops putting unnamed wire children `kids` in as the children of document
+/// node `old`: each child matching `old`'s child at its place by positional id
+/// and kind is patched recursively without assigning ids; replaced or added
+/// subtrees get ids assigned lazily right before insertion, and `old`'s
+/// children past `kids` are deleted.
+fn patch_children(doc: &Document, old: &Node, kids: Vec<Value>, ops: &mut Vec<Value>) {
 	let was = old.children();
 	let count = kids.len();
-	for (i, kid) in kids.into_iter().enumerate() {
-		let id = kid.get("id").cloned().unwrap_or_default();
+	for (i, mut kid) in kids.into_iter().enumerate() {
 		let kind = kid.get("k").and_then(Value::as_str).and_then(Kind::parse);
 		let before = match was.get(i).and_then(|id| doc.get(id)) {
-			Some(o) if id.as_str() == Some(o.id()) && kind == Some(o.kind()) => {
+			Some(o) if is_positional_id(o.id(), old.id(), i) && kind == Some(o.kind()) => {
 				patch(doc, o, kid, ops);
 				continue;
 			},
@@ -311,7 +343,9 @@ fn patch(doc: &Document, old: &Node, new: Value, ops: &mut Vec<Value>) {
 			},
 			None => Value::Null,
 		};
-		ops.push(Value::Array(vec!["add".into(), id, old.id().into(), before, kid]));
+		let id = format!("{}.{i}", old.id());
+		assign_ids(&mut kid, id.clone());
+		ops.push(Value::Array(vec!["add".into(), id.into(), old.id().into(), before, kid]));
 	}
 	for gone in was.iter().skip(count) {
 		ops.push(json!(["del", &**gone]));
@@ -522,15 +556,20 @@ impl Screen {
 		let due = cap
 			.viewed
 			.is_none_or(|at| u128::from(now.saturating_sub(at)) >= LENS_TICK.as_millis());
-		if cap.dirty && due {
-			cap.dirty = false;
-			cap.viewed = Some(now);
-			let tail = cap.tail();
-			cap.lens.tail(tail);
-			if let Some(view) = cap.lens.view()
-				&& let Some(surface) = self.surfaces.get(cap.key)
-			{
-				native_ops(&surface.doc, Some(view), &mut ops);
+		if cap.dirty {
+			if !cap.lens.live() {
+				cap.dirty = false;
+			} else if due {
+				cap.dirty = false;
+				cap.viewed = Some(now);
+				let tail = cap.tail();
+				cap.lens.tail(tail);
+				if cap.lens.dirty()
+					&& let Some(view) = cap.lens.view()
+					&& let Some(surface) = self.surfaces.get(cap.key)
+				{
+					native_ops(&surface.doc, Some(view), &mut ops);
+				}
 			}
 		}
 		let key = cap.key;
@@ -542,7 +581,10 @@ impl Screen {
 	/// view that output arriving within [`LENS_TICK`] left behind; `None`
 	/// when it shows all the output.
 	pub(crate) fn lens_wait(&self) -> Option<u64> {
-		let cap = self.lens.as_deref().filter(|cap| cap.dirty)?;
+		let cap = self
+			.lens
+			.as_deref()
+			.filter(|cap| cap.dirty && cap.lens.live())?;
 		let tick = u64::try_from(LENS_TICK.as_millis()).unwrap_or(u64::MAX);
 		let due = cap.viewed.map_or_default(|at| at.saturating_add(tick));
 		Some(due.saturating_sub(self.surfaces.clock).max(1))
@@ -764,16 +806,14 @@ fn encode_csi(csi: &Csi<'_>, out: &mut String) {
 
 /// Gives every node of the wire tree `node` that has no id one by its place:
 /// `id` to `node`, and to each child its parent's id, a dot and its index
-/// (`native.0.3`). Returns whether any node had an id of its own.
-fn assign_ids(node: &mut Value, mut id: String) -> bool {
+/// (`native.0.3`).
+fn assign_ids(node: &mut Value, mut id: String) {
 	let Some(object) = node.as_object_mut() else {
-		return false;
+		return;
 	};
-	let mut named = false;
 	match object.get("id").and_then(Value::as_str) {
 		Some(own) if !own.is_empty() => {
 			own.clone_into(&mut id);
-			named = true;
 		},
 		_ => {
 			object.insert("id".into(), id.as_str().into());
@@ -781,10 +821,9 @@ fn assign_ids(node: &mut Value, mut id: String) -> bool {
 	}
 	if let Some(Value::Array(children)) = object.get_mut("c") {
 		for (i, child) in children.iter_mut().enumerate() {
-			named |= assign_ids(child, format!("{id}.{i}"));
+			assign_ids(child, format!("{id}.{i}"));
 		}
 	}
-	named
 }
 
 #[cfg(test)]

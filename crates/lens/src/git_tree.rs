@@ -10,7 +10,7 @@ use stencil_term::{Lens, OutputLine};
 use crate::{
 	Builtin, Ctx, Family,
 	build::{self, Align, Cell, Col, Item, MAX_ROWS, Node, NodeExt, Span, TreeNode, Truncate},
-	collect,
+	collect, collect_done,
 	command::Command,
 	parse,
 };
@@ -224,7 +224,12 @@ pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 		},
 		_ => return None,
 	};
-	Some(collect(id, view, Ctx::of(cmd)))
+	let live = !matches!(id, "git.branch" | "git.tag" | "git.remote");
+	Some(if live {
+		collect(id, view, Ctx::of(cmd))
+	} else {
+		collect_done(id, view, Ctx::of(cmd))
+	})
 }
 
 /// Status areas in display order: title, key and tone of the section.

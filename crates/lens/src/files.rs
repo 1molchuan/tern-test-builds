@@ -1,24 +1,25 @@
 //! Files family: `ls`-likes, `tree`, `find`/`fd`, `du`/`dust`, `wc`,
 //! `stat`/`file` and `which`-likes, read from their terminal output.
 
-use std::{collections::BTreeMap, ops::Range, path::Path};
+use std::{
+	collections::{BTreeMap, BTreeSet},
+	ops::Range,
+	path::{Path, PathBuf},
+};
 
 use jiff::{SignedDuration, civil::DateTime};
 use serde_json::json;
 use stencil_term::{Attrs, Color, Lens, OutputLine};
 
 use crate::{
-	Builtin, Ctx, Family,
+	Builtin, Ctx, Family, Incremental,
 	build::{self, Align, Cell, Col, Item, MAX_ROWS, Node, NodeExt, Span, TreeNode, Truncate, span},
-	collect,
+	collect, collect_done,
 	command::Command,
-	parse,
+	parse, stream,
 };
 
 mod long;
-
-/// A view builder handed to [`collect`].
-type View = fn(&[OutputLine], Option<i32>, &Ctx) -> Option<Node>;
 
 /// Listings, trees, sizes and file details.
 pub const FAMILY: Family = Family {
@@ -46,27 +47,41 @@ pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 	if has(a, "", &["help", "version"]) {
 		return None;
 	}
-	let (id, view): (&'static str, View) = match cmd.program.as_str() {
-		"ls" | "gls" | "ll" | "la" | "eza" | "exa" | "lsd" => ls_kind(cmd)?,
-		"tree" if !has(a, "JXHi", &["fromfile", "json", "xml", "html"]) => ("files.tree", tree_view),
-		"find" if !a.iter().any(|w| FIND_ACTIONS.contains(&w.as_str())) => ("files.find", find_view),
+	let ctx = Ctx::of(cmd);
+	match cmd.program.as_str() {
+		"ls" | "gls" | "ll" | "la" | "eza" | "exa" | "lsd" => ls_open(cmd, ctx),
+		"tree" if !has(a, "JXHi", &["fromfile", "json", "xml", "html"]) => Some(tree_lens(ctx)),
+		"find" if !a.iter().any(|w| FIND_ACTIONS.contains(&w.as_str())) => {
+			Some(stream("files.find", FindStream::new(ctx)))
+		},
 		"fd" | "fdfind"
 			if !has(a, "0xXl", &["print0", "exec", "exec-batch", "list-details", "format"]) =>
 		{
-			("files.find", find_view)
+			Some(stream("files.find", FindStream::new(ctx)))
 		},
-		"du" if !has(a, "0", &["null", "time"]) => ("files.du", du_view),
-		"dust" if !has(a, "j", &["output-json"]) => ("files.du", dust_view),
-		"wc" => ("files.wc", wc_view),
+		"du" if !has(a, "0", &["null", "time"]) => Some(stream("files.du", DuStream::new(ctx))),
+		"dust" if !has(a, "j", &["output-json"]) => Some(collect("files.du", dust_view, ctx)),
+		"wc" => Some(collect_done("files.wc", wc_view, ctx)),
 		"stat" if !has(a, "cfsrl", &["format", "printf", "terse", "file-system"]) => {
-			("files.stat", stat_view)
+			Some(collect_done("files.stat", stat_view, ctx))
 		},
-		"file" if !has(a, "b0F", &["brief", "print0", "separator"]) => ("files.stat", file_view),
-		"which" | "whereis" | "type" => ("files.which", which_view),
-		"command" if has(a, "vV", &[]) => ("files.which", which_view),
-		_ => return None,
-	};
-	Some(collect(id, view, Ctx::of(cmd)))
+		"file" if !has(a, "b0F", &["brief", "print0", "separator"]) => {
+			Some(collect_done("files.stat", file_view, ctx))
+		},
+		"which" | "whereis" | "type" => Some(collect_done("files.which", which_view, ctx)),
+		"command" if has(a, "vV", &[]) => Some(collect_done("files.which", which_view, ctx)),
+		_ => None,
+	}
+}
+
+/// Opens a `files.tree` lens: incremental for standard trees, collected for
+/// long-column trees (`eza -lT`, `lsd -l --tree`).
+fn tree_lens(ctx: Ctx) -> Box<dyn Lens> {
+	if long::Layout::of(&ctx).is_some() {
+		collect("files.tree", tree_view, ctx)
+	} else {
+		stream("files.tree", TreeStream::new(ctx))
+	}
 }
 
 /// `find` primaries that print something other than one path per line.
@@ -79,14 +94,11 @@ const FIND_ACTIONS: &[&str] = &[
 /// --tree`, else a listing. `None` when the output isn't a listing (eza
 /// `--code`'s summary, `ls --zero`'s NULs) or lsd's blocks don't end with the
 /// name.
-fn ls_kind(cmd: &Command<'_>) -> Option<(&'static str, View)> {
+fn ls_open(cmd: &Command<'_>, ctx: Ctx) -> Option<Box<dyn Lens>> {
 	let a = cmd.args.as_slice();
 	let (tree, listing) = match cmd.program.as_str() {
 		"eza" | "exa" => (has(a, "T", &["tree"]), !has(a, "", &["code"])),
-		"lsd" => (
-			has(a, "", &["tree"]),
-			!has(a, "l", &["long"]) || long::Layout::of(&Ctx::of(cmd)).is_some(),
-		),
+		"lsd" => (has(a, "", &["tree"]), !has(a, "l", &["long"]) || long::Layout::of(&ctx).is_some()),
 		_ => {
 			let format = value(a, "format").is_none_or(|f| {
 				matches!(
@@ -103,12 +115,14 @@ fn ls_kind(cmd: &Command<'_>) -> Option<(&'static str, View)> {
 			(false, format && !has(a, "", &["zero"]))
 		},
 	};
-	let view: (&'static str, View) = if tree {
-		("files.tree", tree_view)
+	if !listing {
+		return None;
+	}
+	Some(if tree {
+		tree_lens(ctx)
 	} else {
-		("files.ls", ls_view)
-	};
-	listing.then_some(view)
+		collect_done("files.ls", ls_view, ctx)
+	})
 }
 
 /// Whether the `ls`-like command prints a long listing, so its rows must read
@@ -1485,6 +1499,220 @@ fn nest(
 	out
 }
 
+/// Borrowed view over committed [`Flat`] rows plus an optional live tail slice,
+/// optionally promoting the last committed row to [`Kind::Dir`] when the first
+/// tail row is nested beneath it.
+struct FlatSlice<'a> {
+	committed:    &'a [Flat],
+	tail:         &'a [Flat],
+	promote_last: bool,
+}
+
+impl<'a> FlatSlice<'a> {
+	const fn len(&self) -> usize {
+		self.committed.len() + self.tail.len()
+	}
+
+	fn get(&self, i: usize) -> Option<(&'a Flat, Kind)> {
+		if let Some(f) = self.committed.get(i) {
+			let kind = if self.promote_last && i + 1 == self.committed.len() {
+				Kind::Dir
+			} else {
+				f.entry.kind
+			};
+			Some((f, kind))
+		} else {
+			self
+				.tail
+				.get(i - self.committed.len())
+				.map(|f| (f, f.entry.kind))
+		}
+	}
+
+	fn iter(&self) -> impl Iterator<Item = (&'a Flat, Kind)> + '_ {
+		(0..self.len()).filter_map(|i| self.get(i))
+	}
+}
+
+/// Tree nodes of `flat` at `depth` from `*i` on (at most `MAX_ROWS` in total).
+fn nest_slice(
+	flat: &FlatSlice<'_>,
+	i: &mut usize,
+	depth: usize,
+	dir: Option<&str>,
+	cwd: Option<&Path>,
+	shown: &mut usize,
+) -> Vec<TreeNode> {
+	let mut out = Vec::new();
+	while let Some((f, kind)) = flat.get(*i).filter(|(f, _)| f.depth == depth) {
+		if *shown >= MAX_ROWS {
+			*i = flat.len();
+			break;
+		}
+		*shown += 1;
+		*i += 1;
+		let full = join(dir, &f.entry.name);
+		let children = nest_slice(flat, i, depth + 1, Some(&full), cwd, shown);
+		let mut label = vec![path_label(&full, &f.entry.name, kind, cwd)];
+		if let Some(t) = &f.entry.target {
+			label.push(span(" → ", "muted"));
+			label.push(span(t.as_str(), "path"));
+		}
+		if let Some(m) = &f.entry.meta
+			&& (m.git.is_some() || m.repo.is_some())
+		{
+			label.push(span("  ", ""));
+			label.extend(git_spans(m));
+		}
+		out.push(TreeNode {
+			label,
+			icon: Some(kind.icon(&f.entry.name).0.to_owned()),
+			open: depth < 2,
+			children,
+		});
+	}
+	out
+}
+
+/// Parses one non-long `tree` line into a [`Flat`] entry given `prev_depth`.
+fn parse_tree_line(line: &OutputLine, prev_depth: Option<usize>, classify: bool) -> Option<Flat> {
+	let t = line.text.as_str();
+	let (depth, at) = tree_prefix(t)?;
+	if depth > prev_depth.map_or_default(|d| d + 1) {
+		return None;
+	}
+	let raw = &t[at..];
+	let raw = match raw.strip_prefix('[').and_then(|r| r.split_once("]  ")) {
+		Some((_, name)) if !name.trim().is_empty() => name.trim_start(),
+		_ => raw,
+	};
+	let mut e = entry(&raw.replace("\\ ", " "), pen_kind(line, at), classify);
+	if depth == 0 && e.name == "." {
+		e.kind = Kind::Dir;
+	}
+	Some(Flat { depth, entry: e })
+}
+
+/// Incremental state for non-long `tree`/`eza -T`/`lsd --tree` output.
+struct TreeStream {
+	classify:     bool,
+	cwd:          Option<PathBuf>,
+	flat:         Vec<Flat>,
+	summary:      Option<Vec<String>>,
+	valid:        bool,
+	#[cfg(test)]
+	parsed_lines: usize,
+}
+
+impl TreeStream {
+	fn new(ctx: Ctx) -> Self {
+		Self {
+			classify: has(&ctx.args, "F", &["classify"]),
+			cwd: ctx.cwd,
+			flat: Vec::new(),
+			summary: None,
+			valid: true,
+			#[cfg(test)]
+			parsed_lines: 0,
+		}
+	}
+}
+
+impl Incremental for TreeStream {
+	fn push(&mut self, line: &OutputLine) {
+		if !self.valid {
+			return;
+		}
+		let t = line.text.as_str();
+		if t.trim().is_empty() {
+			return;
+		}
+		#[cfg(test)]
+		{
+			self.parsed_lines += 1;
+		}
+		if let Some(parts) = tree_summary(t) {
+			self.summary = Some(parts.into_iter().map(str::to_owned).collect());
+			return;
+		}
+		let prev_depth = self.flat.last().map(|f| f.depth);
+		let Some(item) = parse_tree_line(line, prev_depth, self.classify) else {
+			self.valid = false;
+			return;
+		};
+		if let Some(parent) = self.flat.last_mut().filter(|p| p.depth < item.depth) {
+			parent.entry.kind = Kind::Dir;
+		}
+		self.flat.push(item);
+	}
+
+	fn view(&mut self, tail: &[OutputLine], _status: Option<i32>) -> Option<Node> {
+		if !self.valid {
+			return None;
+		}
+		let mut tail_flat: Vec<Flat> = Vec::new();
+		let mut tail_summary: Option<Vec<String>> = None;
+		let mut promote_last = false;
+		for line in tail {
+			let t = line.text.as_str();
+			if t.trim().is_empty() {
+				continue;
+			}
+			if let Some(parts) = tree_summary(t) {
+				tail_summary = Some(parts.into_iter().map(str::to_owned).collect());
+				continue;
+			}
+			let prev_depth = tail_flat
+				.last()
+				.or_else(|| self.flat.last())
+				.map(|f| f.depth);
+			let item = parse_tree_line(line, prev_depth, self.classify)?;
+			if let Some(parent) = tail_flat.last_mut() {
+				if parent.depth < item.depth {
+					parent.entry.kind = Kind::Dir;
+				}
+			} else if self.flat.last().is_some_and(|p| p.depth < item.depth) {
+				promote_last = true;
+			}
+			tail_flat.push(item);
+		}
+		let slice = FlatSlice { committed: &self.flat, tail: &tail_flat, promote_last };
+		if slice.len() == 0 {
+			return None;
+		}
+		let cwd = self.cwd.as_deref();
+		let mut i = 0;
+		let mut shown = 0;
+		let nodes = nest_slice(&slice, &mut i, 0, None, cwd, &mut shown);
+		let counts: Vec<String> = tail_summary
+			.as_ref()
+			.or(self.summary.as_ref())
+			.cloned()
+			.unwrap_or_else(|| {
+				let dirs = slice
+					.iter()
+					.filter(|(f, kind)| f.depth > 0 && *kind == Kind::Dir)
+					.count();
+				let total = slice.iter().filter(|(f, _)| f.depth > 0).count();
+				vec![format!("{dirs} directories"), format!("{} files", total - dirs)]
+			});
+		let mut out = vec![
+			build::row(
+				counts
+					.into_iter()
+					.map(|c| build::badge(c, "neutral"))
+					.collect(),
+			)
+			.prop("gap", "xs"),
+			build::tree(nodes),
+		];
+		if slice.len() > shown {
+			out.push(build::overflow(slice.len() - shown));
+		}
+		Some(build::col(out))
+	}
+}
+
 /// Paths nested by component.
 #[derive(Default)]
 struct Trie {
@@ -1512,7 +1740,7 @@ impl Trie {
 	}
 
 	/// Whether this is a directory.
-	fn is_dir(&self) -> bool {
+	const fn is_dir(&self) -> bool {
 		self.dir || !self.kids.is_empty()
 	}
 
@@ -1545,62 +1773,203 @@ impl Trie {
 	}
 }
 
-/// `find`/`fd` results as a tree grouped by directory, with a count.
-fn find_view(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<Node> {
-	let a = &ctx.args;
-	let dirs_only = a
-		.array_windows()
-		.any(|[flag, value]| matches!(flag.as_str(), "-type" | "-t" | "--type") && value == "d")
-		|| a.iter().any(|w| w == "-td" || w == "--type=d");
-	let cwd = ctx.cwd.as_deref();
-	let root_prefix = cwd
-		.and_then(Path::to_str)
-		.map(|c| format!("{}/", c.trim_end_matches('/')));
-	let mut trie = Trie::default();
-	let mut errs = Vec::new();
-	let mut count = 0;
-	for line in lines {
-		let t = line.text.as_str();
-		if t.is_empty() {
-			continue;
+/// Tree nodes of `base` merged with optional `extra` overlay without cloning
+/// `base`, directories first, single-directory chains merged, open to depth 2.
+fn trie_nodes(
+	base: Option<&Trie>,
+	extra: Option<&Trie>,
+	prefix: Option<&str>,
+	depth: usize,
+	cwd: Option<&Path>,
+) -> Vec<TreeNode> {
+	if extra.is_none() {
+		return base.map_or_default(|t| t.nodes(prefix, depth, cwd));
+	}
+	let mut names: BTreeSet<&str> = BTreeSet::new();
+	if let Some(b) = base {
+		names.extend(b.kids.keys().map(String::as_str));
+	}
+	if let Some(e) = extra {
+		names.extend(e.kids.keys().map(String::as_str));
+	}
+	let is_dir = |b: Option<&Trie>, e: Option<&Trie>| {
+		b.is_some_and(Trie::is_dir) || e.is_some_and(Trie::is_dir)
+	};
+	let has_kids = |b: Option<&Trie>, e: Option<&Trie>| {
+		b.is_some_and(|t| !t.kids.is_empty()) || e.is_some_and(|t| !t.kids.is_empty())
+	};
+	fn only_kid<'a>(
+		b: Option<&'a Trie>,
+		e: Option<&'a Trie>,
+	) -> Option<(&'a str, Option<&'a Trie>, Option<&'a Trie>)> {
+		let mut found: Option<&str> = None;
+		for k in b
+			.into_iter()
+			.flat_map(|t| t.kids.keys())
+			.chain(e.into_iter().flat_map(|t| t.kids.keys()))
+		{
+			match found {
+				None => found = Some(k.as_str()),
+				Some(prev) if prev == k.as_str() => {},
+				Some(_) => return None,
+			}
 		}
-		if is_error(t, &ctx.program) || is_error(t, "fd") {
-			errs.push(t);
-			continue;
+		let name = found?;
+		Some((name, b.and_then(|t| t.kids.get(name)), e.and_then(|t| t.kids.get(name))))
+	}
+	let mut kids: Vec<(&str, Option<&Trie>, Option<&Trie>)> = names
+		.into_iter()
+		.map(|name| (name, base.and_then(|t| t.kids.get(name)), extra.and_then(|t| t.kids.get(name))))
+		.collect();
+	kids.sort_by_key(|&(_, b, e)| !is_dir(b, e));
+	kids
+		.into_iter()
+		.map(|(name, mut b, mut e)| {
+			let mut label = name.to_owned();
+			while let Some((next, nb, ne)) = only_kid(b, e)
+				&& has_kids(nb, ne)
+			{
+				label = join(Some(&label), next);
+				b = nb;
+				e = ne;
+			}
+			let full = join(prefix, &label);
+			let kind = if is_dir(b, e) { Kind::Dir } else { Kind::File };
+			TreeNode {
+				label:    vec![path_label(&full, &label, kind, cwd)],
+				icon:     Some(kind.icon(&label).0.to_owned()),
+				open:     depth < 2,
+				children: trie_nodes(b, e, Some(&full), depth + 1, cwd),
+			}
+		})
+		.collect()
+}
+
+/// Incremental state for `find`/`fd`: inserts each committed path into the
+/// directory [`Trie`] once in [`Incremental::push`].
+struct FindStream {
+	program:      String,
+	cwd:          Option<PathBuf>,
+	dirs_only:    bool,
+	root_prefix:  Option<String>,
+	trie:         Trie,
+	errs:         Vec<String>,
+	count:        usize,
+	#[cfg(test)]
+	parsed_lines: usize,
+}
+
+impl FindStream {
+	fn new(ctx: Ctx) -> Self {
+		let a = &ctx.args;
+		let dirs_only = a
+			.array_windows()
+			.any(|[flag, value]| matches!(flag.as_str(), "-type" | "-t" | "--type") && value == "d")
+			|| a.iter().any(|w| w == "-td" || w == "--type=d");
+		let root_prefix = ctx
+			.cwd
+			.as_deref()
+			.and_then(Path::to_str)
+			.map(|c| format!("{}/", c.trim_end_matches('/')));
+		Self {
+			program: ctx.program,
+			cwd: ctx.cwd,
+			dirs_only,
+			root_prefix,
+			trie: Trie::default(),
+			errs: Vec::new(),
+			count: 0,
+			#[cfg(test)]
+			parsed_lines: 0,
 		}
+	}
+
+	/// Normalizes one `find`/`fd` path line, or `None` when skipped.
+	fn normalize<'a>(&self, t: &'a str) -> Option<(&'a str, bool)> {
 		let (p, dir) = match t.strip_suffix('/') {
 			Some(p) if !p.is_empty() => (p, true),
 			_ => (t, false),
 		};
 		let p = p.strip_prefix("./").unwrap_or(p);
-		let p = root_prefix
+		let p = self
+			.root_prefix
 			.as_deref()
 			.and_then(|r| p.strip_prefix(r))
 			.unwrap_or(p);
-		if p == "." || p.is_empty() {
-			continue;
+		(p != "." && !p.is_empty()).then_some((p, dir || self.dirs_only))
+	}
+}
+
+impl Incremental for FindStream {
+	fn push(&mut self, line: &OutputLine) {
+		let t = line.text.as_str();
+		if t.is_empty() {
+			return;
 		}
-		count += 1;
-		if count <= MAX_ROWS {
-			trie.insert(p, dir || dirs_only);
+		#[cfg(test)]
+		{
+			self.parsed_lines += 1;
+		}
+		if is_error(t, &self.program) || is_error(t, "fd") {
+			self.errs.push(t.to_owned());
+			return;
+		}
+		if let Some((p, dir)) = self.normalize(t) {
+			self.count += 1;
+			if self.count <= MAX_ROWS {
+				self.trie.insert(p, dir);
+			}
 		}
 	}
-	if count == 0 && errs.is_empty() {
-		return None;
+
+	fn view(&mut self, tail: &[OutputLine], _status: Option<i32>) -> Option<Node> {
+		let mut extra_trie = Trie::default();
+		let mut has_extra = false;
+		let mut extra_errs = Vec::new();
+		let mut count = self.count;
+		for line in tail {
+			let t = line.text.as_str();
+			if t.is_empty() {
+				continue;
+			}
+			if is_error(t, &self.program) || is_error(t, "fd") {
+				extra_errs.push(t);
+				continue;
+			}
+			if let Some((p, dir)) = self.normalize(t) {
+				count += 1;
+				if count <= MAX_ROWS {
+					extra_trie.insert(p, dir);
+					has_extra = true;
+				}
+			}
+		}
+		if count == 0 && self.errs.is_empty() && extra_errs.is_empty() {
+			return None;
+		}
+		let cwd = self.cwd.as_deref();
+		let noun = if count == 1 { "path" } else { "paths" };
+		let extra = has_extra.then_some(&extra_trie);
+		let mut out = vec![
+			build::row(vec![build::badge(format!("{count} {noun}"), "neutral")]),
+			build::tree(trie_nodes(Some(&self.trie), extra, None, 0, cwd)),
+		];
+		if count > MAX_ROWS {
+			out.push(build::overflow(count - MAX_ROWS));
+		}
+		let errs: Vec<&str> = self
+			.errs
+			.iter()
+			.map(String::as_str)
+			.chain(extra_errs)
+			.collect();
+		out.extend(error_lines(&errs));
+		Some(build::col(out))
 	}
-	let noun = if count == 1 { "path" } else { "paths" };
-	let mut out = vec![
-		build::row(vec![build::badge(format!("{count} {noun}"), "neutral")]),
-		build::tree(trie.nodes(None, 0, cwd)),
-	];
-	if count > MAX_ROWS {
-		out.push(build::overflow(count - MAX_ROWS));
-	}
-	out.extend(error_lines(&errs));
-	Some(build::col(out))
 }
 
 /// A `du`/`dust` row.
+#[derive(Clone)]
 struct Usage {
 	/// Size as printed.
 	size:  String,
@@ -1610,49 +1979,115 @@ struct Usage {
 	path:  String,
 }
 
-/// `du`: rows sorted by size with meters relative to the largest; `total`
-/// (`-c`) or the ancestor of every other row as the total.
-fn du_view(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<Node> {
-	let mut rows = Vec::new();
-	let mut errs = Vec::new();
-	for line in lines {
+/// Incremental state for `du`: parses each committed row once in
+/// [`Incremental::push`].
+struct DuStream {
+	program:      String,
+	cwd:          Option<PathBuf>,
+	rows:         Vec<Usage>,
+	errs:         Vec<String>,
+	valid:        bool,
+	#[cfg(test)]
+	parsed_lines: usize,
+}
+
+impl DuStream {
+	fn new(ctx: Ctx) -> Self {
+		Self {
+			program: ctx.program,
+			cwd: ctx.cwd,
+			rows: Vec::new(),
+			errs: Vec::new(),
+			valid: true,
+			#[cfg(test)]
+			parsed_lines: 0,
+		}
+	}
+}
+
+impl Incremental for DuStream {
+	fn push(&mut self, line: &OutputLine) {
+		if !self.valid {
+			return;
+		}
 		let t = line.text.trim_start();
 		if t.is_empty() {
-			continue;
+			return;
 		}
-		if is_error(t, &ctx.program) {
-			errs.push(t);
-			continue;
+		#[cfg(test)]
+		{
+			self.parsed_lines += 1;
 		}
-		let (size, path) = t.split_once(char::is_whitespace)?;
-		rows.push(Usage {
-			bytes: bytes(size)?,
+		if is_error(t, &self.program) {
+			self.errs.push(t.to_owned());
+			return;
+		}
+		let Some((size, path)) = t.split_once(char::is_whitespace) else {
+			self.valid = false;
+			return;
+		};
+		let Some(b) = bytes(size) else {
+			self.valid = false;
+			return;
+		};
+		self.rows.push(Usage {
+			bytes: b,
 			size:  size.to_owned(),
 			path:  path.trim_start().to_owned(),
 		});
 	}
-	let under = |child: &str, parent: &str| {
-		if parent == "." {
-			!child.starts_with('/') && child != "."
-		} else {
-			child
-				.strip_prefix(parent)
-				.is_some_and(|r| r.starts_with('/'))
+
+	fn view(&mut self, tail: &[OutputLine], _status: Option<i32>) -> Option<Node> {
+		if !self.valid {
+			return None;
 		}
-	};
-	let total = rows.iter().position(|r| r.path == "total").or_else(|| {
-		(rows.len() > 1)
-			.then(|| {
-				rows.iter().position(|r| {
-					rows
-						.iter()
-						.all(|o| std::ptr::eq(o, r) || under(&o.path, &r.path))
+		let mut rows = self.rows.clone();
+		let mut extra_errs = Vec::new();
+		for line in tail {
+			let t = line.text.trim_start();
+			if t.is_empty() {
+				continue;
+			}
+			if is_error(t, &self.program) {
+				extra_errs.push(t);
+				continue;
+			}
+			let (size, path) = t.split_once(char::is_whitespace)?;
+			rows.push(Usage {
+				bytes: bytes(size)?,
+				size:  size.to_owned(),
+				path:  path.trim_start().to_owned(),
+			});
+		}
+		let under = |child: &str, parent: &str| {
+			if parent == "." {
+				!child.starts_with('/') && child != "."
+			} else {
+				child
+					.strip_prefix(parent)
+					.is_some_and(|r| r.starts_with('/'))
+			}
+		};
+		let total = rows.iter().position(|r| r.path == "total").or_else(|| {
+			(rows.len() > 1)
+				.then(|| {
+					rows.iter().position(|r| {
+						rows
+							.iter()
+							.all(|o| std::ptr::eq(o, r) || under(&o.path, &r.path))
+					})
 				})
-			})
-			.flatten()
-	});
-	let total = total.map(|i| rows.remove(i));
-	usage(rows, total, &errs, ctx.cwd.as_deref())
+				.flatten()
+		});
+		let total = total.map(|i| rows.remove(i));
+		let errs: Vec<&str> = self
+			.errs
+			.iter()
+			.map(String::as_str)
+			.chain(extra_errs)
+			.collect();
+		usage(rows, total, &errs, self.cwd.as_deref())
+	}
 }
 
 /// A `dust` row.
@@ -2680,11 +3115,12 @@ mod tests {
 	#[test]
 	fn long_tree_keeps_its_top_and_counts_directories_by_their_children() {
 		// eza: no counts line, no colors here; 60 directories of 99 files each.
+		use std::fmt::Write as _;
 		let mut out = String::from(".\n");
 		for d in 0..60 {
-			out += &format!("├── d{d:02}\n");
+			let _ = writeln!(out, "├── d{d:02}");
 			for f in 0..99 {
-				out += &format!("│   ├── f{f:02}.txt\n");
+				let _ = writeln!(out, "│   ├── f{f:02}.txt");
 			}
 		}
 		let node = run("eza --tree", &out).expect("view");
@@ -2859,5 +3295,75 @@ mod tests {
 			.collect();
 		assert_eq!(details, ["alias", "builtin", "not found"]);
 		assert!(run("type f", "f is a function\nf () {\n  echo hi\n}\n").is_none());
+	}
+	#[test]
+	fn finish_only_files_lenses_skip_live_ticks() {
+		for cmd in ["ls -la", "wc -l a.txt", "stat a.txt", "file a.txt", "which ls"] {
+			let mut l = lens(cmd).expect("recognized");
+			assert!(!l.live(), "{cmd} should be non-live");
+			assert!(!l.dirty(), "{cmd} should not be dirty while running");
+			assert!(l.view().is_none(), "{cmd} should return None while running");
+		}
+	}
+
+	#[test]
+	fn streaming_tree_find_du_match_batch_and_parse_once() {
+		let cases = [
+			("tree", include_str!("../tests/fixtures/files/tree.txt")),
+			("find .", include_str!("../tests/fixtures/files/find.txt")),
+			("fd", include_str!("../tests/fixtures/files/fd.txt")),
+			("du -sh *", include_str!("../tests/fixtures/files/du_sh.txt")),
+			("du -d 1 -h", include_str!("../tests/fixtures/files/du_d1.txt")),
+		];
+		for (cmd, fixture) in cases {
+			let all = crate::testing::lines(fixture);
+			let batch = run(cmd, fixture).expect("batch view");
+			let mut l = lens(cmd).expect("recognized");
+			assert!(l.live(), "{cmd} should be live");
+			for (i, line) in all.iter().enumerate() {
+				l.line(line);
+				let tail = all[i + 1..(i + 4).min(all.len())].to_vec();
+				l.tail(tail);
+				let _ = l.view();
+			}
+			l.finish(0);
+			assert_eq!(l.view().expect("streamed view"), batch, "{cmd}");
+		}
+
+		let tree_lines = crate::testing::lines(include_str!("../tests/fixtures/files/tree.txt"));
+		let mut ts = TreeStream::new(Ctx::default());
+		for (i, line) in tree_lines.iter().enumerate() {
+			ts.push(line);
+			let _ = ts.view(&tree_lines[i + 1..(i + 3).min(tree_lines.len())], None);
+		}
+		assert_eq!(
+			ts.parsed_lines,
+			tree_lines
+				.iter()
+				.filter(|l| !l.text.trim().is_empty())
+				.count()
+		);
+
+		let find_lines = crate::testing::lines(include_str!("../tests/fixtures/files/find.txt"));
+		let mut fs = FindStream::new(Ctx { program: "find".into(), ..Ctx::default() });
+		for (i, line) in find_lines.iter().enumerate() {
+			fs.push(line);
+			let _ = fs.view(&find_lines[i + 1..(i + 3).min(find_lines.len())], None);
+		}
+		assert_eq!(fs.parsed_lines, find_lines.iter().filter(|l| !l.text.is_empty()).count());
+
+		let du_lines = crate::testing::lines(include_str!("../tests/fixtures/files/du_d1.txt"));
+		let mut ds = DuStream::new(Ctx { program: "du".into(), ..Ctx::default() });
+		for (i, line) in du_lines.iter().enumerate() {
+			ds.push(line);
+			let _ = ds.view(&du_lines[i + 1..(i + 3).min(du_lines.len())], None);
+		}
+		assert_eq!(
+			ds.parsed_lines,
+			du_lines
+				.iter()
+				.filter(|l| !l.text.trim().is_empty())
+				.count()
+		);
 	}
 }

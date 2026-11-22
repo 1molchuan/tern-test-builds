@@ -15,7 +15,7 @@ use stencil_term::{Lens, OutputLine};
 use crate::{
 	Builtin, Ctx, Family,
 	build::{self, Diag, Item, MAX_ROWS, Node, NodeExt, Severity, Span, TreeNode, span},
-	collect,
+	collect, collect_done,
 	command::Command,
 	parse::{self, Branch, Forest},
 };
@@ -160,7 +160,7 @@ pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 			if info {
 				None
 			} else if has(own, &["-l", "--list"]) {
-				Some(collect("build.make", just_list_view, ctx))
+				Some(collect_done("build.make", just_list_view, ctx))
 			} else {
 				Some(collect("build.make", make_view, ctx))
 			}

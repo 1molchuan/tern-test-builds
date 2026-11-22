@@ -6,7 +6,7 @@ use stencil_term::{Lens, OutputLine};
 use crate::{
 	Builtin, Ctx, Family,
 	build::{self, Col, Item, MAX_ROWS, Node, NodeExt, Span, span},
-	collect,
+	collect, collect_done,
 	command::Command,
 	parse,
 };
@@ -62,9 +62,9 @@ pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 				("pr" | "issue" | "run" | "repo" | "release", "list") => {
 					Some(collect("gh.list", gh_list, ctx()))
 				},
-				("pr", "checks") => Some(collect("gh.view", gh_checks, ctx())),
-				("run", "view") => Some(collect("gh.view", gh_run, ctx())),
-				("pr" | "issue", "view") => Some(collect("gh.view", gh_view, ctx())),
+				("pr", "checks") => Some(collect_done("gh.view", gh_checks, ctx())),
+				("run", "view") => Some(collect_done("gh.view", gh_run, ctx())),
+				("pr" | "issue", "view") => Some(collect_done("gh.view", gh_view, ctx())),
 				_ => None,
 			}
 		},
@@ -86,7 +86,7 @@ pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 			{
 				Some(collect("jj.log", jj_log, ctx()))
 			},
-			"st" | "status" => Some(collect("jj.status", jj_status, ctx())),
+			"st" | "status" => Some(collect_done("jj.status", jj_status, ctx())),
 			"diff"
 				if cmd.flag(&["--git"])
 					&& !cmd.flag(&[
@@ -98,7 +98,7 @@ pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 						"--color-words",
 					]) =>
 			{
-				Some(collect("jj.diff", jj_diff, ctx()))
+				Some(collect_done("jj.diff", jj_diff, ctx()))
 			},
 			_ => None,
 		},

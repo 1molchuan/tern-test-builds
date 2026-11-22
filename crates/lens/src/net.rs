@@ -11,7 +11,7 @@ use stencil_term::{Lens, OutputLine};
 use crate::{
 	Builtin, Ctx, Family,
 	build::{self, Align, Col, Item, MAX_ROWS, Node, NodeExt, Span, span},
-	collect,
+	collect, collect_done,
 	command::Command,
 	parse,
 };
@@ -121,7 +121,12 @@ pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 		"traceroute" | "traceroute6" | "mtr" => "net.trace",
 		_ => "net.http",
 	};
-	Some(collect(id, view, Ctx::of(cmd)))
+	let live = id == "net.http" || matches!(cmd.program.as_str(), "traceroute" | "traceroute6");
+	Some(if live {
+		collect(id, view, Ctx::of(cmd))
+	} else {
+		collect_done(id, view, Ctx::of(cmd))
+	})
 }
 
 /// Whether the command has an argument that isn't an option (a host to look
@@ -263,6 +268,12 @@ struct Ping {
 	rtt:     Option<[f64; 4]>,
 	/// The command has exited.
 	done:    bool,
+	/// Monotonic revision bumped on every line or finish.
+	rev:     u64,
+	/// Revision `cached` was built from.
+	viewed:  Option<u64>,
+	/// Cached view from `viewed`.
+	cached:  Option<Node>,
 }
 
 impl Ping {
@@ -353,17 +364,28 @@ impl Lens for Ping {
 		"net.ping"
 	}
 
+	fn dirty(&self) -> bool {
+		self.viewed != Some(self.rev)
+	}
+
 	fn line(&mut self, line: &OutputLine) {
 		self.read(&line.text);
+		self.rev += 1;
 	}
 
 	fn finish(&mut self, _status: i32) {
 		self.done = true;
+		self.rev += 1;
 	}
 
 	fn view(&mut self) -> Option<Node> {
+		if self.viewed == Some(self.rev) {
+			return self.cached.clone();
+		}
 		let _span = tracing::trace_span!("lens_parse", lens = self.id()).entered();
 		let Some(host) = self.host.as_deref() else {
+			self.viewed = Some(self.rev);
+			self.cached = None;
 			if self.done {
 				tracing::debug!(lens = self.id(), "lens fell back");
 			}
@@ -413,7 +435,10 @@ impl Lens for Ping {
 		if !stats.is_empty() {
 			c.push(build::kv(stats));
 		}
-		Some(build::col(c))
+		let view = Some(build::col(c));
+		self.viewed = Some(self.rev);
+		self.cached.clone_from(&view);
+		view
 	}
 }
 

@@ -5,11 +5,12 @@ use serde_json::{Value, json};
 use stencil_term::{Lens, OutputLine};
 
 use crate::{
-	Builtin, Ctx, Family,
+	Builtin, Ctx, Family, Incremental,
 	build::{self, Align, Col, Diag, Item, MAX_ROWS, Node, NodeExt, Severity, Span, Truncate, span},
-	collect,
+	collect, collect_done,
 	command::Command,
 	parse::{self, Columns},
+	stream,
 };
 
 /// `docker` global options that take a value before the subcommand.
@@ -139,6 +140,16 @@ pub const FAMILY: Family = Family {
 	open,
 };
 
+/// How a recognized cloud/container command builds its lens.
+enum Dispatch {
+	/// Live whole-output lens.
+	Live(&'static str, View),
+	/// Finish-only whole-output lens (e.g. JSON documents).
+	Done(&'static str, View),
+	/// Incremental streaming container/pod log lens.
+	Logs,
+}
+
 /// A lens for the container, Kubernetes, Terraform and cloud CLI command lines
 /// this family reads.
 pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
@@ -149,7 +160,7 @@ pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 	{
 		return None;
 	}
-	let (id, view): (&'static str, View) = match cmd.program.as_str() {
+	let dispatch = match cmd.program.as_str() {
 		"docker" | "podman" | "nerdctl" => docker(cmd)?,
 		"docker-compose" | "podman-compose" => compose(cmd)?,
 		"kubectl" => kubectl(cmd)?,
@@ -158,14 +169,19 @@ pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 		"aws" | "gcloud" | "az" => cloud(cmd)?,
 		_ => return None,
 	};
-	Some(collect(id, view, Ctx::of(cmd)))
+	let ctx = Ctx::of(cmd);
+	Some(match dispatch {
+		Dispatch::Live(id, view) => collect(id, view, ctx),
+		Dispatch::Done(id, view) => collect_done(id, view, ctx),
+		Dispatch::Logs => stream("docker.logs", LogsStream::new(is_compose(&ctx))),
+	})
 }
 
 /// A view builder as `collect` takes it.
 type View = fn(&[OutputLine], Option<i32>, &Ctx) -> Option<Node>;
 
 /// Recognizes `docker`/`podman`/`nerdctl` subcommands.
-fn docker(cmd: &Command<'_>) -> Option<(&'static str, View)> {
+fn docker(cmd: &Command<'_>) -> Option<Dispatch> {
 	let sub = cmd.sub(DOCKER_VALUED)?;
 	let rest = cmd.rest(DOCKER_VALUED);
 	let action = rest
@@ -190,30 +206,31 @@ fn docker(cmd: &Command<'_>) -> Option<(&'static str, View)> {
 				.value(&["--format"])
 				.is_some_and(|f| !f.starts_with("table"));
 			let streaming = sub == "stats" && !cmd.flag(&["--no-stream"]);
-			(!quiet && !formatted && !streaming).then_some(("docker.table", tables as View))
+			(!quiet && !formatted && !streaming).then_some(Dispatch::Live("docker.table", tables))
 		},
 		"docker.build" => {
 			let progress = cmd
 				.value(&["--progress"])
 				.is_some_and(|p| p != "plain" && p != "auto");
 			(!progress && !cmd.flag(&["-q", "--quiet"]))
-				.then_some(("docker.build", build_view as View))
+				.then_some(Dispatch::Live("docker.build", build_view))
 		},
-		_ => Some(("docker.logs", logs as View)),
+		_ => Some(Dispatch::Logs),
 	}
 }
 
 /// Recognizes compose subcommands (`docker compose …`, `docker-compose …`).
-fn compose(cmd: &Command<'_>) -> Option<(&'static str, View)> {
+fn compose(cmd: &Command<'_>) -> Option<Dispatch> {
 	match cmd.sub(COMPOSE_VALUED)? {
 		"ps" => {
 			let formatted = cmd
 				.value(&["--format"])
 				.is_some_and(|f| !f.starts_with("table"));
-			(!formatted && !cmd.flag(&["-q", "--quiet"])).then_some(("docker.table", tables as View))
+			(!formatted && !cmd.flag(&["-q", "--quiet"]))
+				.then_some(Dispatch::Live("docker.table", tables))
 		},
-		"up" | "build" | "pull" | "push" => Some(("docker.build", build_view as View)),
-		"logs" => Some(("docker.logs", logs as View)),
+		"up" | "build" | "pull" | "push" => Some(Dispatch::Live("docker.build", build_view)),
+		"logs" => Some(Dispatch::Logs),
 		_ => None,
 	}
 }
@@ -231,45 +248,45 @@ fn nested<'a>(cmd: &Command<'a>, rest: &[String]) -> Command<'a> {
 }
 
 /// Recognizes `kubectl get|top|describe|logs`.
-fn kubectl(cmd: &Command<'_>) -> Option<(&'static str, View)> {
+fn kubectl(cmd: &Command<'_>) -> Option<Dispatch> {
 	let output = cmd.value(&["-o", "--output"]);
 	match cmd.sub(KUBE_VALUED)? {
 		"get" => match output {
-			None | Some("wide") => Some(("k8s.get", tables as View)),
-			Some("json") => Some(("k8s.describe", k8s_json as View)),
-			Some("yaml") => Some(("k8s.describe", yaml as View)),
+			None | Some("wide") => Some(Dispatch::Live("k8s.get", tables)),
+			Some("json") => Some(Dispatch::Done("k8s.describe", k8s_json)),
+			Some("yaml") => Some(Dispatch::Live("k8s.describe", yaml)),
 			Some(_) => None,
 		},
-		"top" => Some(("k8s.get", top as View)),
-		"describe" => Some(("k8s.describe", describe as View)),
-		"logs" => Some(("docker.logs", logs as View)),
+		"top" => Some(Dispatch::Live("k8s.get", top)),
+		"describe" => Some(Dispatch::Live("k8s.describe", describe)),
+		"logs" => Some(Dispatch::Logs),
 		_ => None,
 	}
 }
 
 /// Recognizes `helm list` and `helm status` in their table output.
-fn helm(cmd: &Command<'_>) -> Option<(&'static str, View)> {
+fn helm(cmd: &Command<'_>) -> Option<Dispatch> {
 	if cmd.value(&["-o", "--output"]).is_some_and(|o| o != "table") || cmd.flag(&["-q", "--short"]) {
 		return None;
 	}
 	match cmd.sub(HELM_VALUED)? {
-		"list" | "ls" => Some(("k8s.helm", tables as View)),
-		"status" => Some(("k8s.helm", helm_status as View)),
+		"list" | "ls" => Some(Dispatch::Live("k8s.helm", tables)),
+		"status" => Some(Dispatch::Live("k8s.helm", helm_status)),
 		_ => None,
 	}
 }
 
 /// Recognizes `terraform`/`tofu` `plan`, `apply` and `destroy` in their human
 /// output.
-fn terraform(cmd: &Command<'_>) -> Option<(&'static str, View)> {
+fn terraform(cmd: &Command<'_>) -> Option<Dispatch> {
 	if cmd.args.iter().any(|a| a == "-json" || a == "--json") {
 		return None;
 	}
-	matches!(cmd.sub(&[])?, "plan" | "apply" | "destroy").then_some(("tf.plan", plan as View))
+	matches!(cmd.sub(&[])?, "plan" | "apply" | "destroy").then_some(Dispatch::Live("tf.plan", plan))
 }
 
 /// Recognizes `aws`, `gcloud` and `az` invocations whose output is JSON.
-fn cloud(cmd: &Command<'_>) -> Option<(&'static str, View)> {
+fn cloud(cmd: &Command<'_>) -> Option<Dispatch> {
 	let json = match cmd.program.as_str() {
 		"aws" => {
 			let text = cmd.value(&["--output"]).is_some_and(|o| o != "json");
@@ -289,7 +306,7 @@ fn cloud(cmd: &Command<'_>) -> Option<(&'static str, View)> {
 				)
 		},
 	};
-	json.then_some(("cloud.json", cloud_json as View))
+	json.then_some(Dispatch::Done("cloud.json", cloud_json))
 }
 
 /// The plain text of every line.
@@ -1154,13 +1171,21 @@ fn entry(line: &str, compose: bool) -> Entry {
 
 /// A log table: muted time, service colored per service, level badge, message.
 fn log_table(entries: &[Entry]) -> Option<Node> {
-	if entries.is_empty() {
+	log_table_with(entries, &[])
+}
+
+/// Renders committed `entries` followed by uncommitted `extra` entries as a log
+/// table.
+fn log_table_with(entries: &[Entry], extra: &[Entry]) -> Option<Node> {
+	let total = entries.len() + extra.len();
+	if total == 0 {
 		return None;
 	}
-	let has_time = entries.iter().any(|e| e.time.is_some());
-	let has_service = entries.iter().any(|e| e.service.is_some());
+	let all = || entries.iter().chain(extra);
+	let has_time = all().any(|e| e.time.is_some());
+	let has_service = all().any(|e| e.service.is_some());
 	let mut services: Vec<&str> = Vec::new();
-	for s in entries.iter().filter_map(|e| e.service.as_deref()) {
+	for s in all().filter_map(|e| e.service.as_deref()) {
 		if !services.contains(&s) {
 			services.push(s);
 		}
@@ -1174,9 +1199,9 @@ fn log_table(entries: &[Entry]) -> Option<Node> {
 	}
 	cols.push(Col { priority: 8, ..Col::new("level", "Level") });
 	cols.push(Col { priority: 10, grow: 1.0, ..Col::new("message", "Message") });
-	let skip = entries.len().saturating_sub(MAX_ROWS);
-	let rows: Vec<Vec<Vec<Span>>> = entries[skip..]
-		.iter()
+	let skip = total.saturating_sub(MAX_ROWS);
+	let rows: Vec<Vec<Vec<Span>>> = all()
+		.skip(skip)
 		.map(|e| {
 			let mut cells: Vec<Vec<Span>> = Vec::new();
 			if has_time {
@@ -1216,15 +1241,33 @@ fn is_compose(ctx: &Ctx) -> bool {
 	ctx.program.ends_with("compose") || ctx.args.iter().any(|a| a == "compose")
 }
 
-/// `docker logs`, `compose logs`, `kubectl logs`: a log view with level badges.
-fn logs(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<Node> {
-	let compose = is_compose(ctx);
-	let entries: Vec<Entry> = lines
-		.iter()
-		.filter(|l| !l.text.trim().is_empty())
-		.map(|l| entry(&l.text, compose))
-		.collect();
-	log_table(&entries)
+/// Incremental state for `docker logs`, `compose logs`, and `kubectl logs`.
+struct LogsStream {
+	compose: bool,
+	entries: Vec<Entry>,
+}
+
+impl LogsStream {
+	const fn new(compose: bool) -> Self {
+		Self { compose, entries: Vec::new() }
+	}
+}
+
+impl Incremental for LogsStream {
+	fn push(&mut self, line: &OutputLine) {
+		if !line.text.trim().is_empty() {
+			self.entries.push(entry(&line.text, self.compose));
+		}
+	}
+
+	fn view(&mut self, tail: &[OutputLine], _status: Option<i32>) -> Option<Node> {
+		let extra: Vec<Entry> = tail
+			.iter()
+			.filter(|l| !l.text.trim().is_empty())
+			.map(|l| entry(&l.text, self.compose))
+			.collect();
+		log_table_with(&self.entries, &extra)
+	}
 }
 
 /// Where a build step stands.

@@ -9,7 +9,7 @@ use stencil_term::{Lens, OutputLine};
 use crate::{
 	Builtin, Ctx, Family,
 	build::{self, Col, Diag, Item, MAX_ROWS, Node, NodeExt, Severity, Span, TreeNode, span},
-	collect,
+	collect, collect_done,
 	command::Command,
 	parse::{self, Branch, Forest},
 };
@@ -118,7 +118,11 @@ pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 		"bun" | "npm" | "pnpm" | "yarn" if !cmd.flag(PM_DECLINE) => package_manager(cmd)?,
 		_ => return None,
 	};
-	Some(collect(id, view, Ctx::of(cmd)))
+	Some(if id == "js.pkg" {
+		collect_done(id, view, Ctx::of(cmd))
+	} else {
+		collect(id, view, Ctx::of(cmd))
+	})
 }
 
 /// Whether the output format chosen with any of `names` (if any) is one these
