@@ -3,15 +3,15 @@
 //! (O(1) clones), never touch the UI, and stream results back.
 //!
 //! A [`Task`] works in resumable slices: [`Task::run`] does work until its
-//! [`Budget`] says stop, pushing results as it goes. On native targets jobs
-//! of the shared user pool (`stencil_thread::pool`) take queued tasks
-//! round-robin, one slice per job; each slice
-//! lasts at most [`SLICE_MS`], after which its results are published, the
-//! window is woken and the task goes to the back of the queue — so batches
-//! stream in steadily, a new task never waits behind a long one, and a
-//! canceled task stops within one slice. wasm32 has no threads: the same
-//! queue runs cooperatively on the UI thread, one [`SLICE_MS`] slice per
-//! `ui.after(0)` callback ([`drive`]), so the page stays responsive.
+//! [`Budget`] says stop, pushing results as it goes. On native targets, a
+//! small set of dedicated parked workers (`code-work-N`, `Qos::User`) takes
+//! queued tasks round-robin, one slice per turn; each slice lasts at most
+//! [`SLICE_MS`], after which its results are published, the window is woken
+//! and the task goes to the back of the queue — so batches stream in steadily,
+//! a new task never waits behind a long one, and a canceled task stops within
+//! one slice. wasm32 has no threads: the same queue runs cooperatively on the
+//! UI thread, one [`SLICE_MS`] slice per `ui.after(0)` callback ([`drive`]),
+//! so the page stays responsive.
 //!
 //! Results arrive through the task's [`Handle`], which the view drains in
 //! its tick. Dropping the handle cancels the task.
@@ -28,10 +28,10 @@ use std::{
 
 use flume::{Receiver, Sender};
 #[cfg(not(target_arch = "wasm32"))]
-use parking_lot::Mutex;
-#[cfg(not(target_arch = "wasm32"))]
-use stencil_thread::Qos;
+use parking_lot::{Condvar, Mutex};
 use stencil_thread::Wake;
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_thread::{Builder, Qos};
 use stencil_ui::{HasUi, Ui};
 use web_time::Instant;
 
@@ -172,35 +172,116 @@ pub fn spawn<T: Task>(task: T, wake: Wake) -> Handle<T::Out> {
 
 // ---------------------------------------------------------------- native
 
-/// The process's queued jobs, front first. Every job in it has one pool job
-/// ([`pump`]) on its way, so the queue's order, not the pool's, decides
-/// which runs next.
+/// Dedicated background workers taking queued slices. Two threads let a
+/// longer non-yielding task (such as image decoding) run without stalling
+/// short 4 ms slices (wrap measurement, search counts), while idle workers
+/// park on [`WAKE`] without spinning.
 #[cfg(not(target_arch = "wasm32"))]
-static JOBS: Mutex<VecDeque<Box<dyn Job>>> = Mutex::new(VecDeque::new());
+const WORKERS: usize = 2;
 
-/// Queues a job at the back, with a pool job to run a slice.
+/// Process-wide queue and worker-pool state.
 #[cfg(not(target_arch = "wasm32"))]
-fn queue(job: Box<dyn Job>) {
-	JOBS.lock().push_back(job);
-	// The user waits on the results (wrap measurement, search counts,
-	// decodes for display).
-	stencil_thread::pool(Qos::User).spawn(pump);
+struct WorkQueue {
+	/// Queued jobs, front first.
+	jobs:    VecDeque<Box<dyn Job>>,
+	/// Number of workers spawned so far (up to [`WORKERS`]).
+	workers: usize,
+	/// Number of workers currently running a slice.
+	busy:    usize,
 }
 
-/// A pool job: runs the front job one slice, then requeues it unless it is
-/// over.
+/// Shared queue of resumable jobs.
 #[cfg(not(target_arch = "wasm32"))]
-fn pump() {
-	let Some(mut job) = JOBS.lock().pop_front() else {
+static QUEUE: Mutex<WorkQueue> =
+	Mutex::new(WorkQueue { jobs: VecDeque::new(), workers: 0, busy: 0 });
+
+/// Parks idle workers until a job is queued.
+#[cfg(not(target_arch = "wasm32"))]
+static WAKE: Condvar = Condvar::new();
+
+/// Wakes a parked worker or reserves a new worker slot when queued work
+/// exceeds idle workers.
+#[cfg(not(target_arch = "wasm32"))]
+fn wake_or_spawn(q: &mut WorkQueue) -> Option<usize> {
+	let idle = q.workers.saturating_sub(q.busy);
+	if q.jobs.len() > idle && q.workers < WORKERS {
+		let id = q.workers;
+		q.workers += 1;
+		return Some(id);
+	}
+	if !q.jobs.is_empty() && idle > 0 {
+		WAKE.notify_one();
+	}
+	None
+}
+
+/// Spawns worker `id` when `wake_or_spawn` reserved a slot, rolling back on
+/// failure.
+#[cfg(not(target_arch = "wasm32"))]
+fn maybe_spawn(id: Option<usize>) {
+	let Some(id) = id else {
 		return;
 	};
-	if !job.slice() {
-		queue(job);
+	let name = format!("code-work-{id}");
+	if let Err(error) = Builder::new(name, Qos::User).spawn(worker_loop) {
+		tracing::error!(%error, worker = id, "cannot start code worker");
+		let mut q = QUEUE.lock();
+		q.workers = q.workers.saturating_sub(1);
+		if !q.jobs.is_empty() && q.workers > q.busy {
+			WAKE.notify_one();
+		}
+	}
+}
+
+/// Queues a job at the back and wakes or lazily starts a worker.
+#[cfg(not(target_arch = "wasm32"))]
+fn queue(job: Box<dyn Job>) {
+	let spawn_id = {
+		let mut q = QUEUE.lock();
+		q.jobs.push_back(job);
+		wake_or_spawn(&mut q)
+	};
+	maybe_spawn(spawn_id);
+}
+
+/// Worker loop: runs the front job one slice, requeuing unfinished jobs at
+/// the back for round-robin fairness, and parks when the queue is empty.
+#[cfg(not(target_arch = "wasm32"))]
+fn worker_loop() {
+	let mut q = QUEUE.lock();
+	loop {
+		let Some(mut job) = q.jobs.pop_front() else {
+			WAKE.wait(&mut q);
+			continue;
+		};
+		q.busy += 1;
+		let spawn_id = wake_or_spawn(&mut q);
+		drop(q);
+		maybe_spawn(spawn_id);
+
+		let over = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.slice())) {
+			Ok(over) => over,
+			Err(payload) => {
+				let message = payload
+					.downcast_ref::<&str>()
+					.copied()
+					.or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+					.unwrap_or("non-string payload");
+				tracing::error!(message, "code work job panicked");
+				true
+			},
+		};
+
+		q = QUEUE.lock();
+		q.busy -= 1;
+		if !over {
+			q.jobs.push_back(job);
+		}
 	}
 }
 
 /// Keeps cooperative work going on targets without threads; nothing to do
-/// natively (pool jobs run on their own).
+/// natively (dedicated workers run on their own).
 #[cfg(not(target_arch = "wasm32"))]
 pub const fn drive<A: HasUi>(_ui: &mut Ui<A>) {}
 
