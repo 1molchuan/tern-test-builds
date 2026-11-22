@@ -22,6 +22,7 @@ versions (`src/changelog.rs`).
 - Searching a long scrollback stays responsive while you type and steps between matches without re-scanning unchanged output
 - Resizing a window or dragging a split stays smooth over long scrollbacks
 - Streaming output and live command blocks (`git log`, `rg`, `tree`, `find`, `tail -f`, `docker logs`, `journalctl`) use less CPU per frame
+- Scrolling long omp chats with command output and diffs does less work per frame
 - Splitting, focusing, and switching tabs no longer pause while the session daemon saves scrollback in the background, and a stalled local or remote daemon no longer freezes the window
 
 ### Fixed
