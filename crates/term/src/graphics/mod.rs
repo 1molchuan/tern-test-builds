@@ -256,6 +256,18 @@ impl Graphics {
 		!self.images.is_empty()
 	}
 
+	/// Whether any virtual placement is stored.
+	#[must_use]
+	pub fn has_virtual_placements(&self) -> bool {
+		if self.images.is_empty() {
+			return false;
+		}
+		self
+			.images
+			.values()
+			.any(|image| image.placements.values().any(|p| p.is_virtual))
+	}
+
 	/// How many bytes of image data are stored.
 	#[must_use]
 	pub const fn used_storage(&self) -> usize {
@@ -1987,47 +1999,26 @@ impl Graphics {
 			return;
 		}
 		self.touch();
-		let image_ids: Vec<u64> = self.images.keys().copied().collect();
-		for image_id in image_ids {
-			let ref_ids: Vec<u64> = self.images[&image_id].placements.keys().copied().collect();
-			for ref_id in ref_ids {
-				let remove = {
-					let placement = self
-						.images
-						.get_mut(&image_id)
-						.expect("the image exists")
-						.placements
-						.get_mut(&ref_id)
-						.expect("the placement exists");
-					if placement.is_virtual {
-						false
-					} else {
-						match scroll.margins {
-							None => {
-								placement.start_row += scroll.amount;
-								placement.start_row + placement.effective_num_rows as i32 <= scroll.limit
-							},
-							Some((top, bottom)) => {
-								scroll_with_margins(placement, scroll, top, bottom, cell)
-							},
-						}
-					}
-				};
-				if remove {
-					self
-						.images
-						.get_mut(&image_id)
-						.expect("the image exists")
-						.placements
-						.remove(&ref_id);
+		let mut empty = Vec::new();
+		for (&image_id, image) in &mut self.images {
+			image.placements.retain(|_, placement| {
+				if placement.is_virtual {
+					return true;
 				}
-			}
-			if self.images[&image_id].placements.is_empty() && self.images[&image_id].client_id == 0 {
-				let image = &self.images[&image_id];
-				if image.client_number == 0 {
-					self.remove_image(image_id);
+				match scroll.margins {
+					None => {
+						placement.start_row += scroll.amount;
+						placement.start_row + placement.effective_num_rows as i32 > scroll.limit
+					},
+					Some((top, bottom)) => !scroll_with_margins(placement, scroll, top, bottom, cell),
 				}
+			});
+			if image.placements.is_empty() && image.client_id == 0 && image.client_number == 0 {
+				empty.push(image_id);
 			}
+		}
+		for image_id in empty {
+			self.remove_image(image_id);
 		}
 	}
 
@@ -2264,41 +2255,42 @@ impl Graphics {
 	/// images that end up without placements, exactly as kitty does when it
 	/// builds its layer list.
 	pub fn visible_placements(&mut self) -> Vec<PlacementView> {
+		if self.images.is_empty() {
+			return Vec::new();
+		}
 		// Building the layer list is what tells kitty whether an animated image
 		// is on screen, so animations are (re)started from here too.
 		for image in self.images.values_mut() {
 			image.is_drawn = false;
 		}
+		let mut broken: Vec<(u64, u64)> = Vec::new();
 		loop {
-			let mut removed = false;
-			let image_ids: Vec<u64> = self.images.keys().copied().collect();
-			for image_id in image_ids {
-				let mut image_removed = false;
-				let ref_ids: Vec<u64> = self.images[&image_id].placements.keys().copied().collect();
-				for ref_id in ref_ids {
-					let broken = {
-						let placement = &self.images[&image_id].placements[&ref_id];
-						!placement.is_virtual
-							&& placement::resolve_position(&self.images, placement) == Resolved::Broken
-					};
-					if broken {
-						self
-							.images
-							.get_mut(&image_id)
-							.expect("the image exists")
-							.placements
-							.remove(&ref_id);
-						image_removed = true;
-						removed = true;
-						self.touch();
+			broken.clear();
+			for (&image_id, image) in &self.images {
+				for (&ref_id, placement) in &image.placements {
+					if !placement.is_virtual
+						&& placement::resolve_position(&self.images, placement) == Resolved::Broken
+					{
+						broken.push((image_id, ref_id));
 					}
 				}
-				if image_removed && self.images[&image_id].placements.is_empty() {
-					self.remove_image(image_id);
-				}
 			}
-			if !removed {
+			if broken.is_empty() {
 				break;
+			}
+			for (image_id, ref_id) in &broken {
+				let image_removed = if let Some(image) = self.images.get_mut(image_id) {
+					image.placements.remove(ref_id);
+					true
+				} else {
+					false
+				};
+				if image_removed {
+					self.touch();
+					if self.images[image_id].placements.is_empty() {
+						self.remove_image(*image_id);
+					}
+				}
 			}
 		}
 		let mut views = Vec::new();

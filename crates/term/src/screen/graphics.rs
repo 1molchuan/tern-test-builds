@@ -329,9 +329,21 @@ impl Screen {
 	/// that erased or moved placeholders take their cell images away.
 	pub fn graphics_frame(&mut self) {
 		if self.cell_px != self.graphics_cell_px {
-			// The embedder changed the font metrics; the placements were laid
-			// out for the old cell size.
-			self.graphics_rescale(self.cell_px);
+			if !self.graphics_main.has_any_images() && !self.graphics_alt.has_any_images() {
+				self.graphics_cell_px = self.cell_px;
+			} else {
+				self.graphics_rescale(self.cell_px);
+			}
+		}
+		let active = if self.main_stash.is_some() {
+			&self.graphics_alt
+		} else {
+			&self.graphics_main
+		};
+		let has_virtual = active.has_virtual_placements();
+		let had_placeholders = self.graphics_rows.iter().any(|&present| present);
+		if !has_virtual && !had_placeholders {
+			return;
 		}
 		let cell = self.cell_px;
 		let offset = self.offset;
@@ -375,6 +387,20 @@ impl Screen {
 	/// while the viewport is scrolled back. This rescans the placeholders first,
 	/// so a renderer that only wants to draw can call it on its own.
 	pub fn layers(&mut self) -> Vec<PlacementView> {
+		let active = if self.main_stash.is_some() {
+			&self.graphics_alt
+		} else {
+			&self.graphics_main
+		};
+		if !active.has_any_images() && !self.graphics_rows.iter().any(|&present| present) {
+			if self.cell_px != self.graphics_cell_px
+				&& !self.graphics_main.has_any_images()
+				&& !self.graphics_alt.has_any_images()
+			{
+				self.graphics_cell_px = self.cell_px;
+			}
+			return Vec::new();
+		}
 		self.graphics_frame();
 		let offset = self.offset as i32;
 		let mut views = if self.main_stash.is_some() {

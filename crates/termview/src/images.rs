@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use stencil_hash::HashMap;
 use stencil_term::{CellSize, PlacementView};
 use stencil_ui::{
 	ImageKey, Ui,
@@ -30,17 +31,17 @@ pub struct Picture {
 
 /// One image frame on the GPU.
 struct Upload {
-	/// The screen's id of the image.
-	image:  u64,
-	/// The frame's pixels; held so the allocation identifies the frame.
-	pixels: Arc<Vec<u8>>,
+	/// The frame's pixels; held so the allocation's address stays unique
+	/// while uploaded.
+	_pixels: Arc<Vec<u8>>,
 	/// Its upload.
-	key:    ImageKey,
+	key:     ImageKey,
 }
 
-/// The uploads of the image frames a grid shows.
+/// The uploads of the image frames a grid shows, keyed by
+/// `(image_internal_id, Arc::as_ptr(&pixels).addr())`.
 #[derive(Default)]
-pub struct Uploads(Vec<Upload>);
+pub struct Uploads(HashMap<(u64, usize), Upload>);
 
 impl Uploads {
 	/// The pictures for `layers` on cells of `m` (the screen counts in
@@ -54,8 +55,12 @@ impl Uploads {
 		m: Metrics,
 		tops: &[f32],
 	) -> Vec<Picture> {
+		if layers.is_empty() && self.0.is_empty() {
+			return Vec::new();
+		}
 		let _span = tracing::trace_span!("grid_images", count = layers.len()).entered();
-		let mut kept = Vec::with_capacity(layers.len());
+		let mut kept: HashMap<(u64, usize), Upload> = HashMap::default();
+		kept.reserve(layers.len());
 		let mut pictures = Vec::with_capacity(layers.len());
 		for view in layers {
 			if view.image_width == 0
@@ -65,33 +70,24 @@ impl Uploads {
 			{
 				continue;
 			}
-			let key = match kept.iter().chain(&self.0).find(|u: &&Upload| {
-				u.image == view.image_internal_id && Arc::ptr_eq(&u.pixels, &view.pixels)
-			}) {
-				Some(upload) => upload.key,
-				None => upload(ui, view),
+			let id = (view.image_internal_id, Arc::as_ptr(&view.pixels).addr());
+			let key = if let Some(entry) = kept.get(&id) {
+				entry.key
+			} else if let Some(entry) = self.0.remove(&id) {
+				let key = entry.key;
+				kept.insert(id, entry);
+				key
+			} else {
+				let key = upload(ui, view);
+				kept.insert(id, Upload { _pixels: Arc::clone(&view.pixels), key });
+				key
 			};
-			if !kept.iter().any(|u: &Upload| u.key == key) {
-				kept.push(Upload {
-					image: view.image_internal_id,
-					pixels: Arc::clone(&view.pixels),
-					key,
-				});
-			}
 			pictures.push(picture(view, key, cell, m, tops));
 		}
-		if tracing::enabled!(tracing::Level::DEBUG) {
-			let count = self
-				.0
-				.iter()
-				.filter(|old| !kept.iter().any(|u| u.key == old.key))
-				.count();
-			if count != 0 {
-				tracing::debug!(count, "terminal image uploads evicted");
-			}
-		}
-		for old in self.0.drain(..) {
-			if !kept.iter().any(|u| u.key == old.key) {
+		let evicted = self.0.len();
+		if evicted != 0 {
+			tracing::debug!(count = evicted, "terminal image uploads evicted");
+			for (_, old) in self.0.drain() {
 				ui.remove_image(old.key);
 			}
 		}
