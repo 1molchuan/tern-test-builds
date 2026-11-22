@@ -108,6 +108,34 @@ impl Shown<'_> {
 		}
 	}
 
+	/// The absolute line number of a row of what shows.
+	#[must_use]
+	pub fn abs_row(&self, row: u16) -> u64 {
+		match self.frozen {
+			Some(frozen) => frozen.first + u64::from(row),
+			None => self.screen.abs_row(usize::from(row)),
+		}
+	}
+
+	/// [`Screen::row_stamp`] of what shows.
+	#[must_use]
+	pub fn row_stamp(&self, row: u16) -> u64 {
+		match self.frozen {
+			Some(frozen) => frozen.lines.get(usize::from(row)).map_or(0, |line| {
+				Screen::frozen_row_stamp(
+					line,
+					frozen.version,
+					frozen.first + u64::from(row),
+					frozen.selection,
+					frozen.marker.is_some(),
+					frozen.marker_version,
+					self.screen.cols(),
+				)
+			}),
+			None => self.screen.row_stamp(row),
+		}
+	}
+
 	/// [`Screen::runs`] of what shows, with the text typed for a first prompt
 	/// drawn ahead of the shell (`screen/ahead.rs`).
 	#[must_use]

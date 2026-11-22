@@ -426,15 +426,15 @@ pub struct Row {
 	plates:   Plates,
 }
 
-/// Where a grid row's runs are read from: a screen state
-/// ([`stencil_term::Screen::version`]) and the range row shown (the
-/// viewport row less the display offset). Equal sources read equal runs.
+/// Where a grid row's runs are read from: a per-row content stamp
+/// ([`stencil_term::Screen::row_stamp`]) and the absolute line number. Equal
+/// sources read equal runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Source {
-	/// The screen's [`stencil_term::Screen::version`].
-	pub version: u64,
-	/// The range row.
-	pub range:   i64,
+	/// The per-row content stamp.
+	pub stamp: u64,
+	/// The absolute line number.
+	pub abs:   u64,
 }
 
 impl Row {
@@ -530,20 +530,21 @@ impl Frame {
 	/// offset `offset` shows their range rows (row `r` shows range row
 	/// `r - offset`), so a view scrolled over an unchanged screen keeps
 	/// their runs and shaping; true when rows moved.
-	pub fn align(&mut self, version: u64, offset: i64) -> bool {
-		let Some((at, range)) = self.rows.iter().enumerate().find_map(|(at, row)| {
-			row.source
-				.filter(|s| s.version == version)
-				.map(|s| (at, s.range))
-		}) else {
-			return false;
-		};
+	pub fn align(&mut self, top_abs: u64, stamp_at: impl Fn(u16) -> u64) -> bool {
 		let n = self.rows.len();
-		let (Ok(at), Ok(n)) = (i64::try_from(at), i64::try_from(n)) else {
+		let found = self.rows.iter().enumerate().find_map(|(at, row)| {
+			row.source
+				.filter(|s| s.abs >= top_abs && s.abs - top_abs < n as u64)
+				.and_then(|s| {
+					let within = s.abs - top_abs;
+					(stamp_at(within as u16) == s.stamp).then_some((at, within))
+				})
+		});
+		let Some((at, within)) = found else {
 			return false;
 		};
-		let shift = range + offset - at;
-		if shift == 0 || shift.abs() >= n {
+		let shift = within as i64 - at as i64;
+		if shift == 0 || shift.abs() >= n as i64 {
 			return false;
 		}
 		let by = usize::try_from(shift.unsigned_abs()).unwrap_or(0);
@@ -1382,33 +1383,35 @@ mod tests {
 	fn rows_read_from_an_unchanged_screen_follow_the_scroll() {
 		let mut frame = Frame::default();
 		frame.rows.resize_with(4, Row::default);
-		// Display offset 2: row r shows range row r - 2.
-		for (r, row) in (-2..).zip(&mut frame.rows) {
-			row.set_from(Source { version: 7, range: r }, || runs(&r.to_string()));
+		// Absolute lines 10..14: row r shows abs r + 10, stamp abs + 10.
+		for (r, row) in (10..).zip(&mut frame.rows) {
+			row.set_from(Source { stamp: r + 10, abs: r }, || runs(&r.to_string()));
 		}
-		// Another screen state moves nothing.
-		assert!(!frame.align(8, 1));
-		// One row towards the live end: row r shows range row r - 1, the
-		// rows kept move up and the last one is read again.
-		assert!(frame.align(7, 1));
+		// Mismatched stamps at the top move nothing.
+		assert!(!frame.align(11, |_| 999));
+		// One line towards the live end: the rows kept move up.
+		assert!(frame.align(11, |v| 11 + u64::from(v) + 10));
 		let text: Vec<&str> = frame
 			.rows
 			.iter()
 			.map(|row| row.runs.as_deref().map_or_default(|r| r[0].text.as_str()))
 			.collect();
-		assert_eq!(text, ["-1", "0", "1", "-2"]);
-		for (r, row) in (-1..).zip(&mut frame.rows) {
-			let kept = r < 2;
-			let read = row.set_from(Source { version: 7, range: r }, || {
-				assert!(!kept, "range row {r} is read again");
+		assert_eq!(text, ["11", "12", "13", "10"]);
+		// The rows shifted up keep their cached runs; only the bottom is read.
+		for (r, row) in (11..).zip(&mut frame.rows) {
+			let kept = r < 14;
+			let read = row.set_from(Source { stamp: r + 10, abs: r }, || {
+				assert!(!kept, "abs line {r} is read again");
 				runs(&r.to_string())
 			});
 			assert_eq!(read, !kept);
 		}
 		// Back where it was: the rows move down again.
-		assert!(frame.align(7, 2));
-		assert_eq!(frame.rows[0].runs.as_deref().map(|r| r[0].text.as_str()), Some("2"));
-		assert_eq!(frame.rows[1].runs.as_deref().map(|r| r[0].text.as_str()), Some("-1"));
+		assert!(frame.align(10, |v| 10 + u64::from(v) + 10));
+		assert_eq!(frame.rows[0].runs.as_deref().map(|r| r[0].text.as_str()), Some("14"));
+		assert_eq!(frame.rows[1].runs.as_deref().map(|r| r[0].text.as_str()), Some("11"));
+		assert_eq!(frame.rows[2].runs.as_deref().map(|r| r[0].text.as_str()), Some("12"));
+		assert_eq!(frame.rows[3].runs.as_deref().map(|r| r[0].text.as_str()), Some("13"));
 	}
 
 	/// A font system with the repository's Ioskeley Mono Term (Regular and

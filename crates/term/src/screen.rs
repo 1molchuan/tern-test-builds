@@ -959,14 +959,72 @@ impl Screen {
 	#[must_use]
 	pub fn runs(&self, row: u16) -> Vec<Run> {
 		let row = usize::from(row);
-		self
-			.visible_line(row)
-			.map_or_default(|line| Self::line_runs(line, self.selection.range(), self.abs_row(row)))
+		self.visible_line(row).map_or_default(|line| {
+			Self::line_runs(line, self.selection.range(), self.marker.as_ref(), self.abs_row(row))
+		})
 	}
 
-	/// The runs of `line`, absolute line `abs`, with `selection` highlighted
-	/// ([`Screen::runs`]).
-	fn line_runs(line: &Line, selection: Option<Selection>, abs: u64) -> Vec<Run> {
+	/// Per-row content stamp for visible `row`: stable while that row's
+	/// rendered runs remain unchanged even as other rows stream new output.
+	#[must_use]
+	pub fn row_stamp(&self, row: u16) -> u64 {
+		let r = usize::from(row);
+		let Some(line) = self.visible_line(r) else {
+			return 0;
+		};
+		let abs = self.abs_row(r);
+		let selection = self.selection.range();
+		let sel_span = selection.and_then(|s| s.span(abs, line.cells().len()));
+		let has_marker = self.marker.is_some();
+		let has_ahead = self.ahead.is_some();
+		let bar = line.bar.as_ref();
+		if sel_span.is_none() && !has_marker && !has_ahead && bar.is_none() {
+			return u64::from(line.stamp());
+		}
+		let bar_key = bar.map(|b| (std::sync::Arc::as_ptr(&b.bar).addr(), b.state as u8, b.status()));
+		let ahead_key = has_ahead.then_some(self.version);
+		let marker_key = has_marker.then_some(self.marker_version);
+		stencil_hash::hash((
+			line.stamp(),
+			sel_span,
+			marker_key,
+			ahead_key,
+			bar_key,
+			bar.is_some().then_some(self.cols),
+		))
+	}
+
+	/// Per-row content stamp for a frozen synchronized-update row.
+	fn frozen_row_stamp(
+		line: &Line,
+		frozen_version: u64,
+		abs: u64,
+		selection: Option<Selection>,
+		has_marker: bool,
+		marker_version: u64,
+		cols: u16,
+	) -> u64 {
+		let sel_span = selection.and_then(|s| s.span(abs, line.cells().len()));
+		let bar = line.bar.as_ref();
+		let bar_key = bar.map(|b| (std::sync::Arc::as_ptr(&b.bar).addr(), b.state as u8, b.status()));
+		stencil_hash::hash((
+			frozen_version,
+			line.stamp(),
+			sel_span,
+			has_marker.then_some(marker_version),
+			bar_key,
+			bar.is_some().then_some(cols),
+		))
+	}
+
+	/// The runs of `line`, absolute line `abs`, with `selection` and virtual
+	/// `marker` highlighted ([`Screen::runs`]).
+	fn line_runs(
+		line: &Line,
+		selection: Option<Selection>,
+		marker: Option<&Marker>,
+		abs: u64,
+	) -> Vec<Run> {
 		let span = selection.and_then(|s| s.span(abs, line.cells().len()));
 		let selected =
 			|col: usize| span.is_some_and(|span| selection::covers(span, line.cells(), col));

@@ -2543,14 +2543,14 @@ impl Grid {
 			&& offset > 0
 			&& self.layout.top(i64::from(screen.rows()) - offset) < self.scroll + self.view_h;
 		let n = usize::from(screen.rows()) + usize::from(extra);
-		let version = drawn.version();
+		let top_abs = drawn.abs_row(0);
 		// Rows read from an unchanged screen at the range rows they show
 		// are kept (moved along as the view scrolls), not read again; echo
 		// guesses drawn over the live screen are no part of its state.
 		let stamped = offset != 0 || !self.predict.pending();
 		let mut changed = frame.rows.len() != n || frame.clip_h != Some(px(self.view_h));
 		if stamped {
-			changed |= frame.align(version, offset);
+			changed |= frame.align(top_abs, |v| drawn.row_stamp(v));
 		}
 		frame.clip_h = Some(px(self.view_h));
 		frame.rows.resize_with(n, Row::default);
@@ -2580,7 +2580,7 @@ impl Grid {
 			changed |= if !shown {
 				row.clear()
 			} else if stamped {
-				row.set_from(Source { version, range }, runs)
+				row.set_from(Source { stamp: drawn.row_stamp(v), abs: drawn.abs_row(v) }, runs)
 			} else {
 				row.set(runs())
 			};
