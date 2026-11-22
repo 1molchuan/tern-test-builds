@@ -579,7 +579,6 @@ impl Tree<'_> {
 		let extent = virtuals.extent();
 		let vertical = axis == 1;
 		let kind = self.doc.nodes[n].layout.data.kind;
-
 		// An imposed viewport size must not shrink mounted flex items, stretch
 		// grid rows or distribute main-axis free space. The cross axis is left
 		// untouched, so wrapping uses the real in-flow content width.
