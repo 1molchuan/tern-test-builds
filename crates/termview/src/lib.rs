@@ -298,21 +298,25 @@ pub struct Fit {
 /// a host can resize several terminals at once (on any thread).
 #[derive(Clone, Copy, Debug)]
 pub struct Resize {
-	cols: u16,
-	rows: u16,
-	cell: CellSize,
+	cols:   u16,
+	rows:   u16,
+	cell:   CellSize,
 	/// Whether the program hears of it now: a shell at its prompt waits for
 	/// the size to hold ([`PROMPT_HOLD_MS`]).
-	tell: bool,
+	tell:   bool,
+	settle: bool,
 }
 
 impl Resize {
 	/// Resizes `term`, rewrapping its screen.
 	pub fn apply(self, term: &mut Terminal) {
-		if self.tell {
-			term.resize_pixels(self.cols, self.rows, self.cell);
+		if self.settle {
+			term.settle_reflow();
+			if self.tell || term.size_untold() {
+				term.resize_pixels(self.cols, self.rows, self.cell);
+			}
 		} else {
-			term.reflow_pixels(self.cols, self.rows, self.cell);
+			term.resize_interactive(self.cols, self.rows, self.cell, self.tell);
 		}
 	}
 }
@@ -2482,6 +2486,17 @@ impl Grid {
 		let cell = CellSize::new((m.w * scale).round() as u32, (m.h * scale).round() as u32);
 		let changed = (cols, rows) != (screen.cols(), screen.rows()) || screen.cell_size() != cell;
 		if !changed && !term.size_untold() {
+			if term.has_deferred_reflow() {
+				let due = self.sized + PROMPT_HOLD_MS;
+				if ui.now < due {
+					ui.wake_at(due);
+					return Fit { resize: None, draw: moved };
+				}
+				return Fit {
+					resize: Some(Resize { cols, rows, cell, tell: false, settle: true }),
+					draw:   moved,
+				};
+			}
 			return Fit { resize: None, draw: moved };
 		}
 		if changed {
@@ -2489,11 +2504,11 @@ impl Grid {
 		}
 		let due = self.sized + PROMPT_HOLD_MS;
 		let tell = !(screen.redraws_prompt() && ui.now < due);
-		if !tell {
-			// The frame at `due` tells the shell.
+		let settle = !changed && ui.now >= due && term.has_deferred_reflow();
+		if !tell || (changed && cols != screen.cols()) {
 			ui.wake_at(due);
 		}
-		Fit { resize: Some(Resize { cols, rows, cell, tell }), draw: changed || moved }
+		Fit { resize: Some(Resize { cols, rows, cell, tell, settle }), draw: changed || moved }
 	}
 
 	/// Lays the content out (rows and surface blocks), keeps the scroll

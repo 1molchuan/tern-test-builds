@@ -1285,6 +1285,49 @@ impl Terminal {
 		self.untold = true;
 	}
 
+	/// Resizes the screen to `cols`×`rows` cells of `cell` pixels, telling the
+	/// pseudoterminal whether `tell`.
+	/// Resizes the screen interactively during a drag, keeping older cold
+	/// scrollback packed until [`Terminal::settle_reflow`], and notifies the
+	/// pseudoterminal when `tell` is true.
+	pub fn resize_interactive(&mut self, cols: u16, rows: u16, cell: CellSize, tell: bool) {
+		let (cols, rows) = (cols.max(1), rows.max(1));
+		let screen = self.state.screen_mut();
+		let cell_changed = screen.cell_size() != cell;
+		screen.set_cell_size(cell);
+		if !cell_changed && (!tell || !self.untold) && (cols, rows) == (screen.cols(), screen.rows())
+		{
+			return;
+		}
+		screen.resize_interactive(cols, rows);
+		if tell {
+			self.untold = false;
+			let (width, height) = screen.text_area_px();
+			let pixels =
+				(u16::try_from(width).unwrap_or(u16::MAX), u16::try_from(height).unwrap_or(u16::MAX));
+			match &mut self.backend {
+				#[cfg(not(target_arch = "wasm32"))]
+				Backend::Pty(local) => local.resize(cols, rows, pixels.0, pixels.1),
+				Backend::Remote(link) => link.resize(cols, rows, pixels.0, pixels.1),
+			}
+			self.respond(Screen::send_inband_resize);
+		} else {
+			self.untold = true;
+		}
+	}
+
+	/// Whether older cold scrollback pages await rewrapping at the current
+	/// width ([`Terminal::resize_interactive`]).
+	#[must_use]
+	pub fn has_deferred_reflow(&self) -> bool {
+		self.state.screen().has_deferred_reflow()
+	}
+
+	/// Rewraps any deferred cold scrollback pages at the current width.
+	pub fn settle_reflow(&mut self) {
+		self.state.screen_mut().settle_reflow();
+	}
+
 	/// Whether the screen has a size the program has not been told
 	/// ([`Terminal::reflow_pixels`]).
 	#[must_use]

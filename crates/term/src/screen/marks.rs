@@ -142,6 +142,9 @@ impl Screen {
 				.sum::<usize>();
 		};
 		if !self.alt_screen() {
+			if let Some(deferred) = &self.deferred_history {
+				deferred.history.visit(&mut visit);
+			}
 			self.history.visit(&mut visit);
 		}
 		self.grid.iter().for_each(visit);
@@ -186,6 +189,9 @@ impl Screen {
 			}
 		};
 		if history > 0 {
+			if let Some(deferred) = &self.deferred_history {
+				deferred.history.visit(&mut visit);
+			}
 			self.history.visit(&mut visit);
 		}
 		self.grid.iter().for_each(visit);

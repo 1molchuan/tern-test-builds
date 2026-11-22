@@ -960,6 +960,145 @@ impl Scrollback {
 		}
 		*self = older;
 	}
+
+	/// Puts `older` before these lines without unpacking cold pages when
+	/// `older` holds only whole cold pages and `self` starts on a page
+	/// boundary; falls back to [`Self::prepend`] otherwise.
+	pub(crate) fn prepend_fast(&mut self, mut older: Self) {
+		if older.is_empty() {
+			return;
+		}
+		if self.is_empty() {
+			*self = older;
+			return;
+		}
+		if self.skip == 0 && older.hot.is_empty() {
+			let added = older.pages.len() as u64;
+			let old_base = self.base;
+			let older_base = older.base;
+			// Splice `older.pages` directly ahead of `self.pages` without
+			// decoding or re-packing any page.
+			older.pages.append(&mut self.pages);
+			self.pages = older.pages;
+			self.skip = older.skip;
+			let new_base = old_base;
+			for name in &mut self.pending {
+				*name = new_base + added + (*name - old_base);
+			}
+			for name in older.pending.into_iter().rev() {
+				self.pending.push_front(new_base + (name - older_base));
+			}
+			let open = self.open.get_mut();
+			for name in open.iter_mut() {
+				*name = new_base + added + (*name - old_base);
+			}
+			for name in older.open.into_inner().into_iter().rev() {
+				open.push_front(new_base + (name - older_base));
+			}
+			self.trim_open();
+			return;
+		}
+		self.prepend(older);
+	}
+
+	/// Whether no lines are stored.
+	pub(crate) const fn is_empty(&self) -> bool {
+		self.len() == 0
+	}
+
+	/// Appends lightweight search pages sharing cold compressed buffers in
+	/// O(1) per packed page without decompressing them on the calling thread.
+	pub(crate) fn push_snapshot_pages(&self, out: &mut Vec<SnapshotPage>) {
+		for (i, page) in self.pages.iter().enumerate() {
+			let skip = if i == 0 { self.skip } else { 0 };
+			if let Some(packed) = &page.packed {
+				let (bytes, codec) = packed.shared();
+				out.push(SnapshotPage::Packed { bytes, codec, skip });
+			} else if let Some(lines) = page.lines.get() {
+				out.push(SnapshotPage::Lines(lines[skip..].to_vec()));
+			}
+		}
+		if !self.hot.is_empty() {
+			out.push(SnapshotPage::Lines(self.hot.iter().cloned().collect()));
+		}
+	}
+
+	/// Detaches a leading prefix of whole cold pages that holds no landmarks
+	/// (surfaces or prompt bars), stays strictly below `max_prefix_lines`,
+	/// leaves at least `keep_at_least` newest lines in `self`, and ends on a
+	/// hard line break (`!wrapped`), unpacking at most the boundary page.
+	pub(crate) fn split_cold_prefix(
+		&mut self,
+		keep_at_least: usize,
+		max_prefix_lines: usize,
+	) -> Option<Self> {
+		let total = self.len();
+		let max_detachable = total.saturating_sub(keep_at_least).min(max_prefix_lines);
+		if max_detachable < PAGE || self.pages.is_empty() {
+			return None;
+		}
+		let mut max_pages = ((max_detachable + self.skip) / PAGE).min(self.pages.len());
+		// Never detach a page carrying landmarks (or unknown landmarks).
+		let mut safe = 0;
+		while safe < max_pages {
+			let Some(known) = &self.pages[safe].landmarks else {
+				break;
+			};
+			if !known.anchors.is_empty() || !known.bars.is_empty() {
+				break;
+			}
+			safe += 1;
+		}
+		max_pages = safe;
+		if max_pages == 0 {
+			return None;
+		}
+		// Find the newest page among `0..max_pages` ending on a hard newline.
+		let mut split = 0;
+		for count in (1..=max_pages).rev() {
+			let lines = self.read(count - 1);
+			if lines.last().is_some_and(|line| !line.wrapped) {
+				split = count;
+				break;
+			}
+		}
+		if split == 0 {
+			return None;
+		}
+		let prefix_skip = self.skip;
+		let prefix_base = self.base;
+		let pages: VecDeque<Page> = self.pages.drain(..split).collect();
+		self.skip = 0;
+		self.base += split as u64;
+		let cutoff = self.base;
+		let mut prefix_pending = VecDeque::new();
+		self.pending.retain(|&name| {
+			if name < cutoff {
+				prefix_pending.push_back(name);
+				false
+			} else {
+				true
+			}
+		});
+		let mut prefix_open = VecDeque::new();
+		self.open.get_mut().retain(|&name| {
+			if name < cutoff {
+				prefix_open.push_back(name);
+				false
+			} else {
+				true
+			}
+		});
+		Some(Self {
+			pages,
+			skip: prefix_skip,
+			hot: VecDeque::new(),
+			spares: Vec::new(),
+			base: prefix_base,
+			pending: prefix_pending,
+			open: RefCell::new(prefix_open),
+		})
+	}
 }
 
 #[cfg(test)]

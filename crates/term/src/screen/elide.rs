@@ -972,6 +972,27 @@ impl Screen {
 		}
 	}
 
+	/// The smallest absolute line any marker or the running output holds.
+	pub(super) fn elide_oldest_abs(&self) -> Option<u64> {
+		self
+			.elided
+			.markers
+			.iter()
+			.map(|m| m.abs)
+			.chain(self.elided.running.map(|r| r.start))
+			.min()
+	}
+
+	/// Shifts every marker and the running output by `delta` lines.
+	pub(super) fn elide_shift(&mut self, delta: i64) {
+		for m in &mut self.elided.markers {
+			m.abs = m.abs.wrapping_add_signed(delta);
+		}
+		if let Some(run) = &mut self.elided.running {
+			run.start = run.start.wrapping_add_signed(delta);
+		}
+	}
+
 	/// The points a resize tracks through its reflow for the markers
 	/// (`history_len` scrollback lines before it): each marker's row, the
 	/// row after an open fold's lines, then the running output's first row.

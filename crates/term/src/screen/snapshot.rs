@@ -173,6 +173,7 @@ impl Screen {
 	pub fn restore_history(&mut self, bytes: &[u8]) -> Result<(), Corrupt> {
 		let _span = tracing::debug_span!("history_restore", bytes = bytes.len()).entered();
 		self.touch();
+		self.settle_reflow();
 		let message = if bytes.starts_with(snapshot_legacy::HISTORY_MAGIC) {
 			snapshot_legacy::history_v3(bytes)?
 		} else {
