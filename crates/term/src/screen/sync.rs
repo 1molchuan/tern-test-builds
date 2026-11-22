@@ -5,7 +5,7 @@
 
 use std::sync::atomic::Ordering;
 
-use super::{CursorShape, NEXT_VERSION, Run, Screen, Selection};
+use super::{CursorShape, Marker, NEXT_VERSION, Run, Screen, Selection};
 use crate::cell::Line;
 
 /// The live screen as a synchronized update began: the grid's rows and what
@@ -13,23 +13,27 @@ use crate::cell::Line;
 #[derive(Debug)]
 pub(super) struct Frozen {
 	/// The frame's [`Shown::version`], one no screen state had before.
-	version:     u64,
+	version:        u64,
 	/// The grid's rows.
-	lines:       Vec<Line>,
+	lines:          Vec<Line>,
 	/// The absolute line number of the first row.
-	first:       u64,
+	first:          u64,
 	/// The selection.
-	selection:   Option<Selection>,
+	selection:      Option<Selection>,
+	/// The marker.
+	marker:         Option<Marker>,
+	/// The marker's version.
+	marker_version: u64,
 	/// The cursor's (row, column), shown or hidden ([`Screen::cursor_cell`]).
-	cursor:      Option<(u16, u16)>,
+	cursor:         Option<(u16, u16)>,
 	/// Whether the cursor was shown (DECTCEM).
-	show_cursor: bool,
+	show_cursor:    bool,
 	/// [`Screen::cursor_shape`].
-	shape:       CursorShape,
+	shape:          CursorShape,
 	/// [`Screen::cursor_shape_set`].
-	shape_set:   bool,
+	shape_set:      bool,
 	/// [`Screen::cursor_blink`].
-	blink:       bool,
+	blink:          bool,
 }
 
 impl Screen {
@@ -76,15 +80,17 @@ impl Screen {
 	/// Freezes what renderers draw as the live screen is now.
 	pub(super) fn freeze(&mut self) {
 		self.frozen = Some(Frozen {
-			version:     NEXT_VERSION.fetch_add(1, Ordering::Relaxed),
-			lines:       self.grid.iter().cloned().collect(),
-			first:       self.pushed,
-			selection:   self.selection.range(),
-			cursor:      self.cursor_cell_at(0),
-			show_cursor: self.modes.show_cursor,
-			shape:       self.cursor_shape,
-			shape_set:   self.cursor_shape_set,
-			blink:       self.modes.cursor_blink,
+			version:        NEXT_VERSION.fetch_add(1, Ordering::Relaxed),
+			lines:          self.grid.iter().cloned().collect(),
+			first:          self.pushed,
+			selection:      self.selection.range(),
+			marker:         self.marker.clone(),
+			marker_version: self.marker_version,
+			cursor:         self.cursor_cell_at(0),
+			show_cursor:    self.modes.show_cursor,
+			shape:          self.cursor_shape,
+			shape_set:      self.cursor_shape_set,
+			blink:          self.modes.cursor_blink,
 		});
 	}
 }
@@ -146,7 +152,12 @@ impl Shown<'_> {
 			return runs;
 		};
 		frozen.lines.get(usize::from(row)).map_or_default(|line| {
-			Screen::line_runs(line, frozen.selection, frozen.first + u64::from(row))
+			Screen::line_runs(
+				line,
+				frozen.selection,
+				frozen.marker.as_ref(),
+				frozen.first + u64::from(row),
+			)
 		})
 	}
 

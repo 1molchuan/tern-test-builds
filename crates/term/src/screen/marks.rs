@@ -4,17 +4,33 @@
 //! of the cell attributes); the embedder draws each group with its own
 //! `mark1_foreground`/`mark1_background` … color. [`Screen::set_marker`] takes
 //! a [`Marker`] — a literal text, a case-insensitive literal or a regular
-//! expression — and marks every line in the scrollback, the main grid and the
-//! alternate grid; [`Run::mark`](crate::Run::mark) reports the group of each
-//! cell a renderer draws, and [`Screen::scroll_to_mark`] jumps between marked
-//! lines.
+//! expression — and applies it virtually without mutating or re-packing cold
+//! scrollback pages (kitty re-marks each line as the renderer draws it);
+//! [`Run::mark`](crate::Run::mark) reports the group of each cell a renderer
+//! draws, and [`Screen::scroll_to_mark`] jumps between marked lines.
+
+use std::sync::{
+	Arc,
+	atomic::{AtomicBool, Ordering},
+};
 
 use regex::Regex;
 
-use super::Screen;
-use crate::cell::{Cell, Line, Width};
+use super::{
+	Screen,
+	pack::{self, Codec},
+	scrollback::PAGE,
+};
+use crate::cell::{Line, Width};
 
 pub const MAX_MARK_GROUP: u8 = 3;
+
+/// Reusable scratch buffers for matching lines without per-line heap churn.
+#[derive(Default)]
+pub(crate) struct LineScratch {
+	text:    String,
+	columns: Vec<(usize, usize, usize, usize)>,
+}
 
 ///
 /// Every line is matched as one string: erased cells read as spaces, a wide
@@ -28,99 +44,205 @@ pub struct Marker {
 }
 
 impl Marker {
-	/// A marker for the literal `text`, in `group` (1…3).
 	///
-	/// Fails only if the escaped text is too large for the regex engine
-	/// (`regex::Error::CompiledTooBig`).
+	/// # Errors
+	/// Never fails in practice; returns [`regex::Error`] for uniformity with
+	/// [`Self::regex`].
 	pub fn text(text: &str, group: u8) -> Result<Self, regex::Error> {
 		Ok(Self { patterns: vec![(group, Regex::new(&regex::escape(text))?)] })
 	}
 
-	/// A marker for the literal `text`, ignoring case, in `group` (1…3).
+	/// marker).
+	///
+	/// # Errors
+	/// Never fails in practice; returns [`regex::Error`] for uniformity with
+	/// [`Self::regex`].
 	pub fn itext(text: &str, group: u8) -> Result<Self, regex::Error> {
 		Ok(Self { patterns: vec![(group, Regex::new(&format!("(?i){}", regex::escape(text)))?)] })
 	}
 
-	/// A marker for the regular expression `pattern`, in `group` (1…3).
+	///
+	/// # Errors
+	/// When `pattern` is not a valid regular expression.
 	pub fn regex(pattern: &str, group: u8) -> Result<Self, regex::Error> {
 		Ok(Self { patterns: vec![(group, Regex::new(pattern)?)] })
 	}
 
-	/// A marker for several regular expressions, each in its own group
-	/// (kitty's multiple-regex marker): the first alternative that matches a
-	/// cell wins.
-	pub fn regexes(patterns: &[(u8, &str)]) -> Result<Self, regex::Error> {
-		let patterns = patterns
-			.iter()
-			.map(|(group, pattern)| Regex::new(pattern).map(|regex| (*group, regex)))
-			.collect::<Result<Vec<_>, _>>()?;
-		Ok(Self { patterns })
+	///
+	/// # Errors
+	/// When `pattern` is not a valid regular expression.
+	pub fn iregex(pattern: &str, group: u8) -> Result<Self, regex::Error> {
+		Ok(Self { patterns: vec![(group, Regex::new(&format!("(?i){pattern}"))?)] })
 	}
 
-	/// Whether any alternative matches `line`'s text, as
-	/// [`Screen::set_marker`] would mark it.
-	pub(super) fn finds(&self, line: &Line) -> bool {
-		let (text, _) = line_text(line);
-		self.patterns.iter().any(|(_, regex)| regex.is_match(&text))
-	}
-
-	/// The group of every alternative, for tests and diagnostics.
+	/// Combines alternatives so earlier ones take precedence over later ones
 	#[must_use]
-	pub fn groups(&self) -> Vec<u8> {
-		self.patterns.iter().map(|(group, _)| *group).collect()
+	pub fn combine(markers: impl IntoIterator<Item = Self>) -> Self {
+		let patterns = markers
+			.into_iter()
+			.flat_map(|marker| marker.patterns)
+			.collect();
+		Self { patterns }
 	}
 
-	/// The same marker with every group folded into 1…3, which is all a cell
-	/// can carry.
-	fn clamped(self) -> Self {
-		Self {
-			patterns: self
+	/// Whether `line` holds any match of this marker, matching it as
+	/// [`Screen::set_marker`] would mark it.
+	pub(crate) fn matches_line(&self, line: &Line) -> bool {
+		let mut scratch = LineScratch::default();
+		self.matches_line_with(line, &mut scratch)
+	}
+
+	pub(crate) fn finds(&self, line: &Line) -> bool {
+		self.matches_line(line)
+	}
+
+	/// [`Self::matches_line`] reusing `scratch`.
+	pub(crate) fn matches_line_with(&self, line: &Line, scratch: &mut LineScratch) -> bool {
+		line_text_into(line, &mut scratch.text, &mut scratch.columns);
+		!scratch.text.is_empty()
+			&& self
 				.patterns
-				.into_iter()
-				.map(|(group, regex)| (group.clamp(1, MAX_MARK_GROUP), regex))
-				.collect(),
+				.iter()
+				.any(|(_, regex)| regex.is_match(&scratch.text))
+	}
+
+	/// Whether `line` holds a match in `group` (0 accepts any group), reusing
+	/// `scratch`.
+	pub(crate) fn matches_group_with(
+		&self,
+		line: &Line,
+		group: u8,
+		scratch: &mut LineScratch,
+	) -> bool {
+		line_text_into(line, &mut scratch.text, &mut scratch.columns);
+		if scratch.text.is_empty() {
+			return false;
 		}
+		if group == 0 {
+			return self
+				.patterns
+				.iter()
+				.any(|(_, regex)| regex.is_match(&scratch.text));
+		}
+		// Earlier alternatives win overlapping cells, so check exact per-cell
+		// winners only when multiple groups are present.
+		if self.patterns.len() == 1 {
+			let (g, regex) = &self.patterns[0];
+			return *g == group && regex.is_match(&scratch.text);
+		}
+		let mut marks = Vec::new();
+		mark_columns_into(line, self, &mut marks, scratch);
+		marks.contains(&group)
+	}
+
+	/// Clamps every pattern's group into `1..=MAX_MARK_GROUP`.
+	fn clamped(mut self) -> Self {
+		for (group, _) in &mut self.patterns {
+			*group = (*group).clamp(1, MAX_MARK_GROUP);
+		}
+		self
+	}
+}
+
+/// One page inside a [`SearchSnapshot`]: either shared compressed bytes
+/// (unpacked lazily on the search thread) or already-unpacked lines.
+pub(crate) enum SnapshotPage {
+	/// Compressed cold page sharing its underlying `Arc<[u8]>`.
+	Packed { bytes: Arc<[u8]>, codec: Codec, skip: usize },
+	/// Lines copied from an already-unpacked page, hot tail, or grid.
+	Lines(Vec<Line>),
+}
+
+/// Cheaply captured snapshot of a screen's scrollback and grid for off-thread
+/// cancellable search. Cold pages share their compressed [`Arc<[u8]>`] buffers
+/// without copying or decompressing on the UI thread.
+pub struct SearchSnapshot {
+	/// Total lines in history (matching `Screen::history_len()` at capture).
+	history_len: usize,
+	/// Pages in oldest-first order covering history and the active grid.
+	pages:       Vec<SnapshotPage>,
+}
+
+impl SearchSnapshot {
+	/// Scans every line in the snapshot for `marker`, returning `(range_row,
+	/// first_col, cols)` oldest first, or `None` if `cancel` becomes true.
+	#[must_use]
+	pub fn find_hits(&self, marker: &Marker, cancel: &AtomicBool) -> Option<Vec<(i64, u16, u16)>> {
+		let marker = marker.clone().clamped();
+		let mut out = Vec::new();
+		let mut scratch = LineScratch::default();
+		let mut i = 0usize;
+		for page in &self.pages {
+			if cancel.load(Ordering::Relaxed) {
+				return None;
+			}
+			match page {
+				SnapshotPage::Packed { bytes, codec, skip } => {
+					let lines = codec
+						.decompress(bytes)
+						.ok()
+						.and_then(|raw| pack::decode_lines(&raw).ok())
+						.filter(|lines| lines.len() == PAGE)
+						.unwrap_or_else(|| vec![Line::default(); PAGE]);
+					for line in lines.iter().skip(*skip) {
+						let row = i as i64 - self.history_len as i64;
+						i += 1;
+						collect_line_hits(line, row, &marker, &mut scratch, &mut out);
+					}
+				},
+				SnapshotPage::Lines(lines) => {
+					for line in lines {
+						let row = i as i64 - self.history_len as i64;
+						i += 1;
+						collect_line_hits(line, row, &marker, &mut scratch, &mut out);
+					}
+				},
+			}
+		}
+		if cancel.load(Ordering::Relaxed) {
+			return None;
+		}
+		Some(out)
 	}
 }
 
 impl Screen {
 	/// Marks the cells matching `marker`, replacing all existing marks; `None`
 	///
-	/// Marks are computed for the content the screen holds now, as kitty does
-	/// when a marker is set; content printed afterwards is not marked until
-	/// draws it).
+	/// Marks are evaluated virtually on draw and query rather than mutating
+	/// and re-packing cold scrollback pages, so setting or clearing a marker
+	/// is O(1) regardless of scrollback length.
 	pub fn set_marker(&mut self, marker: Option<Marker>) {
 		self.touch();
-		let marker = marker.map(Marker::clamped);
-		self.marker.clone_from(&marker);
-		let Some(marker) = marker else {
-			self
-				.history
-				.for_each_mut(|line| clear_marks(line.cells_mut()));
-			for line in &mut self.grid {
-				clear_marks(line.cells_mut());
-			}
-			if let Some(main) = &mut self.main_stash {
-				for line in main.iter_mut() {
-					clear_marks(line.cells_mut());
-				}
-			}
-			return;
-		};
-		self.history.for_each_mut(|line| mark_cells(line, &marker));
-		for line in &mut self.grid {
-			mark_cells(line, &marker);
-		}
-		if let Some(main) = self.main_stash.as_mut() {
-			for line in main.iter_mut() {
-				mark_cells(line, &marker);
-			}
-		}
+		self.marker_version = self.marker_version.wrapping_add(1);
+		self.marker = marker.map(Marker::clamped);
 	}
 
 	#[must_use]
 	pub const fn has_marker(&self) -> bool {
 		self.marker.is_some()
+	}
+
+	/// Captures a lightweight snapshot of the active screen (and scrollback on
+	/// the main screen) for off-thread cancellable search without mutating or
+	/// decompressing cold pages on the calling thread.
+	#[must_use]
+	pub fn search_snapshot(&self) -> SearchSnapshot {
+		let mut pages = Vec::new();
+		let history_len = if self.alt_screen() {
+			0
+		} else {
+			let mut len = 0;
+			if let Some(deferred) = &self.deferred_history {
+				len += deferred.history.len();
+				deferred.history.push_snapshot_pages(&mut pages);
+			}
+			len += self.history.len();
+			self.history.push_snapshot_pages(&mut pages);
+			len
+		};
+		pages.push(SnapshotPage::Lines(self.grid.iter().cloned().collect()));
+		SearchSnapshot { history_len, pages }
 	}
 
 	/// How many matches the marker finds in the active screen's lines: the
@@ -133,12 +255,16 @@ impl Screen {
 			return 0;
 		};
 		let mut count = 0;
+		let mut scratch = LineScratch::default();
 		let mut visit = |line: &Line| {
-			let (text, _) = line_text(line);
+			line_text_into(line, &mut scratch.text, &mut scratch.columns);
+			if scratch.text.is_empty() {
+				return;
+			}
 			count += marker
 				.patterns
 				.iter()
-				.map(|(_, regex)| regex.find_iter(&text).count())
+				.map(|(_, regex)| regex.find_iter(&scratch.text).count())
 				.sum::<usize>();
 		};
 		if !self.alt_screen() {
@@ -165,28 +291,15 @@ impl Screen {
 		let history = if self.alt_screen() {
 			0
 		} else {
-			self.history.len()
+			self.history_len()
 		};
 		let mut out = Vec::new();
-		let mut i = 0;
+		let mut scratch = LineScratch::default();
+		let mut i = 0usize;
 		let mut visit = |line: &Line| {
 			let row = i as i64 - history as i64;
 			i += 1;
-			let (text, columns) = line_text(line);
-			for (_, regex) in &marker.patterns {
-				for found in regex.find_iter(&text) {
-					let mut cells = columns
-						.iter()
-						.filter(|&&(start, end, ..)| start < found.end() && end > found.start());
-					let Some(&(_, _, first, width)) = cells.next() else {
-						continue;
-					};
-					let last = cells
-						.next_back()
-						.map_or(first + width, |&(_, _, col, w)| col + w);
-					out.push((row, first as u16, (last - first) as u16));
-				}
-			}
+			collect_line_hits(line, row, marker, &mut scratch, &mut out);
 		};
 		if history > 0 {
 			if let Some(deferred) = &self.deferred_history {
@@ -201,14 +314,20 @@ impl Screen {
 	/// The marks of the visible rows, as (row, column, group), oldest first.
 	#[must_use]
 	pub fn marked_cells(&self) -> Vec<(u16, u16, u8)> {
+		let Some(marker) = &self.marker else {
+			return Vec::new();
+		};
 		let mut out = Vec::new();
+		let mut marks = Vec::new();
+		let mut scratch = LineScratch::default();
 		for row in 0..self.rows {
 			let Some(line) = self.visible_line(row) else {
 				continue;
 			};
-			for (col, cell) in line.cells().iter().enumerate() {
-				if cell.mark() != 0 {
-					out.push((row as u16, col as u16, cell.mark()));
+			mark_columns_into(line, marker, &mut marks, &mut scratch);
+			for (col, &group) in marks.iter().enumerate() {
+				if group != 0 {
+					out.push((row as u16, col as u16, group));
 				}
 			}
 		}
@@ -216,56 +335,78 @@ impl Screen {
 	}
 }
 
-/// Clears every cell's mark; true when one had any.
-fn clear_marks(cells: &mut [Cell]) -> bool {
-	let mut had = false;
-	for cell in cells {
-		had |= cell.mark() != 0;
-		cell.set_mark(0);
+/// Appends every match of `marker` in `line` at range row `row` to `out`.
+fn collect_line_hits(
+	line: &Line,
+	row: i64,
+	marker: &Marker,
+	scratch: &mut LineScratch,
+	out: &mut Vec<(i64, u16, u16)>,
+) {
+	line_text_into(line, &mut scratch.text, &mut scratch.columns);
+	if scratch.text.is_empty() {
+		return;
 	}
-	had
+	for (_, regex) in &marker.patterns {
+		for found in regex.find_iter(&scratch.text) {
+			let mut cells = scratch
+				.columns
+				.iter()
+				.filter(|&&(start, end, ..)| start < found.end() && end > found.start());
+			let Some(&(_, _, first, width)) = cells.next() else {
+				continue;
+			};
+			let last = cells
+				.next_back()
+				.map_or(first + width, |&(_, _, col, w)| col + w);
+			out.push((row, first as u16, (last - first) as u16));
+		}
+	}
 }
 
-/// Marks the cells of one row that `marker` matches; true when its marks
-/// may have changed (it had some or has some now).
-fn mark_cells(line: &mut Line, marker: &Marker) -> bool {
-	let had = clear_marks(line.cells_mut());
-	let (text, columns) = line_text(line);
-	let cells = line.cells_mut();
-	if text.is_empty() {
-		return had;
+/// Fills `marks` with the virtual mark group (0…[`MAX_MARK_GROUP`]) of each
+/// cell in `line` under `marker`, without mutating `line`.
+pub(crate) fn mark_columns_into(
+	line: &Line,
+	marker: &Marker,
+	marks: &mut Vec<u8>,
+	scratch: &mut LineScratch,
+) {
+	let len = line.cells().len();
+	marks.clear();
+	marks.resize(len, 0);
+	line_text_into(line, &mut scratch.text, &mut scratch.columns);
+	if scratch.text.is_empty() {
+		return;
 	}
-	let mut marked = false;
 	for (group, regex) in &marker.patterns {
-		for found in regex.find_iter(&text) {
-			for &(start, end, col, width) in &columns {
+		for found in regex.find_iter(&scratch.text) {
+			for &(start, end, col, width) in &scratch.columns {
 				if start >= found.end() || end <= found.start() {
 					continue;
 				}
-				for at in col..(col + width).min(cells.len()) {
-					// The earlier alternative wins a cell, as kitty's single
+				for slot in &mut marks[col..(col + width).min(len)] {
+					// Earlier alternatives win overlapping cells, as kitty's single
 					// combined regular expression does.
-					if cells[at].mark() == 0 {
-						cells[at].set_mark(*group);
-						marked = true;
+					if *slot == 0 {
+						*slot = *group;
 					}
 				}
 			}
 		}
 	}
-	had || marked
 }
 
-/// The row's text and, for every character of it, the byte range it occupies,
-/// the column it starts at and the columns it covers.
+/// Populates `text` and `columns` with the row's text and, for every character
+/// of it, `(byte_start, byte_end, col, width)`.
 ///
 /// column of a wide character carries no character of its own, and the erased
 /// cells trailing the row's text are dropped, as kitty does when it hands a
 /// line to a marker.
-fn line_text(line: &Line) -> (String, Vec<(usize, usize, usize, usize)>) {
+fn line_text_into(line: &Line, text: &mut String, columns: &mut Vec<(usize, usize, usize, usize)>) {
+	text.clear();
+	columns.clear();
 	let cells = line.cells();
-	let mut text = String::new();
-	let mut columns = Vec::new();
 	let mut len = cells.len();
 	while len > 0 {
 		let cell = &cells[len - 1];
@@ -311,7 +452,6 @@ fn line_text(line: &Line) -> (String, Vec<(usize, usize, usize, usize)>) {
 		columns.push((start, text.len(), col, width));
 		col += width;
 	}
-	(text, columns)
 }
 
 #[cfg(test)]
@@ -441,5 +581,23 @@ mod tests {
 		s.feed(b"\x1b[?1049h");
 		s.set_marker(Some(Marker::regex(r"\d+", 1).unwrap()));
 		assert!(!s.scroll_to_mark(0, true), "the alternate screen has no scrollback");
+	}
+
+	#[test]
+	fn search_snapshot_matches_sync_hits_and_honors_cancel() {
+		let config = Config { scrollback_lines: 1000, ..Config::default() };
+		let mut s = Screen::with_config(20, 4, config);
+		for i in 0..400 {
+			let tag = if i % 37 == 0 { "needle" } else { "straw" };
+			s.feed(format!("row {i} {tag}\r\n").as_bytes());
+		}
+		let marker = Marker::itext("NEEDLE", 1).unwrap();
+		s.set_marker(Some(marker.clone()));
+		let expected = s.marker_hits();
+		let snap = s.search_snapshot();
+		let cancel = AtomicBool::new(false);
+		assert_eq!(snap.find_hits(&marker, &cancel), Some(expected));
+		cancel.store(true, Ordering::Relaxed);
+		assert_eq!(snap.find_hits(&marker, &cancel), None);
 	}
 }

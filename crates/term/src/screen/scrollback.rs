@@ -37,6 +37,7 @@ use std::{
 use prost::{Message as _, encoding::encoded_len_varint};
 
 use super::{
+	marks::SnapshotPage,
 	pack::{self, Codec, Corrupt},
 	packer::{Buffer, Packed},
 };

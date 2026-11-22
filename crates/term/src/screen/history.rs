@@ -611,7 +611,7 @@ impl Screen {
 			for row in (-(self.history_len() as i64)..top).rev() {
 				if self
 					.line_at_range(row)
-					.is_some_and(|line| line_has_mark(line, group))
+					.is_some_and(|line| marker.matches_group_with(line, group, &mut scratch))
 				{
 					self.set_offset((-row) as usize);
 					return true;
@@ -621,7 +621,7 @@ impl Screen {
 			for offset in (0..self.offset).rev() {
 				if self
 					.line_at_range(-(offset as i64))
-					.is_some_and(|line| line_has_mark(line, group))
+					.is_some_and(|line| marker.matches_group_with(line, group, &mut scratch))
 				{
 					self.set_offset(offset);
 					return true;
@@ -813,14 +813,6 @@ impl Screen {
 			self.line_at_range(row).is_some_and(|line| line.wrapped)
 		}
 	}
-}
-
-/// Whether any cell of `line` carries a mark, `group` 0 accepting any.
-fn line_has_mark(line: &Line, group: u8) -> bool {
-	line
-		.cells()
-		.iter()
-		.any(|cell| cell.mark() != 0 && (group == 0 || cell.mark() == group))
 }
 
 /// The first byte of the pager history that starts a valid UTF-8 sequence: the

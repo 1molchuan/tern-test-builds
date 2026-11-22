@@ -48,7 +48,7 @@ pub use self::{
 	elide::MarkerClick,
 	export::{Capture, CaptureFormat},
 	history::CommandOutput,
-	marks::{MAX_MARK_GROUP, Marker},
+	marks::{MAX_MARK_GROUP, Marker, SearchSnapshot},
 	pack::Corrupt,
 	reports::ExtraCursor,
 	selection::SelectionMode,
@@ -469,8 +469,10 @@ pub struct Screen {
 	/// The prompt the user last visited, the target of
 	/// `Screen::scroll_to_prompt(0)`.
 	last_visited_prompt: Option<LastVisitedPrompt>,
-	/// The user marker whose matches are marked in the cells, if any.
+	/// The user marker whose matches are evaluated virtually on draw, if any.
 	marker:              Option<Marker>,
+	/// Monotonic counter bumped whenever `marker` changes.
+	marker_version:      u64,
 	/// The cursor.
 	cursor:              Cursor,
 	/// Saved cursor for the main (0) and alternate (1) screens.
@@ -685,6 +687,7 @@ impl Screen {
 			pager_cols: cols,
 			last_visited_prompt: None,
 			marker: None,
+			marker_version: 0,
 			cursor: Cursor::default(),
 			saved: [None, None],
 			top: 0,
@@ -1038,6 +1041,11 @@ impl Screen {
 				let wide = line.cells()[last].width() == Width::Wide;
 				(last + 1 + usize::from(wide)).min(line.cells().len())
 			});
+		let mut virtual_marks = Vec::new();
+		if let Some(marker) = marker {
+			let mut scratch = marks::LineScratch::default();
+			marks::mark_columns_into(line, marker, &mut virtual_marks, &mut scratch);
+		}
 		let mut runs: Vec<Run> = Vec::new();
 		// The packed pen of the last run, compared instead of its `Pen`.
 		let mut style = Style::DEFAULT;
@@ -1054,7 +1062,11 @@ impl Screen {
 				continue;
 			}
 			let selected = selected(col);
-			let mark = cell.mark();
+			let mark = virtual_marks
+				.get(col)
+				.copied()
+				.unwrap_or(0)
+				.max(cell.mark());
 			// A spacer goes with the wide character before it.
 			let cell_wide = cell.width() != Width::Narrow;
 			match runs.last_mut() {

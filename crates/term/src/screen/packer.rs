@@ -43,7 +43,7 @@ use crate::cell::{Cell, Line};
 
 /// The job's answer: the packed bytes and the lines' cell buffers
 /// ([`Line::into_buffer`]).
-type Done = (Box<[u8]>, Vec<Buffer>);
+type Done = (Arc<[u8]>, Vec<Buffer>);
 
 /// A cell buffer and how many of its cells may not be blank.
 pub(super) type Buffer = (Vec<Cell>, usize);
@@ -56,7 +56,7 @@ const BACKLOG: usize = 12;
 #[derive(Debug)]
 pub(super) struct Packed {
 	/// The compressed bytes, once known.
-	bytes:   OnceCell<Box<[u8]>>,
+	bytes:   OnceCell<Arc<[u8]>>,
 	/// How `bytes` are compressed.
 	codec:   Codec,
 	/// The job packing the page while `bytes` is unset.
@@ -80,7 +80,7 @@ struct Pending {
 impl Packed {
 	/// Bytes compressed with `codec` already (a restored page).
 	pub(super) fn new(bytes: Box<[u8]>, codec: Codec) -> Self {
-		Self { bytes: OnceCell::from(bytes), codec, pending: None, spares: Vec::new() }
+		Self { bytes: OnceCell::from(Arc::from(bytes)), codec, pending: None, spares: Vec::new() }
 	}
 
 	/// `lines`, packed by a pool job when the backlog has room.
@@ -99,7 +99,12 @@ impl Packed {
 	/// `lines`, packed on this thread; [`Packed::poll`] hands their cell
 	/// buffers back.
 	pub(super) fn here(lines: Vec<Line>) -> Self {
-		let mut packed = Self::new(compress(&lines), Codec::Lz4);
+		let mut packed = Self {
+			bytes:   OnceCell::from(compress(&lines)),
+			codec:   Codec::Lz4,
+			pending: None,
+			spares:  Vec::new(),
+		};
 		packed.spares = lines.into_iter().map(Line::into_buffer).collect();
 		packed
 	}
@@ -136,7 +141,7 @@ impl Packed {
 	///
 	/// # Panics
 	/// If an unresolved job disconnects instead of publishing history.
-	pub(super) fn bytes(&self) -> &[u8] {
+	pub(super) fn shared_bytes(&self) -> &Arc<[u8]> {
 		self.bytes.get_or_init(|| {
 			let pending = self
 				.pending
@@ -152,6 +157,19 @@ impl Packed {
 				.map(|(bytes, _)| bytes)
 				.expect("scrollback packer disconnected")
 		})
+	}
+
+	/// The bytes, without waiting for a running job.
+	///
+	/// # Panics
+	/// If an unresolved job disconnects instead of publishing history.
+	pub(super) fn bytes(&self) -> &[u8] {
+		self.shared_bytes()
+	}
+
+	/// The bytes and their codec, sharing the packed buffer.
+	pub(super) fn shared(&self) -> (Arc<[u8]>, Codec) {
+		(Arc::clone(self.shared_bytes()), self.codec)
 	}
 
 	/// `None` while packing; otherwise takes the recycled buffers (possibly
@@ -180,16 +198,21 @@ impl Packed {
 
 impl Clone for Packed {
 	fn clone(&self) -> Self {
-		Self::new(self.bytes().into(), self.codec)
+		Self {
+			bytes:   OnceCell::from(Arc::clone(self.shared_bytes())),
+			codec:   self.codec,
+			pending: None,
+			spares:  Vec::new(),
+		}
 	}
 }
 
 /// `lines` packed and compressed with LZ4, on this thread.
-fn compress(lines: &[Line]) -> Box<[u8]> {
+fn compress(lines: &[Line]) -> Arc<[u8]> {
 	let _span = tracing::trace_span!("scrollback_pack", lines = lines.len()).entered();
 	let mut w = Writer::default();
 	pack::encode_lines(&mut w, lines);
-	Codec::Lz4.compress(&w.0)
+	Arc::from(Codec::Lz4.compress(&w.0))
 }
 
 /// The pages handed to the pool: how many wait for it, and how many are
@@ -290,7 +313,7 @@ fn send(lines: Vec<Line>) -> Result<Pending, Vec<Line>> {
 		let bytes = RAW.with_borrow_mut(|raw| {
 			raw.0.clear();
 			pack::encode_lines(raw, &lines);
-			Codec::Lz4.compress(&raw.0)
+			Arc::from(Codec::Lz4.compress(&raw.0))
 		});
 		let spares = lines.into_iter().map(Line::into_blank_buffer).collect();
 		// The page may be gone already; then nobody waits.
@@ -334,9 +357,9 @@ mod tests {
 		let lines = vec![Line::blank(2, Color::Indexed(4))];
 		let mut raw = Writer::default();
 		pack::encode_lines(&mut raw, &lines);
-		let bytes = Codec::Lz4.compress(&raw.0);
+		let bytes = Arc::from(Codec::Lz4.compress(&raw.0));
 		answer
-			.send((bytes.clone(), Vec::new()))
+			.send((Arc::clone(&bytes), Vec::new()))
 			.expect("receiver alive");
 		drop(answer);
 		assert_eq!(packed.bytes(), &*bytes);
