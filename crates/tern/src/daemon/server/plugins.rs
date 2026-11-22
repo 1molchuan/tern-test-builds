@@ -214,6 +214,8 @@ impl Daemon {
 				seq: 0,
 				sent: Replay::default(),
 				attention: Attention::new(),
+				state_dirty: true,
+				persisted: false,
 			});
 			self.sync_panes();
 			Ok(())
@@ -539,6 +541,7 @@ impl Daemon {
 				};
 				let json = view.as_ref().map(Value::to_string);
 				if p.term.screen_mut().set_lens_view(key, view) {
+					p.state_dirty = true;
 					self.dirty = true;
 					self.tell_pane(pane, &Reply::LensView { pane, block, view: json });
 				}
@@ -552,8 +555,11 @@ impl Daemon {
 			// The block's link reports the status; the loop reaps it next.
 			Out::PaneExit { pane, status } => tracing::debug!(id = pane, status, "plugin block ended"),
 			Out::PaneState { pane, state } => {
-				if let Some(launch) = self.panes.get_mut(&pane).and_then(|p| p.plugin.as_mut()) {
+				if let Some(p) = self.panes.get_mut(&pane)
+					&& let Some(launch) = p.plugin.as_mut()
+				{
 					launch.state = Some(state);
+					p.state_dirty = true;
 					self.dirty = true;
 				}
 			},

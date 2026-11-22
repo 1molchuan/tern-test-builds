@@ -623,6 +623,8 @@ impl Daemon {
 			seq: 0,
 			sent: Replay::default(),
 			attention: Attention::new(),
+			state_dirty: false,
+			persisted: false,
 		});
 		self.announce(pane, None, takes_tmux);
 		self.tmux_feed(pane, start);

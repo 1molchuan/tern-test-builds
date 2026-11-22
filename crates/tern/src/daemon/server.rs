@@ -80,7 +80,7 @@ use super::{
 	outbox::{Budget, Outbox},
 	process,
 	relay::Relay,
-	state::{self, Handle, Opening, Reopen, Store},
+	state::{self, Handle, Opening, Reopen, StateDelta, StateUpdate, Store},
 	tmux,
 	transport::{self, Claim, Listener},
 	wire::{
@@ -516,28 +516,28 @@ impl Typed {
 /// One pane's program.
 struct Pane {
 	/// The program and its authoritative screen.
-	term:      Terminal,
+	term:        Terminal,
 	/// Its pseudoterminal is still open: its program runs, or its output
 	/// has not ended yet ([`Terminal::output_closed`]).
-	open:      bool,
+	open:        bool,
 	/// Its exit status once it ended.
-	exited:    Option<i32>,
+	exited:      Option<i32>,
 	/// Who started it (`tern whoami`).
-	identity:  Identity,
+	identity:    Identity,
 	/// Where it started.
-	cwd:       PathBuf,
+	cwd:         PathBuf,
 	/// The program started (a login shell resolved to its path).
-	program:   String,
+	program:     String,
 	/// The pixel size of its grid, as the window last said (0: unknown).
-	pixels:    (u16, u16),
+	pixels:      (u16, u16),
 	/// The program's arguments.
-	args:      Vec<String>,
+	args:        Vec<String>,
 	/// It stays after its program exits, until killed.
-	keep_open: bool,
+	keep_open:   bool,
 	/// The native prompt style its shell started with.
-	prompt:    Option<PromptStyle>,
+	prompt:      Option<PromptStyle>,
 	/// When its program last wrote (or started).
-	wrote_at:  Instant,
+	wrote_at:    Instant,
 	/// The window key whose windows show it.
 	window:      String,
 	/// Chat session handle and `--restore` flag tracked from OSC 1337 user
@@ -549,45 +549,50 @@ struct Pane {
 	/// ran, or a fork's, the chat it forks; `None` once the command it
 	/// typed (or one the shell ran first) starts. Keys typed into the pane
 	/// meanwhile wait for that command ([`Pane::input`]).
-	typed:     Option<Typed>,
+	typed:       Option<Typed>,
 	/// The plugin block it runs in place of a program, with the state the
 	/// block saved last.
-	plugin:    Option<PluginLaunch>,
+	plugin:      Option<PluginLaunch>,
 	/// Where a plugin block's output goes (its terminal reads it).
-	inbox:     Option<Inbox>,
+	inbox:       Option<Inbox>,
 	/// The shell command it runs and when that began (hooks hear how long
 	/// it took).
-	running:   Option<(String, Instant)>,
+	running:     Option<(String, Instant)>,
 	/// The shell command that ended without its user quitting it
 	/// ([`state::quit`]: a shutdown's SIGTERM, a crash), with the chat it
 	/// reported; `None` once another starts. Saves keep both as though it
 	/// still ran, so a restore brings it back.
-	cut_off:   Option<(String, Option<Handle>)>,
+	cut_off:     Option<(String, Option<Handle>)>,
 	/// Where its program works, as the system last said
 	/// ([`Daemon::follow_dir`]; `None` until read): a pane running a
 	/// command, whose shell reports no directory, follows its program
 	/// (an agent resuming a session elsewhere moves there).
-	moved_to:  Option<PathBuf>,
+	moved_to:    Option<PathBuf>,
 	/// The tmux client in front of its shell ([`Daemon::follow_tmux`]).
-	tmux:      FollowedTmux,
+	tmux:        FollowedTmux,
 	/// Whether its windows were last told its program waits for a password
 	/// ([`Reply::PasswordInput`]); `None` until they were told at all.
-	password:  Option<bool>,
+	password:    Option<bool>,
 	/// The tmux pane it mirrors ([`watch`]): no user's pane, so no
 	/// structure, state file, plugin or event names it, and only windows
 	/// at [`wire::TMUX_LEVEL`] get it.
-	shadow:    Option<watch::Shadow>,
+	shadow:      Option<watch::Shadow>,
 	/// Its tab's resource ceilings, whose sandbox its program runs in
 	/// ([`Spawn::limits`]).
-	limits:    Option<TabLimits>,
+	limits:      Option<TabLimits>,
 	/// Its outputs teed so far ([`Reply::Output`]'s `seq`).
-	seq:       u64,
+	seq:         u64,
 	/// What windows that pull their screens got of it, for one resuming
 	/// ([`Daemon::sync`]).
-	sent:      Replay,
+	sent:        Replay,
 	/// What its program asks of its user, for the clients following it
 	/// ([`Request::Attention`]).
-	attention: Attention,
+	attention:   Attention,
+	/// Whether any field serialized into [`PaneState`] changed since this pane
+	/// was last snapshotted for incremental autosave.
+	state_dirty: bool,
+	/// Whether this pane has been sent to [`Store`] at least once.
+	persisted:   bool,
 }
 
 /// What the daemon knows of a tmux client in front of a pane's shell,
@@ -928,6 +933,8 @@ struct Daemon {
 	stored:         bool,
 	/// When the state was last saved.
 	saved_at:       Option<Instant>,
+	/// When a layout or pane autosave was last sent.
+	relaid_at:      Option<Instant>,
 	/// Since when no client but the tray is attached and no program runs
 	/// (`None` while one is or does): [`Daemon::idled_out`].
 	idle_since:     Option<Instant>,
@@ -1246,7 +1253,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	if matches!(end, End::Stopped(_) | End::Idle)
 		&& let Some(saved) = daemon.state()
 	{
-		daemon.store.save(saved);
+		daemon.store.save(StateUpdate::Full(saved));
 	}
 	let signal = match end {
 		End::Stopped(signal) => signal,
@@ -1466,6 +1473,7 @@ impl Daemon {
 			relaid: false,
 			stored: false,
 			saved_at: None,
+			relaid_at: None,
 			idle_since: None,
 			joined: false,
 			stopping: false,
@@ -1893,6 +1901,7 @@ impl Daemon {
 			(cols, rows)
 		};
 		self.dirty = true;
+		p.state_dirty = true;
 		let before = (p.term.screen().cols(), p.term.screen().cell_size());
 		let resized = p.resize(cols, rows, width, height);
 		// A rewrap renumbers the scrollback: no replay spans it.
@@ -2121,6 +2130,9 @@ impl Daemon {
 			.map(|(&id, _)| id)
 			.collect();
 		for id in due {
+			if let Some(p) = self.panes.get_mut(&id) {
+				p.state_dirty = true;
+			}
 			self.dirty = true;
 			self.output(id);
 		}
@@ -2215,20 +2227,71 @@ impl Daemon {
 	}
 
 	/// Saves the state when due: a new structure at once (at most every
-	/// [`state::LAYOUT_GAP`]), changed panes every [`state::SAVE_EVERY`].
+	/// [`state::LAYOUT_GAP`], serializing zero panes), and changed panes every
+	/// [`state::SAVE_EVERY`] (serializing only panes marked `state_dirty`).
 	fn autosave(&mut self) {
-		let since = self.saved_at.map_or(Duration::MAX, |at| at.elapsed());
-		let due =
-			(self.relaid && since >= state::LAYOUT_GAP) || (self.dirty && since >= state::SAVE_EVERY);
-		if !due {
+		let now = Instant::now();
+		let pane_due = self.dirty
+			&& self
+				.saved_at
+				.is_none_or(|at| now.duration_since(at) >= state::SAVE_EVERY);
+		let layout_due = self.relaid
+			&& self
+				.relaid_at
+				.is_none_or(|at| now.duration_since(at) >= state::LAYOUT_GAP);
+		if !pane_due && !layout_due {
 			return;
 		}
-		if let Some(saved) = self.state() {
-			self.store.save(saved);
+		if self.layouts.is_empty() {
+			if std::mem::take(&mut self.stored) {
+				self.store.save(StateUpdate::Full(State {
+					next_block: self.next_block,
+					layouts:    BTreeMap::new(),
+					theme:      self.theme,
+					surfaces:   self.told.then_some(self.surfaces),
+					panes:      Vec::new(),
+				}));
+				self.saved_at = Some(now);
+				self.relaid_at = Some(now);
+				self.dirty = false;
+			}
+			// Nothing stored yet: clear `relaid` so the loop does not spin at
+			// 50 ms, but keep `dirty` and per-pane `state_dirty` so the first
+			// layout save snapshots panes spawned before it.
+			self.relaid = false;
+			return;
 		}
-		self.saved_at = Some(Instant::now());
-		self.dirty = false;
+		self.stored = true;
+		let live_ids: Vec<u64> = self
+			.panes
+			.iter()
+			.filter(|(_, p)| p.shadow.is_none())
+			.map(|(&pane, _)| pane)
+			.collect();
+		let dirty_panes: Vec<_> = self
+			.panes
+			.iter_mut()
+			.filter(|(_, p)| p.shadow.is_none() && ((pane_due && p.state_dirty) || !p.persisted))
+			.map(|(&pane, p)| {
+				p.state_dirty = false;
+				p.persisted = true;
+				Self::snapshot_pane(pane, p, state::PANE_HISTORY_CAP)
+			})
+			.collect();
+		self.store.save(StateUpdate::Delta(StateDelta {
+			next_block: self.next_block,
+			layouts: self.layouts.clone(),
+			theme: self.theme,
+			surfaces: self.told.then_some(self.surfaces),
+			live_ids,
+			dirty_panes,
+		}));
+		self.relaid_at = Some(now);
 		self.relaid = false;
+		if pane_due {
+			self.saved_at = Some(now);
+			self.dirty = false;
+		}
 	}
 
 	/// What the state file keeps now, for the caller to save: the
@@ -2252,6 +2315,49 @@ impl Daemon {
 		})
 	}
 
+	/// Serializes a single non-shadow pane `p` with at most `history_cap` bytes
+	/// of newest scrollback.
+	fn snapshot_pane(pane: u64, p: &Pane, history_cap: usize) -> PaneState {
+		let screen = p.term.screen();
+		// A chat its user did not quit is kept as though it still ran.
+		let cut_off = p.cut_off.as_ref().and_then(|(_, handle)| handle.as_ref());
+		let handle = p.handles.handle.as_ref().or(cut_off);
+		PaneState {
+			pane,
+			program: p.program.clone(),
+			args: p.args.clone(),
+			omp_session_file: match handle {
+				Some(Handle::Omp { file, .. }) => Some(file.clone()),
+				_ => None,
+			},
+			omp_restore: matches!(handle, Some(Handle::Omp { restore: true, .. })),
+			acp_session: match handle {
+				Some(Handle::Acp(session)) => Some(session.clone()),
+				_ => None,
+			},
+			command: p
+				.running
+				.as_ref()
+				.map(|(line, _)| line)
+				.or(p.cut_off.as_ref().map(|(line, _)| line))
+				.cloned(),
+			cut_off: p.cut_off.is_some(),
+			cwd: p.dir().to_string_lossy().into_owned(),
+			width: p.pixels.0,
+			height: p.pixels.1,
+			identity: p.identity.clone(),
+			cols: screen.cols(),
+			rows: screen.rows(),
+			exited: p.exited,
+			keep_open: p.keep_open,
+			prompt: p.prompt,
+			screen: Bytes::from(screen.save()),
+			history: Bytes::from(screen.save_history_within(history_cap)),
+			plugin: p.plugin.clone(),
+			limits: p.limits,
+		}
+	}
+
 	/// Everything [`Daemon::state`] keeps, each scrollback's newest
 	/// `history_cap` bytes (`usize::MAX`: whole), structure or not.
 	fn snapshot(&self, history_cap: usize) -> State {
@@ -2261,46 +2367,7 @@ impl Daemon {
 			.panes
 			.iter()
 			.filter(|(_, p)| p.shadow.is_none())
-			.map(|(&pane, p)| {
-				let screen = p.term.screen();
-				// A chat its user did not quit is kept as though it still ran.
-				let cut_off = p.cut_off.as_ref().and_then(|(_, handle)| handle.as_ref());
-				let handle = p.handle.as_ref().or(cut_off);
-				PaneState {
-					pane,
-					program: p.program.clone(),
-					args: p.args.clone(),
-					omp_session_file: match handle {
-						Some(Handle::Omp { file, .. }) => Some(file.clone()),
-						_ => None,
-					},
-					omp_restore: matches!(handle, Some(Handle::Omp { restore: true, .. })),
-					acp_session: match handle {
-						Some(Handle::Acp(session)) => Some(session.clone()),
-						_ => None,
-					},
-					command: p
-						.running
-						.as_ref()
-						.map(|(line, _)| line)
-						.or(p.cut_off.as_ref().map(|(line, _)| line))
-						.cloned(),
-					cut_off: p.cut_off.is_some(),
-					cwd: p.dir().to_string_lossy().into_owned(),
-					width: p.pixels.0,
-					height: p.pixels.1,
-					identity: p.identity.clone(),
-					cols: screen.cols(),
-					rows: screen.rows(),
-					exited: p.exited,
-					keep_open: p.keep_open,
-					prompt: p.prompt,
-					screen: Bytes::from(screen.save()),
-					history: Bytes::from(screen.save_history_within(history_cap)),
-					plugin: p.plugin.clone(),
-					limits: p.limits,
-				}
-			})
+			.map(|(&pane, p)| Self::snapshot_pane(pane, p, history_cap))
 			.collect();
 		State {
 			next_block: self.next_block,
@@ -2339,6 +2406,7 @@ impl Daemon {
 			self.told = true;
 		}
 		let (mut restored, mut lost) = (Vec::new(), Vec::new());
+		let mut seeded = Vec::with_capacity(saved.panes.len());
 		// Each pane goes back to the window key whose structure names it.
 		let owners: HashMap<u64, &str> = saved
 			.layouts
@@ -2347,14 +2415,18 @@ impl Daemon {
 			.collect();
 		for pane in saved.panes {
 			let id = pane.pane;
+			let kept = pane.clone();
 			let window = owners.get(&id).copied().unwrap_or_default().to_owned();
 			// A safe start (#113): a pane whose restore panics is left out,
 			// the others restore. AssertUnwindSafe: a panic leaves at most
 			// this pane half started, which goes below.
 			let restore = std::panic::AssertUnwindSafe(|| self.restore_pane(pane, window));
 			match crate::unwind::isolate("daemon restore", id, restore) {
-				Some(true) => restored.push(id),
-				Some(false) => {},
+				Some(true) => {
+					restored.push(id);
+					seeded.push(kept);
+				},
+				Some(false) => seeded.push(kept),
 				None => {
 					self.panes.remove(&id);
 					self.prompts.close(id);
@@ -2363,6 +2435,7 @@ impl Daemon {
 				},
 			}
 		}
+		self.store.seed(seeded);
 		// A pane left out leaves the structure too: no window keeps a leaf
 		// naming it.
 		self.layouts = saved
@@ -2530,6 +2603,7 @@ impl Daemon {
 			return;
 		}
 		self.dirty = true;
+		pane.state_dirty = true;
 		pane.wrote_at = Instant::now();
 		let (events, hooks, observed) = answer(id, pane);
 		// Nobody hears of a mirror: its program is the tmux pane's.
@@ -2716,6 +2790,9 @@ impl Daemon {
 	/// their pane list that pane `id` works in `dir` now; `followed` when
 	/// windows take it over what its shell reported.
 	fn moved(&mut self, id: u64, dir: String, followed: bool) {
+		if let Some(pane) = self.panes.get_mut(&id) {
+			pane.state_dirty = true;
+		}
 		self.dirty = true;
 		self.emit(&Event::CwdChanged { pane: id, cwd: dir.clone(), followed });
 		self.hook(id, Hook::Cwd(dir));
@@ -2778,6 +2855,7 @@ impl Daemon {
 					"pane process exited"
 				);
 				pane.exited = Some(status);
+				pane.state_dirty = true;
 				pane.open = false;
 				pane.attention.ended();
 				exits.push((id, status));
@@ -3061,6 +3139,8 @@ impl Daemon {
 			Request::Clear { pane } => {
 				if let Some(p) = self.panes.get_mut(&pane) {
 					p.term.clear();
+					p.state_dirty = true;
+					self.dirty = true;
 					self.output(pane);
 				}
 			},
@@ -3247,6 +3327,7 @@ impl Daemon {
 					return;
 				};
 				p.keep_open = on;
+				p.state_dirty = true;
 				self.dirty = true;
 				self.tell_pane(pane, &Reply::KeepOpen { pane, on });
 			},
@@ -4934,6 +5015,8 @@ impl Daemon {
 			seq: 0,
 			sent: Replay::default(),
 			attention: Attention::new(),
+			state_dirty: true,
+			persisted: false,
 		});
 		self.prompt_open(spawn.pane);
 		self.sync_panes();
@@ -8334,6 +8417,8 @@ done
 			limits: None,
 			seq: 0,
 			sent: Replay::default(),
+			state_dirty: true,
+			persisted: false,
 			attention: Attention::new(),
 		});
 	}

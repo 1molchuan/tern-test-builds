@@ -93,6 +93,7 @@ impl Daemon {
 		let style = self.prompt.style;
 		for pane in self.panes.values_mut().filter(|p| p.prompt.is_some()) {
 			pane.prompt = Some(style);
+			pane.state_dirty = true;
 		}
 		self.dirty = true;
 		self.show_prompt();

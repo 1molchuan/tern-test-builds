@@ -1071,7 +1071,7 @@ mod tests {
 		daemon.store.close();
 		std::fs::remove_file(&path).expect("saved before the handoff");
 		let saved = daemon.state().expect("a structure to keep");
-		daemon.store.save(saved);
+		daemon.store.save(super::state::StateUpdate::Full(saved));
 		daemon.store.close();
 		assert!(crate::daemon::state::read_state(&path).is_ok(), "saving goes on");
 	}

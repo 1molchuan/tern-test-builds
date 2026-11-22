@@ -45,7 +45,7 @@ use stencil_term::{Lenses, Screen, Terminal};
 use super::{Daemon, Note, Pane, attention::Attention, replay::Replay};
 use crate::{
 	daemon::{
-		state::{self, Handle},
+		state::{self, Handle, StateUpdate},
 		wire::{Handoff, HandoffChild, HandoffPane, PaneState},
 	},
 	profile,
@@ -100,7 +100,7 @@ impl Daemon {
 		// A new image that cannot read the handoff restores this instead,
 		// as after a crash.
 		if let Some(saved) = self.state() {
-			self.store.save(saved);
+			self.store.save(StateUpdate::Full(saved));
 		}
 		// The new image loads canvases from disk: what changed in the last
 		// second goes there first, or this image stays (windows already
@@ -244,8 +244,10 @@ impl Daemon {
 			})
 			.collect();
 		let mut lost = Vec::new();
+		let mut seeded = Vec::with_capacity(state.panes.len());
 		for saved in state.panes {
 			if saved.plugin.is_some() {
+				seeded.push(saved.clone());
 				let window = owners.get(&saved.pane).cloned().unwrap_or_default();
 				self.restore_block(saved, window);
 				continue;
@@ -270,6 +272,7 @@ impl Daemon {
 					continue;
 				},
 			};
+			seeded.push(saved.clone());
 			// Its program still blocks, works or rests as its screen says.
 			let attention = Attention::of(term.screen());
 			let handle = saved.acp_session.map(Handle::Acp).or_else(|| {
@@ -312,6 +315,8 @@ impl Daemon {
 				seq: 0,
 				sent: Replay::default(),
 				attention,
+				state_dirty: true,
+				persisted: true,
 			});
 			// The engine starts over; the shell's state comes with its
 			// next prompt.
@@ -327,6 +332,7 @@ impl Daemon {
 			// SAFETY: as above.
 			drop(unsafe { OwnedFd::from_raw_fd(pane.master) });
 		}
+		self.store.seed(seeded);
 		self.tell_notes();
 	}
 

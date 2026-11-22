@@ -61,9 +61,9 @@
 //! (`sandbox -k omp`) comes back with it ([`Opening`]).
 
 mod file;
-
 use std::{
 	borrow::Cow,
+	collections::BTreeMap,
 	io::{self, Write as _},
 	path::{Path, PathBuf},
 	thread::JoinHandle,
@@ -72,8 +72,9 @@ use std::{
 
 use bytes::Bytes;
 use flume::{Receiver, Sender};
+use stencil_hash::{HashMap, HashSet};
 use stencil_sys::user::Env;
-use stencil_term::{Config, Prompt, Screen};
+use stencil_term::{Config, Prompt, Screen, SurfaceEnv, Theme};
 
 use self::file::Log;
 use super::wire::{PaneState, State};
@@ -859,20 +860,142 @@ pub(super) fn release(marker: &Path) {
 	}
 }
 
+/// Incremental daemon state update applied by the state writer thread
+/// (`write_all`) onto its cached map of pane snapshots.
+#[derive(Debug)]
+pub(super) struct StateDelta {
+	/// Next block id allocator value.
+	pub(super) next_block:  u64,
+	/// Per-window layout JSON map.
+	pub(super) layouts:     BTreeMap<String, String>,
+	/// Daemon terminal theme.
+	pub(super) theme:       Theme,
+	/// Last surface environment reported by a window.
+	pub(super) surfaces:    Option<SurfaceEnv>,
+	/// Live non-shadow pane ids in deterministic order.
+	pub(super) live_ids:    Vec<u64>,
+	/// Snapshots only for panes whose state changed since the last save.
+	pub(super) dirty_panes: Vec<PaneState>,
+}
+
+/// An update handed to [`Store::save`].
+#[derive(Debug)]
+pub(super) enum StateUpdate {
+	/// A complete state snapshot (shutdown, handoff, or clearing an empty
+	/// state).
+	Full(State),
+	/// A delta updating only changed panes and pruning removed ones.
+	Delta(StateDelta),
+}
+
+/// Top-level metadata and live pane ordering for an assembled [`State`].
+struct StateMeta {
+	next_block: u64,
+	layouts:    BTreeMap<String, String>,
+	theme:      Theme,
+	surfaces:   Option<SurfaceEnv>,
+	live_ids:   Vec<u64>,
+}
+
+/// Maintains the writer thread's cached pane snapshots across incremental
+/// [`StateUpdate`]s so coalesced deltas never drop dirty pane updates.
+#[derive(Default)]
+struct Assembler {
+	panes: HashMap<u64, PaneState>,
+}
+
+impl Assembler {
+	/// Creates an assembler pre-populated with `seed` pane snapshots.
+	fn with_seed(seed: Vec<PaneState>) -> Self {
+		let mut panes = HashMap::default();
+		for pane in seed {
+			panes.insert(pane.pane, pane);
+		}
+		Self { panes }
+	}
+
+	/// Applies `update` in arrival order and returns the latest metadata.
+	fn apply(&mut self, update: StateUpdate) -> StateMeta {
+		match update {
+			StateUpdate::Full(state) => {
+				self.panes.clear();
+				let mut live_ids = Vec::with_capacity(state.panes.len());
+				for pane in state.panes {
+					live_ids.push(pane.pane);
+					self.panes.insert(pane.pane, pane);
+				}
+				StateMeta {
+					next_block: state.next_block,
+					layouts: state.layouts,
+					theme: state.theme,
+					surfaces: state.surfaces,
+					live_ids,
+				}
+			},
+			StateUpdate::Delta(delta) => {
+				for pane in delta.dirty_panes {
+					self.panes.insert(pane.pane, pane);
+				}
+				if delta.live_ids.is_empty() {
+					self.panes.clear();
+				} else {
+					let live: HashSet<u64> = delta.live_ids.iter().copied().collect();
+					self.panes.retain(|id, _| live.contains(id));
+				}
+				StateMeta {
+					next_block: delta.next_block,
+					layouts:    delta.layouts,
+					theme:      delta.theme,
+					surfaces:   delta.surfaces,
+					live_ids:   delta.live_ids,
+				}
+			},
+		}
+	}
+
+	/// Builds the full [`State`] in `meta.live_ids` order.
+	fn assemble(&self, meta: StateMeta) -> State {
+		let panes = meta
+			.live_ids
+			.iter()
+			.filter_map(|id| self.panes.get(id).cloned())
+			.collect();
+		State {
+			next_block: meta.next_block,
+			layouts: meta.layouts,
+			theme: meta.theme,
+			surfaces: meta.surfaces,
+			panes,
+		}
+	}
+}
+
 /// The state file and the thread writing it.
 pub(super) struct Store {
 	/// The file (`None`: nowhere to keep it).
 	path:   Option<PathBuf>,
-	/// States for the thread (started with the first save); the newest wins.
-	tx:     Option<Sender<State>>,
+	/// Updates for the thread (started with the first save); deltas coalesce in
+	/// order.
+	tx:     Option<Sender<StateUpdate>>,
 	/// The thread.
 	thread: Option<JoinHandle<()>>,
+	/// Initial pane snapshots loaded on restore or handoff, moved into the
+	/// writer thread when it starts so an early layout-only delta keeps them.
+	seed:   Vec<PaneState>,
 }
 
 impl Store {
 	/// A store keeping its state in `path`.
 	pub(super) const fn new(path: Option<PathBuf>) -> Self {
-		Self { path, tx: None, thread: None }
+		Self { path, tx: None, thread: None, seed: Vec::new() }
+	}
+
+	/// Seeds the writer thread's pane cache with restored or handed-over panes
+	/// before the first save so a layout-only delta never drops untouched panes.
+	pub(super) fn seed(&mut self, panes: Vec<PaneState>) {
+		if self.tx.is_none() {
+			self.seed = panes;
+		}
 	}
 
 	/// Where this daemon says its user stopped its sessions
@@ -929,19 +1052,20 @@ impl Store {
 		}
 	}
 
-	/// Hands `state` to the writing thread.
-	pub(super) fn save(&mut self, state: State) {
+	/// Hands `update` to the writing thread.
+	pub(super) fn save(&mut self, update: StateUpdate) {
 		let Some(path) = &self.path else {
 			return;
 		};
 		if self.tx.is_none() {
 			let (tx, rx) = flume::unbounded();
 			let path = path.clone();
+			let seed = std::mem::take(&mut self.seed);
 			let thread = match stencil_thread::Builder::new(
 				"tern-daemon-state",
 				stencil_thread::Qos::Background,
 			)
-			.spawn(move || write_all(&path, &rx))
+			.spawn(move || write_all(&path, &rx, seed))
 			{
 				Ok(thread) => thread,
 				Err(error) => {
@@ -953,7 +1077,7 @@ impl Store {
 			self.thread = Some(thread);
 		}
 		if let Some(tx) = &self.tx
-			&& tx.send(state).is_err()
+			&& tx.send(update).is_err()
 		{
 			tracing::error!("daemon state writer stopped");
 		}
@@ -981,14 +1105,18 @@ pub fn read_state(path: &Path) -> io::Result<State> {
 	file::decode(&bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-/// The writing thread: caps and saves each state that arrives, skipping
-/// to the newest when several queued up.
-fn write_all(path: &Path, rx: &Receiver<State>) {
+/// The writing thread: merges incoming updates in order (coalescing any queued
+/// updates without dropping dirty pane snapshots), then caps and saves the
+/// assembled state off the daemon event loop.
+fn write_all(path: &Path, rx: &Receiver<StateUpdate>, seed: Vec<PaneState>) {
 	let mut log = Log::new(path);
-	while let Ok(mut state) = rx.recv() {
+	let mut assembler = Assembler::with_seed(seed);
+	while let Ok(update) = rx.recv() {
+		let mut meta = assembler.apply(update);
 		while let Ok(newer) = rx.try_recv() {
-			state = newer;
+			meta = assembler.apply(newer);
 		}
+		let mut state = assembler.assemble(meta);
 		let _span = tracing::debug_span!("daemon_state_save", count = state.panes.len()).entered();
 		fit(&mut state, PANE_HISTORY_CAP, STATE_CAP);
 		match log.save(&state) {
@@ -1896,5 +2024,138 @@ mod tests {
 		// A cap not one line fits in empties the scrollback.
 		fit(&mut state, 1, usize::MAX);
 		assert!(state.panes.iter().all(|p| p.history.is_empty()));
+	}
+	#[test]
+	fn delta_coalescing_preserves_all_dirty_panes_and_prunes_removed_panes() {
+		let layout = |s: &str| BTreeMap::from([(String::new(), s.to_owned())]);
+		let mut p1 = pane(1, 5);
+		p1.cwd = String::from("/one");
+		let mut p2 = pane(2, 5);
+		p2.cwd = String::from("/two");
+		let mut assembler = Assembler::with_seed(vec![p1.clone(), p2.clone()]);
+
+		// Layout-only delta keeps both prior panes untouched.
+		let meta = assembler.apply(StateUpdate::Delta(StateDelta {
+			next_block:  10,
+			layouts:     layout(r#"{"v":1}"#),
+			theme:       Theme::default(),
+			surfaces:    None,
+			live_ids:    vec![1, 2],
+			dirty_panes: Vec::new(),
+		}));
+		let state = assembler.assemble(meta);
+		assert_eq!(state.layouts, layout(r#"{"v":1}"#));
+		assert_eq!(state.panes.len(), 2);
+		assert_eq!(state.panes[0].cwd, "/one");
+		assert_eq!(state.panes[1].cwd, "/two");
+
+		// Multi-delta coalescing: delta 1 updates pane 1, delta 2 updates pane 2.
+		// Applying both in order before assembling preserves both updates.
+		let mut p1_next = p1;
+		p1_next.cwd = String::from("/one-updated");
+		let mut p2_next = p2;
+		p2_next.cwd = String::from("/two-updated");
+		let _ = assembler.apply(StateUpdate::Delta(StateDelta {
+			next_block:  11,
+			layouts:     layout(r#"{"v":2}"#),
+			theme:       Theme::default(),
+			surfaces:    None,
+			live_ids:    vec![1, 2],
+			dirty_panes: vec![p1_next],
+		}));
+		let meta = assembler.apply(StateUpdate::Delta(StateDelta {
+			next_block:  12,
+			layouts:     layout(r#"{"v":3}"#),
+			theme:       Theme::default(),
+			surfaces:    None,
+			live_ids:    vec![1, 2],
+			dirty_panes: vec![p2_next],
+		}));
+		let coalesced = assembler.assemble(meta);
+		assert_eq!(coalesced.next_block, 12);
+		assert_eq!(coalesced.layouts, layout(r#"{"v":3}"#));
+		assert_eq!(coalesced.panes.len(), 2);
+		assert_eq!(coalesced.panes[0].cwd, "/one-updated");
+		assert_eq!(coalesced.panes[1].cwd, "/two-updated");
+
+		// Removing pane 1 from `live_ids` prunes it while keeping pane 2.
+		let meta = assembler.apply(StateUpdate::Delta(StateDelta {
+			next_block:  13,
+			layouts:     layout(r#"{"v":4}"#),
+			theme:       Theme::default(),
+			surfaces:    None,
+			live_ids:    vec![2],
+			dirty_panes: Vec::new(),
+		}));
+		let pruned = assembler.assemble(meta);
+		assert_eq!(pruned.panes.len(), 1);
+		assert_eq!(pruned.panes[0].pane, 2);
+		assert_eq!(pruned.panes[0].cwd, "/two-updated");
+
+		// A full update replaces the pane map completely (e.g. closing all
+		// windows).
+		let meta = assembler.apply(StateUpdate::Full(State {
+			next_block: 14,
+			layouts:    BTreeMap::new(),
+			theme:      Theme::default(),
+			surfaces:   None,
+			panes:      Vec::new(),
+		}));
+		let cleared = assembler.assemble(meta);
+		assert!(cleared.layouts.is_empty());
+		assert!(cleared.panes.is_empty());
+	}
+
+	#[test]
+	fn store_merges_seeded_and_coalesced_deltas_on_disk() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let path = dir.path().join("daemon.state");
+		let mut p1 = pane(1, 5);
+		p1.cwd = String::from("/seeded-1");
+		let mut p2 = pane(2, 5);
+		p2.cwd = String::from("/seeded-2");
+
+		let mut store = Store::new(Some(path.clone()));
+		store.seed(vec![p1.clone(), p2]);
+		// First save is layout-only: seeded panes must stay on disk.
+		store.save(StateUpdate::Delta(StateDelta {
+			next_block:  5,
+			layouts:     BTreeMap::from([(String::new(), String::from(r#"{"step":1}"#))]),
+			theme:       Theme::default(),
+			surfaces:    None,
+			live_ids:    vec![1, 2],
+			dirty_panes: Vec::new(),
+		}));
+		// Back-to-back dirty deltas for distinct panes.
+		p1.cwd = String::from("/updated-1");
+		let mut p3 = pane(3, 5);
+		p3.cwd = String::from("/added-3");
+		store.save(StateUpdate::Delta(StateDelta {
+			next_block:  6,
+			layouts:     BTreeMap::from([(String::new(), String::from(r#"{"step":2}"#))]),
+			theme:       Theme::default(),
+			surfaces:    None,
+			live_ids:    vec![1, 2],
+			dirty_panes: vec![p1],
+		}));
+		store.save(StateUpdate::Delta(StateDelta {
+			next_block:  7,
+			layouts:     BTreeMap::from([(String::new(), String::from(r#"{"step":3}"#))]),
+			theme:       Theme::default(),
+			surfaces:    None,
+			live_ids:    vec![1, 3],
+			dirty_panes: vec![p3],
+		}));
+		store.close();
+
+		let loaded = read_state(&path).expect("saved state reads back");
+		assert_eq!(loaded.next_block, 7);
+		assert_eq!(loaded.layouts.get("").map(String::as_str), Some(r#"{"step":3}"#));
+		let ids_and_cwds: Vec<(u64, &str)> = loaded
+			.panes
+			.iter()
+			.map(|p| (p.pane, p.cwd.as_str()))
+			.collect();
+		assert_eq!(ids_and_cwds, [(1, "/updated-1"), (3, "/added-3")]);
 	}
 }
