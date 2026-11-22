@@ -83,6 +83,8 @@ pub(super) struct CompiledCompound {
 	classes: SmallVec<[Atom; 2]>,
 	/// Attribute selectors with interned names.
 	attrs:   SmallVec<[(Atom, AttrSelector); 1]>,
+	/// Precomputed state flags required on the element itself.
+	state:   ElementState,
 	/// Pseudo-classes.
 	pseudo:  SmallVec<[CompiledPseudo; 1]>,
 }
@@ -491,13 +493,19 @@ impl PrefixIndex {
 
 	/// Calls `consider` with every list element `n` may match an entry of.
 	fn each(&self, nodes: &Nodes, n: &Node, mut consider: impl FnMut(&[SiblingPrefix])) {
-		consider(&self.rest);
-		if let Some(list) = n.tag().and_then(|tag| self.by_tag.get(&tag)) {
+		if !self.rest.is_empty() {
+			consider(&self.rest);
+		}
+		if !self.by_tag.is_empty()
+			&& let Some(list) = n.tag().and_then(|tag| self.by_tag.get(&tag))
+		{
 			consider(list);
 		}
-		for class in &n.classes {
-			if let Some(list) = self.by_class.get(class) {
-				consider(list);
+		if !self.by_class.is_empty() {
+			for class in &n.classes {
+				if let Some(list) = self.by_class.get(class) {
+					consider(list);
+				}
 			}
 		}
 		if !self.by_parent.is_empty()
@@ -573,6 +581,11 @@ impl RelaxedSet {
 		if !list.contains(&relaxed) {
 			list.push(relaxed);
 		}
+	}
+
+	/// Whether no compounds are stored.
+	fn is_empty(&self) -> bool {
+		self.rest.is_empty() && self.by_class.is_empty()
 	}
 
 	/// Whether an element with `tag`, `classes` and the attributes `has`
@@ -700,6 +713,10 @@ impl HasAnchor {
 struct HasAnchors {
 	/// By the first class of their filter.
 	by_class:   HashMap<Atom, Vec<HasAnchor>>,
+	/// By tag, when the filter names no class.
+	by_tag:     HashMap<Tag, Vec<HasAnchor>>,
+	/// By attribute name, when the filter names neither class nor tag.
+	by_attr:    HashMap<Atom, Vec<HasAnchor>>,
 	/// Those whose filter names no class.
 	rest:       Vec<HasAnchor>,
 	/// Whether there is one.
@@ -726,9 +743,14 @@ impl HasAnchors {
 		let (depth, span, positional, far) =
 			(anchor.depth, anchor.span, anchor.positional, anchor.far);
 		let group = anchor.group;
-		let list = match anchor.filter.classes.first() {
-			Some(&class) => self.by_class.entry(class).or_default(),
-			None => &mut self.rest,
+		let list = if let Some(&class) = anchor.filter.classes.first() {
+			self.by_class.entry(class).or_default()
+		} else if let Some(tag) = anchor.filter.tag {
+			self.by_tag.entry(tag).or_default()
+		} else if let Some(&attr) = anchor.filter.attrs.first() {
+			self.by_attr.entry(attr).or_default()
+		} else {
+			&mut self.rest
 		};
 		if list.contains(&anchor) {
 			return;
@@ -755,20 +777,39 @@ impl HasAnchors {
 		self.any && (self.open || level <= self.depth)
 	}
 
-	/// Calls `f` with every one whose filter element `n` meets.
-	fn each(&self, n: &Node, mut f: impl FnMut(&HasAnchor)) {
+	/// Calls `visit` with every anchor filed under a feature of element `n`
+	/// and a test of whether `n` meets that anchor's filter: the visitor runs
+	/// its cheap checks first and asks for the filter only when they pass.
+	fn each_matching(&self, n: &Node, mut visit: impl FnMut(&HasAnchor, &dyn Fn(&HasAnchor) -> bool)) {
 		let has = |name: Atom| n.attr(name).and_then(AttrValue::text).is_some();
+		let meets = |anchor: &HasAnchor| anchor.filter.matches(n.tag(), n.classes.as_slice(), &has);
 		let mut test = |list: &[HasAnchor]| {
 			for anchor in list {
-				if anchor.filter.matches(n.tag(), n.classes.as_slice(), &has) {
-					f(anchor);
-				}
+				visit(anchor, &meets);
 			}
 		};
-		test(&self.rest);
-		for class in &n.classes {
-			if let Some(list) = self.by_class.get(class) {
-				test(list);
+		if !self.rest.is_empty() {
+			test(&self.rest);
+		}
+		if !self.by_tag.is_empty()
+			&& let Some(list) = n.tag().and_then(|tag| self.by_tag.get(&tag))
+		{
+			test(list);
+		}
+		if !self.by_class.is_empty() {
+			for class in &n.classes {
+				if let Some(list) = self.by_class.get(class) {
+					test(list);
+				}
+			}
+		}
+		if !self.by_attr.is_empty() {
+			for (name, value) in &n.attrs {
+				if value.text().is_some()
+					&& let Some(list) = self.by_attr.get(name)
+				{
+					test(list);
+				}
 			}
 		}
 	}
@@ -899,10 +940,18 @@ impl HasArgs {
 	}
 }
 
+/// Reach bitmask for [`AncestorDeps::has_anchors`] deduplication per node.
+const fn reach_bit(reach: HasReach) -> u8 {
+	match reach {
+		HasReach::Anchor => 1,
+		HasReach::Siblings => 2,
+	}
+}
 /// What selectors test, for invalidation: descendant invalidation sets for
 /// features tested on ancestors, the features tested anywhere, and what
 /// tests an element's place among its siblings.
 #[derive(Debug, Default)]
+
 pub(super) struct AncestorDeps {
 	/// Descendant invalidation entries by class.
 	descendant_classes:  HashMap<Atom, Vec<DescendantEntry>>,
@@ -975,6 +1024,11 @@ pub(super) struct AncestorDeps {
 
 impl AncestorDeps {
 	/// Whether some selector tests `class`.
+	/// Whether any selector uses a `+` combinator.
+	pub(super) const fn has_adjacent(&self) -> bool {
+		self.adjacent_subject || self.adjacent_below
+	}
+
 	pub(super) fn tests_class(&self, class: Atom) -> bool {
 		self.classes.contains(&class)
 	}
@@ -1232,76 +1286,134 @@ impl AncestorDeps {
 		// lets match, so their anchors may be anywhere below its parent (and
 		// above it: every `:has()` with one has no depth).
 		let n = &nodes[node];
-		let has = |name: Atom| n.attr(name).and_then(AttrValue::text).is_some();
-		if self
-			.has_contexts
-			.any_matches(n.tag(), n.classes.as_slice(), &has)
-			&& !out.contains(&(node, HasReach::Siblings))
-		{
-			out.push((node, HasReach::Siblings));
+		if !self.has_contexts.is_empty() {
+			let has = |name: Atom| n.attr(name).and_then(AttrValue::text).is_some();
+			if self
+				.has_contexts
+				.any_matches(n.tag(), n.classes.as_slice(), &has)
+			{
+				out.push((node, HasReach::Siblings));
+			}
+		}
+		let mut below = if !change.subtree || n.children.is_empty() {
+			Some(0)
+		} else {
+			None
+		};
+		let inside_may = self.has_inside.any
+			&& (self.has_inside.ungrouped
+				|| ((change.groups | below.unwrap_or(u32::MAX)) & self.has_inside.groups) != 0);
+		let beside_may = self.has_beside.any
+			&& (change.subtree
+				|| self.has_beside.ungrouped
+				|| (change.groups & self.has_beside.groups) != 0);
+		if !(inside_may || beside_may) {
+			return;
 		}
 		let element = |c: &&NodeId| is_element_sibling(&nodes[**c]);
-		let mut below = None;
 		let mut level = 0;
 		let mut at = Some(node);
-		while let Some(x) = at
-			&& (self.has_inside.reaches(level) || self.has_beside.reaches(level))
-		{
-			if level > 0 {
-				self.has_inside.each(&nodes[x], |anchor| {
-					if anchor.reaches(level)
-						&& !out.contains(&(x, anchor.reach))
-						&& self.heeds(doc, node, anchor, change, false, &mut below)
-					{
-						out.push((x, anchor.reach));
+		while let Some(x) = at {
+			let inside_here = level > 0
+				&& inside_may
+				&& self.has_inside.reaches(level)
+				&& (self.has_inside.ungrouped
+					|| ((change.groups | below.unwrap_or(u32::MAX)) & self.has_inside.groups) != 0);
+			let beside_here = beside_may
+				&& self.has_beside.reaches(level)
+				&& (level == 0
+					|| self.has_beside.ungrouped
+					|| ((change.groups | below.unwrap_or(u32::MAX)) & self.has_beside.groups) != 0);
+			if !inside_here && !beside_here {
+				if !self.has_inside.reaches(level) && !self.has_beside.reaches(level) {
+					break;
+				}
+				if level > 0 && below.is_some() {
+					break;
+				}
+			}
+			if inside_here {
+				let mut seen = 0u8;
+				self.has_inside.each_matching(&nodes[x], |anchor, meets| {
+					if !(seen != 3
+							&& (seen & reach_bit(anchor.reach)) == 0
+							&& anchor.reaches(level)
+							&& (anchor.group == 0
+								|| ((change.groups | below.unwrap_or(u32::MAX)) & anchor.group) != 0)) || !meets(anchor) {
+						return;
 					}
+						if self.heeds(doc, node, anchor, change, false, &mut below) {
+							seen |= reach_bit(anchor.reach);
+							out.push((x, anchor.reach));
+						}
 				});
 			}
 			let parent = nodes[x].parent;
-			// Without an argument that heeds the change, no sibling is looked at.
-			let beside = self.has_beside.reaches(level)
-				&& (change.subtree
-					|| self.has_beside.ungrouped
-					|| (change.groups & self.has_beside.groups) != 0);
-			let siblings: &[NodeId] = match parent {
-				Some(parent) if beside => nodes[parent].children.as_slice(),
-				_ => &[],
-			};
-			let index = change
-				.index
-				.filter(|&i| level == 0 && siblings.get(i) == Some(&x))
-				.or_else(|| siblings.iter().rposition(|&c| c == x));
-			if let Some(i) = index {
-				// The siblings `x` is within `span` `+` steps of; with a `~`
-				// step, or positions tested (`x` coming or going shifts those
-				// after it), every one.
-				let near = if self.has_beside.positional || self.has_beside.far {
-					usize::MAX
-				} else {
-					self.has_beside.span
-				};
-				let earlier = siblings[..i].iter().rev().filter(element).take(near);
-				for (steps, &sibling) in earlier.enumerate() {
-					self.has_beside.each(&nodes[sibling], |anchor| {
-						if anchor.reaches(level)
-							&& (anchor.positional || anchor.far || steps < anchor.span)
-							&& !out.contains(&(sibling, anchor.reach))
-							&& self.heeds(doc, node, anchor, change, level == 0, &mut below)
-						{
-							out.push((sibling, anchor.reach));
+			let mut run_beside = beside_here && parent.is_some_and(|p| nodes[p].children.len() > 1);
+			if run_beside
+				&& level > 0
+				&& change.subtree
+				&& below.is_none()
+				&& !self.has_beside.ungrouped
+				&& (change.groups & self.has_beside.groups) == 0
+			{
+				let b = *below.get_or_insert_with(|| self.has_args.below(doc, node));
+				run_beside = (b & self.has_beside.groups) != 0;
+			}
+			if run_beside && let Some(parent) = parent {
+				let siblings = nodes[parent].children.as_slice();
+				let index = change
+					.index
+					.filter(|&i| level == 0 && siblings.get(i) == Some(&x))
+					.or_else(|| {
+						if !(level == 0 && self.has_beside.positional) && siblings.first() == Some(&x) {
+							None
+						} else {
+							siblings.iter().rposition(|&c| c == x)
 						}
 					});
-				}
-				if self.has_beside.positional {
-					for &sibling in siblings[i + 1..].iter().filter(element) {
-						self.has_beside.each(&nodes[sibling], |anchor| {
-							if anchor.reaches(level)
-								&& anchor.positional
-								&& !out.contains(&(sibling, anchor.reach))
-							{
-								out.push((sibling, anchor.reach));
+				if let Some(i) = index {
+					// The siblings `x` is within `span` `+` steps of; with a `~`
+					// step, or positions tested (`x` coming or going shifts those
+					// after it), every one.
+					let near = if self.has_beside.positional || self.has_beside.far {
+						usize::MAX
+					} else {
+						self.has_beside.span
+					};
+					let earlier = siblings[..i].iter().rev().filter(element).take(near);
+					for (steps, &sibling) in earlier.enumerate() {
+						let mut seen = 0u8;
+						self.has_beside.each_matching(&nodes[sibling], |anchor, meets| {
+							if !(seen != 3
+									&& (seen & reach_bit(anchor.reach)) == 0
+									&& anchor.reaches(level)
+									&& (anchor.positional || anchor.far || steps < anchor.span)
+									&& ((level == 0 && change.subtree)
+										|| anchor.group == 0
+										|| ((change.groups | below.unwrap_or(u32::MAX)) & anchor.group) != 0)) || !meets(anchor) {
+								return;
 							}
+								if self.heeds(doc, node, anchor, change, level == 0, &mut below) {
+									seen |= reach_bit(anchor.reach);
+									out.push((sibling, anchor.reach));
+								}
 						});
+					}
+					if level == 0 && self.has_beside.positional {
+						for &sibling in siblings[i + 1..].iter().filter(element) {
+							let mut seen = 0u8;
+							self.has_beside.each_matching(&nodes[sibling], |anchor, meets| {
+								if !(seen != 3
+										&& (seen & reach_bit(anchor.reach)) == 0
+										&& anchor.reaches(level)
+										&& anchor.positional) || !meets(anchor) {
+									return;
+								}
+									seen |= reach_bit(anchor.reach);
+									out.push((sibling, anchor.reach));
+							});
+						}
 					}
 				}
 			}
@@ -1383,6 +1495,9 @@ impl AncestorDeps {
 		}
 		let cx = MatchCx { doc };
 		self.prefixes.each(&doc.nodes, &doc.nodes[node], |list| {
+			if own && below {
+				return;
+			}
 			for entry in list {
 				let seen = if entry.ancestor { below } else { own };
 				let concerned = placement.concerns(entry.tests) || (adjacent && entry.adjacent);
@@ -1393,6 +1508,9 @@ impl AncestorDeps {
 					below = true;
 				} else {
 					own = true;
+				}
+				if own && below {
+					break;
 				}
 			}
 		});
@@ -1563,6 +1681,17 @@ impl CompiledCompound {
 			Some(name) => Tag::from_name(name).map_or((None, true), |t| (Some(t), false)),
 			None => (None, false),
 		};
+		let pseudo: SmallVec<[CompiledPseudo; 1]> = compound
+			.pseudo
+			.iter()
+			.filter_map(CompiledPseudo::new)
+			.collect();
+		let mut state = ElementState::default();
+		for p in &pseudo {
+			if let CompiledPseudo::State(s) = p {
+				state.set(*s, true);
+			}
+		}
 		Self {
 			tag,
 			never,
@@ -1575,11 +1704,8 @@ impl CompiledCompound {
 				.chain(compound.pseudo.iter().filter_map(presence_attr))
 				.map(|a| (Atom::new(&a.name), a))
 				.collect(),
-			pseudo: compound
-				.pseudo
-				.iter()
-				.filter_map(CompiledPseudo::new)
-				.collect(),
+			state,
+			pseudo,
 		}
 	}
 
@@ -1605,7 +1731,7 @@ impl CompiledCompound {
 				_ => None,
 			})
 			.collect();
-		Self { pseudo, ..self }
+		Self { state: ElementState::default(), pseudo, ..self }
 	}
 
 	/// Whether one of this compound's `:is()` / `:not()` alternatives (nested
@@ -2327,13 +2453,21 @@ impl MatchCx<'_> {
 		if compound.never || compound.tag.is_some_and(|t| t != tag) {
 			return false;
 		}
+		if !node.element_state.contains(compound.state) {
+			return false;
+		}
+		if node.classes.len() < compound.classes.len()
+			|| !compound.classes.iter().all(|&c| node.has_class(c))
+		{
+			return false;
+		}
 		if let Some(want) = &compound.id {
 			let actual = node.attr(Atom::ID).and_then(AttrValue::text);
 			if actual.as_deref() != Some(&**want) {
 				return false;
 			}
 		}
-		if !compound.classes.iter().all(|&c| node.has_class(c)) {
+		if !compound.attrs.is_empty() && node.attrs.is_empty() {
 			return false;
 		}
 		if !compound
@@ -2344,7 +2478,7 @@ impl MatchCx<'_> {
 			return false;
 		}
 		compound.pseudo.iter().all(|pseudo| match pseudo {
-			CompiledPseudo::State(state) => node.element_state.contains(*state),
+			CompiledPseudo::State(_) => true,
 			CompiledPseudo::FirstChild => is_first_child(self.doc, id),
 			CompiledPseudo::LastChild => is_last_child(self.doc, id),
 			CompiledPseudo::OnlyChild => is_first_child(self.doc, id) && is_last_child(self.doc, id),

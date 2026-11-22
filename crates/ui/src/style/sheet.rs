@@ -538,33 +538,40 @@ impl Buckets {
 	fn each(&self, doc: &Document, node: NodeId, mut consider: impl FnMut(&[Entry])) {
 		let n = &doc.nodes[node];
 		if !self.ids.is_empty()
+			&& !n.attrs.is_empty()
 			&& let Some(id) = n.attr(Atom::ID).and_then(AttrValue::text)
 			&& let Some(entries) = self.ids.get(&*id)
 		{
 			consider(entries);
 		}
-		for class in &n.classes {
-			if let Some(entries) = self.classes.get(class) {
-				consider(entries);
+		if !self.classes.is_empty() {
+			for class in &n.classes {
+				if let Some(entries) = self.classes.get(class) {
+					consider(entries);
+				}
 			}
 		}
-		if let Some(entries) = n.tag().and_then(|tag| self.tags.get(&tag)) {
+		if !self.tags.is_empty()
+			&& let Some(entries) = n.tag().and_then(|tag| self.tags.get(&tag))
+		{
 			consider(entries);
 		}
-		for (name, value) in &n.attrs {
-			if let Some(values) = self.values.get(name)
-				&& let Some(text) = value.text()
-				&& let Some(entries) = values.get(&*text)
-			{
-				consider(entries);
-			}
-			if *value != AttrValue::Bool(false)
-				&& let Some(entries) = self.attrs.get(name)
-			{
-				consider(entries);
+		if !(self.values.is_empty() && self.attrs.is_empty()) {
+			for (name, value) in &n.attrs {
+				if let Some(values) = self.values.get(name)
+					&& let Some(text) = value.text()
+					&& let Some(entries) = values.get(&*text)
+				{
+					consider(entries);
+				}
+				if *value != AttrValue::Bool(false)
+					&& let Some(entries) = self.attrs.get(name)
+				{
+					consider(entries);
+				}
 			}
 		}
-		if node == doc.root() {
+		if !self.root.is_empty() && node == doc.root() {
 			consider(&self.root);
 		}
 	}
