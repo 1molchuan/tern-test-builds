@@ -556,36 +556,119 @@ impl Transport for Silent {
 	}
 }
 
-/// Bytes of requests a [`Socket`] holds behind the one being written before
-/// its senders wait for room. A daemon that reads keeps the queue near empty,
-/// and the frame being written does not count (a paste of any size goes at
-/// once); this much builds up only while the daemon reads nothing, far more
-/// than typing into a stuck daemon queues, and it paces bulk senders.
+/// Maximum bytes of requests held queued behind the frame currently being
+/// written before the transport drops/closes the stalled connection instead of
+/// blocking the sending thread (UI thread). A single frame sent into an empty
+/// queue always fits (so a paste of any size goes at once).
 #[cfg(not(target_arch = "wasm32"))]
-const SEND_BUDGET: usize = 64 << 20;
+pub(in crate::daemon) const SEND_BUDGET: usize = 64 << 20;
+
+/// Result of attempting a non-blocking budgeted enqueue on [`BoundedQueue`].
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::daemon) enum PushOutcome {
+	/// The frame was accepted and enqueued within the byte budget.
+	Queued,
+	/// Enqueueing this frame would exceed the budget while frames are already
+	/// waiting; the queue has transitioned to closed so the transport can tear
+	/// down or reset the connection without blocking the caller.
+	Overflow {
+		/// Bytes already waiting before this frame.
+		waiting: usize,
+	},
+	/// The queue was already closed or its receiver ended.
+	Closed,
+}
+
+/// Non-blocking byte-budgeted queue accounting shared by local ([`Socket`])
+/// and remote (`super::remote::client::Remote`) transports.
+#[cfg(not(target_arch = "wasm32"))]
+pub(in crate::daemon) struct BoundedQueue {
+	/// Bytes sent and not yet taken by the writer; `None` once closed.
+	bytes:  Mutex<Option<usize>>,
+	/// Maximum waiting bytes allowed when frames are already queued.
+	budget: usize,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl BoundedQueue {
+	/// Creates an open queue enforcing `budget` queued bytes.
+	pub(in crate::daemon) const fn new(budget: usize) -> Self {
+		Self { bytes: Mutex::new(Some(0)), budget }
+	}
+
+	/// The configured byte budget.
+	pub(in crate::daemon) const fn budget(&self) -> usize {
+		self.budget
+	}
+
+	/// Attempts to reserve `len` bytes and invoke `send` under the queue lock so
+	/// frames stay ordered with byte accounting. Never blocks waiting for room:
+	/// if `waiting > 0 && waiting + len > budget`, closes the queue (`None`) and
+	/// returns [`PushOutcome::Overflow`].
+	pub(in crate::daemon) fn push(&self, len: usize, send: impl FnOnce() -> bool) -> PushOutcome {
+		let mut bytes = self.bytes.lock();
+		let Some(waiting) = *bytes else {
+			return PushOutcome::Closed;
+		};
+		if waiting == 0 || waiting.saturating_add(len) <= self.budget {
+			if send() {
+				*bytes = Some(waiting.saturating_add(len));
+				PushOutcome::Queued
+			} else {
+				*bytes = None;
+				PushOutcome::Closed
+			}
+		} else {
+			*bytes = None;
+			PushOutcome::Overflow { waiting }
+		}
+	}
+
+	/// The writer took a frame of `len` bytes from the queue.
+	pub(in crate::daemon) fn took(&self, len: usize) {
+		if let Some(waiting) = self.bytes.lock().as_mut() {
+			*waiting = waiting.saturating_sub(len);
+		}
+	}
+
+	/// Marks the queue closed; subsequent pushes drop immediately.
+	pub(in crate::daemon) fn close(&self) {
+		*self.bytes.lock() = None;
+	}
+
+	/// Whether the queue has been closed (ended or overflowed).
+	pub(in crate::daemon) fn is_closed(&self) -> bool {
+		self.bytes.lock().is_none()
+	}
+
+	/// Reopens a closed queue after draining stale frames (remote reconnect).
+	pub(in crate::daemon) fn reopen(&self) {
+		*self.bytes.lock() = Some(0);
+	}
+
+	/// Current waiting bytes, or `None` when closed.
+	#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))))]
+	pub(in crate::daemon) fn waiting(&self) -> Option<usize> {
+		*self.bytes.lock()
+	}
+}
 
 /// The local daemon's socket (a named pipe on Windows), written by a thread of
-/// its own in the order requests were sent ([`Socket::open`]), so the threads
-/// sending them (the window's UI thread: every key, paste and resize) never
-/// wait on a daemon slow to read, unless its budget's worth already waits.
+/// its own in the order requests were sent ([`Socket::open`]), so sending
+/// threads (the window's UI thread: every key, paste and resize) never block
+/// on a stalled daemon. Exceeding [`SEND_BUDGET`] while frames wait closes the
+/// connection immediately so normal link-lost / reconnect handling takes over.
 #[cfg(not(target_arch = "wasm32"))]
 struct Socket {
 	/// Frames for the writer thread, oldest first; `None` ends the connection
 	/// once the frames before it went out.
 	frames: Sender<Option<Bytes>>,
-	/// What waits in `frames`.
-	queued: Arc<Queued>,
-}
-
-/// The bytes waiting for a [`Socket`]'s writer thread.
-#[cfg(not(target_arch = "wasm32"))]
-struct Queued {
-	/// Bytes sent and not yet taken by the writer; `None` once it ended.
-	bytes:  Mutex<Option<usize>>,
-	/// Signaled as the writer takes a frame, and as it ends.
-	room:   parking_lot::Condvar,
-	/// The most bytes waiting before senders wait too ([`SEND_BUDGET`]).
-	budget: usize,
+	/// Non-blocking byte budget for `frames`.
+	queued: Arc<BoundedQueue>,
+	/// Handle cloned from the stream to shut it down immediately on overflow,
+	/// waking both a writer blocked in `write_frame` and the reader thread.
+	abort:  Stream,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -595,11 +678,11 @@ impl Socket {
 	/// bytes ([`SEND_BUDGET`]) behind the frame it writes.
 	///
 	/// # Errors
-	/// When the thread cannot start.
+	/// When the stream cannot be cloned or the writer thread cannot start.
 	fn open(mut stream: Stream, budget: usize) -> io::Result<Self> {
+		let abort = stream.try_clone()?;
 		let (frames, queue) = flume::unbounded::<Option<Bytes>>();
-		let queued =
-			Arc::new(Queued { bytes: Mutex::new(Some(0)), room: parking_lot::Condvar::new(), budget });
+		let queued = Arc::new(BoundedQueue::new(budget));
 		let writer = Arc::clone(&queued);
 		stencil_thread::Builder::new("tern-daemon-writer", stencil_thread::Qos::User).spawn(
 			move || {
@@ -615,49 +698,10 @@ impl Socket {
 						break;
 					}
 				}
-				writer.end();
+				writer.close();
 			},
 		)?;
-		Ok(Self { frames, queued })
-	}
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl Queued {
-	/// Queues `frame` on `frames` once its budget has room for it (alone, a
-	/// frame always fits); drops it once the writer ended.
-	fn push(&self, frames: &Sender<Option<Bytes>>, frame: Bytes) {
-		let mut bytes = self.bytes.lock();
-		let mut waited = false;
-		loop {
-			let Some(waiting) = *bytes else {
-				return;
-			};
-			if waiting == 0 || waiting + frame.len() <= self.budget {
-				*bytes = Some(waiting + frame.len());
-				// Under the lock: frames go out in the order they were let in.
-				let _ = frames.send(Some(frame));
-				return;
-			}
-			if !std::mem::replace(&mut waited, true) {
-				tracing::warn!(waiting, "the session daemon is not reading; holding requests for it");
-			}
-			self.room.wait(&mut bytes);
-		}
-	}
-
-	/// The writer took a frame of `len` bytes to write.
-	fn took(&self, len: usize) {
-		if let Some(waiting) = self.bytes.lock().as_mut() {
-			*waiting -= len;
-		}
-		self.room.notify_all();
-	}
-
-	/// The writer ended: nothing is let in any more, nor waits for room.
-	fn end(&self) {
-		*self.bytes.lock() = None;
-		self.room.notify_all();
+		Ok(Self { frames, queued, abort })
 	}
 }
 
@@ -666,7 +710,20 @@ impl Transport for Socket {
 	fn send(&self, request: &Request) {
 		// Encoded on the sending thread: the writer only writes.
 		if let Ok(frame) = request.frame() {
-			self.queued.push(&self.frames, frame);
+			let len = frame.len();
+			if let PushOutcome::Overflow { waiting } = self
+				.queued
+				.push(len, || self.frames.send(Some(frame)).is_ok())
+			{
+				tracing::warn!(
+					waiting,
+					frame = len,
+					budget = self.queued.budget(),
+					"the session daemon is not reading; closing stalled connection"
+				);
+				let _ = self.frames.send(None);
+				let _ = self.abort.shutdown(std::net::Shutdown::Both);
+			}
 		}
 	}
 
@@ -6257,30 +6314,17 @@ mod tests {
 
 	use super::*;
 
-	/// Requests reach a daemon that reads nothing without holding up their
-	/// sender, past any socket buffer; once the budget's worth waits, a
-	/// sender waits for room. They arrive in the order sent, the close after
-	/// them.
+	/// Requests within the byte budget arrive in the order sent, and `close`
+	/// finishes the connection cleanly after them.
 	#[cfg(unix)]
 	#[test]
 	fn the_socket_writes_in_order_without_holding_up_senders() {
 		let (ours, mut daemons) = std::os::unix::net::UnixStream::pair().expect("pair");
-		let socket = Arc::new(Socket::open(ours, 1024).expect("writer"));
+		let socket = Socket::open(ours, 64 << 10).expect("writer");
 		let input = |pane, len| Request::Input { pane, bytes: Bytes::from(vec![b'x'; len]) };
-		socket.send(&input(1, 8 << 20));
-		socket.send(&input(2, 600));
-		let (done, sent) = flume::bounded(1);
-		let sender = Arc::clone(&socket);
-		stencil_thread::Builder::new("socket-test-sender", stencil_thread::Qos::User)
-			.spawn(move || {
-				sender.send(&input(3, 600));
-				let _ = done.send(());
-			})
-			.expect("sender");
-		assert!(
-			sent.recv_timeout(Duration::from_millis(100)).is_err(),
-			"a sender waits while the budget is full"
-		);
+		socket.send(&input(1, 512));
+		socket.send(&input(2, 512));
+		socket.send(&input(3, 512));
 		for expected in 1..=3 {
 			let frame = wire::read_frame(&mut daemons).expect("a frame");
 			match Request::decode(Bytes::from(frame)).expect("a request") {
@@ -6288,12 +6332,105 @@ mod tests {
 				other => panic!("unexpected request {other:?}"),
 			}
 		}
-		sent
-			.recv_timeout(Duration::from_secs(10))
-			.expect("the sender went on");
 		socket.close();
 		let end = wire::read_frame(&mut daemons).expect_err("the connection ends");
 		assert_eq!(end.kind(), io::ErrorKind::UnexpectedEof);
+	}
+
+	/// `BoundedQueue` admits a single oversized frame when empty, tracks
+	/// waiting bytes, and rejects overflow immediately without blocking.
+	#[test]
+	fn bounded_queue_rejects_overflow_without_blocking() {
+		let queue = BoundedQueue::new(1024);
+		let mut sent = 0usize;
+		// Empty queue accepts even a single oversized frame (large paste).
+		assert_eq!(
+			queue.push(4096, || {
+				sent += 1;
+				true
+			}),
+			PushOutcome::Queued
+		);
+		assert_eq!(queue.waiting(), Some(4096));
+		queue.took(4096);
+		assert_eq!(queue.waiting(), Some(0));
+
+		// Within budget succeeds and accounts for queued bytes.
+		assert_eq!(
+			queue.push(600, || {
+				sent += 1;
+				true
+			}),
+			PushOutcome::Queued
+		);
+		assert_eq!(queue.waiting(), Some(600));
+		assert_eq!(
+			queue.push(400, || {
+				sent += 1;
+				true
+			}),
+			PushOutcome::Queued
+		);
+		assert_eq!(queue.waiting(), Some(1000));
+
+		// Exceeding budget while frames wait immediately closes without blocking.
+		assert_eq!(
+			queue.push(100, || {
+				sent += 1;
+				true
+			}),
+			PushOutcome::Overflow { waiting: 1000 }
+		);
+		assert!(queue.is_closed());
+		assert_eq!(sent, 3);
+
+		// Subsequent pushes return `Closed` immediately and do not invoke `send`.
+		assert_eq!(
+			queue.push(1, || {
+				sent += 1;
+				true
+			}),
+			PushOutcome::Closed
+		);
+		assert_eq!(sent, 3);
+
+		// Reopening (for remote reconnect) restores empty open state.
+		queue.reopen();
+		assert_eq!(queue.waiting(), Some(0));
+		assert_eq!(
+			queue.push(10, || {
+				sent += 1;
+				true
+			}),
+			PushOutcome::Queued
+		);
+		assert_eq!(sent, 4);
+	}
+
+	/// When the daemon stops reading and the send queue exceeds its budget,
+	/// `Socket::send` returns immediately (never blocking on a condvar) and
+	/// closes the stalled connection.
+	#[cfg(unix)]
+	#[test]
+	fn socket_overflow_returns_immediately_and_closes_connection() {
+		let (ours, _daemons) = std::os::unix::net::UnixStream::pair().expect("pair");
+		let socket = Socket::open(ours, 1024).expect("writer");
+		let input = |pane, len| Request::Input { pane, bytes: Bytes::from(vec![b'x'; len]) };
+		// Frame 1 stalls the writer thread in the kernel socket buffer.
+		socket.send(&input(1, 8 << 20));
+		// Wait briefly for the writer thread to pop frame 1 and block in write.
+		let deadline = Instant::now() + Duration::from_secs(2);
+		while socket.queued.waiting() != Some(0) && Instant::now() < deadline {
+			std::thread::sleep(Duration::from_millis(2));
+		}
+		// Frame 2 queues within the 1024-byte budget while writer is stalled.
+		socket.send(&input(2, 600));
+		assert!(!socket.queued.is_closed());
+		// Frame 3 overflows the budget: must return immediately and close queue.
+		let start = Instant::now();
+		socket.send(&input(3, 600));
+		assert!(start.elapsed() < Duration::from_millis(500), "send must not block");
+		assert!(socket.queued.is_closed(), "overflow transitions queue to closed");
 	}
 
 	/// Classified replies accumulate consumer bits; the batch signal adds none.

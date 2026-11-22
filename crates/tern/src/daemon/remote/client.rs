@@ -48,7 +48,9 @@ use super::{
 	spec,
 };
 use crate::daemon::{
-	client::{Client, LinkState, Shared, Transport, Update, Welcome},
+	client::{
+		BoundedQueue, Client, LinkState, PushOutcome, SEND_BUDGET, Shared, Transport, Update, Welcome,
+	},
 	identity::Identity,
 	sync::HistoryGate,
 	wire::{self, ClientKind, DecodeError, Reply, Request},
@@ -490,6 +492,7 @@ pub fn connect_with(spec: &HostSpec, options: &Options) -> Result<(Client, Welco
 	let (retry, retries) = mpsc::unbounded_channel();
 	let shared = Arc::new(Shared::new(Box::new(Remote {
 		tx,
+		queued: Arc::clone(&link.queued),
 		rtt: Arc::clone(&link.rtt),
 		retry,
 		tunnels: Arc::clone(&link.tunnels),
@@ -755,6 +758,14 @@ enum Outgoing {
 }
 
 impl Outgoing {
+	/// Encoded byte length accounted against [`BoundedQueue`].
+	const fn len(&self) -> usize {
+		match self {
+			Self::Frame(frame) | Self::Git { frame, .. } | Self::Pull { frame, .. } => frame.len(),
+			Self::Close => 0,
+		}
+	}
+
 	/// The frame to write on the link's current connection: `None` for
 	/// [`Outgoing::Close`], and for a git request from before the link last
 	/// dropped (its engine or find ended with that connection; the reopen
@@ -791,6 +802,8 @@ enum Ask {
 struct Remote {
 	/// To the link.
 	tx:      mpsc::UnboundedSender<Outgoing>,
+	/// Non-blocking byte budget for `tx`.
+	queued:  Arc<BoundedQueue>,
 	/// Smoothed RTT in microseconds (0: unknown).
 	rtt:     Arc<AtomicU64>,
 	/// The window's asks ([`Ask`]): beside the requests, which wait out a
@@ -800,21 +813,39 @@ struct Remote {
 	tunnels: Arc<Tunnels>,
 }
 
+impl Remote {
+	/// Enqueues `item` of `len` bytes under the shared non-blocking byte
+	/// budget; on overflow, closes the queue, logs a warning, and sends
+	/// [`Ask::Retry`] so the link resets and reconnects without blocking.
+	fn enqueue(&self, len: usize, item: Outgoing) {
+		if let PushOutcome::Overflow { waiting } =
+			self.queued.push(len, || self.tx.send(item).is_ok())
+		{
+			tracing::warn!(
+				waiting,
+				frame = len,
+				budget = self.queued.budget(),
+				"remote send backlog exceeded; resetting link"
+			);
+			let _ = self.retry.send(Ask::Retry);
+		}
+	}
+}
+
 impl Transport for Remote {
 	fn send(&self, request: &Request) {
-		let _ = self.tx.send(Outgoing::Frame(request.encode()));
+		let frame = request.encode();
+		self.enqueue(frame.len(), Outgoing::Frame(frame));
 	}
 
 	fn send_git(&self, request: &Request, epoch: u64) {
-		let _ = self
-			.tx
-			.send(Outgoing::Git { frame: request.encode(), epoch });
+		let frame = request.encode();
+		self.enqueue(frame.len(), Outgoing::Git { frame, epoch });
 	}
 
 	fn send_pull(&self, request: &Request, generation: u64) {
-		let _ = self
-			.tx
-			.send(Outgoing::Pull { frame: request.encode(), generation });
+		let frame = request.encode();
+		self.enqueue(frame.len(), Outgoing::Pull { frame, generation });
 	}
 
 	fn close(&self) {
@@ -936,6 +967,8 @@ struct Link {
 	window:  Mutex<String>,
 	/// What it shares with its page proxy: its runtime and connection.
 	tunnels: Arc<Tunnels>,
+	/// Non-blocking byte budget shared with [`Remote`].
+	queued:  Arc<BoundedQueue>,
 }
 
 /// How a link reaches its host: a lane per way, and what they dial from,
@@ -1268,6 +1301,7 @@ impl Link {
 			pair: Mutex::new(options.pair.clone()),
 			window: Mutex::new(options.window.clone()),
 			tunnels: Arc::default(),
+			queued: Arc::new(BoundedQueue::new(SEND_BUDGET)),
 		}
 	}
 
@@ -1328,8 +1362,11 @@ impl Link {
 			};
 			state.end_pending("the connection dropped");
 			drop(state);
+			if !self.drain_overflow(&mut requests) {
+				return;
+			}
 			match self
-				.reconnect(&dialer, &shared, &requests, &mut retry, lost)
+				.reconnect(&dialer, &shared, &mut requests, &mut retry, lost)
 				.await
 			{
 				Some(next) => session = next,
@@ -1437,6 +1474,26 @@ impl Link {
 	/// once; then, silent for [`WAKE_STALL`], it is stalled, and silent
 	/// for [`live::stall_after`] its round trip, it reconnects without
 	/// waiting out the idle timeout ([`Options::timeout`]).
+	/// If the send queue overflowed, drains stale queued frames and reopens
+	/// the budget for the next connection; returns `false` if
+	/// [`Outgoing::Close`] was queued so the link exits cleanly.
+	fn drain_overflow(&self, requests: &mut mpsc::UnboundedReceiver<Outgoing>) -> bool {
+		if !self.queued.is_closed() {
+			return true;
+		}
+		let mut closed = false;
+		while let Ok(item) = requests.try_recv() {
+			if matches!(item, Outgoing::Close) {
+				closed = true;
+			}
+		}
+		if closed {
+			return false;
+		}
+		self.queued.reopen();
+		true
+	}
+
 	async fn pump(
 		&self,
 		dialer: &Dialer,
@@ -1475,6 +1532,7 @@ impl Link {
 				outgoing = requests.recv(), if !writing => match outgoing {
 					Some(Outgoing::Close) | None => return Pumped::Done,
 					Some(outgoing) => {
+						self.queued.took(outgoing.len());
 						if let Some(frame) = outgoing.current(shared) {
 							if session.frames.send(frame).is_err() {
 								return Pumped::Lost(gone());
@@ -1489,6 +1547,11 @@ impl Link {
 					None => return Pumped::Lost(gone()),
 				},
 				Some(ask) = retry.recv() => {
+					if self.queued.is_closed() {
+						tracing::warn!("remote send backlog exceeded; closing link to reconnect");
+						session.conn.close(0, b"bye");
+						return Pumped::Lost(String::from("send backlog exceeded"));
+					}
 					if watch.is_stalled() {
 						tracing::info!(?ask, "remote link reconnecting as asked");
 						session.conn.close(0, b"bye");
@@ -1566,7 +1629,7 @@ impl Link {
 		&self,
 		dialer: &Dialer,
 		shared: &Weak<Shared>,
-		requests: &mpsc::UnboundedReceiver<Outgoing>,
+		requests: &mut mpsc::UnboundedReceiver<Outgoing>,
 		retry: &mut mpsc::UnboundedReceiver<Ask>,
 		mut error: String,
 	) -> Option<Session> {
@@ -1594,10 +1657,17 @@ impl Link {
 			if requests.is_closed() || shared.strong_count() == 0 {
 				return None;
 			}
+			if !self.drain_overflow(requests) {
+				return None;
+			}
 			dialer.endpoints.rebind();
 			let deadline = self.options.timeout.min(live::RECONNECT_DEADLINE);
 			match self.establish(dialer, shared, deadline, measured).await {
 				Ok((session, welcome, timing)) => {
+					if !self.drain_overflow(requests) {
+						session.conn.close(0, b"bye");
+						return None;
+					}
 					let state = shared.upgrade()?;
 					if let Some(layout) = welcome.layout {
 						state.push(Update::Layout(layout));
@@ -2470,8 +2540,13 @@ mod tests {
 		let (tx, mut rx) = mpsc::unbounded_channel();
 		let rtt = Arc::new(AtomicU64::new(0));
 		let (retry, _) = mpsc::unbounded_channel();
-		let shared =
-			Arc::new(Shared::new(Box::new(Remote { tx, rtt, retry, tunnels: Arc::default() })));
+		let shared = Arc::new(Shared::new(Box::new(Remote {
+			tx,
+			queued: Arc::new(BoundedQueue::new(SEND_BUDGET)),
+			rtt,
+			retry,
+			tunnels: Arc::default(),
+		})));
 		shared.welcomed(0, wire::GIT_LEVEL, None);
 		let client = Client::from_shared(Arc::clone(&shared));
 		let engine = client
@@ -2565,6 +2640,34 @@ mod tests {
 		assert_eq!(applied, [synced(1, false), page(1), synced(2, true)]);
 	}
 
+	#[test]
+	fn remote_overflow_does_not_block_and_requests_retry() {
+		let (tx, _rx) = mpsc::unbounded_channel();
+		let (retry, mut asked) = mpsc::unbounded_channel();
+		let queued = Arc::new(BoundedQueue::new(1024));
+		let remote = Remote {
+			tx,
+			queued: Arc::clone(&queued),
+			rtt: Arc::new(AtomicU64::new(0)),
+			retry,
+			tunnels: Arc::default(),
+		};
+		let req = |len| Request::Input { pane: 1, bytes: Bytes::from(vec![b'a'; len]) };
+		remote.send(&req(600));
+		assert!(!queued.is_closed());
+		assert!(asked.try_recv().is_err());
+
+		// Exceeding the budget returns immediately, closes the queue, and signals
+		// retry.
+		remote.send(&req(600));
+		assert!(queued.is_closed());
+		assert_eq!(asked.try_recv().ok(), Some(Ask::Retry));
+
+		// Subsequent sends drop quietly without signaling duplicate retries.
+		remote.send(&req(600));
+		assert!(asked.try_recv().is_err());
+	}
+
 	/// A welcome trickling in over a slow link goes on long past the
 	/// reconnect's deadline; once the host goes quiet, the attempt ends
 	/// after the stall window, not before.
@@ -2652,8 +2755,13 @@ mod tests {
 		let (tx, _) = mpsc::unbounded_channel();
 		let (retry, mut asked) = mpsc::unbounded_channel();
 		let rtt = Arc::new(AtomicU64::new(0));
-		let shared =
-			Arc::new(Shared::new(Box::new(Remote { tx, rtt, retry, tunnels: Arc::default() })));
+		let shared = Arc::new(Shared::new(Box::new(Remote {
+			tx,
+			queued: Arc::new(BoundedQueue::new(SEND_BUDGET)),
+			rtt,
+			retry,
+			tunnels: Arc::default(),
+		})));
 		let client = Client::from_shared(shared);
 		let runtime = tokio::runtime::Builder::new_current_thread()
 			.enable_time()
@@ -2678,8 +2786,13 @@ mod tests {
 		let (tx, _) = mpsc::unbounded_channel();
 		let (retry, mut asked) = mpsc::unbounded_channel();
 		let rtt = Arc::new(AtomicU64::new(0));
-		let shared =
-			Arc::new(Shared::new(Box::new(Remote { tx, rtt, retry, tunnels: Arc::default() })));
+		let shared = Arc::new(Shared::new(Box::new(Remote {
+			tx,
+			queued: Arc::new(BoundedQueue::new(SEND_BUDGET)),
+			rtt,
+			retry,
+			tunnels: Arc::default(),
+		})));
 		let client = Client::from_shared(shared);
 		let runtime = tokio::runtime::Builder::new_current_thread()
 			.enable_time()
