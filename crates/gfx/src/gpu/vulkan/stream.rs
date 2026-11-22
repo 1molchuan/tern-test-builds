@@ -110,6 +110,21 @@ pub fn choose(busy: &[u64], current: usize, done: u64) -> Option<usize> {
 		.find(|&region| busy[region] <= done)
 }
 
+/// Picks a free region from the already-known `completed` serial, calling
+/// `poll` to refresh `completed` only when every region still looks busy.
+fn choose_or_poll(
+	busy: &[u64],
+	current: usize,
+	mut completed: impl FnMut() -> u64,
+	mut poll: impl FnMut() -> Result<(), Error>,
+) -> Result<Option<usize>, Error> {
+	if let Some(region) = choose(busy, current, completed()) {
+		return Ok(Some(region));
+	}
+	poll()?;
+	Ok(choose(busy, current, completed()))
+}
+
 /// A buffer of `regions` regions of `stride` bytes.
 fn ring(
 	core: &Arc<Core>,
@@ -162,13 +177,23 @@ impl Stream {
 
 	/// The region to write next, growing the ring when every one is read.
 	fn region(&mut self) -> Result<usize, Error> {
-		// Whatever bound the current region was submitted by now.
-		self.busy[self.current] = self.core.submitted();
-		self.core.poll();
 		if self.core.lost() {
 			return Err(Core::gone("stream write"));
 		}
-		if let Some(region) = choose(&self.busy, self.current, self.core.completed()) {
+		// Whatever bound the current region was submitted by now.
+		self.busy[self.current] = self.core.submitted();
+		if let Some(region) = choose_or_poll(
+			&self.busy,
+			self.current,
+			|| self.core.completed(),
+			|| {
+				self.core.poll();
+				if self.core.lost() {
+					return Err(Core::gone("stream write"));
+				}
+				Ok(())
+			},
+		)? {
 			return Ok(region);
 		}
 		if self.busy.len() < MAX_REGIONS {
@@ -219,7 +244,8 @@ impl backend::Stream for Stream {
 
 #[cfg(test)]
 mod tests {
-	use super::choose;
+	use super::{choose, choose_or_poll};
+	use crate::gpu::Error;
 
 	#[test]
 	fn a_stream_stays_in_its_region_while_the_gpu_keeps_up() {
@@ -234,5 +260,57 @@ mod tests {
 		// Wrapping around to the start.
 		assert_eq!(choose(&[1, 6, 7], 2, 4), Some(0));
 		assert_eq!(choose(&[5, 6, 7], 0, 4), None);
+	}
+
+	#[test]
+	fn atomic_first_skips_poll_when_a_region_is_already_free() {
+		let mut polls = 0;
+		let region = choose_or_poll(
+			&[5, 3],
+			0,
+			|| 4,
+			|| {
+				polls += 1;
+				Ok(())
+			},
+		);
+		assert_eq!(region, Ok(Some(1)));
+		assert_eq!(polls, 0);
+	}
+
+	#[test]
+	fn atomic_first_polls_once_when_all_regions_look_busy() {
+		let completed = std::cell::Cell::new(0_u64);
+		let mut polls = 0;
+		let region = choose_or_poll(
+			&[5, 3],
+			0,
+			|| completed.get(),
+			|| {
+				polls += 1;
+				completed.set(3);
+				Ok(())
+			},
+		);
+		assert_eq!(region, Ok(Some(1)));
+		assert_eq!(polls, 1);
+
+		// Still busy after polling yields Ok(None) so the stream grows or waits.
+		let mut polls = 0;
+		let none = choose_or_poll(
+			&[5, 4],
+			0,
+			|| 3,
+			|| {
+				polls += 1;
+				Ok(())
+			},
+		);
+		assert_eq!(none, Ok(None));
+		assert_eq!(polls, 1);
+
+		// Device loss discovered during poll returns the error.
+		let lost = choose_or_poll(&[5, 4], 0, || 3, || Err(Error::Gpu("lost".to_owned())));
+		assert!(lost.is_err());
 	}
 }
