@@ -23,6 +23,9 @@
 //! - **Failures** are read from each command buffer's completion status:
 //!   counted ([`Device::failures`], [`Device::hangs`]), raised as faults, and a
 //!   removed GPU marks the device lost.
+//! - **Readback** copies into shared memory and waits for the copy; the device
+//!   keeps the largest staging buffer of at most 16 MiB for the next readback
+//!   that fits.
 //!
 //! [`Commands`]: commands::Commands
 //! [`Device::failures`]: super::backend::Device::failures

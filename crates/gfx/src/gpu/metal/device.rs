@@ -49,6 +49,12 @@ use crate::gpu::{
 /// refuses a command buffer past it instead ([`Shared::command_buffer`]).
 const MAX_COMMAND_BUFFERS: usize = 4096;
 
+/// Most bytes of readback staging a device keeps for the next readback.
+const READBACK_KEEP: usize = 16 << 20;
+
+/// Shared memory a readback's blit writes and the CPU then reads.
+type Staging = Obj<ProtocolObject<dyn MTLBuffer>>;
+
 /// An open Metal device. Cloning shares it.
 #[derive(Clone)]
 pub struct Device {
@@ -343,6 +349,91 @@ impl Shared {
 		self.outstanding.fetch_sub(1, Ordering::AcqRel);
 	}
 
+	/// Shared memory of at least `len` bytes for a readback: the idle
+	/// staging buffer when it is large enough, else a new one.
+	fn readback_staging(&self, len: usize) -> Result<Staging, Error> {
+		let kept = self.readback.lock().take_if(|kept| kept.length() >= len);
+		if let Some(kept) = kept {
+			return Ok(kept);
+		}
+		self
+			.raw
+			.newBufferWithLength_options(len.max(1), MTLResourceOptions::StorageModeShared)
+			.map(Obj)
+			.ok_or_else(|| Error::OutOfMemory(format!("readback of {len} bytes")))
+	}
+
+	/// Keeps `staging`, which no readback uses any more, for the next one:
+	/// when within [`READBACK_KEEP`] and larger than the buffer kept.
+	fn keep_readback(&self, staging: Staging) {
+		if staging.length() > READBACK_KEEP {
+			return;
+		}
+		let mut kept = self.readback.lock();
+		if kept
+			.as_ref()
+			.is_none_or(|kept| kept.length() < staging.length())
+		{
+			*kept = Some(staging);
+		}
+	}
+
+	/// Copies `width`×`height` texels from (`x`, `y`) of mip 0 of `texture`
+	/// (inside it) into `staging`, rows `stride` bytes apart (`len` bytes in
+	/// all, which `staging` holds), waits for the copy and returns the
+	/// texels, `row` bytes a row.
+	///
+	/// # Errors
+	/// When Metal makes no command buffer or blit encoder, or the copy's
+	/// command buffer fails.
+	fn read_into(
+		self: &Arc<Self>,
+		staging: &ProtocolObject<dyn MTLBuffer>,
+		texture: &Texture,
+		[x, y, width, height]: [u32; 4],
+		row: usize,
+		stride: usize,
+		len: usize,
+	) -> Result<Vec<u8>, Error> {
+		let buffer = self.command_buffer()?;
+		let Some(blit) = buffer.blitCommandEncoder() else {
+			self.release_command_buffer();
+			return Err(Error::Gpu("Metal made no blit encoder".to_owned()));
+		};
+		// SAFETY: the rect lies inside mip 0 of the texture (the caller checked),
+		// and the buffer holds at least `height` rows of `stride` bytes.
+		unsafe {
+			blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage(
+				texture.raw(),
+				0,
+				0,
+				MTLOrigin { x: x as usize, y: y as usize, z: 0 },
+				MTLSize { width: width as usize, height: height as usize, depth: 1 },
+				staging,
+				0,
+				stride,
+				len,
+			);
+		}
+		blit.endEncoding();
+		done::commit(self, &buffer, Done::default());
+		buffer.waitUntilCompleted();
+		if buffer.status() != MTLCommandBufferStatus::Completed {
+			return Err(Error::Gpu("the readback's command buffer failed".to_owned()));
+		}
+		let mut texels = Vec::with_capacity(row * height as usize);
+		// SAFETY: the copy completed, and nothing else writes the buffer while
+		// this readback holds it: its first `len` bytes are the texels with
+		// their row padding.
+		let copied = unsafe {
+			std::slice::from_raw_parts(staging.contents().as_ptr().cast::<u8>().cast_const(), len)
+		};
+		for line in copied.chunks(stride) {
+			texels.extend_from_slice(&line[..row]);
+		}
+		Ok(texels)
+	}
+
 	/// The storage of buffers the GPU reads and copies write: shared where
 	/// the GPU reads system memory in place, managed (a copy in video memory
 	/// Metal fills from the contents a buffer is made with) on a discrete
@@ -514,46 +605,11 @@ impl backend::Device<Metal> for Device {
 			// suits every format and GPU.
 			let stride = row.next_multiple_of(256);
 			let len = stride * height as usize;
-			let staging = shared
-				.raw
-				.newBufferWithLength_options(len.max(1), MTLResourceOptions::StorageModeShared)
-				.ok_or_else(|| Error::OutOfMemory(format!("readback of {len} bytes")))?;
-			let buffer = shared.command_buffer()?;
-			let Some(blit) = buffer.blitCommandEncoder() else {
-				shared.release_command_buffer();
-				return Err(Error::Gpu("Metal made no blit encoder".to_owned()));
-			};
-			// SAFETY: the rect lies inside mip 0 of the texture (checked above),
-			// and the buffer holds `height` rows of `stride` bytes.
-			unsafe {
-				blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage(
-					texture.raw(),
-					0,
-					0,
-					MTLOrigin { x: x as usize, y: y as usize, z: 0 },
-					MTLSize { width: width as usize, height: height as usize, depth: 1 },
-					&staging,
-					0,
-					stride,
-					len,
-				);
-			}
-			blit.endEncoding();
-			done::commit(shared, &buffer, Done::default());
-			buffer.waitUntilCompleted();
-			if buffer.status() != MTLCommandBufferStatus::Completed {
-				return Err(Error::Gpu("the readback's command buffer failed".to_owned()));
-			}
-			let mut texels = Vec::with_capacity(row * height as usize);
-			// SAFETY: the copy completed, and nothing else writes the buffer:
-			// its `len` bytes are the texels with their row padding.
-			let copied = unsafe {
-				std::slice::from_raw_parts(staging.contents().as_ptr().cast::<u8>().cast_const(), len)
-			};
-			for line in copied.chunks(stride) {
-				texels.extend_from_slice(&line[..row]);
-			}
-			Ok(texels)
+			let staging = shared.readback_staging(len)?;
+			let texels = shared.read_into(&staging, texture, rect, row, stride, len);
+			// Waited out or never committed: no GPU work uses it any more.
+			shared.keep_readback(staging);
+			texels
 		})
 	}
 
@@ -606,5 +662,63 @@ pub(super) const fn texel(format: Format) -> objc2_metal::MTLPixelFormat {
 		Format::R8 => F::R8Unorm,
 		Format::Rgba32F => F::RGBA32Float,
 		Format::Depth32F => F::Depth32Float,
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::sync::Arc;
+
+	use objc2::rc::autoreleasepool;
+	use objc2_metal::{MTLBuffer, MTLCreateSystemDefaultDevice};
+
+	use super::{Device, READBACK_KEEP};
+	use crate::gpu::{
+		backend::Device as _,
+		faults::Faults,
+		types::{Format, TextureDesc, TextureWrite, Uses},
+	};
+
+	/// The address and length of the staging buffer `device` keeps.
+	fn kept(device: &Device) -> Option<(usize, usize)> {
+		let kept = device.shared.readback.lock();
+		kept.as_ref().map(|buffer| (buffer.addr(), buffer.length()))
+	}
+
+	/// A `size`×`size` texture whose texels read `value`, read back whole.
+	fn round_trip(device: &Device, size: u32, value: u8) -> Vec<u8> {
+		let texture = device
+			.texture(&TextureDesc::new("texels", Format::Rgba8, [size, size], Uses::SAMPLED))
+			.unwrap();
+		let texels = vec![value; (size * size * 4) as usize];
+		let to = TextureWrite {
+			at:     [0, 0],
+			size:   [size, size],
+			layer:  0,
+			mip:    0,
+			stride: size * 4,
+		};
+		device.write_texture(&texture, &to, &texels).unwrap();
+		let read = device.read_texture(&texture, [0, 0, size, size]).unwrap();
+		assert_eq!(read, texels, "a {size}x{size} readback reads its own texels");
+		read
+	}
+
+	#[test]
+	fn readbacks_share_one_staging_buffer_that_grows_to_the_largest() {
+		autoreleasepool(|_| {
+			let raw = MTLCreateSystemDefaultDevice().expect("a Metal device");
+			let device = Device::open(&raw, Arc::new(Faults::default())).unwrap();
+			round_trip(&device, 4, 1);
+			let first = kept(&device).expect("the staging buffer is kept");
+			round_trip(&device, 4, 2);
+			assert_eq!(kept(&device), Some(first), "a readback that fits reuses it");
+			round_trip(&device, 128, 3);
+			let grown = kept(&device).expect("the larger staging buffer is kept");
+			assert!(grown.1 > first.1);
+			round_trip(&device, 4, 4);
+			assert_eq!(kept(&device), Some(grown), "a smaller readback reuses the larger");
+			assert!(grown.1 <= READBACK_KEEP);
+		});
 	}
 }
