@@ -2807,7 +2807,7 @@ mod tests {
 		let at = s.tab_of(under).expect("a leaf");
 		assert!(s.tabs[at].root.replace(under, block));
 		s.tabs[at].focus = block;
-		s.spaces[0].park.quiet.push(under);
+		s.spaces[0].park.push(under, false);
 		s.panes.push(pane(block));
 		s.covers.push((block, under));
 		let json = serde_json::to_string(&*s).expect("serializes");

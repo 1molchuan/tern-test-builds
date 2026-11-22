@@ -14,9 +14,8 @@
 //! dragged pane does, a swap parking the pane it lands on. Closing a parked
 //! pane, or its session, ends it like any other.
 
-use std::collections::HashSet;
-
 use serde::{Deserialize, Serialize};
+use stencil_hash::{FixedState, HashMap, HashSet};
 
 use super::{Alert, Session, Tab, hosts, pip};
 use crate::{
@@ -27,7 +26,8 @@ use crate::{
 /// A session's parked panes (the deck): panes out of every tab whose
 /// programs keep running, quiet ones first, then those calling for
 /// attention, each stack oldest first.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(from = "ParkData")]
 pub struct Park {
 	/// Stack 1: parked panes, oldest first.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -36,7 +36,43 @@ pub struct Park {
 	/// order they did.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub calling: Vec<u64>,
+	/// Membership and stack index (`pane -> calling`) for O(1) lookup.
+	#[serde(skip)]
+	index:       HashMap<u64, bool>,
 }
+
+/// Wire representation of [`Park`] so deserialization builds [`Park::index`].
+#[derive(Deserialize)]
+struct ParkData {
+	#[serde(default)]
+	quiet:   Vec<u64>,
+	#[serde(default)]
+	calling: Vec<u64>,
+}
+
+impl From<ParkData> for Park {
+	fn from(data: ParkData) -> Self {
+		let mut index = HashMap::with_capacity_and_hasher(
+			data.quiet.len() + data.calling.len(),
+			FixedState::default(),
+		);
+		for &id in &data.quiet {
+			index.insert(id, false);
+		}
+		for &id in &data.calling {
+			index.insert(id, true);
+		}
+		Self { quiet: data.quiet, calling: data.calling, index }
+	}
+}
+
+impl PartialEq for Park {
+	fn eq(&self, other: &Self) -> bool {
+		self.quiet == other.quiet && self.calling == other.calling
+	}
+}
+
+impl Eq for Park {}
 
 impl Park {
 	/// Every card in deck order: stack 1, then stack 2.
@@ -73,53 +109,75 @@ impl Park {
 
 	/// Whether pane `pane` is parked here.
 	pub fn holds(&self, pane: u64) -> bool {
-		self.quiet.contains(&pane) || self.calling.contains(&pane)
+		self.index.contains_key(&pane)
 	}
 
 	/// Whether parked pane `pane` came to need attention (stack 2).
 	pub fn calls(&self, pane: u64) -> bool {
-		self.calling.contains(&pane)
+		self.index.get(&pane).copied().unwrap_or(false)
 	}
 
 	/// Parks pane `pane` at the tail of stack 2 when `calling`, else of
 	/// stack 1.
-	fn push(&mut self, pane: u64, calling: bool) {
+	pub(crate) fn push(&mut self, pane: u64, calling: bool) {
 		if calling {
 			self.calling.push(pane);
 		} else {
 			self.quiet.push(pane);
 		}
+		self.index.insert(pane, calling);
 	}
 
 	/// Moves quiet card `pane` to the tail of stack 2; false when it is not
 	/// in stack 1.
 	fn call(&mut self, pane: u64) -> bool {
+		if self.index.get(&pane) != Some(&false) {
+			return false;
+		}
 		let Some(at) = self.quiet.iter().position(|&id| id == pane) else {
 			return false;
 		};
 		self.quiet.remove(at);
 		self.calling.push(pane);
+		self.index.insert(pane, true);
 		true
 	}
 
 	/// Takes card `pane` out of the deck.
 	pub(crate) fn remove(&mut self, pane: u64) {
-		self.retain(|id| id != pane);
+		let Some(calling) = self.index.remove(&pane) else {
+			return;
+		};
+		let stack = if calling {
+			&mut self.calling
+		} else {
+			&mut self.quiet
+		};
+		if let Some(at) = stack.iter().position(|&id| id == pane) {
+			stack.remove(at);
+		}
 	}
 
 	/// Keeps only the cards `keep` accepts, in order.
 	pub(super) fn retain(&mut self, mut keep: impl FnMut(u64) -> bool) {
 		self.quiet.retain(|&id| keep(id));
 		self.calling.retain(|&id| keep(id));
+		self.index.clear();
+		for &id in &self.quiet {
+			self.index.insert(id, false);
+		}
+		for &id in &self.calling {
+			self.index.insert(id, true);
+		}
 	}
 
 	/// Its cards through `f` (ids to and from a host's daemon), without
 	/// those `f` drops.
 	pub(super) fn filter_map(&self, f: impl Fn(u64) -> Option<u64>) -> Self {
-		Self {
+		Self::from(ParkData {
 			quiet:   self.quiet.iter().filter_map(|&id| f(id)).collect(),
 			calling: self.calling.iter().filter_map(|&id| f(id)).collect(),
-		}
+		})
 	}
 }
 
@@ -753,5 +811,34 @@ mod tests {
 		assert!(s.pane(d).is_none(), "closing its session ends a parked pane");
 		assert!(!s.parked(d));
 		assert!(s.pane(a).is_some());
+	}
+	#[test]
+	fn park_index_stays_in_sync_across_serde_and_mutations() {
+		let mut park = Park::default();
+		park.push(10, false);
+		park.push(20, true);
+		assert!(park.holds(10) && !park.calls(10));
+		assert!(park.holds(20) && park.calls(20));
+		assert!(!park.holds(30));
+
+		let json = serde_json::to_string(&park).expect("serializes");
+		let mut restored: Park = serde_json::from_str(&json).expect("deserializes");
+		assert_eq!(restored, park);
+		assert!(restored.holds(10) && !restored.calls(10));
+		assert!(restored.holds(20) && restored.calls(20));
+
+		assert!(restored.call(10));
+		assert!(!restored.call(10), "already calling");
+		assert!(restored.calls(10));
+
+		let mapped = restored.filter_map(|id| (id != 20).then_some(id + 1));
+		assert!(mapped.holds(11) && mapped.calls(11));
+		assert!(!mapped.holds(21));
+
+		restored.remove(10);
+		assert!(!restored.holds(10));
+		assert!(restored.holds(20));
+		restored.retain(|_| false);
+		assert!(restored.is_empty() && !restored.holds(20));
 	}
 }
