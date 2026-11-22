@@ -3448,7 +3448,7 @@ pub fn pip_menu(app: &mut Tern, id: u64, invoker: Option<NodeId>, x: f32, y: f32
 		item(
 			"Focus",
 			Icon::Expand,
-			String::from("⌘]"),
+			Command::NextPane.shortcut(),
 			Box::new(move |app| {
 				app.session.focus(id);
 				app.render();

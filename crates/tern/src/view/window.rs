@@ -64,14 +64,22 @@ const HELP_ITEM: &str = "help.docs";
 /// The window's wake, held until the first frame is up.
 pub struct Launch {
 	/// The wake the session gets after the first frame.
-	wake:   Wake,
+	wake:             Wake,
 	/// Frames begun since the wake arrived, or two once it was handed over.
-	frames: u8,
+	frames:           u8,
+	/// Last `system_title_bar` value reflected in the Windows menu bar.
+	#[cfg(windows)]
+	system_title_bar: Option<bool>,
 }
 
 impl Default for Launch {
 	fn default() -> Self {
-		Self { wake: Wake::Noop, frames: 2 }
+		Self {
+			wake: Wake::Noop,
+			frames: 2,
+			#[cfg(windows)]
+			system_title_bar: None,
+		}
 	}
 }
 
@@ -202,104 +210,133 @@ pub fn set_home_indicator(app: &mut Tern, points: f64) {
 		.var("--tn-home", format!("{points}px").as_str());
 }
 
-/// The macOS menu bar (elsewhere none: its keys are `keys`'s).
+/// Whether this platform attaches a desktop menu bar to `app`:
 ///
-/// The platform's standard one with Check for Updates… (Restart to Update
-/// while a build is pending), Settings… and the Secure Keyboard Entry
-/// checkbox (as Terminal's) in the app menu, and Reopen Closed Tab in the
-/// File menu. Items show their command's chord in the keymap. The View
-/// menu's Sidebar item reads Show Sidebar while the vertical tab column
-/// hides, and is disabled with tabs along the top; its Widget Bar item reads
-/// Show Widget Bar while the bar is put away, and is disabled with no widget
-/// in it; its Files item reads Hide Files, checked, while the pane shows;
-/// Ask Carly… follows them. The Help menu opens the documentation site.
+/// - **macOS**: full native menu bar always shown.
+/// - **Linux**: installs desktop menu accelerators without altering CSD.
+/// - **Windows**: attached only while `system_title_bar` is on (and not in the
+///   quick terminal), because `SetMenu` removes the custom client frame.
+/// - **Mobile / web**: none.
+const fn has_menu_bar(app: &Tern) -> bool {
+	cfg!(target_os = "macos")
+		|| cfg!(target_os = "linux")
+		|| (cfg!(windows) && app.session.settings.system_title_bar && !app.is_quick())
+}
+
+/// The desktop menu bar (macOS always; Linux for menu accelerators; Windows
+/// when `system_title_bar` is on so custom client-side decorations stay
+/// intact otherwise; mobile and web none).
+///
+/// Built declaratively from [`Command`] descriptors while preserving every
+/// existing macOS item id (`SETTINGS_ITEM`, `NEW_WINDOW_ITEM`,
+/// `NEW_NOTE_ITEM`, `REOPEN_TAB_ITEM`, `SIDEBAR_ITEM`, `WIDGET_BAR_ITEM`,
+/// `FILES_ITEM`, `REVEAL_ITEM`, `CARLY_ITEM`, `HELP_ITEM`, `SECURE_ITEM`,
+/// `UPDATE_ITEM`) plus the SQLite and notebook submenus. Items show their
+/// command's chord in the keymap.
 pub fn menu_bar(app: &Tern) -> Option<Menu> {
+	has_menu_bar(app).then(|| build_menu_bar(app, cfg!(target_os = "macos")))
+}
+
+/// Builds the desktop menu bar for `app`; `mac` selects the macOS app menu
+/// layout versus the Windows/Linux File + Help layout.
+fn build_menu_bar(app: &Tern, mac: bool) -> Menu {
 	let files = super::files::is_open(app);
 	let sidebar = super::sidebar::hidden(app);
 	let widget_bar = super::widgets::hidden(app);
-	cfg!(target_os = "macos").then(|| {
+	let mut bar = Menu::new();
+
+	if mac {
 		let settings =
-			with_keys(Action::new(SETTINGS_ITEM, Command::Preferences.label()), Command::Preferences);
+			named_cmd_item(SETTINGS_ITEM, Command::Preferences.label(), Command::Preferences);
 		let app_menu = update_item(app).map_or_else(Menu::new, |update| Menu::new().item(update));
 		let secure = Action::new(SECURE_ITEM, "Secure Keyboard Entry")
 			.checked(app.session.settings.secure_keyboard_entry);
-		Menu::new()
-			.item(Submenu::app_menu(app_menu.item(settings).separator().item(secure)))
-			.submenu(
-				"&File",
-				notebook_items(
-					app,
-					database_items(
-						app,
-						Menu::new()
-							.item(
-								with_keys(Action::new(NEW_WINDOW_ITEM, "New Window"), Command::NewWindow)
-									.enabled(super::windows::can_open(app)),
-							)
-							.item(with_keys(Action::new(NEW_NOTE_ITEM, "New Note"), Command::NewNote))
-							.item(with_keys(
-								Action::new(REOPEN_TAB_ITEM, "Reopen Closed Tab"),
-								Command::ReopenClosedTab,
-							))
-							.separator(),
-					),
+		bar = bar.item(Submenu::app_menu(app_menu.item(settings).separator().item(secure)));
+	}
+
+	let mut file_menu = notebook_items(
+		app,
+		database_items(
+			app,
+			Menu::new()
+				.item(cmd_item(Command::NewTab))
+				.item(
+					named_cmd_item(NEW_WINDOW_ITEM, "New Window", Command::NewWindow)
+						.enabled(super::windows::can_open(app)),
 				)
-				.role(Role::Close),
+				.item(named_cmd_item(NEW_NOTE_ITEM, "New Note", Command::NewNote))
+				.item(named_cmd_item(REOPEN_TAB_ITEM, "Reopen Closed Tab", Command::ReopenClosedTab))
+				.separator(),
+		),
+	)
+	.item(cmd_item(Command::ClosePane));
+	if !mac {
+		file_menu = file_menu.separator().item(named_cmd_item(
+			SETTINGS_ITEM,
+			Command::Preferences.label(),
+			Command::Preferences,
+		));
+	}
+	file_menu = file_menu.role(Role::Close);
+
+	let shell_menu = Menu::new()
+		.item(cmd_item(Command::SplitRight))
+		.item(cmd_item(Command::SplitDown))
+		.item(cmd_item(Command::Zoom))
+		.separator()
+		.item(cmd_item(Command::NextTab))
+		.item(cmd_item(Command::PrevTab))
+		.separator()
+		.item(cmd_item(Command::Find));
+
+	let view_menu = Menu::new()
+		.item(cmd_item(Command::ShowCommands))
+		.separator()
+		.item(
+			named_cmd_item(
+				SIDEBAR_ITEM,
+				if sidebar == Some(true) {
+					"Show Sidebar"
+				} else {
+					"Hide Sidebar"
+				},
+				Command::Sidebar,
 			)
-			.item(Submenu::edit_menu())
-			.submenu(
-				"&View",
-				Menu::new()
-					.item(
-						with_keys(
-							Action::new(
-								SIDEBAR_ITEM,
-								if sidebar == Some(true) {
-									"Show Sidebar"
-								} else {
-									"Hide Sidebar"
-								},
-							),
-							Command::Sidebar,
-						)
-						.enabled(sidebar.is_some()),
-					)
-					.item(
-						with_keys(
-							Action::new(
-								WIDGET_BAR_ITEM,
-								if widget_bar == Some(true) {
-									"Show Widget Bar"
-								} else {
-									"Hide Widget Bar"
-								},
-							),
-							Command::WidgetBar,
-						)
-						.enabled(widget_bar.is_some()),
-					)
-					.item(
-						with_keys(
-							Action::new(FILES_ITEM, super::files::toggle_label(files)),
-							Command::Files,
-						)
-						.checked(files),
-					)
-					.item(Action::new(REVEAL_ITEM, "Reveal Active File"))
-					.separator()
-					.item(with_keys(Action::new(CARLY_ITEM, Command::Carly.label()), Command::Carly))
-					.separator()
-					.role(Role::ToggleFullScreen),
+			.enabled(sidebar.is_some()),
+		)
+		.item(
+			named_cmd_item(
+				WIDGET_BAR_ITEM,
+				if widget_bar == Some(true) {
+					"Show Widget Bar"
+				} else {
+					"Hide Widget Bar"
+				},
+				Command::WidgetBar,
 			)
-			.item(Submenu::window_menu())
-			.item(
-				Submenu::new(
-					"&Help",
-					Menu::new().item(with_keys(Action::new(HELP_ITEM, "Tern Help"), Command::Help)),
-				)
-				.kind(SubmenuKind::Help),
-			)
-	})
+			.enabled(widget_bar.is_some()),
+		)
+		.item(
+			named_cmd_item(FILES_ITEM, super::files::toggle_label(files), Command::Files)
+				.checked(files),
+		)
+		.item(named_cmd_item(REVEAL_ITEM, "Reveal Active File", Command::RevealActiveFile))
+		.separator()
+		.item(named_cmd_item(CARLY_ITEM, Command::Carly.label(), Command::Carly))
+		.separator()
+		.role(Role::ToggleFullScreen);
+
+	let mut help_menu = Menu::new().item(named_cmd_item(HELP_ITEM, "Tern Help", Command::Help));
+	if !mac && let Some(update) = update_item(app) {
+		help_menu = help_menu.separator().item(update);
+	}
+
+	bar.submenu("&File", file_menu)
+		.item(Submenu::edit_menu())
+		.submenu("&Shell", shell_menu)
+		.submenu("&View", view_menu)
+		.item(Submenu::window_menu())
+		.item(Submenu::new("&Help", help_menu).kind(SubmenuKind::Help))
 }
 
 /// `menu` with the File menu's database items after it (New Database…,
@@ -332,6 +369,16 @@ const fn update_item(_app: &Tern) -> Option<Action> {
 	None
 }
 
+/// A menu item driven directly by `command`'s id, label, and bound keys.
+fn cmd_item(command: Command) -> Action {
+	with_keys(Action::new(command.id(), command.label()), command)
+}
+
+/// A menu item for `command` with a stable item `id` and custom `label`.
+fn named_cmd_item(id: &str, label: &str, command: Command) -> Action {
+	with_keys(Action::new(id, label), command)
+}
+
 /// Menu item `item` with `command`'s first keys in the keymap a menu can
 /// show: a single chord, or a modifier tapped twice (`⌘⌘`; menus show no
 /// other sequences).
@@ -341,7 +388,7 @@ fn with_keys(item: Action, command: Command) -> Action {
 		keymap
 			.keys(&super::keymap::Action::Run(command))
 			.find_map(|keys| match keys {
-				[chord] => chord.to_string().parse::<Accelerator>().ok(),
+				[chord] => chord_accelerator(chord),
 				[tap, again] if tap == again => tap.tapped().and_then(double_tap),
 				_ => None,
 			});
@@ -349,6 +396,31 @@ fn with_keys(item: Action, command: Command) -> Action {
 		Some(accelerator) => item.accelerator(accelerator),
 		None => item,
 	}
+}
+
+/// Single-chord menu accelerator for `chord` on this host; `None` when a
+/// menu cannot represent it or (on macOS) when AppKit would intercept a
+/// bare Control+letter chord meant for terminal programs.
+fn chord_accelerator(chord: &stencil_ui::Shortcut) -> Option<Accelerator> {
+	let mut accel: Accelerator = chord.to_string().parse().ok()?;
+	let pc = Keyboard::HOST.is_pc();
+	let m = chord.mods;
+	accel.mods = AccelMods {
+		shortcut: m.primary,
+		ctrl:     m.secondary && !pc,
+		alt:      m.alt,
+		shift:    m.shift,
+		meta:     m.secondary && pc,
+	};
+	if cfg!(target_os = "macos")
+		&& matches!(accel.key, Key::Char(c) if c.is_alphabetic())
+		&& accel.mods.ctrl
+		&& !accel.mods.shortcut
+		&& !accel.mods.meta
+	{
+		return None;
+	}
+	Some(accel)
 }
 
 /// The menu accelerator of modifier `flag`, as this host reports it, tapped
@@ -724,39 +796,39 @@ impl Doc for Tern {
 		if super::account::is_shown(self) {
 			return;
 		}
-		if id == SETTINGS_ITEM {
-			Command::Preferences.run(self);
-		} else if id == UPDATE_ITEM {
-			if Command::RestartToUpdate.available(self) {
-				Command::RestartToUpdate.run(self);
-			} else {
-				Command::CheckForUpdates.run(self);
-			}
-		} else if id == SECURE_ITEM {
-			self.session.toggle_secure_keyboard_entry();
-			self.render();
-		} else if id == SIDEBAR_ITEM {
-			Command::Sidebar.run(self);
-		} else if id == WIDGET_BAR_ITEM {
-			Command::WidgetBar.run(self);
-		} else if id == FILES_ITEM {
-			Command::Files.run(self);
-		} else if id == REVEAL_ITEM {
-			Command::RevealActiveFile.run(self);
-		} else if id == NEW_NOTE_ITEM {
-			Command::NewNote.run(self);
-		} else if id == NEW_WINDOW_ITEM {
-			Command::NewWindow.run(self);
-		} else if id == REOPEN_TAB_ITEM {
-			Command::ReopenClosedTab.run(self);
-		} else if id == CARLY_ITEM {
-			Command::Carly.run(self);
-		} else if id == HELP_ITEM {
-			Command::Help.run(self);
-		} else if id.starts_with("sqlite.") {
-			super::sqlite::menu_action(self, id);
-		} else if id.starts_with("notebook.") {
-			super::notebook::menu_action(self, id);
+		match id {
+			SETTINGS_ITEM => Command::Preferences.run(self),
+			UPDATE_ITEM => {
+				if Command::RestartToUpdate.available(self) {
+					Command::RestartToUpdate.run(self);
+				} else {
+					Command::CheckForUpdates.run(self);
+				}
+			},
+			SECURE_ITEM => {
+				self.session.toggle_secure_keyboard_entry();
+				self.render();
+			},
+			SIDEBAR_ITEM => Command::Sidebar.run(self),
+			WIDGET_BAR_ITEM => Command::WidgetBar.run(self),
+			FILES_ITEM => Command::Files.run(self),
+			REVEAL_ITEM => Command::RevealActiveFile.run(self),
+			NEW_NOTE_ITEM => Command::NewNote.run(self),
+			NEW_WINDOW_ITEM => Command::NewWindow.run(self),
+			REOPEN_TAB_ITEM => Command::ReopenClosedTab.run(self),
+			CARLY_ITEM => Command::Carly.run(self),
+			HELP_ITEM => Command::Help.run(self),
+			_ if id.starts_with("sqlite.") => {
+				super::sqlite::menu_action(self, id);
+			},
+			_ if id.starts_with("notebook.") => {
+				super::notebook::menu_action(self, id);
+			},
+			_ => {
+				if let Some(command) = Command::from_id(id) {
+					command.run(self);
+				}
+			},
 		}
 	}
 
@@ -821,7 +893,12 @@ impl Doc for Tern {
 		crate::plugins::set_wake(self, woken.tagged(Source::Plugins));
 		#[cfg(target_arch = "wasm32")]
 		crate::web::fonts::set_wake(self, woken.tagged(Source::WebFonts));
-		self.launch = Launch { wake: woken.tagged(Source::Session), frames: 0 };
+		self.launch = Launch {
+			wake: woken.tagged(Source::Session),
+			frames: 0,
+			#[cfg(windows)]
+			system_title_bar: None,
+		};
 		self.woken = Some(woken);
 	}
 
@@ -1342,6 +1419,14 @@ impl Tern {
 			if !self.is_quick() && super::csd::apply(self, host) {
 				return;
 			}
+			#[cfg(windows)]
+			if !self.is_quick() {
+				let want = self.session.settings.system_title_bar;
+				if self.launch.system_title_bar != Some(want) {
+					self.launch.system_title_bar = Some(want);
+					self.bar.set_bar(menu_bar(self));
+				}
+			}
 			// Each window quits once: the host may still deliver events (each
 			// syncing again) while its window goes away, and a second pass would
 			// relaunch twice. The window that asked quits last, the update's
@@ -1716,5 +1801,88 @@ mod tests {
 		assert!(!draggable(at(-1280.0 + 63.0, 300.0), &[main]));
 		assert!(!draggable(at(400.0, 1080.0 - 16.0), &[main]), "its top below the screen");
 		assert!(!draggable(at(400.0, 25.0 - 17.0), &[main]), "its top above the screen");
+	}
+
+	#[test]
+	fn desktop_menu_bar_preserves_legacy_ids_and_routes_commands() {
+		use stencil_platform::menu::{Command as MenuCommand, Entry, Target, resolve};
+
+		fn collect_ids(entries: &[Entry], out: &mut Vec<String>) {
+			for entry in entries {
+				match entry {
+					Entry::Item(item) => {
+						if let MenuCommand::Id(id) = &item.command {
+							out.push(id.clone());
+						}
+					},
+					Entry::Branch(branch) => collect_ids(&branch.entries, out),
+					_ => {},
+				}
+			}
+		}
+
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		super::super::keys::apply(&mut app);
+
+		let legacy_common = [
+			SETTINGS_ITEM,
+			NEW_WINDOW_ITEM,
+			NEW_NOTE_ITEM,
+			REOPEN_TAB_ITEM,
+			SIDEBAR_ITEM,
+			WIDGET_BAR_ITEM,
+			FILES_ITEM,
+			REVEAL_ITEM,
+			CARLY_ITEM,
+			HELP_ITEM,
+		];
+		let command_ids = [
+			Command::NewTab.id(),
+			Command::SplitRight.id(),
+			Command::SplitDown.id(),
+			Command::ClosePane.id(),
+			Command::Find.id(),
+			Command::ShowCommands.id(),
+			Command::Zoom.id(),
+			Command::NextTab.id(),
+			Command::PrevTab.id(),
+		];
+
+		for (mac, target) in [(true, Target::Mac), (false, Target::Windows), (false, Target::Linux)] {
+			let bar = build_menu_bar(&app, mac);
+			let mut ids = Vec::new();
+			collect_ids(&resolve(&bar, target, "Tern"), &mut ids);
+			for expected in legacy_common {
+				assert!(ids.iter().any(|id| id == expected), "{target:?} missing {expected}");
+			}
+			if mac {
+				assert!(ids.iter().any(|id| id == SECURE_ITEM), "macOS missing {SECURE_ITEM}");
+			}
+			for expected in command_ids {
+				assert!(ids.iter().any(|id| id == expected), "{target:?} missing {expected}");
+			}
+			for id in &ids {
+				let is_known_special = legacy_common.contains(&id.as_str())
+					|| id == SECURE_ITEM
+					|| id == UPDATE_ITEM
+					|| id.starts_with("sqlite.")
+					|| id.starts_with("notebook.");
+				if !is_known_special {
+					assert!(
+						Command::from_id(id).is_some(),
+						"{target:?}: menu item `{id}` must resolve via Command::from_id"
+					);
+				}
+			}
+		}
+
+		#[cfg(windows)]
+		{
+			app.session.settings.system_title_bar = false;
+			assert!(menu_bar(&app).is_none(), "Windows CSD keeps HMENU detached");
+			app.session.settings.system_title_bar = true;
+			assert!(menu_bar(&app).is_some(), "Windows system title bar attaches menu");
+		}
 	}
 }
