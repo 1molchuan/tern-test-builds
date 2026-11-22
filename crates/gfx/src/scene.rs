@@ -908,6 +908,8 @@ pub struct Scene {
 	glyph_runs:               Vec<(Range<usize>, u64)>,
 	/// This scene itself needs write access while planning a deferred SVG.
 	svg_rasters:              bool,
+	/// Whether appending this recording may need to rebase stroke points.
+	has_strokes:              bool,
 	/// Images the scene's own draws and layer filters sample: one entry per
 	/// use, in recording order.
 	images:                   Vec<ImageId>,
@@ -993,6 +995,7 @@ impl Scene {
 		self.paths.clear();
 		self.glyph_runs.clear();
 		self.svg_rasters = false;
+		self.has_strokes = false;
 		self.images.clear();
 		self.slots.clear();
 		#[cfg(feature = "custom-gpu")]
@@ -1018,9 +1021,16 @@ impl Scene {
 			self.retain_image(lease);
 		}
 		let [glyphs, effects, points] = self.append_payloads(other);
+		let n = other.cmds.len();
+		if n == 0 {
+			return;
+		}
 		let start = self.cmds.len();
 		self.cmds.extend_from_slice(&other.cmds);
-		if glyphs | effects | points != 0 {
+		if (glyphs != 0 && !other.glyph_runs.is_empty())
+			|| (effects != 0 && !other.glyph_effects.is_empty())
+			|| (points != 0 && other.has_strokes)
+		{
 			for cmd in &mut self.cmds[start..] {
 				rebase_cmd(cmd, glyphs, effects, points);
 			}
@@ -1039,7 +1049,10 @@ impl Scene {
 			}
 		}
 		let [glyphs, effects, points] = self.append_payloads(other);
-		if glyphs | effects | points != 0 {
+		if (glyphs != 0 && !other.glyph_runs.is_empty())
+			|| (effects != 0 && !other.glyph_effects.is_empty())
+			|| (points != 0 && other.has_strokes)
+		{
 			for cmd in &mut other.cmds {
 				rebase_cmd(cmd, glyphs, effects, points);
 			}
@@ -1080,6 +1093,7 @@ impl Scene {
 				.map(|(range, hash)| (range.start + glyphs..range.end + glyphs, *hash)),
 		);
 		self.svg_rasters |= other.svg_rasters;
+		self.has_strokes |= other.has_strokes;
 		self.images.extend_from_slice(&other.images);
 		self.slots.extend_from_slice(&other.slots);
 		let changed_reach = !other.images.is_empty() || !other.refs.is_empty();
@@ -1125,6 +1139,7 @@ impl Scene {
 				self.glyph_runs.push((range.clone(), keys));
 			},
 			Cmd::SvgRaster { .. } => self.svg_rasters = true,
+			Cmd::Stroke { .. } => self.has_strokes = true,
 			_ => {},
 		}
 		self.cmds.push(cmd);
