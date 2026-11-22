@@ -780,7 +780,11 @@ impl HasAnchors {
 	/// Calls `visit` with every anchor filed under a feature of element `n`
 	/// and a test of whether `n` meets that anchor's filter: the visitor runs
 	/// its cheap checks first and asks for the filter only when they pass.
-	fn each_matching(&self, n: &Node, mut visit: impl FnMut(&HasAnchor, &dyn Fn(&HasAnchor) -> bool)) {
+	fn each_matching(
+		&self,
+		n: &Node,
+		mut visit: impl FnMut(&HasAnchor, &dyn Fn(&HasAnchor) -> bool),
+	) {
 		let has = |name: Atom| n.attr(name).and_then(AttrValue::text).is_some();
 		let meets = |anchor: &HasAnchor| anchor.filter.matches(n.tag(), n.classes.as_slice(), &has);
 		let mut test = |list: &[HasAnchor]| {
@@ -1336,16 +1340,18 @@ impl AncestorDeps {
 				let mut seen = 0u8;
 				self.has_inside.each_matching(&nodes[x], |anchor, meets| {
 					if !(seen != 3
-							&& (seen & reach_bit(anchor.reach)) == 0
-							&& anchor.reaches(level)
-							&& (anchor.group == 0
-								|| ((change.groups | below.unwrap_or(u32::MAX)) & anchor.group) != 0)) || !meets(anchor) {
+						&& (seen & reach_bit(anchor.reach)) == 0
+						&& anchor.reaches(level)
+						&& (anchor.group == 0
+							|| ((change.groups | below.unwrap_or(u32::MAX)) & anchor.group) != 0))
+						|| !meets(anchor)
+					{
 						return;
 					}
-						if self.heeds(doc, node, anchor, change, false, &mut below) {
-							seen |= reach_bit(anchor.reach);
-							out.push((x, anchor.reach));
-						}
+					if self.heeds(doc, node, anchor, change, false, &mut below) {
+						seen |= reach_bit(anchor.reach);
+						out.push((x, anchor.reach));
+					}
 				});
 			}
 			let parent = nodes[x].parent;
@@ -1384,35 +1390,43 @@ impl AncestorDeps {
 					let earlier = siblings[..i].iter().rev().filter(element).take(near);
 					for (steps, &sibling) in earlier.enumerate() {
 						let mut seen = 0u8;
-						self.has_beside.each_matching(&nodes[sibling], |anchor, meets| {
-							if !(seen != 3
+						self
+							.has_beside
+							.each_matching(&nodes[sibling], |anchor, meets| {
+								if !(seen != 3
 									&& (seen & reach_bit(anchor.reach)) == 0
 									&& anchor.reaches(level)
 									&& (anchor.positional || anchor.far || steps < anchor.span)
 									&& ((level == 0 && change.subtree)
 										|| anchor.group == 0
-										|| ((change.groups | below.unwrap_or(u32::MAX)) & anchor.group) != 0)) || !meets(anchor) {
-								return;
-							}
+										|| ((change.groups | below.unwrap_or(u32::MAX)) & anchor.group) != 0))
+									|| !meets(anchor)
+								{
+									return;
+								}
 								if self.heeds(doc, node, anchor, change, level == 0, &mut below) {
 									seen |= reach_bit(anchor.reach);
 									out.push((sibling, anchor.reach));
 								}
-						});
+							});
 					}
 					if level == 0 && self.has_beside.positional {
 						for &sibling in siblings[i + 1..].iter().filter(element) {
 							let mut seen = 0u8;
-							self.has_beside.each_matching(&nodes[sibling], |anchor, meets| {
-								if !(seen != 3
+							self
+								.has_beside
+								.each_matching(&nodes[sibling], |anchor, meets| {
+									if !(seen != 3
 										&& (seen & reach_bit(anchor.reach)) == 0
 										&& anchor.reaches(level)
-										&& anchor.positional) || !meets(anchor) {
-									return;
-								}
+										&& anchor.positional)
+										|| !meets(anchor)
+									{
+										return;
+									}
 									seen |= reach_bit(anchor.reach);
 									out.push((sibling, anchor.reach));
-							});
+								});
 						}
 					}
 				}
