@@ -53,6 +53,7 @@
 
 use std::{borrow::Cow, fmt::Write as _, num::NonZero, str::FromStr};
 
+use stencil_hash::HashMap;
 use stencil_kit::{
 	MenuItem,
 	motion::{
@@ -914,15 +915,18 @@ fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stashed>) {
 			});
 			clamp_size(want, &f, mode, aspect(app, pip.pane, mode))
 		};
-		let recency = |c: Corner| {
-			pips
-				.iter()
-				.filter(|p| p.owner == owner && p.corner == c && p.stashed.is_none())
-				.map(|p| p.raised)
-				.max()
-				.unwrap_or(0)
-		};
+		let corner_idx = |c: Corner| usize::from(c.bottom()) * 2 + usize::from(c.right());
+		let mut recencies = [0u64; 4];
+		for p in pips
+			.iter()
+			.filter(|p| p.owner == owner && p.stashed.is_none())
+		{
+			let slot = &mut recencies[corner_idx(p.corner)];
+			*slot = (*slot).max(p.raised);
+		}
+		let recency = |c: Corner| recencies[corner_idx(c)];
 		let first = placed.len();
+		let mut corner_ranges = [(0usize, 0usize); 4];
 		for side_right in [false, true] {
 			let top = Corner::of(side_right, false);
 			let bottom = Corner::of(side_right, true);
@@ -974,6 +978,7 @@ fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stashed>) {
 				}
 			}
 			for (i, (corner, col)) in cols.iter().enumerate() {
+				let start = placed.len();
 				let other = height(&cols[1 - i].1, decked[1 - i]);
 				let fanned = decked[i]
 					&& app
@@ -1037,6 +1042,7 @@ fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stashed>) {
 						z,
 					});
 				}
+				corner_ranges[corner_idx(*corner)] = (start, placed.len());
 			}
 		}
 		// Columns share no edge across the frame, so a narrow owner can put
@@ -1045,28 +1051,60 @@ fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stashed>) {
 		// Focused and dragged cards may cover others for a while.
 		let resting =
 			|p: &Placed| p.mode == Mode::Glance && p.deck != Deck::Hidden && Some(p.pane) != dragged;
-		while let Some((a, b)) = placed[first..]
-			.iter()
-			.filter(|p| resting(p) && !p.corner.right())
-			.find_map(|a| {
-				placed[first..]
-					.iter()
-					.filter(|b| resting(b) && b.corner.right())
-					.find(|b| {
+		let mut bounds: [Option<(f32, f32, f32, f32)>; 4] = [None; 4];
+		for p in placed[first..].iter().filter(|p| resting(p)) {
+			let i = corner_idx(p.corner);
+			let b = &mut bounds[i];
+			*b = Some(match *b {
+				Some((x0, y0, x1, y1)) => {
+					(x0.min(p.bx.x), y0.min(p.bx.y), x1.max(p.bx.x + p.bx.w), y1.max(p.bx.y + p.bx.h))
+				},
+				None => (p.bx.x, p.bx.y, p.bx.x + p.bx.w, p.bx.y + p.bx.h),
+			});
+		}
+		let mut eliminated = [false; 4];
+		for left in [Corner::TopLeft, Corner::BottomLeft] {
+			for right in [Corner::TopRight, Corner::BottomRight] {
+				let (li, ri) = (corner_idx(left), corner_idx(right));
+				if eliminated[li] || eliminated[ri] {
+					continue;
+				}
+				let (Some(lb), Some(rb)) = (bounds[li], bounds[ri]) else {
+					continue;
+				};
+				if lb.2 + GAP <= rb.0 || lb.3 <= rb.1 || rb.3 <= lb.1 {
+					continue;
+				}
+				let ((ls, le), (rs, re)) = (corner_ranges[li], corner_ranges[ri]);
+				let overlap = placed[ls..le].iter().filter(|p| resting(p)).any(|a| {
+					placed[rs..re].iter().filter(|p| resting(p)).any(|b| {
 						a.bx.x + a.bx.w + GAP > b.bx.x
 							&& a.bx.y < b.bx.y + b.bx.h
 							&& b.bx.y < a.bx.y + a.bx.h
 					})
-					.map(|b| (a.corner, b.corner))
-			}) {
-			let older = if recency(a) >= recency(b) { b } else { a };
-			crowded.extend(
-				placed[first..]
-					.iter()
-					.filter(|p| p.corner == older)
-					.map(|p| p.pane),
-			);
-			placed.retain(|p| p.owner != owner || p.corner != older);
+				});
+				if overlap {
+					let older = if recency(left) >= recency(right) {
+						right
+					} else {
+						left
+					};
+					eliminated[corner_idx(older)] = true;
+				}
+			}
+		}
+		if eliminated.iter().any(|&e| e) {
+			let mut write = first;
+			for read in first..placed.len() {
+				let p = &placed[read];
+				if eliminated[corner_idx(p.corner)] {
+					crowded.push(p.pane);
+				} else {
+					placed.swap(write, read);
+					write += 1;
+				}
+			}
+			placed.truncate(write);
 		}
 		// Stash tabs down each edge, from where the corner slot would be.
 		for p in tab.pips.iter().filter(|p| p.owner == owner) {
@@ -1594,12 +1632,16 @@ fn catch(app: &mut Tern, pane: u64) -> Option<([f64; 2], [f64; 2])> {
 	caught
 }
 
+/// Shows card `p` at rest with tilt `tilt`.
+fn rest_with(app: &mut Tern, root: NodeId, p: &Placed, tilt: (f32, f32)) {
+	let mut s = Vec::new();
+	write_transform(&mut s, (0.0, 0.0), tilt, peek_of(p.deck, p.corner.bottom()));
+	set_transform(app, root, p.pane, &s);
+}
+
 /// Shows card `p` at rest (leaning toward the pointer, when it does).
 fn rest(app: &mut Tern, root: NodeId, p: &Placed) {
-	let t = leaned(app, p.pane, rest_tilt(p));
-	let mut s = Vec::new();
-	write_transform(&mut s, (0.0, 0.0), t, peek_of(p.deck, p.corner.bottom()));
-	set_transform(app, root, p.pane, &s);
+	rest_with(app, root, p, leaned(app, p.pane, rest_tilt(p)));
 }
 
 /// Whether card `p` rests in its box, free to lean: a whole glance card no
@@ -1665,10 +1707,21 @@ fn unaim(app: &mut Tern, id: u64) {
 /// transform or, while it is dragged, on the drag's. Drops those back at
 /// rest and those of cards no longer laid out. True while one still moves.
 fn step_leans(app: &mut Tern) -> bool {
+	if app.pip.leans.is_empty() {
+		return false;
+	}
 	let now = app.ui.now;
 	let spring = lean_spring();
 	let mut moving = false;
 	let mut i = 0;
+	let calm_laid: HashMap<u64, usize> = app
+		.pip
+		.laid
+		.iter()
+		.enumerate()
+		.filter(|(_, p)| calm(app, p))
+		.map(|(i, p)| (p.pane, i))
+		.collect();
 	while let Some(l) = app.pip.leans.get_mut(i) {
 		let dt = ((now - l.last) / 1000.0).clamp(0.0, 0.05);
 		l.last = now;
@@ -1681,6 +1734,13 @@ fn step_leans(app: &mut Tern) -> bool {
 			(l.x, l.y) = (Spring::at(tx), Spring::at(ty));
 		}
 		let (pane, home) = (l.pane, l.to == (0.0, 0.0));
+		#[expect(clippy::cast_possible_truncation, reason = "a lean in -1..1")]
+		let (lx, ly) = if settled && home {
+			(0.0_f32, 0.0_f32)
+		} else {
+			(l.x.x as f32, l.y.x as f32)
+		};
+		let deg = l.deg;
 		moving |= !settled;
 		let drag = app
 			.pip
@@ -1688,28 +1748,27 @@ fn step_leans(app: &mut Tern) -> bool {
 			.as_ref()
 			.filter(|d| d.pane == pane && d.lifted)
 			.map(|d| (d.root, d.offset, d.tilt));
-		let placed = app
-			.pip
-			.laid
-			.iter()
-			.find(|p| p.pane == pane && calm(app, p))
-			.cloned();
+		let placed = calm_laid.get(&pane).map(|&idx| app.pip.laid[idx].clone());
 		if (settled && home) || (drag.is_none() && placed.is_none()) {
 			app.pip.leans.swap_remove(i);
 		} else {
 			i += 1;
 		}
-		if let Some((root, offset, tilt)) = drag {
-			let t = leaned(app, pane, tilt);
+		if let Some((root, offset, mut tilt)) = drag {
+			tilt.0 -= deg * lx;
+			tilt.1 += deg * ly;
 			if let Some(d) = app.pip.drag.as_mut() {
-				write_transform(&mut d.transform, offset, t, None);
+				write_transform(&mut d.transform, offset, tilt, None);
 				let t = d.transform.clone();
 				app.ui.style(root).set(Property::Transform, t);
 			}
 		} else if let Some(p) = placed
 			&& let Some(root) = app.stage.pane_root(pane)
 		{
-			rest(app, root, &p);
+			let mut tilt = rest_tilt(&p);
+			tilt.0 -= deg * lx;
+			tilt.1 += deg * ly;
+			rest_with(app, root, &p, tilt);
 		}
 	}
 	moving
