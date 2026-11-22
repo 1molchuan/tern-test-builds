@@ -54,6 +54,8 @@ use std::{
 	time::{Duration, Instant, SystemTime},
 };
 
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::Value;
 use stencil_color::{ColorSpace, Lab, Oklab, Oklch, Rgb8, Rgba8};
@@ -79,12 +81,18 @@ const CONFIGS: [&str; 2] = ["config.yml", "config.yaml"];
 /// How long theme files must stay still before the catalog reads them.
 const WATCH: Duration = Duration::from_millis(400);
 
-/// Rechecks volumes without events, keeping mobile's polling-only cadence.
+/// Rechecks watched directories when OS watches are active, keeping
+/// mobile's polling-only cadence.
 const SAFETY_POLL: Duration = if cfg!(any(target_os = "macos", target_os = "linux", windows)) {
-	Duration::from_secs(5)
+	Duration::from_secs(30)
 } else {
 	WATCH
 };
+
+/// Fallback poll interval on desktop when an OS watch is unavailable or not
+/// live.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+const FALLBACK_POLL: Duration = Duration::from_secs(5);
 
 /// One theme, every color resolved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,9 +215,15 @@ fn files(dir: &Path, ext: &str) -> Vec<(String, PathBuf)> {
 	};
 	entries
 		.flatten()
-		.map(|e| e.path())
-		.filter(|p| p.extension().is_some_and(|e| e == ext))
-		.filter_map(|p| Some((p.file_stem()?.to_str()?.to_owned(), p)))
+		.filter_map(|entry| {
+			let name = entry.file_name();
+			let name = Path::new(&name);
+			if !name.extension().is_some_and(|e| e == ext) {
+				return None;
+			}
+			let stem = name.file_stem()?.to_str()?.to_owned();
+			Some((stem, entry.path()))
+		})
 		.collect()
 }
 
@@ -731,6 +745,101 @@ struct Watcher {
 	thread:  Option<JoinHandle<()>>,
 }
 
+/// Buffered events delivered by OS file/tree watches before the worker wakes.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[derive(Default)]
+struct WatchPending {
+	/// Needs a full directory rescan (a theme folder changed or appeared).
+	rescan: bool,
+	/// Specific tracked files whose content or metadata changed.
+	files:  Vec<PathBuf>,
+}
+
+/// Per-folder watch state on desktop: uses `stencil_os::watch::tree` when
+/// the folder exists (avoiding watching `folder.parent()` via `FileSet`) and
+/// falls back to watching the missing path on `FileWatch` until created.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+struct FolderWatch {
+	/// Normalized absolute path matching `TreeWatch` and `FileWatch` events.
+	abs:            PathBuf,
+	/// Active directory-granularity watch while `abs.is_dir()` holds.
+	tree:           Option<stencil_os::watch::TreeWatch>,
+	/// Whether `abs` is currently registered on `FileWatch` while absent.
+	absent_watched: bool,
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+impl FolderWatch {
+	/// Normalizes `path` the same way `stencil_os::watch::tree` normalizes its
+	/// root.
+	fn new(path: &Path) -> Self {
+		let abs = std::path::absolute(path)
+			.map_or_else(|_| path.to_path_buf(), |p| p.components().collect());
+		Self { abs, tree: None, absent_watched: false }
+	}
+}
+
+/// Reconciles `folders` with disk state, returning whether all OS watches are
+/// live.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn sync_folders(
+	folders: &mut [FolderWatch],
+	watch: Option<&stencil_os::watch::FileWatch>,
+	pending: &Arc<Mutex<WatchPending>>,
+	signal: &flume::Sender<()>,
+) -> bool {
+	let mut all_live = watch.is_some();
+	for folder in folders {
+		if folder.abs.is_dir() {
+			if folder.absent_watched {
+				if let Some(watch) = watch {
+					watch.remove(&folder.abs);
+				}
+				folder.absent_watched = false;
+			}
+			if folder.tree.is_none() {
+				let abs = folder.abs.clone();
+				let pending = Arc::clone(pending);
+				let notify = signal.clone();
+				let sink: stencil_os::watch::Sink = Box::new(move |events| {
+					let relevant = events.iter().any(|event| match event {
+						stencil_os::watch::Event::Dir(p) => *p == abs,
+						stencil_os::watch::Event::Rescan(_)
+						| stencil_os::watch::Event::File(_)
+						| stencil_os::watch::Event::Removed(_) => true,
+					});
+					if relevant {
+						pending.lock().rescan = true;
+						let _ = notify.try_send(());
+					}
+				});
+				match stencil_os::watch::tree(&folder.abs, Duration::from_millis(50), sink) {
+					Ok(tree) => folder.tree = Some(tree),
+					Err(error) => tracing::debug!(
+						dir = %folder.abs.display(),
+						%error,
+						"theme folder tree watch unavailable",
+					),
+				}
+			}
+			if let Some(tree) = &folder.tree {
+				all_live &= tree.live();
+			} else {
+				all_live = false;
+			}
+		} else {
+			folder.tree = None;
+			if !folder.absent_watched
+				&& let Some(watch) = watch
+			{
+				watch.add(&folder.abs);
+				folder.absent_watched = true;
+			}
+		}
+	}
+	all_live
+}
+
 impl Watcher {
 	/// Watches folders and their theme files, settling events before waking the
 	/// UI.
@@ -743,12 +852,54 @@ impl Watcher {
 	) {
 		let (signal, events) = flume::bounded::<()>(1);
 		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		let pending = Arc::new(Mutex::new(WatchPending::default()));
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		let mut folders: Vec<FolderWatch> = dirs
+			.tern
+			.iter()
+			.cloned()
+			.chain(dirs.omp.iter().map(|source| source.dir.join("themes")))
+			.map(|path| FolderWatch::new(&path))
+			.collect();
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 		let watch = {
+			let folder_paths: Vec<PathBuf> = folders.iter().map(|f| f.abs.clone()).collect();
+			let pending = Arc::clone(&pending);
 			let notify = signal.clone();
 			stencil_os::watch::files(
 				Duration::from_millis(50),
-				Box::new(move |_| {
-					let _ = notify.try_send(());
+				Box::new(move |batch| {
+					let mut state = pending.lock();
+					let mut woke = false;
+					for event in batch {
+						match event {
+							stencil_os::watch::Event::File(path) => {
+								if folder_paths.iter().any(|folder| *folder == path) {
+									state.rescan = true;
+								} else if !state.files.contains(&path) {
+									state.files.push(path);
+								}
+								woke = true;
+							},
+							stencil_os::watch::Event::Removed(path) => {
+								state.rescan = true;
+								if !folder_paths.iter().any(|folder| *folder == path)
+									&& !state.files.contains(&path)
+								{
+									state.files.push(path);
+								}
+								woke = true;
+							},
+							stencil_os::watch::Event::Dir(_) | stencil_os::watch::Event::Rescan(_) => {
+								state.rescan = true;
+								woke = true;
+							},
+						}
+					}
+					drop(state);
+					if woke {
+						let _ = notify.try_send(());
+					}
 				}),
 			)
 			.map_err(|error| tracing::warn!(%error, "theme watch unavailable; polling"))
@@ -757,19 +908,14 @@ impl Watcher {
 		// Keep the event receiver connected even when only polling is available.
 		let _signal = signal;
 		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-		if let Some(watch) = &watch {
-			for folder in dirs
-				.tern
-				.iter()
-				.cloned()
-				.chain(dirs.omp.iter().map(|source| source.dir.join("themes")))
-			{
-				watch.add(&folder);
+		let mut all_live = {
+			if let Some(watch) = &watch {
+				for (path, ..) in &last {
+					watch.add(path);
+				}
 			}
-			for (path, ..) in &last {
-				watch.add(path);
-			}
-		}
+			sync_folders(&mut folders, watch.as_ref(), &pending, &_signal)
+		};
 		// Check once after arming, closing the gap between loading and watching.
 		let mut safety = Instant::now();
 		let mut settle = None;
@@ -784,6 +930,36 @@ impl Watcher {
 				Ok(true) => true,
 				Err(_) => false,
 			};
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			let (rescan, changed_files) = if event {
+				let mut state = pending.lock();
+				(std::mem::take(&mut state.rescan), std::mem::take(&mut state.files))
+			} else {
+				(true, Vec::new())
+			};
+			#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+			let _ = event;
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			let now = if rescan {
+				all_live = sync_folders(&mut folders, watch.as_ref(), &pending, &_signal);
+				stamp(dirs)
+			} else {
+				let mut updated = last.clone();
+				for path in &changed_files {
+					if let Ok(idx) = updated.binary_search_by(|entry| entry.0.cmp(path)) {
+						let meta = std::fs::metadata(path).ok();
+						let (modified, len) = meta_stamp(meta.as_ref());
+						updated[idx].1 = modified;
+						updated[idx].2 = len;
+					} else {
+						all_live = sync_folders(&mut folders, watch.as_ref(), &pending, &_signal);
+						updated = stamp(dirs);
+						break;
+					}
+				}
+				updated
+			};
+			#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 			let now = stamp(dirs);
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			if let Some(watch) = &watch {
@@ -798,8 +974,12 @@ impl Watcher {
 					}
 				}
 			}
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			let file_event = !changed_files.is_empty();
+			#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+			let file_event = false;
 			let at = Instant::now();
-			if event || now != last {
+			if file_event || now != last {
 				changed.store(false, Ordering::Relaxed);
 				settle = Some(at + WATCH);
 			} else if settle.is_some_and(|due| at >= due) {
@@ -808,8 +988,17 @@ impl Watcher {
 				wake.wake();
 			}
 			last = now;
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			let poll_interval = if all_live { SAFETY_POLL } else { FALLBACK_POLL };
+			#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+			let poll_interval = SAFETY_POLL;
 			if at >= safety {
-				safety = at + SAFETY_POLL;
+				safety = at + poll_interval;
+			} else {
+				#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+				{
+					safety = safety.min(at + poll_interval);
+				}
 			}
 		}
 	}
@@ -824,23 +1013,53 @@ impl Drop for Watcher {
 	}
 }
 
+/// Extracts `(modified, len)` from file metadata.
+fn meta_stamp(meta: Option<&std::fs::Metadata>) -> (Option<SystemTime>, u64) {
+	let modified = meta.and_then(|m| m.modified().ok());
+	let len = meta.map_or(0, std::fs::Metadata::len);
+	(modified, len)
+}
+
+/// Appends `(path, modified, len)` for each `<name>.<ext>` entry in `dir`,
+/// reading `DirEntry::metadata()` directly unless the entry is a symlink.
+fn scan_dir(dir: &Path, ext: &str, out: &mut Stamp) {
+	let Ok(entries) = std::fs::read_dir(dir) else {
+		return;
+	};
+	for entry in entries.flatten() {
+		let name = entry.file_name();
+		let name = Path::new(&name);
+		if !name.extension().is_some_and(|e| e == ext)
+			|| name.file_stem().and_then(|s| s.to_str()).is_none()
+		{
+			continue;
+		}
+		let path = entry.path();
+		let meta = match entry.file_type() {
+			Ok(ft) if !ft.is_symlink() => entry.metadata().ok(),
+			_ => std::fs::metadata(&path).ok(),
+		};
+		let (modified, len) = meta_stamp(meta.as_ref());
+		out.push((path, modified, len));
+	}
+}
+
 /// The files under `dirs` as they are now: omp's settings files and the
 /// theme files ([`Dirs::themes`]).
 fn stamp(dirs: &Dirs) -> Stamp {
-	let themes = dirs.themes().map(|(_, path)| path);
-	let configs = dirs
-		.omp
-		.iter()
-		.flat_map(|source| CONFIGS.iter().map(|name| source.dir.join(name)));
-	let mut files: Stamp = configs
-		.chain(themes)
-		.map(|path| {
+	let mut files = Stamp::new();
+	if let Some(source) = &dirs.omp {
+		for name in CONFIGS {
+			let path = source.dir.join(name);
 			let meta = std::fs::metadata(&path).ok();
-			let modified = meta.as_ref().and_then(|m| m.modified().ok());
-			let len = meta.map_or_default(|m| m.len());
-			(path, modified, len)
-		})
-		.collect();
+			let (modified, len) = meta_stamp(meta.as_ref());
+			files.push((path, modified, len));
+		}
+		scan_dir(&source.dir.join("themes"), "json", &mut files);
+	}
+	if let Some(dir) = &dirs.tern {
+		scan_dir(dir, "css", &mut files);
+	}
 	files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
 	files
 }
