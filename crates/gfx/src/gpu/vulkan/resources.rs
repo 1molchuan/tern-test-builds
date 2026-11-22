@@ -1508,6 +1508,22 @@ impl Drop for BindingsInner {
 /// until the GPU ran the bind when it follows streams.
 pub type Resolved = (vk::DescriptorSet, SmallVec<[u32; 8]>, Option<Arc<Set>>);
 
+/// Finds an entry matching `matches` in `items` (checking the MRU tail first),
+/// moves an earlier hit to the back, and returns `true` when found (leaving
+/// the matching entry at `items.last()`).
+fn promote_mru<T>(items: &mut Vec<T>, matches: impl Fn(&T) -> bool) -> bool {
+	if items.last().is_some_and(&matches) {
+		return true;
+	}
+	let earlier = items.len().saturating_sub(1);
+	let Some(at) = items[..earlier].iter().rposition(matches) else {
+		return false;
+	};
+	let item = items.remove(at);
+	items.push(item);
+	true
+}
+
 impl BindingsInner {
 	/// Writes the descriptors of `set` for streams in `views`.
 	fn write(&self, set: vk::DescriptorSet, views: &[StreamView]) {
@@ -1575,6 +1591,17 @@ impl BindingsInner {
 	/// The set and dynamic offsets a bind with the contract's dynamic
 	/// `offsets` reads, following each stream to its current region.
 	pub fn resolve(&self, offsets: &[u32]) -> Result<Resolved, Error> {
+		self.resolve_cached(offsets, None)
+	}
+
+	/// Like [`Self::resolve`], skipping the [`Arc::clone`] of the retained
+	/// [`Set`] when the resolved handle already equals `already_bound`
+	/// (already held by the caller's command buffer).
+	pub(super) fn resolve_cached(
+		&self,
+		offsets: &[u32],
+		already_bound: Option<vk::DescriptorSet>,
+	) -> Result<Resolved, Error> {
 		let layout = &self.layout;
 		let views: SmallVec<[StreamView; 4]> =
 			self.streams.iter().map(|stream| stream.view()).collect();
@@ -1594,9 +1621,12 @@ impl BindingsInner {
 				})
 				.collect();
 			let mut sets = self.sets.lock();
-			let found = sets.iter().position(|set| set.key == key);
-			let set = if let Some(at) = found {
-				Arc::clone(&sets[at])
+			if promote_mru(&mut sets, |set| set.key == key)
+				&& let Some(last) = sets.last()
+			{
+				let raw = last.raw;
+				let follow = (already_bound != Some(raw)).then(|| Arc::clone(last));
+				(raw, follow)
 			} else {
 				// Sets of memory a stream has left are of no more use.
 				sets.retain(|set| set.key.iter().zip(&key).all(|(old, new)| old.0 == new.0));
@@ -1610,9 +1640,8 @@ impl BindingsInner {
 					_rings: views.iter().map(|view| Arc::clone(&view.ring)).collect(),
 				});
 				sets.push(Arc::clone(&set));
-				set
-			};
-			(set.raw, Some(set))
+				(raw, Some(set))
+			}
 		};
 		let dynamic = layout
 			.order

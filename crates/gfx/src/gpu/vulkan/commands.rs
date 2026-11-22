@@ -46,18 +46,23 @@ struct Open {
 	label:   bool,
 }
 
+/// The descriptor set and dynamic offsets currently bound at one group.
+type BoundSet = (vk::DescriptorSet, SmallVec<[u32; 8]>);
+
 /// A recorder of commands.
 pub struct Commands {
-	core:     Arc<Core>,
-	recorder: Option<Recorder>,
-	keep:     Vec<Keep>,
-	stamps:   Vec<(Arc<Watch>, u32)>,
+	core:       Arc<Core>,
+	recorder:   Option<Recorder>,
+	keep:       Vec<Keep>,
+	stamps:     Vec<(Arc<Watch>, u32)>,
 	/// The current pipeline's layout.
-	layout:   vk::PipelineLayout,
+	layout:     vk::PipelineLayout,
 	/// The pass being recorded.
-	open:     Option<Open>,
+	open:       Option<Open>,
 	/// Groups whose last bind failed: draws are dropped until they bind.
-	broken:   u8,
+	broken:     u8,
+	/// Last bound descriptor set and dynamic offsets per group in this pass.
+	bound_sets: [Option<BoundSet>; MAX_GROUPS],
 }
 
 impl std::fmt::Debug for Commands {
@@ -89,13 +94,14 @@ impl Commands {
 			return Err(Core::gone("commands"));
 		}
 		Ok(Self {
-			recorder: Some(core.recorder()?),
-			core:     Arc::clone(core),
-			keep:     Vec::new(),
-			stamps:   Vec::new(),
-			layout:   vk::PipelineLayout::null(),
-			open:     None,
-			broken:   0,
+			recorder:   Some(core.recorder()?),
+			core:       Arc::clone(core),
+			keep:       Vec::new(),
+			stamps:     Vec::new(),
+			layout:     vk::PipelineLayout::null(),
+			open:       None,
+			broken:     0,
+			bound_sets: [const { None }; MAX_GROUPS],
 		})
 	}
 
@@ -308,8 +314,41 @@ impl Commands {
 	}
 }
 
+/// Returns the descriptor set currently bound at `group` when that group is
+/// healthy.
+fn bound_set(bound_sets: &[Option<BoundSet>], broken: u8, group: u32) -> Option<vk::DescriptorSet> {
+	let slot = group as usize;
+	let bit = 1_u8 << slot.min(MAX_GROUPS);
+	if broken & bit != 0 {
+		return None;
+	}
+	bound_sets.get(slot)?.as_ref().map(|(set, _)| *set)
+}
+
+/// Returns whether `group` already has `(set, dynamic)` bound and healthy.
+fn is_bound(
+	bound_sets: &[Option<BoundSet>],
+	broken: u8,
+	group: u32,
+	set: vk::DescriptorSet,
+	dynamic: &[u32],
+) -> bool {
+	let slot = group as usize;
+	let bit = 1_u8 << slot.min(MAX_GROUPS);
+	if broken & bit != 0 {
+		return false;
+	}
+	bound_sets
+		.get(slot)
+		.and_then(Option::as_ref)
+		.is_some_and(|(bound_set, bound_dynamic)| {
+			*bound_set == set && bound_dynamic.as_slice() == dynamic
+		})
+}
+
 impl backend::Commands<Vulkan> for Commands {
 	fn begin_pass(&mut self, desc: &PassDesc<'_, Vulkan>) {
+		self.bound_sets = [const { None }; MAX_GROUPS];
 		let mut open = Open::default();
 		if self.recorder.is_none() {
 			open.skipped = true;
@@ -390,6 +429,7 @@ impl backend::Commands<Vulkan> for Commands {
 		let Some(open) = self.open.take() else {
 			return;
 		};
+		self.bound_sets = [const { None }; MAX_GROUPS];
 		let cb = self.cb();
 		if self.recorder.is_none() {
 			return;
@@ -493,7 +533,11 @@ impl backend::Commands<Vulkan> for Commands {
 				pipeline.0.raw,
 			);
 		}
-		self.layout = pipeline.0.layout.0.raw;
+		let layout = pipeline.0.layout.0.raw;
+		if self.layout != layout {
+			self.layout = layout;
+			self.bound_sets = [const { None }; MAX_GROUPS];
+		}
 		self.keep.push(Keep::Pipeline(pipeline.clone()));
 	}
 
@@ -501,9 +545,14 @@ impl backend::Commands<Vulkan> for Commands {
 		if self.open.as_ref().is_none_or(|open| open.skipped) || self.recorder.is_none() {
 			return;
 		}
-		let bit = 1_u8 << (group as usize).min(MAX_GROUPS);
-		match bindings.0.resolve(offsets) {
+		let slot = group as usize;
+		let bit = 1_u8 << slot.min(MAX_GROUPS);
+		let current_set = bound_set(&self.bound_sets, self.broken, group);
+		match bindings.0.resolve_cached(offsets, current_set) {
 			Ok((set, dynamic, follow)) => {
+				if is_bound(&self.bound_sets, self.broken, group, set, &dynamic) {
+					return;
+				}
 				// SAFETY: a pipeline of a layout with this group is bound, and the
 				// set's layout equals the group's.
 				unsafe {
@@ -517,14 +566,22 @@ impl backend::Commands<Vulkan> for Commands {
 					);
 				}
 				self.broken &= !bit;
-				self.keep.push(Keep::Bindings(bindings.clone()));
-				if let Some(follow) = follow {
-					self.keep.push(Keep::Set(follow));
+				if let Some(entry) = self.bound_sets.get_mut(slot) {
+					*entry = Some((set, dynamic));
+				}
+				if current_set != Some(set) {
+					self.keep.push(Keep::Bindings(bindings.clone()));
+					if let Some(follow) = follow {
+						self.keep.push(Keep::Set(follow));
+					}
 				}
 			},
 			Err(error) => {
 				self.core.faults.raise(error);
 				self.broken |= bit;
+				if let Some(entry) = self.bound_sets.get_mut(slot) {
+					*entry = None;
+				}
 			},
 		}
 	}
@@ -679,5 +736,43 @@ impl backend::Commands<Vulkan> for Commands {
 		}
 		self.keep.push(Keep::Texture(copy.src.clone()));
 		self.keep.push(Keep::Texture(copy.dst.clone()));
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use ash::vk::{self, Handle as _};
+	use smallvec::smallvec;
+
+	use super::{BoundSet, MAX_GROUPS, bound_set, is_bound};
+
+	fn set(id: u64) -> vk::DescriptorSet {
+		vk::DescriptorSet::from_raw(id)
+	}
+
+	#[test]
+	fn bind_dedup_matches_same_set_and_dynamic_offsets_only_when_healthy() {
+		let mut bound: [Option<BoundSet>; MAX_GROUPS] = [const { None }; MAX_GROUPS];
+		assert_eq!(bound_set(&bound, 0, 0), None);
+		assert!(!is_bound(&bound, 0, 0, set(1), &[0, 64]));
+
+		bound[0] = Some((set(1), smallvec![0, 64]));
+		assert_eq!(bound_set(&bound, 0, 0), Some(set(1)));
+		assert!(is_bound(&bound, 0, 0, set(1), &[0, 64]));
+		// Different dynamic offsets still require a rebind, though the set
+		// matches.
+		assert!(!is_bound(&bound, 0, 0, set(1), &[0, 128]));
+		// Different descriptor set requires a rebind.
+		assert!(!is_bound(&bound, 0, 0, set(2), &[0, 64]));
+		// Broken bit forces rebind even if set and offsets match.
+		assert_eq!(bound_set(&bound, 1, 0), None);
+		assert!(!is_bound(&bound, 1, 0, set(1), &[0, 64]));
+		bound[1] = Some((set(2), smallvec![16]));
+		assert!(is_bound(&bound, 0, 1, set(2), &[16]));
+		assert_eq!(bound_set(&bound, 1 << 1, 1), None);
+		assert!(!is_bound(&bound, 1 << 1, 1, set(2), &[16]));
+		// Out-of-range group never panics.
+		assert_eq!(bound_set(&bound, 0, MAX_GROUPS as u32), None);
+		assert!(!is_bound(&bound, 0, MAX_GROUPS as u32, set(1), &[]));
 	}
 }
