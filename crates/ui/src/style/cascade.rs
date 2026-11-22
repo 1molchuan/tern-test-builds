@@ -12,7 +12,7 @@ use stencil_hash::HashMap;
 
 use super::{
 	ComputedStyle, InlineStyle, Longhands, Vars, for_each_longhand,
-	groups::Values,
+	groups::{Values, ValuesDraft},
 	has_longhand, initial_style,
 	resolve::{Expanded, resolve},
 	sheet::{Matched, SheetOrigin},
@@ -55,6 +55,8 @@ pub(super) struct CascadeInput<'a> {
 	pub svg_content: bool,
 	/// The element's previous custom properties, reused when unchanged.
 	pub old_vars:    Option<&'a Rc<Vars>>,
+	/// The element's previous values, whose unchanged groups are reused.
+	pub old_values:  Option<&'a Values>,
 	/// Set by [`cascade`] when a declaration took a reset longhand's value
 	/// from the parent (`inherit`): the result then depends on more of the
 	/// parent than its inherited values, custom properties and whether it
@@ -387,7 +389,7 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 	// Undeclared longhands keep the groups they start from: the parent's
 	// values for inherited ones, the undeclared style's for reset ones.
 	let (undeclared, inherits) = undeclared();
-	let mut values = Values::sharing(&parent.values, &undeclared.values);
+	let mut values = ValuesDraft::new(&parent.values, &undeclared.values);
 	// Declared values but `zoom` and `font-size`, made absolute once those
 	// are known and stored only where they differ: one equal to the parent's
 	// or the undeclared style's leaves its group shared.
@@ -476,7 +478,7 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 	if rezoom != 1.0 {
 		let mut units = Units::rescale(rezoom);
 		for_each_longhand(&inherited, |p| {
-			if p != Property::Zoom {
+			if p != Property::Zoom && !unitless(values.get(p)) {
 				absolutize(values.get_mut(p), &mut units);
 			}
 		});
@@ -541,6 +543,7 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 	{
 		values.set(Property::Display, Value::Keyword(blockified(k)));
 	}
+	let values = values.finish(input.old_values);
 	ComputedStyle { values, vars, reads_viewport: units.read_viewport }
 }
 
@@ -725,7 +728,9 @@ pub(super) fn apply_overlay(
 	}
 	let mut units = Units::new(style.em(), viewport, 1.0);
 	for (property, _) in overlay {
-		absolutize(style.values.get_mut(*property), &mut units);
+		if !unitless(style.values.get(*property)) {
+			absolutize(style.values.get_mut(*property), &mut units);
+		}
 	}
 	style.reads_viewport |= units.read_viewport;
 }

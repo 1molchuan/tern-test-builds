@@ -21,7 +21,7 @@
 //! styles start from hold every registered longhand.
 
 use std::{
-	cell::OnceCell,
+	cell::{Cell, OnceCell},
 	rc::Rc,
 	sync::atomic::{AtomicU32, Ordering},
 };
@@ -272,6 +272,20 @@ const GROUP_INHERITED: [bool; GROUP_COUNT] = {
 	}
 	inherited
 };
+/// Index of the first inherited group in [`GROUPS`]; every group before it
+/// is reset and every group from it on is inherited.
+const FIRST_INHERITED: usize = {
+	let mut first = 0;
+	while first < GROUP_COUNT && !GROUP_INHERITED[first] {
+		first += 1;
+	}
+	let mut g = first;
+	while g < GROUP_COUNT {
+		assert!(GROUP_INHERITED[g], "reset group after inherited group");
+		g += 1;
+	}
+	first
+};
 
 /// How many longhands can register: the id space past the built-ins.
 const MAX_REGISTERED: usize = Property::LONGHAND_CAPACITY - LONGHANDS;
@@ -398,19 +412,6 @@ impl Values {
 			.all(|(i, p)| self.registered_at(g, i, p) == other.registered_at(g, i, p))
 	}
 
-	/// Values sharing every inherited group with `inherited` and every reset
-	/// group with `reset`.
-	pub(super) fn sharing(inherited: &Self, reset: &Self) -> Self {
-		Self {
-			groups:     std::array::from_fn(|g| {
-				let source = if GROUP_INHERITED[g] { inherited } else { reset };
-				Rc::clone(&source.groups[g])
-			}),
-			registered: [Rc::clone(&reset.registered[0]), Rc::clone(&inherited.registered[1])],
-			late:       OnceCell::new(),
-		}
-	}
-
 	/// The value of longhand `p`.
 	#[inline]
 	pub(super) fn get(&self, p: Property) -> &Value {
@@ -463,6 +464,7 @@ impl Values {
 
 	/// Sets longhand `p` to `value`, unsharing its group unless it holds
 	/// that value already.
+	#[inline]
 	pub(super) fn set(&mut self, p: Property, value: Value) {
 		if *self.get(p) != value {
 			self.store(p, value);
@@ -470,6 +472,7 @@ impl Values {
 	}
 
 	/// [`Self::set`] with a copy of `value`, made only when it differs.
+	#[inline]
 	pub(super) fn copy(&mut self, p: Property, value: &Value) {
 		if self.get(p) != value {
 			self.store(p, value.clone());
@@ -497,12 +500,10 @@ impl Values {
 	/// Whether every inherited longhand has the same value in `self` and
 	/// `other`: their inherited groups are shared or hold equal values.
 	pub(super) fn inherits_alike(&self, other: &Self) -> bool {
-		self
-			.groups
+		self.groups[FIRST_INHERITED..]
 			.iter()
-			.zip(&other.groups)
-			.zip(GROUP_INHERITED)
-			.all(|((a, b), inherited)| !inherited || Rc::ptr_eq(a, b) || a == b)
+			.zip(&other.groups[FIRST_INHERITED..])
+			.all(|(a, b)| Rc::ptr_eq(a, b) || a == b)
 			&& self.registered_eq(other, 1)
 	}
 
@@ -540,5 +541,207 @@ impl PartialEq for Values {
 			.zip(&other.groups)
 			.all(|(a, b)| Rc::ptr_eq(a, b) || a == b)
 			&& (0..2).all(|g| self.registered_eq(other, g))
+	}
+}
+thread_local! {
+	/// Reusable per-group staging buffers for [`ValuesDraft`].
+	static SCRATCH: Cell<[Vec<Value>; GROUP_COUNT]> =
+		const { Cell::new([const { Vec::new() }; GROUP_COUNT]) };
+}
+
+/// Stages longhand writes during a cascade so each modified group allocates
+/// at most one `Rc<[Value]>`, or reuses an equal group from the previous
+/// style without allocating at all.
+pub(super) struct ValuesDraft<'a> {
+	/// Starting built-in groups (inherited from `parent`, reset from `reset`).
+	base:          [&'a Rc<[Value]>; GROUP_COUNT],
+	/// Starting registered groups (`reset`, `inherited`).
+	reg_base:      [&'a Rc<[Value]>; 2],
+	/// Per-group scratch buffers, returned to [`SCRATCH`] on drop.
+	scratch:       [Vec<Value>; GROUP_COUNT],
+	/// Bitset of built-in groups staged in `scratch`.
+	dirty:         u32,
+	/// Bitset of built-in groups modified more than once (which may revert).
+	rewritten:     u32,
+	/// Staged registered groups (`reset`, `inherited`).
+	reg_dirty:     [Option<Vec<Value>>; 2],
+	/// Bitset of registered groups modified more than once.
+	reg_rewritten: u8,
+	/// Initial style for late-registered longhands missing from `reg_base`.
+	late:          OnceCell<Rc<ComputedStyle>>,
+}
+
+impl<'a> ValuesDraft<'a> {
+	/// Starts staging values sharing inherited groups with `inherited` and
+	/// reset groups with `reset`.
+	pub(super) fn new(inherited: &'a Values, reset: &'a Values) -> Self {
+		Self {
+			base:          std::array::from_fn(|g| {
+				if GROUP_INHERITED[g] {
+					&inherited.groups[g]
+				} else {
+					&reset.groups[g]
+				}
+			}),
+			reg_base:      [&reset.registered[0], &inherited.registered[1]],
+			scratch:       SCRATCH.take(),
+			dirty:         0,
+			rewritten:     0,
+			reg_dirty:     [None, None],
+			reg_rewritten: 0,
+			late:          OnceCell::new(),
+		}
+	}
+
+	/// The current staged value of longhand `p`.
+	#[inline]
+	pub(super) fn get(&self, p: Property) -> &Value {
+		if let Some(&(g, i)) = PLACE.get(p.index()) {
+			let g = usize::from(g);
+			let i = usize::from(i);
+			if self.dirty & (1 << g) != 0 {
+				return &self.scratch[g][i];
+			}
+			return &self.base[g][i];
+		}
+		let (g, i) = registered_place(p);
+		let slice = self.reg_dirty[g].as_deref().unwrap_or(self.reg_base[g]);
+		match slice.get(i) {
+			Some(value) => value,
+			None => self.late.get_or_init(super::initial_style).get(p),
+		}
+	}
+
+	/// Mutable reference to longhand `p`, staging its group first.
+	pub(super) fn get_mut(&mut self, p: Property) -> &mut Value {
+		if let Some(&(g, i)) = PLACE.get(p.index()) {
+			let g = usize::from(g);
+			let i = usize::from(i);
+			let bit = 1u32 << g;
+			if self.dirty & bit == 0 {
+				self.dirty |= bit;
+				self.scratch[g].extend_from_slice(self.base[g]);
+			}
+			self.rewritten |= bit;
+			return &mut self.scratch[g][i];
+		}
+		let (g, i) = registered_place(p);
+		self.reg_rewritten |= 1 << g;
+		let vec = self.reg_dirty[g].get_or_insert_with(|| {
+			let base = self.reg_base[g];
+			let mut v = Vec::with_capacity(base.len().max(i + 1));
+			v.extend_from_slice(base);
+			v
+		});
+		if vec.len() <= i {
+			let len = vec.len();
+			vec.extend(members(g).skip(len).map(initial_value));
+		}
+		&mut vec[i]
+	}
+
+	/// Stores `value` for longhand `p` into the staged buffer.
+	fn store(&mut self, p: Property, value: Value) {
+		if let Some(&(g, i)) = PLACE.get(p.index()) {
+			let g = usize::from(g);
+			let i = usize::from(i);
+			let bit = 1u32 << g;
+			if self.dirty & bit == 0 {
+				self.dirty |= bit;
+				let base = &self.base[g];
+				let scratch = &mut self.scratch[g];
+				scratch.reserve(base.len());
+				scratch.extend_from_slice(&base[..i]);
+				scratch.push(value);
+				scratch.extend_from_slice(&base[i + 1..]);
+			} else {
+				self.rewritten |= bit;
+				self.scratch[g][i] = value;
+			}
+			return;
+		}
+		let (g, i) = registered_place(p);
+		if self.reg_dirty[g].is_none() && self.reg_base[g].len() > i {
+			let base = self.reg_base[g];
+			let mut v = Vec::with_capacity(base.len());
+			v.extend_from_slice(&base[..i]);
+			v.push(value);
+			v.extend_from_slice(&base[i + 1..]);
+			self.reg_dirty[g] = Some(v);
+			return;
+		}
+		*self.get_mut(p) = value;
+	}
+
+	/// Sets longhand `p` to `value` unless it already holds that value.
+	#[inline]
+	pub(super) fn set(&mut self, p: Property, value: Value) {
+		if *self.get(p) != value {
+			self.store(p, value);
+		}
+	}
+
+	/// [`Self::set`] cloning `value` only when it differs.
+	#[inline]
+	pub(super) fn copy(&mut self, p: Property, value: &Value) {
+		if self.get(p) != value {
+			self.store(p, value.clone());
+		}
+	}
+
+	/// Builds [`Values`], reusing equal groups from `old` (or `base` when
+	/// rewritten back) without allocating new `Rc<[Value]>`s.
+	pub(super) fn finish(mut self, old: Option<&Values>) -> Values {
+		let groups = std::array::from_fn(|g| {
+			let bit = 1u32 << g;
+			if self.dirty & bit == 0 {
+				return Rc::clone(self.base[g]);
+			}
+			let scratch = &mut self.scratch[g];
+			let rewritten = self.rewritten & bit != 0;
+			let rc = if let Some(old) = old
+				&& (!Rc::ptr_eq(&old.groups[g], self.base[g]) || rewritten)
+				&& old.groups[g].as_ref() == scratch.as_slice()
+			{
+				Rc::clone(&old.groups[g])
+			} else if rewritten && scratch.as_slice() == self.base[g].as_ref() {
+				Rc::clone(self.base[g])
+			} else {
+				scratch.drain(..).collect()
+			};
+			scratch.clear();
+			rc
+		});
+		self.dirty = 0;
+		let registered = std::array::from_fn(|g| {
+			let Some(mut reg) = self.reg_dirty[g].take() else {
+				return Rc::clone(self.reg_base[g]);
+			};
+			let rewritten = self.reg_rewritten & (1 << g) != 0;
+			if let Some(old) = old
+				&& (!Rc::ptr_eq(&old.registered[g], self.reg_base[g]) || rewritten)
+				&& old.registered[g].as_ref() == reg.as_slice()
+			{
+				Rc::clone(&old.registered[g])
+			} else if rewritten && reg.as_slice() == self.reg_base[g].as_ref() {
+				Rc::clone(self.reg_base[g])
+			} else {
+				reg.drain(..).collect()
+			}
+		});
+		Values { groups, registered, late: OnceCell::new() }
+	}
+}
+
+impl Drop for ValuesDraft<'_> {
+	fn drop(&mut self) {
+		let mut d = self.dirty;
+		while d != 0 {
+			let g = d.trailing_zeros() as usize;
+			d &= d - 1;
+			self.scratch[g].clear();
+		}
+		let empty = std::mem::replace(&mut self.scratch, [const { Vec::new() }; GROUP_COUNT]);
+		SCRATCH.set(empty);
 	}
 }
