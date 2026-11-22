@@ -2,8 +2,9 @@
 //! and the writes and reads of textures and buffers.
 
 use std::{
+	collections::hash_map,
 	ffi::CString,
-	sync::{Arc, atomic::Ordering},
+	sync::{Arc, OnceLock, atomic::Ordering},
 };
 
 use ash::vk;
@@ -14,6 +15,7 @@ use naga::{
 };
 use parking_lot::Mutex;
 use smallvec::SmallVec;
+use stencil_hash::HashMap;
 
 use super::{
 	Vulkan, conv,
@@ -839,13 +841,136 @@ pub fn read_texture(core: &Arc<Core>, texture: &Texture, rect: [u32; 4]) -> Resu
 	Ok(unsafe { std::slice::from_raw_parts(mapped.ptr(), len as usize) }.to_vec())
 }
 
-/// A WGSL module, translated per pipeline stage.
+/// Cache key for one compiled stage entry point and its override constants.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct StageKey {
+	stage:     ShaderStage,
+	entry:     String,
+	constants: Vec<(String, u64)>,
+}
+
+/// Normalizes a specialization constant value to a stable bit pattern
+/// (`-0.0` → `+0.0`).
+const fn constant_bits(value: f64) -> u64 {
+	if value == 0.0 {
+		0.0_f64.to_bits()
+	} else {
+		value.to_bits()
+	}
+}
+
+impl StageKey {
+	/// Builds a canonical key for `stage`, `entry`, and `constants`.
+	///
+	/// Duplicate names keep their last value (matching [`Wgsl::stage`]) and
+	/// entries are sorted by name so equivalent override lists share a module.
+	fn new(stage: ShaderStage, entry: &str, constants: &[(&str, f64)]) -> Self {
+		let mut effective = Vec::with_capacity(constants.len());
+		if constants.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+			effective.extend(
+				constants
+					.iter()
+					.map(|&(name, value)| (name.to_owned(), constant_bits(value))),
+			);
+		} else {
+			for (i, &(name, value)) in constants.iter().enumerate() {
+				if !constants[i + 1..].iter().any(|&(later, _)| later == name) {
+					effective.push((name.to_owned(), constant_bits(value)));
+				}
+			}
+			effective.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+		}
+		Self { stage, entry: entry.to_owned(), constants: effective }
+	}
+}
+
+/// One in-flight or completed SPIR-V module compilation.
+type ModuleFlight = OnceLock<Result<vk::ShaderModule, Error>>;
+
+/// A WGSL module and its cached SPIR-V shader modules, translated once per
+/// stage and override set.
 #[derive(Clone, Debug)]
-pub struct Shader(pub Arc<Wgsl>);
+pub struct Shader(pub Arc<ShaderInner>);
+
+/// What a [`Shader`] is.
+pub struct ShaderInner {
+	core:     Arc<Core>,
+	/// The parsed WGSL module.
+	pub wgsl: Wgsl,
+	/// Cached `vk::ShaderModule`s per `(stage, entry, constants)`.
+	modules:  Mutex<HashMap<StageKey, Arc<ModuleFlight>>>,
+}
+
+impl std::fmt::Debug for ShaderInner {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Shader").finish_non_exhaustive()
+	}
+}
+
+impl Drop for ShaderInner {
+	fn drop(&mut self) {
+		for flight in self.modules.get_mut().values() {
+			if let Some(Ok(raw)) = flight.get() {
+				// SAFETY: pipelines keep their own compiled code after
+				// `vkCreateGraphicsPipelines`, and `ShaderInner` outlives any
+				// in-flight `pipeline()` call because `desc.shader` borrows it.
+				unsafe { self.core.raw.destroy_shader_module(*raw, None) };
+			}
+		}
+	}
+}
+
+impl ShaderInner {
+	/// The SPIR-V shader module of `entry` for `stage` with `constants`,
+	/// compiled at most once per unique `(stage, entry, constants)` key and
+	/// owned by this shader until dropped.
+	pub fn module(
+		&self,
+		stage: ShaderStage,
+		entry: &str,
+		constants: &[(&str, f64)],
+	) -> Result<vk::ShaderModule, Error> {
+		let key = StageKey::new(stage, entry, constants);
+		let flight = {
+			let mut modules = self.modules.lock();
+			if let Some(flight) = modules.get(&key) {
+				if let Some(Ok(raw)) = flight.get() {
+					return Ok(*raw);
+				}
+				Arc::clone(flight)
+			} else {
+				let flight = Arc::new(OnceLock::new());
+				modules.insert(key.clone(), Arc::clone(&flight));
+				flight
+			}
+		};
+		flight
+			.get_or_init(|| {
+				let result = compile_module(&self.core, &self.wgsl, stage, entry, constants);
+				if result.is_err() {
+					// Waiters see this attempt's diagnostic, while later calls may
+					// retry.
+					let mut modules = self.modules.lock();
+					if let hash_map::Entry::Occupied(occupied) = modules.entry(key)
+						&& Arc::ptr_eq(occupied.get(), &flight)
+					{
+						occupied.remove();
+					}
+				}
+				result
+			})
+			.clone()
+	}
+}
 
 /// A module from WGSL source.
-pub fn shader(label: &str, wgsl: &str) -> Result<Shader, Error> {
-	Wgsl::parse(label, wgsl).map(|wgsl| Shader(Arc::new(wgsl)))
+pub fn shader(core: &Arc<Core>, label: &str, wgsl: &str) -> Result<Shader, Error> {
+	if core.lost() {
+		return Err(Core::gone("shader"));
+	}
+	Wgsl::parse(label, wgsl).map(|wgsl| {
+		Shader(Arc::new(ShaderInner { core: Arc::clone(core), wgsl, modules: Mutex::default() }))
+	})
 }
 
 /// A set layout, interned by its entries.
@@ -1042,7 +1167,7 @@ impl Drop for PipelineInner {
 /// The SPIR-V module of entry point `entry` of `stage`, written with the
 /// options wgpu used on Vulkan: out-of-range indices read the last element
 /// (`Restrict`), loops are bounded, the y flip is the viewport's.
-fn module(
+fn compile_module(
 	core: &Core,
 	wgsl: &Wgsl,
 	stage: ShaderStage,
@@ -1090,23 +1215,10 @@ pub fn pipeline(core: &Arc<Core>, desc: &PipelineDesc<'_, Vulkan>) -> Result<Pip
 	if core.lost() {
 		return Err(Core::gone("pipeline"));
 	}
-	let wgsl = &desc.shader.0;
-	let vertex = module(core, wgsl, ShaderStage::Vertex, desc.vertex, &[])?;
-	let fragment = match module(core, wgsl, ShaderStage::Fragment, desc.fragment, desc.constants) {
-		Ok(fragment) => fragment,
-		Err(error) => {
-			// SAFETY: no pipeline uses the module.
-			unsafe { core.raw.destroy_shader_module(vertex, None) };
-			return Err(error);
-		},
-	};
-	let built = build(core, desc, vertex, fragment);
-	// SAFETY: pipelines keep what they need of their modules.
-	unsafe {
-		core.raw.destroy_shader_module(vertex, None);
-		core.raw.destroy_shader_module(fragment, None);
-	}
-	let raw = built?;
+	let shader = &desc.shader.0;
+	let vertex = shader.module(ShaderStage::Vertex, desc.vertex, &[])?;
+	let fragment = shader.module(ShaderStage::Fragment, desc.fragment, desc.constants)?;
+	let raw = build(core, desc, vertex, fragment)?;
 	core.name(raw, desc.label);
 	Ok(Pipeline(Arc::new(PipelineInner {
 		core: Arc::clone(core),
@@ -1498,8 +1610,12 @@ pub fn bindings(
 #[cfg(test)]
 mod tests {
 	use ash::vk::{ImageLayout as I, ImageUsageFlags as U};
+	use naga::ShaderStage;
 
-	use super::{dynamic_mask, texture_plan};
+	use super::{
+		StageKey, ZeroFillPlan, constant_bits, dynamic_mask, promote_mru, texture_plan,
+		zero_fill_plan,
+	};
 	use crate::gpu::{Entry, EntryKind, Stages, Uses, vulkan::memory::Purpose};
 
 	fn memory_purpose_is_transient(purpose: Purpose) -> bool {
@@ -1555,5 +1671,55 @@ mod tests {
 			[entry(0, EntryKind::Uniform { size: 64, dynamic: false }), entry(1, EntryKind::Storage)];
 		assert_eq!(dynamic_mask(&model, 2, 1), [true, true]);
 		assert_eq!(dynamic_mask(&model, 0, 1), [false, true]);
+	}
+
+	#[test]
+	fn stage_key_normalizes_negative_zero_order_and_duplicates() {
+		assert_eq!(constant_bits(-0.0), constant_bits(0.0));
+		assert_ne!(constant_bits(0.0), constant_bits(1.0));
+
+		let a = StageKey::new(ShaderStage::Fragment, "fs", &[("B", 2.0), ("A", -0.0)]);
+		let b = StageKey::new(ShaderStage::Fragment, "fs", &[("A", 0.0), ("B", 2.0)]);
+		assert_eq!(a, b);
+		assert_eq!(stencil_hash::hash(&a), stencil_hash::hash(&b));
+
+		// Duplicate constant names keep the last value (matching Wgsl::stage).
+		let dup = StageKey::new(ShaderStage::Fragment, "fs", &[("A", 9.0), ("B", 2.0), ("A", -0.0)]);
+		assert_eq!(dup, b);
+
+		// Different stage or entry point yields a distinct key.
+		let vs = StageKey::new(ShaderStage::Vertex, "fs", &[("A", 0.0), ("B", 2.0)]);
+		let other = StageKey::new(ShaderStage::Fragment, "fs_alt", &[("A", 0.0), ("B", 2.0)]);
+		assert_ne!(a, vs);
+		assert_ne!(a, other);
+	}
+
+	#[test]
+	fn zero_fill_plan_avoids_heap_allocations_for_every_size() {
+		assert_eq!(zero_fill_plan(0), ZeroFillPlan::Empty);
+		assert_eq!(zero_fill_plan(1), ZeroFillPlan::CopySmall(1));
+		assert_eq!(zero_fill_plan(3), ZeroFillPlan::CopySmall(3));
+		assert_eq!(zero_fill_plan(4), ZeroFillPlan::FillWhole);
+		assert_eq!(zero_fill_plan(4 * 1024 * 1024), ZeroFillPlan::FillWhole);
+		assert_eq!(zero_fill_plan(5), ZeroFillPlan::FillAndTail { aligned: 4, tail: 1 });
+		assert_eq!(zero_fill_plan(7), ZeroFillPlan::FillAndTail { aligned: 4, tail: 3 });
+		assert_eq!(zero_fill_plan(1026), ZeroFillPlan::FillAndTail { aligned: 1024, tail: 2 });
+	}
+
+	#[test]
+	fn promote_mru_hits_tail_first_and_moves_earlier_hits_to_back() {
+		let mut items = vec![10, 20, 30];
+		// Tail hit keeps order intact.
+		assert!(promote_mru(&mut items, |&x| x == 30));
+		assert_eq!(items, [10, 20, 30]);
+		// Earlier hit moves to back.
+		assert!(promote_mru(&mut items, |&x| x == 10));
+		assert_eq!(items, [20, 30, 10]);
+		// Miss leaves order unchanged.
+		assert!(!promote_mru(&mut items, |&x| x == 99));
+		assert_eq!(items, [20, 30, 10]);
+		// Empty vec misses cleanly.
+		let mut empty: Vec<i32> = Vec::new();
+		assert!(!promote_mru(&mut empty, |&x| x == 1));
 	}
 }

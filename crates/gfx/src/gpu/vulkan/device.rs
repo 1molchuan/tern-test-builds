@@ -1356,7 +1356,7 @@ impl backend::Device<Vulkan> for Device {
 	}
 
 	fn shader(&self, label: &str, wgsl: &str) -> Result<Shader, Error> {
-		resources::shader(label, wgsl)
+		resources::shader(&self.core, label, wgsl)
 	}
 
 	fn layout(&self, desc: &LayoutDesc<'_>) -> Result<Layout, Error> {
