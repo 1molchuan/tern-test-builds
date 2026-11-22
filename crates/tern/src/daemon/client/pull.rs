@@ -10,7 +10,10 @@
 
 use std::collections::HashMap;
 
-use crate::daemon::wire::{self, Request};
+use crate::daemon::{
+	sync::SyncCursor,
+	wire::{self, Request},
+};
 
 /// The most [`Request::Sync`]s in flight: the link carries one pane's
 /// screen while the daemon builds the next, and a pane the user turns to
@@ -36,43 +39,36 @@ enum Phase {
 #[derive(Debug)]
 struct Mirror {
 	/// Where it stands.
-	phase:     Phase,
-	/// The last [`wire::Reply::Output`] `seq` it applied, counted in
-	/// [`Pull::epoch`]'s run; `None`: it has nothing to resume from.
-	seq:       Option<u64>,
+	phase:  Phase,
+	/// Sync cursor `(epoch, seq, numbering)` of this mirror; `None` until
+	/// synced or spawned in the current daemon run.
+	cursor: Option<SyncCursor>,
 	/// The absolute line its next older scrollback page ends before.
-	before:    u64,
-	/// The daemon's scrollback numbering `before` counts in (the
-	/// `generation` of the [`wire::Reply::Synced`] or
-	/// [`wire::Reply::History`] it came from), which the next page request
-	/// gives: the daemon answers one whose lines it renumbered since with a
-	/// fresh screen.
-	numbering: u64,
+	before: u64,
 	/// Older scrollback remains at the daemon.
-	more:      bool,
+	more:   bool,
 	/// Its first page is still to come without the view asking.
-	first:     bool,
+	first:  bool,
 	/// The view scrolled to the top of its scrollback: the next older page
 	/// is wanted.
-	wanted:    bool,
+	wanted: bool,
 	/// The window holds a terminal for it (it started the pane, or the pane
 	/// was in sync once): after a reconnect it syncs again whether or not
 	/// the window ever said its order.
-	held:      bool,
+	held:   bool,
 }
 
 impl Mirror {
 	/// A mirror with nothing in it yet.
 	const fn due() -> Self {
 		Self {
-			phase:     Phase::Due,
-			seq:       None,
-			before:    0,
-			numbering: 0,
-			more:      false,
-			first:     false,
-			wanted:    false,
-			held:      false,
+			phase:  Phase::Due,
+			cursor: None,
+			before: 0,
+			more:   false,
+			first:  false,
+			wanted: false,
+			held:   false,
 		}
 	}
 }
@@ -166,13 +162,15 @@ impl Pull {
 				panes.push(pane);
 			}
 		}
-		let same = self.epoch == Some(epoch);
 		for &pane in &panes {
 			let mirror = self.mirrors.entry(pane).or_insert_with(Mirror::due);
-			// Output counts of another run say nothing about this one's (a
-			// pane this connection already synced counts in it).
-			if !same && mirror.phase != Phase::Synced {
-				mirror.seq = None;
+			if mirror.phase == Phase::Synced {
+				// A pane this connection already synced counts in `epoch`.
+				let prev = mirror.cursor.unwrap_or_default();
+				mirror.cursor = Some(SyncCursor::new(epoch, prev.seq, prev.numbering));
+			} else if mirror.cursor.is_some_and(|c| !c.same_epoch(epoch)) {
+				// Output counts of another run say nothing about this one's.
+				mirror.cursor = None;
 			}
 		}
 		self.epoch = Some(epoch);
@@ -186,7 +184,12 @@ impl Pull {
 		if self.on
 			&& let Some(mirror) = self.mirrors.get_mut(&pane)
 		{
-			mirror.seq = Some(seq);
+			let epoch = self.epoch.unwrap_or(0);
+			mirror.cursor = Some(
+				mirror
+					.cursor
+					.map_or_else(|| SyncCursor::new(epoch, seq, 0), |c| c.with_seq(seq)),
+			);
 		}
 	}
 
@@ -219,16 +222,19 @@ impl Pull {
 				// Another window started it.
 				self.panes.push(pane);
 			}
+			let epoch = self.epoch.unwrap_or(0);
 			let mirror = self.mirrors.entry(pane).or_insert_with(Mirror::due);
 			mirror.phase = Phase::Synced;
-			mirror.seq = Some(seq);
 			mirror.held = true;
-			if !replayed {
+			if replayed {
+				let prev_numbering = mirror.cursor.map_or(0, |c| c.numbering);
+				mirror.cursor = Some(SyncCursor::new(epoch, seq, prev_numbering));
+			} else {
 				// A fresh screen: its scrollback starts over, and a page in
 				// flight is not coming (the daemon renumbered the scrollback
 				// under it and sent this screen instead).
+				mirror.cursor = Some(SyncCursor::new(epoch, seq, numbering));
 				mirror.before = lines;
-				mirror.numbering = numbering;
 				mirror.more = lines > 0;
 				mirror.first = mirror.more;
 				mirror.wanted = false;
@@ -257,7 +263,9 @@ impl Pull {
 		self.page = None;
 		if let Some(mirror) = self.mirrors.get_mut(&pane) {
 			mirror.before = top;
-			mirror.numbering = numbering;
+			if let Some(cursor) = mirror.cursor.as_mut() {
+				*cursor = cursor.with_numbering(numbering);
+			}
 			mirror.more = more;
 		}
 		self.pump(out);
@@ -265,7 +273,12 @@ impl Pull {
 
 	/// The window started pane `pane` itself: its blank screen is in sync.
 	pub(super) fn spawned(&mut self, pane: u64) {
-		let fresh = Mirror { phase: Phase::Synced, seq: Some(0), held: true, ..Mirror::due() };
+		let fresh = Mirror {
+			phase: Phase::Synced,
+			cursor: Some(SyncCursor::new(self.epoch.unwrap_or(0), 0, 0)),
+			held: true,
+			..Mirror::due()
+		};
 		self.mirrors.insert(pane, fresh);
 		if self.on && !self.panes.contains(&pane) {
 			self.panes.push(pane);
@@ -387,7 +400,11 @@ impl Pull {
 					continue;
 				};
 				mirror.phase = Phase::Asked;
-				out.push(Request::Sync { pane, epoch, have: mirror.seq });
+				out.push(Request::Sync {
+					pane,
+					epoch,
+					have: mirror.cursor.filter(|c| c.same_epoch(epoch)).map(|c| c.seq),
+				});
 			}
 		}
 		if self.page.is_some() {
@@ -429,7 +446,7 @@ impl Pull {
 			pane,
 			before: mirror.before,
 			max: PAGE,
-			generation: mirror.numbering,
+			generation: mirror.cursor.map_or(0, |c| c.numbering),
 		});
 	}
 }

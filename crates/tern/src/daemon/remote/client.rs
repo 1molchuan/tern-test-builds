@@ -9,7 +9,6 @@
 //! link's own first ([`Link::race`]).
 
 use std::{
-	collections::HashSet,
 	fmt, io,
 	net::SocketAddr,
 	path::PathBuf,
@@ -51,6 +50,7 @@ use super::{
 use crate::daemon::{
 	client::{Client, LinkState, Shared, Transport, Update, Welcome},
 	identity::Identity,
+	sync::HistoryGate,
 	wire::{self, ClientKind, DecodeError, Reply, Request},
 };
 
@@ -856,7 +856,7 @@ struct Session {
 	/// Replies from the control and pane streams, in stream order.
 	replies:   mpsc::UnboundedReceiver<Reply>,
 	/// This connection's scrollback, kept behind each pane's screen.
-	histories: Histories,
+	histories: HistoryGate,
 	/// What the host's streams carried, compressed and not.
 	tally:     Arc<proto::Tally>,
 }
@@ -871,50 +871,6 @@ impl Session {
 			received = %self.tally,
 			"remote session ended"
 		);
-	}
-}
-
-/// Puts a connection's scrollback behind its pane's screen. A pane's
-/// [`Reply::History`] rides a stream of its own ([`wire::Route::History`])
-/// and may come before the pane's [`Reply::Snapshot`], whose fresh
-/// terminal would replace the one the scrollback went to; so it is held
-/// until that snapshot was applied (whatever other panes' snapshots came
-/// meanwhile). What it holds goes with the connection.
-#[derive(Default)]
-struct Histories {
-	/// The panes whose snapshot this connection applied.
-	shown: HashSet<u64>,
-	/// Scrollback waiting for its pane's snapshot, in the order it came.
-	held:  Vec<Reply>,
-}
-
-impl Histories {
-	/// Hands `reply` to `apply`, unless it is scrollback of a pane whose
-	/// snapshot has not come; a snapshot is followed by the scrollback held
-	/// for its pane.
-	fn pass(&mut self, reply: Reply, mut apply: impl FnMut(Reply)) {
-		let history_of = |reply: &Reply| match reply {
-			Reply::History { pane, .. } => Some(*pane),
-			_ => None,
-		};
-		if let Some(pane) = history_of(&reply)
-			&& !self.shown.contains(&pane)
-		{
-			self.held.push(reply);
-			return;
-		}
-		// A pulled pane's screen ends with its `Synced`, which also stands
-		// for a mirror the window kept (a resumed one gets no snapshot).
-		let (Reply::Snapshot { pane, .. } | Reply::Synced { pane, gone: false, .. }) = reply else {
-			apply(reply);
-			return;
-		};
-		apply(reply);
-		self.shown.insert(pane);
-		self
-			.held
-			.extract_if(.., |r| history_of(r) == Some(pane))
-			.for_each(apply);
 	}
 }
 
@@ -1723,7 +1679,7 @@ impl Link {
 			let tally = Arc::new(proto::Tally::default());
 			let replies = receive(&conn, recv, codec, &tally).map_err(ConnectError::unreachable)?;
 			let (frames, written) = write_control(send);
-			let histories = Histories::default();
+			let histories = HistoryGate::new();
 			Ok((Session { conn, frames, written, replies, histories, tally }, timing))
 		};
 		let outcome = tokio::time::timeout(deadline, login).await;
@@ -2443,7 +2399,7 @@ fn receive(
 /// are not ordered with the control stream, so a snapshot may come before
 /// the welcome; the rest come after and [`Link::pump`] applies them (each
 /// becomes the pane's screen on arrival, a late one included); scrollback
-/// waits for its own pane's snapshot ([`Histories`]).
+/// waits for its own pane's snapshot ([`HistoryGate`]).
 async fn welcome(session: &mut Session, shared: &Weak<Shared>) -> Result<Welcome, ConnectError> {
 	let closed = || ConnectError::unreachable("the host closed the connection");
 	loop {
@@ -2562,7 +2518,7 @@ mod tests {
 			more: false,
 			generation: 0,
 		};
-		let mut histories = Histories::default();
+		let mut histories = HistoryGate::default();
 		let mut applied = Vec::new();
 		for reply in [
 			history(2, "b"),
@@ -2601,7 +2557,7 @@ mod tests {
 			more: true,
 			generation: 0,
 		};
-		let mut histories = Histories::default();
+		let mut histories = HistoryGate::default();
 		let mut applied = Vec::new();
 		for reply in [synced(1, false), page(1), synced(2, true), page(2)] {
 			histories.pass(reply, |r| applied.push(r));

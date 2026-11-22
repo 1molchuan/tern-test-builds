@@ -4723,20 +4723,23 @@ impl Daemon {
 			return;
 		};
 		// Replays are the protobuf frames windows got.
-		let have = have.filter(|&have| !client.json && epoch == current && have <= p.seq);
+		let have = have.filter(|_| !client.json);
 		p.term.set_surface_clock(clock);
 		let numbering = p.term.screen().history_generation();
 		p.sent.numbered(p.seq, numbering);
 		let mut saved = None;
-		let replay = have.and_then(|have| p.sent.since(have)).filter(|frames| {
-			let size: usize = frames.iter().map(Bytes::len).sum();
-			size <= CHEAP_REPLAY || {
-				let screen = p.term.screen().save();
-				let cheaper = size < screen.len();
-				saved = Some(screen);
-				cheaper
-			}
-		});
+		let replay = p
+			.sent
+			.since_for(current, p.seq, epoch, have)
+			.filter(|frames| {
+				let size: usize = frames.iter().map(Bytes::len).sum();
+				size <= CHEAP_REPLAY || {
+					let screen = p.term.screen().save();
+					let cheaper = size < screen.len();
+					saved = Some(screen);
+					cheaper
+				}
+			});
 		let replayed = replay.is_some();
 		let screen = p.term.screen();
 		let (lines, generation) = if let Some(frames) = replay {

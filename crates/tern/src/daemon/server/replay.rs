@@ -19,6 +19,7 @@ use std::collections::VecDeque;
 
 use bytes::Bytes;
 
+use crate::daemon::sync::{self, ResumePlan};
 #[cfg(doc)]
 use crate::daemon::wire;
 
@@ -90,16 +91,47 @@ impl Replay {
 	/// The frames sent after output `have`, oldest first; `None` when some
 	/// were dropped, or the scrollback was renumbered since. The caller
 	/// checks `have` is no later than the pane's count.
+	#[cfg(test)]
 	pub(super) fn since(&self, have: u64) -> Option<Vec<Bytes>> {
-		let renumbered = self.renumbered.is_some_and(|seq| seq >= have);
-		(have >= self.complete && !renumbered).then(|| {
-			self
-				.entries
-				.iter()
-				.filter(|e| e.seq > have || (e.seq == have && !e.output))
-				.map(|e| e.frame.clone())
-				.collect()
-		})
+		sync::can_resume(0, u64::MAX, 0, have, self.complete, self.renumbered)
+			.then(|| self.collect_after(have))
+	}
+
+	/// The frames sent after output `have`, oldest first, when the canonical
+	/// [`sync::plan_resume`] check admits a replay for `(current_epoch,
+	/// current_seq)` from `(have_epoch, have)`; `None` when a fresh snapshot
+	/// is required.
+	pub(super) fn since_for(
+		&self,
+		current_epoch: u64,
+		current_seq: u64,
+		have_epoch: u64,
+		have: Option<u64>,
+	) -> Option<Vec<Bytes>> {
+		match (
+			sync::plan_resume(
+				current_epoch,
+				current_seq,
+				have_epoch,
+				have,
+				self.complete,
+				self.renumbered,
+			),
+			have,
+		) {
+			(ResumePlan::Replay, Some(have)) => Some(self.collect_after(have)),
+			_ => None,
+		}
+	}
+
+	/// Collects all logged frames strictly after output `have`.
+	fn collect_after(&self, have: u64) -> Vec<Bytes> {
+		self
+			.entries
+			.iter()
+			.filter(|e| e.seq > have || (e.seq == have && !e.output))
+			.map(|e| e.frame.clone())
+			.collect()
 	}
 }
 
@@ -160,5 +192,17 @@ mod tests {
 		// What followed output 1 went too.
 		assert_eq!(log.since(1), None);
 		assert_eq!(log.since(2).map(|f| f.len()), Some(1));
+	}
+
+	#[test]
+	fn since_for_enforces_epoch_and_sequence_bounds() {
+		let mut log = Replay::default();
+		log.log(1, true, frame(b'1', 1));
+		log.log(1, false, frame(b's', 1));
+		log.log(2, true, frame(b'2', 1));
+		assert_eq!(log.since_for(7, 2, 8, Some(1)), None, "epoch mismatch");
+		assert_eq!(log.since_for(7, 2, 7, Some(3)), None, "have beyond current seq");
+		assert_eq!(log.since_for(7, 2, 7, None), None, "no cursor");
+		assert_eq!(log.since_for(7, 2, 7, Some(1)).map(|f| f.len()), Some(2));
 	}
 }
