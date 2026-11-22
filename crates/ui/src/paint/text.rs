@@ -143,8 +143,8 @@ struct Emit {
 	/// [`SpanInfo::pad`]) snapped to, in the scene, when its glyphs' y were
 	/// baked.
 	top:      f32,
-	/// Its left edge in the scene.
-	x:        f32,
+	/// Its left edge relative to the paragraph's origin.
+	run_x:    f32,
 	/// Its advance width.
 	width:    f32,
 }
@@ -157,6 +157,15 @@ impl Emit {
 	}
 }
 
+/// Raster and vertical snapping parameters a [`Replay`] is valid for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ReplayAt {
+	scale:  u32,
+	ox:     u32,
+	oy:     u32,
+	snap_y: u32,
+}
+
 /// The glyph commands of a paragraph the last paint emitted whole: every
 /// line, no run culled, none shaped by a capture, a field's highlights or a
 /// reaching extension, no span painted by where the paragraph lies.
@@ -164,15 +173,19 @@ impl Emit {
 /// [`ParagraphPaint::emit_whole`] emits them again without walking the
 /// paragraph's lines, where a walk would emit the same. They hold while the
 /// paragraph's retained paint does ([`ParagraphPaint::prepare`] drops them
-/// with it) at the horizontal place and the raster `at` names; any paint
-/// that walks the lines replaces them.
+/// with it) at the raster and snapping origin `at` names, and shift across
+/// horizontal and vertical translations when subpixel snapping invariants
+/// hold; any paint that walks the lines replaces them.
 #[derive(Clone, Debug, Default)]
 struct Replay {
-	/// What the baked x of the runs depend on (the paragraph's left edge,
-	/// the raster scale and x offset, as bits) and, besides the paragraph's
-	/// top, their y (the snapping origin's y, the raster scale and y
-	/// offset); `None` while there is nothing to emit again.
-	at:    Option<([u32; 3], [u32; 3])>,
+	/// The raster scale, raster offsets and vertical snapping origin the
+	/// last whole paint was emitted at; `None` while there is nothing to emit
+	/// again.
+	at:    Option<ReplayAt>,
+	/// Paragraph horizontal origin `dx` reflected in baked `x` coordinates.
+	dx:    f32,
+	/// Paragraph vertical origin `dy` at which `Emit::top` was last checked.
+	dy:    f32,
 	/// The runs in paint order.
 	emits: Vec<Emit>,
 	/// The bounds `[left, top, right, bottom]` of the runs' line boxes from
@@ -191,8 +204,8 @@ struct RunPaint {
 	/// the coverage mask and the pen snapping the keys and x were computed
 	/// with.
 	x:     Option<([u32; 3], text::GlyphMask, text::TextSnap)>,
-	/// Bits of the paragraph's top edge, snapping origin y, raster scale and
-	/// raster y offset the y were computed with.
+	/// Bits of the snapped inline-box top, span top padding, raster scale
+	/// and raster y offset the y were computed with.
 	y:     Option<[u32; 4]>,
 }
 
@@ -235,24 +248,30 @@ impl ParagraphPaint {
 	/// Emits the paragraph's glyph runs as the last whole paint did
 	/// ([`Replay`]), its origin now at `(dx, dy)`: what walking its lines
 	/// would emit. `false`, with nothing emitted, when they must be walked:
-	/// nothing is kept for this horizontal place and raster (`x_at` and all
-	/// of `y_at` but the top, as the glyph loop keys baked runs); a run may
-	/// be culled (the runs' bounds reach out of `view`); or the paragraph
+	/// nothing is kept for this raster and snapping origin (`ReplayAt`); a
+	/// run may be culled (the runs' bounds reach out of `view`); the
+	/// paragraph moved horizontally other than by an exact integer number of
+	/// device px on a power-of-two scale with zero x raster offset; or it
 	/// moved vertically other than by one whole number of CSS px for every
 	/// run (lines snap to whole CSS px one by one, so any other move places
-	/// them anew) on a raster where adding that to the baked y is exact
-	/// (texels a power of two per px, on the px grid). Such a move shifts the
-	/// baked glyphs to where snapping them again would put them.
+	/// them anew) on a power-of-two scale with zero y raster offset. Such
+	/// moves shift the baked glyphs to where snapping them again would put
+	/// them.
 	fn emit_whole(
 		&mut self,
 		e: &mut Emitter<'_>,
 		[dx, dy]: [f32; 2],
 		view: Option<gfx::Rect>,
-		x_at: [u32; 3],
-		y_at: [u32; 4],
 	) -> bool {
 		let Self { spans, positional, runs, glyphs, replay, .. } = self;
-		if replay.at != Some((x_at, [y_at[1], y_at[2], y_at[3]])) || !positional.is_empty() {
+		let (scale, [ox, oy], snap) = (e.scale, e.offset, e.snap);
+		let at = ReplayAt {
+			scale:  scale.to_bits(),
+			ox:     ox.to_bits(),
+			oy:     oy.to_bits(),
+			snap_y: snap[1].to_bits(),
+		};
+		if replay.at != Some(at) || !positional.is_empty() {
 			return false;
 		}
 		let [left, top, right, bottom] = replay.ink;
@@ -262,30 +281,65 @@ impl ParagraphPaint {
 		if !shows_whole {
 			return false;
 		}
-		let snap = e.snap[1];
-		let mut moved = None;
-		for emit in &replay.emits {
-			let top = emit.top_at(spans, dy, snap);
-			let by = (top - emit.top).round();
-			if (top - (emit.top + by)).abs() > 1e-3 || *moved.get_or_insert(by) != by {
+		let ddx = dx - replay.dx;
+		if ddx != 0.0 {
+			let texels = ddx * scale;
+			if ox != 0.0 || scale.log2().fract() != 0.0 || texels.fract() != 0.0 {
 				return false;
 			}
 		}
-		let moved = moved.unwrap_or(0.0);
-		if moved != 0.0 {
-			let texels = moved * e.scale;
-			if e.offset[1] != 0.0 || e.scale.log2().fract() != 0.0 || texels.fract() != 0.0 {
-				return false;
+		let moved = if dy == replay.dy {
+			0.0
+		} else {
+			let mut moved = None;
+			for emit in &replay.emits {
+				let top = emit.top_at(spans, dy, snap[1]);
+				let by = (top - emit.top).round();
+				if (top - (emit.top + by)).abs() > 1e-3 || *moved.get_or_insert(by) != by {
+					return false;
+				}
 			}
+			let moved = moved.unwrap_or(0.0);
+			if moved != 0.0 {
+				let texels = moved * scale;
+				if oy != 0.0 || scale.log2().fract() != 0.0 || texels.fract() != 0.0 {
+					return false;
+				}
+			}
+			moved
+		};
+		if ddx != 0.0 || moved != 0.0 {
+			let x_at = [dx.to_bits(), scale.to_bits(), ox.to_bits()];
 			for emit in &mut replay.emits {
 				let bake = &mut runs[emit.run as usize];
-				for glyph in &mut glyphs[bake.start as usize..][..emit.len as usize] {
-					glyph.y += moved;
+				let slice = &mut glyphs[bake.start as usize..][..emit.len as usize];
+				let info = &spans[emit.span as usize];
+				if ddx != 0.0 && moved != 0.0 {
+					for glyph in slice {
+						glyph.x += ddx;
+						glyph.y += moved;
+					}
+					bake.x = Some((x_at, info.mask, info.text_snap));
+					emit.top = emit.top_at(spans, dy, snap[1]);
+					bake.y =
+						Some([emit.top.to_bits(), info.pad.to_bits(), scale.to_bits(), oy.to_bits()]);
+				} else if ddx != 0.0 {
+					for glyph in slice {
+						glyph.x += ddx;
+					}
+					bake.x = Some((x_at, info.mask, info.text_snap));
+				} else {
+					for glyph in slice {
+						glyph.y += moved;
+					}
+					emit.top = emit.top_at(spans, dy, snap[1]);
+					bake.y =
+						Some([emit.top.to_bits(), info.pad.to_bits(), scale.to_bits(), oy.to_bits()]);
 				}
-				bake.y = Some(y_at);
-				emit.top = emit.top_at(spans, dy, snap);
 			}
+			replay.dx = dx;
 		}
+		replay.dy = dy;
 		for emit in &replay.emits {
 			let info = &spans[emit.span as usize];
 			let Some(paint) = &info.paint else {
@@ -297,7 +351,7 @@ impl ParagraphPaint {
 			} else {
 				e.scene.glyphs(out, paint);
 			}
-			line_decorations(e, info, emit.x, emit.width, emit.top + info.pad);
+			line_decorations(e, info, dx + emit.run_x, emit.width, emit.top + info.pad);
 		}
 		true
 	}
@@ -690,10 +744,6 @@ fn paragraph(
 		}
 		selections(e, root, inline, dx, dy);
 	}
-	let (scale, [ox, oy], snap) = (e.scale, e.offset, e.snap);
-	// What baked glyph keys and x, and glyph y, depend on.
-	let x_at = [dx.to_bits(), scale.to_bits(), ox.to_bits()];
-	let y_at = [dy.to_bits(), snap[1].to_bits(), scale.to_bits(), oy.to_bits()];
 	let lines = info.lines(para, dy, view);
 	let all_lines = lines == (0..para.lines.len());
 	if !all_lines {
@@ -703,9 +753,11 @@ fn paragraph(
 	// to cull, and no capture, field highlight or reaching extension (whose
 	// run effects come with `affects_subtree`) picks or reshapes runs.
 	let plain = all_lines && !affected && atoms.is_none() && e.capture_root.is_none();
-	if plain && baked.emit_whole(e, [dx, dy], view, x_at, y_at) {
+	if plain && baked.emit_whole(e, [dx, dy], view) {
 		return;
 	}
+	let (scale, [ox, oy], snap) = (e.scale, e.offset, e.snap);
+	let x_at = [dx.to_bits(), scale.to_bits(), ox.to_bits()];
 	let ParagraphPaint {
 		spans, memos, positional, line_runs, runs, glyphs, effects, replay, ..
 	} = baked;
@@ -773,19 +825,63 @@ fn paragraph(
 			let out = &mut glyphs[bake.start as usize..][..run.glyphs.len()];
 			let keyed = (x_at, info.mask, info.text_snap);
 			if bake.x != Some(keyed) {
-				let run_glyphs = para.run_glyphs(e.fonts, run, info.mask, info.text_snap, scale);
-				for (out, glyph) in out.iter_mut().zip(&run.glyphs) {
-					let (key, pen) = run_glyphs.key(glyph, (dx + glyph.x) * scale + ox);
-					out.key = gfx::GlyphKey(key.0);
-					out.x = (pen - ox) / scale;
+				let shifted = if let Some(([old_dx, old_scale, old_ox], old_mask, old_snap)) = bake.x
+					&& old_scale == scale.to_bits()
+					&& old_ox == ox.to_bits()
+					&& old_mask == info.mask
+					&& old_snap == info.text_snap
+					&& ox == 0.0
+					&& scale.log2().fract() == 0.0
+				{
+					let ddx = dx - f32::from_bits(old_dx);
+					if (ddx * scale).fract() == 0.0 {
+						for g in out.iter_mut() {
+							g.x += ddx;
+						}
+						true
+					} else {
+						false
+					}
+				} else {
+					false
+				};
+				if !shifted {
+					let run_glyphs = para.run_glyphs(e.fonts, run, info.mask, info.text_snap, scale);
+					for (out, glyph) in out.iter_mut().zip(&run.glyphs) {
+						let (key, pen) = run_glyphs.key(glyph, (dx + glyph.x) * scale + ox);
+						out.key = gfx::GlyphKey(key.0);
+						out.x = (pen - ox) / scale;
+					}
 				}
 				bake.x = Some(keyed);
 			}
-			if bake.y != Some(y_at) {
-				for (out, glyph) in out.iter_mut().zip(&run.glyphs) {
-					out.y = e.snap_y(base + glyph.y);
+			let y_key = [top.to_bits(), info.pad.to_bits(), scale.to_bits(), oy.to_bits()];
+			if bake.y != Some(y_key) {
+				let shifted = if let Some([old_top, old_pad, old_scale, old_oy]) = bake.y
+					&& old_pad == y_key[1]
+					&& old_scale == y_key[2]
+					&& old_oy == y_key[3]
+					&& oy == 0.0
+					&& scale.log2().fract() == 0.0
+				{
+					let ddy = top - f32::from_bits(old_top);
+					if (ddy * scale).fract() == 0.0 {
+						for g in out.iter_mut() {
+							g.y += ddy;
+						}
+						true
+					} else {
+						false
+					}
+				} else {
+					false
+				};
+				if !shifted {
+					for (out, glyph) in out.iter_mut().zip(&run.glyphs) {
+						out.y = e.snap_y(base + glyph.y);
+					}
 				}
-				bake.y = Some(y_at);
+				bake.y = Some(y_key);
 			}
 			if extension::run_effects(
 				doc,
@@ -822,7 +918,7 @@ fn paragraph(
 						joined,
 						baseline: line.baseline,
 						top,
-						x: dx + run.x,
+						run_x: run.x,
 						width: run.width,
 					});
 					ink = [
@@ -845,7 +941,14 @@ fn paragraph(
 		}
 	}
 	if whole && positional.is_empty() {
-		replay.at = Some((x_at, [y_at[1], y_at[2], y_at[3]]));
+		replay.at = Some(ReplayAt {
+			scale:  scale.to_bits(),
+			ox:     ox.to_bits(),
+			oy:     oy.to_bits(),
+			snap_y: snap[1].to_bits(),
+		});
+		replay.dx = dx;
+		replay.dy = dy;
 		replay.ink = ink;
 	}
 }
@@ -1613,5 +1716,63 @@ mod tests {
 			format!("{:?}", doc.paint.scene).contains(&format!("{red:?}")),
 			"the restyled span paints in its new color"
 		);
+	}
+
+	/// Scrolling horizontally and vertically by whole CSS px replays the
+	/// paragraph through [`ParagraphPaint::emit_whole`] and produces the
+	/// exact same display list as a fresh paint.
+	#[test]
+	fn scroll_replay_hits_emit_whole_and_matches_fresh_paint() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut fresh_renderer = gfx::Renderer::new(&gpu);
+		let setup = |doc: &mut Document| {
+			doc.set_viewport(400.0, 200.0, 2.0);
+			let errors = doc.add_sheet(
+				"t.css",
+				"body{margin:0;font:14px/20px sans-serif}
+				.port{width:300px;height:120px;overflow:auto}
+				.text{width:600px;text-decoration:underline}",
+			);
+			assert!(errors.is_empty(), "{errors:?}");
+			let port = doc.create(Tag::Div);
+			doc.add_class(port, "port");
+			doc.append(doc.body(), port);
+			let para = doc.create(Tag::Div);
+			doc.add_class(para, "text");
+			doc.append_text(para, "scrolled inline replay");
+			doc.append(port, para);
+			(port, para)
+		};
+		let mut doc = Document::new();
+		let (port, para) = setup(&mut doc);
+		doc.update(0.0);
+		doc.scene(&gpu, &mut renderer);
+
+		for (t, sx, sy) in [(16.0, 12.0, 0.0), (32.0, 12.0, 15.0), (48.0, 27.0, 31.0)] {
+			doc.set_scroll(port, sx, sy);
+			doc.update(t);
+			doc.scene(&gpu, &mut renderer);
+			{
+				let cache = doc.node(para).paint.inline.get().unwrap().borrow();
+				let paints = cache.paint.borrow();
+				assert_eq!(paints[0].replay.dx, -sx);
+				assert_eq!(paints[0].replay.dy, -sy);
+				assert!(paints[0].replay.at.is_some());
+			}
+
+			let mut fresh = Document::new();
+			let (fport, _) = setup(&mut fresh);
+			fresh.set_scroll(fport, sx, sy);
+			fresh.update(0.0);
+			fresh.scene(&gpu, &mut fresh_renderer);
+			assert_eq!(
+				format!("{:?}", doc.paint.scene),
+				format!("{:?}", fresh.paint.scene),
+				"scroll ({sx}, {sy}) differs from fresh paint"
+			);
+		}
 	}
 }
