@@ -115,6 +115,11 @@ impl Gpu {
 			.map(|p| p.min(100.0) as f32);
 		Reading { device: Some(device.unwrap_or(0.0)), procs, rest, ..Reading::default() }
 	}
+
+	/// Reads only device-level GPU utilization.
+	pub fn sample_device(&mut self) -> Reading {
+		self.sample(&[])
+	}
 }
 
 impl Query {

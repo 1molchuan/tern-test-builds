@@ -85,21 +85,7 @@ impl Gpu {
 	/// Reads the GPU use of `procs` (pid, start time) and the device
 	/// utilization.
 	pub fn sample(&mut self, procs: &[(u32, u64)]) -> Reading {
-		let device = self
-			.busy_files
-			.iter()
-			.filter_map(|p| match fs::read_to_string(p) {
-				Ok(text) => text.trim().parse::<f32>().ok(),
-				Err(error) => {
-					tracing::debug!(
-						path = %p.display(),
-						error = %error,
-						"cannot read gpu_busy_percent"
-					);
-					None
-				},
-			})
-			.reduce(f32::max);
+		let device = self.device_busy();
 		if !self.devices {
 			return Reading { device, ..Reading::default() };
 		}
@@ -132,6 +118,30 @@ impl Gpu {
 		}
 		self.procs.retain(|_, fds| fds.seen == tick);
 		reading
+	}
+
+	/// Reads the GPU busy percent from the cards that publish it.
+	fn device_busy(&self) -> Option<f32> {
+		self
+			.busy_files
+			.iter()
+			.filter_map(|p| match fs::read_to_string(p) {
+				Ok(text) => text.trim().parse::<f32>().ok(),
+				Err(error) => {
+					tracing::debug!(
+						path = %p.display(),
+						error = %error,
+						"cannot read gpu_busy_percent"
+					);
+					None
+				},
+			})
+			.reduce(f32::max)
+	}
+
+	/// Reads only the device utilization, without per-process accounts.
+	pub fn sample_device(&mut self) -> Reading {
+		Reading { device: self.device_busy(), ..Reading::default() }
 	}
 }
 

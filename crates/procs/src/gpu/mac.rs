@@ -19,22 +19,31 @@ use objc2_io_kit::{
 
 use super::{Reading, Usage};
 
+#[derive(Clone, Copy, Default)]
+enum Cores {
+	#[default]
+	Unknown,
+	Known(Option<u32>),
+}
+
 /// GPU reader over the `IORegistry`.
 pub struct Gpu {
 	/// GPU nanoseconds per pid at the previous reading.
-	prev: HashMap<u32, u64>,
+	prev:  HashMap<u32, u64>,
 	/// When the previous reading was taken.
-	at:   Option<Instant>,
+	at:    Option<Instant>,
+	/// Cached `gpu-core-count` summed over the accelerators.
+	cores: Cores,
 }
 
 impl Gpu {
 	pub fn new() -> Self {
-		Self { prev: HashMap::new(), at: None }
+		Self { prev: HashMap::new(), at: None, cores: Cores::Unknown }
 	}
 
 	/// Reads GPU time per process and the device utilization.
 	pub fn sample(&mut self, _procs: &[(u32, u64)]) -> Reading {
-		let Some(registry) = read() else {
+		let Some(registry) = read(&mut self.cores, true) else {
 			tracing::debug!("the IOKit registry has no IOAccelerator services; no GPU figures");
 			self.prev.clear();
 			self.at = None;
@@ -66,6 +75,21 @@ impl Gpu {
 			rest: Usage { busy: Some(0.0), memory: None },
 			memory: registry.memory,
 			cores: registry.cores,
+		}
+	}
+
+	/// Reads only the device utilization, memory and cores, without the
+	/// per-process GPU time.
+	pub fn sample_device(&mut self) -> Reading {
+		let Some(registry) = read(&mut self.cores, false) else {
+			tracing::debug!("the IOKit registry has no IOAccelerator services; no GPU figures");
+			return Reading::default();
+		};
+		Reading {
+			device: registry.device,
+			memory: registry.memory,
+			cores: registry.cores,
+			..Reading::default()
 		}
 	}
 }
@@ -107,7 +131,7 @@ impl Object {
 }
 
 /// Walks the accelerators and their user clients; `None` when `IOKit` has none.
-fn read() -> Option<Registry> {
+fn read(cores_cache: &mut Cores, include_procs: bool) -> Option<Registry> {
 	// SAFETY: the class name is NUL-terminated.
 	let matching = unsafe { IOServiceMatching(c"IOAccelerator".as_ptr()) }?;
 	// SAFETY: a mutable dictionary is a dictionary.
@@ -125,19 +149,17 @@ fn read() -> Option<Registry> {
 	let stats_key = CFString::from_static_str("PerformanceStatistics");
 	let device_key = CFString::from_static_str("Device Utilization %");
 	let memory_key = CFString::from_static_str("In use system memory");
-	let cores_key = CFString::from_static_str("gpu-core-count");
-	let creator_key = CFString::from_static_str("IOUserClientCreator");
-	let usage_key = CFString::from_static_str("AppUsage");
-	let time_key = CFString::from_static_str("accumulatedGPUTime");
-	let mut plane = [0 as c_char; 128];
-	for (to, from) in plane.iter_mut().zip(c"IOService".to_bytes()) {
-		*to = *from as c_char;
-	}
-
-	let mut registry = Registry { device: None, times: HashMap::new(), memory: None, cores: None };
+	let mut registry = Registry {
+		device: None,
+		times:  HashMap::new(),
+		memory: None,
+		cores:  match *cores_cache {
+			Cores::Known(c) => c,
+			Cores::Unknown => None,
+		},
+	};
 	let mut found = false;
 	while let Some(service) = services.next() {
-		found = true;
 		let stats = service.property(&stats_key).and_then(dictionary);
 		let number = |key: &CFString| stats.as_ref()?.get(key)?.downcast::<CFNumber>().ok();
 		if let Some(device) = number(&device_key).and_then(|v| v.as_f64()) {
@@ -146,18 +168,37 @@ fn read() -> Option<Registry> {
 		if let Some(bytes) = number(&memory_key).and_then(|v| v.as_i64()) {
 			registry.memory = Some(registry.memory.unwrap_or(0) + bytes.max(0) as u64);
 		}
-		let cores = service
-			.property(&cores_key)
-			.and_then(|v| v.downcast::<CFNumber>().ok()?.as_i64())
-			.and_then(|n| u32::try_from(n).ok());
-		if let Some(cores) = cores {
-			registry.cores = Some(registry.cores.unwrap_or(0) + cores);
+		found = true;
+		if matches!(*cores_cache, Cores::Unknown) {
+			let cores_key = CFString::from_static_str("gpu-core-count");
+			if let Some(cores) = service
+				.property(&cores_key)
+				.and_then(|value| value.downcast::<CFNumber>().ok()?.as_i64())
+				.and_then(|n| u32::try_from(n).ok())
+			{
+				registry.cores = Some(registry.cores.unwrap_or(0) + cores);
+			}
 		}
+
+		if !include_procs {
+			continue;
+		}
+
+		let mut per_proc = {
+			let creator_key = CFString::from_static_str("IOUserClientCreator");
+			let usage_key = CFString::from_static_str("AppUsage");
+			let time_key = CFString::from_static_str("accumulatedGPUTime");
+			let mut plane = [0 as c_char; 128];
+			for (to, from) in plane.iter_mut().zip(c"IOService".to_bytes()) {
+				*to = *from as c_char;
+			}
+			(creator_key, usage_key, time_key, plane)
+		};
 
 		let mut children = 0;
 		// SAFETY: `service` is a registry entry, `plane` a NUL-terminated
 		// io_name_t and `children` receives an iterator we release.
-		if unsafe { IORegistryEntryGetChildIterator(service.0, &mut plane, &mut children) } != 0
+		if unsafe { IORegistryEntryGetChildIterator(service.0, &mut per_proc.3, &mut children) } != 0
 			|| children == 0
 		{
 			continue;
@@ -165,14 +206,14 @@ fn read() -> Option<Registry> {
 		let children = Object(children);
 		while let Some(client) = children.next() {
 			let Some(pid) = client
-				.property(&creator_key)
+				.property(&per_proc.0)
 				.and_then(|v| v.downcast::<CFString>().ok())
 				.and_then(|creator| creator_pid(&creator.to_string()))
 			else {
 				continue;
 			};
 			let Some(usage) = client
-				.property(&usage_key)
+				.property(&per_proc.1)
 				.and_then(|v| v.downcast::<CFArray>().ok())
 			else {
 				continue;
@@ -183,7 +224,7 @@ fn read() -> Option<Registry> {
 				.iter()
 				.filter_map(|queue| {
 					dictionary(queue)?
-						.get(&time_key)?
+						.get(&per_proc.2)?
 						.downcast::<CFNumber>()
 						.ok()?
 						.as_i64()
@@ -192,6 +233,9 @@ fn read() -> Option<Registry> {
 				.sum();
 			*registry.times.entry(pid).or_default() += ns;
 		}
+	}
+	if found && matches!(*cores_cache, Cores::Unknown) {
+		*cores_cache = Cores::Known(registry.cores);
 	}
 	found.then_some(registry)
 }

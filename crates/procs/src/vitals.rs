@@ -291,7 +291,7 @@ impl Probe {
 		#[cfg(not(unix))]
 		let load = None;
 
-		let gpu = self.gpu.sample(&[]);
+		let gpu = self.gpu.sample_device();
 		self.seq += 1;
 		Vitals {
 			seq: self.seq,
