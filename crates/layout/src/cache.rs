@@ -45,7 +45,13 @@ fn size_option_key(size: Size<Option<f32>>) -> u64 {
 /// dimensions).
 fn available_space_key(space: AvailableSpace) -> u32 {
 	match space {
-		AvailableSpace::Definite(value) => (-value).to_bits(),
+		AvailableSpace::Definite(value) => {
+			if value == 0.0 {
+				(-0.0_f32).to_bits()
+			} else {
+				(-value).to_bits()
+			}
+		},
 		AvailableSpace::MinContent => NEG_INFINITY_BITS,
 		AvailableSpace::MaxContent => INFINITY_BITS,
 	}
@@ -252,7 +258,7 @@ impl Cache {
 				.map(|entry| entry.content),
 			RunMode::ComputeSize => {
 				for (index, entry) in self.measure_entries.iter().enumerate() {
-					let Some(entry) = entry else { continue };
+					let Some(entry) = entry else { break };
 					if entry.key.kd_available_space == key.kd_available_space
 						&& entry.key.known_dimensions_are_definite == key.known_dimensions_are_definite
 						&& entry.key.x_axis_parent_size() == key.x_axis_parent_size()
@@ -262,12 +268,12 @@ impl Cache {
 						return Some(LayoutOutput::from_outer_size(entry.content));
 					}
 				}
-				self
-					.collapsing_entries
-					.iter()
-					.flatten()
-					.find(|entry| entry.key == key)
-					.map(|entry| entry.content.output())
+				for entry in self.collapsing_entries.iter().flatten() {
+					if entry.key == key {
+						return Some(entry.content.output());
+					}
+				}
+				None
 			},
 			RunMode::PerformHiddenLayout => None,
 		}
@@ -311,12 +317,18 @@ impl Cache {
 					return;
 				}
 				self.is_empty = false;
-				if let Some(index) = self
-					.measure_entries
-					.iter()
-					.position(|entry| entry.as_ref().is_some_and(|entry| entry.key == key))
-				{
+				if let Some(index) = self.measure_entries.iter().position(|entry| {
+					entry.as_ref().is_some_and(|entry| {
+						entry.key == key
+							|| (entry.key.kd_available_space == key.kd_available_space
+								&& entry.key.known_dimensions_are_definite
+									== key.known_dimensions_are_definite
+								&& entry.key.x_axis_parent_size() == key.x_axis_parent_size()
+								&& key.size_is_valid_for(&entry.key))
+					})
+				}) {
 					if let Some(entry) = &mut self.measure_entries[index] {
+						entry.key = key;
 						entry.content = output.size;
 					}
 					self.recently_used_entries |= 1 << index;
