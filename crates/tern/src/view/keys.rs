@@ -743,56 +743,308 @@ fn interrupt(app: &mut Tern, ev: &mut Event) {
 	}
 }
 
+/// How an open overlay participates in key routing, Escape dismissal, and
+/// Android back navigation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeyCapture {
+	/// Owns all keys (including Escape) before the window keymap runs, and
+	/// blocks Android back navigation so its own handler decides.
+	AllKeys,
+	/// Blocks Android back navigation while open (its own focused handler
+	/// owns dismissal), while still letting global window shortcuts run.
+	BlockBack,
+	/// Does not block the window keymap, but participates in one-layer-per-Esc
+	/// dismissal ([`dismiss_chrome`]) and Android back dismissal.
+	EscapeOnly,
+}
+
+/// Declarative entry in [`OVERLAYS`], ordered from topmost layer down.
+#[derive(Clone, Copy)]
+struct OverlaySpec {
+	/// Unique overlay name.
+	name:    &'static str,
+	/// Whether this overlay is currently open or active.
+	is_open: fn(&Tern) -> bool,
+	/// How the overlay captures keys and interacts with Android back.
+	capture: KeyCapture,
+	/// Dismisses one layer of this overlay, returning whether anything closed.
+	dismiss: Option<fn(&mut Tern) -> bool>,
+}
+
+/// Every overlay layer in precedence order, highest first.
+///
+/// Governs [`local_keys`], [`top_key_owner`], [`blocks_back`],
+/// [`dismiss_chrome`], and modal key gating in [`keydown`].
+const OVERLAYS: &[OverlaySpec] = &[
+	OverlaySpec {
+		name:    "account",
+		is_open: super::account::is_shown,
+		capture: KeyCapture::AllKeys,
+		dismiss: None,
+	},
+	OverlaySpec {
+		name:    "palette",
+		is_open: palette::is_open,
+		capture: KeyCapture::AllKeys,
+		dismiss: Some(dismiss_palette),
+	},
+	OverlaySpec {
+		name:    "theme_picker",
+		is_open: super::theme_picker::is_open,
+		capture: KeyCapture::AllKeys,
+		dismiss: Some(dismiss_theme_picker),
+	},
+	OverlaySpec {
+		name:    "picker",
+		is_open: super::picker::is_open,
+		capture: KeyCapture::AllKeys,
+		dismiss: Some(dismiss_picker),
+	},
+	OverlaySpec {
+		name:    "complete",
+		is_open: super::complete::is_open,
+		capture: KeyCapture::AllKeys,
+		dismiss: None,
+	},
+	OverlaySpec {
+		name:    "crumbs",
+		is_open: super::crumbs::is_open,
+		capture: KeyCapture::AllKeys,
+		dismiss: None,
+	},
+	OverlaySpec {
+		name:    "git_dialog",
+		is_open: super::git::dialog::is_open,
+		capture: KeyCapture::AllKeys,
+		dismiss: Some(dismiss_git_dialog),
+	},
+	OverlaySpec {
+		name:    "glass",
+		is_open: super::glass::is_open,
+		capture: KeyCapture::AllKeys,
+		dismiss: Some(dismiss_glass),
+	},
+	OverlaySpec {
+		name:    "peek",
+		is_open: super::peek::is_open,
+		capture: KeyCapture::BlockBack,
+		dismiss: None,
+	},
+	OverlaySpec {
+		name:    "lightbox",
+		is_open: super::lightbox::is_open,
+		capture: KeyCapture::BlockBack,
+		dismiss: Some(super::lightbox::close),
+	},
+	OverlaySpec {
+		name:    "phone_sheet",
+		is_open: super::phone_sheet::is_open,
+		capture: KeyCapture::EscapeOnly,
+		dismiss: Some(super::phone_sheet::escape),
+	},
+	OverlaySpec {
+		name:    "hosts_popover",
+		is_open: super::hosts::popover_open,
+		capture: KeyCapture::EscapeOnly,
+		dismiss: Some(dismiss_hosts_popover),
+	},
+	OverlaySpec {
+		name:    "tab_drag",
+		is_open: super::tabdrag::lifted,
+		capture: KeyCapture::EscapeOnly,
+		dismiss: Some(super::tabdrag::cancel),
+	},
+	OverlaySpec {
+		name:    "pane_drag",
+		is_open: pane_drag_active,
+		capture: KeyCapture::EscapeOnly,
+		dismiss: Some(super::panedrag::cancel),
+	},
+	OverlaySpec {
+		name:    "menus",
+		is_open: menus::is_open,
+		capture: KeyCapture::EscapeOnly,
+		dismiss: Some(menus::close),
+	},
+	OverlaySpec {
+		name:    "surface",
+		is_open: super::surface::popover_open,
+		capture: KeyCapture::EscapeOnly,
+		dismiss: Some(super::surface::escape),
+	},
+	OverlaySpec {
+		name:    "git",
+		is_open: in_git,
+		capture: KeyCapture::EscapeOnly,
+		dismiss: Some(git_escape),
+	},
+	OverlaySpec {
+		name:    "prefs",
+		is_open: prefs::is_open,
+		capture: KeyCapture::EscapeOnly,
+		dismiss: Some(prefs::escape),
+	},
+	OverlaySpec {
+		name:    "find",
+		is_open: find::is_open,
+		capture: KeyCapture::EscapeOnly,
+		dismiss: Some(close_find),
+	},
+	OverlaySpec {
+		name:    "glimpse",
+		is_open: has_glimpse,
+		capture: KeyCapture::EscapeOnly,
+		dismiss: Some(super::glimpse::escape),
+	},
+	OverlaySpec {
+		name:    "chrome_focus",
+		is_open: chrome_focused,
+		capture: KeyCapture::EscapeOnly,
+		dismiss: Some(super::tabbar::escape_chrome),
+	},
+];
+
+/// Closes the palette if open.
+fn dismiss_palette(app: &mut Tern) -> bool {
+	if !palette::is_open(app) {
+		return false;
+	}
+	palette::close(app);
+	true
+}
+
+/// Closes the theme picker without keeping its preview if open.
+fn dismiss_theme_picker(app: &mut Tern) -> bool {
+	if !super::theme_picker::is_open(app) {
+		return false;
+	}
+	super::theme_picker::close(app, false);
+	true
+}
+
+/// Cancels the picker if open.
+fn dismiss_picker(app: &mut Tern) -> bool {
+	if !super::picker::is_open(app) {
+		return false;
+	}
+	super::picker::cancel(app);
+	true
+}
+
+/// Closes the git dialog if open.
+fn dismiss_git_dialog(app: &mut Tern) -> bool {
+	if !super::git::dialog::is_open(app) {
+		return false;
+	}
+	super::git::dialog::close(app);
+	true
+}
+
+/// Dismisses any top layer over the glass HUD, else closes the HUD itself.
+fn dismiss_glass(app: &mut Tern) -> bool {
+	if !super::glass::is_open(app) {
+		return false;
+	}
+	if !stencil_kit::dismiss_top_layer(app) {
+		super::glass::close(app);
+	}
+	true
+}
+
+/// Closes the host popover if open.
+fn dismiss_hosts_popover(app: &mut Tern) -> bool {
+	if !super::hosts::popover_open(app) {
+		return false;
+	}
+	super::hosts::close_popover(app);
+	true
+}
+
+/// Whether a pane drag is actively lifting a pane.
+fn pane_drag_active(app: &Tern) -> bool {
+	app.ui.has_class(app.ui.root(), "tn-dragging")
+}
+
+/// Whether a glimpse overlay is open.
+fn has_glimpse(app: &Tern) -> bool {
+	app.session.glimpse().is_some()
+}
+
+/// Whether keyboard focus sits on window chrome outside the stage.
+fn chrome_focused(app: &Tern) -> bool {
+	app.ui.focused().is_some_and(|f| {
+		app.ui
+			.closest(f, "#tabbar,#widgetbar,#sidebar,.tn-head,.csd-ctl")
+			.is_some()
+	})
+}
+
+/// Whether keyboard focus sits inside a modal dialog or menu other than the
+/// phone shell's navigation drawer.
+fn focused_in_dialog(app: &Tern) -> bool {
+	app.ui.focused().is_some_and(|focused| {
+		app.ui
+			.closest(focused, "dialog,[role=dialog],[role=alertdialog],[role=menu]")
+			.is_some_and(|root| {
+				app.ui
+					.attr(root, "id")
+					.and_then(|value| value.text())
+					.as_deref()
+					!= Some("tn-drawer")
+			})
+	})
+}
+
+/// The topmost open overlay in [`OVERLAYS`] that owns all keys before the
+/// keymap.
+fn top_key_owner(app: &Tern) -> Option<&'static OverlaySpec> {
+	OVERLAYS
+		.iter()
+		.find(|spec| spec.capture == KeyCapture::AllKeys && (spec.is_open)(app))
+}
+
+/// Whether any overlay owns its keys, including Escape, before the keymap.
+fn local_keys(app: &Tern) -> bool {
+	top_key_owner(app).is_some()
+}
+
+/// Whether an open overlay or focused modal dialog owns Android back
+/// navigation ahead of [`dismiss_chrome`] and [`super::phone::back`].
+fn blocks_back(app: &Tern) -> bool {
+	local_keys(app)
+		|| OVERLAYS
+			.iter()
+			.any(|spec| spec.capture == KeyCapture::BlockBack && (spec.is_open)(app))
+		|| focused_in_dialog(app)
+}
+
 /// Android navigation, not a key for the focused program. Transients keep
 /// their own Escape handlers; only the unobscured phone shell goes back
 /// ([`super::phone::back`]: up a level of a child page, else its drawer).
 /// The Android host gives a visible software keyboard Back first.
 pub fn back(app: &mut Tern) -> bool {
-	if !super::phone::on(app)
-		|| super::account::is_shown(app)
-		|| local_keys(app)
-		|| super::glass::is_open(app)
-		|| super::peek::is_open(app)
-		|| super::lightbox::is_open(app)
-		|| app.ui.focused().is_some_and(|focused| {
-			app.ui
-				.closest(focused, "dialog,[role=dialog],[role=alertdialog],[role=menu]")
-				.is_some_and(|root| {
-					app.ui
-						.attr(root, "id")
-						.and_then(|value| value.text())
-						.as_deref()
-						!= Some("tn-drawer")
-				})
-		}) {
+	if !super::phone::on(app) || blocks_back(app) {
 		return false;
 	}
 	dismiss_chrome(app) || super::phone::back(app)
 }
 
-/// These overlays own their keys, including Escape, before the keymap.
-const fn local_keys(app: &Tern) -> bool {
-	palette::is_open(app)
-		|| super::theme_picker::is_open(app)
-		|| super::picker::is_open(app)
-		|| super::complete::is_open(app)
-		|| super::crumbs::is_open(app)
-		|| super::git::dialog::is_open(app)
-}
-
-/// One Escape dismisses one layer of application chrome.
+/// One Escape dismisses one layer of application chrome: first the kit's
+/// dynamic top layer, then the topmost dismissible [`OVERLAYS`] layer.
 fn dismiss_chrome(app: &mut Tern) -> bool {
-	stencil_kit::dismiss_top_layer(app)
-		|| super::phone_sheet::escape(app)
-		|| super::tabdrag::cancel(app)
-		|| super::panedrag::cancel(app)
-		|| menus::close(app)
-		|| super::surface::escape(app)
-		|| git_escape(app)
-		|| prefs::escape(app)
-		|| close_find(app)
-		|| super::glimpse::escape(app)
-		|| super::tabbar::escape_chrome(app)
+	if stencil_kit::dismiss_top_layer(app) {
+		return true;
+	}
+	for spec in OVERLAYS {
+		if spec.capture == KeyCapture::EscapeOnly
+			&& let Some(dismiss) = spec.dismiss
+			&& dismiss(app)
+		{
+			tracing::trace!(overlay = spec.name, "dismissed overlay");
+			return true;
+		}
+	}
+	false
 }
 
 /// The document keydown listener.
@@ -802,7 +1054,8 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		return;
 	};
 	let key = press.key;
-	// The sign-in dialog owns its keys; window shortcuts stand down.
+	// The sign-in dialog owns its keys ahead of chat trays and modifiers;
+	// window shortcuts stand down.
 	if super::account::is_shown(app) {
 		return;
 	}
@@ -827,16 +1080,12 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		ev.stop();
 		return;
 	}
-	if local_keys(app) {
-		return;
-	}
-	// The HUD's slider takes its own keys; Esc still dismisses it when a
-	// press inside the HUD left the slider unfocused.
-	if super::glass::is_open(app) {
-		if matches!(key, Key::Escape) {
-			if !stencil_kit::dismiss_top_layer(app) {
-				super::glass::close(app);
-			}
+	if let Some(owner) = top_key_owner(app) {
+		tracing::trace!(overlay = owner.name, "overlay owns keys");
+		if matches!(key, Key::Escape)
+			&& let Some(dismiss) = owner.dismiss
+			&& dismiss(app)
+		{
 			ev.prevent();
 			ev.stop();
 		}
@@ -1696,5 +1945,84 @@ mod tests {
 		assert!(!option_types_by(None, GERMAN, Keyboard::Linux, left), "Alt is Alt off Apple");
 		assert!(!option_types_by(None, None, apple, left), "no layout: left ⌥ is Alt");
 		assert!(option_types_by(None, None, apple, right), "no layout: right ⌥ types");
+	}
+
+	#[test]
+	fn overlay_registry_invariants() {
+		assert!(!OVERLAYS.is_empty());
+		assert_eq!(OVERLAYS[0].name, "account");
+		assert_eq!(OVERLAYS[0].capture, KeyCapture::AllKeys);
+		let mut seen = stencil_hash::HashSet::default();
+		let mut max_tier = 0u8;
+		for spec in OVERLAYS {
+			assert!(!spec.name.is_empty(), "overlay name must be non-empty");
+			assert!(seen.insert(spec.name), "duplicate overlay name: {}", spec.name);
+			let tier = match spec.capture {
+				KeyCapture::AllKeys => 0,
+				KeyCapture::BlockBack => 1,
+				KeyCapture::EscapeOnly => 2,
+			};
+			assert!(
+				tier >= max_tier,
+				"overlay `{}` ({:?}) appears after a lower-precedence tier",
+				spec.name,
+				spec.capture
+			);
+			max_tier = tier;
+			if spec.capture == KeyCapture::EscapeOnly {
+				assert!(
+					spec.dismiss.is_some(),
+					"EscapeOnly overlay `{}` must provide a dismiss fn",
+					spec.name
+				);
+			}
+			if spec.capture == KeyCapture::AllKeys {
+				assert!(
+					matches!(spec.capture, KeyCapture::AllKeys | KeyCapture::BlockBack),
+					"AllKeys overlay `{}` must block Android back",
+					spec.name
+				);
+			}
+		}
+	}
+
+	#[test]
+	fn overlay_registry_gates_and_dismisses_open_layers() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let settings =
+			crate::settings::Settings { shell: String::from("/bin/sh"), ..Default::default() };
+		let mut app =
+			Tern::new(crate::session::Session::new(settings, dir.path().to_path_buf(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		apply(&mut app);
+		app.render();
+
+		assert!(!local_keys(&app));
+		assert!(!blocks_back(&app));
+
+		palette::toggle_scope(&mut app, palette::Scope::All);
+		app.render();
+		assert_eq!(top_key_owner(&app).map(|s| s.name), Some("palette"));
+		assert!(local_keys(&app));
+		assert!(blocks_back(&app));
+		assert!(dismiss_palette(&mut app));
+		assert!(!local_keys(&app));
+
+		crate::view::glass::open(&mut app, crate::view::glass::Knob::Opacity);
+		app.render();
+		assert_eq!(top_key_owner(&app).map(|s| s.name), Some("glass"));
+		assert!(blocks_back(&app));
+		type_key(&mut app, &KeyPress::new(Key::Escape, NONE));
+		assert!(!crate::view::glass::is_open(&app));
+		assert_eq!(top_key_owner(&app).map(|s| s.name), None);
+
+		prefs::open(&mut app, None);
+		find::open(&mut app);
+		app.render();
+		assert!(prefs::is_open(&app) && find::is_open(&app));
+		assert!(dismiss_chrome(&mut app), "first Esc dismisses prefs ahead of find");
+		assert!(!prefs::is_open(&app) && find::is_open(&app));
+		assert!(dismiss_chrome(&mut app), "second Esc dismisses find");
+		assert!(!find::is_open(&app));
 	}
 }
