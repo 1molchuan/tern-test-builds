@@ -173,9 +173,12 @@ pub(crate) struct Replay {
 	sites:              Vec<SlotSite>,
 	/// Per item of `sites` but a key item: its hash inside the layer.
 	hashes:             Vec<u64>,
-	/// The recording's own slots, one per layer naming it, with the hash of
-	/// its value when last planned or replayed.
+	/// Unique slots of the recording that drive at least one layer outside
+	/// `sites`, with the hash of their value when planned: any change
+	/// invalidates replay.
 	slots:              Vec<(SlotId, u64)>,
+	/// Scratch per-slot layer minus site counts used when populating `slots`.
+	slot_counts:        HashMap<SlotId, i32>,
 	/// What a replay patched: root items' hashes and composites' opacities
 	/// before, restored when it gives up.
 	undo:               Vec<(usize, u64)>,
@@ -193,7 +196,31 @@ impl Replay {
 		self.sites.clear();
 		self.hashes.clear();
 		self.slots.clear();
+		self.slot_counts.clear();
 		self.patched = false;
+	}
+
+	/// Records the unique slots from `own_slots` that drive at least one layer
+	/// outside [`Self::sites`], with their current value hashes.
+	fn record_slots(&mut self, own_slots: impl Iterator<Item = SlotId>, slots: &Slots) {
+		self.slot_counts.clear();
+		for slot in own_slots {
+			*self.slot_counts.entry(slot).or_default() += 1;
+		}
+		if self.slot_counts.is_empty() {
+			return;
+		}
+		for site in &self.sites {
+			if let Some(count) = self.slot_counts.get_mut(&site.slot) {
+				*count -= 1;
+			}
+		}
+		for (&slot, &diff) in &self.slot_counts {
+			if diff != 0 {
+				self.slots.push((slot, slots.hash(slot)));
+			}
+		}
+		self.slot_counts.clear();
 	}
 
 	/// The last plan cannot be replayed (its frame data is gone, or it drew
@@ -2074,8 +2101,9 @@ impl Canvas {
 		r.epoch = sh.atlas.epoch();
 		r.binds = bind_epoch(sh);
 		r.samples = sh.pipes.passes().samples;
-		r.slots
-			.extend(scene.own_slots().map(|slot| (slot, sh.slots.hash(slot))));
+		if r.ok {
+			r.record_slots(scene.own_slots(), &sh.slots);
+		}
 	}
 
 	/// Replays the last plan for `view` instead of planning `scene` again
@@ -2106,14 +2134,11 @@ impl Canvas {
 			return false;
 		}
 		// A slot whose value changed may drive only layers composited from a
-		// raster at the top level.
+		// raster at the top level; `r.slots` holds the ones that also drive
+		// other layers.
 		for &(slot, was) in &r.slots {
 			if sh.slots.hash(slot) != was {
-				let layers = r.slots.iter().filter(|&&(s, _)| s == slot).count();
-				let sited = r.sites.iter().filter(|s| s.slot == slot).count();
-				if layers != sited {
-					return false;
-				}
+				return false;
 			}
 		}
 		// Only their opacity may change, without one ceasing to show or
@@ -2223,7 +2248,7 @@ impl Canvas {
 		self.timings.full_redraw = self.redraw.is_none();
 		std::mem::swap(&mut self.tiles, &mut self.tile_scratch);
 		// What the patched plan read.
-		let Replay { uses, sites, slots, undo_comps, patched, .. } = &mut self.replay;
+		let Replay { uses, sites, undo_comps, patched, .. } = &mut self.replay;
 		for u in uses.iter_mut() {
 			if let Some(p) = frags.get(u.id) {
 				u.seen.generation = p.generation;
@@ -2233,9 +2258,6 @@ impl Canvas {
 			if let Some(Cmd::PushLayer(layer)) = scene.cmds.get(site.cmd) {
 				site.opacity = opacity_of(&sh.slots.resolve(layer));
 			}
-		}
-		for (slot, was) in slots.iter_mut() {
-			*was = sh.slots.hash(*slot);
 		}
 		*patched = !undo_comps.is_empty();
 		self.timings.created = 0;
