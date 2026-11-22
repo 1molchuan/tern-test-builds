@@ -1373,7 +1373,12 @@ impl<'a> Emitter<'a> {
 		let doc = self.doc;
 		let n = doc.node(node);
 		let look = Look::of_node(n);
-		if look.hidden || !(if after { look.outline } else { look.decorated }) {
+		if look.hidden()
+			|| !(if after {
+				look.outline()
+			} else {
+				look.decorated()
+			}) {
 			return;
 		}
 		let cull = self.cull && cullable(doc, node, n);
@@ -1661,14 +1666,14 @@ impl<'a> Emitter<'a> {
 		let doc = self.doc;
 		let n = doc.node(node);
 		let look = Look::of_node(n);
-		if look.hidden {
+		if look.hidden() {
 			return;
 		}
 		if self.outside_capture(node) {
 			// An inline-only capture uses its ancestor's paragraph item,
 			// never that ancestor's background, painter or other runs.
 			let g = BoxGeom::of(doc, node, origin, self.snap);
-			let axes = look.clip;
+			let axes = look.clip();
 			let clipped = axes[0] || axes[1] || n.tag().is_some_and(crate::Tag::is_text_field);
 			if clipped {
 				let (rect, radii) = if axes[0] || axes[1] {
@@ -1698,7 +1703,11 @@ impl<'a> Emitter<'a> {
 		let extended = look.extensions;
 		let painted = n.painted.as_deref();
 		let content = painted.is_some() || has_inline || svg || extended != 0;
-		if !(paints_canvas || look.decorated || look.outline || content || n.layout.symbol.is_some())
+		if !(paints_canvas
+			|| look.decorated()
+			|| look.outline()
+			|| content
+			|| n.layout.symbol.is_some())
 		{
 			// Nothing of its own to paint.
 			return;
@@ -1722,7 +1731,7 @@ impl<'a> Emitter<'a> {
 		// Whether its painted content may show.
 		let draws = painted.is_some() && view.zip(ink).is_none_or(|(v, ink)| !outside(&ink, &v));
 		self.listing.culled |=
-			(!own && (look.decorated || look.outline)) || (painted.is_some() && !draws);
+			(!own && (look.decorated() || look.outline())) || (painted.is_some() && !draws);
 		if let Some(v) = view
 			&& !own
 			&& !draws
@@ -1742,7 +1751,7 @@ impl<'a> Emitter<'a> {
 			};
 			background::paint_background(self, source, &doc.node(source).style.computed, &canvas);
 		}
-		if own && look.decorated {
+		if own && look.decorated() {
 			if part == Part::Whole {
 				paint_outer_shadows(self, style, &g);
 			}
@@ -1751,14 +1760,14 @@ impl<'a> Emitter<'a> {
 		if let Some(symbol) = n.layout.symbol {
 			self.marker_symbol(style, &g, symbol);
 		}
-		let outline = own && look.outline && part == Part::Whole;
+		let outline = own && look.outline() && part == Part::Whole;
 		if !content {
 			if outline {
 				paint_outline(self, style, &g);
 			}
 			return;
 		}
-		let axes = look.clip;
+		let axes = look.clip();
 		let field = n.tag().is_some_and(crate::Tag::is_text_field);
 		// Field overlays can change with input state independently of the
 		// paragraph's paint; never reuse them as part of a list.
@@ -1848,7 +1857,7 @@ impl<'a> Emitter<'a> {
 		let n = doc.node(node);
 		// Outside a subtree capture only inline content paints, which a
 		// folded box has none of.
-		if Look::of_node(n).hidden || self.outside_capture(node) {
+		if Look::of_node(n).hidden() || self.outside_capture(node) {
 			return;
 		}
 		let style = &*n.style.computed;
@@ -2028,10 +2037,10 @@ fn measure_flow(doc: &Document, node: NodeId, n: &Node) -> Option<[f32; 2]> {
 		return None;
 	}
 	let field = n.tag().is_some_and(crate::Tag::is_text_field);
-	if look.clip[1] || field {
+	if look.clip()[1] || field {
 		let g = BoxGeom::of(doc, node, [0.0; 2], [0.0; 2]);
-		let clip = if look.clip[1] {
-			g.overflow_clip(look.clip).0
+		let clip = if look.clip()[1] {
+			g.overflow_clip(look.clip()).0
 		} else {
 			g.padding_box()
 		};
@@ -2067,7 +2076,7 @@ fn members(
 			continue;
 		}
 		let look = Look::of_node(cn);
-		if look.none {
+		if look.none() {
 			continue;
 		}
 		if !cn.layout.has_box {
@@ -2077,7 +2086,7 @@ fn members(
 			continue;
 		}
 		// Positioned boxes and stacking contexts paint outside the run.
-		if look.positioned || super::order::is_stacking_context(doc, c, &look) {
+		if look.positioned() || super::order::is_stacking_context(doc, c, &look) {
 			continue;
 		}
 		if crate::layout::layout_parent(doc, c) != Some(node) {

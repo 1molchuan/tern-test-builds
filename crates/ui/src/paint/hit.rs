@@ -428,7 +428,7 @@ impl<'a> Probe<'a> {
 						}
 						let n = self.doc.node(node);
 						if n.layout.has_box
-							&& Look::of_node(n).clip == [true, true]
+							&& Look::of_node(n).clips_both()
 							&& n.tag() != Some(crate::Tag::Svg)
 							&& n.layout.inline.is_none()
 							&& n.layout.anonymous.is_empty()
@@ -625,7 +625,7 @@ pub(crate) fn shows_moves(
 				if n.layout.skipped() && (inside || a != node) {
 					return false;
 				}
-				if n.layout.has_box && Look::of_node(n).clip == [true, true] {
+				if n.layout.has_box && Look::of_node(n).clips_both() {
 					let m = geometry::to_viewport(doc, a);
 					let local = gfx::Rect::new(-1.0, -1.0, n.layout.width + 2.0, n.layout.height + 2.0);
 					let r = geometry::map_rect(&m, &local);

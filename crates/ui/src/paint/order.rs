@@ -295,10 +295,7 @@ impl Sig {
 		let mut order = look.order();
 		if slotted {
 			// A held slot keeps these decisions across animated samples.
-			order.stacking = true;
-			order.layer = true;
-			order.fadable = false;
-			order.transform |= transform_slot;
+			order.set_slotted(transform_slot);
 		}
 		Self {
 			look: order,
@@ -310,7 +307,7 @@ impl Sig {
 			// is a sticky scrollport. A change must patch and reindex the
 			// descendant dependencies, not merely replay their old inputs.
 			scroll_container: geometry::is_scroll_container(&n.style.computed),
-			effects: !order.transform && local_effects(doc, node, &look),
+			effects: !order.transform() && local_effects(doc, node, &look),
 			fold: folds(doc, node, n, &look),
 			slotted,
 		}
@@ -931,13 +928,13 @@ pub fn is_stacking_context(doc: &Document, node: NodeId, look: &Look) -> bool {
 /// [`is_stacking_context`] given whether `node` needs its own space for
 /// effects ([`local_effects`]).
 fn stacks(doc: &Document, node: NodeId, look: &Look, effects: bool) -> bool {
-	look.stacking
+	look.stacking()
 		|| effects
 		|| slotted(doc, node)
-		|| (look.z_set
+		|| (look.z_set()
 			&& doc
 				.parent(node)
-				.is_some_and(|p| Look::of_node(doc.node(p)).items_stack))
+				.is_some_and(|p| Look::of_node(doc.node(p)).items_stack()))
 }
 
 /// CSS spatial effects operate in a node's border-box coordinate
@@ -962,7 +959,7 @@ fn slotted(doc: &Document, node: NodeId) -> bool {
 /// the faded color is exactly what the layer would composite. The root and
 /// the body, whose backgrounds may paint the canvas, keep their layers.
 pub fn folds(doc: &Document, node: NodeId, n: &Node, look: &Look) -> bool {
-	look.fadable
+	look.fadable()
 		&& node != doc.root()
 		&& node != doc.body()
 		&& doc.children(node).is_empty()
@@ -990,13 +987,13 @@ pub fn box_children(doc: &Document, node: NodeId) -> &[NodeId] {
 /// Whether box `n`, whose style looks like `look`, may show an overlay
 /// scrollbar: it scrolls along an axis and its scrollbars are not hidden.
 const fn scrollable(n: &Node, look: &Look) -> bool {
-	!n.style.hide_scrollbar && !look.no_scrollbar && (look.scroll[0] || look.scroll[1])
+	!n.style.hide_scrollbar && !look.no_scrollbar() && look.scrolls()
 }
 
 /// Whether the overlay scrollbar item of scrollable box `n` is needed: it
 /// overflows along an axis it scrolls.
 fn wants_scrollbar(n: &Node, look: &Look) -> bool {
-	let [sx, sy] = look.scroll;
+	let [sx, sy] = look.scroll();
 	let l = &n.layout;
 	let cw = l.width - l.border[1] - l.border[3];
 	let ch = l.height - l.border[0] - l.border[2];
@@ -1691,7 +1688,7 @@ impl Plan {
 		slots: &mut Slots,
 	) -> u32 {
 		let g = self.geos[geo as usize];
-		let axes = look.clip;
+		let axes = look.clip();
 		if !axes[0] && !axes[1] {
 			return g.clip;
 		}
@@ -1732,10 +1729,10 @@ impl Plan {
 	) -> u32 {
 		let placed = layout::layout_parent(doc, node).and_then(|p| Some((p, self.by_node(p)?)));
 		let (base, scroll) = match placed {
-			Some((p, g)) => (g, (!look.fixed).then_some(p)),
+			Some((p, g)) => (g, (!look.fixed()).then_some(p)),
 			None => (parent, None),
 		};
-		let sticky = look.sticky;
+		let sticky = look.sticky();
 		let space = self.geos[parent as usize].space;
 		// Placed where it was, if anywhere: a walk reports a box as shifted
 		// only when it moved ([`Plan::take_shifted`]).
@@ -1939,7 +1936,7 @@ impl Plan {
 	fn descended(&self, doc: &Document, node: NodeId) -> bool {
 		doc.contains(node)
 			&& self.recs.get(node).is_some_and(|rec| {
-				!rec.sig.look.none
+				!rec.sig.look.none()
 					&& !(rec.sig.has_box && doc.node(node).tag() == Some(crate::Tag::Svg))
 			})
 	}
@@ -1987,7 +1984,7 @@ impl Plan {
 		let reuse = reuse && prev.is_some() && self.mark_of(root) != Some(true);
 		let mut rec = prev.unwrap_or_else(|| Rec::new(sig));
 		rec.sig = sig;
-		if look.none {
+		if look.none() {
 			rec.by_node = NONE;
 			self.recs.insert(root, rec);
 			self.index_steps(doc);
@@ -2051,7 +2048,7 @@ impl Plan {
 		let mut geo = outer;
 		let mut space = None;
 		let force_space = local_effects(doc, node, &look);
-		let local = if look.transform || force_space {
+		let local = if look.transform() || force_space {
 			let local =
 				geometry::node_transform(doc, node).or_else(|| force_space.then_some(Mat4::IDENTITY));
 			if local.is_none() {
@@ -2089,7 +2086,7 @@ impl Plan {
 			self.apply(outcome, outer, m, force_space);
 		}
 		let fold = space.is_none() && folds(doc, node, n, &look);
-		let layered = space.is_some() || ((look.layer || slotted(doc, node)) && !fold);
+		let layered = space.is_some() || ((look.layer() || slotted(doc, node)) && !fold);
 		if layered {
 			self.items.push(Item::Push { node, geo, space });
 		}
@@ -2099,7 +2096,7 @@ impl Plan {
 			geo = self.geo_in(&mut rec.slots.local, at_origin);
 		}
 		let g = self.geos[geo as usize];
-		if look.clip_inset
+		if look.clip_inset()
 			&& let Some((rect, radii)) = clip_shape(doc, node, g, None)
 		{
 			let shape = Clip { rect, radii, parent: g.clip, space: g.space };
@@ -2269,7 +2266,7 @@ impl Plan {
 		rec.sig = sig;
 		rec.boxed = false;
 		rec.enclosing = None;
-		if look.none {
+		if look.none() {
 			rec.by_node = NONE;
 			self.recs.insert(node, rec);
 			return;
@@ -2317,7 +2314,7 @@ impl Plan {
 		rec.by_node = geo;
 		rec.boxed = true;
 		self.recs.insert(node, rec);
-		let target = if look.positioned {
+		let target = if look.positioned() {
 			self
 				.escapes
 				.push(Esc { node, z: 0, kind: Deferred::Positioned });
@@ -2345,7 +2342,7 @@ impl Plan {
 			*run = len - at - 1;
 		}
 		// A positioned box's offset is its entry's, set when emitted.
-		if !look.positioned {
+		if !look.positioned() {
 			rec.items = at - base.at;
 		}
 		rec.len = len - at;
@@ -2362,7 +2359,7 @@ impl Plan {
 	/// would be found from are not reused.
 	fn old_part(&self, rec: &Rec, base: Base) -> Option<[u32; 3]> {
 		let [bi, bs, be] = base.old?;
-		let items = if rec.sig.look.positioned {
+		let items = if rec.sig.look.positioned() {
 			self.ctx.old?[0]
 		} else {
 			bi
@@ -2383,7 +2380,7 @@ impl Plan {
 		target: Target,
 		base: Base,
 	) {
-		if !rec.sig.look.positioned {
+		if !rec.sig.look.positioned() {
 			let items = Self::target(lists, target);
 			rec.items = index(items.len()) - base.at;
 			items.extend_from_slice(&self.old_items[oi as usize..(oi + rec.len) as usize]);

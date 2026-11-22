@@ -20,72 +20,195 @@ use crate::{
 /// The paint-relevant facts of one computed style.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Look {
-	/// `display: none`.
-	pub none:         bool,
-	/// Establishes a stacking context by its own style. A flex or grid item
-	/// with an integer `z-index` does too (see
-	/// [`super::order::is_stacking_context`]).
-	pub stacking:     bool,
-	/// `z-index` is an integer (not `auto`).
-	pub z_set:        bool,
+	flags:           u32,
 	/// `z-index` as an integer (`auto` is 0).
-	pub z:            i32,
-	/// A flex or grid container: its items with an integer `z-index`
-	/// establish stacking contexts.
-	pub items_stack:  bool,
-	/// Needs an offscreen layer for effects (transforms are decided
-	/// separately), unless its opacity folds into its paint ([`Self::fadable`]).
-	pub layer:        bool,
-	/// Opacity < 1 is its only layer effect and it paints at most a
-	/// background color: while nothing inside it paints either, faded color
-	/// equals the layer ([`super::order::folds`]).
-	pub fadable:      bool,
+	pub z:           i32,
 	/// CSS spatial effects require border-box coordinates.
-	pub local_space:  bool,
+	pub local_space: bool,
 	/// The element extensions painting content ([`crate::extension`]), by
 	/// [`crate::extension::ExtensionId::bit`].
-	pub extensions:   u64,
+	pub extensions:  u64,
 	/// The element extensions transforming the box
 	/// ([`crate::extension::ElementExtension::transform`]), by
 	/// [`crate::extension::ExtensionId::bit`].
-	pub transforms:   u64,
+	pub transforms:  u64,
 	/// The registered layer shape the element clips to: the first whose
 	/// [`super::functions::LayerShape::has`] accepts the style.
-	pub shape:        Option<LayerShapeId>,
-	/// Any of `translate`, `rotate`, `scale` or `transform` is set, or an
-	/// element extension transforms the box.
-	pub transform:    bool,
-	/// `position` other than `static`.
-	pub positioned:   bool,
-	/// `position: fixed`.
-	pub fixed:        bool,
-	/// `position: sticky`.
-	pub sticky:       bool,
-	/// Overflow clipping per axis `[x, y]`.
-	pub clip:         [bool; 2],
-	/// Scrollable axes `[x, y]`.
-	pub scroll:       [bool; 2],
-	/// `scrollbar-width: none`.
-	pub no_scrollbar: bool,
-	/// `clip-path` is an `inset()` shape, the one the paint order clips to
-	/// ([`geometry::clip_path`]).
-	pub clip_inset:   bool,
-	/// `perspective` is set: transformed children see it.
-	pub perspective:  bool,
-	/// `visibility: hidden | collapse`.
-	pub hidden:       bool,
-	/// Paints a box shadow, background, gradient rim or border.
-	pub decorated:    bool,
-	/// Paints an outline.
-	pub outline:      bool,
-	/// Some corner radius is not a literal zero.
-	pub rounded:      bool,
+	pub shape:       Option<LayerShapeId>,
 	/// How far outside the border box outer box shadows and the outline may
 	/// paint, CSS px rounded up (`u32::MAX` when unbounded).
-	pub spill:        u32,
+	pub spill:       u32,
 }
 
+const _: () = assert!(std::mem::size_of::<Look>() == 32);
+
 impl Look {
+	const CLIP_INSET: u32 = 1 << 15;
+	const CLIP_X: u32 = 1 << 10;
+	const CLIP_Y: u32 = 1 << 11;
+	const DECORATED: u32 = 1 << 18;
+	const FADABLE: u32 = 1 << 5;
+	const FIXED: u32 = 1 << 8;
+	const HIDDEN: u32 = 1 << 17;
+	const ITEMS_STACK: u32 = 1 << 3;
+	const LAYER: u32 = 1 << 4;
+	const NONE: u32 = 1 << 0;
+	const NO_SCROLLBAR: u32 = 1 << 14;
+	const ORDER_MASK: u32 = !(Self::HIDDEN | Self::DECORATED | Self::OUTLINE | Self::ROUNDED);
+	const OUTLINE: u32 = 1 << 19;
+	const PERSPECTIVE: u32 = 1 << 16;
+	const POSITIONED: u32 = 1 << 7;
+	const ROUNDED: u32 = 1 << 20;
+	const SCROLL_X: u32 = 1 << 12;
+	const SCROLL_Y: u32 = 1 << 13;
+	const STACKING: u32 = 1 << 1;
+	const STICKY: u32 = 1 << 9;
+	const TRANSFORM: u32 = 1 << 6;
+	const Z_SET: u32 = 1 << 2;
+
+	#[inline]
+	const fn has(self, bit: u32) -> bool {
+		(self.flags & bit) != 0
+	}
+
+	/// `display: none`.
+	#[inline]
+	pub const fn none(self) -> bool {
+		self.has(Self::NONE)
+	}
+
+	/// Establishes a stacking context by its own style. A flex or grid item
+	/// with an integer `z-index` does too (see
+	/// [`super::order::is_stacking_context`]).
+	#[inline]
+	pub const fn stacking(self) -> bool {
+		self.has(Self::STACKING)
+	}
+
+	/// `z-index` is an integer (not `auto`).
+	#[inline]
+	pub const fn z_set(self) -> bool {
+		self.has(Self::Z_SET)
+	}
+
+	/// A flex or grid container: its items with an integer `z-index`
+	/// establish stacking contexts.
+	#[inline]
+	pub const fn items_stack(self) -> bool {
+		self.has(Self::ITEMS_STACK)
+	}
+
+	/// Needs an offscreen layer for effects (transforms are decided
+	/// separately), unless its opacity folds into its paint ([`Self::fadable`]).
+	#[inline]
+	pub const fn layer(self) -> bool {
+		self.has(Self::LAYER)
+	}
+
+	/// Opacity < 1 is its only layer effect and it paints at most a
+	/// background color: while nothing inside it paints either, faded color
+	/// equals the layer ([`super::order::folds`]).
+	#[inline]
+	pub const fn fadable(self) -> bool {
+		self.has(Self::FADABLE)
+	}
+
+	/// Any of `translate`, `rotate`, `scale` or `transform` is set, or an
+	/// element extension transforms the box.
+	#[inline]
+	pub const fn transform(self) -> bool {
+		self.has(Self::TRANSFORM)
+	}
+
+	/// `position` other than `static`.
+	#[inline]
+	pub const fn positioned(self) -> bool {
+		self.has(Self::POSITIONED)
+	}
+
+	/// `position: fixed`.
+	#[inline]
+	pub const fn fixed(self) -> bool {
+		self.has(Self::FIXED)
+	}
+
+	/// `position: sticky`.
+	#[inline]
+	pub const fn sticky(self) -> bool {
+		self.has(Self::STICKY)
+	}
+
+	/// Overflow clipping per axis `[x, y]`.
+	#[inline]
+	pub const fn clip(self) -> [bool; 2] {
+		[self.has(Self::CLIP_X), self.has(Self::CLIP_Y)]
+	}
+
+	/// Overflow clipping on both axes.
+	#[inline]
+	pub const fn clips_both(self) -> bool {
+		(self.flags & (Self::CLIP_X | Self::CLIP_Y)) == (Self::CLIP_X | Self::CLIP_Y)
+	}
+
+	/// Scrollable axes `[x, y]`.
+	#[inline]
+	pub const fn scroll(self) -> [bool; 2] {
+		[self.has(Self::SCROLL_X), self.has(Self::SCROLL_Y)]
+	}
+
+	/// Whether at least one axis scrolls.
+	#[inline]
+	pub const fn scrolls(self) -> bool {
+		(self.flags & (Self::SCROLL_X | Self::SCROLL_Y)) != 0
+	}
+
+	/// `scrollbar-width: none`.
+	#[inline]
+	pub const fn no_scrollbar(self) -> bool {
+		self.has(Self::NO_SCROLLBAR)
+	}
+
+	/// `clip-path` is an `inset()` shape, the one the paint order clips to
+	/// ([`geometry::clip_path`]).
+	#[inline]
+	pub const fn clip_inset(self) -> bool {
+		self.has(Self::CLIP_INSET)
+	}
+
+	/// `visibility: hidden | collapse`.
+	#[inline]
+	pub const fn hidden(self) -> bool {
+		self.has(Self::HIDDEN)
+	}
+
+	/// Paints a box shadow, background, gradient rim or border.
+	#[inline]
+	pub const fn decorated(self) -> bool {
+		self.has(Self::DECORATED)
+	}
+
+	/// Paints an outline.
+	#[inline]
+	pub const fn outline(self) -> bool {
+		self.has(Self::OUTLINE)
+	}
+
+	/// Some corner radius is not a literal zero.
+	#[inline]
+	pub const fn rounded(self) -> bool {
+		self.has(Self::ROUNDED)
+	}
+
+	/// Applies a held value-slot decision across animated samples.
+	#[inline]
+	pub(super) const fn set_slotted(&mut self, force_transform: bool) {
+		self.flags |= Self::STACKING | Self::LAYER;
+		self.flags &= !Self::FADABLE;
+		if force_transform {
+			self.flags |= Self::TRANSFORM;
+		}
+	}
+
 	/// Derives the look of `style`.
 	pub fn of(style: &ComputedStyle) -> Self {
 		let position = style.keyword(Property::Position);
@@ -127,55 +250,108 @@ impl Look {
 		let filters = convert::has_filters(style, Property::Filter);
 		let backdrop = convert::has_filters(style, Property::BackdropFilter);
 		let blend = convert::blend(style) != gfx::BlendMode::Normal;
-		let layer = shape
-			|| translucent
-			|| filters
-			|| backdrop
-			|| (mask && !background::is_ring_mask(style))
-			|| blend
-			|| composites;
+		let ring_mask = background::is_ring_mask(style);
+		let layer =
+			shape || translucent || filters || backdrop || (mask && !ring_mask) || blend || composites;
 		let local_space = super::filters::local_space(style, shape);
 		let extensions = crate::extension::Extensions::painting(style);
-		let outline = super::emit::outline(style).is_some();
+		let outline_info = super::emit::outline(style);
+		let outline = outline_info.is_some();
+		let shadows = convert::shadows(style);
+		let has_border = bordered(style);
 		let fadable = translucent
 			&& !(shape || filters || backdrop || mask || blend || composites || clip_path)
 			&& !(local_space || extensions != 0 || outline)
-			&& convert::shadows(style).is_empty()
+			&& shadows.is_empty()
 			&& !super::has_background_image(style)
 			&& !background::clips_to_text(style)
-			&& !bordered(style);
+			&& !has_border;
+		let clip = convert::overflow_clip(style);
+		let scroll = convert::overflow_scroll(style);
+		let items_stack = matches!(
+			style.keyword(Property::Display),
+			Some(Keyword::Flex | Keyword::InlineFlex | Keyword::Grid | Keyword::InlineGrid)
+		);
+		let decorated = extensions != 0
+			|| !shadows.is_empty()
+			|| super::has_background(style)
+			|| ring_mask
+			|| has_border;
+		let mut flags = 0_u32;
+		if convert::display_none(style) {
+			flags |= Self::NONE;
+		}
+		if stacking {
+			flags |= Self::STACKING;
+		}
+		if z.is_some() {
+			flags |= Self::Z_SET;
+		}
+		if items_stack {
+			flags |= Self::ITEMS_STACK;
+		}
+		if layer {
+			flags |= Self::LAYER;
+		}
+		if fadable {
+			flags |= Self::FADABLE;
+		}
+		if transform {
+			flags |= Self::TRANSFORM;
+		}
+		if positioned {
+			flags |= Self::POSITIONED;
+		}
+		if fixed {
+			flags |= Self::FIXED;
+		}
+		if sticky {
+			flags |= Self::STICKY;
+		}
+		if clip[0] {
+			flags |= Self::CLIP_X;
+		}
+		if clip[1] {
+			flags |= Self::CLIP_Y;
+		}
+		if scroll[0] {
+			flags |= Self::SCROLL_X;
+		}
+		if scroll[1] {
+			flags |= Self::SCROLL_Y;
+		}
+		if style.is(Property::ScrollbarWidth, Keyword::None) {
+			flags |= Self::NO_SCROLLBAR;
+		}
+		if matches!(style.get(Property::ClipPath), Value::ClipInset(_)) {
+			flags |= Self::CLIP_INSET;
+		}
+		if perspective {
+			flags |= Self::PERSPECTIVE;
+		}
+		if convert::hidden(style) {
+			flags |= Self::HIDDEN;
+		}
+		if decorated {
+			flags |= Self::DECORATED;
+		}
+		if outline {
+			flags |= Self::OUTLINE;
+		}
+		if rounded(style) {
+			flags |= Self::ROUNDED;
+		}
 		Self {
-			none: convert::display_none(style),
-			stacking,
-			z_set: z.is_some(),
+			flags,
 			z: z.unwrap_or(0),
-			items_stack: matches!(
-				style.keyword(Property::Display),
-				Some(Keyword::Flex | Keyword::InlineFlex | Keyword::Grid | Keyword::InlineGrid)
-			),
-			layer,
-			fadable,
 			local_space,
 			extensions,
 			transforms,
 			shape: shape_id,
-			transform,
-			positioned,
-			fixed,
-			sticky,
-			clip: convert::overflow_clip(style),
-			scroll: convert::overflow_scroll(style),
-			no_scrollbar: style.is(Property::ScrollbarWidth, Keyword::None),
-			clip_inset: matches!(style.get(Property::ClipPath), Value::ClipInset(_)),
-			perspective,
-			hidden: convert::hidden(style),
-			decorated: extensions != 0 || decorated(style),
-			outline,
-			rounded: rounded(style),
 			spill: if extensions != 0 {
 				u32::MAX
 			} else {
-				spill(style, shape)
+				spill(style, shape, shadows, outline_info)
 			},
 		}
 	}
@@ -183,44 +359,53 @@ impl Look {
 	/// The part the paint order decides by ([`super::order`]), without what
 	/// only painting a box reads: boxes whose looks have equal order parts
 	/// are ordered alike.
+	#[inline]
 	pub const fn order(self) -> Self {
-		Self {
-			hidden: false,
-			decorated: false,
-			outline: false,
-			rounded: false,
-			extensions: 0,
-			shape: None,
-			spill: 0,
-			..self
-		}
+		Self { flags: self.flags & Self::ORDER_MASK, extensions: 0, shape: None, spill: 0, ..self }
 	}
 
 	/// The look of `n`'s computed style (see the [module](self) docs).
+	#[inline]
 	pub fn of_node(n: &Node) -> Self {
-		Self::cached(n).unwrap_or_else(|| {
-			let look = Self::of(&n.style.computed);
-			let memo = (Rc::clone(&n.style.computed), look);
-			let mut slot = n.paint.memo.borrow_mut();
-			if let Some(held) = slot.as_deref_mut() {
-				*held = memo;
-			} else {
-				*slot = Some(Box::new(memo));
-			}
-			look
-		})
+		if let Some(style) = &n.paint.style
+			&& Rc::ptr_eq(style, &n.style.computed)
+		{
+			return n.paint.look;
+		}
+		Self::of_node_slow(n)
+	}
+
+	#[cold]
+	#[inline(never)]
+	fn of_node_slow(n: &Node) -> Self {
+		if let Some(look) = Self::cached_memo(n) {
+			return look;
+		}
+		let look = Self::of(&n.style.computed);
+		let memo = (Rc::clone(&n.style.computed), look);
+		let mut slot = n.paint.memo.borrow_mut();
+		if let Some(held) = slot.as_deref_mut() {
+			*held = memo;
+		} else {
+			*slot = Some(Box::new(memo));
+		}
+		look
 	}
 
 	/// The look cached for `n`'s computed style, if it is up to date.
+	#[inline]
 	pub fn cached(n: &Node) -> Option<Self> {
-		if n
-			.paint
-			.style
-			.as_ref()
-			.is_some_and(|style| Rc::ptr_eq(style, &n.style.computed))
+		if let Some(style) = &n.paint.style
+			&& Rc::ptr_eq(style, &n.style.computed)
 		{
 			return Some(n.paint.look);
 		}
+		Self::cached_memo(n)
+	}
+
+	#[cold]
+	#[inline(never)]
+	fn cached_memo(n: &Node) -> Option<Self> {
 		n.paint
 			.memo
 			.borrow()
@@ -275,13 +460,13 @@ pub fn radii(n: &Node, w: f32, h: f32) -> gfx::Radii {
 		.as_ref()
 		.is_some_and(|style| Rc::ptr_eq(style, &n.style.computed))
 	{
-		return if Look::cached(n).is_none_or(|look| look.rounded) {
+		return if Look::cached(n).is_none_or(|look| look.rounded()) {
 			convert::radii(&n.style.computed, w, h)
 		} else {
 			gfx::Radii::ZERO
 		};
 	}
-	if !p.look.rounded {
+	if !p.look.rounded() {
 		return gfx::Radii::ZERO;
 	}
 	let cached = p.radii.get_or_init(Box::default);
@@ -298,16 +483,6 @@ pub fn radii(n: &Node, w: f32, h: f32) -> gfx::Radii {
 /// Whether any `mask-image` layer is set.
 pub fn has_mask(style: &ComputedStyle) -> bool {
 	matches!(style.get(Property::MaskImage), Value::Images(list) if list.iter().any(|i| *i != Image::None))
-}
-
-/// Whether `style` may paint box decorations
-/// ([`super::emit::paint_decorations`]): a box shadow, a background color
-/// or image, the gradient rim, or a visible border side with a color.
-fn decorated(style: &ComputedStyle) -> bool {
-	!convert::shadows(style).is_empty()
-		|| super::has_background(style)
-		|| background::is_ring_mask(style)
-		|| bordered(style)
 }
 
 /// Whether some border side of `style` is visible with a color.
@@ -329,14 +504,19 @@ fn bordered(style: &ComputedStyle) -> bool {
 /// paint, in whole CSS px: each shadow's offset plus its blur's reach
 /// (`1.5 × blur`, three sigmas) and spread, the outline's width and offset;
 /// `shaped`: it takes a layer shape.
-fn spill(style: &ComputedStyle, shaped: bool) -> u32 {
+fn spill(
+	style: &ComputedStyle,
+	shaped: bool,
+	shadows: &[crate::css::Shadow],
+	outline: Option<(f32, f32, stencil_color::Rgba)>,
+) -> u32 {
 	// These declarations can place content arbitrarily far from the box.
 	// Exact geometry is resolved by the emitter once layout dimensions exist.
 	if shaped || super::filters::escapes(style) {
 		return u32::MAX;
 	}
-	let mut spill = super::emit::outline(style).map_or_default(|(outset, ..)| outset.max(0.0));
-	for s in convert::shadows(style).iter().filter(|s| !s.inset) {
+	let mut spill = outline.map_or_default(|(outset, ..)| outset.max(0.0));
+	for s in shadows.iter().filter(|s| !s.inset) {
 		let s = convert::shadow(style, s);
 		if s.color.a() > 0.0 {
 			spill = spill

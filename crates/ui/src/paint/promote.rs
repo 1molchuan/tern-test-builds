@@ -574,7 +574,7 @@ fn clipping_holder(doc: &Document, p: &Promotion, owner: NodeId, anchor: NodeId)
 	doc.inclusive_ancestors(owner).find(|&a| {
 		let n = doc.node(a);
 		n.layout.has_box
-			&& (Look::of_node(n).clip == [true, true]
+			&& (Look::of_node(n).clips_both()
 				|| (doc.paint.is_fragment(a) && !p.promoted.contains_key(&a)))
 			&& doc.inclusive_ancestors(anchor).any(|b| a == b)
 	})
@@ -593,10 +593,10 @@ fn qualifies(doc: &Document, t: NodeId, moves: bool) -> bool {
 		return false;
 	}
 	let look = Look::of_node(n);
-	if look.layer || look.transform || look.extensions != 0 || look.clip_inset {
+	if look.layer() || look.transform() || look.extensions != 0 || look.clip_inset() {
 		return false;
 	}
-	let clips = look.clip == [true, true];
+	let clips = look.clips_both();
 	if moves {
 		if !clips {
 			return false;
@@ -634,7 +634,7 @@ fn quiet_subtree(doc: &Document, t: NodeId) -> bool {
 			continue;
 		}
 		let look = Look::of_node(cn);
-		if (look.positioned && look.z_set)
+		if (look.positioned() && look.z_set())
 			|| convert::blend(style) != gfx::BlendMode::Normal
 			|| convert::has_filters(style, Property::BackdropFilter)
 		{
