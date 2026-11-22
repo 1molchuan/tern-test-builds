@@ -103,6 +103,7 @@ use std::{
 use parking_lot::Mutex;
 #[cfg(not(target_arch = "wasm32"))]
 use parking_lot::{Condvar, MutexGuard};
+use smallvec::SmallVec;
 use stencil_color::Rgba;
 use stencil_hash::{HashMap, HashSet};
 #[cfg(not(target_arch = "wasm32"))]
@@ -199,19 +200,56 @@ pub struct Published {
 
 /// The fragment canvases a plan may composite, as published so far this
 /// frame.
-#[derive(Debug, Default)]
-pub struct FragViews(HashMap<FragmentId, Arc<Published>>);
+#[derive(Clone, Debug, Default)]
+pub struct FragViews(Option<Arc<HashMap<FragmentId, Arc<Published>>>>);
 
 impl FragViews {
 	/// What fragment `id`'s canvas published, if it has a target.
 	pub(crate) fn get(&self, id: FragmentId) -> Option<&Published> {
-		self.0.get(&id).map(|p| &**p)
+		self.0.as_ref()?.get(&id).map(|p| &**p)
 	}
 
 	/// [`Self::get`] as the canvas shares it: the present pass keeps it to
 	/// composite the canvas itself ([`Piece`]).
 	pub(crate) fn shared(&self, id: FragmentId) -> Option<&Arc<Published>> {
-		self.0.get(&id)
+		self.0.as_ref()?.get(&id)
+	}
+
+	/// Inserts or replaces `id`'s published view in place when uniquely owned,
+	/// copy-on-writing when another snapshot shares the backing map.
+	fn insert(&mut self, id: FragmentId, published: Arc<Published>) {
+		if let Some(arc) = &self.0
+			&& arc.get(&id).is_some_and(|cur| Arc::ptr_eq(cur, &published))
+		{
+			return;
+		}
+		Arc::make_mut(self.0.get_or_insert_with(Arc::default)).insert(id, published);
+	}
+
+	/// Removes `id`'s published view if present, mutating in place when
+	/// uniquely owned or copy-on-writing when shared.
+	fn remove(&mut self, id: FragmentId) {
+		if let Some(arc) = &mut self.0
+			&& arc.contains_key(&id)
+		{
+			Arc::make_mut(arc).remove(&id);
+		}
+	}
+
+	/// Number of published fragment views held.
+	#[cfg(test)]
+	fn len(&self) -> usize {
+		self.0.as_ref().map_or(0, |map| map.len())
+	}
+
+	/// Whether `self` and `other` share the exact same backing map allocation.
+	#[cfg(test)]
+	fn same_backing(&self, other: &Self) -> bool {
+		match (&self.0, &other.0) {
+			(Some(a), Some(b)) => Arc::ptr_eq(a, b),
+			(None, None) => true,
+			_ => false,
+		}
 	}
 }
 
@@ -634,6 +672,8 @@ pub struct Canvas {
 	frame_data: Option<FrameData>,
 	/// Multisampled stand-ins of pass targets (MSAA on).
 	shadows: Vec<Shadow>,
+	/// Indices into `shadows`, grouped by `[w, h]` in ascending index order.
+	shadow_index: HashMap<[u32; 2], SmallVec<[usize; 2]>>,
 	/// Per op of `ops`: how an MSAA pass runs (`None` single-sample).
 	msaa_ops: Vec<Option<Msaa>>,
 	/// Filter params copying a target into its shadow.
@@ -924,6 +964,7 @@ impl Canvas {
 			uploaded: 0,
 			frame_data: None,
 			shadows: Vec::new(),
+			shadow_index: HashMap::default(),
 			msaa_ops: Vec::new(),
 			copy_params: 0,
 			clear_params: 0,
@@ -1133,14 +1174,12 @@ impl Canvas {
 			backdrops = self.backdrops.len(),
 			"dropping the layer rasters"
 		);
-		let entries: Vec<CacheEntry> = self.cache.drain().map(|(_, e)| e).collect();
-		for e in entries {
-			self.give_back(e.target, frame);
+		for (_, e) in self.cache.drain() {
+			Self::give_back_to(&mut self.pool, e.target, frame);
 		}
 		self.backdrops.clear();
-		let atlases: Vec<BackdropAtlas> = self.backdrop_atlases.drain().map(|(_, a)| a).collect();
-		for a in atlases {
-			self.give_back(a.target, frame);
+		for (_, a) in self.backdrop_atlases.drain() {
+			Self::give_back_to(&mut self.pool, a.target, frame);
 		}
 		self.full_redraw = true;
 	}
@@ -1148,6 +1187,7 @@ impl Canvas {
 	/// Forgets the multisampled shadows (the sample count changed).
 	pub(crate) fn drop_shadows(&mut self) {
 		self.shadows.clear();
+		self.shadow_index.clear();
 	}
 
 	/// Index of a free pool target that [`fits`] a `bw x bh` bucket among
@@ -1213,12 +1253,17 @@ impl Canvas {
 		t
 	}
 
-	/// Returns a cache, atlas or frame target to the pool, free from `frame`
-	/// on: its idle time starts then, however long its holder kept it.
-	pub(crate) fn give_back(&mut self, mut t: Target, frame: u64) {
+	/// Returns a target to `pool`, free from `frame` on.
+	fn give_back_to(pool: &mut Vec<Option<Target>>, mut t: Target, frame: u64) {
 		t.busy = false;
 		t.used = frame;
-		self.pool.push(Some(t));
+		pool.push(Some(t));
+	}
+
+	/// Returns a cache, atlas or frame target to the pool, free from `frame`
+	/// on: its idle time starts then, however long its holder kept it.
+	pub(crate) fn give_back(&mut self, t: Target, frame: u64) {
+		Self::give_back_to(&mut self.pool, t, frame);
 	}
 
 	/// Marks a pooled target reusable by later operations this frame.
@@ -1378,9 +1423,20 @@ impl Canvas {
 
 	/// Marks no shadow as holding `target`'s pixels.
 	fn forget(&mut self, target: Tex) {
-		for s in &mut self.shadows {
-			if s.holds == Some(target) {
-				s.holds = None;
+		if target == Tex::Frame {
+			for s in &mut self.shadows {
+				if s.holds == Some(target) {
+					s.holds = None;
+				}
+			}
+		} else {
+			let size = self.dims_of(target);
+			if let Some(slots) = self.shadow_index.get(&size) {
+				for &idx in slots {
+					if self.shadows[idx].holds == Some(target) {
+						self.shadows[idx].holds = None;
+					}
+				}
 			}
 		}
 	}
@@ -1390,29 +1446,47 @@ impl Canvas {
 	/// persistent frame's), else a new one.
 	fn shadow_for(&mut self, frame: u64, device: &gpu::Device, target: Tex, samples: u32) -> usize {
 		let size = self.dims_of(target);
-		let find = |fits: &dyn Fn(Option<Tex>) -> bool| {
-			self
-				.shadows
-				.iter()
-				.position(|s| s.size == size && fits(s.holds))
-		};
-		let found = find(&|h| h == Some(target))
-			.or_else(|| find(&|h| h.is_none()))
-			.or_else(|| find(&|h| h != Some(Tex::Frame)));
-		let i = found.unwrap_or_else(|| {
+		let mut found = None;
+		let mut free = None;
+		let mut evictable = None;
+		if let Some(slots) = self.shadow_index.get(&size) {
+			for &idx in slots {
+				let holds = self.shadows[idx].holds;
+				if holds == Some(target) {
+					found = Some(idx);
+					break;
+				}
+				if free.is_none() && holds.is_none() {
+					free = Some(idx);
+				} else if evictable.is_none() && holds != Some(Tex::Frame) {
+					evictable = Some(idx);
+				}
+			}
+		}
+		let i = found.or(free).or(evictable).unwrap_or_else(|| {
 			let texture = device.texture(&TextureDesc {
 				samples,
 				..TextureDesc::new("stencil msaa", TARGET_FORMAT, size, Uses::TARGET)
 			});
 			self.timings.created += 1;
 			let bytes = texture.bytes();
+			let idx = self.shadows.len();
 			self
 				.shadows
 				.push(Shadow { texture, size, bytes, holds: None, used: 0 });
-			self.shadows.len() - 1
+			self.shadow_index.entry(size).or_default().push(idx);
+			idx
 		});
 		self.shadows[i].used = frame;
 		i
+	}
+
+	/// Rebuilds [`Self::shadow_index`] after [`Self::shadows`] shrinks.
+	fn rebuild_shadow_index(&mut self) {
+		self.shadow_index.clear();
+		for (idx, s) in self.shadows.iter().enumerate() {
+			self.shadow_index.entry(s.size).or_default().push(idx);
+		}
 	}
 
 	/// Puts this plan's instances, data and uniforms where its passes read
@@ -2001,38 +2075,26 @@ impl Canvas {
 	/// hands long idle pool targets and replaced frame targets to the
 	/// recycler ([`Self::age_pool`]).
 	pub(crate) fn end_frame(&mut self, sh: &Shared, frame: u64) {
-		let stale: Vec<u64> = self
-			.cache
-			.iter()
-			.filter(|(_, e)| e.used < frame)
-			.map(|(k, _)| *k)
-			.collect();
-		for k in stale {
-			if let Some(e) = self.cache.remove(&k) {
-				self.give_back(e.target, frame);
-			}
+		for (_, e) in self.cache.extract_if(|_, e| e.used < frame) {
+			Self::give_back_to(&mut self.pool, e.target, frame);
 		}
 		self.backdrops.retain(|_, e| e.used >= frame);
 		// Every surviving result was sampled this frame, which marked its
 		// atlas used.
-		let stale: Vec<u64> = self
-			.backdrop_atlases
-			.iter()
-			.filter(|(_, a)| a.used < frame)
-			.map(|(k, _)| *k)
-			.collect();
-		for k in stale {
-			if let Some(a) = self.backdrop_atlases.remove(&k) {
-				self.give_back(a.target, frame);
-			}
+		for (_, a) in self.backdrop_atlases.extract_if(|_, a| a.used < frame) {
+			Self::give_back_to(&mut self.pool, a.target, frame);
 		}
 		for t in self.pool.iter_mut().flatten() {
 			t.busy = false;
 		}
 		self.age_pool(sh, frame);
+		let before = self.shadows.len();
 		self
 			.shadows
 			.retain(|s| frame.saturating_sub(s.used) < POOL_FRAMES);
+		if self.shadows.len() != before {
+			self.rebuild_shadow_index();
+		}
 	}
 
 	/// Between frames (for a canvas that did not plan in `frame`, or from
@@ -2076,6 +2138,7 @@ impl Canvas {
 		);
 		self.backdrops.clear();
 		self.shadows.clear();
+		self.shadow_index.clear();
 		self.tiles.clear();
 		self.shift = None;
 		self.full_redraw = true;
@@ -2249,35 +2312,53 @@ impl Schedule {
 #[derive(Debug, Default)]
 struct Scheduling {
 	/// Every fragment the scene reaches, children before their parents.
-	all:       Vec<FragmentId>,
+	all:           Vec<FragmentId>,
 	/// The fragments being walked ([`post_order`]).
-	stack:     Vec<FragmentId>,
+	stack:         Vec<FragmentId>,
 	/// The fragments walked ([`post_order`]).
-	visited:   HashSet<FragmentId>,
+	visited:       HashSet<FragmentId>,
 	/// The scale each fragment's references want and what they show of it.
-	wanted:    HashMap<FragmentId, (f32, Seen)>,
+	wanted:        HashMap<FragmentId, (f32, Seen)>,
 	/// Ideal scale, raster scale, window and extent of every fragment that
 	/// shows.
-	views:     HashMap<FragmentId, RasterView>,
+	views:         HashMap<FragmentId, RasterView>,
 	/// The fragments each one's window draws: a range of `kid_ids`.
-	kids:      HashMap<FragmentId, Range<usize>>,
+	kids:          HashMap<FragmentId, Range<usize>>,
 	/// The fragments `kids` names, one run per parent.
-	kid_ids:   Vec<FragmentId>,
+	kid_ids:       Vec<FragmentId>,
+	/// Deduplicates a single parent's `kid_ids` run while walking its
+	/// references.
+	kid_seen:      HashSet<FragmentId>,
 	/// The fragments whose references were walked.
-	done:      HashSet<FragmentId>,
+	done:          HashSet<FragmentId>,
 	/// The dependency level of every canvas that plans.
-	level_of:  HashMap<FragmentId, usize>,
+	level_of:      HashMap<FragmentId, usize>,
 	/// The images listed for a recording so far ([`FragCanvas::deps`]).
-	image_set: HashSet<ImageId>,
+	image_set:     HashSet<ImageId>,
 	/// The slots listed for a recording so far ([`FragCanvas::deps`]).
-	slot_set:  HashSet<crate::SlotId>,
+	slot_set:      HashSet<crate::SlotId>,
 	/// The clips open around the commands [`Hoisting::walk`] is at.
-	clips:     Vec<Option<[i32; 4]>>,
+	clips:         Vec<Option<[i32; 4]>>,
 	/// The last frame's schedule, with its window's graph still attached.
-	spare:     Schedule,
-	graph:     WindowGraph,
+	spare:         Schedule,
+	graph:         WindowGraph,
 	/// Whether the next recycle is taking back a side render's schedule.
-	side:      bool,
+	side:          bool,
+	/// Estimated render costs of the current level's read-only canvases.
+	#[cfg(not(target_arch = "wasm32"))]
+	offload_costs: Vec<f64>,
+	/// Working buffers of [`offload`].
+	#[cfg(not(target_arch = "wasm32"))]
+	offload:       OffloadScratch,
+}
+
+/// Reusable working buffers of [`offload`].
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Default)]
+struct OffloadScratch {
+	off:     Vec<bool>,
+	by_cost: Vec<usize>,
+	lanes:   Vec<f64>,
 }
 
 /// The exact root frame parameters under which the visibility graph holds.
@@ -2843,6 +2924,9 @@ type Encoded = (gpu::Commands, Recorded, bool);
 #[derive(Debug, Default)]
 pub struct Fragments {
 	map:        HashMap<FragmentId, FragCanvas>,
+	/// Persistent published views of every fragment canvas, kept in sync with
+	/// [`Self::map`].
+	views:      FragViews,
 	/// Canvases created so far: seeds each new canvas's generations, so a
 	/// canvas made again for an id never repeats a generation of the one
 	/// dropped before it (parents key their copies by id and generation).
@@ -3461,29 +3545,34 @@ fn ms_since(start: web_time::Instant) -> f64 {
 /// canvas cheaper than the handoff). All `false` when handing over gains
 /// nothing: the level then renders in turn on the caller's thread.
 #[cfg(not(target_arch = "wasm32"))]
-fn offload(costs: &[f64], workers: usize) -> Vec<bool> {
-	let mut off = vec![false; costs.len()];
+fn offload<'a>(costs: &[f64], workers: usize, scratch: &'a mut OffloadScratch) -> &'a [bool] {
+	scratch.off.clear();
+	scratch.off.resize(costs.len(), false);
 	if costs.len() < 2 || workers == 0 {
-		return off;
+		return &scratch.off;
 	}
-	let mut by_cost: Vec<usize> = (0..costs.len()).collect();
-	by_cost.sort_by(|&a, &b| costs[b].total_cmp(&costs[a]));
+	scratch.by_cost.clear();
+	scratch.by_cost.extend(0..costs.len());
+	scratch
+		.by_cost
+		.sort_by(|&a, &b| costs[b].total_cmp(&costs[a]));
 	let mut caller = 0.0;
-	let mut lanes = vec![0.0_f64; workers.min(costs.len() - 1)];
-	for i in by_cost {
+	scratch.lanes.clear();
+	scratch.lanes.resize(workers.min(costs.len() - 1), 0.0_f64);
+	for &i in &scratch.by_cost {
 		let cost = costs[i];
-		let Some(lane) = lanes.iter_mut().min_by(|a, b| a.total_cmp(b)) else {
+		let Some(lane) = scratch.lanes.iter_mut().min_by(|a, b| a.total_cmp(b)) else {
 			break;
 		};
 		let there = *lane + cost + HANDOFF_MS;
 		if cost >= HANDOFF_MS && there < caller + cost {
 			*lane = there;
-			off[i] = true;
+			scratch.off[i] = true;
 		} else {
 			caller += cost;
 		}
 	}
-	off
+	&scratch.off
 }
 
 /// Planning threads a level can hand canvases to ([`Planners`]): one less
@@ -3719,13 +3808,17 @@ impl Fragments {
 
 	/// What every fragment canvas published so far.
 	pub(crate) fn views(&self) -> FragViews {
-		FragViews(
-			self
-				.map
-				.iter()
-				.filter_map(|(id, f)| Some((*id, Arc::clone(f.published.as_ref()?))))
-				.collect(),
-		)
+		self.views.clone()
+	}
+
+	/// Records `published` as the current view of fragment `id`.
+	fn publish_view(&mut self, id: FragmentId, published: Arc<Published>) {
+		self.views.insert(id, published);
+	}
+
+	/// Removes fragment `id` from the persistent published views.
+	fn remove_view(&mut self, id: FragmentId) {
+		self.views.remove(id);
 	}
 
 	/// Every fragment canvas.
@@ -3802,7 +3895,18 @@ impl Fragments {
 
 		out.clear_composition();
 		let Scheduling {
-			all, stack, visited, wanted, views, kids, kid_ids, done, clips, graph, ..
+			all,
+			stack,
+			visited,
+			wanted,
+			views,
+			kids,
+			kid_ids,
+			kid_seen,
+			done,
+			clips,
+			graph,
+			..
 		} = scheduling;
 		graph.frame = None;
 		#[cfg(test)]
@@ -3930,6 +4034,7 @@ impl Fragments {
 					px[0] as f32 / raster,
 					px[1] as f32 / raster,
 				);
+				kid_seen.clear();
 				crate::plan::fragment_refs(
 					&frag.scene,
 					local,
@@ -3943,7 +4048,7 @@ impl Fragments {
 						}
 						clash |= composed && hoists.contains(&f.id);
 						want(&mut *wanted, f, s, v);
-						if !kid_ids[first..].contains(&f.id) {
+						if kid_seen.insert(f.id) {
 							kid_ids.push(f.id);
 						}
 					},
@@ -4116,9 +4221,6 @@ impl Fragments {
 			tracing::trace_span!("render_fragments", canvases = schedule.order.len()).entered();
 		let mut stamp = stamp;
 		self.epoch += 1;
-		// What the canvases publish, listed once and kept current level by
-		// level: a level changes only what its own canvases publish.
-		let mut views = Arc::new(self.views());
 		for level in &schedule.levels {
 			let level = self.settle(schedule, level);
 			if level.is_empty() {
@@ -4127,6 +4229,9 @@ impl Fragments {
 			let (writers, local): (Vec<FragmentId>, Vec<FragmentId>) = level
 				.iter()
 				.partition(|id| self.map.get(*id).is_some_and(|f| f.uploads));
+			// Snapshot the persistent views in O(1) for this level's readers;
+			// drop it before republishing so `self.views` updates in place.
+			let views = self.views.clone();
 			#[cfg(not(target_arch = "wasm32"))]
 			let local =
 				self.render_offloaded(sh, &gpu.device, &views, schedule, local, &mut stamp, &mut out);
@@ -4138,29 +4243,24 @@ impl Fragments {
 				let mut access = Access::Write(shared_mut(sh), gpu);
 				self.render_local(&mut access, &gpu.device, &views, schedule, id, &mut stamp, &mut out);
 			}
-			// The planners dropped their handles before reporting.
-			match Arc::get_mut(&mut views) {
-				Some(views) => self.republish(views, &level),
-				None => views = Arc::new(self.views()),
-			}
+			drop(views);
+			self.republish(&level);
 		}
-		out.views = Arc::into_inner(views);
+		out.views = Some(self.views.clone());
 		out
 	}
 
-	/// Brings `views` up to what the canvases of `level` publish after they
-	/// rendered: each one's new target, or none for a canvas without one or
-	/// dropped mid-frame. Every other canvas publishes what it did before
-	/// the level, so `views` then equals [`Self::views`].
-	fn republish(&self, views: &mut FragViews, level: &[FragmentId]) {
-		for id in level {
-			match self.map.get(id).and_then(|f| f.published.as_ref()) {
+	/// Brings [`Self::views`] up to what the canvases of `level` publish after
+	/// they rendered: each one's new target, or none for a canvas without one
+	/// or dropped mid-frame.
+	fn republish(&mut self, level: &[FragmentId]) {
+		for &id in level {
+			match self.map.get(&id).and_then(|f| f.published.as_ref()) {
 				Some(published) => {
-					views.0.insert(*id, Arc::clone(published));
+					let published = Arc::clone(published);
+					self.publish_view(id, published);
 				},
-				None => {
-					views.0.remove(id);
-				},
+				None => self.remove_view(id),
 			}
 		}
 	}
@@ -4340,7 +4440,7 @@ impl Fragments {
 		&mut self,
 		sh: &Arc<Shared>,
 		device: &gpu::Device,
-		views: &Arc<FragViews>,
+		views: &FragViews,
 		schedule: &Schedule,
 		mut readers: Vec<FragmentId>,
 		stamp: &mut Option<&Stamp>,
@@ -4349,11 +4449,14 @@ impl Fragments {
 		if readers.len() < 2 {
 			return readers;
 		}
-		let costs: Vec<f64> = readers
-			.iter()
-			.map(|id| self.map.get(id).map_or_default(FragCanvas::estimate))
-			.collect();
-		let off = offload(&costs, self.planners.lanes);
+		let Self { map, planners, scheduling, .. } = self;
+		scheduling.offload_costs.clear();
+		scheduling.offload_costs.extend(
+			readers
+				.iter()
+				.map(|id| map.get(id).map_or_default(FragCanvas::estimate)),
+		);
+		let off = offload(&scheduling.offload_costs, planners.lanes, &mut scheduling.offload);
 		if !off.contains(&true) {
 			return readers;
 		}
@@ -4384,7 +4487,7 @@ impl Fragments {
 		&mut self,
 		sh: &Arc<Shared>,
 		device: &gpu::Device,
-		views: &Arc<FragViews>,
+		views: &FragViews,
 		schedule: &Schedule,
 		(remote, local): (&[FragmentId], &[FragmentId]),
 		stamp: &mut Option<&Stamp>,
@@ -4410,9 +4513,9 @@ impl Fragments {
 				recording: Arc::clone(recording),
 				sh: Arc::clone(sh),
 				views: if schedule.hoists.contains(&id) {
-					Arc::default()
+					FragViews::default()
 				} else {
-					Arc::clone(views)
+					views.clone()
 				},
 				device: device.clone(),
 				stamp: stamp.take().cloned(),
@@ -4527,7 +4630,7 @@ impl Fragments {
 	/// Returns how long until the oldest left outlives the age (`None`:
 	/// none is left).
 	pub(crate) fn trim(&mut self, sh: &Shared, now: Instant) -> Option<Duration> {
-		let Self { map, hidden, retain, scheduling, .. } = self;
+		let Self { map, views, hidden, retain, scheduling, .. } = self;
 		hidden.clear();
 		hidden.extend(
 			map.iter()
@@ -4537,6 +4640,7 @@ impl Fragments {
 		let keep = retained(now, retain.bytes, retain.age, &mut hidden[..]);
 		for h in &hidden[keep..] {
 			if let Some(mut f) = map.remove(&h.id) {
+				views.remove(h.id);
 				// The window graph schedules its nodes' canvases by their
 				// edges without looking each up again (a host may trim before
 				// the frame that made one ends): it starts over without it.
@@ -4612,6 +4716,7 @@ impl Fragments {
 			graph.frame = None;
 		}
 		if let Some(mut f) = self.map.remove(&id) {
+			self.remove_view(id);
 			tracing::debug!(?id, bytes = f.canvas.resident_bytes(), "fragment canvas removed");
 			f.canvas.recycle_into(&sh.recycler);
 		}
@@ -4628,7 +4733,7 @@ struct Job {
 	frag:      FragCanvas,
 	recording: Arc<Fragment>,
 	sh:        Arc<Shared>,
-	views:     Arc<FragViews>,
+	views:     FragViews,
 	device:    gpu::Device,
 	stamp:     Option<Stamp>,
 }
@@ -5392,10 +5497,19 @@ mod tests {
 		let mut renderer = Renderer::new(&gpu);
 		let same = |renderer: &Renderer, kept: &FragViews| {
 			let fresh = renderer.fragments.views();
-			assert_eq!(kept.0.len(), fresh.0.len());
-			for (id, published) in &fresh.0 {
-				let held = kept.0.get(id).is_some_and(|p| Arc::ptr_eq(p, published));
+			let expected: HashMap<FragmentId, Arc<Published>> = renderer
+				.fragments
+				.map
+				.iter()
+				.filter_map(|(id, f)| Some((*id, Arc::clone(f.published.as_ref()?))))
+				.collect();
+			assert_eq!(kept.len(), expected.len());
+			assert_eq!(fresh.len(), expected.len());
+			for (id, published) in &expected {
+				let held = kept.shared(*id).is_some_and(|p| Arc::ptr_eq(p, published));
 				assert!(held, "{id:?} publishes what was kept for it");
+				let persisted = fresh.shared(*id).is_some_and(|p| Arc::ptr_eq(p, published));
+				assert!(persisted, "{id:?} persisted in Fragments::views");
 			}
 		};
 		let (rendered, kept) =
@@ -5985,12 +6099,17 @@ mod tests {
 	#[cfg(not(target_arch = "wasm32"))]
 	#[test]
 	fn offload_keeps_cheap_or_lone_canvases_on_the_caller() {
-		assert_eq!(offload(&[], 4), Vec::<bool>::new());
-		assert_eq!(offload(&[50.0], 4), [false]);
-		assert_eq!(offload(&[HANDOFF_MS / 2.0; 3], 4), [false; 3]);
-		assert_eq!(offload(&[5.0, 0.01, 0.01], 4), [false; 3], "cheap ones stay with the costly one");
-		assert_eq!(offload(&[5.0, 5.0], 0), [false; 2], "no worker");
-		assert_eq!(offload(&[f64::NAN, 5.0], 4), [false; 2], "an unknown cost stays");
+		let mut s = OffloadScratch::default();
+		assert_eq!(offload(&[], 4, &mut s), &[] as &[bool]);
+		assert_eq!(offload(&[50.0], 4, &mut s), &[false]);
+		assert_eq!(offload(&[HANDOFF_MS / 2.0; 3], 4, &mut s), &[false; 3]);
+		assert_eq!(
+			offload(&[5.0, 0.01, 0.01], 4, &mut s),
+			&[false; 3],
+			"cheap ones stay with the costly one"
+		);
+		assert_eq!(offload(&[5.0, 5.0], 0, &mut s), &[false; 2], "no worker");
+		assert_eq!(offload(&[f64::NAN, 5.0], 4, &mut s), &[false; 2], "an unknown cost stays");
 	}
 
 	/// Two or more costly independent canvases spread over the workers, the
@@ -5999,15 +6118,16 @@ mod tests {
 	#[cfg(not(target_arch = "wasm32"))]
 	#[test]
 	fn offload_spreads_costly_canvases_over_the_workers() {
-		assert_eq!(offload(&[1.0, 1.0], 4), [false, true]);
-		assert_eq!(offload(&[1.0, 2.0, 1.0, 1.0], 4), [true, false, true, true]);
+		let mut s = OffloadScratch::default();
+		assert_eq!(offload(&[1.0, 1.0], 4, &mut s), &[false, true]);
+		assert_eq!(offload(&[1.0, 2.0, 1.0, 1.0], 4, &mut s), &[true, false, true, true]);
 		// One worker: it takes two 1 ms canvases (2.5 ms with the handoffs)
 		// while the caller renders 2 + 1 ms.
-		assert_eq!(offload(&[2.0, 1.0, 1.0, 1.0], 1), [false, true, true, false]);
+		assert_eq!(offload(&[2.0, 1.0, 1.0, 1.0], 1, &mut s), &[false, true, true, false]);
 		// Just above the handoff it still pays off, below it never does.
 		let above = HANDOFF_MS * 1.5;
-		assert_eq!(offload(&[above, above], 1), [false, true]);
-		assert_eq!(offload(&[HANDOFF_MS * 0.9; 2], 1), [false; 2]);
+		assert_eq!(offload(&[above, above], 1, &mut s), &[false, true]);
+		assert_eq!(offload(&[HANDOFF_MS * 0.9; 2], 1, &mut s), &[false; 2]);
 	}
 
 	/// A separable 7-tap box blur confined to an area (`v4`, relative to the
@@ -6900,5 +7020,149 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 		let t = draw(&mut renderer);
 		assert!(!t.full_redraw);
 		assert!(within(&renderer, [256, 256, 512, 384]), "{:?}", renderer.root.redraw);
+	}
+
+	/// Persistent [`Fragments::views`] stays identical to `map`'s published
+	/// entries across initial publish, steady-state reuse, update/overwrite,
+	/// snapshot copy-on-write, explicit removal and `trim` eviction.
+	#[test]
+	fn persistent_views_track_publish_update_overwrite_and_eviction() {
+		let gpu = Gpu::new().unwrap();
+		let mut renderer = Renderer::new(&gpu);
+		assert!(FragViews::default().0.is_none());
+		let assert_synced = |renderer: &Renderer| {
+			let views = renderer.fragments.views();
+			let expected: HashMap<FragmentId, Arc<Published>> = renderer
+				.fragments
+				.map
+				.iter()
+				.filter_map(|(id, f)| Some((*id, Arc::clone(f.published.as_ref()?))))
+				.collect();
+			assert_eq!(views.len(), expected.len());
+			for (id, published) in &expected {
+				assert!(
+					views.shared(*id).is_some_and(|v| Arc::ptr_eq(v, published)),
+					"{id:?} published view matches map"
+				);
+			}
+		};
+
+		let (a, b, c) = (FragmentId::next(), FragmentId::next(), FragmentId::next());
+		let mut scene = Scene::new();
+		scene.fragment(Rect::new(0.0, 0.0, 20.0, 15.0), &fragment(1, a));
+		scene.fragment(Rect::new(20.0, 0.0, 20.0, 15.0), &fragment(1, b));
+		scene.fragment(Rect::new(0.0, 20.0, 20.0, 15.0), &fragment(1, c));
+
+		assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 3);
+		assert_synced(&renderer);
+
+		// Steady-state frame with no replans reuses the exact same backing map.
+		let before = renderer.fragments.views();
+		assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 0);
+		let after = renderer.fragments.views();
+		assert!(before.same_backing(&after), "no HashMap rebuild on unchanged frame");
+		let a_v1 = Arc::clone(after.shared(a).unwrap());
+		let b_v1 = Arc::clone(after.shared(b).unwrap());
+		drop((before, after));
+
+		// Update/overwrite one fragment; others keep their Arc<Published>.
+		renderer.publish_fragment(&fragment(2, a));
+		assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 1);
+		assert_synced(&renderer);
+		let after_v2 = renderer.fragments.views();
+		assert!(!Arc::ptr_eq(&a_v1, after_v2.shared(a).unwrap()));
+		assert!(Arc::ptr_eq(&b_v1, after_v2.shared(b).unwrap()));
+
+		// Holding an earlier snapshot forces copy-on-write without mutating it.
+		renderer.publish_fragment(&fragment(3, a));
+		assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 1);
+		assert_synced(&renderer);
+		let after_v3 = renderer.fragments.views();
+		assert!(!after_v2.same_backing(&after_v3));
+		assert!(!Arc::ptr_eq(after_v2.shared(a).unwrap(), after_v3.shared(a).unwrap()));
+		drop((after_v2, after_v3));
+
+		// Explicit removal drops the entry from views too.
+		renderer.fragments.remove(&renderer.sh, b);
+		assert!(renderer.fragments.views().get(b).is_none());
+		assert_synced(&renderer);
+
+		// Eviction via trim drops the evicted entry from views too.
+		renderer.fragments.map.get_mut(&a).unwrap().on_screen = true;
+		renderer.fragments.map.get_mut(&c).unwrap().on_screen = false;
+		let later =
+			Instant::now() + RenderOptions::default().fragment_retain_age + Duration::from_secs(1);
+		renderer.fragments.trim(&renderer.sh, later);
+		assert!(renderer.fragments.views().get(c).is_none());
+		assert_eq!(renderer.fragments.views().len(), 1);
+		assert_synced(&renderer);
+	}
+
+	/// Reusing [`OffloadScratch`] across schedules of varying sizes and worker
+	/// counts produces the exact same decisions as fresh allocations.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn offload_reused_scratch_matches_fresh_scratch() {
+		let cases: &[(&[f64], usize)] = &[
+			(&[], 4),
+			(&[10.0], 4),
+			(&[1.0, 2.0, 1.0, 1.0, 3.0, 0.5, 2.5, 1.5], 3),
+			(&[2.0, 1.0], 1),
+			(&[HANDOFF_MS * 0.9, HANDOFF_MS * 0.9, HANDOFF_MS * 0.9], 2),
+			(&[f64::NAN, 4.0, 4.0, 0.1, 4.0], 2),
+			(&[2.0, 1.0, 1.0, 1.0], 0),
+			(&[1.5, 1.5, 1.5, 1.5], 4),
+		];
+		let mut reused = OffloadScratch::default();
+		let mut max_off_cap = 0;
+		for &(costs, workers) in cases {
+			let mut fresh = OffloadScratch::default();
+			let expected = offload(costs, workers, &mut fresh).to_vec();
+			let actual = offload(costs, workers, &mut reused);
+			assert_eq!(actual, expected.as_slice());
+			assert!(reused.off.capacity() >= max_off_cap);
+			max_off_cap = reused.off.capacity();
+		}
+	}
+
+	/// [`Canvas::shadow_for`] and its size index preserve reuse priority
+	/// (same target > free > non-frame > allocate) and rebuild cleanly after
+	/// idle eviction in [`Canvas::end_frame`].
+	#[test]
+	fn shadow_index_preserves_reuse_priority_and_eviction() {
+		let gpu = Gpu::new().unwrap();
+		let mut renderer = Renderer::new(&gpu);
+		let canvas = &mut renderer.root;
+		let sh = &renderer.sh;
+		canvas.frame_dims = [64, 64];
+		let p0 = canvas.acquire(sh, &gpu.device, 64, 64);
+		let p1 = canvas.acquire(sh, &gpu.device, 64, 64);
+		assert_eq!(canvas.dims_of(Tex::Pool(p0)), [64, 64]);
+
+		// Frame gets shadow 0; Pool(p0) of the same size must not evict Frame.
+		let s_frame = canvas.shadow_for(1, &gpu.device, Tex::Frame, 4);
+		assert_eq!(s_frame, 0);
+		canvas.shadows[s_frame].holds = Some(Tex::Frame);
+
+		let s_p0 = canvas.shadow_for(1, &gpu.device, Tex::Pool(p0), 4);
+		assert_eq!(s_p0, 1);
+		canvas.shadows[s_p0].holds = Some(Tex::Pool(p0));
+
+		// Pool(p1) of the same size reuses Pool(p0)'s shadow (never Frame's).
+		let s_p1 = canvas.shadow_for(1, &gpu.device, Tex::Pool(p1), 4);
+		assert_eq!(s_p1, 1);
+		canvas.shadows[s_p1].holds = Some(Tex::Pool(p1));
+
+		// Frame still matches its own shadow first.
+		assert_eq!(canvas.shadow_for(1, &gpu.device, Tex::Frame, 4), 0);
+
+		// Touch only shadow 1 at frame 2, then evict shadow 0 in end_frame.
+		assert_eq!(canvas.shadow_for(2, &gpu.device, Tex::Pool(p1), 4), 1);
+		canvas.pool[p0].as_mut().unwrap().used = 2;
+		canvas.pool[p1].as_mut().unwrap().used = 2;
+		canvas.end_frame(sh, 1 + POOL_FRAMES);
+		assert_eq!(canvas.shadows.len(), 1);
+		assert_eq!(canvas.shadow_index.get(&[64, 64]).map(SmallVec::as_slice), Some(&[0][..]));
+		assert_eq!(canvas.shadow_for(1 + POOL_FRAMES, &gpu.device, Tex::Pool(p1), 4), 0);
 	}
 }
