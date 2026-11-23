@@ -229,6 +229,8 @@ pub struct Tabbar {
 	picked:         Vec<u64>,
 	/// The New tab button's block strip.
 	pub(super) add: super::addstrip::AddStrip,
+	/// The active tab should be scrolled into view once laid out ([`follow`]).
+	reveal:         bool,
 }
 
 /// Space `space`'s tabs' rows, in tab order (the tab bar shows the current
@@ -896,23 +898,11 @@ pub fn sync(app: &mut Tern) {
 		let kept = before.as_deref().is_some_and(|b| active_shows(app, b));
 		sync_tabs(app, &rows, before.as_deref());
 		if counted || selected || kept {
-			reveal_active(app, &rows);
+			app.tabbar.reveal = true;
 		}
 		app.tabbar.shown = Some(rows);
 	}
 	super::widgets::sync(app);
-}
-
-/// Scrolls the strip to the active tab where its tabs overflow it (every
-/// layout scrolls them): a tab opened or picked past its edge comes into
-/// view, and one that shows stays whole as its title or blocks widen it.
-/// Only then, so a strip the user scrolled away from it stays put while
-/// titles update.
-fn reveal_active(app: &mut Tern, rows: &[TabRow]) {
-	if let Some(root) = active_root(app, rows) {
-		app.ui
-			.scroll_into_view(root, stencil_ui::ScrollBlock::Nearest);
-	}
 }
 
 /// Whether some of the active tab among `rows` (the tabs the strip shows,
@@ -943,6 +933,16 @@ fn active_root(app: &Tern, rows: &[TabRow]) -> Option<NodeId> {
 /// tabs overflow past its end: the horizontal layouts fade that edge.
 pub fn follow(app: &mut Tern) {
 	let _span = tracing::trace_span!("tabbar_follow").entered();
+	if std::mem::take(&mut app.tabbar.reveal)
+		&& let Some(root) = app
+			.tabbar
+			.shown
+			.as_deref()
+			.and_then(|rows| active_root(app, rows))
+	{
+		app.ui
+			.scroll_into_view(root, stencil_ui::ScrollBlock::Nearest);
+	}
 	let host = app.tabbar.tabs;
 	let at = app.ui.node(host).scroll;
 	let max = app.ui.max_scroll(host);
@@ -1018,31 +1018,46 @@ fn update_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 		end_motion(app);
 		pill
 			.filter(|_| !app.ui.reduced_motion)
-			.and_then(|_| spot(app, before))
+			.and_then(|_| spot_last(app, before))
 	} else {
 		None
 	};
+	// Whether any tab's own geometry changed in `fill`: those need a flush
+	// to measure the fill's new place.
+	let mut resized = false;
 	for (i, (row, old)) in rows.iter().zip(before).enumerate() {
 		if row != old {
+			resized |= row.title != old.title
+				|| row.sub != old.sub
+				|| row.limits != old.limits
+				|| row.deck != old.deck
+				|| row.faces != old.faces;
 			let post = i > 0 && rows[i - 1].on;
 			let mut item = app.tabbar.items[i];
 			fill(&mut app.ui, &mut item, row, i, post, Some(old), false);
 			app.tabbar.items[i] = item;
 		}
 	}
-	// A hidden strip (laid out at no size) has nothing to glide.
 	if let Some(from) = from
 		&& let Some(pill) = pill
-		&& let Some(to) = spot(app, rows)
-		&& from.rect.w > 0.0
-		&& to.rect.w > 0.0
 	{
-		let mut motion = Motion::default();
-		let ms = glide(&mut app.ui, app.tabbar.tabs, pill, &mut motion, from, to);
-		motion.timer = Some(app.ui.after(ms, end_motion));
-		app.tabbar.motion = Some(motion);
-		if !super::stage::lagging(app) {
-			hold_motion(app);
+		// A hidden strip (laid out at no size) has nothing to glide.
+		let to = if resized {
+			spot(app, rows)
+		} else {
+			spot_last(app, rows)
+		};
+		if let Some(to) = to
+			&& from.rect.w > 0.0
+			&& to.rect.w > 0.0
+		{
+			let mut motion = Motion::default();
+			let ms = glide(&mut app.ui, app.tabbar.tabs, pill, &mut motion, from, to);
+			motion.timer = Some(app.ui.after(ms, end_motion));
+			app.tabbar.motion = Some(motion);
+			if !super::stage::lagging(app) {
+				hold_motion(app);
+			}
 		}
 	}
 	if selected {
@@ -1052,11 +1067,21 @@ fn update_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 }
 
 /// Where the active fill sits among `rows` (the tabs the strip shows): the
-/// active tab's box, as [`placed`] measures it, and color label.
+/// active tab's box, as [`placed`] measures it (flushing pending layout),
+/// and color label.
 fn spot(app: &mut Tern, rows: &[TabRow]) -> Option<Spot> {
 	let on = rows.iter().find(|r| r.on)?;
 	let root = app.tabbar.items.iter().find(|item| item.id == on.id)?.root;
 	Some(Spot { rect: placed(app, root), color: on.color })
+}
+
+/// Where the active fill sits among `rows` (the tabs the strip shows): the
+/// active tab's box, as [`placed_last`] measures it (the last layout, no
+/// flush), and color label.
+fn spot_last(app: &Tern, rows: &[TabRow]) -> Option<Spot> {
+	let on = rows.iter().find(|r| r.on)?;
+	let root = app.tabbar.items.iter().find(|item| item.id == on.id)?.root;
+	Some(Spot { rect: placed_last(app, root), color: on.color })
 }
 
 /// Rebuilds the tab buttons; the strip animates from tabs it showed
@@ -1235,6 +1260,17 @@ fn fill(
 fn placed(app: &mut Tern, root: NodeId) -> Rect {
 	let host = app.tabbar.tabs;
 	let zoom = app.ui.zoom_of(host);
+	let [x, y] = app.ui.offset_in(root, host);
+	let stencil_ui::gfx::Size { w, h } = zoom.local_size(app.ui.box_size(root));
+	let [dx, dy] = tabdrag::shift(app, root);
+	Rect::new(zoom.local(x) + dx, zoom.local(y) + dy, w, h)
+}
+
+/// Like [`placed`], reading the last layout and the window's zoom without
+/// flushing pending stage changes.
+fn placed_last(app: &Tern, root: NodeId) -> Rect {
+	let host = app.tabbar.tabs;
+	let zoom = stencil_ui::Zoom::new(app.ui.node(host).style().computed.zoom().max(f32::EPSILON));
 	let [x, y] = app.ui.offset_in(root, host);
 	let stencil_ui::gfx::Size { w, h } = zoom.local_size(app.ui.box_size(root));
 	let [dx, dy] = tabdrag::shift(app, root);
