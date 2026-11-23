@@ -15,49 +15,47 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Ask every time**: Settings › General › New tabs and splits open can show a block chooser in each new tab or split; type to filter or press 1–9, and the block opens in its place
-- `tern reopen [KEY]` reopens a window whose sessions Tern kept running with no window open, tabs in place
+- **Ask every time**: new tabs and splits can open a chooser listing every kind of block, so you pick a terminal, agent, browser, note or any other block each time (Settings › General › New tabs and splits open)
+- `tern reopen` brings back a window whose tabs were still running with nothing showing them
 
 #### Plugins
 
-- Plugin blocks can let you drag items: a list with `drag` reorders its items (touch and hold, then drag, on phones) and an item with `drop` takes items dragged from another list; the block hears one action when you let go
+- Plugin blocks can let you drag items to reorder a list or move them between lists, with touch and hold on phones
 
 ### Fixed
 
-- Restarting or updating Tern reopens every window whose sessions kept running with no window, the main one included, and opening Tern while the previous one is still quitting no longer leaves your windows unseen
-
-- Tabs and splits opened at the same moment by `tern new tab`, `tern split` and other layout commands, or by one of them while you work in the window, are no longer lost or left running outside any tab; a command whose change no longer applies fails instead
+- Tern no longer loses your main window's tabs after an update or a quick restart: windows whose tabs were still running come back
+- Tabs and splits opened at the same moment, by scripts, agents or you, are no longer lost
 
 #### omp & agent chats
 
-- The agent hub shows every agent's model: a longer agent name no longer hides it while the agents beside it show theirs
+- The agent hub shows every agent's model, whatever the length of its name
 
 #### Browser blocks
 
-- Japanese, Chinese, Korean and other input methods work in web pages on macOS, as do accented letters typed with dead keys and the emoji picker
+- Japanese, Chinese, Korean and other input methods, accented letters and the emoji picker work in web pages on macOS
 
 #### macOS
 
-- Programs in your sessions keep the privacy permissions you gave Tern (Accessibility, Full Disk Access and others) after the Tern window that started the sessions quits, restarts to update or was opened from another terminal
+- Programs running in Tern keep the permissions you gave Tern, such as Accessibility, after Tern updates or restarts
 
 #### Linux
 
-- Windows drawn with OpenGL on Wayland (Intel GPUs by default) show their content again instead of only the desktop behind them
+- Tern's window is no longer blank on Wayland with Intel graphics
 
 #### Windows
 
-- Tern no longer piles up drawing work while Windows briefly stops showing its frames, which could freeze or blank the screen for seconds
+- Fewer freezes and blank screens while Tern draws a lot of output
 
 #### iOS & Android
 
-- An omp chat on a phone running an older Tern than the computer no longer fills with every agent and background job, finished ones included
-
-- omp sheets such as /session are opaque again on Android instead of showing the chat through them
+- omp chats stay readable on a phone that hasn't updated yet, instead of filling up with every agent and background job
+- omp panels such as /session are no longer see-through on Android
 
 #### Plugins
 
-- `tern open` on a file a `tern.route.open` handler claims with `handled = true` succeeds without also opening the file, and dropping claimed files on a terminal no longer pastes their paths
-- A plugin's window half no longer fails to load in a window macOS has put to sleep (hidden behind another, App Nap) or on a busy machine
+- A plugin that handles `tern open` itself no longer has Tern open the file as well
+- Plugins load reliably in hidden windows and on a busy machine
 
 ## 0.9.31
 
