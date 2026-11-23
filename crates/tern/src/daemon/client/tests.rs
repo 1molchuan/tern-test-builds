@@ -147,7 +147,7 @@ fn daemon_batches_wake_only_their_consumers() {
 	client.set_woken(woken.clone());
 	assert!(woken.take().has(Source::All));
 	let replies = [
-		(Reply::Output { pane: 1, bytes: Bytes::new(), seq: 1 }, Source::Session),
+		(Reply::Output { pane: 1, bytes: Bytes::new(), seq: 1, credit: 0 }, Source::Session),
 		(Reply::Sqlite { id: 0, json: String::new() }, Source::Sqlite),
 		(Reply::Notebook { id: 0, json: String::new() }, Source::Notebooks),
 		(Reply::Omp { id: 0, json: String::new() }, Source::Carly),
@@ -191,7 +191,7 @@ fn daemon_batches_wake_only_their_consumers() {
 	}
 	client
 		.shared
-		.apply(Reply::Output { pane: 1, bytes: Bytes::new(), seq: 1 });
+		.apply(Reply::Output { pane: 1, bytes: Bytes::new(), seq: 1, credit: 0 });
 	client
 		.shared
 		.apply(Reply::Sqlite { id: 0, json: String::new() });
@@ -1464,7 +1464,7 @@ fn a_reconnect_resumes_mirrors_within_the_same_daemon_run() {
 		screen:    Bytes::new(),
 	});
 	client.shared.apply(synced(1, 4, 0));
-	let output = |seq| Reply::Output { pane: 1, bytes: Bytes::from_static(b"x"), seq };
+	let output = |seq| Reply::Output { pane: 1, bytes: Bytes::from_static(b"x"), seq, credit: 0 };
 	client.shared.apply(output(5));
 	client.shared.apply(output(6));
 	client.shared.panes.lock().pull.spawned(3);

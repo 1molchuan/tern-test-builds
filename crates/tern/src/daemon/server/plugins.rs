@@ -15,22 +15,22 @@
 
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 use serde_json::Value;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 use stencil_plugins::clock::Clock;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 use stencil_plugins::host::{
 	BlockLaunch, HostEvent, Origin, Out, PaneInfo, Reopening, Runtime, SpawnSpec, Target,
 };
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 use stencil_term::{Inbox, Screen, Terminal, surface::SurfaceId};
 
 use super::{Daemon, Identity, Note, PluginLaunch, Reply, Spawn, state::Opening};
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 use super::{Pane, attention::Attention, expand_home, replay::Replay};
 use crate::settings::Settings;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 use crate::{plugins, profile, session::shell_events::HandleTracker};
 
 /// A pane event for the plugins' host hooks (`tern.on`).
@@ -69,7 +69,7 @@ impl Daemon {
 	/// [`Note::Plugins`] when they have something for it; none without a
 	/// config directory.
 	pub(super) fn load_plugins(&mut self, settings: &Settings) {
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		{
 			let Some(paths) = plugins::paths() else {
 				return;
@@ -80,17 +80,17 @@ impl Daemon {
 			});
 			let switches = plugins::switches(settings);
 			let clock = Clock::default();
-			self.plugins = Some(Runtime::load(paths, switches, wake, clock));
+			self.hubs.plugins = Some(Runtime::load(paths, switches, wake, clock));
 		}
-		#[cfg(any(target_os = "ios", target_os = "android"))]
+		#[cfg(not(hosts))]
 		let _ = settings;
 	}
 
 	/// Stops every plugin (at the loop's end, before a handoff) and applies
 	/// what they left, so their blocks' last saved state is kept.
 	pub(super) fn stop_plugins(&mut self) {
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
-		if let Some(plugins) = &mut self.plugins {
+		#[cfg(hosts)]
+		if let Some(plugins) = &mut self.hubs.plugins {
 			plugins.stop();
 			self.plugins_ready();
 		}
@@ -100,8 +100,8 @@ impl Daemon {
 	/// that failed): running blocks resume from their saved state.
 	#[cfg(unix)]
 	pub(super) fn restart_plugins(&mut self) {
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
-		if let Some(plugins) = &mut self.plugins {
+		#[cfg(hosts)]
+		if let Some(plugins) = &mut self.hubs.plugins {
 			plugins.reload(plugins::switches(&Settings::load()));
 		}
 	}
@@ -109,29 +109,32 @@ impl Daemon {
 	/// The lenses of pane `pane`'s screen: the plugins' claims run on their
 	/// workers, the rest are Tern's built-in lenses but those turned off.
 	pub(super) fn lenses_for(&self, pane: u64) -> Arc<dyn stencil_term::Lenses> {
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
-		if let Some(plugins) = &self.plugins {
-			return plugins.lenses_for(pane, self.lenses.clone());
+		#[cfg(hosts)]
+		if let Some(plugins) = &self.hubs.plugins {
+			return plugins.lenses_for(pane, self.defaults.lenses.clone());
 		}
 		let _ = pane;
-		Arc::new(self.lenses.clone())
+		Arc::new(self.defaults.lenses.clone())
 	}
 
 	/// Lenses with the plugins' claims that run nothing (scratch screens a
 	/// restore reads saved panes into).
 	pub(super) fn mirror_lenses(&self) -> Arc<dyn stencil_term::Lenses> {
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
-		if let Some(plugins) = &self.plugins {
-			return stencil_plugins::lens::Lenses::mirror(plugins.rules(), self.lenses.clone());
+		#[cfg(hosts)]
+		if let Some(plugins) = &self.hubs.plugins {
+			return stencil_plugins::lens::Lenses::mirror(
+				plugins.rules(),
+				self.defaults.lenses.clone(),
+			);
 		}
-		Arc::new(self.lenses.clone())
+		Arc::new(self.defaults.lenses.clone())
 	}
 
 	/// The plugin catalog windows are welcomed with (JSON); `None` without
 	/// plugins.
 	pub(super) fn catalog_json(&self) -> Option<String> {
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
-		if let Some(plugins) = &self.plugins {
+		#[cfg(hosts)]
+		if let Some(plugins) = &self.hubs.plugins {
 			return Some(plugins.catalog_json());
 		}
 		None
@@ -150,9 +153,9 @@ impl Daemon {
 		identity: Identity,
 		window: String,
 	) -> Result<(), String> {
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		{
-			let Some(plugins) = &self.plugins else {
+			let Some(plugins) = &self.hubs.plugins else {
 				return Err(no_block(&launch.kind));
 			};
 			let cwd = Some(expand_home(&spawn.cwd))
@@ -177,9 +180,13 @@ impl Daemon {
 				.start_block(spawn.pane, &block, spawn.cols, spawn.rows)
 				.inspect_err(|_| self.sync_panes())?;
 			let config = profile::daemon_config(
-				spawn.theme.as_deref().copied().unwrap_or(self.theme),
-				self.scrollback,
-				plugins.lenses_for(spawn.pane, self.lenses.clone()),
+				spawn
+					.theme
+					.as_deref()
+					.copied()
+					.unwrap_or(self.defaults.theme),
+				self.defaults.scrollback,
+				plugins.lenses_for(spawn.pane, self.defaults.lenses.clone()),
 			);
 			let mut screen = Screen::with_config(spawn.cols, spawn.rows, config);
 			screen.set_surface_env(self.screen_env());
@@ -220,7 +227,7 @@ impl Daemon {
 			self.sync_panes();
 			Ok(())
 		}
-		#[cfg(any(target_os = "ios", target_os = "android"))]
+		#[cfg(not(hosts))]
 		{
 			let _ = (spawn, identity, window);
 			Err(no_block(&launch.kind))
@@ -237,8 +244,8 @@ impl Daemon {
 		cwd: &mut PathBuf,
 		env: &mut Vec<(String, String)>,
 	) {
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
-		if let Some(plugins) = &self.plugins {
+		#[cfg(hosts)]
+		if let Some(plugins) = &self.hubs.plugins {
 			let mut spec = SpawnSpec {
 				program: std::mem::take(program),
 				args:    std::mem::take(args),
@@ -255,7 +262,7 @@ impl Daemon {
 				*cwd = dir;
 			}
 		}
-		#[cfg(any(target_os = "ios", target_os = "android"))]
+		#[cfg(not(hosts))]
 		let _ = (program, args, cwd, env);
 	}
 
@@ -271,8 +278,8 @@ impl Daemon {
 		line: Option<&str>,
 		opening: Opening<'_>,
 	) -> Option<String> {
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
-		if let Some(plugins) = &self.plugins {
+		#[cfg(hosts)]
+		if let Some(plugins) = &self.hubs.plugins {
 			let shell = if shell.is_empty() {
 				profile::shell()
 			} else {
@@ -291,7 +298,7 @@ impl Daemon {
 			plugins.filter_reopen(&mut reopening);
 			return (reopening.command != opening.command).then_some(reopening.command);
 		}
-		#[cfg(any(target_os = "ios", target_os = "android"))]
+		#[cfg(not(hosts))]
 		let _ =
 			(pane, cwd, shell, line, opening.handle.agent(), opening.reopen.name(), opening.command);
 		None
@@ -299,8 +306,8 @@ impl Daemon {
 
 	/// Tells the plugins' hooks pane `pane`'s `hook`.
 	pub(super) fn hook(&self, pane: u64, hook: Hook) {
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
-		if let Some(plugins) = &self.plugins {
+		#[cfg(hosts)]
+		if let Some(plugins) = &self.hubs.plugins {
 			plugins.hook(match hook {
 				Hook::Started { line, cwd } => HostEvent::CommandStarted { pane, line, cwd },
 				Hook::Finished { line, status, took_ms } => {
@@ -311,22 +318,22 @@ impl Daemon {
 				Hook::Exited(status) => HostEvent::PaneExited { pane, status },
 			});
 		}
-		#[cfg(any(target_os = "ios", target_os = "android"))]
+		#[cfg(not(hosts))]
 		let _ = (pane, hook);
 	}
 
 	/// Tells the plugins which panes run (`tern.pane.list()`): every pane
 	/// whose program has not exited.
 	pub(super) fn sync_panes(&self) {
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
-		if let Some(plugins) = &self.plugins {
+		#[cfg(hosts)]
+		if let Some(plugins) = &self.hubs.plugins {
 			plugins.set_panes(self.pane_infos());
 		}
 	}
 
 	/// Every pane whose program has not exited, as `tern.pane.list()` shows it
 	/// (no mirror of a tmux pane: the user's pane runs tmux).
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	fn pane_infos(&self) -> Vec<PaneInfo> {
 		self
 			.panes
@@ -369,8 +376,8 @@ impl Daemon {
 	/// saved; the catalog after.
 	fn reload_catalog(&mut self, plugin: &str) -> String {
 		let settings = Settings::load();
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
-		match &mut self.plugins {
+		#[cfg(hosts)]
+		match &mut self.hubs.plugins {
 			Some(plugins) if plugin.is_empty() => {
 				plugins.reload(plugins::switches(&settings));
 			},
@@ -379,7 +386,7 @@ impl Daemon {
 			},
 			None => self.load_plugins(&settings),
 		}
-		#[cfg(any(target_os = "ios", target_os = "android"))]
+		#[cfg(not(hosts))]
 		let _ = (settings, plugin);
 		self
 			.catalog_json()
@@ -390,15 +397,15 @@ impl Daemon {
 	/// `from`: to the plugin whose lens it shows, with what the block keeps
 	/// for a worker that never saw its capture (after a reload or a restart).
 	pub(super) fn block_event(&self, from: u64, pane: u64, block: u32, event: String) {
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
-		if let Some(plugins) = &self.plugins {
+		#[cfg(hosts)]
+		if let Some(plugins) = &self.hubs.plugins {
 			let seed = SurfaceId::new(block)
 				.zip(self.panes.get(&pane))
 				.and_then(|(key, p)| p.term.screen().surfaces().get(key))
 				.and_then(crate::plugins::lens_seed);
 			plugins.lens_event(pane, block, event, seed, self.origin(from));
 		}
-		#[cfg(any(target_os = "ios", target_os = "android"))]
+		#[cfg(not(hosts))]
 		let _ = (from, pane, block, event);
 	}
 
@@ -410,41 +417,41 @@ impl Daemon {
 		plugin: &str,
 		action: stencil_plugins::widget::WidgetAction,
 	) {
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
-		if let Some(plugins) = &self.plugins {
+		#[cfg(hosts)]
+		if let Some(plugins) = &self.hubs.plugins {
 			plugins.widget_action(plugin, action, self.origin(from));
 		}
-		#[cfg(any(target_os = "ios", target_os = "android"))]
+		#[cfg(not(hosts))]
 		let _ = (from, plugin, action);
 	}
 
 	/// Writes the keys window `from` typed to pane `pane`'s program; a
 	/// plugin block hears which window they came from.
 	pub(super) fn input(&mut self, from: u64, pane: u64, bytes: &[u8]) {
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		let origin = self.origin(from);
 		let Some(p) = self.panes.get_mut(&pane) else {
 			return;
 		};
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
-		if let Some(plugins) = &self.plugins {
+		#[cfg(hosts)]
+		if let Some(plugins) = &self.hubs.plugins {
 			plugins.set_origin(origin);
 			p.input(bytes);
 			plugins.set_origin(None);
 			return;
 		}
-		#[cfg(any(target_os = "ios", target_os = "android"))]
+		#[cfg(not(hosts))]
 		let _ = from;
 		p.input(bytes);
 	}
 
 	/// Client `from` as the window plugin handlers act in.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	fn origin(&self, from: u64) -> Option<Origin> {
 		self
 			.clients
 			.get(&from)
-			.map(|client| Origin { conn: from, window: client.window.clone() })
+			.map(|client| Origin { conn: from, window: client.key.window.clone() })
 	}
 
 	/// Sends `reply` to every welcomed window, whatever its key (not
@@ -452,27 +459,27 @@ impl Daemon {
 	pub(super) fn tell_windows(&self, reply: &Reply) {
 		let mut frame = None;
 		for client in self.clients.values() {
-			if client.ready
-				&& client.kind.is_window()
+			if client.conn.ready
+				&& client.conn.kind.is_window()
 				&& let Some(frame) = frame.get_or_insert_with(|| super::framed(reply))
 			{
-				let _ = client.tx.send(frame.clone());
+				let _ = client.conn.tx.send(frame.clone());
 			}
 		}
 	}
 
 	/// Sends `reply` to every welcomed window of window key `key` (not
 	/// scripts).
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	fn tell_window_key(&self, key: &str, reply: &Reply) {
 		let mut frame = None;
 		for client in self.clients.values() {
-			if client.ready
-				&& client.kind.is_window()
-				&& client.window == key
+			if client.conn.ready
+				&& client.conn.kind.is_window()
+				&& client.key.window == key
 				&& let Some(frame) = frame.get_or_insert_with(|| super::framed(reply))
 			{
-				let _ = client.tx.send(frame.clone());
+				let _ = client.conn.tx.send(frame.clone());
 			}
 		}
 	}
@@ -480,9 +487,9 @@ impl Daemon {
 	/// [`Note::Plugins`]: reloads when the plugins directory changed, then
 	/// applies what the plugins' workers queued.
 	pub(super) fn plugins_ready(&mut self) {
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		{
-			let Some(plugins) = &mut self.plugins else {
+			let Some(plugins) = &mut self.hubs.plugins else {
 				return;
 			};
 			if plugins.stale() && plugins.reload(plugins::switches(&Settings::load())) {
@@ -490,7 +497,7 @@ impl Daemon {
 				tracing::info!("plugins changed on disk; reloaded");
 				self.tell_windows(&Reply::Plugins { id: 0, catalog, plugin: String::new() });
 			}
-			let outs = self.plugins.as_ref().map_or_default(Runtime::drain);
+			let outs = self.hubs.plugins.as_ref().map_or_default(Runtime::drain);
 			let mut widgets = false;
 			for out in outs {
 				match out {
@@ -507,7 +514,7 @@ impl Daemon {
 	/// The widgets this machine's plugins' host halves offer the widget bar
 	/// now, each with its last render.
 	#[cfg_attr(
-		any(target_os = "ios", target_os = "android"),
+		not(hosts),
 		expect(
 			clippy::missing_const_for_fn,
 			clippy::unused_self,
@@ -515,8 +522,8 @@ impl Daemon {
 		)
 	)]
 	pub(super) fn host_widgets(&self) -> Vec<stencil_plugins::widget::HostWidget> {
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
-		if let Some(plugins) = &self.plugins {
+		#[cfg(hosts)]
+		if let Some(plugins) = &self.hubs.plugins {
 			return plugins.widgets();
 		}
 		Vec::new()
@@ -532,7 +539,7 @@ impl Daemon {
 	}
 
 	/// Applies one plugin output.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	fn apply_out(&mut self, out: Out) {
 		match out {
 			Out::LensView { pane, block, view } => {
@@ -542,7 +549,7 @@ impl Daemon {
 				let json = view.as_ref().map(Value::to_string);
 				if p.term.screen_mut().set_lens_view(key, view) {
 					p.state_dirty = true;
-					self.dirty = true;
+					self.saves.dirty = true;
 					self.tell_pane(pane, &Reply::LensView { pane, block, view: json });
 				}
 			},
@@ -560,7 +567,7 @@ impl Daemon {
 				{
 					launch.state = Some(state);
 					p.state_dirty = true;
-					self.dirty = true;
+					self.saves.dirty = true;
 				}
 			},
 			Out::Effects { to, effects } => {

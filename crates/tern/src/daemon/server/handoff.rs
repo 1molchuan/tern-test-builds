@@ -32,10 +32,10 @@ use std::{
 	time::Instant,
 };
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 use bytes::Bytes;
 use stencil_os::fd::OnExec;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 use stencil_plugins::{
 	host::{Handed, HandedChild},
 	vm::{ProcessExit, Running},
@@ -53,20 +53,20 @@ use crate::{
 };
 
 /// The plugins' `tern.process.run` children a handover passes on.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 type Children = Vec<Handed>;
 /// None: no plugin host runs here.
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(not(hosts))]
 type Children = Vec<std::convert::Infallible>;
 
 impl Daemon {
 	/// Becomes the build at `exe` ([module docs](self)). Returns only when
 	/// that failed, with why, everything as it was.
 	pub(super) fn hand_over(&mut self, exe: &str) -> String {
-		let Some((lock, listener)) = self.held else {
+		let Some((lock, listener)) = self.life.held else {
 			return String::from("this daemon runs inside another program");
 		};
-		let Some(path) = self.store.handoff() else {
+		let Some(path) = self.saves.store.handoff() else {
 			return String::from("no directory for the daemon's state");
 		};
 		// The plugins stop with their blocks' state saved; the panes'
@@ -100,12 +100,12 @@ impl Daemon {
 		// A new image that cannot read the handoff restores this instead,
 		// as after a crash.
 		if let Some(saved) = self.state() {
-			self.store.save(StateUpdate::Full(saved));
+			self.saves.store.save(StateUpdate::Full(saved));
 		}
 		// The new image loads canvases from disk: what changed in the last
 		// second goes there first, or this image stays (windows already
 		// dropped the changes the hub acknowledged).
-		if let Some(hub) = &self.canvases
+		if let Some(hub) = &self.hubs.canvases
 			&& let Err(error) = hub.flush()
 		{
 			self.resume_reading();
@@ -119,7 +119,7 @@ impl Daemon {
 			panes,
 			listener,
 			lock,
-			scrollback: u64::try_from(self.scrollback).unwrap_or(u64::MAX),
+			scrollback: u64::try_from(self.defaults.scrollback).unwrap_or(u64::MAX),
 			open_files: stencil_os::open_files::inherited(),
 			children: records(&children),
 		};
@@ -131,7 +131,7 @@ impl Daemon {
 		}
 		// The state file is written in full before the `exec`; the store
 		// starts its writer again with its next save, should that fail.
-		self.store.close();
+		self.saves.store.close();
 		let kept: Vec<RawFd> = [lock, listener]
 			.into_iter()
 			.chain(handoff.panes.iter().map(|p| p.master))
@@ -180,8 +180,8 @@ impl Daemon {
 	/// The plugins' `tern.process.run` children for the image the `exec`
 	/// starts, once the plugins stopped: this image watches them no more.
 	fn hand_over_children(&self) -> Children {
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
-		if let Some(plugins) = &self.plugins {
+		#[cfg(hosts)]
+		if let Some(plugins) = &self.hubs.plugins {
 			return plugins.hand_over();
 		}
 		Vec::new()
@@ -192,15 +192,15 @@ impl Daemon {
 	/// `timeout_ms` and hands each end to its plugin's `process_exit`
 	/// handlers.
 	fn adopt_children(&mut self, children: Children) {
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
-		match &mut self.plugins {
+		#[cfg(hosts)]
+		match &mut self.hubs.plugins {
 			Some(plugins) => plugins.adopt(children),
 			None if !children.is_empty() => {
 				tracing::warn!(count = children.len(), "no plugin host to take plugin processes over");
 			},
 			None => {},
 		}
-		#[cfg(any(target_os = "ios", target_os = "android"))]
+		#[cfg(not(hosts))]
 		let _ = children;
 	}
 
@@ -222,19 +222,20 @@ impl Daemon {
 		let Handoff { state, panes, scrollback, children, .. } = handoff;
 		self.adopt_children(adopted(children));
 		tracing::info!(count = panes.len(), "taking over daemon panes");
-		self.next_block = self.next_block.max(state.next_block);
-		self.theme = state.theme;
+		self.windows.skip_to(state.next_block);
+		self.defaults.theme = state.theme;
 		if let Some(surfaces) = state.surfaces {
-			self.surfaces = surfaces;
-			self.told = true;
+			self.defaults.surfaces = surfaces;
+			self.defaults.told = true;
 		}
-		self.scrollback = usize::try_from(scrollback).unwrap_or(usize::MAX);
-		self.layouts = state.layouts;
+		self.defaults.scrollback = usize::try_from(scrollback).unwrap_or(usize::MAX);
+		self.windows.layouts = state.layouts;
 		// The image before saved its state file too.
-		self.stored = true;
+		self.saves.hold();
 		let mut held: HashMap<u64, HandoffPane> = panes.into_iter().map(|p| (p.pane, p)).collect();
 		// A block goes back to the window key whose structure names it.
 		let owners: HashMap<u64, String> = self
+			.windows
 			.layouts
 			.iter()
 			.flat_map(|(window, layout)| {
@@ -324,23 +325,23 @@ impl Daemon {
 		}
 		// A pane not taken over leaves the structure: no window keeps a
 		// leaf naming it.
-		for layout in self.layouts.values_mut() {
+		for layout in self.windows.layouts.values_mut() {
 			*layout = super::without_panes(layout, &lost);
 		}
-		self.revise_all();
+		self.windows.revise_all();
 		// A descriptor no saved pane names (none should) closes.
 		for pane in held.into_values() {
 			// SAFETY: as above.
 			drop(unsafe { OwnedFd::from_raw_fd(pane.master) });
 		}
-		self.store.seed(seeded);
+		self.saves.store.seed(seeded);
 		self.tell_notes();
 	}
 
 	/// Pane `saved`'s screen and scrollback as they were, its commands read
 	/// by `lenses` (the pane's: the same rules as before the handoff).
 	fn screen_of(&self, saved: &PaneState, lenses: Arc<dyn Lenses>) -> Screen {
-		let config = profile::daemon_config(self.theme, self.scrollback, lenses);
+		let config = profile::daemon_config(self.defaults.theme, self.defaults.scrollback, lenses);
 		let mut screen = Screen::restore(&saved.screen, config.clone()).unwrap_or_else(|_| {
 			tracing::warn!(id = saved.pane, "cannot read a handed-over screen");
 			Screen::with_config(saved.cols, saved.rows, config)
@@ -381,7 +382,7 @@ pub(super) fn take(path: &Path) -> Option<Handoff> {
 
 /// The plugins' children as the handoff file keeps them, their pipes by
 /// number.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 fn records(children: &[Handed]) -> Vec<HandoffChild> {
 	use std::os::fd::AsRawFd;
 
@@ -417,14 +418,14 @@ fn records(children: &[Handed]) -> Vec<HandoffChild> {
 }
 
 /// None: no plugin host runs here.
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(not(hosts))]
 fn records(_children: &[std::convert::Infallible]) -> Vec<HandoffChild> {
 	Vec::new()
 }
 
 /// The plugins' children the image before handed over, their pipes this
 /// image's now.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 fn adopted(records: Vec<HandoffChild>) -> Children {
 	let pipe = |fd: Option<RawFd>| {
 		// SAFETY: the image before handed this descriptor over, open;
@@ -457,7 +458,7 @@ fn adopted(records: Vec<HandoffChild>) -> Children {
 }
 
 /// None: no plugin host runs here.
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(not(hosts))]
 fn adopted(_records: Vec<HandoffChild>) -> Children {
 	Vec::new()
 }

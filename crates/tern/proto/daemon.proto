@@ -1169,6 +1169,9 @@ message Reply {
     // These records travel on Output's pane lane even through older relays.
     uint64 receipt = 4;
     bool checkpoint_part = 5;
+    // Level 64 live output: return this reservation only after parsing bytes.
+    // Replayed output has no embedded credit; its batch receipt follows it.
+    uint64 credit = 6;
   }
   // The panes of the window's key it may sync (level 42), right after the
   // `Welcome` (whose `panes` is then 0), and `epoch`, this daemon's run: a

@@ -26,7 +26,7 @@ impl Daemon {
 	pub(super) fn fork(&mut self, from: u64, id: u64, op: Result<json::Fork, String>) {
 		match self.clients.get(&from) {
 			None => return,
-			Some(client) if !client.ready => {
+			Some(client) if !client.conn.ready => {
 				tracing::warn!(id = from, "daemon request before hello");
 				self.note(Note::Gone(from));
 				return;
@@ -45,7 +45,7 @@ impl Daemon {
 		};
 		match super::wire::frame(&json::fork_answer(id, &answer)) {
 			Ok(frame) => {
-				let _ = client.tx.send(frame);
+				let _ = client.conn.tx.send(frame);
 			},
 			Err(error) => tracing::warn!(%error, "cannot frame a fork answer"),
 		}
@@ -99,6 +99,7 @@ impl Daemon {
 		};
 		let window = source.window.clone();
 		let mut structure: Structure = self
+			.windows
 			.layouts
 			.get(&window)
 			.and_then(|json| serde_json::from_str(json).ok())
@@ -113,8 +114,8 @@ impl Daemon {
 			.clients
 			.get_mut(&from)
 			.ok_or_else(|| ForkError::Failed(String::from("the script is gone")))?;
-		let (pane, split) = (client.next_id, client.next_id + 1);
-		client.next_id += 2;
+		let (pane, split) = (client.key.next_id, client.key.next_id + 1);
+		client.key.next_id += 2;
 		let cwd = source.dir().to_path_buf();
 		let axis = op.dir.axis();
 		let fork = SavedPane {
@@ -159,7 +160,7 @@ impl Daemon {
 			keep_open: false,
 			// Its source's style, unless a window said since that the user
 			// turned the native prompt off.
-			prompt: source.prompt.filter(|_| self.native_prompt),
+			prompt: source.prompt.filter(|_| self.defaults.native_prompt),
 			plugin: None,
 			// The fork shares its source's tab, and so its sandbox.
 			limits: source.limits,

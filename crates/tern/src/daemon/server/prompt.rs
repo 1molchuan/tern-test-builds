@@ -25,7 +25,11 @@ impl Daemon {
 	/// How native prompts look now: a window's preview while one is shown,
 	/// else the config.
 	pub(super) fn shown_prompt(&self) -> &PromptConfig {
-		self.preview.as_ref().unwrap_or(&self.prompt)
+		self
+			.defaults
+			.preview
+			.as_ref()
+			.unwrap_or(&self.defaults.prompt)
 	}
 
 	/// Starts computing pane `id`'s bar when its shell started with a
@@ -85,27 +89,27 @@ impl Daemon {
 	/// on take it ([`Daemon::show_prompt`]), and so do panes restarted
 	/// later.
 	pub(super) fn set_prompt_config(&mut self, config: PromptConfig) {
-		if self.prompt == config && self.preview.is_none() {
+		if self.defaults.prompt == config && self.defaults.preview.is_none() {
 			return;
 		}
-		self.prompt = config;
-		self.preview = None;
-		let style = self.prompt.style;
+		self.defaults.prompt = config;
+		self.defaults.preview = None;
+		let style = self.defaults.prompt.style;
 		for pane in self.panes.values_mut().filter(|p| p.prompt.is_some()) {
 			pane.prompt = Some(style);
 			pane.state_dirty = true;
 		}
-		self.dirty = true;
+		self.saves.dirty = true;
 		self.show_prompt();
 	}
 
 	/// A window's preview ([`Request::PromptPreview`](super::Request)):
 	/// every native prompt shows it, or with `None` the config again.
 	pub(super) fn set_prompt_preview(&mut self, preview: Option<PromptConfig>) {
-		if self.preview == preview {
+		if self.defaults.preview == preview {
 			return;
 		}
-		self.preview = preview;
+		self.defaults.preview = preview;
 		self.show_prompt();
 	}
 
@@ -115,7 +119,7 @@ impl Daemon {
 	fn show_prompt(&mut self) {
 		tracing::debug!(
 			style = self.shown_prompt().style.name(),
-			preview = self.preview.is_some(),
+			preview = self.defaults.preview.is_some(),
 			"prompt shown"
 		);
 		let shown = self.shown_prompt().clone();

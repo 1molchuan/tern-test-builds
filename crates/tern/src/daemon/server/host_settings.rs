@@ -15,10 +15,10 @@ impl Daemon {
 	/// tells it the host preferences as they are. Changed plugin switches
 	/// reload the plugins here and in every window.
 	pub(super) fn host_settings(&mut self, from: u64, patch: Option<&str>) {
-		let Some(client) = self.clients.get(&from).filter(|c| c.ready) else {
+		let Some(client) = self.clients.get(&from).filter(|c| c.conn.ready) else {
 			return;
 		};
-		let edits = client.kind.is_window();
+		let edits = client.conn.kind.is_window();
 		let mut settings = Settings::load();
 		let error = match patch {
 			None => String::new(),

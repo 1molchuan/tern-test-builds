@@ -1,0 +1,378 @@
+//! Saving the daemon's state and restoring it
+//! ([`state`](crate::daemon::state)).
+
+use super::*;
+
+/// The state file and when the state last went into it.
+pub(super) struct Saves {
+	/// The state file.
+	pub(super) store:     Store,
+	/// Panes changed (output, sizes, exits) since the last save.
+	pub(super) dirty:     bool,
+	/// A structure arrived since the last save.
+	pub(super) relaid:    bool,
+	/// The state file may hold a structure (one was saved, restored or
+	/// handed over): [`Daemon::state`] empties it once none is left.
+	pub(super) stored:    bool,
+	/// When the state was last saved.
+	pub(super) saved_at:  Option<Instant>,
+	/// When a layout or pane autosave was last sent.
+	pub(super) relaid_at: Option<Instant>,
+}
+
+impl Saves {
+	/// Whether changed panes are due a save at `now`: every
+	/// [`state::SAVE_EVERY`].
+	fn panes_due(&self, now: Instant) -> bool {
+		self.dirty
+			&& self
+				.saved_at
+				.is_none_or(|at| now.duration_since(at) >= state::SAVE_EVERY)
+	}
+
+	/// Whether a new structure is due a save at `now`: at once, at most
+	/// every [`state::LAYOUT_GAP`].
+	fn layout_due(&self, now: Instant) -> bool {
+		self.relaid
+			&& self
+				.relaid_at
+				.is_none_or(|at| now.duration_since(at) >= state::LAYOUT_GAP)
+	}
+
+	/// The structures went into the state file at `now`, and the changed
+	/// `panes` too when true: neither is due again until it changes.
+	const fn saved(&mut self, now: Instant, panes: bool) {
+		self.relaid_at = Some(now);
+		self.relaid = false;
+		if panes {
+			self.saved_at = Some(now);
+			self.dirty = false;
+		}
+	}
+
+	/// The state file holds a structure from now on (saved, restored or
+	/// handed over).
+	pub(super) const fn hold(&mut self) {
+		self.stored = true;
+	}
+
+	/// Whether the state file may still hold a structure, which it no
+	/// longer will once the caller saves an empty state.
+	fn release(&mut self) -> bool {
+		std::mem::take(&mut self.stored)
+	}
+}
+
+impl Daemon {
+	/// Saves the state when due: a new structure at once (at most every
+	/// [`state::LAYOUT_GAP`], serializing zero panes), and changed panes every
+	/// [`state::SAVE_EVERY`] (serializing only panes marked `state_dirty`).
+	pub(super) fn autosave(&mut self) {
+		let now = Instant::now();
+		let pane_due = self.saves.panes_due(now);
+		if !pane_due && !self.saves.layout_due(now) {
+			return;
+		}
+		if self.windows.layouts.is_empty() {
+			if self.saves.release() {
+				self.saves.store.save(StateUpdate::Full(State {
+					next_block: self.windows.next_block,
+					layouts:    BTreeMap::new(),
+					theme:      self.defaults.theme,
+					surfaces:   self.defaults.told.then_some(self.defaults.surfaces),
+					panes:      Vec::new(),
+				}));
+				self.saves.saved(now, true);
+			}
+			// Nothing stored yet: clear `relaid` so the loop does not spin at
+			// 50 ms, but keep `dirty` and per-pane `state_dirty` so the first
+			// layout save snapshots panes spawned before it.
+			self.saves.relaid = false;
+			return;
+		}
+		self.saves.hold();
+		let live_ids: Vec<u64> = self
+			.panes
+			.iter()
+			.filter(|(_, p)| p.shadow.is_none())
+			.map(|(&pane, _)| pane)
+			.collect();
+		let dirty_panes: Vec<_> = self
+			.panes
+			.iter_mut()
+			.filter(|(_, p)| p.shadow.is_none() && ((pane_due && p.state_dirty) || !p.persisted))
+			.map(|(&pane, p)| {
+				p.state_dirty = false;
+				p.persisted = true;
+				Self::snapshot_pane(pane, p, state::PANE_HISTORY_CAP)
+			})
+			.collect();
+		self.saves.store.save(StateUpdate::Delta(StateDelta {
+			next_block: self.windows.next_block,
+			layouts: self.windows.layouts.clone(),
+			theme: self.defaults.theme,
+			surfaces: self.defaults.told.then_some(self.defaults.surfaces),
+			live_ids,
+			dirty_panes,
+		}));
+		self.saves.saved(now, pane_due);
+	}
+
+	/// What the state file keeps now, for the caller to save: the
+	/// structure, every pane's program and arguments, directory, sizes,
+	/// screen and newest scrollback (up to [`state::PANE_HISTORY_CAP`]
+	/// bytes), and the omp session file it reported (`None` until a window
+	/// sent a structure: panes without one are nobody's to restore). Once
+	/// the last structure is gone (windows closed for good), an empty state
+	/// replaces the one saved before, which would restore them.
+	pub(super) fn state(&mut self) -> Option<State> {
+		if !self.windows.layouts.is_empty() {
+			self.saves.hold();
+			return Some(self.snapshot(state::PANE_HISTORY_CAP));
+		}
+		self.saves.release().then(|| State {
+			next_block: self.windows.next_block,
+			layouts:    BTreeMap::new(),
+			theme:      self.defaults.theme,
+			surfaces:   self.defaults.told.then_some(self.defaults.surfaces),
+			panes:      Vec::new(),
+		})
+	}
+
+	/// Serializes a single non-shadow pane `p` with at most `history_cap` bytes
+	/// of newest scrollback.
+	pub(super) fn snapshot_pane(pane: u64, p: &Pane, history_cap: usize) -> PaneState {
+		let screen = p.term.screen();
+		// A chat its user did not quit is kept as though it still ran.
+		let cut_off = p.cut_off.as_ref().and_then(|(_, handle)| handle.as_ref());
+		let handle = p.handles.handle.as_ref().or(cut_off);
+		PaneState {
+			pane,
+			program: p.program.clone(),
+			args: p.args.clone(),
+			omp_session_file: match handle {
+				Some(Handle::Omp { file, .. }) => Some(file.clone()),
+				_ => None,
+			},
+			omp_restore: matches!(handle, Some(Handle::Omp { restore: true, .. })),
+			acp_session: match handle {
+				Some(Handle::Acp(session)) => Some(session.clone()),
+				_ => None,
+			},
+			command: p
+				.running
+				.as_ref()
+				.map(|(line, _)| line)
+				.or(p.cut_off.as_ref().map(|(line, _)| line))
+				.cloned(),
+			cut_off: p.cut_off.is_some(),
+			cwd: p.dir().to_string_lossy().into_owned(),
+			width: p.pixels.0,
+			height: p.pixels.1,
+			identity: p.identity.clone(),
+			cols: screen.cols(),
+			rows: screen.rows(),
+			exited: p.exited,
+			keep_open: p.keep_open,
+			prompt: p.prompt,
+			screen: Bytes::from(screen.save()),
+			history: Bytes::from(screen.save_history_within(history_cap)),
+			plugin: p.plugin.clone(),
+			limits: p.limits,
+		}
+	}
+
+	/// Everything [`Daemon::state`] keeps, each scrollback's newest
+	/// `history_cap` bytes (`usize::MAX`: whole), structure or not.
+	pub(super) fn snapshot(&self, history_cap: usize) -> State {
+		let _span = tracing::debug_span!("daemon_snapshot", count = self.panes.len()).entered();
+		// Mirrors of tmux panes are made again from tmux's output.
+		let panes = self
+			.panes
+			.iter()
+			.filter(|(_, p)| p.shadow.is_none())
+			.map(|(&pane, p)| Self::snapshot_pane(pane, p, history_cap))
+			.collect();
+		State {
+			next_block: self.windows.next_block,
+			layouts: self.windows.layouts.clone(),
+			theme: self.defaults.theme,
+			surfaces: self.defaults.told.then_some(self.defaults.surfaces),
+			panes,
+		}
+	}
+
+	/// Takes over what the daemon before it saved (it crashed, was stopped
+	/// or idled out): its structure for the next
+	/// window, and each pane afresh in its last directory at its last size,
+	/// under its saved screen and scrollback (its surfaces closed, read-only
+	/// there): an agent pane whose chat session is known resuming it
+	/// ([`state::relaunch`]) or else, when restartable, running its command
+	/// again ([`state::rerun`]), any other its program as a login shell
+	/// (with its native prompt style), which resumes the chat it was
+	/// running once its prompt shows ([`state::typed_reopen`]), else runs
+	/// the restartable program it was running ([`state::typed_rerun`]);
+	/// an omp that understands
+	/// `--restore` restores it instead ([`Handle::reopen`]), going on with
+	/// what the end cut off. A plugin block starts
+	/// again from the state it saved last, on a blank screen. The structure
+	/// marks the login shells restored so windows drop the agent commands
+	/// they named ([`mark_restored`]).
+	pub(super) fn restore(&mut self, saved: State) {
+		let _span = tracing::debug_span!("daemon_restore", count = saved.panes.len()).entered();
+		tracing::info!(count = saved.panes.len(), "restoring daemon panes");
+		self.saves.hold();
+		self.windows.skip_to(saved.next_block);
+		self.defaults.theme = saved.theme;
+		// The restored shells get what the last window said.
+		if let Some(surfaces) = saved.surfaces {
+			self.defaults.surfaces = surfaces;
+			self.defaults.told = true;
+		}
+		let (mut restored, mut lost) = (Vec::new(), Vec::new());
+		let mut seeded = Vec::with_capacity(saved.panes.len());
+		// Each pane goes back to the window key whose structure names it.
+		let owners: HashMap<u64, &str> = saved
+			.layouts
+			.iter()
+			.flat_map(|(window, layout)| pane_ids(layout).into_iter().map(|id| (id, window.as_str())))
+			.collect();
+		for pane in saved.panes {
+			let id = pane.pane;
+			let kept = pane.clone();
+			let window = owners.get(&id).copied().unwrap_or_default().to_owned();
+			// A safe start (#113): a pane whose restore panics is left out,
+			// the others restore. AssertUnwindSafe: a panic leaves at most
+			// this pane half started, which goes below.
+			let restore = std::panic::AssertUnwindSafe(|| self.restore_pane(pane, window));
+			match crate::unwind::isolate("daemon restore", id, restore) {
+				Some(true) => {
+					restored.push(id);
+					seeded.push(kept);
+				},
+				Some(false) => seeded.push(kept),
+				None => {
+					self.drop_pane(id);
+					self.sync_panes();
+					lost.push(id);
+				},
+			}
+		}
+		self.saves.store.seed(seeded);
+		// A pane left out leaves the structure too: no window keeps a leaf
+		// naming it.
+		self.windows.layouts = saved
+			.layouts
+			.iter()
+			.map(|(window, layout)| {
+				(window.clone(), without_panes(&mark_restored(layout, &restored), &lost))
+			})
+			.collect();
+		self.windows.revise_all();
+		self.tell_notes();
+	}
+
+	/// Starts saved pane `pane` again in window key `window`
+	/// ([`Self::restore`]); true when it runs a login shell in place of its
+	/// program (the structure marks it restored).
+	pub(super) fn restore_pane(&mut self, pane: PaneState, window: String) -> bool {
+		if pane.plugin.is_some() {
+			self.restore_block(pane, window);
+			return false;
+		}
+		let seed = state::seed(
+			&pane,
+			profile::config(self.defaults.theme, self.defaults.scrollback, self.mirror_lenses()),
+		);
+		let restore = pane.omp_restore;
+		let handle = pane.acp_session.map(Handle::Acp).or_else(|| {
+			pane
+				.omp_session_file
+				.map(|file| Handle::Omp { file, restore })
+		});
+		let handle = handle.as_ref();
+		let reopen = handle.map_or(Reopen::Resume, Handle::reopen);
+		let filter = |opening: Opening<'_>| {
+			let line = pane.command.as_deref();
+			self.filter_reopen(pane.pane, &pane.cwd, &pane.program, line, opening)
+		};
+		let relaunch =
+			state::relaunch(&pane.program, &pane.args, handle, reopen, filter).or_else(|| {
+				pane
+					.exited
+					.is_none()
+					.then(|| state::rerun(&pane.program, &pane.args))
+					.flatten()
+			});
+		let relaunched = relaunch.is_some();
+		let args = relaunch.unwrap_or_else(|| profile::login_args(&pane.program));
+		let typed = (pane.cut_off || seed.as_ref().is_some_and(|s| s.running))
+			.then(|| {
+				state::typed_reopen(&pane.program, &pane.args, handle, reopen, filter)
+					.or_else(|| state::typed_rerun(&pane.args, pane.command.as_deref()))
+			})
+			.flatten();
+		let spawn = Spawn {
+			pane: pane.pane,
+			cwd: pane.cwd,
+			program: pane.program,
+			args,
+			cols: pane.cols,
+			rows: pane.rows,
+			theme: None,
+			keep_open: pane.keep_open,
+			// The native prompt is the window's to give (a viewer
+			// preference): a restored shell starts again with the one it had.
+			prompt: pane.prompt,
+			plugin: None,
+			limits: pane.limits,
+		};
+		if let Err(error) = self.start(&spawn, pane.identity, window) {
+			tracing::warn!(id = spawn.pane, error = %error, "cannot restore daemon pane");
+			return false;
+		}
+		if let Some(p) = self.panes.get_mut(&pane.pane) {
+			p.resize(pane.cols, pane.rows, pane.width, pane.height);
+			p.typed = typed.map(Typed::new);
+			if let Some(seed) = seed {
+				let screen = p.term.screen_mut();
+				screen.seed_surfaces(seed.surfaces.0, &seed.surfaces.1);
+				if let Err(error) = screen.restore_history(&seed.history) {
+					tracing::warn!(id = pane.pane, error = %error, "cannot restore pane history");
+				}
+				// The caption windows seed the pane's title from.
+				let title: String = seed.title.chars().filter(|c| !c.is_control()).collect();
+				if !title.is_empty() {
+					screen.feed(format!("\x1b]2;{title}\x07").as_bytes());
+				}
+			}
+		}
+		!relaunched
+	}
+
+	/// Starts saved plugin block pane `pane` again in window key `window`:
+	/// its block with the state it saved last, at its last size, on a blank
+	/// screen.
+	pub(super) fn restore_block(&mut self, pane: PaneState, window: String) {
+		let spawn = Spawn {
+			pane:      pane.pane,
+			cwd:       pane.cwd,
+			program:   String::new(),
+			args:      Vec::new(),
+			cols:      pane.cols,
+			rows:      pane.rows,
+			theme:     None,
+			keep_open: pane.keep_open,
+			prompt:    None,
+			plugin:    pane.plugin,
+			limits:    None,
+		};
+		if let Err(error) = self.start(&spawn, pane.identity, window) {
+			tracing::warn!(id = spawn.pane, error = %error, "cannot restore plugin block");
+			return;
+		}
+		if let Some(p) = self.panes.get_mut(&spawn.pane) {
+			p.resize(pane.cols, pane.rows, pane.width, pane.height);
+		}
+	}
+}

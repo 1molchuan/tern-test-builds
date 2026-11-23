@@ -454,7 +454,7 @@ impl Daemon {
 					let screen = p.term.screen();
 					if (screen.cols(), screen.rows()) != (cols, rows) {
 						p.term.resize(cols, rows);
-						self.dirty = true;
+						self.saves.dirty = true;
 					}
 				},
 				None => {
@@ -565,8 +565,7 @@ impl Daemon {
 	/// The next mirror's pane id, from a block of the daemon's own.
 	fn tmux_id(&mut self) -> u64 {
 		if self.watch.ids.is_empty() {
-			let start = self.next_block;
-			self.next_block += ID_BLOCK;
+			let start = self.windows.block();
 			self.watch.ids = start..start + ID_BLOCK;
 		}
 		self.watch.ids.next().unwrap_or_default()
@@ -578,7 +577,11 @@ impl Daemon {
 	/// and the views naming it.
 	fn tmux_shadow(&mut self, id: u64, tmux: u32, start: &[u8]) {
 		let pane = self.tmux_id();
-		let config = profile::daemon_config(self.theme, self.scrollback, self.mirror_lenses());
+		let config = profile::daemon_config(
+			self.defaults.theme,
+			self.defaults.scrollback,
+			self.mirror_lenses(),
+		);
 		let env = self.screen_env();
 		let Some(helper) = self.watch.helpers.get_mut(&id) else {
 			return;
@@ -645,7 +648,7 @@ impl Daemon {
 		};
 		tracing::debug!(id = pane, helper, "tmux pane mirror ended");
 		self.tell_pane_at(pane, &Reply::Exited { pane, status }, takes_tmux);
-		self.panes.remove(&pane);
+		self.drop_pane(pane);
 		if let Some(h) = self.watch.helpers.get_mut(&helper) {
 			h.shadows.retain(|_, &mut p| p != pane);
 		}

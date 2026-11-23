@@ -359,9 +359,9 @@ impl Shared {
 		let shared = Arc::downgrade(self);
 		let generation = self.meta.pull_gen.load(Ordering::Relaxed);
 		let pending = AtomicU64::new(0);
-		Inbox::with_on_consumed(move |bytes, drained| {
+		Inbox::with_on_consumed(move |bytes, flush| {
 			let total = pending.fetch_add(bytes, Ordering::Relaxed) + bytes;
-			if (drained || total >= CREDIT_RETURN_STEP)
+			if (flush || total >= CREDIT_RETURN_STEP)
 				&& total != 0
 				&& let Some(shared) = shared.upgrade()
 			{
@@ -600,7 +600,7 @@ impl Shared {
 			_ => Source::All,
 		};
 		match reply {
-			Reply::Output { pane, bytes, seq } => {
+			Reply::Output { pane, bytes, seq, credit } => {
 				let inbox = {
 					let mut panes = self.panes.lock();
 					// A daemon before the pull level counts nothing.
@@ -610,15 +610,23 @@ impl Shared {
 					panes.inbox(pane)
 				};
 				if let Some(inbox) = inbox {
-					inbox.push_bytes(bytes);
+					inbox.push_output(bytes, credit);
 					// Its terminal's job wakes the window once it parsed it.
 					if inbox.parses_in_background() {
 						return;
 					}
+				} else if credit != 0 {
+					// The pane closed while its final frames were in flight.
+					self.schedule(|_, out| out.push(Request::PaneCredit { pane, bytes: credit }));
 				}
 			},
 			Reply::PaneReceipt { pane, bytes } => match self.inbox(pane) {
-				Some(inbox) => inbox.push_credit(bytes),
+				Some(inbox) => {
+					inbox.push_credit(bytes);
+					if inbox.parses_in_background() {
+						return;
+					}
+				},
 				// The pane closed before its receipt arrived.
 				None => self.schedule(|_, out| out.push(Request::PaneCredit { pane, bytes })),
 			},

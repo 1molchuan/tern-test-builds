@@ -22,7 +22,7 @@ impl Daemon {
 		if !self
 			.clients
 			.get(&from)
-			.is_some_and(|c| c.ready && c.kind.is_window())
+			.is_some_and(|c| c.conn.ready && c.conn.kind.is_window())
 		{
 			return;
 		}

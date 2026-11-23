@@ -16,7 +16,7 @@ use super::wire::MAX_CHECKPOINT;
 
 /// Ordinary output, separate from the allowance for large snapshots and
 /// images so their following sync/control replies still have room.
-const BACKLOG: usize = 16 << 20;
+pub(super) const BACKLOG: usize = 16 << 20;
 /// A single large frame uses the bulk allowance instead of crowding out
 /// control.
 const BULK_FRAME: usize = 8 << 20;
@@ -119,19 +119,24 @@ impl Outbox {
 		self.enqueue(bytes)
 	}
 
-	/// Reserves a pane's complete replay or checkpoint before queuing any
-	/// of it, so a retry cannot send part of a stream twice.
-	pub(super) fn try_send_pane_batch(
+	/// Reserves a whole pane delivery (asset group, replay, or checkpoint)
+	/// before queuing any frame, so a retry never duplicates a prefix.
+	pub(super) fn try_send_pane_batch<'a, I>(
 		&self,
-		frames: &[SharedFrame],
+		frames: I,
 		headroom: usize,
-	) -> Result<(), SendError> {
+	) -> Result<(), SendError>
+	where
+		I: IntoIterator<Item = &'a SharedFrame>,
+		I::IntoIter: Clone,
+	{
+		let frames = frames.into_iter();
 		let tx = self.0.tx.lock();
 		let tx = tx.as_ref().ok_or(SendError::Closed)?;
 		let account = &self.0.account;
 		let mut ordinary = 0;
 		let mut large = 0;
-		for frame in frames {
+		for frame in frames.clone() {
 			let size = frame.len().max(MIN_CHARGE);
 			if account.is_bulk(size) {
 				large += size;
@@ -155,7 +160,7 @@ impl Outbox {
 			usage.large += large;
 		}
 		let mut closed = false;
-		for bytes in frames.iter().cloned() {
+		for bytes in frames.cloned() {
 			let size = bytes.len().max(MIN_CHARGE);
 			let charge = Charge { account: Arc::clone(account), size };
 			// If the receiver left, failed sends release each reservation
@@ -169,6 +174,14 @@ impl Outbox {
 	/// viewer's connection.
 	pub(super) fn ordinary_used(&self) -> usize {
 		self.0.account.usage.lock().bytes
+	}
+
+	/// This viewer cannot continue without missing a frame. Retire every
+	/// lane and wake the connection supervisor, just as on a fatal overrun.
+	pub(super) fn disconnect(&self) {
+		let account = &self.0.account;
+		account.usage.lock().full = true;
+		account.wake.notify_waiters();
 	}
 
 	/// The connection's ordinary byte budget limit.
@@ -228,9 +241,17 @@ impl SharedFrame {
 		self.head.len() + self.body.len()
 	}
 
+	/// The downstream relay charges the protobuf payload, *without* the
+	/// daemon socket's length prefix. A locally bulk frame at the boundary
+	/// may therefore still use ordinary space at the relay.
+	pub(super) fn relay_ordinary_bytes(&self) -> u64 {
+		let payload = self.len() - size_of::<u32>();
+		if payload > BULK_FRAME { 0 } else { payload.max(MIN_CHARGE) as u64 }
+	}
+
 	/// The remote service reads whole frames off its daemon socket, so its
 	/// compressor receives the original allocation through the first branch.
-	#[cfg(any(test, not(any(target_os = "ios", target_os = "android"))))]
+	#[cfg(any(test, hosts))]
 	pub(super) fn into_bytes(self) -> Bytes {
 		if self.body.is_empty() {
 			return self.head;

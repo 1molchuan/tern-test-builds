@@ -1,5 +1,5 @@
 //! Parsing a terminal's output into its screen: on the thread that owns the
-//! terminal or, for a remote terminal, on a pool thread beside it.
+//! terminal or, for a remote terminal, on a burst worker beside it.
 //!
 //! A [`Terminal`] keeps its screen in a [`Parsed`] behind a mutex that its
 //! owner leases ([`Lease`]): the owner's first access locks it and keeps the
@@ -15,8 +15,10 @@
 //!
 //! A remote terminal may parse in the background instead
 //! ([`Terminal::parse_in_background`]): output pushed to its [`Inbox`]
-//! starts a [`Job`] on the user pool, which parses between the owner's
-//! turns. While the owner holds the lease the job parks, and the release
+//! wakes a [`Job`] that parses between the owner's turns. Its dedicated
+//! worker sleeps between batches and retires after a quiet interval; a
+//! flooded pane neither queues work ahead of another nor holds a general
+//! pool thread. While the owner holds the lease the job parks, and the release
 //! resumes it; an owner asking for the screen while the job parses sleeps
 //! until the chunk in hand is parsed ([`Job::hand_over`]). Whole turns stand
 //! in place of per-draw locks, so the screen keeps its plain references.
@@ -34,7 +36,7 @@ use bytes::Buf as _;
 use parking_lot::Condvar;
 use parking_lot::{ArcMutexGuard, Mutex, RawMutex};
 #[cfg(not(target_arch = "wasm32"))]
-use stencil_thread::{Qos, Wake};
+use stencil_thread::{Builder, Qos, Wake};
 use web_time::Instant;
 
 use super::{Inbox, Output, SurfaceClock, Tee};
@@ -61,6 +63,16 @@ const JOB_CHUNK: usize = 16 * 1024;
 #[cfg(not(target_arch = "wasm32"))]
 const JOB_SLICE: Duration = Duration::from_millis(4);
 
+/// Let a streaming sender refill an empty inbox before flushing a partial
+/// credit return. A sender waiting on that credit needs no further input
+/// to trigger the flush.
+#[cfg(not(target_arch = "wasm32"))]
+const DRAIN_GRACE: Duration = JOB_SLICE;
+
+/// Keep the same worker through frame-sized gaps, but not for a quiet pane.
+#[cfg(not(target_arch = "wasm32"))]
+const WORKER_IDLE: Duration = Duration::from_millis(250);
+
 /// What parsing changes: the screen, and a remote terminal's output taken
 /// from its inbox and not parsed yet.
 pub(super) struct Parsed {
@@ -76,6 +88,16 @@ pub(super) struct Parsed {
 }
 
 impl Parsed {
+	/// Advance a realtime clock for an opted-in background mirror, even
+	/// when its owner must do the parsing. A virtual sample is untouched.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn advance_surface_clock(&mut self) {
+		if let Some((clock, at)) = self.surface_clock {
+			let elapsed = u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX);
+			self.screen.set_surface_clock(clock.saturating_add(elapsed));
+		}
+	}
+
 	/// Whether output taken from the inbox waits to be parsed.
 	const fn backlogged(&self) -> bool {
 		!self.backlog.is_empty()
@@ -99,16 +121,19 @@ impl Parsed {
 	) -> (bool, u64) {
 		let _span = tracing::trace_span!("pty_parse").entered();
 		let mut changed = false;
-		let mut consumed = 0;
+		let mut consumed = 0u64;
 		while let Some(next) = self.backlog.front_mut() {
 			match next {
-				Output::Bytes(bytes) => {
+				Output::Bytes { bytes, credit } => {
 					let len = chunk.min(bytes.len());
-					feed(&mut self.screen, Feed::Borrowed(&bytes[..len]), tee.as_deref_mut());
-					changed = true;
+					if len != 0 {
+						feed(&mut self.screen, Feed::Borrowed(&bytes[..len]), tee.as_deref_mut());
+						changed = true;
+					}
 					if len < bytes.len() {
 						bytes.advance(len);
 					} else {
+						consumed = consumed.saturating_add(*credit);
 						self.backlog.pop_front();
 					}
 				},
@@ -120,7 +145,6 @@ impl Parsed {
 					Some(Output::Image(image)) => {
 						self.screen.queue_relayed_image(image);
 					},
-					Some(Output::Credit(bytes)) => consumed += bytes,
 					_ => unreachable!("byte chunks are handled above"),
 				},
 			}
@@ -251,12 +275,35 @@ impl Lease {
 	pub(super) fn backlogged(&self) -> bool {
 		#[cfg(not(target_arch = "wasm32"))]
 		if let Some(job) = &self.job {
-			// The inbox too: a job going idle looks there after it says so.
-			return job.phase.load(Ordering::Acquire) != IDLE
-				|| job.fresh.load(Ordering::Acquire)
-				|| job.inbox.pending();
+			let phase = job.phase.load(Ordering::Acquire);
+			// SETTLING keeps frames coming across a brief refill gap. An
+			// owner parsing instead of a worker counts the actual backlog.
+			let parsing = if phase == ON_OWNER {
+				self.get().backlogged()
+			} else {
+				phase != IDLE
+			};
+			return parsing || job.fresh.load(Ordering::Acquire) || job.inbox.pending();
 		}
 		self.get().backlogged()
+	}
+
+	/// Whether the owner's next pump still owes output preceding exit.
+	/// Unlike `backlogged`, this checks the actual queues under the screen
+	/// lease: a worker settling its credit timer isn't unparsed output.
+	pub(super) fn exit_pending(&self, inbox: &Inbox) -> bool {
+		let pending = self.get().backlogged() || inbox.pending();
+		#[cfg(not(target_arch = "wasm32"))]
+		if let Some(job) = &self.job {
+			if pending {
+				// The owner already knows there is work. Even if it consists
+				// only of receipts (no screen change to announce), wake at
+				// burst end so the owner can observe the exit.
+				job.told.store(true, Ordering::Release);
+			}
+			return pending || job.fresh.load(Ordering::Acquire);
+		}
+		pending
 	}
 
 	/// A remote terminal's pump: what the background job parsed since the
@@ -265,15 +312,23 @@ impl Lease {
 	/// changed.
 	pub(super) fn pump(&mut self, inbox: &Inbox, tee: Option<&mut Tee>) -> bool {
 		#[cfg(not(target_arch = "wasm32"))]
-		if self.job.is_some() {
+		if let Some(job) = &self.job {
 			// Locked for the owner's turn first: whatever the job marked
 			// fresh is in the screen by now.
-			self.get_mut();
-			return self
-				.job
-				.as_ref()
-				.is_some_and(|job| job.fresh.swap(false, Ordering::AcqRel));
+			self.get();
+			let fresh = job.fresh.swap(false, Ordering::AcqRel);
+			if job.phase.load(Ordering::Acquire) != ON_OWNER {
+				return fresh;
+			}
+			self.get_mut().advance_surface_clock();
+			return self.pump_here(inbox, tee) || fresh;
 		}
+		self.pump_here(inbox, tee)
+	}
+
+	/// Parse a budgeted turn on the owner, whether requested from the start
+	/// or because the OS could not start a burst worker.
+	fn pump_here(&mut self, inbox: &Inbox, tee: Option<&mut Tee>) -> bool {
 		let state = self.get_mut();
 		state.take(inbox);
 		let deadline = Instant::now() + PARSE_BUDGET;
@@ -287,7 +342,9 @@ impl Lease {
 	/// state parses on. Nothing without a job, whose owner keeps the lock.
 	pub(super) fn release(&mut self) {
 		#[cfg(not(target_arch = "wasm32"))]
-		if let Some(job) = &self.job {
+		if let Some(job) = &self.job
+			&& job.phase.load(Ordering::Acquire) != ON_OWNER
+		{
 			drop(self.held.take());
 			// Pairs with the fence in `Job::park`: either the job sees the
 			// state unlocked or this sees the job parked.
@@ -304,10 +361,15 @@ impl Lease {
 		if self.job.is_some() {
 			return;
 		}
+		// Switching a partially pumped foreground pane can leave output in
+		// the parsed backlog even with an empty inbox.
+		let backlogged = self.held.get().is_some_and(|state| state.backlogged());
 		let job = Arc::new(Job {
 			state: Arc::clone(&self.state),
 			inbox: inbox.clone(),
 			phase: AtomicU8::new(IDLE),
+			worker: Mutex::new(Worker::Absent),
+			ready: Condvar::new(),
 			waits: AtomicBool::new(false),
 			gate: Mutex::new(()),
 			freed: Condvar::new(),
@@ -318,21 +380,58 @@ impl Lease {
 		*inbox.job.lock() = Arc::downgrade(&job);
 		self.job = Some(Arc::clone(&job));
 		self.release();
-		job.kick();
+		if backlogged || inbox.pending() {
+			job.kick();
+		}
+	}
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Lease {
+	fn drop(&mut self) {
+		if let Some(job) = &self.job {
+			// The in-flight slice can finish, but neither it nor an inbox
+			// that outlives this terminal may start another.
+			let mut registered = job.inbox.job.lock();
+			if std::ptr::eq(registered.as_ptr(), Arc::as_ptr(job)) {
+				*registered = std::sync::Weak::new();
+			}
+			drop(registered);
+			*job.worker.lock() = Worker::Closed;
+			job.ready.notify_one();
+		}
 	}
 }
 
 /// A [`Job`] neither queued nor parsing: output pushed starts it.
 #[cfg(not(target_arch = "wasm32"))]
 const IDLE: u8 = 0;
-/// A [`Job`] queued on the pool or parsing.
+/// A [`Job`] with a slice ready to parse.
 #[cfg(not(target_arch = "wasm32"))]
 const RUNNING: u8 = 1;
 /// A [`Job`] waiting for the owner's turn to end ([`Lease::release`]).
 #[cfg(not(target_arch = "wasm32"))]
 const PARKED: u8 = 2;
+/// The inbox just ran dry. More output wakes the same worker; confirmed
+/// silence ends the busy period and flushes any partial credit return.
+#[cfg(not(target_arch = "wasm32"))]
+const SETTLING: u8 = 3;
+/// The OS refused the burst thread. The inbox still owns delivery wakes,
+/// but the owner pumps the queue directly from now on.
+#[cfg(not(target_arch = "wasm32"))]
+const ON_OWNER: u8 = 4;
 
-/// Parses a remote terminal's output on the user pool between its owner's
+/// Whether a burst has a worker. Its mutex serializes starting a thread
+/// with retiring it; the phase says whether that thread has work.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Worker {
+	Absent,
+	Live,
+	Closed,
+}
+
+/// Parses a remote terminal's output beside its owner, between the owner's
 /// turns (see the [module docs](self)). At most one runs per terminal.
 ///
 /// The owner hears of a busy period (output pushed until all of it is
@@ -343,24 +442,28 @@ const PARKED: u8 = 2;
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) struct Job {
 	/// The state the owner leases.
-	state: Arc<Mutex<Parsed>>,
+	state:  Arc<Mutex<Parsed>>,
 	/// Where the output arrives.
-	inbox: Inbox,
-	/// [`IDLE`], [`RUNNING`] or [`PARKED`].
-	phase: AtomicU8,
+	inbox:  Inbox,
+	/// [`IDLE`], [`RUNNING`], [`PARKED`], [`SETTLING`] or [`ON_OWNER`].
+	phase:  AtomicU8,
+	/// A worker belongs to the current burst, not to the pane's lifetime.
+	worker: Mutex<Worker>,
+	/// Work arrived, the owner released the screen, or the pane closed.
+	ready:  Condvar,
 	/// The owner waits for the state: the job lets go after its chunk.
-	waits: AtomicBool,
+	waits:  AtomicBool,
 	/// Held by an owner checking the state before it sleeps on `freed`, and
 	/// by the job telling it the state is free, so the telling is not lost.
-	gate:  Mutex<()>,
+	gate:   Mutex<()>,
 	/// Where an owner waiting for the state sleeps ([`Job::hand_over`]).
-	freed: Condvar,
-	/// The owner was woken in this busy period.
-	told:  AtomicBool,
+	freed:  Condvar,
+	/// The owner knows of this busy period and needs its end wake.
+	told:   AtomicBool,
 	/// It parsed output the owner has not pumped yet ([`Lease::pump`]).
-	fresh: AtomicBool,
+	fresh:  AtomicBool,
 	/// Wakes the owner.
-	wake:  Wake,
+	wake:   Wake,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -368,12 +471,14 @@ impl Job {
 	/// Output arrived: starts the job, unless it runs already (it takes the
 	/// output before it stops) or waits for the owner's turn to end.
 	pub(super) fn kick(self: &Arc<Self>) {
-		if self
+		match self
 			.phase
-			.compare_exchange(IDLE, RUNNING, Ordering::SeqCst, Ordering::SeqCst)
-			.is_ok()
-		{
-			self.spawn();
+			.try_update(Ordering::SeqCst, Ordering::SeqCst, |phase| {
+				matches!(phase, IDLE | SETTLING).then_some(RUNNING)
+			}) {
+			Ok(_) => self.schedule(),
+			Err(ON_OWNER) => self.wake.wake(),
+			_ => {},
 		}
 	}
 
@@ -385,73 +490,131 @@ impl Job {
 			.is_ok()
 		{
 			tracing::trace!("pty job resumed");
-			self.spawn();
+			self.schedule();
 		}
 	}
 
-	/// Queues the job on the user pool.
-	fn spawn(self: &Arc<Self>) {
-		let job = Arc::clone(self);
-		stencil_thread::pool(Qos::User).spawn(move || job.run());
+	/// Wakes the burst's worker, starting one only on a cold pane.
+	fn schedule(self: &Arc<Self>) {
+		let mut worker = self.worker.lock();
+		match *worker {
+			Worker::Absent => {
+				let job = Arc::clone(self);
+				match Builder::new("term-mirror-parser", Qos::User).spawn(move || job.run()) {
+					Ok(_) => *worker = Worker::Live,
+					Err(error) => {
+						*worker = Worker::Closed;
+						drop(worker);
+						tracing::warn!(%error, "cannot start mirror parser; parsing on owner");
+						self.use_owner();
+					},
+				}
+			},
+			Worker::Live => {
+				self.ready.notify_one();
+			},
+			Worker::Closed => {},
+		}
 	}
 
-	/// Parses until the inbox is empty or the owner holds the state.
+	/// Transfer parsing to the owner, but keep delivering inbox wakes. The
+	/// initial wake covers work queued before this transfer.
+	fn use_owner(&self) {
+		self.phase.store(ON_OWNER, Ordering::Release);
+		self.wake.wake();
+	}
+
+	/// Runs ready slices, sleeps during a lull, and gives the thread back
+	/// after sustained silence. A kick/resume publishes RUNNING before
+	/// taking `worker`: either this sees work or it is woken/started again.
 	fn run(&self) {
+		let mut worker = self.worker.lock();
 		loop {
-			// An owner waiting for the state gets it before this job again.
-			let state = if self.waits.load(Ordering::Acquire) {
-				None
+			let phase = self.phase.load(Ordering::Acquire);
+			if *worker == Worker::Closed {
+				drop(worker);
+				if matches!(phase, RUNNING | SETTLING) {
+					self.inbox.note_consumed(0, true);
+				}
+				return;
+			}
+			if phase == RUNNING {
+				drop(worker);
+				self.slice();
+				worker = self.worker.lock();
+				continue;
+			}
+
+			// A brief refill gap still belongs to the burst. Once it's over
+			// (or we've handed the screen to the owner), retain just the warm
+			// thread for a while, with no outstanding credit or screen lock.
+			let delay = if phase == SETTLING {
+				DRAIN_GRACE
 			} else {
-				self.state.try_lock()
+				WORKER_IDLE
 			};
-			let Some(mut state) = state else {
-				if self.park() {
+			let quiet = self.ready.wait_while_for(
+				&mut worker,
+				|w| *w == Worker::Live && self.phase.load(Ordering::Acquire) == phase,
+				delay,
+			);
+			if !quiet.timed_out() || *worker == Worker::Closed {
+				continue;
+			}
+			if phase != SETTLING {
+				if self.phase.load(Ordering::Acquire) == phase {
+					*worker = Worker::Absent;
 					return;
 				}
-				continue;
-			};
-			state.take(&self.inbox);
-			if let Some((clock, at)) = state.surface_clock {
-				let elapsed = u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX);
-				state
-					.screen
-					.set_surface_clock(clock.saturating_add(elapsed));
-			}
-			let deadline = Instant::now() + JOB_SLICE;
-			let stop = || self.waits.load(Ordering::Relaxed) || Instant::now() >= deadline;
-			let (parsed, consumed) = state.parse(JOB_CHUNK, stop, None);
-			if parsed {
-				// Set under the lock, so the owner's pump finds the output in
-				// the screen.
-				self.fresh.store(true, Ordering::Release);
-			}
-			let more = state.backlogged();
-			drop(state);
-			// A waiting owner takes the state before this job can again: the
-			// job parks at the top of the loop.
-			self.let_go();
-			let drained = !more && !self.inbox.pending();
-			self.inbox.note_consumed(consumed, drained);
-			if parsed {
-				self.tell();
-			}
-			if more {
-				continue;
-			}
-			self.phase.store(IDLE, Ordering::SeqCst);
-			// Output pushed after the take found the job running: it goes
-			// on, unless that push's kick started it again already.
-			if !self.inbox.pending()
-				|| self
-					.phase
-					.compare_exchange(IDLE, RUNNING, Ordering::SeqCst, Ordering::SeqCst)
-					.is_err()
+			} else if self
+				.phase
+				.compare_exchange(SETTLING, IDLE, Ordering::SeqCst, Ordering::SeqCst)
+				.is_ok()
 			{
-				// The busy period is over: the owner draws where it ended.
+				drop(worker);
 				if self.told.swap(false, Ordering::AcqRel) {
 					self.wake.wake();
 				}
-				return;
+				self.inbox.note_consumed(0, true);
+				worker = self.worker.lock();
+			}
+		}
+	}
+
+	/// Parses one bounded slice, yielding to an owner after the chunk in
+	/// hand and checking for terminal teardown between slices.
+	fn slice(&self) {
+		let state = if self.waits.load(Ordering::Acquire) {
+			None
+		} else {
+			self.state.try_lock()
+		};
+		let Some(mut state) = state else {
+			self.park();
+			return;
+		};
+		state.take(&self.inbox);
+		state.advance_surface_clock();
+		let deadline = Instant::now() + JOB_SLICE;
+		let stop = || self.waits.load(Ordering::Relaxed) || Instant::now() >= deadline;
+		let (parsed, consumed) = state.parse(JOB_CHUNK, stop, None);
+		if parsed {
+			// Set under the lock, so the owner's pump finds it in the screen.
+			self.fresh.store(true, Ordering::Release);
+		}
+		let more = state.backlogged();
+		drop(state);
+		self.let_go();
+		self.inbox.note_consumed(consumed, false);
+		if parsed {
+			self.tell();
+		}
+		if !more {
+			// Publish the refill wait under the enqueue lock. Either the next
+			// batch is here and we run on, or its kick finds us SETTLING.
+			let queue = self.inbox.queue.lock();
+			if queue.is_empty() {
+				self.phase.store(SETTLING, Ordering::SeqCst);
 			}
 		}
 	}
@@ -493,23 +656,22 @@ impl Job {
 	}
 
 	/// The owner holds the state or waits for it: leaves the job to the end
-	/// of its turn ([`Lease::release`]), waking it; false when the owner let
-	/// go meanwhile and the job runs on.
-	fn park(&self) -> bool {
+	/// of its turn ([`Lease::release`]), waking it. If the owner already
+	/// released, another slice can run immediately.
+	fn park(&self) {
 		self.phase.store(PARKED, Ordering::SeqCst);
 		// Pairs with the fence in `Lease::release`.
 		fence(Ordering::SeqCst);
 		if self.state.is_locked() || self.waits.load(Ordering::Acquire) {
 			tracing::trace!("pty job parked");
 			self.tell();
-			return true;
+			self.inbox.note_consumed(0, true);
+		} else {
+			// Restore RUNNING unless the release already did so.
+			let _ = self
+				.phase
+				.compare_exchange(PARKED, RUNNING, Ordering::SeqCst, Ordering::SeqCst);
 		}
-		// Released before the job parked; unless the release saw it parked
-		// and started it again, it runs on here.
-		self
-			.phase
-			.compare_exchange(PARKED, RUNNING, Ordering::SeqCst, Ordering::SeqCst)
-			.is_err()
 	}
 
 	/// Wakes the owner, unless it heard of this busy period already.
@@ -548,6 +710,103 @@ mod tests {
 			let _ = write!(text, "line {n}\r\n");
 		}
 		text
+	}
+
+	/// A parser that catches up returns even sub-threshold credit without
+	/// another push. Delivering the next batch inside that idle callback
+	/// exercises its wake without depending on racing the worker timeout.
+	#[test]
+	fn parser_reuses_its_worker_and_flushes_partial_credit_on_silence() {
+		let (report, reports) = flume::unbounded();
+		let (resume, paused) = flume::bounded::<()>(0);
+		let inbox = Inbox::with_on_consumed(move |bytes, flush| {
+			let _ = report.send((std::thread::current().id(), bytes, flush));
+			if flush {
+				let _ = paused.recv();
+			}
+		});
+		let mut term = Terminal::remote(Screen::new(8, 1), Silent, &inbox);
+		term.parse_in_background(Wake::Noop);
+		let next = || {
+			reports
+				.recv_timeout(Duration::from_secs(30))
+				.expect("parser callback")
+		};
+
+		inbox.push_output(Bytes::from_static(b"a"), 1);
+		let (worker, bytes, flush) = next();
+		assert_eq!((bytes, flush), (1, false));
+		assert_eq!(next(), (worker, 0, true));
+
+		// The worker is still in the flush callback, but the parser is
+		// already idle. This kick must neither spawn again nor be lost.
+		inbox.push_output(Bytes::from_static(b"b"), 2);
+		resume.send(()).expect("release the callback");
+		assert_eq!(next(), (worker, 2, false));
+		assert_eq!(next(), (worker, 0, true));
+		assert!(term.pump());
+		assert!(term.screen().runs(0)[0].text.starts_with("ab"));
+
+		drop(term);
+		assert!(!inbox.parses_in_background(), "a live worker must not keep its pane attached");
+		drop(resume);
+	}
+
+	/// When thread creation fails, the producer can keep relying on the
+	/// registered delivery wake. The owner's pump drains real queued bytes
+	/// and credit before reporting exit, without needing a worker.
+	#[test]
+	fn parser_handoff_to_owner_keeps_delivery_wakes_and_exit_order() {
+		let (credit_tx, credits) = flume::unbounded();
+		let inbox = Inbox::with_on_consumed(move |bytes, flush| {
+			let _ = credit_tx.send((bytes, flush));
+		});
+		let (wake_tx, wakes) = flume::unbounded();
+		let mut term = Terminal::remote(Screen::new(8, 1), Silent, &inbox);
+		term.parse_in_background(Wake::Channel(wake_tx));
+		term.state.job.as_ref().expect("registered").use_owner();
+		assert!(wakes.try_recv().is_ok(), "start pumping on handoff");
+
+		for bytes in [b"a", b"b"] {
+			inbox.push_output(Bytes::from_static(bytes), 17);
+			assert!(inbox.parses_in_background(), "the inbox still owns delivery wakes");
+			assert!(wakes.try_recv().is_ok(), "push woke the owner");
+			assert!(term.backlogged());
+			if bytes == b"b" {
+				term.status = Some(3);
+				assert_eq!(term.exit_status(), None);
+			}
+			assert!(term.pump());
+			assert_eq!(credits.try_recv(), Ok((17, true)));
+			assert!(!term.backlogged());
+			term.release();
+		}
+		assert!(term.screen().runs(0)[0].text.starts_with("ab"));
+		assert_eq!(term.exit_status(), Some(3));
+	}
+
+	/// An exit that arrives after the last receipt is parsed need not wait
+	/// for a later wake from credit settlement: there may be no screen
+	/// change (and hence no initial wake) in that entire burst.
+	#[test]
+	fn receipt_only_worker_does_not_hold_exit_for_its_settlement_timer() {
+		let (parsed, receipt) = flume::bounded(1);
+		let (resume, paused) = flume::bounded::<()>(0);
+		let inbox = Inbox::with_on_consumed(move |bytes, _| {
+			if bytes != 0 {
+				let _ = parsed.send(bytes);
+				let _ = paused.recv();
+			}
+		});
+		let mut term = Terminal::remote(Screen::new(8, 1), Silent, &inbox);
+		term.parse_in_background(Wake::Noop);
+		inbox.push_credit(17);
+		assert_eq!(receipt.recv_timeout(Duration::from_secs(30)), Ok(17));
+		// All output is parsed, but the worker is still in the callback
+		// before either SETTLING or IDLE is published.
+		term.status = Some(3);
+		assert_eq!(term.exit_status(), Some(3));
+		drop(resume);
 	}
 
 	/// A flood parsed in the background while its owner keeps taking the
@@ -614,14 +873,14 @@ mod tests {
 	#[test]
 	fn mirror_only_returns_credit_after_parsing_its_preceding_bytes() {
 		let inbox = Inbox::new();
-		inbox.push_bytes(Bytes::from_static(b"ab"));
-		inbox.push_credit(512);
+		inbox.push_output(Bytes::from_static(b"a"), 200);
+		inbox.push_bytes(Bytes::from_static(b"b"));
+		inbox.push_credit(312);
 		let mut lease = Lease::new(Screen::new(10, 2));
 		let state = lease.get_mut();
 		state.take(&inbox);
 		assert_eq!(state.parse(1, || true, None), (true, 0));
-		assert_eq!(state.parse(1, || true, None), (true, 0));
-		assert_eq!(state.parse(1, || true, None), (false, 512));
+		assert_eq!(state.parse(1, || true, None), (true, 512));
 		assert!(state.screen.runs(0)[0].text.starts_with("ab"));
 	}
 

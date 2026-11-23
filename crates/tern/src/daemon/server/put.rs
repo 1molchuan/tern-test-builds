@@ -48,9 +48,9 @@ impl Daemon {
 		let Some(client) = self.clients.get(&from) else {
 			return;
 		};
-		let tx = client.tx.clone();
+		let tx = client.conn.tx.clone();
 		let job = PutJob { tx, id, target: expand_home(path), chunk };
-		if self.puts.is_none() {
+		if self.hubs.puts.is_none() {
 			let (jobs, rx) = flume::unbounded::<PutJob>();
 			match stencil_thread::Builder::new("tern-daemon-put", stencil_thread::Qos::User).spawn(
 				move || {
@@ -59,7 +59,7 @@ impl Daemon {
 					}
 				},
 			) {
-				Ok(_) => self.puts = Some(jobs),
+				Ok(_) => self.hubs.puts = Some(jobs),
 				Err(error) => {
 					tracing::error!(id, error = %error, "cannot start daemon put thread");
 					answer(&job.tx, Reply::Error { id, error: error.to_string() });
@@ -67,13 +67,13 @@ impl Daemon {
 				},
 			}
 		}
-		if let Some(puts) = &self.puts
+		if let Some(puts) = &self.hubs.puts
 			&& puts.send(job).is_err()
 		{
 			// The thread is gone; the next put starts another.
-			self.puts = None;
+			self.hubs.puts = None;
 			let error = String::from("the daemon's put thread stopped");
-			answer(&self.clients[&from].tx, Reply::Error { id, error });
+			answer(&self.clients[&from].conn.tx, Reply::Error { id, error });
 		}
 	}
 }

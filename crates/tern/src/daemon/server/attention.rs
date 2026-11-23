@@ -9,7 +9,7 @@
 //! after each change, found by comparing with the last one sent: no more
 //! than one per [`SUMMARY_EVERY`], the changes in between told by the next.
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 use std::time::SystemTime;
 use std::{
 	path::Path,
@@ -52,84 +52,84 @@ pub(super) struct Attention {
 	/// The states it entered since the push policy last looked, oldest
 	/// first, each with what it said of it ([`Attention::take_entered`]):
 	/// every change exactly once, however many one stretch of output made.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	entered:  Vec<(AttentionState, String)>,
 	/// Which of its questions `approval` is: it counts every change of
 	/// its state and of the approval it waits on, so an answer meant for
 	/// an earlier question is told from one for this
 	/// ([`Attention::question`]).
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	question: u64,
 	/// When it entered `state` by the wall clock, which a phone's live
 	/// surface counts from: the same at every look, and right after the
 	/// machine slept.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	began:    SystemTime,
 }
 
 /// The most state changes of a pane kept for the push policy's next look
 /// (the loop looks every turn); the oldest of more are dropped.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 const MAX_ENTERED: usize = 8;
 
 impl Attention {
 	/// A pane whose program said nothing yet.
 	pub(super) fn new() -> Self {
 		Self {
-			state: AttentionState::Idle,
-			message: String::new(),
-			since: Instant::now(),
-			approval: None,
-			noticed: false,
-			#[cfg(not(any(target_os = "ios", target_os = "android")))]
-			entered: Vec::new(),
-			#[cfg(not(any(target_os = "ios", target_os = "android")))]
-			question: 0,
-			#[cfg(not(any(target_os = "ios", target_os = "android")))]
-			began: SystemTime::now(),
+			state:                  AttentionState::Idle,
+			message:                String::new(),
+			since:                  Instant::now(),
+			approval:               None,
+			noticed:                false,
+			#[cfg(hosts)]
+			entered:                Vec::new(),
+			#[cfg(hosts)]
+			question:               0,
+			#[cfg(hosts)]
+			began:                  SystemTime::now(),
 		}
 	}
 
 	/// When it entered its state, by the wall clock.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	pub(super) const fn began(&self) -> SystemTime {
 		self.began
 	}
 
 	/// The structured approval it waits on.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	pub(super) const fn approval(&self) -> Option<&Approval> {
 		self.approval.as_ref()
 	}
 
 	/// Which of its questions the approval it waits on is: never the same
 	/// number for two of them, so a phone's answer names the one it saw.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	pub(super) const fn question(&self) -> u64 {
 		self.question
 	}
 
 	/// What it is doing.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	pub(super) const fn state(&self) -> AttentionState {
 		self.state
 	}
 
 	/// What it said of that.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	pub(super) fn message(&self) -> &str {
 		&self.message
 	}
 
 	/// Whether its state changed since [`Attention::take_entered`].
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	pub(super) const fn turned(&self) -> bool {
 		!self.entered.is_empty()
 	}
 
 	/// The states it entered since the last call, oldest first, each with
 	/// what it said of it.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	pub(super) fn take_entered(&mut self) -> Vec<(AttentionState, String)> {
 		std::mem::take(&mut self.entered)
 	}
@@ -142,7 +142,7 @@ impl Attention {
 		taken.reported(Update { record: screen.status().current().cloned(), entered: true });
 		taken.settle(screen);
 		// How it stood before the takeover is no news to a phone.
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		taken.entered.clear();
 		taken
 	}
@@ -191,7 +191,7 @@ impl Attention {
 		let approval = (self.state == AttentionState::Waiting)
 			.then(|| attention::approval(screen))
 			.flatten();
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		if approval != self.approval {
 			self.question += 1;
 		}
@@ -213,7 +213,7 @@ impl Attention {
 	fn transition(&mut self, state: AttentionState, message: &str) {
 		self.state = state;
 		self.since = Instant::now();
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		{
 			if self.entered.len() == MAX_ENTERED {
 				self.entered.remove(0);
@@ -222,7 +222,7 @@ impl Attention {
 			self.question += 1;
 			self.began = SystemTime::now();
 		}
-		#[cfg(any(target_os = "ios", target_os = "android"))]
+		#[cfg(not(hosts))]
 		let _ = message;
 	}
 }
@@ -276,7 +276,7 @@ impl Daemon {
 	/// stops ([`Request::Attention`]): one that starts hears how they stand
 	/// at once.
 	pub(super) fn follow_attention(&mut self, from: u64, on: bool, now: Instant) {
-		let Some(client) = self.clients.get_mut(&from).filter(|c| c.ready) else {
+		let Some(client) = self.clients.get_mut(&from).filter(|c| c.conn.ready) else {
 			return;
 		};
 		client.attention = on;
@@ -326,7 +326,7 @@ impl Daemon {
 			return;
 		};
 		for client in self.clients.values().filter(|c| c.attention) {
-			let _ = client.tx.send(frame.clone());
+			let _ = client.conn.tx.send(frame.clone());
 		}
 	}
 
@@ -363,13 +363,13 @@ impl Daemon {
 			self
 				.clients
 				.iter()
-				.filter(|(_, c)| c.ready && c.kind.is_window() && !c.closed)
+				.filter(|(_, c)| c.conn.ready && c.conn.kind.is_window() && !c.key.closed)
 		};
 		let panes: Vec<PaneSummary> = self
 			.panes
 			.iter()
 			.filter(|(_, p)| p.shadow.is_none())
-			.map(|(&pane, p)| p.summary(pane, windows().any(|(_, c)| c.shown.contains(&pane))))
+			.map(|(&pane, p)| p.summary(pane, windows().any(|(_, c)| c.view.shown.contains(&pane))))
 			.collect();
 		let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
 		let in_state =
@@ -379,16 +379,16 @@ impl Daemon {
 			.values()
 			.filter(|p| p.shadow.is_none() && p.exited.is_none())
 			.count();
-		let mut attached: Vec<String> = windows().map(|(_, c)| c.window.clone()).collect();
+		let mut attached: Vec<String> = windows().map(|(_, c)| c.key.window.clone()).collect();
 		attached.sort_unstable();
 		attached.dedup();
 		let mut clients: Vec<ClientSummary> = windows()
 			.map(|(&conn, c)| ClientSummary {
 				conn,
-				kind: c.kind,
-				window: c.window.clone(),
-				focused: self.focused == Some(conn),
-				label: (c.kind == ClientKind::Remote).then(|| c.identity.to_string()),
+				kind: c.conn.kind,
+				window: c.key.window.clone(),
+				focused: self.windows.focused == Some(conn),
+				label: (c.conn.kind == ClientKind::Remote).then(|| c.conn.identity.to_string()),
 			})
 			.collect();
 		clients.sort_unstable_by_key(|c| c.conn);
@@ -399,6 +399,7 @@ impl Daemon {
 			panes,
 			attached,
 			kept: self
+				.windows
 				.layouts
 				.keys()
 				.filter(|key| *key != QUICK_WINDOW && !self.shows(key))

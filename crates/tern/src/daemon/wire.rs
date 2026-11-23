@@ -163,13 +163,17 @@ use crate::{
 /// lossless live mirror checkpoints (unfinished parser state and kitty
 /// graphics in [`Reply::Snapshot`]): a pane that outruns a viewer pauses and
 /// catches up in place instead of disconnecting the connection.
+/// 64: a live [`Reply::Output`] carries its own parsed-byte credit.
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 63;
+pub const VERSION: u32 = 64;
+
+/// First window level that consumes a receipt on its live output frame.
+pub const OUTPUT_CREDIT_LEVEL: u32 = 64;
 
 /// The first level whose windows return parsed-byte credit per pane
 /// ([`Request::PaneCredit`]) and whose daemons bound in-flight pane output
@@ -1914,13 +1918,16 @@ pub enum Reply {
 	/// [`Reply::Image`] first ended, in place of the upload.
 	Output {
 		/// The pane.
-		pane:  u64,
+		pane:   u64,
 		/// The output.
-		bytes: Bytes,
+		bytes:  Bytes,
 		/// The pane's output count after this output: one more than its
 		/// previous output's, which [`Request::Sync`] resumes from (0 from a
 		/// daemon before [`PULL_LEVEL`]).
-		seq:   u64,
+		seq:    u64,
+		/// Parsed-byte credit to return after this output and the assets
+		/// preceding it. Zero on replay and before [`OUTPUT_CREDIT_LEVEL`].
+		credit: u64,
 	},
 	/// A surface image pane `pane`'s screen took in, ahead of the
 	/// [`Reply::Output`] it was left out of (level 23), or one a
@@ -4096,10 +4103,11 @@ impl From<&Reply> for pb::Reply {
 					generation: *generation,
 				})
 			},
-			Reply::Output { pane, bytes, seq } => Kind::Output(reply::Output {
+			Reply::Output { pane, bytes, seq, credit } => Kind::Output(reply::Output {
 				pane: *pane,
 				bytes: bytes.clone(),
 				seq: *seq,
+				credit: *credit,
 				..Default::default()
 			}),
 			Reply::Blob { pane, id, mime, bytes } => Kind::Blob(reply::Blob {
@@ -4312,7 +4320,9 @@ impl TryFrom<pb::Reply> for Reply {
 				Self::CheckpointPart { pane: m.pane, bytes: m.bytes }
 			},
 			Kind::Output(m) if m.receipt != 0 => Self::PaneReceipt { pane: m.pane, bytes: m.receipt },
-			Kind::Output(m) => Self::Output { pane: m.pane, bytes: m.bytes, seq: m.seq },
+			Kind::Output(m) => {
+				Self::Output { pane: m.pane, bytes: m.bytes, seq: m.seq, credit: m.credit }
+			},
 			Kind::Blob(m) => Self::Blob { pane: m.pane, id: m.id, mime: m.mime, bytes: m.bytes },
 			Kind::Image(m) => Self::Image {
 				pane:    m.pane,
@@ -4431,6 +4441,15 @@ impl TryFrom<pb::Reply> for Reply {
 }
 
 impl Reply {
+	/// A live output with a receipt, sharing the plain replay frame's payload.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) fn with_output_credit(&self, credit: u64) -> Option<Self> {
+		let Self::Output { pane, bytes, seq, .. } = self else {
+			return None;
+		};
+		Some(Self::Output { pane: *pane, bytes: bytes.clone(), seq: *seq, credit })
+	}
+
 	/// The message as a frame payload.
 	pub fn encode(&self) -> Vec<u8> {
 		let _span = tracing::trace_span!("daemon_wire_encode").entered();
@@ -4456,11 +4475,10 @@ impl Reply {
 	) -> io::Result<Option<super::outbox::SharedFrame>> {
 		let _span = tracing::trace_span!("daemon_wire_encode").entered();
 		let mut msg = pb::Reply::from(self);
-		// The field numbers below are Reply.image/Image.pixels and
-		// Reply.blob/Blob.bytes in daemon.proto. Their byte strings are
-		// last, so prost still writes all the other fields as usual.
+		// Put the payload last (protobuf fields may arrive in any order).
+		// Plain replay and live credited output then share the allocation.
 		match msg.kind.as_mut() {
-			Some(reply::Kind::Output(output)) if output.checkpoint_part => {
+			Some(reply::Kind::Output(output)) if !output.bytes.is_empty() => {
 				let bytes = std::mem::take(&mut output.bytes);
 				frame_with_tail(4, output, 2, bytes, limit)
 			},
@@ -5162,7 +5180,12 @@ mod tests {
 				more:       true,
 				generation: 3,
 			},
-			Reply::Output { pane: 2, bytes: Bytes::from(vec![0, 255, 27]), seq: u64::MAX },
+			Reply::Output {
+				pane:   2,
+				bytes:  Bytes::from(vec![0, 255, 27]),
+				seq:    u64::MAX,
+				credit: 1024,
+			},
 			Reply::Panes { epoch: 1 << 50, panes: vec![2, 9] },
 			Reply::HostSettings {
 				settings: String::from("{\"shell\":\"fish\"}"),
@@ -5909,7 +5932,12 @@ mod tests {
 	#[test]
 	fn a_built_frame_is_its_length_then_the_payload_and_reads_back_whole() {
 		// Larger than one socket read, as an image upload's output batch is.
-		let reply = Reply::Output { pane: 3, bytes: Bytes::from(vec![0x5a; 3 << 20]), seq: 1 };
+		let reply = Reply::Output {
+			pane:   3,
+			bytes:  Bytes::from(vec![0x5a; 3 << 20]),
+			seq:    1,
+			credit: 0,
+		};
 		let frame = reply.frame().expect("frame");
 		let payload = reply.encode();
 		assert_eq!(frame.len(), payload.len() + 4, "one exactly sized allocation");

@@ -3145,7 +3145,8 @@ mod tests {
 			let (send, _request) = conn.accept_bi().await.expect("control");
 			(send, recv)
 		};
-		let pane = Reply::Output { pane: 7, bytes: Bytes::from(vec![7; 320]), seq: 0 }.encode();
+		let pane =
+			Reply::Output { pane: 7, bytes: Bytes::from(vec![7; 320]), seq: 0, credit: 0 }.encode();
 		let control = Reply::Error { id: 3, error: "x".repeat(320) }.encode();
 		let writers = || Writers::new(Budget::new(512), Codec::None, Arc::default());
 

@@ -37,7 +37,7 @@ use std::{
 use stencil_sys::process::Signal;
 
 use super::{
-	ClientKind, Daemon, Reply, state,
+	ClientKind, Daemon, FIRST_CLIENT, IDLE_EXIT, Lifecycle, Reply, state,
 	wire::{RELAUNCHED_LEVEL, RESTART_WAIT, Stop, TRAY_LEVEL},
 };
 
@@ -93,6 +93,87 @@ impl Restarting {
 	}
 }
 
+impl Lifecycle {
+	/// Whether the daemon idles out at `now`, `idle` (no client but the
+	/// tray attached, no program running) or not: once that held for
+	/// [`IDLE_EXIT`], or [`FIRST_CLIENT`] while no client has connected
+	/// yet; the idle stretch starts at the first call that finds it so.
+	pub(super) fn idle(&mut self, idle: bool, now: Instant) -> bool {
+		if !idle {
+			self.idle_since = None;
+			return false;
+		}
+		let since = *self.idle_since.get_or_insert(now);
+		let linger = if self.joined { IDLE_EXIT } else { FIRST_CLIENT };
+		now.saturating_duration_since(since) >= linger
+	}
+
+	/// What the restart or stop under way does once its windows left,
+	/// `None` while none is.
+	fn under_way(&self) -> Option<&Then> {
+		self.restarting.as_ref().map(|r| &r.then)
+	}
+
+	/// Whether the daemon stops for its user and waits for this machine's
+	/// windows to leave ([`Daemon::stopping_for_user`]).
+	const fn stopping_for_user(&self) -> bool {
+		matches!(self.restarting, Some(Restarting { then: Then::Stop, .. }))
+	}
+
+	/// Waits for `windows` to leave, at most [`RESTART_WAIT`] from now,
+	/// then does `then` ([`Daemon::restart_due`]).
+	fn wait(&mut self, windows: Vec<u64>, then: Then) {
+		let deadline = Instant::now() + RESTART_WAIT;
+		self.restarting = Some(Restarting { windows, deadline, then });
+	}
+
+	/// The restart or stop under way, taken once it is due at `now`
+	/// ([`Restarting::due`]: no window told is `attached`, or the wait is
+	/// over).
+	fn due(&mut self, attached: impl Fn(u64) -> bool, now: Instant) -> Option<Restarting> {
+		self.restarting.take_if(|r| r.due(attached, now))
+	}
+
+	/// The windows a stop for the user waits for, which a window joining
+	/// meanwhile joins; `None` unless the daemon stops for its user.
+	const fn stop_waits(&mut self) -> Option<&mut Vec<u64>> {
+		match &mut self.restarting {
+			Some(Restarting { windows, then: Then::Stop, .. }) => Some(windows),
+			_ => None,
+		}
+	}
+
+	/// Whether the executable this daemon started from changed on disk
+	/// since, as it stood at most [`INSTALLED_EVERY`] before `now`
+	/// ([`Daemon::outdated`]): each look reads the file's metadata.
+	fn outdated(&mut self, now: Instant) -> bool {
+		let fresh = self
+			.outdated
+			.looked
+			.is_some_and(|at| now.saturating_duration_since(at) < INSTALLED_EVERY);
+		if !fresh {
+			self.outdated = Outdated { known: self.installed().is_ok(), looked: Some(now) };
+		}
+		self.outdated.known
+	}
+
+	/// The build installed where this daemon started from, when it is
+	/// another file than the one it runs; else why the daemon keeps its
+	/// build.
+	#[cfg(unix)]
+	fn installed(&self) -> Result<String, String> {
+		self.exe.as_ref().map_err(Clone::clone)?.replaced()
+	}
+
+	/// A daemon on Windows keeps its build: it cannot become another in
+	/// place.
+	#[cfg(windows)]
+	#[expect(clippy::unused_self, reason = "the Unix `installed`'s signature")]
+	fn installed(&self) -> Result<String, String> {
+		Err(String::from("a daemon on Windows cannot upgrade in place"))
+	}
+}
+
 impl Daemon {
 	/// Client `from`'s [`Request::Restart`](super::Request::Restart) `id`:
 	/// tells the windows and leaves a [`Restarting`] for
@@ -106,8 +187,8 @@ impl Daemon {
 		let may = self
 			.clients
 			.get(&from)
-			.is_some_and(|c| matches!(c.kind, ClientKind::Cli | ClientKind::Tray));
-		let refused = match self.restarting.as_ref().map(|r| &r.then) {
+			.is_some_and(|c| matches!(c.conn.kind, ClientKind::Cli | ClientKind::Tray));
+		let refused = match self.life.under_way() {
 			_ if !may => Some("only a command line on this machine may restart Tern"),
 			Some(Then::Restart { .. }) => Some("Tern is restarting already"),
 			Some(Then::Stop) => Some("Tern is stopping"),
@@ -120,13 +201,13 @@ impl Daemon {
 		let windows: Vec<u64> = self
 			.clients
 			.iter()
-			.filter(|(_, c)| c.ready && c.relaunches)
+			.filter(|(_, c)| c.conn.ready && c.offers.relaunches)
 			.map(|(&conn, _)| conn)
 			.collect();
 		for &window in &windows {
 			self.send(window, &Reply::Relaunch);
 		}
-		let installed = self.installed();
+		let installed = self.life.installed();
 		tracing::info!(windows = windows.len(), kept = ?installed.as_ref().err(), "restarting Tern");
 		// A window running this daemon in its own process (for its panes)
 		// takes the daemon along as it restarts: the asker hears at once, as
@@ -134,12 +215,12 @@ impl Daemon {
 		let own = Some(std::process::id());
 		let hosted = windows
 			.iter()
-			.any(|w| self.clients.get(w).is_some_and(|c| c.pid == own));
+			.any(|w| self.clients.get(w).is_some_and(|c| c.conn.pid == own));
 		let answers = !hosted
 			&& self
 				.clients
 				.get(&from)
-				.is_some_and(|c| c.version >= RELAUNCHED_LEVEL);
+				.is_some_and(|c| c.conn.version >= RELAUNCHED_LEVEL);
 		if !answers {
 			self.send(from, &Reply::Restart {
 				id,
@@ -148,9 +229,9 @@ impl Daemon {
 				kept: installed.as_ref().err().cloned(),
 			});
 		}
-		let deadline = Instant::now() + RESTART_WAIT;
-		let then = Then::Restart { from, id, answers, installed };
-		self.restarting = Some(Restarting { windows, deadline, then });
+		self
+			.life
+			.wait(windows, Then::Restart { from, id, answers, installed });
 	}
 
 	/// Client `from`'s [`Request::Shutdown`](super::Request::Shutdown) `id`,
@@ -163,7 +244,7 @@ impl Daemon {
 		if !self
 			.clients
 			.get(&from)
-			.is_some_and(|c| c.kind != ClientKind::Remote)
+			.is_some_and(|c| c.conn.kind != ClientKind::Remote)
 		{
 			let error = String::from("only its user at this machine may stop the session daemon");
 			self.send(from, &Reply::Error { id, error });
@@ -181,16 +262,15 @@ impl Daemon {
 			return;
 		}
 		// Becoming another build would start the daemon it just stopped.
-		if let Some((from, id, _)) = self.upgrade.take() {
+		if let Some((from, id, _)) = self.life.upgrade.take() {
 			let error = String::from("the session daemon stops instead");
 			self.send(from, &Reply::Error { id, error });
 		}
-		let deadline = Instant::now() + RESTART_WAIT;
 		let windows = self.local_windows();
 		let trays = self
 			.clients
 			.iter()
-			.filter(|(_, c)| c.ready && c.kind == ClientKind::Tray)
+			.filter(|(_, c)| c.conn.ready && c.conn.kind == ClientKind::Tray)
 			.map(|(&conn, _)| conn);
 		let told: Vec<u64> = windows.iter().copied().chain(trays).collect();
 		for to in told {
@@ -198,7 +278,7 @@ impl Daemon {
 		}
 		self.tray.retire();
 		tracing::info!(windows = windows.len(), "stopping for the user");
-		self.restarting = Some(Restarting { windows, deadline, then: Then::Stop });
+		self.life.wait(windows, Then::Stop);
 	}
 
 	/// What the daemon makes of its user's wish to stop it, `confirmed` or
@@ -213,7 +293,7 @@ impl Daemon {
 	/// when their user confirmed ([`Stop::Confirm`]).
 	fn stop_for_user(&self, confirmed: bool) -> Stop {
 		let (programs, working) = self.running();
-		match self.restarting.as_ref().map(|r| &r.then) {
+		match self.life.under_way() {
 			Some(Then::Stop) => return Stop::Stopping { programs, working },
 			Some(Then::Restart { .. }) => {
 				return Stop::Refused {
@@ -225,7 +305,7 @@ impl Daemon {
 		let outdated = self
 			.clients
 			.values()
-			.any(|c| c.ready && c.kind == ClientKind::Window && c.version < TRAY_LEVEL);
+			.any(|c| c.conn.ready && c.conn.kind == ClientKind::Window && c.conn.version < TRAY_LEVEL);
 		if outdated {
 			return Stop::Refused {
 				reason: String::from(
@@ -235,7 +315,7 @@ impl Daemon {
 				),
 			};
 		}
-		let Some(marker) = self.store.marker() else {
+		let Some(marker) = self.saves.store.marker() else {
 			return Stop::Refused {
 				reason: String::from(
 					"Tern has nowhere to record that the sessions were stopped, so they would start \
@@ -265,7 +345,7 @@ impl Daemon {
 	/// machine's windows to leave: until it is gone it becomes no other
 	/// build.
 	pub(super) const fn stopping_for_user(&self) -> bool {
-		matches!(self.restarting, Some(Restarting { then: Then::Stop, .. }))
+		self.life.stopping_for_user()
 	}
 
 	/// Client `id` of `kind` said hello: while the daemon stops for its
@@ -275,7 +355,7 @@ impl Daemon {
 		if !matches!(kind, ClientKind::Window | ClientKind::Tray) {
 			return;
 		}
-		let Some(Restarting { windows, then: Then::Stop, .. }) = &mut self.restarting else {
+		let Some(windows) = self.life.stop_waits() else {
 			return;
 		};
 		if kind == ClientKind::Window {
@@ -292,10 +372,7 @@ impl Daemon {
 	/// a stop signal.
 	pub(super) fn restart_due(&mut self, now: Instant) {
 		let clients = &self.clients;
-		let Some(restarting) = self
-			.restarting
-			.take_if(|r| r.due(|w| clients.contains_key(&w), now))
-		else {
+		let Some(restarting) = self.life.due(|w| clients.contains_key(&w), now) else {
 			return;
 		};
 		match restarting.then {
@@ -323,7 +400,7 @@ impl Daemon {
 				}
 				self.send(from, &Reply::Error { id, error });
 			},
-			Then::Stop => self.stopping = true,
+			Then::Stop => self.life.stopping = true,
 		}
 	}
 
@@ -335,7 +412,7 @@ impl Daemon {
 		let hung: Vec<_> = windows.iter().filter_map(|w| self.clients.get(w)).collect();
 		let mut pids: Vec<u32> = hung
 			.iter()
-			.filter_map(|c| c.pid)
+			.filter_map(|c| c.conn.pid)
 			.filter(|&pid| pid != std::process::id())
 			.collect();
 		pids.sort_unstable();
@@ -357,7 +434,7 @@ impl Daemon {
 		let mut windows: Vec<u64> = self
 			.clients
 			.iter()
-			.filter(|(_, c)| c.ready && c.kind == ClientKind::Window && !c.closed)
+			.filter(|(_, c)| c.conn.ready && c.conn.kind == ClientKind::Window && !c.key.closed)
 			.map(|(&conn, _)| conn)
 			.collect();
 		windows.sort_unstable();
@@ -369,30 +446,7 @@ impl Daemon {
 	/// it stood at most [`INSTALLED_EVERY`] before `now`. Never for a
 	/// daemon that cannot become another build (in process, on Windows).
 	pub(super) fn outdated(&mut self, now: Instant) -> bool {
-		let fresh = self
-			.outdated
-			.looked
-			.is_some_and(|at| now.saturating_duration_since(at) < INSTALLED_EVERY);
-		if !fresh {
-			self.outdated = Outdated { known: self.installed().is_ok(), looked: Some(now) };
-		}
-		self.outdated.known
-	}
-
-	/// The build installed where this daemon started from, when it is
-	/// another file than the one it runs; else why the daemon keeps its
-	/// build.
-	#[cfg(unix)]
-	fn installed(&self) -> Result<String, String> {
-		self.exe.as_ref().map_err(Clone::clone)?.replaced()
-	}
-
-	/// A daemon on Windows keeps its build: it cannot become another in
-	/// place.
-	#[cfg(windows)]
-	#[expect(clippy::unused_self, reason = "the Unix `installed`'s signature")]
-	fn installed(&self) -> Result<String, String> {
-		Err(String::from("a daemon on Windows cannot upgrade in place"))
+		self.life.outdated(now)
 	}
 }
 
@@ -574,8 +628,8 @@ mod tests {
 		daemon.note(Note::Request(3, Request::Shutdown { id: 1, confirmed: true }));
 		assert!(matches!(&heard(&network)[..], [Reply::Error { id: 1, .. }]));
 		daemon.restart_due(Instant::now() + RESTART_WAIT);
-		assert!(!daemon.stopping);
-		assert!(daemon.restarting.is_none());
+		assert!(!daemon.life.stopping);
+		assert!(daemon.life.restarting.is_none());
 		assert!(!state::is_held(&marker));
 		assert!(heard(&first).is_empty());
 		assert!(heard(&tray).is_empty());
@@ -589,7 +643,7 @@ mod tests {
 		let nothing_runs = Stop::Stopping { programs: 0, working: 0 };
 		assert_eq!(heard(&tray), [Reply::Shutdown { id: 2, outcome: nothing_runs }, Reply::Quit]);
 		assert!(matches!(&heard(&first)[..], [Reply::Error { id: 9, .. }, Reply::Quit]));
-		assert!(daemon.upgrade.is_none());
+		assert!(daemon.life.upgrade.is_none());
 		assert_eq!(heard(&second), [Reply::Quit]);
 		assert!(heard(&network).is_empty(), "another machine's window stays open");
 		assert!(heard(&script).is_empty());
@@ -600,19 +654,19 @@ mod tests {
 		assert!(matches!(&heard(&script)[..], [Reply::Error { id: 3, .. }]));
 		daemon.note(Note::Request(1, Request::Upgrade { id: 4, exe: String::from("/new/tern") }));
 		assert!(matches!(&heard(&first)[..], [Reply::Error { id: 4, .. }]));
-		assert!(daemon.upgrade.is_none());
+		assert!(daemon.life.upgrade.is_none());
 		assert!(state::is_held(&marker));
 
 		// It stops once this machine's windows left, whoever else stays.
 		let now = Instant::now();
 		daemon.restart_due(now);
-		assert!(!daemon.stopping);
+		assert!(!daemon.life.stopping);
 		daemon.note(Note::Gone(1));
 		daemon.restart_due(now);
-		assert!(!daemon.stopping, "window 2 is still there");
+		assert!(!daemon.life.stopping, "window 2 is still there");
 		daemon.note(Note::Gone(2));
 		daemon.restart_due(now);
-		assert!(daemon.stopping, "as a window's Stop has it stop");
+		assert!(daemon.life.stopping, "as a window's Stop has it stop");
 		assert!(state::is_held(&marker));
 	}
 
@@ -628,13 +682,13 @@ mod tests {
 		assert_eq!(heard(&script), [Reply::Shutdown { id: 1, outcome: stopping() }]);
 		assert_eq!(heard(&window), [Reply::Quit]);
 		daemon.restart_due(asked + RESTART_WAIT.saturating_sub(Duration::from_millis(1)));
-		assert!(!daemon.stopping, "the window still has time");
+		assert!(!daemon.life.stopping, "the window still has time");
 		// Asked again, it says so again and keeps the wait it began.
 		daemon.note(Note::Request(2, Request::Shutdown { id: 2, confirmed: false }));
 		assert_eq!(heard(&script), [Reply::Shutdown { id: 2, outcome: stopping() }]);
 		assert!(heard(&window).is_empty(), "told once");
 		daemon.restart_due(Instant::now() + RESTART_WAIT);
-		assert!(daemon.stopping);
+		assert!(daemon.life.stopping);
 	}
 
 	#[test]
@@ -655,8 +709,8 @@ mod tests {
 		assert!(heard(&window).is_empty(), "nobody is told to quit");
 		assert!(!state::is_held(&marker));
 		daemon.restart_due(Instant::now() + RESTART_WAIT);
-		assert!(!daemon.stopping);
-		assert!(daemon.restarting.is_none());
+		assert!(!daemon.life.stopping);
+		assert!(daemon.life.restarting.is_none());
 		assert_eq!(daemon.panes.len(), 2, "nothing ends");
 
 		// Their user said yes.
@@ -680,7 +734,7 @@ mod tests {
 		assert_eq!(heard(&tray), [Reply::Shutdown { id: 1, outcome: stopping }, Reply::Quit]);
 		assert!(state::is_held(&dir.path().join("held")));
 		daemon.restart_due(Instant::now());
-		assert!(daemon.stopping, "no window to wait for");
+		assert!(daemon.life.stopping, "no window to wait for");
 	}
 
 	/// Connection `conn` of `daemon` says hello as a window of this machine
@@ -725,8 +779,8 @@ mod tests {
 		assert!(heard(&new).is_empty(), "nobody is told to quit");
 		assert!(!state::is_held(&marker));
 		daemon.restart_due(Instant::now() + RESTART_WAIT);
-		assert!(!daemon.stopping);
-		assert!(daemon.restarting.is_none());
+		assert!(!daemon.life.stopping);
+		assert!(daemon.life.restarting.is_none());
 		assert_eq!(daemon.panes.len(), 1, "nothing ends");
 
 		// That window closed, it stops.
@@ -759,8 +813,8 @@ mod tests {
 			);
 			assert!(heard(&window).is_empty(), "nobody is told to quit");
 			daemon.restart_due(Instant::now() + RESTART_WAIT);
-			assert!(!daemon.stopping);
-			assert!(daemon.restarting.is_none());
+			assert!(!daemon.life.stopping);
+			assert!(daemon.life.restarting.is_none());
 		}
 	}
 
@@ -795,10 +849,10 @@ mod tests {
 
 		let now = Instant::now();
 		daemon.restart_due(now);
-		assert!(!daemon.stopping, "the late window has not left");
+		assert!(!daemon.life.stopping, "the late window has not left");
 		daemon.note(Note::Gone(2));
 		daemon.restart_due(now);
-		assert!(daemon.stopping);
+		assert!(daemon.life.stopping);
 	}
 
 	#[test]
@@ -810,7 +864,7 @@ mod tests {
 		let script = client(&mut daemon, 2, ClientKind::Cli, None, false);
 		let path = dir.path().join("tern");
 		std::fs::write(&path, b"old build").expect("write");
-		daemon.exe = Exe::at(path.clone());
+		daemon.life.exe = Exe::at(path.clone());
 		let staged = dir.path().join("tern.new");
 		std::fs::write(&staged, b"new build").expect("write");
 		std::fs::rename(&staged, &path).expect("rename");
@@ -829,7 +883,7 @@ mod tests {
 		assert!(heard(&window).is_empty());
 		assert!(!state::is_held(&dir.path().join("held")));
 		assert!(!daemon.stopping_for_user());
-		assert!(daemon.restarting.is_some(), "still restarting");
+		assert!(daemon.life.restarting.is_some(), "still restarting");
 	}
 
 	#[test]
@@ -842,7 +896,7 @@ mod tests {
 		std::fs::write(&path, b"old build").expect("write");
 		let (_wakeup, notes) = channel().expect("channel");
 		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
-		daemon.exe = Exe::at(path.clone());
+		daemon.life.exe = Exe::at(path.clone());
 		let tray = client(&mut daemon, 1, ClientKind::Tray, None, false);
 		let outdated = |replies: Vec<Reply>| -> Vec<bool> {
 			replies
@@ -962,7 +1016,7 @@ mod tests {
 		daemon.restart_due(Instant::now());
 		let kept = Some(String::from("this daemon runs inside another program"));
 		assert_eq!(heard(&cli), [Reply::Restart { id: 8, windows: 1, failed: 0, kept }]);
-		assert!(daemon.restarting.is_none());
+		assert!(daemon.life.restarting.is_none());
 
 		// A build installed over the one it started from: it answers and
 		// hands over once the window it told left (in process the handover
@@ -973,7 +1027,7 @@ mod tests {
 			let dir = tempfile::tempdir().expect("temp dir");
 			let path = dir.path().join("tern");
 			std::fs::write(&path, b"old build").expect("write");
-			daemon.exe = Exe::at(path.clone());
+			daemon.life.exe = Exe::at(path.clone());
 			let staged = dir.path().join("tern.new");
 			std::fs::write(&staged, b"new build").expect("write");
 			std::fs::rename(&staged, &path).expect("rename");
@@ -991,7 +1045,7 @@ mod tests {
 				]),
 				"{replies:?}"
 			);
-			assert!(daemon.restarting.is_none());
+			assert!(daemon.life.restarting.is_none());
 		}
 	}
 
@@ -1013,7 +1067,7 @@ mod tests {
 			.arg("600")
 			.spawn()
 			.expect("sleep starts");
-		daemon.clients.get_mut(&2).expect("window 2").pid = Some(stuck.id());
+		daemon.clients.get_mut(&2).expect("window 2").conn.pid = Some(stuck.id());
 		daemon.note(Note::Request(3, Request::Restart { id: 4 }));
 		assert_eq!(heard(&leaving), [Reply::Relaunch]);
 		assert_eq!(heard(&hung), [Reply::Relaunch]);
@@ -1023,7 +1077,7 @@ mod tests {
 		daemon.restart_due(Instant::now() + RESTART_WAIT);
 		let kept = Some(String::from("this daemon runs inside another program"));
 		assert_eq!(heard(&cli), [Reply::Restart { id: 4, windows: 1, failed: 1, kept }]);
-		assert!(daemon.restarting.is_none());
+		assert!(daemon.life.restarting.is_none());
 		let status = stuck.wait().expect("its status");
 		assert_eq!(status.signal(), Some(libc::SIGKILL), "its process was ended: {status:?}");
 	}
@@ -1035,7 +1089,7 @@ mod tests {
 		let lingering = client(&mut daemon, 1, ClientKind::Window, None, true);
 		let cli = client(&mut daemon, 4, ClientKind::Cli, None, false);
 		let now = Instant::now();
-		daemon.restarting = Some(Restarting {
+		daemon.life.restarting = Some(Restarting {
 			windows:  vec![1, 2],
 			deadline: now,
 			then:     Then::Restart {
@@ -1059,20 +1113,24 @@ mod tests {
 		let (_wakeup, notes) = channel().expect("channel");
 		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(Some(path.clone())), notes);
 		// A directory where the handoff goes: it cannot be written.
-		let handoff = daemon.store.handoff().expect("a handoff path");
+		let handoff = daemon.saves.store.handoff().expect("a handoff path");
 		std::fs::create_dir_all(handoff.join("in the way")).expect("dir");
-		daemon.held = Some((-1, -1));
+		daemon.life.held = Some((-1, -1));
 		daemon
+			.windows
 			.layouts
 			.insert(String::new(), String::from(r#"{"panes":[]}"#));
 		let error = daemon.hand_over("tern");
 		assert!(error.starts_with("cannot write the handoff"), "{error}");
-		daemon.held = None;
-		daemon.store.close();
+		daemon.life.held = None;
+		daemon.saves.store.close();
 		std::fs::remove_file(&path).expect("saved before the handoff");
 		let saved = daemon.state().expect("a structure to keep");
-		daemon.store.save(super::state::StateUpdate::Full(saved));
-		daemon.store.close();
+		daemon
+			.saves
+			.store
+			.save(super::state::StateUpdate::Full(saved));
+		daemon.saves.store.close();
 		assert!(crate::daemon::state::read_state(&path).is_ok(), "saving goes on");
 	}
 
@@ -1123,7 +1181,8 @@ mod tests {
 			children: Vec::new(),
 		});
 		assert!(!daemon.panes.contains_key(&7));
-		let kept: serde_json::Value = serde_json::from_str(&daemon.layouts[""]).expect("JSON");
+		let kept: serde_json::Value =
+			serde_json::from_str(&daemon.windows.layouts[""]).expect("JSON");
 		assert_eq!(kept["panes"], serde_json::json!([{ "id": 9 }]), "its leaf goes");
 		assert_eq!(kept["space"], 1, "the rest stays");
 	}

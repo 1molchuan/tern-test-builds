@@ -223,7 +223,7 @@ impl Daemon {
 		let attached = self
 			.clients
 			.iter()
-			.find(|(_, c)| c.ready && c.kind == ClientKind::Tray)
+			.find(|(_, c)| c.conn.ready && c.conn.kind == ClientKind::Tray)
 			.map(|(&conn, _)| conn);
 		if !self.tray.wanted {
 			// Turned on again, it gets its tries afresh.
@@ -258,7 +258,7 @@ impl Daemon {
 	/// that the daemon shows one icon, its newest helper's.
 	pub(super) fn replace_tray(&self, id: u64) {
 		for (&conn, client) in &self.clients {
-			if conn != id && client.ready && client.kind == ClientKind::Tray {
+			if conn != id && client.conn.ready && client.conn.kind == ClientKind::Tray {
 				self.send(conn, &Reply::Quit);
 			}
 		}
@@ -273,7 +273,7 @@ impl Daemon {
 		if !self
 			.clients
 			.get(&from)
-			.is_some_and(|c| matches!(c.kind, ClientKind::Tray | ClientKind::Cli))
+			.is_some_and(|c| matches!(c.conn.kind, ClientKind::Tray | ClientKind::Cli))
 		{
 			let error = String::from(
 				"only the tray or a command line on this machine may have a window show something",
@@ -282,7 +282,7 @@ impl Daemon {
 			return;
 		}
 		if let Show::Window(key) = &what
-			&& !self.layouts.contains_key(key)
+			&& !self.windows.layouts.contains_key(key)
 			&& !self.shows(key)
 		{
 			let error =
@@ -312,7 +312,12 @@ impl Daemon {
 		let windows: Vec<u64> = self
 			.local_windows()
 			.into_iter()
-			.filter(|conn| self.clients.get(conn).is_some_and(|c| c.version >= level))
+			.filter(|conn| {
+				self
+					.clients
+					.get(conn)
+					.is_some_and(|c| c.conn.version >= level)
+			})
 			.collect();
 		let key = match what {
 			Show::Pane(pane) => self.panes.get(pane).map(|p| p.window.as_str()),
@@ -323,7 +328,7 @@ impl Daemon {
 			.iter()
 			.copied()
 			.filter(|conn| {
-				key.is_some_and(|key| self.clients.get(conn).is_some_and(|c| c.window == key))
+				key.is_some_and(|key| self.clients.get(conn).is_some_and(|c| c.key.window == key))
 			})
 			.collect();
 		let among = if holding.is_empty() {
@@ -332,6 +337,7 @@ impl Daemon {
 			&holding
 		};
 		self
+			.windows
 			.focused
 			.filter(|focused| among.contains(focused))
 			.or_else(|| among.first().copied())

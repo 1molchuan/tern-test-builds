@@ -5,7 +5,7 @@
 //! queue, in batches while the program streams and up to a bound
 //! (`reader`); the UI calls [`Terminal::pump`] (after its `wake`) to parse it
 //! on its own thread and draw the screen. A remote terminal may parse on a
-//! pool thread instead, between its owner's turns (`parse`).
+//! burst worker instead, between its owner's turns (`parse`).
 //!
 //! On Unix the crate starts programs itself (`spawn`), and a terminal costs
 //! one descriptor and no thread while its program is quiet: a reader thread
@@ -271,9 +271,7 @@ impl Link for Silent {
 #[cfg(not(target_arch = "wasm32"))]
 const CLEAR: &[u8] = b"\x1b[H\x1b[2J\x1b[3J";
 
-/// Callback invoked with `(parsed_bytes, drained)` after a parse turn
-/// (`drained` is true when both the parser's backlog and the inbox queue are
-/// now empty, letting the caller flush any sub-threshold credit).
+/// Parsed credit and whether to flush a partial return at a burst boundary.
 type ConsumedHook = Arc<dyn Fn(u64, bool) + Send + Sync>;
 
 /// Program output waiting to be parsed by a [`Terminal::remote`] terminal.
@@ -303,10 +301,14 @@ impl std::fmt::Debug for Inbox {
 /// One item of a mirror's output stream. Assets precede the bytes using them.
 #[derive(Debug)]
 enum Output {
-	Bytes(Bytes),
+	/// Credit is due when the last byte is parsed. An empty chunk can seal
+	/// preceding assets or carry a standalone receipt from an older daemon.
+	Bytes {
+		bytes:  Bytes,
+		credit: u64,
+	},
 	Blob(RelayedBlob),
 	Image(RelayedImage),
-	Credit(u64),
 }
 
 impl Inbox {
@@ -317,7 +319,7 @@ impl Inbox {
 	}
 
 	/// Invokes `on_consumed` with the credit parsed through in stream order.
-	/// The second argument tells the caller when no queued output remains.
+	/// The second argument requests a flush of any credit held for batching.
 	#[must_use]
 	pub fn with_on_consumed(on_consumed: impl Fn(u64, bool) + Send + Sync + 'static) -> Self {
 		Self {
@@ -330,15 +332,15 @@ impl Inbox {
 
 	/// Queues a receipt to return only after the parser takes earlier items.
 	pub fn push_credit(&self, bytes: u64) {
-		self.enqueue(Output::Credit(bytes));
+		self.push_output(Bytes::new(), bytes);
 	}
 
 	/// Returns credit for receipts the parser reached in stream order.
-	pub(super) fn note_consumed(&self, bytes: u64, drained: bool) {
-		if (bytes > 0 || drained)
+	pub(super) fn note_consumed(&self, bytes: u64, flush: bool) {
+		if (bytes > 0 || flush)
 			&& let Some(hook) = &self.consumed
 		{
-			hook(bytes, drained);
+			hook(bytes, flush);
 		}
 	}
 
@@ -351,32 +353,36 @@ impl Inbox {
 	/// Queues owned output, coalescing tiny adjacent frames without crossing
 	/// an asset in the stream.
 	pub fn push_bytes(&self, bytes: Bytes) {
-		if bytes.is_empty() {
+		self.push_output(bytes, 0);
+	}
+
+	/// Queues a live mirror frame and its end-of-frame receipt as one item.
+	/// Coalesced tiny frames return their combined credit at the last byte.
+	pub fn push_output(&self, bytes: Bytes, credit: u64) {
+		const SMALL: usize = 256;
+		if bytes.is_empty() && credit == 0 {
 			return;
 		}
-		const SMALL: usize = 256;
-		if bytes.len() <= SMALL {
-			let mut queue = self.queue.lock();
-			if let Some(Output::Bytes(last)) = queue.back_mut()
-				&& last.len() < 4096
-			{
-				// Freeze/thaw preserves the coalesced buffer's spare capacity.
-				// Don't keep a large wire frame alive just for a small slice.
+		let mut queue = self.queue.lock();
+		if let Some(Output::Bytes { bytes: last, credit: owed }) = queue.back_mut()
+			&& (bytes.is_empty() || bytes.len() <= SMALL && last.len() < 4096)
+		{
+			if !bytes.is_empty() {
+				// Preserve the coalesced buffer's spare capacity across frames.
 				let old = std::mem::take(last);
 				let mut buf = old
 					.try_into_mut()
 					.unwrap_or_else(|old| BytesMut::from(old.as_ref()));
 				buf.extend_from_slice(&bytes);
 				*last = buf.freeze();
-			} else {
-				queue.push_back(Output::Bytes(bytes));
 			}
-			drop(queue);
-			#[cfg(not(target_arch = "wasm32"))]
-			self.kick();
+			*owed = owed.saturating_add(credit);
 		} else {
-			self.enqueue(Output::Bytes(bytes));
+			queue.push_back(Output::Bytes { bytes, credit });
 		}
+		drop(queue);
+		#[cfg(not(target_arch = "wasm32"))]
+		self.kick();
 	}
 
 	fn enqueue(&self, output: Output) {
@@ -403,9 +409,9 @@ impl Inbox {
 		self.enqueue(Output::Image(image));
 	}
 
-	/// Whether a terminal parses this output in the background
-	/// ([`Terminal::parse_in_background`]): its job wakes the owner once it
-	/// parsed what was pushed, so whoever pushes need not.
+	/// Whether [`Terminal::parse_in_background`] owns delivery wakes for
+	/// this inbox, so whoever pushes need not wake the terminal. If the OS
+	/// refuses a parser thread, a push wakes the owner to parse instead.
 	#[must_use]
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn parses_in_background(&self) -> bool {
@@ -517,7 +523,7 @@ impl SurfaceClock {
 ///
 /// Output is read on a background thread into a queue; the UI calls
 /// [`Terminal::pump`] (after `wake`) to parse it on its own thread, or a
-/// remote terminal parses it on a pool thread between the UI's turns
+/// remote terminal parses it on a burst worker between the UI's turns
 /// ([`Terminal::parse_in_background`]). Dropping a local terminal kills the
 /// program; dropping a remote one only detaches.
 pub struct Terminal {
@@ -929,18 +935,20 @@ impl Terminal {
 		self.state.backlogged()
 	}
 
-	/// Parses this remote terminal's output on a pool thread from now on,
+	/// Parses this remote terminal's output on a background worker,
 	/// instead of in [`Terminal::pump`], which then only reports what was
 	/// parsed: a program flooding output no longer holds up the thread that
 	/// owns the terminal.
 	///
-	/// The pool thread parses between the owner's turns: the owner's first
+	/// The worker parses between the owner's turns: the owner's first
 	/// access to the terminal locks the screen until it ends its turn with
-	/// [`Terminal::release`], and an access while the pool thread parses
-	/// waits for the chunk in hand. `wake` wakes the owner when the pool
-	/// thread starts on output and when it caught up; in between
+	/// [`Terminal::release`], and an access while the worker parses
+	/// waits for the chunk in hand. `wake` wakes the owner when the worker
+	/// starts on output and when the burst ends; in between
 	/// [`Terminal::backlogged`] holds, so the owner pumps every frame.
-	/// Nothing for a local terminal, nor a second time.
+	/// A quiet pane retains no thread. If the OS cannot start a worker,
+	/// pushes wake the owner to parse in its pump instead. Nothing for a
+	/// local terminal, nor a second time.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn parse_in_background(&mut self, wake: Wake) {
 		if let Backend::Remote { inbox, .. } = &self.backend {
@@ -948,7 +956,7 @@ impl Terminal {
 		}
 	}
 
-	/// Ends the owner's turn: the screen goes back to the pool thread
+	/// Ends the owner's turn: the screen goes back to the worker
 	/// parsing in the background ([`Terminal::parse_in_background`]) until
 	/// the owner's next access. Nothing for a terminal parsed on its owner's
 	/// thread.
@@ -1415,7 +1423,7 @@ impl Terminal {
 	}
 
 	/// The screen model. A terminal parsing in the background
-	/// ([`Terminal::parse_in_background`]) keeps it from the pool thread
+	/// ([`Terminal::parse_in_background`]) keeps it from the worker
 	/// until [`Terminal::release`].
 	#[must_use]
 	pub fn screen(&self) -> &Screen {
@@ -1466,7 +1474,7 @@ impl Terminal {
 		}
 		let status = self.status?;
 		match &self.backend {
-			Backend::Remote { inbox, .. } if self.state.backlogged() || inbox.pending() => None,
+			Backend::Remote { inbox, .. } if self.state.exit_pending(inbox) => None,
 			_ => Some(status),
 		}
 	}

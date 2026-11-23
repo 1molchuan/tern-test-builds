@@ -518,9 +518,9 @@ impl Daemon {
 		let Some(client) = self.clients.get(&from) else {
 			return;
 		};
-		let tx = client.tx.clone();
-		let held = client.sqlites.get(&id).copied();
-		let sessions = client.sqlites.len();
+		let tx = client.conn.tx.clone();
+		let held = client.sessions.sqlites.get(&id).copied();
+		let sessions = client.sessions.sqlites.len();
 		let request = match serde_json::from_str::<SqliteRequest>(json) {
 			Ok(request) => request,
 			Err(error) => {
@@ -616,12 +616,12 @@ impl Daemon {
 		let Some(client) = self.clients.get_mut(&from) else {
 			return;
 		};
-		let key = (client.identity.actor(), client.window.clone(), nonce, block);
-		let feed_id = *client.sqlites.entry(id).or_insert_with(|| {
+		let key = (client.conn.identity.actor(), client.key.window.clone(), nonce, block);
+		let feed_id = *client.sessions.sqlites.entry(id).or_insert_with(|| {
 			self.sqlites.last += 1;
 			self.sqlites.last
 		});
-		let tx = client.tx.clone();
+		let tx = client.conn.tx.clone();
 		let notes = Arc::clone(&self.notes);
 		let wake = stencil_thread::Wake::new(move || {
 			notes.send(Note::Sqlite { feed: feed_id });
@@ -649,7 +649,7 @@ impl Daemon {
 		let Some(feed) = self
 			.clients
 			.get_mut(&from)
-			.and_then(|c| c.sqlites.remove(&id))
+			.and_then(|c| c.sessions.sqlites.remove(&id))
 		else {
 			return;
 		};
@@ -667,8 +667,8 @@ impl Daemon {
 		let Some(client) = self.clients.get(&from) else {
 			return;
 		};
-		let tx = client.tx.clone();
-		let key = (client.identity.actor(), client.window.clone(), nonce, block);
+		let tx = client.conn.tx.clone();
+		let key = (client.conn.identity.actor(), client.key.window.clone(), nonce, block);
 		let Some((mut feed, backlog)) = self.sqlites.parked.adopt(&key) else {
 			let why = String::from("The host has no database waiting for this block");
 			send_sqlite(&tx, id, &SqliteReply::Lost(why));
@@ -708,7 +708,7 @@ impl Daemon {
 		let feed_id = feed.id;
 		self.sqlites.live.insert(feed_id, feed);
 		if let Some(client) = self.clients.get_mut(&from) {
-			client.sqlites.insert(id, feed_id);
+			client.sessions.sqlites.insert(id, feed_id);
 		}
 		self.sqlite_events(feed_id);
 	}
@@ -718,7 +718,7 @@ impl Daemon {
 	pub(super) fn sqlite_events(&mut self, feed: u64) {
 		if let Some(live) = self.sqlites.live.get_mut(&feed) {
 			let (drained, finished) = live.drain();
-			let tx = self.clients.get(&live.owner.0).map(|c| c.tx.clone());
+			let tx = self.clients.get(&live.owner.0).map(|c| c.conn.tx.clone());
 			for numbered in drained {
 				live.emit(tx.as_ref(), numbered);
 			}
@@ -835,7 +835,7 @@ mod tests {
 			fresh:    false,
 		}));
 		if let Some(identity) = identity {
-			daemon.clients.get_mut(&id).expect("joined").identity = identity;
+			daemon.clients.get_mut(&id).expect("joined").conn.identity = identity;
 		}
 		replies(&rx);
 		rx
@@ -1237,7 +1237,7 @@ mod tests {
 			})
 			.collect();
 		assert_eq!(refused, [TOO_MANY], "only the 17th session is refused");
-		assert_eq!(daemon.clients[&1].sqlites.len(), MAX_SQLITES);
+		assert_eq!(daemon.clients[&1].sessions.sqlites.len(), MAX_SQLITES);
 		// One closes: another opens.
 		send(&mut daemon, 1, 0, &SqliteRequest::Close);
 		send(&mut daemon, 1, 99, &open(99));
@@ -1302,7 +1302,7 @@ mod tests {
 			.collect();
 		assert_eq!(staged.len(), 4, "a chunk each: {acks:?}");
 		assert_eq!(staged.last(), Some(&u64::try_from(csv.len()).expect("fits")));
-		let feed = rig.daemon.clients[&1].sqlites[&1];
+		let feed = rig.daemon.clients[&1].sessions.sqlites[&1];
 		let dir = rig.daemon.sqlites.live[&feed].staging.dir().to_owned();
 		assert!(dir.is_dir(), "staged in {}", dir.display());
 
@@ -1386,7 +1386,7 @@ mod tests {
 			matches!(heard.as_slice(), [SqliteReply::Failed(why)] if why.contains("too large")),
 			"{heard:?}"
 		);
-		let feed = rig.daemon.clients[&1].sqlites[&1];
+		let feed = rig.daemon.clients[&1].sessions.sqlites[&1];
 		let dir = rig.daemon.sqlites.live[&feed].staging.dir().to_owned();
 		assert!(!dir.join("upload-1").exists(), "the partial upload is gone");
 		// An import of it fails at once.

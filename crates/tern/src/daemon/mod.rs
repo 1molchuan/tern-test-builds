@@ -256,7 +256,8 @@
 //! progress. The remote service shares its limit across that viewer's streams.
 //! Windows at [`wire::CREDIT_LEVEL`] (63) additionally flow-control each pane
 //! stream with byte reservations ([`wire::Reply::PaneReceipt`]). The mirror
-//! returns credit only after parsing through the receipt. When a pane
+//! returns credit only after parsing through the receipt. From level 64,
+//! live output carries its receipt in the same frame. When a pane
 //! outruns the viewer, only its delivery pauses; it catches up via replay or
 //! a live checkpoint. Ordinary credit is bounded per pane and per viewer;
 //! one exceptional asset or checkpoint may use the viewer's bulk allowance.

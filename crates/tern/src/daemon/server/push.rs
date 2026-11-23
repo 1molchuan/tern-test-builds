@@ -184,8 +184,8 @@ impl Daemon {
 		self
 			.clients
 			.get(&from)
-			.filter(|c| c.kind == ClientKind::Remote)
-			.map(|c| c.identity.actor())
+			.filter(|c| c.conn.kind == ClientKind::Remote)
+			.map(|c| c.conn.identity.actor())
 	}
 
 	/// Client `from` hands the host `grant` ([`Request::PushGrant`] `id`):
@@ -329,13 +329,13 @@ impl Daemon {
 
 	/// The attached clients that show panes, as the policy sees them.
 	fn lookers(&self) -> impl Iterator<Item = Looker> {
-		let focused = self.focused;
+		let focused = self.windows.focused;
 		self
 			.clients
 			.iter()
-			.filter(|(_, c)| c.ready && !c.closed && c.kind.is_window())
+			.filter(|(_, c)| c.conn.ready && !c.key.closed && c.conn.kind.is_window())
 			.map(move |(&conn, c)| Looker {
-				remote:  c.kind == ClientKind::Remote,
+				remote:  c.conn.kind == ClientKind::Remote,
 				focused: focused == Some(conn),
 				away:    c.away,
 			})
@@ -385,7 +385,7 @@ impl Daemon {
 	fn phone(&self, conn: Option<u64>) -> (bool, bool) {
 		let phone = conn
 			.and_then(|conn| self.clients.get(&conn))
-			.filter(|c| c.ready && !c.closed);
+			.filter(|c| c.conn.ready && !c.key.closed);
 		(phone.is_some(), phone.is_some_and(|c| !c.away))
 	}
 
