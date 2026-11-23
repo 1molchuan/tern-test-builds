@@ -293,11 +293,11 @@ pub fn resolve(app: &Tern, press: &KeyPress) -> Option<Resolved> {
 /// characters ([`option_types`]: `|` on German ⌥7).
 fn advance(app: &Tern, press: &KeyPress) -> (Option<Resolved>, Sequence) {
 	if matches!(press.key, Key::Other(code) if code.is_modifier()) {
-		return (None, app.sequence.clone());
+		return (None, app.input.sequence.clone());
 	}
 	let keymap = keymap::current();
 	let here = |action: &Action| applies(app, action);
-	if let Some((resolved, after)) = next(&keymap, &app.sequence, app.ui.now, press, here) {
+	if let Some((resolved, after)) = next(&keymap, &app.input.sequence, app.ui.now, press, here) {
 		return (Some(resolved), after);
 	}
 	let mods = press.mods;
@@ -505,12 +505,12 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		Action::Run(Command::WidgetBar) => Command::WidgetBar.available(app),
 		// Only on an omp chat: elsewhere the keys stay the view's (a canvas
 		// block's Copy as PNG on PCs).
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		Action::Run(Command::CopySessionLink) => app
 			.session
 			.focus_id()
 			.is_some_and(|id| super::session_link::shows(app, id)),
-		#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+		#[cfg(not(desktop))]
 		Action::Run(Command::CopySessionLink) => false,
 		Action::Run(Command::Save | Command::SaveAs | Command::Revert | Command::GoToLine) => {
 			file.is_some_and(Mode::is_text)
@@ -677,7 +677,7 @@ pub fn markdown_chord(app: &Tern, press: &KeyPress) -> Option<MarkdownChord> {
 /// shows them; `keybinds` entries that do not parse or were left out raise
 /// an error toast.
 pub fn apply(app: &mut Tern) {
-	app.sequence = Sequence::default();
+	app.input.sequence = Sequence::default();
 	let errors = keymap::apply(&app.session.settings, app.plugins.binds());
 	app.bar.set_bar(super::window::menu_bar(app));
 	// The mode controls show the keys: relabel them from the new keymap.
@@ -738,8 +738,8 @@ fn follow_numbers(app: &mut Tern, ev: &mut Event) {
 /// modifier tap under way, whatever handles the press ([`Taps`]).
 fn interrupt(app: &mut Tern, ev: &mut Event) {
 	match ev.key_press() {
-		Some(press) => app.taps.interrupt(&press),
-		None => app.taps = Taps::default(),
+		Some(press) => app.input.taps.interrupt(&press),
+		None => app.input.taps = Taps::default(),
 	}
 }
 
@@ -1129,10 +1129,10 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		return;
 	}
 	let m = ev.mods;
-	app.taps.arm(&press, ev.time);
+	app.input.taps.arm(&press, ev.time);
 	let (resolved, after) = advance(app, &press);
 	let handled = prefs::key(app, &key, m) || {
-		app.sequence = after;
+		app.input.sequence = after;
 		match resolved {
 			Some(Resolved::Sequence(action)) => {
 				if let Some(action) = action {
@@ -1176,10 +1176,10 @@ fn keyup(app: &mut Tern, ev: &mut Event) {
 		super::pip::option(app, false);
 	}
 	let keymap = keymap::current();
-	let (ran, after) = release(&keymap, &app.taps, &up, ev.time, |a| applies(app, a));
-	app.taps = after;
+	let (ran, after) = release(&keymap, &app.input.taps, &up, ev.time, |a| applies(app, a));
+	app.input.taps = after;
 	if let Some(action) = ran {
-		app.sequence = Sequence::default();
+		app.input.sequence = Sequence::default();
 		pressed(app, action);
 		ev.prevent();
 		ev.stop();
@@ -1276,7 +1276,7 @@ pub(super) fn run(app: &mut Tern, action: Action) {
 			app.render();
 		},
 		// The window reads the clipboard (`Doc::sync`).
-		Action::Edit(EditCommand::Paste) => app.paste = Some(super::Paste::Text),
+		Action::Edit(EditCommand::Paste) => app.input.paste = Some(super::Paste::Text),
 		Action::Edit(command) => {
 			if !super::composer::run(app, command) {
 				Ui::handle_input(app, InputEvent::Command(command));
@@ -1612,7 +1612,7 @@ mod tests {
 		assert_eq!(resolve(&app, &paste), Some(Resolved::Run(Action::Edit(EditCommand::Paste))));
 		type_key(&mut app, &paste);
 		assert_eq!(mode(&app), Some(Mode::Rendered));
-		assert_eq!(app.paste, Some(crate::view::Paste::Text));
+		assert_eq!(app.input.paste, Some(crate::view::Paste::Text));
 
 		type_key(&mut app, &letter('e', ctrl(false)));
 		assert_eq!(mode(&app), Some(Mode::Source));
@@ -1646,7 +1646,7 @@ mod tests {
 		let paste = letter('v', ctrl);
 		assert_eq!(resolve(&app, &paste), Some(Resolved::Run(Action::Edit(EditCommand::Paste))));
 		type_key(&mut app, &paste);
-		assert_eq!(app.paste, Some(crate::view::Paste::Text));
+		assert_eq!(app.input.paste, Some(crate::view::Paste::Text));
 	}
 
 	/// On PC keyboards Ctrl+S saves a Markdown block, as in every PC editor

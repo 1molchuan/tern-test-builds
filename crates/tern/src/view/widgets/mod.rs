@@ -30,6 +30,7 @@ mod draw;
 mod edit;
 mod face;
 mod feeds;
+pub(crate) use feeds::reattach;
 mod pane;
 #[cfg(not(target_arch = "wasm32"))]
 mod script;

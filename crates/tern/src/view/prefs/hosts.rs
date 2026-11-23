@@ -31,7 +31,7 @@ use stencil_ui::{NodeId, ui};
 use super::Tern;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::session::hosts::HostId;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use crate::settings::cloud::{CloudSettings, SelfHosted};
 use crate::{
 	session::hosts::HostState,
@@ -41,7 +41,7 @@ use crate::{
 /// Send to cloud's settings without what changes as its fields are typed
 /// (the URLs, template and globs), keeping what restructures the page:
 /// the provider, and whether a URL is plain `http://` (the warning).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub(super) fn discrete(cloud: &CloudSettings) -> CloudSettings {
 	let insecure = cloud.self_hosted.insecure();
 	CloudSettings {
@@ -76,14 +76,14 @@ struct Row {
 	/// This Mac.
 	local:    bool,
 	/// What its Tern service is, once attached.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	service:  Option<crate::daemon::remote::Service>,
 }
 
 /// Builds the page.
 pub fn build(app: &mut Tern) {
 	// Only a desktop serves its sessions: a browser tab and iOS are clients.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	{
 		let sec = section(app, "Sharing");
 		switch(
@@ -124,7 +124,7 @@ pub fn build(app: &mut Tern) {
 			state: h.link.state.clone(),
 			identity: h.link.identity.as_ref().map(ToString::to_string),
 			local: h.is_local(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			service: h.service(),
 		})
 		.collect();
@@ -191,7 +191,7 @@ fn host(app: &mut Tern, list: NodeId, row: &Row) {
 		(HostState::Connected, Some(chain)) => chain.clone(),
 		(state, _) => state.describe(),
 	};
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	let (line, upgrade) = {
 		use crate::view::hosts::update;
 		let upgrade = update::offered(app, row.id);
@@ -207,7 +207,7 @@ fn host(app: &mut Tern, list: NodeId, row: &Row) {
 	let ui = &mut app.ui;
 	ui.set_text(r.sub, &line);
 	ui.set_attr(r.sub, "title", line);
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	if let Some(upgrade) = upgrade {
 		let id = row.id;
 		let title = match upgrade.command() {
@@ -621,7 +621,7 @@ fn self_hosted(app: &mut Tern, sec: NodeId) {
 /// What the Cloud section knows of the self-hosted API key in the secret
 /// store ([`API_KEY_ACCOUNT`](crate::settings::cloud::API_KEY_ACCOUNT)):
 /// never the key itself, only whether one is saved.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 #[derive(Default)]
 pub struct ApiKey {
 	/// Whether a key is saved; `None` until the first read lands.
@@ -671,7 +671,7 @@ fn key_op(app: &mut Tern, op: KeyOp) {
 
 /// Applies a finished API key read, store or clear: the row shows the new
 /// state; a failure says so in a toast.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn poll(app: &mut Tern) {
 	let Some(rx) = &app.prefs.api_key.running else {
 		return;

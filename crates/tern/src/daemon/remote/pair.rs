@@ -20,7 +20,7 @@
 //! and later connections need no secret.
 
 use std::net::SocketAddr;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use std::{
 	fmt::Write as _,
 	fs::OpenOptions,
@@ -33,9 +33,9 @@ use stencil_encoding::{
 	base64::{Engine as _, URL_SAFE_NO_PAD},
 };
 use stencil_net::NodeId;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use stencil_net::{Interfaces, KeyFiles, Network, NodeKey};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use stencil_sshkey::{self as sshkey, PublicKey};
 
 use super::{HostSpec, spec};
@@ -63,10 +63,10 @@ pub const LIFETIME: i64 = 10 * 60;
 /// The offers file in the service's state directory.
 pub const OFFERS: &str = "pair_offers";
 /// Offers kept live at once: minting another drops the oldest.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 const MAX_OFFERS: usize = 4;
 /// The largest offers file read.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 const MAX_OFFERS_FILE: u64 = 16 << 10;
 
 /// A "Connect from mobile" link.
@@ -278,7 +278,7 @@ fn decode_secret(secret: &str) -> Option<[u8; SECRET_LEN]> {
 }
 
 /// SHA-256 of `bytes`.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn digest(bytes: &[u8]) -> [u8; 32] {
 	use sha2::Digest as _;
 	let mut out = [0; 32];
@@ -288,13 +288,13 @@ fn digest(bytes: &[u8]) -> [u8; 32] {
 
 /// Whether `a` and `b` are equal, in time independent of where they
 /// differ.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn same(a: &[u8; 32], b: &[u8; 32]) -> bool {
 	a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 /// A live offer as the window holds it: the secret is never written down.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Offer {
 	/// Its short id in the offers file.
@@ -306,7 +306,7 @@ pub struct Offer {
 }
 
 /// One line of the offers file: `id sha256-hex expires`.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Entry {
 	/// The offer's id.
@@ -318,7 +318,7 @@ struct Entry {
 }
 
 /// The offers in `text`; malformed lines are skipped.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn entries(text: &str) -> Vec<Entry> {
 	text
 		.lines()
@@ -334,7 +334,7 @@ fn entries(text: &str) -> Vec<Entry> {
 
 /// The offers file in `dir`, as long as it is this user's alone; empty
 /// when missing, too big or not to be trusted.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn read(dir: &Path) -> Vec<Entry> {
 	let Ok(file) = stencil_sys::fs::open_no_follow(&dir.join(OFFERS), OpenOptions::new().read(true))
 	else {
@@ -379,13 +379,13 @@ fn private(file: &std::fs::File) -> io::Result<bool> {
 }
 
 /// How long [`rewrite`] waits for another holder of the offers lock.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Rewrites the offers file in `dir` with what `change` makes of its
 /// live offers (expired ones dropped first), holding the lock beside it
 /// throughout; returns what `change` returned.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn rewrite<T>(dir: &Path, now: i64, change: impl FnOnce(&mut Vec<Entry>) -> T) -> io::Result<T> {
 	use stencil_sys::fs::{open_no_follow, private_files};
 	stencil_sys::fs::private_dirs()
@@ -448,7 +448,7 @@ fn rewrite<T>(dir: &Path, now: i64, change: impl FnOnce(&mut Vec<Entry>) -> T) -
 ///
 /// # Errors
 /// When there is no randomness or the file cannot be written.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn mint(dir: &Path, now: i64) -> io::Result<Offer> {
 	let mut secret = [0; SECRET_LEN];
 	getrandom::fill(&mut secret).map_err(io::Error::other)?;
@@ -467,7 +467,7 @@ pub fn mint(dir: &Path, now: i64) -> io::Result<Offer> {
 
 /// Whether offer `id` in `dir` is still waiting at `now`: neither used
 /// nor expired nor revoked (the window's sheet polls it).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn pending(dir: &Path, id: &str, now: i64) -> bool {
 	read(dir).iter().any(|e| e.id == id && e.expires > now)
 }
@@ -477,7 +477,7 @@ pub fn pending(dir: &Path, id: &str, now: i64) -> bool {
 ///
 /// # Errors
 /// When the file cannot be written.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn revoke(dir: &Path, id: &str, now: i64) -> io::Result<()> {
 	rewrite(dir, now, |live| live.retain(|e| e.id != id))
 }
@@ -489,7 +489,7 @@ pub fn revoke(dir: &Path, id: &str, now: i64) -> io::Result<()> {
 ///
 /// # Errors
 /// When the file cannot be written.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn consume(dir: &Path, secret: &str, now: i64) -> io::Result<bool> {
 	let Some(bytes) = decode_secret(secret) else {
 		return Ok(false);
@@ -508,7 +508,7 @@ fn consume(dir: &Path, secret: &str, now: i64) -> io::Result<bool> {
 
 /// Why a pairing attempt admitted no key (the service's log; the peer
 /// hears the usual denial).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 #[derive(Debug, thiserror::Error)]
 pub(super) enum PairError {
 	/// The hello offered no key.
@@ -536,7 +536,7 @@ pub(super) enum PairError {
 ///
 /// # Errors
 /// [`PairError`].
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub(super) fn admit(
 	dir: &Path,
 	secret: &str,
@@ -565,7 +565,7 @@ pub(super) fn admit(
 /// # Errors
 /// Not an Ed25519 key ([`io::ErrorKind::InvalidInput`]), or the file
 /// cannot be read or written.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub(super) fn authorize(path: &Path, key: &PublicKey, today: &str) -> io::Result<bool> {
 	use stencil_sys::fs::{open_no_follow, private_files};
 	if !matches!(key.key(), sshkey::Key::Ed25519(_)) {
@@ -603,7 +603,7 @@ pub(super) fn authorize(path: &Path, key: &PublicKey, today: &str) -> io::Result
 
 /// The directory this user's own service keeps its state in (the host key,
 /// the offers): the installed service's `--state-dir`, else the default.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn service_dir() -> Option<PathBuf> {
 	let flag = super::install::installed(true).and_then(|s| s.state_dir);
 	super::serve::state_dir(true, flag.as_deref())
@@ -614,7 +614,7 @@ pub fn service_dir() -> Option<PathBuf> {
 ///
 /// # Errors
 /// When the key cannot be read or made.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn host_key(dir: &Path) -> io::Result<([u8; 32], String)> {
 	let key = NodeKey::load_or_create(dir, KeyFiles::TERN)?;
 	Ok((key.id().0, key.fingerprint().to_owned()))
@@ -630,7 +630,7 @@ pub fn sample_host() -> ([u8; 32], String) {
 /// This host's address on each private network it is on (Tailscale, then
 /// Cloudflare Mesh), with the service's port: where a phone on the same
 /// network reaches it when the endpoint id does not get through.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn network_addrs() -> Vec<SocketAddr> {
 	let interfaces = Interfaces::current();
 	Network::ALL
@@ -643,7 +643,7 @@ pub fn network_addrs() -> Vec<SocketAddr> {
 /// Whether this user's own service is installed and running (and sharing
 /// sessions is on), so a code can be scanned now. Blocks (asks the
 /// service manager).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn remote_access_on() -> bool {
 	crate::settings::Settings::load().share_sessions
 		&& super::install::installed(true).is_some_and(|s| s.user)
@@ -655,7 +655,7 @@ pub fn remote_access_on() -> bool {
 ///
 /// # Errors
 /// What went wrong, for people.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn allow_connections() -> Result<(), String> {
 	super::install::enable_user()
 }
@@ -667,7 +667,7 @@ pub fn allow_connections() -> Result<(), String> {
 /// Connect from mobile, it ignores the code and refuses the phone) starts
 /// again as the new one. A failure is logged; the code shows all the same.
 /// Blocks.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn restart_replaced_service() {
 	match super::install::restart_replaced_user() {
 		Ok(true) => tracing::info!("restarted the remote service as the installed build"),
@@ -774,7 +774,7 @@ mod tests {
 		assert_eq!(Link::parse(&crowded), Err(LinkError::BadAddr));
 	}
 
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	#[test]
 	fn a_held_offers_lock_fails_within_the_bound() {
 		let dir = tempfile::tempdir().expect("tmp");
@@ -789,7 +789,7 @@ mod tests {
 		mint(dir.path(), 1_800_000_000).expect("free again");
 	}
 
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	#[test]
 	fn an_offer_is_used_once_before_it_expires() {
 		let dir = tempfile::tempdir().expect("tmp");
@@ -831,7 +831,7 @@ mod tests {
 		assert!(many[1..].iter().all(|o| pending(dir.path(), &o.id, now)));
 	}
 
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	#[test]
 	fn authorizing_appends_an_ed25519_key_once_and_refuses_others() {
 		let dir = tempfile::tempdir().expect("tmp");

@@ -59,7 +59,7 @@ use self::{
 use super::Tern;
 use crate::{
 	daemon::{
-		client::ProfileSession,
+		client::{Client, ProfileSession},
 		profile::{Key, ProfileReply, Progress, Recorded},
 	},
 	files::wire,
@@ -1188,9 +1188,19 @@ pub fn sync(app: &mut Tern) {
 	}
 }
 
+/// Moves every recording session followed on `host` to its new connection
+/// `client` ([`crate::view::reconnect`]).
+pub(crate) fn reattach(app: &mut Tern, host: hosts::HostId, client: &Client) {
+	for (&id, hosted) in &mut app.profiles.hosted {
+		if hosts::host_of(id) == host {
+			hosted.session.reattach(client);
+		}
+	}
+}
+
 /// Follows block `id`'s recording on its host (started at `since`): a
-/// session watching it, carried over to the host's current connection
-/// when the window redials. Out of reach, what was heard stays; a host running
+/// session watching it ([`reattach`] carries it over when the window
+/// redials). Out of reach, what was heard stays; a host running
 /// an older Tern is followed no more ([`show_of`] says so).
 fn follow(app: &mut Tern, id: u64, since: u64) {
 	let host = hosts::host_of(id);
@@ -1204,7 +1214,7 @@ fn follow(app: &mut Tern, id: u64, since: u64) {
 	}
 	let key = Key { block: id, since };
 	match profiles.hosted.get_mut(&id) {
-		Some(hosted) if hosted.key == key => hosted.session.reattach(client),
+		Some(hosted) if hosted.key == key => {},
 		_ => {
 			tracing::debug!(host, block = id, "following a host's profile recording");
 			let session = client.profile_session();

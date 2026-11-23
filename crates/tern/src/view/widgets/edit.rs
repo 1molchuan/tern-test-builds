@@ -438,8 +438,7 @@ fn build(app: &mut Tern, catalog: Vec<Entry>) {
 			.enumerate()
 			.filter(|(_, e)| e.group == group)
 			.collect();
-		let usage = group == Group::Usage
-			&& !cfg!(any(target_arch = "wasm32", target_os = "ios", target_os = "android"));
+		let usage = group == Group::Usage && !cfg!(not(desktop));
 		if entries.is_empty() && !usage {
 			continue;
 		}

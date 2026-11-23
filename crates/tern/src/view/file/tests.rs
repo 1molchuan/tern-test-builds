@@ -1,0 +1,704 @@
+//! Tests of file blocks: opening, loading, editing, saving and closing through
+//! a real file hub.
+
+use std::{
+	thread,
+	time::{Duration, Instant},
+};
+
+use super::{
+	paths::{file_url_text, fold_posix, linked_path},
+	*,
+};
+use crate::{
+	daemon::client::Update,
+	session::{Session, hosts::LOCAL},
+	settings::Settings,
+};
+
+#[test]
+fn rooted_markdown_images_resolve_from_the_repository_root() {
+	let tmp = tempfile::tempdir().expect("a temporary folder");
+	let repo = tmp.path().join("repo");
+	std::fs::create_dir_all(repo.join(".git")).expect("a repository");
+	std::fs::create_dir_all(repo.join("docs")).expect("a folder in it");
+	let readme = FileRef { host: LOCAL, path: repo.join("docs/README.md") };
+	assert_eq!(asset_path(&readme, "/img/a.png"), repo.join("img/a.png"));
+	assert_eq!(asset_path(&readme, "b.png"), repo.join("docs/b.png"));
+	let outside = FileRef { host: LOCAL, path: tmp.path().join("notes.md") };
+	assert_eq!(asset_path(&outside, "/img/a.png"), PathBuf::from("/img/a.png"));
+}
+
+#[test]
+fn cpu_profiles_open_as_profiles_and_source_opens_as_a_file() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, dir.path().to_path_buf(), true));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	let path = dir.path().join("capture.CPUPROFILE");
+	let file = FileRef::local(&path);
+	let id = open(&mut app, Open::new(file.clone(), Where::Tab)).expect("profile");
+	assert_eq!(
+		app.session
+			.pane(id)
+			.and_then(Pane::profile)
+			.map(|b| &b.path),
+		Some(&path)
+	);
+	let source = open_source(&mut app, Open::new(file, Where::Tab)).expect("source");
+	assert!(app.session.pane(source).and_then(Pane::file).is_some());
+	assert_ne!(source, id);
+	assert!(
+		associations()
+			.file_types
+			.iter()
+			.any(|f| f.extensions.iter().any(|e| e == "cpuprofile"))
+	);
+}
+
+#[test]
+fn a_local_page_from_the_files_pane_opens_in_a_browser_block() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, dir.path().to_path_buf(), true));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	// Opens resolve this machine's paths to canonical ones (macOS's
+	// `/var` is `/private/var`).
+	let path = dir.path().canonicalize().expect("dir").join("index.html");
+	std::fs::write(&path, "<h1>hi</h1>").expect("write");
+	let url = stencil_os::path::file_url(&path).expect("url");
+	let file = FileRef::local(&path);
+	let page = open_from(&mut app, Open::new(file.clone(), Where::Tab), plugins::Origin::Files)
+		.block()
+		.expect("page");
+	assert_eq!(app.session.browser_showing(&url), Some(page));
+	assert!(app.session.pane(page).and_then(Pane::file).is_none());
+	// A line asks for the source.
+	let mut source = Open::new(file, Where::Tab);
+	source.line = Some(1);
+	let source = open_from(&mut app, source, plugins::Origin::Files)
+		.block()
+		.expect("source");
+	assert!(app.session.pane(source).and_then(Pane::file).is_some());
+}
+
+/// A file dropped on a document links relative to the document's folder
+/// when they share more than the root.
+#[test]
+fn dropped_files_link_relative_to_the_document() {
+	let dir = Path::new("/Users/me/notes");
+	let link = |p: &str| relative_link(dir, Path::new(p));
+	assert_eq!(link("/Users/me/notes/img/cat photo.png").as_deref(), Some("img/cat photo.png"));
+	assert_eq!(link("/Users/me/Desktop/a.pdf").as_deref(), Some("../Desktop/a.pdf"));
+	assert_eq!(link("/Users/you/a.pdf").as_deref(), Some("../../you/a.pdf"));
+	assert_eq!(link("/tmp/a.png"), None, "only the root in common");
+	assert_eq!(relative_link(dir, Path::new("rel/a.png")), None);
+}
+
+/// A Windows client opens the drive path every way tools write it, not a
+/// path on the current drive that does not exist.
+#[test]
+fn windows_file_urls_keep_their_drive() {
+	let text = |url: &str| file_url_text(url, true, |_| true).map(|(path, ..)| path);
+	let memo = "C:/Users/山田/メモ.txt";
+	for url in [
+		"file:///C:/Users/%E5%B1%B1%E7%94%B0/%E3%83%A1%E3%83%A2.txt",
+		"file://host/C:/Users/山田/メモ.txt",
+		"file://C:/Users/山田/メモ.txt",
+	] {
+		assert_eq!(text(url).as_deref(), Some(memo), "{url}");
+	}
+	let eza = r"file://C:\Users\山田\メモ.txt";
+	assert_eq!(text(eza).as_deref(), Some(r"C:\Users\山田\メモ.txt"));
+	assert_eq!(text(r"file://host/C:\x").as_deref(), Some(r"C:\x"));
+	let at = file_url_text("file:///C:/a.rs#L3C9", true, |_| true);
+	assert_eq!(at, Some((String::from("C:/a.rs"), Some(3), Some(9))));
+	// Elsewhere the first segment is the host.
+	let unix = file_url_text("file://C:/x", false, |_| true);
+	assert_eq!(unix.map(|(path, ..)| path).as_deref(), Some("/x"));
+}
+
+/// The links Lens writes for Windows paths (`file_url_of`) open those
+/// paths: a drive path, and a UNC share on its server rather than
+/// `\share\…` on the current drive, escapes and all.
+#[test]
+fn windows_file_urls_round_trip_from_lens() {
+	// `me` is this machine; any other name is a server.
+	let open = |url: &str| file_url_text(url, true, |server| server != "me");
+	let path = |p: &str| {
+		let url = stencil_os::path::file_url_of(p.as_bytes(), stencil_os::path::PathStyle::Windows)?;
+		open(&url).map(|(path, ..)| path)
+	};
+	let memo = "C:/Users/山田/メモ #1.txt";
+	assert_eq!(path(memo).as_deref(), Some(memo));
+	let share = path("//server/share/山田/メモ.txt");
+	assert_eq!(share.as_deref(), Some(r"\\server\share\山田\メモ.txt"));
+	assert_eq!(path("//サーバ/共有/a.txt").as_deref(), Some(r"\\サーバ\共有\a.txt"));
+	let at = open("file://server/share/a.rs#L3");
+	assert_eq!(at, Some((String::from(r"\\server\share\a.rs"), Some(3), None)));
+	// This machine's own name, `localhost` or none: a path here.
+	for url in ["file://me/Users/x", "file://localhost/Users/x", "file:///Users/x"] {
+		assert_eq!(open(url).map(|(path, ..)| path).as_deref(), Some("/Users/x"), "{url}");
+	}
+	// A remote host's pane on a Windows client: the name is that host.
+	let remote = file_url_text("file://box/home/me/x", true, |_| false);
+	assert_eq!(remote.map(|(path, ..)| path).as_deref(), Some("/home/me/x"));
+}
+
+/// A remote document's `~` link is the remote home, not this machine's,
+/// and a `..` above it stays for the host's hub to resolve.
+#[test]
+fn remote_document_links_keep_the_hosts_home() {
+	let (host, dir) = (3, Path::new("/home/me/docs"));
+	assert_eq!(linked_path(host, dir, "~/notes.md"), Path::new("~/notes.md"));
+	assert_eq!(linked_path(host, dir, "~/../file"), Path::new("~/../file"));
+	assert_eq!(linked_path(host, dir, "~/a/../../file"), Path::new("~/../file"));
+	assert_eq!(linked_path(host, dir, "../a.md"), Path::new("/home/me/a.md"));
+	assert_eq!(linked_path(host, dir, "/etc/hosts"), Path::new("/etc/hosts"));
+	// On this machine `~` is its home.
+	let home = crate::session::home_dir();
+	assert_eq!(linked_path(LOCAL, dir, "~/notes.md"), home.join("notes.md"));
+}
+
+/// A remote Windows host's path stays whole on a Mac, whose rules call
+/// it relative, rather than going under the pane's directory.
+#[test]
+fn remote_windows_paths_are_absolute_on_any_client() {
+	let (host, dir) = (3, Path::new(r"C:\Users\me\proj"));
+	let shot = r"C:\Users\me\.cache\tern\attachments\00ab\shot.png";
+	assert_eq!(linked_path(host, dir, shot), Path::new(shot));
+	// omp's and `file:` URLs' form of a drive path.
+	assert_eq!(linked_path(host, dir, "/C:/Users/me/a.png"), Path::new("C:/Users/me/a.png"));
+	let unc = r"\\server\share\a.md";
+	assert_eq!(linked_path(host, Path::new("/home/me"), unc), Path::new(unc));
+	let link = file_url("file:///C:/Users/me/a.rs#L3", host);
+	assert_eq!(link, Some((PathBuf::from("C:/Users/me/a.rs"), Some(3), None)));
+	let eza = file_url(r"file://C:\Users\me\a.rs", host).map(|(path, ..)| path);
+	assert_eq!(eza, Some(PathBuf::from(r"C:\Users\me\a.rs")));
+}
+
+/// A window whose daemon attaches after its first frames (one boot
+/// started, a stale one replaced) shows the daemon's notes, not empty
+/// ones of its own in-process hub.
+#[test]
+fn a_daemon_attaching_after_the_first_frames_serves_its_notes() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let socket = crate::daemon::private_socket(dir.path());
+	// The daemon's notes: `<socket>.state` → `<socket>.buffers` →
+	// `<socket>.notes`.
+	let journals = socket.with_added_extension("buffers");
+	let notes = crate::files::hub::notes_dir(&journals);
+	std::fs::create_dir_all(&notes).expect("notes dir");
+	let id = "0123456789abcdef0123456789abcdef";
+	std::fs::write(notes.join(format!("{id}.md")), "kept by the daemon\n").expect("note");
+	let served = socket.clone();
+	stencil_thread::Builder::new("tern-test-daemon", stencil_thread::Qos::User)
+		.spawn(move || crate::daemon::serve(&served))
+		.expect("daemon thread");
+
+	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, dir.path().to_path_buf(), true));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.render();
+	let deadline = Instant::now() + Duration::from_secs(5);
+	let (client, welcome) = loop {
+		match Client::connect_to(&socket) {
+			Ok(attached) => break attached,
+			Err(error) => assert!(Instant::now() < deadline, "no daemon: {error}"),
+		}
+		thread::sleep(Duration::from_millis(5));
+	};
+	app.session.attach(client, welcome);
+	app.session.set_wake(stencil_thread::Wake::Noop);
+	let block = open(&mut app, Open::new(FileRef::note(LOCAL, id), Where::Default))
+		.expect("the note's block");
+
+	let deadline = Instant::now() + Duration::from_secs(10);
+	let text = loop {
+		poll(&mut app);
+		app.render();
+		let doc = app.files.doc_of_block(block);
+		if let Some(text) = doc
+			.filter(|d| d.load == Load::Ready)
+			.and_then(|d| d.text.clone())
+		{
+			break text.borrow().text.to_string();
+		}
+		assert!(Instant::now() < deadline, "the note never loaded");
+		thread::sleep(Duration::from_millis(10));
+	};
+	assert_eq!(text, "kept by the daemon\n");
+}
+
+/// A window whose daemon connection was replaced (Restart session
+/// daemon, a reattach) opens files through the new one, though the old
+/// connection's loss reaches the file link only after.
+#[test]
+fn files_open_through_a_replaced_daemon_connection() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let socket = crate::daemon::private_socket(dir.path());
+	let served = socket.clone();
+	stencil_thread::Builder::new("tern-test-daemon", stencil_thread::Qos::User)
+		.spawn(move || crate::daemon::serve(&served))
+		.expect("daemon thread");
+	let path = dir.path().join("CHANGELOG.md");
+	std::fs::write(&path, "# Changelog\n").expect("file");
+	let connect = || {
+		let deadline = Instant::now() + Duration::from_secs(5);
+		loop {
+			match Client::connect_to(&socket) {
+				Ok(attached) => break attached,
+				Err(error) => assert!(Instant::now() < deadline, "no daemon: {error}"),
+			}
+			thread::sleep(Duration::from_millis(5));
+		}
+	};
+
+	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, dir.path().to_path_buf(), true));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	let (old, welcome) = connect();
+	app.session.attach(old.clone(), welcome);
+	app.session.set_wake(stencil_thread::Wake::Noop);
+	app.render();
+	// The new connection takes over and the old one closes; its loss is
+	// queued for the file link (it hears before the session does).
+	let (new, welcome) = connect();
+	app.session.attach(new, welcome);
+	let deadline = Instant::now() + Duration::from_secs(5);
+	while !old.updates().contains(&Update::Lost) {
+		assert!(Instant::now() < deadline, "the old connection never closed");
+		thread::sleep(Duration::from_millis(5));
+	}
+	app.render();
+	poll(&mut app);
+
+	let block = open(&mut app, Open::new(FileRef::local(&path), Where::Default)).expect("the block");
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		poll(&mut app);
+		app.render();
+		match app.files.doc_of_block(block).map(|d| &d.load) {
+			Some(Load::Ready) => break,
+			Some(Load::Failed(failure)) => panic!("the file did not open: {failure:?}"),
+			_ => assert!(Instant::now() < deadline, "the file never loaded"),
+		}
+		thread::sleep(Duration::from_millis(10));
+	}
+}
+
+/// Every block on a file shows it the one way its content settled: a
+/// second block on a binary `.obj` (a compiler's object file) shows
+/// hex as the first does, not the 3D view the name suggests.
+#[test]
+fn a_block_opened_on_an_open_file_shows_its_settled_kind() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let path = dir.path().join("main.obj");
+	std::fs::write(&path, b"\x64\x86\x01\0\0\0\0\0\0\0\0\0\0\0\0\0.text\0\0\0").expect("file");
+	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, dir.path().to_path_buf(), true));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.session.set_wake(stencil_thread::Wake::Noop);
+	app.render();
+	let shown = |app: &Tern, id: u64| {
+		app.session
+			.pane(id)
+			.and_then(Pane::file)
+			.map(|b| (b.kind, b.mode))
+	};
+	let file = FileRef::local(&path);
+	let first = open(&mut app, Open::new(file.clone(), Where::Default)).expect("the block");
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while shown(&app, first) != Some((Kind::Hex, Mode::Hex)) {
+		assert!(Instant::now() < deadline, "never settled: {:?}", shown(&app, first));
+		poll(&mut app);
+		app.render();
+		thread::sleep(Duration::from_millis(10));
+	}
+
+	let second = open(&mut app, Open::new(file, Where::Beside)).expect("a second block");
+	app.render();
+	assert_ne!(second, first);
+	assert_eq!(shown(&app, second), Some((Kind::Hex, Mode::Hex)));
+}
+
+/// A file `name` holding `text` in `dir`, by its canonical path.
+fn file_in(dir: &Path, name: &str, text: &str) -> FileRef {
+	let path = dir.join(name);
+	std::fs::write(&path, text).expect("fixture");
+	FileRef::local(path.canonicalize().expect("canonical"))
+}
+
+/// A window whose files on this machine go to `hub` in process, and a
+/// file block in it (on `block.md`) for documents to belong to.
+fn window_on(hub: &Arc<crate::files::hub::Hub>, dir: &Path) -> (Tern, u64) {
+	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, dir.to_path_buf(), true));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.files.client.in_process(LOCAL, hub);
+	app.files.linked.push((LOCAL, None));
+	app.files.local = true;
+	app.session.set_wake(stencil_thread::Wake::Noop);
+	app.render();
+	let file = file_in(dir, "block.md", "");
+	let block = open(&mut app, Open::new(file, Where::Default)).expect("a block");
+	app.render();
+	(app, block)
+}
+
+/// A hub without journals.
+fn hub() -> Arc<crate::files::hub::Hub> {
+	Arc::new(crate::files::hub::Hub::start(None).expect("hub"))
+}
+
+/// Polls `app` until `done` holds.
+fn until(app: &mut Tern, what: &str, done: impl Fn(&Tern) -> bool) {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while !done(app) {
+		assert!(Instant::now() < deadline, "gave up waiting for {what}");
+		poll(app);
+		app.render();
+		thread::sleep(Duration::from_millis(5));
+	}
+}
+
+/// Polls another window's `files` until it hears an event `done` accepts.
+fn hear(files: &mut client::Files, what: &str, done: impl Fn(&FileEvent) -> bool) {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		let heard: Vec<FileEvent> = files.poll().collect();
+		if heard.iter().any(&done) {
+			return;
+		}
+		assert!(Instant::now() < deadline, "gave up waiting for {what}");
+		thread::sleep(Duration::from_millis(5));
+	}
+}
+
+/// Whether handle `h`'s document loaded.
+fn loaded(app: &Tern, h: DocHandle) -> bool {
+	document(app, h).is_some_and(|s| s.load == Load::Ready)
+}
+
+/// Handle `h`'s text.
+fn text_of(app: &Tern, h: DocHandle) -> Option<String> {
+	document(app, h)?.text.map(|t| t.to_string())
+}
+
+/// The palette's Search scope finds a line through the hub, marks the
+/// match and opens the file at it.
+#[test]
+fn project_search_lists_matching_lines_and_opens_the_file_at_one() {
+	use super::super::palette::{self, Scope};
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, _) = window_on(&hub, dir.path());
+	file_in(dir.path(), "notes.txt", "alpha\nbeta needle\n");
+	palette::open_scope(&mut app, Scope::Search);
+	palette::set_query(&mut app, "needle");
+	let deadline = Instant::now() + Duration::from_secs(10);
+	let rows = loop {
+		poll(&mut app);
+		let rows = palette::find(&mut app, Scope::Search, "needle");
+		if !rows.is_empty() {
+			break rows;
+		}
+		assert!(Instant::now() < deadline, "gave up waiting for the search");
+		thread::sleep(Duration::from_millis(5));
+	};
+	let row = &rows[0];
+	assert_eq!(rows.len(), 1);
+	assert_eq!((row.group.as_str(), row.label.as_str()), ("notes.txt", "beta needle"));
+	assert_eq!((row.sub.as_str(), &row.marks[..]), ("line 2", &[5, 6, 7, 8, 9, 10][..]));
+	palette::run_found(&mut app, row, "needle");
+	let opened = app
+		.session
+		.panes
+		.iter()
+		.filter_map(Pane::file)
+		.find(|b| b.file.name() == "notes.txt")
+		.expect("the file opened");
+	assert_eq!(opened.goto, Some((1, 5)));
+}
+
+/// One block holds a document on each of two files, each saving its
+/// own file.
+#[test]
+fn a_block_holds_documents_on_two_files() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, block) = window_on(&hub, dir.path());
+	let a = file_in(dir.path(), "a.md", "alpha\n");
+	let b = file_in(dir.path(), "b.md", "beta\n");
+	let ha = open_document(&mut app, block, &a, false);
+	let hb = open_document(&mut app, block, &b, false);
+	assert_ne!(ha, hb);
+	assert_eq!(open_document(&mut app, block, &a, false), ha);
+	until(&mut app, "both loads", |app| loaded(app, ha) && loaded(app, hb));
+	assert_eq!(text_of(&app, ha).as_deref(), Some("alpha\n"));
+	assert_eq!(text_of(&app, hb).as_deref(), Some("beta\n"));
+
+	replace_document(&mut app, ha, "alpha 2\n");
+	save_document(&mut app, ha, None, None, false);
+	until(&mut app, "the save", |app| {
+		document_save_state(app, ha) == SaveState::Saved { created: false }
+	});
+	assert_eq!(std::fs::read_to_string(&a.path).expect("a"), "alpha 2\n");
+	assert_eq!(std::fs::read_to_string(&b.path).expect("b"), "beta\n");
+	assert_eq!(document_save_state(&app, hb), SaveState::Idle);
+	assert!(document(&app, ha).is_some_and(|s| s.clean));
+}
+
+/// A handle and a file block on one file share its document: the
+/// handle's change shows in the block, without an undo entry there.
+#[test]
+fn a_handle_and_a_file_block_share_one_document() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, block) = window_on(&hub, dir.path());
+	let file = file_in(dir.path(), "shared.md", "one\n");
+	let shown = open(&mut app, Open::new(file.clone(), Where::Beside)).expect("a file block");
+	let h = open_document(&mut app, block, &file, true);
+	until(&mut app, "the load", |app| loaded(app, h));
+	let doc = app.files.doc_of_handle(h).map(|d| d.id);
+	assert!(doc.is_some());
+	assert_eq!(app.files.doc_of_block(shown).map(|d| d.id), doc);
+
+	let state = document(&app, h).expect("open");
+	let changes = ChangeSet::insert(state.text.as_ref().map_or_default(Rope::len), 0, "zero\n");
+	change_document(&mut app, h, state.version, &changes).expect("the change");
+	assert!(
+		change_document(&mut app, h, state.version, &changes).is_err(),
+		"a change against an old version is refused"
+	);
+	let text = app
+		.files
+		.doc_of_block(shown)
+		.and_then(|d| d.text.clone())
+		.expect("the block's text");
+	assert_eq!(text.borrow().text.to_string(), "zero\none\n");
+	assert!(text.borrow_mut().undo().is_none(), "no undo entry in the block");
+	assert!(!document(&app, h).expect("open").clean);
+	assert!(
+		app.session
+			.pane(shown)
+			.and_then(Pane::file)
+			.is_some_and(|b| b.dirty)
+	);
+}
+
+/// A handle's save over a change on disk reports `Changed` to the
+/// handle alone (no Overwrite? box), and overwrites with its hash.
+#[test]
+fn a_save_over_an_outside_change_reports_changed() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, block) = window_on(&hub, dir.path());
+	let file = file_in(dir.path(), "c.md", "x\n");
+	let h = open_document(&mut app, block, &file, false);
+	until(&mut app, "the load", |app| loaded(app, h));
+	replace_document(&mut app, h, "mine\nx\n");
+	std::fs::write(&file.path, "theirs\n").expect("outside write");
+	save_document(&mut app, h, None, None, false);
+	assert_eq!(document_save_state(&app, h), SaveState::Saving);
+	until(&mut app, "the save's answer", |app| document_save_state(app, h) != SaveState::Saving);
+	let SaveState::Changed(disk) = document_save_state(&app, h) else {
+		panic!("not a conflict: {:?}", document_save_state(&app, h));
+	};
+	assert!(app.files.asking.is_empty(), "no Overwrite? box for a handle's save");
+	assert!(
+		app.files
+			.doc_of_handle(h)
+			.is_some_and(|d| d.save_failed.is_none())
+	);
+
+	save_document(&mut app, h, None, Some(disk.hash), false);
+	until(&mut app, "the overwrite", |app| {
+		matches!(document_save_state(app, h), SaveState::Saved { .. })
+	});
+	assert_eq!(std::fs::read_to_string(&file.path).expect("read"), "mine\nx\n");
+}
+
+/// Another window's save reaches a handle as a disk change.
+#[test]
+fn another_windows_save_moves_the_disk_sequence() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, block) = window_on(&hub, dir.path());
+	let file = file_in(dir.path(), "notes.md", "one\n");
+	let h = open_document(&mut app, block, &file, false);
+	until(&mut app, "the load", |app| loaded(app, h));
+	let seq = document(&app, h).expect("open").disk_seq;
+
+	let mut other = client::Files::new();
+	other.in_process(LOCAL, &hub);
+	let doc = other.open(&file, false);
+	hear(&mut other, "the other window's load", |e| matches!(e, FileEvent::Loaded { .. }));
+	other.edit(doc, &ChangeSet::insert(4, 4, "two\n"));
+	other.save(doc, None, None);
+	hear(&mut other, "the other window's save", |e| matches!(e, FileEvent::Saved { .. }));
+
+	until(&mut app, "the save here", |app| document(app, h).is_some_and(|s| s.disk_seq > seq));
+	let state = document(&app, h).expect("open");
+	assert_eq!(state.text.map(|t| t.to_string()).as_deref(), Some("one\ntwo\n"));
+	assert!(state.clean);
+	assert_eq!(document_save_state(&app, h), SaveState::Idle);
+}
+
+/// A hub that lost its buffers (a restart) reopens each file: the bar
+/// shows only where the window's unsaved text and the disk both changed.
+#[test]
+fn a_reopened_file_raises_the_bar_only_over_a_real_conflict() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let (mut app, block) = window_on(&hub(), dir.path());
+	let names = ["same.md", "theirs.md", "mine.md", "both.md"];
+	let files: Vec<FileRef> = names
+		.iter()
+		.map(|n| file_in(dir.path(), n, "x\n"))
+		.collect();
+	let handles: Vec<DocHandle> = files
+		.iter()
+		.map(|f| open_document(&mut app, block, f, false))
+		.collect();
+	until(&mut app, "the loads", |app| handles.iter().all(|&h| loaded(app, h)));
+	replace_document(&mut app, handles[2], "mine\nx\n");
+	replace_document(&mut app, handles[3], "mine\nx\n");
+	let seqs: Vec<u64> = handles
+		.iter()
+		.map(|&h| document(&app, h).expect("open").disk_seq)
+		.collect();
+	app.files.client.disconnect(LOCAL);
+	std::fs::write(&files[1].path, "theirs\n").expect("outside write");
+	std::fs::write(&files[3].path, "theirs\n").expect("outside write");
+	app.files.client.in_process(LOCAL, &hub());
+	until(&mut app, "the reopens", |app| {
+		handles.iter().zip(&seqs).all(|(&h, &seq)| {
+			app.files
+				.doc_of_handle(h)
+				.is_some_and(|d| d.disk_seq > seq && d.mine.is_none() && d.load == Load::Ready)
+		})
+	});
+	let seen: Vec<(String, Bar, bool, bool)> = handles
+		.iter()
+		.map(|&h| {
+			let d = app.files.doc_of_handle(h).expect("open");
+			let state = document(&app, h).expect("open");
+			(text_of(&app, h).expect("text"), d.bar, state.clean, d.updated.is_some())
+		})
+		.collect();
+	let expected = [
+		(String::from("x\n"), Bar::None, true, false),
+		(String::from("theirs\n"), Bar::None, true, true),
+		(String::from("mine\nx\n"), Bar::None, false, false),
+		(String::from("mine\nx\n"), Bar::Conflict, false, false),
+	];
+	assert_eq!(seen, expected, "{names:?}");
+}
+
+/// A document stays open while a file block or a handle binds it, and
+/// closes with the last; a handle goes with its block.
+#[test]
+fn closing_the_last_binder_closes_the_document() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, block) = window_on(&hub, dir.path());
+	let file = file_in(dir.path(), "kept.md", "kept\n");
+	let shown = open(&mut app, Open::new(file.clone(), Where::Beside)).expect("a file block");
+	// A block that stays, so the window keeps a pane.
+	let rest = file_in(dir.path(), "rest.md", "");
+	open(&mut app, Open::new(rest, Where::Beside)).expect("another block");
+	let h = open_document(&mut app, block, &file, false);
+	until(&mut app, "the load", |app| loaded(app, h));
+	let doc = app.files.doc_of_handle(h).map(|d| d.id).expect("bound");
+	assert_eq!(app.files.doc_of_block(shown).map(|d| d.id), Some(doc));
+	let open_doc = |app: &Tern| app.files.docs.iter().any(|d| d.id == doc);
+
+	app.session.close_pane(shown);
+	app.render();
+	assert!(open_doc(&app), "the handle keeps it open");
+	close_document(&mut app, h);
+	assert!(!open_doc(&app), "closed with its last binder");
+	assert!(document(&app, h).is_none());
+
+	let again = open_document(&mut app, block, &file, false);
+	until(&mut app, "the load again", |app| loaded(app, again));
+	app.session.close_pane(block);
+	app.render();
+	assert!(document(&app, again).is_none(), "gone with its block");
+	assert!(app.files.docs.iter().all(|d| d.file != file));
+}
+
+/// Closing a tab whose blocks hold unsaved text asks once about all of
+/// them; Save writes each file, and the tab closes once they are written.
+#[test]
+fn closing_a_tab_writes_each_unsaved_file_before_it_closes() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, _) = window_on(&hub, dir.path());
+	app.session.settings.confirm_close = crate::settings::ConfirmClose::Never;
+	app.session.new_tab();
+	let files = [file_in(dir.path(), "a.md", "alpha\n"), file_in(dir.path(), "b.md", "beta\n")];
+	let mut handles = Vec::new();
+	for file in &files {
+		let shown = open(&mut app, Open::new(file.clone(), Where::Beside)).expect("a file block");
+		handles.push(open_document(&mut app, shown, file, false));
+	}
+	until(&mut app, "the loads", |app| handles.iter().all(|&h| loaded(app, h)));
+	for &h in &handles {
+		replace_document(&mut app, h, "edited\n");
+	}
+	let tab = app.session.tab().map(|t| t.id).expect("the new tab");
+	let open_tab = |app: &Tern| app.session.tabs.iter().any(|t| t.id == tab);
+
+	assert_eq!(guard::close(&mut app, guard::Target::Tab(tab)), guard::Closing::Asking);
+	let [id] = app.system.dialogs().collect::<Vec<_>>()[..] else {
+		panic!("one question about both files");
+	};
+	assert!(open_tab(&app), "nothing closes before the answer");
+	let save = DialogResult::Message { button: 0, checked: false };
+	stencil_system::answer_dialog(&mut app, id, save);
+	until(&mut app, "the tab closing once its files are written", |app| !open_tab(app));
+	for file in &files {
+		assert_eq!(std::fs::read_to_string(&file.path).expect("the file"), "edited\n");
+	}
+}
+
+/// Save in a block's close question writes a file that does not exist
+/// yet before the block closes.
+#[test]
+fn saving_a_new_file_on_close_writes_it_before_the_block_closes() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, _) = window_on(&hub, dir.path());
+	let path = dir.path().canonicalize().expect("canonical").join("new.md");
+	let file = FileRef::local(&path);
+	let shown = open(&mut app, Open::new(file.clone(), Where::Beside)).expect("a file block");
+	let h = open_document(&mut app, shown, &file, true);
+	until(&mut app, "the load", |app| loaded(app, h));
+	assert!(app.files.doc_of_block(shown).is_some_and(|d| d.new_file), "not on disk yet");
+	replace_document(&mut app, h, "fresh\n");
+
+	assert!(!close_pane(&mut app, shown), "unsaved text asks first");
+	let [id] = app.system.dialogs().collect::<Vec<_>>()[..] else {
+		panic!("one close question");
+	};
+	let save = DialogResult::Message { button: 0, checked: false };
+	stencil_system::answer_dialog(&mut app, id, save);
+	until(&mut app, "the block closing once written", |app| app.session.pane(shown).is_none());
+	assert_eq!(std::fs::read_to_string(&path).expect("the new file"), "fresh\n");
+}
+
+/// A Linux host's path a Windows client folded keeps `/`, so the host
+/// opens that file rather than a new, empty one named with `\`.
+#[test]
+fn remote_paths_fold_with_slashes() {
+	assert_eq!(fold_posix(r"/home/me/proj\src\main.rs"), "/home/me/proj/src/main.rs");
+	assert_eq!(fold_posix(r"\home\me\proj\..\notes.md"), "/home/me/notes.md");
+	assert_eq!(fold_posix("/home/me/./a/../../.."), "/");
+	assert_eq!(fold_posix("~/src/../notes.md"), "~/notes.md");
+	// Above the host's home: its hub expands `~` first.
+	assert_eq!(fold_posix("~/../file"), "~/../file");
+	assert_eq!(fold_posix(r"~\a\..\..\file"), "~/../file");
+	assert_eq!(fold_posix("/~/../file"), "/file");
+}

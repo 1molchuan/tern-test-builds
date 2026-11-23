@@ -212,7 +212,7 @@ fn load(source: &Source) -> Result<Vec<PremulBitmap>, String> {
 
 /// The picture at `url`: from the cache, else downloaded (and cached once
 /// it decodes).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn fetch(url: &str) -> Result<Vec<PremulBitmap>, String> {
 	use sha2::{Digest, Sha256};
 	use stencil_encoding::hex;
@@ -281,7 +281,7 @@ fn read(path: &Path) -> std::io::Result<Vec<u8>> {
 }
 
 /// Writes `bytes` to `path` whole (a rename); failing only costs a refetch.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn store(path: &Path, bytes: &[u8]) {
 	let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
 	let stored = path

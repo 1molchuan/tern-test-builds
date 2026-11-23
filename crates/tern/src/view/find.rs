@@ -549,6 +549,7 @@ fn start_async_search(app: &mut Tern, generation: u64) {
 	let (tx, rx) = flume::bounded(1);
 	app.find.pending_rx = Some(rx);
 	let wake = app
+		.wakes
 		.woken
 		.as_ref()
 		.map_or_else(|| app.session.waker_for(Source::Find), |woken| woken.tagged(Source::Find));

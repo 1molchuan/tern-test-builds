@@ -68,7 +68,10 @@ use stencil_window::grammar::{Grammar, OnOff};
 use self::table::{Cells, Fill, Row};
 use super::{Tern, menus};
 use crate::{
-	daemon::{client::ProcsSession, procs::ProcsReply},
+	daemon::{
+		client::{Client, ProcsSession},
+		procs::ProcsReply,
+	},
 	session::{
 		Pane,
 		hosts::{self, HostId},
@@ -181,7 +184,7 @@ impl Procs {
 		let feed = self.feeds.entry(hosts::LOCAL).or_default();
 		if !matches!(feed.source, Source::Here(_)) {
 			#[cfg_attr(
-				any(target_arch = "wasm32", target_os = "ios", target_os = "android"),
+				not(desktop),
 				expect(clippy::default_constructed_unit_structs, reason = "the stand-in sampler")
 			)]
 			let mut live = live::Live::default();
@@ -298,7 +301,7 @@ impl Feed {
 
 /// Where the sampler runs: desktop builds read processes, the web client
 /// and iOS cannot (their blocks say so).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod live {
 	use std::{io, sync::Arc, time::Duration};
 
@@ -364,7 +367,7 @@ mod live {
 
 /// Where the sampler runs: desktop builds read processes, the web client
 /// and iOS cannot (their blocks say so).
-#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+#[cfg(not(desktop))]
 mod live {
 	use std::{io, sync::Arc, time::Duration};
 
@@ -921,9 +924,18 @@ pub fn sync(app: &mut Tern) {
 	}
 }
 
+/// Moves host `host`'s feed's daemon session to its new connection
+/// `client` ([`crate::view::reconnect`]).
+pub(crate) fn reattach(app: &mut Tern, host: HostId, client: &Client) {
+	if let Some(feed) = app.procs.feeds.get_mut(&host)
+		&& let Source::Daemon(session) = &mut feed.source
+	{
+		session.reattach(client);
+	}
+}
+
 /// Gives host `host`'s feed its source: this machine's sampler thread, else
-/// a session with the host's daemon (carried over to a new connection), or
-/// a note saying why there is none.
+/// a session with the host's daemon, or a note saying why there is none.
 fn connect(app: &mut Tern, host: HostId) {
 	if hosts::on_this_machine(host) {
 		app.procs.here();
@@ -934,9 +946,7 @@ fn connect(app: &mut Tern, host: HostId) {
 	let name = || session.host(host).map_or("The host", |h| h.name.as_str());
 	match session.screen_client(host) {
 		Some(client) if client.runs_procs() => {
-			if let Source::Daemon(session) = &mut feed.source {
-				session.reattach(client);
-			} else {
+			if !matches!(feed.source, Source::Daemon(_)) {
 				tracing::debug!(host, "process session opening");
 				feed.switch(Source::Daemon(client.procs_session()));
 				feed.note = None;
@@ -2405,7 +2415,7 @@ pub fn phone_pop(app: &mut Tern, id: u64, levels: usize) {
 mod tests {
 	use super::Script;
 
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	#[test]
 	fn sampling_pauses_while_the_window_is_out_of_sight() {
 		use std::{path::PathBuf, time::Duration};

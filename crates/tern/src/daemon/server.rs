@@ -3210,7 +3210,7 @@ impl Daemon {
 		#[cfg(all(unix, hosts))]
 		super::copy::remote_pbcopy(&mut env, base_env.as_deref(), &identity);
 		// Tern's omp, once installed, is the `omp` every pane runs.
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		crate::managed::pane_path(&mut env, base_env.as_deref());
 		let launcher: Vec<&str> = sandbox.iter().map(String::as_str).collect();
 		let options = SpawnOptions {

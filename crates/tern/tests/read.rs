@@ -1,7 +1,7 @@
 //! Shared readers agree with native fixture models and keep surface reads
 //! bounded.
 
-#![cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#![cfg(desktop)]
 
 use serde_json::{Value, json};
 use stencil_harness::{Session, Viewport};

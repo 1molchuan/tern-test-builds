@@ -59,11 +59,11 @@ pub fn open_in_tab(app: &mut Tern) {
 
 /// Opens the sheet, `in_tab` chosen.
 fn show(app: &mut Tern, in_tab: bool) {
-	app.phone.new.in_tab = in_tab;
-	app.phone.new.dir = None;
+	app.phone_ui.bar.new.in_tab = in_tab;
+	app.phone_ui.bar.new.dir = None;
 	let name = app.session.current_space().name.clone();
 	phone_sheet::open(app, Spec::new(format!("New in {name}")).class("pn-new"), |app, parts| {
-		app.phone.new.page = parts.page;
+		app.phone_ui.bar.new.page = parts.page;
 		fill(app);
 	});
 }
@@ -71,7 +71,8 @@ fn show(app: &mut Tern, in_tab: bool) {
 /// The folder a new block starts in: the chosen one, else the focused
 /// pane's.
 fn folder(app: &Tern) -> PathBuf {
-	app.phone
+	app.phone_ui
+		.bar
 		.new
 		.dir
 		.clone()
@@ -80,8 +81,8 @@ fn folder(app: &Tern) -> PathBuf {
 
 /// Fills the sheet's first page from the choices.
 fn fill(app: &mut Tern) {
-	let page = app.phone.new.page;
-	let in_tab = app.phone.new.in_tab;
+	let page = app.phone_ui.bar.new.page;
+	let in_tab = app.phone_ui.bar.new.in_tab;
 	let dir = display_path(&folder(app));
 	let git = git_line(app);
 	let agent = app.session.settings.agent_command.trim().to_owned();
@@ -177,10 +178,10 @@ fn git_line(app: &Tern) -> String {
 
 /// New tab or In tab chosen, with a selection tick.
 fn choose_place(app: &mut Tern, in_tab: bool) {
-	if app.phone.new.in_tab == in_tab {
+	if app.phone_ui.bar.new.in_tab == in_tab {
 		return;
 	}
-	app.phone.new.in_tab = in_tab;
+	app.phone_ui.bar.new.in_tab = in_tab;
 	touch::haptic(app, Haptic::Selection);
 	fill(app);
 }
@@ -206,7 +207,7 @@ fn pick_folder(app: &mut Tern) {
 				row = row.value("✓");
 			}
 			row.on_click(move |app| {
-				app.phone.new.dir = Some(dir.clone());
+				app.phone_ui.bar.new.dir = Some(dir.clone());
 				touch::haptic(app, Haptic::Selection);
 				phone_sheet::pop(app);
 				fill(app);
@@ -218,8 +219,8 @@ fn pick_folder(app: &mut Tern) {
 
 /// Creates `kind` where the choices say; the sheet drops first.
 fn create(app: &mut Tern, kind: Kind) {
-	let in_tab = app.phone.new.in_tab;
-	let dir = app.phone.new.dir.take();
+	let in_tab = app.phone_ui.bar.new.in_tab;
+	let dir = app.phone_ui.bar.new.dir.take();
 	phone_sheet::close(app);
 	touch::haptic(app, Haptic::Light);
 	match kind {

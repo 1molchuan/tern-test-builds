@@ -85,7 +85,7 @@ impl Pane {
 /// snapshots under Tern's cache directory unless `ephemeral` (headless
 /// sessions cache nothing), with AI help from Tern's or the user's omp
 /// ([`crate::omp::command`]); every other host's run through its link.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub(super) fn repos(settings: &GitSettings, ephemeral: bool) -> Repos {
 	let mut repos = Repos::new(settings, Later::default());
 	if super::hosts::runs_git_here(super::hosts::LOCAL) {
@@ -103,7 +103,7 @@ pub(super) fn repos(settings: &GitSettings, ephemeral: bool) -> Repos {
 
 /// The window's repositories over `settings`: every host's run through its
 /// link (this build runs no git of its own).
-#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+#[cfg(not(desktop))]
 pub(super) fn repos(settings: &GitSettings, _ephemeral: bool) -> Repos {
 	Repos::new(settings, Later::default())
 }
@@ -267,7 +267,7 @@ impl super::Session {
 		// After the summaries this poll applied: the first one names the
 		// branch, and the git reader wakes again only when one changes.
 		self.watch_pulls();
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		let changed = self.pulls.poll() || changed;
 		let changed = self.poll_repos() || changed;
 		if changed {

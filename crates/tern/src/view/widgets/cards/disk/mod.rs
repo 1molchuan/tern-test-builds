@@ -26,7 +26,7 @@
 //!
 //! Styles: `styles/cards/disk.css` (`.wgc-disk-*`).
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod sampler;
 
 use std::{collections::VecDeque, path::PathBuf};
@@ -161,7 +161,7 @@ struct DiskCard {
 	/// The remote host the meters show, by name (`None`: this machine).
 	remote:  Option<String>,
 	/// The sampler, while the card shows live data.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	sampler: Option<sampler::Sampler>,
 	/// What it shows.
 	model:   Model,
@@ -184,7 +184,7 @@ impl DiskCard {
 	}
 
 	/// Starts the sampler on the first read and takes the turns it brought.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	fn sample(&mut self, wake: &stencil_thread::Wake) {
 		if self.sampler.is_none() {
 			self.sampler = sampler::Sampler::start(wake.clone());
@@ -208,14 +208,14 @@ impl DiskCard {
 	}
 
 	/// This platform lists no volumes.
-	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+	#[cfg(not(desktop))]
 	fn sample(&mut self, _: &stencil_thread::Wake) {
 		let _ = &LAST;
 	}
 
 	/// Whether anything measures the disk's activity.
 	const fn measured(&self) -> bool {
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		if self.sampler.is_some() {
 			return true;
 		}
@@ -266,7 +266,7 @@ impl Card for DiskCard {
 		let feeds = &cx.app.widgets.feeds;
 		if feeds.fixed() {
 			if !self.fixed {
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+				#[cfg(desktop)]
 				{
 					self.sampler = None;
 				}
@@ -283,7 +283,7 @@ impl Card for DiskCard {
 			if self.fixed || remote != self.remote.as_deref() {
 				self.fixed = false;
 				self.remote = remote.map(str::to_owned);
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+				#[cfg(desktop)]
 				{
 					self.sampler = None;
 				}

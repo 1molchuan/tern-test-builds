@@ -61,7 +61,7 @@ struct Gpu {
 	/// What it shows.
 	model:   Model,
 	/// The process sampler, while it shows (not under the fixture).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	monitor: Option<super::super::feeds::ProcFeed>,
 	/// Its parts, once painted.
 	parts:   Option<Parts>,
@@ -251,7 +251,7 @@ impl Card for Gpu {
 impl Gpu {
 	/// Which apps use the GPU, from the card's sampler (started on the
 	/// first read).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	fn apps(&mut self, cx: &Cx<'_>) -> Apps {
 		use super::super::feeds::ProcFeed;
 		if self.monitor.as_ref().is_none_or(|m| !m.follows(cx.app)) {
@@ -280,7 +280,7 @@ impl Gpu {
 	}
 
 	/// This platform samples no processes.
-	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+	#[cfg(not(desktop))]
 	fn apps(&mut self, _: &Cx<'_>) -> Apps {
 		Apps::Unknown
 	}

@@ -9,10 +9,10 @@
 //! editor are this machine's, so they show only where git runs here
 //! ([`runs_git_here`]); elsewhere the host's git, SSH agent and gpg run.
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use std::rc::Rc;
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use stencil_git::notes::Level;
 use stencil_git::{
 	Encoding, Identity,
@@ -22,7 +22,7 @@ use stencil_git::{
 	repos::Opening,
 	settings::{GitSettings, MIN_INITIAL_COMMITS, Profile},
 };
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use stencil_kit::prefs::{row, save_soon, stack};
 use stencil_kit::{
 	focus::{self, Axis},
@@ -496,7 +496,7 @@ fn profile_problem(
 // -------------------------------------------------------------- ssh, gpg
 
 /// A path field row with the (drop-down) path picker.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn path(
 	app: &mut Tern,
 	sec: NodeId,
@@ -542,7 +542,7 @@ fn ssh(app: &mut Tern) {
 		|s, v| s.git.use_local_ssh_agent = v,
 	);
 	if runs_git_here(LOCAL) {
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		ssh_keys(app, sec);
 	} else {
 		let ui = &mut app.ui;
@@ -553,7 +553,7 @@ fn ssh(app: &mut Tern) {
 }
 
 /// This machine's SSH key paths and copying the public key.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn ssh_keys(app: &mut Tern, sec: NodeId) {
 	path(
 		app,
@@ -597,7 +597,7 @@ fn ssh_keys(app: &mut Tern, sec: NodeId) {
 /// by default.
 fn signing(app: &mut Tern) {
 	let sec = section(app, "Signing");
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	if runs_git_here(LOCAL) {
 		path(
 			app,
@@ -641,7 +641,7 @@ fn signing(app: &mut Tern) {
 /// The external editor and the git executable (where git runs here), and
 /// which results toast.
 fn tools(app: &mut Tern) {
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	if runs_git_here(LOCAL) {
 		programs(app);
 	}
@@ -665,7 +665,7 @@ fn tools(app: &mut Tern) {
 }
 
 /// This machine's external editor and git executable.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn programs(app: &mut Tern) {
 	let sec = section(app, "External editor");
 	text(
@@ -717,7 +717,7 @@ fn programs(app: &mut Tern) {
 
 /// The focused repository, when it is on this machine (the external
 /// editor opens it).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn focused_here(app: &Tern) -> Option<Origin> {
 	focused_root(app).map(Origin::repo).filter(menus::here)
 }

@@ -5,10 +5,10 @@
 //! that host ([`open_url`]); on a machine that serves its sessions, the
 //! sheet shows this machine's code ([`sheet`]).
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod sheet;
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub use sheet::{Script, Sheet, Step, is_open, open, poll, state};
 use stencil_kit::ToastLevel;
 

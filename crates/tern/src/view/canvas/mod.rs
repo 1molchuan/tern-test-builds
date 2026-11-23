@@ -245,7 +245,7 @@ impl CanvasHost for Tern {
 			CanvasEvent::CopyAs(ImageFormat::Svg) => copy_svg(self, key),
 			CanvasEvent::Paste { at } => {
 				self.canvases.paste_at = Some((key, at, false));
-				self.paste = Some(super::Paste::Pane);
+				self.input.paste = Some(super::Paste::Pane);
 			},
 			CanvasEvent::PickImage { at } => pick_image(self, key, at),
 			CanvasEvent::Export(what) => export_dialog(self, key, what),
@@ -727,7 +727,7 @@ fn needs_newer_daemon(app: &mut Tern, id: u64) {
 	}
 	let name = app.session.host(host).map_or_default(|h| h.name.clone());
 	let old = super::hosts::too_old(&name, "keep this canvas change");
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	stencil_kit::toast_action(
 		&mut app.ui,
 		ToastLevel::Error,
@@ -737,7 +737,7 @@ fn needs_newer_daemon(app: &mut Tern, id: u64) {
 		"",
 		move |app: &mut Tern| super::hosts::update::start(app, host),
 	);
-	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+	#[cfg(not(desktop))]
 	stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &old.title, &old.detail);
 }
 
@@ -1015,7 +1015,7 @@ pub fn takes_paste(app: &Tern) -> bool {
 /// (where the shapes were copied) or where the editor puts it.
 pub const fn ask_paste(app: &mut Tern, id: u64, in_place: bool) {
 	app.canvases.paste_at = Some((id, None, in_place));
-	app.paste = Some(super::Paste::Pane);
+	app.input.paste = Some(super::Paste::Pane);
 }
 
 /// Pastes `clipboard` into the canvas [`takes_paste`] names.

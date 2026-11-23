@@ -120,7 +120,7 @@ pub fn actions(ui: &mut Ui<Tern>, wrap: NodeId, row: NodeId, acts: Vec<Act>) {
 
 /// Whether a tap on a row closes the row left open instead of acting.
 pub fn swallow(app: &mut Tern) -> bool {
-	if app.phone.swipes.open.is_some() {
+	if app.phone_ui.bar.swipes.open.is_some() {
 		close(app);
 		return true;
 	}
@@ -129,7 +129,7 @@ pub fn swallow(app: &mut Tern) -> bool {
 
 /// Closes the open row.
 pub fn close(app: &mut Tern) {
-	if let Some(wrap) = app.phone.swipes.open.take()
+	if let Some(wrap) = app.phone_ui.bar.swipes.open.take()
 		&& let Some(row) = row_of(app, wrap)
 	{
 		settle(app, wrap, row, 0.0);
@@ -167,15 +167,15 @@ fn down(app: &mut Tern, ev: &mut Event) {
 	};
 	// The drawer's own sideways drag stays off a row a finger swipes.
 	ev.stop();
-	if app.phone.swipes.open.is_some_and(|w| w != wrap) {
+	if app.phone_ui.bar.swipes.open.is_some_and(|w| w != wrap) {
 		close(app);
 	}
-	let from = if app.phone.swipes.open == Some(wrap) {
+	let from = if app.phone_ui.bar.swipes.open == Some(wrap) {
 		-reach(app, wrap)
 	} else {
 		0.0
 	};
-	app.phone.swipes.press = Some(Press {
+	app.phone_ui.bar.swipes.press = Some(Press {
 		wrap,
 		row,
 		x0: ev.x,
@@ -192,7 +192,7 @@ fn down(app: &mut Tern, ev: &mut Event) {
 /// The finger moving: past [`SLOP`] sideways (more across than down) the row
 /// follows it, and its release clicks nothing.
 fn moved(app: &mut Tern, ev: &mut Event) {
-	let Some(mut p) = app.phone.swipes.press else {
+	let Some(mut p) = app.phone_ui.bar.swipes.press else {
 		return;
 	};
 	let (dx, dy) = (ev.x - p.x0, ev.y - p.y0);
@@ -229,13 +229,13 @@ fn moved(app: &mut Tern, ev: &mut Event) {
 	app.ui
 		.style(p.row)
 		.set(P::Transform, TransformFn::translate_x(p.at));
-	app.phone.swipes.press = Some(p);
+	app.phone_ui.bar.swipes.press = Some(p);
 }
 
 /// The finger lifted: an armed full swipe runs the last action; else the
 /// row settles open (past half its actions, or thrown left) or closed.
 fn up(app: &mut Tern, _: &mut Event) {
-	let Some(p) = app.phone.swipes.press.take() else {
+	let Some(p) = app.phone_ui.bar.swipes.press.take() else {
 		return;
 	};
 	if !p.moving {
@@ -245,7 +245,7 @@ fn up(app: &mut Tern, _: &mut Event) {
 	app.ui.remove_class(p.wrap, "ph-sw-full");
 	if p.armed {
 		settle(app, p.wrap, p.row, 0.0);
-		app.phone.swipes.open = None;
+		app.phone_ui.bar.swipes.open = None;
 		let last = app
 			.ui
 			.children(p.wrap)
@@ -262,19 +262,19 @@ fn up(app: &mut Tern, _: &mut Event) {
 	let open = p.v < -FLING || (p.v <= FLING && -p.at > reach / 2.0);
 	if open {
 		settle(app, p.wrap, p.row, -reach);
-		if app.phone.swipes.open != Some(p.wrap) {
+		if app.phone_ui.bar.swipes.open != Some(p.wrap) {
 			touch::haptic(app, Haptic::Light);
 		}
-		app.phone.swipes.open = Some(p.wrap);
+		app.phone_ui.bar.swipes.open = Some(p.wrap);
 	} else {
 		settle(app, p.wrap, p.row, 0.0);
-		app.phone.swipes.open = None;
+		app.phone_ui.bar.swipes.open = None;
 	}
 }
 
 /// The system took the pointer: the row goes back where it was.
 fn cancel(app: &mut Tern, _: &mut Event) {
-	let Some(p) = app.phone.swipes.press.take() else {
+	let Some(p) = app.phone_ui.bar.swipes.press.take() else {
 		return;
 	};
 	app.ui.remove_class(p.row, "ph-sw-drag");

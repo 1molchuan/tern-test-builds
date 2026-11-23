@@ -38,7 +38,7 @@ fn control(how: Option<&str>) -> mlua::Result<bool> {
 impl UserData for ScreenCx<'_> {
 	fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
 		methods.add_method("displays", |lua, cx, (): ()| {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			{
 				let (tx, rx) = flume::unbounded();
 				stencil_thread::Builder::new("screen-displays", stencil_thread::Qos::User)
@@ -74,7 +74,7 @@ impl UserData for ScreenCx<'_> {
 					},
 				)
 			}
-			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+			#[cfg(not(desktop))]
 			{
 				let _ = (lua, cx);
 				Err::<mlua::AnyUserData, _>(mlua::Error::runtime("display discovery unavailable"))

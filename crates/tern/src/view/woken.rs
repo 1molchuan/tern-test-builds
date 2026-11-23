@@ -54,16 +54,16 @@ pub enum Source {
 	#[cfg(not(target_arch = "wasm32"))]
 	Scan,
 	/// Account and access changes.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	Account,
 	/// Release checks and downloads.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	Update,
 	/// The omp, ovnfs and ABKit managers' state.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	Managed,
 	/// Cloud jobs and keepers.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	Cloud,
 	/// Carly's agent and detached jobs.
 	Carly,
@@ -84,13 +84,13 @@ pub enum Source {
 	#[cfg(not(target_arch = "wasm32"))]
 	Hosts,
 	/// Cloud environment requests.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	CloudEnv,
 	/// Mobile pairing requests.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	Pair,
 	/// Session links' lookups in the daemon.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	SessionLinks,
 	/// Upload and transfer progress and completion.
 	#[cfg(not(target_arch = "wasm32"))]
@@ -102,7 +102,7 @@ pub enum Source {
 	#[cfg(not(target_arch = "wasm32"))]
 	Predictions,
 	/// Preferences jobs whose results are applied by the common tail.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	Prefs,
 	/// Background scrollback search results. Keep new variants before `Find`
 	/// (or update the capacity assertion below) so the guard covers every

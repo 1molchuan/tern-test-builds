@@ -11,7 +11,7 @@
 //! violations while foreign keys are on, or `Error importing data` with
 //! the statement that failed.
 
-use std::{cell::RefCell, path::PathBuf};
+use std::path::PathBuf;
 
 use stencil_db::sqlite::{
 	import::ImportOutcome,
@@ -43,11 +43,10 @@ pub enum Asked {
 	Save(PathBuf),
 }
 
-thread_local! {
-	/// Scripts waiting for the new database block they go into to open:
-	/// (its pane id, the script).
-	static PENDING: RefCell<Vec<(u64, ImportFile)>> = const { RefCell::new(Vec::new()) };
-}
+/// Scripts waiting for the new database block they go into to open (a
+/// field of [`crate::view::sqlite::Sqlite`]).
+#[derive(Default)]
+pub struct Pending(Vec<(u64, ImportFile)>);
 
 /// Import ▸ Database from SQL file…: asks for the script.
 pub(super) fn ask_file(app: &mut Tern, id: u64) {
@@ -178,7 +177,7 @@ pub(super) fn start(app: &mut Tern, id: u64, script: ImportFile, new: Option<Pat
 		Start::Create,
 		Where::Beside,
 	);
-	PENDING.with_borrow_mut(|p| p.push((block, script)));
+	app.sqlite.pending.0.push((block, script));
 	app.render();
 }
 
@@ -186,7 +185,7 @@ pub(super) fn start(app: &mut Tern, id: u64, script: ImportFile, new: Option<Pat
 /// dialogs' poll); whether one started. A block that failed to open drops
 /// it (the block shows why).
 pub(super) fn pending(app: &mut Tern, id: u64) -> bool {
-	if !PENDING.with_borrow(|p| p.iter().any(|(b, _)| *b == id)) {
+	if !app.sqlite.pending.0.iter().any(|(b, _)| *b == id) {
 		return false;
 	}
 	let Some(phase) = app.stage.sqlite(id).map(|v| v.phase.clone()) else {
@@ -194,17 +193,18 @@ pub(super) fn pending(app: &mut Tern, id: u64) -> bool {
 	};
 	match phase {
 		Phase::Open => {
-			let script = PENDING.with_borrow_mut(|p| {
-				let at = p.iter().position(|(b, _)| *b == id)?;
-				Some(p.remove(at).1)
-			});
+			let p = &mut app.sqlite.pending.0;
+			let script = p
+				.iter()
+				.position(|(b, _)| *b == id)
+				.map(|at| p.remove(at).1);
 			match script {
 				Some(script) => run_script(app, id, script, Batch::Clean),
 				None => false,
 			}
 		},
 		Phase::Failed(_) => {
-			PENDING.with_borrow_mut(|p| p.retain(|(b, _)| *b != id));
+			app.sqlite.pending.0.retain(|(b, _)| *b != id);
 			false
 		},
 		Phase::Opening | Phase::Closed | Phase::Unhosted(..) => false,

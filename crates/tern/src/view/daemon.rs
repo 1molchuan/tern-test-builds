@@ -70,7 +70,7 @@ use crate::daemon::client::Programs;
 /// [`Session::stale_daemon`](crate::session::Session::stale_daemon) names;
 /// after Restart to Update, replaces it at once.
 pub fn ask(app: &mut Tern) {
-	if app.daemon_asking {
+	if app.daemon_ux.asking {
 		return;
 	}
 	if app.session.daemon.stale.is_none() {
@@ -88,7 +88,7 @@ pub fn ask(app: &mut Tern) {
 		 again, other panes come back as shells with their scrollback. Keeping it runs this \
 		 window's programs in the window, and they end when it closes.",
 	);
-	app.daemon_asking = true;
+	app.daemon_ux.asking = true;
 	let question = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Session daemon")),
@@ -101,7 +101,7 @@ pub fn ask(app: &mut Tern) {
 	};
 	app.system
 		.message_box_then(question, |app: &mut Tern, result| {
-			app.daemon_asking = false;
+			app.daemon_ux.asking = false;
 			match result {
 				DialogResult::Message { button: 0, .. } => app.session.replace_daemon(),
 				_ => app.session.keep_stale_daemon(),
@@ -213,7 +213,7 @@ fn untold(keeps_programs: bool, loses_nothing: impl FnOnce() -> bool) -> Option<
 /// development build's windows offer [`restart`] in a toast instead.
 pub fn offer(app: &mut Tern) {
 	let outdated = outdated(app);
-	if std::mem::replace(&mut app.daemon_offered, outdated) || !outdated {
+	if std::mem::replace(&mut app.daemon_ux.offered, outdated) || !outdated {
 		return;
 	}
 	let keeps_programs = app.session.daemon_restart_keeps_programs();
@@ -320,7 +320,7 @@ fn ask_ending(app: &mut Tern, kept: Option<&str>) {
 /// the window's sessions apart) and offers [`restart`] in a toast, standing
 /// in for [`offer`]'s question.
 pub fn refuse_window(app: &mut Tern) {
-	app.daemon_offered = true;
+	app.daemon_ux.offered = true;
 	stencil_kit::toast_action(
 		&mut app.ui,
 		ToastLevel::Info,
@@ -383,16 +383,16 @@ pub struct Renew {
 /// [`Session::daemon_other_identity`]: crate::session::Session::daemon_other_identity
 #[cfg(target_os = "macos")]
 pub fn renew(app: &mut Tern) {
-	let shows = !app.renew.later
+	let shows = !app.daemon_ux.renew.later
 		&& crate::commit().is_some()
 		&& !super::update::behind(app)
 		&& app.session.daemon_other_identity();
-	match app.renew.slot {
+	match app.daemon_ux.renew.slot {
 		None if shows => {
-			app.renew.slot = Some(mount_renew(app));
+			app.daemon_ux.renew.slot = Some(mount_renew(app));
 		},
 		Some(slot) if !shows => {
-			app.renew.slot = None;
+			app.daemon_ux.renew.slot = None;
 			if app.ui.contains(slot) {
 				app.ui.remove(slot);
 			}
@@ -437,7 +437,7 @@ fn mount_renew(app: &mut Tern) -> NodeId {
 /// Later: the card goes for the rest of this window's life.
 #[cfg(target_os = "macos")]
 fn later(app: &mut Tern) {
-	app.renew.later = true;
+	app.daemon_ux.renew.later = true;
 	app.render();
 }
 
@@ -448,14 +448,14 @@ fn later(app: &mut Tern) {
 /// [`Session::daemon_restart_loses_nothing`]: crate::session::Session::daemon_restart_loses_nothing
 #[cfg(target_os = "macos")]
 fn renew_daemon(app: &mut Tern) {
-	if app.renew.asking {
+	if app.daemon_ux.renew.asking {
 		return;
 	}
 	if app.session.daemon_restart_loses_nothing() {
 		renew_now(app);
 		return;
 	}
-	app.renew.asking = true;
+	app.daemon_ux.renew.asking = true;
 	let question = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Session daemon")),
@@ -472,7 +472,7 @@ fn renew_daemon(app: &mut Tern) {
 	};
 	app.system
 		.message_box_then(question, |app: &mut Tern, result| {
-			app.renew.asking = false;
+			app.daemon_ux.renew.asking = false;
 			if matches!(result, DialogResult::Message { button: 0, .. }) {
 				renew_now(app);
 			}

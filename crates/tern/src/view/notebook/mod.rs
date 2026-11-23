@@ -73,6 +73,7 @@ use stencil_ui::{
 	Component, Event, EventKind, Key, NodeId, PointerButton, ScrollBehavior, Ui, css::Length, ui,
 };
 
+pub(crate) use self::io::reattach;
 pub use self::io::{new_notebook, open_dialog};
 use self::{
 	keymap_notebook::{Mode, Twice},
@@ -150,7 +151,7 @@ impl Notebooks {
 	}
 
 	/// The wake for worker threads (a no-op before the window gave one).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	fn wake(&self) -> stencil_thread::Wake {
 		self.wake.clone()
 	}
@@ -726,9 +727,9 @@ fn sync_view(app: &mut Tern, id: u64) {
 	let images = app.notebooks.images.clone();
 	// Web pages are written here on process targets; a browser tab makes
 	// `blob:` pages instead, and iOS shows interactive output as static HTML.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	let runtime = crate::notebook::host::runtime_dir();
-	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+	#[cfg(not(desktop))]
 	let runtime = PathBuf::new();
 	let interactive = settings.interactive_html && cfg!(hosts);
 	let note = kernel::note(app, id);
@@ -2079,7 +2080,7 @@ pub fn editor_menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &stencil_code::M
 		item("Copy", "⌘C", !selection, EditCommand::Copy),
 		MenuItem::new("Paste")
 			.sub(crate::view::menus::glyphs("⌘V"))
-			.on_click(|app: &mut Tern| app.paste = Some(super::Paste::Text)),
+			.on_click(|app: &mut Tern| app.input.paste = Some(super::Paste::Text)),
 		item("Select All", "⌘A", false, EditCommand::SelectAll),
 		MenuItem::separator(),
 	];
@@ -2174,7 +2175,7 @@ mod tests {
 
 	/// A notebook on a host whose daemon predates notebook sessions loads
 	/// through its hub but shows the too-old bar, and runs nothing there.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	#[test]
 	fn a_notebook_on_a_host_too_old_for_kernels_shows_the_too_old_bar() {
 		use std::{path::PathBuf, time::Duration};

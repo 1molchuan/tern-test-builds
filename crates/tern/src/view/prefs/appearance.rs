@@ -1843,14 +1843,14 @@ mod tests {
 		let root = app.ui.root();
 		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
 		for (tile, index) in sweep {
-			app.screens_stale = true;
+			app.wakes.screens_stale = true;
 			let r = app.ui.rect(tile);
 			let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
 			Ui::handle_input(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
 			assert_eq!(prefs::preview(&app), Some(index), "the hovered tile previews");
 			let variant = app.session.themes.get(index).map(|t| t.variant);
 			assert_eq!(app.tint, variant, "the window shows the tile's colors");
-			assert!(app.screens_stale, "the preview rendered no view");
+			assert!(app.wakes.screens_stale, "the preview rendered no view");
 			assert!(!app.ui.has_class(root, "tn-retint"), "the sweep fades nothing");
 		}
 	}

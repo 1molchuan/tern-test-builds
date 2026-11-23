@@ -355,7 +355,7 @@ fn answer(
 /// Whether files from outside dropped on a remote host's tree upload there
 /// (desktop windows).
 const fn uploads() -> bool {
-	cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))
+	cfg!(desktop)
 }
 
 /// The folder a drop on element `node` lands in.
@@ -514,7 +514,7 @@ fn tree_drop(app: &mut Tern, ev: &mut Event) {
 		Source::Outside => {
 			if !hosts::on_this_machine(root.key.host) {
 				let host = root.key.host;
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+				#[cfg(desktop)]
 				crate::view::transfer::upload(
 					app,
 					host,
@@ -522,7 +522,7 @@ fn tree_drop(app: &mut Tern, ev: &mut Event) {
 					target.dir.to_string_lossy().into_owned(),
 					None,
 				);
-				#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+				#[cfg(not(desktop))]
 				let _ = (host, files);
 				return;
 			}

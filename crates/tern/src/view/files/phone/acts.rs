@@ -82,7 +82,7 @@ pub struct Picker {
 }
 
 /// The New sheet's draft.
-struct Draft {
+pub(super) struct Draft {
 	/// A folder.
 	dir:   bool,
 	/// Where (root-relative).
@@ -95,11 +95,6 @@ struct Draft {
 	dest:  NodeId,
 	/// Create.
 	go:    NodeId,
-}
-
-thread_local! {
-	/// The New sheet's draft while it is open.
-	static DRAFT: std::cell::RefCell<Option<Draft>> = const { std::cell::RefCell::new(None) };
 }
 
 // ---------------------------------------------------------------- the menus
@@ -1365,7 +1360,7 @@ fn new_sheet(app: &mut Tern, dir: bool) {
 		.dismiss(Dismiss::Cancel)
 		.at(Detent::Medium)
 		.class("fb-new")
-		.on_close(|_app: &mut Tern| DRAFT.with(|d| *d.borrow_mut() = None));
+		.on_close(|app: &mut Tern| app.tree.phone.draft = None);
 	phone_sheet::open(app, spec, move |app: &mut Tern, parts| {
 		let page = parts.page;
 		let seg = Segmented::default()
@@ -1375,11 +1370,9 @@ fn new_sheet(app: &mut Tern, dir: bool) {
 			.on_change(|app: &mut Tern, v: &str| {
 				touch::haptic(app, Haptic::Selection);
 				let folder = v == "folder";
-				DRAFT.with(|d| {
-					if let Some(d) = d.borrow_mut().as_mut() {
-						d.dir = folder;
-					}
-				});
+				if let Some(d) = app.tree.phone.draft.as_mut() {
+					d.dir = folder;
+				}
 				check_new(app);
 			})
 			.mount(&mut app.ui, page);
@@ -1417,9 +1410,7 @@ fn new_sheet(app: &mut Tern, dir: bool) {
 		);
 		let go =
 			phone_sheet::primary(&mut app.ui, parts.foot, "Create", |app: &mut Tern| create(app));
-		DRAFT.with(|d| {
-			*d.borrow_mut() = Some(Draft { dir, into: into.clone(), field, msg, dest: dest.path, go });
-		});
+		app.tree.phone.draft = Some(Draft { dir, into, field, msg, dest: dest.path, go });
 		show_dest(app);
 		app.ui.focus(field);
 		// The caret before the extension: the stem selected, as a rename's.
@@ -1431,7 +1422,12 @@ fn new_sheet(app: &mut Tern, dir: bool) {
 
 /// Shows the draft's destination.
 fn show_dest(app: &mut Tern) {
-	let Some((dest, into)) = DRAFT.with(|d| d.borrow().as_ref().map(|d| (d.dest, d.into.clone())))
+	let Some((dest, into)) = app
+		.tree
+		.phone
+		.draft
+		.as_ref()
+		.map(|d| (d.dest, d.into.clone()))
 	else {
 		return;
 	};
@@ -1447,11 +1443,13 @@ fn show_dest(app: &mut Tern) {
 /// Checks the draft's name: a taken one is said, Create dims (an error
 /// tick as it becomes taken).
 fn check_new(app: &mut Tern) -> bool {
-	let Some((field, msg, go, into)) = DRAFT.with(|d| {
-		d.borrow()
-			.as_ref()
-			.map(|d| (d.field, d.msg, d.go, d.into.clone()))
-	}) else {
+	let Some((field, msg, go, into)) = app
+		.tree
+		.phone
+		.draft
+		.as_ref()
+		.map(|d| (d.field, d.msg, d.go, d.into.clone()))
+	else {
 		return false;
 	};
 	let name = app.ui.input_value(field).to_owned();
@@ -1485,11 +1483,13 @@ fn create(app: &mut Tern) {
 	if !check_new(app) {
 		return;
 	}
-	let Some((field, dir, into)) = DRAFT.with(|d| {
-		d.borrow()
-			.as_ref()
-			.map(|d| (d.field, d.dir, d.into.clone()))
-	}) else {
+	let Some((field, dir, into)) = app
+		.tree
+		.phone
+		.draft
+		.as_ref()
+		.map(|d| (d.field, d.dir, d.into.clone()))
+	else {
 		return;
 	};
 	let name = app.ui.input_value(field).to_owned();
@@ -1519,7 +1519,7 @@ fn create(app: &mut Tern) {
 /// The destination: a page of the New sheet listing folders; Use This
 /// Folder takes the one shown.
 fn choose_dest(app: &mut Tern) {
-	let Some(into) = DRAFT.with(|d| d.borrow().as_ref().map(|d| d.into.clone())) else {
+	let Some(into) = app.tree.phone.draft.as_ref().map(|d| d.into.clone()) else {
 		return;
 	};
 	phone_sheet::push(app, "Where", move |app: &mut Tern, page| fill_dest(app, page, into));
@@ -1561,11 +1561,9 @@ fn fill_dest(app: &mut Tern, page: NodeId, dir: Vec<u8>) {
 		.icon(Icon::Check)
 		.on_click(move |app: &mut Tern| {
 			let here = here.clone();
-			DRAFT.with(|d| {
-				if let Some(d) = d.borrow_mut().as_mut() {
-					d.into = here;
-				}
-			});
+			if let Some(d) = app.tree.phone.draft.as_mut() {
+				d.into = here;
+			}
 			phone_sheet::pop(app);
 			show_dest(app);
 			check_new(app);

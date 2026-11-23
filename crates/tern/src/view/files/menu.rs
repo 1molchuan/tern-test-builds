@@ -54,7 +54,7 @@ fn copy_rows(many: bool) -> [MenuItem<Tern>; 2] {
 /// menu is a folder's, which takes uploads); none on this machine's.
 fn transfer_rows(local: bool, folder: bool) -> Vec<MenuItem<Tern>> {
 	let mut items = Vec::new();
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	if !local {
 		items.push(MenuItem::separator());
 		if folder {
@@ -62,7 +62,7 @@ fn transfer_rows(local: bool, folder: bool) -> Vec<MenuItem<Tern>> {
 		}
 		items.push(row("Download", Icon::Download, "", ops::download));
 	}
-	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+	#[cfg(not(desktop))]
 	let _ = (local, folder);
 	items
 }
@@ -281,7 +281,7 @@ fn general(app: &Tern) -> Vec<MenuItem<Tern>> {
 				.disabled(!has_root),
 		]);
 	} else if has_root {
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		items.extend([
 			MenuItem::separator(),
 			row("Upload Files…", Icon::ArrowUp, "", |app| ops::upload_files(app, false)),

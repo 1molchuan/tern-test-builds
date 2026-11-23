@@ -136,20 +136,20 @@ pub fn mount(app: &mut Tern) {
 		</section>
 	);
 	ui.set_attr(r.scan, "hidden", !stencil_platform::camera::SUPPORTED);
-	app.phone.hosts.root = r.root;
-	app.phone.hosts.list = r.list;
-	app.phone.hosts.here_head = r.here;
+	app.phone_ui.bar.hosts.root = r.root;
+	app.phone_ui.bar.hosts.list = r.list;
+	app.phone_ui.bar.hosts.here_head = r.here;
 }
 
 /// Opens the page over the window (the drawer closing under it).
 pub fn open(app: &mut Tern) {
-	if !super::phone::on(app) || app.phone.hosts.open {
+	if !super::phone::on(app) || app.phone_ui.bar.hosts.open {
 		return;
 	}
 	super::phone::close(app);
-	app.phone.hosts.open = true;
-	app.phone.hosts.shown = None;
-	let root = app.phone.hosts.root;
+	app.phone_ui.bar.hosts.open = true;
+	app.phone_ui.bar.hosts.shown = None;
+	let root = app.phone_ui.bar.hosts.root;
 	app.ui.remove_attr(root, "hidden");
 	app.ui.add_class(root, "on");
 	sync(app);
@@ -158,18 +158,18 @@ pub fn open(app: &mut Tern) {
 
 /// Closes the page.
 pub fn close(app: &mut Tern) {
-	if !app.phone.hosts.open {
+	if !app.phone_ui.bar.hosts.open {
 		return;
 	}
-	app.phone.hosts.open = false;
-	let root = app.phone.hosts.root;
+	app.phone_ui.bar.hosts.open = false;
+	let root = app.phone_ui.bar.hosts.root;
 	app.ui.set_attr(root, "hidden", true);
 	app.ui.remove_class(root, "on");
 }
 
 /// Whether the page shows.
 pub const fn is_open(app: &Tern) -> bool {
-	app.phone.hosts.open
+	app.phone_ui.bar.hosts.open
 }
 
 /// The hosts as the page lists them.
@@ -224,7 +224,7 @@ fn status(state: &HostState, local: bool) -> (String, &'static str) {
 
 /// Rebuilds the list when the hosts changed.
 pub fn sync(app: &mut Tern) {
-	if !app.phone.hosts.open {
+	if !app.phone_ui.bar.hosts.open {
 		return;
 	}
 	let next = items(app);
@@ -232,14 +232,15 @@ pub fn sync(app: &mut Tern) {
 	let saved: Vec<String> = saved(app).iter().map(|h| h.spec.to_string()).collect();
 	#[cfg(target_arch = "wasm32")]
 	let saved: Vec<String> = Vec::new();
-	if app.phone.hosts.shown.as_ref() == Some(&next) && app.phone.hosts.saved == saved {
+	if app.phone_ui.bar.hosts.shown.as_ref() == Some(&next) && app.phone_ui.bar.hosts.saved == saved
+	{
 		return;
 	}
 	let here = next
 		.iter()
 		.find(|h| h.current)
 		.map_or_else(|| String::from("This host"), |h| format!("On {}", h.name));
-	let (list, head) = (app.phone.hosts.list, app.phone.hosts.here_head);
+	let (list, head) = (app.phone_ui.bar.hosts.list, app.phone_ui.bar.hosts.here_head);
 	let ui = &mut app.ui;
 	ui.set_text(head, &here);
 	ui.clear_children(list);
@@ -254,8 +255,8 @@ pub fn sync(app: &mut Tern) {
 	}
 	#[cfg(not(target_arch = "wasm32"))]
 	offers(app, list);
-	app.phone.hosts.shown = Some(next);
-	app.phone.hosts.saved = saved;
+	app.phone_ui.bar.hosts.shown = Some(next);
+	app.phone_ui.bar.hosts.saved = saved;
 }
 
 /// The saved hosts not in the window now (none in a session that saves no
@@ -469,7 +470,7 @@ fn row(ui: &mut Ui<Tern>, group: NodeId, item: &Item) {
 }
 
 /// Whether this build updates a remote host's Tern (the phone apps can't).
-const UPDATES: bool = !cfg!(any(target_arch = "wasm32", target_os = "ios", target_os = "android"));
+const UPDATES: bool = !cfg!(not(desktop));
 
 /// Updates host `id`'s Tern.
 fn update(app: &mut Tern, id: HostId) {
@@ -489,7 +490,7 @@ fn disconnect(app: &mut Tern, id: HostId) {
 	else {
 		return;
 	};
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	if let Some(machine) = super::cloud::machine_of(app, id).map(|m| m.sandbox.clone()) {
 		super::ask::discard(app, id, machine, &name);
 		return;

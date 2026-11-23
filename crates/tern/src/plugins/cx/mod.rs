@@ -32,16 +32,16 @@ use crate::{
 pub mod actions;
 pub mod agents;
 mod ask;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod board;
 mod browser;
 pub mod canvas;
 mod carly;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod db;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod docs;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod git;
 mod layout;
 pub mod layout_ext;
@@ -53,9 +53,9 @@ mod read;
 mod screen;
 mod session;
 pub mod settings;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod settle;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod whiteboard;
 mod workspace;
 
@@ -71,7 +71,7 @@ impl UserData for SessionCx<'_> {
 		layout_ext::session_methods(methods);
 		read::methods(methods);
 		canvas::session_methods(methods);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		settle::methods(methods);
 	}
 }
@@ -109,17 +109,17 @@ pub const SPACES: &[Space] = &[
 	Space { name: "hosts", luau: "HostsCx" },
 	Space { name: "layout", luau: "LayoutCx" },
 	Space { name: "canvas", luau: "CanvasCx" },
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	Space { name: "whiteboard", luau: "WhiteboardCx" },
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	Space { name: "docs", luau: "DocsCx" },
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	Space { name: "board", luau: "BoardCx" },
 	Space { name: "browser", luau: "BrowserCx" },
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	Space { name: "db", luau: "DbCx" },
 	Space { name: "settings", luau: "SettingsCx" },
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	Space { name: "git", luau: "GitCx" },
 	Space { name: "notebook", luau: "NotebookCx" },
 	Space { name: "screen", luau: "ScreenCx" },
@@ -144,17 +144,17 @@ fn space<'scope, 'env>(
 		"hosts" => scope.create_userdata(places::HostsCx { app }),
 		"layout" => scope.create_userdata(LayoutCx { app, caller }),
 		"canvas" => scope.create_userdata(canvas::CanvasCx { app, caller }),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		"whiteboard" => scope.create_userdata(whiteboard::WhiteboardCx { app, caller }),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		"docs" => scope.create_userdata(docs::DocsCx { app, caller }),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		"board" => scope.create_userdata(board::BoardCx { app }),
 		"browser" => scope.create_userdata(browser::BrowserCx { app }),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		"db" => scope.create_userdata(db::DbCx { app }),
 		"settings" => scope.create_userdata(settings::SettingsCx { app }),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		"git" => scope.create_userdata(git::GitCx { app }),
 		"notebook" => scope.create_userdata(notebook::NotebookCx { app }),
 		"screen" => scope.create_userdata(screen::ScreenCx { app }),

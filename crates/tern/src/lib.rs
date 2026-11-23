@@ -47,23 +47,23 @@
 // `json!`'s default limit.
 #![recursion_limit = "256"]
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub mod account;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub mod acp;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod activity;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub mod agents;
 pub mod attention;
 pub mod browse;
 pub mod canvas;
 pub mod changelog;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub mod cloud;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub mod completion;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub mod crash;
 #[cfg(windows)]
 pub mod crashlog;
@@ -80,10 +80,10 @@ pub mod gpu;
 pub mod inbox;
 pub mod layout;
 pub mod limits;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub mod managed;
 pub mod notebook;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub mod omp;
 pub mod paste;
 pub mod pathlink;
@@ -97,7 +97,7 @@ pub mod pulls;
 pub mod push;
 pub mod record;
 pub mod reviews;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub mod sandbox;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sealed;
@@ -113,7 +113,7 @@ pub mod themes;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod tray;
 pub mod unwind;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub mod update;
 pub mod usage;
 pub mod view;
@@ -196,13 +196,13 @@ pub const fn trace(config: stencil_trace::Config<'_>) -> stencil_trace::Config<'
 }
 
 /// `config` with Tern's crash reports ([`crash::hooks`]).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 const fn crash_reports(config: stencil_trace::Config<'_>) -> stencil_trace::Config<'_> {
 	config.with_crash_reports(crash::hooks())
 }
 
 /// `config`: no crash reports where Tern can't send them.
-#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+#[cfg(not(desktop))]
 const fn crash_reports(config: stencil_trace::Config<'_>) -> stencil_trace::Config<'_> {
 	config
 }

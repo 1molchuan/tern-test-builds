@@ -1689,7 +1689,7 @@ impl Command {
 
 	/// The tool an Install, Check for updates or Stop managing command acts
 	/// on: ovnfs and ABKit for their own, omp for the rest.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	fn tool(self) -> &'static crate::managed::Tool {
 		match self {
 			Self::InstallOvnfs | Self::CheckOvnfsUpdates | Self::StopManagingOvnfs => {
@@ -1830,24 +1830,24 @@ impl Command {
 			Self::SignIn => super::account::signed_out(app),
 			Self::SignOut => super::account::signed_in(app),
 			// A window that updates itself; Restart while a build is pending.
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Self::CheckForUpdates => super::update::applies(app),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Self::RestartToUpdate => super::update::pending(app).is_some(),
 			// The web client and iOS don't update or restart themselves.
-			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+			#[cfg(not(desktop))]
 			Self::CheckForUpdates | Self::RestartToUpdate | Self::RestartTern => false,
 			#[cfg(not(target_arch = "wasm32"))]
 			Self::RestartSessionDaemon => super::daemon::restartable(app),
 			#[cfg(target_arch = "wasm32")]
 			Self::RestartSessionDaemon => false,
 			// A desktop window: Install until Tern manages omp, then the rest.
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Self::InstallOmp | Self::InstallOvnfs | Self::InstallAbkit => {
 				let tool = self.tool();
 				super::managed::applies(app, tool) && !super::managed::managed(app, tool)
 			},
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Self::CheckOmpUpdates
 			| Self::StopManagingOmp
 			| Self::CheckOvnfsUpdates
@@ -1857,7 +1857,7 @@ impl Command {
 				let tool = self.tool();
 				super::managed::applies(app, tool) && super::managed::managed(app, tool)
 			},
-			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+			#[cfg(not(desktop))]
 			Self::InstallOmp
 			| Self::CheckOmpUpdates
 			| Self::StopManagingOmp
@@ -1868,36 +1868,36 @@ impl Command {
 			| Self::CheckAbkitUpdates
 			| Self::StopManagingAbkit => false,
 			// A connected host running an older Tern.
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Self::UpdateRemoteHost => hosts::update::any(app),
-			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+			#[cfg(not(desktop))]
 			Self::UpdateRemoteHost => false,
 			// A window that saves the hosts it adds (a browser tab has none).
 			Self::ForgetHost => cfg!(not(target_arch = "wasm32")) && !app.session.is_ephemeral(),
 			// A machine that serves its sessions: macOS, Linux and Windows.
 			Self::ConnectMobile => {
-				cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))
+				cfg!(desktop)
 			},
 			// A local tab with a pane in a git checkout, while no send runs
 			// (signed in for Stencil Cloud).
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Self::SendToCloud => cfg!(cloud) && super::cloud::available(app),
-			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+			#[cfg(not(desktop))]
 			Self::SendToCloud => false,
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Self::BringBackFromCloud => cfg!(cloud) && super::cloud::back_unavailable(app).is_none(),
-			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+			#[cfg(not(desktop))]
 			Self::BringBackFromCloud => false,
 			// This machine's pane in a git checkout, signed in for Stencil
 			// Cloud.
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Self::CloudEnvironment => cfg!(cloud) && super::cloud_env::available(app),
-			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+			#[cfg(not(desktop))]
 			Self::CloudEnvironment => false,
 			// Where Cloud environment… is offered, while no send runs.
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Self::SetUpCloudEnvironment => cfg!(cloud) && super::cloud::discover_available(app),
-			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+			#[cfg(not(desktop))]
 			Self::SetUpCloudEnvironment => false,
 			// Where this machine's processes can be read, or the current
 			// session's host's daemon reads its own.
@@ -1955,19 +1955,19 @@ impl Command {
 			// A bar with widgets to put away.
 			Self::WidgetBar => super::widgets::hidden(app).is_some(),
 			// The active tab runs an omp chat, in a desktop build.
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Self::CopySessionLink => super::session_link::tab_pane(app).is_some(),
-			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+			#[cfg(not(desktop))]
 			Self::CopySessionLink => false,
 			// The devtools' meter.
 			Self::Fps => cfg!(feature = "devtools"),
 			// A desktop window's Files tree on a remote host (with a
 			// selection, to download).
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Self::FilesUpload => super::files::ops::upload_dir(app, true).is_some(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Self::FilesDownload => super::files::ops::download_selection(app).is_some(),
-			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+			#[cfg(not(desktop))]
 			Self::FilesUpload | Self::FilesDownload => false,
 			_ => true,
 		}
@@ -2295,7 +2295,7 @@ impl Command {
 				return;
 			},
 			// The clipboard is read on the host side (`Doc::sync`).
-			Self::Paste => app.paste = Some(super::Paste::Pane),
+			Self::Paste => app.input.paste = Some(super::Paste::Pane),
 			Self::PasteSelection => {
 				let text = s
 					.focused()
@@ -2469,7 +2469,7 @@ impl Command {
 			},
 			Self::CopySessionLink => {
 				palette::close(app);
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+				#[cfg(desktop)]
 				super::session_link::copy(app);
 			},
 			Self::PaneHeaders(heads) => s.set_pane_headers(heads),
@@ -2532,13 +2532,13 @@ impl Command {
 			},
 			Self::FilesUpload => {
 				palette::close(app);
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+				#[cfg(desktop)]
 				super::files::ops::upload_files(app, true);
 				return;
 			},
 			Self::FilesDownload => {
 				palette::close(app);
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+				#[cfg(desktop)]
 				super::files::ops::download(app);
 				return;
 			},
@@ -2595,7 +2595,7 @@ impl Command {
 				return;
 			},
 			Self::ConnectMobile => {
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+				#[cfg(desktop)]
 				super::pair::open(app);
 				return;
 			},
@@ -2617,25 +2617,25 @@ impl Command {
 			},
 			Self::SendToCloud => {
 				palette::close(app);
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+				#[cfg(desktop)]
 				super::cloud::start(app);
 				return;
 			},
 			Self::BringBackFromCloud => {
 				palette::close(app);
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+				#[cfg(desktop)]
 				super::cloud::bring_back(app);
 				return;
 			},
 			Self::CloudEnvironment => {
 				palette::close(app);
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+				#[cfg(desktop)]
 				super::cloud_env::open(app);
 				return;
 			},
 			Self::SetUpCloudEnvironment => {
 				palette::close(app);
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+				#[cfg(desktop)]
 				super::cloud::set_up(app);
 				return;
 			},
@@ -2772,7 +2772,7 @@ impl Command {
 			| Self::CheckAbkitUpdates
 			| Self::StopManagingAbkit => {
 				palette::close(app);
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+				#[cfg(desktop)]
 				match self {
 					Self::InstallOmp | Self::InstallOvnfs | Self::InstallAbkit => {
 						super::managed::install(app, self.tool());
@@ -2785,7 +2785,7 @@ impl Command {
 			},
 			Self::CheckForUpdates | Self::RestartToUpdate | Self::RestartTern => {
 				palette::close(app);
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+				#[cfg(desktop)]
 				match self {
 					Self::RestartToUpdate => super::update::restart(app),
 					Self::RestartTern => super::update::relaunch(app),
@@ -3126,40 +3126,4 @@ pub fn resize(app: &mut Tern, dir: Dir) {
 }
 
 #[cfg(test)]
-mod tests {
-	use stencil_hash::HashSet;
-
-	use super::*;
-
-	#[test]
-	fn all_command_ids_are_unique_and_non_empty() {
-		assert_eq!(Command::ALL.len(), 240);
-		let mut seen = HashSet::default();
-		for command in Command::ALL {
-			let id = command.id();
-			assert!(!id.is_empty(), "{command:?} has an empty id");
-			assert!(seen.insert(id), "duplicate command id `{id}`");
-		}
-	}
-
-	#[test]
-	fn from_id_round_trips_every_command() {
-		for command in Command::ALL {
-			assert_eq!(
-				Command::from_id(command.id()),
-				Some(command),
-				"from_id failed for {command:?} ({})",
-				command.id()
-			);
-		}
-		assert_eq!(Command::from_id(""), None);
-		assert_eq!(Command::from_id("no_such_command"), None);
-	}
-
-	#[test]
-	fn every_command_has_a_non_empty_label() {
-		for command in Command::ALL {
-			assert!(!command.label().is_empty(), "{command:?} has an empty label");
-		}
-	}
-}
+mod tests;

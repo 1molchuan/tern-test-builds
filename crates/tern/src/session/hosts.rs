@@ -68,7 +68,7 @@ use crate::daemon::{
 const CLOSE_RETRY_MOST: Duration = Duration::from_secs(30);
 
 /// The shortest interval between lifecycle checks for a reconnecting host.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 const CLOUD_RESUME_EVERY: Duration = Duration::from_secs(30);
 
 /// A host's slot in the session (the top byte of its tagged ids).
@@ -302,7 +302,7 @@ pub struct Host {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) picked: Option<String>,
 	/// A reconnecting cloud host's lifecycle worker and displayed link.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	cloud_resume:      CloudResume,
 	/// Its last connection attempt failed in a way setting the machine up
 	/// over SSH may fix (no answer, refused, nothing to log in with): the
@@ -403,7 +403,7 @@ impl HostLink {
 	}
 
 	/// Its daemon's client while attached.
-	pub(super) const fn client(&self) -> Option<&Client> {
+	pub const fn client(&self) -> Option<&Client> {
 		self.client.as_ref()
 	}
 
@@ -613,7 +613,7 @@ impl Host {
 			key: None,
 			#[cfg(not(target_arch = "wasm32"))]
 			picked: None,
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			cloud_resume: CloudResume::default(),
 			settable: false,
 			changed_key: None,
@@ -733,7 +733,7 @@ fn link_state(link: LinkState) -> HostState {
 
 /// Whether to check a reconnecting host's saved cloud machine. An unknown
 /// record is resolved on the worker; a known non-cloud host never resumes.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn cloud_resume_due(
 	cloud_record: Option<bool>,
 	in_flight: bool,
@@ -749,7 +749,7 @@ fn cloud_resume_due(
 
 /// Lifecycle worker ownership is separate from its display: a connected link
 /// clears the overlay immediately, but cannot start another concurrent worker.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 #[derive(Debug, Default)]
 struct CloudResume {
 	in_flight:    Option<Instant>,
@@ -759,7 +759,7 @@ struct CloudResume {
 	pending:      Option<HostState>,
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 impl CloudResume {
 	fn link_changed(&mut self, link: LinkState) -> HostState {
 		self.reconnecting = matches!(link, LinkState::Reconnecting { .. });
@@ -1225,15 +1225,15 @@ impl Session {
 			return false;
 		};
 		let back = link == LinkState::Connected && host.link.state != HostState::Stalled;
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		self.resume_reconnecting_host(id, &link);
 		let host = self.host_mut(id).expect("the host remains registered");
 		host.link.retry_at = retry_at(&link, Instant::now());
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		{
 			host.link.state = host.cloud_resume.link_changed(link);
 		}
-		#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+		#[cfg(not(desktop))]
 		{
 			host.link.state = link_state(link);
 		}
@@ -2387,7 +2387,7 @@ impl Session {
 }
 
 /// What reopening a stored cloud machine must do before another handshake.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ResumeAction {
 	Resume,
@@ -2395,7 +2395,7 @@ pub(super) enum ResumeAction {
 	Gone,
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn resume_decision(
 	state: Result<stencil_e2b::State, stencil_e2b::Error>,
 ) -> Result<ResumeAction, stencil_e2b::Error> {
@@ -2409,7 +2409,7 @@ fn resume_decision(
 
 /// Applies lifecycle recovery with injectable provider and persistence
 /// operations.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn recover_cloud(
 	state: Result<stencil_e2b::State, stencil_e2b::Error>,
 	resuming: impl FnOnce(),
@@ -2436,14 +2436,14 @@ fn recover_cloud(
 }
 
 /// The saved identity and its authenticated provider, resolved only on workers.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 struct CloudRecovery {
 	store:    crate::cloud::machines::Store,
 	sandbox:  String,
 	provider: crate::cloud::provider::Provider,
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn cloud_recovery(
 	host: &str,
 	secrets: stencil_secrets::Secrets,
@@ -2480,7 +2480,7 @@ fn cloud_recovery(
 }
 
 /// Wakes a saved machine, leaving reconnecting to the caller or its client.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn wake_cloud(
 	host: &str,
 	secrets: stencil_secrets::Secrets,
@@ -2507,7 +2507,7 @@ fn wake_cloud(
 	.map(Some)
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn resume_cloud(
 	host: &str,
 	secrets: stencil_secrets::Secrets,

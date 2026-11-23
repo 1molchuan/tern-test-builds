@@ -1243,7 +1243,7 @@ pub fn action(app: &mut Tern, what: stencil_editor::FileAction) {
 			close(app);
 			app.system.open_path(&file.path);
 		},
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		(FileAction::OpenOutside, Target::File(file, ..)) => {
 			close(app);
 			super::transfer::open_copy(app, &file);

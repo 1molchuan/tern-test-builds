@@ -582,12 +582,12 @@ pub fn mount(app: &mut Tern) {
 	);
 	ui.set_attr(hello.scan, "hidden", !stencil_platform::camera::SUPPORTED);
 	let (wait, wait_t) = super::link::mount_cold(app, hello.root, hello.card);
-	app.phone.wait = Wait { card: wait, title: wait_t, steps: hello.card };
+	app.phone_ui.bar.wait = Wait { card: wait, title: wait_t, steps: hello.card };
 	let hello = hello.root;
-	app.phone.hello = hello;
-	app.phone.win = win;
+	app.phone_ui.bar.hello = hello;
+	app.phone_ui.bar.win = win;
 	super::phone_nav::mount(app, win, t.root);
-	app.phone.bar = Bar {
+	app.phone_ui.bar.bar = Bar {
 		top:   t.root,
 		menu:  t.menu,
 		dk:    t.dk,
@@ -604,7 +604,7 @@ pub fn mount(app: &mut Tern) {
 		tools: t.tools,
 		more:  t.more,
 	};
-	app.phone.drawer = Drawer {
+	app.phone_ui.bar.drawer = Drawer {
 		root: d.root,
 		scrim,
 		edge: edge.root,
@@ -634,38 +634,38 @@ pub fn mount(app: &mut Tern) {
 /// `#tn-ph-top`, the top bar: views of a pane's own pages put their state
 /// on it as classes.
 pub const fn top_bar(app: &Tern) -> NodeId {
-	app.phone.bar.top
+	app.phone_ui.bar.bar.top
 }
 
 /// The line under the top bar's title (`.ph-sub`): where the pane is, or
 /// what a pane's own page says ([`PageTitle::sub`]).
 pub const fn title_sub(app: &Tern) -> NodeId {
-	app.phone.bar.sub
+	app.phone_ui.bar.bar.sub
 }
 
 /// Where the top bar's leading button wears the active tab's Deck icon
 /// (`.ph-dk`).
 pub const fn deck_icon(app: &Tern) -> NodeId {
-	app.phone.bar.dk
+	app.phone_ui.bar.bar.dk
 }
 
 /// `.ph-page-tools`, before the bell, ⋯ and New: a pane's own page puts
 /// its buttons here (an editor's Undo and Done) and hides `.ph-tools`
 /// with a class on [`top_bar`] while they show.
 pub const fn page_tools(app: &Tern) -> NodeId {
-	app.phone.bar.page
+	app.phone_ui.bar.bar.page
 }
 
 /// Whether the phone shell shows.
 pub const fn on(app: &Tern) -> bool {
-	app.phone.on
+	app.phone_ui.bar.on
 }
 
 /// Whether the window is the touch-first phone client (the iOS app, the web
 /// client in a phone's or tablet's browser, or a window a scenario's
 /// `phone on` made one), at any width.
 pub const fn client(app: &Tern) -> bool {
-	CLIENT || app.phone.client
+	CLIENT || app.phone_ui.bar.client
 }
 
 /// Makes the web client the phone client when its browser runs on a
@@ -673,14 +673,14 @@ pub const fn client(app: &Tern) -> bool {
 /// layout and rules.
 #[cfg(target_arch = "wasm32")]
 pub const fn touch_first(app: &mut Tern, touch_first: bool) {
-	app.phone.client = touch_first;
+	app.phone_ui.bar.client = touch_first;
 }
 
 /// Whether the window should show the shell: a phone client's, at most
 /// [`COMPACT`] px wide.
 fn wanted(app: &Tern) -> bool {
 	let width = app.ui.viewport.w;
-	(CLIENT || app.phone.client) && width > 0.0 && width <= COMPACT
+	(CLIENT || app.phone_ui.bar.client) && width > 0.0 && width <= COMPACT
 }
 
 /// Turns the shell on or off as the window's width and the client call for it.
@@ -689,7 +689,7 @@ fn wanted(app: &Tern) -> bool {
 /// whole window, or back. Runs before the views sync (they read [`on`]).
 pub fn apply(app: &mut Tern) {
 	let on = wanted(app);
-	if on == app.phone.on {
+	if on == app.phone_ui.bar.on {
 		return;
 	}
 	tracing::debug!(on, "phone shell");
@@ -698,16 +698,16 @@ pub fn apply(app: &mut Tern) {
 		super::phone_nav::cancel(app);
 		set_open(app, false);
 	}
-	app.phone.on = on;
-	app.phone.topped = None;
-	app.phone.listed = None;
+	app.phone_ui.bar.on = on;
+	app.phone_ui.bar.topped = None;
+	app.phone_ui.bar.listed = None;
 	let html = app.ui.root();
 	app.ui.toggle_class(html, "tn-phone", on);
 	// The panes join the window card, under its top bar, or go back to their
 	// place in `<body>` (before the ambient band).
 	let panel = app.regions.panel;
 	if on {
-		let win = app.phone.win;
+		let win = app.phone_ui.bar.win;
 		let first = app.ui.children(win).first().copied();
 		app.ui.insert_before(win, panel, first);
 	} else {
@@ -721,7 +721,7 @@ pub fn apply(app: &mut Tern) {
 	}
 	if let Some(bell) = inbox::badge_button(app) {
 		if on {
-			let Bar { tools, more, .. } = app.phone.bar;
+			let Bar { tools, more, .. } = app.phone_ui.bar.bar;
 			app.ui.insert_before(tools, bell, Some(more));
 		} else {
 			let strip = tabbar::strip(app);
@@ -739,14 +739,14 @@ pub fn apply(app: &mut Tern) {
 /// one a relaunch reconnects to, or one just added) it says so, its sessions
 /// showing once it attaches, instead of how to connect a computer.
 fn sync_hello(app: &mut Tern) {
-	let greets = (HOSTLESS || app.phone.hostless)
+	let greets = (HOSTLESS || app.phone_ui.bar.hostless)
 		&& app.session.current_host() == crate::session::hosts::LOCAL;
-	if greets != app.phone.greets {
-		app.phone.greets = greets;
-		let hello = app.phone.hello;
+	if greets != app.phone_ui.bar.greets {
+		app.phone_ui.bar.greets = greets;
+		let hello = app.phone_ui.bar.hello;
 		app.ui.set_attr(hello, "hidden", !greets);
 		// No session chrome over the welcome: no top bar, no drawer edge.
-		let (win, edge) = (app.phone.win, app.phone.drawer.edge);
+		let (win, edge) = (app.phone_ui.bar.win, app.phone_ui.bar.drawer.edge);
 		app.ui.toggle_class(win, "ph-hello", greets);
 		app.ui.toggle_class(edge, "ph-hello", greets);
 	}
@@ -756,15 +756,15 @@ fn sync_hello(app: &mut Tern) {
 			let failed = matches!(h.link.state, crate::session::hosts::HostState::Failed(_));
 			(h.name.clone(), failed)
 		});
-	if waits == app.phone.waits {
+	if waits == app.phone_ui.bar.waits {
 		return;
 	}
-	let Wait { card, title, steps } = app.phone.wait;
+	let Wait { card, title, steps } = app.phone_ui.bar.wait;
 	let ui = &mut app.ui;
 	ui.set_attr(card, "hidden", waits.is_none());
 	ui.set_attr(steps, "hidden", waits.is_some());
 	ui.set_attr(
-		app.phone.hello,
+		app.phone_ui.bar.hello,
 		"aria-labelledby",
 		if waits.is_some() {
 			"tn-hello-w"
@@ -780,13 +780,13 @@ fn sync_hello(app: &mut Tern) {
 		};
 		ui.set_text(title, &said);
 	}
-	app.phone.waits = waits;
+	app.phone_ui.bar.waits = waits;
 }
 
 /// Re-renders once the window crossed [`COMPACT`] (each frame: a rotation,
 /// a resize, Slide Over).
 pub fn follow(app: &mut Tern) {
-	if wanted(app) != app.phone.on {
+	if wanted(app) != app.phone_ui.bar.on {
 		app.render();
 	}
 }
@@ -797,17 +797,18 @@ pub fn follow(app: &mut Tern) {
 pub fn sync(app: &mut Tern) {
 	sync_hello(app);
 	super::phone_watch::sync(app);
-	if !app.phone.on {
+	if !app.phone_ui.bar.on {
 		return;
 	}
 	sync_top(app);
 	super::file::phone::sync_bar(app, page_tools(app), top_bar(app));
 	super::phone_hosts::sync(app);
-	if app.phone.open && (palette::is_open(app) || prefs::is_open(app) || inbox::is_open(app)) {
-		app.phone.prev = None;
+	if app.phone_ui.bar.open && (palette::is_open(app) || prefs::is_open(app) || inbox::is_open(app))
+	{
+		app.phone_ui.bar.prev = None;
 		set_open(app, false);
 	}
-	if app.phone.open || app.phone.drag.is_some() {
+	if app.phone_ui.bar.open || app.phone_ui.bar.drag.is_some() {
 		sync_drawer(app);
 		super::phone_search::sync(app);
 	}
@@ -903,12 +904,12 @@ fn sync_top(app: &mut Tern) {
 		}),
 		page,
 	};
-	let was = app.phone.topped.take();
+	let was = app.phone_ui.bar.topped.take();
 	if was.as_ref() == Some(&top) {
-		app.phone.topped = was;
+		app.phone_ui.bar.topped = was;
 		return;
 	}
-	let b = app.phone.bar;
+	let b = app.phone_ui.bar.bar;
 	if was
 		.as_ref()
 		.is_none_or(|w| w.deck != top.deck || w.tab != top.tab)
@@ -962,7 +963,7 @@ fn sync_top(app: &mut Tern) {
 		place::path(ui, b.place, &top.place.label);
 		ui.set_attr(b.place, "title", top.place.path.clone());
 	}
-	app.phone.topped = Some(top);
+	app.phone_ui.bar.topped = Some(top);
 }
 
 /// The top bar's leading button: the Deck at the focused pane's root, else
@@ -973,7 +974,7 @@ fn lead(
 	above: &[super::phone_nav::Crumb],
 	was: Option<&[super::phone_nav::Crumb]>,
 ) {
-	let b = app.phone.bar;
+	let b = app.phone_ui.bar.bar;
 	let parent = above.last();
 	let ui = &mut app.ui;
 	ui.set_attr(b.menu, "hidden", parent.is_some());
@@ -1022,7 +1023,7 @@ fn sheet(app: &Tern) -> Sheet {
 	let s = &app.session;
 	let id = s.current_host();
 	let host = s.host(id);
-	let cards = app.phone.cards;
+	let cards = app.phone_ui.bar.cards;
 	let mut spaces: Vec<Space> = s
 		.host_spaces(id)
 		.into_iter()
@@ -1136,7 +1137,7 @@ fn panes_of(s: &crate::session::Session, tab: &crate::session::Tab) -> Vec<PaneI
 /// Whether this window runs no programs of its own (the iOS app, or a
 /// scenario's `phone no-host`): its sessions wait for a host.
 pub(super) const fn hostless(app: &Tern) -> bool {
-	HOSTLESS || app.phone.hostless
+	HOSTLESS || app.phone_ui.bar.hostless
 }
 
 /// A remote host's connection in a word or two, and its tone (`phone.css`).
@@ -1153,19 +1154,20 @@ pub(super) const fn link(state: &HostState) -> (&'static str, &'static str) {
 /// Rebuilds the drawer when what it shows changed.
 fn sync_drawer(app: &mut Tern) {
 	let next = sheet(app);
-	if app.phone.listed.as_ref() == Some(&next) {
+	if app.phone_ui.bar.listed.as_ref() == Some(&next) {
 		return;
 	}
 	if app
-		.phone
+		.phone_ui
+		.bar
 		.listed
 		.as_ref()
 		.is_none_or(|was| was.who != next.who)
 	{
-		let av = app.phone.drawer.av;
+		let av = app.phone_ui.bar.drawer.av;
 		paint(app, av, &next.who);
 	}
-	let d = app.phone.drawer;
+	let d = app.phone_ui.bar.drawer;
 	let ui = &mut app.ui;
 	ui.set_text(d.host, &next.host);
 	ui.set_attr(d.card, "aria-label", format!("{}, hosts", next.host));
@@ -1231,8 +1233,8 @@ fn sync_drawer(app: &mut Tern) {
 				on:click={move |app: &mut Tern, _| set_theme(app, pref)}>{label}</button>
 		);
 	}
-	app.phone.listed = Some(next);
-	let d = app.phone.drawer;
+	app.phone_ui.bar.listed = Some(next);
+	let d = app.phone_ui.bar.drawer;
 	paint_cards(app, d.spaces);
 }
 
@@ -1447,7 +1449,7 @@ fn card(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 
 /// Paints each card's picture under `spaces` from the tabs' last stills.
 fn paint_cards(app: &mut Tern, spaces: NodeId) {
-	if !app.phone.cards {
+	if !app.phone_ui.bar.cards {
 		return;
 	}
 	let Ok(cards) = app.ui.query_all(".dw-tcard") else {
@@ -1499,13 +1501,13 @@ impl stencil_ui::Painted for Cover {
 
 /// The drawer's mounted parts (its search fills them).
 pub(super) const fn drawer_parts(app: &Tern) -> Drawer {
-	app.phone.drawer
+	app.phone_ui.bar.drawer
 }
 
 /// Opens the drawer with its tabs as cards (Overview).
 pub(super) fn show_cards(app: &mut Tern) {
 	open(app);
-	if !app.phone.cards {
+	if !app.phone_ui.bar.cards {
 		toggle_cards(app);
 	}
 }
@@ -1513,19 +1515,19 @@ pub(super) fn show_cards(app: &mut Tern) {
 /// Shows the drawer's tabs as cards, or as rows again: the shown tab's
 /// picture is taken first, so its card shows it as it is now.
 fn toggle_cards(app: &mut Tern) {
-	app.phone.cards = !app.phone.cards;
+	app.phone_ui.bar.cards = !app.phone_ui.bar.cards;
 	touch::haptic(app, Haptic::Selection);
-	if app.phone.cards
+	if app.phone_ui.bar.cards
 		&& let Some((tab, panes)) = app.stage.laid().map(|(tab, panes)| (tab, panes.to_vec()))
 	{
 		super::thumbs::take(app, tab, &panes);
 		// The still develops at the next paint: list it once it has.
 		app.ui.after(80.0, |app: &mut Tern| {
-			app.phone.listed = None;
+			app.phone_ui.bar.listed = None;
 			app.render();
 		});
 	}
-	app.phone.listed = None;
+	app.phone_ui.bar.listed = None;
 	sync_drawer(app);
 }
 
@@ -1587,7 +1589,7 @@ fn new_tab_in(app: &mut Tern, id: u64) {
 
 /// Opens the drawer, or closes it when open.
 fn toggle(app: &mut Tern) {
-	if app.phone.open {
+	if app.phone_ui.bar.open {
 		close(app);
 	} else {
 		open(app);
@@ -1598,16 +1600,16 @@ fn toggle(app: &mut Tern) {
 /// goes up a level of a child page ([`super::phone_nav::back`]), else (at
 /// the pane's root) opens the drawer.
 pub fn back(app: &mut Tern) -> bool {
-	if !app.phone.on {
+	if !app.phone_ui.bar.on {
 		return false;
 	}
-	app.phone.press = None;
+	app.phone_ui.bar.press = None;
 	end_drag(app);
 	if super::phone_hosts::is_open(app) {
 		super::phone_hosts::close(app);
 		return true;
 	}
-	if !app.phone.open && super::phone_nav::back(app) {
+	if !app.phone_ui.bar.open && super::phone_nav::back(app) {
 		return true;
 	}
 	toggle(app);
@@ -1617,7 +1619,7 @@ pub fn back(app: &mut Tern) -> bool {
 /// Slides the drawer in, the keyboard in it; transient menus, the palette
 /// and the inbox close.
 pub fn open(app: &mut Tern) {
-	if !app.phone.on || app.phone.open {
+	if !app.phone_ui.bar.on || app.phone_ui.bar.open {
 		return;
 	}
 	menus::close(app);
@@ -1626,33 +1628,33 @@ pub fn open(app: &mut Tern) {
 		inbox::close(app);
 	}
 	sync_drawer(app);
-	app.phone.prev = app
+	app.phone_ui.bar.prev = app
 		.ui
 		.focused()
-		.filter(|&f| !within(app, f, app.phone.drawer.root));
+		.filter(|&f| !within(app, f, app.phone_ui.bar.drawer.root));
 	set_open(app, true);
-	let root = app.phone.drawer.root;
+	let root = app.phone_ui.bar.drawer.root;
 	app.ui.focus(root);
 }
 
 /// Slides the drawer out and gives the keyboard back to what had it.
 pub fn close(app: &mut Tern) {
-	if !app.phone.open {
+	if !app.phone_ui.bar.open {
 		return;
 	}
 	super::phone_search::end(app);
 	super::phone_swipe::close(app);
 	set_open(app, false);
-	let prev = app.phone.prev.take();
+	let prev = app.phone_ui.bar.prev.take();
 	stage::return_focus(app, prev);
 }
 
 /// Shows the drawer open or closed; a closed one hides from assistive tech
 /// and the keyboard once it slid out of sight.
 fn set_open(app: &mut Tern, open: bool) {
-	app.phone.open = open;
-	app.phone.seq = app.phone.seq.wrapping_add(1);
-	let (win, d, menu) = (app.phone.win, app.phone.drawer, app.phone.bar.menu);
+	app.phone_ui.bar.open = open;
+	app.phone_ui.bar.seq = app.phone_ui.bar.seq.wrapping_add(1);
+	let (win, d, menu) = (app.phone_ui.bar.win, app.phone_ui.bar.drawer, app.phone_ui.bar.bar.menu);
 	let ui = &mut app.ui;
 	// Only these four surfaces change. An ancestor state on <html> makes
 	// the transcript participate in every drawer transition's restyle.
@@ -1671,10 +1673,10 @@ fn set_open(app: &mut Tern, open: bool) {
 	{
 		ui.blur();
 	}
-	let seq = app.phone.seq;
+	let seq = app.phone_ui.bar.seq;
 	app.ui.after(SLIDE_MS, move |app: &mut Tern| {
-		if app.phone.seq == seq && !app.phone.open && app.phone.drag.is_none() {
-			let root = app.phone.drawer.root;
+		if app.phone_ui.bar.seq == seq && !app.phone_ui.bar.open && app.phone_ui.bar.drag.is_none() {
+			let root = app.phone_ui.bar.drawer.root;
 			app.ui.set_attr(root, "hidden", true);
 		}
 	});
@@ -1704,15 +1706,15 @@ fn drawer_key(app: &mut Tern, ev: &mut Event) {
 
 /// The parts a drag moves: the drawer, the scrim, and the window's card.
 const fn moving(app: &Tern) -> [NodeId; 3] {
-	let d = app.phone.drawer;
-	[d.root, d.scrim, app.phone.win]
+	let d = app.phone_ui.bar.drawer;
+	[d.root, d.scrim, app.phone_ui.bar.win]
 }
 
 /// A press on the edge strip: in a child page the page follows the
 /// pointer off ([`super::phone_nav::edge_down`]); at the pane's root the
 /// drawer follows it out.
 fn edge_down(app: &mut Tern, ev: &mut Event) {
-	if !app.phone.on || app.phone.open || ev.button != PointerButton::Primary {
+	if !app.phone_ui.bar.on || app.phone_ui.bar.open || ev.button != PointerButton::Primary {
 		return;
 	}
 	if super::phone_nav::edge_down(app, ev) {
@@ -1748,27 +1750,27 @@ fn edge_cancel(app: &mut Tern, ev: &mut Event) {
 /// A press on the open drawer or the scrim: a drag once it travels sideways
 /// toward the edge ([`press_move`]).
 fn press(app: &mut Tern, ev: &mut Event) {
-	if app.phone.open && ev.button == PointerButton::Primary {
-		app.phone.press = Some([ev.x, ev.y]);
+	if app.phone_ui.bar.open && ev.button == PointerButton::Primary {
+		app.phone_ui.bar.press = Some([ev.x, ev.y]);
 	}
 }
 
 /// The pointer moving after a press: follows a drag, or starts one from a
 /// press that went [`SLOP`] px toward the edge, more across than down.
 fn press_move(app: &mut Tern, ev: &mut Event) {
-	if app.phone.drag.is_some() {
+	if app.phone_ui.bar.drag.is_some() {
 		follow_drag(app, ev.x, ev.time);
 		return;
 	}
-	let Some([x, y]) = app.phone.press else {
+	let Some([x, y]) = app.phone_ui.bar.press else {
 		return;
 	};
 	let (dx, dy) = (ev.x - x, ev.y - y);
 	if dx < -SLOP && dx.abs() > dy.abs() {
-		app.phone.press = None;
+		app.phone_ui.bar.press = None;
 		app.ui.set_pointer_capture(ev.current);
 		begin(app, 1.0, ev);
-		if let Some(drag) = &mut app.phone.drag {
+		if let Some(drag) = &mut app.phone_ui.bar.drag {
 			drag.x0 = x;
 		}
 		follow_drag(app, ev.x, ev.time);
@@ -1778,22 +1780,22 @@ fn press_move(app: &mut Tern, ev: &mut Event) {
 /// Starts a drag at `from` (how far out the drawer is).
 fn begin(app: &mut Tern, from: f32, ev: &Event) {
 	sync_drawer(app);
-	let root = app.phone.drawer.root;
+	let root = app.phone_ui.bar.drawer.root;
 	app.ui.remove_attr(root, "hidden");
 	for node in moving(app) {
 		app.ui.add_class(node, "ph-drag");
 	}
 	let width = app.ui.rect(root).w.max(1.0);
-	app.phone.drag = Some(Drag::new(from, ev.x, width, ev.time));
+	app.phone_ui.bar.drag = Some(Drag::new(from, ev.x, width, ev.time));
 }
 
 /// Moves the drawer with the pointer at `x` (document time `t`).
 fn follow_drag(app: &mut Tern, x: f32, t: f64) {
-	let Some(mut drag) = app.phone.drag else {
+	let Some(mut drag) = app.phone_ui.bar.drag else {
 		return;
 	};
 	drag.follow(x, t);
-	app.phone.drag = Some(drag);
+	app.phone_ui.bar.drag = Some(drag);
 	let (at, width) = (drag.at, drag.width);
 	let [root, scrim, win] = moving(app);
 	let ui = &mut app.ui;
@@ -1816,12 +1818,12 @@ fn follow_drag(app: &mut Tern, x: f32, t: f64) {
 /// changed; a press that never dragged is forgotten (a tap on the scrim
 /// closes on its click).
 fn release(app: &mut Tern, _: &mut Event) {
-	app.phone.press = None;
-	let Some(drag) = app.phone.drag else {
+	app.phone_ui.bar.press = None;
+	let Some(drag) = app.phone_ui.bar.drag else {
 		return;
 	};
 	end_drag(app);
-	match (drag.settles_open(FLING), app.phone.open) {
+	match (drag.settles_open(FLING), app.phone_ui.bar.open) {
 		(true, false) => open(app),
 		(false, true) => close(app),
 		_ => return,
@@ -1832,14 +1834,14 @@ fn release(app: &mut Tern, _: &mut Event) {
 /// The system took the pointer: keep the state from before the drag, never
 /// treat cancellation as a fling. Android may finish a Back gesture next.
 fn cancel(app: &mut Tern, _: &mut Event) {
-	app.phone.press = None;
+	app.phone_ui.bar.press = None;
 	end_drag(app);
 }
 
 /// Ends a drag: the drawer and the rest let go of the pointer's offsets and
 /// slide from there to where the open state puts them.
 fn end_drag(app: &mut Tern) {
-	if app.phone.drag.take().is_none() {
+	if app.phone_ui.bar.drag.take().is_none() {
 		return;
 	}
 	for node in moving(app) {
@@ -1850,7 +1852,7 @@ fn end_drag(app: &mut Tern) {
 			.clear(P::Opacity)
 			.clear(P::BorderRadius);
 	}
-	if !app.phone.open {
+	if !app.phone_ui.bar.open {
 		// Slid back in without opening: out of sight again once it lands.
 		set_open(app, false);
 	}
@@ -1866,12 +1868,12 @@ pub fn state(app: &Tern) -> Value {
 		.map(|c| c.label)
 		.collect();
 	json!({
-		"on": app.phone.on,
+		"on": app.phone_ui.bar.on,
 		"client": client(app),
-		"drawer": app.phone.open,
+		"drawer": app.phone_ui.bar.open,
 		"back": back,
-		"hello": app.phone.greets,
-		"connecting": app.phone.waits.as_ref().map(|(name, _)| name),
+		"hello": app.phone_ui.bar.greets,
+		"connecting": app.phone_ui.bar.waits.as_ref().map(|(name, _)| name),
 	})
 }
 
@@ -1901,13 +1903,13 @@ impl Script {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		match self {
-			Self::NoHost => app.phone.hostless = true,
+			Self::NoHost => app.phone_ui.bar.hostless = true,
 			Self::Returning(address) => {
 				app.session
 					.stage_host(address)
 					.map_err(CommandError::Failed)?;
 			},
-			Self::Phone(on) => app.phone.client = on.is_none_or(OnOff::on),
+			Self::Phone(on) => app.phone_ui.bar.client = on.is_none_or(OnOff::on),
 		}
 		app.render();
 		Ok(Settle::After(450.0))

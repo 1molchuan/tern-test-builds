@@ -133,7 +133,7 @@ pub fn general(app: &mut Tern) {
 		|s| s.new_tabs,
 		|s, v| s.new_tabs = v,
 	);
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	start_folder(app, sec);
 	switch(
 		app,
@@ -304,9 +304,9 @@ pub fn general(app: &mut Tern) {
 
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	system(app);
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	crate::view::update::section(app);
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	for tool in crate::managed::TOOLS {
 		crate::view::managed::section(app, tool);
 	}
@@ -317,7 +317,7 @@ pub fn general(app: &mut Tern) {
 /// ([`settings::Settings::start_folder`]), a field with the path picker's
 /// drop-down of folders; on the phone's stacked sheet, a text row pushing
 /// its editor, which suggests folders ([`super::phone::suggest`]).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn start_folder(app: &mut Tern, sec: NodeId) {
 	use crate::view::git::pathpick;
 
@@ -1030,7 +1030,7 @@ pub fn advanced(app: &mut Tern) {
 			&dir.display().to_string(),
 		);
 	}
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	switch(
 		app,
 		sec,

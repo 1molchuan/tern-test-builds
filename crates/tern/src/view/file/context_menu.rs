@@ -1,0 +1,394 @@
+//! A file block's menus: its own, its location's folders, and the plugin block
+//! types that open its file.
+
+use super::*;
+
+/// Block `id`'s menu at viewport (`x`, `y`) for what was under the pointer
+/// (`at`), as the house popover ([`crate::view::menus`]).
+///
+/// The `⋯` menu, the encoding and line-ending menus (the `⋯` button and the
+/// encoding chip toggle theirs), the block's menu ([`block_items`]), a
+/// folder crumb's ([`folder_items`]), or the content's context menu: the
+/// edit actions that apply there, then the file's.
+pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
+	use stencil_editor::{ContextCommand as C, encoding_entries, line_ending_entries};
+	use stencil_tern_icons::Icon;
+
+	use crate::view::{commands::Command, menus::item};
+	if app.session.focus_id() != Some(id) {
+		app.session.focus(id);
+		app.render();
+	}
+	let text = app.files.doc_of_block(id).and_then(|d| d.text.clone());
+	let stored = text.as_ref().map(|t| t.borrow().meta.stored);
+	// Edit action `what` on the view, with the chord `keys` spelled as
+	// keybinds spell it (empty: none).
+	let edit = |label: &str, icon: Icon, keys: &str, what: C| {
+		let row = MenuItem::new(label)
+			.lead(icon)
+			.on_click(move |app: &mut Tern| {
+				stencil_editor::context_command(app, id, what);
+				app.render();
+			});
+		if keys.is_empty() {
+			row
+		} else {
+			row.sub(crate::view::menus::spelled(keys))
+		}
+	};
+	let (mut items, invoker) = match at {
+		MenuContext::More { invoker } => {
+			let entries = app
+				.stage
+				.file(id)
+				.map(|v| v.more_entries(text.as_ref().map(|t| t.borrow()).as_deref()));
+			let mut items = entry_items(id, entries.unwrap_or_default());
+			let file = app
+				.session
+				.pane(id)
+				.and_then(Pane::file)
+				.map(|b| b.file.clone());
+			if let Some(file) = file {
+				let openers = opener_items(app, &file);
+				if !openers.is_empty() {
+					items.push(MenuItem::separator());
+					items.extend(openers);
+				}
+			}
+			(items, *invoker)
+		},
+		MenuContext::Encoding { invoker } => {
+			(entry_items(id, encoding_entries(stored.map(|m| m.encoding))), *invoker)
+		},
+		MenuContext::LineEndings => {
+			(entry_items(id, line_ending_entries(stored.map(|m| m.eol))), None)
+		},
+		MenuContext::Text { selection, target, read_only, block, diagram } => {
+			let mut items = Vec::new();
+			if *selection && !*read_only {
+				items.push(edit("Cut", Icon::Scissors, "cmd+x", C::Cut));
+			}
+			if *selection || *block {
+				items.push(edit("Copy", Command::Copy.icon(), "cmd+c", C::Copy));
+			}
+			if *diagram {
+				items.push(edit("Copy Image", Icon::Image, "", C::CopyImage));
+				items.push(edit("Copy Mermaid Source", Icon::Copy, "", C::CopySource));
+			}
+			if !*read_only {
+				items.push(edit("Paste", Command::Paste.icon(), "cmd+v", C::Paste));
+			}
+			items.push(edit("Select All", Icon::Selection, "cmd+a", C::SelectAll));
+			items.push(MenuItem::separator());
+			if *selection {
+				items.push(edit("Use Selection for Find", Icon::Search, "cmd+e", C::FindSelection));
+				if send::snippet(app, id).is_some() {
+					items.push(item(Command::SendSelectionToAgent));
+				}
+			}
+			items.push(item(Command::GoToLine));
+			if let Some(target) = target.clone() {
+				let (label, icon) = if matches!(target, OpenTarget::Url(_)) {
+					("Open Link", Icon::Link)
+				} else {
+					("Open", Icon::Open)
+				};
+				items.push(
+					MenuItem::new(label)
+						.lead(icon)
+						.on_click(move |app: &mut Tern| {
+							CodeHost::open(app, id, &target, Modifiers::default());
+							app.render();
+						}),
+				);
+			}
+			(items, None)
+		},
+		MenuContext::Hex { selection } => {
+			let mut items = Vec::new();
+			if *selection {
+				items.push(edit("Copy", Command::Copy.icon(), "cmd+c", C::Copy));
+			}
+			items.push(edit("Select All", Icon::Selection, "cmd+a", C::SelectAll));
+			items.push(item(Command::GoToLine));
+			(items, None)
+		},
+		MenuContext::Image { pixel } => {
+			let mut items = vec![edit("Copy Image", Icon::Copy, "cmd+c", C::CopyImage)];
+			if pixel.is_some() {
+				items.push(edit("Copy Color", Icon::Image, "shift+cmd+c", C::CopyColor));
+			}
+			items.push(item(Command::SaveAs));
+			(items, None)
+		},
+		MenuContext::Block => (block_items(app, id), None),
+		MenuContext::Folder(i) => (folder_items(app, id, *i), None),
+	};
+	let context =
+		matches!(at, MenuContext::Text { .. } | MenuContext::Hex { .. } | MenuContext::Image { .. });
+	if context {
+		items.extend([
+			MenuItem::separator(),
+			item(Command::CopyFilePath),
+			item(Command::RevealFile),
+			item(Command::OpenFileOutside),
+			MenuItem::separator(),
+			item(Command::ClosePane),
+		]);
+	}
+	match invoker {
+		Some(invoker) => {
+			crate::view::menus::toggle_at(app, invoker, x, y, items);
+		},
+		None => {
+			crate::view::menus::open_at(app, x, y, items);
+		},
+	}
+}
+
+/// File block `id`'s own menu, from its header or its toolbar (VS Code's
+/// editor title menu): save, the file's paths, where else to see or open
+/// it, keeping a preview, the pane's moves, close. A note, which has no
+/// file, skips the paths and places.
+pub(super) fn block_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
+	use stencil_tern_icons::Icon;
+
+	use crate::view::{commands::Command, menus::item};
+	let Some(block) = app.session.pane(id).and_then(Pane::file) else {
+		return Vec::new();
+	};
+	let (file, preview) = (&block.file, block.preview);
+	let mut items = vec![item(Command::Save), item(Command::SaveAs), MenuItem::separator()];
+	if !file.is_note() {
+		let local = crate::session::hosts::on_this_machine(file.host);
+		items.extend([
+			action_item(id, "Copy Path", Icon::Copy, FileAction::CopyPath),
+			action_item(id, "Copy Relative Path", Icon::Copy, FileAction::CopyRelativePath),
+			MenuItem::separator(),
+		]);
+		if local {
+			items.push(action_item(id, stencil_platform::REVEAL, Icon::FolderGo, FileAction::Reveal));
+		}
+		items.push(
+			MenuItem::new("Reveal in Files")
+				.lead(Command::RevealActiveFile.icon())
+				.sub(crate::view::menus::keycaps(Command::RevealActiveFile))
+				.on_click(|app: &mut Tern| Command::RevealActiveFile.run(app)),
+		);
+		if local || OPENS_COPIES {
+			items.push(action_item(id, "Open in Default App", Icon::Open, FileAction::OpenOutside));
+		}
+		items.extend(
+			opener_items(app, file)
+				.into_iter()
+				.map(|row| row.lead(Icon::Puzzle)),
+		);
+		items.push(MenuItem::separator());
+	}
+	if preview {
+		items.extend([
+			MenuItem::new("Keep Open")
+				.lead(Icon::Pin)
+				.on_click(move |app: &mut Tern| {
+					app.session.pin(id);
+					app.render();
+				}),
+			MenuItem::separator(),
+		]);
+	}
+	items.extend([Command::SplitDown, Command::MovePaneToTab, Command::ParkPane].map(item));
+	items.extend([MenuItem::separator(), item(Command::ClosePane)]);
+	items
+}
+
+/// The menu of folder crumb `i` of file block `id`'s location (as a folder
+/// in an IDE's navigation bar or Finder's path bar): a shell there, the
+/// folder's paths, where else to see it.
+pub(super) fn folder_items(app: &mut Tern, id: u64, i: usize) -> Vec<MenuItem<Tern>> {
+	use stencil_tern_icons::Icon;
+
+	use crate::view::commands::Command;
+	let Some(file) = app
+		.session
+		.pane(id)
+		.and_then(Pane::file)
+		.map(|b| b.file.clone())
+	else {
+		return Vec::new();
+	};
+	let Some(dir) = app.crumbs.trail(&file).into_iter().nth(i).map(|s| s.path) else {
+		return Vec::new();
+	};
+	let copy = |label: &str, text: String| {
+		MenuItem::new(label)
+			.lead(Icon::Copy)
+			.on_click(move |app: &mut Tern| copy_text(app, &text))
+	};
+	let mut items = Vec::new();
+	// A shell starts on the current space's host, which knows no remote
+	// `~` spelling.
+	if file.host == app.session.current_host() && dir.is_absolute() {
+		let (tab, split) = (dir.clone(), dir.clone());
+		items.extend([
+			MenuItem::new("New Tab Here")
+				.lead(Command::NewTab.icon())
+				.on_click(move |app: &mut Tern| {
+					app.session.new_tab_in(tab.clone());
+					app.render();
+				}),
+			MenuItem::new("Split Here")
+				.lead(Icon::Split)
+				.on_click(move |app: &mut Tern| {
+					app.session
+						.split_in(crate::layout::Axis::Row, split.clone());
+					app.render();
+				}),
+			MenuItem::separator(),
+		]);
+	}
+	items.push(copy("Copy Path", dir.to_string_lossy().into_owned()));
+	if let Ok(rel) = dir.strip_prefix(relative_base(app, &file))
+		&& !rel.is_empty()
+	{
+		items.push(copy("Copy Relative Path", rel.to_string_lossy().into_owned()));
+	}
+	items.push(MenuItem::separator());
+	if crate::session::hosts::on_this_machine(file.host) {
+		let shown = dir.clone();
+		items.push(
+			MenuItem::new(stencil_platform::REVEAL)
+				.lead(Icon::FolderGo)
+				.on_click(move |app: &mut Tern| app.system.reveal_path(shown.clone())),
+		);
+	}
+	let folder = FileRef { host: file.host, path: dir };
+	items.push(
+		MenuItem::new("Reveal in Files")
+			.lead(Command::RevealActiveFile.icon())
+			.on_click(move |app: &mut Tern| crate::view::files::open_dir(app, &folder)),
+	);
+	items
+}
+
+/// Row `label` with icon `icon` running file action `what` on block `id`,
+/// with the keys of the command doing the same ([`command_of`]).
+pub(super) fn action_item(
+	id: u64,
+	label: &str,
+	icon: stencil_tern_icons::Icon,
+	what: FileAction,
+) -> MenuItem<Tern> {
+	let row = MenuItem::new(label)
+		.lead(icon)
+		.on_click(move |app: &mut Tern| action(app, id, what));
+	match command_of(what) {
+		Some(command) => row.sub(crate::view::menus::keycaps(command)),
+		None => row,
+	}
+}
+
+/// "Open with <title>" rows for `file`, one per plugin block type opening
+/// it ([`openers`]).
+pub(super) fn opener_items(app: &Tern, file: &FileRef) -> Vec<MenuItem<Tern>> {
+	openers(app, file)
+		.into_iter()
+		.enumerate()
+		.map(|(i, (_, title))| {
+			let file = file.clone();
+			MenuItem::new(format!("Open with {title}"))
+				.on_click(move |app: &mut Tern| open_with(app, &file, i))
+		})
+		.collect()
+}
+
+/// What Copy Relative Path copies `file`'s paths relative to: the focused
+/// shell's directory, else the file's checkout, else its folder.
+pub(super) fn relative_base(app: &Tern, file: &FileRef) -> PathBuf {
+	app.session
+		.focused()
+		.filter(|p| p.file().is_none())
+		.map(|p| p.dir.path.clone())
+		.or_else(|| crate::gitinfo::root_of(&file.path))
+		.unwrap_or_else(|| file.dir())
+}
+
+/// The rows of the editor's menu `entries` for block `id`: each runs its
+/// [`FileAction`] and shows the keys of the command doing the same
+/// ([`command_of`]).
+pub(super) fn entry_items(id: u64, entries: Vec<stencil_editor::MenuEntry>) -> Vec<MenuItem<Tern>> {
+	entries
+		.into_iter()
+		.map(|e| {
+			let Some(what) = e.action else {
+				return if e.is_separator() {
+					MenuItem::separator()
+				} else {
+					MenuItem::submenu(e.label, entry_items(id, e.sub))
+				};
+			};
+			let mut row = MenuItem::new(e.label)
+				.disabled(!e.enabled)
+				.on_click(move |app: &mut Tern| action(app, id, what));
+			if let Some(command) = command_of(what) {
+				row = row.sub(crate::view::menus::keycaps(command));
+			}
+			if e.radio {
+				row.radio(e.checked)
+			} else if e.checked {
+				row.checked(true)
+			} else {
+				row
+			}
+		})
+		.collect()
+}
+
+/// The command doing what `⋯` menu action `what` does, whose keys its row
+/// shows.
+pub(super) const fn command_of(what: FileAction) -> Option<crate::view::commands::Command> {
+	use crate::view::commands::Command;
+	Some(match what {
+		FileAction::Save => Command::Save,
+		FileAction::SaveAs => Command::SaveAs,
+		FileAction::Revert => Command::Revert,
+		FileAction::ToggleWrap => Command::ToggleWrap,
+		FileAction::Reveal => Command::RevealFile,
+		FileAction::OpenOutside => Command::OpenFileOutside,
+		FileAction::CopyPath => Command::CopyFilePath,
+		_ => return None,
+	})
+}
+
+/// The plugin block types that open `file` ("Open with <title>"), as
+/// (kind, title): those of the Ready plugins on its host whose `files`
+/// globs match its name. None for a file on a host other than the current
+/// space's, where the block would start.
+pub(in crate::view) fn openers(app: &Tern, file: &FileRef) -> Vec<(String, String)> {
+	if file.host != app.session.current_host() {
+		return Vec::new();
+	}
+	let Some(name) = file.path.file_name().map(|n| n.to_string_lossy()) else {
+		return Vec::new();
+	};
+	app.session.host(file.host).map_or_default(|h| {
+		h.plugins
+			.catalog
+			.openers(&name)
+			.into_iter()
+			.map(|(entry, block)| (format!("{}.{}", entry.id, block.id), block.title.clone()))
+			.collect()
+	})
+}
+
+/// Opens `file` in its `i`th [`openers`] block type, beside the focused
+/// pane in the file's folder (a menu's "Open with <title>").
+pub(in crate::view) fn open_with(app: &mut Tern, file: &FileRef, i: usize) {
+	let Some((kind, _)) = openers(app, file).into_iter().nth(i) else {
+		return;
+	};
+	let path = file.path.to_string_lossy().into_owned();
+	let dir = file.path.parent().map(Path::to_path_buf);
+	app.session
+		.new_plugin_block(file.host, &kind, vec![path], dir, Where::Beside);
+	app.render();
+}

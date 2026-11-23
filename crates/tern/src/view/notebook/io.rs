@@ -16,16 +16,19 @@ use std::path::{Path, PathBuf};
 
 use stencil_editor::Load;
 use stencil_kit::ToastLevel;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use stencil_notebook::store;
 use stencil_notebook::{Notebook, store::Export};
 use stencil_system::{DialogResult, FileFilter, MessageBox, MessageKind};
 
 use super::{Phase, kernel, model::Model};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use crate::notebook::host;
 use crate::{
-	daemon::notebook::{NotebookReply, NotebookRequest},
+	daemon::{
+		client::Client,
+		notebook::{NotebookReply, NotebookRequest},
+	},
 	files::wire::EntryKind,
 	notebook::checkpoint,
 	session::{
@@ -507,7 +510,7 @@ fn moved(app: &mut Tern, id: u64, to: PathBuf, rename: Option<FileRef>) {
 /// Removes the notebook a rename left behind, with its checkpoint: on a
 /// worker here, by its host's daemon elsewhere.
 fn remove(app: &mut Tern, old: FileRef) {
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	if kernel::runs_here(old.host) {
 		let spawned =
 			stencil_thread::Builder::new("notebook-remove", stencil_thread::Qos::Background).spawn(
@@ -571,7 +574,6 @@ pub(super) fn ask_host(
 		.hosts
 		.entry(host)
 		.or_insert_with(|| client.notebook_session(0));
-	asks.reattach(client);
 	notebooks.ticket += 1;
 	let ticket = notebooks.ticket;
 	asks.send(&request(ticket));
@@ -579,13 +581,19 @@ pub(super) fn ask_host(
 	true
 }
 
+/// Moves the window's notebook asks session and every kernel session with
+/// `host` to its new connection `client` ([`crate::view::reconnect`]).
+pub fn reattach(app: &mut Tern, host: HostId, client: &Client) {
+	if let Some(asks) = app.notebooks.hosts.get(&host) {
+		asks.reattach(client);
+	}
+	kernel::reattach(app, host, client);
+}
+
 /// Applies the host asks' answers that arrived; whether any did.
 pub fn poll_hosts(app: &mut Tern) -> bool {
 	let mut replies = Vec::new();
 	for (&host, asks) in &app.notebooks.hosts {
-		if let Some(client) = app.session.screen_client(host) {
-			asks.reattach(client);
-		}
 		replies.extend(asks.take().into_iter().map(|reply| (host, reply)));
 	}
 	let landed = !replies.is_empty();
@@ -974,7 +982,7 @@ fn export(app: &mut Tern, id: u64, what: Export, path: &Path) {
 	};
 	let host = host_of(id);
 	if kernel::runs_here(host) {
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		export_here(app, nb, what, path);
 	} else {
 		let notebook = nb.to_json();
@@ -989,7 +997,7 @@ fn export(app: &mut Tern, id: u64, what: Export, path: &Path) {
 }
 
 /// Writes `nb`'s export to `path` on this machine, on a worker.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn export_here(app: &mut Tern, nb: Notebook, what: Export, path: &Path) {
 	let (tx, rx) = flume::bounded(1);
 	let wake = app.notebooks.wake();
@@ -1077,7 +1085,7 @@ pub fn new_notebook(app: &mut Tern) {
 /// elsewhere (the block opens when the name arrives).
 pub fn create_in(app: &mut Tern, dir: FileRef) {
 	let taken = app.session.notebook_paths(dir.host);
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	if kernel::runs_here(dir.host) {
 		let path = host::untitled(&dir.path, &taken);
 		open_untitled(app, FileRef { host: dir.host, path });

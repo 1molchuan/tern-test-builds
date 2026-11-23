@@ -12,25 +12,25 @@
 //! thread; the page rebuilds when its answer or an install changes
 //! ([`super::Prefs`]' key).
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use std::cell::RefCell;
 use std::{collections::BTreeMap, rc::Rc};
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use stencil_acp::catalog::{Agent, Launch, Source};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use stencil_kit::prefs::actions;
 use stencil_kit::{
 	MenuItem,
 	prefs::{self as kit, row, section, segmented, switch, text},
 };
 use stencil_tern_icons::Icon;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use stencil_ui::{Event, NodeId, Ui};
 use stencil_ui::{EventKind, ui};
 
 use super::{At, Tern};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use crate::settings::agents::{CustomAgent, McpServer};
 use crate::{
 	settings::{
@@ -51,11 +51,11 @@ fn host_agents(app: &mut Tern) -> &mut AgentSettings {
 pub fn build(app: &mut Tern) {
 	default(app);
 	notifications(app);
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	acp_chats(app);
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	custom_list(app);
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	mcp_list(app);
 }
 
@@ -100,7 +100,7 @@ pub fn discrete(settings: &AgentSettings) -> AgentSettings {
 
 /// The agent choices: (name, command it writes, sub), omp first.
 fn choices(app: &Tern) -> Vec<(String, String, String)> {
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	let (omp, found): (bool, Vec<(String, String, String)>) = (
 		app.session.agents.omp(),
 		app.session
@@ -112,7 +112,7 @@ fn choices(app: &Tern) -> Vec<(String, String, String)> {
 			.collect(),
 	);
 	// No catalog on the web and iOS: omp alone.
-	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+	#[cfg(not(desktop))]
 	let (omp, found) = {
 		let _ = app;
 		(true, Vec::new())
@@ -276,7 +276,7 @@ pub fn push_line(app: &Tern) -> Option<String> {
 /// per built-in agent under its name: its CLI, adapter and install, whether
 /// it opens as an ACP chat (`keep_tui`) and whether it uses its own tools
 /// (`own_tools`), each on its own labeled row.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn acp_chats(app: &mut Tern) {
 	let sec = section(app, "ACP chats");
 	switch(
@@ -371,7 +371,7 @@ fn acp_chats(app: &mut Tern) {
 /// A switch in slot `ctl` letting agent `name` use its own file and terminal
 /// tools instead of Tern's (`own_tools`), `on` when it does; `flip` flips
 /// it, saying whether it is on now (`None`: it can't flip).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn own_tools_switch(
 	ui: &mut Ui<Tern>,
 	ctl: NodeId,
@@ -404,7 +404,7 @@ fn own_tools_switch(
 /// The command line tool row in built-in `agent`'s group, with
 /// Install/Update and Remove for its adapter (or its running job's step, or
 /// its failed job's error as the hint); returns the slot.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn agent_row(app: &mut Tern, sec: NodeId, agent: &Agent, hint: &str) -> NodeId {
 	let job = app.session.agents.job(&agent.id).cloned();
 	let hint = match job.as_ref().and_then(|j| j.error.as_deref()) {
@@ -452,7 +452,7 @@ fn agent_row(app: &mut Tern, sec: NodeId, agent: &Agent, hint: &str) -> NodeId {
 
 /// Custom agents: the user's own ACP commands (desktop; wasm and iOS show
 /// only Default). The Custom agents list editor.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn custom_list(app: &mut Tern) {
 	let sec = section(app, "Custom agents");
 	let ctl = actions(
@@ -551,7 +551,7 @@ fn custom_list(app: &mut Tern) {
 
 /// MCP servers: what agents' sessions get, each with its transport, the
 /// agents it goes to and a switch (desktop).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn mcp_list(app: &mut Tern) {
 	let sec = section(app, "MCP servers");
 	let ctl = actions(
@@ -776,7 +776,7 @@ fn mcp_list(app: &mut Tern) {
 }
 
 /// Changes MCP server `i` with `f`, saving shortly after.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn edit_mcp(app: &mut Tern, i: usize, f: impl FnOnce(&mut McpServer)) {
 	if let Some(server) = host_agents(app).mcp.get_mut(i) {
 		f(server);
@@ -807,7 +807,7 @@ fn retransport(transport: &McpTransport, label: &str) -> McpTransport {
 }
 
 /// What the transport `label` names reads as on the page.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn transport_name(label: &str) -> &'static str {
 	match label {
 		"http" => "HTTP",
@@ -817,7 +817,7 @@ fn transport_name(label: &str) -> &'static str {
 }
 
 /// Which agents a server goes to, by name from `catalog` (id, name).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn served(agents: &[String], catalog: &[(String, String)]) -> String {
 	if agents.is_empty() {
 		return String::from("All agents");
@@ -835,7 +835,7 @@ fn served(agents: &[String], catalog: &[(String, String)]) -> String {
 }
 
 /// Adds agent `id` to `agents`, or takes it out when it is there.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn toggle_agent(agents: &mut Vec<String>, id: &str) {
 	if let Some(at) = agents.iter().position(|listed| listed == id) {
 		agents.remove(at);
@@ -846,14 +846,14 @@ fn toggle_agent(agents: &mut Vec<String>, id: &str) {
 
 /// The `own_tools` entries the Custom agents rows hold, shared by the rows
 /// so one row never claims an id another still holds while it is retyped.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 struct Claims {
 	/// Each row's own `own_tools` entry (the id it last settled on, when it
 	/// uses its own tools), by row.
 	owns: Vec<Option<String>>,
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 impl Claims {
 	/// Whether custom agent `i` of `agents` may go by `id`: valid, and no
 	/// built-in's, other custom agent's or other row's entry.
@@ -926,7 +926,7 @@ impl Claims {
 
 /// Renames agent `old` in `agents` to `new`, if it is there (and `new` isn't
 /// already).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn rename_agent(agents: &mut Vec<String>, old: &str, new: &str) {
 	let Some(at) = agents.iter().position(|listed| listed == old) else {
 		return;
@@ -939,7 +939,7 @@ fn rename_agent(agents: &mut Vec<String>, old: &str, new: &str) {
 }
 
 /// Changes custom agent `i` with `f`, saving shortly after.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn edit(app: &mut Tern, i: usize, f: impl FnOnce(&mut CustomAgent)) {
 	if let Some(agent) = host_agents(app).custom.get_mut(i) {
 		f(agent);
@@ -949,7 +949,7 @@ fn edit(app: &mut Tern, i: usize, f: impl FnOnce(&mut CustomAgent)) {
 
 /// `typed` split on whitespace, `"…"` keeping what it holds as one
 /// argument.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn split_args(typed: &str) -> Vec<String> {
 	let mut args = Vec::new();
 	let mut arg = String::new();
@@ -980,7 +980,7 @@ fn split_args(typed: &str) -> Vec<String> {
 }
 
 /// `args` as [`split_args`] reads them back.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn join_args(args: &[String]) -> String {
 	args
 		.iter()
@@ -995,7 +995,7 @@ fn join_args(args: &[String]) -> String {
 		.join(" ")
 }
 
-#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))))]
+#[cfg(all(test, desktop))]
 mod tests {
 	use super::*;
 

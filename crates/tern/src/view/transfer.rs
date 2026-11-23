@@ -209,7 +209,7 @@ fn add(
 	reply: Option<Replier>,
 	fetch: Option<Fetch>,
 ) -> u64 {
-	let t = &mut app.transfers;
+	let t = &mut app.desktop.transfers;
 	t.last += 1;
 	t.jobs.insert(t.last, Job { label, host, reply, fetch });
 	t.last
@@ -279,7 +279,7 @@ pub fn upload(
 	let label = format!("{} to {name}", what(&names));
 	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &format!("Uploading {label}…"), "");
 	let job = add(app, label, name, reply, None);
-	let tx = app.transfers.tx.clone();
+	let tx = app.desktop.transfers.tx.clone();
 	let wake = app.source_wake(super::woken::Source::Upload);
 	let spawned =
 		stencil_thread::Builder::new("tern-transfer", stencil_thread::Qos::User).spawn(move || {
@@ -336,7 +336,7 @@ pub fn download(app: &mut Tern, host: HostId, files: Vec<Remote>, reply: Option<
 		open: false,
 	};
 	let job = add(app, label, name, reply, Some(fetch));
-	let tx = app.transfers.tx.clone();
+	let tx = app.desktop.transfers.tx.clone();
 	let wake = app.source_wake(super::woken::Source::Upload);
 	let spawned =
 		stencil_thread::Builder::new("tern-transfer", stencil_thread::Qos::User).spawn(move || {
@@ -369,7 +369,7 @@ pub fn open_copy(app: &mut Tern, file: &FileRef) {
 			.as_ref()
 			.is_some_and(|f| f.open && to.as_ref().is_some_and(|to| f.tops.contains(to)))
 	};
-	if app.transfers.jobs.values().any(busy) {
+	if app.desktop.transfers.jobs.values().any(busy) {
 		// Under way: it opens once here.
 		return;
 	}
@@ -398,6 +398,7 @@ pub fn open_copy(app: &mut Tern, file: &FileRef) {
 					return;
 				}
 				if let Some(fetch) = app
+					.desktop
 					.transfers
 					.jobs
 					.get_mut(&job)
@@ -455,10 +456,10 @@ fn mirror(root: &Path, address: &str, path: &str) -> PathBuf {
 /// Shows what the workers report and goes on with the downloads they
 /// listed.
 pub fn poll(app: &mut Tern) {
-	while let Ok(news) = app.transfers.rx.try_recv() {
+	while let Ok(news) = app.desktop.transfers.rx.try_recv() {
 		match news {
 			News::Sent { job, sent, total } => {
-				let Some(j) = app.transfers.jobs.get(&job) else {
+				let Some(j) = app.desktop.transfers.jobs.get(&job) else {
 					continue;
 				};
 				let text = format!("Uploading {}…", j.label);
@@ -467,7 +468,7 @@ pub fn poll(app: &mut Tern) {
 				stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &text, &sub);
 			},
 			News::Uploaded { job, paths } => {
-				let Some(mut j) = app.transfers.jobs.remove(&job) else {
+				let Some(mut j) = app.desktop.transfers.jobs.remove(&job) else {
 					continue;
 				};
 				let into = paths
@@ -495,6 +496,7 @@ fn planned(app: &mut Tern, job: u64, tops: &[Top]) {
 	}
 	let steps = plan(&downloads, tops, |p| p.symlink_metadata().is_ok());
 	let Some(fetch) = app
+		.desktop
 		.transfers
 		.jobs
 		.get_mut(&job)
@@ -529,6 +531,7 @@ fn planned(app: &mut Tern, job: u64, tops: &[Top]) {
 /// Starts download `job`'s next file, or finishes it.
 fn next(app: &mut Tern, job: u64) {
 	let Some(fetch) = app
+		.desktop
 		.transfers
 		.jobs
 		.get_mut(&job)
@@ -557,6 +560,7 @@ fn next(app: &mut Tern, job: u64) {
 	let source = FileRef { host, path: PathBuf::from(&from) };
 	let ticket = super::file::fetch_download(app, job, &source);
 	if let Some(fetch) = app
+		.desktop
 		.transfers
 		.jobs
 		.get_mut(&job)
@@ -570,7 +574,7 @@ fn next(app: &mut Tern, job: u64) {
 /// of its `size`, `last` or not. Whether the window should render.
 pub fn piece(app: &mut Tern, job: u64, ticket: u64, bytes: &[u8], size: u64, last: bool) -> bool {
 	let now = app.ui.now;
-	let Some(j) = app.transfers.jobs.get_mut(&job) else {
+	let Some(j) = app.desktop.transfers.jobs.get_mut(&job) else {
 		return false;
 	};
 	let Some(fetch) = j.fetch.as_mut() else {
@@ -611,6 +615,7 @@ pub fn piece(app: &mut Tern, job: u64, ticket: u64, bytes: &[u8], size: u64, las
 /// Download `job`'s file (the hub's ticket `ticket`) could not be read.
 pub fn unread(app: &mut Tern, job: u64, ticket: u64, error: &Error) {
 	let current = app
+		.desktop
 		.transfers
 		.jobs
 		.get(&job)
@@ -625,7 +630,7 @@ pub fn unread(app: &mut Tern, job: u64, ticket: u64, error: &Error) {
 
 /// Download `job` has every file: says so, offering to show them.
 fn finished(app: &mut Tern, job: u64) {
-	let Some(mut j) = app.transfers.jobs.remove(&job) else {
+	let Some(mut j) = app.desktop.transfers.jobs.remove(&job) else {
 		return;
 	};
 	let (tops, open) = j.fetch.take().map_or_default(|f| (f.tops, f.open));
@@ -675,7 +680,7 @@ const REVEAL_LABEL: &str = stencil_platform::in_file_manager!("Show");
 /// Job `job` failed on `failure`: an error toast says so, its command
 /// hears why, and a download's half-written file goes.
 fn failed(app: &mut Tern, job: u64, failure: Failure) {
-	let Some(mut j) = app.transfers.jobs.remove(&job) else {
+	let Some(mut j) = app.desktop.transfers.jobs.remove(&job) else {
 		return;
 	};
 	let Failure { name, error } = failure;

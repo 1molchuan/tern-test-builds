@@ -1136,7 +1136,7 @@ fn a_launch_takes_the_fresh_tab_and_survives_the_daemon_replacing_it() {
 	assert_eq!(shown(&s).len(), 3);
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 #[test]
 fn a_sent_tab_opens_with_its_splits_sizes_focus_name_and_color() {
 	use crate::{

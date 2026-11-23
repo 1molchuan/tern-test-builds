@@ -989,9 +989,9 @@ fn sync_inspector(app: &mut Tern, id: u64) {
 			ui.set_text(value.status, status);
 			ui.set_attr(value.status, "hidden", status.is_empty());
 			if let Some(p) = peek {
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+				#[cfg(desktop)]
 				let runtime = crate::notebook::host::runtime_dir();
-				#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+				#[cfg(not(desktop))]
 				let runtime = std::path::PathBuf::new();
 				let mut cx = output::Context {
 					block:            id,

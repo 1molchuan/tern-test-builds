@@ -1,0 +1,79 @@
+//! An image pasted into a rendered Markdown view, saved beside its document and
+//! linked there.
+
+use super::*;
+
+/// Pastes clipboard `image` into the focused rendered Markdown view.
+///
+/// The view takes the paste (a paste without text) and asks for the image
+/// ([`EditorHost::paste_image`]), which is saved beside the document and
+/// inserted. Returns whether such a view has focus.
+pub fn paste_markdown_image(app: &mut Tern, image: stencil_window::Image) -> bool {
+	let Some(id) = app.session.focus_id() else {
+		return false;
+	};
+	if app
+		.stage
+		.file_mut(id)
+		.and_then(stencil_editor::FileView::markdown_mut)
+		.is_none()
+	{
+		return false;
+	}
+	app.files.pasted = Some(image);
+	stencil_ui::Ui::handle_input(app, stencil_ui::InputEvent::Paste(String::new()));
+	app.files.pasted = None;
+	true
+}
+
+/// Saves the pasted image of block `id` beside its document as
+/// `<doc-stem>-<n>.png` (the first free `n`): its name, relative to the
+/// document. `None` for documents not on this machine or not saved yet.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn save_pasted(app: &Tern, id: u64, image: &stencil_window::Image) -> Option<String> {
+	let block = app.session.pane(id).and_then(Pane::file)?;
+	let path = &block.file.path;
+	if block.is_note() || path.is_empty() || !crate::session::hosts::on_this_machine(block.file.host)
+	{
+		return None;
+	}
+	let dir = block.file.dir();
+	let stem = path.file_stem()?.to_string_lossy().into_owned();
+	let mut png = Vec::new();
+	stencil_image::encode_png(image.width, image.height, &image.pixels, &mut png)
+		.inspect_err(|error| tracing::warn!(%error, "pasted image not encoded"))
+		.ok()?;
+	let name = (1..=i32::MAX)
+		.map(|n| format!("{stem}-{n}.png"))
+		.find(|name| !dir.join(name).exists())?;
+	std::fs::write(dir.join(&name), png)
+		.inspect_err(|error| tracing::warn!(%error, %name, "pasted image not saved"))
+		.ok()?;
+	Some(name)
+}
+
+/// How a document in folder `dir` links to `path`: relative to `dir`
+/// (`img/a.png`, `../b.pdf`) when both are absolute and share more than
+/// the root, else `None` (the path as given).
+pub(super) fn relative_link(dir: &Path, path: &Path) -> Option<String> {
+	use std::path::Component;
+	if !dir.is_absolute() || !path.is_absolute() {
+		return None;
+	}
+	let from: Vec<Component<'_>> = dir.components().collect();
+	let to: Vec<Component<'_>> = path.components().collect();
+	let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+	if !from[..common]
+		.iter()
+		.any(|c| matches!(c, Component::Normal(_)))
+	{
+		return None;
+	}
+	let mut parts: Vec<String> = vec![String::from(".."); from.len() - common];
+	parts.extend(
+		to[common..]
+			.iter()
+			.map(|c| c.as_os_str().to_string_lossy().into_owned()),
+	);
+	Some(parts.join("/"))
+}

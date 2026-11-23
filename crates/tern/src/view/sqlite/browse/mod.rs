@@ -1931,7 +1931,7 @@ fn cell_menu(app: &mut Tern, id: u64, p: Pos, x: f32, y: f32) {
 			.sub(crate::view::menus::glyphs("⌘V"))
 			.disabled(!can)
 			.on_click(move |app: &mut Tern| {
-				app.paste = Some(crate::view::Paste::Pane);
+				app.input.paste = Some(crate::view::Paste::Pane);
 				app.render();
 			}),
 	]);

@@ -233,7 +233,7 @@ struct Task {
 
 /// Whether the Attention sheet shows.
 pub const fn is_open(app: &Tern) -> bool {
-	app.attention.sheet.is_some()
+	app.phone_ui.attention.sheet.is_some()
 }
 
 /// Whether Carly is docked at the Attention sheet's foot.
@@ -318,7 +318,7 @@ fn build(app: &mut Tern, parts: phone_sheet::Parts) {
 	let home = app.ui.parent(carly);
 	app.ui.append(d.root, carly);
 	app.ui.add_class(carly, "at-in");
-	app.attention.sheet = Some(Sheet {
+	app.phone_ui.attention.sheet = Some(Sheet {
 		root: parts.root,
 		list,
 		bar: d.bar,
@@ -338,7 +338,7 @@ fn build(app: &mut Tern, parts: phone_sheet::Parts) {
 
 /// The sheet closed: Carly goes back where she was, and closes.
 fn closed(app: &mut Tern) {
-	let Some(sheet) = app.attention.sheet.take() else {
+	let Some(sheet) = app.phone_ui.attention.sheet.take() else {
 		return;
 	};
 	app.carly.aside = None;
@@ -364,7 +364,7 @@ pub fn sync(app: &mut Tern) {
 
 /// Follows the inbox while the sheet shows, and Carly's answers.
 fn sync_sheet(app: &mut Tern) {
-	let Some(sheet) = app.attention.sheet.as_ref() else {
+	let Some(sheet) = app.phone_ui.attention.sheet.as_ref() else {
 		return;
 	};
 	if !phone_sheet::is_open(app) || !app.ui.contains(sheet.root) {
@@ -376,13 +376,20 @@ fn sync_sheet(app: &mut Tern) {
 	if turns > sheet.turns && !sheet.carly {
 		push_carly(app);
 	}
-	if let Some(sheet) = app.attention.sheet.as_mut() {
+	if let Some(sheet) = app.phone_ui.attention.sheet.as_mut() {
 		sheet.turns = turns;
 	}
 	let want = list(app);
-	if app.attention.sheet.as_ref().and_then(|s| s.shown.as_ref()) != Some(&want) {
+	if app
+		.phone_ui
+		.attention
+		.sheet
+		.as_ref()
+		.and_then(|s| s.shown.as_ref())
+		!= Some(&want)
+	{
 		fill(app, &want);
-		if let Some(sheet) = app.attention.sheet.as_mut() {
+		if let Some(sheet) = app.phone_ui.attention.sheet.as_mut() {
 			sheet.shown = Some(want);
 		}
 	}
@@ -449,7 +456,7 @@ fn tasks(app: &Tern) -> (Vec<Task>, Vec<Task>) {
 
 /// Builds the list from `want`, keeping its scroll.
 fn fill(app: &mut Tern, want: &List) {
-	let Some(sheet) = app.attention.sheet.as_mut() else {
+	let Some(sheet) = app.phone_ui.attention.sheet.as_mut() else {
 		return;
 	};
 	let (list, clear) = (sheet.list, sheet.clear);
@@ -470,7 +477,7 @@ fn fill(app: &mut Tern, want: &List) {
 			let g = phone_sheet::group(ui, list, &title);
 			for item in items {
 				let r = mount_row(app, g, item);
-				if let Some(sheet) = app.attention.sheet.as_mut() {
+				if let Some(sheet) = app.phone_ui.attention.sheet.as_mut() {
 					sheet.rows.push(r);
 				}
 			}
@@ -640,7 +647,8 @@ fn mount_row(app: &mut Tern, group: NodeId, item: &Item) -> RowRef {
 
 /// The row of entry `seq`.
 fn row_of(app: &Tern, seq: u64) -> Option<RowRef> {
-	app.attention
+	app.phone_ui
+		.attention
 		.sheet
 		.as_ref()?
 		.rows
@@ -652,7 +660,7 @@ fn row_of(app: &Tern, seq: u64) -> Option<RowRef> {
 /// A tap on a row: its page, unless it closes a row left open (a swipe's
 /// lift clicks nothing, [`drag`]).
 fn tap(app: &mut Tern, seq: u64) {
-	let Some(sheet) = app.attention.sheet.as_ref() else {
+	let Some(sheet) = app.phone_ui.attention.sheet.as_ref() else {
 		return;
 	};
 	if let Some((open, _)) = sheet.opened {
@@ -673,7 +681,7 @@ fn press(app: &mut Tern, seq: u64, ev: &mut Event) {
 	if ev.button != PointerButton::Primary {
 		return;
 	}
-	let Some(sheet) = app.attention.sheet.as_mut() else {
+	let Some(sheet) = app.phone_ui.attention.sheet.as_mut() else {
 		return;
 	};
 	let base = sheet
@@ -688,13 +696,19 @@ fn press(app: &mut Tern, seq: u64, ev: &mut Event) {
 /// along, the lanes showing under it (and another row left open closes);
 /// up or down it leaves the press to the sheet, which drags or scrolls.
 fn drag(app: &mut Tern, ev: &mut Event) {
-	let Some(mut s) = app.attention.sheet.as_ref().and_then(|sh| sh.swipe) else {
+	let Some(mut s) = app
+		.phone_ui
+		.attention
+		.sheet
+		.as_ref()
+		.and_then(|sh| sh.swipe)
+	else {
 		return;
 	};
 	let (dx, dy) = (ev.x - s.x0, ev.y - s.y0);
 	if !s.claimed {
 		if dy.abs() >= SLOP && dy.abs() >= dx.abs() {
-			if let Some(sheet) = app.attention.sheet.as_mut() {
+			if let Some(sheet) = app.phone_ui.attention.sheet.as_mut() {
 				sheet.swipe = None;
 			}
 			return;
@@ -708,6 +722,7 @@ fn drag(app: &mut Tern, ev: &mut Event) {
 		app.ui.set_pointer_capture(ev.current);
 		app.ui.deny_click();
 		let other = app
+			.phone_ui
 			.attention
 			.sheet
 			.as_ref()
@@ -735,7 +750,7 @@ fn drag(app: &mut Tern, ev: &mut Event) {
 	app.ui
 		.style(r.face)
 		.text(P::Transform, &format!("translateX({:.1}px)", s.at));
-	if let Some(sheet) = app.attention.sheet.as_mut() {
+	if let Some(sheet) = app.phone_ui.attention.sheet.as_mut() {
 		sheet.swipe = Some(s);
 	}
 }
@@ -744,7 +759,13 @@ fn drag(app: &mut Tern, ev: &mut Event) {
 /// left, Mute right), past half a lane the row stays open on its actions,
 /// short of that it springs back.
 fn release(app: &mut Tern) {
-	let Some(s) = app.attention.sheet.as_mut().and_then(|sh| sh.swipe.take()) else {
+	let Some(s) = app
+		.phone_ui
+		.attention
+		.sheet
+		.as_mut()
+		.and_then(|sh| sh.swipe.take())
+	else {
 		return;
 	};
 	if !s.claimed {
@@ -776,7 +797,7 @@ fn settle(app: &mut Tern, seq: u64, at: f32) {
 	let Some(r) = row_of(app, seq) else {
 		return;
 	};
-	if let Some(sheet) = app.attention.sheet.as_mut() {
+	if let Some(sheet) = app.phone_ui.attention.sheet.as_mut() {
 		sheet.swipe = None;
 		sheet.opened = (at != 0.0).then_some((seq, at));
 	}
@@ -936,7 +957,7 @@ fn stop_watch(app: &mut Tern, id: stencil_carly::schedule::TaskId) {
 /// Marks which page shows (`.at-entry-page`, `.at-carly-page`) and what the
 /// foot holds.
 fn mark_page(app: &mut Tern) {
-	let Some(sheet) = app.attention.sheet.as_ref() else {
+	let Some(sheet) = app.phone_ui.attention.sheet.as_ref() else {
 		return;
 	};
 	let (root, bar, entry, carly) = (sheet.root, sheet.bar, sheet.entry.is_some(), sheet.carly);
@@ -960,13 +981,13 @@ fn push_entry(app: &mut Tern, seq: u64) {
 	};
 	let sub = sub_of(s, row.pane);
 	let label = row.label.clone();
-	if let Some(sheet) = app.attention.sheet.as_mut() {
+	if let Some(sheet) = app.phone_ui.attention.sheet.as_mut() {
 		sheet.entry = Some(row.clone());
 	}
 	phone_sheet::push(app, label.clone(), move |app, page| entry_page(app, page, &row));
 	phone_sheet::retitle(app, label, sub);
 	phone_sheet::on_leave(app, |app| {
-		if let Some(sheet) = app.attention.sheet.as_mut() {
+		if let Some(sheet) = app.phone_ui.attention.sheet.as_mut() {
 			sheet.entry = None;
 		}
 		mark_page(app);
@@ -1104,6 +1125,7 @@ pub(super) fn run_in(app: &mut Tern, pane: u64, line: &str) {
 /// The entry page's Dismiss: it goes, and the list shows again.
 fn dismiss_shown(app: &mut Tern) {
 	let Some(seq) = app
+		.phone_ui
 		.attention
 		.sheet
 		.as_ref()
@@ -1119,6 +1141,7 @@ fn dismiss_shown(app: &mut Tern) {
 /// The entry page's Open pane.
 fn open_shown(app: &mut Tern) {
 	if let Some(pane) = app
+		.phone_ui
 		.attention
 		.sheet
 		.as_ref()
@@ -1131,7 +1154,13 @@ fn open_shown(app: &mut Tern) {
 
 /// The entry page's Ask Carly: a question about it, prefilled and sent.
 fn ask_shown(app: &mut Tern) {
-	let Some(row) = app.attention.sheet.as_ref().and_then(|s| s.entry.clone()) else {
+	let Some(row) = app
+		.phone_ui
+		.attention
+		.sheet
+		.as_ref()
+		.and_then(|s| s.entry.clone())
+	else {
 		return;
 	};
 	let question = match Group::of(row.alert) {
@@ -1146,10 +1175,16 @@ fn ask_shown(app: &mut Tern) {
 /// ⋯ on an entry's page: Copy output · Mute alerts from its tab · Dismiss.
 fn more_menu(app: &mut Tern, ev: &mut Event) {
 	ev.stop();
-	let Some(row) = app.attention.sheet.as_ref().and_then(|s| s.entry.clone()) else {
+	let Some(row) = app
+		.phone_ui
+		.attention
+		.sheet
+		.as_ref()
+		.and_then(|s| s.entry.clone())
+	else {
 		return;
 	};
-	let Some(more) = app.attention.sheet.as_ref().map(|s| s.more) else {
+	let Some(more) = app.phone_ui.attention.sheet.as_ref().map(|s| s.more) else {
 		return;
 	};
 	let output = app
@@ -1192,12 +1227,12 @@ fn more_menu(app: &mut Tern, ev: &mut Event) {
 
 /// Pushes Carly's page: her answer in the sheet, her pill under it.
 fn push_carly(app: &mut Tern) {
-	if let Some(sheet) = app.attention.sheet.as_mut() {
+	if let Some(sheet) = app.phone_ui.attention.sheet.as_mut() {
 		sheet.carly = true;
 	}
 	phone_sheet::push(app, "Carly", |_, _| {});
 	phone_sheet::on_leave(app, |app| {
-		if let Some(sheet) = app.attention.sheet.as_mut() {
+		if let Some(sheet) = app.phone_ui.attention.sheet.as_mut() {
 			sheet.carly = false;
 		}
 		mark_page(app);
@@ -1217,12 +1252,12 @@ fn chat(app: &mut Tern) {
 /// Notices an agent finishing its turn in the pane in sight.
 fn sync_sight(app: &mut Tern) {
 	if !phone::on(app) {
-		app.attention.sight = None;
+		app.phone_ui.attention.sight = None;
 		return;
 	}
 	let s = &app.session;
 	let now = s.focused().map(|p| (p.id, p.signals.turns));
-	let was = std::mem::replace(&mut app.attention.sight, now);
+	let was = std::mem::replace(&mut app.phone_ui.attention.sight, now);
 	if let (Some((pane, turns)), Some((before, then))) = (now, was)
 		&& pane == before
 		&& turns > then
@@ -1238,7 +1273,7 @@ fn finish_in_sight(app: &mut Tern) {
 	let Some((check, glint)) = check_parts(app) else {
 		return;
 	};
-	if let Some(t) = app.attention.clear.take() {
+	if let Some(t) = app.phone_ui.attention.clear.take() {
 		app.ui.cancel_timer(t);
 	}
 	let ui = &mut app.ui;
@@ -1248,8 +1283,8 @@ fn finish_in_sight(app: &mut Tern) {
 	ui.flush();
 	ui.add_class(check, "on");
 	ui.add_class(glint, "on");
-	app.attention.clear = Some(app.ui.after(CHECK_MS, move |app: &mut Tern| {
-		app.attention.clear = None;
+	app.phone_ui.attention.clear = Some(app.ui.after(CHECK_MS, move |app: &mut Tern| {
+		app.phone_ui.attention.clear = None;
 		app.ui.remove_class(check, "on");
 		app.ui.remove_class(glint, "on");
 	}));
@@ -1258,7 +1293,12 @@ fn finish_in_sight(app: &mut Tern) {
 
 /// The check and the glint, mounted into the top bar on first use.
 fn check_parts(app: &mut Tern) -> Option<(NodeId, NodeId)> {
-	if let Some(parts) = app.attention.done.filter(|(c, _)| app.ui.contains(*c)) {
+	if let Some(parts) = app
+		.phone_ui
+		.attention
+		.done
+		.filter(|(c, _)| app.ui.contains(*c))
+	{
 		return Some(parts);
 	}
 	let first = |app: &Tern, sel: &str| app.ui.query_all(sel).ok()?.first().copied();
@@ -1269,13 +1309,14 @@ fn check_parts(app: &mut Tern) -> Option<(NodeId, NodeId)> {
 	)
 	.root;
 	let glint = ui!(ui, top => <span class="at-glint" aria-hidden="true"/>).root;
-	app.attention.done = Some((check, glint));
+	app.phone_ui.attention.done = Some((check, glint));
 	Some((check, glint))
 }
 
 /// The Attention sheet for `state`: open, the page, what's listed.
 pub fn state(app: &Tern) -> serde_json::Value {
-	app.attention
+	app.phone_ui
+		.attention
 		.sheet
 		.as_ref()
 		.map_or(serde_json::Value::Null, |s| {

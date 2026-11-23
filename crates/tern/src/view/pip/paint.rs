@@ -1,0 +1,471 @@
+//! The cards on the stage: mounted and wired, synced to the plan, styled, and
+//! put at rest.
+
+use super::*;
+
+/// Mounts the drag guides and the stash tabs' host into the stage, and the
+/// document-level listeners.
+pub fn mount(app: &mut Tern) {
+	let stage = app.stage.root();
+	let ui = &mut app.ui;
+	let g = ui!(ui, stage =>
+		<div class="tn-pip-guides" aria-hidden="true">
+			<i class="tn-pip-g tl"/><i class="tn-pip-g tr"/>
+			<i class="tn-pip-g bl"/><i class="tn-pip-g br"/>
+			<i ref=hot class="tn-pip-g hot"/>
+		</div>
+	);
+	app.pip.guides = g.root;
+	app.pip.hot = g.hot;
+	app.pip.tabs = ui!(ui, stage => <div class="tn-pip-tabs"/>).root;
+	let body = app.ui.body();
+	app.ui.on(body, EventKind::PointerMove, body_move);
+}
+
+/// Wires pane `id`'s view (`root`): pressing, dragging, double-clicking,
+/// hovering and pinching it act on it while it floats (and do nothing
+/// while it is a split pane), plus its resize grips.
+pub fn attach(ui: &mut Ui<Tern>, root: NodeId, id: u64) {
+	crate::view::card::pane(ui, root, crate::view::card::PaneActions {
+		beside: |app| crate::view::glimpse::keep(app, crate::view::file::Where::Beside),
+		tab:    |app| crate::view::glimpse::keep(app, crate::view::file::Where::Tab),
+	});
+	wire(ui, root, id);
+}
+
+pub(super) fn wire(ui: &mut Ui<Tern>, root: NodeId, id: u64) {
+	crate::view::card::interactions(ui, root, id, crate::view::card::Interactions {
+		press: |app, id, ev| press(app, id, ev, false),
+		drag: drag_move,
+		release,
+		cancel,
+		double_click: dblclick,
+		enter: |app, id| hover(app, Some(id)),
+		leave: |app, id| {
+			unaim(app, id);
+			if app.pip.hover == Some(id) {
+				hover(app, None);
+			}
+		},
+		magnify: pinch,
+	});
+	for (axis, axes, label) in [
+		("c", (true, true), "Resize picture in picture"),
+		("x", (true, false), "Resize picture in picture width"),
+		("y", (false, true), "Resize picture in picture height"),
+	] {
+		let grip = ui!(ui, root => <div class="tn-pip-grip" aria-label={label}/>).root;
+		ui.add_class(grip, axis);
+		ui.on(grip, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
+			grip_press(app, id, axes, ev);
+		});
+		ui.on(grip, EventKind::PointerMove, move |app: &mut Tern, ev: &mut Event| {
+			grip_move(app, id, ev);
+		});
+		ui.on(grip, EventKind::PointerUp, move |app: &mut Tern, _: &mut Event| grip_release(app, id));
+		ui.on(grip, EventKind::LostPointerCapture, move |app: &mut Tern, _: &mut Event| {
+			grip_release(app, id);
+		});
+	}
+}
+
+/// Tree panes that became `PiPs` since `before` (the stage's last rects):
+/// they pop out from there.
+pub fn note_popped(app: &mut Tern, before: &[(u64, Rect)]) {
+	let Some(tab) = app.session.tab() else {
+		return;
+	};
+	app.pip.popped = before
+		.iter()
+		.filter(|(id, _)| tab.pip(*id).is_some() && !app.pip.laid.iter().any(|p| p.pane == *id))
+		.copied()
+		.collect();
+	// A popped browser block's page keeps the size it had in the split.
+	let gfx::Size { w: sw, h: sh } = app.ui.box_size(app.stage.root());
+	for (id, r) in app.pip.popped.clone() {
+		let page = app
+			.stage
+			.web(id)
+			.map(stencil_kit::browser::BrowserView::page);
+		if let Some(page) = page {
+			let gfx::Size { w: pw, h: ph } = app.ui.box_size(page);
+			let size = if pw > 0.0 && ph > 0.0 {
+				(pw, ph)
+			} else {
+				(r.w * sw, r.h * sh)
+			};
+			app.session.set_pip_natural(id, size);
+			// A tall page lands as a portrait card of the usual footprint.
+			let want = app.session.pip(id).map(|p| p.size);
+			if let Some(card) = aspect(app, id, Mode::Glance)
+				.zip(want)
+				.and_then(|(a, want)| a.by_area(want))
+			{
+				app.session.resize_pip(id, card, false);
+			}
+		}
+	}
+}
+
+/// `PiPs` laid out last that are tree panes of the active tab now (docked):
+/// the stage leaves their entrance to [`sync`], which reveals them from
+/// where they floated.
+pub fn docked(app: &Tern) -> Vec<u64> {
+	let Some(tab) = app.session.tab() else {
+		return Vec::new();
+	};
+	app.pip
+		.laid
+		.iter()
+		.filter(|p| tab.root.contains(p.pane))
+		.map(|p| p.pane)
+		.collect()
+}
+
+/// Applies [`plan`]'s layout after the stage laid out its panes.
+///
+/// Styles and classes, then the motion from where each card showed to where it
+/// rests (`motion`: the stage's own rearrangement runs this many ms, which
+/// `PiPs` follow), the stash tabs and the deck chips.
+pub fn sync(app: &mut Tern, motion: Option<f64>) {
+	let _span = tracing::trace_span!("pip_sync").entered();
+	let placed = std::mem::take(&mut app.pip.next);
+	let tabs = std::mem::take(&mut app.pip.next_tabs);
+	let prev = std::mem::take(&mut app.pip.laid);
+	let size = app.pip.stage;
+	let resized = app.pip.booted && size != app.pip.stage_seen;
+	let live = app.stage.dividing() || resized || !app.pip.booted;
+	let now = app.ui.now;
+	app.pip.flights.retain(|f| now < f.t0 + f.ms);
+	// Docked: revealed from where they floated into their split rect.
+	let docked = docked_now(app, &prev);
+	for p in &placed {
+		let Some(root) = app.stage.pane_root(p.pane) else {
+			continue;
+		};
+		write_style(app, root, p);
+		classes(app, root, p);
+		if app.pip.drag.as_ref().is_some_and(|d| d.pane == p.pane) {
+			continue;
+		}
+		let before = prev.iter().find(|b| b.pane == p.pane);
+		let caught = app.pip.landing.filter(|l| l.pane == p.pane);
+		if let Some(l) = caught {
+			app.pip.landing = None;
+			fly(app, root, p, l.from, [l.v.0, l.v.1], landing());
+			continue;
+		}
+		match before {
+			Some(b) if b.mode != p.mode && !live => morph_size(app, root, b, p),
+			Some(b) if b.bx != p.bx && !live => {
+				let from = visual(app, b);
+				match motion {
+					Some(ms) => ease(app, root, p, from, ms),
+					None if b.corner != p.corner || b.owner != p.owner => {
+						fly(app, root, p, from, [0.0, 0.0], landing());
+					},
+					None => fly(app, root, p, from, [0.0, 0.0], STACK),
+				}
+			},
+			Some(_) => rest(app, root, p),
+			None if !app.pip.booted || live => rest(app, root, p),
+			None => arrive(app, root, p),
+		}
+	}
+	for b in &prev {
+		if placed.iter().any(|p| p.pane == b.pane) || app.pip.exits.iter().any(|e| e.pane == b.pane) {
+			continue;
+		}
+		if docked.contains(&b.pane) {
+			dock_reveal(app, b);
+		} else if app.session.is_pip(b.pane) {
+			leave(app, b, &tabs);
+		}
+	}
+	hover(app, app.pip.hover);
+	sync_tabs(app, &tabs, &prev);
+	sync_chips(app, &placed);
+	app.pip.laid = placed;
+	app.pip.tabs_laid = tabs;
+	app.pip.stage_seen = size;
+	app.pip.booted = true;
+	app.pip.popped.clear();
+	app.pip.unstash = None;
+	let dragging = app.pip.drag.as_ref().is_some_and(|d| d.lifted);
+	app.ui.toggle_class(app.pip.guides, "on", dragging);
+}
+
+/// The `PiPs` of `prev` docked since (tree panes of the active tab now).
+pub(super) fn docked_now(app: &Tern, prev: &[Placed]) -> Vec<u64> {
+	let Some(tab) = app.session.tab() else {
+		return Vec::new();
+	};
+	prev
+		.iter()
+		.filter(|p| tab.root.contains(p.pane))
+		.map(|p| p.pane)
+		.collect()
+}
+
+/// Writes `PiP` `p`'s box and z-order when they changed.
+pub(super) fn write_style(app: &mut Tern, root: NodeId, p: &Placed) {
+	let hold = app
+		.pip
+		.morphs
+		.iter()
+		.find(|m| m.pane == p.pane)
+		.and_then(|m| m.hold);
+	let bx = hold.unwrap_or(p.bx);
+	let s = box_style(bx, &p.frame, p.corner, app.pip.stage).with(Property::ZIndex, p.z);
+	let s = page_vars(app, s, bx, p);
+	let styles = &mut app.pip.styles;
+	let changed = match styles.iter_mut().find(|(id, ..)| *id == p.pane) {
+		Some((_, key, _)) if *key == s => false,
+		Some((_, key, _)) => {
+			key.clone_from(&s);
+			true
+		},
+		None => {
+			styles.push((p.pane, s.clone(), None));
+			true
+		},
+	};
+	if changed {
+		app.ui.set_style(root, s);
+		// The inline transform went with the old declarations.
+		if let Some(entry) = app.pip.styles.iter_mut().find(|(id, ..)| *id == p.pane) {
+			entry.2 = None;
+		}
+		// A held card keeps following the pointer.
+		if let Some(d) = app
+			.pip
+			.drag
+			.as_ref()
+			.filter(|d| d.pane == p.pane && d.lifted)
+		{
+			let t = d.transform.clone();
+			app.ui.style(root).set(Property::Transform, t);
+		}
+	}
+}
+
+/// The room (CSS px) a browser `PiP` card at `bx` leaves its page in `mode`:
+/// inside the hairline (`EDGE` on its sides and bottom), under the strip and,
+/// unless glancing, the toolbar.
+pub(super) fn page_room(app: &Tern, bx: gfx::Rect, mode: Mode) -> (f32, f32) {
+	let bar = if mode == Mode::Glance { 0.0 } else { KIT_BAR };
+	let top = (STRIP + bar) * crate::view::zoom::factor(app);
+	((bx.w - 2.0 * EDGE).max(1.0), (bx.h - top - EDGE).max(1.0))
+}
+
+/// The size (CSS px) expanded browser `PiP` `pane`'s page lays out at: its
+/// card's room ([`page_vars`]). `None` while it is no expanded browser `PiP`;
+/// automation's `state` reports it as the page's size.
+pub(in crate::view) fn expanded_page(app: &Tern, pane: u64) -> Option<(f32, f32)> {
+	app.stage.web(pane)?;
+	let p = app
+		.pip
+		.laid
+		.iter()
+		.find(|p| p.pane == pane && p.mode == Mode::Expanded)?;
+	let (w, h) = page_room(app, p.bx, p.mode);
+	Some((w.round(), h.round()))
+}
+
+/// A browser `PiP`'s page variables for its card at `bx`. Glancing or
+/// focused, the page keeps its layout size ([`natural`]: no reflow as the
+/// card grows, shrinks or moves) and is scaled to fit inside the card's
+/// room ([`page_room`]); the scale is snapped so the page spans whole device
+/// px (its edges sit on pixels) and written exactly (shortest round trip).
+/// Expanded, the page lays out at the room itself, as a docked block fills
+/// its split. Its bottom corners round like the card's (`--pip-pr`, in the
+/// page's own px). A held box (a morph) keeps them too, or the page slot
+/// would collapse and relayout the page.
+pub(super) fn page_vars(app: &Tern, s: InlineStyle, bx: gfx::Rect, p: &Placed) -> InlineStyle {
+	let Some(natural) = natural(app, p.pane) else {
+		return s;
+	};
+	let room = page_room(app, bx, p.mode);
+	let ((nw, nh), scale) = if p.mode == Mode::Expanded {
+		(room, 1.0)
+	} else {
+		let (nw, nh) = natural;
+		let fit = (room.0 / nw).min(room.1 / nh);
+		let px = nw * app.ui.scale.max(1.0);
+		(natural, ((fit * px + 1e-3).floor() / px).max(0.05))
+	};
+	let pr = (p.frame.r - EDGE).max(0.0) / scale;
+	s.with_var("--pip-nw", Length::Px(nw.round()))
+		.with_var("--pip-nh", Length::Px(nh.round()))
+		.with_var("--pip-s", scale)
+		.with_var("--pip-pr", Length::Px(pr))
+		.with_var("--pip-edge", Length::Px(EDGE))
+}
+
+/// Sets `PiP` `pane`'s resting transform unless it already shows it.
+pub(super) fn set_transform(app: &mut Tern, root: NodeId, pane: u64, value: &[TransformFn]) {
+	let entry = app.pip.styles.iter_mut().find(|(id, ..)| *id == pane);
+	match entry {
+		Some((_, _, Some(t))) if t.as_slice() == value => {},
+		Some((_, _, t)) => {
+			*t = Some(value.to_vec());
+			app.ui.style(root).set(Property::Transform, value.to_vec());
+		},
+		None => {
+			app.ui.style(root).set(Property::Transform, value.to_vec());
+		},
+	}
+}
+
+/// Toggles `PiP` `p`'s classes and names it for assistive technology.
+pub(super) fn classes(app: &mut Tern, root: NodeId, p: &Placed) {
+	let ui = &mut app.ui;
+	ui.toggle_class(root, "pip", true);
+	ui.toggle_class(root, "pip-glance", p.mode == Mode::Glance);
+	ui.toggle_class(root, "pip-focus", p.mode != Mode::Glance);
+	ui.toggle_class(root, "pip-expanded", p.mode == Mode::Expanded);
+	ui.toggle_class(root, "pip-r", p.corner.right());
+	ui.toggle_class(root, "pip-b", p.corner.bottom());
+	ui.toggle_class(root, "pip-peek", matches!(p.deck, Deck::Peek(_)));
+	ui.toggle_class(root, "pip-hidden", p.deck == Deck::Hidden);
+	ui.toggle_class(root, "pip-stage", p.frame.stage);
+	ui.toggle_class(root, "pip-guest", p.guest.is_some());
+	let see = app.pip.see == Some(p.pane);
+	let dodge = app.pip.dodge.is_some_and(|(d, _)| d == p.pane);
+	ui.toggle_class(root, "pip-see", see);
+	ui.toggle_class(root, "pip-dodge", dodge);
+	ui.toggle_class(root, "pip-typing", app.pip.typing);
+	// A PiP over a page cuts its way through it: a native page draws above
+	// the document, so a terminal or file card would not show, nor a page
+	// card's strip, toolbar and edge (its own page paints after the card and
+	// is not cut). Faded to see through (⌥ or typing), it leaves the page
+	// under it whole.
+	app.ui.set_native_hole(root, !see && !dodge);
+	let name = app.session.pane(p.pane).map_or_default(|x| x.label());
+	let owner = app
+		.session
+		.pane(p.guest.unwrap_or(p.owner))
+		.map_or_default(|x| x.label());
+	let place = if p.guest.is_some() { "from" } else { "over" };
+	let away = if p.guest.is_some() {
+		" in another tab"
+	} else {
+		""
+	};
+	let label = format!("{name}, {}, {place} {owner}{away}", p.corner.label());
+	let ui = &mut app.ui;
+	ui.set_attr(root, "role", "group");
+	ui.set_attr(root, "aria-roledescription", "picture in picture");
+	ui.set_attr(root, "aria-label", label);
+}
+
+/// Takes pane `root` (floating no longer, or never) back to a split pane's
+/// look: no `PiP` classes, no transform, no z-order.
+pub fn unfloat(app: &mut Tern, root: NodeId, id: u64) {
+	app.pip.styles.retain(|(pane, ..)| *pane != id);
+	app.pip.leans.retain(|l| l.pane != id);
+	let ui = &mut app.ui;
+	for class in [
+		"pip",
+		"pip-glance",
+		"pip-focus",
+		"pip-expanded",
+		"pip-r",
+		"pip-b",
+		"pip-peek",
+		"pip-hidden",
+		"pip-stage",
+		"pip-see",
+		"pip-dodge",
+		"pip-typing",
+		"pip-moving",
+		"pip-lift",
+		"pip-armed",
+		"pip-dragging",
+	] {
+		ui.remove_class(root, class);
+	}
+	ui.remove_attr(root, "role");
+	ui.remove_attr(root, "aria-roledescription");
+	ui.set_native_hole(root, false);
+}
+
+/// Where card `b` shows now: its box plus whatever flight moves it.
+pub(super) fn visual(app: &Tern, b: &Placed) -> gfx::Rect {
+	let (dx, dy) = offset_now(app, b.pane);
+	#[expect(clippy::cast_possible_truncation, reason = "CSS px")]
+	gfx::Rect::new(b.bx.x + dx as f32, b.bx.y + dy as f32, b.bx.w, b.bx.h)
+}
+
+/// Pane `pane`'s flight offset (and velocity) at `now`.
+pub(super) fn flight_state(f: &Flight, now: f64) -> ([f64; 2], [f64; 2]) {
+	let t = ((now - f.t0) / 1000.0).max(0.0);
+	if let Some(p) = f.spring {
+		let (x, vx) = p.eval(f.x0[0] - f.end[0], f.v0[0], t);
+		let (y, vy) = p.eval(f.x0[1] - f.end[1], f.v0[1], t);
+		([x + f.end[0], y + f.end[1]], [vx, vy])
+	} else {
+		// `--out` is close to a cubic ease-out.
+		let q = (t * 1000.0 / f.ms).clamp(0.0, 1.0);
+		let left = (1.0 - q).powi(3);
+		([f.x0[0] * left, f.x0[1] * left], [0.0, 0.0])
+	}
+}
+
+/// Pane `pane`'s current flight offset (0 at rest).
+pub(super) fn offset_now(app: &Tern, pane: u64) -> (f64, f64) {
+	app.pip
+		.flights
+		.iter()
+		.rfind(|f| f.pane == pane)
+		.map_or_default(|f| {
+			let ([x, y], _) = flight_state(f, app.ui.now);
+			(x, y)
+		})
+}
+
+/// Cancels pane `pane`'s flights and drops its lean (the motion that
+/// follows owns its transform); returns where the latest flight had it
+/// (offset and velocity).
+pub(super) fn catch(app: &mut Tern, pane: u64) -> Option<([f64; 2], [f64; 2])> {
+	app.pip.leans.retain(|l| l.pane != pane);
+	let now = app.ui.now;
+	let mut caught = None;
+	let flights = std::mem::take(&mut app.pip.flights);
+	for f in flights {
+		if f.pane == pane {
+			caught = Some(flight_state(&f, now));
+			app.ui.anim_cancel(f.anim);
+		} else {
+			app.pip.flights.push(f);
+		}
+	}
+	caught
+}
+
+/// Shows card `p` at rest with tilt `tilt`.
+pub(super) fn rest_with(app: &mut Tern, root: NodeId, p: &Placed, tilt: (f32, f32)) {
+	let mut s = Vec::new();
+	write_transform(&mut s, (0.0, 0.0), tilt, peek_of(p.deck, p.corner.bottom()));
+	set_transform(app, root, p.pane, &s);
+}
+
+/// Shows card `p` at rest (leaning toward the pointer, when it does).
+pub(super) fn rest(app: &mut Tern, root: NodeId, p: &Placed) {
+	rest_with(app, root, p, leaned(app, p.pane, rest_tilt(p)));
+}
+
+/// Whether card `p` rests in its box, free to lean: a whole glance card no
+/// flight, morph or exit carries.
+pub(super) fn calm(app: &Tern, p: &Placed) -> bool {
+	let now = app.ui.now;
+	p.mode == Mode::Glance
+		&& p.deck == Deck::Whole
+		&& !app
+			.pip
+			.flights
+			.iter()
+			.any(|f| f.pane == p.pane && now < f.t0 + f.ms)
+		&& !app.pip.morphs.iter().any(|m| m.pane == p.pane)
+		&& !app.pip.exits.iter().any(|e| e.pane == p.pane)
+}

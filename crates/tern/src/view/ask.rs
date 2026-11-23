@@ -106,7 +106,7 @@ enum Ask {
 	DeleteProfile(String),
 	/// Disconnecting from cloud host `host` discards machine `machine`:
 	/// button 0 discards it.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	Discard {
 		/// The host.
 		host:    HostId,
@@ -114,23 +114,23 @@ enum Ask {
 		machine: String,
 	},
 	/// Stopping the running send to cloud: button 0 stops it.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	StopCloud,
 	/// Sending tab `tab` stops its programs here: button 0 sends it.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	SendPrograms {
 		/// The tab.
 		tab: u64,
 	},
 	/// Returning the cloud tab: discard (0), keep paused (1), cancel (2).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	BringBack { tab: u64 },
 	/// The cloud job's omp panes are mid-turn.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	CloudBusy,
 	/// A discovery of checkout `root`'s environment needs the model
 	/// sign-ins: button 0 sends them this time and starts it.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	DiscoverSignIns {
 		/// The checkout.
 		root: std::path::PathBuf,
@@ -139,14 +139,14 @@ enum Ask {
 	},
 	/// The sheet saved a discovery's draft: button 0 discards its machine
 	/// `sandbox`, button 1 keeps it.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	DiscardDiscovery {
 		/// The machine's sandbox.
 		sandbox: String,
 	},
 	/// A `tern://omp` link resumes omp session file `file` in a new tab on
 	/// host `host`: button 0 does.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	Resume {
 		/// The host.
 		host: HostId,
@@ -415,7 +415,7 @@ pub fn quit_tern(app: &mut Tern, running: &[String]) {
 
 /// Asks whether to disconnect from cloud host `host`, which discards
 /// machine `machine` (called `name`): Discard or Cancel.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn discard(app: &mut Tern, host: HostId, machine: String, name: &str) {
 	let question = MessageBox {
 		kind:     MessageKind::Warning,
@@ -434,7 +434,7 @@ pub fn discard(app: &mut Tern, host: HostId, machine: String, name: &str) {
 }
 
 /// Asks whether to stop sending to cloud `name`: Stop or Keep Going.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn stop_cloud(app: &mut Tern, name: &str) {
 	let question = MessageBox {
 		kind:     MessageKind::Question,
@@ -451,7 +451,7 @@ pub fn stop_cloud(app: &mut Tern, name: &str) {
 
 /// Asks whether to send tab `tab`, whose `programs` stop here and start
 /// fresh on the machine: Send or Cancel.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn send_programs(app: &mut Tern, tab: u64, programs: &[String]) {
 	let question = MessageBox {
 		kind:     MessageKind::Question,
@@ -467,7 +467,7 @@ pub fn send_programs(app: &mut Tern, tab: u64, programs: &[String]) {
 }
 
 /// Asks once how to retain the machine after its tab comes home.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn bring_back(app: &mut Tern, tab: u64, name: &str) {
 	let question = MessageBox {
 		kind:     MessageKind::Question,
@@ -488,7 +488,7 @@ pub fn bring_back(app: &mut Tern, tab: u64, name: &str) {
 
 /// Asks whether to send now while `count` omp sessions are mid-turn, or
 /// wait until they finish: Send Now or Wait.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn cloud_busy(app: &mut Tern, count: usize) {
 	let message = if count == 1 {
 		String::from("omp is still working. Send now or wait until it finishes?")
@@ -511,7 +511,7 @@ pub fn cloud_busy(app: &mut Tern, count: usize) {
 /// Asks whether to send the model sign-ins to the machine that discovers
 /// checkout `root`'s environment (`fix`: its last build failed), since they
 /// don't go by default: Send sign-ins or Cancel.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn discover_sign_ins(app: &mut Tern, root: std::path::PathBuf, fix: bool) {
 	let question = MessageBox {
 		kind:     MessageKind::Question,
@@ -531,7 +531,7 @@ pub fn discover_sign_ins(app: &mut Tern, root: std::path::PathBuf, fix: bool) {
 
 /// Asks whether to discard discovery machine `sandbox` (called `name`)
 /// now that its draft is saved: Discard or Keep.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn discard_discovery(app: &mut Tern, sandbox: String, name: &str) {
 	let question = MessageBox {
 		kind:     MessageKind::Question,
@@ -591,7 +591,7 @@ pub fn delete_profile(app: &mut Tern, name: &str) {
 /// `host` (named `on`), which a `tern://omp` link from outside Tern asks
 /// for ([`super::session_link`]) with a file on another host or outside
 /// omp's sessions folder: Resume or Cancel, Cancel the default.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn resume_session(app: &mut Tern, host: HostId, file: String, on: &str) {
 	let question = MessageBox {
 		kind:     MessageKind::Warning,
@@ -663,7 +663,7 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 				"Couldn't ask before pasting",
 				"Install zenity or kdialog, or turn off Settings › Terminal › Confirm risky pastes.",
 			)),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Ask::Resume { .. } => Some((
 				"Couldn't ask before resuming the session",
 				"Install zenity or kdialog so Tern can ask before it acts on a link.",
@@ -707,29 +707,29 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 		Ask::QuitTern if button == 0 => app.quit = true,
 		Ask::ClearWebData(profile) if button == 0 => app.ui.clear_web_data(&profile),
 		Ask::DeleteProfile(name) if button == 0 => super::webdata::delete_profile(app, &name),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		Ask::Discard { host, machine } if button == 0 => {
 			super::cloud::discarded(app, host, &machine);
 		},
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		Ask::StopCloud if button == 0 => super::cloud::stop(app),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		Ask::SendPrograms { tab } if button == 0 => super::cloud::send(app, tab),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		Ask::BringBack { tab } if button < 2 => super::cloud::return_tab(app, tab, button == 0),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		Ask::CloudBusy => super::cloud::busy_answered(app, button == 0),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		Ask::DiscoverSignIns { root, fix } if button == 0 => {
 			super::cloud::start_discovery(app, root, fix);
 		},
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		Ask::Resume { host, file } if button == 0 => {
 			super::session_link::resume_confirmed(app, host, &file);
 		},
 		#[cfg(not(target_arch = "wasm32"))]
 		Ask::Pair(link) if button == 0 => super::pair::pair(app, &link),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		Ask::DiscardDiscovery { sandbox } => {
 			if button == 0 {
 				super::cloud::discard_discovery(app, &sandbox);

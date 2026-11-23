@@ -28,7 +28,7 @@
 //! (`.wgc-hint.wgc-cpu-up`, `button.wgc-btn`). Styles: `styles/cards/cpu.css`.
 
 use std::sync::LazyLock;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use std::time::Duration;
 
 use stencil_procs::{Proc, Snapshot};
@@ -39,7 +39,7 @@ use stencil_ui::{
 	ui,
 };
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use super::super::feeds::ProcFeed;
 use super::{
 	super::{
@@ -69,10 +69,10 @@ const LEVELS: (u8, u8) = (80, 95);
 /// The CPU widget's card.
 pub fn card() -> Box<dyn Card> {
 	Box::new(CpuCard {
-		shown: Shown::default(),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		sampler: None,
-		parts: None,
+		shown:                   Shown::default(),
+		#[cfg(desktop)]
+		sampler:                 None,
+		parts:                   None,
 	})
 }
 
@@ -82,14 +82,14 @@ struct CpuCard {
 	/// What the card shows.
 	shown:   Shown,
 	/// The process sampler, while the card shows live data.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	sampler: Option<Sampler>,
 	/// Its elements, once painted.
 	parts:   Option<Parts>,
 }
 
 /// The process sampler the card runs.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 struct Sampler {
 	/// The sampler, on the meters' host.
 	feed:   ProcFeed,
@@ -224,7 +224,7 @@ impl Card for CpuCard {
 			_ => (None, None, Vec::new()),
 		};
 		let procs = if fixed {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			retire(self.sampler.take());
 			Procs::Sampled(fixture(latest.map_or(0, |v| v.cores), now.unwrap_or(0.0)))
 		} else {
@@ -263,7 +263,7 @@ impl CpuCard {
 	/// Takes the process sampler's newest sample on the meters' host,
 	/// starting it first (again when the host changed); it pauses while the
 	/// window is out of sight.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	fn sample(&mut self, app: &Tern) -> Procs {
 		let hidden = app.ui.occluded();
 		if self.sampler.as_ref().is_some_and(|s| !s.feed.follows(app)) {
@@ -304,7 +304,7 @@ impl CpuCard {
 	}
 
 	/// This platform samples no processes.
-	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+	#[cfg(not(desktop))]
 	fn sample(&mut self, _app: &Tern) -> Procs {
 		Procs::Unsupported
 	}
@@ -312,14 +312,14 @@ impl CpuCard {
 
 /// Stops the card's sampler off the window's thread: stopping waits for a
 /// sample under way, which takes a while on a busy machine.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn retire(sampler: Option<Sampler>) {
 	if let Some(sampler) = sampler {
 		stencil_thread::pool(stencil_thread::Qos::Utility).spawn(move || drop(sampler));
 	}
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 impl Drop for CpuCard {
 	fn drop(&mut self) {
 		retire(self.sampler.take());
@@ -410,7 +410,7 @@ fn fixture(cores: usize, now: f32) -> Sample {
 static CHIP: LazyLock<Chip> = LazyLock::new(read_chip);
 
 /// Reads the processor's name and how its cores divide.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn read_chip() -> Chip {
 	use std::fmt::Write as _;
 
@@ -442,7 +442,7 @@ fn read_chip() -> Chip {
 }
 
 /// Nothing to read here.
-#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+#[cfg(not(desktop))]
 fn read_chip() -> Chip {
 	Chip::default()
 }

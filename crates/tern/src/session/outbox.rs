@@ -60,6 +60,9 @@ pub struct Outbox {
 	/// Files `media` nodes named since the last [`Self::take_named_media`],
 	/// with their pane, oldest first.
 	pub(super) named_media:    Vec<(u64, stencil_term::NamedMedia)>,
+	/// Hosts whose daemon client was attached afresh, oldest first
+	/// ([`Self::take_reattached`]).
+	pub(super) reattached:     Vec<hosts::HostId>,
 }
 
 /// A toast the view shows next.
@@ -179,6 +182,12 @@ impl Outbox {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn take_relayed_opens(&mut self) -> Vec<(hosts::HostId, crate::daemon::open::Incoming)> {
 		std::mem::take(&mut self.relayed_opens)
+	}
+
+	/// Hosts whose daemon client was attached afresh since the last call:
+	/// the window hands the new client to every session it keeps there.
+	pub fn take_reattached(&mut self) -> Vec<hosts::HostId> {
+		std::mem::take(&mut self.reattached)
 	}
 
 	/// Remote hosts that update automatically (their own Update

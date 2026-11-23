@@ -109,8 +109,8 @@ pub fn open(app: &mut Tern) {
 		return;
 	}
 	super::phone::open(app);
-	if app.phone.search.on {
-		let input = app.phone.search.input;
+	if app.phone_ui.bar.search.on {
+		let input = app.phone_ui.bar.search.input;
 		app.ui.focus(input);
 		return;
 	}
@@ -130,7 +130,7 @@ pub fn open(app: &mut Tern) {
 	ui.set_attr(d.nav, "hidden", true);
 	ui.remove_attr(d.results, "hidden");
 	ui.focus(r.input);
-	let s = &mut app.phone.search;
+	let s = &mut app.phone_ui.bar.search;
 	s.on = true;
 	s.bar = r.root;
 	s.input = r.input;
@@ -141,11 +141,11 @@ pub fn open(app: &mut Tern) {
 
 /// Gives the drawer its list back.
 pub fn end(app: &mut Tern) {
-	if !app.phone.search.on {
+	if !app.phone_ui.bar.search.on {
 		return;
 	}
 	let d = super::phone::drawer_parts(app);
-	let s = &mut app.phone.search;
+	let s = &mut app.phone_ui.bar.search;
 	s.on = false;
 	s.shown = None;
 	s.rows.clear();
@@ -160,19 +160,19 @@ pub fn end(app: &mut Tern) {
 
 /// Whether the field shows.
 pub const fn is_open(app: &Tern) -> bool {
-	app.phone.search.on
+	app.phone_ui.bar.search.on
 }
 
 /// Lists again when the session changed or the walk found more files.
 pub fn sync(app: &mut Tern) {
-	if app.phone.search.on {
+	if app.phone_ui.bar.search.on {
 		list(app);
 	}
 }
 
 /// Lists what the query finds in the scope, unless it shows already.
 fn list(app: &mut Tern) {
-	let s = &app.phone.search;
+	let s = &app.phone_ui.bar.search;
 	let query = app.ui.input_value(s.input).to_owned();
 	let key = (query.clone(), s.scope, app.session.version, palette::files_found(app));
 	if s.shown.as_ref() == Some(&key) {
@@ -230,8 +230,8 @@ fn list(app: &mut Tern) {
 		};
 		ui!(ui, results => <p class="dw-rnone">{text}</p>);
 	}
-	app.phone.search.rows = rows;
-	app.phone.search.shown = Some(key);
+	app.phone_ui.bar.search.rows = rows;
+	app.phone_ui.bar.search.shown = Some(key);
 }
 
 /// Mounts result `row` (the `i`th) into `parent`: its icon, its label with
@@ -280,22 +280,22 @@ fn piece(ui: &mut Ui<Tern>, label: NodeId, text: &str, marked: bool) {
 
 /// Chooses scope `pick`, with a selection tick.
 fn scope(app: &mut Tern, pick: Pick) {
-	if app.phone.search.scope == pick {
+	if app.phone_ui.bar.search.scope == pick {
 		return;
 	}
-	app.phone.search.scope = pick;
+	app.phone_ui.bar.search.scope = pick;
 	touch::haptic(app, Haptic::Selection);
 	list(app);
-	let input = app.phone.search.input;
+	let input = app.phone_ui.bar.search.input;
 	app.ui.focus(input);
 }
 
 /// Runs result `i`: the drawer closes and the row runs as the palette's
 /// would (Watch in corner watches the focused pane).
 fn run(app: &mut Tern, i: usize) {
-	let query = app.ui.input_value(app.phone.search.input).to_owned();
+	let query = app.ui.input_value(app.phone_ui.bar.search.input).to_owned();
 	let Some(found) =
-		(i < app.phone.search.rows.len()).then(|| app.phone.search.rows.swap_remove(i))
+		(i < app.phone_ui.bar.search.rows.len()).then(|| app.phone_ui.bar.search.rows.swap_remove(i))
 	else {
 		return;
 	};

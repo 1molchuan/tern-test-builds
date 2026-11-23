@@ -54,7 +54,7 @@ pub mod canvas;
 pub mod lua;
 pub mod tasks;
 pub mod tools;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub mod world;
 
 use std::time::Duration;
@@ -160,7 +160,7 @@ pub struct Carly {
 	/// The last `carly tool` world command's answer.
 	pub(crate) last: Option<Answer>,
 	/// A `carly tool` world command's `send_input` waiting for output.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	world: Option<tools::Pending>,
 	/// What the root's attributes last showed: the phase, the voice, the
 	/// field held by a notice.
@@ -582,9 +582,9 @@ pub fn set_wake(app: &mut Tern, wake: Wake) {
 	if app.session.ephemeral() || app.carly.brain.is_some() {
 		return;
 	}
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	let brain = brain(app, wake);
-	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+	#[cfg(not(desktop))]
 	let brain = Some(brain(app, wake));
 	app.carly.brain = brain;
 	tasks::reload(app);
@@ -611,7 +611,7 @@ fn home(app: &Tern) -> Option<crate::session::hosts::HostId> {
 /// Where Carly thinks: in this process when her host is this machine,
 /// else on her host's daemon; `None` without the folders an in-process
 /// Carly keeps her state in.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn brain(app: &Tern, wake: Wake) -> Option<Brain> {
 	let home = home(app);
 	if home.is_some_and(crate::session::hosts::on_this_machine) {
@@ -625,7 +625,7 @@ fn brain(app: &Tern, wake: Wake) -> Option<Brain> {
 
 /// Without an in-process Carly every window is hosted, so there is always a
 /// brain.
-#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+#[cfg(not(desktop))]
 fn brain(app: &Tern, wake: Wake) -> Brain {
 	drop(wake);
 	Brain::Host(HostBrain::new(home(app), opening(app)))
@@ -656,7 +656,7 @@ pub fn workspace() -> Option<std::path::PathBuf> {
 
 /// The agent over this window's paths and Tern's tools; `None` without a
 /// configuration or cache directory.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn agent(app: &Tern) -> Option<stencil_carly::Agent> {
 	let workspace = workspace()?;
 	let key = app.session.window_key();
@@ -856,7 +856,7 @@ pub fn close(app: &mut Tern) {
 	if !app.carly.open {
 		return;
 	}
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	if app.carly.voice.on
 		&& let Some(agent) = app.carly.brain.as_mut().and_then(Brain::local)
 	{
@@ -950,7 +950,7 @@ fn send(app: &mut Tern, text: String, attached: Vec<(u32, Attachment)>, target: 
 
 /// What a tool call omp gave no intent for is called: its tool's label
 /// (Tern's, or her memory's), else its name.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn tool_label(name: &str) -> String {
 	tools::BUILTINS
 		.iter()
@@ -1025,7 +1025,7 @@ pub fn new_conversation(app: &mut Tern) {
 	if let Some(state) = app.carly.lua.take() {
 		crate::plugins::pending::cancel(app, state.vm().lua());
 	}
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	{
 		app.carly.world = None;
 	}
@@ -1575,7 +1575,7 @@ fn toggle_voice(app: &mut Tern) {
 	if app.carly.brain.is_some() && !thinks_here(app) {
 		return;
 	}
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	{
 		let voice = app.session.settings.carly.voice.clone();
 		if let Some(agent) = app.carly.brain.as_mut().and_then(Brain::local) {

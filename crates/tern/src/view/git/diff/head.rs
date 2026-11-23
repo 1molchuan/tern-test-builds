@@ -390,14 +390,14 @@ fn actions(app: &mut Tern, id: u64, acts: NodeId, next: &HeadKey) {
 	}
 	let w = ui!(ui, acts => <span class="kd-w"/>).root;
 	// The external editor runs on this machine, for its repositories.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	if menus::here(&origin) {
 		ui!(ui, w =>
 			<button class="icon-btn" title="Open in editor" aria-label="Open in editor"
 				on:click={move |app: &mut Tern, _| menus::external_editor(app, &origin, Some(&path))}><i:open/></button>
 		);
 	}
-	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+	#[cfg(not(desktop))]
 	let _ = (origin, path);
 	if !next.review {
 		ui!(ui, w =>

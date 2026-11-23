@@ -2052,21 +2052,21 @@ pub fn tray_keys(app: &mut Tern, ev: &mut stencil_ui::Event) {
 	}
 	if press.key != Key::Left || !plain {
 		if down {
-			app.left_taps.other();
+			app.input.left_taps.other();
 		}
 		return;
 	}
 	if !down {
-		app.left_taps.up();
+		app.input.left_taps.up();
 		return;
 	}
 	// In the tray ← is the tray's own: it moves the selection, and two of
 	// them are no ←←.
 	if tray_focused(app) {
-		app.left_taps.other();
+		app.input.left_taps.other();
 		return;
 	}
-	let pair = app.left_taps.down(ev.time);
+	let pair = app.input.left_taps.down(ev.time);
 	if enters_tray(app) {
 		if pair && enter_tray(app) {
 			ev.prevent();
@@ -2155,46 +2155,7 @@ pub fn leave_agent(app: &mut Tern, press: &KeyPress) -> bool {
 }
 
 #[cfg(test)]
-mod left_taps {
-	use super::LeftTaps;
-
-	/// Whether ← pressed and released at each of `times` (ms) makes ←← on the
-	/// last press.
-	fn pair(times: &[f64]) -> bool {
-		let mut taps = LeftTaps::default();
-		let mut last = false;
-		for &t in times {
-			last = taps.down(t);
-			taps.up();
-		}
-		last
-	}
-
-	#[test]
-	fn two_taps_under_half_a_second_apart_make_left_left() {
-		assert!(pair(&[0.0, 20.0]), "no floor");
-		assert!(pair(&[0.0, 150.0]));
-		assert!(pair(&[0.0, 450.0]));
-		assert!(!pair(&[0.0, 600.0]));
-		// A missed try works again at once: the second ← of the slow pair
-		// starts the next.
-		assert!(pair(&[0.0, 600.0, 750.0]));
-		// The ← after a pair starts a new one.
-		assert!(!pair(&[0.0, 100.0, 200.0]));
-	}
-
-	#[test]
-	fn an_auto_repeat_or_another_key_between_never_makes_left_left() {
-		let mut taps = LeftTaps::default();
-		assert!(!taps.down(0.0));
-		assert!(!taps.down(30.0), "held: an auto-repeat");
-		taps.up();
-		assert!(!taps.down(100.0), "the repeat started the pair over");
-		taps.up();
-		taps.other();
-		assert!(!taps.down(200.0), "another key between");
-	}
-}
+mod left_taps;
 
 /// Escape closes the focused pane's open surface popovers; whether any was
 /// open.
@@ -3129,196 +3090,4 @@ const fn px(v: u32) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
-	use super::*;
-
-	const RECORDING: &str = r##"{"t":1,"dir":"out","verb":"o","body":{"id":"s:1","mode":"inline"}}
-{"t":1,"dir":"out","verb":"t","body":{"sf":"s:1","dark":{"accent":"#8abeb7"}}}
-{"t":2,"dir":"in","verb":"e","body":{"ev":"ack","sf":"s:1","s":1}}
-{"t":3,"dir":"out","verb":"f","body":{"sf":"s:1","s":1,"ops":[]}}
-{"t":4,"dir":"out","verb":"b","params":{"id":"x"},"body":"<4 base64 chars>"}
-{"t":4,"dir":"out","verb":"b","params":{"id":"y","mime":"image/png"},"body":"QUJD"}
-{"t":5,"dir":"out","verb":"f","body":{"sf":"s:1","s":2,"ops":[]}}
-{"t":6,"dir":"out","verb":"x","body":{"id":"s:1","keep":true}}
-"##;
-
-	/// The bytes `surface-play` feeds at once: every message's, in order.
-	fn replay(
-		recording: &str,
-		from: Option<&Mark>,
-		until: Option<&Mark>,
-	) -> Result<Vec<u8>, String> {
-		Ok(messages(recording, from, until)?
-			.into_iter()
-			.flat_map(|(_, bytes)| bytes)
-			.collect())
-	}
-
-	fn verbs(bytes: &[u8]) -> Vec<String> {
-		String::from_utf8_lossy(bytes)
-			.split("\x1b_tsp;")
-			.skip(1)
-			.map(|m| m.split(';').next().unwrap_or_default().to_owned())
-			.collect()
-	}
-
-	#[test]
-	fn replays_only_what_the_program_sent_between_the_bounds() {
-		let all = replay(RECORDING, None, None).expect("replays");
-		// A blob kept as its size only is dropped; one with its data replays with
-		// its params.
-		assert_eq!(verbs(&all), ["o", "t", "f", "b", "f", "x"]);
-		assert!(String::from_utf8_lossy(&all).contains("\x1b_tsp;b;id=y;mime=image/png;QUJD\x1b\\"));
-		let mark = |w: &str| w.parse::<Mark>().expect("mark");
-		assert_eq!(verbs(&replay(RECORDING, None, Some(&mark("1"))).expect("replays")), [
-			"o", "t", "f"
-		]);
-		assert_eq!(verbs(&replay(RECORDING, None, Some(&mark("s:1#2"))).expect("replays")), [
-			"o", "t", "f", "b", "f"
-		]);
-		// Another surface's frame 1 never matches.
-		assert_eq!(verbs(&replay(RECORDING, None, Some(&mark("s:2#1"))).expect("replays")), [
-			"o", "t", "f", "b", "f", "x"
-		]);
-		// `from` continues after that frame, never reopening the surface.
-		assert_eq!(verbs(&replay(RECORDING, Some(&mark("1")), None).expect("replays")), [
-			"b", "f", "x"
-		]);
-		assert!(replay("not json", None, None).is_err());
-	}
-
-	#[test]
-	fn messages_keep_their_recorded_times() {
-		let times = |recording: &str| -> Vec<f64> {
-			messages(recording, None, None)
-				.expect("replays")
-				.into_iter()
-				.map(|(t, _)| t)
-				.collect()
-		};
-		// The `in` ack (t 2) and the size-only blob are not played.
-		assert_eq!(times(RECORDING), [1.0, 1.0, 3.0, 4.0, 5.0, 6.0]);
-		// A hand-written line without a time plays with the previous one.
-		let osc = r#"{"t":7,"dir":"out","verb":"osc","body":"2;omp"}
-{"dir":"out","verb":"f","body":{"sf":"s:1","s":3,"ops":[]}}"#;
-		assert_eq!(times(osc), [7.0, 7.0]);
-		// A `pty` line prints its body as it is, at its time.
-		let pty = r#"{"t":9,"dir":"out","verb":"pty","body":"\u001b[6 q"}"#;
-		assert_eq!(messages(pty, None, None), Ok(vec![(9.0, b"\x1b[6 q".to_vec())]));
-	}
-
-	#[test]
-	fn long_bodies_go_out_in_chunks_that_join_back() {
-		let text = "x".repeat(CHUNK * 2);
-		let line = json!({"dir": "out", "verb": "f", "body": {"sf": "s:1", "s": 1, "ops": [["text", "a", "append", text]]}});
-		let bytes = replay(&line.to_string(), None, None).expect("replays");
-		let messages: Vec<String> = String::from_utf8_lossy(&bytes)
-			.split("\x1b\\")
-			.filter(|m| !m.is_empty())
-			.map(str::to_owned)
-			.collect();
-		assert_eq!(messages.len(), 3);
-		assert!(messages[0].starts_with("\x1b_tsp;f;c=p1;m=1;"));
-		assert!(!messages[2].contains("m=1"));
-		let joined: String = messages
-			.iter()
-			.map(|m| {
-				let rest = m.strip_prefix("\x1b_tsp;f;c=p1;").unwrap_or_default();
-				rest.strip_prefix("m=1;").unwrap_or(rest)
-			})
-			.collect();
-		assert_eq!(serde_json::from_str::<Value>(&joined).ok(), Some(line["body"].clone()));
-	}
-
-	#[test]
-	fn chunks_never_start_with_a_parameter_shaped_segment() {
-		use stencil_term::{Config, Screen};
-		let marker = "abc=def;ghi";
-		let frame = |text: &str| {
-			json!({"sf": "s:1", "s": 1, "ops": [
-				["add", "t", "s:1", null, {"id": "t", "k": "text", "p": {"text": text}}],
-			]})
-		};
-		// Pad the text so a fixed-size cut lands right on the marker.
-		let at = frame(marker).to_string().find(marker).expect("the marker");
-		let text = format!("{}{marker}", ".".repeat(CHUNK - at));
-		let open = json!({"dir": "out", "verb": "o", "body": {"id": "s:1", "mode": "screen"}});
-		let line = json!({"dir": "out", "verb": "f", "body": frame(&text)});
-		let bytes = replay(&format!("{open}\n{line}"), None, None).expect("replays");
-		let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
-		screen.feed(&bytes);
-		let surface = screen
-			.surfaces()
-			.iter()
-			.find(|s| s.is_open())
-			.expect("open surface");
-		assert_eq!(surface.doc().node_text("t"), Some(text.as_str()));
-	}
-
-	#[test]
-	fn an_activated_lens_row_names_its_file() {
-		use stencil_term::{Config, Screen};
-
-		let path = |p: &str| json!({"t": p, "s": "path", "href": format!("file:///r/{p}")});
-		let item = |id: &str, label: Value| json!({"id": id, "k": "item", "p": {"label": label}});
-		let frame = json!({"sf": "s:1", "s": 1, "ops": [["add", "r", "s:1", null, {"id": "r", "k": "col", "c": [
-			{"id": "l", "k": "list", "c": [
-				item("plain", json!([path("a.rs")])),
-				// A rename names its new path last.
-				item("moved", json!([path("old.rs"), {"t": " → ", "s": "muted"}, path("new.rs")])),
-				item("text", json!([{"t": "no file"}])),
-			]},
-			{"id": "t", "k": "table", "p": {"rows": [
-				{"id": "r0", "cells": {"name": {"spans": [path("t.rs")]}}},
-			]}},
-		]}]]});
-		let open = json!({"dir": "out", "verb": "o", "body": {"id": "s:1", "mode": "screen"}});
-		let line = json!({"dir": "out", "verb": "f", "body": frame});
-		let bytes = replay(&format!("{open}\n{line}"), None, None).expect("replays");
-		let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
-		screen.feed(&bytes);
-		let doc = screen
-			.surfaces()
-			.iter()
-			.find(|s| s.is_open())
-			.expect("open surface")
-			.doc();
-		let ev = |ev: &str, id: &str, item: &str| json!({"ev": ev, "id": id, "item": item});
-		let file = |e: Value| activated_file(doc, &e);
-		assert_eq!(file(ev("activate", "l", "plain")).as_deref(), Some("file:///r/a.rs"));
-		assert_eq!(file(ev("activate", "l", "moved")).as_deref(), Some("file:///r/new.rs"));
-		assert_eq!(file(ev("activate", "t", "r0")).as_deref(), Some("file:///r/t.rs"));
-		assert_eq!(file(ev("activate", "l", "text")), None);
-		assert_eq!(file(ev("select", "l", "plain")), None);
-		assert_eq!(file(ev("activate", "l", "gone")), None);
-	}
-
-	#[test]
-	fn parses_bounds_and_pace() {
-		// An absolute path reads as given (a relative one resolves under the
-		// crate).
-		let play: Play = "surface-play /a.jsonl from 3 until s:2#9"
-			.parse()
-			.expect("parses");
-		let Play::Recording { from, until, paced, .. } = &play else {
-			panic!("a recording played at once: {play:?}");
-		};
-		assert_eq!(*from, Some(Mark { sf: None, seq: 3 }));
-		assert_eq!(*until, Some(Mark { sf: Some(String::from("s:2")), seq: 9 }));
-		assert!(!paced);
-		assert_eq!(play.to_string(), "surface-play /a.jsonl from 3 until s:2#9");
-		assert!("surface-play /a.jsonl until".parse::<Play>().is_err());
-		assert!("surface-play".parse::<Play>().is_err());
-		// `paced` takes an optional speed, after the bounds.
-		let pace = |line: &str| line.parse::<Play>().map(|p| p.pace());
-		assert_eq!(pace("surface-play /a.jsonl paced"), Ok(Some(1.0)));
-		assert_eq!(pace("surface-play /a.jsonl from 3 paced 4"), Ok(Some(4.0)));
-		assert_eq!(pace("surface-play /a.jsonl until 3 paced 0.5"), Ok(Some(0.5)));
-		assert!(pace("surface-play /a.jsonl paced 0").is_err());
-		assert!(pace("surface-play /a.jsonl paced -2").is_err());
-		let play: Play = "surface-play /a.jsonl until s:1#4 paced 2"
-			.parse()
-			.expect("parses");
-		assert_eq!(play.to_string(), "surface-play /a.jsonl until s:1#4 paced 2");
-	}
-}
+mod tests;

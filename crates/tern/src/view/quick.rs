@@ -175,7 +175,7 @@ pub fn mount(app: &mut Tern) {
 			</button>
 		</div>
 	);
-	app.quick = Some(Quick {
+	app.desktop.quick = Some(Quick {
 		foot: Some(Foot { keep: foot.keep, clear: foot.clear, read: (keep_keys, clear_keys) }),
 		..Quick::default()
 	});
@@ -189,7 +189,7 @@ pub fn mount(app: &mut Tern) {
 /// `tn-quick-summon`, `tn-quick-foot` while Summon's foot shows), the
 /// foot's keycaps the keymap.
 pub fn sync_classes(app: &mut Tern) {
-	let Some(quick) = app.quick.as_mut() else {
+	let Some(quick) = app.desktop.quick.as_mut() else {
 		return;
 	};
 	let style = app.session.settings.quick_style;
@@ -217,7 +217,7 @@ pub fn sync_classes(app: &mut Tern) {
 /// Asks the quick terminal in window `app` to show (a click on an agent's
 /// notification for one of its panes); its next sync does.
 pub const fn reveal(app: &mut Tern) {
-	if let Some(quick) = app.quick.as_mut() {
+	if let Some(quick) = app.desktop.quick.as_mut() {
 		quick.want = Some(true);
 	}
 }
@@ -228,7 +228,7 @@ pub const fn reveal(app: &mut Tern) {
 /// [`Settings::quick_autohide`]: crate::settings::Settings::quick_autohide
 pub const fn blurred(app: &mut Tern) {
 	let autohide = app.session.settings.quick_autohide;
-	if let Some(quick) = app.quick.as_mut()
+	if let Some(quick) = app.desktop.quick.as_mut()
 		&& autohide
 		&& quick.shown
 		&& !quick.hiding
@@ -241,7 +241,7 @@ pub const fn blurred(app: &mut Tern) {
 /// its focused block runs a program on this machine and another window is
 /// open to take it.
 pub fn keeps(app: &Tern) -> bool {
-	app.quick.is_some()
+	app.desktop.quick.is_some()
 		&& app.session.focused().is_some_and(|pane| {
 			crate::session::hosts::host_of(pane.id) == crate::session::hosts::LOCAL
 				&& pane.body.is_program()
@@ -277,7 +277,7 @@ pub fn keep(app: &mut Tern) {
 		app.session.adopt_pane(handoff);
 		return;
 	}
-	if let Some(quick) = app.quick.as_mut() {
+	if let Some(quick) = app.desktop.quick.as_mut() {
 		quick.want = Some(false);
 	}
 	app.render();
@@ -294,7 +294,7 @@ pub fn keep(app: &mut Tern) {
 /// window's vibrancy, and orders the window out once a dismissal settles,
 /// keeping Drop's size as its user left it.
 pub fn sync(app: &mut Tern, host: &mut Host) -> bool {
-	if app.quick.is_none() {
+	if app.desktop.quick.is_none() {
 		return false;
 	}
 	if super::windows::take_quick_closing(app) {
@@ -472,7 +472,7 @@ fn set_panel(app: &mut Tern, height: f32) {
 /// fills the viewport, its foot included. Nothing places a window, so the
 /// viewport stays as it is; [`state`] says how tall the card would be.
 pub fn stage(app: &mut Tern, style: QuickStyle) {
-	if app.quick.is_none() {
+	if app.desktop.quick.is_none() {
 		mount(app);
 	}
 	app.session.settings.quick_style = style;
@@ -489,7 +489,7 @@ pub fn stage(app: &mut Tern, style: QuickStyle) {
 /// its style, whether it shows, and Summon's card height and foot; `null`
 /// in other windows.
 pub fn state(app: &Tern) -> serde_json::Value {
-	let Some(q) = app.quick.as_ref() else {
+	let Some(q) = app.desktop.quick.as_ref() else {
 		return serde_json::Value::Null;
 	};
 	serde_json::json!({
@@ -503,7 +503,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 /// Eases Summon's card toward the height its content wants, measured as
 /// the last frame laid it out; returns whether it needs another frame.
 pub fn tick(app: &mut Tern, now_ms: f64) -> bool {
-	let Some(q) = app.quick.as_ref() else {
+	let Some(q) = app.desktop.quick.as_ref() else {
 		return false;
 	};
 	if !q.shown || q.hiding || app.session.settings.quick_style != QuickStyle::Summon {
@@ -699,7 +699,7 @@ fn unrolling(app: &Tern) -> bool {
 /// Whether a scheduled frame must also update the native window, whose
 /// material clip follows CSS motion and whose height follows stage layout.
 pub fn follows_frame(app: &Tern) -> bool {
-	let Some(q) = app.quick.as_ref() else {
+	let Some(q) = app.desktop.quick.as_ref() else {
 		return false;
 	};
 	#[cfg(target_os = "macos")]
@@ -765,12 +765,18 @@ fn shape(app: &mut Tern) -> Option<(Rect, f64)> {
 
 /// The quick terminal's state in window `app`, which is the quick terminal.
 const fn quick(app: &Tern) -> &Quick {
-	app.quick.as_ref().expect("the quick terminal's window")
+	app.desktop
+		.quick
+		.as_ref()
+		.expect("the quick terminal's window")
 }
 
 /// [`quick`], to change.
 const fn quick_mut(app: &mut Tern) -> &mut Quick {
-	app.quick.as_mut().expect("the quick terminal's window")
+	app.desktop
+		.quick
+		.as_mut()
+		.expect("the quick terminal's window")
 }
 
 #[cfg(test)]

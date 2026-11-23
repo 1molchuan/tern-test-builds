@@ -17,7 +17,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub use self::fetcher::Fetcher;
 
 /// Every provider omp reports usage limits for.
@@ -793,7 +793,7 @@ pub fn fixture(now: Timestamp) -> Report {
 	parse(doc.to_string().as_bytes()).unwrap_or_default()
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod fetcher {
 	use std::{
 		io::{ErrorKind, Read},

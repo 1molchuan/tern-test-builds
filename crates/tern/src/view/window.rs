@@ -353,7 +353,7 @@ fn notebook_items(app: &Tern, menu: Menu) -> Menu {
 
 /// The app menu's Check for Updates… item, reading Restart to Update while
 /// a build is pending; none where the window doesn't update.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn update_item(app: &Tern) -> Option<Action> {
 	let label = if super::update::pending(app).is_some() {
 		"Restart to Update"
@@ -364,7 +364,7 @@ fn update_item(app: &Tern) -> Option<Action> {
 }
 
 /// The web client and iOS don't update themselves.
-#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+#[cfg(not(desktop))]
 const fn update_item(_app: &Tern) -> Option<Action> {
 	None
 }
@@ -457,12 +457,12 @@ pub(super) fn quit(app: &mut Tern, last: bool) {
 	if !app.session.files.headless {
 		app.session.files.store.flush_due(true);
 		crate::reviews::finish();
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		if last {
 			super::update::quitting(app);
 		}
 	}
-	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+	#[cfg(not(desktop))]
 	let _ = last;
 }
 
@@ -715,18 +715,18 @@ fn paste_asked(app: &mut Tern, clipboard: &dyn stencil_window::Clipboard) {
 	}
 	// Carly's field reads every flavor: files, an image or a long text
 	// become her attachments.
-	if app.paste.is_some() && super::carly::attach::takes_paste(app) {
-		app.paste = None;
+	if app.input.paste.is_some() && super::carly::attach::takes_paste(app) {
+		app.input.paste = None;
 		super::carly::attach::paste(app, clipboard.data());
 		app.render();
 	}
 	// A canvas reads every flavor: its own shapes, Freeform's, an image,
 	// text.
-	if app.paste.is_some() && super::canvas::takes_paste(app) {
-		app.paste = None;
+	if app.input.paste.is_some() && super::canvas::takes_paste(app) {
+		app.input.paste = None;
 		super::canvas::paste(app, clipboard);
 	}
-	let Some(to) = app.paste.take() else {
+	let Some(to) = app.input.paste.take() else {
 		return;
 	};
 	#[cfg(not(target_arch = "wasm32"))]
@@ -757,12 +757,12 @@ fn paste_asked(app: &mut Tern, clipboard: &dyn stencil_window::Clipboard) {
 /// asked, [`Tern::pressed_at`]), else amid the window. What the paste was
 /// asked for waits ([`Tern::paste_held`]) for that Paste ([`paste_held`]).
 fn ask_paste(app: &mut Tern) {
-	app.paste_held = Some(super::HeldPaste {
-		to:    app.paste.take(),
+	app.input.paste_held = Some(super::HeldPaste {
+		to:    app.input.paste.take(),
 		files: std::mem::take(&mut app.tree.ops.paste_pending),
 	});
 	let view = app.ui.viewport;
-	let [x, y] = app.pressed_at.unwrap_or([view.w / 2.0, view.h / 2.0]);
+	let [x, y] = app.input.pressed_at.unwrap_or([view.w / 2.0, view.h / 2.0]);
 	app.ui
 		.show_edit_menu(EditMenu { rect: [x, y, 0.0, 0.0], paste: true, ..EditMenu::default() });
 }
@@ -770,10 +770,10 @@ fn ask_paste(app: &mut Tern) {
 /// The host's own Paste was chosen: carries out the pastes that waited for
 /// it ([`ask_paste`]), reading `clipboard`. Whether any did.
 fn paste_held(app: &mut Tern, clipboard: &dyn stencil_window::Clipboard) -> bool {
-	let Some(held) = app.paste_held.take() else {
+	let Some(held) = app.input.paste_held.take() else {
 		return false;
 	};
-	app.paste = held.to;
+	app.input.paste = held.to;
 	app.tree.ops.paste_pending = held.files;
 	paste_asked(app, clipboard);
 	true
@@ -863,7 +863,7 @@ impl Doc for Tern {
 	}
 
 	fn waker(&mut self, wake: Wake) {
-		let woken = Woken::new(wake, self.woken.take());
+		let woken = Woken::new(wake, self.wakes.woken.take());
 		self.session.set_woken(woken.clone());
 		self.files.set_wake(woken.tagged(Source::Files));
 		self.procs.set_wake(woken.tagged(Source::Procs));
@@ -878,7 +878,7 @@ impl Doc for Tern {
 		self.picture.set_wake(woken.tagged(Source::Picture));
 		#[cfg(not(target_arch = "wasm32"))]
 		self.scan.set_wake(woken.tagged(Source::Scan));
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		{
 			super::account::attach(self, woken.tagged(Source::Account));
 			super::update::start(self, woken.tagged(Source::Update));
@@ -899,7 +899,7 @@ impl Doc for Tern {
 			#[cfg(windows)]
 			system_title_bar: None,
 		};
-		self.woken = Some(woken);
+		self.wakes.woken = Some(woken);
 	}
 
 	/// Tern's theme and motion settings pick over the system's. Only the
@@ -938,10 +938,10 @@ impl Doc for Tern {
 			self.session.acted();
 			// The host's Paste was not what the user did next: nothing waits
 			// for it any longer.
-			self.paste_held = None;
+			self.input.paste_held = None;
 		}
 		if let Event::PointerDown { pos, .. } = event {
-			self.pressed_at = Some([pos.x, pos.y]);
+			self.input.pressed_at = Some([pos.x, pos.y]);
 		}
 		// Typing on puts away a menu that left the keys in the field (the
 		// composer's +); Escape does only that.
@@ -1021,7 +1021,7 @@ impl Doc for Tern {
 				// ⌥'s release goes to whichever window has focus now, as does
 				// a tap's.
 				tabbar::show_numbers(self, false);
-				self.taps = super::keys::Taps::default();
+				self.input.taps = super::keys::Taps::default();
 				super::termlinks::modifiers(self, Modifiers::default());
 				super::file::window_blurred(self);
 				// The lock badge goes with the window's focus, as do the
@@ -1081,7 +1081,7 @@ impl Doc for Tern {
 		// draw it this frame, and ask for another.
 		let backlogged = self.session.backlogged();
 		if backlogged {
-			self.poll_then(Sources::all(), |app| app.screens_stale = true);
+			self.poll_then(Sources::all(), |app| app.wakes.screens_stale = true);
 		}
 		self.render_stale_screens();
 		// Releasing a press catches up a stale palette. Viewport changes
@@ -1110,9 +1110,9 @@ impl Doc for Tern {
 	fn frame_clock(&mut self, now_ms: f64) {
 		// A headless session's plugin workers follow app time on every frame,
 		// even while document time is frozen; real-time clocks ignore it.
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		self.tick_plugin_clock(now_ms);
-		#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+		#[cfg(not(desktop))]
 		let _ = now_ms;
 		// Native devtools serve also ticks it; the meter counts each
 		// document timestamp only once.
@@ -1130,7 +1130,7 @@ impl Doc for Tern {
 
 	/// The host halves' timers a headless session's clock made due, until
 	/// they ran and what they sent is in the panes.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	fn clock_work(&mut self) -> bool {
 		self.session.plugin_clock_work()
 	}
@@ -1251,7 +1251,7 @@ impl HasSystem for Tern {
 				if super::pair::open_url(self, url) {
 					return;
 				}
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+				#[cfg(desktop)]
 				if super::session_link::open_url(self, url) {
 					return;
 				}
@@ -1288,7 +1288,7 @@ impl GpuPolicy for Tern {
 	fn opened(&mut self, info: &stencil_ui::gfx::GpuInfo) {
 		#[cfg(not(target_arch = "wasm32"))]
 		super::hangs::attach(self);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		crate::crash::gpu(info);
 		super::prefs::set_gpu(self, info);
 	}
@@ -1383,7 +1383,7 @@ impl Tern {
 			// A paste one of Tern's own controls asked for (a menu's row, the
 			// palette, a tile): read now, or where the clipboard is the host's
 			// to hand over, once its own Paste is chosen.
-			if self.paste.is_some() || self.tree.ops.paste_pending {
+			if self.input.paste.is_some() || self.tree.ops.paste_pending {
 				if self.ui.host_config().caps.guarded_clipboard {
 					ask_paste(self);
 				} else {
@@ -1438,7 +1438,7 @@ impl Tern {
 					keep_place(self, host);
 					quit(self, false);
 					// Its key free at once, not as the process exits.
-					#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+					#[cfg(desktop)]
 					super::windows::leave_daemon(self);
 				},
 				Quit::Last => {
@@ -1446,7 +1446,7 @@ impl Tern {
 					#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 					keep_place(self, host);
 					quit(self, true);
-					#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+					#[cfg(desktop)]
 					super::windows::leave_daemon(self);
 					host.quit();
 				},
@@ -1745,10 +1745,10 @@ mod tests {
 	#[test]
 	fn a_paste_waits_for_the_hosts_own_where_the_clipboard_is_guarded() {
 		let mut app = showing_pastes();
-		app.pressed_at = Some([77.0, 390.0]);
-		app.paste = Some(super::super::Paste::Pane);
+		app.input.pressed_at = Some([77.0, 390.0]);
+		app.input.paste = Some(super::super::Paste::Pane);
 		ask_paste(&mut app);
-		assert_eq!(app.paste, None, "nothing is read yet");
+		assert_eq!(app.input.paste, None, "nothing is read yet");
 		let mut asked = Vec::new();
 		app.ui.drain_host_requests(&mut asked);
 		let paste_alone =

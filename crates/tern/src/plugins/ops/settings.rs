@@ -135,7 +135,7 @@ fn meta(key: &str) -> Result<Map<String, Value>, String> {
 	let variants = match key {
 		"layout" => json!(crate::settings::Layout::ALL.map(|choice| choice.label())),
 		"keymap" => json!(crate::settings::KeymapPreset::ALL.map(|choice| choice.name())),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		"cloud.size" => json!(crate::settings::cloud::MachineSize::ALL.map(|choice| choice.wire())),
 		"prompt_style" => json!(stencil_term::PromptStyle::ALL.map(|style| style.name())),
 		_ if key.starts_with("prompt_parts.") => prompt_part_choices(key),
@@ -346,7 +346,7 @@ fn validate_special(value: &Value, app: &Tern) -> Result<(), String> {
 	{
 		return Err(format!("Unknown keymap `{keymap}`."));
 	}
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	{
 		let size = value["cloud"]["size"]
 			.as_str()

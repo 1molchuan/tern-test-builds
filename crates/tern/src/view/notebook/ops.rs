@@ -395,7 +395,7 @@ pub fn copy(app: &mut Tern, id: u64, cut: bool) -> bool {
 /// V / ⇧V: reads the clipboard, then pastes `place` ([`paste`]).
 const fn ask_paste(app: &mut Tern, id: u64, place: Place) {
 	app.notebooks.paste_at = Some((id, place));
-	app.paste = Some(crate::view::Paste::Pane);
+	app.input.paste = Some(crate::view::Paste::Pane);
 }
 
 /// Pastes clipboard `text` `place` the selection of block `id`: our own

@@ -50,13 +50,13 @@ pub struct Pill {
 /// it.
 pub fn title(app: &mut Tern) -> Option<Viewing> {
 	let viewing = if phone::on(app) { viewing(app) } else { None };
-	if app.phone_agent.shown == viewing {
+	if app.phone_ui.agent.shown == viewing {
 		return viewing;
 	}
-	if viewing.is_some() && app.phone_agent.top.is_none() {
+	if viewing.is_some() && app.phone_ui.agent.top.is_none() {
 		mount(app);
 	}
-	let p = &app.phone_agent;
+	let p = &app.phone_ui.agent;
 	let Some(top) = p.top else {
 		return viewing;
 	};
@@ -73,7 +73,7 @@ pub fn title(app: &mut Tern) -> Option<Viewing> {
 		ui.set_attr(p.root, "aria-label", format!("{}, {state}{model}. Agents", v.agent));
 		ui.set_attr(p.root, "title", format!("{} · Agents", v.agent));
 	}
-	app.phone_agent.shown.clone_from(&viewing);
+	app.phone_ui.agent.shown.clone_from(&viewing);
 	viewing
 }
 
@@ -108,7 +108,7 @@ fn mount(app: &mut Tern) {
 		</button>
 	);
 	ui.insert_before(top, p.root, after);
-	app.phone_agent = Pill {
+	app.phone_ui.agent = Pill {
 		top:   Some(top),
 		root:  p.root,
 		name:  p.name,

@@ -49,7 +49,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use stencil_kit::{ToastLevel, browser::Page};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use stencil_plugins::clock::Clock;
 use stencil_surface::Chat;
 use stencil_term::{
@@ -229,7 +229,7 @@ pub struct Session {
 	/// ([`git`]).
 	pub repos:             stencil_git::repos::Repos,
 	/// The ACP agents this machine can open chats with ([`crate::agents`]).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	pub agents:            crate::agents::Agents,
 	/// Bumped when Tern itself may have made or removed a checkout (a
 	/// local command finished, a clone or init completed), so answers
@@ -473,12 +473,12 @@ pub struct PluginState {
 	/// The host halves of this machine's plugins, run here while no daemon
 	/// runs this machine's panes (started with the first pane that runs
 	/// here).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	local:          Option<plugin::Local>,
 	/// What the timers of those host halves read: real time, or in an
 	/// ephemeral (headless) session its virtual time, which its frames move
 	/// ([`Self::tick_plugin_clock`]).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	clock:          Clock,
 }
 
@@ -592,6 +592,7 @@ impl Session {
 				plugin_effects: Vec::new(),
 				window_reload: None,
 				named_media: Vec::new(),
+				reattached: Vec::new(),
 			},
 			filters: NotificationFilters::default(),
 			#[cfg(not(target_arch = "wasm32"))]
@@ -665,20 +666,20 @@ impl Session {
 				crate::settings::config_dir().map(|dir| dir.join("reviews"))
 			}),
 			repos,
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			agents: crate::agents::Agents::default(),
 			checkout_epoch: 0,
 			plugin: PluginState {
-				events:         Vec::new(),
-				focus:          None,
-				version:        0,
-				icons:          Vec::new(),
-				pending_views:  Vec::new(),
-				pending_canvas: Vec::new(),
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-				local:          None,
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-				clock:          if ephemeral {
+				events:                Vec::new(),
+				focus:                 None,
+				version:               0,
+				icons:                 Vec::new(),
+				pending_views:         Vec::new(),
+				pending_canvas:        Vec::new(),
+				#[cfg(desktop)]
+				local:                 None,
+				#[cfg(desktop)]
+				clock:                 if ephemeral {
 					Clock::manual()
 				} else {
 					Clock::default()
@@ -774,7 +775,7 @@ impl Session {
 		self.git.start(git_wake.clone());
 		// Headless sessions ask GitHub nothing, so their output does not
 		// depend on this machine's `gh`.
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		if !self.ephemeral {
 			self.pulls.start(git_wake.clone());
 		}
@@ -782,7 +783,7 @@ impl Session {
 		self.themes.watch(wake.clone());
 		// Headless sessions list no agents, so their output does not depend
 		// on this machine.
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		if !self.ephemeral {
 			self.agents.start(wake.clone(), &self.settings.agents);
 		}
@@ -1465,7 +1466,7 @@ impl Session {
 		let _span = tracing::debug_span!("pane_spawn", id, program, path = %cwd.display()).entered();
 		let wake = self.wakes.wake.clone();
 		let (cols, rows) = self.start_size(id);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		if let Some(plugin) = self.pane(id).and_then(|p| p.plugin.clone()) {
 			self.start_block_here(id, &plugin, cwd);
 			return;
@@ -1581,7 +1582,7 @@ impl Session {
 		match self.settings.new_tabs {
 			// omp's session worktrees go when their session ends: start at
 			// the main checkout, where the next omp makes its own.
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			TabDir::Focused if self.current_host() == hosts::LOCAL => {
 				crate::omp::worktree::new_tab_dir(self.start_dir())
 			},
@@ -3574,7 +3575,7 @@ impl Session {
 			self.settings = Settings::load();
 		}
 		self.repos.configure(&self.settings.git);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		self.agents.configure(&self.settings.agents);
 		self.apply_scrollback();
 		self.apply_native_prompt();
@@ -3618,7 +3619,7 @@ impl Session {
 	pub fn save_settings(&mut self) {
 		self.touch();
 		self.repos.configure(&self.settings.git);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		self.agents.configure(&self.settings.agents);
 		self.apply_scrollback();
 		self.apply_native_prompt();

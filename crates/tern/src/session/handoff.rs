@@ -182,7 +182,7 @@ impl Session {
 		let mut moving = self.panes.remove(at);
 		// The omp session its screen reported goes along: the next window's
 		// screen starts without it.
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		{
 			moving.agent.listed_omp_session = moving.omp_session().map(str::to_owned);
 		}
@@ -283,7 +283,7 @@ impl Session {
 	}
 }
 
-#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))))]
+#[cfg(all(test, desktop))]
 mod tests {
 	use std::sync::Arc;
 

@@ -317,7 +317,7 @@
 //! `tern remote boot FILE` provisions a cloud machine and serves it or builds
 //! its environment.
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub mod boot;
 mod service;
 mod spec;
@@ -330,7 +330,7 @@ pub use spec::{
 };
 
 // The service's policy file: stencil-net's policy and Tern's `pam` switch.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod access;
 // The direct addresses hosts reached by endpoint id answered at, kept
 // beside `known_hosts`.
@@ -344,12 +344,12 @@ mod client;
 mod discover;
 // The doctor checks the service's side where it serves (the system
 // service's on Unix alone); an iOS app has no command line.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod doctor;
 // The service side serves from a desktop host: a user's own service
 // anywhere, the system service (logins, PAM, utmpx) from a Unix host alone;
 // an iOS app is only ever a client.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod install;
 // What a Windows user service has for launchd and systemd.
 #[cfg(windows)]
@@ -372,10 +372,10 @@ mod proto;
 // The client's way through the relay, to a host by its endpoint id.
 #[cfg(not(target_arch = "wasm32"))]
 mod relay;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod serve;
 // Setting a host up runs the system's `ssh`; an iOS app has none.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod setup;
 // Connections the host makes for a client, over the link.
 #[cfg(not(target_arch = "wasm32"))]
@@ -385,10 +385,10 @@ mod tunnel;
 pub fn known_hosts_path() -> Option<std::path::PathBuf> {
 	crate::settings::config_dir().map(|dir| dir.join("known_hosts"))
 }
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod update;
 // Updating a host resolves its build with this machine's Stencil sign-in.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod upgrade;
 #[cfg(all(unix, hosts))]
 mod utmp;
@@ -408,9 +408,9 @@ pub use pages::PageProxy;
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
 pub use relay::use_relay;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub use setup::{Setup, SetupDone, SetupEvent, SetupOptions, SetupStep};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub use upgrade::{HostUpdate, UpdateEvent};
 
 /// `tern remote SUBCOMMAND …`: the network service and its tools (on iOS
@@ -501,7 +501,7 @@ pub fn main() -> ExitCode {
 
 /// Makes this process's secret store the one Tern's windows use (named by
 /// the app identity `main` set).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn use_window_secrets() {
 	stencil_secrets::use_window_store();
 }
@@ -515,7 +515,7 @@ fn use_window_secrets() {
 /// What to print when the setting is off.
 ///
 /// [`Settings::share_sessions`]: crate::settings::Settings::share_sessions
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub(super) fn ensure_sharing_on() -> Result<(), &'static str> {
 	crate::settings::Settings::load().share_sessions.ok_or(
 		"sharing your sessions is off in your Tern settings (Settings › Hosts › Share sessions); \

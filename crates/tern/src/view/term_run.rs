@@ -216,15 +216,16 @@ pub fn confirm(app: &mut Tern, c: Confirm) {
 	}
 	// The safe answer has the keys.
 	ui.focus(s.cancel);
-	app.term_run.sheet = Some(Sheet { root: s.root, prev, then: Some(on_confirm) });
+	app.phone_ui.term_run.sheet = Some(Sheet { root: s.root, prev, then: Some(on_confirm) });
 }
 
 /// Whether the confirm sheet or the signal menu shows: each keeps the keys
 /// until it goes, which the panes must not take back
 /// ([`super::stage::focus_grid`]).
 pub fn holds_keys(app: &Tern) -> bool {
-	app.term_run.sheet.is_some()
+	app.phone_ui.term_run.sheet.is_some()
 		|| app
+			.phone_ui
 			.term_run
 			.stop
 			.as_ref()
@@ -233,7 +234,7 @@ pub fn holds_keys(app: &Tern) -> bool {
 
 /// Keys in the sheet: Esc cancels, Tab stays inside.
 fn key(app: &mut Tern, ev: &mut Event) {
-	let Some(sheet) = &app.term_run.sheet else {
+	let Some(sheet) = &app.phone_ui.term_run.sheet else {
 		return;
 	};
 	let root = sheet.root;
@@ -248,7 +249,7 @@ fn key(app: &mut Tern, ev: &mut Event) {
 
 /// The sheet's answer: `yes` runs its action.
 fn answer(app: &mut Tern, yes: bool) {
-	let Some(mut sheet) = app.term_run.sheet.take() else {
+	let Some(mut sheet) = app.phone_ui.term_run.sheet.take() else {
 		return;
 	};
 	let root = sheet.root;
@@ -270,7 +271,7 @@ fn answer(app: &mut Tern, yes: bool) {
 
 /// Removes the sheet at once, unanswered.
 fn drop_sheet(app: &mut Tern) {
-	if let Some(sheet) = app.term_run.sheet.take()
+	if let Some(sheet) = app.phone_ui.term_run.sheet.take()
 		&& app.ui.contains(sheet.root)
 	{
 		app.ui.remove(sheet.root);
@@ -377,9 +378,9 @@ pub fn follow_crash(app: &mut Tern) -> bool {
 		.session
 		.focus_id()
 		.filter(|&id| app.stage.crash_page(id).is_some());
-	let before = app.term_run.crash.as_ref().map(|c| c.root);
+	let before = app.phone_ui.term_run.crash.as_ref().map(|c| c.root);
 	sync_crash(app, crashed);
-	app.term_run.crash.as_ref().map(|c| c.root) != before
+	app.phone_ui.term_run.crash.as_ref().map(|c| c.root) != before
 }
 
 /// Syncs the phone's parts with the focused pane: the Stop pill while its
@@ -418,6 +419,7 @@ fn running(app: &Tern, id: u64) -> bool {
 /// Shows the Stop pill in pane `running` (none: it fades out).
 fn sync_stop(app: &mut Tern, running: Option<u64>) {
 	let moved = app
+		.phone_ui
 		.term_run
 		.stop
 		.as_ref()
@@ -429,11 +431,11 @@ fn sync_stop(app: &mut Tern, running: Option<u64>) {
 		hide_stop(app);
 		return;
 	};
-	if app.term_run.stop.is_none() && !mount_stop(app, id) {
+	if app.phone_ui.term_run.stop.is_none() && !mount_stop(app, id) {
 		return;
 	}
 	let now = app.session.pane(id).map(|p| p.commands.generation);
-	let Some(stop) = &mut app.term_run.stop else {
+	let Some(stop) = &mut app.phone_ui.term_run.stop else {
 		return;
 	};
 	// A Kill dismissed it for that command; the next one brings it back.
@@ -467,7 +469,7 @@ fn mount_stop(app: &mut Tern, id: u64) -> bool {
 			</button>
 		</div>
 	);
-	app.term_run.stop = Some(Stop {
+	app.phone_ui.term_run.stop = Some(Stop {
 		pane:  id,
 		root:  s.root,
 		pill:  s.pill,
@@ -482,7 +484,7 @@ fn mount_stop(app: &mut Tern, id: u64) -> bool {
 /// Fades the pill out with the prompt's return; its pane drops
 /// `ta-running`.
 fn hide_stop(app: &mut Tern) {
-	let Some(stop) = &app.term_run.stop else {
+	let Some(stop) = &app.phone_ui.term_run.stop else {
 		return;
 	};
 	let (root, id) = (stop.root, stop.pane);
@@ -497,6 +499,7 @@ fn hide_stop(app: &mut Tern) {
 	// Gone for good once faded, unless it came back meanwhile.
 	app.ui.after(FADE_MS, move |app: &mut Tern| {
 		let faded = app
+			.phone_ui
 			.term_run
 			.stop
 			.as_ref()
@@ -510,7 +513,7 @@ fn hide_stop(app: &mut Tern) {
 /// Removes the pill (and its menu) at once.
 fn unmount_stop(app: &mut Tern) {
 	close_menu(app);
-	let Some(stop) = app.term_run.stop.take() else {
+	let Some(stop) = app.phone_ui.term_run.stop.take() else {
 		return;
 	};
 	if let Some(timer) = stop.timer {
@@ -531,7 +534,7 @@ fn press(app: &mut Tern, ev: &mut Event) {
 		return;
 	}
 	ev.prevent();
-	let Some(stop) = &mut app.term_run.stop else {
+	let Some(stop) = &mut app.phone_ui.term_run.stop else {
 		return;
 	};
 	stop.held = false;
@@ -539,21 +542,27 @@ fn press(app: &mut Tern, ev: &mut Event) {
 		app.ui.cancel_timer(timer);
 	}
 	let timer = app.ui.after(HOLD_MS, |app: &mut Tern| {
-		let Some(stop) = &mut app.term_run.stop else {
+		let Some(stop) = &mut app.phone_ui.term_run.stop else {
 			return;
 		};
 		stop.timer = None;
 		stop.held = true;
 		open_menu(app);
 	});
-	if let Some(stop) = &mut app.term_run.stop {
+	if let Some(stop) = &mut app.phone_ui.term_run.stop {
 		stop.timer = Some(timer);
 	}
 }
 
 /// The finger left Stop before the hold: no menu.
 fn lift(app: &mut Tern, _: &mut Event) {
-	if let Some(timer) = app.term_run.stop.as_mut().and_then(|s| s.timer.take()) {
+	if let Some(timer) = app
+		.phone_ui
+		.term_run
+		.stop
+		.as_mut()
+		.and_then(|s| s.timer.take())
+	{
 		app.ui.cancel_timer(timer);
 	}
 }
@@ -561,7 +570,7 @@ fn lift(app: &mut Tern, _: &mut Event) {
 /// A tap on Stop sends ^C (a light impact); the lift of a hold sends
 /// nothing.
 fn tap(app: &mut Tern, _: &mut Event) {
-	let Some(stop) = &mut app.term_run.stop else {
+	let Some(stop) = &mut app.phone_ui.term_run.stop else {
 		return;
 	};
 	if std::mem::take(&mut stop.held) {
@@ -612,7 +621,7 @@ fn send(app: &mut Tern, id: u64, signal: Signal) {
 /// Suspend, Quit and, where this machine can signal the foreground process,
 /// Kill naming it.
 fn open_menu(app: &mut Tern) {
-	let Some(stop) = &app.term_run.stop else {
+	let Some(stop) = &app.phone_ui.term_run.stop else {
 		return;
 	};
 	if stop.menu.is_some() {
@@ -676,7 +685,7 @@ fn open_menu(app: &mut Tern) {
 		ui.focus(first);
 	}
 	ui.add_class(root, "menu");
-	if let Some(stop) = &mut app.term_run.stop {
+	if let Some(stop) = &mut app.phone_ui.term_run.stop {
 		stop.menu = Some((menu, scrim));
 	}
 	touch::haptic(app, Haptic::Medium);
@@ -687,7 +696,7 @@ fn menu_key(app: &mut Tern, ev: &mut Event) {
 	if ev.key == Some(Key::Escape) {
 		ev.prevent();
 		ev.stop();
-		let pill = app.term_run.stop.as_ref().map(|s| s.pill);
+		let pill = app.phone_ui.term_run.stop.as_ref().map(|s| s.pill);
 		close_menu(app);
 		if let Some(pill) = pill {
 			app.ui.focus(pill);
@@ -697,7 +706,7 @@ fn menu_key(app: &mut Tern, ev: &mut Event) {
 
 /// Folds the signal menu away.
 fn close_menu(app: &mut Tern) {
-	let Some(stop) = &mut app.term_run.stop else {
+	let Some(stop) = &mut app.phone_ui.term_run.stop else {
 		return;
 	};
 	let Some((menu, scrim)) = stop.menu.take() else {
@@ -742,7 +751,7 @@ fn kill(app: &mut Tern, id: u64, group: u32) {
 		return;
 	}
 	let now = app.session.pane(id).map(|p| p.commands.generation);
-	if let Some(stop) = app.term_run.stop.as_mut().filter(|s| s.pane == id) {
+	if let Some(stop) = app.phone_ui.term_run.stop.as_mut().filter(|s| s.pane == id) {
 		stop.gone = now;
 	}
 	app.render();
@@ -829,7 +838,7 @@ pub fn close_undoable(app: &mut Tern, id: u64) {
 		return;
 	}
 	tracing::debug!(id, "phone closes a block undoably");
-	app.term_run.closing.push(id);
+	app.phone_ui.term_run.closing.push(id);
 	touch::haptic(app, Haptic::Light);
 	app.render();
 	super::phone_sheet::undo_toast(app, &format!("Closed {name}"), move |app: &mut Tern| {
@@ -854,7 +863,7 @@ fn reopen(app: &mut Tern, id: u64) {
 
 /// Takes block `id` off the closing list; false when it wasn't on it.
 fn take_closing(app: &mut Tern, id: u64) -> bool {
-	let closing = &mut app.term_run.closing;
+	let closing = &mut app.phone_ui.term_run.closing;
 	let before = closing.len();
 	closing.retain(|&c| c != id);
 	closing.len() != before
@@ -928,14 +937,17 @@ fn sync_crash(app: &mut Tern, crashed: Option<u64>) {
 	// The pane may rebuild its content as it crashes, taking the bar along:
 	// a bar no longer in the document mounts again.
 	let mounted = app
+		.phone_ui
 		.term_run
 		.crash
 		.as_ref()
 		.is_some_and(|c| app.ui.contains(c.root));
-	if app.term_run.crash.as_ref().map(|c| c.pane) == crashed && (mounted || crashed.is_none()) {
+	if app.phone_ui.term_run.crash.as_ref().map(|c| c.pane) == crashed
+		&& (mounted || crashed.is_none())
+	{
 		return;
 	}
-	if let Some(bar) = app.term_run.crash.take()
+	if let Some(bar) = app.phone_ui.term_run.crash.take()
 		&& app.ui.contains(bar.root)
 	{
 		app.ui.remove(bar.root);
@@ -963,7 +975,7 @@ fn sync_crash(app: &mut Tern, crashed: Option<u64>) {
 			</button>
 		</div>
 	);
-	app.term_run.crash = Some(CrashBar { pane: id, root: s.root, report: s.report });
+	app.phone_ui.term_run.crash = Some(CrashBar { pane: id, root: s.root, report: s.report });
 }
 
 /// Report: copies what crashed and why (a success haptic; the button says
@@ -984,7 +996,7 @@ fn report(app: &mut Tern, id: u64) {
 	);
 	app.ui.copy(text);
 	touch::haptic(app, Haptic::Success);
-	let Some(button) = app.term_run.crash.as_ref().map(|c| c.report) else {
+	let Some(button) = app.phone_ui.term_run.crash.as_ref().map(|c| c.report) else {
 		return;
 	};
 	set_said(app, button, "Copied");

@@ -71,7 +71,7 @@ use super::{
 	menus,
 };
 use crate::{
-	daemon::client::ScreenSession,
+	daemon::client::{Client, ScreenSession},
 	session::{
 		Pane, ScreenBlock,
 		hosts::{self, HostId, HostState},
@@ -94,7 +94,7 @@ const ACCESSIBILITY: &str =
 
 /// A session hosted in this process: the engine and the mirror its frames
 /// decode into.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 struct Local {
 	/// The host's side.
 	server: stencil_screen::Server,
@@ -107,7 +107,7 @@ enum Link {
 	/// The pane's host's daemon.
 	Daemon(ScreenSession),
 	/// This process (headless runs, which attach no daemon).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	Local(Box<Local>),
 }
 
@@ -116,7 +116,7 @@ impl Link {
 	fn send(&self, request: Request) {
 		match self {
 			Self::Daemon(session) => session.send(request),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Self::Local(local) => local.server.send(request),
 		}
 	}
@@ -125,7 +125,7 @@ impl Link {
 	fn try_recv(&self) -> Option<Event> {
 		match self {
 			Self::Daemon(session) => session.try_recv(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Self::Local(local) => loop {
 				let event = local.server.try_recv()?;
 				if let Some(event) = local.mirror.apply(event) {
@@ -139,7 +139,7 @@ impl Link {
 	fn mirror(&self) -> &Mirror {
 		match self {
 			Self::Daemon(session) => session.mirror(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Self::Local(local) => &local.mirror,
 		}
 	}
@@ -517,6 +517,18 @@ pub fn sync(app: &mut Tern) {
 	}
 }
 
+/// Moves every screen session on `host` to its new connection `client`
+/// ([`crate::view::reconnect`]).
+pub(crate) fn reattach(app: &mut Tern, host: hosts::HostId, client: &Client) {
+	for view in app.stage.screen_views() {
+		if hosts::host_of(view.id) == host
+			&& let Some(Link::Daemon(link)) = &mut view.link
+		{
+			link.reattach(client);
+		}
+	}
+}
+
 /// Starts, keeps, moves or drops block `id`'s session as it shows or hides
 /// and its host's link comes and goes; sends what changed in its block.
 fn connect(app: &mut Tern, id: u64, shown: bool, block: &ScreenBlock, reach: &Reach) {
@@ -537,12 +549,12 @@ fn connect(app: &mut Tern, id: u64, shown: bool, block: &ScreenBlock, reach: &Re
 		return;
 	}
 	match (&mut view.link, session.screen_client(host)) {
-		(Some(Link::Daemon(link)), Some(client)) => link.reattach(client),
+		(Some(Link::Daemon(_)), Some(_)) => {},
 		(None, Some(client)) if *reach == Reach::Ready => {
 			tracing::debug!(id, host, "screen session opening");
 			view.link = Some(Link::Daemon(client.screen_session()));
 		},
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		(None, None) if here => {
 			let wake = session.waker_for(super::woken::Source::Screen);
 			tracing::debug!(id, "screen session opening in this process");
@@ -559,7 +571,7 @@ fn connect(app: &mut Tern, id: u64, shown: bool, block: &ScreenBlock, reach: &Re
 		},
 		_ => {},
 	}
-	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+	#[cfg(not(desktop))]
 	let _ = here;
 	let Some(applied) = view
 		.applied

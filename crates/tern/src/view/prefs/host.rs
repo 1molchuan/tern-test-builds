@@ -499,7 +499,7 @@ fn page(app: &mut Tern, item: &Item) {
 			hostview::open_pick(app, Pick::Switch);
 		})
 		.mount(ui, rows);
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	if hostview::update::offered(app, id).is_some() {
 		let ui = &mut app.ui;
 		Row::new("Update Tern")

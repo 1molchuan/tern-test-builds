@@ -242,7 +242,7 @@ enum Action {
 	/// Open a block of plugin type `n` of [`Palette::plugin_blocks`].
 	PluginBlock(usize),
 	/// Open an agent block running command `n` of [`Palette::agent_blocks`].
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	AgentBlock(usize),
 }
 
@@ -318,7 +318,7 @@ pub struct Palette {
 	plugin_blocks:     std::cell::RefCell<Vec<String>>,
 	/// The commands the listed "New … block" agent rows run (set while the
 	/// rows are listed).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	agent_blocks:      std::cell::RefCell<Vec<String>>,
 }
 
@@ -1028,7 +1028,7 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 		});
 	}
 	out.extend(block_items(app));
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	out.extend(agent_items(app));
 	for command in Command::ALL.into_iter().filter(|c| c.available(app)) {
 		let sub = match command {
@@ -1107,21 +1107,21 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 				s.settings.material.label(),
 				s.settings.density.label()
 			),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Command::CheckForUpdates => crate::this_build(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Command::InstallOmp | Command::CheckOmpUpdates | Command::StopManagingOmp => {
 				super::managed::summary(app, &crate::managed::OMP)
 			},
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Command::InstallOvnfs | Command::CheckOvnfsUpdates | Command::StopManagingOvnfs => {
 				super::managed::summary(app, &crate::managed::OVNFS)
 			},
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Command::InstallAbkit | Command::CheckAbkitUpdates | Command::StopManagingAbkit => {
 				super::managed::summary(app, &crate::managed::ABKIT)
 			},
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Command::RestartToUpdate => {
 				super::update::pending(app).map_or_default(crate::update::Release::label)
 			},
@@ -1189,7 +1189,7 @@ fn block_items(app: &Tern) -> Vec<Item> {
 /// installed, then each available ACP agent. The one agent blocks run
 /// (New agent block) shows its chord. Their commands are remembered for
 /// the choice.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn agent_items(app: &Tern) -> Vec<Item> {
 	let agents = &app.session.agents;
 	let omp = agents
@@ -1704,7 +1704,7 @@ fn choose_action(app: &mut Tern, action: Action, how: Option<Where>) {
 				crate::plugins::run_action(app, &action);
 			}
 		},
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		Action::AgentBlock(n) => {
 			let command = app.palette.agent_blocks.borrow().get(n).cloned();
 			if let Some(command) = command {

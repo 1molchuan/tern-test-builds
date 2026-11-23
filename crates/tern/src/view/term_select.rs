@@ -77,7 +77,7 @@ pub fn select_output(app: &mut Tern, id: u64) -> bool {
 
 /// The menu for automation: its pane, page and the selected text.
 pub fn state(app: &Tern) -> Value {
-	app.term_select.menu.map_or(Value::Null, |m| {
+	app.phone_ui.term_select.menu.map_or(Value::Null, |m| {
 		json!({
 			"pane": m.pane,
 			"page": m.page,
@@ -88,7 +88,7 @@ pub fn state(app: &Tern) -> Value {
 
 /// Removes the menu.
 fn close(app: &mut Tern) {
-	if let Some(menu) = app.term_select.menu.take()
+	if let Some(menu) = app.phone_ui.term_select.menu.take()
 		&& app.ui.contains(menu.root)
 	{
 		app.ui.remove(menu.root);
@@ -169,7 +169,11 @@ fn show(app: &mut Tern, id: u64) {
 			let Some(text) = super::read::selection(app, id) else {
 				return;
 			};
-			let at = app.term_select.menu.map_or_default(|m| app.ui.rect(m.root));
+			let at = app
+				.phone_ui
+				.term_select
+				.menu
+				.map_or_default(|m| app.ui.rect(m.root));
 			close(app);
 			let anchor = at;
 			app.system
@@ -177,7 +181,11 @@ fn show(app: &mut Tern, id: u64) {
 		});
 	}
 	item(app, two, "More Actions", "ts-more", move |app| {
-		let at = app.term_select.menu.map_or_default(|m| app.ui.rect(m.root));
+		let at = app
+			.phone_ui
+			.term_select
+			.menu
+			.map_or_default(|m| app.ui.rect(m.root));
 		close(app);
 		let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0);
 		let selection_url = app
@@ -189,7 +197,8 @@ fn show(app: &mut Tern, id: u64) {
 		super::menus::pane_menu(app, pane, menu);
 	});
 	app.ui.set_attr(two, "hidden", true);
-	app.term_select.menu = Some(Menu { pane: id, root: r.root, pages: [one, two], page: 1 });
+	app.phone_ui.term_select.menu =
+		Some(Menu { pane: id, root: r.root, pages: [one, two], page: 1 });
 }
 
 /// Whether the system can share text here (`System::share` does nothing
@@ -229,7 +238,7 @@ fn arrow(app: &mut Tern, page: NodeId, label: &str, dir: &str, run: impl Fn(&mut
 
 /// Turns the menu to page `to` (1 or 2), sliding it in from its side.
 fn page(app: &mut Tern, to: u8) {
-	let Some(menu) = app.term_select.menu.as_mut() else {
+	let Some(menu) = app.phone_ui.term_select.menu.as_mut() else {
 		return;
 	};
 	menu.page = to;

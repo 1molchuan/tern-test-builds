@@ -319,7 +319,7 @@ pub enum World {
 	#[op(flatten)]
 	Phone(super::phone::Script),
 	/// The Connect from mobile sheet ([`super::pair::Script`]).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	#[op(flatten)]
 	Pair(super::pair::Script),
 	/// A surface protocol recording replayed into the focused pane
@@ -393,11 +393,11 @@ pub enum World {
 	#[op(flatten)]
 	Update(super::update::Script),
 	/// Send to cloud's pill ([`super::cloud::Script`]).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	#[op(flatten)]
 	Cloud(super::cloud::Script),
 	/// Carly, the assistant ([`super::carly::world::Script`]).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	#[op(flatten)]
 	Carly(super::carly::world::Script),
 	/// Plugins.
@@ -895,7 +895,7 @@ impl scenario::World for World {
 			},
 			Self::Nav(command) => return command.run(app),
 			Self::Phone(script) => return script.run(app),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Self::Pair(script) => return script.run(app),
 			Self::Sess(command) => return command.run(app),
 			Self::Remote(command) => return command.run(app),
@@ -965,9 +965,9 @@ impl scenario::World for World {
 			Self::Permissions(script) => return Ok(script.run(app)),
 			#[cfg(hosts)]
 			Self::Update(script) => return script.run(app),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Self::Cloud(script) => return script.run(app),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Self::Carly(script) => return script.run(app),
 			Self::Plugins(Plugins::Fixtures) => {
 				if app.session.attached() {
@@ -1240,14 +1240,14 @@ fn surface_expected(app: &Tern) -> bool {
 /// Whether the plugins `plugins fixtures` loaded have nothing under way:
 /// loaded and started, what they sent in their panes, in virtual time the
 /// script's rather than on whichever frame real time let them.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn plugins_loaded(app: &Tern) -> bool {
 	app.session.plugins_quiet()
 }
 
 /// Whether the plugins `plugins fixtures` loaded have nothing under way:
 /// here they run nowhere.
-#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+#[cfg(not(desktop))]
 const fn plugins_loaded(_: &Tern) -> bool {
 	true
 }
@@ -1259,7 +1259,7 @@ fn surface_awaiting(app: &Tern) -> Awaiting {
 	if surface_expected(app) {
 		return Awaiting::work(plugins_loaded(app));
 	}
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	if app.session.plugins_wait_for_clock() {
 		return Awaiting::Clock;
 	}
@@ -2262,7 +2262,7 @@ impl Tern {
 		state["phone"] = super::phone::state(self);
 		state["phone_sheet"] = super::phone_sheet::state(self);
 		state["softkeys"] = super::softkeys::state(self);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		{
 			state["connect_mobile"] = super::pair::state(self);
 		}

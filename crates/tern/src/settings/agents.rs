@@ -401,7 +401,7 @@ fn expand(text: &str, var: &dyn Fn(&str) -> Option<String>) -> String {
 	out
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 impl From<&CustomAgent> for stencil_acp::catalog::Custom {
 	fn from(agent: &CustomAgent) -> Self {
 		Self {
@@ -465,7 +465,7 @@ impl AgentSettings {
 
 	/// Whether custom agent `i` may go by `id`: a valid id no built-in agent
 	/// and no other custom agent has, as [`Self::clamp`] keeps it.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	pub fn custom_id_free(&self, i: usize, id: &str) -> bool {
 		valid_id(id)
 			&& !BUILT_IN.contains(&id)

@@ -111,14 +111,14 @@ pub fn mount(app: &mut Tern) {
 		if before.is_some() {
 			ui.insert_before(parent, pill, before);
 		}
-		app.update.pills.push(pill);
+		app.desktop.update.pills.push(pill);
 	}
 }
 
 /// Starts the updater in a desktop window (the account worker runs:
 /// [`super::account::attach`]); elsewhere nothing.
 pub fn start(app: &mut Tern, wake: stencil_thread::Wake) {
-	if app.update.updater.is_some() {
+	if app.desktop.update.updater.is_some() {
 		return;
 	}
 	let Some(access) = super::account::access(app) else {
@@ -127,8 +127,8 @@ pub fn start(app: &mut Tern, wake: stencil_thread::Wake) {
 	let auto = app.session.settings.auto_update;
 	match Updater::start(access, auto, wake) {
 		Ok(updater) => {
-			app.update.updater = Some(updater);
-			app.update.auto = auto;
+			app.desktop.update.updater = Some(updater);
+			app.desktop.update.auto = auto;
 			sync(app);
 		},
 		Err(e) => tracing::warn!(error = %e, "cannot start updater"),
@@ -137,7 +137,7 @@ pub fn start(app: &mut Tern, wake: stencil_thread::Wake) {
 
 /// Applies what the updater reported since the last poll.
 pub fn poll(app: &mut Tern) {
-	if let Some(status) = app.update.updater.as_ref().and_then(Updater::poll) {
+	if let Some(status) = app.desktop.update.updater.as_ref().and_then(Updater::poll) {
 		apply(app, status);
 	}
 }
@@ -148,21 +148,23 @@ fn apply(app: &mut Tern, status: Status) {
 	let settled =
 		!matches!(status, Status::Checking | Status::Downloading { .. } | Status::Preparing { .. });
 	if settled {
-		app.update.ready = status.pending().cloned();
+		app.desktop.update.ready = status.pending().cloned();
 	}
-	app.update.status = Some(status);
+	app.desktop.update.status = Some(status);
 	let fresh = app
+		.desktop
 		.update
 		.status
 		.as_ref()
 		.and_then(Status::pending)
 		.filter(|release| {
-			app.update.asked || app.update.announced.as_deref() != Some(release.id.as_str())
+			app.desktop.update.asked
+				|| app.desktop.update.announced.as_deref() != Some(release.id.as_str())
 		});
 	if let Some(release) = fresh.cloned() {
-		app.update.asked = false;
+		app.desktop.update.asked = false;
 		announce(app, &release);
-	} else if settled && std::mem::take(&mut app.update.asked) {
+	} else if settled && std::mem::take(&mut app.desktop.update.asked) {
 		answer(app);
 	}
 	sync(app);
@@ -170,7 +172,7 @@ fn apply(app: &mut Tern, status: Status) {
 
 /// The "Update ready" toast, with Restart.
 fn announce(app: &mut Tern, release: &Release) {
-	app.update.announced = Some(release.id.clone());
+	app.desktop.update.announced = Some(release.id.clone());
 	stencil_kit::toast_action(
 		&mut app.ui,
 		ToastLevel::Info,
@@ -188,7 +190,7 @@ fn announce(app: &mut Tern, release: &Release) {
 
 /// Answers Check for Updates with where the update stands.
 fn answer(app: &mut Tern) {
-	let (level, text, sub) = match app.update.status.clone() {
+	let (level, text, sub) = match app.desktop.update.status.clone() {
 		None => (
 			ToastLevel::Info,
 			"Tern can't check for updates",
@@ -216,19 +218,19 @@ fn answer(app: &mut Tern) {
 pub fn check(app: &mut Tern) {
 	tracing::info!("update check requested");
 	let busy = matches!(
-		app.update.status,
+		app.desktop.update.status,
 		Some(Status::Checking | Status::Downloading { .. } | Status::Preparing { .. })
 	);
 	let settled = matches!(
-		app.update.status,
+		app.desktop.update.status,
 		Some(Status::Unsupported(_) | Status::Ready(_) | Status::Installed(_))
 	);
-	if !settled && let Some(updater) = &app.update.updater {
+	if !settled && let Some(updater) = &app.desktop.update.updater {
 		updater.check();
-		app.update.asked = true;
-	} else if busy && app.update.updater.is_none() {
+		app.desktop.update.asked = true;
+	} else if busy && app.desktop.update.updater.is_none() {
 		// A scenario's status: the next one it puts in place answers.
-		app.update.asked = true;
+		app.desktop.update.asked = true;
 	} else {
 		answer(app);
 	}
@@ -237,7 +239,7 @@ pub fn check(app: &mut Tern) {
 /// Restart to Update: installs the ready build, starts it and quits.
 pub fn restart(app: &mut Tern) {
 	let _span = tracing::debug_span!("update_restart").entered();
-	if app.update.updater.is_none() {
+	if app.desktop.update.updater.is_none() {
 		// A scenario's status: nothing on disk to install.
 		stencil_kit::toast_level(
 			&mut app.ui,
@@ -257,7 +259,7 @@ pub fn restart(app: &mut Tern) {
 		);
 		return;
 	}
-	app.update.relaunch = Some(Relaunch::Update);
+	app.desktop.update.relaunch = Some(Relaunch::Update);
 	app.quit = true;
 	app.render();
 }
@@ -266,7 +268,7 @@ pub fn restart(app: &mut Tern) {
 /// running in the session daemon) and starts Tern again, which reattaches
 /// to them.
 pub fn relaunch(app: &mut Tern) {
-	app.update.relaunch = Some(Relaunch::Restart);
+	app.desktop.update.relaunch = Some(Relaunch::Restart);
 	app.quit = true;
 	app.render();
 }
@@ -282,7 +284,7 @@ pub fn quitting(app: &Tern) {
 	if let Err(message) = update::install_on_quit(app.session.settings.auto_update) {
 		tracing::error!(error = %message, "cannot install update");
 	}
-	let Some(why) = app.update.relaunch else {
+	let Some(why) = app.desktop.update.relaunch else {
 		return;
 	};
 	// The windows the new Tern shows: every window of this process still
@@ -299,17 +301,17 @@ pub fn quitting(app: &Tern) {
 /// Whether the window's quit starts Tern again (Restart Tern, Restart to
 /// Update, `tern restart`).
 pub const fn relaunches(app: &Tern) -> bool {
-	app.update.relaunch.is_some()
+	app.desktop.update.relaunch.is_some()
 }
 
 /// Whether the window updates: a running updater, or a scenario's status.
 pub const fn applies(app: &Tern) -> bool {
-	app.update.updater.is_some() || app.update.status.is_some()
+	app.desktop.update.updater.is_some() || app.desktop.update.status.is_some()
 }
 
 /// Whether another window installed a newer build than this one runs.
 pub const fn behind(app: &Tern) -> bool {
-	matches!(app.update.status, Some(Status::Installed(_)))
+	matches!(app.desktop.update.status, Some(Status::Installed(_)))
 }
 
 /// The release a restart would install, if one is ready.
@@ -320,9 +322,9 @@ pub const fn behind(app: &Tern) -> bool {
 /// and come back with every check (hourly, every two minutes while a newer
 /// build waits for its patch), shifting the tab bar each time.
 pub fn pending(app: &Tern) -> Option<&Release> {
-	match &app.update.status {
+	match &app.desktop.update.status {
 		Some(Status::Checking | Status::Downloading { .. } | Status::Preparing { .. }) => {
-			app.update.ready.as_ref()
+			app.desktop.update.ready.as_ref()
 		},
 		status => status.as_ref().and_then(Status::pending),
 	}
@@ -334,29 +336,29 @@ pub fn pending(app: &Tern) -> Option<&Release> {
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("update_sync").entered();
 	let auto = app.session.settings.auto_update;
-	if app.update.auto != auto
-		&& let Some(updater) = &app.update.updater
+	if app.desktop.update.auto != auto
+		&& let Some(updater) = &app.desktop.update.updater
 	{
 		updater.set_auto(auto);
-		app.update.auto = auto;
+		app.desktop.update.auto = auto;
 	}
 	let html = app.ui.root();
 	let show = pending(app).is_some() && !super::account::is_shown(app);
 	if show != app.ui.has_class(html, "tn-update") {
 		app.ui.toggle_class(html, "tn-update", show);
-		let pills = app.update.pills.clone();
-		arrive(&mut app.ui, &pills, show, &mut app.update.arrival);
+		let pills = app.desktop.update.pills.clone();
+		arrive(&mut app.ui, &pills, show, &mut app.desktop.update.arrival);
 	}
 	let shown = (applies(app), pending(app).map(Release::label));
-	if app.update.shown != shown {
+	if app.desktop.update.shown != shown {
 		let title = shown
 			.1
 			.as_ref()
 			.map_or_default(|l| format!("Tern {l} is ready · Restart to update"));
-		for &pill in &app.update.pills {
+		for &pill in &app.desktop.update.pills {
 			app.ui.set_attr(pill, "title", title.clone());
 		}
-		app.update.shown = shown;
+		app.desktop.update.shown = shown;
 		app.bar.set_bar(super::window::menu_bar(app));
 	}
 	sync_rows(app);
@@ -391,8 +393,8 @@ pub fn arrive(ui: &mut Ui<Tern>, pills: &[NodeId], shows: bool, timer: &mut Opti
 /// Where the update stands, for the status line (and the Version widget's
 /// card): a tone class, an icon and the words.
 pub fn describe(app: &Tern) -> (&'static str, Icon, String) {
-	match &app.update.status {
-		None if app.update.updater.is_none() => {
+	match &app.desktop.update.status {
+		None if app.desktop.update.updater.is_none() => {
 			("", Icon::Info, String::from("Off in headless runs"))
 		},
 		None | Some(Status::Idle { checked: 0 }) => {
@@ -461,7 +463,7 @@ pub fn section(app: &mut Tern) {
 		|s| s.auto_update,
 		|s, v| s.auto_update = v,
 	);
-	app.update.rows = Some(Rows { line, button, shown: None });
+	app.desktop.update.rows = Some(Rows { line, button, shown: None });
 	sync_rows(app);
 }
 
@@ -478,17 +480,24 @@ fn press(app: &mut Tern) {
 
 /// Shows where the update stands in the open Updates section.
 fn sync_rows(app: &mut Tern) {
-	let Some((line, button)) = app.update.rows.as_ref().map(|r| (r.line, r.button)) else {
+	let Some((line, button)) = app.desktop.update.rows.as_ref().map(|r| (r.line, r.button)) else {
 		return;
 	};
 	if !app.ui.contains(line) || !app.ui.contains(button) {
-		app.update.rows = None;
+		app.desktop.update.rows = None;
 		return;
 	}
 	let (tone, icon, words) = describe(app);
 	let restart = pending(app).is_some();
 	let key = (words.clone(), restart);
-	if app.update.rows.as_ref().and_then(|r| r.shown.as_ref()) == Some(&key) {
+	if app
+		.desktop
+		.update
+		.rows
+		.as_ref()
+		.and_then(|r| r.shown.as_ref())
+		== Some(&key)
+	{
 		return;
 	}
 	let ui = &mut app.ui;
@@ -505,12 +514,12 @@ fn sync_rows(app: &mut Tern) {
 	ui.clear_children(button);
 	Component::<Tern>::mount(icon, ui, button);
 	ui.append_text(button, label);
-	app.update.rows = Some(Rows { line, button, shown: Some(key) });
+	app.desktop.update.rows = Some(Rows { line, button, shown: Some(key) });
 }
 
 /// The update for `state`.
 pub fn state(app: &Tern) -> Value {
-	let v = &app.update;
+	let v = &app.desktop.update;
 	let (name, release, received, total, message) = match &v.status {
 		None if v.updater.is_none() => ("off", None, None, None, None),
 		None => ("idle", None, None, None, None),

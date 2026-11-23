@@ -317,7 +317,7 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 			.lead(Icon::Terminal)
 			.on_click(move |app: &mut Tern| menus::external_terminal(app, &o)),
 	);
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	if menus::here(&origin) {
 		let o = origin.clone();
 		items.push(

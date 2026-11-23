@@ -75,13 +75,13 @@ pub struct SoftKeys {
 pub fn sync(app: &mut Tern) {
 	let panel = app.regions.panel;
 	let typing = touch_client(app)
-		&& app.softkeys.engaged
+		&& app.phone_ui.softkeys.engaged
 		&& app
 			.ui
 			.focused()
 			.is_some_and(|f| app.ui.closest(f, TYPING).is_some());
-	if typing != app.softkeys.typing {
-		app.softkeys.typing = typing;
+	if typing != app.phone_ui.softkeys.typing {
+		app.phone_ui.softkeys.typing = typing;
 		app.ui.toggle_class(panel, "ph-typing", typing);
 	}
 	let chatting = app
@@ -89,8 +89,8 @@ pub fn sync(app: &mut Tern) {
 		.focus_id()
 		.and_then(|id| app.stage.grid(id))
 		.is_some_and(|grid| chat(&app.ui, grid.root()));
-	if chatting != app.softkeys.chat {
-		app.softkeys.chat = chatting;
+	if chatting != app.phone_ui.softkeys.chat {
+		app.phone_ui.softkeys.chat = chatting;
 		app.ui.toggle_class(panel, "ph-chat", chatting);
 	}
 	super::extrakeys::sync(app, typing, chatting);
@@ -117,14 +117,14 @@ const fn touch_client(app: &Tern) -> bool {
 /// Whether panes may take keyboard focus by themselves: anywhere but a
 /// touch client, and there only while the user is typing.
 pub const fn may_focus(app: &Tern) -> bool {
-	!touch_client(app) || app.softkeys.engaged
+	!touch_client(app) || app.phone_ui.softkeys.engaged
 }
 
 /// Whether the user is typing (a touch client's keyboard is theirs, up): a
 /// surface that takes the keys for a while (a phone sheet) notes it as it
 /// opens, to put it back as it closes ([`resume`]).
 pub const fn engaged(app: &Tern) -> bool {
-	app.softkeys.engaged
+	app.phone_ui.softkeys.engaged
 }
 
 /// Puts typing back as [`engaged`] read it before a surface took the keys.
@@ -138,7 +138,7 @@ pub fn resume(app: &mut Tern, engaged: bool) {
 	if !touch_client(app) {
 		return;
 	}
-	app.softkeys.engaged = engaged;
+	app.phone_ui.softkeys.engaged = engaged;
 	if !engaged {
 		let_go(app);
 	}
@@ -226,15 +226,15 @@ fn press(app: &mut Tern, ev: &mut Event) {
 		return;
 	}
 	if ev.pointer.kind == PointerType::Mouse {
-		app.softkeys.engaged = true;
+		app.phone_ui.softkeys.engaged = true;
 		return;
 	}
 	let typing = types(app, ev.target);
-	let keys = &mut app.softkeys;
+	let keys = &mut app.phone_ui.softkeys;
 	keys.was = Some((keys.engaged, [ev.x, ev.y]));
 	keys.leaving = keys.engaged && !typing;
 	keys.engaged |= typing;
-	if app.softkeys.leaving && field_focused(app) {
+	if app.phone_ui.softkeys.leaving && field_focused(app) {
 		ev.keep_focus();
 	}
 }
@@ -243,7 +243,7 @@ fn press(app: &mut Tern, ev: &mut Event) {
 /// ([`scrolled`]), which a terminal's cells take as moves rather than a
 /// canceled press.
 fn moved(app: &mut Tern, ev: &mut Event) {
-	let Some((_, [x, y])) = app.softkeys.was else {
+	let Some((_, [x, y])) = app.phone_ui.softkeys.was else {
 		return;
 	};
 	let slop = app.ui.host_config().tuning.touch_slop;
@@ -258,10 +258,10 @@ fn moved(app: &mut Tern, ev: &mut Event) {
 /// the pane focused (a finger's press on the cells isn't prevented, and its
 /// default would move focus to the cells, which take none).
 fn pressed(app: &mut Tern, ev: &mut Event) {
-	if app.softkeys.was.is_none() {
+	if app.phone_ui.softkeys.was.is_none() {
 		return;
 	}
-	if !app.softkeys.engaged {
+	if !app.phone_ui.softkeys.engaged {
 		blur_field(app);
 	} else if app
 		.ui
@@ -276,10 +276,15 @@ fn pressed(app: &mut Tern, ev: &mut Event) {
 /// The press became a scroll or a pinch: a field it focused lets go, and so
 /// does one a press that doesn't type leaves.
 fn scrolled(app: &mut Tern) {
-	let leaving = std::mem::take(&mut app.softkeys.leaving);
-	let gave = app.softkeys.was.take().is_some_and(|(was, _)| !was);
+	let leaving = std::mem::take(&mut app.phone_ui.softkeys.leaving);
+	let gave = app
+		.phone_ui
+		.softkeys
+		.was
+		.take()
+		.is_some_and(|(was, _)| !was);
 	if leaving || gave {
-		app.softkeys.engaged = false;
+		app.phone_ui.softkeys.engaged = false;
 		blur_field(app);
 		sync(app);
 	}
@@ -289,9 +294,9 @@ fn scrolled(app: &mut Tern) {
 /// go of the field now, so the keyboard goes down once the tap landed on what
 /// the finger touched, and a field its click focuses keeps focus.
 fn released(app: &mut Tern, ev: &mut Event) {
-	app.softkeys.was = None;
-	if ev.button == PointerButton::Primary && std::mem::take(&mut app.softkeys.leaving) {
-		app.softkeys.engaged = false;
+	app.phone_ui.softkeys.was = None;
+	if ev.button == PointerButton::Primary && std::mem::take(&mut app.phone_ui.softkeys.leaving) {
+		app.phone_ui.softkeys.engaged = false;
 		blur_field(app);
 		sync(app);
 	}
@@ -334,7 +339,7 @@ fn completing(app: &Tern) -> bool {
 /// Where the keyboard stands (automation state).
 pub fn state(app: &Tern) -> Value {
 	json!({
-		"typing": app.softkeys.engaged,
+		"typing": app.phone_ui.softkeys.engaged,
 		"key_row": key_row(app),
 		"extra_keys": super::extrakeys::state(app),
 	})
@@ -451,10 +456,10 @@ mod tests {
 		tap(&mut app, r.field);
 		assert_eq!(app.ui.focused(), Some(r.field), "a tap on the field types");
 		tap(&mut app, r.choice);
-		assert!(!app.softkeys.engaged, "a choice takes no typing");
+		assert!(!app.phone_ui.softkeys.engaged, "a choice takes no typing");
 		assert_ne!(app.ui.focused(), Some(r.field), "the field let go once the choice was picked");
 		tap(&mut app, r.rest);
-		assert!(app.softkeys.engaged, "the question's own text is the editor's");
+		assert!(app.phone_ui.softkeys.engaged, "the question's own text is the editor's");
 	}
 
 	/// A terminal whose command showed an inline surface (`ls`'s listing)
@@ -523,10 +528,10 @@ mod tests {
 		)
 		.root;
 		app.render();
-		app.softkeys.engaged = true;
+		app.phone_ui.softkeys.engaged = true;
 		app.ui.focus(field);
 		super::sync(&mut app);
-		assert!(app.softkeys.typing, "the field types");
+		assert!(app.phone_ui.softkeys.typing, "the field types");
 		assert!(app.ui.has_class(app.regions.panel, "ph-typing"));
 	}
 }

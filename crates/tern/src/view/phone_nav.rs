@@ -123,8 +123,8 @@ pub fn mount(app: &mut Tern, win: NodeId, top: NodeId) {
 	let c = ui!(ui, win =>
 		<div id="tn-ph-pop" aria-hidden="true"><i:back/><span ref=label class="ph-pop-l"/></div>
 	);
-	app.phone.nav.chip = c.root;
-	app.phone.nav.label = c.label;
+	app.phone_ui.bar.nav.chip = c.root;
+	app.phone_ui.bar.nav.label = c.label;
 	for node in [app.regions.panel, top] {
 		app.ui.on(node, EventKind::AnimationEnd, arrived);
 		app.ui.on(node, EventKind::AnimationCancel, arrived);
@@ -165,9 +165,9 @@ fn go(app: &mut Tern, levels: usize) -> bool {
 /// The parent page arrives from the left (`phPopIn`), where the popped
 /// page left from.
 fn arrive(app: &mut Tern) {
-	app.phone.nav.seq = app.phone.nav.seq.wrapping_add(1);
+	app.phone_ui.bar.nav.seq = app.phone_ui.bar.nav.seq.wrapping_add(1);
 	let panel = app.regions.panel;
-	let chip = app.phone.nav.chip;
+	let chip = app.phone_ui.bar.nav.chip;
 	let ui = &mut app.ui;
 	ui.style(panel).clear(P::Transform);
 	ui.style(chip).clear(P::Opacity).clear(P::Transform);
@@ -225,12 +225,12 @@ pub fn edge_down(app: &mut Tern, ev: &mut Event) -> bool {
 	ev.prevent();
 	app.ui.set_pointer_capture(ev.current);
 	menus::close(app);
-	app.phone.nav.seq = app.phone.nav.seq.wrapping_add(1);
+	app.phone_ui.bar.nav.seq = app.phone_ui.bar.nav.seq.wrapping_add(1);
 	let width = app.ui.viewport.w.max(1.0);
-	app.phone.nav.drag = Some(Drag::new(0.0, ev.x, width, ev.time));
-	app.phone.nav.past = false;
+	app.phone_ui.bar.nav.drag = Some(Drag::new(0.0, ev.x, width, ev.time));
+	app.phone_ui.bar.nav.past = false;
 	let panel = app.regions.panel;
-	let Nav { chip, label, .. } = app.phone.nav;
+	let Nav { chip, label, .. } = app.phone_ui.bar.nav;
 	let ui = &mut app.ui;
 	for class in ["ph-pop-in", "ph-settle"] {
 		ui.remove_class(panel, class);
@@ -244,16 +244,16 @@ pub fn edge_down(app: &mut Tern, ev: &mut Event) -> bool {
 /// The finger moving on the edge: the page follows it, the chip firms up
 /// past halfway with a light impact; false without an edge pop.
 pub fn edge_move(app: &mut Tern, ev: &Event) -> bool {
-	let Some(mut drag) = app.phone.nav.drag else {
+	let Some(mut drag) = app.phone_ui.bar.nav.drag else {
 		return false;
 	};
 	drag.follow(ev.x, ev.time);
-	app.phone.nav.drag = Some(drag);
+	app.phone_ui.bar.nav.drag = Some(drag);
 	let past = drag.at >= 0.5;
-	let crossed = past && !app.phone.nav.past;
-	app.phone.nav.past = past;
+	let crossed = past && !app.phone_ui.bar.nav.past;
+	app.phone_ui.bar.nav.past = past;
 	let panel = app.regions.panel;
-	let chip = app.phone.nav.chip;
+	let chip = app.phone_ui.bar.nav.chip;
 	let ui = &mut app.ui;
 	ui.style(panel)
 		.set(P::Transform, TransformFn::translate_x(drag.at * drag.width));
@@ -271,7 +271,7 @@ pub fn edge_move(app: &mut Tern, ev: &Event) -> bool {
 /// The finger let go: past halfway or flung right, the page leaves and its
 /// parent arrives; else it springs back. False without an edge pop.
 pub fn edge_up(app: &mut Tern) -> bool {
-	let Some(drag) = app.phone.nav.drag.take() else {
+	let Some(drag) = app.phone_ui.bar.nav.drag.take() else {
 		return false;
 	};
 	if drag.settles_open(FLING) {
@@ -285,7 +285,7 @@ pub fn edge_up(app: &mut Tern) -> bool {
 /// The system took the pointer: the page springs back. False without an
 /// edge pop.
 pub fn edge_cancel(app: &mut Tern) -> bool {
-	if app.phone.nav.drag.take().is_none() {
+	if app.phone_ui.bar.nav.drag.take().is_none() {
 		return false;
 	}
 	settle(app);
@@ -295,7 +295,7 @@ pub fn edge_cancel(app: &mut Tern) -> bool {
 /// Drops an edge pop in progress (the shell went, Back came another way):
 /// the page springs back.
 pub fn cancel(app: &mut Tern) {
-	if app.phone.nav.drag.take().is_some() {
+	if app.phone_ui.bar.nav.drag.take().is_some() {
 		settle(app);
 	}
 }
@@ -303,8 +303,8 @@ pub fn cancel(app: &mut Tern) {
 /// The popped page slides off the right edge (`width` px), then the
 /// focused pane goes up a level and the parent arrives.
 fn leave(app: &mut Tern, width: f32) {
-	app.phone.nav.seq = app.phone.nav.seq.wrapping_add(1);
-	let seq = app.phone.nav.seq;
+	app.phone_ui.bar.nav.seq = app.phone_ui.bar.nav.seq.wrapping_add(1);
+	let seq = app.phone_ui.bar.nav.seq;
 	let panel = app.regions.panel;
 	let ui = &mut app.ui;
 	ui.remove_class(panel, "ph-popping");
@@ -312,7 +312,7 @@ fn leave(app: &mut Tern, width: f32) {
 	ui.style(panel)
 		.set(P::Transform, TransformFn::translate_x(width));
 	app.ui.after(LEAVE_MS, move |app: &mut Tern| {
-		if app.phone.nav.seq == seq {
+		if app.phone_ui.bar.nav.seq == seq {
 			go(app, 1);
 		}
 	});
@@ -320,10 +320,10 @@ fn leave(app: &mut Tern, width: f32) {
 
 /// The page springs back over its parent's chip.
 fn settle(app: &mut Tern) {
-	app.phone.nav.seq = app.phone.nav.seq.wrapping_add(1);
-	let seq = app.phone.nav.seq;
+	app.phone_ui.bar.nav.seq = app.phone_ui.bar.nav.seq.wrapping_add(1);
+	let seq = app.phone_ui.bar.nav.seq;
 	let panel = app.regions.panel;
-	let chip = app.phone.nav.chip;
+	let chip = app.phone_ui.bar.nav.chip;
 	let ui = &mut app.ui;
 	ui.remove_class(panel, "ph-popping");
 	ui.add_class(panel, "ph-settle");
@@ -331,7 +331,7 @@ fn settle(app: &mut Tern) {
 	ui.style(chip).clear(P::Opacity).clear(P::Transform);
 	ui.remove_class(chip, "ready");
 	app.ui.after(SETTLE_MS, move |app: &mut Tern| {
-		if app.phone.nav.seq == seq {
+		if app.phone_ui.bar.nav.seq == seq {
 			let panel = app.regions.panel;
 			app.ui.remove_class(panel, "ph-settle");
 		}

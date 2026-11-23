@@ -20,7 +20,7 @@ use std::{
 
 use serde_json::{Value, json};
 use stencil_kit::{MenuItem, ToastLevel};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use stencil_notebook::kernel::Kernel;
 use stencil_notebook::{
 	CellKind, MimeBundle,
@@ -39,11 +39,11 @@ use super::{
 	io::{self, Ask},
 	model::Run,
 };
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use crate::notebook::host;
 use crate::{
 	daemon::{
-		client::{HostKernel, NotebookSession},
+		client::{Client, HostKernel, NotebookSession},
 		notebook::{NotebookReply, NotebookRequest, Running},
 	},
 	session::{
@@ -60,8 +60,7 @@ use crate::{
 /// Whether host `host`'s kernels run in this window's process: this
 /// machine's, in a build that runs processes (not a browser tab or iOS).
 pub const fn runs_here(host: HostId) -> bool {
-	on_this_machine(host)
-		&& cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))
+	on_this_machine(host) && cfg!(desktop)
 }
 
 /// Why block `id`'s cells can't run, as a bar shows it (title, detail):
@@ -146,13 +145,13 @@ pub struct Input {
 }
 
 /// A started kernel and the interpreter it runs.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 type Started = Result<(Kernel, PathBuf), String>;
 
 /// A kernel start in progress.
 enum Starting {
 	/// On a worker here.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	Here(flume::Receiver<Started>),
 	/// By the block's host's daemon (its `Started` answers).
 	Host,
@@ -181,7 +180,7 @@ pub struct Runner {
 	/// chip when a click on it asked (the chip toggles the picker).
 	picking:         Option<((f32, f32), Option<NodeId>)>,
 	/// This machine's interpreter listing on a worker.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	listing:         Option<flume::Receiver<Vec<Interpreter>>>,
 	/// The interpreter the kernel runs (or is starting).
 	pub python:      Option<PathBuf>,
@@ -350,11 +349,11 @@ impl Runner {
 		self.epoch = self.epoch.wrapping_add(1);
 		if let Some(kernel) = self.kernel.take() {
 			tracing::info!(pid = ?kernel.pid(), "notebook kernel shutting down");
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			stencil_thread::Builder::new("notebook-kernel-stop", stencil_thread::Qos::Background)
 				.spawn(move || kernel.shutdown())
 				.ok();
-			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+			#[cfg(not(desktop))]
 			kernel.shutdown();
 		}
 		if matches!(self.starting.take(), Some(Starting::Host)) {
@@ -439,7 +438,7 @@ pub fn start(app: &mut Tern, id: u64) {
 	}
 	let cwd = folder(app, id);
 	if runs_here(host_of(id)) {
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		start_here(app, id, chosen, cwd, figure_format);
 	} else {
 		start_on_host(app, id, chosen, &cwd, figure_format);
@@ -466,7 +465,6 @@ fn start_on_host(
 			.session
 			.get_or_insert_with(|| Arc::new(client.notebook_session(id))),
 	);
-	kernel.reattach(client);
 	view.kernel.dead = None;
 	view.kernel.python.clone_from(&chosen);
 	tracing::info!(id, python = ?chosen, cwd = %cwd.display(), "starting a notebook kernel on its host");
@@ -486,7 +484,7 @@ fn start_on_host(
 }
 
 /// Starts block `id`'s kernel on this machine, on a worker.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn start_here(
 	app: &mut Tern,
 	id: u64,
@@ -615,7 +613,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 	let mut landed = false;
 	let mut died = None;
 	let mut started_now = false;
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	listed(app, id);
 	{
 		let Tern { session, stage, .. } = &mut *app;
@@ -686,7 +684,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 			session.send(&request);
 			view.kernel.starting = Some(Starting::Host);
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		if let Some(Starting::Here(rx)) = &view.kernel.starting
 			&& let Ok(result) = rx.try_recv()
 		{
@@ -729,7 +727,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 
 /// Opens block `id`'s interpreter picker once this machine's listing on a
 /// worker lands.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn listed(app: &mut Tern, id: u64) {
 	let Some(view) = app.stage.notebook_mut(id) else {
 		return;
@@ -741,8 +739,20 @@ fn listed(app: &mut Tern, id: u64) {
 	interpreters_found(app, id, Ok(list));
 }
 
-/// Keeps block `id`'s kernel session with its host on the host's current
-/// connection (S6), opening it once the host runs notebooks. With kernels
+/// Moves every kernel session with `host` to its new connection `client`
+/// (S6, [`crate::view::reconnect`]).
+pub(super) fn reattach(app: &mut Tern, host: HostId, client: &Client) {
+	for view in app.stage.notebook_views() {
+		if host_of(view.id) == host
+			&& let Some(kernel) = &view.kernel.session
+		{
+			kernel.reattach(client);
+		}
+	}
+}
+
+/// Opens block `id`'s kernel session with its host once the host runs
+/// notebooks. With kernels
 /// not started on open, a new session first asks for the kernel this
 /// window left parked there (a reloaded tab).
 fn connect(app: &mut Tern, id: u64) {
@@ -758,8 +768,7 @@ fn connect(app: &mut Tern, id: u64) {
 	let Some(view) = stage.notebook_mut(id) else {
 		return;
 	};
-	if let Some(kernel) = &view.kernel.session {
-		kernel.reattach(client);
+	if view.kernel.session.is_some() {
 		return;
 	}
 	let kernel = Arc::new(client.notebook_session(id));
@@ -1178,7 +1187,7 @@ fn list_interpreters(app: &mut Tern, id: u64, at: (f32, f32), chip: Option<NodeI
 	};
 	view.kernel.picking = Some((at, chip));
 	if runs_here(host) {
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		list_here(app, id, dir);
 	} else if let Some((title, _)) = note(app, id).filter(|_| on_this_machine(host)) {
 		interpreters_found(app, id, Err(title));
@@ -1195,7 +1204,7 @@ fn list_interpreters(app: &mut Tern, id: u64, at: (f32, f32), chip: Option<NodeI
 
 /// Lists this machine's interpreters for `dir` on a worker for block
 /// `id`'s picker.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn list_here(app: &mut Tern, id: u64, dir: PathBuf) {
 	let wake = app.notebooks.wake();
 	let (tx, rx) = flume::bounded(1);

@@ -7,7 +7,7 @@
 use std::{fmt, path::PathBuf, rc::Rc, str::FromStr};
 
 use serde_json::{Value, json};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use stencil_git::fixture;
 use stencil_git::{
 	ai_stage::Outcome,
@@ -29,7 +29,7 @@ const SETTLED_MS: f64 = 450.0;
 
 /// The folder of the session's scratch directory
 /// ([`crate::session::scratch_dir`]) the git fixtures are built in.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 const FIXTURE_DIR: &str = "git-fixture";
 
 /// A `git` world command (see the module docs).
@@ -41,7 +41,7 @@ pub enum Git {
 	/// directory ([`FIXTURE_DIR`]). A git block on it already in the tab takes
 	/// focus instead. Settles once the repository was read (as every `git
 	/// open` does). Where git runs in process: the fixture is made here.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	#[op("git open fixture")]
 	#[op("git open")]
 	Open,
@@ -49,7 +49,7 @@ pub enum Git {
 	/// image, SVG and 3D model.
 	///
 	/// The repository is [`fixture::media`], beside `git open fixture`'s.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	#[op("git open media")]
 	OpenMedia,
 	/// Opens a git block on the repository containing a directory.
@@ -339,9 +339,9 @@ impl Git {
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		let _span = tracing::trace_span!("git_world_command").entered();
 		let dir = match self {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Self::Open => Some(fixture::repo(&crate::session::scratch_dir().join(FIXTURE_DIR))),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Self::OpenMedia => Some(fixture::media(&crate::session::scratch_dir().join(FIXTURE_DIR))),
 			Self::OpenDir(dir) => Some(Ok(dir.path().to_owned())),
 			_ => None,
@@ -355,7 +355,7 @@ impl Git {
 		}
 		let (id, origin) = need(app)?;
 		match self {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Self::Open | Self::OpenMedia => {},
 			Self::OpenDir(_) | Self::Wait => {},
 			Self::Select(target) => return select(app, id, &origin, target),

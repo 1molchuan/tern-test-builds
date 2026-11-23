@@ -322,7 +322,7 @@ pub(super) fn version(app: &Tern, build: bool) -> Meter {
 	} else {
 		crate::VERSION.to_owned()
 	};
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	if let Some(release) = crate::view::update::pending(app) {
 		return Meter {
 			icon: Some(Glyph::Icon(Icon::Download)),
@@ -332,7 +332,7 @@ pub(super) fn version(app: &Tern, build: bool) -> Meter {
 			..Meter::default()
 		};
 	}
-	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+	#[cfg(not(desktop))]
 	let _ = app;
 	Meter {
 		icon: Some(Glyph::Icon(Icon::Tern)),

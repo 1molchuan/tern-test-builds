@@ -291,7 +291,7 @@ fn ask_daemon(app: &mut Tern, link: Link) {
 			}
 		});
 	match spawned {
-		Ok(_) => app.session_links.asks.push(rx),
+		Ok(_) => app.desktop.session_links.asks.push(rx),
 		Err(error) => {
 			tracing::warn!(%error, "cannot start the session link lookup");
 			stencil_kit::toast_level(
@@ -347,14 +347,17 @@ fn running(panes: &[PaneInfo], link: &Link) -> Option<u64> {
 /// more resumes here.
 pub fn poll(app: &mut Tern) {
 	let mut answers = Vec::new();
-	app.session_links.asks.retain(|rx| match rx.try_recv() {
-		Ok(answer) => {
-			answers.push(answer);
-			false
-		},
-		Err(TryRecvError::Empty) => true,
-		Err(TryRecvError::Disconnected) => false,
-	});
+	app.desktop
+		.session_links
+		.asks
+		.retain(|rx| match rx.try_recv() {
+			Ok(answer) => {
+				answers.push(answer);
+				false
+			},
+			Err(TryRecvError::Empty) => true,
+			Err(TryRecvError::Disconnected) => false,
+		});
 	for (link, found) in answers {
 		match found {
 			Found::Shown => {},

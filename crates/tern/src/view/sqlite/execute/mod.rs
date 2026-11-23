@@ -919,7 +919,7 @@ pub fn menu(app: &mut Tern, block: u64, slot: u32, x: f32, y: f32, at: &MenuCont
 			.disabled(read_only)
 			.on_click(move |app: &mut Tern| {
 				focus_editor(app, block);
-				app.paste = Some(super::super::Paste::Text);
+				app.input.paste = Some(super::super::Paste::Text);
 			}),
 		item("Delete", &["⌫"], !selection || read_only, stencil_ui::EditCommand::DeleteBackward),
 		item("Select All", &["⌘", "A"], false, stencil_ui::EditCommand::SelectAll),

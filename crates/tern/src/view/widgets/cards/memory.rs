@@ -71,7 +71,7 @@ struct MemoryCard {
 	/// The nodes mounted on the first paint.
 	parts:   Option<Parts>,
 	/// The process sampler, started at the first read (not under fixed data).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	monitor: Option<super::super::feeds::ProcFeed>,
 	/// The sample the apps were last summed from.
 	seq:     u64,
@@ -207,7 +207,7 @@ impl Card for MemoryCard {
 			.map(|v| share(v.memory_used, v.memory_total))
 			.collect();
 		let apps = if feeds.fixed() {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			{
 				self.monitor = None;
 			}
@@ -253,7 +253,7 @@ impl Card for MemoryCard {
 impl MemoryCard {
 	/// The apps from the process sampler, starting it on the first call;
 	/// summed again only when a new sample landed.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	fn apps(&mut self, cx: &Cx<'_>) -> Apps {
 		use super::super::feeds::ProcFeed;
 		if self.monitor.as_ref().is_none_or(|m| !m.follows(cx.app)) {
@@ -274,7 +274,7 @@ impl MemoryCard {
 	}
 
 	/// This platform samples no processes.
-	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+	#[cfg(not(desktop))]
 	fn apps(&mut self, _: &Cx<'_>) -> Apps {
 		Apps::Off
 	}

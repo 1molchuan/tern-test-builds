@@ -17,13 +17,13 @@
 //! Headless sessions, browser tabs and phones run no `gh`: they start no
 //! worker ([`Pulls::start`] is not called) and show no pull requests.
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use std::time::{Duration, Instant};
 use std::{collections::HashMap, path::PathBuf};
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use flume::{Receiver, RecvTimeoutError, Sender};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use stencil_thread::Wake;
 
 /// A pull request.
@@ -45,25 +45,25 @@ pub struct Pull {
 pub type Key = (PathBuf, String);
 
 /// How often a watched pair is asked about again.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub const POLL: Duration = Duration::from_secs(120);
 
 /// How long `gh` gets to answer.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The most output `gh` may write: one pull request's three fields.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 const LIMIT: usize = 64 * 1024;
 
 /// What the view knows, and the line to the worker.
 #[derive(Default)]
 pub struct Pulls {
 	/// The watched pairs to the worker, once it runs.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	tx:      Option<Sender<Vec<Key>>>,
 	/// Its answers.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	rx:      Option<Receiver<(Key, Option<Pull>)>>,
 	/// The latest answer per watched pair.
 	known:   HashMap<Key, Pull>,
@@ -74,7 +74,7 @@ pub struct Pulls {
 impl Pulls {
 	/// Starts the worker (once); `wake` wakes the window when an answer
 	/// changes what is known.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	pub fn start(&mut self, wake: Wake) {
 		if self.tx.is_some() {
 			return;
@@ -113,14 +113,14 @@ impl Pulls {
 		}
 		self.known.retain(|key, _| keys.contains(key));
 		self.watched = keys;
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		if let Some(tx) = &self.tx {
 			let _ = tx.send(self.watched.clone());
 		}
 	}
 
 	/// Takes the worker's answers; true when one changed what is known.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	pub fn poll(&mut self) -> bool {
 		let Some(rx) = &self.rx else {
 			return false;
@@ -143,7 +143,7 @@ impl Pulls {
 /// The worker: asks about each pair new to the watch list at once and about
 /// every watched pair each [`POLL`], sending each answer; stops when the
 /// view goes.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn work(asks: &Receiver<Vec<Key>>, answers: &Sender<(Key, Option<Pull>)>, wake: &Wake) {
 	let mut watched: Vec<Key> = Vec::new();
 	let mut asked: HashMap<Key, Instant> = HashMap::new();
@@ -182,7 +182,7 @@ fn work(asks: &Receiver<Vec<Key>>, answers: &Sender<(Key, Option<Pull>)>, wake: 
 /// `gh pr view --json number,url,title,baseRefName` in `dir`: the pull
 /// request of the branch checked out there; `None` when it has none or `gh`
 /// can't say (missing, signed out, offline, not a GitHub repository).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn ask(dir: &std::path::Path) -> Option<Pull> {
 	use stencil_io::bounded::{self, Bounded};
 
@@ -210,14 +210,14 @@ fn ask(dir: &std::path::Path) -> Option<Pull> {
 }
 
 /// The pull request in `gh pr view --json`'s answer `out`.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn parse(out: &[u8]) -> Option<Pull> {
 	serde_json::from_slice::<Pull>(out)
 		.ok()
 		.filter(|pull| pull.number > 0 && pull.url.starts_with("https://"))
 }
 
-#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))))]
+#[cfg(all(test, desktop))]
 mod tests {
 	use super::*;
 

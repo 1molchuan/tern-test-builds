@@ -167,7 +167,7 @@ pub fn mount(app: &mut Tern) {
 			</div>
 		</div>
 	);
-	let w = &mut app.phone.watch;
+	let w = &mut app.phone_ui.bar.watch;
 	w.root = r.root;
 	w.dk = r.dk;
 	w.name = r.name;
@@ -181,7 +181,7 @@ pub fn mount(app: &mut Tern) {
 /// impact as the card lands.
 pub fn watch(app: &mut Tern, pane: u64) {
 	forget(app);
-	let w = &mut app.phone.watch;
+	let w = &mut app.phone_ui.bar.watch;
 	w.pane = Some(pane);
 	w.corner = Corner::BottomRight;
 	w.tucked = false;
@@ -196,7 +196,7 @@ pub fn watch(app: &mut Tern, pane: u64) {
 /// Stops watching.
 pub fn stop(app: &mut Tern) {
 	forget(app);
-	let w = &mut app.phone.watch;
+	let w = &mut app.phone_ui.bar.watch;
 	w.pane = None;
 	w.shown = None;
 	w.seq = w.seq.wrapping_add(1);
@@ -208,7 +208,7 @@ pub fn stop(app: &mut Tern) {
 /// the stage left it.
 fn forget(app: &mut Tern) {
 	release(app);
-	let w = &mut app.phone.watch;
+	let w = &mut app.phone_ui.bar.watch;
 	w.drawn = None;
 	w.framed = None;
 	let Some((pane, mirror)) = w.mirror.take() else {
@@ -225,7 +225,7 @@ fn forget(app: &mut Tern) {
 
 /// The pane it watches (automation state).
 pub const fn watching(app: &Tern) -> Option<u64> {
-	app.phone.watch.pane
+	app.phone_ui.bar.watch.pane
 }
 
 /// Shows the card while its pane lives and isn't the one on the screen
@@ -237,14 +237,14 @@ pub fn sync(app: &mut Tern) {
 /// Shows the card as [`sync`] does; `draw`: its pane out of sight is drawn
 /// again when what it shows changed.
 fn show(app: &mut Tern, draw: bool) {
-	let Some(pane) = app.phone.watch.pane else {
+	let Some(pane) = app.phone_ui.bar.watch.pane else {
 		return;
 	};
 	if !super::phone::on(app) {
 		forget(app);
-		let root = app.phone.watch.root;
+		let root = app.phone_ui.bar.watch.root;
 		app.ui.set_attr(root, "hidden", true);
-		app.phone.watch.shown = None;
+		app.phone_ui.bar.watch.shown = None;
 		return;
 	}
 	let Some(p) = app.session.pane(pane) else {
@@ -260,14 +260,14 @@ fn show(app: &mut Tern, draw: bool) {
 		release(app);
 	} else {
 		// Coming back into the card, it shows as it is now.
-		let back = app.phone.watch.shown.as_ref().is_none_or(|s| !s.0);
+		let back = app.phone_ui.bar.watch.shown.as_ref().is_none_or(|s| !s.0);
 		picture(app, pane, card, draw || back);
 	}
 	let next = (!on_stage, name, busy);
-	if app.phone.watch.shown.as_ref() == Some(&next) {
+	if app.phone_ui.bar.watch.shown.as_ref() == Some(&next) {
 		return;
 	}
-	let w = &app.phone.watch;
+	let w = &app.phone_ui.bar.watch;
 	let (root, dk, name_node, live) = (w.root, w.dk, w.name, w.live);
 	let was_hidden = w.shown.as_ref().is_none_or(|s| !s.0);
 	let ui = &mut app.ui;
@@ -280,14 +280,14 @@ fn show(app: &mut Tern, draw: bool) {
 	if was_hidden && !on_stage {
 		ui.add_class(root, "pwt-in");
 	}
-	app.phone.watch.shown = Some(next);
+	app.phone_ui.bar.watch.shown = Some(next);
 }
 
 /// The card's picture of pane `pane` (`card`: its icon), out of sight: a
 /// mirror of its grid, drawn as it mounts and when `draw`, scrolled to its
 /// latest line; its icon when it draws no grid.
 fn picture(app: &mut Tern, pane: u64, card: Card, draw: bool) {
-	let w = &app.phone.watch;
+	let w = &app.phone_ui.bar.watch;
 	let (shot, pic, big) = (w.shot, w.pic, w.big);
 	// Another pane's, or a grid since replaced (the pane restarted).
 	let stale = w.mirror.is_some_and(|(p, m)| {
@@ -296,7 +296,7 @@ fn picture(app: &mut Tern, pane: u64, card: Card, draw: bool) {
 	if stale {
 		forget(app);
 	}
-	let fresh = app.phone.watch.mirror.is_none();
+	let fresh = app.phone_ui.bar.watch.mirror.is_none();
 	if fresh {
 		let Tern { ui, stage, .. } = app;
 		let Some(grid) = stage.grid_mut(pane) else {
@@ -309,7 +309,7 @@ fn picture(app: &mut Tern, pane: u64, card: Card, draw: bool) {
 		let mirror = grid.mirror(ui, pic);
 		ui.remove_class(shot, "blank");
 		ui.clear_children(big);
-		app.phone.watch.mirror = Some((pane, mirror));
+		app.phone_ui.bar.watch.mirror = Some((pane, mirror));
 		surface::mirror(app, pane, mirror);
 	}
 	if fresh || draw {
@@ -336,15 +336,15 @@ fn draw_hidden(app: &mut Tern, pane: u64) {
 		.pane(pane)
 		.and_then(|p| p.term.as_ref().or(p.ended.as_ref()))
 		.map(stamp);
-	if now.is_none() || now == app.phone.watch.drawn {
+	if now.is_none() || now == app.phone_ui.bar.watch.drawn {
 		return;
 	}
-	if app.phone.watch.held.is_none_or(|(r, _)| r != root) {
+	if app.phone_ui.bar.watch.held.is_none_or(|(r, _)| r != root) {
 		release(app);
 		let paused = app.ui.has_class(root, "sf-paused");
 		app.ui.add_class(root, "shot");
 		app.ui.add_class(root, "sf-paused");
-		app.phone.watch.held = Some((root, paused));
+		app.phone_ui.bar.watch.held = Some((root, paused));
 	}
 	let cx = surface::Cx::of(app, false);
 	// A grid never laid out (its tab not shown since launch) takes the
@@ -378,7 +378,7 @@ fn draw_hidden(app: &mut Tern, pane: u64) {
 	};
 	surface::refresh_hidden(ui, grid, views, term, &me, &cx);
 	surface::sync_copies(ui, grid, views, term, &me, &cx);
-	app.phone.watch.drawn = now;
+	app.phone_ui.bar.watch.drawn = now;
 }
 
 /// What a pane's terminal shows, as a number that changes with it: its
@@ -399,10 +399,10 @@ fn stamp(term: &stencil_term::Terminal) -> u64 {
 
 /// Gives the pane watched back to the stage as it left it: hidden.
 fn release(app: &mut Tern) {
-	let Some((root, paused)) = app.phone.watch.held.take() else {
+	let Some((root, paused)) = app.phone_ui.bar.watch.held.take() else {
 		return;
 	};
-	app.phone.watch.drawn = None;
+	app.phone_ui.bar.watch.drawn = None;
 	if app.ui.contains(root) {
 		app.ui.remove_class(root, "shot");
 		if !paused {
@@ -453,11 +453,11 @@ fn frame(app: &mut Tern, pane: u64) {
 		.unwrap_or(stage.h);
 	let off = (foot - seen).clamp(0.0, (stage.h - seen).max(0.0));
 	let want = [stage.w, stage.h, scale, off];
-	if app.phone.watch.framed == Some(want) {
+	if app.phone_ui.bar.watch.framed == Some(want) {
 		return;
 	}
-	app.phone.watch.framed = Some(want);
-	let pic = app.phone.watch.pic;
+	app.phone_ui.bar.watch.framed = Some(want);
+	let pic = app.phone_ui.bar.watch.pic;
 	app.ui.set_style(
 		pic,
 		InlineStyle::new()
@@ -473,9 +473,9 @@ fn frame(app: &mut Tern, pane: u64) {
 /// Draws the pane again every [`REFRESH_MS`] while watching ([`sync`]
 /// draws it only when what it shows changed).
 fn refresh(app: &mut Tern) {
-	let seq = app.phone.watch.seq;
+	let seq = app.phone_ui.bar.watch.seq;
 	app.ui.after(REFRESH_MS, move |app: &mut Tern| {
-		if app.phone.watch.seq != seq || app.phone.watch.pane.is_none() {
+		if app.phone_ui.bar.watch.seq != seq || app.phone_ui.bar.watch.pane.is_none() {
 			return;
 		}
 		show(app, true);
@@ -486,7 +486,7 @@ fn refresh(app: &mut Tern) {
 /// Where the card rests (px, its top left): its corner, or its side's edge
 /// when tucked.
 fn rest(app: &Tern) -> (f32, f32) {
-	let w = &app.phone.watch;
+	let w = &app.phone_ui.bar.watch;
 	let (vw, vh) = (app.ui.viewport.w, app.ui.viewport.h);
 	let x = match (w.corner.left(), w.tucked) {
 		(true, false) => MARGIN,
@@ -506,7 +506,7 @@ fn rest(app: &Tern) -> (f32, f32) {
 /// Puts the card where it rests (on its spring, `phone.css`).
 fn place(app: &mut Tern) {
 	let (x, y) = rest(app);
-	let w = &app.phone.watch;
+	let w = &app.phone_ui.bar.watch;
 	let (root, tucked) = (w.root, w.tucked);
 	let ui = &mut app.ui;
 	ui.toggle_class(root, "pwt-tucked", tucked);
@@ -528,7 +528,7 @@ fn down(app: &mut Tern, ev: &mut Event) {
 	}
 	ev.stop();
 	app.ui.set_pointer_capture(ev.current);
-	app.phone.watch.press = Some(Press {
+	app.phone_ui.bar.watch.press = Some(Press {
 		x0:     ev.x,
 		y0:     ev.y,
 		at:     rest(app),
@@ -540,7 +540,7 @@ fn down(app: &mut Tern, ev: &mut Event) {
 
 /// The finger moving: past [`SLOP`] the card follows it.
 fn moved(app: &mut Tern, ev: &mut Event) {
-	let Some(mut p) = app.phone.watch.press else {
+	let Some(mut p) = app.phone_ui.bar.watch.press else {
 		return;
 	};
 	let (dx, dy) = (ev.x - p.x0, ev.y - p.y0);
@@ -549,32 +549,32 @@ fn moved(app: &mut Tern, ev: &mut Event) {
 			return;
 		}
 		p.moving = true;
-		let root = app.phone.watch.root;
+		let root = app.phone_ui.bar.watch.root;
 		app.ui.add_class(root, "pwt-drag");
 	}
 	ev.prevent();
 	let dt = (ev.time - p.last.2).max(1.0) as f32;
 	p.v = ((ev.x - p.last.0) / dt, (ev.y - p.last.1) / dt);
 	p.last = (ev.x, ev.y, ev.time);
-	let root = app.phone.watch.root;
+	let root = app.phone_ui.bar.watch.root;
 	app.ui.style(root).set(P::Transform, vec![
 		TransformFn::translate_x(p.at.0 + dx),
 		TransformFn::translate_y(p.at.1 + dy),
 	]);
-	app.phone.watch.press = Some(p);
+	app.phone_ui.bar.watch.press = Some(p);
 }
 
 /// The finger lifted: a tap opens the pane (or brings a tucked card back);
 /// a drag lands in the corner its throw heads for, or tucks past a side.
 fn up(app: &mut Tern, ev: &mut Event) {
-	let Some(p) = app.phone.watch.press.take() else {
+	let Some(p) = app.phone_ui.bar.watch.press.take() else {
 		return;
 	};
-	let root = app.phone.watch.root;
+	let root = app.phone_ui.bar.watch.root;
 	app.ui.remove_class(root, "pwt-drag");
 	if !p.moving {
-		if app.phone.watch.tucked {
-			app.phone.watch.tucked = false;
+		if app.phone_ui.bar.watch.tucked {
+			app.phone_ui.bar.watch.tucked = false;
 			touch::haptic(app, Haptic::Light);
 			place(app);
 		} else {
@@ -588,7 +588,7 @@ fn up(app: &mut Tern, ev: &mut Event) {
 	let (cx, cy) = (x + SIZE.0 / 2.0, y + SIZE.1 / 2.0);
 	let left = cx < vw / 2.0;
 	let tuck = cx < 0.0 || cx > vw;
-	let w = &mut app.phone.watch;
+	let w = &mut app.phone_ui.bar.watch;
 	let was = (w.corner, w.tucked);
 	w.corner = Corner::of(left, cy < vh / 2.0);
 	w.tucked = tuck;
@@ -603,8 +603,8 @@ fn up(app: &mut Tern, ev: &mut Event) {
 
 /// The system took the pointer: the card goes back where it rested.
 fn cancel(app: &mut Tern, _: &mut Event) {
-	if app.phone.watch.press.take().is_some() {
-		let root = app.phone.watch.root;
+	if app.phone_ui.bar.watch.press.take().is_some() {
+		let root = app.phone_ui.bar.watch.root;
 		app.ui.remove_class(root, "pwt-drag");
 		place(app);
 	}
@@ -612,7 +612,7 @@ fn cancel(app: &mut Tern, _: &mut Event) {
 
 /// Opens the watched pane: its tab shows with it focused.
 fn open(app: &mut Tern) {
-	let Some(pane) = app.phone.watch.pane else {
+	let Some(pane) = app.phone_ui.bar.watch.pane else {
 		return;
 	};
 	let Some(index) = app.session.tab_of(pane) else {
@@ -627,7 +627,8 @@ fn open(app: &mut Tern) {
 /// The card's menu: Open, Tuck (or Bring back), Stop watching.
 fn menu(app: &mut Tern) {
 	let Some(name) = app
-		.phone
+		.phone_ui
+		.bar
 		.watch
 		.pane
 		.and_then(|p| app.session.pane(p))
@@ -635,7 +636,7 @@ fn menu(app: &mut Tern) {
 	else {
 		return;
 	};
-	let tucked = app.phone.watch.tucked;
+	let tucked = app.phone_ui.bar.watch.tucked;
 	phone_sheet::open(
 		app,
 		Spec::new(name)
@@ -660,7 +661,7 @@ fn menu(app: &mut Tern) {
 			.icon(stencil_tern_icons::Icon::Pip)
 			.on_click(move |app| {
 				phone_sheet::close(app);
-				app.phone.watch.tucked = !tucked;
+				app.phone_ui.bar.watch.tucked = !tucked;
 				touch::haptic(app, if tucked { Haptic::Light } else { Haptic::Rigid });
 				place(app);
 			})

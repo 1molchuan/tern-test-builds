@@ -131,6 +131,8 @@ pub struct Sqlite {
 	/// Project files waiting for their block to mount: block id → the
 	/// project's path and XML.
 	projects:    HashMap<u64, (PathBuf, String)>,
+	/// SQL scripts waiting for the new database block they go into to open.
+	pending:     dialogs::Pending,
 	/// The identifier quotes last handed to the engines.
 	quotes:      Option<Quotes>,
 	/// A close goes on after a question it asked was answered: the guard
@@ -1048,8 +1050,20 @@ pub fn poll(app: &mut Tern) {
 	}
 }
 
-/// Keeps block `id`'s daemon session on its host's current connection and
-/// opens a block waiting for its host once the host can. A host that lost
+/// Moves every SQLite block on `host` onto its freshly attached daemon
+/// `client` (the reconnect path, `view::reconnect`), so their sessions talk
+/// over the live connection.
+pub(crate) fn reattach(app: &Tern, host: hosts::HostId, client: &crate::daemon::client::Client) {
+	for view in app.stage.sqlite_views_ref() {
+		if hosts::host_of(view.id) == host
+			&& let Some(hosted) = &view.hosted
+		{
+			hosted.reattach(client);
+		}
+	}
+}
+
+/// Opens a block waiting for its host once the host can. A host that lost
 /// the engine, and its unwritten changes with it, is said, and the block
 /// opens again. Whether anything changed.
 fn poll_host(app: &mut Tern, id: u64) -> bool {
@@ -1066,9 +1080,6 @@ fn poll_host(app: &mut Tern, id: u64) -> bool {
 		}
 		return ready;
 	};
-	if let Some(client) = client {
-		hosted.reattach(client);
-	}
 	let Some(why) = hosted.take_lost() else {
 		return false;
 	};
@@ -3913,7 +3924,7 @@ pub fn memory_db(sql: &str) -> Db {
 	db
 }
 
-#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))))]
+#[cfg(all(test, desktop))]
 mod host_tests {
 	use std::{path::Path, time::Duration};
 
@@ -4061,72 +4072,4 @@ mod host_tests {
 }
 
 #[cfg(test)]
-mod read_tests {
-	use serde_json::json;
-	use stencil_db::sqlite::Value;
-
-	use super::{
-		Inbox,
-		browse::model::{QueryModel, Source},
-		read_cell, read_query,
-	};
-	use crate::{settings::sqlite::SqliteSettings, view::read::Caps};
-
-	#[test]
-	fn storage_values_keep_types_and_cap_unicode_text() {
-		let caps = Caps { chars: 2, ..Caps::default() };
-		assert_eq!(read_cell(&Value::Null, &caps), json!(null));
-		assert_eq!(read_cell(&Value::Integer(42), &caps), json!(42));
-		assert_eq!(read_cell(&Value::Real(2.5), &caps), json!(2.5));
-		assert_eq!(read_cell(&Value::Text(String::from("é界tail")), &caps), json!("é界"));
-		assert_eq!(read_cell(&Value::Blob(vec![0, 1, 2]), &caps), json!({ "blob": 3 }));
-	}
-
-	#[test]
-	fn unknown_queries_are_not_reported_as_loaded_empty_results() {
-		let value = read_query(&QueryModel::new(), &Caps::default());
-		assert_eq!(value["count"], json!({ "state": "unknown" }));
-		assert_eq!(value["loaded"], 0);
-		assert_eq!(value["rows"], json!([]));
-	}
-
-	#[test]
-	fn cached_rows_distinguish_sql_null_from_unloaded_and_obey_pagination() {
-		let db = super::memory_db("");
-		let mut model = QueryModel::new();
-		let mut source = Source::new(
-			String::from(
-				"SELECT NULL AS a UNION ALL SELECT 'é界tail' UNION ALL SELECT 2 UNION ALL SELECT 3 \
-				 UNION ALL SELECT 4 UNION ALL SELECT 5",
-			),
-			&SqliteSettings::default(),
-		);
-		source.chunk = 2;
-		source.thumbs = false;
-		model.start(&db, source, false);
-		let mut inbox = Inbox::default();
-		while model.busy() {
-			db.settle();
-			inbox.fill(&db);
-			model.poll(&mut inbox);
-			model.follow_up(&db);
-		}
-		let caps = Caps { rows: 1, chars: 2, ..Caps::default() };
-		let first = read_query(&model, &caps);
-		assert_eq!(first["rows"], json!([[null]]));
-		assert_eq!(first["unloaded"], 0);
-		assert_eq!(first["more"], 5);
-		let second = read_query(&model, &Caps { from: Some(2), ..caps });
-		assert_eq!(second["rows"], json!([["é界"]]));
-		assert_eq!(second["chars_clipped"], 1);
-		let missing = read_query(&model, &Caps { from: Some(5), ..caps });
-		assert_eq!(missing["rows"], json!([null]));
-		assert_eq!(missing["unloaded"], 1);
-		let empty = read_query(&model, &Caps { rows: 0, ..caps });
-		assert_eq!(empty["rows"], json!([]));
-		assert_eq!(empty["more"], 6);
-		let past = read_query(&model, &Caps { from: Some(usize::MAX), ..caps });
-		assert_eq!(past["rows"], json!([]));
-		assert_eq!(past["more"], 0);
-	}
-}
+mod read_tests;

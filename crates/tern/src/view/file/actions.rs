@@ -1,0 +1,293 @@
+//! File actions and commands on a file block: opening another host's file, soft
+//! wrap, Compare, copying.
+
+use super::*;
+
+/// Whether this build opens another host's file in the default app, as a
+/// copy brought here ([`crate::view::transfer::open_copy`]); a phone or a
+/// browser tab has no default app to hand it to.
+pub(super) const OPENS_COPIES: bool = cfg!(desktop);
+
+/// Opens another host's `file` in the default app: a copy brought here
+/// ([`OPENS_COPIES`]), else a toast that it is on another host.
+pub(super) fn open_copy(app: &mut Tern, file: &FileRef) {
+	#[cfg(desktop)]
+	crate::view::transfer::open_copy(app, file);
+	#[cfg(not(desktop))]
+	elsewhere(app, file);
+}
+
+/// Says `file` is on another host (where this machine cannot reveal or
+/// open it).
+pub(super) fn elsewhere(app: &mut Tern, file: &FileRef) {
+	stencil_kit::toast_level(
+		&mut app.ui,
+		stencil_kit::ToastLevel::Info,
+		"The file is on another host",
+		&file.path.to_string_lossy(),
+	);
+}
+
+/// A file block's toolbar or bar button (and the matching commands).
+pub fn action(app: &mut Tern, id: u64, action: FileAction) {
+	let Some(file) = app
+		.session
+		.pane(id)
+		.and_then(Pane::file)
+		.map(|b| b.file.clone())
+	else {
+		return;
+	};
+	let local = crate::session::hosts::on_this_machine(file.host);
+	let doc = app.files.doc_of_block(id).map(|d| d.id);
+	disk::feel(app, action);
+	match action {
+		FileAction::Save | FileAction::Recreate => save(app, id),
+		FileAction::UseDisk if crate::view::phone::on(app) => disk::use_disk(app, id),
+		FileAction::StageResolved => disk::stage_resolved(app, id),
+		FileAction::SaveAs => {
+			let version = app
+				.files
+				.doc_of_block(id)
+				.and_then(|d| d.text.as_ref())
+				.map_or_default(|t| t.borrow().version);
+			EditorHost::save(app, id, SaveRequest { version, as_path: None, ask: true });
+		},
+		FileAction::Revert | FileAction::UseDisk | FileAction::Discard => {
+			if let Some(doc) = doc {
+				app.files.client.revert(doc);
+				if let Some(d) = app.files.doc_mut(doc) {
+					d.bar = Bar::None;
+					d.restored = false;
+				}
+			}
+		},
+		FileAction::KeepMine => {
+			// The disk version is seen: the next save overwrites it.
+			if let Some(d) = doc.and_then(|doc| app.files.doc_mut(doc)) {
+				d.bar = Bar::None;
+				d.over = d.disk.map(|disk| disk.hash);
+			}
+		},
+		FileAction::Compare => compare(app, id),
+		FileAction::Close => {
+			crate::view::guard::close(app, crate::view::guard::Target::Pane(id));
+		},
+		FileAction::CopyAsMarkdown => {
+			if let Some(text) = text(app, id) {
+				copy_text(app, &text);
+			}
+		},
+		FileAction::Reveal
+		| FileAction::OpenOutside
+		| FileAction::CopyPath
+		| FileAction::CopyRelativePath
+			if file.is_note() =>
+		{
+			stencil_kit::toast_level(
+				&mut app.ui,
+				stencil_kit::ToastLevel::Info,
+				"A note has no file",
+				"Save As… to make it one  ⌥⇧⌘S",
+			);
+		},
+		FileAction::Reveal if local => app.system.reveal_path(&file.path),
+		FileAction::OpenOutside if local => app.system.open_path(&file.path),
+		FileAction::OpenOutside => open_copy(app, &file),
+		FileAction::Reveal => elsewhere(app, &file),
+		FileAction::Retry
+			if doc.is_some_and(|doc| {
+				app.files
+					.doc_mut(doc)
+					.is_some_and(|d| d.save_failed.is_some())
+			}) =>
+		{
+			save(app, id);
+		},
+		FileAction::Retry => {
+			if let Some(doc) = doc {
+				app.files.reopen(doc);
+			}
+		},
+		FileAction::ReopenWith(label) => {
+			if let Some(doc) = doc {
+				app.files.client.reopen(doc, label);
+			}
+		},
+		FileAction::ViewAsHex => app.session.set_file_mode(id, Mode::Hex),
+		FileAction::Show(mode) => EditorHost::mode(app, id, mode),
+		FileAction::ViewAsText => {
+			app.session.set_file_kind(id, Kind::Code);
+			app.session.set_file_mode(id, Mode::Text);
+		},
+		FileAction::ToggleWrap => toggle_wrap(app, id),
+		FileAction::CopyPath => copy_text(app, &file.path.to_string_lossy()),
+		FileAction::CopyRelativePath => {
+			let base = relative_base(app, &file);
+			let rel = file.path.strip_prefix(&base).unwrap_or(&file.path);
+			copy_text(app, &rel.to_string_lossy());
+		},
+		FileAction::LineEndings(eol) => stencil_editor::file::convert_eol(app, id, eol),
+		FileAction::Info => info::info(app, id),
+		FileAction::Share => phone::share(app, id),
+		FileAction::CreateFolders => {
+			if let Some(doc) = doc {
+				let over = app.files.doc_mut(doc).and_then(|d| {
+					d.saving = Some(app.ui.now);
+					d.savers.push_back(None);
+					d.save_failed = None;
+					d.over.take()
+				});
+				app.files.client.save_creating(doc, None, over);
+			}
+		},
+	}
+	app.render();
+}
+
+/// Runs a file-block command on the focused file block.
+pub fn command(app: &mut Tern, command: crate::view::commands::Command) {
+	use crate::view::commands::Command;
+	let Some(id) = focused(app) else {
+		return;
+	};
+	match command {
+		Command::Save => save(app, id),
+		Command::SaveAs => action(app, id, FileAction::SaveAs),
+		Command::Revert => action(app, id, FileAction::Revert),
+		Command::BrowseFolder => {
+			if let Some(name) = app.stage.file(id).and_then(|v| v.crumb(Crumb::File)) {
+				crate::view::crumbs::open(app, id, Crumb::File, name);
+			}
+		},
+		Command::RevealFile => action(app, id, FileAction::Reveal),
+		Command::OpenFileOutside => action(app, id, FileAction::OpenOutside),
+		Command::CopyFilePath => action(app, id, FileAction::CopyPath),
+		Command::ToggleWrap => toggle_wrap(app, id),
+		Command::NextChange | Command::PrevChange => {
+			stencil_editor::file::step_change(app, id, command == Command::PrevChange);
+		},
+		Command::FoldAll | Command::UnfoldAll => {
+			let chord = if command == Command::FoldAll {
+				stencil_code::keys::Chord::FoldAll
+			} else {
+				stencil_code::keys::Chord::UnfoldAll
+			};
+			stencil_code::run_chord(app, id, 0, chord);
+		},
+		Command::ToggleSource => {
+			let mode = app.session.pane(id).and_then(Pane::file).map(|b| b.mode);
+			let next = match mode {
+				Some(Mode::Rendered) => Mode::Source,
+				Some(Mode::Source) => Mode::Rendered,
+				_ => return,
+			};
+			EditorHost::mode(app, id, next);
+		},
+		Command::GoToLine => {
+			if let Some(view) = app.stage.file(id) {
+				view.focus_goto(&mut app.ui);
+			}
+		},
+		Command::FocusAddress => {
+			if let Some(view) = app.stage.file(id) {
+				view.focus_location(&mut app.ui);
+			}
+		},
+		Command::ReopenWithEncoding | Command::LineEndings => {
+			// Under the toolbar's right end, where the ⋯ button opens.
+			if let Some(bar) = app.stage.file(id).map(stencil_editor::FileView::toolbar) {
+				let r = app.ui.rect(bar);
+				let at = if command == Command::LineEndings {
+					MenuContext::LineEndings
+				} else {
+					MenuContext::Encoding { invoker: None }
+				};
+				menu(app, id, r.x + r.w - 8.0, r.y + r.h, &at);
+			}
+		},
+		_ => {},
+	}
+	app.render();
+}
+
+/// Whether block `id` shows git changes (the change navigation applies).
+pub fn has_changes(app: &Tern, id: u64) -> bool {
+	app.stage
+		.file(id)
+		.is_some_and(|v| v.git_changes().is_some())
+}
+
+/// Puts `text` on the clipboard with the copy feedback.
+pub(super) fn copy_text(app: &mut Tern, text: &str) {
+	app.ui.copy(text.to_owned());
+	stencil_kit::toast(&mut app.ui, "Copied", text);
+}
+
+/// Turns soft wrap on or off for block `id`'s kind (code or prose) and
+/// saves it; every text view follows.
+pub fn toggle_wrap(app: &mut Tern, id: u64) {
+	let Some(kind) = app.session.pane(id).and_then(Pane::file).map(|b| b.kind) else {
+		return;
+	};
+	let prose = matches!(kind, Kind::Markdown)
+		|| is_prose(
+			app.session
+				.pane(id)
+				.and_then(Pane::file)
+				.map(|b| b.file.path.as_path()),
+		);
+	let files = &mut app.session.settings.files;
+	if prose {
+		files.wrap_prose = !files.wrap_prose;
+	} else {
+		files.wrap_code = !files.wrap_code;
+	}
+	app.session.save_settings();
+}
+
+/// Whether a path names prose (plain text wraps like Markdown).
+pub(super) fn is_prose(path: Option<&Path>) -> bool {
+	path.is_some_and(|p| {
+		p.extension()
+			.is_none_or(|e| e.eq_ignore_ascii_case("txt") || e.eq_ignore_ascii_case("text"))
+	})
+}
+
+/// Whether block `id` wraps lines (its kind's setting).
+pub fn wraps(app: &Tern, id: u64) -> bool {
+	app.session
+		.pane(id)
+		.and_then(Pane::file)
+		.is_some_and(|block| wraps_block(&app.session.settings, block))
+}
+
+/// Whether `block` wraps lines (its kind's setting).
+pub(super) fn wraps_block(
+	settings: &crate::settings::Settings,
+	block: &crate::session::FileBlock,
+) -> bool {
+	let files = &settings.files;
+	if block.kind == Kind::Markdown || is_prose(Some(&block.file.path)) {
+		files.wrap_prose
+	} else {
+		files.wrap_code
+	}
+}
+
+/// Opens the disk version beside the buffer, hunk by hunk: fetches the
+/// file's bytes, then decodes them in the buffer's encoding.
+pub(super) fn compare(app: &mut Tern, id: u64) {
+	let Some(file) = app
+		.session
+		.pane(id)
+		.and_then(Pane::file)
+		.map(|b| b.file.clone())
+	else {
+		return;
+	};
+	let ticket = app.files.client.bytes(&file, 0..u64::MAX);
+	app.files
+		.fetches
+		.push(Fetch { ticket, what: Fetching::Disk(id), bytes: Vec::new(), size: 0 });
+}

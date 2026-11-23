@@ -14,9 +14,9 @@
 //! first pane on, feeding it lens captures, block input and pane hooks and
 //! applying what it sends back in [`Session::poll`].
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use std::collections::HashMap;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use std::path::Path;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
@@ -28,12 +28,12 @@ use stencil_plugins::{
 	effect::Effect,
 	widget::HostWidget,
 };
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use stencil_plugins::{
 	host::{BlockLaunch, HostEvent, Out, PaneInfo, Runtime, SpawnSpec, Target},
 	manifest::Paths,
 };
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use stencil_term::{Inbox, Terminal};
 use stencil_term::{Screen, SurfaceId, SurfaceMode};
 use web_time::Instant;
@@ -43,7 +43,7 @@ use super::{
 	file::Where,
 	hosts::{self, HostId},
 };
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use super::{hosts::LOCAL, profile};
 
 /// How long a lens view waits for its block to show.
@@ -88,7 +88,7 @@ pub(super) struct PendingView {
 
 /// This machine's plugins, run in the window while no daemon runs its
 /// panes.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub(super) struct Local {
 	/// The host runtime.
 	runtime: Runtime,
@@ -450,10 +450,10 @@ impl Session {
 		let host = hosts::host_of(pane);
 		if let Some(client) = self.host(host).and_then(|h| h.link.client.as_ref()) {
 			client.block_event(hosts::native(pane), block, event);
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			return;
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		if let Some(local) = &self.plugin.local
 			&& host == LOCAL
 		{
@@ -472,10 +472,7 @@ impl Session {
 	pub fn runs_widget_actions(&self, host: HostId) -> bool {
 		match self.host(host).and_then(|h| h.link.client.as_ref()) {
 			Some(client) => client.runs_widget_actions(),
-			None => {
-				cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))
-					&& host == hosts::LOCAL
-			},
+			None => cfg!(desktop) && host == hosts::LOCAL,
 		}
 	}
 
@@ -492,7 +489,7 @@ impl Session {
 			client.widget_action(plugin, action);
 			return;
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		if let Some(local) = &self.plugin.local
 			&& host == hosts::LOCAL
 		{
@@ -507,7 +504,7 @@ impl Session {
 		for client in self.hosts.iter().filter_map(|h| h.link.client.as_ref()) {
 			client.reload_plugins();
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		{
 			let paths = crate::plugins::paths();
 			let switches = crate::plugins::switches_for(self);
@@ -543,7 +540,7 @@ impl Session {
 	/// `catalog`, from this machine's runtime here, as this machine's,
 	/// unless a daemon runs its panes (whose catalog is then this
 	/// machine's).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	fn hear_local_catalog(&mut self, catalog: Catalog) {
 		if !self.attached() {
 			self.set_catalog(LOCAL, catalog);
@@ -553,7 +550,7 @@ impl Session {
 	/// Starts this machine's plugins here: a window's own (a headless
 	/// session's only with fixtures in place, so goldens never see the
 	/// user's), once the wake exists.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	fn start_local_plugins(&mut self) {
 		if self.ephemeral && !crate::plugins::overridden() {
 			return;
@@ -575,7 +572,7 @@ impl Session {
 	}
 
 	/// This machine's plugins here, started on first use.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	fn local_plugins(&mut self) -> Option<&mut Local> {
 		if self.plugin.local.is_none() {
 			self.start_local_plugins();
@@ -629,7 +626,7 @@ impl Session {
 
 	/// Starts plugin block `plugin` as pane `id` in `cwd` on this machine's
 	/// runtime here.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	pub(super) fn start_block_here(&mut self, id: u64, plugin: &PluginPane, cwd: &Path) {
 		let (colors, scrollback, surfaces) =
 			(self.looks.theme, self.looks.scrollback, self.looks.surfaces);
@@ -704,7 +701,7 @@ impl Session {
 	/// This machine's running panes here, and pane `starting` (a block about
 	/// to start, listed before its `init` runs), as `tern.pane.list()` shows
 	/// them.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	fn pane_infos_here(&self, starting: Option<u64>) -> Vec<PaneInfo> {
 		self
 			.panes
@@ -728,7 +725,7 @@ impl Session {
 	/// run on the plugins' workers ([`Self::plugin_clock_work`] holds until
 	/// they did). Returns when the next one comes due (ms of app time); `None`
 	/// without one, and in a window, whose plugins run on real time.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	pub fn tick_plugin_clock(&self, now_ms: f64) -> Option<f64> {
 		self.plugin.clock.set(now_ms);
 		self.plugin.clock.next_due_ms()
@@ -738,7 +735,7 @@ impl Session {
 	/// unfinished: a worker did not run its due timers yet, or what the
 	/// plugins sent is not in their panes yet (not drained, or a plugin
 	/// block's output still parsed in the background). Never in a window.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	pub fn plugin_clock_work(&self) -> bool {
 		self.plugin.clock.is_manual() && (self.plugin.clock.behind() || self.plugin_output_pending())
 	}
@@ -747,7 +744,7 @@ impl Session {
 	/// worker handled what it was sent (loading its plugin included) and
 	/// what they sent is in their panes. What they do next waits for their
 	/// timers or for the world.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	pub fn plugins_quiet(&self) -> bool {
 		self.plugin.local.as_ref().is_none_or(|l| l.runtime.quiet()) && !self.plugin_output_pending()
 	}
@@ -757,7 +754,7 @@ impl Session {
 	/// it was sent, and what they sent is in their panes. A scenario waiting
 	/// for something a plugin shows lets virtual time run then, rather than
 	/// waiting for work that is not coming. Never in a window.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	pub fn plugins_wait_for_clock(&self) -> bool {
 		self.plugin.clock.next_due_ms().is_some()
 			&& !self.plugin.clock.behind()
@@ -772,7 +769,7 @@ impl Session {
 	/// Whether what this machine's plugins here sent waits to be drained
 	/// ([`Session::poll`]), or a plugin block's output is still parsed in the
 	/// background.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	fn plugin_output_pending(&self) -> bool {
 		self
 			.plugin
@@ -824,7 +821,7 @@ impl Session {
 
 	/// Applies one output of this machine's plugins here; true when the
 	/// session changed.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	fn apply_out(&mut self, out: Out) -> bool {
 		match out {
 			Out::LensView { pane, block, view } => return self.put_lens_view(pane, block, view),
@@ -878,7 +875,7 @@ impl Session {
 	/// exited (`exits`). Nothing while a daemon runs them (its plugins
 	/// hear them there).
 	#[cfg_attr(
-		any(target_arch = "wasm32", target_os = "ios", target_os = "android"),
+		not(desktop),
 		expect(
 			clippy::missing_const_for_fn,
 			clippy::unused_self,
@@ -886,7 +883,7 @@ impl Session {
 		)
 	)]
 	pub(super) fn hook_here(&self, heard: usize, exits: &[(u64, i32)]) {
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		{
 			use crate::plugins::Event;
 			let Some(local) = self.plugin.local.as_ref().filter(|_| !self.attached()) else {
@@ -924,7 +921,7 @@ impl Session {
 				local.runtime.hook(HostEvent::PaneExited { pane, status });
 			}
 		}
-		#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+		#[cfg(not(desktop))]
 		let _ = (heard, exits);
 	}
 }

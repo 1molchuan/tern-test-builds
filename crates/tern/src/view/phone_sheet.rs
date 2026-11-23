@@ -448,14 +448,14 @@ pub fn open(app: &mut Tern, spec: Spec, build: impl FnOnce(&mut Tern, Parts)) {
 		runs: Vec::new(),
 	};
 	show_head(ui, &o);
-	app.phone_sheet.open = Some(o);
+	app.phone_ui.sheet.open = Some(o);
 	build(app, parts);
 	let ui = &mut app.ui;
 	let footed = !ui.children(parts.foot).is_empty();
 	ui.set_attr(parts.foot, "hidden", !footed);
 	ui.toggle_class(parts.root, "has-foot", footed);
 	measure(app);
-	let Some(o) = app.phone_sheet.open.as_mut() else {
+	let Some(o) = app.phone_ui.sheet.open.as_mut() else {
 		return;
 	};
 	// It rises from below the window's foot.
@@ -471,7 +471,7 @@ pub fn open(app: &mut Tern, spec: Spec, build: impl FnOnce(&mut Tern, Parts)) {
 
 /// Whether a sheet is open.
 pub const fn is_open(app: &Tern) -> bool {
-	app.phone_sheet.open.is_some()
+	app.phone_ui.sheet.open.is_some()
 }
 
 /// Closes the open sheet: its pages' and its own close actions run, the
@@ -494,7 +494,7 @@ pub fn escape(app: &mut Tern) -> bool {
 
 /// Moves the open sheet to `detent` on a smooth spring.
 pub fn set_detent(app: &mut Tern, detent: Detent) {
-	let Some(o) = app.phone_sheet.open.as_ref() else {
+	let Some(o) = app.phone_ui.sheet.open.as_ref() else {
 		return;
 	};
 	if o.detent == detent && o.runs.is_empty() && o.at == o.geom.offset(detent) {
@@ -506,7 +506,7 @@ pub fn set_detent(app: &mut Tern, detent: Detent) {
 /// Pushes a page titled `title` over the shown one, `build` filling it; the
 /// header's Back names the page under it, and the sheet grows to Large.
 pub fn push(app: &mut Tern, title: impl Into<String>, build: impl FnOnce(&mut Tern, NodeId)) {
-	let Some(o) = app.phone_sheet.open.as_mut() else {
+	let Some(o) = app.phone_ui.sheet.open.as_mut() else {
 		return;
 	};
 	let ui = &mut app.ui;
@@ -534,7 +534,8 @@ pub fn push(app: &mut Tern, title: impl Into<String>, build: impl FnOnce(&mut Te
 /// applying as you leave it).
 pub fn on_leave(app: &mut Tern, f: impl FnOnce(&mut Tern) + 'static) {
 	if let Some(top) = app
-		.phone_sheet
+		.phone_ui
+		.sheet
 		.open
 		.as_mut()
 		.and_then(|o| o.pages.last_mut())
@@ -546,7 +547,7 @@ pub fn on_leave(app: &mut Tern, f: impl FnOnce(&mut Tern) + 'static) {
 /// Retitles the shown page: its title and the line under it (a count or
 /// a place that changed while it shows).
 pub fn retitle(app: &mut Tern, title: impl Into<String>, sub: Option<String>) {
-	let Some(o) = app.phone_sheet.open.as_mut() else {
+	let Some(o) = app.phone_ui.sheet.open.as_mut() else {
 		return;
 	};
 	if let Some(top) = o.pages.last_mut() {
@@ -558,12 +559,16 @@ pub fn retitle(app: &mut Tern, title: impl Into<String>, sub: Option<String>) {
 
 /// How many pages the open sheet shows stacked (none while closed).
 pub fn depth(app: &Tern) -> usize {
-	app.phone_sheet.open.as_ref().map_or(0, |o| o.pages.len())
+	app.phone_ui
+		.sheet
+		.open
+		.as_ref()
+		.map_or(0, |o| o.pages.len())
 }
 
 /// Pops the shown page back to the one under it; false at the first page.
 pub fn pop(app: &mut Tern) -> bool {
-	let Some(o) = app.phone_sheet.open.as_mut() else {
+	let Some(o) = app.phone_ui.sheet.open.as_mut() else {
 		return false;
 	};
 	if o.pages.len() < 2 {
@@ -590,7 +595,7 @@ pub fn pop(app: &mut Tern) -> bool {
 /// its detents when the window's height changes (the keyboard), a field
 /// typing in it taking Large.
 pub fn sync(app: &mut Tern) {
-	let Some(o) = app.phone_sheet.open.as_ref() else {
+	let Some(o) = app.phone_ui.sheet.open.as_ref() else {
 		return;
 	};
 	if !super::phone::on(app) {
@@ -608,7 +613,7 @@ pub fn sync(app: &mut Tern) {
 		.filter(|&f| f == root || app.ui.ancestors(f).any(|a| a == root))
 		.and_then(|f| app.ui.closest(f, "input, textarea, [contenteditable]"))
 		.is_some();
-	let Some(o) = app.phone_sheet.open.as_mut() else {
+	let Some(o) = app.phone_ui.sheet.open.as_mut() else {
 		return;
 	};
 	if typing {
@@ -623,7 +628,7 @@ pub fn sync(app: &mut Tern) {
 
 /// What the open sheet shows (automation state).
 pub fn state(app: &Tern) -> Value {
-	app.phone_sheet.open.as_ref().map_or(Value::Null, |o| {
+	app.phone_ui.sheet.open.as_ref().map_or(Value::Null, |o| {
 		json!({
 			"detent": match o.detent {
 				Detent::Medium => "medium",
@@ -679,7 +684,7 @@ fn slide(ui: &mut Ui<Tern>, page: NodeId, share: f32) {
 /// Measures the open sheet's detents in the window as it is, and tells the
 /// sheets Medium's height (`--ps-mid` on the root, px).
 fn measure(app: &mut Tern) {
-	let Some(o) = app.phone_sheet.open.as_mut() else {
+	let Some(o) = app.phone_ui.sheet.open.as_mut() else {
 		return;
 	};
 	let vh = app.ui.viewport.h;
@@ -713,7 +718,7 @@ fn stop(ui: &mut Ui<Tern>, o: &mut Open) {
 /// Springs the open sheet from where it is, moving `v` px/s, to `to` (a
 /// detent), on a smooth spring.
 fn settle(app: &mut Tern, to: Option<Detent>, v: f32) {
-	let Some(o) = app.phone_sheet.open.as_mut() else {
+	let Some(o) = app.phone_ui.sheet.open.as_mut() else {
 		return;
 	};
 	let Some(detent) = to else {
@@ -799,13 +804,13 @@ fn fade(ui: &mut Ui<Tern>, nodes: [NodeId; 2], fade_in: bool, then: Option<Then>
 
 /// Closes the open sheet moving `v` px/s: see [`close`].
 fn leave(app: &mut Tern, v: f32) {
-	let Some(mut o) = app.phone_sheet.open.take() else {
+	let Some(mut o) = app.phone_ui.sheet.open.take() else {
 		return;
 	};
 	end_drag(&mut app.ui, &mut o);
 	stop(&mut app.ui, &mut o);
 	let (root, scrim) = (o.root, o.scrim);
-	if let Some((root, scrim)) = app.phone_sheet.leaving.replace((root, scrim)) {
+	if let Some((root, scrim)) = app.phone_ui.sheet.leaving.replace((root, scrim)) {
 		remove(&mut app.ui, root, scrim);
 	}
 	let ui = &mut app.ui;
@@ -820,8 +825,8 @@ fn leave(app: &mut Tern, v: f32) {
 	}
 	let gone: Box<dyn FnOnce(&mut Tern)> = Box::new(move |app: &mut Tern| {
 		remove(&mut app.ui, root, scrim);
-		if app.phone_sheet.leaving == Some((root, scrim)) {
-			app.phone_sheet.leaving = None;
+		if app.phone_ui.sheet.leaving == Some((root, scrim)) {
+			app.phone_ui.sheet.leaving = None;
 		}
 	});
 	if ui.reduced_motion {
@@ -837,10 +842,10 @@ fn leave(app: &mut Tern, v: f32) {
 /// Removes a sheet at once, its close actions still running: another sheet
 /// opening, or the shell going.
 fn teardown(app: &mut Tern) {
-	if let Some((root, scrim)) = app.phone_sheet.leaving.take() {
+	if let Some((root, scrim)) = app.phone_ui.sheet.leaving.take() {
 		remove(&mut app.ui, root, scrim);
 	}
-	let Some(mut o) = app.phone_sheet.open.take() else {
+	let Some(mut o) = app.phone_ui.sheet.open.take() else {
 		return;
 	};
 	end_drag(&mut app.ui, &mut o);
@@ -897,7 +902,8 @@ fn key(app: &mut Tern, ev: &mut Event) {
 /// Scrolling the body at Medium grows the sheet to Large first.
 fn wheel(app: &mut Tern, ev: &mut Event) {
 	if app
-		.phone_sheet
+		.phone_ui
+		.sheet
 		.open
 		.as_ref()
 		.is_some_and(|o| o.detent == Detent::Medium && o.geom.medium.is_some())
@@ -914,7 +920,7 @@ fn down(app: &mut Tern, ev: &mut Event) {
 	if ev.button != PointerButton::Primary {
 		return;
 	}
-	let Some(o) = app.phone_sheet.open.as_mut() else {
+	let Some(o) = app.phone_ui.sheet.open.as_mut() else {
 		return;
 	};
 	if o.drag.is_some() {
@@ -938,7 +944,7 @@ fn down(app: &mut Tern, ev: &mut Event) {
 /// press went [`SLOP`] px up or down, more than across (from the body: up
 /// only at Medium).
 fn moved(app: &mut Tern, ev: &mut Event) {
-	let Some(o) = app.phone_sheet.open.as_mut() else {
+	let Some(o) = app.phone_ui.sheet.open.as_mut() else {
 		return;
 	};
 	if o.drag.is_some() {
@@ -967,7 +973,7 @@ fn moved(app: &mut Tern, ev: &mut Event) {
 /// Moves the sheet with the pointer at `y` (document time `t`), rubber
 /// banding above Large; crossing a detent taps an impact.
 fn follow(app: &mut Tern, y: f32, t: f64) {
-	let Some(o) = app.phone_sheet.open.as_mut() else {
+	let Some(o) = app.phone_ui.sheet.open.as_mut() else {
 		return;
 	};
 	let Some(d) = o.drag.as_mut() else {
@@ -996,7 +1002,7 @@ fn follow(app: &mut Tern, y: f32, t: f64) {
 /// The pointer let go: a drag lands where its throw takes it ([`Geom::land`]);
 /// a press that caught the sheet in flight sends it on to its nearest detent.
 fn up(app: &mut Tern, ev: &mut Event) {
-	let Some(o) = app.phone_sheet.open.as_mut() else {
+	let Some(o) = app.phone_ui.sheet.open.as_mut() else {
 		return;
 	};
 	o.press = None;
@@ -1018,7 +1024,7 @@ fn up(app: &mut Tern, ev: &mut Event) {
 /// The system took the pointer: the sheet goes back to its detent, never
 /// treating the cancellation as a throw.
 fn cancelled(app: &mut Tern, _: &mut Event) {
-	let Some(o) = app.phone_sheet.open.as_mut() else {
+	let Some(o) = app.phone_ui.sheet.open.as_mut() else {
 		return;
 	};
 	o.press = None;

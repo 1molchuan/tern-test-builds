@@ -146,7 +146,7 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 	}
 	let setting = app.session.settings.clawdi;
 	let (wanted, decided) = PET.with_borrow_mut(|p| {
-		let seen = &mut app.clawdi.setting;
+		let seen = &mut app.desktop.clawdi.setting;
 		let opening = seen.is_none() && p.wanted.is_some();
 		let decided = *seen != Some(setting) && !opening && p.wanted != Some(setting);
 		if decided {
@@ -179,7 +179,7 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 /// Window `app` rendered (its session or its screens changed): its next
 /// sync looks at its agent panes again ([`report`]).
 pub const fn changed(app: &mut Tern) {
-	app.clawdi.looked = false;
+	app.desktop.clawdi.looked = false;
 }
 
 /// Tells the pet what changed in window `app`'s agent panes since its last
@@ -196,20 +196,20 @@ fn report(app: &mut Tern) {
 		true
 	});
 	if !open {
-		app.clawdi.watch = Watch::default();
-		app.clawdi.looked = false;
+		app.desktop.clawdi.watch = Watch::default();
+		app.desktop.clawdi.looked = false;
 		return;
 	}
-	if std::mem::replace(&mut app.clawdi.looked, true) {
+	if std::mem::replace(&mut app.desktop.clawdi.looked, true) {
 		return;
 	}
-	let id = *app.clawdi.id.get_or_insert_with(|| {
+	let id = *app.desktop.clawdi.id.get_or_insert_with(|| {
 		PET.with_borrow_mut(|p| {
 			p.windows += 1;
 			p.windows
 		})
 	});
-	let (news, working) = app.clawdi.watch.look(&app.session);
+	let (news, working) = app.desktop.clawdi.watch.look(&app.session);
 	if !news.is_empty() || working.is_some() {
 		tracing::debug!(?news, ?working, "desktop pet news");
 	}

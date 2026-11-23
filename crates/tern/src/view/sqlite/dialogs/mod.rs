@@ -26,6 +26,7 @@ use std::num::NonZero;
 use std::{fmt, path::PathBuf, str::FromStr, sync::Arc};
 
 pub use export_data::DataKind;
+pub(crate) use import_sql::Pending;
 use stencil_db::sqlite::{
 	ident::ObjectId,
 	import::Source,
@@ -905,7 +906,7 @@ pub fn import_csv_files(app: &mut Tern, id: u64) {
 pub fn import_csv_clipboard(app: &mut Tern, id: u64) {
 	if let Some(view) = app.stage.sqlite_mut(id) {
 		view.dialogs.clipboard = true;
-		app.paste = Some(crate::view::Paste::Pane);
+		app.input.paste = Some(crate::view::Paste::Pane);
 	}
 }
 

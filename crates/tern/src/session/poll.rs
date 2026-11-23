@@ -472,7 +472,7 @@ impl Session {
 		let git_changed = self.wakes.woken.is_none() && self.poll_git();
 		changed |= git_changed;
 		changed |= self.themes.poll();
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		{
 			changed |= self.agents.poll();
 		}

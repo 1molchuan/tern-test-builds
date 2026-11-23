@@ -368,7 +368,7 @@ pub fn available(app: &Tern) -> bool {
 
 /// Whether the sheet shows.
 pub const fn is_open(app: &Tern) -> bool {
-	app.cloud_env.open.is_some()
+	app.desktop.cloud_env.open.is_some()
 }
 
 /// Opens the sheet for the focused pane's checkout (or brings an open one
@@ -395,7 +395,7 @@ pub fn open_with_draft(app: &mut Tern, project: ProjectKey, root: PathBuf, draft
 
 /// Mounts the dialog and starts its worker.
 fn start(app: &mut Tern, root: PathBuf, project: Option<ProjectKey>, seed: Option<Definition>) {
-	if let Some(open) = &app.cloud_env.open {
+	if let Some(open) = &app.desktop.cloud_env.open {
 		if open.root == root && seed.is_none() {
 			open.log.unwrap_or(open.handle).focus_first(&mut app.ui);
 			return;
@@ -437,7 +437,7 @@ fn start(app: &mut Tern, root: PathBuf, project: Option<ProjectKey>, seed: Optio
 		.on_close(closed)
 		.open(&mut app.ui, panel);
 	let nodes = mount(&mut app.ui, handle, choice);
-	app.cloud_env.open = Some(Open {
+	app.desktop.cloud_env.open = Some(Open {
 		handle,
 		root,
 		choice,
@@ -604,7 +604,7 @@ fn work(init: Init, requests: &Receiver<Req>, replies: &Sender<Reply>, wake: &Wa
 /// Applies the worker's replies.
 pub fn poll(app: &mut Tern) {
 	loop {
-		let Some(open) = &mut app.cloud_env.open else {
+		let Some(open) = &mut app.desktop.cloud_env.open else {
 			return;
 		};
 		let Some(replies) = &open.replies else {
@@ -632,7 +632,7 @@ pub fn poll(app: &mut Tern) {
 
 /// Applies one reply.
 fn apply(app: &mut Tern, reply: Reply) {
-	let Some(open) = &mut app.cloud_env.open else {
+	let Some(open) = &mut app.desktop.cloud_env.open else {
 		return;
 	};
 	let handle = open.handle;
@@ -728,7 +728,7 @@ fn fresh(cloud: &CloudSettings, root: &Path) -> Definition {
 
 /// Asks again in [`POLL_MS`] while a build runs.
 fn schedule(app: &mut Tern) {
-	let Tern { ui, cloud_env, .. } = app;
+	let Tern { ui, desktop: super::Desktop { cloud_env, .. }, .. } = app;
 	let Some(open) = &mut cloud_env.open else {
 		return;
 	};
@@ -741,7 +741,7 @@ fn schedule(app: &mut Tern) {
 		return;
 	}
 	open.timer = Some(ui.after(POLL_MS, |app: &mut Tern| {
-		if let Some(open) = &mut app.cloud_env.open {
+		if let Some(open) = &mut app.desktop.cloud_env.open {
 			open.timer = None;
 			let _ = open.requests.send(Req::Lookup);
 		}
@@ -750,7 +750,7 @@ fn schedule(app: &mut Tern) {
 
 /// Fills the form from the draft.
 fn build_editor(app: &mut Tern) {
-	let Tern { ui, cloud_env, .. } = app;
+	let Tern { ui, desktop: super::Desktop { cloud_env, .. }, .. } = app;
 	let Some(open) = &mut cloud_env.open else {
 		return;
 	};
@@ -781,7 +781,13 @@ fn build_editor(app: &mut Tern) {
 		.on_change(|app: &mut Tern, v: &str| {
 			if let Some(size) = Size::ALL.into_iter().find(|s| s.wire() == v) {
 				edit(app, |d| d.size = size);
-				if let Some(editor) = app.cloud_env.open.as_mut().and_then(|o| o.editor.as_mut()) {
+				if let Some(editor) = app
+					.desktop
+					.cloud_env
+					.open
+					.as_mut()
+					.and_then(|o| o.editor.as_mut())
+				{
 					editor.size_row.set_help(&mut app.ui, Some(size.label()));
 				}
 			}
@@ -885,7 +891,7 @@ fn area(
 		.submit_policy(SubmitPolicy::Never)
 		.on_input(move |app, value| {
 			if text == Text::Setup
-				&& let Some(open) = &mut app.cloud_env.open
+				&& let Some(open) = &mut app.desktop.cloud_env.open
 			{
 				open.tried = true;
 			}
@@ -903,7 +909,7 @@ fn area(
 
 /// Rebuilds the variable rows from the draft, focusing row `focus`'s name.
 fn render_rows(app: &mut Tern, focus: Option<usize>) {
-	let Tern { ui, cloud_env, .. } = app;
+	let Tern { ui, desktop: super::Desktop { cloud_env, .. }, .. } = app;
 	let Some(open) = &mut cloud_env.open else {
 		return;
 	};
@@ -959,7 +965,7 @@ fn render_rows(app: &mut Tern, focus: Option<usize>) {
 
 /// Adds an empty variable row and focuses its name.
 fn add_row(app: &mut Tern) {
-	let Some(open) = &mut app.cloud_env.open else {
+	let Some(open) = &mut app.desktop.cloud_env.open else {
 		return;
 	};
 	open.draft.rows.push((String::new(), String::new()));
@@ -969,7 +975,7 @@ fn add_row(app: &mut Tern) {
 
 /// Removes variable row `index`.
 fn remove_row(app: &mut Tern, index: usize) {
-	let Some(open) = &mut app.cloud_env.open else {
+	let Some(open) = &mut app.desktop.cloud_env.open else {
 		return;
 	};
 	if index < open.draft.rows.len() {
@@ -980,7 +986,7 @@ fn remove_row(app: &mut Tern, index: usize) {
 
 /// Edits the draft and revalidates.
 fn edit(app: &mut Tern, f: impl FnOnce(&mut Draft)) {
-	let Some(open) = &mut app.cloud_env.open else {
+	let Some(open) = &mut app.desktop.cloud_env.open else {
 		return;
 	};
 	f(&mut open.draft);
@@ -990,7 +996,7 @@ fn edit(app: &mut Tern, f: impl FnOnce(&mut Draft)) {
 /// Marks what the draft gets wrong, shows why, updates the notes counter
 /// and enables what can run.
 fn validate(app: &mut Tern) {
-	let Tern { ui, cloud_env, .. } = app;
+	let Tern { ui, desktop: super::Desktop { cloud_env, .. }, .. } = app;
 	let Some(open) = &mut cloud_env.open else {
 		return;
 	};
@@ -1074,7 +1080,7 @@ fn enable(ui: &mut Ui<Tern>, button: NodeId, on: bool) {
 /// Shows where the environment stands: provider, status chip, hints, the
 /// last failure; then the buttons.
 fn sync(app: &mut Tern) {
-	let Tern { ui, cloud_env, .. } = app;
+	let Tern { ui, desktop: super::Desktop { cloud_env, .. }, .. } = app;
 	let Some(open) = &cloud_env.open else {
 		return;
 	};
@@ -1150,7 +1156,7 @@ fn sync(app: &mut Tern) {
 /// Save (the primary action): stores the draft as a new version and starts
 /// its build. A draft that cannot be saved shakes the card and says why.
 fn save(app: &mut Tern) {
-	let Some(open) = &mut app.cloud_env.open else {
+	let Some(open) = &mut app.desktop.cloud_env.open else {
 		return;
 	};
 	if open.busy.is_some() || open.editor.is_none() {
@@ -1180,7 +1186,7 @@ fn save(app: &mut Tern) {
 /// checkout's environment on a fresh machine (fixing the failed build's
 /// setup when the last build failed).
 fn agent(app: &mut Tern) {
-	let Some(open) = &app.cloud_env.open else {
+	let Some(open) = &app.desktop.cloud_env.open else {
 		return;
 	};
 	if open.busy.is_some() {
@@ -1208,7 +1214,7 @@ fn read_log(app: &mut Tern) {
 
 /// Sends `req` unless something already runs or nothing is saved.
 fn request(app: &mut Tern, req: Req, busy: Busy) {
-	let Some(open) = &mut app.cloud_env.open else {
+	let Some(open) = &mut app.desktop.cloud_env.open else {
 		return;
 	};
 	let saved = open.found.as_ref().is_some_and(|f| f.env.is_some());
@@ -1222,7 +1228,7 @@ fn request(app: &mut Tern, req: Req, busy: Busy) {
 
 /// Shows the build log, read-only, in a dialog over the sheet.
 fn show_log(app: &mut Tern, text: String) {
-	let Some(open) = &mut app.cloud_env.open else {
+	let Some(open) = &mut app.desktop.cloud_env.open else {
 		return;
 	};
 	if let Some(log) = open.log.take() {
@@ -1236,7 +1242,7 @@ fn show_log(app: &mut Tern, text: String) {
 		.size(DialogSize::Lg)
 		.cancel("Close")
 		.on_close(|app: &mut Tern| {
-			if let Some(open) = &mut app.cloud_env.open {
+			if let Some(open) = &mut app.desktop.cloud_env.open {
 				open.log = None;
 			}
 		})
@@ -1248,7 +1254,7 @@ fn show_log(app: &mut Tern, text: String) {
 	)
 	.root;
 	ui.focus(pre);
-	if let Some(open) = &mut app.cloud_env.open {
+	if let Some(open) = &mut app.desktop.cloud_env.open {
 		open.log = Some(handle);
 	}
 }
@@ -1256,14 +1262,14 @@ fn show_log(app: &mut Tern, text: String) {
 /// The sheet was dismissed (Esc, Close, ×): its worker ends once it
 /// finishes what it runs; a running build carries on.
 fn closed(app: &mut Tern) {
-	if let Some(open) = app.cloud_env.open.take() {
+	if let Some(open) = app.desktop.cloud_env.open.take() {
 		forget(app, open);
 	}
 }
 
 /// Closes the sheet.
 fn close(app: &mut Tern) {
-	if let Some(open) = app.cloud_env.open.take() {
+	if let Some(open) = app.desktop.cloud_env.open.take() {
 		open.handle.close(&mut app.ui);
 		forget(app, open);
 	}

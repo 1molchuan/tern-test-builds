@@ -892,7 +892,7 @@ pub fn close(app: &mut Tern) {
 	if ends {
 		app.session.close_window();
 	}
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	if !ends {
 		leave_daemon(app);
 	}
@@ -919,7 +919,7 @@ pub fn close(app: &mut Tern) {
 /// teardown.
 ///
 /// [`Session::leave_daemon`]: crate::session::Session::leave_daemon
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub(super) fn leave_daemon(app: &mut Tern) {
 	if !super::update::relaunches(app) {
 		app.session.leave_daemon();

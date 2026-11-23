@@ -335,7 +335,7 @@ pub fn mount(app: &mut Tern) {
 	)
 	.root;
 	ui.on_capture(body, EventKind::KeyDown, held_key);
-	app.softkeys.extra = ExtraKeys {
+	app.phone_ui.softkeys.extra = ExtraKeys {
 		row: r.row,
 		card,
 		caps,
@@ -432,22 +432,22 @@ pub fn sync(app: &mut Tern, typing: bool, chat: bool) {
 	sync_mine(app);
 	place_row(app);
 	let shown = typing && super::softkeys::key_row(app);
-	if shown != app.softkeys.extra.shown {
-		app.softkeys.extra.shown = shown;
-		let row = app.softkeys.extra.row;
+	if shown != app.phone_ui.softkeys.extra.shown {
+		app.phone_ui.softkeys.extra.shown = shown;
+		let row = app.phone_ui.softkeys.extra.row;
 		app.ui.set_attr(row, "hidden", !shown);
 		let panel = app.regions.panel;
 		app.ui.toggle_class(panel, "ph-keys", shown);
 		if !shown {
 			cancel_hold(app);
-			let look = &mut app.softkeys.extra.look;
+			let look = &mut app.phone_ui.softkeys.extra.look;
 			look.held = Held::default();
 			look.locked = false;
 		}
 	}
 	if shown {
 		let full = full_screen(app);
-		let look = &mut app.softkeys.extra.look;
+		let look = &mut app.phone_ui.softkeys.extra.look;
 		look.full = full;
 		look.chat = chat;
 	}
@@ -457,7 +457,7 @@ pub fn sync(app: &mut Tern, typing: bool, chat: bool) {
 /// Puts the row where the window's foot is: in the phone shell's card
 /// while the shell shows (it slides with the card), else in `<body>`.
 fn place_row(app: &mut Tern) {
-	let extra = &app.softkeys.extra;
+	let extra = &app.phone_ui.softkeys.extra;
 	let parent = if phone::on(app) {
 		extra.card
 	} else {
@@ -476,7 +476,7 @@ fn place_row(app: &mut Tern) {
 /// `html.ek-two` makes the row a row taller.
 fn sync_mine(app: &mut Tern) {
 	let settings = &app.session.settings;
-	if app.softkeys.extra.spelled == settings.extra_keys {
+	if app.phone_ui.softkeys.extra.spelled == settings.extra_keys {
 		return;
 	}
 	let spelled = settings.extra_keys.clone();
@@ -490,7 +490,7 @@ fn sync_mine(app: &mut Tern) {
 			},
 		})
 		.collect();
-	let extra = &mut app.softkeys.extra;
+	let extra = &mut app.phone_ui.softkeys.extra;
 	let strip = extra.strip;
 	let old = std::mem::take(&mut extra.mine);
 	extra.spelled = spelled;
@@ -513,14 +513,21 @@ fn sync_mine(app: &mut Tern) {
 	ui.set_attr(strip, "hidden", mine.is_empty());
 	let html = ui.root();
 	ui.toggle_class(html, "ek-two", !mine.is_empty());
-	app.softkeys.extra.mine = mine;
+	app.phone_ui.softkeys.extra.mine = mine;
 }
 
 /// The user's key `i` was tapped: its chords go to the focused pane's
 /// input in turn, as a hardware keyboard would press them; what ctrl and
 /// alt hold stays for the next key.
 fn press_mine(app: &mut Tern, i: usize) {
-	let Some(chords) = app.softkeys.extra.mine.get(i).map(|m| m.chords.clone()) else {
+	let Some(chords) = app
+		.phone_ui
+		.softkeys
+		.extra
+		.mine
+		.get(i)
+		.map(|m| m.chords.clone())
+	else {
 		return;
 	};
 	for chord in chords {
@@ -540,8 +547,8 @@ fn full_screen(app: &Tern) -> bool {
 /// while ctrl or alt is held goes as that chord instead (`true`), letting go
 /// of them (a locked ctrl stays).
 pub fn text(app: &mut Tern, text: &str) -> bool {
-	let held = app.softkeys.extra.look.held;
-	if !app.softkeys.extra.shown || held == Held::default() {
+	let held = app.phone_ui.softkeys.extra.look.held;
+	if !app.phone_ui.softkeys.extra.shown || held == Held::default() {
 		return false;
 	}
 	let mut chars = text.chars();
@@ -564,7 +571,7 @@ pub fn press_key(app: &mut Tern, key: Key) {
 
 /// Where the row stands (automation state).
 pub fn state(app: &Tern) -> Value {
-	let extra = &app.softkeys.extra;
+	let extra = &app.phone_ui.softkeys.extra;
 	let look = extra.look;
 	let pop = match extra.hold {
 		Hold::Open { chars, at, .. } => json!({
@@ -621,11 +628,11 @@ const fn chord(look: Look, i: usize) -> Option<Chord> {
 
 /// Cap `i` was tapped (`clicks`: its click count, 2 for a double tap).
 fn tap(app: &mut Tern, i: usize, clicks: u32) {
-	let look = app.softkeys.extra.look;
+	let look = app.phone_ui.softkeys.extra.look;
 	match does(look, i) {
 		Does::Ctrl => ctrl(app, clicks),
 		Does::Alt => {
-			app.softkeys.extra.look.held.alt = !look.held.alt;
+			app.phone_ui.softkeys.extra.look.held.alt = !look.held.alt;
 			paint(app);
 		},
 		Does::Press(key) => {
@@ -639,7 +646,7 @@ fn tap(app: &mut Tern, i: usize, clicks: u32) {
 /// ctrl was tapped: it latches, a double tap locks it, and a tap on a held
 /// or locked ctrl lets go.
 fn ctrl(app: &mut Tern, clicks: u32) {
-	let look = &mut app.softkeys.extra.look;
+	let look = &mut app.phone_ui.softkeys.extra.look;
 	let feel = match (look.held.ctrl, look.locked) {
 		(false, _) => {
 			look.held.ctrl = true;
@@ -661,7 +668,7 @@ fn ctrl(app: &mut Tern, clicks: u32) {
 
 /// Types `c`: as itself, or as a chord with what ctrl and alt hold.
 fn type_char(app: &mut Tern, c: char) {
-	let held = app.softkeys.extra.look.held;
+	let held = app.phone_ui.softkeys.extra.look.held;
 	if held == Held::default() {
 		Ui::handle_input(app, InputEvent::Text(c.to_string()));
 	} else {
@@ -673,7 +680,7 @@ fn type_char(app: &mut Tern, c: char) {
 /// A key went with what ctrl and alt held: alt lets go, and ctrl unless
 /// locked.
 fn let_go(app: &mut Tern) {
-	let look = &mut app.softkeys.extra.look;
+	let look = &mut app.phone_ui.softkeys.extra.look;
 	look.held = Held { ctrl: look.held.ctrl && look.locked, alt: false };
 	paint(app);
 }
@@ -689,28 +696,28 @@ fn history(app: &mut Tern) {
 fn down(app: &mut Tern, i: usize, ev: &mut Event) {
 	ev.prevent();
 	cancel_hold(app);
-	let look = app.softkeys.extra.look;
+	let look = app.phone_ui.softkeys.extra.look;
 	if look.held.ctrl || layer(look)[i].alts == Alts::None {
 		return;
 	}
 	let timer = app
 		.ui
 		.after(HOLD_MS, move |app: &mut Tern| held_long(app, i));
-	app.softkeys.extra.hold = Hold::Pending { cap: i, timer };
+	app.phone_ui.softkeys.extra.hold = Hold::Pending { cap: i, timer };
 }
 
 /// The finger rested [`HOLD_MS`] on cap `i`: `↑` opens History, `|` and `~`
 /// bud their popover with the cap's own character highlighted. Either way
 /// the lift clicks nothing.
 fn held_long(app: &mut Tern, i: usize) {
-	if !matches!(app.softkeys.extra.hold, Hold::Pending { cap, .. } if cap == i) {
+	if !matches!(app.phone_ui.softkeys.extra.hold, Hold::Pending { cap, .. } if cap == i) {
 		return;
 	}
 	app.ui.deny_click();
-	match layer(app.softkeys.extra.look)[i].alts {
-		Alts::None => app.softkeys.extra.hold = Hold::Idle,
+	match layer(app.phone_ui.softkeys.extra.look)[i].alts {
+		Alts::None => app.phone_ui.softkeys.extra.hold = Hold::Idle,
 		Alts::History => {
-			app.softkeys.extra.hold = Hold::Spent;
+			app.phone_ui.softkeys.extra.hold = Hold::Spent;
 			touch::haptic(app, Haptic::Light);
 			history(app);
 		},
@@ -720,7 +727,7 @@ fn held_long(app: &mut Tern, i: usize) {
 
 /// Buds the popover of `chars` from cap `i`.
 fn open(app: &mut Tern, i: usize, chars: &'static [char]) {
-	let extra = &app.softkeys.extra;
+	let extra = &app.phone_ui.softkeys.extra;
 	let (row, cap, pop, hl) = (extra.row, extra.caps[i], extra.pop, extra.hl);
 	let row_rect = app.ui.rect(row);
 	let cap_rect = app.ui.rect(cap);
@@ -738,7 +745,7 @@ fn open(app: &mut Tern, i: usize, chars: &'static [char]) {
 	}
 	ui.set_style(pop, format!("left:{left}px;--ek-o:{}px", center - left));
 	ui.set_attr(pop, "hidden", false);
-	app.softkeys.extra.hold = Hold::Open { cap: i, chars, at: None };
+	app.phone_ui.softkeys.extra.hold = Hold::Open { cap: i, chars, at: None };
 	highlight(app, Some(0));
 }
 
@@ -768,10 +775,10 @@ fn item_at(x: f32, y: f32, pop: stencil_ui::gfx::Rect, foot: f32, n: usize) -> O
 /// The finger moved while holding a cap: past [`HOLD_MS`], the popover's
 /// highlight follows it.
 fn follow(app: &mut Tern, x: f32, y: f32) {
-	let Hold::Open { cap, chars, .. } = app.softkeys.extra.hold else {
+	let Hold::Open { cap, chars, .. } = app.phone_ui.softkeys.extra.hold else {
 		return;
 	};
-	let (pop, cap) = (app.softkeys.extra.pop, app.softkeys.extra.caps[cap]);
+	let (pop, cap) = (app.phone_ui.softkeys.extra.pop, app.phone_ui.softkeys.extra.caps[cap]);
 	let rect = app.ui.rect(pop);
 	let cap_rect = app.ui.rect(cap);
 	let at = item_at(x, y, rect, cap_rect.y + cap_rect.h, chars.len());
@@ -781,7 +788,7 @@ fn follow(app: &mut Tern, x: f32, y: f32) {
 /// Highlights alternate `at` (none: the finger is off the popover), with a
 /// selection tick on reaching a new one.
 fn highlight(app: &mut Tern, at: Option<usize>) {
-	let Hold::Open { at: was, .. } = &mut app.softkeys.extra.hold else {
+	let Hold::Open { at: was, .. } = &mut app.phone_ui.softkeys.extra.hold else {
 		return;
 	};
 	if *was == at {
@@ -789,7 +796,7 @@ fn highlight(app: &mut Tern, at: Option<usize>) {
 	}
 	let crossed = was.is_some() && at.is_some();
 	*was = at;
-	let (pop, hl) = (app.softkeys.extra.pop, app.softkeys.extra.hl);
+	let (pop, hl) = (app.phone_ui.softkeys.extra.pop, app.phone_ui.softkeys.extra.hl);
 	app.ui.toggle_class(pop, "ek-off", at.is_none());
 	if let Some(i) = at {
 		app.ui
@@ -818,7 +825,7 @@ fn highlight(app: &mut Tern, at: Option<usize>) {
 /// The finger lifted off a held cap: on an alternate it types it; off the
 /// popover it types nothing; before [`HOLD_MS`] it's a tap (the click).
 fn lift(app: &mut Tern) {
-	let hold = std::mem::take(&mut app.softkeys.extra.hold);
+	let hold = std::mem::take(&mut app.phone_ui.softkeys.extra.hold);
 	match hold {
 		Hold::Pending { timer, .. } => app.ui.cancel_timer(timer),
 		Hold::Open { chars, at, .. } => {
@@ -833,7 +840,7 @@ fn lift(app: &mut Tern) {
 
 /// Drops a hold under way: its timer, its popover.
 fn cancel_hold(app: &mut Tern) {
-	match std::mem::take(&mut app.softkeys.extra.hold) {
+	match std::mem::take(&mut app.phone_ui.softkeys.extra.hold) {
 		Hold::Pending { timer, .. } => app.ui.cancel_timer(timer),
 		Hold::Open { .. } => close(app),
 		Hold::Idle | Hold::Spent => {},
@@ -842,7 +849,7 @@ fn cancel_hold(app: &mut Tern) {
 
 /// Hides the popover.
 fn close(app: &mut Tern) {
-	let pop = app.softkeys.extra.pop;
+	let pop = app.phone_ui.softkeys.extra.pop;
 	app.ui.set_attr(pop, "hidden", true);
 	app.ui.remove_class(pop, "ek-off");
 }
@@ -851,14 +858,14 @@ fn close(app: &mut Tern) {
 /// chat's or a terminal's), what ctrl and alt hold, the lock, and the caps'
 /// accessible names.
 fn paint(app: &mut Tern) {
-	let extra = &app.softkeys.extra;
+	let extra = &app.phone_ui.softkeys.extra;
 	let look = extra.look;
 	if extra.painted == Some(look) {
 		return;
 	}
 	let chat_changed = extra.painted.is_none_or(|was| was.chat != look.chat);
 	let (row, caps, names) = (extra.row, extra.caps, extra.names);
-	app.softkeys.extra.painted = Some(look);
+	app.phone_ui.softkeys.extra.painted = Some(look);
 	let ui = &mut app.ui;
 	ui.toggle_class(row, "ek-full", look.full || look.chat);
 	ui.toggle_class(row, "ek-chords", look.held.ctrl);
@@ -909,8 +916,8 @@ fn label(look: Look, i: usize) -> String {
 /// (Return, delete) or a hardware key takes them too, and they let go (a
 /// locked ctrl stays).
 fn held_key(app: &mut Tern, ev: &mut Event) {
-	let held = app.softkeys.extra.look.held;
-	if !app.softkeys.extra.shown
+	let held = app.phone_ui.softkeys.extra.look.held;
+	if !app.phone_ui.softkeys.extra.shown
 		|| held == Held::default()
 		|| !app.ui.has_class(ev.target, "tv-input")
 	{
@@ -1060,7 +1067,7 @@ mod tests {
 		app.ui.focus(input);
 		super::super::softkeys::resume(&mut app, true);
 
-		let extra = &app.softkeys.extra;
+		let extra = &app.phone_ui.softkeys.extra;
 		assert!(extra.shown, "the row rides the keyboard");
 		assert_eq!(app.ui.attr(extra.row, "hidden"), None);
 		assert_eq!(app.ui.parent(extra.row), Some(app.ui.body()), "at the window's foot");
@@ -1112,10 +1119,10 @@ mod tests {
 		app.ui.focus(input);
 		super::super::softkeys::resume(&mut app, true);
 
-		assert!(app.softkeys.extra.shown, "the row rides the keyboard in a chat");
+		assert!(app.phone_ui.softkeys.extra.shown, "the row rides the keyboard in a chat");
 		assert_eq!(state(&app)["layer"], "chat");
-		assert!(app.ui.has_class(app.softkeys.extra.row, "ek-full"), "the arrows show");
-		let chat = app.softkeys.extra.look;
+		assert!(app.ui.has_class(app.phone_ui.softkeys.extra.row, "ek-full"), "the arrows show");
+		let chat = app.phone_ui.softkeys.extra.look;
 		let alts = layer(chat).iter().all(|f| f.alts == Alts::None);
 		assert!(alts, "no History, no shell characters");
 		let latched = Look { held: Held { ctrl: true, alt: false }, ..chat };

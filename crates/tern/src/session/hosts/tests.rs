@@ -182,7 +182,7 @@ fn a_reconnecting_link_tries_again_after_its_backoff() {
 }
 
 #[test]
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn reconnect_resume_requires_cloud_idle_worker_and_cooldown() {
 	let now = Instant::now();
 	let link = LinkState::Reconnecting { attempt: 1, error: String::from("paused") };
@@ -205,7 +205,7 @@ fn reconnect_resume_requires_cloud_idle_worker_and_cooldown() {
 }
 
 #[test]
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn reconnecting_displays_resuming_until_link_returns() {
 	let started = Instant::now();
 	let mut resume = CloudResume {
@@ -245,7 +245,7 @@ fn reconnecting_displays_resuming_until_link_returns() {
 }
 
 #[test]
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn finished_resume_restores_latest_attempt_and_ignores_stale_workers() {
 	let started = Instant::now();
 	let mut resume = CloudResume {
@@ -277,7 +277,7 @@ fn finished_resume_restores_latest_attempt_and_ignores_stale_workers() {
 }
 
 #[test]
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn running_cloud_needs_no_lifecycle_change() {
 	assert_eq!(
 		recover_cloud(
@@ -292,7 +292,7 @@ fn running_cloud_needs_no_lifecycle_change() {
 }
 
 #[test]
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn resume_state_table() {
 	use stencil_e2b::{Error, State};
 	assert_eq!(resume_decision(Ok(State::Paused)).unwrap(), ResumeAction::Resume);
@@ -302,7 +302,7 @@ fn resume_state_table() {
 }
 
 #[test]
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn resume_failure_does_not_forget() {
 	assert!(
 		recover_cloud(
@@ -316,7 +316,7 @@ fn resume_failure_does_not_forget() {
 }
 
 #[test]
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn paused_cloud_wakes_once_and_gone_cloud_forgets_record() {
 	use std::{
 		cell::Cell,

@@ -86,7 +86,7 @@ struct Open {
 /// over its frame and whose presses leave the focus where it is; `None`
 /// while no peek is open (always off the phone).
 pub fn peeked(app: &Tern) -> Option<u64> {
-	app.phone_peek.open.as_ref().and_then(|o| o.pane)
+	app.phone_ui.peek.open.as_ref().and_then(|o| o.pane)
 }
 
 /// Follows the session each render: an open peek follows its tab's panes
@@ -162,7 +162,7 @@ pub fn open(app: &mut Tern) {
 	phone_sheet::open(app, spec, move |app, parts| {
 		build(app, parts, tab, chat, &rest, quote);
 	});
-	if phone_sheet::is_open(app) && app.phone_peek.open.is_some() {
+	if phone_sheet::is_open(app) && app.phone_ui.peek.open.is_some() {
 		show(app, first);
 		touch::haptic(app, Haptic::Light);
 	}
@@ -202,7 +202,7 @@ fn build(app: &mut Tern, parts: Parts, tab: u64, chat: u64, rest: &[u64], quote:
 			</button>
 		);
 	}
-	app.phone_peek.open = Some(Open {
+	app.phone_ui.peek.open = Some(Open {
 		tab,
 		chat,
 		pane: None,
@@ -219,7 +219,7 @@ fn build(app: &mut Tern, parts: Parts, tab: u64, chat: u64, rest: &[u64], quote:
 /// Lists panes `rest` as the pills over the frame, which show for two or
 /// more.
 fn list(app: &mut Tern, rest: &[u64]) {
-	let Tern { ui, session, phone_peek, .. } = app;
+	let Tern { ui, session, phone_ui: super::PhoneUi { peek: phone_peek, .. }, .. } = app;
 	let Some(o) = phone_peek.open.as_mut() else {
 		return;
 	};
@@ -262,7 +262,7 @@ fn pick(app: &mut Tern, pane: u64) {
 	}
 	touch::haptic(app, Haptic::Selection);
 	show(app, pane);
-	let Some(o) = app.phone_peek.open.as_ref() else {
+	let Some(o) = app.phone_ui.peek.open.as_ref() else {
 		return;
 	};
 	// The pane cross-fades in (reduced motion keeps cross-fades).
@@ -277,7 +277,7 @@ fn show(app: &mut Tern, pane: u64) {
 	let Some(root) = app.stage.pane_root(pane) else {
 		return;
 	};
-	let Some(o) = app.phone_peek.open.as_mut() else {
+	let Some(o) = app.phone_ui.peek.open.as_mut() else {
 		return;
 	};
 	let ui = &mut app.ui;
@@ -338,7 +338,7 @@ fn put_back(ui: &mut Ui<Tern>, o: &mut Open, stage: &super::stage::Stage) {
 /// The sheet closed (Done, a drag down, the scrim, Esc, Switch, Quote):
 /// the peeked pane goes back to the stage, which hides it again.
 fn unpeek(app: &mut Tern) {
-	let Some(mut o) = app.phone_peek.open.take() else {
+	let Some(mut o) = app.phone_ui.peek.open.take() else {
 		return;
 	};
 	put_back(&mut app.ui, &mut o, &app.stage);
@@ -349,7 +349,7 @@ fn unpeek(app: &mut Tern) {
 /// next, and the peek closes once its tab has no other pane, another tab
 /// shows or another pane took the focus.
 fn follow(app: &mut Tern) {
-	let Some(o) = app.phone_peek.open.as_ref() else {
+	let Some(o) = app.phone_ui.peek.open.as_ref() else {
 		return;
 	};
 	let here = others(app).filter(|(tab, chat, _)| *tab == o.tab && *chat == o.chat);
@@ -367,7 +367,7 @@ fn follow(app: &mut Tern) {
 		.filter(|p| !rest.contains(p))
 		.and_then(|_| rest.first().copied())
 	{
-		if let Some(o) = app.phone_peek.open.as_mut() {
+		if let Some(o) = app.phone_ui.peek.open.as_mut() {
 			// Its element went with the pane.
 			o.pane = None;
 			o.home = None;
@@ -379,7 +379,7 @@ fn follow(app: &mut Tern) {
 
 /// The panes' pills' dots follow what their panes run.
 fn sync_dots(app: &mut Tern) {
-	let Some(o) = app.phone_peek.open.as_ref() else {
+	let Some(o) = app.phone_ui.peek.open.as_ref() else {
 		return;
 	};
 	for &(id, el) in &o.listed {
@@ -419,7 +419,7 @@ fn copy(app: &mut Tern) {
 	};
 	app.ui.copy(out);
 	touch::haptic(app, Haptic::Light);
-	let Some(label) = app.phone_peek.open.as_ref().map(|o| o.copied) else {
+	let Some(label) = app.phone_ui.peek.open.as_ref().map(|o| o.copied) else {
 		return;
 	};
 	app.ui.set_text(label, "Copied");
@@ -433,7 +433,7 @@ fn copy(app: &mut Tern) {
 /// Quote in omp: the peeked pane's last output into the chat's composer as
 /// a fenced block (its draft, not sent), the peek closing onto it.
 fn quote_in(app: &mut Tern) {
-	let Some(chat) = app.phone_peek.open.as_ref().map(|o| o.chat) else {
+	let Some(chat) = app.phone_ui.peek.open.as_ref().map(|o| o.chat) else {
 		return;
 	};
 	let Some(out) = last_output(app) else {

@@ -1,0 +1,322 @@
+//! Bytes, stats and searches asked of a host's file hub: media, downloads,
+//! assets, hex pages and other blocks' reads.
+
+use super::*;
+
+/// Streams remote document `id`'s file (`file`) into a local copy for the
+/// platform's reader or player.
+pub(super) fn copy_external(app: &mut Tern, id: u64, file: &FileRef) {
+	let failed = stream_copy(app, id, file)
+		.err()
+		.map(|error| Load::Failed(failure(&wire::Error::Io(error.to_string()))));
+	if let Some(d) = app.files.doc_mut(id) {
+		d.load = failed.unwrap_or(Load::Loading { done: 0, total: d.size });
+	}
+}
+
+/// Streams `file` into a local copy owned by `key` (a document, or a
+/// surface media viewer: [`crate::view::surface_media::copied`] gets it), for
+/// the platform's reader or player.
+///
+/// # Errors
+/// The copy's file cannot be created.
+pub fn stream_copy(app: &mut Tern, key: u64, file: &FileRef) -> std::io::Result<()> {
+	let (out, copy) = LocalCopy::create(key, file)?;
+	let ticket = app.files.client.bytes(file, 0..u64::MAX);
+	app.files.fetches.push(Fetch {
+		ticket,
+		what: Fetching::Copy(key, out, copy),
+		bytes: Vec::new(),
+		size: 0,
+	});
+	Ok(())
+}
+
+/// Streams `file` for download `job` ([`crate::view::transfer::piece`] writes
+/// each piece where it goes, [`crate::view::transfer::unread`] hears why not);
+/// the hub's ticket.
+#[cfg(desktop)]
+pub fn fetch_download(app: &mut Tern, job: u64, file: &FileRef) -> u64 {
+	let ticket = app.files.client.bytes(file, 0..u64::MAX);
+	app.files.fetches.push(Fetch {
+		ticket,
+		what: Fetching::Download(job),
+		bytes: Vec::new(),
+		size: 0,
+	});
+	ticket
+}
+
+/// Reads `file` whole for surface media viewer `id`
+/// ([`crate::view::surface_media::fetched`] gets the bytes, `unread` why not).
+pub fn fetch_media(app: &mut Tern, id: u64, file: &FileRef) {
+	let ticket = app.files.client.bytes(file, 0..u64::MAX);
+	app.files
+		.fetches
+		.push(Fetch { ticket, what: Fetching::Media(id), bytes: Vec::new(), size: 0 });
+}
+
+/// Reads `file` whole as asset `path` of media viewer `id` (a model's
+/// sibling file): the answer goes to the viewer ([`EditorHost::media`]).
+pub fn fetch_asset(app: &mut Tern, id: u64, file: &FileRef, path: &str) {
+	let ticket = app.files.client.bytes(file, 0..u64::MAX);
+	app.files.fetches.push(Fetch {
+		ticket,
+		what: Fetching::Asset(id, path.to_owned()),
+		bytes: Vec::new(),
+		size: 0,
+	});
+}
+
+/// Where image `name` (as a Markdown file `base` names it, decoded) is:
+/// under the file's folder, or, `/`-rooted, under the root of the
+/// repository holding the file, as GitHub reads a README's (the
+/// filesystem's outside one, or for a file on another host).
+pub(super) fn asset_path(base: &FileRef, name: &str) -> PathBuf {
+	let dir = base.dir();
+	if let Some(rest) = name.strip_prefix('/')
+		&& crate::session::hosts::on_this_machine(base.host)
+		&& let Some(root) = dir.ancestors().find(|d| d.join(".git").exists())
+	{
+		return root.join(rest);
+	}
+	dir.join(name)
+}
+
+/// Drops owner `key`'s reads under way (a surface media viewer's file, its
+/// local copy, its model's sibling files): it reloads or went. Their
+/// answers are ignored; a copy's file is removed.
+pub fn cancel_fetches(app: &mut Tern, key: u64) {
+	app.files.fetches.retain(|f| {
+		!matches!(
+			f.what,
+			Fetching::Media(id) | Fetching::Copy(id, ..) | Fetching::Asset(id, _) if id == key
+		)
+	});
+}
+
+/// Fetches External document `id`'s bytes for the hex view (they are not
+/// held while the platform's reader shows the file).
+pub(super) fn fetch_hex(app: &mut Tern, id: u64) {
+	let Some(file) = app
+		.files
+		.doc_mut(id)
+		.filter(|d| d.fetch.is_none())
+		.map(|d| d.file.clone())
+	else {
+		return;
+	};
+	if crate::session::hosts::on_this_machine(file.host) {
+		// On this machine: paged from disk, never read whole.
+		let opened = open_pages(&file);
+		if let Some(d) = app.files.doc_mut(id) {
+			match opened {
+				Ok((pages, _)) => d.pages = Some(pages),
+				Err(error) => d.load = Load::Failed(failure(&wire::Error::Io(error.to_string()))),
+			}
+		}
+		return;
+	}
+	let ticket = app.files.client.bytes(&file, 0..u64::MAX);
+	if let Some(d) = app.files.doc_mut(id) {
+		d.fetch = Some((ticket, Vec::new()));
+		d.load = Load::Loading { done: 0, total: d.size };
+	}
+}
+
+/// A byte fetch finished: hands an asset to its view, opens Compare,
+/// shows a remote External file's local copy, or keeps a block's bytes
+/// for [`fetched_bytes`].
+pub(super) fn fetched(app: &mut Tern, fetch: Fetch) {
+	match fetch.what {
+		Fetching::Peek(n) => crate::view::quicklook::fetched(app, n, fetch.bytes, fetch.size),
+		Fetching::Asset(block, path) => answer_asset(app, block, &path, Ok(Arc::from(fetch.bytes))),
+		Fetching::Copy(doc, out, copy) => {
+			// Closed before the copy shows, so it reads complete.
+			#[cfg_attr(
+				target_arch = "wasm32",
+				expect(clippy::drop_non_drop, reason = "the web's `File` holds nothing to close")
+			)]
+			drop(out);
+			if crate::view::surface_media::owns(doc) {
+				crate::view::surface_media::copied(app, doc, copy);
+			} else if let Some(d) = app.files.doc_mut(doc) {
+				d.local = Some(copy);
+				d.load = Load::Ready;
+			}
+		},
+		Fetching::Media(id) => crate::view::surface_media::fetched(app, id, Arc::from(fetch.bytes)),
+		Fetching::Disk(block) => {
+			let Tern { ui, stage, files, .. } = app;
+			let Some(text) = files.doc_of_block(block).and_then(|d| d.text.clone()) else {
+				return;
+			};
+			let Some(view) = stage.file_mut(block) else {
+				return;
+			};
+			let text = text.borrow();
+			let disk = stencil_textbuf::encoding::decode_as(&fetch.bytes, text.meta.stored.encoding);
+			view.compare(ui, &text, &disk.rope);
+		},
+		Fetching::Note(block) => disk::fetched(app, block, &fetch.bytes),
+		Fetching::Block(block, key) => {
+			app.files
+				.arrived
+				.push((block, key, Ok(Arc::from(fetch.bytes))));
+		},
+		// Parsed as its pieces came (`profiler::piece`).
+		Fetching::Profile(_) => {},
+		// Written as its pieces came (`transfer::piece`).
+		#[cfg(desktop)]
+		Fetching::Download(_) => {},
+	}
+}
+
+/// Hands asset `path` of block `block` (a file block, or the peek's view)
+/// to its view; any other media viewer's id ([`EditorHost::media`]: a git
+/// compare side, a surface's media node) to that viewer.
+pub(super) fn answer_asset(
+	app: &mut Tern,
+	block: u64,
+	path: &str,
+	bytes: Result<Arc<[u8]>, String>,
+) {
+	if let Some(EditorMut { ui, view, .. }) = EditorHost::editor(app, block) {
+		view.asset(ui, path, bytes);
+	} else if let Some(stencil_editor::MediaMut { ui, view }) = EditorHost::media(app, block) {
+		view.asset(ui, path, bytes);
+	}
+}
+
+/// When the file at `path` on this machine last changed (ns since the
+/// epoch), for a card the hub sent only the size for.
+pub(super) fn local_mtime(path: &Path) -> Option<i64> {
+	std::fs::metadata(path)
+		.and_then(|m| m.modified())
+		.ok()
+		.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+		.and_then(|t| i64::try_from(t.as_nanos()).ok())
+}
+
+/// A modification time as people read it.
+pub(super) fn modified(ns: i64) -> String {
+	let secs = ns.div_euclid(1_000_000_000);
+	jiff_like(secs)
+}
+
+/// `secs` since the epoch as `2026-09-29 08:41` in UTC (headless-stable).
+pub(super) fn jiff_like(secs: i64) -> String {
+	let days = secs.div_euclid(86_400);
+	let rem = secs.rem_euclid(86_400);
+	let (h, m) = (rem / 3600, (rem % 3600) / 60);
+	// Civil from days (Howard Hinnant's algorithm).
+	let z = days + 719_468;
+	let era = z.div_euclid(146_097);
+	let doe = z - era * 146_097;
+	let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+	let y = yoe + era * 400;
+	let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+	let mp = (5 * doy + 2) / 153;
+	let d = doy - (153 * mp + 2) / 5 + 1;
+	let mo = if mp < 10 { mp + 3 } else { mp - 9 };
+	let y = if mo <= 2 { y + 1 } else { y };
+	format!("{y:04}-{mo:02}-{d:02} {h:02}:{m:02}")
+}
+
+/// Asks `file`'s hub what it is; `reply` gets the answer.
+pub fn stat(
+	app: &mut Tern,
+	file: &FileRef,
+	reply: impl FnOnce(&mut Tern, Result<wire::Stat, wire::Error>) + 'static,
+) {
+	let ticket = app.files.client.stat(file);
+	let reply: StatReply = Box::new(reply);
+	app.files.stats.push((ticket, reply));
+}
+
+/// Finds `query` in the project holding `dir` on `host` through its hub
+/// ([`client::Files::search`]), ending the search before; the finds go to
+/// [`crate::view::palette::found`].
+pub(in crate::view) fn search(app: &mut Tern, host: HostId, dir: &Path, query: &str) -> u64 {
+	let ticket = app.files.client.search(host, dir, query);
+	// A search that fails at once (no link, an old daemon) is heard on the
+	// next poll.
+	app.files.waker.wake();
+	ticket
+}
+
+/// Stops search `ticket` ([`search`]).
+pub(in crate::view) fn end_search(app: &mut Tern, ticket: u64) {
+	app.files.client.end_search(ticket);
+}
+
+/// Reads `file` whole through its host's hub for block `block`: the bytes,
+/// or why not, come from [`fetched_bytes`] under `key`.
+pub fn fetch_bytes(app: &mut Tern, block: u64, file: &FileRef, key: String) {
+	let ticket = app.files.client.bytes(file, 0..u64::MAX);
+	app.files.fetches.push(Fetch {
+		ticket,
+		what: Fetching::Block(block, key),
+		bytes: Vec::new(),
+		size: 0,
+	});
+}
+
+/// Block `block`'s [`fetch_bytes`] that ended since the last call: key,
+/// and the bytes or why not.
+pub fn fetched_bytes(app: &mut Tern, block: u64) -> Vec<(String, Fetched)> {
+	app.files
+		.arrived
+		.extract_if(.., |(b, ..)| *b == block)
+		.map(|(_, key, bytes)| (key, bytes))
+		.collect()
+}
+
+/// Block `block`'s [`fetch_bytes`] under keys starting with `prefix` that
+/// ended since the last call.
+///
+/// Each is its key, and the bytes or why not. Readers
+/// sharing a block (a pane's images, a surface's file reads) each take
+/// only their own.
+pub fn fetched_bytes_under(app: &mut Tern, block: u64, prefix: &str) -> Vec<(String, Fetched)> {
+	app.files
+		.arrived
+		.extract_if(.., |(b, key, _)| *b == block && key.starts_with(prefix))
+		.map(|(_, key, bytes)| (key, bytes))
+		.collect()
+}
+
+/// Reads `range` of `file`'s bytes through its host's hub for force-click
+/// peek `n` (the answer comes to [`crate::view::quicklook::fetched`]).
+pub(in crate::view) fn fetch_peek(
+	app: &mut Tern,
+	n: u64,
+	file: &FileRef,
+	range: std::ops::Range<u64>,
+) {
+	let ticket = app.files.client.bytes(file, range);
+	app.files
+		.fetches
+		.push(Fetch { ticket, what: Fetching::Peek(n), bytes: Vec::new(), size: 0 });
+}
+
+/// Reads profile block `block`'s `file` through its host's hub, at most
+/// [`crate::view::profiler::MAX_PROFILE_BYTES`] of it, when that hub is reached
+/// (`None`: not now). Its pieces go to [`crate::view::profiler::piece`] by the
+/// returned ticket, a failure to [`crate::view::profiler::unread`].
+pub(in crate::view) fn read_profile(app: &mut Tern, block: u64, file: &FileRef) -> Option<u64> {
+	if !app.files.client.reaches(file.host) {
+		return None;
+	}
+	let ticket = app
+		.files
+		.client
+		.bytes(file, 0..crate::view::profiler::MAX_PROFILE_BYTES);
+	app.files.fetches.push(Fetch {
+		ticket,
+		what: Fetching::Profile(block),
+		bytes: Vec::new(),
+		size: 0,
+	});
+	Some(ticket)
+}

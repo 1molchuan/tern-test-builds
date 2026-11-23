@@ -1308,7 +1308,7 @@ impl Events {
 
 	/// Every name [`Self::named`] takes, `all` first (`tern events
 	/// --filter` completes them).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	pub(crate) fn names() -> impl Iterator<Item = &'static str> {
 		std::iter::once(Self::ALL_NAME).chain(Self::NAMED.iter().map(|(name, _)| *name))
 	}

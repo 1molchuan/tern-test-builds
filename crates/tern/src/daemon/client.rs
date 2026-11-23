@@ -1261,7 +1261,7 @@ impl Client {
 	}
 
 	/// Takes `reply` as if the daemon sent it (window tests).
-	#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))))]
+	#[cfg(all(test, desktop))]
 	pub(crate) fn hear(&self, reply: Reply) {
 		self.shared.apply(reply);
 	}
@@ -2455,10 +2455,10 @@ fn client_nonce() -> u128 {
 }
 
 /// Keeps what a client would send (tests).
-#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))))]
+#[cfg(all(test, desktop))]
 struct Recorder(Arc<Mutex<Vec<Request>>>);
 
-#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))))]
+#[cfg(all(test, desktop))]
 impl Transport for Recorder {
 	fn send(&self, request: &Request) {
 		self.0.lock().push(request.clone());
@@ -2473,7 +2473,7 @@ impl Transport for Recorder {
 
 /// A client of a daemon at protocol `level` on a machine with `room`, which
 /// records what it would send instead (window tests).
-#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))))]
+#[cfg(all(test, desktop))]
 pub(crate) fn recording(level: u32, room: Option<Room>) -> (Client, Arc<Mutex<Vec<Request>>>) {
 	let sent = Arc::new(Mutex::new(Vec::new()));
 	let shared = Arc::new(Shared::new(Recorder(Arc::clone(&sent))));
@@ -2481,5 +2481,5 @@ pub(crate) fn recording(level: u32, room: Option<Room>) -> (Client, Arc<Mutex<Ve
 	(Client::from_shared(shared), sent)
 }
 
-#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))))]
+#[cfg(all(test, desktop))]
 mod tests;

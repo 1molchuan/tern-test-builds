@@ -848,7 +848,7 @@ pub fn reveal_in_finder(app: &mut Tern) {
 /// The remote folder Upload Files… uploads into: with `at_cursor` the
 /// cursor folder or a cursor file's folder, else the root; `None` on this
 /// machine's tree.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn upload_dir(app: &Tern, at_cursor: bool) -> Option<(hosts::HostId, String)> {
 	let root = app.session.files.root()?;
 	if hosts::on_this_machine(root.key.host) {
@@ -870,7 +870,7 @@ pub fn upload_dir(app: &Tern, at_cursor: bool) -> Option<(hosts::HostId, String)
 /// Upload Files…: asks for files and folders of this machine and uploads
 /// them into [`upload_dir`] (the root's unless `at_cursor`; a local tree
 /// beeps).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn upload_files(app: &mut Tern, at_cursor: bool) {
 	match upload_dir(app, at_cursor) {
 		Some((host, dir)) => crate::view::transfer::pick_upload(app, host, dir, None),
@@ -880,7 +880,7 @@ pub fn upload_files(app: &mut Tern, at_cursor: bool) {
 
 /// The selected rows of a remote tree (else the cursor row), as Download
 /// takes them; `None` on this machine's tree or with nothing selected.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn download_selection(app: &Tern) -> Option<(hosts::HostId, Vec<crate::daemon::open::Remote>)> {
 	let root = app.session.files.root()?;
 	if hosts::on_this_machine(root.key.host) {
@@ -905,7 +905,7 @@ pub fn download_selection(app: &Tern) -> Option<(hosts::HostId, Vec<crate::daemo
 
 /// Download: copies the selection of a remote tree into this machine's
 /// Downloads folder (a local tree beeps).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn download(app: &mut Tern) {
 	match download_selection(app) {
 		Some((host, files)) => crate::view::transfer::download(app, host, files, None),

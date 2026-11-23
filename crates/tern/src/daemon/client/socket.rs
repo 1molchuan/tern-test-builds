@@ -162,7 +162,7 @@ impl BoundedQueue {
 	}
 
 	/// Current waiting bytes, or `None` when closed.
-	#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))))]
+	#[cfg(all(test, desktop))]
 	pub(in crate::daemon) fn waiting(&self) -> Option<usize> {
 		*self.bytes.lock()
 	}

@@ -81,17 +81,17 @@ struct Rows {
 
 /// The window's side of `tool`'s manager.
 fn side<'a>(app: &'a mut Tern, tool: &Tool) -> &'a mut View {
-	&mut app.managed.0[tool.slot()]
+	&mut app.desktop.managed.0[tool.slot()]
 }
 
 /// [`side`], read only.
 fn seen<'a>(app: &'a Tern, tool: &Tool) -> &'a View {
-	&app.managed.0[tool.slot()]
+	&app.desktop.managed.0[tool.slot()]
 }
 
 /// A desktop window's launch: the managers may run once it can be woken.
 pub fn launch(app: &mut Tern) {
-	for view in &mut app.managed.0 {
+	for view in &mut app.desktop.managed.0 {
 		view.applies = true;
 	}
 }

@@ -17,7 +17,7 @@ use stencil_git::{
 	repo::{OpenMode, RowAction, Selection},
 };
 use stencil_kit::{MenuHandle, MenuItem};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use stencil_sys::console::windowless;
 use stencil_tern_icons::Icon;
 use stencil_ui::NodeId;
@@ -619,7 +619,7 @@ pub fn file(app: &mut Tern, origin: &Origin, path: &str, scope: FileScope, x: f3
 /// The file menu's items for apps on this machine: the external editor,
 /// the default app and the file manager.
 fn this_machine_items(app: &Tern, origin: &Origin, p: &str, items: &mut Vec<MenuItem<Tern>>) {
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	{
 		let editor = app.session.settings.git.external_editor.trim();
 		if !editor.is_empty() {
@@ -632,7 +632,7 @@ fn this_machine_items(app: &Tern, origin: &Origin, p: &str, items: &mut Vec<Menu
 			);
 		}
 	}
-	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+	#[cfg(not(desktop))]
 	let _ = app;
 	items.push(item("Open with default app", Icon::Open, {
 		let (o, p) = (origin.clone(), p.to_owned());
@@ -801,7 +801,7 @@ fn absolute(origin: &Origin, path: Option<&str>) -> PathBuf {
 /// window has no console, so on Windows the tool gets none: editors set
 /// here are GUI programs, often behind a `.cmd` shim (`code`) whose
 /// `cmd.exe` would otherwise flash a console window.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn spawn_line(app: &mut Tern, line: &str, arg: &Path, what: &str) {
 	let mut parts = line.split_whitespace();
 	let Some(program) = parts.next() else {
@@ -833,7 +833,7 @@ fn spawn_line(app: &mut Tern, line: &str, arg: &Path, what: &str) {
 
 /// Opens `path` (or the repository) of `origin`'s repository, on this
 /// machine ([`here`]), in the external editor.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn external_editor(app: &mut Tern, origin: &Origin, path: Option<&str>) {
 	let target = absolute(origin, path);
 	let line = app.session.settings.git.external_editor.clone();

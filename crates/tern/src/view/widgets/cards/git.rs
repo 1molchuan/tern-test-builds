@@ -256,7 +256,7 @@ impl Branch {
 
 /// Starts reading the details of the checkout at `root` on a pool thread;
 /// the receiver gets them, and the window wakes.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 #[expect(
 	clippy::unnecessary_wraps,
 	reason = "builds without git (the other `spawn`) start no read: `None`"
@@ -275,7 +275,7 @@ fn spawn(cx: &Cx<'_>, root: PathBuf, summary: Summary) -> Option<flume::Receiver
 }
 
 /// This build runs no git: the card shows the summary alone.
-#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+#[cfg(not(desktop))]
 fn spawn(_: &Cx<'_>, _: PathBuf, _: Summary) -> Option<flume::Receiver<Details>> {
 	None
 }
@@ -674,7 +674,7 @@ fn commits(ui: &mut Ui<Tern>, list: NodeId, v: &View) {
 }
 
 /// The background read.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod read {
 	use std::{collections::HashSet, path::Path};
 

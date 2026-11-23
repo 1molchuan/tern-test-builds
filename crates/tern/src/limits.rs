@@ -74,13 +74,13 @@ impl From<stencil_procs::Capacity> for Room {
 
 /// This machine's [`Room`]; `None` where Tern runs no programs of its own
 /// (the web client, iOS).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn this_room() -> Option<Room> {
 	Some(Room::from(stencil_procs::capacity()))
 }
 
 /// This machine's [`Room`]: none, Tern runs no programs here.
-#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+#[cfg(not(desktop))]
 pub const fn this_room() -> Option<Room> {
 	None
 }

@@ -106,9 +106,9 @@ pub fn open(app: &mut Tern) {
 		.on_close(closed)
 		.open(&mut app.ui, scope);
 	app.ui.add_class(dialog.card, "tn-perm-card");
-	app.permissions.slots = build(&mut app.ui, dialog.body);
-	app.permissions.dialog = Some(dialog);
-	app.permissions.shown = None;
+	app.desktop.permissions.slots = build(&mut app.ui, dialog.body);
+	app.desktop.permissions.dialog = Some(dialog);
+	app.desktop.permissions.shown = None;
 	show(app);
 	// No row's action comes first: focus starts on Done, as on a default
 	// button.
@@ -120,12 +120,15 @@ pub fn open(app: &mut Tern) {
 
 /// Whether the guide is open.
 fn is_open(app: &Tern) -> bool {
-	app.permissions.dialog.is_some_and(|d| d.is_open(&app.ui))
+	app.desktop
+		.permissions
+		.dialog
+		.is_some_and(|d| d.is_open(&app.ui))
 }
 
 /// Closes the guide.
 fn close(app: &mut Tern) {
-	if let Some(dialog) = app.permissions.dialog {
+	if let Some(dialog) = app.desktop.permissions.dialog {
 		dialog.close(&mut app.ui);
 	}
 	closed(app);
@@ -133,7 +136,7 @@ fn close(app: &mut Tern) {
 
 /// The guide closed: its nodes go.
 fn closed(app: &mut Tern) {
-	let view = &mut app.permissions;
+	let view = &mut app.desktop.permissions;
 	view.dialog = None;
 	view.slots.clear();
 	view.shown = None;
@@ -251,10 +254,14 @@ fn show(app: &mut Tern) {
 	let now = ROWS
 		.each_ref()
 		.map(|row| app.system.permission(row.permission));
-	if app.permissions.shown == Some(now) {
+	if app.desktop.permissions.shown == Some(now) {
 		return;
 	}
-	for ((row, slot), granted) in ROWS.iter().zip(app.permissions.slots.clone()).zip(now) {
+	for ((row, slot), granted) in ROWS
+		.iter()
+		.zip(app.desktop.permissions.slots.clone())
+		.zip(now)
+	{
 		app.ui.clear_children(slot);
 		let Some(on) = granted else {
 			continue;
@@ -273,7 +280,7 @@ fn show(app: &mut Tern) {
 		.root;
 		ui.add_class(chip, if on { "on" } else { "off" });
 	}
-	app.permissions.shown = Some(now);
+	app.desktop.permissions.shown = Some(now);
 }
 
 /// The window came back to the front, perhaps from System Settings: the
@@ -310,7 +317,7 @@ fn show_developer_tools(app: &mut Tern) {
 		command.push('\'');
 	}
 	close(app);
-	app.permissions.spctl = app
+	app.desktop.permissions.spctl = app
 		.session
 		.new_tab_with(Launch { command: Some(command), ..Launch::default() });
 	app.render();
@@ -319,10 +326,10 @@ fn show_developer_tools(app: &mut Tern) {
 /// Each frame: brings the guide back once the `spctl` tab's command ended,
 /// and offers it once per Mac ([`offer`]).
 pub fn tick(app: &mut Tern) {
-	if let Some(pane) = app.permissions.spctl
+	if let Some(pane) = app.desktop.permissions.spctl
 		&& app.session.pane(pane).is_none_or(|p| p.exited.is_some())
 	{
-		app.permissions.spctl = None;
+		app.desktop.permissions.spctl = None;
 		open(app);
 	}
 	offer(app);
@@ -332,7 +339,7 @@ pub fn tick(app: &mut Tern) {
 /// once this machine's daemon settled and no sign-in card shows (one that
 /// opens after covers it).
 fn offer(app: &mut Tern) {
-	if app.permissions.offered
+	if app.desktop.permissions.offered
 		|| app.session.files.headless
 		|| crate::commit().is_none()
 		|| !app.session.local_settled()
@@ -340,7 +347,7 @@ fn offer(app: &mut Tern) {
 	{
 		return;
 	}
-	app.permissions.offered = true;
+	app.desktop.permissions.offered = true;
 	if first_offer() {
 		open(app);
 	}

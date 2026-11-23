@@ -61,9 +61,9 @@ pub mod carly;
 pub mod chooser;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod clawdi;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub mod cloud;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub mod cloud_env;
 pub mod commands;
 pub mod complete;
@@ -98,7 +98,7 @@ pub(crate) mod keymap;
 pub(crate) mod keys;
 pub mod lightbox;
 pub mod link;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub mod managed;
 pub mod melt;
 pub mod menus;
@@ -109,7 +109,7 @@ pub mod notebook;
 pub mod notices;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod open;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod page_stills;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pair;
@@ -149,6 +149,7 @@ pub mod qol;
 pub mod quick;
 pub mod quicklook;
 pub mod read;
+pub(crate) mod reconnect;
 #[cfg(target_os = "macos")]
 pub mod relocate;
 #[cfg(not(target_arch = "wasm32"))]
@@ -162,7 +163,7 @@ pub mod screen;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod screenshot;
 pub mod secure;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub mod session_link;
 pub mod sessions;
 #[cfg(not(target_arch = "wasm32"))]
@@ -191,9 +192,9 @@ pub mod thumbs;
 pub mod tmux;
 pub mod touch;
 mod transcript;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub mod transfer;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub mod update;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod upload;
@@ -230,7 +231,12 @@ use crate::{
 /// index in it ([`editor_block_index`]): an editor id has room for 40 bits
 /// of a block, not its pane id, which passes them once the daemon has
 /// welcomed 256 windows over its life (each takes 2³² ids) or names another
-/// host in its top byte. One entry per block a view ever gave an editor.
+/// host in its top byte. It grows by one entry the first time a block gets
+/// an editor and never shrinks: ids already handed out live on in editor
+/// state and the events that name it, so an index must keep naming its
+/// block rather than be reused for another. Bounded in practice: one `u64`
+/// per SQLite or notebook block the process ever edited, hundreds over a
+/// long session, so kilobytes and a short scan.
 static EDITOR_BLOCKS: parking_lot::Mutex<Vec<u64>> = parking_lot::Mutex::new(Vec::new());
 
 /// The index the editor ids of block `block` name it by
@@ -458,31 +464,13 @@ pub struct Tern {
 	pub find:           find::Find,
 	/// The open context menu or rename field.
 	pub menus:          menus::Menus,
-	/// The key sequence under way (tmux's prefix, then a key).
-	pub sequence:       keys::Sequence,
-	/// The modifier taps under way (⌘ twice asks Carly).
-	pub taps:           keys::Taps,
-	/// The ← taps omp's ←← is made of ([`surface::tray_keys`]).
-	pub left_taps:      surface::LeftTaps,
+	/// Input under way ([`Input`]).
+	pub input:          Input,
 	/// ⌘Q or the window asked to quit.
 	pub quit:           bool,
 	/// The running world command's real-time state.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub script:         world::Script,
-	/// A clipboard paste waiting for the host
-	/// ([`Doc::sync`](stencil_window::Doc::sync)).
-	pub paste:          Option<Paste>,
-	/// The pastes waiting for the host's own Paste, where only that one
-	/// reads the clipboard (iOS, [`window`]'s `ask_paste`): until it is
-	/// chosen, or the user does something else.
-	pub paste_held:     Option<HeldPaste>,
-	/// Where the last pointer press landed (viewport px): where the host's
-	/// Paste shows for a paste one of Tern's controls asked for, the finger
-	/// that tapped the control having lifted by then.
-	pub pressed_at:     Option<[f32; 2]>,
-	/// The pane whose grid's input field shows its composer to the host's
-	/// text system ([`composer::publish`]).
-	pub host_text:      Option<u64>,
 	/// Shell calls to the system (open files and links).
 	pub system:         stencil_system::System,
 	/// Quick pickers (interface style, go to directory, insert path, move
@@ -523,10 +511,8 @@ pub struct Tern {
 	/// registration, the grants held and a pushed notification's click.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub push:           push::View,
-	/// The phone's Attention sheet and its quiet finish in sight.
-	pub attention:      attention::Attention,
-	/// The phone's word on a lost connection.
-	pub link:           link::Link,
+	/// The phone shell's views ([`PhoneUi`]).
+	pub phone_ui:       PhoneUi,
 	/// Tab peek and Mission Control.
 	pub peek:           peek::Peek,
 	/// Parked panes: the pile and the hand.
@@ -538,35 +524,13 @@ pub struct Tern {
 	pub faces:          deck::Faces,
 	/// Three fingers swiping between tabs.
 	pub tabswipe:       tabswipe::TabSwipe,
-	/// The phone shell: its top bar and drawer.
-	pub phone:          phone::Phone,
-	/// The phone's bottom sheet, when one is open.
-	pub phone_sheet:    phone_sheet::PhoneSheet,
-	/// The top bar's pill for an omp subagent on the phone.
-	pub phone_agent:    phone_agent::Pill,
 	/// The command log and the History sheet ([`term_history`]).
 	pub history:        term_history::History,
-	/// The phone's edit menu over a terminal's touch selection.
-	pub term_select:    term_select::State,
-	/// The phone's running, exited and crashed terminal parts: the Stop
-	/// pill, the confirm sheet, the crash bar.
-	pub term_run:       term_run::TermRun,
-	/// The phone's peek at a split tab's other panes.
-	pub phone_peek:     phone_peek::PhonePeek,
-	/// The software keyboard on a touch client: what raises it, its key row.
-	pub softkeys:       softkeys::SoftKeys,
 	/// The window's wake until the first frame is up (then the session's
 	/// shells start; see [`window`]).
 	pub launch:         window::Launch,
-	/// Pending wake producers, shared with callbacks installed on workers.
-	woken:              Option<Woken>,
-	/// When the timer re-polling for a held synchronized update fires, so one
-	/// timer covers every pane's hold ([`Self::wake_for_sync`]).
-	pub sync_wake:      Option<Instant>,
-	/// Output a window wake parsed has yet to reach the views that show
-	/// screens: they re-render once in the next frame's tick, however many
-	/// wakes delivered output before it ([`Self::poll_deferred`]).
-	pub screens_stale:  bool,
+	/// When the window wakes ([`ViewWakes`]).
+	pub wakes:          ViewWakes,
 	/// The session buttons.
 	pub sessions:       sessions::Sessions,
 	/// The host buttons, popover and Add remote host dialog.
@@ -629,18 +593,10 @@ pub struct Tern {
 	pub asks:           ask::Asks,
 	/// Closing the window was confirmed ([`guard`]): the next sync closes it.
 	pub close_window:   bool,
-	/// The question whether to replace a stale daemon is open
-	/// ([`daemon::ask`]).
+	/// The window's questions and offers about this machine's daemon
+	/// ([`DaemonPrompts`]).
 	#[cfg(not(target_arch = "wasm32"))]
-	pub daemon_asking:  bool,
-	/// The outdated daemon was upgraded or its restart offered
-	/// ([`daemon::offer`]).
-	#[cfg(not(target_arch = "wasm32"))]
-	pub daemon_offered: bool,
-	/// The card offering to restart a daemon whose code identity macOS
-	/// privacy holds against its programs ([`daemon::renew`]).
-	#[cfg(target_os = "macos")]
-	pub renew:          daemon::Renew,
+	pub daemon_ux:      DaemonPrompts,
 	/// The GPUs that stopped responding while windows drew ([`hangs`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub hangs:          hangs::Hangs,
@@ -650,45 +606,17 @@ pub struct Tern {
 	pub whats_new:      Option<String>,
 	/// The Stencil account and its sign-in card.
 	pub account:        account::View,
-	/// The macOS permissions guide ([`permissions`]).
-	#[cfg(target_os = "macos")]
-	pub permissions:    permissions::View,
+	/// What only a desktop window runs ([`Desktop`]).
+	#[cfg(desktop)]
+	pub desktop:        Desktop,
 	/// The signed-in account's profile picture on its avatars.
 	pub picture:        picture::Picture,
 	/// This window among the process's windows.
 	pub windows:        windows::Window,
-	/// The quick terminal's side of this window, when it is the quick
-	/// terminal ([`quick`]).
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	pub quick:          Option<quick::Quick>,
-	/// The desktop pet's setting as this window last saw it.
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	pub clawdi:         clawdi::Seen,
-	/// Auto update: the updater, where it stands, the Restart pills.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	pub update:         update::View,
-	/// The managers of omp, ovnfs and ABKit: where each stands.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	pub managed:        managed::Views,
-	/// Send to cloud: the running job, the machines, the progress pills.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	pub cloud:          cloud::View,
-	/// The Cloud environment… sheet, while it is open.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	pub cloud_env:      cloud_env::Sheet,
-	/// The Connect from mobile sheet ([`pair`]).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	pub pair:           pair::Sheet,
-	/// Session links being looked up in the daemon ([`session_link`]).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	pub session_links:  session_link::Lookups,
 	/// This machine's files on their way to a remote host's pane or Carly
 	/// ([`upload`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub uploads:        upload::Uploads,
-	/// Files moved between this machine and a remote host ([`transfer`]).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	pub transfers:      transfer::Transfers,
 	/// The searches Google predicts for what is typed into browser blocks'
 	/// address fields ([`browser::Predictions`]).
 	#[cfg(not(target_arch = "wasm32"))]
@@ -702,13 +630,6 @@ pub struct Tern {
 	pub carly:          carly::Carly,
 	/// The window half of this machine's plugins ([`crate::plugins`]).
 	pub plugins:        crate::plugins::Window,
-	/// When the timer re-polling for the plugins' next timer fires
-	/// ([`Self::wake_for_plugins`]).
-	pub plugin_wake:    Option<Instant>,
-	/// App time (ms) of the frame asked for the host halves' next timer on a
-	/// headless session's clock ([`Self::tick_plugin_clock`]).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	pub plugin_due:     Option<f64>,
 	/// The remote hosts' plugin style sheets ([`plugins::sync_css`]).
 	pub plugin_sheets:  plugins::Sheets,
 	/// The fonts of `tern web serve`'s host a browser tab loads for the
@@ -721,12 +642,220 @@ pub struct Tern {
 	_home:              Option<Arc<stencil_login::home::Home>>,
 }
 
+/// The phone shell's views: its top bar and drawer, bottom sheet, agent
+/// pill, split peek, terminal touch parts, software keys, Attention sheet
+/// and lost-link word.
+#[derive(Default)]
+pub struct PhoneUi {
+	/// The phone's Attention sheet and its quiet finish in sight.
+	pub attention:   attention::Attention,
+	/// The phone's word on a lost connection.
+	pub link:        link::Link,
+	/// The phone shell: its top bar and drawer.
+	pub bar:         phone::Phone,
+	/// The phone's bottom sheet, when one is open.
+	pub sheet:       phone_sheet::PhoneSheet,
+	/// The top bar's pill for an omp subagent on the phone.
+	pub agent:       phone_agent::Pill,
+	/// The phone's edit menu over a terminal's touch selection.
+	pub term_select: term_select::State,
+	/// The phone's running, exited and crashed terminal parts: the Stop
+	/// pill, the confirm sheet, the crash bar.
+	pub term_run:    term_run::TermRun,
+	/// The phone's peek at a split tab's other panes.
+	pub peek:        phone_peek::PhonePeek,
+	/// The software keyboard on a touch client: what raises it, its key row.
+	pub softkeys:    softkeys::SoftKeys,
+}
+
+/// What only a desktop window runs: updates, managed tools, Send to
+/// cloud, pairing, session links, transfers, the permissions guide, the
+/// quick terminal and the desktop pet.
+#[cfg(desktop)]
+#[derive(Default)]
+pub struct Desktop {
+	/// The macOS permissions guide ([`permissions`]).
+	#[cfg(target_os = "macos")]
+	pub permissions:   permissions::View,
+	/// The quick terminal's side of this window, when it is the quick
+	/// terminal ([`quick`]).
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	pub quick:         Option<quick::Quick>,
+	/// The desktop pet's setting as this window last saw it.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	pub clawdi:        clawdi::Seen,
+	/// Auto update: the updater, where it stands, the Restart pills.
+	pub update:        update::View,
+	/// The managers of omp, ovnfs and ABKit: where each stands.
+	pub managed:       managed::Views,
+	/// Send to cloud: the running job, the machines, the progress pills.
+	pub cloud:         cloud::View,
+	/// The Cloud environment… sheet, while it is open.
+	pub cloud_env:     cloud_env::Sheet,
+	/// The Connect from mobile sheet ([`pair`]).
+	pub pair:          pair::Sheet,
+	/// Session links being looked up in the daemon ([`session_link`]).
+	pub session_links: session_link::Lookups,
+	/// Files moved between this machine and a remote host ([`transfer`]).
+	pub transfers:     transfer::Transfers,
+}
+
+/// Input under way: key sequences and taps, pastes waiting for the host,
+/// the last press and the pane showing its composer to the host's text
+/// system.
+#[derive(Default)]
+pub struct Input {
+	/// The key sequence under way (tmux's prefix, then a key).
+	pub sequence:   keys::Sequence,
+	/// The modifier taps under way (⌘ twice asks Carly).
+	pub taps:       keys::Taps,
+	/// The ← taps omp's ←← is made of ([`surface::tray_keys`]).
+	pub left_taps:  surface::LeftTaps,
+	/// A clipboard paste waiting for the host
+	/// ([`Doc::sync`](stencil_window::Doc::sync)).
+	pub paste:      Option<Paste>,
+	/// The pastes waiting for the host's own Paste, where only that one
+	/// reads the clipboard (iOS, [`window`]'s `ask_paste`): until it is
+	/// chosen, or the user does something else.
+	pub paste_held: Option<HeldPaste>,
+	/// Where the last pointer press landed (viewport px): where the host's
+	/// Paste shows for a paste one of Tern's controls asked for, the finger
+	/// that tapped the control having lifted by then.
+	pub pressed_at: Option<[f32; 2]>,
+	/// The pane whose grid's input field shows its composer to the host's
+	/// text system ([`composer::publish`]).
+	pub host_text:  Option<u64>,
+}
+
+/// When the window wakes: its tagged wake producers, the timers for held
+/// synchronized updates and plugin timers, and output waiting to render.
+#[derive(Default)]
+pub struct ViewWakes {
+	/// Pending wake producers, shared with callbacks installed on workers.
+	woken:             Option<Woken>,
+	/// When the timer re-polling for a held synchronized update fires, so one
+	/// timer covers every pane's hold ([`Self::wake_for_sync`]).
+	pub sync_wake:     Option<Instant>,
+	/// Output a window wake parsed has yet to reach the views that show
+	/// screens: they re-render once in the next frame's tick, however many
+	/// wakes delivered output before it ([`Self::poll_deferred`]).
+	pub screens_stale: bool,
+	/// When the timer re-polling for the plugins' next timer fires
+	/// ([`Self::wake_for_plugins`]).
+	pub plugin_wake:   Option<Instant>,
+	/// App time (ms) of the frame asked for the host halves' next timer on a
+	/// headless session's clock ([`Self::tick_plugin_clock`]).
+	#[cfg(desktop)]
+	pub plugin_due:    Option<f64>,
+}
+
+/// The window's questions and offers about this machine's daemon.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+pub struct DaemonPrompts {
+	/// The question whether to replace a stale daemon is open
+	/// ([`daemon::ask`]).
+	pub asking:  bool,
+	/// The outdated daemon was upgraded or its restart offered
+	/// ([`daemon::offer`]).
+	pub offered: bool,
+	/// The card offering to restart a daemon whose code identity macOS
+	/// privacy holds against its programs ([`daemon::renew`]).
+	#[cfg(target_os = "macos")]
+	pub renew:   daemon::Renew,
+}
+
+/// A wake producer [`Tern::poll_producers`] drains: the sources whose news
+/// it consumes and what drains it.
+struct Producer {
+	/// The sources that wake it, any one of them enough; empty: every poll.
+	wakes: &'static [Source],
+	/// What drains it.
+	poll:  fn(&mut Tern),
+}
+
+/// The service, file, host, account and agent producers in producer→consumer
+/// order: a consumer comes after every producer whose results it reads.
+const PRODUCERS: &[Producer] = &[
+	#[cfg(target_arch = "wasm32")]
+	Producer { wakes: &[Source::WebFonts], poll: crate::web::fonts::land },
+	Producer { wakes: &[Source::Git], poll: poll_git_state },
+	Producer { wakes: &[Source::Picker, Source::Browse], poll: picker::poll },
+	Producer { wakes: &[Source::Browse], poll: crumbs::poll },
+	Producer { wakes: &[Source::FileTree], poll: files::poll },
+	Producer { wakes: &[Source::Palette, Source::Browse], poll: palette::poll },
+	Producer { wakes: &[Source::Files], poll: file::poll },
+	Producer { wakes: &[Source::Procs], poll: procs::poll },
+	// A remote host's meters and widget cards' processes arrive as process
+	// replies.
+	Producer { wakes: &[Source::Widgets, Source::Procs], poll: widgets::poll },
+	Producer { wakes: &[Source::Screen], poll: screen::poll },
+	#[cfg(not(target_arch = "wasm32"))]
+	Producer { wakes: &[Source::Scan], poll: scan::poll },
+	Producer { wakes: &[Source::Git, Source::Files], poll: git::poll },
+	Producer { wakes: &[Source::Sqlite, Source::Files], poll: sqlite::poll },
+	// These views consume file-service handles after file::poll applied the
+	// hub replies, as well as their own worker results.
+	Producer { wakes: &[Source::Notebooks, Source::Files], poll: notebook::poll },
+	Producer { wakes: &[Source::Files], poll: board::poll },
+	Producer { wakes: &[Source::Canvases], poll: canvas::poll },
+	Producer { wakes: &[Source::Profiles, Source::Files], poll: profiler::poll },
+	Producer { wakes: &[Source::Termlinks, Source::Files], poll: termlinks::poll },
+	#[cfg(not(target_arch = "wasm32"))]
+	Producer { wakes: &[Source::Hosts], poll: hosts::poll },
+	#[cfg(not(target_arch = "wasm32"))]
+	Producer { wakes: &[Source::Open], poll: open::poll },
+	#[cfg(desktop)]
+	Producer { wakes: &[Source::Account], poll: account::poll },
+	#[cfg(not(target_arch = "wasm32"))]
+	Producer { wakes: &[Source::Picture], poll: picture::poll },
+	#[cfg(desktop)]
+	Producer { wakes: &[Source::Update], poll: update::poll },
+	#[cfg(desktop)]
+	Producer { wakes: &[Source::Managed], poll: managed::poll },
+	// Signing in can start the Stencil keeper without a cloud reply.
+	#[cfg(desktop)]
+	Producer { wakes: &[Source::Cloud, Source::Account], poll: cloud::poll },
+	#[cfg(desktop)]
+	Producer { wakes: &[Source::CloudEnv], poll: cloud_env::poll },
+	#[cfg(desktop)]
+	Producer { wakes: &[Source::Pair], poll: pair::poll },
+	#[cfg(desktop)]
+	Producer { wakes: &[Source::SessionLinks], poll: session_link::poll },
+	#[cfg(not(target_arch = "wasm32"))]
+	Producer { wakes: &[Source::Upload], poll: poll_uploads },
+	#[cfg(not(target_arch = "wasm32"))]
+	Producer { wakes: &[Source::Push], poll: push::poll },
+	#[cfg(not(target_arch = "wasm32"))]
+	Producer { wakes: &[Source::Predictions], poll: browser::poll },
+	#[cfg(not(target_arch = "wasm32"))]
+	Producer { wakes: &[], poll: crate::plugins::pending::poll },
+	Producer { wakes: &[Source::Carly], poll: carly::poll_news },
+];
+
+/// Re-renders when the session's git state changed: repositories it tracks
+/// report status on their own workers.
+fn poll_git_state(app: &mut Tern) {
+	if app.session.poll_git() {
+		app.render();
+	}
+}
+
+/// Drains uploads and, on the desktop, transfers: both report on the
+/// upload wake.
+#[cfg(not(target_arch = "wasm32"))]
+fn poll_uploads(app: &mut Tern) {
+	upload::poll(app);
+	#[cfg(desktop)]
+	transfer::poll(app);
+}
+
 impl Tern {
 	/// Whether this window is the quick terminal ([`quick`]; never off the
 	/// desktop).
 	pub const fn is_quick(&self) -> bool {
 		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-		return self.quick.is_some();
+		return self.desktop.quick.is_some();
 		#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 		false
 	}
@@ -764,16 +893,10 @@ impl Tern {
 			palette: palette::Palette::default(),
 			find: find::Find::default(),
 			menus: menus::Menus::default(),
-			sequence: keys::Sequence::default(),
-			taps: keys::Taps::default(),
-			left_taps: surface::LeftTaps::default(),
+			input: Input::default(),
 			quit: false,
 			#[cfg(not(target_arch = "wasm32"))]
 			script: world::Script::default(),
-			paste: None,
-			paste_held: None,
-			pressed_at: None,
-			host_text: None,
 			system: stencil_system::System::default(),
 			picker: picker::Picker::default(),
 			agents_seen: Vec::new(),
@@ -792,25 +915,15 @@ impl Tern {
 			notices: notices::Notices::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			push: push::View::default(),
-			attention: attention::Attention::default(),
-			link: link::Link::default(),
+			phone_ui: PhoneUi::default(),
 			peek: peek::Peek::default(),
 			park: park::View::default(),
 			thumbs: thumbs::Thumbs::default(),
 			faces: deck::Faces::default(),
 			tabswipe: tabswipe::TabSwipe::default(),
-			phone: phone::Phone::default(),
-			phone_sheet: phone_sheet::PhoneSheet::default(),
-			phone_agent: phone_agent::Pill::default(),
 			history: term_history::History::default(),
-			term_select: term_select::State::default(),
-			term_run: term_run::TermRun::default(),
-			phone_peek: phone_peek::PhonePeek::default(),
-			softkeys: softkeys::SoftKeys::default(),
 			launch: window::Launch::default(),
-			woken: None,
-			sync_wake: None,
-			screens_stale: false,
+			wakes: ViewWakes::default(),
 			sessions: sessions::Sessions::default(),
 			hosts: hosts::Hosts::default(),
 			prefs: prefs::Prefs::default(),
@@ -844,39 +957,17 @@ impl Tern {
 			asks: ask::Asks::default(),
 			close_window: false,
 			#[cfg(not(target_arch = "wasm32"))]
-			daemon_asking: false,
-			#[cfg(not(target_arch = "wasm32"))]
-			daemon_offered: false,
-			#[cfg(target_os = "macos")]
-			renew: daemon::Renew::default(),
+			daemon_ux: DaemonPrompts::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			hangs: hangs::Hangs::default(),
 			whats_new: None,
 			account: account::View::default(),
-			#[cfg(target_os = "macos")]
-			permissions: permissions::View::default(),
+			#[cfg(desktop)]
+			desktop: Desktop::default(),
 			picture: picture::Picture::default(),
 			windows: windows::Window::default(),
-			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-			quick: None,
-			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-			clawdi: clawdi::Seen::default(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-			update: update::View::default(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-			managed: managed::Views::default(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-			cloud: cloud::View::default(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-			cloud_env: cloud_env::Sheet::default(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-			pair: pair::Sheet::default(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-			session_links: session_link::Lookups::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			uploads: upload::Uploads::default(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-			transfers: transfer::Transfers::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			predictions: browser::Predictions::default(),
 			#[cfg(not(target_arch = "wasm32"))]
@@ -887,9 +978,6 @@ impl Tern {
 			plugins: crate::plugins::Window::default(),
 			#[cfg(target_arch = "wasm32")]
 			plugins: crate::plugins::Window,
-			plugin_wake: None,
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-			plugin_due: None,
 			plugin_sheets: plugins::Sheets::default(),
 			#[cfg(target_arch = "wasm32")]
 			web_fonts: crate::web::fonts::Fonts::default(),
@@ -900,7 +988,7 @@ impl Tern {
 		app.session.enable_open_routes();
 		// Browser blocks draw the pages they showed before at once; headless
 		// sessions leave no files and keep none.
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		if !app.session.ephemeral() {
 			page_stills::install(&mut app.ui);
 		}
@@ -926,9 +1014,9 @@ impl Tern {
 		sessions::mount(&mut app);
 		hosts::mount(&mut app);
 		prefs::mount(&mut app);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		update::mount(&mut app);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		cloud::mount(&mut app);
 		git::mount(&mut app);
 		carly::mount(&mut app);
@@ -951,7 +1039,7 @@ impl Tern {
 		if melt::hold(self) {
 			return;
 		}
-		self.screens_stale = false;
+		self.wakes.screens_stale = false;
 		self.render_host_and_theme();
 		self.render_chrome_layout();
 		self.render_stage();
@@ -1043,16 +1131,16 @@ impl Tern {
 		crumbs::sync(self);
 		file::send::note_focus(self);
 		account::sync(self);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		update::sync(self);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		cloud::sync(self);
 		carly::configure(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		daemon::offer(self);
 		#[cfg(target_os = "macos")]
 		daemon::renew(self);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		self.session.toast_repo_notes();
 		for toast in self.session.out.take_toasts() {
 			match toast.pane {
@@ -1114,6 +1202,7 @@ impl Tern {
 	/// Gives a view-owned job its own source, retaining headless session wakes.
 	fn source_wake(&self, source: Source) -> stencil_thread::Wake {
 		self
+			.wakes
 			.woken
 			.as_ref()
 			.map_or_else(|| self.session.waker_for(source), |woken| woken.tagged(source))
@@ -1123,13 +1212,17 @@ impl Tern {
 	/// renders until the next frame ([`Self::render_stale_screens`]).
 	/// Untagged refreshes retain a full poll.
 	pub fn poll_deferred(&mut self) {
-		let sources = self.woken.as_ref().map_or(Sources::all(), Woken::take);
-		self.poll_then(sources, |app| app.screens_stale = true);
+		let sources = self
+			.wakes
+			.woken
+			.as_ref()
+			.map_or(Sources::all(), Woken::take);
+		self.poll_then(sources, |app| app.wakes.screens_stale = true);
 	}
 
 	/// Re-renders the screens' views when output left them stale.
 	pub fn render_stale_screens(&mut self) {
-		if std::mem::take(&mut self.screens_stale) {
+		if std::mem::take(&mut self.wakes.screens_stale) {
 			self.render_screens();
 		}
 	}
@@ -1144,128 +1237,12 @@ impl Tern {
 		rendered
 	}
 
-	/// Drains source-gated service, file, host, account and agent producers in
-	/// producer→consumer order.
+	/// Drains the [`PRODUCERS`] the woken `sources` select, in table order.
 	fn poll_producers(&mut self, sources: Sources) {
-		#[cfg(target_arch = "wasm32")]
-		if sources.has(Source::WebFonts) {
-			crate::web::fonts::land(self);
-		}
-		if sources.has(Source::Git) && self.session.poll_git() {
-			self.render();
-		}
-		if sources.has(Source::Picker) || sources.has(Source::Browse) {
-			picker::poll(self);
-		}
-		if sources.has(Source::Browse) {
-			crumbs::poll(self);
-		}
-		if sources.has(Source::FileTree) {
-			files::poll(self);
-		}
-		if sources.has(Source::Palette) || sources.has(Source::Browse) {
-			palette::poll(self);
-		}
-		if sources.has(Source::Files) {
-			file::poll(self);
-		}
-		if sources.has(Source::Procs) {
-			procs::poll(self);
-		}
-		// A remote host's meters and widget cards' processes arrive as
-		// process replies.
-		if sources.has(Source::Widgets) || sources.has(Source::Procs) {
-			widgets::poll(self);
-		}
-		if sources.has(Source::Screen) {
-			screen::poll(self);
-		}
-		#[cfg(not(target_arch = "wasm32"))]
-		if sources.has(Source::Scan) {
-			scan::poll(self);
-		}
-		if sources.has(Source::Git) || sources.has(Source::Files) {
-			git::poll(self);
-		}
-		if sources.has(Source::Sqlite) || sources.has(Source::Files) {
-			sqlite::poll(self);
-		}
-		// These views consume file-service handles after file::poll applied
-		// the hub replies, as well as their own worker results.
-		if sources.has(Source::Notebooks) || sources.has(Source::Files) {
-			notebook::poll(self);
-		}
-		if sources.has(Source::Files) {
-			board::poll(self);
-		}
-		if sources.has(Source::Canvases) {
-			canvas::poll(self);
-		}
-		if sources.has(Source::Profiles) || sources.has(Source::Files) {
-			profiler::poll(self);
-		}
-		if sources.has(Source::Termlinks) || sources.has(Source::Files) {
-			termlinks::poll(self);
-		}
-		#[cfg(not(target_arch = "wasm32"))]
-		if sources.has(Source::Hosts) {
-			hosts::poll(self);
-		}
-		#[cfg(not(target_arch = "wasm32"))]
-		if sources.has(Source::Open) {
-			open::poll(self);
-		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		if sources.has(Source::Account) {
-			account::poll(self);
-		}
-		#[cfg(not(target_arch = "wasm32"))]
-		if sources.has(Source::Picture) {
-			picture::poll(self);
-		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		if sources.has(Source::Update) {
-			update::poll(self);
-		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		if sources.has(Source::Managed) {
-			managed::poll(self);
-		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		if sources.has(Source::Cloud) || sources.has(Source::Account) {
-			// Signing in can start the Stencil keeper without a cloud reply.
-			cloud::poll(self);
-		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		if sources.has(Source::CloudEnv) {
-			cloud_env::poll(self);
-		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		if sources.has(Source::Pair) {
-			pair::poll(self);
-		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		if sources.has(Source::SessionLinks) {
-			session_link::poll(self);
-		}
-		#[cfg(not(target_arch = "wasm32"))]
-		if sources.has(Source::Upload) {
-			upload::poll(self);
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-			transfer::poll(self);
-		}
-		#[cfg(not(target_arch = "wasm32"))]
-		if sources.has(Source::Push) {
-			push::poll(self);
-		}
-		#[cfg(not(target_arch = "wasm32"))]
-		if sources.has(Source::Predictions) {
-			browser::poll(self);
-		}
-		#[cfg(not(target_arch = "wasm32"))]
-		crate::plugins::pending::poll(self);
-		if sources.has(Source::Carly) {
-			carly::poll_news(self);
+		for producer in PRODUCERS {
+			if producer.wakes.is_empty() || producer.wakes.iter().any(|&source| sources.has(source)) {
+				(producer.poll)(self);
+			}
 		}
 	}
 
@@ -1282,7 +1259,11 @@ impl Tern {
 			changed |= find::poll(self);
 		}
 		if sources.has(Source::Session) {
-			match self.session.poll() {
+			let polled = self.session.poll();
+			// Hosts whose daemon came back hand it to their block sessions
+			// before anything renders them.
+			reconnect::poll(self);
+			match polled {
 				Polled::State => {
 					self.render();
 					changed = false;
@@ -1311,7 +1292,7 @@ impl Tern {
 		// A password prompt's start or end may be all a wake brings.
 		secure::sync(self);
 		plugins::effects(self);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		if sources.has(Source::Prefs) {
 			prefs::poll(self);
 		}
@@ -1321,14 +1302,14 @@ impl Tern {
 			None => {},
 		}
 		let auto_updates = self.session.out.take_auto_updates();
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		for host in auto_updates {
 			hosts::update::auto(self, host);
 		}
-		#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+		#[cfg(not(desktop))]
 		let _ = auto_updates;
 		// `tern restart`: Restart Tern.
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		if self.session.out.take_relaunch() {
 			update::relaunch(self);
 		}
@@ -1353,10 +1334,10 @@ impl Tern {
 	/// timer at a time, moved earlier when a sooner one appears).
 	fn wake_for_plugins(&mut self, due: Instant) {
 		let now = Instant::now();
-		if self.plugin_wake.is_some_and(|w| w > now && w <= due) {
+		if self.wakes.plugin_wake.is_some_and(|w| w > now && w <= due) {
 			return;
 		}
-		self.plugin_wake = Some(due);
+		self.wakes.plugin_wake = Some(due);
 		let ms = due.saturating_duration_since(now).as_secs_f64() * 1000.0 + 1.0;
 		self.ui.after(ms, |app: &mut Self| app.poll());
 	}
@@ -1367,15 +1348,19 @@ impl Tern {
 	/// for a frame when the next one comes due, so a session idling between
 	/// commands fires it too. Nothing in a window, whose plugins run on real
 	/// time.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	pub(crate) fn tick_plugin_clock(&mut self, now_ms: f64) {
 		let Some(due) = self.session.tick_plugin_clock(now_ms) else {
 			return;
 		};
-		if self.plugin_due.is_some_and(|at| at > now_ms && at <= due) {
+		if self
+			.wakes
+			.plugin_due
+			.is_some_and(|at| at > now_ms && at <= due)
+		{
 			return;
 		}
-		self.plugin_due = Some(due);
+		self.wakes.plugin_due = Some(due);
 		// Its frame moves the clock to the timer: nothing more to do then.
 		self.ui.after(due - now_ms, |_: &mut Self| {});
 	}
@@ -1388,10 +1373,10 @@ impl Tern {
 			return;
 		};
 		let now = Instant::now();
-		if self.sync_wake.is_some_and(|w| w > now && w <= due) {
+		if self.wakes.sync_wake.is_some_and(|w| w > now && w <= due) {
 			return;
 		}
-		self.sync_wake = Some(due);
+		self.wakes.sync_wake = Some(due);
 		let ms = due.saturating_duration_since(now).as_secs_f64() * 1000.0 + 1.0;
 		self.ui.after(ms, |app: &mut Self| app.poll());
 	}
@@ -1409,7 +1394,7 @@ impl Tern {
 		if melt::hold(self) {
 			return;
 		}
-		self.screens_stale = false;
+		self.wakes.screens_stale = false;
 		stage::sync(self);
 		tabbar::sync(self);
 		tabdrag::sync(self);
@@ -1859,92 +1844,4 @@ fn plugin_scheme(url: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-	/// A `#fragment` finds its heading as GitHub anchors it: repeats
-	/// numbered per view, an emoji's dash kept, `user-content-` and case
-	/// ignored, and only under the root asked.
-	#[test]
-	fn fragments_find_their_headings_as_github_anchors_them() {
-		use stencil_ui::{Tag, Ui};
-		let mut ui = Ui::<()>::new();
-		let body = ui.body();
-		let view = |ui: &mut Ui<()>, parent, anchors: &[&str]| {
-			let md = ui.create(Tag::Div);
-			ui.add_class(md, "md");
-			ui.append(parent, md);
-			anchors
-				.iter()
-				.map(|anchor| {
-					let h = ui.create(Tag::H2);
-					ui.set_attr(h, "data-anchor", (*anchor).to_owned());
-					ui.append(md, h);
-					h
-				})
-				.collect::<Vec<_>>()
-		};
-		let pane = ui.create(Tag::Div);
-		ui.append(body, pane);
-		let other = ui.create(Tag::Div);
-		ui.append(body, other);
-		let elsewhere = view(&mut ui, other, &["setup"]);
-		let first = view(&mut ui, pane, &["notes", "-rocket-launch", "notes"]);
-		let second = view(&mut ui, pane, &["notes", "setup"]);
-		let find = |fragment| super::heading_in(&ui, pane, fragment);
-		assert_eq!(find("#notes"), Some(first[0]));
-		assert_eq!(find("#notes-1"), Some(first[2]));
-		assert_eq!(find("#user-content-Rocket-Launch"), None, "the emoji's dash is kept");
-		assert_eq!(find("#-rocket-launch"), Some(first[1]));
-		assert_eq!(find("#user-content-setup"), Some(second[1]));
-		assert_ne!(find("#setup"), Some(elsewhere[0]), "another pane's heading");
-		assert_eq!(find("#missing"), None);
-	}
-
-	#[test]
-	fn plugin_scheme_links_are_never_handed_to_the_system() {
-		assert!(super::plugin_scheme("tern-x://hello"));
-		assert!(super::plugin_scheme("TERN-Example:thing"));
-		assert!(!super::plugin_scheme("tern://open"));
-		assert!(!super::plugin_scheme("https://tern-x.dev"));
-		assert!(!super::plugin_scheme("mailto:tern-x@example.com"));
-		assert!(!super::plugin_scheme("file:///tmp/tern-x"));
-	}
-
-	/// Every sheet Tern adds parses without errors, and parses the same with
-	/// its declarations deferred to their rule's first match, as
-	/// `Document::add_compiled` registers it.
-	#[test]
-	fn stylesheets_parse() {
-		use stencil_ui::css::{StyleRule, parse_stylesheet, parse_stylesheet_deferred};
-
-		<super::Tern as stencil_window::App>::register_plugins();
-		<stencil_kit::Kit as stencil_ui::Plugin>::register();
-		let packs = [&stencil_theme_geist::GEIST, &stencil_shell::PRODUCT];
-		let sheets = packs
-			.iter()
-			.flat_map(|pack| pack.tokens)
-			.chain([&stencil_kit::sheets::BASE])
-			.chain(packs.iter().flat_map(|pack| pack.skins))
-			.chain(stencil_kit::SHEETS)
-			.chain(stencil_markdown_view::SHEETS)
-			.chain([&stencil_termview::SHEET])
-			.chain(stencil_surface::SHEETS)
-			.chain(super::SHEETS)
-			.chain(stencil_editor::SHEETS);
-		for sheet in sheets {
-			let name = sheet.name;
-			let (eager, errors) = parse_stylesheet(sheet.css, name);
-			assert!(errors.is_empty(), "{name}: {errors:?}");
-			let (deferred, errors) = parse_stylesheet_deferred(sheet.css, name);
-			assert!(errors.is_empty(), "{name}: {errors:?}");
-			assert_eq!(eager.rules.len(), deferred.rules.len(), "{name}");
-			for (eager, rule) in eager.rules.iter().zip(deferred.rules) {
-				let (declarations, errors) = rule.declarations.parse(sheet.css, name);
-				assert!(errors.is_empty(), "{name}: {errors:?}");
-				let StyleRule { selectors, media, layer, line, column, .. } = rule;
-				let rule = StyleRule { selectors, declarations, media, layer, line, column };
-				assert_eq!(eager, &rule, "{name}");
-			}
-			assert_eq!(eager.keyframes, deferred.keyframes, "{name}");
-		}
-	}
-}
+mod tests;

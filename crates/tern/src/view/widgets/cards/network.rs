@@ -40,7 +40,7 @@ const GRAPH: (f64, f64) = (272.0, 60.0);
 /// The least the graph's scale reads (bytes/s), so an idle line stays low.
 const FLOOR: u64 = 64 << 10;
 /// How often the link is looked up again while the card shows.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 const LOOK: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The Network widget's card.
@@ -59,10 +59,7 @@ struct Pair {
 
 /// What kind of link carries the traffic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(
-	any(target_arch = "wasm32", target_os = "ios", target_os = "android"),
-	expect(dead_code, reason = "only the native lookup finds these links")
-)]
+#[cfg_attr(not(desktop), expect(dead_code, reason = "only the native lookup finds these links"))]
 enum Kind {
 	/// Wi-Fi.
 	WiFi,
@@ -197,7 +194,7 @@ enum Linked {
 }
 
 /// The link lookups running for the card.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 struct Looks {
 	/// Where lookups send what they found.
 	tx:    flume::Sender<Option<Link>>,
@@ -221,7 +218,7 @@ struct Network {
 	/// [`Self::linked`] changed since the last paint.
 	new_link: bool,
 	/// Its link lookups.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	looks:    Option<Looks>,
 	/// The remote host the meters show, by name (`None`: this machine).
 	remote:   Option<String>,
@@ -274,7 +271,7 @@ impl Card for Network {
 		if remote != self.remote.as_deref() {
 			self.remote = remote.map(str::to_owned);
 			self.linked = Linked::Unknown;
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			{
 				self.looks = None;
 			}
@@ -319,7 +316,7 @@ impl Card for Network {
 impl Network {
 	/// Starts a link lookup when none ran for [`LOOK`], and takes what
 	/// the last one found.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	fn poll(&mut self, cx: &Cx<'_>) -> Option<Linked> {
 		let looks = self.looks.get_or_insert_with(|| {
 			let (tx, rx) = flume::unbounded();
@@ -346,7 +343,7 @@ impl Network {
 	}
 
 	/// No link lookups here: nothing to show.
-	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+	#[cfg(not(desktop))]
 	fn poll(&mut self, cx: &Cx<'_>) -> Option<Linked> {
 		let _ = (self, cx);
 		None
@@ -700,7 +697,7 @@ fn fixture() -> Link {
 
 /// Prefixes of interfaces that only carry this machine's own guests
 /// (containers, virtual machines) or Apple's peer links: never "also on".
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 const LOCAL: [&str; 11] =
 	["bridge", "docker", "br-", "veth", "virbr", "vmnet", "lxc", "cni", "awdl", "llw", "anpi"];
 
@@ -708,7 +705,7 @@ const LOCAL: [&str; 11] =
 /// system names none, the busiest one with a routable IPv4 address), its
 /// addresses and counters, and the other interfaces with an address of
 /// their own; `None` offline. Off the UI thread: it lists every interface.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn look() -> Option<Link> {
 	use stencil_os::net::{self, LinkKind};
 	let addresses = net::addresses().unwrap_or_default();

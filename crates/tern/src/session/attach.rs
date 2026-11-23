@@ -1093,9 +1093,7 @@ impl Session {
 		// windows: those that drive pages (macOS, Linux, Windows) run them,
 		// the others answer `unsupported` (`crate::view::automation`) rather than
 		// leave the daemon with no window to answer at all (`no_window`).
-		if host == LOCAL
-			&& cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))
-		{
+		if host == LOCAL && cfg!(desktop) {
 			client.offer_browsers();
 		}
 		// Only a view that consumes opens takes them away from the daemon's
@@ -1142,6 +1140,8 @@ impl Session {
 		};
 		h.ids.continue_at(welcome.ids);
 		h.link.attach(client, welcome.identity);
+		self.out.reattached.push(host);
+		let Some(h) = self.host_mut(host) else { return };
 		#[cfg(not(target_arch = "wasm32"))]
 		if let Some(given) = &given {
 			h.key = Some(given.clone());

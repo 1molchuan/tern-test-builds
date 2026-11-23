@@ -95,7 +95,7 @@ const JSON_ERA: &str = "its Tern service is 0.3.0 or older, which can't talk to 
 /// [`ServerMsg::Denied`]'s reason for every refused authentication,
 /// whatever the cause (the server's log says which): no key or identity
 /// may log in, or the proof failed.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub(super) const DENIED: &str = "permission denied";
 /// [`ServerMsg::Denied`]'s reason when the client authenticated but its
 /// session could not start (the login, PAM, the user's daemon).
@@ -538,7 +538,7 @@ impl From<Build> for crate::update::Offer {
 /// # Errors
 /// When the stream fails, or the frame is too large or not a message this
 /// build handles.
-#[cfg(any(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")), test))]
+#[cfg(any(desktop, test))]
 pub(super) async fn read_client(r: &mut (impl AsyncRead + Unpin)) -> io::Result<ClientMsg> {
 	let payload = read_frame(r, MAX_AUTH_FRAME).await?;
 	decode::<pb::ClientMsg, _>(&payload)
@@ -580,7 +580,7 @@ const MAX_OPEN_FRAME: usize = 4 << 10;
 /// # Errors
 /// When the stream fails, or the frame is too large or not a kind this
 /// build opens.
-#[cfg(any(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")), test))]
+#[cfg(any(desktop, test))]
 pub(super) async fn read_open(r: &mut (impl AsyncRead + Unpin)) -> io::Result<Open> {
 	let payload = read_frame(r, MAX_OPEN_FRAME).await?;
 	decode::<pb::Open, _>(&payload)
@@ -622,12 +622,12 @@ pub(super) enum Codec {
 
 /// The Zstandard level the host compresses at: real screens and
 /// scrollback shrink about six times at a few milliseconds a megabyte.
-#[cfg(any(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")), test))]
+#[cfg(any(desktop, test))]
 const ZSTD_LEVEL: i32 = 3;
 /// The Zstandard window (log 2 of its bytes, 1 MiB) of each stream: as
 /// large as a busy pane's screen, so one repeats much of the last, while
 /// each stream's decoder holds about this much (a phone reads dozens).
-#[cfg(any(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")), test))]
+#[cfg(any(desktop, test))]
 const ZSTD_WINDOW_LOG: u32 = 20;
 /// The compressed bytes a [`Reader`] takes from its stream at once.
 const ZSTD_INPUT: usize = 32 << 10;
@@ -640,7 +640,7 @@ impl Codec {
 
 	/// The host's pick among the codecs a client `offered`: Zstandard when
 	/// it is among them, else none.
-	#[cfg(any(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")), test))]
+	#[cfg(any(desktop, test))]
 	pub(super) fn pick(offered: &[String]) -> Self {
 		if offered.iter().any(|name| name == Self::Zstd.name()) {
 			Self::Zstd
@@ -701,7 +701,7 @@ impl fmt::Display for Tally {
 }
 
 /// What a frame is on the wire, as [`Compressor::frame`] made it.
-#[cfg(any(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")), test))]
+#[cfg(any(desktop, test))]
 pub(super) enum Wire {
 	/// Its length prefix and its payload, uncopied.
 	Raw([Bytes; 2]),
@@ -709,7 +709,7 @@ pub(super) enum Wire {
 	Packed([Bytes; 1]),
 }
 
-#[cfg(any(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")), test))]
+#[cfg(any(desktop, test))]
 impl Wire {
 	/// The chunks to write, in order.
 	pub(super) const fn chunks(&mut self) -> &mut [Bytes] {
@@ -730,7 +730,7 @@ impl Wire {
 
 /// Frames as the host writes them to one stream in a [`Codec`]: the
 /// length prefix and payload, compressed and flushed when the codec says.
-#[cfg(any(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")), test))]
+#[cfg(any(desktop, test))]
 pub(super) struct Compressor {
 	/// The stream's encoder; `None`: raw.
 	zstd: Option<zstd::stream::raw::Encoder<'static>>,
@@ -738,7 +738,7 @@ pub(super) struct Compressor {
 	out:  Vec<u8>,
 }
 
-#[cfg(any(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")), test))]
+#[cfg(any(desktop, test))]
 impl Compressor {
 	/// A stream's compressor.
 	///
@@ -784,7 +784,7 @@ impl Compressor {
 }
 
 /// Feeds all of `input` to `zstd`, appending what it puts out to `out`.
-#[cfg(any(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")), test))]
+#[cfg(any(desktop, test))]
 fn deflate(
 	zstd: &mut zstd::stream::raw::Encoder<'static>,
 	out: &mut Vec<u8>,
@@ -800,7 +800,7 @@ fn deflate(
 }
 
 /// Makes room in `out` for the encoder to go on when it is full.
-#[cfg(any(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")), test))]
+#[cfg(any(desktop, test))]
 fn room(out: &mut Vec<u8>) {
 	if out.len() == out.capacity() {
 		out.reserve(out.len().max(4 << 10));

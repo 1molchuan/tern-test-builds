@@ -492,19 +492,17 @@ pub fn quiet_dirs() -> Vec<PathBuf> {
 	dirs
 }
 
-/// Moves the engines that run on a host's daemon to that host's connection
-/// now: a host attached again (or its daemon reached again after the window
-/// lost it) has a new one, and the old one, gone, never answers. The
-/// engine's last open and an unanswered resolution go out again on it
+/// Moves host `host`'s engine to its new connection `client`
+/// ([`crate::view::reconnect`]).
+///
+/// The old connection, gone, never answers. The engine's last open and an
+/// unanswered resolution go out again on it
 /// ([`crate::daemon::client::FsSession::reattach`]).
-fn relink(session: &mut Session) {
-	for i in 0..session.files.backends.len() {
-		let host = session.files.backends[i].0;
-		let Some(client) = session.files_client(host) else {
-			continue;
-		};
-		if let Backend::Remote(tree) = &mut session.files.backends[i].1
-			&& tree.reattach(&client)
+pub fn reattach(session: &mut Session, host: HostId, client: &crate::daemon::client::Client) {
+	for (id, backend) in &mut session.files.backends {
+		if *id == host
+			&& let Backend::Remote(tree) = backend
+			&& tree.reattach(client)
 		{
 			tracing::debug!(host, "files engine moved to the host's new connection");
 		}
@@ -606,7 +604,6 @@ pub fn wanted(session: &Session) -> Option<(HostId, PathBuf, bool)> {
 /// Follows the active tab: resolves the focused block's project (cached,
 /// off the UI thread) or its pin, and shows that root.
 pub fn follow(session: &mut Session) {
-	relink(session);
 	let Some((host, dir, pinned)) = wanted(session) else {
 		return;
 	};

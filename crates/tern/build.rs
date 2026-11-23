@@ -52,6 +52,7 @@ fn main() {
 	icon();
 	exports();
 	web_shell();
+	desktop();
 	cloud();
 	hosts();
 }
@@ -66,13 +67,27 @@ fn hosts() {
 	}
 }
 
+/// Whether the target is a desktop: not the web, iOS or Android.
+fn is_desktop() -> bool {
+	env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|arch| arch != "wasm32")
+		&& env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os != "ios" && os != "android")
+}
+
+/// Sets `cfg(desktop)` on desktop targets ([`is_desktop`]), what
+/// `not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))`
+/// spelled before.
+fn desktop() {
+	println!("cargo::rustc-check-cfg=cfg(desktop)");
+	if is_desktop() {
+		println!("cargo::rustc-cfg=desktop");
+	}
+}
+
 /// Sets `cfg(cloud)` when the `cloud` feature is on and the target is a
 /// desktop, the hosts that send tabs to cloud machines.
 fn cloud() {
 	println!("cargo::rustc-check-cfg=cfg(cloud)");
-	let desktop = env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|arch| arch != "wasm32")
-		&& env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os != "ios" && os != "android");
-	if desktop && env::var_os("CARGO_FEATURE_CLOUD").is_some() {
+	if is_desktop() && env::var_os("CARGO_FEATURE_CLOUD").is_some() {
 		println!("cargo::rustc-cfg=cloud");
 	}
 }

@@ -189,8 +189,8 @@ pub fn mount(app: &mut Tern) {
 		</button>
 	);
 	// The welcome's card came with the phone shell, before.
-	let cold = app.link.nodes.cold;
-	app.link.nodes = Nodes {
+	let cold = app.phone_ui.link.nodes.cold;
+	app.phone_ui.link.nodes = Nodes {
 		pill: p.root,
 		say: p.say,
 		meta: p.meta,
@@ -230,7 +230,7 @@ fn mount_top(app: &mut Tern) {
 		</span>
 	);
 	let fill = ui!(ui, top => <span class="lk-fill" aria-hidden="true"/>).root;
-	let n = &mut app.link.nodes;
+	let n = &mut app.phone_ui.link.nodes;
 	n.line = Some(l.root);
 	n.word = l.word;
 	n.time = l.time;
@@ -256,24 +256,24 @@ pub fn sync(app: &mut Tern) {
 	let now = app.ui.now;
 	let found = lost(app).map(|(h, pane)| (h.id, h.name.clone(), h.link.state.clone(), pane));
 	let Some((host, name, state, pane)) = found else {
-		if app.link.since.take().is_some() {
+		if app.phone_ui.link.since.take().is_some() {
 			// Back: a retry that brought it back says so.
-			if app.link.retried.take().is_some() && phone::on(app) {
+			if app.phone_ui.link.retried.take().is_some() && phone::on(app) {
 				touch::haptic(app, Haptic::Success);
 			}
-			app.link.hid = false;
+			app.phone_ui.link.hid = false;
 		}
-		if let Some(t) = app.link.tick.take() {
+		if let Some(t) = app.phone_ui.link.tick.take() {
 			app.ui.cancel_timer(t);
 		}
 		show(app, None);
 		return;
 	};
-	let since = match app.link.since {
+	let since = match app.phone_ui.link.since {
 		Some((h, at)) if h == host => at,
 		_ => {
-			app.link.since = Some((host, now));
-			app.link.hid = false;
+			app.phone_ui.link.since = Some((host, now));
+			app.phone_ui.link.hid = false;
 			now
 		},
 	};
@@ -288,13 +288,17 @@ pub fn sync(app: &mut Tern) {
 		HostState::Reconnecting { attempt, .. } => Some(attempt),
 		_ => None,
 	};
-	if app.link.tick.is_none() {
-		app.link.tick = Some(app.ui.after(TICK_MS, |app: &mut Tern| {
-			app.link.tick = None;
+	if app.phone_ui.link.tick.is_none() {
+		app.phone_ui.link.tick = Some(app.ui.after(TICK_MS, |app: &mut Tern| {
+			app.phone_ui.link.tick = None;
 			sync(app);
 		}));
 	}
-	let busy = app.link.retried.is_some_and(|at| now - at < BUSY_MS.1);
+	let busy = app
+		.phone_ui
+		.link
+		.retried
+		.is_some_and(|at| now - at < BUSY_MS.1);
 	let want = Shown {
 		host,
 		name,
@@ -307,7 +311,7 @@ pub fn sync(app: &mut Tern) {
 		held: 0,
 		secs: (lost_ms / 1000.0) as u64,
 		busy,
-		hid: app.link.hid,
+		hid: app.phone_ui.link.hid,
 	};
 	show(app, Some(want));
 }
@@ -324,11 +328,11 @@ fn elapsed(ms: f64) -> String {
 
 /// Shows `want` (nothing: the link is fine) where it changed.
 fn show(app: &mut Tern, want: Option<Shown>) {
-	if app.link.shown == want {
+	if app.phone_ui.link.shown == want {
 		return;
 	}
-	let was = app.link.shown.take();
-	let n = app.link.nodes;
+	let was = app.phone_ui.link.shown.take();
+	let n = app.phone_ui.link.nodes;
 	let panel = app.regions.panel;
 	let top = first(app, "#tn-ph-top");
 	let ui = &mut app.ui;
@@ -389,7 +393,7 @@ fn show(app: &mut Tern, want: Option<Shown>) {
 		ui.set_attr(n.keys, "aria-label", format!("{keys} wait for {}: send or drop them", w.name));
 	}
 	let fails_now = failing && was.as_ref().is_none_or(|v| v.failed.is_none());
-	app.link.shown = want;
+	app.phone_ui.link.shown = want;
 	place_keys(app);
 	if fails_now {
 		touch::haptic(app, Haptic::Error);
@@ -398,7 +402,7 @@ fn show(app: &mut Tern, want: Option<Shown>) {
 
 /// Keeps the held keys' chip over the key row (or the window's foot).
 fn place_keys(app: &mut Tern) {
-	let keys = app.link.nodes.keys;
+	let keys = app.phone_ui.link.nodes.keys;
 	if app.ui.attr(keys, "hidden").is_some() {
 		return;
 	}
@@ -424,7 +428,7 @@ fn retry(app: &mut Tern) {
 		return;
 	};
 	touch::haptic(app, Haptic::Light);
-	app.link.retried = Some(app.ui.now);
+	app.phone_ui.link.retried = Some(app.ui.now);
 	#[cfg(not(target_arch = "wasm32"))]
 	app.session.retry_host(host);
 	#[cfg(target_arch = "wasm32")]
@@ -452,11 +456,11 @@ fn open_host(app: &mut Tern, host: HostId) {
 /// A press on the held keys' chip: Send when back or Drop.
 fn keys_menu(app: &mut Tern, ev: &mut Event) {
 	ev.stop();
-	let Some(w) = app.link.shown.clone() else {
+	let Some(w) = app.phone_ui.link.shown.clone() else {
 		return;
 	};
 	touch::haptic(app, Haptic::Selection);
-	let r = app.ui.rect(app.link.nodes.keys);
+	let r = app.ui.rect(app.phone_ui.link.nodes.keys);
 	let pane = w.pane;
 	let drop = if w.held == 1 {
 		String::from("Drop 1 key")
@@ -487,17 +491,17 @@ fn fail_down(app: &mut Tern, ev: &mut Event) {
 	if ev.button != PointerButton::Primary {
 		return;
 	}
-	app.link.press = Some(ev.y);
+	app.phone_ui.link.press = Some(ev.y);
 }
 
 /// The banner follows a finger going up, resisting a little going down.
 fn fail_move(app: &mut Tern, ev: &mut Event) {
-	let Some(y0) = app.link.press else {
+	let Some(y0) = app.phone_ui.link.press else {
 		return;
 	};
 	let dy = ev.y - y0;
 	let y = if dy > 0.0 { dy * 0.2 } else { dy };
-	let fail = app.link.nodes.fail;
+	let fail = app.phone_ui.link.nodes.fail;
 	app.ui.add_class(fail, "held");
 	app.ui
 		.style(fail)
@@ -506,23 +510,23 @@ fn fail_move(app: &mut Tern, ev: &mut Event) {
 
 /// Let go: past [`HIDE`] up it hides, short of that it springs back.
 fn fail_up(app: &mut Tern, ev: &mut Event) {
-	let Some(y0) = app.link.press.take() else {
+	let Some(y0) = app.phone_ui.link.press.take() else {
 		return;
 	};
-	let fail = app.link.nodes.fail;
+	let fail = app.phone_ui.link.nodes.fail;
 	app.ui.remove_class(fail, "held");
 	app.ui.style(fail).clear(P::Transform);
 	if y0 - ev.y >= HIDE {
 		ev.prevent();
-		app.link.hid = true;
+		app.phone_ui.link.hid = true;
 		sync(app);
 	}
 }
 
 /// The press went away: the banner springs back.
 fn fail_cancel(app: &mut Tern, _: &mut Event) {
-	app.link.press = None;
-	let fail = app.link.nodes.fail;
+	app.phone_ui.link.press = None;
+	let fail = app.phone_ui.link.nodes.fail;
 	app.ui.remove_class(fail, "held");
 	app.ui.style(fail).clear(P::Transform);
 }
@@ -530,7 +534,8 @@ fn fail_cancel(app: &mut Tern, _: &mut Event) {
 /// The link for `state`: the host lost in sight, its words, the time and the
 /// held keys.
 pub fn state(app: &Tern) -> serde_json::Value {
-	app.link
+	app.phone_ui
+		.link
 		.shown
 		.as_ref()
 		.map_or(serde_json::Value::Null, |w| {
@@ -620,7 +625,7 @@ pub fn mount_cold(app: &mut Tern, hello: NodeId, before: NodeId) -> (NodeId, Nod
 		</div>
 	);
 	ui.insert_before(hello, c.root, Some(before));
-	app.link.nodes.cold = ColdNodes {
+	app.phone_ui.link.nodes.cold = ColdNodes {
 		root:    c.root,
 		mark:    c.mark,
 		lead:    c.lead,
@@ -636,7 +641,7 @@ pub fn mount_cold(app: &mut Tern, hello: NodeId, before: NodeId) -> (NodeId, Nod
 
 /// Fills the reconnecting card for the host on its way back.
 fn sync_cold(app: &mut Tern) {
-	let n = app.link.nodes.cold;
+	let n = app.phone_ui.link.nodes.cold;
 	if n.root == NodeId::default() {
 		return;
 	}
@@ -655,7 +660,7 @@ fn sync_cold(app: &mut Tern) {
 			.as_ref()
 			.map(|i| format!("@{}", i.acting().user)),
 	});
-	if app.link.cold == want {
+	if app.phone_ui.link.cold == want {
 		return;
 	}
 	if let Some(c) = &want {
@@ -689,7 +694,7 @@ fn sync_cold(app: &mut Tern) {
 		);
 		ui.toggle_class(n.root, "failed", c.failed);
 	}
-	app.link.cold = want;
+	app.phone_ui.link.cold = want;
 }
 
 /// Retry now: a host that failed to come back connects again.

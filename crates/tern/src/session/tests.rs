@@ -1204,7 +1204,7 @@ fn random_space_names_are_two_words_distinct_and_fixed_when_ephemeral() {
 /// and a split into it do, a new tab's pane doesn't, and lifting the
 /// limits restarts them unconfined. A daemon that would ignore the
 /// limits starts nothing there and the pane says why.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 #[test]
 fn a_limited_tabs_panes_start_in_its_sandbox() {
 	use std::num::{NonZeroU16, NonZeroU32};
@@ -1279,7 +1279,7 @@ fn a_limited_tabs_panes_start_in_its_sandbox() {
 /// to start (a `Spawn` of a running pane's id hung up every agent in
 /// them once). Each takes its screen as it comes; one the daemon runs
 /// no more starts, as at a launch against a daemon that pushes.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 #[test]
 fn a_launch_never_starts_the_panes_its_daemon_runs() {
 	use bytes::Bytes;

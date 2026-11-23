@@ -85,7 +85,7 @@ impl Model {
 			|| String::from("Development build"),
 			|commit| crate::short_commit(commit).to_owned(),
 		);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		{
 			use crate::view::update;
 			if update::applies(app) {
@@ -101,7 +101,7 @@ impl Model {
 				};
 			}
 		}
-		#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+		#[cfg(not(desktop))]
 		let _ = app;
 		Self { build, status: None, update: None }
 	}

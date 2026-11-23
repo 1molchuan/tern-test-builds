@@ -121,6 +121,8 @@ pub struct Page {
 	mark:               Option<Vec<u8>>,
 	/// A file just created: it opens once its row lists.
 	pub(super) fresh:   Option<Vec<u8>>,
+	/// The New sheet's draft while it is open (cleared as the sheet closes).
+	draft:              Option<acts::Draft>,
 	/// The folder's entries as last listed.
 	list:               Vec<rows::Entry>,
 	/// What `list` was built from.

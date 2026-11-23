@@ -5,7 +5,7 @@
 //! repeating), pressed again later or after another key, it leaves the
 //! block in view only.
 
-#![cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#![cfg(desktop)]
 
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;

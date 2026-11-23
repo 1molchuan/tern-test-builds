@@ -636,7 +636,7 @@ fn open_pane_menu(
 		items.push(item(Command::Paste));
 		items.push(item(Command::SelectAll));
 		// An omp chat: a link back to it (the press focused the pane).
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		if super::session_link::shows(app, id) {
 			items.push(item(Command::CopySessionLink));
 		}
@@ -1450,7 +1450,7 @@ mod tests {
 			mods,
 		});
 		Ui::handle_input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
-		assert_eq!(app.paste, Some(Paste::Pane), "Paste pastes into the pane");
+		assert_eq!(app.input.paste, Some(Paste::Pane), "Paste pastes into the pane");
 		assert!(!super::is_open(&app), "the menu closed");
 		assert_eq!(app.ui.focused(), Some(input), "the field has the keys again");
 		assert!(softkeys::engaged(&app), "typing stays engaged");

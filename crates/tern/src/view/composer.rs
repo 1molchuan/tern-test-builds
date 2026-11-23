@@ -265,7 +265,7 @@ pub fn run(app: &mut Tern, command: EditCommand) -> bool {
 	if !applies(app, command) {
 		return false;
 	}
-	app.paste = Some(super::Paste::Pane);
+	app.input.paste = Some(super::Paste::Pane);
 	true
 }
 
@@ -283,10 +283,10 @@ pub fn insert(app: &mut Tern, text: &str) -> bool {
 /// composer hears of here, so the host reads it as it is.
 pub fn publish(app: &mut Tern) {
 	let pane = app.session.focus_id();
-	if let Some(old) = app.host_text.filter(|&old| Some(old) != pane) {
+	if let Some(old) = app.input.host_text.filter(|&old| Some(old) != pane) {
 		show(app, old, false);
 	}
-	app.host_text = pane.filter(|&id| show(app, id, true));
+	app.input.host_text = pane.filter(|&id| show(app, id, true));
 }
 
 /// Publishes pane `id`'s composer while `shown` ([`publish`]), else takes
@@ -310,7 +310,7 @@ fn show(app: &mut Tern, id: u64, shown: bool) -> bool {
 /// Whether pane `id`'s grid reports its composer to the host's text system
 /// ([`publish`]).
 pub fn published(app: &Tern, id: u64) -> bool {
-	app.host_text == Some(id)
+	app.input.host_text == Some(id)
 		&& app
 			.stage
 			.grid(id)
@@ -330,7 +330,7 @@ pub fn sending(app: &mut Tern, id: u64, input: Sending<'_>) {
 		&& submits_prompt(pane, key, mods)
 	{
 		pane.agent.carly_turn = false;
-		app.screens_stale = true;
+		app.wakes.screens_stale = true;
 	}
 	let sent = match input {
 		Sending::Text(text) => EditSent::Text(text),
