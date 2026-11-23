@@ -1165,12 +1165,14 @@ impl Client {
 	/// last gave ([`Client::surfaces`]).
 	pub fn spawn(&self, spawn: Spawn, config: Config) -> Terminal {
 		let pane = spawn.pane;
-		let inbox = self.shared.pane_inbox(pane);
-		{
+		let inbox = {
 			let mut panes = self.shared.panes.lock();
+			self.shared.discard_inbox(&mut panes, pane);
+			let inbox = self.shared.pane_inbox(&mut panes, pane);
 			panes.map.entry(pane).or_default().inbox = Some(inbox.clone());
 			panes.pull.spawned(pane);
-		}
+			inbox
+		};
 		// The daemon's screen takes the config shown now; its values follow.
 		let (surfaces, prompt) = {
 			let session = self.shared.session.lock();
@@ -1279,6 +1281,7 @@ impl Client {
 	/// Forgets pane `pane` without ending it (another window closed it).
 	pub fn forget(&self, pane: u64) {
 		let mut panes = self.shared.panes.lock();
+		self.shared.discard_inbox(&mut panes, pane);
 		panes.map.remove(&pane);
 		panes.pull.forget(pane);
 		if panes

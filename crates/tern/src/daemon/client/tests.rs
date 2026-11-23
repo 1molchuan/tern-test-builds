@@ -1443,6 +1443,36 @@ fn shown_goes_on_change_and_only_to_daemons_that_pull() {
 	assert_eq!(drain(&sent), [Request::Shown { panes: vec![1] }]);
 }
 
+#[test]
+fn discarding_a_mirror_returns_its_credit_and_fences_the_old_parser() {
+	let (client, sent) = recording(wire::OUTPUT_CREDIT_LEVEL, None);
+	let snapshot = || Reply::Snapshot {
+		pane:      1,
+		cols:      20,
+		rows:      4,
+		exited:    None,
+		keep_open: true,
+		screen:    Bytes::new(),
+	};
+	client.shared.apply(snapshot());
+	let mut old = client.take_terminal(1, Config::default()).unwrap();
+	let output = |credit| Reply::Output { pane: 1, seq: 1, bytes: Bytes::from_static(b"x"), credit };
+	client.shared.apply(output(512));
+	client
+		.shared
+		.apply(Reply::PaneReceipt { pane: 1, bytes: 200 });
+	client.forget(1);
+	assert_eq!(drain(&sent), [Request::PaneCredit { pane: 1, bytes: 712 }]);
+
+	client.shared.apply(snapshot());
+	let mut new = client.take_terminal(1, Config::default()).unwrap();
+	client.shared.apply(output(1000));
+	old.pump();
+	assert!(drain(&sent).is_empty(), "a retired parser cannot pay for the new pane");
+	new.pump();
+	assert_eq!(drain(&sent), [Request::PaneCredit { pane: 1, bytes: 1000 }]);
+}
+
 /// After a reconnect every pane is synced again, resuming from the last
 /// output its mirror applied only within the same daemon run; a pane
 /// the window started itself resumes from its start. The replay flows

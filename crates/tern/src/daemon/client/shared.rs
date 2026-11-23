@@ -173,6 +173,8 @@ pub(super) struct ConnMeta {
 pub(super) struct PaneState {
 	/// Where its output queues.
 	pub(super) inbox:    Option<Inbox>,
+	/// Receipts received but not yet returned for this particular mirror.
+	credit:              Option<MirrorCredit>,
 	/// Its screen, waiting for a terminal.
 	pub(super) pending:  Option<Pending>,
 	/// Its program's exit status.
@@ -188,11 +190,19 @@ pub(super) struct PaneState {
 	pub(super) password: bool,
 }
 
+/// Only the callback of the current inbox may return credit for this pane.
+struct MirrorCredit {
+	instance:    u64,
+	generation:  u64,
+	outstanding: u64,
+}
+
 /// What the connection keeps per pane, and which screens to pull next.
 #[derive(Default)]
 pub(super) struct Panes {
 	/// Each pane's state.
 	pub(super) map:        HashMap<u64, PaneState>,
+	next_inbox:            u64,
 	/// The split checkpoint awaiting the snapshot that seals it: its pane,
 	/// its size so far and its parts.
 	pub(super) checkpoint: Option<(u64, usize, Vec<Bytes>)>,
@@ -352,26 +362,79 @@ impl Shared {
 
 	/// Creates a pane [`Inbox`] that returns [`Request::PaneCredit`] batches
 	/// once output bytes are actually parsed into the mirror's screen.
-	pub(super) fn pane_inbox(self: &Arc<Self>, pane: u64) -> Inbox {
+	pub(super) fn pane_inbox(self: &Arc<Self>, panes: &mut Panes, pane: u64) -> Inbox {
 		if self.level() < wire::CREDIT_LEVEL {
 			return Inbox::new();
 		}
 		let shared = Arc::downgrade(self);
-		let generation = self.meta.pull_gen.load(Ordering::Relaxed);
+		let generation = panes.pull.generation();
+		panes.next_inbox += 1;
+		let instance = panes.next_inbox;
+		panes.map.entry(pane).or_default().credit =
+			Some(MirrorCredit { instance, generation, outstanding: 0 });
 		let pending = AtomicU64::new(0);
 		Inbox::with_on_consumed(move |bytes, flush| {
-			let total = pending.fetch_add(bytes, Ordering::Relaxed) + bytes;
-			if (flush || total >= CREDIT_RETURN_STEP)
-				&& total != 0
-				&& let Some(shared) = shared.upgrade()
-			{
-				let bytes = pending.swap(0, Ordering::Relaxed);
-				if bytes > 0 && shared.meta.pull_gen.load(Ordering::Relaxed) == generation {
-					let request = Request::PaneCredit { pane, bytes };
-					shared.transport.send_pull(&request, generation);
-				}
+			let total = pending
+				.fetch_add(bytes, Ordering::Relaxed)
+				.wrapping_add(bytes);
+			if total == 0 || (!flush && total < CREDIT_RETURN_STEP) {
+				return;
 			}
+			let Some(shared) = shared.upgrade() else {
+				return;
+			};
+			let mut panes = shared.panes.lock();
+			if panes.pull.generation() != generation {
+				return;
+			}
+			let Some(account) = panes.map.get_mut(&pane).and_then(|s| s.credit.as_mut()) else {
+				return;
+			};
+			if account.instance != instance {
+				return;
+			}
+			let bytes = pending.swap(0, Ordering::Relaxed).min(account.outstanding);
+			account.outstanding -= bytes;
+			// Ordered before forgetting, killing or respawning this pane. A
+			// worker holding an older inbox must never pay for its replacement.
+			shared.return_credit(pane, bytes, generation);
 		})
+	}
+
+	fn return_credit(&self, pane: u64, bytes: u64, generation: u64) {
+		if bytes != 0 {
+			self
+				.transport
+				.send_pull(&Request::PaneCredit { pane, bytes }, generation);
+		}
+	}
+
+	/// Routes a receipt under the same lock that retires its inbox. Dropped
+	/// panes return credit instead of keeping the viewer's bulk slot occupied.
+	fn credited_inbox(&self, panes: &mut Panes, pane: u64, bytes: u64) -> Option<Inbox> {
+		let generation = panes.pull.generation();
+		if let Some(state) = panes.map.get_mut(&pane)
+			&& let Some(inbox) = &state.inbox
+		{
+			if let Some(account) = &mut state.credit
+				&& account.generation == generation
+			{
+				account.outstanding = account.outstanding.saturating_add(bytes);
+			}
+			return Some(inbox.clone());
+		}
+		self.return_credit(pane, bytes, generation);
+		None
+	}
+
+	/// Drops an inbox that will not be parsed further. The caller still
+	/// holds the pane lock, so no late worker can return its reservation twice.
+	pub(super) fn discard_inbox(&self, panes: &mut Panes, pane: u64) {
+		if let Some(account) = panes.map.get_mut(&pane).and_then(|s| s.credit.take())
+			&& panes.pull.generation() == account.generation
+		{
+			self.return_credit(pane, account.outstanding, account.generation);
+		}
 	}
 
 	/// Runs `step` on the sync scheduler, then sends what it asked for (the
@@ -527,9 +590,9 @@ impl Shared {
 		keep_open: bool,
 		screen: Bytes,
 	) {
-		let inbox = self.pane_inbox(pane);
 		let (known, waiting) = {
 			let mut panes = self.panes.lock();
+			let inbox = self.pane_inbox(&mut panes, pane);
 			panes.pull.snapshot(pane);
 			let state = panes.map.entry(pane).or_default();
 			let known = state.inbox.replace(inbox.clone()).is_some();
@@ -607,7 +670,7 @@ impl Shared {
 					if seq != 0 {
 						panes.pull.output(pane, seq);
 					}
-					panes.inbox(pane)
+					self.credited_inbox(&mut panes, pane, credit)
 				};
 				if let Some(inbox) = inbox {
 					inbox.push_output(bytes, credit);
@@ -615,20 +678,16 @@ impl Shared {
 					if inbox.parses_in_background() {
 						return;
 					}
-				} else if credit != 0 {
-					// The pane closed while its final frames were in flight.
-					self.schedule(|_, out| out.push(Request::PaneCredit { pane, bytes: credit }));
 				}
 			},
-			Reply::PaneReceipt { pane, bytes } => match self.inbox(pane) {
-				Some(inbox) => {
+			Reply::PaneReceipt { pane, bytes } => {
+				let inbox = self.credited_inbox(&mut self.panes.lock(), pane, bytes);
+				if let Some(inbox) = inbox {
 					inbox.push_credit(bytes);
 					if inbox.parses_in_background() {
 						return;
 					}
-				},
-				// The pane closed before its receipt arrived.
-				None => self.schedule(|_, out| out.push(Request::PaneCredit { pane, bytes })),
+				}
 			},
 			Reply::Blob { pane, id, mime, bytes } => {
 				if let Some(inbox) = self.inbox(pane) {
