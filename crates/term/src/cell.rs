@@ -1622,6 +1622,24 @@ impl Line {
 			// Two 24-byte cells tile three vector stores. The setup pays
 			// for long REP runs, not for a short tab.
 			let (pairs, tail) = cells.as_chunks_mut::<2>();
+			#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+			{
+				use std::arch::aarch64::*;
+
+				let src = std::ptr::from_ref(&cell).cast::<u8>();
+				// SAFETY: NEON is enabled. The loads cover bytes 0..16 and
+				// 8..24 of the cell, and each destination pair is 48 bytes.
+				unsafe {
+					let first = vld1q_u8(src);
+					let last = vld1q_u8(src.add(8));
+					let middle = vextq_u8::<8>(last, first);
+					let pattern = uint8x16x3_t(first, middle, last);
+					for pair in pairs {
+						vst1q_u8_x3(pair.as_mut_ptr().cast(), pattern);
+					}
+				}
+			}
+			#[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
 			pairs.fill([cell; 2]);
 			tail.fill(cell);
 		}
