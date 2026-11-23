@@ -12,6 +12,20 @@ fn byte(value: u32) -> u8 {
 	u8::try_from(value).unwrap_or(u8::MAX)
 }
 
+/// Changes only the channel named by an SGR extended-color selector.
+fn set_color(style: &mut Style, selector: u32, color: Color) {
+	match selector {
+		38 => style.set_fg(color),
+		48 => style.set_bg(color),
+		58 => style.set_underline_color(color),
+		_ => unreachable!("not an SGR color selector"),
+	}
+}
+
+fn rgb(r: u32, g: u32, b: u32) -> Color {
+	Color::Rgb(Rgb8::new(byte(r), byte(g), byte(b)))
+}
+
 /// Parses an extended color (`38`/`48`/`58`) whose selector is `first`:
 /// either colon subparameters in `first` or the following semicolon
 /// parameters.
@@ -19,9 +33,7 @@ fn extended_color<'a>(first: &[u32], rest: &mut impl Iterator<Item = &'a [u32]>)
 	if first.len() > 1 {
 		return match first[1..] {
 			[5, index, ..] => Some(Color::Indexed(byte(index))),
-			[2, _, r, g, b, ..] | [2, r, g, b] => {
-				Some(Color::Rgb(Rgb8::new(byte(r), byte(g), byte(b))))
-			},
+			[2, _, r, g, b, ..] | [2, r, g, b] => Some(rgb(r, g, b)),
 			_ => None,
 		};
 	}
@@ -38,9 +50,15 @@ fn extended_color<'a>(first: &[u32], rest: &mut impl Iterator<Item = &'a [u32]>)
 /// Applies SGR to the cursor's packed style.
 pub(super) fn apply_sgr(style: &mut Style, params: &Params) {
 	if let Some(values) = params.scalars() {
-		// Plain SGR lists and their semicolon extended colors need no
-		// group-offset lookup for each attribute or color component.
-		apply_sgr_groups(style, values.iter().map(std::slice::from_ref));
+		// A standalone color is a common syntax-highlighting operation.
+		// Its components already lie contiguously in the validated CSI.
+		match *values {
+			[selector @ (38 | 48 | 58), 2, r, g, b] => set_color(style, selector, rgb(r, g, b)),
+			[selector @ (38 | 48 | 58), 5, index] => {
+				set_color(style, selector, Color::Indexed(byte(index)))
+			},
+			_ => apply_sgr_groups(style, values.iter().map(std::slice::from_ref)),
+		}
 	} else {
 		apply_sgr_groups(style, params.iter());
 	}
@@ -86,24 +104,14 @@ pub(super) fn apply_sgr_groups<'a>(
 			28 => style.set_attrs(Attrs::HIDDEN, false),
 			29 => style.set_attrs(Attrs::STRIKE, false),
 			n @ 30..=37 => style.set_fg(Color::Indexed((n - 30) as u8)),
-			38 => {
+			selector @ (38 | 48 | 58) => {
 				if let Some(color) = extended_color(param, &mut groups) {
-					style.set_fg(color);
+					set_color(style, selector, color);
 				}
 			},
 			39 => style.set_fg(Color::Default),
 			n @ 40..=47 => style.set_bg(Color::Indexed((n - 40) as u8)),
-			48 => {
-				if let Some(color) = extended_color(param, &mut groups) {
-					style.set_bg(color);
-				}
-			},
 			49 => style.set_bg(Color::Default),
-			58 => {
-				if let Some(color) = extended_color(param, &mut groups) {
-					style.set_underline_color(color);
-				}
-			},
 			59 => style.set_underline_color(Color::Default),
 			n @ 90..=97 => style.set_fg(Color::Indexed((n - 90 + 8) as u8)),
 			n @ 100..=107 => style.set_bg(Color::Indexed((n - 100 + 8) as u8)),
