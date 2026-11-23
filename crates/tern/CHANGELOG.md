@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.32
+
 ### Added
 
 - **Ask every time**: new tabs and splits can open a chooser listing every kind of block, so you pick a terminal, agent, browser, note or any other block each time (Settings › General › New tabs and splits open)
