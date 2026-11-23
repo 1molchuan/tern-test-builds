@@ -63,7 +63,7 @@ use crate::{
 };
 
 /// `NSNotFound` (`NSIntegerMax`) as an `NSUInteger` range location.
-const NOT_FOUND: NSUInteger = isize::MAX as NSUInteger;
+pub(super) const NOT_FOUND: NSUInteger = isize::MAX as NSUInteger;
 
 thread_local! {
 	/// Views whose skipped frame waits for a drawable
@@ -2557,7 +2557,7 @@ impl StencilView {
 }
 
 /// Text of an `NSString` or `NSAttributedString` passed by the input system.
-fn ns_text(object: &AnyObject) -> String {
+pub(super) fn ns_text(object: &AnyObject) -> String {
 	if let Some(attributed) = object.downcast_ref::<NSAttributedString>() {
 		attributed.string().to_string()
 	} else if let Some(string) = object.downcast_ref::<NSString>() {

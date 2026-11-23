@@ -560,6 +560,23 @@ impl View {
 		});
 	}
 
+	/// Types `text` where the page edits, as an input method commits it:
+	/// no key events.
+	#[cfg(target_os = "macos")]
+	pub fn insert_text(&self, text: &str) {
+		let text = glib::c_string(text);
+		// SAFETY: a live view of the engine `api` was loaded from.
+		unsafe { insert_text(self.api, self.raw, &text) };
+	}
+
+	/// Runs the function body `body` in the page's main world and calls
+	/// `then` with the string it returns; `None` for another value, or when
+	/// it fails.
+	#[cfg(target_os = "macos")]
+	pub fn eval_text(&self, body: &str, then: impl FnOnce(Option<String>) + 'static) {
+		self.call(body, &[], move |_, answer| then(answer.ok().flatten()));
+	}
+
 	/// Runs `body` in the page's main world with string `arguments` (its
 	/// variables), then calls `then` with the view and the string the
 	/// script answers (`None` for another value), or why it failed.

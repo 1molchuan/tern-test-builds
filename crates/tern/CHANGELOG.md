@@ -15,6 +15,10 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+#### Browser blocks
+
+- Japanese, Chinese, Korean and other input methods work in web pages on macOS, as do accented letters typed with dead keys and the emoji picker
+
 #### Plugins
 
 - A plugin's window half no longer fails to load in a window macOS has put to sleep (hidden behind another, App Nap) or on a busy machine

@@ -353,6 +353,32 @@ impl Page {
 		self.inner.input(input);
 	}
 
+	/// Types `text` where the page edits, as an input method commits it:
+	/// no key events.
+	#[cfg(target_os = "macos")]
+	pub fn commit(&self, text: &str) {
+		self.inner.play(json!({ "type": "text", "text": text }));
+	}
+
+	/// Runs the function body `body` in the page's isolated world and calls
+	/// `then` with the string it returns; `None` for another value, or when
+	/// the page cannot run it.
+	#[cfg(target_os = "macos")]
+	pub fn eval_text(&self, body: &str, then: impl FnOnce(Option<String>) + 'static) {
+		let heard: Answered = Box::new(move |answer: Answer| {
+			let text = answer
+				.ok()
+				.and_then(|ok| ok.get("value").and_then(Json::as_str).map(str::to_owned));
+			then(text);
+		});
+		let function = format!("() => {{ {body} }}");
+		self.inner.send(
+			"eval",
+			json!({ "function": function, "args": [], "world": "isolated" }),
+			Some(heard),
+		);
+	}
+
 	/// Whether the page's clipboard is the system's: a key that copies or
 	/// pastes may go to it as any key does (macOS: its engine runs the
 	/// Mac's key bindings, ⌘C included).

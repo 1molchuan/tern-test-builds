@@ -36,8 +36,15 @@
 //! as Safari's would and leaves them to the engine's bindings; chosen with
 //! the mouse, they run the page's editing commands. A host process's
 //! clipboard is the system's; the engine in this process keeps its own,
-//! and the system clipboard is carried to and from it. Pages get no input
-//! method composition (committed text only, as typed keys).
+//! and the system clipboard is carried to and from it.
+//!
+//! Input methods: [`PageView`] is an `NSTextInputClient`, so every input
+//! source works in a page as in Safari (Japanese, Chinese, Korean, dead
+//! keys, the emoji picker). Keys go to the input method first; one it
+//! only types goes to the page as the key it is. The engine shows no
+//! composition: it shows over the page at the page's caret
+//! ([`PagePreedit`]), and what the input method commits goes in as text,
+//! without key events.
 //!
 //! A right-click (or ⌃-click) the page leaves to the engine asks for its
 //! context menu, which the app shows
@@ -63,13 +70,15 @@ use dispatch2::{DispatchQueue, DispatchTime, MainThreadBound};
 use objc2::{
 	AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
 	rc::Retained,
-	runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject},
+	runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject, Sel},
 	sel,
 };
 use objc2_app_kit::{
-	NSApplication, NSBackingStoreType, NSControlStateValueOff, NSControlStateValueOn, NSEvent,
-	NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem, NSResponder, NSScreen, NSTrackingArea,
-	NSTrackingAreaOptions, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
+	NSApplication, NSBackingStoreType, NSColor, NSControl, NSControlStateValueOff,
+	NSControlStateValueOn, NSEvent, NSEventModifierFlags, NSEventType, NSFont, NSFontAttributeName,
+	NSMenu, NSMenuItem, NSResponder, NSScreen, NSTextField, NSTextInputClient, NSTrackingArea,
+	NSTrackingAreaOptions, NSUnderlineStyle, NSUnderlineStyleAttributeName, NSView, NSWindow,
+	NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_core_foundation::{
 	CFData, CFRetained, CFRunLoop, CFRunLoopActivity, CFRunLoopObserver, kCFRunLoopCommonModes,
@@ -79,8 +88,9 @@ use objc2_core_graphics::{
 	CGImageByteOrderInfo, kCGColorSpaceSRGB,
 };
 use objc2_foundation::{
-	NSNotification, NSPoint, NSProcessInfo, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize,
-	NSString,
+	NSArray, NSAttributedString, NSAttributedStringKey, NSMutableAttributedString, NSNotification,
+	NSNumber, NSPoint, NSProcessInfo, NSRange, NSRangePointer, NSRect, NSRunLoop,
+	NSRunLoopCommonModes, NSSize, NSString, NSUInteger,
 };
 use objc2_io_surface::{IOSurfaceLockOptions, IOSurfaceRef};
 use objc2_quartz_core::{CADisplayLink, CALayer, CAShapeLayer, CATransaction, kCAGravityResize};
@@ -91,7 +101,7 @@ use super::{
 	clipboard,
 	cursor::{self, ns_cursor},
 	input,
-	view::StencilView,
+	view::{NOT_FOUND, StencilView, ns_text},
 	webview::{Placement, Target, WebFrame, by_rank},
 };
 #[cfg(feature = "webview-drive")]
@@ -647,6 +657,66 @@ pub struct PageIvars {
 	context_click: Cell<bool>,
 	/// Where its frames show, filling it.
 	screen:        Arc<Screen>,
+	/// The input method's composition in the page.
+	ime:           Composer,
+}
+
+/// A page's input method composition, through [`PageView`]'s
+/// `NSTextInputClient`. The engine shows none of it: the text being
+/// composed shows over the page at its caret ([`PagePreedit`]), and what
+/// the input method commits goes in as text, without key events, as it
+/// does in Safari. A key the input method only types (what the key says
+/// under the layout, outside a composition) goes in as the key it is, so
+/// the page sees its key events as before.
+struct Composer {
+	/// The text being composed; empty while there is none.
+	marked:   RefCell<String>,
+	/// The selected part of `marked` (UTF-16 units).
+	selected: Cell<NSRange>,
+	/// The key-down being interpreted, while it is.
+	keying:   RefCell<Option<Keying>>,
+	/// Key codes whose key-downs the input method took: the page gets
+	/// their key-ups no more than their key-downs.
+	taken:    RefCell<Vec<u16>>,
+	/// Where the page edits, in the view's points: its caret once the page
+	/// says, else where it was last clicked.
+	caret:    Cell<NSRect>,
+	/// Shows `marked`, made with the first composition.
+	preedit:  RefCell<Option<Retained<PagePreedit>>>,
+}
+
+impl Composer {
+	const fn new() -> Self {
+		Self {
+			marked:   RefCell::new(String::new()),
+			selected: Cell::new(NSRange::new(0, 0)),
+			keying:   RefCell::new(None),
+			taken:    RefCell::new(Vec::new()),
+			caret:    Cell::new(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 18.0))),
+			preedit:  RefCell::new(None),
+		}
+	}
+}
+
+/// A key-down the input method interprets ([`PageView::interpret`]).
+struct Keying {
+	/// What the key types under the layout.
+	typed:   String,
+	/// What became of it.
+	outcome: Outcome,
+}
+
+/// What became of a key-down the input method interpreted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Outcome {
+	/// Nothing yet: the page gets the key.
+	Pending,
+	/// The input method left it (it typed what it says, or a key binding
+	/// command): the page gets the key.
+	Key,
+	/// The input method composed or committed with it: the page gets
+	/// what it committed instead.
+	Taken,
 }
 
 define_class!(
@@ -690,6 +760,9 @@ define_class!(
 
 		#[unsafe(method(resignFirstResponder))]
 		fn resign_first_responder(&self) -> bool {
+			self.finish_composition();
+			// Their key-ups go elsewhere now.
+			self.ivars().ime.taken.borrow_mut().clear();
 			self.focused(false);
 			true
 		}
@@ -787,16 +860,33 @@ define_class!(
 
 		#[unsafe(method(keyDown:))]
 		fn key_down(&self, event: &NSEvent) {
-			// The app's first where it asked ([`WebViewLook::escapes`]).
-			if self.ivars().target.escaped(event) {
+			let composing = self.composing();
+			// The app's first where it asked ([`WebViewLook::escapes`]),
+			// unless it ends a composition.
+			if !composing && self.ivars().target.escaped(event) {
 				return;
 			}
-			self.press(event);
+			// A ⌘ chord the app's view and the menus left is the page's
+			// (its engine runs the Mac's bindings), unless it ends a
+			// composition.
+			if !composing && event.modifierFlags().contains(NSEventModifierFlags::Command) {
+				self.press(event);
+				return;
+			}
+			self.interpret(event);
 		}
 
 		#[unsafe(method(keyUp:))]
 		fn key_up(&self, event: &NSEvent) {
-			self.key(event, false);
+			let code = event.keyCode();
+			let mut taken = self.ivars().ime.taken.borrow_mut();
+			let before = taken.len();
+			taken.retain(|&key| key != code);
+			let was_taken = taken.len() != before;
+			drop(taken);
+			if !was_taken {
+				self.key(event, false);
+			}
 		}
 
 		#[unsafe(method(performKeyEquivalent:))]
@@ -818,6 +908,10 @@ define_class!(
 
 		#[unsafe(method(flagsChanged:))]
 		fn flags_changed(&self, event: &NSEvent) {
+			// Input methods switch modes on modifiers alone (⇪, ⇧).
+			if let Some(context) = self.inputContext() {
+				context.handleEvent(event);
+			}
 			let down = input::modifier_key_down(event.keyCode(), event.modifierFlags());
 			self.key(event, down);
 		}
@@ -868,7 +962,207 @@ define_class!(
 			self.edit(Edit::Redo);
 		}
 	}
+
+	unsafe impl NSObjectProtocol for PageView {}
+
+	// SAFETY: all required methods are implemented with the protocol's
+	// signatures; out-pointers are checked for null before writing.
+	unsafe impl NSTextInputClient for PageView {
+		#[unsafe(method(insertText:replacementRange:))]
+		fn insert_text(&self, string: &AnyObject, _replacement: NSRange) {
+			let text = ns_text(string);
+			let composed = !self.unmark().is_empty();
+			let ime = &self.ivars().ime;
+			if let Some(keying) = ime.keying.borrow_mut().as_mut() {
+				// The key typed what it says: the page gets the key.
+				if !composed && keying.outcome == Outcome::Pending && text == keying.typed {
+					keying.outcome = Outcome::Key;
+					return;
+				}
+				keying.outcome = Outcome::Taken;
+			}
+			if !text.is_empty() {
+				self.commit(&text);
+			}
+		}
+
+		#[unsafe(method(doCommandBySelector:))]
+		fn do_command_by_selector(&self, _selector: Sel) {
+			// The key's binding: the page gets the key, and its engine runs
+			// the Mac's bindings itself.
+			if let Some(keying) = self.ivars().ime.keying.borrow_mut().as_mut()
+				&& keying.outcome == Outcome::Pending
+			{
+				keying.outcome = Outcome::Key;
+			}
+		}
+
+		#[unsafe(method(setMarkedText:selectedRange:replacementRange:))]
+		fn set_marked_text(&self, string: &AnyObject, selected: NSRange, _replacement: NSRange) {
+			let text = ns_text(string);
+			let ime = &self.ivars().ime;
+			if let Some(keying) = ime.keying.borrow_mut().as_mut() {
+				keying.outcome = Outcome::Taken;
+			}
+			if text.is_empty() {
+				self.unmark();
+				return;
+			}
+			let started = ime.marked.borrow().is_empty();
+			ime.selected.set(if selected.location == NOT_FOUND {
+				NSRange::new(input::utf16_len(&text), 0)
+			} else {
+				selected
+			});
+			ime.marked.replace(text);
+			if started {
+				self.locate();
+			}
+			self.show_preedit();
+		}
+
+		#[unsafe(method(unmarkText))]
+		fn unmark_text(&self) {
+			let text = self.unmark();
+			if text.is_empty() {
+				return;
+			}
+			if let Some(keying) = self.ivars().ime.keying.borrow_mut().as_mut() {
+				keying.outcome = Outcome::Taken;
+			}
+			self.commit(&text);
+		}
+
+		#[unsafe(method(selectedRange))]
+		fn selected_range(&self) -> NSRange {
+			let ime = &self.ivars().ime;
+			if ime.marked.borrow().is_empty() {
+				NSRange::new(0, 0)
+			} else {
+				ime.selected.get()
+			}
+		}
+
+		#[unsafe(method(markedRange))]
+		fn marked_range(&self) -> NSRange {
+			let marked = self.ivars().ime.marked.borrow();
+			if marked.is_empty() {
+				NSRange::new(NOT_FOUND, 0)
+			} else {
+				NSRange::new(0, input::utf16_len(&marked))
+			}
+		}
+
+		#[unsafe(method(hasMarkedText))]
+		fn has_marked_text(&self) -> bool {
+			self.composing()
+		}
+
+		#[unsafe(method_id(attributedSubstringForProposedRange:actualRange:))]
+		fn attributed_substring_for_proposed_range(
+			&self,
+			_range: NSRange,
+			actual: NSRangePointer,
+		) -> Option<Retained<NSAttributedString>> {
+			if !actual.is_null() {
+				// SAFETY: AppKit passes either null or a valid, writable
+				// `NSRange` out-pointer.
+				unsafe { actual.write(NSRange::new(NOT_FOUND, 0)) };
+			}
+			None
+		}
+
+		#[unsafe(method_id(validAttributesForMarkedText))]
+		fn valid_attributes_for_marked_text(&self) -> Retained<NSArray<NSAttributedStringKey>> {
+			NSArray::new()
+		}
+
+		#[unsafe(method(firstRectForCharacterRange:actualRange:))]
+		fn first_rect_for_character_range(&self, range: NSRange, actual: NSRangePointer) -> NSRect {
+			if !actual.is_null() {
+				// SAFETY: AppKit passes either null or a valid, writable
+				// `NSRange` out-pointer.
+				unsafe { actual.write(range) };
+			}
+			self.composition_screen_rect()
+		}
+
+		#[unsafe(method(characterIndexForPoint:))]
+		fn character_index_for_point(&self, _point: NSPoint) -> NSUInteger {
+			NOT_FOUND
+		}
+	}
 );
+
+define_class!(
+	// SAFETY:
+	// - NSTextField may be subclassed; it is main-thread-only, declared
+	//   below.
+	// - `PagePreedit` does not implement `Drop`.
+	#[unsafe(super(NSTextField, NSControl, NSView, NSResponder, NSObject))]
+	#[thread_kind = MainThreadOnly]
+	pub struct PagePreedit;
+
+	// SAFETY: `hitTest:` has NSView's signature.
+	impl PagePreedit {
+		// The pointer goes through to the page under it.
+		#[unsafe(method(hitTest:))]
+		fn hit_test(&self, _point: NSPoint) -> *mut NSView {
+			ptr::null_mut()
+		}
+	}
+);
+
+impl PagePreedit {
+	/// A hidden label over `page`, above its frames.
+	fn new(page: &PageView) -> Retained<Self> {
+		let this = page.mtm().alloc::<Self>().set_ivars(());
+		// SAFETY: `initWithFrame:` is NSView's designated initializer, and
+		// NSTextField's.
+		let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
+		this.setEditable(false);
+		this.setSelectable(false);
+		this.setBezeled(false);
+		this.setBordered(false);
+		this.setDrawsBackground(true);
+		this.setBackgroundColor(Some(&*NSColor::textBackgroundColor()));
+		this.setTextColor(Some(&*NSColor::textColor()));
+		this.setWantsLayer(true);
+		if let Some(layer) = this.layer() {
+			layer.setZPosition(1.0);
+			layer.setCornerRadius(3.0);
+			layer.setBorderWidth(1.0);
+			layer.setBorderColor(Some(&*NSColor::separatorColor().CGColor()));
+		}
+		this.setHidden(true);
+		page.addSubview(&this);
+		this
+	}
+
+	/// Shows `text` at `size` points, underlined as input methods do: its
+	/// `selected` part (UTF-16 units), the clause being converted, thicker.
+	fn show(&self, text: &str, selected: NSRange, size: f64) {
+		let string = NSMutableAttributedString::initWithString(
+			NSMutableAttributedString::alloc(),
+			&NSString::from_str(text),
+		);
+		let all = NSRange::new(0, input::utf16_len(text));
+		let font = NSFont::systemFontOfSize(size);
+		let single = NSNumber::numberWithInteger(NSUnderlineStyle::Single.0);
+		let thick = NSNumber::numberWithInteger(NSUnderlineStyle::Thick.0);
+		// SAFETY: AppKit's attribute keys with values of their types (a
+		// font, underline styles as numbers), over ranges in the string.
+		unsafe {
+			string.addAttribute_value_range(NSFontAttributeName, &font, all);
+			string.addAttribute_value_range(NSUnderlineStyleAttributeName, &single, all);
+			if selected.length > 0 && selected.location.saturating_add(selected.length) <= all.length {
+				string.addAttribute_value_range(NSUnderlineStyleAttributeName, &thick, selected);
+			}
+		}
+		self.setAttributedStringValue(&string);
+		self.sizeToFit();
+	}
+}
 
 /// An Edit menu action a page carries out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -913,6 +1207,7 @@ impl PageView {
 			cursor: Cell::new(Cursor::Default),
 			context_click: Cell::new(false),
 			screen: Screen::new(),
+			ime: Composer::new(),
 		});
 		// SAFETY: `initWithFrame:` is NSView's designated initializer.
 		let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
@@ -1018,6 +1313,14 @@ impl PageView {
 		};
 		let iv = self.ivars();
 		if pressed {
+			// A click ends the composition, as in Safari, and is where the
+			// next one shows until the page says where it edits.
+			self.finish_composition();
+			let at = self.convertPoint_fromView(event.locationInWindow(), None);
+			let line = iv.ime.caret.get().size.height;
+			iv.ime
+				.caret
+				.set(NSRect::new(NSPoint::new(at.x, at.y - line / 2.0), NSSize::new(0.0, line)));
 			iv.buttons.update(|held| held | bit);
 			if let Some(window) = self.window() {
 				let responder: &NSResponder = self;
@@ -1071,6 +1374,153 @@ impl PageView {
 		{
 			self.key(event, false);
 		}
+	}
+
+	/// Whether the input method is composing in the page.
+	fn composing(&self) -> bool {
+		!self.ivars().ime.marked.borrow().is_empty()
+	}
+
+	/// A key went down: it goes to the input method, then to the page as
+	/// the key it is unless the input method took it.
+	fn interpret(&self, event: &NSEvent) {
+		let Some(context) = self.inputContext() else {
+			self.press(event);
+			return;
+		};
+		let ime = &self.ivars().ime;
+		let typed = event.characters().map_or_default(|chars| chars.to_string());
+		ime.keying
+			.replace(Some(Keying { typed, outcome: Outcome::Pending }));
+		context.handleEvent(event);
+		let outcome = ime
+			.keying
+			.take()
+			.map_or(Outcome::Pending, |keying| keying.outcome);
+		if outcome == Outcome::Taken {
+			ime.taken.borrow_mut().push(event.keyCode());
+		} else {
+			self.press(event);
+		}
+	}
+
+	/// Types `text` in the page, as the input method committed it.
+	fn commit(&self, text: &str) {
+		if let Some(web) = self.web() {
+			web.with_page(|page| page.commit(text));
+		}
+	}
+
+	/// Ends the composition without typing it, hiding it; what it was.
+	fn unmark(&self) -> String {
+		let ime = &self.ivars().ime;
+		ime.selected.set(NSRange::new(0, 0));
+		if let Some(preedit) = ime.preedit.borrow().as_ref() {
+			preedit.setHidden(true);
+		}
+		ime.marked.take()
+	}
+
+	/// Types the composition as it stands, and has the input method forget
+	/// it: the page is clicked or loses the keyboard, as Safari commits
+	/// it then.
+	fn finish_composition(&self) {
+		let text = self.unmark();
+		if text.is_empty() {
+			return;
+		}
+		self.commit(&text);
+		if let Some(context) = self.inputContext() {
+			context.discardMarkedText();
+		}
+	}
+
+	/// Asks the page where it edits, for the composition to show there.
+	fn locate(&self) {
+		let Some(web) = self.web() else {
+			return;
+		};
+		let view = self.retain();
+		web.with_page(|page| {
+			page.caret(move |caret| {
+				if let Some(caret) = caret {
+					view.located(caret);
+				}
+			});
+		});
+	}
+
+	/// The page says where it edits (`caret`, CSS px of its viewport).
+	fn located(&self, caret: engine::Caret) {
+		let Some(web) = self.web() else {
+			return;
+		};
+		let page = web.present.borrow().page();
+		let (width, height, _) = web.layout.get();
+		let sx = page.width / f64::from(width.max(1));
+		let sy = page.height / f64::from(height.max(1));
+		let rect = NSRect::new(
+			NSPoint::new(page.x + caret.x * sx, page.y + caret.y * sy),
+			NSSize::new(0.0, caret.height * sy),
+		);
+		// The page's rectangle is in the app's view (none: in this one).
+		let within = self.ivars().target.view();
+		let rect = match within.as_deref() {
+			Some(view) => self.convertRect_fromView(rect, Some(&**view)),
+			None => rect,
+		};
+		let ime = &self.ivars().ime;
+		ime.caret.set(rect);
+		if self.composing() {
+			self.show_preedit();
+			if let Some(context) = self.inputContext() {
+				context.invalidateCharacterCoordinates();
+			}
+		}
+	}
+
+	/// Shows the composition at the page's caret, in the size of its text,
+	/// within the view.
+	fn show_preedit(&self) {
+		let ime = &self.ivars().ime;
+		let marked = ime.marked.borrow();
+		if marked.is_empty() {
+			return;
+		}
+		let preedit = ime
+			.preedit
+			.borrow_mut()
+			.get_or_insert_with(|| PagePreedit::new(self))
+			.clone();
+		let caret = ime.caret.get();
+		// A line is 1.2 times its font's size.
+		let size = (caret.size.height / 1.2).clamp(11.0, 40.0);
+		preedit.show(&marked, ime.selected.get(), size);
+		let fitted = preedit.frame().size;
+		let bounds = self.bounds().size;
+		let x = caret.origin.x.min(bounds.width - fitted.width).max(0.0);
+		let y = (caret.origin.y + (caret.size.height - fitted.height) / 2.0)
+			.min(bounds.height - fitted.height)
+			.max(0.0);
+		preedit.setFrameOrigin(NSPoint::new(x, y));
+		preedit.setHidden(false);
+	}
+
+	/// Where the composition shows (else the page's caret), in screen
+	/// coordinates: the input method's candidates open beside it.
+	fn composition_screen_rect(&self) -> NSRect {
+		let ime = &self.ivars().ime;
+		let shown = ime
+			.preedit
+			.borrow()
+			.as_ref()
+			.filter(|preedit| !preedit.isHidden())
+			.map(|preedit| preedit.frame());
+		let local = shown.unwrap_or_else(|| ime.caret.get());
+		let in_window = self.convertRect_toView(local, None);
+		self
+			.window()
+			.map_or(NSRect::ZERO, |window| window.convertRectToScreen(in_window))
 	}
 
 	/// Carries out an Edit menu action in the page. Chosen with its key

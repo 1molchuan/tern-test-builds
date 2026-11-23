@@ -613,6 +613,86 @@ pub fn remove_store(dir: &str) {
 	});
 }
 
+/// Where a page edits ([`Page::caret`]): the top left of its caret and the
+/// height of its line, in CSS px of the page's viewport.
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Caret {
+	/// Left edge.
+	pub x:      f64,
+	/// Top edge.
+	pub y:      f64,
+	/// Height of the line.
+	pub height: f64,
+}
+
+#[cfg(target_os = "macos")]
+impl Caret {
+	/// The caret [`CARET`] answered (`{"x","y","height"}`).
+	fn parse(text: &str) -> Option<Self> {
+		let value: serde_json::Value = serde_json::from_str(text).ok()?;
+		let number = |key: &str| value.get(key)?.as_f64().filter(|n| n.is_finite());
+		Some(Self { x: number("x")?, y: number("y")?, height: number("height")?.max(0.0) })
+	}
+}
+
+/// A function body answering where the focused element of the page (in
+/// same-origin frames and shadow roots too) edits, as JSON
+/// `{"x","y","height"}` in CSS px of the top viewport; `null` where nothing
+/// edits or a frame of another origin has the focus. A text field's caret
+/// is measured from its value on a detached canvas (a textarea's lines by
+/// its line breaks alone), so the page's DOM is never touched.
+#[cfg(target_os = "macos")]
+const CARET: &str = r"
+const at = (x, y, height) => JSON.stringify({ x, y, height });
+let doc = document, dx = 0, dy = 0, el = doc.activeElement;
+for (;;) {
+	while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+	if (!el || (el.localName !== 'iframe' && el.localName !== 'frame')) break;
+	let inner = null;
+	try { inner = el.contentDocument; } catch (e) {}
+	if (!inner) return null;
+	const frame = el.getBoundingClientRect();
+	dx += frame.left + el.clientLeft;
+	dy += frame.top + el.clientTop;
+	doc = inner;
+	el = inner.activeElement;
+}
+if (!el) return null;
+const style = doc.defaultView.getComputedStyle(el);
+const size = parseFloat(style.fontSize) || 16;
+const line = style.lineHeight.endsWith('px') ? parseFloat(style.lineHeight) : size * 1.2;
+const box = el.getBoundingClientRect();
+if (el.localName === 'input' || el.localName === 'textarea') {
+	const value = String(el.value ?? '');
+	let end = value.length;
+	try { end = el.selectionEnd ?? end; } catch (e) {}
+	const lines = value.slice(0, end).split('\n');
+	const context = doc.createElement('canvas').getContext('2d');
+	context.font = style.font || `${style.fontWeight} ${size}px ${style.fontFamily}`;
+	const width = context.measureText(lines[lines.length - 1]).width;
+	const left = parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft);
+	const top = parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop);
+	const x = Math.min(Math.max(left + width - el.scrollLeft, 0), box.width);
+	const y = el.localName === 'textarea'
+		? Math.min(Math.max(top + (lines.length - 1) * line - el.scrollTop, 0), Math.max(box.height - line, 0))
+		: Math.max((box.height - line) / 2, 0);
+	return at(dx + box.left + x, dy + box.top + y, line);
+}
+const selection = doc.getSelection();
+if (!selection || !selection.rangeCount || !(el.isContentEditable || doc.designMode === 'on')) return null;
+const range = selection.getRangeAt(0).cloneRange();
+range.collapse(false);
+const rect = range.getClientRects()[0];
+if (rect && (rect.width || rect.height)) return at(dx + rect.left, dy + rect.top, rect.height || line);
+const node = range.endContainer;
+const holder = node.nodeType === 1 ? node : node.parentElement;
+if (!holder) return null;
+const held = holder.getBoundingClientRect();
+const padding = doc.defaultView.getComputedStyle(holder);
+return at(dx + held.left + parseFloat(padding.paddingLeft), dy + held.top + parseFloat(padding.paddingTop), line);
+";
+
 /// One page of either engine, or of a host process.
 pub enum Page {
 	/// WPE WebKit's.
@@ -764,6 +844,27 @@ impl Page {
 	/// Feeds `input` to the page.
 	pub fn input(&self, input: &Input) {
 		each!(self, page => page.input(input));
+	}
+
+	/// Types `text` where the page edits, as an input method commits it:
+	/// no key events.
+	#[cfg(target_os = "macos")]
+	pub fn commit(&self, text: &str) {
+		match self {
+			Self::Wpe(page) => page.view().insert_text(text),
+			Self::Agent(page) => page.commit(text),
+		}
+	}
+
+	/// Asks the page where it edits ([`CARET`]) and calls `then` with the
+	/// caret; `None` when nothing in it edits, or it cannot say.
+	#[cfg(target_os = "macos")]
+	pub fn caret(&self, then: impl FnOnce(Option<Caret>) + 'static) {
+		let then = move |text: Option<String>| then(text.as_deref().and_then(Caret::parse));
+		match self {
+			Self::Wpe(page) => page.view().eval_text(CARET, then),
+			Self::Agent(page) => page.eval_text(CARET, then),
+		}
 	}
 
 	/// The last frame is on screen: the page may draw the next.
