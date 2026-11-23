@@ -1174,7 +1174,6 @@ impl Doc for Tern {
 	}
 
 	fn document_frame_done(&mut self) {
-		// Fitting can also hold a screen, even when no app tick ran.
 		self.session.release_screens();
 	}
 }

@@ -425,8 +425,9 @@ pub trait Doc: HasUi + 'static {
 	/// frames that run app work (windows only).
 	fn sync(&mut self, _host: &mut Host) {}
 
-	/// Releases resources held while fitting a document-only window frame,
-	/// after paint. App frames instead finish with [`Self::sync`].
+	/// Releases resources held for document work before the driver paints.
+	/// Runs in windows and headless sessions; [`Self::sync`] handles host
+	/// effects.
 	fn document_frame_done(&mut self) {}
 
 	/// The document's native menus (menu bar, Dock menu, tray icon, context
@@ -509,6 +510,7 @@ pub fn update<D: Doc>(doc: &mut D, now_ms: f64) -> bool {
 	doc.ui().begin_layout_batch();
 	let animating = doc.ui().update(now_ms);
 	let (fitting, hovered, _) = update_layout(doc, now_ms);
+	doc.document_frame_done();
 	animating || hovered || fitting || doc.ui().animating()
 }
 
@@ -667,6 +669,7 @@ impl FrameState {
 				assert_frame_clean(ui, generation, flushes, "document update");
 				assert!(painting || !ui.needs_paint(), "skipped document update requested paint");
 			}
+			doc.document_frame_done();
 			(animating, fitting, hovered, observed)
 		} else {
 			ui.end_idle_layout_batch();

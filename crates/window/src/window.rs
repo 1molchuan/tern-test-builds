@@ -2199,8 +2199,6 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				let flushes = ui.flush_times().flushes;
 				self.sync(host);
 				crate::assert_frame_clean(self.doc.ui(), generation, flushes, "host sync");
-			} else if work.updated {
-				self.doc.document_frame_done();
 			}
 		}
 		if let Some(source) = presents {
