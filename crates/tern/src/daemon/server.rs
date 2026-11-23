@@ -577,6 +577,19 @@ enum Host<'a> {
 	),
 }
 
+/// Whether this daemon has macOS ask for Local Network access as it starts:
+/// it runs from Tern's bundle on the socket Tern's launch agent serves
+/// ([`super::client::agent_serves`]). macOS keeps the answer for a signed
+/// bundle across updates, but for an ad hoc signed development build only
+/// until its next rebuild: the daemons tests, benchmarks and `cargo run`
+/// start would ask again after every build.
+#[cfg(target_os = "macos")]
+fn asks_local_network(socket: &Path) -> bool {
+	std::env::current_exe().is_ok_and(|exe| {
+		crate::firstrun::bundle_of(&exe).is_some() && super::client::agent_serves(&exe, socket)
+	})
+}
+
 /// [`serve`] as `host` says; the signal that stopped it, if one did.
 fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	let process = matches!(host, Host::Process(_));
@@ -604,9 +617,10 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	}
 	// Its panes' programs reach the local network as this process (Tern.app,
 	// from its launch agent), but end before macOS could ask about it, so it
-	// never would: the daemon has it ask once for Tern.
+	// never would: Tern.app's daemon has it ask once ([`asks_local_network`]).
 	#[cfg(target_os = "macos")]
 	if process
+		&& asks_local_network(socket)
 		&& let Err(error) =
 			stencil_thread::Builder::new("tern-local-network", stencil_thread::Qos::Utility).spawn(
 				|| stencil_platform::request_permission(stencil_platform::Permission::LocalNetwork),
