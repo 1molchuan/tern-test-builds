@@ -4389,6 +4389,37 @@ impl Reply {
 		encode_frame(&pb::Reply::from(self))
 	}
 
+	/// A pane broadcast or replay entry. Check the exact size before
+	/// allocating; a disconnected viewer's replay may not admit this frame.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) fn shared_frame(
+		&self,
+		limit: usize,
+	) -> io::Result<Option<super::outbox::SharedFrame>> {
+		let _span = tracing::trace_span!("daemon_wire_encode").entered();
+		let mut msg = pb::Reply::from(self);
+		// The field numbers below are Reply.image/Image.pixels and
+		// Reply.blob/Blob.bytes in daemon.proto. Their byte strings are
+		// last, so prost still writes all the other fields as usual.
+		match msg.kind.as_mut() {
+			Some(reply::Kind::Image(image)) if !image.pixels.is_empty() => {
+				let pixels = std::mem::take(&mut image.pixels);
+				frame_with_tail(37, image, 7, pixels, limit)
+			},
+			Some(reply::Kind::Blob(blob)) if !blob.bytes.is_empty() => {
+				let bytes = std::mem::take(&mut blob.bytes);
+				frame_with_tail(36, blob, 4, bytes, limit)
+			},
+			_ => {
+				let len = msg.encoded_len();
+				if len.checked_add(4).is_none_or(|size| size > limit) {
+					return Ok(None);
+				}
+				Ok(Some(encode_sized_frame(&msg, len)?.into()))
+			},
+		}
+	}
+
 	/// Decodes a frame payload; its byte strings are slices of `payload`,
 	/// not copies.
 	///
@@ -4535,11 +4566,47 @@ fn frame_prefix(len: usize) -> io::Result<[u8; 4]> {
 /// # Errors
 /// When the payload passes `u32::MAX` bytes.
 pub fn encode_frame(msg: &impl Message) -> io::Result<Bytes> {
-	let len = msg.encoded_len();
+	encode_sized_frame(msg, msg.encoded_len())
+}
+
+/// Encodes with a previously measured size.
+fn encode_sized_frame(msg: &impl Message, len: usize) -> io::Result<Bytes> {
+	let prefix = frame_prefix(len)?;
 	let mut frame = Vec::with_capacity(len + 4);
-	frame.extend_from_slice(&frame_prefix(len)?);
+	frame.extend_from_slice(&prefix);
 	msg.encode_raw(&mut frame);
 	Ok(Bytes::from(frame))
+}
+
+/// The generated `metadata` message has its final bytes field taken out.
+/// Encode its envelope and that field's key/length only; the socket writer
+/// appends `tail` itself, without copying it into a protobuf buffer.
+#[cfg(not(target_arch = "wasm32"))]
+fn frame_with_tail(
+	kind: u32,
+	metadata: &impl Message,
+	field: u32,
+	tail: Bytes,
+	limit: usize,
+) -> io::Result<Option<super::outbox::SharedFrame>> {
+	use prost::encoding::{
+		WireType::LengthDelimited, encode_key, encode_varint, encoded_len_varint, key_len,
+	};
+
+	let inner = metadata.encoded_len() + prost::encoding::bytes::encoded_len(field, &tail);
+	let len = key_len(kind) + encoded_len_varint(inner as u64) + inner;
+	let Some(size) = len.checked_add(4).filter(|&size| size <= limit) else {
+		return Ok(None);
+	};
+	let prefix = frame_prefix(len)?;
+	let mut head = Vec::with_capacity(size - tail.len());
+	head.extend_from_slice(&prefix);
+	encode_key(kind, LengthDelimited, &mut head);
+	encode_varint(inner as u64, &mut head);
+	metadata.encode_raw(&mut head);
+	encode_key(field, LengthDelimited, &mut head);
+	encode_varint(tail.len() as u64, &mut head);
+	Ok(Some(super::outbox::SharedFrame::split(Bytes::from(head), tail)))
 }
 
 /// An already encoded `payload` (a JSON script's) as a whole frame.
@@ -5739,6 +5806,39 @@ mod tests {
 		);
 		let huge = u32::try_from(MAX_FRAME + 1).expect("fits").to_le_bytes();
 		assert!(read_frame(&mut huge.as_slice()).is_err());
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn shared_image_frames_match_prost_and_their_limit_includes_both_prefixes() {
+		let bytes = Bytes::from(vec![0xaa; 1 << 15]);
+		for size in [0, 1, 127, 128, bytes.len()] {
+			let body = bytes.slice(..size);
+			for reply in [
+				Reply::Image {
+					pane:    7,
+					serial:  u64::MAX,
+					command: Bytes::from_static(b"a=T,f=32"),
+					width:   256,
+					height:  32,
+					opaque:  true,
+					pixels:  body.clone(),
+				},
+				Reply::Blob {
+					pane:  7,
+					id:    String::from("blob"),
+					mime:  String::from("image/png"),
+					bytes: body,
+				},
+			] {
+				let expected = reply.frame().unwrap();
+				let len = expected.len();
+				assert!(reply.shared_frame(len - 1).unwrap().is_none());
+				let frame = reply.shared_frame(len).unwrap().unwrap();
+				assert_eq!(frame.len(), len);
+				assert_eq!(frame.into_bytes(), expected);
+			}
+		}
 	}
 
 	#[test]

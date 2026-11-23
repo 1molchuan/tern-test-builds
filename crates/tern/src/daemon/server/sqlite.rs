@@ -856,7 +856,8 @@ mod tests {
 	fn replies(rx: &Frames) -> Vec<SqliteReply> {
 		let mut out = Vec::new();
 		while let Ok(frame) = rx.try_recv() {
-			let mut stream = frame.as_ref();
+			let bytes = frame.into_bytes();
+			let mut stream = bytes.as_ref();
 			let payload = wire::read_frame(&mut stream).expect("a frame");
 			if let Ok(Reply::Sqlite { json, .. }) = Reply::decode(Bytes::from(payload)) {
 				out.push(serde_json::from_str(&json).expect("a reply"));

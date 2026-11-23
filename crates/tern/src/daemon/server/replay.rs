@@ -17,11 +17,12 @@
 
 use std::collections::VecDeque;
 
-use bytes::Bytes;
-
-use crate::daemon::sync::{self, ResumePlan};
 #[cfg(doc)]
 use crate::daemon::wire;
+use crate::daemon::{
+	outbox::SharedFrame,
+	sync::{self, ResumePlan},
+};
 
 /// The most bytes of frames a pane keeps. A replay this long already costs
 /// about what the largest screens do (an agent's chat, ~1 MiB before
@@ -38,7 +39,7 @@ struct Entry {
 	/// It is the output that raised the count to `seq`.
 	output: bool,
 	/// The frame, as encoded.
-	frame:  Bytes,
+	frame:  SharedFrame,
 }
 
 /// A pane's frames, oldest first, at most [`REPLAY_CAP`] bytes.
@@ -64,19 +65,33 @@ impl Replay {
 	/// Keeps `frame`, sent when the pane's output count was `seq` (an
 	/// `output`: the output with that `seq`), dropping the oldest frames
 	/// past [`REPLAY_CAP`].
-	pub(super) fn log(&mut self, seq: u64, output: bool, frame: Bytes) {
-		self.size += frame.len();
+	pub(super) fn log(&mut self, seq: u64, output: bool, frame: SharedFrame) {
+		let len = frame.len();
+		if len > REPLAY_CAP {
+			self.gap(seq, output);
+			return;
+		}
+		self.size += len;
 		self.entries.push_back(Entry { seq, output, frame });
 		while self.size > REPLAY_CAP {
-			let Some(old) = self.entries.pop_front() else {
-				break;
-			};
+			let old = self.entries.pop_front().expect("replay over capacity");
 			self.size -= old.frame.len();
-			// Dropping output `n` leaves everything after it; dropping what
-			// followed output `n` leaves only what follows output `n + 1`.
-			let complete = if old.output { old.seq } else { old.seq + 1 };
-			self.complete = self.complete.max(complete);
+			self.dropped(old.seq, old.output);
 		}
+	}
+
+	/// A frame too large to retain acts exactly like appending it and
+	/// evicting everything through it.
+	pub(super) fn gap(&mut self, seq: u64, output: bool) {
+		self.entries.clear();
+		self.size = 0;
+		self.dropped(seq, output);
+	}
+
+	fn dropped(&mut self, seq: u64, output: bool) {
+		// Dropping output `n` leaves everything after it; dropping what
+		// followed output `n` leaves only what follows output `n + 1`.
+		self.complete = self.complete.max(if output { seq } else { seq + 1 });
 	}
 
 	/// The pane's scrollback numbering is `generation` now, with its output
@@ -92,9 +107,10 @@ impl Replay {
 	/// were dropped, or the scrollback was renumbered since. The caller
 	/// checks `have` is no later than the pane's count.
 	#[cfg(test)]
-	pub(super) fn since(&self, have: u64) -> Option<Vec<Bytes>> {
-		sync::can_resume(0, u64::MAX, 0, have, self.complete, self.renumbered)
-			.then(|| self.collect_after(have))
+	pub(super) fn since(&self, have: u64) -> Option<Vec<SharedFrame>> {
+		self
+			.since_for(0, u64::MAX, 0, Some(have))
+			.map(|frames| frames.cloned().collect())
 	}
 
 	/// The frames sent after output `have`, oldest first, when the canonical
@@ -107,7 +123,7 @@ impl Replay {
 		current_seq: u64,
 		have_epoch: u64,
 		have: Option<u64>,
-	) -> Option<Vec<Bytes>> {
+	) -> Option<impl ExactSizeIterator<Item = &SharedFrame> + Clone> {
 		match (
 			sync::plan_resume(
 				current_epoch,
@@ -119,19 +135,16 @@ impl Replay {
 			),
 			have,
 		) {
-			(ResumePlan::Replay, Some(have)) => Some(self.collect_after(have)),
+			(ResumePlan::Replay, Some(have)) => {
+				// At a given seq the output itself comes first; all other
+				// frames at that seq follow it and still need replaying.
+				let start = self
+					.entries
+					.partition_point(|e| e.seq < have || (e.seq == have && e.output));
+				Some(self.entries.range(start..).map(|entry| &entry.frame))
+			},
 			_ => None,
 		}
-	}
-
-	/// Collects all logged frames strictly after output `have`.
-	fn collect_after(&self, have: u64) -> Vec<Bytes> {
-		self
-			.entries
-			.iter()
-			.filter(|e| e.seq > have || (e.seq == have && !e.output))
-			.map(|e| e.frame.clone())
-			.collect()
 	}
 }
 
@@ -140,8 +153,8 @@ mod tests {
 	use super::*;
 
 	/// A frame of `len` bytes reading `tag`.
-	fn frame(tag: u8, len: usize) -> Bytes {
-		Bytes::from(vec![tag; len])
+	fn frame(tag: u8, len: usize) -> SharedFrame {
+		bytes::Bytes::from(vec![tag; len]).into()
 	}
 
 	#[test]
@@ -154,7 +167,7 @@ mod tests {
 		log.log(2, true, frame(b'2', 1));
 		let tags = |have| {
 			log.since(have)
-				.map(|f| f.iter().map(|f| f[0]).collect::<Vec<_>>())
+				.map(|f| f.into_iter().map(|f| f.into_bytes()[0]).collect::<Vec<_>>())
 		};
 		assert_eq!(tags(0), Some(b"b1s2".to_vec()));
 		assert_eq!(tags(1), Some(b"s2".to_vec()));
@@ -195,14 +208,29 @@ mod tests {
 	}
 
 	#[test]
+	fn an_unretained_frame_leaves_the_same_boundary_as_eviction() {
+		let mut log = Replay::default();
+		log.log(3, true, frame(b'3', 1));
+		log.gap(3, false); // Image before output 4.
+		log.log(4, true, frame(b'4', 1));
+		assert_eq!(log.since(3), None);
+		assert_eq!(log.since(4), Some(vec![]));
+
+		log.log(5, true, frame(b'5', REPLAY_CAP + 1)); // Live, but too large to retain.
+		log.log(5, false, frame(b's', 1));
+		assert_eq!(log.since(4), None);
+		assert_eq!(log.since(5), Some(vec![frame(b's', 1)]));
+	}
+
+	#[test]
 	fn since_for_enforces_epoch_and_sequence_bounds() {
 		let mut log = Replay::default();
 		log.log(1, true, frame(b'1', 1));
 		log.log(1, false, frame(b's', 1));
 		log.log(2, true, frame(b'2', 1));
-		assert_eq!(log.since_for(7, 2, 8, Some(1)), None, "epoch mismatch");
-		assert_eq!(log.since_for(7, 2, 7, Some(3)), None, "have beyond current seq");
-		assert_eq!(log.since_for(7, 2, 7, None), None, "no cursor");
+		assert!(log.since_for(7, 2, 8, Some(1)).is_none(), "epoch mismatch");
+		assert!(log.since_for(7, 2, 7, Some(3)).is_none(), "have beyond current seq");
+		assert!(log.since_for(7, 2, 7, None).is_none(), "no cursor");
 		assert_eq!(log.since_for(7, 2, 7, Some(1)).map(|f| f.len()), Some(2));
 	}
 }

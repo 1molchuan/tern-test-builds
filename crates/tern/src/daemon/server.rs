@@ -84,7 +84,7 @@ use super::{
 	QUICK_WINDOW,
 	identity::{IDENTITY_ENV, Identity, PANE_ENV, PANE_SOCKET_ENV, WINDOW_KEY_ENV},
 	json,
-	outbox::{Budget, Outbox},
+	outbox::{Budget, Outbox, SharedFrame},
 	process,
 	relay::Relay,
 	state::{self, Handle, Opening, Reopen, StateDelta, StateUpdate, Store},
@@ -1336,7 +1336,7 @@ async fn connection(
 	let (reader, mut writer) = tokio::io::split(stream);
 	let drain = async {
 		while let Ok(frame) = queue.recv_async().await {
-			if let Err(error) = wire::write_frame_async(&mut writer, frame.as_ref()).await {
+			if let Err(error) = frame.bytes.write_to(&mut writer).await {
 				tracing::debug!(id, error = %error, "daemon client writer ended");
 				break;
 			}
@@ -1822,16 +1822,16 @@ impl Daemon {
 		window: &str,
 		level: impl Fn(u32) -> bool,
 	) {
-		self.broadcast_frame(reply, &OnceCell::new(), skip, window, level);
+		Self::broadcast_frame(&self.clients, reply, &OnceCell::new(), skip, window, level);
 	}
 
 	/// [`Daemon::broadcast_at`] of `reply` as `frame`, framed when it is
 	/// still empty. A pane's reply reaches a window that pulls its screens
 	/// only once that pane is in sync there ([`Client::hears`]).
 	fn broadcast_frame(
-		&self,
+		clients: &HashMap<u64, Client>,
 		reply: &Reply,
-		frame: &OnceCell<Option<Bytes>>,
+		frame: &OnceCell<Option<SharedFrame>>,
 		skip: Option<u64>,
 		window: &str,
 		level: impl Fn(u32) -> bool,
@@ -1840,16 +1840,16 @@ impl Daemon {
 			Some(Route::Pane(pane)) => Some(pane),
 			_ => None,
 		};
-		for (&id, client) in &self.clients {
+		for (&id, client) in clients {
 			if client.ready
 				&& client.kind.is_window()
 				&& client.window == window
 				&& Some(id) != skip
 				&& level(client.version)
 				&& pane.is_none_or(|pane| client.hears(pane))
-				&& let Some(frame) = frame.get_or_init(|| framed(reply))
+				&& let Some(frame) = frame.get_or_init(|| shared_frame(reply, usize::MAX))
 			{
-				let _ = client.tx.send(frame.clone());
+				let _ = client.tx.send_frame(frame.clone());
 			}
 		}
 	}
@@ -1985,17 +1985,21 @@ impl Daemon {
 		let Some(p) = self.panes.get_mut(&pane) else {
 			return;
 		};
+		let log = level(wire::PULL_LEVEL) && reply.route() == Some(Route::Pane(pane));
 		let frame = OnceCell::new();
-		if level(wire::PULL_LEVEL) && reply.route() == Some(Route::Pane(pane)) {
-			let bytes = framed(reply);
-			if let Some(bytes) = &bytes {
-				let output = matches!(reply, Reply::Output { .. });
-				p.sent.log(p.seq, output, bytes.clone());
+		Self::broadcast_frame(&self.clients, reply, &frame, None, &p.window, level);
+		if log {
+			let output = matches!(reply, Reply::Output { .. });
+			// Reuse the live frame. Without a listener, don't build one
+			// larger than the entire replay log just to evict it.
+			let bytes = frame
+				.into_inner()
+				.unwrap_or_else(|| shared_frame(reply, replay::REPLAY_CAP));
+			if let Some(bytes) = bytes {
+				p.sent.log(p.seq, output, bytes);
+			} else {
+				p.sent.gap(p.seq, output);
 			}
-			let _ = frame.set(bytes);
-		}
-		if let Some(p) = self.panes.get(&pane) {
-			self.broadcast_frame(reply, &frame, None, &p.window, level);
 		}
 	}
 
@@ -4827,7 +4831,7 @@ impl Daemon {
 			.sent
 			.since_for(current, p.seq, epoch, have)
 			.filter(|frames| {
-				let size: usize = frames.iter().map(Bytes::len).sum();
+				let size: usize = frames.clone().map(SharedFrame::len).sum();
 				size <= CHEAP_REPLAY || {
 					let screen = p.term.screen().save();
 					let cheaper = size < screen.len();
@@ -4839,7 +4843,7 @@ impl Daemon {
 		let screen = p.term.screen();
 		let (lines, generation) = if let Some(frames) = replay {
 			for frame in frames {
-				if client.tx.send(frame).is_err() {
+				if client.tx.send_frame(frame.clone()).is_err() {
 					return;
 				}
 			}
@@ -5679,6 +5683,15 @@ fn framed(reply: &Reply) -> Option<Bytes> {
 		.ok()
 }
 
+/// The frame shared among a pane's listeners and replay, if it fits `limit`.
+fn shared_frame(reply: &Reply, limit: usize) -> Option<SharedFrame> {
+	reply
+		.shared_frame(limit)
+		.map_err(|error| tracing::warn!(%error, "cannot frame a daemon reply"))
+		.ok()
+		.flatten()
+}
+
 /// Where paging a screen's scrollback starts ([`Reply::Synced`]'s
 /// `lines`): just past its newest line, or 0 with none.
 fn scrollback_end(screen: &stencil_term::Screen) -> u64 {
@@ -6070,7 +6083,8 @@ mod tests {
 	pub(super) fn heard(rx: &Frames) -> Vec<Reply> {
 		let mut replies = Vec::new();
 		while let Ok(frame) = rx.try_recv() {
-			let mut stream = frame.as_ref();
+			let bytes = frame.into_bytes();
+			let mut stream = bytes.as_ref();
 			let payload = wire::read_frame(&mut stream).expect("one whole frame");
 			assert!(stream.is_empty(), "one frame per message");
 			replies.push(Reply::decode(Bytes::from(payload)).expect("decodes"));
@@ -6240,7 +6254,8 @@ done
 			let Ok(frame) = rx.recv_deadline(deadline) else {
 				break;
 			};
-			let mut stream = frame.as_ref();
+			let bytes = frame.into_bytes();
+			let mut stream = bytes.as_ref();
 			let payload = wire::read_frame(&mut stream).expect("one whole frame");
 			if let Ok(Reply::Omp { id, json }) = Reply::decode(Bytes::from(payload))
 				&& let OmpReply::Posted { ticket, result } =
@@ -9165,7 +9180,7 @@ done
 		}
 		heard(&window);
 		let kept = daemon.panes[&7].sent.since(1).expect("all kept");
-		assert!(kept.iter().map(Bytes::len).sum::<usize>() > CHEAP_REPLAY);
+		assert!(kept.iter().map(SharedFrame::len).sum::<usize>() > CHEAP_REPLAY);
 		let replies = synced(&mut daemon, &window, 1, 7, epoch, Some(1));
 		assert!(fresh(&replies), "{:?}", replies.len());
 		// More output than a pane keeps.
@@ -9176,6 +9191,35 @@ done
 		assert!(daemon.panes[&7].sent.since(65).is_none(), "the oldest went");
 		let replies = synced(&mut daemon, &window, 1, 7, epoch, Some(65));
 		assert!(fresh(&replies), "{:?}", replies.len());
+	}
+
+	#[test]
+	fn an_oversized_image_missed_while_unsynced_requires_a_snapshot() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let epoch = daemon.epoch;
+		fed_pane(&mut daemon, 7, "");
+		let window = hello_at(&mut daemon, 1, wire::VERSION);
+		heard(&window);
+		written(&mut daemon, 7, b"before");
+		let image = Reply::Image {
+			pane:    7,
+			serial:  1,
+			command: Bytes::new(),
+			width:   512,
+			height:  512,
+			opaque:  false,
+			pixels:  Bytes::from(vec![0; replay::REPLAY_CAP]),
+		};
+		daemon.tell_pane(7, &image);
+		written(&mut daemon, 7, b"after");
+		assert!(of_pane(heard(&window), 7).is_empty());
+		let replies = synced(&mut daemon, &window, 1, 7, epoch, Some(1));
+		assert!(matches!(replies.last(), Some(Reply::Synced { seq: 2, replayed: false, .. })));
+		// Too large to replay is not too large to send live.
+		daemon.tell_pane(7, &image);
+		assert_eq!(heard(&window), [image]);
+		assert!(daemon.panes[&7].sent.since(2).is_none());
 	}
 
 	#[test]

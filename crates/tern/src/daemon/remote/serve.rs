@@ -2807,7 +2807,7 @@ async fn write_lane(
 				};
 				let payload = frame.bytes.len() + 4;
 				// Move the bytes, not the charge: it lives through the last chunk's write.
-				let mut wire = compressor.frame(frame.bytes)?;
+				let mut wire = compressor.frame(frame.bytes.into_bytes())?;
 				tally.add(wire.bytes() as u64, payload as u64);
 				let mut chunks = wire.chunks();
 				while !chunks.is_empty() {

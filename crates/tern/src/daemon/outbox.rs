@@ -7,7 +7,7 @@ use std::{
 	sync::{Arc, Weak},
 };
 
-use bytes::Bytes;
+use bytes::{Buf as _, Bytes};
 use flume::{Receiver, Sender};
 use parking_lot::Mutex;
 use tokio::sync::Notify;
@@ -102,6 +102,11 @@ pub(crate) enum SendError {
 impl Outbox {
 	/// Enqueues a frame without waiting for a socket or for capacity.
 	pub(crate) fn send(&self, bytes: Bytes) -> Result<(), SendError> {
+		self.send_frame(bytes.into())
+	}
+
+	/// Enqueues the whole frame as one ordered entry and charges both parts.
+	pub(super) fn send_frame(&self, bytes: SharedFrame) -> Result<(), SendError> {
 		let tx = self.0.tx.lock();
 		let tx = tx.as_ref().ok_or(SendError::Closed)?;
 		let account = &self.0.account;
@@ -130,17 +135,69 @@ impl Outbox {
 	}
 }
 
+/// A frame's wire bytes, including its length prefix. An image keeps its
+/// immutable trailing payload separate, shared with the screen and viewers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct SharedFrame {
+	head: Bytes,
+	body: Bytes,
+}
+
+impl From<Bytes> for SharedFrame {
+	fn from(head: Bytes) -> Self {
+		Self { head, body: Bytes::new() }
+	}
+}
+
+impl SharedFrame {
+	pub(super) const fn split(head: Bytes, body: Bytes) -> Self {
+		Self { head, body }
+	}
+
+	pub(super) fn len(&self) -> usize {
+		self.head.len() + self.body.len()
+	}
+
+	/// The remote service reads whole frames off its daemon socket, so its
+	/// compressor receives the original allocation through the first branch.
+	#[cfg(any(test, not(any(target_os = "ios", target_os = "android"))))]
+	pub(super) fn into_bytes(self) -> Bytes {
+		if self.body.is_empty() {
+			return self.head;
+		}
+		let len = self.len();
+		self.head.chain(self.body).copy_to_bytes(len)
+	}
+
+	/// Write the parts in order, using a vectored write where supported.
+	pub(super) async fn write_to(
+		&self,
+		w: &mut (impl tokio::io::AsyncWrite + Unpin),
+	) -> std::io::Result<()> {
+		use tokio::io::AsyncWriteExt as _;
+
+		if self.body.is_empty() {
+			return super::wire::write_frame_async(w, &self.head).await;
+		}
+		w.write_all_buf(&mut self.head.as_ref().chain(self.body.as_ref()))
+			.await?;
+		w.flush().await
+	}
+}
+
 /// A frame and its reservation, kept together until written or discarded.
 #[derive(Debug)]
 pub(crate) struct Frame {
-	/// The original encoded bytes; a compressor may take them without copying.
-	pub(crate) bytes: Bytes,
+	/// The original encoded bytes; a writer may take them without copying.
+	pub(super) bytes: SharedFrame,
 	_charge:          Charge,
 }
 
-impl AsRef<[u8]> for Frame {
-	fn as_ref(&self) -> &[u8] {
-		&self.bytes
+#[cfg(test)]
+impl Frame {
+	/// The bytes captured by a test connection without a socket.
+	pub(crate) fn into_bytes(self) -> Bytes {
+		self.bytes.into_bytes()
 	}
 }
 
@@ -196,13 +253,31 @@ mod tests {
 		let budget = Budget::new(1024);
 		let (pane, reader) = budget.channel();
 		let (control, _control) = budget.channel();
-		pane.send(Bytes::from(vec![0; 768])).unwrap();
+		pane
+			.send_frame(SharedFrame::split(Bytes::from(vec![0; 256]), Bytes::from(vec![0; 512])))
+			.unwrap();
 		let writing = reader.try_recv().unwrap();
 		control.send(Bytes::from_static(b"ack")).unwrap();
 		assert_eq!(pane.send(Bytes::from_static(b"next")), Err(SendError::Full));
 		budget.overflowed().await;
 		drop(writing);
 		assert_eq!(control.send(Bytes::new()), Err(SendError::Full));
+	}
+
+	#[tokio::test]
+	async fn a_partial_write_spans_the_header_and_body_without_a_second_frame() {
+		use tokio::io::AsyncReadExt as _;
+
+		let (mut writer, mut reader) = tokio::io::duplex(1);
+		let frame = SharedFrame::split(Bytes::from_static(b"head"), Bytes::from_static(b"body"));
+		let mut received = Vec::new();
+		let (written, read) = tokio::join!(
+			async move { frame.write_to(&mut writer).await },
+			reader.read_to_end(&mut received)
+		);
+		written.unwrap();
+		assert_eq!(read.unwrap(), 8);
+		assert_eq!(received.as_slice(), b"headbody");
 	}
 
 	#[test]
@@ -219,8 +294,8 @@ mod tests {
 		assert_eq!(pane.send(piece.clone()), Err(SendError::Closed));
 		control.send(piece.clone()).unwrap();
 		control.send(piece.clone()).unwrap();
-		assert_eq!(replies.try_recv().unwrap().as_ref(), b"welcome");
-		assert_eq!(replies.try_recv().unwrap().as_ref(), b"synced");
+		assert_eq!(replies.try_recv().unwrap().into_bytes().as_ref(), b"welcome");
+		assert_eq!(replies.try_recv().unwrap().into_bytes().as_ref(), b"synced");
 		assert_eq!(control.send(piece), Err(SendError::Full));
 	}
 }
