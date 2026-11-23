@@ -79,8 +79,6 @@ impl Mirror {
 pub(super) struct Pull {
 	/// The daemon of the current connection lets the window pull.
 	on:         bool,
-	/// A metered link starts with a fresh inbox after a transport reconnect.
-	metered:    bool,
 	/// A connection is up (welcomed, not lost since).
 	live:       bool,
 	/// The daemon run the mirrors' `seq`s count in (the last
@@ -116,7 +114,6 @@ impl Pull {
 	/// window shows.
 	pub(super) fn welcomed(&mut self, version: u32, out: &mut Vec<Request>) {
 		self.on = version >= wire::PULL_LEVEL;
-		self.metered = version >= wire::CREDIT_LEVEL;
 		self.restart();
 		self.live = true;
 		self.tell_shown(out);
@@ -406,10 +403,7 @@ impl Pull {
 				out.push(Request::Sync {
 					pane,
 					epoch,
-					have: mirror
-						.cursor
-						.filter(|c| !self.metered && c.same_epoch(epoch))
-						.map(|c| c.seq),
+					have: mirror.cursor.filter(|c| c.same_epoch(epoch)).map(|c| c.seq),
 				});
 			}
 		}

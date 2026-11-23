@@ -335,6 +335,20 @@ impl Inbox {
 		self.push_output(Bytes::new(), bytes);
 	}
 
+	/// Zeroes the credit of the output still queued and returns its sum: the
+	/// receipts of a connection that is gone, whose bytes stay to be parsed
+	/// while the connection resuming the mirror never hears of them.
+	#[must_use]
+	pub fn forfeit_credit(&self) -> u64 {
+		let mut forfeit = 0u64;
+		for output in self.queue.lock().iter_mut() {
+			if let Output::Bytes { credit, .. } = output {
+				forfeit = forfeit.saturating_add(std::mem::take(credit));
+			}
+		}
+		forfeit
+	}
+
 	/// Returns credit for receipts the parser reached in stream order.
 	pub(super) fn note_consumed(&self, bytes: u64, flush: bool) {
 		if (bytes > 0 || flush)

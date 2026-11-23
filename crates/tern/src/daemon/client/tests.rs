@@ -1563,6 +1563,79 @@ fn a_reconnect_resumes_mirrors_within_the_same_daemon_run() {
 	);
 }
 
+/// On a metered link a reconnect within the same daemon run still
+/// resumes the mirror, and the credit for its replay is returned on the
+/// new connection, so the daemon's in-flight count for the pane falls
+/// back instead of pausing it for good.
+#[test]
+fn a_metered_reconnect_resumes_mirrors_and_returns_the_replays_credit() {
+	let level = wire::CREDIT_LEVEL.max(wire::PULL_LEVEL);
+	let (client, sent) = recording(level, None);
+	client.prioritize(&[1], 1);
+	client
+		.shared
+		.apply(Reply::Panes { epoch: 7, panes: vec![1] });
+	client.shared.apply(Reply::Snapshot {
+		pane:      1,
+		cols:      20,
+		rows:      4,
+		exited:    None,
+		keep_open: false,
+		screen:    Bytes::new(),
+	});
+	client.shared.apply(synced(1, 4, 0));
+	let mut term = client
+		.take_terminal(1, Config::default())
+		.expect("pane 1's screen");
+	let output =
+		|seq, credit| Reply::Output { pane: 1, bytes: Bytes::from_static(b"x"), seq, credit };
+	client.shared.apply(output(5, 300));
+	client.shared.apply(output(6, 300));
+	term.pump();
+	assert!(
+		drain(&sent).contains(&Request::PaneCredit { pane: 1, bytes: 600 }),
+		"live output is paid for"
+	);
+	let _ = client.updates();
+
+	client.shared.end_pending("the connection dropped");
+	client.shared.welcomed(2, level, None);
+	client
+		.shared
+		.apply(Reply::Panes { epoch: 7, panes: vec![1] });
+	assert!(
+		drain(&sent).contains(&sync(1, 7, Some(6))),
+		"the mirror resumes rather than taking a fresh screen"
+	);
+	// The replay comes uncharged, then one receipt for its total.
+	client.shared.apply(output(7, 0));
+	client.shared.apply(output(8, 0));
+	client
+		.shared
+		.apply(Reply::PaneReceipt { pane: 1, bytes: 500 });
+	client.shared.apply(Reply::Synced {
+		pane:       1,
+		seq:        8,
+		lines:      0,
+		replayed:   true,
+		gone:       false,
+		generation: 0,
+	});
+	assert!(client.in_sync(1));
+	term.pump();
+	assert!(
+		drain(&sent).contains(&Request::PaneCredit { pane: 1, bytes: 500 }),
+		"the replay's credit goes back on the new connection"
+	);
+	assert!(
+		!client
+			.updates()
+			.iter()
+			.any(|u| matches!(u, Update::Resync { pane: 1 })),
+		"the replay fed the mirror the window shows"
+	);
+}
+
 /// Scrollback comes a page at a time: a shown pane's first page right
 /// after its screen, the others' once every screen came, older pages
 /// only as the view scrolls up, until none remain.

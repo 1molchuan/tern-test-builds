@@ -193,8 +193,24 @@ pub(super) struct PaneState {
 /// Only the callback of the current inbox may return credit for this pane.
 struct MirrorCredit {
 	instance:    u64,
+	/// The connection whose receipts it owes: a resumed mirror moves to the
+	/// connection resuming it ([`Shared::rebase_credit`]).
 	generation:  u64,
 	outstanding: u64,
+	/// Shared with the inbox's callback, which counts parsed credit there.
+	ledger:      Arc<Mutex<Ledger>>,
+}
+
+/// What a pane inbox's callback counts between a receipt and its return.
+#[derive(Default)]
+struct Ledger {
+	/// Credit pushed into the inbox that its parser has not reported yet.
+	unparsed: u64,
+	/// Credit of a lost connection the parser took before the mirror was
+	/// resumed: reported first, and never returned.
+	forfeit:  u64,
+	/// Parsed credit batched until [`CREDIT_RETURN_STEP`] or a flush.
+	pending:  u64,
 }
 
 /// What the connection keeps per pane, and which screens to pull next.
@@ -365,30 +381,32 @@ impl Shared {
 		let generation = panes.pull.generation();
 		panes.next_inbox += 1;
 		let instance = panes.next_inbox;
+		let ledger = Arc::new(Mutex::new(Ledger::default()));
 		panes.map.entry(pane).or_default().credit =
-			Some(MirrorCredit { instance, generation, outstanding: 0 });
-		let pending = AtomicU64::new(0);
+			Some(MirrorCredit { instance, generation, outstanding: 0, ledger: Arc::clone(&ledger) });
 		Inbox::with_on_consumed(move |bytes, flush| {
-			let total = pending
-				.fetch_add(bytes, Ordering::Relaxed)
-				.wrapping_add(bytes);
-			if total == 0 || (!flush && total < CREDIT_RETURN_STEP) {
-				return;
+			{
+				let mut ledger = ledger.lock();
+				ledger.unparsed = ledger.unparsed.saturating_sub(bytes);
+				let forfeit = ledger.forfeit.min(bytes);
+				ledger.forfeit -= forfeit;
+				ledger.pending = ledger.pending.saturating_add(bytes - forfeit);
+				if ledger.pending == 0 || (!flush && ledger.pending < CREDIT_RETURN_STEP) {
+					return;
+				}
 			}
 			let Some(shared) = shared.upgrade() else {
 				return;
 			};
 			let mut panes = shared.panes.lock();
-			if panes.pull.generation() != generation {
-				return;
-			}
+			let generation = panes.pull.generation();
 			let Some(account) = panes.map.get_mut(&pane).and_then(|s| s.credit.as_mut()) else {
 				return;
 			};
-			if account.instance != instance {
+			if account.instance != instance || account.generation != generation {
 				return;
 			}
-			let bytes = pending.swap(0, Ordering::Relaxed).min(account.outstanding);
+			let bytes = std::mem::take(&mut account.ledger.lock().pending).min(account.outstanding);
 			account.outstanding -= bytes;
 			// Ordered before forgetting, killing or respawning this pane. A
 			// worker holding an older inbox must never pay for its replacement.
@@ -411,15 +429,41 @@ impl Shared {
 		if let Some(state) = panes.map.get_mut(&pane)
 			&& let Some(inbox) = &state.inbox
 		{
-			if let Some(account) = &mut state.credit
-				&& account.generation == generation
-			{
-				account.outstanding = account.outstanding.saturating_add(bytes);
+			if let Some(account) = &mut state.credit {
+				let mut ledger = account.ledger.lock();
+				ledger.unparsed = ledger.unparsed.saturating_add(bytes);
+				drop(ledger);
+				if account.generation == generation {
+					account.outstanding = account.outstanding.saturating_add(bytes);
+				}
 			}
 			return Some(inbox.clone());
 		}
 		self.return_credit(pane, bytes, generation);
 		None
+	}
+
+	/// Moves pane `pane`'s credit account to the current connection as the
+	/// scheduler asks to resume its mirror there: the replay's receipts are
+	/// returned on it, those of the lost connection never are.
+	fn rebase_credit(panes: &mut Panes, pane: u64) {
+		let generation = panes.pull.generation();
+		let Some(state) = panes.map.get_mut(&pane) else {
+			return;
+		};
+		let (Some(account), Some(inbox)) = (&mut state.credit, &state.inbox) else {
+			return;
+		};
+		let mut ledger = account.ledger.lock();
+		// Receipts still queued are never reported; the rest the parser
+		// took already and reports ahead of anything the replay brings.
+		let queued = inbox.forfeit_credit();
+		ledger.unparsed = ledger.unparsed.saturating_sub(queued);
+		ledger.forfeit = ledger.unparsed;
+		ledger.pending = 0;
+		drop(ledger);
+		account.generation = generation;
+		account.outstanding = 0;
 	}
 
 	/// Drops an inbox that will not be parsed further. The caller still
@@ -441,6 +485,11 @@ impl Shared {
 			step(&mut panes.pull, &mut out);
 			let generation = panes.pull.generation();
 			self.meta.pull_gen.store(generation, Ordering::Relaxed);
+			for request in &out {
+				if let &Request::Sync { pane, have: Some(_), .. } = request {
+					Self::rebase_credit(&mut panes, pane);
+				}
+			}
 			generation
 		};
 		for request in &out {
