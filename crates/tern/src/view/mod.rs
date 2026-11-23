@@ -1098,7 +1098,15 @@ impl Tern {
 	/// Polls every module for input and timers; output alone re-syncs only
 	/// the views that show screens ([`Self::render_screens`]).
 	pub fn poll(&mut self) {
-		self.poll_then(Sources::all(), Self::render_screens);
+		let _ = self.poll_then(Sources::all(), Self::render_screens);
+	}
+
+	/// [`Self::poll`] after feeding a pane bytes no poll sees (text and cursor
+	/// moves): re-syncs the screens unless the poll already rendered them.
+	pub(super) fn poll_and_render_screens(&mut self) {
+		if !self.poll_then(Sources::all(), Self::render_screens) {
+			self.render_screens();
+		}
 	}
 
 	/// Gives a view-owned job its own source, retaining headless session wakes.
@@ -1124,12 +1132,14 @@ impl Tern {
 		}
 	}
 
-	/// Drains selected producers and cross-fed consumers in dependency order.
-	fn poll_then(&mut self, sources: Sources, screens: fn(&mut Self)) {
+	/// Drains selected producers and cross-fed consumers in dependency order;
+	/// true when the session's changes rendered (in full or the screens).
+	fn poll_then(&mut self, sources: Sources, screens: fn(&mut Self)) -> bool {
 		let _span = tracing::trace_span!("view_poll").entered();
 		self.poll_producers(sources);
-		self.poll_session_and_find(sources, screens);
+		let rendered = self.poll_session_and_find(sources, screens);
 		self.poll_shared_and_tail(sources);
+		rendered
 	}
 
 	/// Drains source-gated service, file, host, account and agent producers in
@@ -1258,9 +1268,11 @@ impl Tern {
 	}
 
 	/// Drains shell runs, background scrollback search results and the session,
-	/// re-syncing screens once when any changed without a full render.
-	fn poll_session_and_find(&mut self, sources: Sources, screens: fn(&mut Self)) {
+	/// re-syncing screens once when any changed without a full render; true
+	/// when either ran.
+	fn poll_session_and_find(&mut self, sources: Sources, screens: fn(&mut Self)) -> bool {
 		let mut changed = false;
+		let mut rendered = false;
 		if sources.has(Source::Runs) {
 			changed |= runs::poll(self);
 		}
@@ -1272,6 +1284,7 @@ impl Tern {
 				Polled::State => {
 					self.render();
 					changed = false;
+					rendered = true;
 				},
 				Polled::Screens => changed = true,
 				Polled::Nothing => {},
@@ -1279,7 +1292,9 @@ impl Tern {
 		}
 		if changed {
 			screens(self);
+			rendered = true;
 		}
+		rendered
 	}
 
 	/// Drains shared cross-producer consumers and the common window tail.

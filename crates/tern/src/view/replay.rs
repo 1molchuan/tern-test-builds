@@ -248,7 +248,6 @@ fn pump(app: &mut Tern) {
 		app.ui.after(due - now, pump);
 	}
 	if given {
-		app.poll();
-		app.render_screens();
+		app.poll_and_render_screens();
 	}
 }

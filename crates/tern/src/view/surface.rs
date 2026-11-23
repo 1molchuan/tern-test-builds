@@ -2900,8 +2900,7 @@ fn pump(app: &mut Tern) {
 		// Fed bytes raise events (titles, surface changes) that only a poll
 		// applies, and the silent stand-in never wakes one; text and cursor
 		// moves (`pty` lines) change only the screens, which no poll sees.
-		app.poll();
-		app.render_screens();
+		app.poll_and_render_screens();
 	}
 }
 
