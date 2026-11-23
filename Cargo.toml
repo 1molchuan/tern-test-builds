@@ -138,6 +138,8 @@ ash = "0.38.0"
 # stencil-encoding (its SIMD engines; every other member goes through it) and
 # tern-sdk, which stays standalone.
 base64 = "0.23.1"
+# stencil-encoding: uninitialized append destination for streaming kitty image payloads.
+base64-simd = "0.8.0"
 # stencil-model: MikkTSpace tangents of normal-mapped models that lack them
 # (byte-identical to the reference implementation glTF names).
 bevy_mikktspace = "1.0.0"

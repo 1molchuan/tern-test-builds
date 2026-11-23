@@ -1,11 +1,8 @@
-//! Base64: every encoder and decoder the workspace uses, on the `base64`
-//! crate's SIMD engines.
+//! Base64: the workspace's SIMD encoders and decoders.
 //!
-//! The engines run NEON on aarch64 and AVX2 on x86_64 CPUs that have it;
-//! elsewhere (wasm32, older x86_64) the crate's scalar engine. Inputs under
-//! 64 bytes (decode) or 128 bytes (encode) take the scalar path either way.
-//! An engine named after one of the `base64` crate's `general_purpose`
-//! constants behaves exactly like it.
+//! The named engines use `base64`'s SIMD implementations where available and
+//! match the corresponding `general_purpose` constants. Kitty graphics uses
+//! `base64-simd` to append into spare capacity without zeroing it first.
 //!
 //! Strict decoding goes through an engine's [`Engine::decode`]. The rest are
 //! the lenient dialects formats and protocols speak:
@@ -173,25 +170,20 @@ pub fn decode_prefix(text: &[u8]) -> (Vec<u8>, bool) {
 /// A canonical encoding grows `out` by exactly its decoded length, so a
 /// buffer reserved for the whole data never reallocates.
 pub fn decode_prefix_into(text: &[u8], out: &mut Vec<u8>) -> bool {
-	// Canonical encodings (every chunk a client sends but an unpadded last
-	// one) decode with SIMD straight into `out`; what that rejects goes
-	// symbol by symbol.
-	let start = out.len();
-	if text.len().is_multiple_of(4) {
-		let padding = text
-			.iter()
-			.rev()
-			.take(2)
-			.take_while(|&&b| b == b'=')
-			.count();
-		let exact = (text.len() / 4 * 3).saturating_sub(padding);
-		out.resize(start + exact, 0);
-		if let Ok(written) = STANDARD.decode_slice(text, &mut out[start..]) {
-			out.truncate(start + written);
-			return true;
-		}
-		out.truncate(start);
+	// Decode canonical chunks (including an unpadded last chunk) straight
+	// into spare capacity. Grow amortized for uploads without a size hint:
+	// decode_append itself reserves exactly the size of each chunk.
+	let (engine, symbols) = if let Some(body) = text.strip_suffix(b"=") {
+		(&base64_simd::STANDARD, body.strip_suffix(b"=").unwrap_or(body).len())
+	} else {
+		(&base64_simd::STANDARD_NO_PAD, text.len())
+	};
+	out.reserve(symbols / 4 * 3 + (symbols % 4).saturating_sub(1));
+	if engine.decode_append(text, out).is_ok() {
+		return true;
 	}
+	// On error the vector length is unchanged. Keep every whole byte up to
+	// the first invalid symbol, including noncanonical tail bits.
 	let mut carry = 0u32;
 	// How many symbols of the current quantum have been read.
 	let mut group = 0u32;
