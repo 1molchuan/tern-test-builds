@@ -15,20 +15,17 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- Menu bar gains File, Shell, and View commands for tabs, splits, zoom, and Find on macOS, and shows on Windows when Settings › Appearance › System title bar is on (with menu accelerators on Linux)
+- **Fuller menu bar**: File, Shell and View menus for tabs, splits, zoom and Find on macOS, also on Windows with Settings › Appearance › System title bar on; menu shortcuts work on Linux
 
 ### Changed
 
-- Searching a long scrollback stays responsive while you type and steps between matches without re-scanning unchanged output
-- Resizing a window or dragging a split stays smooth over long scrollbacks
-- Streaming output and live command blocks (`git log`, `rg`, `tree`, `find`, `tail -f`, `docker logs`, `journalctl`) use less CPU per frame
-- Scrolling long omp chats with command output and diffs does less work per frame
-- Text appearing for the first time (a new window, a tab you switch to, a reply streaming in) no longer causes a brief hitch on macOS
-- Splitting, focusing, and switching tabs no longer pause while the session daemon saves scrollback in the background, and a stalled local or remote daemon no longer freezes the window
+- **Smoother with long sessions**: searching, scrolling and resizing stay fluid over very long scrollbacks, and streaming output and omp chats use less CPU
+- Text appearing for the first time, such as in a new window or a tab you switch to, no longer stutters on macOS
+- Tern no longer pauses while it saves your sessions in the background, and a stalled local or remote session no longer freezes the window
 
 ### Fixed
 
-- Pressing Esc dismisses open overlays such as the hosts popover consistently without leaking keys to the terminal behind them
+- Esc reliably closes popovers and other overlays without the key also reaching the terminal
 
 ## 0.9.30
 
