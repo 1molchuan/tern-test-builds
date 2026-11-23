@@ -20,7 +20,7 @@ use stencil_term::{
 use super::{Caller, Shared, app_id, borrow, lua_id, resolve_spec};
 use crate::{
 	plugins::ops::agents::{
-		self as ops, AgentScope, agents, chat, content, exited, find, pane_info, role, text,
+		self as ops, AgentScope, agents, chat, content, exited, find, pane_info, text,
 	},
 	session::Pane,
 	view::Tern,

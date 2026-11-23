@@ -46,8 +46,8 @@ pub struct Frame {
 
 /// A raw case's per-process state: its pipelines, buffers and targets.
 pub trait RawFrame {
-	/// Records one frame. The first pass takes `stamps.first()` and the
-	/// last `stamps.last()` (one pass: `stamps.only()`).
+	/// Records one frame, taking the timestamp of its passes
+	/// (`stamps.only()` for a frame of one pass).
 	fn encode(&mut self, gpu: &Gpu, commands: &mut gpu::Commands, stamps: &Stamps);
 	/// The output of the frame just recorded and submitted, for parity.
 	fn readback(&mut self, gpu: &Gpu) -> Frame;
@@ -59,25 +59,12 @@ pub struct Stamps {
 }
 
 impl Stamps {
-	/// The stamp of the frame's first pass (start only).
-	pub fn first(&self) -> Option<gpu::Stamp<'_>> {
-		self.stamp(true, false)
-	}
-
-	/// The stamp of the frame's last pass (end only).
-	pub fn last(&self) -> Option<gpu::Stamp<'_>> {
-		self.stamp(false, true)
-	}
-
-	/// The stamp of a frame of one pass.
-	pub fn only(&self) -> Option<gpu::Stamp<'_>> {
-		self.stamp(true, true)
-	}
-
+	/// The stamp of a frame, timing it from its first pass's beginning to
+	/// its last pass's end.
 	// An `Option`, as a pass takes it.
 	#[expect(clippy::unnecessary_wraps, reason = "what `PassDesc::stamp` takes")]
-	const fn stamp(&self, begin: bool, end: bool) -> Option<gpu::Stamp<'_>> {
-		Some(gpu::Stamp { watch: &self.watch, lap: 0, begin, end })
+	pub const fn only(&self) -> Option<gpu::Stamp<'_>> {
+		Some(gpu::Stamp { watch: &self.watch, lap: 0, begin: true, end: true })
 	}
 }
 
@@ -93,14 +80,7 @@ type Build = Box<dyn Fn(&Gpu, &mut Renderer) -> Scene>;
 type Setup = Box<dyn Fn(&Gpu) -> Box<dyn RawFrame>>;
 
 enum Kind {
-	Scene {
-		size:    [u32; 2],
-		scale:   f32,
-		clear:   Rgba,
-		options: Option<RenderOptions>,
-		steady:  bool,
-		build:   Build,
-	},
+	Scene { size: [u32; 2], scale: f32, options: Option<RenderOptions>, build: Build },
 	Raw(Setup),
 }
 
@@ -123,14 +103,7 @@ impl Case {
 	) -> Self {
 		Self {
 			name: name.to_owned(),
-			kind: Kind::Scene {
-				size,
-				scale: 1.0,
-				clear: Rgba::BLACK,
-				options: None,
-				steady: false,
-				build: Box::new(build),
-			},
+			kind: Kind::Scene { size, scale: 1.0, options: None, build: Box::new(build) },
 		}
 	}
 
@@ -148,31 +121,11 @@ impl Case {
 		self
 	}
 
-	/// Clear color (scene cases). Keep it opaque: the capture is straight
-	/// alpha, which hides premultiplied differences under low alpha.
-	#[must_use]
-	pub const fn clear(mut self, value: Rgba) -> Self {
-		if let Kind::Scene { clear, .. } = &mut self.kind {
-			*clear = value;
-		}
-		self
-	}
-
 	/// Renderer options, e.g. MSAA (scene cases).
 	#[must_use]
 	pub fn options(mut self, value: RenderOptions) -> Self {
 		if let Kind::Scene { options, .. } = &mut self.kind {
 			*options = Some(value);
-		}
-		self
-	}
-
-	/// Keeps the caches between frames (scene cases): times the steady
-	/// state, where unchanged layers are reused.
-	#[must_use]
-	pub const fn steady(mut self) -> Self {
-		if let Kind::Scene { steady, .. } = &mut self.kind {
-			*steady = true;
 		}
 		self
 	}
@@ -225,13 +178,19 @@ impl<'a> Runner<'a> {
 	pub fn frame(&mut self, gpu: &Gpu) -> f64 {
 		match self {
 			Self::Scene { case, renderer, scene } => {
-				let Kind::Scene { size, scale, clear, steady, .. } = &case.kind else {
+				let Kind::Scene { size, scale, .. } = &case.kind else {
 					unreachable!("a scene runner has a scene case")
 				};
-				if !steady {
-					renderer.reset_caches();
-				}
-				renderer.render_offscreen(gpu, scene, &mut Blocks, size[0], size[1], *scale, *clear);
+				renderer.reset_caches();
+				renderer.render_offscreen(
+					gpu,
+					scene,
+					&mut Blocks,
+					size[0],
+					size[1],
+					*scale,
+					Rgba::BLACK,
+				);
 				gpu.wait_idle();
 				renderer.poll_gpu_timing();
 				let times = renderer.take_gpu_times();
@@ -247,11 +206,18 @@ impl<'a> Runner<'a> {
 	pub fn capture(&mut self, gpu: &Gpu) -> Frame {
 		match self {
 			Self::Scene { case, renderer, scene } => {
-				let Kind::Scene { size, scale, clear, .. } = &case.kind else {
+				let Kind::Scene { size, scale, .. } = &case.kind else {
 					unreachable!("a scene runner has a scene case")
 				};
-				let image =
-					renderer.render_to_image(gpu, scene, &mut Blocks, size[0], size[1], *scale, *clear);
+				let image = renderer.render_to_image(
+					gpu,
+					scene,
+					&mut Blocks,
+					size[0],
+					size[1],
+					*scale,
+					Rgba::BLACK,
+				);
 				Frame {
 					width:  image.width,
 					height: image.height,

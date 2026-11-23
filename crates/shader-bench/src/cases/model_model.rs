@@ -8,11 +8,8 @@ use glam::{
 	camera::rh::{proj::directx::perspective, view::look_at_mat4},
 };
 use stencil_color::{Rgba, Rgba8};
-use stencil_gfx::{ImageData, ImageFormat, Radii, Rect, Scene};
-use stencil_model::{
-	Model, ModelMap, ModelMaterial, ModelNode, ModelPart, ModelPbr, ModelSlot, ModelVertex,
-	ModelView, Topology,
-};
+use stencil_gfx::{ImageData, Radii, Rect, Scene};
+use stencil_model::{Model, ModelMaterial, ModelNode, ModelPart, ModelVertex, ModelView, Topology};
 
 use crate::harness::Case;
 
@@ -90,55 +87,6 @@ fn mat(r: f32, g: f32, b: f32, shininess: f32) -> ModelMaterial {
 		shininess,
 		opacity: 1.0,
 		..ModelMaterial::default()
-	}
-}
-
-fn image(f: impl Fn(u32, u32) -> [u8; 4]) -> ImageData {
-	let n = 256;
-	let mut bytes = Vec::with_capacity((n * n * 4) as usize);
-	for y in 0..n {
-		for x in 0..n {
-			bytes.extend_from_slice(&f(x, y));
-		}
-	}
-	ImageData { width: n, height: n, format: ImageFormat::Rgba8Premul, bytes }
-}
-
-fn textures() -> Vec<ImageData> {
-	vec![
-		image(|x, y| {
-			if (x / 32 + y / 32) % 2 == 0 {
-				[220, 180, 90, 255]
-			} else {
-				[60, 90, 160, 255]
-			}
-		}),
-		image(|x, y| {
-			let sx = ((x as f32 * 0.2).sin() * 60.0 + 128.0) as u8;
-			let sy = ((y as f32 * 0.15).cos() * 60.0 + 128.0) as u8;
-			[sx, sy, 230, 255]
-		}),
-		image(|x, y| [((x ^ y) & 255) as u8, (x & 255) as u8, (y & 255) as u8, 255]),
-	]
-}
-
-fn mapped(mut m: ModelMaterial, slots: &[(ModelSlot, u32)]) -> ModelMaterial {
-	for &(s, t) in slots {
-		*m.map_mut(s) = Some(ModelMap::new(t));
-	}
-	m
-}
-
-fn pbr(m: ModelMaterial, metallic: f32, roughness: f32, clearcoat: f32) -> ModelMaterial {
-	ModelMaterial {
-		pbr: Some(ModelPbr {
-			metallic,
-			roughness,
-			clearcoat,
-			clearcoat_roughness: 0.1,
-			..ModelPbr::default()
-		}),
-		..m
 	}
 }
 
