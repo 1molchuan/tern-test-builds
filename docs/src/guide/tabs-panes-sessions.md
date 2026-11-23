@@ -108,9 +108,10 @@ Settings › Sessions › Daemon shows whether the daemon runs. There:
 **Restart session daemon** restarts the daemon as the build you run now. **Restart Tern** and the
 `tern restart` command start Tern again, as installed now.
 
-A window's sessions stay in the daemon while no window shows them, and
-Tern opens that window again at the next launch or restart. To open it
-now, pick it under **Reopen Window** in the menu bar or tray menu, or run
+A window's sessions stay in the daemon while no window shows them.
+At launch or restart, Tern reopens up to eight windows automatically. If
+more than eight would open, only the first opens. To bring back another
+window, pick it under **Reopen Window** in the menu bar or tray menu, or run
 `tern reopen KEY` (`tern reopen ""` for the first window; `tern reopen`
 alone opens every such window). Its tabs and programs come back as they
 were; a key the daemon keeps nothing for gets the list of keys it has.

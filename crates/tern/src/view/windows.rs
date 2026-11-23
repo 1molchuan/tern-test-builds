@@ -1004,12 +1004,15 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 		let mut reopen = app.session.take_reopen();
 		reopen.append(&mut app.windows.reopens);
 		for key in reopen {
-			REGISTRY.with_borrow_mut(|r| {
-				r.keys.insert(key.clone());
-			});
+			if REGISTRY.with_borrow(|r| r.keys.contains(&key)) {
+				continue;
+			}
 			let dir = app.session.settings.start_folder_dir();
-			if let Err(error) = open(host, key, dir, Attach::Restore) {
-				failed(app, "Couldn't reopen a window", &error);
+			match open(host, key, dir, Attach::Restore) {
+				Ok(key) => REGISTRY.with_borrow_mut(|r| {
+					r.keys.insert(key);
+				}),
+				Err(error) => failed(app, "Couldn't reopen a window", &error),
 			}
 		}
 		#[cfg(target_os = "linux")]

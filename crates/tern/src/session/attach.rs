@@ -101,6 +101,61 @@ const RESTORES: usize = 2;
 /// restored one.
 const RESTORE_BUDGET: std::time::Duration = std::time::Duration::from_millis(4);
 
+/// At most this many windows (including the first) open without a user action.
+const MAX_STARTUP_WINDOWS: usize = 8;
+
+/// Only the launch window plans a restore, once, after the daemon assigns its
+/// key.
+#[derive(Default)]
+enum StartupWindows {
+	#[default]
+	Inactive,
+	/// Keys passed by the predecessor, to combine with the first welcome.
+	Awaiting(Vec<String>),
+	Ready(Vec<String>),
+	/// The rest stay in the daemon for explicit reopening.
+	Deferred,
+}
+
+impl StartupWindows {
+	/// Merges both sources, ignoring the window already open. Returns true
+	/// when the launch is too large and only that window should open.
+	fn welcome(&mut self, own: &str, kept: Vec<String>) -> bool {
+		let Self::Awaiting(previous) = self else {
+			return false;
+		};
+		let mut next = Vec::new();
+		for key in std::mem::take(previous).into_iter().chain(kept) {
+			if key == own || next.contains(&key) {
+				continue;
+			}
+			if next.len() == MAX_STARTUP_WINDOWS - 1 {
+				*self = Self::Deferred;
+				return true;
+			}
+			next.push(key);
+		}
+		*self = Self::Ready(next);
+		false
+	}
+
+	fn take(&mut self) -> Vec<String> {
+		match self {
+			Self::Ready(keys) => std::mem::take(keys),
+			_ => Vec::new(),
+		}
+	}
+
+	/// An unattended daemon restart must not end programs in unseen windows.
+	fn has_others(&self) -> bool {
+		match self {
+			Self::Awaiting(keys) | Self::Ready(keys) => !keys.is_empty(),
+			Self::Deferred => true,
+			Self::Inactive => false,
+		}
+	}
+}
+
 /// The window's side of its daemons beyond the structure: redialling this
 /// machine's, the window's size and place, who else is attached.
 #[derive(Default)]
@@ -135,7 +190,7 @@ pub(super) struct Attached {
 	/// The keys of the other windows this machine's daemon keeps sessions
 	/// for that no window shows, for the view to open (the first window,
 	/// as it attaches at launch).
-	reopen:                Vec<String>,
+	reopen:                StartupWindows,
 	/// Scrollback pages that came, by pane (tagged id), oldest first: a poll
 	/// puts one on its pane's screen once that has a terminal
 	/// ([`Session::restore_history`]).
@@ -817,7 +872,7 @@ impl Session {
 	/// blocks while it answers.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn daemon_restart_loses_nothing(&self) -> bool {
-		if !self.attached.reopen.is_empty() || self.daemon_version < wire::PROCS_LEVEL {
+		if self.attached.reopen.has_others() || self.daemon_version < wire::PROCS_LEVEL {
 			return false;
 		}
 		let Some(client) = self.host(LOCAL).and_then(|h| h.client.as_ref()) else {
@@ -1053,23 +1108,31 @@ impl Session {
 		// The other windows to open again come with the first window's
 		// structure, or alone when it kept none, beside those a restart's
 		// replacement restores ([`Session::restore_windows`]).
+		if host == LOCAL && !rejoin {
+			let kept = saved
+				.as_mut()
+				.map_or_else(Vec::new, |s| std::mem::take(&mut s.windows));
+			if self.attached.reopen.welcome(&self.window_key, kept) {
+				self.toasts.push(Toast {
+					level: ToastLevel::Info,
+					text:  String::from("Only one saved window was opened"),
+					sub:   String::from(
+						"Your other sessions are kept. Use `tern reopen KEY` to open one.",
+					),
+					pane:  None,
+				});
+			}
+		}
+		// Only a native window reconnects the remote hosts it showed,
+		// one whose sessions were all on a remote host (it kept none
+		// here) included.
+		#[cfg(not(target_arch = "wasm32"))]
 		if host == LOCAL
 			&& !rejoin
 			&& let Some(structure) = &mut saved
 		{
-			for key in std::mem::take(&mut structure.windows) {
-				if key != self.window_key && !self.attached.reopen.contains(&key) {
-					self.attached.reopen.push(key);
-				}
-			}
-			// Only a native window reconnects the remote hosts it showed,
-			// one whose sessions were all on a remote host (it kept none
-			// here) included.
-			#[cfg(not(target_arch = "wasm32"))]
-			{
-				let shown = structure.shown.take();
-				self.restore = self.restore.take().map(|_| Restore { shown });
-			}
+			let shown = structure.shown.take();
+			self.restore = self.restore.take().map(|_| Restore { shown });
 		}
 		let saved = saved.filter(|s| !s.spaces.is_empty());
 		let mode = match show {
@@ -1212,17 +1275,9 @@ impl Session {
 		&self.window_key
 	}
 
-	/// Makes this the first window of a Tern a restart started, before
-	/// [`Session::attach_daemon`]: it shows the restarting Tern's windows,
-	/// whose keys are `keys` (the first window's first). It takes the
-	/// first key as it is ([`Attach::Restore`]), even while the restarting
-	/// Tern's connection still shows it at this machine's daemon, and the
-	/// others open beside it ([`Session::take_reopen`]), as do the windows
-	/// whose sessions the daemon keeps with no window showing them, the
-	/// empty key's included: its welcome names them to the first window of
-	/// a restart whatever its key, so no restart leaves a window's sessions
-	/// unseen. Without keys (a restart by an older build, which names none)
-	/// the window opens as a launch does.
+	/// Lets this launch's first window reopen its siblings after attaching.
+	/// On restart it takes its predecessor's first key as-is. The other
+	/// keys and the daemon's detached windows share one startup limit.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn restore_windows(&mut self, mut keys: Vec<String>) {
 		// The first window's key first: that window carries the account and
@@ -1231,12 +1286,11 @@ impl Session {
 			keys[..=at].rotate_right(1);
 		}
 		let mut keys = keys.into_iter();
-		let Some(first) = keys.next() else {
-			return;
-		};
-		self.window_key = first;
-		self.attached.restore = true;
-		self.attached.reopen = keys.filter(|k| *k != self.window_key).collect();
+		if let Some(first) = keys.next() {
+			self.window_key = first;
+			self.attached.restore = true;
+		}
+		self.attached.reopen = StartupWindows::Awaiting(keys.collect());
 	}
 
 	/// How this window takes its key as it attaches at launch: as it is for
@@ -1256,7 +1310,7 @@ impl Session {
 	/// launch, and those of the windows a restart restores
 	/// ([`Session::restore_windows`]): once, for the view to open each.
 	pub fn take_reopen(&mut self) -> Vec<String> {
-		std::mem::take(&mut self.attached.reopen)
+		self.attached.reopen.take()
 	}
 
 	/// Closes this window for good, not as the app quits: each host's
@@ -4178,6 +4232,31 @@ mod tests {
 		assert!(started(&s), "the window runs them itself");
 	}
 
+	#[test]
+	fn startup_windows_share_one_limit_across_restart_and_daemon_state() {
+		let previous = || (2..=5).map(|n| n.to_string()).collect();
+		let kept = |end| {
+			(4..=end)
+				.map(|n| n.to_string())
+				.chain([String::new()])
+				.collect()
+		};
+
+		let mut normal = StartupWindows::Awaiting(previous());
+		assert!(!normal.welcome("", kept(8)));
+		assert_eq!(normal.take(), ["2", "3", "4", "5", "6", "7", "8"]);
+
+		let mut large = StartupWindows::Awaiting(previous());
+		assert!(large.welcome("", kept(9)));
+		assert!(large.take().is_empty(), "only the launch window should open");
+		assert!(large.has_others(), "the unseen sessions must survive a daemon upgrade");
+
+		for mut window in [normal, large, StartupWindows::Inactive] {
+			window.welcome("2", vec![String::new()]);
+			assert!(window.take().is_empty(), "no second wave on attach or reconnect");
+		}
+	}
+
 	/// A restart's replacement shows the windows that quit, the first
 	/// window's first, taking each key as it is: while the Tern that quit
 	/// still shows it at the daemon (its leaving not seen yet), the
@@ -4196,7 +4275,7 @@ mod tests {
 		s.restore_windows(vec![String::from("2"), String::new(), String::from("4")]);
 		assert_eq!(s.window_key(), "", "the first window's key first");
 		assert_eq!(s.boot_attach(), Attach::Restore);
-		assert_eq!(s.take_reopen(), ["2", "4"]);
+		assert!(s.take_reopen().is_empty(), "wait for the daemon before opening siblings");
 
 		let dir = tempfile::tempdir().expect("tmp");
 		let socket = crate::daemon::private_socket(dir.path());
@@ -4223,6 +4302,11 @@ mod tests {
 			assert!(Instant::now() < deadline, "window 2's structure kept");
 			thread::sleep(Duration::from_millis(10));
 		}
+		let (client, welcome) =
+			Client::connect_window(&socket, s.window_key(), s.boot_attach()).expect("main attaches");
+		s.attach(client, welcome);
+		assert_eq!(s.take_reopen(), ["2", "4"]);
+		assert!(s.take_reopen().is_empty(), "the restore is consumed once");
 		// The Tern that quit still shows window 2.
 		let (_, fresh) =
 			Client::connect_window(&socket, "2", launch.boot_attach()).expect("a launch attaches");

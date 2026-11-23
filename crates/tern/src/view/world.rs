@@ -1643,8 +1643,8 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	let mut session = Session::new(settings, dir.clone(), headless);
 	// A restart's replacement shows the windows that quit, as they were.
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
-	if !headless && let Some(windows) = crate::update::restored_windows() {
-		session.restore_windows(windows);
+	if !headless {
+		session.restore_windows(crate::update::restored_windows().unwrap_or_default());
 	}
 	// Before the daemon's kept sessions replace the fresh tab.
 	if asked || command.is_some() {

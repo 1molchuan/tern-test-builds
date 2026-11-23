@@ -285,16 +285,16 @@ again, in place: its sessions, tabs and programs as the session daemon
 keeps them while no window shows them, as the tray's Reopen Window does.
 Without KEY it reopens every window kept so; a window that shows KEY
 already comes to the front. `tern inspect --window KEY` shows what a key
-holds. With no Tern window open it starts Tern, which reopens every kept
-window itself. --json: reopened (the keys), started.",
+holds. With no Tern window open it starts Tern first.
+--json: reopened (the keys), started.",
 	),
 	(
 		"restart",
 		"\
-`tern restart` restarts Tern as it is installed now: every window quits
-and opens again as Restart Tern does, its programs running on in the
-session daemon, beside every window whose sessions the daemon kept with
-no window open (`tern reopen`). A window that hangs, still open 10
+`tern restart` restarts Tern as it is installed now, leaving programs
+running in the session daemon. If more than eight windows would reopen,
+only the first opens; use `tern reopen KEY` for the others.
+A window that hangs, still open 10
 seconds later, is closed and counted apart (--json: relaunched, failed);
 start Tern to open it again. When a build was installed over the one the
 daemon started from (an update, a reinstall), the daemon then becomes it
@@ -1370,8 +1370,7 @@ const SUMMARY_WAIT: Duration = Duration::from_secs(10);
 /// none), as the tray's Reopen Window does ([`wire::Show::Window`]); a key
 /// a window shows already brings that window forward. A key the daemon
 /// keeps nothing for fails, naming the keys it has. With no window to ask,
-/// starts Tern ([`launched`]), whose first window reopens every kept window
-/// itself.
+/// starts Tern ([`launched`]) and sends the requested keys to it.
 fn reopen(keys: Vec<String>, json: bool) -> Result<ExitCode, Fail> {
 	let socket = script::socket().ok_or_else(|| {
 		io::Error::new(io::ErrorKind::NotFound, "no directory for the daemon's socket")
@@ -1430,31 +1429,31 @@ fn reopen(keys: Vec<String>, json: bool) -> Result<ExitCode, Fail> {
 			),
 		)));
 	}
-	let mut reopened = Vec::new();
-	// Tern's start, when no window could be asked: how it went.
-	let mut started = None;
+	let mut started = false;
 	for key in &wanted {
-		if client
-			.show(wire::Show::Window(key.clone()))
-			.map_err(io::Error::other)?
-		{
-			reopened.push(key.clone());
-			continue;
+		let show = |daemon: &Client| {
+			daemon
+				.show(wire::Show::Window(key.clone()))
+				.map_err(io::Error::other)
+		};
+		if !show(&client)? {
+			if started {
+				return Err(
+					io::Error::other(
+						"the Tern window closed before it could reopen the requested windows",
+					)
+					.into(),
+				);
+			}
+			launched(&socket, show)?;
+			started = true;
 		}
-		// No window to ask: Tern starting reopens every kept window.
-		started = Some(launched(&socket, |daemon: &Client| {
-			daemon.show(wire::Show::Front).map_err(io::Error::other)
-		})?);
-		reopened.clone_from(&wanted);
-		break;
 	}
-	let code = started.unwrap_or(ExitCode::SUCCESS);
 	if json {
-		let started = started.is_some();
-		print_json(&serde_json::json!({ "reopened": reopened, "started": started }))?;
-		return Ok(code);
+		print_json(&serde_json::json!({ "reopened": wanted, "started": started }))?;
+		return Ok(ExitCode::SUCCESS);
 	}
-	let names: Vec<String> = reopened
+	let names: Vec<String> = wanted
 		.iter()
 		.map(|key| {
 			if key.is_empty() {
@@ -1466,12 +1465,12 @@ fn reopen(keys: Vec<String>, json: bool) -> Result<ExitCode, Fail> {
 		.collect();
 	if names.is_empty() {
 		out("every window whose sessions Tern keeps is open");
-	} else if started.is_some() {
+	} else if started {
 		out(&format!("started Tern, which reopens {}", names.join(", ")));
 	} else {
 		out(&format!("reopening {}", names.join(", ")));
 	}
-	Ok(code)
+	Ok(ExitCode::SUCCESS)
 }
 
 /// `tern quick`: has a window on this machine show the quick terminal, or
