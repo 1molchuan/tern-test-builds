@@ -33,6 +33,7 @@ versions (`src/changelog.rs`).
 
 #### Plugins
 
+- `tern open` on a file a `tern.route.open` handler claims with `handled = true` succeeds without also opening the file, and dropping claimed files on a terminal no longer pastes their paths
 - A plugin's window half no longer fails to load in a window macOS has put to sleep (hidden behind another, App Nap) or on a busy machine
 
 ## 0.9.31

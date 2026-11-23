@@ -784,13 +784,41 @@ impl Doc {
 	}
 }
 
-/// Opens `open` for `origin`; returns the block showing it, if one does.
+/// What [`open_from`] did with a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opened {
+	/// A block shows it (a plugin block a route chose included).
+	Block(u64),
+	/// A plugin's route took it with no block to show: it followed a URL
+	/// instead, or handled the file itself (`handled = true`).
+	Routed,
+	/// Nothing opened it.
+	Failed,
+}
+
+impl Opened {
+	/// The block showing the file, if one does.
+	pub const fn block(self) -> Option<u64> {
+		match self {
+			Self::Block(id) => Some(id),
+			Self::Routed | Self::Failed => None,
+		}
+	}
+}
+
+impl From<Option<u64>> for Opened {
+	fn from(block: Option<u64>) -> Self {
+		block.map_or(Self::Failed, Self::Block)
+	}
+}
+
+/// Opens `open` for `origin`: what became of it.
 ///
 /// `origin` is where a person asked: the palette, the Files pane, a
 /// drop, a link, the system, `tern open`, a menu): the plugins'
 /// `tern.route.open` handlers decide first (a plugin block, a URL, another
 /// path, or nothing more), else [`open`].
-pub fn open_from(app: &mut Tern, mut open: Open, origin: plugins::Origin) -> Option<u64> {
+pub fn open_from(app: &mut Tern, mut open: Open, origin: plugins::Origin) -> Opened {
 	open.file.path = resolve(app, &open.file);
 	let request = OpenRequest {
 		path: open.file.path.to_string_lossy().into_owned(),
@@ -811,14 +839,14 @@ pub fn open_from(app: &mut Tern, mut open: Open, origin: plugins::Origin) -> Opt
 				.session
 				.routed_plugin_block(open.file.host, &kind, args, dir, open.how);
 			app.render();
-			return id;
+			return id.into();
 		},
 		Some(Decision::Url(url)) => {
 			let focus = app.session.focus_id().unwrap_or_default();
 			if !super::routed_link(app, focus, &url, Modifiers::default()) {
 				super::follow_link(app, focus, &url, Modifiers::default(), false);
 			}
-			return None;
+			return Opened::Routed;
 		},
 		Some(Decision::Path { path, how }) => {
 			open.file.path = PathBuf::from(path);
@@ -826,16 +854,16 @@ pub fn open_from(app: &mut Tern, mut open: Open, origin: plugins::Origin) -> Opt
 				open.how = how;
 			}
 		},
-		Some(Decision::Handled) => return None,
+		Some(Decision::Handled) => return Opened::Routed,
 	}
 	// A glimpse from the Files pane, the palette or the like keeps showing
 	// the source; a link's shows the page as it always did.
 	if (origin == plugins::Origin::Link || open.how != Where::Glimpse)
 		&& let Some(id) = open_web_page(app, &open)
 	{
-		return Some(id);
+		return Opened::Block(id);
 	}
-	self::open(app, open)
+	self::open(app, open).into()
 }
 
 /// Shows a web page on this machine in a browser block; `None`, opening
@@ -5318,6 +5346,7 @@ impl CodeHost for Tern {
 				if let (Some(name), Some(block)) = (
 					fragment,
 					opened
+						.block()
 						.and_then(|b| self.session.pane_mut(b))
 						.and_then(Pane::file_mut),
 				) {
@@ -5885,13 +5914,16 @@ mod tests {
 		let url = stencil_os::path::file_url(&path).expect("url");
 		let file = FileRef::local(&path);
 		let page = open_from(&mut app, Open::new(file.clone(), Where::Tab), plugins::Origin::Files)
+			.block()
 			.expect("page");
 		assert_eq!(app.session.browser_showing(&url), Some(page));
 		assert!(app.session.pane(page).and_then(Pane::file).is_none());
 		// A line asks for the source.
 		let mut source = Open::new(file, Where::Tab);
 		source.line = Some(1);
-		let source = open_from(&mut app, source, plugins::Origin::Files).expect("source");
+		let source = open_from(&mut app, source, plugins::Origin::Files)
+			.block()
+			.expect("source");
 		assert!(app.session.pane(source).and_then(Pane::file).is_some());
 	}
 

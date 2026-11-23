@@ -134,6 +134,8 @@ pub fn lens_seed(
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use window::carly::install_tasks as install_carly_tasks;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use window::load_entry;
 #[cfg(not(target_arch = "wasm32"))]
 pub use window::{
 	Window, files_button, load, override_command, palette_commands, poll, reload, reload_one,

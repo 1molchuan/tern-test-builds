@@ -18,7 +18,10 @@
 //! it) and the rest stacked after it, or in a tab of their own (`--tab`);
 //! a file already open is focused there instead, unless a split or tab is
 //! asked for. `--preview` puts one file in the tab's preview block and
-//! leaves the focus alone. `:LINE[:COL]` puts the caret there.
+//! leaves the focus alone. `:LINE[:COL]` puts the caret there. A file a
+//! window plugin's route handled itself (`handled = true`, or a URL it
+//! sent elsewhere) opens no block: the command succeeds with the blocks
+//! the other files opened.
 //!
 //! With `--wait` the command returns once every block it opened closed (or
 //! went on to show another file): 0 when each was saved or clean, 1 when
@@ -792,7 +795,7 @@ fn daemon(window: Option<&str>) -> io::Result<(Script, Option<u64>)> {
 }
 
 /// Asks the window listening on `socket`.
-fn in_window(socket: &Path, request: &Request) -> io::Result<Opened> {
+pub(crate) fn in_window(socket: &Path, request: &Request) -> io::Result<Opened> {
 	follow(request.wait, window_replies(socket, request)?)
 }
 

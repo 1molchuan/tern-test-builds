@@ -902,19 +902,22 @@ fn keys_to_pane(app: &mut Tern) {
 /// Opens the files among `paths` (on `host`) in file blocks, each where
 /// `how` says given the block the one before opened in (`None` for the
 /// first). At most [`OPEN_MAX`] (the tree's multi-open); false when none
-/// is a file (folders never open in blocks).
+/// opened (folders never open in blocks); one a plugin's route took
+/// counts as opened.
 fn open_files(
 	app: &mut Tern,
 	host: HostId,
 	paths: &[PathBuf],
 	how: impl Fn(Option<u64>) -> Where,
 ) -> bool {
-	let mut last = None;
+	let (mut last, mut taken) = (None, false);
 	for path in paths.iter().filter(|p| !is_folder(host, p)).take(OPEN_MAX) {
 		let open = Open::new(FileRef { host, path: path.clone() }, how(last));
-		last = file::open_from(app, open, crate::plugins::Origin::Drop).or(last);
+		let opened = file::open_from(app, open, crate::plugins::Origin::Drop);
+		taken |= opened != file::Opened::Failed;
+		last = opened.block().or(last);
 	}
-	last.is_some()
+	taken
 }
 
 // ------------------------------------------------- onto the New tab button

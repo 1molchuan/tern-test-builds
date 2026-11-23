@@ -384,7 +384,7 @@ pub fn open_page(
 	back: Option<Return>,
 ) -> Option<u64> {
 	let open = Open { file, line, col: None, how: Where::Default };
-	let id = open_from(app, open, origin)?;
+	let id = open_from(app, open, origin).block()?;
 	if let Some(back) = back
 		&& app.session.covered(id).is_some()
 	{

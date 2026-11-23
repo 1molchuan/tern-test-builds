@@ -51,31 +51,39 @@ pub fn poll(app: &mut Tern) {
 		.into_iter()
 		.map(|i| (hosts::LOCAL, i));
 	let relayed = app.session.take_relayed_opens();
-	for (host, Incoming { request, mut reply }) in own.chain(relayed).collect::<Vec<_>>() {
-		if let Some(transfer) = request.transfer {
-			start_transfer(app, host, transfer, reply);
-			continue;
-		}
-		let blocks = match open(app, &request, host) {
-			Ok(blocks) => blocks,
-			Err(error) => {
-				tracing::warn!(error = %error, "cannot open requested files");
-				reply.send(&Reply::Failed { error });
-				continue;
-			},
-		};
-		if !reply.send(&Reply::Opened { blocks: blocks.clone() }) || !request.wait {
-			continue;
-		}
-		let watches = blocks
-			.iter()
-			.zip(&request.files)
-			.map(|(&block, target)| Watch::new(block, &target.path))
-			.collect();
-		app.opens
-			.waits
-			.push(Wait { reply, watches, dirty: false, discarded: false });
+	for (host, incoming) in own.chain(relayed).collect::<Vec<_>>() {
+		answer(app, host, incoming);
 	}
+}
+
+/// Answers one `tern open` from a pane of host `host`: the blocks it
+/// opened (none for files a plugin's route handled), then with `--wait`
+/// their closing; or why nothing opened.
+fn answer(app: &mut Tern, host: HostId, Incoming { request, mut reply }: Incoming) {
+	if let Some(transfer) = request.transfer {
+		start_transfer(app, host, transfer, reply);
+		return;
+	}
+	let watches = match open(app, &request, host) {
+		Ok(watches) => watches,
+		Err(error) => {
+			tracing::warn!(error = %error, "cannot open requested files");
+			reply.send(&Reply::Failed { error });
+			return;
+		},
+	};
+	let blocks = watches.iter().map(|w| w.block).collect();
+	if !reply.send(&Reply::Opened { blocks }) || !request.wait {
+		return;
+	}
+	// Routes took every file: no block to wait on.
+	if watches.is_empty() {
+		reply.send(&Reply::Closed { discarded: false });
+		return;
+	}
+	app.opens
+		.waits
+		.push(Wait { reply, watches, dirty: false, discarded: false });
 }
 
 /// Starts `tern download` or `tern upload` from a pane of host `host`;
@@ -102,15 +110,17 @@ fn start_transfer(app: &mut Tern, host: HostId, transfer: Transfer, mut reply: R
 /// Opens `request`'s files on host `host`: the first beside the pane that
 /// asked (a file already open is focused instead, unless a split or tab is
 /// asked for), the rest stacked after it; the first takes focus unless it
-/// is a preview. A plugin route may open a plugin block instead.
-fn open(app: &mut Tern, request: &Request, host: HostId) -> Result<Vec<u64>, String> {
+/// is a preview. A plugin route may open a plugin block instead, or handle
+/// a file itself (no block shows it then). The blocks, each with its file.
+fn open(app: &mut Tern, request: &Request, host: HostId) -> Result<Vec<Watch>, String> {
 	let _span = tracing::debug_span!("open_request", count = request.files.len()).entered();
 	if let Some(why) = &request.crash {
 		let pane = request
 			.pane
 			.ok_or_else(|| String::from("crash-pane needs a pane"))?;
 		super::stage::crash_pane(app, pane, why)?;
-		return Ok(vec![pane]);
+		// It shows no file; `tern debug crash-pane` never waits.
+		return Ok(vec![Watch::new(pane, "")]);
 	}
 	// `tern db`: a database with its command-line startup.
 	if let Some(db) = &request.database {
@@ -130,17 +140,17 @@ fn open(app: &mut Tern, request: &Request, host: HostId) -> Result<Vec<u64>, Str
 			Some(db.startup.clone()),
 			how,
 		)
-		.map(|id| vec![id])
+		.map(|id| vec![Watch::new(id, &db.path)])
 		.ok_or_else(|| format!("{} cannot open in a SQLite block", db.path));
 	}
 	if request.place == Place::Preview && request.files.len() > 1 {
 		return Err(String::from("a preview shows one file"));
 	}
 	let near = request.pane.filter(|&p| app.session.pane(p).is_some());
-	let mut blocks: Vec<u64> = Vec::with_capacity(request.files.len());
-	for (n, target) in request.files.iter().enumerate() {
+	let mut blocks: Vec<Watch> = Vec::with_capacity(request.files.len());
+	for target in &request.files {
 		let file = FileRef { host, path: target.path.clone().into() };
-		let how = match (request.place, n) {
+		let how = match (request.place, blocks.len()) {
 			(Place::Preview, _) => Where::Preview,
 			(Place::Default, _) if !app.session.blocks_showing(&file).is_empty() => Where::Default,
 			(Place::Tab, 0) => Where::Tab,
@@ -149,19 +159,23 @@ fn open(app: &mut Tern, request: &Request, host: HostId) -> Result<Vec<u64>, Str
 			_ => Where::Below,
 		};
 		// Beside the pane that asked, then after the block before.
-		if let Some(beside) = blocks.last().copied().or(near) {
+		if let Some(beside) = blocks.last().map(|w| w.block).or(near) {
 			app.session.focus(beside);
 		}
 		let open = Open { file, line: target.line, col: target.col, how };
-		let Some(id) = file::open_from(app, open, Origin::Cli) else {
-			return Err(format!("{} cannot open in a file block", target.path));
-		};
-		blocks.push(id);
+		match file::open_from(app, open, Origin::Cli) {
+			file::Opened::Block(id) => blocks.push(Watch::new(id, &target.path)),
+			// A plugin's route took it: nothing more for Tern to open.
+			file::Opened::Routed => {},
+			file::Opened::Failed => {
+				return Err(format!("{} cannot open in a file block", target.path));
+			},
+		}
 	}
 	if request.place != Place::Preview
-		&& let Some(&first) = blocks.first()
+		&& let Some(first) = blocks.first()
 	{
-		app.session.focus(first);
+		app.session.focus(first.block);
 		app.render();
 	}
 	Ok(blocks)
@@ -203,4 +217,113 @@ pub fn sync(app: &mut Tern) {
 		wait.dirty = dirty;
 		wait.reply.send(&Reply::Dirty { dirty })
 	});
+}
+
+#[cfg(test)]
+mod tests {
+	use std::{
+		io,
+		path::PathBuf,
+		time::{Duration, Instant},
+	};
+
+	use super::*;
+	use crate::{
+		daemon::open::{self as cli, Listener, Opened, Target},
+		session::Session,
+		settings::Settings,
+	};
+
+	/// The reporter's route: `tern open` of a `…route-test` file is the
+	/// plugin's alone.
+	const ROUTE: &str = r#"
+		local tern = require("tern")
+		tern.route.open(function(req)
+			if req.origin == "cli" and string.find(req.path, "route%-test$") then
+				return { handled = true }
+			end
+			return nil
+		end)
+	"#;
+
+	/// A window with the route, its two files (one the route takes), and
+	/// the directories holding them.
+	fn window() -> (Tern, PathBuf, PathBuf, [tempfile::TempDir; 2]) {
+		let files = tempfile::tempdir().expect("tmp");
+		let plugin = tempfile::tempdir().expect("tmp");
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, files.path().to_path_buf(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		crate::plugins::load_entry(&mut app, plugin.path(), "router", ROUTE);
+		// Opens resolve this machine's paths to canonical ones (macOS's
+		// `/var` is `/private/var`).
+		let dir = files.path().canonicalize().expect("dir");
+		let (routed, plain) = (dir.join("route-test"), dir.join("plain.txt"));
+		std::fs::write(&routed, "hi\n").expect("write");
+		std::fs::write(&plain, "plain\n").expect("write");
+		(app, routed, plain, [files, plugin])
+	}
+
+	/// `tern open` of `paths` through the window's own socket, as the
+	/// command runs it, the window answering; what the command gets.
+	fn tern_open(app: &mut Tern, paths: &[&PathBuf], wait: bool) -> io::Result<Opened> {
+		let listener = Listener::start(stencil_thread::Wake::Noop).expect("listener");
+		let socket = listener.socket().to_path_buf();
+		let request = Request {
+			files: paths
+				.iter()
+				.map(|p| Target { path: p.to_string_lossy().into_owned(), line: None, col: None })
+				.collect(),
+			place: Place::Default,
+			pane: None,
+			wait,
+			database: None,
+			crash: None,
+			transfer: None,
+		};
+		let command = std::thread::spawn(move || cli::in_window(&socket, &request));
+		let deadline = Instant::now() + Duration::from_secs(10);
+		loop {
+			let taken = listener.take();
+			if !taken.is_empty() {
+				for incoming in taken {
+					answer(app, hosts::LOCAL, incoming);
+				}
+				break;
+			}
+			assert!(Instant::now() < deadline, "the request reaches the window");
+			std::thread::sleep(Duration::from_millis(5));
+		}
+		command.join().expect("the command")
+	}
+
+	/// A `tern open` a plugin's route handles opens nothing more and
+	/// succeeds (the command exits 0); with other files those still open,
+	/// and `--wait` on routed files alone returns at once.
+	#[test]
+	fn a_cli_open_a_route_handled_succeeds_and_opens_nothing_more() {
+		let (mut app, routed, plain, _dirs) = window();
+
+		let opened = tern_open(&mut app, &[&routed], false).expect("a handled open succeeds");
+		assert_eq!(opened, Opened { blocks: Vec::new(), discarded: false });
+		assert!(
+			app.session
+				.blocks_showing(&FileRef::local(&routed))
+				.is_empty(),
+			"the built-in open did not run for the handled file"
+		);
+
+		let opened = tern_open(&mut app, &[&routed, &plain], false).expect("a mixed open succeeds");
+		assert_eq!(opened.blocks.len(), 1, "only the unhandled file opened");
+		assert_eq!(app.session.blocks_showing(&FileRef::local(&plain)), opened.blocks);
+		assert!(
+			app.session
+				.blocks_showing(&FileRef::local(&routed))
+				.is_empty()
+		);
+
+		let waited = tern_open(&mut app, &[&routed], true).expect("a handled --wait returns");
+		assert_eq!(waited, Opened { blocks: Vec::new(), discarded: false });
+	}
 }

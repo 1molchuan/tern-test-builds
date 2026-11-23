@@ -1886,6 +1886,37 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 	deadline
 }
 
+/// Makes plugin `id`, whose window entry `entry` is written into `dir`,
+/// `app`'s only window plugin (tests elsewhere in the crate).
+#[cfg(test)]
+pub(crate) fn load_entry(app: &mut Tern, dir: &std::path::Path, id: &str, entry: &str) {
+	std::fs::write(dir.join("window.luau"), entry).expect("entry");
+	let package = Package {
+		dir:      dir.to_path_buf(),
+		manifest: manifest::Manifest {
+			schema: 1,
+			id: id.to_owned(),
+			name: id.to_owned(),
+			version: String::from("0.1.0"),
+			window: Some(String::from("window.luau")),
+			..manifest::Manifest::default()
+		},
+		css:      String::new(),
+	};
+	let paths = Paths { plugins: dir.to_path_buf(), data: dir.join("data") };
+	let plugin = WindowPlugin::start(
+		&package,
+		"window.luau",
+		&paths,
+		"test",
+		stencil_thread::Wake::Noop,
+		&Children::default(),
+	)
+	.expect("the entry loads");
+	app.plugins = Window { plugins: vec![plugin], live: true, ..Window::default() };
+	app.plugins.rebuild();
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;

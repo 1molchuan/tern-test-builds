@@ -110,7 +110,7 @@ them is an error: `a route decision sets block, url, path or handled = true`.
 | `{block = "<plugin>.<block>", args = {…}}` | Opens that plugin block with `args` (default `{}`) on the file's host (`req.host`), beside the focused pane (in a new tab or below it when `req.how` is `tab` or `below`), starting in the file's folder. | Opens that plugin block with `args` on the link's pane's host, beside that pane, starting in its directory. |
 | `{url = "…"}` | Follows the URL instead: `tern.route.link` handlers see it once, then the built-in link handling, which doesn't route a file URL back through `tern.route.open`. | Follows that URL with the built-in handling; no route sees it again. |
 | `{path = "…", how? = …}` | Opens that path with the built-in open, placed by `how` when given, else by `req.how`. | Opens that path in a file block on the pane's host, placed by `how` when given, else in the default place (beside the pane with ⌥). |
-| `{handled = true}` | Nothing else runs. | Nothing else runs. |
+| `{handled = true}` | Nothing else runs. `tern open` succeeds without a block for that file (`--wait` doesn't wait on it); its other files open as usual. | Nothing else runs. |
 
 A `how` in a decision that isn't one of the seven names is an error. A
 `block` kind must be a block type of a Ready plugin on the host the block

@@ -57,8 +57,9 @@ impl Script {
 			Self::Fixture => {
 				let path = checkout().map_err(|e| fail(format!("crumbs fixture: {e}")))?;
 				let open = Open::new(FileRef::local(&path), Where::Beside);
-				file::open_from(app, open, crate::plugins::Origin::Palette)
-					.ok_or_else(|| fail(format!("{} did not open", path.display())))?;
+				if file::open_from(app, open, crate::plugins::Origin::Palette) == file::Opened::Failed {
+					return Err(fail(format!("{} did not open", path.display())));
+				}
 				app.render();
 				Ok(Settle::Until { done: settled, then: SETTLED_MS })
 			},

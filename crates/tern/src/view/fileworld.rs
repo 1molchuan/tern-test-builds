@@ -827,8 +827,9 @@ fn open(
 		col:  at.and_then(|a| a.col),
 		how:  How::place(how),
 	};
-	file::open_from(app, open, crate::plugins::Origin::Palette)
-		.ok_or_else(|| CommandError::Failed(format!("{} did not open", path.display())))?;
+	if file::open_from(app, open, crate::plugins::Origin::Palette) == file::Opened::Failed {
+		return Err(CommandError::Failed(format!("{} did not open", path.display())));
+	}
 	app.render();
 	Ok(())
 }

@@ -332,7 +332,7 @@ order below, decides; the others are ignored.
 | `{ block = "<plugin>.<id>", args = {…} }` | Opens that plugin block with `args` on the file's host (`req.host`), in the file's directory, placed by the request's `how` | Opens the block on the clicked pane's host, in the pane's directory, beside the pane when ⌥ was held |
 | `{ url = "…" }` | Treats the URL as a clicked link: link routes see it once, then the built-in handling | The built-in link handling of that URL (routes don't run again) |
 | `{ path = "…", how = … }` | Replaces the path (and the placement, when `how` is set), then the built-in open | Opens the path in a file block on the pane's host, placed by `how` (default: beside with ⌥, else default) |
-| `{ handled = true }` | Nothing else runs | Nothing else runs |
+| `{ handled = true }` | Nothing else runs; `tern open` succeeds without a block for that file | Nothing else runs |
 
 A route whose `block` names a kind no Ready plugin on that host defines
 opens nothing and toasts an error: "Could not open the block", with `No

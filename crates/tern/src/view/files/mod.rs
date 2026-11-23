@@ -1363,7 +1363,7 @@ pub fn activate(app: &mut Tern, i: usize, how: file::Where, focus_editor: bool) 
 		super::glimpse::set_invoker(app, app.tree.root);
 	}
 	let open = file::Open::new(FileRef { host, path }, how);
-	let opened = file::open_from(app, open, crate::plugins::Origin::Files);
+	let opened = file::open_from(app, open, crate::plugins::Origin::Files).block();
 	match opened {
 		Some(id) if focus_editor && how == file::Where::Glimpse => {
 			app.session.focus(id);

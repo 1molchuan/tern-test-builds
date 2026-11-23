@@ -1400,7 +1400,8 @@ export type LinkRequest = {
 	mods: { cmd: boolean, alt: boolean, shift: boolean, ctrl: boolean },
 }
 
---- Window only: a route's answer, with one of `block`, `url`, `path` or `handled` set; returning nil runs the built-in.
+--- Window only: a route's answer, with one of `block`, `url`, `path` or `handled` set; returning nil runs the built-in, as
+--- does a route that raises or overruns its 50 ms budget (an error toast says so).
 export type RouteDecision = {
 	--- Opens a plugin block of this kind (`"plugin.kind"`) instead, on the file's host (`route.open`) or the clicked
 	--- pane's (`route.link`); when no Ready plugin there defines it, an error toast names the kind and host.
@@ -1413,7 +1414,7 @@ export type RouteDecision = {
 	path: string?,
 	--- Where the rewritten path opens.
 	how: How?,
-	--- True when the plugin handled it; nothing else runs.
+	--- True when the plugin handled it; nothing else runs (`tern open` succeeds without a block for that file).
 	handled: boolean?,
 }
 
