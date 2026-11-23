@@ -112,6 +112,10 @@ const RISE_MIN_H: f32 = 240.0;
 const SCOPES_MIN: f32 = 760.0;
 /// Room (px) the label keeps before fact columns start to hide.
 const LABEL_MIN: f32 = 260.0;
+/// Most room (px) the label keeps for a row whose label and tags need more
+/// than [`LABEL_MIN`] ([`PickerState::lines`]): past it the columns stay
+/// and tags that do not fit drop.
+const LABEL_MAX: f32 = 400.0;
 /// Width (px) of one cell of a fact's 12px mono text.
 const FACT_CH: f32 = 7.3;
 /// Widest (px) a `text` column grows to fit its values.
@@ -279,13 +283,13 @@ fn measure_columns(columns: &mut [Column], items: &HashMap<String, Item>) {
 
 /// The width (px) of each column in a list `list_w` wide and the columns to
 /// hide (bit per index): `text` columns grow toward their natural width
-/// while the label keeps [`LABEL_MIN`], sharing what room there is, and the
+/// while the label keeps `label` px, sharing what room there is, and the
 /// lowest-priority columns hide while even their base widths leave it less.
-fn fit_columns(columns: &[Column], list_w: f32) -> (Vec<f32>, u32) {
+fn fit_columns(columns: &[Column], list_w: f32, label: f32) -> (Vec<f32>, u32) {
 	let mut order: Vec<usize> = (0..columns.len()).collect();
 	order.sort_by(|&a, &b| columns[a].priority.total_cmp(&columns[b].priority));
 	let mut order = order.into_iter();
-	let room = list_w - LABEL_MIN;
+	let room = list_w - label;
 	let mut hidden = 0_u32;
 	loop {
 		let shown = columns
@@ -311,6 +315,56 @@ fn fit_columns(columns: &[Column], list_w: f32) -> (Vec<f32>, u32) {
 			None => return (columns.iter().map(|c| c.width).collect(), hidden),
 		}
 	}
+}
+
+/// The room (the rows' CSS px) row `row` of a list `list_w` layout px wide
+/// at rows' zoom `kz` asks [`fit_columns`] to keep beside its fact columns
+/// so its label and every tag show whole; `None` for a row without tags.
+/// The tags' strip gives way to the label by dropping whole tags (see
+/// `.pk-tags`), so without this room a row with a longer label loses the
+/// model chip its neighbours show.
+fn line_need<A: 'static>(ui: &Ui<A>, row: NodeId, list_w: f32, kz: f32) -> Option<f32> {
+	let parts = ui.children(row);
+	let txt = parts.iter().copied().find(|&c| ui.has_class(c, "pk-txt"))?;
+	let l1 = ui
+		.children(txt)
+		.first()
+		.copied()
+		.filter(|&c| ui.has_class(c, "pk-l1"))?;
+	let tags = ui
+		.children(l1)
+		.iter()
+		.copied()
+		.find(|&c| ui.has_class(c, "pk-tags"))?;
+	let kids = ui.children(tags);
+	let &first = kids.first()?;
+	// The gap between tags: as laid out between two on one line, else as
+	// the sheet gives it (scaled like the layout).
+	let gap = kids
+		.array_windows()
+		.find_map(|&[a, b]| {
+			let ([ax, ay], [bx, by]) = (ui.offset_in(a, tags), ui.offset_in(b, tags));
+			((ay - by).abs() < 0.5).then(|| bx - ax - ui.box_size(a).w)
+		})
+		.unwrap_or_else(|| ui.node(tags).style().computed.px(P::ColumnGap, 0.0) * kz);
+	// The first tag's lead (the strip's zero-width `::before` and the gap
+	// after it) when it still sits on the shown line.
+	let [lead, top] = ui.offset_in(first, tags);
+	let lead = if top < 0.5 { lead } else { 0.0 };
+	#[expect(clippy::cast_precision_loss, reason = "a handful of tags")]
+	let strip =
+		lead + kids.iter().map(|&k| ui.box_size(k).w).sum::<f32>() + gap * (kids.len() - 1) as f32;
+	// The label and what parts it from the strip, as laid out now.
+	let line = ui.offset_in(tags, l1)[0] + strip;
+	let facts = parts
+		.iter()
+		.copied()
+		.find(|&c| ui.has_class(c, "pk-facts"))
+		.map_or(0.0, |f| ui.box_size(f).w);
+	// What the row takes besides its text and facts (padding, lead, gaps),
+	// less the gap `fit_columns` counts after the last column.
+	let chrome = list_w - ui.box_size(txt).w - facts;
+	Some((chrome + line) / kz - FACT_GAP)
 }
 
 /// A fact value.
@@ -712,6 +766,12 @@ struct PickerState {
 	hidden:       u32,
 	/// Fact column widths drawn (`--pk-w<i>` on the sheet).
 	fact_w:       Vec<f32>,
+	/// Room (the rows' CSS px) each item's label line asked of the fact
+	/// columns when its row was last mounted ([`line_need`]): the label
+	/// keeps the most of them (up to [`LABEL_MAX`]), so the lowest-priority
+	/// columns hide before a longer label pushes its row's tags out. Rows
+	/// scrolled away keep theirs: columns do not come and go with the scroll.
+	lines:        HashMap<String, f32>,
 	/// Width classes drawn: (narrow, preview below, preview hidden).
 	widths:       (bool, bool, bool),
 	/// The side preview was asked for.
@@ -830,6 +890,34 @@ impl PickerState {
 	/// The rows' zoom: the region's `zoom`, times [`SNUG_SCALE`] when snug.
 	fn kz(&self, zoom: f32) -> f32 {
 		if self.snug { zoom * SNUG_SCALE } else { zoom }
+	}
+
+	/// Measures the mounted rows' label lines into [`Self::lines`] for a
+	/// list `list_w` layout px wide at rows' zoom `kz`, and returns the room
+	/// the label keeps ([`fit_columns`]'s `label`).
+	fn label_room<A: 'static>(&mut self, ui: &Ui<A>, list_w: f32, kz: f32) -> f32 {
+		for (k, row) in self.rows.iter().enumerate() {
+			let Some(Entry::Item(id)) = self.entries.get(self.first + k) else {
+				continue;
+			};
+			// A row not yet redrawn still shows another item's tags.
+			if row.drawn != Some(self.generation) {
+				continue;
+			}
+			let Some(need) = line_need(ui, row.el, list_w, kz) else {
+				self.lines.remove(id);
+				continue;
+			};
+			if let Some(kept) = self.lines.get_mut(id) {
+				*kept = need;
+			} else {
+				self.lines.insert(id.clone(), need);
+			}
+		}
+		self
+			.lines
+			.values()
+			.fold(LABEL_MIN, |room, &need| room.max(need.min(LABEL_MAX)))
 	}
 
 	/// How tall the entries run: touch on a phone, else as `density` asks.
@@ -1972,6 +2060,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if regrow {
 		measure_columns(&mut ps.columns, &ps.items);
 		ps.fact_w.clear();
+		let items = &ps.items;
+		ps.lines.retain(|id, _| items.contains_key(id));
 	}
 	if changed(&mut ps.drawn, "hits", get("hits")) {
 		ps.hits = p.obj("hits").map_or_default(|h| {
@@ -2609,13 +2699,18 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		}
 	}
 	// Text columns take the room the label leaves; the lowest-priority
-	// columns hide while it keeps too little.
-	let list_w = ui.box_size(dom.list).w / ps.kz(zoom);
+	// columns hide while it keeps too little for the rows' labels and tags.
+	let kz = ps.kz(zoom);
+	let list_px = ui.box_size(dom.list).w;
+	let list_w = list_px / kz;
 	// A phone's facts sit on the rows' second line, none hidden.
 	let (widths, hidden) = if ps.phone.is_some() {
 		(ps.columns.iter().map(|c| c.width).collect(), 0)
+	} else if ps.columns.is_empty() {
+		(Vec::new(), 0)
 	} else {
-		fit_columns(&ps.columns, list_w)
+		let label = ps.label_room(ui, list_px, kz);
+		fit_columns(&ps.columns, list_w, label)
 	};
 	if widths != ps.fact_w {
 		let mut style = ui.style(dom.sheet);
@@ -2913,14 +3008,18 @@ mod tests {
 		let natural = fact_px("anthropic/claude-haiku-4-5");
 		assert_eq!(cols[0].natural, natural);
 		// Room for the whole model: no cut.
-		assert_eq!(fit_columns(&cols, 700.0), (vec![natural, 64.0], 0));
+		assert_eq!(fit_columns(&cols, 700.0, LABEL_MIN), (vec![natural, 64.0], 0));
 		// Less room: the model narrows (not under its default) before any hides.
-		let (widths, hidden) = fit_columns(&cols, 480.0);
+		let (widths, hidden) = fit_columns(&cols, 480.0, LABEL_MIN);
 		assert_eq!(hidden, 0);
 		assert!(widths[0] > 96.0 && widths[0] < natural, "{widths:?}");
 		assert!((widths[0] + 64.0 + 2.0 * FACT_GAP + LABEL_MIN - 480.0).abs() < 0.01);
 		// Too little even at the defaults: the lowest priority hides.
-		assert_eq!(fit_columns(&cols, 400.0).1, 0b10);
+		assert_eq!(fit_columns(&cols, 400.0, LABEL_MIN).1, 0b10);
+		// A label line that needs more room than the default hides the
+		// lowest priority where the default kept every column.
+		assert_eq!(fit_columns(&cols, 460.0, LABEL_MIN).1, 0);
+		assert_eq!(fit_columns(&cols, 460.0, 300.0).1, 0b10);
 	}
 
 	#[test]

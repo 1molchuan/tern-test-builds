@@ -7605,6 +7605,68 @@ fn a_picker_keeps_the_scope_and_tab_the_keys_move_to_in_sight() {
 }
 
 #[test]
+fn every_agent_row_shows_its_model_chip_whatever_its_name() {
+	// omp's agent hub beside its status scopes and preview: a row whose
+	// name ran a few characters longer dropped its model chip while its
+	// neighbours kept theirs. The lowest-priority fact columns give way
+	// instead, so every row names its model.
+	let mut pane = Pane::new();
+	pane.app.ui.set_viewport(1280.0, 800.0, 1.0);
+	let item = |id: &str| {
+		json!({"id": id, "label": id, "mono": true, "dot": "pending",
+			"detail": "Implement managed-profile delta campaign gates and contract tests",
+			"badges": [{"text": "TASK", "title": "Model role"}],
+			"chips": [{"text": "gpt-6.2-sol", "dot": "thinkingMedium"}],
+			"facts": {"cost": "$0.199", "time": 98_000, "req": 11, "tools": 25, "tok": 67_200, "ctx": 0.23}})
+	};
+	let names = ["Controller", "CampaignFreeze", "GoPolicy", "PairedReport"];
+	let scopes: Vec<Value> = ["All", "Running", "Done", "Parked"]
+		.into_iter()
+		.map(|label| json!({"id": label.to_lowercase(), "label": label, "count": 4}))
+		.collect();
+	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
+		["add", "pk", "layer", null, {"id": "pk", "k": "picker", "p": {
+		"title": "Agents", "size": "lg", "layout": "rows", "preview": "side",
+		"scopes": scopes, "scope": "all",
+		"columns": [
+			{"id": "cost", "head": "Cost", "format": "price", "priority": 6},
+			{"id": "time", "head": "Time", "format": "elapsed", "priority": 5},
+			{"id": "req", "head": "Req", "format": "num", "priority": 2},
+			{"id": "tools", "head": "Tools", "format": "num", "priority": 1},
+			{"id": "tok", "head": "Tok", "format": "num", "priority": 3},
+			{"id": "ctx", "head": "Ctx", "format": "bar", "priority": 4}],
+		"items": names.map(item), "selected": "Controller",
+	}}]]));
+	pane.sync();
+	let ui = &pane.app.ui;
+	let one = |selector: &str| {
+		let found: Vec<NodeId> = all(&pane, selector)
+			.into_iter()
+			.filter(|&id| ui.is_attached(id))
+			.collect();
+		let [el] = found[..] else {
+			panic!("one {selector}: {found:?}");
+		};
+		el
+	};
+	for name in names {
+		let tags = one(&format!("#pk-{name} .pk-tags"));
+		let chip = one(&format!("#pk-{name} .pk-chip"));
+		let [x, y] = ui.offset_in(chip, tags);
+		assert!(
+			y < 0.5 && x + ui.box_size(chip).w <= ui.box_size(tags).w + 0.5,
+			"{name}'s model chip shows on its line (at {x},{y} in a {}px strip)",
+			ui.box_size(tags).w
+		);
+	}
+	let sheet = one(".sf-picker");
+	assert!(
+		!ui.has_class(sheet, "h0") && !ui.has_class(sheet, "h1"),
+		"cost and time stay: only lower-priority columns give way"
+	);
+}
+
+#[test]
 fn a_section_focused_while_the_preview_is_hidden_shows_once_it_widens() {
 	let mut pane = Pane::new();
 	// Too narrow a sheet hides the preview (`pv-hide`).

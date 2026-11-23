@@ -1,0 +1,5 @@
+# Agent hub beside its status scopes and preview, rows of differing name lengths each with a role badge and a model chip: every row shows its model chip (lower-priority fact columns give way), never only the short-named rows.
+ready
+surface-play "goldens/fixtures/omp-panel-agent-hub-tags.jsonl" until 1
+freeze-anims
+shot omp-panel-agent-hub-tags

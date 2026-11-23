@@ -15,6 +15,12 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Tabs and splits opened at the same moment by `tern new tab`, `tern split` and other layout commands, or by one of them while you work in the window, are no longer lost or left running outside any tab; a command whose change no longer applies fails instead
+
+#### omp & agent chats
+
+- The agent hub shows every agent's model: a longer agent name no longer hides it while the agents beside it show theirs
+
 #### Browser blocks
 
 - Japanese, Chinese, Korean and other input methods work in web pages on macOS, as do accented letters typed with dead keys and the emoji picker

@@ -1179,7 +1179,9 @@
 }
 /* tags give way to the label: the strip shrinks and tags that no longer fit
    wrap onto a hidden second line, so none is ever cut (the zero-width lead
-   lets the first one wrap away too) */
+   lets the first one wrap away too). The fit hides low-priority fact columns
+   first (picker.rs `line_need`), so a longer label does not cost its row a
+   tag its neighbours show */
 .pk-tags {
 	flex: 0 1 auto;
 	min-width: 0;
