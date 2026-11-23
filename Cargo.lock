@@ -8933,6 +8933,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "stencil-tern-player"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "serde_json",
+ "stencil-cfg",
+ "stencil-color",
+ "stencil-effects",
+ "stencil-image",
+ "stencil-kit",
+ "stencil-markdown-view",
+ "stencil-math",
+ "stencil-shell",
+ "stencil-surface",
+ "stencil-term",
+ "stencil-termview",
+ "stencil-theme-geist",
+ "stencil-ui",
+ "stencil-window",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "stencil-tern-tray"
 version = "0.1.0"
 dependencies = [

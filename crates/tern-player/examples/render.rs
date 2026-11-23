@@ -1,0 +1,265 @@
+//! Renders an `.ompcast` v2 recording headlessly to PNGs with the player's
+//! own replay and pane glue ([`Player`], driven as a window drives it: app
+//! tick, update, fits): one PNG per time, the recording seeked there as the
+//! page seeks (the last keyframe at or before it, then every later event up
+//! to it).
+//!
+//! ```text
+//! cargo run -p stencil-tern-player --example render -- [options] [MS...]
+//! ```
+//!
+//! Without times it renders the start, just after the TSP surface's last
+//! frame settled and after the last resize. Options: `--clip FILE` (default the
+//! live viewer's mock `tern.ompcast`), `--out DIR` (default
+//! `target/tern-player/render`), `--light`, `--width PX` (the canvas's CSS
+//! width; its height follows the pane's aspect, 2× device pixels).
+
+use std::{
+	path::{Path, PathBuf},
+	process::ExitCode,
+};
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use serde_json::Value;
+use stencil_tern_player::{Handle, Player};
+use stencil_ui::{HasUi, gfx, headless};
+use stencil_window::Doc;
+
+/// The fixture `examples/fixture.rs` writes.
+const CLIP: &str =
+	concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/live/ui/mock/fixtures/tern.ompcast");
+/// Device pixels per CSS px.
+const SCALE: f32 = 2.0;
+/// Frames run before each shot (16 ms apart): the views fill in, motion
+/// settles.
+const FRAMES: u32 = 90;
+
+/// One event of the clip.
+enum Event {
+	/// `k`: a keyframe.
+	Keyframe(Vec<u8>),
+	/// `o` / `x`: output bytes.
+	Output(Vec<u8>),
+	/// `r`: a resize.
+	Resize(u16, u16),
+}
+
+/// A parsed clip.
+struct Clip {
+	/// The header's grid.
+	size:   (u16, u16),
+	/// Events with their ms, in order.
+	events: Vec<(u64, Event)>,
+}
+
+/// Parses the JSON lines of a v2 clip; unknown kinds are skipped as a
+/// player skips them.
+fn parse(text: &str) -> Result<Clip, String> {
+	let mut lines = text.lines();
+	let header: Value = serde_json::from_str(lines.next().ok_or("empty clip")?)
+		.map_err(|e| format!("header: {e}"))?;
+	if header["ompcast"] != 2 {
+		return Err(String::from("not an ompcast v2 clip"));
+	}
+	let dim = |v: &Value| {
+		v.as_u64()
+			.and_then(|n| u16::try_from(n).ok())
+			.ok_or("bad size")
+	};
+	let size = (dim(&header["cols"])?, dim(&header["rows"])?);
+	let mut events = Vec::new();
+	for (n, line) in lines.enumerate().filter(|(_, l)| !l.trim().is_empty()) {
+		let bad = || format!("event {}: malformed", n + 1);
+		let event: Vec<Value> =
+			serde_json::from_str(line).map_err(|e| format!("event {}: {e}", n + 1))?;
+		let ms = event.first().and_then(Value::as_u64).ok_or_else(bad)?;
+		let arg = |i: usize| event.get(i).ok_or_else(bad);
+		let base64 = |v: &Value| {
+			v.as_str()
+				.and_then(|s| STANDARD.decode(s).ok())
+				.ok_or_else(bad)
+		};
+		let event = match arg(1)?.as_str() {
+			Some("k") => Event::Keyframe(base64(arg(2)?)?),
+			Some("o") => Event::Output(arg(2)?.as_str().ok_or_else(bad)?.as_bytes().to_vec()),
+			Some("x") => Event::Output(base64(arg(2)?)?),
+			Some("r") => Event::Resize(dim(arg(2)?)?, dim(arg(3)?)?),
+			_ => continue,
+		};
+		events.push((ms, event));
+	}
+	Ok(Clip { size, events })
+}
+
+/// Seeks `handle`'s player to `t`: the last keyframe at or before it (a
+/// blank header-sized screen before the first), then every later event up
+/// to it.
+fn seek(handle: &Handle, clip: &Clip, t: u64) -> Result<(), String> {
+	let shown = clip.events.iter().take_while(|(ms, _)| *ms <= t).count();
+	let shown = &clip.events[..shown];
+	let from = shown
+		.iter()
+		.rposition(|(_, e)| matches!(e, Event::Keyframe(_)));
+	match from.map(|at| &shown[at].1) {
+		Some(Event::Keyframe(snapshot)) => handle.keyframe(snapshot).map_err(|e| e.to_string())?,
+		_ => handle.clear(clip.size.0, clip.size.1),
+	}
+	for (ms, event) in &shown[from.map_or(0, |at| at + 1)..] {
+		match event {
+			Event::Keyframe(_) => {},
+			Event::Output(bytes) => handle.feed(bytes, *ms as f64),
+			Event::Resize(cols, rows) => handle.resize(*cols, *rows),
+		}
+	}
+	Ok(())
+}
+
+/// The default times: the start, after the surface's last frame settled,
+/// after the last resize (the end).
+fn moments(clip: &Clip) -> Vec<u64> {
+	let output = |ms: &u64, e: &Event, needle: &[u8]| match e {
+		Event::Output(bytes) => bytes
+			.windows(needle.len())
+			.any(|w| w == needle)
+			.then_some(*ms),
+		_ => None,
+	};
+	let surface = clip
+		.events
+		.iter()
+		.rev()
+		.find_map(|(ms, e)| output(ms, e, b"\x1b_tsp;f;"));
+	let resized = clip
+		.events
+		.iter()
+		.rev()
+		.find_map(|(ms, e)| matches!(e, Event::Resize(..)).then_some(*ms));
+	let end = clip.events.last().map_or(0, |(ms, _)| *ms);
+	let mut times = vec![0];
+	times.extend(surface.map(|ms| ms + 400));
+	times.extend(resized.map(|_| end));
+	times
+}
+
+/// Runs `player` as a window would for [`FRAMES`] frames, then renders it
+/// to `path`.
+fn shoot(
+	player: &mut Player,
+	(gpu, renderer): &mut (gfx::Gpu, gfx::Renderer),
+	path: &Path,
+) -> Result<(), String> {
+	let mut now = 0.0;
+	for _ in 0..FRAMES {
+		now += 16.0;
+		player.ui().set_time(now);
+		Doc::tick(player, now);
+		stencil_window::update(player, now);
+	}
+	// What worker threads produce (highlighting, diagrams) lands first, as
+	// the harness's capture waits for it.
+	for _ in 0..4 {
+		if !headless::settle(headless::Phase::Tick) {
+			break;
+		}
+		Doc::tick(player, now);
+		stencil_window::update(player, now);
+	}
+	if headless::settle(headless::Phase::Update) {
+		stencil_window::update(player, now);
+	}
+	while headless::settle(headless::Phase::Updates) {
+		stencil_window::update(player, now);
+	}
+	let clear = Doc::background(player);
+	let ui = player.ui();
+	ui.scene(gpu, renderer);
+	while headless::settle(headless::Phase::Scene) {
+		ui.scene(gpu, renderer);
+	}
+	let (scale, size) = (ui.scale, ui.viewport);
+	let px = |v: f32| (v * scale).round() as u32;
+	let (scene, glyphs) = ui.frame(gpu, renderer);
+	let first =
+		renderer.render_to_image(gpu, scene, &mut *glyphs, px(size.w), px(size.h), scale, clear);
+	// Glyphs the atlas had no room for draw on a second render.
+	let image = if renderer.missing_glyphs() || renderer.settling() {
+		renderer.render_to_image(gpu, scene, glyphs, px(size.w), px(size.h), scale, clear)
+	} else {
+		first
+	};
+	stencil_image::write_png(path, image.width, image.height, &image.pixels)
+		.map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn main() -> ExitCode {
+	let mut clip_path = PathBuf::from(CLIP);
+	let mut out = PathBuf::from("target/tern-player/render");
+	let mut dark = true;
+	let mut width = 900.0_f32;
+	let mut times = Vec::new();
+	let mut args = std::env::args().skip(1);
+	while let Some(arg) = args.next() {
+		match arg.as_str() {
+			"--clip" => clip_path = args.next().map(PathBuf::from).unwrap_or(clip_path),
+			"--out" => out = args.next().map(PathBuf::from).unwrap_or(out),
+			"--light" => dark = false,
+			"--width" => width = args.next().and_then(|w| w.parse().ok()).unwrap_or(width),
+			ms => {
+				let Ok(ms) = ms.parse() else {
+					eprintln!("render: unknown argument {ms}");
+					return ExitCode::from(2);
+				};
+				times.push(ms);
+			},
+		}
+	}
+	let clip = match std::fs::read_to_string(&clip_path)
+		.map_err(|e| e.to_string())
+		.and_then(|text| parse(&text))
+	{
+		Ok(clip) => clip,
+		Err(e) => {
+			eprintln!("render: {}: {e}", clip_path.display());
+			return ExitCode::FAILURE;
+		},
+	};
+	if times.is_empty() {
+		times = moments(&clip);
+	}
+	let gpu = match gfx::Gpu::new() {
+		Ok(gpu) => gpu,
+		Err(e) => {
+			eprintln!("render: no GPU: {e}");
+			return ExitCode::FAILURE;
+		},
+	};
+	let renderer = gfx::Renderer::new(&gpu);
+	let mut gfx = (gpu, renderer);
+	if let Err(e) = std::fs::create_dir_all(&out) {
+		eprintln!("render: {}: {e}", out.display());
+		return ExitCode::FAILURE;
+	}
+	for t in times {
+		// A fresh document mints its own glyph and layer keys.
+		gfx.1.reset_caches();
+		let (mut player, handle) = Player::new(clip.size.0, clip.size.1, dark, SCALE);
+		if let Err(e) = seek(&handle, &clip, t) {
+			eprintln!("render: at {t} ms: {e}");
+			return ExitCode::FAILURE;
+		}
+		// The canvas: `width` CSS px at the pane's aspect after the seek,
+		// as the page keeps it.
+		Doc::tick(&mut player, 0.0);
+		stencil_window::update(&mut player, 0.0);
+		let natural = handle.natural();
+		let height = (width * natural.h / natural.w).round();
+		player.ui().set_viewport(width, height, SCALE);
+		let path = out.join(format!("t{t:05}.{}.png", if dark { "dark" } else { "light" }));
+		if let Err(e) = shoot(&mut player, &mut gfx, &path) {
+			eprintln!("render: at {t} ms: {e}");
+			return ExitCode::FAILURE;
+		}
+		println!("{} ({width}×{height} CSS px, pane {}×{})", path.display(), natural.w, natural.h);
+	}
+	ExitCode::SUCCESS
+}

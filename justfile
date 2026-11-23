@@ -447,6 +447,15 @@ tern-web:
     wasm-pack build crates/tern-web --release --target web --no-pack --out-dir ../../target/tern-web/pkg
     cp crates/tern-web/index.html crates/tern-web/manifest.webmanifest crates/tern/assets/icon/web/* target/tern-web/
 
+# Build Tern's pane player (`stencil-tern-player`: `.ompcast` v2 recordings
+# on a WebGPU canvas) into target/tern-player/pkg and copy its module and
+# glue into apps/live/player, which the live clip viewer serves at /player/.
+[group('web')]
+live-player:
+    wasm-pack build crates/tern-player --profile wasm-player --target web --no-pack --out-name tern_player --out-dir ../../target/tern-player/pkg
+    mkdir -p apps/live/player
+    cp target/tern-player/pkg/tern_player.js target/tern-player/pkg/tern_player_bg.wasm apps/live/player/
+
 # Rebuild the fallback faces web builds register for what the page fonts lack
 # (crates/theme-geist/fonts/web: Inter and DejaVu Sans symbol subsets, Twemoji).
 [group('web')]
