@@ -47,14 +47,30 @@
 //! at once or, when the extension says so, once its reply is ready (or after
 //! the channel's timeout;
 //! [`Extension::reply`](stencil_window::Extension::reply)).
+//!
+//! `quit` ends the app, whichever window runs it: its reply goes out first,
+//! the endpoint's socket file goes at once, then the platform quits (every
+//! window closes and the process exits). It is woken for rather than timed
+//! by a frame, since frames stop while a window is out of sight; and a
+//! teardown that has not ended the process [`EXIT_GRACE`] later is logged
+//! and cut short, so `quit` never leaves a windowless process behind.
 
-use std::{any::Any, cell::RefCell, collections::VecDeque, path::PathBuf};
+use std::{
+	any::Any,
+	cell::RefCell,
+	collections::VecDeque,
+	path::PathBuf,
+	sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	},
+};
 
 use serde_json::{Value, json};
 use stencil_platform::{
 	self as platform, EditCommand, Event, Host, Point, Pointer, PointerButton, Proxy, Size,
 };
-use stencil_thread::{Later, Wake};
+use stencil_thread::{Builder, Later, Qos, Wake};
 use stencil_window::{
 	Channel, ChannelHooks, ChannelWindow, MAIN,
 	grammar::{Grammar as _, Token, tokenize},
@@ -65,16 +81,20 @@ use crate::{
 	Awaiting, Harness, Settle,
 	capture::{Caret, capture},
 	commands::{Commands, Owner},
-	control::{self, Control, Listener, PerfCmd, Request},
+	control::{self, Control, Endpoint, Listener, PerfCmd, Request},
 	dump,
 	scenario::{self, ClickButton, ClickTarget, Op, World as _},
 	session::{FRAME_MS, MOVE_STEPS, RESIZE_MS, TYPE_DELAY_MS, write_shot},
 	synth::{self, Script},
 };
 
-/// Delay between the `quit` reply and quitting, so it reaches the client
-/// (s).
-const QUIT_S: f64 = 0.1;
+/// How long the platform's quit may take to end the process after `quit`
+/// before it is cut short ([`watch_exit`]).
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+const EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
+/// Time the log writer gets for the stall's error line before the kill.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+const LOG_DRAIN: std::time::Duration = std::time::Duration::from_secs(1);
 /// How often a pending wait is re-checked (s).
 const POLL_S: f64 = 0.05;
 
@@ -101,6 +121,8 @@ struct Hub {
 	out:      PathBuf,
 	/// The app's command sets: which window a line goes to.
 	commands: Commands,
+	/// The endpoint served, until `quit` removes its socket file.
+	endpoint: Option<Endpoint>,
 }
 
 thread_local! {
@@ -124,6 +146,7 @@ pub fn add_source(name: &'static str, requests: flume::Receiver<Request>) {
 /// `A`'s world commands too.
 pub fn install<A: Harness>(listener: Option<Listener>, out: PathBuf) {
 	let main = Later::default();
+	let endpoint = listener.as_ref().map(|listener| listener.endpoint.clone());
 	// No listener: a channel whose sender is gone, so never a request.
 	let rx = listener
 		.map_or_else(|| flume::bounded(0).1, |listener| listener.spawn(Wake::Later(main.clone())));
@@ -138,6 +161,7 @@ pub fn install<A: Harness>(listener: Option<Listener>, out: PathBuf) {
 		held: None,
 		out,
 		commands: Commands::of::<A>(),
+		endpoint,
 	};
 	HUB.with_borrow_mut(|h| *h = Some(hub));
 	set_channels(channel::<A>);
@@ -252,6 +276,18 @@ fn next(me: &'static str) -> Option<Request> {
 				};
 				let _ = request.reply.send(control::reply(result));
 				continue;
+			};
+			// `quit` ends the app from any window: the main one, else the
+			// earliest still open.
+			let window = match hub.windows.first() {
+				Some((first, ..))
+					if window == MAIN
+						&& front.line.split_whitespace().next() == Some("quit")
+						&& !hub.windows.iter().any(|(n, ..)| *n == MAIN) =>
+				{
+					(*first).to_owned()
+				},
+				_ => window,
 			};
 			if window == me {
 				return hub.queue.pop_front();
@@ -389,8 +425,8 @@ struct Live {
 	/// Meta`): the injected pointer and key events report them, as a
 	/// host's do.
 	held:         platform::Modifiers,
-	/// Host time (s) to quit at after a `quit` reply.
-	quit_at:      Option<f64>,
+	/// Where a `quit` this window ran is ([`begin_quit`]).
+	quit:         Quit,
 	/// The longest a request waits for a condition (s;
 	/// [`Harness::TIMEOUT`]).
 	timeout:      f64,
@@ -413,7 +449,7 @@ impl Default for Live {
 			pressed:      false,
 			touches:      synth::Touches::default(),
 			held:         platform::Modifiers::default(),
-			quit_at:      None,
+			quit:         Quit::No,
 			timeout:      20.0,
 			sources:      Vec::new(),
 			own:          VecDeque::new(),
@@ -507,12 +543,8 @@ type Done = (Result<Option<Value>, String>, Option<Wait>);
 /// left: its control sources' first ([`control::add_source`]), then the
 /// endpoint's.
 fn pump(window: &mut dyn ChannelWindow, host: &mut Host) {
-	if let Some(at) = live(window).quit_at {
-		if host.now() >= at {
-			host.quit();
-		} else {
-			host.request_frame_after(at - host.now());
-		}
+	if !matches!(live(window).quit, Quit::No) {
+		advance_quit(window, host);
 		return;
 	}
 	loop {
@@ -533,9 +565,104 @@ fn pump(window: &mut dyn ChannelWindow, host: &mut Host) {
 		if let Err(error) = &result {
 			tracing::debug!(%error, "control command failed");
 		}
+		if matches!(live(window).quit, Quit::Asked) {
+			let delivered = request.reply.clone();
+			reply(window, host, request.reply, result, wait);
+			begin_quit(window, host, Some(delivered));
+			return;
+		}
 		reply(window, host, request.reply, result, wait);
 	}
 }
+
+/// Where a `quit` a window ran is.
+enum Quit {
+	/// None was asked.
+	No,
+	/// Asked; its reply has not gone out yet.
+	Asked,
+	/// Its reply went out once the flag is set (or the wait for it gave up):
+	/// the window quits the app as it next pumps.
+	Waiting(Arc<AtomicBool>),
+	/// The platform was asked to quit.
+	Quitting,
+}
+
+/// Moves a `quit` on: one asked without a reply to wait for (an
+/// extension ran it) starts, and one whose reply went out quits the app.
+fn advance_quit(window: &mut dyn ChannelWindow, host: &mut Host) {
+	match std::mem::replace(&mut live(window).quit, Quit::No) {
+		Quit::No => {},
+		Quit::Asked => begin_quit(window, host, None),
+		Quit::Waiting(sent) if sent.load(Ordering::Acquire) => {
+			live(window).quit = Quit::Quitting;
+			host.quit();
+		},
+		state => live(window).quit = state,
+	}
+}
+
+/// Starts ending the app for a `quit` whose reply goes out on `delivered`
+/// (`None`: nobody reads it). The endpoint's socket file goes now, so no
+/// new client reaches a process on its way out. A thread waits for the
+/// reply to go out ([`control::await_delivery`]), then wakes the window,
+/// which quits the app on that wake ([`advance_quit`]): not on a frame,
+/// which a window out of sight (or an App Napped app) may not get for a
+/// long while. The same thread then watches the process end
+/// ([`watch_exit`]).
+fn begin_quit(
+	window: &mut dyn ChannelWindow,
+	host: &mut Host,
+	delivered: Option<flume::Sender<String>>,
+) {
+	let sent = Arc::new(AtomicBool::new(false));
+	live(window).quit = Quit::Waiting(Arc::clone(&sent));
+	close_endpoint();
+	let proxy = host.proxy();
+	let spawned = Builder::new("stencil-control-quit", Qos::User).spawn(move || {
+		if let Some(delivered) = delivered {
+			control::await_delivery(&delivered, control::QUIT_REPLY_WAIT);
+		}
+		sent.store(true, Ordering::Release);
+		proxy.wake();
+		watch_exit();
+	});
+	if let Err(error) = spawned {
+		tracing::warn!(%error, "cannot wait for the quit reply; quitting now");
+		live(window).quit = Quit::Quitting;
+		host.quit();
+	}
+}
+
+/// Removes the endpoint's socket file (TCP: nothing), once.
+fn close_endpoint() {
+	let endpoint = HUB.with_borrow_mut(|hub| hub.as_mut()?.endpoint.take());
+	if let Some(endpoint) = endpoint
+		&& let Err(error) = Listener::remove(&endpoint)
+		&& error.kind() != std::io::ErrorKind::NotFound
+	{
+		tracing::warn!(%endpoint, %error, "cannot remove the control endpoint");
+	}
+}
+
+/// Ends the process when the platform's quit has not [`EXIT_GRACE`] after
+/// `quit` (a teardown step stuck, e.g. on a loaded machine): logs it, then
+/// kills the process, as nothing else would end it.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn watch_exit() {
+	std::thread::sleep(EXIT_GRACE);
+	tracing::error!(
+		grace_s = EXIT_GRACE.as_secs(),
+		"the app did not end after `quit` over the control channel; killing it"
+	);
+	// An error wakes the log's writer: give it the time to write the line.
+	std::thread::sleep(LOG_DRAIN);
+	let _ = stencil_sys::process::signal(std::process::id(), stencil_sys::process::Signal::Kill);
+}
+
+/// Phone apps do not quit ([`Control::Quit`] refuses), so nothing to watch.
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+const fn watch_exit() {}
 
 /// Sends a reply now, or parks it until `wait` is over.
 fn reply(
@@ -749,10 +876,12 @@ fn inspect(window: &mut dyn ChannelWindow, host: &mut Host, control: Control) ->
 			now(Ok(None))
 		},
 		Control::Trace(cmd) => now(control::trace_json(&cmd)),
+		Control::Quit if cfg!(any(target_os = "ios", target_os = "android")) => {
+			now(Err("quit: a phone app does not quit".to_owned()))
+		},
 		Control::Quit => {
 			tracing::info!(window = window.name(), "quit requested over the control channel");
-			live(window).quit_at = Some(host.now() + QUIT_S);
-			host.request_frame_after(QUIT_S);
+			live(window).quit = Quit::Asked;
 			now(Ok(None))
 		},
 	}

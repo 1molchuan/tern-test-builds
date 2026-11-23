@@ -63,7 +63,11 @@ pub const CONTROL: CommandSet = CommandSet::new("control", &[
 		 every stencil_* span), stop it (its path, entries and size), bare: the one recording",
 	),
 	Form::text("resize", "W H", "the viewport or window content, without a settle"),
-	Form::text("quit", "", "stop `serve` or close the app"),
+	Form::text(
+		"quit",
+		"",
+		"stop `serve`, or end the app: every window closes, the endpoint goes and the process exits",
+	),
 ]);
 
 /// The runtime's scenario commands, the same in every app

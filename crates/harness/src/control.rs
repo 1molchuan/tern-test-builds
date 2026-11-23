@@ -41,6 +41,7 @@ use std::{
 	net::{TcpListener, TcpStream},
 	path::{Path, PathBuf},
 	str::FromStr,
+	time::{Duration, Instant},
 };
 
 use serde_json::{Map, Value, json};
@@ -267,6 +268,20 @@ fn is_socket(meta: &fs::Metadata) -> bool {
 	meta.file_attributes() & REPARSE_POINT != 0 && !meta.file_type().is_symlink()
 }
 
+/// The longest `quit` waits for its reply to go out before the process
+/// ends ([`await_delivery`]).
+pub(crate) const QUIT_REPLY_WAIT: Duration = Duration::from_secs(1);
+
+/// Waits until the reply sent on `reply` went out, `limit` at most: an
+/// endpoint client drops its end once it wrote the line ([`client`]), so
+/// the process may end without losing it.
+pub(crate) fn await_delivery(reply: &flume::Sender<String>, limit: Duration) {
+	let deadline = Instant::now() + limit;
+	while !reply.is_disconnected() && Instant::now() < deadline {
+		std::thread::sleep(Duration::from_millis(5));
+	}
+}
+
 /// One command line from a client and where its reply goes.
 pub struct Request {
 	/// The command line (trimmed, non-empty).
@@ -331,10 +346,11 @@ fn client(conn: Conn, tx: &flume::Sender<Request>, wake: &Wake) {
 		let Ok(text) = answer.recv() else {
 			break;
 		};
-		if writeln!(write, "{text}")
-			.and_then(|()| write.flush())
-			.is_err()
-		{
+		let written = writeln!(write, "{text}").and_then(|()| write.flush());
+		// The reply is out: a `quit` waiting on it ([`await_delivery`]) may
+		// end the process.
+		drop(answer);
+		if written.is_err() {
 			break;
 		}
 	}
@@ -581,7 +597,8 @@ pub enum Control {
 	Trace(TraceCmd),
 	/// `resize W H`: the viewport or window content, without a settle.
 	Resize(f32, f32),
-	/// `quit`: stop the server or close the app.
+	/// `quit`: stop the server, or end the live app (every window closes,
+	/// the endpoint goes and the process exits) once the reply went out.
 	Quit,
 }
 
@@ -1054,6 +1071,42 @@ mod tests {
 		assert_eq!("4711".parse(), Ok(Endpoint::Tcp(4711)));
 		assert_eq!("/tmp/x.sock".parse(), Ok(Endpoint::Unix(PathBuf::from("/tmp/x.sock"))));
 		assert_eq!("70000".parse(), Ok(Endpoint::Unix(PathBuf::from("70000"))));
+	}
+
+	/// `quit`'s wait for its reply ends as soon as the endpoint's client
+	/// wrote it (not at the limit), so the process may end right after
+	/// without the client missing the reply.
+	#[test]
+	fn a_quit_waits_until_its_reply_went_out() {
+		let listener = Listener::bind(&Endpoint::Tcp(0)).expect("binds");
+		let Endpoint::Tcp(port) = listener.endpoint else {
+			panic!("a TCP endpoint")
+		};
+		let requests = listener.spawn(Wake::Noop);
+		let mut conn = TcpStream::connect(("127.0.0.1", port)).expect("connects");
+		conn.write_all(b"quit\n").expect("sends");
+		let request = requests
+			.recv_timeout(Duration::from_secs(10))
+			.expect("the line arrives");
+		assert_eq!(request.line, "quit");
+		request
+			.reply
+			.send(reply(Ok(None)))
+			.expect("the client waits");
+		let started = Instant::now();
+		await_delivery(&request.reply, Duration::from_secs(30));
+		assert!(
+			started.elapsed() < Duration::from_secs(10),
+			"it waited for the reply, not the limit"
+		);
+		conn
+			.set_read_timeout(Some(Duration::from_secs(5)))
+			.expect("a read timeout");
+		let mut line = String::new();
+		BufReader::new(conn)
+			.read_line(&mut line)
+			.expect("the reply");
+		assert_eq!(line.trim_end(), r#"{"ok":true}"#);
 	}
 
 	#[test]

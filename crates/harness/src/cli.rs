@@ -477,6 +477,7 @@ fn serve<A: Harness>(args: Vec<String>) -> Result<ExitCode, Usage> {
 		errln!("> {}\n< {}", request.line, reply.chars().take(200).collect::<String>());
 		let _ = request.reply.send(reply);
 		if quit {
+			control::await_delivery(&request.reply, control::QUIT_REPLY_WAIT);
 			break;
 		}
 	}

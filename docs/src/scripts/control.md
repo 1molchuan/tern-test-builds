@@ -166,7 +166,15 @@ recording fails. These measurements are separate replies, not Tern state.
 | --- | --- |
 | `resize <width> <height>` | Sets headless viewport or live window content size without a settle. |
 | `thaw` | Resumes a document timeline stopped by `freeze-anims` or `motion-at`. |
-| `quit` | Stops the headless server or closes the live app. |
+| `quit` | Stops the headless server, or ends the live app: every window closes, the endpoint goes and the process exits. |
+
+`quit` replies `{"ok":true}` first, then the process ends, whichever window
+runs it (a `tern ctl quit` in a pane included): a socket endpoint's file is
+removed right away, so a script can wait for the path to disappear or the
+process to exit. It does not close one window and keep the app running, and
+it does not ask about busy programs or unsaved text the way ⌘Q can. If the
+app's teardown stalls, the process is killed 10 seconds later and the log
+says so. A phone app does not quit: `quit` fails there.
 
 `resize` requires exactly two numbers, both at least 1 CSS pixel. Headless
 resizing preserves device scale and draws a frame. At a control endpoint it
