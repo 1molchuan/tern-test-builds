@@ -1859,7 +1859,11 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			self.channel_attach(host);
 		}
 		#[cfg(wasm)]
-		crate::Pane::waker(&mut *self.doc, page_wake(host.proxy()));
+		{
+			let wake = page_wake(host.proxy());
+			self.doc.ui().set_work_wake(wake.clone());
+			self.doc.waker(wake);
+		}
 		self.sync_media();
 		self.extensions.attached(host, Lent::new(&mut *self.doc));
 		self.doc.attached(host);

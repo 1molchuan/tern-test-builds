@@ -40,7 +40,7 @@ use web_sys::{
 };
 
 use super::{input, shared::Shared};
-use crate::{Blob, DVec2, DragData, DragKinds, DragOps, DropOp, Event, Image, Modifiers, Vec2};
+use crate::{Blob, DVec2, DragData, DragKinds, DragOps, DropOp, Event, Image, Modifiers};
 
 /// `DataTransfer` type marking this page's own drags; its value is the
 /// drag's token.
@@ -381,7 +381,7 @@ pub fn drop(shared: &Shared, event: &web_sys::Event) {
 		shared.dispatch(Event::DragLeave);
 		return;
 	};
-	let pos = Vec2::from(input::position(event));
+	let pos = input::position(event).as_vec2();
 	if let Some(data) = own_data(&transfer) {
 		shared.dispatch(Event::Drop { pos, data, op });
 		return;
