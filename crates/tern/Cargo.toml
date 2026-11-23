@@ -5,19 +5,11 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 authors.workspace = true
-default-run = "tern"
 autotests = false
 
 [[bin]]
 name = "tern"
 path = "src/main.rs"
-
-# The menu bar icon as an app of its own: the executable of a macOS bundle's
-# helper app Tern Tray (`tern bundle --helper`), which carries only the
-# tray's code.
-[[bin]]
-name = "tern-tray"
-path = "src/bin/tern-tray.rs"
 
 [dependencies]
 stencil-hash.workspace = true

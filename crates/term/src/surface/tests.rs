@@ -1034,7 +1034,7 @@ fn mirrors_ask_their_host_for_blobs_they_lack_and_store_what_comes() {
 	screen.set_surface_env(SurfaceEnv { enabled: true, ..SurfaceEnv::default() });
 	let asked = Arc::new(Mutex::new(Vec::new()));
 	let inbox = Inbox::new();
-	let mut mirror = Terminal::remote(screen, Box::new(Asked(Arc::clone(&asked))), &inbox);
+	let mut mirror = Terminal::remote(screen, Asked(Arc::clone(&asked)), &inbox);
 	let image = |node: &str| {
 		let wire = json!({"id": node, "k": "image", "p": {"blob": id}});
 		msg("f", &json!({"sf": "s1", "s": 1, "ops": [["add", node, "main", null, wire]]}))
@@ -1170,7 +1170,7 @@ fn mirrors_fed_blobless_output_and_relayed_blobs_match_the_screen() {
 		let mut screen = Screen::with_config(30, 6, config.clone());
 		screen.set_surface_env(env);
 		let inbox = Inbox::new();
-		let mut mirror = Terminal::remote(screen, Box::new(Silent), &inbox);
+		let mut mirror = Terminal::remote(screen, Silent, &inbox);
 		let max = *rng.pick(&[1, 2, 3, 7, 40, 600, 5000]);
 		let (mut blobless, mut relayed) = (Vec::new(), Vec::new());
 		let mut at = 0;

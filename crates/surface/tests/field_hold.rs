@@ -3,89 +3,17 @@
 //! the field's menu; dragged on, it moves the caret and asks for nothing.
 //! Held on the composer around the field, it asks for that menu too.
 
-mod support;
-
-use std::{cell::Cell, rc::Rc};
-
 use serde_json::json;
 use stencil_surface::Output;
-use stencil_ui::{
-	Event, EventKind, InputEvent, Modifiers, NodeId, Pointer, PointerButton, PointerType, Ui,
-};
-use support::{App, Pane};
 
-/// A finger.
-const FINGER: Pointer =
-	Pointer { kind: PointerType::Touch, id: 1, pressure: 0.5, primary: true, ..Pointer::MOUSE };
+use crate::support::Pane;
 
 impl Pane {
-	/// Puts the finger down at `(x, y)` and keeps it there until its long
-	/// press fires.
-	fn hold_at(&mut self, (x, y): (f32, f32)) {
-		Ui::handle_input(&mut self.app, InputEvent::PointerDown {
-			x,
-			y,
-			button: PointerButton::Primary,
-			clicks: 1,
-			pointer: FINGER,
-			mods: Modifiers::default(),
-		});
-		let due = self.app.ui.now + self.app.ui.host_config().tuning.long_press_ms;
-		// Later syncs go on from here.
-		self.now = due;
-		self.app.ui.update(due);
-		stencil_ui::run_callbacks(&mut self.app);
-	}
-
-	/// Moves the finger to `(x, y)`.
-	fn drag_to(&mut self, (x, y): (f32, f32)) {
-		Ui::handle_input(&mut self.app, InputEvent::PointerMove {
-			x,
-			y,
-			pointer: FINGER,
-			mods: Modifiers::default(),
-		});
-	}
-
-	/// Lifts the finger at `(x, y)`.
-	fn lift(&mut self, (x, y): (f32, f32)) {
-		Ui::handle_input(&mut self.app, InputEvent::PointerUp {
-			x,
-			y,
-			button: PointerButton::Primary,
-			pointer: FINGER,
-			mods: Modifiers::default(),
-		});
-	}
-
 	/// Where the caret of the focused field is drawn, as `(left, middle)`.
 	fn caret_at(&mut self) -> (f32, f32) {
 		let caret = self.app.ui.query_all(".sf-caret").expect("selector")[0];
 		let r = self.app.ui.rect(caret);
 		(r.x, r.y + r.h / 2.0)
-	}
-
-	/// The middle of `el`.
-	fn middle(&mut self, el: NodeId) -> (f32, f32) {
-		let r = self.app.ui.rect(el);
-		(r.x + r.w / 2.0, r.y + r.h / 2.0)
-	}
-
-	/// Watches for the pane's context menu: a secondary press reaching the
-	/// body, which opens it in a host.
-	fn pane_menu(&mut self) -> Rc<Cell<bool>> {
-		let asked = Rc::new(Cell::new(false));
-		let seen = Rc::clone(&asked);
-		let body = self.app.ui.body();
-		self
-			.app
-			.ui
-			.on(body, EventKind::PointerDown, move |_: &mut App, ev: &mut Event| {
-				if ev.button == PointerButton::Secondary {
-					seen.set(true);
-				}
-			});
-		asked
 	}
 }
 

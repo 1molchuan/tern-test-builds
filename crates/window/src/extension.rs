@@ -137,8 +137,8 @@ impl<'a> Lent<'a> {
 
 	/// Delivers `payload` to element `node`'s native-view handlers
 	/// ([`Ui::native_event`]): whether a handler ran.
-	pub fn native_event(&mut self, node: NodeId, payload: Rc<dyn Any>) -> bool {
-		self.doc.native_event(node, payload)
+	pub fn native_event(&mut self, node: NodeId, payload: impl Any + 'static) -> bool {
+		self.doc.native_event(node, Rc::new(payload))
 	}
 
 	/// A shorter loan of the same document.

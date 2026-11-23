@@ -2,12 +2,11 @@
 //! (`activate`) at once, without selecting it, and a double tap opens it
 //! once; the mouse, and lists outside a block, keep select and activate.
 
-mod support;
-
 use serde_json::{Value, json};
 use stencil_surface::Output;
 use stencil_ui::{InputEvent, Modifiers, NodeId, Pointer, PointerButton, PointerType, Ui};
-use support::Pane;
+
+use crate::support::Pane;
 
 /// A finger.
 const FINGER: Pointer =

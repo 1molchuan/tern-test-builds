@@ -6,9 +6,7 @@ use serde_json::{Value, json};
 use stencil_surface::{Output, tray};
 use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Ui};
 
-mod support;
-
-use support::Pane;
+use crate::support::Pane;
 
 /// A card `id` (ref `id` too) in `status`.
 fn card(id: &str, status: &str) -> Value {

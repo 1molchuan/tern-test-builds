@@ -1,11 +1,10 @@
 //! Docked overlays: `side` sheets and drawers, `variant: "inset"` and the
 //! fractional `size` (`docs/src/elements/chrome.md`).
 
-mod support;
-
 use serde_json::{Value, json};
 use stencil_ui::{NodeId, gfx};
-use support::Pane;
+
+use crate::support::Pane;
 
 /// A pane whose layer holds overlay `ov` with `props` (an `x` button, a
 /// text and an `acts` row as children), drawn without arrivals.

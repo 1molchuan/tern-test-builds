@@ -196,10 +196,10 @@ impl Feed {
 		};
 		let changed = Arc::clone(&self.changed);
 		let wake = self.wake.clone();
-		let sink: stencil_os::watch::Sink = Box::new(move |_events| {
+		let sink = move |_events| {
 			changed.store(true, Ordering::Relaxed);
 			wake.wake();
-		});
+		};
 		match stencil_os::watch::files(WATCH_LATENCY, sink) {
 			Ok(watch) => {
 				watch.add(path);

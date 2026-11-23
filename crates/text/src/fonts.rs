@@ -873,8 +873,8 @@ impl FontSystem {
 	/// ([`Self::cascade_generation`]), so the characters it missed are told
 	/// too.
 	#[cfg(portable)]
-	pub fn on_missing(&mut self, hook: MissingHook) {
-		self.missing = Some(hook);
+	pub fn on_missing(&mut self, hook: impl FnMut(char) + Send + 'static) {
+		self.missing = Some(Box::new(hook));
 		self.fallbacks.clear();
 		self.cascade += 1;
 	}

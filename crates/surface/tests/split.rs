@@ -1,12 +1,11 @@
 //! The `split` kind: what a drag on a handle sends, the panes' minimums, a
 //! double click's reset and the program's `sizes` winning over local drags.
 
-mod support;
-
 use serde_json::{Value, json};
 use stencil_surface::Output;
 use stencil_ui::NodeId;
-use support::{Pane, apc};
+
+use crate::support::{Pane, apc};
 
 /// Split `id` with `props` over two text panes.
 fn split(id: &str, props: Value) -> Value {

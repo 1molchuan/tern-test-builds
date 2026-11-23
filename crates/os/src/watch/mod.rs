@@ -58,9 +58,6 @@ pub enum Event {
 	Rescan(PathBuf),
 }
 
-/// Receives coalesced batches on a platform thread (never the UI thread).
-pub type Sink = Box<dyn FnMut(Vec<Event>) + Send>;
-
 /// A directory-granularity watch of a tree; dropping it stops watching.
 pub struct TreeWatch {
 	/// The OS watch (stopped first on drop).
@@ -81,7 +78,11 @@ pub struct TreeWatch {
 /// # Errors
 /// When `root` cannot be watched (missing, not a directory, no watch left)
 /// or the delivery thread cannot start.
-pub fn tree(root: &Path, latency: Duration, sink: Sink) -> io::Result<TreeWatch> {
+pub fn tree(
+	root: &Path,
+	latency: Duration,
+	sink: impl FnMut(Vec<Event>) + Send + 'static,
+) -> io::Result<TreeWatch> {
 	// Absolute, without a trailing separator.
 	let root: PathBuf = path::absolute(root)?.components().collect();
 	let (pump, feed) = Pump::start(latency, sink)?;
@@ -143,7 +144,10 @@ pub struct FileWatch {
 ///
 /// # Errors
 /// When the OS watch or its threads cannot start.
-pub fn files(latency: Duration, sink: Sink) -> io::Result<FileWatch> {
+pub fn files(
+	latency: Duration,
+	sink: impl FnMut(Vec<Event>) + Send + 'static,
+) -> io::Result<FileWatch> {
 	let (pump, feed) = Pump::start(latency, sink)?;
 	let inner = match imp::Files::new(feed) {
 		Ok(inner) => inner,
@@ -259,7 +263,10 @@ struct Pump {
 
 impl Pump {
 	/// Starts the delivery thread for `sink`.
-	fn start(latency: Duration, sink: Sink) -> io::Result<(Self, Feed)> {
+	fn start(
+		latency: Duration,
+		sink: impl FnMut(Vec<Event>) + Send + 'static,
+	) -> io::Result<(Self, Feed)> {
 		let queue = Arc::new(Queue::default());
 		let drained = Arc::clone(&queue);
 		tracing::debug!(latency = ?latency, "watch delivery thread starting");
@@ -284,7 +291,7 @@ impl Drop for Pump {
 
 /// The delivery loop: waits for events, lets them gather for `latency`
 /// after the first, then calls the sink with the lock released.
-fn deliver(queue: &Queue, latency: Duration, mut sink: Sink) {
+fn deliver(queue: &Queue, latency: Duration, mut sink: impl FnMut(Vec<Event>)) {
 	let mut state = queue.state.lock();
 	loop {
 		if state.stop {

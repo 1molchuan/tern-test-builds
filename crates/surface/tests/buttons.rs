@@ -1,11 +1,9 @@
 //! `buttons`: each segment of a group sends its own action; disabled and busy
 //! ones send nothing.
 
-mod support;
-
 use serde_json::{Value, json};
-use stencil_surface::Output;
-use support::Pane;
+
+use crate::support::Pane;
 
 fn button(id: &str, props: Value) -> Value {
 	json!({"id": id, "k": "button", "p": props})
@@ -15,24 +13,6 @@ impl Pane {
 	fn group(&mut self, props: Value, kids: &[Value]) {
 		let group = json!({"id": "g", "k": "buttons", "p": props, "c": kids});
 		self.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [group]}]]));
-		self.sync();
-	}
-
-	fn events(&mut self) -> Vec<Value> {
-		self
-			.view
-			.take()
-			.into_iter()
-			.filter_map(|out| match out {
-				Output::Event(ev) => Some(ev),
-				_ => None,
-			})
-			.collect()
-	}
-
-	fn click_id(&mut self, id: &str) {
-		let el = self.el(id).expect("drawn");
-		self.click(el);
 		self.sync();
 	}
 }

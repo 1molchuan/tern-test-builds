@@ -475,8 +475,8 @@ struct Stills(Option<Rc<dyn PageStills>>);
 /// Has the browser views of `ui`'s document keep stills of their pages in
 /// `stills` and draw them ahead of the pages they stand for (see the module
 /// docs); none are kept by default.
-pub fn use_page_stills<A: 'static>(ui: &mut Ui<A>, stills: Rc<dyn PageStills>) {
-	ui.ext::<Stills>().0 = Some(stills);
+pub fn use_page_stills<A: 'static>(ui: &mut Ui<A>, stills: impl PageStills + 'static) {
+	ui.ext::<Stills>().0 = Some(Rc::new(stills));
 }
 
 /// The stills `ui`'s browser views keep, if any.

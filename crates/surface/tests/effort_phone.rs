@@ -2,12 +2,10 @@
 //! effort chip's pull-down both set it with the chip's `thinking.set` action,
 //! the level as its value.
 
-mod support;
-
 use serde_json::{Value, json};
-use stencil_surface::Output;
 use stencil_ui::NodeId;
-use support::Pane;
+
+use crate::support::Pane;
 
 impl Pane {
 	/// A phone pane whose dock holds omp's composer, its effort chip (`fx`)
@@ -32,18 +30,6 @@ impl Pane {
 		pane.sync();
 		pane.sync();
 		pane
-	}
-
-	fn events(&mut self) -> Vec<Value> {
-		self
-			.view
-			.take()
-			.into_iter()
-			.filter_map(|out| match out {
-				Output::Event(ev) => Some(ev),
-				_ => None,
-			})
-			.collect()
 	}
 
 	/// The attached element with class `class` and `data-v` = `v`.

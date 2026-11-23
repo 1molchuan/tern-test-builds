@@ -286,7 +286,7 @@ fn a_prompt_waiting_for_input_shows_once_the_tick_allows() {
 	let (mut screen, _) = lensed(20, 4, 100);
 	screen.set_surface_clock(1000);
 	let inbox = Inbox::new();
-	let mut term = Terminal::remote(screen, Box::new(crate::pty::Silent), &inbox);
+	let mut term = Terminal::remote(screen, crate::pty::Silent, &inbox);
 	inbox.push(format!("{}==> Upgrading\r\n", run("ls")).as_bytes());
 	term.pump();
 	assert_eq!(native(term.screen()), ["==> Upgrading"], "the live tail shows");

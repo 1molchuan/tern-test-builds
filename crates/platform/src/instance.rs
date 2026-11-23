@@ -153,12 +153,12 @@ pub fn claim_instance(id: &str) -> bool {
 /// pending launches. Until then a launch hears that the primary still
 /// starts.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn set_waker(wake: Box<dyn Fn() + Send + Sync>) {
+pub fn set_waker(wake: impl Fn() + Send + Sync + 'static) {
 	let mut inbox = INBOX.lock();
 	if !inbox.pending.is_empty() {
 		wake();
 	}
-	inbox.wake = Some(wake);
+	inbox.wake = Some(Box::new(wake));
 }
 
 /// Drains the forwarded launches waiting for delivery: the host accepts

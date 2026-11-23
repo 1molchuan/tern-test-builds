@@ -22,11 +22,11 @@
 //!
 //! On Apple targets with `TERN_NO_EXPORTS` set (macOS release packaging,
 //! `tools/build/package-tern.sh`; iOS release builds, `tools/ios/build.sh`)
-//! Tern's executables (`tern`, `tern-tray`) link with `-no_exported_symbols`:
-//! no dyld export trie, which stripping the symbol table leaves in place. It
-//! goes to this package's binaries alone; as a global link argument it
-//! reached dependencies' cdylibs too, where ld64.lld refuses it beside
-//! rustc's export list.
+//! `tern` links with `-no_exported_symbols` (stencil-tern-tray's build script
+//! does the same for `tern-tray`): no dyld export trie, which stripping the
+//! symbol table leaves in place. It goes to this package's binary alone; as
+//! a global link argument it reached dependencies' cdylibs too, where
+//! ld64.lld refuses it beside rustc's export list.
 //!
 //! `cfg(cloud)` marks builds that offer Send to cloud: the `cloud` feature on
 //! a desktop target (neither wasm nor iOS).
@@ -108,7 +108,7 @@ fn web_shell() {
 	println!("cargo::rustc-cfg=tern_web_cdn");
 }
 
-/// Links Tern's executables without dyld exports when packaging for Apple
+/// Links `tern` without dyld exports when packaging for Apple
 /// targets asks (`TERN_NO_EXPORTS`); nothing otherwise.
 fn exports() {
 	println!("cargo::rerun-if-env-changed=TERN_NO_EXPORTS");

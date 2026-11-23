@@ -44,13 +44,13 @@ pub fn hold(
 	app: &mut Tern,
 	kind: &'static str,
 	deadline: Option<Instant>,
-	check: Check,
+	check: impl FnMut(&mut Tern, Instant) -> Option<Result<Json, String>> + 'static,
 ) -> mlua::Result<AnyUserData> {
 	let data = Awaitable::hold(lua, kind)?;
 	let id = data.borrow::<Awaitable>()?.id;
 	app.carly
 		.pending
-		.push(Pending { lua: lua.clone(), id, check, deadline, kind });
+		.push(Pending { lua: lua.clone(), id, check: Box::new(check), deadline, kind });
 	poll(app);
 	Ok(data)
 }
@@ -62,21 +62,15 @@ pub fn settle(lua: &Lua, app: &mut Tern, pane: u64, ms: u64) -> mlua::Result<Any
 	// `finish` answers at its own deadline; the slack only catches a gone
 	// window.
 	let deadline = Some(tools::deadline(&wait) + Duration::from_secs(1));
-	hold(
-		lua,
-		app,
-		"settle",
-		deadline,
-		Box::new(move |app, now| {
-			tools::finish(app, &wait, now).map(|answer| {
-				if answer.error {
-					Err(answer.text)
-				} else {
-					Ok(Json::String(answer.text))
-				}
-			})
-		}),
-	)
+	hold(lua, app, "settle", deadline, move |app, now| {
+		tools::finish(app, &wait, now).map(|answer| {
+			if answer.error {
+				Err(answer.text)
+			} else {
+				Ok(Json::String(answer.text))
+			}
+		})
+	})
 }
 
 /// Fails every operation held by `lua` (its conversation is being reset).

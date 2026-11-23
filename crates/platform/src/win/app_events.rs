@@ -19,11 +19,11 @@ use crate::{Event, instance};
 pub fn attach(hwnd: HWND) {
 	// Window handles are process-global; the address travels as an integer.
 	let hwnd = hwnd as isize;
-	instance::set_waker(Box::new(move || {
+	instance::set_waker(move || {
 		// SAFETY: posting to a window handle is thread-safe; after the window
 		// is gone the call fails harmlessly.
 		unsafe { PostMessageW(hwnd as HWND, WM_SECOND_INSTANCE, 0, 0) };
-	}));
+	});
 }
 
 impl Shared {

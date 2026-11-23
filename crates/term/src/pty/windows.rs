@@ -110,11 +110,11 @@ impl Local {
 		let source = pair.master.try_clone_reader().map_err(|e| io(&e))?;
 		// Programs drawing in the legacy console's default colors write its
 		// black background as SGR 40: the default background instead.
-		let source: reader::Source = Box::new(conpty_output::BlackAsDefault::new(source));
+		let source = conpty_output::BlackAsDefault::new(source);
 		let writer = pair.master.take_writer().map_err(|e| io(&e))?;
 		// ConPTY's input parser drops APC strings: TSP replies and events
 		// travel to the program as OSC 877 instead.
-		let input = start_writer(Box::new(conpty_input::TspOverOsc::new(writer)))?;
+		let input = start_writer(conpty_input::TspOverOsc::new(writer))?;
 		watch_exit(child.as_ref(), wake.clone())?;
 		let reader = reader::Reader::start(source, wake)?;
 		Ok(Self { master: pair.master, child, input, reader, output: Vec::new(), status: None })
@@ -186,7 +186,7 @@ impl Drop for Local {
 
 /// Starts the thread writing a program's input to `writer`
 /// ([`write_loop`]); the sender queues it.
-fn start_writer(writer: Box<dyn Write + Send>) -> Result<flume::Sender<Vec<u8>>, TermError> {
+fn start_writer(writer: impl Write + Send + 'static) -> Result<flume::Sender<Vec<u8>>, TermError> {
 	let (input, queued) = flume::unbounded();
 	Builder::new("stencil-pty-writer", Qos::User)
 		.spawn(move || write_loop(writer, &queued))
@@ -200,7 +200,7 @@ fn start_writer(writer: Box<dyn Write + Send>) -> Result<flume::Sender<Vec<u8>>,
 /// Writes each queued input to `writer` in order until the terminal drops
 /// its sender or a write fails (the program is gone; the bytes are
 /// dropped).
-fn write_loop(mut writer: Box<dyn Write + Send>, queued: &flume::Receiver<Vec<u8>>) {
+fn write_loop(mut writer: impl Write + Send + 'static, queued: &flume::Receiver<Vec<u8>>) {
 	tracing::debug!("pty writer started");
 	while let Ok(bytes) = queued.recv() {
 		let _span = tracing::trace_span!("pty_write", bytes = bytes.len()).entered();

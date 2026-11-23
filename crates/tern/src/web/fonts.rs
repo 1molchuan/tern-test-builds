@@ -110,7 +110,7 @@ pub fn attach(app: &mut Tern, wire: &str) {
 	app.web_fonts.0.lock().server = Some(server);
 	follow_settings(app);
 	let fonts = app.web_fonts.clone();
-	app.ui.fonts.on_missing(Box::new(move |ch| fonts.want(ch)));
+	app.ui.fonts.on_missing(move |ch| fonts.want(ch));
 }
 
 /// Takes the font settings' families for the lookups to come (on attach,

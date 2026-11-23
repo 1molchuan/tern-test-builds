@@ -1,11 +1,9 @@
 //! `otp`: cell clicks, the caret's precedence and clamping.
 
-mod support;
-
 use serde_json::{Value, json};
-use stencil_surface::Output;
 use stencil_ui::NodeId;
-use support::{Pane, apc};
+
+use crate::support::{Pane, apc};
 
 impl Pane {
 	/// Puts otp node `otp` with `props` in `main`.
@@ -14,19 +12,6 @@ impl Pane {
 			{"id": "otp", "k": "otp", "p": props},
 		]}]]));
 		self.sync();
-	}
-
-	/// The events queued since the last take.
-	fn events(&mut self) -> Vec<Value> {
-		self
-			.view
-			.take()
-			.into_iter()
-			.filter_map(|out| match out {
-				Output::Event(ev) => Some(ev),
-				_ => None,
-			})
-			.collect()
 	}
 
 	/// The otp's cells, in order.
@@ -51,7 +36,7 @@ impl Pane {
 	}
 
 	/// The characters the cells show.
-	fn shown(&self) -> String {
+	fn cells_text(&self) -> String {
 		self
 			.cells()
 			.iter()
@@ -147,7 +132,7 @@ fn length_text_and_cursor_are_clamped() {
 	pane.frame(json!([["set", "otp", {"length": 40, "text": "1234567890123456"}]]));
 	pane.sync();
 	assert_eq!(pane.cells().len(), 12, "at most twelve");
-	assert_eq!(pane.shown(), "123456789012", "text past the length is cut");
+	assert_eq!(pane.cells_text(), "123456789012", "text past the length is cut");
 	assert_eq!(pane.active(), None, "a full code has no active cell");
 
 	pane.frame(json!([["set", "otp", {"length": 0, "text": "", "cursor": 3}]]));
@@ -170,7 +155,7 @@ fn length_text_and_cursor_are_clamped() {
 fn a_masked_code_never_shows_its_characters() {
 	let mut pane = Pane::new();
 	pane.otp(json!({"text": "4812", "mask": true}));
-	assert_eq!(pane.shown(), "", "dots, not digits");
+	assert_eq!(pane.cells_text(), "", "dots, not digits");
 	let labels: Vec<String> = pane
 		.cells()
 		.iter()

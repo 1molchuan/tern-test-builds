@@ -257,7 +257,7 @@ tern-install-defer: _tern-bundle-install
 _tern-bundle-install:
     #!/usr/bin/env bash
     set -euo pipefail
-    cargo build -p stencil-tern {{ tern_release }}
+    cargo build -p stencil-tern -p stencil-tern-tray {{ tern_release }}
     release=${CARGO_TARGET_DIR:-target}/release
     stage=$(mktemp -d)
     trap 'rm -rf "$stage"' EXIT

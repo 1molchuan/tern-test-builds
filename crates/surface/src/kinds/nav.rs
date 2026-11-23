@@ -26,8 +26,6 @@
 //! with the sync's context). The fit places the underline (`--ink-x`,
 //! `--ink-w` on the bar) and the open panel (`--pop-x`) from the drawn items.
 
-use std::rc::Rc;
-
 use serde_json::{Value, json};
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
@@ -226,10 +224,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		let for_item = item.id.clone();
 		let active = nav.active().map(str::to_owned);
 		let id = node.id().to_owned();
-		let on_pick: menu::Pick<A> =
-			Rc::new(move |st: &mut State, ui: &mut Ui<A>, sub: &str, _: Option<bool>| {
-				pick(st, ui, &id, sub);
-			});
+		let on_pick = move |st: &mut State, ui: &mut Ui<A>, sub: &str, _: Option<bool>| {
+			pick(st, ui, &id, sub);
+		};
 		let opts =
 			menu::Opts { variant: menu::Variant::Default, active: active.as_deref(), end: false };
 		let pop = menu::open(cx, anchor, &entries, opts, on_pick);

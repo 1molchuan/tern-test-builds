@@ -4184,12 +4184,15 @@ mod tests {
 			};
 			Session::new(settings, dir.path().to_path_buf(), true)
 		};
-		type Dial = Box<dyn FnMut() -> Result<(Client, Welcome), ConnectError> + Send>;
-		let waiting = |s: &mut Session, dial: Dial, until: Option<Instant>| {
+		fn waiting(
+			s: &mut Session,
+			dial: impl FnMut() -> Result<(Client, Welcome), ConnectError> + Send + 'static,
+			until: Option<Instant>,
+		) {
 			s.attached.redial =
 				Some(Redial { awaited: true, ..redial_with(Wake::Noop, dial, || {}, until) });
 			s.set_wake(Wake::Noop);
-		};
+		}
 		let settle = |s: &mut Session| {
 			let deadline = Instant::now() + Duration::from_secs(10);
 			while !s.poll_redial() {
@@ -4209,12 +4212,12 @@ mod tests {
 		let (quiet, dial) = (Arc::clone(&silent), socket.clone());
 		waiting(
 			&mut s,
-			Box::new(move || {
+			move || {
 				if quiet.load(Ordering::Relaxed) {
 					return Err(ConnectError::Silent);
 				}
 				Client::connect_window(&dial, "", Attach::Fresh).map_err(ConnectError::from)
-			}),
+			},
 			None,
 		);
 		assert!(!s.panes.iter().any(|p| p.term.is_some()), "nothing runs in the window");
@@ -4226,7 +4229,7 @@ mod tests {
 		assert!(started(&s), "its panes run at the daemon");
 
 		let mut s = new();
-		waiting(&mut s, Box::new(|| Err(ConnectError::Silent)), Some(Instant::now()));
+		waiting(&mut s, || Err(ConnectError::Silent), Some(Instant::now()));
 		settle(&mut s);
 		assert!(s.host(LOCAL).is_none_or(|h| h.client.is_none()));
 		assert!(started(&s), "the window runs them itself");

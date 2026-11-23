@@ -1,10 +1,9 @@
 //! `suggestions`: a click sends `activate` with the item id.
 
-mod support;
-
 use serde_json::{Value, json};
 use stencil_surface::Output;
-use support::{Pane, apc};
+
+use crate::support::{Pane, apc};
 
 fn events(pane: &mut Pane) -> Vec<Value> {
 	pane

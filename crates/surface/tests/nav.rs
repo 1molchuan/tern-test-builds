@@ -1,12 +1,11 @@
 //! `nav`: picking items and sub-items, the program's props winning over the
 //! user's local choice, and inert surfaces.
 
-mod support;
-
 use serde_json::{Value, json};
 use stencil_surface::Output;
 use stencil_ui::NodeId;
-use support::{Pane, apc};
+
+use crate::support::{Pane, apc};
 
 /// A nav `nav` with props `p` under a column.
 fn nav(p: Value) -> Value {

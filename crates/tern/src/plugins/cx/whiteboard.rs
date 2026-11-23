@@ -55,9 +55,7 @@ impl UserData for WhiteboardCx<'_> {
 				&mut app,
 				"whiteboard open",
 				Some(Instant::now() + OPENING),
-				Box::new(move |app, _| {
-					script::opened(app, id).map(|opened| opened.map(|()| json!(lua_id(id))))
-				}),
+				move |app, _| script::opened(app, id).map(|opened| opened.map(|()| json!(lua_id(id)))),
 			)
 		});
 		methods.add_method("read", |lua, cx, (pane, opts): (Value, Option<Table>)| {

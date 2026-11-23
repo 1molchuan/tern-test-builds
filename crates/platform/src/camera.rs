@@ -111,7 +111,10 @@ impl fmt::Debug for Camera {
 /// # Errors
 /// [`CameraError::Denied`] without the permission, else when the target has
 /// no support, the device no camera, or the system fails to start it.
-pub fn open(config: CameraConfig, sink: Sink) -> Result<Camera, CameraError> {
+pub fn open(
+	config: CameraConfig,
+	sink: impl FnMut(Frame) + Send + 'static,
+) -> Result<Camera, CameraError> {
 	imp::open(config, sink).map(|inner| Camera { inner })
 }
 
@@ -132,7 +135,7 @@ pub fn access() -> bool {
 /// Asks the user to let the app use the camera; `done` hears the answer on
 /// some thread. Answers at once when the app already may, or the system
 /// will not ask again.
-pub fn request_access(done: Box<dyn FnOnce(bool) + Send>) {
+pub fn request_access(done: impl FnOnce(bool) + Send + 'static) {
 	imp::request_access(done);
 }
 
@@ -238,12 +241,15 @@ use crate::ios::camera as imp;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod imp {
-	use super::{CameraConfig, CameraError, Sink};
+	use super::{CameraConfig, CameraError, Frame};
 
 	/// No camera here.
 	pub struct Camera;
 
-	pub fn open(_config: CameraConfig, _sink: Sink) -> Result<Camera, CameraError> {
+	pub fn open(
+		_config: CameraConfig,
+		_sink: impl FnMut(Frame) + Send + 'static,
+	) -> Result<Camera, CameraError> {
 		Err(CameraError::Unsupported)
 	}
 
@@ -251,7 +257,7 @@ mod imp {
 		false
 	}
 
-	pub fn request_access(done: Box<dyn FnOnce(bool) + Send>) {
+	pub fn request_access(done: impl FnOnce(bool) + Send) {
 		done(false);
 	}
 }

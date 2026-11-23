@@ -268,18 +268,14 @@ impl UserData for HostsCx<'_> {
 /// stays pending.
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn wait_connected(lua: &mlua::Lua, app: &mut Tern, id: HostId) -> mlua::Result<mlua::AnyUserData> {
-	crate::plugins::pending::hold(
-		lua,
-		app,
-		"host",
-		None,
-		Box::new(move |app, _| match app.session.host(id).map(|h| &h.state) {
+	crate::plugins::pending::hold(lua, app, "host", None, move |app, _| {
+		match app.session.host(id).map(|h| &h.state) {
 			Some(HostState::Connected) => Some(host_row(app, id)),
 			Some(HostState::Failed(error)) => Some(Err(error.clone())),
 			None => Some(Err(String::from("host disconnected"))),
 			_ => None,
-		}),
-	)
+		}
+	})
 }
 
 #[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]

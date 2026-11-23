@@ -554,11 +554,11 @@ pub(super) fn open_dialog(app: &mut Tern) {
 				},
 			],
 		},
-		Box::new(|app, file| {
+		|app, file| {
 			if let Some(file) = file {
 				super::open_path(app, &file, Where::Default);
 			}
-		}),
+		},
 	);
 }
 

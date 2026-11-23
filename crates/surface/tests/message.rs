@@ -4,9 +4,7 @@ use serde_json::{Value, json};
 use stencil_surface::Output;
 use stencil_ui::NodeId;
 
-mod support;
-
-use support::{Pane, apc};
+use crate::support::{Pane, apc};
 
 /// A message `id` with `props` over an `md` body.
 fn message(id: &str, props: Value) -> Value {
@@ -16,25 +14,6 @@ fn message(id: &str, props: Value) -> Value {
 }
 
 impl Pane {
-	/// Puts `nodes` in `main`.
-	fn main(&mut self, nodes: &[Value]) {
-		self.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": nodes}]]));
-		self.sync();
-	}
-
-	/// The events queued since the last take.
-	fn events(&mut self) -> Vec<Value> {
-		self
-			.view
-			.take()
-			.into_iter()
-			.filter_map(|out| match out {
-				Output::Event(ev) => Some(ev),
-				_ => None,
-			})
-			.collect()
-	}
-
 	/// The first element under node `id`'s with class `class` whose
 	/// attribute `attr` reads `value`.
 	fn part(&self, id: &str, class: &str, attr: &str, value: &str) -> NodeId {

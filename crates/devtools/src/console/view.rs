@@ -906,12 +906,12 @@ fn complete(dt: &mut Front) {
 				&rows,
 				caret,
 				SUGGESTIONS,
-				Rc::new(accept),
-				Rc::new(|dt: &mut Front, index| {
+				accept,
+				|dt: &mut Front, index| {
 					if let Some(open) = &mut dt.panels.console.open {
 						open.popup.select(&mut dt.ui, index, ListboxReveal::Nearest);
 					}
-				}),
+				},
 			);
 			popup.attach_anchor(&mut dt.ui, prompt.input);
 			popup.select(&mut dt.ui, at, ListboxReveal::Nearest);

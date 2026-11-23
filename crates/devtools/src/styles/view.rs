@@ -20,7 +20,7 @@
 //! a filter, Show all, and every longhand with a ▸ trace of the
 //! declarations that set it and a live marker on animated ones.
 
-use std::{ops::Range, rc::Rc};
+use std::ops::Range;
 
 use stencil_hash::HashSet;
 use stencil_icons::Icon;
@@ -1388,7 +1388,7 @@ fn editor_input(dt: &mut Front, input: NodeId) {
 		&rows,
 		caret,
 		SUGGESTIONS,
-		Rc::new(|dt: &mut Front, i| {
+		|dt: &mut Front, i| {
 			if let Some(s) = dt
 				.panels
 				.styles
@@ -1400,8 +1400,8 @@ fn editor_input(dt: &mut Front, input: NodeId) {
 			}
 			accept_suggestion(dt);
 			finish(dt, Move::Next);
-		}),
-		Rc::new(|_dt: &mut Front, _| {}),
+		},
+		|_dt: &mut Front, _| {},
 	);
 	popup.attach_anchor(ui, e.input);
 	e.suggest = Some(Suggest { popup, items });

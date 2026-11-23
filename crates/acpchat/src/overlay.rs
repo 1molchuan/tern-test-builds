@@ -183,6 +183,14 @@ pub trait Overlay {
 	fn feed(&mut self, _feed: Feed) {}
 }
 
+/// Lets [`Stack::open`] take a concrete overlay or one already boxed
+/// ([`Effect::Open`]) without boxing it twice.
+impl<T: Overlay + 'static> From<T> for Box<dyn Overlay> {
+	fn from(overlay: T) -> Self {
+		Box::new(overlay)
+	}
+}
+
 /// What the stack did with a key.
 pub enum Outcome {
 	/// Nobody took it: completion and the composer get it.
@@ -200,7 +208,8 @@ pub struct Stack {
 
 impl Stack {
 	/// Pushes `overlay` on top, replacing an open one with the same key.
-	pub fn open(&mut self, overlay: Box<dyn Overlay>) {
+	pub fn open(&mut self, overlay: impl Into<Box<dyn Overlay>>) {
+		let overlay = overlay.into();
 		self.list.retain(|o| o.key() != overlay.key());
 		self.list.push(overlay);
 	}

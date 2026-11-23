@@ -1582,7 +1582,7 @@ mod tests {
 			),
 		);
 		app.session.pane_mut(target).unwrap().term =
-			Some(stencil_term::Terminal::remote(screen, Box::new(Input(input.clone())), &inbox));
+			Some(stencil_term::Terminal::remote(screen, Input(input.clone()), &inbox));
 		let Outcome::Now(answer) = send_input(
 			&mut app,
 			&json!({"block": target.to_string(), "text": "echo elsewhere", "submit": true}),

@@ -108,12 +108,12 @@ impl FilterCache {
 		property: Property,
 		index: usize,
 		function: FilterFnId,
-		key: Rc<dyn Any>,
+		key: impl Any + 'static,
 		lease: gfx::ImageLease,
 	) {
 		self
 			.textures
-			.push(Kept { property, index, function, key, lease });
+			.push(Kept { property, index, function, key: Rc::new(key), lease });
 	}
 }
 

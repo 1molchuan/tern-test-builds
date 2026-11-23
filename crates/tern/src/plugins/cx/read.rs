@@ -167,7 +167,7 @@ mod tests {
 		screen.select((0, 6), (1, 5));
 		let inbox = stencil_term::Inbox::new();
 		app.session.pane_mut(id).expect("agent").term =
-			Some(stencil_term::Terminal::remote(screen, Box::new(Quiet), &inbox));
+			Some(stencil_term::Terminal::remote(screen, Quiet, &inbox));
 		let lua = mlua::Lua::new();
 		super::super::scoped(&lua, &mut app, &Caller::Plugin("test".into()), |cx| {
 			lua.globals().set("cx", cx)?;

@@ -560,7 +560,7 @@ mod tests {
 		let mut whole = Screen::new(40, 10);
 		whole.feed(flood.as_bytes());
 		let inbox = Inbox::new();
-		let mut term = Terminal::remote(Screen::new(40, 10), Box::new(Silent), &inbox);
+		let mut term = Terminal::remote(Screen::new(40, 10), Silent, &inbox);
 		let (tx, woken) = flume::bounded(1);
 		term.parse_in_background(Wake::Channel(tx));
 		let pusher = Builder::new("test-pusher", Qos::User)
@@ -595,7 +595,7 @@ mod tests {
 		let mut whole = Screen::new(40, 10);
 		whole.feed(flood.as_bytes());
 		let inbox = Inbox::new();
-		let mut term = Terminal::remote(Screen::new(40, 10), Box::new(Silent), &inbox);
+		let mut term = Terminal::remote(Screen::new(40, 10), Silent, &inbox);
 		term.parse_in_background(Wake::Noop);
 		// Queued at once: the job parses chunk after chunk, so the owner's
 		// turns land in the middle of one.
@@ -609,6 +609,20 @@ mod tests {
 		}
 		term.pump();
 		assert_eq!(term.screen().scrollback_text(), whole.scrollback_text());
+	}
+
+	#[test]
+	fn mirror_only_returns_credit_after_parsing_its_preceding_bytes() {
+		let inbox = Inbox::new();
+		inbox.push_bytes(Bytes::from_static(b"ab"));
+		inbox.push_credit(512);
+		let mut lease = Lease::new(Screen::new(10, 2));
+		let state = lease.get_mut();
+		state.take(&inbox);
+		assert_eq!(state.parse(1, || true, None), (true, 0));
+		assert_eq!(state.parse(1, || true, None), (true, 0));
+		assert_eq!(state.parse(1, || true, None), (false, 512));
+		assert!(state.screen.runs(0)[0].text.starts_with("ab"));
 	}
 
 	#[test]
@@ -647,7 +661,7 @@ mod tests {
 	#[test]
 	fn a_mirror_keeps_its_final_output_before_reporting_exit() {
 		let inbox = Inbox::new();
-		let mut term = Terminal::remote(Screen::new(8, 1), Box::new(Silent), &inbox);
+		let mut term = Terminal::remote(Screen::new(8, 1), Silent, &inbox);
 		term.status = Some(7);
 		for byte in b"abcdef" {
 			inbox.push(&[*byte]);
@@ -669,7 +683,7 @@ mod tests {
 	fn background_surface_ages_do_not_inherit_idle_time() {
 		let screen = Screen::with_config(40, 10, Config { surfaces: true, ..Config::default() });
 		let inbox = Inbox::new();
-		let mut term = Terminal::remote(screen, Box::new(Silent), &inbox);
+		let mut term = Terminal::remote(screen, Silent, &inbox);
 		let started = Instant::now();
 		term.set_surface_clock(SurfaceClock::Realtime { ms: 1000, at: started });
 		term.parse_in_background(Wake::Noop);
@@ -725,7 +739,7 @@ mod tests {
 	#[test]
 	fn delayed_surface_clock_sample_keeps_its_measurement_instant() {
 		let inbox = Inbox::new();
-		let mut term = Terminal::remote(Screen::new(40, 10), Box::new(Silent), &inbox);
+		let mut term = Terminal::remote(Screen::new(40, 10), Silent, &inbox);
 		let at = Instant::now() - Duration::from_millis(500);
 		let sample = SurfaceClock::Realtime { ms: 1000, at };
 		term.set_surface_clock(sample);
@@ -759,7 +773,7 @@ mod tests {
 				}
 			};
 			let inbox = Inbox::new();
-			let mut term = Terminal::remote(Screen::new(40, 10), Box::new(Silent), &inbox);
+			let mut term = Terminal::remote(Screen::new(40, 10), Silent, &inbox);
 			term.set_surface_clock(clock(1000));
 			let first = term.screen().surfaces().clock();
 			if background {
@@ -802,7 +816,7 @@ mod tests {
 	#[test]
 	fn parsed_output_stays_backlogged_until_pumped() {
 		let inbox = Inbox::new();
-		let mut term = Terminal::remote(Screen::new(40, 10), Box::new(Silent), &inbox);
+		let mut term = Terminal::remote(Screen::new(40, 10), Silent, &inbox);
 		term.parse_in_background(Wake::Noop);
 		let job = term
 			.state

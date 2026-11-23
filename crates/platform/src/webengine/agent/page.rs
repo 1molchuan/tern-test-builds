@@ -87,13 +87,13 @@ impl View {
 	pub(super) fn new(
 		report: Report,
 		#[cfg(target_os = "macos")] sink: Sink,
-		cursor: Box<dyn Fn(Cursor)>,
+		cursor: impl Fn(Cursor) + 'static,
 	) -> Self {
 		Self {
 			report,
 			#[cfg(target_os = "macos")]
 			sink,
-			cursor,
+			cursor: Box::new(cursor),
 		}
 	}
 }
@@ -259,10 +259,10 @@ impl Page {
 		scale: f64,
 		report: Report,
 		sink: Sink,
-		cursor: Box<dyn Fn(Cursor)>,
-		menus: Menus,
+		cursor: impl Fn(Cursor) + 'static,
+		menus: impl Fn(Vec<wire::MenuEntry>) + 'static,
 	) -> Self {
-		let inner = Inner::new(host, None, scale, Some(menus));
+		let inner = Inner::new(host, None, scale, Some(Box::new(menus)));
 		inner.bind(View::new(report, sink, cursor));
 		inner.opened(Ok(block));
 		inner.tell("focus", json!({ "value": false }));
@@ -414,7 +414,7 @@ impl Page {
 
 	/// Carries out `edit` on the page's selection, `clipboard` (the
 	/// system's) standing in for the host's own.
-	pub fn edit(&self, edit: Edit, clipboard: Rc<dyn Clipboard>) {
+	pub fn edit(&self, edit: Edit, clipboard: impl Clipboard + 'static) {
 		let done: Answered = Box::new(move |answer: Answer| {
 			if let Err(fault) = answer {
 				tracing::debug!(?edit, error = %fault.message, "a web page's edit did nothing");
@@ -432,7 +432,7 @@ impl Page {
 		&self,
 		call: u64,
 		op: WebCall,
-		clipboard: Rc<dyn Clipboard>,
+		clipboard: impl Clipboard + 'static,
 	) -> Option<Result<WebAnswer, String>> {
 		self.inner.call(call, op, clipboard)
 	}
@@ -457,8 +457,8 @@ impl Inspected {
 		self,
 		report: Report,
 		sink: Sink,
-		cursor: Box<dyn Fn(Cursor)>,
-		menus: Menus,
+		cursor: impl Fn(Cursor) + 'static,
+		menus: impl Fn(Vec<wire::MenuEntry>) + 'static,
 	) -> Page {
 		let scale = self.host.clock.map_or(1.0, |clock| clock.scale);
 		Page::adopt(&self.host, self.block, scale, report, sink, cursor, menus)
@@ -1070,11 +1070,11 @@ impl Inner {
 	}
 
 	/// Reads the host's own clipboard (`None`) or puts `text` on it.
-	fn clipboard(&self, text: Option<&str>, then: Answered) {
+	fn clipboard(&self, text: Option<&str>, then: impl FnOnce(Answer) + 'static) {
 		let fields = text.map_or_else(|| json!({}), |text| json!({ "text": text }));
 		self
 			.host
-			.request(wire::op("clipboard", None, fields), Some(then));
+			.request(wire::op("clipboard", None, fields), Some(Box::new(then)));
 	}
 
 	/// Carries out `edit`. A host whose clipboard is not the system's has
@@ -1082,7 +1082,7 @@ impl Inner {
 	/// text there first; a copy or a cut empties the host's, then carries
 	/// what the page put there to the system's (nothing, with nothing
 	/// selected). `then` hears how the last step went.
-	fn edit(self: &Rc<Self>, edit: Edit, clipboard: Rc<dyn Clipboard>, then: Answered) {
+	fn edit(self: &Rc<Self>, edit: Edit, clipboard: impl Clipboard + 'static, then: Answered) {
 		let action = json!({ "action": edit.action() });
 		if self.host.system_clipboard() {
 			self.send("edit", action, Some(then));
@@ -1092,15 +1092,14 @@ impl Inner {
 		match edit {
 			Edit::Paste => {
 				let text = clipboard.read().text.unwrap_or_default();
-				let staged: Answered = Box::new(move |staged: Answer| match (staged, this.upgrade()) {
+				self.clipboard(Some(&text), move |staged: Answer| match (staged, this.upgrade()) {
 					(Ok(_), Some(inner)) => inner.send("edit", action, Some(then)),
 					(Ok(_), None) => then(Err(gone())),
 					(Err(fault), _) => then(Err(fault)),
 				});
-				self.clipboard(Some(&text), staged);
 			},
 			Edit::Copy | Edit::Cut => {
-				let carried: Answered = Box::new(move |read: Answer| {
+				let carried = move |read: Answer| {
 					if let Ok(read) = &read
 						&& let Some(text) = read.get("text").and_then(Json::as_str)
 						&& !text.is_empty()
@@ -1109,20 +1108,18 @@ impl Inner {
 						clipboard.write(&ClipboardData { text, ..ClipboardData::default() });
 					}
 					then(read);
-				});
+				};
 				let back = this.clone();
 				let edited: Answered = Box::new(move |edited: Answer| match (edited, back.upgrade()) {
 					(Ok(_), Some(inner)) => inner.clipboard(None, carried),
 					(Ok(_), None) => carried(Err(gone())),
 					(Err(fault), _) => carried(Err(fault)),
 				});
-				let emptied: Answered =
-					Box::new(move |emptied: Answer| match (emptied, this.upgrade()) {
-						(Ok(_), Some(inner)) => inner.send("edit", action, Some(edited)),
-						(Ok(_), None) => edited(Err(gone())),
-						(Err(fault), _) => edited(Err(fault)),
-					});
-				self.clipboard(Some(""), emptied);
+				self.clipboard(Some(""), move |emptied: Answer| match (emptied, this.upgrade()) {
+					(Ok(_), Some(inner)) => inner.send("edit", action, Some(edited)),
+					(Ok(_), None) => edited(Err(gone())),
+					(Err(fault), _) => edited(Err(fault)),
+				});
 			},
 			_ => self.send("edit", action, Some(then)),
 		}
@@ -1163,7 +1160,7 @@ impl Inner {
 		self: &Rc<Self>,
 		call: u64,
 		op: WebCall,
-		clipboard: Rc<dyn Clipboard>,
+		clipboard: impl Clipboard + 'static,
 	) -> Option<Result<WebAnswer, String>> {
 		let _span = tracing::debug_span!("web_call", call).entered();
 		// Said here, not reported: the caller may still hold the page.

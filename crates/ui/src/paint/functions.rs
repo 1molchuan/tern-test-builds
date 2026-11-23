@@ -258,7 +258,7 @@ impl FilterCx<'_> {
 			.native
 			.get_or_init(Box::default)
 			.borrow_mut()
-			.keep(property, index, function, std::rc::Rc::new(key), lease);
+			.keep(property, index, function, key, lease);
 		Some(id)
 	}
 }

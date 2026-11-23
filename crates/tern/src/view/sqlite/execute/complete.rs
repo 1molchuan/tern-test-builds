@@ -16,8 +16,6 @@
 //! [`word_at`] and [`candidates`] are the pure part (tested below); the
 //! rest mounts and drives the popover.
 
-use std::rc::Rc;
-
 use stencil_db::sqlite::{
 	keywords::{FUNCTIONS, KEYWORDS},
 	lexer::{self, Kind as TokenKind},
@@ -462,8 +460,8 @@ pub fn show(
 		"SQL completions",
 		&rows,
 		caret,
-		Rc::new(move |app: &mut Tern, i| accept(app, id, Some(i))),
-		Rc::new(move |app: &mut Tern, i| select(app, id, i, false)),
+		move |app: &mut Tern, i| accept(app, id, Some(i)),
+		move |app: &mut Tern, i| select(app, id, i, false),
 	);
 	let completion = Completion { tab, word, hits, asked, list: Some(list) };
 	sync_doc(ui, &completion);

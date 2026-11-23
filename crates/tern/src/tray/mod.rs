@@ -12,7 +12,7 @@
 //!
 //! The daemon does, never a window or a person: it runs its own executable
 //! as `tern tray`, or in a macOS bundle the helper app Tern Tray's,
-//! `tern-tray` (`src/bin/tern-tray.rs`, this module alone), with
+//! `tern-tray` (`crates/tern-tray`, this module alone), with
 //! [`daemon::SOCKET_ENV`] naming its own socket, while
 //! [`settings::Settings::tray_icon`] is on and it has a desktop to show an
 //! icon on, and again when the helper dies. The helper connects to that
@@ -201,12 +201,9 @@ pub fn main() -> ExitCode {
 fn watch_settings(jobs: &flume::Sender<Job>) -> Option<FileWatch> {
 	let path = settings::file()?;
 	let jobs = jobs.clone();
-	let watch = stencil_os::watch::files(
-		SETTLE,
-		Box::new(move |_| {
-			let _ = jobs.send(Job::Refresh);
-		}),
-	)
+	let watch = stencil_os::watch::files(SETTLE, move |_| {
+		let _ = jobs.send(Job::Refresh);
+	})
 	.inspect_err(|error| tracing::warn!(error = %error, "cannot watch the settings"))
 	.ok()?;
 	watch.add(&path);

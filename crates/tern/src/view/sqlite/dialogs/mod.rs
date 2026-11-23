@@ -733,10 +733,10 @@ fn engine_source(app: &Tern, id: u64, file: &ImportFile) -> Result<Source, Strin
 		},
 		(ImportFile::Window(path), Some(session)) => {
 			let opened = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-			Ok(Source::Staged(session.upload(Box::new(opened))))
+			Ok(Source::Staged(session.upload(opened)))
 		},
 		(ImportFile::Contents { bytes, .. }, Some(session)) => {
-			Ok(Source::Staged(session.upload(Box::new(std::io::Cursor::new(Arc::clone(bytes))))))
+			Ok(Source::Staged(session.upload(std::io::Cursor::new(Arc::clone(bytes)))))
 		},
 		// No window file has contents only for an engine here.
 		(ImportFile::Contents { bytes, .. }, None) => {

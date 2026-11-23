@@ -217,7 +217,8 @@ pub struct JoinServer {
 impl JoinServer {
 	/// Serving with `policy` in `domain`, asking tailscaled who peers are,
 	/// with the interfaces listed now.
-	pub fn new(domain: ProofDomain, policy: Arc<dyn JoinPolicy>) -> Self {
+	pub fn new(domain: ProofDomain, policy: impl JoinPolicy + 'static) -> Self {
+		let policy = Arc::new(policy);
 		Self { domain, policy, whois: Arc::new(tailscale::whois), interfaces: Interfaces::current() }
 	}
 }
@@ -563,7 +564,7 @@ mod tests {
 
 	/// A target authorizing `keys`.
 	fn target(keys: Vec<PublicKey>) -> JoinServer {
-		let mut server = JoinServer::new(DOMAIN, Arc::new(Allow { keys, tailscale: true }));
+		let mut server = JoinServer::new(DOMAIN, Allow { keys, tailscale: true });
 		server.interfaces = Interfaces::default();
 		server
 	}

@@ -3529,11 +3529,7 @@ impl Client {
 		let pane = spawn.pane;
 		self.shared.pull.lock().spawned(pane);
 		self.shared.send(&Request::Spawn(spawn));
-		Terminal::remote(
-			screen,
-			Box::new(PaneLink { pane, shared: Arc::clone(&self.shared) }),
-			&inbox,
-		)
+		Terminal::remote(screen, PaneLink { pane, shared: Arc::clone(&self.shared) }, &inbox)
 	}
 
 	/// Pane `pane`'s terminal, from the screen the daemon sent (at the
@@ -3549,11 +3545,7 @@ impl Client {
 		if let Some(news) = self.take_prompt(pane) {
 			news.apply(&mut screen);
 		}
-		Some(Terminal::remote(
-			screen,
-			Box::new(PaneLink { pane, shared: Arc::clone(&self.shared) }),
-			&inbox,
-		))
+		Some(Terminal::remote(screen, PaneLink { pane, shared: Arc::clone(&self.shared) }, &inbox))
 	}
 
 	/// The panes in the order the window wants their screens, the first
@@ -5771,10 +5763,10 @@ impl SqliteSession {
 	/// [`stencil_db::sqlite::import::Source::Staged`] with the id returned reads
 	/// it there (ops naming it go once it's staged). It stays staged until
 	/// the session ends.
-	pub fn upload(&self, reader: Box<dyn std::io::Read + Send>) -> u64 {
+	pub fn upload(&self, reader: impl std::io::Read + Send + 'static) -> u64 {
 		let upload = self.track.transfers.fetch_add(1, Ordering::Relaxed) + 1;
 		self.track.uploads.lock().insert(upload, SqliteUpload {
-			reader: Some(reader),
+			reader: Some(Box::new(reader)),
 			sent:   0,
 			acked:  0,
 		});

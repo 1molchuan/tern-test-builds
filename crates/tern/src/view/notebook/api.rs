@@ -146,44 +146,38 @@ pub fn run(lua: &Lua, app: &mut Tern, id: u64, key: Option<u32>) -> mlua::Result
 	kernel::run(app, id, &keys);
 	app.render();
 	let epoch = view(app, id).map_err(mlua::Error::runtime)?.kernel.epoch;
-	pending::hold(
-		lua,
-		app,
-		"notebook run",
-		None,
-		Box::new(move |app, _| {
-			let view = match view(app, id) {
-				Ok(view) => view,
-				Err(message) => return Some(Err(message)),
+	pending::hold(lua, app, "notebook run", None, move |app, _| {
+		let view = match view(app, id) {
+			Ok(view) => view,
+			Err(message) => return Some(Err(message)),
+		};
+		if let Some(message) = &view.kernel.dead {
+			return Some(Err(message.clone()));
+		}
+		if view.kernel.epoch != epoch {
+			return Some(Err(String::from("kernel stopped or restarted during execution")));
+		}
+		let Some(model) = &view.model else {
+			return None;
+		};
+		for (&key, &generation) in keys.iter().zip(&generations) {
+			let Some(cell) = model.get(key) else {
+				return Some(Err(String::from("cell removed during execution")));
 			};
-			if let Some(message) = &view.kernel.dead {
-				return Some(Err(message.clone()));
+			if cell.generation != generation {
+				return Some(Err(String::from("cell replaced during execution")));
 			}
-			if view.kernel.epoch != epoch {
-				return Some(Err(String::from("kernel stopped or restarted during execution")));
-			}
-			let Some(model) = &view.model else {
+			if cell.run != Run::Idle {
 				return None;
-			};
-			for (&key, &generation) in keys.iter().zip(&generations) {
-				let Some(cell) = model.get(key) else {
-					return Some(Err(String::from("cell removed during execution")));
-				};
-				if cell.generation != generation {
-					return Some(Err(String::from("cell replaced during execution")));
-				}
-				if cell.run != Run::Idle {
-					return None;
-				}
 			}
-			let cells = keys
-				.iter()
-				.filter_map(|key| model.get(*key))
-				.map(cell)
-				.collect();
-			Some(Ok(Value::Array(cells)))
-		}),
-	)
+		}
+		let cells = keys
+			.iter()
+			.filter_map(|key| model.get(*key))
+			.map(cell)
+			.collect();
+		Some(Ok(Value::Array(cells)))
+	})
 }
 
 /// Restarts without a confirmation sheet, completing once the new kernel is
@@ -192,29 +186,23 @@ pub fn restart(lua: &Lua, app: &mut Tern, id: u64) -> mlua::Result<AnyUserData> 
 	view(app, id).map_err(mlua::Error::runtime)?;
 	kernel::restart(app, id, kernel::After::Nothing);
 	let epoch = view(app, id).map_err(mlua::Error::runtime)?.kernel.epoch;
-	pending::hold(
-		lua,
-		app,
-		"notebook restart",
-		None,
-		Box::new(move |app, _| {
-			let view = match view(app, id) {
-				Ok(view) => view,
-				Err(message) => return Some(Err(message)),
-			};
-			if let Some(message) = &view.kernel.dead {
-				return Some(Err(message.clone()));
-			}
-			if view.kernel.epoch != epoch {
-				return Some(Err(String::from("kernel stopped or restarted again")));
-			}
-			match view.kernel.chip().0 {
-				kernel::Chip::Idle => Some(Ok(view.kernel.state())),
-				kernel::Chip::Dead => Some(Err(String::from("kernel died during restart"))),
-				_ => None,
-			}
-		}),
-	)
+	pending::hold(lua, app, "notebook restart", None, move |app, _| {
+		let view = match view(app, id) {
+			Ok(view) => view,
+			Err(message) => return Some(Err(message)),
+		};
+		if let Some(message) = &view.kernel.dead {
+			return Some(Err(message.clone()));
+		}
+		if view.kernel.epoch != epoch {
+			return Some(Err(String::from("kernel stopped or restarted again")));
+		}
+		match view.kernel.chip().0 {
+			kernel::Chip::Idle => Some(Ok(view.kernel.state())),
+			kernel::Chip::Dead => Some(Err(String::from("kernel died during restart"))),
+			_ => None,
+		}
+	})
 }
 
 #[cfg(test)]

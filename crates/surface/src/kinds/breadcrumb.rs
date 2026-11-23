@@ -284,11 +284,11 @@ fn fold_menu<A: HasUi>(
 		..menu::Opts::default()
 	};
 	let (bc, picked) = (id.to_owned(), Rc::clone(local));
-	let pick: menu::Pick<A> = Rc::new(move |st: &mut State, ui: &mut Ui<A>, item: &str, _| {
+	let pick = move |st: &mut State, ui: &mut Ui<A>, item: &str, _| {
 		picked.set(Some(false));
 		show(ui, li, more, false);
 		select(st, &bc, item);
-	});
+	};
 	menu::open(cx, li, &items, opts, pick);
 	let open = local.get().unwrap_or_else(|| look.open.unwrap_or(false));
 	show(cx.ui, li, more, open);

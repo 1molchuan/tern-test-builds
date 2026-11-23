@@ -1,34 +1,15 @@
 //! `switch`: a click flips at once and reports `change`, a segment click picks
 //! its side, a changed `on` wins, and disabled or inert switches stay put.
 
-mod support;
-
 use serde_json::{Value, json};
-use stencil_surface::Output;
-use support::{Pane, apc};
+
+use crate::support::{Pane, apc};
 
 fn switch(id: &str, props: Value) -> Value {
 	json!({"id": id, "k": "switch", "p": props})
 }
 
 impl Pane {
-	fn main(&mut self, nodes: &[Value]) {
-		self.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": nodes}]]));
-		self.sync();
-	}
-
-	fn events(&mut self) -> Vec<Value> {
-		self
-			.view
-			.take()
-			.into_iter()
-			.filter_map(|out| match out {
-				Output::Event(ev) => Some(ev),
-				_ => None,
-			})
-			.collect()
-	}
-
 	fn on(&self, id: &str) -> bool {
 		let el = self.el(id).expect("drawn");
 		let on = self.app.ui.has_class(el, "on");
@@ -40,12 +21,6 @@ impl Pane {
 			.map(|v| v.into_owned());
 		assert_eq!(aria.as_deref(), Some(if on { "true" } else { "false" }));
 		on
-	}
-
-	fn click_id(&mut self, id: &str) {
-		let el = self.el(id).expect("drawn");
-		self.click(el);
-		self.sync();
 	}
 }
 

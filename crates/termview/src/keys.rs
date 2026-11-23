@@ -728,7 +728,7 @@ mod tests {
 		}
 		let sent = |press: &KeyPress| {
 			let bytes = std::sync::Arc::default();
-			let link = Box::new(Sink(std::sync::Arc::clone(&bytes)));
+			let link = Sink(std::sync::Arc::clone(&bytes));
 			let screen = stencil_term::Screen::new(80, 24);
 			let mut term = Terminal::remote(screen, link, &stencil_term::Inbox::new());
 			let Press::Send(key, mods) =

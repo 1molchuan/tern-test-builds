@@ -1,11 +1,10 @@
 //! `rule` markers: the `end` child (a Restore button) draws inside the rule,
 //! survives prop changes and sends its own events.
 
-mod support;
-
 use serde_json::{Value, json};
 use stencil_surface::Output;
-use support::Pane;
+
+use crate::support::Pane;
 
 #[test]
 fn a_checkpoint_rules_end_child_draws_inside_it_and_clicks() {

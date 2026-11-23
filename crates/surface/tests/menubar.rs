@@ -1,12 +1,10 @@
 //! `menubar`: titles open their menus, hovering switches while one is open,
 //! picks and outside presses close it, and a changed `open` wins.
 
-mod support;
-
 use serde_json::{Value, json};
-use stencil_surface::Output;
 use stencil_ui::NodeId;
-use support::{Pane, apc};
+
+use crate::support::{Pane, apc};
 
 /// A File / Edit / View bar.
 fn bar(props: Value) -> Value {
@@ -33,23 +31,6 @@ fn above() -> Value {
 }
 
 impl Pane {
-	fn main(&mut self, nodes: &[Value]) {
-		self.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": nodes}]]));
-		self.sync();
-	}
-
-	fn events(&mut self) -> Vec<Value> {
-		self
-			.view
-			.take()
-			.into_iter()
-			.filter_map(|out| match out {
-				Output::Event(ev) => Some(ev),
-				_ => None,
-			})
-			.collect()
-	}
-
 	/// Menu `menu`'s box (`span.sf-mb-menu`).
 	fn wrap(&self, menu: &str) -> NodeId {
 		let ui = &self.app.ui;
@@ -79,17 +60,6 @@ impl Pane {
 					.map(|v| v.to_string())
 			})
 			.collect()
-	}
-
-	fn row(&self, act: &str) -> NodeId {
-		self
-			.app
-			.ui
-			.query_all(&format!(".sf-menu-item[data-act=\"{act}\"]"))
-			.expect("selector")
-			.first()
-			.copied()
-			.expect("row drawn")
 	}
 
 	fn hover(&mut self, el: NodeId) {

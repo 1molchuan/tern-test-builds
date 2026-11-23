@@ -255,7 +255,7 @@ mod tests {
 	#[test]
 	fn the_terminal_draws_each_frame_back_to_back_updates_complete() {
 		let inbox = Inbox::new();
-		let mut term = Terminal::remote(Screen::new(10, 2), Box::new(Silent), &inbox);
+		let mut term = Terminal::remote(Screen::new(10, 2), Silent, &inbox);
 		let frame = |n: u32| format!("\x1b[H\x1b[2Jframe {n}\x1b[?2026l\x1b[?2026hjunk");
 		inbox.push(format!("\x1b[?2026h{}", frame(1)).as_bytes());
 		assert!(term.pump(), "the update began on a finished frame");

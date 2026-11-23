@@ -1256,13 +1256,9 @@ fn choose(app: &mut Tern, id: u64) {
 		button: Some(String::from("Use")),
 		filters,
 	};
-	pathask::ask(
-		app,
-		ask,
-		Box::new(move |app, file| {
-			if let Some(file) = file {
-				set_python(app, id, Some(file.path));
-			}
-		}),
-	);
+	pathask::ask(app, ask, move |app, file| {
+		if let Some(file) = file {
+			set_python(app, id, Some(file.path));
+		}
+	});
 }

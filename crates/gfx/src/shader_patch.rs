@@ -21,8 +21,8 @@ static PATCH: OnceLock<ShaderPatch> = OnceLock::new();
 /// Installs the process's shader patch, before any module is created;
 /// returns `false` (keeping the first) when one is already installed.
 #[cfg(feature = "shader-patch")]
-pub fn set_shader_patch(patch: ShaderPatch) -> bool {
-	PATCH.set(patch).is_ok()
+pub fn set_shader_patch(patch: impl Fn(&str) -> Option<String> + Send + Sync + 'static) -> bool {
+	PATCH.set(Box::new(patch)).is_ok()
 }
 
 /// The source to create a WGSL module from: `src`, rewritten by the

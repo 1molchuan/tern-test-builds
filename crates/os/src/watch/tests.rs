@@ -41,9 +41,9 @@ impl Drop for Scratch {
 }
 
 /// A sink feeding a channel, with its receiving end.
-fn channel() -> (super::Sink, Receiver<(Instant, Vec<Event>)>) {
+fn channel() -> (impl FnMut(Vec<Event>) + Send, Receiver<(Instant, Vec<Event>)>) {
 	let (send, receive) = flume::unbounded();
-	(Box::new(move |events| drop(send.send((Instant::now(), events)))), receive)
+	(move |events: Vec<Event>| drop(send.send((Instant::now(), events))), receive)
 }
 
 /// Waits until `wanted` arrives (in any batch), failing after the latency

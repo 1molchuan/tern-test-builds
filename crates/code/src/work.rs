@@ -166,7 +166,7 @@ pub fn spawn<T: Task>(task: T, wake: Wake) -> Handle<T::Out> {
 		done: Arc::clone(&done),
 		wake,
 	};
-	queue(Box::new(job));
+	queue(job);
 	Handle { rx, cancel, done }
 }
 
@@ -235,10 +235,10 @@ fn maybe_spawn(id: Option<usize>) {
 
 /// Queues a job at the back and wakes or lazily starts a worker.
 #[cfg(not(target_arch = "wasm32"))]
-fn queue(job: Box<dyn Job>) {
+fn queue(job: impl Job + 'static) {
 	let spawn_id = {
 		let mut q = QUEUE.lock();
-		q.jobs.push_back(job);
+		q.jobs.push_back(Box::new(job));
 		wake_or_spawn(&mut q)
 	};
 	maybe_spawn(spawn_id);
@@ -297,8 +297,8 @@ thread_local! {
 
 /// Queues a job.
 #[cfg(target_arch = "wasm32")]
-fn queue(job: Box<dyn Job>) {
-	JOBS.with(|jobs| jobs.borrow_mut().push_back(job));
+fn queue(job: impl Job + 'static) {
+	JOBS.with(|jobs| jobs.borrow_mut().push_back(Box::new(job)));
 }
 
 /// Runs the front job for one slice; true while jobs remain.

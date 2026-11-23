@@ -973,8 +973,7 @@ mod tests {
 		let mut screen = Screen::with_config(80, 24, config);
 		screen.set_surface_env(SurfaceEnv { enabled: true, lenses: true, ..SurfaceEnv::default() });
 		let inbox = Inbox::new();
-		s.pane_mut(id).expect("the pane").term =
-			Some(Terminal::remote(screen, Box::new(Quiet), &inbox));
+		s.pane_mut(id).expect("the pane").term = Some(Terminal::remote(screen, Quiet, &inbox));
 		(s, id, inbox)
 	}
 

@@ -1510,7 +1510,7 @@ impl App {
 					.scoped(overlay::Scope::Here)
 					.in_folder(&self.launch.cwd);
 				let picker = self.deletable(picker);
-				self.overlays.open(Box::new(picker));
+				self.overlays.open(picker);
 				self.scope = overlay::Scope::Here;
 				self.fetch_sessions(None);
 			},
@@ -2578,7 +2578,7 @@ impl App {
 	/// Opens the sign-in sheet.
 	fn open_auth(&mut self) {
 		let sheet = Auth::new(&self.launch.agent.name, self.auth.clone());
-		self.overlays.open(Box::new(sheet));
+		self.overlays.open(sheet);
 	}
 
 	/// Opens the sign-in sheet for refusal `err`: the agent's message under
@@ -2597,7 +2597,7 @@ impl App {
 		if need == AuthNeed::Configure {
 			sheet = sheet.configure("Run goose configure", self.goose_configure());
 		}
-		self.overlays.open(Box::new(sheet));
+		self.overlays.open(sheet);
 	}
 
 	/// `goose configure`, with the Goose binary the chat runs when it is one.
@@ -3036,21 +3036,20 @@ impl App {
 					.or_else(|| request.tool_call.fields.title.clone())
 					.unwrap_or_else(|| "Permission".to_owned());
 				let sheet = Permission::new(id.clone(), *request, known.as_deref());
-				self.overlays.open(Box::new(sheet));
+				self.overlays.open(sheet);
 				(id, permission::KEY.to_owned(), (osc::Kind::Permission, title))
 			},
 			Waiting::Ask(id, message, form) => {
 				let blocker = question(message.clone());
 				self
-					.overlays
-					.open(Box::new(Ask::new(id.clone(), message, &form)));
+					.overlays.open(Ask::new(id.clone(), message, &form));
 				(id, ask::KEY.to_owned(), blocker)
 			},
 			Waiting::Link(id, message, url) => {
 				let key = Link::key_for(&url.elicitation_id.0);
 				let blocker = question(message.clone());
 				let sheet = Link::new(self.name(), id.clone(), message, *url);
-				self.overlays.open(Box::new(sheet));
+				self.overlays.open(sheet);
 				(id, key, blocker)
 			},
 			Waiting::CursorAsk(id, asked) => {
@@ -3060,14 +3059,13 @@ impl App {
 					.or_else(|| asked.questions.first().map(|q| q.prompt.clone()))
 					.unwrap_or_else(|| "Question".to_owned());
 				self
-					.overlays
-					.open(Box::new(Ask::cursor(id.clone(), *asked)));
+					.overlays.open(Ask::cursor(id.clone(), *asked));
 				(id, ask::KEY.to_owned(), question(msg))
 			},
 			Waiting::CursorPlan(id, plan) => {
 				let msg = plan.name.clone().unwrap_or_else(|| "Plan".to_owned());
 				let sheet = PlanSheet::new(self.name(), id.clone(), *plan);
-				self.overlays.open(Box::new(sheet));
+				self.overlays.open(sheet);
 				(id, PlanSheet::KEY.to_owned(), question(msg))
 			},
 		};
@@ -3309,7 +3307,7 @@ impl App {
 	/// agent as prompt text).
 	fn local(&mut self, ui: &mut Ui, name: &str, arg: &str) -> bool {
 		match name {
-			"agent" => self.overlays.open(Box::new(Picker::agents(&self.launch))),
+			"agent" => self.overlays.open(Picker::agents(&self.launch)),
 			"model" if arg.is_empty() => self.open_model(),
 			"model" => self.apply_model(arg),
 			"mode" if arg.is_empty() => self.open_mode(),
@@ -3321,8 +3319,7 @@ impl App {
 						.notice(Tone::Info, format!("{} has no settings to change", self.name()));
 				} else {
 					self
-						.overlays
-						.open(Box::new(Picker::config(&self.transcript.session.config)));
+						.overlays.open(Picker::config(&self.transcript.session.config));
 				}
 			},
 			"sessions" if self.can_list() || self.index.is_some() => {
@@ -3331,7 +3328,7 @@ impl App {
 					.scoped(overlay::Scope::Here)
 					.in_folder(&self.launch.cwd);
 				let picker = self.deletable(picker);
-				self.overlays.open(Box::new(picker));
+				self.overlays.open(picker);
 				self.scope = overlay::Scope::Here;
 				self.fetch_sessions(None);
 			},
@@ -3358,7 +3355,7 @@ impl App {
 				};
 				self.log_view = log_view;
 				let sheet = Traffic::new(self.name(), messages);
-				self.overlays.open(Box::new(sheet));
+				self.overlays.open(sheet);
 			},
 			"copy" => match self.transcript.last_assistant_text() {
 				Some(text) => {
@@ -3377,7 +3374,7 @@ impl App {
 				let note = (self.launch.agent.id == CLAUDE)
 					.then(|| "This also signs you out of the claude command line.".to_owned());
 				let sheet = SignOut::new(self.name(), note);
-				self.overlays.open(Box::new(sheet));
+				self.overlays.open(sheet);
 			},
 			"logout" => {
 				self
@@ -3387,8 +3384,7 @@ impl App {
 			"help" => {
 				let theirs = self.agent_commands();
 				self
-					.overlays
-					.open(Box::new(Help::new(self.local_commands(), self.name(), theirs)));
+					.overlays.open(Help::new(self.local_commands(), self.name(), theirs));
 			},
 			"quit" | "exit" => self.exit = Some(Exit::Quit(0)),
 			_ => return false,
@@ -3486,7 +3482,7 @@ impl App {
 	/// The subagent roster.
 	fn open_roster(&mut self) {
 		let roster = Roster::new(self.transcript.subagents());
-		self.overlays.open(Box::new(roster));
+		self.overlays.open(roster);
 	}
 
 	/// Unfolds subagent `id`'s card, its contents and every card it sits in,
@@ -3515,7 +3511,7 @@ impl App {
 			None => self.legacy.as_ref().map(Picker::legacy_models),
 		};
 		match picker {
-			Some(picker) => self.overlays.open(Box::new(picker)),
+			Some(picker) => self.overlays.open(picker),
 			None => {
 				self
 					.transcript
@@ -3531,12 +3527,12 @@ impl App {
 			if let Some(current) = &self.transcript.session.mode {
 				modes.current_mode_id = acp::SessionModeId::new(current.as_str());
 			}
-			return self.overlays.open(Box::new(Picker::modes(&modes)));
+			return self.overlays.open(Picker::modes(&modes));
 		}
 		match select_of(&self.transcript.session.config, &acp::SessionConfigOptionCategory::Mode)
 			.and_then(|(option, _)| Picker::values(option))
 		{
-			Some(picker) => self.overlays.open(Box::new(picker)),
+			Some(picker) => self.overlays.open(picker),
 			None => {
 				self
 					.transcript

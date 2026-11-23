@@ -1,12 +1,11 @@
 //! omp's `@` file strip on a phone: the crumb steps back out of a folder
 //! through the composer's text, and a file reference deletes as one token.
 
-mod support;
-
 use serde_json::{Value, json};
-use stencil_surface::{EditOp, Output};
+use stencil_surface::EditOp;
 use stencil_ui::{EditCommand, NodeId};
-use support::Pane;
+
+use crate::support::Pane;
 
 impl Pane {
 	/// A phone pane whose composer editor `in` holds `text`, the caret at
@@ -43,18 +42,6 @@ impl Pane {
 		]}]}]}]]));
 		self.sync();
 		self.sync();
-	}
-
-	fn events(&mut self) -> Vec<Value> {
-		self
-			.view
-			.take()
-			.into_iter()
-			.filter_map(|out| match out {
-				Output::Event(ev) => Some(ev),
-				_ => None,
-			})
-			.collect()
 	}
 
 	/// The attached element with class `class`.

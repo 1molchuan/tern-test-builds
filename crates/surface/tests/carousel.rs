@@ -6,9 +6,7 @@ use serde_json::{Value, json};
 use stencil_surface::Output;
 use stencil_ui::NodeId;
 
-mod support;
-
-use support::{Pane, apc};
+use crate::support::{Pane, apc};
 
 /// Three text slides.
 fn slides() -> Value {

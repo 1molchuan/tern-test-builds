@@ -2,12 +2,10 @@
 //! the program's `open` and `value` win when they change, and disabled or
 //! quiet surfaces stay put.
 
-mod support;
-
 use serde_json::{Value, json};
-use stencil_surface::Output;
 use stencil_ui::NodeId;
-use support::{Pane, apc};
+
+use crate::support::{Pane, apc};
 
 /// Three options, the middle one disabled.
 fn options() -> Value {
@@ -28,25 +26,6 @@ fn select(props: Value) -> Value {
 }
 
 impl Pane {
-	/// Puts `nodes` in `main`.
-	fn main(&mut self, nodes: &[Value]) {
-		self.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": nodes}]]));
-		self.sync();
-	}
-
-	/// The events queued since the last take.
-	fn events(&mut self) -> Vec<Value> {
-		self
-			.view
-			.take()
-			.into_iter()
-			.filter_map(|out| match out {
-				Output::Event(ev) => Some(ev),
-				_ => None,
-			})
-			.collect()
-	}
-
 	/// The drawn descendants of node `id` with `class`, in document order.
 	fn parts(&self, id: &str, class: &str) -> Vec<NodeId> {
 		let ui = &self.app.ui;
@@ -76,7 +55,7 @@ impl Pane {
 	}
 
 	/// The text select `s`'s trigger shows as its value.
-	fn shown(&self) -> String {
+	fn trigger_text(&self) -> String {
 		self.app.ui.text_content(self.parts("s", "sf-select-v")[0])
 	}
 
@@ -105,7 +84,7 @@ fn a_click_opens_the_menu_and_a_pick_reports_the_change_and_closes_it() {
 	let mut pane = Pane::new();
 	pane.main(&[select(json!({"value": "sonnet"}))]);
 	assert!(!pane.open());
-	assert_eq!(pane.shown(), "Sonnet 4.5");
+	assert_eq!(pane.trigger_text(), "Sonnet 4.5");
 
 	pane.click_trigger();
 	assert!(pane.open(), "opened at once");
@@ -113,7 +92,7 @@ fn a_click_opens_the_menu_and_a_pick_reports_the_change_and_closes_it() {
 
 	pane.click_option(2);
 	assert!(!pane.open(), "a pick closes the menu");
-	assert_eq!(pane.shown(), "Haiku 4.5", "the pick shows at once");
+	assert_eq!(pane.trigger_text(), "Haiku 4.5", "the pick shows at once");
 	assert_eq!(pane.events(), [
 		json!({"ev": "change", "id": "s", "value": "haiku", "sf": "s1"}),
 		toggle(false),
@@ -147,11 +126,11 @@ fn a_changed_program_prop_wins_over_the_local_state() {
 	// A frame that leaves `value` as drawn keeps the user's pick.
 	pane.frame(json!([["set", "s", {"label": "Model"}]]));
 	pane.sync();
-	assert_eq!(pane.shown(), "Haiku 4.5");
+	assert_eq!(pane.trigger_text(), "Haiku 4.5");
 	// The program's new value wins (any option shows, disabled ones too).
 	pane.frame(json!([["set", "s", {"value": "opus"}]]));
 	pane.sync();
-	assert_eq!(pane.shown(), "Opus 4.1");
+	assert_eq!(pane.trigger_text(), "Opus 4.1");
 
 	// The program opens it; the user closes it; the program's next change of
 	// `open` wins again.

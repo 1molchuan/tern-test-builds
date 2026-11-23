@@ -1090,7 +1090,7 @@ mod tests {
 		let inbox = p.inbox.clone().expect("its inbox");
 		let config = stencil_term::Config { surfaces: true, ..stencil_term::Config::default() };
 		let screen = stencil_term::Screen::with_config(80, 24, config);
-		p.term = stencil_term::Terminal::remote(screen, Box::new(Typed(tx)), &inbox);
+		p.term = stencil_term::Terminal::remote(screen, Typed(tx), &inbox);
 		rx
 	}
 

@@ -67,11 +67,11 @@ impl UserData for ScreenCx<'_> {
 					&mut app,
 					"screen displays",
 					Some(std::time::Instant::now() + std::time::Duration::from_secs(30)),
-					Box::new(move |_, _| match rx.try_recv() {
+					move |_, _| match rx.try_recv() {
 						Ok(result) => Some(result),
 						Err(flume::TryRecvError::Empty) => None,
 						Err(error) => Some(Err(error.to_string())),
-					}),
+					},
 				)
 			}
 			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]

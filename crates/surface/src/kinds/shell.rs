@@ -1210,10 +1210,10 @@ fn draw_menu<A: HasUi>(
 	entries.push(split_row);
 	entries.push(json!({"id": "inspect", "label": "Inspect"}));
 	let key = id.to_owned();
-	let pick: menu::Pick<A> = Rc::new(move |st: &mut State, ui: &mut Ui<A>, act: &str, _| {
+	let pick = move |st: &mut State, ui: &mut Ui<A>, act: &str, _| {
 		show_menu(ui, anchor, trigger, false);
 		action(st, &key, act);
-	});
+	};
 	let opts = menu::Opts { variant: menu::Variant::Dense, end: true, ..menu::Opts::default() };
 	shell.menu_pop = Some(menu::open(cx, anchor, &menu::items(&entries), opts, pick));
 }

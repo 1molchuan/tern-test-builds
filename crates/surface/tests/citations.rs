@@ -5,9 +5,7 @@ use serde_json::{Value, json};
 use stencil_surface::Output;
 use stencil_ui::{Modifiers, NodeId};
 
-mod support;
-
-use support::Pane;
+use crate::support::Pane;
 
 fn spans() -> Value {
 	json!([

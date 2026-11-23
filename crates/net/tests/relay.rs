@@ -36,9 +36,10 @@ use tokio::time::{Instant, timeout};
 use crate::support::{BENCH, LOOPBACK, WAIT, measure, ms};
 
 /// A node on loopback linked to `relay` (no proxy), dialing by `book`.
-fn node(relay: &LoopbackRelay, book: Arc<dyn PeerBook>) -> Net {
+fn node(relay: &LoopbackRelay, book: impl PeerBook) -> Net {
 	let key = NodeKey::generate_ephemeral().expect("a node key");
-	let mut config = support::config(key, vec![BENCH], book, Arc::new(AllowAll), LOOPBACK);
+	let mut config =
+		support::config(key, vec![BENCH], Arc::new(book), Arc::new(AllowAll), LOOPBACK);
 	config.infra = Infra { relay: Some(RelayTarget::new(relay.url())), proxy: ProxyMode::Off };
 	Net::bind(config).expect("the node binds")
 }
@@ -103,7 +104,7 @@ async fn slow_dial(v1_only: bool) -> (Duration, Stages) {
 	let relay = LoopbackRelay::with(Behaviour { v1_only, slow, ..Behaviour::default() })
 		.await
 		.expect("the relay starts");
-	let b = node(&relay, Arc::new(StaticBook::default()));
+	let b = node(&relay, StaticBook::default());
 	support::serve(b.listen(BENCH, ProtocolOpts::default()).expect("listen"));
 	let bound = raw_dialer(&relay, &key);
 	let link = bound.link.clone().expect("a relay link");
@@ -208,14 +209,14 @@ struct Pair {
 /// [`Pair`], both linked.
 async fn pair() -> Pair {
 	let relay = LoopbackRelay::start().await.expect("the relay starts");
-	let b = node(&relay, Arc::new(StaticBook::default()));
+	let b = node(&relay, StaticBook::default());
 	support::serve(b.listen(BENCH, ProtocolOpts::default()).expect("listen"));
 	let shim = Shim::start(b.local_addr().expect("b's address"))
 		.await
 		.expect("the shim");
 	shim.set(Fault::Blackhole);
 	let book = StaticBook::new([(b.id(), vec![Way::from(shim.addr())])]);
-	let a = node(&relay, Arc::new(book));
+	let a = node(&relay, book);
 	linked(&relay, 2).await;
 	Pair { relay, a, b, _shim: shim }
 }
@@ -261,7 +262,7 @@ async fn a_node_no_direct_way_reaches_is_reached_through_the_relay() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_node_the_relay_does_not_know_is_answered_at_once() {
 	let relay = LoopbackRelay::start().await.expect("the relay starts");
-	let a = node(&relay, Arc::new(StaticBook::default()));
+	let a = node(&relay, StaticBook::default());
 	linked(&relay, 1).await;
 	let absent = NodeKey::generate_ephemeral().expect("key").id();
 	let start = Instant::now();
@@ -322,10 +323,10 @@ async fn a_relayed_connection_outlives_link_redials_and_a_relay_restart() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_direct_way_that_answers_beats_the_relay() {
 	let relay = LoopbackRelay::start().await.expect("the relay starts");
-	let b = node(&relay, Arc::new(StaticBook::default()));
+	let b = node(&relay, StaticBook::default());
 	support::serve(b.listen(BENCH, ProtocolOpts::default()).expect("listen"));
 	let book = StaticBook::new([(b.id(), vec![Way::from(b.local_addr().expect("address"))])]);
-	let a = node(&relay, Arc::new(book));
+	let a = node(&relay, book);
 	linked(&relay, 2).await;
 	let conn = timeout(WAIT, a.connect(b.id(), BENCH))
 		.await

@@ -268,7 +268,7 @@ impl Engine {
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			files: {
 				let weak = weak.clone();
-				let sink = Box::new(move |events| Shared::on_files(&weak, events));
+				let sink = move |events| Shared::on_files(&weak, events);
 				stencil_os::watch::files(WATCH_LATENCY, sink)
 					.inspect_err(
 						|error| tracing::warn!(error = %error, "prompt segments: no file watch"),

@@ -1166,14 +1166,14 @@ impl Indexer {
 	pub fn start(
 		root: PathBuf,
 		walk: WalkOpts,
-		ignore: Arc<dyn Fn() -> Ignore + Send + Sync>,
-		emit: Box<dyn Fn(Found) + Send>,
+		ignore: impl Fn() -> Ignore + Send + Sync + 'static,
+		emit: impl Fn(Found) + Send + 'static,
 	) -> Self {
 		let (tx, rx) = flume::unbounded();
 		let stats = Arc::new(Stats::default());
 		let shared = Arc::clone(&stats);
 		let spawned = Builder::new("files-index", Qos::User)
-			.spawn(move || Service::new(emit, rx, shared).serve(&root, walk, &*ignore));
+			.spawn(move || Service::new(emit, rx, shared).serve(&root, walk, &ignore));
 		if let Err(error) = &spawned {
 			tracing::error!(error = %error, "cannot spawn the index thread");
 		}
@@ -1283,12 +1283,12 @@ struct Service {
 impl Service {
 	/// A service reading `rx`.
 	fn new(
-		emit: Box<dyn Fn(Found) + Send>,
+		emit: impl Fn(Found) + Send + 'static,
 		rx: flume::Receiver<Command>,
 		stats: Arc<Stats>,
 	) -> Self {
 		Self {
-			emit,
+			emit: Box::new(emit),
 			rx,
 			stats,
 			filter: Filter::new(TOP),
@@ -1673,10 +1673,10 @@ mod tests {
 		let indexer = Indexer::start(
 			dir.path().to_path_buf(),
 			WalkOpts::default(),
-			Arc::new(ignore),
-			Box::new(move |found| {
+			ignore,
+			move |found| {
 				let _ = tx.send(found);
-			}),
+			},
 		);
 		let wait_done = |generation: u32| loop {
 			let found = rx.recv_timeout(Duration::from_secs(10)).expect("results");

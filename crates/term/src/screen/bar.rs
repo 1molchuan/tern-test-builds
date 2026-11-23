@@ -1530,7 +1530,7 @@ mod tests {
 	fn a_terminals_enter_predicts_and_its_clock_gives_up_on_a_prompt_that_doesnt_come() {
 		let inbox = crate::Inbox::new();
 		let mut term =
-			crate::Terminal::remote(Screen::new(20, 6), Box::new(crate::pty::Silent), &inbox);
+			crate::Terminal::remote(Screen::new(20, 6), crate::pty::Silent, &inbox);
 		inbox.push(prompt(&next("~/a")).as_bytes());
 		term.pump();
 		term.write(b"\r");

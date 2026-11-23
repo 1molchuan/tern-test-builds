@@ -399,8 +399,8 @@ impl WebViews {
 		};
 		if web.driver.borrow().is_none() {
 			let events = Rc::clone(&self.events);
-			let report = Box::new(move |event| events.borrow_mut().push((id, event)));
-			let clipboard = Rc::new(SystemClipboard(Rc::downgrade(&win.shared)));
+			let report = move |event| events.borrow_mut().push((id, event));
+			let clipboard = SystemClipboard(Rc::downgrade(&win.shared));
 			let Some(driver) = drive::Driver::new(engine, &web, clipboard, report) else {
 				tracing::warn!(id = id.0, "cannot start driving a web view");
 				return Some(Err(String::from("the page did not load")));

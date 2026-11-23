@@ -305,8 +305,8 @@ impl Driver {
 	pub fn new(
 		engine: &'static Engine,
 		web: &Rc<Web>,
-		clipboard: Rc<dyn Clipboard>,
-		report: Report,
+		clipboard: impl Clipboard + 'static,
+		report: impl Fn(WebViewEvent) + 'static,
 	) -> Option<Self> {
 		let view = web.page.borrow().as_ref()?.view()?.raw();
 		let api = engine.webkit();
@@ -320,8 +320,8 @@ impl Driver {
 			manager,
 			source: engine.downloads_source(view),
 			web: Rc::downgrade(web),
-			clipboard,
-			report,
+			clipboard: Rc::new(clipboard),
+			report: Box::new(report),
 			buttons: Cell::new(0),
 			drive: RefCell::new(Drive::default()),
 		});

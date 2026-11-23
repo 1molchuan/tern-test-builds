@@ -2,18 +2,24 @@
 //! bytes and whose [`View`] draws them into a `stencil-ui` document.
 #![allow(dead_code, reason = "each test file uses its own subset of the harness")]
 
+use std::{cell::Cell, rc::Rc};
+
 use serde_json::{Value, json};
 use stencil_surface::{
-	Chat, Env, Hosts, Place, Pull, SpineWidth, Tags, View,
+	Chat, Env, Hosts, Output, Place, Pull, SpineWidth, Tags, View,
 	view::{DESIGN_FONT, TAB_WIDTH},
 };
 use stencil_term::{Config, Screen};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	HasUi, InputEvent, Key, Modifiers, NodeId, Physical, Pointer, PointerButton, ScrollBehavior,
-	Tag, Ui,
+	Event, EventKind, HasUi, InputEvent, Key, Modifiers, NodeId, Physical, Pointer, PointerButton,
+	PointerType, ScrollBehavior, Tag, Ui,
 	css::{Keyword, Property},
 };
+
+/// A finger.
+pub const FINGER: Pointer =
+	Pointer { kind: PointerType::Touch, id: 1, pressure: 0.5, primary: true, ..Pointer::MOUSE };
 
 pub struct App {
 	pub ui: Ui<Self>,
@@ -209,6 +215,25 @@ impl Pane {
 			.feed(&apc("f", &json!({"sf": "s1", "s": self.seq, "ops": ops})));
 	}
 
+	/// Puts `nodes` in `main`.
+	pub fn main(&mut self, nodes: &[Value]) {
+		self.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": nodes}]]));
+		self.sync();
+	}
+
+	/// The events queued since the last take.
+	pub fn events(&mut self) -> Vec<Value> {
+		self
+			.view
+			.take()
+			.into_iter()
+			.filter_map(|out| match out {
+				Output::Event(ev) => Some(ev),
+				_ => None,
+			})
+			.collect()
+	}
+
 	/// Syncs and fits the live surface (else the newest, closed); returns
 	/// whether the DOM changed.
 	pub fn sync(&mut self) -> bool {
@@ -286,6 +311,24 @@ impl Pane {
 					.is_some_and(|v| v == id))
 			.then_some(nid)
 		})
+	}
+
+	/// The menu row of action `act`.
+	pub fn row(&self, act: &str) -> NodeId {
+		self
+			.app
+			.ui
+			.query_all(&format!(".sf-menu-item[data-act=\"{act}\"]"))
+			.expect("selector")
+			.first()
+			.copied()
+			.expect("row drawn")
+	}
+
+	/// The middle of `el`.
+	pub fn middle(&mut self, el: NodeId) -> (f32, f32) {
+		let r = self.app.ui.rect(el);
+		(r.x + r.w / 2.0, r.y + r.h / 2.0)
 	}
 
 	/// The text of `el`'s child with class `class`.
@@ -413,6 +456,13 @@ impl Pane {
 		self.click_with(el, Modifiers::default());
 	}
 
+	/// Clicks node `id`'s element and syncs.
+	pub fn click_id(&mut self, id: &str) {
+		let el = self.el(id).expect("drawn");
+		self.click(el);
+		self.sync();
+	}
+
 	/// Clicks near `el`'s left edge holding `mods`.
 	pub fn click_with(&mut self, el: NodeId, mods: Modifiers) {
 		let r = self.app.ui.rect(el);
@@ -433,6 +483,62 @@ impl Pane {
 			pointer,
 			mods,
 		});
+	}
+
+	/// Puts the finger down at `(x, y)` and keeps it there until its long
+	/// press fires.
+	pub fn hold_at(&mut self, (x, y): (f32, f32)) {
+		Ui::handle_input(&mut self.app, InputEvent::PointerDown {
+			x,
+			y,
+			button: PointerButton::Primary,
+			clicks: 1,
+			pointer: FINGER,
+			mods: Modifiers::default(),
+		});
+		let due = self.app.ui.now + self.app.ui.host_config().tuning.long_press_ms;
+		// Later syncs go on from here.
+		self.now = due;
+		self.app.ui.update(due);
+		stencil_ui::run_callbacks(&mut self.app);
+	}
+
+	/// Moves the finger to `(x, y)`.
+	pub fn drag_to(&mut self, (x, y): (f32, f32)) {
+		Ui::handle_input(&mut self.app, InputEvent::PointerMove {
+			x,
+			y,
+			pointer: FINGER,
+			mods: Modifiers::default(),
+		});
+	}
+
+	/// Lifts the finger at `(x, y)`.
+	pub fn lift(&mut self, (x, y): (f32, f32)) {
+		Ui::handle_input(&mut self.app, InputEvent::PointerUp {
+			x,
+			y,
+			button: PointerButton::Primary,
+			pointer: FINGER,
+			mods: Modifiers::default(),
+		});
+	}
+
+	/// Watches for the pane's context menu: a secondary press reaching the
+	/// body, which opens it in a host.
+	pub fn pane_menu(&mut self) -> Rc<Cell<bool>> {
+		let asked = Rc::new(Cell::new(false));
+		let seen = Rc::clone(&asked);
+		let body = self.app.ui.body();
+		self
+			.app
+			.ui
+			.on(body, EventKind::PointerDown, move |_: &mut App, ev: &mut Event| {
+				if ev.button == PointerButton::Secondary {
+					seen.set(true);
+				}
+			});
+		asked
 	}
 }
 

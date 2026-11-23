@@ -192,6 +192,14 @@ pub struct SpawnOptions<'a> {
 #[cfg(not(target_arch = "wasm32"))]
 pub const PATH_PREPEND_ENV: &str = "TERN_PATH_PREPEND";
 
+/// Lets [`Terminal::remote`] take a concrete link or one already boxed (a
+/// plugin block's, picked at runtime) without boxing it twice.
+impl<T: Link + 'static> From<T> for Box<dyn Link> {
+	fn from(link: T) -> Self {
+		Box::new(link)
+	}
+}
+
 /// The far end of a [`Terminal::remote`] terminal: a program running
 /// elsewhere (a session daemon owning the pseudoterminal).
 pub trait Link: Send {
@@ -794,7 +802,8 @@ impl Terminal {
 	/// answers the program's queries, so answers this screen composes are
 	/// dropped.
 	#[must_use]
-	pub fn remote(mut screen: Screen, link: Box<dyn Link>, inbox: &Inbox) -> Self {
+	pub fn remote(mut screen: Screen, link: impl Into<Box<dyn Link>>, inbox: &Inbox) -> Self {
+		let link = link.into();
 		drop(screen.take_replies());
 		screen.set_surface_answers_apart(link.answers_surfaces());
 		Self {

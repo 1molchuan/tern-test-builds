@@ -369,38 +369,31 @@ fn wait_idle(
 	} else {
 		None
 	};
-	crate::plugins::pending::hold(
-		lua,
-		app,
-		"agent_wait",
-		Some(deadline),
-		Box::new(move |app, _| {
-			let Some(pane) = app.session.pane(id) else {
-				return Some(Err(String::from("agent is gone")));
-			};
-			if let Some(error) = &pane.agent_error {
-				return Some(Err(error.clone()));
-			}
-			match state(pane) {
-				"idle" => {
-					let message = last_message(pane);
-					if awaiting_submission
-						&& (chat(pane).is_some()
-							|| pane.command.as_deref().is_some_and(|command| {
-								crate::program::Program::of_line(command) == crate::program::Program::Omp
-							}))
-						&& (last_reply(pane).map(Node::id) == previous_reply.as_deref()
-							|| message.is_none())
-					{
-						return None;
-					}
-					Some(Ok(json!(message)))
-				},
-				"exited" => Some(Err(String::from("agent exited before becoming idle"))),
-				_ => None,
-			}
-		}),
-	)
+	crate::plugins::pending::hold(lua, app, "agent_wait", Some(deadline), move |app, _| {
+		let Some(pane) = app.session.pane(id) else {
+			return Some(Err(String::from("agent is gone")));
+		};
+		if let Some(error) = &pane.agent_error {
+			return Some(Err(error.clone()));
+		}
+		match state(pane) {
+			"idle" => {
+				let message = last_message(pane);
+				if awaiting_submission
+					&& (chat(pane).is_some()
+						|| pane.command.as_deref().is_some_and(|command| {
+							crate::program::Program::of_line(command) == crate::program::Program::Omp
+						}))
+					&& (last_reply(pane).map(Node::id) == previous_reply.as_deref() || message.is_none())
+				{
+					return None;
+				}
+				Some(Ok(json!(message)))
+			},
+			"exited" => Some(Err(String::from("agent exited before becoming idle"))),
+			_ => None,
+		}
+	})
 }
 
 #[cfg(test)]
@@ -509,11 +502,8 @@ mod tests {
 	) -> std::sync::Arc<parking_lot::Mutex<Vec<u8>>> {
 		let input = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
 		let inbox = stencil_term::Inbox::new();
-		session.pane_mut(id).expect("agent").term = Some(stencil_term::Terminal::remote(
-			screen,
-			Box::new(Input(std::sync::Arc::clone(&input))),
-			&inbox,
-		));
+		session.pane_mut(id).expect("agent").term =
+			Some(stencil_term::Terminal::remote(screen, Input(std::sync::Arc::clone(&input)), &inbox));
 		session
 			.pane_mut(id)
 			.expect("agent")
@@ -967,11 +957,8 @@ mod tests {
 		let mut screen = stencil_term::Screen::new(80, 24);
 		screen.feed(b"\x1b]133;A\x07> \x1b]133;B\x07");
 		let inbox = stencil_term::Inbox::new();
-		app.session.pane_mut(id).expect("agent").term = Some(stencil_term::Terminal::remote(
-			screen,
-			Box::new(Input(std::sync::Arc::clone(&input))),
-			&inbox,
-		));
+		app.session.pane_mut(id).expect("agent").term =
+			Some(stencil_term::Terminal::remote(screen, Input(std::sync::Arc::clone(&input)), &inbox));
 		submit(&mut app, id, "generic\nprompt").expect("PTY prompt");
 		assert_eq!(&*input.lock(), b"generic\nprompt\r");
 		assert!(app.session.pane(id).expect("agent").agent_pending);

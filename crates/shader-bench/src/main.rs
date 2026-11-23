@@ -72,7 +72,7 @@ fn install_patch() -> Arc<Vec<Swap>> {
 			.collect(),
 	);
 	let patch = Arc::clone(&swaps);
-	stencil_gfx::set_shader_patch(Box::new(move |src| {
+	stencil_gfx::set_shader_patch(move |src| {
 		let mut out: Option<String> = None;
 		for swap in patch.iter() {
 			let cur = out.as_deref().unwrap_or(src);
@@ -91,7 +91,7 @@ fn install_patch() -> Arc<Vec<Swap>> {
 			}
 		}
 		out
-	}));
+	});
 	swaps
 }
 

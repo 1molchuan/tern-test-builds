@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 authors.workspace = true
+autotests = false
 
 # `glam` and `usvg` are public dependencies, re-exported from `lib.rs`;
 # tiny-skia and resvg stay private.
@@ -129,9 +130,10 @@ custom-gpu = []
 # runs edited shader files without rebuilding).
 shader-patch = []
 
+# One test binary for every file in tests/ (it.rs): see its docs.
 [[test]]
-name = "node"
-required-features = ["custom-gpu"]
+name = "it"
+path = "tests/it.rs"
 
 [lints]
 workspace = true

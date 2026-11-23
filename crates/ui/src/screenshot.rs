@@ -67,8 +67,8 @@ impl Document {
 	/// Asks the next paint for a screenshot laid out by `compose` (a later
 	/// request before that paint replaces it);
 	/// [`Ui::screenshot`](crate::Ui::screenshot) also hands it to the app.
-	pub fn request_screenshot(&mut self, compose: Compose) {
-		self.screenshot.pending = Some(compose);
+	pub fn request_screenshot(&mut self, compose: impl FnOnce(Capture) -> Composed + 'static) {
+		self.screenshot.pending = Some(Box::new(compose));
 	}
 
 	/// Whether a screenshot waits for the next paint.

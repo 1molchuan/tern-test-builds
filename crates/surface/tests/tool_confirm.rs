@@ -5,9 +5,7 @@ use serde_json::{Value, json};
 use stencil_surface::Output;
 use stencil_ui::NodeId;
 
-mod support;
-
-use support::{Pane, apc};
+use crate::support::{Pane, apc};
 
 /// Puts `nodes` in `main`.
 fn main(pane: &mut Pane, nodes: &[Value]) {

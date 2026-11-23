@@ -5629,7 +5629,7 @@ mod tests {
 		ui.set_style(grid.root(), "width:800px;height:600px");
 		grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
 		let inbox = stencil_term::Inbox::new();
-		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Box::new(Silent), &inbox);
+		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Silent, &inbox);
 		// A shell's prompt: the bar first, then the marks around two blank
 		// columns.
 		let prompt = |bar: &str| format!("\x1b_npp;p;{bar}\x1b\\\x1b]133;A\x07  \x1b]133;B\x07");
@@ -5726,7 +5726,7 @@ mod tests {
 		ui.set_style(grid.root(), "width:800px;height:600px");
 		grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
 		let inbox = stencil_term::Inbox::new();
-		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Box::new(Silent), &inbox);
+		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Silent, &inbox);
 		let bar = r#"{"v":1,"shaped":{"input":"❯ ","left":[{"bg":"236","text":"\u001b[38;5;31m ~/w "},{"bg":"236","text":" main "}],"right":[{"bg":"1","text":" ✘ "}]}}"#;
 		inbox.push(format!("\x1b_npp;p;{bar}\x1b\\\x1b]133;A\x07  \x1b]133;B\x07").as_bytes());
 		term.pump();
@@ -5776,7 +5776,7 @@ mod tests {
 		grid.set_options(&mut ui, Options { smooth_scroll: true, ..Options::default() });
 		grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
 		let inbox = stencil_term::Inbox::new();
-		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Box::new(Silent), &inbox);
+		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Silent, &inbox);
 		// Tern's native prompt: a bar above each prompt, so the view lays
 		// its rows out in segments around the bars' gaps.
 		let bar = r#"{"v":1,"left":[{"k":"dir","t":[{"t":"~","s":"anchor"}]}]}"#;
@@ -5835,7 +5835,7 @@ mod tests {
 		grid.set_options(&mut ui, Options { smooth_scroll: true, ..Options::default() });
 		grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
 		let inbox = stencil_term::Inbox::new();
-		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Box::new(Silent), &inbox);
+		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Silent, &inbox);
 		for i in 0..200 {
 			inbox.push(format!("line {i}\r\n").as_bytes());
 		}
@@ -5870,7 +5870,7 @@ mod tests {
 		grid.set_options(&mut ui, Options { smooth_scroll: true, ..Options::default() });
 		grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
 		let inbox = stencil_term::Inbox::new();
-		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Box::new(Silent), &inbox);
+		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Silent, &inbox);
 		let bar = r#"{"v":1,"left":[{"k":"dir","t":[{"t":"~","s":"anchor"}]}]}"#;
 		let prompt = format!("\x1b_npp;p;{bar}\x1b\\\x1b]133;A\x07$ \x1b]133;B\x07");
 		for n in 0..3 {
@@ -5994,7 +5994,7 @@ mod tests {
 		ui.set_style(grid.root(), "width:800px;height:600px");
 		grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
 		let inbox = stencil_term::Inbox::new();
-		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Box::new(Silent), &inbox);
+		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Silent, &inbox);
 		inbox.push(b"$ ");
 		ui.update(0.0);
 		grid.focus(&mut ui);
@@ -6024,7 +6024,7 @@ mod tests {
 		ui.set_style(grid.root(), "width:800px;height:600px");
 		grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
 		let inbox = stencil_term::Inbox::new();
-		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Box::new(Silent), &inbox);
+		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Silent, &inbox);
 		inbox.push(b"$ ");
 		ui.update(0.0);
 		grid.focus(&mut ui);
@@ -6100,7 +6100,7 @@ mod tests {
 		let body = ui.body();
 		let mut grid = Grid::mount(&mut ui, body, 1);
 		let inbox = stencil_term::Inbox::new();
-		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Box::new(Silent), &inbox);
+		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Silent, &inbox);
 		let mut cursor = |grid: &mut Grid, term: &Terminal, shift: bool| {
 			let mut ev = Event::new(EventKind::PointerMove, grid.root);
 			ev.mods.shift = shift;
@@ -6207,7 +6207,7 @@ mod tests {
 			let anchors = screen.anchors();
 			assert_eq!(anchors.len(), 1, "the surface's anchor row");
 			let key = anchors[0].1;
-			let term = Terminal::remote(screen, Box::new(Silent), &stencil_term::Inbox::new());
+			let term = Terminal::remote(screen, Silent, &stencil_term::Inbox::new());
 			let block = grid.block(&mut ui, key);
 			let column = ui.create(stencil_ui::Tag::Div);
 			ui.set_style(column, "display:flex;flex-direction:column");

@@ -13,9 +13,7 @@ use stencil_ui::{
 };
 use stencil_webview::{WebDocument as _, WebEvent, WebLayer, WebProfile, deliver};
 
-mod support;
-
-use support::Pane;
+use crate::support::Pane;
 
 /// Where the pages of these tests live.
 const URL: &str = "https://example.com/docs";

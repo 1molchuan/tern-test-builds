@@ -1,17 +1,11 @@
 //! `avatars`: how many faces a stack shows for `max`, and what its overflow
 //! chip lists.
 
-mod support;
-
 use serde_json::{Value, json};
-use support::Pane;
+
+use crate::support::Pane;
 
 impl Pane {
-	fn main(&mut self, nodes: &[Value]) {
-		self.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": nodes}]]));
-		self.sync();
-	}
-
 	/// The stack's avatars: each one's text, `+N` for the overflow chip,
 	/// and the chip's tooltip.
 	fn stack(&self, id: &str) -> (Vec<String>, Option<String>) {

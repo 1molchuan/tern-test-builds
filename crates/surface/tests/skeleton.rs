@@ -1,22 +1,16 @@
 //! `skeleton`: counts clamp to their bounds, widths hold still across
 //! redraws, and a `block` fills the size `min` and `max` give it.
 
-mod support;
-
 use serde_json::{Value, json};
 use stencil_ui::NodeId;
-use support::Pane;
+
+use crate::support::Pane;
 
 fn skeleton(id: &str, props: Value) -> Value {
 	json!({"id": id, "k": "skeleton", "p": props})
 }
 
 impl Pane {
-	fn main(&mut self, nodes: &[Value]) {
-		self.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": nodes}]]));
-		self.sync();
-	}
-
 	/// The shapes skeleton `id` draws (`i.sk-b`), in document order.
 	fn shapes(&self, id: &str) -> Vec<NodeId> {
 		let ui = &self.app.ui;

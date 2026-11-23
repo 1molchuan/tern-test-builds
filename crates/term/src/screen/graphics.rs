@@ -809,7 +809,7 @@ mod tests {
 			};
 			let host = made(Config { relay_blobs: true, ..config.clone() });
 			let inbox = Inbox::new();
-			let mirror = Terminal::remote(made(config.clone()), Box::new(Silent), &inbox);
+			let mirror = Terminal::remote(made(config.clone()), Silent, &inbox);
 			Self { host, mirror, inbox, imageless: Vec::new(), relayed: Vec::new() }
 		}
 

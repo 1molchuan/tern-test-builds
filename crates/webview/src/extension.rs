@@ -5,7 +5,6 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::VecDeque;
-use std::rc::Rc;
 
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_platform::WebAnswer;
@@ -424,7 +423,7 @@ pub fn deliver(doc: &mut Lent<'_>, node: NodeId, event: WebEvent) -> bool {
 	if !slot::take_in(doc.ui(), node, &event) {
 		return false;
 	}
-	doc.native_event(node, Rc::new(event))
+	doc.native_event(node, event)
 }
 
 /// After every frame of a headless session, where no page shows: answers

@@ -334,6 +334,20 @@ mod tests {
 		assert_eq!(control.send(Bytes::new()), Err(SendError::Full));
 	}
 
+	#[test]
+	fn a_pane_batch_that_does_not_fit_leaves_no_partial_replay() {
+		let budget = Budget::new(1024);
+		let (tx, rx) = budget.channel();
+		tx.send(Bytes::from_static(b"control")).unwrap();
+		let batch = [Bytes::from_static(b"snapshot").into(), Bytes::from_static(b"synced").into()];
+		assert_eq!(tx.try_send_pane_batch(&batch, 512), Err(SendError::Full));
+		assert_eq!(rx.try_recv().unwrap().into_bytes().as_ref(), b"control");
+		assert!(rx.is_empty());
+		tx.try_send_pane_batch(&batch, 512).unwrap();
+		assert_eq!(rx.try_recv().unwrap().into_bytes().as_ref(), b"snapshot");
+		assert_eq!(rx.try_recv().unwrap().into_bytes().as_ref(), b"synced");
+	}
+
 	#[tokio::test]
 	async fn a_partial_write_spans_the_header_and_body_without_a_second_frame() {
 		use tokio::io::AsyncReadExt as _;

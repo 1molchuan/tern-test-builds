@@ -1135,10 +1135,10 @@ fn watch_here(view: &mut SqliteView, session: &Session, want: bool, wake: &stenc
 		(true, Some(path), false) => {
 			let changed = Arc::clone(&view.file_changed);
 			let wake = wake.clone();
-			let sink: stencil_os::watch::Sink = Box::new(move |_events| {
+			let sink = move |_events| {
 				changed.store(true, std::sync::atomic::Ordering::Relaxed);
 				wake.wake();
-			});
+			};
 			match stencil_os::watch::files(WATCH_LATENCY, sink) {
 				Ok(watch) => {
 					watch.add(&path);
@@ -2268,17 +2268,13 @@ pub fn ask_save_as(app: &mut Tern, id: u64) {
 		button: Some(String::from("Save")),
 		filters: database_filters(&app.session.settings.sqlite),
 	};
-	pathask::ask(
-		app,
-		ask,
-		Box::new(move |app: &mut Tern, file: Option<FileRef>| {
-			if let Some(file) = file {
-				note_host_dir(app, &file);
-				save_as(app, id, &file.path);
-				app.render();
-			}
-		}),
-	);
+	pathask::ask(app, ask, move |app: &mut Tern, file: Option<FileRef>| {
+		if let Some(file) = file {
+			note_host_dir(app, &file);
+			save_as(app, id, &file.path);
+			app.render();
+		}
+	});
 }
 
 /// Copies block `id`'s database to `path` (replacing a file there, which
@@ -2852,7 +2848,7 @@ pub fn new_database(app: &mut Tern) {
 		button: Some(String::from("Create")),
 		filters: database_filters(&app.session.settings.sqlite),
 	};
-	pathask::ask(app, ask, Box::new(created));
+	pathask::ask(app, ask, created);
 }
 
 /// New database's answer: a block creating `file` (replacing a file there,
@@ -2903,18 +2899,14 @@ pub fn open_dialog(app: &mut Tern, read_only: bool) {
 		button: Some(String::from("Open")),
 		filters: filters(settings),
 	};
-	pathask::ask(
-		app,
-		ask,
-		Box::new(move |app: &mut Tern, file: Option<FileRef>| {
-			let Some(file) = file else {
-				return;
-			};
-			note_host_dir(app, &file);
-			app.session.switch_host(file.host);
-			open_path(app, &file.path, read_only, Where::Default);
-		}),
-	);
+	pathask::ask(app, ask, move |app: &mut Tern, file: Option<FileRef>| {
+		let Some(file) = file else {
+			return;
+		};
+		note_host_dir(app, &file);
+		app.session.switch_host(file.host);
+		open_path(app, &file.path, read_only, Where::Default);
+	});
 }
 
 /// The recent databases as menu items (newest first).

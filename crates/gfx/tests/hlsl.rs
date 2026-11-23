@@ -14,7 +14,7 @@ use naga::{
 
 /// The backend's WGSL to HLSL translation.
 #[path = "../src/gpu/d3d11/hlsl.rs"]
-mod hlsl;
+mod backend;
 
 /// The shared on-disk cache FXC's output is kept in: it depends on std
 /// alone, so its tests run on every host.
@@ -26,7 +26,7 @@ mod cache;
 #[path = "../src/limits.rs"]
 mod limits;
 
-use hlsl::{Class, Registers};
+use backend::{Class, Registers};
 
 const SHAPES: &str = concat!(
 	include_str!("../src/shaders/shape_math.wgsl"),
@@ -174,7 +174,7 @@ fn every_entry_point_translates_to_shader_model_5_hlsl() {
 				)
 				.unwrap_or_else(|e| panic!("{name} {}: {e}", point.name));
 				let translated =
-					hlsl::translate(&stage, &stage_info, point.stage, &point.name, None, &options);
+					backend::translate(&stage, &stage_info, point.stage, &point.name, None, &options);
 				match translated {
 					Ok(out) => {
 						written += 1;
@@ -183,7 +183,7 @@ fn every_entry_point_translates_to_shader_model_5_hlsl() {
 							failures.push(format!("{name} ({sampling}) {}: `{left}` is left", point.name));
 						}
 						assert!(!out.entry.is_empty());
-						assert!(hlsl::profile(point.stage).ends_with("_5_0"));
+						assert!(backend::profile(point.stage).ends_with("_5_0"));
 						if point.stage != ShaderStage::Vertex {
 							assert_eq!((out.vertex_index, out.instance_index), (None, None));
 						}

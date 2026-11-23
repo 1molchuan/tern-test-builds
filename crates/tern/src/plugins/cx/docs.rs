@@ -177,7 +177,7 @@ fn start(lua: &Lua, app: &mut Tern, path: &str, op: Operation) -> mlua::Result<A
 		app,
 		"docs",
 		Some(Instant::now() + Duration::from_secs(30)),
-		Box::new(move |app, _| {
+		move |app, _| {
 			if saving {
 				return match file::document_saved(app, pane.unwrap_or_default()) {
 					Ok(false) => None,
@@ -275,7 +275,7 @@ fn start(lua: &Lua, app: &mut Tern, path: &str, op: Operation) -> mlua::Result<A
 					.inspect_err(|error| tracing::warn!(%error, "cannot start docs-write"));
 			}
 			None
-		}),
+		},
 	)
 }
 

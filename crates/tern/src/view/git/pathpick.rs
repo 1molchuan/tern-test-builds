@@ -410,8 +410,8 @@ fn render(app: &mut Tern, picker: &Picker, prefix: &str, note: impl FnOnce() -> 
 		"Paths",
 		&rows,
 		LIMIT,
-		Rc::new(move |app: &mut Tern, i| apply(app, input, i)),
-		Rc::new(|_: &mut Tern, _| {}),
+		move |app: &mut Tern, i| apply(app, input, i),
+		|_: &mut Tern, _| {},
 		CompletionPointer::KeepFocus,
 	);
 	completion.attach_anchor(ui, input);

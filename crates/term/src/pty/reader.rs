@@ -233,10 +233,6 @@ impl Shared {
 	}
 }
 
-/// Where the Windows thread reads from: the `ConPTY` output pipe.
-#[cfg(windows)]
-pub(super) type Source = Box<dyn Read + Send>;
-
 /// A `ConPTY` terminal's reader thread (see the [module docs](self)).
 #[cfg(windows)]
 pub(super) struct Reader {
@@ -248,7 +244,7 @@ pub(super) struct Reader {
 impl Reader {
 	/// Starts reading `source`, running `wake` when output arrives or the pipe
 	/// closes.
-	pub(super) fn start(source: Source, wake: Wake) -> std::io::Result<Self> {
+	pub(super) fn start(source: impl Read + Send + 'static, wake: Wake) -> std::io::Result<Self> {
 		let shared = Arc::new(Shared::new(wake));
 		let thread_shared = Arc::clone(&shared);
 		Builder::new("term-pty-reader", Qos::User)
@@ -409,7 +405,7 @@ pub(super) const fn pollfd(fd: RawFd) -> libc::pollfd {
 /// The Windows thread: waits for room in the queue, reads and queues what
 /// the pipe has, until it closes or the terminal drops.
 #[cfg(windows)]
-fn read_pipe(source: &mut Source, shared: &Shared) {
+fn read_pipe(source: &mut (impl Read + Send), shared: &Shared) {
 	let mut buf = Vec::new();
 	while shared.room() {
 		// `Read` needs initialized storage. Small and backlogged batches

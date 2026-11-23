@@ -5,9 +5,7 @@
 use serde_json::{Value, json};
 use stencil_ui::{NodeId, ScrollBehavior, Ui};
 
-mod support;
-
-use support::Pane;
+use crate::support::Pane;
 
 /// Child `i`: a text two lines tall.
 fn kid(i: usize) -> Value {

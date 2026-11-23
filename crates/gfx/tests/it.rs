@@ -1,0 +1,18 @@
+//! Every integration test of stencil-gfx, linked into one binary: one link
+//! of the crate and its dependencies instead of one per test file. nextest
+//! still runs each test in a process of its own.
+
+mod cpu;
+mod crowded;
+mod custom;
+mod d3d11_uploads;
+mod fragment;
+mod gles;
+mod glyph_churn;
+mod hlsl;
+mod metal_present;
+mod native_effects;
+#[cfg(feature = "custom-gpu")]
+mod node;
+mod offscreen;
+mod svg;

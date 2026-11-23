@@ -16,9 +16,7 @@ use stencil_ui::{
 	gfx,
 };
 
-mod support;
-
-use support::{App, Pane, apc};
+use crate::support::{App, Pane, apc};
 
 #[test]
 fn stylesheets_parse() {
@@ -7904,25 +7902,6 @@ fn input(id: &str, ty: &str, props: Value) -> Value {
 }
 
 impl Pane {
-	/// Puts `nodes` in `main`.
-	fn main(&mut self, nodes: &[Value]) {
-		self.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": nodes}]]));
-		self.sync();
-	}
-
-	/// The events queued since the last take.
-	fn events(&mut self) -> Vec<Value> {
-		self
-			.view
-			.take()
-			.into_iter()
-			.filter_map(|out| match out {
-				Output::Event(ev) => Some(ev),
-				_ => None,
-			})
-			.collect()
-	}
-
 	/// Attribute `name` of node `id`'s element, as text.
 	fn attr(&self, id: &str, name: &str) -> Option<String> {
 		let el = self.el(id).expect("drawn");
@@ -7939,13 +7918,6 @@ impl Pane {
 		let on = self.attr(id, "checked").is_some();
 		assert_eq!(self.attr(id, "aria-checked").as_deref(), Some(if on { "true" } else { "false" }));
 		on
-	}
-
-	/// Clicks node `id`'s element and syncs.
-	fn click_id(&mut self, id: &str) {
-		let el = self.el(id).expect("drawn");
-		self.click(el);
-		self.sync();
 	}
 
 	/// Sends program stylesheet `name` (`css` null removes it).

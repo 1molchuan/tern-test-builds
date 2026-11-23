@@ -14,8 +14,6 @@
 //! after an identifier character or a `.` is typed. Replies to requests a
 //! newer one replaced are dropped.
 
-use std::rc::Rc;
-
 use stencil_kit::{Completion as CompletionList, ListboxReveal, ListboxRow};
 use stencil_notebook::{
 	CellKind,
@@ -295,8 +293,8 @@ fn answer(app: &mut Tern, id: u64, asked: &Asked, reply: Completions) {
 		"Completions",
 		&rows,
 		caret_box,
-		Rc::new(move |app: &mut Tern, i| accept(app, id, Some(i))),
-		Rc::new(move |app: &mut Tern, i| select(app, id, i, false)),
+		move |app: &mut Tern, i| accept(app, id, Some(i)),
+		move |app: &mut Tern, i| select(app, id, i, false),
 	);
 	let open = Open { cell, start, head: at, tail, matches: reply.matches, shown, list };
 	sync_doc(&mut app.ui, &open);
@@ -544,8 +542,8 @@ fn narrow_open(app: &mut Tern, id: u64, typed: &str) {
 		"Completions",
 		&rows,
 		caret_box,
-		Rc::new(move |app: &mut Tern, i| accept(app, id, Some(i))),
-		Rc::new(move |app: &mut Tern, i| select(app, id, i, false)),
+		move |app: &mut Tern, i| accept(app, id, Some(i)),
+		move |app: &mut Tern, i| select(app, id, i, false),
 	);
 	let open = Open { list, shown, ..open };
 	sync_doc(&mut app.ui, &open);

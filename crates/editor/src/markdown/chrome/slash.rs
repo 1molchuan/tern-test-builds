@@ -22,7 +22,7 @@
 //! there is no room below, as tall as the room (at most 360 px) and shifted
 //! to stay inside the pane, again on every scroll and resize.
 
-use std::{ops::Range, rc::Rc};
+use std::ops::Range;
 
 use stencil_icons::Icon;
 use stencil_kit::{Completion, CompletionPointer, ListboxReveal, ListboxRow};
@@ -434,8 +434,8 @@ fn fill<A: EditorHost>(ui: &mut Ui<A>, open: &mut Open) {
 		&rows,
 		Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 },
 		ENTRIES.len(),
-		Rc::new(|_, _| {}),
-		Rc::new(|_, _| {}),
+		|_, _| {},
+		|_, _| {},
 		CompletionPointer::Host,
 	);
 	let root = completion.root();

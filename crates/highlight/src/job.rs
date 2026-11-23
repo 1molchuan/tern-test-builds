@@ -552,7 +552,7 @@ mod tests {
 		let mut h = Job::start(Grammar::Path(String::from("a.ts")), Wake::Noop);
 		// Arriving in uneven chunks, as a streamed file does.
 		for part in [&lines[..5], &lines[5..=BATCH], &lines[BATCH + 1..]] {
-			h.push(1, Arc::from(part.to_vec()));
+			h.push(1, Arc::from(part));
 		}
 		let last = lines.len() - 1;
 		until(&mut h, |h| h.spans(1, last).is_some());
@@ -580,7 +580,7 @@ mod tests {
 			.collect();
 		let mut h = Job::start(Grammar::Path(String::from("a.ts")), Wake::Noop);
 		h.push_source(1, Arc::clone(&text), Arc::from(&rows[..5]));
-		h.push(1, Arc::from(lines[5..=BATCH].to_vec()));
+		h.push(1, Arc::from(&lines[5..=BATCH]));
 		h.push_source(1, text, Arc::from(&rows[BATCH + 1..]));
 		until(&mut h, |h| h.spans(1, lines.len() - 1).is_some());
 		for (i, want) in want.iter().enumerate() {

@@ -593,7 +593,7 @@ impl Daemon {
 		let gone = Arc::new(AtomicBool::new(false));
 		let writer = helper.control.writer().clone();
 		let link = TmuxLink { writer: writer.clone(), pane: tmux, gone: Arc::clone(&gone) };
-		let term = Terminal::remote(screen, Box::new(link), &inbox);
+		let term = Terminal::remote(screen, link, &inbox);
 		helper.shadows.insert(tmux, pane);
 		let window = helper.window.clone();
 		tracing::debug!(id = pane, helper = id, tmux, cols, rows, "tmux pane mirrored");

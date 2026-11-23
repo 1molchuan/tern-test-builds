@@ -1,10 +1,9 @@
 //! `field`: its label and note never take clicks, and error, warning and hint
 //! replace one another in that order.
 
-mod support;
-
 use serde_json::{Value, json};
-use support::Pane;
+
+use crate::support::Pane;
 
 /// A pane whose composer `ed` has the keys, with `field` in main around an
 /// input `name`.

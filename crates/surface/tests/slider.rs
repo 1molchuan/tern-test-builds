@@ -6,9 +6,7 @@ use serde_json::{Value, json};
 use stencil_surface::Output;
 use stencil_ui::NodeId;
 
-mod support;
-
-use support::Pane;
+use crate::support::Pane;
 
 /// A pane showing one slider `s` with `props`.
 fn pane(props: Value) -> Pane {

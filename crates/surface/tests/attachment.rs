@@ -5,9 +5,7 @@ use serde_json::{Value, json};
 use stencil_surface::Output;
 use stencil_ui::{Modifiers, NodeId};
 
-mod support;
-
-use support::{Pane, apc};
+use crate::support::{Pane, apc};
 
 /// A pane showing attachment `a` with `props`.
 fn pane(props: Value) -> Pane {

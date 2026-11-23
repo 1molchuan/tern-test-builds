@@ -4,11 +4,10 @@
 //! a key that leaves fades out where it was, and nothing moves without the
 //! opt-in, under reduced motion or for a key drawn twice.
 
-mod support;
-
 use serde_json::{Value, json};
 use stencil_ui::{NodeId, gfx::Rect};
-use support::Pane;
+
+use crate::support::Pane;
 
 /// A text box drawn as node `id`, known by `key`.
 fn card(id: &str, key: &str) -> Value {

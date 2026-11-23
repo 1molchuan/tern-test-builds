@@ -756,7 +756,7 @@ pub fn run(options: &WindowOptions, app: Box<dyn App>) -> ! {
 	// Launches forwarded while the first window opened heard that this
 	// instance still starts; they wait for it.
 	let waker = Arc::clone(&shared.waker);
-	crate::instance::set_waker(Box::new(move || waker.send(Message::SecondInstance)));
+	crate::instance::set_waker(move || waker.send(Message::SecondInstance));
 	loop {
 		let span = tracing::trace_span!("dispatch").entered();
 		while let Some(event) = x.next_event() {

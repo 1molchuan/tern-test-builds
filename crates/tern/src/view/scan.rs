@@ -235,10 +235,10 @@ fn start(app: &mut Tern) {
 	} else {
 		app.scan.phase = Phase::Asking;
 		let wake = app.scan.wake.clone();
-		camera::request_access(Box::new(move |granted| {
+		camera::request_access(move |granted| {
 			inbox.lock().access = Some(granted);
 			wake.wake();
-		}));
+		});
 	}
 	sync(app);
 }
@@ -247,7 +247,7 @@ fn start(app: &mut Tern) {
 fn run(app: &mut Tern) {
 	let inbox = Arc::clone(&app.scan.inbox);
 	let wake = app.scan.wake.clone();
-	let sink = Box::new(move |frame: Frame| {
+	let sink = move |frame: Frame| {
 		let read = read(&frame.luma, frame.width as usize);
 		let mut held = inbox.lock();
 		held.frame = Some((frame.width, frame.rgba));
@@ -260,7 +260,7 @@ fn run(app: &mut Tern) {
 		}
 		drop(held);
 		wake.wake();
-	});
+	};
 	app.scan.phase = match camera::open(CAMERA, sink) {
 		Ok(camera) => {
 			app.scan.camera = Some(camera);

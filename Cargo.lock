@@ -8875,6 +8875,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "stencil-tern-tray"
+version = "0.1.0"
+dependencies = [
+ "stencil-platform",
+ "stencil-tern",
+ "stencil-trace",
+ "stencil-window",
+]
+
+[[package]]
 name = "stencil-tern-web"
 version = "0.1.0"
 dependencies = [

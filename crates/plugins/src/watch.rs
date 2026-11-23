@@ -110,13 +110,13 @@ fn trees(
 	let mut live = true;
 	for root in roots {
 		let (dirty, wake) = (Arc::clone(dirty), wake.clone());
-		let sink: watch::Sink = Box::new(move |events| {
+		let sink = move |events: Vec<stencil_os::watch::Event>| {
 			if !edits(&events) {
 				return;
 			}
 			dirty.store(true, Ordering::Release);
 			wake.wake();
-		});
+		};
 		match watch::tree(root, Duration::from_millis(300), sink) {
 			Ok(tree) => {
 				if !tree.recursive() {

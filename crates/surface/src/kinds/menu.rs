@@ -92,10 +92,6 @@ pub(crate) struct Opts<'a> {
 	pub end:     bool,
 }
 
-/// What [`open`] calls when a row is chosen: the view state, the DOM, the
-/// row's id and, for a check or radio row, its new state.
-pub(crate) type Pick<A> = Rc<dyn Fn(&mut State, &mut Ui<A>, &str, Option<bool>)>;
-
 /// Draws a menu popover of `items` into `anchor` (which it makes the
 /// positioning box: `.sf-menu-anchor`, `position: relative`), below it, and
 /// returns it (`div.sf-menu-pop`; remove it, or toggle its `hidden` class,
@@ -107,7 +103,7 @@ pub(crate) fn open<A: HasUi>(
 	anchor: NodeId,
 	items: &[Item],
 	opts: Opts<'_>,
-	pick: Pick<A>,
+	pick: impl Fn(&mut State, &mut Ui<A>, &str, Option<bool>) + 'static,
 ) -> NodeId {
 	cx.ui.add_class(anchor, "sf-menu-anchor");
 	let pop = level(cx, anchor, items, opts);
@@ -479,31 +475,30 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let mut groups = HashMap::default();
 	radio_groups(&items, &mut groups);
 	let (pid, plocal) = (id.clone(), Rc::clone(&local));
-	let pick: Pick<A> =
-		Rc::new(move |st: &mut State, ui: &mut Ui<A>, act: &str, checked: Option<bool>| {
-			{
-				let mut l = plocal.borrow_mut();
-				if let Some(on) = checked {
-					match groups.get(act) {
-						Some(group) => {
-							l.radios.insert(group.clone(), act.to_owned());
-						},
-						None => {
-							l.checks.insert(act.to_owned(), on);
-						},
-					}
-				}
-				l.open = Some(false);
-			}
-			let mut ev = json!({ "ev": "action", "id": pid, "act": act });
+	let pick = move |st: &mut State, ui: &mut Ui<A>, act: &str, checked: Option<bool>| {
+		{
+			let mut l = plocal.borrow_mut();
 			if let Some(on) = checked {
-				ev["checked"] = json!(on);
+				match groups.get(act) {
+					Some(group) => {
+						l.radios.insert(group.clone(), act.to_owned());
+					},
+					None => {
+						l.checks.insert(act.to_owned(), on);
+					},
+				}
 			}
-			st.event(ev);
-			show(ui, root, trigger, false);
-			st.event(json!({ "ev": "toggle", "id": pid, "open": false }));
-			st.dirty = true;
-		});
+			l.open = Some(false);
+		}
+		let mut ev = json!({ "ev": "action", "id": pid, "act": act });
+		if let Some(on) = checked {
+			ev["checked"] = json!(on);
+		}
+		st.event(ev);
+		show(ui, root, trigger, false);
+		st.event(json!({ "ev": "toggle", "id": pid, "open": false }));
+		st.dirty = true;
+	};
 	let pop = open(cx, root, &items, opts, pick);
 	m.state::<Menu>().pop = Some(pop);
 	if is_open && cx.st.listens {

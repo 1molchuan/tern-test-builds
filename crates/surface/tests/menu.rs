@@ -1,15 +1,14 @@
 //! `menu`: opening, picking, check and radio rows, disabled and submenu rows,
 //! program precedence, inert surfaces, and right-click menus with rich entries.
 
-mod support;
-
 use serde_json::{Value, json};
 use stencil_surface::{
 	Output,
 	view::{MenuItem, MenuRow},
 };
 use stencil_ui::{InputEvent, Modifiers, NodeId, Pointer, PointerButton, Ui};
-use support::{Pane, apc};
+
+use crate::support::{Pane, apc};
 
 fn menu(id: &str, props: Value) -> Value {
 	json!({"id": id, "k": "menu", "p": props})
@@ -33,23 +32,6 @@ fn items() -> Value {
 }
 
 impl Pane {
-	fn main(&mut self, nodes: &[Value]) {
-		self.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": nodes}]]));
-		self.sync();
-	}
-
-	fn events(&mut self) -> Vec<Value> {
-		self
-			.view
-			.take()
-			.into_iter()
-			.filter_map(|out| match out {
-				Output::Event(ev) => Some(ev),
-				_ => None,
-			})
-			.collect()
-	}
-
 	fn is_open(&self, id: &str) -> bool {
 		self.app.ui.has_class(self.el(id).expect("drawn"), "open")
 	}
@@ -59,18 +41,7 @@ impl Pane {
 		self.child(el, "sf-menu-trigger")
 	}
 
-	fn row(&self, act: &str) -> NodeId {
-		self
-			.app
-			.ui
-			.query_all(&format!(".sf-menu-item[data-act=\"{act}\"]"))
-			.expect("selector")
-			.first()
-			.copied()
-			.expect("row drawn")
-	}
-
-	fn checked(&self, act: &str) -> bool {
+	fn item_checked(&self, act: &str) -> bool {
 		let row = self.row(act);
 		self
 			.app
@@ -118,10 +89,10 @@ fn the_trigger_opens_at_once_and_a_row_sends_its_action() {
 fn a_check_row_flips_and_reports_its_state() {
 	let mut pane = Pane::new();
 	pane.main(&[menu("m", json!({"open": true, "items": items()}))]);
-	assert!(!pane.checked("follow"));
+	assert!(!pane.item_checked("follow"));
 	let row = pane.row("follow");
 	pane.click(row);
-	assert!(pane.checked("follow"), "flipped before the sync");
+	assert!(pane.item_checked("follow"), "flipped before the sync");
 	pane.sync();
 	let events = pane.events();
 	assert_eq!(
@@ -133,7 +104,7 @@ fn a_check_row_flips_and_reports_its_state() {
 	pane.click(trigger);
 	pane.sync();
 	pane.events();
-	assert!(pane.checked("follow"));
+	assert!(pane.item_checked("follow"));
 	let row = pane.row("follow");
 	pane.click(row);
 	pane.sync();
@@ -147,10 +118,10 @@ fn a_check_row_flips_and_reports_its_state() {
 fn a_radio_row_turns_its_group_over() {
 	let mut pane = Pane::new();
 	pane.main(&[menu("m", json!({"open": true, "items": items()}))]);
-	assert!(pane.checked("name") && !pane.checked("size"));
+	assert!(pane.item_checked("name") && !pane.item_checked("size"));
 	let size = pane.row("size");
 	pane.click(size);
-	assert!(pane.checked("size") && !pane.checked("name"));
+	assert!(pane.item_checked("size") && !pane.item_checked("name"));
 	pane.sync();
 	assert_eq!(
 		pane.events()[0],
@@ -162,7 +133,7 @@ fn a_radio_row_turns_its_group_over() {
 	changed[5]["checked"] = json!(false);
 	pane.frame(json!([["set", "m", {"open": true, "items": changed}]]));
 	pane.sync();
-	assert!(!pane.checked("size") && !pane.checked("name"));
+	assert!(!pane.item_checked("size") && !pane.item_checked("name"));
 }
 
 #[test]

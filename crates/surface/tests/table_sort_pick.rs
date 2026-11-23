@@ -6,9 +6,7 @@ use serde_json::{Value, json};
 use stencil_surface::Output;
 use stencil_ui::{Modifiers, NodeId};
 
-mod support;
-
-use support::{Pane, apc};
+use crate::support::{Pane, apc};
 
 /// A table of four services, `b` disabled; `name` and `age` sort. `extra`
 /// props are merged in.

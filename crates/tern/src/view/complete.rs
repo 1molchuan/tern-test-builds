@@ -56,7 +56,7 @@
 //! do (a selection tick each), ↵ or a tap inserts (a light impact), Done
 //! or Esc closes; a press on the key row is input inside it.
 
-use std::{cmp::Ordering, rc::Rc};
+use std::cmp::Ordering;
 
 use stencil_effects::glyph::DocumentGlyphEffects as _;
 use stencil_files::sort::natural_cmp;
@@ -639,8 +639,8 @@ fn render(app: &mut Tern) {
 		&rows,
 		Rect::new(0.0, 0.0, 0.0, 0.0),
 		LIMIT,
-		Rc::new(accept),
-		Rc::new(|app, i| select(app, i, ListboxReveal::None)),
+		accept,
+		|app, i| select(app, i, ListboxReveal::None),
 		CompletionPointer::Host,
 	);
 	ui.append(c.root, list.root());

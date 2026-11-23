@@ -816,8 +816,7 @@ mod tests {
 			screen.feed(format!("\x1b_tsp;{verb};{body}\x1b\\").as_bytes());
 		}
 		let inbox = stencil_term::Inbox::new();
-		let mut term =
-			stencil_term::Terminal::remote(screen, Box::new(Keeps(Sent::clone(&sent))), &inbox);
+		let mut term = stencil_term::Terminal::remote(screen, Keeps(Sent::clone(&sent)), &inbox);
 		term.respond(|_| {});
 		session.pane_mut(pane).expect("the pane").term = Some(term);
 		sent.lock().clear();
@@ -1177,7 +1176,7 @@ mod tests {
 		let mut screen = stencil_term::Screen::new(80, 24);
 		screen.feed(format!("\x1b]7501;{status}\x07").as_bytes());
 		let feed = stencil_term::Inbox::new();
-		let term = stencil_term::Terminal::remote(screen, Box::new(Played), &feed);
+		let term = stencil_term::Terminal::remote(screen, Played, &feed);
 		s.pane_mut(pane).expect("the pane").term = Some(term);
 	}
 

@@ -469,7 +469,7 @@ mod tests {
 		screen.set_prompt_config(classic());
 		let inbox = Inbox::new();
 		let got = Arc::new(Mutex::new(Vec::new()));
-		let mut term = Terminal::remote(screen, Box::new(Recorded(Arc::clone(&got))), &inbox);
+		let mut term = Terminal::remote(screen, Recorded(Arc::clone(&got)), &inbox);
 		term.expect_prompt();
 		(term, inbox, got)
 	}
@@ -639,7 +639,7 @@ mod tests {
 		screen.set_prompt_config(PromptConfig::default());
 		let inbox = Inbox::new();
 		let got = Arc::new(Mutex::new(Vec::new()));
-		let term = Terminal::remote(screen, Box::new(Recorded(Arc::clone(&got))), &inbox);
+		let term = Terminal::remote(screen, Recorded(Arc::clone(&got)), &inbox);
 		(term, inbox, got)
 	}
 
@@ -688,7 +688,7 @@ mod tests {
 		screen.feed(b"$ ");
 		let inbox = Inbox::new();
 		let got = Arc::new(Mutex::new(Vec::new()));
-		let mut term = Terminal::remote(screen, Box::new(Recorded(Arc::clone(&got))), &inbox);
+		let mut term = Terminal::remote(screen, Recorded(Arc::clone(&got)), &inbox);
 		term.expect_prompt();
 		term.write(b"ls");
 		assert_eq!(*got.lock(), [Got::Keys(b"ls".to_vec())]);

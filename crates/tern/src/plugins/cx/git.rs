@@ -94,12 +94,8 @@ impl UserData for GitCx<'_> {
 				option::<String>(opts.as_ref(), "how")?.unwrap_or_else(|| String::from("default"));
 			let how = crate::plugins::how(&how, app.session.focus_id())
 				.ok_or_else(|| mlua::Error::runtime("unknown git block placement"))?;
-			pending::hold(
-				lua,
-				&mut app,
-				"git open",
-				Some(deadline()),
-				Box::new(move |app, _| match app.session.repos.open(&dir) {
+			pending::hold(lua, &mut app, "git open", Some(deadline()), move |app, _| {
+				match app.session.repos.open(&dir) {
 					Opening::Finding => None,
 					Opening::Failed(error) => Some(Err(error)),
 					Opening::Open(root) => {
@@ -107,8 +103,8 @@ impl UserData for GitCx<'_> {
 						app.render();
 						Some(Ok(json!(lua_id(id))))
 					},
-				}),
-			)
+				}
+			})
 		});
 	}
 }
@@ -203,17 +199,13 @@ fn background(
 			let _ = sender.send(answer);
 		})
 		.map_err(mlua::Error::external)?;
-	pending::hold(
-		lua,
-		&mut app,
-		"git read",
-		Some(deadline()),
-		Box::new(move |_, _| match receiver.try_recv() {
+	pending::hold(lua, &mut app, "git read", Some(deadline()), move |_, _| {
+		match receiver.try_recv() {
 			Ok(answer) => Some(answer),
 			Err(flume::TryRecvError::Empty) => None,
 			Err(error) => Some(Err(error.to_string())),
-		}),
-	)
+		}
+	})
 }
 
 /// Uses the existing git read/diff engines, including configured identity and
@@ -282,39 +274,33 @@ fn mutate(lua: &Lua, cx: &GitCx<'_>, target: Value, op: Op) -> mlua::Result<AnyU
 	let mut op = Some(op);
 	let mut receiver = None;
 	let starting = Instant::now();
-	pending::hold(
-		lua,
-		&mut app,
-		"git mutation",
-		None,
-		Box::new(move |app, now| {
-			if receiver.is_none() {
-				let root = match app.session.repos.open(&dir) {
-					Opening::Finding => {
-						return (now.duration_since(starting) > Duration::from_secs(120))
-							.then(|| Err(String::from("git repository discovery timed out")));
-					},
-					Opening::Failed(error) => return Some(Err(error)),
-					Opening::Open(root) => root,
-				};
-				let repo = app.session.repos.get_mut(&root)?;
-				if !repo.ready {
+	pending::hold(lua, &mut app, "git mutation", None, move |app, now| {
+		if receiver.is_none() {
+			let root = match app.session.repos.open(&dir) {
+				Opening::Finding => {
 					return (now.duration_since(starting) > Duration::from_secs(120))
-						.then(|| Err(String::from("git repository loading timed out")));
-				}
-				match repo.run_observed(op.take().expect("mutation queued once")) {
-					Ok(answer) => receiver = Some(answer),
-					Err(error) => return Some(Err(error)),
-				}
-				app.render();
+						.then(|| Err(String::from("git repository discovery timed out")));
+				},
+				Opening::Failed(error) => return Some(Err(error)),
+				Opening::Open(root) => root,
+			};
+			let repo = app.session.repos.get_mut(&root)?;
+			if !repo.ready {
+				return (now.duration_since(starting) > Duration::from_secs(120))
+					.then(|| Err(String::from("git repository loading timed out")));
 			}
-			match receiver.as_ref()?.try_recv() {
-				Ok(answer) => Some(answer.map(Json::String)),
-				Err(flume::TryRecvError::Empty) => None,
-				Err(error) => Some(Err(error.to_string())),
+			match repo.run_observed(op.take().expect("mutation queued once")) {
+				Ok(answer) => receiver = Some(answer),
+				Err(error) => return Some(Err(error)),
 			}
-		}),
-	)
+			app.render();
+		}
+		match receiver.as_ref()?.try_recv() {
+			Ok(answer) => Some(answer.map(Json::String)),
+			Err(flume::TryRecvError::Empty) => None,
+			Err(error) => Some(Err(error.to_string())),
+		}
+	})
 }
 
 #[cfg(test)]

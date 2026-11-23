@@ -137,7 +137,7 @@ impl<A: 'static> Ui<A> {
 		if cfg!(target_arch = "wasm32") {
 			return;
 		}
-		self.doc.request_screenshot(Box::new(compose));
+		self.doc.request_screenshot(compose);
 		self.callbacks.shots.push(Box::new(then));
 	}
 

@@ -1,12 +1,10 @@
 //! The `questions` kind: picks, steps, required/skip rules and who owns the
 //! state.
 
-mod support;
-
 use serde_json::{Value, json};
-use stencil_surface::Output;
 use stencil_ui::NodeId;
-use support::{Pane, apc};
+
+use crate::support::{Pane, apc};
 
 /// Three questions: a required single pick, an optional multi pick with an
 /// Other field, a required single pick.
@@ -32,19 +30,6 @@ impl Pane {
 		let q = json!({"id": "q", "k": "questions", "p": p, "c": children});
 		self.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [q]}]]));
 		self.sync();
-	}
-
-	/// The events queued since the last take.
-	fn events(&mut self) -> Vec<Value> {
-		self
-			.view
-			.take()
-			.into_iter()
-			.filter_map(|out| match out {
-				Output::Event(ev) => Some(ev),
-				_ => None,
-			})
-			.collect()
 	}
 
 	/// Clicks the part doing `kind` with `value` and syncs.
@@ -74,7 +59,7 @@ impl Pane {
 	}
 
 	/// Whether choice `value` is drawn picked.
-	fn on(&self, value: &str) -> bool {
+	fn picked(&self, value: &str) -> bool {
 		let el = self.find("choice", value).expect("choice drawn");
 		self.app.ui.has_class(el, "on")
 	}
@@ -93,15 +78,15 @@ impl Pane {
 fn a_pick_shows_at_once_and_reports_a_change() {
 	let mut pane = Pane::new();
 	pane.questions(json!({}), &[]);
-	assert!(!pane.on("deleg"));
+	assert!(!pane.picked("deleg"));
 	pane.hit("choice", "deleg");
-	assert!(pane.on("deleg"));
-	assert!(!pane.on("ask"));
+	assert!(pane.picked("deleg"));
+	assert!(!pane.picked("ask"));
 	assert_eq!(pane.events(), [
 		json!({"ev": "change", "id": "q", "item": "dir", "value": "deleg", "sf": "s1"})
 	]);
 	pane.hit("choice", "ask");
-	assert!(pane.on("ask") && !pane.on("deleg"), "a single pick replaces the other");
+	assert!(pane.picked("ask") && !pane.picked("deleg"), "a single pick replaces the other");
 	assert_eq!(pane.events(), [
 		json!({"ev": "change", "id": "q", "item": "dir", "value": "ask", "sf": "s1"})
 	]);
@@ -116,7 +101,7 @@ fn a_multi_pick_flips_each_choice() {
 	pane.hit("choice", "a");
 	pane.hit("choice", "b");
 	pane.hit("choice", "a");
-	assert!(!pane.on("a") && pane.on("b"));
+	assert!(!pane.picked("a") && pane.picked("b"));
 	assert_eq!(pane.events(), [
 		json!({"ev": "change", "id": "q", "item": "parts", "value": ["a"], "sf": "s1"}),
 		json!({"ev": "change", "id": "q", "item": "parts", "value": ["a", "b"], "sf": "s1"}),
@@ -183,7 +168,7 @@ fn the_programs_step_and_answers_win_when_they_change() {
 	let mut pane = Pane::new();
 	pane.questions(json!({"step": 1, "answers": {"parts": ["a"]}}), &[]);
 	pane.hit("choice", "b");
-	assert!(pane.on("a") && pane.on("b"));
+	assert!(pane.picked("a") && pane.picked("b"));
 	pane.hit("act", "next");
 	assert_eq!(pane.count(), "3 of 3");
 	// Unchanged props keep the user's state.
@@ -196,7 +181,7 @@ fn the_programs_step_and_answers_win_when_they_change() {
 	assert_eq!(pane.count(), "1 of 3", "the program's step wins once it changes");
 	pane.frame(json!([["set", "q", {"items": items(), "step": 1, "answers": {"parts": []}}]]));
 	pane.sync();
-	assert!(!pane.on("a") && !pane.on("b"), "the program's answer wins once it changes");
+	assert!(!pane.picked("a") && !pane.picked("b"), "the program's answer wins once it changes");
 }
 
 #[test]
@@ -205,7 +190,7 @@ fn a_list_opens_another_question_on_click() {
 	pane.questions(json!({"variant": "list", "answers": {"parts": ["a"]}}), &[]);
 	assert!(pane.find("choice", "a").is_none(), "only the current question shows its choices");
 	pane.hit("open", "1");
-	assert!(pane.on("a"));
+	assert!(pane.picked("a"));
 	assert_eq!(pane.events(), [json!({"ev": "select", "id": "q", "item": "parts", "sf": "s1"})]);
 }
 
@@ -244,7 +229,7 @@ fn a_closed_surface_neither_picks_nor_sends() {
 	pane.sync();
 	pane.events();
 	pane.hit("choice", "deleg");
-	assert!(!pane.on("deleg"));
+	assert!(!pane.picked("deleg"));
 	pane.hit("act", "next");
 	assert_eq!(pane.events(), [] as [Value; 0]);
 	assert_eq!(pane.count(), "1 of 3");

@@ -36,7 +36,7 @@ use crate::{
 	icons,
 	kinds::{
 		chips,
-		menu::{self, Item, Opts, Pick, Variant},
+		menu::{self, Item, Opts, Variant},
 	},
 	props::Props,
 	view::{Cx, Mounted, Pass, State},
@@ -384,35 +384,34 @@ fn draw_menu<A: HasUi>(
 	let mut groups = HashMap::default();
 	radio_groups(&mb.items, &mut groups);
 	let (pl, nid, mid) = (Rc::clone(local), node.to_owned(), mb.id.clone());
-	let pick: Pick<A> =
-		Rc::new(move |st: &mut State, ui: &mut Ui<A>, act: &str, checked: Option<bool>| {
-			if let Some(on) = checked {
-				let mut l = pl.borrow_mut();
-				match groups.get(act) {
-					Some(group) => {
-						l.radios
-							.entry(mid.clone())
-							.or_default()
-							.insert(group.clone(), act.to_owned());
-					},
-					None => {
-						l.checks
-							.entry(mid.clone())
-							.or_default()
-							.insert(act.to_owned(), on);
-					},
-				}
+	let pick = move |st: &mut State, ui: &mut Ui<A>, act: &str, checked: Option<bool>| {
+		if let Some(on) = checked {
+			let mut l = pl.borrow_mut();
+			match groups.get(act) {
+				Some(group) => {
+					l.radios
+						.entry(mid.clone())
+						.or_default()
+						.insert(group.clone(), act.to_owned());
+				},
+				None => {
+					l.checks
+						.entry(mid.clone())
+						.or_default()
+						.insert(act.to_owned(), on);
+				},
 			}
-			let mut ev = json!({ "ev": "action", "id": nid, "act": act, "item": mid });
-			if let Some(on) = checked {
-				ev["checked"] = Value::Bool(on);
-			}
-			st.event(ev);
-			if close_menu(ui, &pl, &mid) {
-				toggled(st, &nid, &mid, false);
-			}
-			st.dirty = true;
-		});
+		}
+		let mut ev = json!({ "ev": "action", "id": nid, "act": act, "item": mid });
+		if let Some(on) = checked {
+			ev["checked"] = Value::Bool(on);
+		}
+		st.event(ev);
+		if close_menu(ui, &pl, &mid) {
+			toggled(st, &nid, &mid, false);
+		}
+		st.dirty = true;
+	};
 	let is_open = local.borrow().shown.as_deref() == Some(mb.id.as_str());
 	let opts =
 		Opts { variant: Variant::Default, active: active.filter(|_| is_open), end: false };

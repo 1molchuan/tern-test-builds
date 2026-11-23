@@ -5495,7 +5495,7 @@ pub(crate) mod tests {
 		let said = |report: &[u8]| {
 			let mut screen = stencil_term::Screen::new(80, 24);
 			screen.feed(report);
-			Some(Terminal::remote(screen, Box::new(Played), &stencil_term::Inbox::new()))
+			Some(Terminal::remote(screen, Played, &stencil_term::Inbox::new()))
 		};
 		let mut omp = Pane::new(1, PathBuf::from("/tmp"), Some(String::from("omp")));
 		omp.running = running("omp");
@@ -5520,7 +5520,7 @@ pub(crate) mod tests {
 			for frame in frames {
 				screen.feed(frame.as_bytes());
 			}
-			Some(Terminal::remote(screen, Box::new(Played), &stencil_term::Inbox::new()))
+			Some(Terminal::remote(screen, Played, &stencil_term::Inbox::new()))
 		};
 		let mut block = Pane::new(1, PathBuf::from("/tmp"), None);
 		block.plugin = Some(PluginPane {
@@ -5552,7 +5552,7 @@ pub(crate) mod tests {
 			let config = stencil_term::Config { surfaces: true, ..stencil_term::Config::default() };
 			let mut screen = stencil_term::Screen::with_config(80, 24, config);
 			screen.feed(format!("\x1b_tsp;o;{body}\x1b\\").as_bytes());
-			Some(Terminal::remote(screen, Box::new(Played), &stencil_term::Inbox::new()))
+			Some(Terminal::remote(screen, Played, &stencil_term::Inbox::new()))
 		};
 		let mut app = Pane::new(1, PathBuf::from("/tmp"), None);
 		app.running = Some(Running { line: "viewer".into(), started: Instant::now() });
@@ -5746,8 +5746,7 @@ pub(crate) mod tests {
 				Arc::new(stencil_lens::Registry::default()),
 			),
 		);
-		s.pane_mut(id).expect("the pane").term =
-			Some(Terminal::remote(screen, Box::new(Played), &inbox));
+		s.pane_mut(id).expect("the pane").term = Some(Terminal::remote(screen, Played, &inbox));
 		inbox.push(output.as_bytes());
 		s.poll();
 	}
@@ -5854,8 +5853,7 @@ pub(crate) mod tests {
 		for id in [agent, other] {
 			let feed = stencil_term::Inbox::new();
 			let screen = stencil_term::Screen::new(80, 24);
-			s.pane_mut(id).expect("the pane").term =
-				Some(Terminal::remote(screen, Box::new(Played), &feed));
+			s.pane_mut(id).expect("the pane").term = Some(Terminal::remote(screen, Played, &feed));
 			feeds.push(feed);
 		}
 		let play = |s: &mut Session, pane: usize, output: &str| {
@@ -5908,7 +5906,7 @@ pub(crate) mod tests {
 		let id = s.focus_id().expect("a pane");
 		let feed = stencil_term::Inbox::new();
 		s.pane_mut(id).expect("the pane").term =
-			Some(Terminal::remote(stencil_term::Screen::new(80, 24), Box::new(Played), &feed));
+			Some(Terminal::remote(stencil_term::Screen::new(80, 24), Played, &feed));
 		s.set_window_focused(false);
 		let play = |s: &mut Session, report: &str| {
 			feed.push(format!("\x1b]7501;{report}\x07").as_bytes());
@@ -5964,8 +5962,7 @@ pub(crate) mod tests {
 		for id in [agent, other] {
 			let feed = stencil_term::Inbox::new();
 			let screen = stencil_term::Screen::new(80, 24);
-			s.pane_mut(id).expect("the pane").term =
-				Some(Terminal::remote(screen, Box::new(Played), &feed));
+			s.pane_mut(id).expect("the pane").term = Some(Terminal::remote(screen, Played, &feed));
 			feeds.push(feed);
 		}
 		let play = |s: &mut Session, pane: usize, output: &str| {
@@ -6374,8 +6371,7 @@ pub(crate) mod tests {
 				Arc::new(stencil_lens::Registry::default()),
 			),
 		);
-		s.pane_mut(id).expect("the pane").term =
-			Some(Terminal::remote(screen, Box::new(Played), &inbox));
+		s.pane_mut(id).expect("the pane").term = Some(Terminal::remote(screen, Played, &inbox));
 		let play = |s: &mut Session, output: &str| {
 			inbox.push(output.as_bytes());
 			s.poll();
@@ -6422,8 +6418,7 @@ pub(crate) mod tests {
 				Arc::new(stencil_lens::Registry::default()),
 			),
 		);
-		s.pane_mut(id).expect("the pane").term =
-			Some(Terminal::remote(screen, Box::new(Played), &inbox));
+		s.pane_mut(id).expect("the pane").term = Some(Terminal::remote(screen, Played, &inbox));
 		let play = |s: &mut Session, output: &str| {
 			inbox.push(output.as_bytes());
 			s.poll()

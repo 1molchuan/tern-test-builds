@@ -457,10 +457,10 @@ fn a_character_no_face_draws_is_told_once() {
 	let mut fonts = fonts();
 	let (count, last) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(0)));
 	let (counted, seen) = (Arc::clone(&count), Arc::clone(&last));
-	fonts.on_missing(Box::new(move |ch| {
+	fonts.on_missing(move |ch| {
 		counted.fetch_add(1, Ordering::Relaxed);
 		seen.store(ch.into(), Ordering::Relaxed);
-	}));
+	});
 	let unassigned = '\u{378}';
 	for style in [sans(13.0), mono(13.0), sans(20.0)] {
 		assert!(fonts.face_for_char(&style, unassigned).is_none());

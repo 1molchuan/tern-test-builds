@@ -222,17 +222,13 @@ pub fn ask_open(app: &mut Tern, id: u64) {
 		button: Some(String::from("Open")),
 		filters: filters(),
 	};
-	pathask::ask(
-		app,
-		ask,
-		Box::new(|app: &mut Tern, file: Option<FileRef>| {
-			if let Some(file) = file {
-				super::note_host_dir(app, &file);
-				app.session.switch_host(file.host);
-				open_path(app, &file.path);
-			}
-		}),
-	);
+	pathask::ask(app, ask, |app: &mut Tern, file: Option<FileRef>| {
+		if let Some(file) = file {
+			super::note_host_dir(app, &file);
+			app.session.switch_host(file.host);
+			open_path(app, &file.path);
+		}
+	});
 }
 
 /// Opens project `path`: its database in a block with the project applied.
@@ -295,19 +291,15 @@ pub fn ask_save_as(app: &mut Tern, id: u64, close: bool) {
 		button: Some(String::from("Save")),
 		filters: filters(),
 	};
-	pathask::ask(
-		app,
-		ask,
-		Box::new(move |app: &mut Tern, file: Option<FileRef>| {
-			if let Some(file) = file {
-				super::note_host_dir(app, &file);
-				save_to(app, id, &sqbpro::with_extension(&file.path), close);
-			} else {
-				execute::project_unsaved(app, id);
-			}
-			app.render();
-		}),
-	);
+	pathask::ask(app, ask, move |app: &mut Tern, file: Option<FileRef>| {
+		if let Some(file) = file {
+			super::note_host_dir(app, &file);
+			save_to(app, id, &sqbpro::with_extension(&file.path), close);
+		} else {
+			execute::project_unsaved(app, id);
+		}
+		app.render();
+	});
 }
 
 /// The block's project as saving it now writes it, before what the

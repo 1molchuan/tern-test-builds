@@ -315,7 +315,7 @@ rustup target add "$triple" >&2
 products=(-p stencil-tern --bin tern)
 case $target in
 macos-*)
-	products+=(--bin tern-tray)
+	products+=(-p stencil-tern-tray --bin tern-tray)
 	# Xcode 16.4's SDK, what the macOS runners linked against before.
 	# A runner image may carry it unpacked as $TERN_MACOS_SDK (the vmon
 	# `stencil-ci` template, tools/ci/vmon/stencil_ci_template.py), taken

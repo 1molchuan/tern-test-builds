@@ -19,7 +19,6 @@
 use std::{
 	fs,
 	path::{Path, PathBuf},
-	rc::Rc,
 	sync::{Arc, LazyLock},
 	time::{Duration, Instant, SystemTime},
 };
@@ -57,7 +56,7 @@ const READ_LIMITS: stencil_image::Limits =
 /// Has the browser views of `ui`'s document keep and draw stills of their
 /// pages in the shared store, opened now the first time.
 pub fn install(ui: &mut Ui<Tern>) {
-	use_page_stills(ui, Rc::new(Stills));
+	use_page_stills(ui, Stills);
 }
 
 /// The shared store as [`PageStills`].

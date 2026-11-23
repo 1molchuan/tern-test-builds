@@ -1,12 +1,11 @@
 //! The `stacktrace` kind: frame selection and opening, Copy, and inert
 //! surfaces.
 
-mod support;
-
 use serde_json::{Value, json};
 use stencil_surface::Output;
 use stencil_ui::{Modifiers, NodeId};
-use support::{Pane, apc};
+
+use crate::support::{Pane, apc};
 
 /// A trace: two app frames around two library frames.
 fn trace(extra: Value) -> Value {

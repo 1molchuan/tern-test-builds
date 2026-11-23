@@ -920,7 +920,7 @@ impl PageState {
 				EditCommand::Paste => agent::Edit::Paste,
 				_ => return,
 			};
-			page.edit(edit, Rc::new(Pasteboard(owner)));
+			page.edit(edit, Pasteboard(owner));
 			hosted.set(true);
 		});
 		if hosted.get() {
@@ -1398,7 +1398,7 @@ impl Views {
 		};
 		web.with_page(|page| {
 			if let engine::Page::Agent(page) = page {
-				page.edit(edit, Rc::new(Pasteboard(owner)));
+				page.edit(edit, Pasteboard(owner));
 				return;
 			}
 			if let (Some(engine), Some(view)) = (Engine::loaded(), page.view()) {
@@ -1590,15 +1590,15 @@ impl Views {
 		if let Ok(page) = web.page.try_borrow()
 			&& let Some(engine::Page::Agent(page)) = page.as_ref()
 		{
-			return page.call(call, op, Rc::new(Pasteboard(shared.hwnd())));
+			return page.call(call, op, Pasteboard(shared.hwnd()));
 		}
 		let Some(engine) = Engine::loaded() else {
 			return Some(Err(String::from("the page did not load: no web engine")));
 		};
 		if web.driver.borrow().is_none() {
 			let window = Rc::downgrade(shared);
-			let events = Box::new(move |event| report(&window, id, event));
-			let clipboard = Rc::new(Pasteboard(shared.hwnd()));
+			let events = move |event| report(&window, id, event);
+			let clipboard = Pasteboard(shared.hwnd());
 			let Some(driver) = drive::Driver::new(engine, &web, clipboard, events) else {
 				tracing::warn!(id = id.0, "cannot start driving a web view");
 				return Some(Err(String::from("the page did not load")));
@@ -1671,7 +1671,7 @@ fn open_hosted(web: &Rc<Web>, address: &Rc<RefCell<String>>) -> Result<engine::P
 		let present = web.present.borrow();
 		(Rc::downgrade(&present.state), present.window.addr())
 	};
-	let cursor = Box::new(move |shown: Cursor| {
+	let cursor = move |shown: Cursor| {
 		let Some(state) = state.upgrade() else {
 			return;
 		};
@@ -1680,7 +1680,7 @@ fn open_hosted(web: &Rc<Web>, address: &Rc<RefCell<String>>) -> Result<engine::P
 		if state.hovered.get() {
 			cursor::set_system(shown);
 		}
-	});
+	};
 	let reports = web.present.borrow().state.shared.clone();
 	let url = address.borrow().clone();
 	let page = host.page(web.store.as_deref(), &url, reporter(&reports, web.id, address), cursor)?;

@@ -5064,7 +5064,7 @@ impl Daemon {
 			}
 			return;
 		}
-		let have = have.filter(|_| !client.json);
+		let have = have.filter(|_| !client.json && epoch == current);
 		p.term.set_surface_clock(clock);
 		let numbering = p.term.screen().history_generation();
 		p.sent.numbered(p.seq, numbering);
@@ -9257,7 +9257,7 @@ done
 	/// test writes ([`written`]).
 	pub(super) fn fed_pane(daemon: &mut Daemon, pane: u64, window: &str) {
 		let inbox = Inbox::new();
-		let term = Terminal::remote(stencil_term::Screen::new(20, 4), Box::new(Quiet), &inbox);
+		let term = Terminal::remote(stencil_term::Screen::new(20, 4), Quiet, &inbox);
 		daemon.panes.insert(pane, Pane {
 			term,
 			open: true,
@@ -9348,7 +9348,7 @@ done
 		let inbox = p.inbox.clone().expect("its inbox");
 		let config = stencil_term::Config { surfaces: true, ..stencil_term::Config::default() };
 		let screen = stencil_term::Screen::with_config(80, 24, config);
-		p.term = Terminal::remote(screen, Box::new(Typed(tx)), &inbox);
+		p.term = Terminal::remote(screen, Typed(tx), &inbox);
 		let window = hello_at(&mut daemon, 1, wire::VERSION);
 		daemon.note(Note::Request(1, Request::Surfaces {
 			enabled:       true,
@@ -9453,7 +9453,19 @@ done
 		have: Option<u64>,
 	) -> Vec<Reply> {
 		daemon.note(Note::Request(id, Request::Sync { pane, epoch, have }));
-		heard(rx)
+		applied(daemon, rx, id)
+	}
+
+	/// Reads replies as a viewer that immediately applies its pane frames.
+	fn applied(daemon: &mut Daemon, rx: &Frames, id: u64) -> Vec<Reply> {
+		let mut replies = Vec::new();
+		for reply in received(rx) {
+			match reply {
+				Reply::PaneReceipt { pane, bytes } => daemon.pane_credit(id, pane, bytes),
+				reply => replies.push(reply),
+			}
+		}
+		replies
 	}
 
 	/// The replies on pane `pane`'s stream among `replies`.
@@ -9533,7 +9545,7 @@ done
 		for (_, bytes) in outputs(&heard(&window)) {
 			inbox.push(&bytes);
 		}
-		let mut mirror = Terminal::remote(stencil_term::Screen::new(20, 4), Box::new(Quiet), &inbox);
+		let mut mirror = Terminal::remote(stencil_term::Screen::new(20, 4), Quiet, &inbox);
 		mirror.pump();
 		let copies: Vec<_> = mirror
 			.events()
@@ -9647,7 +9659,7 @@ done
 		for n in 0..64 {
 			written(&mut daemon, 7, long(n).as_bytes());
 		}
-		heard(&window);
+		applied(&mut daemon, &window, 1);
 		let kept = daemon.panes[&7].sent.since(1).expect("all kept");
 		assert!(kept.iter().map(SharedFrame::len).sum::<usize>() > CHEAP_REPLAY);
 		let replies = synced(&mut daemon, &window, 1, 7, epoch, Some(1));
@@ -9656,7 +9668,7 @@ done
 		for n in 0..600 {
 			written(&mut daemon, 7, long(n).as_bytes());
 		}
-		heard(&window);
+		applied(&mut daemon, &window, 1);
 		assert!(daemon.panes[&7].sent.since(65).is_none(), "the oldest went");
 		let replies = synced(&mut daemon, &window, 1, 7, epoch, Some(65));
 		assert!(fresh(&replies), "{:?}", replies.len());
@@ -9893,7 +9905,7 @@ done
 	) -> Vec<Reply> {
 		let page = Request::HistoryPage { pane, before, max: 1 << 10, generation };
 		daemon.note(Note::Request(id, page));
-		heard(rx)
+		applied(daemon, rx, id)
 	}
 
 	/// Whether `replies` bring pane `pane` into sync afresh at width `cols`

@@ -28,7 +28,7 @@ use ndk::{
 use ndk_sys as ffi;
 use stencil_thread::{Builder, Qos};
 
-use crate::camera::{CameraConfig, CameraError, Planes, Sink};
+use crate::camera::{CameraConfig, CameraError, Frame, Planes};
 
 #[link(name = "camera2ndk")]
 unsafe extern "C" {}
@@ -90,7 +90,7 @@ pub fn access() -> bool {
 	})
 }
 
-pub fn request_access(done: Box<dyn FnOnce(bool) + Send>) {
+pub fn request_access(done: impl FnOnce(bool) + Send + 'static) {
 	if access() {
 		done(true);
 		return;
@@ -303,7 +303,10 @@ unsafe fn entry(
 	(status == ffi::camera_status_t::ACAMERA_OK && entry.count > 0).then_some(entry)
 }
 
-pub fn open(config: CameraConfig, mut sink: Sink) -> Result<Camera, CameraError> {
+pub fn open(
+	config: CameraConfig,
+	mut sink: impl FnMut(Frame) + Send + 'static,
+) -> Result<Camera, CameraError> {
 	if !access() {
 		return Err(CameraError::Denied);
 	}

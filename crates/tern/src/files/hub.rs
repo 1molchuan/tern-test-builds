@@ -536,7 +536,7 @@ impl Drop for Hub {
 fn watcher(tx: &Sender<Msg>) -> Option<stencil_os::watch::FileWatch> {
 	use stencil_os::watch::{self, Event};
 	let tx = tx.clone();
-	let sink: watch::Sink = Box::new(move |events: Vec<Event>| {
+	let sink = move |events: Vec<Event>| {
 		let paths = events
 			.into_iter()
 			.filter_map(|event| match event {
@@ -545,7 +545,7 @@ fn watcher(tx: &Sender<Msg>) -> Option<stencil_os::watch::FileWatch> {
 			})
 			.collect();
 		let _ = tx.send(Msg::Watch(paths));
-	});
+	};
 	watch::files(WATCH_LATENCY, sink)
 		.inspect_err(|error| {
 			tracing::warn!(error = %error, "cannot watch open files");

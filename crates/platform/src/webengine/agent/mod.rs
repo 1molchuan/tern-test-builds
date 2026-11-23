@@ -426,7 +426,7 @@ impl Host {
 		url: &str,
 		report: Report,
 		#[cfg(target_os = "macos")] sink: Sink,
-		cursor: Box<dyn Fn(Cursor)>,
+		cursor: impl Fn(Cursor) + 'static,
 	) -> Result<Page, String> {
 		if let Some(why) = self.gone.borrow().clone() {
 			return Err(why);

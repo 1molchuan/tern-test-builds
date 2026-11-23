@@ -42,7 +42,7 @@ pub fn install(mtm: MainThreadMarker) {
 	// SAFETY: string keys to property-list values, as `registerDefaults:`
 	// expects.
 	unsafe { NSUserDefaults::standardUserDefaults().registerDefaults(&defaults) };
-	instance::set_waker(Box::new(|| DispatchQueue::main().exec_async(forward_launches)));
+	instance::set_waker(|| DispatchQueue::main().exec_async(forward_launches));
 	SERVICES.with(|services| {
 		let services = services.get_or_init(|| Services::new(mtm));
 		let provider: &AnyObject = services;

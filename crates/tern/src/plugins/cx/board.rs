@@ -252,7 +252,7 @@ fn call(
 			&mut app,
 			"board",
 			Some(Instant::now() + Duration::from_secs(30)),
-			Box::new(move |app, _| {
+			move |app, _| {
 				if app.session.pane(id).is_none() {
 					return Some(Err("board pane closed".into()));
 				}
@@ -273,7 +273,7 @@ fn call(
 						saved
 					},
 				}
-			}),
+			},
 		);
 	}
 	let Some(path) = path else {
@@ -302,10 +302,10 @@ fn hold(
 		app,
 		"board",
 		Some(Instant::now() + Duration::from_secs(30)),
-		Box::new(move |_, _| match recv.try_recv() {
+		move |_, _| match recv.try_recv() {
 			Ok(value) => Some(value),
 			Err(flume::TryRecvError::Empty) => None,
 			Err(e) => Some(Err(e.to_string())),
-		}),
+		},
 	)
 }

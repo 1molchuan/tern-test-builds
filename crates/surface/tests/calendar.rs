@@ -1,12 +1,11 @@
 //! `calendar` and `date`: picks, ranges, `min`/`max`, local state against
 //! the program's props, the date popover and inert surfaces.
 
-mod support;
-
 use serde_json::{Value, json};
 use stencil_surface::Output;
 use stencil_ui::NodeId;
-use support::{Pane, apc};
+
+use crate::support::{Pane, apc};
 
 /// A pane showing node `node` alone in `main`.
 fn pane_with(node: &Value) -> Pane {

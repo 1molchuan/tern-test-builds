@@ -743,16 +743,12 @@ pub fn ask_save_as(app: &mut Tern, id: u64, rename: bool) {
 		button:  rename.then(|| String::from("Rename")),
 		filters: notebook_filters(),
 	};
-	pathask::ask(
-		app,
-		ask,
-		Box::new(move |app, file| {
-			if let Some(file) = file {
-				note_dir(app, &file);
-				save_as(app, id, &file.path, rename);
-			}
-		}),
-	);
+	pathask::ask(app, ask, move |app, file| {
+		if let Some(file) = file {
+			note_dir(app, &file);
+			save_as(app, id, &file.path, rename);
+		}
+	});
 }
 
 /// Saves block `id` to `path` and goes on there; `rename` removes the old
@@ -961,16 +957,12 @@ pub fn ask_export(app: &mut Tern, id: u64, what: Export) {
 			extensions: vec![String::from(ext)],
 		}],
 	};
-	pathask::ask(
-		app,
-		ask,
-		Box::new(move |app, file| {
-			if let Some(file) = file {
-				note_dir(app, &file);
-				export(app, id, what, &file.path);
-			}
-		}),
-	);
+	pathask::ask(app, ask, move |app, file| {
+		if let Some(file) = file {
+			note_dir(app, &file);
+			export(app, id, what, &file.path);
+		}
+	});
 }
 
 /// Writes block `id`'s export to `path` on its host: on a worker here
@@ -1135,16 +1127,12 @@ pub fn open_dialog(app: &mut Tern) {
 		button: None,
 		filters: notebook_filters(),
 	};
-	pathask::ask(
-		app,
-		ask,
-		Box::new(|app, file| {
-			if let Some(file) = file {
-				note_dir(app, &file);
-				super::open_file(app, file, Where::Default);
-			}
-		}),
-	);
+	pathask::ask(app, ask, |app, file| {
+		if let Some(file) = file {
+			note_dir(app, &file);
+			super::open_file(app, file, Where::Default);
+		}
+	});
 }
 
 /// Applies what block `id`'s document did: the load landing, a save

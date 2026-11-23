@@ -140,7 +140,7 @@ fn inventory(
 		app,
 		"process inventory",
 		Some(Instant::now() + Duration::from_secs(10)),
-		Box::new(move |app, _| {
+		move |app, _| {
 			let snapshot = app
 				.procs
 				.latest_snapshot(hosts::LOCAL)
@@ -164,7 +164,7 @@ fn inventory(
 				.collect();
 			Some(Ok(json!({ "local": true, "sample": snapshot.seq, "total": total,
 				"more": total.saturating_sub(processes.len()), "processes": processes })))
-		}),
+		},
 	)
 }
 
@@ -237,27 +237,21 @@ impl UserData for ProcsCx<'_> {
 				profiler::record_for(&mut app, crate::session::hosts::LOCAL, pid, &name, seconds)
 					.map_err(mlua::Error::runtime)?;
 			let deadline = Instant::now() + Duration::from_secs(u64::from(seconds) + 120);
-			pending::hold(
-				lua,
-				&mut app,
-				"process profile",
-				Some(deadline),
-				Box::new(move |app, _| {
-					if app.session.pane(pane).is_none() {
-						return Some(Err(format!("profile block {pane} closed")));
-					}
-					let mut value = profiler::read(app, pane, &Caps::default());
-					match value["show"].as_str() {
-						Some("ready") => {
-							value["pane"] = json!(lua_id(pane));
-							Some(Ok(value))
-						},
-						Some("failed") => Some(Err(value["error"].to_string())),
-						Some("interrupted") => Some(Err(String::from("profile recording interrupted"))),
-						_ => None,
-					}
-				}),
-			)
+			pending::hold(lua, &mut app, "process profile", Some(deadline), move |app, _| {
+				if app.session.pane(pane).is_none() {
+					return Some(Err(format!("profile block {pane} closed")));
+				}
+				let mut value = profiler::read(app, pane, &Caps::default());
+				match value["show"].as_str() {
+					Some("ready") => {
+						value["pane"] = json!(lua_id(pane));
+						Some(Ok(value))
+					},
+					Some("failed") => Some(Err(value["error"].to_string())),
+					Some("interrupted") => Some(Err(String::from("profile recording interrupted"))),
+					_ => None,
+				}
+			})
 		});
 	}
 }

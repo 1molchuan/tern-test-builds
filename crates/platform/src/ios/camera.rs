@@ -80,7 +80,7 @@ pub fn access() -> bool {
 	status() == AVAuthorizationStatus::Authorized
 }
 
-pub fn request_access(done: Box<dyn FnOnce(bool) + Send>) {
+pub fn request_access(done: impl FnOnce(bool) + Send + 'static) {
 	let status = status();
 	// Denied or restricted: iOS asks once, then only Settings can change it.
 	if status != AVAuthorizationStatus::NotDetermined {
@@ -160,7 +160,10 @@ impl Drop for Camera {
 	}
 }
 
-pub fn open(config: CameraConfig, sink: Sink) -> Result<Camera, CameraError> {
+pub fn open(
+	config: CameraConfig,
+	sink: impl FnMut(Frame) + Send + 'static,
+) -> Result<Camera, CameraError> {
 	if !access() {
 		return Err(CameraError::Denied);
 	}
@@ -243,8 +246,9 @@ define_class!(
 
 impl Output {
 	/// A delegate handing frames `config` describes to `sink`.
-	fn new(sink: Sink, config: CameraConfig) -> Retained<Self> {
-		let this = Self::alloc().set_ivars(OutputIvars { sink: Mutex::new(Some(sink)), config });
+	fn new(sink: impl FnMut(Frame) + Send + 'static, config: CameraConfig) -> Retained<Self> {
+		let this =
+			Self::alloc().set_ivars(OutputIvars { sink: Mutex::new(Some(Box::new(sink))), config });
 		// SAFETY: `NSObject`'s designated initializer.
 		unsafe { msg_send![super(this), init] }
 	}

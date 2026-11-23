@@ -623,7 +623,7 @@ pub fn open_send(app: &mut Tern, snippet: super::file::send::Snippet) {
 ///
 /// The card sits across the pane near its top and the window stays
 /// undimmed; without a pane on screen it is centered over the dimmed window.
-pub fn ask(app: &mut Tern, ask: Ask, reply: Reply) {
+pub fn ask(app: &mut Tern, ask: Ask, reply: impl FnOnce(Option<Answer>) + 'static) {
 	let Ask { placeholder, icon, action, question } = ask;
 	let (mode, value) = match question {
 		Question::Items(items) => (Mode::Items(items.into()), None),
@@ -635,7 +635,7 @@ pub fn ask(app: &mut Tern, ask: Ask, reply: Reply) {
 		(Some(_), true) => "Enter text",
 	};
 	open(app, mode, icon, label, &placeholder);
-	app.picker.reply = Some(reply);
+	app.picker.reply = Some(Box::new(reply));
 	let (root, input, list) = (app.picker.root, app.picker.input, app.picker.list);
 	match value {
 		Some(value) => {
@@ -659,7 +659,11 @@ pub fn ask(app: &mut Tern, ask: Ask, reply: Reply) {
 /// Asks host path ask `ask` in the file browser over its host's files
 /// (through its daemon); `reply` takes the answer once the picker closes.
 /// A host that isn't connected answers `None` at once.
-pub fn pick_path(app: &mut Tern, ask: PathAsk, reply: PathReply) {
+pub fn pick_path(
+	app: &mut Tern,
+	ask: PathAsk,
+	reply: impl FnOnce(&mut Tern, Option<FileRef>) + 'static,
+) {
 	let PathAsk { host, dir, title, kind, .. } = ask;
 	let Some(client) = app.session.files_client(host) else {
 		stencil_kit::toast_level(
@@ -691,7 +695,7 @@ pub fn pick_path(app: &mut Tern, ask: PathAsk, reply: PathReply) {
 	open(app, mode, Icon::File, &title, &placeholder);
 	app.picker.source = source;
 	app.picker.host = name.map_or_default(|h| format!("{h}:"));
-	app.picker.asked = Some(PathPick { kind, host, reply, replace: None });
+	app.picker.asked = Some(PathPick { kind, host, reply: Box::new(reply), replace: None });
 	let input = app.picker.input;
 	match &saving {
 		Some(name) => {

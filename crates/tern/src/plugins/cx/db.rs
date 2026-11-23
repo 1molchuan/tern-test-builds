@@ -144,22 +144,16 @@ impl UserData for DbCx<'_> {
 				quotes:  app.session.settings.sqlite.quotes,
 				project: None,
 			});
-			pending::hold(
-				lua,
-				&mut app,
-				"db.open",
-				None,
-				Box::new(move |_, _| {
-					db.reply(opened).map(|reply| match reply {
-						Reply::Opened(Ok(_)) => {
-							dbs.0.borrow_mut().open.insert(id, Rc::clone(&db));
-							Ok(json!(id))
-						},
-						Reply::Opened(Err(error)) => Err(error),
-						_ => Err(String::from("db: the engine answered something else")),
-					})
-				}),
-			)
+			pending::hold(lua, &mut app, "db.open", None, move |_, _| {
+				db.reply(opened).map(|reply| match reply {
+					Reply::Opened(Ok(_)) => {
+						dbs.0.borrow_mut().open.insert(id, Rc::clone(&db));
+						Ok(json!(id))
+					},
+					Reply::Opened(Err(error)) => Err(error),
+					_ => Err(String::from("db: the engine answered something else")),
+				})
+			})
 		});
 		methods.add_method("tables", |lua, cx, id: u64| {
 			let db = database(lua, id)?;
@@ -233,7 +227,7 @@ fn hold(
 	mut finish: impl FnMut(Reply) -> Result<Json, String> + 'static,
 ) -> mlua::Result<mlua::AnyUserData> {
 	let ticket = db.db.submit(op);
-	pending::hold(lua, app, "db", None, Box::new(move |_, _| db.reply(ticket).map(&mut finish)))
+	pending::hold(lua, app, "db", None, move |_, _| db.reply(ticket).map(&mut finish))
 }
 
 /// The rows an [`Op::Rows`] read.

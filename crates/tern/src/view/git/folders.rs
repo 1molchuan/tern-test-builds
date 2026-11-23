@@ -44,7 +44,8 @@ pub struct Folders {
 
 /// Opens the picker on `dir` (typed form; `~/` when empty) of `source`;
 /// Clone here hands the folder shown to `pick`.
-pub fn open(app: &mut Tern, source: Source, dir: &str, pick: OnPick) {
+pub fn open(app: &mut Tern, source: Source, dir: &str, pick: impl Fn(&mut Tern, String) + 'static) {
+	let pick: OnPick = Rc::new(pick);
 	let dir = folder_of(dir);
 	let spec = Spec::new("Clone into")
 		.sub(dir.clone())

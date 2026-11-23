@@ -849,7 +849,7 @@ fn phone_clone_fields(app: &mut Tern, parent: NodeId) {
 			return;
 		};
 		let (dir, _) = pathpick::split(app.ui.input_value(input));
-		let pick = Rc::new(|app: &mut Tern, dir: String| {
+		let pick = |app: &mut Tern, dir: String| {
 			let Some(input) = field(app, F::Dest) else {
 				return;
 			};
@@ -859,7 +859,7 @@ fn phone_clone_fields(app: &mut Tern, parent: NodeId) {
 				derive_dest(app);
 			}
 			revalidate(app);
-		});
+		};
 		super::folders::open(app, host_source(app), &dir, pick);
 	});
 	app.git.dialog.fields.push((F::Dest, r.input));

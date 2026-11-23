@@ -580,7 +580,7 @@ mod tests {
 			screen.feed(output);
 			let inbox = stencil_term::Inbox::new();
 			let pane = s.pane_mut(id).expect("the pane");
-			pane.term = Some(stencil_term::Terminal::remote(screen, Box::new(Played), &inbox));
+			pane.term = Some(stencil_term::Terminal::remote(screen, Played, &inbox));
 			Mark::of(pane)
 		};
 		let done = b"\x1b]7501;state=done:app=omp\x07";

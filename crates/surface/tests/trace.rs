@@ -5,9 +5,7 @@ use serde_json::{Value, json};
 use stencil_surface::Output;
 use stencil_ui::{Modifiers, NodeId};
 
-mod support;
-
-use support::{Pane, apc};
+use crate::support::{Pane, apc};
 
 /// A rail trace whose second line has expanded content (`out`, keyed `l2`).
 fn rail(open: Option<bool>) -> Value {

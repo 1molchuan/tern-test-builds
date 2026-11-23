@@ -9,8 +9,8 @@
 //!     label: name.clone(), ..Default::default()
 //! }).collect::<Vec<_>>();
 //! let popup = Completion::mount(ui, "mentions", "Mentions", &rows, caret,
-//!     Rc::new(|composer, i| composer.insert_mention(i)),
-//!     Rc::new(|composer, i| composer.preview_mention(i)));
+//!     |composer, i| composer.insert_mention(i),
+//!     |composer, i| composer.preview_mention(i));
 //! ```
 
 use std::{
@@ -38,9 +38,6 @@ const WIDTH: f32 = 380.0;
 const HEIGHT: f32 = 260.0;
 const GAP: f32 = 4.0;
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-
-/// Picks or selects row `i` for the list's owner.
-pub type OnRow<A> = Rc<dyn Fn(&mut A, usize)>;
 
 /// Result of routing an editor key to a completion list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,8 +81,8 @@ impl<A: 'static> Completion<A> {
 		label: &str,
 		rows: &[ListboxRow],
 		caret: Rect,
-		pick: OnRow<A>,
-		hover: OnRow<A>,
+		pick: impl Fn(&mut A, usize) + 'static,
+		hover: impl Fn(&mut A, usize) + 'static,
 	) -> Self {
 		Self::mount_capped(ui, class, label, rows, caret, LIMIT, pick, hover)
 	}
@@ -98,8 +95,8 @@ impl<A: 'static> Completion<A> {
 		rows: &[ListboxRow],
 		caret: Rect,
 		max_rows: usize,
-		pick: OnRow<A>,
-		hover: OnRow<A>,
+		pick: impl Fn(&mut A, usize) + 'static,
+		hover: impl Fn(&mut A, usize) + 'static,
 	) -> Self {
 		Self::mount_with_pointer(
 			ui,
@@ -122,8 +119,8 @@ impl<A: 'static> Completion<A> {
 		rows: &[ListboxRow],
 		caret: Rect,
 		max_rows: usize,
-		pick: OnRow<A>,
-		hover: OnRow<A>,
+		pick: impl Fn(&mut A, usize) + 'static,
+		hover: impl Fn(&mut A, usize) + 'static,
 		pointer: CompletionPointer,
 	) -> Self {
 		let body = ui.body();
@@ -150,8 +147,8 @@ impl<A: 'static> Completion<A> {
 		label: &str,
 		rows: &[ListboxRow],
 		max_rows: usize,
-		pick: OnRow<A>,
-		hover: OnRow<A>,
+		pick: impl Fn(&mut A, usize) + 'static,
+		hover: impl Fn(&mut A, usize) + 'static,
 		pointer: CompletionPointer,
 	) -> Self {
 		let r = ui!(ui, parent =>
@@ -172,6 +169,8 @@ impl<A: 'static> Completion<A> {
 		ui.set_attr(r.root, "id", list_id.clone());
 		let mut nodes = Vec::with_capacity(rows.len().min(max_rows));
 		let mut ids = Vec::with_capacity(rows.len().min(max_rows));
+		let pick: Rc<dyn Fn(&mut A, usize)> = Rc::new(pick);
+		let hover: Rc<dyn Fn(&mut A, usize)> = Rc::new(hover);
 		let mut group = "";
 		for (i, row) in rows.iter().take(max_rows).enumerate() {
 			if row.group != group {

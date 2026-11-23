@@ -814,7 +814,7 @@ mod tests {
 		});
 		let inbox = stencil_term::Inbox::new();
 		app.session.pane_mut(id).expect("the pane").term =
-			Some(stencil_term::Terminal::remote(screen, Box::new(Quiet), &inbox));
+			Some(stencil_term::Terminal::remote(screen, Quiet, &inbox));
 		inbox.push(
 			b"\x1b]133;A\x07$ \x1b]133;C;cmdline=env\x07OTHER=straw\r\nFOUND=needle\r\nTWICE=a needle, a needle\r\n\x1b]133;D;0\x07",
 		);

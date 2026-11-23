@@ -1,11 +1,10 @@
 //! The `chart` kind's lines, areas and donuts: where points land in the
 //! domain, what their tooltips say, gaps, clamping and live updates.
 
-mod support;
-
 use serde_json::{Value, json};
 use stencil_ui::NodeId;
-use support::Pane;
+
+use crate::support::Pane;
 
 /// A pane showing `charts` in `main`.
 fn pane(charts: Value) -> Pane {

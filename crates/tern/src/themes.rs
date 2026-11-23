@@ -801,7 +801,7 @@ fn sync_folders(
 				let abs = folder.abs.clone();
 				let pending = Arc::clone(pending);
 				let notify = signal.clone();
-				let sink: stencil_os::watch::Sink = Box::new(move |events| {
+				let sink = move |events: Vec<stencil_os::watch::Event>| {
 					let relevant = events.iter().any(|event| match event {
 						stencil_os::watch::Event::Dir(p) => *p == abs,
 						stencil_os::watch::Event::Rescan(_)
@@ -812,7 +812,7 @@ fn sync_folders(
 						pending.lock().rescan = true;
 						let _ = notify.try_send(());
 					}
-				});
+				};
 				match stencil_os::watch::tree(&folder.abs, Duration::from_millis(50), sink) {
 					Ok(tree) => folder.tree = Some(tree),
 					Err(error) => tracing::debug!(
@@ -866,42 +866,39 @@ impl Watcher {
 			let folder_paths: Vec<PathBuf> = folders.iter().map(|f| f.abs.clone()).collect();
 			let pending = Arc::clone(&pending);
 			let notify = signal.clone();
-			stencil_os::watch::files(
-				Duration::from_millis(50),
-				Box::new(move |batch| {
-					let mut state = pending.lock();
-					let mut woke = false;
-					for event in batch {
-						match event {
-							stencil_os::watch::Event::File(path) => {
-								if folder_paths.iter().any(|folder| *folder == path) {
-									state.rescan = true;
-								} else if !state.files.contains(&path) {
-									state.files.push(path);
-								}
-								woke = true;
-							},
-							stencil_os::watch::Event::Removed(path) => {
+			stencil_os::watch::files(Duration::from_millis(50), move |batch| {
+				let mut state = pending.lock();
+				let mut woke = false;
+				for event in batch {
+					match event {
+						stencil_os::watch::Event::File(path) => {
+							if folder_paths.iter().any(|folder| *folder == path) {
 								state.rescan = true;
-								if !folder_paths.iter().any(|folder| *folder == path)
-									&& !state.files.contains(&path)
-								{
-									state.files.push(path);
-								}
-								woke = true;
-							},
-							stencil_os::watch::Event::Dir(_) | stencil_os::watch::Event::Rescan(_) => {
-								state.rescan = true;
-								woke = true;
-							},
-						}
+							} else if !state.files.contains(&path) {
+								state.files.push(path);
+							}
+							woke = true;
+						},
+						stencil_os::watch::Event::Removed(path) => {
+							state.rescan = true;
+							if !folder_paths.iter().any(|folder| *folder == path)
+								&& !state.files.contains(&path)
+							{
+								state.files.push(path);
+							}
+							woke = true;
+						},
+						stencil_os::watch::Event::Dir(_) | stencil_os::watch::Event::Rescan(_) => {
+							state.rescan = true;
+							woke = true;
+						},
 					}
-					drop(state);
-					if woke {
-						let _ = notify.try_send(());
-					}
-				}),
-			)
+				}
+				drop(state);
+				if woke {
+					let _ = notify.try_send(());
+				}
+			})
 			.map_err(|error| tracing::warn!(%error, "theme watch unavailable; polling"))
 			.ok()
 		};

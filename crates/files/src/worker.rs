@@ -46,7 +46,7 @@ use stencil_thread::{Builder, Qos, Wake};
 use stencil_vcs::{FileStatus, Repo, git::GitRepo};
 
 use crate::{
-	index::{Found, Indexer, WalkOpts},
+	index::{Found, Ignore, Indexer, WalkOpts},
 	listing::{self, Flags, Kind, Listing},
 	ops::{self, Trash},
 	proto::{Change, Event, Opts, Prio, RelPath, Request, join, rel_of},
@@ -56,9 +56,6 @@ use crate::{
 
 /// A git status request: generation, repo and the paths to look up.
 type GitJob = (u64, Arc<GitRepo>, Vec<u8>);
-
-/// Builds a fresh `(root-relative path, is_dir) -> ignored` predicate.
-type IgnoreFactory = Arc<dyn Fn() -> Box<dyn FnMut(&[u8], bool) -> bool + Send> + Send + Sync>;
 
 /// Most paths a filter index holds.
 const INDEX_CAP: usize = 2_000_000;
@@ -928,9 +925,9 @@ impl Main {
 			return;
 		}
 		let (tx, session) = (self.tx.clone(), root.session);
-		let sink: watch::Sink = Box::new(move |events| {
+		let sink = move |events| {
 			let _ = tx.send(Msg::Watch { session, events });
-		});
+		};
 		match watch::tree(&root.path, self.config.latency, sink) {
 			Ok(w) => {
 				if !w.recursive() {
@@ -1277,7 +1274,7 @@ impl Main {
 				INDEX_CAP
 			};
 			let repo = root.repo.clone();
-			let ignore: IgnoreFactory = Arc::new(move || {
+			let ignore = move || -> Ignore {
 				match repo
 					.as_ref()
 					.and_then(|r| r.git.excludes().ok().map(|e| (e, r.prefix.clone())))
@@ -1293,16 +1290,16 @@ impl Main {
 					},
 					None => Box::new(|_: &[u8], _: bool| false),
 				}
-			});
+			};
 			let (tx, session) = (self.tx.clone(), root.session);
 			let walk = WalkOpts { hidden: opts.hidden, search_ignored: opts.search_ignored, cap };
 			root.index = Some(Indexer::start(
 				root.path.clone(),
 				walk,
 				ignore,
-				Box::new(move |found| {
+				move |found| {
 					let _ = tx.send(Msg::Found { session, found });
-				}),
+				},
 			));
 		}
 		if let Some(ix) = &root.index {

@@ -1563,7 +1563,7 @@ impl PageView {
 					Edit::Undo => agent::Edit::Undo,
 					Edit::Redo => agent::Edit::Redo,
 				};
-				page.edit(edit, Rc::new(Pasteboard));
+				page.edit(edit, Pasteboard);
 				return;
 			}
 			let (Some(engine), Some(view)) = (Engine::loaded(), page.view()) else {
@@ -1754,11 +1754,11 @@ impl Inspector {
 		let web = web(id, view.clone(), rect, None, None);
 		let cursor = {
 			let view = view.clone();
-			Box::new(move |cursor| view.set_cursor(cursor))
+			move |cursor| view.set_cursor(cursor)
 		};
 		let menus = {
 			let view = view.clone();
-			Box::new(move |entries| view.show_menu(entries))
+			move |entries| view.show_menu(entries)
 		};
 		let page = inspected.page(closer(slot), sink(&web), cursor, menus);
 		web.page.replace(Some(Page::Agent(page)));
@@ -2478,15 +2478,15 @@ impl Views {
 		if let Ok(page) = web.page.try_borrow()
 			&& let Some(Page::Agent(page)) = page.as_ref()
 		{
-			return page.call(call, op, Rc::new(Pasteboard));
+			return page.call(call, op, Pasteboard);
 		}
 		let Some(engine) = Engine::loaded() else {
 			return Some(Err(String::from("the page did not load: no web engine")));
 		};
 		if web.driver.borrow().is_none() {
 			let target = entry.target.clone();
-			let report = Box::new(move |event| target.report(event));
-			let Some(driver) = drive::Driver::new(engine, web, Rc::new(Pasteboard), report) else {
+			let report = move |event| target.report(event);
+			let Some(driver) = drive::Driver::new(engine, web, Pasteboard, report) else {
 				tracing::warn!(id = id.0, "cannot start driving a web view");
 				return Some(Err(String::from("the page did not load")));
 			};
@@ -2554,7 +2554,7 @@ fn open_hosted(
 	let host = agent_host()?;
 	let cursor = {
 		let view = web.present.borrow().view.clone();
-		Box::new(move |cursor| view.set_cursor(cursor))
+		move |cursor| view.set_cursor(cursor)
 	};
 	let url = address.borrow().clone();
 	host

@@ -65,7 +65,7 @@ pub type PathReply = Box<dyn FnOnce(&mut Tern, Option<FileRef>)>;
 
 /// Asks for a path on `ask.host`: the system's dialog on this machine, the
 /// picker over the host's files elsewhere. `reply` takes the answer.
-pub fn ask(app: &mut Tern, ask: PathAsk, reply: PathReply) {
+pub fn ask(app: &mut Tern, ask: PathAsk, reply: impl FnOnce(&mut Tern, Option<FileRef>) + 'static) {
 	if !on_this_machine(ask.host) {
 		super::picker::pick_path(app, ask, reply);
 		return;

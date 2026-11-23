@@ -464,16 +464,12 @@ pub fn ask_extension(app: &mut Tern, id: u64) {
 			FileFilter { name: String::from("All files"), extensions: vec![String::from("*")] },
 		],
 	};
-	pathask::ask(
-		app,
-		ask,
-		Box::new(move |app: &mut Tern, file: Option<FileRef>| {
-			if let Some(file) = file {
-				super::note_host_dir(app, &file);
-				load_extension(app, id, &file.path);
-			}
-		}),
-	);
+	pathask::ask(app, ask, move |app: &mut Tern, file: Option<FileRef>| {
+		if let Some(file) = file {
+			super::note_host_dir(app, &file);
+			load_extension(app, id, &file.path);
+		}
+	});
 }
 
 /// Loads the extension library at `path` (SQL's own `load_extension()`
@@ -510,17 +506,13 @@ pub fn ask_attach(app: &mut Tern, id: u64) {
 		button: Some(String::from("Choose")),
 		filters: super::database_filters(&app.session.settings.sqlite),
 	};
-	pathask::ask(
-		app,
-		ask,
-		Box::new(move |app: &mut Tern, file: Option<FileRef>| {
-			if let Some(file) = file {
-				super::note_host_dir(app, &file);
-				attach_path(app, id, &file.path);
-				app.render();
-			}
-		}),
-	);
+	pathask::ask(app, ask, move |app: &mut Tern, file: Option<FileRef>| {
+		if let Some(file) = file {
+			super::note_host_dir(app, &file);
+			attach_path(app, id, &file.path);
+			app.render();
+		}
+	});
 }
 
 /// Attach Database… with `path` chosen: asks the name to attach it under

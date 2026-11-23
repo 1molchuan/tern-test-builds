@@ -6,30 +6,9 @@ use serde_json::{Value, json};
 use stencil_surface::Output;
 use stencil_ui::{Modifiers, NodeId};
 
-mod support;
-
-use support::{Pane, apc};
+use crate::support::{Pane, apc};
 
 impl Pane {
-	/// Puts `nodes` in `main`.
-	fn main(&mut self, nodes: &[Value]) {
-		self.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": nodes}]]));
-		self.sync();
-	}
-
-	/// The events queued since the last take.
-	fn events(&mut self) -> Vec<Value> {
-		self
-			.view
-			.take()
-			.into_iter()
-			.filter_map(|out| match out {
-				Output::Event(ev) => Some(ev),
-				_ => None,
-			})
-			.collect()
-	}
-
 	/// Every element matching `selector`.
 	fn all(&self, selector: &str) -> Vec<NodeId> {
 		self.app.ui.query_all(selector).expect("selector")

@@ -2,14 +2,13 @@
 //! its own change keeping the caret, a comment on a selection, orphaned
 //! comments and `jump`.
 
-mod support;
-
 use std::fmt::Write;
 
 use serde_json::{Value, json};
 use stencil_surface::Output;
 use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, NodeId, Tag, Ui};
-use support::Pane;
+
+use crate::support::Pane;
 
 /// Shows doc `d` with `props` alone in `main`.
 fn show(pane: &mut Pane, props: Value) {

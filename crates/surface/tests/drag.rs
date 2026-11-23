@@ -5,77 +5,12 @@
 //! child shows where it landed until the program's frame answers (or goes
 //! home when none does, or when a frame redraws the container mid-drag).
 
-mod support;
-
-use std::{cell::Cell, rc::Rc};
-
 use serde_json::{Value, json};
 use stencil_surface::{Haptic, Output};
-use stencil_ui::{
-	Event, EventKind, InputEvent, Modifiers, Pointer, PointerButton, PointerType, Ui,
-};
-use support::{App, Pane};
 
-/// A finger.
-const FINGER: Pointer =
-	Pointer { kind: PointerType::Touch, id: 1, pressure: 0.5, primary: true, ..Pointer::MOUSE };
+use crate::support::Pane;
 
 impl Pane {
-	/// Puts the finger down at `(x, y)` and keeps it there until its long
-	/// press fires.
-	fn hold_at(&mut self, (x, y): (f32, f32)) {
-		Ui::handle_input(&mut self.app, InputEvent::PointerDown {
-			x,
-			y,
-			button: PointerButton::Primary,
-			clicks: 1,
-			pointer: FINGER,
-			mods: Modifiers::default(),
-		});
-		let due = self.app.ui.now + self.app.ui.host_config().tuning.long_press_ms;
-		self.now = due;
-		self.app.ui.update(due);
-		stencil_ui::run_callbacks(&mut self.app);
-	}
-
-	/// Moves the finger to `(x, y)`.
-	fn drag_to(&mut self, (x, y): (f32, f32)) {
-		Ui::handle_input(&mut self.app, InputEvent::PointerMove {
-			x,
-			y,
-			pointer: FINGER,
-			mods: Modifiers::default(),
-		});
-	}
-
-	/// Lifts the finger at `(x, y)`.
-	fn lift(&mut self, (x, y): (f32, f32)) {
-		Ui::handle_input(&mut self.app, InputEvent::PointerUp {
-			x,
-			y,
-			button: PointerButton::Primary,
-			pointer: FINGER,
-			mods: Modifiers::default(),
-		});
-	}
-
-	/// Watches for the pane's context menu: a secondary press reaching the
-	/// body, which opens it in a host.
-	fn pane_menu(&mut self) -> Rc<Cell<bool>> {
-		let asked = Rc::new(Cell::new(false));
-		let seen = Rc::clone(&asked);
-		let body = self.app.ui.body();
-		self
-			.app
-			.ui
-			.on(body, EventKind::PointerDown, move |_: &mut App, ev: &mut Event| {
-				if ev.button == PointerButton::Secondary {
-					seen.set(true);
-				}
-			});
-		asked
-	}
-
 	/// Element `id`'s box.
 	fn bounds(&mut self, id: &str) -> stencil_ui::gfx::Rect {
 		let el = self.el(id).expect("drawn");
@@ -83,7 +18,7 @@ impl Pane {
 	}
 
 	/// The middle of element `id`.
-	fn middle(&mut self, id: &str) -> (f32, f32) {
+	fn middle_id(&mut self, id: &str) -> (f32, f32) {
 		let r = self.bounds(id);
 		(r.x + r.w / 2.0, r.y + r.h / 2.0)
 	}
@@ -115,19 +50,6 @@ impl Pane {
 	/// Whether element `id` has class `class`.
 	fn has(&self, id: &str, class: &str) -> bool {
 		self.app.ui.has_class(self.el(id).expect("drawn"), class)
-	}
-
-	/// The events queued since the last take.
-	fn events(&mut self) -> Vec<Value> {
-		self
-			.view
-			.take()
-			.into_iter()
-			.filter_map(|out| match out {
-				Output::Event(ev) => Some(ev),
-				_ => None,
-			})
-			.collect()
 	}
 }
 
@@ -163,7 +85,7 @@ fn a_mouse_drag_moves_a_child_to_a_new_index_with_one_event_on_the_release() {
 	let mut pane = Pane::new();
 	show(&mut pane);
 	assert!(pane.has("a", "sf-drag-item"), "the children grab");
-	let from = pane.middle("a");
+	let from = pane.middle_id("a");
 	let top = pane.bounds("a").y;
 	let to = pane.at("c", 0.8);
 	pane.press(from, 1);
@@ -201,7 +123,7 @@ fn a_move_the_program_never_answers_goes_back_home() {
 	let mut pane = Pane::new();
 	show(&mut pane);
 	let to = pane.at("c", 0.8);
-	let from = pane.middle("a");
+	let from = pane.middle_id("a");
 	pane.press(from, 1);
 	pane.move_to(to);
 	pane.release(to);
@@ -218,7 +140,7 @@ fn a_release_where_it_started_or_a_click_sends_no_move() {
 	let mut pane = Pane::new();
 	show(&mut pane);
 	// Lifted and put back in its own place: nothing.
-	let from = pane.middle("a");
+	let from = pane.middle_id("a");
 	pane.press(from, 1);
 	pane.move_to((from.0, from.1 + 5.0));
 	assert!(pane.has("a", "sf-lifted"));
@@ -239,7 +161,7 @@ fn a_child_dropped_on_another_containers_node_names_it_and_the_side() {
 	let mut pane = Pane::new();
 	show(&mut pane);
 	let to = pane.at("f1", 0.8);
-	let from = pane.middle("a");
+	let from = pane.middle_id("a");
 	pane.press(from, 1);
 	pane.move_to(to);
 	// The slot closes; f1 shows the child going after it.
@@ -265,7 +187,7 @@ fn a_child_dropped_on_another_containers_node_names_it_and_the_side() {
 	pane.sync();
 	pane.view.take();
 	let to = pane.at("f2", 0.2);
-	let from = pane.middle("b");
+	let from = pane.middle_id("b");
 	pane.press(from, 1);
 	pane.move_to(to);
 	pane.release(to);
@@ -279,7 +201,7 @@ fn a_frame_redrawing_the_container_mid_drag_puts_the_child_back() {
 	let mut pane = Pane::new();
 	show(&mut pane);
 	let to = pane.at("c", 0.8);
-	let from = pane.middle("a");
+	let from = pane.middle_id("a");
 	pane.press(from, 1);
 	pane.move_to(to);
 	assert!(pane.has("a", "sf-lifted"));
@@ -297,7 +219,7 @@ fn a_finger_held_on_a_child_lifts_it_instead_of_opening_a_menu() {
 	pane.phone = true;
 	show(&mut pane);
 	let pane_menu = pane.pane_menu();
-	let from = pane.middle("b");
+	let from = pane.middle_id("b");
 	pane.hold_at(from);
 	let out = pane.view.take();
 	assert!(pane.has("b", "sf-lifted"), "the hold lifts it");

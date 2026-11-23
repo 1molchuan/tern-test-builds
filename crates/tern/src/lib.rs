@@ -190,7 +190,7 @@ pub fn exe() -> Option<&'static str> {
 /// A profile records gitoxide's coarse spans too, and a desktop Tern's
 /// panics leave crash reports (`crash`). Every Tern process starts its
 /// diagnostics with it (`#[app(trace)]`, which the web client's shares,
-/// `main.rs` and `bin/tern-tray.rs`).
+/// `main.rs` and stencil-tern-tray's `tern-tray`).
 pub const fn trace(config: stencil_trace::Config<'_>) -> stencil_trace::Config<'_> {
 	crash_reports(config.with_profile("gix=info"))
 }

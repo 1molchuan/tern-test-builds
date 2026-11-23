@@ -694,15 +694,11 @@ pub fn open_dialog(app: &mut Tern, id: u64) {
 		button:  Some(String::from("Open")),
 		filters: sql_filters(),
 	};
-	pathask::ask(
-		app,
-		ask,
-		Box::new(move |app: &mut Tern, file: Option<FileRef>| {
-			if let Some(file) = file {
-				open_files(app, id, &[file.path]);
-			}
-		}),
-	);
+	pathask::ask(app, ask, move |app: &mut Tern, file: Option<FileRef>| {
+		if let Some(file) = file {
+			open_files(app, id, &[file.path]);
+		}
+	});
 }
 
 /// Where block `id`'s SQL file asks start: the dialogs' folder on this
@@ -840,21 +836,17 @@ pub fn save(app: &mut Tern, id: u64, key: Option<u32>, as_new: bool) {
 		button:  Some(String::from("Save")),
 		filters: sql_filters(),
 	};
-	pathask::ask(
-		app,
-		ask,
-		Box::new(move |app: &mut Tern, to: Option<FileRef>| {
-			if let Some(to) = to {
-				save_to(app, id, key, to.path);
-			} else if let Some(x) = app.stage.sqlite_mut(id).map(|v| &mut v.execute)
-				&& x.close_after_save == Some(key)
-			{
-				// Dismissed: the unsaved-tab question's close is off.
-				x.close_after_save = None;
-			}
-			app.render();
-		}),
-	);
+	pathask::ask(app, ask, move |app: &mut Tern, to: Option<FileRef>| {
+		if let Some(to) = to {
+			save_to(app, id, key, to.path);
+		} else if let Some(x) = app.stage.sqlite_mut(id).map(|v| &mut v.execute)
+			&& x.close_after_save == Some(key)
+		{
+			// Dismissed: the unsaved-tab question's close is off.
+			x.close_after_save = None;
+		}
+		app.render();
+	});
 }
 
 /// Saves tab `key`'s SQL to `path` on the block's host through a block

@@ -4,10 +4,10 @@
 //! when expanded or refreshed.
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-pub use stencil_os::watch::{Event, Sink, TreeWatch, tree};
+pub use stencil_os::watch::{Event, TreeWatch, tree};
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-pub use self::none::{Event, Sink, TreeWatch, tree};
+pub use self::none::{Event, TreeWatch, tree};
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 mod none {
@@ -30,9 +30,6 @@ mod none {
 		/// Events were lost under this path.
 		Rescan(PathBuf),
 	}
-
-	/// Receives coalesced batches.
-	pub type Sink = Box<dyn FnMut(Vec<Event>) + Send>;
 
 	/// No watch can exist here.
 	pub enum TreeWatch {}
@@ -60,7 +57,11 @@ mod none {
 	}
 
 	/// Always fails: this platform has no file watching.
-	pub fn tree(_root: &Path, _latency: Duration, _sink: Sink) -> io::Result<TreeWatch> {
+	pub fn tree(
+		_root: &Path,
+		_latency: Duration,
+		_sink: impl FnMut(Vec<Event>) + Send + 'static,
+	) -> io::Result<TreeWatch> {
 		Err(io::Error::new(io::ErrorKind::Unsupported, "no file watching on this platform"))
 	}
 }
