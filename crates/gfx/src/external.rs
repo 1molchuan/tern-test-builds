@@ -74,6 +74,7 @@ impl IoSurface {
 
 // SAFETY: an `IOSurface` is a kernel object whose retain, release and
 // property reads are thread-safe; nothing here locks or writes its memory.
+#[expect(clippy::non_send_fields_in_send_ty, reason = "see the safety comment")]
 unsafe impl Send for IoSurface {}
 // SAFETY: as for `Send`.
 unsafe impl Sync for IoSurface {}

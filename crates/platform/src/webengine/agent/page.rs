@@ -943,7 +943,7 @@ impl Inner {
 			height,
 			surface: CFRetained::as_ptr(&surface.0).as_ptr().cast(),
 		}));
-		if shows && self.frames.painted(block as u32, at, "main") {
+		if shows && self.frames.painted(block as u32, at) {
 			self.painted();
 		}
 	}

@@ -106,6 +106,8 @@ fn webview_command_reports_to_the_element_with_the_web_view() {
 			"holes": [],
 			"frozen": false,
 			"standIn": false,
+			"covered": false,
+			"inScene": false,
 		}])
 	);
 	drop(run);

@@ -557,11 +557,6 @@ impl Host {
 					mach::released(block, buffer);
 				},
 			},
-			frames::Left::Painted { block } => {
-				if let Some(page) = self.page_of(block) {
-					page.painted();
-				}
-			},
 		}
 	}
 

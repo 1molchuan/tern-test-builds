@@ -73,12 +73,6 @@ pub(super) enum Left {
 		/// When it arrived.
 		at:     Instant,
 	},
-	/// The first frame of block `block`'s last committed navigation is on
-	/// screen.
-	Painted {
-		/// The block.
-		block: u32,
-	},
 }
 
 /// Handles `event`, which arrived at `at`, on the frame thread: what is
@@ -159,17 +153,15 @@ impl Frames {
 		*self.painting.lock() = Some(at);
 	}
 
-	/// A frame of block `block` that arrived at `at` is on screen (the
-	/// frame thread's or the main thread's, `by`): whether it is the first
-	/// since a navigation committed.
-	pub(super) fn painted(&self, block: u32, at: Instant, by: &'static str) -> bool {
+	/// A frame of block `block` that arrived at `at` went to the app:
+	/// whether it is the first since a navigation committed.
+	pub(super) fn painted(&self, block: u32, at: Instant) -> bool {
 		let Some(committed) = self.painting.lock().take() else {
 			return false;
 		};
 		let now = Instant::now();
 		tracing::debug!(
 			block,
-			by,
 			hop_us = now.duration_since(at).as_micros() as u64,
 			after_commit_ms = now.duration_since(committed).as_secs_f64() * 1000.0,
 			"web frame shown"

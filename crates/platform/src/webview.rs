@@ -368,26 +368,26 @@ pub enum WebInspector {
 }
 
 /// A frame of a page its engine drew offscreen
-/// ([`WebViewEvent::Frame`]). Cloning shares it: the first
-/// [`take`](Self::take) has its pixels.
+/// ([`WebViewEvent::Frame`]), on the main thread. Cloning shares it: the
+/// first [`take`](Self::take) has its pixels.
 #[derive(Clone)]
-pub struct WebFrame(std::sync::Arc<parking_lot::Mutex<Option<WebPixels>>>);
+pub struct WebFrame(std::rc::Rc<std::cell::Cell<Option<WebPixels>>>);
 
 impl WebFrame {
 	/// A frame of `pixels`.
 	pub fn new(pixels: WebPixels) -> Self {
-		Self(std::sync::Arc::new(parking_lot::Mutex::new(Some(pixels))))
+		Self(std::rc::Rc::new(std::cell::Cell::new(Some(pixels))))
 	}
 
 	/// Its pixels, the first time.
 	pub fn take(&self) -> Option<WebPixels> {
-		self.0.lock().take()
+		self.0.take()
 	}
 }
 
 impl PartialEq for WebFrame {
 	fn eq(&self, other: &Self) -> bool {
-		std::sync::Arc::ptr_eq(&self.0, &other.0)
+		std::rc::Rc::ptr_eq(&self.0, &other.0)
 	}
 }
 

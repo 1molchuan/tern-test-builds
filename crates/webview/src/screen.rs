@@ -3,7 +3,8 @@
 //! the element's), where the document draws the page: the latest frame of a
 //! page that shows in the document ([`WebSlot::in_scene`], [`WebSlot::frame`],
 //! stretched over the element's box), else, while the page is covered
-//! ([`WebSlot::covered`]), its still, blurred. Being last in the element, it
+//! ([`WebSlot::covered`]), its still, blurred by its veil (`div.web-veil`, its
+//! one child: a backdrop blur over what it draws). Being last in the element, it
 //! draws over the element's own content (a placeholder card, the still the
 //! app draws for a frozen page), and under whatever the document paints
 //! above the element, as the page would show there.
@@ -21,11 +22,15 @@ use crate::{WebDocument, WebSlot};
 
 /// The screen's style: over the element's padding box (the element is its
 /// containing block) with its corners, passing the pointer through.
-const STYLE: &str = "position:absolute;inset:0;border-radius:inherit;pointer-events:none;\
-                     overflow:hidden;transition:filter .24s";
-/// [`STYLE`] while the page is covered: the still blurs in.
-const COVERED: &str = "position:absolute;inset:0;border-radius:inherit;pointer-events:none;\
-                       overflow:hidden;transition:filter .24s;filter:blur(12px)";
+const STYLE: &str =
+	"position:absolute;inset:0;border-radius:inherit;pointer-events:none;overflow:hidden";
+/// The style of the screen's veil (`div.web-veil`, its one child), over what
+/// the screen draws: it blurs that in while the page is covered
+/// ([`VEILED`]), its edges sharp.
+const VEIL: &str = "position:absolute;inset:0;pointer-events:none;transition:backdrop-filter .24s";
+/// [`VEIL`] while the page is covered.
+const VEILED: &str = "position:absolute;inset:0;pointer-events:none;transition:backdrop-filter \
+                      .24s;-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)";
 
 /// Brings element `node`'s screen in step with its slot: made when the page
 /// first shows in the document or is covered, kept the element's last child
@@ -45,7 +50,9 @@ pub fn sync(doc: &mut Document, node: NodeId) {
 		doc.append(node, screen);
 	}
 	if blurred != covered {
-		doc.set_style(screen, if covered { COVERED } else { STYLE });
+		if let Some(&veil) = doc.children(screen).first() {
+			doc.set_style(veil, if covered { VEILED } else { VEIL });
+		}
 		if let Some(slot) = slot_mut(doc, node) {
 			slot.screen = Some((screen, covered));
 		}
@@ -102,6 +109,10 @@ fn make(doc: &mut Document, node: NodeId) -> NodeId {
 	doc.set_attr(screen, "aria-hidden", "true");
 	doc.set_style(screen, STYLE);
 	doc.set_painted(screen, Screen { page: node });
+	let veil = doc.create(Tag::Div);
+	doc.add_class(veil, "web-veil");
+	doc.set_style(veil, VEIL);
+	doc.append(screen, veil);
 	doc.append(node, screen);
 	if let Some(slot) = slot_mut(doc, node) {
 		slot.screen = Some((screen, false));
