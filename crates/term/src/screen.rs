@@ -580,48 +580,61 @@ struct Titles {
 	title_stack: Vec<(String, String)>,
 }
 
+/// The input modes a command may change and must give back when it ends
+/// ([`ShellState::command_input`]).
+#[derive(Clone, Copy, Debug)]
+struct ShellInput {
+	/// The main screen's kitty keyboard stack depth: frames the command
+	/// pushed above it are popped.
+	key_depth:    usize,
+	/// Whether pastes were announced (?5522). Left on, every paste reaches
+	/// the shell as OSC 5522 packets, which it types out.
+	paste_events: bool,
+}
+
 /// What the shell integration reports: directory, user variables, OSC 133
 /// prompts and commands, and the prompt bars, prompt-ahead, folding and lens
 /// built on them.
 struct ShellState {
 	/// OSC 7 working directory reported by the shell.
-	cwd:               Option<PathBuf>,
+	cwd:              Option<PathBuf>,
 	/// The host of the OSC 7 URL that reported `cwd` (`None` when empty or
 	/// `localhost`).
-	cwd_host:          Option<String>,
+	cwd_host:         Option<String>,
 	/// OSC 1337 user variables, oldest first (at most 64).
-	user_vars:         Vec<(String, String)>,
+	user_vars:        Vec<(String, String)>,
 	/// OSC 133 prompt options.
-	prompt_settings:   PromptSettings,
+	prompt_settings:  PromptSettings,
 	/// An OSC 133;B completed the current shell prompt: where its input
 	/// starts, as rows below the prompt's first row and a column.
-	prompt_input:      Option<(usize, usize)>,
+	prompt_input:     Option<(usize, usize)>,
 	/// Whether a resize took the prompt the cursor was on out of the reflow
 	/// for the shell to redraw, and no `OSC 133;B` (or command) followed yet.
-	prompt_redraw:     bool,
+	prompt_redraw:    bool,
 	/// Exit status of the last `OSC 133 D` (0 when it reported none).
-	last_exit_status:  i32,
+	last_exit_status: i32,
 	/// Whether an `OSC 133;C` started a command that has not ended yet.
-	command_running:   bool,
-	/// `OSC 133;D` pops frames the command pushed and left behind (a program
-	/// killed before it could restore the keyboard).
-	command_key_depth: Option<usize>,
+	command_running:  bool,
+	/// The shell's input modes at the last `OSC 133;C`, which `OSC 133;D`
+	/// gives back: a program killed before it could reset them leaves them
+	/// behind.
+	command_input:    Option<ShellInput>,
 	/// The absolute row (in [`Screen::lines_pushed`]'s count) the last
 	/// `OSC 133;C` marked as its command's output start.
-	command_row:       Option<u64>,
+	command_row:      Option<u64>,
 	/// Folded and over-budget command output (see `screen/elide.rs`).
-	elided:            elide::Elided,
+	elided:           elide::Elided,
 	/// Prompt bars in `history`: (absolute line, bar), oldest first (see
 	/// `screen/bar.rs`).
-	bar_index:         bar::BarIndex,
+	bar_index:        bar::BarIndex,
 	/// The prompt bars' lifecycle (see `screen/bar.rs`).
-	bars:              bar::Bars,
+	bars:             bar::Bars,
 	/// The first prompt, drawn before the shell draws it (see
 	/// `screen/ahead.rs`).
-	ahead:             Option<ahead::Ahead>,
+	ahead:            Option<ahead::Ahead>,
 	/// The command output being diverted into a lens block (see
 	/// `screen/lens.rs`).
-	lens:              Option<Box<lens::Capture>>,
+	lens:             Option<Box<lens::Capture>>,
 }
 
 /// Requests and state exchanged with the host: notifications, status,
@@ -783,21 +796,21 @@ impl Screen {
 				title_stack: Vec::new(),
 			},
 			shell: ShellState {
-				cwd:               None,
-				cwd_host:          None,
-				user_vars:         Vec::new(),
-				prompt_settings:   PromptSettings::default(),
-				prompt_input:      None,
-				prompt_redraw:     false,
-				last_exit_status:  0,
-				command_running:   false,
-				command_key_depth: None,
-				command_row:       None,
-				elided:            elide::Elided::default(),
-				bar_index:         bar::BarIndex::default(),
-				bars:              bar::Bars::default(),
-				ahead:             None,
-				lens:              None,
+				cwd:              None,
+				cwd_host:         None,
+				user_vars:        Vec::new(),
+				prompt_settings:  PromptSettings::default(),
+				prompt_input:     None,
+				prompt_redraw:    false,
+				last_exit_status: 0,
+				command_running:  false,
+				command_input:    None,
+				command_row:      None,
+				elided:           elide::Elided::default(),
+				bar_index:        bar::BarIndex::default(),
+				bars:             bar::Bars::default(),
+				ahead:            None,
+				lens:             None,
 			},
 			host: HostState {
 				visibility: Visibility::Unknown,

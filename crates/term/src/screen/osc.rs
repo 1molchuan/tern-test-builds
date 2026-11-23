@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use stencil_encoding::base64::decode_python;
 
-use super::Screen;
+use super::{Screen, ShellInput};
 use crate::{
 	cell::Prompt,
 	clipboard::ClipboardAction,
@@ -529,7 +529,10 @@ impl Screen {
 					);
 				tracing::debug!("shell command started");
 				self.shell.command_running = true;
-				self.shell.command_key_depth = Some(self.vt.key_flags[0].depth());
+				self.shell.command_input = Some(ShellInput {
+					key_depth:    self.vt.key_flags[0].depth(),
+					paste_events: self.modes.paste_events,
+				});
 				self.elide_started();
 				self.lens_open(&cmdline, expanded.as_deref());
 				self.events.push(Event::CommandStarted { cmdline });
@@ -564,10 +567,12 @@ impl Screen {
 		});
 		// Long output folds.
 		self.elide_finished();
-		// Keyboard modes a killed program pushed on the main screen and never
-		// popped go; the shell's own (at or below the depth) stay.
-		if let Some(depth) = self.shell.command_key_depth.take() {
-			self.vt.key_flags[0].truncate(depth);
+		// Input modes a killed program changed and never reset go back to the
+		// shell's: keyboard frames it pushed on the main screen (the shell's
+		// own, at or below the depth, stay) and paste events.
+		if let Some(input) = self.shell.command_input.take() {
+			self.vt.key_flags[0].truncate(input.key_depth);
+			self.modes.paste_events = input.paste_events;
 		}
 		// A program that died mid-work leaves its report up.
 		self
@@ -1722,6 +1727,26 @@ mod tests {
 		feed(&mut screen, b"\x1b]133;A\x07\x1b[>1u\x1b]133;B\x07\x1b]133;C\x07\x1b[>3u");
 		osc(&mut screen, "\x1b]133;D;0\x07");
 		assert_eq!(screen.key_flags(), 1);
+	}
+
+	#[test]
+	fn command_end_turns_off_paste_events_the_command_left() {
+		let mut screen = Screen::new(10, 2);
+		osc(&mut screen, "\x1b]133;A\x07\x1b]133;B\x07\x1b]133;C\x07");
+		// An omp turns paste events on and is killed before turning them off.
+		feed(&mut screen, b"\x1b[?5522h");
+		assert!(screen.paste_events());
+		osc(&mut screen, "\x1b]133;D;137\x07");
+		assert!(!screen.paste_events(), "the shell would type the packets out");
+		// A prompt that ends a command whose end went unreported does too.
+		osc(&mut screen, "\x1b]133;A\x07\x1b]133;B\x07\x1b]133;C\x07");
+		feed(&mut screen, b"\x1b[?5522h");
+		osc(&mut screen, "\x1b]133;A\x07");
+		assert!(!screen.paste_events());
+		// Turned on at the prompt and kept over the command, they stay.
+		feed(&mut screen, b"\x1b[?5522h\x1b]133;B\x07\x1b]133;C\x07");
+		osc(&mut screen, "\x1b]133;D;0\x07");
+		assert!(screen.paste_events());
 	}
 
 	#[test]

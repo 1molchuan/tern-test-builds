@@ -671,7 +671,7 @@ impl Screen {
 		self.look.extra_cursors.clear();
 		self.look.extra_cursor_color = [ExtraCursorColor::None; 2];
 		self.vt.key_flags = [KeyFlagStack::new(), KeyFlagStack::new()];
-		self.shell.command_key_depth = None;
+		self.shell.command_input = None;
 		self.vt.last_char = None;
 		self.titles.title_stack.clear();
 		self.host.pointers[0].reset();
