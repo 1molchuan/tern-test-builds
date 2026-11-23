@@ -1666,16 +1666,11 @@ fn two_windows_showing_different_tabs_do_not_echo_each_others_structure() {
 	let (client, welcome) = connect(&d.socket);
 	b.attach(client, welcome);
 	// A opens a tab and shows it; B takes the tab and keeps showing its own.
+	// Both windows poll and publish as they do every frame: a write the
+	// daemon refused (its structure moved on meanwhile, as when a new pane's
+	// directory comes in) is rebased and sent again on A's next poll.
 	a.new_tab();
-	a.publish();
-	eventually("B adopting A's tab", || {
-		b.poll();
-		(b.tabs.len() == 2).then_some(())
-	});
-	b.publish();
-	// Both windows go on polling and publishing: the watcher hears A's two
-	// structures, then nothing more for a while.
-	let mut exchange = || {
+	let exchange = |a: &mut Session, b: &mut Session| {
 		a.poll();
 		b.poll();
 		a.publish();
@@ -1686,17 +1681,23 @@ fn two_windows_showing_different_tabs_do_not_echo_each_others_structure() {
 			.filter(|u| matches!(u, Update::Layout { .. }))
 			.count()
 	};
-	let mut layouts = 0;
-	eventually("A's two structures at the watcher", || {
-		layouts += exchange();
-		(layouts >= 2).then_some(())
+	eventually("B adopting A's tab", || {
+		exchange(&mut a, &mut b);
+		(b.tabs.len() == 2 && a.tabs.len() == 2).then_some(())
 	});
-	let deadline = Instant::now() + Duration::from_millis(500);
-	while Instant::now() < deadline {
-		layouts += exchange();
+	// Once they agree, nothing more goes back and forth between them.
+	let settle = Instant::now() + Duration::from_millis(300);
+	while Instant::now() < settle {
+		exchange(&mut a, &mut b);
 		thread::sleep(Duration::from_millis(10));
 	}
-	assert_eq!(layouts, 2, "A's two structures, and nothing echoed between the windows");
+	let mut echoed = 0;
+	let deadline = Instant::now() + Duration::from_millis(500);
+	while Instant::now() < deadline {
+		echoed += exchange(&mut a, &mut b);
+		thread::sleep(Duration::from_millis(10));
+	}
+	assert_eq!(echoed, 0, "nothing echoed between the windows once both show A's tab");
 }
 
 /// The env var naming the socket [`stale_daemon_stand_in`] serves.
