@@ -1445,7 +1445,7 @@ fn reopen(keys: Vec<String>, json: bool) -> Result<ExitCode, Fail> {
 					.into(),
 				);
 			}
-			launched(&socket, show)?;
+			let _ = launched(&socket, show)?;
 			started = true;
 		}
 	}
