@@ -37,6 +37,10 @@ versions (`src/changelog.rs`).
 
 - Tern no longer piles up drawing work while Windows briefly stops showing its frames, which could freeze or blank the screen for seconds
 
+#### iOS & Android
+
+- omp sheets such as /session are opaque again on Android instead of showing the chat through them
+
 #### Plugins
 
 - `tern open` on a file a `tern.route.open` handler claims with `handled = true` succeeds without also opening the file, and dropping claimed files on a terminal no longer pastes their paths
