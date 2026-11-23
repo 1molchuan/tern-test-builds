@@ -17,11 +17,11 @@
 //! every block, then up again a wheel step at a time. The ticks and the
 //! thumb are read off `state`'s report of the focused pane's rail.
 
-mod hermetic;
-
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// The recording.
 const FIXTURE: &str = "goldens/fixtures/omp-scrollback.jsonl";

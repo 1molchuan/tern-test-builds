@@ -9,12 +9,12 @@
 //! Headless ([`hermetic::session`]): there are no native pages, so the
 //! `webview` command plays their reports and no still is ever taken.
 
-mod hermetic;
-
 use serde_json::json;
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// Where the page lives.
 const URL: &str = "https://example.com/docs";

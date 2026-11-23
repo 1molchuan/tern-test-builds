@@ -4,12 +4,12 @@
 //! took its target away, so a trackpad's physical click (slower than a tap)
 //! switched nothing. The re-list waits for the release instead.
 
-mod hermetic;
-
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_ui::NodeId;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// Runs control line `line`; panics on an error.
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {

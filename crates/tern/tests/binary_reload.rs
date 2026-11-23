@@ -12,8 +12,6 @@
 //! Headless ([`hermetic::session`]); the changes reach the block through
 //! the file watcher, in real time.
 
-mod hermetic;
-
 use std::{
 	path::Path,
 	time::{Duration, Instant},
@@ -30,6 +28,8 @@ use stencil_tern::{
 };
 use stencil_webview::{WebDocument as _, WebNav};
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// Runs control line `line`; panics on an error.
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {

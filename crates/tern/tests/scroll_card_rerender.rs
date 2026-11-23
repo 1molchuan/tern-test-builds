@@ -11,14 +11,14 @@
 //! Headless ([`hermetic::session`]), on the session's virtual 120 Hz clock:
 //! a recorded inline surface holding an open tool card.
 
-mod hermetic;
-
 use std::fmt::Write;
 
 use serde_json::{Value, json};
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// Updates replayed, each during a wheel step's glide.
 const UPDATES: u64 = 3;

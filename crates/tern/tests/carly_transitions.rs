@@ -1,11 +1,11 @@
 //! Carly's background-task peeks preserve focus and route queued questions
 //! correctly.
 
-mod hermetic;
-
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 	let (result, _) = session.control(line);

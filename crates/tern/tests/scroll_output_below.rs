@@ -15,14 +15,14 @@
 //! the default scrollback filled, a recorded inline surface that closes,
 //! leaving its transcript, then lines printed after it.
 
-mod hermetic;
-
 use std::fmt::Write;
 
 use serde_json::json;
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// The viewport's height (px).
 const HEIGHT: f32 = 800.0;

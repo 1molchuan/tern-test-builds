@@ -11,12 +11,12 @@
 //! a recorded inline surface of prose and collapsed tool cards previewing 4
 //! of 40 lines, then a frame setting every card again.
 
-mod hermetic;
-
 use serde_json::{Value, json};
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// Prose and tool card pairs in the transcript.
 const PAIRS: usize = 40;

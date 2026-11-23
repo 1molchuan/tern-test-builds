@@ -10,12 +10,12 @@
 //! with timing on: omp's recorded session (`omp-scrollback.jsonl`), still
 //! open, with a long reply (`omp-long-reply.md`) appended.
 
-mod hermetic;
-
 use serde_json::{Value, json};
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// Runs control line `line`; panics on an error.
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {

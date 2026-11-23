@@ -13,8 +13,6 @@
 //! config, so apply's `--global` writes stay in the test.
 #![cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 
-mod checkout;
-
 use std::{
 	ffi::OsString,
 	io::{BufRead as _, BufReader, Write as _},
@@ -32,6 +30,8 @@ use stencil_tern::cloud::{
 	capture::Capture,
 	manifest::{Checkout as Sent, Conversation, Landed, Manifest, Pane},
 };
+
+use crate::checkout;
 
 /// The tests share the process environment (`HOME`, git's global config),
 /// so they run one at a time.

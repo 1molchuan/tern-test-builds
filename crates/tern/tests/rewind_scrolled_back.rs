@@ -8,12 +8,12 @@
 //! (`omp-scrollback.jsonl`), still open, scrolled back, then the rewind page
 //! of `omp-rewind.jsonl` opening over it.
 
-mod hermetic;
-
 use serde_json::Value;
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// Runs control line `line`; panics on an error.
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {

@@ -10,11 +10,11 @@
 //! cards and all, long enough that the transcript windows its blocks)
 //! played a recorded frame at a time into the left of two split panes.
 
-mod hermetic;
-
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// The recording.
 const FIXTURE: &str = "goldens/fixtures/omp-scrollback.jsonl";

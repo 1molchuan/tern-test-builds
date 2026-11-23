@@ -6,8 +6,6 @@
 //!
 //! Headless ([`hermetic::session`]).
 
-mod hermetic;
-
 use std::time::{Duration, Instant};
 
 use stencil_harness::{Session, Viewport};
@@ -16,6 +14,8 @@ use stencil_tern::{
 	view::{Tern, commands::Command},
 };
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// Runs control line `line`; panics on an error.
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {

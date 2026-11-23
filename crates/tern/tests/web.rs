@@ -5,8 +5,6 @@
 //! hosted Carly parks, resumes and moves between tabs.
 #![cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 
-mod checkout;
-
 use std::{
 	collections::VecDeque,
 	fs::OpenOptions,
@@ -25,6 +23,8 @@ use stencil_tern::daemon::{
 	identity::{Hop, Identity, Method},
 	wire::{self, ClientKind, Reply, Request, Spawn},
 };
+
+use crate::checkout;
 
 /// The token the server is started with.
 const TOKEN: &str = "0123456789abcdef0123456789abcdef";

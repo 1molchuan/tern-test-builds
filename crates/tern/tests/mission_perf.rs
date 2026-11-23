@@ -2,12 +2,11 @@
 //! takes them from the stage as tabs leave it, and activating a scaled card
 //! keeps the transcript's prose visible.
 
-mod checkout;
-mod hermetic;
-
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::{checkout, hermetic};
 
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 	let (result, _) = session.control(line);

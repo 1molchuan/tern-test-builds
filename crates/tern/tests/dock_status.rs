@@ -7,14 +7,14 @@
 //! Headless ([`hermetic::session`]): omp's activity line over its composer
 //! (`omp-activity.jsonl`) and the same frame with the line unwrapped.
 
-mod hermetic;
-
 use std::path::Path;
 
 use serde_json::{Value, json};
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// Runs control line `line`; panics on an error.
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {

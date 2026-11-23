@@ -3,11 +3,11 @@
 //! swiped sends no click, so the tap after it is a tap of its own: it shows
 //! the tab it lands on.
 
-mod hermetic;
-
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::{Tern, phone};
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// Runs control line `line`; panics on an error.
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {

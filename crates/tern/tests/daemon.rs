@@ -7,9 +7,6 @@
 //! forks itself into a block beside its own.
 #![cfg(unix)]
 
-mod checkout;
-mod json_script;
-
 use std::{
 	os::unix::fs::PermissionsExt as _,
 	path::{Path, PathBuf},
@@ -39,6 +36,8 @@ use stencil_tern::{
 	},
 	layout::{Axis, Node},
 };
+
+use crate::{checkout, json_script};
 
 /// A daemon on its own socket, killed when dropped.
 struct Daemon {
@@ -1741,7 +1740,7 @@ fn a_stale_daemon_is_replaced_by_this_builds_daemon() {
 	let _ = std::fs::remove_file(state_of(&socket));
 	let mut stand_in = Reaped(
 		Command::new(std::env::current_exe().expect("the test binary"))
-			.args(["stale_daemon_stand_in", "--exact", "--ignored", "--nocapture"])
+			.args(["daemon::stale_daemon_stand_in", "--exact", "--ignored", "--nocapture"])
 			.env(STALE_SOCKET, &socket)
 			.spawn()
 			.expect("the stand-in starts"),
@@ -1825,14 +1824,14 @@ fn a_tern_in_a_pane_of_the_stale_daemon_outlives_replacing_it() {
 	let test = std::env::current_exe().expect("the test binary");
 	let mut stand_in = Reaped(
 		Command::new(&test)
-			.args(["stale_daemon_stand_in", "--exact", "--ignored", "--nocapture"])
+			.args(["daemon::stale_daemon_stand_in", "--exact", "--ignored", "--nocapture"])
 			.env(STALE_SOCKET, &socket)
 			.spawn()
 			.expect("the stand-in starts"),
 	);
 	let mut replacer = Reaped(
 		Command::new(&test)
-			.args(["replacer_in_a_stale_pane", "--exact", "--ignored", "--nocapture"])
+			.args(["daemon::replacer_in_a_stale_pane", "--exact", "--ignored", "--nocapture"])
 			.env(REPLACED_SOCKET, &socket)
 			.env("TERN_PANE_SOCKET", &socket)
 			.spawn()

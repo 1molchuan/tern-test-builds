@@ -6,11 +6,11 @@
 //!
 //! Headless ([`hermetic::session`]), on the session's virtual 120 Hz clock.
 
-mod hermetic;
-
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// The draft "fix consequtive bugs" with omp applying `edit`, under a tray
 /// of agent cards whose second frame asks for the keyboard.

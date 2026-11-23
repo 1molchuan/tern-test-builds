@@ -9,12 +9,12 @@
 //!
 //! Headless ([`hermetic::session`]). One test: a hermetic Tern sets `HOME`.
 
-mod hermetic;
-
 use serde_json::{Value, json};
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// A 1200×400 PNG.
 const PNG: &[u8] = include_bytes!("../goldens/fixtures/files/wide.png");

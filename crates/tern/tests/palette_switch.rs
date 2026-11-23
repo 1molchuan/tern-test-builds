@@ -3,11 +3,11 @@
 //! path: the palette must not hand focus back to the old file block before
 //! the switch, whose late `FocusIn` would activate it and switch back.
 
-mod hermetic;
-
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// Runs control line `line`; panics on an error.
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {

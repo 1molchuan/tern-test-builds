@@ -9,11 +9,11 @@
 //! first-render costs (pipelines, layer targets, glyphs) a window paid long
 //! before.
 
-mod hermetic;
-
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// The commands measured, in order, from the second tab of `main`: its
 /// first tab and back (`tab prev|next` stay in the session, where `tab <n>`

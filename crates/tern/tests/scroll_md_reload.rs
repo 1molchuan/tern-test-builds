@@ -14,8 +14,6 @@
 //! Headless ([`hermetic::session`]); the edits reach the block through the
 //! file watcher, in real time.
 
-mod hermetic;
-
 use std::{
 	fmt::Write as _,
 	path::Path,
@@ -25,6 +23,8 @@ use std::{
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// Sections of the document: three runs of blocks.
 const SECTIONS: usize = 39;

@@ -1,10 +1,10 @@
 //! A phone merge card can be resolved on its first tap after opening.
 
-mod hermetic;
-
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// Runs a headless control command, failing the test on an error.
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {

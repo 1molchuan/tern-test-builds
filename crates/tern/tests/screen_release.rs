@@ -7,11 +7,11 @@
 
 #![cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 
-mod hermetic;
-
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// The release chord as the host reports it: PCs report Ctrl as `primary`.
 const COMBO: &str = if cfg!(target_os = "macos") {

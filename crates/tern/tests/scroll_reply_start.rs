@@ -4,12 +4,12 @@
 //! Headless ([`hermetic::session`]), on the session's virtual 120 Hz clock:
 //! a recorded inline surface of prompts and replies, the last one long.
 
-mod hermetic;
-
 use serde_json::{Value, json};
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// Turns in the transcript.
 const TURNS: usize = 4;

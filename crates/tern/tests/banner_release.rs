@@ -17,11 +17,11 @@
 //!
 //! Headless ([`hermetic::session`]), on the session's virtual 120 Hz clock.
 
-mod hermetic;
-
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// Window size (CSS px).
 const VIEWPORT: Viewport = Viewport { width: 1280.0, height: 800.0, scale: 1.0 };

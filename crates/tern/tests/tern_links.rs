@@ -9,8 +9,6 @@
 //! Headless ([`hermetic::session`]: the stock login shell, whose quoting
 //! Tern knows).
 
-mod hermetic;
-
 use serde_json::Value;
 use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
 use stencil_harness::{Session, Viewport};
@@ -18,6 +16,8 @@ use stencil_tern::{
 	daemon::remote::pair::{self, SECRET_LEN},
 	view::{Tern, session_link},
 };
+
+use crate::hermetic;
 
 /// Runs control line `line`; panics on an error.
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Value> {

@@ -9,9 +9,6 @@
 //! and `close` answer, runtime ops answer the headless error.
 #![cfg(unix)]
 
-mod checkout;
-mod json_script;
-
 use std::{
 	path::{Path, PathBuf},
 	process::{Child, Command, Output},
@@ -26,6 +23,8 @@ use stencil_tern::daemon::{
 	wire::ClientKind,
 };
 use stencil_webview::WebDocument as _;
+
+use crate::{checkout, json_script};
 
 /// A daemon on its own socket, killed when dropped.
 struct Daemon {

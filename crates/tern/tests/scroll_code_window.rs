@@ -10,12 +10,12 @@
 //! a recorded inline surface of prose and 30-line code blocks, too short for
 //! the transcript itself to window.
 
-mod hermetic;
-
 use serde_json::{Value, json};
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// Prose and code pairs in the transcript.
 const PAIRS: usize = 6;

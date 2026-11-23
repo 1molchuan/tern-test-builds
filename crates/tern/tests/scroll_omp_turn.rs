@@ -9,12 +9,11 @@
 //! the benchmark's first recorded omp session resumed, then its next turn
 //! played at its recorded pace.
 
-mod checkout;
-mod hermetic;
-
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::{checkout, hermetic};
 
 /// How far the wheel scrolls up from the end before the turn (px).
 const UP: usize = 600;

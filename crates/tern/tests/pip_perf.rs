@@ -6,11 +6,11 @@
 //! Headless ([`hermetic::session`]), on the session's virtual 120 Hz clock
 //! with timing on: one pointer event a frame, as a 120 Hz mouse sends.
 
-mod hermetic;
-
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// Most elements a steady move may restyle at p95: the card (its
 /// transform).

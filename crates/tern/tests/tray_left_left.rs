@@ -5,11 +5,11 @@
 //!
 //! Headless ([`hermetic::session`]), on the session's virtual 120 Hz clock.
 
-mod hermetic;
-
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// Three agents and a failing job under an empty draft, omp waiting on
 /// them; then omp viewing IntentReview (its viewing header).

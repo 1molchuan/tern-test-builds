@@ -2,11 +2,11 @@
 //! fling still opens or closes it. Exercise the real phone UI through the
 //! headless touch pipeline, including pointer capture and its cancellation.
 
-mod hermetic;
-
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::{Tern, phone};
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// Runs a scenario command against the real document.
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {

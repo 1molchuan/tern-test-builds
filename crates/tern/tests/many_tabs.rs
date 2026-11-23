@@ -7,11 +7,11 @@
 //!
 //! Headless ([`hermetic::session`]).
 
-mod hermetic;
-
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// The window's width, px.
 const WIDTH: f64 = 1280.0;

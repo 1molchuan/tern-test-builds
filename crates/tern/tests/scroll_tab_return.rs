@@ -10,14 +10,14 @@
 //! a recorded inline surface in one session's tab, Mission Control open
 //! from another session while frames arrive at their recorded pace.
 
-mod hermetic;
-
 use std::fmt::Write;
 
 use serde_json::{Value, json};
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// The viewport's height (px).
 const HEIGHT: f32 = 800.0;

@@ -1,10 +1,10 @@
 //! Recycled file-tree rows keep the correct Git mark for the entry they show.
 
-mod hermetic;
-
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// Runs a control command, panicking on failure.
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {

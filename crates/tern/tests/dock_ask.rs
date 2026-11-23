@@ -18,11 +18,11 @@
 //! past the strip's end, and Review's answers keep their room, which the
 //! labels used to take whole.
 
-mod checkout;
-
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::checkout;
 
 /// Runs control line `line`; panics on an error.
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {

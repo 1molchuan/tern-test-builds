@@ -8,12 +8,12 @@
 //! Headless ([`hermetic::session`]): the notice rows' transcript
 //! (`omp-transcript-notice-rows.jsonl`) with the widget docked after it.
 
-mod hermetic;
-
 use serde_json::json;
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// Runs control line `line`; panics on an error.
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {

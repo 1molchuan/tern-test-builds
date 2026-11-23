@@ -7,8 +7,6 @@
 //! a window, the fixture's window half offers a widget to the widget bar.
 #![cfg(unix)]
 
-mod checkout;
-
 use std::{
 	os::unix::net::UnixStream,
 	path::{Path, PathBuf},
@@ -31,6 +29,8 @@ use stencil_tern::daemon::{
 	client::{Client, Update, Welcome},
 	wire::{self, ClientKind, PluginLaunch, Reply, Request, Spawn},
 };
+
+use crate::checkout;
 
 /// What windows tell the daemon: native surfaces and command lenses on.
 const SURFACES: SurfaceEnv = SurfaceEnv {

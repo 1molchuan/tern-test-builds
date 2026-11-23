@@ -8,14 +8,14 @@
 //!
 //! Headless ([`hermetic::session`]), on the session's virtual 120 Hz clock.
 
-mod hermetic;
-
 use std::fmt::Write;
 
 use serde_json::json;
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// The viewport's height (px).
 const HEIGHT: f32 = 800.0;

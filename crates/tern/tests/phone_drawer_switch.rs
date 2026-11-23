@@ -4,11 +4,11 @@
 //! raised by Back hands focus back to it as it closes: that focus must not
 //! claim the canvas back as the focused pane.
 
-mod hermetic;
-
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::{Tern, phone};
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// Runs a scenario command against the real document.
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {

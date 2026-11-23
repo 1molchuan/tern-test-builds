@@ -5,11 +5,11 @@
 //!
 //! Headless ([`hermetic::session`]).
 
-mod hermetic;
-
 use serde_json::Value;
 use stencil_harness::{Session, Viewport};
 use stencil_tern::{settings::MiddlePaste, view::Tern};
+
+use crate::hermetic;
 
 /// Runs control line `line`; panics on an error.
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Value> {

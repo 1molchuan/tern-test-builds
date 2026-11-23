@@ -7,11 +7,11 @@
 //! Headless ([`hermetic::session`]): omp's chat (`omp-chat.jsonl`) played to
 //! its close, then again, live.
 
-mod hermetic;
-
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 const NAME: &str = "dock-closed";
 

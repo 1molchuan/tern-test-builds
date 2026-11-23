@@ -9,12 +9,12 @@
 //! a recorded inline surface holding 80 turns of a prompt, a reply and a
 //! collapsed tool card with 200 lines of output.
 
-mod hermetic;
-
 use serde_json::{Value, json};
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// Turns in the transcript.
 const TURNS: usize = 80;

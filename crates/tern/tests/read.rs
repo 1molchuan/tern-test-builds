@@ -3,15 +3,14 @@
 
 #![cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 
-mod checkout;
-mod hermetic;
-
 use serde_json::{Value, json};
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::{
 	Tern,
 	read::{self, Caps},
 };
+
+use crate::{checkout, hermetic};
 
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Value> {
 	let (result, _) = session.control(line);

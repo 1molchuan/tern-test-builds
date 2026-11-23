@@ -37,10 +37,8 @@
 //!
 //! The system service (root: a real login with PAM, `utmpx` and the user's
 //! uid) has its own test, ignored by default because it needs root:
-//! `sudo -E cargo test -p stencil-tern --test remote -- --ignored`.
+//! `sudo -E cargo test -p stencil-tern --test it remote:: -- --ignored`.
 #![cfg(unix)]
-
-mod checkout;
 
 use std::{
 	io::{BufRead as _, BufReader},
@@ -91,6 +89,8 @@ use stencil_tern::{
 	view::{self, Tern},
 };
 use stencil_window::{ClipboardData, Doc, Image};
+
+use crate::checkout;
 
 /// How long a wait for something a test expects gives it before failing.
 ///
@@ -2177,7 +2177,7 @@ mod system {
 	/// is not running (a running one keeps its sessions; the test's panes
 	/// are killed at the end).
 	#[test]
-	#[ignore = "needs root: sudo -E cargo test -p stencil-tern --test remote -- --ignored"]
+	#[ignore = "needs root: sudo -E cargo test -p stencil-tern --test it remote:: -- --ignored"]
 	fn the_system_service_logs_the_sudo_user_in_for_real() {
 		if !stencil_sys::user::is_root() {
 			eprintln!(

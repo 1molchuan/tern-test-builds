@@ -2,11 +2,11 @@
 //! actions through the same headless window used by consumers.
 #![cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 
-mod hermetic;
-
 use serde_json::{Value, json};
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
+
+use crate::hermetic;
 
 fn run(window: &mut Session<Tern>, command: &str) -> Option<Value> {
 	let (result, _) = window.control(command);

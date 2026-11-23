@@ -11,12 +11,12 @@
 //! a recorded inline surface holding a header and a main transcript, which
 //! a frame swaps for an agent's and a later frame swaps back.
 
-mod hermetic;
-
 use serde_json::{Value, json};
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// Turns in each transcript.
 const TURNS: usize = 16;

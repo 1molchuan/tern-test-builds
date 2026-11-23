@@ -8,8 +8,6 @@
 //! directory with no daemon.
 #![cfg(unix)]
 
-mod checkout;
-
 use std::{
 	io::{BufRead as _, BufReader},
 	path::{Path, PathBuf},
@@ -32,6 +30,8 @@ use stencil_tern::{
 	settings::Settings,
 	view::Tern,
 };
+
+use crate::checkout;
 
 /// A daemon on its own socket, killed when dropped.
 struct Daemon {

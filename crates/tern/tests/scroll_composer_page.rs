@@ -6,12 +6,12 @@
 //! its dock holding the focus, and a later frame opening a list at its
 //! caret.
 
-mod hermetic;
-
 use serde_json::{Value, json};
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::hermetic;
 
 /// Turns in the transcript.
 const TURNS: usize = 4;

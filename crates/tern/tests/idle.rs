@@ -7,12 +7,11 @@
 //! session's virtual 120 Hz clock with timing on (every frame the window
 //! would draw is counted, what asked for it included).
 
-mod checkout;
-mod hermetic;
-
 use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
+
+use crate::{checkout, hermetic};
 
 /// How long the window idles (ms): a few blink phases.
 const IDLE_MS: u64 = 2_000;
