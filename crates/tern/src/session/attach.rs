@@ -54,7 +54,7 @@ use super::hosts::Restore;
 use super::{
 	DEFAULT_SPACE, Node, Pane, Park, PathBuf, Session, Space, Tab, TabColor, Toast,
 	hosts::{self, HostId, HostState, LOCAL, Show, Shown, host_of, native, tagged},
-	profile,
+	layout_sync, profile,
 };
 // A browser tab redials the address it came from (it cannot start a daemon).
 #[cfg(target_arch = "wasm32")]
@@ -151,8 +151,9 @@ pub(super) struct Attached {
 	/// Screens or scrollback wait for a later poll
 	/// ([`Session::backlogged`]).
 	pub(super) restoring:  bool,
-	/// The window closed for good ([`Session::close_window`]): it publishes
-	/// nothing more.
+	/// The window closed for good ([`Session::close_window`]), or left this
+	/// machine's daemon quitting with the app ([`Session::leave_daemon`]):
+	/// it publishes nothing more.
 	closed:                bool,
 	/// The window takes its key as it is at launch ([`Attach::Restore`]):
 	/// a restart's replacement showing its predecessor's window
@@ -414,6 +415,10 @@ pub struct SavedPane {
 	/// It is a Carly block (older structures have none).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub(crate) carly:          bool,
+	/// It is a chooser block (older structures have none; a window from
+	/// before them shows a shell there).
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub(crate) chooser:        bool,
 	/// The daemon restored it after a crash: it runs a login shell, not
 	/// `command` (only the daemon sets it; windows publish it unset).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -465,6 +470,7 @@ impl SavedPane {
 			screen: p.screen().cloned(),
 			profiler: p.profile().cloned(),
 			carly: p.is_carly(),
+			chooser: p.is_chooser(),
 			restored: false,
 			note: p.note.clone(),
 			plugin: p.plugin.clone(),
@@ -503,6 +509,8 @@ impl SavedPane {
 			Pane::canvas_block(id, cwd, canvas.clone())
 		} else if self.carly {
 			Pane::carly_block(id, cwd)
+		} else if self.chooser {
+			Pane::chooser_block(id, cwd)
 		} else {
 			Pane::new(id, cwd, self.command.clone())
 		};
@@ -1079,8 +1087,10 @@ impl Session {
 					self.attached.open_zoomed = structure.window_zoomed;
 				}
 				self.adopt(host, structure, mode);
+				let own = serde_json::to_string(&self.structure(host)).unwrap_or_default();
 				if let Some(h) = self.host_mut(host) {
 					h.published = welcome.layout.unwrap_or_default();
+					h.sync.welcomed(h.published.clone(), own);
 				}
 				// The kept sessions replaced the fresh tab: what the launch
 				// asked for opens among them.
@@ -1091,7 +1101,12 @@ impl Session {
 					}
 				}
 			},
-			None => self.fresh_host(host, mode),
+			None => {
+				if let Some(h) = self.host_mut(host) {
+					h.sync.welcomed(String::new(), String::new());
+				}
+				self.fresh_host(host, mode);
+			},
 		}
 		self.watch(host);
 	}
@@ -1202,9 +1217,12 @@ impl Session {
 	/// whose keys are `keys` (the first window's first). It takes the
 	/// first key as it is ([`Attach::Restore`]), even while the restarting
 	/// Tern's connection still shows it at this machine's daemon, and the
-	/// others open beside it ([`Session::take_reopen`]). Without keys (a
-	/// restart by an older build, which names none) the window opens as a
-	/// launch does.
+	/// others open beside it ([`Session::take_reopen`]), as do the windows
+	/// whose sessions the daemon keeps with no window showing them, the
+	/// empty key's included: its welcome names them to the first window of
+	/// a restart whatever its key, so no restart leaves a window's sessions
+	/// unseen. Without keys (a restart by an older build, which names none)
+	/// the window opens as a launch does.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn restore_windows(&mut self, mut keys: Vec<String>) {
 		// The first window's key first: that window carries the account and
@@ -1293,6 +1311,30 @@ impl Session {
 				client.close_window();
 				client.detach();
 			}
+		}
+		self.attached.closed = true;
+	}
+
+	/// Leaves this machine's daemon as the window quits with the app, its
+	/// sessions kept for the next launch: its structure goes there once
+	/// more, then its connection ends now, after everything it sent, rather
+	/// than when the process exits (its reader holds it open until then).
+	/// A Tern still tearing down would otherwise go on showing its windows'
+	/// keys, and a launch meanwhile would get a key of its own and leave
+	/// their sessions running unseen. The daemon keeps them as for any
+	/// window that left without closing for good. A connection a redial
+	/// reached goes too; remote hosts' end with the process. The window
+	/// publishes nothing more.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn leave_daemon(&mut self) {
+		self.publish();
+		if let Some(redial) = self.attached.redial.take()
+			&& let Ok((client, _)) = redial.rx.try_recv()
+		{
+			client.detach();
+		}
+		if let Some(client) = self.host_mut(LOCAL).and_then(|h| h.client.take()) {
+			client.detach();
 		}
 		self.attached.closed = true;
 	}
@@ -1437,7 +1479,16 @@ impl Session {
 			if json != host.published
 				&& let Some(client) = &host.client
 			{
-				client.publish(json.clone());
+				// An edit of the structure the daemon last kept for this
+				// window: refused when another client's came in first,
+				// which this window makes its edit again over as it takes
+				// it (`Update::Layout`).
+				if client.swaps_layouts() {
+					let edit = client.publish_over(host.sync.revision, json.clone());
+					host.sync.sent(edit, json.clone());
+				} else {
+					client.publish(json.clone());
+				}
 				host.published = json;
 			}
 		}
@@ -1446,6 +1497,28 @@ impl Session {
 		self.prioritize(&order, shown);
 		#[cfg(any(target_os = "ios", target_os = "android"))]
 		self.remember_shown_host();
+	}
+
+	/// This window's edits host `host`'s daemon has not kept, when it takes
+	/// edits only over the structure they were made from
+	/// ([`Client::swaps_layouts`]): the structure the daemon last kept for
+	/// this window, and this window's now. `None` unless edits the window
+	/// sent wait for their answer (a structure of another client's coming
+	/// in now means the daemon refuses them) or it has edits it did not
+	/// publish yet.
+	fn unkept(&self, host: HostId) -> Option<(Structure, Structure)> {
+		let h = self.host(host)?;
+		if !h.client.as_ref().is_some_and(Client::swaps_layouts) {
+			return None;
+		}
+		let mine = self.structure(host);
+		if !h.sync.waiting() {
+			let json = serde_json::to_string(&mine).ok()?;
+			if json == h.published || h.sync.as_welcomed(&json) {
+				return None;
+			}
+		}
+		Some((h.sync.kept(), mine))
 	}
 
 	/// Remembers the remote host whose session the window shows, so the next
@@ -2033,7 +2106,8 @@ impl Session {
 				host,
 				kind = match &update {
 					Update::History { .. } => "history",
-					Update::Layout(_) => "layout",
+					Update::Layout { .. } => "layout",
+					Update::LayoutSwapped { .. } => "layout_swapped",
 					Update::Failed { .. } => "failed",
 					Update::Resync { .. } => "resync",
 					Update::Link(_) => "link",
@@ -2060,7 +2134,7 @@ impl Session {
 				Update::History { pane, bytes } => {
 					self.attached.histories.push_back((tag(pane), bytes));
 				},
-				Update::Layout(json) => {
+				Update::Layout { json, revision } => {
 					if let Ok(structure) =
 						serde_json::from_str::<Structure>(&json).inspect_err(|error| {
 							tracing::warn!(host, error = %error, "cannot decode daemon layout");
@@ -2069,6 +2143,18 @@ impl Session {
 					{
 						let reveal = structure.reveal;
 						self.note_changed_tabs(host, &structure);
+						// This window's edits the daemon has not kept (sent
+						// and refused, this one having come in first, or not
+						// sent yet) go again over it, and out once more.
+						let unkept = self.unkept(host);
+						let rebased = unkept.is_some();
+						let structure = match unkept {
+							Some((kept, mine)) => {
+								tracing::debug!(host, revision, "window edits made again over another's");
+								layout_sync::rebase(&kept, &mine, structure)
+							},
+							None => structure,
+						};
 						self.adopt(host, structure, Adopt::Update);
 						if let Some(pane) = reveal {
 							self.focus(tag(pane));
@@ -2078,14 +2164,35 @@ impl Session {
 						// the sender's, and publishing that difference back
 						// would have the two clients re-adopt each other's
 						// structure on every frame.
-						let own = serde_json::to_string(&self.structure(host))
-							.inspect_err(|error| {
-								tracing::warn!(host, error = %error, "cannot serialize adopted layout");
-							})
-							.unwrap_or(json);
+						let own = serde_json::to_string(&self.structure(host)).inspect_err(|error| {
+							tracing::warn!(host, error = %error, "cannot serialize adopted layout");
+						});
 						if let Some(h) = self.host_mut(host) {
-							h.published = own;
+							match own {
+								Ok(own) if !rebased => {
+									h.sync.took(revision, own.clone());
+									h.published = own;
+								},
+								// Its edits made again go out with the next
+								// publish.
+								_ => {
+									h.sync.took(revision, json);
+									h.published = String::new();
+								},
+							}
 						}
+					} else if let Some(h) = self.host_mut(host) {
+						// Not taken (it has no session): this window's next
+						// edit goes over it.
+						h.sync.took(revision, json);
+					}
+				},
+				Update::LayoutSwapped { id, swapped, revision } => {
+					if !swapped {
+						tracing::debug!(host, id, revision, "daemon kept another client's layout");
+					}
+					if let Some(h) = self.host_mut(host) {
+						h.sync.answered(id, swapped, revision);
 					}
 				},
 				Update::Failed { pane, error } => {
@@ -2926,6 +3033,8 @@ fn saved_label(saved: &SavedPane) -> String {
 		"Profile block"
 	} else if saved.carly {
 		"Carly block"
+	} else if saved.chooser {
+		"Block chooser"
 	} else if saved.command.is_some() {
 		"Agent block"
 	} else {
@@ -3412,8 +3521,8 @@ mod tests {
 			.insert(host, Presence { listed: Some(listed), ..Presence::default() });
 		let moved = |cwd: &str| Event::CwdChanged { pane, cwd: String::from(cwd), followed: false };
 		let inspect = |cwd: &str| Inspect {
-			layout:  None,
-			panes:   vec![PaneInfo {
+			layout:   None,
+			panes:    vec![PaneInfo {
 				pane,
 				program: String::from("/bin/sh"),
 				args: Vec::new(),
@@ -3431,7 +3540,8 @@ mod tests {
 				quiet_ms: 0,
 				working: false,
 			}],
-			clients: Vec::new(),
+			clients:  Vec::new(),
+			revision: 0,
 		};
 		let cwd = |s: &Session| s.pane(id).expect("the pane").cwd.clone();
 
@@ -3862,6 +3972,64 @@ mod tests {
 			assert!(Instant::now() < deadline, "the closed window is still attached");
 			thread::sleep(Duration::from_millis(10));
 		}
+	}
+
+	/// The update report: a window quitting with the app leaves this
+	/// machine's daemon at once, keeping its sessions, so a launch while
+	/// that Tern tears down (its process not gone yet) takes the first
+	/// window's key and sessions instead of a key of its own.
+	#[test]
+	#[cfg(not(target_arch = "wasm32"))]
+	fn a_quitting_window_leaves_its_daemon_and_a_launch_takes_its_sessions() {
+		use std::time::{Duration, Instant};
+
+		use crate::daemon::wire::ClientKind;
+
+		let dir = tempfile::tempdir().expect("tmp");
+		let socket = crate::daemon::private_socket(dir.path());
+		let served = socket.clone();
+		stencil_thread::Builder::new("tern-test-daemon", stencil_thread::Qos::User)
+			.spawn(move || crate::daemon::serve(&served))
+			.expect("daemon thread");
+		let deadline = Instant::now() + Duration::from_secs(5);
+		let (client, welcome) = loop {
+			match Client::connect_window(&socket, "", Attach::Fresh) {
+				Ok(attached) => break attached,
+				Err(error) => assert!(Instant::now() < deadline, "no daemon: {error}"),
+			}
+			thread::sleep(Duration::from_millis(5));
+		};
+		assert_eq!(welcome.window.as_deref(), Some(""));
+		let conn = client.conn_id();
+		let settings = crate::settings::Settings {
+			shell: String::from("/bin/sh"),
+			..crate::settings::Settings::default()
+		};
+		let mut s = Session::new(settings, dir.path().to_path_buf(), true);
+		s.attach(client, welcome);
+		let (script, _) = Client::connect_as(&socket, ClientKind::Cli, "").expect("a script");
+		let attached = || {
+			let inspect = script.inspect().expect("inspect");
+			inspect.clients.iter().any(|c| c.conn == conn)
+		};
+		// While it shows the first key, a launch gets a key of its own.
+		let (beside, welcome) =
+			Client::connect_window(&socket, "", Attach::Fresh).expect("a launch beside it");
+		assert_eq!(welcome.window.as_deref(), Some("2"));
+		beside.close_window();
+		beside.detach();
+		// It quits: gone from the daemon while its process lives on.
+		s.leave_daemon();
+		assert!(!s.attached());
+		let deadline = Instant::now() + Duration::from_secs(5);
+		while attached() {
+			assert!(Instant::now() < deadline, "the quitting window is still attached");
+			thread::sleep(Duration::from_millis(10));
+		}
+		// The next launch takes the first key, and with it what it kept.
+		let (_launch, welcome) =
+			Client::connect_window(&socket, "", Attach::Fresh).expect("the next launch");
+		assert_eq!(welcome.window.as_deref(), Some(""));
 	}
 
 	/// A window closed for good while this machine's daemon is being

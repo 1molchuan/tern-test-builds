@@ -1,0 +1,23 @@
+# Ask every time (Settings › General › New tabs and splits open): a new tab opens a block chooser
+# where the block will stand: the filter (focused) over the block types as tiles (the terminal,
+# the agent, the New tab strip's blocks, Carly, plugin blocks), the first selected and the first
+# nine numbered, the note at the foot linking to Settings › General. Typing filters to the
+# terminal; ↵ opens it in the chooser's place. A split asks too: 2 opens the agent in the split's
+# slot beside the terminal.
+ready
+agent-command "printf '\\033[1m✻ Agent\\033[0m ready in %s\\n\\n> ' \"$PWD\"; sleep 600"
+new-blocks ask
+tab new
+wait 300
+shot chooser
+type "term"
+wait 200
+shot chooser-filtered
+key Enter
+ready
+shot chooser-terminal
+split right
+wait 300
+key 2
+ready
+shot chooser-split-agent

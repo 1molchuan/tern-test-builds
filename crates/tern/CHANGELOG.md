@@ -24,6 +24,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Restarting or updating Tern reopens every window whose sessions kept running with no window, the main one included, and opening Tern while the previous one is still quitting no longer leaves your windows unseen
+
 - Tabs and splits opened at the same moment by `tern new tab`, `tern split` and other layout commands, or by one of them while you work in the window, are no longer lost or left running outside any tab; a command whose change no longer applies fails instead
 
 #### omp & agent chats
@@ -47,6 +49,8 @@ versions (`src/changelog.rs`).
 - Tern no longer piles up drawing work while Windows briefly stops showing its frames, which could freeze or blank the screen for seconds
 
 #### iOS & Android
+
+- An omp chat on a phone running an older Tern than the computer no longer fills with every agent and background job, finished ones included
 
 - omp sheets such as /session are opaque again on Android instead of showing the chat through them
 

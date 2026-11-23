@@ -53,6 +53,9 @@
 //! - `tern restart` restarts Tern as installed now: every window opens again
 //!   and the daemon becomes a build installed over its own in place, every
 //!   program running on (`stencil_tern::daemon::cli`).
+//! - `tern reopen [KEY]…` opens again, in place, the windows whose sessions the
+//!   daemon keeps while no window shows them (`""` is the first window's), as
+//!   the tray's Reopen Window does (`stencil_tern::daemon::cli`).
 //! - `tern quick` shows the quick terminal, or hides it while it has focus,
 //!   starting Tern when none runs: a key bound to it where Tern's own global
 //!   shortcut can't reach (Linux) (`stencil_tern::daemon::cli`).

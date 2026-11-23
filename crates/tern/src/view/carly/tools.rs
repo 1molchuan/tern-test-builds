@@ -1022,6 +1022,7 @@ fn kind(pane: &Pane) -> &'static str {
 		Body::Screen(_) => "screen",
 		Body::Profile(_) => "profile",
 		Body::Carly => "Carly chat",
+		Body::Chooser => "block chooser",
 	}
 }
 

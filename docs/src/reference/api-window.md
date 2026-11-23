@@ -1480,6 +1480,7 @@ and one-based file `from` (default follows the view).
 | `procs` | `sampled`, `totals`, `sort`, `descending`, `tree`, `filter`, `rows`, `selected` |
 | `profile` | `process`, `pid`, `take` (a recording has `hosted = true` while the host's session daemon samples it), `show`, `samples`, `functions` with name/self/total, `focus`, `thread`, `query` |
 | `screen` | `host`, `display`, `phase`, `failure`, `control`, `frame = {w, h}`; pixels are not text |
+| `chooser` | `title`, `choices` (the block types the filter keeps, in order), `selected`, `query` (a new tab or split asking which block to open) |
 
 Row-shaped lists carry `more` (or `<list>_more`) when capped; where supported,
 `first`/`total` describe the selected window. `as = "text"` names the limit in

@@ -1151,9 +1151,9 @@ impl Default for PasteSettings {
 /// What a block runs: the login shell, or [`Settings::agent_command`]
 /// through it.
 ///
-/// [`Settings::new_blocks`] picks the kind new tabs and splits
-/// open; New shell block and New agent block always open their own.
-/// Scenarios spell it by its word (`block agent`).
+/// New shell block and New agent block open their own kind, whatever
+/// [`Settings::new_blocks`] says. Scenarios spell it by its word
+/// (`block agent`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Grammar)]
 pub enum BlockKind {
 	/// The login shell: the default.
@@ -1163,6 +1163,36 @@ pub enum BlockKind {
 	/// The agent command.
 	#[op("agent")]
 	Agent,
+}
+
+/// What new tabs and splits open ([`Settings::new_blocks`]): a shell or
+/// agent block, or a chooser asking which block every time. Saved as
+/// [`BlockKind`] was (`"Shell"`, `"Agent"`), so older settings read on.
+/// Scenarios spell it by its word (`new-blocks ask`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Grammar)]
+pub enum NewBlocks {
+	/// A shell block: the default.
+	#[default]
+	#[op("shell")]
+	Shell,
+	/// An agent block.
+	#[op("agent")]
+	Agent,
+	/// A chooser block listing the block types; the one picked takes its
+	/// place (`session::chooser`).
+	#[op("ask")]
+	Ask,
+}
+
+impl NewBlocks {
+	/// The kind of block it opens straight away; `None` for [`Self::Ask`].
+	pub const fn kind(self) -> Option<BlockKind> {
+		match self {
+			Self::Shell => Some(BlockKind::Shell),
+			Self::Agent => Some(BlockKind::Agent),
+			Self::Ask => None,
+		}
+	}
 }
 
 /// Where New agent block (⇧⌘A) opens the agent.
@@ -1560,9 +1590,9 @@ pub struct Settings {
 	/// One that is missing or no folder starts at home.
 	#[side(host)]
 	pub start_folder:            String,
-	/// What new tabs and splits run (⌘T, ⌘D, ⇧⌘D…): a shell or the
-	/// agent command.
-	pub new_blocks:              BlockKind,
+	/// What new tabs and splits open (⌘T, ⌘D, ⇧⌘D…): a shell, the agent
+	/// command, or a chooser asking which block.
+	pub new_blocks:              NewBlocks,
 	/// Where New agent block opens the agent.
 	pub agent_placement:         AgentPlacement,
 	/// What a press on another session's tab does.
@@ -1984,7 +2014,7 @@ impl Default for Settings {
 			prompt_parts: Parts::default(),
 			new_tabs: TabDir::default(),
 			start_folder: String::new(),
-			new_blocks: BlockKind::default(),
+			new_blocks: NewBlocks::default(),
 			agent_placement: AgentPlacement::default(),
 			cross_session_click: CrossSessionClick::default(),
 			share_sessions: true,
@@ -3000,6 +3030,23 @@ mod tests {
 		assert_eq!(Settings::parse(&json), settings);
 		assert_eq!(Settings::parse(br#"{"font_weight": 2000}"#).font_weight, WEIGHT_RANGE.1);
 		assert_eq!(Settings::parse(b"{}").font_weight, DEFAULT_WEIGHT);
+	}
+
+	#[test]
+	fn new_blocks_read_older_kinds_and_round_trip_ask() {
+		assert_eq!(Settings::parse(b"{}").new_blocks, NewBlocks::Shell);
+		assert_eq!(Settings::parse(br#"{"new_blocks": "Agent"}"#).new_blocks, NewBlocks::Agent);
+		assert_eq!(Settings::parse(br#"{"new_blocks": "Shell"}"#).new_blocks, NewBlocks::Shell);
+		let settings = Settings { new_blocks: NewBlocks::Ask, ..Settings::default() };
+		let changes = settings.changes().expect("json");
+		assert_eq!(changes, serde_json::json!({"new_blocks": "Ask"}));
+		let json = serde_json::to_vec(&settings).expect("serialize");
+		assert_eq!(Settings::parse(&json), settings);
+		assert_eq!(
+			Settings::parse(br#"{"new_blocks": "Sometimes", "font_size": 15}"#).new_blocks,
+			NewBlocks::Shell,
+			"an unknown word leaves just this setting at its default"
+		);
 	}
 
 	#[test]

@@ -350,7 +350,7 @@ impl Daemon {
 		{
 			tracing::warn!(id = saved.pane, error = %error, "cannot read a handed-over scrollback");
 		}
-		screen.set_surface_env(self.surfaces);
+		screen.set_surface_env(self.screen_env());
 		screen
 	}
 }

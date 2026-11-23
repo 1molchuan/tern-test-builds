@@ -420,6 +420,8 @@ enum BodyView {
 	Profile(Box<super::profiler::ProfilerView>),
 	/// A Carly block's conversation.
 	Carly(Box<super::carly::block::CarlyView>),
+	/// A chooser block's filter and block types.
+	Chooser(Box<super::chooser::ChooserView>),
 }
 
 impl BodyView {
@@ -547,6 +549,22 @@ impl BodyView {
 	fn notebook_mut(&mut self) -> Option<&mut super::notebook::NotebookView> {
 		match self {
 			Self::Notebook(view) => Some(view),
+			_ => None,
+		}
+	}
+
+	/// The chooser view.
+	fn chooser(&self) -> Option<&super::chooser::ChooserView> {
+		match self {
+			Self::Chooser(view) => Some(view),
+			_ => None,
+		}
+	}
+
+	/// The chooser view, mutably.
+	fn chooser_mut(&mut self) -> Option<&mut super::chooser::ChooserView> {
+		match self {
+			Self::Chooser(view) => Some(view),
 			_ => None,
 		}
 	}
@@ -920,6 +938,16 @@ impl Stage {
 		self.panes.iter().filter_map(|v| v.body.board())
 	}
 
+	/// Chooser block `id`'s view.
+	pub fn chooser(&self, id: u64) -> Option<&super::chooser::ChooserView> {
+		self.pane(id).and_then(|v| v.body.chooser())
+	}
+
+	/// Chooser block `id`'s view, mutably.
+	pub fn chooser_mut(&mut self, id: u64) -> Option<&mut super::chooser::ChooserView> {
+		self.pane_mut(id).and_then(|v| v.body.chooser_mut())
+	}
+
 	/// Carly block `id`'s view.
 	pub fn carly(&self, id: u64) -> Option<&super::carly::block::CarlyView> {
 		self.pane(id).and_then(|v| v.body.carly())
@@ -1228,6 +1256,11 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	let canvas = app.session.pane(id).and_then(|p| p.canvas().cloned());
 	let profiled = app.session.pane(id).and_then(|p| p.profile().cloned());
 	let carly = app.session.pane(id).is_some_and(Pane::is_carly);
+	let chooser = app
+		.session
+		.pane(id)
+		.is_some_and(Pane::is_chooser)
+		.then(|| super::chooser::entries(app));
 	let canvas_seed = super::canvas::seed(app, id);
 	let file = app
 		.session
@@ -1337,6 +1370,11 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		Component::<Tern>::mount(stencil_tern_icons::Icon::Message, ui, r.glyph);
 		ui.add_class(r.root, "carly");
 		BodyView::Carly(Box::new(super::carly::block::mount(ui, r.body, id)))
+	} else if let Some(entries) = chooser {
+		ui.clear_children(r.glyph);
+		Component::<Tern>::mount(stencil_tern_icons::Icon::Plus, ui, r.glyph);
+		ui.add_class(r.root, "chooser");
+		BodyView::Chooser(Box::new(super::chooser::mount(ui, r.body, id, entries)))
 	} else {
 		let mut grid = Grid::mount(ui, r.body, id);
 		grid.set_options(ui, profile::GRID);
@@ -2942,6 +2980,7 @@ fn sync_head(
 		None if pane.notebook().is_some() => format!("Notebook block, {}", head.title),
 		None if pane.profile().is_some() => format!("Profile block, {}", head.title),
 		None if pane.is_carly() => String::from("Carly block"),
+		None if pane.is_chooser() => String::from("Block chooser"),
 		None if head.agent => String::from("Agent block"),
 		None => String::from("Shell block"),
 	};
@@ -3388,6 +3427,14 @@ pub fn focus_grid(app: &mut Tern) {
 	if let Some(view) = stage.profiler(id) {
 		// A profile block: its graph takes the keys unless something in
 		// the block (the search, the functions sheet) holds them.
+		if !view.holds_focus(ui) {
+			view.focus(ui);
+		}
+		return;
+	}
+	if let Some(view) = stage.chooser(id) {
+		// A chooser block: its filter takes the keys unless something in
+		// the block (the Settings link) holds them.
 		if !view.holds_focus(ui) {
 			view.focus(ui);
 		}

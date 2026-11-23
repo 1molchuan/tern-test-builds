@@ -421,6 +421,11 @@ const COMMANDS: &[Cmd] = &[
 		..cmd("plugin", "manage plugins")
 	},
 	Cmd { flags: &[JSON], ..cmd("restart", "restart Tern as installed now") },
+	Cmd {
+		flags: &[JSON],
+		rest: Some(Arg::Window),
+		..cmd("reopen", "open again a window whose sessions Tern keeps")
+	},
 	cmd("quick", "show the quick terminal, or hide it while it has focus"),
 	Cmd { rest: Some(Arg::Text), ..cmd("copy", "text to the clipboard of the machine you sit at") },
 	Cmd {

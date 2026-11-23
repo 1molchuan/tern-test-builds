@@ -18,9 +18,17 @@ file, a browser page or another kind of [block](blocks.md).
 | **Rename tab…** | ⇧⌘R (Ctrl+Alt+Shift+T) |
 
 Settings › General › Tabs and splits sets what new tabs and splits start
-(a shell or an agent) and whether new tabs start in the current directory
-or in your start folder. Splits always start in the directory of the block
-they split.
+(a shell, an agent, or **Ask every time**) and whether new tabs start in the
+current directory or in your start folder. Splits always start in the
+directory of the block they split.
+
+With **Ask every time**, a new tab or split opens a block chooser where the
+block will stand: the terminal, the agent, the browser, note, database,
+notebook, board, canvas, task manager, screen and git blocks, Carly, and the
+blocks your plugins add. Click one, or type to filter and press ↵ (1–9 open
+the numbered ones, ↑↓ move); the block opens in the chooser's place, in the
+same directory. Esc clears the filter, then closes the chooser. Its note links
+to Settings › General.
 
 ### Side tabs
 
@@ -99,6 +107,13 @@ Settings › Sessions › Daemon shows whether the daemon runs. There:
 
 **Restart session daemon** restarts the daemon as the build you run now. **Restart Tern** and the
 `tern restart` command start Tern again, as installed now.
+
+A window's sessions stay in the daemon while no window shows them, and
+Tern opens that window again at the next launch or restart. To open it
+now, pick it under **Reopen Window** in the menu bar or tray menu, or run
+`tern reopen KEY` (`tern reopen ""` for the first window; `tern reopen`
+alone opens every such window). Its tabs and programs come back as they
+were; a key the daemon keeps nothing for gets the list of keys it has.
 
 To reach these sessions from another computer or a phone, see [Remote Hosts
 and Phones](remote.md). To script them from a shell, the `tern` command has

@@ -2,7 +2,10 @@
 //! sessions apart by its window key ([`crate::daemon`]).
 //!
 //! New Window (⌘N) opens one with sessions of its own, the first window reopens
-//! at launch the windows whose sessions the daemon still keeps, and ⌘Q in any
+//! at launch the windows whose sessions the daemon still keeps (a restart's
+//! replacement too, the empty key's among them when the windows that
+//! restarted showed other keys; `tern reopen KEY` and the tray's Reopen
+//! Window open one any time), and ⌘Q in any
 //! window has every window run its quit before the app quits. A window opens
 //! only once this machine's daemon took it: a daemon from before windows of
 //! their own hangs up on its hello, and a toast offers to restart it.
@@ -16,7 +19,9 @@
 //! every new window has sessions of its own; on Windows and Linux such a
 //! launch goes to the running Tern, `world::hand_over`, which on Linux opens
 //! it in a window of its own, `launch`). Quitting keeps
-//! every window's sessions in the daemon for the next launch, as does
+//! every window's sessions in the daemon for the next launch, each window
+//! leaving it as it quits rather than as the process exits
+//! (`leave_daemon`), as does
 //! closing the last window, which
 //! quits the app. Closing a window while others stay open closes it for
 //! good ([`close`]): its programs end and it does not come back. Only the
@@ -768,7 +773,9 @@ fn toggle(app: &mut Tern) {
 /// ([`super::notices::bring_forward`]); a click on the icon what the
 /// global hotkey does; the rest run their commands with Tern brought
 /// forward: New Window, Settings, Connect from mobile, and a kept window
-/// reopens as the first window reopens it at launch ([`sync`]).
+/// reopens as the first window reopens it at launch ([`sync`]); asked of
+/// the window showing that key (`tern reopen` of an open window), it comes
+/// forward.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub fn tray_asked(app: &mut Tern, what: crate::daemon::wire::Show) {
 	use crate::{daemon::wire::Show, session::hosts};
@@ -783,6 +790,11 @@ pub fn tray_asked(app: &mut Tern, what: crate::daemon::wire::Show) {
 		Show::NewWindow => {
 			app.system.activate_app();
 			super::commands::Command::NewWindow.run(app);
+		},
+		// The daemon asks a window that shows the key, when one does, to
+		// come forward.
+		Show::Window(key) if app.session.window_key() == key => {
+			super::notices::bring_forward(app, None);
 		},
 		Show::Window(key) => {
 			app.system.activate_app();
@@ -868,8 +880,9 @@ pub fn close_ends_sessions(app: &Tern) -> bool {
 /// Closed notes within their Undo go, unsaved text and queued settings
 /// saves are written, as for ⌘Q. It closes for good
 /// ([`Session::close_window`]: its sessions end and no launch reopens it)
-/// when [`close_ends_sessions`], else keeping them. The last open window
-/// quits the app with it, so it also installs a downloaded build.
+/// when [`close_ends_sessions`], else keeping them (`leave_daemon`). The
+/// last open window quits the app with it, so it also installs a
+/// downloaded build.
 ///
 /// [`Session::close_window`]: crate::session::Session::close_window
 pub fn close(app: &mut Tern) {
@@ -878,6 +891,10 @@ pub fn close(app: &mut Tern) {
 	super::window::quit(app, last);
 	if ends {
 		app.session.close_window();
+	}
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	if !ends {
+		leave_daemon(app);
 	}
 	// The quick terminal goes with the last other window, keeping its
 	// sessions: its window would keep the app running.
@@ -890,6 +907,22 @@ pub fn close(app: &mut Tern) {
 		if let Some(wake) = wake {
 			wake.wake();
 		}
+	}
+}
+
+/// Window `app` quits with the app, keeping its sessions: it leaves this
+/// machine's daemon now ([`Session::leave_daemon`]), so a launch while
+/// the process tears down finds its key free and its sessions kept, not
+/// shown. Not when the quit starts Tern again: the Tern that follows takes
+/// the keys as they are, and `tern restart` ends a window still attached
+/// once its wait passed, which is how it ends a process hanging in its
+/// teardown.
+///
+/// [`Session::leave_daemon`]: crate::session::Session::leave_daemon
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+pub(super) fn leave_daemon(app: &mut Tern) {
+	if !super::update::relaunches(app) {
+		app.session.leave_daemon();
 	}
 }
 

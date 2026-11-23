@@ -70,7 +70,7 @@ Setting it uses the same prompt wait and 450 ms settle as above.
 | --- | --- |
 | `block shell\|agent` | Opens the explicitly chosen kind of block and focuses it. |
 | `agent-command <command>` | Sets the command future agent blocks run through the login shell. |
-| `new-blocks shell\|agent` | Chooses the kind opened by new tabs and splits. |
+| `new-blocks shell\|agent\|ask` | Chooses what new tabs and splits open; `ask` opens a block chooser. |
 
 A shell block opens beside the focused pane, in its directory; with no tab
 open it gets a tab of its own. Agent blocks follow the agent-placement
@@ -78,11 +78,21 @@ preference: by default a split to the right, optionally a new tab or
 replacement of the tab's only idle shell. Explicit `block` commands ignore
 `new-blocks`.
 
+With `ask`, a new tab or split opens a block chooser in the directory and on
+the host the new block would start in: a filter over the block types
+(terminal, agent, the New tab button's blocks, Carly, the current host's
+plugin blocks). `type` filters, `key Enter` opens the selected one,
+`key 1`…`key 9` the numbered one, and `key Escape` clears the filter, then
+closes the chooser. The chosen block takes the chooser's place. State shows a
+focused chooser's `label` as `New block`; reading the block reports kind
+`chooser` with its `choices`.
+
 New tabs and splits default to `shell`. The default agent command is `omp`;
 set a deterministic command for screenshots instead of relying on an
 installed agent. Changing `agent-command` does not restart existing blocks.
-It requires nonempty text. `block` and `new-blocks` accept only `shell` or
-`agent`; missing, extra or invalid words fail.
+It requires nonempty text. `block` accepts only `shell` or `agent`,
+`new-blocks` only `shell`, `agent` or `ask`; missing, extra or invalid words
+fail.
 
 These commands wait in real time for visible program panes to be at a
 prompt or ended, then settle for 450 ms, with the normal 20-second timeout.

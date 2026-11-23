@@ -296,6 +296,12 @@ pub fn quitting(app: &Tern) {
 	}
 }
 
+/// Whether the window's quit starts Tern again (Restart Tern, Restart to
+/// Update, `tern restart`).
+pub const fn relaunches(app: &Tern) -> bool {
+	app.update.relaunch.is_some()
+}
+
 /// Whether the window updates: a running updater, or a scenario's status.
 pub const fn applies(app: &Tern) -> bool {
 	app.update.updater.is_some() || app.update.status.is_some()

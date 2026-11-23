@@ -220,6 +220,9 @@ pub enum Body {
 	/// A Carly block ([`carly`]); such a pane runs no program (the
 	/// conversation is each window's Carly).
 	Carly,
+	/// A chooser block ([`chooser`]): what a new tab or split opens while
+	/// [`Settings::new_blocks`] asks; such a pane runs no program.
+	Chooser,
 }
 
 impl Body {
@@ -244,6 +247,7 @@ impl Body {
 			Self::Screen(_) => stencil_tern_icons::Icon::Monitor,
 			Self::Profile(_) => stencil_tern_icons::Icon::Flame,
 			Self::Carly => stencil_tern_icons::Icon::Message,
+			Self::Chooser => stencil_tern_icons::Icon::Plus,
 		}
 	}
 }
@@ -671,6 +675,7 @@ impl Pane {
 			Body::Screen(_) => return Some(screen::TITLE),
 			Body::Profile(block) => return Some(&block.process),
 			Body::Carly => return Some(carly::TITLE),
+			Body::Chooser => return Some(chooser::TITLE),
 			Body::Program => {},
 		}
 		self
@@ -1364,6 +1369,9 @@ pub struct Session {
 	/// the last or a pane's side the block was dropped on. Blocks that open
 	/// later (after a dialog or a host's answer) still open beside.
 	pub landing:           Landing,
+	/// The chooser block whose choice is opening: the next block placed
+	/// while it has focus takes its place ([`Self::take_choice`]).
+	choosing:              Option<u64>,
 	/// This machine's home directory ([`home_dir`]) as the environment
 	/// named it when the session started: [`Self::place`] names every
 	/// shown pane's directory against it each frame, and reading the
@@ -1561,6 +1569,7 @@ impl Session {
 			covers: Vec::new(),
 			glimpsed: None,
 			landing: Landing::Beside,
+			choosing: None,
 			user_home: home_dir(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			plugins: None,
@@ -1577,7 +1586,7 @@ impl Session {
 	}
 
 	/// Shows what the launch asked for: a tab in `cwd` running `command`
-	/// (`None`: [`Settings::new_blocks`]'s kind) — a path argument, the
+	/// (`None`: what [`Settings::new_blocks`] says) — a path argument, the
 	/// folder a file manager started Tern in, `-e COMMAND`, a folder the
 	/// system opened with Tern.
 	///
@@ -1593,15 +1602,27 @@ impl Session {
 				.iter_mut()
 				.find(|p| p.id == id && p.term.is_none() && p.exited.is_none() && p.error.is_none())
 		});
+		let mut chooser = None;
 		match fresh {
 			Some(pane) if self.launch.is_empty() => {
 				pane.cwd.clone_from(&cwd);
 				if command.is_some() {
-					pane.command.clone_from(&command);
+					if pane.is_chooser() {
+						chooser = Some(pane.id);
+					} else {
+						pane.command.clone_from(&command);
+					}
 				}
 			},
 			Some(_) => self.open_launch(self.space, cwd.clone(), command.clone()),
 			None => return self.open_launch(self.space, cwd, command),
+		}
+		// A command names its block: the chooser the fresh tab opened (new
+		// tabs ask) gives its place to it, the fresh tab's now.
+		if let Some(old) = chooser {
+			let new = self.add_block(cwd.clone(), command.clone(), None);
+			self.swap_pane(old, new);
+			self.fresh = Some(new);
 		}
 		self.launch.push((cwd, command));
 	}
@@ -2059,6 +2080,20 @@ impl Session {
 	/// exists).
 	fn add_block(&mut self, cwd: PathBuf, command: Option<String>, into: Option<usize>) -> u64 {
 		self.add_block_on(self.current_host(), cwd, command, into)
+	}
+
+	/// Adds what a new tab or split opens by [`Settings::new_blocks`] on host
+	/// `host` in `cwd`, bound for tab `into` ([`Self::add_pane_on`]): a
+	/// shell or agent block, or a chooser asking which block to open
+	/// ([`chooser`]).
+	fn add_new_block(&mut self, host: hosts::HostId, cwd: PathBuf, into: Option<usize>) -> u64 {
+		match self.settings.new_blocks.kind() {
+			Some(kind) => {
+				let command = self.command(kind);
+				self.add_block_on(host, cwd, command, into)
+			},
+			None => self.add_chooser(host, cwd),
+		}
 	}
 
 	/// [`Self::add_block`] on host `host`.
@@ -2566,11 +2601,13 @@ impl Session {
 		self.open_tab(self.space, cwd);
 	}
 
-	/// Opens a tab in space `space` (on its host) with one block of
-	/// [`Settings::new_blocks`]'s kind starting in `cwd`, and makes it active.
+	/// Opens a tab in space `space` (on its host) with what
+	/// [`Settings::new_blocks`] says new tabs open starting in `cwd`
+	/// ([`Self::add_new_block`]), and makes it active.
 	fn open_tab(&mut self, space: u64, cwd: PathBuf) {
-		let command = self.command(self.settings.new_blocks);
-		self.open_tab_running(space, cwd, command);
+		let host = hosts::host_of(space);
+		let pane = self.add_new_block(host, cwd, None);
+		self.place_tab(space, pane);
 	}
 
 	/// Opens the tab a launch asked for ([`Self::launch_in`]) in space
@@ -2586,7 +2623,13 @@ impl Session {
 	fn open_tab_running(&mut self, space: u64, cwd: PathBuf, command: Option<String>) {
 		let host = hosts::host_of(space);
 		let pane = self.add_block_on(host, cwd, command, None);
-		let id = self.id_on(host);
+		self.place_tab(space, pane);
+	}
+
+	/// Puts new pane `pane` (of space `space`'s host) alone in a new tab of
+	/// `space` ([`Self::add_tab`]).
+	fn place_tab(&mut self, space: u64, pane: u64) {
+		let id = self.id_on(hosts::host_of(space));
 		self.add_tab(id, space, pane);
 		self.touch();
 	}
@@ -2619,22 +2662,23 @@ impl Session {
 		self.active = at;
 	}
 
-	/// Splits the focused pane along `axis`; the new block (of
-	/// [`Settings::new_blocks`]'s kind, in the same directory) takes focus.
+	/// Splits the focused pane along `axis`; the new block (what
+	/// [`Settings::new_blocks`] says, in the same directory) takes focus.
 	pub fn split(&mut self, axis: Axis) {
 		self.split_in(axis, self.start_dir());
 	}
 
-	/// Splits the focused pane along `axis` with a block of
-	/// [`Settings::new_blocks`]'s kind starting in `cwd`, which takes focus
-	/// (no tab open: opens one there).
+	/// Splits the focused pane along `axis` with what
+	/// [`Settings::new_blocks`] says splits open starting in `cwd`
+	/// ([`Self::add_new_block`]), which takes focus (no tab open: opens one
+	/// there).
 	pub fn split_in(&mut self, axis: Axis, cwd: PathBuf) {
 		// A focused PiP splits the leaf it floats over (PiPs are no splits).
 		let Some(focus) = self.tab().map(Tab::focused_leaf) else {
 			self.new_tab_in(cwd);
 			return;
 		};
-		let pane = self.add_block(cwd, self.command(self.settings.new_blocks), Some(self.active));
+		let pane = self.add_new_block(self.current_host(), cwd, Some(self.active));
 		let split = self.id();
 		if let Some(tab) = self.tab_mut() {
 			tab.root.split(focus, pane, split, axis);
@@ -2857,8 +2901,13 @@ impl Session {
 
 	/// Places new pane `pane` after pane `focus` along `axis` (`Row`: on
 	/// its right; `Column`: below it; `focus` `None`: in a tab of its own),
-	/// or where [`Self::landing`] says, and focuses it.
+	/// or where [`Self::landing`] says, and focuses it. The block a focused
+	/// chooser's choice opens takes the chooser's place instead
+	/// ([`Self::take_choice`]).
 	fn open_split(&mut self, focus: Option<u64>, pane: u64, axis: Axis) {
+		if self.take_choice(pane) {
+			return;
+		}
 		let id = self.id();
 		let landing = self.landing;
 		// Beside a PiP or the glimpse means beside the leaf under it.
@@ -2884,6 +2933,9 @@ impl Session {
 	/// their cards from the decks.
 	fn end(&mut self, ids: &[u64]) {
 		tracing::debug!(count = ids.len(), "panes closed");
+		if self.choosing.is_some_and(|c| ids.contains(&c)) {
+			self.choosing = None;
+		}
 		for &id in ids {
 			if self
 				.pane(id)
@@ -4161,7 +4213,25 @@ impl Session {
 		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
 			client.surfaces(env);
 		}
-		for term in self.panes.iter_mut().filter_map(|p| p.term.as_mut()) {
+		// Daemons from this level tell their programs whether the tray is
+		// there themselves: they also hide it from a window too old to draw
+		// it, which this window's mirror does not know of.
+		let told: Vec<hosts::HostId> = self
+			.hosts
+			.iter()
+			.filter(|h| {
+				h.client
+					.as_ref()
+					.is_some_and(|c| c.level() >= crate::daemon::wire::FEATURES_LEVEL)
+			})
+			.map(|h| h.id)
+			.collect();
+		for (id, term) in self
+			.panes
+			.iter_mut()
+			.filter_map(|p| Some((p.id, p.term.as_mut()?)))
+		{
+			let tells = !told.contains(&hosts::host_of(id));
 			term.respond(|screen| {
 				screen.set_surface_env(env);
 				// Dropped by the screen unless a program listens.
@@ -4172,7 +4242,7 @@ impl Session {
 					screen
 						.surface_event(&serde_json::json!({"ev": "motion", "reduce": env.reduce_motion}));
 				}
-				if env.no_tray != was.no_tray {
+				if tells && env.no_tray != was.no_tray {
 					let features = screen.surface_features();
 					screen.surface_event(&serde_json::json!({"ev": "features", "features": features}));
 				}
@@ -5186,6 +5256,7 @@ pub(crate) mod attach;
 pub mod board;
 pub mod canvas;
 pub mod carly;
+pub mod chooser;
 mod closed;
 #[cfg(not(target_arch = "wasm32"))]
 mod control;
@@ -5195,6 +5266,7 @@ pub mod glimpse;
 mod handoff;
 pub mod host_prefs;
 pub mod hosts;
+mod layout_sync;
 pub mod mark;
 pub mod notebook;
 pub mod park;
@@ -5552,7 +5624,8 @@ pub(crate) mod tests {
 
 	#[test]
 	fn new_tabs_and_splits_open_the_chosen_kind_and_explicit_blocks_keep_theirs() {
-		let settings = Settings { new_blocks: BlockKind::Agent, ..Settings::default() };
+		let settings =
+			Settings { new_blocks: crate::settings::NewBlocks::Agent, ..Settings::default() };
 		let mut s = Session::new(settings, PathBuf::from("/tmp"), true);
 		let command = |s: &Session| s.focused().and_then(|p| p.command.clone());
 		let agent = Some(String::from(crate::settings::DEFAULT_AGENT));

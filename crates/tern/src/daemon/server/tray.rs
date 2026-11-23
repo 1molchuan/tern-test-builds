@@ -267,7 +267,8 @@ impl Daemon {
 	/// Client `from`'s [`Request::Show`](super::Request::Show) `id`: tells a
 	/// window on this machine to show `what` ([`Daemon::show_window`]) and
 	/// answers whether there was one. Only the tray and command lines on
-	/// this machine may ask.
+	/// this machine may ask, and a window to reopen
+	/// ([`Show::Window`]) must be one the daemon keeps or a window shows.
 	pub(super) fn show(&self, from: u64, id: u64, what: Show) {
 		if !self
 			.clients
@@ -280,6 +281,15 @@ impl Daemon {
 			self.send(from, &Reply::Error { id, error });
 			return;
 		}
+		if let Show::Window(key) = &what
+			&& !self.layouts.contains_key(key)
+			&& !self.shows(key)
+		{
+			let error =
+				format!("no window of key {key:?}: the session daemon keeps no sessions for it");
+			self.send(from, &Reply::Error { id, error });
+			return;
+		}
 		let to = self.show_window(&what);
 		if let Some(to) = to {
 			self.send(to, &Reply::Show(what));
@@ -288,7 +298,8 @@ impl Daemon {
 	}
 
 	/// The window on this machine that shows `what`: among those of the
-	/// key holding the pane it names, when it names one a window shows,
+	/// key holding the pane it names (or of the window key it reopens,
+	/// which brings that window forward), when a window shows that key,
 	/// else among all, the one focused last, else the first attached.
 	/// `None` when none is attached, or only ones of a build from before
 	/// the tray ([`TRAY_LEVEL`]), or for the quick terminal from before it
@@ -305,6 +316,7 @@ impl Daemon {
 			.collect();
 		let key = match what {
 			Show::Pane(pane) => self.panes.get(pane).map(|p| p.window.as_str()),
+			Show::Window(key) => Some(key.as_str()),
 			_ => None,
 		};
 		let holding: Vec<u64> = windows
@@ -550,6 +562,42 @@ mod tests {
 		daemon.note(Note::Request(4, Request::Show { id: 8, what: Show::Front }));
 		assert!(refused(heard(&network), 8));
 		assert!(shows(&first).is_empty());
+	}
+
+	/// `tern reopen` and the tray's Reopen Window: a kept key goes to the
+	/// focused window to open it, one a window shows to that window to come
+	/// forward, and a key the daemon keeps nothing for is refused.
+	#[test]
+	fn a_window_to_reopen_must_be_kept_and_goes_to_the_window_showing_it() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let cli = client(&mut daemon, 1, ClientKind::Cli, "", None);
+		// The first window's sessions run on with no window showing them.
+		let _gone = client(&mut daemon, 2, ClientKind::Window, "", None);
+		let kept = String::from(r#"{"panes":[{"id":7}],"spaces":[1]}"#);
+		daemon.note(Note::Request(2, Request::Layout(kept)));
+		daemon.note(Note::Gone(2));
+		let first = client(&mut daemon, 3, ClientKind::Window, "3", None);
+		let second = client(&mut daemon, 4, ClientKind::Window, "4", None);
+		daemon.note(Note::Request(3, Request::Focus));
+
+		// Kept: the focused window reopens it.
+		let reopen = |id, key: &str| Request::Show { id, what: Show::Window(key.to_owned()) };
+		daemon.note(Note::Request(1, reopen(1, "")));
+		assert_eq!(shows(&first), [Show::Window(String::new())]);
+		assert_eq!(heard(&cli), [Reply::Shown { id: 1, window: true }]);
+
+		// Shown: the window showing it comes forward, focused or not.
+		daemon.note(Note::Request(1, reopen(2, "4")));
+		assert_eq!(shows(&second), [Show::Window(String::from("4"))]);
+		assert!(shows(&first).is_empty());
+		assert_eq!(heard(&cli), [Reply::Shown { id: 2, window: true }]);
+
+		// Neither: refused, and no window hears of it.
+		daemon.note(Note::Request(1, reopen(3, "9")));
+		assert!(matches!(&heard(&cli)[..], [Reply::Error { id: 3, .. }]));
+		assert!(shows(&first).is_empty());
+		assert!(shows(&second).is_empty());
 	}
 
 	#[test]

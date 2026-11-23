@@ -1438,12 +1438,17 @@ impl Tern {
 					#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 					keep_place(self, host);
 					quit(self, false);
+					// Its key free at once, not as the process exits.
+					#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+					super::windows::leave_daemon(self);
 				},
 				Quit::Last => {
 					// Before an update's relaunch starts the Tern that reads it.
 					#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 					keep_place(self, host);
 					quit(self, true);
+					#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+					super::windows::leave_daemon(self);
 					host.quit();
 				},
 				Quit::App => host.quit(),

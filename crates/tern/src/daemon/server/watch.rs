@@ -579,6 +579,7 @@ impl Daemon {
 	fn tmux_shadow(&mut self, id: u64, tmux: u32, start: &[u8]) {
 		let pane = self.tmux_id();
 		let config = profile::daemon_config(self.theme, self.scrollback, self.mirror_lenses());
+		let env = self.screen_env();
 		let Some(helper) = self.watch.helpers.get_mut(&id) else {
 			return;
 		};
@@ -587,7 +588,7 @@ impl Daemon {
 			.pane(tmux)
 			.map_or((80, 24), |p| (p.width.max(1), p.height.max(1)));
 		let mut screen = stencil_term::Screen::with_config(cols, rows, config);
-		screen.set_surface_env(self.surfaces);
+		screen.set_surface_env(env);
 		let inbox = Inbox::new();
 		let gone = Arc::new(AtomicBool::new(false));
 		let writer = helper.control.writer().clone();

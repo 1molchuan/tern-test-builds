@@ -99,7 +99,7 @@ Terminal features:
 | `flow` | `mode:"flow"` surfaces ([Modes](surfaces.md#modes)) and `listen:false` ([Open and close](surfaces.md#open-and-close)). |
 | `font` | `o` takes `font:"sans"` to draw a surface in the UI face ([Open and close](surfaces.md#open-and-close)). A Tern without the feature draws every surface mono. |
 | `pace` | An `md` with `stream:true` types the text it receives out at a steady pace, so send each `append` as it arrives rather than pacing the text yourself ([Markdown](../elements/text.md)). Under Reduce Motion, and once `stream` ends, it shows whole. |
-| `tray` | A `col` with `role:"omp.tray"` in the `dock` is a row of live cards over the composer that Tern lays out, scrolls, selects and moves through by keyboard itself, telling you what the user asked for with `tray.*` actions ([Tray](surfaces.md#tray)). Without the feature, describe your running work another way. Tern leaves it out while its Agents tray setting is off, and a `features` event tells you when that changes. |
+| `tray` | A `col` with `role:"omp.tray"` in the `dock` is a row of live cards over the composer that Tern lays out, scrolls, selects and moves through by keyboard itself, telling you what the user asked for with `tray.*` actions ([Tray](surfaces.md#tray)). Without the feature, describe your running work another way. Tern leaves it out while its Agents tray setting is off, or while a Tern too old to draw the tray shows your session (a phone not yet updated), and a `features` event tells you when that changes. |
 
 ## Other queries
 

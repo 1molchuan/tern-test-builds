@@ -128,6 +128,7 @@ pub const fn default_size(pane: &Pane) -> (f32, f32) {
 		Body::Screen(_) => SCREEN_SIZE,
 		Body::Profile(_) => PROFILE_SIZE,
 		Body::Carly => CARLY_SIZE,
+		Body::Chooser => FILE_SIZE,
 	}
 }
 

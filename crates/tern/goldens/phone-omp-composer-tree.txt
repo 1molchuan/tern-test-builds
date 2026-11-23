@@ -1,0 +1,13 @@
+# The session tree fact on an iPhone: the composer, tapped open, keeps the tree and
+# `2/3 · 3 ahead` in its bar's narrow width ahead of the git branch and the other facts (omp pins
+# it), a tap target that opens /tree.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-composer-tree.jsonl" until 1
+wait 500
+click "[data-role='omp.editor']"
+wait 500
+freeze-anims
+shot phone-omp-composer-tree

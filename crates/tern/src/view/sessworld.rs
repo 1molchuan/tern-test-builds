@@ -4,7 +4,7 @@ use stencil_harness::{CommandError, Settle};
 use stencil_window::grammar::Grammar;
 
 use super::{Tern, palette, world};
-use crate::settings::{BlockKind, ConfirmClose};
+use crate::settings::{BlockKind, ConfirmClose, NewBlocks};
 
 /// Settle after a command (ms).
 const SETTLED_MS: f64 = 450.0;
@@ -58,8 +58,10 @@ pub enum Sess {
 	#[op("agent-command {command}")]
 	AgentCommand(String),
 	/// Sets what new tabs and splits open.
+	///
+	/// `ask` opens a chooser block listing the block types.
 	#[op("new-blocks {kind}")]
-	NewBlocks(BlockKind),
+	NewBlocks(NewBlocks),
 }
 
 impl Sess {

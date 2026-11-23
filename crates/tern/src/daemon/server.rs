@@ -29,11 +29,18 @@
 //! of the daemon's own user shows gets a key of its own ([`Daemon::claim`]),
 //! unless it is a launch's first window and a window of this machine left
 //! sessions without closing for good: then it takes that window's key
-//! ([`Daemon::dropped_for_launch`]). One whose key only another machine's
-//! window shows mirrors that window.
+//! ([`Daemon::dropped_for_launch`]). A window quitting with its app leaves
+//! at once rather than as its process exits
+//! (`Session::leave_daemon`), so a launch while that Tern tears down finds
+//! the first key free. One whose key only another machine's window shows
+//! mirrors that window.
 //! A window closed for good ends its key's panes ([`Request::CloseWindow`]);
 //! a launch's first window, its key's structure gone so, takes a kept
-//! window's key instead ([`Daemon::kept_for_first`]).
+//! window's key instead ([`Daemon::kept_for_first`]). The first window of a
+//! launch or of a restart's replacement hears the keys whose structure no
+//! window shows, the empty one's included, and opens their windows
+//! ([`Daemon::opens_kept`]): a restart never leaves a window's sessions
+//! running unseen, whichever keys its windows showed.
 //!
 //! The daemon hosts this machine's plugins' host halves ([`plugins`]):
 //! their lenses read its panes' commands, their blocks run as panes, and
@@ -788,6 +795,12 @@ struct Client {
 	/// It spawned a block or sent a layout, which may name ids of its block:
 	/// a script that did neither hands the block back when it leaves.
 	spent:      bool,
+	/// The newest revision of its key's structure it is known to hold: the
+	/// one its welcome carried, or the one its last structure kept got
+	/// ([`Request::SwapLayout`]). An edit it sends goes in over that one
+	/// even when its `base` is older: a window that sends edits one after
+	/// another before hearing back builds each over its own last.
+	known:      u64,
 	/// A JSON script ([`json`]): it says only hello and its ops, so it hears
 	/// only its welcome and their answers, through [`Self::frame`] (forks
 	/// through [`json::fork_answer`]).
@@ -882,6 +895,13 @@ struct Daemon {
 	waits:          Vec<Waiter>,
 	/// The structure the last window of each key sent, by window key.
 	layouts:        BTreeMap<String, String>,
+	/// The revision of each structure in `layouts`, by window key: what
+	/// `revision` was when it changed last ([`Daemon::revise`]); a key
+	/// without one has none (0). A script's edit goes in only over the
+	/// revision it edited ([`Request::SwapLayout`]).
+	revisions:      HashMap<String, u64>,
+	/// The last revision a structure got.
+	revision:       u64,
 	/// The window keys whose last window, one of this machine's
 	/// ([`ClientKind::Window`]), left without closing for good (killed,
 	/// crashed, quit, its connection lost) and that no window showed since:
@@ -1454,6 +1474,8 @@ impl Daemon {
 			clients: HashMap::new(),
 			waits: Vec::new(),
 			layouts: BTreeMap::new(),
+			revisions: HashMap::new(),
+			revision: 0,
 			dropped: stencil_hash::HashSet::default(),
 			next_block: 1,
 			theme: Theme::default(),
@@ -1565,10 +1587,10 @@ impl Daemon {
 	}
 
 	/// The structure of window key `window` a window of that key is
-	/// welcomed with; a launch's `first` window (the empty key, or the kept
-	/// one it took, [`Daemon::kept_for_first`]) that is local also gets the
-	/// other keys whose structure still holds panes but no window shows
-	/// ([`with_windows`]), for it to open their windows.
+	/// welcomed with; a launch's or a restart's `first` window
+	/// ([`Daemon::opens_kept`]) that is local also gets the other keys whose
+	/// structure no window shows ([`with_windows`]), the first window's
+	/// among them, for it to open their windows.
 	fn welcome_layout(&self, window: &str, first: bool, kind: ClientKind) -> Option<String> {
 		let layout = self.layouts.get(window);
 		if !first || kind != ClientKind::Window {
@@ -1582,8 +1604,8 @@ impl Daemon {
 		}
 	}
 
-	/// The keys after the first whose structure no window shows: windows a
-	/// launch reopens. The quick terminal's ([`QUICK_WINDOW`]) is never
+	/// The keys whose structure no window shows: windows a launch or a
+	/// restart reopens. The quick terminal's ([`QUICK_WINDOW`]) is never
 	/// one: its structure waits for the quick terminal to open again.
 	fn detached(&self) -> impl Iterator<Item = &str> {
 		self
@@ -1591,6 +1613,29 @@ impl Daemon {
 			.keys()
 			.map(String::as_str)
 			.filter(move |&key| reopens(key) && !self.shows(key))
+	}
+
+	/// Whether window client `id`, saying hello for window key `window`
+	/// (`fresh`: afresh), opens the other kept windows
+	/// ([`Daemon::welcome_layout`]): it is the first window of a launch
+	/// (asking afresh for the empty key) or of a restart's replacement
+	/// (taking its first key as it is, whatever key that is: the window
+	/// that restarted may have shown another than the empty one, whose
+	/// sessions the daemon still keeps), so the first of its process
+	/// attached here. One whose process the system did not say counts by
+	/// its key alone, as the empty one's.
+	///
+	/// A window its own process reopens beside its first (a kept window,
+	/// the tray's Reopen Window, `tern reopen`) opens none: its first did.
+	fn opens_kept(&self, id: u64, window: &str, fresh: bool) -> bool {
+		let Some(pid) = self.clients.get(&id).and_then(|c| c.pid) else {
+			return window.is_empty();
+		};
+		let beside = self
+			.clients
+			.iter()
+			.any(|(&conn, c)| conn != id && c.ready && c.kind.is_window() && c.pid == Some(pid));
+		!beside && (window.is_empty() || !fresh)
 	}
 
 	/// The kept window a launch's first window takes instead of the empty
@@ -1754,6 +1799,7 @@ impl Daemon {
 			self.emit(&Event::PaneClosed { pane, by: from });
 		}
 		self.layouts.remove(&window);
+		self.revisions.remove(&window);
 		self.sizing.remove(&window);
 		self.dirty = true;
 		self.relaid = true;
@@ -2445,6 +2491,7 @@ impl Daemon {
 				(window.clone(), without_panes(&mark_restored(layout, &restored), &lost))
 			})
 			.collect();
+		self.revise_all();
 		self.tell_notes();
 	}
 
@@ -2913,6 +2960,7 @@ impl Daemon {
 					window: String::new(),
 					next_id: 0,
 					spent: false,
+					known: 0,
 					json: false,
 					closed: false,
 					sizes: HashMap::new(),
@@ -3000,6 +3048,8 @@ impl Daemon {
 					}
 					client != id
 				});
+				// A window too old for the agents tray may have been the last.
+				self.apply_screen_env();
 			},
 			Note::Request(id, request) => self.request(id, request),
 			Note::Fork { client, id, op } => self.fork(client, id, op),
@@ -3065,6 +3115,7 @@ impl Daemon {
 			bytes = match &request {
 				Request::Input { bytes, .. } => bytes.len(),
 				Request::Layout(json)
+				| Request::SwapLayout { json, .. }
 				| Request::Browser { json, .. }
 				| Request::BrowserAnswer { json, .. }
 				| Request::BlockEvent { event: json, .. }
@@ -3106,6 +3157,8 @@ impl Daemon {
 			Request::Hello { version, identity, kind, window, fresh } => {
 				let window = self.claim(window, fresh, identity.is_some(), kind);
 				self.hello(from, version, identity, kind, window, fresh);
+				// A window too old for the agents tray takes it away.
+				self.apply_screen_env();
 			},
 			Request::Spawn(spawn) => {
 				self.spend(from);
@@ -3158,6 +3211,10 @@ impl Daemon {
 				self.spend(from);
 				let window = self.window_of(from);
 				self.relay_layout(from, window, json);
+			},
+			Request::SwapLayout { id, base, json } => {
+				self.spend(from);
+				self.swap_layout(from, id, base, json);
 			},
 			// A phone or another computer showing this machine's panes
 			// leaves them looking as this machine's own windows say.
@@ -3218,9 +3275,7 @@ impl Daemon {
 				self.dirty |= !self.told || surfaces != self.surfaces;
 				self.surfaces = surfaces;
 				self.told = true;
-				for pane in self.panes.values_mut() {
-					pane.term.screen_mut().set_surface_env(self.surfaces);
-				}
+				self.apply_screen_env();
 			},
 			Request::CloseWindow => self.close_window(from),
 			Request::Focus => {
@@ -3334,19 +3389,20 @@ impl Daemon {
 			Request::Inspect { id } => {
 				let window = self.window_of(from);
 				let inspect = Inspect {
-					layout:  self.layouts.get(&window).cloned(),
-					panes:   self
+					layout:   self.layouts.get(&window).cloned(),
+					panes:    self
 						.panes
 						.iter()
 						.filter(|(_, p)| p.window == window && p.shadow.is_none())
 						.map(|(&pane, p)| p.info(pane))
 						.collect(),
-					clients: self
+					clients:  self
 						.clients
 						.iter()
 						.filter(|(_, c)| c.ready && c.kind != ClientKind::Tray)
 						.map(|(&conn, c)| c.info(conn))
 						.collect(),
+					revision: self.revision_of(&window),
 				};
 				self.send(from, &Reply::Inspect { id, inspect });
 			},
@@ -4393,6 +4449,43 @@ impl Daemon {
 		}
 	}
 
+	/// What the screens tell programs in the surface `hello`: what the
+	/// windows asked ([`Self::surfaces`]), without the agents tray while a
+	/// window too old to draw it is attached ([`Self::tray_blind`]).
+	fn screen_env(&self) -> SurfaceEnv {
+		SurfaceEnv { no_tray: self.surfaces.no_tray || self.tray_blind(), ..self.surfaces }
+	}
+
+	/// Whether a window below [`wire::AGENTS_TRAY_LEVEL`] is attached (a
+	/// phone not yet updated, say): it would draw omp's tray as a plain
+	/// column of every card, finished ones included, over the transcript.
+	fn tray_blind(&self) -> bool {
+		self
+			.clients
+			.values()
+			.any(|c| c.ready && c.kind.is_window() && c.version < wire::AGENTS_TRAY_LEVEL)
+	}
+
+	/// Gives every pane's screen [`Self::screen_env`], and tells the
+	/// programs listening on one whose `tray` came or went (a `features`
+	/// event, as a window tells an older daemon's, [`wire::FEATURES_LEVEL`]).
+	fn apply_screen_env(&mut self) {
+		let env = self.screen_env();
+		for p in self.panes.values_mut() {
+			let was = p.term.screen().surface_env();
+			if was == env {
+				continue;
+			}
+			p.term.screen_mut().set_surface_env(env);
+			if was.no_tray != env.no_tray {
+				p.term.respond(|s| {
+					let features = s.surface_features();
+					s.surface_event(&serde_json::json!({"ev": "features", "features": features}));
+				});
+			}
+		}
+	}
+
 	/// Welcomes client `id`: its id block and the structure of its window
 	/// key `window` (a launch's first window may take a kept one,
 	/// [`Daemon::kept_for_first`]; `fresh`: it asked afresh), then for a
@@ -4419,7 +4512,7 @@ impl Daemon {
 		} else {
 			self.joined = true;
 		}
-		let first = window.is_empty();
+		let first = self.opens_kept(id, &window, fresh);
 		let window = self.kept_for_first(&window, fresh, kind).unwrap_or(window);
 		let layout = self.welcome_layout(&window, first, kind);
 		let catalog = self.catalog_json();
@@ -4435,10 +4528,12 @@ impl Daemon {
 			Vec::new()
 		};
 		let clock = self.clock();
+		let known = self.revision_of(&window);
 		let Some(client) = self.clients.get_mut(&id) else {
 			return;
 		};
 		client.kind = kind;
+		client.known = known;
 		if let Some(identity) = identity {
 			client.identity = identity;
 		}
@@ -4818,10 +4913,22 @@ impl Daemon {
 	/// has it already), gives them the panes it names and keeps it for the
 	/// key's next window. Panes it takes from another key (a window of
 	/// this process handed one to another, `session::Handoff`) are listed
-	/// again to both keys' windows ([`Daemon::relist`]).
-	fn relay_layout(&mut self, by: u64, window: String, json: String) {
-		self.broadcast(&Reply::Layout(json.clone()), Some(by), &window);
+	/// again to both keys' windows ([`Daemon::relist`]). Returns the key's
+	/// revision now ([`Daemon::revision_of`]).
+	fn relay_layout(&mut self, by: u64, window: String, json: String) -> u64 {
 		let named = pane_ids(&json);
+		// Another window whose blocks are all closed is forgotten
+		// (no launch reopens it); the first window's stays, as does one
+		// showing a remote host's session: its sessions are there, and it
+		// reopens to show them again.
+		let kept = !named.is_empty() || window.is_empty() || shows_remote(&json);
+		let revision = if kept {
+			self.revise(&window)
+		} else {
+			self.revisions.remove(&window);
+			0
+		};
+		self.broadcast(&Reply::Layout { json: json.clone(), revision }, Some(by), &window);
 		let (mut moved, mut keys) = (Vec::new(), Vec::new());
 		for &id in &named {
 			if let Some(p) = self.panes.get_mut(&id)
@@ -4839,18 +4946,78 @@ impl Daemon {
 			keys.push(window.clone());
 			self.relist(&moved, &keys);
 		}
-		// Another window whose blocks are all closed is forgotten
-		// (no launch reopens it); the first window's stays, as does one
-		// showing a remote host's session: its sessions are there, and it
-		// reopens to show them again.
-		if named.is_empty() && !window.is_empty() && !shows_remote(&json) {
-			self.layouts.remove(&window);
-		} else {
+		if kept {
 			self.layouts.insert(window, json);
+		} else {
+			self.layouts.remove(&window);
 		}
 		self.relaid = true;
 		self.tell_notes();
 		self.emit(&Event::LayoutChanged { by });
+		revision
+	}
+
+	/// Adopts structure `json` client `by` (a script or a window) edited
+	/// from window key `window`'s at revision `base`, as
+	/// [`Daemon::relay_layout`] does, only while that is still the key's
+	/// ([`Request::SwapLayout`]), or the one `by` is known to hold since
+	/// ([`Client::known`]): else another client's came in meanwhile, which
+	/// `by` is to edit again (a script) or has coming to it and makes its
+	/// edit again over (a window). Answers whether it went in and the key's
+	/// revision now.
+	fn swap_layout(&mut self, by: u64, id: u64, base: u64, json: String) {
+		let Some(known) = self.clients.get(&by).map(|c| c.known) else {
+			return;
+		};
+		let window = self.window_of(by);
+		let now = self.revision_of(&window);
+		let base = base.max(known);
+		let swapped = base == now;
+		let revision = if swapped {
+			let revision = self.relay_layout(by, window, json);
+			if let Some(client) = self.clients.get_mut(&by) {
+				client.known = revision;
+			}
+			revision
+		} else {
+			tracing::debug!(client = by, window = %window, base, now, "stale structure edit refused");
+			now
+		};
+		self.send(by, &Reply::LayoutSwapped { id, swapped, revision });
+	}
+
+	/// The revision of window key `window`'s structure (0: none kept).
+	fn revision_of(&self, window: &str) -> u64 {
+		self.revisions.get(window).copied().unwrap_or(0)
+	}
+
+	/// Gives window key `window`'s structure, which changed, a revision of
+	/// its own, and returns it.
+	fn revise(&mut self, window: &str) -> u64 {
+		self.revision += 1;
+		let revision = self.revision;
+		match self.revisions.get_mut(window) {
+			Some(kept) => *kept = revision,
+			None => {
+				self.revisions.insert(window.to_owned(), revision);
+			},
+		}
+		revision
+	}
+
+	/// Gives every structure a revision of its own after they all came
+	/// back at once (restored, taken over).
+	fn revise_all(&mut self) {
+		let mut revision = self.revision;
+		self.revisions = self
+			.layouts
+			.keys()
+			.map(|key| {
+				revision += 1;
+				(key.clone(), revision)
+			})
+			.collect();
+		self.revision = revision;
 	}
 
 	/// Lists again to each window of keys `keys` that pulls its screens the
@@ -4990,7 +5157,7 @@ impl Daemon {
 			pid = term.child_pid(),
 			"pane process spawned"
 		);
-		term.screen_mut().set_surface_env(self.surfaces);
+		term.screen_mut().set_surface_env(self.screen_env());
 		self.panes.insert(spawn.pane, Pane {
 			term,
 			open: true,
@@ -5037,6 +5204,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Kill { .. } => "kill",
 		Request::Clear { .. } => "clear",
 		Request::Layout(_) => "layout",
+		Request::SwapLayout { .. } => "swap_layout",
 		Request::Theme(_) => "theme",
 		Request::Focus => "focus",
 		Request::CloseWindow => "close_window",
@@ -5245,12 +5413,14 @@ fn window_key(key: &str) -> bool {
 	key.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// Whether a launch reopens the window of key `key` whose structure no
-/// window shows, and the tray offers it ([`wire::Summary::kept`]): any but
-/// the first window's (the empty key) and the quick terminal's
-/// ([`QUICK_WINDOW`]), which only the quick terminal opens.
+/// Whether a launch or a restart reopens the window of key `key` whose
+/// structure no window shows, and the tray offers it
+/// ([`wire::Summary::kept`]): any but the quick terminal's
+/// ([`QUICK_WINDOW`]), which only the quick terminal opens. The first
+/// window's (the empty key) is one too, for a restart whose windows showed
+/// other keys: a launch's first window takes it itself.
 fn reopens(key: &str) -> bool {
-	!key.is_empty() && key != QUICK_WINDOW
+	key != QUICK_WINDOW
 }
 
 /// Whether structure `layout` names the remote session its window shows
@@ -6585,7 +6755,7 @@ done
 		// A structure reaches only the other windows of its key.
 		let mine = String::from(r#"{"panes":[{"id":7}],"spaces":[1]}"#);
 		daemon.note(Note::Request(2, Request::Layout(mine.clone())));
-		assert_eq!(heard(&mirror), [Reply::Layout(mine.clone())]);
+		assert_eq!(heard(&mirror), [Reply::Layout { json: mine.clone(), revision: 1 }]);
 		assert!(heard(&first).is_empty());
 		daemon.note(Note::Request(1, Request::Layout(String::from(r#"{"panes":[]}"#))));
 		assert!(heard(&second).is_empty());
@@ -6608,6 +6778,139 @@ done
 		let later = join(&mut daemon, 6);
 		daemon.note(Note::Request(6, hello("")));
 		assert_eq!(layout_of(&heard(&later)).as_deref(), Some(r#"{"panes":[]}"#));
+	}
+
+	#[test]
+	fn a_script_edit_goes_in_only_over_the_structure_it_was_made_from() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let hello = |kind| Request::Hello {
+			version: wire::VERSION,
+			identity: None,
+			kind,
+			window: String::new(),
+			fresh: false,
+		};
+		let inspect = |daemon: &mut Daemon, id: u64, rx: &Frames| {
+			daemon.note(Note::Request(id, Request::Inspect { id: 1 }));
+			match &heard(rx)[..] {
+				[Reply::Inspect { inspect, .. }] => (inspect.revision, inspect.layout.clone()),
+				other => panic!("no inspection: {other:?}"),
+			}
+		};
+		let swap = |id, base, json: &str| Request::SwapLayout { id, base, json: json.to_owned() };
+		let swapped = |rx: &Frames, id: u64| match &heard(rx)[..] {
+			[Reply::LayoutSwapped { id: answered, swapped: true, revision }] if *answered == id => {
+				*revision
+			},
+			other => panic!("swap {id} refused: {other:?}"),
+		};
+		let window = join(&mut daemon, 1);
+		daemon.note(Note::Request(1, hello(ClientKind::Window)));
+		let (a, b) = (join(&mut daemon, 2), join(&mut daemon, 3));
+		daemon.note(Note::Request(2, hello(ClientKind::Cli)));
+		daemon.note(Note::Request(3, hello(ClientKind::Cli)));
+		heard(&window);
+		heard(&a);
+		heard(&b);
+		let base = String::from(r#"{"panes":[{"id":7}],"spaces":[1]}"#);
+		daemon.note(Note::Request(1, Request::Layout(base.clone())));
+		// Two scripts load the window's structure…
+		let (loaded, layout) = inspect(&mut daemon, 2, &a);
+		assert_eq!(layout.as_deref(), Some(base.as_str()));
+		assert_ne!(loaded, 0, "a kept structure has a revision");
+		assert_eq!(inspect(&mut daemon, 3, &b), (loaded, Some(base.clone())));
+		// …the first one's edit goes in and reaches the window…
+		let one = String::from(r#"{"panes":[{"id":7},{"id":8}],"spaces":[1]}"#);
+		daemon.note(Note::Request(2, swap(2, loaded, &one)));
+		let first = swapped(&a, 2);
+		assert!(first > loaded);
+		assert_eq!(heard(&window), [Reply::Layout { json: one.clone(), revision: first }]);
+		// …and the second one's, made from the structure the first one's
+		// replaced, does not: it would lose block 8.
+		let two = r#"{"panes":[{"id":7},{"id":9}],"spaces":[1]}"#;
+		daemon.note(Note::Request(3, swap(3, loaded, two)));
+		assert_eq!(heard(&b), [Reply::LayoutSwapped {
+			id:       3,
+			swapped:  false,
+			revision: first,
+		}]);
+		assert!(heard(&window).is_empty());
+		assert_eq!(daemon.layouts.get("").map(String::as_str), Some(one.as_str()));
+		// Made again over the first one's, it goes in with both blocks.
+		assert_eq!(inspect(&mut daemon, 3, &b), (first, Some(one)));
+		let both = String::from(r#"{"panes":[{"id":7},{"id":8},{"id":9}],"spaces":[1]}"#);
+		daemon.note(Note::Request(3, swap(4, first, &both)));
+		let second = swapped(&b, 4);
+		assert!(second > first);
+		assert_eq!(heard(&window), [Reply::Layout { json: both.clone(), revision: second }]);
+		// A window's structure moves the revision on as well.
+		daemon.note(Note::Request(1, Request::Layout(base.clone())));
+		let (after, _) = inspect(&mut daemon, 2, &a);
+		assert!(after > second);
+		daemon.note(Note::Request(2, swap(5, second, &both)));
+		assert_eq!(heard(&a), [Reply::LayoutSwapped {
+			id:       5,
+			swapped:  false,
+			revision: after,
+		}]);
+		assert_eq!(daemon.layouts.get("").map(String::as_str), Some(base.as_str()));
+	}
+
+	#[test]
+	fn a_window_edit_goes_in_over_its_own_last_and_not_over_one_it_has_not_heard() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let hello = |kind| Request::Hello {
+			version: wire::VERSION,
+			identity: None,
+			kind,
+			window: String::new(),
+			fresh: false,
+		};
+		let swap = |id, base, json: &str| Request::SwapLayout { id, base, json: json.to_owned() };
+		let window = join(&mut daemon, 1);
+		daemon.note(Note::Request(1, hello(ClientKind::Window)));
+		let script = join(&mut daemon, 2);
+		daemon.note(Note::Request(2, hello(ClientKind::Cli)));
+		heard(&window);
+		heard(&script);
+		// Edits a window sends one after another, each before hearing back
+		// about the one before, go in: each is made over its own last.
+		daemon.note(Note::Request(1, swap(1, 0, r#"{"panes":[{"id":7}],"spaces":[1]}"#)));
+		daemon.note(Note::Request(1, swap(2, 0, r#"{"panes":[{"id":7},{"id":8}],"spaces":[1]}"#)));
+		assert_eq!(heard(&window), [
+			Reply::LayoutSwapped { id: 1, swapped: true, revision: 1 },
+			Reply::LayoutSwapped { id: 2, swapped: true, revision: 2 },
+		]);
+		// A script's edit over the window's last reaches the window…
+		let three = r#"{"panes":[{"id":7},{"id":8},{"id":9}],"spaces":[1]}"#;
+		daemon.note(Note::Request(2, swap(1, 2, three)));
+		assert_eq!(heard(&script), [Reply::LayoutSwapped {
+			id:       1,
+			swapped:  true,
+			revision: 3,
+		}]);
+		assert_eq!(heard(&window), [Reply::Layout { json: three.to_owned(), revision: 3 }]);
+		// …and the window's next edit, made before it took that structure
+		// (a block's directory changed, say), would drop block 9: it does not
+		// go in.
+		daemon.note(Note::Request(1, swap(3, 2, r#"{"panes":[{"id":7},{"id":8}],"spaces":[2]}"#)));
+		assert_eq!(heard(&window), [Reply::LayoutSwapped {
+			id:       3,
+			swapped:  false,
+			revision: 3,
+		}]);
+		assert_eq!(daemon.layouts.get("").map(String::as_str), Some(three));
+		// Made again over it, it does.
+		let four = r#"{"panes":[{"id":7},{"id":8},{"id":9}],"spaces":[2]}"#;
+		daemon.note(Note::Request(1, swap(4, 3, four)));
+		assert_eq!(heard(&window), [Reply::LayoutSwapped {
+			id:       4,
+			swapped:  true,
+			revision: 4,
+		}]);
+		assert_eq!(daemon.layouts.get("").map(String::as_str), Some(four));
 	}
 
 	#[test]
@@ -6950,6 +7253,83 @@ done
 		let after = join(&mut daemon, 10);
 		daemon.note(Note::Request(10, hello("", true)));
 		assert_eq!(welcome(&heard(&after)), (Some(String::from("3")), None));
+	}
+
+	/// The update report: a Tern launched while another still showed the
+	/// first window took a key of its own, then the other quit, leaving the
+	/// first window's sessions with no window. Restarting the new Tern
+	/// (`tern restart`, an update) reopens every window whose sessions run
+	/// on unseen, the first window's among them, in place; a window its
+	/// process reopens beside its first reopens none itself.
+	#[test]
+	fn a_restart_reopens_every_kept_window_whichever_key_it_showed() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		// Connection `id`, of process `pid`.
+		let join_from = |daemon: &mut Daemon, id: u64, pid: u32| {
+			let (tx, rx) = Budget::default().channel();
+			daemon.note(Note::Joined(id, tx, Some(pid)));
+			rx
+		};
+		let hello = |window: &str, fresh| Request::Hello {
+			version: wire::VERSION,
+			identity: None,
+			kind: ClientKind::Window,
+			window: window.to_owned(),
+			fresh,
+		};
+		let welcome = |replies: &[Reply]| match replies {
+			[Reply::Welcome { window, layout, .. }, ..] => (window.clone(), layout.clone()),
+			other => panic!("no welcome: {other:?}"),
+		};
+		// The keys a welcome's structure names to reopen.
+		let reopens = |layout: Option<String>| {
+			layout
+				.and_then(|layout| serde_json::from_str::<serde_json::Value>(&layout).ok())
+				.and_then(|value| value.get("windows").cloned())
+		};
+		let main = r#"{"panes":[{"id":6}],"spaces":[1]}"#;
+		// Tern (process 100) shows the first window and window 2.
+		let first = join_from(&mut daemon, 1, 100);
+		daemon.note(Note::Request(1, hello("", true)));
+		let second = join_from(&mut daemon, 2, 100);
+		daemon.note(Note::Request(2, hello("2", true)));
+		heard(&first);
+		heard(&second);
+		daemon.note(Note::Request(1, Request::Layout(main.to_owned())));
+		daemon.note(Note::Request(2, Request::Layout(String::from(r#"{"panes":[{"id":7}]}"#))));
+		// A launch (process 200) while it still shows them gets a key of
+		// its own and reopens nothing…
+		let launch = join_from(&mut daemon, 3, 200);
+		daemon.note(Note::Request(3, hello("", true)));
+		let (key, layout) = welcome(&heard(&launch));
+		assert_eq!(key.as_deref(), Some("3"));
+		assert_eq!(reopens(layout), None);
+		daemon.note(Note::Request(3, Request::Layout(String::from(r#"{"panes":[{"id":8}]}"#))));
+		// …and the first Tern quits, keeping its windows' sessions.
+		daemon.note(Note::Gone(1));
+		daemon.note(Note::Gone(2));
+		// The new Tern restarts as process 300: its first window takes
+		// window 3 as it is and hears of the first window and window 2.
+		daemon.note(Note::Gone(3));
+		let restarted = join_from(&mut daemon, 4, 300);
+		daemon.note(Note::Request(4, hello("3", false)));
+		let (key, layout) = welcome(&heard(&restarted));
+		assert_eq!(key.as_deref(), Some("3"));
+		assert_eq!(reopens(layout), Some(serde_json::json!(["", "2"])));
+		// The first window reopens beside it in place, with its sessions as
+		// they were, and names nothing more to reopen.
+		let reopened = join_from(&mut daemon, 5, 300);
+		daemon.note(Note::Request(5, hello("", false)));
+		assert_eq!(welcome(&heard(&reopened)), (Some(String::new()), Some(main.to_owned())));
+		let back = join_from(&mut daemon, 6, 300);
+		daemon.note(Note::Request(6, hello("2", false)));
+		assert_eq!(welcome(&heard(&back)).0.as_deref(), Some("2"));
+		// A launch beside them all opens a window of its own: no window's
+		// sessions are left unseen.
+		let beside = join_from(&mut daemon, 7, 400);
+		daemon.note(Note::Request(7, hello("", true)));
+		assert_eq!(welcome(&heard(&beside)), (Some(String::from("4")), None));
 	}
 
 	/// The window that started the daemon connects after its first frame,
@@ -8432,6 +8812,136 @@ done
 			inbox.push(bytes);
 		}
 		daemon.output(pane);
+	}
+
+	/// A link handing what a pane's program is written to the receiver.
+	struct Typed(flume::Sender<Vec<u8>>);
+
+	impl stencil_term::Link for Typed {
+		fn write(&mut self, bytes: &[u8]) {
+			let _ = self.0.send(bytes.to_vec());
+		}
+
+		fn resize(&mut self, _: u16, _: u16, _: u16, _: u16) {}
+
+		fn paste(&mut self, _: &str, _: Vec<(String, Vec<u8>)>) {}
+
+		fn exit_status(&mut self) -> Option<i32> {
+			None
+		}
+
+		fn clear(&mut self) {}
+	}
+
+	/// The feature lists of the `features` events written to a program
+	/// since the last call.
+	fn features_told(typed: &flume::Receiver<Vec<u8>>) -> Vec<Vec<String>> {
+		let written: Vec<u8> = typed.try_iter().flatten().collect();
+		String::from_utf8_lossy(&written)
+			.split("\x1b_tsp;e;")
+			.skip(1)
+			.filter_map(|event| event.split("\x1b\\").next())
+			.filter_map(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+			.filter(|event| event["ev"] == "features")
+			.map(|event| {
+				event["features"]
+					.as_array()
+					.into_iter()
+					.flatten()
+					.filter_map(|f| f.as_str().map(str::to_owned))
+					.collect()
+			})
+			.collect()
+	}
+
+	#[test]
+	fn a_window_too_old_for_the_agents_tray_takes_it_from_programs_while_attached() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		fed_pane(&mut daemon, 7, "");
+		let (tx, typed) = flume::unbounded();
+		let p = daemon.panes.get_mut(&7).expect("the pane");
+		let inbox = p.inbox.clone().expect("its inbox");
+		let config = stencil_term::Config { surfaces: true, ..stencil_term::Config::default() };
+		let screen = stencil_term::Screen::with_config(80, 24, config);
+		p.term = Terminal::remote(screen, Box::new(Typed(tx)), &inbox);
+		let window = hello_at(&mut daemon, 1, wire::VERSION);
+		daemon.note(Note::Request(1, Request::Surfaces {
+			enabled:       true,
+			dark:          false,
+			reduce_motion: false,
+			lenses:        false,
+			complete:      false,
+			hour12:        false,
+			fold_lines:    None,
+			no_tray:       false,
+		}));
+		heard(&window);
+		// omp opens its session's surface: it listens.
+		written(&mut daemon, 7, b"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"inline\"}\x1b\\");
+		let tray = |daemon: &Daemon| {
+			daemon.panes[&7]
+				.term
+				.screen()
+				.surface_features()
+				.contains(&"tray")
+		};
+		assert!(tray(&daemon));
+		assert!(features_told(&typed).is_empty());
+		// A phone whose Tern predates the tray attaches through the network
+		// service: programs show their running work themselves while it
+		// does, as it would draw every tray card as a plain list.
+		let phone = join(&mut daemon, 2);
+		daemon.note(Note::Request(2, Request::Hello {
+			version:  wire::AGENTS_TRAY_LEVEL - 1,
+			identity: Some(Identity::chain(
+				Vec::new(),
+				Hop::new("SHA256:k", Method::Tailscale, "phone", "desk", "me"),
+			)),
+			kind:     ClientKind::Window,
+			window:   String::new(),
+			fresh:    false,
+		}));
+		heard(&phone);
+		assert!(!tray(&daemon), "an old window is attached");
+		let told = features_told(&typed);
+		assert_eq!(told.len(), 1, "{told:?}");
+		assert!(!told[0].iter().any(|f| f == "tray"), "{told:?}");
+		assert!(told[0].iter().any(|f| f == "pace"), "only the tray goes: {told:?}");
+		// The window saying its settings again changes nothing while it is.
+		daemon.note(Note::Request(1, Request::Surfaces {
+			enabled:       true,
+			dark:          true,
+			reduce_motion: false,
+			lenses:        false,
+			complete:      false,
+			hour12:        false,
+			fold_lines:    None,
+			no_tray:       false,
+		}));
+		assert!(!tray(&daemon));
+		assert!(features_told(&typed).is_empty());
+		// It leaves: the tray comes back.
+		daemon.note(Note::Gone(2));
+		assert!(tray(&daemon));
+		let told = features_told(&typed);
+		assert_eq!(told.len(), 1, "{told:?}");
+		assert!(told[0].iter().any(|f| f == "tray"), "{told:?}");
+		// The window turning the Agents tray off is told by the daemon.
+		daemon.note(Note::Request(1, Request::Surfaces {
+			enabled:       true,
+			dark:          true,
+			reduce_motion: false,
+			lenses:        false,
+			complete:      false,
+			hour12:        false,
+			fold_lines:    None,
+			no_tray:       true,
+		}));
+		assert!(!tray(&daemon));
+		let told = features_told(&typed);
+		assert_eq!(told.len(), 1, "{told:?}");
+		assert!(!told[0].iter().any(|f| f == "tray"), "{told:?}");
 	}
 
 	/// Window `id` of the first key saying hello at protocol level

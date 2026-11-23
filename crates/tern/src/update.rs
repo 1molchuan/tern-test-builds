@@ -1761,7 +1761,9 @@ pub enum Relaunch {
 /// Once this process has exited ([`await_predecessor`]), its windows
 /// attach to the session daemon as `windows` (this process's window keys,
 /// the first window's first: [`restored_windows`]) and show what it keeps
-/// for them. A packaged Tern starts from where it is installed (the path
+/// for them, beside every window whose sessions it keeps with no window
+/// showing them (the first window hears of those whatever its key). A
+/// packaged Tern starts from where it is installed (the path
 /// an update takes), a development build from its own executable.
 ///
 /// A process starts Tern again once, however often it is asked: a window

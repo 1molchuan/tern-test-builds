@@ -11,8 +11,8 @@ use crate::{
 	profile,
 	session::hosts,
 	settings::{
-		self, AutoSave, BlockKind, BrowserData, ConfirmClose, CrossSessionClick, FrameRate,
-		LinkClick, LinkTarget, Msaa, Permission, TabDir,
+		self, AutoSave, BrowserData, ConfirmClose, CrossSessionClick, FrameRate, LinkClick,
+		LinkTarget, Msaa, NewBlocks, Permission, TabDir,
 	},
 	view::{
 		commands::Command,
@@ -108,14 +108,19 @@ pub fn general(app: &mut Tern) {
 		sec,
 		"New tabs and splits open",
 		&format!(
-			"What {}, {} and {} start. {} always opens a shell block, {} an agent block.",
+			"What {}, {} and {} start; Ask every time lists the block types to choose from. {} \
+			 always opens a shell block, {} an agent block.",
 			key(Command::NewTab, "cmd+t"),
 			key(Command::SplitRight, "cmd+d"),
 			key(Command::SplitDown, "cmd+shift+d"),
 			key(Command::NewShellBlock, "cmd+shift+t"),
 			key(Command::NewAgentBlock, "cmd+shift+a")
 		),
-		&[(BlockKind::Shell, "Shell"), (BlockKind::Agent, "Agent")],
+		&[
+			(NewBlocks::Shell, "Shell"),
+			(NewBlocks::Agent, "Agent"),
+			(NewBlocks::Ask, "Ask every time"),
+		],
 		|s| s.new_blocks,
 		|s, v| s.new_blocks = v,
 	);

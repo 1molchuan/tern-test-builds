@@ -1,0 +1,179 @@
+/* Chooser blocks (view/chooser.rs): what a new tab or split opens while new
+   tabs and splits ask. A centered column on the block's own background: the
+   title, the filter as a soft pill, the block types as tiles (icon, name and
+   the number key that opens it) wrapping to the pane's width, the selected
+   one in the accent's tint, and a quiet note at the foot whose link opens
+   Settings › General. The block follows the font size (view/zoom.rs). */
+.tn-pane.chooser .tn-body {
+	background: var(--tv-bg);
+}
+
+.tn-nb {
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	display: flex;
+	overflow: auto;
+	scrollbar-width: thin;
+	color: var(--t2);
+	font: 13px/16px var(--sans);
+	zoom: var(--tn-zoom, 1);
+
+	.nb-in {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 14px;
+		width: 100%;
+		max-width: 620px;
+		margin: auto;
+		padding: 28px 20px;
+	}
+
+	.nb-title {
+		margin: 0;
+		color: var(--t1);
+		font-size: 15px;
+		line-height: 20px;
+		font-weight: 550;
+		letter-spacing: -0.014em;
+	}
+
+	/* the filter */
+	.nb-search {
+		display: flex;
+		align-items: center;
+		gap: 7px;
+		width: 280px;
+		max-width: 100%;
+		height: 32px;
+		padding: 0 12px;
+		border-radius: 999px;
+		color: var(--t3);
+		background: var(--l1);
+		box-shadow: inset 0 0 0 1px var(--l1);
+		transition: box-shadow 0.15s var(--ease);
+		&:focus-within {
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 45%);
+		}
+		.nb-q {
+			flex: 1;
+			min-width: 0;
+			height: 100%;
+			padding: 0;
+			border: 0;
+			outline: none;
+			background: none;
+			color: var(--t1);
+			font: inherit;
+		}
+	}
+
+	/* the block types */
+	.nb-list {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 6px;
+		width: 100%;
+	}
+	.nb-item {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		width: 140px;
+		height: 34px;
+		padding: 0 6px 0 10px;
+		border: 0;
+		border-radius: var(--r-ctl);
+		color: var(--t2);
+		background: var(--l1);
+		font: inherit;
+		text-align: left;
+		cursor: default;
+		transition:
+			color 0.15s var(--ease),
+			background-color 0.15s var(--ease),
+			box-shadow 0.15s var(--ease);
+		&.off {
+			display: none;
+		}
+		&:hover {
+			color: var(--t1);
+			background: var(--l2);
+		}
+		&.on {
+			color: var(--t1);
+			background: rgb(from var(--accent) r g b / 12%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 40%);
+			.nb-icon {
+				color: var(--accent-ink);
+			}
+		}
+		.nb-icon {
+			flex: none;
+			display: flex;
+			color: var(--t3);
+		}
+		.nb-name {
+			flex: 1;
+			min-width: 0;
+			overflow: hidden;
+			white-space: nowrap;
+			text-overflow: ellipsis;
+		}
+		.nb-key {
+			flex: none;
+			min-width: 18px;
+			height: 18px;
+			font-size: 10.5px;
+			&:empty {
+				display: none;
+			}
+		}
+	}
+
+	.nb-empty {
+		display: none;
+		margin: 0;
+		color: var(--t3);
+		&.on {
+			display: block;
+		}
+	}
+
+	/* the note */
+	.nb-note {
+		margin: 6px 0 0;
+		color: var(--t3);
+		font-size: 12px;
+		text-align: center;
+		.nb-link {
+			padding: 0;
+			border: 0;
+			background: none;
+			color: var(--accent-ink);
+			font: inherit;
+			cursor: default;
+			&:hover,
+			&:focus-visible {
+				color: var(--t1);
+			}
+		}
+	}
+}
+
+/* The phone: taps, no number keys; tiles take two to a row. */
+html.tn-phone .tn-nb {
+	.nb-in {
+		margin: 0 auto auto;
+		padding: 20px 16px calc(var(--tn-home, 0px) + 16px);
+	}
+	.nb-item {
+		width: calc(50% - 3px);
+		height: 44px;
+	}
+	.nb-key {
+		display: none;
+	}
+}

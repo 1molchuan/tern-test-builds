@@ -30,7 +30,7 @@ use crate::{
 };
 
 /// The commands, as `tern <command>` (`crate::completion` completes each).
-pub(crate) const COMMANDS: [&str; 28] = [
+pub(crate) const COMMANDS: [&str; 29] = [
 	"ls",
 	"inspect",
 	"new",
@@ -54,6 +54,7 @@ pub(crate) const COMMANDS: [&str; 28] = [
 	"browser",
 	"plugin",
 	"restart",
+	"reopen",
 	"quick",
 	"copy",
 	"download",
@@ -64,7 +65,7 @@ pub(crate) const COMMANDS: [&str; 28] = [
 /// Every command's syntax, a line each (some take two), as `tern <command>
 /// --help` and a wrong call show them (`crate::completion` completes every
 /// flag they name).
-pub(crate) const SYNTAX: [(&str, &str); 40] = [
+pub(crate) const SYNTAX: [(&str, &str); 41] = [
 	("ls", "tern ls [--json]                          sessions, tabs and blocks"),
 	("inspect", "tern inspect [--json]                     that, every pane and every client"),
 	("new", "tern new session NAME [LAUNCH]            a session with one tab"),
@@ -106,6 +107,7 @@ pub(crate) const SYNTAX: [(&str, &str); 40] = [
 	("plugin", "tern plugin types DIR                     writes DIR/tern.d.luau for luau-lsp"),
 	("plugin", "      every verb also takes [--json] [--window KEY]"),
 	("restart", "tern restart [--json]                     Tern again, as installed now"),
+	("reopen", "tern reopen [KEY...] [--json]             windows whose sessions Tern keeps"),
 	("quick", "tern quick                                shows the quick terminal, or hides it"),
 	(
 		"copy",
@@ -139,7 +141,7 @@ BLOCK is an id, @focused, a title or a program name, as SESSION/BLOCK to
 look in one session. --json prints what a command found or did as JSON.";
 
 /// Details of the commands that have more to say than their syntax.
-const DETAILS: [(&str, &str); 15] = [
+const DETAILS: [(&str, &str); 16] = [
 	(
 		"record",
 		"\
@@ -276,16 +278,28 @@ KEY picks the window whose daemon list and reload ask; --json prints
 what a verb found or did as JSON.",
 	),
 	(
+		"reopen",
+		"\
+`tern reopen KEY` opens the window of key KEY (\"\" is the first window's)
+again, in place: its sessions, tabs and programs as the session daemon
+keeps them while no window shows them, as the tray's Reopen Window does.
+Without KEY it reopens every window kept so; a window that shows KEY
+already comes to the front. `tern inspect --window KEY` shows what a key
+holds. With no Tern window open it starts Tern, which reopens every kept
+window itself. --json: reopened (the keys), started.",
+	),
+	(
 		"restart",
 		"\
 `tern restart` restarts Tern as it is installed now: every window quits
 and opens again as Restart Tern does, its programs running on in the
-session daemon. A window that hangs, still open 10 seconds later, is
-closed and counted apart (--json: relaunched, failed); start Tern to open
-it again. When a build was installed over the one the daemon started
-from (an update, a reinstall), the daemon then becomes it in place and
-every program keeps running (on Windows it keeps its build). With no
-Tern running it does nothing.",
+session daemon, beside every window whose sessions the daemon kept with
+no window open (`tern reopen`). A window that hangs, still open 10
+seconds later, is closed and counted apart (--json: relaunched, failed);
+start Tern to open it again. When a build was installed over the one the
+daemon started from (an update, a reinstall), the daemon then becomes it
+in place and every program keeps running (on Windows it keeps its build).
+With no Tern running it does nothing.",
 	),
 ];
 
@@ -327,9 +341,9 @@ fn usage(name: &str) -> String {
 		text.push_str(details);
 	}
 	// The plugins directory, restarts and the quick terminal are the
-	// machine's, not a window's; transfers go to the window showing the
-	// pane.
-	if !matches!(name, "plugin" | "restart" | "quick" | "download" | "upload") {
+	// machine's, not a window's, and reopen names its windows itself;
+	// transfers go to the window showing the pane.
+	if !matches!(name, "plugin" | "restart" | "reopen" | "quick" | "download" | "upload") {
 		text.push_str("\n\n");
 		text.push_str(WINDOW_NOTE);
 	}
@@ -998,6 +1012,16 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			args.allow(&[])?;
 			quick()
 		},
+		("reopen", keys) => {
+			args.allow(&[])?;
+			let keys = keys
+				.iter()
+				.copied()
+				.chain(args.value("--window"))
+				.map(str::to_owned)
+				.collect();
+			reopen(keys, json)
+		},
 		("download", _) => {
 			args.allow(&[])?;
 			let cwd = std::env::current_dir()?;
@@ -1336,6 +1360,120 @@ fn record(args: &Args, dir: Option<&Path>, stop: bool) -> Result<ExitCode, Fail>
 	Ok(ExitCode::SUCCESS)
 }
 
+/// How long `tern reopen` waits for the daemon to say which windows it
+/// keeps.
+const SUMMARY_WAIT: Duration = Duration::from_secs(10);
+
+/// `tern reopen [KEY]...`: has a window on this machine open the windows
+/// of keys `keys` again, in place, their sessions as the daemon keeps them
+/// while no window shows them (every window kept so when `keys` names
+/// none), as the tray's Reopen Window does ([`wire::Show::Window`]); a key
+/// a window shows already brings that window forward. A key the daemon
+/// keeps nothing for fails, naming the keys it has. With no window to ask,
+/// starts Tern ([`launched`]), whose first window reopens every kept window
+/// itself.
+fn reopen(keys: Vec<String>, json: bool) -> Result<ExitCode, Fail> {
+	let socket = script::socket().ok_or_else(|| {
+		io::Error::new(io::ErrorKind::NotFound, "no directory for the daemon's socket")
+	})?;
+	let (client, welcome) = match Client::connect_as(&socket, ClientKind::Cli, "") {
+		Ok(connected) => connected,
+		Err(error)
+			if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) =>
+		{
+			return Err(Fail::Io(io::Error::new(
+				io::ErrorKind::NotFound,
+				"Tern isn't running: the session daemon keeps no window's sessions",
+			)));
+		},
+		Err(error) => return Err(error.into()),
+	};
+	if welcome.version < wire::TRAY_LEVEL {
+		return Err(Fail::Io(io::Error::new(
+			io::ErrorKind::Unsupported,
+			"the session daemon predates `tern reopen`: run Restart session daemon from Tern's \
+			 palette first",
+		)));
+	}
+	let summary = client
+		.attend()
+		.and_then(|feed| feed.recv_timeout(SUMMARY_WAIT))
+		.ok_or_else(|| {
+			io::Error::new(
+				io::ErrorKind::TimedOut,
+				"the session daemon did not say which windows it keeps",
+			)
+		})?;
+	let held = |key: &String| summary.kept.contains(key) || summary.attached.contains(key);
+	let mut wanted = if keys.is_empty() {
+		summary.kept.clone()
+	} else {
+		keys
+	};
+	// Each window once: asked twice, one key would open two windows.
+	wanted.sort_unstable();
+	wanted.dedup();
+	if let Some(unknown) = wanted.iter().find(|&key| !held(key)) {
+		let mut known: Vec<String> = summary
+			.kept
+			.iter()
+			.chain(&summary.attached)
+			.map(|key| format!("{key:?}"))
+			.collect();
+		known.sort_unstable();
+		known.dedup();
+		return Err(Fail::Io(io::Error::new(
+			io::ErrorKind::NotFound,
+			format!(
+				"no window of key {unknown:?}: the session daemon keeps windows {}",
+				known.join(", ")
+			),
+		)));
+	}
+	let mut reopened = Vec::new();
+	// Tern's start, when no window could be asked: how it went.
+	let mut started = None;
+	for key in &wanted {
+		if client
+			.show(wire::Show::Window(key.clone()))
+			.map_err(io::Error::other)?
+		{
+			reopened.push(key.clone());
+			continue;
+		}
+		// No window to ask: Tern starting reopens every kept window.
+		started = Some(launched(&socket, |daemon: &Client| {
+			daemon.show(wire::Show::Front).map_err(io::Error::other)
+		})?);
+		reopened.clone_from(&wanted);
+		break;
+	}
+	let code = started.unwrap_or(ExitCode::SUCCESS);
+	if json {
+		let started = started.is_some();
+		print_json(&serde_json::json!({ "reopened": reopened, "started": started }))?;
+		return Ok(code);
+	}
+	let names: Vec<String> = reopened
+		.iter()
+		.map(|key| {
+			if key.is_empty() {
+				String::from("window 1")
+			} else {
+				format!("window {key}")
+			}
+		})
+		.collect();
+	if names.is_empty() {
+		out("every window whose sessions Tern keeps is open");
+	} else if started.is_some() {
+		out(&format!("started Tern, which reopens {}", names.join(", ")));
+	} else {
+		out(&format!("reopening {}", names.join(", ")));
+	}
+	Ok(code)
+}
+
 /// `tern quick`: has a window on this machine show the quick terminal, or
 /// hide it while it has focus ([`wire::Show::Quick`]). With none to ask,
 /// starts Tern ([`crate::tray::launch`]) and asks its window once one
@@ -1583,6 +1721,7 @@ fn block_line(block: &Block, detail: bool) -> String {
 		&& block.board.is_none()
 		&& block.screen.is_none()
 		&& block.profile.is_none()
+		&& !block.chooser
 	{
 		line.push_str("  gone");
 	}

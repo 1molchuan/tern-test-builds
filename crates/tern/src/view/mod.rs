@@ -58,6 +58,7 @@ pub mod browser;
 pub mod canvas;
 mod card;
 pub mod carly;
+pub mod chooser;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod clawdi;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -356,6 +357,7 @@ const SHEETS: &[Sheet] = &[
 	sheet!("git-phone.css", "../../styles/git-phone.css"),
 	sheet!("carly.css", "../../styles/carly.css"),
 	sheet!("carly-block.css", "../../styles/carly-block.css"),
+	sheet!("chooser.css", "../../styles/chooser.css"),
 	// The blocks on the phone (html.tn-phone only): their action pill, then
 	// each block's phone layout.
 	sheet!("block-pill.css", "../../styles/block-pill.css"),
