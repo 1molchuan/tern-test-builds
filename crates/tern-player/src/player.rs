@@ -20,7 +20,7 @@ use stencil_kit::Theme;
 use stencil_math::Size;
 use stencil_term::{Corrupt, Screen};
 use stencil_termview::{GridMenu, GridMut, TermHost};
-use stencil_ui::{EditCommand, HasUi, Modifiers, Plugin, Preferences, Tag, Ui};
+use stencil_ui::{EditCommand, HasUi, InputEvent, Modifiers, Plugin, Preferences, Tag, Ui};
 use stencil_window::{Doc, Event, Host, Wake};
 
 use crate::pane::{self, Pane};
@@ -287,6 +287,57 @@ impl Player {
 		self.zoom.set = Some(view);
 		self.zoom.grid = grid;
 	}
+
+	/// Host px per document px: the zoom in force, 1 while the host's
+	/// viewport stands (it resized since the last frame).
+	fn factor(&self) -> f32 {
+		match self.zoom.set {
+			Some(set) if set == (self.ui.viewport, self.ui.scale) => set.1 / self.zoom.host.1,
+			_ => 1.0,
+		}
+	}
+}
+
+/// Whether `event` carries a pointer position (in the host's px).
+const fn positioned(event: &Event) -> bool {
+	matches!(
+		event,
+		Event::PointerMove { .. }
+			| Event::PointerDown { .. }
+			| Event::PointerUp { .. }
+			| Event::Scroll { .. }
+			| Event::Magnify { .. }
+			| Event::Rotate { .. }
+			| Event::SmartMagnify { .. }
+			| Event::Swipe { .. }
+			| Event::FingerSwipe { .. }
+			| Event::Pressure { .. }
+	)
+}
+
+/// `input`'s position and scroll in host px as document px under zoom
+/// factor `k`.
+fn unzoom(input: &mut InputEvent, k: f32) {
+	match input {
+		InputEvent::PointerMove { x, y, .. }
+		| InputEvent::PointerDown { x, y, .. }
+		| InputEvent::PointerUp { x, y, .. }
+		| InputEvent::Magnify { x, y, .. }
+		| InputEvent::Rotate { x, y, .. }
+		| InputEvent::SmartMagnify { x, y }
+		| InputEvent::Swipe { x, y, .. }
+		| InputEvent::Pressure { x, y, .. } => {
+			*x /= k;
+			*y /= k;
+		},
+		InputEvent::FingerSwipe { x, y, dx, dy, .. } | InputEvent::Wheel { x, y, dx, dy, .. } => {
+			*x /= k;
+			*y /= k;
+			*dx /= k;
+			*dy /= k;
+		},
+		_ => {},
+	}
 }
 
 impl HasUi for Player {
@@ -328,10 +379,23 @@ impl Doc for Player {
 	}
 
 	/// Copy (⌘C, Ctrl+C, the browser's Copy) copies what is selected, as in
-	/// Tern: the grid's cells, else a surface's text.
+	/// Tern: the grid's cells, else a surface's text. Pointer input arrives
+	/// in the host's px, which the document lays out over the zoom
+	/// ([`Player::zoom`]): it goes in as document px, or a press would land
+	/// rows and columns away from what it shows.
 	fn host_event(&mut self, _host: &mut Host, event: &Event) -> bool {
-		matches!(event, Event::Command(EditCommand::Copy))
-			&& self.pane.grid.copy(&mut self.ui, Some(&self.pane.term))
+		if matches!(event, Event::Command(EditCommand::Copy)) {
+			return self.pane.grid.copy(&mut self.ui, Some(&self.pane.term));
+		}
+		let k = self.factor();
+		if k == 1.0 || !positioned(event) {
+			return false;
+		}
+		let Some(mut input) = stencil_window::translate(event.clone()) else {
+			return false;
+		};
+		unzoom(&mut input, k);
+		Ui::handle_input(self, input)
 	}
 
 	fn fit(&mut self, _now_ms: f64) -> bool {
