@@ -139,7 +139,7 @@ impl Disk {
 			Ok(()) => self.len += bytes.len() as u64,
 			Err(e) => {
 				if !std::mem::replace(&mut self.failed, true) {
-					eprintln!("stencil-trace: cannot write {}: {e}", self.path.display());
+					crate::errln!("stencil-trace: cannot write {}: {e}", self.path.display());
 				}
 			},
 		}

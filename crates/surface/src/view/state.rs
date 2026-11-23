@@ -1,0 +1,387 @@
+//! [`State`]'s queries and the local changes kinds and handlers record
+//! between syncs.
+
+use super::*;
+
+impl Drop for State {
+	/// Leaves the finished highlights of the code and diff blocks still
+	/// drawn in the app-wide [`kinds::code::Memo`], so a view showing them
+	/// again (the session reopened, the pane back) paints them at once.
+	fn drop(&mut self) {
+		for m in self
+			.nodes
+			.values_mut()
+			.chain(self.walk.orphans.values_mut())
+		{
+			kinds::keep_highlight(m);
+		}
+	}
+}
+
+impl State {
+	/// `px` window px as the CSS px of a region's styles, which its zoom
+	/// multiplies back.
+	pub fn css(&self, px: f32) -> f32 {
+		px / self.zoom
+	}
+
+	/// The regions' text line height in their CSS px (`--sf-lh`):
+	/// [`SANS_LINE`] in sans regions, else the terminal's line. Rows,
+	/// strides and `{"lines":N}` extents of region text count in it; mono
+	/// kinds (code, diff, editor, json) keep [`Self::line`].
+	pub fn line_css(&self) -> f32 {
+		if self.sans {
+			SANS_LINE
+		} else {
+			self.css(self.line)
+		}
+	}
+
+	/// [`Self::line_css`] in window px: what estimates and measured
+	/// heights of region text count lines in.
+	pub fn text_line(&self) -> f32 {
+		if self.sans {
+			SANS_LINE * self.zoom
+		} else {
+			self.line
+		}
+	}
+
+	/// The terminal's font size, cell and face advance (px) the DOM was
+	/// drawn with ([`Env::advance`]).
+	pub(crate) fn grid(&self) -> (f32, (f32, f32), f32) {
+		let (font, _, w, h, advance) = self.look.metrics;
+		#[expect(clippy::cast_precision_loss, reason = "px in 1/100, far below 2^24")]
+		let px = |v: u32| v as f32 / 100.0;
+		(px(font), (px(w), px(h)), px(advance))
+	}
+
+	/// The index in `main`'s children of the top-level block holding node
+	/// `id`; `None` when `id` is not in `main`.
+	pub(super) fn block_index(doc: &Document, id: &str) -> Option<usize> {
+		let mut block = doc.get(id)?;
+		while block.parent() != Some("main") {
+			block = doc.get(block.parent()?)?;
+		}
+		doc.get("main")?
+			.children()
+			.iter()
+			.position(|kid| **kid == *block.id())
+	}
+
+	/// Where `main`'s top-level block holding node `id` sits, drawn or not:
+	/// its `(top, height)` in `main`'s px (from its border box) by the
+	/// blocks' laid-out, else estimated, extents. `None` when `id` is not
+	/// in `main` or `main`'s items are not taken yet.
+	pub(super) fn estimate<A: 'static>(
+		&self,
+		ui: &Ui<A>,
+		doc: &Document,
+		id: &str,
+	) -> Option<(f32, f32)> {
+		let main = self.regions[0];
+		let index = Self::block_index(doc, id)?;
+		if index >= ui.items_len(main) {
+			return None;
+		}
+		let e = ui.item_extent(main, index);
+		let top = ui.node(main).layout().border[0] + ui.item_top(main, index);
+		Some((top, (e.px - e.after).max(0.0)))
+	}
+
+	/// Whether a sync with `surface`, `env` and their `look`
+	/// ([`View::sync`]) has nothing to draw: what the last one drew from
+	/// holds, and nothing local (a toggle, an action, an unfolding
+	/// composer) waits. Refits, windows to pick again and overlays
+	/// following their anchors are [`View::fit`]'s.
+	pub(super) fn idle<A: 'static>(
+		&self,
+		surface: &Surface,
+		env: &Env<'_, A>,
+		look: (u32, u32, u32, u32, u32),
+	) -> bool {
+		!self.dirty
+			&& !self.look.force
+			&& self.pointer.acts.is_empty()
+			&& self.composer.fold.unfold_end.is_none()
+			&& self.look.metrics == look
+			&& self.look.split_diffs == env.split_diffs
+			&& self.look.tab_width == env.tab_width
+			&& self.look.fold_work == env.fold_work
+			&& self.look.expand_thoughts == env.expand_thoughts
+			&& self.look.wrap_code == env.wrap_code
+			&& self.look.markdown == env.markdown_composer
+			&& self.look.chat == env.chat
+			&& self.look.spine_width == env.spine_width
+			&& self.look.run_code == env.run_code
+			&& self.look.native_output == env.native_output
+			&& self.sf == surface.id()
+			&& self.sync.role.as_deref() == surface.role()
+			&& self.sans == (surface.font() == SurfaceFont::Sans)
+			&& self.sync.app.as_deref() == env.surfaces.app()
+			&& self.sync.sheets_version == surface.sheets_version()
+			&& self.resources.blob_version == env.surfaces.blob_version()
+			&& self.resources.images_version == env.images_version
+			&& self
+				.clocks
+				.typing
+				.values()
+				.all(|typing| !typing.ready(env.now))
+			&& self
+				.sync
+				.drawn
+				.as_ref()
+				.is_some_and(|d| d.holds(surface, env))
+	}
+
+	/// Whether `node` changed with the latest document change a sync drew:
+	/// it arrives as the view watches, rather than with the screen the view
+	/// first draws, or comes back into reach as it was.
+	pub(crate) fn arrived(&self, node: &Node) -> bool {
+		self.sync.since.is_some_and(|since| node.version() > since)
+	}
+
+	/// Whether a [`View::fit`] now would find nothing due and change
+	/// nothing: the last one left the documents as it found them
+	/// ([`Settled`]), the surface's (its `reveal` and `scroll` requests
+	/// too) has not changed since, nothing local waits ([`State::quiet`]),
+	/// and the UI document either has not changed at all (its generation
+	/// moves with every DOM, style, layout and scroll change) or changed
+	/// nothing the fits read ([`State::still`]).
+	pub(super) fn fit_idle<A: 'static>(&self, ui: &Ui<A>, surface: &Surface) -> bool {
+		self.fit.settled.is_some_and(|settled| {
+			settled.doc == surface.doc().version() && self.ui_idle(ui, &settled)
+		})
+	}
+
+	/// The UI-document half of [`Self::fit_idle`]: an unchanged generation
+	/// and placement need no further reads, else [`Self::still`] decides.
+	pub(super) fn ui_idle<A: 'static>(&self, ui: &Ui<A>, settled: &Settled) -> bool {
+		!ui.needs_flush()
+			&& self.quiet(ui)
+			&& ((settled.generation == ui.generation() && settled.placement == ui.placement_epoch())
+				|| self.still(ui, settled))
+	}
+
+	/// Whether the UI document, changed since `settled` was taken, still
+	/// shows this view what its fits read of it: the change was elsewhere
+	/// in the window (another pane streaming, a row hovered).
+	///
+	/// It does not once any of these moved: style or layout work is pending
+	/// (what the next flush lays out is not known yet); a region's layout
+	/// revision (every box the fits measure is inside one: a node's size,
+	/// the composer bar's width, a clipped node's overflow); what the host
+	/// shows of a region (it scrolled or resized the view); `main`'s row
+	/// gap; or what a fitter's own trigger watches ([`Mounted::fitted`]:
+	/// scrolling inside the view, its rows' extents). Never on the phone,
+	/// with a toast kept or a hover card drawn: their fits follow window
+	/// positions, which none of the above tells.
+	///
+	/// The document's placement epoch is compared first: no layout pass,
+	/// scroll or viewport change since `settled` moved none of the regions,
+	/// what they show, or a fitter's box, sight or rows, so those reads
+	/// (each [`stencil_ui::Document::visible_part`] an ancestor walk) are
+	/// skipped while the last fit pass left its fitters fitted.
+	pub(super) fn still<A: 'static>(&self, ui: &Ui<A>, settled: &Settled) -> bool {
+		let same_placement = settled.placement == ui.placement_epoch()
+			&& (self.fit.layout.is_some() || self.fit.fitters.is_empty());
+		let regions = self.regions;
+		!ui.needs_flush()
+			&& !self.host.phone
+			&& self.chrome.toasts.is_empty()
+			&& (same_placement
+				|| (regions.map(|el| ui.layout_revision(el)) == settled.layout
+					&& regions.map(|el| fit_sight(ui, el)) == settled.sight
+					&& self.fit.fitters.iter().all(|(id, when)| {
+						self
+							.nodes
+							.get(id)
+							.is_none_or(|m| m.fitted(ui, regions, *when))
+					})))
+			&& spacing(ui, regions[0]) == self.transcript.spacing
+			&& !ui
+				.children(regions[2])
+				.iter()
+				.any(|&c| ui.has_class(c, "sf-hovercard"))
+	}
+
+	/// Whether nothing local waits for a fit: queued fits, arrivals, folds,
+	/// a glide, a pin, a find match, the bar's own due fit, a paced fill to
+	/// end ([`Filling`]). Windows that still want items and overlays fitted
+	/// on every pass always fit.
+	pub(super) fn quiet<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		self.transcript.fill.is_none()
+			&& self.refit.is_empty()
+			&& self.fit.due.is_empty()
+			&& self.dock_motion.arrivals.is_empty()
+			&& self.composer.fold.due.is_empty()
+			&& self.walk.orphans.is_empty()
+			&& self.dock_motion.flip.is_none()
+			&& !self.chrome.transitions.pending()
+			&& self.scrolling.pin.is_none()
+			&& self.scrolling.hit.is_none()
+			&& self.scrolling.scrolled.is_some()
+			&& !self.composer.bar.due
+			&& !ui.items_pending(self.regions[0])
+			&& self.fit.tracked.iter().all(|&c| !ui.items_pending(c))
+			&& self
+				.fit
+				.fitters
+				.values()
+				.all(|when| !when.always && when.items.is_none_or(|c| !ui.items_pending(c)))
+	}
+
+	/// Registers `container`, an engine virtual container a kind mounts
+	/// items into ([`stencil_ui::Document::wanted_items`]), for
+	/// [`View::window_pending`]. Idempotent; removed elements are dropped at
+	/// the next sync.
+	pub(crate) fn track_items(&mut self, container: NodeId) {
+		self.fit.tracked.insert(container);
+	}
+
+	/// Registers node `id`'s fit to run `when` ([`FitWhen`]).
+	pub(crate) fn fitter(&mut self, id: &str, when: FitWhen) {
+		match self.fit.fitters.get_mut(id) {
+			Some(old) if *old == when => {},
+			Some(old) => {
+				*old = when;
+				self.fit.layout = None;
+				self.fit.placement = None;
+			},
+			None => {
+				self.fit.fitters.insert(id.to_owned(), when);
+				self.fit.layout = None;
+				self.fit.placement = None;
+			},
+		}
+	}
+}
+
+impl State {
+	/// Whether node `id` has a click action of its own (`actions.click`),
+	/// which a kind's default click gives way to.
+	pub fn has_click(&self, id: &str) -> bool {
+		self
+			.pointer
+			.actions
+			.get(id)
+			.is_some_and(|a| a.click.is_some())
+	}
+
+	/// Queues the `change` of control `id`, which the user just flipped, for
+	/// the next sync ([`kinds::el::changed`]).
+	pub(crate) fn flipped(&mut self, id: &str) {
+		self.pointer.acts.push(Act {
+			id:   id.to_owned(),
+			item: None,
+			what: Do::Flip,
+			mods: Modifiers::default(),
+		});
+		self.dirty = true;
+	}
+
+	/// Queues copying thought `id`'s text for the next sync, which has the
+	/// document ([`crate::thoughts::copy_button`]).
+	pub(crate) fn copy_thought(&mut self, id: &str) {
+		self.pointer.acts.push(Act {
+			id:   id.to_owned(),
+			item: None,
+			what: Do::CopyThought,
+			mods: Modifiers::default(),
+		});
+		self.dirty = true;
+	}
+
+	/// Queues TSP event `value` with this surface's `sf`.
+	pub fn event(&mut self, mut value: Value) {
+		if let Some(obj) = value.as_object_mut() {
+			obj.insert("sf".into(), Value::String(self.sf.clone()));
+		}
+		self.out.push(Output::Event(value));
+	}
+
+	/// Queues a refit of every drawn node in `kids` and below: previews
+	/// inside a disclosure follow its open state, and output a tail clamp
+	/// moved repicks its painted window. Takes the parent's kids, since a
+	/// parent being rendered or fitted is out of `nodes`.
+	pub fn refit_below(&mut self, kids: &[String]) {
+		let mut stack = kids.to_vec();
+		while let Some(kid) = stack.pop() {
+			if let Some(m) = self.nodes.get(&kid) {
+				stack.extend(m.kids.iter().cloned());
+				if m.fit.is_some() {
+					self.refit.push(kid);
+				}
+			}
+		}
+	}
+
+	/// Renders node `id` again on the next sync with its props unchanged: a
+	/// local choice its kind draws (a block's Native/Raw) that the document
+	/// does not know about.
+	pub fn redraw(&mut self, id: &str) {
+		let mut at = Some(id.to_owned());
+		while let Some(id) = at {
+			if let Some(m) = self.nodes.get_mut(&id) {
+				m.subtree = u64::MAX;
+			}
+			at = self
+				.nodes
+				.iter()
+				.find(|(_, m)| m.kids.contains(&id))
+				.map(|(parent, _)| parent.clone());
+		}
+		self.dirty = true;
+	}
+
+	/// Flips the local collapse state of disclosure `id` (card, section,
+	/// tool, agent; the `toggle` action, a head click or a preview button in
+	/// it): updates the DOM, tells the program and asks for a refit. False
+	/// when `id` is not a disclosure, so nothing flipped.
+	pub fn toggle<A: 'static>(&mut self, ui: &mut Ui<A>, id: &str) -> bool {
+		let Some(m) = self.nodes.get_mut(id) else {
+			return false;
+		};
+		let flipped = match m.kind {
+			Kind::Tool => kinds::tool::toggle(ui, m),
+			Kind::Agent | Kind::Checklist => kinds::work::toggle(ui, m),
+			_ => kinds::layout::toggle(ui, m),
+		};
+		let Some(toggle) = flipped else {
+			return false;
+		};
+		let kids = m.kids.clone();
+		let mut ev = json!({ "ev": "toggle", "id": id, "collapsed": toggle.collapsed });
+		if toggle.key.parent.is_some() {
+			ev["key"] = Value::String(toggle.key.value.to_string());
+		}
+		self.local.collapsed.insert(toggle.key, toggle.collapsed);
+		self.refit_below(&kids);
+		self.event(ev);
+		self.refit.push(id.to_owned());
+		self.dirty = true;
+		if self.transcript.thoughts.contains_key(id) {
+			thoughts::follow(ui, self, id, toggle.collapsed);
+		}
+		true
+	}
+}
+
+impl State {
+	/// Asks the host to read file `path` whole ([`Output::ReadFile`]); the
+	/// text comes back under the id this returns ([`Self::take_read`]).
+	pub fn read_file(&mut self, path: &str) -> ReadId {
+		static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+		let id = ReadId(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+		self
+			.out
+			.push(Output::ReadFile { id, path: path.to_owned() });
+		id
+	}
+
+	/// The text read `id` brought ([`View::file_read`]), or why the file
+	/// could not be read; `None` until it arrives. Taking it forgets it.
+	pub fn take_read(&mut self, id: ReadId) -> Option<Result<String, String>> {
+		self.resources.reads.remove(&id)
+	}
+}

@@ -263,7 +263,8 @@ pub fn select(doc: &mut Document) {
 		.collect();
 	for c in due {
 		let held = doc.anchors.get(&c).is_some_and(|a| a.held);
-		if !doc.contains(c) || (!held && !anchoring(doc, c)) {
+		// A freed root's entry went with it ([`Document::free`]).
+		if !held && !anchoring(doc, c) {
 			doc.anchors.remove(&c);
 			continue;
 		}

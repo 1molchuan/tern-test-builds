@@ -928,7 +928,7 @@ impl<A: CodeHost> FindTarget<A> for CodeTarget {
 		let touch = app
 			.code(id.block, id.slot)
 			.is_some_and(|CodeMut { ui, view, doc }| {
-				view.find.flip(ui, option);
+				view.search.find.flip(ui, option);
 				view.find_changed(ui, &doc);
 				view.touch()
 			});
@@ -995,12 +995,12 @@ impl<A: CodeHost> FindTarget<A> for CodeTarget {
 
 	fn is_goto(self, app: &mut A, id: CodeFindId) -> bool {
 		app.code(id.block, id.slot)
-			.is_some_and(|c| c.view.find.mode() == Mode::Goto)
+			.is_some_and(|c| c.view.search.find.mode() == Mode::Goto)
 	}
 
 	fn submit_goto(self, app: &mut A, id: CodeFindId) {
 		if let Some(CodeMut { ui, view, doc }) = app.code(id.block, id.slot) {
-			let input = view.find.query(ui).to_owned();
+			let input = view.search.find.query(ui).to_owned();
 			let (line, ..) = view.caret_point(&doc);
 			if let Some((line, col)) = parse_goto(&input, line + 1) {
 				view.close_find(ui, &doc);
@@ -1134,11 +1134,14 @@ impl CodeView {
 		let p = self.selections().primary();
 		let seed = (mode == Mode::Find && !p.is_empty() && p.range().len() < 256)
 			.then(|| doc.text.text(p.range()).into_owned());
-		if !self.find.is_open() {
-			self.find_from_text = self.focused(ui);
+		if !self.search.find.is_open() {
+			self.input.find_from_text = self.focused(ui);
 		}
-		self.find.set_within(ui, (!p.is_empty()).then(|| p.range()));
-		self.find.show(ui, mode, replacing, seed.as_deref());
+		self
+			.search
+			.find
+			.set_within(ui, (!p.is_empty()).then(|| p.range()));
+		self.search.find.show(ui, mode, replacing, seed.as_deref());
 		if mode == Mode::Find {
 			self.find_changed(ui, doc);
 		}
@@ -1156,18 +1159,19 @@ impl CodeView {
 	) {
 		let selected = self.selections().primary();
 		self
+			.search
 			.find
 			.set_within(ui, (!selected.is_empty()).then(|| selected.range()));
-		self.find.show(ui, Mode::Find, false, None);
-		self.find.query_field.set_value(ui, query);
+		self.search.find.show(ui, Mode::Find, false, None);
+		self.search.find.query_field.set_value(ui, query);
 		for (option, want) in [(FindOption::Case, case), (FindOption::Regex, regex)] {
 			let on = if option == FindOption::Case {
-				self.find.opts.case
+				self.search.find.opts.case
 			} else {
-				self.find.opts.regex
+				self.search.find.opts.regex
 			};
 			if on != want {
-				self.find.flip(ui, option);
+				self.search.find.flip(ui, option);
 			}
 		}
 		self.find_changed(ui, doc);
@@ -1184,24 +1188,24 @@ impl CodeView {
 		query: Option<&Query>,
 		current: Option<Range<usize>>,
 	) {
-		if self.find.is_open() {
+		if self.search.find.is_open() {
 			return;
 		}
-		self.find.counting = None;
-		self.find.fade = 0.0;
-		self.find.hits.clear();
-		self.find.matcher = query.and_then(|q| Matcher::new(q).ok());
-		self.find.marking = self.find.matcher.is_some();
-		self.find.hits.current = current.filter(|_| self.find.marking);
+		self.search.find.counting = None;
+		self.search.find.fade = 0.0;
+		self.search.find.hits.clear();
+		self.search.find.matcher = query.and_then(|q| Matcher::new(q).ok());
+		self.search.find.marking = self.search.find.matcher.is_some();
+		self.search.find.hits.current = current.filter(|_| self.search.find.marking);
 		self.layout(ui, doc);
 	}
 
 	/// Closes the find bar; focus returns to the text.
 	pub fn close_find<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document) {
-		self.find.hide(ui);
+		self.search.find.hide(ui);
 		// A finger that found from reading goes back to reading: no
 		// keyboard.
-		if self.touch && !self.find_from_text {
+		if self.input.touch && !self.input.find_from_text {
 			ui.blur();
 		} else {
 			self.focus(ui);
@@ -1218,9 +1222,10 @@ impl CodeView {
 		let text = doc.text.text(sel.range()).into_owned();
 		let selected = self.selections().primary();
 		self
+			.search
 			.find
 			.set_within(ui, (!selected.is_empty()).then(|| selected.range()));
-		self.find.show(ui, Mode::Find, false, Some(&text));
+		self.search.find.show(ui, Mode::Find, false, Some(&text));
 		self.focus(ui);
 		self.find_changed(ui, doc);
 	}
@@ -1229,11 +1234,11 @@ impl CodeView {
 	/// first match at or after the caret becomes current (incremental
 	/// search).
 	pub fn find_changed<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document) {
-		if self.find.mode() != Mode::Find {
+		if self.search.find.mode() != Mode::Find {
 			return;
 		}
 		let from = self.selections().primary().start();
-		if let Some(r) = self.find.search(ui, &doc.text, from, waker(doc)) {
+		if let Some(r) = self.search.find.search(ui, &doc.text, from, waker(doc)) {
 			self.set_selections(ui, doc, Selections::single(Selection::new(r.start, r.end)));
 			self.avoid_bar(ui, doc);
 		} else {
@@ -1243,14 +1248,14 @@ impl CodeView {
 
 	/// Whether the find bar is closed or has counted every match of its
 	/// query (the count runs on a worker; scripts wait on it before a shot).
-	pub fn find_counted(&self) -> bool {
-		!self.find.is_open() || self.find.counting.is_none()
+	pub const fn find_counted(&self) -> bool {
+		!self.search.find.is_open() || self.search.find.counting.is_none()
 	}
 
 	/// ⌘G / ⇧⌘G: the next or previous match (wrapping) becomes current and
 	/// selected.
 	pub fn find_step<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, back: bool) {
-		if self.find.stale {
+		if self.search.find.stale {
 			self.find_changed(ui, doc);
 		}
 		let p = self.selections().primary();
@@ -1259,7 +1264,7 @@ impl CodeView {
 		} else {
 			p.end().max(p.start() + usize::from(p.is_empty()))
 		};
-		if let Some(r) = self.find.find_next(&doc.text, from, back) {
+		if let Some(r) = self.search.find.find_next(&doc.text, from, back) {
 			self.set_selections(ui, doc, Selections::single(Selection::new(r.start, r.end)));
 			self.avoid_bar(ui, doc);
 		}
@@ -1273,16 +1278,16 @@ impl CodeView {
 		doc: &mut crate::Document,
 		all: bool,
 	) -> Option<Transaction> {
-		if self.find.stale {
+		if self.search.find.stale {
 			self.find_changed(ui, doc);
 		}
-		let template = self.find.replacement(ui).to_owned();
-		let matcher = self.find.matcher.as_ref()?;
+		let template = self.search.find.replacement(ui).to_owned();
+		let matcher = self.search.find.matcher.as_ref()?;
 		let changes = if all {
 			let cancel = std::sync::atomic::AtomicBool::new(false);
 			matcher.replace_all(&doc.text, &template, &cancel)?
 		} else {
-			let current = self.find.hits.current.clone()?;
+			let current = self.search.find.hits.current.clone()?;
 			let mut with = String::new();
 			matcher.expand(&doc.text, current.clone(), &template, &mut with);
 			stencil_textbuf::ChangeSet::replace(doc.text.len(), current, with)
@@ -1305,19 +1310,19 @@ impl CodeView {
 
 	/// Moves the bar out of the way of the current match.
 	fn avoid_bar<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document) {
-		let Some(current) = self.find.hits.current.clone() else {
+		let Some(current) = self.search.find.hits.current.clone() else {
 			return;
 		};
 		// Docked at the foot (a phone): the match goes to the upper third of
 		// what the bar leaves.
-		if self.find.docked() {
-			let bar = ui.rect(self.find.root()).h;
-			let y = ((self.size[1] - bar).max(0.0) / 3.0).floor();
+		if self.search.find.docked() {
+			let bar = ui.rect(self.search.find.root()).h;
+			let y = ((self.text.size[1] - bar).max(0.0) / 3.0).floor();
 			self.place(ui, doc, current.start, y);
 			return;
 		}
 		let at = self.match_box(ui, doc, &current);
-		self.find.avoid(ui, at);
+		self.search.find.avoid(ui, at);
 	}
 
 	/// The viewport box of match `r` when the row it starts on is on screen:
@@ -1328,20 +1333,20 @@ impl CodeView {
 		doc: &crate::Document,
 		r: &Range<usize>,
 	) -> Option<gfx::Rect> {
-		let m = self.metrics?;
-		let (_, row, start) = self.map.point(&doc.text, r.start);
-		let (_, end_row, end) = self.map.point(&doc.text, r.end);
+		let m = self.font.metrics?;
+		let (_, row, start) = self.text.map.point(&doc.text, r.start);
+		let (_, end_row, end) = self.text.map.point(&doc.text, r.end);
 		let y = (row as f64).mul_add(f64::from(m.h), -self.offset());
-		if y < -f64::from(m.h) || y > f64::from(self.size[1]) {
+		if y < -f64::from(m.h) || y > f64::from(self.text.size[1]) {
 			return None;
 		}
-		let text = ui.rect(self.text_el);
+		let text = ui.rect(self.nodes.text);
 		let y = text.y + y as f32;
 		if end_row != row {
 			return Some(gfx::Rect::new(text.x, y, text.w, (end_row - row + 1) as f32 * m.h));
 		}
 		let gutter = self.gutter_cols(doc) as f32 * m.w;
-		let x = (f64::from(start) * f64::from(m.w) - self.scroll_x) as f32;
+		let x = (f64::from(start) * f64::from(m.w) - self.scroll.x) as f32;
 		let w = end.saturating_sub(start).max(1) as f32 * m.w;
 		Some(gfx::Rect::new(text.x + gutter + x, y, w, m.h))
 	}

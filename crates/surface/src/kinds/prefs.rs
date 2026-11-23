@@ -1196,6 +1196,7 @@ fn on_click<A: 'static>(
 	// A sheet beside the transcript: a click in it while the keys are in a
 	// field outside (the composer) asks for them back before acting.
 	let focus_el = st
+		.editing
 		.focus
 		.as_deref()
 		.and_then(|f| st.nodes.get(f))

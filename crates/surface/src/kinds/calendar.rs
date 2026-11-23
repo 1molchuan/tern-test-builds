@@ -382,7 +382,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	draw(ui, cal);
 	if cal.cfg.field
 		&& cal.is_open()
-		&& cx.st.listens
+		&& cx.st.host.listens
 		&& let Some((parts, _)) = cal.parts
 	{
 		light_dismiss(cx.ui, cx.rc, node.id(), parts);
@@ -649,7 +649,7 @@ fn click<A: HasUi>(
 		return;
 	};
 	ev.stop();
-	let listens = st.listens;
+	let listens = st.host.listens;
 	let Some(cal) = st.nodes.get_mut(id).map(|m| m.state::<Cal>()) else {
 		return;
 	};
@@ -735,7 +735,7 @@ fn hover<A: 'static>(
 	root: NodeId,
 	target: Option<NodeId>,
 ) {
-	if !st.listens {
+	if !st.host.listens {
 		return;
 	}
 	let Some(cal) = st.nodes.get_mut(id).map(|m| m.state::<Cal>()) else {

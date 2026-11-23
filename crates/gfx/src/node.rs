@@ -256,6 +256,7 @@ impl Canvas {
 			states: &mut sh.node_states,
 		});
 		self
+			.bufs
 			.node_passes
 			.push(NodePass { node: Arc::downgrade(&node.0), image, px: size });
 		Some(image)
@@ -270,7 +271,7 @@ impl Canvas {
 		commands: &mut gpu::Commands,
 	) -> u32 {
 		let mut encoded = 0;
-		for pass in &self.node_passes {
+		for pass in &self.bufs.node_passes {
 			let Some(node) = pass.node.upgrade() else {
 				continue;
 			};

@@ -1460,7 +1460,7 @@ fn toggle_at<A: 'static>(
 	let Some(f) = s.folds.iter().position(|f| f.lines.start as u64 == start) else {
 		return false;
 	};
-	s.toggle(ui, &mut st.hover, f);
+	s.toggle(ui, &mut st.chrome.hover, f);
 	st.refit.push(key.to_owned());
 	st.dirty = true;
 	true
@@ -1749,7 +1749,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if let Some(epoch) = s.hl.as_mut().and_then(|hl| hl.reach(reach)) {
 		started = Some(epoch);
 	}
-	s.sync_rows(ui, &mut cx.st.hover, dom, window);
+	s.sync_rows(ui, &mut cx.st.chrome.hover, dom, window);
 	let mapped = p.flag("overview");
 	let built = mapped && s.overview.is_none();
 	if built {
@@ -1904,7 +1904,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		poll::<A, CodeState>(cx.ui, Rc::downgrade(cx.rc), node.id().to_owned(), epoch);
 	}
 	if window != s.window {
-		s.sync_rows(cx.ui, &mut cx.st.hover, dom, window);
+		s.sync_rows(cx.ui, &mut cx.st.chrome.hover, dom, window);
 	}
 	let mapped = s.mapped;
 	if mapped {
@@ -1949,11 +1949,11 @@ pub(crate) fn reveal_hit<A: HasUi>(
 		.saturating_sub(1);
 	let dom = s.dom?;
 	if let Some(f) = s.fold_of(index).filter(|&f| !s.folds[f].open) {
-		s.toggle(cx.ui, &mut cx.st.hover, f);
+		s.toggle(cx.ui, &mut cx.st.chrome.hover, f);
 	}
 	s.hit_line = Some(index);
 	let window = s.window_wanted(cx.ui, dom.lines);
-	s.sync_rows(cx.ui, &mut cx.st.hover, dom, window);
+	s.sync_rows(cx.ui, &mut cx.st.chrome.hover, dom, window);
 	let Part::Line(row) = &s.rows.iter().find(|row| row.key == index as u64)?.part else {
 		return None;
 	};

@@ -1,0 +1,865 @@
+//! Drawing the picker from its props: the render pass and its section painters.
+
+use super::*;
+
+// ---------------------------------------------------------------- render
+
+/// Whether prop `key` differs from what was drawn (and records it).
+fn changed(drawn: &mut HashMap<&'static str, Value>, key: &'static str, v: &Value) -> bool {
+	if drawn.get(key) == Some(v) {
+		return false;
+	}
+	drawn.insert(key, v.clone());
+	true
+}
+
+/// Stops the rows' `elapsed` timers as the picker's element goes.
+pub fn unmount(st: &mut State, m: &Mounted) {
+	let Some(ps) = m.get::<PickerState>() else {
+		return;
+	};
+	for (k, row) in ps.rows.iter().enumerate() {
+		stop_timers(&mut st.clocks.timers, &ps.id, ps.first + k, row.timed);
+	}
+	if let Some(ph) = &ps.phone {
+		picker_phone::unmount(st, &ps.id, ph);
+	}
+}
+
+/// Builds or patches a picker.
+pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+	let root = m.el;
+	let dom = if let Some(dom) = m.get::<PickerState>().and_then(|ps| ps.dom) {
+		dom
+	} else {
+		let dom = build(cx, node, root);
+		let phone = cx.env.phone.then(|| {
+			picker_phone::build(cx, node.id(), picker_phone::Frame {
+				root,
+				dim: dom.dim,
+				sheet: dom.sheet,
+				title: dom.title,
+				search: dom.search,
+				esc: dom.esc,
+				bar: dom.bar,
+			})
+		});
+		let level = picker_level::mount(cx, dom.sheet, dom.bar, node.id());
+		let ps = m.state::<PickerState>();
+		ps.dom = Some(dom);
+		ps.phone = phone;
+		ps.level = Some(level);
+		node.id().clone_into(&mut ps.id);
+		dom
+	};
+	m.slot = Some(dom.pv_slot);
+	// Every size the fit reads (the sheet's, bar's and list's widths)
+	// follows the node's box: a pane only growing taller changes no
+	// region's width. The rows the engine wants mount in every fit pass.
+	m.fit = Some(FitWhen { box_size: true, always: true, ..FitWhen::default() });
+	cx.st.track_items(dom.rows);
+	cx.ui
+		.toggle_class(dom.pv_empty, "sf-hidden", !node.children().is_empty());
+	if !pass.props {
+		return;
+	}
+	let p = Props(node.props());
+	let ui = &mut *cx.ui;
+	// `title` is the sheet's heading here, not the common tooltip.
+	ui.remove_attr(root, "title");
+	let ps = m.state::<PickerState>();
+	let null = Value::Null;
+	let get = |k: &str| p.get(k).unwrap_or(&null);
+
+	// Frame classes.
+	let size = p
+		.str("size")
+		.filter(|s| matches!(*s, "md" | "lg" | "screen"))
+		.unwrap_or("lg");
+	for s in ["md", "lg", "screen"] {
+		ui.toggle_class(root, &format!("sz-{s}"), s == size);
+	}
+	let layout = Layout::parse(p.str("layout"));
+	for l in [Layout::Rows, Layout::Cards, Layout::Timeline, Layout::Tree] {
+		ui.toggle_class(root, &format!("lay-{}", l.class()), l == layout);
+	}
+	let default_pv = if size == "md" { "none" } else { "side" };
+	let preview = p
+		.str("preview")
+		.filter(|s| matches!(*s, "side" | "below" | "none"))
+		.unwrap_or(default_pv);
+	for pv in ["side", "below", "none"] {
+		ui.toggle_class(root, &format!("pv-{pv}"), pv == preview);
+	}
+	ps.pv_side = preview == "side";
+	ui.toggle_class(dom.pv, "sf-hidden", preview == "none");
+	ui.toggle_class(dom.dim, "sf-hidden", size == "screen");
+	// Search in the list (`search: "list"`): the head row goes, the search
+	// leads the column heads' row and the head actions top the scopes.
+	// Snug rows (`density: "snug"`): shorter rows and group headers, tighter
+	// rail and level (`.snug`).
+	let snug = p.str("density") == Some("snug") && ps.phone.is_none();
+	if snug != ps.snug {
+		ps.snug = snug;
+		ui.toggle_class(root, "snug", snug);
+		ps.drawn.remove("order");
+		let parts = ui.children(dom.sheet).to_vec();
+		for part in parts {
+			if snug {
+				ui.style(part).set(P::Zoom, SNUG_SCALE);
+			} else {
+				ui.style(part).clear(P::Zoom);
+			}
+		}
+	}
+	let inline = p.str("search") == Some("list") && ps.phone.is_none();
+	if inline != ps.inline {
+		ps.inline = inline;
+		ui.toggle_class(root, "sq-list", inline);
+		ps.homed = false;
+		// The rows redraw their group heads with or without the columns',
+		// and the icon becomes the search's glyph.
+		ps.drawn.remove("columns");
+		ps.drawn.remove("order");
+		ps.drawn.remove("head");
+	}
+	// The fit places a sheet rising from the composer (`.at-composer` once
+	// it found one).
+	ps.at_composer = p.str("anchor") == Some("composer") && ps.phone.is_none();
+	if !ps.at_composer && ps.placed.take().is_some() {
+		ui.remove_class(root, "at-composer");
+		ui.remove_class(root, "drop");
+	}
+	let focus = p.str("focus").unwrap_or("list");
+	for f in ["list", "scopes", "tabs", "strip", "preview"] {
+		ui.toggle_class(dom.sheet, &format!("f-{f}"), f == focus);
+	}
+	let state = p.str("state").unwrap_or("ready");
+	for s in ["loading", "error"] {
+		ui.toggle_class(root, &format!("st-{s}"), s == state);
+	}
+
+	// Head.
+	if changed(
+		&mut ps.drawn,
+		"head",
+		&json!([get("title"), get("subtitle"), get("icon"), get("placeholder"), get("noun")]),
+	) {
+		let icon = if ps.inline {
+			Some(Icon::Search)
+		} else {
+			p.str("icon").and_then(icons::named).or(Some(Icon::List))
+		};
+		chips::set_icon(ui, dom.icon, icon);
+		ui.clear_children(dom.title);
+		// Without a title the head is the icon and the search alone; the
+		// placeholder (else the noun) names the sheet.
+		let title = p.text("title");
+		let sub = p.text("subtitle");
+		let plain = text::plain(&title);
+		let untitled = plain.is_empty();
+		ui.toggle_class(root, "no-title", untitled);
+		ui.toggle_class(dom.title, "sf-hidden", untitled);
+		if untitled {
+			let name = p
+				.str("placeholder")
+				.or_else(|| p.str("noun"))
+				.unwrap_or_default();
+			ui.set_attr(dom.sheet, "aria-label", name.trim_end_matches('…').to_owned());
+		} else {
+			let t = el(ui, dom.title, Tag::Span, "t");
+			text::append(ui, t, &title);
+			if sub.is_empty() {
+				ui.set_attr(dom.title, "title", plain.clone());
+			} else {
+				let s = el(ui, dom.title, Tag::Span, "sub");
+				text::append(ui, s, &sub);
+				ui.set_attr(dom.title, "title", format!("{plain} · {}", text::plain(&sub)));
+			}
+			ui.set_attr(dom.sheet, "aria-label", plain);
+		}
+	}
+	let query = p.str("query");
+	if changed(
+		&mut ps.drawn,
+		"search",
+		&json!([get("query"), get("cursor"), get("placeholder"), get("noun")]),
+	) {
+		ui.toggle_class(dom.search, "sf-hidden", query.is_none());
+		// Without a search an md sheet's head is the title's alone: it wraps
+		// there whole, the subtitle under it (a question with its options).
+		ui.toggle_class(root, "no-query", query.is_none());
+		ui.clear_children(dom.search);
+		let q = query.unwrap_or("");
+		ps.filtering = !q.is_empty();
+		ps.query = query.map(|q| (q.to_owned(), p.count("cursor")));
+		ps.all = false;
+		if q.is_empty() {
+			let noun = p.str("noun").unwrap_or("items");
+			let ph = p
+				.str("placeholder")
+				.map_or_else(|| format!("Search {noun}…"), str::to_owned);
+			el(ui, dom.search, Tag::Span, "caret");
+			text_el(ui, dom.search, "ph", &ph);
+		} else {
+			draw_query(ui, dom.search, q, p.count("cursor"), false);
+		}
+	}
+
+	// Actions (the head's esc and the backdrop use the one bound to escape).
+	if changed(&mut ps.drawn, "actions", get("actions")) {
+		draw_actions(ui, dom, p.arr("actions"));
+		// New buttons: the next fit measures them unfolded.
+		ps.fold = Fold::None;
+		ps.fold.apply(ui, root);
+	}
+
+	// Scopes. The active one follows the keys into sight; counts updating
+	// leave a column scrolled by hand where it is.
+	let opened = !ps.drawn.contains_key("scope");
+	let moved =
+		changed(&mut ps.drawn, "scope", get("scope")) | changed(&mut ps.drawn, "tab", get("tab"));
+	ps.reveal_scope |= moved;
+	ps.rescoped |= moved && !opened;
+	let rail = p.str("scopeStyle") == Some("rail");
+	ui.toggle_class(root, "sc-rail", rail);
+	if changed(&mut ps.drawn, "scopes", &json!([get("scopes"), get("scope"), rail])) {
+		ps.scopes = draw_scopes(ui, dom, p.arr("scopes"), p.str("scope"), rail);
+	}
+
+	// Tabs. A redrawn chip row starts scrolled to its start: the active
+	// chip comes into sight.
+	if changed(&mut ps.drawn, "tabs", &json!([get("tabs"), get("tab")])) {
+		draw_tabs(ui, dom, p.arr("tabs"), p.str("tab"));
+		ps.reveal_tab = true;
+	}
+
+	// Columns.
+	let mut regrow = changed(&mut ps.drawn, "columns", get("columns"));
+	if regrow {
+		ps.columns = p
+			.arr("columns")
+			.iter()
+			.filter_map(|c| {
+				let c = Props(c.as_object()?);
+				let fmt = Fmt::parse(c.str("format"));
+				#[expect(clippy::cast_precision_loss, reason = "small ch counts")]
+				let min = c
+					.count("min")
+					.map_or_default(|ch| ch as f32 * FACT_CH + 4.0);
+				let width = fmt.width().max(min);
+				Some(Column {
+					id: c.str("id")?.to_owned(),
+					head: c.str("head").unwrap_or("").to_owned(),
+					fmt,
+					priority: c.num("priority").unwrap_or(100.0),
+					width,
+					natural: width,
+				})
+			})
+			.take(MAX_COLUMNS)
+			.collect();
+		// The search and its glyph wait in the head while their row is
+		// rebuilt.
+		if let Some(head) = ui.parent(dom.esc) {
+			ui.insert_before(head, dom.search, Some(dom.count));
+			let first = ui.children(head).first().copied();
+			ui.insert_before(head, dom.icon, first);
+		}
+		ui.clear_children(dom.colhead);
+		el(ui, dom.colhead, Tag::Span, "pk-ch-fill");
+		draw_heads(ui, dom.colhead, &ps.columns);
+		ps.homed = false;
+		ps.heads = ps.columns.iter().any(|c| !c.head.is_empty());
+		ps.hidden = u32::MAX;
+	}
+
+	// Catalog.
+	let reset = changed(&mut ps.drawn, "items", get("items"));
+	let now = cx.env.now;
+	if reset {
+		ps.items = p
+			.arr("items")
+			.iter()
+			.filter_map(|v| Item::read(v, now))
+			.collect();
+		regrow = true;
+	}
+	// Patches apply on top of the catalog: again after it was replaced.
+	if changed(&mut ps.drawn, "itemsPatch", &json!([get("itemsAdd"), get("itemsDel")])) || reset {
+		for v in p.arr("itemsAdd") {
+			if let Some((id, item)) = Item::read(v, now) {
+				ps.items.insert(id, item);
+			}
+		}
+		for id in p.arr("itemsDel").iter().filter_map(Value::as_str) {
+			ps.items.remove(id);
+		}
+		regrow = true;
+	}
+	// Columns or values changed: `text` columns measure again.
+	if regrow {
+		measure_columns(&mut ps.columns, &ps.items);
+		ps.fact_w.clear();
+		let items = &ps.items;
+		ps.lines.retain(|id, _| items.contains_key(id));
+	}
+	if changed(&mut ps.drawn, "hits", get("hits")) {
+		ps.hits = p.obj("hits").map_or_default(|h| {
+			h.0.iter()
+				.map(|(k, v)| (k.clone(), ranges(Some(v))))
+				.collect()
+		});
+		regrow = true;
+	}
+	if changed(&mut ps.drawn, "current", get("current")) {
+		ps.current = p
+			.arr("current")
+			.iter()
+			.filter_map(Value::as_str)
+			.map(str::to_owned)
+			.collect();
+		ui.toggle_class(root, "has-cur", !ps.current.is_empty());
+		regrow = true;
+	}
+	let mut arrive = false;
+	if changed(&mut ps.drawn, "order", get("order")) || layout != ps.layout || regrow {
+		let order = p.arr("order");
+		// A phone's roles fold their fallbacks into the role's page.
+		let folded = ps.phone.is_some() && p.str("noun") == Some("roles");
+		let tracked = ps.selection_in_view(ui, ps.kz(cx.st.zoom));
+		let old = std::mem::take(&mut ps.entries);
+		ps.entries = if p.get("order").is_some() {
+			order
+				.iter()
+				.filter_map(|o| match o {
+					Value::String(id) => (ps.items.contains_key(id)
+						&& !(folded && id.starts_with("fallback:")))
+					.then(|| Entry::Item(id.clone())),
+					Value::Object(g) => {
+						let g = Props(g);
+						g.get("group").map(|_| Entry::Group {
+							label: g.text("label"),
+							count: g.count("count").map(|c| c as u64),
+						})
+					},
+					_ => None,
+				})
+				.collect()
+		} else {
+			let mut ids: Vec<(usize, String)> = p
+				.arr("items")
+				.iter()
+				.enumerate()
+				.filter_map(|(i, v)| Some((i, v.get("id")?.as_str()?.to_owned())))
+				.filter(|(_, id)| ps.items.contains_key(id))
+				.collect();
+			ids.sort_by_key(|(i, _)| *i);
+			ids.into_iter().map(|(_, id)| Entry::Item(id)).collect()
+		};
+		arrive = old != ps.entries && !old.is_empty();
+		// Rows coming and going keep a selection the reader was watching in
+		// view; a list scrolled away from it stays put however the live
+		// updates (costs ticking, new activity) reshuffle it.
+		ps.reveal |= old.is_empty() || layout != ps.layout || (tracked && old != ps.entries);
+		ps.layout = layout;
+		ps.sync_entries(ui, ps.kz(cx.st.zoom));
+		ps.generation += 1;
+		// The heads ride on the first group header when the list opens
+		// with one; otherwise they get their own row.
+		let own_row =
+			ps.inline || (ps.heads && !matches!(ps.entries.first(), Some(Entry::Group { .. })));
+		ui.toggle_class(dom.colhead, "sf-hidden", !own_row);
+	}
+	ps.arrive = arrive;
+
+	// Selection.
+	let selected = p.str("selected").map(str::to_owned);
+	if selected != ps.selected {
+		if ps.clicked.as_deref() != selected.as_deref() {
+			ps.clicked = None;
+		}
+		ps.selected = selected;
+		ps.reveal = true;
+	}
+	if let Some(i) = ps.selected_index() {
+		let (y, h) = (ui.item_top(dom.rows, i) / ps.kz(cx.st.zoom), ps.entry_h(i));
+		ui.remove_class(dom.selbar, "sf-hidden");
+		ui.style(dom.selbar)
+			.set(P::Transform, TransformFn::translate_y(y))
+			.set(P::Height, h);
+		set_attr_opt(
+			ui,
+			dom.rows,
+			"aria-activedescendant",
+			ps.selected.as_deref().map(|s| format!("pk-{s}")).as_deref(),
+		);
+	} else {
+		ui.add_class(dom.selbar, "sf-hidden");
+		ui.remove_attr(dom.rows, "aria-activedescendant");
+	}
+
+	// Confirm strip over the selected row.
+	if changed(&mut ps.drawn, "confirm", &json!([get("confirm"), get("selected"), ps.generation])) {
+		let confirm = p.obj("confirm");
+		let at = ps.selected_index();
+		ps.confirm = confirm.is_some() && at.is_some();
+		ui.toggle_class(dom.rows, "confirming", ps.confirm);
+		ui.toggle_class(dom.confirm, "sf-hidden", !ps.confirm);
+		ui.clear_children(dom.confirm);
+		if let (Some(c), Some(i)) = (confirm, at) {
+			let top = ui.item_top(dom.rows, i) / ps.kz(cx.st.zoom);
+			ui.style(dom.confirm)
+				.set(P::Top, top)
+				.set(P::Height, ps.entry_h(i));
+			chips::append_icon(ui, dom.confirm, Icon::Trash);
+			let t = el(ui, dom.confirm, Tag::Span, "pk-ct");
+			text::append(ui, t, &c.text("text"));
+			// Their keys show in their tooltips (the keycaps are hidden, as
+			// on the bar's buttons).
+			let label = c.str("label").unwrap_or("Delete");
+			let yes = el(ui, dom.confirm, Tag::Button, "pk-btn danger");
+			ui.set_attr(yes, "data-pk", "act");
+			ui.set_attr(yes, "data-v", c.str("act").unwrap_or("confirm").to_owned());
+			ui.set_attr(yes, "title", format!("{label}  {}", keys_title(&["enter".to_owned()])));
+			ui.append_text(yes, label);
+			keycaps(ui, yes, &["enter".to_owned()]);
+			let no = el(ui, dom.confirm, Tag::Button, "pk-btn");
+			ui.set_attr(no, "data-pk", "act");
+			ui.set_attr(no, "data-v", "cancel");
+			ui.set_attr(no, "title", format!("Keep  {}", keys_title(&["esc".to_owned()])));
+			ui.append_text(no, "Keep");
+			keycaps(ui, no, &["esc".to_owned()]);
+		}
+	}
+
+	// The search and head actions where `search` puts them.
+	if !ps.homed {
+		ps.homed = true;
+		if ps.inline {
+			let first = ui.children(dom.colhead).first().copied();
+			ui.insert_before(dom.colhead, dom.icon, first);
+			ui.insert_before(dom.colhead, dom.search, first);
+			if let Some(body) = ui.parent(dom.scopes) {
+				ui.insert_before(body, dom.hacts, Some(dom.scopes));
+			}
+		} else if let Some(head) = ui.parent(dom.esc) {
+			let first = ui.children(head).first().copied();
+			ui.insert_before(head, dom.icon, first);
+			ui.insert_before(head, dom.search, Some(dom.count));
+			ui.insert_before(head, dom.hacts, Some(dom.esc));
+		}
+	}
+
+	// Strip, level.
+	if changed(&mut ps.drawn, "strip", get("strip")) {
+		draw_strip(ui, dom, p.obj("strip"));
+	}
+	if changed(&mut ps.drawn, "level", get("level"))
+		&& let Some(lv) = &mut ps.level
+	{
+		picker_level::draw(ui, lv, p.obj("level"));
+	}
+	if let Some(ph) = &mut ps.phone {
+		picker_phone::render(ui, ph, &ps.drawn, p.get("level").is_some());
+	}
+
+	// Count, states.
+	let shown = ps
+		.entries
+		.iter()
+		.filter(|e| matches!(e, Entry::Item(_)))
+		.count() as u64;
+	let total = p.count("total").map(|t| t as u64);
+	let count = match (state, total) {
+		("loading", _) => "…".to_owned(),
+		(_, Some(t)) if t != shown => format!("{} of {}", thousands(shown), thousands(t)),
+		_ => thousands(shown),
+	};
+	if ui.text_content(dom.count) != count {
+		ui.set_text(dom.count, &count);
+	}
+	if changed(
+		&mut ps.drawn,
+		"state",
+		&json!([
+			state,
+			get("message"),
+			get("empty"),
+			shown == 0,
+			get("query"),
+			get("noun"),
+			get("actions")
+		]),
+	) {
+		draw_state(ui, dom, p, state, shown == 0);
+	}
+	let listing = state != "loading" && state != "error" && shown > 0;
+	ui.toggle_class(dom.list, "sf-hidden", !listing);
+	ui.toggle_class(dom.colhead, "pk-off", !listing && !ps.inline);
+	ps.fill(ui, &mut cx.st.clocks.timers, now);
+	crate::agents::picker(cx, node, root);
+}
+
+/// The action bar (plus the head's esc target). Secondary actions sit on
+/// the left, those flagged `end` on the right, and the primary one last,
+/// in the corner, as in a macOS sheet. The head's esc button shows only
+/// when no bar action is bound to escape, or once a tight bar folds that
+/// action away ([`Fold`]).
+fn draw_actions<A: 'static>(ui: &mut Ui<A>, dom: Dom, actions: &[Value]) {
+	ui.clear_children(dom.bar);
+	ui.clear_children(dom.hacts);
+	let mut close = None;
+	let mut folds = false;
+	let mut spacer = false;
+	let mut in_bar = false;
+	let (primary, rest): (Vec<Props<'_>>, Vec<Props<'_>>) = actions
+		.iter()
+		.filter_map(|a| a.as_object().map(Props))
+		.partition(|a| a.flag("primary"));
+	for a in rest.into_iter().chain(primary) {
+		let Some(id) = a.str("id") else { continue };
+		let label = a.str("label").unwrap_or(id);
+		let keys: Vec<String> = a
+			.arr("keys")
+			.iter()
+			.filter_map(Value::as_str)
+			.map(str::to_owned)
+			.collect();
+		if a.flag("head") {
+			draw_head_action(ui, dom.hacts, a, id, label, &keys);
+			continue;
+		}
+		in_bar = true;
+		let escape = keys.iter().any(|k| matches!(k.as_str(), "escape" | "esc"));
+		let primary = a.flag("primary");
+		if escape {
+			close = Some(id.to_owned());
+			folds = !primary;
+		}
+		if (a.flag("end") || primary) && !spacer {
+			el(ui, dom.bar, Tag::Span, "pk-bar-fill");
+			spacer = true;
+		}
+		let b = el(ui, dom.bar, Tag::Button, "pk-btn");
+		ui.toggle_class(b, "primary", primary);
+		// A tight bar folds this one into the head's esc ([`Fold::Esc`]).
+		ui.toggle_class(b, "esc", escape && !primary);
+		ui.toggle_class(b, "danger", a.flag("danger"));
+		if let Some(on) = a.bool("on") {
+			ui.toggle_class(b, "on", on);
+			ui.set_attr(b, "aria-pressed", if on { "true" } else { "false" });
+		}
+		ui.set_attr(b, "data-pk", "act");
+		ui.set_attr(b, "data-v", id.to_owned());
+		text_el(ui, b, "lbl", label);
+		keycaps(ui, b, &keys);
+		let reason = disabled(a.get("disabled"));
+		let title = match &reason {
+			Some(r) if !r.is_empty() => r.clone(),
+			_ if keys.is_empty() => label.to_owned(),
+			_ => format!("{label}  {}", keys_title(&keys)),
+		};
+		ui.set_attr(b, "title", title);
+		if reason.is_some() {
+			ui.add_class(b, "off");
+			ui.set_attr(b, "aria-disabled", "true");
+		}
+	}
+	ui.toggle_class(dom.bar, "sf-hidden", !in_bar);
+	let no_hacts = ui.children(dom.hacts).is_empty();
+	ui.toggle_class(dom.hacts, "sf-hidden", no_hacts);
+	ui.toggle_class(dom.esc, "dup", close.is_some());
+	ui.toggle_class(dom.esc, "folds", folds);
+	let close = close.unwrap_or_else(|| "close".to_owned());
+	ui.set_attr(dom.esc, "data-v", close.clone());
+	ui.set_attr(dom.esc, "title", "Close  esc");
+	ui.set_attr(dom.dim, "data-v", close);
+}
+
+/// Head action `a` (`head: true`): an icon-only button in the head (its
+/// `icon`, else its label's initial), the label and keys as tooltip, `on`
+/// pressed, `disabled` dimmed and silent.
+fn draw_head_action<A: 'static>(
+	ui: &mut Ui<A>,
+	parent: NodeId,
+	a: Props<'_>,
+	id: &str,
+	label: &str,
+	keys: &[String],
+) {
+	let b = el(ui, parent, Tag::Button, "pk-hact");
+	ui.set_attr(b, "data-pk", "act");
+	ui.set_attr(b, "data-v", id.to_owned());
+	ui.set_attr(b, "aria-label", label.to_owned());
+	if let Some(icon) = a.str("icon").and_then(icons::named) {
+		chips::append_icon(ui, b, icon);
+	} else {
+		text_el(ui, b, "pk-hact-l", &label.chars().take(1).collect::<String>());
+	}
+	if let Some(on) = a.bool("on") {
+		ui.toggle_class(b, "on", on);
+		ui.set_attr(b, "aria-pressed", if on { "true" } else { "false" });
+	}
+	let reason = disabled(a.get("disabled"));
+	let title = match &reason {
+		Some(r) if !r.is_empty() => r.clone(),
+		_ if keys.is_empty() => label.to_owned(),
+		_ => format!("{label}  {}", keys_title(keys)),
+	};
+	ui.set_attr(b, "title", title);
+	if reason.is_some() {
+		ui.add_class(b, "off");
+		ui.set_attr(b, "aria-disabled", "true");
+	}
+}
+
+/// The scope column, or the icon `rail` (group heads become separators,
+/// labels tooltips, and it never folds into the head); returns `(id,
+/// label)` pairs for the narrow menu.
+fn draw_scopes<A: 'static>(
+	ui: &mut Ui<A>,
+	dom: Dom,
+	scopes: &[Value],
+	active: Option<&str>,
+	rail: bool,
+) -> Vec<(String, String)> {
+	ui.clear_children(dom.scopes);
+	let mut out = Vec::new();
+	let mut group: Option<&str> = None;
+	let mut active_label = None;
+	for s in scopes {
+		let Some(s) = s.as_object().map(Props) else {
+			continue;
+		};
+		let Some(id) = s.str("id") else { continue };
+		let g = s.str("group");
+		if g != group {
+			if let Some(g) = g.filter(|_| !rail) {
+				let h = el(ui, dom.scopes, Tag::Div, "pk-sgh");
+				ui.set_attr(h, "role", "presentation");
+				ui.append_text(h, g);
+			} else if !out.is_empty() {
+				el(ui, dom.scopes, Tag::Div, "pk-ssep");
+			}
+			group = g;
+		}
+		let label = s.text("label");
+		let plain = text::plain(&label);
+		let row = el(ui, dom.scopes, Tag::Div, "pk-scope nav-row");
+		let on = Some(id) == active;
+		ui.toggle_class(row, "on", on);
+		ui.set_attr(row, "role", "tab");
+		ui.set_attr(row, "aria-selected", if on { "true" } else { "false" });
+		ui.set_attr(row, "data-pk", "scope");
+		ui.set_attr(row, "data-v", id.to_owned());
+		if let Some(mark) = mark(s.get("mark")) {
+			draw_mark(ui, row, &mark);
+		} else if let Some(icon) = s.str("icon").and_then(icons::named) {
+			chips::append_icon(ui, row, icon);
+		} else {
+			el(ui, row, Tag::Span, "pk-mark none");
+		}
+		let l = el(ui, row, Tag::Span, "lbl");
+		text::append(ui, l, &label);
+		let meta = el(ui, row, Tag::Span, "meta");
+		if let Some(dot) = tone(s.get("dot")) {
+			let d = el(ui, meta, Tag::Span, "pk-dot");
+			ui.set_attr(d, "data-tone", dot);
+		}
+		if let Some(n) = s.count("count") {
+			ui.append_text(meta, &thousands(n as u64));
+		}
+		if let Some(reason) = disabled(s.get("disabled")) {
+			ui.set_attr(row, "aria-disabled", "true");
+			let lock = el(ui, row, Tag::Span, "pk-lock");
+			chips::append_icon(ui, lock, Icon::KeyRound);
+			let reason = if reason.is_empty() {
+				format!("{plain} is unavailable")
+			} else {
+				reason
+			};
+			ui.set_attr(row, "title", format!("{reason}  ⏎"));
+			// Not `.off`: a disabled scope still sends its action, and the
+			// program runs its sign-in path for it.
+			ui.add_class(row, "dis");
+		}
+		if on {
+			active_label = Some(plain.clone());
+		}
+		let count = s
+			.count("count")
+			.map_or_default(|n| format!("  {}", thousands(n as u64)));
+		if rail {
+			ui.set_attr(row, "aria-label", plain.clone());
+			// A disabled scope's reason already titles it.
+			if ui.attr(row, "title").is_none() {
+				ui.set_attr(row, "title", format!("{plain}{count}"));
+			}
+		}
+		out.push((id.to_owned(), format!("{plain}{count}")));
+	}
+	ui.toggle_class(dom.scopes, "sf-hidden", out.is_empty());
+	ui.toggle_class(dom.scopebtn, "has", !out.is_empty() && !rail);
+	ui.clear_children(dom.scopebtn);
+	text_el(ui, dom.scopebtn, "lbl", active_label.as_deref().unwrap_or("Scope"));
+	chips::append_icon(ui, dom.scopebtn, Icon::Chev);
+	ui.set_attr(dom.scopebtn, "title", "Scope");
+	out
+}
+
+/// The tab row: a segmented control for up to four, chips beyond.
+fn draw_tabs<A: 'static>(ui: &mut Ui<A>, dom: Dom, tabs: &[Value], active: Option<&str>) {
+	ui.clear_children(dom.tabs);
+	let seg = tabs.len() <= 4;
+	ui.toggle_class(dom.tabs, "seg", seg);
+	ui.toggle_class(dom.tabs, "chips", !seg);
+	let wrap = el(ui, dom.tabs, Tag::Div, "pk-tabs-in");
+	for t in tabs {
+		let Some(t) = t.as_object().map(Props) else {
+			continue;
+		};
+		let Some(id) = t.str("id") else { continue };
+		let b = el(ui, wrap, Tag::Button, "pk-tab");
+		let on = Some(id) == active;
+		ui.toggle_class(b, "on", on);
+		ui.set_attr(b, "role", "tab");
+		ui.set_attr(b, "aria-selected", if on { "true" } else { "false" });
+		ui.set_attr(b, "data-pk", "tab");
+		ui.set_attr(b, "data-v", id.to_owned());
+		let l = el(ui, b, Tag::Span, "lbl");
+		text::append(ui, l, &t.text("label"));
+		if let Some(n) = t.count("count") {
+			text_el(ui, b, "n", &thousands(n as u64));
+		}
+	}
+	ui.toggle_class(dom.tabs, "sf-hidden", tabs.is_empty());
+}
+
+/// The chip strip docked above the action bar.
+fn draw_strip<A: 'static>(ui: &mut Ui<A>, dom: Dom, strip: Option<Props<'_>>) {
+	ui.clear_children(dom.strip);
+	let Some(s) = strip else {
+		ui.add_class(dom.strip, "sf-hidden");
+		return;
+	};
+	ui.remove_class(dom.strip, "sf-hidden");
+	let label = s.text("label");
+	if !label.is_empty() {
+		let l = el(ui, dom.strip, Tag::Span, "pk-strip-l");
+		text::append(ui, l, &label);
+	}
+	let chips_el = el(ui, dom.strip, Tag::Div, "pk-strip-chips");
+	let selected = s.str("selected");
+	for c in s.arr("items") {
+		let Some(c) = c.as_object().map(Props) else {
+			continue;
+		};
+		let Some(id) = c.str("id") else { continue };
+		let b = el(ui, chips_el, Tag::Button, "pk-schip");
+		let on = c.flag("on");
+		ui.toggle_class(b, "on", on);
+		ui.toggle_class(b, "sel", Some(id) == selected);
+		ui.set_attr(b, "role", "switch");
+		ui.set_attr(b, "aria-checked", if on { "true" } else { "false" });
+		ui.set_attr(b, "data-pk", "strip");
+		ui.set_attr(b, "data-v", id.to_owned());
+		if let Some(dot) = c.str("dot") {
+			let d = el(ui, b, Tag::I, "pk-cdot");
+			ui.style(d).text(
+				P::Background,
+				&crate::tokens::fill_color(dot).unwrap_or_else(|| "var(--t3)".to_owned()),
+			);
+		}
+		let l = el(ui, b, Tag::Span, "lbl");
+		text::append(ui, l, &c.text("label"));
+	}
+}
+
+/// Loading skeleton, error card and empty states in the list area.
+fn draw_state<A: 'static>(ui: &mut Ui<A>, dom: Dom, p: Props<'_>, state: &str, empty: bool) {
+	ui.clear_children(dom.state);
+	for c in ["loading", "error", "empty"] {
+		ui.remove_class(dom.state, c);
+	}
+	let action = |ui: &mut Ui<A>, parent: NodeId, id: &str, label: &str, keys: &[String]| {
+		let b = el(ui, parent, Tag::Button, "pk-btn");
+		ui.set_attr(b, "data-pk", "act");
+		ui.set_attr(b, "data-v", id.to_owned());
+		text_el(ui, b, "lbl", label);
+		keycaps(ui, b, keys);
+	};
+	let find_action = |pred: &dyn Fn(Props<'_>) -> bool| {
+		p.arr("actions")
+			.iter()
+			.filter_map(|a| a.as_object().map(Props))
+			.find(|a| pred(*a))
+			.and_then(|a| {
+				let keys = a
+					.arr("keys")
+					.iter()
+					.filter_map(Value::as_str)
+					.map(str::to_owned)
+					.collect::<Vec<_>>();
+				Some((a.str("id")?.to_owned(), a.str("label").unwrap_or("").to_owned(), keys))
+			})
+	};
+	match state {
+		"loading" => {
+			ui.add_class(dom.state, "loading");
+			ui.set_attr(dom.state, "aria-busy", "true");
+			for i in 0..SKELETON_ROWS {
+				let r = el(ui, dom.state, Tag::Div, "pk-sk");
+				el(ui, r, Tag::Span, "b lead");
+				let b = el(ui, r, Tag::Span, "b line");
+				#[expect(clippy::cast_precision_loss, reason = "a small percentage")]
+				let pct = (38 + (i * 17) % 40) as f32;
+				ui.style(b).set(P::Width, Length::Percent(pct));
+				el(ui, r, Tag::Span, "b fact");
+			}
+		},
+		"error" => {
+			ui.add_class(dom.state, "error");
+			ui.remove_attr(dom.state, "aria-busy");
+			let card = el(ui, dom.state, Tag::Div, "pk-err");
+			ui.set_attr(card, "role", "alert");
+			let ic = el(ui, card, Tag::Span, "ic");
+			chips::append_icon(ui, ic, Icon::Warn);
+			let msg = el(ui, card, Tag::Div, "msg");
+			text::append(ui, msg, &p.text("message"));
+			if let Some((id, label, keys)) = find_action(&|a| a.str("id") == Some("retry")) {
+				action(ui, card, &id, if label.is_empty() { "Retry" } else { &label }, &keys);
+			}
+		},
+		_ if empty => {
+			ui.add_class(dom.state, "empty");
+			ui.remove_attr(dom.state, "aria-busy");
+			let q = p.str("query").unwrap_or("").trim();
+			let noun = p.str("noun").unwrap_or("items");
+			let box_ = el(ui, dom.state, Tag::Div, "pk-empty");
+			if q.is_empty() {
+				let t = el(ui, box_, Tag::Div, "t");
+				let empty = p.text("empty");
+				if empty.is_empty() {
+					ui.append_text(t, &format!("No {noun} yet"));
+				} else {
+					text::append(ui, t, &empty);
+				}
+				if let Some((id, label, keys)) =
+					find_action(&|a| a.arr("keys").iter().any(|k| k.as_str() == Some("tab")))
+				{
+					action(ui, box_, &id, &label, &keys);
+				}
+			} else {
+				text_el(ui, box_, "t", &format!("No {noun} match \u{201c}{q}\u{201d}"));
+				action(ui, box_, "clear", "Clear search", &["esc".to_owned()]);
+			}
+		},
+		_ => {
+			ui.remove_attr(dom.state, "aria-busy");
+			ui.add_class(dom.state, "sf-hidden");
+			return;
+		},
+	}
+	ui.remove_class(dom.state, "sf-hidden");
+}

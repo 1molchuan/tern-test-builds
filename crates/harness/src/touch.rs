@@ -187,7 +187,7 @@ pub fn run_file<A: Harness>(
 		let (report, lines) = audit(doc);
 		let png = dir.join(format!("{name}.png"));
 		if let Err(e) = overlay(&png, &dir.join(format!("{name}.touch.png")), width, &lines) {
-			eprintln!("  touch overlay: {e}");
+			stencil_trace::errln!("  touch overlay: {e}");
 		}
 		let shot = Shot {
 			scenario: scenario.clone(),
@@ -199,7 +199,7 @@ pub fn run_file<A: Harness>(
 		};
 		let json = dir.join(format!("{}.touch.json", shot.shot));
 		if let Err(e) = serde_json::to_string_pretty(&shot).map(|s| fs::write(&json, s)) {
-			eprintln!("  touch report: {e}");
+			stencil_trace::errln!("  touch report: {e}");
 		}
 		shots.push(shot);
 	};

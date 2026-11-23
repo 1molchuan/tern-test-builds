@@ -210,7 +210,7 @@ fn main() -> ExitCode {
 	// endpoint, easily taken for the network server; say so to a person
 	// (stderr, and only on a terminal: tools driving it ignore or pipe it).
 	if command.as_deref() == Some("serve") && std::io::IsTerminal::is_terminal(&std::io::stderr()) {
-		eprintln!(
+		stencil_trace::errln!(
 			"tern serve is the headless dev session; to accept remote connections run: tern remote \
 			 serve"
 		);

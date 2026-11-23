@@ -1,0 +1,599 @@
+//! Drawing a frame from the terminal ([`Grid::draw`]): the rows, the cursor and
+//! the back pill; and a frame's writes ([`Grid::tick`]).
+
+use super::{wheel::coast, *};
+
+impl Grid {
+	/// The top of visible row `row` (px below the cells' origin) as last
+	/// drawn into `doc`.
+	pub(super) fn row_top(&self, doc: &Document, row: u16) -> f32 {
+		let cells = doc.painted::<Cells>(self.drawn.rows_el);
+		let frame = cells.as_ref().map(|cells| &cells.frame);
+		let h = frame.and_then(|f| f.metrics).map_or_default(|m| m.h);
+		frame
+			.and_then(|f| f.tops.get(usize::from(row)).copied())
+			.unwrap_or_else(|| f32::from(row) * h)
+	}
+
+	/// Marks the cells and every mirror for repaint.
+	pub(super) fn repaint<A: 'static>(&self, ui: &mut Ui<A>) {
+		ui.mark_paint(self.drawn.rows_el);
+		for &mirror in &self.drawn.mirrors {
+			if ui.contains(mirror) {
+				ui.mark_paint(mirror);
+			}
+		}
+	}
+
+	/// Forgets everything drawn (a restarted program, another terminal).
+	pub fn reset<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		ui.update_painted::<Cells, _>(self.drawn.rows_el, |cells| {
+			cells.frame.rows.clear();
+			cells.frame.tops.clear();
+		});
+		self.repaint(ui);
+		self.cursor.caret = None;
+		self.cursor.seen = None;
+		self.cursor.travel = caret::Motion::default();
+		self.editor.composer_fx = caret::Motion::default();
+		for fx in [self.cursor.fx, self.editor.fx_top] {
+			ui.update_painted::<Effects, _>(fx, |fx| fx.0.clear());
+		}
+		self.mouse.pointer = None;
+		self.mouse.held = None;
+		self.scrolling.wheel = 0.0;
+		self.scrolling.motion.clear();
+		self.scrolling.glide = None;
+		self.view.scrolled = None;
+		self.pill.up = 0;
+		overview::release(ui, self.track.bar);
+		self.view.pos = Pos::default();
+		self.view.spot = None;
+		self.view.clamped = false;
+		self.drawn.bars.hide(ui);
+		if let Some(inline) = &mut self.fingers.inline {
+			inline.hide(ui);
+		}
+		ui.add_class(self.cursor.el, "gone");
+		self.state_class(ui, "scrolled", false);
+		ui.remove_class(self.track.bar, "has");
+	}
+
+	/// Sets state class `class` (`scrolled`, `far`) on the root, where hosts
+	/// and scripts read it, and on the controls whose rules it styles (the
+	/// back pill, the prompt stepper). The rules read it off the control: a
+	/// rule reading it off the root has every element of the view checked
+	/// against it when it flips, 10 to 16 ms of a frame in a long chat on a
+	/// phone, as a flick passes the last screen or reaches the end.
+	fn state_class<A: 'static>(&self, ui: &mut Ui<A>, class: &str, on: bool) {
+		ui.toggle_class(self.root, class, on);
+		ui.toggle_class(self.pill.el, class, on);
+		if let Some(inline) = &self.fingers.inline {
+			ui.toggle_class(inline.step, class, on);
+		}
+	}
+
+	/// Lays the content out (rows and surface blocks), keeps the scroll
+	/// position (tail-locked at the end, else anchored to what the viewport
+	/// shows) and redraws the rows whose runs changed, the blocks, the
+	/// cursor and the back-to-live pill from `term`. It moves `term`'s
+	/// display offset to the rows the viewport needs.
+	pub fn draw<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) {
+		let _span = tracing::trace_span!("grid_update", id = self.id).entered();
+		let Some(m) = self.sizing.metrics else {
+			return;
+		};
+		// The cells under the pointer may hold another link now.
+		self.mouse.tip_at = None;
+		let docked = self.dock.docked;
+		self.lay_out(ui, term, m);
+		self.place_seat(ui);
+		let preedit = ui.node(self.typing.input).input().preedit().cloned();
+		let recomposed = preedit != self.typing.preedit;
+		self.typing.preedit = preedit;
+		let screen = term.screen();
+		self.typing.predict.cull(screen, ui.now);
+		// A held synchronized update draws the frame it began on.
+		let drawn = screen.shown();
+		let offset = i64::try_from(screen.display_offset()).unwrap_or(0);
+		let Some(mut cells) = ui.painted_mut::<Cells>(self.drawn.rows_el) else {
+			return;
+		};
+		let frame = &mut cells.frame;
+		// A fractional first row exposes part of one more row at the bottom.
+		let extra = self.view.pixels
+			&& offset > 0
+			&& self.view.layout.top(i64::from(screen.rows()) - offset)
+				< self.view.scroll + self.view.view_h;
+		let n = usize::from(screen.rows()) + usize::from(extra);
+		let top_abs = drawn.abs_row(0);
+		// Rows read from an unchanged screen at the range rows they show
+		// are kept (moved along as the view scrolls), not read again; echo
+		// guesses drawn over the live screen are no part of its state.
+		let stamped = offset != 0 || !self.typing.predict.pending();
+		let mut changed = frame.rows.len() != n || frame.clip_h != Some(px(self.view.view_h));
+		if stamped {
+			changed |= frame.align(top_abs, |v| drawn.row_stamp(v));
+		}
+		frame.clip_h = Some(px(self.view.view_h));
+		frame.rows.resize_with(n, Row::default);
+		let mut tops = Vec::with_capacity(n);
+		let mut bars = Vec::new();
+		// Styled and shaped bars: (top, runs, a shaped bar's plates).
+		let mut styled = Vec::new();
+		for (i, row) in frame.rows.iter_mut().enumerate() {
+			#[expect(clippy::cast_possible_truncation, reason = "i <= screen.rows(), a u16")]
+			let v = i as u16;
+			let range = i64::from(v) - offset;
+			let top = px(self.view.layout.y(range) - self.view.scroll);
+			tops.push(top);
+			let shown = self.shows(range, top, m.h);
+			let bar = screen.prompt_bar(v);
+			let runs = || {
+				let runs = if offset == 0 {
+					self.typing.predict.overlay(v, drawn.runs(v))
+				} else {
+					drawn.runs(v)
+				};
+				match &bar {
+					Some(bar) => prompt::with_prompt(bar, runs, screen.cols()),
+					None => runs,
+				}
+			};
+			changed |= if !shown {
+				row.clear()
+			} else if stamped {
+				row.set_from(Source { stamp: drawn.row_stamp(v), abs: drawn.abs_row(v) }, runs)
+			} else {
+				row.set(runs())
+			};
+			// A bar takes the gap's last row (a spaced one has a blank row above
+			// it); a collapsed one has no gap and shows only its prefix.
+			let gap = px(self.view.layout.y(range) - f64::from(m.h) - self.view.scroll);
+			if range < self.view.layout.end
+				&& if self.view.pixels {
+					gap + m.h > 0.0 && gap < px(self.view.view_h)
+				} else {
+					gap >= -0.5 && gap + m.h <= px(self.view.view_h) + 0.5
+				}
+				&& let Some(bar) = bar.filter(|bar| bar.state != BarState::Collapsed)
+			{
+				match &bar.bar.look {
+					BarLook::Styled(look) => {
+						styled.push((gap, prompt::styled_runs(look, screen.cols()), None));
+					},
+					BarLook::Shaped(look) => {
+						let past = bar.state == BarState::Past;
+						let (runs, plates) = prompt::shaped_runs(look, screen.cols(), past);
+						styled.push((gap, runs, Some(plates)));
+					},
+					BarLook::Native { .. } => bars.push((gap, bar)),
+				}
+			}
+		}
+		// Styled and shaped bars paint as rows of their own after the grid's.
+		frame.rows.resize_with(n + styled.len(), Row::default);
+		for ((top, runs, plates), row) in styled.into_iter().zip(&mut frame.rows[n..]) {
+			changed |= match plates {
+				Some(plates) => row.set_shaped(runs, plates),
+				None => row.set(runs),
+			};
+			tops.push(top);
+		}
+		// Rows the cursor shows on: whole, in the viewport.
+		let on_view = |tops: &[f32], r: u16| {
+			let top = tops.get(usize::from(r)).copied().unwrap_or(f32::MAX);
+			self.shows(i64::from(r) - offset, top, m.h)
+				&& top >= 0.0
+				&& top + m.h <= px(self.view.view_h) + 0.5
+		};
+		// An IME composition at the terminal cursor paints over its row's
+		// cells as a row of its own, last: (row, end column, caret column).
+		let guessed = self.typing.predict.cursor().filter(|_| offset == 0);
+		let composition = self
+			.typing
+			.preedit
+			.as_ref()
+			.filter(|_| self.editor.caret_at.is_none())
+			.and_then(|p| {
+				let (r, c) = guessed.or_else(|| drawn.cursor_cell())?;
+				Composition::lay_out(p, (r, c), screen.cols())
+			})
+			.filter(|c| on_view(&tops, c.row));
+		let cursor = guessed
+			.or_else(|| drawn.cursor())
+			.filter(|&(r, _)| on_view(&tops, r));
+		frame.composed = None;
+		let composed = composition.map(|c| {
+			frame.composed = Some(frame.rows.len());
+			let mut row = Row::default();
+			row.set(c.runs);
+			frame.rows.push(row);
+			tops.push(tops[usize::from(c.row)]);
+			changed = true;
+			(c.row, c.end, c.caret)
+		});
+		changed |= frame.tops != tops;
+		drop(cells);
+		let cell = term.screen().cell_size();
+		let layers = term.screen_mut().layers();
+		let pictures = self.drawn.uploads.pictures(ui, &layers, cell, m, &tops);
+		let screen = term.screen();
+		let drawn = screen.shown();
+		let Some(mut cells) = ui.painted_mut::<Cells>(self.drawn.rows_el) else {
+			return;
+		};
+		let Cells { frame, text } = &mut *cells;
+		frame.tops = tops;
+		if frame.pictures != pictures {
+			frame.pictures = pictures;
+			changed = true;
+		}
+		text.note(n, cursor, changed);
+		self.drawn.blinking = frame
+			.rows
+			.iter()
+			.filter_map(|row| row.runs.as_deref())
+			.flatten()
+			.any(|run| run.pen.attrs.contains(stencil_term::Attrs::BLINK));
+		self.cursor.blinks = drawn.cursor_blink() && self.options.cursor.blink;
+		// While composing the cursor sits at the IME's caret in the
+		// composition (after it, as typing would leave it).
+		let at = match composed {
+			Some((r, _, caret)) => drawn.cursor().map(|_| (r, caret)),
+			None => cursor,
+		};
+		let (ch, cols) = at
+			.and_then(|(r, c)| {
+				let row = match composed {
+					Some((_, end, _)) if c < end => frame.composed?,
+					_ => usize::from(r),
+				};
+				let runs = frame.rows.get(row)?.runs.as_deref()?;
+				Some(cell_text(runs, c))
+			})
+			.unwrap_or_default();
+		let field = composed
+			.map(|(r, _, caret)| (r, caret))
+			.or_else(|| guessed.or_else(|| drawn.cursor_cell()));
+		let y = at
+			.and_then(|(r, _)| frame.tops.get(usize::from(r)).copied())
+			.unwrap_or(0.0);
+		drop(cells);
+		if changed {
+			self.repaint(ui);
+		}
+		// The touch selection's handles and menu anchor follow the rows.
+		touchsel::place(self, ui, screen);
+		self.drawn.bars.clip(ui, px(self.view.view_h));
+		self
+			.drawn
+			.bars
+			.sync(ui, &bars, f32::from(screen.cols()) * m.w, m.w);
+		// What the program asks for (shells' integration: a bar at every
+		// prompt) against the host's pick.
+		let program = drawn
+			.cursor_shape_set()
+			.then(|| match drawn.cursor_shape() {
+				CursorShape::Block => CaretShape::Block,
+				CursorShape::Beam => CaretShape::Bar,
+				CursorShape::Underline => CaretShape::Underline,
+			});
+		// A lock fills the cursor's cell, whatever its shape.
+		let lock = self.cursor.password;
+		let (shape, cols) = if lock {
+			(CaretShape::Block, 1)
+		} else {
+			(self.options.cursor.shape_for(program, CaretShape::Block), cols.max(1))
+		};
+		let caret = Caret { at, ch, cols, shape, y: y.to_bits(), field, lock };
+		let moved = self.cursor.caret.as_ref() != Some(&caret);
+		if moved {
+			self.cursor.epoch = ui.now;
+			if let Some((_, c)) = caret.at {
+				let cell = gfx::Rect::new(f32::from(c) * m.w, y, f32::from(caret.cols) * m.w, m.h);
+				let to = caret.shape.of(cell, THIN);
+				match &self.cursor.seen {
+					// The same cell (or the character under it changed): the
+					// content scrolled under the cursor, or it showed again where
+					// it was before being scrolled away.
+					Some(seen)
+						if seen.at == caret.at
+							&& seen.shape == caret.shape
+							&& seen.cols == caret.cols =>
+					{
+						self.cursor.travel.shift(y - f32::from_bits(seen.y));
+					},
+					Some(_) => {
+						let now = ui.now;
+						self.cursor.travel.moved(to, now);
+						// The glide and effects step on the frames that follow.
+						ui.wake_at(now);
+					},
+					None => self.cursor.travel.jump(to),
+				}
+				self.cursor.seen = Some(caret.clone());
+				ui.remove_class(self.cursor.el, "gone");
+				ui.toggle_class(self.cursor.el, "thin", !caret.shape.covers());
+				ui.toggle_class(self.cursor.el, "soft", caret.shape == CaretShape::Soft);
+				ui.toggle_class(self.cursor.el, "lock", caret.lock);
+				// A covering cursor shows the character under it in its ink; a
+				// powerline separator or branch drawing glyph as the cells draw
+				// it, not as text. A lock shows neither.
+				let covered = caret
+					.shape
+					.covers()
+					.then_some(caret.ch.as_str())
+					.filter(|_| !caret.lock);
+				let sprite = covered.and_then(paint::Sprite::covered);
+				if std::mem::replace(&mut self.cursor.sprite, sprite) != sprite {
+					ui.update_painted::<paint::CursorSprite, _>(self.cursor.el, |s| s.0 = sprite);
+				}
+				// Its text shrinks into the cell as the cells' glyphs do.
+				let (font, pixel) = (f32::from(m.font), 1.0 / ui.scale);
+				self.cursor.font = covered.filter(|_| sprite.is_none()).and_then(|ch| {
+					let style = text::TextStyle {
+						size: font,
+						..text_style(&ui.node(self.root).style().computed)
+					};
+					let pitch = f32::from(caret.cols) * m.room();
+					paint::cell_fit(&mut ui.fonts, style, ch, pitch, pixel).map(|f| font * f)
+				});
+				self.place_cursor(ui);
+				if caret.lock {
+					self.show_lock(ui, m);
+				} else {
+					// The text replaces the lock icon.
+					self.cursor.lock = None;
+					let ch = covered.filter(|_| sprite.is_none()).unwrap_or("");
+					ui.set_text(self.cursor.el, ch);
+				}
+			} else {
+				self.cursor.travel.hide();
+				ui.add_class(self.cursor.el, "gone");
+			}
+			self.cursor.caret = Some(caret);
+		}
+		if moved || recomposed {
+			self.place_input(ui);
+		}
+		let up = if self.view.layout.segmented() {
+			let back = self.tail() - self.view.scroll;
+			if self.view.pos.follow || back < 0.5 {
+				0
+			} else {
+				whole_rows(back / f64::from(m.h))
+			}
+		} else {
+			screen.display_offset()
+		};
+		if up != self.pill.up {
+			self.state_class(ui, "scrolled", up > 0);
+			if up > 0 {
+				let lines = if up == 1 { "line" } else { "lines" };
+				ui.set_text(self.pill.back, &format!("{up} {lines} below"));
+			}
+			self.pill.up = up;
+		}
+		let far = up > 0
+			&& if self.view.layout.segmented() {
+				self.tail() - self.view.scroll >= self.view.view_h
+			} else {
+				up >= usize::from(screen.rows())
+			};
+		if far != self.pill.far {
+			self.state_class(ui, "far", far);
+			self.pill.far = far;
+		}
+		self.sync_turn(ui);
+		self.sync_edge(ui);
+		self.sync_bar(ui, term.screen(), docked);
+		let rows = i64::from(term.screen().rows());
+		let shown = self.drawn.hit.and_then(|(r, c, n)| {
+			let row = r.checked_add(offset)?;
+			(0..rows)
+				.contains(&row)
+				.then(|| u16::try_from(row).ok())
+				.flatten()
+				.map(|row| (row, c, n))
+		});
+		let rehit = ui
+			.painted_mut::<Cells>(self.drawn.rows_el)
+			.is_some_and(|mut cells| std::mem::replace(&mut cells.frame.hit, shown) != shown);
+		if rehit {
+			self.repaint(ui);
+		}
+		if self.fingers.inline.is_some() {
+			inline::sync(self, ui, term.screen(), m);
+		}
+	}
+
+	/// Whether range row `range`, drawn `top` px down, shows as cells:
+	/// inside the viewport and not replaced by a surface block.
+	pub(super) fn shows(&self, range: i64, top: f32, row_h: f32) -> bool {
+		self.view.layout.block(range).is_none()
+			&& range < self.view.layout.end
+			&& if self.view.pixels {
+				top < px(self.view.view_h)
+			} else {
+				top + row_h <= px(self.view.view_h) + 0.5
+			}
+			&& top + row_h > 0.0
+	}
+
+	/// Whether the program works on its last mark's turn (omp mid-turn):
+	/// on a phone the back pill names that turn ("● turn 11", counted from
+	/// the marks, [`Grid::set_marks`]).
+	pub fn set_live<A: 'static>(&mut self, ui: &mut Ui<A>, live: bool) {
+		if live != self.pill.live {
+			self.pill.live = live;
+			self.sync_turn(ui);
+		}
+	}
+
+	/// Shows the live turn in the back pill: the count of marks while the
+	/// program works, nothing otherwise (`.tv.live`).
+	fn sync_turn<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		let turns = if self.pill.live {
+			self.surfaces.blocks.iter().map(|b| b.marks.len()).sum()
+		} else {
+			0
+		};
+		if turns != self.pill.turns {
+			ui.toggle_class(self.root, "live", turns > 0);
+			if turns > 0 {
+				ui.set_text(self.pill.turn, &format!("turn {turns}"));
+			}
+			self.pill.turns = turns;
+		}
+	}
+
+	/// Emphasizes the search hit at (range row, column, columns) — the
+	/// find's current match, in [`stencil_term::Screen::marker_hits`]'s
+	/// terms — or none; it follows the view as it scrolls.
+	pub fn set_hit<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		term: &mut Terminal,
+		hit: Option<(i64, u16, u16)>,
+	) {
+		self.drawn.hit = hit;
+		self.draw(ui, term);
+	}
+
+	/// The viewport rectangle of the emphasized search hit while it is on
+	/// screen.
+	pub fn hit_rect<A: 'static>(&self, ui: &mut Ui<A>) -> Option<gfx::Rect> {
+		let (row, col, cols) = ui.painted::<Cells>(self.drawn.rows_el)?.frame.hit?;
+		self.cell_rect(ui, row, col, cols)
+	}
+
+	/// The viewport rectangle of `cols` cells from visible (`row`, `col`),
+	/// once the cell is measured (hosts place overlays on cells with it).
+	pub fn cell_rect<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		row: u16,
+		col: u16,
+		cols: u16,
+	) -> Option<gfx::Rect> {
+		let m = self.sizing.metrics?;
+		let origin = ui.rect(self.drawn.rows_el);
+		Some(gfx::Rect::new(
+			origin.x + f32::from(col) * m.w,
+			origin.y + self.row_top(ui, row),
+			f32::from(cols) * m.w,
+			m.h,
+		))
+	}
+
+	/// Whether visible row `row` showed as cells in the last draw, the
+	/// terminal scrolled `offset` rows back: in the viewport above the dock,
+	/// not replaced by a surface block, inside the content (a live inline
+	/// surface owning the pane shows no row around its anchor) and not under
+	/// a screen surface's cover. [`Grid::cell_rect`] places hidden rows too;
+	/// hosts marking text check this first.
+	pub fn row_shows<A: 'static>(&self, ui: &Ui<A>, row: u16, offset: usize) -> bool {
+		let Some(m) = self.sizing.metrics else {
+			return false;
+		};
+		let range = i64::from(row) - i64::try_from(offset).unwrap_or(i64::MAX);
+		!ui.has_class(self.root, "covered") && self.shows(range, self.row_top(ui, row), m.h)
+	}
+
+	/// A frame's writes: moves a glide on, shows IME composition (inline in
+	/// the cells at the terminal cursor, in the IME field at a surface
+	/// caret), reports focus changes to the program and blinks the cursor;
+	/// following element resizes is [`Grid::fit`]'s, once the frame is laid
+	/// out. `window`: the window has key focus.
+	/// Returns whether frames are needed (a glide, a flick's coast, the
+	/// scroll edge easing, or an echo prediction awaiting judging); the
+	/// cursor's next blink and the bar's and the chip's timeouts are
+	/// wake-ups instead ([`stencil_ui::Document::wake_at`]).
+	pub fn tick<A: TermHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		term: Option<&mut Terminal>,
+		window: bool,
+	) -> bool {
+		let _span = tracing::trace_span!("grid_tick", id = self.id).entered();
+		self.cursor.window = window;
+		let recomposed = ui.node(self.typing.input).input().preedit() != self.typing.preedit.as_ref();
+		if let Some(term) = term {
+			// An overdue echo is judged on a frame, output or not.
+			let judged =
+				self.typing.predict.pending() && self.typing.predict.cull(term.screen(), ui.now);
+			if judged || recomposed || std::mem::take(&mut self.cursor.restyled) {
+				self.draw(ui, term);
+			}
+			self.animate(ui, term);
+			self.step_glide(ui, term);
+			self.step_wheel(ui, term);
+			coast(ui, self, term);
+			if !self.typing.keyless {
+				let _ = term.focus(window && self.focused(ui));
+			}
+		} else {
+			self.scrolling.motion.clear();
+			self.fingers.coast = None;
+			if recomposed {
+				self.typing.preedit = ui.node(self.typing.input).input().preedit().cloned();
+				self.place_input(ui);
+			}
+		}
+		let now = ui.now;
+		if self.track.bar_until > 0.0
+			&& now >= self.track.bar_until
+			&& !overview::held(ui, self.track.bar)
+		{
+			self.track.bar_until = 0.0;
+			ui.remove_class(self.track.bar, "on");
+		}
+		if self.flash.copied > 0.0 && now >= self.flash.copied {
+			self.flash.copied = 0.0;
+			ui.remove_class(self.flash.chip, "on");
+			ui.remove_class(self.flash.flashes, "on");
+			ui.clear_children(self.flash.flashes);
+		}
+		// Past its time the bar waits for the grab's release (an event).
+		for due in [self.track.bar_until, self.flash.copied] {
+			if due > now {
+				ui.wake_at(due);
+			}
+		}
+		// Focus coming back (the window's or the input's) restarts the blink.
+		let live = window && self.focused(ui);
+		if live && !self.cursor.was_live {
+			self.cursor.epoch = ui.now;
+		}
+		self.cursor.was_live = live;
+		self.blink(ui, true);
+		let cursor = self.step_cursor(ui);
+		let edge = self.step_edge(ui);
+		self.typing.predict.pending()
+			|| self.scrolling.glide.is_some()
+			|| self.scrolling.motion.active()
+			|| self.fingers.coast.is_some()
+			|| cursor
+			|| edge
+	}
+
+	/// Moves the shown kitty graphics animations to the current frame on the
+	/// document clock, redrawing when one changed, and wakes the document
+	/// when the next is due.
+	fn animate<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) {
+		if self.drawn.anim_due > ui.now {
+			ui.wake_at(self.drawn.anim_due);
+			return;
+		}
+		let next = term.screen_mut().graphics_animate(ui.now);
+		let was = self.drawn.anim_due;
+		self.drawn.anim_due = next.map_or_default(|at| at.max(ui.now + 1.0));
+		if self.drawn.anim_due > 0.0 {
+			ui.wake_at(self.drawn.anim_due);
+		}
+		if was > 0.0 || next.is_some() {
+			self.draw(ui, term);
+		}
+	}
+}

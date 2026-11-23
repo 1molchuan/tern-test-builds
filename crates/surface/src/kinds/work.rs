@@ -725,7 +725,7 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 	if prop != s.prop {
 		s.prop = prop;
 		if !first {
-			cx.st.collapsed.remove(&s.key);
+			cx.st.local.collapsed.remove(&s.key);
 		}
 	}
 	let (Some(row), Some(line2)) = (s.row, s.now) else {
@@ -880,20 +880,20 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 	} else {
 		None
 	};
-	cx.st.timers.remove(&id);
+	cx.st.clocks.timers.remove(&id);
 	if let Some(t) = timer {
 		let time = el(cx.ui, stats_el, Tag::Span, "time");
 		cx.ui.set_text(time, &t.text(now));
 		cx.ui.set_attr(time, "role", "timer");
 		if t.stopped.is_none() {
-			cx.st.timers.insert(id.clone(), (time, t));
+			cx.st.clocks.timers.insert(id.clone(), (time, t));
 		}
 	}
 	// Line 2: the tool running now, or the retry countdown.
 	let ui = &mut *cx.ui;
 	ui.clear_children(line2);
 	let sub = sub_timer(&id);
-	cx.st.timers.remove(&sub);
+	cx.st.clocks.timers.remove(&sub);
 	let retry = p.obj("retry");
 	let tool = p.obj("tool");
 	let mut sub_t = None;
@@ -934,7 +934,7 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 	let shown = !ui.children(line2).is_empty();
 	ui.toggle_class(line2, "sf-hidden", !shown);
 	if let Some((el_t, t)) = sub_t {
-		cx.st.timers.insert(sub, (el_t, t));
+		cx.st.clocks.timers.insert(sub, (el_t, t));
 	}
 	let ui = &mut *cx.ui;
 	// Accessibility.

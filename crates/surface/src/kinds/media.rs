@@ -552,7 +552,7 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		if s.raster
 			&& let Some(old) = &s.shown
 		{
-			cx.st.images.release(ui, &old.blob, node.id());
+			cx.st.resources.images.release(ui, &old.blob, node.id());
 		}
 		s.frames = None;
 		s.raster = false;
@@ -581,7 +581,12 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			(None, None) => Some(Missing::Absent),
 			(None, Some(blob)) => {
 				s.raster = true;
-				match cx.st.images.acquire(&shown.blob, node.id(), blob.shared()) {
+				match cx
+					.st
+					.resources
+					.images
+					.acquire(&shown.blob, node.id(), blob.shared())
+				{
 					Acquired::Ready(upload) => {
 						s.frames = Some(upload.frames);
 						s.pixels = upload.pixels;
@@ -702,8 +707,8 @@ fn poll_image<A: HasUi>(ui: &mut Ui<A>, rc: Weak<RefCell<State>>, id: String, ep
 		let ui = app.ui();
 		let again = match strong.try_borrow_mut() {
 			Err(_) => true,
-			Ok(mut st) => match st.images.complete(ui, &id, epoch) {
-				None => st.images.pending(&id, epoch),
+			Ok(mut st) => match st.resources.images.complete(ui, &id, epoch) {
+				None => st.resources.images.pending(&id, epoch),
 				Some((result, nodes)) => {
 					land_images(ui, &mut st, &id, epoch, result, nodes);
 					false
@@ -732,7 +737,7 @@ fn land_images<A: 'static>(
 			continue;
 		}
 		let Some(m) = st.nodes.get_mut(&node) else {
-			st.images.release(ui, id, &node);
+			st.resources.images.release(ui, id, &node);
 			continue;
 		};
 		let el = m.el;
@@ -741,11 +746,11 @@ fn land_images<A: 'static>(
 			.as_mut()
 			.and_then(|state| state.downcast_mut::<ImageState>())
 		else {
-			st.images.release(ui, id, &node);
+			st.resources.images.release(ui, id, &node);
 			continue;
 		};
 		if s.loading != Some(epoch) || s.shown.as_ref().is_none_or(|shown| shown.blob != id) {
-			st.images.release(ui, id, &node);
+			st.resources.images.release(ui, id, &node);
 			continue;
 		}
 		s.loading = None;
@@ -759,7 +764,7 @@ fn land_images<A: 'static>(
 			&Err(why) => {
 				if why == Missing::Absent {
 					s.raster = false;
-					st.images.release(ui, id, &node);
+					st.resources.images.release(ui, id, &node);
 				}
 				let alt = &s.shown.as_ref().expect("a pending image is shown").alt;
 				placeholder(ui, el, s.over, alt, why);
@@ -1151,7 +1156,7 @@ pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, m: &Mounted) {
 			.and_then(|v| v.text())
 			.map(|id| id.into_owned());
 		if let Some(id) = id {
-			st.images.release(ui, &shown.blob, &id);
+			st.resources.images.release(ui, &shown.blob, &id);
 		}
 	}
 }

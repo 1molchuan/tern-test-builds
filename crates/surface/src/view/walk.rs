@@ -1,0 +1,409 @@
+//! The document walk: drawing a node, reconciling its children into its
+//! slot, and dropping what left.
+
+use super::*;
+
+/// Puts `els` under `slot` in order, moving only what is out of place;
+/// anything else in `slot` is detached, except generated pseudo-elements,
+/// text nodes (an `el`'s text, before its children), the view's own
+/// `.sf-deco` elements (the work fold's heads, placed after) and
+/// [`Ghost`]s, which stay where they are until their exit is over.
+/// Elements move as by [`stencil_ui::Document::lift`]: one placed again by
+/// the next update, here or under another slot, keeps its motion.
+pub fn place<A: 'static>(ui: &mut Ui<A>, slot: NodeId, els: &[NodeId]) {
+	let kids = ui.children(slot);
+	if kids == els {
+		return;
+	}
+	let items = kids.iter().copied().filter(|&c| {
+		let node = ui.node(c);
+		node.pseudo.is_none()
+			&& !matches!(node.kind, NodeKind::Text(_))
+			&& !ui.has_class(c, "sf-deco")
+			&& !ui.has_class(c, "sf-ghost")
+	});
+	if items.clone().eq(els.iter().copied()) {
+		return;
+	}
+	let mut cur: Vec<NodeId> = items.collect();
+	for stale in cur.iter().copied().filter(|c| !els.contains(c)) {
+		ui.lift(stale);
+	}
+	cur.retain(|c| els.contains(c));
+	for (i, &el) in els.iter().enumerate() {
+		if cur.get(i) == Some(&el) {
+			continue;
+		}
+		ui.lift(el);
+		ui.insert_before(slot, el, cur.get(i).copied());
+		if let Some(at) = cur.iter().position(|&c| c == el) {
+			cur.remove(at);
+		}
+		cur.insert(i, el);
+	}
+}
+
+/// Reconciles `node`'s children into `slot`.
+pub(super) fn reconcile<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, slot: NodeId) {
+	let ids = node.children();
+	if m.kids.len() == ids.len() && m.kids.iter().zip(ids).all(|(a, b)| **a == **b) {
+		// Descendant props changed, not membership: reuse the tracked ids.
+		// A changed child can still replace its element, so place its result.
+		let mut els = Vec::with_capacity(ids.len());
+		m.kids.retain(|id| {
+			let Some(el) = sync_node(cx, id) else {
+				return false;
+			};
+			els.push(el);
+			true
+		});
+		place(cx.ui, slot, &els);
+		return;
+	}
+	for old in std::mem::take(&mut m.kids) {
+		if !ids.iter().any(|id| **id == *old) {
+			release(cx.ui, cx.st, cx.surface.doc(), &old, node.id());
+		}
+	}
+	m.kids = cx.place_children(slot, ids);
+}
+
+impl Mounted {
+	/// A fresh record for `node`'s element `el`.
+	pub(super) fn new(node: &Node, el: NodeId) -> Self {
+		Self {
+			kind: node.kind(),
+			tag: kinds::tag(node),
+			children: kinds::children(node),
+			el,
+			slot: None,
+			version: u64::MAX,
+			subtree: u64::MAX,
+			kids: Vec::new(),
+			fit: None,
+			caret: None,
+			size: [0.0; 2],
+			sight: None,
+			items: None,
+			layout: 0,
+			region_rev: [0; 2],
+			handlers: false,
+			drags: false,
+			drawn: 0,
+			state: None,
+		}
+	}
+}
+
+/// Draws node `id` (see the module docs) and returns its element.
+pub(super) fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId> {
+	let Some(node) = cx.doc().get(id) else {
+		tracing::debug!(id = id, "unknown surface node");
+		drop_node(cx.ui, cx.st, cx.surface.doc(), id);
+		return None;
+	};
+	// Moved here from a parent that let go of it earlier in this sync.
+	if !cx.st.walk.orphans.is_empty()
+		&& let Some(m) = cx.st.walk.orphans.remove(id)
+	{
+		cx.st.nodes.insert(id.to_owned(), m);
+	}
+	let kind = node.kind();
+	let drawn = cx.st.walk.pass;
+	if !cx.st.look.force
+		&& let Some(m) = cx.st.nodes.get_mut(id)
+		&& m.kind == kind
+		&& m.subtree == node.subtree()
+	{
+		m.drawn = drawn;
+		return Some(m.el);
+	}
+	let existing = cx.st.nodes.remove(id);
+	let (tag, children) = (kinds::tag(node), kinds::children(node));
+	let (mut m, first) = match existing {
+		Some(m) if m.kind == kind && m.tag == tag && m.children == children => (m, false),
+		old => {
+			if let Some(old) = old {
+				// The kind or the element (an `el`'s `tag`) changed under the
+				// same id: start over.
+				cx.st.nodes.insert(id.to_owned(), old);
+				drop_node(cx.ui, cx.st, cx.surface.doc(), id);
+			}
+			let el = cx.ui.create(tag);
+			cx.ui.add_class(el, "sf");
+			cx.ui.add_class(el, &format!("sf-{}", kind.as_str()));
+			cx.ui.set_attr(el, "data-id", id.to_owned());
+			// Drawn again while its last element is still leaving: that exit
+			// ends now, the new element in its room. A new dock child is
+			// revealed once laid out, what it pushes up gliding ([`Flip`]);
+			// out of sight it is simply there.
+			let took = revive(cx.ui, cx.st, id);
+			if node.parent() == Some("dock")
+				&& cx.st.sync.drawn.is_some()
+				&& !took
+				&& cx.st.host.visible
+			{
+				cx.st.dock_motion.arrivals.push(el);
+				if cx.st.dock_motion.flip.is_none() {
+					arm_flip(cx.ui, cx.st, None);
+				}
+			}
+			(Mounted::new(node, el), true)
+		},
+	};
+	let props = first || m.version != node.version() || cx.st.look.force;
+	if props {
+		common(cx, node, &mut m);
+	}
+	let pass = Pass { first, props };
+	match children {
+		Children::Slot => {
+			if props {
+				kinds::render(cx, node, &mut m, pass);
+			}
+			let slot = m.slot.unwrap_or(m.el);
+			reconcile(cx, node, &mut m, slot);
+			if matches!(kind, Kind::Col | Kind::Row) {
+				// A stack showing nothing takes no room, gaps of its parent
+				// included; an empty one that grows is a spacer and stays.
+				let spacer =
+					m.kids.is_empty() && Props(node.props()).num("grow").is_some_and(|g| g > 0.0);
+				let void = !spacer
+					&& m.kids.iter().all(|kid| {
+						cx.st.nodes.get(kid).is_none_or(|k| {
+							cx.ui.has_class(k.el, "sf-void") || cx.ui.has_class(k.el, "sf-hidden")
+						})
+					});
+				cx.ui.toggle_class(m.el, "sf-void", void);
+			}
+		},
+		Children::Own => {
+			let old = std::mem::take(&mut m.kids);
+			kinds::render(cx, node, &mut m, pass);
+			for kid in old {
+				if !m.kids.contains(&kid) {
+					release(cx.ui, cx.st, cx.surface.doc(), &kid, id);
+				}
+			}
+		},
+		Children::None => {
+			if props {
+				kinds::render(cx, node, &mut m, pass);
+			}
+		},
+	}
+	crate::drag::kids(cx, node, &m);
+	if props {
+		// After the kind drew: it may keep the card to a part it built.
+		let host = kinds::card_host(&m);
+		cx.st.chrome.hover.host(host, id, node.card().is_some());
+	}
+	if let Some(when) = m.fit {
+		cx.st.fitter(id, when);
+		if props || children != Children::None {
+			cx.st.fit.due.push(id.to_owned());
+		}
+	} else {
+		// The kind no longer fits (a list that stopped virtualizing).
+		cx.st.fit.fitters.remove(id);
+	}
+	m.version = node.version();
+	m.subtree = node.subtree();
+	m.drawn = drawn;
+	let el = m.el;
+	cx.st.nodes.insert(id.to_owned(), m);
+	Some(el)
+}
+
+/// Lets go of drawn node `id`, which its parent `from` no longer draws.
+/// Gone from the document, or still `from`'s child there (a window or a
+/// rebuild leaving it out), it is dropped ([`drop_node`]). Moved to another
+/// parent, it keeps its element, and so its state and motion: untouched
+/// when that parent already drew it in this sync, else lifted out and kept
+/// in [`Walk::orphans`] for that parent ([`sweep_orphans`] drops it if
+/// none draws it).
+pub fn release<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document, id: &str, from: &str) {
+	let moved = doc.get(id).is_some_and(|node| node.parent() != Some(from));
+	if !moved {
+		drop_node(ui, st, doc, id);
+		return;
+	}
+	if st.nodes.get(id).is_none_or(|m| m.drawn == st.walk.pass) {
+		return;
+	}
+	let m = st.nodes.remove(id).expect("looked up");
+	if ui.contains(m.el) {
+		ui.lift(m.el);
+	}
+	st.walk.orphans.insert(id.to_owned(), m);
+}
+
+/// Drops the orphans no parent drew in this sync ([`release`]).
+pub(super) fn sweep_orphans<A: HasUi>(cx: &mut Cx<'_, A>) {
+	// Dropping an orphan can orphan the descendants moved out of it.
+	while !cx.st.walk.orphans.is_empty() {
+		for (id, m) in std::mem::take(&mut cx.st.walk.orphans) {
+			cx.st.nodes.insert(id.clone(), m);
+			drop_node(cx.ui, cx.st, cx.surface.doc(), &id);
+		}
+	}
+}
+
+/// Removes node `id`'s element and every drawn descendant's record; a
+/// descendant moved elsewhere is let go of instead ([`release`]). A dock
+/// element that declares an exit (`--sf-exit`, see [`Ghost`]) stays as a
+/// ghost until it is over, its descendants' elements with it. Descendants'
+/// elements inside a removed element go with its one removal.
+pub(super) fn drop_node<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document, id: &str) {
+	let Some(mut m) = st.nodes.remove(id) else {
+		return;
+	};
+	let outer = st.walk.ghosting;
+	let inside = outer.is_some_and(|g| ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == g));
+	let exit = if outer.is_none() {
+		exit_ms(ui, st, m.el)
+	} else {
+		None
+	};
+	if exit.is_some() {
+		st.walk.ghosting = Some(m.el);
+	}
+	let removing = st.walk.removing;
+	let removed = !inside && exit.is_none() && !st.regions.contains(&m.el) && ui.contains(m.el);
+	let taken = removed && removing.is_some_and(|r| ui.ancestors(m.el).any(|a| a == r));
+	if removed && !taken {
+		st.walk.removing = Some(m.el);
+	}
+	for kid in &m.kids {
+		release(ui, st, doc, kid, id);
+	}
+	st.walk.ghosting = outer;
+	st.walk.removing = removing;
+	kinds::unmount(ui, st, doc.get(id).map(|_| id), &mut m);
+	st.clocks.timers.remove(id);
+	st.clocks.formats.remove(id);
+	if m.kind == Kind::Agent {
+		st.clocks.timers.remove(&kinds::work::sub_timer(id));
+	}
+	st.clocks.rates.remove(id);
+	st.fit.fitters.remove(id);
+	st.pointer.actions.remove(id);
+	st.chrome.hover.forget(kinds::card_host(&m));
+	crate::transition::forget(st, id);
+	if inside || st.regions.contains(&m.el) || !ui.contains(m.el) {
+		return;
+	}
+	// A keyed box of a layout transition: held until the sync tells where
+	// its key went ([`crate::transition`]).
+	if exit.is_none() && crate::transition::leave(ui, st, m.el) {
+		return;
+	}
+	if taken {
+		return;
+	}
+	match exit {
+		Some(ms) => ghost(ui, st, id, m.el, ms),
+		None if m.kids.is_empty() => ui.remove(m.el),
+		// A drawn subtree (a block leaving `main`'s window): gone at once,
+		// its storage freed off the frame that mounts what replaces it.
+		None => ui.discard(m.el),
+	}
+}
+
+/// Sets or removes attribute `name`.
+pub(super) fn set_attr_opt<A: 'static>(
+	ui: &mut Ui<A>,
+	el: NodeId,
+	name: &str,
+	value: Option<&str>,
+) {
+	match value {
+		Some(v) => ui.set_attr(el, name, v.to_owned()),
+		None => ui.remove_attr(el, name),
+	}
+}
+
+/// Applies the common props to `m.el`.
+fn common<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	let p = Props(node.props());
+	let el = m.el;
+	let ui = &mut *cx.ui;
+	set_attr_opt(ui, el, "data-role", p.str("role"));
+	set_attr_opt(ui, el, "data-composer-part", part::composer(node));
+	set_attr_opt(ui, el, "data-chat-part", part::chat(node).map(part::Chat::name));
+	// A thought still streaming: Expand thoughts leaves its head
+	// (omp-transcript.css).
+	set_attr_opt(ui, el, "data-live", (is_thought(node) && part::live(node)).then_some("true"));
+	set_attr_opt(ui, el, "data-tone", p.tone());
+	set_attr_opt(ui, el, "data-mark", p.str("mark"));
+	// Like an `href` span: ⌘-click opens it, and sheets can tell URLs from
+	// paths (`[data-href^="http"]`).
+	set_attr_opt(ui, el, "data-href", p.str("href"));
+	// An open hover card stands in for the tooltip ([`crate::hovercard`]).
+	// A button without a `title` shows its label and keycaps.
+	let own = (node.kind() == Kind::Button)
+		.then(|| kinds::button::node_tooltip(node))
+		.flatten();
+	let title = if cx.st.chrome.hover.silences(el) {
+		Some("")
+	} else {
+		own.as_deref().or_else(|| p.str("title"))
+	};
+	set_attr_opt(ui, el, "title", title);
+	set_attr_opt(ui, el, "aria-label", p.str("aria"));
+	ui.toggle_class(el, "sf-hidden", p.flag("hidden"));
+	let container = crate::transition::note(cx.st, node);
+	ui.toggle_class(el, "sf-transition", container);
+	let mut style = InlineStyle::new();
+	if let Some(g) = p.num("grow") {
+		style = style.with(Property::FlexGrow, g);
+	}
+	if let Some(s) = p.num("shrink") {
+		style = style.with(Property::FlexShrink, s);
+	}
+	match p.get("basis") {
+		Some(Value::Number(n)) => {
+			#[expect(clippy::cast_possible_truncation, reason = "a CSS percentage")]
+			let pct = (n.as_f64().unwrap_or(0.0) * 100.0) as f32;
+			style = style.with(Property::FlexBasis, Length::Percent(pct));
+		},
+		Some(Value::String(s)) if s == "content" => {
+			style = style
+				.with(Property::FlexBasis, Keyword::Auto)
+				.with(Property::FlexShrink, 0.0);
+		},
+		_ => {},
+	}
+	for (prop, props) in [
+		("min", [Property::MinWidth, Property::MinHeight]),
+		("max", [Property::MaxWidth, Property::MaxHeight]),
+	] {
+		let Some(bounds) = p.obj(prop) else { continue };
+		for (axis, property) in ["w", "h"].into_iter().zip(props) {
+			// A status segment's `min.w` is how far its strip's fit lets it
+			// truncate (the last one standing goes below it), not a floor.
+			if node.kind() == Kind::Seg && prop == "min" && axis == "w" {
+				continue;
+			}
+			if let Some(e) = bounds.get(axis).and_then(Extent::parse) {
+				style = style.with_text(property, &e.css());
+			}
+		}
+	}
+	let clips = p
+		.obj("max")
+		.and_then(|max| max.get("h"))
+		.and_then(Extent::parse)
+		.is_some();
+	ui.toggle_class(el, "sf-clip", clips);
+	if clips {
+		cx.st.fit.clips.insert(node.id().to_owned());
+	} else if cx.st.fit.clips.remove(node.id()) {
+		cx.ui.remove_class(el, "sf-clipped");
+	}
+	let style = crate::flow::skippable(cx, node, style);
+	// Inline style is common-prop territory; kinds style children instead.
+	cx.ui.set_style(el, style);
+	common_actions(cx, node, m);
+	crate::drag::props(cx, node, m);
+}

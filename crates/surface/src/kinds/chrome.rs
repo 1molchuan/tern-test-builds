@@ -15,7 +15,7 @@
 //! `error` → error, `info`/`accent` → info, else success) when first drawn
 //! and whenever its props change; `ttl` (ms) takes it down early. What a
 //! toast showed and the notice still up belong to the view
-//! (`State::toasts`), not to the node's element: a window letting go of the
+//! (`Chrome::toasts`), not to the node's element: a window letting go of the
 //! node leaves its notice up, still above the dock, and mounting it again
 //! shows it only when it changed meanwhile. While the surface's dock holds
 //! something (a composer), the notices up rise above it ([`lift`]) instead
@@ -130,8 +130,9 @@ struct Seg {
 /// What a toast showed: text, sub, tone, ttl.
 type Shown = (String, String, String, Option<usize>);
 
-/// A shown toast, kept by node id in [`State::toasts`] whether or not a
-/// window has its node mounted.
+/// A shown toast, kept by node id in
+/// [`Chrome::toasts`](crate::view::Chrome::toasts) whether or not a window has
+/// its node mounted.
 #[derive(Default)]
 pub(crate) struct Toasted {
 	/// What was shown.
@@ -257,11 +258,12 @@ fn seg<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 }
 
 /// A toast: shows kit's toast when its props differ from what the node's
-/// record in [`State::toasts`] showed (none: a new toast).
+/// record in [`Chrome::toasts`](crate::view::Chrome::toasts) showed (none: a
+/// new toast).
 fn toast<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
 	let p = Props(node.props());
 	cx.ui.set_attr(m.el, "aria-hidden", "true");
-	if cx.st.copy {
+	if cx.st.host.copy {
 		return;
 	}
 	let text = p.str("text").unwrap_or_default().to_owned();
@@ -269,7 +271,7 @@ fn toast<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
 	let tone = p.tone().unwrap_or_default().to_owned();
 	let ttl = p.count("ttl");
 	let next = (text, sub, tone, ttl);
-	let t = cx.st.toasts.entry(node.id().to_owned()).or_default();
+	let t = cx.st.chrome.toasts.entry(node.id().to_owned()).or_default();
 	if t.shown.as_ref() == Some(&next) {
 		return;
 	}
@@ -295,7 +297,7 @@ fn toast<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
 					return;
 				};
 				view::queue_act(&mut st, &id, None, &act, Modifiers::default());
-				if st.phone {
+				if st.host.phone {
 					let feel = if act == "undo" {
 						Haptic::Success
 					} else {
@@ -342,7 +344,7 @@ pub fn lift<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let ui = &mut *cx.ui;
 	let st = &mut *cx.st;
 	let mut up = false;
-	for t in st.toasts.values_mut() {
+	for t in st.chrome.toasts.values_mut() {
 		t.el = t
 			.el
 			.filter(|&el| ui.contains(el) && ui.has_class(el, "toast"));
@@ -355,7 +357,7 @@ pub fn lift<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let height = ui.viewport.h;
 	let docked = r.w > 0.0 && r.h > 0.0 && r.y > 0.0 && r.y < height;
 	let mut moved = false;
-	for t in st.toasts.values_mut() {
+	for t in st.chrome.toasts.values_mut() {
 		let Some(el) = t.el else { continue };
 		let bottom = docked.then(|| {
 			// The toast's zoom multiplies the px written into its style.
@@ -378,7 +380,7 @@ pub fn lift<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// toast), taking down a notice still up: an id used again names a new
 /// toast, shown even with the same props.
 pub fn prune<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document) {
-	st.toasts.retain(|id, t| {
+	st.chrome.toasts.retain(|id, t| {
 		let live = doc.get(id).is_some_and(|n| n.kind() == Kind::Toast);
 		if !live
 			&& let Some(el) = t.el

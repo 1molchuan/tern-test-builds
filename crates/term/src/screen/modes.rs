@@ -43,7 +43,7 @@ impl Screen {
 	/// The kitty keyboard protocol flags in force on the active screen.
 	#[must_use]
 	pub fn key_flags(&self) -> u8 {
-		self.key_flags[usize::from(self.alt_screen())].current()
+		self.vt.key_flags[usize::from(self.alt_screen())].current()
 	}
 
 	/// The xterm modifyOtherKeys level (`CSI > 4 ; Pv m`): 0, 1 or 2.
@@ -85,14 +85,14 @@ impl Screen {
 	/// The cursor shape (DECSCUSR).
 	#[must_use]
 	pub const fn cursor_shape(&self) -> CursorShape {
-		self.cursor_shape
+		self.look.cursor_shape
 	}
 
 	/// Whether the program chose [`Self::cursor_shape`] (DECSCUSR 1–6);
 	/// otherwise hosts show their own default, as DECSCUSR 0 and resets ask.
 	#[must_use]
 	pub const fn cursor_shape_set(&self) -> bool {
-		self.cursor_shape_set
+		self.look.cursor_shape_set
 	}
 
 	/// Whether the cursor blinks (DECSCUSR, ?12).
@@ -138,13 +138,13 @@ impl Screen {
 	/// / DSR `? 998 n`). Unknown counts as visible, as in kitty.
 	#[must_use]
 	pub const fn visibility(&self) -> bool {
-		!matches!(self.visibility, super::Visibility::Hidden)
+		!matches!(self.host.visibility, super::Visibility::Hidden)
 	}
 
 	/// Records a visibility change (`Terminal::set_visible`); the report goes
 	/// out only while ?2033 is on (`send_visibility_report`).
 	pub(crate) fn set_visibility(&mut self, visible: bool) {
-		self.visibility = if visible {
+		self.host.visibility = if visible {
 			super::Visibility::Visible
 		} else {
 			super::Visibility::Hidden
@@ -302,9 +302,9 @@ impl Screen {
 		macro_rules! copy {
 			($field:ident) => {
 				if to_modes {
-					self.modes.$field = self.saved_modes.$field;
+					self.modes.$field = self.vt.saved_modes.$field;
 				} else {
-					self.saved_modes.$field = self.modes.$field;
+					self.vt.saved_modes.$field = self.modes.$field;
 				}
 			};
 		}
@@ -327,12 +327,12 @@ impl Screen {
 	}
 
 	pub(super) const fn save_modes(&mut self) {
-		self.saved_modes = self.modes.saved();
+		self.vt.saved_modes = self.modes.saved();
 	}
 
 	/// The no-parameter XTRESTORE (`CSI ? r`): every mode the no-parameter
 	pub(super) const fn restore_modes(&mut self) {
-		let saved = self.saved_modes;
+		let saved = self.vt.saved_modes;
 		self.modes.apply_saved(&saved);
 	}
 }

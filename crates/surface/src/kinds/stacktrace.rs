@@ -655,7 +655,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			return;
 		}
 		let Some(i) = frame else { return };
-		if !st.listens {
+		if !st.host.listens {
 			return;
 		}
 		if s.sel != i {
@@ -684,7 +684,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			.and_then(|m| m.get::<Trace>())
 			.and_then(|s| s.hrefs.get(i).cloned().flatten());
 		ev.stop();
-		if st.listens {
+		if st.host.listens {
 			st.event(json!({ "ev": "activate", "id": id, "item": i }));
 		}
 		if let Some(target) = href {

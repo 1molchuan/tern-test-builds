@@ -154,17 +154,17 @@ fn resolve(name: &str) -> Result<HostSpec, String> {
 /// run there.
 pub(super) fn main(args: &[String]) -> ExitCode {
 	let fail = |message: &str| {
-		eprintln!("tern remote update: {message}");
+		stencil_trace::errln!("tern remote update: {message}");
 		ExitCode::FAILURE
 	};
 	let [host] = args else {
-		eprintln!("usage: tern remote update [HOST]");
+		stencil_trace::errln!("usage: tern remote update [HOST]");
 		return ExitCode::from(2);
 	};
 	let spec = match resolve(host) {
 		Ok(spec) => spec,
 		Err(why) => {
-			eprintln!("tern remote update: {why}");
+			stencil_trace::errln!("tern remote update: {why}");
 			return ExitCode::from(2);
 		},
 	};

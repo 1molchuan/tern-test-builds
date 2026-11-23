@@ -22,7 +22,7 @@
 //! [`Repos::run_here`].
 
 use std::{
-	collections::{BTreeMap, BTreeSet, HashMap},
+	collections::{BTreeMap, HashMap},
 	path::{Path, PathBuf},
 	sync::Arc,
 	time::Duration,
@@ -66,6 +66,49 @@ struct Entry {
 	active:     bool,
 	/// The last requested status/snapshot read.
 	refreshed:  Instant,
+	/// Commit help it asked for and not answered yet, by AI ticket.
+	asks:       HashMap<u64, AiTask>,
+}
+
+/// What is known of the worktree holding one directory ([`Repos::open`],
+/// [`Repos::locate`]).
+enum Dir {
+	/// Being found off the UI thread.
+	Finding {
+		/// An [`Repos::open`] asked: the worktree opens once found.
+		open: bool,
+	},
+	/// What finding it gave; failures are forgotten when the settings
+	/// change.
+	Found(Found),
+}
+
+/// What [`Repos::poll`] takes from its queue: background results and the
+/// requests of views that only read.
+enum Arrival {
+	/// [`Repos::locate`] asked where a directory's worktree is.
+	Asked {
+		/// The directory.
+		dir:        Place,
+		/// Its host's link generation when asked.
+		generation: u64,
+	},
+	/// Finding a directory's worktree answered.
+	Found {
+		/// The directory.
+		dir:        Place,
+		/// Its host's link generation when the find started.
+		generation: u64,
+		/// The answer.
+		found:      Found,
+	},
+	/// A clone or init finished.
+	Created {
+		/// The host it ran on.
+		host:  u8,
+		/// The new worktree's root there, or why not.
+		found: Found,
+	},
 }
 
 /// This machine's host slot in a [`Place`].
@@ -251,34 +294,21 @@ pub struct Repos {
 	pub creating: Option<String>,
 	/// Bumped on every change the views render.
 	pub version:  u64,
-	/// Open repositories by place.
+	/// Open repositories by worktree root.
 	entries:      BTreeMap<Place, Entry>,
 	/// This machine's in-process engine, once [`Self::run_here`] started it.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	here:         Option<Here>,
-	/// Commit help asked and not answered yet, by ticket: the repository
-	/// and the task.
-	asks:         HashMap<u64, (Place, AiTask)>,
 	/// Hosts' AI gateways by host slot (`Err`: why the host has none).
 	gateways:     BTreeMap<u8, Result<Box<dyn Gateway>, String>>,
 	/// The next AI ticket (commit help and staging judgments alike).
 	next_ticket:  u64,
-	/// Finished clones and inits: the host, and the new root there or why
-	/// not.
-	created:      Arc<Mutex<Vec<(u8, Found)>>>,
-	/// What finding each directory's worktree gave ([`Self::open`],
-	/// [`Self::locate`]); failures are forgotten when the settings change.
-	found:        BTreeMap<Place, Found>,
-	/// Directories whose worktree is being found.
-	finding:      BTreeSet<Place>,
-	/// Directories being found that an [`Self::open`] asked for: their
-	/// worktree opens once found.
-	opening:      BTreeSet<Place>,
-	/// Directories [`Self::locate`] asked about, for [`Self::poll`] to find.
-	asked:        Mutex<BTreeSet<Place>>,
-	/// Finished finds, queued by their threads, with their host's link
-	/// generation.
-	finds:        Arc<Mutex<Vec<(Place, u64, Found)>>>,
+	/// What is known of each directory's worktree, by directory (a root or
+	/// any directory in it, unlike [`Self::entries`]' roots).
+	dirs:         HashMap<Place, Dir>,
+	/// Finished finds, clones and inits, queued by their threads, and
+	/// [`Self::locate`]'s requests, for [`Self::poll`].
+	arrivals:     Arc<Mutex<Vec<Arrival>>>,
 	/// Hosts' links by host slot.
 	links:        BTreeMap<u8, Linked>,
 	/// Wakes the window.
@@ -299,15 +329,10 @@ impl Repos {
 			entries: BTreeMap::new(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			here: None,
-			asks: HashMap::new(),
 			gateways: BTreeMap::new(),
 			next_ticket: 1,
-			created: Arc::new(Mutex::new(Vec::new())),
-			found: BTreeMap::new(),
-			finding: BTreeSet::new(),
-			opening: BTreeSet::new(),
-			asked: Mutex::new(BTreeSet::new()),
-			finds: Arc::new(Mutex::new(Vec::new())),
+			dirs: HashMap::new(),
+			arrivals: Arc::new(Mutex::new(Vec::new())),
 			links: BTreeMap::new(),
 			waker,
 			settings: settings.clone(),
@@ -325,7 +350,9 @@ impl Repos {
 			omp::Local::new(Omp::new(launch), stencil_thread::Wake::Later(self.waker.clone()));
 		self.gateways.insert(LOCAL, Ok(Box::new(local)));
 		self.here = Some(Here { cache, avatars: Mutex::new(None) });
-		self.found.retain(|place, _| place.host != LOCAL);
+		self
+			.dirs
+			.retain(|place, dir| place.host != LOCAL || matches!(dir, Dir::Finding { .. }));
 		self.touch();
 	}
 
@@ -368,7 +395,9 @@ impl Repos {
 			entry.repo.set_whitespace(settings.diff_whitespace);
 		}
 		// A directory git could not read may read with another executable.
-		self.found.retain(|_, found| found.is_ok());
+		self
+			.dirs
+			.retain(|_, dir| !matches!(dir, Dir::Found(Err(_))));
 		self.touch();
 	}
 
@@ -394,11 +423,8 @@ impl Repos {
 			.insert(host, Linked { generation, link, missing });
 		let before = self.entries.len();
 		self.entries.retain(|place, _| place.host != host);
-		self.found.retain(|place, _| place.host != host);
-		self.finding.retain(|place| place.host != host);
-		self.opening.retain(|place| place.host != host);
-		self.asked.lock().retain(|place| place.host != host);
-		self.asks.retain(|_, (place, _)| place.host != host);
+		// Requests and answers through the old link are dropped by generation.
+		self.dirs.retain(|place, _| place.host != host);
 		if self.entries.len() != before {
 			tracing::info!(
 				host,
@@ -462,25 +488,24 @@ impl Repos {
 			self.activate(dir);
 			return Opening::Open(dir.clone());
 		}
-		match self.found.get(dir) {
-			Some(Ok(root)) => {
-				let root = dir.at(root.clone());
-				match self.start(&root) {
-					Ok(()) => Opening::Open(root),
-					Err(error) => Opening::Failed(error),
-				}
+		let root = match self.dirs.get_mut(dir) {
+			Some(Dir::Found(Ok(root))) => dir.at(root.clone()),
+			Some(Dir::Found(Err(error))) => return Opening::Failed(error.clone()),
+			Some(Dir::Finding { open }) => {
+				*open = true;
+				return Opening::Finding;
 			},
-			Some(Err(error)) => Opening::Failed(error.clone()),
 			None => {
-				self.find(dir);
-				// A host without a link fails at once.
-				if let Some(Err(error)) = self.found.get(dir) {
-					Opening::Failed(error.clone())
-				} else {
-					self.opening.insert(dir.clone());
-					Opening::Finding
-				}
+				return match self.find(dir, true) {
+					Ok(()) => Opening::Finding,
+					// A host without a link fails at once.
+					Err(error) => Opening::Failed(error),
+				};
 			},
+		};
+		match self.start(&root) {
+			Ok(()) => Opening::Open(root),
+			Err(error) => Opening::Failed(error),
 		}
 	}
 
@@ -492,14 +517,25 @@ impl Repos {
 		if self.entries.contains_key(dir) {
 			return Located::At(dir.clone());
 		}
-		match self.found.get(dir) {
-			Some(Ok(root)) => Located::At(dir.at(root.clone())),
-			Some(Err(error)) => Located::Outside(error.clone()),
+		match self.dirs.get(dir) {
+			Some(Dir::Found(Ok(root))) => Located::At(dir.at(root.clone())),
+			Some(Dir::Found(Err(error))) => Located::Outside(error.clone()),
+			Some(Dir::Finding { .. }) => Located::Finding,
 			None => {
 				if let Err(error) = self.route(dir.host) {
 					return Located::Outside(error);
 				}
-				if !self.finding.contains(dir) && self.asked.lock().insert(dir.clone()) {
+				let generation = self.generation(dir.host);
+				let mut arrivals = self.arrivals.lock();
+				let asked = arrivals.iter().any(|arrival| match arrival {
+					Arrival::Asked { dir: pending, generation: at } => {
+						pending == dir && *at == generation
+					},
+					Arrival::Found { .. } | Arrival::Created { .. } => false,
+				});
+				if !asked {
+					arrivals.push(Arrival::Asked { dir: dir.clone(), generation });
+					drop(arrivals);
 					stencil_thread::Wake::Later(self.waker.clone()).wake();
 				}
 				Located::Finding
@@ -511,59 +547,69 @@ impl Repos {
 	/// [`Self::open`] or [`Self::locate`] looks again: the user asked again, and
 	/// may have made the checkout or settled what git refused since.
 	pub fn retry(&mut self, dir: &Place) {
-		if matches!(self.found.get(dir), Some(Err(_))) {
+		if matches!(self.dirs.get(dir), Some(Dir::Found(Err(_)))) {
 			tracing::debug!(host = dir.host, dir = %dir.root.display(), "finding the repository again");
-			self.found.remove(dir);
+			self.dirs.remove(dir);
 		}
 	}
 
 	/// The open repository holding `dir`, as [`Self::open`] found it.
 	pub fn holding(&self, dir: &Place) -> Option<&RepoSession> {
-		match self.found.get(dir) {
+		match self.found(dir) {
 			Some(Ok(root)) => self.get(&dir.at(root.clone())),
 			_ => self.get(dir),
 		}
 	}
 
-	/// Finds the worktree holding `dir` (once at a time per directory): on
-	/// a thread of its own here, through its host's link there;
-	/// [`Self::poll`] takes the answer.
-	fn find(&mut self, dir: &Place) {
-		if !self.finding.insert(dir.clone()) {
-			return;
+	/// What finding the worktree holding `dir` gave, once it answered.
+	fn found(&self, dir: &Place) -> Option<&Found> {
+		match self.dirs.get(dir)? {
+			Dir::Found(found) => Some(found),
+			Dir::Finding { .. } => None,
 		}
+	}
+
+	/// Finds the worktree holding `dir`, which nothing is known of yet: on
+	/// a thread of its own here, through its host's link there;
+	/// [`Self::poll`] takes the answer and opens it when `open`. `Err`: the
+	/// host cannot find it (kept as the answer).
+	fn find(&mut self, dir: &Place, open: bool) -> Result<(), String> {
 		tracing::debug!(host = dir.host, dir = %dir.root.display(), "finding the repository");
-		let (finds, wake) =
-			(Arc::clone(&self.finds), stencil_thread::Wake::Later(self.waker.clone()));
+		let (arrivals, wake) =
+			(Arc::clone(&self.arrivals), stencil_thread::Wake::Later(self.waker.clone()));
 		let generation = self.generation(dir.host);
 		let config = self.settings.git_config();
 		let owned = dir.clone();
 		let done = move |found: Found| {
-			finds.lock().push((owned, generation, found));
+			arrivals
+				.lock()
+				.push(Arrival::Found { dir: owned, generation, found });
 			wake.wake();
 		};
-		let failed = match self.route(dir.host) {
+		let started = match self.route(dir.host) {
 			Ok(Route::Link(link)) => {
 				link.find(&dir.root, &config.for_remote(), Box::new(done));
-				None
+				Ok(())
 			},
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Ok(Route::Here) => {
 				let path = dir.root.clone();
 				stencil_thread::Builder::new("git-find", stencil_thread::Qos::User)
 					.spawn(move || done(crate::discover(&path, &config)))
+					.map(drop)
 					.map_err(|error| {
 						tracing::error!(error = %error, "cannot start the repository finder");
 						error.to_string()
 					})
-					.err()
 			},
-			Err(error) => Some(error),
+			Err(error) => Err(error),
 		};
-		if let Some(error) = failed {
-			self.finding.remove(dir);
-			self.found.insert(dir.clone(), Err(error));
-		}
+		let state = match &started {
+			Ok(()) => Dir::Finding { open },
+			Err(error) => Dir::Found(Err(error.clone())),
+		};
+		self.dirs.insert(dir.clone(), state);
+		started
 	}
 
 	/// Opens the repository at worktree root `root` unless it is open: its
@@ -592,6 +638,7 @@ impl Repos {
 			idle_since: None,
 			active: false,
 			refreshed: Instant::now(),
+			asks: HashMap::new(),
 		});
 		tracing::info!(
 			host = root.host,
@@ -705,8 +752,6 @@ impl Repos {
 			tracing::info!(host = root.host, root = %root.root.display(), "repository closed");
 		}
 		if self.entries.len() != before {
-			let entries = &self.entries;
-			self.asks.retain(|_, (root, _)| entries.contains_key(root));
 			self.touch();
 		}
 	}
@@ -732,11 +777,11 @@ impl Repos {
 	/// Creates a repository on host `host`: on a thread of its own here,
 	/// through its host's link there; [`Self::poll`] takes the answer.
 	fn create(&mut self, host: u8, how: Create) {
-		let (created, wake) =
-			(Arc::clone(&self.created), stencil_thread::Wake::Later(self.waker.clone()));
+		let (arrivals, wake) =
+			(Arc::clone(&self.arrivals), stencil_thread::Wake::Later(self.waker.clone()));
 		let config = self.settings.git_config();
 		let done = move |found: Found| {
-			created.lock().push((host, found));
+			arrivals.lock().push(Arrival::Created { host, found });
 			wake.wake();
 		};
 		let failed = match self.route(host) {
@@ -912,63 +957,83 @@ impl Repos {
 		self.evict(Instant::now());
 		let notes_before = self.notes.pending();
 		let mut polled = Polled::default();
-		let asked = std::mem::take(&mut *self.asked.lock());
-		for dir in asked {
-			if !self.found.contains_key(&dir) && !self.entries.contains_key(&dir) {
-				self.find(&dir);
-				polled.changed |= self.found.contains_key(&dir);
-			}
-		}
 		polled.changed |= self.poll_ai(quiet);
-		let finds: Vec<(Place, u64, Found)> = std::mem::take(&mut *self.finds.lock());
-		for (dir, generation, mut found) in finds {
-			// Asked through a link replaced since: the new one is asked again.
-			if generation != self.generation(dir.host) {
-				continue;
+		// A link answering a find at once queues the answer while the request
+		// is applied: taken in the same poll.
+		loop {
+			let arrivals = std::mem::take(&mut *self.arrivals.lock());
+			if arrivals.is_empty() {
+				break;
 			}
-			self.finding.remove(&dir);
-			if self.opening.remove(&dir)
-				&& let Ok(root) = &found
-				&& let Err(error) = self.start(&dir.at(root.clone()))
-			{
-				found = Err(error);
+			for arrival in arrivals {
+				self.arrive(arrival, &mut polled);
 			}
-			if let Err(error) = &found {
-				tracing::debug!(
-					host = dir.host,
-					dir = %dir.root.display(),
-					error = %error,
-					"no repository here"
-				);
-			}
-			self.found.insert(dir, found);
-			polled.changed = true;
-		}
-		let created: Vec<(u8, Found)> = std::mem::take(&mut *self.created.lock());
-		for (host, result) in created {
-			self.creating = None;
-			match result {
-				Ok(root) => {
-					let place = Place::new(host, root);
-					if let Err(error) = self.start(&place) {
-						tracing::warn!(error = %error, "cannot open the created repository");
-					}
-					self.found.insert(place.clone(), Ok(place.root.clone()));
-					polled.created.push(place);
-				},
-				Err(error) => {
-					self
-						.notes
-						.push(Level::Error, "Could not create the repository", error);
-				},
-			}
-			polled.changed = true;
 		}
 		if polled.changed {
 			self.touch();
 		}
 		polled.changed |= self.notes.pending() != notes_before;
 		polled
+	}
+
+	/// Applies one queued request or result: finds what a view asked about,
+	/// keeps what a find gave (opening it when an [`Self::open`] asked), and
+	/// opens what a clone or init created.
+	fn arrive(&mut self, arrival: Arrival, polled: &mut Polled) {
+		match arrival {
+			Arrival::Asked { dir, generation } => {
+				// Asked through a link replaced since, or known or open already.
+				if generation == self.generation(dir.host)
+					&& !self.dirs.contains_key(&dir)
+					&& !self.entries.contains_key(&dir)
+				{
+					polled.changed |= self.find(&dir, false).is_err();
+				}
+			},
+			Arrival::Found { dir, generation, mut found } => {
+				// Asked through a link replaced since: the new one is asked again.
+				if generation != self.generation(dir.host) {
+					return;
+				}
+				if matches!(self.dirs.get(&dir), Some(Dir::Finding { open: true }))
+					&& let Ok(root) = &found
+					&& let Err(error) = self.start(&dir.at(root.clone()))
+				{
+					found = Err(error);
+				}
+				if let Err(error) = &found {
+					tracing::debug!(
+						host = dir.host,
+						dir = %dir.root.display(),
+						error = %error,
+						"no repository here"
+					);
+				}
+				self.dirs.insert(dir, Dir::Found(found));
+				polled.changed = true;
+			},
+			Arrival::Created { host, found } => {
+				self.creating = None;
+				match found {
+					Ok(root) => {
+						let place = Place::new(host, root);
+						if let Err(error) = self.start(&place) {
+							tracing::warn!(error = %error, "cannot open the created repository");
+						}
+						self
+							.dirs
+							.insert(place.clone(), Dir::Found(Ok(place.root.clone())));
+						polled.created.push(place);
+					},
+					Err(error) => {
+						self
+							.notes
+							.push(Level::Error, "Could not create the repository", error);
+					},
+				}
+				polled.changed = true;
+			},
+		}
 	}
 }
 
@@ -992,16 +1057,18 @@ impl Repos {
 		}
 		let mut changed = false;
 		for list in answers.values_mut() {
-			let asked: Vec<_> = list
-				.extract_if(.., |(ticket, _)| self.asks.contains_key(ticket))
-				.collect();
-			for (ticket, answer) in asked {
-				let Some((root, task)) = self.asks.remove(&ticket) else {
+			for entry in self.entries.values_mut() {
+				if entry.asks.is_empty() {
 					continue;
-				};
-				if let Some(entry) = self.entries.get_mut(&root) {
-					entry.repo.ai_result(ai_state(Ai::reply(&task, answer)));
-					changed = true;
+				}
+				let asked: Vec<_> = list
+					.extract_if(.., |(ticket, _)| entry.asks.contains_key(ticket))
+					.collect();
+				for (ticket, answer) in asked {
+					if let Some(task) = entry.asks.remove(&ticket) {
+						entry.repo.ai_result(ai_state(Ai::reply(&task, answer)));
+						changed = true;
+					}
 				}
 			}
 		}
@@ -1023,7 +1090,7 @@ impl Repos {
 						let ticket = self.next_ticket;
 						self.next_ticket += 1;
 						ai.post(gateway, ticket, &ai.request(&task));
-						self.asks.insert(ticket, (root.clone(), task));
+						entry.asks.insert(ticket, task);
 					},
 					Err(why) => repo.ai_result(AiState::Failed(why.to_owned())),
 				}
@@ -1146,7 +1213,9 @@ mod tests {
 		let root = checkouts.add("a");
 		let mut repos = repos();
 		repos.start(&root).unwrap();
-		repos.found.insert(root.clone(), Ok(root.root.clone()));
+		repos
+			.dirs
+			.insert(root.clone(), Dir::Found(Ok(root.root.clone())));
 		repos.get_mut(&root).unwrap().limit = 12345;
 		let now = Instant::now();
 		repos.retain_at(|_| false, now);
@@ -1277,7 +1346,7 @@ mod tests {
 		std::fs::create_dir_all(&dir.root).unwrap();
 		let mut repos = repos();
 		assert_eq!(repos.open(&dir), Opening::Finding);
-		poll_until(&mut repos, |r| r.found.contains_key(&dir));
+		poll_until(&mut repos, |r| r.found(&dir).is_some());
 		let Opening::Failed(why) = repos.open(&dir) else {
 			panic!("not a repository yet");
 		};
@@ -1286,7 +1355,7 @@ mod tests {
 		assert!(matches!(repos.open(&dir), Opening::Failed(_)), "the answer is kept");
 		repos.retry(&dir);
 		assert_eq!(repos.open(&dir), Opening::Finding);
-		poll_until(&mut repos, |r| r.found.get(&dir).is_some_and(Result::is_ok));
+		poll_until(&mut repos, |r| r.found(&dir).is_some_and(Result::is_ok));
 		assert!(matches!(repos.open(&dir), Opening::Open(_)));
 	}
 
@@ -1357,7 +1426,7 @@ mod tests {
 		let dir = here.at(here.root.join("sub"));
 		let mut repos = repos();
 		assert_eq!(repos.locate(&dir), Located::Finding);
-		poll_until(&mut repos, |r| r.found.contains_key(&dir));
+		poll_until(&mut repos, |r| r.found(&dir).is_some());
 		let Located::At(root) = repos.locate(&dir) else {
 			panic!("not located: {:?}", repos.locate(&dir));
 		};
@@ -1373,7 +1442,7 @@ mod tests {
 		let outside = Place::local(checkouts.0.join("plain"));
 		std::fs::create_dir_all(&outside.root).unwrap();
 		assert_eq!(repos.locate(&outside), Located::Finding);
-		poll_until(&mut repos, |r| r.found.contains_key(&outside));
+		poll_until(&mut repos, |r| r.found(&outside).is_some());
 		assert!(matches!(repos.locate(&outside), Located::Outside(_)));
 	}
 }

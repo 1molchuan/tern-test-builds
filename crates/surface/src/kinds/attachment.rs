@@ -189,7 +189,7 @@ fn listen<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, el: NodeId) {
 			None => return,
 		};
 		ev.stop();
-		if !st.listens || ui.has_class(el, "removing") {
+		if !st.host.listens || ui.has_class(el, "removing") {
 			return;
 		}
 		if act == "remove" {

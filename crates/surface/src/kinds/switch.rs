@@ -13,11 +13,11 @@
 //!
 //! Like `el` checkboxes a switch is pointer-only and never takes focus: a
 //! click on it or its label flips it at once (a segment click picks that
-//! side), remembered by sibling-scoped `key` (else id) in [`State::checks`],
-//! and queues `change {value}`. A change of the `on` prop drops the local
-//! state, so a program mirroring `change` into `on` stays the owner.
-//! Disabled switches and surfaces that do not listen take clicks without
-//! flipping.
+//! side), remembered by sibling-scoped `key` (else id) in
+//! [`Local::checks`](crate::view::Local::checks), and queues `change {value}`.
+//! A change of the `on` prop drops the local state, so a program mirroring
+//! `change` into `on` stays the owner. Disabled switches and surfaces that do
+//! not listen take clicks without flipping.
 
 use serde_json::json;
 use stencil_kit::{SwitchLayout, SwitchParts};
@@ -99,7 +99,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let sw = m.state::<Sw>();
 	// The program's change of `on` wins over the user's flips.
 	if sw.prop.is_some_and(|was| was != prop) {
-		cx.st.checks.remove(&key);
+		cx.st.local.checks.remove(&key);
 	}
 	sw.prop = Some(prop);
 	sw.key = Some(key.clone().into_owned());
@@ -108,7 +108,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		build(cx, node.id(), el, &new);
 		sw.look = new;
 	}
-	let on = cx.st.checks.get(&key).copied().unwrap_or(prop);
+	let on = cx.st.local.checks.get(&key).copied().unwrap_or(prop);
 	let ui = &mut *cx.ui;
 	ui.set_attr(el, "data-variant", sw.look.variant);
 	ui.toggle_class(el, "row", !sw.look.label.is_empty());
@@ -172,7 +172,7 @@ fn draw_on<A: 'static>(ui: &mut Ui<A>, el: NodeId, on: bool) {
 /// A click on switch `id`: sets it to `want` (`None` flips) at once when
 /// its surface listens and it is enabled, remembers it and queues `change`.
 fn set<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, want: Option<bool>) {
-	if !st.listens {
+	if !st.host.listens {
 		return;
 	}
 	let Some(m) = st.nodes.get(id) else {
@@ -194,7 +194,7 @@ fn set<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, want: Option<bool>)
 		return;
 	}
 	draw_on(ui, el, value);
-	st.checks.insert(key, value);
+	st.local.checks.insert(key, value);
 	st.event(json!({ "ev": "change", "id": id, "value": value }));
 	st.dirty = true;
 }

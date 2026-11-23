@@ -22,8 +22,8 @@ impl Screen {
 				self.cursor.col = 0;
 				self.cursor.wrap_pending = false;
 			},
-			0x0e => self.shift = 1,
-			0x0f => self.shift = 0,
+			0x0e => self.vt.shift = 1,
+			0x0f => self.vt.shift = 0,
 			_ => {},
 		}
 	}
@@ -360,18 +360,18 @@ impl Screen {
 
 	const fn set_cursor_shape(&mut self, mode: u32) {
 		if mode == 0 {
-			self.cursor_shape_set = false;
+			self.look.cursor_shape_set = false;
 			self.modes.cursor_blink = true;
 			return;
 		}
 		self.modes.cursor_blink = mode % 2 == 1;
-		self.cursor_shape_set = true;
-		self.cursor_shape = match mode {
+		self.look.cursor_shape_set = true;
+		self.look.cursor_shape = match mode {
 			1 | 2 => super::CursorShape::Block,
 			3 | 4 => super::CursorShape::Underline,
 			5 | 6 => super::CursorShape::Beam,
 			_ => {
-				self.cursor_shape_set = false;
+				self.look.cursor_shape_set = false;
 				return;
 			},
 		};
@@ -412,11 +412,11 @@ impl Screen {
 			_ => return,
 		};
 		if how != 1 {
-			self.reached = 0;
+			self.scroll.reached = 0;
 		}
 		if how >= 2 {
-			self.relined += 1;
-			self.extra_cursors.clear();
+			self.scroll.relined += 1;
+			self.look.extra_cursors.clear();
 			self.graphics_clear(how == 3);
 		}
 		if to > from {
@@ -437,14 +437,14 @@ impl Screen {
 			self.clear_history();
 		}
 		if how >= 2 && !self.alt_screen() {
-			self.cleared = true;
+			self.scroll.cleared = true;
 		}
 	}
 
 	/// ED 22: copies the screen into the scrollback first
 	/// it.
 	fn move_into_scrollback(&mut self) {
-		if self.alt_screen() || self.top != 0 || self.bottom + 1 != self.rows {
+		if self.alt_screen() || self.vt.top != 0 || self.vt.bottom + 1 != self.rows {
 			return;
 		}
 		let mut n = self.rows;
@@ -477,13 +477,13 @@ impl Screen {
 	/// the scroll region and returns the carriage.
 	fn insert_lines(&mut self, count: usize) {
 		let row = self.cursor.row;
-		if row < self.top || row > self.bottom {
+		if row < self.vt.top || row > self.vt.bottom {
 			return;
 		}
-		let count = count.max(1).min(self.bottom + 1 - row);
-		self.relined += 1;
-		self.clear_multicells_intersecting(row..self.bottom + 1, 0..self.cols, true);
-		self.grid.make_contiguous()[row..=self.bottom].rotate_right(count);
+		let count = count.max(1).min(self.vt.bottom + 1 - row);
+		self.scroll.relined += 1;
+		self.clear_multicells_intersecting(row..self.vt.bottom + 1, 0..self.cols, true);
+		self.grid.make_contiguous()[row..=self.vt.bottom].rotate_right(count);
 		for r in row..row + count {
 			self.grid[r] = self.default_line();
 		}
@@ -495,14 +495,14 @@ impl Screen {
 	/// the scroll region and returns the carriage.
 	fn delete_lines(&mut self, count: usize) {
 		let row = self.cursor.row;
-		if row < self.top || row > self.bottom {
+		if row < self.vt.top || row > self.vt.bottom {
 			return;
 		}
-		let count = count.max(1).min(self.bottom + 1 - row);
-		self.relined += 1;
-		self.clear_multicells_intersecting(row..self.bottom + 1, 0..self.cols, true);
-		self.grid.make_contiguous()[row..=self.bottom].rotate_left(count);
-		for r in self.bottom + 1 - count..=self.bottom {
+		let count = count.max(1).min(self.vt.bottom + 1 - row);
+		self.scroll.relined += 1;
+		self.clear_multicells_intersecting(row..self.vt.bottom + 1, 0..self.cols, true);
+		self.grid.make_contiguous()[row..=self.vt.bottom].rotate_left(count);
+		for r in self.vt.bottom + 1 - count..=self.vt.bottom {
 			self.grid[r] = self.default_line();
 		}
 		self.clear_selection();
@@ -519,16 +519,16 @@ impl Screen {
 		}
 		.min(self.rows);
 		if bottom > top {
-			self.top = top - 1;
-			self.bottom = bottom - 1;
+			self.vt.top = top - 1;
+			self.vt.bottom = bottom - 1;
 			self.cursor_position(1, 1);
 		}
 	}
 
 	/// and homes the cursor.
 	fn alignment_test(&mut self) {
-		self.top = 0;
-		self.bottom = self.rows - 1;
+		self.vt.top = 0;
+		self.vt.bottom = self.rows - 1;
 		self.cursor_position(1, 1);
 		self.clear_multicells_intersecting(0..self.rows, 0..self.cols, false);
 		for line in &mut self.grid {
@@ -583,7 +583,7 @@ impl Screen {
 	fn region_coordinate(&self, value: u32, limit: usize, vertical: bool) -> usize {
 		let mut value = if value == 0 { limit } else { value as usize };
 		if vertical && self.modes.origin {
-			value += self.top;
+			value += self.vt.top;
 		}
 		value.saturating_sub(1).min(limit - 1)
 	}
@@ -934,7 +934,7 @@ mod tests {
 	#[test]
 	fn margins_and_origin_mode() {
 		let mut s = screen(10, 10, "\x1b[4;6r");
-		assert_eq!((s.top, s.bottom), (3, 5));
+		assert_eq!((s.vt.top, s.vt.bottom), (3, 5));
 		assert_eq!(s.cursor(), Some((0, 0)), "DECSTBM homes the cursor");
 		s.feed(b"\x1b[1;1H\n");
 		assert_eq!(s.cursor(), Some((1, 0)), "outside the margins a LF just moves");
@@ -956,9 +956,9 @@ mod tests {
 		assert_eq!(s.take_replies(), b"\x1b[3;1R", "CPR is relative in origin mode");
 		// Only regions of at least two rows are accepted.
 		let s = screen(10, 10, "\x1b[4;4r");
-		assert_eq!((s.top, s.bottom), (0, 9));
+		assert_eq!((s.vt.top, s.vt.bottom), (0, 9));
 		let s = screen(10, 10, "\x1b[3;2r");
-		assert_eq!((s.top, s.bottom), (0, 9));
+		assert_eq!((s.vt.top, s.vt.bottom), (0, 9));
 		// Scrolling stays inside the region and adds nothing to history.
 		let s = screen(6, 5, "\x1b[2;4r\x1b[4;1H\n");
 		assert_eq!(s.history_len(), 0);
@@ -1044,7 +1044,7 @@ mod tests {
 		assert_eq!(s.cursor.style.pen(), Pen::default());
 		assert!(!s.modes.insert && s.modes.autowrap);
 		assert_eq!(
-			s.tabs,
+			s.vt.tabs,
 			(0..10)
 				.map(|col| col % 8 == 0 && col > 0)
 				.collect::<Vec<_>>()

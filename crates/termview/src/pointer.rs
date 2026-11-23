@@ -1,0 +1,622 @@
+//! Pointer handlers on the cells: presses, moves and releases selecting text,
+//! opening links, clicking markers and reporting the mouse to programs.
+
+use super::{wheel::scroll_by, *};
+
+impl Grid {
+	/// The visible (row, column) under viewport point (`x`, `y`), clamped
+	/// to the grid, and the point's pixel offset from the grid's origin.
+	pub(super) fn cell_at<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		term: &Terminal,
+		x: f32,
+		y: f32,
+	) -> Option<((u16, u16), (u32, u32))> {
+		let m = self.sizing.metrics?;
+		let origin = ui.rect(self.drawn.rows_el);
+		let screen = term.screen();
+		#[expect(
+			clippy::cast_possible_truncation,
+			clippy::cast_sign_loss,
+			reason = "clamped to the grid before the cast"
+		)]
+		let clamp = |v: f32, cell: f32, n: u16| {
+			(v / cell)
+				.floor()
+				.clamp(0.0, f32::from(n.saturating_sub(1))) as u16
+		};
+		let (dx, dy) = (x - origin.x, y - origin.y);
+		// In device pixels, as the cell size programs are told ([`Grid::fit`]).
+		let scale = ui.scale;
+		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped at 0")]
+		let px = ((dx.max(0.0) * scale) as u32, (dy.max(0.0) * scale) as u32);
+		let col = clamp(dx, m.w, screen.cols());
+		if !self.view.layout.segmented() && !self.view.pixels {
+			return Some(((clamp(dy, m.h, screen.rows()), col), px));
+		}
+		// Through the layout: a point on a block selects up to its anchor
+		// row's start or end, one in the gap above a row (a prompt bar) from
+		// the row's start.
+		let y = f64::from(dy).clamp(0.0, (self.view.view_h - 0.001).max(0.0));
+		let (row, into) = self.view.layout.at(y + self.view.scroll);
+		let col = match self.view.layout.block(row) {
+			_ if into < 0.0 => 0,
+			Some(b) if into < b.h * 0.5 => 0,
+			Some(_) => screen.cols().saturating_sub(1),
+			None => col,
+		};
+		let visible = row + i64::try_from(screen.display_offset()).unwrap_or(0);
+		let last = i64::from(screen.rows().saturating_sub(1))
+			+ i64::from(self.view.pixels && screen.display_offset() > 0);
+		let visible = u16::try_from(visible.clamp(0, last)).unwrap_or(0);
+		Some(((visible, col), px))
+	}
+
+	/// Whether `target` is surface content (a block, the dock, an overlay
+	/// or a covering surface) rather than the cells.
+	fn on_surface<A: 'static>(ui: &Ui<A>, target: NodeId) -> bool {
+		ui.closest(target, ".tv-block,.tv-dock,.tv-layer,.tv-cover")
+			.is_some()
+	}
+
+	/// How far viewport y `y` is past the rows' top (`true`) or bottom
+	/// edge, in px; 0 inside.
+	fn beyond<A: 'static>(&self, ui: &mut Ui<A>, y: f32) -> (bool, f32) {
+		if self.sizing.metrics.is_none() {
+			return (false, 0.0);
+		}
+		let top = ui.rect(self.drawn.rows_el).y;
+		let bottom = top + px(self.view.view_h);
+		if y < top {
+			(true, top - y)
+		} else {
+			(false, (y - bottom).max(0.0))
+		}
+	}
+}
+
+/// The terminal button for a pointer button.
+const fn mouse_button(button: PointerButton) -> MouseButton {
+	match button {
+		PointerButton::Primary => MouseButton::Left,
+		PointerButton::Secondary => MouseButton::Right,
+		PointerButton::Auxiliary => MouseButton::Middle,
+		PointerButton::Back => MouseButton::Button8,
+		PointerButton::Forward => MouseButton::Button9,
+	}
+}
+
+/// Press on the grid: focuses it; reports the press to a program tracking
+/// the mouse (unless shift is held), opens a URL on ⌘-click, else the
+/// primary button selects (double-click: word, triple: line, shift:
+/// extend), the secondary opens the context menu, the middle button pastes
+/// the primary selection and the Back side button goes back
+/// ([`TermHost::grid_back`]). On surface content the secondary opens the
+/// context menu, the middle button pastes and Back goes back too (a node
+/// with its own `menu` actions stopped the press before it got here).
+pub fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
+	let plain = app.plain_links();
+	let touch_select = app.touch_select();
+	let (x, y) = (ev.x, ev.y);
+	let pressed = {
+		let Some(GridMut { ui, grid, mut term }) = app.grid(id) else {
+			return;
+		};
+		grid.scrolling.motion.clear();
+		grid.scrolling.glide = None;
+		grid.fingers.coast = None;
+		// The touch selection's handles and the host's menu over them.
+		if let Some(pressed) = touchsel::press(ui, grid, term.as_deref(), ev) {
+			pressed
+		} else
+		// Surface content keeps the press (its actions, text selection);
+		// keys still go to the program, so the press's default action must
+		// not move focus off the grid (it would blur: surface content has
+		// no text field of its own).
+		if Grid::on_surface(ui, ev.target) {
+			grid.focus(ui);
+			ev.keep_focus();
+			// The middle button pastes into the program (a chat's composer),
+			// the selections staying.
+			if ev.button == PointerButton::Auxiliary {
+				ev.prevent();
+				ui.paste_primary();
+				return;
+			}
+			if let Some(term) = term.as_deref_mut() {
+				term.screen_mut().clear_selection();
+				grid.draw(ui, term);
+			}
+			if ev.button == PointerButton::Back {
+				ev.prevent();
+				Pressed::Back
+			} else if !secondary(ev) {
+				grid.mouse.surface_press = ev.button == PointerButton::Primary;
+				// A finger (or a pen that touches as one) on a chat's
+				// transcript pans it like the cells ([`pointermove`]); a tap
+				// still clicks what it landed on.
+				if ui.direct(ev.pointer) && grid.mouse.surface_press {
+					grid.fingers.touch = Some(Touch::new(ev));
+				}
+				return;
+			} else {
+				// Keeps the document selection a ⌃-click would clear.
+				ev.prevent();
+				let text = stencil_ui::input::selection_text(ui);
+				Pressed::Menu {
+					selected:      !text.is_empty(),
+					link:          link_at(ui, ev.target).map(|url| CellUrl { url, hyperlink: false }),
+					selection_url: term.as_deref().and_then(|term| term.screen().url_of(&text)),
+				}
+			}
+		} else if ui.direct(ev.pointer) && ev.button == PointerButton::Primary {
+			// Not prevented: a long press opens the menu, a pan past the
+			// slop comes back as moves that scroll ([`pointermove`]).
+			ui.clear_selection();
+			grid.focus(ui);
+			grid.fingers.touch = Some(Touch::new(ev));
+			// A touch selection stays while the finger pans; its lift
+			// decides ([`touchsel::lift`]).
+			if let Some(term) = term
+				&& !grid.touch_selection()
+			{
+				term.screen_mut().clear_selection();
+				grid.draw(ui, term);
+			}
+			Pressed::Done
+		} else if touch_select && ui.direct(ev.pointer) && secondary(ev) {
+			// A finger's long press: a URL keeps the menu with it, anything
+			// else is the host's or selects (in mouse-tracking programs too).
+			ev.prevent();
+			grid.fingers.touch = None;
+			let url = term.as_deref().and_then(|term| {
+				let (at, _) = grid.cell_at(ui, term, ev.x, ev.y)?;
+				term.screen().url_at(at.0, at.1)
+			});
+			match url {
+				Some(link) => Pressed::Menu {
+					selected:      false,
+					link:          Some(link),
+					selection_url: None,
+				},
+				None => Pressed::Hold,
+			}
+		} else if ev.pointer.activating && ev.button == PointerButton::Primary && !secondary(ev) {
+			// The click that brought the window forward (macOS) only focuses
+			// the grid: the selections stay and the program sees no press.
+			ev.prevent();
+			grid.focus(ui);
+			Pressed::Done
+		} else {
+			ev.prevent();
+			ui.clear_selection();
+			grid.focus(ui);
+			let Some(term) = term else {
+				return;
+			};
+			grid_press(ui, grid, term, ev, plain)
+		}
+	};
+	match pressed {
+		Pressed::Done => {},
+		// The press opened the menu: a document-level "press outside closes
+		// the menu" listener must not see it.
+		Pressed::Menu { selected, link, selection_url } => {
+			ev.stop();
+			let hyperlink = link.as_ref().is_some_and(|l| l.hyperlink);
+			let link = link.map(|l| l.url);
+			app.grid_menu(id, GridMenu { x, y, selected, link, hyperlink, selection_url });
+		},
+		Pressed::Url(link) => open_link(app, id, &link, ev.mods),
+		Pressed::Back => app.grid_back(id),
+		Pressed::Hold => {
+			ev.stop();
+			touchsel::hold(app, id, x, y);
+		},
+		Pressed::Grabbed => app.grid_touch_select(id, TouchSelect::Grabbed),
+	}
+}
+
+/// Opens `link`, pressed in grid `id`: a hyperlink through
+/// [`TermHost::open_hyperlink`], a detected URL through
+/// [`TermHost::open_url`].
+fn open_link<A: TermHost>(app: &mut A, id: u64, link: &CellUrl, mods: Modifiers) {
+	if link.hyperlink {
+		app.open_hyperlink(id, &link.url, mods);
+	} else {
+		app.open_url(id, &link.url, mods);
+	}
+}
+
+/// Whether `ev` asks for the context menu: the secondary button, or ⌃-click
+/// on Apple systems.
+pub fn secondary(ev: &Event) -> bool {
+	ev.button == PointerButton::Secondary
+		|| (Keymap::HOST.ctrl_click_is_secondary()
+			&& ev.button == PointerButton::Primary
+			&& ev.mods.secondary)
+}
+
+/// [`pointerdown`] on a borrowed grid; `plain`: [`TermHost::plain_links`].
+fn grid_press<A: 'static>(
+	ui: &mut Ui<A>,
+	grid: &mut Grid,
+	term: &mut Terminal,
+	ev: &Event,
+	plain: bool,
+) -> Pressed {
+	grid.mouse.link = None;
+	grid.mouse.marker = None;
+	let Some((at, px)) = grid.cell_at(ui, term, ev.x, ev.y) else {
+		return Pressed::Done;
+	};
+	let primary = ev.button == PointerButton::Primary;
+	// The platform's shortcut key: ⌘, or Ctrl on PCs (reported as `meta`).
+	if ev.mods.primary
+		&& primary
+		&& let Some(url) = term.screen().url_at(at.0, at.1)
+	{
+		return Pressed::Url(url);
+	}
+	let reporting = term.screen().mouse_reporting();
+	// A plain click opens on release: a drag from the URL still selects.
+	if plain && primary && !ev.mods.shift && !reporting && ev.clicks == 1 {
+		grid.mouse.link = term.screen().url_at(at.0, at.1);
+	}
+	// A marker of long output clicks on release, without ⌘, the same way.
+	if primary && !ev.mods.shift && !reporting && ev.clicks == 1 && term.screen().marker_at(at.0) {
+		grid.mouse.marker = Some(at.0);
+	}
+	if reporting && !ev.mods.shift {
+		let button = mouse_button(ev.button);
+		let event = MouseEvent {
+			action: MouseAction::Press,
+			button: Some(button),
+			mods:   term_mods(grid.options.keyboard, ev.mods),
+			col:    at.1,
+			row:    at.0,
+			x:      px.0,
+			y:      px.1,
+		};
+		if term.mouse(&event) {
+			grid.mouse.held = Some(button);
+			return Pressed::Done;
+		}
+	}
+	if secondary(ev) {
+		let screen = term.screen();
+		let selected = screen.selection_text().is_some_and(|t| !t.is_empty());
+		return Pressed::Menu {
+			selected,
+			link: screen.url_at(at.0, at.1),
+			selection_url: screen.selection_url(),
+		};
+	}
+	match ev.button {
+		PointerButton::Primary => {},
+		PointerButton::Back => return Pressed::Back,
+		// The middle button: the host pastes the primary selection at the
+		// program's cursor, as Edit › Paste pastes the clipboard.
+		PointerButton::Auxiliary => {
+			ui.paste_primary();
+			return Pressed::Done;
+		},
+		_ => return Pressed::Done,
+	}
+	let screen = term.screen_mut();
+	match ev.clicks {
+		2 => {
+			screen.select_word(at);
+			grid.mouse.mode = SelectionMode::Word;
+		},
+		n if n >= 3 => {
+			screen.select_line(at.0);
+			grid.mouse.mode = SelectionMode::Line;
+		},
+		// Shift extends the selection from its anchor, by what made it.
+		_ if ev.mods.shift && screen.has_selection() => {
+			screen.extend_selection(at, grid.mouse.mode);
+		},
+		_ => {
+			screen.begin_selection(at);
+			grid.mouse.mode = SelectionMode::Char;
+		},
+	}
+	grid.mouse.pointer = Some((ev.x, ev.y));
+	grid.draw(ui, term);
+	Pressed::Done
+}
+
+/// One auto-scroll tick of a selection drag held past an edge: scrolls
+/// toward the pointer (faster the further out it is), extends the selection
+/// to the edge row and schedules the next tick while the drag lasts.
+fn autoscroll<A: TermHost>(app: &mut A, id: u64) {
+	let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
+		return;
+	};
+	grid.mouse.auto = false;
+	let (Some((x, y)), Some(m)) = (grid.mouse.pointer, grid.sizing.metrics) else {
+		return;
+	};
+	let (up, beyond) = grid.beyond(ui, y);
+	let lines = i32::try_from(scrollbar::auto_lines(beyond, m.h)).unwrap_or(0);
+	if lines == 0 {
+		return;
+	}
+	grid.scroll_by(ui, term, if up { lines } else { -lines });
+	if let Some((at, _)) = grid.cell_at(ui, term, x, y) {
+		term.screen_mut().extend_selection(at, grid.mouse.mode);
+	}
+	grid.draw(ui, term);
+	grid.mouse.auto = true;
+	ui.after(AUTO_MS, move |app: &mut A| autoscroll(app, id));
+}
+
+/// Motion: a finger's travel scrolls like the wheel (the content follows
+/// it); reported to a program tracking it; while the primary button is
+/// held for a selection, selects from the press anchor to the cell under the
+/// pointer.
+pub fn pointermove<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
+	if touchsel::moving(app, id, ev) {
+		return;
+	}
+	let plain = app.plain_links();
+	let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
+		return;
+	};
+	if let Some(url) = url_hover(ui, grid, term, ev, plain) {
+		ui.after(LINK_REST_MS, move |app: &mut A| link_rest(app, id, &url));
+	}
+	grab_hover(ui, grid, term, ev);
+	if let Some(touch) = &mut grid.fingers.touch {
+		// A finger that long-pressed surface text extends that selection.
+		if ui.input().selecting_text() {
+			return;
+		}
+		let dy = touch.y - ev.y;
+		touch.y = ev.y;
+		#[expect(clippy::cast_possible_truncation, reason = "a frame's milliseconds")]
+		let dt = (ev.time - touch.last) as f32;
+		if dt > 0.0 {
+			touch.speed = touch.speed.mul_add(0.4, dy / dt * 0.6);
+			touch.last = ev.time;
+		}
+		let (x0, y0) = touch.start;
+		touch.panned |= (ev.x - x0).hypot(ev.y - y0) > ui.host_config().tuning.touch_slop;
+		if touch.panned {
+			scroll_by(ui, grid, term, id, ev, dy, true);
+		}
+		return;
+	}
+	if grid.mouse.pointer.is_none() && !term.screen().mouse_reporting() {
+		return;
+	}
+	let Some((at, px)) = grid.cell_at(ui, term, ev.x, ev.y) else {
+		return;
+	};
+	if grid.mouse.pointer.is_some() {
+		grid.mouse.pointer = Some((ev.x, ev.y));
+		term.screen_mut().extend_selection(at, grid.mouse.mode);
+		grid.draw(ui, term);
+		if !grid.mouse.auto && grid.beyond(ui, ev.y).1 > 0.0 {
+			grid.mouse.auto = true;
+			ui.after(AUTO_MS, move |app: &mut A| autoscroll(app, id));
+		}
+		return;
+	}
+	let _ = term.mouse(&MouseEvent {
+		action: MouseAction::Motion,
+		button: grid.mouse.held,
+		mods:   term_mods(grid.options.keyboard, ev.mods),
+		col:    at.1,
+		row:    at.0,
+		x:      px.0,
+		y:      px.1,
+	});
+}
+
+/// Shows the hand over a URL a click would open (`.tv.url`): any URL under
+/// `plain` unless the program tracks the mouse, else one under ⌘. Not while
+/// a selection drag or a finger is down, nor over surface content.
+///
+/// The URL under the pointer, with or without ⌘, titles the root: resting
+/// on it shows where it leads as a tooltip (an OSC 8 link's text need not
+/// say). The link is read again only when the pointer reaches another cell
+/// or output was drawn since. Returns the URL when the pointer just came
+/// onto it.
+fn url_hover<A: 'static>(
+	ui: &mut Ui<A>,
+	grid: &mut Grid,
+	term: &Terminal,
+	ev: &Event,
+	plain: bool,
+) -> Option<String> {
+	let mut came = None;
+	let screen = term.screen();
+	let opens = ev.mods.primary || (plain && !ev.mods.shift && !screen.mouse_reporting());
+	// A marker of long output clicks without ⌘.
+	let marks = !ev.mods.shift && !screen.mouse_reporting();
+	let at = (grid.mouse.pointer.is_none()
+		&& grid.fingers.touch.is_none()
+		&& !Grid::on_surface(ui, ev.target))
+	.then(|| grid.cell_at(ui, term, ev.x, ev.y).map(|(at, _)| at))
+	.flatten();
+	if at.is_none() || at != grid.mouse.tip_at {
+		grid.mouse.tip_at = at;
+		let url = at
+			.and_then(|at| screen.url_at(at.0, at.1))
+			.map(|link| link.url);
+		if url != grid.mouse.tip {
+			match &url {
+				Some(url) => {
+					ui.set_attr(grid.root, "title", link_title(url, plain && !screen.mouse_reporting()));
+				},
+				None => ui.remove_attr(grid.root, "title"),
+			}
+			came.clone_from(&url);
+			grid.mouse.tip = url;
+		}
+	}
+	let on = (opens || marks)
+		&& at.is_some_and(|at| {
+			(opens && grid.mouse.tip.is_some()) || (marks && screen.marker_at(at.0))
+		});
+	if on != grid.mouse.on_url {
+		grid.mouse.on_url = on;
+		ui.toggle_class(grid.root, "url", on);
+	}
+	came
+}
+
+/// [`LINK_REST_MS`] after the pointer came onto `url` in grid `id`: tells
+/// the host it rests there, unless it moved off since.
+fn link_rest<A: TermHost>(app: &mut A, id: u64, url: &str) {
+	let resting = app
+		.grid(id)
+		.is_some_and(|grid| grid.grid.mouse.tip.as_deref() == Some(url));
+	if resting {
+		app.link_rested(id, url);
+	}
+}
+
+/// A link's tooltip: its target and, unless a plain click opens it
+/// ([`TermHost::plain_links`]), the modifier that does (as chat links say).
+fn link_title(url: &str, plain: bool) -> String {
+	if plain {
+		return url.to_owned();
+	}
+	let key = match Keymap::HOST {
+		Keymap::Apple => "⌘",
+		Keymap::Pc => "Ctrl",
+	};
+	format!("{url}  {key}-click to open")
+}
+
+/// Shows the arrow while the program tracks the mouse (`.tv.grabbed`), as
+/// kitty and iTerm2 do: its clicks go to the program, not to a text
+/// selection. ⇧, which selects text past the program, brings the I-beam back.
+pub fn grab_hover<A: 'static>(ui: &mut Ui<A>, grid: &mut Grid, term: &Terminal, ev: &Event) {
+	let grabbed = term.screen().mouse_reporting() && !ev.mods.shift;
+	if grabbed != grid.mouse.grabbed {
+		grid.mouse.grabbed = grabbed;
+		ui.toggle_class(grid.root, "grabbed", grabbed);
+	}
+}
+
+/// Release: ends a selection drag (telling the host when it selected
+/// text, which becomes the primary selection), opens the URL a plain click
+/// pressed
+/// ([`TermHost::plain_links`]) or clicks the marker it pressed (long
+/// output folds or unfolds, or the host gets the whole output,
+/// [`TermHost::grid_output`]), or reports the release of a button the
+/// program saw pressed.
+pub fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
+	if touchsel::lift(app, id, ev) {
+		return;
+	}
+	let (selected, link, output) = {
+		let Some(GridMut { ui, grid, mut term }) = app.grid(id) else {
+			return;
+		};
+		let link = grid.mouse.link.take();
+		let marker = grid.mouse.marker.take();
+		let dragged = grid.mouse.pointer.take().is_some();
+		if dragged && let Some(term) = term.as_deref_mut() {
+			term.screen_mut().finish_selection();
+		}
+		let surface = std::mem::take(&mut grid.mouse.surface_press);
+		// Surface text the press selected (a drag, or a finger's long press:
+		// no tap).
+		let surface_text = surface
+			.then(|| stencil_ui::input::selection_text(ui))
+			.filter(|t| !t.is_empty());
+		let surface_selected = surface_text.is_some();
+		let touch = grid.fingers.touch.take();
+		let tap = touch.is_some_and(|t| !t.panned) && !surface_selected;
+		// A pan the finger flicked off coasts on.
+		if let Some(t) = touch.filter(|t| t.panned)
+			&& ev.time - t.last <= FLICK_REST_MS
+			&& t.speed.abs() >= ui.host_config().tuning.fling_min
+			&& !ui.reduced_motion
+		{
+			// Its steps are momentum: an end bounces it once.
+			let mut lift = ev.clone();
+			lift.momentum = ScrollPhase::Changed;
+			grid.fingers.coast = Some(Coast { speed: t.speed, last: ui.now, lift });
+		}
+		// A tap clicks where it landed in a program tracking the mouse
+		// (the finger's press went unreported: it might have panned).
+		if tap
+			&& let Some(term) = term.as_deref_mut()
+			&& term.screen().mouse_reporting()
+			&& let Some((at, px)) = grid.cell_at(ui, term, ev.x, ev.y)
+		{
+			for action in [MouseAction::Press, MouseAction::Release] {
+				let _ = term.mouse(&MouseEvent {
+					action,
+					button: Some(MouseButton::Left),
+					mods: term_mods(grid.options.keyboard, ev.mods),
+					col: at.1,
+					row: at.0,
+					x: px.0,
+					y: px.1,
+				});
+			}
+		}
+		let drag_text = term
+			.as_deref()
+			.filter(|_| dragged)
+			.and_then(|t| t.screen().selection_text())
+			.filter(|t| !t.is_empty());
+		let drag_selected = drag_text.is_some();
+		let selected = drag_selected || surface_selected;
+		// What a middle click pastes (Linux; other hosts drop it).
+		if let Some(text) = drag_text.or(surface_text) {
+			ui.set_primary_selection(text);
+		}
+		let link = link.filter(|_| !drag_selected && ev.button == PointerButton::Primary);
+		// Released on the row it pressed, as a click.
+		let marker = marker.filter(|&row| {
+			!drag_selected
+				&& ev.button == PointerButton::Primary
+				&& term
+					.as_deref()
+					.and_then(|t| grid.cell_at(ui, t, ev.x, ev.y))
+					.is_some_and(|(at, _)| at.0 == row)
+		});
+		let mut output = None;
+		if let Some(row) = marker
+			&& let Some(term) = term.as_deref_mut()
+		{
+			match term.screen_mut().click_marker(row) {
+				Some(MarkerClick::Output(text)) => output = Some(text),
+				Some(_) => grid.draw(ui, term),
+				None => {},
+			}
+		}
+		if let (Some(button), Some(term)) = (grid.mouse.held.take(), term)
+			&& let Some((at, px)) = grid.cell_at(ui, term, ev.x, ev.y)
+		{
+			let _ = term.mouse(&MouseEvent {
+				action: MouseAction::Release,
+				button: Some(button),
+				mods:   term_mods(grid.options.keyboard, ev.mods),
+				col:    at.1,
+				row:    at.0,
+				x:      px.0,
+				y:      px.1,
+			});
+		}
+		(selected, link, output)
+	};
+	if selected {
+		app.grid_selected(id);
+	}
+	if let Some(link) = link {
+		open_link(app, id, &link, ev.mods);
+	}
+	if let Some(text) = output {
+		app.grid_output(id, text);
+	}
+}

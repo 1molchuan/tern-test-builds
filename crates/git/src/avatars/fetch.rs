@@ -59,17 +59,25 @@ struct Session {
 	offline_until:  Option<Instant>,
 }
 
+/// What the fetchers wait on: one lock, so a shutdown cannot slip between a
+/// fetcher's check and its wait.
+#[derive(Default)]
+struct Queue {
+	/// Pending requests.
+	items:  VecDeque<Request>,
+	/// Set when [`Avatars`] drops.
+	closed: bool,
+}
+
 /// State shared between [`Avatars`] and its fetchers.
 struct Shared {
-	/// Pending requests.
-	queue:   Mutex<VecDeque<Request>>,
+	/// The fetchers' work and shutdown, guarded together for [`Self::ready`].
+	queue:   Mutex<Queue>,
 	/// Signals new requests or shutdown.
 	ready:   Condvar,
-	/// Set when [`Avatars`] drops.
-	closed:  Mutex<bool>,
-	/// Resolved avatars awaiting [`Avatars::drain`].
+	/// Fetchers hand resolved avatars to [`Avatars::drain`] through it.
 	done:    Mutex<Vec<(String, Avatar)>>,
-	/// Network knowledge.
+	/// Fetchers share what the network said this session through it.
 	session: Mutex<Session>,
 	/// `<cache>/avatars-v1`, when caching.
 	dir:     Option<PathBuf>,
@@ -96,7 +104,6 @@ impl Avatars {
 		let shared = Arc::new(Shared {
 			queue: Mutex::default(),
 			ready: Condvar::new(),
-			closed: Mutex::new(false),
 			done: Mutex::default(),
 			session: Mutex::default(),
 			dir: cache_dir.map(|dir| dir.join(CACHE_SUBDIR)),
@@ -123,6 +130,7 @@ impl Avatars {
 			.shared
 			.queue
 			.lock()
+			.items
 			.push_back(Request { email: email.to_owned(), github });
 		self.shared.ready.notify_one();
 	}
@@ -136,8 +144,11 @@ impl Avatars {
 
 impl Drop for Avatars {
 	fn drop(&mut self) {
-		*self.shared.closed.lock() = true;
-		self.shared.queue.lock().clear();
+		{
+			let mut queue = self.shared.queue.lock();
+			queue.closed = true;
+			queue.items.clear();
+		}
 		self.shared.ready.notify_all();
 	}
 }
@@ -151,11 +162,11 @@ fn fetch_loop(shared: &Shared) {
 		let request = {
 			let mut queue = shared.queue.lock();
 			loop {
-				if *shared.closed.lock() {
+				if queue.closed {
 					tracing::debug!("avatar fetcher stopped");
 					return;
 				}
-				if let Some(request) = queue.pop_front() {
+				if let Some(request) = queue.items.pop_front() {
 					break request;
 				}
 				shared.ready.wait(&mut queue);

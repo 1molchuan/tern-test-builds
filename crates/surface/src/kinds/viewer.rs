@@ -45,7 +45,7 @@ struct MediaState {
 /// Draws a `media` node: tells the host what its slot shows when that
 /// changed (see the module docs).
 pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
-	if !pass.props || cx.st.copy {
+	if !pass.props || cx.st.host.copy {
 		return;
 	}
 	let p = Props(node.props());

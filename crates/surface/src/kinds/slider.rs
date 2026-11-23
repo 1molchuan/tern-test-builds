@@ -117,7 +117,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		let id = node.id().to_owned();
 		let down = id.clone();
 		cx.on(track, EventKind::PointerDown, move |st, ui, ev| {
-			let enabled = st.listens;
+			let enabled = st.host.listens;
 			if let Some(m) = st.nodes.get_mut(&down) {
 				let root = m.el;
 				m.state::<RangeSlider>().press(ui, root, ev, enabled);

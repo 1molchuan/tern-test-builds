@@ -849,7 +849,7 @@ mod tests {
 		}
 		let found = stencil_notebook::python::default_for(&std::env::temp_dir(), None);
 		if found.is_none() {
-			eprintln!("skipped: no Python interpreter (set TERN_TEST_PYTHON)");
+			stencil_trace::errln!("skipped: no Python interpreter (set TERN_TEST_PYTHON)");
 		}
 		found
 	}

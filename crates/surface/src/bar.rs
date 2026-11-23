@@ -105,7 +105,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		.filter(|n| Props(n.props()).bool("responsive").unwrap_or(true))
 		.and_then(|n| Some((n, cx.st.nodes.get(n.id())?.el)));
 	let Some((bar, el)) = bar else {
-		let Some(m) = std::mem::take(&mut cx.st.bar).merged else {
+		let Some(m) = std::mem::take(&mut cx.st.composer.bar).merged else {
 			return false;
 		};
 		if cx.ui.contains(m.el) {
@@ -115,11 +115,11 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	};
 	let width = cx.ui.box_size(el).w;
 	let key = (el, width, bar.subtree());
-	if width <= 0.0 || (!cx.st.bar.due && cx.st.bar.fitted == Some(key)) {
+	if width <= 0.0 || (!cx.st.composer.bar.due && cx.st.composer.bar.fitted == Some(key)) {
 		return false;
 	}
-	cx.st.bar.due = false;
-	cx.st.bar.fitted = Some(key);
+	cx.st.composer.bar.due = false;
+	cx.st.composer.bar.fitted = Some(key);
 	let before = cx.ui.generation();
 	let drawn = |role: &str| {
 		child(doc, bar, role)
@@ -139,7 +139,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	});
 	let [place, ..] = steps;
 	let extras = child(doc, bar, "extras");
-	if cx.st.bar.merged.is_none()
+	if cx.st.composer.bar.merged.is_none()
 		&& extras.is_none_or(|n| n.kind() == Kind::Status)
 		&& steps
 			.iter()
@@ -168,7 +168,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		cx.ui.style(place).clear(Property::MaxWidth);
 		cx.ui.add_class(place, "sf-leaf");
 	}
-	if let Some(m) = &cx.st.bar.merged {
+	if let Some(m) = &cx.st.composer.bar.merged {
 		cx.ui.add_class(m.el, "sf-cut");
 	}
 	if let Some(extras) = extras {
@@ -212,7 +212,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	}
 	cx.ui.remove_class(el, "sf-measure");
 	if !merged
-		&& let Some(m) = cx.st.bar.merged.take()
+		&& let Some(m) = cx.st.composer.bar.merged.take()
 		&& cx.ui.contains(m.el)
 	{
 		cx.ui.remove(m.el);
@@ -343,7 +343,7 @@ fn merge<A: HasUi>(cx: &mut Cx<'_, A>, model: NodeId, effort: &Node) -> bool {
 	else {
 		return false;
 	};
-	let mut m = match cx.st.bar.merged.take() {
+	let mut m = match cx.st.composer.bar.merged.take() {
 		Some(m) if cx.ui.contains(m.el) => m,
 		_ => Merged { el: glyph(cx), effort: String::new(), glyph: effort::Glyph::default() },
 	};
@@ -363,7 +363,7 @@ fn merge<A: HasUi>(cx: &mut Cx<'_, A>, model: NodeId, effort: &Node) -> bool {
 	effort::paint(ui, m.el, &mut m.glyph, level, cx.env.reduce_motion);
 	ui.remove_class(m.el, "sf-cut");
 	effort.id().clone_into(&mut m.effort);
-	cx.st.bar.merged = Some(m);
+	cx.st.composer.bar.merged = Some(m);
 	true
 }
 
@@ -376,7 +376,7 @@ fn glyph<A: HasUi>(cx: &mut Cx<'_, A>) -> NodeId {
 	cx.ui.set_attr(el, "data-role", "omp.composer.model.effort");
 	cx.ui.set_attr(el, "aria-label", "Thinking effort");
 	cx.on(el, EventKind::Click, |st, ui, ev| {
-		let Some(id) = st.bar.merged.as_ref().map(|m| m.effort.clone()) else {
+		let Some(id) = st.composer.bar.merged.as_ref().map(|m| m.effort.clone()) else {
 			return;
 		};
 		if st.click(ui, &id, ev) {

@@ -1,0 +1,426 @@
+//! The focused editor as hosts drive it: native editing, the host's text
+//! system and IME composition.
+
+use super::*;
+
+impl View {
+	/// Whether the focused editor takes `op` now, keeping it for its program
+	/// (typeahead, [`kinds::editor::keeps`]) or through native editing
+	/// ([`crate::kinds::editing`]): hosts keep the keys it applies to from
+	/// the program.
+	pub fn accepts<A: 'static>(&self, ui: &Ui<A>, op: EditOp<'_>) -> bool {
+		let st = self.st.borrow();
+		if open_picker(ui, &st).is_some_and(|(_, m)| picker_takes(m, op)) {
+			return true;
+		}
+		if let Some(m) = focused_editor(&st) {
+			if kinds::editor::keeps(m, op) {
+				return true;
+			}
+			if kinds::editor::holds(m) {
+				return false;
+			}
+		}
+		edits_natively(ui, &st, op)
+			&& st
+				.editing
+				.focus
+				.as_ref()
+				.and_then(|id| st.nodes.get(id))
+				.is_some_and(|m| {
+					matches!(m.kind, Kind::Editor | Kind::Input) && kinds::editor::accepts(ui, m, op)
+				})
+	}
+
+	/// Whether plain `PageUp` and `PageDown` page the pane instead of reaching
+	/// the program, as a chat app's message field pages its history:
+	/// `surface` is inline and not suspended (its `main` scrolls with the
+	/// pane), the focus is the `dock`'s editor (omp's composer) and no list
+	/// is open at its caret (omp's autocomplete, which pages with them).
+	pub fn pages_pane<A: 'static>(&self, ui: &Ui<A>, surface: &Surface) -> bool {
+		if surface.mode() != SurfaceMode::Inline || surface.doc().suspended() {
+			return false;
+		}
+		let st = self.st.borrow();
+		let dock = st.regions[1];
+		let composing = st
+			.editing
+			.focus
+			.as_ref()
+			.and_then(|id| st.nodes.get(id))
+			.is_some_and(|m| {
+				m.kind == Kind::Editor && ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == dock)
+			});
+		composing && !list_at_caret(ui, &st)
+	}
+
+	/// Applies `op` to the focused editor: keeps it for its program
+	/// (typeahead, an empty [`Edited`]), or natively: its selection moves, or
+	/// the host gets the `edit` event (its `sf` set) to send the program and
+	/// text for the clipboard. `None` when it does not apply
+	/// ([`View::accepts`]).
+	pub fn edit<A: 'static>(&mut self, ui: &mut Ui<A>, op: EditOp<'_>) -> Option<Edited> {
+		let mut st = self.st.borrow_mut();
+		let st = &mut *st;
+		let picker = open_picker(ui, st)
+			.filter(|(_, m)| picker_takes(m, op))
+			.map(|(id, _)| id.to_owned());
+		if let Some(id) = picker {
+			let sf = st.sf.clone();
+			let m = st.nodes.get_mut(&id)?;
+			let edited = picker_edit(ui, m, &id, &sf, op);
+			st.dirty = true;
+			return Some(edited);
+		}
+		let id = st.editing.focus.clone()?;
+		let m = st.nodes.get_mut(&id)?;
+		if !matches!(m.kind, Kind::Editor | Kind::Input) {
+			return None;
+		}
+		if kinds::editor::keep(ui, m, op) {
+			st.refit.push(id);
+			st.dirty = true;
+			return Some(Edited::default());
+		}
+		if kinds::editor::holds(m) || !edits_natively(ui, st, op) {
+			return None;
+		}
+		let m = st.nodes.get_mut(&id)?;
+		let mut edited = kinds::editor::edit(ui, m, &id, op)?;
+		if let Some(Value::Object(ev)) = &mut edited.event {
+			ev.insert("sf".into(), Value::String(st.sf.clone()));
+		}
+		st.refit.push(id);
+		st.dirty = true;
+		Some(edited)
+	}
+
+	/// The host wrote `sent` to the program at the focused editor's caret
+	/// ([`kinds::editor::sent`]): native editing and [`View::host_text`] work
+	/// on what its text and caret will be until its frames show them.
+	pub fn sent<A: 'static>(&mut self, ui: &Ui<A>, sent: EditSent<'_>) {
+		let mut st = self.st.borrow_mut();
+		let st = &mut *st;
+		let Some(m) = st
+			.editing
+			.focus
+			.as_ref()
+			.and_then(|id| st.nodes.get_mut(id))
+		else {
+			return;
+		};
+		if matches!(m.kind, Kind::Editor | Kind::Input) {
+			kinds::editor::sent(ui, m, sent);
+		}
+	}
+
+	/// The focused editor's text for the host's text system
+	/// ([`kinds::editor::host_text`]) while `shown` (the host shows it
+	/// there: Tern's focused pane, the editor its composer) and native
+	/// editing applies to it (the setting is on and the program applies
+	/// `edit` events); `None` otherwise.
+	///
+	/// While it is shown and the host's text interaction draws its caret and
+	/// selection ([`stencil_ui::HostCaps::text_interaction`]), the editor
+	/// is `.hosted` ([`kinds::editor::set_hosted`]); otherwise none is.
+	pub fn host_text<A: 'static>(&mut self, ui: &mut Ui<A>, shown: bool) -> Option<HostText> {
+		let mut st = self.st.borrow_mut();
+		let st = &mut *st;
+		let text = if shown && st.host.native_edit {
+			st.editing
+				.focus
+				.as_ref()
+				.and_then(|id| st.nodes.get_mut(id))
+				.filter(|m| matches!(m.kind, Kind::Editor | Kind::Input) && ui.contains(m.el))
+				.and_then(|m| kinds::editor::host_text(ui, m))
+		} else {
+			None
+		};
+		let hosted = st
+			.editing
+			.focus
+			.clone()
+			.filter(|_| text.is_some() && ui.host_config().caps.text_interaction);
+		if st.editing.hosted != hosted {
+			if let Some(m) = st
+				.editing
+				.hosted
+				.as_ref()
+				.and_then(|id| st.nodes.get_mut(id))
+			{
+				kinds::editor::set_hosted(ui, m, false);
+			}
+			st.editing.hosted = hosted;
+		}
+		// Every time: a node drawn anew under the same id lost the mark, and
+		// the typing expected at its caret follows the program's echoes.
+		if let Some(m) = st
+			.editing
+			.hosted
+			.as_ref()
+			.and_then(|id| st.nodes.get_mut(id))
+		{
+			kinds::editor::set_hosted(ui, m, true);
+		}
+		text
+	}
+
+	/// The host's text system moved the focused editor's selection to
+	/// `anchor..focus`: UTF-16 offsets into the text [`View::host_text`]
+	/// last gave ([`kinds::editor::select`]). Returns the `edit` event (its
+	/// `sf` set) to send the program when its caret moved; `None` when
+	/// native editing does not apply.
+	pub fn host_select<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		anchor: usize,
+		focus: usize,
+	) -> Option<Edited> {
+		let mut st = self.st.borrow_mut();
+		let st = &mut *st;
+		if !st.host.native_edit {
+			return None;
+		}
+		let id = st.editing.focus.clone()?;
+		let m = st
+			.nodes
+			.get_mut(&id)
+			.filter(|m| matches!(m.kind, Kind::Editor | Kind::Input))?;
+		if kinds::editor::holds(m) {
+			return None;
+		}
+		let mut edited = kinds::editor::select(ui, m, &id, anchor, focus)?;
+		if let Some(Value::Object(ev)) = &mut edited.event {
+			ev.insert("sf".into(), Value::String(st.sf.clone()));
+		}
+		st.refit.push(id);
+		st.dirty = true;
+		Some(edited)
+	}
+
+	/// Takes the typing the program has yet to get (typeahead): the text a
+	/// field sent as its prop cleared that the host has not taken
+	/// ([`Output::Typed`], which [`View::take`] hands over only after the
+	/// next draw), then what the focused editor still keeps
+	/// ([`kinds::editor::send_kept`]). Hosts write it to the program, as
+	/// typed, ahead of the key about to go to it, so keys typed since the
+	/// prop cleared never overtake it. `None` when there is none.
+	pub fn send_kept(&mut self) -> Option<String> {
+		let mut st = self.st.borrow_mut();
+		let st = &mut *st;
+		let mut text = String::new();
+		for out in st.out.extract_if(.., |out| matches!(out, Output::Typed(_))) {
+			if let Output::Typed(sent) = out {
+				text.push_str(&sent);
+			}
+		}
+		let kept = st
+			.editing
+			.focus
+			.as_ref()
+			.and_then(|id| st.nodes.get_mut(id))
+			.filter(|m| matches!(m.kind, Kind::Editor | Kind::Input))
+			.and_then(kinds::editor::send_kept);
+		if let Some(kept) = kept {
+			text.push_str(&kept);
+		}
+		(!text.is_empty()).then_some(text)
+	}
+
+	/// Whether the focused editor is a `secret` field: the host's input
+	/// field standing in for it takes a password
+	/// ([`stencil_ui::Document::set_secret`]).
+	pub fn secret(&self) -> bool {
+		let st = self.st.borrow();
+		st.editing
+			.focus
+			.as_ref()
+			.and_then(|id| st.nodes.get(id))
+			.is_some_and(|m| {
+				matches!(m.kind, Kind::Editor | Kind::Input) && kinds::editor::is_secret(m)
+			})
+	}
+
+	/// Draws the host's IME composition `preedit` at the focused editor's
+	/// caret, and none in any other (`None`: no composition). Keys and the
+	/// commit still go to the program, whose next frame shows the text; a
+	/// pointer action commits it first ([`commit_composition`]).
+	pub fn compose<A: 'static>(&mut self, ui: &mut Ui<A>, preedit: Option<&Preedit>) {
+		let mut st = self.st.borrow_mut();
+		let st = &mut *st;
+		let preedit = preedit.filter(|p| !p.text.is_empty());
+		let target = preedit.and_then(|_| st.editing.focus.clone()).filter(|id| {
+			st.nodes
+				.get(id)
+				.is_some_and(|m| matches!(m.kind, Kind::Editor | Kind::Input))
+		});
+		if st.editing.composing != target
+			&& let Some(old) = st.editing.composing.take()
+			&& let Some(m) = st.nodes.get_mut(&old)
+			&& kinds::editor::compose(ui, m, None)
+		{
+			st.refit.push(old);
+			st.dirty = true;
+		}
+		st.editing.composing.clone_from(&target);
+		if let Some(id) = target
+			&& let Some(m) = st.nodes.get_mut(&id)
+			&& kinds::editor::compose(ui, m, preedit)
+		{
+			st.refit.push(id);
+			st.dirty = true;
+		}
+	}
+
+	/// The misspelled word drawn under viewport point `at` in an editor, with
+	/// its replacement guesses: a context menu offers them, a pick goes
+	/// through [`View::replace`]. `None` off a `typo` decoration, without a
+	/// spell checker, or when the program does not apply `edit` events.
+	pub fn misspelling_at<A: 'static>(&self, ui: &Ui<A>, at: [f32; 2]) -> Option<Misspelling> {
+		let st = self.st.borrow();
+		if !st.host.features.edit {
+			return None;
+		}
+		st.nodes
+			.iter()
+			.filter(|(_, m)| matches!(m.kind, Kind::Editor | Kind::Input) && ui.contains(m.el))
+			.find_map(|(id, m)| kinds::editor::misspelling_at(ui, m, id, at))
+	}
+
+	/// The `edit` event (its `sf` set) replacing `typo` with `with`, for the
+	/// host to send the program; `None` when the editor is gone or its text
+	/// no longer holds the word.
+	pub fn replace(&self, typo: &Misspelling, with: &str) -> Option<Value> {
+		let st = self.st.borrow();
+		let mut event = kinds::editor::replace(st.nodes.get(&typo.node)?, typo, with)?;
+		if let Value::Object(ev) = &mut event {
+			ev.insert("sf".into(), Value::String(st.sf.clone()));
+		}
+		Some(event)
+	}
+
+	/// The focused editor's drawn caret element, if any.
+	pub fn caret<A: 'static>(&self, ui: &Ui<A>) -> Option<NodeId> {
+		let st = self.st.borrow();
+		let caret = st.nodes.get(st.editing.focus.as_deref()?)?.caret?;
+		ui.contains(caret).then_some(caret)
+	}
+}
+
+/// The focused node, when it is an `editor` or `input` drawn.
+pub(super) fn focused_editor(st: &State) -> Option<&Mounted> {
+	let m = st.nodes.get(st.editing.focus.as_ref()?)?;
+	matches!(m.kind, Kind::Editor | Kind::Input).then_some(m)
+}
+
+/// The picker open in `layer` (its node id and mounted state), when there is
+/// one: its query is the field select all works on ([`picker_takes`]).
+fn open_picker<'s, A: 'static>(ui: &Ui<A>, st: &'s State) -> Option<(&'s String, &'s Mounted)> {
+	let layer = st.regions[2];
+	st.nodes.iter().find(|(_, m)| {
+		m.kind == Kind::Picker && ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == layer)
+	})
+}
+
+/// Whether picker `m` takes `op` for its program's query, which the
+/// program keeps and edits from its keys: select all while it has a query
+/// ([`kinds::picker::select_all`]), and, while that is selected, what
+/// replaces or takes it (typing, a paste, ⌫ and the deletes, cut, copy).
+/// Every other key stays the program's.
+fn picker_takes(m: &Mounted, op: EditOp<'_>) -> bool {
+	if kinds::picker::query(m).is_none() {
+		return false;
+	}
+	match op {
+		EditOp::Command(EditCommand::SelectAll) => true,
+		EditOp::Insert(_) => kinds::picker::selected(m),
+		EditOp::Command(cmd) => {
+			kinds::picker::selected(m)
+				&& matches!(
+					cmd,
+					EditCommand::Copy
+						| EditCommand::Cut
+						| EditCommand::DeleteBackward
+						| EditCommand::DeleteForward
+						| EditCommand::DeleteWordBackward
+						| EditCommand::DeleteWordForward
+						| EditCommand::DeleteToLineStart
+				)
+		},
+	}
+}
+
+/// Applies `op` to picker `m`'s (node `id`, surface `sf`) query
+/// ([`picker_takes`]): select all selects it whole; copy copies it; with it
+/// selected, cut, a delete or typing asks the program to clear it (the
+/// picker's `clear` action) and ends the selection, typed text then going
+/// on to the program as typed ([`Edited::pass`]).
+fn picker_edit<A: 'static>(
+	ui: &mut Ui<A>,
+	m: &mut Mounted,
+	id: &str,
+	sf: &str,
+	op: EditOp<'_>,
+) -> Edited {
+	let query = kinds::picker::query(m).unwrap_or_default().to_owned();
+	let clear = || Some(json!({ "ev": "action", "id": id, "act": "clear", "sf": sf }));
+	let edited = match op {
+		EditOp::Command(EditCommand::SelectAll) => {
+			kinds::picker::select_all(ui, m, true);
+			return Edited::default();
+		},
+		EditOp::Command(EditCommand::Copy) => {
+			return Edited { copy: Some(Copied::text(query)), ..Edited::default() };
+		},
+		EditOp::Command(EditCommand::Cut) => {
+			Edited { event: clear(), copy: Some(Copied::text(query)), ..Edited::default() }
+		},
+		EditOp::Insert(_) => Edited { event: clear(), pass: true, ..Edited::default() },
+		EditOp::Command(_) => Edited { event: clear(), ..Edited::default() },
+	};
+	kinds::picker::select_all(ui, m, false);
+	edited
+}
+
+/// Whether native editing may take `op` from the program, whichever editor
+/// has the focus: it is on, the program applies what `op` would send it
+/// (undo needs the `undo` feature), and `op` is not a list's key.
+fn edits_natively<A: 'static>(ui: &Ui<A>, st: &State, op: EditOp<'_>) -> bool {
+	st.host.native_edit
+		&& (st.host.features.undo || op != EditOp::Command(EditCommand::Undo))
+		&& !lists_at_caret(ui, st, op)
+}
+
+/// Whether `op` is a plain ↑/↓ while a list is open at the caret (omp's
+/// autocomplete): the program's keys, which walk the list.
+fn lists_at_caret<A: 'static>(ui: &Ui<A>, st: &State, op: EditOp<'_>) -> bool {
+	let EditOp::Command(cmd) = op else {
+		return false;
+	};
+	Motion::of(cmd).is_some_and(|(m, extend)| m.is_vertical() && !extend) && list_at_caret(ui, st)
+}
+
+/// Whether an `overlay` anchored at an editor's caret (omp's autocomplete
+/// list) is drawn.
+pub(super) fn list_at_caret<A: 'static>(ui: &Ui<A>, st: &State) -> bool {
+	st.nodes
+		.values()
+		.any(|m| m.kind == Kind::Overlay && ui.contains(m.el) && ui.has_class(m.el, "at-caret"))
+}
+
+/// Commits the IME composition the focused editor draws ([`View::compose`])
+/// ahead of a pointer action for the program.
+///
+/// The host's focused field, which holds it, takes it as the input
+/// method's commit would ([`stencil_ui::Document::commit_composition`]),
+/// so the program reads
+/// the text before the action (a password still composing on a phone
+/// keyboard as Submit is tapped) and the input method never commits it
+/// again.
+pub fn commit_composition<A: 'static>(st: &State, ui: &mut Ui<A>) {
+	if st.editing.composing.is_some()
+		&& let Some(field) = ui.focused()
+	{
+		ui.commit_composition(field);
+	}
+}

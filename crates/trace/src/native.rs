@@ -160,11 +160,11 @@ pub fn install(config: Config<'_>) {
 		// Also in the log: a Windows window has no standard error to print to.
 		match profile::start(directives) {
 			Ok(path) => {
-				eprintln!("{}: recording a profile to {}", config.role, path.display());
+				crate::errln!("{}: recording a profile to {}", config.role, path.display());
 				tracing::info!(path = %path.display(), "recording a profile");
 			},
 			Err(why) => {
-				eprintln!("{}: {trace_var}: {why}", config.role);
+				crate::errln!("{}: {trace_var}: {why}", config.role);
 				tracing::info!("{trace_var}: {why}");
 			},
 		}

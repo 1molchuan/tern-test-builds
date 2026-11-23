@@ -481,7 +481,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			}
 		}
 		if !moves.is_empty() {
-			cx.st.runs.relocate(node.id(), &moves);
+			cx.st.resources.runs.relocate(node.id(), &moves);
 		}
 		s.shown = shown;
 	}
@@ -537,7 +537,7 @@ fn typed<A: HasUi>(
 ) -> usize {
 	let id = node.id();
 	if !stream || cx.env.reduce_motion || !cx.env.visible {
-		cx.st.typing.remove(id);
+		cx.st.clocks.typing.remove(id);
 		return source.len();
 	}
 	let now = cx.env.now;
@@ -547,6 +547,7 @@ fn typed<A: HasUi>(
 	let fresh = pass.first && cx.st.arrived(node);
 	let typing = cx
 		.st
+		.clocks
 		.typing
 		.entry(id.to_owned())
 		.or_insert_with(|| Typing::new(if fresh { 0 } else { source.len() }, now));
@@ -581,6 +582,7 @@ pub(crate) fn pace<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let now = cx.env.now;
 	let due: Vec<String> = cx
 		.st
+		.clocks
 		.typing
 		.iter()
 		.filter(|(_, typing)| typing.ready(now))
@@ -597,12 +599,12 @@ pub(crate) fn pace<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 			},
 			Some(node) => {
 				let len = Props(node.props()).str("text").map_or(0, str::len);
-				if let Some(typing) = cx.st.typing.get_mut(id) {
+				if let Some(typing) = cx.st.clocks.typing.get_mut(id) {
 					typing.finish(len);
 				}
 			},
 			None => {
-				cx.st.typing.remove(id);
+				cx.st.clocks.typing.remove(id);
 			},
 		}
 	}
@@ -611,7 +613,7 @@ pub(crate) fn pace<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 
 /// Forgets the typing of nodes no longer in `doc`.
 pub(crate) fn prune(st: &mut State, doc: &Document) {
-	st.typing.retain(|id, _| doc.get(id).is_some());
+	st.clocks.typing.retain(|id, _| doc.get(id).is_some());
 }
 
 /// Draws the chunks whose views are missing or stale, in order.
@@ -734,7 +736,7 @@ pub(crate) fn reveal_hit<A: HasUi>(
 /// Hides the runs of node `id` (still in the document) as it unmounts.
 pub fn unmount<A: 'static>(_ui: &mut Ui<A>, st: &mut State, id: Option<&str>, _m: &mut Mounted) {
 	if let Some(id) = id {
-		st.runs.hide(id, None);
+		st.resources.runs.hide(id, None);
 	}
 }
 

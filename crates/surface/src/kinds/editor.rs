@@ -113,7 +113,8 @@
 //! `readonly`. A `secret` field draws a `•` per UTF-16 unit of its text and
 //! of a composition at its caret (so every offset holds) until its eye
 //! reveals it: local state remembered by the node's key
-//! ([`State::checks`]), a changed `reveal` prop winning.
+//! ([`Local::checks`](crate::view::Local::checks)), a changed `reveal` prop
+//! winning.
 
 mod clip;
 mod markdown;
@@ -850,10 +851,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let local = view::local_key(node);
 	let ed = m.state::<Ed>();
 	if secret && ed.reveal.is_some_and(|was| was != asked) {
-		cx.st.checks.remove(&local);
+		cx.st.local.checks.remove(&local);
 	}
 	ed.reveal = secret.then_some(asked);
-	let showing = secret && cx.st.checks.get(&local).copied().unwrap_or(asked);
+	let showing = secret && cx.st.local.checks.get(&local).copied().unwrap_or(asked);
 	ed.key = secret.then(|| local.into_owned());
 	let redrawn = ed.addons.as_ref() != Some(&addons);
 	if redrawn {
@@ -1653,7 +1654,7 @@ fn pointer_down<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: 
 		ev.keep_focus();
 		return;
 	}
-	let native = st.native_edit && st.focus.as_deref() == Some(id);
+	let native = st.host.native_edit && st.editing.focus.as_deref() == Some(id);
 	let Some(m) = st.nodes.get_mut(id) else {
 		return;
 	};
@@ -1692,7 +1693,7 @@ fn hold<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &str) {
 	if ev.button != PointerButton::Secondary
 		|| !ui.direct(ev.pointer)
 		|| ui.input().pressed() != Some(PointerButton::Primary)
-		|| st.focus.as_deref() != Some(id)
+		|| st.editing.focus.as_deref() != Some(id)
 	{
 		return;
 	}
@@ -1710,7 +1711,7 @@ fn hold<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &str) {
 	ed.word = None;
 	ed.hold = Some(Hold { at: [ev.x, ev.y], dragged: false });
 	let selected = ed.sel.is_some_and(|s| !s.is_empty());
-	if st.native_edit && !selected {
+	if st.host.native_edit && !selected {
 		caret_under(st, ui, id, [ev.x, ev.y]);
 	}
 }
@@ -1732,7 +1733,7 @@ fn drag_hold<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &st
 	hold.dragged |= (ev.x - x).hypot(ev.y - y) > slop;
 	let dragged = hold.dragged;
 	ev.stop();
-	if dragged && st.native_edit {
+	if dragged && st.host.native_edit {
 		caret_under(st, ui, id, [ev.x, ev.y]);
 	}
 	true
@@ -1846,7 +1847,7 @@ fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) 
 	{
 		return;
 	}
-	if st.focus.as_deref() != Some(id) {
+	if st.editing.focus.as_deref() != Some(id) {
 		let readonly = st
 			.nodes
 			.get(id)
@@ -1857,7 +1858,7 @@ fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) 
 		st.event(json!({ "ev": "focus", "id": id }));
 	}
 	// The click that brought the window forward (macOS) only focuses.
-	if !st.native_edit || ev.pointer.activating {
+	if !st.host.native_edit || ev.pointer.activating {
 		return;
 	}
 	let Some(m) = st.nodes.get_mut(id) else {
@@ -2356,7 +2357,7 @@ fn click<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, el: NodeId,
 		return;
 	};
 	ev.stop();
-	if !st.listens || ui.has_class(part, "disabled") || ui.has_class(part, "busy") {
+	if !st.host.listens || ui.has_class(part, "disabled") || ui.has_class(part, "busy") {
 		return;
 	}
 	if ui.has_class(part, "sf-in-eye") {
@@ -2401,7 +2402,7 @@ fn flip_secret<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
 		d.preedit = preedit;
 		draw(ui, flow, caret, d);
 	}
-	st.checks.insert(key, showing);
+	st.local.checks.insert(key, showing);
 	st.refit.push(id.to_owned());
 	st.dirty = true;
 }

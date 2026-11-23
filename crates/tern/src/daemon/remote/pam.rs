@@ -175,7 +175,10 @@ unsafe extern "C" fn converse(
 		if !msg.text.is_null() {
 			// SAFETY: a valid C string from the module.
 			let text = unsafe { CStr::from_ptr(msg.text) }.to_string_lossy();
-			eprintln!("tern remote login: pam: {}", crate::daemon::identity::sanitize(&text));
+			stencil_trace::errln!(
+				"tern remote login: pam: {}",
+				crate::daemon::identity::sanitize(&text)
+			);
 		}
 	}
 	// libpam frees the responses with free(): allocate them with calloc.

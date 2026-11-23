@@ -1,0 +1,949 @@
+//! The dock's composer: finding it, folding it while unfocused, and the
+//! decos the view draws around it (caption, brand, + button, place and
+//! tag chips, the welcome card's slot, the bar's chips in an ask).
+
+use super::*;
+
+/// What omp's viewing row calls its main session among the levels above a
+/// subagent ([`View::crumbs`]): its way back names no agent.
+const MAIN_LEVEL: &str = "Main";
+
+/// A level above the subagent omp shows ([`ancestors`]).
+pub struct Level {
+	/// What it is called.
+	pub(crate) label: String,
+	/// The node whose click goes there.
+	pub(crate) node:  String,
+	/// That click's action.
+	pub(crate) act:   String,
+}
+
+/// The levels above the subagent the dock shows, root first: the main
+/// session (the composer's `exit` part), then each `crumb` part in order,
+/// each with a click action. Empty without a way back.
+pub fn ancestors(doc: &Document) -> Vec<Level> {
+	let Some(dock) = doc.get("dock") else {
+		return Vec::new();
+	};
+	let mut root = None;
+	let mut crumbs = Vec::new();
+	let mut stack = vec![dock];
+	while let Some(node) = stack.pop() {
+		let p = Props(node.props());
+		let level = part::composer(node);
+		if matches!(level, Some("exit" | "crumb"))
+			&& let Some(act) = p.obj("actions").and_then(|a| a.str("click"))
+		{
+			let exit = level == Some("exit");
+			let level = Level {
+				label: if exit {
+					MAIN_LEVEL.to_owned()
+				} else {
+					p.str("text").unwrap_or_default().to_owned()
+				},
+				node:  node.id().to_owned(),
+				act:   act.to_owned(),
+			};
+			if exit {
+				root = Some(level);
+			} else {
+				crumbs.push(level);
+			}
+		}
+		let at = stack.len();
+		stack.extend(doc.children(node));
+		stack[at..].reverse();
+	}
+	let Some(root) = root else {
+		return Vec::new();
+	};
+	let mut out = Vec::with_capacity(crumbs.len() + 1);
+	out.push(root);
+	out.extend(crumbs);
+	out
+}
+
+/// The first node under `root` (itself included) satisfying `want`, depth
+/// first.
+fn find<'d>(doc: &'d Document, root: &'d Node, want: impl Fn(&Node) -> bool) -> Option<&'d Node> {
+	let mut stack = vec![root];
+	while let Some(node) = stack.pop() {
+		if want(node) {
+			return Some(node);
+		}
+		let at = stack.len();
+		stack.extend(doc.children(node));
+		stack[at..].reverse();
+	}
+	None
+}
+
+/// The chat's welcome card while `doc`'s transcript has nothing said yet:
+/// `main` holds the card (a `card` whose chat part is `welcome`) and
+/// otherwise only what a chat shows before the first prompt (spacers,
+/// toasts, role-less text, notices). Stops at the first child that is none
+/// of these, so a long transcript costs its first few children.
+pub(super) fn opening(doc: &Document) -> Option<&Node> {
+	let mut welcome = None;
+	for node in doc.children(doc.get("main")?) {
+		match (node.kind(), part::chat(node)) {
+			(Kind::Card, Some(part::Chat::Welcome)) => welcome = Some(node),
+			(_, Some(part::Chat::Notice)) => {},
+			(Kind::Spacer | Kind::Toast, _) => {},
+			(Kind::Text, None) if Props(node.props()).str("role").is_none() => {},
+			_ => return None,
+		}
+	}
+	welcome
+}
+
+/// The dock's composer column (omp's `omp.editor*`) node in `doc`, if omp
+/// shows one.
+pub fn composer_node<'d>(st: &State, doc: &'d Document) -> Option<&'d Node> {
+	let [col, _] = composer_parts(st, doc);
+	col
+}
+
+/// The bar (`omp.composer.bar`) of the dock's composer ([`composer_node`]).
+pub fn composer_bar<'d>(st: &State, doc: &'d Document) -> Option<&'d Node> {
+	let [_, bar] = composer_parts(st, doc);
+	bar
+}
+
+/// The dock's composer column and its bar, searched for again only once the
+/// dock's subtree stamp moved ([`ComposerIds`]).
+fn composer_parts<'d>(st: &State, doc: &'d Document) -> [Option<&'d Node>; 2] {
+	let Some(dock) = doc.get("dock") else {
+		return [None, None];
+	};
+	let mut ids = st.composer.ids.borrow_mut();
+	if ids.at != Some(dock.subtree()) {
+		let col = find(doc, dock, |n| part::composer(n) == Some("composer"));
+		let bar = col.and_then(|col| find(doc, col, |n| part::composer(n) == Some("bar")));
+		*ids = ComposerIds {
+			at:  Some(dock.subtree()),
+			col: col.map(|n| n.id().into()),
+			bar: bar.map(|n| n.id().into()),
+		};
+	}
+	[ids.col.as_deref(), ids.bar.as_deref()].map(|id| id.and_then(|id| doc.get(id)))
+}
+
+/// The dock's composer ([`composer_node`]) as drawn.
+pub fn composer<A: HasUi>(cx: &Cx<'_, A>) -> Option<NodeId> {
+	Some(cx.st.nodes.get(composer_node(cx.st, cx.doc())?.id())?.el)
+}
+
+/// How long the composer's explicit height motion takes (ms).
+const FOLD_MS: f64 = 320.0;
+
+/// The composer's rows whose height closes while the pane is unfocused.
+fn composer_rows<A: HasUi>(cx: &Cx<'_, A>) -> Vec<NodeId> {
+	let Some(col) = composer(cx) else {
+		return Vec::new();
+	};
+	cx.ui
+		.children(col)
+		.iter()
+		.copied()
+		.filter(|&c| {
+			cx.ui.has_class(c, "sf-editor")
+				|| cx
+					.ui
+					.attr(c, "data-composer-part")
+					.and_then(|v| v.text())
+					.is_some_and(|r| matches!(&*r, "fold-row" | "attachments"))
+		})
+		.collect()
+}
+
+/// Measures new folded rows and remembers open heights at the frame's layout.
+pub(super) fn measure_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
+	if cx.st.composer.fold.folded {
+		for row in std::mem::take(&mut cx.st.composer.fold.due) {
+			if cx.ui.contains(row) {
+				let h = cx.ui.box_size(row).h;
+				if h > 0.0 {
+					cx.st.composer.fold.heights.insert(row, h);
+				}
+				fold_row(cx, row, 0.0);
+			}
+		}
+		return;
+	}
+	cx.st.composer.fold.due.clear();
+	if cx.st.composer.fold.unfold_end.is_some() {
+		return;
+	}
+	for row in composer_rows(cx) {
+		let h = cx.ui.box_size(row).h;
+		if h > 0.0 {
+			cx.st.composer.fold.heights.insert(row, h);
+		}
+	}
+}
+
+/// Moves a row from its last laid-out height to its new cap without a flush.
+fn fold_row<A: HasUi>(cx: &mut Cx<'_, A>, row: NodeId, height: f32) {
+	let from = cx.st.css(cx.ui.box_size(row).h);
+	let to = cx.st.css(height);
+	if let Some(anim) = cx.st.composer.fold.anims.remove(&row) {
+		cx.ui.anim_cancel(anim);
+	}
+	cx.ui.style(row).set(Property::MaxHeight, to);
+	if !cx.env.reduce_motion && (from - to).abs() > 0.5 {
+		let anim = cx.ui.animate(
+			row,
+			frames([
+				Frame::new().set(Property::MaxHeight, format!("{from}px")),
+				Frame::new().set(Property::MaxHeight, format!("{to}px")),
+			]),
+			timing(FOLD_MS, TimingFunction::CubicBezier(0.2, 0.7, 0.2, 1.0), Fill::None),
+		);
+		cx.st.composer.fold.anims.insert(row, anim);
+	}
+}
+
+/// Whether the dock's composer folds to its one row: the pane lost the keys
+/// ([`Env::focused`]) where the user ([`Env::fold_unfocused`]) and the
+/// composer (`foldUnfocused`) let it fold, or the program folds it itself
+/// (`folded`: its keys are elsewhere in its document, such as on omp's
+/// question above the composer).
+pub(super) fn composer_folds<A>(env: &Env<'_, A>, st: &State, doc: &Document) -> bool {
+	composer_node(st, doc).is_some_and(|n| {
+		let p = Props(n.props());
+		p.bool("folded").unwrap_or(false)
+			|| (!env.focused && env.fold_unfocused && p.bool("foldUnfocused").unwrap_or(true))
+	})
+}
+
+/// Folds from the last frame's geometry; unfolded rows grow freely once motion
+/// lands.
+pub(super) fn sync_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
+	let folded = composer_folds(cx.env, cx.st, cx.doc());
+	let flipped = cx.st.composer.fold.folded != folded;
+	cx.st.composer.fold.folded = folded;
+	let rows = composer_rows(cx);
+	cx.st
+		.composer
+		.fold
+		.heights
+		.retain(|row, _| cx.ui.contains(*row));
+	cx.st
+		.composer
+		.fold
+		.anims
+		.retain(|row, _| cx.ui.contains(*row));
+	if folded {
+		cx.st.composer.fold.unfold_end = None;
+		for &row in &rows {
+			if !cx.env.reduce_motion && !cx.ui.node(row).layout().has_box {
+				if !cx.st.composer.fold.due.contains(&row) {
+					cx.st.composer.fold.due.push(row);
+				}
+			} else if flipped {
+				fold_row(cx, row, 0.0);
+			} else {
+				// Rows rebuilt while folded start capped too.
+				cx.ui.style(row).set(Property::MaxHeight, 0.0);
+			}
+		}
+	} else if flipped {
+		for &row in &rows {
+			if cx.env.reduce_motion {
+				if let Some(anim) = cx.st.composer.fold.anims.remove(&row) {
+					cx.ui.anim_cancel(anim);
+				}
+				cx.ui.style(row).clear(Property::MaxHeight);
+			} else {
+				let h = cx
+					.st
+					.composer
+					.fold
+					.heights
+					.get(&row)
+					.copied()
+					.unwrap_or(cx.st.line + 4.0 * cx.st.zoom);
+				fold_row(cx, row, h);
+			}
+		}
+		if !cx.env.reduce_motion {
+			let end = cx.env.now + FOLD_MS;
+			cx.st.composer.fold.unfold_end = Some(end);
+			let rc = Rc::clone(cx.rc);
+			cx.ui.after(FOLD_MS + 40.0, move |app: &mut A| {
+				let Ok(mut st) = rc.try_borrow_mut() else {
+					return;
+				};
+				if st.composer.fold.folded || st.composer.fold.unfold_end != Some(end) {
+					return;
+				}
+				st.composer.fold.unfold_end = None;
+				let ui = app.ui();
+				for &row in &rows {
+					if ui.contains(row) {
+						ui.style(row).clear(Property::MaxHeight);
+					}
+				}
+			});
+		}
+	} else if cx
+		.st
+		.composer
+		.fold
+		.unfold_end
+		.is_some_and(|end| cx.env.now >= end)
+	{
+		cx.st.composer.fold.unfold_end = None;
+		for &row in &rows {
+			cx.ui.style(row).clear(Property::MaxHeight);
+		}
+	}
+}
+
+/// Longest draft preview the caption carries (chars); CSS ellipsizes it to
+/// the bar long before.
+const DRAFT_CHARS: usize = 160;
+
+/// What composer `col` holds unsent, as the folded caption previews it: its
+/// editor's text on one line (whitespace runs as one space, at most
+/// [`DRAFT_CHARS`]), else how many attachments wait. Empty: nothing.
+pub(super) fn draft(doc: &Document, col: &Node) -> String {
+	let mut out = String::new();
+	if let Some(editor) = find(doc, col, |n| n.kind() == Kind::Editor) {
+		for word in editor.text().split_whitespace() {
+			if out.len() >= DRAFT_CHARS {
+				break;
+			}
+			if !out.is_empty() {
+				out.push(' ');
+			}
+			out.push_str(word);
+		}
+		if let Some((cut, _)) = out.char_indices().nth(DRAFT_CHARS) {
+			out.truncate(cut);
+		}
+	}
+	if out.is_empty()
+		&& let Some(chips) = find(doc, col, |n| part::composer(n) == Some("attachments"))
+		&& !Props(chips.props()).flag("hidden")
+	{
+		match doc.children(chips).count() {
+			0 => {},
+			1 => out.push_str("1 attachment"),
+			n => {
+				let _ = write!(out, "{n} attachments");
+			},
+		}
+	}
+	out
+}
+
+/// Keeps the folded composer's caption as a `div.sf-deco.sf-caption` in the
+/// dock's composer bar (omp's `omp.composer.bar` row; `place` leaves
+/// `.sf-deco` children alone, `order` in CSS puts it first): the name
+/// ([`Env::caption`]) and, while the composer holds one, a preview of the
+/// unsent draft ([`draft`]), so a folded pane still shows what waits in it.
+/// Nowhere when there is no bar, or neither name nor draft. True when the
+/// DOM changed.
+pub(super) fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let agent = crate::agents::caption(cx);
+	let name = agent.as_deref().unwrap_or(cx.env.caption);
+	let col = composer_node(cx.st, cx.doc());
+	let draft = col.map_or_default(|col| draft(cx.doc(), col));
+	let host = col
+		.filter(|_| !name.is_empty() || !draft.is_empty())
+		.and_then(|_| bar_el(cx));
+	let editor = col
+		.and_then(|col| find(cx.doc(), col, |n| n.kind() == Kind::Editor))
+		.map(|n| n.id().to_owned());
+	let old = cx
+		.st
+		.composer
+		.caption
+		.take()
+		.filter(|c| cx.ui.contains(c.el));
+	let Some(host) = host else {
+		let Some(old) = old else {
+			return false;
+		};
+		cx.ui.remove(old.el);
+		return true;
+	};
+	let mut changed = false;
+	let mut cap = if let Some(cap) = old {
+		cap
+	} else {
+		let el = cx.ui.create(Tag::Div);
+		cx.ui.add_class(el, "sf-deco");
+		cx.ui.add_class(el, "sf-caption");
+		// The folded row stands for the composer: a click on it brings the
+		// keys to its editor, as a click into the editor does. A program
+		// that folds its composer while its keys are elsewhere (`folded`)
+		// unfolds it there.
+		cx.on(el, EventKind::Click, |st, _, _| {
+			let id = st.composer.caption.as_ref().and_then(|c| c.editor.clone());
+			if let Some(id) = id.filter(|id| st.editing.focus.as_ref() != Some(id)) {
+				st.event(json!({ "ev": "focus", "id": id }));
+			}
+		});
+		Caption { el, name: String::new(), draft: String::new(), editor: None }
+	};
+	cap.editor = editor;
+	if cx.ui.parent(cap.el) != Some(host) {
+		let first = cx.ui.children(host).first().copied();
+		cx.ui.insert_before(host, cap.el, first);
+		changed = true;
+	}
+	cx.ui.toggle_class(cap.el, "ag-viewing", agent.is_some());
+	if cap.name != name || cap.draft != draft {
+		draw_caption(cx.ui, cap.el, name, &draft);
+		name.clone_into(&mut cap.name);
+		cap.draft = draft;
+		changed = true;
+	}
+	cx.st.composer.caption = Some(cap);
+	changed
+}
+
+/// Keeps the program's mark (its app icon: omp's, hermes's) as a
+/// `div.sf-deco.sf-brand` leading the dock's composer bar, for chat styles
+/// that draw the bar as a status strip led by it (Console); others hide it.
+/// A program that never said `hello` but speaks omp's composer roles is omp;
+/// an app without an icon gets no mark. True when the DOM changed.
+pub(super) fn sync_brand<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let app = cx.env.surfaces.app().unwrap_or("omp");
+	let host = bar_el(cx).zip(crate::icons::named(app));
+	let mut old = cx
+		.st
+		.composer
+		.brand
+		.take()
+		.filter(|(el, _)| cx.ui.contains(*el));
+	if let Some((el, drawn)) = &old
+		&& (host.is_none() || drawn != app)
+	{
+		cx.ui.remove(*el);
+		old = None;
+		if host.is_none() {
+			return true;
+		}
+	}
+	let Some((host, icon)) = host else {
+		return false;
+	};
+	let el = old.map_or_else(
+		|| {
+			let el = cx.ui.create(Tag::Div);
+			cx.ui.add_class(el, "sf-deco");
+			cx.ui.add_class(el, "sf-brand");
+			cx.ui.set_attr(el, "title", app.to_owned());
+			chips::append_icon(cx.ui, el, icon);
+			el
+		},
+		|(el, _)| el,
+	);
+	let moved = cx.ui.parent(el) != Some(host);
+	if moved {
+		let first = cx.ui.children(host).first().copied();
+		cx.ui.insert_before(host, el, first);
+	}
+	cx.st.composer.brand = Some((el, app.to_owned()));
+	moved
+}
+
+/// The composer's own buttons, whose press is never a paste: +, Send,
+/// Stop and Skip & send.
+const COMPOSER_BUTTONS: &str = concat!(
+	".sf-attach,",
+	"[data-role='omp.composer.send'],",
+	"[data-role='omp.composer.stop'],",
+	"[data-role='omp.composer.skip']",
+);
+
+/// A finger held on the dock's composer outside its focused field (the bar
+/// and its chips, the folded caption, the card around the text): the
+/// composer's, never the pane's context menu, which is no menu for a
+/// thumb. What a finger holds a composer for is Paste: the host is asked
+/// for the field's menu where the finger is ([`Output::FieldMenu`]), as a
+/// hold in the field asks on its lift ([`kinds::editor`]). Held on one of
+/// its buttons ([`COMPOSER_BUTTONS`]), nothing opens.
+pub(super) fn composer_hold<A: 'static>(st: &mut State, ui: &Ui<A>, ev: &mut Event) {
+	// The finger's own press is still down (an assistive context menu
+	// request has none, and a mouse's secondary button is the pane's).
+	if ev.button != PointerButton::Secondary
+		|| !ui.direct(ev.pointer)
+		|| ui.input().pressed() != Some(PointerButton::Primary)
+		|| ui
+			.closest(ev.target, "[data-composer-part='composer']")
+			.is_none()
+	{
+		return;
+	}
+	ev.prevent();
+	ev.stop();
+	if ui.closest(ev.target, COMPOSER_BUTTONS).is_none() {
+		st.out.push(Output::FieldMenu { x: ev.x, y: ev.y });
+	}
+}
+
+/// Keeps + as a `button.sf-deco.sf-attach` leading the dock's composer bar
+/// (after the program's mark) while the host can attach to the prompt
+/// ([`Env::attach`]): a tap asks the host what to attach
+/// ([`Output::Attach`]). Nowhere without a bar. True when the DOM changed.
+pub(super) fn sync_attach<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let host = bar_el(cx).filter(|_| cx.env.attach);
+	let old = cx
+		.st
+		.composer
+		.attach
+		.take()
+		.filter(|&el| cx.ui.contains(el));
+	let Some(host) = host else {
+		let Some(el) = old else {
+			return false;
+		};
+		cx.ui.remove(el);
+		return true;
+	};
+	let el = old.unwrap_or_else(|| {
+		let el = cx.ui.create(Tag::Button);
+		cx.ui.add_class(el, "sf-deco");
+		cx.ui.add_class(el, "sf-attach");
+		cx.ui.set_attr(el, "aria-label", "Attach");
+		cx.ui.set_attr(el, "title", "Attach");
+		cx.ui.set_attr(el, "aria-haspopup", "menu");
+		chips::append_icon(cx.ui, el, Icon::Plus);
+		// The keys stay in the prompt: its keyboard, and the composer on
+		// it, stay put under the menu.
+		cx.on(el, EventKind::PointerDown, |_, _, ev| ev.keep_focus());
+		cx.on(el, EventKind::Click, move |st, _, ev| {
+			ev.stop();
+			st.out.push(Output::Attach { anchor: el });
+		});
+		el
+	});
+	// After the mark when it leads the bar, else first.
+	let brand = cx
+		.st
+		.composer
+		.brand
+		.as_ref()
+		.map(|&(b, _)| b)
+		.filter(|&b| cx.ui.parent(b) == Some(host));
+	let kids = cx.ui.children(host);
+	let at = brand
+		.and_then(|b| kids.iter().position(|&k| k == b))
+		.map_or(0, |i| i + 1);
+	let next = kids.get(at).copied();
+	let placed = next == Some(el);
+	if !placed {
+		cx.ui.insert_before(host, el, next);
+	}
+	cx.st.composer.attach = Some(el);
+	!placed
+}
+
+/// Keeps the composer's place in an empty chat ([`Composer::fresh`]) as a
+/// `div.sf-deco.sf-slot` closing the welcome card ([`opening`]): `.open`
+/// while fresh, as tall as the dock with room around it (the chat sheet's,
+/// by the host's `--tv-dock-h`), where the host seats the dock
+/// ([`View::slot`]). Once something is said it closes (the sheet's
+/// transition) and stays, empty, with its card. True when the DOM changed.
+pub(super) fn sync_slot<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let old = cx.st.composer.slot.filter(|&el| cx.ui.contains(el));
+	let card = cx
+		.st
+		.composer
+		.fresh
+		.then(|| opening(cx.doc()))
+		.flatten()
+		.and_then(|n| cx.st.nodes.get(n.id()))
+		.map(|m| m.el);
+	let Some(card) = card else {
+		if let Some(el) = old {
+			cx.ui.toggle_class(el, "open", false);
+		}
+		cx.st.composer.slot = old;
+		return false;
+	};
+	let el = old.unwrap_or_else(|| {
+		let el = cx.ui.create(Tag::Div);
+		cx.ui.add_class(el, "sf-deco");
+		cx.ui.add_class(el, "sf-slot");
+		cx.ui.set_attr(el, "aria-hidden", "true");
+		el
+	});
+	let moved = cx.ui.children(card).last() != Some(&el);
+	if moved {
+		cx.ui.append(card, el);
+	}
+	cx.ui.toggle_class(el, "open", true);
+	cx.st.composer.slot = Some(el);
+	moved
+}
+
+/// Keeps the directory the program works in ([`Env::place`]) as a
+/// `div.sf-deco.sf-place` in the dock's composer bar, before omp's facts
+/// (`omp.composer.extras`, else at the bar's end): its icon, then the
+/// label's leading directories (`span.sf-place-dir`, ellipsized first), the
+/// `/` after them (`span.sf-place-sep`) and its last directory
+/// (`span.sf-place-leaf`), the whole path in its tooltip. Nowhere
+/// without a bar or a place. True when the DOM changed.
+pub(super) fn sync_place<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let place = cx.env.place;
+	let col = composer_node(cx.st, cx.doc()).filter(|_| !place.label.is_empty());
+	let host = col.and_then(|_| bar_el(cx));
+	let extras = col
+		.and_then(|col| find(cx.doc(), col, |n| part::composer(n) == Some("extras")))
+		.and_then(|n| cx.st.nodes.get(n.id()))
+		.map(|m| m.el);
+	let old = cx
+		.st
+		.composer
+		.place
+		.take()
+		.filter(|(el, _)| cx.ui.contains(*el));
+	let Some(host) = host else {
+		let Some((el, _)) = old else {
+			return false;
+		};
+		cx.ui.remove(el);
+		return true;
+	};
+	let mut changed = false;
+	let (el, mut drawn) = old.unwrap_or_else(|| {
+		let el = cx.ui.create(Tag::Div);
+		cx.ui.add_class(el, "sf-deco");
+		cx.ui.add_class(el, "sf-place");
+		(el, Placed::default())
+	});
+	let before = extras.filter(|&e| cx.ui.parent(e) == Some(host));
+	let kids = cx.ui.children(host);
+	let placed = kids
+		.iter()
+		.position(|&k| k == el)
+		.is_some_and(|i| before.is_none() || kids.get(i + 1).copied() == before);
+	if !placed {
+		cx.ui.insert_before(host, el, before);
+		changed = true;
+	}
+	if !drawn.holds(place) {
+		draw_place(cx.ui, el, place);
+		drawn.set(place);
+		changed = true;
+	}
+	cx.st.composer.place = Some((el, drawn));
+	changed
+}
+
+/// Fills place chip `el` with `place`: its icon, then, when the label has a
+/// `/` before its last directory, `span.sf-place-dir` (the label before
+/// that `/`, absent for a root's `/tmp`) and `span.sf-place-sep` (the `/`),
+/// then `span.sf-place-leaf`; the path as the tooltip. The `/` stands apart
+/// so that an ellipsized dir still reads as a path (`stencil/cra…/src`).
+fn draw_place<A: 'static>(ui: &mut Ui<A>, el: NodeId, place: Place<'_>) {
+	ui.clear_children(el);
+	chips::append_icon(ui, el, place.icon);
+	let label = place.label;
+	let (dir, sep, leaf) = match label.trim_end_matches('/').rfind('/') {
+		Some(i) => (&label[..i], "/", &label[i + 1..]),
+		None => ("", "", label),
+	};
+	for (class, text) in [("sf-place-dir", dir), ("sf-place-sep", sep), ("sf-place-leaf", leaf)] {
+		if text.is_empty() {
+			continue;
+		}
+		let s = ui.create(Tag::Span);
+		ui.add_class(s, class);
+		ui.append_text(s, text);
+		ui.append(el, s);
+	}
+	ui.set_attr(el, "title", place.path.to_owned());
+}
+
+/// Keeps what the host knows of the program besides its directory
+/// ([`Env::tags`]) as a `div.sf-deco.sf-tags` in the dock's composer bar,
+/// right after the place chip (else where that would go, [`sync_place`]):
+/// `span.sf-profile` naming the omp profile (omp's mark, then the name) and
+/// `span.sf-pull` (a link) with the branch's pull request (`#123`, its title in
+/// the tooltip), which opens it ([`Output::Open`]). Nowhere without a bar or a
+/// tag. True when the DOM changed.
+pub(super) fn sync_tags<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let tags = cx.env.tags;
+	let shown = !tags.profile.is_empty() || tags.pull.is_some();
+	let col = composer_node(cx.st, cx.doc()).filter(|_| shown);
+	let host = col.and_then(|_| bar_el(cx));
+	let extras = col
+		.and_then(|col| find(cx.doc(), col, |n| part::composer(n) == Some("extras")))
+		.and_then(|n| cx.st.nodes.get(n.id()))
+		.map(|m| m.el);
+	let old = cx
+		.st
+		.composer
+		.tags
+		.take()
+		.filter(|(el, _)| cx.ui.contains(*el));
+	let Some(host) = host else {
+		let Some((el, _)) = old else {
+			return false;
+		};
+		cx.ui.remove(el);
+		return true;
+	};
+	let mut changed = false;
+	let (el, mut drawn) = old.unwrap_or_else(|| {
+		let el = cx.ui.create(Tag::Div);
+		cx.ui.add_class(el, "sf-deco");
+		cx.ui.add_class(el, "sf-tags");
+		cx.on(el, EventKind::Click, |st: &mut State, ui, ev| {
+			let Some(pull) = ui.closest(ev.target, ".sf-pull") else {
+				return;
+			};
+			let Some(url) = ui.attr(pull, "data-href").and_then(|v| v.text()) else {
+				return;
+			};
+			ev.stop();
+			st.out
+				.push(Output::Open { target: url.into_owned(), mods: ev.mods });
+		});
+		(el, Tagged::default())
+	});
+	// After the place chip when it is drawn, else before omp's facts.
+	let place = cx
+		.st
+		.composer
+		.place
+		.as_ref()
+		.map(|&(p, _)| p)
+		.filter(|&p| cx.ui.parent(p) == Some(host));
+	let kids = cx.ui.children(host);
+	let before = match place {
+		Some(p) => kids
+			.iter()
+			.position(|&k| k == p)
+			.and_then(|i| kids.get(i + 1).copied())
+			.filter(|&k| k != el),
+		None => extras.filter(|&e| cx.ui.parent(e) == Some(host)),
+	};
+	let at = kids.iter().position(|&k| k == el);
+	let placed = at.is_some_and(|i| match (place, before) {
+		(Some(p), _) => i > 0 && kids[i - 1] == p,
+		(None, Some(b)) => kids.get(i + 1) == Some(&b),
+		(None, None) => i + 1 == kids.len(),
+	});
+	if !placed {
+		cx.ui.insert_before(host, el, before);
+		changed = true;
+	}
+	if !drawn.holds(tags) {
+		draw_tags(cx.ui, el, tags);
+		drawn.set(tags);
+		changed = true;
+	}
+	cx.st.composer.tags = Some((el, drawn));
+	changed
+}
+
+/// Fills tags chip `el` with `tags` ([`sync_tags`]).
+fn draw_tags<A: 'static>(ui: &mut Ui<A>, el: NodeId, tags: Tags<'_>) {
+	ui.clear_children(el);
+	if !tags.profile.is_empty() {
+		let s = ui.create(Tag::Span);
+		ui.add_class(s, "sf-profile");
+		chips::append_icon(ui, s, Icon::PiMark);
+		let t = ui.create(Tag::Span);
+		ui.append_text(t, tags.profile);
+		ui.append(s, t);
+		ui.set_attr(s, "title", format!("omp profile {}", tags.profile));
+		ui.append(el, s);
+	}
+	if let Some(pull) = tags.pull {
+		let a = ui.create(Tag::Span);
+		ui.add_class(a, "sf-pull");
+		ui.set_attr(a, "role", "link");
+		ui.set_attr(a, "data-href", pull.url.to_owned());
+		chips::append_icon(ui, a, Icon::Merge);
+		let t = ui.create(Tag::Span);
+		ui.append_text(t, &format!("#{}", pull.number));
+		ui.append(a, t);
+		let title = if pull.title.is_empty() {
+			format!("Pull request #{}: open it", pull.number)
+		} else {
+			format!("#{} {}", pull.number, pull.title)
+		};
+		ui.set_attr(a, "aria-label", format!("Pull request #{}", pull.number));
+		ui.set_attr(a, "title", title);
+		ui.append(el, a);
+	}
+}
+
+/// Keeps the composer bar's model and effort chips, as last drawn, in an
+/// open ask (a composer that [`part::asks`], which takes the draft's place and
+/// its bar with it) as a read-only `div.sf-deco.sf-ask-bar` in the ask's
+/// footer (its [`part::ask_actions`] row, before the spacer that pushes the
+/// answer actions to the end, else first), so it takes no height from the
+/// question: `span.sf-ask-model` (the model's icon and name) and
+/// `span.sf-ask-effort` (the level's glyph and label). Gone once the
+/// composer returns. True when the DOM changed.
+pub(super) fn sync_ask_bar<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let doc = cx.doc();
+	if let Some(bar) = composer_bar(cx.st, doc)
+		&& cx.st.composer.bar_chips.0 != Some(bar.subtree())
+	{
+		let chips = bar_chips(cx.st, doc, bar);
+		cx.st.composer.bar_chips = (Some(bar.subtree()), chips);
+	}
+	let chips = &cx.st.composer.bar_chips.1;
+	let shows = !chips.model.is_empty() || !chips.level.is_empty() || !chips.effort.is_empty();
+	let actions = composer_node(cx.st, doc)
+		.filter(|col| shows && part::asks(col))
+		.and_then(|col| doc.children(col).filter(|n| part::ask_actions(n)).last());
+	let host = actions.and_then(|n| cx.st.nodes.get(n.id())).map(|m| m.el);
+	let spacer = actions
+		.and_then(|n| doc.children(n).find(|k| k.kind() == Kind::Spacer))
+		.and_then(|k| cx.st.nodes.get(k.id()))
+		.map(|m| m.el);
+	let old = cx
+		.st
+		.composer
+		.ask_bar
+		.take()
+		.filter(|b| cx.ui.contains(b.el));
+	let Some(host) = host else {
+		let Some(old) = old else {
+			return false;
+		};
+		cx.ui.remove(old.el);
+		return true;
+	};
+	let mut changed = false;
+	let mut drawn = old.unwrap_or_else(|| {
+		let el = cx.ui.create(Tag::Div);
+		cx.ui.add_class(el, "sf-deco");
+		cx.ui.add_class(el, "sf-ask-bar");
+		AskBar { el, shown: BarChips::default(), glyph: kinds::effort::Glyph::default() }
+	});
+	let before = spacer
+		.filter(|&s| cx.ui.parent(s) == Some(host))
+		.or_else(|| cx.ui.children(host).first().copied());
+	let kids = cx.ui.children(host);
+	let placed = kids
+		.iter()
+		.position(|&k| k == drawn.el)
+		.is_some_and(|i| before.is_none_or(|b| b == drawn.el || kids.get(i + 1) == Some(&b)));
+	if !placed {
+		cx.ui
+			.insert_before(host, drawn.el, before.filter(|&b| b != drawn.el));
+		changed = true;
+	}
+	if drawn.shown != cx.st.composer.bar_chips.1 {
+		draw_ask_bar(cx.ui, drawn.el, &cx.st.composer.bar_chips.1, &mut drawn.glyph);
+		drawn.shown = cx.st.composer.bar_chips.1.clone();
+		changed = true;
+	}
+	cx.st.composer.ask_bar = Some(drawn);
+	changed
+}
+
+/// The model and effort chips of composer bar `bar`.
+fn bar_chips(st: &State, doc: &Document, bar: &Node) -> BarChips {
+	let mut out = BarChips::default();
+	for n in doc.children(bar) {
+		match part::composer(n) {
+			Some("model") => {
+				out.icon.clear();
+				if let Some(name) = doc
+					.children(n)
+					.find(|k| k.kind() == Kind::Icon)
+					.and_then(|k| Props(k.props()).str("name"))
+				{
+					out.icon.push_str(name);
+				}
+				out.model = copy_text(doc, n).replace('\n', " ");
+			},
+			Some("effort") => out.effort = copy_text(doc, n).replace('\n', " "),
+			_ => {},
+		}
+	}
+	out.level = kinds::effort::session(st, doc).map_or_default(|(_, level)| level);
+	out
+}
+
+/// Fills ask bar `el` with `shown` (see [`sync_ask_bar`]), its effort glyph
+/// drawn anew into `glyph`, still.
+fn draw_ask_bar<A: 'static>(
+	ui: &mut Ui<A>,
+	el: NodeId,
+	shown: &BarChips,
+	glyph: &mut kinds::effort::Glyph,
+) {
+	ui.clear_children(el);
+	*glyph = kinds::effort::Glyph::default();
+	if !shown.model.is_empty() {
+		let model = ui.create(Tag::Span);
+		ui.add_class(model, "sf-ask-model");
+		if let Some(icon) = crate::icons::named(&shown.icon) {
+			chips::append_icon(ui, model, icon);
+		}
+		let name = ui.create(Tag::Span);
+		ui.append_text(name, &shown.model);
+		ui.append(model, name);
+		ui.append(el, model);
+	}
+	if !shown.level.is_empty() || !shown.effort.is_empty() {
+		let effort = ui.create(Tag::Span);
+		ui.add_class(effort, "sf-ask-effort");
+		if !shown.level.is_empty() {
+			let g = ui.create(Tag::Span);
+			ui.add_class(g, "sf-effort");
+			kinds::effort::paint(ui, g, glyph, &shown.level, true);
+			ui.append(effort, g);
+		}
+		if !shown.effort.is_empty() {
+			let label = ui.create(Tag::Span);
+			ui.append_text(label, &shown.effort);
+			ui.append(effort, label);
+		}
+		ui.append(el, effort);
+	}
+	ui.set_attr(el, "title", "Model and thinking effort; change them once the question is answered");
+}
+
+/// The drawn element of the composer's bar ([`composer_bar`]).
+fn bar_el<A: HasUi>(cx: &Cx<'_, A>) -> Option<NodeId> {
+	composer_bar(cx.st, cx.doc())
+		.and_then(|n| cx.st.nodes.get(n.id()))
+		.map(|m| m.el)
+}
+
+/// Fills caption `el`: `span.sf-caption-name`, then `span.sf-caption-draft`
+/// (a pen and the preview) when `draft` isn't empty, `.sf-drafted` on `el`
+/// meanwhile.
+fn draw_caption<A: 'static>(ui: &mut Ui<A>, el: NodeId, name: &str, draft: &str) {
+	ui.clear_children(el);
+	ui.toggle_class(el, "sf-drafted", !draft.is_empty());
+	if !name.is_empty() {
+		let n = ui.create(Tag::Span);
+		ui.add_class(n, "sf-caption-name");
+		ui.append_text(n, name);
+		ui.append(el, n);
+	}
+	let title = if draft.is_empty() {
+		name.to_owned()
+	} else {
+		let d = ui.create(Tag::Span);
+		ui.add_class(d, "sf-caption-draft");
+		chips::append_icon(ui, d, Icon::Pen);
+		let t = ui.create(Tag::Span);
+		ui.append_text(t, draft);
+		ui.append(d, t);
+		ui.append(el, d);
+		if name.is_empty() {
+			format!("Draft: {draft}")
+		} else {
+			format!("{name}\nDraft: {draft}")
+		}
+	};
+	ui.set_attr(el, "title", title);
+}

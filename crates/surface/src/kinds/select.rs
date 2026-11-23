@@ -44,7 +44,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				icon.map(|icon| chips::append_icon(ui, parent, icon))
 			},
 			stencil_kit::controlled_select_marked,
-			move || enabled.try_borrow().is_ok_and(|state| state.listens),
+			move || enabled.try_borrow().is_ok_and(|state| state.host.listens),
 			move |_: &mut A, intent| {
 				let Ok(mut state) = events.try_borrow_mut() else {
 					return;

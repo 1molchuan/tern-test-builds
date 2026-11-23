@@ -94,7 +94,8 @@ pub struct Hit {
 	pub occurrence: Option<(Query, usize)>,
 }
 
-/// The current match as a view draws it ([`State::hit`]).
+/// The current match as a view draws it
+/// ([`Scrolling::hit`](crate::view::Scrolling::hit)).
 pub struct Found {
 	/// The match.
 	hit:      Hit,
@@ -151,10 +152,10 @@ impl Found {
 /// Shows `hit` as the current match (`None` clears it): it is opened and
 /// marked by the next [`fit`]s. The same match again changes nothing.
 pub(crate) fn set<A: 'static>(ui: &mut Ui<A>, st: &mut State, hit: Option<Hit>) {
-	if st.hit.as_ref().map(|f| &f.hit) == hit.as_ref() {
+	if st.scrolling.hit.as_ref().map(|f| &f.hit) == hit.as_ref() {
 		return;
 	}
-	if let Some(mut old) = st.hit.take() {
+	if let Some(mut old) = st.scrolling.hit.take() {
 		if let Some(m) = st.nodes.get_mut(&old.hit.id)
 			&& matches!(m.kind, stencil_term::Kind::Code)
 		{
@@ -166,7 +167,7 @@ pub(crate) fn set<A: 'static>(ui: &mut Ui<A>, st: &mut State, hit: Option<Hit>) 
 			ui.remove(layer);
 		}
 	}
-	st.hit = hit.map(|hit| Found {
+	st.scrolling.hit = hit.map(|hit| Found {
 		hit,
 		opened: Vec::new(),
 		unfolded: false,
@@ -179,13 +180,13 @@ pub(crate) fn set<A: 'static>(ui: &mut Ui<A>, st: &mut State, hit: Option<Hit>) 
 
 /// Where the current match is in `main`: (top, height), px.
 pub(crate) fn offset(st: &State) -> Option<(f32, f32)> {
-	let r = bounds(&st.hit.as_ref()?.boxes)?;
+	let r = bounds(&st.scrolling.hit.as_ref()?.boxes)?;
 	Some((r.y, r.h))
 }
 
 /// The current match's viewport rect.
 pub(crate) fn rect<A: 'static>(ui: &mut Ui<A>, st: &State) -> Option<gfx::Rect> {
-	let r = bounds(&st.hit.as_ref()?.boxes)?;
+	let r = bounds(&st.scrolling.hit.as_ref()?.boxes)?;
 	let main = ui.rect(st.regions[0]);
 	Some(gfx::Rect::new(main.x + r.x, main.y + r.y, r.w, r.h))
 }
@@ -193,7 +194,7 @@ pub(crate) fn rect<A: 'static>(ui: &mut Ui<A>, st: &State) -> Option<gfx::Rect> 
 /// Opens what hides the current match, else marks and measures it (see the
 /// module docs); true when the DOM changed. The end of [`crate::View::fit`].
 pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
-	let Some(mut found) = cx.st.hit.take() else {
+	let Some(mut found) = cx.st.scrolling.hit.take() else {
 		return false;
 	};
 	let changed = if open(cx, &mut found) {
@@ -205,7 +206,7 @@ pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	} else {
 		mark(cx, &mut found)
 	};
-	cx.st.hit = Some(found);
+	cx.st.scrolling.hit = Some(found);
 	changed
 }
 

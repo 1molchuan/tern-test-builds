@@ -1,0 +1,306 @@
+use super::*;
+use crate::{session::Session, settings::Settings};
+
+/// A Files pane button registered again under its id keeps its place
+/// with the new title and run; an unknown icon reads as `puzzle`; a
+/// click hands the handler the pane's folder, host, tab and selection
+/// and a `cx`, and what it registers meanwhile shows once it returns.
+#[test]
+fn files_buttons_replace_by_id_and_run_with_the_panes_folder_and_selection() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let entry = r#"
+		local tern = require("tern")
+		local function noop() end
+		local ok, err = pcall(tern.files.button, { id = "bad id", title = "x", run = noop })
+		assert(not ok and string.find(tostring(err), "bad id", 1, true))
+		tern.files.button({ id = "probe", title = "First", run = noop })
+		tern.files.button({ id = "plain", title = "Plain", icon = "no-such-icon", run = noop })
+		tern.files.button({
+			id = "probe",
+			title = "Probe",
+			icon = "sparkle",
+			run = function(files, cx)
+				assert(cx ~= nil, "a cx follows the pane")
+				tern.files.button({
+					id = "probe",
+					title = string.format("%s|%s|%s|%s", files.root, files.host, files.tab,
+						table.concat(files.selection, ",")),
+					icon = "sparkle",
+					run = noop,
+				})
+			end,
+		})
+	"#;
+	std::fs::write(dir.path().join("window.luau"), entry).expect("entry");
+	let package = Package {
+		dir:      dir.path().to_path_buf(),
+		manifest: manifest::Manifest {
+			schema: 1,
+			id: String::from("probe"),
+			name: String::from("Probe"),
+			version: String::from("0.1.0"),
+			window: Some(String::from("window.luau")),
+			..manifest::Manifest::default()
+		},
+		css:      String::new(),
+	};
+	let paths = Paths { plugins: dir.path().to_path_buf(), data: dir.path().join("data") };
+	let plugin = WindowPlugin::start(
+		&package,
+		"window.luau",
+		&paths,
+		"test",
+		stencil_thread::Wake::Noop,
+		&Children::default(),
+	)
+	.expect("the entry loads");
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	app.plugins = Window {
+		registry: Registry { plugins: vec![plugin], live: true, ..Registry::default() },
+		..Window::default()
+	};
+	app.plugins.rebuild();
+	let button = |id: &str, title: &str, icon: &str| FilesButton {
+		plugin: String::from("probe"),
+		id:     id.to_owned(),
+		title:  title.to_owned(),
+		icon:   icon.to_owned(),
+	};
+	assert_eq!(app.plugins.files_buttons(), [
+		button("probe", "Probe", "sparkle"),
+		button("plain", "Plain", "puzzle"),
+	]);
+
+	let files = FilesInput {
+		root:      Some(String::from("/work")),
+		host:      String::from("box"),
+		selection: vec![String::from("/work/a.rs"), String::from("/work/docs")],
+		tab:       "files",
+	};
+	assert!(files_button(&mut app, "probe", "probe", &files));
+	assert_eq!(
+		app.plugins.files_buttons()[0].title,
+		"/work|box|files|/work/a.rs,/work/docs",
+		"the handler saw the pane, and its registration took effect when it returned"
+	);
+	assert!(!files_button(&mut app, "probe", "missing", &files), "no such button");
+	assert!(!files_button(&mut app, "nobody", "probe", &files), "no such plugin");
+}
+
+/// The vertical sidebar's rows take their titles from
+/// `tern.chrome.tab_title`, as the horizontal tabs do.
+#[test]
+fn the_tab_title_formatter_titles_the_vertical_sidebar() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let entry = r#"
+		local tern = require("tern")
+		tern.chrome.tab_title(function(tab) return "Formatted" end)
+	"#;
+	std::fs::write(dir.path().join("window.luau"), entry).expect("entry");
+	let package = Package {
+		dir:      dir.path().to_path_buf(),
+		manifest: manifest::Manifest {
+			schema: 1,
+			id: String::from("titles"),
+			name: String::from("Titles"),
+			version: String::from("0.1.0"),
+			window: Some(String::from("window.luau")),
+			..manifest::Manifest::default()
+		},
+		css:      String::new(),
+	};
+	let paths = Paths { plugins: dir.path().to_path_buf(), data: dir.path().join("data") };
+	let plugin = WindowPlugin::start(
+		&package,
+		"window.luau",
+		&paths,
+		"test",
+		stencil_thread::Wake::Noop,
+		&Children::default(),
+	)
+	.expect("the entry loads");
+	let settings =
+		Settings { tabs: crate::settings::TabOrientation::Vertical, ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+	app.plugins = Window {
+		registry: Registry { plugins: vec![plugin], live: true, ..Registry::default() },
+		..Window::default()
+	};
+	app.plugins.rebuild();
+	app.render();
+	let labels: Vec<String> = app
+		.ui
+		.query_all(".tn-vt [aria-label]")
+		.expect("parses")
+		.into_iter()
+		.filter_map(|n| app.ui.attr(n, "aria-label")?.text().map(|t| t.into_owned()))
+		.collect();
+	assert!(
+		labels.iter().any(|l| l.starts_with("Formatted")),
+		"a sidebar row shows the formatted title: {labels:?}"
+	);
+}
+
+/// `tern.chrome.program_icon` choices reach the session once read, the
+/// first plugin's (in id order) for a program winning; nil takes one
+/// back, and an unknown icon or an empty program raises.
+#[test]
+fn program_icons_reach_the_session_first_plugin_first() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let start = |id: &str, entry: &str| {
+		let root = dir.path().join(id);
+		std::fs::create_dir_all(&root).expect("dir");
+		std::fs::write(root.join("window.luau"), entry).expect("entry");
+		let package = Package {
+			dir:      root.clone(),
+			manifest: manifest::Manifest {
+				schema: 1,
+				id: id.to_owned(),
+				name: id.to_owned(),
+				version: String::from("0.1.0"),
+				window: Some(String::from("window.luau")),
+				..manifest::Manifest::default()
+			},
+			css:      String::new(),
+		};
+		let paths = Paths { plugins: dir.path().to_path_buf(), data: root.join("data") };
+		WindowPlugin::start(
+			&package,
+			"window.luau",
+			&paths,
+			"test",
+			stencil_thread::Wake::Noop,
+			&Children::default(),
+		)
+		.expect("the entry loads")
+	};
+	let alpha = start(
+		"alpha",
+		r#"
+		local tern = require("tern")
+		local ok, err = pcall(tern.chrome.program_icon, "codex", "no-such-icon")
+		assert(not ok and string.find(tostring(err), "unknown icon", 1, true))
+		ok, err = pcall(tern.chrome.program_icon, " ", "sparkle")
+		assert(not ok and string.find(tostring(err), "empty program", 1, true))
+		tern.chrome.program_icon("Codex", "provider:openai")
+		tern.chrome.program_icon("vim", "sparkle")
+		tern.chrome.program_icon("vim", nil)
+	"#,
+	);
+	let beta = start(
+		"beta",
+		r#"
+		local tern = require("tern")
+		tern.chrome.program_icon("codex", "sparkle")
+		tern.chrome.program_icon("npm", "box")
+	"#,
+	);
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	app.plugins = Window {
+		registry: Registry { plugins: vec![alpha, beta], live: true, ..Registry::default() },
+		..Window::default()
+	};
+	app.plugins.rebuild();
+	settle(&mut app);
+	assert_eq!(app.session.plugin.icons, [
+		(String::from("codex"), stencil_tern_icons::Icon::ProviderOpenai),
+		(String::from("npm"), stencil_tern_icons::Icon::Box),
+	]);
+}
+
+/// A canvas split the user let go of keeps its shares as its `sizes`
+/// (what `cx.canvas:get` reads and a recreated canvas draws), and every
+/// `canvas_resized` handler of its owner hears of it with them.
+#[test]
+fn a_canvas_split_let_go_of_keeps_its_shares_and_tells_its_owner() {
+	use serde_json::json;
+	use stencil_plugins::{
+		block::canvas::{self, Change},
+		catalog::CANVAS,
+	};
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let entry = r#"
+		local tern = require("tern")
+		local seen
+		tern.on("canvas_resized", function(ev, cx)
+			local kept = cx.canvas:get(ev.pane).view.p.sizes
+			seen = string.format("%s %s %s %s %s", ev.owner, ev.node, ev.sizes[1],
+				ev.sizes[2], kept[1])
+		end)
+		tern.on("canvas_resized", function(ev, cx)
+			cx:toast("info", seen .. ", also heard")
+		end)
+	"#;
+	std::fs::write(dir.path().join("window.luau"), entry).expect("entry");
+	let package = Package {
+		dir:      dir.path().to_path_buf(),
+		manifest: manifest::Manifest {
+			schema: 1,
+			id: String::from("probe"),
+			name: String::from("Probe"),
+			version: String::from("0.1.0"),
+			window: Some(String::from("window.luau")),
+			..manifest::Manifest::default()
+		},
+		css:      String::new(),
+	};
+	let paths = Paths { plugins: dir.path().to_path_buf(), data: dir.path().join("data") };
+	let plugin = WindowPlugin::start(
+		&package,
+		"window.luau",
+		&paths,
+		"test",
+		stencil_thread::Wake::Noop,
+		&Children::default(),
+	)
+	.expect("the entry loads");
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	app.plugins = Window {
+		registry: Registry { plugins: vec![plugin], live: true, ..Registry::default() },
+		..Window::default()
+	};
+	app.plugins.rebuild();
+	let pane = app
+		.session
+		.new_plugin_block(
+			crate::session::hosts::LOCAL,
+			CANVAS,
+			Vec::new(),
+			None,
+			crate::session::file::Where::Beside,
+		)
+		.expect("a canvas");
+	let open = Change::from_value(&json!({
+		"owner": "probe", "title": "Tasks",
+		"view": {"k": "split", "p": {"key": "regions", "dir": "col", "sizes": [0.4, 0.6]},
+			"c": [{"k": "col"}, {"k": "col"}]},
+	}))
+	.expect("a canvas change");
+	app.session.write_canvas(pane, canvas::envelope(&open));
+	// Handlers' toasts as the window shows them (rendering takes them out
+	// of the session's queue).
+	let shown = |app: &Tern| -> Vec<String> {
+		let ui = &app.ui;
+		ui.children(ui.body())
+			.iter()
+			.copied()
+			.filter(|&node| ui.has_class(node, "toast"))
+			.map(|node| ui.text_content(node))
+			.collect()
+	};
+	let before = shown(&app).len();
+	// What the split sends as the user lets go of its handle.
+	let release = json!({"ev": "change", "id": "main.regions", "value": [0.55, 0.45]});
+	crate::plugins::canvas_event(&mut app, pane, release);
+	let kept = crate::plugins::cx::canvas::get(&app.session, pane)
+		.and_then(|c| c.view)
+		.expect("the canvas's view");
+	assert_eq!(kept["p"]["sizes"], json!([0.55, 0.45]));
+	assert_eq!(kept["p"]["dir"], "col", "the rest of the split as it was");
+	assert_eq!(shown(&app)[before..], ["probe main.regions 0.55 0.45 0.55, also heard"]);
+	// A `change` of a node that is no split: nothing kept, nobody told.
+	let other = json!({"ev": "change", "id": "main.regions.0", "value": [1.0]});
+	crate::plugins::canvas_event(&mut app, pane, other);
+	assert_eq!(shown(&app).len(), before + 1);
+}

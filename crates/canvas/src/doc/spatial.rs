@@ -101,7 +101,7 @@ impl Grid {
 				}
 				return;
 			},
-			(Some(_), _) => self.remove(id),
+			(Some(_), _) => self.unplace(id),
 			(None, _) => {},
 		}
 		if let Some(span) = span {
@@ -121,6 +121,12 @@ impl Grid {
 
 	/// Unfiles `id` (nothing when it is not filed).
 	pub(super) fn remove(&mut self, id: Id) {
+		self.unplace(id);
+	}
+
+	/// Takes `id` out of `at` and out of the cells or big list it names: the
+	/// one way an id leaves the grid, so `at` never outlives its entries.
+	fn unplace(&mut self, id: Id) {
 		match self.at.remove(&id) {
 			Some(Place::Cells(span)) => {
 				for cell in span.cells() {

@@ -33,10 +33,7 @@ use std::{
 	collections::HashMap,
 	fmt, io,
 	net::SocketAddr,
-	sync::{
-		Arc,
-		atomic::{AtomicBool, Ordering},
-	},
+	sync::Arc,
 	time::{Duration, Instant},
 };
 
@@ -194,15 +191,23 @@ struct Shared {
 	inbound_rx: flume::Receiver<Relayed>,
 	/// Asks the task to ping the relay now.
 	check:      Notify,
+	/// What its handles report of it ([`LinkStatus`]).
+	status:     Mutex<LinkStatus>,
+}
+
+/// A link's status as its handles report it, under one lock since a link
+/// that comes up or is welcomed changes several fields at once.
+#[derive(Default)]
+struct LinkStatus {
 	/// Why the last dial or link failed, until a dial succeeds.
-	last_error: Mutex<Option<RelayError>>,
+	last_error: Option<RelayError>,
 	/// The node's address as the relay saw it last.
-	observed:   Mutex<Option<SocketAddr>>,
+	observed:   Option<SocketAddr>,
 	/// When the current (or last) link came up.
-	up_at:      Mutex<Option<Instant>>,
+	up_at:      Option<Instant>,
 	/// Whether the relay welcomed the current (or last) link: it took the
 	/// node's proof, so the link lived.
-	welcomed:   AtomicBool,
+	welcomed:   bool,
 }
 
 /// The links as their watchers see them.
@@ -559,10 +564,7 @@ impl RelayLink {
 			inbound_tx,
 			inbound_rx,
 			check: Notify::new(),
-			last_error: Mutex::new(None),
-			observed: Mutex::new(None),
-			up_at: Mutex::new(None),
-			welcomed: AtomicBool::new(false),
+			status: Mutex::default(),
 		});
 		let task = tokio::spawn(run(Arc::clone(&shared)));
 		Ok(Self { shared, task: Arc::new(Task(task)) })
@@ -581,12 +583,12 @@ impl RelayLink {
 
 	/// The node's address as the relay saw it on the last link.
 	pub fn observed(&self) -> Option<SocketAddr> {
-		*self.shared.observed.lock()
+		self.shared.status.lock().observed
 	}
 
 	/// Why the last dial or link failed, while no dial has succeeded since.
 	pub fn last_error(&self) -> Option<RelayError> {
-		self.shared.last_error.lock().clone()
+		self.shared.status.lock().last_error.clone()
 	}
 
 	/// The synthetic address to dial `peer` at through the relay, once the
@@ -624,8 +626,9 @@ impl RelayLink {
 		let Some(link) = link else {
 			return Err(
 				shared
-					.last_error
+					.status
 					.lock()
+					.last_error
 					.clone()
 					.unwrap_or(RelayError::Timeout(within)),
 			);
@@ -661,7 +664,7 @@ impl RelayLink {
 			.peers
 			.get(&peer)
 			.map_or_default(|slot| slot.stages);
-		stages.up = *shared.up_at.lock();
+		stages.up = shared.status.lock().up_at;
 		stages
 	}
 
@@ -734,8 +737,11 @@ impl Shared {
 	/// what waited for them goes along).
 	fn came_up(&self, v2: bool) {
 		let now = Instant::now();
-		*self.up_at.lock() = Some(now);
-		self.welcomed.store(false, Ordering::Relaxed);
+		{
+			let mut status = self.status.lock();
+			status.up_at = Some(now);
+			status.welcomed = false;
+		}
 		{
 			let mut table = self.table.lock();
 			table.forget_routes();
@@ -848,8 +854,9 @@ impl Shared {
 				Frame::Gone { route } => self.gone(route),
 				Frame::Pong(n) => pong = Some(n),
 				Frame::Welcome { observed } => {
-					*self.observed.lock() = Some(observed);
-					self.welcomed.store(true, Ordering::Relaxed);
+					let mut status = self.status.lock();
+					status.observed = Some(observed);
+					status.welcomed = true;
 				},
 				Frame::Closing { reason, retry_after } => {
 					return Err(RelayError::Closed { reason: reason.into(), retry_after });
@@ -873,10 +880,10 @@ async fn run(shared: Arc<Shared>) {
 			.unwrap_or(Err(RelayError::Timeout(DIAL_TIMEOUT)));
 		let wait = match dialed {
 			Ok((link, v2)) => {
-				*shared.last_error.lock() = None;
+				shared.status.lock().last_error = None;
 				let began = Instant::now();
 				let ended = carry(&shared, link, v2).await;
-				let welcomed = shared.welcomed.load(Ordering::Relaxed);
+				let welcomed = shared.status.lock().welcomed;
 				tracing::debug!(error = %ended, welcomed, relay = %shared.target.url, "the relay link ended");
 				failures = if welcomed && began.elapsed() >= SHORT_LIVED {
 					0
@@ -884,7 +891,7 @@ async fn run(shared: Arc<Shared>) {
 					failures + 1
 				};
 				let wait = redial_after(&ended, failures, welcomed);
-				*shared.last_error.lock() = Some(ended.clone());
+				shared.status.lock().last_error = Some(ended.clone());
 				shared.went_down(ended);
 				wait
 			},
@@ -892,7 +899,7 @@ async fn run(shared: Arc<Shared>) {
 				failures += 1;
 				tracing::debug!(error = %error, relay = %shared.target.url, "cannot reach the relay");
 				let wait = redial_after(&error, failures, false);
-				*shared.last_error.lock() = Some(error);
+				shared.status.lock().last_error = Some(error);
 				wait
 			},
 		};

@@ -200,19 +200,19 @@ impl CodeView {
 			version: doc.version,
 			range:   self.sels.primary().range(),
 			single:  self.sels.len() == 1,
-			find:    self.find.marks_shown(),
+			find:    self.search.find.marks_shown(),
 		};
-		if self.occur.key.as_ref() == Some(&key) {
+		if self.search.occur.key.as_ref() == Some(&key) {
 			return false;
 		}
 		let q = (!key.find).then(|| query(&doc.text, &self.sels)).flatten();
 		let count = (doc.meta.tier().occurrences() && self.layout == Layout::Block)
 			.then_some(ui.now + QUIET_MS);
-		if self.occur.reset(key, q.as_ref(), count) {
+		if self.search.occur.reset(key, q.as_ref(), count) {
 			self.sync_marks(ui, doc);
 		}
-		if self.occur.due > 0.0 {
-			ui.wake_at(self.occur.due);
+		if self.search.occur.due > 0.0 {
+			ui.wake_at(self.search.occur.due);
 		}
 		true
 	}
@@ -226,7 +226,7 @@ impl CodeView {
 		span: Range<usize>,
 	) {
 		self.refresh_occur(ui, doc);
-		self.occur.scan(&doc.text, span);
+		self.search.occur.scan(&doc.text, span);
 	}
 
 	/// Catches a change no layout saw, starts the count once the selection
@@ -235,10 +235,10 @@ impl CodeView {
 		if self.refresh_occur(ui, doc) {
 			self.layout(ui, doc);
 		}
-		if let Some(due) = self.occur.start(&doc.text, now, doc.waker().clone()) {
+		if let Some(due) = self.search.occur.start(&doc.text, now, doc.waker().clone()) {
 			ui.wake_at(due);
 		}
-		if self.occur.pull() {
+		if self.search.occur.pull() {
 			self.sync_marks(ui, doc);
 		}
 	}

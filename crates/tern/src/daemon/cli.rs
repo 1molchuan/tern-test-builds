@@ -397,11 +397,11 @@ fn finish(name: &str, outcome: Result<ExitCode, Fail>) -> ExitCode {
 	match outcome {
 		Ok(code) => code,
 		Err(Fail::Usage(why)) => {
-			eprintln!("tern {name}: {why}\n\n{}", usage(name));
+			stencil_trace::errln!("tern {name}: {why}\n\n{}", usage(name));
 			ExitCode::from(2)
 		},
 		Err(Fail::Io(error)) => {
-			eprintln!("tern {name}: {error}");
+			stencil_trace::errln!("tern {name}: {error}");
 			ExitCode::from(if error.kind() == io::ErrorKind::TimedOut {
 				124
 			} else {
@@ -1095,7 +1095,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			args.allow(&["--force"])?;
 			let added = plugin::install(source, args.has("--force"))?;
 			if let Some(warning) = &added.warning {
-				eprintln!("tern {name}: warning: {warning}");
+				stencil_trace::errln!("tern {name}: warning: {warning}");
 			}
 			if json {
 				print_json(&added)?;
@@ -1171,7 +1171,7 @@ fn reloaded(window: &str, json: bool) {
 	let note = plugin::apply(window);
 	if json {
 		if !note.is_empty() {
-			eprintln!("{note}");
+			stencil_trace::errln!("{note}");
 		}
 	} else {
 		out(&note);

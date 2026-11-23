@@ -341,13 +341,13 @@ impl Grid {
 	/// prompt rows and on folds' markers, and a prompt stepper in place of
 	/// the back-to-live pill (see `inline.rs`). Off by default.
 	pub fn set_touch<A: TermHost>(&mut self, ui: &mut Ui<A>, on: bool) {
-		if on == self.inline.is_some() {
+		if on == self.fingers.inline.is_some() {
 			return;
 		}
 		ui.toggle_class(self.root, "touch", on);
 		if on {
-			self.inline = Some(Inline::mount(ui, self.body, self.root, self.id));
-		} else if let Some(inline) = self.inline.take() {
+			self.fingers.inline = Some(Inline::mount(ui, self.body, self.root, self.id));
+		} else if let Some(inline) = self.fingers.inline.take() {
 			inline.unmount(ui);
 		}
 		let now = ui.now;
@@ -359,8 +359,8 @@ impl Grid {
 	/// reduced; `end`: `to` is the live end, which output arriving on the
 	/// way moves along.
 	fn glide_view<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal, to: f64, end: bool) {
-		let from = self.scroll;
-		if !self.pixels || ui.reduced_motion || (to - from).abs() < 1.0 {
+		let from = self.view.scroll;
+		if !self.view.pixels || ui.reduced_motion || (to - from).abs() < 1.0 {
 			if end {
 				self.scroll_to_end(ui, term);
 			} else {
@@ -369,10 +369,10 @@ impl Grid {
 			return;
 		}
 		let max = self.tail();
-		self.glide = None;
-		self.motion.clear();
-		self.motion.push(to - from, ui.now, from, max);
-		self.wheel_end = end;
+		self.scrolling.glide = None;
+		self.scrolling.motion.clear();
+		self.scrolling.motion.push(to - from, ui.now, from, max);
+		self.scrolling.wheel_end = end;
 		self.show_bar(ui);
 	}
 }
@@ -380,12 +380,12 @@ impl Grid {
 /// Places `grid`'s touch controls for the frame just drawn from `screen`
 /// with cell metrics `m`.
 pub fn sync<A: 'static>(grid: &mut Grid, ui: &mut Ui<A>, screen: &Screen, m: Metrics) {
-	let Some(mut inline) = grid.inline.take() else {
+	let Some(mut inline) = grid.fingers.inline.take() else {
 		return;
 	};
 	let this = &*grid;
 	{
-		let view = px(this.view_h);
+		let view = px(this.view.view_h);
 		if inline.clip.map(f32::to_bits) != Some(view.to_bits()) {
 			inline.clip = Some(view);
 			ui.style(inline.host).set(P::Height, view);
@@ -406,12 +406,13 @@ pub fn sync<A: 'static>(grid: &mut Grid, ui: &mut Ui<A>, screen: &Screen, m: Met
 			let offset = i64::try_from(screen.display_offset()).unwrap_or(0);
 			let rows = i64::from(screen.rows());
 			let top_of = |range: i64| {
-				let top = px(this.layout.y(range) - this.scroll);
+				let top = px(this.view.layout.y(range) - this.view.scroll);
 				this.shows(range, top, m.h).then_some(top)
 			};
 			// A lens block shows its command's status in its header.
 			let lensed = |f: &Failed| {
 				this
+					.surfaces
 					.anchors
 					.iter()
 					.any(|&(row, _)| row > f.row && row < f.next)
@@ -441,7 +442,7 @@ pub fn sync<A: 'static>(grid: &mut Grid, ui: &mut Ui<A>, screen: &Screen, m: Met
 			}
 		}
 		inline.place(ui, wants);
-		let new = if this.up > 0 {
+		let new = if this.pill.up > 0 {
 			let pushed = screen.lines_pushed();
 			pushed - *inline.away.get_or_insert(pushed)
 		} else {
@@ -450,7 +451,7 @@ pub fn sync<A: 'static>(grid: &mut Grid, ui: &mut Ui<A>, screen: &Screen, m: Met
 		};
 		inline.count(ui, new);
 	}
-	grid.inline = Some(inline);
+	grid.fingers.inline = Some(inline);
 }
 
 /// The stepper's ↑ (`delta` -1) or ↓ (1) on grid `id`: the view moves to the
@@ -460,11 +461,11 @@ fn step_prompt<A: TermHost>(app: &mut A, id: u64, delta: i32) {
 		let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
 			return;
 		};
-		let from = grid.scroll;
+		let from = grid.view.scroll;
 		let moved = grid.scroll_to_prompt(ui, term, delta);
-		if moved && grid.pixels && !ui.reduced_motion {
+		if moved && grid.view.pixels && !ui.reduced_motion {
 			// Back where it was, then on there smoothly.
-			let to = grid.scroll;
+			let to = grid.view.scroll;
 			grid.scroll_to(ui, term, from);
 			grid.glide_view(ui, term, to, false);
 		}
@@ -510,7 +511,7 @@ pub fn click<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 			.is_some()
 		{
 			Some(Tapped::Menu)
-		} else if grid.inline.is_some()
+		} else if grid.fingers.inline.is_some()
 			&& let Some(el) = ui.closest(ev.target, ".tv-chip.fold")
 			&& let Some(row) = ui
 				.attr(el, "data-row")

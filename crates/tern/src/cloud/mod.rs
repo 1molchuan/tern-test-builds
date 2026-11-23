@@ -85,7 +85,7 @@ pub fn main() -> ExitCode {
 		[command, dir] if command == "apply" => apply::run(Path::new(dir)),
 		[command, dir] if command == "pack" => pack::run(Path::new(dir)),
 		_ => {
-			eprintln!("usage: tern cloud <apply|pack> DIR");
+			stencil_trace::errln!("usage: tern cloud <apply|pack> DIR");
 			ExitCode::from(2)
 		},
 	}

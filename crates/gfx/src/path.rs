@@ -1556,7 +1556,7 @@ const STORE_SHAPES: usize = 8192;
 const STORE_FRAGMENT_ARRAYS: u32 = 4;
 
 #[derive(Debug)]
-pub(crate) struct PathStore {
+pub struct PathStore {
 	/// The rows, on a device that binds them ([`Self::supported`]): one
 	/// unused row where the GPU had no room for them, so the primitive
 	/// pipelines' bindings stay whole. Without rows every path is encoded
@@ -1821,7 +1821,7 @@ struct Request {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct PathMemo {
+pub struct PathMemo {
 	recording: Option<(u64, u32, u64)>,
 	shapes:    HashMap<MemoKey, Option<Stored>>,
 	pending:   HashMap<MemoKey, Request>,
@@ -2045,7 +2045,7 @@ mod tests {
 			let clear = stencil_color::Rgba::BLACK;
 			let scene = path_scene();
 			let image = renderer.render_to_image(gpu, &scene, &mut NoGlyphs, WIDTH, 120, 1.5, clear);
-			let rows = renderer.scratch[0].canvas.data.len();
+			let rows = renderer.scratch[0].canvas.bufs.data.len();
 			let store = &renderer.sh.path_store;
 			(image, rows, store.binding().is_some(), store.keeps(), store.next - 1)
 		};

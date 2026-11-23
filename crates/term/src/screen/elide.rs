@@ -399,7 +399,7 @@ impl Screen {
 	/// cap, or the fold length if more, so output too short to fold keeps
 	/// every line.
 	fn output_budget(&self) -> usize {
-		(self.history_cap / BUDGET_SHARE)
+		(self.scroll.history_cap / BUDGET_SHARE)
 			.max(MIN_BUDGET)
 			.max(self.fold_lines().unwrap_or(0))
 	}
@@ -416,7 +416,7 @@ impl Screen {
 	/// (an overflow's included). Touch hosts draw a control over it.
 	#[must_use]
 	pub fn fold_at(&self, row: u16) -> Option<(u64, bool)> {
-		match self.elided.markers[self.marker_index(row)?].kind {
+		match self.shell.elided.markers[self.marker_index(row)?].kind {
 			Kind::Fold { hidden, open, .. } => Some((hidden, open)),
 			Kind::Overflow { .. } => None,
 		}
@@ -437,7 +437,7 @@ impl Screen {
 			return false;
 		}
 		let bottom = self.abs_row(self.rows - 1);
-		let markers = &self.elided.markers;
+		let markers = &self.shell.elided.markers;
 		let Some(i) = markers
 			.iter()
 			.rposition(|m| is_fold(m) && m.abs <= bottom)
@@ -454,13 +454,13 @@ impl Screen {
 	/// the alternate screen or while images are placed. True when one
 	/// opened.
 	pub fn unfold_matches(&mut self, marker: &SearchMarker) -> bool {
-		if self.alt_screen() || self.graphics_main.has_any_images() {
+		if self.alt_screen() || self.gfx.main.has_any_images() {
 			return false;
 		}
 		let mut opened = false;
 		// Newest first: unfolding puts the markers a fold held after it.
-		for i in (0..self.elided.markers.len()).rev() {
-			let Kind::Fold { store, open: false, .. } = &self.elided.markers[i].kind else {
+		for i in (0..self.shell.elided.markers.len()).rev() {
+			let Kind::Fold { store, open: false, .. } = &self.shell.elided.markers[i].kind else {
 				continue;
 			};
 			if store.lines().any(|line| marker.finds(&line)) {
@@ -479,6 +479,7 @@ impl Screen {
 		}
 		let abs = self.abs_row(row);
 		self
+			.shell
 			.elided
 			.markers
 			.binary_search_by_key(&abs, |m| m.abs)
@@ -488,12 +489,12 @@ impl Screen {
 	/// Does what clicking marker `i` does: nothing for a fold while images
 	/// are placed, whose placements would not follow the lines.
 	fn activate(&mut self, i: usize) -> Option<MarkerClick> {
-		let abs = self.elided.markers[i].abs;
-		let open = match &self.elided.markers[i].kind {
+		let abs = self.shell.elided.markers[i].abs;
+		let open = match &self.shell.elided.markers[i].kind {
 			Kind::Overflow { .. } => None,
 			Kind::Fold { open, .. } => Some(*open),
 		};
-		if open.is_some() && self.graphics_main.has_any_images() {
+		if open.is_some() && self.gfx.main.has_any_images() {
 			return None;
 		}
 		Some(match open {
@@ -514,6 +515,7 @@ impl Screen {
 	/// on and a length set ([`crate::SurfaceEnv::fold_lines`]).
 	fn fold_lines(&self) -> Option<usize> {
 		let lines = self
+			.tsp
 			.surfaces
 			.env
 			.fold_lines
@@ -533,27 +535,30 @@ impl Screen {
 	fn elidable(&self, start: u64) -> bool {
 		self.folds_output()
 			&& !self.alt_screen()
-			&& self.lens.is_none()
-			&& !self.graphics_main.has_any_images()
+			&& self.shell.lens.is_none()
+			&& !self.gfx.main.has_any_images()
+			&& self.tsp.anchors.back().is_none_or(|&(abs, _)| abs < start)
 			&& self
-				.surface_anchors
+				.shell
+				.bar_index
 				.back()
-				.is_none_or(|&(abs, _)| abs < start)
-			&& self.bar_index.back().is_none_or(|(abs, _)| *abs < start)
+				.is_none_or(|(abs, _)| *abs < start)
 	}
 
 	/// `OSC 133;C`: a command's output starts on the cursor's row.
 	pub(super) fn elide_started(&mut self) {
-		let running = (self.folds_output() && !self.alt_screen())
-			.then(|| Running { start: self.pushed + self.cursor.row as u64, overflow: false });
-		self.elided.running = running;
+		let running = (self.folds_output() && !self.alt_screen()).then(|| Running {
+			start:    self.scroll.pushed + self.cursor.row as u64,
+			overflow: false,
+		});
+		self.shell.elided.running = running;
 	}
 
 	/// A line entered the scrollback ([`Screen::push_history`]): past half
 	/// the running command's budget its overflow marker goes in, and past
 	/// the budget pages after the marker leave.
 	pub(super) fn elide_pushed(&mut self) {
-		let Some(run) = self.elided.running else {
+		let Some(run) = self.shell.elided.running else {
 			return;
 		};
 		let budget = self.output_budget();
@@ -561,42 +566,43 @@ impl Screen {
 		if !run.overflow {
 			// The marker takes a page's last line, so the lines after it
 			// come in whole pages.
-			if self.pushed.saturating_sub(run.start) < head as u64
-				|| self.history.slot(self.history.len()) != PAGE - 1
+			if self.scroll.pushed.saturating_sub(run.start) < head as u64
+				|| self.scroll.history.slot(self.scroll.history.len()) != PAGE - 1
 				|| !self.elidable(run.start)
 			{
 				return;
 			}
 			// The line above may not continue into the marker.
-			if let Some(last) = self.history.len().checked_sub(1)
-				&& let Some(line) = self.history.get_mut(last)
+			if let Some(last) = self.scroll.history.len().checked_sub(1)
+				&& let Some(line) = self.scroll.history.get_mut(last)
 			{
 				line.wrapped = false;
 			}
-			let abs = self.pushed;
+			let abs = self.scroll.pushed;
 			let store = Store::new(self.cols);
 			self
+				.shell
 				.elided
 				.markers
 				.push_back(Marker { abs, kind: Kind::Overflow { store, dropped: 0 } });
-			if let Some(run) = &mut self.elided.running {
+			if let Some(run) = &mut self.shell.elided.running {
 				run.overflow = true;
 			}
 			let line = self.marker_line(&overflow_text(0));
 			self.push_history(line);
 			return;
 		}
-		let Some(marker) = self.elided.markers.back().map(|m| m.abs) else {
+		let Some(marker) = self.shell.elided.markers.back().map(|m| m.abs) else {
 			return;
 		};
 		let tail = budget - head;
 		let chunk = (tail / 2 / PAGE).max(1) * PAGE;
-		let after = self.pushed.saturating_sub(marker + 1);
+		let after = self.scroll.pushed.saturating_sub(marker + 1);
 		if after < (tail + chunk) as u64 || !self.elidable(run.start) {
 			return;
 		}
-		let len = self.history.len();
-		let oldest = self.pushed - len as u64;
+		let len = self.scroll.history.len();
+		let oldest = self.scroll.pushed - len as u64;
 		let Some(first) = marker
 			.checked_sub(oldest)
 			.and_then(|i| usize::try_from(i).ok())
@@ -605,12 +611,12 @@ impl Screen {
 			return;
 		};
 		let pages = (usize::try_from(after).unwrap_or(usize::MAX) - tail) / PAGE;
-		let taken = self.history.remove_pages(first, pages);
+		let taken = self.scroll.history.remove_pages(first, pages);
 		if taken.is_empty() {
 			// A resize moved the pages off their bounds: the next page's
 			// end starts another marker.
-			if self.history.slot(first) != 0
-				&& let Some(run) = &mut self.elided.running
+			if self.scroll.history.slot(first) != 0
+				&& let Some(run) = &mut self.shell.elided.running
 			{
 				run.overflow = false;
 			}
@@ -620,7 +626,7 @@ impl Screen {
 		self.history_spliced(marker + 1, removed as u64, 0, len);
 		let (mut lines, mut bytes) = (0, 0);
 		if let Some(Marker { kind: Kind::Overflow { store, dropped }, .. }) =
-			self.elided.markers.back_mut()
+			self.shell.elided.markers.back_mut()
 		{
 			let before = store.bytes;
 			for page in taken {
@@ -629,7 +635,7 @@ impl Screen {
 			lines = store.len as u64 + *dropped;
 			bytes = store.bytes - before;
 		}
-		self.elided.kept += bytes;
+		self.shell.elided.kept += bytes;
 		self.shed();
 		self.set_marker_text(marker, &overflow_text(lines));
 	}
@@ -662,7 +668,7 @@ impl Screen {
 			}
 		}
 		let limit = KEEP_BYTES;
-		let Elided { markers, kept, .. } = &mut self.elided;
+		let Elided { markers, kept, .. } = &mut self.shell.elided;
 		let mut texts = Vec::new();
 		for m in markers.iter_mut() {
 			if *kept <= limit {
@@ -680,22 +686,22 @@ impl Screen {
 	/// The running command ended (`OSC 133;D`, or the next prompt): output
 	/// longer than the fold length folds.
 	pub(super) fn elide_finished(&mut self) {
-		let Some(run) = self.elided.running.take() else {
+		let Some(run) = self.shell.elided.running.take() else {
 			return;
 		};
 		let Some(least) = self.fold_lines().filter(|_| self.elidable(run.start)) else {
 			return;
 		};
-		let oldest = self.pushed - self.history.len() as u64;
+		let oldest = self.scroll.pushed - self.scroll.history.len() as u64;
 		let row = self.cursor.row.min(self.rows - 1);
-		let end = self.pushed + row as u64 + u64::from(self.cursor.col > 0);
+		let end = self.scroll.pushed + row as u64 + u64::from(self.cursor.col > 0);
 		let start = run.start.max(oldest);
 		let least = least.max(FOLD_HEAD + FOLD_TAIL + 2);
 		if end.saturating_sub(start) <= least as u64 {
 			return;
 		}
 		let lo = start + FOLD_HEAD as u64;
-		let hi = end.saturating_sub(FOLD_TAIL as u64).min(self.pushed);
+		let hi = end.saturating_sub(FOLD_TAIL as u64).min(self.scroll.pushed);
 		if hi < lo + 2 {
 			return;
 		}
@@ -704,31 +710,38 @@ impl Screen {
 
 	/// Folds scrollback lines `lo..hi` (absolute) away behind a marker.
 	fn fold(&mut self, lo: u64, hi: u64) {
-		let len = self.history.len();
-		let oldest = self.pushed - len as u64;
+		let len = self.scroll.history.len();
+		let oldest = self.scroll.pushed - len as u64;
 		let (Ok(at), Ok(n)) = (usize::try_from(lo - oldest), usize::try_from(hi - lo)) else {
 			return;
 		};
 		let nested = self.take_markers(lo, hi);
 		let hidden = (n - nested.len()) as u64 + nested.iter().map(|(_, m)| m.lines()).sum::<u64>();
 		// The line above may not continue into the marker.
-		if let Some(line) = at.checked_sub(1).and_then(|i| self.history.get_mut(i)) {
+		if let Some(line) = at
+			.checked_sub(1)
+			.and_then(|i| self.scroll.history.get_mut(i))
+		{
 			line.wrapped = false;
 		}
 		let marker = self.marker_line(&fold_text(hidden, false));
 		let store = self.splice(at, n, std::iter::once(marker));
 		self.history_spliced(lo, n as u64, 1, len);
-		let i = self.elided.markers.partition_point(|m| m.abs < lo);
+		let i = self.shell.elided.markers.partition_point(|m| m.abs < lo);
 		let kind = Kind::Fold { store, open: false, len: n, hidden, nested };
-		self.elided.markers.insert(i, Marker { abs: lo, kind });
-		self.elided.folded += n;
+		self
+			.shell
+			.elided
+			.markers
+			.insert(i, Marker { abs: lo, kind });
+		self.shell.elided.folded += n;
 	}
 
 	/// Puts fold `i`'s lines back after its marker.
 	fn unfold(&mut self, i: usize) {
-		let abs = self.elided.markers[i].abs;
-		let len = self.history.len();
-		let oldest = self.pushed - len as u64;
+		let abs = self.shell.elided.markers[i].abs;
+		let len = self.scroll.history.len();
+		let oldest = self.scroll.pushed - len as u64;
 		let Some(at) = abs
 			.checked_sub(oldest)
 			.and_then(|i| usize::try_from(i).ok())
@@ -736,7 +749,8 @@ impl Screen {
 		else {
 			return;
 		};
-		let Kind::Fold { store, open, nested, hidden, .. } = &mut self.elided.markers[i].kind else {
+		let Kind::Fold { store, open, nested, hidden, .. } = &mut self.shell.elided.markers[i].kind
+		else {
 			return;
 		};
 		if *open {
@@ -769,27 +783,27 @@ impl Screen {
 			if !is_fold(&m) {
 				texts.push((m.abs, overflow_text(m.lines())));
 			}
-			self.elided.markers.insert(i + 1 + k, m);
+			self.shell.elided.markers.insert(i + 1 + k, m);
 		}
 		for (line, text) in texts {
 			self.set_marker_text(line, &text);
 		}
-		if let Kind::Fold { len, .. } = &mut self.elided.markers[i].kind {
+		if let Kind::Fold { len, .. } = &mut self.shell.elided.markers[i].kind {
 			*len = n;
 		}
-		self.elided.folded = self.elided.folded.saturating_sub(store.len);
+		self.shell.elided.folded = self.shell.elided.folded.saturating_sub(store.len);
 		self.set_marker_text(abs, &fold_text(hidden, true));
 	}
 
 	/// Takes open fold `i`'s lines out again.
 	fn refold(&mut self, i: usize) {
-		let abs = self.elided.markers[i].abs;
-		let (n, hidden) = match &self.elided.markers[i].kind {
+		let abs = self.shell.elided.markers[i].abs;
+		let (n, hidden) = match &self.shell.elided.markers[i].kind {
 			Kind::Fold { open: true, len, hidden, .. } => (*len, *hidden),
 			_ => return,
 		};
-		let len = self.history.len();
-		let oldest = self.pushed - len as u64;
+		let len = self.scroll.history.len();
+		let oldest = self.scroll.pushed - len as u64;
 		let Some(at) = abs
 			.checked_sub(oldest)
 			.and_then(|i| usize::try_from(i).ok())
@@ -801,26 +815,28 @@ impl Screen {
 		let nested = self.take_markers(abs + 1, abs + 1 + n as u64);
 		let store = self.splice(at, n, std::iter::empty());
 		self.history_spliced(abs + 1, n as u64, 0, len);
-		if let Kind::Fold { store: kept, open, nested: held, .. } = &mut self.elided.markers[i].kind {
+		if let Kind::Fold { store: kept, open, nested: held, .. } =
+			&mut self.shell.elided.markers[i].kind
+		{
 			*kept = store;
 			*open = false;
 			*held = nested;
 		}
-		self.elided.folded += n;
+		self.shell.elided.folded += n;
 		self.set_marker_text(abs, &fold_text(hidden, false));
 	}
 
 	/// Takes the markers on absolute lines `lo..hi` out of the index, by
 	/// line from `lo`.
 	fn take_markers(&mut self, lo: u64, hi: u64) -> Vec<(usize, Marker)> {
-		let markers = &mut self.elided.markers;
+		let markers = &mut self.shell.elided.markers;
 		let from = markers.partition_point(|m| m.abs < lo);
 		let to = markers.partition_point(|m| m.abs < hi);
 		let taken = markers
 			.drain(from..to)
 			.map(|m| (usize::try_from(m.abs - lo).unwrap_or(usize::MAX), m))
 			.collect();
-		self.elided.check_running();
+		self.shell.elided.check_running();
 		taken
 	}
 
@@ -831,15 +847,17 @@ impl Screen {
 	/// scrollback a page at a time, as a resize does.
 	fn splice(&mut self, at: usize, remove: usize, insert: impl Iterator<Item = Line>) -> Store {
 		let mut store = Store::new(self.cols);
-		let after = self.history.len().saturating_sub(at + remove);
+		let after = self.scroll.history.len().saturating_sub(at + remove);
 		if after <= NEAR {
-			let mut kept: Vec<Line> = (0..after).filter_map(|_| self.history.pop_back()).collect();
+			let mut kept: Vec<Line> = (0..after)
+				.filter_map(|_| self.scroll.history.pop_back())
+				.collect();
 			// Popped newest first: the removed lines a page at a time, each
 			// turned back around.
 			let mut runs = Vec::new();
 			let mut run = Vec::new();
 			for _ in 0..remove {
-				let Some(line) = self.history.pop_back() else {
+				let Some(line) = self.scroll.history.pop_back() else {
 					break;
 				};
 				run.push(line);
@@ -854,14 +872,14 @@ impl Screen {
 				store.push(run);
 			}
 			for line in insert {
-				self.history.push_back(line);
+				self.scroll.history.push_back(line);
 			}
 			kept.reverse();
 			for line in kept {
-				self.history.push_back(line);
+				self.scroll.history.push_back(line);
 			}
 		} else {
-			let old = std::mem::take(&mut self.history);
+			let old = std::mem::take(&mut self.scroll.history);
 			let mut insert = Some(insert);
 			let mut run = Vec::new();
 			for (i, line) in old.into_lines().enumerate() {
@@ -869,7 +887,7 @@ impl Screen {
 					&& let Some(lines) = insert.take()
 				{
 					for line in lines {
-						self.history.push_back(line);
+						self.scroll.history.push_back(line);
 					}
 				}
 				if (at..at + remove).contains(&i) {
@@ -878,12 +896,12 @@ impl Screen {
 						store.push(std::mem::take(&mut run));
 					}
 				} else {
-					self.history.push_back(line);
+					self.scroll.history.push_back(line);
 				}
 			}
 			if let Some(lines) = insert {
 				for line in lines {
-					self.history.push_back(line);
+					self.scroll.history.push_back(line);
 				}
 			}
 			store.push(run);
@@ -897,10 +915,10 @@ impl Screen {
 	/// the splice when its text left). A selection reaching the splice
 	/// goes.
 	fn history_spliced(&mut self, at: u64, removed: u64, inserted: u64, len: usize) {
-		let oldest = self.pushed - len as u64;
+		let oldest = self.scroll.pushed - len as u64;
 		let index = usize::try_from(at - oldest).unwrap_or(usize::MAX);
 		let (gone, came) = (removed as usize, inserted as usize);
-		let top = len - self.offset.min(len);
+		let top = len - self.scroll.offset.min(len);
 		let top = if top < index {
 			top
 		} else if top < index + gone {
@@ -908,9 +926,9 @@ impl Screen {
 		} else {
 			top - gone + came
 		};
-		let now = self.history.len();
-		self.offset = now.saturating_sub(top);
-		self.pushed = self.pushed - removed + inserted;
+		let now = self.scroll.history.len();
+		self.scroll.offset = now.saturating_sub(top);
+		self.scroll.pushed = self.scroll.pushed - removed + inserted;
 		self.renumber(at);
 		let end = at + removed;
 		let shift = move |abs: &mut u64| {
@@ -918,56 +936,56 @@ impl Screen {
 				*abs = *abs - removed + inserted;
 			}
 		};
-		for (abs, _) in &mut self.surface_anchors {
+		for (abs, _) in &mut self.tsp.anchors {
 			shift(abs);
 		}
-		for (abs, _) in &mut self.bar_index {
+		for (abs, _) in &mut self.shell.bar_index {
 			shift(abs);
 		}
-		for m in &mut self.elided.markers {
+		for m in &mut self.shell.elided.markers {
 			shift(&mut m.abs);
 		}
-		if let Some(run) = &mut self.elided.running {
+		if let Some(run) = &mut self.shell.elided.running {
 			shift(&mut run.start);
 		}
 		if self.selection.extent().is_some_and(|(_, last)| last >= at) {
 			self.set_selection(None);
 		}
-		self.last_visited_prompt = None;
+		self.scroll.last_visited_prompt = None;
 		self.touch();
 	}
 
 	/// Lines left either end of the scrollback: the markers on them go,
 	/// with what they hold.
 	pub(super) fn elide_trim(&mut self) {
-		if self.elided.markers.is_empty() {
+		if self.shell.elided.markers.is_empty() {
 			return;
 		}
-		let oldest = self.pushed - self.history.len() as u64;
-		while let Some(m) = self.elided.markers.pop_front() {
+		let oldest = self.scroll.pushed - self.scroll.history.len() as u64;
+		while let Some(m) = self.shell.elided.markers.pop_front() {
 			if m.abs >= oldest {
-				self.elided.markers.push_front(m);
+				self.shell.elided.markers.push_front(m);
 				break;
 			}
-			self.elided.forget(&m);
+			self.shell.elided.forget(&m);
 		}
-		while let Some(m) = self.elided.markers.pop_back() {
-			if m.abs < self.pushed {
-				self.elided.markers.push_back(m);
+		while let Some(m) = self.shell.elided.markers.pop_back() {
+			if m.abs < self.scroll.pushed {
+				self.shell.elided.markers.push_back(m);
 				break;
 			}
-			self.elided.forget(&m);
+			self.shell.elided.forget(&m);
 		}
-		self.elided.check_running();
+		self.shell.elided.check_running();
 	}
 
 	/// `added` older lines went before the scrollback: absolute numbers
 	/// moved up by that.
 	pub(super) fn elide_prepended(&mut self, added: u64) {
-		for m in &mut self.elided.markers {
+		for m in &mut self.shell.elided.markers {
 			m.abs += added;
 		}
-		if let Some(run) = &mut self.elided.running {
+		if let Some(run) = &mut self.shell.elided.running {
 			run.start += added;
 		}
 	}
@@ -975,20 +993,21 @@ impl Screen {
 	/// The smallest absolute line any marker or the running output holds.
 	pub(super) fn elide_oldest_abs(&self) -> Option<u64> {
 		self
+			.shell
 			.elided
 			.markers
 			.iter()
 			.map(|m| m.abs)
-			.chain(self.elided.running.map(|r| r.start))
+			.chain(self.shell.elided.running.map(|r| r.start))
 			.min()
 	}
 
 	/// Shifts every marker and the running output by `delta` lines.
 	pub(super) fn elide_shift(&mut self, delta: i64) {
-		for m in &mut self.elided.markers {
+		for m in &mut self.shell.elided.markers {
 			m.abs = m.abs.wrapping_add_signed(delta);
 		}
-		if let Some(run) = &mut self.elided.running {
+		if let Some(run) = &mut self.shell.elided.running {
 			run.start = run.start.wrapping_add_signed(delta);
 		}
 	}
@@ -997,16 +1016,16 @@ impl Screen {
 	/// (`history_len` scrollback lines before it): each marker's row, the
 	/// row after an open fold's lines, then the running output's first row.
 	pub(super) fn elide_track(&self, history_len: usize) -> Vec<(usize, usize)> {
-		let oldest = self.pushed - history_len as u64;
+		let oldest = self.scroll.pushed - history_len as u64;
 		let row = |abs: u64| usize::try_from(abs.saturating_sub(oldest)).unwrap_or(usize::MAX);
 		let mut track = Vec::new();
-		for m in &self.elided.markers {
+		for m in &self.shell.elided.markers {
 			track.push((row(m.abs), 0));
 			if let Kind::Fold { open: true, len, .. } = &m.kind {
 				track.push((row(m.abs) + 1 + len, 0));
 			}
 		}
-		if let Some(run) = self.elided.running {
+		if let Some(run) = self.shell.elided.running {
 			track.push((row(run.start), 0));
 		}
 		track
@@ -1016,28 +1035,28 @@ impl Screen {
 	/// [`Screen::elide_track`] rewritten to rows of the new one: markers
 	/// follow their lines, those that went to the grid go.
 	pub(super) fn elide_rebuilt(&mut self, track: &[(usize, usize)]) {
-		let len = self.history.len();
-		let oldest = self.pushed - len as u64;
+		let len = self.scroll.history.len();
+		let oldest = self.scroll.pushed - len as u64;
 		let mut rows = track.iter().map(|&(row, _)| row);
-		for mut m in std::mem::take(&mut self.elided.markers) {
+		for mut m in std::mem::take(&mut self.shell.elided.markers) {
 			let row = rows.next().unwrap_or(usize::MAX);
 			let end = matches!(m.kind, Kind::Fold { open: true, .. }).then(|| rows.next());
 			if row >= len {
-				self.elided.forget(&m);
+				self.shell.elided.forget(&m);
 				continue;
 			}
 			m.abs = oldest + row as u64;
 			if let (Some(Some(end)), Kind::Fold { len: n, .. }) = (end, &mut m.kind) {
 				*n = end.min(len).saturating_sub(row + 1);
 			}
-			self.elided.markers.push_back(m);
+			self.shell.elided.markers.push_back(m);
 		}
-		if let Some(run) = &mut self.elided.running
+		if let Some(run) = &mut self.shell.elided.running
 			&& let Some(row) = rows.next()
 		{
 			run.start = oldest + row as u64;
 		}
-		self.elided.check_running();
+		self.shell.elided.check_running();
 	}
 
 	/// A marker line reading `text`, dim and italic.
@@ -1053,12 +1072,12 @@ impl Screen {
 
 	/// Rewrites the marker on absolute line `abs` to read `text`.
 	fn set_marker_text(&mut self, abs: u64, text: &str) {
-		let oldest = self.pushed - self.history.len() as u64;
+		let oldest = self.scroll.pushed - self.scroll.history.len() as u64;
 		let line = self.marker_line(text);
 		if let Some(slot) = abs
 			.checked_sub(oldest)
 			.and_then(|i| usize::try_from(i).ok())
-			.and_then(|i| self.history.get_mut(i))
+			.and_then(|i| self.scroll.history.get_mut(i))
 		{
 			*slot = line;
 		}
@@ -1069,7 +1088,7 @@ impl Screen {
 	/// `abs`: from the row it started on (or the oldest line) to the next
 	/// prompt (or the cursor), every marker among it by what it stands for.
 	fn whole_output(&self, abs: u64) -> String {
-		let oldest = self.pushed - self.history.len() as u64;
+		let oldest = self.scroll.pushed - self.scroll.history.len() as u64;
 		let prompt = |line: &Line| matches!(line.prompt, Prompt::Start | Prompt::Secondary);
 		let mut start = abs;
 		while start > oldest {
@@ -1082,7 +1101,7 @@ impl Screen {
 			}
 			start -= 1;
 		}
-		let end = self.pushed + self.cursor.row.min(self.rows - 1) as u64 + 1;
+		let end = self.scroll.pushed + self.cursor.row.min(self.rows - 1) as u64 + 1;
 		let mut out = String::new();
 		let mut line_abs = start;
 		while line_abs < end {
@@ -1093,11 +1112,12 @@ impl Screen {
 				break;
 			}
 			match self
+				.shell
 				.elided
 				.markers
 				.binary_search_by_key(&line_abs, |m| m.abs)
 			{
-				Ok(i) => marker_text(&self.elided.markers[i], &mut out),
+				Ok(i) => marker_text(&self.shell.elided.markers[i], &mut out),
 				Err(_) => push_line(line, &mut out),
 			}
 			line_abs += 1;
@@ -1155,7 +1175,7 @@ mod tests {
 	/// Scrolls `screen` so absolute line `abs` is its top row, returning that
 	/// row.
 	fn show(screen: &mut Screen, abs: u64) -> u16 {
-		let offset = usize::try_from(screen.pushed - abs).expect("in the scrollback");
+		let offset = usize::try_from(screen.scroll.pushed - abs).expect("in the scrollback");
 		screen.set_offset(offset);
 		assert_eq!(screen.abs_row(0), abs);
 		0
@@ -1170,8 +1190,9 @@ mod tests {
 		assert!(s.scrollback_text().contains("$ echo early\nearly 1\n"));
 		// The fold left the head, its marker and the scrollback's tail; the
 		// overflow and the folded lines are aside.
-		assert!(s.history_len() + s.elided.folded() <= s.output_budget() * 2);
+		assert!(s.history_len() + s.shell.elided.folded() <= s.output_budget() * 2);
 		let fold = s
+			.shell
 			.elided
 			.markers
 			.iter()
@@ -1188,7 +1209,7 @@ mod tests {
 			.expect("a count");
 		// Every output line is shown or counted: 10 above the marker, the
 		// rest of the scrollback and the grid's rows above the cursor below.
-		let below = s.pushed - fold - 1 + s.cursor.row as u64;
+		let below = s.scroll.pushed - fold - 1 + s.cursor.row as u64;
 		assert_eq!(hidden + 10 + below, 30_000);
 	}
 
@@ -1199,6 +1220,7 @@ mod tests {
 		run(&mut s, "seq 1 30000", (1..=30_000).map(|n| n.to_string()));
 		let folded_len = s.history_len();
 		let fold = s
+			.shell
 			.elided
 			.markers
 			.iter()
@@ -1214,6 +1236,7 @@ mod tests {
 		assert_eq!(text(&s, fold + 1), "11");
 		// Among them the overflow's marker, which opens the whole output.
 		let overflow = s
+			.shell
 			.elided
 			.markers
 			.iter()
@@ -1240,14 +1263,14 @@ mod tests {
 	fn short_output_and_output_without_the_setting_stay_whole() {
 		let mut s = screen(20_000);
 		run(&mut s, "seq 1 100", (1..=100).map(|n| n.to_string()));
-		assert!(s.elided.markers.is_empty());
+		assert!(s.shell.elided.markers.is_empty());
 		run(&mut s, "seq 1 101", (1..=101).map(|n| n.to_string()));
-		assert_eq!(s.elided.markers.len(), 1, "one line past the length folds");
+		assert_eq!(s.shell.elided.markers.len(), 1, "one line past the length folds");
 		let mut plain =
 			Screen::with_config(40, 10, Config { scrollback_lines: 20_000, ..Config::default() });
 		plain.set_surface_env(SurfaceEnv { fold_lines: NonZeroU32::new(100), ..plain.surface_env() });
 		run(&mut plain, "seq 1 500", (1..=500).map(|n| n.to_string()));
-		assert!(plain.elided.markers.is_empty());
+		assert!(plain.shell.elided.markers.is_empty());
 		assert!(plain.scrollback_text().contains("\n250\n"));
 	}
 
@@ -1256,12 +1279,12 @@ mod tests {
 		// An eighth of 20,000 lines is 2,500: the length raises the budget.
 		let mut s = folding(20_000, 8_000);
 		run(&mut s, "seq 1 7000", (1..=7_000).map(|n| n.to_string()));
-		assert!(!s.elided.markers.iter().any(is_fold));
+		assert!(!s.shell.elided.markers.iter().any(is_fold));
 		let all = s.scrollback_text();
 		let kept = all.lines().filter(|l| l.parse::<u32>().is_ok()).count();
 		assert_eq!(kept, 7_000, "no line taken out");
 		run(&mut s, "seq 1 9000", (1..=9_000).map(|n| n.to_string()));
-		assert!(s.elided.markers.iter().any(is_fold));
+		assert!(s.shell.elided.markers.iter().any(is_fold));
 	}
 
 	#[test]
@@ -1270,7 +1293,7 @@ mod tests {
 		s.set_surface_env(SurfaceEnv { fold_lines: None, ..s.surface_env() });
 		// Twice the budget: kept to it, it would fold and overflow.
 		run(&mut s, "seq 1 5000", (1..=5_000).map(|n| n.to_string()));
-		assert!(s.elided.markers.is_empty());
+		assert!(s.shell.elided.markers.is_empty());
 		let all = s.scrollback_text();
 		assert!(all.contains("$ seq 1 5000\n1\n2\n"));
 		assert!(all.contains("\n2500\n2501\n"));
@@ -1281,7 +1304,7 @@ mod tests {
 		let mut s = screen(20_000);
 		run(&mut s, "seq 1 300", (1..=300).map(|n| format!("first {n}")));
 		run(&mut s, "seq 1 300", (1..=300).map(|n| format!("second {n}")));
-		assert_eq!(s.elided.markers.iter().filter(|m| is_fold(m)).count(), 2);
+		assert_eq!(s.shell.elided.markers.iter().filter(|m| is_fold(m)).count(), 2);
 		let none = SearchMarker::itext("nowhere", 1).expect("marker");
 		assert!(!s.unfold_matches(&none));
 		let marker = SearchMarker::itext("FIRST 150", 1).expect("marker");
@@ -1299,7 +1322,7 @@ mod tests {
 	fn an_old_fold_unfolds_under_newer_output() {
 		let mut s = screen(20_000);
 		run(&mut s, "seq 1 300", (1..=300).map(|n| format!("first {n}")));
-		let fold = s.elided.markers.front().expect("fold").abs;
+		let fold = s.shell.elided.markers.front().expect("fold").abs;
 		// Output outside any command: pages of it after the fold.
 		let plain = (1..=1000).fold(String::new(), |mut out, n| {
 			use std::fmt::Write as _;
@@ -1328,7 +1351,7 @@ mod tests {
 		run(&mut s, "seq 1 300", (1..=300).map(|n| format!("line {n}")));
 		s.resize(25, 10);
 		s.resize(40, 10);
-		let fold = s.elided.markers.front().expect("fold").abs;
+		let fold = s.shell.elided.markers.front().expect("fold").abs;
 		assert!(text(&s, fold).starts_with("▸ "));
 		assert_eq!(text(&s, fold - 1), "line 10");
 		let row = show(&mut s, fold);

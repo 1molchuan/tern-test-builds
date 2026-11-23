@@ -2305,11 +2305,11 @@ fn encoded(script: &str) -> String {
 /// list.
 pub(super) fn main(args: &[String]) -> ExitCode {
 	let [destination] = args else {
-		eprintln!("{USAGE}");
+		stencil_trace::errln!("{USAGE}");
 		return ExitCode::from(2);
 	};
 	let Some(known_hosts) = super::known_hosts_path() else {
-		eprintln!("tern remote setup: no config directory to pin the host's key in");
+		stencil_trace::errln!("tern remote setup: no config directory to pin the host's key in");
 		return ExitCode::FAILURE;
 	};
 	let interactive = io::stdin().is_terminal() && io::stderr().is_terminal();
@@ -2325,7 +2325,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	let setup = match Setup::start(destination, options, stencil_thread::Wake::Channel(tx)) {
 		Ok(setup) => setup,
 		Err(error) => {
-			eprintln!("tern remote setup: {error}");
+			stencil_trace::errln!("tern remote setup: {error}");
 			return ExitCode::FAILURE;
 		},
 	};
@@ -2337,9 +2337,9 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 				SetupEvent::Note(note) => println!("  {note}"),
 				SetupEvent::Done(done) => return save(&done),
 				SetupEvent::Failed { error, needs_terminal, .. } => {
-					eprintln!("tern remote setup: {error}");
+					stencil_trace::errln!("tern remote setup: {error}");
 					if needs_terminal {
-						eprintln!(
+						stencil_trace::errln!(
 							"Run `tern remote setup {destination}` in a terminal, where ssh can ask."
 						);
 					}
@@ -2348,7 +2348,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			}
 		}
 		if !alive {
-			eprintln!("tern remote setup: stopped");
+			stencil_trace::errln!("tern remote setup: stopped");
 			return ExitCode::FAILURE;
 		}
 	}
@@ -2364,7 +2364,7 @@ fn save(done: &SetupDone) -> ExitCode {
 		}
 	});
 	if let Err(error) = saved {
-		eprintln!("tern remote setup: couldn't save {}: {error}", done.spec);
+		stencil_trace::errln!("tern remote setup: couldn't save {}: {error}", done.spec);
 		return ExitCode::FAILURE;
 	}
 	println!(

@@ -49,14 +49,14 @@ impl Screen {
 	/// the live screen (kitty ends the update on a scroll).
 	#[must_use]
 	pub fn shown(&self) -> Shown<'_> {
-		Shown { screen: self, frozen: self.frozen.as_ref().filter(|_| self.offset == 0) }
+		Shown { screen: self, frozen: self.vt.frozen.as_ref().filter(|_| self.scroll.offset == 0) }
 	}
 
 	/// The held synchronized update's [`Shown::version`], new for every
 	/// update, or `None` when none holds: how [`crate::Terminal::pump`] tells
 	/// an update that just began from the one it is timing.
 	pub(crate) fn held_frame(&self) -> Option<u64> {
-		self.frozen.as_ref().map(|frozen| frozen.version)
+		self.vt.frozen.as_ref().map(|frozen| frozen.version)
 	}
 
 	/// Begins (BSU) or ends (ESU) a synchronized update. Beginning one
@@ -65,8 +65,8 @@ impl Screen {
 	pub(super) fn set_synchronized(&mut self, on: bool) {
 		self.modes.synchronized = on;
 		if !on {
-			self.frozen = None;
-		} else if self.frozen.is_none() {
+			self.vt.frozen = None;
+		} else if self.vt.frozen.is_none() {
 			self.freeze();
 		}
 	}
@@ -79,17 +79,17 @@ impl Screen {
 
 	/// Freezes what renderers draw as the live screen is now.
 	pub(super) fn freeze(&mut self) {
-		self.frozen = Some(Frozen {
+		self.vt.frozen = Some(Frozen {
 			version:        NEXT_VERSION.fetch_add(1, Ordering::Relaxed),
 			lines:          self.grid.iter().cloned().collect(),
-			first:          self.pushed,
+			first:          self.scroll.pushed,
 			selection:      self.selection.range(),
-			marker:         self.marker.clone(),
-			marker_version: self.marker_version,
+			marker:         self.scroll.marker.clone(),
+			marker_version: self.scroll.marker_version,
 			cursor:         self.cursor_cell_at(0),
 			show_cursor:    self.modes.show_cursor,
-			shape:          self.cursor_shape,
-			shape_set:      self.cursor_shape_set,
+			shape:          self.look.cursor_shape,
+			shape_set:      self.look.cursor_shape_set,
 			blink:          self.modes.cursor_blink,
 		});
 	}

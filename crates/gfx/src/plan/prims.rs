@@ -1,0 +1,908 @@
+//! Leaf primitives: clips, paths, shapes, paints, borders and shadows.
+
+use super::*;
+
+impl Canvas {
+	/// Plans top-level leaf command `at` of a fragment canvas's root surface
+	/// and records its item ([`Leaves`]), or defers it when the last plan
+	/// drew it alike.
+	pub(super) fn top_leaf(&mut self, cx: &Cx<'_>, sh: &Shared, surf: &mut Surf, at: usize) {
+		let hash = self.damage.hashes.cmd[at];
+		let key = mix(hash, surf.clip_hash());
+		if self.leaves.on
+			&& let Some(&item) = self.leaves.prev.get(&key)
+		{
+			self.defer(surf, at, key, item);
+			return;
+		}
+		self.leaves.walked += 1;
+		let first = self.surfaces.items[0].len();
+		let missing = self.bufs.missing;
+		self.plan_leaf(cx, sh, surf, at);
+		self.finish_item(sh, surf, hash);
+		// A run missing glyphs has an item of this frame's: planned again.
+		if self.bufs.missing == missing {
+			let item = self.surfaces.items[0].get(first).copied();
+			self.leaves.cur.insert(key, item);
+		}
+	}
+
+	/// Defers top-level leaf `at` (key `key`), which the last plan drew with
+	/// `item` ([`Leaves`]): the item stands in the damage, and the leaf's
+	/// draws, once planned, join the root surface's segments here.
+	pub(super) fn defer(&mut self, surf: &mut Surf, at: usize, key: u64, item: Option<(Rect, u64)>) {
+		self.leaves.cur.insert(key, item);
+		// It drew nothing: nothing to plan.
+		let Some((bounds, hash)) = item else {
+			return;
+		};
+		self.surfaces.items[0].push((bounds, hash));
+		let leaves = &mut self.leaves;
+		// Nothing was drawn since the last deferral: its segment serves.
+		let shared = leaves.fresh.is_some_and(|i| {
+			i + 1 == surf.segs.len() && matches!(&surf.segs[i], Seg::Draws(d) if d.is_empty())
+		});
+		let seg = match leaves.deferred.last() {
+			Some(last) if shared => last.seg,
+			_ => {
+				if !matches!(surf.segs.last(), Some(Seg::Draws(_))) {
+					surf.segs.push(Seg::Draws(Vec::new()));
+				}
+				let seg = surf.segs.len() - 1;
+				// What is planned from here on draws after the deferred draws.
+				surf.segs.push(Seg::Draws(Vec::new()));
+				leaves.fresh = Some(surf.segs.len() - 1);
+				seg
+			},
+		};
+		// A clip level's data row names it within the plan: the depth and the
+		// top's row name the stack.
+		let stack = |clips: &[ClipEntry]| clips.last().map(|c| (clips.len(), c.data));
+		let same = leaves
+			.clips_used
+			.checked_sub(1)
+			.is_some_and(|last| stack(&leaves.clips[last][..]) == stack(&surf.clips[..]));
+		if !same {
+			if leaves.clips_used == leaves.clips.len() {
+				leaves.clips.push(Vec::new());
+			}
+			let kept = &mut leaves.clips[leaves.clips_used];
+			kept.clear();
+			kept.extend(surf.clips.iter().cloned());
+			leaves.clips_used += 1;
+		}
+		let clips = leaves.clips_used - 1;
+		leaves
+			.deferred
+			.push(Deferred { at, key, bounds, seg, clips });
+	}
+
+	/// Plans leaf command `at`: one that only draws on `surf`.
+	pub(super) fn plan_leaf(&mut self, cx: &Cx<'_>, sh: &Shared, surf: &mut Surf, at: usize) {
+		let scene = cx.scene;
+		let scale = surf.scale;
+		let [ox, oy] = surf.offset;
+		let moved = |r: &Rect| r.translate(ox, oy);
+		let placed = |t: &Affine2| Affine2 { translation: t.translation + Vec2::new(ox, oy), ..*t };
+		match &scene.cmds[at] {
+			Cmd::FillPath { path, rule, transform, paint } => {
+				self.path_prim(surf, path, *rule, None, placed(transform), paint);
+			},
+			Cmd::StrokePath { path, stroke, transform, paint, .. } => {
+				self.path_prim(
+					surf,
+					path,
+					crate::FillRule::NonZero,
+					Some(stroke),
+					placed(transform),
+					paint,
+				);
+			},
+			Cmd::FillShape { shape, paint } => self.shape_prim(scale, surf, shape, paint),
+			Cmd::GlyphsEffects { range, effects, paint } => {
+				self.glyph_run(
+					cx,
+					sh,
+					surf,
+					range.clone(),
+					Some(effects.clone()),
+					paint,
+					self.damage.hashes.cmd[at],
+				);
+			},
+			Cmd::Fill { rect, radii, paint } => {
+				self.rrect(scale, surf, moved(rect), *radii, paint, [0.0; 4]);
+			},
+			Cmd::Border { rect, radii, widths, colors, styles } => {
+				self.border(scale, surf, moved(rect), *radii, *widths, *colors, *styles);
+			},
+			Cmd::Ring { rect, radii, width, paint } => {
+				if *width > 0.0 {
+					self.rrect(scale, surf, moved(rect), *radii, paint, [*width; 4]);
+				}
+			},
+			Cmd::Shadow { rect, radii, shadow } => {
+				self.shadow(scale, surf, moved(rect), *radii, shadow);
+			},
+			Cmd::Glyphs { range, paint } => {
+				self.glyph_run(cx, sh, surf, range.clone(), None, paint, self.damage.hashes.cmd[at]);
+			},
+			Cmd::Image { rect, radii, image, opacity, sampling } => {
+				self.image(sh, scale, surf, moved(rect), *radii, image.0, *opacity, *sampling);
+			},
+			Cmd::Mask { rect, mask, paint } => {
+				self.mask_prim(sh, scale, surf, moved(rect), mask.0, paint);
+			},
+			Cmd::Stroke { points, width, paint, dash, round_caps } => {
+				let pts = &scene.points[points.clone()];
+				let pts: Cow<'_, [[f32; 2]]> = if surf.offset == [0.0; 2] {
+					Cow::Borrowed(pts)
+				} else {
+					pts.iter().map(|p| [p[0] + ox, p[1] + oy]).collect()
+				};
+				self.stroke(scale, surf, &pts, *width, paint, dash.as_ref(), *round_caps);
+			},
+			_ => debug_assert!(false, "command {at} draws beyond its surface"),
+		}
+	}
+
+	/// Records what the current command drew (if anything) as one item of
+	/// `surf`: its bounds and `hash` combined with the active clip chain. A
+	/// glyph run missing glyphs gets a hash of its own this frame, so the
+	/// next frame, drawing them, redraws its pixels.
+	pub(super) fn finish_item(&mut self, sh: &Shared, surf: &mut Surf, hash: u64) {
+		let missing = std::mem::take(&mut surf.missing);
+		let Some(bounds) = surf.pending.take() else {
+			return;
+		};
+		let hash = if missing { mix(hash, sh.frame) } else { hash };
+		if let Some(items) = self.surfaces.items.get_mut(surf.depth) {
+			items.push((bounds, mix(hash, surf.clip_hash())));
+		}
+	}
+
+	pub(super) fn push_data(&mut self, rows: &[[f32; 4]]) -> u32 {
+		let at = self.bufs.data.len() as u32;
+		self.bufs.data.extend_from_slice(rows);
+		at
+	}
+
+	/// Rounded-rect clips need neither retained-path coverage nor `ShapeSet`s.
+	/// Links only point backward, as in the shader's clip walk.
+	pub(super) fn pathless_clip(&self, mut clip: u32) -> bool {
+		while clip != NONE {
+			let record = self.bufs.data[clip as usize + 3];
+			if record[0] > 0.5 {
+				return false;
+			}
+			if record[1] < 0.0 || record[1] as u32 >= clip {
+				break;
+			}
+			clip = record[1] as u32;
+		}
+		true
+	}
+
+	/// The narrowest pipeline that shades primitive `kind` with `paint`
+	/// under the clips it keeps (`pathless`: all rounded rects,
+	/// [`clips_pathless`]): [`Pipe::Prim`] for a retained path or under a
+	/// path or `ShapeSet` clip.
+	pub(super) fn prim_pipe(&self, kind: u32, pathless: bool, paint: u32) -> Pipe {
+		if let Some(kind) = self.custom_paint(paint) {
+			return Pipe::Paint(kind);
+		}
+		if kind != kind::PATH && pathless {
+			match kind {
+				kind::RRECT if paint == NONE => Pipe::Rect,
+				kind::SHADOW => Pipe::Shadow,
+				_ => Pipe::PrimPathless,
+			}
+		} else {
+			Pipe::Prim
+		}
+	}
+
+	/// The registered kind of the paint record at data index `paint`
+	/// ([`Self::push_paint`]); `None` for a built-in paint or none.
+	pub(super) fn custom_paint(&self, paint: u32) -> Option<PaintKind> {
+		if paint == NONE {
+			return None;
+		}
+		let header = self.bufs.data[paint as usize];
+		if header[0] != CUSTOM_PAINT {
+			return None;
+		}
+		PaintKind::from_id(header[1] as u16)
+	}
+
+	/// The narrowest pipeline that composites `comp` on `surf` with `pipe`'s
+	/// blend: a pathless or blit composite for a normal blend whose shape and
+	/// clips are rounded rects.
+	pub(super) fn comp_pipe(&self, surf: &Surf, pipe: Pipe, comp: &Comp) -> Pipe {
+		if pipe == Pipe::Comp(BlendMode::Normal)
+			&& (comp.params[2] < 0.0 || self.pathless_clip(comp.params[2] as u32))
+			&& comp.shape[2] >= 0.0
+		{
+			if self.blit_comp(surf, comp) {
+				Pipe::CompBlit
+			} else {
+				Pipe::CompPathless
+			}
+		} else {
+			pipe
+		}
+	}
+
+	/// A whole, pixel-aligned raster needs no geometric edge coverage. Keep
+	/// fractional transforms, masks, rounded clips and MSAA on the general path.
+	pub(super) fn blit_comp(&self, surf: &Surf, c: &Comp) -> bool {
+		if c.params[1] != 0.0
+			|| c.params[3] != 0.0
+			|| self.bufs.globals[surf.globals as usize / SLOT as usize].edge != 1.0
+		{
+			return false;
+		}
+		let translation = Mat4::from_translation(glam::Vec3::new(c.m[12], c.m[13], 0.0));
+		if c.m != translation.to_cols_array() {
+			return false;
+		}
+		if !rect_contains(c.quad, c.src) {
+			return false;
+		}
+		if c.shape[2] > 0.0
+			&& (c.sr0 != [0.0; 4] || c.sr1 != [0.0; 4] || !rect_contains(c.shape, c.src))
+		{
+			return false;
+		}
+		let bounds = [c.src[0] + c.m[12], c.src[1] + c.m[13], c.src[2], c.src[3]];
+		let clip = if c.params[2] < 0.0 {
+			NONE
+		} else {
+			c.params[2] as u32
+		};
+		surf.pixel_aligned(bounds) && self.square_clips_contain(clip, bounds)
+	}
+
+	/// At pixel-aligned edges every covered pixel center lies at least half a
+	/// pixel inside a containing square clip, beyond its coverage ramp.
+	pub(super) fn square_clips_contain(&self, mut clip: u32, bounds: [f32; 4]) -> bool {
+		while clip != NONE {
+			let at = clip as usize;
+			let record = self.bufs.data[at + 3];
+			if record[0] > 0.5
+				|| self.bufs.data[at + 1] != [0.0; 4]
+				|| self.bufs.data[at + 2] != [0.0; 4]
+				|| !rect_contains(self.bufs.data[at], bounds)
+			{
+				return false;
+			}
+			if record[1] < 0.0 || record[1] as u32 >= clip {
+				break;
+			}
+			clip = record[1] as u32;
+		}
+		true
+	}
+
+	/// Antialiasing reach of a clip edge on `surf`, in logical px: a pixel
+	/// plus the edge ramp (what [`ClipEntry::rounded`] insets a level's
+	/// interior by).
+	pub(super) fn clip_pad(&self, surf: &Surf) -> f32 {
+		(1.0
+			+ self.bufs.globals[surf.globals as usize / SLOT as usize]
+				.edge
+				.recip())
+			/ surf.scale
+	}
+
+	pub(super) fn push_prim(&mut self, surf: &mut Surf, p: Prim, tex: Tex) {
+		self.push_prim_quads(surf, p, tex, &[]);
+	}
+
+	/// Emits one draw, optionally restricted to disjoint strips of the original
+	/// quad.
+	pub(super) fn push_prim_quads(
+		&mut self,
+		surf: &mut Surf,
+		mut p: Prim,
+		tex: Tex,
+		quads: &[Rect],
+	) {
+		if surf.alpha < 1.0 {
+			// A folded layer's opacity (`Self::folded` admits only what
+			// scales with these): an image's own, else the solid color.
+			if p.kind == kind::IMAGE {
+				p.p0[0] *= surf.alpha;
+			} else {
+				p.color = faded(p.color, surf.alpha);
+			}
+		}
+		let (kept, _) = kept_clips(&surf.clips, &Span::of(&p.quad));
+		p.clip = clip_index(&surf.clips, kept);
+		let pipe = match p.kind {
+			kind::RRECT if p.paint == NONE && p.p0 == [0.0; 4] => Some(Pipe::Solid),
+			kind::IMAGE if p.p0[1] == 0.0 && p.p0[2] == 0.0 => Some(Pipe::Image),
+			_ => None,
+		};
+		let pipe = if let Some(pipe) = pipe
+			&& surf.single_sample
+			&& p.r0 == [0.0; 4]
+			&& p.r1 == [0.0; 4]
+			&& surf.pixel_aligned(p.rect)
+			&& self.square_clips_contain(p.clip, p.rect)
+		{
+			// No fringe or clip coverage. The rasterizer supplies the exact edge.
+			p.quad = p.rect;
+			pipe
+		} else {
+			match self.prim_pipe(p.kind, clips_pathless(&surf.clips, kept), p.paint) {
+				Pipe::Rect if p.p0 == [0.0; 4] => Pipe::Fill,
+				pipe => pipe,
+			}
+		};
+		let quad = Rect::new(p.quad[0], p.quad[1], p.quad[2], p.quad[3]);
+		surf.touch(quad);
+		let start = self.bufs.prims.len() as u32;
+		if quads.is_empty() {
+			self.bufs.prims.push(p);
+		} else {
+			self
+				.bufs
+				.prims
+				.extend(quads.iter().map(|r| Prim { quad: r4(r), ..p }));
+		}
+		surf.add_draw(pipe, tex, start..self.bufs.prims.len() as u32, quad);
+	}
+
+	pub(super) fn push_comp(&mut self, surf: &mut Surf, mut comp: Comp, pipe: Pipe, tex: Tex) {
+		// Every composite's first parameter is its opacity.
+		comp.params[0] *= surf.alpha;
+		let pipe = self.comp_pipe(surf, pipe, &comp);
+		if pipe == Pipe::CompBlit {
+			// Integer source edges give the padded AA fringe zero coverage.
+			// Omit it rather than sampling clamped edge texels outside the source.
+			comp.quad = comp.src;
+		}
+		let m = Mat4::from_cols_array(&comp.m);
+		let quad = Rect::new(comp.quad[0], comp.quad[1], comp.quad[2], comp.quad[3]);
+		let bounds = project_bounds(&m, &quad).unwrap_or(surf.bounds);
+		surf.touch(bounds);
+		let idx = self.bufs.comps.len() as u32;
+		self.bufs.comps.push(comp);
+		surf.add_draw(pipe, tex, idx..idx + 1, bounds);
+	}
+
+	/// Pushes `rect`/`radii` intersected with the current clip. A nested clip
+	/// keeps the rounded corners it shares with its ancestors (an
+	/// `overflow: hidden` box filling a rounded card stays rounded).
+	pub(super) fn push_clip(&mut self, surf: &mut Surf, rect: Rect, radii: Radii) {
+		let (rect, radii) = match surf.clips.last() {
+			Some(top) => intersect_rounded((top.rect, top.radii), (rect, radii)),
+			None => (rect, radii.clamped(&rect)),
+		};
+		let (a, b) = radii4(&radii);
+		let data = self.push_data(&[r4(&rect), a, b, [0.0, surf.clip_f(), 0.0, 0.0]]);
+		let hash = mix(surf.clip_hash(), hash_of(&(rect, radii)));
+		let pathless = clips_pathless(&surf.clips, surf.clips.len());
+		let pad = self.clip_pad(surf);
+		surf
+			.clips
+			.push(ClipEntry::rounded((rect, radii), [a, b], data, hash, pad, pathless));
+	}
+
+	/// Appends the header of a stored path, or the inline grid and its edges
+	/// for a placement that cannot use the store. Returns the target bounds
+	/// of its bins and its first row; `None` when nothing shows.
+	pub(super) fn push_path(
+		&mut self,
+		surf: &Surf,
+		path: &crate::Path,
+		rule: crate::FillRule,
+		stroke: Option<&tiny_skia::Stroke>,
+		transform: glam::Affine2,
+	) -> Option<(Rect, u32)> {
+		let visible = surf.visible();
+		if visible.is_empty() {
+			return None;
+		}
+		let support = visible.outset(1.0 / surf.scale).intersect(&surf.bounds);
+		self
+			.caches
+			.path_memo
+			.append(path, rule, stroke, transform, support, surf.scale, &mut self.bufs.data)
+			.or_else(|| {
+				self.caches.path_tiles.append(
+					path,
+					rule,
+					stroke,
+					transform,
+					support,
+					surf.scale,
+					&mut self.bufs.data,
+				)
+			})
+	}
+
+	pub(super) fn path_prim(
+		&mut self,
+		surf: &mut Surf,
+		path: &crate::Path,
+		rule: crate::FillRule,
+		stroke: Option<&tiny_skia::Stroke>,
+		transform: glam::Affine2,
+		paint: &Paint,
+	) {
+		// Path paints are evaluated in the path's own space.
+		let (paint, color) = self.push_paint(paint, [0.0; 2], [0.0; 2], surf.scale);
+		if paint == NONE && color.0[3] <= 0.0 {
+			return;
+		}
+		let Some((bounds, base)) = self.push_path(surf, path, rule, stroke, transform) else {
+			return;
+		};
+		let inverse = transform.inverse();
+		let mut p = prim(kind::PATH);
+		p.quad = r4(&bounds);
+		p.paint = paint;
+		p.color = color;
+		p.extra = base;
+		p.p0 = inverse.matrix2.to_cols_array();
+		p.p1 = [inverse.translation.x, inverse.translation.y, 0.0, 0.0];
+		self.push_prim(surf, p, Tex::Dummy);
+	}
+
+	pub(super) fn path_clip(
+		&mut self,
+		surf: &mut Surf,
+		path: &crate::Path,
+		rule: crate::FillRule,
+		transform: glam::Affine2,
+		hash: u64,
+	) {
+		let (rect, path_data) = self
+			.push_path(surf, path, rule, None, transform)
+			.unwrap_or_else(|| (Rect::default(), NONE));
+		let data = self.push_data(&[r4(&rect), [0.0; 4], [0.0; 4], [
+			2.0,
+			surf.clip_f(),
+			if path_data == NONE {
+				-1.0
+			} else {
+				path_data as f32
+			},
+			0.0,
+		]]);
+		let hash = mix(surf.clip_hash(), hash);
+		surf.clips.push(ClipEntry::curved(rect, data, hash));
+	}
+
+	/// Pushes the shapes of `shape` moved by `shift` into the current
+	/// surface's px.
+	pub(super) fn push_shape(&mut self, shape: &ShapeSet, shift: [f32; 2]) -> u32 {
+		let smoothness = if shape.smoothness.is_finite() {
+			shape.smoothness.max(0.0)
+		} else {
+			0.0
+		};
+		let base = self.push_data(&[[0.0, smoothness, 0.0, 0.0]]);
+		let mut count = 0;
+		for s in shape.drawn() {
+			let (r0, r1) = radii4(&s.radii.clamped(&s.rect));
+			let exponent = if s.exponent.is_finite() {
+				s.exponent.clamp(2.0, 8.0)
+			} else {
+				2.0
+			};
+			let rect = s.rect.translate(shift[0], shift[1]);
+			self.push_data(&[r4(&rect), r0, r1, [exponent, 0.0, 0.0, 0.0]]);
+			count += 1;
+		}
+		self.bufs.data[base as usize][0] = count as f32;
+		base
+	}
+
+	pub(super) fn push_shape_clip(&mut self, surf: &mut Surf, shape: &ShapeSet) {
+		let [ox, oy] = surf.offset;
+		let shape_index = self.push_shape(shape, surf.offset);
+		let rect = shape.bounds().translate(ox, oy).intersect(&surf.visible());
+		let data = self.push_data(&[r4(&rect), [0.0; 4], [0.0; 4], [
+			1.0,
+			surf.clip_f(),
+			shape_index as f32,
+			0.0,
+		]]);
+		let hash = mix(surf.clip_hash(), hash_of(shape));
+		surf.clips.push(ClipEntry::curved(rect, data, hash));
+	}
+
+	pub(super) fn shape_prim(
+		&mut self,
+		scale: f32,
+		surf: &mut Surf,
+		shape: &ShapeSet,
+		paint: &Paint,
+	) {
+		let rect = shape.bounds();
+		if rect.is_empty() {
+			return;
+		}
+		let rect = rect.translate(surf.offset[0], surf.offset[1]);
+		let quad = rect.outset(1.0 / scale);
+		if !quad.intersects(&surf.visible()) {
+			return;
+		}
+		let (paint, color) = self.push_paint(paint, [rect.x, rect.y], surf.offset, surf.scale);
+		if paint == NONE && color.0[3] <= 0.0 {
+			return;
+		}
+		let mut p = prim(kind::SHAPE);
+		p.rect = r4(&rect);
+		p.quad = r4(&quad);
+		p.extra = self.push_shape(shape, surf.offset);
+		p.paint = paint;
+		p.color = color;
+		self.push_prim(surf, p, Tex::Dummy);
+	}
+
+	/// Data index and solid color for a paint drawn at `scale` device px per
+	/// logical px; gradient geometry is offset by `origin` (the primitive's
+	/// rect origin) unless tiled, an SVG gradient's (in the space the
+	/// primitive is evaluated in) by `shift`.
+	pub(super) fn push_paint(
+		&mut self,
+		paint: &Paint,
+		origin: [f32; 2],
+		shift: [f32; 2],
+		scale: f32,
+	) -> (u32, PremulRgba) {
+		match paint {
+			Paint::Solid(c) => (NONE, c.clamp().premultiply()),
+			Paint::Linear(g) => {
+				let o = if g.tile.is_some() { [0.0; 2] } else { origin };
+				let geo = [g.start[0] + o[0], g.start[1] + o[1], g.end[0] + o[0], g.end[1] + o[1]];
+				self.push_gradient(0.0, geo, &g.stops, g.repeating, g.tile, origin)
+			},
+			Paint::Radial(g) => {
+				let o = if g.tile.is_some() { [0.0; 2] } else { origin };
+				let geo = [g.center[0] + o[0], g.center[1] + o[1], g.radius[0], g.radius[1]];
+				self.push_gradient(1.0, geo, &g.stops, g.repeating, g.tile, origin)
+			},
+			Paint::Conic(g) => {
+				let o = if g.tile.is_some() { [0.0; 2] } else { origin };
+				let geo = [g.center[0] + o[0], g.center[1] + o[1], g.angle, 0.0];
+				self.push_gradient(2.0, geo, &g.stops, g.repeating, g.tile, origin)
+			},
+			Paint::SvgGradient(g) => {
+				let inv = (Affine2::from_translation(Vec2::from(shift)) * g.transform).inverse();
+				if !inv.is_finite() {
+					return (NONE, PremulRgba::default());
+				}
+				let base = self.push_data(&[
+					[if g.radial { 6.0 } else { 5.0 }, g.stops.len() as f32, g.spread as f32, 0.0],
+					g.geometry,
+					g.focus,
+					[inv.matrix2.x_axis.x, inv.matrix2.y_axis.x, inv.translation.x, 0.0],
+					[inv.matrix2.x_axis.y, inv.matrix2.y_axis.y, inv.translation.y, 0.0],
+				]);
+				// The shader binary-searches the offsets: keep them ordered.
+				let mut previous = f32::NEG_INFINITY;
+				for stop in g.stops.iter() {
+					previous = stop.offset.max(previous);
+					// SVG interpolates straight colors, then premultiplies the
+					// result.
+					self.push_data(&[[previous, 0.0, 0.0, 0.0], stop.color.clamp().0]);
+				}
+				(base, PremulRgba::default())
+			},
+			Paint::Mesh(mesh) => {
+				let base = self.push_data(&[
+					[3.0, 0.0, 0.0, flag(mesh.tile.is_some())],
+					paint_tile(mesh.tile, origin),
+					paint_tile_meta(mesh.tile),
+				]);
+				let Some((count, bins)) = bins::push_mesh(&mut self.bufs.data, mesh, scale) else {
+					self.bufs.data.truncate(base as usize);
+					return (NONE, PremulRgba::default());
+				};
+				self.bufs.data[base as usize][1] = count as f32;
+				self.bufs.data[base as usize][2] = bins as f32;
+				(base, PremulRgba::default())
+			},
+			Paint::Custom { kind, data, tile, offset } => {
+				let at = [origin[0] + offset[0], origin[1] + offset[1]];
+				let header = [CUSTOM_PAINT, f32::from(kind.id()), at[0], at[1]];
+				let base = self.push_data(&[header]);
+				let Some(encode) = kind.encode() else {
+					let (rows, rest) = data.as_chunks::<4>();
+					self.bufs.data.extend_from_slice(rows);
+					if !rest.is_empty() {
+						let mut last = [0.0; 4];
+						last[..rest.len()].copy_from_slice(rest);
+						self.bufs.data.push(last);
+					}
+					return (base, PremulRgba::default());
+				};
+				let mut record =
+					PaintRecord::new(&mut self.bufs.data, data, origin, *tile, *offset, scale);
+				match encode(&mut record) {
+					PaintFill::Record => (base, PremulRgba::default()),
+					PaintFill::Solid(color) => {
+						self.bufs.data.truncate(base as usize);
+						(NONE, color.clamp().premultiply())
+					},
+					PaintFill::Nothing => {
+						self.bufs.data.truncate(base as usize);
+						(NONE, PremulRgba::default())
+					},
+				}
+			},
+		}
+	}
+
+	pub(super) fn push_gradient(
+		&mut self,
+		kind: f32,
+		geo: [f32; 4],
+		stops: &[Stop],
+		repeating: bool,
+		tile: Option<Tile>,
+		origin: [f32; 2],
+	) -> (u32, PremulRgba) {
+		match stops {
+			[] => return (NONE, PremulRgba::default()),
+			[only] if tile_covers_plane(tile) => return (NONE, only.color.clamp().premultiply()),
+			_ => {},
+		}
+		if stops.iter().all(|s| s.color.a() <= 0.0) {
+			return (NONE, PremulRgba::default());
+		}
+		let base = self.bufs.data.len() as u32;
+		let tile_row = paint_tile(tile, origin);
+		self
+			.bufs
+			.data
+			.push([kind, stops.len() as f32, flag(repeating), flag(tile.is_some())]);
+		self.bufs.data.push(geo);
+		self.bufs.data.push(tile_row);
+		self.bufs.data.push(paint_tile_meta(tile));
+		let mut prev = f32::NEG_INFINITY;
+		for s in stops {
+			let o = if s.offset.is_finite() {
+				s.offset.max(prev)
+			} else {
+				prev.max(0.0)
+			};
+			prev = o;
+			self.bufs.data.push([o, 0.0, 0.0, 0.0]);
+			self.bufs.data.push(s.color.clamp().premultiply().0);
+		}
+		(base, PremulRgba::default())
+	}
+
+	/// Subtracts a fully covered part of `inner` from `quad`. In either the
+	/// horizontal or the vertical straight band of a rounded rect the shader's
+	/// ellipse branch cannot run: distance there is just distance to the box.
+	/// Keep the wider saving, measured in the part the surface can see.
+	pub(super) fn outline_strips(
+		quad: Rect,
+		inner: Rect,
+		radii: Radii,
+		visible: Rect,
+		pad: f32,
+		scale: f32,
+	) -> Option<[Rect; 4]> {
+		let view = quad.intersect(&visible);
+		let min_area = (32.0 / scale) * (32.0 / scale);
+		if view.w * view.h < min_area || inner.is_empty() {
+			return None;
+		}
+
+		// Also guard the shader's subtraction of large coordinates (e.g.
+		// a long scrolled layer) when its f32 precision exceeds a pixel.
+		let magnitude = (inner.x.abs() + inner.w)
+			.max(inner.y.abs() + inner.h)
+			.max(quad.x.abs() + quad.w)
+			.max(quad.y.abs() + quad.h);
+		let pad = pad.max(8.0 * f32::EPSILON * magnitude);
+		let (l, r) = (inner.x + pad, inner.right() - pad);
+		let (t, b) = (inner.y + pad, inner.bottom() - pad);
+		let area = |l: f32, t: f32, r: f32, b: f32| {
+			(r.min(view.right()) - l.max(view.x)).max(0.0)
+				* (b.min(view.bottom()) - t.max(view.y)).max(0.0)
+		};
+		let (xl, xr) = (l + radii.tl[0].max(radii.bl[0]), r - radii.tr[0].max(radii.br[0]));
+		let (yt, yb) = (t + radii.tl[1].max(radii.tr[1]), b - radii.bl[1].max(radii.br[1]));
+		let horizontal = area(l, yt, r, yb);
+		let vertical = area(xl, t, xr, b);
+		// An extra three instances should buy at least a 32x32 device-pixel
+		// patch and a material fraction of the visible quad.
+		if horizontal.max(vertical) < min_area.max(view.w * view.h * 0.125) {
+			return None;
+		}
+		let (l, t, r, b) = if horizontal >= vertical {
+			(l, yt, r, yb)
+		} else {
+			(xl, t, xr, b)
+		};
+		let (l, t) = (l.max(quad.x), t.max(quad.y));
+		let (r, b) = (r.min(quad.right()), b.min(quad.bottom()));
+		let strips = [
+			Rect::new(quad.x, quad.y, quad.w, t - quad.y),
+			Rect::new(quad.x, t, l - quad.x, b - t),
+			Rect::new(r, t, quad.right() - r, b - t),
+			Rect::new(quad.x, b, quad.w, quad.bottom() - b),
+		];
+		// Vertex position is origin + size. If a difference can't reconstruct
+		// its endpoint in f32, don't risk a rasterization crack or doubled seam.
+		(strips[0].bottom() == t
+			&& strips[1].right() == l
+			&& strips[1].bottom() == b
+			&& strips[2].right() == quad.right()
+			&& strips[3].bottom() == quad.bottom())
+		.then_some(strips)
+	}
+
+	/// Only the raster quads change; the instances share the full outline's
+	/// shading coordinates, clip, damage bounds, and draw range.
+	pub(super) fn push_outline(
+		&mut self,
+		surf: &mut Surf,
+		p: Prim,
+		quad: Rect,
+		inner: Rect,
+		radii: Radii,
+	) {
+		let pad = self.clip_pad(surf);
+		let visible = surf.visible().outset(pad);
+		let Some(mut strips) = Self::outline_strips(quad, inner, radii, visible, pad, surf.scale)
+		else {
+			return self.push_prim(surf, p, Tex::Dummy);
+		};
+		let mut n = 0;
+		for i in 0..strips.len() {
+			if !strips[i].is_empty() {
+				strips.swap(n, i);
+				n += 1;
+			}
+		}
+		if n == 0 {
+			// A spread/offset shadow's entire quad can fall in the hole.
+			// Keep the command's original damage item even without a draw.
+			surf.touch(quad);
+		} else {
+			self.push_prim_quads(surf, p, Tex::Dummy, &strips[..n]);
+		}
+	}
+
+	pub(super) fn push_border(
+		&mut self,
+		surf: &mut Surf,
+		p: Prim,
+		quad: Rect,
+		rect: Rect,
+		radii: Radii,
+	) {
+		let [t, r, b, l] = p.p0;
+		// Match shade_rrect's inner rect, including subtraction order.
+		let inner = Rect::new(rect.x + l, rect.y + t, rect.w - r - l, rect.h - t - b);
+		self.push_outline(surf, p, quad, inner, radii.inset(p.p0));
+	}
+
+	/// Fill (`widths` zero) or uniform ring.
+	pub(super) fn rrect(
+		&mut self,
+		scale: f32,
+		surf: &mut Surf,
+		rect: Rect,
+		radii: Radii,
+		paint: &Paint,
+		widths: [f32; 4],
+	) {
+		let quad = rect.outset(1.0 / scale);
+		if rect.is_empty() || !quad.intersects(&surf.visible()) {
+			return;
+		}
+		let (paint_idx, color) = self.push_paint(paint, [rect.x, rect.y], surf.offset, surf.scale);
+		if paint_idx == NONE && color.0[3] <= 0.0 {
+			return;
+		}
+		let radii = radii.clamped(&rect);
+		let (r0, r1) = radii4(&radii);
+		let mut p = prim(kind::RRECT);
+		p.quad = r4(&quad);
+		p.rect = r4(&rect);
+		p.r0 = r0;
+		p.r1 = r1;
+		p.p0 = widths;
+		p.color = color;
+		p.paint = paint_idx;
+		// Registered paint WGSL receives the entire Prim, including quad.
+		if widths == [0.0; 4] || self.custom_paint(paint_idx).is_some() {
+			self.push_prim(surf, p, Tex::Dummy);
+		} else {
+			self.push_border(surf, p, quad, rect, radii);
+		}
+	}
+
+	pub(super) fn border(
+		&mut self,
+		scale: f32,
+		surf: &mut Surf,
+		rect: Rect,
+		radii: Radii,
+		widths: [f32; 4],
+		colors: [Rgba; 4],
+		styles: [LineStyle; 4],
+	) {
+		let widths = widths.map(|w| if w.is_finite() { w.max(0.0) } else { 0.0 });
+		let quad = rect.outset(1.0 / scale);
+		if rect.is_empty() || widths.iter().all(|w| *w <= 0.0) || !quad.intersects(&surf.visible()) {
+			return;
+		}
+		let extra = self.push_data(&colors.map(|c| faded(c.clamp().premultiply(), surf.alpha).0));
+		let radii = radii.clamped(&rect);
+		let (r0, r1) = radii4(&radii);
+		let mut p = prim(kind::RRECT);
+		p.quad = r4(&quad);
+		p.rect = r4(&rect);
+		p.r0 = r0;
+		p.r1 = r1;
+		p.p0 = widths;
+		p.p1 = styles.map(|s| s as u8 as f32);
+		p.color = colors[0].clamp().premultiply();
+		p.extra = extra;
+		self.push_border(surf, p, quad, rect, radii);
+	}
+
+	pub(super) fn shadow(
+		&mut self,
+		scale: f32,
+		surf: &mut Surf,
+		rect: Rect,
+		radii: Radii,
+		s: &Shadow,
+	) {
+		if rect.is_empty() || s.color.a() <= 0.0 {
+			return;
+		}
+		let sigma = s.blur.max(0.0) * 0.5;
+		let box_radii = radii.clamped(&rect);
+		let moved = rect.translate(s.offset[0], s.offset[1]);
+		let (shape, shape_radii, quad) = if s.inset {
+			(moved.outset(-s.spread), box_radii.spread(-s.spread), rect.outset(1.0 / scale))
+		} else {
+			let shape = moved.outset(s.spread);
+			if shape.is_empty() {
+				return;
+			}
+			(shape, box_radii.spread(s.spread), shape.outset(3.0 * sigma + 1.0 / scale))
+		};
+		if !quad.intersects(&surf.visible()) {
+			return;
+		}
+		let shape = Rect { w: shape.w.max(0.0), h: shape.h.max(0.0), ..shape };
+		let shape_radii = shape_radii.clamped(&shape);
+		let (s0, s1) = radii4(&shape_radii);
+		let (b0, b1) = radii4(&box_radii);
+		let extra = self.push_data(&[b0, b1]);
+		let mut p = prim(kind::SHADOW);
+		p.quad = r4(&quad);
+		p.rect = r4(&shape);
+		p.r0 = s0;
+		p.r1 = s1;
+		p.p0 = [sigma, flag(s.inset), 0.0, 0.0];
+		p.p1 = r4(&rect);
+		p.color = s.color.clamp().premultiply();
+		p.extra = extra;
+		if !s.inset {
+			// The unshifted box masks out the shadow, even with blur.
+			self.push_outline(surf, p, quad, rect, box_radii);
+		} else if sigma == 0.0 {
+			// Here the translated/spread shape cuts the hole. A blurred
+			// inset never quite reaches full coverage (truncated Gaussian).
+			self.push_outline(surf, p, quad, shape, shape_radii);
+		} else {
+			self.push_prim(surf, p, Tex::Dummy);
+		}
+	}
+}

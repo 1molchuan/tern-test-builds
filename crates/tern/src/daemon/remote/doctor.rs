@@ -187,7 +187,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		[flag, rest @ ..] if flag == "--host" => host::main(rest),
 		[target] if !target.starts_with('-') => client_main(target),
 		_ => {
-			eprintln!("{USAGE}");
+			stencil_trace::errln!("{USAGE}");
 			ExitCode::from(2)
 		},
 	}
@@ -205,7 +205,7 @@ fn client_main(target: &str) -> ExitCode {
 	{
 		Ok(runtime) => runtime,
 		Err(error) => {
-			eprintln!("tern remote doctor: {error}");
+			stencil_trace::errln!("tern remote doctor: {error}");
 			return ExitCode::FAILURE;
 		},
 	};
@@ -828,15 +828,15 @@ mod host {
 		let args = match parse(args) {
 			Ok(args) => args,
 			Err(error) => {
-				eprintln!("tern remote doctor: {error}\n{}", super::USAGE);
+				stencil_trace::errln!("tern remote doctor: {error}\n{}", super::USAGE);
 				return ExitCode::from(2);
 			},
 		};
 		let Some(me) = Account::current() else {
 			#[cfg(unix)]
-			eprintln!("tern remote doctor: this user has no password database entry");
+			stencil_trace::errln!("tern remote doctor: this user has no password database entry");
 			#[cfg(windows)]
-			eprintln!("tern remote doctor: USERNAME or USERPROFILE is not set");
+			stencil_trace::errln!("tern remote doctor: USERNAME or USERPROFILE is not set");
 			return ExitCode::FAILURE;
 		};
 		#[cfg(unix)]

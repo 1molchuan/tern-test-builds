@@ -472,7 +472,7 @@ pub fn main() -> ExitCode {
 			// A Windows host has no system service: it serves the user who
 			// runs it, `--user` or not.
 			#[cfg(windows)]
-			eprintln!(
+			stencil_trace::errln!(
 				"usage: tern remote serve [--user] [--listen ADDR:PORT] [--state-dir DIR] [--access \
 				 FILE] [--authorized-keys FILE] [--relay URL|none] [--relay-ca FILE]\n       tern \
 				 remote host-key [--user | --state-dir DIR]\n       tern remote install [--user] \
@@ -483,7 +483,7 @@ pub fn main() -> ExitCode {
 				 discover\n       tern remote forget ADDRESS"
 			);
 			#[cfg(not(windows))]
-			eprintln!(
+			stencil_trace::errln!(
 				"usage: tern remote serve [--user] [--listen ADDR:PORT] [--state-dir DIR] [--access \
 				 FILE] [--authorized-keys FILE] [--relay URL|none] [--relay-ca FILE]\n       tern \
 				 remote host-key [--user | --state-dir DIR]\n       tern remote install [--user] \
@@ -577,20 +577,20 @@ pub(super) fn tailnet_identity(
 #[cfg(not(target_arch = "wasm32"))]
 fn forget_main(args: &[String]) -> ExitCode {
 	let [address] = args else {
-		eprintln!("usage: tern remote forget ADDRESS");
+		stencil_trace::errln!("usage: tern remote forget ADDRESS");
 		return ExitCode::from(2);
 	};
 	let spec = match address.parse::<HostSpec>() {
 		Ok(spec) => spec,
 		Err(error) => {
-			eprintln!("tern remote forget: {error}");
+			stencil_trace::errln!("tern remote forget: {error}");
 			return ExitCode::from(2);
 		},
 	};
 	match forget_host(&spec) {
 		Ok(()) => ExitCode::SUCCESS,
 		Err(error) => {
-			eprintln!("tern remote forget: {error}");
+			stencil_trace::errln!("tern remote forget: {error}");
 			ExitCode::FAILURE
 		},
 	}
@@ -602,7 +602,7 @@ fn forget_main(args: &[String]) -> ExitCode {
 #[cfg(not(target_arch = "wasm32"))]
 fn trust_main(args: &[String]) -> ExitCode {
 	let [host, fingerprint] = args else {
-		eprintln!(
+		stencil_trace::errln!(
 			"usage: tern remote trust HOST[:PORT] SHA256:…\nRun on the device that connects: pins \
 			 the host's key, the SHA256: fingerprint `tern remote host-key` prints on the host \
 			 (`sudo tern remote host-key` for the system service)."
@@ -612,14 +612,14 @@ fn trust_main(args: &[String]) -> ExitCode {
 	let spec = match host.parse::<HostSpec>() {
 		Ok(spec) => spec,
 		Err(error) => {
-			eprintln!("tern remote trust: {error}");
+			stencil_trace::errln!("tern remote trust: {error}");
 			return ExitCode::from(2);
 		},
 	};
 	match trust(&spec, fingerprint) {
 		Ok(()) => ExitCode::SUCCESS,
 		Err(error) => {
-			eprintln!("tern remote trust: {error}");
+			stencil_trace::errln!("tern remote trust: {error}");
 			ExitCode::FAILURE
 		},
 	}

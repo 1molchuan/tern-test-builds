@@ -9,13 +9,14 @@
 //! The block shows `native` when there is one and the host's "Native command
 //! output" setting is on ([`crate::Env::native_output`]), else `raw`. The
 //! user's Native/Raw pick overrides that per block: a view-local choice
-//! remembered in [`State::raw`] by the node's sibling-scoped `key` (else id),
-//! which the setting changing leaves alone. No program listens to a finished
-//! command, so nothing here sends events. Only the shown child is mounted;
-//! switching redraws the block ([`State::redraw`]) and mounts the other.
-//! Copy copies the raw output as plain text through the `copy` action (the
-//! view resolves it with `Surface::block_text`); the raw output's text also
-//! selects with the mouse like the grid's ([`stencil_termview::mini`]).
+//! remembered in [`Local::raw`](crate::view::Local::raw) by the node's
+//! sibling-scoped `key` (else id), which the setting changing leaves alone. No
+//! program listens to a finished command, so nothing here sends events. Only
+//! the shown child is mounted; switching redraws the block ([`State::redraw`])
+//! and mounts the other. Copy copies the raw output as plain text through the
+//! `copy` action (the view resolves it with `Surface::block_text`); the raw
+//! output's text also selects with the mouse like the grid's
+//! ([`stencil_termview::mini`]).
 //!
 //! The block spans the pane from the prompt's left edge like the grid's
 //! rows (its surface takes no chat skin, see `Env::chat`). The chrome stays
@@ -189,10 +190,11 @@ fn parts<'n>(doc: &Document, node: &'n Node) -> (Option<&'n str>, Option<&'n str
 }
 
 /// Whether the block of local `key` with native view `native` shows its raw
-/// output: it has no native view, the user picked Raw ([`State::raw`]), or
-/// picked neither and `native_output` ([`crate::Env::native_output`]) is off.
+/// output: it has no native view, the user picked Raw
+/// ([`Local::raw`](crate::view::Local::raw)), or picked neither and
+/// `native_output` ([`crate::Env::native_output`]) is off.
 fn shows_raw(st: &State, key: &LocalKey<'_>, native: Option<&str>, native_output: bool) -> bool {
-	native.is_none() || st.raw.get(key).copied().unwrap_or(!native_output)
+	native.is_none() || st.local.raw.get(key).copied().unwrap_or(!native_output)
 }
 
 /// The id of the native view block `node` shows, `None` while it shows its
@@ -401,7 +403,7 @@ fn choose<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, show_raw: bool) 
 	if let Some(m) = st.nodes.get(id) {
 		ui.add_class(m.el, "sf-picked");
 	}
-	st.raw.insert(key, show_raw);
+	st.local.raw.insert(key, show_raw);
 	st.redraw(id);
 }
 

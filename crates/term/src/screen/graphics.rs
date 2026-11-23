@@ -124,12 +124,12 @@ impl Screen {
 		let mut outcome = self.graphics_mut().handle_command(body, &ctx);
 		let chunk = match outcome.upload {
 			Some(upload) => {
-				let graphics = if self.main_stash.is_some() {
-					&self.graphics_alt
+				let graphics = if self.scroll.main_stash.is_some() {
+					&self.gfx.alt
 				} else {
-					&self.graphics_main
+					&self.gfx.main
 				};
-				self.image_relay.chunk(body, upload, graphics)
+				self.gfx.image_relay.chunk(body, upload, graphics)
 			},
 			None => Chunk::None,
 		};
@@ -148,7 +148,7 @@ impl Screen {
 		else {
 			return;
 		};
-		let Some(image) = self.image_relay.take(serial) else {
+		let Some(image) = self.gfx.image_relay.take(serial) else {
 			return;
 		};
 		let ctx = self.graphics_ctx();
@@ -159,7 +159,7 @@ impl Screen {
 	/// Queues an image a host relayed ([`crate::Inbox::push_image`]) for the
 	/// reference to it in the output that follows.
 	pub(crate) fn queue_relayed_image(&mut self, image: RelayedImage) {
-		self.image_relay.incoming.push_back(image);
+		self.gfx.image_relay.incoming.push_back(image);
 	}
 
 	/// Takes the images of the direct uploads this screen relayed since the
@@ -168,7 +168,7 @@ impl Screen {
 	/// them in place of the uploads. Mirrors take them in with
 	/// [`crate::Inbox::push_image`], before that output.
 	pub fn take_relayed_images(&mut self) -> Vec<RelayedImage> {
-		std::mem::take(&mut self.image_relay.relayed)
+		std::mem::take(&mut self.gfx.image_relay.relayed)
 	}
 
 	/// The screen as a graphics command sees it.
@@ -192,20 +192,20 @@ impl Screen {
 			// The cursor is placed past the image, then the screen's own rules
 			// apply: a column past the last one wraps, a row past the bottom
 			// margin scrolls the region and the result is clamped.
-			let in_margins = self.cursor.row >= self.top && self.cursor.row <= self.bottom;
+			let in_margins = self.cursor.row >= self.vt.top && self.cursor.row <= self.vt.bottom;
 			let mut row = self.cursor.row as i32 + outcome.cursor_dy;
 			let mut col = self.cursor.col as i32 + outcome.cursor_dx;
 			if col >= self.cols as i32 {
 				col = 0;
 				row += 1;
 			}
-			if row > self.bottom as i32 {
+			if row > self.vt.bottom as i32 {
 				// `screen_scroll` moves the text and its placements together.
-				let count = (row - self.bottom as i32).min(self.rows as i32) as usize;
+				let count = (row - self.vt.bottom as i32).min(self.rows as i32) as usize;
 				self.scroll_up(count);
 			}
 			let (min_row, max_row) = if in_margins && self.modes.origin {
-				(self.top, self.bottom)
+				(self.vt.top, self.vt.bottom)
 			} else {
 				(0, self.rows - 1)
 			};
@@ -222,17 +222,17 @@ impl Screen {
 		if !hard {
 			return;
 		}
-		self.graphics_main.clear(false);
-		self.graphics_alt.clear(true);
-		self.graphics_rows.clear();
+		self.gfx.main.clear(false);
+		self.gfx.alt.clear(true);
+		self.gfx.rows.clear();
 	}
 
 	/// The graphics manager of the active screen buffer.
 	const fn graphics_mut(&mut self) -> &mut Graphics {
-		if self.main_stash.is_some() {
-			&mut self.graphics_alt
+		if self.scroll.main_stash.is_some() {
+			&mut self.gfx.alt
 		} else {
-			&mut self.graphics_main
+			&mut self.gfx.main
 		}
 	}
 
@@ -246,19 +246,23 @@ impl Screen {
 	/// Positive amounts scroll the text down (reverse index), negative amounts
 	/// scroll it up. A placement that leaves the retained scrollback is dropped.
 	pub(super) fn graphics_scroll(&mut self, amount: i32, top: usize, bottom: usize) {
-		let alt = self.main_stash.is_some();
+		let alt = self.scroll.main_stash.is_some();
 		let has_images = if alt {
-			self.graphics_alt.has_any_images()
+			self.gfx.alt.has_any_images()
 		} else {
-			self.graphics_main.has_any_images()
+			self.gfx.main.has_any_images()
 		};
 		if !has_images {
 			return;
 		}
 		// how much of it is in use, so a placement is dropped exactly when the
 		// line it sits on is evicted.
-		let limit = if alt { 0 } else { -(self.history_cap as i32) };
-		let margins = if self.top != 0 || self.bottom != self.rows - 1 {
+		let limit = if alt {
+			0
+		} else {
+			-(self.scroll.history_cap as i32)
+		};
+		let margins = if self.vt.top != 0 || self.vt.bottom != self.rows - 1 {
 			Some((top as u32, bottom as u32))
 		} else {
 			None
@@ -271,12 +275,12 @@ impl Screen {
 
 	/// The cell size in pixels changed: drop every cell image and relay out the
 	pub(super) fn graphics_rescale(&mut self, size: CellSize) {
-		self.graphics_cell_px = size;
-		self.graphics_main.remove_all_cell_images();
-		self.graphics_alt.remove_all_cell_images();
-		self.graphics_main.rescale(size);
-		self.graphics_alt.rescale(size);
-		self.graphics_rows.fill(false);
+		self.gfx.cell_px = size;
+		self.gfx.main.remove_all_cell_images();
+		self.gfx.alt.remove_all_cell_images();
+		self.gfx.main.rescale(size);
+		self.gfx.alt.rescale(size);
+		self.gfx.rows.fill(false);
 	}
 
 	/// The grid was resized: `content_lines_cut` rows left the top of the grid
@@ -286,15 +290,17 @@ impl Screen {
 		new_columns: usize,
 		content_lines_cut: usize,
 	) {
-		self.graphics_main.remove_all_cell_images();
-		self.graphics_alt.remove_all_cell_images();
-		self.graphics_rows.clear();
+		self.gfx.main.remove_all_cell_images();
+		self.gfx.alt.remove_all_cell_images();
+		self.gfx.rows.clear();
 		let before = content_lines_cut as i32;
 		self
-			.graphics_main
+			.gfx
+			.main
 			.resize(old_columns as i32, new_columns as i32, before, 0);
 		self
-			.graphics_alt
+			.gfx
+			.alt
 			.resize(old_columns as i32, new_columns as i32, before, 0);
 	}
 
@@ -303,12 +309,12 @@ impl Screen {
 	/// Either way the row flags are forgotten, so the first frame after the
 	/// switch rescans every visible row.
 	pub(super) fn graphics_switch_buffer(&mut self) {
-		let alt = self.main_stash.is_some();
-		if alt && !self.graphics_alt_active {
-			self.graphics_alt.clear(true);
+		let alt = self.scroll.main_stash.is_some();
+		if alt && !self.gfx.alt_active {
+			self.gfx.alt.clear(true);
 		}
-		self.graphics_alt_active = alt;
-		self.graphics_rows.clear();
+		self.gfx.alt_active = alt;
+		self.gfx.rows.clear();
 	}
 
 	/// Rescan the visible rows for Unicode placeholders and update their cell
@@ -320,33 +326,33 @@ impl Screen {
 	/// about it yet, and when the previous scan found placeholders in it, so
 	/// that erased or moved placeholders take their cell images away.
 	pub fn graphics_frame(&mut self) {
-		if self.cell_px != self.graphics_cell_px {
-			if !self.graphics_main.has_any_images() && !self.graphics_alt.has_any_images() {
-				self.graphics_cell_px = self.cell_px;
+		if self.cell_px != self.gfx.cell_px {
+			if !self.gfx.main.has_any_images() && !self.gfx.alt.has_any_images() {
+				self.gfx.cell_px = self.cell_px;
 			} else {
 				self.graphics_rescale(self.cell_px);
 			}
 		}
-		let active = if self.main_stash.is_some() {
-			&self.graphics_alt
+		let active = if self.scroll.main_stash.is_some() {
+			&self.gfx.alt
 		} else {
-			&self.graphics_main
+			&self.gfx.main
 		};
 		let has_virtual = active.has_virtual_placements();
-		let had_placeholders = self.graphics_rows.iter().any(|&present| present);
+		let had_placeholders = self.gfx.rows.iter().any(|&present| present);
 		if !has_virtual && !had_placeholders {
 			return;
 		}
 		let cell = self.cell_px;
-		let offset = self.offset;
-		self.graphics_rows.resize(self.rows, false);
+		let offset = self.scroll.offset;
+		self.gfx.rows.resize(self.rows, false);
 		let empty = Line::default();
 		for visible in 0..self.rows {
 			let line_row = visible as i32 - offset as i32;
 			let line: &Line = if visible < offset {
-				let index = (self.history.len() + visible).checked_sub(offset);
+				let index = (self.scroll.history.len() + visible).checked_sub(offset);
 				index
-					.and_then(|index| self.history.get(index))
+					.and_then(|index| self.scroll.history.get(index))
 					.unwrap_or(&empty)
 			} else {
 				self.grid.get(visible - offset).unwrap_or(&empty)
@@ -355,19 +361,15 @@ impl Screen {
 				.cells()
 				.iter()
 				.any(|cell| cell.ch() == PLACEHOLDER_CHAR);
-			if !has_marker && !self.graphics_rows[visible] {
+			if !has_marker && !self.gfx.rows[visible] {
 				continue;
 			}
-			let present = if self.main_stash.is_some() {
-				self
-					.graphics_alt
-					.update_row_placeholders(line_row, line, cell)
+			let present = if self.scroll.main_stash.is_some() {
+				self.gfx.alt.update_row_placeholders(line_row, line, cell)
 			} else {
-				self
-					.graphics_main
-					.update_row_placeholders(line_row, line, cell)
+				self.gfx.main.update_row_placeholders(line_row, line, cell)
 			};
-			self.graphics_rows[visible] = present;
+			self.gfx.rows[visible] = present;
 		}
 	}
 
@@ -379,26 +381,26 @@ impl Screen {
 	/// while the viewport is scrolled back. This rescans the placeholders first,
 	/// so a renderer that only wants to draw can call it on its own.
 	pub fn layers(&mut self) -> Vec<PlacementView> {
-		let active = if self.main_stash.is_some() {
-			&self.graphics_alt
+		let active = if self.scroll.main_stash.is_some() {
+			&self.gfx.alt
 		} else {
-			&self.graphics_main
+			&self.gfx.main
 		};
-		if !active.has_any_images() && !self.graphics_rows.iter().any(|&present| present) {
-			if self.cell_px != self.graphics_cell_px
-				&& !self.graphics_main.has_any_images()
-				&& !self.graphics_alt.has_any_images()
+		if !active.has_any_images() && !self.gfx.rows.iter().any(|&present| present) {
+			if self.cell_px != self.gfx.cell_px
+				&& !self.gfx.main.has_any_images()
+				&& !self.gfx.alt.has_any_images()
 			{
-				self.graphics_cell_px = self.cell_px;
+				self.gfx.cell_px = self.cell_px;
 			}
 			return Vec::new();
 		}
 		self.graphics_frame();
-		let offset = self.offset as i32;
-		let mut views = if self.main_stash.is_some() {
-			self.graphics_alt.visible_placements()
+		let offset = self.scroll.offset as i32;
+		let mut views = if self.scroll.main_stash.is_some() {
+			self.gfx.alt.visible_placements()
 		} else {
-			self.graphics_main.visible_placements()
+			self.gfx.main.visible_placements()
 		};
 		for view in &mut views {
 			view.row += offset;
@@ -420,20 +422,20 @@ impl Screen {
 
 	/// Every image stored for the active screen buffer, oldest first.
 	pub fn graphics_images(&self) -> Vec<ImageView<'_>> {
-		if self.main_stash.is_some() {
-			self.graphics_alt.images().collect()
+		if self.scroll.main_stash.is_some() {
+			self.gfx.alt.images().collect()
 		} else {
-			self.graphics_main.images().collect()
+			self.gfx.main.images().collect()
 		}
 	}
 
 	/// A counter that changes whenever an image or placement of the active
 	/// screen buffer changes, so a renderer can skip rebuilding its layers.
 	pub const fn graphics_generation(&self) -> u64 {
-		if self.main_stash.is_some() {
-			self.graphics_alt.generation()
+		if self.scroll.main_stash.is_some() {
+			self.gfx.alt.generation()
 		} else {
-			self.graphics_main.generation()
+			self.gfx.main.generation()
 		}
 	}
 }
@@ -493,7 +495,8 @@ mod tests {
 	/// called `id`.
 	fn pixels(screen: &Screen, id: u32) -> Vec<u8> {
 		let image = screen
-			.graphics_main
+			.gfx
+			.main
 			.image_by_id(id)
 			.expect("the image is stored");
 		image.pixels.to_vec()
@@ -849,8 +852,8 @@ mod tests {
 			screen.cursor(),
 			screen.history_len(),
 			screen.alt_screen(),
-			screen.graphics_main,
-			screen.graphics_alt
+			screen.gfx.main,
+			screen.gfx.alt
 		)
 	}
 
@@ -884,7 +887,8 @@ mod tests {
 		let image = mirrored
 			.mirror
 			.screen()
-			.graphics_main
+			.gfx
+			.main
 			.image_by_id(1)
 			.expect("the image");
 		assert_eq!(image.pixels.as_slice(), data);
@@ -910,7 +914,8 @@ mod tests {
 		let image = mirrored
 			.mirror
 			.screen()
-			.graphics_main
+			.gfx
+			.main
 			.image_by_id(5)
 			.expect("the image");
 		assert_eq!(image.pixels.as_slice(), [7_u8, 7, 7, 255].repeat(8));

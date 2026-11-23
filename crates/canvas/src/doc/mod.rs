@@ -499,10 +499,7 @@ impl Derived {
 		for p in &placements {
 			match p.after {
 				None => {
-					if self.nodes.remove(&p.id).is_some() {
-						self.grid.remove(p.id);
-					}
-					self.children.remove(&Some(p.id));
+					self.forget(p.id);
 				},
 				Some(parent) => {
 					let node = self.nodes.entry(p.id).or_insert(Node {
@@ -610,6 +607,17 @@ impl Derived {
 			self.paint = OnceLock::new();
 		}
 		self.content = OnceLock::new();
+	}
+
+	/// Drops everything derived for absent shape `id`: its node, grid entry,
+	/// children list and cycle mark. `kids` and `bound` keep the lists keyed
+	/// by `id` (other records still name it); its own memberships there left
+	/// with its record in step 1 of [`Self::update`].
+	fn forget(&mut self, id: Id) {
+		self.nodes.remove(&id);
+		self.grid.remove(id);
+		self.children.remove(&Some(id));
+		self.on_cycle.remove(&id);
 	}
 
 	/// How many resolved ancestors `id` has.

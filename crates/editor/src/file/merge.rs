@@ -540,25 +540,26 @@ impl FileView {
 	pub(super) fn sync_merge<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
 		let text = matches!(self.mode, Mode::Text | Mode::Source);
 		let ready = self
+			.disk
 			.shown
 			.as_ref()
 			.is_none_or(|s| s.load == super::Load::Ready);
-		if !(self.touch && text && ready && !self.raw_conflicts) {
+		if !(self.touch.on && text && ready && !self.disk.raw_conflicts) {
 			self.drop_merge(ui);
 			return;
 		}
-		if self.merge.is_none() {
+		if self.disk.merge.is_none() {
 			// A new look only once the text changed and the keyboard is out
 			// of it (typing never scans).
-			if self.merge_seen == Some(doc.version) || self.contains_focus(ui) {
+			if self.disk.merge_seen == Some(doc.version) || self.contains_focus(ui) {
 				return;
 			}
-			self.merge_seen = Some(doc.version);
+			self.disk.merge_seen = Some(doc.version);
 			if !may_conflict(&doc.text) {
 				return;
 			}
-			let mut view = MergeView::mount(ui, self.body, self.bar, self.id);
-			view.head.clone_from(&self.merge_head);
+			let mut view = MergeView::mount(ui, self.frame.body, self.head.bar, self.id);
+			view.head.clone_from(&self.disk.merge_head);
 			view.update(ui, self.id, doc);
 			if view.idle() {
 				ui.remove(view.root);
@@ -566,10 +567,10 @@ impl FileView {
 				return;
 			}
 			ui.add_class(self.root, "merging");
-			self.merge = Some(view);
+			self.disk.merge = Some(view);
 			return;
 		}
-		if let Some(view) = self.merge.as_mut() {
+		if let Some(view) = self.disk.merge.as_mut() {
 			view.update(ui, self.id, doc);
 			if view.idle() {
 				self.drop_merge(ui);
@@ -579,7 +580,7 @@ impl FileView {
 
 	/// Removes the merge view.
 	pub(super) fn drop_merge<A: 'static>(&mut self, ui: &mut Ui<A>) {
-		if let Some(view) = self.merge.take() {
+		if let Some(view) = self.disk.merge.take() {
 			ui.remove(view.root);
 			ui.remove(view.pill);
 			ui.remove_class(self.root, "merging");
@@ -589,11 +590,11 @@ impl FileView {
 	/// Shows the raw conflict markers in the code view (`raw`, the `⋯`
 	/// sheet's Edit raw) or the conflict cards again. Cheap when unchanged.
 	pub fn set_raw_conflicts<A: EditorHost>(&mut self, ui: &mut Ui<A>, raw: bool) {
-		if self.raw_conflicts == raw {
+		if self.disk.raw_conflicts == raw {
 			return;
 		}
-		self.raw_conflicts = raw;
-		self.merge_seen = None;
+		self.disk.raw_conflicts = raw;
+		self.disk.merge_seen = None;
 		if raw {
 			self.drop_merge(ui);
 		}
@@ -601,13 +602,14 @@ impl FileView {
 
 	/// Whether the raw conflict markers show ([`Self::set_raw_conflicts`]).
 	pub const fn raw_conflicts(&self) -> bool {
-		self.raw_conflicts
+		self.disk.raw_conflicts
 	}
 
 	/// While the merge view shows: the conflicts left and those resolved
 	/// in it (the page's subtitle: `! 1 conflict · 1 resolved`).
 	pub fn conflicts(&self) -> Option<(usize, usize)> {
 		self
+			.disk
 			.merge
 			.as_ref()
 			.map(|m| (m.conflicts.len(), m.resolved.len()))
@@ -615,7 +617,7 @@ impl FileView {
 
 	/// Names `HEAD` in the conflict cards without replacing their controls.
 	pub fn set_merge_head<A: 'static>(&mut self, ui: &mut Ui<A>, head: Option<String>) {
-		if let Some(view) = self.merge.as_mut() {
+		if let Some(view) = self.disk.merge.as_mut() {
 			let name = head.as_deref().unwrap_or("HEAD");
 			if view.head.as_deref().unwrap_or("HEAD") != name {
 				let label = ours_label(name);
@@ -625,13 +627,13 @@ impl FileView {
 			}
 			view.head.clone_from(&head);
 		}
-		self.merge_head = head;
+		self.disk.merge_head = head;
 	}
 
 	/// Whether the merge view shows without knowing what `HEAD` is called
 	/// (the host then says: [`Self::set_merge_head`]).
 	pub const fn wants_merge_head(&self) -> bool {
-		self.merge.is_some() && self.merge_head.is_none()
+		self.disk.merge.is_some() && self.disk.merge_head.is_none()
 	}
 
 	/// The file was staged as resolved: the merge view goes.
@@ -648,7 +650,7 @@ fn choose<A: EditorHost>(app: &mut A, id: u64, i: usize, choice: Choice) {
 	let Some(doc) = e.doc.as_ref() else {
 		return;
 	};
-	let Some(view) = e.view.merge.as_mut() else {
+	let Some(view) = e.view.disk.merge.as_mut() else {
 		return;
 	};
 	// The cards were built on this text: a newer one renders first.
@@ -685,7 +687,7 @@ fn step<A: EditorHost>(app: &mut A, id: u64, forward: bool) {
 	let Some(e) = app.editor(id) else {
 		return;
 	};
-	let Some(view) = e.view.merge.as_mut() else {
+	let Some(view) = e.view.disk.merge.as_mut() else {
 		return;
 	};
 	let n = view.conflicts.len();
@@ -709,7 +711,7 @@ fn step<A: EditorHost>(app: &mut A, id: u64, forward: bool) {
 fn stage_resolved<A: EditorHost>(app: &mut A, id: u64) {
 	let done = app
 		.editor(id)
-		.and_then(|e| e.view.merge.as_ref().map(|m| m.conflicts.is_empty()))
+		.and_then(|e| e.view.disk.merge.as_ref().map(|m| m.conflicts.is_empty()))
 		.unwrap_or(false);
 	if done {
 		app.action(id, FileAction::StageResolved);

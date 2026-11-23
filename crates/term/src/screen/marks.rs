@@ -214,13 +214,13 @@ impl Screen {
 	/// is O(1) regardless of scrollback length.
 	pub fn set_marker(&mut self, marker: Option<Marker>) {
 		self.touch();
-		self.marker_version = self.marker_version.wrapping_add(1);
-		self.marker = marker.map(Marker::clamped);
+		self.scroll.marker_version = self.scroll.marker_version.wrapping_add(1);
+		self.scroll.marker = marker.map(Marker::clamped);
 	}
 
 	#[must_use]
 	pub const fn has_marker(&self) -> bool {
-		self.marker.is_some()
+		self.scroll.marker.is_some()
 	}
 
 	/// Captures a lightweight snapshot of the active screen (and scrollback on
@@ -233,12 +233,12 @@ impl Screen {
 			0
 		} else {
 			let mut len = 0;
-			if let Some(deferred) = &self.deferred_history {
+			if let Some(deferred) = &self.scroll.deferred_history {
 				len += deferred.history.len();
 				deferred.history.push_snapshot_pages(&mut pages);
 			}
-			len += self.history.len();
-			self.history.push_snapshot_pages(&mut pages);
+			len += self.scroll.history.len();
+			self.scroll.history.push_snapshot_pages(&mut pages);
 			len
 		};
 		pages.push(SnapshotPage::Lines(self.grid.iter().cloned().collect()));
@@ -251,7 +251,7 @@ impl Screen {
 	/// [`Screen::set_marker`] marks them, so adjacent matches count apart.
 	#[must_use]
 	pub fn marker_matches(&self) -> usize {
-		let Some(marker) = &self.marker else {
+		let Some(marker) = &self.scroll.marker else {
 			return 0;
 		};
 		let mut count = 0;
@@ -268,10 +268,10 @@ impl Screen {
 				.sum::<usize>();
 		};
 		if !self.alt_screen() {
-			if let Some(deferred) = &self.deferred_history {
+			if let Some(deferred) = &self.scroll.deferred_history {
 				deferred.history.visit(&mut visit);
 			}
-			self.history.visit(&mut visit);
+			self.scroll.history.visit(&mut visit);
 		}
 		self.grid.iter().for_each(visit);
 		count
@@ -285,7 +285,7 @@ impl Screen {
 	/// without a marker; lines are matched one at a time, as they are marked.
 	#[must_use]
 	pub fn marker_hits(&self) -> Vec<(i64, u16, u16)> {
-		let Some(marker) = &self.marker else {
+		let Some(marker) = &self.scroll.marker else {
 			return Vec::new();
 		};
 		let history = if self.alt_screen() {
@@ -302,10 +302,10 @@ impl Screen {
 			collect_line_hits(line, row, marker, &mut scratch, &mut out);
 		};
 		if history > 0 {
-			if let Some(deferred) = &self.deferred_history {
+			if let Some(deferred) = &self.scroll.deferred_history {
 				deferred.history.visit(&mut visit);
 			}
-			self.history.visit(&mut visit);
+			self.scroll.history.visit(&mut visit);
 		}
 		self.grid.iter().for_each(visit);
 		out
@@ -314,7 +314,7 @@ impl Screen {
 	/// The marks of the visible rows, as (row, column, group), oldest first.
 	#[must_use]
 	pub fn marked_cells(&self) -> Vec<(u16, u16, u8)> {
-		let Some(marker) = &self.marker else {
+		let Some(marker) = &self.scroll.marker else {
 			return Vec::new();
 		};
 		let mut out = Vec::new();

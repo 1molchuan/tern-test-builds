@@ -1,0 +1,443 @@
+//! Pointer actions: the `actions` prop's handlers, actions queued for the
+//! document and resolved on the next sync, link clicks and context menus.
+
+use super::*;
+
+/// Resolves queued pointer actions against the document.
+pub(super) fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
+	for Act { id, item, what, mods } in std::mem::take(&mut cx.st.pointer.acts) {
+		let Some(node) = cx.doc().get(&id) else {
+			continue;
+		};
+		let act = match what {
+			Do::Flip => {
+				kinds::el::changed(cx, node);
+				continue;
+			},
+			Do::CopyThought => {
+				let text = crate::thoughts::text(cx.doc(), node);
+				if !text.is_empty() {
+					cx.st.out.push(Output::Copy { text, node: Some(id) });
+				}
+				continue;
+			},
+			Do::Action(act) => act,
+		};
+		if item.is_none() && crate::agents::local(cx, &id, &act) {
+			continue;
+		}
+		if cx.st.host.phone
+			&& let Some(h) = crate::hold::feel(node, &act)
+		{
+			cx.st.out.push(Output::Haptic(h));
+		}
+		if let Some(item) = item {
+			resolve_item_act(cx, &id, node, &item, &act, mods);
+			continue;
+		}
+		match act.as_str() {
+			"toggle" => {
+				if !cx.st.toggle(cx.ui, &id) {
+					send_action(cx, &id, node, &act, None, mods);
+				}
+			},
+			"copy" => {
+				// A node with an `href` (a "Copy link" button) copies the link, not
+				// its label; a command block copies its raw output as plain text.
+				// With nothing to copy, the action is the plugin's.
+				let text = if node.kind() == Kind::Block {
+					cx.surface.block_text().unwrap_or_default()
+				} else {
+					Props(node.props())
+						.str("href")
+						.map_or_else(|| copy_text(cx.doc(), node), str::to_owned)
+				};
+				if text.is_empty() {
+					send_action(cx, &id, node, &act, None, mods);
+				} else {
+					cx.st.out.push(Output::Copy { text, node: Some(id) });
+				}
+			},
+			"open" => {
+				let p = Props(node.props());
+				match p.str("href").or_else(|| p.str("path")) {
+					Some(target) => cx
+						.st
+						.out
+						.push(Output::Open { target: target.to_owned(), mods }),
+					None => send_action(cx, &id, node, &act, None, mods),
+				}
+			},
+			"zoom" => {
+				// The images beside it step with it (a message's attachments).
+				let zoomed = |n: &Node| {
+					let p = Props(n.props());
+					let blob = p.str("blob").filter(|_| n.kind() == Kind::Image)?;
+					cx.env.surfaces.blob(blob)?;
+					Some((n.id().to_owned(), Zoomed {
+						blob: blob.to_owned(),
+						name: p
+							.str("alt")
+							.or_else(|| p.str("title"))
+							.unwrap_or_default()
+							.to_owned(),
+						href: p.str("href").or_else(|| p.str("path")).map(str::to_owned),
+					}))
+				};
+				let doc = cx.doc();
+				let row: Vec<(String, Zoomed)> = node
+					.parent()
+					.and_then(|p| doc.get(p))
+					.map_or_default(|p| doc.children(p).filter_map(zoomed).collect());
+				let at = row.iter().position(|(n, _)| *n == id);
+				let (images, at) = match at {
+					Some(at) => (row.into_iter().map(|(_, z)| z).collect(), at),
+					None => {
+						if let Some((_, z)) = zoomed(node) {
+							(vec![z], 0)
+						} else {
+							send_action(cx, &id, node, &act, None, mods);
+							continue;
+						}
+					},
+				};
+				cx.st.out.push(Output::Zoom { images, at });
+			},
+			"select" | "activate" => {
+				// The list an item belongs to; a lone node is its own list.
+				let list = node
+					.parent()
+					.filter(|p| cx.doc().get(p).is_some_and(|n| n.kind() == Kind::List));
+				let mut ev = json!({ "ev": act, "id": list.unwrap_or(&id), "item": id });
+				if let Some(values) = kinds::el::values(cx.doc(), node, cx.st) {
+					ev["values"] = values;
+				}
+				cx.st.event(ev);
+			},
+			_ => send_action(cx, &id, node, &act, None, mods),
+		}
+	}
+}
+
+/// Resolves action `act` on row `item` of `node` (a `table` row): `select`
+/// and `activate` name the row to the program, `copy` copies its cells, and
+/// the rest are `action` events carrying `item`.
+fn resolve_item_act<A: HasUi>(
+	cx: &mut Cx<'_, A>,
+	id: &str,
+	node: &Node,
+	item: &str,
+	act: &str,
+	mods: Modifiers,
+) {
+	match act {
+		"select" | "activate" => cx.st.event(json!({ "ev": act, "id": id, "item": item })),
+		"copy" => {
+			let text = kinds::data::row_text(node, item).unwrap_or_default();
+			cx.st
+				.out
+				.push(Output::Copy { text, node: Some(id.to_owned()) });
+		},
+		_ => send_action(cx, id, node, act, Some(item), mods),
+	}
+}
+
+/// Tells the program about action `act` on `node` (`{"ev":"action"}`): a
+/// custom action, or a built-in one with nothing to act on (`toggle` on a
+/// node that does not fold, `open` without an `href` or `path`, `zoom` off
+/// an image), which would otherwise do nothing at all.
+fn send_action<A: HasUi>(
+	cx: &mut Cx<'_, A>,
+	id: &str,
+	node: &Node,
+	act: &str,
+	item: Option<&str>,
+	mods: Modifiers,
+) {
+	// `act=value` (a picker's scope menu) sends the value apart.
+	let mut ev = match act.split_once('=') {
+		Some((act, value)) => json!({ "ev": "action", "id": id, "act": act, "value": value }),
+		None => json!({ "ev": "action", "id": id, "act": act }),
+	};
+	if let Some(item) = item {
+		ev["item"] = json!(item);
+	} else if let Some(checked) = menu_check(cx.st, id, act) {
+		// A check or radio entry of the node's context menu: its new state.
+		ev["checked"] = json!(checked);
+	}
+	let names: Vec<&str> =
+		[(mods.shift, "shift"), (mods.secondary, "ctrl"), (mods.alt, "alt"), (mods.primary, "meta")]
+			.into_iter()
+			.filter_map(|(on, name)| on.then_some(name))
+			.collect();
+	if !names.is_empty() {
+		ev["mods"] = json!(names);
+	}
+	if let Some(values) = kinds::el::values(cx.doc(), node, cx.st) {
+		ev["values"] = values;
+	}
+	cx.st.event(ev);
+}
+
+/// The state choosing check or radio entry `act` of node `id`'s `actions.menu`
+/// gives it (a radio stays on); `None` for any other entry.
+fn menu_check(st: &State, id: &str, act: &str) -> Option<bool> {
+	fn find<'a>(items: &'a [MenuItem], act: &str) -> Option<&'a MenuItem> {
+		items.iter().find_map(|i| {
+			if i.act == act {
+				Some(i)
+			} else {
+				find(&i.items, act)
+			}
+		})
+	}
+	let item = find(&st.pointer.actions.get(id)?.menu, act)?;
+	let on = item.checked?;
+	Some(item.radio.is_some() || !on)
+}
+
+/// The text `copy` puts on the clipboard: markdown source for `md`, raw
+/// text for `code`/`ansi`/`text`, else the subtree's leaf text (an `el`'s
+/// own text first).
+pub fn copy_text(doc: &Document, node: &Node) -> String {
+	if node.kind() == Kind::Stacktrace {
+		return kinds::stacktrace::text(node);
+	}
+	if !node.text().is_empty() && node.kind() != Kind::El {
+		return node.text().to_owned();
+	}
+	let p = Props(node.props());
+	let own = text::copy(&p.spans_or_text());
+	let mut out = own;
+	for child in doc.children(node) {
+		let t = copy_text(doc, child);
+		if !t.is_empty() {
+			if !out.is_empty() {
+				out.push('\n');
+			}
+			out.push_str(&t);
+		}
+	}
+	out
+}
+
+/// Records `actions` and attaches the pointer handlers once.
+pub(super) fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	let id = node.id().to_owned();
+	let button = node.kind() == Kind::Button;
+	// A button without `actions` still clicks (an empty map allocates nothing).
+	let none = serde_json::Map::new();
+	let Some(a) = Props(node.props())
+		.obj("actions")
+		.or_else(|| button.then_some(Props(&none)))
+	else {
+		cx.st.pointer.actions.remove(&id);
+		cx.ui.remove_class(m.el, "sf-act");
+		return;
+	};
+	let mut actions = Actions {
+		click:    a.str("click").map(str::to_owned),
+		dblclick: a.str("dblclick").map(str::to_owned),
+		menu:     parse_menu(a.arr("menu")),
+	};
+	if button {
+		// A button clicks with `click` when the program names no act;
+		// disabled or busy, it sends nothing.
+		actions.click = kinds::button::sends(node);
+		if actions.click.is_none() {
+			actions.dblclick = None;
+		}
+	}
+	// A button's own sheet gives it the hand (or the arrow while inert).
+	cx.ui.toggle_class(
+		m.el,
+		"sf-act",
+		!button && (actions.click.is_some() || actions.dblclick.is_some()),
+	);
+	cx.st.pointer.actions.insert(id.clone(), actions);
+	if m.handlers {
+		return;
+	}
+	m.handlers = true;
+	let (click_id, dbl_id, menu_id) = (id.clone(), id.clone(), id);
+	cx.on(m.el, EventKind::Click, move |st, ui, ev| {
+		let Some(act) = st
+			.pointer
+			.actions
+			.get(&click_id)
+			.and_then(|a| a.click.clone())
+		else {
+			return;
+		};
+		if st.link_click(ui, ev).is_some() || click_selected(ui) {
+			return;
+		}
+		ev.stop();
+		run_action(st, ui, &click_id, &act, ev);
+	});
+	cx.on(m.el, EventKind::DblClick, move |st, ui, ev| {
+		let Some(act) = st
+			.pointer
+			.actions
+			.get(&dbl_id)
+			.and_then(|a| a.dblclick.clone())
+		else {
+			return;
+		};
+		ev.stop();
+		run_action(st, ui, &dbl_id, &act, ev);
+	});
+	cx.on(m.el, EventKind::PointerDown, move |st, _ui, ev| {
+		if ev.button != PointerButton::Secondary {
+			return;
+		}
+		let Some(actions) = st.pointer.actions.get(&menu_id) else {
+			return;
+		};
+		if actions.menu.is_empty() {
+			return;
+		}
+		let items = menu_entries(actions.menu.clone(), "Copy");
+		ev.stop();
+		st.out
+			.push(Output::Menu { node: menu_id.clone(), item: None, x: ev.x, y: ev.y, items });
+	});
+}
+
+/// A context menu's entries for `menu` actions, then Copy (labeled `copy`)
+/// unless `menu` has its own.
+pub fn menu_items(menu: &[String], copy: &str) -> Vec<MenuItem> {
+	menu_entries(
+		menu
+			.iter()
+			.map(|act| MenuItem::new(act.clone(), label(act)))
+			.collect(),
+		copy,
+	)
+}
+
+/// Context-menu entries `items` (parsed [`parse_menu`]), then Copy (labeled
+/// `copy`, after a separator when the last entry is not one) unless an entry
+/// at any depth is `copy`.
+pub fn menu_entries(mut items: Vec<MenuItem>, copy: &str) -> Vec<MenuItem> {
+	fn has_copy(items: &[MenuItem]) -> bool {
+		items.iter().any(|i| i.act == "copy" || has_copy(&i.items))
+	}
+	if !has_copy(&items) {
+		// Rich menus (any icon, keys or separator) set Copy apart.
+		let rich = items
+			.iter()
+			.any(|i| i.row != MenuRow::Item || i.icon.is_some() || !i.keys.is_empty());
+		if rich && items.last().is_some_and(|i| i.row != MenuRow::Separator) {
+			items.push(MenuItem { row: MenuRow::Separator, ..MenuItem::default() });
+		}
+		items.push(MenuItem { icon: rich.then(|| "copy".to_owned()), ..MenuItem::new("copy", copy) });
+	}
+	items
+}
+
+/// Whether the click being handled ended a text selection.
+///
+/// The press began one and the drag extended it over text (or ⇧ extended
+/// one). A plain press collapses any earlier selection, so a plain click
+/// finds none. Such a click ends selecting (to copy), not a press of what it
+/// lands on: heads stay folded or open and click actions do not run.
+pub fn click_selected<A: 'static>(ui: &Ui<A>) -> bool {
+	!stencil_ui::input::selection_text(ui).is_empty()
+}
+
+/// Runs a pointer action: `toggle` of a disclosure locally at once, the rest
+/// on the next sync, after the composition under way
+/// ([`commit_composition`]).
+pub fn run_action<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, act: &str, ev: &Event) {
+	if act == "toggle" && st.toggle(ui, id) {
+		return;
+	}
+	commit_composition(st, ui);
+	queue_act(st, id, None, act, ev.mods);
+}
+
+/// Runs pointer action `act` on row `item` of node `id` (a `table` row,
+/// which is data, not a node) on the next sync, after the composition
+/// under way ([`commit_composition`]): its event names the row as `item`.
+pub fn run_item_action<A: 'static>(
+	st: &mut State,
+	ui: &mut Ui<A>,
+	id: &str,
+	item: &str,
+	act: &str,
+	ev: &Event,
+) {
+	commit_composition(st, ui);
+	queue_act(st, id, Some(item), act, ev.mods);
+}
+
+/// Queues action `act` on node `id` (row `item` of it) for the next sync.
+pub fn queue_act(st: &mut State, id: &str, item: Option<&str>, act: &str, mods: Modifiers) {
+	st.pointer.acts.push(Act {
+		id: id.to_owned(),
+		item: item.map(str::to_owned),
+		what: Do::Action(act.to_owned()),
+		mods,
+	});
+	st.dirty = true;
+}
+
+impl State {
+	/// Runs node `id`'s click action as a click `ev` on its element would,
+	/// for a deco standing in for it (the composer bar's merged effort
+	/// glyph, [`crate::bar`]); false when it has none.
+	pub(crate) fn click<A: 'static>(&mut self, ui: &mut Ui<A>, id: &str, ev: &Event) -> bool {
+		let Some(act) = self.pointer.actions.get(id).and_then(|a| a.click.clone()) else {
+			return false;
+		};
+		run_action(self, ui, id, &act, ev);
+		true
+	}
+
+	/// The link click `ev` opens; `None` for other clicks. The regions open
+	/// it, so handlers inside (click actions, list items) leave such clicks
+	/// alone.
+	///
+	/// ⌘-click opens any link ([`stencil_termview::link_at`]: a node's
+	/// `href` included). Under [`Env::plain_links`] a plain click opens an
+	/// inline one (a markdown `a[href]` or `.ilink`, an `href` span, a file
+	/// path in markdown) unless ⇧ is held or the click ended a text
+	/// selection; a node's `href` (a tool card's) keeps to ⌘, since a plain
+	/// click there folds or runs its action.
+	pub fn link_click<A: 'static>(&self, ui: &Ui<A>, ev: &Event) -> Option<String> {
+		if ev.mods.primary {
+			return stencil_termview::link_at(ui, ev.target);
+		}
+		// A citation (its chip, pill or cited run, a sources row) opens on a
+		// plain click everywhere.
+		if !ev.mods.shift
+			&& !click_selected(ui)
+			&& ui
+				.closest(ev.target, ".sf-cite,.sf-cite-list .src")
+				.is_some()
+		{
+			return stencil_termview::link_at(ui, ev.target);
+		}
+		if !self.host.plain_links || ev.mods.shift || click_selected(ui) {
+			return None;
+		}
+		let inline = ui.closest(ev.target, "a[href],.ilink,.sf-link")?;
+		stencil_termview::link_at(ui, inline)
+	}
+
+	/// Whether a click with `mods` opens a link where one is (a mini
+	/// terminal's URLs): ⌘, or no ⇧ under [`Env::plain_links`].
+	pub const fn link_mods(&self, mods: Modifiers) -> bool {
+		mods.primary || (self.host.plain_links && !mods.shift)
+	}
+}
+
+/// A menu label for action id `act` (`open-file` → `Open file`).
+pub fn label(act: &str) -> String {
+	let words = act.replace(['-', '_'], " ");
+	let mut chars = words.chars();
+	chars
+		.next()
+		.map_or_default(|c| c.to_uppercase().chain(chars).collect())
+}

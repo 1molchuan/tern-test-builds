@@ -74,7 +74,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				return;
 			};
 			e.stop();
-			if st.listens {
+			if st.host.listens {
 				st.event(json!({ "ev": "activate", "id": id, "item": item }));
 			}
 		});

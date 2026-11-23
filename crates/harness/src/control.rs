@@ -201,7 +201,7 @@ impl Listener {
 			Endpoint::Tcp(port) => {
 				println!("{}", json!({ "control": { "host": "127.0.0.1", "port": port } }));
 			},
-			Endpoint::Unix(path) => eprintln!("{name}: control on {}", path.display()),
+			Endpoint::Unix(path) => stencil_trace::errln!("{name}: control on {}", path.display()),
 		}
 	}
 

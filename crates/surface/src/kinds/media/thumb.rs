@@ -39,7 +39,7 @@ pub fn thumb<A: HasUi>(
 	radius: f32,
 ) {
 	let blob = blob.filter(|b| !b.is_empty());
-	if let Some(h) = cx.st.images.thumbs.get(key)
+	if let Some(h) = cx.st.resources.images.thumbs.get(key)
 		&& h.el == host
 		&& Some(h.blob.as_str()) == blob
 		&& h.radius.to_bits() == radius.to_bits()
@@ -47,7 +47,7 @@ pub fn thumb<A: HasUi>(
 	{
 		return;
 	}
-	release(cx.ui, &mut cx.st.images, key);
+	release(cx.ui, &mut cx.st.resources.images, key);
 	let Some(blob) = blob else {
 		return;
 	};
@@ -55,7 +55,7 @@ pub fn thumb<A: HasUi>(
 		Host { el: host, blob: blob.to_owned(), radius, loading: None, img: None, raster: false };
 	if let Some(bytes) = cx.env.surfaces.blob(blob) {
 		h.raster = true;
-		match cx.st.images.acquire(blob, key, bytes.shared()) {
+		match cx.st.resources.images.acquire(blob, key, bytes.shared()) {
 			Acquired::Ready(upload) => show(cx.ui, &mut h, &upload),
 			Acquired::Loading { epoch, start } => {
 				h.loading = Some(epoch);
@@ -67,12 +67,12 @@ pub fn thumb<A: HasUi>(
 		}
 	}
 	cx.ui.toggle_class(host, "sf-thumb-ready", h.img.is_some());
-	cx.st.images.thumbs.insert(key.to_owned(), h);
+	cx.st.resources.images.thumbs.insert(key.to_owned(), h);
 }
 
 /// Removes thumbnail `key` and lets go of its upload (a node unmounting).
 pub fn thumb_release<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
-	release(ui, &mut st.images, key);
+	release(ui, &mut st.resources.images, key);
 }
 
 /// Removes thumbnail `key`'s frame and cache reference.
@@ -112,7 +112,7 @@ pub(super) fn land<A: 'static>(
 	result: &Result<Upload, Missing>,
 	key: &str,
 ) -> bool {
-	let cache = &mut st.images;
+	let cache = &mut st.resources.images;
 	let Some(h) = cache.thumbs.get_mut(key) else {
 		return false;
 	};
@@ -142,6 +142,7 @@ pub(super) fn arrived<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let surfaces = cx.env.surfaces;
 	let waiting: Vec<(String, NodeId, String, f32)> = cx
 		.st
+		.resources
 		.images
 		.thumbs
 		.iter()

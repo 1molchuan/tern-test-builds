@@ -65,7 +65,7 @@ pub fn run(job: &Path) -> ExitCode {
 	let job = match std::path::absolute(job) {
 		Ok(job) => job,
 		Err(error) => {
-			eprintln!("tern cloud: cannot resolve {}: {error}", job.display());
+			stencil_trace::errln!("tern cloud: cannot resolve {}: {error}", job.display());
 			return ExitCode::FAILURE;
 		},
 	};
@@ -80,7 +80,7 @@ pub fn run(job: &Path) -> ExitCode {
 		},
 		Err(Stop::NeedsHistory) => ExitCode::from(NEEDS_HISTORY),
 		Err(Stop::Failed(why)) => {
-			eprintln!("tern cloud: {why}");
+			stencil_trace::errln!("tern cloud: {why}");
 			ExitCode::FAILURE
 		},
 	}
@@ -862,7 +862,7 @@ fn step(what: &str) {
 
 /// Prints a warning for the pane: something the checkout does without.
 fn warn(what: &str) {
-	eprintln!("tern cloud: warning: {what}");
+	stencil_trace::errln!("tern cloud: warning: {what}");
 }
 
 #[cfg(test)]

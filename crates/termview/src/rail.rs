@@ -69,17 +69,17 @@ pub fn down<A: TermHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 	let Some(GridMut { ui, grid, .. }) = app.grid(id) else {
 		return false;
 	};
-	if !ui.direct(ev.pointer) || grid.tick_at.is_empty() {
+	if !ui.direct(ev.pointer) || grid.track.tick_at.is_empty() {
 		return false;
 	}
-	grid.glide = None;
-	grid.motion.clear();
-	grid.coast = None;
-	if let Some(timer) = grid.finger.and_then(|f| f.timer) {
+	grid.scrolling.glide = None;
+	grid.scrolling.motion.clear();
+	grid.fingers.coast = None;
+	if let Some(timer) = grid.track.finger.and_then(|f| f.timer) {
 		ui.cancel_timer(timer);
 	}
 	let timer = ui.after(HOLD_MS, move |app: &mut A| hold(app, id));
-	grid.finger = Some(Finger {
+	grid.track.finger = Some(Finger {
 		start:  (ev.x, ev.y),
 		y:      ev.y,
 		panned: false,
@@ -98,7 +98,7 @@ fn hold<A: TermHost>(app: &mut A, id: u64) {
 		let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
 			return;
 		};
-		let Some(finger) = &mut grid.finger else {
+		let Some(finger) = &mut grid.track.finger else {
 			return;
 		};
 		finger.timer = None;
@@ -107,7 +107,7 @@ fn hold<A: TermHost>(app: &mut A, id: u64) {
 		}
 		finger.held = true;
 		let y = finger.y;
-		ui.add_class(grid.bar, "scrub");
+		ui.add_class(grid.track.bar, "scrub");
 		grid.show_bar(ui);
 		seek(ui, grid, term, y);
 	}
@@ -121,7 +121,7 @@ pub fn moved<A: TermHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 		let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
 			return false;
 		};
-		let Some(finger) = &mut grid.finger else {
+		let Some(finger) = &mut grid.track.finger else {
 			return false;
 		};
 		let dy = finger.y - ev.y;
@@ -139,7 +139,7 @@ pub fn moved<A: TermHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 				}
 			}
 			if finger.panned {
-				super::scroll_by(ui, grid, term, id, ev, dy, true);
+				super::wheel::scroll_by(ui, grid, term, id, ev, dy, true);
 			}
 			false
 		}
@@ -156,18 +156,18 @@ pub fn up<A: TermHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 	let Some(GridMut { ui, grid, term }) = app.grid(id) else {
 		return false;
 	};
-	let Some(finger) = grid.finger.take() else {
+	let Some(finger) = grid.track.finger.take() else {
 		return false;
 	};
 	if let Some(timer) = finger.timer {
 		ui.cancel_timer(timer);
 	}
 	if finger.held {
-		ui.remove_class(grid.bar, "scrub");
+		ui.remove_class(grid.track.bar, "scrub");
 	} else if !finger.panned
 		&& let Some(term) = term
-		&& let Some(Hit::Mark(i)) = overview::tap(ui, grid.bar, ev.y)
-		&& let Some(&Tick { key, index, .. }) = grid.tick_at.get(i)
+		&& let Some(Hit::Mark(i)) = overview::tap(ui, grid.track.bar, ev.y)
+		&& let Some(&Tick { key, index, .. }) = grid.track.tick_at.get(i)
 	{
 		grid.glide_to(ui, term, key, index, false);
 	}
@@ -177,41 +177,42 @@ pub fn up<A: TermHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 
 /// The system took the finger away: the rail lets go where it is.
 pub fn cancel<A: 'static>(ui: &mut Ui<A>, grid: &mut Grid) {
-	let Some(finger) = grid.finger.take() else {
+	let Some(finger) = grid.track.finger.take() else {
 		return;
 	};
 	if let Some(timer) = finger.timer {
 		ui.cancel_timer(timer);
 	}
-	ui.remove_class(grid.bar, "scrub");
+	ui.remove_class(grid.track.bar, "scrub");
 }
 
 /// Puts the knob at viewport y `y` on the track and, when the tick nearest
 /// it is another than before, names its turn in the bubble and jumps the
 /// view there (true).
 fn seek<A: 'static>(ui: &mut Ui<A>, grid: &mut Grid, term: &mut Terminal, y: f32) -> bool {
-	let track = ui.rect(grid.bar);
+	let track = ui.rect(grid.track.bar);
 	let y = (y - track.y).clamp(0.0, track.h.max(0.0));
-	ui.style(grid.grip.el)
+	ui.style(grid.track.grip.el)
 		.set(P::Transform, TransformFn::translate_y(y));
 	let nearest = grid
+		.track
 		.tick_at
 		.iter()
 		.enumerate()
 		.min_by(|(_, a), (_, b)| (a.y - y).abs().total_cmp(&(b.y - y).abs()))
 		.map(|(i, _)| i);
-	let Some(finger) = &mut grid.finger else {
+	let Some(finger) = &mut grid.track.finger else {
 		return false;
 	};
 	let (Some(n), true) = (nearest, nearest != finger.turn) else {
 		return false;
 	};
 	finger.turn = Some(n);
-	let tick = &grid.tick_at[n];
+	let tick = &grid.track.tick_at[n];
 	let (key, index) = (tick.key, tick.index);
-	ui.set_text(grid.grip.title, &tick.label);
-	let of = grid.tick_at.len();
-	ui.set_text(grid.grip.sub, &format!("turn {} of {of}", n + 1));
+	ui.set_text(grid.track.grip.title, &tick.label);
+	let of = grid.track.tick_at.len();
+	ui.set_text(grid.track.grip.sub, &format!("turn {} of {of}", n + 1));
 	if let Some(to) = grid.mark_scroll(key, index, false) {
 		grid.scroll_to(ui, term, to);
 	}

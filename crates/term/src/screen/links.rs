@@ -148,14 +148,14 @@ impl Screen {
 	/// known.
 	#[must_use]
 	pub fn hyperlink(&self, id: u32) -> Option<&str> {
-		self.links.url(id)
+		self.vt.links.url(id)
 	}
 
 	/// The hyperlink printed cells take (0 = none), for tests and the
 	/// embedder's own bookkeeping.
 	#[must_use]
 	pub const fn active_hyperlink(&self) -> u32 {
-		self.active_link
+		self.vt.active_link
 	}
 
 	/// OSC 8: makes (`id`, `url`) the hyperlink printed cells take. An empty
@@ -163,20 +163,20 @@ impl Screen {
 	/// kitty.
 	pub(super) fn activate_hyperlink(&mut self, id: Option<&[u8]>, url: &[u8]) {
 		if !self.config.allow_hyperlinks || url.is_empty() {
-			self.active_link = 0;
+			self.vt.active_link = 0;
 			return;
 		}
 		let id = id.unwrap_or_default();
-		if self.links.needs_collection() {
+		if self.vt.links.needs_collection() {
 			self.compact_hyperlinks(true, true);
 		}
-		self.active_link = if let Some(new_id) = self.links.id_for(id, url) {
+		self.vt.active_link = if let Some(new_id) = self.vt.links.id_for(id, url) {
 			new_id
 		} else {
 			// Still full: drop the scrollback's hyperlinks (kitty does the
 			// same) and try once more.
 			self.compact_hyperlinks(false, true);
-			self.links.id_for(id, url).unwrap_or(0)
+			self.vt.links.id_for(id, url).unwrap_or(0)
 		};
 	}
 
@@ -193,44 +193,47 @@ impl Screen {
 	/// rest, and zeroes `active_link` when `clear_active` (the caller is about
 	/// to set it, and a compaction cannot know it yet).
 	fn compact_hyperlinks(&mut self, preserve_history: bool, clear_active: bool) {
-		if self.links.is_empty() {
-			self.links.adds_since_gc = 0;
+		if self.vt.links.is_empty() {
+			self.vt.links.adds_since_gc = 0;
 			return;
 		}
 		if clear_active {
-			self.active_link = 0;
+			self.vt.active_link = 0;
 		}
 		let mut map: HashMap<u32, u32> = HashMap::new();
 		let mut entries = vec![Entry::default()];
 		let mut keys: HashMap<Vec<u8>, u32> = HashMap::new();
 		// A hyperlink set but not yet printed is not referenced by any cell,
 		// so it would be dropped and `active_link` left dangling; keep it.
-		if self.active_link != 0 {
-			let old = self.active_link;
+		if self.vt.active_link != 0 {
+			let old = self.vt.active_link;
 			let key = self
+				.vt
 				.links
 				.entries
 				.get(old as usize)
 				.map(|entry| entry.key.clone());
 			match key {
 				Some(key) => {
-					let url = self.links.raw_url(old).to_owned();
+					let url = self.vt.links.raw_url(old).to_owned();
 					let new = entries.len() as u32;
 					keys.insert(key.clone(), new);
 					entries.push(Entry { key, url });
 					map.insert(old, new);
-					self.active_link = new;
+					self.vt.active_link = new;
 				},
-				None => self.active_link = 0,
+				None => self.vt.active_link = 0,
 			}
 		}
 		if preserve_history {
-			let links = &self.links;
+			let links = &self.vt.links;
 			self
+				.scroll
 				.history
 				.for_each_mut(|line| remap_line(line, links, &mut map, &mut entries, &mut keys));
 			// Folded and over-budget lines come back into the scrollback.
 			self
+				.shell
 				.elided
 				.for_each_mut(&mut |line| remap_line(line, links, &mut map, &mut entries, &mut keys));
 		} else {
@@ -245,18 +248,18 @@ impl Screen {
 				}
 				had
 			};
-			self.history.for_each_mut(&mut clear);
-			self.elided.for_each_mut(&mut clear);
+			self.scroll.history.for_each_mut(&mut clear);
+			self.shell.elided.for_each_mut(&mut clear);
 		}
-		if let Some(main) = &mut self.main_stash {
+		if let Some(main) = &mut self.scroll.main_stash {
 			for line in main.iter_mut() {
-				remap_line(line, &self.links, &mut map, &mut entries, &mut keys);
+				remap_line(line, &self.vt.links, &mut map, &mut entries, &mut keys);
 			}
 		}
 		for line in &mut self.grid {
-			remap_line(line, &self.links, &mut map, &mut entries, &mut keys);
+			remap_line(line, &self.vt.links, &mut map, &mut entries, &mut keys);
 		}
-		self.links.replace(entries, keys);
+		self.vt.links.replace(entries, keys);
 	}
 }
 

@@ -42,7 +42,9 @@ use crate::{
 	view::{self, Cx, State},
 };
 
-/// A chain drawn, keyed in [`State::thoughts`] by its lead section's id.
+/// A chain drawn, keyed in
+/// [`Transcript::thoughts`](crate::view::Transcript::thoughts) by its lead
+/// section's id.
 pub struct Chain {
 	/// The sections after the lead, in order.
 	more:  Vec<String>,
@@ -82,7 +84,7 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node, rescan: bool) {
 	let mut found: Vec<(String, Chain)> = if rescan {
 		rescan_chains(cx, main)
 	} else {
-		cx.st.thoughts.drain().collect()
+		cx.st.transcript.thoughts.drain().collect()
 	};
 	// A chain virtualized away has no label or marks to draw and no
 	// follower to open or fold: the sync mounting one of its blocks does.
@@ -96,7 +98,7 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node, rescan: bool) {
 		draw_sum(cx.ui, cx.st, lead, chain);
 		open.push((lead.clone(), doc.get(lead).is_some_and(|n| !cx.collapsed(n))));
 	}
-	cx.st.thoughts.extend(found);
+	cx.st.transcript.thoughts.extend(found);
 	for (lead, open) in open {
 		follow(cx.ui, cx.st, &lead, !open);
 	}
@@ -107,7 +109,7 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node, rescan: bool) {
 /// drawn label.
 fn rescan_chains<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) -> Vec<(String, Chain)> {
 	let mut found = chains(cx.doc(), main);
-	let old = std::mem::take(&mut cx.st.thoughts);
+	let old = std::mem::take(&mut cx.st.transcript.thoughts);
 	let leads: HashSet<&str> = found.iter().map(|(lead, _)| lead.as_str()).collect();
 	let more: HashSet<&str> = found
 		.iter()
@@ -156,7 +158,8 @@ fn rescan_chains<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) -> Vec<(String, Chai
 /// The lead of the chain section `id` follows, whose disclosure opens it;
 /// `None` when it follows none ([`crate::find`] opens a match's section).
 pub fn lead_of<'a>(st: &'a State, id: &str) -> Option<&'a str> {
-	st.thoughts
+	st.transcript
+		.thoughts
 		.iter()
 		.find(|(_, chain)| chain.more.iter().any(|m| m == id))
 		.map(|(lead, _)| lead.as_str())
@@ -166,7 +169,7 @@ pub fn lead_of<'a>(st: &'a State, id: &str) -> Option<&'a str> {
 /// `collapsed`), and shows the chain's messages accordingly. A no-op for
 /// sections that lead no chain.
 pub fn follow<A: 'static>(ui: &mut Ui<A>, st: &mut State, lead: &str, collapsed: bool) {
-	let Some(chain) = st.thoughts.get(lead) else {
+	let Some(chain) = st.transcript.thoughts.get(lead) else {
 		return;
 	};
 	let more = chain.more.clone();
@@ -175,7 +178,7 @@ pub fn follow<A: 'static>(ui: &mut Ui<A>, st: &mut State, lead: &str, collapsed:
 			st.toggle(ui, id);
 		}
 	}
-	let Some(chain) = st.thoughts.get(lead) else {
+	let Some(chain) = st.transcript.thoughts.get(lead) else {
 		return;
 	};
 	let el = |id: &str| st.nodes.get(id).map(|m| m.el);

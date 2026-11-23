@@ -151,9 +151,11 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		.get("main")
 		.filter(|_| on)
 		.and_then(|main| doc.children(main).find(|n| role(n) == Some(STRIP)));
-	if doc.version() != cx.st.rewind.seen || cx.st.rewind.fork.is_some() != strip.is_some() {
-		cx.st.rewind.seen = doc.version();
-		cx.st.rewind.fork = strip.map(|s| {
+	if doc.version() != cx.st.chrome.rewind.seen
+		|| cx.st.chrome.rewind.fork.is_some() != strip.is_some()
+	{
+		cx.st.chrome.rewind.seen = doc.version();
+		cx.st.chrome.rewind.fork = strip.map(|s| {
 			doc.children(s)
 				.filter(|n| role(n) == Some(BRANCH))
 				.position(|n| Props(n.props()).tone() == Some("accent"))
@@ -170,7 +172,7 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// Draws the pad leading `bar` (`None`: drops it).
 fn sync_pad<A: HasUi>(cx: &mut Cx<'_, A>, bar: Option<&Node>) -> bool {
 	let host = bar.and_then(|n| cx.st.nodes.get(n.id())).map(|m| m.el);
-	let old = match cx.st.rewind.pad.take() {
+	let old = match cx.st.chrome.rewind.pad.take() {
 		Some(p) if cx.ui.contains(p.el) => Some(p),
 		Some(p) => {
 			unprime(cx.ui, p.primary);
@@ -187,7 +189,7 @@ fn sync_pad<A: HasUi>(cx: &mut Cx<'_, A>, bar: Option<&Node>) -> bool {
 	};
 	let mut changed = old.is_none();
 	let mut pad = old.unwrap_or_else(|| mount_pad(cx));
-	draw_mode(cx.ui, pad.seg, cx.st.rewind.every);
+	draw_mode(cx.ui, pad.seg, cx.st.chrome.rewind.every);
 	if cx.ui.children(host).first() != Some(&pad.el) {
 		let first = cx.ui.children(host).first().copied();
 		cx.ui.insert_before(host, pad.el, first);
@@ -229,7 +231,7 @@ fn sync_pad<A: HasUi>(cx: &mut Cx<'_, A>, bar: Option<&Node>) -> bool {
 		}
 		changed = true;
 	}
-	cx.st.rewind.pad = Some(pad);
+	cx.st.chrome.rewind.pad = Some(pad);
 	changed
 }
 
@@ -294,7 +296,7 @@ fn mount_pad<A: HasUi>(cx: &mut Cx<'_, A>) -> Pad {
 	for (b, dir) in steppers {
 		cx.on(b, EventKind::Click, move |st, _, ev| {
 			ev.stop();
-			let key = step(dir, st.rewind.every, st.rewind.fork);
+			let key = step(dir, st.chrome.rewind.every, st.chrome.rewind.fork);
 			st.out.push(Output::Press(vec![key]));
 			st.out.push(Output::Haptic(Haptic::Selection));
 		});
@@ -302,8 +304,8 @@ fn mount_pad<A: HasUi>(cx: &mut Cx<'_, A>) -> Pad {
 	for (b, on) in [(prompts, false), (every, true)] {
 		cx.on(b, EventKind::Click, move |st, ui, ev| {
 			ev.stop();
-			if st.rewind.every != on {
-				st.rewind.every = on;
+			if st.chrome.rewind.every != on {
+				st.chrome.rewind.every = on;
 				draw_mode(ui, seg, on);
 				st.out.push(Output::Haptic(Haptic::Selection));
 			}
@@ -322,7 +324,13 @@ fn draw_mode<A: 'static>(ui: &mut Ui<A>, [seg, prompts, every]: [NodeId; 3], on:
 /// Draws the pills leading `strip` (`None`: drops them).
 fn sync_pills<A: HasUi>(cx: &mut Cx<'_, A>, strip: Option<&Node>) -> bool {
 	let host = strip.and_then(|n| cx.st.nodes.get(n.id())).map(|m| m.el);
-	let old = cx.st.rewind.pills.take().filter(|p| cx.ui.contains(p.el));
+	let old = cx
+		.st
+		.chrome
+		.rewind
+		.pills
+		.take()
+		.filter(|p| cx.ui.contains(p.el));
 	let (Some(strip), Some(host)) = (strip, host) else {
 		return old.is_some_and(|p| {
 			cx.ui.remove(p.el);
@@ -359,8 +367,8 @@ fn sync_pills<A: HasUi>(cx: &mut Cx<'_, A>, strip: Option<&Node>) -> bool {
 		cx.ui.insert_before(host, pills.el, first);
 		changed = true;
 	}
-	draw_active(cx.ui, &pills.nodes, cx.st.rewind.fork);
-	cx.st.rewind.pills = Some(pills);
+	draw_active(cx.ui, &pills.nodes, cx.st.chrome.rewind.fork);
+	cx.st.chrome.rewind.pills = Some(pills);
 	changed
 }
 
@@ -382,14 +390,14 @@ fn mount_pill<A: HasUi>(cx: &mut Cx<'_, A>, parent: NodeId, i: usize, branch: &B
 	ui.append(parent, b);
 	cx.on(b, EventKind::Click, move |st: &mut State, ui, ev| {
 		ev.stop();
-		let Some(from) = st.rewind.fork.filter(|&from| from != i) else {
+		let Some(from) = st.chrome.rewind.fork.filter(|&from| from != i) else {
 			return;
 		};
 		st.out.push(Output::Press(slide(from, i)));
 		st.out.push(Output::Haptic(Haptic::Selection));
 		// Tinted at once; omp's redraw confirms it.
-		st.rewind.fork = Some(i);
-		if let Some(pills) = &st.rewind.pills {
+		st.chrome.rewind.fork = Some(i);
+		if let Some(pills) = &st.chrome.rewind.pills {
 			draw_active(ui, &pills.nodes, Some(i));
 		}
 	});

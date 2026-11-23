@@ -43,14 +43,14 @@ pub(super) fn screen_v5(bytes: &[u8], config: Config) -> Result<Screen, Corrupt>
 		return Err(Corrupt);
 	}
 	let mut s = Screen::with_config(c, rw, config);
-	s.blocks = true;
+	s.scroll.blocks = true;
 	s.grid = read_lines(&mut r, rows, cols)?;
 	if r.bool()? {
-		s.main_stash = Some(read_lines(&mut r, rows, cols)?);
-		s.graphics_alt_active = true;
+		s.scroll.main_stash = Some(read_lines(&mut r, rows, cols)?);
+		s.gfx.alt_active = true;
 	}
 	s.cursor = read_cursor(&mut r, rows, cols)?;
-	for slot in &mut s.saved {
+	for slot in &mut s.vt.saved {
 		if r.bool()? {
 			let cursor = read_cursor(&mut r, rows, cols)?;
 			let [origin, autowrap, reverse_video, shape_set, blink] = read_flags(r.u8()?);
@@ -67,41 +67,41 @@ pub(super) fn screen_v5(bytes: &[u8], config: Config) -> Result<Screen, Corrupt>
 			});
 		}
 	}
-	s.top = r.size()?;
-	s.bottom = r.size()?;
-	if s.top > s.bottom || s.bottom >= rows {
+	s.vt.top = r.size()?;
+	s.vt.bottom = r.size()?;
+	if s.vt.top > s.vt.bottom || s.vt.bottom >= rows {
 		return Err(Corrupt);
 	}
 	s.modes = read_modes(&mut r)?;
-	s.tabs = vec![false; cols];
+	s.vt.tabs = vec![false; cols];
 	for _ in 0..r.size()? {
 		let col = r.size()?;
-		*s.tabs.get_mut(col).ok_or(Corrupt)? = true;
+		*s.vt.tabs.get_mut(col).ok_or(Corrupt)? = true;
 	}
-	s.charsets = [charset_from(r.u8()?)?, charset_from(r.u8()?)?];
-	s.shift = r.size()?.min(1);
-	r.str()?.clone_into(&mut s.title);
-	r.str()?.clone_into(&mut s.icon_title);
+	s.vt.charsets = [charset_from(r.u8()?)?, charset_from(r.u8()?)?];
+	s.vt.shift = r.size()?.min(1);
+	r.str()?.clone_into(&mut s.titles.title);
+	r.str()?.clone_into(&mut s.titles.icon_title);
 	if r.bool()? {
-		s.cwd = Some(r.str()?.into());
+		s.shell.cwd = Some(r.str()?.into());
 	}
-	for stack in &mut s.key_flags {
+	for stack in &mut s.vt.key_flags {
 		*stack = KeyFlagStack::from_entries(r.array()?);
 	}
-	s.cursor_shape = shape_from(r.u8()?)?;
-	s.cursor_shape_set = r.bool()?;
-	s.last_exit_status = i32::try_from(r.int()?).map_err(|_| Corrupt)?;
-	s.command_running = r.bool()?;
-	s.active_link = r.u32()?;
+	s.look.cursor_shape = shape_from(r.u8()?)?;
+	s.look.cursor_shape_set = r.bool()?;
+	s.shell.last_exit_status = i32::try_from(r.int()?).map_err(|_| Corrupt)?;
+	s.shell.command_running = r.bool()?;
+	s.vt.active_link = r.u32()?;
 	let count = r.size()?;
 	let mut keys = Vec::with_capacity(count.min(1024));
 	for _ in 0..count {
 		keys.push(r.bytes()?.to_vec());
 	}
-	s.links = HyperlinkPool::from_keys(keys);
+	s.vt.links = HyperlinkPool::from_keys(keys);
 	let next = u32::try_from(r.uint()?).map_err(|_| Corrupt)?;
 	let surfaces = r.bytes()?;
-	s.cleared = r.bool()?;
+	s.scroll.cleared = r.bool()?;
 	if !r.done() {
 		return Err(Corrupt);
 	}
@@ -274,34 +274,36 @@ mod tests {
 	fn the_previous_builds_snapshots_restore() {
 		let s = fixture();
 		assert_eq!((s.cols(), s.rows()), (40, 10));
-		assert_eq!((s.title(), s.icon_title.as_str()), ("fixture title", "fixture icon"));
+		assert_eq!((s.title(), s.titles.icon_title.as_str()), ("fixture title", "fixture icon"));
 		assert_eq!(s.cwd().map(|p| p.to_string_lossy().into_owned()), Some("/tmp/fixture".into()));
 		assert!(s.alt_screen());
 		assert_eq!(s.cursor(), None, "hidden");
 		assert_eq!((s.cursor.row, s.cursor.col), (3, 6));
 		assert_eq!(text(&s, 1), " alt screen text");
 		assert_eq!(
-			s.main_stash
-				.as_ref()
-				.map(|m| m[0].cells().iter().map(|c| c.ch()).collect::<String>()),
+			s.scroll.main_stash.as_ref().map(|m| m[0]
+				.cells()
+				.iter()
+				.map(|c| c.ch())
+				.collect::<String>()),
 			Some(format!("cleared main{}", "\0".repeat(28)))
 		);
-		assert!(s.cleared);
-		assert_eq!((s.top, s.bottom), (2, 7));
-		let tabs: Vec<usize> = (0..40).filter(|&c| s.tabs[c]).collect();
+		assert!(s.scroll.cleared);
+		assert_eq!((s.vt.top, s.vt.bottom), (2, 7));
+		let tabs: Vec<usize> = (0..40).filter(|&c| s.vt.tabs[c]).collect();
 		assert_eq!(tabs, [4, 12, 29]);
-		assert_eq!((s.charsets, s.shift), ([Charset::Ascii, Charset::LineDrawing], 1));
-		assert_eq!(s.saved[0].map(|c| (c.cursor.row, c.cursor.col)), Some((4, 8)));
-		assert_eq!(s.saved[1].map(|c| (c.cursor.row, c.cursor.col)), Some((2, 3)));
+		assert_eq!((s.vt.charsets, s.vt.shift), ([Charset::Ascii, Charset::LineDrawing], 1));
+		assert_eq!(s.vt.saved[0].map(|c| (c.cursor.row, c.cursor.col)), Some((4, 8)));
+		assert_eq!(s.vt.saved[1].map(|c| (c.cursor.row, c.cursor.col)), Some((2, 3)));
 		assert!(s.modes.app_cursor && s.modes.bracketed_paste && s.modes.insert);
 		assert!(s.modes.focus_events && s.modes.synchronized && !s.modes.show_cursor);
 		assert_eq!(s.modes.mouse_tracking, MouseTracking::Button);
 		assert_eq!(s.modes.mouse_encoding, MouseEncoding::Sgr);
-		assert_eq!((s.cursor_shape, s.cursor_shape_set), (CursorShape::Beam, true));
-		assert_eq!(s.key_flags[0].entries(), [128, 133, 129, 0, 0, 0, 0, 0]);
-		assert_eq!(s.key_flags[1].entries(), [128, 137, 0, 0, 0, 0, 0, 0]);
-		assert_eq!((s.last_exit_status, s.command_running), (3, false));
-		assert_eq!(s.links.keys().count(), 400);
+		assert_eq!((s.look.cursor_shape, s.look.cursor_shape_set), (CursorShape::Beam, true));
+		assert_eq!(s.vt.key_flags[0].entries(), [128, 133, 129, 0, 0, 0, 0, 0]);
+		assert_eq!(s.vt.key_flags[1].entries(), [128, 137, 0, 0, 0, 0, 0, 0]);
+		assert_eq!((s.shell.last_exit_status, s.shell.command_running), (3, false));
+		assert_eq!(s.vt.links.keys().count(), 400);
 		assert_eq!(s.surfaces().len(), 1);
 		assert_eq!(s.history_len(), 392);
 		// The main screen: its text, scrollback and prompt bar.

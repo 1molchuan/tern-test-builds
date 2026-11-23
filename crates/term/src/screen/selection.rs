@@ -323,11 +323,11 @@ impl Screen {
 	/// holds any; true when something is selected.
 	pub fn select_all(&mut self) -> bool {
 		let top = if self.alt_screen() {
-			self.pushed
+			self.scroll.pushed
 		} else {
-			self.pushed - self.history.len() as u64
+			self.scroll.pushed - self.scroll.history.len() as u64
 		};
-		let bottom = self.pushed + self.grid.len() as u64;
+		let bottom = self.scroll.pushed + self.grid.len() as u64;
 		let holds_text = |abs: &u64| self.line_at_abs(*abs).is_some_and(|l| !line_is_empty(l));
 		let (Some(first), Some(last)) =
 			((top..bottom).find(holds_text), (top..bottom).rev().find(holds_text))
@@ -448,7 +448,7 @@ impl Screen {
 			let Some((from, to)) = selection.span(abs, len.max(1)) else {
 				continue;
 			};
-			if let Some(surface) = line.surface.and_then(|key| self.surfaces.get(key)) {
+			if let Some(surface) = line.surface.and_then(|key| self.tsp.surfaces.get(key)) {
 				// A lens block reads as its output, not its native view.
 				let mut text = surface.block_text().unwrap_or_else(|| surface.doc().text());
 				if !insert_newlines || abs == y_limit {
@@ -507,7 +507,7 @@ impl Screen {
 		};
 		if line
 			.surface
-			.is_some_and(|key| self.surfaces.get(key).is_some())
+			.is_some_and(|key| self.tsp.surfaces.get(key).is_some())
 		{
 			return true;
 		}
@@ -521,7 +521,7 @@ impl Screen {
 		if row >= self.rows {
 			return;
 		}
-		let abs = self.pushed + row as u64;
+		let abs = self.scroll.pushed + row as u64;
 		if self.selection.range().is_some_and(|s| {
 			let (first, last) = s.extent();
 			first <= abs && abs <= last
@@ -537,7 +537,7 @@ impl Screen {
 		let Some((_, last)) = self.selection.extent() else {
 			return;
 		};
-		let oldest = self.pushed - self.history.len() as u64;
+		let oldest = self.scroll.pushed - self.scroll.history.len() as u64;
 		if last < oldest {
 			self.set_selection(None);
 		}
@@ -546,7 +546,7 @@ impl Screen {
 	/// Viewport-relative `row`, including a pixel-scrolled view's partial
 	/// last row, clamped to the live buffer's end.
 	fn clamp_row(&self, row: u16) -> usize {
-		usize::from(row).min(self.rows + self.offset - 1)
+		usize::from(row).min(self.rows + self.scroll.offset - 1)
 	}
 
 	/// The absolute point of a visible (row, column), clamped to the grid.

@@ -1,0 +1,622 @@
+//! What hosts ask of a drawn view: geometry, scroll marks, the subagent
+//! levels, the keyboard's owners and the find match.
+
+use super::*;
+
+impl View {
+	/// The version of `main`'s blocks' extents ([`Ui::items_revision`]):
+	/// where they sit (and so the marks, [`View::marks`]) moves only when it
+	/// does.
+	pub fn items_revision<A: 'static>(&self, ui: &Ui<A>) -> Option<ItemsRevision> {
+		ui.items_revision(self.st.borrow().regions[0])
+	}
+
+	/// Whether virtual windows still need another fit before capture:
+	/// `main` or a kind's engine virtual container ([`State::track_items`])
+	/// wants items it has not mounted, `main` still fills in paced
+	/// ([`View::pace`]), or layout-dependent fits remain queued.
+	/// Excludes animation timers and continuously positioned overlays.
+	/// Raster readiness is reported separately by [`Self::pending_images`].
+	pub fn window_pending<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		let st = self.st.borrow();
+		(ui.contains(st.regions[0]) && ui.items_pending(st.regions[0]))
+			|| st
+				.fit
+				.tracked
+				.iter()
+				.any(|&c| ui.contains(c) && ui.items_pending(c))
+			|| st.transcript.fill.is_some()
+			|| !st.refit.is_empty()
+			|| (!st.fit.fitters.is_empty()
+				&& st.fit.layout != Some(st.regions.map(|el| ui.layout_revision(el)))
+				&& st.fit.fitters.keys().any(|id| {
+					st.nodes
+						.get(id)
+						.is_some_and(|m| ui.layout_revision(m.el) != m.layout)
+				}))
+	}
+
+	/// Whether diffs mounted in this view still have syntax spans arriving.
+	pub fn pending_diff_highlights(&self) -> bool {
+		self
+			.st
+			.borrow()
+			.nodes
+			.values()
+			.any(kinds::diff::highlight_pending)
+	}
+
+	/// Whether raster callbacks still need to land before a headless capture.
+	pub fn pending_images(&self) -> bool {
+		self.st.borrow().resources.images.pending_images()
+	}
+
+	/// The dock's child holding omp's composer (its column, or the strip a
+	/// chat style lays it on) as drawn: the transcript running on under
+	/// the dock ends at its top ([`stencil_termview::Grid::set_floor`],
+	/// [`Chat::underlap`]). `None` while omp shows no composer.
+	pub fn floor<A: 'static>(&self, ui: &Ui<A>, surface: &Surface) -> Option<NodeId> {
+		let st = self.st.borrow();
+		let dock = st.regions[1];
+		let el = st.nodes.get(composer_node(&st, surface.doc())?.id())?.el;
+		ui.inclusive_ancestors(el)
+			.find(|&a| ui.parent(a) == Some(dock))
+	}
+
+	/// The composer's place in an empty chat: `div.sf-slot` closing omp's
+	/// welcome card while the transcript shows only its opening, in a chat
+	/// style whose composer floats ([`sync_slot`]). The host seats its dock
+	/// over it ([`stencil_termview::Grid::set_slot`]), the welcome's lockup
+	/// above and omp's notices under; `None` once something is said.
+	pub fn slot<A: 'static>(&self, ui: &Ui<A>) -> Option<NodeId> {
+		let st = self.st.borrow();
+		st.composer
+			.slot
+			.filter(|&el| st.composer.fresh && ui.contains(el))
+	}
+
+	/// The first of the dock's children over its `floor` ([`View::floor`])
+	/// drawn bare, without a fill of its own (the activity line, not the
+	/// pills of the chat parts `hud` and `queue`): the transcript running on
+	/// under the dock blurs from just above it
+	/// ([`stencil_termview::Grid::set_bare`]). `None` while none shows.
+	pub fn bare<A: 'static>(&self, ui: &Ui<A>, floor: NodeId) -> Option<NodeId> {
+		let dock = self.st.borrow().regions[1];
+		let filled = [part::Chat::Hud, part::Chat::Queue].map(part::Chat::name);
+		ui.children(dock)
+			.iter()
+			.copied()
+			.take_while(|&c| c != floor)
+			.find(|&c| {
+				ui.node(c).layout().has_box
+					&& !ui
+						.attr(c, "data-chat-part")
+						.and_then(|v| v.text())
+						.is_some_and(|name| filled.contains(&&*name))
+			})
+	}
+
+	/// Where what `main` shows across `band` (viewport px, top and bottom)
+	/// starts: the left edge (viewport px) of its leftmost child there,
+	/// which a chat style lays on a measure centered in a wide pane
+	/// ([`Chat`]). `None` while none shows there.
+	pub fn left<A: 'static>(&self, ui: &mut Ui<A>, band: [f32; 2]) -> Option<f32> {
+		let main = self.st.borrow().regions[0];
+		(0..ui.children(main).len())
+			.map(|i| {
+				let el = ui.children(main)[i];
+				ui.rect(el)
+			})
+			.filter(|r| r.w > 0.0 && r.h > 0.0 && r.y < band[1] && r.y + r.h > band[0])
+			.map(|r| r.x)
+			.reduce(f32::min)
+	}
+
+	/// Where what `main` shows ends: the bottom edge (viewport px) of its
+	/// last child with a box, where a chat's transcript ends above the dock.
+	/// `None` while it shows nothing.
+	pub fn bottom<A: 'static>(&self, ui: &mut Ui<A>) -> Option<f32> {
+		let main = self.st.borrow().regions[0];
+		(0..ui.children(main).len()).rev().find_map(|i| {
+			let el = ui.children(main)[i];
+			let r = ui.rect(el);
+			(r.w > 0.0 && r.h > 0.0).then_some(r.y + r.h)
+		})
+	}
+
+	/// The natural height of `main` (px, after layout).
+	pub fn height<A: 'static>(&self, ui: &mut Ui<A>) -> f32 {
+		let main = self.st.borrow().regions[0];
+		ui.flush();
+		ui.box_size(main).h
+	}
+
+	/// Everything queued since the last call, oldest first.
+	pub fn take(&mut self) -> Vec<Output> {
+		std::mem::take(&mut self.st.borrow_mut().out)
+	}
+
+	/// The host's answer to an [`Output::Menu`]: runs action `act` on
+	/// `node` (on its row `item`, as the menu named it), resolved on the
+	/// next sync.
+	pub fn menu_chosen(&mut self, node: &str, item: Option<&str>, act: &str) {
+		self.st.borrow_mut().pointer.acts.push(Act {
+			id:   node.to_owned(),
+			item: item.map(str::to_owned),
+			what: Do::Action(act.to_owned()),
+			mods: Modifiers::default(),
+		});
+	}
+
+	/// Back (the mouse's Back button, the phone's Back): goes up one level
+	/// from the subagent omp shows, to its parent ([`View::pop`] by one);
+	/// false while omp shows its main session.
+	pub fn back(&mut self, surface: &Surface) -> bool {
+		self.pop(surface, 1)
+	}
+
+	/// Whether a plain Escape, or a second ← in a row, takes omp from the
+	/// subagent it shows back to its main session, as its viewing row offers
+	/// (`esc main`) and omp's own Esc and ←← do on an empty draft: omp shows
+	/// a subagent ([`View::crumbs`]), its focus is the dock's composer with
+	/// nothing typed in it, and nothing is open over it (a picker, panel or
+	/// sheet in `layer`, a list at the caret, a HUD popover). A host taking
+	/// the key goes there with [`View::pop`] (to the root).
+	pub fn leaves_agent<A: 'static>(&self, ui: &Ui<A>, surface: &Surface) -> bool {
+		let doc = surface.doc();
+		let layered = doc
+			.get("layer")
+			.is_some_and(|layer| doc.children(layer).any(|n| n.kind() != Kind::Toast));
+		if layered || ancestors(doc).is_empty() {
+			return false;
+		}
+		let st = self.st.borrow();
+		// A tray's closer look takes the Escape first ([`View::close_look`]).
+		if list_at_caret(ui, &st) || kinds::work::popover_open(&st, ui) || crate::tray::look_open(&st)
+		{
+			return false;
+		}
+		let dock = st.regions[1];
+		focused_editor(&st).is_some_and(|m| {
+			m.kind == Kind::Editor
+				&& ui.contains(m.el)
+				&& ui.ancestors(m.el).any(|a| a == dock)
+				&& kinds::editor::is_blank(ui, m)
+		})
+	}
+
+	/// The levels above the subagent the dock shows, root first: the main
+	/// session (the composer's `exit` part, the way back to it), then the
+	/// ancestors its `crumb` parts name. Empty while the main session shows.
+	pub fn crumbs(surface: &Surface) -> Vec<String> {
+		ancestors(surface.doc())
+			.into_iter()
+			.map(|l| l.label)
+			.collect()
+	}
+
+	/// The subagent omp shows, for a host's title ([`crate::agents::viewing`]);
+	/// `None` on its main session.
+	pub fn viewing(surface: &Surface) -> Option<crate::agents::Viewing> {
+		crate::agents::viewing(surface.doc())
+	}
+
+	/// Opens omp's agent hub, as a click on the HUD's agents segment does,
+	/// on the next sync; false while omp shows none.
+	pub fn open_hub(&mut self) -> bool {
+		let mut st = self.st.borrow_mut();
+		let Some(hub) = st.chrome.agents.hub() else {
+			return false;
+		};
+		queue_act(&mut st, &hub, None, "agents.open", Modifiers::default());
+		true
+	}
+
+	/// Stops the turn omp runs (the composer's Stop) on the next sync; false
+	/// while omp shows no composer.
+	pub fn interrupt(&mut self) -> bool {
+		let mut st = self.st.borrow_mut();
+		let Some(composer) = st.chrome.agents.composer() else {
+			return false;
+		};
+		queue_act(&mut st, &composer, None, "interrupt", Modifiers::default());
+		true
+	}
+
+	/// Kills subagent `agent`: opens the agent hub, which runs its Kill on
+	/// that agent as it draws; false while omp shows no hub to open.
+	pub fn kill(&mut self, agent: &str) -> bool {
+		if !self.open_hub() {
+			return false;
+		}
+		self.st.borrow_mut().chrome.agents.defer("kill", agent);
+		true
+	}
+
+	/// Goes up `levels` of [`View::crumbs`] (at least one; past the root, to
+	/// the root): runs the click action of the crumb there (the exit for the
+	/// main session) on the next sync, as a click on it does; false while
+	/// there is no level above.
+	pub fn pop(&mut self, surface: &Surface, levels: usize) -> bool {
+		let mut above = ancestors(surface.doc());
+		if above.is_empty() {
+			return false;
+		}
+		let at = above.len() - levels.clamp(1, above.len());
+		let Level { node, act, .. } = above.swap_remove(at);
+		let mut st = self.st.borrow_mut();
+		st.pointer.acts.push(Act {
+			id:   node,
+			item: None,
+			what: Do::Action(act),
+			mods: Modifiers::default(),
+		});
+		st.dirty = true;
+		true
+	}
+
+	/// Whether one of the view's `web` pages has the keyboard (a click gave
+	/// it, [`kinds::web`]) and shows: key presses that reach the host are
+	/// the page's, not the program's, until the host takes the keyboard back
+	/// ([`View::blur_web`], Escape).
+	pub fn web_focused<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		kinds::web::focused(&self.st.borrow(), ui)
+	}
+
+	/// Takes the keyboard back from the view's focused `web` page (Escape):
+	/// the page goes passive again, live for a while yet; whether one had
+	/// it.
+	pub fn blur_web<A: HasUi>(&mut self, ui: &mut Ui<A>) -> bool {
+		let rc = Rc::clone(&self.st);
+		let mut st = rc.borrow_mut();
+		kinds::web::blur(&mut st, ui, &rc)
+	}
+
+	/// Whether keyboard focus is in the tray's cards ([`crate::tray`]): the
+	/// keys they do not take go on to the program as from its composer,
+	/// which the host gives the keyboard back to.
+	pub fn tray_focused<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		crate::tray::focused(&self.st.borrow(), ui)
+	}
+
+	/// Whether ←← from the composer brings the keyboard into the view's
+	/// tray ([`crate::tray::enterable`]): it has cards, the dock's composer
+	/// has the keyboard with nothing typed (blanks count as nothing) and
+	/// nothing is open over it.
+	pub fn enters_tray<A: 'static>(&self, ui: &Ui<A>, surface: &Surface) -> bool {
+		let doc = surface.doc();
+		let layered = doc
+			.get("layer")
+			.is_some_and(|layer| doc.children(layer).any(|n| n.kind() != Kind::Toast));
+		let st = self.st.borrow();
+		if layered
+			|| !crate::tray::enterable(&st, ui)
+			|| crate::tray::focused(&st, ui)
+			|| list_at_caret(ui, &st)
+		{
+			return false;
+		}
+		let dock = st.regions[1];
+		focused_editor(&st).is_some_and(|m| {
+			m.kind == Kind::Editor
+				&& ui.contains(m.el)
+				&& ui.ancestors(m.el).any(|a| a == dock)
+				&& kinds::editor::is_blank(ui, m)
+		})
+	}
+
+	/// ←← from the host: brings the tray's cards in with the keyboard on
+	/// them ([`crate::tray::enter_keys`]); whether it did.
+	pub fn enter_tray<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+		crate::tray::enter_keys(&mut self.st.borrow_mut(), ui)
+	}
+
+	/// Whether the tray shows a closer look, which a plain Escape closes
+	/// wherever the keyboard is ([`View::close_look`]).
+	pub fn look_open(&self) -> bool {
+		crate::tray::look_open(&self.st.borrow())
+	}
+
+	/// Closes the tray's closer look (an Escape at `now` outside the tray);
+	/// whether one was open.
+	pub fn close_look(&mut self, now: f64) -> bool {
+		crate::tray::close_look(&mut self.st.borrow_mut(), now)
+	}
+
+	/// Whether a plain Escape at `time` comes right after one the tray took
+	/// ([`crate::tray::ESC_ECHO_MS`]): the host drops it instead of passing
+	/// it to the program.
+	pub fn echoes_escape(&self, time: f64) -> bool {
+		crate::tray::echoes_escape(&self.st.borrow(), time)
+	}
+
+	/// Whether one of the view's `doc` nodes is being edited with focus in
+	/// it ([`kinds::doc`]): the keys that reach the host are its own, never
+	/// the program's, until Escape ([`View::leave_doc`]) or a press outside
+	/// ends the editing.
+	pub fn doc_editing<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		kinds::doc::editing(&self.st.borrow(), ui)
+	}
+
+	/// Ends editing in the view's `doc` nodes (Escape): their edits go to
+	/// the program, focus goes back where it was before; whether one was
+	/// editing.
+	pub fn leave_doc<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+		kinds::doc::leave_all(&mut self.st.borrow_mut(), ui)
+	}
+
+	/// Whether a popover the view draws over the pane is open (a HUD todo
+	/// list's), which Escape ([`View::dismiss`]) or input outside it closes.
+	pub fn popover_open<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		kinds::work::popover_open(&self.st.borrow(), ui)
+	}
+
+	/// Closes the open popovers (Escape), as their own button does; whether
+	/// any closed.
+	pub fn dismiss<A: HasUi>(&mut self, ui: &mut Ui<A>) -> bool {
+		kinds::work::dismiss(&mut self.st.borrow_mut(), ui)
+	}
+
+	/// Whether a full-screen page (the phone's code or output page,
+	/// [`crate::page`]) covers the transcript: the phone's Back closes it
+	/// ([`View::close_page`]).
+	pub fn page_open(&self) -> bool {
+		self.st.borrow().chrome.page.is_some()
+	}
+
+	/// Closes the hold menu, else the full-screen page; whether one closed.
+	pub fn close_page<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+		let mut st = self.st.borrow_mut();
+		crate::hold::close(&mut st, ui) || crate::page::close(&mut st, ui)
+	}
+
+	/// Whether `layer` holds a `prefs` page, which draws as a sheet docked
+	/// at the pane's right edge: the host reserves that edge
+	/// (`stencil_termview::Grid::set_aside`) so `main` and `dock` end beside
+	/// it.
+	pub fn aside(&self) -> bool {
+		self.st.borrow().transcript.aside
+	}
+
+	/// The rendered markdown block (a top-level block of an `md` node) drawn
+	/// under viewport point `at`, with the diagram, table or formula under
+	/// it, for a context menu to copy; `None` over anything else.
+	pub fn markdown_at<A: 'static>(&self, ui: &Ui<A>, at: [f32; 2]) -> Option<MarkdownAt> {
+		let hit = ui.hit_test(at[0], at[1])?;
+		let st = self.st.borrow();
+		st.nodes
+			.values()
+			.filter(|m| m.kind == Kind::Md)
+			.find_map(|m| kinds::md::block_of(ui, m, hit))
+	}
+
+	/// The id of the native view command block `block` (a `block` node of
+	/// `surface`) shows, `None` while it shows its raw output: the user's
+	/// Native/Raw pick, else [`Env::native_output`] as last synced.
+	pub fn block_native<'s>(&self, surface: &'s Surface, block: &str) -> Option<&'s str> {
+		let doc = surface.doc();
+		let st = self.st.borrow();
+		kinds::block::shown_native(&st, doc, doc.get(block)?, st.look.native_output)
+	}
+
+	/// The viewport rect of node `id`, `None` when not drawn (virtualized
+	/// away or unknown).
+	pub fn rect<A: 'static>(&self, ui: &mut Ui<A>, id: &str) -> Option<gfx::Rect> {
+		let el = self.st.borrow().nodes.get(id)?.el;
+		ui.contains(el).then(|| ui.rect(el))
+	}
+
+	/// Node `id`'s `(top, height)` in `main`'s px: exact when drawn, else
+	/// estimated from its top-level block's measured (or estimated) height,
+	/// so a host can scroll to a virtualized node and refine with
+	/// [`View::rect`] once it is drawn. `None` when `id` is not in `main`.
+	pub fn offset<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		surface: &Surface,
+		id: &str,
+	) -> Option<(f32, f32)> {
+		let st = self.st.borrow();
+		let main = st.regions[0];
+		if let Some(m) = st.nodes.get(id)
+			&& ui.contains(m.el)
+			&& ui.ancestors(m.el).any(|a| a == main)
+		{
+			let (r, top) = (ui.rect(m.el), ui.rect(main));
+			return Some((r.y - top.y, r.h));
+		}
+		st.estimate(ui, surface.doc(), id)
+	}
+
+	/// Where the output of run `id` ([`Output::Run`]) is in `main`'s px
+	/// (top and height), for a host scrolling to it: its output panel while
+	/// its code block is drawn, else its `md` node as [`View::offset`] has
+	/// it. `None` for a run the view no longer keeps.
+	pub fn run_offset<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		surface: &Surface,
+		id: RunId,
+	) -> Option<(f32, f32)> {
+		let node = {
+			let st = self.st.borrow();
+			let main = st.regions[0];
+			let (el, node) = kinds::run::place(&st, ui, id)?;
+			if let Some(el) = el.filter(|&el| ui.ancestors(el).any(|a| a == main)) {
+				let (r, top) = (ui.rect(el), ui.rect(main));
+				return Some((r.y - top.y, r.h));
+			}
+			node.to_owned()
+		};
+		self.offset(ui, surface, &node)
+	}
+
+	/// The chat's prompts (`main`'s blocks whose chat part is `prompt`) as the
+	/// scrollbar marks of the surface's block
+	/// ([`stencil_termview::Grid::set_marks`]): each one's top in the block,
+	/// where the reply after it starts and its text. `None` while they are as
+	/// last reported.
+	///
+	/// In step with `main`, every top is where the engine places its block
+	/// ([`Ui::item_top`]: as laid out while mounted, else by the extents
+	/// the last layout measured, which the host lays the block out by): a
+	/// prompt keeps its mark as its block is mounted and released, and the
+	/// marks move only when the extents do ([`View::items_revision`]). Out
+	/// of step, a drawn prompt is read off its box and the others are
+	/// estimated.
+	pub fn marks<A: 'static>(&self, ui: &mut Ui<A>, surface: &Surface) -> Option<Vec<Mark>> {
+		let mut st = self.st.borrow_mut();
+		let st = &mut *st;
+		let doc = surface.doc();
+		let main = st.regions[0];
+		// `main`'s padding box in its block.
+		let base = ui
+			.parent(main)
+			.map_or_default(|block| ui.offset_in(main, block)[1] + ui.node(main).layout().border[0]);
+		let mut origin = None;
+		let main_node = doc.get("main");
+		let ids = main_node.map_or_default(Node::children);
+		// In step with `main`, the engine has every block as its item and
+		// `blocks` whether it is a prompt: no block's id or props need
+		// looking up.
+		let blocks = &st.transcript.blocks;
+		let len = ui.items_len(main);
+		let in_step = main_node.is_some_and(|m| m.version() == blocks.version)
+			&& len == ids.len()
+			&& blocks.prompts.len() == ids.len();
+		let unknown = st
+			.text_line()
+			.mul_add(ESTIMATE_LINES, st.transcript.spacing.0);
+		// Where item `i` starts in the block, and the reply after it: the
+		// next block taking room.
+		let top_of = |ui: &Ui<A>, i: usize| base + ui.item_top(main, i);
+		let reply_of = |ui: &Ui<A>, i: usize| {
+			(i + 1..len)
+				.find(|&j| ui.item_extent(main, j).px > 0.0)
+				.map(|j| top_of(ui, j))
+		};
+		let (mut n, mut y, mut changed) = (0, st.transcript.spacing.1, false);
+		for (i, id) in ids.iter().enumerate() {
+			let below = y;
+			y += unknown;
+			let prompt = if in_step {
+				blocks.prompts[i]
+			} else {
+				doc.get(id).is_some_and(is_prompt)
+			};
+			if !prompt {
+				continue;
+			}
+			let Some(node) = doc.get(id) else {
+				continue;
+			};
+			let drawn = st
+				.nodes
+				.get(&**id)
+				.filter(|m| !in_step && ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == main));
+			let (top, reply) = if in_step {
+				(top_of(ui, i), reply_of(ui, i))
+			} else if let Some(m) = drawn {
+				let origin = *origin.get_or_insert_with(|| ui.rect(main).y);
+				(ui.rect(m.el).y - origin, None)
+			} else {
+				(below, None)
+			};
+			match st.transcript.prompts.get_mut(n) {
+				Some(p) if p.id == *id => {
+					if p.subtree != node.subtree() {
+						p.subtree = node.subtree();
+						let label = prompt_label(doc, node);
+						if *p.mark.label != *label {
+							p.mark.label = label.into();
+							changed = true;
+						}
+					}
+					if (p.mark.top - top).abs() >= 0.5
+						|| p.mark.reply.is_some() != reply.is_some()
+						|| p
+							.mark
+							.reply
+							.zip(reply)
+							.is_some_and(|(was, now)| (was - now).abs() >= 0.5)
+					{
+						p.mark.top = top;
+						p.mark.reply = reply;
+						changed = true;
+					}
+				},
+				_ => {
+					let mark = Mark { top, reply, label: prompt_label(doc, node).into() };
+					st.transcript.prompts.insert(n, Prompt {
+						id: Arc::clone(id),
+						subtree: node.subtree(),
+						mark,
+					});
+					changed = true;
+				},
+			}
+			n += 1;
+		}
+		if st.transcript.prompts.len() > n {
+			st.transcript.prompts.truncate(n);
+			changed = true;
+		}
+		changed.then(|| {
+			st.transcript
+				.prompts
+				.iter()
+				.map(|p| p.mark.clone())
+				.collect()
+		})
+	}
+
+	/// Shows `hit` as the host find's current match, or clears it with
+	/// `None`: the next fits open what hides it and mark it
+	/// ([`crate::find`]). The same match again changes nothing.
+	pub fn set_hit<A: 'static>(&mut self, ui: &mut Ui<A>, hit: Option<Hit>) {
+		find::set(ui, &mut self.st.borrow_mut(), hit);
+	}
+
+	/// Where the current match is in `main` (top and height, px), once a fit
+	/// drew and measured it: where the host scrolls its pane to. `None` before
+	/// that, and while its node is not drawn (virtualized away).
+	pub fn hit_offset(&self) -> Option<(f32, f32)> {
+		find::offset(&self.st.borrow())
+	}
+
+	/// The current match's viewport rect, once measured ([`View::hit_offset`]).
+	pub fn hit_rect<A: 'static>(&self, ui: &mut Ui<A>) -> Option<gfx::Rect> {
+		find::rect(ui, &self.st.borrow())
+	}
+}
+
+/// A prompt's text for its scroll mark: its first Markdown's, on one line
+/// and cut at [`LABEL_CHARS`]; empty when it has none (only images).
+fn prompt_label(doc: &Document, node: &Node) -> String {
+	fn first_md<'a>(doc: &'a Document, node: &'a Node) -> Option<&'a Node> {
+		if node.kind() == Kind::Md {
+			return Some(node);
+		}
+		doc.children(node).find_map(|kid| first_md(doc, kid))
+	}
+	let text = first_md(doc, node).map_or_default(Node::text);
+	let mut label = String::new();
+	let mut chars = 0;
+	for word in text.split_whitespace() {
+		let len = word.chars().count();
+		if chars + len >= LABEL_CHARS {
+			if chars == 0 {
+				label.extend(word.chars().take(LABEL_CHARS - 1));
+			}
+			label.push('…');
+			break;
+		}
+		if chars > 0 {
+			label.push(' ');
+			chars += 1;
+		}
+		label.push_str(word);
+		chars += len;
+	}
+	label
+}

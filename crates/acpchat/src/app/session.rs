@@ -1,0 +1,546 @@
+//! Opening sessions (new, loaded, resumed, forked), listing them, and
+//! setting their models, modes and options.
+
+use std::path::{Path, PathBuf};
+
+use jiff::Timestamp;
+use stencil_acp::{
+	acp,
+	ext::{self, legacy},
+};
+
+use super::{
+	App, CLAUDE, Ui, choices,
+	requests::{Pending, Request},
+	select_of,
+};
+use crate::{
+	Start,
+	model::{Entry, Tone},
+	osc,
+	overlay::{self, Feed},
+	overlays::picker::{self, Picker},
+	view::dock::{self, Queued},
+};
+
+/// The MCP servers whose transport the agent takes (stdio always; HTTP and
+/// SSE when `mcpCapabilities` says so), and the names of those left out.
+pub(super) fn mcp_for(
+	servers: &[acp::McpServer],
+	caps: &acp::McpCapabilities,
+) -> (Vec<acp::McpServer>, Vec<String>) {
+	let mut kept = Vec::with_capacity(servers.len());
+	let mut skipped = Vec::new();
+	for server in servers {
+		let (takes, name) = match server {
+			acp::McpServer::Stdio(s) => (true, &s.name),
+			acp::McpServer::Http(s) => (caps.http, &s.name),
+			acp::McpServer::Sse(s) => (caps.sse, &s.name),
+			_ => {
+				tracing::debug!("an MCP server of an unknown transport is left out");
+				continue;
+			},
+		};
+		if takes {
+			kept.push(server.clone());
+		} else {
+			skipped.push(name.clone());
+		}
+	}
+	(kept, skipped)
+}
+
+/// The `--add-dir` directories a session can take (absolute and existing),
+/// and those left out.
+pub(super) fn usable_dirs(dirs: &[PathBuf]) -> (Vec<PathBuf>, Vec<&PathBuf>) {
+	let (kept, skipped): (Vec<&PathBuf>, Vec<&PathBuf>) =
+		dirs.iter().partition(|d| d.is_absolute() && d.is_dir());
+	(kept.into_iter().cloned().collect(), skipped)
+}
+
+/// The folder a session runs in and the directories it reaches besides.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Place {
+	/// Its working directory.
+	pub(super) cwd:      PathBuf,
+	/// Its `additionalDirectories`.
+	pub(super) add_dirs: Vec<PathBuf>,
+}
+
+/// Where a stored session the picker names (its `cwd` and
+/// `additionalDirectories`) opens, for a chat in `here` launched with
+/// `--add-dir` `launch_dirs`: in its own folder with its own directories when
+/// that is elsewhere; else here, with the launch's directories and its own.
+pub(super) fn place_of(
+	here: &Path,
+	launch_dirs: &[PathBuf],
+	cwd: Option<&Path>,
+	dirs: &[PathBuf],
+) -> Place {
+	if let Some(cwd) = cwd.filter(|cwd| *cwd != here) {
+		Place { cwd: cwd.to_path_buf(), add_dirs: dirs.to_vec() }
+	} else {
+		let mut add_dirs = launch_dirs.to_vec();
+		for dir in dirs {
+			if !add_dirs.contains(dir) {
+				add_dirs.push(dir.clone());
+			}
+		}
+		Place { cwd: here.to_path_buf(), add_dirs }
+	}
+}
+
+/// `session/list` from `cursor` of the sessions in `cwd`, or of every folder's
+/// for [`overlay::Scope::All`].
+pub(super) fn list_request(
+	cwd: &Path,
+	scope: overlay::Scope,
+	cursor: Option<String>,
+) -> acp::ListSessionsRequest {
+	let cwd = (scope == overlay::Scope::Here).then(|| cwd.to_path_buf());
+	acp::ListSessionsRequest::new().cwd(cwd).cursor(cursor)
+}
+
+/// `extra`'s keys added to `base`.
+pub(super) fn merge_meta(base: Option<acp::Meta>, extra: acp::Meta) -> acp::Meta {
+	let mut meta = base.unwrap_or_default();
+	meta.extend(extra);
+	meta
+}
+
+/// The legacy model matching `model` by id, else by name
+/// (case-insensitively).
+pub(super) fn legacy_find<'a>(
+	models: &'a legacy::Models,
+	model: &str,
+) -> Option<&'a legacy::Model> {
+	models.available.iter().find(|m| m.id == model).or_else(|| {
+		models
+			.available
+			.iter()
+			.find(|m| m.name.eq_ignore_ascii_case(model))
+	})
+}
+
+impl App {
+	/// `picker` with Delete when the agent can delete sessions.
+	pub(super) fn deletable(&self, picker: Picker) -> Picker {
+		if !self.agent.can_delete() {
+			return picker;
+		}
+		let note = if self.launch.agent.id == CLAUDE {
+			"This deletes its transcript."
+		} else {
+			""
+		};
+		picker.deletable(note)
+	}
+
+	/// Opens the session `launch.start` asks for, once initialized.
+	pub(super) fn open_start(&mut self) {
+		match self.launch.start.clone() {
+			Start::New => self.new_session(),
+			Start::Resume(id) => self.reopen(acp::SessionId::new(id)),
+			Start::Fork(id, at) => {
+				if self.agent.can_fork() {
+					let dirs = self.launch.add_dirs.clone();
+					let (servers, dirs) = self.extras(&dirs);
+					let mut meta = self.session_meta();
+					if let Some(at) = &at {
+						let fork =
+							ext::fork_meta(&at.message_id, at.fingerprint.as_deref(), at.occurrence);
+						meta = Some(merge_meta(meta, fork));
+					}
+					let request =
+						acp::ForkSessionRequest::new(acp::SessionId::new(id), self.launch.cwd.clone())
+							.mcp_servers(servers)
+							.additional_directories(dirs)
+							.meta(meta);
+					self.request(acp::AGENT_METHOD_NAMES.session_fork, &request, Pending::Fork);
+				} else {
+					self.transcript.notice(
+						Tone::Warning,
+						format!("{} can't fork sessions; this is a new one", self.name()),
+					);
+					self.new_session();
+				}
+			},
+			Start::Continue if self.agent.can_list() => self.list(None, Pending::Newest),
+			Start::Continue if self.session.index.is_some() => {
+				let newest = self.session.index.as_ref().and_then(|i| {
+					i.sessions(Some(self.launch.cwd.as_path()))
+						.into_iter()
+						.next()
+				});
+				match newest {
+					Some(info) => self.reopen(info.session_id),
+					None => self.new_session(),
+				}
+			},
+			Start::Pick if self.agent.can_list() || self.session.index.is_some() => {
+				let picker = Picker::startup()
+					.scoped(overlay::Scope::Here)
+					.in_folder(&self.launch.cwd);
+				let picker = self.deletable(picker);
+				self.overlays.open(picker);
+				self.session.scope = overlay::Scope::Here;
+				self.fetch_sessions(None);
+			},
+			Start::Continue | Start::Pick => self.new_session(),
+		}
+	}
+
+	/// `session/new`.
+	pub(super) fn new_session(&mut self) {
+		let dirs = self.launch.add_dirs.clone();
+		let (servers, dirs) = self.extras(&dirs);
+		let request = acp::NewSessionRequest::new(self.launch.cwd.clone())
+			.mcp_servers(servers)
+			.additional_directories(dirs)
+			.meta(self.session_meta());
+		self.request(acp::AGENT_METHOD_NAMES.session_new, &request, Pending::New);
+	}
+
+	/// The launch's MCP servers and the directories `add_dirs` as this agent
+	/// takes them, with one notice each (per chat) for what it can't.
+	fn extras(&mut self, add_dirs: &[PathBuf]) -> (Vec<acp::McpServer>, Vec<PathBuf>) {
+		let none = acp::McpCapabilities::default();
+		let caps = self.agent.caps();
+		let mcp = caps.map_or(&none, |c| &c.mcp_capabilities);
+		let roots = caps.is_some_and(|c| c.session_capabilities.additional_directories.is_some());
+		let (servers, left_out) = mcp_for(&self.launch.mcp_servers, mcp);
+		let (dirs, unusable) = if roots {
+			let (dirs, unusable) = usable_dirs(add_dirs);
+			let unusable: Vec<String> = unusable.iter().map(|d| d.display().to_string()).collect();
+			(dirs, unusable)
+		} else {
+			(Vec::new(), Vec::new())
+		};
+		if !left_out.is_empty() && !self.session.noticed.mcp {
+			self.session.noticed.mcp = true;
+			self.transcript.notice(
+				Tone::Info,
+				format!(
+					"{} can't reach these MCP servers' transports; left out: {}",
+					self.launch.agent.name,
+					left_out.join(", ")
+				),
+			);
+		}
+		if !add_dirs.is_empty() && !self.session.noticed.dirs {
+			if !roots {
+				self.session.noticed.dirs = true;
+				self.transcript.notice(
+					Tone::Info,
+					format!(
+						"{} doesn't take extra directories; --add-dir is ignored",
+						self.launch.agent.name
+					),
+				);
+			} else if !unusable.is_empty() {
+				self.session.noticed.dirs = true;
+				self.transcript.notice(
+					Tone::Warning,
+					format!("Not an existing absolute directory, left out: {}", unusable.join(", ")),
+				);
+			}
+		}
+		(servers, dirs)
+	}
+
+	/// Reopens stored session `id` in the chat's folder.
+	pub(super) fn reopen(&mut self, id: acp::SessionId) {
+		let place =
+			Place { cwd: self.launch.cwd.clone(), add_dirs: self.launch.add_dirs.clone() };
+		self.reopen_in(id, place);
+	}
+
+	/// Reopens stored session `id` in `place`: `session/load` (the transcript
+	/// replays from empty), else `session/resume`, else a new session. The
+	/// chat moves to `place` once the session opens.
+	pub(super) fn reopen_in(&mut self, id: acp::SessionId, place: Place) {
+		let caps = self.agent.caps();
+		let load = caps.is_some_and(|c| c.load_session);
+		let resume = caps.is_some_and(|c| c.session_capabilities.resume.is_some());
+		let here = place.cwd == self.launch.cwd && place.add_dirs == self.launch.add_dirs;
+		self.session.moving = (!here && (load || resume)).then(|| (id.clone(), place.clone()));
+		self.session.opening = Some(id.clone());
+		if load {
+			self.transcript.clear();
+			self.transcript.push(Entry::Welcome);
+			let (servers, dirs) = self.extras(&place.add_dirs);
+			let request = acp::LoadSessionRequest::new(id.clone(), place.cwd)
+				.mcp_servers(servers)
+				.additional_directories(dirs)
+				.meta(self.session_meta());
+			self.request(acp::AGENT_METHOD_NAMES.session_load, &request, Pending::Load(id));
+		} else if resume {
+			let (servers, dirs) = self.extras(&place.add_dirs);
+			let request = acp::ResumeSessionRequest::new(id.clone(), place.cwd)
+				.mcp_servers(servers)
+				.additional_directories(dirs)
+				.meta(self.session_meta());
+			self.request(acp::AGENT_METHOD_NAMES.session_resume, &request, Pending::Resume(id));
+		} else {
+			self.transcript.notice(
+				Tone::Warning,
+				format!("{} can't reopen sessions; this is a new one", self.name()),
+			);
+			self.new_session();
+		}
+	}
+
+	/// `session/close` of `session`, replaced by another, when the agent
+	/// supports it.
+	fn close_session(&mut self, session: acp::SessionId) {
+		if self.agent.can_close() {
+			let request = acp::CloseSessionRequest::new(session);
+			self.request(acp::AGENT_METHOD_NAMES.session_close, &request, Pending::Close);
+		}
+	}
+
+	/// `session/list` from `cursor`: the chat's folder's sessions, or every
+	/// folder's for the sessions picker scoped to all.
+	fn list(&mut self, cursor: Option<String>, what: Pending) {
+		let scope = match what {
+			Pending::Sessions => self.session.scope,
+			_ => overlay::Scope::Here,
+		};
+		let request = list_request(&self.launch.cwd, scope, cursor);
+		self.request(acp::AGENT_METHOD_NAMES.session_list, &request, what);
+	}
+
+	/// The sessions picker's next page from `cursor` (the first without):
+	/// `session/list`, else Tern's own index.
+	pub(super) fn fetch_sessions(&mut self, cursor: Option<String>) {
+		if self.agent.can_list() {
+			return self.list(cursor, Pending::Sessions);
+		}
+		let Some(index) = &self.session.index else {
+			return;
+		};
+		let folder =
+			(self.session.scope == overlay::Scope::Here).then_some(self.launch.cwd.as_path());
+		let list = index.sessions(folder);
+		self
+			.overlays
+			.feed(picker::SESSIONS, Feed::Sessions { list, next: None });
+	}
+
+	/// The sessions picker switched to `scope`: the page loading for the
+	/// other one is dropped and the first of this one fetched.
+	pub(super) fn rescope(&mut self, scope: overlay::Scope) {
+		self.session.scope = scope;
+		self
+			.requests
+			.forget(self.agent.client.as_ref(), |p| matches!(p, Pending::Sessions));
+		self.fetch_sessions(None);
+	}
+
+	/// Records the open session in Tern's index (when kept) as used now,
+	/// with `title` when given.
+	pub(super) fn index_session(&mut self, title: Option<&str>) {
+		let (Some(index), Some(session)) = (&mut self.session.index, &self.session.id) else {
+			return;
+		};
+		if let Err(err) = index.touch(&session.0, &self.launch.cwd, title, Timestamp::now()) {
+			tracing::warn!(%err, "saving the session index failed");
+		}
+	}
+
+	/// The chat moves to `place`: host terminals, `@` completion and paths
+	/// resolve there, the branch follows and Tern hears the folder (OSC 7).
+	fn move_to(&mut self, ui: &mut Ui, place: Place) {
+		if place.cwd != self.launch.cwd {
+			tracing::info!(cwd = %place.cwd.display(), "the chat follows the session's folder");
+			ui.raw(&osc::place(&place.cwd));
+			self.screen.branch = dock::branch(&place.cwd);
+			if let Some(client) = &mut self.agent.client {
+				client.set_cwd(place.cwd.clone());
+			}
+		}
+		self.launch.cwd = place.cwd;
+		self.launch.add_dirs = place.add_dirs;
+	}
+
+	/// A session exists: the user variable, its modes and options, the
+	/// launch's `--model`/`--mode`/`--prompt`, then the queue.
+	pub(super) fn adopt(
+		&mut self,
+		ui: &mut Ui,
+		id: acp::SessionId,
+		modes: Option<acp::SessionModeState>,
+		config: Option<Vec<acp::SessionConfigOption>>,
+	) {
+		ui.raw(&osc::session(&self.launch.agent.id, &id.0));
+		self.session.opening = None;
+		if let Some(old) = self.session.id.take_if(|old| *old != id) {
+			self.close_session(old);
+			self.status.clear(ui);
+		}
+		if let Some((_, place)) = self.session.moving.take_if(|(session, _)| *session == id) {
+			self.move_to(ui, place);
+		}
+		self.session.moving = None;
+		if let Some(modes) = &modes {
+			self.transcript.session.mode = Some(modes.current_mode_id.0.to_string());
+		}
+		self.session.modes = modes;
+		if let Some(config) = config {
+			self.transcript.session.config = config;
+		}
+		self.session.id = Some(id);
+		self.sign_in.signed_out = false;
+		self.index_session(None);
+		if !self.session.started {
+			self.session.started = true;
+			if let Some(model) = self.launch.model.clone() {
+				self.apply_model(&model);
+			}
+			if let Some(mode) = self.launch.mode.clone() {
+				self.apply_mode(&mode);
+			}
+			if let Some(text) = self.launch.prompt.take() {
+				self
+					.prompts
+					.queue
+					.insert(0, Queued { text, attachments: Vec::new() });
+			}
+		}
+		self.drain_queue(ui);
+	}
+
+	/// `--model`: the model option's value matching `model` by id, else by
+	/// name (case-insensitively).
+	pub(super) fn apply_model(&mut self, model: &str) {
+		let found =
+			select_of(&self.transcript.session.config, &acp::SessionConfigOptionCategory::Model)
+				.and_then(|(option, select)| {
+					let values = choices(select);
+					let hit = values
+						.iter()
+						.find(|v| &*v.value.0 == model)
+						.or_else(|| values.iter().find(|v| v.name.eq_ignore_ascii_case(model)))?;
+					Some((option.id.clone(), hit.value.clone(), hit.value == select.current_value))
+				});
+		let has_option =
+			select_of(&self.transcript.session.config, &acp::SessionConfigOptionCategory::Model)
+				.is_some();
+		let legacy = if has_option {
+			None
+		} else {
+			self
+				.session
+				.legacy
+				.as_ref()
+				.and_then(|m| legacy_find(m, model).map(|hit| (hit.id.clone(), hit.id == m.current)))
+		};
+		match (found, legacy) {
+			(Some((_, _, true)), _) | (None, Some((_, true))) => {},
+			(Some((id, value, false)), _) => {
+				self.set_config(id, acp::SessionConfigOptionValue::value_id(value));
+			},
+			(None, Some((id, false))) => self.set_legacy_model(id),
+			(None, None) => {
+				self
+					.transcript
+					.notice(Tone::Warning, format!("{} has no model named {model}", self.name()));
+			},
+		}
+	}
+
+	/// The legacy `session/set_model`; the chip follows once the agent
+	/// agrees.
+	pub(super) fn set_legacy_model(&mut self, model: String) {
+		let Some(session) = &self.session.id else {
+			return;
+		};
+		let body = legacy::set_model_params(session, &model);
+		self.send(Request {
+			what:   Pending::SetLegacyModel(model),
+			method: legacy::SET_MODEL,
+			params: body,
+		});
+	}
+
+	/// `--mode`: a session mode by id or name, else the mode option's value.
+	pub(super) fn apply_mode(&mut self, mode: &str) {
+		let by_mode = self.session.modes.as_ref().and_then(|m| {
+			m.available_modes
+				.iter()
+				.find(|x| &*x.id.0 == mode)
+				.or_else(|| {
+					m.available_modes
+						.iter()
+						.find(|x| x.name.eq_ignore_ascii_case(mode))
+				})
+				.map(|x| x.id.clone())
+		});
+		if let Some(id) = by_mode {
+			return self.set_mode(id);
+		}
+		let by_option =
+			select_of(&self.transcript.session.config, &acp::SessionConfigOptionCategory::Mode)
+				.and_then(|(option, select)| {
+					let values = choices(select);
+					let hit = values
+						.iter()
+						.find(|v| &*v.value.0 == mode)
+						.or_else(|| values.iter().find(|v| v.name.eq_ignore_ascii_case(mode)))?;
+					Some((option.id.clone(), hit.value.clone()))
+				});
+		match by_option {
+			Some((id, value)) => self.set_config(id, acp::SessionConfigOptionValue::value_id(value)),
+			None => {
+				self
+					.transcript
+					.notice(Tone::Warning, format!("{} has no mode named {mode}", self.name()));
+			},
+		}
+	}
+
+	/// `session/set_mode`.
+	pub(super) fn set_mode(&mut self, mode: acp::SessionModeId) {
+		let Some(session) = self.session.id.clone() else {
+			return;
+		};
+		// Shown at once; the answer (or a `current_mode_update`) confirms.
+		self.transcript.session.mode = Some(mode.0.to_string());
+		let request = acp::SetSessionModeRequest::new(session, mode.clone());
+		self.request(acp::AGENT_METHOD_NAMES.session_set_mode, &request, Pending::SetMode(mode));
+	}
+
+	/// `session/set_config_option`.
+	pub(super) fn set_config(
+		&mut self,
+		id: acp::SessionConfigId,
+		value: acp::SessionConfigOptionValue,
+	) {
+		let Some(session) = self.session.id.clone() else {
+			return;
+		};
+		// Shown at once; the answer carries the whole set.
+		for option in &mut self.transcript.session.config {
+			if option.id != id {
+				continue;
+			}
+			match (&mut option.kind, &value) {
+				(
+					acp::SessionConfigKind::Select(s),
+					acp::SessionConfigOptionValue::ValueId { value },
+				) => {
+					s.current_value = value.clone();
+				},
+				(
+					acp::SessionConfigKind::Boolean(b),
+					acp::SessionConfigOptionValue::Boolean { value },
+				) => {
+					b.current_value = *value;
+				},
+				_ => {},
+			}
+		}
+		let request = acp::SetSessionConfigOptionRequest::new(session, id, value);
+		self.request(acp::AGENT_METHOD_NAMES.session_set_config_option, &request, Pending::SetConfig);
+	}
+}

@@ -71,7 +71,7 @@ struct Drag {
 impl Grid {
 	/// Whether a touch selection shows its handles.
 	pub fn touch_selection(&self) -> bool {
-		self.tsel.as_ref().is_some_and(|t| t.on)
+		self.fingers.tsel.as_ref().is_some_and(|t| t.on)
 	}
 
 	/// `.tv-tsel-anchor` while a touch selection shows: a band across the
@@ -79,7 +79,12 @@ impl Grid {
 	/// scroll; hosts mount their edit menu in it (above it, or under it with
 	/// `.below`, or at its top with `.inside`).
 	pub fn selection_anchor(&self) -> Option<NodeId> {
-		self.tsel.as_ref().filter(|t| t.on).map(|t| t.anchor)
+		self
+			.fingers
+			.tsel
+			.as_ref()
+			.filter(|t| t.on)
+			.map(|t| t.anchor)
 	}
 
 	/// Widens the touch selection to the whole logical lines it touches.
@@ -92,7 +97,7 @@ impl Grid {
 		let screen = term.screen_mut();
 		screen.select_line(visible(r0, last));
 		screen.extend_selection((visible(r1, last), 0), SelectionMode::Line);
-		self.mode = SelectionMode::Line;
+		self.mouse.mode = SelectionMode::Line;
 		self.draw(ui, term);
 		true
 	}
@@ -107,7 +112,7 @@ impl Grid {
 		if !term.screen_mut().select_command_output(visible(r0, last)) {
 			return false;
 		}
-		self.mode = SelectionMode::Line;
+		self.mouse.mode = SelectionMode::Line;
 		self.draw(ui, term);
 		true
 	}
@@ -128,7 +133,7 @@ impl Grid {
 			screen.clear_selection();
 			return false;
 		}
-		self.mode = SelectionMode::Line;
+		self.mouse.mode = SelectionMode::Line;
 		show(ui, self);
 		self.draw(ui, term);
 		true
@@ -152,7 +157,7 @@ fn visible(row: i64, last: i64) -> u16 {
 /// Shows the chrome over the selection, made on first use.
 fn show<A: 'static>(ui: &mut Ui<A>, grid: &mut Grid) {
 	let body = grid.body;
-	let ts = grid.tsel.get_or_insert_with(|| {
+	let ts = grid.fingers.tsel.get_or_insert_with(|| {
 		let r = ui!(ui, body =>
 			<div class="tv-tsel">
 				<div ref=anchor class="tv-tsel-anchor"/>
@@ -182,7 +187,7 @@ fn show<A: 'static>(ui: &mut Ui<A>, grid: &mut Grid) {
 
 /// Hides the chrome and ends a handle's drag.
 fn hide<A: 'static>(ui: &mut Ui<A>, grid: &mut Grid) {
-	let lens = grid.tsel.as_mut().and_then(|ts| {
+	let lens = grid.fingers.tsel.as_mut().and_then(|ts| {
 		ts.on = false;
 		ts.held = false;
 		ts.drag = None;
@@ -201,14 +206,14 @@ pub fn place<A: 'static>(grid: &mut Grid, ui: &mut Ui<A>, screen: &Screen) {
 	if !grid.touch_selection() {
 		return;
 	}
-	let Some(m) = grid.metrics else {
+	let Some(m) = grid.sizing.metrics else {
 		return;
 	};
 	let Some(((r0, c0), (r1, c1))) = screen.selection_ends() else {
 		hide(ui, grid);
 		return;
 	};
-	let Some(ts) = grid.tsel.as_ref() else {
+	let Some(ts) = grid.fingers.tsel.as_ref() else {
 		return;
 	};
 	let rows = i64::from(screen.rows());
@@ -217,7 +222,7 @@ pub fn place<A: 'static>(grid: &mut Grid, ui: &mut Ui<A>, screen: &Screen) {
 	let doc: &Document = ui;
 	let top = |r: i64| grid.row_top(doc, u16::try_from(r.max(0)).unwrap_or(0));
 	let (top0, top1, y0, y1) = (top(r0), top(r1), top(first), top(last) + m.h);
-	let view_h = super::px(grid.view_h);
+	let view_h = super::px(grid.view.view_h);
 	let tall = (m.h + KNOB).max(TARGET);
 	let handle = |ui: &mut Ui<A>, node: NodeId, at: Option<(f32, f32)>| {
 		ui.toggle_class(node, "gone", at.is_none());
@@ -256,7 +261,7 @@ pub fn press<A: 'static>(
 	term: Option<&Terminal>,
 	ev: &mut Event,
 ) -> Option<Pressed> {
-	let ts = grid.tsel.as_ref().filter(|t| t.on)?;
+	let ts = grid.fingers.tsel.as_ref().filter(|t| t.on)?;
 	let (layer, [a, b], loupe_el) = (ts.layer, ts.handles, ts.loupe);
 	let hit = ui
 		.inclusive_ancestors(ev.target)
@@ -267,7 +272,7 @@ pub fn press<A: 'static>(
 	ev.prevent();
 	ev.stop();
 	let start = hit == a;
-	let (Some(term), Some(m)) = (term, grid.metrics) else {
+	let (Some(term), Some(m)) = (term, grid.sizing.metrics) else {
 		return Some(Pressed::Done);
 	};
 	let Some(((r0, c0), (r1, c1))) = term.screen().selection_ends() else {
@@ -275,11 +280,11 @@ pub fn press<A: 'static>(
 	};
 	let (row, col) = if start { (r0, c0) } else { (r1, c1) };
 	let row = u16::try_from(row).unwrap_or(0);
-	let origin = ui.rect(grid.rows_el);
+	let origin = ui.rect(grid.drawn.rows_el);
 	let cx = origin.x + (f32::from(col) + 0.5) * m.w;
 	let cy = origin.y + grid.row_top(ui, row) + m.h / 2.0;
 	let lens = grid.mirror(ui, loupe_el);
-	if let Some(ts) = grid.tsel.as_mut() {
+	if let Some(ts) = grid.fingers.tsel.as_mut() {
 		ts.drag = Some(Drag { start, off: (ev.x - cx, ev.y - cy), row });
 		ts.lens = Some(lens);
 		ui.toggle_class(ts.layer, "dragging", true);
@@ -291,10 +296,10 @@ pub fn press<A: 'static>(
 /// Puts the loupe above the finger at viewport `finger`, magnifying the
 /// cells around visible cell `at`.
 fn loupe<A: 'static>(ui: &mut Ui<A>, grid: &Grid, finger: (f32, f32), at: (u16, u16)) {
-	let Some(ts) = grid.tsel.as_ref() else {
+	let Some(ts) = grid.fingers.tsel.as_ref() else {
 		return;
 	};
-	let (Some(m), Some(lens)) = (grid.metrics, ts.lens) else {
+	let (Some(m), Some(lens)) = (grid.sizing.metrics, ts.lens) else {
 		return;
 	};
 	let layer = ui.rect(ts.layer);
@@ -337,9 +342,9 @@ pub fn hold<A: TermHost>(app: &mut A, id: u64, x: f32, y: f32) {
 					.selection_text()
 					.is_some_and(|t| !t.trim().is_empty());
 				if word {
-					grid.mode = SelectionMode::Word;
+					grid.mouse.mode = SelectionMode::Word;
 					show(ui, grid);
-					if let Some(ts) = grid.tsel.as_mut() {
+					if let Some(ts) = grid.fingers.tsel.as_mut() {
 						ts.held = true;
 					}
 				} else {
@@ -372,7 +377,7 @@ pub fn moving<A: TermHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 		let Some(GridMut { ui, grid, term }) = app.grid(id) else {
 			return false;
 		};
-		let Some(ts) = grid.tsel.as_ref().filter(|t| t.on) else {
+		let Some(ts) = grid.fingers.tsel.as_ref().filter(|t| t.on) else {
 			return false;
 		};
 		if ts.held {
@@ -389,10 +394,10 @@ pub fn moving<A: TermHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 			return true;
 		};
 		let start = term.screen_mut().move_selection_end(drag.start, at);
-		if let Some(ts) = grid.tsel.as_mut() {
+		if let Some(ts) = grid.fingers.tsel.as_mut() {
 			ts.drag = Some(Drag { start, row: at.0, ..drag });
 		}
-		grid.mode = SelectionMode::Char;
+		grid.mouse.mode = SelectionMode::Char;
 		grid.draw(ui, term);
 		loupe(ui, grid, (ev.x, ev.y), at);
 		at.0 != drag.row
@@ -412,7 +417,7 @@ pub fn lift<A: TermHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 		let Some(GridMut { ui, grid, term }) = app.grid(id) else {
 			return false;
 		};
-		let Some(ts) = grid.tsel.as_mut().filter(|t| t.on) else {
+		let Some(ts) = grid.fingers.tsel.as_mut().filter(|t| t.on) else {
 			return false;
 		};
 		if ts.drag.is_some() {
@@ -425,9 +430,9 @@ pub fn lift<A: TermHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 			}
 			return true;
 		} else if ev.button == PointerButton::Primary
-			&& grid.touch.as_ref().is_some_and(|t| !t.panned)
+			&& grid.fingers.touch.as_ref().is_some_and(|t| !t.panned)
 		{
-			grid.touch = None;
+			grid.fingers.touch = None;
 			let on = term.as_deref().is_some_and(|term| {
 				let at = grid.cell_at(ui, term, ev.x, ev.y).map(|(at, _)| at);
 				at.zip(term.screen().selection_ends())
@@ -452,7 +457,7 @@ pub fn lift<A: TermHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 
 /// A contact the system took away ends a handle's drag where it is.
 pub fn cancel<A: 'static>(ui: &mut Ui<A>, grid: &mut Grid) {
-	let lens = grid.tsel.as_mut().and_then(|ts| {
+	let lens = grid.fingers.tsel.as_mut().and_then(|ts| {
 		ts.held = false;
 		ts.drag = None;
 		ui.toggle_class(ts.layer, "dragging", false);

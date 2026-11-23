@@ -650,7 +650,7 @@ fn click<A: 'static>(st: &mut State, ui: &Ui<A>, ev: &mut Event, id: &str, root:
 			.map_or_default(|v| v.into_owned())
 	};
 	let (kind, value, item) = (get("data-qk"), get("data-qv"), get("data-qi"));
-	if !st.listens || ui.has_class(at, "off") {
+	if !st.host.listens || ui.has_class(at, "off") {
 		return;
 	}
 	let Some(q) = q_state(st, id) else { return };

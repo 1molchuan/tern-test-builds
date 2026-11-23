@@ -464,7 +464,9 @@ fn hook<A: HasUi>(ui: &mut Ui<A>, root: NodeId, inner: &Rc<RefCell<Inner>>) {
 	let claim: Rc<dyn PaintedSelection> = Rc::new(Claim(Rc::clone(inner)));
 	let pressed = Rc::clone(inner);
 	ui.on(root, EventKind::PointerDown, move |app: &mut A, ev: &mut Event| {
-		if ev.button != PointerButton::Primary || app.ui().direct(ev.pointer) || crate::secondary(ev)
+		if ev.button != PointerButton::Primary
+			|| app.ui().direct(ev.pointer)
+			|| crate::pointer::secondary(ev)
 		{
 			return;
 		}

@@ -35,11 +35,11 @@ impl Screen {
 			&& let Some(&last) = bytes.last()
 			&& self.can_draw_ascii()
 		{
-			let (style, link) = (self.cursor.style, self.active_link);
+			let (style, link) = (self.cursor.style, self.vt.active_link);
 			self.draw_ascii_rows(bytes.len(), |line, col, span| {
 				line.write_ascii(col, &bytes[span], style, link);
 			});
-			self.last_char = Some(char::from(last));
+			self.vt.last_char = Some(char::from(last));
 			return;
 		}
 		let mut state = TextLoop::new(self);
@@ -90,7 +90,7 @@ impl Screen {
 					i += written;
 					continue;
 				}
-			} else if !self.blocks && is_plain_mark(c) {
+			} else if !self.scroll.blocks && is_plain_mark(c) {
 				let taken = self.attach_marks(&text[i..], &mut state);
 				if taken > 0 {
 					i += taken;
@@ -105,7 +105,7 @@ impl Screen {
 	/// SCS: designates `designation` (the final byte of `ESC ( x` / `ESC ) x`)
 	/// as G0 (`g == 0`) or G1.
 	pub(super) const fn designate_charset(&mut self, g: usize, designation: u8) {
-		self.charsets[g] = Charset::designate(designation);
+		self.vt.charsets[g] = Charset::designate(designation);
 	}
 
 	/// OSC 66: the text sizing protocol.
@@ -133,7 +133,7 @@ impl Screen {
 		let Some(command) = SizeCommand::parse(meta) else {
 			return;
 		};
-		self.blocks = true;
+		self.scroll.blocks = true;
 		if payload.is_empty() {
 			return;
 		}
@@ -181,7 +181,7 @@ impl Screen {
 	pub(super) fn repeat(&mut self, n: usize) {
 		/// Bytes of repetitions per [`Self::print_text`] call.
 		const BUF: usize = 256;
-		let Some(c) = self.last_char else {
+		let Some(c) = self.vt.last_char else {
 			return;
 		};
 		let mut n = n.clamp(1, REP_MAX);
@@ -222,9 +222,9 @@ impl Screen {
 	/// Inspect the actual anchor, not `last_char`: the cursor may have moved
 	/// to a cluster ending in Prepend, which takes even ASCII along with it.
 	fn can_draw_ascii(&self) -> bool {
-		!self.blocks
+		!self.scroll.blocks
 			&& !self.modes.insert
-			&& self.charsets[self.shift] == Charset::Ascii
+			&& self.vt.charsets[self.vt.shift] == Charset::Ascii
 			&& self.cursor.col < self.cols
 			&& (!self.cursor.wrap_pending || self.cursor.col + 1 == self.cols)
 			&& self.anchor().is_none_or(|(row, col)| {
@@ -301,7 +301,7 @@ impl Screen {
 	/// Whether the batched ASCII path may write at the cursor.
 	fn can_batch(&self, state: &TextLoop) -> bool {
 		state.ascii
-			&& self.charsets[self.shift] == Charset::Ascii
+			&& self.vt.charsets[self.vt.shift] == Charset::Ascii
 			&& !self.modes.insert
 			&& self.cursor.col < self.cols
 	}
@@ -322,9 +322,9 @@ impl Screen {
 			return 0;
 		}
 		let (row, col) = (self.cursor.row, self.cursor.col);
-		let (style, link) = (self.cursor.style, self.active_link);
+		let (style, link) = (self.cursor.style, self.vt.active_link);
 		let run = &run[..run.len().min(self.cols - col)];
-		let written = if self.blocks {
+		let written = if self.scroll.blocks {
 			self.grid[row].fill_ascii(col, run, style, link)
 		} else {
 			self.overwrite_ascii_row(run.len(), |line, col, n| {
@@ -343,7 +343,7 @@ impl Screen {
 		}
 		// Only the final ASCII character can take a following combining mark.
 		let c = char::from(run[written - 1]);
-		self.last_char = Some(c);
+		self.vt.last_char = Some(c);
 		state.start_cell(c);
 		state.prev = Some((row, last));
 		state.anchor_ok = true;
@@ -357,9 +357,9 @@ impl Screen {
 	/// before it, as after a base and its combining marks), and nothing it
 	/// writes over needs more than kitty's narrow and wide character rules.
 	fn can_batch_simple(&self, state: &mut TextLoop, first: char) -> bool {
-		self.charsets[self.shift] == Charset::Ascii
+		self.vt.charsets[self.vt.shift] == Charset::Ascii
 			&& !self.modes.insert
-			&& !self.blocks
+			&& !self.scroll.blocks
 			&& (!state.anchor_ok || state.breaks_before_simple() || !state.segmenter(self).peek(first))
 	}
 
@@ -397,7 +397,7 @@ impl Screen {
 				self.wrap();
 			}
 			let (row, col) = (self.cursor.row, self.cursor.col);
-			let (style, link) = (self.cursor.style, self.active_link);
+			let (style, link) = (self.cursor.style, self.vt.active_link);
 			let clusters =
 				self.grid[row].write_clusters(col, cols, tail, Cell::text(c, style, link), width);
 			let marked = clusters.is_some();
@@ -412,7 +412,7 @@ impl Screen {
 				continue;
 			}
 			at += filled.bytes;
-			self.last_char = Some(filled.last);
+			self.vt.last_char = Some(filled.last);
 			state.prev = Some((row, filled.last_col));
 			state.anchor_ok = true;
 			if marked {
@@ -484,7 +484,7 @@ impl Screen {
 	}
 
 	const fn text_cell(&self, c: char) -> Cell {
-		Cell::text(c, self.cursor.style, self.active_link)
+		Cell::text(c, self.cursor.style, self.vt.active_link)
 	}
 
 	fn print_char(&mut self, c: char, state: &mut TextLoop) {
@@ -519,7 +519,7 @@ impl Screen {
 		if width > self.cols {
 			return; // wider than the screen: discarded
 		}
-		self.last_char = Some(c);
+		self.vt.last_char = Some(c);
 		// The character about to be written clears the block under the cursor
 		// (a pending wrap has nothing under it yet).
 		let x = self.cursor_x();
@@ -804,7 +804,7 @@ impl Screen {
 		if c as u32 >= 256 {
 			return c;
 		}
-		match self.charsets[self.shift] {
+		match self.vt.charsets[self.vt.shift] {
 			Charset::Ascii => c,
 			Charset::LineDrawing => line_drawing(c),
 			Charset::Cp437 => cp437(c),
@@ -960,7 +960,7 @@ impl Screen {
 		spaces: bool,
 	) {
 		// Every scroll lands here; output that never sized text skips it.
-		if !self.blocks {
+		if !self.scroll.blocks {
 			return;
 		}
 		let end = cols.end.min(self.cols);
@@ -1044,13 +1044,13 @@ impl Screen {
 	fn place_block(&mut self, block: Multicell, text: &str) {
 		let width = usize::from(block.cells_wide());
 		let height = usize::from(block.cells_high());
-		let region = self.bottom + 1 - self.top;
+		let region = self.vt.bottom + 1 - self.vt.top;
 		if width > self.cols || height > region {
 			return; // too big for the screen: the block is discarded
 		}
 		self.move_cursor_past(width);
 		if height > 1 {
-			let available = self.bottom + 1 - self.cursor.row;
+			let available = self.vt.bottom + 1 - self.cursor.row;
 			if height > available {
 				let extra = height - available;
 				self.scroll_up(extra);
@@ -2317,7 +2317,7 @@ mod tests {
 	fn scalar_screen(cols: u16, rows: u16) -> Screen {
 		let mut s = screen(cols, rows);
 		s.feed(b"\x1b]66;w=1;\x07");
-		assert!(s.blocks);
+		assert!(s.scroll.blocks);
 		s
 	}
 
@@ -2336,14 +2336,14 @@ mod tests {
 				assert_eq!(fast.grid[row], slow.grid[row], "row {row} after {what:?}");
 			}
 			assert_eq!(
-				(fast.cursor.row, fast.cursor.col, fast.cursor.wrap_pending, fast.last_char),
-				(slow.cursor.row, slow.cursor.col, slow.cursor.wrap_pending, slow.last_char),
+				(fast.cursor.row, fast.cursor.col, fast.cursor.wrap_pending, fast.vt.last_char),
+				(slow.cursor.row, slow.cursor.col, slow.cursor.wrap_pending, slow.vt.last_char),
 				"cursor after {what:?}"
 			);
 		}
-		assert_eq!(fast.history.len(), slow.history.len());
-		for i in 0..fast.history.len() {
-			assert_eq!(fast.history.get(i), slow.history.get(i), "history line {i}");
+		assert_eq!(fast.scroll.history.len(), slow.scroll.history.len());
+		for i in 0..fast.scroll.history.len() {
+			assert_eq!(fast.scroll.history.get(i), slow.scroll.history.get(i), "history line {i}");
 		}
 	}
 

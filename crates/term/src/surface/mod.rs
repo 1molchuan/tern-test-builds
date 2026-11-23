@@ -24,6 +24,7 @@ pub(crate) mod wire;
 
 use std::{
 	collections::{HashMap, HashSet},
+	mem,
 	num::NonZeroU32,
 	sync::Arc,
 };
@@ -512,6 +513,71 @@ impl ProgramFeatures {
 	}
 }
 
+/// What a program's `hello` said about itself: kept while the program is
+/// known, forgotten with it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Hello {
+	/// The name it gave (`app`).
+	pub(crate) app:      Option<String>,
+	/// The features it listed.
+	pub(crate) features: ProgramFeatures,
+}
+
+/// The lifecycle of the program speaking the protocol in a pane, as its
+/// messages and the shell left it: whether answers reach it and what its
+/// `hello` said, changed together so a gone program takes its name along.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Program {
+	/// None is known gone, or one asked (`q`) or opened (`o`) since the last
+	/// was: answers reach it. Holds its `hello` (empty before one).
+	Live(Hello),
+	/// It opened a surface with `listen:false`: answers would not be read,
+	/// so none is sent until it asks or opens again. Its `hello` stays.
+	Deaf(Hello),
+	/// Known gone (a shell prompt, the pane's process exiting, RIS) and
+	/// nothing has asked or opened since: an answer would reach the shell as
+	/// typed text, so none is sent.
+	Gone,
+}
+
+impl Default for Program {
+	fn default() -> Self {
+		Self::Live(Hello::default())
+	}
+}
+
+impl Program {
+	/// A program asked (`q`) or opened (`o`): it reads answers again, a new
+	/// nameless one after a gone one.
+	pub(crate) fn wake(&mut self) {
+		*self = match mem::take(self) {
+			Self::Gone => Self::Live(Hello::default()),
+			Self::Live(hello) | Self::Deaf(hello) => Self::Live(hello),
+		};
+	}
+
+	/// A program opened a surface with `listen:false`: it gets no answers,
+	/// keeping its `hello`.
+	pub(crate) fn deafen(&mut self) {
+		if let Self::Live(hello) = self {
+			*self = Self::Deaf(mem::take(hello));
+		}
+	}
+
+	/// Whether answers reach it (neither deaf nor gone).
+	pub(crate) const fn answers(&self) -> bool {
+		matches!(self, Self::Live(_))
+	}
+
+	/// What its `hello` said, unless it is gone.
+	pub(crate) const fn hello(&self) -> Option<&Hello> {
+		match self {
+			Self::Live(hello) | Self::Deaf(hello) => Some(hello),
+			Self::Gone => None,
+		}
+	}
+}
+
 /// What the host tells programs in the `hello` reply, settable at runtime.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct SurfaceEnv {
@@ -593,14 +659,9 @@ pub struct Surfaces {
 	/// Surfaces restored from a snapshot whose anchor is expected in
 	/// scrollback that hasn't arrived yet.
 	pub(crate) awaiting:  Vec<SurfaceId>,
-	/// The program is known to be gone (a shell prompt, the pane's process
-	/// exiting, RIS) and nothing has asked (`q`) or opened (`o`) since: an
-	/// answer would reach the shell as typed text, so none is sent.
-	pub(crate) gone:      bool,
-	/// What the program's `hello` called it (`app`), until it is gone.
-	pub(crate) app:       Option<String>,
-	/// The features the program's `hello` listed, until it is gone.
-	pub(crate) features:  ProgramFeatures,
+	/// The program speaking the protocol: whether it gets answers and what
+	/// its `hello` said.
+	pub(crate) program:   Program,
 }
 
 impl Surfaces {
@@ -685,18 +746,28 @@ impl Surfaces {
 	/// attached after it started).
 	#[must_use]
 	pub fn app(&self) -> Option<&str> {
-		self.app.as_deref().filter(|_| self.listening())
+		self
+			.program
+			.hello()
+			.and_then(|hello| hello.app.as_deref())
+			.filter(|_| self.listening())
 	}
 
 	/// The features the program's `hello` listed, while it listens
 	/// ([`Surfaces::listening`]); none otherwise.
 	#[must_use]
 	pub fn features(&self) -> ProgramFeatures {
-		if self.listening() {
-			self.features
-		} else {
-			ProgramFeatures::default()
-		}
+		self
+			.program
+			.hello()
+			.filter(|_| self.listening())
+			.map_or_default(|hello| hello.features)
+	}
+
+	/// The program is known gone: it gets no answers until something asks or
+	/// opens, and its name and features go with it.
+	pub(crate) fn forget_program(&mut self) {
+		self.program = Program::Gone;
 	}
 
 	/// Whether a program reads the events the host originates (acks, view
@@ -861,9 +932,7 @@ impl Surfaces {
 		self.sought.clear();
 		self.chunks.reset();
 		self.awaiting.clear();
-		self.gone = true;
-		self.app = None;
-		self.features = ProgramFeatures::default();
+		self.forget_program();
 		keys
 	}
 }

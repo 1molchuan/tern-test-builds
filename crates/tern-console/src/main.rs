@@ -29,7 +29,7 @@
 #[cfg(windows)]
 fn main() {
 	let code = run().unwrap_or_else(|error| {
-		eprintln!("tern: {error}");
+		let _ = std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("tern: {error}\n"));
 		1
 	});
 	std::process::exit(code);
@@ -47,7 +47,12 @@ const DETACHED: &str = "detached";
 
 #[cfg(not(windows))]
 fn main() -> std::process::ExitCode {
-	eprintln!("tern-console is Tern's Windows console launcher (tern.com); run tern itself here");
+	let _ = std::io::Write::write_fmt(
+		&mut std::io::stderr(),
+		format_args!(
+			"tern-console is Tern's Windows console launcher (tern.com); run tern itself here\n"
+		),
+	);
 	std::process::ExitCode::FAILURE
 }
 

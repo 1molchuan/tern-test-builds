@@ -333,7 +333,7 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	if prop != s.prop {
 		s.prop = prop;
 		if !first {
-			cx.st.collapsed.remove(&s.key);
+			cx.st.local.collapsed.remove(&s.key);
 		}
 	}
 	s.preview = match p.get("preview") {
@@ -482,7 +482,7 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	}
 	// Timer (in the view's timer table under the node's id, so dropping the
 	// node stops it).
-	cx.st.timers.remove(&id);
+	cx.st.clocks.timers.remove(&id);
 	let ui = &mut *cx.ui;
 	match timer {
 		Some(t) => {
@@ -491,7 +491,7 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 			ui.toggle_class(time, "fast", t.stopped.is_some_and(|ms| ms < 1000.0));
 			ui.set_attr(time, "role", "timer");
 			if t.stopped.is_none() {
-				cx.st.timers.insert(id.clone(), (time, t));
+				cx.st.clocks.timers.insert(id.clone(), (time, t));
 			}
 		},
 		None => ui.add_class(time, "sf-hidden"),
@@ -694,7 +694,7 @@ fn ask_panel<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, on: boo
 					let (key, sid) = (id.clone(), sid.clone());
 					cx.on(*r, EventKind::Click, move |st: &mut State, ui, ev| {
 						ev.stop();
-						if !st.listens {
+						if !st.host.listens {
 							return;
 						}
 						let Some(s) = st.nodes.get_mut(&key).map(Mounted::state::<Tool>) else {
@@ -732,7 +732,7 @@ fn ask_panel<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, on: boo
 			let key = id.clone();
 			cx.on(b, EventKind::Click, move |st: &mut State, ui, ev| {
 				ev.stop();
-				if !st.listens {
+				if !st.host.listens {
 					return;
 				}
 				let scope = st

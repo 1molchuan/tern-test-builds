@@ -48,6 +48,7 @@ impl Screen {
 		if what.surfaces
 			&& !raw
 			&& let Some(surface) = self
+				.tsp
 				.surfaces
 				.live()
 				.filter(|s| s.mode() == SurfaceMode::Screen)
@@ -77,7 +78,7 @@ impl Screen {
 	/// The first range row a capture covers.
 	fn capture_first(&self, scrollback: bool) -> i64 {
 		if scrollback && !self.alt_screen() {
-			-(self.history.len() as i64)
+			-(self.scroll.history.len() as i64)
 		} else {
 			0
 		}
@@ -88,7 +89,7 @@ impl Screen {
 	fn block_screens(&self, first: i64) -> Vec<(SurfaceId, Self)> {
 		(first..self.rows as i64)
 			.filter_map(|row| {
-				let surface = self.surfaces.get(self.line_at_range(row)?.surface?)?;
+				let surface = self.tsp.surfaces.get(self.line_at_range(row)?.surface?)?;
 				let raw = surface.block_raw()?;
 				Some((surface.key(), Self::block_screen(raw, surface.block_cols())))
 			})
@@ -115,7 +116,7 @@ impl Screen {
 			};
 			let block = line
 				.surface
-				.and_then(|key| self.surfaces.get(key))
+				.and_then(|key| self.tsp.surfaces.get(key))
 				.filter(|s| s.mode() == SurfaceMode::Block);
 			if let Some(block) = block {
 				if open {
@@ -131,7 +132,7 @@ impl Screen {
 			}
 			if surfaces
 				&& !raw
-				&& let Some(surface) = line.surface.and_then(|key| self.surfaces.get(key))
+				&& let Some(surface) = line.surface.and_then(|key| self.tsp.surfaces.get(key))
 			{
 				if open {
 					lines.push(Captured::Cells(std::mem::take(&mut current)));

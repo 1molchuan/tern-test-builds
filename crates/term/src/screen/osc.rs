@@ -47,7 +47,7 @@ const PROMPT_REDRAWS_DEFAULT: PromptSettings = PromptSettings {
 impl Screen {
 	/// The prompt options of the most recent `OSC 133;A`, for the resize code.
 	pub(super) const fn prompt_settings(&self) -> &PromptSettings {
-		&self.prompt_settings
+		&self.shell.prompt_settings
 	}
 
 	/// An OSC sequence.
@@ -100,20 +100,20 @@ impl Screen {
 	/// OSC 0/2: the window title.
 	fn set_title(&mut self, payload: &[u8]) {
 		let title = sanitize_title(payload);
-		if title == self.title {
+		if title == self.titles.title {
 			return;
 		}
-		self.title = title;
+		self.titles.title = title;
 		self.emit_title_changed();
 	}
 
 	/// OSC 0/1: the icon title.
 	fn set_icon(&mut self, payload: &[u8]) {
 		let icon = sanitize_title(payload);
-		if icon == self.icon_title {
+		if icon == self.titles.icon_title {
 			return;
 		}
-		self.icon_title = icon;
+		self.titles.icon_title = icon;
 		self.emit_title_changed();
 	}
 
@@ -122,19 +122,20 @@ impl Screen {
 	/// embedder never sees a half-updated pair).
 	fn set_titles(&mut self, payload: &[u8]) {
 		let title = sanitize_title(payload);
-		if title == self.title && title == self.icon_title {
+		if title == self.titles.title && title == self.titles.icon_title {
 			return;
 		}
-		self.title.clone_from(&title);
-		self.icon_title = title;
+		self.titles.title.clone_from(&title);
+		self.titles.icon_title = title;
 		self.emit_title_changed();
 	}
 
 	/// Reports the current pair of titles to the embedder.
 	fn emit_title_changed(&mut self) {
-		self
-			.events
-			.push(Event::TitleChanged { title: self.title.clone(), icon: self.icon_title.clone() });
+		self.events.push(Event::TitleChanged {
+			title: self.titles.title.clone(),
+			icon:  self.titles.icon_title.clone(),
+		});
 	}
 
 	/// The working directory the shell last reported with OSC 7, if any.
@@ -143,7 +144,7 @@ impl Screen {
 	/// by a terminal reset.
 	#[must_use]
 	pub fn cwd(&self) -> Option<&Path> {
-		self.cwd.as_deref()
+		self.shell.cwd.as_deref()
 	}
 
 	/// The host of the OSC 7 URL that reported [`Screen::cwd`]: `None` when
@@ -151,28 +152,28 @@ impl Screen {
 	/// tell a remote shell's directory from a local one with it).
 	#[must_use]
 	pub fn cwd_host(&self) -> Option<&str> {
-		self.cwd_host.as_deref()
+		self.shell.cwd_host.as_deref()
 	}
 
 	/// The OSC 1337 user variables, oldest first (at most 64). A variable
 	/// removed with `SetUserVar=name` disappears from here.
 	#[must_use]
 	pub fn user_vars(&self) -> &[(String, String)] {
-		&self.user_vars
+		&self.shell.user_vars
 	}
 
 	/// The exit status the shell last reported with `OSC 133 D`, 0 when it
 	/// reported none.
 	#[must_use]
 	pub const fn last_exit_status(&self) -> i32 {
-		self.last_exit_status
+		self.shell.last_exit_status
 	}
 
 	/// Whether a command the shell started (`OSC 133;C`) is still running:
 	/// until its `OSC 133;D` or the next prompt, the shell is not at one.
 	#[must_use]
 	pub const fn command_running(&self) -> bool {
-		self.command_running
+		self.shell.command_running
 	}
 
 	/// Where the last command the shell started (`OSC 133;C`) began its
@@ -181,7 +182,7 @@ impl Screen {
 	/// scroll back to it while the scrollback keeps it.
 	#[must_use]
 	pub const fn command_row(&self) -> Option<u64> {
-		self.command_row
+		self.shell.command_row
 	}
 
 	/// The progress the running program reported with `OSC 9;4` (state and
@@ -191,7 +192,7 @@ impl Screen {
 	/// window attaching later was there to see [`Event::Progress`].
 	#[must_use]
 	pub fn progress(&self) -> Option<(ProgressState, u8)> {
-		self.notifications.progress()
+		self.host.notifications.progress()
 	}
 
 	/// What the program says it is doing (OSC 7501, `OSC 9;4` standing in
@@ -200,7 +201,7 @@ impl Screen {
 	/// them all. Snapshots keep them.
 	#[must_use]
 	pub const fn status(&self) -> &Records {
-		&self.status
+		&self.host.status
 	}
 
 	/// The process attached to the terminal exited: its records go, but for
@@ -213,10 +214,10 @@ impl Screen {
 	/// Reports a changed current record, distinguishing a new id or state
 	/// from a metadata update ([`Event::Status`]).
 	pub(super) fn change_status(&mut self, change: impl FnOnce(&mut Records) -> status::Change) {
-		let change = change(&mut self.status);
+		let change = change(&mut self.host.status);
 		if change.changed {
 			self.events.push(Event::Status(status::Update {
-				record:  self.status.current().cloned(),
+				record:  self.host.status.current().cloned(),
 				entered: change.entered,
 			}));
 		}
@@ -242,7 +243,7 @@ impl Screen {
 	/// is grabbed or a hyperlink is hovered).
 	#[must_use]
 	pub fn pointer_shape(&self) -> PointerShape {
-		self.pointers[usize::from(self.alt_screen())]
+		self.host.pointers[usize::from(self.alt_screen())]
 			.current()
 			.unwrap_or(self.config.default_pointer_shape)
 	}
@@ -270,14 +271,15 @@ impl Screen {
 	/// Keeps the working directory a shell reported, telling the embedder
 	/// when it changed.
 	fn change_cwd(&mut self, path: Option<PathBuf>, host: Option<String>) {
-		if path == self.cwd && host == self.cwd_host {
+		if path == self.shell.cwd && host == self.shell.cwd_host {
 			return;
 		}
-		self.cwd = path;
-		self.cwd_host = host;
-		self
-			.events
-			.push(Event::CwdChanged { path: self.cwd.clone(), host: self.cwd_host.clone() });
+		self.shell.cwd = path;
+		self.shell.cwd_host = host;
+		self.events.push(Event::CwdChanged {
+			path: self.shell.cwd.clone(),
+			host: self.shell.cwd_host.clone(),
+		});
 		self.prompt_bar_cwd();
 	}
 
@@ -298,9 +300,9 @@ impl Screen {
 	/// OSC 9, 99 and 777: desktop notifications and `ConEmu` progress.
 	fn notify(&mut self, osc: &Osc<'_>, which: Which, bell: bool) {
 		let actions = match which {
-			Which::Osc9 => self.notifications.osc9(osc.data),
-			Which::Osc99 => self.notifications.osc99(osc.data),
-			Which::Osc777 => self.notifications.osc777(osc.data),
+			Which::Osc9 => self.host.notifications.osc9(osc.data),
+			Which::Osc99 => self.host.notifications.osc99(osc.data),
+			Which::Osc777 => self.host.notifications.osc777(osc.data),
 		};
 		for action in actions {
 			match action {
@@ -350,12 +352,15 @@ impl Screen {
 	/// Stores (or removes) one user variable, keeping kitty's 64-entry bound.
 	fn set_user_var(&mut self, name: &str, value: Option<String>) {
 		let name = name.to_owned();
-		self.user_vars.retain(|(existing, _)| *existing != name);
-		if self.user_vars.len() > 64 {
-			self.user_vars.remove(0);
+		self
+			.shell
+			.user_vars
+			.retain(|(existing, _)| *existing != name);
+		if self.shell.user_vars.len() > 64 {
+			self.shell.user_vars.remove(0);
 		}
 		if let Some(text) = &value {
-			self.user_vars.push((name.clone(), text.clone()));
+			self.shell.user_vars.push((name.clone(), text.clone()));
 		}
 		self.events.push(Event::UserVar { name, value });
 	}
@@ -388,12 +393,12 @@ impl Screen {
 			grabbed: self.config.pointer_shape_when_grabbed,
 		};
 		let index = usize::from(self.alt_screen());
-		let update = self.pointers[index].handle(payload, defaults);
+		let update = self.host.pointers[index].handle(payload, defaults);
 		if let Some(reply) = update.reply {
 			self.push_reply(bell, &reply);
 		}
 		if update.modified {
-			let shape = self.pointers[index]
+			let shape = self.host.pointers[index]
 				.current()
 				.unwrap_or(self.config.default_pointer_shape);
 			self.events.push(Event::PointerShape(shape));
@@ -403,9 +408,9 @@ impl Screen {
 	/// OSC 52 (plain text) and OSC 5522 (MIME packets): the clipboard.
 	fn clipboard(&mut self, osc: &Osc<'_>, extended: bool) {
 		let actions = if extended {
-			self.clipboard.osc5522(osc.data)
+			self.host.clipboard.osc5522(osc.data)
 		} else {
-			self.clipboard.osc52(osc.data, osc.more)
+			self.host.clipboard.osc52(osc.data, osc.more)
 		};
 		self.handle_clipboard_actions(actions, osc.bell);
 	}
@@ -434,7 +439,7 @@ impl Screen {
 		let Some(payload) = after_code(osc.data) else {
 			return;
 		};
-		let actions = self.dnd.osc72(payload);
+		let actions = self.host.dnd.osc72(payload);
 		self.handle_dnd_actions(actions);
 	}
 
@@ -465,12 +470,12 @@ impl Screen {
 		let params = rest.strip_prefix(b";");
 		match mark {
 			b'A' => {
-				self.prompt_input = None;
+				self.shell.prompt_input = None;
 				// The shell starts (or continues) a prompt; the options of the
 				// previous prompt are forgotten.
-				self.prompt_settings = PROMPT_REDRAWS_DEFAULT;
+				self.shell.prompt_settings = PROMPT_REDRAWS_DEFAULT;
 				let mut kind = Prompt::Start;
-				parse_prompt_mark(rest, &mut kind, &mut self.prompt_settings);
+				parse_prompt_mark(rest, &mut kind, &mut self.shell.prompt_settings);
 				if kind == Prompt::Start {
 					// A capture the shell never ended with `D` ends here,
 					// before the prompt's row is marked (an unwrapped one
@@ -487,15 +492,15 @@ impl Screen {
 					self.prompt_bar_start();
 					// Rows below the prompt the last program's cursor left
 					// are no longer in use.
-					self.reached = 0;
+					self.scroll.reached = 0;
 				}
 				self.grid[self.cursor.row].prompt = kind;
 			},
 			b'B' => {
-				self.prompt_redraw = false;
-				self.prompt_input = self
+				self.shell.prompt_redraw = false;
+				self.shell.prompt_input = self
 					.prompt_row()
-					.filter(|_| !self.alt_screen() && !self.command_running)
+					.filter(|_| !self.alt_screen() && !self.shell.command_running)
 					.map(|first| {
 						// A prompt filling its row exactly leaves the wrap
 						// pending: input starts at the next row's first cell,
@@ -510,12 +515,12 @@ impl Screen {
 				self.prompt_bar_input();
 			},
 			b'C' => {
-				self.prompt_input = None;
-				self.prompt_redraw = false;
+				self.shell.prompt_input = None;
+				self.shell.prompt_redraw = false;
 				// The bar stays live over the command; updates stop.
 				self.prompt_bar_command();
 				self.grid[self.cursor.row].prompt = Prompt::Output;
-				self.command_row = Some(self.pushed + self.cursor.row as u64);
+				self.shell.command_row = Some(self.scroll.pushed + self.cursor.row as u64);
 				let (cmdline, expanded) = params
 					.filter(|params| params.starts_with(b"cmdline"))
 					.map_or_else(
@@ -523,14 +528,14 @@ impl Screen {
 						|params| command_lines(&String::from_utf8_lossy(params)),
 					);
 				tracing::debug!("shell command started");
-				self.command_running = true;
-				self.command_key_depth = Some(self.key_flags[0].depth());
+				self.shell.command_running = true;
+				self.shell.command_key_depth = Some(self.vt.key_flags[0].depth());
 				self.elide_started();
 				self.lens_open(&cmdline, expanded.as_deref());
 				self.events.push(Event::CommandStarted { cmdline });
 			},
 			b'D' => {
-				self.prompt_input = None;
+				self.shell.prompt_input = None;
 				let status = params
 					.and_then(|params| std::str::from_utf8(params).ok())
 					.and_then(|params| params.parse::<i32>().ok())
@@ -545,11 +550,11 @@ impl Screen {
 	/// Ends the current command, if one was started with `OSC 133;C` (kitty
 	/// ignores an end mark that has no matching start).
 	fn finish_command(&mut self, exit_status: i32) {
-		if !self.command_running {
+		if !self.shell.command_running {
 			return;
 		}
-		self.command_running = false;
-		self.last_exit_status = exit_status;
+		self.shell.command_running = false;
+		self.shell.last_exit_status = exit_status;
 		// The bar of the prompt it ran at, still live over it, keeps how it
 		// ended.
 		self.edit_live_bar(|slot| {
@@ -561,11 +566,14 @@ impl Screen {
 		self.elide_finished();
 		// Keyboard modes a killed program pushed on the main screen and never
 		// popped go; the shell's own (at or below the depth) stay.
-		if let Some(depth) = self.command_key_depth.take() {
-			self.key_flags[0].truncate(depth);
+		if let Some(depth) = self.shell.command_key_depth.take() {
+			self.vt.key_flags[0].truncate(depth);
 		}
 		// A program that died mid-work leaves its report up.
-		self.notifications.set_progress(ProgressState::Unset, 0);
+		self
+			.host
+			.notifications
+			.set_progress(ProgressState::Unset, 0);
 		self.change_status(|records| records.progress(ProgressState::Unset, 0));
 		tracing::debug!(status = exit_status, "shell command finished");
 		self.events.push(Event::CommandFinished { exit_status });
@@ -573,7 +581,7 @@ impl Screen {
 
 	/// OSC 5113: a file transfer.
 	fn transfer(&mut self, payload: &[u8]) {
-		let actions = self.transfers.handle(payload);
+		let actions = self.host.transfers.handle(payload);
 		self.handle_transfer_actions(actions);
 	}
 
@@ -588,7 +596,7 @@ impl Screen {
 				TransferAction::Done { .. } => {},
 			}
 		}
-		let mut more = self.transfers.poll();
+		let mut more = self.host.transfers.poll();
 		while !more.is_empty() {
 			for action in more {
 				match action {
@@ -597,7 +605,7 @@ impl Screen {
 					TransferAction::Done { .. } => {},
 				}
 			}
-			more = self.transfers.poll();
+			more = self.host.transfers.poll();
 		}
 	}
 
@@ -953,17 +961,17 @@ mod tests {
 		// OSC 1 sets only the icon.
 		osc(&mut screen, "\x1b]1;icon\x07");
 		assert_eq!(screen.title(), "a b");
-		assert_eq!(screen.icon_title, "icon");
+		assert_eq!(screen.titles.icon_title, "icon");
 		assert_eq!(screen.take_events(), vec![Event::TitleChanged {
 			title: "a b".to_owned(),
 			icon:  "icon".to_owned(),
 		}]);
 		// OSC 0 sets both, and an empty title resets to "".
 		osc(&mut screen, "\x1b]0;both\x07");
-		assert_eq!((screen.title(), screen.icon_title.as_str()), ("both", "both"));
+		assert_eq!((screen.title(), screen.titles.icon_title.as_str()), ("both", "both"));
 		screen.take_events();
 		osc(&mut screen, "\x1b]0;\x07");
-		assert_eq!((screen.title(), screen.icon_title.as_str()), ("", ""));
+		assert_eq!((screen.title(), screen.titles.icon_title.as_str()), ("", ""));
 		assert_eq!(screen.take_events(), vec![Event::TitleChanged {
 			title: String::new(),
 			icon:  String::new(),

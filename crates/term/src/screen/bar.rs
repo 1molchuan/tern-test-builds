@@ -190,11 +190,11 @@ impl Screen {
 	/// active. A pass over every bar of the scrollback.
 	pub fn history_bars(&self) -> impl Iterator<Item = (i64, &RowBar)> {
 		(!self.alt_screen())
-			.then(|| self.bar_index.iter())
+			.then(|| self.shell.bar_index.iter())
 			.into_iter()
 			.flatten()
 			.filter(|(_, bar)| bar.bar.shows())
-			.map(|(abs, bar)| (abs.wrapping_sub(self.pushed).cast_signed(), bar))
+			.map(|(abs, bar)| (abs.wrapping_sub(self.scroll.pushed).cast_signed(), bar))
 	}
 
 	/// The prompt bars in the grid, top row first, with the range row each
@@ -222,14 +222,14 @@ impl Screen {
 		if self.alt_screen() {
 			return (0, 0);
 		}
-		(self.bar_index.stamp, self.pushed)
+		(self.shell.bar_index.stamp, self.scroll.pushed)
 	}
 
 	/// Whether the live bar's prompt is up: shown and taking input, before
 	/// its command starts.
 	#[must_use]
 	pub const fn prompt_bar_up(&self) -> bool {
-		self.bars.up && self.bars.current.is_some()
+		self.shell.bars.up && self.shell.bars.current.is_some()
 	}
 
 	/// An `APC npp;…` string: `inner` is what follows `npp;`. Ignored when
@@ -239,39 +239,39 @@ impl Screen {
 			return;
 		}
 		match Message::parse(inner) {
-			Some(Message::Prompt(bar)) => self.bars.next = Some(bar),
+			Some(Message::Prompt(bar)) => self.shell.bars.next = Some(bar),
 			Some(Message::State(state)) => {
 				self
 					.events
 					.push(Event::PromptState { state: state.clone(), new_prompt: true });
-				self.bars.next_state = Some(state);
+				self.shell.bars.next_state = Some(state);
 			},
 			Some(Message::StateUpdate(state)) => {
 				self
 					.events
 					.push(Event::PromptState { state: state.clone(), new_prompt: false });
 				if self.prompt_bar_up()
-					&& let Some(inputs) = self.bars.current.as_ref().and_then(|b| b.inputs())
+					&& let Some(inputs) = self.shell.bars.current.as_ref().and_then(|b| b.inputs())
 				{
 					let inputs = Inputs { state, ..Inputs::clone(inputs) };
 					self.replace_current(PromptBar::tern(Arc::new(inputs)));
 				}
 			},
 			Some(Message::Update(bar)) if self.prompt_bar_up() => {
-				if self.bars.fresh_up
-					&& let Some(fresh) = &mut self.bars.fresh
+				if self.shell.bars.fresh_up
+					&& let Some(fresh) = &mut self.shell.bars.fresh
 				{
 					fresh.bar = Arc::clone(&bar);
 				}
 				// The shell's half of a bar Tern draws from both.
-				let bar = match self.bars.current.as_ref().and_then(|b| b.inputs()) {
+				let bar = match self.shell.bars.current.as_ref().and_then(|b| b.inputs()) {
 					Some(inputs) => {
 						let inputs = Inputs { shell: Some(bar), ..Inputs::clone(inputs) };
 						Arc::new(PromptBar::tern(Arc::new(inputs)))
 					},
 					None => bar,
 				};
-				self.bars.current = Some(Arc::clone(&bar));
+				self.shell.bars.current = Some(Arc::clone(&bar));
 				self.edit_live_bar(|slot| {
 					if let Some(live) = slot {
 						live.bar = bar;
@@ -290,33 +290,33 @@ impl Screen {
 	/// session's) and leaves the bar where it is.
 	pub(super) fn prompt_bar_start(&mut self) {
 		// Enters chained on a predicted prompt stay queued for this one.
-		self.bars.typed = std::mem::take(&mut self.bars.typed_ahead);
+		self.shell.bars.typed = std::mem::take(&mut self.shell.bars.typed_ahead);
 		if self.alt_screen() {
 			return;
 		}
 		self.ahead_prompt_start();
 		let row = self.cursor.row;
-		let predicted = self.bars.predicted.take().is_some();
+		let predicted = self.shell.bars.predicted.take().is_some();
 		// The shell's state makes a bar Tern draws (keeping the shell's own
 		// bar, if it sent one, for the imported style); a bar alone is the
 		// shell's.
-		let shell = self.bars.next.take();
+		let shell = self.shell.bars.next.take();
 		// A prompt in a fresh shell's state shows what a shell starting in
 		// its directory would.
 		let cwd = self.cwd_text();
-		self.bars.fresh_up = false;
-		if let Some((bar, state)) = shell.as_ref().zip(self.bars.next_state.as_ref())
+		self.shell.bars.fresh_up = false;
+		if let Some((bar, state)) = shell.as_ref().zip(self.shell.bars.next_state.as_ref())
 			&& looks_fresh(state)
 			&& !cwd.is_empty()
 		{
-			self.bars.fresh = Some(FreshBar { cwd, bar: Arc::clone(bar) });
-			self.bars.fresh_up = true;
+			self.shell.bars.fresh = Some(FreshBar { cwd, bar: Arc::clone(bar) });
+			self.shell.bars.fresh_up = true;
 		}
-		let next = match self.bars.next_state.take() {
+		let next = match self.shell.bars.next_state.take() {
 			Some(state) => Some(Arc::new(PromptBar::tern(Arc::new(Inputs {
-				config: self.bars.config.clone(),
+				config: self.shell.bars.config.clone(),
 				state,
-				values: Arc::clone(&self.bars.values),
+				values: Arc::clone(&self.shell.bars.values),
 				cwd: self.cwd_text(),
 				dark: self.is_dark(),
 				term: Some(self.term_colors()),
@@ -336,10 +336,10 @@ impl Screen {
 			} else {
 				self.supersede_live_bar();
 			}
-			self.bars.current = Some(Arc::clone(&next));
+			self.shell.bars.current = Some(Arc::clone(&next));
 			self.grid[row].bar = Some(RowBar::new(next, BarState::Live));
-		} else if (self.bars.up || predicted)
-			&& let Some(current) = self.bars.current.clone()
+		} else if (self.shell.bars.up || predicted)
+			&& let Some(current) = self.shell.bars.current.clone()
 		{
 			if !on_row {
 				self.edit_live_bar(|slot| *slot = None);
@@ -349,7 +349,7 @@ impl Screen {
 		} else {
 			return;
 		}
-		self.bars.up = true;
+		self.shell.bars.up = true;
 	}
 
 	/// The live bar's prompt is over and a new one superseded it: it turns
@@ -387,19 +387,19 @@ impl Screen {
 		let enter = ENTERS.contains(&bytes);
 		let up = self.prompt_bar_up();
 		let empty = if up {
-			!self.bars.typed && self.prompt_input_empty()
+			!self.shell.bars.typed && self.prompt_input_empty()
 		} else {
-			self.bars.predicted.is_some() && !self.bars.typed_ahead
+			self.shell.bars.predicted.is_some() && !self.shell.bars.typed_ahead
 		};
 		if enter && empty {
-			self.bars.enters += 1;
+			self.shell.bars.enters += 1;
 			return;
 		}
-		self.bars.enters = 0;
+		self.shell.bars.enters = 0;
 		if up {
-			self.bars.typed = true;
+			self.shell.bars.typed = true;
 		} else {
-			self.bars.typed_ahead = true;
+			self.shell.bars.typed_ahead = true;
 		}
 	}
 
@@ -407,10 +407,10 @@ impl Screen {
 	/// its input starts and nothing but blanks after it (an autosuggestion's
 	/// gray text counts as input).
 	fn prompt_input_empty(&self) -> bool {
-		if self.alt_screen() || self.command_running || !self.prompt_bar_up() {
+		if self.alt_screen() || self.shell.command_running || !self.prompt_bar_up() {
 			return false;
 		}
-		let (Some(first), Some((below, col))) = (self.prompt_row(), self.prompt_input) else {
+		let (Some(first), Some((below, col))) = (self.prompt_row(), self.shell.prompt_input) else {
 			return false;
 		};
 		let row = first + below;
@@ -430,14 +430,14 @@ impl Screen {
 	/// content; its own arrives with the prompt), superseding the current
 	/// one as that prompt will.
 	pub(super) fn prompt_bar_newline(&mut self) {
-		if self.bars.enters == 0 {
+		if self.shell.bars.enters == 0 {
 			return;
 		}
-		self.bars.enters -= 1;
+		self.shell.bars.enters -= 1;
 		if self.alt_screen() {
 			return;
 		}
-		let Some(current) = self.bars.current.clone() else {
+		let Some(current) = self.shell.bars.current.clone() else {
 			return;
 		};
 		self.supersede_live_bar();
@@ -445,13 +445,13 @@ impl Screen {
 		self.grid[row].bar = Some(RowBar::new(Arc::clone(&current), BarState::Live));
 		// The next prompt's input starts where this one's did, on the
 		// cursor's row when it starts on the prompt's first.
-		self.bars.cursor = match self.prompt_input {
+		self.shell.bars.cursor = match self.shell.prompt_input {
 			Some((0, col)) => Some((row, col)),
 			_ => None,
 		};
-		self.bars.predicted = Some(Predicted { bar: current, up: self.bars.up });
-		self.bars.up = false;
-		self.bars.typed = false;
+		self.shell.bars.predicted = Some(Predicted { bar: current, up: self.shell.bars.up });
+		self.shell.bars.up = false;
+		self.shell.bars.typed = false;
 	}
 
 	/// Where the cursor is shown while a predicted prompt
@@ -463,7 +463,7 @@ impl Screen {
 	/// typed), or once the cursor left that row or went past that column
 	/// (output after all).
 	pub(super) fn predicted_cursor(&self) -> Option<(usize, usize)> {
-		let (row, col) = self.ahead_cursor().or(self.bars.cursor)?;
+		let (row, col) = self.ahead_cursor().or(self.shell.bars.cursor)?;
 		(self.cursor.row == row && self.cursor.col <= col && !self.alt_screen()).then_some((row, col))
 	}
 
@@ -472,12 +472,12 @@ impl Screen {
 	/// columns the shell printed on the prompt's row, whatever style draws
 	/// it later.
 	pub(super) fn prompt_bar_input(&mut self) {
-		self.bars.cursor = None;
-		let Some((0, col)) = self.prompt_input else {
+		self.shell.bars.cursor = None;
+		let Some((0, col)) = self.shell.prompt_input else {
 			return;
 		};
 		let columns = u16::try_from(col).ok();
-		if let Some(inputs) = self.bars.current.as_ref().and_then(|b| b.inputs())
+		if let Some(inputs) = self.shell.bars.current.as_ref().and_then(|b| b.inputs())
 			&& self.prompt_bar_up()
 			&& inputs.columns != columns
 		{
@@ -490,16 +490,16 @@ impl Screen {
 	/// for its prompt to start.
 	#[must_use]
 	pub const fn prompt_bar_predicted(&self) -> bool {
-		self.bars.predicted.is_some()
+		self.shell.bars.predicted.is_some()
 	}
 
 	/// The predicted prompt didn't come (the Enter did something else, or a
 	/// command started): its bar goes and the one it superseded is live
 	/// again.
 	pub fn cancel_prompt_bar_prediction(&mut self) {
-		self.bars.enters = 0;
-		self.bars.cursor = None;
-		let Some(Predicted { bar, up }) = self.bars.predicted.take() else {
+		self.shell.bars.enters = 0;
+		self.shell.bars.cursor = None;
+		let Some(Predicted { bar, up }) = self.shell.bars.predicted.take() else {
 			return;
 		};
 		self.touch();
@@ -512,25 +512,25 @@ impl Screen {
 				}
 			},
 		);
-		self.bars.up = up;
+		self.shell.bars.up = up;
 	}
 
 	/// How Tern draws this screen's bars.
 	#[must_use]
 	pub const fn prompt_config(&self) -> &PromptConfig {
-		&self.bars.config
+		&self.shell.bars.config
 	}
 
 	/// Draws Tern's bars with `config` from now on: every bar Tern drew, on
 	/// screen and in the scrollback, is drawn again with it (each from its
 	/// own prompt's state and values).
 	pub fn set_prompt_config(&mut self, config: PromptConfig) {
-		if config == self.bars.config {
+		if config == self.shell.bars.config {
 			return;
 		}
 		self.touch();
-		self.bars.config = config;
-		let config = self.bars.config.clone();
+		self.shell.bars.config = config;
+		let config = self.shell.bars.config.clone();
 		self.redraw_tern_bars(|inputs, state| {
 			inputs.config = config.clone();
 			// An earlier prompt's bar collapses, or stays, as the
@@ -582,28 +582,28 @@ impl Screen {
 		for line in self
 			.grid
 			.iter_mut()
-			.chain(self.main_stash.iter_mut().flatten())
+			.chain(self.scroll.main_stash.iter_mut().flatten())
 		{
 			redraw(&mut line.bar);
 		}
-		let oldest = self.pushed - self.history.len() as u64;
-		for (abs, bar) in &mut self.bar_index {
+		let oldest = self.scroll.pushed - self.scroll.history.len() as u64;
+		for (abs, bar) in &mut self.shell.bar_index {
 			let mut slot = Some(bar.clone());
 			redraw(&mut slot);
 			if let Some(redrawn) = slot {
 				if let Ok(index) = usize::try_from(*abs - oldest)
-					&& let Some(line) = self.history.get_mut(index)
+					&& let Some(line) = self.scroll.history.get_mut(index)
 				{
 					line.bar = Some(redrawn.clone());
 				}
 				*bar = redrawn;
 			}
 		}
-		if let Some(inputs) = self.bars.current.as_ref().and_then(|b| b.inputs()) {
+		if let Some(inputs) = self.shell.bars.current.as_ref().and_then(|b| b.inputs()) {
 			let mut edited = Inputs::clone(inputs);
 			edit(&mut edited, &mut BarState::Live);
 			if edited != **inputs {
-				self.bars.current = Some(Arc::new(PromptBar::tern(Arc::new(edited))));
+				self.shell.bars.current = Some(Arc::new(PromptBar::tern(Arc::new(edited))));
 			}
 		}
 	}
@@ -611,11 +611,11 @@ impl Screen {
 	/// The values Tern's segments computed for this pane: the next prompt's
 	/// bar shows them, and so does the current one while its prompt is up.
 	pub fn set_prompt_values(&mut self, values: Arc<Values>) {
-		if values == self.bars.values {
+		if values == self.shell.bars.values {
 			return;
 		}
 		self.touch();
-		self.bars.values = values;
+		self.shell.bars.values = values;
 		self.redraw_current();
 		self.ahead_redraw();
 	}
@@ -633,11 +633,11 @@ impl Screen {
 		if !self.prompt_bar_up() {
 			return;
 		}
-		let Some(inputs) = self.bars.current.as_ref().and_then(|b| b.inputs()) else {
+		let Some(inputs) = self.shell.bars.current.as_ref().and_then(|b| b.inputs()) else {
 			return;
 		};
 		let inputs = Inputs {
-			values: Arc::clone(&self.bars.values),
+			values: Arc::clone(&self.shell.bars.values),
 			cwd: self.cwd_text(),
 			dark: self.is_dark(),
 			term: Some(self.term_colors()),
@@ -649,7 +649,7 @@ impl Screen {
 	/// The current bar is now `bar`, on its row too.
 	fn replace_current(&mut self, bar: PromptBar) {
 		let bar = Arc::new(bar);
-		self.bars.current = Some(Arc::clone(&bar));
+		self.shell.bars.current = Some(Arc::clone(&bar));
 		self.edit_live_bar(|slot| {
 			if let Some(live) = slot {
 				live.bar = bar;
@@ -660,6 +660,7 @@ impl Screen {
 	/// The screen's directory as Tern's bars take it; empty when unknown.
 	pub(super) fn cwd_text(&self) -> String {
 		self
+			.shell
 			.cwd
 			.as_ref()
 			.map_or_default(|cwd| cwd.to_string_lossy().into_owned())
@@ -672,10 +673,10 @@ impl Screen {
 		// A command after all: the predicted prompt isn't coming, the bar
 		// stays over the command as without a prediction.
 		self.cancel_prompt_bar_prediction();
-		self.bars.up = false;
-		self.bars.fresh_up = false;
-		self.bars.typed = false;
-		self.bars.typed_ahead = false;
+		self.shell.bars.up = false;
+		self.shell.bars.fresh_up = false;
+		self.shell.bars.typed = false;
+		self.shell.bars.typed_ahead = false;
 	}
 
 	/// The shell's own bar (`npp;p`, the imported style's) of this screen's
@@ -687,6 +688,7 @@ impl Screen {
 	#[must_use]
 	pub fn fresh_prompt_bar(&self) -> Option<(&str, &Arc<PromptBar>)> {
 		self
+			.shell
 			.bars
 			.fresh
 			.as_ref()
@@ -700,7 +702,7 @@ impl Screen {
 	/// ([`crate::Terminal::expect_prompt`]) shows it, as powerlevel10k's
 	/// instant prompt would.
 	pub fn expect_shell_bar(&mut self, bar: Arc<PromptBar>) {
-		self.bars.expected = Some(bar);
+		self.shell.bars.expected = Some(bar);
 		self.ahead_redraw();
 	}
 
@@ -718,27 +720,32 @@ impl Screen {
 		edit: impl FnOnce(&mut Option<RowBar>),
 	) {
 		let is = |line: &Line| line.bar.as_ref().is_some_and(&wanted);
-		let grid = self.main_stash.as_mut().unwrap_or(&mut self.grid);
+		let grid = self.scroll.main_stash.as_mut().unwrap_or(&mut self.grid);
 		if let Some(line) = grid.iter_mut().rev().find(|line| is(line)) {
 			edit(&mut line.bar);
 			return;
 		}
-		let Some(at) = self.bar_index.iter().rposition(|(_, bar)| wanted(bar)) else {
+		let Some(at) = self
+			.shell
+			.bar_index
+			.iter()
+			.rposition(|(_, bar)| wanted(bar))
+		else {
 			return;
 		};
-		let (abs, bar) = self.bar_index[at].clone();
+		let (abs, bar) = self.shell.bar_index[at].clone();
 		let mut slot = Some(bar);
 		edit(&mut slot);
-		let oldest = self.pushed - self.history.len() as u64;
+		let oldest = self.scroll.pushed - self.scroll.history.len() as u64;
 		if let Ok(index) = usize::try_from(abs - oldest)
-			&& let Some(line) = self.history.get_mut(index)
+			&& let Some(line) = self.scroll.history.get_mut(index)
 		{
 			line.bar.clone_from(&slot);
 		}
 		match slot {
-			Some(bar) => self.bar_index[at].1 = bar,
+			Some(bar) => self.shell.bar_index[at].1 = bar,
 			None => {
-				self.bar_index.remove(at);
+				self.shell.bar_index.remove(at);
 			},
 		}
 	}
@@ -746,39 +753,41 @@ impl Screen {
 	/// A line entered the scrollback as its newest, absolute line `abs`.
 	pub(super) fn bar_line_pushed(&mut self, abs: u64, line: &Line) {
 		if let Some(bar) = &line.bar {
-			self.bar_index.push_back((abs, bar.clone()));
+			self.shell.bar_index.push_back((abs, bar.clone()));
 		}
 	}
 
 	/// Lines left either end of the scrollback: their bars leave the index.
 	pub(super) fn bar_index_trim(&mut self) {
 		// Every evicted line comes here: most outputs have no bars at all.
-		if self.bar_index.is_empty() {
+		if self.shell.bar_index.is_empty() {
 			return;
 		}
-		let oldest = self.pushed - self.history.len() as u64;
+		let oldest = self.scroll.pushed - self.scroll.history.len() as u64;
 		while self
+			.shell
 			.bar_index
 			.pop_front_if(|(abs, _)| *abs < oldest)
 			.is_some()
 		{}
 		while self
+			.shell
 			.bar_index
-			.pop_back_if(|(abs, _)| *abs >= self.pushed)
+			.pop_back_if(|(abs, _)| *abs >= self.scroll.pushed)
 			.is_some()
 		{}
 	}
 
 	/// The scrollback was cleared.
 	pub(super) fn bar_history_cleared(&mut self) {
-		self.bar_index.clear();
+		self.shell.bar_index.clear();
 	}
 
 	/// The scrollback was rebuilt (a resize) with `bars` (index among its
 	/// lines, bar): re-index it.
 	pub(super) fn bar_history_rebuilt(&mut self, bars: Vec<(usize, RowBar)>) {
-		let base = self.pushed - self.history.len() as u64;
-		*self.bar_index = bars
+		let base = self.scroll.pushed - self.scroll.history.len() as u64;
+		*self.shell.bar_index = bars
 			.into_iter()
 			.map(|(i, bar)| (base + i as u64, bar))
 			.collect();
@@ -788,15 +797,15 @@ impl Screen {
 	/// lines' absolute numbers then move up by that: their bars (`older`, by
 	/// index among them) go before the indexed ones.
 	pub(super) fn bar_history_prepending(&mut self, added: u64, mut older: VecDeque<(u64, RowBar)>) {
-		for (abs, _) in &mut self.bar_index {
+		for (abs, _) in &mut self.shell.bar_index {
 			*abs += added;
 		}
-		let base = self.pushed - self.history.len() as u64;
+		let base = self.scroll.pushed - self.scroll.history.len() as u64;
 		for (abs, _) in &mut older {
 			*abs += base;
 		}
-		older.append(&mut self.bar_index);
-		*self.bar_index = older;
+		older.append(&mut self.shell.bar_index);
+		*self.shell.bar_index = older;
 	}
 }
 
@@ -1100,7 +1109,8 @@ mod tests {
 		// The `ls` prompt's row continues the long line: rewrapped five wide
 		// and three high, that line's first row has gone to the new
 		// scrollback by the time the bar's row is reached.
-		s.history
+		s.scroll
+			.history
 			.get_mut(2)
 			.expect("the long line's last row")
 			.wrapped = true;
@@ -1529,8 +1539,7 @@ mod tests {
 	#[test]
 	fn a_terminals_enter_predicts_and_its_clock_gives_up_on_a_prompt_that_doesnt_come() {
 		let inbox = crate::Inbox::new();
-		let mut term =
-			crate::Terminal::remote(Screen::new(20, 6), crate::pty::Silent, &inbox);
+		let mut term = crate::Terminal::remote(Screen::new(20, 6), crate::pty::Silent, &inbox);
 		inbox.push(prompt(&next("~/a")).as_bytes());
 		term.pump();
 		term.write(b"\r");

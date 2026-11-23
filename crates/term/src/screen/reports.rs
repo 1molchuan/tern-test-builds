@@ -104,6 +104,7 @@ impl Screen {
 	#[must_use]
 	pub fn extra_cursors(&self) -> Vec<ExtraCursor> {
 		self
+			.look
 			.extra_cursors
 			.iter()
 			.map(|&(shape, cell)| ExtraCursor {
@@ -161,7 +162,7 @@ impl Screen {
 					}
 				}
 				if self.modes.origin {
-					row = row.saturating_sub(self.top);
+					row = row.saturating_sub(self.vt.top);
 				}
 				let reply = format!("\x1b[{}{};{}R", if private { "?" } else { "" }, row + 1, col + 1);
 				self.replies.extend_from_slice(reply.as_bytes());
@@ -241,28 +242,32 @@ impl Screen {
 			2 => (true, false),
 			_ => return,
 		};
-		if op == 22 && ((title && !self.title.is_empty()) || (icon && !self.icon_title.is_empty())) {
-			if self.title_stack.len() == TITLE_STACK {
-				self.title_stack.remove(0);
+		if op == 22
+			&& ((title && !self.titles.title.is_empty())
+				|| (icon && !self.titles.icon_title.is_empty()))
+		{
+			if self.titles.title_stack.len() == TITLE_STACK {
+				self.titles.title_stack.remove(0);
 			}
 			self
+				.titles
 				.title_stack
-				.push((self.icon_title.clone(), self.title.clone()));
+				.push((self.titles.icon_title.clone(), self.titles.title.clone()));
 		} else if op == 23
-			&& let Some((pushed_icon, pushed_title)) = self.title_stack.pop()
+			&& let Some((pushed_icon, pushed_title)) = self.titles.title_stack.pop()
 		{
 			if title {
-				self.title = pushed_title;
+				self.titles.title = pushed_title;
 			}
 			if icon {
-				self.icon_title = pushed_icon;
+				self.titles.icon_title = pushed_icon;
 			}
 		}
 	}
 
 	/// `CSI ? u`: the keyboard protocol flags in force.
 	pub(super) fn report_key_flags(&mut self) {
-		let reply = self.key_flags[usize::from(self.alt_screen())].report();
+		let reply = self.vt.key_flags[usize::from(self.alt_screen())].report();
 		self.replies.extend_from_slice(&reply);
 	}
 
@@ -270,18 +275,18 @@ impl Screen {
 	pub(super) fn set_key_flags(&mut self, flags: u32, mode: u32) {
 		let flags = u8::try_from(flags & 0x7f).unwrap_or(0);
 		let mode = u8::try_from(mode.min(u32::from(u8::MAX))).unwrap_or(1);
-		self.key_flags[usize::from(self.alt_screen())].set(flags, mode);
+		self.vt.key_flags[usize::from(self.alt_screen())].set(flags, mode);
 	}
 
 	/// `CSI > flags u`: pushes flags onto the active screen's stack.
 	pub(super) fn push_key_flags(&mut self, flags: u32) {
 		let flags = u8::try_from(flags & 0x7f).unwrap_or(0);
-		self.key_flags[usize::from(self.alt_screen())].push(flags);
+		self.vt.key_flags[usize::from(self.alt_screen())].push(flags);
 	}
 
 	/// `CSI < count u`: pops entries off the active screen's stack.
 	pub(super) fn pop_key_flags(&mut self, count: u32) {
-		self.key_flags[usize::from(self.alt_screen())].pop(count);
+		self.vt.key_flags[usize::from(self.alt_screen())].pop(count);
 	}
 
 	/// DECRQSS (`DCS $ q …`): the reply for one query
@@ -289,8 +294,8 @@ impl Screen {
 	pub(super) fn decrqss(&mut self, query: &[u8]) {
 		let body = match query {
 			b" q" => {
-				let shape = if self.cursor_shape_set {
-					match (self.cursor_shape, self.modes.cursor_blink) {
+				let shape = if self.look.cursor_shape_set {
+					match (self.look.cursor_shape, self.modes.cursor_blink) {
 						(super::CursorShape::Block, true) => 0,
 						(super::CursorShape::Block, false) => 2,
 						(super::CursorShape::Underline, true) => 3,
@@ -311,7 +316,7 @@ impl Screen {
 					format!("1$r0;{sgr}m")
 				}
 			},
-			b"r" => format!("1$r{};{}r", self.top + 1, self.bottom + 1),
+			b"r" => format!("1$r{};{}r", self.vt.top + 1, self.vt.bottom + 1),
 			b"*x" => format!("1$r{}*x", u8::from(self.modes.decsace)),
 			_ => "0$r".to_owned(),
 		};
@@ -346,7 +351,7 @@ impl Screen {
 	fn multi_cursor_group(&mut self, op: u32, group: &[u32]) {
 		if op == 30 || op == 40 {
 			let slot = usize::from(op == 40);
-			self.extra_cursor_color[slot] = match group.first().copied().unwrap_or(0) {
+			self.look.extra_cursor_color[slot] = match group.first().copied().unwrap_or(0) {
 				0 => ExtraCursorColor::None,
 				1 => ExtraCursorColor::Special,
 				2 if group.len() > 3 => {
@@ -388,16 +393,16 @@ impl Screen {
 			return;
 		};
 		let cell = row as u32 * self.cols as u32 + col as u32;
-		let existing = self.extra_cursors.iter().position(|&(_, c)| c == cell);
+		let existing = self.look.extra_cursors.iter().position(|&(_, c)| c == cell);
 		match (shape, existing) {
 			(0, Some(index)) => {
-				self.extra_cursors.remove(index);
+				self.look.extra_cursors.remove(index);
 			},
 			(0, None) => {},
-			(_, Some(index)) => self.extra_cursors[index].0 = shape,
+			(_, Some(index)) => self.look.extra_cursors[index].0 = shape,
 			(_, None) => {
-				let index = self.extra_cursors.partition_point(|&(_, c)| c < cell);
-				self.extra_cursors.insert(index, (shape, cell));
+				let index = self.look.extra_cursors.partition_point(|&(_, c)| c < cell);
+				self.look.extra_cursors.insert(index, (shape, cell));
 			},
 		}
 	}
@@ -413,7 +418,7 @@ impl Screen {
 			}
 			return;
 		}
-		self.extra_cursors.retain(|&(_, cell)| {
+		self.look.extra_cursors.retain(|&(_, cell)| {
 			let (row, col) = (cell / self.cols as u32, cell % self.cols as u32);
 			!coords.as_chunks::<4>().0.iter().any(|r| {
 				let (top, left) = (r[0].max(1) - 1, r[1].max(1) - 1);
@@ -440,12 +445,12 @@ impl Screen {
 			}
 		}
 		for (shape, cell) in additions {
-			let existing = self.extra_cursors.iter().position(|&(_, c)| c == cell);
+			let existing = self.look.extra_cursors.iter().position(|&(_, c)| c == cell);
 			if let Some(index) = existing {
-				self.extra_cursors[index].0 = shape;
+				self.look.extra_cursors[index].0 = shape;
 			} else {
-				let index = self.extra_cursors.partition_point(|&(_, c)| c < cell);
-				self.extra_cursors.insert(index, (shape, cell));
+				let index = self.look.extra_cursors.partition_point(|&(_, c)| c < cell);
+				self.look.extra_cursors.insert(index, (shape, cell));
 			}
 		}
 	}
@@ -481,9 +486,9 @@ impl Screen {
 			}
 		}
 		let mut reply = String::from("\x1b[>101;30:");
-		spec(&mut reply, self.extra_cursor_color[0]);
+		spec(&mut reply, self.look.extra_cursor_color[0]);
 		reply.push_str(";40:");
-		spec(&mut reply, self.extra_cursor_color[1]);
+		spec(&mut reply, self.look.extra_cursor_color[1]);
 		reply.push_str(" q");
 		self.replies.extend_from_slice(reply.as_bytes());
 	}

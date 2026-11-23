@@ -72,10 +72,10 @@ impl Screen {
 	/// (see the module docs); false, drawing nothing, when the screen
 	/// already shows a prompt or anything from the cursor on.
 	pub(crate) fn expect_prompt(&mut self) -> bool {
-		if self.ahead.is_some() || self.bars.current.is_some() || !self.ahead_fits() {
+		if self.shell.ahead.is_some() || self.shell.bars.current.is_some() || !self.ahead_fits() {
 			return false;
 		}
-		self.ahead = Some(Ahead {
+		self.shell.ahead = Some(Ahead {
 			text:   String::new(),
 			frozen: false,
 			row:    self.cursor.row,
@@ -103,22 +103,22 @@ impl Screen {
 	/// colors and directory the screen has now, while the shell's prompt
 	/// hasn't started.
 	pub(super) fn ahead_redraw(&mut self) {
-		let Some(Ahead { phase: Phase::Drawn { .. }, .. }) = self.ahead else {
+		let Some(Ahead { phase: Phase::Drawn { .. }, .. }) = self.shell.ahead else {
 			return;
 		};
 		let inputs = Inputs {
-			config:  self.bars.config.clone(),
+			config:  self.shell.bars.config.clone(),
 			state:   ShellState::default(),
-			values:  Arc::clone(&self.bars.values),
+			values:  Arc::clone(&self.shell.bars.values),
 			cwd:     self.cwd_text(),
 			dark:    self.is_dark(),
 			term:    Some(self.term_colors()),
-			shell:   self.bars.expected.clone(),
+			shell:   self.shell.bars.expected.clone(),
 			columns: None,
 		};
 		let bar = Arc::new(PromptBar::tern(Arc::new(inputs)));
 		let bar = bar.shows().then_some(bar);
-		if let Some(ahead) = &mut self.ahead {
+		if let Some(ahead) = &mut self.shell.ahead {
 			ahead.phase = Phase::Drawn { bar };
 		}
 		self.ahead_unplace();
@@ -128,7 +128,7 @@ impl Screen {
 	/// Puts the predicted prompt's bar on the cursor's row, unless it is there.
 	fn ahead_place(&mut self) {
 		let row = self.cursor.row;
-		let Some(Ahead { phase: Phase::Drawn { bar }, row: at, .. }) = &mut self.ahead else {
+		let Some(Ahead { phase: Phase::Drawn { bar }, row: at, .. }) = &mut self.shell.ahead else {
 			return;
 		};
 		let placed = |line: &crate::cell::Line| {
@@ -162,7 +162,7 @@ impl Screen {
 	/// predicted bar gives way to the one the shell's prompt brings.
 	pub(super) fn ahead_prompt_start(&mut self) {
 		let row = self.cursor.row;
-		let Some(ahead) = &mut self.ahead else {
+		let Some(ahead) = &mut self.shell.ahead else {
 			return;
 		};
 		if !matches!(ahead.phase, Phase::Drawn { .. }) {
@@ -180,7 +180,7 @@ impl Screen {
 	/// start) ends it. True while the shell's input hasn't started and input
 	/// typed for it stays held ([`crate::Terminal::expect_prompt`]).
 	pub(crate) fn ahead_output(&mut self) -> bool {
-		let Some(ahead) = &self.ahead else {
+		let Some(ahead) = &self.shell.ahead else {
 			return false;
 		};
 		match ahead.phase {
@@ -194,25 +194,26 @@ impl Screen {
 				fits
 			},
 			Phase::Started => {
-				if self.alt_screen() || self.command_running {
+				if self.alt_screen() || self.shell.command_running {
 					self.ahead_end();
 					return false;
 				}
-				let Some(((below, col), first)) = self.prompt_input.zip(self.prompt_row()) else {
+				let Some(((below, col), first)) = self.shell.prompt_input.zip(self.prompt_row()) else {
 					return true;
 				};
-				let generation = self.relined;
-				if let Some(ahead) = self.ahead.as_mut().filter(|a| !a.text.is_empty()) {
+				let generation = self.scroll.relined;
+				if let Some(ahead) = self.shell.ahead.as_mut().filter(|a| !a.text.is_empty()) {
 					ahead.row = first + below;
 					ahead.phase = Phase::Sent { col, generation };
 				} else {
-					self.ahead = None;
+					self.shell.ahead = None;
 				}
 				self.touch();
 				false
 			},
 			Phase::Sent { col, generation } => {
-				if (self.cursor.row, self.cursor.col) != (ahead.row, col) || self.relined != generation
+				if (self.cursor.row, self.cursor.col) != (ahead.row, col)
+					|| self.scroll.relined != generation
 				{
 					self.ahead_end();
 				}
@@ -223,7 +224,7 @@ impl Screen {
 
 	/// Ends the predicted prompt: its bar goes, and so does its text.
 	pub(crate) fn ahead_end(&mut self) {
-		let Some(ahead) = self.ahead.take() else {
+		let Some(ahead) = self.shell.ahead.take() else {
 			return;
 		};
 		if matches!(ahead.phase, Phase::Drawn { .. }) {
@@ -237,7 +238,7 @@ impl Screen {
 	/// longer waits for its echo, which a redrawn prompt puts elsewhere.
 	pub(super) fn ahead_resized(&mut self) {
 		let row = self.cursor.row;
-		let Some(ahead) = &mut self.ahead else {
+		let Some(ahead) = &mut self.shell.ahead else {
 			return;
 		};
 		match ahead.phase {
@@ -257,6 +258,7 @@ impl Screen {
 	/// the drawing there.
 	pub(crate) fn ahead_type(&mut self, bytes: &[u8]) {
 		let Some(ahead) = self
+			.shell
 			.ahead
 			.as_mut()
 			.filter(|a| !a.frozen && !matches!(a.phase, Phase::Sent { .. }))
@@ -290,7 +292,7 @@ impl Screen {
 	/// Input typed for the predicted prompt was discarded (^C): its input is
 	/// empty again, and what is typed next is drawn.
 	pub(crate) fn ahead_discard(&mut self) {
-		if let Some(ahead) = &mut self.ahead {
+		if let Some(ahead) = &mut self.shell.ahead {
 			ahead.text.clear();
 			ahead.frozen = false;
 			self.touch();
@@ -299,7 +301,7 @@ impl Screen {
 
 	/// The grid row and column the predicted prompt's text starts at.
 	fn ahead_input(&self) -> Option<(&Ahead, usize)> {
-		let ahead = self.ahead.as_ref()?;
+		let ahead = self.shell.ahead.as_ref()?;
 		let col = match ahead.phase {
 			Phase::Sent { col, .. } => col,
 			Phase::Drawn { .. } | Phase::Started => self.ahead_columns(),
@@ -311,10 +313,10 @@ impl Screen {
 	/// ([`crate::PromptConfig::prompt_columns`]), or in
 	/// [`crate::PromptStyle::Imported`] the expected bar's prefix.
 	fn ahead_columns(&self) -> usize {
-		if self.bars.config.style != crate::PromptStyle::Imported {
-			return usize::from(self.bars.config.prompt_columns());
+		if self.shell.bars.config.style != crate::PromptStyle::Imported {
+			return usize::from(self.shell.bars.config.prompt_columns());
 		}
-		self.bars.expected.as_ref().map_or(0, |bar| {
+		self.shell.bars.expected.as_ref().map_or(0, |bar| {
 			bar.prefix
 				.0
 				.iter()
@@ -365,7 +367,7 @@ impl Screen {
 						.all(|c| c == ' ')
 		};
 		if ahead.text.is_empty()
-			|| usize::from(row) != ahead.row + self.offset
+			|| usize::from(row) != ahead.row + self.scroll.offset
 			|| !runs.iter().all(blank)
 		{
 			return;

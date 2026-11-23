@@ -39,7 +39,8 @@ use crate::{
 	view::{self, Cx, State},
 };
 
-/// A run's head, keyed in [`State::folds`] by the run's first block id.
+/// A run's head, keyed in [`Transcript::folds`](crate::view::Transcript::folds)
+/// by the run's first block id.
 pub struct Head {
 	/// The head element.
 	pub el:  NodeId,
@@ -98,7 +99,7 @@ enum What {
 pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node, region: NodeId, rescan: bool) {
 	if !rescan {
 		let st = &*cx.st;
-		for key in st.folds.keys() {
+		for key in st.transcript.folds.keys() {
 			apply(cx.ui, st, key);
 			place(cx.ui, st, key, region);
 		}
@@ -111,7 +112,7 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node, region: NodeId, rescan: b
 	};
 	let keep: HashSet<&str> = runs.iter().map(|r| r.ids[0].as_str()).collect();
 	let ui = &mut *cx.ui;
-	cx.st.folds.retain(|key, head| {
+	cx.st.transcript.folds.retain(|key, head| {
 		let kept = keep.contains(key.as_str());
 		if !kept && ui.contains(head.el) {
 			ui.remove(head.el);
@@ -135,11 +136,11 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node, region: NodeId, rescan: b
 	}
 	for run in runs {
 		let key = run.ids[0].clone();
-		if !cx.st.folds.contains_key(&key) {
+		if !cx.st.transcript.folds.contains_key(&key) {
 			let head = build(cx, &key);
-			cx.st.folds.insert(key.clone(), head);
+			cx.st.transcript.folds.insert(key.clone(), head);
 		}
-		if let Some(head) = cx.st.folds.get_mut(&key) {
+		if let Some(head) = cx.st.transcript.folds.get_mut(&key) {
 			head.ids = run.ids;
 			head.done = run.done;
 			cx.ui.set_text(head.label, &run.label);
@@ -185,7 +186,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, key: &str) -> Head {
 
 /// The user folds or unfolds the run starting at `key`.
 fn flip<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
-	let Some(head) = st.folds.get_mut(key) else {
+	let Some(head) = st.transcript.folds.get_mut(key) else {
 		return;
 	};
 	head.open = Some(!head.open());
@@ -199,6 +200,7 @@ fn flip<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
 /// in it, [`crate::find`]); true when it was folded.
 pub fn open<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: &str) -> bool {
 	let Some(key) = st
+		.transcript
 		.folds
 		.iter()
 		.find(|(_, head)| !head.open() && head.ids.iter().any(|b| b == id))
@@ -212,7 +214,7 @@ pub fn open<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: &str) -> bool {
 
 /// Shows the run starting at `key` open or folded.
 fn apply<A: 'static>(ui: &mut Ui<A>, st: &State, key: &str) {
-	let Some(head) = st.folds.get(key) else {
+	let Some(head) = st.transcript.folds.get(key) else {
 		return;
 	};
 	let open = head.open();
@@ -238,7 +240,7 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &State, key: &str) {
 /// Puts the head right before its run's first block, or takes it out while
 /// that block isn't mounted (virtualized away).
 fn place<A: 'static>(ui: &mut Ui<A>, st: &State, key: &str, region: NodeId) {
-	let Some(head) = st.folds.get(key) else {
+	let Some(head) = st.transcript.folds.get(key) else {
 		return;
 	};
 	match st

@@ -48,7 +48,7 @@ pub fn wire<A: CodeHost>(
 	ui.on(text, EventKind::Click, move |app: &mut A, ev| tap(app, id, slot, ev));
 	ui.on(root, EventKind::PointerCancel, move |app: &mut A, _| {
 		if let Some(CodeMut { view, .. }) = app.code(id, slot) {
-			view.pan = None;
+			view.input.pan = None;
 		}
 	});
 	ui.on(root, EventKind::PointerMove, move |app: &mut A, ev| pointermove(app, id, slot, ev));
@@ -56,9 +56,9 @@ pub fn wire<A: CodeHost>(
 		if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
 			view.close_hover(ui);
 			view.hover_diagnostic(ui, &doc, None);
-			view.pointer = None;
+			view.input.pointer = None;
 			view.set_link(ui, &doc, None);
-			ui.remove_class(view.text_el, "gutter");
+			ui.remove_class(view.nodes.text, "gutter");
 			view.hover_gutter(ui, false);
 		}
 	});
@@ -73,7 +73,7 @@ pub fn wire<A: CodeHost>(
 	ui.on(bar, EventKind::PointerUp, move |app: &mut A, ev| bar_up(app, id, slot, ev));
 	ui.on(bar, EventKind::PointerLeave, move |app: &mut A, _| {
 		if let Some(CodeMut { ui, view, .. }) = app.code(id, slot) {
-			rail::hover(ui, view.bar_el, None);
+			rail::hover(ui, view.nodes.bar, None);
 		}
 	});
 }
@@ -203,7 +203,7 @@ impl CodeView {
 		motion: Motion,
 		extend: bool,
 	) {
-		let sels = select::motion(&doc.text, &mut self.map, &self.sels, motion, extend);
+		let sels = select::motion(&doc.text, &mut self.text.map, &self.sels, motion, extend);
 		self.set_selections(ui, doc, sels);
 	}
 
@@ -212,11 +212,11 @@ impl CodeView {
 	/// keeps its screen row.
 	fn page<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, down: bool, extend: bool) {
 		let h = self.row_h();
-		let rows = ((f64::from(self.size[1]) / h).floor() as i64 - 1).max(1);
+		let rows = ((f64::from(self.text.size[1]) / h).floor() as i64 - 1).max(1);
 		let motion = Motion::Page(if down { rows } else { -rows });
-		let (_, before, _) = self.map.point(&doc.text, self.sels.primary().head);
-		let sels = select::motion(&doc.text, &mut self.map, &self.sels, motion, extend);
-		let (_, after, _) = self.map.point(&doc.text, sels.primary().head);
+		let (_, before, _) = self.text.map.point(&doc.text, self.sels.primary().head);
+		let sels = select::motion(&doc.text, &mut self.text.map, &self.sels, motion, extend);
+		let (_, after, _) = self.text.map.point(&doc.text, sels.primary().head);
 		if self.layout == Layout::Block {
 			self.clear_wheel();
 			self.set_offset((after as f64 - before as f64).mul_add(h, self.offset()));
@@ -234,14 +234,14 @@ impl CodeView {
 		at: usize,
 	) -> Option<(OpenTarget, stencil_ui::gfx::Rect)> {
 		let (range, target) = link_at(&doc.text, at)?;
-		let m = self.metrics?;
-		let origin = ui.rect(self.text_el);
+		let m = self.font.metrics?;
+		let origin = ui.rect(self.nodes.text);
 		let gutter = self.gutter_cols(doc) as f32 * m.w;
-		let (_, row, start) = self.map.point(&doc.text, range.start);
-		let (_, end_row, end) = self.map.point(&doc.text, range.end);
+		let (_, row, start) = self.text.map.point(&doc.text, range.start);
+		let (_, end_row, end) = self.text.map.point(&doc.text, range.end);
 		let end = if end_row == row { end } else { start + 1 };
-		let y = (row as f64).mul_add(f64::from(m.h), -self.offset()) as f32 + self.band.over;
-		let x = (f64::from(start) * f64::from(m.w) - self.scroll_x) as f32;
+		let y = (row as f64).mul_add(f64::from(m.h), -self.offset()) as f32 + self.scroll.band.over;
+		let x = (f64::from(start) * f64::from(m.w) - self.scroll.x) as f32;
 		Some((
 			target,
 			stencil_ui::gfx::Rect::new(
@@ -260,12 +260,12 @@ impl CodeView {
 		ui: &mut Ui<A>,
 		doc: &crate::Document,
 	) -> Option<stencil_ui::gfx::Rect> {
-		let m = self.metrics?;
-		let origin = ui.rect(self.text_el);
+		let m = self.font.metrics?;
+		let origin = ui.rect(self.nodes.text);
 		let gutter = self.gutter_cols(doc) as f32 * m.w;
-		let (_, row, col) = self.map.point(&doc.text, self.sels.primary().head);
-		let y = (row as f64).mul_add(f64::from(m.h), -self.offset()) as f32 + self.band.over;
-		let x = (f64::from(col) * f64::from(m.w) - self.scroll_x) as f32;
+		let (_, row, col) = self.text.map.point(&doc.text, self.sels.primary().head);
+		let y = (row as f64).mul_add(f64::from(m.h), -self.offset()) as f32 + self.scroll.band.over;
+		let x = (f64::from(col) * f64::from(m.w) - self.scroll.x) as f32;
 		Some(stencil_ui::gfx::Rect::new(origin.x + gutter + x, origin.y + y, 2.0, m.h))
 	}
 
@@ -291,23 +291,24 @@ impl CodeView {
 		x: f32,
 		y: f32,
 	) -> Option<(usize, u64, f64)> {
-		let m = self.metrics?;
-		let origin = ui.rect(self.text_el);
+		let m = self.font.metrics?;
+		let origin = ui.rect(self.nodes.text);
 		let gutter = self.gutter_cols(doc) as f32 * m.w;
 		let row = self.row_at(ui, y)?;
-		let col = (f64::from(x - origin.x - gutter) + self.scroll_x) / f64::from(m.w);
-		Some((self.map.hit(&doc.text, row, col.max(0.0)), row, col.max(0.0)))
+		let col = (f64::from(x - origin.x - gutter) + self.scroll.x) / f64::from(m.w);
+		Some((self.text.map.hit(&doc.text, row, col.max(0.0)), row, col.max(0.0)))
 	}
 
 	/// The visual row under viewport y `y` (clamped to the rows); `None`
 	/// before the cell is measured.
 	fn row_at<A: 'static>(&self, ui: &mut Ui<A>, y: f32) -> Option<u64> {
-		let m = self.metrics?;
-		let dy = f64::from(y - ui.rect(self.text_el).y) + self.offset() - f64::from(self.band.over);
+		let m = self.font.metrics?;
+		let dy = f64::from(y - ui.rect(self.nodes.text).y) + self.offset()
+			- f64::from(self.scroll.band.over);
 		Some(
 			(dy / f64::from(m.h))
 				.floor()
-				.clamp(0.0, (self.map.rows().max(1) - 1) as f64) as u64,
+				.clamp(0.0, (self.text.map.rows().max(1) - 1) as f64) as u64,
 		)
 	}
 
@@ -337,7 +338,7 @@ impl CodeView {
 	/// jump's glide ([`Self::drop_travel`]).
 	pub(super) const fn clear_wheel(&mut self) {
 		self.drop_travel();
-		self.glide.clear();
+		self.scroll.glide.clear();
 	}
 
 	/// Drops the wheel's glides, a finger's flick and any fraction of a
@@ -345,10 +346,10 @@ impl CodeView {
 	/// phantom rows) would carry elsewhere. A jump's glide finds its place
 	/// again every frame and goes on.
 	pub(super) const fn drop_travel(&mut self) {
-		self.wheel_x.clear();
-		self.wheel_y.clear();
-		self.wheel = 0.0;
-		self.flick = None;
+		self.scroll.wheel_x.clear();
+		self.scroll.wheel_y.clear();
+		self.scroll.wheel = 0.0;
+		self.input.flick = None;
 	}
 
 	/// One frame of a jump's glide ([`CodeView::glide_from`]), toward its
@@ -359,18 +360,18 @@ impl CodeView {
 		doc: &crate::Document,
 		now: f64,
 	) {
-		if !self.glide.active() {
+		if !self.scroll.glide.active() {
 			return;
 		}
-		let place = self.centered(doc, self.glide_at);
-		let Some(to) = self.glide.step(now, place) else {
+		let place = self.centered(doc, self.scroll.glide_at);
+		let Some(to) = self.scroll.glide.step(now, place) else {
 			return;
 		};
 		self.set_offset(to);
 		self.show_bar(ui);
 		self.layout(ui, doc);
-		self.a11y_due = ui.now + super::A11Y_MS;
-		if self.glide.active() {
+		self.work.a11y_due = ui.now + super::A11Y_MS;
+		if self.scroll.glide.active() {
 			ui.wake_at(now);
 		}
 	}
@@ -383,13 +384,13 @@ impl CodeView {
 		doc: &crate::Document,
 		now: f64,
 	) {
-		let Some(mut flick) = self.flick.take() else {
+		let Some(mut flick) = self.input.flick.take() else {
 			return;
 		};
 		let (travel, on) = flick.step(now);
 		let moved = pan(ui, self, doc, travel, ScrollPhase::Changed);
-		if moved && on && self.band.over == 0.0 {
-			self.flick = Some(flick);
+		if moved && on && self.scroll.band.over == 0.0 {
+			self.input.flick = Some(flick);
 			ui.wake_at(now);
 		}
 	}
@@ -402,17 +403,17 @@ impl CodeView {
 		now: f64,
 	) {
 		let animate = ui.host_config().prefs.smooth_scroll && !ui.reduced_motion;
-		let dx = self.wheel_x.step(now, animate);
-		let mut dy = self.wheel_y.step(now, animate);
-		if dy != 0.0 && !self.wheel_y.active() {
+		let dx = self.scroll.wheel_x.step(now, animate);
+		let mut dy = self.scroll.wheel_y.step(now, animate);
+		if dy != 0.0 && !self.scroll.wheel_y.active() {
 			// The anchor stores fractional pixels in f32: finish on the
 			// requested absolute position, not accumulated rounding error.
-			dy = self.wheel_target_y.clamp(0.0, self.max_offset()) - self.offset();
+			dy = self.scroll.wheel_target_y.clamp(0.0, self.max_offset()) - self.offset();
 		}
 		if dx != 0.0 || dy != 0.0 {
 			self.scroll_px(ui, doc, dx, dy);
 		}
-		if self.wheel_x.active() || self.wheel_y.active() {
+		if self.scroll.wheel_x.active() || self.scroll.wheel_y.active() {
 			ui.wake_at(now);
 		}
 	}
@@ -432,11 +433,11 @@ impl CodeView {
 		let hit_end = (dy < 0.0 && target < 0.0) || (dy > 0.0 && target > self.max_offset());
 		if dx != 0.0 {
 			let max_x = self.max_x(doc);
-			let x = (self.scroll_x + dx).clamp(0.0, max_x);
-			if x != self.scroll_x {
-				self.scroll_x = x;
+			let x = (self.scroll.x + dx).clamp(0.0, max_x);
+			if x != self.scroll.x {
+				self.scroll.x = x;
 				// Long lines hold a window around the old scroll: refill.
-				let mut frame = self.frame.borrow_mut();
+				let mut frame = self.rows.frame.borrow_mut();
 				for row in &mut frame.rows {
 					if row.window {
 						row.line = usize::MAX;
@@ -446,7 +447,7 @@ impl CodeView {
 		}
 		self.show_bar(ui);
 		self.layout(ui, doc);
-		self.a11y_due = ui.now + super::A11Y_MS;
+		self.work.a11y_due = ui.now + super::A11Y_MS;
 		hit_end
 	}
 
@@ -460,14 +461,14 @@ impl CodeView {
 		row: u64,
 		col: f64,
 	) {
-		let Some((mode, origin)) = self.drag.as_ref().map(|d| (d.mode, d.origin)) else {
+		let Some((mode, origin)) = self.input.drag.as_ref().map(|d| (d.mode, d.origin)) else {
 			return;
 		};
 		let sels = match mode {
 			DragMode::Pick(unit) => {
 				let sel = select::pick(&doc.text, unit, origin, at);
 				let sel = if matches!(unit, Unit::Line) {
-					let past = |at| self.map.past_folds(&doc.text, at);
+					let past = |at| self.text.map.past_folds(&doc.text, at);
 					Selection::new(past(sel.anchor), past(sel.head))
 				} else {
 					sel
@@ -475,7 +476,7 @@ impl CodeView {
 				Selections::single(sel)
 			},
 			DragMode::Box(row0, col0) => {
-				select::column(&doc.text, &mut self.map, (row0, col0), (row, col))
+				select::column(&doc.text, &mut self.text.map, (row0, col0), (row, col))
 			},
 			DragMode::Hold(_) | DragMode::Move(_) => return,
 		};
@@ -494,12 +495,13 @@ impl CodeView {
 		let clicks = if p.gutter { 3 } else { p.clicks.max(1) };
 		let (shift, alt) = (p.mods.shift, p.mods.alt && !p.gutter);
 		let (mode, origin) = if alt && shift {
-			let (_, row0, col0) = self.map.point(text, self.sels.primary().anchor);
+			let (_, row0, col0) = self.text.map.point(text, self.sels.primary().anchor);
 			(DragMode::Box(row0, f64::from(col0)), Selection::caret(p.at))
 		} else if alt && clicks == 1 {
 			(DragMode::Box(p.row, p.col), Selection::caret(p.at))
 		} else if shift {
 			let last = self
+				.input
 				.pick
 				.as_ref()
 				.filter(|(.., sels)| sels.same_ranges(&self.sels))
@@ -515,7 +517,7 @@ impl CodeView {
 			let r = select::unit_at(text, unit, p.at);
 			(DragMode::Pick(unit), Selection::new(r.start, r.end))
 		};
-		self.drag = Some(Drag::new(mode, origin, p.xy, p.mods, PointerButton::Primary));
+		self.input.drag = Some(Drag::new(mode, origin, p.xy, p.mods, PointerButton::Primary));
 		if matches!(mode, DragMode::Box(..)) && !shift {
 			// ⌥-click: one more caret; a drag replaces them with the box.
 			let mut sels = self.sels.clone();
@@ -529,7 +531,7 @@ impl CodeView {
 	/// Follows the dragging pointer at viewport (`x`, `y`): extends the
 	/// selection, or moves the drop caret of dragged text.
 	fn drag_over<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, x: f32, y: f32) {
-		let Some(mode) = self.drag.as_ref().map(|d| d.mode) else {
+		let Some(mode) = self.input.drag.as_ref().map(|d| d.mode) else {
 			return;
 		};
 		match mode {
@@ -537,11 +539,11 @@ impl CodeView {
 			DragMode::Move(was) => {
 				let to = self.drop_at(ui, doc, x, y);
 				if to != was
-					&& let Some(drag) = &mut self.drag
+					&& let Some(drag) = &mut self.input.drag
 				{
 					drag.mode = DragMode::Move(to);
 					self.marks(doc);
-					ui.mark_paint(self.text_el);
+					ui.mark_paint(self.nodes.text);
 				}
 			},
 			DragMode::Pick(_) | DragMode::Box(..) => {
@@ -556,22 +558,22 @@ impl CodeView {
 	/// selections it left for ⇧-click.
 	fn keep_pick(&mut self, drag: &Drag) {
 		if let DragMode::Pick(unit) = drag.mode {
-			self.pick = (unit != Unit::Char).then(|| (unit, drag.origin, self.sels.clone()));
+			self.input.pick = (unit != Unit::Char).then(|| (unit, drag.origin, self.sels.clone()));
 		}
 	}
 
 	/// Ends the drag in progress (released, or Esc): its timer stops, the
 	/// drop caret and the drag cursor go. Returns it.
 	fn end_drag<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document) -> Option<Drag> {
-		let drag = self.drag.take()?;
+		let drag = self.input.drag.take()?;
 		if let Some(t) = drag.timer {
 			ui.cancel_timer(t);
 		}
 		if matches!(drag.mode, DragMode::Move(_)) {
-			ui.remove_class(self.text_el, "moving");
-			ui.remove_class(self.text_el, "copy");
+			ui.remove_class(self.nodes.text, "moving");
+			ui.remove_class(self.nodes.text, "copy");
 			self.marks(doc);
-			ui.mark_paint(self.text_el);
+			ui.mark_paint(self.nodes.text);
 		}
 		Some(drag)
 	}
@@ -585,7 +587,7 @@ impl CodeView {
 		x: f32,
 		y: f32,
 	) -> Option<usize> {
-		let r = ui.rect(self.text_el);
+		let r = ui.rect(self.nodes.text);
 		let inside = x >= self.text_left(ui, doc) && x <= r.x + r.w && (r.y..=r.y + r.h).contains(&y);
 		let (at, ..) = self.hit_at(ui, doc, x, y).filter(|_| inside)?;
 		let sel = self.sels.primary().range();
@@ -595,9 +597,10 @@ impl CodeView {
 	/// The viewport x where the text starts (the gutter's right edge).
 	fn text_left<A: 'static>(&self, ui: &mut Ui<A>, doc: &crate::Document) -> f32 {
 		let gutter = self
+			.font
 			.metrics
 			.map_or_default(|m| self.gutter_cols(doc) as f32 * m.w);
-		ui.rect(self.text_el).x + gutter
+		ui.rect(self.nodes.text).x + gutter
 	}
 
 	/// The link or path under viewport (`x`, `y`): its text and target; none
@@ -610,7 +613,7 @@ impl CodeView {
 		y: f32,
 	) -> Option<(std::ops::Range<usize>, OpenTarget)> {
 		let (at, _, col) = self.hit_at(ui, doc, x, y)?;
-		let (_, _, shown) = self.map.point(&doc.text, at);
+		let (_, _, shown) = self.text.map.point(&doc.text, at);
 		if col - f64::from(shown) >= 1.0 {
 			return None;
 		}
@@ -630,12 +633,12 @@ impl CodeView {
 		mods: Modifiers,
 	) -> bool {
 		let gutter = x < self.text_left(ui, doc);
-		ui.toggle_class(self.text_el, "gutter", gutter);
+		ui.toggle_class(self.nodes.text, "gutter", gutter);
 		let chip = !gutter
 			&& self
 				.hit_at(ui, doc, x, y)
 				.is_some_and(|(_, row, col)| self.chip_at(doc, row, col).is_some());
-		ui.toggle_class(self.text_el, "chip", chip);
+		ui.toggle_class(self.nodes.text, "chip", chip);
 		let link = if mods.primary && !gutter {
 			self.link_under(ui, doc, x, y).map(|(r, _)| r)
 		} else {
@@ -652,13 +655,13 @@ impl CodeView {
 		doc: &crate::Document,
 		link: Option<std::ops::Range<usize>>,
 	) {
-		if self.link == link {
+		if self.input.link == link {
 			return;
 		}
-		ui.toggle_class(self.text_el, "link", link.is_some());
-		self.link = link;
+		ui.toggle_class(self.nodes.text, "link", link.is_some());
+		self.input.link = link;
 		self.marks(doc);
-		ui.mark_paint(self.text_el);
+		ui.mark_paint(self.nodes.text);
 	}
 
 	/// Whether the last ⌘D run expanded a caret to a word and the
@@ -666,6 +669,7 @@ impl CodeView {
 	/// while the run does).
 	fn word_run(&self) -> bool {
 		self
+			.search
 			.word_find
 			.as_ref()
 			.is_some_and(|(sels, word)| *word && sels.same_ranges(&self.sels))
@@ -683,7 +687,7 @@ impl CodeView {
 		x: f32,
 		y: f32,
 	) -> (f32, f32) {
-		let r = ui.rect(self.text_el);
+		let r = ui.rect(self.nodes.text);
 		let dy = if y < r.y {
 			y - r.y
 		} else if y > r.y + r.h {
@@ -692,9 +696,9 @@ impl CodeView {
 			0.0
 		};
 		let left = self.text_left(ui, doc);
-		let dx = if x < left && self.scroll_x > 0.0 {
+		let dx = if x < left && self.scroll.x > 0.0 {
 			x - left
-		} else if x > r.x + r.w && self.scroll_x < self.max_x(doc) {
+		} else if x > r.x + r.w && self.scroll.x < self.max_x(doc) {
 			x - (r.x + r.w)
 		} else {
 			0.0
@@ -777,7 +781,7 @@ fn before_input<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	match input {
 		BeforeInput::Insert(s) => {
 			clear_preedit(app, id, slot);
-			let overwrite = app.code(id, slot).is_some_and(|c| c.view.overwrite);
+			let overwrite = app.code(id, slot).is_some_and(|c| c.view.carets.overwrite);
 			if s == "\n" || s == "\r" {
 				run(app, id, slot, edit::newline);
 			} else if overwrite {
@@ -792,14 +796,14 @@ fn before_input<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 					return;
 				}
 				let head = view.sels.primary().head;
-				view.preedit = (!text.is_empty()).then_some((text, cursor));
+				view.input.preedit = (!text.is_empty()).then_some((text, cursor));
 				let line = doc.text.byte_to_line(head);
-				for row in &mut view.frame.borrow_mut().rows {
+				for row in &mut view.rows.frame.borrow_mut().rows {
 					if row.line == line {
 						row.line = usize::MAX;
 					}
 				}
-				view.epoch = ui.now;
+				view.carets.epoch = ui.now;
 				// Composing brings the caret into view, as typing does.
 				view.reveal(ui, &doc, head, false);
 			}
@@ -812,7 +816,7 @@ fn before_input<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 					return;
 				};
 				let first = {
-					let frame = view.frame.borrow();
+					let frame = view.rows.frame.borrow();
 					frame
 						.rows
 						.iter()
@@ -846,9 +850,9 @@ fn hide_pointer<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
 /// Drops a composition in progress (a commit replaces it).
 fn clear_preedit<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
 	if let Some(CodeMut { view, .. }) = app.code(id, slot)
-		&& view.preedit.take().is_some()
+		&& view.input.preedit.take().is_some()
 	{
-		for row in &mut view.frame.borrow_mut().rows {
+		for row in &mut view.rows.frame.borrow_mut().rows {
 			if row.preedit.is_some() {
 				row.line = usize::MAX;
 			}
@@ -939,7 +943,7 @@ fn delete_to_row_end<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
 		};
 		let carets = view.sels.iter().filter(|s| s.is_empty());
 		carets
-			.map(|s| (s.head, select::row_end(&doc.text, &mut view.map, s.head)))
+			.map(|s| (s.head, select::row_end(&doc.text, &mut view.text.map, s.head)))
 			.collect()
 	};
 	run(app, id, slot, |cx| {
@@ -1050,10 +1054,10 @@ fn vertical_or_exit<A: CodeHost>(app: &mut A, id: u64, slot: u32, down: bool, ex
 		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 			return;
 		};
-		let (_, row, _) = view.map.point(&doc.text, view.sels.primary().head);
-		let first_row = view.map.row_of(view.map.lines().start);
+		let (_, row, _) = view.text.map.point(&doc.text, view.sels.primary().head);
+		let first_row = view.text.map.row_of(view.text.map.lines().start);
 		let edge = if down {
-			row + 1 >= first_row + view.map.rows()
+			row + 1 >= first_row + view.text.map.rows()
 		} else {
 			row == first_row
 		};
@@ -1186,6 +1190,7 @@ fn escape<A: CodeHost>(app: &mut A, id: u64, slot: u32) -> bool {
 			return false;
 		};
 		if view
+			.input
 			.drag
 			.as_ref()
 			.is_some_and(|d| matches!(d.mode, DragMode::Hold(_) | DragMode::Move(_)))
@@ -1193,11 +1198,11 @@ fn escape<A: CodeHost>(app: &mut A, id: u64, slot: u32) -> bool {
 			view.end_drag(ui, &doc);
 			return true;
 		}
-		if view.peek.is_some() {
+		if view.git.peek.is_some() {
 			view.close_peek(ui);
 			return true;
 		}
-		if view.find.is_open() {
+		if view.search.find.is_open() {
 			view.close_find(ui, &doc);
 			return true;
 		}
@@ -1282,7 +1287,7 @@ pub fn run_chord<A: CodeHost>(app: &mut A, id: u64, slot: u32, c: Chord) {
 				let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 					return;
 				};
-				let sels = select::add_caret(&doc.text, &mut view.map, &view.sels, down);
+				let sels = select::add_caret(&doc.text, &mut view.text.map, &view.sels, down);
 				view.set_selections(ui, &doc, sels);
 				Did::Moved
 			};
@@ -1296,12 +1301,12 @@ pub fn run_chord<A: CodeHost>(app: &mut A, id: u64, slot: u32, c: Chord) {
 				let sels = match c {
 					Chord::AddNext => {
 						let (s, word) = select::add_next(&doc.text, &view.sels, view.word_run());
-						view.word_find = Some((s.clone(), word));
+						view.search.word_find = Some((s.clone(), word));
 						s
 					},
 					Chord::SkipNext => {
 						let (s, word) = select::skip_next(&doc.text, &view.sels, view.word_run());
-						view.word_find = Some((s.clone(), word));
+						view.search.word_find = Some((s.clone(), word));
 						s
 					},
 					Chord::SelectAllMatches => select::select_all(&doc.text, &view.sels),
@@ -1398,9 +1403,9 @@ fn pointerdown<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		// Focus stays where it is: panning brings up no keyboard.
 		ev.keep_focus();
 		if let Some(CodeMut { view, .. }) = app.code(id, slot) {
-			view.caught = view.flick.is_some();
+			view.input.caught = view.input.flick.is_some();
 			view.clear_wheel();
-			view.pan = Some(Pan::new(ev.x, ev.y, ev.time));
+			view.input.pan = Some(Pan::new(ev.x, ev.y, ev.time));
 		}
 		return;
 	}
@@ -1417,7 +1422,7 @@ fn tap<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	}
 	let caught = app
 		.code(id, slot)
-		.is_some_and(|CodeMut { view, .. }| std::mem::take(&mut view.caught));
+		.is_some_and(|CodeMut { view, .. }| std::mem::take(&mut view.input.caught));
 	if !caught && press(app, id, slot, ev) {
 		ev.prevent();
 	}
@@ -1460,7 +1465,7 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 			None
 		};
 		let then = if let Some((target, rect)) = peek {
-			view.pan = None;
+			view.input.pan = None;
 			Then::Peek(target.clone(), rect, MenuContext::Text {
 				selection: view.sels.iter().any(|s| !s.is_empty()),
 				target:    Some(target),
@@ -1473,9 +1478,9 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 			if touch {
 				// A long press: the finger is done panning; outside the
 				// selection it selects the word under it, as iOS does.
-				view.pan = None;
+				view.input.pan = None;
 				if !inside {
-					let cell = view.map.hit(&doc.text, row, col.floor());
+					let cell = view.text.map.hit(&doc.text, row, col.floor());
 					let r = select::unit_at(&doc.text, Unit::Word, cell);
 					let word = Selections::single(Selection::new(r.start, r.end));
 					view.set_selections(ui, &doc, word);
@@ -1501,14 +1506,14 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 			// the caret here and pastes the primary selection at release.
 			let mode = DragMode::Box(row, col);
 			let drag = Drag::new(mode, Selection::caret(at), (ev.x, ev.y), ev.mods, ev.button);
-			view.drag = Some(drag);
+			view.input.drag = Some(drag);
 			view.set_caret(ui, &doc, at);
 			Then::Moved
 		} else if ev.button == PointerButton::Primary {
-			let origin = ui.rect(view.text_el);
+			let origin = ui.rect(view.nodes.text);
 			let cols = view.gutter_cols(&doc);
 			// The git lane, widened to a comfortable target.
-			let on_lane = view.metrics.is_some_and(|m| {
+			let on_lane = view.font.metrics.is_some_and(|m| {
 				let lane = super::paint::git_lane_x(cols, m.w);
 				(ev.x - origin.x - lane).abs() <= super::paint::GIT_LANE + 3.0
 			});
@@ -1552,7 +1557,7 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 			// `HOLD_MS` it drags the text, sooner it selects from the press; a
 			// release clicks.
 			let sel = view.sels.primary();
-			let cell = view.map.hit(&doc.text, row, col.floor());
+			let cell = view.text.map.hit(&doc.text, row, col.floor());
 			let opens = Keymap::HOST == Keymap::Apple && ev.mods.primary;
 			let hold = !touch
 				&& !in_gutter
@@ -1565,7 +1570,7 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 			if hold {
 				let mode = DragMode::Hold(ui.now);
 				let drag = Drag::new(mode, sel, (ev.x, ev.y), ev.mods, ev.button);
-				view.drag = Some(drag);
+				view.input.drag = Some(drag);
 				Then::Nothing
 			} else {
 				let press = Press {
@@ -1616,7 +1621,7 @@ fn force_click<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		};
 		let found = view.link_box(ui, &doc, at);
 		if found.is_some()
-			&& let Some(drag) = view.drag.take()
+			&& let Some(drag) = view.input.drag.take()
 			&& let Some(t) = drag.timer
 		{
 			ui.cancel_timer(t);
@@ -1704,18 +1709,18 @@ fn pointermove<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 		return;
 	};
 	if ui.direct(ev.pointer)
-		&& let Some(finger) = view.pan.as_mut()
+		&& let Some(finger) = view.input.pan.as_mut()
 	{
 		if let Some(travel) = finger.to(ui, ev.x, ev.y, ev.time) {
 			pan(ui, view, &doc, travel, ScrollPhase::None);
 		}
 		return;
 	}
-	view.pointer = Some((ev.x, ev.y));
-	if view.drag.is_none() {
+	view.input.pointer = Some((ev.x, ev.y));
+	if view.input.drag.is_none() {
 		let gutter = view.point_at(ui, &doc, ev.x, ev.y, ev.mods);
 		view.hover_gutter(ui, gutter);
-		if view.layout == Layout::Block && !view.git.hunks().is_empty() {
+		if view.layout == Layout::Block && !view.git.changes.hunks().is_empty() {
 			let hunk = view.row_at(ui, ev.y).and_then(|row| view.hunk_on_row(row));
 			view.hover_hunk(ui, &doc, hunk);
 		}
@@ -1727,7 +1732,7 @@ fn pointermove<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 		}
 		return;
 	}
-	let Some(drag) = view.drag.as_mut() else {
+	let Some(drag) = view.input.drag.as_mut() else {
 		return;
 	};
 	drag.at = (ev.x, ev.y);
@@ -1738,40 +1743,40 @@ fn pointermove<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 		if ui.now - since >= super::HOLD_MS {
 			// Past the slop after the rest: the drop caret follows.
 			drag.mode = DragMode::Move(None);
-			ui.add_class(view.text_el, "moving");
+			ui.add_class(view.nodes.text, "moving");
 		} else {
 			// Too quick to mean the text: a character selection from the
 			// press, as a press outside the selection makes.
 			let (from, mods) = (drag.from, drag.mods);
-			view.drag = None;
+			view.input.drag = None;
 			let Some((at, row, col)) = view.hit_at(ui, &doc, from.0, from.1) else {
 				return;
 			};
 			let press = Press { at, row, col, clicks: 1, gutter: false, mods, xy: from };
 			view.press(ui, &doc, press);
-			let Some(drag) = view.drag.as_mut() else {
+			let Some(drag) = view.input.drag.as_mut() else {
 				return;
 			};
 			drag.at = (ev.x, ev.y);
 			drag.far = true;
 		}
 	}
-	let Some(drag) = view.drag.as_ref() else {
+	let Some(drag) = view.input.drag.as_ref() else {
 		return;
 	};
 	let (mode, far, button) = (drag.mode, drag.far, drag.button);
 	if matches!(mode, DragMode::Move(_)) {
-		ui.toggle_class(view.text_el, "copy", copies(ev.mods));
+		ui.toggle_class(view.nodes.text, "copy", copies(ev.mods));
 	}
 	if !far && (matches!(mode, DragMode::Hold(_)) || button == PointerButton::Auxiliary) {
 		return;
 	}
 	view.drag_over(ui, &doc, ev.x, ev.y);
 	let beyond = view.beyond(ui, &doc, ev.x, ev.y);
-	let timer = view.drag.as_ref().and_then(|d| d.timer);
+	let timer = view.input.drag.as_ref().and_then(|d| d.timer);
 	if beyond != (0.0, 0.0) && timer.is_none() {
 		let t = ui.after(AUTO_MS, move |app: &mut A| autoscroll(app, id, slot));
-		if let Some(drag) = &mut view.drag {
+		if let Some(drag) = &mut view.input.drag {
 			drag.timer = Some(t);
 		}
 	}
@@ -1783,24 +1788,24 @@ fn autoscroll<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
 	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 		return;
 	};
-	let Some((x, y)) = view.drag.as_ref().map(|d| d.at) else {
+	let Some((x, y)) = view.input.drag.as_ref().map(|d| d.at) else {
 		return;
 	};
 	let (dx, dy) = view.beyond(ui, &doc, x, y);
-	if let Some(drag) = &mut view.drag {
+	if let Some(drag) = &mut view.input.drag {
 		drag.timer = None;
 	}
 	if (dx, dy) == (0.0, 0.0) {
 		return;
 	}
 	let h = view.row_h();
-	let w = view.metrics.map_or_default(|m| m.w);
+	let w = view.font.metrics.map_or_default(|m| m.w);
 	let rows = scrollbar::auto_lines(dy.abs(), h as f32) as f64 * f64::from(dy.signum());
 	let cells = scrollbar::auto_lines(dx.abs(), w) as f64 * f64::from(dx.signum());
 	view.scroll_px(ui, &doc, cells * f64::from(w), rows * h);
 	view.drag_over(ui, &doc, x, y);
 	let t = ui.after(AUTO_MS, move |app: &mut A| autoscroll(app, id, slot));
-	if let Some(drag) = &mut view.drag {
+	if let Some(drag) = &mut view.input.drag {
 		drag.timer = Some(t);
 	}
 }
@@ -1818,20 +1823,25 @@ fn pointerup<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 			return;
 		};
 		if ui.direct(ev.pointer)
-			&& let Some(finger) = view.pan.take()
+			&& let Some(finger) = view.input.pan.take()
 		{
 			// A stretched band springs back; else a flick coasts on.
-			if view.band.over != 0.0 {
+			if view.scroll.band.over != 0.0 {
 				let (phase, momentum) = (ScrollPhase::Ended, ScrollPhase::None);
 				overscroll(ui, view, (id, slot), phase, momentum, 0.0, false);
 			} else if let Some(flick) = finger.lift(ui, ev.time) {
-				view.flick = Some(flick);
+				view.input.flick = Some(flick);
 				let now = ui.now;
 				ui.wake_at(now);
 			}
 			return;
 		}
-		if view.drag.as_ref().is_none_or(|d| d.button != ev.button) {
+		if view
+			.input
+			.drag
+			.as_ref()
+			.is_none_or(|d| d.button != ev.button)
+		{
 			return;
 		}
 		let Some(drag) = view.end_drag(ui, &doc) else {
@@ -1844,7 +1854,7 @@ fn pointerup<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 					let press =
 						Press { at, row, col, clicks: 1, gutter: false, mods: drag.mods, xy: drag.from };
 					view.press(ui, &doc, press);
-					view.drag = None;
+					view.input.drag = None;
 				}
 				Did::Moved
 			},
@@ -1877,11 +1887,11 @@ fn modifiers<A: CodeHost>(app: &mut A, id: u64, slot: u32, mods: Modifiers) {
 	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 		return;
 	};
-	match view.drag.as_ref().map(|d| d.mode) {
-		Some(DragMode::Move(_)) => ui.toggle_class(view.text_el, "copy", copies(mods)),
+	match view.input.drag.as_ref().map(|d| d.mode) {
+		Some(DragMode::Move(_)) => ui.toggle_class(view.nodes.text, "copy", copies(mods)),
 		Some(_) => {},
 		None => {
-			if let Some((x, y)) = view.pointer {
+			if let Some((x, y)) = view.input.pointer {
 				view.point_at(ui, &doc, x, y, mods);
 			}
 		},
@@ -1895,7 +1905,7 @@ fn wheel<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 		return;
 	};
-	view.flick = None;
+	view.input.flick = None;
 	if ev.precise {
 		view.clear_wheel();
 	}
@@ -1909,9 +1919,9 @@ fn wheel<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 			ev.delta[0]
 		};
 		let room = if dx < 0.0 {
-			view.scroll_x > 0.0
+			view.scroll.x > 0.0
 		} else {
-			view.scroll_x < view.max_x(&doc)
+			view.scroll.x < view.max_x(&doc)
 		};
 		if dx == 0.0 || !room {
 			return;
@@ -1923,7 +1933,7 @@ fn wheel<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	ev.prevent();
 	ev.stop();
 	// The user's scrolling takes over from a jump's glide.
-	view.glide.clear();
+	view.scroll.glide.clear();
 	let (mut dx, mut dy) = (f64::from(ev.delta[0]), f64::from(ev.delta[1]));
 	if ev.mods.shift && dx == 0.0 {
 		(dx, dy) = (dy, 0.0);
@@ -1932,25 +1942,27 @@ fn wheel<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		dy = 0.0;
 	}
 	if !ev.precise {
-		view.wheel += dy;
-		let notches = (view.wheel / NOTCH_PX).trunc();
+		view.scroll.wheel += dy;
+		let notches = (view.scroll.wheel / NOTCH_PX).trunc();
 		if notches == 0.0 && dx == 0.0 {
 			return;
 		}
-		view.wheel -= notches * NOTCH_PX;
+		view.scroll.wheel -= notches * NOTCH_PX;
 		dy = notches * NOTCH_ROWS * view.row_h();
 	}
 	if !ev.precise {
 		if dx != 0.0 {
 			view
+				.scroll
 				.wheel_x
-				.push(dx, ui.now, view.scroll_x, view.max_x(&doc));
+				.push(dx, ui.now, view.scroll.x, view.max_x(&doc));
 		}
 		if dy != 0.0 {
 			view
+				.scroll
 				.wheel_y
 				.push(dy, ui.now, view.offset(), view.max_offset());
-			view.wheel_target_y = view.wheel_y.target(view.offset(), view.max_offset());
+			view.scroll.wheel_target_y = view.scroll.wheel_y.target(view.offset(), view.max_offset());
 		}
 		view.step_wheel(ui, &doc, ui.now);
 		return;
@@ -1978,13 +1990,13 @@ fn pan<A: CodeHost>(
 	} else {
 		dy
 	};
-	let before = (view.scroll_x, view.offset());
+	let before = (view.scroll.x, view.offset());
 	let hit_end = view.scroll_px(ui, doc, dx, dy);
 	if scroll::bounces(ui) {
 		let ids = (view.id, view.slot);
 		overscroll(ui, view, ids, ScrollPhase::None, momentum, dy as f32, hit_end);
 	}
-	(view.scroll_x, view.offset()) != before
+	(view.scroll.x, view.offset()) != before
 }
 
 /// Follows a precise scroll step of `delta` px (trackpad, or a finger's pan
@@ -2000,41 +2012,41 @@ fn overscroll<A: CodeHost>(
 	delta: f32,
 	past: bool,
 ) {
-	let restart = match view.band.pull(delta, past, phase, momentum) {
+	let restart = match view.scroll.band.pull(delta, past, phase, momentum) {
 		Pull::Keep => return,
 		Pull::Release => {
-			if let Some(t) = view.settle.take() {
+			if let Some(t) = view.scroll.settle.take() {
 				ui.cancel_timer(t);
 			}
 			spring_back(ui, view);
 			return;
 		},
 		Pull::Stretch => true,
-		Pull::Coast => view.settle.is_none(),
+		Pull::Coast => view.scroll.settle.is_none(),
 	};
-	ui.remove_class(view.text_el, "settle");
-	ui.style(view.text_el)
-		.set(P::Transform, TransformFn::translate_y(view.band.over));
+	ui.remove_class(view.nodes.text, "settle");
+	ui.style(view.nodes.text)
+		.set(P::Transform, TransformFn::translate_y(view.scroll.band.over));
 	if !restart {
 		return;
 	}
-	if let Some(t) = view.settle.take() {
+	if let Some(t) = view.scroll.settle.take() {
 		ui.cancel_timer(t);
 	}
-	view.settle = Some(ui.after(SETTLE_MS, move |app: &mut A| {
+	view.scroll.settle = Some(ui.after(SETTLE_MS, move |app: &mut A| {
 		let Some(CodeMut { ui, view, .. }) = app.code(id, slot) else {
 			return;
 		};
-		view.settle = None;
-		view.band.release();
+		view.scroll.settle = None;
+		view.scroll.band.release();
 		spring_back(ui, view);
 	}));
 }
 
 /// Eases the text back to rest (the band was just released).
 fn spring_back<A: 'static>(ui: &mut Ui<A>, view: &CodeView) {
-	ui.add_class(view.text_el, "settle");
-	ui.style(view.text_el)
+	ui.add_class(view.nodes.text, "settle");
+	ui.style(view.nodes.text)
 		.set(P::Transform, TransformFn::translate_y(0.0));
 }
 
@@ -2048,21 +2060,21 @@ fn magnify<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		ev.prevent();
 		ev.stop();
 		view.clear_wheel();
-		view.pinch *= f64::from(ev.scale);
-		let want = (f64::from(view.font) * view.pinch).round() as i64;
+		view.font.pinch *= f64::from(ev.scale);
+		let want = (f64::from(view.font.size) * view.font.pinch).round() as i64;
 		let want = want.clamp(i64::from(super::FONT_RANGE.0), i64::from(super::FONT_RANGE.1)) as u16;
 		if matches!(ev.phase, stencil_ui::ScrollPhase::Ended | stencil_ui::ScrollPhase::Canceled) {
-			view.pinch = 1.0;
+			view.font.pinch = 1.0;
 		}
-		if want == view.font {
+		if want == view.font.size {
 			return;
 		}
-		view.pinch = 1.0;
+		view.font.pinch = 1.0;
 		// Keep the row under the fingers at the same y after the re-fit.
 		if let Some((_, row, _)) = view.hit_at(ui, &doc, ev.x, ev.y) {
-			let origin = ui.rect(view.text_el);
-			let (line, sub) = view.map.line_of(row);
-			view.zoom_anchor = Some((line, sub, ev.y - origin.y));
+			let origin = ui.rect(view.nodes.text);
+			let (line, sub) = view.text.map.line_of(row);
+			view.font.zoom_anchor = Some((line, sub, ev.y - origin.y));
 		}
 		want
 	};
@@ -2080,10 +2092,10 @@ fn bar_down<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		};
 		view.clear_wheel();
 		view.show_bar(ui);
-		match rail::press(ui, view.bar_el, ev) {
+		match rail::press(ui, view.nodes.bar, ev) {
 			Some(Hit::Mark(i)) => view.jump(ui, &doc, i),
 			Some(Hit::Track(at)) => {
-				let page = f64::from(view.size[1]) - view.row_h();
+				let page = f64::from(view.text.size[1]) - view.row_h();
 				let dy = if at < view.offset() { -page } else { page };
 				view.scroll_px(ui, &doc, 0.0, dy);
 				false
@@ -2103,11 +2115,11 @@ fn bar_move<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 		return;
 	};
-	if !rail::held(ui, view.bar_el) {
-		rail::hover(ui, view.bar_el, Some(ev.y));
+	if !rail::held(ui, view.nodes.bar) {
+		rail::hover(ui, view.nodes.bar, Some(ev.y));
 		return;
 	}
-	let Some(rail::Drag::Thumb(off)) = rail::drag(ui, view.bar_el, ev) else {
+	let Some(rail::Drag::Thumb(off)) = rail::drag(ui, view.nodes.bar, ev) else {
 		return;
 	};
 	view.clear_wheel();
@@ -2124,7 +2136,7 @@ fn bar_up<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 			return;
 		};
 		view.show_bar(ui);
-		rail::release(ui, view.bar_el).is_some_and(|i| view.jump(ui, &doc, i))
+		rail::release(ui, view.nodes.bar).is_some_and(|i| view.jump(ui, &doc, i))
 	};
 	if moved {
 		app.selection_changed(id);

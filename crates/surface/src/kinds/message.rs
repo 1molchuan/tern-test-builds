@@ -194,7 +194,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 		else {
 			return;
 		};
-		if st.listens {
+		if st.host.listens {
 			view::run_action(st, ui, &key, &act, ev);
 		}
 	});
@@ -271,12 +271,12 @@ fn patch<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, p: Props<'_
 			.find(|old| old.text == r.text)
 			.map(|old| old.on);
 		if was.is_some_and(|was| was != r.on) {
-			cx.st.checks.remove(&s.key.part(&r.text));
+			cx.st.local.checks.remove(&s.key.part(&r.text));
 		}
 	}
 	s.reactions = reactions;
 	if let Some(reacts) = s.reacts {
-		draw_reactions(cx.ui, &cx.st.checks, reacts, &s.key, &s.reactions);
+		draw_reactions(cx.ui, &cx.st.local.checks, reacts, &s.key, &s.reactions);
 	}
 }
 
@@ -404,7 +404,7 @@ fn draw_chip<A: 'static>(
 /// A click on reaction chip `chip` of message `id`: flips it at once,
 /// remembers the flip and tells the program.
 fn react<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, chip: NodeId) {
-	if !st.listens {
+	if !st.host.listens {
 		return;
 	}
 	let Some(i) = ui
@@ -423,12 +423,12 @@ fn react<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, chip: NodeId) {
 		return;
 	};
 	let chip_key = key.part(&r.text);
-	let on = !st.checks.get(&chip_key).copied().unwrap_or(r.on);
+	let on = !st.local.checks.get(&chip_key).copied().unwrap_or(r.on);
 	let Some(&count) = ui.children(chip).get(1) else {
 		return;
 	};
 	draw_chip(ui, chip, count, &r.text, shown_count(&r, on), on);
-	st.checks.insert(chip_key, on);
+	st.local.checks.insert(chip_key, on);
 	st.event(json!({ "ev": "change", "id": id, "value": r.text, "on": on }));
 	st.dirty = true;
 }

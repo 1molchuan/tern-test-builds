@@ -525,7 +525,7 @@ mod runtime {
 		match run() {
 			Ok(code) => code,
 			Err(error) => {
-				eprintln!("tern remote boot: {error}");
+				stencil_trace::errln!("tern remote boot: {error}");
 				ExitCode::FAILURE
 			},
 		}

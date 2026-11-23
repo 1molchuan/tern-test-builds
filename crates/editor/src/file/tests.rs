@@ -1,0 +1,89 @@
+use super::*;
+
+#[test]
+fn mode_control_follows_kind_and_mode() {
+	// Another kind's options never linger: an image offers none, a
+	// Markdown file its own, and hex steps the control aside.
+	assert!(chrome(Kind::Image, Mode::Image, true).modes.is_empty());
+	assert!(chrome(Kind::Image, Mode::Image, true).tools);
+	assert_eq!(chrome(Kind::Markdown, Mode::Rendered, true).modes, &[Mode::Rendered, Mode::Source]);
+	assert!(!chrome(Kind::Markdown, Mode::Rendered, true).tools);
+	assert_eq!(chrome(Kind::Vector, Mode::Source, true).modes, &[Mode::Image, Mode::Source]);
+	assert!(!chrome(Kind::Vector, Mode::Source, true).tools);
+	assert!(chrome(Kind::Markdown, Mode::Hex, true).modes.is_empty());
+	assert!(chrome(Kind::Code, Mode::Text, true).modes.is_empty());
+}
+
+#[test]
+fn positions_split_off_paths() {
+	assert_eq!(split_position("src/a.rs"), ("src/a.rs", None, None));
+	assert_eq!(split_position("src/a.rs:12"), ("src/a.rs", Some(12), None));
+	assert_eq!(split_position("src/a.rs:12:4"), ("src/a.rs", Some(12), Some(4)));
+	assert_eq!(split_position(":120"), ("", Some(120), None));
+	assert_eq!(split_position(":120:8"), ("", Some(120), Some(8)));
+	// A Windows drive or a URL-ish colon stays in the path.
+	assert_eq!(split_position("C:/x"), ("C:/x", None, None));
+	// A range names its first line; a half range is no position.
+	assert_eq!(split_position("src/a.rs:10-20"), ("src/a.rs", Some(10), None));
+	assert_eq!(split_position("src/a.rs:10-"), ("src/a.rs:10-", None, None));
+}
+
+#[test]
+fn links_without_a_scheme_are_paths() {
+	assert!(has_scheme("https://stencil.so"));
+	assert!(has_scheme("mailto:a@b.c"));
+	assert!(has_scheme("file:///a"));
+	assert!(!has_scheme("C:/x"));
+	assert!(!has_scheme("C:\\x\\y.md"));
+	assert!(!has_scheme("./a.md"));
+	assert!(!has_scheme("docs/x.md:12"));
+	assert!(!has_scheme("~/x"));
+	assert!(!has_scheme("a.md#L3"));
+	// A file name with a position is a path, not a `notes.md:` scheme.
+	assert!(!has_scheme("notes.md:3"));
+	assert!(!has_scheme("a.rs:10:5"));
+	assert!(!has_scheme("a.rs:10-20"));
+	assert!(!has_scheme("a.rs:7#L9"));
+	// Schemes with numbers or a dotted name with more than a position stay.
+	assert!(has_scheme("tel:5551234"));
+	assert!(has_scheme("com.example.app:open"));
+	assert!(has_scheme("x.y:1/2"));
+}
+
+#[test]
+fn path_links_carry_positions_and_escapes() {
+	let link = |s| path_link(s);
+	assert_eq!(link("./a.md"), ("./a.md".into(), None, None));
+	assert_eq!(link("../b.md#L3"), ("../b.md".into(), Some(3), None));
+	assert_eq!(link("b.md#L3C4"), ("b.md".into(), Some(3), Some(4)));
+	assert_eq!(link("docs/x.md:12"), ("docs/x.md".into(), Some(12), None));
+	assert_eq!(link("docs/x.md:12:5"), ("docs/x.md".into(), Some(12), Some(5)));
+	assert_eq!(link("my%20docs/a%2Bb.md"), ("my docs/a+b.md".into(), None, None));
+	assert_eq!(link("C:/x/y.md:7"), ("C:/x/y.md".into(), Some(7), None));
+	assert_eq!(link("C:\\x\\y.md"), ("C:\\x\\y.md".into(), None, None));
+	// A heading slug is not a position.
+	assert_eq!(link("a.md#install"), ("a.md".into(), None, None));
+	// The suffix wins over the fragment.
+	assert_eq!(link("a.md:2#L9"), ("a.md".into(), Some(2), None));
+	// Ranges open at their first line.
+	assert_eq!(link("a.rs#L10-L20"), ("a.rs".into(), Some(10), None));
+	assert_eq!(link("a.rs#L10-20"), ("a.rs".into(), Some(10), None));
+	assert_eq!(link("a.rs:10-20"), ("a.rs".into(), Some(10), None));
+}
+
+#[test]
+fn file_url_drive_paths_lose_the_leading_slash() {
+	assert_eq!(drive_path("/C:/Users/me"), "C:/Users/me");
+	assert_eq!(drive_path("/c:"), "c:");
+	assert_eq!(drive_path("/usr/bin"), "/usr/bin");
+	assert_eq!(drive_path("/C:foo"), "/C:foo");
+	assert_eq!(drive_path(r"/C:\Users\me"), r"C:\Users\me");
+}
+
+#[test]
+fn sizes_read_like_finder() {
+	assert_eq!(human_size(812), "812 B");
+	assert_eq!(human_size(2_400), "2.4 KB");
+	assert_eq!(human_size(18_000_000), "18 MB");
+	assert_eq!(human_size(1_200_000_000), "1.2 GB");
+}

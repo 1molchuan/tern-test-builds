@@ -483,6 +483,7 @@ impl CodeView {
 	fn fold_quoted<'a>(&'a self, doc: &'a Document) -> impl Fn(usize, usize, usize) -> bool + 'a {
 		move |line, start, at| {
 			self
+				.highlight
 				.quotes
 				.get_on(&doc.text, doc.version, line, start, at, |l| {
 					self.spans(doc, l).map(|(runs, _)| runs)
@@ -502,12 +503,14 @@ impl CodeView {
 			Chord::Unfold => {
 				let spans: Vec<(usize, usize)> = self.sels.iter().map(lines).collect();
 				self
+					.text
 					.map
 					.unfold(|header, last| spans.iter().any(|&(a, b)| header <= b && a <= last))
 			},
 			Chord::ToggleFold => {
 				let (a, b) = lines(&self.sels.primary());
 				if self
+					.text
 					.map
 					.folds()
 					.iter()
@@ -518,10 +521,10 @@ impl CodeView {
 				self.fold_selections(doc)
 			},
 			Chord::FoldAll => {
-				let folds = all(text, self.map.tab(), &self.fold_quoted(doc));
-				self.map.fold(folds)
+				let folds = all(text, self.text.map.tab(), &self.fold_quoted(doc));
+				self.text.map.fold(folds)
 			},
-			Chord::UnfoldAll => self.map.unfold(|_, _| true),
+			Chord::UnfoldAll => self.text.map.unfold(|_, _| true),
 			_ => false,
 		};
 		if changed {
@@ -533,7 +536,7 @@ impl CodeView {
 	/// the innermost range around each caret; true when a fold is new.
 	fn fold_selections(&mut self, doc: &Document) -> bool {
 		let text = &doc.text;
-		let tab = self.map.tab();
+		let tab = self.text.map.tab();
 		let mut folds = Vec::new();
 		{
 			let quoted = self.fold_quoted(doc);
@@ -555,7 +558,7 @@ impl CodeView {
 				}
 			}
 		}
-		self.map.fold(folds)
+		self.text.map.fold(folds)
 	}
 
 	/// The folds changed: the scroll anchor and the carets leave hidden
@@ -563,11 +566,11 @@ impl CodeView {
 	/// revealing the primary caret when `reveal`.
 	fn folds_changed<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, reveal: bool) {
 		self.clear_wheel();
-		if let Some(header) = self.map.header_of(self.anchor.line) {
-			self.anchor = Anchor { line: header, sub: 0, px: 0.0 };
+		if let Some(header) = self.text.map.header_of(self.scroll.anchor.line) {
+			self.scroll.anchor = Anchor { line: header, sub: 0, px: 0.0 };
 		}
 		let text = &doc.text;
-		let map = &self.map;
+		let map = &self.text.map;
 		let out = |at: usize| {
 			map.header_of(text.byte_to_line(at))
 				.map_or(at, |header| text.line_range(header).end)
@@ -576,7 +579,7 @@ impl CodeView {
 			.sels
 			.transform(|s| Selection { anchor: out(s.anchor), head: out(s.head), ..s });
 		self.sync_marks(ui, doc);
-		self.a11y_due = ui.now + A11Y_MS;
+		self.work.a11y_due = ui.now + A11Y_MS;
 		if reveal {
 			let head = self.sels.primary().head;
 			self.reveal(ui, doc, head, false);
@@ -587,8 +590,9 @@ impl CodeView {
 
 	/// Unfolds every fold hiding document line `line`; true when any went.
 	pub(super) fn unfold_hiding(&mut self, line: usize) -> bool {
-		self.map.header_of(line).is_some()
+		self.text.map.header_of(line).is_some()
 			&& self
+				.text
 				.map
 				.unfold(|header, last| header < line && line <= last)
 	}
@@ -603,7 +607,7 @@ impl CodeView {
 		row: u64,
 		x: f32,
 	) -> bool {
-		let Some(m) = self.metrics else {
+		let Some(m) = self.font.metrics else {
 			return false;
 		};
 		let gutter = self.gutter_cols(doc);
@@ -614,14 +618,15 @@ impl CodeView {
 		if x < lane || x >= lane + m.w * 1.5 {
 			return false;
 		}
-		let Slot::Text(line, 0) = self.map.slot(row) else {
+		let Slot::Text(line, 0) = self.text.map.slot(row) else {
 			return false;
 		};
-		if !self.map.unfold(|header, _| header == line) {
-			let Some(last) = range(&doc.text, line, self.map.tab(), &self.fold_quoted(doc)) else {
+		if !self.text.map.unfold(|header, _| header == line) {
+			let Some(last) = range(&doc.text, line, self.text.map.tab(), &self.fold_quoted(doc))
+			else {
 				return false;
 			};
-			self.map.fold([(line, last)]);
+			self.text.map.fold([(line, last)]);
 		}
 		self.pressed_fold(ui, doc);
 		true
@@ -641,12 +646,12 @@ impl CodeView {
 	/// blanks trimmed, at most [`CLOSER_BYTES`]).
 	fn joined_closer(&self, doc: &Document, header: usize) -> Option<(usize, Range<usize>)> {
 		let text = &doc.text;
-		let last = self.map.fold_end(header)?;
+		let last = self.text.map.fold_end(header)?;
 		let quoted = self.fold_quoted(doc);
 		let (_, _, open) = head(text, header, &quoted)?;
 		let close = select::partner(text.chars_at(open).next()?)?;
 		let range = text.line_range(last);
-		let (_, at) = indent_in(text.chars_at(range.start), range.len(), self.map.tab())?;
+		let (_, at) = indent_in(text.chars_at(range.start), range.len(), self.text.map.tab())?;
 		let first = range.start + at;
 		if text.chars_at(first).next() != Some(close) || quoted(last, range.start, first) {
 			return None;
@@ -659,17 +664,20 @@ impl CodeView {
 	/// The folded line whose placeholder chip, or the closer after it,
 	/// display column `col` (fractional) of visual row `row` is on.
 	pub(crate) fn chip_at(&mut self, doc: &Document, row: u64, col: f64) -> Option<usize> {
-		let Slot::Text(line, sub) = self.map.slot(row) else {
+		let Slot::Text(line, sub) = self.text.map.slot(row) else {
 			return None;
 		};
-		if !self.map.is_folded(line) || sub + 1 < self.map.line_rows(line) {
+		if !self.text.map.is_folded(line) || sub + 1 < self.text.map.line_rows(line) {
 			return None;
 		}
-		let (_, _, end) = self.map.point(&doc.text, doc.text.line_range(line).end);
+		let (_, _, end) = self
+			.text
+			.map
+			.point(&doc.text, doc.text.line_range(line).end);
 		let past = col - f64::from(end);
 		let chip = f64::from(paint::CHIP_GAP + paint::CHIP_COLS) + 0.25;
 		let closer = self.joined_closer(doc, line).map_or_default(|(_, r)| {
-			f64::from(paint::CLOSER_COL + cols(&doc.text.text(r), self.map.tab()))
+			f64::from(paint::CLOSER_COL + cols(&doc.text.text(r), self.text.map.tab()))
 		});
 		(0.25..chip.max(closer)).contains(&past).then_some(line)
 	}
@@ -687,7 +695,7 @@ impl CodeView {
 		let Some(line) = self.chip_at(doc, row, col) else {
 			return false;
 		};
-		self.map.unfold(|header, _| header == line);
+		self.text.map.unfold(|header, _| header == line);
 		self.pressed_fold(ui, doc);
 		true
 	}
@@ -695,10 +703,10 @@ impl CodeView {
 	/// The pointer is over the gutter (`on`) or left it: foldable lines'
 	/// chevrons show while it is.
 	pub(crate) fn hover_gutter<A: 'static>(&mut self, ui: &mut Ui<A>, on: bool) {
-		if on != self.gutter_hover {
-			self.gutter_hover = on;
-			self.stale = true;
-			ui.mark_paint(self.text_el);
+		if on != self.input.gutter_hover {
+			self.input.gutter_hover = on;
+			self.rows.stale = true;
+			ui.mark_paint(self.nodes.text);
 		}
 	}
 
@@ -707,25 +715,25 @@ impl CodeView {
 	/// one [`foldable`] pass.
 	pub(super) fn fold_marks(&self, doc: &Document) {
 		let hover =
-			self.gutter_hover && self.folding(doc) && self.gutter_cols(doc) > paint::GUTTER_PAD;
-		let mut frame = self.frame.borrow_mut();
+			self.input.gutter_hover && self.folding(doc) && self.gutter_cols(doc) > paint::GUTTER_PAD;
+		let mut frame = self.rows.frame.borrow_mut();
 		for row in &mut frame.rows {
 			row.fold = 0;
 			row.chip = None;
 			row.closer.clear();
 			row.closer_spans.clear();
 		}
-		if !hover && !self.map.has_folds() {
+		if !hover && !self.text.map.has_folds() {
 			return;
 		}
 		let text = &doc.text;
-		let tab = self.map.tab();
+		let tab = self.text.map.tab();
 		let shown = |row: &paint::Row| row.line != usize::MAX && row.ghost.is_none();
 		let unfolded: Vec<usize> = if hover {
 			let rows = frame.rows.iter().filter(|r| shown(r) && r.sub == 0);
 			rows
 				.map(|r| r.line)
-				.filter(|&l| !self.map.is_folded(l))
+				.filter(|&l| !self.text.map.is_folded(l))
 				.collect()
 		} else {
 			Vec::new()
@@ -736,7 +744,7 @@ impl CodeView {
 			if !shown(row) {
 				continue;
 			}
-			let shut = self.map.is_folded(row.line);
+			let shut = self.text.map.is_folded(row.line);
 			if row.sub == 0 {
 				let open = chevron
 					.next_if(|&(&l, _)| l == row.line)
@@ -749,7 +757,7 @@ impl CodeView {
 					0
 				};
 			}
-			if !shut || row.sub + 1 < self.map.line_rows(row.line) {
+			if !shut || row.sub + 1 < self.text.map.line_rows(row.line) {
 				continue;
 			}
 			let range = text.line_range(row.line);

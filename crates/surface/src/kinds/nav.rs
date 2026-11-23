@@ -347,8 +347,8 @@ fn draw<A: 'static>(ui: &mut Ui<A>, el: NodeId, nav: &mut Nav) {
 				.as_deref()
 				.and_then(|o| nav.items.iter().find(|i| i.id == o)),
 		) {
-		for i in 0..item.subs.len().min(ui.children(pop).len()) {
-			let sub = &item.subs[i];
+		let entries = ui.children(pop).len();
+		for (i, sub) in item.subs.iter().enumerate().take(entries) {
 			let entry = ui.children(pop)[i];
 			let on = active.as_deref() == Some(sub.id.as_str());
 			ui.toggle_class(entry, "on", on);
@@ -423,7 +423,7 @@ fn click<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event) {
 		return;
 	};
 	ev.stop();
-	if !st.listens {
+	if !st.host.listens {
 		return;
 	}
 	let Some(m) = st.nodes.get_mut(id) else {

@@ -314,7 +314,7 @@ fn fold<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 			s.prop = prop;
 			if !pass.first {
 				// The program set it: its word wins over a local toggle.
-				cx.st.collapsed.remove(&s.key);
+				cx.st.local.collapsed.remove(&s.key);
 			}
 		}
 		// Sections have no preview clamp: collapsed, their body always hides.
@@ -686,7 +686,9 @@ fn clamp<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted, estimate: Option<f32>) {
 }
 
 /// What the children `kids` of a body are estimated to take (px) before
-/// they are laid out: their content's rows wrapped at `main`'s columns
+/// they are laid out.
+///
+/// Their content's rows wrapped at `main`'s columns
 /// ([`view::content_rows`]), `line` px each; a hidden child takes none. A
 /// collapsed card or tool guesses its clamp from it as it is first drawn.
 pub fn estimated_height<'a, A: HasUi>(

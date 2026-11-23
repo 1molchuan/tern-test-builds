@@ -97,14 +97,14 @@ pub fn main() -> ExitCode {
 		{
 			return passthrough(cli, &raw[1..]);
 		}
-		eprintln!("tern acp: arguments must be UTF-8");
+		stencil_trace::errln!("tern acp: arguments must be UTF-8");
 		return ExitCode::from(2);
 	};
 	match args::parse(args) {
 		Ok(Invocation::Typed { cli, args }) => typed::run(&cli, &args),
 		Ok(Invocation::Direct { agent, chat }) => direct(&agent, chat),
 		Err(error) => {
-			eprintln!("tern acp: {error}");
+			stencil_trace::errln!("tern acp: {error}");
 			ExitCode::from(2)
 		},
 	}
@@ -113,14 +113,14 @@ pub fn main() -> ExitCode {
 /// `tern acp <id> …`: agent `id`'s chat.
 fn direct(id: &str, chat: Chat) -> ExitCode {
 	let Some(dirs) = Dirs::current() else {
-		eprintln!("tern acp: no home directory to keep agents in");
+		stencil_trace::errln!("tern acp: no home directory to keep agents in");
 		return ExitCode::FAILURE;
 	};
 	let path = std::env::var_os("PATH").unwrap_or_default();
 	let settings = Settings::load();
 	let agents = detect(&settings, &dirs, &path);
 	let Some(agent) = agents.iter().find(|agent| agent.id == id).cloned() else {
-		eprintln!("tern acp: no agent named {id} (Settings › Agents)");
+		stencil_trace::errln!("tern acp: no agent named {id} (Settings › Agents)");
 		return ExitCode::from(2);
 	};
 	let (name, cli) = (agent.name.clone(), agent.cli.clone());
@@ -128,14 +128,16 @@ fn direct(id: &str, chat: Chat) -> ExitCode {
 		Exit::Quit(code) => exit_code(code),
 		Exit::Switch(target) => switch(target),
 		Exit::NoTsp => {
-			eprintln!("tern acp: {name}'s chat needs a Tern pane (not inside tmux, screen or zellij)");
+			stencil_trace::errln!(
+				"tern acp: {name}'s chat needs a Tern pane (not inside tmux, screen or zellij)"
+			);
 			ExitCode::FAILURE
 		},
 		Exit::Passthrough => {
 			if let Some(cli) = cli {
 				return passthrough(&cli, &[] as &[&str]);
 			}
-			eprintln!("tern acp: {name} has no interface of its own");
+			stencil_trace::errln!("tern acp: {name} has no interface of its own");
 			ExitCode::FAILURE
 		},
 	}
@@ -228,7 +230,7 @@ fn run_chat(
 	let cwd = match std::env::current_dir() {
 		Ok(cwd) => cwd,
 		Err(error) => {
-			eprintln!("tern acp: no working directory: {error}");
+			stencil_trace::errln!("tern acp: no working directory: {error}");
 			return Exit::Quit(1);
 		},
 	};
@@ -245,7 +247,7 @@ fn run_chat(
 		// Opening the fork whole, or without its folders, would be a
 		// different fork than the one asked for.
 		let Some(handoff) = fork::take(&dirs.cache, token) else {
-			eprintln!("tern acp: this fork's handoff is gone; fork again");
+			stencil_trace::errln!("tern acp: this fork's handoff is gone; fork again");
 			return Exit::Quit(1);
 		};
 		for dir in handoff.dirs {
@@ -325,7 +327,7 @@ fn switch(target: Target) -> ExitCode {
 				replace(command, "tern")
 			},
 			Err(error) => {
-				eprintln!("tern acp: cannot find tern itself: {error}");
+				stencil_trace::errln!("tern acp: cannot find tern itself: {error}");
 				ExitCode::FAILURE
 			},
 		},
@@ -339,7 +341,7 @@ fn switch(target: Target) -> ExitCode {
 fn passthrough(cli: &str, args: &[impl AsRef<OsStr>]) -> ExitCode {
 	let path = std::env::var_os("PATH").unwrap_or_default();
 	let Some(program) = stencil_os::path::which(cli, &path, None) else {
-		eprintln!("tern: {cli}: command not found");
+		stencil_trace::errln!("tern: {cli}: command not found");
 		return ExitCode::from(127);
 	};
 	let mut command = Command::new(program);
@@ -355,7 +357,7 @@ fn replace(mut command: Command, name: &str) -> ExitCode {
 	use std::os::unix::process::CommandExt as _;
 	stencil_trace::flush();
 	let error = command.exec();
-	eprintln!("tern: {name}: {error}");
+	stencil_trace::errln!("tern: {name}: {error}");
 	ExitCode::from(126)
 }
 
@@ -369,7 +371,7 @@ fn replace(mut command: Command, name: &str) -> ExitCode {
 			std::process::exit(status.code().unwrap_or(1))
 		},
 		Err(error) => {
-			eprintln!("tern: {name}: {error}");
+			stencil_trace::errln!("tern: {name}: {error}");
 			ExitCode::from(126)
 		},
 	}

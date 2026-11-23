@@ -24,21 +24,25 @@ impl Screen {
 	/// the answers to `OSC 99`'s capability queries. Full support is assumed
 	/// until this is called, and it is what `Notifications` resets to.
 	pub const fn set_notify_support(&mut self, support: NotifySupport) {
-		self.notify_support = support;
-		self.notifications.set_support(support);
+		self.host.notify_support = support;
+		self.host.notifications.set_support(support);
 	}
 
 	/// The notification capabilities currently advertised to programs.
 	#[must_use]
 	pub const fn notify_support(&self) -> NotifySupport {
-		self.notify_support
+		self.host.notify_support
 	}
 
 	/// The user activated `notification`: if it asked to be told (the `a`
 	/// `report` action), the program's reply — with the button that was
 	/// pressed, if any — is queued.
 	pub fn notification_activated(&mut self, notification: &Notification, button: Option<u8>) {
-		if let Some(bytes) = self.notifications.activation_reply(notification, button) {
+		if let Some(bytes) = self
+			.host
+			.notifications
+			.activation_reply(notification, button)
+		{
 			self.push_reply(false, &bytes);
 		}
 	}
@@ -51,7 +55,7 @@ impl Screen {
 	/// Call this for every notification that disappears; the module cannot
 	/// see the platform's notifications.
 	pub fn notification_closed(&mut self, notification: &Notification, untracked: bool) {
-		if let Some(bytes) = self.notifications.closed(notification, untracked) {
+		if let Some(bytes) = self.host.notifications.closed(notification, untracked) {
 			self.push_reply(false, &bytes);
 		}
 	}
@@ -60,19 +64,19 @@ impl Screen {
 	/// only touches what exists; the primary selection is missing on some
 	/// systems).
 	pub const fn set_clipboard_available(&mut self, target: ClipboardTarget, available: bool) {
-		self.clipboard.set_available(target, available);
+		self.host.clipboard.set_available(target, available);
 	}
 
 	/// Whether a selection exists on this platform.
 	#[must_use]
 	pub const fn clipboard_available(&self, target: ClipboardTarget) -> bool {
-		self.clipboard.available(target)
+		self.host.clipboard.available(target)
 	}
 
 	/// Replaces the clipboard policy (a config reload); in-flight requests
 	/// keep the policy they started under.
 	pub const fn set_clipboard_policy(&mut self, policy: ClipboardPolicy) {
-		self.clipboard.set_policy(policy);
+		self.host.clipboard.set_policy(policy);
 	}
 
 	/// Whether OSC 8 hyperlinks are honored from now on (`allow_hyperlinks`,
@@ -158,7 +162,7 @@ impl Screen {
 		request: &PermissionRequest,
 		answer: PermissionAnswer,
 	) {
-		let actions = self.clipboard.resolve_permission(request, answer);
+		let actions = self.host.clipboard.resolve_permission(request, answer);
 		self.handle_clipboard_actions(actions, false);
 	}
 
@@ -179,6 +183,7 @@ impl Screen {
 		one_time_password: &str,
 	) -> Vec<Vec<u8>> {
 		self
+			.host
 			.clipboard
 			.paste_event(target, data, one_time_password)
 			.into_iter()
@@ -190,21 +195,21 @@ impl Screen {
 	/// needs to register the window as a drop target while this holds.
 	#[must_use]
 	pub const fn wants_drops(&self) -> bool {
-		self.dnd.wants_drops()
+		self.host.dnd.wants_drops()
 	}
 
 	/// Whether the program offers drags (`t=o:x=1`): a mouse drag in the
 	/// window should become [`Screen::drag_gesture`] rather than a selection.
 	#[must_use]
 	pub const fn can_offer_drags(&self) -> bool {
-		self.dnd.can_offer_drags()
+		self.host.dnd.can_offer_drags()
 	}
 
 	/// The MIME types of an OS drop offer the program accepted, most
 	/// preferred first, for the embedder's drop-status reply to the OS.
 	#[must_use]
 	pub fn accepted_mimes_in_order(&self, offered: &[String]) -> Vec<String> {
-		self.dnd.accepted_mimes_in_order(offered)
+		self.host.dnd.accepted_mimes_in_order(offered)
 	}
 
 	/// Sets the hashed machine id (no `1:` prefix) used to tell a client on
@@ -212,68 +217,68 @@ impl Screen {
 	/// embedder computes it (it needs an HMAC); until it is set every client
 	/// that sends one is treated as remote.
 	pub fn set_local_machine_id(&mut self, id: &[u8]) {
-		self.dnd.set_local_machine_id(id);
+		self.host.dnd.set_local_machine_id(id);
 	}
 
 	/// Reports an OS drag entering the window at `cell`/`pixels` with the
 	/// offered data; only the focused window under the cursor should report
 	/// it, and only a program that opted in (`t=a`) receives it.
 	pub fn drag_enter(&mut self, cell: (i32, i32), pixels: (i32, i32), offer: &DropOffer) {
-		let actions = self.dnd.drag_enter(cell, pixels, offer);
+		let actions = self.host.dnd.drag_enter(cell, pixels, offer);
 		self.handle_dnd_actions(actions);
 	}
 
 	/// Reports an OS drag moving within the window (same call as
 	/// [`Screen::drag_enter`]; a move outside then inside starts a new drag).
 	pub fn drag_move(&mut self, cell: (i32, i32), pixels: (i32, i32), offer: &DropOffer) {
-		let actions = self.dnd.drag_move(cell, pixels, offer);
+		let actions = self.host.dnd.drag_move(cell, pixels, offer);
 		self.handle_dnd_actions(actions);
 	}
 
 	/// Reports the drop of the drag on the window.
 	pub fn drop(&mut self, cell: (i32, i32), pixels: (i32, i32), offer: &DropOffer) {
-		let actions = self.dnd.drop(cell, pixels, offer);
+		let actions = self.host.dnd.drop(cell, pixels, offer);
 		self.handle_dnd_actions(actions);
 	}
 
 	/// Reports that the drag left the window.
 	pub fn drag_leave(&mut self) {
-		let actions = self.dnd.drag_leave();
+		let actions = self.host.dnd.drag_leave();
 		self.handle_dnd_actions(actions);
 	}
 
 	/// Answers an [`Event::Dnd`] `FetchDropData`: the data of the MIME type
 	/// the program asked for, or the OS error.
 	pub fn drop_data(&mut self, result: Result<Vec<u8>, Errno>) {
-		let actions = self.dnd.drop_data(result);
+		let actions = self.host.dnd.drop_data(result);
 		self.handle_dnd_actions(actions);
 	}
 
 	/// Answers an [`Event::Dnd`] `ReadPath`: what the embedder found at the
 	/// path, or the OS error.
 	pub fn path_data(&mut self, result: Result<FsObject, Errno>) {
-		let actions = self.dnd.path_data(result);
+		let actions = self.host.dnd.path_data(result);
 		self.handle_dnd_actions(actions);
 	}
 
 	/// The user started the drag gesture in the window; no-op unless the
 	/// program offered drags.
 	pub fn drag_gesture(&mut self, cell: (i32, i32), pixels: (i32, i32)) {
-		let actions = self.dnd.drag_gesture(cell, pixels);
+		let actions = self.host.dnd.drag_gesture(cell, pixels);
 		self.handle_dnd_actions(actions);
 	}
 
 	/// Reports whether the OS drag an [`Event::Dnd`] `StartDrag` asked for
 	/// started.
 	pub fn drag_started(&mut self, result: Result<(), Errno>) {
-		let actions = self.dnd.drag_started(result);
+		let actions = self.host.dnd.drag_started(result);
 		self.handle_dnd_actions(actions);
 	}
 
 	/// The next slice of data the OS asked for while it drags data out of
 	/// this window; call it again while it returns [`DragData::Available`].
 	pub fn drag_data(&mut self, mime: &str) -> DragData {
-		let (actions, data) = self.dnd.drag_data(mime);
+		let (actions, data) = self.host.dnd.drag_data(mime);
 		self.handle_dnd_actions(actions);
 		data
 	}
@@ -281,20 +286,20 @@ impl Screen {
 	/// Reports a status change of an OS drag out of this window (the target
 	/// accepted the drag, changed operation, dropped it, or it finished).
 	pub fn drag_notify(&mut self, event: DragNotify) {
-		let actions = self.dnd.drag_notify(event);
+		let actions = self.host.dnd.drag_notify(event);
 		self.handle_dnd_actions(actions);
 	}
 
 	/// Reports that the OS drag out of this window ended.
 	pub fn drag_finished(&mut self, canceled: bool) {
-		let actions = self.dnd.drag_finished(canceled);
+		let actions = self.host.dnd.drag_finished(canceled);
 		self.handle_dnd_actions(actions);
 	}
 
 	/// Answers an [`Event::TransferRequest`]: whether the user allowed the
 	/// file transfer `id`.
 	pub fn permit_transfer(&mut self, id: &str, allowed: bool) {
-		let actions = self.transfers.permit(id, allowed);
+		let actions = self.host.transfers.permit(id, allowed);
 		self.handle_transfer_actions(actions);
 	}
 
@@ -303,20 +308,20 @@ impl Screen {
 	/// pty write queue drains): a large file or signature is streamed out in
 	/// bounded batches.
 	pub fn poll_transfers(&mut self) {
-		let actions = self.transfers.poll();
+		let actions = self.host.transfers.poll();
 		self.handle_transfer_actions(actions);
 	}
 
 	/// Sets the directory relative paths of a file transfer are resolved
 	/// against (the module defaults to `$HOME`).
 	pub fn set_transfer_home_dir(&mut self, home: PathBuf) {
-		self.transfers.set_home_dir(home);
+		self.host.transfers.set_home_dir(home);
 	}
 
 	/// Sets the password that lets a remote skip the file-transfer permission
 	/// prompt (`file_transfer_confirmation_bypass`); `None` asks the user.
 	pub fn set_transfer_bypass_password(&mut self, password: Option<String>) {
-		self.transfers.set_bypass_password(password);
+		self.host.transfers.set_bypass_password(password);
 	}
 
 	/// Queues several OSC payloads as replies, terminated with ST (the
@@ -345,17 +350,20 @@ impl Screen {
 	/// the program that reset the terminal (`reset`, `kitten __benchmark__`)
 	/// is that command, and only the shell's `D` or next prompt ends it.
 	pub(super) fn reset_extended_state(&mut self, hard: bool) {
-		self.cwd = None;
-		self.cwd_host = None;
-		self.prompt_settings = super::osc::PromptSettings::default();
-		self.prompt_input = None;
-		self.prompt_redraw = false;
-		self.last_exit_status = 0;
+		self.shell.cwd = None;
+		self.shell.cwd_host = None;
+		self.shell.prompt_settings = super::osc::PromptSettings::default();
+		self.shell.prompt_input = None;
+		self.shell.prompt_redraw = false;
+		self.shell.last_exit_status = 0;
 		if hard {
-			self.links = super::links::HyperlinkPool::new();
-			self.clipboard.reset();
-			self.notifications.reset();
-			self.notifications.set_support(self.notify_support);
+			self.vt.links = super::links::HyperlinkPool::new();
+			self.host.clipboard.reset();
+			self.host.notifications.reset();
+			self
+				.host
+				.notifications
+				.set_support(self.host.notify_support);
 			self.change_status(crate::status::Records::reset);
 		}
 	}

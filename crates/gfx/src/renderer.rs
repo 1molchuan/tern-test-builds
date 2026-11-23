@@ -1881,7 +1881,7 @@ impl Renderer {
 	pub fn reset_caches(&mut self) {
 		self.finish_shown();
 		tracing::debug!(
-			layers = self.root.cache.len(),
+			layers = self.root.caches.cache.len(),
 			images = self.sh.images.len(),
 			"resetting the caches"
 		);
@@ -2423,7 +2423,7 @@ impl Renderer {
 			compose,
 			encoding,
 		});
-		let direct = self.root.drawable.is_some();
+		let direct = self.root.frame.drawable.is_some();
 		let blit_params = (!direct).then(|| {
 			let mut blit = FParams::new(fmode::COPY);
 			if let Some([left, top]) = origin {
@@ -2544,7 +2544,7 @@ impl Renderer {
 		let present_damage = (!direct && pieces.is_none())
 			.then(|| {
 				let [left, top] = origin.unwrap_or([0, 0]);
-				self.root.redraw.as_ref().map(|rects| {
+				self.root.damage.redraw.as_ref().map(|rects| {
 					rects
 						.iter()
 						.map(|&[x, y, rw, rh]| [left + x, top + y, rw, rh])
@@ -2702,7 +2702,12 @@ impl Renderer {
 				if let (Some(params), Some(bind), Some(blit)) =
 					(params, filter_bind, self.sh.pipes.blit.get(&format))
 				{
-					let root = self.root.frame_target.as_ref().unwrap_or(&self.sh.dummy);
+					let root = self
+						.root
+						.frame
+						.frame_target
+						.as_ref()
+						.unwrap_or(&self.sh.dummy);
 					pass.pipeline(blit);
 					pass.bind(0, bind, &[*params]);
 					pass.bind(1, &root.bind, &[]);

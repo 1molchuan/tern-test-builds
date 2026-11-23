@@ -13,8 +13,9 @@
 //! click never takes the keys from the program. A `label` gets an `id` its
 //! controls name themselves by (`aria-labelledby`) when they have no `aria`.
 //!
-//! Local state: a click flips a control at once ([`State::checks`] by
-//! sibling-scoped `key`, else id, as [`State::collapsed`]); the next sync
+//! Local state: a click flips a control at once
+//! ([`Local::checks`](crate::view::Local::checks) by sibling-scoped `key`, else
+//! id, as [`Local::collapsed`](crate::view::Local::collapsed)); the next sync
 //! reports it ([`changed`]), unchecking its radio group. A change of the
 //! control's `checked` prop drops its local state (a radio set to `true`: its
 //! group's), so a program that mirrors `change` into `checked` stays the
@@ -336,12 +337,12 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	});
 	// The program's change of `checked` wins over the user's flips.
 	if was.is_some_and(|was| was != c.checked) {
-		cx.st.checks.remove(&c.key);
+		cx.st.local.checks.remove(&c.key);
 		if c.check == Check::Radio && c.checked {
 			let doc = cx.doc();
 			for peer in group(doc, node, &c) {
 				if let Some(pc) = control(peer) {
-					cx.st.checks.remove(&pc.key);
+					cx.st.local.checks.remove(&pc.key);
 					if let Some(pm) = cx.st.nodes.get(peer.id())
 						&& cx.ui.contains(pm.el)
 					{
@@ -351,7 +352,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			}
 		}
 	}
-	let on = cx.st.checks.get(&c.key).copied().unwrap_or(c.checked);
+	let on = cx.st.local.checks.get(&c.key).copied().unwrap_or(c.checked);
 	let ui = &mut *cx.ui;
 	ui.set_attr(
 		el,
@@ -444,8 +445,9 @@ fn group<'d>(doc: &'d Document, node: &Node, c: &Control<'_>) -> Vec<&'d Node> {
 
 /// The `values` of the form `node` sits in (`docs/src/protocol/input.md`).
 ///
-/// With the user's flips ([`State::checks`]): each enabled, named control's
-/// group by name in document order. `None` outside every form.
+/// With the user's flips ([`Local::checks`](crate::view::Local::checks)): each
+/// enabled, named control's group by name in document order. `None` outside
+/// every form.
 pub fn values(doc: &Document, node: &Node, st: &State) -> Option<Value> {
 	/// A group's controls: type, value and checked state.
 	type Group<'a> = Vec<(Check, &'a str, bool)>;
@@ -458,7 +460,7 @@ pub fn values(doc: &Document, node: &Node, st: &State) -> Option<Value> {
 		let Some(name) = c.name else {
 			continue;
 		};
-		let on = st.checks.get(&c.key).copied().unwrap_or(c.checked);
+		let on = st.local.checks.get(&c.key).copied().unwrap_or(c.checked);
 		let member = (c.check, c.value, on);
 		match groups.iter_mut().find(|(g, _)| *g == name) {
 			Some((_, members)) => members.push(member),
@@ -491,7 +493,7 @@ pub fn values(doc: &Document, node: &Node, st: &State) -> Option<Value> {
 /// queued for the next sync ([`changed`]). A checked radio stays checked.
 /// Returns whether the control took the click (flipped, or a checked radio).
 fn flip<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) -> bool {
-	if !st.listens {
+	if !st.host.listens {
 		return false;
 	}
 	let Some(m) = st.nodes.get(id) else {
@@ -510,7 +512,7 @@ fn flip<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) -> bool {
 	}
 	let key = c.key.clone();
 	draw_checked(ui, el, !on);
-	st.checks.insert(key, !on);
+	st.local.checks.insert(key, !on);
 	st.flipped(id);
 	true
 }
@@ -547,13 +549,13 @@ pub fn changed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node) {
 		return;
 	};
 	let doc = cx.doc();
-	let on = cx.st.checks.get(&c.key).copied().unwrap_or(c.checked);
+	let on = cx.st.local.checks.get(&c.key).copied().unwrap_or(c.checked);
 	if on {
 		for peer in group(doc, node, &c) {
 			let Some(pc) = control(peer) else {
 				continue;
 			};
-			cx.st.checks.insert(pc.key.into_owned(), false);
+			cx.st.local.checks.insert(pc.key.into_owned(), false);
 			if let Some(m) = cx.st.nodes.get(peer.id())
 				&& cx.ui.contains(m.el)
 			{

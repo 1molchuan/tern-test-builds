@@ -292,7 +292,7 @@ fn fold_menu<A: HasUi>(
 	menu::open(cx, li, &items, opts, pick);
 	let open = local.get().unwrap_or_else(|| look.open.unwrap_or(false));
 	show(cx.ui, li, more, open);
-	if open && cx.st.listens {
+	if open && cx.st.host.listens {
 		dismiss(cx.ui, li, more, local);
 	}
 }
@@ -364,7 +364,7 @@ fn bind<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, list: NodeId, local: Rc<Cell<Opt
 			ev.stop();
 			let Some(li) = ui.parent(hit) else { return };
 			let open = !ui.has_class(li, "open");
-			if !st.listens && open {
+			if !st.host.listens && open {
 				return;
 			}
 			local.set(Some(open));
@@ -393,7 +393,7 @@ fn bind<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, list: NodeId, local: Rc<Cell<Opt
 /// Sends `select` naming crumb `item` of breadcrumb `id`, when its surface
 /// listens.
 fn select(st: &mut State, id: &str, item: &str) {
-	if st.listens {
+	if st.host.listens {
 		st.event(json!({ "ev": "select", "id": id, "item": item }));
 	}
 }

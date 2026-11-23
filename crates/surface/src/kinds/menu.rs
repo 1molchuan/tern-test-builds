@@ -143,7 +143,7 @@ pub(crate) fn open<A: HasUi>(
 		else {
 			return;
 		};
-		if !st.listens {
+		if !st.host.listens {
 			return;
 		}
 		let (checked, radio) = marks.get(&act).cloned().unwrap_or_default();
@@ -390,7 +390,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		let tid = id.clone();
 		cx.on(trigger, EventKind::Click, move |st, ui, ev| {
 			ev.stop();
-			if !st.listens || ui.has_class(trigger, "disabled") {
+			if !st.host.listens || ui.has_class(trigger, "disabled") {
 				return;
 			}
 			let open = !ui.has_class(root, "open");
@@ -501,7 +501,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	};
 	let pop = open(cx, root, &items, opts, pick);
 	m.state::<Menu>().pop = Some(pop);
-	if is_open && cx.st.listens {
+	if is_open && cx.st.host.listens {
 		dismiss(cx.ui, cx.rc, &local, root, trigger, &id);
 	}
 }

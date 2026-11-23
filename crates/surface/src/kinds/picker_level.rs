@@ -111,7 +111,7 @@ pub fn mount<A: HasUi>(cx: &mut Cx<'_, A>, sheet: NodeId, before: NodeId, picker
 			return;
 		}
 		ev.keep_focus();
-		let enabled = st.listens;
+		let enabled = st.host.listens;
 		let Some(lv) = level_of(st, &id) else { return };
 		if !enabled || lv.frozen || lv.steps.is_empty() {
 			return;

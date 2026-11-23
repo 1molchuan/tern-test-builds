@@ -1,0 +1,219 @@
+//! Fitting the grid to its element: the font, the measured cell and the columns
+//! and rows its terminal takes ([`Grid::fit`]).
+
+use super::*;
+
+impl Grid {
+	/// Reserves `width` px of the pane's right edge for a sheet docked in
+	/// the layer (a program's settings page), or gives it back with `None`:
+	/// rows, blocks, the dock and the scroll bar end that much short (at
+	/// most [`ASIDE_SHARE`] of the pane), `--tv-aside` on `.tv` says how
+	/// wide the sheet is, and the next [`Grid::fit`] resizes the terminal
+	/// to what is left.
+	pub fn set_aside<A: 'static>(&mut self, ui: &mut Ui<A>, width: Option<f32>) {
+		let w = width.map_or_default(|want| {
+			ui.flush();
+			want.min(ui.box_size(self.root).w * ASIDE_SHARE).round()
+		});
+		if (w - self.sizing.aside).abs() < 0.5 {
+			return;
+		}
+		self.sizing.aside = w;
+		ui.style(self.root).var("--tv-aside", Length::Px(w));
+	}
+
+	/// The measured cell, `None` before the first [`Grid::fit`] (mirrors
+	/// paint nothing before).
+	pub const fn cell(&self) -> Option<Cell> {
+		match self.sizing.metrics {
+			Some(m) => Some(Cell(m)),
+			None => None,
+		}
+	}
+
+	/// Takes `cell` (measured by another grid with the same font and
+	/// options) when this grid has none yet, so a grid that was never laid
+	/// out (a hidden tab's) can [`Grid::draw`] for its mirrors.
+	pub fn adopt_cell<A: 'static>(&mut self, ui: &mut Ui<A>, cell: Cell) {
+		if self.sizing.metrics.is_some() {
+			return;
+		}
+		let m = cell.0;
+		ui.style(self.root)
+			.var("--tv-fs", Length::Px(f32::from(m.font)))
+			.var("--tv-lh", Length::Px(m.h));
+		self.sizing.metrics = Some(m);
+		self.sizing.scale = ui.scale;
+		ui.update_painted::<Cells, _>(self.drawn.rows_el, |cells| {
+			cells.frame.metrics = Some(m);
+			cells.frame.invalidate();
+		});
+	}
+
+	/// Sets the font size (px, clamped to [`FONT_RANGE`]); the next
+	/// [`Grid::fit`] re-measures the cell and resizes the terminal.
+	pub fn set_font<A: 'static>(&mut self, ui: &mut Ui<A>, px: u16) {
+		let font = px.clamp(FONT_RANGE.0, FONT_RANGE.1);
+		if self.sizing.font != font {
+			self.sizing.font = font;
+			self.font_style(ui);
+		}
+	}
+
+	/// Publishes metrics before layout, so fitting only reads the cells'
+	/// font (the rows in the face last styled: [`Grid::fit`] publishes them
+	/// again when the face changed).
+	pub(super) fn font_style<A: 'static>(&self, ui: &mut Ui<A>) {
+		let h = self.row_height(ui, self.sizing.font);
+		ui.style(self.root)
+			.var("--tv-fs", Length::Px(f32::from(self.sizing.font)))
+			.var("--tv-lh", Length::Px(h));
+	}
+
+	/// The height (px) of the rows at font size `font` in the face the cells
+	/// compute ([`cell::row_height`]).
+	fn row_height<A: 'static>(&self, ui: &mut Ui<A>, font: u16) -> f32 {
+		let face = text::TextStyle {
+			size: f32::from(font),
+			..text_style(&ui.node(self.drawn.rows_el).style().computed)
+		};
+		let (Options { line_height, cell_height, .. }, scale) = (self.options, ui.scale);
+		cell::row_height(&mut ui.fonts, &face, line_height, cell_height, scale)
+	}
+
+	/// Measures the cell when the font size, the display's scale or the face
+	/// ([`Face`]: the computed `font-family` and `font-weight`, `--tv-font`
+	/// and `--tv-weight`) changed and finds the columns and rows that fit the
+	/// element: the [`Resize`] the host gives `term` (telling the program the
+	/// cell's pixel size) before drawing, and whether the grid must draw
+	/// again: the grid size changed, the element's or the dock's height while
+	/// surface blocks show (the content ends above the dock on its bottom
+	/// edge, so it follows a dock growing or shrinking frame by frame, a
+	/// composer folding), or the element's height under a shown scrollbar
+	/// (its track). The resize is the host's so it can resize several grids'
+	/// terminals at once: each rewraps its whole scrollback.
+	///
+	/// A shell waiting at its prompt
+	/// ([`stencil_term::Screen::redraws_prompt`]) hears of the size only
+	/// once it has held for [`PROMPT_HOLD_MS`]; the screen follows at once.
+	/// It redraws its prompt for every size it is told, and a redraw written
+	/// for one width that lands after the next resize leaves a copy behind,
+	/// so a pane resized frame by frame (an animated split, a divider drag)
+	/// would pile them up. A program on the screen (a command, a
+	/// full-screen app) is told every size as it comes.
+	///
+	/// Hosts call it once the frame is laid out (`stencil_ui::finish_layout`,
+	/// which tells the grid its element's size first): it reads that layout
+	/// (and flushes only what is still pending), so a grid whose element,
+	/// font and dock are as they were finds nothing to do without another
+	/// style or layout pass.
+	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, term: &Terminal) -> Fit {
+		let _span = tracing::trace_span!("grid_fit", id = self.id).entered();
+		let font = self.sizing.font;
+		// The flush lays out what is still pending (the edge a host reserved,
+		// the font size published before layout), whose box is read below;
+		// where the grid does not show (a hidden tab's deferred styles), it
+		// has no box and nothing fits.
+		ui.flush();
+		let cells = &ui.node(self.drawn.rows_el).style().computed;
+		let refaced = !self.sizing.face.as_ref().is_some_and(|face| face.is(cells));
+		let resized =
+			self.sizing.metrics.is_none_or(|m| m.font != font) || self.sizing.scale != ui.scale;
+		if refaced || resized {
+			// The cell is the advance of `0` (CSS `ch`) in the cells' font.
+			let advance = if ui.node(self.drawn.rows_el).layout().has_box {
+				ui.font_metrics(self.drawn.rows_el).map_or(0.0, |f| f.ch)
+			} else {
+				0.0
+			};
+			if advance <= 0.0 {
+				return Fit::default();
+			}
+			let (h, scale) = (self.row_height(ui, font), ui.scale);
+			let w = self.options.cell_width.apply(advance, scale);
+			// The rows published before layout were the last face's.
+			ui.style(self.root).var("--tv-lh", Length::Px(h));
+			self.sizing.face = Some(Face::of(&ui.node(self.drawn.rows_el).style().computed));
+			self.sizing.scale = scale;
+			let m = Metrics { font, w, h, advance };
+			self.sizing.metrics = Some(m);
+			ui.update_painted::<Cells, _>(self.drawn.rows_el, |cells| {
+				cells.frame.metrics = Some(m);
+				cells.frame.invalidate();
+			});
+			self.cursor.caret = None;
+			self.cursor.seen = None;
+		}
+		let Some(m) = self.sizing.metrics else {
+			return Fit::default();
+		};
+		let gfx::Size { w, h } = self.sizing.size;
+		let Some((cols, rows)) = grid_size(w - self.sizing.aside, h, m, self.options.padding) else {
+			return Fit::default();
+		};
+		let redocked = self
+			.dock
+			.docked
+			.is_some_and(|d| d.moved(self.docked_for(ui, ui.box_size(self.dock.el).h)));
+		// The content ends above the dock on the element's bottom edge, and
+		// the scrollbar's track spans the element: both follow every px.
+		let grown = (h - self.sizing.box_h).abs() >= 0.5;
+		let moved = ((grown || redocked) && !self.surfaces.blocks.is_empty())
+			|| (grown && ui.has_class(self.track.bar, "has"));
+		self.sizing.box_h = h;
+		let screen = term.screen();
+		// In device pixels, as kitty reports them: programs size images
+		// from them, and a Retina display's would be drawn from half
+		// as many pixels as it has. The pictures scale back by the cell
+		// ([`images`]).
+		let scale = ui.scale;
+		#[expect(
+			clippy::cast_possible_truncation,
+			clippy::cast_sign_loss,
+			reason = "cell sizes are small positive pixel counts"
+		)]
+		let cell = CellSize::new((m.w * scale).round() as u32, (m.h * scale).round() as u32);
+		let changed = (cols, rows) != (screen.cols(), screen.rows()) || screen.cell_size() != cell;
+		if !changed && !term.size_untold() {
+			if term.has_deferred_reflow() {
+				let due = self.sizing.sized + PROMPT_HOLD_MS;
+				if ui.now < due {
+					ui.wake_at(due);
+					return Fit { resize: None, draw: moved };
+				}
+				return Fit {
+					resize: Some(Resize { cols, rows, cell, tell: false, settle: true }),
+					draw:   moved,
+				};
+			}
+			return Fit { resize: None, draw: moved };
+		}
+		if changed {
+			self.sizing.sized = ui.now;
+		}
+		let due = self.sizing.sized + PROMPT_HOLD_MS;
+		let tell = !(screen.redraws_prompt() && ui.now < due);
+		let settle = !changed && ui.now >= due && term.has_deferred_reflow();
+		if !tell || (changed && cols != screen.cols()) {
+			ui.wake_at(due);
+		}
+		Fit { resize: Some(Resize { cols, rows, cell, tell, settle }), draw: changed || moved }
+	}
+}
+
+/// The columns × rows of `m`-sized cells that fit a `w`×`h` element minus
+/// its `(x, y)` padding; `None` while it has no size.
+pub fn grid_size(w: f32, h: f32, m: Metrics, (pad_x, pad_y): (f32, f32)) -> Option<(u16, u16)> {
+	if w <= 0.0 || h <= 0.0 {
+		return None;
+	}
+	#[expect(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		reason = "clamped to 2..=u16::MAX before the cast"
+	)]
+	let fit = |space: f32, cell: f32, min: f32| {
+		(space / cell).floor().clamp(min, f32::from(u16::MAX)) as u16
+	};
+	Some((fit(w - 2.0 * pad_x, m.w, 2.0), fit(h - 2.0 * pad_y, m.h, 1.0)))
+}

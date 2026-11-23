@@ -1355,7 +1355,7 @@ fn send_picks(st: &mut State, id: &str, picked: &[String]) {
 /// clicked one to it), draws at once and sends `change`. Nothing on a
 /// surface that does not listen.
 fn pick_row<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, item: &str, range: bool) {
-	if !st.listens {
+	if !st.host.listens {
 		return;
 	}
 	let Some(m) = st.nodes.get_mut(id) else {
@@ -1388,7 +1388,7 @@ fn head_handler<A: HasUi>(cx: &mut Cx<'_, A>, grid: NodeId, id: &str) {
 		else {
 			return;
 		};
-		if !st.listens {
+		if !st.host.listens {
 			return;
 		}
 		let Some(m) = st.nodes.get_mut(&id) else {
@@ -1459,7 +1459,7 @@ fn bar_handlers<A: HasUi>(cx: &mut Cx<'_, A>, bar: NodeId, id: &str) {
 			return;
 		};
 		ev.stop();
-		if !st.listens || ui.has_class(btn, "disabled") || ui.has_class(btn, "busy") {
+		if !st.host.listens || ui.has_class(btn, "disabled") || ui.has_class(btn, "busy") {
 			return;
 		}
 		let Some(m) = st.nodes.get_mut(&id) else {

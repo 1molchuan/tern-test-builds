@@ -141,11 +141,11 @@ pub(super) fn fetched(
 pub(super) fn main(args: &[String]) -> ExitCode {
 	let _span = tracing::debug_span!("remote_update").entered();
 	if !args.is_empty() {
-		eprintln!("usage: tern remote update");
+		stencil_trace::errln!("usage: tern remote update");
 		return ExitCode::from(2);
 	}
 	let fail = |message: &str| {
-		eprintln!("tern remote update: {message}");
+		stencil_trace::errln!("tern remote update: {message}");
 		ExitCode::FAILURE
 	};
 	// This user's own service (root's too), else, as root, the system's.

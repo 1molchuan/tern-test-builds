@@ -119,7 +119,7 @@ fn draw<A: HasUi>(
 	hosts: &mut Vec<NodeId>,
 ) {
 	for host in hosts.drain(..) {
-		cx.st.hover.forget(host);
+		cx.st.chrome.hover.forget(host);
 	}
 	cx.ui.clear_children(el);
 	let cited = text::append_cited(cx.ui, el, spans);
@@ -130,16 +130,19 @@ fn draw<A: HasUi>(
 		match look {
 			Look::Chip => {
 				for (chip, cite) in c.chips {
-					cx.st.hover.host_cite(chip, id, std::slice::from_ref(&cite));
+					cx.st
+						.chrome
+						.hover
+						.host_cite(chip, id, std::slice::from_ref(&cite));
 					hosts.push(chip);
 				}
 			},
 			Look::Pill => {
-				cx.st.hover.host_cite(c.pill, id, &c.cites);
+				cx.st.chrome.hover.host_cite(c.pill, id, &c.cites);
 				hosts.push(c.pill);
 			},
 			Look::Note => {
-				cx.st.hover.host_cite(c.el, id, &c.cites);
+				cx.st.chrome.hover.host_cite(c.el, id, &c.cites);
 				hosts.push(c.el);
 			},
 		}
@@ -238,8 +241,10 @@ fn fitting<A: HasUi>(cx: &Cx<'_, A>, node: &Node) -> Option<Fitting> {
 	Fitting::of(Props(node.props())).filter(|_| cx.env.cell.0 > 0.0)
 }
 
-/// Shows the full spans again where [`fit`] cut them, so the next layout
-/// measures the width the full text gets, not the cut text's. A cut whose
+/// Shows the full spans again where [`fit`] cut them.
+///
+/// The next layout then measures the width the full text gets, not the cut
+/// text's. A cut whose
 /// row lays out as it did when a measurement last confirmed it stands
 /// instead ([`row`]): nothing is drawn, and [`fit`] leaves it.
 pub fn unfit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {

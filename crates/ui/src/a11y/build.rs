@@ -486,14 +486,25 @@ impl Entry {
 	}
 }
 
+/// What one walk memoized of a node's place: one map entry rather than two
+/// maps kept in step. A matrix implies a space except while no space root is
+/// on the path ([`Walk::space`] memoizes nothing then), so each is optional.
+#[derive(Clone, Copy, Default)]
+struct Placed {
+	/// Its space ([`Walk::space`]); meaningful only once `spaced`.
+	space:  Option<NodeId>,
+	/// Whether `space` was memoized (`None` there is the viewport).
+	spaced: bool,
+	/// Its border box → space matrix ([`Walk::matrix`]), once asked.
+	matrix: Option<Mat4>,
+}
+
 /// Buffers reused across updates.
 #[derive(Default)]
 struct Scratch {
-	/// Border box → space matrices of the nodes visited so far
-	/// ([`Walk::matrix`]).
-	matrices:              HashMap<NodeId, Mat4>,
-	/// Spaces of the nodes visited so far ([`Walk::space`]).
-	spaces:                HashMap<NodeId, Option<NodeId>>,
+	/// Spaces and border box → space matrices of the nodes visited so far
+	/// ([`Walk::space`], [`Walk::matrix`]).
+	placed:                HashMap<NodeId, Placed>,
 	/// The space roots on the walk's path with their content space → space
 	/// matrix ([`Walk::root`]).
 	roots:                 HashMap<NodeId, Mat4>,
@@ -1020,8 +1031,7 @@ pub(super) fn update(
 		cache.window = None;
 		cache.focus = None;
 	}
-	cache.scratch.matrices.clear();
-	cache.scratch.spaces.clear();
+	cache.scratch.placed.clear();
 	cache.scratch.roots.clear();
 	cache.scratch.kids.clear();
 	#[cfg(test)]
@@ -1092,8 +1102,7 @@ impl Cache {
 		self.referrers.trim();
 		self.dependents.trim();
 		let s = &mut self.scratch;
-		s.matrices.trim();
-		s.spaces.trim();
+		s.placed.trim();
 		s.roots.trim();
 		s.bare.trim();
 		s.under.trim();
@@ -2200,15 +2209,17 @@ impl<'a> Walk<'a> {
 		if self.cache.scratch.roots.is_empty() {
 			return None;
 		}
-		if let Some(space) = self.cache.scratch.spaces.get(&id) {
-			return *space;
+		if let Some(p) = self.cache.scratch.placed.get(&id).filter(|p| p.spaced) {
+			return p.space;
 		}
 		let space = match self.doc.node(id).parent {
 			Some(p) if self.cache.scratch.roots.contains_key(&p) => Some(p),
 			Some(p) => self.space(p),
 			None => None,
 		};
-		self.cache.scratch.spaces.insert(id, space);
+		let p = self.cache.scratch.placed.entry(id).or_default();
+		p.space = space;
+		p.spaced = true;
 		space
 	}
 
@@ -2246,8 +2257,8 @@ impl<'a> Walk<'a> {
 	/// Matrix from `id`'s border box to its space ([`Self::space`];
 	/// memoized).
 	fn matrix(&mut self, id: NodeId) -> Mat4 {
-		if let Some(m) = self.cache.scratch.matrices.get(&id) {
-			return *m;
+		if let Some(m) = self.cache.scratch.placed.get(&id).and_then(|p| p.matrix) {
+			return m;
 		}
 		let doc = self.doc;
 		let (from, m, content) = match layout::layout_parent(doc, id) {
@@ -2269,7 +2280,7 @@ impl<'a> Walk<'a> {
 			_ => false,
 		};
 		let m = self.in_space(id, from, m, follows);
-		self.cache.scratch.matrices.insert(id, m);
+		self.cache.scratch.placed.entry(id).or_default().matrix = Some(m);
 		m
 	}
 

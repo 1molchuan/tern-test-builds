@@ -1,0 +1,418 @@
+use super::*;
+
+#[test]
+fn saves_only_values_off_their_defaults() {
+	assert_eq!(Settings::default().changes().expect("json"), serde_json::json!({}));
+	let mut settings = Settings { font_size: 15, ..Settings::default() };
+	settings.cursor.glide = 120;
+	settings.sqlite.drop.quoted = false;
+	settings.files.auto_save = AutoSave::AfterDelay(1200);
+	settings.prompt_parts.icons = Some(false);
+	settings
+		.keybinds
+		.insert(String::from("ctrl+a"), Binding::One(String::from("new_tab")));
+	let changes = settings.changes().expect("json");
+	assert_eq!(
+		changes,
+		serde_json::json!({
+			"font_size": 15,
+			"cursor": {"glide": 120},
+			"sqlite": {"drop": {"quoted": false}},
+			"files": {"auto_save": {"after_delay": 1200}},
+			"prompt_parts": {"icons": false},
+			"keybinds": {"ctrl+a": "new_tab"},
+		})
+	);
+	assert_eq!(Settings::parse(changes.to_string().as_bytes()), settings);
+}
+
+#[test]
+fn font_keys_move_both_sizes_and_keep_their_gap() {
+	let mut s = Settings::default();
+	s.zoom_font(16);
+	assert_eq!((s.font_size, s.ui_size()), (16, 16), "the interface follows until set apart");
+	s.set_font_size(18);
+	assert_eq!((s.font_size, s.ui_size()), (18, 16), "the Font size alone");
+	s.zoom_font(FONT_RANGE.1);
+	assert_eq!((s.font_size, s.ui_size()), (FONT_RANGE.1, FONT_RANGE.1 - 2), "stops at the end");
+	s.zoom_font(0);
+	assert_eq!((s.font_size, s.ui_size()), (FONT_RANGE.0 + 2, FONT_RANGE.0), "and the start");
+	s.reset_font();
+	assert_eq!((s.font_size, s.ui_font_size), (DEFAULT_FONT, None));
+}
+
+#[test]
+fn an_interface_size_set_apart_survives_a_reload() {
+	// Even at the default: were it left out, it would follow the Font
+	// size again.
+	let settings =
+		Settings { font_size: 16, ui_font_size: Some(DEFAULT_FONT), ..Settings::default() };
+	let saved = settings.changes().expect("json").to_string();
+	assert_eq!(Settings::parse(saved.as_bytes()).ui_size(), DEFAULT_FONT);
+}
+
+/// [`Settings::changes`] leaves out a section's fields at their defaults,
+/// so every section must read a left-out field as [`Settings::default`]'s.
+#[test]
+fn every_section_reads_left_out_fields_as_the_defaults() {
+	fn sections(value: &Value, path: &str, out: &mut Vec<String>) {
+		let Some(fields) = value.as_object() else {
+			return;
+		};
+		if !path.is_empty() {
+			if !schema::is_section(path) {
+				return;
+			}
+			out.push(path.to_owned());
+		}
+		for (key, field) in fields {
+			let key = if path.is_empty() {
+				key.clone()
+			} else {
+				format!("{path}.{key}")
+			};
+			sections(field, &key, out);
+		}
+	}
+	let defaults = serde_json::to_value(Settings::default()).expect("json");
+	let mut paths = Vec::new();
+	sections(&defaults, "", &mut paths);
+	for known in ["cursor", "prompt_parts", "files", "sqlite", "sqlite.drop", "carly", "agents"] {
+		assert!(paths.iter().any(|path| path == known), "{known} in {paths:?}");
+	}
+	for path in paths {
+		let mut tree = defaults.clone();
+		*tree
+			.pointer_mut(&format!("/{}", path.replace('.', "/")))
+			.expect("section") = serde_json::json!({});
+		let loaded: Settings =
+			serde_json::from_value(tree).unwrap_or_else(|error| panic!("{path}: {error}"));
+		assert_eq!(loaded, Settings::default(), "{path}");
+	}
+}
+
+#[test]
+fn load_drops_invalid_built_in_blank_and_duplicate_custom_agents() {
+	let dir = std::env::temp_dir().join(format!("tern-settings-agents-{}", std::process::id()));
+	std::fs::create_dir_all(&dir).expect("dir");
+	let agent =
+		|id: &str, command: &str| serde_json::json!({"id": id, "name": id, "command": command});
+	let custom = [
+		(agent("mine", "my-agent"), true),
+		(agent("Mine", "x"), false),
+		(agent("-mine", "x"), false),
+		(agent(&"a".repeat(65), "x"), false),
+		(agent("claude", "x"), false),
+		(agent("blank", "  "), false),
+		(agent("mine", "other"), false),
+	];
+	let json = serde_json::json!({
+		"agents": {"custom": custom.iter().map(|(agent, _)| agent.clone()).collect::<Vec<_>>()}
+	});
+	std::fs::write(dir.join("settings.json"), json.to_string()).expect("write");
+	let loaded = Settings::load_from(&dir);
+	let _ = std::fs::remove_dir_all(&dir);
+	let kept: Vec<_> = loaded
+		.agents
+		.custom
+		.iter()
+		.map(|agent| (agent.id.as_str(), agent.command.as_str()))
+		.collect();
+	assert_eq!(kept, [("mine", "my-agent")]);
+	assert_eq!(custom.iter().filter(|(_, keep)| *keep).count(), kept.len());
+}
+
+#[test]
+fn round_trips_defaults_missing_keys_and_clamps_the_font() {
+	let dir = std::env::temp_dir().join(format!("tern-settings-{}", std::process::id()));
+	let settings = Settings {
+		theme: ThemePref::Dark,
+		theme_light: Some(String::from("dark-nord")),
+		layout: Layout::Rail,
+		font_size: 15,
+		widgets: crate::widgets::classic(),
+		overscroll: false,
+		native_prompt: false,
+		prompt_style: PromptStyle::Starship,
+		prompt_parts: Parts {
+			palette: Some(stencil_term::prompt_bar::design::Palette::Nord),
+			shape: stencil_term::PromptShape::Chips,
+			char: stencil_term::prompt_bar::design::PromptChar::custom("»"),
+			icons: Some(false),
+			collapse: false,
+			layout: Some(stencil_term::Layout {
+				left:  vec![String::from("dir"), String::from("vcs")],
+				right: vec![String::from("kubecontext")],
+			}),
+			..Parts::default()
+		},
+		msaa: Msaa::X4,
+		keymap: KeymapPreset::Tmux,
+		keymap_prefix: String::from("ctrl+a"),
+		agent_placement: AgentPlacement::ReplaceIfAlone,
+		reduce_motion: ReduceMotion::On,
+		pointer_shape: PointerShape::Arrow,
+		scrollbar: Scrollbar::Always,
+		..Settings::default()
+	};
+	let changes = settings.changes().expect("json");
+	write(&dir, changes).expect("save");
+	assert_eq!(Settings::load_from(&dir), settings);
+	let saved = std::fs::read_to_string(dir.join(FILE)).expect("read");
+	assert!(saved.contains(r#""prompt_style": "starship""#), "{saved}");
+	assert!(saved.contains(r#""palette": "nord""#), "{saved}");
+	assert!(saved.contains(r#""char": "custom:»""#), "{saved}");
+	assert!(saved.contains(r#""msaa": "4x""#), "{saved}");
+	assert!(saved.contains(r#""keymap": "tmux""#), "{saved}");
+	assert!(saved.contains(r#""agent_placement": "replace_if_alone""#), "{saved}");
+	assert!(saved.contains(r#""reduce_motion": "on""#), "{saved}");
+	assert!(saved.contains(r#""pointer_shape": "arrow""#), "{saved}");
+	assert!(saved.contains(r#""scrollbar": "always""#), "{saved}");
+	assert_eq!(settings.prompt(), None);
+	assert_eq!(settings.render_options().msaa, 4);
+	std::fs::write(
+		dir.join(FILE),
+		br#"{"font_size": 400, "frames_queued": 0, "prompt_look": "native", "prompt_style": "bogus", "keymap": "zellij",
+		"prompt_parts": {"palette": "blob", "fill": "text", "shape": "zigzag", "layout": ["dir"]},
+		"keybinds": {"ctrl+a": "edit.select_all", "cmd+d": ["split_right", "new_tab"], "ctrl+b": []}}"#,
+	)
+	.expect("write");
+	let loaded = Settings::load_from(&dir);
+	let actions = |keys: &str| loaded.keybinds.get(keys).map(Binding::actions);
+	assert_eq!(actions("ctrl+a"), Some(["edit.select_all".to_owned()].as_slice()));
+	assert_eq!(actions("cmd+d"), Some(["split_right".to_owned(), "new_tab".to_owned()].as_slice()));
+	assert_eq!(actions("ctrl+b"), Some([].as_slice()));
+	assert_eq!(loaded.font_size, FONT_RANGE.1);
+	assert_eq!(loaded.frames_queued, 1);
+	assert_eq!(loaded.theme, ThemePref::Light);
+	assert_eq!(loaded.keymap, KeymapPreset::Tern);
+	assert_eq!(loaded.prompt(), Some(PromptStyle::Imported));
+	let parts = &loaded.prompt_parts;
+	assert_eq!(parts.palette, None, "an unknown palette is the preset's");
+	assert_eq!(parts.fill, Some(stencil_term::prompt_bar::design::Fill::Text));
+	assert_eq!(parts.layout, None);
+	assert!(parts.collapse);
+	let odd: Settings = serde_json::from_str(r#"{"prompt_parts":"classic"}"#).expect("parse");
+	assert_eq!(odd.prompt_parts, Parts::default());
+	std::fs::write(dir.join(FILE), b"not json").expect("write");
+	assert_eq!(Settings::load_from(&dir), Settings::default());
+	let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn frame_rate_is_optional_and_independent_of_vsync() {
+	assert_eq!(Settings::parse(br#"{"frame_rate":"60"}"#).frame_rate, FrameRate::Fps60);
+	let unknown = Settings::parse(br#"{"frame_rate":"75","font_size":16}"#);
+	assert_eq!(unknown.frame_rate, FrameRate::Display);
+	assert_eq!(unknown.font_size, 16);
+	let vsync_off = Settings::parse(br#"{"sync_to_display":false}"#);
+	assert_eq!(vsync_off.frame_rate, FrameRate::Display);
+	assert!(!vsync_off.render_options().vsync);
+	assert!(vsync_off.changes().unwrap().get("frame_rate").is_none());
+	for (frame_rate, expected) in
+		FrameRate::ALL
+			.into_iter()
+			.zip([None, Some(120), Some(60), Some(30)])
+	{
+		let settings = Settings { frame_rate, ..Settings::default() };
+		assert_eq!(settings.render_options().max_fps, expected);
+	}
+}
+
+#[test]
+fn an_unreadable_value_defaults_alone_and_saves_keep_what_did_not_read() {
+	let dir = std::env::temp_dir().join(format!("tern-settings-unread-{}", std::process::id()));
+	std::fs::create_dir_all(&dir).expect("dir");
+	std::fs::write(
+		dir.join(FILE),
+		br#"{"tabs": "vertical", "widgets": [{"id": "cwd"}], "surface_fold": true, "font_size": 15,
+		"from_a_newer_tern": {"x": 1}, "cursor": {"glide": "fast", "blink": false}}"#,
+	)
+	.expect("write");
+	let mut loaded = Settings::load_from(&dir);
+	assert_eq!(loaded.tabs, TabOrientation::default());
+	assert!(!loaded.widgets.is_empty() && loaded.surface_fold);
+	assert_eq!(loaded.font_size, 15);
+	assert_eq!((loaded.cursor.blink, loaded.cursor.glide), (false, 0));
+	loaded.font_size = 16;
+	loaded.widgets.clear();
+	write(&dir, loaded.changes().expect("json")).expect("save");
+	let saved: Value =
+		serde_json::from_slice(&std::fs::read(dir.join(FILE)).expect("read")).expect("json");
+	let _ = std::fs::remove_dir_all(&dir);
+	assert_eq!(
+		saved,
+		serde_json::json!({
+			"tabs": "vertical",
+			"surface_fold": true,
+			"font_size": 16,
+			"from_a_newer_tern": {"x": 1},
+			"cursor": {"glide": "fast", "blink": false},
+		})
+	);
+}
+
+#[test]
+fn removed_layout_names_and_null_widgets_load_leniently() {
+	let loaded: Settings =
+		serde_json::from_str(r#"{"layout":"Classic","font_size":15,"widgets":null}"#).expect("parse");
+	assert_eq!(loaded.layout, Layout::default());
+	assert_eq!(loaded.font_size, 15);
+	assert!(loaded.widgets.is_empty());
+	for name in ["Edge", "Strip", "bogus"] {
+		let loaded: Settings =
+			serde_json::from_str(&format!(r#"{{"layout":"{name}"}}"#)).expect("parse");
+		assert_eq!(loaded.layout, Layout::Tiles, "{name}");
+	}
+	let loaded: Settings = serde_json::from_str(r#"{"layout":"Studio"}"#).expect("parse");
+	assert_eq!(loaded.layout, Layout::Studio);
+}
+
+#[test]
+fn a_shown_status_bar_migrates_to_the_classic_widgets_once() {
+	let dir = std::env::temp_dir().join(format!("tern-settings-widgets-{}", std::process::id()));
+	std::fs::create_dir_all(&dir).expect("dir");
+	std::fs::write(dir.join(FILE), br#"{"status_bar": true}"#).expect("write");
+	let mut loaded = Settings::load_from(&dir);
+	assert_eq!(loaded.widgets, crate::widgets::classic());
+	write(&dir, loaded.changes().expect("json")).expect("save");
+	let saved: Value =
+		serde_json::from_slice(&std::fs::read(dir.join(FILE)).expect("read")).expect("json");
+	assert!(saved.get("widgets").is_some() && saved.get("status_bar").is_none(), "{saved}");
+	loaded.widgets.clear();
+	write(&dir, loaded.changes().expect("json")).expect("save");
+	let emptied = Settings::load_from(&dir);
+	std::fs::write(dir.join(FILE), br#"{"status_bar": true, "widgets": []}"#).expect("write");
+	let both = Settings::load_from(&dir);
+	let _ = std::fs::remove_dir_all(&dir);
+	assert!(emptied.widgets.is_empty());
+	assert!(both.widgets.is_empty());
+}
+
+#[test]
+fn dimming_turned_off_stays_off_until_changed() {
+	assert_eq!(Settings::parse(br#"{"dim_unfocused": true}"#).unfocused_dim, DEFAULT_DIM);
+	assert_eq!(Settings::parse(br#"{"unfocused_dim": 90}"#).unfocused_dim, MAX_DIM);
+	let both = br#"{"dim_unfocused": false, "unfocused_dim": 15}"#;
+	assert_eq!(Settings::parse(both).unfocused_dim, 15);
+	let dir = std::env::temp_dir().join(format!("tern-settings-dim-{}", std::process::id()));
+	std::fs::create_dir_all(&dir).expect("dir");
+	std::fs::write(dir.join(FILE), br#"{"dim_unfocused": false}"#).expect("write");
+	let mut loaded = Settings::load_from(&dir);
+	let off = loaded.unfocused_dim;
+	// Back to the default, which a save leaves out: the retired key
+	// must go with it, or the next load turns dimming off again.
+	loaded.unfocused_dim = DEFAULT_DIM;
+	write(&dir, loaded.changes().expect("json")).expect("save");
+	let reset = Settings::load_from(&dir);
+	let _ = std::fs::remove_dir_all(&dir);
+	assert_eq!(off, 0);
+	assert_eq!(reset.unfocused_dim, DEFAULT_DIM);
+}
+
+#[test]
+fn font_settings_round_trip_and_the_weight_clamps() {
+	let settings = Settings {
+		font_weight: 500,
+		ui_font: String::from("Inter"),
+		code_font: String::from("JetBrains Mono"),
+		..Settings::default()
+	};
+	let json = serde_json::to_vec(&settings).expect("serialize");
+	assert_eq!(Settings::parse(&json), settings);
+	assert_eq!(Settings::parse(br#"{"font_weight": 2000}"#).font_weight, WEIGHT_RANGE.1);
+	assert_eq!(Settings::parse(b"{}").font_weight, DEFAULT_WEIGHT);
+}
+
+#[test]
+fn new_blocks_read_older_kinds_and_round_trip_ask() {
+	assert_eq!(Settings::parse(b"{}").new_blocks, NewBlocks::Shell);
+	assert_eq!(Settings::parse(br#"{"new_blocks": "Agent"}"#).new_blocks, NewBlocks::Agent);
+	assert_eq!(Settings::parse(br#"{"new_blocks": "Shell"}"#).new_blocks, NewBlocks::Shell);
+	let settings = Settings { new_blocks: NewBlocks::Ask, ..Settings::default() };
+	let changes = settings.changes().expect("json");
+	assert_eq!(changes, serde_json::json!({"new_blocks": "Ask"}));
+	let json = serde_json::to_vec(&settings).expect("serialize");
+	assert_eq!(Settings::parse(&json), settings);
+	assert_eq!(
+		Settings::parse(br#"{"new_blocks": "Sometimes", "font_size": 15}"#).new_blocks,
+		NewBlocks::Shell,
+		"an unknown word leaves just this setting at its default"
+	);
+}
+
+#[test]
+fn chat_autocorrect_defaults_on_and_round_trips_off() {
+	assert!(Settings::default().chat_autocorrect);
+	assert!(Settings::parse(b"{}").chat_autocorrect);
+	let settings = Settings { chat_autocorrect: false, ..Settings::default() };
+	let changes = settings.changes().expect("json");
+	assert_eq!(changes, serde_json::json!({"chat_autocorrect": false}));
+	let json = serde_json::to_vec(&settings).expect("serialize");
+	assert_eq!(Settings::parse(&json), settings);
+	assert!(!Settings::parse(br#"{"chat_autocorrect": false}"#).chat_autocorrect);
+}
+
+#[test]
+fn cell_adjustments_round_trip_and_load_leniently() {
+	for (adjust, json) in [(CellAdjust::Px(-2), "-2"), (CellAdjust::Percent(12.5), r#""12.5%""#)] {
+		let settings =
+			Settings { adjust_cell_width: adjust, adjust_cell_height: adjust, ..Settings::default() };
+		let saved = serde_json::to_string(&settings).expect("serialize");
+		for key in ["adjust_cell_width", "adjust_cell_height"] {
+			assert!(saved.contains(&format!(r#""{key}":{json}"#)), "{saved}");
+		}
+		assert_eq!(Settings::parse(saved.as_bytes()), settings);
+	}
+	let loaded = Settings::parse(br#"{"adjust_cell_width": "-7%", "font_size": 15}"#);
+	assert_eq!(loaded.adjust_cell_width, CellAdjust::Percent(-7.0));
+	for bad in [r#""tall""#, "2.5", "40000", "null"] {
+		let loaded = Settings::parse(
+			format!(r#"{{"adjust_cell_width": {bad}, "adjust_cell_height": {bad}, "font_size": 15}}"#)
+				.as_bytes(),
+		);
+		assert_eq!(loaded.adjust_cell_width, CellAdjust::NONE, "{bad}");
+		assert_eq!(loaded.adjust_cell_height, CellAdjust::NONE, "{bad}");
+		assert_eq!(loaded.font_size, 15, "{bad}");
+	}
+}
+
+#[test]
+fn the_start_folder_resolves_under_home_and_falls_back_to_it() {
+	let home = tempfile::tempdir().expect("home");
+	let home = home.path();
+	let code = home.join("code");
+	std::fs::create_dir(&code).expect("code");
+	std::fs::write(home.join("notes.txt"), "").expect("file");
+	let absolute = code.to_string_lossy().into_owned();
+	for (text, want) in [
+		("", home.to_path_buf()),
+		("  ", home.to_path_buf()),
+		("~", home.to_path_buf()),
+		("~/code", code.clone()),
+		(" ~/code/ ", code.clone()),
+		("code", code.clone()),
+		(absolute.as_str(), code),
+		("~/missing", home.to_path_buf()),
+		("/nowhere/at/all", home.to_path_buf()),
+		("~/notes.txt", home.to_path_buf()),
+		("~code", home.to_path_buf()),
+	] {
+		assert_eq!(start_folder_in(text, home), want, "{text:?}");
+	}
+	let settings = Settings { start_folder: String::from("~/code"), ..Settings::default() };
+	let changes = settings.changes().expect("json");
+	assert_eq!(changes, serde_json::json!({"start_folder": "~/code"}));
+	assert_eq!(Settings::parse(changes.to_string().as_bytes()), settings);
+	assert_eq!(Settings::parse(b"{}").start_folder, "", "unset: home");
+}
+
+#[test]
+fn the_shell_setting_starts_from_home_after_a_tilde() {
+	let program = |shell: &str| Settings { shell: shell.to_owned(), ..Settings::default() };
+	let nu = crate::session::home_dir().join(".local/bin/nu");
+	assert_eq!(program(" ~/.local/bin/nu ").shell_program(), nu.to_string_lossy());
+	assert_eq!(program("/opt/homebrew/bin/nu").shell_program(), "/opt/homebrew/bin/nu");
+	assert_eq!(program("~nu").shell_program(), "~nu", "another user's home is not ours");
+	assert_eq!(program("").shell_program(), crate::profile::shell());
+}

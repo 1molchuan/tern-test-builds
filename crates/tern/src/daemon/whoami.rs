@@ -22,7 +22,9 @@ pub fn main() -> ExitCode {
 		None => false,
 		Some("--json") => true,
 		Some(other) => {
-			eprintln!("tern whoami: unknown argument {other}\nusage: tern whoami [--json]");
+			stencil_trace::errln!(
+				"tern whoami: unknown argument {other}\nusage: tern whoami [--json]"
+			);
 			return ExitCode::from(2);
 		},
 	};
@@ -32,7 +34,9 @@ pub fn main() -> ExitCode {
 			.ok()
 			.and_then(|p| p.parse::<u64>().ok()),
 	) else {
-		eprintln!("tern whoami: not inside a Tern pane ({PANE_SOCKET_ENV} and {PANE_ENV} are unset)");
+		stencil_trace::errln!(
+			"tern whoami: not inside a Tern pane ({PANE_SOCKET_ENV} and {PANE_ENV} are unset)"
+		);
 		return ExitCode::FAILURE;
 	};
 	match ask(std::path::Path::new(&socket), pane) {
@@ -45,15 +49,15 @@ pub fn main() -> ExitCode {
 			ExitCode::SUCCESS
 		},
 		Ok(Reply::Failed { error, .. }) => {
-			eprintln!("tern whoami: {error}");
+			stencil_trace::errln!("tern whoami: {error}");
 			ExitCode::FAILURE
 		},
 		Ok(_) => {
-			eprintln!("tern whoami: the session daemon answered something else");
+			stencil_trace::errln!("tern whoami: the session daemon answered something else");
 			ExitCode::FAILURE
 		},
 		Err(error) => {
-			eprintln!("tern whoami: {}: {error}", socket.display());
+			stencil_trace::errln!("tern whoami: {}: {error}", socket.display());
 			ExitCode::FAILURE
 		},
 	}

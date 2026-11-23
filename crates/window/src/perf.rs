@@ -581,7 +581,7 @@ impl Perf {
 		}
 		self.print.push(frame, gpu);
 		if self.print.frames.len() >= self.every {
-			eprintln!("perf {}", self.print.summary());
+			stencil_trace::errln!("perf {}", self.print.summary());
 			self.print = Window::default();
 		}
 	}
@@ -655,7 +655,7 @@ impl Perf {
 			stencil_trace::flush();
 		}
 		if self.every > 0 {
-			eprintln!("startup {marks}");
+			stencil_trace::errln!("startup {marks}");
 		}
 		if EXIT_WHEN_INTERACTIVE.load(Ordering::Relaxed) {
 			println!("{marks}");

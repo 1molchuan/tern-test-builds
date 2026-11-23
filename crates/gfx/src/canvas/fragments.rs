@@ -1,0 +1,1645 @@
+//! Fragment canvases: per-fragment planning state, level scheduling and the
+//! planning threads that render them in parallel.
+
+use super::*;
+
+mod levels;
+mod planners;
+
+pub use planners::*;
+
+/// A fragment's canvas and what it was last planned for.
+#[derive(Debug)]
+pub struct FragCanvas {
+	pub(crate) canvas:      Canvas,
+	/// Version of the recording last planned.
+	pub(super) version:     u64,
+	/// Logical size of the recording last planned.
+	pub(super) size:        [f32; 2],
+	/// Texels per local px of the canvas target.
+	pub(super) scale:       f32,
+	/// Raster scale the references wanted at the last plan (settle tracking).
+	pub(super) ideal:       f32,
+	/// Size of the canvas target, device px: its window of the full raster.
+	pub(super) px:          [u32; 2],
+	/// Where the window lies in the full raster and the texture size it
+	/// asks for ([`window_of`]).
+	pub(super) window:      Window,
+	/// Hash of the image contents the recording draws and of the values of
+	/// its layers' slots ([`Self::deps`]).
+	pub(super) deps:        u64,
+	/// Image and slot epochs at which `deps` was last checked.
+	pub(super) dep_epochs:  [u64; 2],
+	/// The slots of the layers of the recording `images` was listed for (its
+	/// own, not nested ones).
+	pub(super) slots:       Vec<crate::SlotId>,
+	/// The recording [`Self::deps`] last listed the images of, and
+	/// those images (each once, nested recordings' included).
+	pub(super) images:      Option<(Weak<Fragment>, Vec<ImageId>)>,
+	/// The external render nodes that recording draws (nested recordings'
+	/// included): their versions count as its images' contents do.
+	#[cfg(feature = "custom-gpu")]
+	pub(super) nodes:       Vec<Weak<dyn crate::RenderNode>>,
+	/// Every glyph of the last plan found atlas room (else the next frame
+	/// plans it again to draw them).
+	pub(super) complete:    bool,
+	/// Bumped by every plan that changed the canvas's pixels: keys the
+	/// minified copies parents cache.
+	pub(super) generation:  u64,
+	/// When last used by a side render or before it became hidden.
+	pub(super) shown:       Instant,
+	/// The last window frame drew it ([`Fragments::end_frame`]).
+	pub(super) on_screen:   bool,
+	/// Last frame that planned it.
+	pub(super) planned:     u64,
+	/// What parents read of its last plan (`None` before the first).
+	pub(super) published:   Option<Arc<Published>>,
+	/// What this frame plans it for ([`Fragments::schedule`]).
+	pub(super) next:        Option<View>,
+	/// Its recording draws SVG rasters or render nodes: it plans on
+	/// the caller's thread ([`Canvas::prepare_recording`]).
+	pub(super) uploads:     bool,
+	/// Commands of the recording it plans this frame.
+	pub(super) cmds:        usize,
+	/// Wall time (ms) of its last render: planning, uploading and recording
+	/// (`None` before the first).
+	pub(super) cost:        Option<f64>,
+	/// Its last plan left the fragments its recording references out: the
+	/// present pass draws them over it ([`Schedule::hoists`]). A frame that
+	/// wants it the other way plans it again.
+	pub(super) hoists:      bool,
+	/// The image half of [`Self::deps`] when last scheduled to plan.
+	pub(super) content:     u64,
+	/// The image half of [`Self::deps`] as last computed.
+	pub(super) images_hash: u64,
+	/// This frame it is scheduled for the recording, view and image contents
+	/// it last planned: only canvases it composites or its slots changed,
+	/// so it may replay that plan ([`Canvas::replay_plan`]).
+	pub(super) same:        bool,
+	/// The fragments its window draws, as last scheduled.
+	pub(super) draws:       Vec<FragmentId>,
+	/// What each fragment its last plan drew showed then ([`Shown`]): one
+	/// that shows something else since needs it planned again, whichever
+	/// frame it changed in ([`Self::composites_stale`]).
+	pub(super) composited:  Vec<(FragmentId, Option<Shown>)>,
+}
+
+/// What a frame plans of the fragments its scene draws
+/// ([`Fragments::schedule`]). [`Fragments::recycle`] takes it back once the
+/// frame rendered, so the next one fills the same allocations.
+#[derive(Debug, Default)]
+pub struct Schedule {
+	/// The newest recording of every fragment drawn.
+	pub(super) latest:  HashMap<FragmentId, Arc<Fragment>>,
+	/// Canvases to plan per dependency level: each canvas in a level after
+	/// every canvas it draws that plans too. Levels past the frame's last
+	/// are empty (kept for their allocations).
+	pub(super) levels:  Vec<Vec<FragmentId>>,
+	/// Every canvas to plan, children first: the submission order (less
+	/// the canvases [`Fragments::settle`] drops).
+	pub(super) order:   Vec<FragmentId>,
+	/// Canvases scheduled only because canvases they draw plan, with those
+	/// canvases (a range of `waiting`): each plans only when one of them
+	/// then shows something it did not draw ([`Fragments::settle`]).
+	pub(super) waits:   HashMap<FragmentId, Range<usize>>,
+	/// The canvases `waits` names, one run per waiting canvas.
+	pub(super) waiting: Vec<FragmentId>,
+	/// The final pass composites the scene's top-level fragments
+	/// ([`Compose::hoists`], and the scene allowed it): `pieces` in paint
+	/// order over the frame's own canvas, which plans without them.
+	pub(super) direct:  bool,
+	/// The canvases the present pass draws when `direct`.
+	pub(super) pieces:  Vec<Piece>,
+	/// The fragments among them whose recordings reference others drawn as
+	/// pieces of their own: their canvases plan without those (with no
+	/// fragment views at all, as every reference of theirs is hoisted).
+	pub(super) hoists:  Vec<FragmentId>,
+}
+
+impl Schedule {
+	/// Queues the atlas misses of every scheduled recording's scene in
+	/// placement order, so the first miss walks them all. It doesn't touch
+	/// pages or change atlas placement.
+	pub(crate) fn queue_rasters(&self, atlas: &mut Atlas) {
+		for id in &self.order {
+			if let Some(recording) = self.latest.get(id) {
+				atlas.queue_scene(&recording.scene);
+			}
+		}
+	}
+
+	/// Takes back the per-frame plan lists without discarding the graph.
+	pub(super) fn clear_plans(&mut self) {
+		for level in &mut self.levels {
+			level.clear();
+		}
+		self.order.clear();
+		self.waits.clear();
+		self.waiting.clear();
+	}
+
+	/// Discards the graph of a side render or an invalidated window.
+	pub(super) fn clear_graph(&mut self) {
+		self.latest.clear();
+		self.clear_composition();
+	}
+
+	pub(super) fn clear_composition(&mut self) {
+		self.direct = false;
+		self.pieces.clear();
+		self.hoists.clear();
+	}
+
+	/// The canvases the present pass draws over the frame's own, in paint
+	/// order, when it composites the scene's top-level fragments; `None`
+	/// when the frame's own canvas composites them.
+	pub(crate) fn pieces(&self) -> Option<&[Piece]> {
+		self.direct.then_some(&self.pieces[..])
+	}
+}
+
+/// Working memory of [`Fragments::schedule`]. The full visibility walk uses
+/// the first group; the stable window fast path consumes `graph` and `spare`.
+#[derive(Debug, Default)]
+pub(super) struct Scheduling {
+	/// Every fragment the scene reaches, children before their parents.
+	pub(super) all:           Vec<FragmentId>,
+	/// The fragments being walked ([`post_order`]).
+	pub(super) stack:         Vec<FragmentId>,
+	/// The fragments walked ([`post_order`]).
+	pub(super) visited:       HashSet<FragmentId>,
+	/// The scale each fragment's references want and what they show of it.
+	pub(super) wanted:        HashMap<FragmentId, (f32, Seen)>,
+	/// Ideal scale, raster scale, window and extent of every fragment that
+	/// shows.
+	pub(super) views:         HashMap<FragmentId, RasterView>,
+	/// The fragments each one's window draws: a range of `kid_ids`.
+	pub(super) kids:          HashMap<FragmentId, Range<usize>>,
+	/// The fragments `kids` names, one run per parent.
+	pub(super) kid_ids:       Vec<FragmentId>,
+	/// Deduplicates a single parent's `kid_ids` run while walking its
+	/// references.
+	pub(super) kid_seen:      HashSet<FragmentId>,
+	/// The fragments whose references were walked.
+	pub(super) done:          HashSet<FragmentId>,
+	/// The dependency level of every canvas that plans.
+	pub(super) level_of:      HashMap<FragmentId, usize>,
+	/// The images listed for a recording so far ([`FragCanvas::deps`]).
+	pub(super) image_set:     HashSet<ImageId>,
+	/// The slots listed for a recording so far ([`FragCanvas::deps`]).
+	pub(super) slot_set:      HashSet<crate::SlotId>,
+	/// The clips open around the commands [`Hoisting::walk`] is at.
+	pub(super) clips:         Vec<Option<[i32; 4]>>,
+	/// The last frame's schedule, with its window's graph still attached.
+	pub(super) spare:         Schedule,
+	pub(super) graph:         WindowGraph,
+	/// Whether the next recycle is taking back a side render's schedule.
+	pub(super) side:          bool,
+	/// Estimated render costs of the current level's read-only canvases.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) offload_costs: Vec<f64>,
+	/// Working buffers of [`offload`].
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) offload:       OffloadScratch,
+}
+
+/// Reusable working buffers of [`offload`].
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Default)]
+pub(super) struct OffloadScratch {
+	pub(super) off:     Vec<bool>,
+	pub(super) by_cost: Vec<usize>,
+	pub(super) lanes:   Vec<f64>,
+}
+
+/// The exact root frame parameters under which the visibility graph holds.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(super) struct GraphFrame {
+	pub(super) bounds:  [u32; 4],
+	pub(super) scale:   u32,
+	pub(super) compose: Compose,
+}
+
+/// Ideal scale, raster scale, window and extent of a showing fragment.
+pub(super) type RasterView = (f32, f32, Window, [u32; 2]);
+
+/// One showing fragment in the visibility graph. Its edges are already
+/// clipped to its window and cut in the full walk's order.
+#[derive(Debug)]
+pub(super) struct GraphNode {
+	pub(super) order:   usize,
+	pub(super) view:    RasterView,
+	pub(super) hoists:  bool,
+	pub(super) kids:    Vec<FragmentId>,
+	pub(super) parents: Vec<FragmentId>,
+}
+
+/// The visibility of the last window scene and the invalidation inputs
+/// that can change it. A version-only publication changes one recording;
+/// its waiting ancestors are reached by reverse edges, not by walking
+/// the recordings or checking the other visible canvases.
+#[derive(Debug, Default)]
+pub(super) struct WindowGraph {
+	pub(super) versions_known:     bool,
+	pub(super) frame:              Option<GraphFrame>,
+	pub(super) root_stamp:         u64,
+	pub(super) root_layout:        u64,
+	pub(super) root_refs:          Vec<Weak<Fragment>>,
+	/// Ids met more than once by discovery and whether their effective arcs
+	/// differed. A changed root reference needs a unique occurrence; a
+	/// publication can also replace repeated occurrences of a single arc.
+	pub(super) repeated:           HashMap<FragmentId, bool>,
+	pub(super) nodes:              HashMap<FragmentId, GraphNode>,
+	/// Membership of the last window plan, even if a side render replaces
+	/// `nodes` before the window's draw reaches the present pass.
+	pub(super) visible:            HashSet<FragmentId>,
+	/// Slot values read by reference visibility, as opposed to pixels alone.
+	pub(super) geometry:           HashMap<crate::SlotId, u64>,
+	pub(super) epochs:             [u64; 2],
+	pub(super) image_users:        HashSet<FragmentId>,
+	pub(super) slot_users:         HashSet<FragmentId>,
+	#[cfg(feature = "custom-gpu")]
+	pub(super) node_users:         HashSet<FragmentId>,
+	pub(super) publications:       HashSet<FragmentId>,
+	pub(super) retry:              HashSet<FragmentId>,
+	/// Reused queues for a delta visit, and whether each queued canvas has
+	/// a reason of its own or was only reached by a dependency edge.
+	pub(super) check:              HashSet<FragmentId>,
+	pub(super) dirty:              HashMap<FragmentId, bool>,
+	pub(super) queue:              Vec<FragmentId>,
+	pub(super) last_window:        Option<Instant>,
+	pub(super) membership_changed: bool,
+	#[cfg(test)]
+	pub(super) discoveries:        usize,
+	#[cfg(test)]
+	pub(super) walks:              usize,
+	#[cfg(test)]
+	pub(super) checked:            usize,
+}
+
+/// What the window schedule can keep. Visibility can move (for example
+/// during a scroll) while the same recordings still form the same graph.
+pub(super) enum ReuseGraph {
+	Neither,
+	Versions,
+	Visibility,
+}
+
+impl WindowGraph {
+	pub(super) fn remember_root(&mut self, scene: &Scene, inputs: GraphFrame, stable: bool) {
+		self.frame = stable.then_some(inputs);
+		self.root_stamp = scene.stamp();
+		self.root_layout = crate::plan::fragment_layout(scene);
+		if !self.versions_known {
+			self.root_refs.clear();
+			self.root_refs.extend(scene.fragments().map(Arc::downgrade));
+			self.versions_known = true;
+		}
+	}
+
+	pub(super) fn read_slots(&mut self, scene: &Scene, slots: &crate::slots::Slots) {
+		for id in crate::plan::fragment_slots(scene) {
+			self.geometry.entry(id).or_insert_with(|| slots.hash(id));
+		}
+	}
+
+	/// Compares only the root's reference inputs and changed recordings.
+	/// Placement changes rewalk visibility, not version/dependency order.
+	/// Changed topology or ambiguous version selection starts over.
+	pub(super) fn reuse(
+		&mut self,
+		scene: &Scene,
+		inputs: GraphFrame,
+		sh: &Shared,
+		newest: &HashMap<FragmentId, Arc<Fragment>>,
+		out: &mut Schedule,
+	) -> ReuseGraph {
+		if !self.versions_known {
+			return ReuseGraph::Neither;
+		}
+		let stamp = scene.stamp();
+		let epochs = [sh.image_epoch, sh.slots.epoch()];
+		let mut visible = self.frame == Some(inputs)
+			&& (stamp == self.root_stamp || crate::plan::fragment_layout(scene) == self.root_layout)
+			&& (self.epochs[1] == epochs[1]
+				|| self
+					.geometry
+					.iter()
+					.all(|(&id, &hash)| sh.slots.hash(id) == hash));
+		self.check.clear();
+		self.check.extend(self.retry.drain());
+		if self.epochs[0] != epochs[0] {
+			self.check.extend(&self.image_users);
+		}
+		if self.epochs[1] != epochs[1] {
+			self.check.extend(&self.slot_users);
+		}
+		self.epochs = epochs;
+		#[cfg(feature = "custom-gpu")]
+		self.check.extend(&self.node_users);
+
+		if stamp != self.root_stamp {
+			let mut roots = scene.fragments();
+			for known in &mut self.root_refs {
+				let Some(current) = roots.next() else {
+					return ReuseGraph::Neither;
+				};
+				if same_recording(known, current) {
+					continue;
+				}
+				let id = current.id;
+				let Some(old) = out.latest.get_mut(&id) else {
+					return ReuseGraph::Neither;
+				};
+				if !same_recording(known, old) || self.repeated.contains_key(&id) {
+					return ReuseGraph::Neither;
+				}
+				// Visibility uses the original arc's size even when a
+				// publication overrides the recording it draws.
+				visible &= old.size.map(f32::to_bits) == current.size.map(f32::to_bits);
+				let new = newest
+					.get(&id)
+					.filter(|p| p.version > current.version)
+					.unwrap_or(current);
+				if !Arc::ptr_eq(old, new) {
+					if new.version <= old.version || !same_references(old, new) {
+						return ReuseGraph::Neither;
+					}
+					visible = visible && same_fragment_layout(old, new);
+					*old = Arc::clone(new);
+					if self.nodes.contains_key(&id) {
+						self.check.insert(id);
+					}
+				}
+				*known = Arc::downgrade(current);
+			}
+			if roots.next().is_some() {
+				return ReuseGraph::Neither;
+			}
+			self.root_stamp = stamp;
+		}
+		for id in self.publications.drain() {
+			let Some(old) = out.latest.get_mut(&id) else {
+				continue;
+			};
+			let new = &newest[&id];
+			if new.version <= old.version {
+				continue;
+			}
+			if self.repeated.get(&id) == Some(&true) || !same_references(old, new) {
+				return ReuseGraph::Neither;
+			}
+			visible = visible && same_fragment_layout(old, new);
+			*old = Arc::clone(new);
+			if self.nodes.contains_key(&id) {
+				self.check.insert(id);
+			}
+		}
+		if visible {
+			ReuseGraph::Visibility
+		} else {
+			ReuseGraph::Versions
+		}
+	}
+
+	pub(super) fn dependents(&mut self, id: FragmentId, canvas: &FragCanvas) {
+		let has_images = canvas
+			.images
+			.as_ref()
+			.is_some_and(|(_, ids)| !ids.is_empty());
+		if has_images {
+			self.image_users.insert(id);
+		} else {
+			self.image_users.remove(&id);
+		}
+		if canvas.slots.is_empty() {
+			self.slot_users.remove(&id);
+		} else {
+			self.slot_users.insert(id);
+		}
+		#[cfg(feature = "custom-gpu")]
+		if canvas.nodes.is_empty() {
+			self.node_users.remove(&id);
+		} else {
+			self.node_users.insert(id);
+		}
+	}
+}
+
+/// Whether replacing the selected recording preserves its outgoing edges.
+pub(super) fn same_references(old: &Fragment, new: &Fragment) -> bool {
+	old.scene
+		.fragments()
+		.map(Arc::as_ptr)
+		.eq(new.scene.fragments().map(Arc::as_ptr))
+}
+
+/// Whether replacing the selected recording with the same references
+/// preserves every visibility / hoist decision based on its local scene.
+pub(super) fn same_fragment_layout(old: &Fragment, new: &Fragment) -> bool {
+	old.size.map(f32::to_bits) == new.size.map(f32::to_bits)
+		&& crate::plan::fragment_layout(&old.scene) == crate::plan::fragment_layout(&new.scene)
+}
+
+/// The canvases being scheduled, plus the frame inputs their plans consume.
+pub(super) struct SchedulingWork<'a> {
+	pub(super) sh:     &'a Shared,
+	pub(super) device: &'a gpu::Device,
+	pub(super) map:    &'a mut HashMap<FragmentId, FragCanvas>,
+	pub(super) born:   &'a mut u64,
+	pub(super) scale:  f32,
+	pub(super) now:    Option<Instant>,
+}
+
+impl Scheduling {
+	/// Checks only the invalidated canvases and reaches their waiting
+	/// ancestors by reverse edges. Sorting the affected subset in the
+	/// original postorder preserves both planning levels and paint order.
+	pub(super) fn plan_graph(
+		&mut self,
+		work: &mut SchedulingWork<'_>,
+		out: &mut Schedule,
+		full: bool,
+	) {
+		let Self { graph, level_of, image_set, slot_set, side, all, .. } = self;
+		graph.dirty.clear();
+		graph.queue.clear();
+		#[cfg(test)]
+		{
+			graph.checked = 0;
+		}
+		// On a full walk `all` supplies the original construction order.
+		// A delta checks only the invalidated set.
+		let mut check = std::mem::take(&mut graph.check);
+		let all_to_check = if full { &all[..] } else { &[] };
+		for id in all_to_check.iter().copied().chain(check.drain()) {
+			let Some(node) = graph.nodes.get(&id) else {
+				continue;
+			};
+			#[cfg(test)]
+			{
+				graph.checked += 1;
+			}
+			let (ideal, raster, window, px) = node.view;
+			let hoists = node.hoists;
+			// What it draws changed in frames it did not plan in: its last
+			// plan shows that out of date, though nothing it draws plans now.
+			let map = &*work.map;
+			let stale = map
+				.get(&id)
+				.is_some_and(|f| f.composites_stale(&node.kids, map));
+			let frag = &out.latest[&id];
+			let f = work.map.entry(id).or_insert_with(|| {
+				*work.born += 1;
+				let now = *work.now.get_or_insert_with(Instant::now);
+				FragCanvas::new(work.device, *work.born, now)
+			});
+			if *side {
+				f.shown = *work.now.get_or_insert_with(Instant::now);
+			}
+			f.ideal = ideal;
+			let deps = f.deps(frag, work.sh, image_set, slot_set);
+			graph.dependents(id, f);
+			let placed = !f.canvas.damage.full_redraw
+				&& f.hoists == hoists
+				&& f.version == frag.version
+				&& f.size == frag.size
+				&& f.scale == raster
+				&& f.px == px
+				&& f.window.at == window.at
+				&& f.complete;
+			let own = !placed || f.deps != deps || stale;
+			if own {
+				// Only its slots or what it composites changed: it may replay
+				// its last plan.
+				f.same = placed && f.content == f.images_hash;
+				f.content = f.images_hash;
+				f.deps = deps;
+				graph.dirty.insert(id, true);
+				graph.queue.push(id);
+			}
+		}
+		graph.check = check;
+
+		let WindowGraph { nodes, dirty, queue, .. } = graph;
+		let mut i = 0;
+		while let Some(&id) = queue.get(i) {
+			for &parent in &nodes[&id].parents {
+				if let std::collections::hash_map::Entry::Vacant(entry) = dirty.entry(parent) {
+					entry.insert(false);
+					queue.push(parent);
+				}
+			}
+			i += 1;
+		}
+		if full {
+			queue.clear();
+			queue.extend(all.iter().filter(|id| dirty.contains_key(*id)));
+		} else {
+			queue.sort_unstable_by_key(|id| nodes[id].order);
+		}
+
+		level_of.clear();
+		for &id in queue.iter() {
+			let node = &nodes[&id];
+			let (_, raster, window, px) = node.view;
+			let f = work
+				.map
+				.get_mut(&id)
+				.expect("a showing fragment has a canvas");
+			let frag = &out.latest[&id];
+			let below = node
+				.kids
+				.iter()
+				.filter_map(|k| level_of.get(k))
+				.max()
+				.copied();
+			if !dirty[&id] {
+				debug_assert!(below.is_some(), "a waiting canvas has a scheduled child");
+				// Nothing of its own changed: only what it composites.
+				f.same = !f.canvas.damage.full_redraw && f.complete;
+				let first = out.waiting.len();
+				out.waiting
+					.extend(node.kids.iter().filter(|k| level_of.contains_key(*k)));
+				out.waits.insert(id, first..out.waiting.len());
+			}
+			f.draws.clear();
+			f.draws.extend_from_slice(&node.kids);
+			f.version = frag.version;
+			f.size = frag.size;
+			f.scale = raster;
+			f.px = px;
+			f.window = window;
+			f.hoists = node.hoists;
+			f.cmds = frag.scene.cmds.len();
+			f.next = Some(View {
+				px,
+				scale: raster,
+				device: work.scale,
+				clear: Rgba::TRANSPARENT,
+				clip: Some(Rect::new(0.0, 0.0, frag.size[0], frag.size[1])),
+				window: Some(window),
+				drawable: None,
+			});
+			let level = below.map_or_default(|l| l + 1);
+			level_of.insert(id, level);
+			if out.levels.len() <= level {
+				out.levels.resize_with(level + 1, Vec::new);
+			}
+			out.levels[level].push(id);
+			out.order.push(id);
+		}
+	}
+}
+
+/// What a parent's plan reads of a fragment canvas besides its target's
+/// texels ([`Published`]): equal before and after a plan, the plan showed
+/// nothing new. The generation stands for the pixels and per-tile hashes:
+/// a plan that redraws nothing keeps both (tiles of another count damage
+/// the whole frame), and a recreated target redraws in full.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub(super) struct Shown {
+	pub(super) generation: u64,
+	pub(super) size:       [f32; 2],
+	pub(super) scale:      f32,
+	pub(super) at:         [u32; 2],
+	pub(super) px:         [u32; 2],
+}
+
+impl Shown {
+	/// What `f` shows parents now (`None` before its first plan).
+	pub(super) fn of(f: &FragCanvas) -> Option<Self> {
+		f.published.as_deref().map(|p| Self {
+			generation: p.generation,
+			size:       p.size,
+			scale:      p.scale,
+			at:         p.at,
+			px:         p.px,
+		})
+	}
+}
+
+/// The fragment canvases a frame planned, recorded and waiting for
+/// submission ([`Fragments::render`], then [`Self::submit`]).
+#[derive(Debug, Default)]
+pub struct Rendered {
+	/// How to open a serial recorder after the last one was cut.
+	pub(super) encoding:      Encoding,
+	/// Recorders in submission order (children first): one per canvas
+	/// rendered on a planning worker, and before a level's worker recorders
+	/// the caller's thread's so far (the levels below).
+	pub(crate) closed:        Vec<gpu::Commands>,
+	/// The recorder the canvases rendered on the caller's thread since the
+	/// last of `closed` recorded into: left open for the frame's own canvas
+	/// ([`Self::take_commands`]), submitted last.
+	pub(crate) open:          Option<gpu::Commands>,
+	/// What every fragment canvas publishes now that these rendered
+	/// ([`Self::take_views`]; `None` when none did).
+	pub(super) views:         Option<FragViews>,
+	/// The canvases the present pass draws over the frame's own, which
+	/// planned without them ([`Schedule::pieces`]); `None` when that canvas
+	/// composites every fragment itself.
+	pub(crate) pieces:        Option<Vec<Piece>>,
+	/// The fragments rendered, children before their parents.
+	pub(crate) planned:       Vec<FragmentId>,
+	/// Of those, the ones that replayed their last plan
+	/// ([`Canvas::replay_plan`]).
+	pub(crate) replayed:      u32,
+	/// Render passes they began.
+	pub(crate) passes:        u32,
+	/// Instanced draws they issued.
+	pub(crate) draws:         u32,
+	/// The frame's start timestamp was written by one of them.
+	pub(crate) stamped:       bool,
+	/// A canvas could not write all of its frame streams.
+	pub(crate) upload_failed: bool,
+}
+
+/// Where the serial recorders of a frame encode their passes.
+#[derive(Clone, Copy, Debug, Default)]
+pub enum Encoding {
+	/// Encode as the canvas records.
+	#[default]
+	Here,
+	/// Record owned calls for the window courier to encode.
+	#[cfg(any(target_os = "macos", target_os = "ios"))]
+	Ahead,
+}
+
+impl Encoding {
+	pub(super) fn commands(self, device: &gpu::Device) -> gpu::Commands {
+		match self {
+			Self::Here => device.commands(),
+			#[cfg(any(target_os = "macos", target_os = "ios"))]
+			Self::Ahead => device.recorded_commands(),
+		}
+	}
+}
+
+impl Rendered {
+	/// What every fragment canvas publishes after [`Fragments::render`], for
+	/// the frame's own canvas to composite; `None` when the frame rendered
+	/// none (their views are then as before it) or it was taken.
+	pub(crate) const fn take_views(&mut self) -> Option<FragViews> {
+		self.views.take()
+	}
+
+	/// Submits `commands`, the frame's last recorder (their open one
+	/// continued with the frame's own canvas, else that canvas's alone),
+	/// after these canvases', then presents `present`, the drawable its last
+	/// pass drew the frame into, with that submission. Runs on any thread.
+	pub(crate) fn submit(
+		self,
+		device: &gpu::Device,
+		commands: gpu::Commands,
+		present: Option<gpu::Drawable>,
+	) {
+		let Self { closed, open, .. } = self;
+		let _span = tracing::trace_span!("submit_passes", present = present.is_some()).entered();
+		device.submit(closed.into_iter().chain(open).chain([commands]), present);
+	}
+
+	/// The recorder the frame's own canvas records into after the fragment
+	/// canvases: their open one ([`Self::open`]), else a new one.
+	/// [`Self::submit`] submits it.
+	pub(crate) fn take_commands(&mut self, device: &gpu::Device) -> gpu::Commands {
+		self
+			.open
+			.take()
+			.unwrap_or_else(|| self.encoding.commands(device))
+	}
+
+	/// Sets the open recorder, if any, aside as the next in submission: a
+	/// level's worker recorders must follow it.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) fn cut(&mut self) {
+		self.closed.extend(self.open.take());
+	}
+}
+
+/// What [`Canvas::encode`] recorded: render passes begun and instanced draw
+/// calls issued, and whether the canvas replayed its last plan
+/// ([`Canvas::replay_plan`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Recorded {
+	pub(crate) passes:        u32,
+	pub(crate) draws:         u32,
+	pub(crate) replayed:      bool,
+	pub(crate) upload_failed: bool,
+}
+
+/// The smallest rect (`[x, y, w, h]`) holding all of `rects`; `None` for
+/// none.
+pub(super) fn bounds(rects: &[[u32; 4]]) -> Option<[u32; 4]> {
+	let (first, rest) = rects.split_first()?;
+	let mut lo = [first[0], first[1]];
+	let mut hi = [first[0] + first[2], first[1] + first[3]];
+	for r in rest {
+		lo = [lo[0].min(r[0]), lo[1].min(r[1])];
+		hi = [hi[0].max(r[0] + r[2]), hi[1].max(r[1] + r[3])];
+	}
+	Some([lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]])
+}
+
+/// Device px a draw's bounds are widened by before [`reaches`] tests them:
+/// float rounding of the quad's corners.
+pub(super) const REACH_PAD: f32 = 2.0;
+
+/// Whether `draw` can change a pixel of `rect` (`[x, y, w, h]`, device px) in a
+/// pass mapped by `g`. Non-finite bounds always reach.
+pub(super) fn reaches(draw: &Draw, g: &Globals, rect: [u32; 4]) -> bool {
+	bounds_reach(&draw.bounds, g.origin, g.scale, rect)
+}
+
+/// Whether what lies within `b` (logical px of a surface whose texel 0 is at
+/// `origin`, `scale` texels per px) can change a pixel of `rect`, as
+/// [`reaches`] tells for a draw with those bounds.
+pub fn bounds_reach(b: &Rect, origin: [f32; 2], scale: f32, rect: [u32; 4]) -> bool {
+	// Bounds the planner could not measure reach everything.
+	if ![b.x, b.y, b.w, b.h].iter().all(|v| v.is_finite()) {
+		return true;
+	}
+	let [ox, oy] = origin;
+	let x0 = (b.x - ox) * scale - REACH_PAD;
+	let y0 = (b.y - oy) * scale - REACH_PAD;
+	let x1 = (b.right() - ox) * scale + REACH_PAD;
+	let y1 = (b.bottom() - oy) * scale + REACH_PAD;
+	let [rx, ry, rw, rh] = rect.map(|v| v as f32);
+	!(x1 <= rx || y1 <= ry || x0 >= rx + rw || y0 >= ry + rh)
+}
+
+/// A canvas a planning worker rendered: its recorder, what it recorded (the
+/// render passes it began and draws it issued) and whether it wrote the
+/// start timestamp.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) type Encoded = (gpu::Commands, Recorded, bool);
+
+/// The canvases of the fragments frames draw, by [`FragmentId`]. Canvases a
+/// window frame did not draw stay, unplanned, within their [`Retention`]
+/// ([`Self::end_frame`], [`Self::trim`]).
+#[derive(Debug, Default)]
+pub struct Fragments {
+	pub(super) map:        HashMap<FragmentId, FragCanvas>,
+	/// Persistent published views of every fragment canvas, kept in sync with
+	/// [`Self::map`].
+	pub(super) views:      FragViews,
+	/// Canvases created so far: seeds each new canvas's generations, so a
+	/// canvas made again for an id never repeats a generation of the one
+	/// dropped before it (parents key their copies by id and generation).
+	pub(super) born:       u64,
+	/// Recordings published newer than the references scenes may still hold
+	/// ([`Self::publish`]): the newest version of their id is drawn.
+	pub(super) newest:     HashMap<FragmentId, Arc<Fragment>>,
+	/// Scratch of [`Self::end_frame`]: the canvases the frame did not draw.
+	pub(super) hidden:     Vec<Hidden>,
+	/// What of those stays ([`Self::set_options`]).
+	pub(super) retain:     Retention,
+	/// Threads planning the canvases a parallel level hands over.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) planners:   Planners,
+	/// [`Self::schedule`]'s working memory.
+	pub(super) scheduling: Scheduling,
+	/// Frames that rendered canvases so far ([`Self::epoch`]).
+	pub(super) epoch:      u64,
+	/// The last frame kept a canvas at a raster scale its references no
+	/// longer want ([`Self::settling`]).
+	pub(super) settling:   bool,
+	/// The thread submitting frames off the caller's
+	/// ([`Self::submit_ahead`], [`Self::show_ahead`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) courier:    Courier,
+	/// A window frame was submitted on the caller's thread
+	/// ([`Self::end_setup`]): the next ones may go through the courier.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) past_setup: bool,
+	/// A frame's passes the courier is submitting ([`Self::submit_ahead`]),
+	/// until [`Self::land`].
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) ahead:      Option<Arc<Flight<Outgoing>>>,
+}
+
+/// The budget of the canvases the last window frame did not draw
+/// ([`retained`]): [`RenderOptions::fragment_retain_bytes`] and
+/// [`RenderOptions::fragment_retain_age`].
+#[derive(Copy, Clone, Debug)]
+pub(super) struct Retention {
+	/// Most resident texel bytes ([`Canvas::resident_bytes`]) they keep.
+	pub(super) bytes: u64,
+	/// Longest one stays undrawn.
+	pub(super) age:   Duration,
+}
+
+impl Retention {
+	/// The budget `options` set.
+	pub(super) const fn of(options: &RenderOptions) -> Self {
+		Self { bytes: options.fragment_retain_bytes, age: options.fragment_retain_age }
+	}
+}
+
+impl Default for Retention {
+	/// [`RenderOptions::default`]'s budget.
+	fn default() -> Self {
+		Self::of(&RenderOptions::default())
+	}
+}
+
+/// A fragment canvas the last window frame did not draw ([`retained`]).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(super) struct Hidden {
+	/// The fragment the canvas draws.
+	pub(super) id:    FragmentId,
+	/// When a frame last drew it.
+	pub(super) shown: Instant,
+	/// Its resident texel bytes ([`Canvas::resident_bytes`]).
+	pub(super) bytes: u64,
+}
+
+/// Orders `hidden` most recently drawn first and returns how many of them
+/// are kept at `now`: the longest such prefix holding at most `budget`
+/// bytes and no canvas undrawn for more than `max_age`. The rest, the least
+/// recently drawn, are dropped.
+pub(super) fn retained(
+	now: Instant,
+	budget: u64,
+	max_age: Duration,
+	hidden: &mut [Hidden],
+) -> usize {
+	hidden.sort_unstable_by(|a, b| b.shown.cmp(&a.shown).then(b.id.get().cmp(&a.id.get())));
+	let mut bytes = 0u64;
+	hidden
+		.iter()
+		.position(|h| {
+			bytes = bytes.saturating_add(h.bytes);
+			bytes > budget || now.saturating_duration_since(h.shown) > max_age
+		})
+		.unwrap_or(hidden.len())
+}
+
+/// Records in `latest` the newest recording of every fragment `scene`
+/// references, nested ones included (up to [`MAX_DEPTH`] levels).
+/// A version [`Fragments::publish`]ed for a referenced id stands for every
+/// older one.
+pub(super) fn latest_versions(
+	scene: &Scene,
+	depth: usize,
+	published: &HashMap<FragmentId, Arc<Fragment>>,
+	latest: &mut HashMap<FragmentId, Arc<Fragment>>,
+	repeated: &mut HashMap<FragmentId, bool>,
+) {
+	if depth >= MAX_DEPTH {
+		return;
+	}
+	for fragment in scene.fragments() {
+		let fragment = published
+			.get(&fragment.id)
+			.filter(|newer| newer.version > fragment.version)
+			.unwrap_or(fragment);
+		if let Some(f) = latest.get(&fragment.id) {
+			*repeated.entry(fragment.id).or_default() |= !Arc::ptr_eq(f, fragment);
+			if f.version >= fragment.version {
+				continue;
+			}
+		}
+		latest.insert(fragment.id, Arc::clone(fragment));
+		latest_versions(&fragment.scene, depth + 1, published, latest, repeated);
+	}
+}
+
+/// Appends to `order` every fragment reachable from `scene` through the
+/// `latest` recordings, children before their parents. References to a
+/// fragment being walked (itself or an ancestor) are cut.
+pub(super) fn post_order(
+	scene: &Scene,
+	latest: &HashMap<FragmentId, Arc<Fragment>>,
+	stack: &mut Vec<FragmentId>,
+	seen: &mut HashSet<FragmentId>,
+	order: &mut Vec<FragmentId>,
+) {
+	if stack.len() >= MAX_DEPTH {
+		return;
+	}
+	for fragment in scene.fragments() {
+		let id = fragment.id;
+		if stack.contains(&id) {
+			continue;
+		}
+		let Some(frag) = latest.get(&id) else {
+			continue;
+		};
+		if !seen.insert(id) {
+			continue;
+		}
+		stack.push(id);
+		post_order(&frag.scene, latest, stack, seen, order);
+		stack.pop();
+		order.push(id);
+	}
+}
+
+/// Commands of a recording [`Hoisting::walk`] reads looking for its first
+/// fragment reference.
+pub(super) const HOIST_PREFIX: usize = 64;
+
+/// The device px `v` logical px lies at when that is a whole one at `scale`
+/// (within a thousandth), which a 1:1 copy of texels needs.
+pub(super) fn whole_px(v: f32, scale: f32) -> Option<i32> {
+	let px = v * scale;
+	let whole = px.round();
+	((px - whole).abs() <= 1e-3 && whole.abs() < 1e7).then_some(whole as i32)
+}
+
+/// The part two `[x0, y0, x1, y1]` rects share (empty when an end is not
+/// past its start).
+pub(super) fn meet(a: [i32; 4], b: [i32; 4]) -> [i32; 4] {
+	[a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]
+}
+
+/// Lists the fragment canvases the present pass can draw itself
+/// ([`Fragments::schedule`] with [`Compose::Present`]) instead of the canvas
+/// of the scene referencing them compositing them into its own target.
+///
+/// A scene is composed this way when, from its first fragment reference on,
+/// it holds nothing but references, plain clips and layers faded out
+/// altogether ([`unseen`]): whatever shows of what it draws itself then lies
+/// under every fragment it references, so its canvas without them followed
+/// by theirs in recording order paints the same picture. Each
+/// reference must draw its fragment 1:1 at a whole device px (the present
+/// pass copies texels) outside any layer, under clips that are whole device
+/// px rects. A referenced fragment whose recording is composed this way too
+/// is hoisted in turn: its canvas (none when it draws nothing itself) is a
+/// piece and its references are pieces after it, clipped to its box.
+/// Recordings that are not stay one piece, composited by their own canvas.
+/// Not attempted: content of the scene after a reference that happens not to
+/// overlap it, rounded clips, references inside layers or drawn scaled.
+pub(super) struct Hoisting<'a> {
+	/// The newest recording of every fragment the frame draws.
+	pub(super) latest: &'a HashMap<FragmentId, Arc<Fragment>>,
+	/// Device px per logical px of the frame.
+	pub(super) scale:  f32,
+	/// The fragments being walked: a reference to one of them is cut, as
+	/// planning cuts it.
+	pub(super) stack:  &'a mut Vec<FragmentId>,
+	/// The clips open around the command walked, each with everything
+	/// around it (`None`: one of them is no whole device px rect).
+	pub(super) clips:  &'a mut Vec<Option<[i32; 4]>>,
+	/// The canvases to draw, in paint order.
+	pub(super) pieces: &'a mut Vec<Piece>,
+	/// The fragments among them whose references became pieces.
+	pub(super) hoists: &'a mut Vec<FragmentId>,
+}
+
+impl Hoisting<'_> {
+	/// Lists the pieces of `scene`, the recording of fragment `me` with the
+	/// clip around its reference (`None`: the frame's scene, whose own
+	/// canvas the present pass draws first anyway), with its local origin at
+	/// device px `at` and its content clipped to `clip`. False, with nothing
+	/// listed, when the scene is not composed this way (it references
+	/// nothing, or [`Self::commands`] refuses it).
+	pub(super) fn walk(
+		&mut self,
+		scene: &Scene,
+		me: Option<(FragmentId, [i32; 4])>,
+		at: [i32; 2],
+		clip: [i32; 4],
+	) -> bool {
+		// Looked for among its first commands only: a long recording is a
+		// canvas of its own, and is not read again every frame to find out.
+		let Some(first) = scene
+			.cmds_to_last_fragment()
+			.iter()
+			.take(HOIST_PREFIX)
+			.position(|cmd| matches!(cmd, Cmd::Fragment { .. }))
+		else {
+			return false;
+		};
+		let (clips, pieces, hoists) = (self.clips.len(), self.pieces.len(), self.hoists.len());
+		let composed = self.commands(&scene.cmds, first, me, at, clip);
+		self.clips.truncate(clips);
+		if !composed {
+			self.pieces.truncate(pieces);
+			self.hoists.truncate(hoists);
+		}
+		composed
+	}
+
+	/// [`Self::walk`] of `cmds`, whose first fragment reference is at
+	/// `first`; what it listed is taken back by the caller when it refuses.
+	pub(super) fn commands(
+		&mut self,
+		cmds: &[Cmd],
+		first: usize,
+		me: Option<(FragmentId, [i32; 4])>,
+		at: [i32; 2],
+		clip: [i32; 4],
+	) -> bool {
+		let scale = self.scale;
+		let base = self.clips.len();
+		// The rect in device px of the frame, when its edges are whole ones.
+		let px = |r: &Rect| {
+			Some([
+				at[0] + whole_px(r.x, scale)?,
+				at[1] + whole_px(r.y, scale)?,
+				at[0] + whole_px(r.right(), scale)?,
+				at[1] + whole_px(r.bottom(), scale)?,
+			])
+		};
+		// What the clips open here leave of `clip`.
+		let open = |clips: &[Option<[i32; 4]>]| {
+			if clips.len() > base {
+				clips.last().copied().flatten()
+			} else {
+				Some(clip)
+			}
+		};
+		// What the scene draws itself: its canvas keeps it.
+		let (mut own, mut layers) = (false, 0_usize);
+		for cmd in &cmds[..first] {
+			match cmd {
+				Cmd::PushClip(rect, radii) => {
+					let around = open(&self.clips[..]);
+					let inner = px(rect).filter(|_| radii.is_zero());
+					self.clips.push(around.zip(inner).map(|(a, b)| meet(a, b)));
+				},
+				// No rect: nothing is hoisted from under it.
+				Cmd::PushPathClip { .. } => self.clips.push(None),
+				Cmd::PopClip => {
+					if self.clips.len() == base {
+						return false;
+					}
+					self.clips.pop();
+				},
+				Cmd::PushLayer(_) => {
+					layers += 1;
+					own = true;
+				},
+				Cmd::PopLayer => {
+					layers = layers.saturating_sub(1);
+				},
+				_ => own = true,
+			}
+		}
+		if layers != 0 || open(&self.clips[..]).is_none() {
+			return false;
+		}
+		if own && let Some((id, clip)) = me {
+			self.pieces.push(Piece { id, at, clip });
+			self.hoists.push(id);
+		}
+		let mut rest = cmds[first..].iter();
+		while let Some(cmd) = rest.next() {
+			match cmd {
+				// A layer faded out altogether paints over no reference: it
+				// stays in the scene's own canvas, which draws under them.
+				Cmd::PushLayer(layer) if unseen(layer) => {
+					let mut depth = 1_usize;
+					for inner in rest.by_ref() {
+						match inner {
+							Cmd::PushLayer(_) => depth += 1,
+							Cmd::PopLayer if depth == 1 => break,
+							Cmd::PopLayer => depth -= 1,
+							_ => {},
+						}
+					}
+				},
+				Cmd::PushClip(rect, radii) => {
+					let (Some(around), Some(inner)) = (open(&self.clips[..]), px(rect)) else {
+						return false;
+					};
+					if !radii.is_zero() {
+						return false;
+					}
+					self.clips.push(Some(meet(around, inner)));
+				},
+				Cmd::PopClip => {
+					if self.clips.len() == base {
+						return false;
+					}
+					self.clips.pop();
+				},
+				Cmd::Fragment { rect, fragment } => {
+					let Some(around) = open(&self.clips[..]) else {
+						return false;
+					};
+					let frag = self.latest.get(&fragment.id).unwrap_or(fragment);
+					let [w, h] = frag.size;
+					if (rect.w - w).abs() > 1e-3 || (rect.h - h).abs() > 1e-3 {
+						return false;
+					}
+					let (Some(x), Some(y)) = (whole_px(rect.x, scale), whole_px(rect.y, scale)) else {
+						return false;
+					};
+					let at = [at[0] + x, at[1] + y];
+					// Its content is clipped to its box, as its canvas is.
+					let [bw, bh] = [w, h].map(|v| (v * scale - 1e-3).ceil().clamp(0.0, 1e7) as i32);
+					let inside = meet(around, [at[0], at[1], at[0] + bw, at[1] + bh]);
+					if inside[2] <= inside[0] || inside[3] <= inside[1] {
+						continue;
+					}
+					if self.stack.len() >= MAX_DEPTH || self.stack.contains(&frag.id) {
+						continue;
+					}
+					let id = frag.id;
+					let frag = Arc::clone(frag);
+					self.stack.push(id);
+					let hoisted = self.walk(&frag.scene, Some((id, around)), at, inside);
+					self.stack.pop();
+					if !hoisted {
+						self.pieces.push(Piece { id, at, clip: around });
+					}
+				},
+				_ => return false,
+			}
+		}
+		true
+	}
+}
+
+/// Whether `layer` shows nothing whatever it holds: its own opacity is zero
+/// for good (no value slot fades it in while compositing), and it filters no
+/// backdrop.
+pub(super) fn unseen(layer: &crate::Layer) -> bool {
+	layer.opacity <= 0.0 && layer.slot.is_none() && layer.backdrop.is_empty()
+}
+
+impl FragCanvas {
+	/// Hash of the image contents, animated slots and custom nodes the
+	/// recording draws. Images are listed once per recording and hashed
+	/// only when their epoch changes. Custom nodes report versions directly.
+	/// `image_set` and `slot_set` are scratch for a new listing.
+	pub(super) fn deps(
+		&mut self,
+		recording: &Arc<Fragment>,
+		sh: &Shared,
+		image_set: &mut HashSet<ImageId>,
+		slot_set: &mut HashSet<crate::SlotId>,
+	) -> u64 {
+		let slots = &sh.slots;
+		let epochs = [sh.image_epoch, slots.epoch()];
+		let same = self
+			.images
+			.as_ref()
+			.is_some_and(|(r, _)| same_recording(r, recording));
+		let has_nodes = {
+			#[cfg(feature = "custom-gpu")]
+			{
+				!self.nodes.is_empty()
+			}
+			#[cfg(not(feature = "custom-gpu"))]
+			{
+				false
+			}
+		};
+		let images_changed = self.dep_epochs[0] != epochs[0]
+			&& self.images.as_ref().is_some_and(|(_, ids)| !ids.is_empty());
+		let slots_changed = self.dep_epochs[1] != epochs[1] && !self.slots.is_empty();
+		self.dep_epochs = epochs;
+		if same && !images_changed && !slots_changed && !has_nodes {
+			return self.deps;
+		}
+		if !same {
+			let (listed, ids) = self.images.get_or_insert_with(|| (Weak::new(), Vec::new()));
+			*listed = Arc::downgrade(recording);
+			image_set.clear();
+			ids.clear();
+			ids.extend(
+				recording
+					.scene
+					.image_dependencies()
+					.filter(|id| image_set.insert(*id)),
+			);
+			slot_set.clear();
+			self.slots.clear();
+			self.slots.extend(
+				recording
+					.scene
+					.own_slots()
+					.filter(|id| slot_set.insert(*id)),
+			);
+			#[cfg(feature = "custom-gpu")]
+			{
+				self.nodes.clear();
+				crate::node::collect(&recording.scene, &mut self.nodes);
+			}
+		}
+		// The nodes' versions (0 without any) seed the images' hash.
+		#[cfg(feature = "custom-gpu")]
+		let seed = crate::node::versions(&self.nodes);
+		#[cfg(not(feature = "custom-gpu"))]
+		let seed = 0;
+		let h = self.images.as_ref().map_or(seed, |(_, ids)| {
+			ids.iter()
+				.fold(seed, |h, &id| crate::damage::mix(h, crate::damage::image_hash(&sh.images, id)))
+		});
+		self.images_hash = h;
+		self
+			.slots
+			.iter()
+			.fold(h, |h, &id| crate::damage::mix(h, slots.hash(id)))
+	}
+
+	/// A canvas never planned, the `born`-th made: its generations start at
+	/// `born << 32`, apart from every earlier canvas's.
+	pub(super) fn new(device: &gpu::Device, born: u64, now: Instant) -> Self {
+		Self {
+			canvas: Canvas::new(device),
+			version: 0,
+			size: [0.0; 2],
+			scale: 0.0,
+			ideal: 0.0,
+			px: [0; 2],
+			window: Window { at: [0; 2], cap: [0; 2] },
+			deps: 0,
+			dep_epochs: [0; 2],
+			slots: Vec::new(),
+			images: None,
+			#[cfg(feature = "custom-gpu")]
+			nodes: Vec::new(),
+			complete: true,
+			generation: born << 32,
+			shown: now,
+			on_screen: false,
+			planned: 0,
+			published: None,
+			next: None,
+			uploads: false,
+			cmds: 0,
+			cost: None,
+			hoists: false,
+			content: 0,
+			images_hash: 0,
+			same: false,
+			draws: Vec::new(),
+			composited: Vec::new(),
+		}
+	}
+
+	/// Whether one of `kids` (fragments its window draws) shows parents
+	/// something else than when this canvas's last plan drew it, or that plan
+	/// drew none of it: the canvas then shows it out of date, whatever frame
+	/// it changed in, one this canvas did not plan in included (a side render
+	/// after window frames whose present pass drew it as a piece, or the
+	/// reverse).
+	pub(super) fn composites_stale(
+		&self,
+		kids: &[FragmentId],
+		map: &HashMap<FragmentId, Self>,
+	) -> bool {
+		kids.iter().any(|kid| {
+			let now = map.get(kid).and_then(Shown::of);
+			self
+				.composited
+				.iter()
+				.find(|(id, _)| id == kid)
+				.is_none_or(|&(_, then)| then != now)
+		})
+	}
+
+	/// Estimated wall time (ms) of rendering it this frame: its last
+	/// measured render, or at least [`CMD_MS`] per command of the recording
+	/// when it was never rendered or redraws in full.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) fn estimate(&self) -> f64 {
+		let cold = self.cmds as f64 * CMD_MS;
+		match self.cost {
+			Some(ms) if self.canvas.damage.full_redraw => ms.max(cold),
+			Some(ms) => ms,
+			None => cold,
+		}
+	}
+
+	/// Plans this canvas for its scheduled view, uploads and records it into
+	/// `commands` (the first pass it begins takes `stamp`, when still there),
+	/// and publishes the result for parents. The upload is skipped when the
+	/// plan encodes nothing. Returns what it recorded. Sets [`Self::cost`] to
+	/// the wall time this took.
+	pub(super) fn render(
+		&mut self,
+		sh: &mut Access<'_>,
+		device: &gpu::Device,
+		frags: &FragViews,
+		id: FragmentId,
+		recording: &Fragment,
+		commands: &mut gpu::Commands,
+		stamp: &mut Option<gpu::Stamp<'_>>,
+	) -> Recorded {
+		let start = web_time::Instant::now();
+		let _span = tracing::trace_span!("fragment_canvas", commands = self.cmds).entered();
+		let view = self.next.take().unwrap_or_else(|| View {
+			px:       self.px,
+			scale:    self.scale,
+			device:   self.scale,
+			clear:    Rgba::TRANSPARENT,
+			clip:     Some(Rect::new(0.0, 0.0, self.size[0], self.size[1])),
+			window:   Some(self.window),
+			drawable: None,
+		});
+		let canvas = &mut self.canvas;
+		// Only what it composites or its slots changed: patching the last
+		// plan is all a new one would change.
+		let replayed = self.same && canvas.replay_plan(sh, device, frags, &recording.scene, view);
+		if !replayed {
+			canvas.plan(sh, device, frags, Some(id), &recording.scene, view);
+			self.planned = sh.frame;
+		}
+		if !canvas.encodes_nothing() {
+			if replayed && !canvas.replay.patched && canvas.holds_upload() {
+				canvas.keep_upload(sh);
+			} else if !canvas.upload(sh) {
+				canvas.abandon_plan(sh.frame);
+				self.planned = sh.frame;
+				self.complete = false;
+				self.published = None;
+				return Recorded { upload_failed: true, ..Recorded::default() };
+			}
+		}
+		self.complete = canvas.bufs.missing == 0;
+		// A moved window's new target is new pixels too, whatever it redraws.
+		if canvas.damage.redraw.as_ref().is_none_or(|r| !r.is_empty()) || canvas.frame.shift.is_some()
+		{
+			self.generation += 1;
+		}
+		self.published = canvas.frame.frame_target.as_ref().map(|t| {
+			Arc::new(Published {
+				size:       self.size,
+				scale:      self.scale,
+				at:         self.window.at,
+				px:         self.px,
+				dims:       [t.w, t.h],
+				generation: self.generation,
+				tiles:      canvas.damage.tiles.clone(),
+				bind:       t.bind.clone(),
+				blank:      canvas.blank(),
+			})
+		});
+		let mut recorded = canvas.encode(Env { sh, frags }, commands, stamp);
+		recorded.replayed = replayed;
+		self.cost = Some(ms_since(start));
+		recorded
+	}
+
+	/// [`Self::render`] into a recorder of its own; the first pass takes
+	/// `stamp`, if given. Returns the recorder, what it recorded and whether
+	/// `stamp` was written.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) fn render_alone(
+		&mut self,
+		sh: &mut Access<'_>,
+		device: &gpu::Device,
+		frags: &FragViews,
+		id: FragmentId,
+		recording: &Fragment,
+		stamp: Option<&Stamp>,
+	) -> Encoded {
+		let mut commands = device.commands();
+		let mut writes = stamp.map(Stamp::writes);
+		let recorded = self.render(sh, device, frags, id, recording, &mut commands, &mut writes);
+		let stamped = stamp.is_some() && writes.is_none();
+		(commands, recorded, stamped)
+	}
+}
+
+/// Milliseconds since `start`.
+pub(super) fn ms_since(start: web_time::Instant) -> f64 {
+	start.elapsed().as_secs_f64() * 1000.0
+}
+
+/// Which of a dependency level's read-only canvases, of estimated render
+/// costs `costs` (ms), go to `workers` planning threads while the caller's
+/// thread renders the others. Costliest first, each canvas goes where it
+/// would be done soonest: the caller's thread, or the least loaded thread
+/// at [`HANDOFF_MS`] more (ties stay on the caller, and so does every
+/// canvas cheaper than the handoff). All `false` when handing over gains
+/// nothing: the level then renders in turn on the caller's thread.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn offload<'a>(
+	costs: &[f64],
+	workers: usize,
+	scratch: &'a mut OffloadScratch,
+) -> &'a [bool] {
+	scratch.off.clear();
+	scratch.off.resize(costs.len(), false);
+	if costs.len() < 2 || workers == 0 {
+		return &scratch.off;
+	}
+	scratch.by_cost.clear();
+	scratch.by_cost.extend(0..costs.len());
+	scratch
+		.by_cost
+		.sort_by(|&a, &b| costs[b].total_cmp(&costs[a]));
+	let mut caller = 0.0;
+	scratch.lanes.clear();
+	scratch.lanes.resize(workers.min(costs.len() - 1), 0.0_f64);
+	for &i in &scratch.by_cost {
+		let cost = costs[i];
+		let Some(lane) = scratch.lanes.iter_mut().min_by(|a, b| a.total_cmp(b)) else {
+			break;
+		};
+		let there = *lane + cost + HANDOFF_MS;
+		if cost >= HANDOFF_MS && there < caller + cost {
+			*lane = there;
+			scratch.off[i] = true;
+		} else {
+			caller += cost;
+		}
+	}
+	&scratch.off
+}
+
+/// Planning threads a level can hand canvases to ([`Planners`]): one less
+/// than the available parallelism (the caller's thread renders too), at
+/// most `max` ([`RenderOptions::planner_lanes`]) and at least one. The
+/// parallelism is read once: the query is a syscall (cgroup files on
+/// Linux), and the planners it sizes do not grow either.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn lanes(max: usize) -> usize {
+	static PARALLELISM: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
+		std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
+	});
+	PARALLELISM.saturating_sub(1).clamp(1, max.max(1))
+}
+
+/// The fraction of the device scale from which a fragment canvas stays at
+/// device scale: a small transform (a phone's card shrunk beside its drawer)
+/// samples the full-size raster, slightly minified, instead of rasterizing
+/// every pane and its glyphs again at a new scale on the way in and out.
+pub(super) const NEAR_DEVICE: f32 = 0.8;
+
+/// Raster scale and full raster size (the target holds a window of it,
+/// [`window_of`]) of a fragment canvas whose references want
+/// `wanted` texels per local px this frame, at most the frame's `device`
+/// scale, and device scale from [`NEAR_DEVICE`] up. While the wanted scale
+/// moves the canvas keeps its raster through a mild shrink or a smaller
+/// growth (else 1/8-octave steps), like layers the UI holds in motion
+/// ([`crate::raster_scale`]); once it rests it gets the exact scale. `None`
+/// when the fragment has no area or no reference shows it.
+pub(super) fn raster_of(
+	prev: Option<(f32, f32)>,
+	wanted: f32,
+	device: f32,
+	size: [f32; 2],
+	max: f32,
+) -> Option<(f32, f32, [u32; 2])> {
+	let [w, h] = size;
+	if !(wanted.is_finite() && wanted > 0.0 && w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0)
+	{
+		return None;
+	}
+	let ideal = wanted.min(device);
+	let ideal = if ideal >= device * NEAR_DEVICE {
+		device
+	} else {
+		ideal
+	};
+	let near = |a: f32, b: f32| (a - b).abs() <= b * 1e-4;
+	let scale = match prev.filter(|&(_, raster)| raster > 0.0) {
+		Some((before, raster)) if !near(before, ideal) => {
+			crate::raster_scale(ideal, device, Some(raster), false)
+		},
+		Some((_, raster)) if near(raster, crate::raster_scale(ideal, device, None, true)) => raster,
+		_ => crate::raster_scale(ideal, device, None, true),
+	};
+	let fit = (max / w).min(max / h);
+	let scale = scale.min(device).min(fit);
+	let px = [
+		((w * scale).ceil() as u32).clamp(1, max as u32),
+		((h * scale).ceil() as u32).clamp(1, max as u32),
+	];
+	Some((ideal, scale, px))
+}
+
+/// Texels a fragment canvas's window reaches past what shows of it on each
+/// side ([`window_of`]): a reference scrolled by less keeps the window and
+/// plans nothing.
+pub(super) const WINDOW_MARGIN: u32 = 2 * crate::damage::TILE;
+
+/// A hash no damage tile shows: the tiles a moved window must redraw get it
+/// ([`moved_tiles`]).
+pub(super) const STALE_TILE: u64 = u64::MAX;
+
+/// What a frame's references show of a fragment ([`Fragments::schedule`]),
+/// local px.
+#[derive(Copy, Clone, Debug, Default)]
+pub(super) struct Seen {
+	/// Union of what each shows: the visible rect around it (its clips'
+	/// bounds) within the fragment.
+	pub(super) shown: Option<Rect>,
+	/// Size of the largest visible rect around one, unclipped: what the
+	/// clips could show of the fragment scrolled under them.
+	pub(super) reach: [f32; 2],
+}
+
+impl Seen {
+	/// Adds a reference to a fragment of `size` whose visible rect, mapped
+	/// into the fragment, is `visible`.
+	pub(super) fn add(&mut self, visible: Rect, size: [f32; 2]) {
+		self.reach = [self.reach[0].max(visible.w), self.reach[1].max(visible.h)];
+		let shown = visible.intersect(&Rect::new(0.0, 0.0, size[0], size[1]));
+		if !shown.is_empty() {
+			self.shown = Some(self.shown.map_or(shown, |s| s.union(&shown)));
+		}
+	}
+}
+
+/// The window of a fragment canvas rastering `full` texels at `scale`
+/// texels per local px, whose references show `seen`, with its extent: on
+/// each axis what shows (and a texel around it, for anti-aliased clip
+/// edges) grown by [`WINDOW_MARGIN`] onto whole damage tiles, within the
+/// raster. `prev`, the window last planned at this scale with its extent,
+/// stays on an axis while it holds what shows and reaches at most twice
+/// the margin past it: a reference scrolled within the margin keeps it, and
+/// a window grown for a reference showing more (a capture of the whole
+/// fragment) shrinks back once only the smaller part shows. The texture
+/// asked for holds the window the largest visible rect allows, so a window
+/// moving under the same clips keeps its size class. Without anything
+/// shown (no visible rect recorded) the window is the whole raster.
+pub(super) fn window_of(
+	prev: Option<(Window, [u32; 2])>,
+	seen: Seen,
+	scale: f32,
+	full: [u32; 2],
+) -> (Window, [u32; 2]) {
+	let t = crate::damage::TILE;
+	let (mut at, mut px, mut cap) = ([0; 2], [0; 2], [0; 2]);
+	for axis in 0..2 {
+		let f = full[axis].max(1);
+		let (lo, hi) = match seen.shown {
+			Some(r) if axis == 0 => (r.x, r.right()),
+			Some(r) => (r.y, r.bottom()),
+			None => (0.0, f32::INFINITY),
+		};
+		// Float to int casts saturate (NaN to 0).
+		let n0 = ((lo * scale).floor() as u32).saturating_sub(1).min(f - 1);
+		let n1 = ((hi * scale).ceil() as u32)
+			.saturating_add(1)
+			.clamp(n0 + 1, f);
+		let grown = |m: u32| {
+			let a = n0.saturating_sub(m) / t * t;
+			let b = n1.saturating_add(m).div_ceil(t).saturating_mul(t).min(f);
+			(a, b)
+		};
+		let (lo2, hi2) = grown(2 * WINDOW_MARGIN);
+		let kept = prev
+			.map(|(w, e)| (w.at[axis], w.at[axis].saturating_add(e[axis])))
+			.filter(|&(a, b)| a <= n0 && n1 <= b && lo2 <= a && b <= hi2);
+		let (a, b) = kept.unwrap_or_else(|| grown(WINDOW_MARGIN));
+		at[axis] = a;
+		px[axis] = b - a;
+		let reach = ((seen.reach[axis] * scale).ceil() as u32).saturating_add(2);
+		cap[axis] = reach
+			.saturating_add(2 * (WINDOW_MARGIN + t))
+			.min(f)
+			.next_multiple_of(2 * WINDOW_MARGIN)
+			.min(f)
+			.max(b - a);
+	}
+	(Window { at, cap }, px)
+}
+
+/// The tile hashes a frame target holding window `to` (`[x, y, w, h]`
+/// texels of its full raster) starts from, its pixels drawn for window
+/// `from` with tile hashes `prev`: a tile of `to` all of whose texels in
+/// `to` lay in `from` keeps its hash, the others get [`STALE_TILE`], so the
+/// damage that follows redraws them. `None` when the windows' origins are
+/// not a whole number of tiles apart (their tiles cover other texels) or
+/// `prev` is not of `from`'s tiles.
+pub(super) fn moved_tiles(prev: &[u64], from: [u32; 4], to: [u32; 4]) -> Option<Vec<u64>> {
+	let t = crate::damage::TILE;
+	let [fx, fy, fw, fh] = from;
+	let [tx, ty, tw, th] = to;
+	if !fx.abs_diff(tx).is_multiple_of(t) || !fy.abs_diff(ty).is_multiple_of(t) {
+		return None;
+	}
+	let fnx = fw.div_ceil(t) as usize;
+	if prev.len() != fnx * fh.div_ceil(t) as usize {
+		return None;
+	}
+	let (nx, ny) = (tw.div_ceil(t), th.div_ceil(t));
+	let mut out = Vec::with_capacity(nx as usize * ny as usize);
+	for j in 0..ny {
+		let y0 = ty + j * t;
+		let y1 = (y0 + t).min(ty + th);
+		for i in 0..nx {
+			let x0 = tx + i * t;
+			let x1 = (x0 + t).min(tx + tw);
+			let held = x0 >= fx && y0 >= fy && x1 <= fx + fw && y1 <= fy + fh;
+			out.push(if held {
+				prev[((y0 - fy) / t) as usize * fnx + ((x0 - fx) / t) as usize]
+			} else {
+				STALE_TILE
+			});
+		}
+	}
+	Some(out)
+}
+
+/// The texels windows `a` and `b` (`[x, y, w, h]` of one full raster)
+/// share: where they start in `a`, in `b`, and their extent; `None` when
+/// they share none.
+pub(super) fn overlap(a: [u32; 4], b: [u32; 4]) -> Option<([u32; 2], [u32; 2], [u32; 2])> {
+	let x0 = a[0].max(b[0]);
+	let y0 = a[1].max(b[1]);
+	let x1 = (a[0] + a[2]).min(b[0] + b[2]);
+	let y1 = (a[1] + a[3]).min(b[1] + b[3]);
+	(x1 > x0 && y1 > y0)
+		.then(|| ([x0 - a[0], y0 - a[1]], [x0 - b[0], y0 - b[1]], [x1 - x0, y1 - y0]))
+}

@@ -37,9 +37,9 @@ use crate::{
 	cell::Line,
 	events::Event,
 	surface::{
-		Buffer, Document, Kind, MAX_BLOB, MAX_SHEETS, NamedMedia, ProgramFeatures, ProgramSheet,
-		RelayedBlob, Surface, SurfaceEnv, SurfaceFont, SurfaceId, SurfaceMode, SurfaceState,
-		Surfaces, blob_cache, decor_blobs,
+		Buffer, Document, Hello, Kind, MAX_BLOB, MAX_SHEETS, NamedMedia, Program, ProgramFeatures,
+		ProgramSheet, RelayedBlob, Surface, SurfaceEnv, SurfaceFont, SurfaceId, SurfaceMode,
+		SurfaceState, Surfaces, blob_cache, decor_blobs,
 		wire::{self, APC_LIMIT, Joined, Message},
 	},
 };
@@ -104,33 +104,33 @@ impl Screen {
 	/// The surfaces of this screen (see [`crate::surface`]).
 	#[must_use]
 	pub const fn surfaces(&self) -> &Surfaces {
-		&self.surfaces
+		&self.tsp.surfaces
 	}
 
 	/// The surfaces, for view-side changes.
 	pub const fn surfaces_mut(&mut self) -> &mut Surfaces {
-		&mut self.surfaces
+		&mut self.tsp.surfaces
 	}
 
 	/// Takes the blobs the screen took in since the last call, oldest first,
 	/// for a host mirroring it elsewhere; always empty unless
 	/// [`crate::Config::relay_blobs`] is on.
 	pub fn take_relayed_blobs(&mut self) -> Vec<RelayedBlob> {
-		std::mem::take(&mut self.relayed_blobs)
+		std::mem::take(&mut self.tsp.relayed_blobs)
 	}
 
 	/// Takes the blob ids `image` nodes named since the last call that
 	/// neither the store nor [`crate::Config::blob_cache`] held, each once,
 	/// so a mirror asks its host for them ([`crate::Link::want_blobs`]).
 	pub fn take_missing_blobs(&mut self) -> Vec<String> {
-		std::mem::take(&mut self.missing_blobs)
+		std::mem::take(&mut self.tsp.missing_blobs)
 	}
 
 	/// Blob `id` from the store, else from [`crate::Config::blob_cache`]
 	/// (without storing it), for a host answering a mirror that lacks it.
 	#[must_use]
 	pub fn find_blob(&self, id: &str) -> Option<RelayedBlob> {
-		if let Some(blob) = self.surfaces.blob(id) {
+		if let Some(blob) = self.tsp.surfaces.blob(id) {
 			return Some(RelayedBlob {
 				id:    id.to_owned(),
 				mime:  blob.mime().to_owned(),
@@ -151,8 +151,8 @@ impl Screen {
 	fn seek_blobs<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) {
 		for id in ids {
 			if !blob_cache::is_id(id)
-				|| self.surfaces.blobs.contains_key(id)
-				|| self.surfaces.sought.contains(id)
+				|| self.tsp.surfaces.blobs.contains_key(id)
+				|| self.tsp.surfaces.sought.contains(id)
 			{
 				continue;
 			}
@@ -162,13 +162,16 @@ impl Screen {
 				.as_deref()
 				.and_then(|dir| blob_cache::load(dir, id));
 			match cached {
-				Some((mime, bytes)) if self.surfaces_restoring => {
-					self.surfaces.store_blob(id.to_owned(), mime, bytes.into());
+				Some((mime, bytes)) if self.tsp.surfaces_restoring => {
+					self
+						.tsp
+						.surfaces
+						.store_blob(id.to_owned(), mime, bytes.into());
 				},
 				Some((mime, bytes)) => self.take_in_blob(id.to_owned(), mime, bytes.into()),
 				None => {
-					self.surfaces.sought.insert(id.to_owned());
-					self.missing_blobs.push(id.to_owned());
+					self.tsp.surfaces.sought.insert(id.to_owned());
+					self.tsp.missing_blobs.push(id.to_owned());
 				},
 			}
 		}
@@ -193,24 +196,24 @@ impl Screen {
 			mime:  mime.clone(),
 			bytes: Arc::clone(&bytes),
 		});
-		if self.surfaces.store_blob(id, mime, bytes)
+		if self.tsp.surfaces.store_blob(id, mime, bytes)
 			&& let Some(relay) = relay
 		{
-			self.relayed_blobs.push(relay);
+			self.tsp.relayed_blobs.push(relay);
 		}
 	}
 
 	/// What the `hello` reply tells programs.
 	#[must_use]
 	pub const fn surface_env(&self) -> SurfaceEnv {
-		self.surfaces.env
+		self.tsp.surfaces.env
 	}
 
 	/// Sets what the `hello` reply tells programs, and whether surfaces are
 	/// modeled at all (when not, every TSP message is ignored). Sends
 	/// nothing: the host reports `theme`/`motion`/`features` changes itself.
 	pub const fn set_surface_env(&mut self, env: SurfaceEnv) {
-		self.surfaces.env = env;
+		self.tsp.surfaces.env = env;
 	}
 
 	/// The features the `hello` reply lists under the current
@@ -219,7 +222,7 @@ impl Screen {
 	/// when that changes.
 	#[must_use]
 	pub fn surface_features(&self) -> Vec<&'static str> {
-		let no_tray = self.surfaces.env.no_tray;
+		let no_tray = self.tsp.surfaces.env.no_tray;
 		FEATURES
 			.into_iter()
 			.filter(|&feature| !(no_tray && feature == "tray"))
@@ -231,7 +234,7 @@ impl Screen {
 	/// draws nothing but surfaces, so turning program surfaces off would
 	/// leave it blank.
 	pub const fn set_block_surfaces(&mut self, on: bool) {
-		self.block_surfaces = on;
+		self.tsp.block_surfaces = on;
 	}
 
 	/// Advances the host clock (monotonic milliseconds) that times chunk
@@ -240,15 +243,15 @@ impl Screen {
 	/// and the first call makes whatever arrived before it (a restored
 	/// snapshot included) arrive at `now_ms`.
 	pub fn set_surface_clock(&mut self, now_ms: u64) {
-		if !self.surfaces.clock_set {
-			self.surfaces.clock_set = true;
-			let delta = now_ms.saturating_sub(self.surfaces.clock);
-			for surface in &mut self.surfaces.list {
+		if !self.tsp.surfaces.clock_set {
+			self.tsp.surfaces.clock_set = true;
+			let delta = now_ms.saturating_sub(self.tsp.surfaces.clock);
+			for surface in &mut self.tsp.surfaces.list {
 				surface.doc.rebase_clock(delta);
 			}
 		}
-		self.surfaces.clock = now_ms;
-		if let Some(msg) = self.surfaces.chunks.expire(now_ms) {
+		self.tsp.surfaces.clock = now_ms;
+		if let Some(msg) = self.tsp.surfaces.chunks.expire(now_ms) {
 			self.surface_error(None, None, msg);
 		}
 	}
@@ -263,14 +266,15 @@ impl Screen {
 			return Vec::new();
 		}
 		let mut out: Vec<(i64, SurfaceId)> = self
-			.surface_anchors
+			.tsp
+			.anchors
 			.iter()
-			.filter(|(_, key)| self.surfaces.get(*key).is_some())
-			.map(|&(abs, key)| (abs.wrapping_sub(self.pushed).cast_signed(), key))
+			.filter(|(_, key)| self.tsp.surfaces.get(*key).is_some())
+			.map(|&(abs, key)| (abs.wrapping_sub(self.scroll.pushed).cast_signed(), key))
 			.collect();
 		for (row, line) in self.grid.iter().enumerate() {
 			if let Some(key) = line.surface
-				&& self.surfaces.get(key).is_some()
+				&& self.tsp.surfaces.get(key).is_some()
 			{
 				out.push((i64::try_from(row).unwrap_or(i64::MAX), key));
 			}
@@ -286,7 +290,7 @@ impl Screen {
 	/// for flow surfaces, which never own the pane.
 	#[must_use]
 	pub fn owning_anchor(&self) -> Option<(i64, SurfaceId)> {
-		let live = self.surfaces.live()?;
+		let live = self.tsp.surfaces.live()?;
 		if live.mode() != SurfaceMode::Inline || live.state() != SurfaceState::Live {
 			return None;
 		}
@@ -308,7 +312,7 @@ impl Screen {
 			.map_or_default(|row| row + 1);
 		let used = content
 			.max(self.cursor.row + 1)
-			.max(self.reached)
+			.max(self.scroll.reached)
 			.min(self.rows);
 		u16::try_from(used).unwrap_or(u16::MAX)
 	}
@@ -319,7 +323,7 @@ impl Screen {
 	/// alternate screen is shown.
 	#[must_use]
 	pub const fn cleared(&self) -> bool {
-		self.cleared && !self.alt_screen()
+		self.scroll.cleared && !self.alt_screen()
 	}
 
 	/// Queues a terminal → program event (`ESC _ tsp;e;<json> ESC \`) as
@@ -335,12 +339,12 @@ impl Screen {
 			let Some(surface) = event
 				.get("sf")
 				.and_then(Value::as_str)
-				.and_then(|sf| self.surfaces.open_by_id(sf))
-				.and_then(|key| self.surfaces.get(key))
+				.and_then(|sf| self.tsp.surfaces.open_by_id(sf))
+				.and_then(|key| self.tsp.surfaces.get(key))
 			else {
 				return;
 			};
-			if !self.surfaces.features().send
+			if !self.tsp.surfaces.features().send
 				|| surface.state() != SurfaceState::Live
 				|| event.get("text").and_then(Value::as_str).is_none()
 				|| event
@@ -359,38 +363,33 @@ impl Screen {
 		}
 		let listens = match event.get("sf").and_then(Value::as_str) {
 			Some(sf) => self
+				.tsp
 				.surfaces
 				.open_by_id(sf)
-				.and_then(|key| self.surfaces.get(key))
+				.and_then(|key| self.tsp.surfaces.get(key))
 				.is_some_and(Surface::listens),
-			None => self.surfaces.listening(),
+			None => self.tsp.surfaces.listening(),
 		};
 		if !listens {
 			return;
 		}
-		self
-			.surface_input
-			.extend_from_slice(&wire::encode("e", event));
+		self.tsp.input.extend_from_slice(&wire::encode("e", event));
 	}
 
 	/// The host drew frame `seq` of `surface`: an `ack` is queued, coalesced
 	/// with any not yet sent to the highest sequence number. Ignored for
 	/// closed or non-listening surfaces and sequences already acknowledged.
 	pub fn surface_rendered(&mut self, surface: SurfaceId, seq: u64) {
-		let Some(s) = self.surfaces.get(surface) else {
+		let Some(s) = self.tsp.surfaces.get(surface) else {
 			return;
 		};
 		let seq = seq.min(s.seq);
 		if !s.listens() || seq <= s.acked {
 			return;
 		}
-		match self
-			.surface_acks
-			.iter_mut()
-			.find(|(key, _)| *key == surface)
-		{
+		match self.tsp.acks.iter_mut().find(|(key, _)| *key == surface) {
 			Some(entry) => entry.1 = entry.1.max(seq),
-			None => self.surface_acks.push((surface, seq)),
+			None => self.tsp.acks.push((surface, seq)),
 		}
 	}
 
@@ -401,10 +400,9 @@ impl Screen {
 	/// something asks or opens a surface.
 	pub fn close_live_surfaces(&mut self) {
 		self.touch();
-		self.surfaces.gone = true;
-		self.surfaces.app = None;
-		self.surfaces.features = ProgramFeatures::default();
+		self.tsp.surfaces.forget_program();
 		let open: Vec<SurfaceId> = self
+			.tsp
 			.surfaces
 			.list
 			.iter()
@@ -426,11 +424,10 @@ impl Screen {
 	/// something asks or opens a surface (an `adopt` after `fg` hears `gone`
 	/// and starts over).
 	pub(super) fn discard_surfaces(&mut self) {
-		self.surfaces.gone = true;
-		self.surfaces.app = None;
-		self.surfaces.features = ProgramFeatures::default();
+		self.tsp.surfaces.forget_program();
 		self.release_inline_anchor();
 		let all: Vec<SurfaceId> = self
+			.tsp
 			.surfaces
 			.list
 			.iter()
@@ -441,6 +438,7 @@ impl Screen {
 			self.remove_surface(key);
 		}
 		let flows: Vec<SurfaceId> = self
+			.tsp
 			.surfaces
 			.list
 			.iter()
@@ -456,13 +454,13 @@ impl Screen {
 	/// [`Screen::surface_event`] and [`Screen::surface_rendered`]; nothing
 	/// once no program listens any more.
 	pub(crate) fn take_surface_input(&mut self) -> Vec<u8> {
-		if !self.surfaces.listening() {
-			self.surface_acks.clear();
-			self.surface_input.clear();
+		if !self.tsp.surfaces.listening() {
+			self.tsp.acks.clear();
+			self.tsp.input.clear();
 			return Vec::new();
 		}
-		for (key, seq) in std::mem::take(&mut self.surface_acks) {
-			let Some(surface) = self.surfaces.get_mut(key) else {
+		for (key, seq) in std::mem::take(&mut self.tsp.acks) {
+			let Some(surface) = self.tsp.surfaces.get_mut(key) else {
 				continue;
 			};
 			if !surface.listens() || seq <= surface.acked {
@@ -470,24 +468,27 @@ impl Screen {
 			}
 			surface.acked = seq;
 			let ack = json!({"ev": "ack", "sf": surface.id, "s": seq});
-			self
-				.surface_input
-				.extend_from_slice(&wire::encode("e", &ack));
+			self.tsp.input.extend_from_slice(&wire::encode("e", &ack));
 		}
-		std::mem::take(&mut self.surface_input)
+		std::mem::take(&mut self.tsp.input)
 	}
 
 	/// An `APC tsp;…` string: `inner` is what follows `tsp;`.
 	pub(super) fn surface_apc(&mut self, inner: &[u8]) {
 		let _span = tracing::trace_span!("surface_protocol", bytes = inner.len()).entered();
-		if !self.surfaces.env.enabled && !self.block_surfaces && !self.surfaces_restoring {
+		if !self.tsp.surfaces.env.enabled && !self.tsp.block_surfaces && !self.tsp.surfaces_restoring
+		{
 			return;
 		}
 		let Some(message) = wire::split(inner) else {
 			tracing::debug!(kind = "tsp", bytes = inner.len(), "malformed surface message");
 			return;
 		};
-		let (joined, dropped) = self.surfaces.chunks.feed(message, self.surfaces.clock);
+		let (joined, dropped) = self
+			.tsp
+			.surfaces
+			.chunks
+			.feed(message, self.tsp.surfaces.clock);
 		if let Some(msg) = dropped {
 			self.surface_error(None, None, msg);
 		}
@@ -511,7 +512,7 @@ impl Screen {
 		// A program that asks or opens a surface reads the answers: a new
 		// one after the last is gone.
 		if matches!(verb, "q" | "o") {
-			self.surfaces.gone = false;
+			self.tsp.surfaces.program.wake();
 		}
 		let body: Value = match serde_json::from_slice(&message.body) {
 			Ok(body) => body,
@@ -523,7 +524,7 @@ impl Screen {
 		};
 		// A program that doesn't listen gets no answers, not even to this `o`.
 		if verb == "o" && body.get("listen").and_then(Value::as_bool) == Some(false) {
-			self.surfaces.gone = true;
+			self.tsp.surfaces.program.deafen();
 		}
 		match verb {
 			"q" => self.surface_query(&body),
@@ -546,15 +547,18 @@ impl Screen {
 				if !speaks {
 					return;
 				}
-				self.surfaces.app = body.get("app").and_then(Value::as_str).map(str::to_owned);
-				self.surfaces.features = ProgramFeatures::from_names(
-					body
-						.get("features")
-						.and_then(Value::as_array)
-						.into_iter()
-						.flatten()
-						.filter_map(Value::as_str),
-				);
+				// The `q` woke the program, so it is live.
+				self.tsp.surfaces.program = Program::Live(Hello {
+					app:      body.get("app").and_then(Value::as_str).map(str::to_owned),
+					features: ProgramFeatures::from_names(
+						body
+							.get("features")
+							.and_then(Value::as_array)
+							.into_iter()
+							.flatten()
+							.filter_map(Value::as_str),
+					),
+				});
 				let (term, ver) = self.config.term_program.as_ref().map_or_else(
 					|| ("stencil-term".to_owned(), env!("CARGO_PKG_VERSION").to_owned()),
 					|p| (p.name.clone(), p.version.clone()),
@@ -571,9 +575,9 @@ impl Screen {
 					"credits": CREDITS,
 					"cols": self.cols,
 					"cell": {"w": self.cell_px.width, "h": self.cell_px.height},
-					"dark": self.surfaces.env.dark,
-					"reduceMotion": self.surfaces.env.reduce_motion,
-					"hour12": self.surfaces.env.hour12,
+					"dark": self.tsp.surfaces.env.dark,
+					"reduceMotion": self.tsp.surfaces.env.reduce_motion,
+					"hour12": self.tsp.surfaces.env.hour12,
 				});
 				self.surface_reply("r", &reply);
 			},
@@ -595,7 +599,7 @@ impl Screen {
 				let have: Vec<String> = ids
 					.into_iter()
 					.filter(|id| {
-						if self.surfaces.touch_blob(id) {
+						if self.tsp.surfaces.touch_blob(id) {
 							return true;
 						}
 						let Some((mime, bytes)) = self
@@ -636,7 +640,7 @@ impl Screen {
 			None | Some("inline") => SurfaceMode::Inline,
 			Some("screen") => SurfaceMode::Screen,
 			Some("flow") => SurfaceMode::Flow,
-			Some("block") if self.surfaces_restoring => SurfaceMode::Block,
+			Some("block") if self.tsp.surfaces_restoring => SurfaceMode::Block,
 			Some(other) => {
 				self.surface_error(Some(id), None, format!("unknown mode {other}"));
 				return;
@@ -649,15 +653,15 @@ impl Screen {
 		}
 		let restored = message
 			.param("key")
-			.filter(|_| self.surfaces_restoring)
+			.filter(|_| self.tsp.surfaces_restoring)
 			.and_then(|k| k.parse::<u32>().ok());
 		let (key, buffer) = if let Some(n) = restored {
-			let key = SurfaceId::new(n).filter(|key| self.surfaces.get(*key).is_none());
+			let key = SurfaceId::new(n).filter(|key| self.tsp.surfaces.get(*key).is_none());
 			let Some(key) = key else {
 				self.surface_error(Some(id), None, format!("surface key {n} is in use"));
 				return;
 			};
-			self.surfaces.next = self.surfaces.next.max(n.saturating_add(1));
+			self.tsp.surfaces.next = self.tsp.surfaces.next.max(n.saturating_add(1));
 			let buffer = if message.param("buf") == Some("a") {
 				Buffer::Alt
 			} else {
@@ -676,9 +680,9 @@ impl Screen {
 					return;
 				},
 				SurfaceMode::Inline | SurfaceMode::Flow | SurfaceMode::Block => Buffer::Main,
-				SurfaceMode::Screen => self.surfaces.active(),
+				SurfaceMode::Screen => self.tsp.surfaces.active(),
 			};
-			(self.surfaces.allocate(), buffer)
+			(self.tsp.surfaces.allocate(), buffer)
 		};
 		if mode != SurfaceMode::Block {
 			self.crash_close(buffer, mode);
@@ -688,7 +692,7 @@ impl Screen {
 			// Only a program's session gives the shell its cursor back: a
 			// flow surface is output that stays.
 			if mode == SurfaceMode::Inline {
-				self.inline_undo = Some((key, anchored));
+				self.tsp.inline_undo = Some((key, anchored));
 			}
 		}
 		let mut surface = Surface::new(key, id, mode, buffer);
@@ -699,8 +703,8 @@ impl Screen {
 		surface.quiet = opening.quiet;
 		surface.closable = opening.closable;
 		surface.chat = opening.chat;
-		surface.seeded = self.surfaces_restoring && message.param("seeded").is_some();
-		self.surfaces.insert(surface);
+		surface.seeded = self.tsp.surfaces_restoring && message.param("seeded").is_some();
+		self.tsp.surfaces.insert(surface);
 		self.surface_changed(key);
 	}
 
@@ -710,13 +714,14 @@ impl Screen {
 	/// listen.
 	fn surface_adopt(&mut self, id: &str, opening: Opening) {
 		let Opening { title, role, quiet, closable, chat, font } = opening;
-		let open = self.surfaces.open_in(Buffer::Main, SurfaceMode::Inline);
+		let open = self.tsp.surfaces.open_in(Buffer::Main, SurfaceMode::Inline);
 		if let Some(key) = open
-			&& self.surfaces.get(key).is_some_and(|s| s.id == id)
+			&& self.tsp.surfaces.get(key).is_some_and(|s| s.id == id)
 		{
 			return;
 		}
 		let found = self
+			.tsp
 			.surfaces
 			.list
 			.iter()
@@ -730,7 +735,7 @@ impl Screen {
 			return;
 		};
 		self.crash_close(Buffer::Main, SurfaceMode::Inline);
-		let surface = self.surfaces.get_mut(key).expect("found above");
+		let surface = self.tsp.surfaces.get_mut(key).expect("found above");
 		surface.closed = false;
 		surface.quiet = quiet;
 		surface.closable = closable;
@@ -754,14 +759,15 @@ impl Screen {
 		let seq = body.get("s").and_then(Value::as_u64).unwrap_or(0);
 		let restored_block = || {
 			self
+				.tsp
 				.surfaces
 				.list
 				.iter()
 				.rfind(|s| s.mode == SurfaceMode::Block && s.id == sf)
 				.map(Surface::key)
-				.filter(|_| self.surfaces_restoring)
+				.filter(|_| self.tsp.surfaces_restoring)
 		};
-		let Some(key) = self.surfaces.open_by_id(sf).or_else(restored_block) else {
+		let Some(key) = self.tsp.surfaces.open_by_id(sf).or_else(restored_block) else {
 			self.surface_error(Some(sf), Some(seq), format!("unknown surface {sf}"));
 			return;
 		};
@@ -769,9 +775,9 @@ impl Screen {
 			self.surface_error(Some(sf), Some(seq), "frame ops must be an array".into());
 			return;
 		};
-		let clock = self.surfaces.clock;
-		let restoring = self.surfaces_restoring;
-		let surface = self.surfaces.get_mut(key).expect("open surface");
+		let clock = self.tsp.surfaces.clock;
+		let restoring = self.tsp.surfaces_restoring;
+		let surface = self.tsp.surfaces.get_mut(key).expect("open surface");
 		let errors = surface.doc.apply_frame(ops, clock);
 		surface.seq = seq;
 		let named = named(ops, &surface.doc);
@@ -840,8 +846,8 @@ impl Screen {
 	fn surface_sheet(&mut self, body: &Value) {
 		let sf = body.get("sf").and_then(Value::as_str);
 		let target = match sf {
-			Some(sf) => self.surfaces.open_by_id(sf),
-			None => self.surfaces.live_id(),
+			Some(sf) => self.tsp.surfaces.open_by_id(sf),
+			None => self.tsp.surfaces.live_id(),
 		};
 		let Some(key) = target else {
 			let msg = sf.map_or_else(
@@ -851,7 +857,7 @@ impl Screen {
 			self.surface_error(sf, None, msg);
 			return;
 		};
-		let surface = self.surfaces.get(key).expect("open surface");
+		let surface = self.tsp.surfaces.get(key).expect("open surface");
 		let id = surface.id.clone();
 		let Some(name) = body.get("name").and_then(Value::as_str).filter(|name| {
 			(1..=64).contains(&name.len())
@@ -885,9 +891,9 @@ impl Screen {
 			);
 			return;
 		}
-		self.surfaces.sheets += 1;
-		let version = self.surfaces.sheets;
-		let surface = self.surfaces.get_mut(key).expect("open surface");
+		self.tsp.surfaces.sheets += 1;
+		let version = self.tsp.surfaces.sheets;
+		let surface = self.tsp.surfaces.get_mut(key).expect("open surface");
 		match (at, css.is_empty()) {
 			(Some(at), true) => {
 				surface.sheets.remove(at);
@@ -908,7 +914,7 @@ impl Screen {
 			self.surface_error(None, None, "close without id".into());
 			return;
 		};
-		let Some(key) = self.surfaces.open_by_id(id) else {
+		let Some(key) = self.tsp.surfaces.open_by_id(id) else {
 			self.surface_error(Some(id), None, format!("unknown surface {id}"));
 			return;
 		};
@@ -919,7 +925,7 @@ impl Screen {
 	/// Closes `key`: kept surfaces (inline and flow) drop their live-only
 	/// regions, full-screen or unkept ones are removed.
 	fn close_surface(&mut self, key: SurfaceId, keep: bool) {
-		let Some(surface) = self.surfaces.get_mut(key) else {
+		let Some(surface) = self.tsp.surfaces.get_mut(key) else {
 			return;
 		};
 		if keep && matches!(surface.mode, SurfaceMode::Inline | SurfaceMode::Flow) {
@@ -939,11 +945,11 @@ impl Screen {
 	/// replaces the flow surface, which the others leave alone.
 	fn crash_close(&mut self, buffer: Buffer, mode: SurfaceMode) {
 		if mode == SurfaceMode::Inline
-			&& let Some(key) = self.surfaces.open_in(buffer, SurfaceMode::Screen)
+			&& let Some(key) = self.tsp.surfaces.open_in(buffer, SurfaceMode::Screen)
 		{
 			self.close_surface(key, false);
 		}
-		if let Some(key) = self.surfaces.open_in(buffer, mode) {
+		if let Some(key) = self.tsp.surfaces.open_in(buffer, mode) {
 			self.close_surface(key, true);
 		}
 	}
@@ -951,33 +957,38 @@ impl Screen {
 	/// Removes `key` and forgets its anchors; a block still capturing stops
 	/// (its output goes to the grid from here on).
 	pub(super) fn remove_surface(&mut self, key: SurfaceId) {
-		if self.surfaces.remove(key).is_none() {
+		if self.tsp.surfaces.remove(key).is_none() {
 			return;
 		}
-		if self.lens.as_ref().is_some_and(|c| c.key() == key) {
-			self.lens = None;
+		if self.shell.lens.as_ref().is_some_and(|c| c.key() == key) {
+			self.shell.lens = None;
 		}
-		self.surface_anchors.retain(|(_, k)| *k != key);
-		if self.inline_undo.as_ref().is_some_and(|(k, _)| *k == key) {
-			self.inline_undo = None;
+		self.tsp.anchors.retain(|(_, k)| *k != key);
+		if self
+			.tsp
+			.inline_undo
+			.as_ref()
+			.is_some_and(|(k, _)| *k == key)
+		{
+			self.tsp.inline_undo = None;
 		}
 		for line in self
 			.grid
 			.iter_mut()
-			.chain(self.main_stash.iter_mut().flatten())
+			.chain(self.scroll.main_stash.iter_mut().flatten())
 		{
 			if line.surface == Some(key) {
 				line.surface = None;
 			}
 		}
-		self.surface_acks.retain(|(k, _)| *k != key);
+		self.tsp.acks.retain(|(k, _)| *k != key);
 		self.surface_changed(key);
 	}
 
 	/// Drops a surface whose anchor row is gone; an open one tells its
 	/// program, if it listens.
 	fn lose_surface(&mut self, key: SurfaceId) {
-		let Some(surface) = self.surfaces.get(key) else {
+		let Some(surface) = self.tsp.surfaces.get(key) else {
 			return;
 		};
 		if surface.listens() {
@@ -992,7 +1003,7 @@ impl Screen {
 	/// Returns what that replaced, so a lens block can take it back.
 	pub(super) fn anchor_inline(&mut self, key: SurfaceId) -> Anchored {
 		let cursor = (self.cursor.row, self.cursor.col, self.cursor.wrap_pending);
-		let start = self.pushed;
+		let start = self.scroll.pushed;
 		let row = self.cursor.row;
 		let occupied = self.cursor.col > 0
 			|| self.cursor.wrap_pending
@@ -1003,7 +1014,7 @@ impl Screen {
 			self.control(b'\r');
 			self.index();
 		}
-		let before = self.pushed - start;
+		let before = self.scroll.pushed - start;
 		let row = self.cursor.row;
 		self.clear_selection_on_line(row);
 		let mut line = self.default_line();
@@ -1020,8 +1031,8 @@ impl Screen {
 			above_wrapped,
 			cursor,
 			before,
-			after: self.pushed - start - before,
-			pushed: self.pushed,
+			after: self.scroll.pushed - start - before,
+			pushed: self.scroll.pushed,
 			size: (self.cols, self.rows),
 		}
 	}
@@ -1030,7 +1041,7 @@ impl Screen {
 	/// left it, its anchor row at `at`: nothing scrolled into the scrollback
 	/// since and the size is the same.
 	pub(super) fn anchor_intact(&self, at: usize, anchored: &Anchored) -> bool {
-		anchored.pushed == self.pushed
+		anchored.pushed == self.scroll.pushed
 			&& anchored.size == (self.cols, self.rows)
 			&& anchored
 				.row
@@ -1066,7 +1077,7 @@ impl Screen {
 	/// from that: with the cursor a row apart the prompt lands on one row
 	/// and what is typed after it on another.
 	fn release_inline_anchor(&mut self) {
-		let Some((key, anchored)) = self.inline_undo.take() else {
+		let Some((key, anchored)) = self.tsp.inline_undo.take() else {
 			return;
 		};
 		let Some(at) = self.grid.iter().position(|line| line.surface == Some(key)) else {
@@ -1082,10 +1093,11 @@ impl Screen {
 	/// After a feed: drops anchored surfaces (inline, flow and blocks) whose
 	/// anchor row was erased or scrolled away inside the grid.
 	pub(super) fn sweep_surface_anchors(&mut self) {
-		if self.surfaces_restoring {
+		if self.tsp.surfaces_restoring {
 			return;
 		}
 		let inline = self
+			.tsp
 			.surfaces
 			.list
 			.iter()
@@ -1094,18 +1106,19 @@ impl Screen {
 		if inline == 0 {
 			return;
 		}
-		let grid = self.main_stash.as_ref().unwrap_or(&self.grid);
+		let grid = self.scroll.main_stash.as_ref().unwrap_or(&self.grid);
 		let in_grid: Vec<SurfaceId> = grid
 			.iter()
 			.filter_map(|line| line.surface)
-			.filter(|key| self.surfaces.get(*key).is_some())
+			.filter(|key| self.tsp.surfaces.get(*key).is_some())
 			.collect();
-		if inline <= in_grid.len() + self.surface_anchors.len() + self.surfaces.awaiting.len() {
+		if inline <= in_grid.len() + self.tsp.anchors.len() + self.tsp.surfaces.awaiting.len() {
 			return;
 		}
 		let history: std::collections::HashSet<SurfaceId> =
-			self.surface_anchors.iter().map(|(_, key)| *key).collect();
+			self.tsp.anchors.iter().map(|(_, key)| *key).collect();
 		let lost: Vec<SurfaceId> = self
+			.tsp
 			.surfaces
 			.list
 			.iter()
@@ -1114,7 +1127,7 @@ impl Screen {
 			.filter(|key| {
 				!in_grid.contains(key)
 					&& !history.contains(key)
-					&& !self.surfaces.awaiting.contains(key)
+					&& !self.tsp.surfaces.awaiting.contains(key)
 			})
 			.collect();
 		for key in lost {
@@ -1124,8 +1137,8 @@ impl Screen {
 
 	/// The scrollback's oldest line, the anchor of `key`, was dropped.
 	pub(super) fn surface_evicted(&mut self, key: SurfaceId) {
-		if let Some(at) = self.surface_anchors.iter().position(|(_, k)| *k == key) {
-			self.surface_anchors.remove(at);
+		if let Some(at) = self.tsp.anchors.iter().position(|(_, k)| *k == key) {
+			self.tsp.anchors.remove(at);
 		}
 		self.lose_surface(key);
 	}
@@ -1133,15 +1146,15 @@ impl Screen {
 	/// The scrollback's newest line moved back into the grid.
 	pub(super) fn surface_line_popped(&mut self, line: &Line) {
 		if let Some(key) = line.surface
-			&& let Some(at) = self.surface_anchors.iter().rposition(|(_, k)| *k == key)
+			&& let Some(at) = self.tsp.anchors.iter().rposition(|(_, k)| *k == key)
 		{
-			self.surface_anchors.remove(at);
+			self.tsp.anchors.remove(at);
 		}
 	}
 
 	/// The scrollback was cleared: its anchored surfaces go with it.
 	pub(super) fn surface_history_cleared(&mut self) {
-		for (_, key) in std::mem::take(&mut self.surface_anchors) {
+		for (_, key) in std::mem::take(&mut self.tsp.anchors) {
 			self.lose_surface(key);
 		}
 	}
@@ -1149,10 +1162,10 @@ impl Screen {
 	/// The scrollback was rebuilt (a resize) with surfaces anchored at
 	/// `anchors` (index among its lines, surface): re-index it.
 	pub(super) fn surface_history_rebuilt(&mut self, anchors: Vec<(usize, SurfaceId)>) {
-		let base = self.pushed - self.history.len() as u64;
-		self.surface_anchors = anchors
+		let base = self.scroll.pushed - self.scroll.history.len() as u64;
+		self.tsp.anchors = anchors
 			.into_iter()
-			.filter(|(_, key)| self.surfaces.get(*key).is_some())
+			.filter(|(_, key)| self.tsp.surfaces.get(*key).is_some())
 			.map(|(i, key)| (base + i as u64, key))
 			.collect();
 	}
@@ -1160,8 +1173,9 @@ impl Screen {
 	/// The buffer switched (or the alternate screen was cleared): the
 	/// alternate buffer's surfaces go with its contents.
 	pub(super) fn surface_buffer_switched(&mut self) {
-		self.surfaces.alt = self.alt_screen();
+		self.tsp.surfaces.alt = self.alt_screen();
 		let alt: Vec<SurfaceId> = self
+			.tsp
 			.surfaces
 			.list
 			.iter()
@@ -1176,16 +1190,16 @@ impl Screen {
 	/// RIS: every surface, blob and chunk is forgotten, a capture included;
 	/// nothing is reported.
 	pub(super) fn surfaces_reset(&mut self) {
-		self.lens = None;
-		for key in self.surfaces.reset() {
+		self.shell.lens = None;
+		for key in self.tsp.surfaces.reset() {
 			self.events.push(Event::SurfaceChanged(key));
 		}
-		self.surface_anchors.clear();
-		self.surface_acks.clear();
+		self.tsp.anchors.clear();
+		self.tsp.acks.clear();
 		for line in self
 			.grid
 			.iter_mut()
-			.chain(self.main_stash.iter_mut().flatten())
+			.chain(self.scroll.main_stash.iter_mut().flatten())
 		{
 			line.surface = None;
 		}
@@ -1196,10 +1210,11 @@ impl Screen {
 	/// settled `main` children of open ones (which their programs hear about
 	/// with `gone`, when they listen).
 	pub(super) fn enforce_surface_budget(&mut self) {
-		let budget = self.surfaces.budget;
-		let capturing = self.lens.as_ref().map(|c| c.key());
-		while self.surfaces.weight() > budget {
+		let budget = self.tsp.surfaces.budget;
+		let capturing = self.shell.lens.as_ref().map(|c| c.key());
+		while self.tsp.surfaces.weight() > budget {
 			let closed = self
+				.tsp
 				.surfaces
 				.list
 				.iter()
@@ -1210,8 +1225,9 @@ impl Screen {
 				continue;
 			}
 			let mut gone: Vec<(SurfaceId, Vec<String>)> = Vec::new();
-			while self.surfaces.weight() > budget {
+			while self.tsp.surfaces.weight() > budget {
 				let evicted = self
+					.tsp
 					.surfaces
 					.list
 					.iter_mut()
@@ -1228,7 +1244,7 @@ impl Screen {
 				return;
 			}
 			for (key, ids) in gone {
-				if let Some(surface) = self.surfaces.get(key).filter(|s| s.listens()) {
+				if let Some(surface) = self.tsp.surfaces.get(key).filter(|s| s.listens()) {
 					let gone = json!({"ev": "gone", "sf": surface.id, "ids": ids});
 					self.surface_reply("e", &gone);
 				}
@@ -1240,16 +1256,16 @@ impl Screen {
 	/// Queues an answer to the program (`r` or `e`) with the other replies,
 	/// or apart from them ([`Screen::set_surface_answers_apart`]).
 	fn surface_reply(&mut self, verb: &str, value: &Value) {
-		let answers = self.surface_answers.as_mut().unwrap_or(&mut self.replies);
+		let answers = self.tsp.answers.as_mut().unwrap_or(&mut self.replies);
 		answers.extend_from_slice(&wire::encode(verb, value));
 	}
 
-	/// Queues an `error` event, unless the program is known to be gone
-	/// (`Surfaces::gone`): what a program on its way out still wrote (a late
+	/// Queues an `error` event, unless the program gets no answers
+	/// (`Program::answers`): what a program on its way out still wrote (a late
 	/// frame, the close of a surface a shell prompt already closed) gets no
 	/// answer, which would reach the shell as typed text.
 	fn surface_error(&mut self, sf: Option<&str>, seq: Option<u64>, msg: String) {
-		if self.surfaces.gone {
+		if !self.tsp.surfaces.program.answers() {
 			return;
 		}
 		let mut event = Map::new();
@@ -1274,6 +1290,7 @@ impl Screen {
 	/// [`Screen::surface_changed`] for every open surface.
 	fn open_surfaces_changed(&mut self) {
 		let open: Vec<SurfaceId> = self
+			.tsp
 			.surfaces
 			.list
 			.iter()
@@ -1297,10 +1314,12 @@ impl Screen {
 	/// drops the reply).
 	pub(super) fn surfaces_snapshot(&self) -> Vec<u8> {
 		let mut out = Vec::new();
-		let features = self.surfaces.features.names();
-		if self.surfaces.listening() && (self.surfaces.app.is_some() || !features.is_empty()) {
+		let said = self.tsp.surfaces.program.hello();
+		let app = said.and_then(|said| said.app.as_deref());
+		let features = said.map_or_default(|said| said.features).names();
+		if self.tsp.surfaces.listening() && (app.is_some() || !features.is_empty()) {
 			let mut hello = json!({"q": "hello", "v": [VERSION]});
-			if let Some(app) = &self.surfaces.app {
+			if let Some(app) = app {
 				hello["app"] = json!(app);
 			}
 			if !features.is_empty() {
@@ -1309,12 +1328,14 @@ impl Screen {
 			out.extend_from_slice(&wire::encode("q", &hello));
 		}
 		let order = self
+			.tsp
 			.surfaces
 			.list
 			.iter()
 			.filter(|s| s.closed)
 			.chain(
 				self
+					.tsp
 					.surfaces
 					.list
 					.iter()
@@ -1322,6 +1343,7 @@ impl Screen {
 			)
 			.chain(
 				self
+					.tsp
 					.surfaces
 					.list
 					.iter()
@@ -1340,11 +1362,12 @@ impl Screen {
 	#[must_use]
 	pub fn history_surfaces(&self) -> (u32, Vec<u8>) {
 		let order = self
+			.tsp
 			.surfaces
 			.list
 			.iter()
 			.filter(|s| s.mode != SurfaceMode::Screen && s.buffer == Buffer::Main);
-		(self.surfaces.next, self.surface_messages(order, true))
+		(self.tsp.surfaces.next, self.surface_messages(order, true))
 	}
 
 	/// Replays [`Screen::history_surfaces`] into this screen before the
@@ -1354,9 +1377,9 @@ impl Screen {
 	/// of a program that just exited), and snapshots carry that along.
 	pub fn seed_surfaces(&mut self, next: u32, bytes: &[u8]) {
 		self.touch();
-		let before: Vec<SurfaceId> = self.surfaces.list.iter().map(Surface::key).collect();
+		let before: Vec<SurfaceId> = self.tsp.surfaces.list.iter().map(Surface::key).collect();
 		self.restore_surfaces(next, bytes, false);
-		for surface in &mut self.surfaces.list {
+		for surface in &mut self.tsp.surfaces.list {
 			surface.seeded |= !before.contains(&surface.key);
 		}
 	}
@@ -1426,7 +1449,7 @@ impl Screen {
 				next_op(&mut frame);
 				let head = format!("[\"add\",{},{root_id},null,", json!(child.id()));
 				frame.extend_from_slice(head.as_bytes());
-				doc.write_wire(child, self.surfaces.clock, &mut memo, &mut frame);
+				doc.write_wire(child, self.tsp.surfaces.clock, &mut memo, &mut frame);
 				frame.push(b']');
 			}
 			memo.finish();
@@ -1454,32 +1477,33 @@ impl Screen {
 	/// scrollback ([`Screen::restore_history`]). With `resume`, a lens block
 	/// that was still running captures again; without, it is done.
 	pub(super) fn restore_surfaces(&mut self, next: u32, bytes: &[u8], resume: bool) {
-		self.surfaces.alt = self.alt_screen();
+		self.tsp.surfaces.alt = self.alt_screen();
 		// Snapshots carry documents, not blobs: the replayed frames look
 		// their images' blobs up in the blob cache (`seek_blobs`).
-		self.surfaces_restoring = true;
+		self.tsp.surfaces_restoring = true;
 		self.feed(bytes);
-		self.surfaces_restoring = false;
-		self.surfaces.next = self.surfaces.next.max(next);
+		self.tsp.surfaces_restoring = false;
+		self.tsp.surfaces.next = self.tsp.surfaces.next.max(next);
 		self.replies.clear();
-		if let Some(answers) = &mut self.surface_answers {
+		if let Some(answers) = &mut self.tsp.answers {
 			answers.clear();
 		}
-		self.surface_input.clear();
-		let grid = self.main_stash.as_ref().unwrap_or(&self.grid);
+		self.tsp.input.clear();
+		let grid = self.scroll.main_stash.as_ref().unwrap_or(&self.grid);
 		let in_grid: Vec<SurfaceId> = grid.iter().filter_map(|line| line.surface).collect();
-		self.surfaces.awaiting = self
+		self.tsp.surfaces.awaiting = self
+			.tsp
 			.surfaces
 			.list
 			.iter()
 			.filter(|s| s.mode != SurfaceMode::Screen && !in_grid.contains(&s.key))
 			.map(Surface::key)
 			.collect();
-		let surfaces = &self.surfaces;
+		let surfaces = &self.tsp.surfaces;
 		for line in self
 			.grid
 			.iter_mut()
-			.chain(self.main_stash.iter_mut().flatten())
+			.chain(self.scroll.main_stash.iter_mut().flatten())
 		{
 			if line.surface.is_some_and(|key| surfaces.get(key).is_none()) {
 				line.surface = None;

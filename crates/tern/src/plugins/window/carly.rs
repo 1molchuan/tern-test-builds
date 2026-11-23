@@ -239,7 +239,7 @@ pub fn install_tasks(lua: &Lua, carly: &Table) -> mlua::Result<()> {
 /// plugin.
 pub fn help(app: &Tern, topic: Option<&str>) -> String {
 	let mut out = Vec::new();
-	for p in &app.plugins.plugins {
+	for p in &app.plugins.registry.plugins {
 		let h = p.handlers.borrow();
 		if topic.is_some_and(|id| id != p.vm.id()) {
 			continue;
@@ -258,6 +258,7 @@ pub fn help(app: &Tern, topic: Option<&str>) -> String {
 /// Whether a plugin namespace or export is currently visible to Carly.
 pub fn visible(app: &Tern, id: &str, name: Option<&str>) -> bool {
 	app.plugins
+		.registry
 		.plugins
 		.iter()
 		.find(|p| p.vm.id() == id)
@@ -291,6 +292,7 @@ pub fn call(
 	with(app, true, |window, app| {
 		let result = (|| {
 			let p = window
+				.registry
 				.plugins
 				.iter()
 				.find(|p| p.vm.id() == id)
@@ -386,6 +388,7 @@ fn finish(lua: &Lua, id: u64, result: Result<Json, String>) {
 /// awaited.
 pub(super) fn deadline(window: &Window) -> Option<Instant> {
 	window
+		.registry
 		.plugins
 		.iter()
 		.filter_map(|p| {
@@ -408,7 +411,7 @@ pub(super) fn deadline(window: &Window) -> Option<Instant> {
 
 /// Completes callback answers and expired waits in every plugin.
 pub(super) fn poll(window: &Window) {
-	for p in &window.plugins {
+	for p in &window.registry.plugins {
 		p.handlers.borrow_mut().carly_pending.retain(|pending| {
 			let mut state = pending.state.borrow_mut();
 			let result = state.result.take().or_else(|| {
@@ -430,7 +433,7 @@ pub(super) fn poll(window: &Window) {
 
 /// Cancels exports owned by a reset VM, or just one cancelled tool scope.
 pub fn cancel(app: &Tern, lua: &Lua, scope: Option<u64>) {
-	for p in &app.plugins.plugins {
+	for p in &app.plugins.registry.plugins {
 		p.handlers.borrow_mut().carly_pending.retain(|pending| {
 			if pending.lua.current_thread() != lua.current_thread()
 				|| scope.is_some_and(|scope| scope != pending.scope)
@@ -446,7 +449,7 @@ pub fn cancel(app: &Tern, lua: &Lua, scope: Option<u64>) {
 
 /// Fails outstanding exports before their owning plugin VM is replaced.
 pub(super) fn reload(window: &Window) {
-	for p in &window.plugins {
+	for p in &window.registry.plugins {
 		for pending in p.handlers.borrow_mut().carly_pending.drain(..) {
 			pending.state.borrow_mut().finished = true;
 			Awaitable::settle(
@@ -464,7 +467,7 @@ pub fn context(app: &mut Tern) -> String {
 	with(app, false, |window, app| {
 		let mut out = String::new();
 		let mut remaining = 1600;
-		for p in &window.plugins {
+		for p in &window.registry.plugins {
 			if remaining == 0 {
 				continue;
 			}
@@ -585,12 +588,11 @@ mod tests {
 			.unwrap();
 		let mut app = Tern::new(Session::new(Settings::default(), dir.0.clone(), true));
 		app.plugins = Window::default();
-		app.plugins.plugins.push(super::super::WindowPlugin {
-			vm: plugin,
-			dir: dir.0.clone(),
-			handlers,
-		});
-		app.plugins.live = true;
+		app.plugins
+			.registry
+			.plugins
+			.push(super::super::WindowPlugin { vm: plugin, dir: dir.0.clone(), handlers });
+		app.plugins.registry.live = true;
 		Harness { app, vm, dir }
 	}
 
@@ -721,7 +723,10 @@ mod tests {
 		let mut h = harness(EXPORTS);
 		let later = invoke(&mut h, "later", MultiValue::new());
 		let due = Instant::now();
-		h.app.plugins.plugins[0].handlers.borrow_mut().carly_pending[0]
+		h.app.plugins.registry.plugins[0]
+			.handlers
+			.borrow_mut()
+			.carly_pending[0]
 			.state
 			.borrow_mut()
 			.deadline = Some(due);
@@ -745,13 +750,13 @@ mod tests {
 			.session
 			.new_agent(PathBuf::from("/tmp"), String::from("omp"), None);
 		let seen = |h: &Harness| -> String {
-			h.app.plugins.plugins[0]
+			h.app.plugins.registry.plugins[0]
 				.vm
 				.call("read", BUDGET, |lua| lua.load("return table.concat(seen, ';')").eval())
 				.unwrap()
 		};
 		let look = |h: &mut Harness| {
-			h.app.plugins.agents_at = None;
+			h.app.plugins.agents.at = None;
 			super::super::poll(&mut h.app);
 		};
 		// The first look learns the states; nothing changed yet.
@@ -773,7 +778,7 @@ mod tests {
 	fn over_budget_context_is_dropped_and_other_providers_are_bounded() {
 		let mut h = harness("tern.carly.context(function() while true do end end)");
 		assert_eq!(context(&mut h.app), "");
-		let p = &h.app.plugins.plugins[0];
+		let p = &h.app.plugins.registry.plugins[0];
 		p.vm
 			.call("replace context", BUDGET, |lua| {
 				lua.load("tern.carly.context(function() return string.rep('x', 1000) end)")
@@ -900,7 +905,7 @@ mod tests {
 		);
 		for hook in ["timer", "window_start", "carly context", "export value"] {
 			with(&mut h.app, false, |window, app| {
-				let p = &window.plugins[0];
+				let p = &window.registry.plugins[0];
 				p.vm.call(hook, BUDGET, |lua| {
 					cx::scoped(lua, app, &ops::Caller::Plugin(String::from("hello")), |cx| {
 						cx.call_method::<()>("ask_carly", hook)
@@ -912,7 +917,7 @@ mod tests {
 			assert_eq!(h.app.carly.history.last().map(String::as_str), Some(hook));
 		}
 		with(&mut h.app, false, |window, app| {
-			let p = &window.plugins[0];
+			let p = &window.registry.plugins[0];
 			p.vm
 				.call("command ask", BUDGET, |lua| {
 					cx::scoped(lua, app, &ops::Caller::Plugin(String::from("hello")), |cx| {
@@ -946,7 +951,7 @@ mod tests {
 	#[test]
 	fn export_lookup_observes_reregistration_without_recreating_carly_vm() {
 		let mut h = harness(EXPORTS);
-		h.app.plugins.plugins[0]
+		h.app.plugins.registry.plugins[0]
 			.vm
 			.call("replace export", BUDGET, |lua| {
 				lua.load(

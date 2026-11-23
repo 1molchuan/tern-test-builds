@@ -423,7 +423,7 @@ fn render_item<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 /// Whether `e`, on row element `row`, is a finger's on the phone in a
 /// command block's lens, whose tap opens the row (see the module docs).
 fn tap_opens<A: 'static>(st: &State, ui: &Ui<A>, row: NodeId, e: &Event) -> bool {
-	st.phone
+	st.host.phone
 		&& ui.direct(e.pointer)
 		&& ui
 			.inclusive_ancestors(row)

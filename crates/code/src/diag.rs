@@ -10,6 +10,9 @@
 use std::ops::Range;
 
 use stencil_textbuf::{Bias, ChangeSet};
+use stencil_ui::{Ui, css::Property as P};
+
+use crate::{CodeView, Document};
 
 /// How bad a diagnostic is: its squiggle's and note's tone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -118,6 +121,135 @@ impl Diagnostics {
 	/// The note element's class for diagnostic `i`.
 	pub fn note_class(&self, i: usize) -> &'static str {
 		self.list.get(i).map_or("error", |d| d.severity.class())
+	}
+}
+
+impl CodeView {
+	/// Replaces the view's diagnostics with `list` (document byte ranges;
+	/// empty clears them): squiggles under their text, and a note with the
+	/// message while the primary caret is in one or the pointer rests on
+	/// it. They follow later edits until the next call.
+	pub fn set_diagnostics<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		list: Vec<Diagnostic>,
+	) {
+		self.catch_up(doc);
+		self.diags.set(list, doc.text.len());
+		self.close_note(ui);
+		self.layout(ui, doc);
+	}
+
+	/// The view's diagnostics, their ranges mapped through the edits since
+	/// they were set.
+	pub fn diagnostics(&self) -> &[Diagnostic] {
+		&self.diags.list
+	}
+
+	/// The message of the diagnostic the note shows now, if any (hosts'
+	/// automation state).
+	pub fn diagnostic_note(&self) -> Option<&str> {
+		let (i, _) = self.diags.note?;
+		self.diags.list.get(i).map(|d| d.message.as_str())
+	}
+
+	/// The pointer rests over diagnostic `i` (`None`: over none).
+	pub(crate) fn hover_diagnostic<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		i: Option<usize>,
+	) {
+		if self.diags.hover == i {
+			return;
+		}
+		self.diags.hover = i;
+		self.sync_note(ui, doc);
+	}
+
+	/// Shows the note of the diagnostic the caret or the pointer is on (or
+	/// none), under the start of its range.
+	pub(crate) fn sync_note<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+		let want = if self.carets.focused || self.diags.hover.is_some() {
+			self.diags.shown(self.sels.primary().head)
+		} else {
+			None
+		};
+		if want != self.diags.note.map(|(i, _)| i) {
+			self.close_note(ui);
+			if let Some(i) = want {
+				let class = self.diags.note_class(i);
+				let message = self.diags.list[i].message.clone();
+				let node = stencil_kit::mount_tooltip(ui, self.nodes.root, &message);
+				ui.add_class(node, "ed-diag");
+				ui.add_class(node, class);
+				self.diags.note = Some((i, node));
+			}
+		}
+		self.place_note(ui, doc);
+	}
+
+	/// Removes the diagnostic note.
+	fn close_note<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		if let Some((_, node)) = self.diags.note.take() {
+			ui.remove(node);
+		}
+	}
+
+	/// Keeps the note clear of its diagnostic's text as the view scrolls:
+	/// under the range's last row, or above its first row when the measured
+	/// bubble would overflow the bottom; left-aligned with the range's first
+	/// character and kept inside the view.
+	fn place_note<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+		let _span = tracing::trace_span!("place_note").entered();
+		let (Some((i, node)), Some(m)) = (self.diags.note, self.font.metrics) else {
+			return;
+		};
+		let Some(d) = self.diags.list.get(i) else {
+			self.close_note(ui);
+			return;
+		};
+		let len = doc.text.len();
+		let start = d.range.start.min(len);
+		// A range ending at a line's start covers nothing on that line.
+		let mut end = d.range.end.clamp(start, len);
+		let end_line = doc.text.byte_to_line(end);
+		if end > start
+			&& end_line > doc.text.byte_to_line(start)
+			&& doc.text.line_to_byte(end_line) == end
+		{
+			end -= 1;
+		}
+		let (_, first, col) = self.text.map.point(&doc.text, start);
+		let (_, last, _) = self.text.map.point(&doc.text, end);
+		let row_h = f64::from(m.h);
+		let (offset, over) = (self.offset(), f64::from(self.scroll.band.over));
+		let row_top = |row: u64| (row as f64).mul_add(row_h, -offset) + over;
+		let size = ui.rect(node);
+		// Not laid out yet: assume two rows.
+		let (note_w, note_h) = if size.h > 0.0 {
+			(f64::from(size.w), f64::from(size.h))
+		} else {
+			(0.0, row_h * 2.0)
+		};
+		let view_w = f64::from(self.text.size[0]);
+		let view_h = f64::from(self.text.size[1]);
+		let below = row_top(last) + row_h + 2.0;
+		let above = row_top(first) - 2.0 - note_h;
+		let y = if below + note_h > view_h && above >= 0.0 {
+			ui.add_class(node, "above");
+			above
+		} else {
+			ui.remove_class(node, "above");
+			below
+		};
+		let gutter = f64::from(self.gutter_cols(doc) as f32 * m.w);
+		let x = f64::from(col as f32 * m.w) + gutter - self.scroll.x;
+		let x = x.min(view_w - note_w - 4.0).max(gutter);
+		// Window px into the note's style: over its zoom.
+		let z = f64::from(ui.current_zoom(node));
+		ui.style(node).set(P::Top, y / z).set(P::Left, x / z);
 	}
 }
 

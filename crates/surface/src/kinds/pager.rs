@@ -311,7 +311,7 @@ fn click<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &str, r
 		return;
 	};
 	ev.stop();
-	if !st.listens {
+	if !st.host.listens {
 		return;
 	}
 	if ui.attr(hit, "data-act").is_some() {

@@ -1,0 +1,327 @@
+//! Appearance preferences: the color scheme, the window's material and
+//! density, contrast correction, motion, the text cursor and how program
+//! surfaces read (headings, diffs, the composer).
+
+use serde::{Deserialize, Serialize};
+use stencil_kit::caret::{CaretShape, CursorStyle, Pulse, Trail};
+use stencil_surface::Chat;
+use stencil_window::grammar::Grammar;
+
+/// The text cursor and where it applies (Settings › Appearance › Cursor).
+///
+/// Terminal panes, program composers (omp's) and file-block editors.
+/// Elsewhere carets stay plain. Its defaults keep every place's own caret.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CursorSettings {
+	/// Its shape; `None` keeps each place's own (terminals a block, editors
+	/// a bar), which programs always change: shells' integration asks for
+	/// a bar at the prompt (DECSCUSR), Vim's modes switch the composer's.
+	pub shape:        Option<CaretShape>,
+	/// Programs may switch a picked [`Self::shape`] too (back to it once
+	/// they let go); off, the default, it always shows.
+	pub programs:     bool,
+	/// It blinks (in terminals, as programs ask); off, it holds steady.
+	pub blink:        bool,
+	/// The blink fades out and back in instead of switching.
+	pub smooth_blink: bool,
+	/// How long it glides to a new place (ms,
+	/// 0–[`MAX_CURSOR_GLIDE`](super::MAX_CURSOR_GLIDE)); 0 jumps there.
+	pub glide:        u16,
+	/// What it leaves behind when it jumps (after Neovide's effects), where
+	/// it has focus.
+	pub trail:        Trail,
+	/// What a change of its shape sets off (block ↔ bar, as Vim switches
+	/// modes; only programs change it, so with [`Self::shape`] unset or
+	/// [`Self::programs`] on), where it has focus.
+	pub pulse:        Pulse,
+	/// The settings apply in terminal panes.
+	pub terminals:    bool,
+	/// They apply in program composers (omp's) in terminal panes.
+	pub composer:     bool,
+	/// They apply in file blocks' editors, code and Markdown.
+	pub editors:      bool,
+}
+
+impl Default for CursorSettings {
+	fn default() -> Self {
+		Self {
+			shape:        None,
+			programs:     false,
+			blink:        true,
+			smooth_blink: false,
+			glide:        0,
+			trail:        Trail::Off,
+			pulse:        Pulse::Off,
+			terminals:    true,
+			composer:     true,
+			editors:      true,
+		}
+	}
+}
+
+impl CursorSettings {
+	/// The style carets take where these settings apply (`on`), else the
+	/// place's plain caret.
+	pub const fn style(&self, on: bool) -> CursorStyle {
+		if !on {
+			return CursorStyle::PLAIN;
+		}
+		CursorStyle {
+			shape:        self.shape,
+			programs:     self.programs,
+			blink:        self.blink,
+			smooth_blink: self.smooth_blink,
+			glide_ms:     self.glide,
+			trail:        self.trail,
+			pulse:        self.pulse,
+		}
+	}
+}
+
+/// The window's color scheme.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ThemePref {
+	/// Follow the operating system.
+	System,
+	/// Always light: the default.
+	#[default]
+	Light,
+	/// Always dark.
+	Dark,
+}
+
+impl ThemePref {
+	/// The next choice in the palette's cycle: system → light → dark.
+	pub const fn next(self) -> Self {
+		match self {
+			Self::System => Self::Light,
+			Self::Light => Self::Dark,
+			Self::Dark => Self::System,
+		}
+	}
+
+	/// Label for menus and the palette.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::System => "System",
+			Self::Light => "Light",
+			Self::Dark => "Dark",
+		}
+	}
+}
+
+/// What the window's surfaces are made of (Change interface style).
+/// Automation names it by its word (`style glass|clear|solid`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Grammar)]
+pub enum Material {
+	/// Liquid Glass: translucent page and panel over the window's
+	/// vibrancy.
+	#[op("glass")]
+	Glass,
+	/// Clear glass: the same translucent page and panel over the desktop
+	/// blurred by [`Settings::blur`](super::Settings::blur) alone, without
+	/// the vibrancy's own tint: the default.
+	#[default]
+	#[op("clear")]
+	Clear,
+	/// Solid system colors: opaque kit surfaces paint over the material.
+	#[op("solid")]
+	Solid,
+}
+
+impl Material {
+	/// Every material, in the picker's order.
+	pub const ALL: [Self; 3] = [Self::Glass, Self::Clear, Self::Solid];
+
+	/// Label for the picker.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Glass => "Liquid Glass",
+			Self::Clear => "Clear",
+			Self::Solid => "Solid",
+		}
+	}
+}
+
+/// How panes sit in the window (Change interface style). Automation names it
+/// by its word (`style compact|islands`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Grammar)]
+pub enum Density {
+	/// Panes flush against each other, hairline dividers.
+	#[default]
+	#[op("compact")]
+	Compact,
+	/// Every pane a padded card with a gutter, comfortable.
+	#[op("islands")]
+	Islands,
+}
+
+impl Density {
+	/// Both, in the picker's order.
+	pub const ALL: [Self; 2] = [Self::Islands, Self::Compact];
+
+	/// Label for the picker.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Compact => "Compact",
+			Self::Islands => "Islands",
+		}
+	}
+}
+
+/// How Markdown headings read on program surfaces (omp's answers).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Headings {
+	/// Body size, told apart as omp's terminal render does: bold in the
+	/// heading color, a dim `###` marker on deeper levels.
+	Annotated,
+	/// Scaled by level.
+	Sized,
+}
+
+impl Headings {
+	/// Label for the palette.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Annotated => "Annotated",
+			Self::Sized => "Sized",
+		}
+	}
+
+	/// The style `chat` reads with until the user picks one: sized in Reader's
+	/// prose, annotated in Spine's and Console's terminal-like rows.
+	pub const fn of(chat: Chat) -> Self {
+		match chat {
+			Chat::Reader => Self::Sized,
+			Chat::Spine | Chat::Console => Self::Annotated,
+		}
+	}
+}
+
+/// How edits (diffs) lay out on program surfaces, unless the program asks
+/// for one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DiffLayout {
+	/// One column, removed lines above added ones.
+	#[default]
+	Inline,
+	/// Old and new side by side when the pane is wide enough.
+	Split,
+}
+
+impl DiffLayout {
+	/// Label for the palette.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Inline => "Inline",
+			Self::Split => "Split",
+		}
+	}
+
+	/// The other one (the palette's toggle).
+	pub const fn next(self) -> Self {
+		match self {
+			Self::Inline => Self::Split,
+			Self::Split => Self::Inline,
+		}
+	}
+}
+
+/// How omp's composer shows what is typed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ComposerText {
+	/// Every character as typed.
+	#[default]
+	Plain,
+	/// Markdown as it will read, as Notion shows it: bold, code, links,
+	/// headings, lists and quotes styled, their syntax hidden until the
+	/// caret reaches it.
+	Markdown,
+}
+
+impl ComposerText {
+	/// Label for the palette and Settings.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Plain => "Plain text",
+			Self::Markdown => "Markdown",
+		}
+	}
+
+	/// The other one (the palette's toggle).
+	pub const fn next(self) -> Self {
+		match self {
+			Self::Plain => Self::Markdown,
+			Self::Markdown => Self::Plain,
+		}
+	}
+}
+
+/// Automatic contrast correction: programs' text colors that read too
+/// faintly on their background are relit until they pass WCAG AA.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Contrast {
+	/// On light themes, where TUIs designed for dark backgrounds wash out.
+	#[default]
+	Light,
+	/// On every theme.
+	Always,
+	/// Never: colors as the program sent them.
+	Off,
+}
+
+impl Contrast {
+	/// The next choice in the palette's cycle: light → always → off.
+	pub const fn next(self) -> Self {
+		match self {
+			Self::Light => Self::Always,
+			Self::Always => Self::Off,
+			Self::Off => Self::Light,
+		}
+	}
+
+	/// Label for the palette.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Light => "Light themes",
+			Self::Always => "Always",
+			Self::Off => "Off",
+		}
+	}
+
+	/// Whether correction applies with a dark or light theme.
+	pub const fn applies(self, dark: bool) -> bool {
+		match self {
+			Self::Light => !dark,
+			Self::Always => true,
+			Self::Off => false,
+		}
+	}
+}
+
+/// Whether Tern's motion is reduced: animations and transitions jump to
+/// their end, the fire and the running pulses hold still, and programs are
+/// told to drop their own motion.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReduceMotion {
+	/// As the system's Reduce Motion setting says.
+	#[default]
+	System,
+	/// Always reduced.
+	On,
+	/// Never reduced, whatever the system says.
+	Off,
+}
+
+impl ReduceMotion {
+	/// Whether motion is reduced while the system's setting is `system`.
+	pub const fn applies(self, system: bool) -> bool {
+		match self {
+			Self::System => system,
+			Self::On => true,
+			Self::Off => false,
+		}
+	}
+}

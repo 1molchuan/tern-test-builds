@@ -7,7 +7,7 @@ use crate::parser::{Chunk, Csi, Handler, IMAGE_REF, Osc};
 
 impl Handler for Screen {
 	fn print(&mut self, text: &str) {
-		if self.lens.is_some() {
+		if self.shell.lens.is_some() {
 			self.lens_print(text);
 			return;
 		}
@@ -15,7 +15,7 @@ impl Handler for Screen {
 	}
 
 	fn print_ascii(&mut self, text: &str) {
-		if self.lens.is_some() {
+		if self.shell.lens.is_some() {
 			self.lens_print(text);
 			return;
 		}
@@ -24,7 +24,7 @@ impl Handler for Screen {
 
 	fn execute(&mut self, byte: u8) {
 		self.reach();
-		if self.lens.is_some() {
+		if self.shell.lens.is_some() {
 			self.lens_execute(byte);
 			return;
 		}
@@ -33,14 +33,14 @@ impl Handler for Screen {
 
 	fn csi(&mut self, csi: &Csi<'_>) {
 		self.reach();
-		if self.lens.is_some() && self.lens_csi(csi) {
+		if self.shell.lens.is_some() && self.lens_csi(csi) {
 			return;
 		}
 		self.csi_dispatch(csi);
 	}
 
 	fn csi_scalar(&mut self, final_byte: u8, param: Option<u32>) -> bool {
-		if self.lens.is_some() {
+		if self.shell.lens.is_some() {
 			return false;
 		}
 		self.reach();
@@ -62,7 +62,7 @@ impl Handler for Screen {
 	}
 
 	fn csi_private_mode(&mut self, mode: u32, on: bool) -> bool {
-		if self.lens.is_some() {
+		if self.shell.lens.is_some() {
 			return false;
 		}
 		self.reach();
@@ -72,7 +72,7 @@ impl Handler for Screen {
 
 	fn esc(&mut self, intermediates: &[u8], final_byte: u8) {
 		self.reach();
-		if self.lens.is_some() && self.lens_esc(intermediates, final_byte) {
+		if self.shell.lens.is_some() && self.lens_esc(intermediates, final_byte) {
 			return;
 		}
 		self.esc_dispatch(intermediates, final_byte);
@@ -80,7 +80,7 @@ impl Handler for Screen {
 
 	fn osc(&mut self, osc: &Osc<'_>) {
 		self.reach();
-		if self.lens.is_some() && self.lens_osc(osc) {
+		if self.shell.lens.is_some() && self.lens_osc(osc) {
 			return;
 		}
 		self.osc_dispatch(osc);
@@ -88,7 +88,7 @@ impl Handler for Screen {
 
 	fn dcs(&mut self, data: &[u8]) {
 		self.reach();
-		if self.lens.is_some() {
+		if self.shell.lens.is_some() {
 			self.lens_abort();
 		}
 		self.dcs_dispatch(data);
@@ -106,7 +106,7 @@ impl Handler for Screen {
 	fn apc(&mut self, data: &[u8]) -> Chunk {
 		self.reach();
 		let bar = data.strip_prefix(crate::prompt_bar::PREFIX);
-		if self.lens.is_some() && bar.is_none() {
+		if self.shell.lens.is_some() && bar.is_none() {
 			self.lens_abort();
 		}
 		if let Some(inner) = data.strip_prefix(crate::surface::wire::PREFIX) {
@@ -141,6 +141,6 @@ impl Screen {
 	/// may move the cursor up. Text only moves it right and down, so every
 	/// event but text records the row it stands on.
 	fn reach(&mut self) {
-		self.reached = self.reached.max(self.cursor.row + 1);
+		self.scroll.reached = self.scroll.reached.max(self.cursor.row + 1);
 	}
 }

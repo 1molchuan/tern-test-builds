@@ -889,13 +889,13 @@ fn show_host_key(keys: &Path) -> Result<(), String> {
 pub(super) fn main(args: &[String]) -> ExitCode {
 	let _span = tracing::debug_span!("remote_install").entered();
 	let fail = |message: &str| {
-		eprintln!("tern remote install: {message}");
+		stencil_trace::errln!("tern remote install: {message}");
 		ExitCode::FAILURE
 	};
 	let args = match parse(args) {
 		Ok(args) => args,
 		Err(error) => {
-			eprintln!("tern remote install: {error}\n{USAGE}");
+			stencil_trace::errln!("tern remote install: {error}\n{USAGE}");
 			return ExitCode::from(2);
 		},
 	};
@@ -1044,13 +1044,13 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 pub(super) fn main(args: &[String]) -> ExitCode {
 	let _span = tracing::debug_span!("remote_install").entered();
 	let fail = |message: &str| {
-		eprintln!("tern remote install: {message}");
+		stencil_trace::errln!("tern remote install: {message}");
 		ExitCode::FAILURE
 	};
 	let args = match parse(args) {
 		Ok(args) => args,
 		Err(error) => {
-			eprintln!("tern remote install: {error}\n{USAGE}");
+			stencil_trace::errln!("tern remote install: {error}\n{USAGE}");
 			return ExitCode::from(2);
 		},
 	};
@@ -1076,7 +1076,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		return fail(&why);
 	}
 	if let Err(why) = super::ensure_sharing_on() {
-		eprintln!("\nWARNING: the service will refuse to start: {why}.");
+		stencil_trace::errln!("\nWARNING: the service will refuse to start: {why}.");
 	} else if let Err(why) = start_detached() {
 		return fail(&format!("the service did not start: {why}"));
 	} else {
@@ -1130,19 +1130,21 @@ fn system_next(access: &Path, existing: bool, allow: &[String]) {
 		match &policy {
 			Ok(policy) => {
 				for user in allow.iter().filter(|u| !admits(policy, u)) {
-					eprintln!(
+					stencil_trace::errln!(
 						"\nNOTE: kept your {}; it does not let {user}'s keys in. Add\n\n{}",
 						access.display(),
 						indent(&rule(user, false))
 					);
 				}
 			},
-			Err(error) => eprintln!("\nWARNING: the kept policy does not load: {error}"),
+			Err(error) => stencil_trace::errln!("\nWARNING: the kept policy does not load: {error}"),
 		}
 	}
 	for user in allow.iter().filter(|u| *u != "*") {
 		if Account::lookup(user).is_none() {
-			eprintln!("note: there is no user {user} on this host (the rule names them anyway)");
+			stencil_trace::errln!(
+				"note: there is no user {user} on this host (the rule names them anyway)"
+			);
 		}
 	}
 	let nobody = matches!(&policy, Ok(p) if p.is_empty());
@@ -1154,7 +1156,7 @@ fn system_next(access: &Path, existing: bool, allow: &[String]) {
 					.filter(|u| !u.is_empty() && u != "root")
 			})
 			.unwrap_or_else(|| String::from("alice"));
-		eprintln!("{}", nobody_warning(access, &example));
+		stencil_trace::errln!("{}", nobody_warning(access, &example));
 	} else {
 		println!(
 			"\nWho may log in: {} (a login needs the client's key in the user's \
@@ -1585,7 +1587,7 @@ fn user_next(account: &Account) {
 #[cfg(unix)]
 fn user_next(account: &Account) {
 	if let Err(why) = super::ensure_sharing_on() {
-		eprintln!("\nWARNING: the service will refuse to start: {why}.");
+		stencil_trace::errln!("\nWARNING: the service will refuse to start: {why}.");
 	}
 	println!(
 		"\nWho may log in: the keys in {} (as {} only).",

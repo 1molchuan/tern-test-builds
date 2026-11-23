@@ -28,7 +28,7 @@ mod harness;
 
 use std::{
 	collections::BTreeSet,
-	io::{BufRead, Write},
+	io::{self, BufRead, Write},
 	path::Path,
 	process::ExitCode,
 	sync::{
@@ -115,7 +115,8 @@ fn main() -> ExitCode {
 		Some("serve") => serve(&swaps),
 		Some("diff") if args.len() == 3 => diff(Path::new(&args[1]), Path::new(&args[2])),
 		_ => {
-			eprintln!(
+			let _ = writeln!(
+				io::stderr(),
 				"usage: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | \
 				 serve | diff A B"
 			);
@@ -128,14 +129,14 @@ fn run(args: &[String]) -> ExitCode {
 	let (mut filter, mut warmup, mut frames, mut dump) = (String::new(), 8, 32, None);
 	let mut it = args.iter();
 	while let Some(flag) = it.next() {
-		let value = it.next().map(String::as_str).unwrap_or_default();
+		let value = it.next().map_or_default(String::as_str);
 		match flag.as_str() {
 			"--filter" => value.clone_into(&mut filter),
 			"--warmup" => warmup = value.parse().expect("--warmup N"),
 			"--frames" => frames = value.parse().expect("--frames N"),
 			"--dump" => dump = Some(value.to_owned()),
 			other => {
-				eprintln!("unknown flag {other}");
+				let _ = writeln!(io::stderr(), "unknown flag {other}");
 				return ExitCode::FAILURE;
 			},
 		}
@@ -275,7 +276,13 @@ fn diff(a: &Path, b: &Path) -> ExitCode {
 			continue;
 		}
 		let (mut max, mut pixels) = (0u8, 0usize);
-		for (p, q) in x.bytes.chunks_exact(4).zip(y.bytes.chunks_exact(4)) {
+		for (p, q) in x
+			.bytes
+			.as_chunks::<4>()
+			.0
+			.iter()
+			.zip(y.bytes.as_chunks::<4>().0)
+		{
 			let d = p
 				.iter()
 				.zip(q)

@@ -782,9 +782,9 @@ impl<D: Doc> DocWindow<D> {
 		tracing::info!(gpu = %gpu.info, "rendering");
 		let perf = perf::Perf::from_env();
 		if perf.printing() {
-			eprintln!("stencil-window: rendering on {}", gpu.info);
+			stencil_trace::errln!("stencil-window: rendering on {}", gpu.info);
 			if !renderer.set_gpu_timing(&gpu, true) {
-				eprintln!("stencil-window: GPU timestamps unavailable; reporting CPU only");
+				stencil_trace::errln!("stencil-window: GPU timestamps unavailable; reporting CPU only");
 			}
 		}
 		let setup = scope.end().map_or_else(Setup::Failed, |()| Setup::Pending);

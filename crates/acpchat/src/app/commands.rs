@@ -1,0 +1,376 @@
+//! The chat's slash commands and the pickers, viewers and cycles they
+//! open.
+
+use std::{fs, io, path::Path};
+
+use jiff::Timestamp;
+use serde_json::{Value, json};
+use stencil_acp::{acp, traffic};
+use tern_sdk::wire;
+
+use super::{App, CLAUDE, LogView, Ui, choices, select_of};
+use crate::{
+	Exit,
+	model::Tone,
+	osc,
+	overlay::{self, Feed},
+	overlays::{auth::SignOut, help::Help, picker::Picker, roster::Roster, traffic::Traffic},
+	view,
+};
+
+/// The chat's own slash commands: `(name, description)`.
+const COMMANDS: &[(&str, &str)] = &[
+	("agent", "Switch to another agent"),
+	("model", "Choose the model"),
+	("mode", "Choose the mode"),
+	("config", "Change the agent's settings"),
+	("sessions", "Open an earlier session"),
+	("new", "Start a new session"),
+	("fork", "Fork this chat into a new pane"),
+	("agents", "Show the subagents"),
+	("copy", "Copy the last answer"),
+	("log", "Show the messages exchanged with the agent"),
+	("logout", "Sign out of the agent"),
+	("help", "Keys and commands"),
+	("quit", "Leave the chat"),
+	("exit", "Leave the chat"),
+];
+
+/// The exported log's file name: `<agent>-<UTC yyyymmdd-hhmmss>.jsonl`.
+pub(super) fn log_name(agent: &str, now: Timestamp) -> String {
+	format!("{agent}-{}.jsonl", now.strftime("%Y%m%d-%H%M%S"))
+}
+
+/// The exported log: one `{at, dir, method?, id?, error, bytes, json}` line
+/// per message (`json` as sent when it parses, else the cut text), then
+/// `{stderr, initialize}` with the agent's stderr tail and what
+/// `initialize` said.
+pub(super) fn log_text(
+	messages: &[traffic::Message],
+	stderr: &[String],
+	init: Option<&acp::InitializeResponse>,
+) -> String {
+	let mut text = String::new();
+	for message in messages {
+		let json = serde_json::from_str::<Value>(&message.json)
+			.unwrap_or_else(|_| Value::String(message.json.clone()));
+		let line = json!({
+			"at": message.at.to_string(),
+			"dir": message.direction.as_str(),
+			"method": message.method,
+			"id": message.id,
+			"error": message.error,
+			"bytes": message.bytes,
+			"json": json,
+		});
+		text.push_str(&line.to_string());
+		text.push('\n');
+	}
+	let initialize = init.map_or(Value::Null, |init| {
+		json!({
+			"protocolVersion": init.protocol_version,
+			"agentInfo": init.agent_info,
+			"agentCapabilities": init.agent_capabilities,
+			"authMethods": init.auth_methods.iter().map(acp::AuthMethod::id).collect::<Vec<_>>(),
+		})
+	});
+	text.push_str(&json!({"stderr": stderr, "initialize": initialize}).to_string());
+	text.push('\n');
+	text
+}
+
+/// Writes `text` to `path`, creating its directory.
+fn write_log(path: &Path, text: &str) -> io::Result<()> {
+	if let Some(dir) = path.parent() {
+		fs::create_dir_all(dir)?;
+	}
+	fs::write(path, text)
+}
+
+impl App {
+	/// A local slash command; false when `name` isn't one (it goes to the
+	/// agent as prompt text).
+	pub(super) fn local(&mut self, ui: &mut Ui, name: &str, arg: &str) -> bool {
+		match name {
+			"agent" => self.overlays.open(Picker::agents(&self.launch)),
+			"model" if arg.is_empty() => self.open_model(),
+			"model" => self.apply_model(arg),
+			"mode" if arg.is_empty() => self.open_mode(),
+			"mode" => self.apply_mode(arg),
+			"config" => {
+				if self.transcript.session.config.is_empty() {
+					self
+						.transcript
+						.notice(Tone::Info, format!("{} has no settings to change", self.name()));
+				} else {
+					self
+						.overlays
+						.open(Picker::config(&self.transcript.session.config));
+				}
+			},
+			"sessions" if self.agent.can_list() || self.session.index.is_some() => {
+				let current = self.session.id.as_ref().map(|s| s.0.to_string());
+				let picker = Picker::sessions(current.as_deref())
+					.scoped(overlay::Scope::Here)
+					.in_folder(&self.launch.cwd);
+				let picker = self.deletable(picker);
+				self.overlays.open(picker);
+				self.session.scope = overlay::Scope::Here;
+				self.fetch_sessions(None);
+			},
+			"new" => {
+				if self.prompts.turn.is_some() {
+					self.cancel_turn(ui);
+				}
+				self.new_session();
+			},
+			"sessions" => {
+				self
+					.transcript
+					.notice(Tone::Info, format!("{} can't list sessions", self.name()));
+			},
+			"fork" => self.fork(None),
+			"log" => {
+				let (messages, log_view) = match (&self.agent.client, &self.agent.last_run) {
+					(Some(client), _) => {
+						let (messages, after) = client.traffic_since(0);
+						(messages, Some(LogView { after, _watch: client.watch_traffic() }))
+					},
+					(None, Some(last)) => (last.traffic.clone(), None),
+					(None, None) => (Vec::new(), None),
+				};
+				self.agent.log_view = log_view;
+				let sheet = Traffic::new(self.name(), messages);
+				self.overlays.open(sheet);
+			},
+			"copy" => match self.transcript.last_assistant_text() {
+				Some(text) => {
+					let bytes = osc::copy(&text);
+					ui.raw(&bytes);
+					self
+						.transcript
+						.notice(Tone::Success, "Copied the last answer");
+				},
+				None => {
+					self.transcript.notice(Tone::Info, "Nothing to copy yet");
+				},
+			},
+			"agents" => self.open_roster(),
+			"logout" if self.agent.can_logout() => {
+				let note = (self.launch.agent.id == CLAUDE)
+					.then(|| "This also signs you out of the claude command line.".to_owned());
+				let sheet = SignOut::new(self.name(), note);
+				self.overlays.open(sheet);
+			},
+			"logout" => {
+				self
+					.transcript
+					.notice(Tone::Info, format!("{} can't sign out", self.name()));
+			},
+			"help" => {
+				let theirs = self.agent_commands();
+				self
+					.overlays
+					.open(Help::new(self.local_commands(), self.name(), theirs));
+			},
+			"quit" | "exit" => self.leave.exit = Some(Exit::Quit(0)),
+			_ => return false,
+		}
+		true
+	}
+
+	/// The local commands this agent supports.
+	fn local_commands(&self) -> Vec<(String, String)> {
+		let list = self.agent.can_list() || self.session.index.is_some();
+		let fork = self.agent.can_fork() && self.launch.fork.is_some();
+		let logout = self.agent.can_logout();
+		COMMANDS
+			.iter()
+			.filter(|(name, _)| match *name {
+				"sessions" => list,
+				"fork" => fork,
+				"logout" => logout,
+				_ => true,
+			})
+			.map(|(n, d)| ((*n).to_owned(), (*d).to_owned()))
+			.collect()
+	}
+
+	/// The agent's commands a typed `/name` reaches: those named like one of
+	/// the chat's own run the chat's.
+	fn agent_commands(&self) -> Vec<(String, String)> {
+		self
+			.transcript
+			.session
+			.commands
+			.iter()
+			.filter(|c| !COMMANDS.iter().any(|(name, _)| *name == c.name))
+			.map(|c| (c.name.clone(), c.description.clone()))
+			.collect()
+	}
+
+	/// Local and agent commands, for completion.
+	pub(super) fn all_commands(&self) -> Vec<(String, String)> {
+		let mut commands = self.local_commands();
+		commands.extend(self.agent_commands());
+		commands
+	}
+
+	/// Feeds the open log viewer the messages recorded since it was last
+	/// fed; lets go of the traffic once it is closed.
+	pub(super) fn refresh_log(&mut self) {
+		let (Some(view), Some(client)) = (&mut self.agent.log_view, &self.agent.client) else {
+			return;
+		};
+		if !self.overlays.contains(Traffic::KEY) {
+			self.agent.log_view = None;
+			return;
+		}
+		let (new, last) = client.traffic_since(view.after);
+		view.after = last;
+		if !new.is_empty() {
+			self.overlays.feed(Traffic::KEY, Feed::TrafficAppend(new));
+			// Host-served requests wake the loop without an event.
+			self.screen.dirty = true;
+		}
+	}
+
+	/// Writes the traffic, the agent's stderr tail and what `initialize`
+	/// said to `<state dir>/logs/<agent>-<UTC time>.jsonl`, then says where.
+	pub(super) fn export_log(&mut self) {
+		let (messages, stderr) = match (&self.agent.client, &self.agent.last_run) {
+			(Some(client), _) => (client.traffic_since(0).0, client.stderr_tail()),
+			(None, Some(last)) => (last.traffic.clone(), last.stderr.clone()),
+			(None, None) => (Vec::new(), Vec::new()),
+		};
+		let text = log_text(&messages, &stderr, self.agent.init.as_ref());
+		let path = self
+			.launch
+			.state_dir
+			.join("logs")
+			.join(log_name(&self.launch.agent.id, Timestamp::now()));
+		match write_log(&path, &text) {
+			Ok(()) => {
+				let text = format!("Saved the log to {}", path.display());
+				match stencil_os::path::file_url(&path) {
+					Some(url) => self.transcript.notice_link(Tone::Success, text, url),
+					None => self.transcript.notice(Tone::Success, text),
+				};
+			},
+			Err(err) => {
+				tracing::warn!(%err, path = %path.display(), "exporting the ACP log failed");
+				self
+					.transcript
+					.notice(Tone::Error, format!("Couldn't save the log to {}: {err}", path.display()));
+			},
+		}
+	}
+
+	/// The subagent roster.
+	pub(super) fn open_roster(&mut self) {
+		let roster = Roster::new(self.transcript.subagents());
+		self.overlays.open(roster);
+	}
+
+	/// Unfolds subagent `id`'s card, its contents and every card it sits in,
+	/// then scrolls it to the top.
+	pub(super) fn reveal(&mut self, ui: &mut Ui, id: &str) {
+		for key in self.transcript.reveal_folds(id) {
+			self.transcript.toggle(&key, false);
+		}
+		// The card shows unfolded before it is scrolled to.
+		self.render(ui);
+		let Some(node) = view::transcript::tool_node(&self.transcript, id) else {
+			return;
+		};
+		if let Err(err) = ui.tern.reveal(ui.sf, &node, wire::RevealAt::Start) {
+			tracing::warn!(%err, "revealing a subagent failed");
+		}
+	}
+
+	/// The model picker (the `category: model` option's values), else the
+	/// legacy `models` state's.
+	pub(super) fn open_model(&mut self) {
+		let option =
+			select_of(&self.transcript.session.config, &acp::SessionConfigOptionCategory::Model);
+		let picker = match option {
+			Some((option, _)) => Picker::values(option),
+			None => self.session.legacy.as_ref().map(Picker::legacy_models),
+		};
+		match picker {
+			Some(picker) => self.overlays.open(picker),
+			None => {
+				self
+					.transcript
+					.notice(Tone::Info, format!("{} offers no model choice", self.name()));
+			},
+		}
+	}
+
+	/// The mode picker: the session modes, else the mode option's values.
+	pub(super) fn open_mode(&mut self) {
+		if let Some(modes) = self
+			.session
+			.modes
+			.as_ref()
+			.filter(|m| m.available_modes.len() > 1)
+		{
+			let mut modes = modes.clone();
+			if let Some(current) = &self.transcript.session.mode {
+				modes.current_mode_id = acp::SessionModeId::new(current.as_str());
+			}
+			return self.overlays.open(Picker::modes(&modes));
+		}
+		match select_of(&self.transcript.session.config, &acp::SessionConfigOptionCategory::Mode)
+			.and_then(|(option, _)| Picker::values(option))
+		{
+			Some(picker) => self.overlays.open(picker),
+			None => {
+				self
+					.transcript
+					.notice(Tone::Info, format!("{} has no modes", self.name()));
+			},
+		}
+	}
+
+	/// Shift+Tab: the next session mode, else the mode option's next value.
+	pub(super) fn cycle_mode(&mut self) {
+		if let Some(modes) = self
+			.session
+			.modes
+			.as_ref()
+			.filter(|m| m.available_modes.len() > 1)
+		{
+			let current = self.transcript.session.mode.as_deref();
+			let at = modes
+				.available_modes
+				.iter()
+				.position(|m| Some(&*m.id.0) == current);
+			let next = at.map_or_default(|i| (i + 1) % modes.available_modes.len());
+			let id = modes.available_modes[next].id.clone();
+			return self.set_mode(id);
+		}
+		self.cycle_option(&acp::SessionConfigOptionCategory::Mode);
+	}
+
+	/// The thought level chip: its option's next value.
+	pub(super) fn cycle_effort(&mut self) {
+		self.cycle_option(&acp::SessionConfigOptionCategory::ThoughtLevel);
+	}
+
+	/// Steps the select option of `category` to its next value.
+	fn cycle_option(&mut self, category: &acp::SessionConfigOptionCategory) {
+		let next =
+			select_of(&self.transcript.session.config, category).and_then(|(option, select)| {
+				let values = choices(select);
+				let at = values
+					.iter()
+					.position(|v| v.value == select.current_value)?;
+				let next = values.get((at + 1) % values.len())?;
+				Some((option.id.clone(), next.value.clone()))
+			});
+		if let Some((id, value)) = next {
+			self.set_config(id, acp::SessionConfigOptionValue::value_id(value));
+		}
+	}
+}

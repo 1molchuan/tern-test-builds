@@ -108,7 +108,7 @@ fn frame(app: &mut App, now: f64) {
 
 /// A real wheel event over the code text.
 fn wheel(app: &mut App, dx: f32, dy: f32, precise: bool) {
-	let text = app.view.as_ref().expect("mounted").text_el;
+	let text = app.view.as_ref().expect("mounted").nodes.text;
 	let rect = app.ui.rect(text);
 	Ui::handle_input(app, InputEvent::Wheel {
 		x: rect.x + rect.w * 0.5,
@@ -134,23 +134,23 @@ fn wheel_glides_both_axes_reverses_and_finishes_at_the_target() {
 	frame(&mut app, 32.0);
 	let view = app.view.as_ref().expect("mounted");
 	assert!(view.offset() > 0.0 && view.offset() < 2.0 * travel);
-	assert!(view.scroll_x > 0.0 && view.scroll_x < 80.0);
-	let reverse_x = (view.scroll_x - 10.0).max(0.0);
+	assert!(view.scroll.x > 0.0 && view.scroll.x < 80.0);
+	let reverse_x = (view.scroll.x - 10.0).max(0.0);
 	wheel(&mut app, -10.0, -40.0, false);
 	for now in (48..=400).step_by(16) {
 		frame(&mut app, f64::from(now));
 	}
 	let view = app.view.as_ref().expect("mounted");
 	assert_eq!(view.offset(), 0.0, "reversal discards old travel and clamps to the top");
-	assert!((view.scroll_x - reverse_x).abs() < 1e-9, "horizontal reversal discards old travel");
-	assert!(!view.wheel_x.active() && !view.wheel_y.active());
+	assert!((view.scroll.x - reverse_x).abs() < 1e-9, "horizontal reversal discards old travel");
+	assert!(!view.scroll.wheel_x.active() && !view.scroll.wheel_y.active());
 	wheel(&mut app, 80.0, 40.0, false);
 	for now in (416..=800).step_by(16) {
 		frame(&mut app, f64::from(now));
 	}
 	let view = app.view.as_ref().expect("mounted");
 	assert!((view.offset() - travel).abs() < 1e-4, "three-row target");
-	assert!((view.scroll_x - reverse_x - 80.0).abs() < 1e-9, "horizontal pixel target");
+	assert!((view.scroll.x - reverse_x - 80.0).abs() < 1e-9, "horizontal pixel target");
 }
 
 #[test]
@@ -183,10 +183,10 @@ fn wheel_is_immediate_without_motion_and_cancels_for_precise_reveal_and_thumb_dr
 			panic!("mounted")
 		};
 		view.reveal(ui, doc, 0, false);
-		assert!(!view.wheel_x.active() && !view.wheel_y.active());
+		assert!(!view.scroll.wheel_x.active() && !view.scroll.wheel_y.active());
 	}
 	wheel(&mut app, 80.0, 40.0, false);
-	let bar_el = app.view.as_ref().expect("mounted").bar_el;
+	let bar_el = app.view.as_ref().expect("mounted").nodes.bar;
 	let rect = app.ui.rect(bar_el);
 	let geometry = stencil_kit::rail::geometry(&mut app.ui, bar_el).expect("a rail");
 	let (top, len) = geometry.thumb.expect("scrollbar");
@@ -243,7 +243,8 @@ fn a_railed_view_marks_its_changes_and_a_press_goes_to_one() {
 	frame(&mut app, 0.0);
 	frame(&mut app, 16.0);
 	let view = app.view.as_ref().expect("mounted");
-	let (root, text_el, bar_el, width) = (view.root, view.text_el, view.bar_el, view.size[0]);
+	let (root, text_el, bar_el, width) =
+		(view.nodes.root, view.nodes.text, view.nodes.bar, view.text.size[0]);
 	let text_w = app.ui.rect(text_el).w;
 	assert!(text_w < app.ui.rect(root).w, "the text stops short of the rail");
 	assert!((width - text_w).abs() < 0.5, "and is the view's box");
@@ -288,7 +289,7 @@ fn a_railed_view_marks_its_changes_and_a_press_goes_to_one() {
 /// holds (its bytes, first column and indent), and a caret inside it
 /// lands on it and hits back to itself.
 fn assert_rows_agree(view: &mut CodeView, doc: &Document, when: &str) {
-	let frame = Rc::clone(&view.frame);
+	let frame = Rc::clone(&view.rows.frame);
 	let frame = frame.borrow();
 	let text = &doc.text;
 	for (i, row) in frame.rows.iter().enumerate() {
@@ -298,15 +299,15 @@ fn assert_rows_agree(view: &mut CodeView, doc: &Document, when: &str) {
 		let (line, sub) = (row.line, row.sub);
 		let base = text.line_to_byte(line);
 		let vrow = frame.first + i as u64;
-		assert_eq!(view.map.line_of(vrow), (line, sub), "{when}: visual row {vrow}");
-		if view.map.line_rows(line) <= 1 {
+		assert_eq!(view.text.map.line_of(vrow), (line, sub), "{when}: visual row {vrow}");
+		if view.text.map.line_rows(line) <= 1 {
 			if !row.window {
 				let whole = text.text(text.line_range(line));
 				assert_eq!((row.byte0, row.text.as_str()), (0, &*whole), "{when}: line {line}");
 			}
 			continue;
 		}
-		let (start, next) = view.map.row(text, line, sub);
+		let (start, next) = view.text.map.row(text, line, sub);
 		assert_eq!(
 			(row.byte0, row.col0, row.x0),
 			(start.byte as usize, start.col, start.indent),
@@ -316,9 +317,9 @@ fn assert_rows_agree(view: &mut CodeView, doc: &Document, when: &str) {
 		assert_eq!(row.text, &*shown, "{when}: line {line} row {sub}");
 		// The texts here are ASCII: every byte is a char.
 		let at = base + usize::midpoint(start.byte as usize, next);
-		let (l, r, x) = view.map.point(text, at);
+		let (l, r, x) = view.text.map.point(text, at);
 		assert_eq!((l, r), (line, vrow), "{when}: a caret at {at} sits on its row");
-		assert_eq!(view.map.hit(text, r, f64::from(x)), at, "{when}: hitting the caret at {at}");
+		assert_eq!(view.text.map.hit(text, r, f64::from(x)), at, "{when}: hitting the caret at {at}");
 	}
 }
 
@@ -346,23 +347,23 @@ fn rows_shown_follow_their_line_as_its_rows_are_measured() {
 		panic!("mounted");
 	};
 	view.set_wrap(ui, doc, WrapMode::Whitespace);
-	assert_eq!(view.map.line_rows(0), 1, "not counted yet");
+	assert_eq!(view.text.map.line_rows(0), 1, "not counted yet");
 	assert_rows_agree(view, doc, "uncounted");
 	// The background count lands first (the worker's row starts are
 	// canceled to come after it).
-	view.long_rows.clear();
+	view.work.long_rows.clear();
 	view.schedule_measure(doc);
-	pull_until(view, doc, |v| v.measuring.is_none());
+	pull_until(view, doc, |v| v.work.measuring.is_none());
 	view.layout(ui, doc);
-	let n = view.map.line_rows(0);
+	let n = view.text.map.line_rows(0);
 	assert!(n > 100, "{n} rows");
-	assert!(!view.map.touch_rows(0), "stand-in rows");
+	assert!(!view.text.map.touch_rows(0), "stand-in rows");
 	assert_rows_agree(view, doc, "counted");
 	// Then the worker's row starts: same count, rows broken at words.
-	pull_until(view, doc, |v| v.long_rows.is_empty());
+	pull_until(view, doc, |v| v.work.long_rows.is_empty());
 	view.layout(ui, doc);
-	assert!(view.map.touch_rows(0), "the worker's row starts");
-	assert_eq!(view.map.line_rows(0), n, "the count held");
+	assert!(view.text.map.touch_rows(0), "the worker's row starts");
+	assert_eq!(view.text.map.line_rows(0), n, "the count held");
 	assert_rows_agree(view, doc, "measured");
 }
 
@@ -385,6 +386,7 @@ fn a_lone_caret_boxes_the_pair_beside_or_around_it_and_several_carets_none() {
 		app.view
 			.as_ref()
 			.expect("mounted")
+			.rows
 			.frame
 			.borrow()
 			.brackets
@@ -463,7 +465,7 @@ fn settle(app: &mut App, wakes: &AtomicU64, now: &mut f64) -> bool {
 		let busy = app
 			.view
 			.as_ref()
-			.is_some_and(|v| v.measuring.is_some() || !v.long_rows.is_empty());
+			.is_some_and(|v| v.work.measuring.is_some() || !v.work.long_rows.is_empty());
 		if woken != seen || busy {
 			(seen, quiet) = (woken, Instant::now());
 		} else if quiet.elapsed() >= Duration::from_millis(500) {
@@ -505,8 +507,9 @@ fn an_inline_view_of_many_long_lines_goes_idle() {
 			panic!("mounted");
 		};
 		assert_eq!(wakes.load(Ordering::Relaxed) - before, 0, "{w} px: idle once measured");
-		assert!(view.long_rows.is_empty(), "{w} px: nothing measured again");
+		assert!(view.work.long_rows.is_empty(), "{w} px: nothing measured again");
 		let mut shown: Vec<usize> = view
+			.rows
 			.frame
 			.borrow()
 			.rows
@@ -519,7 +522,7 @@ fn an_inline_view_of_many_long_lines_goes_idle() {
 			assert_eq!(shown.len(), 20, "the wide view shows every line");
 		}
 		for &line in &shown {
-			assert!(view.map.touch_rows(line), "{w} px: line {line} shown with its row starts");
+			assert!(view.text.map.touch_rows(line), "{w} px: line {line} shown with its row starts");
 		}
 		assert_rows_agree(view, doc, if all { "wide" } else { "narrow" });
 	}
@@ -531,7 +534,7 @@ fn after(app: &mut App, cmd: EditCommand) -> (usize, u32, i64) {
 	let App { view: Some(view), doc, .. } = app else {
 		panic!("mounted")
 	};
-	let (line, row, col) = view.map.point(&doc.text, view.sels.primary().head);
+	let (line, row, col) = view.text.map.point(&doc.text, view.sels.primary().head);
 	let top = (view.offset() / view.row_h()).round() as i64;
 	(line, col, row as i64 - top)
 }
@@ -550,7 +553,7 @@ fn page_keys_move_a_viewport_of_rows_keep_the_screen_row_and_stop_at_the_ends() 
 			panic!("mounted")
 		};
 		view.set_caret(ui, doc, 2);
-		(f64::from(view.size[1]) / view.row_h()).floor() as usize - 1
+		(f64::from(view.text.size[1]) / view.row_h()).floor() as usize - 1
 	};
 	assert!(rows > 3, "a viewport of several rows: {rows}");
 	let down = EditCommand::PageDown { extend: false };
@@ -595,8 +598,8 @@ mod pointer {
 	/// text: it hits the boundary before that cell.
 	fn cell(app: &mut App, (row, col): (u32, u32)) -> (f32, f32) {
 		let view = app.view.as_ref().expect("mounted");
-		let m = view.metrics.expect("measured");
-		let rect = app.ui.rect(view.text_el);
+		let m = view.font.metrics.expect("measured");
+		let rect = app.ui.rect(view.nodes.text);
 		let left = rect.x + view.gutter_cols(&app.doc) as f32 * m.w;
 		(left + (col as f32 + 0.2) * m.w, rect.y + (row as f32 + 0.5) * m.h)
 	}
@@ -726,7 +729,7 @@ mod pointer {
 		}
 		click(&mut app, (0, 2), 3, Modifiers::default());
 		let view = app.view.as_ref().expect("mounted");
-		assert_eq!(view.map.folds(), [(0, 3), (4, 6)], "no fold opened");
+		assert_eq!(view.text.map.folds(), [(0, 3), (4, 6)], "no fold opened");
 		assert_eq!(primary(&app), (0, app.doc.text.line_to_byte(4)), "through the hidden lines");
 	}
 
@@ -741,7 +744,7 @@ mod pointer {
 		drag(&mut app, (0, 3));
 		assert_eq!(primary(&app), (0, 5), "the selection stays while dragged");
 		drag(&mut app, (0, 16));
-		let drop = app.view.as_ref().expect("mounted").frame.borrow().drop;
+		let drop = app.view.as_ref().expect("mounted").rows.frame.borrow().drop;
 		assert_eq!(drop.map(|c| c.col), Some(16), "the drop caret follows");
 		up(&mut app, (0, 16), PointerButton::Primary, none);
 		assert_eq!(text(&app), " beta gammaalpha\n");
@@ -750,6 +753,7 @@ mod pointer {
 			app.view
 				.as_ref()
 				.expect("mounted")
+				.rows
 				.frame
 				.borrow()
 				.drop
@@ -774,6 +778,7 @@ mod pointer {
 			app.view
 				.as_ref()
 				.expect("mounted")
+				.rows
 				.frame
 				.borrow()
 				.drop
@@ -831,17 +836,17 @@ mod folding {
 		let lines = doc.text.len_lines() as u64;
 		view.set_caret(ui, doc, doc.text.line_to_byte(2) + 4);
 		view.fold_chord(ui, doc, Chord::Fold);
-		assert_eq!(view.map.folds(), [(0, 3)], "the innermost range around the caret");
+		assert_eq!(view.text.map.folds(), [(0, 3)], "the innermost range around the caret");
 		assert_eq!(view.sels.primary().head, doc.text.line_range(0).end, "at the header's end");
-		assert_eq!(view.map.rows(), lines - 3);
+		assert_eq!(view.text.map.rows(), lines - 3);
 		view.fold_chord(ui, doc, Chord::FoldAll);
-		assert_eq!(view.map.folds(), [(0, 3), (4, 6)]);
-		assert_eq!(view.map.rows(), lines - 5);
+		assert_eq!(view.text.map.folds(), [(0, 3), (4, 6)]);
+		assert_eq!(view.text.map.rows(), lines - 5);
 		view.fold_chord(ui, doc, Chord::ToggleFold);
-		assert_eq!(view.map.folds(), [(4, 6)], "the caret's fold opened");
+		assert_eq!(view.text.map.folds(), [(4, 6)], "the caret's fold opened");
 		view.fold_chord(ui, doc, Chord::UnfoldAll);
-		assert!(view.map.folds().is_empty());
-		assert_eq!(view.map.rows(), lines);
+		assert!(view.text.map.folds().is_empty());
+		assert_eq!(view.text.map.rows(), lines);
 	}
 
 	#[test]
@@ -855,14 +860,14 @@ mod folding {
 		view.fold_chord(ui, doc, Chord::FoldAll);
 		view.set_caret(ui, doc, 0);
 		view.insert_text(ui, doc, "// x\n");
-		assert_eq!(view.map.folds(), [(1, 4), (5, 7)], "both moved down a line");
+		assert_eq!(view.text.map.folds(), [(1, 4), (5, 7)], "both moved down a line");
 		// Go to line 3 (inside the first fold): it opens, the other stays.
 		view.goto(ui, doc, 3, None);
-		assert_eq!(view.map.folds(), [(5, 7)]);
+		assert_eq!(view.text.map.folds(), [(5, 7)]);
 		assert_eq!(doc.text.byte_to_line(view.sels.primary().head), 2);
 		// A caret placed inside the other (find, git changes) opens it.
 		view.set_caret(ui, doc, doc.text.line_to_byte(6) + 2);
-		assert!(view.map.folds().is_empty());
+		assert!(view.text.map.folds().is_empty());
 	}
 
 	#[test]
@@ -875,23 +880,23 @@ mod folding {
 		};
 		view.set_caret(ui, doc, doc.text.line_to_byte(1) + 4);
 		view.fold_chord(ui, doc, Chord::Fold);
-		assert_eq!(view.map.folds(), [(0, 3)], "through the closer's line");
+		assert_eq!(view.text.map.folds(), [(0, 3)], "through the closer's line");
 		frame(&mut app, 32.0);
 		let App { view: Some(view), doc, .. } = &mut app else {
 			panic!("mounted")
 		};
 		{
-			let frame = view.frame.borrow();
+			let frame = view.rows.frame.borrow();
 			let rows = frame.rows.iter().filter(|r| r.line != usize::MAX);
 			let shown: Vec<_> = rows.map(|r| (r.line, r.chip, r.closer.as_str())).collect();
 			assert_eq!(shown[..2], [(0, Some(8), "}"), (4, None, "")], "`fn a() {{⋯}}`");
 		}
 		// `fn a() {` ends at column 8: the chip, then the closer at 11.
-		let row = view.map.row_of(0);
+		let row = view.text.map.row_of(0);
 		assert_eq!(view.chip_at(doc, row, 9.5), Some(0), "on the chip");
 		assert_eq!(view.chip_at(doc, row, 11.5), Some(0), "on the closer");
 		assert_eq!(view.chip_at(doc, row, 12.5), None, "past it");
-		assert_eq!(view.chip_at(doc, view.map.row_of(4), 9.5), None, "an unfolded line");
+		assert_eq!(view.chip_at(doc, view.text.map.row_of(4), 9.5), None, "an unfolded line");
 	}
 }
 
@@ -904,7 +909,7 @@ mod occurrences {
 
 	/// (line, start column, end column) of every tinted occurrence shown.
 	fn tinted(app: &App) -> Vec<(usize, u32, u32)> {
-		let frame = app.view.as_ref().expect("mounted").frame.borrow();
+		let frame = app.view.as_ref().expect("mounted").rows.frame.borrow();
 		let rows = frame.rows.iter().filter(|r| r.line != usize::MAX);
 		rows
 			.flat_map(|r| r.occur.iter().map(|&(a, b)| (r.line, a, b)))
@@ -922,6 +927,7 @@ mod occurrences {
 				.view
 				.as_ref()
 				.expect("mounted")
+				.search
 				.occur
 				.tick_starts(64)
 				.next()
@@ -957,13 +963,14 @@ mod occurrences {
 		select_ranges(&mut app, &[(4, 8)]);
 		frame(&mut app, 16.0);
 		let view = app.view.as_ref().expect("mounted");
-		assert_eq!(view.occur.tick_starts(64).count(), 0, "nothing counted before the pause");
+		assert_eq!(view.search.occur.tick_starts(64).count(), 0, "nothing counted before the pause");
 		now = 16.0;
 		assert!(counted(&mut app, &mut now), "the count lands");
 		let starts: Vec<_> = app
 			.view
 			.as_ref()
 			.expect("mounted")
+			.search
 			.occur
 			.tick_starts(64)
 			.collect();
@@ -975,7 +982,10 @@ mod occurrences {
 		now += 16.0;
 		frame(&mut app, now);
 		let view = app.view.as_ref().expect("mounted");
-		assert!(tinted(&app).is_empty() && view.occur.tick_starts(64).next().is_none(), "a caret");
+		assert!(
+			tinted(&app).is_empty() && view.search.occur.tick_starts(64).next().is_none(),
+			"a caret"
+		);
 		// `let x = 1;` now: the third line starts three bytes earlier.
 		select_ranges(&mut app, &[(0, 3)]);
 		now += 16.0;
@@ -986,6 +996,7 @@ mod occurrences {
 			.view
 			.as_ref()
 			.expect("mounted")
+			.search
 			.occur
 			.tick_starts(64)
 			.collect();
@@ -1009,7 +1020,7 @@ mod occurrences {
 		frame(&mut app, now);
 		let view = app.view.as_ref().expect("mounted");
 		assert!(tinted(&app).is_empty(), "find marks the matches instead");
-		assert!(view.occur.tick_starts(64).next().is_none(), "and ticks them");
+		assert!(view.search.occur.tick_starts(64).next().is_none(), "and ticks them");
 	}
 }
 
@@ -1055,7 +1066,7 @@ fn a_hunk_bar_makes_blank_room_in_flow_under_its_hunks_first_line() {
 	frame(&mut app, 16.0);
 	let rows_of = |app: &App| {
 		let view = app.view.as_ref().expect("mounted");
-		(view.map.row_of(1), view.map.row_of(2), view.map.row_of(3))
+		(view.text.map.row_of(1), view.text.map.row_of(2), view.text.map.row_of(3))
 	};
 	let before = rows_of(&app);
 	let opened = {
@@ -1067,7 +1078,7 @@ fn a_hunk_bar_makes_blank_room_in_flow_under_its_hunks_first_line() {
 	let room = app
 		.view
 		.as_ref()
-		.and_then(|v| v.hunk_bar.as_ref())
+		.and_then(|v| v.input.hunk_bar.as_ref())
 		.map(|b| b.rows)
 		.expect("the bar is open");
 	assert!(room >= 1);
@@ -1077,7 +1088,7 @@ fn a_hunk_bar_makes_blank_room_in_flow_under_its_hunks_first_line() {
 	assert_eq!(third, before.2 + u64::from(room));
 	{
 		let view = app.view.as_ref().expect("mounted");
-		let frame = view.frame.borrow();
+		let frame = view.rows.frame.borrow();
 		let blank: Vec<_> = frame
 			.rows
 			.iter()
@@ -1119,8 +1130,8 @@ fn guide_levels_match_rope_scans_across_row_and_blank_boundaries() {
 		let view = app.view.as_mut().expect("mounted");
 		let text = &app.doc.text;
 		for (tab, unit) in [(1, 0), (4, 3), (8, 4)] {
-			view.map.set_tab(tab);
-			view.frame.borrow_mut().unit = unit;
+			view.text.map.set_tab(tab);
+			view.rows.frame.borrow_mut().unit = unit;
 			// The previous implementation, independent of each displayed row's
 			// text.
 			let level = |line: usize| {
@@ -1195,9 +1206,9 @@ fn guide_levels_match_rope_scans_across_row_and_blank_boundaries() {
 				invalid.line = usize::MAX;
 				invalid.guides = u16::MAX;
 				rows.push(invalid);
-				view.frame.borrow_mut().rows = rows;
+				view.rows.frame.borrow_mut().rows = rows;
 				view.guides(&app.doc);
-				for row in &view.frame.borrow().rows {
+				for row in &view.rows.frame.borrow().rows {
 					let want = if row.ghost.is_some() || row.line == usize::MAX {
 						u16::MAX
 					} else {
@@ -1223,7 +1234,7 @@ fn show_keeps_unchanged_rows_but_rebuilds_after_read_side_catch_up() {
 	};
 	// An unchanged show must leave the shared painted frame untouched: layout
 	// needs its exclusive borrow to refill rows and replace the marks.
-	let painted = Rc::clone(&view.frame);
+	let painted = Rc::clone(&view.rows.frame);
 	{
 		let held = painted.borrow();
 		view.show(ui, doc);
@@ -1236,10 +1247,10 @@ fn show_keeps_unchanged_rows_but_rebuilds_after_read_side_catch_up() {
 		} else {
 			view.source_anchor(doc);
 		}
-		assert_eq!(view.seen, Some(doc.version), "the getter already followed the edit");
+		assert_eq!(view.rows.seen, Some(doc.version), "the getter already followed the edit");
 		view.show(ui, doc);
 		assert_eq!(painted.borrow().rows[0].text, doc.text.line(0).trim_end());
-		assert!(!view.stale);
+		assert!(!view.rows.stale);
 	}
 	// Detected indentation arrives after loading, without a new text version.
 	doc.meta.indent = encoding::Indent::Spaces(2);

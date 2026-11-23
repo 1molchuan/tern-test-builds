@@ -121,6 +121,7 @@ fn elapsed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, el: NodeId) {
 		.map_or(sent, |a| a as f64);
 	let format = cx
 		.st
+		.clocks
 		.formats
 		.get(node.id())
 		.copied()
@@ -140,9 +141,12 @@ fn elapsed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, el: NodeId) {
 	cx.ui.set_attr(el, "role", "timer");
 	// A stopped timer's text never changes: written here, never ticked.
 	if timer.stopped.is_some() {
-		cx.st.timers.remove(node.id());
+		cx.st.clocks.timers.remove(node.id());
 	} else {
-		cx.st.timers.insert(node.id().to_owned(), (el, timer));
+		cx.st
+			.clocks
+			.timers
+			.insert(node.id().to_owned(), (el, timer));
 	}
 }
 
@@ -152,8 +156,8 @@ fn elapsed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, el: NodeId) {
 /// sent form (the tray's tight cards, [`crate::tray`]).
 pub(crate) fn reformat<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, format: Option<Format>) {
 	let was = match format {
-		Some(f) => cx.st.formats.insert(id.to_owned(), f),
-		None => cx.st.formats.remove(id),
+		Some(f) => cx.st.clocks.formats.insert(id.to_owned(), f),
+		None => cx.st.clocks.formats.remove(id),
 	};
 	if was == format {
 		return;
@@ -185,7 +189,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			let value = p.num("value").unwrap_or(0.0);
 			let unit = p.str("unit").unwrap_or_default().to_owned();
 			let now = cx.env.now;
-			let rate = match cx.st.rates.get(node.id()) {
+			let rate = match cx.st.clocks.rates.get(node.id()) {
 				Some((_, rate, ..)) if !pass.first => {
 					let mut rate = *rate;
 					rate.retarget(value, now);
@@ -198,6 +202,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				cx.ui.set_text(m.el, &text);
 			}
 			cx.st
+				.clocks
 				.rates
 				.insert(node.id().to_owned(), (m.el, rate, unit, false));
 		},

@@ -184,7 +184,7 @@ impl Hover {
 /// Returns when it next needs a call: `now` when what shows changed and the
 /// next sync draws it ([`State::dirty`]).
 pub(crate) fn tick<A: 'static>(ui: &Ui<A>, st: &mut State, now: f64) -> Option<f64> {
-	let h = &mut st.hover;
+	let h = &mut st.chrome.hover;
 	let dismissals = ui.input().dismissals();
 	let dismissed = h
 		.dismissals
@@ -216,8 +216,8 @@ pub(crate) fn tick<A: 'static>(ui: &Ui<A>, st: &mut State, now: f64) -> Option<f
 /// DOM changed.
 pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let doc = cx.doc();
-	let want = cx.st.hover.watch.shown().copied().and_then(|el| {
-		let host = cx.st.hover.hosts.get(&el)?;
+	let want = cx.st.chrome.hover.watch.shown().copied().and_then(|el| {
+		let host = cx.st.chrome.hover.hosts.get(&el)?;
 		let node = doc.get(&host.id)?;
 		let root = match &host.part {
 			_ if !host.cite.is_empty() => None,
@@ -227,7 +227,7 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		Some((el, host.clone(), root))
 	});
 	let mut changed = false;
-	let stale = cx.st.hover.card.as_ref().is_some_and(|card| {
+	let stale = cx.st.chrome.hover.card.as_ref().is_some_and(|card| {
 		want
 			.as_ref()
 			.is_none_or(|(el, host, _)| *el != card.host_el || *host != card.host)
@@ -239,12 +239,12 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let Some((host_el, host, root)) = want else {
 		// The host lost its card or went: nothing shows until the pointer
 		// comes back.
-		if cx.st.hover.watch.shown().is_some() {
-			cx.st.hover.watch.clear();
+		if cx.st.chrome.hover.watch.shown().is_some() {
+			cx.st.chrome.hover.watch.clear();
 		}
 		return changed;
 	};
-	if cx.st.hover.card.is_none() {
+	if cx.st.chrome.hover.card.is_none() {
 		let ui = &mut *cx.ui;
 		let el = ui.create(Tag::Div);
 		ui.add_class(el, "sf-deco");
@@ -265,7 +265,7 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		if !host.cite.is_empty() {
 			crate::text::cite_card(ui, el, &host.cite);
 		}
-		cx.st.hover.card =
+		cx.st.chrome.hover.card =
 			Some(Card { host, host_el, title, el, root: None, style: InlineStyle::new() });
 		changed = true;
 	}
@@ -273,7 +273,7 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		// A cited span's card, drawn whole as it opened.
 		return changed;
 	};
-	let card = cx.st.hover.card.as_mut().expect("drawn above");
+	let card = cx.st.chrome.hover.card.as_mut().expect("drawn above");
 	let el = card.el;
 	if let Some(old) = card.root.take_if(|r| *r != root) {
 		cx.drop_node(&old);
@@ -289,7 +289,7 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	place(cx.ui, el, drawn.as_slice());
 	let prose = doc.get(&root).is_some_and(|node| node.kind() == Kind::Md);
 	cx.ui.toggle_class(el, "prose", prose);
-	if let Some(card) = cx.st.hover.card.as_mut() {
+	if let Some(card) = cx.st.chrome.hover.card.as_mut() {
 		card.root = drawn.map(|_| root);
 	}
 	changed || fresh
@@ -297,7 +297,7 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 
 /// Takes the drawn card down and gives its host its `title` back.
 fn close<A: HasUi>(cx: &mut Cx<'_, A>) {
-	let Some(card) = cx.st.hover.card.take() else {
+	let Some(card) = cx.st.chrome.hover.card.take() else {
 		return;
 	};
 	if let Some(root) = &card.root {
@@ -332,7 +332,7 @@ fn close<A: HasUi>(cx: &mut Cx<'_, A>) {
 /// Places the drawn card beside its host (see the module docs); true when
 /// it moved.
 pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
-	let Some(card) = cx.st.hover.card.as_ref() else {
+	let Some(card) = cx.st.chrome.hover.card.as_ref() else {
 		return false;
 	};
 	let (el, host) = (card.el, card.host_el);
@@ -367,7 +367,7 @@ pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	ui.toggle_class(el, "above", at.side == Side::Above);
 	let first = ui.has_class(el, "unplaced");
 	ui.remove_class(el, "unplaced");
-	let card = cx.st.hover.card.as_mut().expect("looked up");
+	let card = cx.st.chrome.hover.card.as_mut().expect("looked up");
 	if style == card.style {
 		return first;
 	}

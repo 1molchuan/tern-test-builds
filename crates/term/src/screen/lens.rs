@@ -129,10 +129,10 @@ impl Capture {
 
 /// Hands the rows `scratch` scrolled off to `emit`, joining them in `line`.
 fn drain_history(scratch: &mut Screen, line: &mut OutputLine, emit: &mut dyn FnMut(&OutputLine)) {
-	if scratch.history.is_empty() {
+	if scratch.scroll.history.is_empty() {
 		return;
 	}
-	for row in std::mem::take(&mut scratch.history).into_lines() {
+	for row in std::mem::take(&mut scratch.scroll.history).into_lines() {
 		push_row(scratch, line, &row, emit);
 	}
 }
@@ -380,7 +380,7 @@ impl Screen {
 	/// Puts `view` in as the native view of the block surface `block`
 	/// (`None` removes it); `false` when there is no such block.
 	pub fn set_lens_view(&mut self, block: SurfaceId, view: Option<Value>) -> bool {
-		let Some(surface) = self.surfaces.get(block) else {
+		let Some(surface) = self.tsp.surfaces.get(block) else {
 			return false;
 		};
 		if surface.mode != SurfaceMode::Block {
@@ -401,12 +401,12 @@ impl Screen {
 	/// prompt's echo, drawn at its rows, would land that far below the
 	/// prompt.
 	pub(super) fn lens_open(&mut self, typed: &str, expanded: Option<&str>) {
-		if self.lens.is_some()
+		if self.shell.lens.is_some()
 			|| self.behind_conpty()
-			|| !self.surfaces.env.lenses
-			|| self.surfaces_restoring
+			|| !self.tsp.surfaces.env.lenses
+			|| self.tsp.surfaces_restoring
 			|| self.alt_screen()
-			|| self.surfaces.live().is_some()
+			|| self.tsp.surfaces.live().is_some()
 		{
 			return;
 		}
@@ -414,12 +414,12 @@ impl Screen {
 			return;
 		};
 		let line = expanded.unwrap_or(typed);
-		let run = Invocation { line, typed, cwd: self.cwd.as_deref() };
+		let run = Invocation { line, typed, cwd: self.shell.cwd.as_deref() };
 		let Some(mut lens) = lenses.open(&run) else {
 			return;
 		};
 		tracing::debug!("command lens opened");
-		let key = self.surfaces.allocate();
+		let key = self.tsp.surfaces.allocate();
 		lens.opened(key);
 		let id = format!("lens{}", key.get());
 		let anchored = self.anchor_inline(key);
@@ -432,7 +432,7 @@ impl Screen {
 		let mut props = Map::new();
 		props.insert("cmd".into(), typed.into());
 		props.insert("line".into(), line.into());
-		if let Some(cwd) = &self.cwd {
+		if let Some(cwd) = &self.shell.cwd {
 			props.insert("cwd".into(), cwd.to_string_lossy().into());
 		}
 		props.insert("lens".into(), lens.id().into());
@@ -448,11 +448,11 @@ impl Screen {
 		surface.role = Some(format!("lens.{}", lens.id()));
 		surface
 			.doc
-			.apply_frame(&[json!(["add", "main", id, null, main])], self.surfaces.clock);
-		self.surfaces.insert(surface);
+			.apply_frame(&[json!(["add", "main", id, null, main])], self.tsp.surfaces.clock);
+		self.tsp.surfaces.insert(surface);
 		self.surface_changed(key);
 		let cols = self.cols();
-		self.lens = Some(Box::new(Capture::new(key, lens, cols, Some(anchored))));
+		self.shell.lens = Some(Box::new(Capture::new(key, lens, cols, Some(anchored))));
 	}
 
 	/// Diverted text.
@@ -525,7 +525,7 @@ impl Screen {
 	/// applies it to the scratch screen. Past [`LENS_CAP`] the capture
 	/// aborts.
 	fn lens_take(&mut self, encode: impl FnOnce(&mut String), feed: impl FnOnce(&mut Self)) {
-		let Some(cap) = self.lens.as_deref_mut() else {
+		let Some(cap) = self.shell.lens.as_deref_mut() else {
 			return;
 		};
 		let before = cap.pending.len();
@@ -546,8 +546,8 @@ impl Screen {
 	/// refreshes the native view with the lens's tail; whether the block
 	/// changed.
 	pub(crate) fn lens_fed(&mut self) -> bool {
-		let now = self.surfaces.clock;
-		let Some(cap) = self.lens.as_deref_mut() else {
+		let now = self.tsp.surfaces.clock;
+		let Some(cap) = self.shell.lens.as_deref_mut() else {
 			return false;
 		};
 		let _span = tracing::trace_span!("lens_update").entered();
@@ -566,7 +566,7 @@ impl Screen {
 				cap.lens.tail(tail);
 				if cap.lens.dirty()
 					&& let Some(view) = cap.lens.view()
-					&& let Some(surface) = self.surfaces.get(cap.key)
+					&& let Some(surface) = self.tsp.surfaces.get(cap.key)
 				{
 					native_ops(&surface.doc, Some(view), &mut ops);
 				}
@@ -582,12 +582,13 @@ impl Screen {
 	/// when it shows all the output.
 	pub(crate) fn lens_wait(&self) -> Option<u64> {
 		let cap = self
+			.shell
 			.lens
 			.as_deref()
 			.filter(|cap| cap.dirty && cap.lens.live())?;
 		let tick = u64::try_from(LENS_TICK.as_millis()).unwrap_or(u64::MAX);
 		let due = cap.viewed.map_or_default(|at| at.saturating_add(tick));
-		Some(due.saturating_sub(self.surfaces.clock).max(1))
+		Some(due.saturating_sub(self.tsp.surfaces.clock).max(1))
 	}
 
 	/// `133;D` (or a `133;A` that came without one): the lens reads the
@@ -598,7 +599,7 @@ impl Screen {
 	/// it. Under Windows a `ConPTY` keeps a screen of its own that never saw
 	/// the anchor row, and draws the prompt and its echo from that.
 	pub(super) fn lens_finish(&mut self, status: i32) {
-		let Some(mut cap) = self.lens.take() else {
+		let Some(mut cap) = self.shell.lens.take() else {
 			return;
 		};
 		tracing::debug!(status, "command lens finished");
@@ -609,8 +610,8 @@ impl Screen {
 			self.lens_unwind(*cap);
 			return;
 		}
-		let clock = self.surfaces.clock;
-		let surface = self.surfaces.get(cap.key);
+		let clock = self.tsp.surfaces.clock;
+		let surface = self.tsp.surfaces.get(cap.key);
 		let took = surface
 			.and_then(|s| s.doc.get("b"))
 			.and_then(|b| b.age_at(clock))
@@ -630,7 +631,7 @@ impl Screen {
 	/// The command turned interactive: the block goes and its output
 	/// replays into the grid.
 	pub(super) fn lens_abort(&mut self) {
-		if let Some(cap) = self.lens.take() {
+		if let Some(cap) = self.shell.lens.take() {
 			self.lens_unwind(*cap);
 			tracing::debug!(reason = "interactive output or capture limit", "command lens aborted");
 		}
@@ -643,6 +644,7 @@ impl Screen {
 		let _span = tracing::trace_span!("lens_replay").entered();
 		let Capture { key, pending, undo, .. } = cap;
 		let mut raw = self
+			.tsp
 			.surfaces
 			.get(key)
 			.and_then(Surface::block_raw)
@@ -681,8 +683,8 @@ impl Screen {
 		if ops.is_empty() {
 			return;
 		}
-		let clock = self.surfaces.clock;
-		let Some(surface) = self.surfaces.get_mut(key) else {
+		let clock = self.tsp.surfaces.clock;
+		let Some(surface) = self.tsp.surfaces.get_mut(key) else {
 			return;
 		};
 		surface.doc.apply_frame(ops, clock);
@@ -695,6 +697,7 @@ impl Screen {
 	/// again; any other running block is done.
 	pub(super) fn lens_restored(&mut self, resume: bool) {
 		let running: Vec<SurfaceId> = self
+			.tsp
 			.surfaces
 			.list
 			.iter()
@@ -702,7 +705,7 @@ impl Screen {
 			.map(Surface::key)
 			.collect();
 		for key in running.into_iter().rev() {
-			if resume && self.lens.is_none() && self.lens_resume(key) {
+			if resume && self.shell.lens.is_none() && self.lens_resume(key) {
 				continue;
 			}
 			self.lens_apply(key, &[json!(["set", "b", {"state": "done", "age": null}])]);
@@ -715,7 +718,7 @@ impl Screen {
 		let Some(lenses) = self.config.lenses.clone() else {
 			return false;
 		};
-		let Some(surface) = self.surfaces.get(key) else {
+		let Some(surface) = self.tsp.surfaces.get(key) else {
 			return false;
 		};
 		let Some(b) = surface.doc.get("b") else {
@@ -739,7 +742,7 @@ impl Screen {
 		cap.scratch.events.clear();
 		cap.drain_history();
 		cap.dirty = true;
-		self.lens = Some(Box::new(cap));
+		self.shell.lens = Some(Box::new(cap));
 		true
 	}
 }

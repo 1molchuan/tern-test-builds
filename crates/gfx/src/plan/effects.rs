@@ -1,0 +1,876 @@
+//! Backdrops and filter passes.
+
+use super::*;
+
+impl Canvas {
+	pub(super) fn plan_backdrop(
+		&mut self,
+		cx: &Cx<'_>,
+		sh: &Shared,
+		parent: &mut Surf,
+		layer: &Layer,
+		m: &Mat4,
+		shape: Rect,
+		radii: Radii,
+		opacity: f32,
+	) {
+		let scale = parent.scale;
+		if shape.is_empty() {
+			return;
+		}
+		let m = *m;
+		let mut bb: Option<Rect> = None;
+		for (x, y) in corners(&shape) {
+			let h = m * Vec4::new(x, y, 0.0, 1.0);
+			if h.w <= 1e-6 {
+				return;
+			}
+			let p = Rect::new(h.x / h.w, h.y / h.w, 0.0, 0.0);
+			bb = Some(bb.map_or(p, |b| b.union(&p)));
+		}
+		let Some(bb) = bb else {
+			return;
+		};
+		if !bb.outset(1.0).intersects(&parent.visible()) {
+			return;
+		}
+		let pb = bb.intersect(&parent.bounds);
+		let rx0 = ((pb.x - parent.origin[0]) * scale).floor().max(0.0);
+		let ry0 = ((pb.y - parent.origin[1]) * scale).floor().max(0.0);
+		let rx1 = ((pb.right() - parent.origin[0]) * scale)
+			.ceil()
+			.min(parent.extent[0] as f32);
+		let ry1 = ((pb.bottom() - parent.origin[1]) * scale)
+			.ceil()
+			.min(parent.extent[1] as f32);
+		if rx1 <= rx0 || ry1 <= ry0 {
+			return;
+		}
+		let (rw, rh) = ((rx1 - rx0) as u32, (ry1 - ry0) as u32);
+		let margin = (filter_margin(&layer.backdrop) * scale * transform_scale(&m, &shape))
+			.ceil()
+			.clamp(0.0, 2048.0) as u32;
+		let (align, guard) = slot_spacing(&layer.backdrop, scale);
+		let fit = sh.max_dim.saturating_sub(2 * guard).max(1);
+		let tw = (rw + 2 * margin).min(fit);
+		let th = (rh + 2 * margin).min(fit);
+		let tex_origin = [rx0 - margin as f32, ry0 - margin as f32];
+		// The region actually read, in the parent's logical px.
+		let read = Rect::new(
+			parent.origin[0] + rx0 / scale,
+			parent.origin[1] + ry0 / scale,
+			rw as f32 / scale,
+			rh as f32 / scale,
+		);
+		// Everything the filtered result depends on: the filter chain, where it
+		// lands, and every item drawn so far under the region in each surface
+		// the backdrop sees (up to its backdrop root).
+		let (root, maps) = self.chain_maps();
+		let mut h = stencil_hash::hasher();
+		filters_hash(&layer.backdrop, &sh.images).feed(&mut h);
+		(shape, radii).feed(&mut h);
+		layer.shape.feed(&mut h);
+		(m, layer.clip).feed(&mut h);
+		(parent.origin, parent.scale).feed(&mut h);
+		[rx0, ry0, rx1, ry1].feed(&mut h);
+		parent.clear.map(f64::to_bits).feed(&mut h);
+		let mut root_read = None;
+		for (i, map) in (root..self.surfaces.chain.len()).zip(&maps) {
+			let s = self.surfaces.chain[i];
+			(s.to_parent, ((s.origin, s.anchor), s.scale)).feed(&mut h);
+			let region = inverse_bounds(map, &read);
+			if i == 0 {
+				root_read = Some(region.unwrap_or(Rect::new(-1e9, -1e9, 2e9, 2e9)));
+			}
+			for (b, item) in self.surfaces.items.get(i).map_or_default(Vec::as_slice) {
+				if region.is_none_or(|r| r.intersects(b)) {
+					h.write_u64(*item);
+				}
+			}
+		}
+		let key = h.finish();
+		let frame = sh.frame;
+		let space = DispSpace::from_transform(&m, shape, parent.origin, tex_origin);
+		let reused = self
+			.caches
+			.backdrops
+			.get_mut(&key)
+			.filter(|e| e.created < frame)
+			.map(|e| {
+				e.used = frame;
+				(e.atlas, e.origin)
+			});
+		let job = if let Some((atlas, origin)) = reused {
+			if let Some(a) = self.caches.backdrop_atlases.get_mut(&atlas) {
+				a.used = frame;
+			}
+			(atlas, Some(origin))
+		} else {
+			let cell =
+				[(tw + 2 * guard).div_ceil(align) * align, (th + 2 * guard).div_ceil(align) * align];
+			let area = u64::from(cell[0]) * u64::from(cell[1]);
+			let shares = !layer
+				.backdrop
+				.iter()
+				.any(|f| matches!(f, Filter::Displacement { .. } | Filter::Custom { .. }))
+				&& cell[0].max(cell[1]) <= sh.max_dim / 2;
+			let sig = shares.then(|| hash_of(&layer.backdrop[..]));
+			// Something drawn since the batch began shows through this region:
+			// its passes must run later than the batch's.
+			if parent
+				.batch
+				.as_ref()
+				.is_some_and(|b| self.batch_conflicts(b, parent, &read))
+			{
+				self.flush_backdrops(cx.device, sh, parent);
+			}
+			let draws = self.see_through_draws(parent);
+			if parent.batch.is_none() {
+				parent.segs.push(Seg::Ops(Vec::new()));
+				parent.batch = Some(BackdropBatch {
+					seg:    parent.segs.len() - 1,
+					mark:   self
+						.surfaces
+						.items
+						.get(parent.depth)
+						.map_or_default(Vec::len),
+					late:   Vec::new(),
+					groups: Vec::new(),
+				});
+			}
+			let Some(batch) = parent.batch.as_mut() else {
+				return;
+			};
+			let at = if let Some(at) = batch
+				.groups
+				.iter()
+				.position(|g| sig.is_some() && g.sig == sig && g.area + area <= ATLAS_BUDGET)
+			{
+				at
+			} else {
+				let atlas = self.caches.next_atlas;
+				self.caches.next_atlas += 1;
+				batch.groups.push(BackdropGroup {
+					sig,
+					filters: layer.backdrop.clone(),
+					atlas,
+					align,
+					guard,
+					area: 0,
+					jobs: Vec::new(),
+				});
+				batch.groups.len() - 1
+			};
+			let group = &mut batch.groups[at];
+			group.area += area;
+			group.jobs.push(BackdropJob {
+				key,
+				region: [rx0 as u32, ry0 as u32, rw, rh],
+				margin,
+				ext: [tw, th],
+				tex_origin,
+				// The punch and composite pushed below.
+				comps: [self.bufs.comps.len(), self.bufs.comps.len() + 1],
+				draws,
+				space,
+			});
+			// Reading the persistent frame needs it redrawn there first.
+			if let Some(r) = root_read {
+				self.damage.root_reads.push(r);
+			}
+			(group.atlas, None)
+		};
+		let out = Tex::Backdrop(job.0);
+		// The layer's clip (CSS `clip-path`) clips the filtered backdrop too;
+		// the filter itself (lens map placement) still spans the full shape.
+		let (shape, radii) = match layer.clip {
+			Some(clip) => intersect_rounded((shape, radii), clip),
+			None => (shape, radii.clamped(&shape)),
+		};
+		let (mut sr0, sr1) = radii4(&radii);
+		let mut coverage = r4(&shape);
+		if let Some(set) = &layer.shape {
+			let index = self.push_shape(set, [0.0; 2]);
+			let local_clip = if let Some((r, radii)) = layer.clip {
+				let (a, b) = radii4(&radii.clamped(&r));
+				self.push_data(&[r4(&r), a, b, [0.0, -1.0, 0.0, 0.0]]) as f32
+			} else {
+				-1.0
+			};
+			coverage[2] = -1.0;
+			sr0 = [index as f32, local_clip, 0.0, 0.0];
+		}
+		let (mask_kind, mask_geo, mask_base, mask_n) =
+			self.push_mask(layer.mask.as_ref(), [layer.bounds.x, layer.bounds.y]);
+		// A result computed this frame gets its slot once its batch is packed.
+		let (src, ext) = job
+			.1
+			.map_or_default(|origin| self.backdrop_src(job.0, origin, tex_origin));
+		let comp = Comp {
+			m: m.to_cols_array(),
+			quad: r4(&shape.outset(1.5 / scale)),
+			src,
+			shape: coverage,
+			sr0,
+			sr1,
+			mask: mask_geo,
+			params: [opacity, 1.0, parent.clip_f(), mask_kind],
+			extra: [ext[0], ext[1], mask_base, mask_n],
+		};
+		parent.pending = None;
+		// The filtered backdrop replaces the parent's pixels under the shape
+		// rather than lying over them: where it is translucent (a see-through
+		// window's page), the unfiltered content must not show through it.
+		// The punch clears what the composite leaves of them (see mode 3 in
+		// `composite.wgsl`); over an opaque result it clears nothing.
+		let punch = Comp { params: [opacity, 3.0, parent.clip_f(), mask_kind], ..comp };
+		self.push_comp(parent, punch, Pipe::Comp(BlendMode::DestinationOut), out);
+		self.push_comp(parent, comp, Pipe::Comp(BlendMode::Normal), out);
+		if job.1.is_none()
+			&& let Some(batch) = parent.batch.as_mut()
+			&& let Some(bounds) = parent.pending
+		{
+			batch.late.push(bounds);
+		}
+		let how = composite_params(layer, &sh.images);
+		self.finish_item(sh, parent, mix(key, how));
+	}
+
+	/// Composite `src` rect and texel scale (`Comp::src`, `Comp::extra.xy`)
+	/// sampling the backdrop result at texel `origin` of `atlas`, whose texel
+	/// 0 sits at parent device px `tex_origin`.
+	pub(super) fn backdrop_src(
+		&self,
+		atlas: u64,
+		origin: [u32; 2],
+		tex_origin: [f32; 2],
+	) -> ([f32; 4], [f32; 2]) {
+		let ext = self
+			.caches
+			.backdrop_atlases
+			.get(&atlas)
+			.map_or([1, 1], |a| a.ext);
+		let dims = self.dims_of(Tex::Backdrop(atlas));
+		let (w, h) = (ext[0] as f32, ext[1] as f32);
+		([tex_origin[0] - origin[0] as f32, tex_origin[1] - origin[1] as f32, w, h], [
+			w / dims[0] as f32,
+			h / dims[1] as f32,
+		])
+	}
+
+	/// Whether a backdrop reading `read` (the parent's logical px) must not
+	/// join `batch`: something drawn since the batch began, whose pixels its
+	/// source would miss, overlaps the region.
+	pub(super) fn batch_conflicts(&self, batch: &BackdropBatch, parent: &Surf, read: &Rect) -> bool {
+		let read = read.outset(1.0 / parent.scale);
+		if parent.through {
+			// The source replays the parent's draws as of this backdrop; only
+			// textures produced after the batch's passes are missing.
+			return batch.late.iter().any(|b| b.intersects(&read));
+		}
+		self
+			.surfaces
+			.items
+			.get(parent.depth)
+			.and_then(|items| items.get(batch.mark..))
+			.is_some_and(|items| items.iter().any(|(b, _)| b.intersects(&read)))
+	}
+
+	/// Runs `surf`'s pending backdrop batch: per group, the sources of every
+	/// region packed into one atlas (composed in one pass for a see-through
+	/// surface), one extraction pass with mirrored margins, the filter chain
+	/// once over the atlas, the result kept as the group's backdrop atlas.
+	/// The passes land in the batch's placeholder segment.
+	pub(super) fn flush_backdrops(&mut self, device: &gpu::Device, sh: &Shared, surf: &mut Surf) {
+		let Some(batch) = surf.batch.take() else {
+			return;
+		};
+		let frame = sh.frame;
+		let scale = surf.scale;
+		let mut ops = Vec::new();
+		for group in batch.groups {
+			let BackdropGroup { filters, atlas, align, guard, mut jobs, .. } = group;
+			let cells: Vec<[u32; 2]> = jobs
+				.iter()
+				.map(|j| {
+					[
+						(j.ext[0] + 2 * guard).div_ceil(align) * align,
+						(j.ext[1] + 2 * guard).div_ceil(align) * align,
+					]
+				})
+				.collect();
+			let (cell_at, ext) = pack(&cells, sh.max_dim);
+			debug_assert!(ext[0] <= sh.max_dim && ext[1] <= sh.max_dim, "atlas {ext:?}");
+			let slots: Vec<[u32; 2]> = cell_at
+				.iter()
+				.map(|c| [c[0] + guard, c[1] + guard])
+				.collect();
+			// A see-through surface's regions are composed into an atlas of
+			// the same layout (each region where its slot's margin ends).
+			let see_through = jobs.iter().any(|j| j.draws.is_some());
+			let source = if see_through {
+				let target = Tex::Pool(self.acquire(sh, device, ext[0], ext[1]));
+				let mut compose = Vec::with_capacity(jobs.len());
+				for (j, slot) in jobs.iter_mut().zip(&slots) {
+					let at = [slot[0] + j.margin, slot[1] + j.margin];
+					let origin = [
+						surf.origin[0] + (j.region[0] as f32 - at[0] as f32) / scale,
+						surf.origin[1] + (j.region[1] as f32 - at[1] as f32) / scale,
+					];
+					let size = [ext[0] as f32, ext[1] as f32];
+					// Compose passes are single-sample (see `Canvas::encode`).
+					let edge = sh.pixel_edge;
+					let globals =
+						self.push_globals(Globals { origin, size, scale, edge, viewport: [0.0; 2] });
+					compose.push(Slot {
+						globals,
+						rect: [at[0], at[1], j.region[2], j.region[3]],
+						draws: j.draws.take().unwrap_or_default(),
+					});
+				}
+				ops.push(Op::Compose { target, extent: ext, slots: compose });
+				Some(target)
+			} else {
+				None
+			};
+			let tmp = Tex::Pool(self.acquire(sh, device, ext[0], ext[1]));
+			let mut extract = Vec::with_capacity(jobs.len());
+			for ((j, slot), (cell, size)) in jobs.iter().zip(&slots).zip(cell_at.iter().zip(&cells)) {
+				let from = if see_through {
+					[slot[0] + j.margin, slot[1] + j.margin]
+				} else {
+					[j.region[0], j.region[1]]
+				};
+				let mut p = FParams::new(fmode::EXTRACT);
+				p.v[0] = [from[0] as f32, from[1] as f32, j.region[2] as f32, j.region[3] as f32];
+				p.v[1] = [j.margin as f32, slot[0] as f32, slot[1] as f32, 0.0];
+				p.v[2] = [j.ext[0] as f32, j.ext[1] as f32, 0.0, 0.0];
+				extract.push((self.push_fparams(p), [cell[0], cell[1], size[0], size[1]]));
+			}
+			ops.push(Op::Extract {
+				target: tmp,
+				extent: ext,
+				src:    source.unwrap_or(surf.target),
+				slots:  extract,
+			});
+			// Only a group of one can hold a displacement (placed per layer).
+			let space = &mut jobs[0].space;
+			space.tex_origin =
+				[space.tex_origin[0] - slots[0][0] as f32, space.tex_origin[1] - slots[0][1] as f32];
+			let out = self.apply_filters(
+				device,
+				sh,
+				scale,
+				tmp,
+				ext,
+				&filters,
+				true,
+				&jobs[0].space,
+				&mut ops,
+				false,
+			);
+			let target = self.take_target(sh, device, ext[0], ext[1]);
+			self
+				.caches
+				.backdrop_atlases
+				.insert(atlas, BackdropAtlas { target, ext, used: frame });
+			if !retarget_last(&mut ops, out, Tex::Backdrop(atlas)) {
+				ops.push(Op::Copy { src: out, dst: Tex::Backdrop(atlas), extent: ext });
+			}
+			self.timings.backdrops += jobs.len() as u32;
+			for (j, slot) in jobs.iter().zip(&slots) {
+				self.caches.backdrops.insert(j.key, BackdropEntry {
+					atlas,
+					origin: *slot,
+					created: frame,
+					used: frame,
+				});
+				let (src, texel) = self.backdrop_src(atlas, *slot, j.tex_origin);
+				for at in j.comps {
+					if let Some(c) = self.bufs.comps.get_mut(at) {
+						c.src = src;
+						c.extra[0] = texel[0];
+						c.extra[1] = texel[1];
+					}
+				}
+			}
+		}
+		if let Some(Seg::Ops(placeholder)) = surf.segs.get_mut(batch.seg) {
+			*placeholder = ops;
+		}
+	}
+
+	/// Applies `filters` in order to `input` (extent `ext`), appending passes
+	/// to `ops`. With `release`, intermediate targets return to the pool as
+	/// soon as their last reader is planned (only valid when `ops` runs in
+	/// planning order, i.e. goes straight to the global list).
+	pub(super) fn apply_filters(
+		&mut self,
+		device: &gpu::Device,
+		sh: &Shared,
+		scale: f32,
+		input: Tex,
+		ext: [u32; 2],
+		filters: &[Filter],
+		clamp: bool,
+		space: &DispSpace,
+		ops: &mut Vec<Op>,
+		release: bool,
+	) -> Tex {
+		let mut cur = input;
+		for f in filters {
+			// Identity steps cost a pass and change nothing.
+			if identity_filter(f, scale) {
+				continue;
+			}
+			let next = match *f {
+				Filter::ColorMatrix(rows) => self.color_matrix(sh, device, cur, ext, rows, ops),
+				Filter::LuminanceToAlpha => self.filter_op(
+					sh,
+					device,
+					ext,
+					FParams::new(fmode::LUMINANCE_TO_ALPHA),
+					cur,
+					Tex::Dummy,
+					ops,
+				),
+				Filter::Blur(s) => self.blur(sh, device, cur, ext, s * scale, clamp, ops, release),
+				Filter::Saturate(s) => self.color_matrix(sh, device, cur, ext, saturate_rows(s), ops),
+				Filter::Brightness(b) => {
+					self.color_matrix(sh, device, cur, ext, diag(b, b, b, 1.0), ops)
+				},
+				Filter::Opacity(o) => {
+					self.color_matrix(sh, device, cur, ext, diag(1.0, 1.0, 1.0, o.clamp(0.0, 1.0)), ops)
+				},
+				Filter::DropShadow { offset, sigma, color } => {
+					self.drop_shadow(sh, device, cur, ext, offset, sigma, color, scale, ops, release)
+				},
+				Filter::Displacement { map, scale: s, pre_blur } => {
+					if !sh.images.contains_key(&map.0) {
+						continue;
+					}
+					let src = self.blur(sh, device, cur, ext, pre_blur * scale, clamp, ops, release);
+					let out = Tex::Pool(self.acquire(sh, device, ext[0], ext[1]));
+					let mut p = FParams::new(fmode::DISPLACE);
+					p.v[0] = space.inv;
+					p.v[1] = [space.t[0], space.t[1], 0.0, 0.0];
+					p.v[2] = space.fwd;
+					p.v[3] = r4(&space.map);
+					p.v[4] = [s[0], s[1], s[2], 0.0];
+					p.v[5] = [space.tex_origin[0], space.tex_origin[1], scale, 0.0];
+					p.v[6] = [space.origin[0], space.origin[1], 0.0, 0.0];
+					let params = self.push_fparams(p);
+					ops.push(Op::Filter {
+						target: out,
+						extent: ext,
+						params,
+						src,
+						aux: Tex::Image(map.0),
+						kind: None,
+					});
+					if release && src != cur {
+						self.release(src);
+					}
+					out
+				},
+				Filter::Custom { kind, ref params, aux, ref shape } => {
+					let (aux, a8) = match aux {
+						Some(image) => match sh.images.get(&image.0) {
+							Some(entry) => (Tex::Image(image.0), entry.a8),
+							None => continue,
+						},
+						None => (cur, false),
+					};
+					// A spatial kind's pre-blur feeds its first pass.
+					let src = match kind.pre_blur(params) {
+						Some(sigma) => {
+							self.blur(sh, device, cur, ext, sigma.max(0.0) * scale, clamp, ops, release)
+						},
+						None => cur,
+					};
+					let row = shape
+						.as_ref()
+						.map_or(NONE, |s| self.push_shape(s, [0.0; 2]));
+					let pass = CustomPass {
+						kind,
+						params,
+						row,
+						flags: u32::from(clamp && kind.spatial().is_some_and(|s| s.clamp))
+							| (u32::from(a8) << 1),
+						space: kind.spatial().map(|_| (space, src == input)),
+					};
+					let next = self.custom_filter(sh, device, &pass, scale, src, aux, ext, ops, release);
+					if release && src != cur {
+						self.release(src);
+					}
+					next
+				},
+			};
+			if release && next != cur && cur != input {
+				self.release(cur);
+			}
+			cur = next;
+		}
+		cur
+	}
+
+	/// Halves `src` (extent `ext`) with 2x2 box filtering until reduced by
+	/// `target` (a power of two, see [`minify_factor`]). Returns the texture
+	/// and its used extent. With `release`, inputs return to the pool once read
+	/// (only when `ops` runs in planning order).
+	pub(super) fn minify(
+		&mut self,
+		sh: &Shared,
+		device: &gpu::Device,
+		src: Tex,
+		ext: [u32; 2],
+		target: f32,
+		ops: &mut Vec<Op>,
+		release: bool,
+	) -> (Tex, [u32; 2]) {
+		let mut cur = src;
+		let mut cw = ext;
+		for _ in 0..target.log2().round().max(0.0) as u32 {
+			let nw = [cw[0].div_ceil(2), cw[1].div_ceil(2)];
+			let mut p = FParams::new(fmode::RESAMPLE);
+			p.v[0] = [2.0, 2.0, 0.0, 0.0];
+			p.v[1] = [cw[0] as f32, cw[1] as f32, 0.0, 0.0];
+			let t = self.filter_op(sh, device, nw, p, cur, Tex::Dummy, ops);
+			if release {
+				self.release(cur);
+			}
+			cur = t;
+			cw = nw;
+		}
+		(cur, cw)
+	}
+
+	pub(super) fn filter_op(
+		&mut self,
+		sh: &Shared,
+		device: &gpu::Device,
+		ext: [u32; 2],
+		p: FParams,
+		src: Tex,
+		aux: Tex,
+		ops: &mut Vec<Op>,
+	) -> Tex {
+		let target = Tex::Pool(self.acquire(sh, device, ext[0], ext[1]));
+		let params = self.push_fparams(p);
+		ops.push(Op::Filter { target, extent: ext, params, src, aux, kind: None });
+		target
+	}
+
+	/// The passes of `custom` over `src` (extent `ext`, `scale` device px
+	/// per logical px), each reading the one before and `aux`. With
+	/// `release`, intermediate results return to the pool once read (only
+	/// when `ops` runs in planning order).
+	pub(super) fn custom_filter(
+		&mut self,
+		sh: &Shared,
+		device: &gpu::Device,
+		custom: &CustomPass<'_>,
+		scale: f32,
+		src: Tex,
+		aux: Tex,
+		ext: [u32; 2],
+		ops: &mut Vec<Op>,
+		release: bool,
+	) -> Tex {
+		let kind = custom.kind;
+		let mut p = FParams::new(fmode::CUSTOM);
+		p.flags = custom.flags;
+		p.row = custom.row;
+		let mut src_at = [0.0; 2];
+		if let Some((space, in_place)) = custom.space {
+			p.v[0] = space.inv;
+			p.v[1] = [space.t[0], space.t[1], 0.0, 0.0];
+			p.v[2] = space.fwd;
+			p.v[3] = r4(&space.map);
+			p.v[5] = [space.tex_origin[0], space.tex_origin[1], scale, 0.0];
+			p.v[6] = [space.origin[0], space.origin[1], ext[0] as f32, ext[1] as f32];
+			for (row, column) in p.v[8..11]
+				.iter_mut()
+				.zip(space.unproject.to_cols_array_2d())
+			{
+				*row = [column[0], column[1], column[2], 0.0];
+			}
+			for (row, column) in p.v[11..14].iter_mut().zip(space.project.to_cols_array_2d()) {
+				*row = [column[0], column[1], column[2], 0.0];
+			}
+			for (at, param) in [4, 7]
+				.into_iter()
+				.zip(custom.params.iter().take(MAX_SPATIAL_PARAMS))
+			{
+				p.v[at] = *param;
+			}
+			if in_place {
+				src_at = space.src_at;
+			}
+		} else {
+			for (v, param) in
+				p.v.iter_mut()
+					.zip(custom.params.iter().take(MAX_FILTER_PARAMS))
+			{
+				*v = *param;
+			}
+		}
+		p.v[MAX_FILTER_PARAMS] = [ext[0] as f32, ext[1] as f32, scale, f32::from(kind.passes())];
+		let mut cur = src;
+		for pass in 0..kind.passes() {
+			p.n = i32::from(pass);
+			// Only the first pass reads the input, in place from `src_at` on.
+			if custom.space.is_some() {
+				let at = if pass == 0 { src_at } else { [0.0; 2] };
+				p.v[1][2] = at[0];
+				p.v[1][3] = at[1];
+			}
+			let target = Tex::Pool(self.acquire(sh, device, ext[0], ext[1]));
+			let params = self.push_fparams(p);
+			ops.push(Op::Filter { target, extent: ext, params, src: cur, aux, kind: Some(kind) });
+			if release && cur != src {
+				self.release(cur);
+			}
+			cur = target;
+		}
+		cur
+	}
+
+	/// Applies color matrix `rows` (four rows of RGBA weights and a bias, on
+	/// unpremultiplied values) to `src`: folded into the pass that produced
+	/// `src` when it can take one, else a pass of its own.
+	pub(super) fn color_matrix(
+		&mut self,
+		sh: &Shared,
+		device: &gpu::Device,
+		src: Tex,
+		ext: [u32; 2],
+		rows: [[f32; 5]; 4],
+		ops: &mut Vec<Op>,
+	) -> Tex {
+		// Fold into the pass that produced `src` when it can take a matrix.
+		let folded = match ops.last() {
+			Some(Op::Filter { target, params, .. }) if *target == src => {
+				self.fold_matrix(std::iter::once(*params), rows)
+			},
+			Some(Op::Extract { target, slots, .. }) if *target == src => {
+				self.fold_matrix(slots.iter().map(|s| s.0), rows)
+			},
+			_ => false,
+		};
+		if folded {
+			return src;
+		}
+		let mut p = FParams::new(fmode::MATRIX);
+		for (c, col) in p.v.iter_mut().take(5).enumerate() {
+			*col = [rows[0][c], rows[1][c], rows[2][c], rows[3][c]];
+		}
+		self.filter_op(sh, device, ext, p, src, Tex::Dummy, ops)
+	}
+
+	/// Folds color matrix `rows` into the resample or extraction passes with
+	/// filter params `params` (all of them or none); true when folded. A
+	/// bias folds only into resamples: they write their whole target, as the
+	/// matrix's own pass would, while an extraction leaves its guard bands
+	/// transparent, which a bias would have tinted.
+	pub(super) fn fold_matrix(
+		&mut self,
+		params: impl Iterator<Item = u32> + Clone,
+		rows: [[f32; 5]; 4],
+	) -> bool {
+		let slot = |p: u32| p as usize / SLOT as usize;
+		let biased = rows.iter().any(|row| row[4] != 0.0);
+		let foldable = params.clone().all(|p| {
+			self.bufs.fparams.get(slot(p)).is_some_and(|p| {
+				let modes = if biased {
+					matches!(p.mode, fmode::RESAMPLE)
+				} else {
+					matches!(p.mode, fmode::RESAMPLE | fmode::EXTRACT)
+				};
+				modes && p.flags & 2 == 0
+			})
+		});
+		if !foldable {
+			return false;
+		}
+		for p in params {
+			if let Some(p) = self.bufs.fparams.get_mut(slot(p)) {
+				p.flags |= 2;
+				for (c, col) in p.v[8..13].iter_mut().enumerate() {
+					*col = [rows[0][c], rows[1][c], rows[2][c], rows[3][c]];
+				}
+			}
+		}
+		true
+	}
+
+	/// Skia-style Gaussian: halve resolution until sigma <= 4, separable
+	/// blur, bilinear upsample. `sigma` is in device px.
+	pub(super) fn blur(
+		&mut self,
+		sh: &Shared,
+		device: &gpu::Device,
+		src: Tex,
+		ext: [u32; 2],
+		sigma: f32,
+		clamp: bool,
+		ops: &mut Vec<Op>,
+		release: bool,
+	) -> Tex {
+		if sigma.is_nan() || sigma < 0.2 {
+			return src;
+		}
+		let flags = u32::from(clamp);
+		let mut cur = src;
+		let mut cw = ext;
+		let mut s = sigma;
+		let mut factor = 1.0_f32;
+		if let Some((t, w, f)) = self.fold_downsample(sh, device, src, ext, sigma, ops) {
+			cur = t;
+			cw = w;
+			factor = f as f32;
+			s = sigma / factor;
+		}
+		while s > 4.0 && cw[0] > 4 && cw[1] > 4 {
+			let nw = [cw[0].div_ceil(2), cw[1].div_ceil(2)];
+			let mut p = FParams::new(fmode::RESAMPLE);
+			p.flags = flags;
+			p.v[0] = [2.0, 2.0, 0.0, 0.0];
+			p.v[1] = [cw[0] as f32, cw[1] as f32, 0.0, 0.0];
+			let t = self.filter_op(sh, device, nw, p, cur, Tex::Dummy, ops);
+			if release && cur != src {
+				self.release(cur);
+			}
+			cur = t;
+			cw = nw;
+			s *= 0.5;
+			factor *= 2.0;
+		}
+		let r = ((3.0 * s).ceil() as usize).clamp(1, MAX_TAPS as usize);
+		let mut weights = [0.0_f32; MAX_TAPS as usize + 1];
+		let mut sum = 0.0;
+		for (i, w) in weights.iter_mut().enumerate().take(r + 1) {
+			let x = i as f32;
+			*w = (-(x * x) / (2.0 * s * s)).exp();
+			sum += if i == 0 { *w } else { 2.0 * *w };
+		}
+		let pass = |dir: [f32; 2]| {
+			let mut p = FParams::new(fmode::BLUR);
+			p.n = r as i32;
+			p.flags = flags;
+			p.v[0] = [dir[0], dir[1], cw[0] as f32, cw[1] as f32];
+			for (i, w) in weights.iter().enumerate().take(r + 1) {
+				p.v[1 + i / 4][i % 4] = w / sum;
+			}
+			p
+		};
+		let (ph, pv) = (pass([1.0, 0.0]), pass([0.0, 1.0]));
+		let t1 = self.filter_op(sh, device, cw, ph, cur, Tex::Dummy, ops);
+		if release && cur != src {
+			self.release(cur);
+		}
+		let t2 = self.filter_op(sh, device, cw, pv, t1, Tex::Dummy, ops);
+		if release {
+			self.release(t1);
+		}
+		if factor <= 1.0 {
+			return t2;
+		}
+		let mut p = FParams::new(fmode::RESAMPLE);
+		p.flags = flags;
+		p.v[0] = [1.0 / factor, 1.0 / factor, 0.0, 0.0];
+		p.v[1] = [cw[0] as f32, cw[1] as f32, 0.0, 0.0];
+		let up = self.filter_op(sh, device, ext, p, t2, Tex::Dummy, ops);
+		if release {
+			self.release(t2);
+		}
+		up
+	}
+
+	/// Moves [`Self::blur`]'s halvings of `src` (extent `ext`, for `sigma`)
+	/// into the extraction pass that writes it, when that pass is the last
+	/// planned op: the extraction then writes the downsampled atlas (each
+	/// texel the mean of its block, which the halvings compute level by
+	/// level; slots and the atlas extent are multiples of the block, see
+	/// [`slot_spacing`]). Returns the new texture, its extent and the factor.
+	pub(super) fn fold_downsample(
+		&mut self,
+		sh: &Shared,
+		device: &gpu::Device,
+		src: Tex,
+		ext: [u32; 2],
+		sigma: f32,
+		ops: &mut [Op],
+	) -> Option<(Tex, [u32; 2], u32)> {
+		let Some(Op::Extract { target, extent, slots, .. }) = ops.last() else {
+			return None;
+		};
+		if *target != src || *extent != ext {
+			return None;
+		}
+		let (mut s, mut cw, mut f) = (sigma, ext, 1_u32);
+		while s > 4.0 && cw[0] > 4 && cw[1] > 4 {
+			cw = [cw[0].div_ceil(2), cw[1].div_ceil(2)];
+			s *= 0.5;
+			f *= 2;
+		}
+		let slot = |p: u32| p as usize / SLOT as usize;
+		let exact = ext[0].is_multiple_of(f)
+			&& ext[1].is_multiple_of(f)
+			&& slots.iter().all(|&(p, r)| {
+				r.iter().all(|v| v.is_multiple_of(f))
+					&& self
+						.bufs
+						.fparams
+						.get(slot(p))
+						.is_some_and(|p| p.v[1][3] <= 1.0)
+			});
+		if f == 1 || !exact {
+			return None;
+		}
+		let out = Tex::Pool(self.acquire(sh, device, cw[0], cw[1]));
+		let Some(Op::Extract { target, extent, slots, .. }) = ops.last_mut() else {
+			return None;
+		};
+		*target = out;
+		*extent = cw;
+		for (p, r) in slots.iter_mut() {
+			*r = r.map(|v| v / f);
+			if let Some(p) = self.bufs.fparams.get_mut(slot(*p)) {
+				p.v[1][3] = f as f32;
+			}
+		}
+		self.release(src);
+		Some((out, cw, f))
+	}
+
+	/// CSS `drop-shadow()`: blurred, tinted, offset alpha under the source.
+	pub(super) fn drop_shadow(
+		&mut self,
+		sh: &Shared,
+		device: &gpu::Device,
+		src: Tex,
+		ext: [u32; 2],
+		offset: [f32; 2],
+		sigma: f32,
+		color: Rgba,
+		scale: f32,
+		ops: &mut Vec<Op>,
+		release: bool,
+	) -> Tex {
+		let mut p = FParams::new(fmode::TINT);
+		p.v[0] = color.clamp().premultiply().0;
+		let tint = self.filter_op(sh, device, ext, p, src, Tex::Dummy, ops);
+		let blurred = self.blur(sh, device, tint, ext, sigma * scale, false, ops, release);
+		if release && blurred != tint {
+			self.release(tint);
+		}
+		let mut p = FParams::new(fmode::MERGE);
+		p.v[0] = [offset[0] * scale, offset[1] * scale, 0.0, 0.0];
+		let out = self.filter_op(sh, device, ext, p, src, blurred, ops);
+		if release {
+			self.release(blurred);
+		}
+		out
+	}
+}

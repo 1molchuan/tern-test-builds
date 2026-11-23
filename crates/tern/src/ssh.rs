@@ -12,6 +12,6 @@ use std::{os::unix::process::CommandExt as _, process::ExitCode};
 /// Becomes ssh with the arguments after `ssh`; returns only when it cannot.
 pub fn main() -> ExitCode {
 	let error = stencil_term::ssh_command(std::env::args_os().skip(2)).exec();
-	eprintln!("tern ssh: {error}");
+	stencil_trace::errln!("tern ssh: {error}");
 	ExitCode::FAILURE
 }

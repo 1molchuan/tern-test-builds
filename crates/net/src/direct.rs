@@ -44,7 +44,7 @@ use std::{
 use bytes::{Bytes, BytesMut};
 use futures_core::Stream;
 use noq::{PathEvent, PathId, PathStatus};
-use parking_lot::{Mutex, RwLock};
+use parking_lot::RwLock;
 
 use crate::{
 	Conn,
@@ -89,11 +89,9 @@ const PERMIT_FOR: Duration = Duration::from_secs(60);
 const PERMITS_EVERY: Duration = Duration::from_secs(2);
 /// How long an address counts as heard after its last datagram.
 const HEARD_FOR: Duration = Duration::from_secs(120);
-/// How many heard addresses an endpoint remembers before it forgets the
-/// stale ones.
-const MAX_HEARD: usize = 1 << 16;
-/// How many permits an endpoint holds at most.
-const MAX_PERMITS: usize = 4096;
+/// How many addresses (heard from or permitted) an endpoint remembers
+/// before it forgets the stale ones.
+const MAX_ADDRESSES: usize = 1 << 16;
 /// The first byte of a candidates datagram.
 const CANDIDATES: u8 = 1;
 /// How many paths a connection may hold (noq's multipath limit; the
@@ -283,26 +281,57 @@ const fn canonical(addr: SocketAddr) -> SocketAddr {
 /// dialer was authorised). What the endpoint's socket checks before every
 /// direct send.
 pub(crate) struct Permits {
-	/// What the heard times count from.
-	epoch:   Instant,
-	/// Each address heard from, and when last (milliseconds since
-	/// `epoch`).
-	heard:   RwLock<HashMap<SocketAddr, AtomicU64>>,
-	/// Each permitted address, and until when.
-	allowed: Mutex<HashMap<SocketAddr, Instant>>,
+	/// What the [`Permit`] times count from.
+	epoch:     Instant,
+	/// Each address heard from or permitted, at most [`MAX_ADDRESSES`]:
+	/// read-locked for every datagram in or out, write-locked only to add
+	/// an address.
+	addresses: RwLock<HashMap<SocketAddr, Permit>>,
 	/// Datagrams dropped for want of a permit.
-	refused: AtomicU64,
+	refused:   AtomicU64,
+}
+
+/// One address's standing in [`Permits`]: until when it may be sent to for
+/// having been heard from, and for having been permitted, each in
+/// milliseconds since the epoch (0: never). Atomics, so the per-datagram
+/// paths read and update it under the map's read lock.
+#[derive(Default)]
+struct Permit {
+	/// Until when it counts as heard: its last datagram's arrival plus
+	/// [`HEARD_FOR`].
+	heard_until:     AtomicU64,
+	/// Until when it is permitted ([`Permits::permit`]).
+	permitted_until: AtomicU64,
+}
+
+impl Permit {
+	/// Whether it may be sent to at `now` (milliseconds since the epoch).
+	fn allows(&self, now: u64) -> bool {
+		self.heard_until.load(Ordering::Relaxed) > now || self.permitted(now)
+	}
+
+	/// Whether it holds a permit at `now` (milliseconds since the epoch).
+	fn permitted(&self, now: u64) -> bool {
+		self.permitted_until.load(Ordering::Relaxed) > now
+	}
+}
+
+/// Makes room in a full `addresses` for one more at `now` (milliseconds
+/// since the epoch): forgets those neither heard lately nor permitted and,
+/// in a flood of sources, every one not permitted (live peers are heard
+/// again within a keep-alive). Whether there is room.
+fn make_room(addresses: &mut HashMap<SocketAddr, Permit>, now: u64) -> bool {
+	addresses.retain(|_, permit| permit.allows(now));
+	if addresses.len() >= MAX_ADDRESSES {
+		addresses.retain(|_, permit| permit.permitted(now));
+	}
+	addresses.len() < MAX_ADDRESSES
 }
 
 impl Permits {
 	/// None heard, none permitted.
 	pub(crate) fn new() -> Self {
-		Self {
-			epoch:   Instant::now(),
-			heard:   RwLock::default(),
-			allowed: Mutex::default(),
-			refused: AtomicU64::new(0),
-		}
+		Self { epoch: Instant::now(), addresses: RwLock::default(), refused: AtomicU64::new(0) }
 	}
 
 	/// `at` as milliseconds since the epoch.
@@ -312,57 +341,52 @@ impl Permits {
 
 	/// A datagram from `from` arrived at `now`.
 	pub(crate) fn heard(&self, from: SocketAddr, now: Instant) {
-		let key = canonical(from);
-		let ms = self.millis(now);
-		if let Some(at) = self.heard.read().get(&key) {
-			if ms.saturating_sub(at.load(Ordering::Relaxed)) >= 1000 {
-				at.store(ms, Ordering::Relaxed);
+		let until = self.millis(now + HEARD_FOR);
+		self.update(from, now, |permit| {
+			// Stored at most once a second, so a busy address's cache line
+			// stays shared.
+			let heard = &permit.heard_until;
+			if until.saturating_sub(heard.load(Ordering::Relaxed)) >= 1000 {
+				heard.store(until, Ordering::Relaxed);
 			}
-			return;
-		}
-		let mut heard = self.heard.write();
-		if heard.len() >= MAX_HEARD {
-			let fresh = self.millis(now.checked_sub(HEARD_FOR).unwrap_or(self.epoch));
-			heard.retain(|_, at| at.load(Ordering::Relaxed) >= fresh);
-			if heard.len() >= MAX_HEARD {
-				// A flood of sources: start over; live peers are heard
-				// again within a keep-alive.
-				heard.clear();
-			}
-		}
-		heard.entry(key).or_insert_with(|| AtomicU64::new(ms));
+		});
 	}
 
 	/// `to` may be sent to until `for_` from `now`.
 	pub(crate) fn permit(&self, to: SocketAddr, for_: Duration, now: Instant) {
-		let mut allowed = self.allowed.lock();
-		if allowed.len() >= MAX_PERMITS {
-			allowed.retain(|_, until| *until > now);
-			if allowed.len() >= MAX_PERMITS {
-				return;
-			}
+		let until = self.millis(now + for_);
+		self.update(to, now, |permit| {
+			permit.permitted_until.fetch_max(until, Ordering::Relaxed);
+		});
+	}
+
+	/// Applies `update` at `now` to `to`'s [`Permit`]: under the read lock
+	/// when it has one, else to a new one under the write lock, if there is
+	/// room ([`make_room`]).
+	fn update(&self, to: SocketAddr, now: Instant, update: impl FnOnce(&Permit)) {
+		let key = canonical(to);
+		if let Some(permit) = self.addresses.read().get(&key) {
+			update(permit);
+			return;
 		}
-		let until = now + for_;
-		let entry = allowed.entry(canonical(to)).or_insert(until);
-		*entry = (*entry).max(until);
+		let mut addresses = self.addresses.write();
+		if addresses.len() < MAX_ADDRESSES
+			|| addresses.contains_key(&key)
+			|| make_room(&mut addresses, self.millis(now))
+		{
+			update(addresses.entry(key).or_default());
+		}
 	}
 
 	/// Whether a direct datagram may go to `to` at `now`; a refusal is
 	/// counted.
 	pub(crate) fn allows(&self, to: SocketAddr, now: Instant) -> bool {
-		let key = canonical(to);
-		let fresh = self.millis(now.checked_sub(HEARD_FOR).unwrap_or(self.epoch));
-		let heard = self
-			.heard
+		let at = self.millis(now);
+		if self
+			.addresses
 			.read()
-			.get(&key)
-			.is_some_and(|at| at.load(Ordering::Relaxed) >= fresh);
-		if heard
-			|| self
-				.allowed
-				.lock()
-				.get(&key)
-				.is_some_and(|until| *until > now)
+			.get(&canonical(to))
+			.is_some_and(|permit| permit.allows(at))
 		{
 			return true;
 		}
@@ -379,8 +403,7 @@ impl Permits {
 impl fmt::Debug for Permits {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_struct("Permits")
-			.field("heard", &self.heard.read().len())
-			.field("allowed", &self.allowed.lock().len())
+			.field("addresses", &self.addresses.read().len())
 			.field("refused", &self.refused())
 			.finish()
 	}
@@ -1153,5 +1176,23 @@ mod tests {
 		assert!(permits.allows(stranger, now + Duration::from_secs(59)));
 		assert!(!permits.allows(stranger, now + Duration::from_secs(61)));
 		assert_eq!(permits.refused(), 4);
+	}
+
+	/// A flood of sources fills the permits: to make room, the merely heard
+	/// are forgotten, a live permit is not.
+	#[test]
+	fn a_flood_of_sources_forgets_the_heard_but_keeps_the_permitted() {
+		let permits = Permits::new();
+		let now = Instant::now();
+		let dialed = SocketAddr::from(([203, 0, 113, 9], 443));
+		let source = |n: u32| SocketAddr::from((Ipv4Addr::from(n), 1));
+		let flood = u32::try_from(MAX_ADDRESSES).expect("the cap fits a u32");
+		permits.permit(dialed, PERMIT_FOR, now);
+		for n in 0..flood {
+			permits.heard(source(n), now);
+		}
+		assert!(permits.allows(dialed, now), "the permit outlives the flood");
+		assert!(permits.allows(source(flood - 1), now), "the source that made room is heard");
+		assert!(!permits.allows(source(0), now), "the flood's first sources are forgotten");
 	}
 }

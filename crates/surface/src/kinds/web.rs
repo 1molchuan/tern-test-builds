@@ -71,7 +71,7 @@ use crate::{
 	Output,
 	kinds::chips,
 	props::Props,
-	view::{self, Cx, FitWhen, Mounted, Pass, State},
+	view::{self, Cx, FitWhen, Mounted, Pass, Resources, State},
 };
 
 /// How long an unfocused page stays live after it loaded or lost the
@@ -349,13 +349,13 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		let w = m.state::<Web>();
 		id.clone_into(&mut w.id);
 		w.els = Some(els);
-		cx.st.webs.mounted.insert(id.to_owned());
+		cx.st.resources.webs.mounted.insert(id.to_owned());
 	}
 	let p = Props(node.props());
 	let url = p.str("url").unwrap_or_default().trim();
 	let title = p.str("title").unwrap_or_default().trim();
 	let sizes = Sizes::of(p.get("w"), p.get("h"));
-	let State { webs, regions, .. } = &mut *cx.st;
+	let State { resources: Resources { webs, .. }, regions, .. } = &mut *cx.st;
 	let mut c = Ctl { ui: &mut *cx.ui, webs, regions: *regions, rc: cx.rc };
 	let w = m.state::<Web>();
 	let Some(els) = w.els else {
@@ -473,7 +473,7 @@ fn part<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> No
 /// module docs); nothing for a page already started, resting, without an
 /// address a web view loads, or in a copy of a view.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
-	if cx.st.copy {
+	if cx.st.host.copy {
 		return;
 	}
 	let Some(w) = m.state.as_mut().and_then(|s| s.downcast_mut::<Web>()) else {
@@ -492,7 +492,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	if !seen {
 		return;
 	}
-	let State { webs, regions, .. } = &mut *cx.st;
+	let State { resources: Resources { webs, .. }, regions, .. } = &mut *cx.st;
 	// A pane out of sight shows nothing: its pages start when it does.
 	if !cx.env.visible {
 		if !webs.waiting.iter().any(|id| id == node.id()) {
@@ -513,14 +513,14 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let doc = cx.doc();
 	let focused = cx.env.focused;
-	let lost = std::mem::replace(&mut cx.st.webs.pane, focused) && !focused;
-	if cx.st.webs.mounted.is_empty() && cx.st.webs.parked.is_empty() {
+	let lost = std::mem::replace(&mut cx.st.resources.webs.pane, focused) && !focused;
+	if cx.st.resources.webs.mounted.is_empty() && cx.st.resources.webs.parked.is_empty() {
 		return;
 	}
 	if lost {
 		blur(cx.st, cx.ui, cx.rc);
 	}
-	let State { webs, regions, refit, .. } = &mut *cx.st;
+	let State { resources: Resources { webs, .. }, regions, refit, .. } = &mut *cx.st;
 	if cx.env.visible {
 		refit.append(&mut webs.waiting);
 	}
@@ -531,7 +531,8 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) {
 /// Whether one of the view's pages has the keyboard and shows: the keys are
 /// its, not the program's.
 pub(crate) fn focused<A: 'static>(st: &State, ui: &Ui<A>) -> bool {
-	st.webs
+	st.resources
+		.webs
 		.focused
 		.as_ref()
 		.and_then(|id| st.nodes.get(id))
@@ -543,10 +544,10 @@ pub(crate) fn focused<A: 'static>(st: &State, ui: &Ui<A>) -> bool {
 /// Takes the keyboard back from the view's focused page; whether one had
 /// it.
 pub(crate) fn blur<A: HasUi>(st: &mut State, ui: &mut Ui<A>, rc: &Rc<RefCell<State>>) -> bool {
-	let Some(id) = st.webs.focused.take() else {
+	let Some(id) = st.resources.webs.focused.take() else {
 		return false;
 	};
-	let State { nodes, webs, regions, .. } = st;
+	let State { nodes, resources: Resources { webs, .. }, regions, .. } = st;
 	let Some(w) = web_of(nodes, &id) else {
 		return false;
 	};
@@ -565,6 +566,7 @@ pub(crate) fn pressed<A: HasUi>(
 	target: NodeId,
 ) {
 	let Some(frame) = st
+		.resources
 		.webs
 		.focused
 		.as_ref()
@@ -580,8 +582,9 @@ pub(crate) fn pressed<A: HasUi>(
 	}
 }
 
-/// Removes `m`'s web view, deadline and still as its element goes; nothing
-/// for a node that is no `web`. A node still in the document (`id`: a
+/// Removes `m`'s web view, deadline and still as its element goes.
+///
+/// Nothing for a node that is no `web`. A node still in the document (`id`: a
 /// block out of `main`'s window) parks its page for the element drawn
 /// again.
 pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: Option<&str>, m: &mut Mounted) {
@@ -589,7 +592,7 @@ pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: Option<&str>, m: 
 		return;
 	};
 	if id.is_some() {
-		st.webs.parked.insert(w.id.clone(), Parked {
+		st.resources.webs.parked.insert(w.id.clone(), Parked {
 			prop:    w.url.clone(),
 			url:     w.page.url.clone(),
 			title:   w.page.title.clone(),
@@ -597,10 +600,10 @@ pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: Option<&str>, m: 
 			resting: w.resting,
 		});
 	} else {
-		st.webs.parked.remove(&w.id);
+		st.resources.webs.parked.remove(&w.id);
 	}
-	release(ui, &mut st.webs, w);
-	mark_holes(ui, &mut st.webs, st.regions);
+	release(ui, &mut st.resources.webs, w);
+	mark_holes(ui, &mut st.resources.webs, st.regions);
 }
 
 /// Removes `m`'s web view, deadline and still as its whole view goes;
@@ -686,13 +689,19 @@ fn web_of<'a>(nodes: &'a mut HashMap<String, Mounted>, id: &str) -> Option<&'a m
 /// A click on node `id`'s frame: its page takes the keyboard, loading
 /// first when it rests (idle, failed) or is still to start.
 fn press<A: HasUi>(st: &mut State, ui: &mut Ui<A>, rc: &Rc<RefCell<State>>, id: &str) {
-	if st.copy {
+	if st.host.copy {
 		return;
 	}
-	if st.webs.focused.as_deref().is_some_and(|other| other != id) {
+	if st
+		.resources
+		.webs
+		.focused
+		.as_deref()
+		.is_some_and(|other| other != id)
+	{
 		blur(st, ui, rc);
 	}
-	let State { nodes, webs, regions, .. } = st;
+	let State { nodes, resources: Resources { webs, .. }, regions, .. } = st;
 	let Some(w) = web_of(nodes, id) else {
 		return;
 	};
@@ -720,7 +729,7 @@ fn reported<A: HasUi>(
 	id: &str,
 	event: &WebEvent,
 ) {
-	let State { nodes, webs, regions, out, .. } = st;
+	let State { nodes, resources: Resources { webs, .. }, regions, out, .. } = st;
 	let Some(w) = web_of(nodes, id) else {
 		return;
 	};
@@ -783,7 +792,7 @@ fn reported<A: HasUi>(
 
 /// Node `id`'s deadline `due` came.
 fn timed<A: HasUi>(st: &mut State, ui: &mut Ui<A>, rc: &Rc<RefCell<State>>, id: &str, due: Due) {
-	let State { nodes, webs, regions, .. } = st;
+	let State { nodes, resources: Resources { webs, .. }, regions, .. } = st;
 	let Some(w) = web_of(nodes, id) else {
 		return;
 	};

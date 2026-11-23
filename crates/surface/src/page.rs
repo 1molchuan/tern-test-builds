@@ -266,7 +266,7 @@ pub fn open<A: HasUi>(rc: &Weak<RefCell<State>>, st: &mut State, ui: &mut Ui<A>,
 			out(app.ui(), Output::Open { target: target.clone(), mods: Modifiers::default() });
 		});
 	}
-	st.page = Some(Page { root, parts, read: None });
+	st.chrome.page = Some(Page { root, parts, read: None });
 	st.out.push(Output::Paged);
 	st.dirty = true;
 }
@@ -275,13 +275,13 @@ pub fn open<A: HasUi>(rc: &Weak<RefCell<State>>, st: &mut State, ui: &mut Ui<A>,
 /// host read it, and opens the runs a tap asked for; whether the DOM
 /// changed.
 pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
-	let Some(id) = cx.st.page.as_ref().and_then(|p| p.read) else {
+	let Some(id) = cx.st.chrome.page.as_ref().and_then(|p| p.read) else {
 		return false;
 	};
 	let Some(text) = cx.st.take_read(id) else {
 		return false;
 	};
-	let Some(page) = cx.st.page.as_mut() else {
+	let Some(page) = cx.st.chrome.page.as_mut() else {
 		return false;
 	};
 	page.read = None;
@@ -297,7 +297,7 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let opened = waiting
 		.into_iter()
 		.fold(false, |opened, i| expand(cx.ui, &mut p, i) | opened);
-	if opened && cx.st.phone {
+	if opened && cx.st.host.phone {
 		cx.st.out.push(Output::Haptic(Haptic::Light));
 	}
 	true
@@ -402,7 +402,7 @@ fn gap_handlers<A: HasUi>(rc: &Weak<RefCell<State>>, parts: &Rc<RefCell<Parts>>,
 				return;
 			};
 			let id = st.read_file(&file);
-			if let Some(page) = st.page.as_mut() {
+			if let Some(page) = st.chrome.page.as_mut() {
 				page.read = Some(id);
 			}
 			st.dirty = true;
@@ -585,7 +585,7 @@ fn sender<A: 'static>(rc: &Weak<RefCell<State>>) -> impl Fn(&mut Ui<A>, Output) 
 
 /// Closes the page; whether one was open.
 pub fn close<A: 'static>(st: &mut State, ui: &mut Ui<A>) -> bool {
-	let Some(page) = st.page.take() else {
+	let Some(page) = st.chrome.page.take() else {
 		return false;
 	};
 	ui.remove(page.root);

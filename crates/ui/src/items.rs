@@ -837,8 +837,8 @@ pub fn check(doc: &mut Document, geometry: &mut Geometry, containers: &[NodeId])
 	let mut changed = false;
 	let selection = crate::input::Bounds::new(doc);
 	for &c in containers {
+		// A freed container's state went with it ([`Document::free`]).
 		if !doc.contains(c) {
-			doc.virtuals.remove(&c);
 			continue;
 		}
 		// Skipped content is a placeholder, not a new measurement.

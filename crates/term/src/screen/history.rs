@@ -56,8 +56,9 @@ impl Screen {
 	/// Lines in the scrollback.
 	#[must_use]
 	pub fn history_len(&self) -> usize {
-		self.history.len()
+		self.scroll.history.len()
 			+ self
+				.scroll
 				.deferred_history
 				.as_ref()
 				.map_or(0, |d| d.history.len())
@@ -68,7 +69,7 @@ impl Screen {
 	/// A pass over every kept line; zero without shell integration.
 	#[must_use]
 	pub fn prompt_starts(&self) -> usize {
-		let history = (0..self.history.len()).filter_map(|i| self.history.get(i));
+		let history = (0..self.scroll.history.len()).filter_map(|i| self.scroll.history.get(i));
 		let grid = (0..self.rows).filter_map(|r| self.grid.get(r));
 		history
 			.chain(grid)
@@ -81,8 +82,9 @@ impl Screen {
 	/// over its pages that unpacks none.
 	#[must_use]
 	pub fn history_bytes(&self) -> usize {
-		self.history.footprint()
+		self.scroll.history.footprint()
 			+ self
+				.scroll
 				.deferred_history
 				.as_ref()
 				.map_or(0, |d| d.history.footprint())
@@ -94,7 +96,7 @@ impl Screen {
 	/// as this grows, also once [`Screen::history_len`] stays at the cap.
 	#[must_use]
 	pub const fn lines_pushed(&self) -> u64 {
-		self.pushed
+		self.scroll.pushed
 	}
 
 	/// Waits on the shared packing pool, including evicted pages, in isolated
@@ -107,7 +109,7 @@ impl Screen {
 	/// How many lines the viewport is scrolled back into history (0 = live).
 	#[must_use]
 	pub const fn display_offset(&self) -> usize {
-		self.offset
+		self.scroll.offset
 	}
 
 	/// Scrolls the viewport `delta` lines back into history (negative:
@@ -116,7 +118,7 @@ impl Screen {
 		if self.alt_screen() {
 			return;
 		}
-		let offset = self.offset as i64 + i64::from(delta);
+		let offset = self.scroll.offset as i64 + i64::from(delta);
 		self.set_offset(offset.clamp(0, self.history_len() as i64) as usize);
 	}
 
@@ -124,11 +126,12 @@ impl Screen {
 	/// scrollback pages that earlier views left unpacked.
 	pub(super) fn set_offset(&mut self, offset: usize) {
 		if !self.alt_screen() {
-			if self.deferred_history.is_some() && offset + self.rows > self.history.len() {
+			if self.scroll.deferred_history.is_some() && offset + self.rows > self.scroll.history.len()
+			{
 				self.settle_reflow();
 			}
-			self.offset = offset.min(self.history_len());
-			self.history.trim_open();
+			self.scroll.offset = offset.min(self.history_len());
+			self.scroll.history.trim_open();
 		}
 	}
 
@@ -145,26 +148,29 @@ impl Screen {
 	/// The viewport-relative line, including the rows below it while
 	/// scrolled back (a pixel-scrolled view draws a partial extra row).
 	pub(super) fn visible_line(&self, row: usize) -> Option<&Line> {
-		if row < self.offset {
-			self.history.get(self.history.len() - self.offset + row)
+		if row < self.scroll.offset {
+			self
+				.scroll
+				.history
+				.get(self.scroll.history.len() - self.scroll.offset + row)
 		} else {
-			self.grid.get(row - self.offset)
+			self.grid.get(row - self.scroll.offset)
 		}
 	}
 
 	/// Absolute line number of visible row `row`.
 	pub(super) const fn abs_row(&self, row: usize) -> u64 {
-		self.pushed + row as u64 - self.offset as u64
+		self.scroll.pushed + row as u64 - self.scroll.offset as u64
 	}
 
 	/// The line with absolute number `abs`, if still kept.
 	pub(super) fn line_at_abs(&self, abs: u64) -> Option<&Line> {
-		let first = self.pushed - self.history.len() as u64;
+		let first = self.scroll.pushed - self.scroll.history.len() as u64;
 		let index = usize::try_from(abs.checked_sub(first)?).ok()?;
-		if index < self.history.len() {
-			self.history.get(index)
+		if index < self.scroll.history.len() {
+			self.scroll.history.get(index)
 		} else {
-			self.grid.get(index - self.history.len())
+			self.grid.get(index - self.scroll.history.len())
 		}
 	}
 
@@ -172,10 +178,11 @@ impl Screen {
 	pub(super) fn line_at_range(&self, row: i64) -> Option<&Line> {
 		if row < 0 {
 			let index = self
+				.scroll
 				.history
 				.len()
 				.checked_sub(row.unsigned_abs() as usize)?;
-			self.history.get(index)
+			self.scroll.history.get(index)
 		} else {
 			self.grid.get(usize::try_from(row).ok()?)
 		}
@@ -183,12 +190,12 @@ impl Screen {
 
 	/// The absolute line number of the range row `row`.
 	pub(super) const fn abs_of_range(&self, row: i64) -> u64 {
-		self.pushed.wrapping_add_signed(row)
+		self.scroll.pushed.wrapping_add_signed(row)
 	}
 
 	/// The range row of visible row `row`.
 	pub(super) const fn range_row(&self, row: usize) -> i64 {
-		row as i64 - self.offset as i64
+		row as i64 - self.scroll.offset as i64
 	}
 
 	/// Appends a line to the scrollback, trimming its trailing default blanks
@@ -202,37 +209,38 @@ impl Screen {
 	pub(super) fn push_history(&mut self, mut line: Line) {
 		line.truncate(line.content_len());
 		let anchor = line.surface;
-		self.bar_line_pushed(self.pushed, &line);
-		self.history.push_back(line);
-		self.pushed += 1;
-		self.cleared = false;
+		self.bar_line_pushed(self.scroll.pushed, &line);
+		self.scroll.history.push_back(line);
+		self.scroll.pushed += 1;
+		self.scroll.cleared = false;
 		if let Some(key) = anchor {
 			self
-				.surface_anchors
-				.push_back((self.pushed.wrapping_sub(1), key));
+				.tsp
+				.anchors
+				.push_back((self.scroll.pushed.wrapping_sub(1), key));
 		}
 		// Folded lines count as if they were shown.
-		if self.history_len() + self.elided.folded() > self.history_cap {
+		if self.history_len() + self.shell.elided.folded() > self.scroll.history_cap {
 			// Only the pager history needs the evicted line itself.
 			let anchor = if self.config.scrollback_pager_history_size == 0 {
-				if let Some(deferred) = &mut self.deferred_history {
+				if let Some(deferred) = &mut self.scroll.deferred_history {
 					let anchor = deferred.history.drop_front();
 					if deferred.history.is_empty() {
-						self.deferred_history = None;
+						self.scroll.deferred_history = None;
 					}
 					anchor
 				} else {
-					self.history.drop_front()
+					self.scroll.history.drop_front()
 				}
 			} else {
-				let evicted = if let Some(deferred) = &mut self.deferred_history {
+				let evicted = if let Some(deferred) = &mut self.scroll.deferred_history {
 					let evicted = deferred.history.pop_front();
 					if deferred.history.is_empty() {
-						self.deferred_history = None;
+						self.scroll.deferred_history = None;
 					}
 					evicted
 				} else {
-					self.history.pop_front()
+					self.scroll.history.pop_front()
 				};
 				evicted.and_then(|evicted| {
 					self.pager_push(&evicted);
@@ -245,8 +253,8 @@ impl Screen {
 			self.bar_index_trim();
 			self.elide_trim();
 		}
-		if self.offset > 0 {
-			self.offset = (self.offset + 1).min(self.history.len());
+		if self.scroll.offset > 0 {
+			self.scroll.offset = (self.scroll.offset + 1).min(self.scroll.history.len());
 		}
 		self.forget_evicted_selection();
 		self.elide_pushed();
@@ -257,16 +265,19 @@ impl Screen {
 	/// with the surfaces they anchored, and gives back their storage.
 	pub fn set_scrollback_lines(&mut self, lines: usize) {
 		self.config.scrollback_lines = lines;
-		self.history_cap = lines.max(self.rows);
-		if self.history_len() + self.elided.folded() <= self.history_cap {
+		self.scroll.history_cap = lines.max(self.rows);
+		if self.history_len() + self.shell.elided.folded() <= self.scroll.history_cap {
 			return;
 		}
-		let _span =
-			tracing::debug_span!("scrollback_trim", from = self.history.len(), to = self.history_cap)
-				.entered();
+		let _span = tracing::debug_span!(
+			"scrollback_trim",
+			from = self.scroll.history.len(),
+			to = self.scroll.history_cap
+		)
+		.entered();
 		self.trim_history();
-		self.offset = self.offset.min(self.history.len());
-		self.last_visited_prompt = None;
+		self.scroll.offset = self.scroll.offset.min(self.scroll.history.len());
+		self.scroll.last_visited_prompt = None;
 		self.forget_evicted_selection();
 		self.touch();
 	}
@@ -278,24 +289,24 @@ impl Screen {
 	/// history.
 	pub(super) fn trim_history(&mut self) {
 		// Folded lines count as if they were shown.
-		if self.history_len() + self.elided.folded() > self.history_cap {
+		if self.history_len() + self.shell.elided.folded() > self.scroll.history_cap {
 			while self.history_len() > 0
-				&& self.history_len() + self.elided.folded() > self.history_cap
+				&& self.history_len() + self.shell.elided.folded() > self.scroll.history_cap
 			{
-				if let Some(deferred) = &mut self.deferred_history {
+				if let Some(deferred) = &mut self.scroll.deferred_history {
 					let (evicted, empty) = (deferred.history.drop_front(), deferred.history.is_empty());
 					if empty {
-						self.deferred_history = None;
+						self.scroll.deferred_history = None;
 					}
 					if let Some(key) = evicted {
 						self.surface_evicted(key);
 					}
-				} else if let Some(key) = self.history.drop_front() {
+				} else if let Some(key) = self.scroll.history.drop_front() {
 					self.surface_evicted(key);
 				}
 				self.elide_trim();
 			}
-			self.history.shrink_to_fit();
+			self.scroll.history.shrink_to_fit();
 		}
 		self.bar_index_trim();
 	}
@@ -304,14 +315,14 @@ impl Screen {
 	/// absolute line numbering so a selection's lines stay comparable. The
 	/// storage they took is given back.
 	pub(super) fn clear_history(&mut self) {
-		self.history.clear();
-		self.deferred_history = None;
+		self.scroll.history.clear();
+		self.scroll.deferred_history = None;
 		self.surface_history_cleared();
 		self.bar_history_cleared();
-		self.elided.clear();
-		self.pager = Vec::new();
-		self.offset = 0;
-		self.last_visited_prompt = None;
+		self.shell.elided.clear();
+		self.scroll.pager = Vec::new();
+		self.scroll.offset = 0;
+		self.scroll.last_visited_prompt = None;
 		self.forget_evicted_selection();
 	}
 
@@ -330,7 +341,7 @@ impl Screen {
 		// Only the old last row (one past the new grid) was lost.
 		self
 			.selection
-			.scroll(self.pushed + self.rows as u64..u64::MAX, -1);
+			.scroll(self.scroll.pushed + self.rows as u64..u64::MAX, -1);
 		true
 	}
 
@@ -339,8 +350,8 @@ impl Screen {
 	/// when the byte budget cut a character in half.
 	#[must_use]
 	pub fn pager_history(&self) -> String {
-		let start = utf8_start(&self.pager);
-		String::from_utf8_lossy(&self.pager[start..]).into_owned()
+		let start = utf8_start(&self.scroll.pager);
+		String::from_utf8_lossy(&self.scroll.pager[start..]).into_owned()
 	}
 
 	/// Appends bytes to the pager history, keeping its last
@@ -350,10 +361,10 @@ impl Screen {
 		if max == 0 || bytes.len() > max {
 			return;
 		}
-		self.pager.extend_from_slice(bytes);
-		if self.pager.len() > max {
-			let excess = self.pager.len() - max;
-			self.pager.drain(..excess);
+		self.scroll.pager.extend_from_slice(bytes);
+		if self.scroll.pager.len() > max {
+			let excess = self.scroll.pager.len() - max;
+			self.scroll.pager.drain(..excess);
 		}
 	}
 
@@ -376,12 +387,12 @@ impl Screen {
 	/// carriage return, so the pager shows the text at the window's width.
 	pub(super) fn rewrap_pager(&mut self, cols: usize) {
 		if self.config.scrollback_pager_history_size == 0
-			|| self.pager.is_empty()
-			|| self.pager_cols == cols
+			|| self.scroll.pager.is_empty()
+			|| self.scroll.pager_cols == cols
 		{
 			return;
 		}
-		let text = String::from_utf8_lossy(&self.pager).into_owned();
+		let text = String::from_utf8_lossy(&self.scroll.pager).into_owned();
 		let mut out: Vec<u8> = Vec::with_capacity(text.len() + text.len() / cols.max(1) + 1);
 		let mut buffer = [0u8; char::MAX_LEN_UTF8];
 		let mut count: i32 = 0;
@@ -415,8 +426,8 @@ impl Screen {
 		if out.len() > max {
 			out.drain(..out.len() - max);
 		}
-		self.pager = out;
-		self.pager_cols = cols;
+		self.scroll.pager = out;
+		self.scroll.pager_cols = cols;
 	}
 
 	/// cell; this resets and re-emits the whole pen, which renders the same.
@@ -472,7 +483,7 @@ impl Screen {
 		let oldest = if self.alt_screen() {
 			0
 		} else {
-			-(self.history.len() as i64)
+			-(self.scroll.history.len() as i64)
 		};
 		let start = Point { line: self.abs_of_range(oldest), col: 0 };
 		let end = Point { line: self.abs_of_range(self.rows as i64 - 1), col: self.cols };
@@ -491,19 +502,19 @@ impl Screen {
 		if self.alt_screen() {
 			return false;
 		}
-		let old = self.offset;
+		let old = self.scroll.offset;
 		if delta == 0 {
-			let Some(last) = self.last_visited_prompt else {
+			let Some(last) = self.scroll.last_visited_prompt else {
 				return false;
 			};
 			self.set_offset(last.offset);
 		} else {
 			let step: i64 = if delta < 0 { -1 } else { 1 };
 			let mut remaining = u64::from(delta.unsigned_abs());
-			let mut y = -(self.offset as i64);
+			let mut y = -(self.scroll.offset as i64);
 			loop {
 				y += step;
-				if y >= self.rows as i64 || -y > self.history.len() as i64 {
+				if y >= self.rows as i64 || -y > self.scroll.history.len() as i64 {
 					return false;
 				}
 				if self
@@ -518,9 +529,10 @@ impl Screen {
 			}
 			self.set_offset(if y >= 0 { 0 } else { (-y) as usize });
 			// kitty records the new position as the one to come back to.
-			self.last_visited_prompt = Some(LastVisitedPrompt { offset: self.offset, row: 0 });
+			self.scroll.last_visited_prompt =
+				Some(LastVisitedPrompt { offset: self.scroll.offset, row: 0 });
 		}
-		old != self.offset
+		old != self.scroll.offset
 	}
 
 	/// Remembers the visible `row` as the prompt last visited by the user (the
@@ -530,8 +542,8 @@ impl Screen {
 		if usize::from(row) >= self.rows {
 			return false;
 		}
-		self.last_visited_prompt =
-			Some(LastVisitedPrompt { offset: self.offset, row: usize::from(row) });
+		self.scroll.last_visited_prompt =
+			Some(LastVisitedPrompt { offset: self.scroll.offset, row: usize::from(row) });
 		true
 	}
 
@@ -544,9 +556,11 @@ impl Screen {
 		let offset = match which {
 			// The search starts at the cursor (or the last visited prompt).
 			CommandOutput::LastRun => self.find_command_output(self.cursor.row as i64, -1, false),
-			CommandOutput::FirstOnScreen => self.find_command_output(-(self.offset as i64), 1, true),
+			CommandOutput::FirstOnScreen => {
+				self.find_command_output(-(self.scroll.offset as i64), 1, true)
+			},
 			CommandOutput::LastVisited => {
-				let last = self.last_visited_prompt?;
+				let last = self.scroll.last_visited_prompt?;
 				self.find_command_output(last.row as i64 - last.offset as i64, 0, false)
 			},
 			CommandOutput::LastNonEmpty => self.find_last_non_empty_output(),
@@ -596,10 +610,10 @@ impl Screen {
 		if self.alt_screen() || !self.has_marker() {
 			return false;
 		}
-		if self.deferred_history.is_some() {
+		if self.scroll.deferred_history.is_some() {
 			self.settle_reflow();
 		}
-		let Some(marker) = self.marker.clone() else {
+		let Some(marker) = self.scroll.marker.clone() else {
 			return false;
 		};
 		let mut scratch = super::marks::LineScratch::default();
@@ -607,7 +621,7 @@ impl Screen {
 			// Rows count downwards into the scrollback (`-1` is the newest
 			// history line), so the nearest mark above the viewport comes
 			// first: iterate from the row above it to the oldest one kept.
-			let top = -(self.offset as i64);
+			let top = -(self.scroll.offset as i64);
 			for row in (-(self.history_len() as i64)..top).rev() {
 				if self
 					.line_at_range(row)
@@ -618,7 +632,7 @@ impl Screen {
 				}
 			}
 		} else {
-			for offset in (0..self.offset).rev() {
+			for offset in (0..self.scroll.offset).rev() {
 				if self
 					.line_at_range(-(offset as i64))
 					.is_some_and(|line| marker.matches_group_with(line, group, &mut scratch))
@@ -643,9 +657,9 @@ impl Screen {
 		let (mut start, mut end) = (0i64, 0i64);
 		let mut y1 = init_y;
 		let mut y2 = init_y;
-		let upward_limit = -(self.history.len() as i64);
+		let upward_limit = -(self.scroll.history.len() as i64);
 		let downward_limit = self.rows as i64 - 1;
-		let screen_limit = -(self.offset as i64) + downward_limit;
+		let screen_limit = -(self.scroll.offset as i64) + downward_limit;
 		if direction == 0 {
 			if let Some(line) = self.line_at_range(y1) {
 				if line.prompt == Prompt::Start {
@@ -776,7 +790,7 @@ impl Screen {
 				}
 				line?;
 			}
-			if y <= -(self.history.len() as i64) {
+			if y <= -(self.scroll.history.len() as i64) {
 				return None;
 			}
 			y -= 1;

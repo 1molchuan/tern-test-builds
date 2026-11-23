@@ -114,7 +114,7 @@ pub fn listen<A: HasUi>(ui: &mut Ui<A>, rc: &std::rc::Rc<std::cell::RefCell<Stat
 /// for the menu, to open on the next sync, when it landed in a node that may
 /// have one ([`holds`]); anywhere else it goes on to the host's menu.
 fn press<A: 'static>(st: &mut State, ui: &Ui<A>, ev: &mut Event) {
-	if !st.phone || ev.button != PointerButton::Secondary || st.hold.is_some() {
+	if !st.host.phone || ev.button != PointerButton::Secondary || st.chrome.hold.is_some() {
 		return;
 	}
 	let main = st.regions[0];
@@ -131,14 +131,14 @@ fn press<A: 'static>(st: &mut State, ui: &Ui<A>, ev: &mut Event) {
 		return;
 	}
 	ev.stop();
-	st.press = Some(Press { ids, el: ev.target });
+	st.chrome.press = Some(Press { ids, el: ev.target });
 	st.dirty = true;
 }
 
 /// Opens the menu a [`press`] asked for, now that the document is at hand.
 /// Returns whether the DOM changed.
 pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
-	let Some(press) = cx.st.press.take() else {
+	let Some(press) = cx.st.chrome.press.take() else {
 		return false;
 	};
 	if !cx.env.phone {
@@ -567,7 +567,7 @@ fn open<A: HasUi>(
 		ev.stop();
 		close(&mut st, app.ui());
 	});
-	cx.st.hold = Some(Hold {
+	cx.st.chrome.hold = Some(Hold {
 		root,
 		choices,
 		card,
@@ -586,7 +586,12 @@ fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> Node
 
 /// Row `i` chosen.
 fn choose<A: HasUi>(st: &mut State, ui: &mut Ui<A>, i: usize) {
-	let Some(choice) = st.hold.as_ref().and_then(|h| h.choices.get(i).cloned()) else {
+	let Some(choice) = st
+		.chrome
+		.hold
+		.as_ref()
+		.and_then(|h| h.choices.get(i).cloned())
+	else {
 		return;
 	};
 	match choice {
@@ -619,7 +624,7 @@ fn choose<A: HasUi>(st: &mut State, ui: &mut Ui<A>, i: usize) {
 			st.out.push(Output::Haptic(Haptic::Selection));
 		},
 		Choice::Page(content) => {
-			let Some(rc) = st.hold.as_ref().map(|h| h.rc.clone()) else {
+			let Some(rc) = st.chrome.hold.as_ref().map(|h| h.rc.clone()) else {
 				return;
 			};
 			close(st, ui);
@@ -636,7 +641,7 @@ fn choose<A: HasUi>(st: &mut State, ui: &mut Ui<A>, i: usize) {
 
 /// Select text…: the menu gives way to the held text, selectable.
 fn select<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
-	let Some(hold) = &st.hold else {
+	let Some(hold) = &st.chrome.hold else {
 		return;
 	};
 	ui.clear_children(hold.card);
@@ -647,7 +652,7 @@ fn select<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
 
 /// Closes the menu with its exit fade.
 pub fn close<A: 'static>(st: &mut State, ui: &mut Ui<A>) -> bool {
-	let Some(hold) = st.hold.take() else {
+	let Some(hold) = st.chrome.hold.take() else {
 		return false;
 	};
 	ui.remove(hold.root);

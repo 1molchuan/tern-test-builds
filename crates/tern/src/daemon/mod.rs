@@ -914,7 +914,7 @@ pub fn main() -> ExitCode {
 			"--login" => login = true,
 			"stop" => stop = true,
 			other => {
-				eprintln!(
+				stencil_trace::errln!(
 					"tern daemon: unknown argument {other}\nusage: tern daemon [--socket PATH] \
 					 [--login]\n       tern daemon stop [--socket PATH]"
 				);
@@ -923,7 +923,7 @@ pub fn main() -> ExitCode {
 		}
 	}
 	let Some(socket) = socket.or_else(socket_path) else {
-		eprintln!("tern daemon: no directory for the socket");
+		stencil_trace::errln!("tern daemon: no directory for the socket");
 		return ExitCode::FAILURE;
 	};
 	if stop {

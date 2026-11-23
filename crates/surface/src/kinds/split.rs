@@ -17,10 +17,10 @@
 //! Pointer-only like `el` controls: a drag moves the boundary between the two
 //! panes beside the handle at once, both kept at their minimums; the release
 //! remembers the fractions by sibling-scoped `key` (else id) in
-//! [`State::splits`] and sends `change {value}`. A double click on a handle
-//! puts every pane back to `sizes`. A change of `sizes` drops the local
-//! fractions, so a program mirroring `change` stays the owner. Surfaces that
-//! do not listen draw handles that do not move.
+//! [`Local::splits`](crate::view::Local::splits) and sends `change {value}`. A
+//! double click on a handle puts every pane back to `sizes`. A change of
+//! `sizes` drops the local fractions, so a program mirroring `change` stays the
+//! owner. Surfaces that do not listen draw handles that do not move.
 
 use serde_json::{Value, json};
 use stencil_kit::{Axis, MultiSplit, Split as KitSplit, pane_fractions};
@@ -120,7 +120,7 @@ fn patch<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, frame: Node
 	let s = m.state::<Split>();
 	// The program's change of `sizes` wins over the user's drags.
 	if s.model.default_changed(&prop) {
-		cx.st.splits.remove(&key);
+		cx.st.local.splits.remove(&key);
 	}
 	s.col = col;
 	s.model.set_axis(if col { Axis::Column } else { Axis::Row });
@@ -150,6 +150,7 @@ fn patch<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, frame: Node
 	}
 	let fr = cx
 		.st
+		.local
 		.splits
 		.get(&key)
 		.filter(|f| f.len() == n)
@@ -237,7 +238,7 @@ fn hook<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, at: usize, el: NodeId) {
 /// A primary press on handle `at` of split `id`: measures the panes and
 /// holds the handle, when the surface listens.
 fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, at: usize, ev: &mut Event) {
-	if !st.listens {
+	if !st.host.listens {
 		return;
 	}
 	let cell = st.grid().1.0;
@@ -302,14 +303,14 @@ fn release<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
 	};
 	let key = s.key.clone();
 	st.event(json!({ "ev": "change", "id": id, "value": wire(&fr) }));
-	st.splits.insert(key, fr);
+	st.local.splits.insert(key, fr);
 	st.dirty = true;
 }
 
 /// A double click on one of split `id`'s handles: every pane back to
 /// `sizes`, telling the program when that moved something.
 fn reset<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
-	if !st.listens {
+	if !st.host.listens {
 		return;
 	}
 	let Some(m) = st.nodes.get_mut(id) else {
@@ -321,7 +322,7 @@ fn reset<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
 		return;
 	};
 	let key = s.key.clone();
-	st.splits.remove(&key);
+	st.local.splits.remove(&key);
 	if moved {
 		st.event(json!({ "ev": "change", "id": id, "value": wire(&prop) }));
 		st.dirty = true;

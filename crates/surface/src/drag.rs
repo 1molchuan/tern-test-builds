@@ -142,7 +142,7 @@ struct Landed {
 
 /// Records node `node`'s `drag` and `drop` props (from the common props) and
 /// hooks a container's pointer handlers once.
-pub(crate) fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+pub fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let p = Props(node.props());
 	let id = node.id();
 	let drag = p.str("drag").filter(|a| !a.is_empty());
@@ -150,16 +150,20 @@ pub(crate) fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) 
 	cx.ui.toggle_class(m.el, "sf-drop", drop.is_some());
 	match drop {
 		Some(act) => {
-			cx.st.drag.drops.insert(id.to_owned(), act.to_owned());
+			cx.st
+				.chrome
+				.drag
+				.drops
+				.insert(id.to_owned(), act.to_owned());
 		},
-		None if !cx.st.drag.drops.is_empty() => {
-			cx.st.drag.drops.remove(id);
+		None if !cx.st.chrome.drag.drops.is_empty() => {
+			cx.st.chrome.drag.drops.remove(id);
 		},
 		None => {},
 	}
 	cx.ui.toggle_class(m.el, "sf-drag", drag.is_some());
 	let Some(act) = drag else {
-		if !cx.st.drag.lists.is_empty() && cx.st.drag.lists.remove(id).is_some() {
+		if !cx.st.chrome.drag.lists.is_empty() && cx.st.chrome.drag.lists.remove(id).is_some() {
 			for kid in &m.kids {
 				if let Some(k) = cx.st.nodes.get(kid) {
 					cx.ui.remove_class(k.el, "sf-drag-item");
@@ -168,7 +172,11 @@ pub(crate) fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) 
 		}
 		return;
 	};
-	cx.st.drag.lists.insert(id.to_owned(), act.to_owned());
+	cx.st
+		.chrome
+		.drag
+		.lists
+		.insert(id.to_owned(), act.to_owned());
 	if m.drags {
 		return;
 	}
@@ -182,7 +190,7 @@ pub(crate) fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) 
 	for kind in [EventKind::PointerCancel, EventKind::LostPointerCapture] {
 		let list = id.to_owned();
 		cx.on(m.el, kind, move |st, ui, _| {
-			if st.drag.held.as_ref().is_some_and(|h| h.list == list) {
+			if st.chrome.drag.held.as_ref().is_some_and(|h| h.list == list) {
 				finish(st, ui, false);
 			}
 		});
@@ -191,8 +199,8 @@ pub(crate) fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) 
 
 /// Marks the children of `drag` container `node` (drawn as `m`), which grab
 /// rather than select (`.sf-drag-item`).
-pub(crate) fn kids<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
-	if cx.st.drag.lists.is_empty() || !cx.st.drag.lists.contains_key(node.id()) {
+pub fn kids<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
+	if cx.st.chrome.drag.lists.is_empty() || !cx.st.chrome.drag.lists.contains_key(node.id()) {
 		return;
 	}
 	for kid in &m.kids {
@@ -207,7 +215,7 @@ pub(crate) fn kids<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
 /// press, which the engine delivers as a secondary press), taking that
 /// press from every menu.
 fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, list: &str, ev: &mut Event) {
-	if !st.listens {
+	if !st.host.listens {
 		return;
 	}
 	let touch = ev.pointer.kind == PointerType::Touch;
@@ -218,7 +226,7 @@ fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, list: &str, ev: &mut Event)
 	let Some(list_el) = st.nodes.get(list).map(|m| m.el) else {
 		return;
 	};
-	if let Some(h) = &st.drag.held {
+	if let Some(h) = &st.chrome.drag.held {
 		// A container inside this one took the press.
 		if !h.lifted
 			&& h.list != list
@@ -230,7 +238,7 @@ fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, list: &str, ev: &mut Event)
 		// What is left of a press that never ended.
 		finish(st, ui, false);
 	}
-	let Some(act) = st.drag.lists.get(list) else {
+	let Some(act) = st.chrome.drag.lists.get(list) else {
 		return;
 	};
 	let Some(m) = st.nodes.get(list) else {
@@ -262,7 +270,7 @@ fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, list: &str, ev: &mut Event)
 		.position(|&c| c == el)
 		.and_then(|at| siblings.get(at + 1))
 		.copied();
-	st.drag.held = Some(Held {
+	st.chrome.drag.held = Some(Held {
 		list: list.to_owned(),
 		act: act.clone(),
 		item: m.kids[from].clone(),
@@ -295,7 +303,7 @@ fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, list: &str, ev: &mut Event)
 /// child lifts; a lifted one follows it and its slot moves to where it would
 /// land.
 fn follow<A: 'static>(st: &mut State, ui: &mut Ui<A>, list: &str, ev: &mut Event) {
-	let Some(h) = st.drag.held.as_mut().filter(|h| h.list == list) else {
+	let Some(h) = st.chrome.drag.held.as_mut().filter(|h| h.list == list) else {
 		return;
 	};
 	h.pointer = (ev.x, ev.y);
@@ -315,7 +323,7 @@ fn follow<A: 'static>(st: &mut State, ui: &mut Ui<A>, list: &str, ev: &mut Event
 /// The release over container `list`: a lifted child lands (a press that
 /// never lifted was a click).
 fn release<A: 'static>(st: &mut State, ui: &mut Ui<A>, list: &str, ev: &mut Event) {
-	let Some(h) = st.drag.held.as_ref().filter(|h| h.list == list) else {
+	let Some(h) = st.chrome.drag.held.as_ref().filter(|h| h.list == list) else {
 		return;
 	};
 	// The long press's own release: the finger is still down.
@@ -323,7 +331,7 @@ fn release<A: 'static>(st: &mut State, ui: &mut Ui<A>, list: &str, ev: &mut Even
 		return;
 	}
 	if !h.lifted {
-		st.drag.held = None;
+		st.chrome.drag.held = None;
 		return;
 	}
 	ev.prevent();
@@ -335,6 +343,7 @@ fn release<A: 'static>(st: &mut State, ui: &mut Ui<A>, list: &str, ev: &mut Even
 /// place.
 fn lift<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
 	let Some(list_el) = st
+		.chrome
 		.drag
 		.held
 		.as_ref()
@@ -344,11 +353,12 @@ fn lift<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
 		return;
 	};
 	let boxes = st
+		.chrome
 		.drag
 		.held
 		.as_ref()
 		.map_or_default(|h| shown(st, ui, h, true));
-	let Some(h) = st.drag.held.as_mut() else {
+	let Some(h) = st.chrome.drag.held.as_mut() else {
 		return;
 	};
 	let _span = tracing::debug_span!("surface_drag", list = %h.list, item = %h.item).entered();
@@ -380,7 +390,7 @@ fn lift<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
 
 /// Puts the lifted child under the pointer where it was grabbed.
 fn follow_pointer<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
-	let Some(h) = st.drag.held.as_mut().filter(|h| h.lifted) else {
+	let Some(h) = st.chrome.drag.held.as_mut().filter(|h| h.lifted) else {
 		return;
 	};
 	let r = ui.rect(h.el);
@@ -395,7 +405,7 @@ fn follow_pointer<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
 
 /// Moves the slot (or the drop mark) to where the lifted child would land.
 fn retarget<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
-	let Some(h) = st.drag.held.as_ref().filter(|h| h.lifted) else {
+	let Some(h) = st.chrome.drag.held.as_ref().filter(|h| h.lifted) else {
 		return;
 	};
 	let Some(list_el) = st.nodes.get(&h.list).map(|m| m.el) else {
@@ -413,7 +423,7 @@ fn retarget<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
 		let shown = shown(st, ui, h, false);
 		Target::Slot(index_at(&shown, others.len(), h.across, x, y))
 	});
-	let Some(h) = st.drag.held.as_mut() else {
+	let Some(h) = st.chrome.drag.held.as_mut() else {
 		return;
 	};
 	if h.target.as_ref() == Some(&target) {
@@ -453,7 +463,7 @@ fn retarget<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
 /// Ends the drag under way: when `commit`, the lifted child lands where its
 /// slot or drop mark shows and the program hears of it; else it goes home.
 fn finish<A: 'static>(st: &mut State, ui: &mut Ui<A>, commit: bool) {
-	let Some(h) = st.drag.held.take() else {
+	let Some(h) = st.chrome.drag.held.take() else {
 		return;
 	};
 	if !h.lifted {
@@ -506,7 +516,7 @@ fn finish<A: 'static>(st: &mut State, ui: &mut Ui<A>, commit: bool) {
 		ui.remove(slot);
 	}
 	if landed {
-		st.drag.landed = Some(Landed {
+		st.chrome.drag.landed = Some(Landed {
 			list:   h.list,
 			el:     h.el,
 			parent: h.parent,
@@ -528,15 +538,16 @@ fn finish<A: 'static>(st: &mut State, ui: &mut Ui<A>, commit: bool) {
 /// Before the regions draw a new document: a drag whose container the frame
 /// redraws (or whose child went) goes home, and a landed child whose
 /// container it redraws goes back where the program's order puts it.
-pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) {
+pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let doc = cx.doc();
 	// A forced redraw (a new font, zoom or setting) draws every node again.
 	let redrawn = |st: &State, list: &str| match (doc.get(list), st.nodes.get(list)) {
-		(Some(node), Some(m)) => st.force || node.subtree() != m.subtree,
+		(Some(node), Some(m)) => st.look.force || node.subtree() != m.subtree,
 		_ => true,
 	};
 	if cx
 		.st
+		.chrome
 		.drag
 		.held
 		.as_ref()
@@ -546,6 +557,7 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) {
 	}
 	if cx
 		.st
+		.chrome
 		.drag
 		.landed
 		.as_ref()
@@ -557,8 +569,8 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) {
 
 /// Puts a landed child the program left unanswered back home once its time
 /// is up; returns when that is (document ms) while it waits.
-pub(crate) fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64> {
-	let until = st.drag.landed.as_ref()?.until;
+pub fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64> {
+	let until = st.chrome.drag.landed.as_ref()?.until;
 	if now < until {
 		return Some(until);
 	}
@@ -568,7 +580,7 @@ pub(crate) fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Opti
 
 /// Puts the landed child back home and shown, gliding there when `glides`.
 fn settle<A: 'static>(st: &mut State, ui: &mut Ui<A>, glides: bool) {
-	let Some(l) = st.drag.landed.take() else {
+	let Some(l) = st.chrome.drag.landed.take() else {
 		return;
 	};
 	if !ui.contains(l.el) {
@@ -706,7 +718,7 @@ fn index_at(shown: &[(usize, Rect)], len: usize, across: bool, x: f32, y: f32) -
 /// smallest; not the child or inside it), and on which side of it.
 fn drop_at<A: 'static>(st: &State, ui: &mut Ui<A>, h: &Held, x: f32, y: f32) -> Option<Target> {
 	let mut best: Option<(f32, Target)> = None;
-	for (id, act) in &st.drag.drops {
+	for (id, act) in &st.chrome.drag.drops {
 		let Some(el) = st.nodes.get(id).map(|m| m.el) else {
 			continue;
 		};

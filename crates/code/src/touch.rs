@@ -65,11 +65,11 @@ impl CodeView {
 	/// Mounts the key strip (hidden until the text has the keyboard:
 	/// `.ed-code.touch.typing`).
 	pub(crate) fn mount_strip<A: CodeHost>(&mut self, ui: &mut Ui<A>) {
-		if self.strip.is_some() {
+		if self.input.strip.is_some() {
 			return;
 		}
 		let (id, slot) = (self.id, self.slot);
-		let r = ui!(ui, self.root =>
+		let r = ui!(ui, self.nodes.root =>
 			<div class="ed-keys" role="toolbar" aria-label="Code keys"
 				on:pointerdown={|_app: &mut A, ev| {
 					// The keyboard stays up.
@@ -88,12 +88,12 @@ impl CodeView {
 				ui!(ui, b => <i:search/>);
 			}
 		}
-		self.strip = Some(r.root);
+		self.input.strip = Some(r.root);
 	}
 
 	/// Removes the key strip.
 	pub(crate) fn unmount_strip<A: 'static>(&mut self, ui: &mut Ui<A>) {
-		if let Some(node) = self.strip.take() {
+		if let Some(node) = self.input.strip.take() {
 			ui.remove(node);
 		}
 	}
@@ -101,6 +101,7 @@ impl CodeView {
 	/// The hunk bar's room as phantom rows: (line, rows), in flow only.
 	pub(crate) fn bar_room(&self) -> Option<(usize, u32)> {
 		self
+			.input
 			.hunk_bar
 			.as_ref()
 			.filter(|b| b.inflow)
@@ -125,11 +126,11 @@ impl CodeView {
 		doc: &Document,
 		i: usize,
 	) -> bool {
-		let Some(h) = self.git.hunks().get(i) else {
+		let Some(h) = self.git.changes.hunks().get(i) else {
 			return false;
 		};
 		let key = (h.new.start, h.old.start);
-		let same = self.hunk_bar.as_ref().is_some_and(|b| b.key == key);
+		let same = self.input.hunk_bar.as_ref().is_some_and(|b| b.key == key);
 		self.close_hunk_bar(ui);
 		if same {
 			self.sync_phantoms(false);
@@ -143,11 +144,11 @@ impl CodeView {
 	/// Unfolds hunk `i`'s bar under its first line.
 	pub fn open_hunk_bar<A: CodeHost>(&mut self, ui: &mut Ui<A>, doc: &Document, i: usize) {
 		self.close_hunk_bar(ui);
-		let Some(h) = self.git.hunks().get(i).cloned() else {
+		let Some(h) = self.git.changes.hunks().get(i).cloned() else {
 			return;
 		};
 		let key = (h.new.start, h.old.start);
-		let r = ui!(ui, self.root =>
+		let r = ui!(ui, self.nodes.root =>
 			<div class="ed-hbar" role="toolbar" aria-label="Change"
 				on:pointerdown={|_app: &mut A, ev| {
 					ev.keep_focus();
@@ -158,9 +159,9 @@ impl CodeView {
 		let last = doc.text.len_lines();
 		let line = h.new.start + 1;
 		let z = f64::from(ui.current_zoom(r.root));
-		let row_h = self.metrics.map_or(18.0, |m| f64::from(m.h));
+		let row_h = self.font.metrics.map_or(18.0, |m| f64::from(m.h));
 		let rows = (2.0f64.mul_add(BAR_AIR, BAR_H) * z / row_h).ceil().max(1.0) as u32;
-		self.hunk_bar = Some(HunkBar { key, node: r.root, line, rows, inflow: line < last });
+		self.input.hunk_bar = Some(HunkBar { key, node: r.root, line, rows, inflow: line < last });
 		self.sync_phantoms(false);
 		self.layout(ui, doc);
 	}
@@ -168,9 +169,9 @@ impl CodeView {
 	/// Builds the bar's parts for hunk `i` into `node`.
 	fn fill_hunk_bar<A: CodeHost>(&self, ui: &mut Ui<A>, doc: &Document, node: NodeId, i: usize) {
 		let (id, slot) = (self.id, self.slot);
-		let h = &self.git.hunks()[i];
+		let h = &self.git.changes.hunks()[i];
 		let key = (h.new.start, h.old.start);
-		let n = self.git.hunks().len();
+		let n = self.git.changes.hunks().len();
 		ui.clear_children(node);
 		let tone = match h.kind {
 			Kind::Added => "add",
@@ -187,7 +188,7 @@ impl CodeView {
 					on:click={move |app: &mut A, _| show_old(app, id, slot, key)}>{if shown { "Hide Old" } else { "Show Old" }}</button>
 			);
 		}
-		if self.git.can_stage() {
+		if self.git.changes.can_stage() {
 			ui!(ui, node =>
 				<button class="ed-hbar-b stage tp-press tp-btn"
 					on:click={move |app: &mut A, _| stage(app, id, slot, key)}>"+ Stage"</button>
@@ -203,7 +204,7 @@ impl CodeView {
 
 	/// Folds the hunk bar away (its room stays until the phantoms sync).
 	pub(crate) fn close_hunk_bar<A: 'static>(&mut self, ui: &mut Ui<A>) {
-		if let Some(bar) = self.hunk_bar.take() {
+		if let Some(bar) = self.input.hunk_bar.take() {
 			ui.remove(bar.node);
 		}
 	}
@@ -211,11 +212,11 @@ impl CodeView {
 	/// Keeps the hunk bar in its room as the view scrolls; closes it when
 	/// its hunk is gone (staged, reverted, edited away).
 	pub(crate) fn place_hunk_bar<A: 'static>(&mut self, ui: &mut Ui<A>) {
-		let Some(bar) = self.hunk_bar.as_ref() else {
+		let Some(bar) = self.input.hunk_bar.as_ref() else {
 			return;
 		};
 		let (key, node, line, rows, inflow) = (bar.key, bar.node, bar.line, bar.rows, bar.inflow);
-		let (Some(m), Some(_)) = (self.metrics, self.hunk_by_key(key)) else {
+		let (Some(m), Some(_)) = (self.font.metrics, self.hunk_by_key(key)) else {
 			self.close_hunk_bar(ui);
 			self.sync_phantoms(false);
 			return;
@@ -223,11 +224,11 @@ impl CodeView {
 		let z = f64::from(ui.current_zoom(node));
 		let row_h = f64::from(m.h);
 		let y = if inflow {
-			let top = self.map.top_of(line) as f64;
+			let top = self.text.map.top_of(line) as f64;
 			top.mul_add(row_h, -self.offset()) + (f64::from(rows) * row_h - BAR_H * z) * 0.5
 		} else {
 			let above = line - 1;
-			let end = self.map.row_of(above) + u64::from(self.map.line_rows(above));
+			let end = self.text.map.row_of(above) + u64::from(self.text.map.line_rows(above));
 			(end as f64).mul_add(row_h, -self.offset()) + BAR_AIR * z
 		};
 		ui.style(node).set(P::Top, y / z);
@@ -258,11 +259,11 @@ fn show_old<A: CodeHost>(app: &mut A, id: u64, slot: u32, key: (usize, usize)) {
 	};
 	if view.folds_old(i) {
 		view.toggle_old_lines(ui, &doc, i);
-		if let Some(node) = view.hunk_bar.as_ref().map(|b| b.node) {
+		if let Some(node) = view.input.hunk_bar.as_ref().map(|b| b.node) {
 			view.fill_hunk_bar(ui, &doc, node, i);
 		}
 	} else {
-		let line = view.git.hunks()[i].new.start;
+		let line = view.git.changes.hunks()[i].new.start;
 		view.open_peek(ui, &doc, line);
 	}
 }
@@ -300,7 +301,7 @@ fn revert<A: CodeHost>(app: &mut A, id: u64, slot: u32, key: (usize, usize)) {
 			None
 		} else {
 			let found = view.hunk_by_key(key).and_then(|i| {
-				let h = &view.git.hunks()[i];
+				let h = &view.git.changes.hunks()[i];
 				let lines = h.new.len().max(h.old.len());
 				view.revert_change(&doc, i).map(|c| (c, lines))
 			});

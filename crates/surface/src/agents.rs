@@ -198,7 +198,7 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let phone = cx.env.phone;
 	let composer = view::composer_node(cx.st, doc);
 	let above = view::ancestors(doc);
-	let ag = &mut cx.st.agents;
+	let ag = &mut cx.st.chrome.agents;
 	ag.composer = composer.map(|n| n.id().to_owned());
 	ag.running = composer.is_some_and(|c| Props(c.props()).tone() == Some("pending"));
 	ag.main = above.first().map(|l| (l.node.clone(), l.act.clone()));
@@ -218,7 +218,7 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		Some(t) if phone => tray_agents(doc, t),
 		_ => Vec::new(),
 	};
-	cx.st.agents.carded = carded;
+	cx.st.chrome.agents.carded = carded;
 	let mut changed = sync_seg(cx, seg, tray, phone);
 	let hud = dock
 		.and_then(|d| first(doc, d, |n| role(n) == Some("omp.hud")))
@@ -267,10 +267,10 @@ fn sync_seg<A: HasUi>(
 			cx.ui.set_attr(el, "role", "button");
 		}
 	}
-	if cx.st.agents.seg == held || !phone {
+	if cx.st.chrome.agents.seg == held || !phone {
 		return false;
 	}
-	cx.st.agents.seg = held;
+	cx.st.chrome.agents.seg = held;
 	if let Some(el) = held {
 		cx.on(el, EventKind::PointerDown, |st: &mut State, ui, ev| quick_jump(st, ui, ev));
 	}
@@ -291,7 +291,13 @@ fn floor<A: HasUi>(cx: &Cx<'_, A>) -> Option<NodeId> {
 /// Keeps the Main chip at `host` (leading the HUD row; else before the
 /// composer, in the dock); none without a host. True when the DOM changed.
 fn sync_main<A: HasUi>(cx: &mut Cx<'_, A>, host: Option<Host>) -> bool {
-	let old = cx.st.agents.chip.take().filter(|&c| cx.ui.contains(c));
+	let old = cx
+		.st
+		.chrome
+		.agents
+		.chip
+		.take()
+		.filter(|&c| cx.ui.contains(c));
 	let Some(host) = host else {
 		if let Some(old) = old {
 			cx.ui.remove(old);
@@ -314,14 +320,14 @@ fn sync_main<A: HasUi>(cx: &mut Cx<'_, A>, host: Option<Host>) -> bool {
 		ui.append(b, t);
 		cx.on(b, EventKind::Click, |st: &mut State, ui, ev| {
 			ev.stop();
-			if let Some((node, act)) = st.agents.main.clone() {
+			if let Some((node, act)) = st.chrome.agents.main.clone() {
 				view::run_action(st, ui, &node, &act, ev);
 				st.out.push(Output::Haptic(Haptic::Light));
 			}
 		});
 		b
 	});
-	cx.st.agents.chip = Some(chip);
+	cx.st.chrome.agents.chip = Some(chip);
 	let (parent, before) = match host {
 		Host::Lead(row) => (row, cx.ui.children(row).first().copied()),
 		Host::Before(child) => (cx.st.regions[1], Some(child)),
@@ -402,7 +408,7 @@ fn quick_jump<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event) {
 	ev.prevent();
 	ev.stop();
 	let r = ui.rect(ev.current);
-	let ag = &st.agents;
+	let ag = &st.chrome.agents;
 	let (Some(hub), Some(_)) = (ag.hub.clone(), ag.composer.as_ref()) else {
 		return;
 	};
@@ -442,7 +448,7 @@ fn quick_jump<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event) {
 			..MenuItem::new(format!("{LOCAL}stop"), "Stop running agents")
 		});
 	}
-	st.agents.at = (r.x, r.y);
+	st.chrome.agents.at = (r.x, r.y);
 	st.out.push(Output::Haptic(Haptic::Medium));
 	st.out
 		.push(Output::Menu { node: hub, item: None, x: r.x, y: r.y, items });
@@ -469,7 +475,7 @@ pub(crate) fn enter<A: 'static>(st: &mut State, ui: &mut Ui<A>, row: NodeId, ev:
 		ui.attr(row, "data-agent")
 			.and_then(|v| v.text())
 			.map(|t| t.to_string()),
-		st.agents.composer.clone(),
+		st.chrome.agents.composer.clone(),
 	) else {
 		return false;
 	};
@@ -514,13 +520,13 @@ pub(crate) fn row_menu<A: 'static>(
 			)
 		});
 	}
-	if st.agents.hub.is_some() {
+	if st.chrome.agents.hub.is_some() {
 		items.push(MenuItem {
 			icon: Some("users".into()),
 			..MenuItem::new(format!("{LOCAL}hub"), "All agents…")
 		});
 	}
-	st.agents.at = (r.x + 16.0, r.y + r.h);
+	st.chrome.agents.at = (r.x + 16.0, r.y + r.h);
 	st.out.push(Output::Haptic(Haptic::Medium));
 	st.out.push(Output::Menu {
 		node: node.to_owned(),
@@ -538,7 +544,7 @@ pub(crate) fn local<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, act: &str) -> bool {
 		return false;
 	};
 	let (verb, arg) = rest.split_once(':').unwrap_or((rest, ""));
-	let ag = &cx.st.agents;
+	let ag = &cx.st.chrome.agents;
 	match verb {
 		"open" => {
 			if let Some(c) = ag.composer.clone() {
@@ -601,17 +607,17 @@ pub(crate) fn picker<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, root: NodeId) {
 			a.get("id").and_then(Value::as_str) == Some("view")
 				&& a.get("on").and_then(Value::as_bool) == Some(false)
 		});
-		if flat && cx.st.agents.treed.insert(id.clone()) {
+		if flat && cx.st.chrome.agents.treed.insert(id.clone()) {
 			cx.st
 				.event(json!({ "ev": "action", "id": id, "act": "view" }));
 		}
-		if let Some((act, agent)) = cx.st.agents.pending.take() {
+		if let Some((act, agent)) = cx.st.chrome.agents.pending.take() {
 			cx.st
 				.event(json!({ "ev": "select", "id": id, "item": agent }));
 			cx.st.event(json!({ "ev": "action", "id": id, "act": act }));
 			cx.st.out.push(Output::Haptic(Haptic::Success));
 		}
-		cx.st.agents.dots = p
+		cx.st.chrome.agents.dots = p
 			.arr("items")
 			.iter()
 			.filter_map(|v| {
@@ -620,7 +626,7 @@ pub(crate) fn picker<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, root: NodeId) {
 			})
 			.collect();
 	}
-	if cx.st.agents.held.insert(root) {
+	if cx.st.chrome.agents.held.insert(root) {
 		cx.on(root, EventKind::PointerDown, move |st: &mut State, ui, ev| hub_menu(st, ui, &id, ev));
 	}
 }
@@ -650,7 +656,7 @@ fn hub_menu<A: 'static>(st: &mut State, ui: &mut Ui<A>, picker: &str, ev: &mut E
 		return;
 	};
 	let items = if ui.has_class(root, "ag-hub") {
-		let dot = st.agents.dots.get(&item).map_or("", String::as_str);
+		let dot = st.chrome.agents.dots.get(&item).map_or("", String::as_str);
 		let revivable = matches!(dot, "muted" | "error");
 		vec![
 			MenuItem { row: MenuRow::Header, label: item.clone(), ..MenuItem::default() },
@@ -700,7 +706,7 @@ fn hub_menu<A: 'static>(st: &mut State, ui: &mut Ui<A>, picker: &str, ev: &mut E
 	ev.stop();
 	let r = ui.rect(row);
 	st.event(json!({ "ev": "select", "id": picker, "item": item }));
-	st.agents.at = (r.x + 16.0, r.y + r.h);
+	st.chrome.agents.at = (r.x + 16.0, r.y + r.h);
 	st.out.push(Output::Haptic(Haptic::Medium));
 	st.out.push(Output::Menu {
 		node: picker.to_owned(),
@@ -721,7 +727,7 @@ fn hub_local<A: HasUi>(cx: &mut Cx<'_, A>, picker: &str, verb: &str, arg: &str) 
 		},
 		"kill" => {
 			// Kill can't be taken back: it says what stops and what stays first.
-			let (x, y) = cx.st.agents.at;
+			let (x, y) = cx.st.chrome.agents.at;
 			let items = vec![
 				MenuItem { row: MenuRow::Header, label: format!("Kill {arg}?"), ..MenuItem::default() },
 				MenuItem {

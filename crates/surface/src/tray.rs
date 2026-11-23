@@ -1,6 +1,7 @@
-//! The tray (host feature `tray`, `docs/src/protocol/surfaces.md#tray`):
-//! omp's running subagents and background jobs as a row of live cards
-//! joined to the top of the composer, one `omp.tray.card` each, under the
+//! The tray (host feature `tray`, `docs/src/protocol/surfaces.md#tray`).
+//!
+//! It shows omp's running subagents and background jobs as a row of live
+//! cards joined to the top of the composer, one `omp.tray.card` each, under the
 //! dock's status row (`omp.hud.activity`), which floats above it as with no
 //! tray.
 //!
@@ -248,10 +249,11 @@ pub const CARDS_OUT_MS: f64 = 900.0;
 pub const HOLD_MS: f64 = 600.0;
 /// What the transcript keeps under the tray (CSS px).
 pub const TRANSCRIPT: f32 = 200.0;
-/// The most the full tier takes over the composer (CSS px): the status row
-/// above the tray (26) with the labels' clear band over the tray's top
-/// edge (12), and the cards (64) with, when they overflow, the scrubber's
-/// lane (12).
+/// The most the full tier takes over the composer (CSS px).
+///
+/// The status row above the tray (26) with the labels' clear band over the
+/// tray's top edge (12), and the cards (64) with, when they overflow, the
+/// scrubber's lane (12).
 pub const FULL_H: f32 = 114.0;
 /// The same for the one-line tier: the status row and the band, the line
 /// (28).
@@ -400,7 +402,8 @@ pub struct Tray {
 	sel:         Option<String>,
 	/// The card whose closer look the panel shows.
 	open:        Option<String>,
-	/// The `focus` prop last seen.
+	/// The `focus` prop last seen (`None`: none seen yet).
+	#[expect(clippy::option_option, reason = "never seen differs from seen absent")]
 	focus:       Option<Option<f64>>,
 	/// Where focus was before the row took it.
 	restore:     Option<NodeId>,
@@ -1639,7 +1642,7 @@ fn opening<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, asks: &[Ask]) {
 
 /// Sends `asks` on tray `id` for a listening program.
 fn send(st: &mut State, id: &str, asks: Vec<Ask>) {
-	if !st.listens {
+	if !st.host.listens {
 		return;
 	}
 	for ask in asks {
@@ -2333,11 +2336,12 @@ fn ride<A: 'static>(ui: &mut Ui<A>, t: &Tray, dock: NodeId, editor: Option<NodeI
 /// tray and composer took, its dots in the status row. Whether any was
 /// there.
 fn unhook<A: 'static>(ui: &mut Ui<A>, dock: NodeId) -> bool {
-	let mut changed = false;
-	if ui.has_class(dock, "sf-tray-viewed") {
+	let mut changed = if ui.has_class(dock, "sf-tray-viewed") {
 		ui.remove_class(dock, "sf-tray-viewed");
-		changed = true;
-	}
+		true
+	} else {
+		false
+	};
 	for k in ui.children(dock).to_vec() {
 		if ui.has_class(k, "sf-tray-low") {
 			ui.remove_class(k, "sf-tray-low");
@@ -2349,11 +2353,9 @@ fn unhook<A: 'static>(ui: &mut Ui<A>, dock: NodeId) -> bool {
 				changed = true;
 			}
 		}
-		for class in ["sf-tray-dotted"] {
-			if ui.has_class(k, class) {
-				ui.remove_class(k, class);
-				changed = true;
-			}
+		if ui.has_class(k, "sf-tray-dotted") {
+			ui.remove_class(k, "sf-tray-dotted");
+			changed = true;
 		}
 	}
 	changed
@@ -2496,15 +2498,17 @@ fn set_tier<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, tier: Tier) {
 }
 
 /// After the regions drew: joins the status row before a showing tray to
-/// it as its header, hooks the header's hover, and marks a tray that
-/// something other than the composer follows. True when the DOM changed.
+/// it as its header.
+///
+/// Hooks the header's hover too, and marks a tray that something other
+/// than the composer follows. True when the DOM changed.
 pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let doc = cx.doc();
 	let tray = doc
 		.get("dock")
 		.and_then(|dock| doc.children(dock).find(|n| is_tray(n)));
 	let Some(tray) = tray else {
-		cx.st.tray = None;
+		cx.st.chrome.tray = None;
 		let dock = cx.st.regions[1];
 		return unride(cx.ui, dock) | unhook(cx.ui, dock);
 	};
@@ -2518,13 +2522,15 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let Some(el) = cx.st.nodes.get(&id).map(|m| m.el) else {
 		return false;
 	};
-	cx.st.tray = Some(id.clone());
-	if !cx.st.tray_hooked {
-		cx.st.tray_hooked = true;
+	cx.st.chrome.tray = Some(id.clone());
+	if !cx.st.chrome.tray_hooked {
+		cx.st.chrome.tray_hooked = true;
 		// A press outside the tray ends a finger's hold on the order at once.
 		for region in cx.st.regions {
 			cx.on_capture(region, EventKind::PointerDown, |st, ui, ev| {
-				let Some(id) = st.tray.clone() else { return };
+				let Some(id) = st.chrome.tray.clone() else {
+					return;
+				};
 				let Some(t) = tray_mut(st, &id) else { return };
 				let inside = t
 					.dom
@@ -2751,12 +2757,13 @@ fn rest<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, now: f64) -> Option<f64> {
 	None
 }
 
-/// Follows the clock: the cards come and fold with the main agent, the
-/// holds end, and when the interaction ends the selection goes back to
-/// where it rests ([`Tray::rest_card`]) and the row home. Returns when it
-/// next needs a call.
+/// Follows the clock.
+///
+/// The cards come and fold with the main agent, the holds end, and when the
+/// interaction ends the selection goes back to where it rests
+/// ([`Tray::rest_card`]) and the row home. Returns when it next needs a call.
 pub fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64> {
-	let id = st.tray.clone()?;
+	let id = st.chrome.tray.clone()?;
 	let t = tray_mut(st, &id)?;
 	let mut next: Option<f64> = None;
 	let mut due = |at: Option<f64>| {
@@ -2839,7 +2846,7 @@ pub fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64>
 
 /// The drawn tray of the view, if it has one.
 fn tray_of(st: &State) -> Option<&Tray> {
-	st.nodes.get(st.tray.as_deref()?)?.get::<Tray>()
+	st.nodes.get(st.chrome.tray.as_deref()?)?.get::<Tray>()
 }
 
 /// Whether ←← (or omp's `focus` bump) can bring the keyboard into the
@@ -2863,7 +2870,7 @@ pub fn enter_keys<A: 'static>(st: &mut State, ui: &mut Ui<A>) -> bool {
 	if !enterable(st, ui) {
 		return false;
 	}
-	let Some(id) = st.tray.clone() else {
+	let Some(id) = st.chrome.tray.clone() else {
 		return false;
 	};
 	let Some(t) = tray_mut(st, &id) else {
@@ -2890,7 +2897,7 @@ pub fn look_open(st: &State) -> bool {
 /// Closes the tray's closer look (Escape from outside the tray), `now` the
 /// Escape's time; whether one was open.
 pub fn close_look(st: &mut State, now: f64) -> bool {
-	let Some(id) = st.tray.clone() else {
+	let Some(id) = st.chrome.tray.clone() else {
 		return false;
 	};
 	let Some(t) = tray_mut(st, &id).filter(|t| t.open.is_some()) else {
@@ -2912,7 +2919,8 @@ pub fn echoes_escape(st: &State, time: f64) -> bool {
 
 /// Whether keyboard focus is in tray `id`'s row.
 pub fn focused<A: 'static>(st: &State, ui: &Ui<A>) -> bool {
-	st.tray
+	st.chrome
+		.tray
 		.as_deref()
 		.and_then(|id| st.nodes.get(id))
 		.and_then(|m| m.get::<Tray>())

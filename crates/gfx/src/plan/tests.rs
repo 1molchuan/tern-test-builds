@@ -1,0 +1,584 @@
+use super::*;
+use crate::{GlyphSource, Gpu, Renderer};
+
+struct NoGlyphs;
+
+impl GlyphSource for NoGlyphs {
+	fn rasterize(&mut self, _: crate::GlyphKey) -> Option<crate::GlyphImage> {
+		None
+	}
+}
+
+#[test]
+fn fragment_tile_bounds_survive_pixel_updates_but_not_placement_changes() {
+	let mut cache = FragmentTiles::default();
+	let src = Rect::new(32.0, 64.0, 256.0, 320.0);
+	let fallback = Rect::new(0.0, 0.0, 480.0, 480.0);
+	let first: Vec<_> = cache
+		.items(1, &Mat4::IDENTITY, [src.x, src.y], src, fallback, (1.0, 1.0, 2), &[1; 6])
+		.collect();
+	let changed = [1, 1, 2, 1, 1, 1];
+	let second: Vec<_> = cache
+		.items(2, &Mat4::IDENTITY, [src.x, src.y], src, fallback, (1.0, 1.0, 2), &changed)
+		.collect();
+	assert_eq!(cache.projected, 6, "changing hashes does not project any tile again");
+	assert_eq!(second[2], (first[2].0, first[2].1, 2));
+	let moved = Mat4::from_translation(Vec3::new(8.0, 0.0, 0.0));
+	let placed: Vec<_> = cache
+		.items(3, &moved, [src.x, src.y], src, fallback, (1.0, 1.0, 2), &changed)
+		.collect();
+	assert_eq!(cache.projected, 12);
+	assert_eq!(placed[2], (first[2].0, first[2].1.translate(8.0, 0.0), 2));
+}
+
+#[test]
+fn held_layers_keep_their_density_under_magnification() {
+	let area = Rect::new(0.0, 0.0, 256.0, 256.0);
+	let mut layer = Layer::new(area);
+	layer.transform = Mat4::from_scale(glam::Vec3::new(1.5, 1.5, 1.0));
+	layer.raster_scale = Some(2.0);
+	assert_eq!(
+		layer_scale(&layer, &layer.transform, 2.0, 2.0, &area, 16384.0),
+		3.0,
+		"magnification raises it"
+	);
+	layer.raster_hold = true;
+	assert_eq!(
+		layer_scale(&layer, &layer.transform, 2.0, 2.0, &area, 16384.0),
+		2.0,
+		"a held layer upsamples"
+	);
+	layer.raster_scale = Some(1e6);
+	assert!(
+		layer_scale(&layer, &layer.transform, 2.0, 2.0, &area, 16384.0) <= 64.0,
+		"still within the texture"
+	);
+}
+
+#[test]
+fn deferred_svg_tiles_reuse_uploads_and_retire_with_source() {
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	// Exercise tiling without requiring a huge viewport or allocation.
+	crate::renderer::shared_mut(&mut renderer.sh).max_dim = 16;
+	let tree = usvg::Tree::from_str(
+		r#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">
+		<defs><filter id="blur"><feGaussianBlur stdDeviation="1"/></filter></defs>
+		<rect x="4" y="4" width="24" height="24" fill="red" filter="url(#blur)"/>
+		</svg>"#,
+		&usvg::Options::default(),
+	)
+	.unwrap();
+	let svg = crate::Svg::new(Arc::new(tree));
+	let mut scene = Scene::new();
+	svg.draw(&mut scene, Rect::new(0.0, 0.0, 32.0, 32.0), None);
+	let mut glyphs = NoGlyphs;
+	renderer.plan_frame(&gpu, &scene, &mut glyphs, 32, 32, 1.0, Rgba::TRANSPARENT, None);
+	let uploaded = renderer.sh.images.len();
+	assert!(uploaded > 1, "visible effect output is tiled, not downscaled");
+	assert!(
+		renderer
+			.sh
+			.images
+			.values()
+			.all(|image| image.size[0] <= 16 && image.size[1] <= 16)
+	);
+	let handles: Vec<_> = renderer.sh.images.keys().copied().collect();
+	renderer.plan_frame(&gpu, &scene, &mut glyphs, 32, 32, 1.0, Rgba::TRANSPARENT, None);
+	assert_eq!(renderer.sh.images.len(), uploaded);
+	assert!(
+		handles.iter().all(|id| renderer.sh.images.contains_key(id)),
+		"identical views reuse uploads"
+	);
+	renderer.plan_frame(&gpu, &scene, &mut glyphs, 64, 64, 2.0, Rgba::TRANSPARENT, None);
+	assert!(
+		renderer
+			.sh
+			.svg_rasters
+			.values()
+			.flat_map(|cache| &cache.entries)
+			.any(|entry| entry.scale == 2.0)
+	);
+	scene.clear();
+	drop(svg);
+	renderer.plan_frame(&gpu, &scene, &mut glyphs, 32, 32, 1.0, Rgba::TRANSPARENT, None);
+	assert!(renderer.sh.svg_rasters.is_empty());
+	assert!(renderer.sh.images.is_empty(), "dead retained sources release GPU images");
+}
+
+fn draws(tex: Tex) -> Vec<Draw> {
+	vec![Draw { pipe: Pipe::Prim, tex, range: 0..1, bounds: Rect::new(0.0, 0.0, 4.0, 4.0) }]
+}
+
+/// `(clear, draw count)` of each pass `ops` holds into `target`.
+fn passes(ops: &[Op], target: Tex) -> Vec<(bool, usize)> {
+	ops.iter()
+		.filter_map(|op| match op {
+			Op::Pass { target: t, clear, draws, .. } if *t == target => {
+				Some((clear.is_some(), draws.len()))
+			},
+			_ => None,
+		})
+		.collect()
+}
+
+#[test]
+fn surfaces_emit_no_pass_that_neither_clears_nor_draws() {
+	let target = Tex::Pool(0);
+	let mut ops = Vec::new();
+	let segs = vec![
+		Seg::Draws(draws(Tex::Pool(2))),
+		Seg::Draws(Vec::new()),
+		Seg::Ops(vec![Op::Copy { src: Tex::Pool(1), dst: Tex::Pool(2), extent: [4, 4] }]),
+		Seg::Draws(Vec::new()),
+		Seg::Draws(draws(Tex::Dummy)),
+	];
+	emit_segs(&mut ops, target, [4, 4], 0, [0.0; 4], segs);
+	assert_eq!(passes(&ops, target), [(true, 1), (false, 1)]);
+	assert_eq!(ops.len(), 3, "the copy between them stays");
+}
+
+/// Work between a surface's draws that neither touches its target nor
+/// overwrites what its open pass drew runs before that pass, which the
+/// draws after it join.
+#[test]
+fn work_between_draws_runs_before_the_open_pass() {
+	let target = Tex::Pool(0);
+	let copy = |dst| Op::Copy { src: Tex::Pool(1), dst, extent: [4, 4] };
+	let mut ops = Vec::new();
+	let segs = vec![
+		Seg::Draws(draws(Tex::Pool(2))),
+		Seg::Ops(vec![copy(Tex::Pool(3))]),
+		Seg::Draws(draws(Tex::Pool(3))),
+		Seg::Ops(vec![copy(Tex::Pool(2))]),
+		Seg::Draws(draws(Tex::Dummy)),
+	];
+	emit_segs(&mut ops, target, [4, 4], 0, [0.0; 4], segs);
+	assert!(matches!(&ops[0], Op::Copy { dst: Tex::Pool(3), .. }));
+	assert_eq!(passes(&ops, target), [(true, 2), (false, 1)]);
+	assert!(
+		matches!(&ops[2], Op::Copy { dst: Tex::Pool(2), .. }),
+		"the copy overwriting what the pass drew stays after it"
+	);
+}
+
+#[test]
+fn surfaces_keep_every_needed_clear() {
+	let target = Tex::Pool(0);
+	let filter = |src| Op::Filter {
+		target: Tex::Pool(3),
+		extent: [4, 4],
+		params: 0,
+		src,
+		aux: Tex::Dummy,
+		kind: None,
+	};
+	// Backdrop work reading the target first: the clear runs before it.
+	let mut ops = Vec::new();
+	let segs = vec![Seg::Ops(vec![filter(target)]), Seg::Draws(draws(Tex::Dummy))];
+	emit_segs(&mut ops, target, [4, 4], 0, [0.0; 4], segs);
+	assert!(matches!(&ops[0], Op::Pass { clear: Some(_), draws, .. } if draws.is_empty()));
+	assert_eq!(passes(&ops, target), [(true, 0), (false, 1)]);
+	// Work not touching the target: the clear rides on the first draw.
+	let mut ops = Vec::new();
+	let segs = vec![Seg::Ops(vec![filter(Tex::Pool(1))]), Seg::Draws(draws(Tex::Dummy))];
+	emit_segs(&mut ops, target, [4, 4], 0, [0.0; 4], segs);
+	assert!(matches!(&ops[0], Op::Filter { .. }));
+	assert_eq!(passes(&ops, target), [(true, 1)]);
+	// Nothing drawn: the (recycled, stale) target is still cleared.
+	let mut ops = Vec::new();
+	emit_segs(&mut ops, target, [4, 4], 0, [0.0; 4], vec![Seg::Draws(Vec::new())]);
+	assert_eq!(passes(&ops, target), [(true, 0)]);
+	let mut ops = Vec::new();
+	emit_segs(&mut ops, target, [4, 4], 0, [0.0; 4], vec![Seg::Ops(vec![filter(Tex::Pool(1))])]);
+	assert_eq!(passes(&ops, target), [(true, 0)]);
+	assert!(matches!(&ops[1], Op::Pass { .. }), "after the work that does not read it");
+}
+
+#[test]
+fn rounded_intersection_keeps_the_owning_corner_radii() {
+	let border = (Rect::new(0.0, 0.0, 400.0, 58.0), Radii::all(29.0));
+	// `clip-path: inset(0 91px round 29px)` inside a 29px-rounded pill.
+	let clip = (Rect::new(91.0, 0.0, 218.0, 58.0), Radii::all(29.0));
+	assert_eq!(intersect_rounded(border, clip), clip);
+	// Nested square clip: corners formed by crossing edges are square.
+	let square = (Rect::new(100.0, -10.0, 50.0, 100.0), Radii::ZERO);
+	let (rect, radii) = intersect_rounded(border, square);
+	assert_eq!(rect, Rect::new(100.0, 0.0, 50.0, 58.0));
+	assert_eq!(radii, Radii::ZERO);
+	// Coincident corners take the larger radius.
+	let (_, radii) = intersect_rounded(border, (border.0, Radii::all(10.0)));
+	assert_eq!(radii, Radii::all(29.0));
+}
+
+#[test]
+fn crowded_stroke_tiles_split_and_keep_every_nearby_segment() {
+	let cap = MAX_TILE_SEGMENTS as usize;
+	// A zigzag of 500 steep segments, 0.2 px apart: about 58 of them
+	// reach a 6 px tile, the smallest a 48 px tile halves to.
+	let pts: Vec<[f32; 2]> = (0..501)
+		.map(|i| [10.0 + i as f32 * 0.2, if i % 2 == 0 { 10.0 } else { 90.0 }])
+		.collect();
+	let (area, pad) = (Rect::new(0.0, 0.0, 120.0, 100.0), 1.5);
+	let tiles = stroke_tiles(&pts, area, pad, STROKE_MIN_TILE);
+	assert!(tiles.iter().all(|(_, list)| list.len() <= cap));
+	assert!(tiles.iter().any(|(t, _)| t.w == 6.0), "split down to the minimum");
+	for y in 0..200 {
+		for x in 0..240 {
+			let p = [x as f32 * 0.5 + 0.25, y as f32 * 0.5 + 0.25];
+			let near: Vec<u32> = (0..pts.len() as u32 - 1)
+				.filter(|&s| seg_dist(p, pts[s as usize], pts[s as usize + 1]) <= pad)
+				.collect();
+			let tile = tiles
+				.iter()
+				.find(|(t, _)| (t.x..t.right()).contains(&p[0]) && (t.y..t.bottom()).contains(&p[1]));
+			match tile {
+				Some((_, list)) => {
+					assert!(near.iter().all(|s| list.contains(s)), "segments near {p:?}");
+				},
+				None => assert!(near.is_empty(), "no tile at {p:?}"),
+			}
+		}
+	}
+}
+
+#[test]
+fn stroke_tiles_past_the_minimum_keep_the_nearest_segments() {
+	let cap = MAX_TILE_SEGMENTS as usize;
+	// 500 segments scribbled inside a 2 px square around (50, 50).
+	let pts: Vec<[f32; 2]> = (0..501)
+		.map(|i| {
+			let t = i as f32 * 2.399;
+			[50.0 + t.cos(), 50.0 + (t * 1.7).sin()]
+		})
+		.collect();
+	let tiles = stroke_tiles(&pts, Rect::new(0.0, 0.0, 100.0, 100.0), 1.5, STROKE_MIN_TILE);
+	assert!(
+		tiles
+			.iter()
+			.all(|(t, list)| list.len() <= cap && t.w >= STROKE_MIN_TILE)
+	);
+	let (tile, list) = tiles
+		.iter()
+		.find(|(t, _)| (t.x..t.right()).contains(&50.5) && (t.y..t.bottom()).contains(&50.5))
+		.unwrap();
+	assert_eq!(list.len(), cap);
+	let center = [tile.x + tile.w * 0.5, tile.y + tile.h * 0.5];
+	let dist = |s: u32| seg_dist(center, pts[s as usize], pts[s as usize + 1]);
+	let farthest_kept = list.iter().map(|&s| dist(s)).fold(0.0, f32::max);
+	assert!(
+		(0..500)
+			.filter(|s| !list.contains(s))
+			.all(|s| dist(s) >= farthest_kept),
+		"the dropped segments are the farthest"
+	);
+}
+
+/// How many passes `scene` plans into targets other than the frame's,
+/// and the instances it draws.
+fn planned(scene: &Scene) -> (usize, Vec<Prim>) {
+	planned_at_scale(scene, 1.0)
+}
+
+fn planned_at_scale(scene: &Scene, scale: f32) -> (usize, Vec<Prim>) {
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	let mut glyphs = NoGlyphs;
+	renderer.plan_frame(&gpu, scene, &mut glyphs, 64, 64, scale, Rgba::TRANSPARENT, None);
+	let rasters = renderer
+		.root
+		.bufs
+		.ops
+		.iter()
+		.filter(|op| matches!(op, Op::Pass { target, .. } if *target != Tex::Frame))
+		.count();
+	(rasters, renderer.root.bufs.prims.clone())
+}
+
+#[test]
+fn identity_filter_layers_fold_at_their_raster_density() {
+	let rasters = |filters: Vec<Filter>, scale| {
+		let mut scene = Scene::new();
+		let rect = Rect::new(2.0, 2.0, 10.0, 10.0);
+		scene.push_layer(Layer { filters, ..Layer::new(rect) });
+		scene.fill(rect, Radii::ZERO, &Paint::Solid(Rgba::new(1.0, 1.0, 1.0, 1.0)));
+		scene.pop_layer();
+		planned_at_scale(&scene, scale).0
+	};
+	assert_eq!(
+		rasters(
+			vec![
+				Filter::Opacity(1.0),
+				Filter::Saturate(1.0),
+				Filter::Brightness(1.0),
+				Filter::Blur(0.0),
+				Filter::Blur(0.1),
+			],
+			1.0
+		),
+		0
+	);
+	assert!(rasters(vec![Filter::Blur(0.1)], 2.0) > 0);
+	assert!(rasters(vec![Filter::Brightness(1.0), Filter::Opacity(0.99)], 1.0) > 0);
+}
+
+#[test]
+fn a_fading_layer_over_draws_that_cannot_overlap_needs_no_raster() {
+	let white = Paint::Solid(Rgba::new(1.0, 1.0, 1.0, 1.0));
+	let group = |rects: &[Rect]| {
+		let mut scene = Scene::new();
+		let mut layer = Layer::new(Rect::new(0.0, 0.0, 40.0, 40.0));
+		layer.opacity = 0.5;
+		layer.transform = Mat4::from_translation(Vec3::new(8.0, 4.0, 0.0));
+		scene.push_layer(layer);
+		for rect in rects {
+			scene.fill(*rect, Radii::ZERO, &white);
+		}
+		scene.pop_layer();
+		scene
+	};
+	let (a, b) = (Rect::new(2.0, 2.0, 10.0, 10.0), Rect::new(20.0, 2.0, 10.0, 10.0));
+	// Fills apart: drawn in place, moved and faded.
+	let (rasters, prims) = planned(&group(&[a, b]));
+	assert_eq!(rasters, 0);
+	assert_eq!(prims.len(), 2);
+	assert_eq!(prims[0].rect, [10.0, 6.0, 10.0, 10.0]);
+	assert_eq!(prims[1].color, PremulRgba([0.5; 4]));
+	// Fills that overlap fade as one: the group keeps its raster.
+	let (rasters, prims) = planned(&group(&[a, a.translate(4.0, 4.0)]));
+	assert_eq!(rasters, 1);
+	assert_eq!(prims[0].color, PremulRgba([1.0; 4]));
+}
+
+/// A rounded-rect clip level over `rect` with data index `data`, half a
+/// px of antialiasing reach.
+fn level(rect: Rect, radius: f32, data: u32) -> ClipEntry {
+	let radii = Radii::all(radius);
+	let (r0, r1) = radii4(&radii);
+	ClipEntry::rounded((rect, radii), [r0, r1], data, 0, 0.5, true)
+}
+
+#[test]
+fn a_run_asks_its_clips_once_unless_it_crosses_the_edge_it_keeps() {
+	// The middle level's corners reach 20.5 px in; the top one is square.
+	let clips = [
+		level(Rect::new(0.0, 0.0, 200.0, 100.0), 0.0, 4),
+		level(Rect::new(10.0, 10.0, 100.0, 50.0), 20.0, 8),
+		level(Rect::new(12.0, 12.0, 96.0, 46.0), 0.0, 12),
+	];
+	let inside = [[40.0, 32.0, 8.0, 6.0], [70.0, 31.0, 8.0, 6.0]];
+	// Within the middle level's corner reach; past the top level's edge.
+	let (corner, outside) = ([20.0, 20.0, 8.0, 12.0], [104.0, 30.0, 8.0, 12.0]);
+	let alone = |quad: &[f32; 4]| clip_index(&clips, kept_clips(&clips, &Span::of(quad)).0);
+	assert_eq!(inside.map(|quad| alone(&quad)), [NONE, NONE]);
+	assert_eq!([alone(&corner), alone(&outside)], [8, 12]);
+	// A run inside every interior: no clip, for all of its quads at once.
+	let run = Span::of(&inside[0]).with(&inside[1]);
+	assert_eq!(kept_clips(&clips, &run), (0, true));
+	// A run crossing an edge: each quad is asked, from the level crossed.
+	for (crossing, from) in [(corner, 2), (outside, 3)] {
+		let run = run.with(&crossing);
+		assert_eq!(kept_clips(&clips, &run), (from, false));
+		for quad in [inside[0], inside[1], crossing] {
+			let kept = kept_clips(&clips[..from], &Span::of(&quad)).0;
+			assert_eq!(clip_index(&clips[..from], kept), alone(&quad), "{quad:?}");
+		}
+	}
+	// Under a path clip every quad keeps it.
+	let [outer, middle, top] = clips;
+	let curved = [outer, middle, top, ClipEntry::curved(Rect::new(0.0, 0.0, 50.0, 50.0), 16, 0)];
+	assert_eq!(kept_clips(&curved, &run), (4, true));
+	assert!(!clips_pathless(&curved, 4) && clips_pathless(&curved, 3));
+}
+
+#[test]
+fn a_known_fragment_scene_is_walked_once_per_parameters_and_slot_values() {
+	let fragment = |scene: Scene| {
+		Arc::new(Fragment { id: FragmentId::next(), version: 1, size: [100.0, 100.0], scene })
+	};
+	let whole = Rect::new(0.0, 0.0, 100.0, 100.0);
+	let leaf = fragment(Scene::new());
+	let slot = SlotId::next();
+	let mut scene = Scene::new();
+	scene.fragment(whole, &leaf);
+	scene.push_layer(Layer { slot: Some(slot), ..Layer::new(whole) });
+	scene.fragment(Rect::new(10.0, 10.0, 50.0, 50.0), &leaf);
+	scene.pop_layer();
+	let inner = fragment(scene);
+	let mut outer = Scene::new();
+	outer.fragment(whole, &inner);
+	let refs = |scene: &Scene, bounds: Rect, base: f32, slots: &Slots| {
+		let mut out = Vec::new();
+		fragment_refs(scene, bounds, base, 2.0, 8192.0, slots, &mut |f, scale, visible| {
+			out.push((f.id, scale, visible));
+		});
+		out
+	};
+	let mut slots = Slots::default();
+	// Walking the scene that draws it makes `inner` known.
+	assert_eq!(refs(&outer, whole, 2.0, &slots), [(inner.id, 2.0, whole)]);
+	let walks = WALKS.get();
+	let first = refs(&inner.scene, whole, 2.0, &slots);
+	assert_eq!(first.len(), 2);
+	assert_eq!(first[0], (leaf.id, 2.0, whole));
+	assert_eq!(WALKS.get(), walks + 1);
+	assert_eq!(refs(&inner.scene, whole, 2.0, &slots), first);
+	assert_eq!(WALKS.get(), walks + 1, "reported again without a walk");
+	// Other bounds, another scale and a new slot value each walk again.
+	let left = Rect::new(0.0, 0.0, 30.0, 100.0);
+	let narrowed = refs(&inner.scene, left, 2.0, &slots);
+	assert_eq!(narrowed[0], (leaf.id, 2.0, left));
+	assert_eq!(narrowed[1], first[1], "the layer's surface holds the reference whole");
+	let denser = refs(&inner.scene, left, 4.0, &slots);
+	assert_eq!(denser[0], (leaf.id, 4.0, left));
+	slots.set(slot, crate::SlotValue { opacity: Some(0.0), transform: None });
+	assert_eq!(refs(&inner.scene, left, 4.0, &slots), [(leaf.id, 4.0, left)], "layer gone");
+	assert_eq!(WALKS.get(), walks + 4);
+	// The scene nothing drew is walked every time.
+	assert_eq!(refs(&outer, whole, 2.0, &slots).len(), 1);
+	assert_eq!(WALKS.get(), walks + 5);
+}
+
+#[test]
+fn emit_segs_hoists_independent_ops_before_open_pass() {
+	let extent = [64, 64];
+	let clear = [0.0; 4];
+	let draw =
+		|tex, range| Draw { pipe: Pipe::Solid, tex, range, bounds: Rect::new(0.0, 0.0, 10.0, 10.0) };
+	let copy = |src, dst| Op::Copy { src, dst, extent };
+	let mut out = vec![copy(Tex::Pool(9), Tex::Pool(10))];
+	emit_segs(&mut out, Tex::Frame, extent, 0, clear, vec![
+		Seg::Draws(Vec::new()),
+		Seg::Draws(vec![draw(Tex::Pool(0), 0..1)]),
+		Seg::Ops(vec![copy(Tex::Pool(1), Tex::Pool(2))]),
+		Seg::Ops(vec![copy(Tex::Pool(3), Tex::Pool(4))]),
+		Seg::Draws(vec![draw(Tex::Dummy, 1..2)]),
+	]);
+	assert_eq!(out.len(), 4);
+	assert!(matches!(out[0], Op::Copy { src: Tex::Pool(9), dst: Tex::Pool(10), .. }));
+	assert!(matches!(out[1], Op::Copy { src: Tex::Pool(1), dst: Tex::Pool(2), .. }));
+	assert!(matches!(out[2], Op::Copy { src: Tex::Pool(3), dst: Tex::Pool(4), .. }));
+	match &out[3] {
+		Op::Pass { target, clear: pass_clear, draws, .. } => {
+			assert_eq!(*target, Tex::Frame);
+			assert_eq!(*pass_clear, Some(clear));
+			assert_eq!(draws.len(), 2);
+			assert_eq!(draws[0].range, 0..1);
+			assert_eq!(draws[1].range, 1..2);
+		},
+		other => panic!("expected hoisted pass last, got {other:?}"),
+	}
+}
+
+#[test]
+fn emit_segs_flushes_open_pass_on_touch_and_overwrite() {
+	let extent = [64, 64];
+	let clear = [1.0, 0.0, 0.0, 1.0];
+	let draw =
+		|tex, range| Draw { pipe: Pipe::Solid, tex, range, bounds: Rect::new(0.0, 0.0, 10.0, 10.0) };
+	// Op touching `target` flushes the open pass and leaves the next pass
+	// uncleared.
+	let mut out = Vec::new();
+	emit_segs(&mut out, Tex::Frame, extent, 0, clear, vec![
+		Seg::Draws(vec![draw(Tex::Dummy, 0..1)]),
+		Seg::Ops(vec![Op::Copy { src: Tex::Frame, dst: Tex::Pool(1), extent }]),
+		Seg::Draws(vec![draw(Tex::Dummy, 1..2)]),
+	]);
+	assert_eq!(out.len(), 3);
+	assert!(matches!(&out[0], Op::Pass { clear: Some(_), draws, .. } if draws.len() == 1));
+	assert!(matches!(out[1], Op::Copy { src: Tex::Frame, dst: Tex::Pool(1), .. }));
+	assert!(matches!(&out[2], Op::Pass { clear: None, draws, .. } if draws.len() == 1));
+
+	// Op overwriting a texture read by the open pass also flushes it before
+	// the op.
+	let mut out = Vec::new();
+	emit_segs(&mut out, Tex::Frame, extent, 0, clear, vec![
+		Seg::Draws(vec![draw(Tex::Pool(0), 0..1)]),
+		Seg::Ops(vec![Op::Copy { src: Tex::Pool(2), dst: Tex::Pool(0), extent }]),
+		Seg::Draws(vec![draw(Tex::Pool(0), 1..2)]),
+	]);
+	assert_eq!(out.len(), 3);
+	assert!(matches!(&out[0], Op::Pass { clear: Some(_), draws, .. } if draws.len() == 1));
+	assert!(matches!(out[1], Op::Copy { src: Tex::Pool(2), dst: Tex::Pool(0), .. }));
+	assert!(matches!(&out[2], Op::Pass { clear: None, draws, .. } if draws.len() == 1));
+}
+
+#[test]
+fn emit_segs_places_clear_pass_before_target_touch_or_at_end() {
+	let extent = [32, 32];
+	let clear = [0.5; 4];
+	// Op touching `target` before any draws triggers an empty clear pass
+	// first.
+	let mut out = Vec::new();
+	emit_segs(&mut out, Tex::Frame, extent, 0, clear, vec![Seg::Ops(vec![Op::Copy {
+		src: Tex::Frame,
+		dst: Tex::Pool(0),
+		extent,
+	}])]);
+	assert_eq!(out.len(), 2);
+	assert!(matches!(&out[0], Op::Pass { clear: Some(_), draws, .. } if draws.is_empty()));
+	assert!(matches!(out[1], Op::Copy { src: Tex::Frame, dst: Tex::Pool(0), .. }));
+
+	// No draws and only independent ops: clear pass goes at the end.
+	let mut out = Vec::new();
+	emit_segs(&mut out, Tex::Frame, extent, 0, clear, vec![Seg::Ops(vec![Op::Copy {
+		src: Tex::Pool(1),
+		dst: Tex::Pool(2),
+		extent,
+	}])]);
+	assert_eq!(out.len(), 2);
+	assert!(matches!(out[0], Op::Copy { src: Tex::Pool(1), dst: Tex::Pool(2), .. }));
+	assert!(matches!(&out[1], Op::Pass { clear: Some(_), draws, .. } if draws.is_empty()));
+}
+
+#[test]
+fn replay_record_slots_preaggregates_pinned_slots() {
+	let mut slots = Slots::default();
+	let all_sited = SlotId::next();
+	let partial = SlotId::next();
+	let unsited = SlotId::next();
+	slots.set(all_sited, crate::SlotValue { opacity: Some(0.5), transform: None });
+	slots.set(partial, crate::SlotValue { opacity: Some(0.25), transform: None });
+	slots.set(unsited, crate::SlotValue { opacity: Some(0.75), transform: None });
+
+	let make_site = |slot| SlotSite {
+		slot,
+		cmd: 0,
+		comp: 0,
+		transform: Mat4::IDENTITY,
+		opacity: 0.5,
+		placed: 0,
+		clip: 0,
+		key: None,
+		items: 0..0,
+		hashes: 0..0,
+	};
+
+	let mut replay = Replay::default();
+	replay.reset();
+	replay.sites.push(make_site(all_sited));
+	replay.sites.push(make_site(all_sited));
+	replay.sites.push(make_site(partial));
+	replay.record_slots(
+		[all_sited, all_sited, partial, partial, unsited, unsited, unsited].into_iter(),
+		&slots,
+	);
+	assert_eq!(replay.slots.len(), 2);
+	assert!(!replay.slots.iter().any(|&(s, _)| s == all_sited));
+	assert!(replay.slots.contains(&(partial, slots.hash(partial))));
+	assert!(replay.slots.contains(&(unsited, slots.hash(unsited))));
+
+	replay.reset();
+	replay.record_slots(std::iter::empty(), &slots);
+	assert!(replay.slots.is_empty());
+}
+
+#[test]
+fn rects_union_computes_tight_bounding_box() {
+	assert_eq!(rects_union(&[]), None);
+	assert_eq!(rects_union(&[[10, 20, 30, 40]]), Some([10, 20, 30, 40]));
+	assert_eq!(
+		rects_union(&[[10, 50, 20, 10], [5, 10, 15, 20], [40, 25, 10, 50]]),
+		Some([5, 10, 45, 65]),
+	);
+}

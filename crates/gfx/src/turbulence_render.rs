@@ -102,6 +102,7 @@ impl Canvas {
 		let image = sh.insert_render_image(device, grid.size);
 		let scissor = noise.scissor(grid.origin, scale, grid.size);
 		self
+			.bufs
 			.turbulence_passes
 			.push(TurbulencePass { image, bind, scissor });
 		image
@@ -120,7 +121,7 @@ impl Canvas {
 			return 0;
 		};
 		let mut passes = 0;
-		for pass in &self.turbulence_passes {
+		for pass in &self.bufs.turbulence_passes {
 			let Some(image) = sh.images.get(&pass.image) else {
 				continue;
 			};

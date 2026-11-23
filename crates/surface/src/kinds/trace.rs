@@ -120,7 +120,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 pub fn unmount(st: &mut State, m: &Mounted) {
 	if let Some(s) = m.get::<Trace>() {
 		for key in &s.timers {
-			st.timers.remove(key);
+			st.clocks.timers.remove(key);
 		}
 	}
 }
@@ -172,7 +172,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		}
 	}
 	for key in std::mem::take(&mut s.timers) {
-		cx.st.timers.remove(&key);
+		cx.st.clocks.timers.remove(&key);
 	}
 	// The program's `open`s: one that changed from what was drawn wins.
 	let mut props: Vec<(String, Option<bool>)> = vec![(String::new(), p.bool("open"))];
@@ -405,7 +405,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		.collect();
 	for (key, te, t) in timers {
 		s.timers.push(key.clone());
-		cx.st.timers.insert(key, (te, t));
+		cx.st.clocks.timers.insert(key, (te, t));
 	}
 }
 
@@ -488,7 +488,7 @@ fn on_toggle<A: HasUi>(cx: &mut Cx<'_, A>, target: NodeId, id: &str, item: Optio
 
 /// Flips `item` of trace `id` as a click does: at once, remembered, told.
 fn flip<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, item: Option<&str>) {
-	if !st.listens {
+	if !st.host.listens {
 		return;
 	}
 	let Some(m) = st.nodes.get_mut(id) else {

@@ -51,7 +51,7 @@ use crate::{
 	clock::{self, Format, Timer},
 	kinds::{chips, term::Panel},
 	props::Props,
-	view::{Cx, Output, State},
+	view::{Cx, Output, Resources, State},
 };
 
 /// Lines of the output's tail the panel shows under "N earlier lines".
@@ -228,7 +228,7 @@ struct Shown {
 }
 
 /// The runs of a view, whether their code blocks are drawn or not
-/// (`State::runs`).
+/// (`Resources::runs`).
 #[derive(Default)]
 pub(crate) struct Runs {
 	/// One per code block that ran.
@@ -469,7 +469,8 @@ pub(crate) fn decorate<A: HasUi>(
 	fences: Vec<Fence>,
 	opts: &CodeOpts,
 ) {
-	let offer = opts.run && cx.env.run_code && !cx.st.copy && !streaming && in_main(cx.doc(), node);
+	let offer =
+		opts.run && cx.env.run_code && !cx.st.host.copy && !streaming && in_main(cx.doc(), node);
 	// Nothing hovers on a phone: its heads always show.
 	let pinned = opts.shown || cx.env.phone;
 	let grid = cx.st.grid();
@@ -484,6 +485,7 @@ pub(crate) fn decorate<A: HasUi>(
 		let spot = Spot { node: node.to_owned(), chunk, fence: fence.index };
 		let ran = cx
 			.st
+			.resources
 			.runs
 			.list
 			.iter()
@@ -523,7 +525,7 @@ pub(crate) fn decorate<A: HasUi>(
 			}
 		});
 		if let Some(i) = ran {
-			cx.st.runs.list[i].show(cx.ui, look, card, button);
+			cx.st.resources.runs.list[i].show(cx.ui, look, card, button);
 			shown = true;
 		}
 	}
@@ -562,8 +564,14 @@ fn press<A: HasUi>(
 	button: NodeId,
 ) {
 	let Job { shell, code, cwd } = job;
-	if let Some(i) = st.runs.list.iter().position(|run| run.spot == *spot) {
-		let run = &mut st.runs.list[i];
+	if let Some(i) = st
+		.resources
+		.runs
+		.list
+		.iter()
+		.position(|run| run.spot == *spot)
+	{
+		let run = &mut st.resources.runs.list[i];
 		match run.phase {
 			Phase::Running { since, stopping: false } if run.code == code => {
 				run.phase = Phase::Running { since, stopping: true };
@@ -574,7 +582,7 @@ fn press<A: HasUi>(
 			},
 			Phase::Running { stopping: true, .. } if run.code == code => return,
 			_ => {
-				let mut old = st.runs.list.remove(i);
+				let mut old = st.resources.runs.list.remove(i);
 				if old.running() {
 					st.out.push(Output::Forget(old.id));
 				}
@@ -600,13 +608,14 @@ fn press<A: HasUi>(
 	});
 	let grid = st.grid();
 	run.show(ui, (grid, st.zoom), card, Some(button));
-	st.runs.list.push(run);
+	st.resources.runs.list.push(run);
 	refit(st, spot.node.clone());
 }
 
 /// Clears the output of the code block at `spot`, once its run is over.
 fn clear<A: 'static>(st: &mut State, ui: &mut Ui<A>, spot: &Spot) {
 	let Some(i) = st
+		.resources
 		.runs
 		.list
 		.iter()
@@ -614,14 +623,20 @@ fn clear<A: 'static>(st: &mut State, ui: &mut Ui<A>, spot: &Spot) {
 	else {
 		return;
 	};
-	let mut run = st.runs.list.remove(i);
+	let mut run = st.resources.runs.list.remove(i);
 	run.unshow(ui);
 	refit(st, spot.node.clone());
 }
 
 /// Shows all of the output of the code block at `spot`, or its tail again.
 fn expand<A: 'static>(st: &mut State, ui: &Ui<A>, spot: &Spot) {
-	let Some(run) = st.runs.list.iter_mut().find(|run| run.spot == *spot) else {
+	let Some(run) = st
+		.resources
+		.runs
+		.list
+		.iter_mut()
+		.find(|run| run.spot == *spot)
+	else {
 		return;
 	};
 	run.expanded = !run.expanded;
@@ -634,7 +649,7 @@ fn expand<A: 'static>(st: &mut State, ui: &Ui<A>, spot: &Spot) {
 
 /// Shows what became of run `id` ([`crate::View::ran`]).
 pub(crate) fn ran<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: RunId, ran: Ran<'_>) {
-	let Some(run) = st.runs.list.iter_mut().find(|run| run.id == id) else {
+	let Some(run) = st.resources.runs.list.iter_mut().find(|run| run.id == id) else {
 		return;
 	};
 	let stopping = match run.phase {
@@ -665,7 +680,7 @@ pub(crate) fn place<'a, A: 'static>(
 	ui: &Ui<A>,
 	id: RunId,
 ) -> Option<(Option<NodeId>, &'a str)> {
-	let run = st.runs.list.iter().find(|run| run.id == id)?;
+	let run = st.resources.runs.list.iter().find(|run| run.id == id)?;
 	Some((run.live(ui).map(|s| s.el), run.spot.node.as_str()))
 }
 
@@ -676,6 +691,7 @@ pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &str) -> bool {
 	let mut moved = false;
 	for run in cx
 		.st
+		.resources
 		.runs
 		.list
 		.iter_mut()
@@ -693,6 +709,7 @@ pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &str) -> bool {
 pub(crate) fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &str) {
 	let drawn: Vec<(usize, NodeId)> = cx
 		.st
+		.resources
 		.runs
 		.list
 		.iter()
@@ -702,7 +719,7 @@ pub(crate) fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &str) {
 		.collect();
 	for (i, el) in drawn {
 		let visible = cx.ui.visible_part(el).map(|[top, bottom]| (top, bottom));
-		if let Some(shown) = cx.st.runs.list[i].shown.as_mut() {
+		if let Some(shown) = cx.st.resources.runs.list[i].shown.as_mut() {
 			shown.panel.settle(cx.ui, el, visible, false);
 		}
 	}
@@ -712,7 +729,7 @@ pub(crate) fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &str) {
 /// longer `holds` (its text changed or it went), telling the host to end
 /// those still running.
 pub(crate) fn lose(st: &mut State, node: &str, chunk: usize, holds: impl Fn(&str) -> bool) {
-	let State { runs, out, .. } = st;
+	let State { resources: Resources { runs, .. }, out, .. } = st;
 	runs.list.retain(|run| {
 		let kept = run.spot.node != node || run.spot.chunk != chunk || holds(&run.code);
 		if !kept && run.running() {
@@ -725,7 +742,7 @@ pub(crate) fn lose(st: &mut State, node: &str, chunk: usize, holds: impl Fn(&str
 /// Forgets the runs of nodes gone from `doc` (their DOM went with them),
 /// telling the host to end those still running.
 pub(crate) fn prune(st: &mut State, doc: &Document) {
-	let State { runs, out, .. } = st;
+	let State { resources: Resources { runs, .. }, out, .. } = st;
 	runs.list.retain(|run| {
 		let kept = doc.get(&run.spot.node).is_some();
 		if !kept && run.running() {

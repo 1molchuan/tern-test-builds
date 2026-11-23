@@ -883,7 +883,7 @@ fn press<A: HasUi>(
 	id: &str,
 	rc: &Rc<RefCell<State>>,
 ) {
-	let phone = st.phone;
+	let phone = st.host.phone;
 	with(st, ui, id, |ui, live, el| {
 		match hit(ui, live, ev.target) {
 			Hit::Bubble => {

@@ -258,7 +258,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			if let Some(id) = id
 				&& local.borrow().shown.as_deref() != Some(id.as_str())
 				&& let Ok(mut st) = rc.try_borrow_mut()
-				&& st.listens
+				&& st.host.listens
 			{
 				open_menu(&mut st, app.ui(), &rc, &local, &node, &id);
 			}
@@ -288,7 +288,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			.and_then(|s| part(&l, &s).map(|p| (s, p.wrap)))
 	};
 	if let Some((open, wrap)) = shown
-		&& cx.st.listens
+		&& cx.st.host.listens
 	{
 		dismiss(cx.ui, cx.rc, &local, wrap, id, &open);
 	}
@@ -355,7 +355,7 @@ fn draw_menu<A: HasUi>(
 	let (rc, tl, nid, mid) = (Rc::clone(cx.rc), Rc::clone(local), node.to_owned(), mb.id.clone());
 	cx.on(title, EventKind::Click, move |st, ui, ev| {
 		ev.stop();
-		if !st.listens {
+		if !st.host.listens {
 			return;
 		}
 		if close_menu(ui, &tl, &mid) {
@@ -368,7 +368,7 @@ fn draw_menu<A: HasUi>(
 	// switches to it.
 	let (rc, tl, nid, mid) = (Rc::clone(cx.rc), Rc::clone(local), node.to_owned(), mb.id.clone());
 	cx.on(title, EventKind::PointerEnter, move |st, ui, _| {
-		if !st.listens {
+		if !st.host.listens {
 			return;
 		}
 		let switch = tl

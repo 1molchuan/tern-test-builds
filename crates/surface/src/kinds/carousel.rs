@@ -411,7 +411,7 @@ const fn target(to: To, at: usize, n: usize, looped: bool) -> Option<usize> {
 /// program changes `index`, and `change` for the program. Nothing on an
 /// inert surface, past an end without `loop`, or to the slide shown.
 fn go<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, to: To) {
-	if !st.listens {
+	if !st.host.listens {
 		return;
 	}
 	let Some(c) = st
@@ -465,7 +465,7 @@ fn swipe<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event) {
 	};
 	match ev.phase {
 		ScrollPhase::Began => {
-			if st.listens && movable {
+			if st.host.listens && movable {
 				ev.prevent();
 				ev.stop();
 				follow(ui, Some(0.0));

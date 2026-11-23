@@ -335,7 +335,7 @@ pub fn card_host(m: &Mounted) -> NodeId {
 /// cards).
 ///
 /// Node `id` is still in the document when a window let go of it. Toasts
-/// outlive their element in `State::toasts` ([`chrome::prune`]).
+/// outlive their element in `Chrome::toasts` ([`chrome::prune`]).
 pub fn unmount<A: 'static>(
 	ui: &mut Ui<A>,
 	st: &mut crate::view::State,
@@ -344,11 +344,11 @@ pub fn unmount<A: 'static>(
 ) {
 	match m.kind {
 		Kind::Code => {
-			code::unhost(&mut st.hover, m);
+			code::unhost(&mut st.chrome.hover, m);
 			keep_highlight(m);
 		},
 		Kind::Diff => keep_highlight(m),
-		Kind::Text => text::unhost(&mut st.hover, m),
+		Kind::Text => text::unhost(&mut st.chrome.hover, m),
 		Kind::Md => md::unmount(ui, st, id, m),
 		Kind::Doc => doc::unmount(ui, st, m),
 		Kind::Image => media::unmount(ui, st, m),

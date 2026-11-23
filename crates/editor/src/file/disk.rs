@@ -90,7 +90,7 @@ impl FileView {
 	/// `Deleted`; false for the others).
 	pub(super) fn disk_card<A: EditorHost>(&mut self, ui: &mut Ui<A>, bar: Bar) -> bool {
 		let id = self.id;
-		let card = &mut self.disk_card;
+		let card = &mut self.disk.card;
 		if card.shown != Some(bar) {
 			card.appeared = bar != Bar::None;
 			if !matches!(bar, Bar::Conflict) {
@@ -110,7 +110,7 @@ impl FileView {
 					.text
 					.clone()
 					.unwrap_or_else(|| String::from("Your text stays until you choose."));
-				let r = ui!(ui, self.bars =>
+				let r = ui!(ui, self.frame.bars =>
 					<div class="ed-disk-card" role="alert">
 						<span class="ed-dc-ic"><i:warn/></span>
 						<div class="ed-dc-text">
@@ -132,7 +132,7 @@ impl FileView {
 				} else {
 					"Save to recreate the file, or close it."
 				};
-				ui!(ui, self.bars =>
+				ui!(ui, self.frame.bars =>
 					<div class="ed-disk-card deleted" role="alert">
 						<span class="ed-dc-ic"><i:warn/></span>
 						<div class="ed-dc-text">
@@ -155,14 +155,14 @@ impl FileView {
 	/// Whether the disk card shows (a phone's changed or deleted on disk;
 	/// the page's subtitle says `⚠ Changed on disk`).
 	pub const fn disk_card_shown(&self) -> bool {
-		self.touch && self.disk_card.shown.is_some()
+		self.touch.on && self.disk.card.shown.is_some()
 	}
 
 	/// Whether the card appeared since the last call (the host plays its
 	/// warning once, while the page shows).
 	pub const fn take_disk_card_appeared(&mut self) -> bool {
-		let appeared = self.disk_card.appeared && self.touch && self.disk_card.shown.is_some();
-		self.disk_card.appeared = false;
+		let appeared = self.disk.card.appeared && self.touch.on && self.disk.card.shown.is_some();
+		self.disk.card.appeared = false;
 		appeared
 	}
 
@@ -171,8 +171,8 @@ impl FileView {
 	/// once per version while it shows. The host then fetches it and hands
 	/// it to [`Self::disk_version`].
 	pub fn wants_disk_version(&mut self, key: u64) -> bool {
-		let card = &mut self.disk_card;
-		if !self.touch || card.shown != Some(Bar::Conflict) || card.asked == Some(key) {
+		let card = &mut self.disk.card;
+		if !self.touch.on || card.shown != Some(Bar::Conflict) || card.asked == Some(key) {
 			return false;
 		}
 		card.asked = Some(key);
@@ -184,12 +184,12 @@ impl FileView {
 	pub fn disk_version(&mut self, doc: &Document, disk: &Rope) {
 		let caret = self.caret_line(doc);
 		let diff = crate::compare::diff(disk.snapshot(), doc.text.snapshot(), &self.waker);
-		self.disk_card.diff = Some((diff, caret));
+		self.disk.card.diff = Some((diff, caret));
 	}
 
 	/// The code view's caret line in `doc` (where you last edited).
 	pub(super) fn caret_line(&self, doc: &Document) -> Option<usize> {
-		self.code.as_ref().map(|code| {
+		self.views.code.as_ref().map(|code| {
 			let head = code.selections().primary().head;
 			doc.text.byte_to_line(head.min(doc.text.len()))
 		})
@@ -199,6 +199,7 @@ impl FileView {
 	/// (`disk ≠ yours · 2 differences`).
 	pub fn compare_summary(&self) -> Option<String> {
 		self
+			.views
 			.compare
 			.as_ref()
 			.map(crate::compare::CompareView::summary)
@@ -206,7 +207,7 @@ impl FileView {
 
 	/// Pulls the comparison into the card; whether frames are needed.
 	pub(super) fn tick_disk_card<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
-		let card = &mut self.disk_card;
+		let card = &mut self.disk.card;
 		let Some((diff, caret)) = &card.diff else {
 			return false;
 		};

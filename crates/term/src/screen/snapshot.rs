@@ -85,9 +85,7 @@ impl Screen {
 	/// unfinished graphics upload or a held synchronized frame.
 	#[must_use]
 	pub fn can_save_live(&self) -> bool {
-		!self.synchronized()
-			&& !self.graphics_main.upload_pending()
-			&& !self.graphics_alt.upload_pending()
+		!self.synchronized() && !self.gfx.main.upload_pending() && !self.gfx.alt.upload_pending()
 	}
 
 	/// [`Self::save`] with the parser and graphics needed to continue the
@@ -133,7 +131,7 @@ impl Screen {
 	#[must_use]
 	pub fn save_history(&self) -> Vec<u8> {
 		let _span = tracing::trace_span!("history_snapshot").entered();
-		let mut history = self.history.save();
+		let mut history = self.scroll.history.save();
 		history.cols = size_code(self.cols);
 		history.encode_to_vec()
 	}
@@ -146,7 +144,7 @@ impl Screen {
 		let _span = tracing::trace_span!("history_snapshot", max).entered();
 		let cols = size_code(self.cols);
 		let header = 1 + encoded_len_varint(u64::from(cols));
-		let mut history = self.history.save_within(max.saturating_sub(header));
+		let mut history = self.scroll.history.save_within(max.saturating_sub(header));
 		history.cols = cols;
 		history.encode_to_vec()
 	}
@@ -167,11 +165,14 @@ impl Screen {
 		let _span = tracing::trace_span!("history_page", before, max).entered();
 		let cols = size_code(self.cols);
 		let header = 1 + encoded_len_varint(u64::from(cols));
-		let kept = self.history.len();
-		let oldest = self.pushed - kept as u64;
-		let end = before.min(self.pushed);
+		let kept = self.scroll.history.len();
+		let oldest = self.scroll.pushed - kept as u64;
+		let end = before.min(self.scroll.pushed);
 		let index = usize::try_from(end.saturating_sub(oldest)).unwrap_or(kept);
-		let (mut history, start) = self.history.save_before(index, max.saturating_sub(header));
+		let (mut history, start) = self
+			.scroll
+			.history
+			.save_before(index, max.saturating_sub(header));
 		history.cols = cols;
 		let top = if end <= oldest {
 			end
@@ -198,21 +199,21 @@ impl Screen {
 		};
 		let cols = usize::try_from(message.cols).map_err(|_| Corrupt)?;
 		let mut older = Scrollback::restore(message)?;
-		self.blocks = true;
+		self.scroll.blocks = true;
 		if cols != self.cols
 			&& let Ok(c) = u16::try_from(cols)
 		{
 			// Rewrap through a scratch screen of the old width.
 			let mut scratch = Self::with_config(c.max(1), 1, self.config.clone());
-			scratch.pushed = older.len() as u64;
-			scratch.history = older;
+			scratch.scroll.pushed = older.len() as u64;
+			scratch.scroll.history = older;
 			scratch.resize(self.cols(), 1);
-			older = std::mem::replace(&mut scratch.history, Scrollback::new());
+			older = std::mem::replace(&mut scratch.scroll.history, Scrollback::new());
 		}
 		// Restored surfaces awaiting their anchor may find it here; any
 		// other anchor names a surface this screen never had. The pages'
 		// landmarks give both and the bars, unpacking only pages with a bar.
-		let awaiting = std::mem::take(&mut self.surfaces.awaiting);
+		let awaiting = std::mem::take(&mut self.tsp.surfaces.awaiting);
 		let mut stray = false;
 		let mut found: Vec<(usize, SurfaceId)> = Vec::new();
 		let mut bars = VecDeque::new();
@@ -226,26 +227,26 @@ impl Screen {
 		}
 		let added = u64::try_from(older.len()).unwrap_or(u64::MAX);
 		self.bar_history_prepending(added, bars);
-		self.history.prepend(older);
-		self.pushed += added;
+		self.scroll.history.prepend(older);
+		self.scroll.pushed += added;
 		self.renumber(0);
 		// Absolute numbers of the lines already here moved up by `added`.
-		for (abs, _) in &mut self.surface_anchors {
+		for (abs, _) in &mut self.tsp.anchors {
 			*abs += added;
 		}
 		self.elide_prepended(added);
-		let base = self.pushed - self.history.len() as u64;
+		let base = self.scroll.pushed - self.scroll.history.len() as u64;
 		for &(i, key) in found.iter().rev() {
-			self.surface_anchors.push_front((base + i as u64, key));
+			self.tsp.anchors.push_front((base + i as u64, key));
 		}
 		for key in awaiting {
 			if !found.iter().any(|(_, k)| *k == key) {
-				self.surfaces.remove(key);
+				self.tsp.surfaces.remove(key);
 			}
 		}
 		self.trim_history();
 		self.clear_selection();
-		self.last_visited_prompt = None;
+		self.scroll.last_visited_prompt = None;
 		Ok(())
 	}
 
@@ -259,14 +260,14 @@ impl Screen {
 		}
 		let (cols, rows) = (usize::from(c), usize::from(rw));
 		let mut s = Self::with_config(c, rw, config);
-		s.blocks = true;
+		s.scroll.blocks = true;
 		s.grid = grid_of(&m.grid, &m.grid_statuses, rows, cols)?;
 		if let Some(main) = &m.main_stash {
-			s.main_stash = Some(grid_of(main, &m.main_stash_statuses, rows, cols)?);
-			s.graphics_alt_active = true;
+			s.scroll.main_stash = Some(grid_of(main, &m.main_stash_statuses, rows, cols)?);
+			s.gfx.alt_active = true;
 		}
 		s.cursor = cursor_of(m.cursor.unwrap_or_default(), rows, cols)?;
-		s.saved = [
+		s.vt.saved = [
 			m.saved_main
 				.map(|saved| saved_of(saved, rows, cols))
 				.transpose()?,
@@ -274,39 +275,40 @@ impl Screen {
 				.map(|saved| saved_of(saved, rows, cols))
 				.transpose()?,
 		];
-		s.top = size_of(m.top)?;
-		s.bottom = size_of(m.bottom)?;
-		if s.top > s.bottom || s.bottom >= rows {
+		s.vt.top = size_of(m.top)?;
+		s.vt.bottom = size_of(m.bottom)?;
+		if s.vt.top > s.vt.bottom || s.vt.bottom >= rows {
 			return Err(Corrupt);
 		}
 		s.modes = m
 			.modes
 			.map_or_else(|| Ok(Modes::default()), Modes::try_from)?;
-		s.tabs = vec![false; cols];
+		s.vt.tabs = vec![false; cols];
 		for col in m.tabs {
-			*s.tabs.get_mut(size_of(col)?).ok_or(Corrupt)? = true;
+			*s.vt.tabs.get_mut(size_of(col)?).ok_or(Corrupt)? = true;
 		}
-		s.charsets = [charset_of(m.g0)?, charset_of(m.g1)?];
-		s.shift = size_of(m.shift)?.min(1);
-		s.title = m.title;
-		s.icon_title = m.icon_title;
-		s.cwd = m.cwd.map(Into::into);
-		s.key_flags = [key_flags_of(&m.key_flags_main)?, key_flags_of(&m.key_flags_alt)?];
-		s.cursor_shape = shape_of(m.cursor_shape)?;
-		s.cursor_shape_set = m.cursor_shape_set;
-		s.last_exit_status = m.last_exit_status;
-		s.command_running = m.command_running;
+		s.vt.charsets = [charset_of(m.g0)?, charset_of(m.g1)?];
+		s.vt.shift = size_of(m.shift)?.min(1);
+		s.titles.title = m.title;
+		s.titles.icon_title = m.icon_title;
+		s.shell.cwd = m.cwd.map(Into::into);
+		s.vt.key_flags = [key_flags_of(&m.key_flags_main)?, key_flags_of(&m.key_flags_alt)?];
+		s.look.cursor_shape = shape_of(m.cursor_shape)?;
+		s.look.cursor_shape_set = m.cursor_shape_set;
+		s.shell.last_exit_status = m.last_exit_status;
+		s.shell.command_running = m.command_running;
 		let percent = u8::try_from(m.progress_percent)
 			.ok()
 			.filter(|&p| p <= 100)
 			.ok_or(Corrupt)?;
-		s.notifications
+		s.host
+			.notifications
 			.set_progress(progress_of(m.progress)?, percent);
-		s.status = Records::restore(&m.status, m.status_reported, m.status_mapped);
-		s.active_link = m.active_link;
-		s.links = HyperlinkPool::from_keys(m.link_keys);
-		s.cleared = m.cleared;
-		s.prompt_input = m
+		s.host.status = Records::restore(&m.status, m.status_reported, m.status_mapped);
+		s.vt.active_link = m.active_link;
+		s.vt.links = HyperlinkPool::from_keys(m.link_keys);
+		s.scroll.cleared = m.cleared;
+		s.shell.prompt_input = m
 			.prompt_input
 			.map(|p| Ok::<_, Corrupt>((size_of(p.below)?, size_of(p.col)?)))
 			.transpose()?;
@@ -323,7 +325,7 @@ impl Screen {
 		let fresh = bar(m.fresh_prompt_bar)?
 			.zip(m.fresh_prompt_cwd)
 			.map(|(bar, cwd)| FreshBar { cwd, bar });
-		s.bars = Bars {
+		s.shell.bars = Bars {
 			fresh,
 			current: bar(m.prompt_bar)?,
 			next: bar(m.prompt_bar_next)?,
@@ -339,15 +341,15 @@ impl Screen {
 		if m.cell_width > 0 && m.cell_height > 0 {
 			let cell = crate::CellSize::new(m.cell_width, m.cell_height);
 			s.cell_px = cell;
-			s.graphics_cell_px = cell;
+			s.gfx.cell_px = cell;
 		}
 		if let Some(graphics) = m.graphics_main
-			&& !s.graphics_main.restore_snapshot(graphics)
+			&& !s.gfx.main.restore_snapshot(graphics)
 		{
 			return Err(Corrupt);
 		}
 		if let Some(graphics) = m.graphics_alt
-			&& !s.graphics_alt.restore_snapshot(graphics)
+			&& !s.gfx.alt.restore_snapshot(graphics)
 		{
 			return Err(Corrupt);
 		}
@@ -372,75 +374,92 @@ impl From<&Screen> for pb::Screen {
 /// when `surfaces`, and its live parser/graphics state only when `live`.
 fn message(s: &Screen, surfaces: bool, live: bool) -> pb::Screen {
 	let (progress, percent) = s.progress().unwrap_or_default();
-	let (status, status_reported, status_mapped) = s.status.save();
+	let (status, status_reported, status_mapped) = s.host.status.save();
 	pb::Screen {
 		cols: size_code(s.cols),
 		rows: size_code(s.rows),
 		grid: grid_code(&s.grid),
-		main_stash: s.main_stash.as_ref().map(grid_code),
+		main_stash: s.scroll.main_stash.as_ref().map(grid_code),
 		cursor: Some(pb::Cursor::from(&s.cursor)),
-		saved_main: s.saved[0].as_ref().map(pb::SavedCursor::from),
-		saved_alt: s.saved[1].as_ref().map(pb::SavedCursor::from),
-		top: size_code(s.top),
-		bottom: size_code(s.bottom),
+		saved_main: s.vt.saved[0].as_ref().map(pb::SavedCursor::from),
+		saved_alt: s.vt.saved[1].as_ref().map(pb::SavedCursor::from),
+		top: size_code(s.vt.top),
+		bottom: size_code(s.vt.bottom),
 		modes: Some(pb::Modes::from(&s.modes)),
 		tabs: s
+			.vt
 			.tabs
 			.iter()
 			.enumerate()
 			.filter(|(_, t)| **t)
 			.map(|(col, _)| size_code(col))
 			.collect(),
-		g0: charset_code(s.charsets[0]),
-		g1: charset_code(s.charsets[1]),
-		shift: size_code(s.shift),
-		title: s.title.clone(),
-		icon_title: s.icon_title.clone(),
-		cwd: s.cwd.as_ref().map(|cwd| cwd.to_string_lossy().into_owned()),
-		key_flags_main: s.key_flags[0].entries().to_vec(),
-		key_flags_alt: s.key_flags[1].entries().to_vec(),
-		cursor_shape: shape_code(s.cursor_shape),
-		cursor_shape_set: s.cursor_shape_set,
-		last_exit_status: s.last_exit_status,
-		command_running: s.command_running,
-		active_link: s.active_link,
-		link_keys: s.links.keys().map(<[u8]>::to_vec).collect(),
-		surfaces_next: s.surfaces.next,
+		g0: charset_code(s.vt.charsets[0]),
+		g1: charset_code(s.vt.charsets[1]),
+		shift: size_code(s.vt.shift),
+		title: s.titles.title.clone(),
+		icon_title: s.titles.icon_title.clone(),
+		cwd: s
+			.shell
+			.cwd
+			.as_ref()
+			.map(|cwd| cwd.to_string_lossy().into_owned()),
+		key_flags_main: s.vt.key_flags[0].entries().to_vec(),
+		key_flags_alt: s.vt.key_flags[1].entries().to_vec(),
+		cursor_shape: shape_code(s.look.cursor_shape),
+		cursor_shape_set: s.look.cursor_shape_set,
+		last_exit_status: s.shell.last_exit_status,
+		command_running: s.shell.command_running,
+		active_link: s.vt.active_link,
+		link_keys: s.vt.links.keys().map(<[u8]>::to_vec).collect(),
+		surfaces_next: s.tsp.surfaces.next,
 		surfaces: if surfaces {
 			s.surfaces_snapshot()
 		} else {
 			Vec::new()
 		},
-		cleared: s.cleared,
+		cleared: s.scroll.cleared,
 		prompt_input: s
+			.shell
 			.prompt_input
 			.map(|(below, col)| pb::PromptInput { below: size_code(below), col: size_code(col) }),
-		prompt_bar: s.bars.current.as_ref().map(|bar| bar.json().to_owned()),
-		prompt_bar_next: s.bars.next.as_ref().map(|bar| bar.json().to_owned()),
-		prompt_bar_up: s.bars.up,
-		prompt_config: Some(serde_json::to_string(&s.bars.config).unwrap_or_default()),
+		prompt_bar: s
+			.shell
+			.bars
+			.current
+			.as_ref()
+			.map(|bar| bar.json().to_owned()),
+		prompt_bar_next: s.shell.bars.next.as_ref().map(|bar| bar.json().to_owned()),
+		prompt_bar_up: s.shell.bars.up,
+		prompt_config: Some(serde_json::to_string(&s.shell.bars.config).unwrap_or_default()),
 		prompt_state_next: s
+			.shell
 			.bars
 			.next_state
 			.as_ref()
 			.and_then(|state| serde_json::to_string(state).ok()),
-		prompt_values: Some(serde_json::to_string(&*s.bars.values).unwrap_or_default()),
+		prompt_values: Some(serde_json::to_string(&*s.shell.bars.values).unwrap_or_default()),
 		progress: progress_code(progress),
 		progress_percent: u32::from(percent),
 		status,
 		status_reported,
 		status_mapped,
 		grid_statuses: pack::bar_statuses(&s.grid),
-		main_stash_statuses: s.main_stash.as_ref().map_or_default(pack::bar_statuses),
+		main_stash_statuses: s
+			.scroll
+			.main_stash
+			.as_ref()
+			.map_or_default(pack::bar_statuses),
 		fresh_prompt_bar: s
+			.shell
 			.bars
 			.fresh
 			.as_ref()
 			.map(|fresh| fresh.bar.json().to_owned()),
-		fresh_prompt_cwd: s.bars.fresh.as_ref().map(|fresh| fresh.cwd.clone()),
+		fresh_prompt_cwd: s.shell.bars.fresh.as_ref().map(|fresh| fresh.cwd.clone()),
 		parser: live.then(|| s.parser.save_state()).flatten(),
-		graphics_main: live.then(|| s.graphics_main.save_snapshot()).flatten(),
-		graphics_alt: live.then(|| s.graphics_alt.save_snapshot()).flatten(),
+		graphics_main: live.then(|| s.gfx.main.save_snapshot()).flatten(),
+		graphics_alt: live.then(|| s.gfx.alt.save_snapshot()).flatten(),
 		cell_width: if live { s.cell_px.width } else { 0 },
 		cell_height: if live { s.cell_px.height } else { 0 },
 	}
@@ -887,9 +906,9 @@ mod tests {
 		let s = busy();
 		let copy = round_trip(&s);
 		assert_eq!(seen(&copy), seen(&s));
-		assert_eq!(copy.key_flags[0].current(), 1);
-		assert_eq!((copy.top, copy.bottom), (4, 19));
-		assert_eq!(copy.links.keys().collect::<Vec<_>>(), s.links.keys().collect::<Vec<_>>());
+		assert_eq!(copy.vt.key_flags[0].current(), 1);
+		assert_eq!((copy.vt.top, copy.vt.bottom), (4, 19));
+		assert_eq!(copy.vt.links.keys().collect::<Vec<_>>(), s.vt.links.keys().collect::<Vec<_>>());
 		assert!(
 			copy
 				.grid
@@ -1128,7 +1147,7 @@ mod tests {
 		assert!(copy.restore_history(&history).is_err());
 		assert_eq!(copy.save(), screen_before);
 		assert_eq!(copy.save_history(), history_before);
-		assert!(!copy.blocks, "invalid history must not change block handling");
+		assert!(!copy.scroll.blocks, "invalid history must not change block handling");
 	}
 
 	#[test]

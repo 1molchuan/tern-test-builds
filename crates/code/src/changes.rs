@@ -1,0 +1,476 @@
+//! The view's git changes: the bases and diffs the host sets, hunks shown
+//! inline as phantom rows or in the gutter lane, stepping between them, and
+//! the hunk hover bar and peek.
+
+use stencil_icons::Icon;
+use stencil_textbuf::{ChangeSet, EditKind, Rope, Transaction};
+use stencil_ui::{Ui, css::Property as P, ui};
+
+use crate::{CodeHost, CodeView, Document, Slot, git, input};
+
+impl CodeView {
+	/// Sets the stored versions git markers compare against (the index and
+	/// `HEAD`, from the host's repository; [`git::pick_first`] picks one);
+	/// `None` removes the markers.
+	pub fn set_git_bases<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		bases: Option<git::Bases>,
+	) {
+		self.catch_up(doc);
+		self.git.changes.set_bases(bases);
+		self.rail.marks_key = None;
+		if !self.git.changes.active() {
+			self.close_peek(ui);
+			self.close_hover(ui);
+		}
+		self.sync_phantoms(true);
+		self.layout(ui, doc);
+	}
+
+	/// Shows `hunks` of the text against `base`: a diff the host already
+	/// has (a review's hunk), taken as it is ([`git::Changes::set_diff`]).
+	pub fn set_git_diff<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		base: Rope,
+		hunks: Vec<git::Hunk>,
+	) {
+		self.catch_up(doc);
+		self.git.changes.set_diff(doc, base, hunks);
+		self.rail.marks_key = None;
+		self.close_peek(ui);
+		self.close_hover(ui);
+		self.sync_phantoms(true);
+		self.layout(ui, doc);
+	}
+
+	/// Shows every hunk's base lines inline by default (`on`), not only
+	/// deletions' (a review shows what a change removed); the git marker
+	/// still hides and shows them per hunk.
+	pub fn set_old_lines_open<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, on: bool) {
+		if on == self.git.old_open {
+			return;
+		}
+		self.git.old_open = on;
+		self.git.flipped.clear();
+		self.sync_phantoms(true);
+		self.layout(ui, doc);
+	}
+
+	/// The baseline the git markers compare with ("vs index" / "vs HEAD"
+	/// in the block's chrome); `None` without changes.
+	pub const fn git_baseline(&self) -> Option<git::Baseline> {
+		self.git.changes.baseline()
+	}
+
+	/// Whether git changes show inline (else the gutter lane alone).
+	pub const fn git_inline(&self) -> bool {
+		self.git.inline
+	}
+
+	/// Shows git changes inline, or in the gutter lane alone.
+	pub fn set_git_inline<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, on: bool) {
+		if on == self.git.inline {
+			return;
+		}
+		self.git.inline = on;
+		self.close_hover(ui);
+		self.sync_phantoms(true);
+		self.layout(ui, doc);
+	}
+
+	/// Whether the inline diff shows now: on and not capped.
+	pub(crate) const fn inline_shown(&self) -> bool {
+		self.git.inline && !self.git.changes.capped()
+	}
+
+	/// Whether hunk `h` shows its base lines as phantom rows.
+	pub(crate) fn expanded(&self, h: &git::Hunk) -> bool {
+		let open = self.git.old_open || h.kind == git::Kind::Deleted;
+		!h.old.is_empty() && (open != self.git.flipped.contains(&h.old.start))
+	}
+
+	/// Puts the expanded hunks' base lines in the display map as phantom
+	/// rows, keeping the anchor's text row still; `refill`: the phantom rows
+	/// shown are refilled even when their places held (new base lines).
+	pub(crate) fn sync_phantoms(&mut self, refill: bool) {
+		let before = self.text.map.phantoms_above(self.scroll.anchor.line);
+		let mut rows: Vec<(usize, u32)> = if self.inline_shown() {
+			self
+				.git
+				.changes
+				.hunks()
+				.iter()
+				.filter(|h| self.expanded(h))
+				.map(git::phantom_rows)
+				.collect()
+		} else {
+			Vec::new()
+		};
+		// A finger's hunk bar takes its room as blank phantom rows.
+		if let Some(room) = self.bar_room() {
+			rows.push(room);
+			rows.sort_by_key(|&(line, _)| line);
+		}
+		let changed = self.text.map.set_phantoms(rows);
+		if changed {
+			self.rail.marks_key = None;
+			self.drop_travel();
+			let after = self.text.map.phantoms_above(self.scroll.anchor.line);
+			let a = &mut self.scroll.anchor;
+			a.sub = if a.sub >= before {
+				a.sub - before + after
+			} else {
+				a.sub.min(after)
+			};
+		}
+		if changed || refill {
+			for row in &mut self.rows.frame.borrow_mut().rows {
+				if row.ghost.is_some() {
+					row.line = usize::MAX;
+				}
+			}
+			self.rows.stale = true;
+		}
+	}
+
+	/// Whether hunk `i`'s old lines show and hide inline (its marker folds
+	/// them rather than opening the peek).
+	pub(crate) fn folds_old(&self, i: usize) -> bool {
+		self.inline_shown()
+			&& self
+				.git
+				.changes
+				.hunks()
+				.get(i)
+				.is_some_and(|h| !h.old.is_empty())
+	}
+
+	/// Shows or hides hunk `i`'s base lines inline.
+	pub fn toggle_old_lines<A: CodeHost>(&mut self, ui: &mut Ui<A>, doc: &Document, i: usize) {
+		let Some(key) = self
+			.git
+			.changes
+			.hunks()
+			.get(i)
+			.filter(|h| !h.old.is_empty())
+			.map(|h| h.old.start)
+		else {
+			return;
+		};
+		match self.git.flipped.iter().position(|&k| k == key) {
+			Some(at) => {
+				self.git.flipped.swap_remove(at);
+			},
+			None => self.git.flipped.push(key),
+		}
+		self.sync_phantoms(false);
+		self.layout(ui, doc);
+		self.refresh_hover(ui, doc);
+	}
+
+	/// Moves the caret to the next change after it (`back`: the one before),
+	/// wrapping around, centered with the goto flash, gliding there; false
+	/// without changes.
+	pub fn step_change<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, back: bool) -> bool {
+		let line = doc.text.byte_to_line(self.sels.primary().head);
+		let Some(target) = git::step(self.git.changes.hunks(), line, doc.text.len_lines() - 1, back)
+		else {
+			return false;
+		};
+		self.goto_gliding(ui, doc, target);
+		true
+	}
+
+	/// Moves the caret to git change `k` (the first non-blank of its first
+	/// line), centered with the goto flash, gliding there; false without
+	/// that change.
+	pub fn goto_change<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, k: usize) -> bool {
+		let last = doc.text.len_lines() - 1;
+		let Some(line) = self
+			.git
+			.changes
+			.hunks()
+			.get(k)
+			.map(|h| h.new.start.min(last))
+		else {
+			return false;
+		};
+		self.goto_gliding(ui, doc, line);
+		true
+	}
+
+	/// [`Self::goto`] 0-based `line`, gliding there ([`Self::glide_from`]).
+	fn goto_gliding<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, line: usize) {
+		let from = self.offset();
+		self.goto(ui, doc, line + 1, None);
+		self.glide_from(ui, doc, from, self.sels.primary().head);
+	}
+
+	/// The edit reverting hunk `i` to its base lines.
+	pub fn revert_change(&self, doc: &Document, i: usize) -> Option<ChangeSet> {
+		self
+			.git
+			.changes
+			.revert(&doc.text, self.git.changes.hunks().get(i)?)
+	}
+
+	/// The patch staging hunk `i` ([`git::stage_patch`]; `None` when it
+	/// cannot be staged).
+	pub fn stage_change(&self, doc: &Document, i: usize) -> Option<String> {
+		self
+			.git
+			.changes
+			.stage_patch(&doc.text, self.git.changes.hunks().get(i)?)
+	}
+
+	/// The index of the hunk with key `key` ((first text line, first base
+	/// line), as the hover bar names it).
+	pub(crate) fn hunk_by_key(&self, key: (usize, usize)) -> Option<usize> {
+		self
+			.git
+			.changes
+			.hunks()
+			.iter()
+			.position(|h| (h.new.start, h.old.start) == key)
+	}
+
+	/// The hunk shown on visual row `row` (a phantom row's hunk, or the
+	/// hunk marking the row's line).
+	pub(crate) fn hunk_on_row(&self, row: u64) -> Option<usize> {
+		match self.text.map.slot(row) {
+			Slot::Phantom(line, _) => git::above(self.git.changes.hunks(), line),
+			Slot::Text(line, _) => git::find(self.git.changes.hunks(), line),
+		}
+	}
+
+	/// Shows the hover bar of hunk `i` (`None`: hides it): Revert, Stage
+	/// when the host stages, and the deleted lines' toggle inline.
+	pub fn hover_hunk<A: CodeHost>(&mut self, ui: &mut Ui<A>, doc: &Document, i: Option<usize>) {
+		let key = i
+			.and_then(|i| self.git.changes.hunks().get(i))
+			.map(|h| (h.new.start, h.old.start));
+		if key == self.git.hover.as_ref().map(|h| h.0) {
+			return;
+		}
+		self.close_hover(ui);
+		let (Some(key), Some(i)) = (key, i) else {
+			return;
+		};
+		let h = self.git.changes.hunks()[i].clone();
+		let (id, slot) = (self.id, self.slot);
+		let r = ui!(ui, self.nodes.root =>
+			<div class="ed-hunk" role="toolbar" aria-label="Change"
+				on:pointerdown={|_app: &mut A, ev| ev.stop()}/>
+		);
+		if self.inline_shown() && !h.old.is_empty() {
+			let shown = self.expanded(&h);
+			let title = if shown {
+				"Hide the lines before this change"
+			} else {
+				"Show the lines before this change"
+			};
+			let b = ui!(ui, r.root =>
+				<button class="ed-hb quiet"
+					on:click={move |app: &mut A, _| input::toggle_key(app, id, slot, key)}>{if shown { "Hide old" } else { "Show old" }}</button>
+			)
+			.root;
+			ui.set_attr(b, "title", title);
+		}
+		if self.git.changes.can_stage() {
+			ui!(ui, r.root =>
+				<button class="ed-hb" title="Stage this change"
+					on:click={move |app: &mut A, _| input::stage_key(app, id, slot, key)}>"Stage"</button>
+			);
+		}
+		if !doc.read_only() {
+			ui!(ui, r.root =>
+				<button class="ed-hb" title="Revert this change (one undo step)"
+					on:click={move |app: &mut A, _| input::revert_key(app, id, slot, key)}>"Revert"</button>
+			);
+		}
+		self.git.hover = Some((key, r.root));
+		self.place_hover(ui, doc);
+	}
+
+	/// Removes the hunk hover bar.
+	pub(crate) fn close_hover<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		if let Some((_, node)) = self.git.hover.take() {
+			ui.remove(node);
+		}
+	}
+
+	/// Rebuilds the hover bar for its hunk (its buttons changed).
+	fn refresh_hover<A: CodeHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+		let Some((key, _)) = self.git.hover else {
+			return;
+		};
+		self.close_hover(ui);
+		let i = self.hunk_by_key(key);
+		self.hover_hunk(ui, doc, i);
+	}
+
+	/// Keeps the hover bar on its hunk as the view scrolls: centered on the
+	/// hunk's first row, held at the top edge while the rest of the hunk
+	/// is still in view.
+	pub(crate) fn place_hover<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+		/// The bar's height (px, `.ed-hunk`).
+		const BAR_H: f64 = 24.0;
+		let Some((key, node)) = self.git.hover else {
+			return;
+		};
+		let (Some(m), Some(i)) = (self.font.metrics, self.hunk_by_key(key)) else {
+			self.close_hover(ui);
+			return;
+		};
+		let h = &self.git.changes.hunks()[i];
+		let last = doc.text.len_lines() - 1;
+		let line = h.new.start.min(last);
+		let top = if self.expanded(h) && self.inline_shown() {
+			self.text.map.top_of(line)
+		} else {
+			self.text.map.row_of(line)
+		};
+		let end_line = h.new.end.max(h.new.start + 1).min(last + 1) - 1;
+		let end = self.text.map.row_of(end_line) + u64::from(self.text.map.line_rows(end_line));
+		// The bar's px are its own CSS px: window px are those times its zoom.
+		let z = f64::from(ui.current_zoom(node));
+		let bar_h = BAR_H * z;
+		let row_h = f64::from(m.h);
+		let first = (top as f64).mul_add(row_h, -self.offset()) + (row_h - bar_h) * 0.5;
+		let floor = (end as f64).mul_add(row_h, -self.offset()) - bar_h;
+		let y = first.max(floor.min(2.0));
+		ui.style(node).set(P::Top, y / z);
+	}
+
+	/// The hunks against the git base (for the host's status or navigation).
+	pub fn hunks(&self) -> &[git::Hunk] {
+		self.git.changes.hunks()
+	}
+
+	/// The git changes (baseline, hunks, changed lines).
+	pub const fn changes(&self) -> &git::Changes {
+		&self.git.changes
+	}
+
+	/// Opens the peek of the hunk at document line `line`: the base's old
+	/// lines under it, with "Revert change". Input outside it closes it
+	/// ([`Ui::light_dismiss`]).
+	pub fn open_peek<A: CodeHost>(&mut self, ui: &mut Ui<A>, doc: &Document, line: usize) {
+		self.close_peek(ui);
+		let (Some(base), Some(hunk)) =
+			(self.git.changes.base(), git::at(self.git.changes.hunks(), line).cloned())
+		else {
+			return;
+		};
+		let (id, slot) = (self.id, self.slot);
+		let kind = match hunk.kind {
+			git::Kind::Added => "Added lines",
+			git::Kind::Modified => "Changed lines — before",
+			git::Kind::Deleted => "Deleted lines",
+		};
+		let r = ui!(ui, self.nodes.root =>
+			<div class="ed-peek" role="dialog" aria-label="Change"
+				on:pointerdown={|_app: &mut A, ev| ev.stop()}>
+				<div ref=lines class="ed-peek-lines"/>
+				<div class="ed-peek-bar">
+					<span class="ed-peek-kind">{kind}</span>
+					<span class="sp"/>
+					<button class="ed-rb" title="Revert change"
+						on:click={move |app: &mut A, _| input::revert(app, id, slot)}>"Revert change"</button>
+					<button class="ed-fb" title="Close  Esc" aria-label="Close"
+						on:click={move |app: &mut A, _| {
+							if let Some(crate::CodeMut { ui, view, .. }) = app.code(id, slot) {
+								view.close_peek(ui);
+							}
+						}}><i:x/></button>
+				</div>
+			</div>
+		);
+		const MAX_LINES: usize = 200;
+		if hunk.old.is_empty() {
+			ui!(ui, r.lines => <div class="ed-peek-l none">"No lines before this change"</div>);
+		}
+		for line in hunk.old.clone().take(MAX_LINES) {
+			let text = base.line(line);
+			let text: &str = &text;
+			ui!(ui, r.lines => <div class="ed-peek-l">{text}</div>);
+		}
+		self.git.peek = Some((hunk, r.root));
+		self.place_peek(ui, doc);
+		ui.light_dismiss(r.root, None, move |app: &mut A| {
+			if let Some(crate::CodeMut { ui, view, .. }) = app.code(id, slot) {
+				view.close_peek(ui);
+			}
+		});
+	}
+
+	/// Closes the hunk peek.
+	pub fn close_peek<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		if let Some((_, node)) = self.git.peek.take() {
+			ui.remove(node);
+		}
+	}
+
+	/// Keeps the peek under its hunk as the view scrolls.
+	pub(crate) fn place_peek<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+		let Some((hunk, node)) = &self.git.peek else {
+			return;
+		};
+		let (node, deleted, new) = (*node, hunk.kind == git::Kind::Deleted, hunk.new.clone());
+		let line = new.end.max(new.start + 1).min(doc.text.len_lines()) - 1;
+		let below = if deleted { new.start } else { line };
+		let at = doc
+			.text
+			.line_range(below.min(doc.text.len_lines() - 1))
+			.start;
+		let root = ui.rect(self.nodes.root);
+		let y = self
+			.row_viewport(ui, doc, at)
+			.map_or(-10_000.0, |(top, bottom)| {
+				let edge = if deleted { top } else { bottom };
+				edge - root.y
+			});
+		let z = ui.current_zoom(node);
+		ui.style(node).set(P::Top, y / z);
+	}
+
+	/// Reverts the peeked hunk to the base's lines (one undoable edit);
+	/// returns the transaction for the host.
+	pub fn revert_hunk<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &mut Document,
+	) -> Option<Transaction> {
+		let (hunk, _) = self.git.peek.clone()?;
+		let changes = self.git.changes.revert(&doc.text, &hunk)?;
+		let after = self.sels.mapped(&changes);
+		let tx = Transaction {
+			changes,
+			before: self.sels.clone(),
+			after,
+			kind: EditKind::Replace,
+			at_ms: ui.now,
+		};
+		self.close_peek(ui);
+		self.apply(ui, doc, &tx);
+		Some(tx)
+	}
+
+	/// Starts or finishes the git diff: debounced after edits, on a worker,
+	/// Full tier only. True when new hunks landed.
+	pub(crate) fn pull_git<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, now: f64) -> bool {
+		let pull = self.git.changes.pull(doc, now);
+		if let Some(at) = pull.wake_at {
+			ui.wake_at(at);
+		}
+		if pull.landed {
+			self.rail.marks_key = None;
+			self.sync_phantoms(true);
+		}
+		pull.landed
+	}
+}

@@ -114,7 +114,7 @@ fn container_ms(node: &Node) -> Option<f64> {
 /// props; true when it is a container (its element holds leaving boxes:
 /// `.sf-transition`).
 pub fn note(st: &mut State, node: &Node) -> bool {
-	let t = &mut st.transitions;
+	let t = &mut st.chrome.transitions;
 	let id = node.id();
 	let container = container_ms(node).is_some();
 	if container {
@@ -141,8 +141,8 @@ pub fn note(st: &mut State, node: &Node) -> bool {
 
 /// Forgets dropped node `id`.
 pub fn forget(st: &mut State, id: &str) {
-	st.transitions.containers.remove(id);
-	st.transitions.keys.remove(id);
+	st.chrome.transitions.containers.remove(id);
+	st.chrome.transitions.keys.remove(id);
 }
 
 /// Whether motion is off ([`State::motionless`]).
@@ -169,7 +169,7 @@ pub fn before<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let ui = &*cx.ui;
 	let version = cx.surface.doc().version();
 	let off = still(ui, cx.st);
-	let t = &mut cx.st.transitions;
+	let t = &mut cx.st.chrome.transitions;
 	if t.scopes.is_empty() || t.before.is_some() || t.version == version || off {
 		return;
 	}
@@ -199,7 +199,7 @@ pub fn before<A: HasUi>(cx: &mut Cx<'_, A>) {
 /// Holds keyed element `el`, which the sync lets go of, for [`collect`]:
 /// true when it is held (the caller leaves it alone).
 pub fn leave<A: 'static>(ui: &mut Ui<A>, st: &mut State, el: NodeId) -> bool {
-	let t = &mut st.transitions;
+	let t = &mut st.chrome.transitions;
 	if t.before.is_none() || ui.parent(el).is_none() {
 		return false;
 	}
@@ -229,7 +229,7 @@ fn container_of<'a>(doc: &Document, containers: &'a HashSet<String>, id: &str) -
 pub fn collect<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let doc = cx.surface.doc();
 	let off = still(cx.ui, cx.st);
-	let t = &mut cx.st.transitions;
+	let t = &mut cx.st.chrome.transitions;
 	t.version = doc.version();
 	if t.containers.is_empty() && t.scopes.is_empty() && t.held.is_empty() && t.runs.is_empty() {
 		return;
@@ -368,7 +368,7 @@ struct Mover {
 /// Plays the change [`before`] took, now that the host laid it out (see the
 /// module docs).
 pub fn play<A: HasUi>(cx: &mut Cx<'_, A>) {
-	let Some(before) = cx.st.transitions.before.take() else {
+	let Some(before) = cx.st.chrome.transitions.before.take() else {
 		return;
 	};
 	if still(cx.ui, cx.st) {
@@ -377,7 +377,7 @@ pub fn play<A: HasUi>(cx: &mut Cx<'_, A>) {
 	// Window px into the regions' px, which transforms move by.
 	let unzoom = f64::from(cx.st.css(1.0));
 	let ui = &mut *cx.ui;
-	let t = &mut cx.st.transitions;
+	let t = &mut cx.st.chrome.transitions;
 	let now = ui.now;
 	// Containers keyed in an outer one move but keep their new size: their
 	// own boxes travel inside them unscaled.

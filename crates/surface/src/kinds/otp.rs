@@ -379,7 +379,7 @@ fn drop_caret<A: 'static>(ui: &mut Ui<A>, cell: NodeId) {
 /// is enabled, the caret moves there (the first empty cell when `i` is past
 /// the text) and `action` `focus` names that cell.
 fn click<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, i: usize) {
-	if !st.listens {
+	if !st.host.listens {
 		return;
 	}
 	let Some(otp) = st

@@ -185,7 +185,7 @@ fn stamps(s: &Screen) -> Vec<(String, u64, u64)> {
 fn assert_same(lensed: &Screen, plain: &Screen) {
 	assert!(block(lensed).is_none(), "the block is gone");
 	assert_eq!(lensed.grid, plain.grid);
-	assert_eq!(lensed.main_stash, plain.main_stash);
+	assert_eq!(lensed.scroll.main_stash, plain.scroll.main_stash);
 	assert_eq!(
 		(lensed.cursor.row, lensed.cursor.col, lensed.cursor.wrap_pending),
 		(plain.cursor.row, plain.cursor.col, plain.cursor.wrap_pending)
@@ -213,7 +213,7 @@ fn output_is_diverted_into_a_block_with_a_native_view() {
 	// Queries are still answered by the screen, and the capture goes on.
 	s.feed(b"\x1b[c");
 	assert!(!s.take_replies().is_empty());
-	assert!(s.lens.is_some());
+	assert!(s.shell.lens.is_some());
 	// Blocks are no program's: nothing listens, nothing owns the pane.
 	assert!(!s.surfaces().listening());
 	assert!(s.owning_anchor().is_none());
@@ -529,7 +529,7 @@ fn a_program_surface_opening_aborts_the_capture() {
 	s.feed(run("ls").as_bytes());
 	s.feed(b"half\r\n");
 	s.feed(b"\x1b_tsp;o;{\"id\":\"p1\"}\x1b\\");
-	assert!(s.lens.is_none());
+	assert!(s.shell.lens.is_none());
 	let modes: Vec<SurfaceMode> = s.surfaces().iter().map(Surface::mode).collect();
 	assert_eq!(modes, [SurfaceMode::Inline]);
 	assert!(
@@ -572,7 +572,7 @@ fn a_done_block_survives_a_snapshot() {
 	assert_eq!(block(&copy).and_then(Surface::block_raw), Some("a\r\nb\r\n"));
 	assert_eq!(prop(&copy, "state"), "done");
 	assert_eq!(native(&copy), ["a", "b"]);
-	assert!(copy.lens.is_none());
+	assert!(copy.shell.lens.is_none());
 	assert!(!copy.surfaces().listening());
 	assert_eq!(copy.anchors(), s.anchors());
 	assert_eq!(copy.save(), saved);
@@ -588,7 +588,7 @@ fn a_running_block_resumes_after_a_snapshot() {
 		Config { lenses: Some(Arc::clone(&lenses) as Arc<dyn Lenses>), ..Config::default() };
 	let mut copy = Screen::restore(&saved, config).expect("restores");
 	assert_eq!(prop(&copy, "state"), "running");
-	assert!(copy.lens.is_some(), "captures again");
+	assert!(copy.shell.lens.is_some(), "captures again");
 	let key = block(&copy).map(Surface::key).expect("block");
 	assert_eq!(*lenses.opened.lock(), [key, key], "opened on resume");
 	for screen in [&mut s, &mut copy] {
@@ -602,7 +602,7 @@ fn a_running_block_resumes_after_a_snapshot() {
 	// Without lenses the running block is simply done.
 	let copy = Screen::restore(&saved, Config::default()).expect("restores");
 	assert_eq!(prop(&copy, "state"), "done");
-	assert!(copy.lens.is_none());
+	assert!(copy.shell.lens.is_none());
 }
 
 #[test]
