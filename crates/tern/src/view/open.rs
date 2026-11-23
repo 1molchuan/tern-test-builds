@@ -282,7 +282,9 @@ mod tests {
 			crash: None,
 			transfer: None,
 		};
-		let command = std::thread::spawn(move || cli::in_window(&socket, &request));
+		let command = stencil_thread::Builder::new("test-tern-open", stencil_thread::Qos::User)
+			.spawn(move || cli::in_window(&socket, &request))
+			.expect("spawn");
 		let deadline = Instant::now() + Duration::from_secs(10);
 		loop {
 			let taken = listener.take();
