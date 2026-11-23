@@ -253,6 +253,49 @@ fn counter_block_runs_saves_and_restarts() {
 	assert_eq!(link.exit_status(), None);
 }
 
+/// The last state `outs` saved, parsed.
+fn saved(outs: &[Out]) -> Value {
+	serde_json::from_str(state(outs).expect("saved")).expect("JSON")
+}
+
+/// The fixture's `layers` block hears a drag as the one `action` Tern's
+/// renderer sends on the release (`crates/surface/tests/drag.rs`): a move to
+/// a new index in its `drag` column, then a drop before a `drop` fact.
+#[test]
+fn a_block_reorders_and_moves_children_from_drag_events() {
+	let tmp = tempfile::tempdir().unwrap();
+	let rt = runtime(&fixtures(), tmp.path());
+	let launch = BlockLaunch { kind: "hello.layers".into(), ..BlockLaunch::default() };
+	let mut link = rt.start_block(11, &launch, 80, 24).expect("starts");
+	let outs = collect(&rt, Duration::from_secs(5), |o| bytes(o, 11).contains("tsp;f;"));
+	let started = bytes(&outs, 11);
+	assert!(started.contains(r#""drag":"reorder-layer""#), "{started:?}");
+	assert!(started.contains(r#""drop":"move-fact""#), "{started:?}");
+	assert_eq!(saved(&outs), json!({"layers": ["a", "b", "c"], "facts": ["x", "y"]}));
+
+	// Layer a dragged below c.
+	link.write(
+		b"\x1b_tsp;e;{\"ev\":\"action\",\"sf\":\"p\",\"id\":\"main.layers\",\
+		\"act\":\"reorder-layer\",\"item\":\"main.layers.a\",\"value\":2}\x1b\\",
+	);
+	let outs = collect(&rt, Duration::from_secs(5), |o| state(o).is_some());
+	let frame = bytes(&outs, 11);
+	assert!(frame.contains(r#"["move","main.layers.a","main.layers",null]"#), "{frame:?}");
+	assert!(frame.contains("Layers b c a"), "{frame:?}");
+	assert_eq!(saved(&outs), json!({"layers": ["b", "c", "a"], "facts": ["x", "y"]}));
+
+	// Layer b dropped on the upper half of fact y.
+	link.write(
+		b"\x1b_tsp;e;{\"ev\":\"action\",\"sf\":\"p\",\"id\":\"main.facts.y\",\
+		\"act\":\"move-fact\",\"item\":\"main.layers.b\",\"value\":\"before\"}\x1b\\",
+	);
+	let outs = collect(&rt, Duration::from_secs(5), |o| state(o).is_some());
+	let frame = bytes(&outs, 11);
+	assert!(frame.contains(r#"["del","main.layers.b"]"#), "{frame:?}");
+	assert!(frame.contains(r#""add","main.facts.b","main.facts","main.facts.y""#), "{frame:?}");
+	assert_eq!(saved(&outs), json!({"layers": ["c", "a"], "facts": ["x", "b", "y"]}));
+}
+
 /// `spec` as the first filter answer that changes it: the daemon gives each
 /// `spawn` filter 50 ms, which a loaded machine can miss, leaving the spec
 /// as it was.

@@ -240,7 +240,7 @@ changes) does not:
 
 | `ev` | Sent when | Fields |
 | --- | --- | --- |
-| `action` | A pointer action with a custom name runs (`p.actions = { click = "inc" }`), a `button` is clicked, or a table's button cell or row menu entry is picked | `id`, `act`, `value`, `item` (the table row), `mods` |
+| `action` | A pointer action with a custom name runs (`p.actions = { click = "inc" }`), a `button` is clicked, a table's button cell or row menu entry is picked, or a drag ends: a child of a `drag` container lands at a new index, or on a `drop` node ([Dragging children](../guides/views.md#dragging-children)) | `id`, `act`, `value`, `item` (the table row; the child dragged), `mods` |
 | `select` | A node's `select` action runs | `id`, `item` |
 | `activate` | A node's `activate` action runs (double-click, Enter) | `id`, `item` |
 | `toggle` | A collapsible node is opened or closed (Tern flips it locally) | `id`, `key`, `collapsed` |

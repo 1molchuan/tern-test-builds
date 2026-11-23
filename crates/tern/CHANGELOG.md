@@ -13,6 +13,15 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Ask every time**: Settings › General › New tabs and splits open can show a block chooser in each new tab or split; type to filter or press 1–9, and the block opens in its place
+- `tern reopen [KEY]` reopens a window whose sessions Tern kept running with no window open, tabs in place
+
+#### Plugins
+
+- Plugin blocks can let you drag items: a list with `drag` reorders its items (touch and hold, then drag, on phones) and an item with `drop` takes items dragged from another list; the block hears one action when you let go
+
 ### Fixed
 
 - Tabs and splits opened at the same moment by `tern new tab`, `tern split` and other layout commands, or by one of them while you work in the window, are no longer lost or left running outside any tab; a command whose change no longer applies fails instead

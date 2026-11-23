@@ -111,6 +111,8 @@ styling hooks.
 | `collapsible` | On `card` and `section`, `true` enables the header's disclosure control |
 | `collapsed` | With `collapsible = true`, `true` starts the `card` or `section` collapsed; alone it does not fold the content |
 | `actions` | What a pointer does: `{ click = "name", dblclick = "name", menu = { … } }` |
+| `drag` | On a container: its children can be dragged to another index, and the release sends this action ([Dragging children](#dragging-children)) |
+| `drop` | A child of another `drag` container can be dropped on the node, and the release sends this action |
 
 Builders leave `p` out when a node has no props, and the declaration types
 `p` as optional, so under `--!strict` set props through a local:
@@ -223,6 +225,72 @@ handler: a block runs its render cycle, a lens runs `view`.
 view is diffed, a `collapsed` prop that stays the same in your view doesn't
 undo the user's choice. Record `ev.collapsed` only if you want to keep it
 across restarts.
+
+### Dragging children
+
+Give a container `drag = "name"` and the user can pick up any of its
+children and put it elsewhere among them: a mouse drag past a few pixels, or
+on a touch screen a touch and hold (instead of the hold menu), then a drag.
+Tern draws it all: the child lifts and follows the pointer, a slot of its
+size opens where it would land, and the siblings make room. Nothing reaches
+your code while it moves. On the release Tern sends one event, as a click
+would:
+
+```lua
+-- { ev = "action", id = "main.layers", act = "reorder-layer", item = "main.layers.b", value = 2 }
+```
+
+`id` is the container, `item` the id of the child moved, and `value` its new
+index among the container's children, counting from 0 (a Lua list wants
+`value + 1`). A release where the child started sends nothing, nor does a
+drag cut short: the pointer lost, or a render of yours that changes the
+container mid-drag, puts the child back.
+
+Give any node `drop = "name"` and a child of another `drag` container can be
+dropped on it, before or after it by the half of the node under the pointer
+(left or right when its siblings run across):
+
+```lua
+-- { ev = "action", id = "main.facts.y", act = "move-fact", item = "main.layers.b", value = "before" }
+```
+
+Put `drop` on each item of a list to land between them, and on the list
+itself to take drops when it is empty. A drag over its own container stays a
+move within it.
+
+Handle the event by changing your state; the next render moves the node.
+Until it arrives the child shows where it landed, so a quick handler shows
+no jump; a move you refuse (no change in the container within about a
+second and a half) goes back. The child's `key` is the last part of its id,
+after the container's id and a dot:
+
+```lua
+local ui = tern.ui
+tern.block.define("layers", {
+	init = function() return { layers = { "a", "b", "c" } } end,
+	view = function(state)
+		local rows = {}
+		for _, name in state.layers do
+			table.insert(rows, ui.node("text", { key = name, text = "Layer " .. name }))
+		end
+		return { main = ui.col({ ui.node("col", { key = "layers", drag = "reorder-layer" }, rows) }) }
+	end,
+	event = function(state, ev)
+		if ev.ev == "action" and ev.act == "reorder-layer" then
+			local key = string.sub(ev.item, #ev.id + 2)
+			local from = table.find(state.layers, key)
+			if from then
+				table.remove(state.layers, from)
+				table.insert(state.layers, ev.value + 1, key)
+			end
+		end
+	end,
+})
+```
+
+Keys are yours too: a drag doesn't replace the moves your block offers on
+the keyboard (⌥↑/⌥↓, a menu's Move up), which stay the way to reorder
+without a pointer.
 
 ## Forms and controls
 

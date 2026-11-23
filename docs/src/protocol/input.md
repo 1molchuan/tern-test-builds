@@ -204,6 +204,49 @@ own. Some kinds send events of their own without an `actions` prop:
 | `el` checkbox, radio | `change` ([HTML Elements](../elements/el.md#the-change-event)) |
 | `editor`, `input` | `focus`, `edit`, `undo` (above) |
 | `input` addons | `action` `clear`, `inc` or `dec`, or an attached button's act ([Inputs and Buttons](../elements/input.md#addons)) |
+| any node with `drag`, `drop` | `action` on the release of a drag, `item` the child dragged ([Drag and drop](#drag-and-drop)) |
+
+## Drag and drop
+
+The common `drag` prop makes a node's children draggable; `drop` makes a
+node take a child dragged from another `drag` container:
+
+```json
+{"id": "layers", "k": "col", "p": {"drag": "reorder-layer"}, "c": [
+  {"id": "layers.a", "k": "text", "p": {"text": "Layer a"}},
+  {"id": "layers.b", "k": "text", "p": {"text": "Layer b"}}]}
+{"id": "facts.x", "k": "text", "p": {"text": "Fact x", "drop": "move-fact"}}
+```
+
+A mouse or pen press on a child that moves past a few pixels lifts it; on a
+touch screen a long press lifts it at once, with a medium haptic, and opens
+no menu (neither `actions.hold` nor the host's). Tern draws the drag: the
+child follows the pointer where it was grabbed, a slot of its size opens
+where it would land among its siblings (before the first one past the
+pointer, row by row when they run across), and over a `drop` node outside
+the container the slot closes and the node marks the side the child would
+go. The program hears nothing until the release, which sends one event:
+
+| Release | Event |
+| --- | --- |
+| at another index in its container | `{"ev":"action","id":<container>,"act":<drag>,"item":<child>,"value":<index>}` |
+| on a `drop` node | `{"ev":"action","id":<drop node>,"act":<drop>,"item":<child>,"value":"before"\|"after"}` |
+
+- `value` for a move is the child's 0-based index among the container's
+  children once moved. A `drop` node's side is the half of it under the
+  pointer: left or right when its siblings run across, else top or bottom.
+- The smallest `drop` node under the pointer takes the drop; one inside the
+  child dragged never does. Over its own container a child only moves within
+  it; anywhere else but a `drop` node it takes the nearest place in its
+  container.
+- A release where the child started sends nothing, and neither does a drag
+  cut short: the pointer lost, or a frame that changes the container
+  mid-drag. Either puts the child back.
+- After the event, the child shows where it landed (hidden after a drop)
+  until a frame changes its container, or for at most 1.5 s: apply the move
+  in your next frame and it lands without a jump back; ignore it and the
+  child goes home.
+- `drag` and `drop` take no keys: offer keyboard moves of your own.
 
 ## Events
 

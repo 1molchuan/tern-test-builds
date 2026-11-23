@@ -276,6 +276,80 @@ tern.block.define("echo", {
 	end,
 })
 
+-- Block `layers`: a `drag` column of layers the user reorders by dragging
+-- one (a finger holds it first), over a column of facts that take a layer
+-- dropped on them (`drop`). Tern sends one `action` on the release and
+-- nothing while the layer moves; the order persists through `save`.
+
+local LAYERS = "main.layers."
+local FACTS = "main.facts."
+
+-- The key of child `id` of the container whose ids start with `prefix`.
+local function child_key(id: string, prefix: string): string?
+	if string.sub(id, 1, #prefix) == prefix then
+		return string.sub(id, #prefix + 1)
+	end
+	return nil
+end
+
+tern.block.define("layers", {
+	init = function(_cx, _args, saved)
+		return {
+			layers = if saved and saved.layers then saved.layers else { "a", "b", "c" },
+			facts = if saved and saved.facts then saved.facts else { "x", "y" },
+		}
+	end,
+	title = function(state)
+		return "Layers " .. table.concat(state.layers, " ")
+	end,
+	view = function(state, _cx)
+		local layers = {}
+		for _, name in state.layers do
+			table.insert(layers, with(ui.text({ ui.span("Layer " .. name) }), { key = name }))
+		end
+		local facts = {}
+		for _, name in state.facts do
+			table.insert(facts, with(ui.text({ ui.span("Fact " .. name) }), { key = name, drop = "move-fact" }))
+		end
+		return {
+			main = ui.col({
+				ui.text({ ui.span("Order: ", "muted"), ui.span(table.concat(state.layers, " ")) }),
+				ui.node("col", { key = "layers", drag = "reorder-layer" }, layers),
+				ui.node("col", { key = "facts" }, facts),
+			}),
+		}
+	end,
+	event = function(state, ev, _cx)
+		if ev.ev ~= "action" then
+			return
+		end
+		if ev.act == "reorder-layer" then
+			-- `id` is the column, `item` the layer dragged, `value` its new
+			-- 0-based index.
+			local key = child_key(ev.item, ev.id .. ".")
+			local from = key and table.find(state.layers, key)
+			if from then
+				table.remove(state.layers, from)
+				table.insert(state.layers, ev.value + 1, key)
+			end
+		elseif ev.act == "move-fact" then
+			-- `id` is the fact dropped on, `item` the layer, `value` "before"
+			-- or "after".
+			local key = child_key(ev.item, LAYERS)
+			local target = child_key(ev.id, FACTS)
+			local from = key and table.find(state.layers, key)
+			local at = target and table.find(state.facts, target)
+			if from and at then
+				table.remove(state.layers, from)
+				table.insert(state.facts, if ev.value == "after" then at + 1 else at, key)
+			end
+		end
+	end,
+	save = function(state)
+		return { layers = state.layers, facts = state.facts }
+	end,
+})
+
 -- Hooks: remember the last finished command; mark shells with HELLO=1
 -- (slowly when HELLO_SLOW=1, which the 50 ms spawn budget skips).
 

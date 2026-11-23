@@ -90,6 +90,7 @@ pub mod agents;
 mod bar;
 pub mod clock;
 mod dino;
+mod drag;
 pub mod find;
 mod flow;
 pub mod fold;
@@ -148,6 +149,7 @@ pub const SHEETS: &[Sheet] = &[
 	sheet!("surface-calendar.css", "../styles/calendar.css"),
 	sheet!("surface-carousel.css", "../styles/carousel.css"),
 	sheet!("surface-cite.css", "../styles/cite.css"),
+	sheet!("surface-drag.css", "../styles/drag.css"),
 	sheet!("surface-empty.css", "../styles/empty.css"),
 	sheet!("surface-field.css", "../styles/field.css"),
 	sheet!("surface-menu.css", "../styles/menu.css"),

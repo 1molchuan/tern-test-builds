@@ -17,6 +17,10 @@ files = ["*.json"]
 id = "echo"
 title = "Echo"
 
+[[blocks]]
+id = "layers"
+title = "Layers"
+
 [[lenses]]
 id = "greet"
 match = ["tern-hello *"]

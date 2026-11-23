@@ -1031,46 +1031,49 @@ impl LocalState {
 /// The view's record of one drawn node.
 pub struct Mounted {
 	/// Its kind when drawn.
-	pub kind:     Kind,
+	pub kind:         Kind,
 	/// Its element's tag ([`kinds::tag`]): another one remounts the node.
-	pub tag:      Tag,
+	pub tag:          Tag,
 	/// How it draws its children ([`kinds::children`]): another way remounts
 	/// the node.
-	pub children: Children,
+	pub children:     Children,
 	/// The node's element.
-	pub el:       NodeId,
+	pub el:           NodeId,
 	/// Where container kinds put their children (default: `el`).
-	pub slot:     Option<NodeId>,
+	pub slot:         Option<NodeId>,
 	/// The `version` drawn.
-	pub version:  u64,
+	pub version:      u64,
 	/// The `subtree` stamp drawn.
-	pub subtree:  u64,
+	pub subtree:      u64,
 	/// Children drawn, in order.
-	pub kids:     Vec<String>,
+	pub kids:         Vec<String>,
 	/// When the kind's fit runs (see [`FitWhen`]); `None`: never.
-	pub fit:      Option<FitWhen>,
+	pub fit:          Option<FitWhen>,
 	/// Editors: the caret element (IME placement, `{caret}` anchors).
-	pub caret:    Option<NodeId>,
+	pub caret:        Option<NodeId>,
 	/// Its element's box size when a fit pass last took it
 	/// ([`FitWhen::box_size`]).
-	size:         [f32; 2],
+	size:             [f32; 2],
 	/// The visible interval a scroll-dependent fitter last fitted to, else
 	/// last read by a fit pass ([`stencil_ui::Document::visible_part`]).
-	sight:        Option<[f32; 2]>,
+	sight:            Option<[f32; 2]>,
 	/// Its [`FitWhen::items`] container's items revision when a fit pass
 	/// last took it.
-	items:        Option<ItemsRevision>,
+	items:            Option<ItemsRevision>,
 	/// Subtree layout revision consumed by the last completed fit.
-	layout:       u64,
+	layout:           u64,
 	/// Dock and layer layout revisions consumed by the last completed fit
 	/// ([`FitWhen::regions`]).
-	region_rev:   [u64; 2],
+	region_rev:       [u64; 2],
 	/// Whether the pointer handlers of `actions` are attached.
-	handlers:     bool,
+	handlers:         bool,
+	/// Whether the pointer handlers of a `drag` container are attached
+	/// ([`crate::drag`]).
+	pub(crate) drags: bool,
 	/// The [`State::pass`] that last drew it.
-	drawn:        u64,
+	drawn:            u64,
 	/// Kind-specific state.
-	pub state:    Option<Box<dyn Any>>,
+	pub state:        Option<Box<dyn Any>>,
 }
 
 impl Mounted {
@@ -1236,6 +1239,9 @@ pub struct State {
 	pub(crate) press:       Option<crate::hold::Press>,
 	/// The open hold menu.
 	pub(crate) hold:        Option<crate::hold::Hold>,
+	/// The `drag` containers and `drop` targets, the drag under way and the
+	/// drop waiting for the program ([`crate::drag`]).
+	pub(crate) drag:        crate::drag::Drags,
 	/// The open full-screen page ([`crate::page`]).
 	pub(crate) page:        Option<crate::page::Page>,
 	/// File texts the host read ([`View::file_read`]), or why not, waiting
@@ -1410,7 +1416,7 @@ pub struct State {
 	/// with.
 	look:                   (u32, u32, u32, u32, u32),
 	/// Whether the next pass re-renders every node (look changed).
-	force:                  bool,
+	pub(crate) force:       bool,
 	/// [`Env::split_diffs`] the DOM was drawn with.
 	split_diffs:            bool,
 	/// [`Env::tab_width`] the DOM was drawn with.
@@ -2331,6 +2337,7 @@ impl View {
 			tray_hooked: false,
 			phone: false,
 			press: None,
+			drag: crate::drag::Drags::default(),
 			hold: None,
 			page: None,
 			reads: HashMap::default(),
@@ -2692,6 +2699,8 @@ impl View {
 		let reflow = cx.st.force | respace(&mut cx);
 		// Where keyed boxes show, before the regions change.
 		crate::transition::before(&mut cx);
+		// After `before`: a dropped child glides on from where it landed.
+		crate::drag::sync(&mut cx);
 		let doc = surface.doc();
 		let force = cx.st.force;
 		cx.st.pass += 1;
@@ -3051,6 +3060,9 @@ impl View {
 			}
 		}
 		if let Some(t) = crate::hovercard::tick(ui, st, now) {
+			due(t);
+		}
+		if let Some(t) = crate::drag::tick(ui, st, now) {
 			due(t);
 		}
 		if let Some(t) = crate::tray::tick(ui, st, now) {
@@ -6071,6 +6083,7 @@ impl Mounted {
 			layout: 0,
 			region_rev: [0; 2],
 			handlers: false,
+			drags: false,
 			drawn: 0,
 			state: None,
 		}
@@ -6170,6 +6183,7 @@ fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId> {
 			}
 		},
 	}
+	crate::drag::kids(cx, node, &m);
 	if props {
 		// After the kind drew: it may keep the card to a part it built.
 		let host = kinds::card_host(&m);
@@ -6695,6 +6709,7 @@ fn common<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	// Inline style is common-prop territory; kinds style children instead.
 	cx.ui.set_style(el, style);
 	common_actions(cx, node, m);
+	crate::drag::props(cx, node, m);
 }
 
 /// Records `actions` and attaches the pointer handlers once.

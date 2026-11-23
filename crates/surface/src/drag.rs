@@ -1,0 +1,786 @@
+//! Drag and drop of a container's children: the common props `drag` and
+//! `drop` (`docs/src/elements/index.md`, `docs/src/protocol/input.md`).
+//!
+//! A node with `drag: act` lets the user pick up any of its children: a
+//! mouse or pen press that moves past a few px, or a finger's long press
+//! (which then opens no menu, with a medium haptic) lifts the child out of
+//! the flow (`.sf-lifted`: its size kept, under the pointer where it was
+//! grabbed) and leaves a slot of its size (`div.sf-deco.sf-drag-slot`)
+//! where it would land among its siblings: before the first one past the
+//! pointer, row by row when they run across (a wrapping row of chips).
+//! Outside the container, over a node with `drop: act` (the smallest one
+//! under the pointer), the slot closes and that node shows the child going
+//! before or after it (`.sf-drop-at[.sf-drop-after][.sf-drop-across]`).
+//! Anywhere else the slot stays where the pointer is nearest. A finger's
+//! drag ticks a selection haptic at each new place.
+//!
+//! Nothing reaches the program until the release, which sends one event:
+//!
+//! - landing at another index: `{"ev":"action","id":<container>,"act":<drag>,
+//!   "item":<child>,"value":<index>}`, the 0-based index the child has among
+//!   the container's children once moved;
+//! - on a `drop` node: `{"ev":"action","id":<drop node>,"act":<drop>,
+//!   "item":<child>,"value":"before"|"after"}`.
+//!
+//! The child then shows where it landed (hidden when it went to a `drop`
+//! node) until the program's next frame redraws the container, or for at
+//! most [`SETTLE_MS`]: a reorder the program makes lands without a jump
+//! back, and one it refuses puts the child back home. A release where the
+//! drag started, a lost pointer or a frame that redraws the container
+//! mid-drag puts it back, gliding home.
+
+use serde_json::json;
+use stencil_hash::HashMap;
+use stencil_kit::motion::{Frame, OUT, frames, timing, translate};
+use stencil_term::Node;
+use stencil_ui::{
+	Event, EventKind, HasUi, NodeId, NodeKind, PointerButton, PointerType, Tag, Ui,
+	anim::Fill,
+	css::{Property, TransformFn},
+	gfx::Rect,
+};
+
+use crate::{
+	Haptic,
+	props::Props,
+	view::{Cx, Mounted, Output, State},
+};
+
+/// How far a mouse press moves before it lifts the child (window px).
+const THRESHOLD: f32 = 4.0;
+
+/// How long a landed child shows where it landed when no frame redraws its
+/// container (ms).
+const SETTLE_MS: f64 = 1500.0;
+
+/// How long a released child glides into its place (ms).
+const GLIDE_MS: f64 = 180.0;
+
+/// The view's drag containers and drop targets, the drag under way and the
+/// drop waiting for the program.
+#[derive(Default)]
+pub struct Drags {
+	/// `drag` containers' actions, by node id.
+	lists:  HashMap<String, String>,
+	/// `drop` targets' actions, by node id.
+	drops:  HashMap<String, String>,
+	/// The child pressed or lifted.
+	held:   Option<Held>,
+	/// The child released, until the program answers.
+	landed: Option<Landed>,
+}
+
+/// A child pressed (armed) or lifted.
+struct Held {
+	/// The container's node id.
+	list:    String,
+	/// Its `drag` action.
+	act:     String,
+	/// The child's node id.
+	item:    String,
+	/// The child's element.
+	el:      NodeId,
+	/// The element the children sit in.
+	parent:  NodeId,
+	/// The element after the child when it was pressed (`None`: last).
+	home:    Option<NodeId>,
+	/// The child's index among the container's children.
+	from:    usize,
+	/// Where the press was (window px).
+	press:   (f32, f32),
+	/// Where the pointer is (window px).
+	pointer: (f32, f32),
+	/// A finger's (lifted by its long press).
+	touch:   bool,
+	/// The child left the flow and follows the pointer.
+	lifted:  bool,
+	/// The children run across (rows) rather than down.
+	across:  bool,
+	/// Where in the child it was grabbed (window px).
+	grab:    (f32, f32),
+	/// The translation applied to the child (window px).
+	shift:   (f32, f32),
+	/// The slot open where it would land.
+	slot:    Option<NodeId>,
+	/// Where it would land.
+	target:  Option<Target>,
+}
+
+/// Where a lifted child would land.
+#[derive(Clone, PartialEq)]
+enum Target {
+	/// Its container, before the `n`th of its other children.
+	Slot(usize),
+	/// Before or after `drop` node `id`.
+	Drop {
+		/// The node's id.
+		id:     String,
+		/// Its `drop` action.
+		act:    String,
+		/// Its element.
+		el:     NodeId,
+		/// After it, not before.
+		after:  bool,
+		/// It sits in a row: before is left of it.
+		across: bool,
+	},
+}
+
+/// A child released, shown where it landed until the program answers.
+struct Landed {
+	/// The container's node id.
+	list:   String,
+	/// The child's element.
+	el:     NodeId,
+	/// The element the children sit in.
+	parent: NodeId,
+	/// The element it goes back before (`None`: last).
+	home:   Option<NodeId>,
+	/// When it goes back unanswered (document ms).
+	until:  f64,
+}
+
+/// Records node `node`'s `drag` and `drop` props (from the common props) and
+/// hooks a container's pointer handlers once.
+pub(crate) fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	let p = Props(node.props());
+	let id = node.id();
+	let drag = p.str("drag").filter(|a| !a.is_empty());
+	let drop = p.str("drop").filter(|a| !a.is_empty());
+	cx.ui.toggle_class(m.el, "sf-drop", drop.is_some());
+	match drop {
+		Some(act) => {
+			cx.st.drag.drops.insert(id.to_owned(), act.to_owned());
+		},
+		None if !cx.st.drag.drops.is_empty() => {
+			cx.st.drag.drops.remove(id);
+		},
+		None => {},
+	}
+	cx.ui.toggle_class(m.el, "sf-drag", drag.is_some());
+	let Some(act) = drag else {
+		if !cx.st.drag.lists.is_empty() && cx.st.drag.lists.remove(id).is_some() {
+			for kid in &m.kids {
+				if let Some(k) = cx.st.nodes.get(kid) {
+					cx.ui.remove_class(k.el, "sf-drag-item");
+				}
+			}
+		}
+		return;
+	};
+	cx.st.drag.lists.insert(id.to_owned(), act.to_owned());
+	if m.drags {
+		return;
+	}
+	m.drags = true;
+	let list = id.to_owned();
+	cx.on(m.el, EventKind::PointerDown, move |st, ui, ev| press(st, ui, &list, ev));
+	let list = id.to_owned();
+	cx.on(m.el, EventKind::PointerMove, move |st, ui, ev| follow(st, ui, &list, ev));
+	let list = id.to_owned();
+	cx.on(m.el, EventKind::PointerUp, move |st, ui, ev| release(st, ui, &list, ev));
+	for kind in [EventKind::PointerCancel, EventKind::LostPointerCapture] {
+		let list = id.to_owned();
+		cx.on(m.el, kind, move |st, ui, _| {
+			if st.drag.held.as_ref().is_some_and(|h| h.list == list) {
+				finish(st, ui, false);
+			}
+		});
+	}
+}
+
+/// Marks the children of `drag` container `node` (drawn as `m`), which grab
+/// rather than select (`.sf-drag-item`).
+pub(crate) fn kids<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
+	if cx.st.drag.lists.is_empty() || !cx.st.drag.lists.contains_key(node.id()) {
+		return;
+	}
+	for kid in &m.kids {
+		if let Some(k) = cx.st.nodes.get(kid) {
+			cx.ui.add_class(k.el, "sf-drag-item");
+		}
+	}
+}
+
+/// A press in container `list`: arms the drag of the child under it (a
+/// mouse's or pen's primary press), or lifts it at once (a finger's long
+/// press, which the engine delivers as a secondary press), taking that
+/// press from every menu.
+fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, list: &str, ev: &mut Event) {
+	if !st.listens {
+		return;
+	}
+	let touch = ev.pointer.kind == PointerType::Touch;
+	let long = touch && ev.button == PointerButton::Secondary;
+	if !long && (touch || ev.button != PointerButton::Primary) {
+		return;
+	}
+	let Some(list_el) = st.nodes.get(list).map(|m| m.el) else {
+		return;
+	};
+	if let Some(h) = &st.drag.held {
+		// A container inside this one took the press.
+		if !h.lifted
+			&& h.list != list
+			&& ui.contains(h.el)
+			&& ui.inclusive_ancestors(h.el).any(|n| n == list_el)
+		{
+			return;
+		}
+		// What is left of a press that never ended.
+		finish(st, ui, false);
+	}
+	let Some(act) = st.drag.lists.get(list) else {
+		return;
+	};
+	let Some(m) = st.nodes.get(list) else {
+		return;
+	};
+	if ui
+		.closest(ev.target, "input,textarea,button,select")
+		.is_some()
+	{
+		return;
+	}
+	// The child holding the press: the element up from it with the id of one.
+	let hit = ui
+		.inclusive_ancestors(ev.target)
+		.take_while(|&n| n != m.el)
+		.find_map(|n| {
+			let id = ui.attr(n, "data-id").and_then(|v| v.text())?;
+			Some((m.kids.iter().position(|k| *k == *id)?, n))
+		});
+	let Some((from, el)) = hit else {
+		return;
+	};
+	let Some(parent) = ui.parent(el) else {
+		return;
+	};
+	let siblings = ui.children(parent);
+	let home = siblings
+		.iter()
+		.position(|&c| c == el)
+		.and_then(|at| siblings.get(at + 1))
+		.copied();
+	st.drag.held = Some(Held {
+		list: list.to_owned(),
+		act: act.clone(),
+		item: m.kids[from].clone(),
+		el,
+		parent,
+		home,
+		from,
+		press: (ev.x, ev.y),
+		pointer: (ev.x, ev.y),
+		touch,
+		lifted: false,
+		across: false,
+		grab: (0.0, 0.0),
+		shift: (0.0, 0.0),
+		slot: None,
+		target: None,
+	});
+	if long {
+		// The finger's hold is the drag's: no hold menu, no pane menu.
+		ev.stop();
+		ev.prevent();
+		lift(st, ui);
+		follow_pointer(st, ui);
+		st.out.push(Output::Haptic(Haptic::Medium));
+		st.dirty = true;
+	}
+}
+
+/// The pointer moved over container `list`: past the threshold the pressed
+/// child lifts; a lifted one follows it and its slot moves to where it would
+/// land.
+fn follow<A: 'static>(st: &mut State, ui: &mut Ui<A>, list: &str, ev: &mut Event) {
+	let Some(h) = st.drag.held.as_mut().filter(|h| h.list == list) else {
+		return;
+	};
+	h.pointer = (ev.x, ev.y);
+	if !h.lifted {
+		let (dx, dy) = (ev.x - h.press.0, ev.y - h.press.1);
+		if dx.hypot(dy) < THRESHOLD {
+			return;
+		}
+		lift(st, ui);
+	}
+	ev.prevent();
+	ev.stop();
+	follow_pointer(st, ui);
+	retarget(st, ui);
+}
+
+/// The release over container `list`: a lifted child lands (a press that
+/// never lifted was a click).
+fn release<A: 'static>(st: &mut State, ui: &mut Ui<A>, list: &str, ev: &mut Event) {
+	let Some(h) = st.drag.held.as_ref().filter(|h| h.list == list) else {
+		return;
+	};
+	// The long press's own release: the finger is still down.
+	if h.touch && ev.button == PointerButton::Secondary {
+		return;
+	}
+	if !h.lifted {
+		st.drag.held = None;
+		return;
+	}
+	ev.prevent();
+	ev.stop();
+	finish(st, ui, true);
+}
+
+/// Takes the held child out of the flow, a slot of its size left in its
+/// place.
+fn lift<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
+	let Some(list_el) = st
+		.drag
+		.held
+		.as_ref()
+		.and_then(|h| st.nodes.get(&h.list))
+		.map(|m| m.el)
+	else {
+		return;
+	};
+	let boxes = st
+		.drag
+		.held
+		.as_ref()
+		.map_or_default(|h| shown(st, ui, h, true));
+	let Some(h) = st.drag.held.as_mut() else {
+		return;
+	};
+	let _span = tracing::debug_span!("surface_drag", list = %h.list, item = %h.item).entered();
+	h.across = runs_across(boxes.iter().map(|s| s.1));
+	let r = ui.rect(h.el);
+	let z = ui.zoom_of(h.el);
+	h.grab = (h.press.0 - r.x, h.press.1 - r.y);
+	h.lifted = true;
+	ui.deny_click();
+	let slot = ui.create(Tag::Div);
+	// `.sf-deco`: the view's placement of the children leaves it be.
+	ui.add_class(slot, "sf-deco");
+	ui.add_class(slot, "sf-drag-slot");
+	ui.set_attr(slot, "aria-hidden", "true");
+	ui.style(slot)
+		.set(Property::Width, z.local(r.w))
+		.set(Property::Height, z.local(r.h));
+	ui.insert_before(h.parent, slot, Some(h.el));
+	h.slot = Some(slot);
+	h.target = Some(Target::Slot(h.from));
+	ui.add_class(h.el, "sf-lifted");
+	ui.style(h.el)
+		.set(Property::Width, z.local(r.w))
+		.set(Property::Height, z.local(r.h));
+	ui.add_class(list_el, "sf-dragging");
+	ui.set_pointer_capture(list_el);
+	st.dirty = true;
+}
+
+/// Puts the lifted child under the pointer where it was grabbed.
+fn follow_pointer<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
+	let Some(h) = st.drag.held.as_mut().filter(|h| h.lifted) else {
+		return;
+	};
+	let r = ui.rect(h.el);
+	let z = ui.zoom_of(h.el);
+	// Where it lies untranslated, then the shift putting the grabbed point
+	// under the pointer.
+	let base = (r.x - h.shift.0, r.y - h.shift.1);
+	h.shift = (h.pointer.0 - h.grab.0 - base.0, h.pointer.1 - h.grab.1 - base.1);
+	ui.style(h.el)
+		.set(Property::Transform, TransformFn::translate(z.local(h.shift.0), z.local(h.shift.1)));
+}
+
+/// Moves the slot (or the drop mark) to where the lifted child would land.
+fn retarget<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
+	let Some(h) = st.drag.held.as_ref().filter(|h| h.lifted) else {
+		return;
+	};
+	let Some(list_el) = st.nodes.get(&h.list).map(|m| m.el) else {
+		return;
+	};
+	let (x, y) = h.pointer;
+	let inside = holds(ui.rect(list_el), x, y);
+	let drop = if inside {
+		None
+	} else {
+		drop_at(st, ui, h, x, y)
+	};
+	let others = others(st, h);
+	let target = drop.unwrap_or_else(|| {
+		let shown = shown(st, ui, h, false);
+		Target::Slot(index_at(&shown, others.len(), h.across, x, y))
+	});
+	let Some(h) = st.drag.held.as_mut() else {
+		return;
+	};
+	if h.target.as_ref() == Some(&target) {
+		return;
+	}
+	if let Some(Target::Drop { el, .. }) = h.target.replace(target.clone()) {
+		unmark(ui, el);
+	}
+	let Some(slot) = h.slot else {
+		return;
+	};
+	match target {
+		Target::Slot(at) => {
+			let before = others.get(at).copied().or_else(|| {
+				// After the last other child: before whatever follows it.
+				let last = *others.last()?;
+				let kids = ui.children(h.parent);
+				let i = kids.iter().position(|&c| c == last)?;
+				kids[i + 1..].iter().copied().find(|&c| c != slot)
+			});
+			ui.remove_class(slot, "sf-gone");
+			ui.insert_before(h.parent, slot, before);
+		},
+		Target::Drop { el, after, across, .. } => {
+			ui.add_class(slot, "sf-gone");
+			ui.add_class(el, "sf-drop-at");
+			ui.toggle_class(el, "sf-drop-after", after);
+			ui.toggle_class(el, "sf-drop-across", across);
+		},
+	}
+	if h.touch {
+		st.out.push(Output::Haptic(Haptic::Selection));
+	}
+	st.dirty = true;
+}
+
+/// Ends the drag under way: when `commit`, the lifted child lands where its
+/// slot or drop mark shows and the program hears of it; else it goes home.
+fn finish<A: 'static>(st: &mut State, ui: &mut Ui<A>, commit: bool) {
+	let Some(h) = st.drag.held.take() else {
+		return;
+	};
+	if !h.lifted {
+		return;
+	}
+	if let Some(el) = st.nodes.get(&h.list).map(|m| m.el) {
+		ui.remove_class(el, "sf-dragging");
+	}
+	ui.release_pointer_capture();
+	if let Some(Target::Drop { el, .. }) = &h.target {
+		unmark(ui, *el);
+	}
+	let alive = ui.contains(h.el);
+	let floated = alive.then(|| ui.rect(h.el));
+	if alive {
+		ui.remove_class(h.el, "sf-lifted");
+		ui.style(h.el)
+			.clear(Property::Transform)
+			.clear(Property::Width)
+			.clear(Property::Height);
+	}
+	let target = if commit && alive {
+		h.target.clone()
+	} else {
+		None
+	};
+	let landed = match target {
+		Some(Target::Slot(at)) if at != h.from => {
+			if let Some(slot) = h.slot {
+				ui.insert_before(h.parent, h.el, Some(slot));
+			}
+			st.event(json!({
+				"ev": "action", "id": h.list, "act": h.act, "item": h.item, "value": at,
+			}));
+			true
+		},
+		Some(Target::Drop { id, act, after, .. }) => {
+			ui.add_class(h.el, "sf-drag-gone");
+			let side = if after { "after" } else { "before" };
+			st.event(json!({
+				"ev": "action", "id": id, "act": act, "item": h.item, "value": side,
+			}));
+			true
+		},
+		_ => false,
+	};
+	if let Some(slot) = h.slot
+		&& ui.contains(slot)
+	{
+		ui.remove(slot);
+	}
+	if landed {
+		st.drag.landed = Some(Landed {
+			list:   h.list,
+			el:     h.el,
+			parent: h.parent,
+			home:   h.home,
+			until:  ui.now + SETTLE_MS,
+		});
+		if h.touch {
+			st.out.push(Output::Haptic(Haptic::Light));
+		}
+	}
+	if let Some(from) = floated
+		&& !ui.has_class(h.el, "sf-drag-gone")
+	{
+		glide(st, ui, h.el, from);
+	}
+	st.dirty = true;
+}
+
+/// Before the regions draw a new document: a drag whose container the frame
+/// redraws (or whose child went) goes home, and a landed child whose
+/// container it redraws goes back where the program's order puts it.
+pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) {
+	let doc = cx.doc();
+	// A forced redraw (a new font, zoom or setting) draws every node again.
+	let redrawn = |st: &State, list: &str| match (doc.get(list), st.nodes.get(list)) {
+		(Some(node), Some(m)) => st.force || node.subtree() != m.subtree,
+		_ => true,
+	};
+	if cx
+		.st
+		.drag
+		.held
+		.as_ref()
+		.is_some_and(|h| redrawn(cx.st, &h.list) || !cx.ui.contains(h.el))
+	{
+		finish(cx.st, cx.ui, false);
+	}
+	if cx
+		.st
+		.drag
+		.landed
+		.as_ref()
+		.is_some_and(|l| redrawn(cx.st, &l.list))
+	{
+		settle(cx.st, cx.ui, false);
+	}
+}
+
+/// Puts a landed child the program left unanswered back home once its time
+/// is up; returns when that is (document ms) while it waits.
+pub(crate) fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64> {
+	let until = st.drag.landed.as_ref()?.until;
+	if now < until {
+		return Some(until);
+	}
+	settle(st, ui, true);
+	None
+}
+
+/// Puts the landed child back home and shown, gliding there when `glides`.
+fn settle<A: 'static>(st: &mut State, ui: &mut Ui<A>, glides: bool) {
+	let Some(l) = st.drag.landed.take() else {
+		return;
+	};
+	if !ui.contains(l.el) {
+		return;
+	}
+	let was = ui.rect(l.el);
+	let hidden = ui.has_class(l.el, "sf-drag-gone");
+	ui.remove_class(l.el, "sf-drag-gone");
+	if ui.contains(l.parent)
+		&& ui.parent(l.el) == Some(l.parent)
+		&& l.home.is_none_or(|n| ui.parent(n) == Some(l.parent))
+	{
+		ui.insert_before(l.parent, l.el, l.home);
+	}
+	if glides && !hidden {
+		glide(st, ui, l.el, was);
+	}
+	st.dirty = true;
+}
+
+/// Glides `el` from box `from` into where it is laid out now.
+fn glide<A: 'static>(st: &State, ui: &mut Ui<A>, el: NodeId, from: Rect) {
+	if st.motionless(ui) {
+		return;
+	}
+	let to = ui.rect(el);
+	let (dx, dy) = (from.x - to.x, from.y - to.y);
+	if dx.abs() < 0.5 && dy.abs() < 0.5 {
+		return;
+	}
+	let z = ui.zoom_of(el);
+	ui.animate(
+		el,
+		frames([
+			Frame::new()
+				.set(Property::Transform, translate(f64::from(z.local(dx)), f64::from(z.local(dy)))),
+			Frame::new().set(Property::Transform, translate(0.0, 0.0)),
+		]),
+		timing(GLIDE_MS, OUT, Fill::None),
+	);
+}
+
+/// Takes the drop mark off `el`.
+fn unmark<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
+	if ui.contains(el) {
+		ui.remove_class(el, "sf-drop-at");
+		ui.remove_class(el, "sf-drop-after");
+		ui.remove_class(el, "sf-drop-across");
+	}
+}
+
+/// The elements of the held child's siblings, in order.
+fn others(st: &State, h: &Held) -> Vec<NodeId> {
+	st.nodes.get(&h.list).map_or_default(|m| {
+		m.kids
+			.iter()
+			.filter(|k| **k != h.item)
+			.filter_map(|k| st.nodes.get(k).map(|n| n.el))
+			.collect()
+	})
+}
+
+/// The boxes of the container's children that take room, with their index
+/// among the held child's siblings (`with`: the held child too, at its
+/// index among all of them).
+fn shown<A: 'static>(st: &State, ui: &mut Ui<A>, h: &Held, with: bool) -> Vec<(usize, Rect)> {
+	let Some(m) = st.nodes.get(&h.list) else {
+		return Vec::new();
+	};
+	m.kids
+		.iter()
+		.filter(|k| with || **k != h.item)
+		.enumerate()
+		.filter_map(|(i, k)| Some((i, st.nodes.get(k)?.el)))
+		.filter_map(|(i, el)| {
+			let r = ui.rect(el);
+			(r.w > 0.0 || r.h > 0.0).then_some((i, r))
+		})
+		.collect()
+}
+
+/// Whether boxes `rects`, in order, run across: one starts right of the one
+/// before it, on its line.
+fn runs_across(rects: impl IntoIterator<Item = Rect>) -> bool {
+	let mut last: Option<Rect> = None;
+	for r in rects {
+		if let Some(a) = last
+			&& r.x >= a.x + a.w - 1.0
+			&& r.y < a.y + a.h
+			&& a.y < r.y + r.h
+		{
+			return true;
+		}
+		last = Some(r);
+	}
+	false
+}
+
+/// The index among `len` siblings, of which `shown` take room, that a child
+/// dropped at `(x, y)` takes: before the first shown one past the pointer
+/// (below its middle; `across`: on a later row, or on the pointer's row
+/// right of its middle).
+fn index_at(shown: &[(usize, Rect)], len: usize, across: bool, x: f32, y: f32) -> usize {
+	if !across {
+		return shown
+			.iter()
+			.find(|(_, r)| y < r.y + r.h / 2.0)
+			.map_or(len, |s| s.0);
+	}
+	// Rows: a box starting below the middle of the row so far starts the
+	// next.
+	let mut rows: Vec<(f32, f32)> = Vec::new();
+	let mut row_of = Vec::with_capacity(shown.len());
+	for (_, r) in shown {
+		match rows.last_mut() {
+			Some((top, bottom)) if r.y < *top + (*bottom - *top) / 2.0 => {
+				*bottom = (*bottom).max(r.y + r.h);
+			},
+			_ => rows.push((r.y, r.y + r.h)),
+		}
+		row_of.push(rows.len() - 1);
+	}
+	let row = rows
+		.iter()
+		.position(|&(_, bottom)| y < bottom)
+		.unwrap_or_else(|| rows.len().saturating_sub(1));
+	shown
+		.iter()
+		.zip(row_of)
+		.find(|((_, r), at)| *at > row || (*at == row && x < r.x + r.w / 2.0))
+		.map_or(len, |((i, _), _)| *i)
+}
+
+/// The `drop` node under `(x, y)` that the held child may land on (the
+/// smallest; not the child or inside it), and on which side of it.
+fn drop_at<A: 'static>(st: &State, ui: &mut Ui<A>, h: &Held, x: f32, y: f32) -> Option<Target> {
+	let mut best: Option<(f32, Target)> = None;
+	for (id, act) in &st.drag.drops {
+		let Some(el) = st.nodes.get(id).map(|m| m.el) else {
+			continue;
+		};
+		if !ui.contains(el) || ui.inclusive_ancestors(el).any(|n| n == h.el) {
+			continue;
+		}
+		let r = ui.rect(el);
+		if !holds(r, x, y) {
+			continue;
+		}
+		let area = r.w * r.h;
+		// The smallest wins; of two as large, the one inside the other.
+		if let Some((best_area, Target::Drop { el: best_el, .. })) = &best
+			&& area >= *best_area
+			&& !ui.ancestors(el).any(|n| n == *best_el)
+		{
+			continue;
+		}
+		let across = ui.parent(el).is_some_and(|p| {
+			let kids: Vec<NodeId> = ui
+				.children(p)
+				.iter()
+				.copied()
+				.filter(|&c| !matches!(ui.node(c).kind, NodeKind::Text(_)))
+				.collect();
+			let rects: Vec<Rect> = kids.into_iter().map(|c| ui.rect(c)).collect();
+			runs_across(rects.into_iter().filter(|r| r.w > 0.0 || r.h > 0.0))
+		});
+		let after = if across {
+			x > r.x + r.w / 2.0
+		} else {
+			y > r.y + r.h / 2.0
+		};
+		best = Some((area, Target::Drop { id: id.clone(), act: act.clone(), el, after, across }));
+	}
+	best.map(|(_, t)| t)
+}
+
+/// Whether box `r` holds point `(x, y)`.
+fn holds(r: Rect, x: f32, y: f32) -> bool {
+	x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
+		Rect { x, y, w, h }
+	}
+
+	#[test]
+	fn a_column_lands_before_the_first_middle_below_the_pointer() {
+		let shown = [(0, rect(0.0, 0.0, 100.0, 20.0)), (1, rect(0.0, 20.0, 100.0, 20.0))];
+		assert_eq!(index_at(&shown, 2, false, 50.0, 5.0), 0);
+		assert_eq!(index_at(&shown, 2, false, 50.0, 15.0), 1);
+		assert_eq!(index_at(&shown, 2, false, 50.0, 35.0), 2);
+	}
+
+	#[test]
+	fn wrapped_rows_land_by_row_then_across() {
+		// Two rows of two chips.
+		let shown = [
+			(0, rect(0.0, 0.0, 40.0, 20.0)),
+			(1, rect(50.0, 0.0, 40.0, 20.0)),
+			(2, rect(0.0, 30.0, 40.0, 20.0)),
+			(3, rect(50.0, 30.0, 40.0, 20.0)),
+		];
+		assert!(runs_across(shown.iter().map(|s| s.1)));
+		assert_eq!(index_at(&shown, 4, true, 60.0, 10.0), 1);
+		assert_eq!(index_at(&shown, 4, true, 95.0, 10.0), 2);
+		assert_eq!(index_at(&shown, 4, true, 5.0, 40.0), 2);
+		assert_eq!(index_at(&shown, 4, true, 95.0, 40.0), 4);
+		// Above the first row: on it.
+		assert_eq!(index_at(&shown, 4, true, 60.0, -10.0), 1);
+	}
+}
