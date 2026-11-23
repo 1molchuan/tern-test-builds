@@ -37,7 +37,13 @@ fn extended_color<'a>(first: &[u32], rest: &mut impl Iterator<Item = &'a [u32]>)
 
 /// Applies SGR to the cursor's packed style.
 pub(super) fn apply_sgr(style: &mut Style, params: &Params) {
-	apply_sgr_groups(style, params.iter());
+	if let Some(values) = params.scalars() {
+		// Plain SGR lists and their semicolon extended colors need no
+		// group-offset lookup for each attribute or color component.
+		apply_sgr_groups(style, values.iter().map(std::slice::from_ref));
+	} else {
+		apply_sgr_groups(style, params.iter());
+	}
 }
 
 /// Applies SGR parameter groups (each `;`-separated group with its `:`

@@ -1615,7 +1615,16 @@ impl Line {
 	pub(crate) fn repeat_cell(&mut self, from: usize, to: usize, cell: Cell) {
 		self.invalidate();
 		self.settle(from, to, false);
-		self.cells.get_mut()[from..to].fill(cell);
+		let cells = &mut self.cells.get_mut()[from..to];
+		if cells.len() < 32 {
+			cells.fill(cell);
+		} else {
+			// Two 24-byte cells tile three vector stores. The setup pays
+			// for long REP runs, not for a short tab.
+			let (pairs, tail) = cells.as_chunks_mut::<2>();
+			pairs.fill([cell; 2]);
+			tail.fill(cell);
+		}
 		self.grow_blank_from(to);
 		self.touched(from);
 	}

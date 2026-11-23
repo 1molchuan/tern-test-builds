@@ -75,69 +75,33 @@ impl Screen {
 		Self::one(csi).map(|n| n as usize)
 	}
 
+	/// Plain cursor/edit commands whose only parameter defaults to zero.
+	/// Shared by the parser's scalar path and a split or grouped CSI.
+	pub(super) fn csi_cursor_edit(&mut self, op: u8, n: u32) -> bool {
+		match op {
+			b'@' => self.insert_blanks(n.max(1) as usize),
+			b'b' => self.repeat(n.clamp(1, 65_535) as usize),
+			b'A' => self.cursor_vertical(n as usize, true, false),
+			b'B' | b'e' => self.cursor_vertical(n as usize, false, false),
+			b'C' | b'a' => self.cursor_forward(n as usize),
+			b'D' => self.cursor_back(n as usize, false),
+			b'E' => self.cursor_vertical(n as usize, false, true),
+			b'F' => self.cursor_vertical(n as usize, true, true),
+			b'G' | b'`' => self.cursor_to_column(n as usize),
+			b'd' => self.cursor_to_line(n as usize),
+			b'J' => self.erase_display(n, false),
+			b'K' => self.erase_line(n, false),
+			b'L' => self.insert_lines(n.max(1) as usize),
+			b'M' => self.delete_lines(n.max(1) as usize),
+			b'P' => self.delete_chars(n.max(1) as usize),
+			_ => return false,
+		}
+		true
+	}
+
 	pub(super) fn csi_dispatch(&mut self, csi: &Csi<'_>) {
-		const REP_MAX: u32 = 65_535;
 		let params = csi.params;
 		match (csi.leader, csi.intermediates, csi.final_byte) {
-			// Insert characters.
-			(None, [], b'@') => {
-				if let Some(n) = Self::count(csi) {
-					self.insert_blanks(n);
-				}
-			},
-			(None, [], b'b') => {
-				if let Some(n) = Self::count(csi) {
-					self.repeat(n.min(REP_MAX as usize));
-				}
-			},
-			// CUU.
-			(None, [], b'A') => {
-				if let Some(n) = Self::one(csi) {
-					self.cursor_vertical(n as usize, true, false);
-				}
-			},
-			// CUD / VPR.
-			(None, [], b'B' | b'e') => {
-				if let Some(n) = Self::one(csi) {
-					self.cursor_vertical(n as usize, false, false);
-				}
-			},
-			// CUF / HPR.
-			(None, [], b'C' | b'a') => {
-				if let Some(n) = Self::one(csi) {
-					self.cursor_forward(n as usize);
-				}
-			},
-			// CUB.
-			(None, [], b'D') => {
-				if let Some(n) = Self::one(csi) {
-					self.cursor_back(n as usize, false);
-				}
-			},
-			// CNL: down and to column 0.
-			(None, [], b'E') => {
-				if let Some(n) = Self::one(csi) {
-					self.cursor_vertical(n as usize, false, true);
-				}
-			},
-			// CPL: up and to column 0.
-			(None, [], b'F') => {
-				if let Some(n) = Self::one(csi) {
-					self.cursor_vertical(n as usize, true, true);
-				}
-			},
-			// CHA / HPA.
-			(None, [], b'G' | b'`') => {
-				if let Some(n) = Self::one(csi) {
-					self.cursor_to_column(n as usize);
-				}
-			},
-			// VPA.
-			(None, [], b'd') => {
-				if let Some(n) = Self::one(csi) {
-					self.cursor_to_line(n as usize);
-				}
-			},
 			// CUP / HVP.
 			(None, [], b'H' | b'f') => {
 				if params.len() <= 2 {
@@ -158,45 +122,16 @@ impl Screen {
 					self.back_tab(n as usize);
 				}
 			},
-			// ED.
-			(None, [], b'J') => {
-				if let Some(n) = Self::one(csi) {
-					self.erase_display(n, false);
-				}
-			},
 			// Selective ED.
 			(Some(b'?'), [], b'J') => {
 				if let Some(n) = Self::one(csi) {
 					self.erase_display(n, true);
 				}
 			},
-			// EL.
-			(None, [], b'K') => {
-				if let Some(n) = Self::one(csi) {
-					self.erase_line(n, false);
-				}
-			},
 			// Selective EL.
 			(Some(b'?'), [], b'K') => {
 				if let Some(n) = Self::one(csi) {
 					self.erase_line(n, true);
-				}
-			},
-			// IL / DL.
-			(None, [], b'L') => {
-				if let Some(n) = Self::count(csi) {
-					self.insert_lines(n);
-				}
-			},
-			(None, [], b'M') => {
-				if let Some(n) = Self::count(csi) {
-					self.delete_lines(n);
-				}
-			},
-			// DCH.
-			(None, [], b'P') => {
-				if let Some(n) = Self::count(csi) {
-					self.delete_chars(n);
 				}
 			},
 			// XTPUSHCOLORS / XTPOPCOLORS / XTREPORTCOLORS.
@@ -400,6 +335,11 @@ impl Screen {
 			(None, [b'*'], b'x') => {
 				if let Some(n) = Self::one(csi) {
 					self.modes.decsace = n == 2;
+				}
+			},
+			(None, [], op) => {
+				if let Some(n) = Self::one(csi) {
+					self.csi_cursor_edit(op, n);
 				}
 			},
 			_ => {},
@@ -709,6 +649,41 @@ mod tests {
 		let mut s = screen(4, 2, "\x07\x07");
 		assert_eq!(s.take_events().len(), 2);
 		assert_eq!(s.take_events(), []);
+	}
+
+	#[test]
+	fn scalar_and_incremental_csi_agree() {
+		let mut whole = Screen::new(12, 5);
+		let mut split = Screen::new(12, 5);
+		// Bytewise input never enters the complete-CSI path. Compare after
+		// each step so a later reset or erase can't hide an earlier error.
+		let steps: &[&[u8]] = &[
+			b"\x1b[2;4r\x1b[?6h\x1b[2;3H",
+			b"\x1b[1;38;2;40;50;60mX",
+			b"\x1b[31mY\x1b[3b",
+			b"\x1b[D\x1b[0@Z",
+			b"\x1b[2A\x1b[0B\x1b[3C\x1b[4G",
+			b"\x1b[4:3mU\x1b[24m",
+			b"\x1b[5D\x1b[2P\x1b[K",
+			b"\x1b[7;9D\x1b[2:8C", // Too many groups; then one group with a subparameter.
+			b"\x1b[1\x07A\x1b[6n", // Embedded control and a query with side effects.
+			b"\x1b[99999999999999999DZ\x1b[mR",
+			b"\x1b[2L\x1b[M\x1b[J",
+		];
+		for &step in steps {
+			whole.feed(step);
+			for byte in step.chunks(1) {
+				split.feed(byte);
+			}
+			assert_eq!(whole.cursor(), split.cursor());
+			assert_eq!(whole.cursor.style, split.cursor.style);
+			assert_eq!(whole.used_rows(), split.used_rows());
+			assert_eq!(whole.take_events(), split.take_events());
+			assert_eq!(whole.take_replies(), split.take_replies());
+			for row in 0..whole.rows() {
+				assert_eq!(whole.runs(row), split.runs(row), "after {step:?}, row {row}");
+			}
+		}
 	}
 
 	#[test]

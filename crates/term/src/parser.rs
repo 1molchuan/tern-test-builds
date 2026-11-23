@@ -71,6 +71,11 @@ pub(crate) trait Handler {
 	fn execute(&mut self, byte: u8);
 	/// A complete CSI sequence.
 	fn csi(&mut self, csi: &Csi<'_>);
+	/// A complete, unprefixed CSI with no intermediates and at most one
+	/// scalar parameter. Return true if handled without building `Params`.
+	fn csi_scalar(&mut self, _final_byte: u8, _param: Option<u32>) -> bool {
+		false
+	}
 	/// An ESC sequence: intermediates (0x20..=0x2f, e.g. `ESC ( B` and
 	/// `ESC SP F` arrive here) and the final byte, which may be any byte.
 	fn esc(&mut self, intermediates: &[u8], final_byte: u8);
@@ -179,6 +184,11 @@ impl Params {
 		} else {
 			self.values[usize::from(self.starts[i])]
 		}
+	}
+
+	/// Contiguous parameter values if every group consists of one scalar.
+	pub(crate) fn scalars(&self) -> Option<&[u32]> {
+		(self.nvalues == self.ngroups).then(|| &self.values[..self.len()])
 	}
 
 	/// Every group, in order.
@@ -1163,44 +1173,49 @@ impl Parser {
 
 		// Only the values and group boundaries escape this call. Do not
 		// initialize or update the incremental parser for a complete CSI.
-		let params = &mut self.csi.params;
 		let mut nvalues = 0;
 		let mut ngroups = 0;
-		while matches!(byte, b'0'..=b'9' | b';' | b':') {
-			loop {
-				let value = if byte.is_ascii_digit() {
-					let mut value = u32::from(byte - b'0');
-					let start = at;
-					loop {
-						at += 1;
-						byte = *bytes.get(at)?;
-						if !byte.is_ascii_digit() {
-							break;
-						}
-						if at - start < usize::from(MAX_CSI_DIGITS) {
-							// Only the low 32 bits are delivered.
-							value = value.wrapping_mul(10).wrapping_add(u32::from(byte - b'0'));
-						}
+		let mut group_start = 0;
+		loop {
+			let digit = byte.is_ascii_digit();
+			let mut value = 0u32;
+			if digit {
+				value = u32::from(byte - b'0');
+				let start = at;
+				loop {
+					at += 1;
+					byte = *bytes.get(at)?;
+					if !byte.is_ascii_digit() {
+						break;
 					}
-					value
-				} else if matches!(byte, b';' | b':') {
-					0
-				} else {
-					// A trailing colon has no value after it.
-					break;
-				};
-				*params.values.get_mut(nvalues)? = value;
+					if at - start < usize::from(MAX_CSI_DIGITS) {
+						// Only the low 32 bits are delivered.
+						value = value.wrapping_mul(10).wrapping_add(u32::from(byte - b'0'));
+					}
+				}
+			}
+			if nvalues == 0 && leader.is_none() && is_csi_trailer(byte) {
+				// The whole sequence is known before touching group storage.
+				self.flush_print(handler);
+				if handler.csi_scalar(byte, digit.then_some(value)) {
+					return Some(at + 1);
+				}
+			}
+			if digit || matches!(byte, b';' | b':') {
+				*self.csi.params.values.get_mut(nvalues)? = value;
 				nvalues += 1;
-				if byte != b':' {
+			}
+			if byte != b':' {
+				// A trailing separator has no value after it. A trailing
+				// colon can still leave a group to close.
+				if nvalues != group_start {
+					ngroups += 1;
+					self.csi.params.starts[ngroups] = nvalues as u16;
+					group_start = nvalues;
+				}
+				if byte != b';' {
 					break;
 				}
-				at += 1;
-				byte = *bytes.get(at)?;
-			}
-			ngroups += 1;
-			params.starts[ngroups] = nvalues as u16;
-			if byte != b';' {
-				break;
 			}
 			at += 1;
 			byte = *bytes.get(at)?;
@@ -1214,8 +1229,8 @@ impl Parser {
 		if !is_csi_trailer(byte) {
 			return None;
 		}
-		params.ngroups = ngroups as u16;
-		params.nvalues = nvalues as u16;
+		self.csi.params.ngroups = ngroups as u16;
+		self.csi.params.nvalues = nvalues as u16;
 		self.flush_print(handler);
 		handler.csi(&Csi {
 			leader,
@@ -1532,6 +1547,16 @@ mod tests {
 				intermediates: csi.intermediates.to_vec(),
 				final_byte:    csi.final_byte,
 			});
+		}
+
+		fn csi_scalar(&mut self, final_byte: u8, param: Option<u32>) -> bool {
+			self.events.push(Event::Csi {
+				leader: None,
+				params: param.into_iter().map(|n| vec![n]).collect(),
+				intermediates: Vec::new(),
+				final_byte,
+			});
+			true
 		}
 
 		fn esc(&mut self, intermediates: &[u8], final_byte: u8) {

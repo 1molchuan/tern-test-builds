@@ -39,6 +39,24 @@ impl Handler for Screen {
 		self.csi_dispatch(csi);
 	}
 
+	fn csi_scalar(&mut self, final_byte: u8, param: Option<u32>) -> bool {
+		if self.lens.is_some() {
+			return false;
+		}
+		self.reach();
+		let n = param.unwrap_or(0);
+		if final_byte == b'm' {
+			// Missing SGR is SGR 0. A single scalar cannot consume a
+			// following color component or a colon sub-parameter.
+			super::sgr::apply_sgr_groups(
+				&mut self.cursor.style,
+				std::iter::once(std::slice::from_ref(&n)),
+			);
+			return true;
+		}
+		self.csi_cursor_edit(final_byte, n)
+	}
+
 	fn esc(&mut self, intermediates: &[u8], final_byte: u8) {
 		self.reach();
 		if self.lens.is_some() && self.lens_esc(intermediates, final_byte) {
