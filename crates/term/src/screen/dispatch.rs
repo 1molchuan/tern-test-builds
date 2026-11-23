@@ -57,6 +57,15 @@ impl Handler for Screen {
 		self.csi_cursor_edit(final_byte, n)
 	}
 
+	fn csi_private_mode(&mut self, mode: u32, on: bool) -> bool {
+		if self.lens.is_some() {
+			return false;
+		}
+		self.reach();
+		self.set_private_mode(mode, on);
+		true
+	}
+
 	fn esc(&mut self, intermediates: &[u8], final_byte: u8) {
 		self.reach();
 		if self.lens.is_some() && self.lens_esc(intermediates, final_byte) {

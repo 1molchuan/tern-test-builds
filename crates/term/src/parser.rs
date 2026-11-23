@@ -76,6 +76,10 @@ pub(crate) trait Handler {
 	fn csi_scalar(&mut self, _final_byte: u8, _param: Option<u32>) -> bool {
 		false
 	}
+	/// A single DECSET/DECRST. Declining dispatches the full CSI instead.
+	fn csi_private_mode(&mut self, _mode: u32, _on: bool) -> bool {
+		false
+	}
 	/// An ESC sequence: intermediates (0x20..=0x2f, e.g. `ESC ( B` and
 	/// `ESC SP F` arrive here) and the final byte, which may be any byte.
 	fn esc(&mut self, intermediates: &[u8], final_byte: u8);
@@ -142,6 +146,7 @@ pub(crate) struct Params {
 	values:  [u32; MAX_CSI_PARAMS],
 	/// `starts[i]` is the index in `values` of the first value of group `i`;
 	/// `starts[ngroups]` is the total number of values.
+	/// A completed all-scalar list has implicit offsets and need not fill this.
 	starts:  [u16; MAX_CSI_PARAMS + 1],
 	/// Number of complete groups.
 	ngroups: u16,
@@ -161,6 +166,18 @@ impl Default for Params {
 }
 
 impl Params {
+	/// Boundaries for lists without sub-parameters: the group number is also
+	/// its value offset. Shared rather than rewritten on every complete CSI.
+	const SCALAR_STARTS: [u16; MAX_CSI_PARAMS + 1] = {
+		let mut starts = [0; MAX_CSI_PARAMS + 1];
+		let mut i = 0;
+		while i < starts.len() {
+			starts[i] = i as u16;
+			i += 1;
+		}
+		starts
+	};
+
 	/// Number of `;` groups (0 for `CSI m`).
 	#[must_use]
 	pub(crate) fn len(&self) -> usize {
@@ -179,8 +196,8 @@ impl Params {
 		if i >= self.len() {
 			return 0;
 		}
-		if i == 0 {
-			self.values[0]
+		if i == 0 || self.ngroups == self.nvalues {
+			self.values[i]
 		} else {
 			self.values[usize::from(self.starts[i])]
 		}
@@ -193,9 +210,67 @@ impl Params {
 
 	/// Every group, in order.
 	pub(crate) fn iter(&self) -> impl ExactSizeIterator<Item = &[u32]> + Clone {
-		self.starts[..=self.len()]
+		let starts = if self.ngroups == self.nvalues {
+			&Self::SCALAR_STARTS
+		} else {
+			&self.starts
+		};
+		starts[..=self.len()]
 			.windows(2)
 			.map(|ends| &self.values[usize::from(ends[0])..usize::from(ends[1])])
+	}
+
+	/// Finishes a whole CSI list after a scalar prefix has already been
+	/// decoded into `values[..n]`; `sep` follows its last value. For purely
+	/// semicolon lists the values are the groups, including for RGB SGR.
+	fn collect_groups(
+		&mut self,
+		bytes: &[u8],
+		at: &mut usize,
+		mut sep: u8,
+		mut n: usize,
+	) -> Option<u8> {
+		while sep == b';' {
+			sep = self.collect_field(bytes, at, &mut n)?;
+		}
+		let mut groups = n;
+		if sep == b':' {
+			// The last scalar opens a group. Only now do we need offsets.
+			groups -= 1;
+			if groups != 0 {
+				self.starts[1..=groups].copy_from_slice(&Self::SCALAR_STARTS[1..=groups]);
+			}
+			let mut group_start = groups;
+			loop {
+				sep = self.collect_field(bytes, at, &mut n)?;
+				if sep != b':' {
+					if n != group_start {
+						groups += 1;
+						self.starts[groups] = n as u16;
+						group_start = n;
+					}
+					if sep != b';' {
+						break;
+					}
+				}
+			}
+		}
+		self.ngroups = groups as u16;
+		self.nvalues = n as u16;
+		Some(sep)
+	}
+
+	/// Collects the field after a separator. An empty field ended by
+	/// another separator is zero; an empty field at the trailer is absent.
+	fn collect_field(&mut self, bytes: &[u8], at: &mut usize, n: &mut usize) -> Option<u8> {
+		*at += 1;
+		let first = *bytes.get(*at)?;
+		let (value, end) = whole_csi_value(bytes, at, first)?;
+		if value.is_some() || matches!(end, b';' | b':') {
+			*self.values.get_mut(*n)? = value.unwrap_or(0);
+			*n += 1;
+		}
+		Some(end)
 	}
 
 	/// Forgets every value, keeping the storage.
@@ -242,6 +317,26 @@ impl PartialEq for Params {
 }
 
 impl Eq for Params {}
+
+/// Reads a decimal field of a complete CSI, leaving `at` on its terminator.
+/// Only the low 32 bits of the first 16 digits are delivered.
+fn whole_csi_value(bytes: &[u8], at: &mut usize, mut byte: u8) -> Option<(Option<u32>, u8)> {
+	if !byte.is_ascii_digit() {
+		return Some((None, byte));
+	}
+	let start = *at;
+	let mut value = u32::from(byte - b'0');
+	loop {
+		*at += 1;
+		byte = *bytes.get(*at)?;
+		if !byte.is_ascii_digit() {
+			return Some((Some(value), byte));
+		}
+		if *at - start < usize::from(MAX_CSI_DIGITS) {
+			value = value.wrapping_mul(10).wrapping_add(u32::from(byte - b'0'));
+		}
+	}
+}
 
 /// One CSI sequence being accumulated.
 #[derive(Clone, Copy, Default)]
@@ -1118,7 +1213,10 @@ impl Parser {
 					0x20..=0x7e => {
 						// A lone character between controls needs no vector scan.
 						at += 1;
-						at += xutf::plain_prefix(&bytes[at..]);
+						if matches!(bytes.get(at), Some(0x20..=0x7e)) {
+							at += 1;
+							at += xutf::plain_prefix(&bytes[at..]);
+						}
 						if bytes.get(at).is_none_or(u8::is_ascii) {
 							// SAFETY: the first byte and the entire prefix are
 							// printable ASCII.
@@ -1374,52 +1472,29 @@ impl Parser {
 
 		// Only the values and group boundaries escape this call. Do not
 		// initialize or update the incremental parser for a complete CSI.
-		let mut nvalues = 0;
-		let mut ngroups = 0;
-		let mut group_start = 0;
-		loop {
-			let digit = byte.is_ascii_digit();
-			let mut value = 0u32;
-			if digit {
-				value = u32::from(byte - b'0');
-				let start = at;
-				loop {
-					at += 1;
-					byte = *bytes.get(at)?;
-					if !byte.is_ascii_digit() {
-						break;
-					}
-					if at - start < usize::from(MAX_CSI_DIGITS) {
-						// Only the low 32 bits are delivered.
-						value = value.wrapping_mul(10).wrapping_add(u32::from(byte - b'0'));
-					}
-				}
+		let (first, end) = whole_csi_value(bytes, &mut at, byte)?;
+		byte = end;
+		if is_csi_trailer(byte) {
+			self.flush_print(handler);
+			let handled = match (leader, byte, first) {
+				(None, ..) => handler.csi_scalar(byte, first),
+				(Some(b'?'), b'h' | b'l', Some(mode)) => handler.csi_private_mode(mode, byte == b'h'),
+				_ => false,
+			};
+			if handled {
+				return Some(at + 1);
 			}
-			if nvalues == 0 && leader.is_none() && is_csi_trailer(byte) {
-				// The whole sequence is known before touching group storage.
-				self.flush_print(handler);
-				if handler.csi_scalar(byte, digit.then_some(value)) {
-					return Some(at + 1);
-				}
+		}
+		if matches!(byte, b';' | b':') {
+			self.csi.params.values[0] = first.unwrap_or(0);
+			byte = self.csi.params.collect_groups(bytes, &mut at, byte, 1)?;
+		} else {
+			if let Some(first) = first {
+				self.csi.params.values[0] = first;
 			}
-			if digit || matches!(byte, b';' | b':') {
-				*self.csi.params.values.get_mut(nvalues)? = value;
-				nvalues += 1;
-			}
-			if byte != b':' {
-				// A trailing separator has no value after it. A trailing
-				// colon can still leave a group to close.
-				if nvalues != group_start {
-					ngroups += 1;
-					self.csi.params.starts[ngroups] = nvalues as u16;
-					group_start = nvalues;
-				}
-				if byte != b';' {
-					break;
-				}
-			}
-			at += 1;
-			byte = *bytes.get(at)?;
+			let n = u16::from(first.is_some());
+			self.csi.params.ngroups = n;
+			self.csi.params.nvalues = n;
 		}
 
 		let start = at;
@@ -1430,8 +1505,6 @@ impl Parser {
 		if !is_csi_trailer(byte) {
 			return None;
 		}
-		self.csi.params.ngroups = ngroups as u16;
-		self.csi.params.nvalues = nvalues as u16;
 		self.flush_print(handler);
 		handler.csi(&Csi {
 			leader,
@@ -2056,6 +2129,18 @@ mod tests {
 			&[&[1049]],
 			b'h'
 		)]);
+	}
+
+	#[test]
+	fn grouped_csi_reuses_storage_across_chunk_boundaries() {
+		// Alternate explicit and implicit offsets in the same parser. Split
+		// at each byte to exercise fallback with a partially collected list.
+		let input = b"\x1b[38:2::1:2:3;4m\x1b[48;2;;90;7;m\x1b[1;2;48:2::8:9:5;4:;m\
+			\x1b[38;2;6;7;\x188m\x1b[?;:99;10$p";
+		let bytewise = parse(&input.chunks(1).collect::<Vec<_>>());
+		for split in 0..=input.len() {
+			assert_eq!(parse(&[&input[..split], &input[split..]]), bytewise, "split {split}");
+		}
 	}
 
 	#[test]

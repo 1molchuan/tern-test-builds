@@ -89,6 +89,7 @@ impl Screen {
 			b'F' => self.cursor_vertical(n as usize, true, true),
 			b'G' | b'`' => self.cursor_to_column(n as usize),
 			b'd' => self.cursor_to_line(n as usize),
+			b'H' | b'f' => self.cursor_position(n as usize, 0),
 			b'J' => self.erase_display(n, false),
 			b'K' => self.erase_line(n, false),
 			b'L' => self.insert_lines(n.max(1) as usize),
@@ -99,15 +100,30 @@ impl Screen {
 		true
 	}
 
+	/// CUP dominate ordinary TUI redraws and need no extended dispatch.
+	#[inline]
 	pub(super) fn csi_dispatch(&mut self, csi: &Csi<'_>) {
+		if csi.leader.is_none() && csi.intermediates.is_empty() {
+			match csi.final_byte {
+				b'm' => {
+					apply_sgr(&mut self.cursor.style, csi.params);
+					return;
+				},
+				b'H' | b'f' => {
+					if csi.params.len() <= 2 {
+						self.cursor_position(csi.params.get(0) as usize, csi.params.get(1) as usize);
+					}
+					return;
+				},
+				_ => {},
+			}
+		}
+		self.csi_other(csi);
+	}
+
+	fn csi_other(&mut self, csi: &Csi<'_>) {
 		let params = csi.params;
 		match (csi.leader, csi.intermediates, csi.final_byte) {
-			// CUP / HVP.
-			(None, [], b'H' | b'f') => {
-				if params.len() <= 2 {
-					self.cursor_position(params.get(0) as usize, params.get(1) as usize);
-				}
-			},
 			// CHT.
 			(None, [], b'I') => {
 				if let Some(n) = Self::one(csi) {
@@ -183,10 +199,6 @@ impl Screen {
 				for param in params.iter() {
 					self.set_private_mode(param[0], on);
 				}
-			},
-			// SGR.
-			(None, [], b'm') => {
-				apply_sgr(&mut self.cursor.style, params);
 			},
 			// XTMODKEYS: only modifyOtherKeys (resource 4) changes key
 			// encoding here; no resource resets all of them.
@@ -659,6 +671,10 @@ mod tests {
 		// each step so a later reset or erase can't hide an earlier error.
 		let steps: &[&[u8]] = &[
 			b"\x1b[2;4r\x1b[?6h\x1b[2;3H",
+			b"\x1b[H\x1b[;7f\x1b[6n",
+			b"\x1b[3;f\x1b[6n\x1b[2H",
+			b"\x1b[?1h\x1b[?1$p\x1b[?1l\x1b[?1$p",
+			b"\x1b[?6;7l\x1b[2:3;4H\x1b[6n",
 			b"\x1b[1;38;2;40;50;60mX",
 			b"\x1b[31mY\x1b[3b",
 			b"\x1b[D\x1b[0@Z",
