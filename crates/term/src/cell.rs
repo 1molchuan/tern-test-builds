@@ -698,10 +698,46 @@ pub(crate) fn fill_ascii(cells: &mut [Cell], bytes: &[u8], style: Style, link: u
 /// Writes the printable ASCII `bytes` over the first `bytes.len()` of `cells`
 /// as narrow characters in `style` linking to `link`, whatever the cells
 /// held: the caller has applied kitty's clearing rules where they matter.
-/// Two 8-byte stores per character, no loads.
+/// No destination loads: the second and third words are the same in every cell.
 pub(crate) fn overwrite_ascii(cells: &mut [Cell], bytes: &[u8], style: Style, link: u32) {
 	let words: &mut [[u64; 3]] = bytemuck::cast_slice_mut(&mut cells[..bytes.len()]);
 	let template: [u64; 3] = bytemuck::cast(Cell::text('\0', style, link));
+	#[cfg(all(target_arch = "aarch64", target_feature = "neon", target_endian = "little"))]
+	let (words, bytes) = if bytes.len() >= 8 {
+		use std::arch::aarch64::*;
+
+		let (groups, tail) = words.as_chunks_mut::<8>();
+		let (input, rest) = bytes.as_chunks::<8>();
+		// Two 24-byte cells are three contiguous vectors; only byte 0 of
+		// the first and byte 8 of the second change. Copy those lanes from
+		// the input, leaving the pen/link vectors in registers.
+		// SAFETY: NEON is enabled. Each output pair holds exactly 48
+		// bytes; each input group holds the eight bytes loaded.
+		unsafe {
+			let [x, y, z] = template.map(|word| vdup_n_u64(word));
+			let a = vreinterpretq_u8_u64(vcombine_u64(x, y));
+			let b = vreinterpretq_u8_u64(vcombine_u64(z, x));
+			let end = vreinterpretq_u8_u64(vcombine_u64(y, z));
+			for (group, src) in groups.iter_mut().zip(input) {
+				let src = vld1_u8(src.as_ptr());
+				let pairs = [
+					(vcopyq_lane_u8::<0, 0>(a, src), vcopyq_lane_u8::<8, 1>(b, src)),
+					(vcopyq_lane_u8::<0, 2>(a, src), vcopyq_lane_u8::<8, 3>(b, src)),
+					(vcopyq_lane_u8::<0, 4>(a, src), vcopyq_lane_u8::<8, 5>(b, src)),
+					(vcopyq_lane_u8::<0, 6>(a, src), vcopyq_lane_u8::<8, 7>(b, src)),
+				];
+				for (dst, (a, b)) in group.as_chunks_mut::<2>().0.iter_mut().zip(pairs) {
+					let out = dst.as_mut_ptr().cast::<u8>();
+					vst1q_u8(out, a);
+					vst1q_u8(out.add(16), b);
+					vst1q_u8(out.add(32), end);
+				}
+			}
+		}
+		(tail, rest)
+	} else {
+		(words, bytes)
+	};
 	let byte_one: [u64; 3] = bytemuck::cast(Cell { bits: 1, ..Cell::BLANK });
 	for (cell, &byte) in words.iter_mut().zip(bytes) {
 		*cell = [template[0] | (byte_one[0] * u64::from(byte)), template[1], template[2]];
@@ -1360,7 +1396,7 @@ impl Line {
 		if !stale.is_empty() {
 			// SAFETY: no other borrow of the buffer is alive. `Line` is not
 			// `Sync`, so this thread alone has the row. It went stale through
-			// `&mut self` (`Line::reset`), which ended every borrow taken
+			// `&mut self` (`Line::reset_cells`), which ended every borrow taken
 			// before, and every one taken since came from here, which would
 			// have found it fresh, or from `Line::get_cell` and
 			// `Line::width`, which keep none past their return.
@@ -1412,6 +1448,11 @@ impl Line {
 			Self::blank_stale(cells, stale.clone(), from..to.min(window.start));
 			Self::blank_stale(cells, stale, from.max(window.end)..to);
 		}
+	}
+
+	/// Whether the whole range is in a known default-blank part of the row.
+	pub(crate) fn known_blank(&self, from: usize, to: usize) -> bool {
+		from >= self.blank_from() || to <= usize::from(self.blank_to)
 	}
 
 	/// The row's length as a cell count bound: `usize::MAX` for all of the
@@ -1540,7 +1581,15 @@ impl Line {
 			bytemuck::fill_zeroes(&mut cells[from..to.min(dirty)]);
 		}
 		if to >= dirty {
-			self.set_blank_from(dirty.min(from));
+			let end = dirty.min(from);
+			if end <= usize::from(self.blank_to) {
+				// No written window remains. Its old start must not expose
+				// stale cells in the gap before the next write.
+				self.blank_from = 0;
+				self.blank_to = u16::MAX;
+			} else {
+				self.set_blank_from(end);
+			}
 		}
 	}
 
@@ -1561,10 +1610,24 @@ impl Line {
 		self.touched(col);
 	}
 
+	/// Writes copies of a narrow, non-blank text cell into `from..to`. Its
+	/// old contents do not need settling: REP overwrites them whole.
+	pub(crate) fn repeat_cell(&mut self, from: usize, to: usize, cell: Cell) {
+		self.invalidate();
+		self.settle(from, to, false);
+		self.cells.get_mut()[from..to].fill(cell);
+		self.grow_blank_from(to);
+		self.touched(from);
+	}
+
 	/// What a tab does to the cells it moves over, `from..to`: when every
 	/// one holds nothing or a space, each becomes a space (keeping its pen,
 	/// link, width role and mark); otherwise none changes.
 	pub(crate) fn space_out(&mut self, from: usize, to: usize) {
+		if self.known_blank(from, to) {
+			self.repeat_cell(from, to, Cell::text(' ', Style::DEFAULT, 0));
+			return;
+		}
 		self.settle(from, to, true);
 		let cells = &mut self.cells.get_mut()[from..to];
 		if !cells
@@ -1870,12 +1933,10 @@ impl Line {
 		}
 	}
 
-	/// Makes the row a default-background [`Line::blank`] of `cols` cells in
-	/// place without rewriting a cell: what was written since the row was
-	/// last blank goes stale ([`Line::stale`]), for the next read or write
-	/// of each cell to settle. A row scrolling off a screen with no
-	/// scrollback.
-	pub(crate) fn reset(&mut self, cols: usize) {
+	/// Makes the cells default blanks without rewriting them. What was written
+	/// goes stale ([`Line::stale`]) for later reads and writes to settle.
+	/// Whole-line EL clears cells, but retains the row's shell/surface metadata.
+	pub(crate) fn reset_cells(&mut self, cols: usize) {
 		self.invalidate();
 		let blank_from = self.blank_from();
 		let cells = self.cells.get_mut();
@@ -1906,6 +1967,11 @@ impl Line {
 		if let Some(extras) = &mut self.extras {
 			extras.clear();
 		}
+	}
+
+	/// Reuses a scrolled-off row as a fresh blank row, metadata included.
+	pub(crate) fn reset(&mut self, cols: usize) {
+		self.reset_cells(cols);
 		self.wrapped = false;
 		self.prompt = Prompt::None;
 		self.surface = None;
@@ -2024,6 +2090,28 @@ mod tests {
 		line.fit(2);
 		assert_eq!(line.cells().len(), 2);
 		assert_eq!(line.cells()[1], Cell::BLANK);
+	}
+
+	#[test]
+	fn ascii_overwrite_matches_whole_cells_at_every_tail_length() {
+		const TEXT: &[u8; 19] = b"abCD0123 efGH4567!?";
+		let pen = Pen {
+			bg: Color::Indexed(21),
+			fg: Color::Rgb(Rgb8([1, 2, 3])),
+			attrs: Attrs::BOLD,
+			..Pen::default()
+		};
+		let style = Style::new(&pen);
+		let old = Cell::text('中', Style::DEFAULT, 1);
+		for len in 0..=TEXT.len() {
+			let mut cells = [old; TEXT.len() + 2];
+			overwrite_ascii(&mut cells[1..], &TEXT[..len], style, 60_000);
+			assert_eq!(cells[0], old);
+			for (cell, &byte) in cells[1..=len].iter().zip(TEXT) {
+				assert_eq!(*cell, Cell::text(char::from(byte), style, 60_000));
+			}
+			assert!(cells[len + 1..].iter().all(|&cell| cell == old));
+		}
 	}
 
 	#[test]

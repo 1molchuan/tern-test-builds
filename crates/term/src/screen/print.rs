@@ -10,7 +10,7 @@ use xutf::is_emoji_presentation_base;
 
 use super::{Charset, Screen};
 use crate::{
-	cell::{Cell, Multicell, Width},
+	cell::{Cell, Line, Multicell, Width},
 	parser::Osc,
 	width::{MAX_CLUSTER_CHARS, Segmenter, char_width, cluster_width, simple_width, width_neutral},
 };
@@ -31,6 +31,17 @@ impl Screen {
 	pub(super) fn print_text(&mut self, text: &str, ascii: bool) {
 		let bytes = text.as_bytes();
 		self.clear_selection_on_line(self.cursor.row);
+		if ascii
+			&& let Some(&last) = bytes.last()
+			&& self.can_draw_ascii()
+		{
+			let (style, link) = (self.cursor.style, self.active_link);
+			self.draw_ascii_rows(bytes.len(), |line, col, span| {
+				line.write_ascii(col, &bytes[span], style, link);
+			});
+			self.last_char = Some(char::from(last));
+			return;
+		}
 		let mut state = TextLoop::new(self);
 		let mut i = 0;
 		while i < bytes.len() {
@@ -166,15 +177,20 @@ impl Screen {
 	}
 
 	/// REP: repeats the last printed character `n` times (`n == 0` means once,
-	/// `screen_repeat_character`, the repetitions are drawn as text a buffer at
-	/// a time, so runs take the batched paths.
+	/// ASCII the source character is already a complete cell template.
 	pub(super) fn repeat(&mut self, n: usize) {
 		/// Bytes of repetitions per [`Self::print_text`] call.
 		const BUF: usize = 256;
 		let Some(c) = self.last_char else {
 			return;
 		};
-		let mut n = if n == 0 { 1 } else { n }.min(REP_MAX);
+		let mut n = n.clamp(1, REP_MAX);
+		if c.is_ascii() && is_printable_ascii(c as u8) && self.can_draw_ascii() {
+			self.clear_selection_on_line(self.cursor.row);
+			let cell = self.text_cell(c);
+			self.draw_ascii_rows(n, |line, col, span| line.repeat_cell(col, col + span.len(), cell));
+			return;
+		}
 		let mut unit = [0; char::MAX_LEN_UTF8];
 		let unit = c.encode_utf8(&mut unit).as_bytes();
 		let per_call = BUF / unit.len();
@@ -202,6 +218,86 @@ impl Screen {
 }
 
 impl Screen {
+	/// ASCII can bypass the text loop entirely when it starts a new cell.
+	/// Inspect the actual anchor, not `last_char`: the cursor may have moved
+	/// to a cluster ending in Prepend, which takes even ASCII along with it.
+	fn can_draw_ascii(&self) -> bool {
+		!self.blocks
+			&& !self.modes.insert
+			&& self.charsets[self.shift] == Charset::Ascii
+			&& self.cursor.col < self.cols
+			&& (!self.cursor.wrap_pending || self.cursor.col + 1 == self.cols)
+			&& self.anchor().is_none_or(|(row, col)| {
+				let cell = self.grid[row].cell(col);
+				cell.is_plain() && cell.ch().is_ascii()
+			})
+	}
+
+	/// Overwrites ordinary rows, dividing the input only where the cursor
+	/// wraps. `span` indexes the input, which can be bytes or a single cell
+	/// repeated that many times. Blocks, insertion and character mapping
+	/// have already been excluded.
+	fn draw_ascii_rows(
+		&mut self,
+		count: usize,
+		mut write: impl FnMut(&mut Line, usize, std::ops::Range<usize>),
+	) {
+		let mut at = 0;
+		while at < count {
+			if self.cursor.wrap_pending {
+				if self.modes.autowrap {
+					self.wrap();
+				} else {
+					// All remaining characters replace the same last cell.
+					at = count - 1;
+					self.cursor.wrap_pending = false;
+				}
+			}
+			let room = (count - at).min(self.cols - self.cursor.col);
+			let wrote = self.overwrite_ascii_row(room, |line, col, n| write(line, col, at..at + n));
+			self.advance(wrote);
+			at += wrote;
+		}
+	}
+
+	/// Writes up to `count` narrow cells of the current row, applying the
+	/// same boundary clearing as individual writes. The caller guarantees
+	/// room for them and that the screen has no OSC 66 blocks.
+	fn overwrite_ascii_row(
+		&mut self,
+		mut count: usize,
+		write: impl FnOnce(&mut Line, usize, usize),
+	) -> usize {
+		let (row, col) = (self.cursor.row, self.cursor.col);
+		let line = &self.grid[row];
+		if line.known_blank(col, col + count) {
+			write(&mut self.grid[row], col, count);
+			return count;
+		}
+		let mut last = col + count - 1;
+		let mut tail_wide = line.cell(last).width() == Width::Wide;
+		if tail_wide && last > col && line.cell(last - 1).width() != Width::Narrow {
+			// Clearing the preceding cell could change the tail's width.
+			// Settle one cell first; inspect the new edges on the next pass.
+			count = 1;
+			last = col;
+			tail_wide = line.cell(col).width() == Width::Wide;
+		}
+		if line.cell(col).width() == Width::Spacer {
+			self.clear_wide(row, col, true);
+		}
+		let line = &mut self.grid[row];
+		write(line, col, count);
+		if tail_wide
+			&& let Some(mut next) = line.get_cell(last + 1)
+			&& next.width() != Width::Narrow
+		{
+			next.clear_char();
+			line.set(last + 1, next);
+		}
+		count
+	}
+
 	/// Whether the batched ASCII path may write at the cursor.
 	fn can_batch(&self, state: &TextLoop) -> bool {
 		state.ascii
@@ -228,29 +324,12 @@ impl Screen {
 		let (row, col) = (self.cursor.row, self.cursor.col);
 		let (style, link) = (self.cursor.style, self.active_link);
 		let run = &run[..run.len().min(self.cols - col)];
-		let last = col + run.len() - 1;
-		let line = &self.grid[row];
-		let tail_wide = line.cell(last).width() == Width::Wide;
-		// Without blocks, and unless the last cell's state depends on what
-		// writing the one before it clears, the edges settle everything.
-		let edges = !(self.blocks
-			|| (tail_wide && last > col && line.cell(last - 1).width() != Width::Narrow));
-		let written = if edges {
-			if line.cell(col).is_occupied() {
-				self.clear_under(row, col);
-			}
-			let line = &mut self.grid[row];
-			line.write_ascii(col, run, style, link);
-			if tail_wide
-				&& let Some(mut next) = line.get_cell(last + 1)
-				&& next.width() != Width::Narrow
-			{
-				next.clear_char();
-				line.set(last + 1, next);
-			}
-			run.len()
-		} else {
+		let written = if self.blocks {
 			self.grid[row].fill_ascii(col, run, style, link)
+		} else {
+			self.overwrite_ascii_row(run.len(), |line, col, n| {
+				line.write_ascii(col, &run[..n], style, link);
+			})
 		};
 		if written == 0 {
 			return 0;
@@ -757,14 +836,20 @@ impl Screen {
 	/// The text-holding cell of the character at (`row`, `col`): a wide
 	/// character's second column and a block's non-origin cells point at the
 	/// cell that holds the cluster.
-	fn text_origin(&self, row: usize, col: usize) -> Option<(usize, usize)> {
-		let cell = self.grid[row].cell(col);
-		let col = match cell.multicell() {
+	fn text_origin(&self, row: usize, col: usize) -> Option<(usize, Cell)> {
+		let line = &self.grid[row];
+		let cell = line.cell(col);
+		let origin = match cell.multicell() {
 			Some(block) => col.checked_sub(usize::from(block.x()))?,
 			None if cell.width() == Width::Spacer => col.checked_sub(1)?,
 			None => col,
 		};
-		(self.grid[row].cell(col).ch() != '\0').then_some((row, col))
+		let cell = if origin == col {
+			cell
+		} else {
+			line.cell(origin)
+		};
+		(cell.ch() != '\0').then_some((origin, cell))
 	}
 
 	/// Clears the character under (`row`, `col`) before it is overwritten:
@@ -1056,13 +1141,12 @@ impl TextLoop {
 		self.ascii = true;
 		self.seed = Seed::Empty;
 		if let Some((row, col)) = self.prev
-			&& let Some((row, col)) = screen.text_origin(row, col)
+			&& let Some((col, cell)) = screen.text_origin(row, col)
 		{
-			let line = &screen.grid[row];
-			let last = line
-				.extra(col)
+			let last = screen.grid[row]
+				.extra_of(cell)
 				.and_then(|extra| extra.chars().next_back())
-				.unwrap_or_else(|| line.cell(col).ch());
+				.unwrap_or_else(|| cell.ch());
 			self.anchor_ok = true;
 			// What the cluster ends with decides whether ASCII may join it: a
 			// prepend character takes the next one along.
@@ -1627,6 +1711,26 @@ mod tests {
 		s.feed(b"\x1b[3b");
 		assert_eq!(line(&s, 1), "    ");
 		assert_eq!(line(&s, 0), "aaaaa");
+	}
+
+	#[test]
+	fn rep_uses_the_cluster_at_the_cursor_not_the_last_character_as_its_anchor() {
+		let mut s = screen(8, 2);
+		s.feed("q\u{605}\x1b[5GZ\x1b[2G\x1b[3b".as_bytes());
+		// The first repeated Z joins the Prepend, without advancing. The
+		// other two occupy their own cells. The Z at column five survives.
+		assert_eq!(s.grid[0].extra(0), Some("\u{605}Z"));
+		assert_eq!(cx(&s), 3);
+		assert_eq!(line(&s, 0), "q\u{605}ZZZZ");
+		assert_eq!(s.grid[0].cell(3), Cell::BLANK);
+
+		assert_same_as_scalar(9, 3, &[
+			"中中中中x\r".as_bytes(),
+			b".\x1b[31m\x1b]8;;https://example.org\x1b\\\x1b[5b",
+			b"\x1b[?1049h_\x1b[40b",
+			b"\x1b[?7l!\x1b[15b",
+			b"\x1b[4h\x1b[4G\x1b[5b",
+		]);
 	}
 
 	#[test]

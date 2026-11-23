@@ -1978,9 +1978,24 @@ impl Screen {
 	/// INDEX/IND/LF: moves down a row, scrolling at the bottom margin.
 	fn index(&mut self) {
 		if self.cursor.row == self.bottom {
-			let add_to_history = !self.alt_screen() && self.top == 0;
-			self.graphics_scroll(-1, self.top, self.bottom);
-			self.index_up(self.top, self.bottom, 1, add_to_history);
+			if self.alt_screen()
+				&& self.top == 0
+				&& self.bottom + 1 == self.rows
+				&& !self.blocks
+				&& matches!(self.selection, SelectionState::None)
+			{
+				// A full-screen alternate-buffer index just recycles its first
+				// row at the back. There's no history or selection to move.
+				if self.graphics_alt.has_any_images() {
+					self.graphics_scroll(-1, self.top, self.bottom);
+				}
+				self.grid[0].reset(self.cols);
+				self.grid.rotate_left(1);
+				self.relined += 1;
+			} else {
+				self.graphics_scroll(-1, self.top, self.bottom);
+				self.index_up(self.top, self.bottom, 1, true);
+			}
 		} else {
 			self.cursor_vertical(1, false, false);
 		}
@@ -2033,13 +2048,13 @@ impl Screen {
 	fn split_wide(&mut self, row: usize, col: usize) {
 		// Through `Line::set`, which keeps the row's blank end.
 		let line = &mut self.grid[row];
-		let mut cell = line.cells()[col];
+		let mut cell = line.cell(col);
 		let partner = match cell.width() {
 			Width::Narrow => return,
 			Width::Wide => col + 1,
 			Width::Spacer => col.wrapping_sub(1),
 		};
-		if let Some(&(mut other)) = line.cells().get(partner) {
+		if let Some(mut other) = line.get_cell(partner) {
 			other.clear_char();
 			line.set(partner, other);
 		}
@@ -2065,8 +2080,11 @@ impl Screen {
 		}
 		self.clear_selection_on_line(row);
 		self.clear_multicells_in(row, from, to, true);
-		self.split_wide(row, from);
-		self.split_wide(row, to - 1);
+		let whole = from == 0 && to == self.cols;
+		if !whole {
+			self.split_wide(row, from);
+			self.split_wide(row, to - 1);
+		}
 		if text_only {
 			for cell in &mut self.grid[row].cells_mut()[from..to] {
 				cell.clear_char();
@@ -2074,7 +2092,11 @@ impl Screen {
 			}
 		} else {
 			let blank = self.blank();
-			self.grid[row].erase(from, to, blank);
+			if whole && blank == Cell::BLANK {
+				self.grid[row].reset_cells(self.cols);
+			} else {
+				self.grid[row].erase(from, to, blank);
+			}
 		}
 		if to >= self.cols {
 			self.grid[row].wrapped = false;
@@ -2610,6 +2632,32 @@ mod tests {
 	}
 
 	#[test]
+	fn whole_line_el_preserves_the_prompt_and_tabs_over_erased_text() {
+		let mut s =
+			screen(12, 2, "\x1b_npp;p;{\"v\":1,\"left\":[]}\x1b\\\x1b]133;A\x07\x1b[32m1234567890123");
+		let bar = s.grid[0].bar.clone().expect("bar anchored at the prompt");
+		assert!(s.grid[0].wrapped);
+		s.select((0, 1), (0, 2));
+		s.feed(b"\x1b[H\x1b[m\x1b[2K\tX");
+		let row = &s.grid[0];
+		assert_eq!(row.bar.as_ref(), Some(&bar));
+		assert_eq!(row.prompt, Prompt::Start);
+		assert!(!row.wrapped);
+		assert!(s.selection_text().is_none());
+		let space = Cell::text(' ', Style::DEFAULT, 0);
+		assert_eq!(&row.cells()[..8], &[space; 8]);
+		assert_eq!(row.cell(8).ch(), 'X');
+		assert_eq!(&row.cells()[9..], &[Cell::BLANK; 3]);
+	}
+
+	#[test]
+	fn erasing_the_last_written_cell_keeps_the_gap_before_a_later_write_blank() {
+		let s = screen(6, 1, "ABCDEF\r\x1b[2KX\r\x1b[X\x1b[4GY");
+		assert_eq!(&s.grid[0].cells()[..3], &[Cell::BLANK; 3]);
+		assert_eq!(s.grid[0].cell(3).ch(), 'Y');
+	}
+
+	#[test]
 	fn erase_uses_the_current_background() {
 		let s = screen(4, 2, "\x1b[44m\x1b[2K");
 		let runs = s.runs(0);
@@ -2936,6 +2984,10 @@ mod tests {
 		let scrolled = s.line_generation();
 		s.feed(b"\x1b[?1049h");
 		assert_ne!(s.line_generation(), scrolled, "the other screen holds other lines");
+		s.feed(b"\x1b[3;1H");
+		let alt = s.line_generation();
+		s.feed(b"\n\n");
+		assert_eq!(s.line_generation(), alt + 2, "each alternate-screen index took a new line");
 	}
 
 	#[test]
