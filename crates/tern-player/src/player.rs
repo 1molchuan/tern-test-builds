@@ -20,14 +20,15 @@ use stencil_kit::Theme;
 use stencil_math::Size;
 use stencil_term::{Corrupt, Screen};
 use stencil_termview::{GridMenu, GridMut, TermHost};
-use stencil_ui::{HasUi, Modifiers, Plugin, Preferences, Tag, Ui};
-use stencil_window::{Doc, Wake};
+use stencil_ui::{EditCommand, HasUi, Modifiers, Plugin, Preferences, Tag, Ui};
+use stencil_window::{Doc, Event, Host, Wake};
 
 use crate::pane::{self, Pane};
 
 /// The player's own sheet: the canvas shows the terminal's background, the
-/// pane sits centered in it at its natural size, inert to the pointer (the
-/// player is view-only).
+/// pane sits centered in it at its natural size. The pointer selects text
+/// as in a Tern pane (the grid's cells, a surface's text); nothing reaches
+/// the recording.
 const SHEET: &str = "
 html { background: var(--tv-bg); }
 body { margin: 0; }
@@ -38,7 +39,6 @@ body { margin: 0; }
 	align-items: center;
 	justify-content: center;
 	overflow: clip;
-	pointer-events: none;
 }
 .tp-pane {
 	display: flex;
@@ -325,6 +325,13 @@ impl Doc for Player {
 
 	fn app_frame_pending(&self) -> bool {
 		self.pane.frame_pending(&self.ui)
+	}
+
+	/// Copy (⌘C, Ctrl+C, the browser's Copy) copies what is selected, as in
+	/// Tern: the grid's cells, else a surface's text.
+	fn host_event(&mut self, _host: &mut Host, event: &Event) -> bool {
+		matches!(event, Event::Command(EditCommand::Copy))
+			&& self.pane.grid.copy(&mut self.ui, Some(&self.pane.term))
 	}
 
 	fn fit(&mut self, _now_ms: f64) -> bool {
