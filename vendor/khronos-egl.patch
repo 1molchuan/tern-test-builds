@@ -10,9 +10,9 @@ wgpu-hal's `Surface::present`), crashing Tern. Such a failure now reports
 upstream stops unwrapping.
 
 Two more edits ride along, keeping the dependency warning-free: the bare
-`#[cfg(android)]`/`#[cfg(not(android))]` conditions become
-`target_os = "android"` (the suggested `check-cfg` would have to live in this
-crate, not Stencil's), and `eglGetProcAddress`'s FFI return is typed
+`#[cfg(android)]` native handle types (never set, so every target used
+`*mut c_void`) are dropped for the `c_void` ones: as `target_os = "android"`
+they no longer matched the EGL 1.5 calls' `*mut c_void` parameters, and `eglGetProcAddress`'s FFI return is typed
 `Option<extern "system" fn()>` so the `is_null` check is not read as dead
 (a C function pointer can be null). Drop them once upstream fixes them.
 
@@ -21,38 +21,33 @@ Reapply on a fresh copy of a newer khronos-egl:
 
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -315,24 +315,24 @@
+@@ -315,25 +315,9 @@
  		}
  	}
  
 -	#[cfg(not(android))]
-+	#[cfg(not(target_os = "android"))]
  	pub type NativePixmapType = *mut c_void;
  
 -	#[cfg(not(android))]
-+	#[cfg(not(target_os = "android"))]
  	pub type NativeWindowType = *mut c_void;
- 
- 	#[repr(C)]
+-
+-	#[repr(C)]
 -	#[cfg(android)]
-+	#[cfg(target_os = "android")]
- 	struct android_native_window_t;
- 
- 	#[repr(C)]
+-	struct android_native_window_t;
+-
+-	#[repr(C)]
 -	#[cfg(android)]
-+	#[cfg(target_os = "android")]
- 	struct egl_native_pixmap_t;
- 
+-	struct egl_native_pixmap_t;
+-
 -	#[cfg(android)]
-+	#[cfg(target_os = "android")]
- 	pub type NativePixmapType = *mut egl_native_pixmap_t;
- 
+-	pub type NativePixmapType = *mut egl_native_pixmap_t;
+-
 -	#[cfg(android)]
-+	#[cfg(target_os = "android")]
- 	pub type NativeWindowType = *mut android_native_window_t;
+-	pub type NativeWindowType = *mut android_native_window_t;
  
  	pub const ALPHA_SIZE: Int = 0x3021;
-@@ -579,7 +579,7 @@
+ 	pub const BAD_ACCESS: Int = 0x3002;
+@@ -579,7 +563,7 @@
  				{
  					Ok(count as usize)
  				} else {
@@ -61,7 +56,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -643,7 +643,7 @@
+@@ -643,7 +627,7 @@
  						configs.set_len(count as usize);
  						Ok(())
  					} else {
@@ -70,7 +65,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  					}
  				}
  			}
-@@ -699,7 +699,7 @@
+@@ -699,7 +683,7 @@
  				{
  					Ok(())
  				} else {
@@ -79,7 +74,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -732,7 +732,7 @@
+@@ -732,7 +716,7 @@
  				if context != NO_CONTEXT {
  					Ok(Context(context))
  				} else {
@@ -88,7 +83,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -758,7 +758,7 @@
+@@ -758,7 +742,7 @@
  				if surface != NO_SURFACE {
  					Ok(Surface(surface))
  				} else {
@@ -97,7 +92,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -790,7 +790,7 @@
+@@ -790,7 +774,7 @@
  			if surface != NO_SURFACE {
  				Ok(Surface(surface))
  			} else {
@@ -106,7 +101,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  			}
  		}
  
-@@ -828,7 +828,7 @@
+@@ -828,7 +812,7 @@
  			if surface != NO_SURFACE {
  				Ok(Surface(surface))
  			} else {
@@ -115,7 +110,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  			}
  		}
  
-@@ -838,7 +838,7 @@
+@@ -838,7 +822,7 @@
  				if self.api.eglDestroyContext(display.as_ptr(), ctx.as_ptr()) == TRUE {
  					Ok(())
  				} else {
@@ -124,7 +119,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -853,7 +853,7 @@
+@@ -853,7 +837,7 @@
  				{
  					Ok(())
  				} else {
@@ -133,7 +128,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -876,7 +876,7 @@
+@@ -876,7 +860,7 @@
  				{
  					Ok(value)
  				} else {
@@ -142,7 +137,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -911,7 +911,7 @@
+@@ -911,7 +895,7 @@
  				{
  					Ok(count as usize)
  				} else {
@@ -151,7 +146,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -961,7 +961,7 @@
+@@ -961,7 +945,7 @@
  						configs.set_len(count as usize);
  						Ok(())
  					} else {
@@ -160,7 +155,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  					}
  				}
  			}
-@@ -1035,17 +1035,20 @@
+@@ -1035,17 +1019,20 @@
  			}
  		}
  
@@ -187,7 +182,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  			}
  		}
  
-@@ -1062,7 +1065,7 @@
+@@ -1062,7 +1049,7 @@
  				{
  					Ok((major, minor))
  				} else {
@@ -196,7 +191,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -1092,7 +1095,7 @@
+@@ -1092,7 +1079,7 @@
  				if self.api.eglMakeCurrent(display.as_ptr(), draw, read, ctx) == TRUE {
  					Ok(())
  				} else {
@@ -205,7 +200,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -1113,7 +1116,7 @@
+@@ -1113,7 +1100,7 @@
  				{
  					Ok(value)
  				} else {
@@ -214,7 +209,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -1136,7 +1139,7 @@
+@@ -1136,7 +1123,7 @@
  				if !c_str.is_null() {
  					Ok(CStr::from_ptr(c_str))
  				} else {
@@ -223,7 +218,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -1159,7 +1162,7 @@
+@@ -1159,7 +1146,7 @@
  				{
  					Ok(value)
  				} else {
@@ -232,7 +227,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -1170,7 +1173,7 @@
+@@ -1170,7 +1157,7 @@
  				if self.api.eglSwapBuffers(display.as_ptr(), surface.as_ptr()) == TRUE {
  					Ok(())
  				} else {
@@ -241,7 +236,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -1181,7 +1184,7 @@
+@@ -1181,7 +1168,7 @@
  				if self.api.eglTerminate(display.as_ptr()) == TRUE {
  					Ok(())
  				} else {
@@ -250,7 +245,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -1192,7 +1195,7 @@
+@@ -1192,7 +1179,7 @@
  				if self.api.eglWaitGL() == TRUE {
  					Ok(())
  				} else {
@@ -259,7 +254,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -1203,7 +1206,7 @@
+@@ -1203,7 +1190,7 @@
  				if self.api.eglWaitNative(engine) == TRUE {
  					Ok(())
  				} else {
@@ -268,7 +263,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -1252,7 +1255,7 @@
+@@ -1252,7 +1239,7 @@
  				{
  					Ok(())
  				} else {
@@ -277,7 +272,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -1272,7 +1275,7 @@
+@@ -1272,7 +1259,7 @@
  				{
  					Ok(())
  				} else {
@@ -286,7 +281,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -1293,7 +1296,7 @@
+@@ -1293,7 +1280,7 @@
  				{
  					Ok(())
  				} else {
@@ -295,7 +290,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -1305,7 +1308,7 @@
+@@ -1305,7 +1292,7 @@
  				if self.api.eglSwapInterval(display.as_ptr(), interval) == TRUE {
  					Ok(())
  				} else {
@@ -304,7 +299,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -1383,7 +1386,7 @@
+@@ -1383,7 +1370,7 @@
  				if self.api.eglBindAPI(api) == TRUE {
  					Ok(())
  				} else {
@@ -313,7 +308,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -1418,7 +1421,7 @@
+@@ -1418,7 +1405,7 @@
  				if surface != NO_SURFACE {
  					Ok(Surface::from_ptr(surface))
  				} else {
@@ -322,7 +317,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -1429,7 +1432,7 @@
+@@ -1429,7 +1416,7 @@
  				if self.api.eglReleaseThread() == TRUE {
  					Ok(())
  				} else {
@@ -331,7 +326,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -1440,7 +1443,7 @@
+@@ -1440,7 +1427,7 @@
  				if self.api.eglWaitClient() == TRUE {
  					Ok(())
  				} else {
@@ -340,7 +335,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -1634,7 +1637,7 @@
+@@ -1634,7 +1621,7 @@
  			if sync != NO_SYNC {
  				Ok(Sync(sync))
  			} else {
@@ -349,7 +344,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  			}
  		}
  
-@@ -1648,7 +1651,7 @@
+@@ -1648,7 +1635,7 @@
  			if self.api.eglDestroySync(display.as_ptr(), sync.as_ptr()) == TRUE {
  				Ok(())
  			} else {
@@ -358,7 +353,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  			}
  		}
  
-@@ -1671,7 +1674,7 @@
+@@ -1671,7 +1658,7 @@
  			if status != FALSE as Int {
  				Ok(status)
  			} else {
@@ -367,7 +362,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  			}
  		}
  
-@@ -1697,7 +1700,7 @@
+@@ -1697,7 +1684,7 @@
  			{
  				Ok(value)
  			} else {
@@ -376,7 +371,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  			}
  		}
  
-@@ -1728,7 +1731,7 @@
+@@ -1728,7 +1715,7 @@
  				if image != NO_IMAGE {
  					Ok(Image(image))
  				} else {
@@ -385,7 +380,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -1739,7 +1742,7 @@
+@@ -1739,7 +1726,7 @@
  				if self.api.eglDestroyImage(display.as_ptr(), image.as_ptr()) == TRUE {
  					Ok(())
  				} else {
@@ -394,7 +389,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -1776,7 +1779,7 @@
+@@ -1776,7 +1763,7 @@
  			if display != NO_DISPLAY {
  				Ok(Display::from_ptr(display))
  			} else {
@@ -403,7 +398,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  			}
  		}
  
-@@ -1813,7 +1816,7 @@
+@@ -1813,7 +1800,7 @@
  			if surface != NO_SURFACE {
  				Ok(Surface::from_ptr(surface))
  			} else {
@@ -412,7 +407,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  			}
  		}
  
-@@ -1850,7 +1853,7 @@
+@@ -1850,7 +1837,7 @@
  			if surface != NO_SURFACE {
  				Ok(Surface::from_ptr(surface))
  			} else {
@@ -421,7 +416,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  			}
  		}
  
-@@ -1863,7 +1866,7 @@
+@@ -1863,7 +1850,7 @@
  				if self.api.eglWaitSync(display.as_ptr(), sync.as_ptr(), flags) == TRUE {
  					Ok(())
  				} else {
@@ -430,7 +425,7 @@ Reapply on a fresh copy of a newer khronos-egl:
  				}
  			}
  		}
-@@ -2551,7 +2554,7 @@
+@@ -2551,7 +2538,7 @@
  		fn eglGetCurrentSurface(readdraw: Int) -> EGLSurface;
  		fn eglGetDisplay(display_id: NativeDisplayType) -> EGLDisplay;
  		fn eglGetError() -> Int;
