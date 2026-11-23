@@ -7,7 +7,7 @@
 //! The painter draws retained geometry for the theme on `:root`, preserving
 //! vector detail through resizing and zoom.
 //!
-//! Parsing SVG (including text outlines) runs once on a worker thread.
+//! Markdown fences lay out and prepare their SVG on a worker thread.
 //! Until geometry lands the painter asks for frames; [`settle_diagrams`]
 //! waits for it before offscreen captures. The worker also prepares the other
 //! theme. On wasm32 parsing runs when the UI collects the queued job, one
@@ -22,12 +22,14 @@ use std::{
 	sync::Arc,
 };
 
+use parking_lot::Mutex;
 use stencil_diagram::{Diagram, Fonts, Parsed};
-use stencil_hash::{HashMap, HashSet};
+use stencil_hash::HashMap;
 use stencil_kit::Theme;
+use stencil_thread::Wake;
 #[cfg(native)]
 use stencil_thread::{Builder, Qos};
-use stencil_ui::{Component, Handle, NodeId, PaintCx, Painted, Tag, Ui, gfx};
+use stencil_ui::{Component, Document, Handle, HasUi, NodeId, PaintCx, Painted, Tag, Ui, gfx};
 
 /// How the diagram sits in the `<svg>` box (the SVG's `preserveAspectRatio`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -85,11 +87,7 @@ impl DiagramView {
 	/// `pre.mmd-fallback` with the source when mermaid rejects it, host
 	/// `.failed`).
 	pub fn attach<A: 'static>(self, ui: &mut Ui<A>, host: NodeId) -> DiagramHandle {
-		ui.add_class(host, "mmd");
-		if let Some(label) = self.label {
-			ui.set_attr(host, "role", "img");
-			ui.set_attr(host, "aria-label", label);
-		}
+		label_host(ui, host, self.label);
 		let mut handle = DiagramHandle { root: host, svg: host, fit: self.fit };
 		handle.set_source(ui, &self.source);
 		handle
@@ -118,26 +116,10 @@ impl DiagramHandle {
 	/// Replaces the diagram (re-renders the host's content).
 	pub fn set_source<A: 'static>(&mut self, ui: &mut Ui<A>, source: &str) {
 		crate::adopt_fonts(&ui.fonts);
-		ui.clear_children(self.root);
-		ui.remove_class(self.root, "failed");
+		let theme = Theme::current(ui.document());
 		let source: Arc<str> = Arc::from(source);
-		let Some(diagram) = diagram(&source, Theme::current(ui.document())) else {
-			let pre = ui.create(Tag::Pre);
-			ui.add_class(pre, "mmd-fallback");
-			ui.append_text(pre, &source);
-			ui.append(self.root, pre);
-			ui.add_class(self.root, "failed");
-			self.svg = pre;
-			return;
-		};
-		prefetch(&source, Theme::current(ui.document()));
-		let svg = ui.create(Tag::Svg);
-		if self.fit == DiagramFit::Natural {
-			ui.set_intrinsic(svg, Some(gfx::Size::new(diagram.width, diagram.height)));
-		}
-		ui.set_painted(svg, DiagramPaint::new(source, self.fit));
-		ui.append(self.root, svg);
-		self.svg = svg;
+		let layout = diagram(&source, theme);
+		self.svg = show(ui, self.root, source, self.fit, theme, layout.as_deref(), false);
 	}
 
 	/// Viewport rect of the node (`g.node`) whose id satisfies `matches` in the
@@ -168,6 +150,81 @@ impl<A: 'static> Component<A> for DiagramView {
 		ui.append(parent, root);
 		self.attach(ui, root)
 	}
+}
+
+/// Attaches a Markdown fence, showing a placeholder while a cold layout runs.
+pub fn attach_fence<A: HasUi>(ui: &mut Ui<A>, host: NodeId, source: Arc<str>, label: String) {
+	crate::adopt_fonts(&ui.fonts);
+	label_host(ui, host, Some(label));
+	let theme = Theme::current(ui.document());
+	let key = (source_hash(&source), theme);
+	// The wasm queue runs its jobs while collecting results. Let the
+	// callback collect them there, never the Markdown build itself.
+	let layout = if cfg!(native) {
+		ready_layout(key)
+	} else {
+		cached_layout(key)
+	};
+	if let Some(layout) = layout {
+		show(ui, host, source, DiagramFit::Natural, theme, layout.as_deref(), true);
+		return;
+	}
+	request_layout(key, &source, ui.work_wake());
+	let shown = Shown::new(key.0);
+	let wait = ui.create(Tag::Div);
+	ui.add_class(wait, "mmd-wait");
+	ui.append(host, wait);
+	ui.after_work(move |app| {
+		let _shown = &shown;
+		let ui = app.ui();
+		if !ui.contains(wait) || ui.parent(wait) != Some(host) {
+			return true;
+		}
+		let Some(layout) = ready_layout(key) else {
+			return false;
+		};
+		show(ui, host, Arc::clone(&source), DiagramFit::Natural, theme, layout.as_deref(), true);
+		true
+	});
+}
+
+/// Marks the host and gives labelled diagrams image semantics.
+fn label_host(doc: &mut Document, host: NodeId, label: Option<String>) {
+	doc.add_class(host, "mmd");
+	if let Some(label) = label {
+		doc.set_attr(host, "role", "img");
+		doc.set_attr(host, "aria-label", label);
+	}
+}
+
+/// Shows a known layout or the source of a rejected diagram.
+fn show(
+	doc: &mut Document,
+	host: NodeId,
+	source: Arc<str>,
+	fit: DiagramFit,
+	theme: Theme,
+	layout: Option<&Diagram>,
+	asynchronous: bool,
+) -> NodeId {
+	doc.clear_children(host);
+	doc.toggle_class(host, "failed", layout.is_none());
+	let node = if let Some(layout) = layout {
+		prefetch(&source, theme);
+		let svg = doc.create(Tag::Svg);
+		if fit == DiagramFit::Natural {
+			doc.set_intrinsic(svg, Some(gfx::Size::new(layout.width, layout.height)));
+		}
+		doc.set_painted(svg, DiagramPaint::new(source, fit, asynchronous));
+		svg
+	} else {
+		let pre = doc.create(Tag::Pre);
+		doc.add_class(pre, "mmd-fallback");
+		doc.append_text(pre, &source);
+		pre
+	};
+	doc.append(host, node);
+	node
 }
 
 /// Cached entries above which a sweep looks for idle ones.
@@ -213,7 +270,10 @@ fn sweep<T>(cache: &mut HashMap<(u64, Theme), Used<T>>) {
 }
 
 /// Rendered diagrams per (source hash, theme); `None` caches a render failure.
-type DiagramCache = HashMap<(u64, Theme), Used<Option<Arc<Diagram>>>>;
+type DiagramCache = HashMap<CacheKey, Used<Option<Arc<Diagram>>>>;
+
+/// One rendered source in one page theme.
+type CacheKey = (u64, Theme);
 
 thread_local! {
 	/// Rendered diagrams per (source hash, theme).
@@ -224,6 +284,8 @@ thread_local! {
 	static SHOWN: RefCell<HashMap<u64, usize>> = RefCell::new(HashMap::default());
 	/// The retained drawing worker and cache of this (UI) thread.
 	static DRAWINGS: RefCell<Drawings> = RefCell::new(Drawings::new());
+	/// Foreground work was queued since the last layout settler.
+	static LAYOUT_QUEUED: Cell<bool> = const { Cell::new(false) };
 	/// The page fonts ([`crate::adopt_fonts`]) for diagrams laid out
 	/// ([`diagram`]) or drawn ([`diagram_raster`], [`diagram_svg`]) on this
 	/// thread.
@@ -268,20 +330,29 @@ const fn diagram_theme(theme: Theme) -> stencil_diagram::Theme {
 }
 
 /// A request for the worker.
-enum Job {
+struct Job {
+	/// Cache key shared with the UI.
+	key:   CacheKey,
+	/// What to build.
+	work:  Work,
+	/// Documents to wake after delivering it; `None` after delivery.
+	wakes: Arc<Wakes>,
+}
+
+/// Wakers waiting for one job.
+type Wakes = Mutex<Option<Vec<Wake>>>;
+
+/// What a worker prepares.
+enum Work {
 	/// Prepare retained drawing geometry.
-	Prepare {
-		/// Cache key: (source hash, theme).
-		key:     (u64, Theme),
-		/// The laid-out diagram.
-		diagram: Arc<Diagram>,
-	},
-	/// Render the diagram for another theme ahead of a theme switch.
+	Prepare(Arc<Diagram>),
+	/// Layout and prepare retained geometry from source.
 	Render {
 		/// Mermaid source.
-		source: Arc<str>,
-		/// Theme to render for.
-		theme:  Theme,
+		source:   Arc<str>,
+		/// Whether it is speculative (another theme).
+		#[cfg_attr(wasm, expect(dead_code, reason = "only native schedules prefetches"))]
+		prefetch: bool,
 	},
 }
 
@@ -300,25 +371,50 @@ struct Drawings {
 	/// Runs the jobs.
 	worker:  Worker,
 	/// Keys sent and not received yet, including theme prefetches.
-	pending: HashSet<(u64, Theme)>,
+	pending: HashMap<CacheKey, Pending>,
 	/// Retained drawings; `None` caches a preparation failure.
 	ready:   HashMap<(u64, Theme), Used<Option<Rc<gfx::Svg>>>>,
+}
+
+/// A job in flight, possibly awaited by a visible fence.
+struct Pending {
+	/// Documents subscribed to the result.
+	wakes:  Arc<Wakes>,
+	/// A fence needs this layout at the current virtual time.
+	layout: bool,
 }
 
 impl Drawings {
 	/// Starts the worker.
 	fn new() -> Self {
-		Self { worker: Worker::spawn(), pending: HashSet::default(), ready: HashMap::default() }
+		Self { worker: Worker::spawn(), pending: HashMap::default(), ready: HashMap::default() }
 	}
 
 	/// Queues each source/theme once, independent of its rendered size.
-	fn request(&mut self, key: (u64, Theme), job: impl FnOnce() -> Job) {
-		if self.ready.contains_key(&key) || !self.pending.insert(key) {
+	fn request(&mut self, key: CacheKey, wake: Option<Wake>, work: impl FnOnce() -> Work) {
+		if wake.is_none() && self.ready.contains_key(&key) {
 			return;
 		}
-		if !self.worker.send(job()) {
-			self.pending.remove(&key);
-			self.ready.insert(key, Used::new(None));
+		if let Some(pending) = self.pending.get_mut(&key) {
+			if let Some(wake) = wake {
+				pending.layout = true;
+				let mut wakes = pending.wakes.lock();
+				if let Some(wakes) = wakes.as_mut() {
+					wakes.push(wake);
+				} else {
+					wake.wake();
+				}
+			}
+			return;
+		}
+		let layout = wake.is_some();
+		let wakes = Arc::new(Mutex::new(Some(wake.into_iter().collect())));
+		let job = Job { key, work: work(), wakes: Arc::clone(&wakes) };
+		if self.worker.send(job) {
+			self.pending.insert(key, Pending { wakes, layout });
+		} else {
+			self.finished(Done { key, diagram: None, drawing: None });
+			notify(&wakes);
 		}
 	}
 
@@ -330,31 +426,36 @@ impl Drawings {
 
 	/// Takes finished geometry and layouts. With `block`, waits for all
 	/// pending jobs. Returns whether any drawing arrived.
-	fn receive(&mut self, block: bool) -> bool {
+	fn receive(&mut self, wait: impl Fn(&Self) -> bool) -> bool {
 		let mut any = false;
 		loop {
-			let waiting = block && !self.pending.is_empty();
+			let waiting = wait(self) && !self.pending.is_empty();
 			let Some(done) = self.worker.recv(waiting) else {
 				if waiting {
 					// The worker is gone: nothing pending will arrive.
-					for key in self.pending.drain() {
-						self.ready.insert(key, Used::new(None));
+					for (key, _) in std::mem::take(&mut self.pending) {
+						self.finished(Done { key, diagram: None, drawing: None });
 					}
 				}
 				self.sweep();
 				return any;
 			};
 			self.pending.remove(&done.key);
-			self
-				.ready
-				.insert(done.key, Used::new(done.drawing.map(Rc::new)));
-			DIAGRAMS.with_borrow_mut(|cache| {
-				cache
-					.entry(done.key)
-					.or_insert_with(|| Used::new(done.diagram));
-			});
+			self.finished(done);
 			any = true;
 		}
+	}
+
+	/// Caches a finished result, including rejection by the renderer.
+	fn finished(&mut self, done: Done) {
+		self
+			.ready
+			.insert(done.key, Used::new(done.drawing.map(Rc::new)));
+		DIAGRAMS.with_borrow_mut(|cache| {
+			cache
+				.entry(done.key)
+				.or_insert_with(|| Used::new(done.diagram));
+		});
 	}
 }
 
@@ -373,11 +474,10 @@ impl Jobs {
 
 	/// Runs `job`; the UI deduplicates requests by source and theme.
 	fn run(&self, job: Job) -> Done {
-		let (key, diagram) = match job {
-			Job::Prepare { key, diagram } => (key, Some(diagram)),
-			Job::Render { source, theme } => {
-				((source_hash(&source), theme), render(&source, theme, &self.fonts).map(Arc::new))
-			},
+		let key = job.key;
+		let diagram = match job.work {
+			Work::Prepare(diagram) => Some(diagram),
+			Work::Render { source, .. } => render(&source, key.1, &self.fonts).map(Arc::new),
 		};
 		let drawing = diagram.as_ref().and_then(|diagram| {
 			let _span = tracing::trace_span!("diagram_parse").entered();
@@ -448,6 +548,7 @@ impl Worker {
 
 	/// Queues SVG preparation. Theme prefetch is skipped by the caller.
 	fn send(&mut self, job: Job) -> bool {
+		notify(&job.wakes);
 		self.queued.push_back(job);
 		true
 	}
@@ -468,7 +569,7 @@ fn work(requests: &flume::Receiver<Job>, finished: &flume::Sender<Done>) {
 	let mut renders = VecDeque::new();
 	loop {
 		let job = match requests.try_recv() {
-			Ok(job @ Job::Render { .. }) => {
+			Ok(job @ Job { work: Work::Render { prefetch: true, .. }, .. }) => {
 				renders.push_back(job);
 				continue;
 			},
@@ -483,10 +584,43 @@ fn work(requests: &flume::Receiver<Job>, finished: &flume::Sender<Done>) {
 				},
 			},
 		};
+		let wakes = Arc::clone(&job.wakes);
 		if finished.send(jobs.run(job)).is_err() {
 			return;
 		}
+		notify(&wakes);
 	}
+}
+
+/// Wakes the consumers of this job, after its result was sent.
+fn notify(wakes: &Wakes) {
+	let wakes = wakes.lock().take().unwrap_or_default();
+	for wake in wakes {
+		wake.wake();
+	}
+}
+
+/// Requests foreground layout and geometry without waiting on the UI thread.
+fn request_layout(key: CacheKey, source: &Arc<str>, wake: Wake) {
+	LAYOUT_QUEUED.set(true);
+	DRAWINGS.with_borrow_mut(|drawings| {
+		drawings.request(key, Some(wake), || Work::Render {
+			source:   Arc::clone(source),
+			prefetch: false,
+		});
+	});
+}
+
+/// Waits for cold layouts before a headless frame at the same virtual time.
+/// Does not wait for speculative themes or already sized drawings.
+pub(crate) fn settle_layouts() -> bool {
+	if !LAYOUT_QUEUED.replace(false) {
+		return false;
+	}
+	DRAWINGS.with_borrow_mut(|drawings| {
+		drawings.receive(|d| d.pending.values().any(|job| job.layout));
+	});
+	true
 }
 
 /// Prepares `source` for the other theme, so a switch finds both its layout
@@ -503,9 +637,10 @@ fn prefetch(source: &Arc<str>, theme: Theme) {
 	let cached =
 		DIAGRAMS.with_borrow_mut(|cache| cache.get_mut(&key).map(|used| used.touch().clone()));
 	DRAWINGS.with_borrow_mut(|drawings| match cached {
-		Some(Some(diagram)) => drawings.request(key, || Job::Prepare { key, diagram }),
+		Some(Some(diagram)) => drawings.request(key, None, || Work::Prepare(diagram)),
 		Some(None) => {},
-		None => drawings.request(key, || Job::Render { source: Arc::clone(source), theme: other }),
+		None => drawings
+			.request(key, None, || Work::Render { source: Arc::clone(source), prefetch: true }),
 	});
 }
 
@@ -513,7 +648,7 @@ fn prefetch(source: &Arc<str>, theme: Theme) {
 /// Returns whether any arrived: painting again then shows them (hosts call
 /// this before capturing a frame so every diagram is in it).
 pub fn settle_diagrams() -> bool {
-	DRAWINGS.with_borrow_mut(|drawings| drawings.receive(true))
+	DRAWINGS.with_borrow_mut(|drawings| drawings.receive(|_| true))
 }
 
 /// Hash of a diagram source.
@@ -523,22 +658,33 @@ fn source_hash(source: &str) -> u64 {
 	hasher.finish()
 }
 
+/// Looks up a completed layout, distinguishing a cache miss from rejection.
+fn cached_layout(key: CacheKey) -> Option<Option<Arc<Diagram>>> {
+	DIAGRAMS.with_borrow_mut(|cache| cache.get_mut(&key).map(|used| used.touch().clone()))
+}
+
+/// Takes an already completed layout without waiting, including worker output
+/// not yet in the cache.
+fn ready_layout(key: CacheKey) -> Option<Option<Arc<Diagram>>> {
+	cached_layout(key).or_else(|| {
+		DRAWINGS.with_borrow_mut(|drawings| drawings.receive(|_| false));
+		cached_layout(key)
+	})
+}
+
 /// The page's `Mmd.render(src)` for `theme`, cached (renders the worker
 /// finished ahead included).
 fn diagram(source: &str, theme: Theme) -> Option<Arc<Diagram>> {
 	let key = (source_hash(source), theme);
-	let cached =
-		|| DIAGRAMS.with_borrow_mut(|cache| cache.get_mut(&key).map(|used| used.touch().clone()));
-	if let Some(diagram) = cached() {
+	if let Some(diagram) = cached_layout(key) {
 		return diagram;
 	}
 	DRAWINGS.with_borrow_mut(|drawings| {
 		// A requested theme may still be prefetched. Finish its existing
 		// layout instead of rendering the same source/theme a second time.
-		let waiting = drawings.pending.contains(&key);
-		drawings.receive(waiting);
+		drawings.receive(|d| d.pending.contains_key(&key));
 	});
-	if let Some(diagram) = cached() {
+	if let Some(diagram) = cached_layout(key) {
 		return diagram;
 	}
 	let rendered = FONTS
@@ -586,10 +732,10 @@ fn place(fit: DiagramFit, rect: gfx::Rect, w: f32, h: f32) -> Option<(gfx::Rect,
 /// parsing finishes, ask for another frame.
 fn drawing(cx: &PaintCx<'_>, diagram: &Arc<Diagram>, key: (u64, Theme)) -> Option<Rc<gfx::Svg>> {
 	let (drawing, waiting) = DRAWINGS.with_borrow_mut(|drawings| {
-		drawings.receive(false);
-		drawings.request(key, || Job::Prepare { key, diagram: Arc::clone(diagram) });
+		drawings.receive(|_| false);
+		drawings.request(key, None, || Work::Prepare(Arc::clone(diagram)));
 		let ready = drawings.ready.get_mut(&key);
-		(ready.and_then(|used| used.touch().clone()), drawings.pending.contains(&key))
+		(ready.and_then(|used| used.touch().clone()), drawings.pending.contains_key(&key))
 	});
 	if waiting {
 		cx.request_frame();
@@ -597,35 +743,48 @@ fn drawing(cx: &PaintCx<'_>, diagram: &Arc<Diagram>, key: (u64, Theme)) -> Optio
 	drawing
 }
 
+/// Keeps a pending or painted fence's cached layouts alive.
+struct Shown(u64);
+
+impl Shown {
+	/// Pins both themes of `hash` until this view goes away.
+	fn new(hash: u64) -> Self {
+		SHOWN.with_borrow_mut(|shown| *shown.entry(hash).or_default() += 1);
+		Self(hash)
+	}
+}
+
 /// The `<svg>` content: the diagram of `source` placed per `fit` in the
 /// content box (inside the border box, so the default ink holds).
 struct DiagramPaint {
 	/// The mermaid source.
-	source: Arc<str>,
-	/// [`source_hash`] of `source`.
-	hash:   u64,
+	source:       Arc<str>,
+	/// The source hash and its cache pin.
+	shown:        Shown,
 	/// Placement inside the box.
-	fit:    DiagramFit,
+	fit:          DiagramFit,
+	/// Keep layout asynchronous even when an already mounted fence changes
+	/// theme.
+	asynchronous: bool,
 }
 
 impl DiagramPaint {
 	/// A painter of `source`, which keeps its diagram cached while alive.
-	fn new(source: Arc<str>, fit: DiagramFit) -> Self {
-		let hash = source_hash(&source);
-		SHOWN.with_borrow_mut(|shown| *shown.entry(hash).or_default() += 1);
-		Self { source, hash, fit }
+	fn new(source: Arc<str>, fit: DiagramFit, asynchronous: bool) -> Self {
+		let shown = Shown::new(source_hash(&source));
+		Self { source, shown, fit, asynchronous }
 	}
 }
 
-impl Drop for DiagramPaint {
+impl Drop for Shown {
 	fn drop(&mut self) {
 		// The thread's locals may be gone when the UI drops at thread exit.
 		let _ = SHOWN.try_with(|shown| {
 			let mut shown = shown.borrow_mut();
-			if let Some(count) = shown.get_mut(&self.hash) {
+			if let Some(count) = shown.get_mut(&self.0) {
 				*count -= 1;
 				if *count == 0 {
-					shown.remove(&self.hash);
+					shown.remove(&self.0);
 				}
 			}
 		});
@@ -637,14 +796,26 @@ impl Painted for DiagramPaint {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let rect = cx.content;
 		let theme = Theme::current(cx.doc);
-		let Some(diagram) = diagram(&self.source, theme) else {
+		let key = (self.shown.0, theme);
+		let layout = if self.asynchronous {
+			match ready_layout(key) {
+				Some(layout) => layout,
+				None => {
+					request_layout(key, &self.source, Wake::Noop);
+					cx.request_frame();
+					return;
+				},
+			}
+		} else {
+			diagram(&self.source, theme)
+		};
+		let Some(diagram) = layout else {
 			return;
 		};
 		let (w, h) = (diagram.width, diagram.height);
 		if place(self.fit, rect, w, h).is_none() {
 			return;
 		}
-		let key = (self.hash, theme);
 		let Some(drawing) = drawing(cx, &diagram, key) else {
 			return;
 		};
@@ -675,6 +846,49 @@ mod tests {
 
 	use super::*;
 
+	/// Cold fences wake the UI, and success and rejection both survive a
+	/// remount.
+	#[test]
+	fn fence_settles_and_remounts_from_cache() {
+		struct App(Ui<Self>);
+
+		impl HasUi for App {
+			fn ui(&mut self) -> &mut Ui<Self> {
+				&mut self.0
+			}
+		}
+
+		let mut app = App(Ui::new());
+		let (tx, rx) = flume::bounded(1);
+		app.0.set_work_wake(Wake::Channel(tx));
+		let cases = [
+			(Arc::<str>::from("flowchart LR\n  Start --> Finish"), false),
+			(Arc::<str>::from("not a mermaid diagram"), true),
+		];
+		let hosts = cases.each_ref().map(|(source, _)| {
+			let host = app.0.create(Tag::Div);
+			let body = app.0.body();
+			app.0.append(body, host);
+			attach_fence(&mut app.0, host, Arc::clone(source), String::from("Mermaid"));
+			assert!(app.0.has_class(app.0.children(host)[0], "mmd-wait"));
+			host
+		});
+		rx.recv_timeout(std::time::Duration::from_secs(10))
+			.expect("the renderer wakes the UI");
+		assert!(settle_layouts());
+		stencil_ui::run_callbacks(&mut app);
+		for ((source, fails), host) in cases.into_iter().zip(hosts) {
+			assert_eq!(app.0.has_class(host, "failed"), fails);
+			let child = app.0.children(host)[0];
+			assert!(!app.0.has_class(child, "mmd-wait"));
+			assert_eq!(app.0.has_class(child, "mmd-fallback"), fails);
+			app.0.clear_children(host);
+			attach_fence(&mut app.0, host, source, String::from("Mermaid"));
+			assert!(!app.0.has_class(app.0.children(host)[0], "mmd-wait"));
+		}
+		assert!(!settle_layouts(), "both remounts were cache hits");
+	}
+
 	/// A diagram's recording is reused while it scrolls and repaints, and
 	/// recorded again for a new theme.
 	#[test]
@@ -699,7 +913,7 @@ mod tests {
 		doc.append(body, svg);
 		doc.set_painted(
 			svg,
-			DiagramPaint::new(Arc::from("graph TD\n  A --> B"), DiagramFit::Contain),
+			DiagramPaint::new(Arc::from("graph TD\n  A --> B"), DiagramFit::Contain, false),
 		);
 		let mut now = 0.0;
 		let mut frame = |doc: &mut Document| {

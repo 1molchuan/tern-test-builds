@@ -27,11 +27,13 @@ pub use self::diagram::*;
 /// added after kit's widget sheets, before the app's.
 pub const SHEET: Sheet = sheet!("mermaid.css", "../styles/mermaid.css");
 
-/// Registers [`settle_diagrams`] then [`figure::settle_figures`]
-/// ([`Phase::Scene`]) with offscreen capture; later calls do nothing.
+/// Registers diagram layouts for headless frames and diagram and figure
+/// geometry for offscreen captures; later calls do nothing.
 pub fn install() {
 	static ONCE: Once = Once::new();
 	ONCE.call_once(|| {
+		headless::register(Phase::Frame, diagram::settle_layouts);
+		headless::register(Phase::Updates, diagram::settle_layouts);
 		headless::register(Phase::Scene, settle_diagrams);
 		headless::register(Phase::Scene, figure::settle_figures);
 	});

@@ -7783,6 +7783,7 @@ name = "stencil-diagram-view"
 version = "0.1.0"
 dependencies = [
  "flume",
+ "parking_lot",
  "resvg",
  "stencil-cfg",
  "stencil-color",

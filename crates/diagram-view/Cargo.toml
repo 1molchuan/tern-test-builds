@@ -9,6 +9,7 @@ authors.workspace = true
 [dependencies]
 stencil-hash.workspace = true
 flume.workspace = true
+parking_lot.workspace = true
 resvg.workspace = true
 stencil-color.workspace = true
 stencil-diagram.workspace = true

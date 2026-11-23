@@ -114,7 +114,7 @@ mod estimate;
 mod figure;
 
 use stencil_color::Rgba8;
-use stencil_diagram_view::{DiagramFit, DiagramHandle, DiagramView};
+use stencil_diagram_view::attach_fence;
 use stencil_highlight::{self as highlight, Grammar};
 use stencil_icons::{Icon, IconSet};
 use stencil_kit::{Button, ButtonHandle, decorative_icon, lazy_box};
@@ -634,11 +634,9 @@ fn count_mermaids(blocks: &[Block<'_>]) -> usize {
 #[derive(Clone, Debug)]
 pub struct Figure {
 	/// Its `figure.mfig`.
-	pub el:      NodeId,
-	/// Its diagram.
-	pub diagram: DiagramHandle,
+	pub el:     NodeId,
 	/// The mermaid source it draws.
-	pub source:  Rc<str>,
+	pub source: Arc<str>,
 }
 
 /// One image element and what it shows.
@@ -2374,7 +2372,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		self.text(kind, &format!("mermaid · {kind_name}"));
 		self.el(head, Tag::Span, &["grow"]);
 		self.figure_tools(fig, head, "mermaid", source);
-		let source: Rc<str> = Rc::from(source);
+		let source: Arc<str> = Arc::from(source);
 		let on_open = self.hooks.on_open.clone();
 		if let Some(f) = on_open.clone() {
 			let open = Component::<A>::mount(
@@ -2387,7 +2385,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				head,
 			);
 			self.ui.add_class(open.root, "mfig-open");
-			let source = Rc::clone(&source);
+			let source = Arc::clone(&source);
 			self
 				.ui
 				.on(open.root, EventKind::Click, move |app: &mut A, _| f(app, index, &source, fig));
@@ -2395,17 +2393,13 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		let body = self.el(fig, Tag::Div, &["mfig-body"]);
 		if let Some(f) = on_open {
 			self.ui.add_class(body, "mfig-zoom");
-			let source = Rc::clone(&source);
+			let source = Arc::clone(&source);
 			self
 				.ui
 				.on(body, EventKind::Click, move |app: &mut A, _| f(app, index, &source, fig));
 		}
-		let diagram = DiagramView::default()
-			.source(&*source)
-			.fit(DiagramFit::Natural)
-			.label(format!("Mermaid {kind_name}"))
-			.attach(self.ui, body);
-		self.out.figures.push(Figure { el: fig, diagram, source });
+		attach_fence(self.ui, body, Arc::clone(&source), format!("Mermaid {kind_name}"));
+		self.out.figures.push(Figure { el: fig, source });
 		fig
 	}
 

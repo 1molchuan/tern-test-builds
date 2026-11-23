@@ -17,6 +17,7 @@ versions (`src/changelog.rs`).
 
 - **Web pages in the canvas**: on macOS, browser blocks and file previews draw their pages as part of the window, so menus, popups and floating panes show over them and pages move, fade and zoom with their block
 - Tern processes streams of styled text, combining marks and images faster, with less CPU spent keeping the window up to date
+- Scrolling an omp chat to a Mermaid diagram no longer stutters while the diagram draws
 
 ### Fixed
 

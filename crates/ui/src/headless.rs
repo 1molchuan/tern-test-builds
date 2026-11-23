@@ -15,6 +15,8 @@
 //! read their own thread's state, so one registration serves every document
 //! on every thread.
 
+use std::sync::Arc;
+
 use parking_lot::Mutex;
 
 /// Pulls finished background work into the calling thread's components.
@@ -28,6 +30,9 @@ pub type Settler = fn() -> bool;
 /// order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
+	/// At the current virtual time, outside frame timing. `true` asks
+	/// for another frame to apply size-changing background work.
+	Frame,
 	/// Before the first update, for a bounded number of rounds: a round in
 	/// which any settler returned `true` ticks and updates the document, then
 	/// asks again (code highlighting trackers syncing their viewport).
@@ -43,15 +48,21 @@ pub enum Phase {
 	Scene,
 }
 
+/// A snapshot of the registry, so invoking a settler needs no lock.
+type Settlers = Arc<[(Phase, Settler)]>;
+
 /// Every registered settler with its phase, in registration order.
-static SETTLERS: Mutex<Vec<(Phase, Settler)>> = Mutex::new(Vec::new());
+static SETTLERS: Mutex<Option<Settlers>> = Mutex::new(None);
 
 /// Adds `settler` to `phase`'s settlers, after those registered before it.
 ///
 /// Register each settler once per process (a second registration runs it
 /// twice per round); content crates do it from their install function.
 pub fn register(phase: Phase, settler: Settler) {
-	SETTLERS.lock().push((phase, settler));
+	let mut registered = SETTLERS.lock();
+	let mut list = registered.as_deref().unwrap_or_default().to_vec();
+	list.push((phase, settler));
+	*registered = Some(list.into());
 }
 
 /// Runs every settler of `phase` in registration order (each one, even
@@ -61,7 +72,8 @@ pub fn settle(phase: Phase) -> bool {
 	// A copy, so settlers run unlocked (one may register another).
 	let settlers = SETTLERS.lock().clone();
 	settlers
-		.into_iter()
-		.filter(|&(p, _)| p == phase)
-		.fold(false, |any, (_, settler)| settler() | any)
+		.as_deref()
+		.unwrap_or_default()
+		.iter()
+		.fold(false, |any, &(p, settler)| if p == phase { settler() | any } else { any })
 }

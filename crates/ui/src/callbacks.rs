@@ -6,6 +6,7 @@
 //! [`crate::Document::update`].
 
 use stencil_hash::HashMap;
+use stencil_thread::{Later, Wake};
 
 use crate::{Ui, anim::AnimId};
 
@@ -27,6 +28,9 @@ pub struct TimerId(u64);
 /// A boxed one-shot app callback.
 type Callback<A> = Box<dyn FnOnce(&mut A)>;
 
+/// A worker-result callback; `true` once handled.
+type WorkCallback<A> = Box<dyn FnMut(&mut A) -> bool>;
+
 /// A boxed callback taking a screenshot ([`Ui::screenshot`]).
 #[cfg(feature = "capture")]
 type ShotCallback<A> = Box<dyn FnOnce(&mut A, crate::gfx::Image)>;
@@ -35,6 +39,10 @@ type ShotCallback<A> = Box<dyn FnOnce(&mut A, crate::gfx::Image)>;
 pub(crate) struct Callbacks<A> {
 	/// Timers as `(due ms, id, callback)`, unordered.
 	timers:   Vec<(f64, u64, Callback<A>)>,
+	/// Results to apply on a frame without scheduling frames while they run.
+	work:     Vec<WorkCallback<A>>,
+	/// Wakes this document when those results arrive.
+	wake:     Wake,
 	/// Callbacks waiting for WAAPI animations to finish.
 	finish:   HashMap<AnimId, Vec<Callback<A>>>,
 	/// Changes waiting for an extension's frame capture
@@ -51,6 +59,8 @@ impl<A> Default for Callbacks<A> {
 	fn default() -> Self {
 		Self {
 			timers: Vec::new(),
+			work: Vec::new(),
+			wake: Wake::Noop,
 			finish: HashMap::default(),
 			captured: Vec::new(),
 			#[cfg(feature = "capture")]
@@ -61,6 +71,29 @@ impl<A> Default for Callbacks<A> {
 }
 
 impl<A: 'static> Ui<A> {
+	/// Installs the driver's wake for callbacks that wait for worker results.
+	pub fn set_work_wake(&mut self, wake: Wake) {
+		if let Wake::Later(later) = &self.callbacks.wake {
+			later.set(wake);
+		} else {
+			self.callbacks.wake = wake;
+		}
+	}
+
+	/// Wakes this document for a frame when work arrives from another thread.
+	pub fn work_wake(&mut self) -> Wake {
+		if matches!(self.callbacks.wake, Wake::Noop) {
+			self.callbacks.wake = Wake::Later(Later::default());
+		}
+		self.callbacks.wake.clone()
+	}
+
+	/// Tries `f` on app frames until it returns `true`. The worker must wake
+	/// the document when its result arrives; waiting alone requests no frames.
+	pub fn after_work(&mut self, f: impl FnMut(&mut A) -> bool + 'static) {
+		self.callbacks.work.push(Box::new(f));
+	}
+
 	/// Runs `f` once document time has advanced `ms` past now (DOM
 	/// `setTimeout`).
 	pub fn after(&mut self, ms: f64, f: impl FnOnce(&mut A) + 'static) -> TimerId {
@@ -173,16 +206,24 @@ impl<A: 'static> Ui<A> {
 	}
 }
 
-/// Runs due finish callbacks and timers; call once per frame after `update`.
+/// Runs ready worker callbacks, finish callbacks and timers once per frame
+/// after `update`.
 ///
-/// Finish callbacks of animations that finished since the last call run
-/// first, then every timer due at the current document time (in due order,
+/// After workers, finish callbacks of animations that finished since the last
+/// call run, then every timer due at the current document time (in due order,
 /// ties in creation order), then the document's due input timer (a held
 /// touch's long press) and the events `update` queued (Scroll events of
 /// momentum, snap and smooth scrolls). Timers created by these callbacks run
 /// on a later call even when already due, like DOM tasks. Returns whether
-/// callbacks remain pending (the host keeps frames coming while they do).
+/// callbacks that request frames remain pending. Worker callbacks wait for a
+/// wake.
 pub fn run_callbacks<A: HasUi>(app: &mut A) -> bool {
+	if !app.ui().callbacks.work.is_empty() {
+		let mut work = std::mem::take(&mut app.ui().callbacks.work);
+		work.retain_mut(|f| !f(app));
+		work.append(&mut app.ui().callbacks.work);
+		app.ui().callbacks.work = work;
+	}
 	let finished = app.ui().take_finished();
 	for anim in finished {
 		let Some(list) = app.ui().callbacks.finish.remove(&anim) else {

@@ -217,7 +217,22 @@ impl<A: Harness> Session<A> {
 				}
 				more
 			};
-			let more = self.finish_clock_work(more);
+			let mut more = self.finish_clock_work(more);
+			while stencil_ui::headless::settle(stencil_ui::headless::Phase::Frame) {
+				// The result may beat the wake that follows it. Force the timed
+				// update to deliver its callbacks without advancing app time.
+				for doc in &mut self.docs {
+					doc.slot.frame_state.invalidate();
+				}
+				self.pacing.wants = true;
+				more = if self.profile.perf.is_some() {
+					self.timed_frame();
+					self.deliver_queued();
+					self.pacing.wants
+				} else {
+					self.update_frame(true).0
+				};
+			}
 			self.film();
 			if self.clock.now >= target {
 				return more;
@@ -326,7 +341,11 @@ impl<A: Harness> Session<A> {
 	/// Forces every document up to date after input or a scenario command,
 	/// without an app tick or counting a display frame in the FPS meter.
 	pub(super) fn frame(&mut self) -> bool {
-		self.update_frame(false).0
+		let mut more = self.update_frame(false).0;
+		while stencil_ui::headless::settle(stencil_ui::headless::Phase::Frame) {
+			more = self.update_frame(false).0;
+		}
+		more
 	}
 
 	/// Updates every document at the current time, ticking on display

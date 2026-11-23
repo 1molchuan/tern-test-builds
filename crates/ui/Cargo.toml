@@ -39,6 +39,7 @@ stencil-macros.workspace = true
 stencil-math.workspace = true
 stencil-text = { workspace = true, features = ["gfx", "svg"] }
 stencil-textbuf.workspace = true
+stencil-thread.workspace = true
 tiny-skia.workspace = true
 tracing.workspace = true
 usvg.workspace = true
@@ -51,7 +52,6 @@ stencil-cfg.workspace = true
 accesskit_consumer.workspace = true
 resvg.workspace = true
 stencil-image.workspace = true
-stencil-thread.workspace = true
 stencil-ui = { workspace = true, features = ["inspect"] }
 
 # One test binary for every file in tests/ (it.rs): see its docs.

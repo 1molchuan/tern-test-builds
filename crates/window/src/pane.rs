@@ -79,6 +79,7 @@ impl<D: Doc> Pane for D {
 	}
 
 	fn waker(&mut self, wake: Wake) {
+		self.ui().set_work_wake(wake.clone());
 		Doc::waker(self, wake);
 	}
 

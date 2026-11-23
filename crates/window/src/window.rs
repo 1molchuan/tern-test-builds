@@ -1855,11 +1855,11 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		{
 			let proxy = host.proxy();
 			let wake = Wake::new(move || proxy.wake());
-			self.doc.waker(wake);
+			crate::Pane::waker(&mut *self.doc, wake);
 			self.channel_attach(host);
 		}
 		#[cfg(wasm)]
-		self.doc.waker(page_wake(host.proxy()));
+		crate::Pane::waker(&mut *self.doc, page_wake(host.proxy()));
 		self.sync_media();
 		self.extensions.attached(host, Lent::new(&mut *self.doc));
 		self.doc.attached(host);
