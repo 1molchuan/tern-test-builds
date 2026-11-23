@@ -629,6 +629,198 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 	}
 }
 
+/* a pane whose output is recorded (view/record.rs): the agent glow's edge light in red, --bad into a deeper (light) or
+   brighter (dark) red and back, over an agent's glow and a finished turn's ring, so the pane reads as on air in every
+   window showing it; paused or full, the light dims and stands. Reduced motion keeps it still; more contrast drops the
+   bloom as for the agent glow. The phone keeps its edge dark (attention.css) and shows the pill alone. */
+.tn-pane.recording .tn-glow {
+	--tn-rec-hi: light-dark(
+		color-mix(in oklab, var(--bad), black 18%),
+		color-mix(in oklab, var(--bad), white 30%)
+	);
+	--tn-glow-stops:
+		var(--bad) 0%, color-mix(in oklch, var(--bad) 60%, var(--tn-rec-hi)) 20%, var(--tn-rec-hi) 42%,
+		color-mix(in oklch, var(--bad) 60%, var(--tn-rec-hi)) 64%, rgb(from var(--bad) r g b/50%) 84%,
+		var(--bad) 100%;
+	opacity: 1;
+	visibility: visible;
+	animation: none;
+	transition:
+		opacity 0.45s var(--out),
+		visibility 0s;
+	:is(.tn-glow-ring, .tn-glow-band) {
+		background-image: perimeter-gradient(12px, 0, var(--tn-glow-stops));
+		animation: tnGlow 5.6s linear infinite;
+	}
+	html.inactive & :is(.tn-glow-ring, .tn-glow-band) {
+		animation-play-state: paused;
+	}
+}
+.tn-pane.recording.rec-still .tn-glow {
+	opacity: 0.45;
+	:is(.tn-glow-ring, .tn-glow-band) {
+		animation-play-state: paused;
+	}
+}
+
+/* a recorded pane's control (view/record.rs `Pill`): a glass pill in the body's top-right corner on the floating
+   material, as the lock chip (left of it while that shows): a red dot that breathes, the length in mono, then Pause or
+   Resume and Stop as bare round buttons. Paused, full ("Limit reached") or uploading, the dot stands (gray, --warn) or
+   turns --accent and the note says so. It pops in on --out; only the pill takes the pointer. */
+.tn-rec-host {
+	position: absolute;
+	inset: 0;
+	z-index: 8;
+	pointer-events: none;
+}
+.tn-rec {
+	position: absolute;
+	top: 10px;
+	right: 12px;
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	height: 30px;
+	padding: 0 3px 0 11px;
+	border-radius: 999px;
+	zoom: var(--tn-zoom, 1);
+	pointer-events: auto;
+	font: 500 12px/16px var(--sans);
+	color: var(--t1);
+	white-space: nowrap;
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
+	animation: tnRecIn 0.45s var(--out) both;
+	.tn-pane.secure & {
+		right: 52px;
+	}
+	.tn-rec-dot {
+		flex: none;
+		width: 8px;
+		height: 8px;
+		margin-right: 7px;
+		border-radius: 50%;
+		background: var(--bad);
+		box-shadow: 0 0 0 3px rgb(from var(--bad) r g b/18%);
+		animation: tnRecDot 1.6s var(--ease) infinite;
+	}
+	.tn-rec-time {
+		min-width: 4ch;
+		margin-right: 4px;
+		font-family: var(--mono);
+		font-variant-numeric: tabular-nums;
+	}
+	.tn-rec-note {
+		margin: 0 4px 0 6px;
+		color: var(--t3);
+	}
+	.tn-rec-btn {
+		display: grid;
+		place-items: center;
+		width: 24px;
+		height: 24px;
+		padding: 0;
+		border: 0;
+		border-radius: 999px;
+		color: var(--t2);
+		background: transparent;
+		transition:
+			background-color 0.15s var(--ease),
+			color 0.15s var(--ease);
+		.ico {
+			width: 14px;
+			height: 14px;
+		}
+		&:hover {
+			color: var(--t1);
+			background: var(--l2);
+		}
+		&:active {
+			background: var(--l3);
+		}
+		&:focus-visible {
+			outline: 2px solid var(--accent);
+			outline-offset: 1px;
+		}
+	}
+	.tn-rec-stop:hover {
+		color: var(--bad);
+	}
+	&.on .tn-rec-note {
+		display: none;
+	}
+	&:is(.paused, .full) .tn-rec-dot {
+		animation: none;
+	}
+	&.paused .tn-rec-dot {
+		background: var(--t3);
+		box-shadow: none;
+	}
+	&.full .tn-rec-dot {
+		background: var(--warn);
+		box-shadow: 0 0 0 3px rgb(from var(--warn) r g b/18%);
+	}
+	&.uploading {
+		padding-right: 11px;
+		.tn-rec-time {
+			display: none;
+		}
+		.tn-rec-dot {
+			background: var(--accent);
+			box-shadow: 0 0 0 3px rgb(from var(--accent) r g b/18%);
+			animation-duration: 0.9s;
+		}
+		.tn-rec-note {
+			margin: 0;
+			color: var(--t2);
+		}
+	}
+}
+@keyframes tnRecDot {
+	0%,
+	100% {
+		opacity: 1;
+		transform: scale(1);
+	}
+	50% {
+		opacity: 0.45;
+		transform: scale(0.8);
+	}
+}
+@keyframes tnRecIn {
+	from {
+		opacity: 0;
+		transform: translateY(-4px) scale(0.94);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.tn-pane.recording .tn-glow :is(.tn-glow-ring, .tn-glow-band) {
+		animation: none;
+	}
+	.tn-rec {
+		animation: none;
+		.tn-rec-dot {
+			animation: none;
+		}
+	}
+}
+@media (prefers-contrast: more) {
+	.tn-rec {
+		box-shadow:
+			var(--pop-shadow),
+			inset 0 0 0 1px var(--l4);
+		.tn-rec-note {
+			color: var(--t2);
+		}
+	}
+}
+
 /* progress (OSC 9;4): along the body's top edge, clipped by its rounded box where a layout rounds it */
 .tn-prog {
 	position: absolute;

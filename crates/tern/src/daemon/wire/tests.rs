@@ -343,6 +343,11 @@ fn every_message_round_trips_through_a_frame() {
 		},
 		Request::PaneSave { id: 4, pane: u64::MAX },
 		Request::PaneCredit { pane: 4, bytes: 1 << 20 },
+		Request::Record { pane: 4, action: RecordAction::Start { title: String::from("cargo ü") } },
+		Request::Record { pane: 4, action: RecordAction::Pause },
+		Request::Record { pane: 4, action: RecordAction::Resume },
+		Request::Record { pane: 4, action: RecordAction::Stop },
+		Request::Record { pane: 4, action: RecordAction::Discard },
 	];
 	for message in requests {
 		let mut stream = Vec::new();
@@ -426,6 +431,21 @@ fn every_message_round_trips_through_a_frame() {
 			screen:    Bytes::from_static(b"\x0a\x00"),
 			history:   Bytes::new(),
 		},
+		Reply::Recording { pane: 4, state: None },
+		Reply::Recording {
+			pane:  4,
+			state: Some(RecordState { phase: RecordPhase::Recording, elapsed_ms: 1_500 }),
+		},
+		Reply::Recording {
+			pane:  4,
+			state: Some(RecordState { phase: RecordPhase::Paused, elapsed_ms: 9 }),
+		},
+		Reply::Recording {
+			pane:  4,
+			state: Some(RecordState { phase: RecordPhase::Full, elapsed_ms: 0 }),
+		},
+		Reply::Recorded { pane: 4, cast: Bytes::from_static(b"\x1f\x8b"), error: None },
+		Reply::Recorded { pane: 4, cast: Bytes::new(), error: Some(String::from("no such pane")) },
 		Reply::SharedHosts(Vec::new()),
 		Reply::SharedHosts(vec![
 			SharedHost { address: String::from("me@devbox:8376"), name: None },

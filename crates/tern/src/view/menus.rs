@@ -677,6 +677,22 @@ fn open_pane_menu(
 		items.push(item(Command::Find));
 		items.push(item(Command::OpenScrollback));
 		items.push(item(Command::Clear));
+		if super::record::offered(app, id) {
+			let (label, icon) = if super::record::recording(&app.session, id).is_some() {
+				("Stop recording", Icon::Stop)
+			} else {
+				(Command::RecordPane.label(), Command::RecordPane.icon())
+			};
+			items.push(
+				MenuItem::new(label)
+					.lead(icon)
+					.sub(keycaps(Command::RecordPane))
+					.on_click(move |app: &mut Tern| {
+						close(app);
+						super::record::toggle(app, id);
+					}),
+			);
+		}
 		items.push(item(Command::Restart));
 		items.push(MenuItem::separator());
 	} else if procs {

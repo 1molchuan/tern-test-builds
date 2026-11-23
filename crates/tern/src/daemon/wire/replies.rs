@@ -535,4 +535,23 @@ pub enum Reply {
 		/// the mirror pages on as it did).
 		generation: u64,
 	},
+	/// Where pane `pane`'s recording is ([`RECORD_LEVEL`]): sent to its
+	/// key's windows as it starts, pauses, resumes, fills or ends, and to a
+	/// window joining while it runs.
+	Recording {
+		/// The pane.
+		pane:  u64,
+		/// The recording; `None`: the pane is not recorded (any more).
+		state: Option<RecordState>,
+	},
+	/// A recording of pane `pane` ended ([`Request::Record`]): to the window
+	/// that stopped it, or the one that started it when the pane ended it.
+	Recorded {
+		/// The pane.
+		pane:  u64,
+		/// The clip: gzipped `.ompcast` v2 JSON lines (empty with `error`).
+		cast:  Bytes,
+		/// Why there is no clip.
+		error: Option<String>,
+	},
 }

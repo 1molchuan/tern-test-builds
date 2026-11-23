@@ -111,6 +111,24 @@ impl Screen {
 		message(self, false, false).encode_to_vec()
 	}
 
+	/// [`Screen::save`] for a copy others see (a pane recording): the
+	/// environment the shell reported for its prompts
+	/// ([`crate::prompt_bar::model::ShellState::env`]: `PATH` and the
+	/// variables `TERN_PROMPT_ENV` names) cut to `HOME`, which bars draw the
+	/// directory under as `~`, in the next prompt's state and every bar Tern
+	/// drew from one.
+	#[must_use]
+	pub fn save_public(&self) -> Vec<u8> {
+		public(message(self, true, false)).encode_to_vec()
+	}
+
+	/// [`Screen::save_bare`] for a copy others see, as
+	/// [`Screen::save_public`].
+	#[must_use]
+	pub fn save_bare_public(&self) -> Vec<u8> {
+		public(message(self, false, false)).encode_to_vec()
+	}
+
 	/// A screen from [`Screen::save`] bytes, with `config` (the scrollback
 	/// comes later through [`Screen::restore_history`]).
 	///
@@ -510,6 +528,49 @@ fn frame_of(h: pb::HeldFrame, rows: usize, cols: usize) -> Result<Frame, Corrupt
 		shape_set: h.cursor_shape_set,
 		blink: h.cursor_blink,
 	})
+}
+
+/// `m` for a copy others see ([`Screen::save_public`]): the shell's
+/// environment cut to `HOME` in the next prompt's state, the current, next
+/// and fresh bars, and the bars on the rows of the grid, the alternate
+/// screen's stash and a held frame.
+fn public(mut m: pb::Screen) -> pb::Screen {
+	for json in [&mut m.prompt_bar, &mut m.prompt_bar_next, &mut m.fresh_prompt_bar]
+		.into_iter()
+		.flatten()
+	{
+		if let Some(bar) = PromptBar::restore(json).and_then(|bar| bar.public()) {
+			bar.json().clone_into(json);
+		}
+	}
+	m.prompt_state_next = m
+		.prompt_state_next
+		.and_then(|json| crate::prompt_bar::public_state(json.as_bytes()));
+	for grid in [Some(&mut m.grid), m.main_stash.as_mut(), m.held.as_mut().map(|h| &mut h.grid)]
+		.into_iter()
+		.flatten()
+	{
+		public_grid(grid);
+	}
+	m
+}
+
+/// The packed lines of `grid` with their bars' environment cut to `HOME`;
+/// as they are when no bar has more, or they do not unpack.
+fn public_grid(grid: &mut Vec<u8>) {
+	let Ok(mut lines) = pack::decode_lines(grid) else {
+		return;
+	};
+	let mut changed = false;
+	for row in lines.iter_mut().filter_map(|line| line.bar.as_mut()) {
+		if let Some(bar) = row.bar.public() {
+			row.bar = Arc::new(bar);
+			changed = true;
+		}
+	}
+	if changed {
+		*grid = grid_code(&lines);
+	}
 }
 
 /// `lines` packed, uncompressed.

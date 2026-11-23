@@ -848,7 +848,7 @@ fn hint(action: &Action) -> String {
 		Action::Canvas(_) => "In canvas blocks.",
 		Action::Plugin(_) => "A plugin's action.",
 		Action::Run(Command::KeepQuick) => "In the quick terminal.",
-		Action::Run(Command::SelectAll) => "In terminals.",
+		Action::Run(Command::SelectAll | Command::RecordPane) => "In terminals.",
 		Action::Run(Command::CopySessionLink) => "In omp chats.",
 		_ => "",
 	};
@@ -960,6 +960,7 @@ const fn topic(command: Command) -> usize {
 		| Command::MovePane(_)
 		| Command::MovePaneToTab
 		| Command::MovePaneToSession
+		| Command::RecordPane
 		| Command::Restart => 1,
 		Command::Copy
 		| Command::SelectAll

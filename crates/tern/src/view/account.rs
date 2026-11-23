@@ -141,6 +141,13 @@ pub const fn signed_out(app: &Tern) -> bool {
 	app.account.applies && !app.account.signed_in
 }
 
+/// Whether a scenario signed the window in (`account signed-in`): no
+/// account worker holds a session, so a recording's upload sends a stand-in
+/// token (to a local clip service, `TERN_LIVE_URL`).
+pub const fn scripted_in(app: &Tern) -> bool {
+	app.account.scripted && signed_in(app)
+}
+
 /// Who a signed-in window is signed in as (`@username`, else the email or
 /// name, else "Stencil account"): the tab bar's own avatar.
 pub fn signed_in_as(app: &Tern) -> Option<&str> {

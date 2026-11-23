@@ -885,15 +885,8 @@ impl Surfaces {
 		if self.blob_len <= MAX_BLOBS {
 			return true;
 		}
-		let mut referenced = std::collections::HashSet::new();
-		for surface in &self.list {
-			for node in surface.doc.nodes() {
-				if let Some(blob) = node.prop("blob").and_then(serde_json::Value::as_str) {
-					referenced.insert(blob.to_owned());
-				}
-				referenced.extend(decor_blobs(node.prop("decor")).map(str::to_owned));
-			}
-		}
+		let referenced: std::collections::HashSet<String> =
+			self.referenced_blobs().map(str::to_owned).collect();
 		let mut victims: Vec<(u64, String)> = self
 			.blobs
 			.iter()
@@ -910,6 +903,20 @@ impl Surfaces {
 			}
 		}
 		true
+	}
+
+	/// The blob ids every surface's nodes name (`image` nodes' `blob`,
+	/// `decor` ranges), repeats included.
+	pub(crate) fn referenced_blobs(&self) -> impl Iterator<Item = &str> {
+		self.list.iter().flat_map(|surface| {
+			surface.doc.nodes().flat_map(|node| {
+				node
+					.prop("blob")
+					.and_then(serde_json::Value::as_str)
+					.into_iter()
+					.chain(decor_blobs(node.prop("decor")))
+			})
+		})
 	}
 
 	/// Marks a blob used (a `q blobs` hit).

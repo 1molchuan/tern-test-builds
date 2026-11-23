@@ -355,6 +355,8 @@ struct PaneView {
 	card:     NodeId,
 	/// `.tn-wait`, what it waits on from its host.
 	wait:     NodeId,
+	/// The floating control while its output is recorded ([`super::record`]).
+	rec:      super::record::Pill,
 	/// `.tn-body`, which a ripple distorts.
 	inner:    NodeId,
 	/// What shows its body.
@@ -692,6 +694,11 @@ impl Stage {
 	/// Whether a divider is being dragged (panes follow it live).
 	pub const fn dividing(&self) -> bool {
 		self.drag.is_some()
+	}
+
+	/// The recording control of mounted pane view `id`.
+	pub(super) fn record_pill(&mut self, id: u64) -> Option<&mut super::record::Pill> {
+		self.pane_mut(id).map(|view| &mut view.rec)
 	}
 
 	/// Mounted pane view `id` in O(1).
@@ -1403,6 +1410,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	};
 	let card = ui!(ui, r.body => <div class="tn-card-host"/>).root;
 	let wait = ui!(ui, r.body => <div class="tn-wait"/>).root;
+	let rec = super::record::Pill::mount(ui, r.body);
 	ui!(ui, r.body => <div class="tn-veil"/>);
 	// The zoom ring of a pane filling the stage (`.tn-pane.zoomed`, stage.css).
 	ui!(ui, r.body => <div class="tn-zoomring" aria-hidden="true"/>);
@@ -1463,6 +1471,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		progress,
 		card,
 		wait,
+		rec,
 		inner: r.body,
 		body,
 		surfaces: super::surface::Views::default(),
@@ -2066,7 +2075,7 @@ pub fn sync(app: &mut Tern) {
 	let dim = app.session.settings.unfocused_dim;
 	let shown = super::surface::Cx::of(app, true);
 	let mut unfloated = Vec::new();
-	let Tern { ui, session, stage, pip, .. } = app;
+	let Tern { ui, session, stage, pip, recorder, .. } = app;
 	// The rows' room off the stage's foot, for what clears the home
 	// indicator, and the unfocused panes' wash (stage.css).
 	ui.style(stage.root)
@@ -2238,6 +2247,8 @@ pub fn sync(app: &mut Tern) {
 				.map(|c| c.center());
 			ripple(ui, view, Ripple::Bell, cursor);
 		}
+		// A recording's red edge (over the agent's glow) and its control.
+		super::record::sync_pane(ui, view.root, &mut view.rec, me, session, recorder);
 	}
 	super::file::sync(app);
 	super::procs::sync(app);

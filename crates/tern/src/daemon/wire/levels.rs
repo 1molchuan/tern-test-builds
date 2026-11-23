@@ -125,13 +125,24 @@ use super::*;
 /// graphics in [`Reply::Snapshot`]): a pane that outruns a viewer pauses and
 /// catches up in place instead of disconnecting the connection.
 /// 64: a live [`Reply::Output`] carries its own parsed-byte credit.
+/// 65: pane recordings ([`Request::Record`], [`Reply::Recording`],
+/// [`Reply::Recorded`], [`RECORD_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 64;
+pub const VERSION: u32 = 65;
+
+/// The first level whose daemons record a pane's output as an `.ompcast`
+/// v2 clip ([`Request::Record`]) and tell windows where each recording is
+/// ([`Reply::Recording`]).
+///
+/// An older daemon cannot decode the request, so a window sends it only to
+/// daemons from here on; it tells only windows from here on, which an older
+/// one would not understand.
+pub const RECORD_LEVEL: u32 = 65;
 
 /// First window level that consumes a receipt on its live output frame.
 pub const OUTPUT_CREDIT_LEVEL: u32 = 64;

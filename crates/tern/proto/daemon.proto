@@ -790,6 +790,31 @@ message Request {
     uint64 pane = 1;
     uint64 bytes = 2;
   }
+  // What to do with a recording of a pane's output (level 65).
+  enum RecordAction {
+    RECORD_ACTION_UNSPECIFIED = 0;
+    // Start one (its `title` goes in the clip's header); refused while
+    // the pane is recorded already.
+    RECORD_ACTION_START = 1;
+    // Stop taking output and the clock.
+    RECORD_ACTION_PAUSE = 2;
+    // Take them again, from a fresh keyframe.
+    RECORD_ACTION_RESUME = 3;
+    // End it: the asking window gets the clip (`Reply.Recorded`).
+    RECORD_ACTION_STOP = 4;
+    // End it, throwing it away.
+    RECORD_ACTION_DISCARD = 5;
+  }
+  // Records pane `pane`'s output as an `.ompcast` v2 clip (level 65,
+  // fire-and-forget): windows of its key hear the recording's state
+  // (`Reply.Recording`), the window that stops it (or started it, when the
+  // pane ends it) the clip or why there is none (`Reply.Recorded`). A
+  // window sends it only to daemons at level 65 or later.
+  message Record {
+    uint64 pane = 1;
+    RecordAction action = 2;
+    string title = 3;
+  }
 
   oneof kind {
     Hello hello = 1;
@@ -894,6 +919,8 @@ message Request {
     SwapLayout swap_layout = 74;
     // Level 63.
     PaneCredit pane_credit = 75;
+    // Level 65.
+    Record record = 76;
   }
   // 71: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
   reserved 23, 29, 71;
@@ -1603,6 +1630,33 @@ message Reply {
     bytes pixels = 7;
   }
 
+  // Where pane `pane`'s recording is (`Request.Record`, level 65), sent to
+  // the windows of its key as it starts, pauses, resumes, fills or ends,
+  // and to each window joining while it runs. `elapsed_ms` is the
+  // recording's length (paused time left out) as this was sent: while
+  // recording it grows with the window's own clock from then.
+  message Recording {
+    enum Phase {
+      // Not recorded (any more).
+      PHASE_NONE = 0;
+      PHASE_RECORDING = 1;
+      PHASE_PAUSED = 2;
+      // It reached the clip's limits and takes nothing more.
+      PHASE_FULL = 3;
+    }
+    uint64 pane = 1;
+    Phase phase = 2;
+    uint64 elapsed_ms = 3;
+  }
+  // A recording of pane `pane` ended (`Request.Record`, level 65): its
+  // clip (gzipped `.ompcast` v2 JSON lines), or why there is none
+  // (`error`, `cast` empty).
+  message Recorded {
+    uint64 pane = 1;
+    bytes cast = 2;
+    optional string error = 3;
+  }
+
   // The answer to `Request.SharedHosts` (level 54): the machine's saved
   // hosts, in its order, but those it keeps to itself (its
   // `private_hosts` setting). No keys or secrets: a device connecting to
@@ -1705,6 +1759,9 @@ message Reply {
     PaneSaved pane_saved = 60;
     // Level 62.
     LayoutSwapped layout_swapped = 61;
+    // Level 65.
+    Recording recording = 62;
+    Recorded recorded = 63;
   }
   // 59: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
   reserved 17, 21, 59;

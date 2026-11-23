@@ -240,6 +240,16 @@ impl From<&Request> for pb::Request {
 			&Request::PaneCredit { pane, bytes } => {
 				Kind::PaneCredit(request::PaneCredit { pane, bytes })
 			},
+			Request::Record { pane, action } => {
+				let (action, title) = match action {
+					RecordAction::Start { title } => (request::RecordAction::Start, title.clone()),
+					RecordAction::Pause => (request::RecordAction::Pause, String::new()),
+					RecordAction::Resume => (request::RecordAction::Resume, String::new()),
+					RecordAction::Stop => (request::RecordAction::Stop, String::new()),
+					RecordAction::Discard => (request::RecordAction::Discard, String::new()),
+				};
+				Kind::Record(request::Record { pane: *pane, action: action as i32, title })
+			},
 		};
 		Self { kind: Some(kind) }
 	}
@@ -429,6 +439,18 @@ impl TryFrom<pb::Request> for Request {
 			},
 			Kind::PaneSave(m) => Self::PaneSave { id: m.id, pane: m.pane },
 			Kind::PaneCredit(m) => Self::PaneCredit { pane: m.pane, bytes: m.bytes },
+			Kind::Record(m) => Self::Record {
+				pane:   m.pane,
+				action: match enum_of(m.action, request::RecordAction::Unspecified)? {
+					request::RecordAction::Start => RecordAction::Start { title: m.title },
+					request::RecordAction::Pause => RecordAction::Pause,
+					request::RecordAction::Resume => RecordAction::Resume,
+					request::RecordAction::Stop => RecordAction::Stop,
+					request::RecordAction::Discard | request::RecordAction::Unspecified => {
+						RecordAction::Discard
+					},
+				},
+			},
 		})
 	}
 }
@@ -693,6 +715,23 @@ impl From<&Reply> for pb::Reply {
 					history:   history.clone(),
 				})
 			},
+			&Reply::Recording { pane, state } => {
+				use reply::recording::Phase;
+				let (phase, elapsed_ms) = state.map_or((Phase::None, 0), |state| {
+					let phase = match state.phase {
+						RecordPhase::Recording => Phase::Recording,
+						RecordPhase::Paused => Phase::Paused,
+						RecordPhase::Full => Phase::Full,
+					};
+					(phase, state.elapsed_ms)
+				});
+				Kind::Recording(reply::Recording { pane, phase: phase as i32, elapsed_ms })
+			},
+			Reply::Recorded { pane, cast, error } => Kind::Recorded(reply::Recorded {
+				pane:  *pane,
+				cast:  cast.clone(),
+				error: error.clone(),
+			}),
 		};
 		Self { kind: Some(kind) }
 	}
@@ -855,6 +894,20 @@ impl TryFrom<pb::Reply> for Reply {
 				screen:    m.screen,
 				history:   m.history,
 			},
+			Kind::Recording(m) => {
+				use reply::recording::Phase;
+				let phase = match Phase::try_from(m.phase).map_err(|_| DecodeError::Unknown)? {
+					Phase::None => None,
+					Phase::Recording => Some(RecordPhase::Recording),
+					Phase::Paused => Some(RecordPhase::Paused),
+					Phase::Full => Some(RecordPhase::Full),
+				};
+				Self::Recording {
+					pane:  m.pane,
+					state: phase.map(|phase| RecordState { phase, elapsed_ms: m.elapsed_ms }),
+				}
+			},
+			Kind::Recorded(m) => Self::Recorded { pane: m.pane, cast: m.cast, error: m.error },
 		})
 	}
 }

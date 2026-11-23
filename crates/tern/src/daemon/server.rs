@@ -127,6 +127,7 @@ const fn surfaces_of(settings: &Settings) -> SurfaceEnv {
 
 mod attention;
 mod carly;
+mod cast;
 mod client;
 mod fork;
 #[cfg(unix)]
@@ -256,6 +257,16 @@ enum Note {
 	},
 	/// A recording has news ([`recordings::Recordings::events`]).
 	Profile(super::profile::Key),
+	/// Pane `pane`'s recording `id` reached the clip's limits at `ms`
+	/// recorded ([`Daemon::cast_full`]).
+	CastFull {
+		/// The pane.
+		pane: u64,
+		/// The recording.
+		id:   u64,
+		/// Its length.
+		ms:   u64,
+	},
 	/// A client's process session sampled.
 	Procs {
 		/// The client.
@@ -418,6 +429,8 @@ struct Daemon {
 	sqlites:    sqlite::Feeds,
 	/// The profiles this daemon records for windows, which outlive them.
 	recordings: recordings::Recordings,
+	/// The panes recorded as clips ([`Request::Record`]).
+	casts:      cast::Casts,
 	/// The tmux sessions panes' tmux clients show, and their mirrors.
 	watch:      watch::Watch,
 	/// This run's random name ([`Reply::Panes`]): output counts go on only
@@ -1005,6 +1018,7 @@ impl Daemon {
 			kernels: notebooks::Kernels::default(),
 			sqlites: sqlite::Feeds::default(),
 			recordings: recordings::Recordings::default(),
+			casts: cast::Casts::default(),
 			watch: watch::Watch::default(),
 			epoch: epoch(),
 			feed: Feed::default(),
@@ -1203,6 +1217,7 @@ impl Daemon {
 			p.term.respond(|s| s.surface_event(&event));
 		}
 		if resized {
+			self.cast_resized(pane);
 			self.emit(&Event::PaneResized { pane, cols, rows });
 		}
 	}
@@ -1548,6 +1563,7 @@ impl Daemon {
 	fn output(&mut self, id: u64) {
 		let _span = tracing::trace_span!("daemon_output", id).entered();
 		let clock = self.clock();
+		let recorded = self.cast_takes(id);
 		let Some(pane) = self.panes.get_mut(&id) else {
 			return;
 		};
@@ -1555,6 +1571,11 @@ impl Daemon {
 		let shadow = pane.shadow.is_some();
 		let floor = if shadow { wire::TMUX_LEVEL } else { 0 };
 		let mut tee = output_tee(&self.clients, &pane.window, floor);
+		// A recording takes the output as the program wrote it.
+		let raw_wanted = tee.raw.is_some();
+		if recorded {
+			tee.raw.get_or_insert_default();
+		}
 		// The form windows pulling their screens get, attached or not: one
 		// resuming takes what it missed from it ([`Pane::sent`]).
 		tee.imageless.get_or_insert_default();
@@ -1614,7 +1635,16 @@ impl Daemon {
 		if let Some(blobless) = output(tee.blobless) {
 			self.tell_pane_at(id, &blobless, |level| blobbed(level) && !imaged(level));
 		}
-		if let Some(raw) = output(tee.raw) {
+		let mut raw = tee.raw;
+		if recorded && let Some(bytes) = raw.as_mut().filter(|bytes| !bytes.is_empty()) {
+			let bytes = if raw_wanted {
+				bytes.clone()
+			} else {
+				std::mem::take(bytes)
+			};
+			self.cast_output(id, bytes);
+		}
+		if let Some(raw) = output(raw.filter(|_| raw_wanted)) {
 			self.tell_pane_at(id, &raw, |level| level >= floor && !blobbed(level));
 		}
 		for event in events {
@@ -1926,6 +1956,11 @@ impl Daemon {
 		self.saves.dirty = true;
 		for (pane, status) in exits {
 			self.prompts.close(pane);
+			// A recording ends with its program, what that wrote last in it.
+			if self.casts.records(pane) {
+				self.output(pane);
+				self.cast_ended(pane);
+			}
 			self.tell_pane(pane, &Reply::Exited { pane, status });
 			self.emit(&Event::PaneExited { pane, status });
 			self.hook(pane, Hook::Exited(status));
@@ -2030,6 +2065,7 @@ impl Daemon {
 				let sends = self.recordings.events(key);
 				self.send_profiles(sends);
 			},
+			Note::CastFull { pane, id, ms } => self.cast_full(pane, id, ms),
 			#[cfg(hosts)]
 			Note::Keepalive(reply) => {
 				let output = self
@@ -2303,6 +2339,7 @@ impl Daemon {
 			Request::PushRevoke { .. } | Request::Presence { .. } => {},
 			Request::Sync { pane, epoch, have } => self.sync(from, pane, epoch, have),
 			Request::PaneCredit { pane, bytes } => self.pane_credit(from, pane, bytes),
+			Request::Record { pane, action } => self.record(from, pane, action),
 			Request::HistoryPage { pane, before, max, generation } => {
 				self.history_page(from, pane, before, max, generation);
 			},
@@ -2825,6 +2862,14 @@ impl Daemon {
 				}
 			}
 		}
+		// Where the key's recordings are.
+		if screens && version >= wire::RECORD_LEVEL {
+			for reply in cast::states(&self.casts, &self.panes, &client.key.window) {
+				if !client.send(&reply) {
+					return;
+				}
+			}
+		}
 		// After the handshake's snapshots: what the plugins' host halves show
 		// in the widget bar.
 		if let Some(widgets) = widgets
@@ -3337,6 +3382,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Capture { .. } => "capture",
 		Request::PaneSave { .. } => "pane_save",
 		Request::PaneCredit { .. } => "pane_credit",
+		Request::Record { .. } => "record",
 		Request::Key { .. } => "key",
 		Request::Mouse { .. } => "mouse",
 		Request::Paste { .. } => "paste",

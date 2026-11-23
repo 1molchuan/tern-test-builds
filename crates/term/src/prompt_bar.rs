@@ -129,6 +129,7 @@ mod facts;
 mod looks;
 pub mod model;
 mod presets;
+mod redact;
 mod shape;
 
 use std::sync::Arc;
@@ -138,7 +139,11 @@ use serde_json::Value;
 use stencil_color::Rgb8;
 
 use self::model::{PromptConfig, ShellState, Values};
-pub use self::shape::{Cap, Divider, Edges, Form, PromptShape};
+pub(crate) use self::redact::public_state;
+pub use self::{
+	redact::EnvFilter,
+	shape::{Cap, Divider, Edges, Form, PromptShape},
+};
 use crate::cell::Color;
 
 /// The APC prefix of every message (after `ESC _`).
@@ -929,6 +934,20 @@ impl PromptBar {
 		self.inputs.as_ref().is_none_or(|inputs| {
 			inputs.config.style != PromptStyle::Imported || inputs.shell.is_some()
 		})
+	}
+
+	/// This bar drawn again from its inputs with the environment the shell
+	/// reported ([`ShellState::env`]) cut to `HOME`: for a copy others see.
+	/// `None` for a bar the shell sent, or one whose state reported nothing
+	/// else.
+	pub(crate) fn public(&self) -> Option<Self> {
+		let inputs = self
+			.inputs
+			.as_ref()
+			.filter(|inputs| redact::holds_more_than_home(&inputs.state.env))?;
+		let mut inputs = Inputs::clone(inputs);
+		redact::keep_home(&mut inputs.state.env);
+		Some(Self::tern(Arc::new(inputs)))
 	}
 
 	/// What Tern drew this bar from, for a bar it drew.

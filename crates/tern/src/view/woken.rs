@@ -104,6 +104,9 @@ pub enum Source {
 	/// Preferences jobs whose results are applied by the common tail.
 	#[cfg(desktop)]
 	Prefs,
+	/// Pane recordings' uploads.
+	#[cfg(desktop)]
+	Recordings,
 	/// Background scrollback search results. Keep new variants before `Find`
 	/// (or update the capacity assertion below) so the guard covers every
 	/// target.

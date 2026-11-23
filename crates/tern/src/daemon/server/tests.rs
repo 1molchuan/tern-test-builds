@@ -4161,3 +4161,92 @@ fn a_pane_changing_state_faster_than_summaries_go_is_told_as_it_stands_last() {
 	assert_eq!(stands(&last[0], 7), (AttentionState::Finished, ""));
 	assert_eq!(daemon.attention_wait(at + attention::SUMMARY_EVERY), None);
 }
+
+#[test]
+fn a_recorded_pane_gives_a_v2_clip_without_what_it_wrote_while_paused() {
+	use std::io::Read as _;
+
+	use stencil_encoding::base64::{Engine as _, STANDARD};
+	use wire::{RecordAction, RecordPhase};
+
+	let (_, notes) = channel().unwrap();
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	fed_pane(&mut daemon, 7, "");
+	let rx = hello_at(&mut daemon, 1, wire::VERSION);
+	heard(&rx);
+	let record = |daemon: &mut Daemon, action| {
+		daemon.note(Note::Request(1, Request::Record { pane: 7, action }));
+	};
+	record(&mut daemon, RecordAction::Start { title: String::from("demo") });
+	written(&mut daemon, 7, b"before \xc3");
+	written(&mut daemon, 7, b"\xa9");
+	record(&mut daemon, RecordAction::Pause);
+	written(&mut daemon, 7, b"unseen");
+	record(&mut daemon, RecordAction::Resume);
+	daemon.resize_pane(7, (30, 5, 0, 0));
+	written(&mut daemon, 7, b"after");
+	let phases: Vec<_> = heard(&rx)
+		.into_iter()
+		.filter_map(|reply| match reply {
+			Reply::Recording { pane: 7, state } => Some(state.map(|state| state.phase)),
+			_ => None,
+		})
+		.collect();
+	assert_eq!(phases, [
+		Some(RecordPhase::Recording),
+		Some(RecordPhase::Paused),
+		Some(RecordPhase::Recording)
+	]);
+	record(&mut daemon, RecordAction::Stop);
+	// The windows hear it ended; the recorder thread hands the clip over.
+	let mut ended = false;
+	let cast = loop {
+		let frame = rx
+			.recv_timeout(Duration::from_secs(10))
+			.expect("the clip in time");
+		let bytes = frame.into_bytes();
+		let mut stream = bytes.as_ref();
+		let payload = wire::read_frame(&mut stream).expect("one whole frame");
+		match Reply::decode(Bytes::from(payload)).expect("decodes") {
+			Reply::Recording { pane: 7, state: None } => ended = true,
+			Reply::Recorded { pane: 7, cast, error: None } => break cast,
+			other => assert!(!matches!(other, Reply::Recorded { .. }), "{other:?}"),
+		}
+	};
+	assert!(ended, "the windows heard it ended");
+
+	let mut text = String::new();
+	flate2::read::GzDecoder::new(cast.as_ref())
+		.read_to_string(&mut text)
+		.expect("gzipped UTF-8");
+	let lines: Vec<serde_json::Value> = text
+		.lines()
+		.map(|line| serde_json::from_str(line).expect("JSON lines"))
+		.collect();
+	let header = &lines[0];
+	assert_eq!(header["ompcast"], 2);
+	assert_eq!((header["cols"].as_u64(), header["rows"].as_u64()), (Some(20), Some(4)));
+	assert_eq!(header["title"], "demo");
+	assert!(header["createdAt"].as_str().is_some_and(|at| at.ends_with('Z')));
+	let events = &lines[1..];
+	let kinds: Vec<_> = events.iter().map(|event| event[1].as_str().expect("kind")).collect();
+	assert_eq!(kinds, ["k", "o", "o", "k", "r", "o"], "{events:?}");
+	assert_eq!(events[0][0], 0, "the first keyframe is at the start");
+	assert_eq!(events[1][2], "before ");
+	assert_eq!(events[2][2], "é", "carried across outputs");
+	assert_eq!((events[4][2].as_u64(), events[4][3].as_u64()), (Some(30), Some(5)));
+	assert_eq!(events[5][2], "after");
+	let times: Vec<u64> = events.iter().map(|event| event[0].as_u64().expect("ms")).collect();
+	assert!(times.is_sorted(), "{times:?}");
+	// The resumed keyframe holds what came meanwhile.
+	let snapshot = STANDARD
+		.decode(events[3][2].as_str().expect("base64"))
+		.expect("standard base64");
+	let screen = stencil_term::Screen::restore(&snapshot, stencil_term::Config::default())
+		.expect("a screen");
+	let shown = screen.capture(stencil_term::CaptureFormat::Text, stencil_term::Capture {
+		scrollback: false,
+		surfaces:   false,
+	});
+	assert!(shown.contains("before éunseen"), "{shown:?}");
+}

@@ -643,4 +643,15 @@ pub enum Request {
 		/// Bytes parsed into the mirror since the previous credit return.
 		bytes: u64,
 	},
+	/// Records pane `pane`'s output as an `.ompcast` v2 clip, or pauses,
+	/// resumes, stops or discards its recording ([`RECORD_LEVEL`],
+	/// fire-and-forget): its key's windows hear where the recording is
+	/// ([`Reply::Recording`]); the window that stops it, or started it when
+	/// the pane ends it, gets the clip ([`Reply::Recorded`]).
+	Record {
+		/// The pane.
+		pane:   u64,
+		/// What to do.
+		action: RecordAction,
+	},
 }

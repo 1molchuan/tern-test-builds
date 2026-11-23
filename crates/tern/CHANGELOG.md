@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Pane recording**: Record pane (palette or a terminal's pane menu) records what the pane shows, with Pause and Stop on the pane; stopping uploads the clip to live.omp.sh and copies its link (signed in to Stencil). Clips leave out the environment variables your shell hands Tern's native prompt, all but `HOME`
+
 ### Changed
 
 - **Web pages in the canvas**: on macOS, browser blocks and file previews draw their pages as part of the window, so menus, popups and floating panes show over them and pages move, fade and zoom with their block

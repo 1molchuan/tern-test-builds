@@ -150,6 +150,47 @@ impl ClientKind {
 	}
 }
 
+/// What a [`Request::Record`] does to a pane's recording.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RecordAction {
+	/// Starts one, `title` in the clip's header; refused while the pane is
+	/// recorded already.
+	Start {
+		/// The clip's title (the pane's, as the window shows it).
+		title: String,
+	},
+	/// Stops taking output and the clock.
+	Pause,
+	/// Takes them again, from a fresh keyframe.
+	Resume,
+	/// Ends it: the window gets the clip ([`Reply::Recorded`]).
+	Stop,
+	/// Ends it, throwing it away.
+	Discard,
+}
+
+/// Where a recording is ([`RecordState`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordPhase {
+	/// Taking output.
+	Recording,
+	/// Paused: neither output nor time goes in.
+	Paused,
+	/// It reached the clip's limits and takes nothing more; it waits to be
+	/// stopped.
+	Full,
+}
+
+/// A pane's recording as windows hear it ([`Reply::Recording`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RecordState {
+	/// Where it is.
+	pub phase:      RecordPhase,
+	/// Its length as the reply was sent, paused time left out: while
+	/// [`RecordPhase::Recording`] it grows with the hearer's clock from then.
+	pub elapsed_ms: u64,
+}
+
 /// When a [`Request::Wait`] is answered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Until {

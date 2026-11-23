@@ -1384,6 +1384,34 @@ mod tests {
 	}
 
 	#[test]
+	fn a_public_snapshot_keeps_the_bars_and_home_but_not_the_rest_of_the_environment() {
+		const SECRET: &str = "/opt/s3cret/bin";
+		let state = |status: i32| {
+			format!(
+				"\x1b_npp;s;{{\"status\":{status},\"env\":{{\"HOME\":\"/home/u\",\"PATH\":\"{SECRET}\"\
+				 }}}}\x1b\\"
+			)
+		};
+		let mut s = lean(60, 6);
+		s.feed(format!("{}{}", cwd("/home/u/a"), prompt(&state(0))).as_bytes());
+		// A past bar and a live one on the grid, and the next prompt's state.
+		s.feed(format!("ls\r\n{C}\r\n{}{}", prompt(&state(1)), state(2)).as_bytes());
+		let holds = |bytes: &[u8]| bytes.windows(SECRET.len()).any(|w| w == SECRET.as_bytes());
+		assert!(holds(&s.save()));
+		for saved in [s.save_public(), s.save_bare_public()] {
+			assert!(!holds(&saved));
+			let copy = Screen::restore(&saved, Config::default()).expect("restores");
+			let bars = copy.prompt_bars();
+			assert_eq!(bars.len(), 2);
+			let state = bars[1].1.bar.shell_state().expect("a bar Tern drew");
+			assert_eq!(state.status, 1);
+			assert_eq!(state.env, [("HOME".to_owned(), "/home/u".to_owned())].into());
+			// No values: the directory from OSC 7 under HOME, as `~`.
+			assert!(left(&bars[0].1).contains("~/a"), "{}", left(&bars[0].1));
+		}
+	}
+
+	#[test]
 	fn values_for_another_directory_are_not_drawn_after_cd() {
 		let mut s = lean(60, 6);
 		s.set_prompt_values(values("/home/u/a", "main"));

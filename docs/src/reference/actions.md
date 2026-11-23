@@ -147,6 +147,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `open_scrollback` | Open scrollback in editor | | Ctrl+Shift+H | |
 | `toggle_output_fold` | Fold or unfold long output | | | The long command output nearest the view; clicking its `▸ N more lines` marker does the same |
 | `clear` | Clear screen and scrollback | ⇧⌘K | Ctrl+Shift+K | |
+| `record_pane` | Record pane | | | Records the focused terminal's output (its pane menu too; signed in to Stencil); on a recorded pane it reads Stop recording, which uploads the clip to live.omp.sh and copies its link |
 | `restart` | Restart shell | | | |
 | `goto_directory` | Go to directory… | ⇧⌘G | Ctrl+Shift+G | |
 | `insert_path` | Insert path… | ⌥⌘P | Ctrl+Shift+/ | |

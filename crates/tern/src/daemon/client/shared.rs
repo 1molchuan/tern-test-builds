@@ -5,6 +5,7 @@
 //! each subsystem ([`Subsystems`]), each domain behind one lock.
 
 use stencil_hash::HashMap;
+use web_time::Instant;
 
 use super::*;
 
@@ -188,6 +189,9 @@ pub(super) struct PaneState {
 	pub(super) kept:     bool,
 	/// Its program waits for a password.
 	pub(super) password: bool,
+	/// Its recording as the daemon last said, and when that came
+	/// ([`Client::recording`]).
+	pub(super) record:   Option<(wire::RecordState, Instant)>,
 }
 
 /// Only the callback of the current inbox may return credit for this pane.
@@ -269,6 +273,8 @@ pub(super) struct SessionState {
 	pub(super) files:     Option<crate::files::client::LinkSink>,
 	/// Where canvas hub replies and link news go (`crate::canvas::client`).
 	pub(super) canvases:  Option<crate::canvas::client::LinkSink>,
+	/// The recordings that ended for the window ([`Client::take_recorded`]).
+	pub(super) recorded:  Vec<Recorded>,
 }
 
 /// State shared by the client, its reader and every link.
@@ -691,7 +697,9 @@ impl Shared {
 			| Reply::Widgets { .. }
 			| Reply::OpenCall { .. }
 			| Reply::Panes { .. }
-			| Reply::Synced { .. } => Source::Session,
+			| Reply::Synced { .. }
+			| Reply::Recording { .. }
+			| Reply::Recorded { .. } => Source::Session,
 			Reply::Dir { .. } => Source::Browse,
 			Reply::Fs { .. } => Source::FileTree,
 			Reply::Git { .. } => Source::Git,
@@ -807,6 +815,26 @@ impl Shared {
 			Reply::KeepOpen { pane, on } => self.set_flag(pane, on, |state| &mut state.kept),
 			Reply::PasswordInput { pane, on } => {
 				self.set_flag(pane, on, |state| &mut state.password);
+			},
+			Reply::Recording { pane, state } => {
+				let mut panes = self.panes.lock();
+				match state {
+					Some(state) => {
+						panes.map.entry(pane).or_default().record = Some((state, Instant::now()));
+					},
+					None => {
+						if let Some(known) = panes.map.get_mut(&pane) {
+							known.record = None;
+						}
+					},
+				}
+			},
+			Reply::Recorded { pane, cast, error } => {
+				let cast = match error {
+					Some(error) => Err(error),
+					None => Ok(cast),
+				};
+				self.session.lock().recorded.push(Recorded { pane, cast });
 			},
 			Reply::Tmux { pane, view } => self.push(Update::Tmux { pane, view }),
 			Reply::PromptValues { pane, values } => {
@@ -1017,13 +1045,15 @@ impl Shared {
 
 	/// Ends every listing and question in flight with `error` (the
 	/// connection dropped; the daemon forgot them), and forgets which panes
-	/// waited for a password: that comes again with the next welcome.
+	/// waited for a password or were recorded: that comes again with the
+	/// next welcome.
 	pub(in crate::daemon) fn end_pending(&self, error: &str) {
 		{
 			let mut panes = self.panes.lock();
 			panes.checkpoint = None;
 			for state in panes.map.values_mut() {
 				state.password = false;
+				state.record = None;
 			}
 			panes.pull.lost();
 			let generation = panes.pull.generation();

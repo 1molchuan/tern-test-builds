@@ -1086,6 +1086,23 @@ define_commands! {
 		label: "Copy link to session",
 		icon: Icon::Link,
 	}],
+	/// Record the focused pane's output and upload it to live.omp.sh, or
+	/// stop recording it (`record`).
+	RecordPane => [{
+		id: "record_pane",
+		label: "Record pane",
+		icon: Icon::Record,
+		keywords: &[
+			"record",
+			"recording",
+			"clip",
+			"cast",
+			"screencast",
+			"asciinema",
+			"share",
+			"live",
+		],
+	}],
 	/// Move keyboard focus to the tab list (its active tab).
 	FocusTabs => [{
 		id: "focus_tabs",
@@ -1683,6 +1700,7 @@ impl Command {
 		match self {
 			Self::MoveTabLeft if column() => "Move tab up",
 			Self::MoveTabRight if column() => "Move tab down",
+			Self::RecordPane if super::record::focused_recording(app) => "Stop recording",
 			_ => self.label(),
 		}
 	}
@@ -1828,6 +1846,9 @@ impl Command {
 			},
 			// A desktop window, signed out or in.
 			Self::SignIn => super::account::signed_out(app),
+			// A terminal whose daemon records panes (Stop recording on one
+			// recorded).
+			Self::RecordPane => super::record::available(app),
 			Self::SignOut => super::account::signed_in(app),
 			// A window that updates itself; Restart while a build is pending.
 			#[cfg(desktop)]
@@ -2471,6 +2492,11 @@ impl Command {
 				palette::close(app);
 				#[cfg(desktop)]
 				super::session_link::copy(app);
+			},
+			Self::RecordPane => {
+				palette::close(app);
+				super::record::toggle_focused(app);
+				return;
 			},
 			Self::PaneHeaders(heads) => s.set_pane_headers(heads),
 			Self::WidgetLook(look) => s.set_widget_look(look),

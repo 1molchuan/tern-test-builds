@@ -2177,6 +2177,11 @@ impl Tern {
 				"prompt": p.at_prompt(),
 				"selection": p.term.as_ref().and_then(|t| t.screen().selection_text()),
 				"rail": rail,
+				// Its recording ([`super::record`]): phase and length.
+				"recording": super::record::recording(s, p.id).map(|r| json!({
+					"phase": format!("{:?}", r.phase).to_lowercase(),
+					"elapsed_ms": u64::try_from(r.elapsed.as_millis()).unwrap_or(u64::MAX),
+				})),
 				// What its surfaces lately sent the program (a click's action).
 				"surface_events": self
 					.stage

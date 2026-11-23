@@ -149,6 +149,28 @@ pub struct SavedPane {
 	pub history:   Bytes,
 }
 
+/// A pane's recording as the window last heard of it
+/// ([`Client::recording`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Recording {
+	/// Where it is.
+	pub phase:   wire::RecordPhase,
+	/// Its length now, paused time left out: it grows while
+	/// [`wire::RecordPhase::Recording`], without the daemon saying so again.
+	pub elapsed: Duration,
+}
+
+/// A recording that ended ([`Client::take_recorded`]): stopped by this
+/// window, or started by it and ended by its pane.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Recorded {
+	/// The pane.
+	pub pane: u64,
+	/// The clip (gzipped `.ompcast` v2 JSON lines, as live.omp.sh takes
+	/// it), or why there is none.
+	pub cast: Result<Bytes, String>,
+}
+
 /// How long a restarting daemon gets to see the windows it told leave
 /// ([`wire::RESTART_WAIT`] at most) and hand itself over
 /// ([`Client::restart`]).
@@ -1146,6 +1168,41 @@ impl Client {
 			},
 			_ => Err(unexpected()),
 		}
+	}
+
+	/// Starts, pauses, resumes, stops or discards pane `pane`'s recording
+	/// ([`Request::Record`], fire-and-forget): [`Client::recording`] follows
+	/// where it is, and a stopped one's clip comes to
+	/// [`Client::take_recorded`] (as does why a start failed).
+	///
+	/// # Errors
+	/// When the daemon is older than [`wire::RECORD_LEVEL`].
+	pub fn record(&self, pane: u64, action: wire::RecordAction) -> io::Result<()> {
+		if self.shared.level() < wire::RECORD_LEVEL {
+			return Err(io::Error::new(
+				io::ErrorKind::Unsupported,
+				"the session daemon is too old to record panes: restart it",
+			));
+		}
+		self.shared.send(&Request::Record { pane, action });
+		Ok(())
+	}
+
+	/// Pane `pane`'s recording as the daemon last said; `None` while it is
+	/// not recorded.
+	pub fn recording(&self, pane: u64) -> Option<Recording> {
+		let (state, heard) = self.shared.panes.lock().map.get(&pane)?.record?;
+		let mut elapsed = Duration::from_millis(state.elapsed_ms);
+		if state.phase == wire::RecordPhase::Recording {
+			elapsed += heard.elapsed();
+		}
+		Some(Recording { phase: state.phase, elapsed })
+	}
+
+	/// The recordings that ended for this window since the last call, oldest
+	/// first ([`Client::record`]).
+	pub fn take_recorded(&self) -> Vec<Recorded> {
+		std::mem::take(&mut self.shared.session.lock().recorded)
 	}
 
 	/// Routes wakes to a consumer that drains every queue.

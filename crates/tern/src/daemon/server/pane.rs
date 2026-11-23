@@ -243,6 +243,8 @@ impl Daemon {
 	/// prompts close. Marking the state dirty, events and syncing panes stay
 	/// with the caller.
 	pub(super) fn drop_pane(&mut self, pane: u64) -> Option<Pane> {
+		// Its recording ends with it, its windows told while it is still here.
+		self.cast_ended(pane);
 		let dropped = self.panes.remove(&pane);
 		for client in self.clients.values_mut() {
 			client.view.forget(pane);

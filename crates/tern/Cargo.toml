@@ -130,6 +130,9 @@ mlua.workspace = true
 stencil-harness.workspace = true
 # The file hub: hot-exit journals (deflate).
 miniz_oxide.workspace = true
+# Pane recordings (the daemon's `server::cast`), crash reports (`crash`):
+# gzipped; ABKit's `.tar.gz` builds (`managed::unpack`) too.
+flate2.workspace = true
 # The global allocator (`main.rs`; `lib.rs` on Android).
 mimalloc.workspace = true
 noq.workspace = true
@@ -161,9 +164,6 @@ stencil-acp.workspace = true
 stencil-acpchat.workspace = true
 # Send to cloud's machines: the E2B API client (`cloud::provider`).
 stencil-e2b.workspace = true
-# Crash reports (`crash`): sent gzipped, with the OS version and kernel;
-# ABKit's `.tar.gz` builds (`managed::unpack`) too.
-flate2.workspace = true
 # ABKit's builds: `.tar.gz` entries, and `.zip` (Windows) through
 # stencil-mesh's reader (already built through stencil-editor).
 tar.workspace = true

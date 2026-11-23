@@ -272,6 +272,15 @@
 //! machine) asks for it ([`Request::Blobs`](wire::Request::Blobs)), and the
 //! daemon answers that window alone with what its screens or blob cache hold.
 //!
+//! A window records a pane ([`Request::Record`](wire::Request::Record),
+//! level 65): the daemon writes the pane's output, exactly as its program
+//! wrote it, into an `.ompcast` v2 clip (gzipped JSON lines, from a keyframe
+//! of its screen), on a thread of its own. The key's windows hear where the
+//! recording is ([`Reply::Recording`](wire::Reply::Recording): recording,
+//! paused, full, and its length then), as it changes and as they join; the
+//! window that stops it, or that started it when the pane ends, gets the
+//! clip ([`Reply::Recorded`](wire::Reply::Recorded)).
+//!
 //! The daemon computes the native prompt bars of panes whose shells start
 //! with a preset (`stencil_prompt`'s engine, on its own threads, against
 //! this machine's files and programs): what it computes goes to the pane's

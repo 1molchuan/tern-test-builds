@@ -150,6 +150,7 @@ pub mod quick;
 pub mod quicklook;
 pub mod read;
 pub(crate) mod reconnect;
+pub mod record;
 #[cfg(target_os = "macos")]
 pub mod relocate;
 #[cfg(native)]
@@ -511,6 +512,8 @@ pub struct Tern {
 	/// registration, the grants held and a pushed notification's click.
 	#[cfg(native)]
 	pub push:           push::View,
+	/// Pane recordings: the clips this window uploads ([`record`]).
+	pub recorder:       record::Recorder,
 	/// The phone shell's views ([`PhoneUi`]).
 	pub phone_ui:       PhoneUi,
 	/// Tab peek and Mission Control.
@@ -824,6 +827,8 @@ const PRODUCERS: &[Producer] = &[
 	Producer { wakes: &[Source::SessionLinks], poll: session_link::poll },
 	#[cfg(native)]
 	Producer { wakes: &[Source::Upload], poll: poll_uploads },
+	#[cfg(desktop)]
+	Producer { wakes: &[Source::Recordings], poll: record::poll_uploads },
 	#[cfg(native)]
 	Producer { wakes: &[Source::Push], poll: push::poll },
 	#[cfg(native)]
@@ -915,6 +920,7 @@ impl Tern {
 			notices: notices::Notices::default(),
 			#[cfg(native)]
 			push: push::View::default(),
+			recorder: record::Recorder::default(),
 			phone_ui: PhoneUi::default(),
 			peek: peek::Peek::default(),
 			park: park::View::default(),
@@ -1263,6 +1269,13 @@ impl Tern {
 			// Hosts whose daemon came back hand it to their block sessions
 			// before anything renders them.
 			reconnect::poll(self);
+			// A recording that started, paused, filled or ended shows on its
+			// pane; a clip that came back goes up.
+			let polled = if record::poll(self) {
+				Polled::State
+			} else {
+				polled
+			};
 			match polled {
 				Polled::State => {
 					self.render();

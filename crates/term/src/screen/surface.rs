@@ -141,6 +141,22 @@ impl Screen {
 		Some(RelayedBlob { id: id.to_owned(), mime, bytes: bytes.into() })
 	}
 
+	/// The blobs this screen's surfaces name that the store or
+	/// [`crate::Config::blob_cache`] holds, each once, in the order first
+	/// named: what a replay of [`Screen::save`], which carries no blob
+	/// bytes, needs beside it (as TSP `b` messages).
+	#[must_use]
+	pub fn surface_blobs(&self) -> Vec<RelayedBlob> {
+		let mut seen = std::collections::HashSet::new();
+		self
+			.tsp
+			.surfaces
+			.referenced_blobs()
+			.filter(|id| seen.insert(*id))
+			.filter_map(|id| self.find_blob(id))
+			.collect()
+	}
+
 	/// Looks up the blobs `ids` (named by `image` nodes) the store lacks in
 	/// the blob cache: one sent to another of the machine's screens, or
 	/// before a restart. A restore stores what it finds as it is (mirrors
