@@ -825,7 +825,7 @@ impl Session {
 			Out::LensView { pane, block, view } => return self.put_lens_view(pane, block, view),
 			Out::PaneBytes { pane, bytes } => {
 				if let Some(inbox) = self.plugins.as_ref().and_then(|l| l.inboxes.get(&pane)) {
-					inbox.push(&bytes);
+					inbox.push_bytes(bytes.into());
 				}
 			},
 			// The block's link reports the status; the poll reaps it.

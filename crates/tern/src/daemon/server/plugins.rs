@@ -548,7 +548,7 @@ impl Daemon {
 			},
 			Out::PaneBytes { pane, bytes } => {
 				if let Some(inbox) = self.panes.get(&pane).and_then(|p| p.inbox.as_ref()) {
-					inbox.push(&bytes);
+					inbox.push_bytes(bytes.into());
 					self.output(pane);
 				}
 			},

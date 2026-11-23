@@ -8,16 +8,15 @@
 //! output the thread reads until the pseudoterminal runs dry, up to
 //! [`BATCH`], one syscall per KiB. An interactive trickle is queued at once.
 //! A stream that filled the kernel queue ([`SATURATED`]) gets
-//! [`REFILL_RETRIES`] immediate reads to ride out the writer's refill gaps,
-//! then waits in `poll` for the next refill ([`BRIDGE_MS`]), within
-//! [`BATCH_BUDGET`] of the batch's first read: a sleeping wait takes neither
-//! the CPU nor the tty's lock, which the writer needs to refill, and full
-//! batches cost the consumer one turn per 64 KiB. The batch is queued with
-//! one lock and the consumer woken once, and only when it has not been woken
-//! for output it has yet to take.
+//! [`REFILL_RETRIES`] immediate reads to ride out short refill gaps. Before
+//! sleeping for a refill it publishes even a partial batch: an idle parser
+//! gets the tail now, and a busy one finds it with the bytes already queued.
+//! Thus no poll timeout lies on the path to answering the last query in a
+//! burst. A full batch needs neither a refill poll nor a copy into an empty
+//! queue; its allocation passes from reader to queue to consumer and back.
 //!
 //! The queue is bounded: while it holds [`QUEUE_CAP`] bytes the thread reads
-//! nothing until the consumer takes them ([`Shared::taken`]), so a program
+//! nothing until the consumer takes them ([`Shared::take`]), so a program
 //! that writes faster than its terminal parses (`yes`) blocks on the kernel
 //! queue instead of growing memory.
 //!
@@ -30,14 +29,14 @@
 
 #[cfg(windows)]
 use std::io::Read;
-use std::sync::{
-	Arc,
-	atomic::{AtomicBool, Ordering},
-};
+#[cfg(windows)]
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(unix)]
 use std::{
 	fs::File,
-	io::{PipeReader, Read as _},
+	io::PipeReader,
+	mem::MaybeUninit,
 	os::fd::{AsRawFd as _, RawFd},
 	time::{Duration, Instant},
 };
@@ -62,10 +61,6 @@ const SATURATED: usize = 1024;
 /// and 32.
 #[cfg(unix)]
 const REFILL_RETRIES: usize = 64;
-/// The longest a streaming batch waits in `poll` for one refill before it
-/// is queued: the writer paused.
-#[cfg(unix)]
-const BRIDGE_MS: libc::c_int = 1;
 /// The longest a streaming batch gathers: well under a frame, so batching
 /// never shows.
 #[cfg(unix)]
@@ -80,24 +75,23 @@ pub(super) const IDLE: Duration = Duration::from_secs(2);
 /// 1 MiB is 16 batches. A consumer parsing faster than the program writes
 /// never reaches it, and one that takes the queue once per frame still
 /// passes over 100 MB/s at 120 Hz, about what the parser does; beyond that
-/// the program is held back by the kernel queue, and a runaway program
-/// costs each terminal at most this plus one batch. A consumer here may be
-/// a UI or daemon loop busy elsewhere for a few milliseconds.
+/// the program is held back by the kernel queue. At most one final read
+/// of up to `BATCH` crosses this watermark. The consumer can be parsing
+/// the preceding queue while the reader fills the next. A consumer here
+/// may be a UI or daemon loop busy elsewhere for a few milliseconds.
 pub(super) const QUEUE_CAP: usize = 1 << 20;
 
 /// A terminal's output queue as the thread filling it and the consumer
 /// taking it share it.
 pub(super) struct Shared {
-	/// The terminal's output queue (`Terminal::inbox`).
-	queue:     Arc<Mutex<Vec<u8>>>,
+	/// The bytes queued by the PTY reader.
+	queue:     Mutex<Vec<u8>>,
 	/// Wakes the consumer.
 	wake:      Wake,
 	/// Signaled when the consumer takes the queue, or the thread must stop.
 	taken:     Condvar,
 	/// The thread must stop (set under the queue's lock).
 	stopping:  AtomicBool,
-	/// The consumer was woken for output it has not taken yet.
-	woken:     AtomicBool,
 	/// The thread holds bytes of a batch it has yet to queue (cleared under
 	/// the queue's lock as it queues them, so a consumer that sees it set
 	/// under that lock is sure to be woken for them).
@@ -107,14 +101,13 @@ pub(super) struct Shared {
 }
 
 impl Shared {
-	/// A queue filling `queue` and running `wake` for its consumer.
-	pub(super) const fn new(queue: Arc<Mutex<Vec<u8>>>, wake: Wake) -> Self {
+	/// A queue that runs `wake` for its consumer.
+	pub(super) const fn new(wake: Wake) -> Self {
 		Self {
-			queue,
+			queue: Mutex::new(Vec::new()),
 			wake,
 			taken: Condvar::new(),
 			stopping: AtomicBool::new(false),
-			woken: AtomicBool::new(false),
 			gathering: AtomicBool::new(false),
 			closed: AtomicBool::new(false),
 		}
@@ -129,19 +122,26 @@ impl Shared {
 		!self.stopping.load(Ordering::Relaxed)
 	}
 
-	/// Queues a batch, waking the consumer unless it is still to take
-	/// output it was woken for; `gathered` when the thread read it, which
-	/// ends the batch it was [gathering](Shared::gathering).
-	fn push(&self, batch: &[u8], gathered: bool) {
-		let _span = tracing::trace_span!("pty_read", bytes = batch.len()).entered();
-		{
+	/// Publishes the reader's first `n` bytes, ending its gather. The first
+	/// publication after each take wakes the consumer; the queue lock orders
+	/// that decision with both the take and any injected output.
+	fn push(&self, buf: &mut Vec<u8>, n: usize) {
+		let _span = tracing::trace_span!("pty_read", bytes = n).entered();
+		let wake = {
 			let mut queue = self.queue.lock();
-			queue.extend_from_slice(batch);
-			if gathered {
-				self.gathering.store(false, Ordering::Relaxed);
+			let empty = queue.is_empty();
+			// Don't trade a tiny echo for a 64 KiB allocation that a quiet
+			// terminal then holds onto. Backlogged batches append in order.
+			if empty && n >= BATCH / 4 {
+				buf.truncate(n);
+				std::mem::swap(&mut *queue, buf);
+			} else {
+				queue.extend_from_slice(&buf[..n]);
 			}
-		}
-		if !self.woken.swap(true, Ordering::AcqRel) {
+			self.gathering.store(false, Ordering::Relaxed);
+			empty
+		};
+		if wake {
 			self.wake.wake();
 		}
 	}
@@ -181,31 +181,48 @@ impl Shared {
 		self.stopping.load(Ordering::Relaxed)
 	}
 
-	/// The consumer takes the queue (`queue` is its locked contents): the
-	/// next batch wakes it again, and a thread waiting for room goes on.
-	pub(super) fn taken(&self, queue: &mut Vec<u8>) -> Vec<u8> {
-		self.woken.store(false, Ordering::Release);
-		let bytes = std::mem::take(queue);
-		if bytes.len() >= QUEUE_CAP {
-			self.taken.notify_one();
+	/// Takes the queue into the consumer's empty `buf`, leaving its previous
+	/// allocation for the next read. A thread waiting for room goes on.
+	pub(super) fn take(&self, buf: &mut Vec<u8>) {
+		debug_assert!(buf.is_empty());
+		let mut queue = self.queue.lock();
+		if !queue.is_empty() {
+			std::mem::swap(&mut *queue, buf);
+			if buf.len() >= QUEUE_CAP {
+				self.taken.notify_one();
+			}
 		}
-		bytes
 	}
 
-	/// Whether more output is on its way to the consumer, whose locked
-	/// queue is `queue`: it holds some, or the thread holds bytes of a
-	/// batch it is still gathering, which it queues with a wake.
-	pub(super) fn pending(&self, queue: &[u8]) -> bool {
+	/// Whether the queue or the reader's current batch holds more output.
+	pub(super) fn pending(&self) -> bool {
+		let queue = self.queue.lock();
 		!queue.is_empty() || self.gathering.load(Ordering::Relaxed)
+	}
+
+	/// Bytes waiting in the local reader's queue.
+	#[cfg(all(test, unix))]
+	pub(super) fn queued(&self) -> usize {
+		self.queue.lock().len()
 	}
 
 	/// Queues `bytes` as if the program had written them, waking the
 	/// consumer: what the terminal itself shows in the program's place (a
 	/// question it asks for `kitten ssh`) reaches the screen and its mirrors
 	/// in order with the program's output.
-	#[cfg(unix)]
 	pub(super) fn inject(&self, bytes: &[u8]) {
-		self.push(bytes, false);
+		if bytes.is_empty() {
+			return;
+		}
+		let wake = {
+			let mut queue = self.queue.lock();
+			let empty = queue.is_empty();
+			queue.extend_from_slice(bytes);
+			empty
+		};
+		if wake {
+			self.wake.wake();
+		}
 	}
 
 	/// The pseudoterminal reached its end (every process holding its
@@ -229,14 +246,10 @@ pub(super) struct Reader {
 
 #[cfg(windows)]
 impl Reader {
-	/// Starts reading `source` into `queue`, running `wake` when output
-	/// arrives or the pipe closes.
-	pub(super) fn start(
-		source: Source,
-		queue: Arc<Mutex<Vec<u8>>>,
-		wake: Wake,
-	) -> std::io::Result<Self> {
-		let shared = Arc::new(Shared::new(queue, wake));
+	/// Starts reading `source`, running `wake` when output arrives or the pipe
+	/// closes.
+	pub(super) fn start(source: Source, wake: Wake) -> std::io::Result<Self> {
+		let shared = Arc::new(Shared::new(wake));
 		let thread_shared = Arc::clone(&shared);
 		Builder::new("term-pty-reader", Qos::User)
 			.spawn(move || {
@@ -276,7 +289,7 @@ pub(super) fn read_loop(
 	mut park: impl FnMut() -> bool,
 ) {
 	tracing::debug!("pty reader started");
-	let mut buf = vec![0; BATCH];
+	let mut buf = Vec::<u8>::new();
 	let fd = source.as_raw_fd();
 	let stop = stopped.as_raw_fd();
 	let mut last = Instant::now();
@@ -284,6 +297,25 @@ pub(super) fn read_loop(
 		if !shared.room() {
 			break;
 		}
+		buf.clear();
+		buf.reserve_exact(BATCH);
+		let (n, ended) = gather(fd, &mut buf.spare_capacity_mut()[..BATCH], &shared.gathering);
+		if n > 0 {
+			// SAFETY: `gather` initialized the first `n` spare bytes.
+			unsafe { buf.set_len(n) };
+			shared.push(&mut buf, n);
+			last = Instant::now();
+		}
+		if ended {
+			shared.close();
+			break;
+		}
+		if n == BATCH {
+			// Still streaming. Check for stop and queue room, then drain on.
+			continue;
+		}
+		// The PTY ran dry. Everything read is visible to the consumer before
+		// we sleep, even if it takes the queue just after this point.
 		let left = IDLE.saturating_sub(last.elapsed());
 		// Rounded up, so a wait never ends just short of `IDLE`.
 		let timeout =
@@ -304,40 +336,33 @@ pub(super) fn read_loop(
 		if fds[1].revents != 0 {
 			break;
 		}
-		if ready == 0 {
-			if last.elapsed() >= IDLE {
-				if park() {
-					tracing::trace!("pty reader parked");
-					return;
-				}
-				// Reads on (or finds it must stop): another full wait first.
-				last = Instant::now();
+		if ready == 0 && last.elapsed() >= IDLE {
+			if park() {
+				tracing::trace!("pty reader parked");
+				return;
 			}
-			continue;
-		}
-		let (n, ended) = gather(source, &mut buf, &shared.gathering);
-		if n > 0 {
-			shared.push(&buf[..n], true);
+			// Reads on (or finds it must stop): another full wait first.
 			last = Instant::now();
-		}
-		if ended {
-			shared.close();
-			break;
 		}
 	}
 	tracing::debug!("pty reader stopped");
 }
 
-/// Reads one batch into `buf` from the non-blocking `source` until it runs
-/// dry (see the [module docs](self)), setting `gathering` once it holds
-/// bytes. Returns the bytes read and whether the pseudoterminal ended.
+/// Reads one batch from the non-blocking master `fd` until it runs dry
+/// (see the [module docs](self)), setting `gathering` once it holds bytes.
+/// Returns the length of the initialized prefix of `buf` and whether the
+/// pseudoterminal ended.
 #[cfg(unix)]
-fn gather(mut source: &File, buf: &mut [u8], gathering: &AtomicBool) -> (usize, bool) {
+fn gather(fd: RawFd, buf: &mut [MaybeUninit<u8>], gathering: &AtomicBool) -> (usize, bool) {
 	let started = Instant::now();
 	let mut gathered = 0;
 	let mut retries = 0;
 	loop {
-		match source.read(&mut buf[gathered..]) {
+		let tail = &mut buf[gathered..];
+		// SAFETY: `tail` is writable for its entire length and `read`
+		// initializes exactly the returned prefix on success.
+		let read = unsafe { libc::read(fd, tail.as_mut_ptr().cast(), tail.len()) };
+		match usize::try_from(read).map_err(|_| std::io::Error::last_os_error()) {
 			Ok(0) => {
 				tracing::debug!("pty reader reached end of output");
 				return (gathered, true);
@@ -353,22 +378,13 @@ fn gather(mut source: &File, buf: &mut [u8], gathering: &AtomicBool) -> (usize, 
 				}
 			},
 			Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-				if gathered < SATURATED {
+				if gathered < SATURATED
+					|| retries == REFILL_RETRIES
+					|| (retries == 0 && started.elapsed() >= BATCH_BUDGET)
+				{
 					return (gathered, false);
 				}
-				if retries < REFILL_RETRIES {
-					retries += 1;
-					continue;
-				}
-				if started.elapsed() >= BATCH_BUDGET {
-					return (gathered, false);
-				}
-				let mut entry = pollfd(source.as_raw_fd());
-				// SAFETY: `entry` is one valid pollfd that outlives the call.
-				if unsafe { libc::poll(&raw mut entry, 1, BRIDGE_MS) } <= 0 {
-					return (gathered, false);
-				}
-				retries = 0;
+				retries += 1;
 			},
 			Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {},
 			Err(e) => {
@@ -394,15 +410,18 @@ pub(super) const fn pollfd(fd: RawFd) -> libc::pollfd {
 /// the pipe has, until it closes or the terminal drops.
 #[cfg(windows)]
 fn read_pipe(source: &mut Source, shared: &Shared) {
-	let mut buf = vec![0; BATCH];
+	let mut buf = Vec::new();
 	while shared.room() {
+		// `Read` needs initialized storage. Small and backlogged batches
+		// keep this allocation and its initialized tail for the next read.
+		buf.resize(BATCH, 0);
 		match source.read(&mut buf) {
 			Ok(0) => {
 				tracing::debug!("pty reader reached end of output");
 				shared.close();
 				break;
 			},
-			Ok(n) => shared.push(&buf[..n], true),
+			Ok(n) => shared.push(&mut buf, n),
 			Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {},
 			Err(e) => {
 				tracing::warn!(error = %e, "pty reader exited after a read failure");
@@ -412,4 +431,39 @@ fn read_pipe(source: &mut Source, shared: &Shared) {
 		}
 	}
 	tracing::debug!("pty reader stopped");
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{BATCH, Shared, Wake};
+
+	#[test]
+	fn taking_output_recycles_storage_and_rearms_one_wake_for_ordered_appends() {
+		let (wake, wakes) = flume::unbounded();
+		let shared = Shared::new(Wake::Channel(wake));
+		let mut reader = vec![b'a'; BATCH];
+		let mut consumer = Vec::with_capacity(BATCH);
+		let (first, spare) = (reader.as_ptr(), consumer.as_ptr());
+
+		// The suffix of the read buffer didn't come from this read.
+		shared.push(&mut reader, BATCH / 2);
+		shared.take(&mut consumer);
+		assert_eq!(consumer.as_ptr(), first);
+		assert_eq!(consumer.len(), BATCH / 2);
+		assert!(consumer.iter().all(|&b| b == b'a'));
+		assert_eq!(wakes.try_iter().count(), 1);
+		consumer.clear();
+
+		reader.resize(BATCH, b'b');
+		shared.push(&mut reader, BATCH / 2);
+		assert_eq!(reader.as_ptr(), spare);
+		shared.inject(b"!");
+		reader.extend_from_slice(b"end");
+		shared.push(&mut reader, 3);
+		shared.take(&mut consumer);
+		assert_eq!(consumer.len(), BATCH / 2 + 4);
+		assert!(consumer[..BATCH / 2].iter().all(|&b| b == b'b'));
+		assert_eq!(&consumer[BATCH / 2..], b"!end");
+		assert_eq!(wakes.try_iter().count(), 1);
+	}
 }

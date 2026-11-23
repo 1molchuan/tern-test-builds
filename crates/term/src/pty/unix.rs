@@ -11,7 +11,6 @@ use std::{
 	sync::Arc,
 };
 
-use parking_lot::Mutex;
 use stencil_thread::{Builder, Qos, Wake};
 
 use super::{Spawn, TermError, port::Port, reader::Shared, spawn};
@@ -20,6 +19,8 @@ use super::{Spawn, TermError, port::Port, reader::Shared, spawn};
 pub(super) struct Local {
 	/// The pseudoterminal's master and what crosses it.
 	port:   Arc<Port>,
+	/// The previous pump's allocation, exchanged for the next output.
+	output: Vec<u8>,
 	/// The program, this process's child.
 	pid:    libc::pid_t,
 	/// Its exit code once reaped.
@@ -27,17 +28,13 @@ pub(super) struct Local {
 }
 
 impl Local {
-	/// Starts `spawn` on a fresh pseudoterminal, its output queued to
-	/// `queue` with `wake` run for each batch and at the end.
+	/// Starts `spawn` on a fresh pseudoterminal, running `wake` for output and
+	/// at the end.
 	///
 	/// # Errors
 	/// When the pseudoterminal or the program cannot start, or nothing can
 	/// read its output.
-	pub(super) fn spawn(
-		spawn: &Spawn<'_>,
-		queue: Arc<Mutex<Vec<u8>>>,
-		wake: Wake,
-	) -> Result<Self, TermError> {
+	pub(super) fn spawn(spawn: &Spawn<'_>, wake: Wake) -> Result<Self, TermError> {
 		let env = environment(spawn.env, spawn.inherit);
 		let started = spawn::start(&spawn::Command {
 			program: spawn.program,
@@ -57,7 +54,7 @@ impl Local {
 			rows = spawn.rows,
 			"pty program spawned"
 		);
-		Self::on(started.master, started.pid, None, queue, wake)
+		Self::on(started.master, started.pid, None, wake)
 	}
 
 	/// The program `pid` (this process's child, reaped already when its
@@ -72,13 +69,12 @@ impl Local {
 		master: OwnedFd,
 		pid: u32,
 		status: Option<i32>,
-		queue: Arc<Mutex<Vec<u8>>>,
 		wake: Wake,
 	) -> Result<Self, TermError> {
 		let io = |e: std::io::Error| TermError::Io(e.to_string());
 		let pid = libc::pid_t::try_from(pid).map_err(|e| TermError::Io(e.to_string()))?;
 		stencil_os::fd::set_on_exec(&master, stencil_os::fd::OnExec::Close).map_err(io)?;
-		let local = Self::on(File::from(master), pid, status, queue, wake)?;
+		let local = Self::on(File::from(master), pid, status, wake)?;
 		tracing::debug!(pid, "pty program adopted");
 		Ok(local)
 	}
@@ -88,12 +84,11 @@ impl Local {
 		master: File,
 		pid: libc::pid_t,
 		status: Option<i32>,
-		queue: Arc<Mutex<Vec<u8>>>,
 		wake: Wake,
 	) -> Result<Self, TermError> {
 		stencil_os::fd::set_nonblocking(&master).map_err(|e| TermError::Io(e.to_string()))?;
-		let port = Port::new(master, Shared::new(queue, wake), status.is_none().then_some(pid));
-		let local = Self { port, pid, status };
+		let port = Port::new(master, Shared::new(wake), status.is_none().then_some(pid));
+		let local = Self { port, output: Vec::new(), pid, status };
 		local.port.read()?;
 		Ok(local)
 	}
@@ -106,6 +101,12 @@ impl Local {
 	/// The output queue.
 	pub(super) fn out(&self) -> &Shared {
 		self.port.out()
+	}
+
+	/// Takes the output for this pump; the caller empties it after parsing.
+	pub(super) fn take_output(&mut self) -> &mut Vec<u8> {
+		self.port.out().take(&mut self.output);
+		&mut self.output
 	}
 
 	/// Stops reading, with everything read queued (see [`Port::stop`]).

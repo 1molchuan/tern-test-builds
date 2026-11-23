@@ -2328,7 +2328,7 @@ impl Shared {
 					self.pull.lock().output(pane, seq);
 				}
 				if let Some(inbox) = self.inboxes.lock().get(&pane) {
-					inbox.push(&bytes);
+					inbox.push_bytes(bytes);
 					// Its terminal's job wakes the window once it parsed it.
 					if inbox.parses_in_background() {
 						return;

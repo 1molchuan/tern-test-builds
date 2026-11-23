@@ -9,10 +9,8 @@ use std::{
 	io::{self, Write},
 	os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle},
 	ptr,
-	sync::Arc,
 };
 
-use parking_lot::Mutex;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use stencil_thread::{Builder, Qos, Wake};
 use windows_sys::Win32::{
@@ -48,21 +46,19 @@ pub(super) struct Local {
 	input:  flume::Sender<Vec<u8>>,
 	/// The thread reading its output into the queue.
 	reader: reader::Reader,
+	/// The previous pump's allocation, exchanged for the next output.
+	output: Vec<u8>,
 	/// Its exit code once known.
 	status: Option<i32>,
 }
 
 impl Local {
-	/// Starts `spawn` on a fresh pseudoconsole, its output queued to
-	/// `queue` with `wake` run for each batch and when the program exits.
+	/// Starts `spawn` on a fresh pseudoconsole, running `wake` for output and
+	/// exit.
 	///
 	/// # Errors
 	/// When the pseudoconsole, the program or a thread cannot start.
-	pub(super) fn spawn(
-		spawn: &Spawn<'_>,
-		queue: Arc<Mutex<Vec<u8>>>,
-		wake: Wake,
-	) -> Result<Self, TermError> {
+	pub(super) fn spawn(spawn: &Spawn<'_>, wake: Wake) -> Result<Self, TermError> {
 		let size = PtySize {
 			rows:         spawn.rows,
 			cols:         spawn.cols,
@@ -120,13 +116,19 @@ impl Local {
 		// travel to the program as OSC 877 instead.
 		let input = start_writer(Box::new(conpty_input::TspOverOsc::new(writer)))?;
 		watch_exit(child.as_ref(), wake.clone())?;
-		let reader = reader::Reader::start(source, queue, wake)?;
-		Ok(Self { master: pair.master, child, input, reader, status: None })
+		let reader = reader::Reader::start(source, wake)?;
+		Ok(Self { master: pair.master, child, input, reader, output: Vec::new(), status: None })
 	}
 
 	/// The output queue.
 	pub(super) fn out(&self) -> &Shared {
 		self.reader.shared()
+	}
+
+	/// Takes the output for this pump; the caller empties it after parsing.
+	pub(super) fn take_output(&mut self) -> &mut Vec<u8> {
+		self.reader.shared().take(&mut self.output);
+		&mut self.output
 	}
 
 	/// Writes `bytes` to the program through its writer thread.

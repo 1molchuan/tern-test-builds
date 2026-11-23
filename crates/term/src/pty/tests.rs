@@ -353,12 +353,15 @@ fn a_flood_nobody_parses_stays_bounded_and_finishes_once_parsed() {
 	)
 	.expect("spawn /bin/sh");
 	let deadline = Instant::now() + Duration::from_secs(10);
-	while term.inbox.bytes.lock().len() < reader::QUEUE_CAP {
-		assert!(Instant::now() < deadline, "{} bytes queued", term.inbox.bytes.lock().len());
+	let Backend::Pty(local) = &term.backend else {
+		panic!("expected a local PTY")
+	};
+	while local.out().queued() < reader::QUEUE_CAP {
+		assert!(Instant::now() < deadline, "{} bytes queued", local.out().queued());
 		thread::sleep(Duration::from_millis(10));
 	}
 	thread::sleep(Duration::from_millis(200));
-	let queued = term.inbox.bytes.lock().len();
+	let queued = local.out().queued();
 	assert!(queued <= reader::QUEUE_CAP + reader::BATCH, "{queued} bytes queued");
 	assert_eq!(term.exit_status(), None, "the program is held back");
 	let mut tee = raw_tee();

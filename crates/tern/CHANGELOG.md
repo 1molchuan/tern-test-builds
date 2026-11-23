@@ -13,6 +13,14 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- Tern processes output with combining marks, repeated styling and cursor moves faster
+
+### Fixed
+
+- Tern uses less memory and is less likely to disconnect when a command floods the terminal with output.
+
 ## 0.9.32
 
 ### Added

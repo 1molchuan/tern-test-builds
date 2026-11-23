@@ -29,6 +29,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering, fence};
 use std::{cell::OnceCell, collections::VecDeque, sync::Arc, time::Duration};
 
+use bytes::Buf as _;
 #[cfg(not(target_arch = "wasm32"))]
 use parking_lot::Condvar;
 use parking_lot::{ArcMutexGuard, Mutex, RawMutex};
@@ -36,8 +37,8 @@ use parking_lot::{ArcMutexGuard, Mutex, RawMutex};
 use stencil_thread::{Qos, Wake};
 use web_time::Instant;
 
-use super::{Inbox, SurfaceClock, Tee};
-use crate::{RelayedBlob, Screen};
+use super::{Inbox, Output, SurfaceClock, Tee};
+use crate::{Screen, parser::Feed};
 
 /// How long one [`Terminal::pump`](super::Terminal::pump) of a remote
 /// terminal parsing on its owner's thread may parse before it leaves the
@@ -70,84 +71,84 @@ pub(super) struct Parsed {
 	/// an idle owner's last poll is not the time new output arrived.
 	#[cfg(not(target_arch = "wasm32"))]
 	surface_clock:     Option<(u64, Instant)>,
-	/// Output taken from the inbox; `backlog[cursor..]` is still to parse
-	/// (past a pump's budget, or a job that let go of the screen).
-	backlog:           Vec<u8>,
-	cursor:            usize,
-	/// Relayed blobs taken from the inbox but not stored yet, each with the
-	/// index in `backlog` before which it is stored (past `cursor`).
-	blobs:             VecDeque<(usize, RelayedBlob)>,
+	/// Output taken from the inbox; consumed chunks are released as they finish.
+	backlog:           VecDeque<Output>,
 }
 
 impl Parsed {
 	/// Whether output taken from the inbox waits to be parsed.
 	const fn backlogged(&self) -> bool {
-		self.cursor < self.backlog.len()
+		!self.backlog.is_empty()
 	}
 
-	/// Makes what `inbox` holds the backlog once the backlog is parsed (till
-	/// then it waits there, so taking never copies the backlog): relayed
-	/// images go to the screen, which takes each in where its reference is
-	/// parsed, and relayed blobs keep their place in the output.
+	/// Takes the next batch without copying or holding the inbox lock while
+	/// parsing.
 	fn take(&mut self, inbox: &Inbox) {
-		if self.backlogged() {
-			return;
+		if self.backlog.is_empty() {
+			std::mem::swap(&mut self.backlog, &mut inbox.queue.lock());
 		}
-		let mut bytes = inbox.bytes.lock();
-		for image in inbox.images.lock().drain(..) {
-			self.screen.queue_relayed_image(image);
-		}
-		// A parsed backlog left no blob behind: each was stored at or
-		// before its end.
-		self.backlog.clear();
-		self.cursor = 0;
-		std::mem::swap(&mut self.backlog, &mut bytes);
-		self.blobs.extend(inbox.blobs.lock().drain(..));
 	}
 
-	/// Parses the backlog `chunk` bytes at a time, each relayed blob stored
-	/// before the output after it, until it is all parsed or `stop`, asked
-	/// after each chunk, says so; copies the output to `tee` when given.
-	/// True when it parsed or stored anything.
+	/// Parses output in order, yielding to the owner between chunks.
 	fn parse(
 		&mut self,
 		chunk: usize,
 		mut stop: impl FnMut() -> bool,
 		mut tee: Option<&mut Tee>,
 	) -> bool {
-		let start = self.cursor;
-		let _span = tracing::trace_span!("pty_parse", bytes = self.backlog.len() - start).entered();
-		let mut stored = false;
-		loop {
-			while let Some((_, blob)) = self.blobs.pop_front_if(|(at, _)| *at <= self.cursor) {
-				self.screen.store_relayed_blob(blob);
-				stored = true;
+		let _span = tracing::trace_span!("pty_parse").entered();
+		let mut changed = false;
+		while let Some(next) = self.backlog.front_mut() {
+			match next {
+				Output::Bytes(bytes) => {
+					let len = chunk.min(bytes.len());
+					feed(&mut self.screen, Feed::Borrowed(&bytes[..len]), tee.as_deref_mut());
+					changed = true;
+					if len < bytes.len() {
+						bytes.advance(len);
+					} else {
+						self.backlog.pop_front();
+					}
+				},
+				_ => match self.backlog.pop_front() {
+					Some(Output::Blob(blob)) => {
+						self.screen.store_relayed_blob(blob);
+						changed = true;
+					},
+					Some(Output::Image(image)) => self.screen.queue_relayed_image(image),
+					_ => unreachable!("the next item is a relayed asset"),
+				},
 			}
-			if self.cursor == self.backlog.len() || (self.cursor > start && stop()) {
+			if stop() {
 				break;
 			}
-			// A chunk stops at the next blob, stored before what follows.
-			let next_blob = self.blobs.front().map_or(usize::MAX, |&(at, _)| at);
-			let end = self.backlog.len().min(self.cursor + chunk).min(next_blob);
-			feed(&mut self.screen, &self.backlog[self.cursor..end], tee.as_deref_mut());
-			self.cursor = end;
 		}
-		stored || self.cursor > start
+		// A stalled viewer can accumulate many independent frames. Release
+		// a burst's large descriptor array along with its final payload.
+		if self.backlog.is_empty() && self.backlog.capacity() > 1024 {
+			self.backlog = VecDeque::new();
+		}
+		changed
 	}
 }
 
-/// Parses `bytes` into `screen`, copying them to `tee` when given.
-pub(super) fn feed(screen: &mut Screen, bytes: &[u8], tee: Option<&mut Tee>) {
-	match tee {
-		Some(tee) => {
-			screen.feed_tee(bytes, tee.blobless.as_mut(), tee.imageless.as_mut());
-			if let Some(raw) = &mut tee.raw {
-				raw.extend_from_slice(bytes);
-			}
-			tee.parsed += bytes.len();
-		},
-		None => screen.feed(bytes),
+/// Parses a batch and forwards it to the requested mirrors. A local batch
+/// can give its allocation to a mirror or a pending upload.
+pub(super) fn feed(screen: &mut Screen, mut bytes: Feed<'_>, tee: Option<&mut Tee>) {
+	let Some(tee) = tee else {
+		screen.feed(&bytes);
+		return;
+	};
+	tee.parsed += bytes.len();
+	if let Some(raw) = &mut tee.raw {
+		if tee.blobless.is_none() && tee.imageless.is_none() {
+			screen.feed(&bytes);
+			bytes.forward(raw);
+			return;
+		}
+		raw.extend_from_slice(&bytes);
 	}
+	screen.feed_tee(bytes, tee.blobless.as_mut(), tee.imageless.as_mut());
 }
 
 /// A terminal's [`Parsed`] as its owner holds it (see the
@@ -170,9 +171,7 @@ impl Lease {
 			screen,
 			#[cfg(not(target_arch = "wasm32"))]
 			surface_clock: None,
-			backlog: Vec::new(),
-			cursor: 0,
-			blobs: VecDeque::new(),
+			backlog: VecDeque::new(),
 		};
 		Self {
 			state: Arc::new(Mutex::new(parsed)),
@@ -513,12 +512,20 @@ impl Job {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-	use std::{fmt::Write as _, sync::atomic::Ordering, time::Duration};
+	use std::{
+		fmt::Write as _,
+		sync::{
+			Arc,
+			atomic::{AtomicBool, Ordering},
+		},
+		time::Duration,
+	};
 
+	use bytes::Bytes;
 	use stencil_thread::{Builder, Qos, Wake};
 	use web_time::Instant;
 
-	use super::IDLE;
+	use super::{IDLE, Lease};
 	use crate::{
 		Config, Event, Screen,
 		pty::{Inbox, Silent, SurfaceClock, Terminal},
@@ -592,6 +599,57 @@ mod tests {
 		}
 		term.pump();
 		assert_eq!(term.screen().scrollback_text(), whole.scrollback_text());
+	}
+
+	#[test]
+	fn mirror_releases_consumed_payloads_before_draining_the_queue() {
+		struct Payload(Arc<AtomicBool>);
+
+		impl AsRef<[u8]> for Payload {
+			fn as_ref(&self) -> &[u8] {
+				b"ab"
+			}
+		}
+
+		impl Drop for Payload {
+			fn drop(&mut self) {
+				self.0.store(true, Ordering::Relaxed);
+			}
+		}
+
+		let released = Arc::new(AtomicBool::new(false));
+		let inbox = Inbox::new();
+		inbox.push_bytes(Bytes::from_owner(Payload(Arc::clone(&released))));
+		// Independent owned frames; tiny consecutive frames may coalesce.
+		inbox.push_bytes(Bytes::from(vec![b'c'; 1024]));
+		let mut lease = Lease::new(Screen::new(10, 2));
+		let state = lease.get_mut();
+		state.take(&inbox);
+
+		state.parse(1, || true, None);
+		assert!(!released.load(Ordering::Relaxed), "the chunk still has an unread byte");
+		state.parse(1, || true, None);
+		assert!(released.load(Ordering::Relaxed), "the consumed payload must not stay allocated");
+		state.parse(1, || true, None);
+		assert!(state.screen.runs(0)[0].text.starts_with("abc"));
+	}
+
+	#[test]
+	fn a_mirror_keeps_its_final_output_before_reporting_exit() {
+		let inbox = Inbox::new();
+		let mut term = Terminal::remote(Screen::new(8, 1), Box::new(Silent), &inbox);
+		term.status = Some(7);
+		for byte in b"abcdef" {
+			inbox.push(&[*byte]);
+		}
+		assert_eq!(term.exit_status(), None, "output still queued");
+		let state = term.state.get_mut();
+		state.take(&inbox);
+		state.parse(2, || true, None);
+		assert_eq!(term.exit_status(), None, "output only partially parsed");
+		term.pump();
+		assert_eq!(term.exit_status(), Some(7));
+		assert!(term.screen().runs(0)[0].text.starts_with("abcdef"));
 	}
 
 	/// A fresh timer received after silence starts at its sent age, not at

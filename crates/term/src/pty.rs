@@ -48,6 +48,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 use std::{
+	collections::VecDeque,
 	sync::{
 		Arc,
 		atomic::{AtomicU64, Ordering},
@@ -55,6 +56,7 @@ use std::{
 	time::Duration,
 };
 
+use bytes::{Bytes, BytesMut};
 use parking_lot::Mutex;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::Wake;
@@ -268,19 +270,19 @@ const CLEAR: &[u8] = b"\x1b[H\x1b[2J\x1b[3J";
 /// the push starts its job.
 #[derive(Clone, Debug, Default)]
 pub struct Inbox {
-	/// The output, in order (a local terminal's reader thread fills it).
-	bytes:  Arc<Mutex<Vec<u8>>>,
-	/// Blobs relayed by the far end, each with the length `bytes` had when
-	/// it came: it is stored before the output after that point is parsed.
-	/// Locked after `bytes`.
-	blobs:  Arc<Mutex<Vec<(usize, RelayedBlob)>>>,
-	/// Images relayed by the far end, each pushed before the output that
-	/// refers to it. Locked after `bytes`.
-	images: Arc<Mutex<Vec<RelayedImage>>>,
+	queue: Arc<Mutex<VecDeque<Output>>>,
 	/// The job parsing this output in the background, while its terminal
 	/// lives.
 	#[cfg(not(target_arch = "wasm32"))]
-	job:    Arc<Mutex<std::sync::Weak<parse::Job>>>,
+	job:   Arc<Mutex<std::sync::Weak<parse::Job>>>,
+}
+
+/// One item of a mirror's output stream. Assets precede the bytes using them.
+#[derive(Debug)]
+enum Output {
+	Bytes(Bytes),
+	Blob(RelayedBlob),
+	Image(RelayedImage),
 }
 
 impl Inbox {
@@ -290,9 +292,43 @@ impl Inbox {
 		Self::default()
 	}
 
-	/// Queues program output.
+	/// Copies borrowed output into the queue; use [`Self::push_bytes`] for owned
+	/// data.
 	pub fn push(&self, bytes: &[u8]) {
-		self.bytes.lock().extend_from_slice(bytes);
+		self.push_bytes(Bytes::copy_from_slice(bytes));
+	}
+
+	/// Queues owned output, coalescing tiny adjacent frames without crossing
+	/// an asset in the stream.
+	pub fn push_bytes(&self, bytes: Bytes) {
+		if bytes.is_empty() {
+			return;
+		}
+		const SMALL: usize = 256;
+		if bytes.len() <= SMALL {
+			let mut queue = self.queue.lock();
+			if let Some(Output::Bytes(last)) = queue.back_mut()
+				&& last.len() < 4096
+			{
+				// Freeze/thaw preserves the coalesced buffer's spare capacity.
+				// Don't keep a large wire frame alive just for a small slice.
+				let old = std::mem::take(last);
+				let mut buf = old.try_into_mut().unwrap_or_else(|old| BytesMut::from(old.as_ref()));
+				buf.extend_from_slice(&bytes);
+				*last = buf.freeze();
+			} else {
+				queue.push_back(Output::Bytes(bytes));
+			}
+			drop(queue);
+			#[cfg(not(target_arch = "wasm32"))]
+			self.kick();
+		} else {
+			self.enqueue(Output::Bytes(bytes));
+		}
+	}
+
+	fn enqueue(&self, output: Output) {
+		self.queue.lock().push_back(output);
 		#[cfg(not(target_arch = "wasm32"))]
 		self.kick();
 	}
@@ -303,12 +339,7 @@ impl Inbox {
 	/// and saves it to the blob cache, before it parses the output queued
 	/// after it.
 	pub fn push_blob(&self, blob: RelayedBlob) {
-		{
-			let bytes = self.bytes.lock();
-			self.blobs.lock().push((bytes.len(), blob));
-		}
-		#[cfg(not(target_arch = "wasm32"))]
-		self.kick();
+		self.enqueue(Output::Blob(blob));
 	}
 
 	/// Queues an image the far end's screen relayed
@@ -317,7 +348,7 @@ impl Inbox {
 	/// [`Terminal::pump`] hands it to the screen, which takes it in where the
 	/// reference is parsed.
 	pub fn push_image(&self, image: RelayedImage) {
-		self.images.lock().push(image);
+		self.enqueue(Output::Image(image));
 	}
 
 	/// Whether a terminal parses this output in the background
@@ -336,11 +367,9 @@ impl Inbox {
 		false
 	}
 
-	/// Whether output or a blob waits here.
-	#[cfg(not(target_arch = "wasm32"))]
+	/// Whether output waits here.
 	fn pending(&self) -> bool {
-		let bytes = self.bytes.lock();
-		!bytes.is_empty() || !self.blobs.lock().is_empty()
+		!self.queue.lock().is_empty()
 	}
 
 	/// Starts the job parsing this output, if one does.
@@ -381,7 +410,7 @@ enum Backend {
 	#[cfg(not(target_arch = "wasm32"))]
 	Pty(Local),
 	/// A program served elsewhere.
-	Remote(Box<dyn Link>),
+	Remote { link: Box<dyn Link>, inbox: Inbox },
 }
 
 /// A program for a platform's `Local::spawn`.
@@ -442,10 +471,7 @@ impl SurfaceClock {
 pub struct Terminal {
 	/// The program: a local child or a remote link.
 	backend:         Backend,
-	/// Output read (or, remote, received) but not yet parsed.
-	inbox:           Inbox,
-	/// The screen model, with the output taken from `inbox` and not parsed
-	/// yet.
+	/// The screen model and any mirror output it has yet to parse.
 	state:           parse::Lease,
 	/// The program's exit code once known.
 	status:          Option<i32>,
@@ -581,7 +607,7 @@ impl Terminal {
 	pub fn pty_fd(&self) -> Option<std::os::fd::RawFd> {
 		match &self.backend {
 			Backend::Pty(local) => Some(local.fd()),
-			Backend::Remote(_) => None,
+			Backend::Remote { .. } => None,
 		}
 	}
 
@@ -622,7 +648,7 @@ impl Terminal {
 		match &self.backend {
 			#[cfg(not(target_arch = "wasm32"))]
 			Backend::Pty(local) => local.out().closed(),
-			Backend::Remote(_) => false,
+			Backend::Remote { .. } => false,
 		}
 	}
 
@@ -657,30 +683,28 @@ impl Terminal {
 			},
 			None => (program, args),
 		};
-		let inbox = Inbox::new();
 		let spawn =
 			Spawn { program, args: &args, cwd, env: &env, inherit: base_env.is_none(), cols, rows };
-		let local = Local::spawn(&spawn, Arc::clone(&inbox.bytes), wake)?;
+		let local = Local::spawn(&spawn, wake)?;
 		let mut screen = Screen::with_config(cols, rows, config);
 		// A preset's bars are Tern's to draw, in its style.
 		if let ShellIntegration::NativePrompt(style) = shell_integration {
 			screen.set_prompt_config(crate::PromptConfig { style, ..crate::PromptConfig::default() });
 		}
 		Ok(Self {
-			backend: Backend::Pty(local),
-			inbox,
-			state: parse::Lease::new(screen),
-			status: None,
-			last_mouse_cell: None,
-			held_button: None,
-			focus: None,
-			held_update: None,
-			predicted_at: None,
-			lens_at: None,
-			untold: false,
+			backend:             Backend::Pty(local),
+			state:               parse::Lease::new(screen),
+			status:              None,
+			last_mouse_cell:     None,
+			held_button:         None,
+			focus:               None,
+			held_update:         None,
+			predicted_at:        None,
+			lens_at:             None,
+			untold:              false,
 			#[cfg(unix)]
-			asking: None,
-			held: None,
+			asking:              None,
+			held:                None,
 		})
 	}
 
@@ -703,11 +727,9 @@ impl Terminal {
 		screen: Screen,
 		wake: Wake,
 	) -> Result<Self, TermError> {
-		let inbox = Inbox::new();
-		let local = Local::adopt(master, pid, status, Arc::clone(&inbox.bytes), wake)?;
+		let local = Local::adopt(master, pid, status, wake)?;
 		Ok(Self {
 			backend: Backend::Pty(local),
-			inbox,
 			state: parse::Lease::new(screen),
 			status,
 			last_mouse_cell: None,
@@ -732,8 +754,7 @@ impl Terminal {
 		drop(screen.take_replies());
 		screen.set_surface_answers_apart(link.answers_surfaces());
 		Self {
-			backend:             Backend::Remote(link),
-			inbox:               inbox.clone(),
+			backend:             Backend::Remote { link, inbox: inbox.clone() },
 			state:               parse::Lease::new(screen),
 			status:              None,
 			last_mouse_cell:     None,
@@ -811,7 +832,7 @@ impl Terminal {
 	/// Whether the program runs elsewhere ([`Terminal::remote`]).
 	#[must_use]
 	pub const fn is_remote(&self) -> bool {
-		matches!(self.backend, Backend::Remote(_))
+		matches!(self.backend, Backend::Remote { .. })
 	}
 
 	/// Whether the far end tells the program's surfaces its size
@@ -819,7 +840,7 @@ impl Terminal {
 	/// events to it.
 	#[must_use]
 	pub fn far_end_sizes_surfaces(&self) -> bool {
-		matches!(&self.backend, Backend::Remote(link) if link.sizes_surfaces())
+		matches!(&self.backend, Backend::Remote { link, .. } if link.sizes_surfaces())
 	}
 
 	/// [`Terminal::pump`], also appending the output it parsed to `tee`
@@ -869,8 +890,8 @@ impl Terminal {
 	/// Nothing for a local terminal, nor a second time.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn parse_in_background(&mut self, wake: Wake) {
-		if self.is_remote() {
-			self.state.parse_in_background(&self.inbox, wake);
+		if let Backend::Remote { inbox, .. } = &self.backend {
+			self.state.parse_in_background(inbox, wake);
 		}
 	}
 
@@ -899,10 +920,8 @@ impl Terminal {
 	pub fn output_pending(&self) -> bool {
 		match &self.backend {
 			#[cfg(not(target_arch = "wasm32"))]
-			Backend::Pty(local) => {
-				self.screen().mid_sequence() || local.out().pending(&self.inbox.bytes.lock())
-			},
-			Backend::Remote(_) => false,
+			Backend::Pty(local) => self.screen().mid_sequence() || local.out().pending(),
+			Backend::Remote { .. } => false,
 		}
 	}
 
@@ -924,21 +943,28 @@ impl Terminal {
 	/// begins in the same batch leave the frame between them frozen to draw,
 	/// so back-to-back updates still show the frames they complete.
 	fn pump_inner(&mut self, tee: Option<&mut Tee>) -> bool {
-		let mut changed = match &self.backend {
+		let mut changed = match &mut self.backend {
 			#[cfg(not(target_arch = "wasm32"))]
 			Backend::Pty(local) => {
-				let bytes = local.out().taken(&mut self.inbox.bytes.lock());
-				if !bytes.is_empty() {
-					let _span = tracing::trace_span!("pty_parse", bytes = bytes.len()).entered();
-					parse::feed(self.state.screen_mut(), &bytes, tee);
+				let bytes = local.take_output();
+				let n = bytes.len();
+				if n != 0 {
+					let _span = tracing::trace_span!("pty_parse", bytes = n).entered();
+					parse::feed(self.state.screen_mut(), crate::parser::Feed::Owned(bytes), tee);
+					bytes.clear();
+					// An owned parser/tee buffer can be much larger than the
+					// queue's normal high-water mark. Don't circulate it forever.
+					if bytes.capacity() > 2 * reader::QUEUE_CAP {
+						*bytes = Vec::new();
+					}
 				}
-				!bytes.is_empty()
+				n != 0
 			},
-			Backend::Remote(_) => self.state.pump(&self.inbox, tee),
+			Backend::Remote { inbox, .. } => self.state.pump(inbox, tee),
 		};
 		let missing = self.state.screen_mut().take_missing_blobs();
 		if !missing.is_empty()
-			&& let Backend::Remote(link) = &mut self.backend
+			&& let Backend::Remote { link, .. } = &mut self.backend
 		{
 			link.want_blobs(missing);
 		}
@@ -1036,7 +1062,7 @@ impl Terminal {
 			target_arch = "wasm32",
 			expect(irrefutable_let_patterns, reason = "every terminal is remote on the web")
 		)]
-		if let Backend::Remote(link) = &mut self.backend {
+		if let Backend::Remote { link, .. } = &mut self.backend {
 			self.state.screen_mut().scroll_display(i32::MIN);
 			link.paste(text, flavors);
 			return;
@@ -1224,13 +1250,13 @@ impl Terminal {
 	/// terminal asks the far end instead ([`Link::clear`]).
 	pub fn clear(&mut self) {
 		match &mut self.backend {
-			Backend::Remote(link) => {
+			Backend::Remote { link, .. } => {
 				link.clear();
 				self.state.screen_mut().scroll_display(i32::MIN);
 			},
 			#[cfg(not(target_arch = "wasm32"))]
-			Backend::Pty(_) => {
-				self.inbox.push(CLEAR);
+			Backend::Pty(local) => {
+				local.out().inject(CLEAR);
 				self.write(b"\x0c");
 			},
 		}
@@ -1308,7 +1334,7 @@ impl Terminal {
 			match &mut self.backend {
 				#[cfg(not(target_arch = "wasm32"))]
 				Backend::Pty(local) => local.resize(cols, rows, pixels.0, pixels.1),
-				Backend::Remote(link) => link.resize(cols, rows, pixels.0, pixels.1),
+				Backend::Remote { link, .. } => link.resize(cols, rows, pixels.0, pixels.1),
 			}
 			self.respond(Screen::send_inband_resize);
 		} else {
@@ -1365,16 +1391,17 @@ impl Terminal {
 		self.state.screen_mut().scroll_display(delta);
 	}
 
-	/// The program's exit code once it has exited.
+	/// The program's exit code. A mirror reports exit after the last output
+	/// preceding the exit notification has been pumped.
 	pub fn exit_status(&mut self) -> Option<i32> {
 		if self.status.is_none() {
 			self.status = match &mut self.backend {
 				#[cfg(not(target_arch = "wasm32"))]
 				Backend::Pty(local) => local.try_wait(),
-				Backend::Remote(link) => link.exit_status(),
+				Backend::Remote { link, .. } => link.exit_status(),
 			};
 			if let Some(status) = self.status
-				&& matches!(self.backend, Backend::Remote(_))
+				&& matches!(self.backend, Backend::Remote { .. })
 			{
 				tracing::debug!(status, "remote terminal exited");
 			}
@@ -1384,7 +1411,11 @@ impl Terminal {
 				self.state.screen_mut().ahead_end();
 			}
 		}
-		self.status
+		let status = self.status?;
+		match &self.backend {
+			Backend::Remote { inbox, .. } if self.state.backlogged() || inbox.pending() => None,
+			_ => Some(status),
+		}
 	}
 
 	/// The title the program set (OSC 0/2).
@@ -1414,7 +1445,7 @@ impl Terminal {
 			},
 			#[cfg(windows)]
 			Backend::Pty(_) => false,
-			Backend::Remote(link) => link.password_input(),
+			Backend::Remote { link, .. } => link.password_input(),
 		}
 	}
 
@@ -1424,7 +1455,7 @@ impl Terminal {
 	pub fn child_pid(&self) -> Option<u32> {
 		match &self.backend {
 			Backend::Pty(local) => local.pid(),
-			Backend::Remote(_) => None,
+			Backend::Remote { .. } => None,
 		}
 	}
 
@@ -1441,7 +1472,7 @@ impl Terminal {
 	pub fn foreground_pgid(&self) -> Option<i32> {
 		match &self.backend {
 			Backend::Pty(local) => local.foreground(),
-			Backend::Remote(_) => None,
+			Backend::Remote { .. } => None,
 		}
 	}
 
@@ -1460,7 +1491,7 @@ impl Terminal {
 		match &mut self.backend {
 			#[cfg(not(target_arch = "wasm32"))]
 			Backend::Pty(local) => local.resize(cols, rows, pixels.0, pixels.1),
-			Backend::Remote(link) => link.resize(cols, rows, pixels.0, pixels.1),
+			Backend::Remote { link, .. } => link.resize(cols, rows, pixels.0, pixels.1),
 		}
 		self.respond(Screen::send_inband_resize);
 	}
@@ -1492,7 +1523,7 @@ impl Terminal {
 	fn termios(&self) -> Option<libc::termios> {
 		match &self.backend {
 			Backend::Pty(local) => local.termios(),
-			Backend::Remote(_) => None,
+			Backend::Remote { .. } => None,
 		}
 	}
 
@@ -1658,7 +1689,7 @@ impl Terminal {
 		match self.backend {
 			#[cfg(not(target_arch = "wasm32"))]
 			Backend::Pty(_) => self.exit_status().is_some(),
-			Backend::Remote(_) => false,
+			Backend::Remote { .. } => false,
 		}
 	}
 
@@ -1668,7 +1699,7 @@ impl Terminal {
 		match &mut self.backend {
 			#[cfg(not(target_arch = "wasm32"))]
 			Backend::Pty(local) => local.send(bytes),
-			Backend::Remote(link) => link.write(bytes),
+			Backend::Remote { link, .. } => link.write(bytes),
 		}
 	}
 }

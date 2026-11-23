@@ -8681,6 +8681,7 @@ name = "stencil-term"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "bytes",
  "either",
  "errno",
  "flume",
