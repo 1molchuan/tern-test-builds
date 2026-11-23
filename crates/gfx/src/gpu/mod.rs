@@ -237,6 +237,43 @@ impl Device<Native> {
 	pub(crate) fn recorded_commands(&self) -> Commands<Native> {
 		Commands { raw: Some(self.0.raw.recorded_commands()), faults: Arc::clone(&self.0.faults) }
 	}
+
+	/// A sampled [`Format::Bgra8`] texture of `size` texels over `surface`'s,
+	/// which it reads in place and never writes; void when the device cannot
+	/// make it (raised as a fault).
+	#[cfg(target_os = "macos")]
+	pub(crate) fn iosurface_texture(
+		&self,
+		label: &str,
+		surface: &objc2_io_surface::IOSurfaceRef,
+		size: [u32; 2],
+	) -> Texture<Native> {
+		let [width, height] = size;
+		let max = self.0.caps.max_texture_size;
+		let raw = if (1..=max).contains(&width) && (1..=max).contains(&height) {
+			self.made(self.0.raw.iosurface_texture(label, surface, size))
+		} else {
+			self.0.faults.raise(Error::Gpu(format!(
+				"texture {label}: {width}x{height} is outside the device's limits"
+			)));
+			None
+		};
+		Texture { raw, format: Format::Bgra8, size, layers: None, samples: 1, uses: Uses::SAMPLED }
+	}
+
+	/// The serial of the last command buffer committed, counting from 1 in
+	/// the order they were (0: none yet).
+	#[cfg(target_os = "macos")]
+	pub(crate) fn committed(&self) -> u64 {
+		self.0.raw.committed()
+	}
+
+	/// The highest serial ([`Self::committed`]) up to which every command
+	/// buffer completed: the GPU runs nothing committed by then any more.
+	#[cfg(target_os = "macos")]
+	pub(crate) fn completed(&self) -> u64 {
+		self.0.raw.completed()
+	}
 }
 
 impl<B: Backend> Device<B> {

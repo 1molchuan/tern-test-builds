@@ -7,6 +7,10 @@
 //! happens on sRGB-encoded, premultiplied values (the way browsers blend), so
 //! every target is a non-sRGB 8-bit format and nothing is linearized.
 //!
+//! On macOS an engine's GPU buffer (an `IOSurface`) is drawn as an image
+//! without a copy (`ExternalImage`, `Renderer::import_image`), handed back
+//! once the GPU ran every frame that may read it.
+//!
 //! [`Path`] fills, strokes and clips retain Bézier outlines and evaluate
 //! coverage at the final device scale. [`Svg`] converts parsed documents into
 //! these operations, including vector masks and patterns; embedded images
@@ -68,6 +72,8 @@ mod bins;
 mod canvas;
 mod custom;
 mod damage;
+#[cfg(target_os = "macos")]
+mod external;
 pub mod gpu;
 mod gpu_types;
 mod image;
@@ -99,6 +105,8 @@ pub use custom::{
 /// Public dependency: [`Layer::transform`] and the path, mesh and paint
 /// transforms are `glam` types; callers name them through this re-export.
 pub use glam;
+#[cfg(target_os = "macos")]
+pub use external::ExternalImage;
 pub use gpu::Error;
 pub use image::{Image, ImageData, ImageFormat, ImageRegion};
 pub use memory::{CanvasMemory, FragmentMemory, Memory};

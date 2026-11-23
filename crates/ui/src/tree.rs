@@ -444,16 +444,24 @@ pub struct ImageKey(u64);
 #[derive(Debug)]
 pub struct ImageEntry {
 	/// Pixels awaiting upload (taken by [`Document::prepare_images`]).
-	pub pending:        Option<gfx::ImageData>,
+	pub pending:         Option<gfx::ImageData>,
 	/// Renderer handle once uploaded.
-	pub uploaded:       Option<gfx::ImageId>,
+	pub uploaded:        Option<gfx::ImageId>,
 	/// Pixel size.
-	pub size:           [u32; 2],
+	pub size:            [u32; 2],
 	/// Pixel layout.
-	pub format:         gfx::ImageFormat,
+	pub format:          gfx::ImageFormat,
 	/// Regions [`Document::update_image`] rewrote since the last
 	/// [`Document::prepare_images`].
-	pub(crate) patches: Patches,
+	pub(crate) patches:  Patches,
+	/// An engine's buffer awaiting import (taken by
+	/// [`Document::prepare_images`]); dropping it hands the buffer back.
+	#[cfg(target_os = "macos")]
+	pub(crate) external: Option<gfx::ExternalImage>,
+	/// Whether it is an engine's buffer ([`Document::add_external_image`]),
+	/// which nothing writes.
+	#[cfg(target_os = "macos")]
+	pub(crate) foreign:  bool,
 }
 
 /// Rewritten regions of an uploaded image awaiting
@@ -1624,6 +1632,28 @@ impl Document {
 			size,
 			format,
 			patches: Patches::default(),
+			#[cfg(target_os = "macos")]
+			external: None,
+			#[cfg(target_os = "macos")]
+			foreign: false,
+		});
+		key
+	}
+
+	/// Registers `image` like [`Document::add_image`]: imported into the
+	/// renderer at the next scene, drawn through `PaintCx::image`.
+	#[cfg(target_os = "macos")]
+	pub fn add_external_image(&mut self, image: gfx::ExternalImage) -> ImageKey {
+		let key = ImageKey(self.next_image);
+		self.next_image += 1;
+		self.images.insert(key, ImageEntry {
+			pending: None,
+			uploaded: None,
+			size: image.size(),
+			format: gfx::ImageFormat::Rgba8Premul,
+			patches: Patches::default(),
+			external: Some(image),
+			foreign: true,
 		});
 		key
 	}
@@ -1638,8 +1668,9 @@ impl Document {
 	///
 	/// The region is clipped to the image and to the rows `pixels` holds in
 	/// full ([`gfx::ImageRegion::clip_to`]); what falls outside is dropped.
-	/// Nothing happens for a removed image, a region left empty or a
-	/// `stride` shorter than a row.
+	/// Nothing happens for a removed image, an engine's buffer
+	/// (`add_external_image`, macOS), a region left empty or a `stride`
+	/// shorter than a row.
 	pub fn update_image(
 		&mut self,
 		key: ImageKey,
@@ -1650,6 +1681,10 @@ impl Document {
 		let Some(entry) = self.images.get_mut(&key) else {
 			return;
 		};
+		#[cfg(target_os = "macos")]
+		if entry.foreign {
+			return;
+		}
 		let bpp = entry.format.bytes_per_pixel();
 		let region = region.clip_to(entry.size, bpp, pixels.len(), stride);
 		if region.is_empty() {
@@ -1669,6 +1704,10 @@ impl Document {
 	pub fn remove_image(&mut self, key: ImageKey) {
 		if let Some(entry) = self.images.get_mut(&key) {
 			entry.pending = None;
+			#[cfg(target_os = "macos")]
+			{
+				entry.external = None;
+			}
 			entry.size = [0, 0];
 		}
 	}

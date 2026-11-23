@@ -2,6 +2,7 @@
 //! the state every handle of it shares ([`Shared`]).
 
 use std::{
+	collections::VecDeque,
 	fmt,
 	sync::{
 		Arc,
@@ -116,34 +117,64 @@ pub(super) struct Shared {
 	readback:                Mutex<Option<Staging>>,
 }
 
-/// The command buffers in flight, which [`Device::wait`] waits out.
+/// The command buffers in flight, which [`Device::wait`] waits out, by
+/// serial: the order they were committed in, from 1.
 #[derive(Default)]
 pub(super) struct Flight {
-	count: Mutex<u64>,
+	books: Mutex<Books>,
 	idle:  Condvar,
 }
 
+/// [`Flight`]'s books.
+#[derive(Default)]
+struct Books {
+	/// The serial of the last command buffer committed.
+	committed: u64,
+	/// The serials of those committed and not completed, ascending.
+	pending:   VecDeque<u64>,
+}
+
 impl Flight {
-	/// A command buffer is about to be committed.
-	pub(super) fn enter(&self) {
-		*self.count.lock() += 1;
+	/// A command buffer is about to be committed; returns its serial.
+	pub(super) fn enter(&self) -> u64 {
+		let mut books = self.books.lock();
+		books.committed += 1;
+		let serial = books.committed;
+		books.pending.push_back(serial);
+		serial
 	}
 
-	/// A command buffer completed.
-	pub(super) fn leave(&self) {
-		let mut count = self.count.lock();
-		*count = count.saturating_sub(1);
-		if *count == 0 {
+	/// The command buffer of `serial` completed.
+	pub(super) fn leave(&self, serial: u64) {
+		let mut books = self.books.lock();
+		// Buffers of one queue complete in order, so it is mostly the first.
+		if let Some(at) = books.pending.iter().position(|&s| s == serial) {
+			books.pending.remove(at);
+		}
+		if books.pending.is_empty() {
 			self.idle.notify_all();
 		}
+	}
+
+	/// The serial of the last command buffer committed (0: none yet).
+	#[cfg(target_os = "macos")]
+	pub(super) fn committed(&self) -> u64 {
+		self.books.lock().committed
+	}
+
+	/// The highest serial up to which every command buffer completed.
+	#[cfg(target_os = "macos")]
+	pub(super) fn completed(&self) -> u64 {
+		let books = self.books.lock();
+		books.pending.front().map_or(books.committed, |first| first - 1)
 	}
 
 	/// Blocks until every command buffer committed so far completed (and
 	/// whatever was committed meanwhile).
 	pub(super) fn wait_idle(&self) {
-		let mut count = self.count.lock();
-		while *count > 0 {
-			self.idle.wait(&mut count);
+		let mut books = self.books.lock();
+		while !books.pending.is_empty() {
+			self.idle.wait(&mut books);
 		}
 	}
 }
@@ -180,6 +211,35 @@ impl Device {
 	/// Creates a recorder for a window frame the courier will encode.
 	pub(in crate::gpu) fn recorded_commands(&self) -> Commands {
 		Commands::recorded(Arc::clone(&self.shared))
+	}
+
+	/// A sampled texture over `surface`'s texels, `size` texels of
+	/// [`Format::Bgra8`].
+	///
+	/// # Errors
+	/// When `surface` holds no 4-byte texels or Metal makes no texture of it.
+	#[cfg(target_os = "macos")]
+	pub(in crate::gpu) fn iosurface_texture(
+		&self,
+		label: &str,
+		surface: &objc2_io_surface::IOSurfaceRef,
+		size: [u32; 2],
+	) -> Result<Texture, Error> {
+		autoreleasepool(|_| resources::iosurface_texture(&self.shared, label, surface, size))
+	}
+
+	/// The serial of the last command buffer committed: the order they were
+	/// committed in, from 1 (0: none yet).
+	#[cfg(target_os = "macos")]
+	pub(in crate::gpu) fn committed(&self) -> u64 {
+		self.shared.flight.committed()
+	}
+
+	/// The highest serial ([`Self::committed`]) up to which every command
+	/// buffer completed.
+	#[cfg(target_os = "macos")]
+	pub(in crate::gpu) fn completed(&self) -> u64 {
+		self.shared.flight.completed()
 	}
 
 	/// Opens `raw`.

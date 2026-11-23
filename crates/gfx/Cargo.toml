@@ -59,6 +59,15 @@ workspace = true
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.block2]
 workspace = true
 
+# Images drawn from an engine's GPU buffers (`ExternalImage`, macOS):
+# `IOSurface`s and Metal textures over them.
+[target.'cfg(target_os = "macos")'.dependencies.objc2-io-surface]
+workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-metal]
+workspace = true
+features = ["objc2-io-surface"]
+
 [target.'cfg(windows)'.dependencies.naga]
 workspace = true
 features = ["hlsl-out", "glsl-out", "spv-out"]

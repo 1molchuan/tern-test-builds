@@ -460,6 +460,10 @@ pub struct Shared {
 	/// Values of the layers' animated slots ([`Renderer::set_slot`]).
 	pub(crate) slots:           crate::slots::Slots,
 	free_images:                FreeImages,
+	/// Imported images ([`Renderer::import_image`]) and those let go of
+	/// until they go back.
+	#[cfg(target_os = "macos")]
+	pub(crate) externals:       crate::external::Externals,
 	retired_images:             Arc<Mutex<Vec<ImageId>>>,
 	image_leases:               HashMap<u64, Weak<ImageRetirement>>,
 	next_image:                 u64,
@@ -673,6 +677,16 @@ pub struct Renderer {
 	pub(crate) ending:        bool,
 	/// Time (ms) this thread waited for such frames since the last present.
 	waited_ms:                f64,
+}
+
+/// Lands the frame with the courier before the shared state drops: its
+/// imported images ([`crate::external::Externals`]) go back once the GPU
+/// ran every frame that may read them, which must be committed by then.
+#[cfg(target_os = "macos")]
+impl Drop for Renderer {
+	fn drop(&mut self) {
+		self.fragments.land();
+	}
 }
 
 /// The shared state, for writing: no planning thread holds it between the
@@ -1483,6 +1497,10 @@ impl Shared {
 		pixels: &[u8],
 		stride: usize,
 	) {
+		#[cfg(target_os = "macos")]
+		if self.externals.owns(id.0) {
+			return;
+		}
 		let Some(entry) = self.images.get_mut(&id.0) else {
 			return;
 		};
@@ -1583,9 +1601,15 @@ impl Shared {
 			self.image_leases.remove(&id.0);
 			if let Some(entry) = self.images.remove(&id.0) {
 				self.image_epoch = self.image_epoch.wrapping_add(1);
+				#[cfg(target_os = "macos")]
+				let Some(entry) = self.externals.retire(id.0, entry) else {
+					continue;
+				};
 				self.free_images.put(entry);
 			}
 		}
+		#[cfg(target_os = "macos")]
+		self.externals.poll();
 	}
 
 	/// [`Renderer::retire_image_on_drop`].
@@ -1603,8 +1627,36 @@ impl Shared {
 		self.image_leases.remove(&id.0);
 		if let Some(entry) = self.images.remove(&id.0) {
 			self.image_epoch = self.image_epoch.wrapping_add(1);
+			#[cfg(target_os = "macos")]
+			let Some(entry) = self.externals.retire(id.0, entry) else {
+				return;
+			};
 			self.free_images.put(entry);
 		}
+	}
+
+	/// [`Renderer::import_image`].
+	#[cfg(target_os = "macos")]
+	fn import_image(&mut self, gpu: &Gpu, image: crate::ExternalImage) -> ImageId {
+		let (surface, size, release) = image.into_parts();
+		let _span = tracing::trace_span!("import_image", width = size[0], height = size[1]).entered();
+		let texture = gpu
+			.device
+			.iosurface_texture("stencil external image", surface.get(), size);
+		let bind = self.pipes.texture_bind(&gpu.device, &texture);
+		let id = self.next_image;
+		self.next_image += 1;
+		self.images.insert(id, ImageEntry {
+			texture,
+			bind,
+			a8: false,
+			size,
+			format: Format::Bgra8,
+			version: 0,
+		});
+		self.externals.import(id, surface, release);
+		self.image_epoch = self.image_epoch.wrapping_add(1);
+		ImageId(id)
 	}
 }
 
@@ -1637,6 +1689,8 @@ impl Renderer {
 			path_store: crate::path::PathStore::new(device),
 			slots: crate::slots::Slots::default(),
 			free_images: FreeImages::default(),
+			#[cfg(target_os = "macos")]
+			externals: crate::external::Externals::new(device),
 			retired_images: Arc::new(Mutex::new(Vec::new())),
 			image_leases: HashMap::default(),
 			next_image: 1,
@@ -1825,7 +1879,8 @@ impl Renderer {
 	///
 	/// The region is clipped to the image's texture (an upload beyond the
 	/// GPU's size limit was cropped) and to the rows `pixels` holds in full
-	/// ([`ImageRegion::clip_to`]). Nothing happens when `id` was removed,
+	/// ([`ImageRegion::clip_to`]). Nothing happens when `id` was removed or
+	/// imported (`import_image`, macOS: its texels are not ours to write),
 	/// nothing of the region is left, or `stride` is shorter than a row.
 	pub fn update_image(
 		&mut self,
@@ -1913,9 +1968,34 @@ impl Renderer {
 	}
 
 	/// Frees an uploaded image; later references to it draw nothing. Its
-	/// texture stays for a while for [`Self::upload_image`] to reuse.
+	/// texture stays for a while for [`Self::upload_image`] to reuse; an
+	/// imported image's (`import_image`, macOS) goes back to its owner
+	/// instead, once no GPU work may read it.
 	pub fn remove_image(&mut self, id: ImageId) {
 		shared_mut(&mut self.sh).remove_image(id);
+		#[cfg(target_os = "macos")]
+		self.hand_back();
+	}
+
+	/// Registers `image` as an image scenes can draw (`Scene::image`), sampled
+	/// as premultiplied RGBA like an upload, without copying its texels.
+	#[cfg(target_os = "macos")]
+	pub fn import_image(&mut self, gpu: &Gpu, image: crate::ExternalImage) -> ImageId {
+		shared_mut(&mut self.sh).import_image(gpu, image)
+	}
+
+	/// Hands back the imported images let go of that no GPU work reads any
+	/// more ([`crate::external::Externals`]), stamping those let go of since
+	/// when every frame recorded so far is committed: none is drawn and
+	/// unsubmitted, or with the courier.
+	#[cfg(target_os = "macos")]
+	fn hand_back(&mut self) {
+		let idle = self.drawn.is_none() && !self.ending;
+		let externals = &mut shared_mut(&mut self.sh).externals;
+		if idle {
+			externals.stamp();
+		}
+		externals.poll();
 	}
 
 	/// Drops fragment `id`'s canvas now (its source is gone for good) rather
@@ -1940,6 +2020,8 @@ impl Renderer {
 	/// left). Window frames do it themselves. Between frames.
 	pub fn trim_fragments(&mut self) -> Option<std::time::Duration> {
 		self.finish_shown();
+		#[cfg(target_os = "macos")]
+		self.hand_back();
 		self.fragments.trim(&self.sh, web_time::Instant::now())
 	}
 
@@ -2277,6 +2359,8 @@ impl Renderer {
 			self.present_damage_base = None;
 			self.submit_and_end(gpu, &mut drawn);
 		}
+		#[cfg(target_os = "macos")]
+		self.hand_back();
 	}
 
 	/// Renders `scene` like a deferred window frame (retained root with a

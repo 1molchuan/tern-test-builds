@@ -203,6 +203,49 @@ pub(super) fn texture(shared: &Shared, desc: &TextureDesc<'_>) -> Result<Texture
 	})
 }
 
+/// A sampled texture of `size` [`Format::Bgra8`] texels that are
+/// `surface`'s, which it reads in place: Metal writes nothing to it here.
+/// The surface's storage on Apple GPUs, which share memory with the CPU;
+/// managed (synchronized by the system) on the others.
+#[cfg(target_os = "macos")]
+pub(super) fn iosurface_texture(
+	shared: &Shared,
+	label: &str,
+	surface: &objc2_io_surface::IOSurfaceRef,
+	size: [u32; 2],
+) -> Result<Texture, Error> {
+	let [width, height] = size;
+	let bytes = surface.bytes_per_element();
+	if bytes != 4 {
+		return Err(Error::Gpu(format!("texture {label}: an IOSurface of {bytes}-byte texels")));
+	}
+	let raw_desc = MTLTextureDescriptor::new();
+	raw_desc.setTextureType(MTLTextureType::Type2D);
+	raw_desc.setPixelFormat(texel(Format::Bgra8));
+	// SAFETY: the front keeps the size within the device's caps and above
+	// zero.
+	unsafe {
+		raw_desc.setWidth(width as usize);
+		raw_desc.setHeight(height as usize);
+	}
+	raw_desc.setUsage(MTLTextureUsage::ShaderRead);
+	raw_desc.setStorageMode(if shared.memoryless {
+		MTLStorageMode::Shared
+	} else {
+		MTLStorageMode::Managed
+	});
+	let raw = shared
+		.raw
+		.newTextureWithDescriptor_iosurface_plane(&raw_desc, surface, 0)
+		.ok_or_else(|| {
+			Error::Gpu(format!("texture {label}: Metal made none of a {width}x{height} IOSurface"))
+		})?;
+	if let Some(label) = super::label(label) {
+		raw.setLabel(Some(&label));
+	}
+	Ok(Texture { raw: Obj(raw), format: Format::Bgra8, size, layers: 1, mips: 1 })
+}
+
 /// A sampler as `desc` describes it.
 pub(super) fn sampler(shared: &Shared, desc: &SamplerDesc<'_>) -> Result<Sampler, Error> {
 	let address = |address| match address {

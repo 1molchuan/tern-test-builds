@@ -614,9 +614,9 @@ impl Document {
 		&self.paint.scene
 	}
 
-	/// Uploads newly registered images, writes the regions
-	/// [`Self::update_image`] rewrote into uploaded ones and releases
-	/// removed ones.
+	/// Uploads newly registered images (imports an engine's buffers, on
+	/// macOS), writes the regions [`Self::update_image`] rewrote into
+	/// uploaded ones and releases removed ones.
 	pub fn prepare_images(&mut self, renderer: &mut gfx::Renderer, gpu: &gfx::Gpu) {
 		self.images.retain(|_, entry| {
 			if entry.size == [0, 0] {
@@ -627,6 +627,10 @@ impl Document {
 			}
 			if let Some(data) = entry.pending.take() {
 				entry.uploaded = Some(renderer.upload_image(gpu, &data));
+			}
+			#[cfg(target_os = "macos")]
+			if let Some(image) = entry.external.take() {
+				entry.uploaded = Some(renderer.import_image(gpu, image));
 			}
 			if let Some(id) = entry.uploaded {
 				entry
