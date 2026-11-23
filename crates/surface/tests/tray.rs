@@ -1508,3 +1508,65 @@ fn the_status_row_floats_above_the_tray_as_with_no_tray() {
 	let tray = p.el("tray").expect("tray drawn");
 	assert!(p.app.ui.rect(tray).y >= rw.y + rw.h, "the tray starts under it");
 }
+
+/// omp redraws its status row as another kind (its empty slot is a col, its
+/// activity line a row) while the pane is out of sight: the row is freed with
+/// the dots in it, and the tray mounts them again in the next one.
+#[test]
+fn the_dots_come_back_after_omp_redraws_the_status_row_out_of_sight() {
+	let mut p = pane_with(json!({"role": "omp.tray", "main": "working"}), &FOUR);
+	room(&mut p, 400.0);
+	assert_eq!(dots(&p).len(), 4);
+	p.unseen = true;
+	p.frame(json!([["del", "act"], ["add", "act", "dock", "tray", {"id": "act", "k": "col"}]]));
+	p.sync();
+	p.frame(json!([
+		["del", "act"],
+		["add", "act", "dock", "tray", {"id": "act", "k": "row", "p": {"role": "omp.hud.activity"}, "c": [
+			{"id": "act.status", "k": "text", "p": {"text": "Working"}},
+		]}],
+	]));
+	p.sync();
+	p.unseen = false;
+	p.sync();
+	assert_eq!(tier(&p), "tier-dots");
+	assert_eq!(dots(&p), ["failed", "failed", "running", "running"]);
+	let head = p.el("act").expect("status row drawn");
+	let dots_el = p.app.ui.query_all(".sf-tray-dots").expect("selector")[0];
+	assert_eq!(p.app.ui.parent(dots_el), Some(head), "back in the status row");
+}
+
+/// An agent that only waits on its own agents (`waiting`) is told apart from
+/// one at work on its card, its segment and its dot, which follows the
+/// working ones.
+#[test]
+fn a_waiting_agent_is_marked_apart_from_working_ones() {
+	let mut p = pane_with(json!({"role": "omp.tray", "main": "working"}), &[
+		("w", "running"),
+		("r", "running"),
+	]);
+	p.frame(json!([["set", "w", {"waiting": true}]]));
+	p.sync();
+	room(&mut p, 400.0);
+	let ui = &p.app.ui;
+	let waiting = |el: NodeId| ui.attr(el, "data-waiting").is_some();
+	let [w, r] = ["w", "r"].map(|id| p.el(id).expect("card drawn"));
+	assert!(waiting(w) && !waiting(r), "the cards");
+	let pips = ui.query_all(".sf-tray-pip").expect("selector");
+	let labels: Vec<_> = pips
+		.iter()
+		.map(|&el| {
+			(
+				ui.attr(el, "aria-label")
+					.and_then(|v| v.text())
+					.map(|s| s.into_owned()),
+				waiting(el),
+			)
+		})
+		.collect();
+	assert_eq!(
+		labels,
+		[(Some("r, running".to_owned()), false), (Some("w, waiting".to_owned()), true)],
+		"working first"
+	);
+}

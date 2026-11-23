@@ -17,11 +17,15 @@
 	--sf-tray-ring: var(--l2);
 }
 
-/* a status sets --sf-tray-st, the color of its dot, segment and label dot */
+/* a status sets --sf-tray-st, the color of its dot, segment and label dot; an agent that runs
+   but only waits on its own agents or jobs (`data-waiting`) has the accent at rest */
 .sf-tray [data-status] {
 	--sf-tray-st: var(--t4);
 	&[data-status='running'] {
 		--sf-tray-st: var(--accent);
+	}
+	&[data-status='running'][data-waiting] {
+		--sf-tray-st: rgb(from var(--accent) r g b / 45%);
 	}
 	&[data-status='done'] {
 		--sf-tray-st: var(--ok);
@@ -525,7 +529,7 @@
 		background: none;
 		box-shadow: inset 0 0 0 1.5px var(--l4);
 	}
-	[data-status='running'] > .sf-row > [data-role='omp.tray.dot'] {
+	[data-status='running']:not([data-waiting]) > .sf-row > [data-role='omp.tray.dot'] {
 		animation: sf-tray-breathe 2.4s ease-in-out infinite;
 	}
 	[data-role='omp.tray.name'] {
@@ -1059,7 +1063,7 @@
 		&:is([data-status='done'], [data-status='stopped']) {
 			background: rgb(from var(--t4) r g b / 50%);
 		}
-		&[data-status='running'] {
+		&[data-status='running']:not([data-waiting]) {
 			animation: sf-tray-breathe 2.4s ease-in-out infinite;
 			animation-delay: calc(var(--i, 0) * -0.3s);
 		}
@@ -1104,6 +1108,9 @@
 	--sf-tray-st: var(--t4);
 	&[data-status='running'] {
 		--sf-tray-st: var(--accent);
+	}
+	&[data-status='running'][data-waiting] {
+		--sf-tray-st: rgb(from var(--accent) r g b / 45%);
 	}
 	&[data-status='failed'] {
 		--sf-tray-st: var(--bad);

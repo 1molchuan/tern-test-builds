@@ -16,9 +16,10 @@
 //! [.peek][.free][.closed][.under] > [div.sf-tray-peek (the `omp.tray.peek`
 //! child), div.sf-tray-cards > [div.sf-tray-strip[role=listbox] (the cards,
 //! each `.sf-tray-card[role=option][aria-selected][data-item][data-status]
-//! [.viewed]`), button.sf-tray-chev.prev, button.sf-tray-chev.next,
-//! div.sf-tray-scrub[aria-hidden] > [div.sf-tray-segs > i[data-status]
-//! (.sel, .out, .hov, .viewed)…, div.sf-tray-win], div.sf-tray-tip[.on] >
+//! [data-waiting][.viewed]`), button.sf-tray-chev.prev,
+//! button.sf-tray-chev.next, div.sf-tray-scrub[aria-hidden] >
+//! [div.sf-tray-segs > i[data-status][data-waiting] (.sel, .out, .hov,
+//! .viewed)…, div.sf-tray-win], div.sf-tray-tip[.on] >
 //! [span.sf-tray-dot, b, span]]]`. The tray is its own box from its top
 //! (the closer look's panel, else the cards or the one line): the status row
 //! right before it floats above it, as with no tray, and the context line
@@ -123,10 +124,12 @@
 //! composer and its context line as without a tray, and in the status row
 //! (`.sf-tray-dotted`), at its start (before its todo in the DOM; CSS
 //! `order` keeps them first, so they never move as the row's own words come
-//! and go), `span.sf-deco.sf-tray-dots > [i.sf-tray-pip[data-status]…,
-//! button.sf-tray-more]`: a dot per card ([`sync_dots`]: failed first, then
-//! running, queued, then the settled ones, quiet), at most
-//! [`MAX_DOTS`] then a `+N` pill (its title how many more); resting on a dot
+//! and go), `span.sf-deco.sf-tray-dots > [i.sf-tray-pip[data-status]
+//! [data-waiting]…, button.sf-tray-more]`: a dot per card ([`sync_dots`]:
+//! failed first, then working, waiting, queued, then the settled ones,
+//! quiet), at most [`MAX_DOTS`] then a `+N` pill (its title how many more);
+//! the tray mounts them again when the status row they sat in went
+//! ([`live_dots`]); resting on a dot
 //! seats its card in `div.sf-tray-float` over it (`.float-open`, the dot
 //! ringed); a click on a dot or the pill brings the cards in (the dot's item
 //! selected), or, without room for cards, a dot's click sends `tray.open`;
@@ -373,20 +376,22 @@ impl Tier {
 #[derive(Clone, Debug)]
 struct Card {
 	/// Its node.
-	id:     String,
+	id:      String,
 	/// Its `ref`: what the events carry.
-	r#ref:  String,
+	r#ref:   String,
 	/// Its `status`.
-	status: String,
+	status:  String,
+	/// Its `waiting`: it runs, but only waits on its own agents or jobs.
+	waiting: bool,
 	/// What the scrubber's label names it.
-	name:   String,
+	name:    String,
 	/// Its element.
-	el:     NodeId,
+	el:      NodeId,
 	/// An agent (`item: agent`): only agents move.
-	agent:  bool,
+	agent:   bool,
 	/// It has a closer look (not `look: false`): else nothing expands for
 	/// it and a click opens it.
-	look:   bool,
+	look:    bool,
 }
 
 /// A drawn tray (see the module docs).
@@ -668,6 +673,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		drawn.push(Card {
 			r#ref: cp.str("ref").unwrap_or(&cid).to_owned(),
 			status: cp.str("status").unwrap_or("running").to_owned(),
+			waiting: cp.flag("waiting"),
 			name: card_name(doc, card),
 			el,
 			agent,
@@ -710,7 +716,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ui.add_class(c.el, "sf-tray-card");
 		ui.set_attr(c.el, "role", "option");
 		ui.set_attr(c.el, "id", card_dom_id(&c.id));
-		ui.set_attr(c.el, "data-status", c.status.clone());
+		mark_status(ui, c.el, c);
 		let item = doc
 			.get(&c.id)
 			.and_then(|n| Props(n.props()).str("item"))
@@ -742,12 +748,16 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let was = t.open.clone();
 	t.open = peek_card.filter(|_| was.is_some() || fits(ui, cx_regions, panel));
 	if let Some((el, _)) = &peek_el {
-		let status = t
+		let open = t
 			.open
 			.as_deref()
-			.and_then(|o| t.cards.iter().find(|c| c.id == o))
-			.map_or_else(|| "running".to_owned(), |c| c.status.clone());
-		ui.set_attr(*el, "data-status", status);
+			.and_then(|o| t.cards.iter().find(|c| c.id == o));
+		if let Some(c) = open {
+			mark_status(ui, *el, c);
+		} else {
+			ui.set_attr(*el, "data-status", "running");
+			ui.remove_attr(*el, "data-waiting");
+		}
 	}
 	for (el, state) in ev_states {
 		ui.set_attr(el, "data-state", state);
@@ -1071,16 +1081,6 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 	let index = div(ui, tip, "sf-tray-tip-index", Tag::Span);
 	let idx = div(ui, cards, "sf-tray-idx", Tag::Span);
 	ui.set_attr(idx, "aria-hidden", "true");
-	// Drawn into the status row by [`sync`].
-	let dots = ui.create(Tag::Span);
-	ui.add_class(dots, "sf-deco");
-	ui.add_class(dots, "sf-tray-dots");
-	ui.add_class(dots, "sf-hidden");
-	ui.set_attr(dots, "role", "group");
-	ui.set_attr(dots, "aria-label", "Agents and jobs");
-	let more = ui.create(Tag::Button);
-	ui.add_class(more, "sf-tray-more");
-	ui.append(dots, more);
 	let float = div(ui, el, "sf-tray-float", Tag::Div);
 	let hint = div(ui, float, "sf-tray-hint", Tag::Div);
 	ui.append_text(hint, "⏎ open · esc back");
@@ -1237,59 +1237,13 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 			hide_tip(ui, t);
 		}
 	});
-	// The dots tier: resting on a dot floats its card over the status row,
-	// a click brings the cards in (or opens it without room for them).
+	let (dots, more) = mount_dots(cx, id);
 	let key = id.to_owned();
-	cx.on(dots, EventKind::PointerMove, move |st, ui, ev| {
-		let Some(t) = tray_mut(st, &key) else { return };
-		t.float_close = None;
-		if let Some(i) = dot_at(ui, t, ev.target)
-			&& (!t.float_open || t.sel_index() != Some(i))
-		{
-			t.sel = Some(t.cards[i].id.clone());
-			t.float_open = true;
-			draw(ui, t);
-		}
-	});
-	for part in [dots, float] {
-		let key = id.to_owned();
-		cx.on(part, EventKind::PointerLeave, move |st, ui, _ev| {
-			let now = ui.now;
-			if let Some(t) = tray_mut(st, &key)
-				&& t.float_open
-			{
-				t.float_close = Some(now + FLOAT_GRACE_MS);
-				ui.wake_at(now + FLOAT_GRACE_MS);
-			}
-		});
-	}
+	cx.on(float, EventKind::PointerLeave, move |st, ui, _ev| float_left(st, ui, &key));
 	let key = id.to_owned();
 	cx.on(float, EventKind::PointerEnter, move |st, _ui, _ev| {
 		if let Some(t) = tray_mut(st, &key) {
 			t.float_close = None;
-		}
-	});
-	let key = id.to_owned();
-	cx.on(dots, EventKind::Click, move |st, ui, ev| {
-		ev.stop();
-		let Some(t) = tray_mut(st, &key) else { return };
-		let more = t
-			.dom
-			.as_ref()
-			.is_some_and(|d| ui.inclusive_ancestors(ev.target).any(|a| a == d.more));
-		let dot = dot_at(ui, t, ev.target);
-		if !more && dot.is_none() {
-			return;
-		}
-		// The `+N` and a dot bring the cards in, as ←← does (a dot's item
-		// selected); without room for cards a dot opens its item.
-		if t.room == Tier::Dots && !more {
-			let r = dot.map(|i| t.cards[i].r#ref.clone());
-			send(st, &key, r.map(Ask::Open).into_iter().collect());
-			return;
-		}
-		if open_cards(ui, t, dot) {
-			st.refit.push(key.clone());
 		}
 	});
 	let key = id.to_owned();
@@ -1334,6 +1288,96 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 		label,
 		main,
 	}
+}
+
+/// Creates the dots tier's dots (drawn into the status row by [`sync`]) and
+/// their `+N` pill, and wires them: resting on a dot floats its card over
+/// the status row, a click brings the cards in (or opens it without room
+/// for them).
+fn mount_dots<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> (NodeId, NodeId) {
+	let ui = &mut *cx.ui;
+	let dots = ui.create(Tag::Span);
+	ui.add_class(dots, "sf-deco");
+	ui.add_class(dots, "sf-tray-dots");
+	ui.add_class(dots, "sf-hidden");
+	ui.set_attr(dots, "role", "group");
+	ui.set_attr(dots, "aria-label", "Agents and jobs");
+	let more = ui.create(Tag::Button);
+	ui.add_class(more, "sf-tray-more");
+	ui.append(dots, more);
+	let key = id.to_owned();
+	cx.on(dots, EventKind::PointerMove, move |st, ui, ev| {
+		let Some(t) = tray_mut(st, &key) else { return };
+		t.float_close = None;
+		if let Some(i) = dot_at(ui, t, ev.target)
+			&& (!t.float_open || t.sel_index() != Some(i))
+		{
+			t.sel = Some(t.cards[i].id.clone());
+			t.float_open = true;
+			draw(ui, t);
+		}
+	});
+	let key = id.to_owned();
+	cx.on(dots, EventKind::PointerLeave, move |st, ui, _ev| float_left(st, ui, &key));
+	let key = id.to_owned();
+	cx.on(dots, EventKind::Click, move |st, ui, ev| {
+		ev.stop();
+		let Some(t) = tray_mut(st, &key) else { return };
+		let more = t
+			.dom
+			.as_ref()
+			.is_some_and(|d| ui.inclusive_ancestors(ev.target).any(|a| a == d.more));
+		let dot = dot_at(ui, t, ev.target);
+		if !more && dot.is_none() {
+			return;
+		}
+		// The `+N` and a dot bring the cards in, as ←← does (a dot's item
+		// selected); without room for cards a dot opens its item.
+		if t.room == Tier::Dots && !more {
+			let r = dot.map(|i| t.cards[i].r#ref.clone());
+			send(st, &key, r.map(Ask::Open).into_iter().collect());
+			return;
+		}
+		if open_cards(ui, t, dot) {
+			st.refit.push(key.clone());
+		}
+	});
+	(dots, more)
+}
+
+/// The pointer left the dots or the floating card: the card goes
+/// [`FLOAT_GRACE_MS`] later, unless it comes back.
+fn float_left<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
+	let now = ui.now;
+	if let Some(t) = tray_mut(st, id)
+		&& t.float_open
+	{
+		t.float_close = Some(now + FLOAT_GRACE_MS);
+		ui.wake_at(now + FLOAT_GRACE_MS);
+	}
+}
+
+/// The tray's dots, mounted again when they are gone. They live in omp's
+/// status row, not in the tray: a row omp replaces (its empty slot and its
+/// activity line are different kinds) is freed with them inside unless an
+/// exit keeps it around for [`sync`] to lift them out first, which a pane
+/// out of sight or a row without a box never has.
+fn live_dots<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId> {
+	let dots = tray_mut(cx.st, id)?.dom.as_ref()?.dots;
+	if cx.ui.contains(dots) {
+		return Some(dots);
+	}
+	let (dots, more) = mount_dots(cx, id);
+	let t = tray_mut(cx.st, id)?;
+	let d = t.dom.as_mut()?;
+	d.dots = dots;
+	d.more = more;
+	// Its dots went with the old ones, and the card floating over one.
+	t.dotted.clear();
+	t.float_open = false;
+	t.float_close = None;
+	sync_dots(cx.ui, t);
+	Some(dots)
 }
 
 /// The pointer entered (`on`) or left the tray (`which` 0) or the status row
@@ -1865,7 +1909,7 @@ fn show_tip<A: 'static>(ui: &mut Ui<A>, t: &Tray, x: f32) {
 	let (Some(d), Some(c)) = (t.dom.as_ref(), t.cards.get(i)) else {
 		return;
 	};
-	ui.set_attr(d.dot, "data-status", c.status.clone());
+	mark_status(ui, d.dot, c);
 	ui.set_text(d.name, &c.name);
 	ui.set_text(d.index, &format!("{}/{}", i + 1, t.cards.len()));
 	ui.add_class(d.tip, "on");
@@ -1908,7 +1952,18 @@ fn sync_segs<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 		t.segs.push(s);
 	}
 	for (seg, c) in t.segs.iter().zip(&t.cards) {
-		ui.set_attr(*seg, "data-status", c.status.clone());
+		mark_status(ui, *seg, c);
+	}
+}
+
+/// Gives `el` (the card, its segment, dot or closer look) card `c`'s state:
+/// `data-status`, and `data-waiting` while it only waits.
+fn mark_status<A: 'static>(ui: &mut Ui<A>, el: NodeId, c: &Card) {
+	ui.set_attr(el, "data-status", c.status.clone());
+	if c.waiting {
+		ui.set_attr(el, "data-waiting", "");
+	} else {
+		ui.remove_attr(el, "data-waiting");
 	}
 }
 
@@ -2040,23 +2095,24 @@ fn seat<A: 'static>(ui: &mut Ui<A>, t: &Tray, sel: Option<usize>) {
 	}
 }
 
-/// The dots tier's dots: one per card, failed first, then running, then
-/// queued, then the settled ones (finished, stopped, the done card), each
-/// group in card order. At most [`MAX_DOTS`], then `+N` naming how many
-/// more. Nothing at all without cards, or in another tier.
+/// The dots tier's dots: one per card, failed first, then working, then
+/// waiting, then queued, then the settled ones (finished, stopped, the done
+/// card), each group in card order. At most [`MAX_DOTS`], then `+N` naming
+/// how many more. Nothing at all without cards, or in another tier.
 fn sync_dots<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 	let Some((root, dots, more)) = t.dom.as_ref().map(|d| (d.root, d.dots, d.more)) else {
 		return;
 	};
-	let rank = |status: &str| match status {
+	let rank = |c: &Card| match c.status.as_str() {
 		"failed" => 0,
-		"running" => 1,
-		"queued" => 2,
-		_ => 3,
+		"running" if !c.waiting => 1,
+		"running" => 2,
+		"queued" => 3,
+		_ => 4,
 	};
 	let mut wanted: Vec<usize> = (0..t.cards.len()).collect();
 	// Stable: each group keeps the cards' order.
-	wanted.sort_by_key(|&i| rank(t.cards[i].status.as_str()));
+	wanted.sort_by_key(|&i| rank(&t.cards[i]));
 	let shown = t.tier == Tier::Dots && !t.phone && !ui.has_class(root, "sf-hidden");
 	let total = if shown { wanted.len() } else { 0 };
 	wanted.truncate(MAX_DOTS.min(total));
@@ -2076,9 +2132,14 @@ fn sync_dots<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 	for (slot, &i) in t.dotted.iter_mut().zip(&wanted) {
 		slot.1 = i;
 		let c = &t.cards[i];
-		ui.set_attr(slot.0, "data-status", c.status.clone());
+		mark_status(ui, slot.0, c);
 		ui.set_attr(slot.0, "role", "button");
-		ui.set_attr(slot.0, "aria-label", format!("{}, {}", c.name, c.status));
+		let state = if c.waiting {
+			"waiting"
+		} else {
+			c.status.as_str()
+		};
+		ui.set_attr(slot.0, "aria-label", format!("{}, {state}", c.name));
 	}
 	t.hidden = total - wanted.len();
 	ui.toggle_class(more, "sf-hidden", t.hidden == 0);
@@ -2642,10 +2703,7 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		changed = true;
 	}
 	// The dots live in the status row, before its todo.
-	if let Some(dots) = tray_mut(cx.st, &id)
-		.and_then(|t| t.dom.as_ref())
-		.map(|d| d.dots)
-	{
+	if let Some(dots) = live_dots(cx, &id) {
 		match head {
 			Some(h) => {
 				let todo = cx.ui.children(h).iter().copied().find(|&c| {
