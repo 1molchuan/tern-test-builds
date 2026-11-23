@@ -1808,6 +1808,12 @@ pub fn relaunch(why: Relaunch, windows: &[String]) -> Result<(), String> {
 		// this process raised to.
 		unsafe { command.pre_exec(stencil_os::open_files::restore) };
 	}
+	// Responsible for itself, as Tern opened from the Dock is: this process
+	// quits next, and the new Tern, its shells and a daemon it starts would
+	// lose Tern's privacy permissions with it.
+	#[cfg(target_os = "macos")]
+	stencil_os::responsibility::disclaim(&mut command)
+		.map_err(|e| format!("Couldn't start Tern again: {e}"))?;
 	command
 		.spawn()
 		.map_err(|e| format!("Couldn't start Tern again: {e}"))?;

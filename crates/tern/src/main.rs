@@ -420,7 +420,10 @@ fn detaches(args: &[String], typed: bool) -> bool {
 /// Restarts this window launch as a process of its own and says whether it
 /// did: in a process group of its own, so the shell neither waits for it
 /// nor ends it with its job, standard streams on `/dev/null`, in this one's
-/// directory, with [`DETACHED_ENV`] set. When it can't start, this process
+/// directory, with [`DETACHED_ENV`] set; on macOS responsible for itself
+/// (`stencil_os::responsibility`), as Tern opened from the Dock is, so
+/// that its shells hold Tern's privacy permissions, not the terminal's,
+/// however long that terminal runs. When it can't start, this process
 /// opens the window itself.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn detach() -> bool {
@@ -436,6 +439,10 @@ fn detach() -> bool {
 		.stdin(std::process::Stdio::null())
 		.stdout(std::process::Stdio::null())
 		.stderr(std::process::Stdio::null());
+	#[cfg(target_os = "macos")]
+	if stencil_os::responsibility::disclaim(&mut command).is_err() {
+		return false;
+	}
 	command.spawn().is_ok()
 }
 

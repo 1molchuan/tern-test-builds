@@ -1,6 +1,6 @@
 [package]
 name = "stencil-os"
-description = "OS primitives for the apps that the UI toolkit does not need: Unix signals as events, hangups, errno, descriptor flags, program lookup and raw path bytes, network interfaces, sshd's StrictModes rule, the open-file limit and file system watches."
+description = "OS primitives for the apps that the UI toolkit does not need: Unix signals as events, hangups, errno, descriptor flags, program lookup and raw path bytes, network interfaces, sshd's StrictModes rule, the open-file limit, the process macOS holds responsible for privacy permissions and file system watches."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

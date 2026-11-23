@@ -19,6 +19,10 @@ versions (`src/changelog.rs`).
 
 - Japanese, Chinese, Korean and other input methods work in web pages on macOS, as do accented letters typed with dead keys and the emoji picker
 
+#### macOS
+
+- Programs in your sessions keep the privacy permissions you gave Tern (Accessibility, Full Disk Access and others) after the Tern window that started the sessions quits, restarts to update or was opened from another terminal
+
 #### Windows
 
 - Tern no longer piles up drawing work while Windows briefly stops showing its frames, which could freeze or blank the screen for seconds

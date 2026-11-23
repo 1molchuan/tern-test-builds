@@ -6092,9 +6092,12 @@ pub(super) fn start_daemon(exe: &Path, socket: &Path) -> io::Result<()> {
 
 /// Spawns `exe`'s daemon program ([`daemon_program`]) on `socket` as a
 /// child of this process, detached: no stdio, on Unix its own process
-/// group, on Windows no console. [`start_daemon`] when the launch agent
-/// does not; a rescue from a stuck daemon (`super::rescue`) always, as
-/// launchd takes the stuck process for the agent's running job.
+/// group, on Windows no console, on macOS responsible for itself
+/// (`stencil_os::responsibility`) as the launch agent is: its programs
+/// keep Tern's privacy permissions after this process (a window, the menu
+/// bar helper, `tern daemon --login`) exits. [`start_daemon`] when the
+/// launch agent does not; a rescue from a stuck daemon (`super::rescue`)
+/// always, as launchd takes the stuck process for the agent's running job.
 ///
 /// # Errors
 /// When the process cannot start.
@@ -6116,6 +6119,8 @@ pub(super) fn spawn_daemon(exe: &Path, socket: &Path) -> io::Result<()> {
 		// the user's open-file limit, not the one this process raised to.
 		unsafe { command.pre_exec(stencil_os::open_files::restore) };
 	}
+	#[cfg(target_os = "macos")]
+	stencil_os::responsibility::disclaim(&mut command)?;
 	#[cfg(windows)]
 	{
 		use std::os::windows::process::CommandExt as _;

@@ -408,6 +408,12 @@ pub fn launch() -> Result<(), String> {
 		use std::os::unix::process::CommandExt as _;
 		command.process_group(0);
 	}
+	// Responsible for itself, as a Tern Launch Services opens is, rather
+	// than answering for its privacy permissions as the daemon that started
+	// this helper.
+	#[cfg(target_os = "macos")]
+	stencil_os::responsibility::disclaim(&mut command)
+		.map_err(|e| format!("Couldn't start {}: {e}", exe.display()))?;
 	let mut child = command
 		.spawn()
 		.map_err(|e| format!("Couldn't start {}: {e}", exe.display()))?;

@@ -889,8 +889,9 @@ fn start_daemon(socket: &Path, window: &str) -> io::Result<Script> {
 	}
 }
 
-/// Starts a Tern window in `dir`, detached from this process: it attaches
-/// to the daemon and shows what it keeps.
+/// Starts a Tern window in `dir`, detached from this process (on macOS
+/// responsible for itself, `stencil_os::responsibility`, as Tern opened
+/// from the Dock is): it attaches to the daemon and shows what it keeps.
 fn launch_window(dir: &Path) -> io::Result<()> {
 	let mut command = std::process::Command::new(std::env::current_exe()?);
 	command
@@ -907,6 +908,8 @@ fn launch_window(dir: &Path) -> io::Result<()> {
 		// the user's open-file limit, not one this process raised to.
 		unsafe { command.pre_exec(stencil_os::open_files::restore) };
 	}
+	#[cfg(target_os = "macos")]
+	stencil_os::responsibility::disclaim(&mut command)?;
 	command
 		.spawn()
 		.map(|child| {
