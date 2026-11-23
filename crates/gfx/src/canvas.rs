@@ -112,7 +112,7 @@ use web_time::Instant;
 
 use crate::{
 	Gpu, Rect, RenderOptions,
-	atlas::PageSet,
+	atlas::{Atlas, GlyphPass, PageSet},
 	gpu::{self, Bind, BufferUses, Load, PassDesc, TextureCopy, TextureDesc, Uses},
 	gpu_types::{Comp, FParams, Globals, Prim, fmode},
 	memory::{CanvasMemory, FragmentMemory},
@@ -120,7 +120,7 @@ use crate::{
 		BackdropAtlas, BackdropEntry, CacheEntry, Draw, Op, Pipe, Raster, SLOT, Shared, SharedRef,
 		TARGET_FORMAT, Target, Tex, create_target, shared_mut,
 	},
-	scene::{Cmd, Fragment, FragmentId, GlyphSource, ImageId, Scene},
+	scene::{Cmd, Fragment, FragmentId, ImageId, Scene},
 	timing::Stamp,
 };
 
@@ -760,7 +760,7 @@ fn place_glyphs(
 	scene: &Scene,
 	prev: &HashMap<u64, (u64, PageSet)>,
 	out: &mut HashMap<u64, (u64, PageSet)>,
-	glyphs: &mut dyn GlyphSource,
+	glyphs: &mut GlyphPass<'_>,
 ) -> (bool, Option<(u64, PageSet)>) {
 	let frame = sh.frame;
 	let start = sh.atlas.epoch();
@@ -994,7 +994,7 @@ impl Canvas {
 		sh: &mut Shared,
 		gpu: &Gpu,
 		scene: &Scene,
-		glyphs: &mut dyn GlyphSource,
+		glyphs: &mut GlyphPass<'_>,
 	) -> bool {
 		let _span = tracing::trace_span!("prepare", commands = scene.cmds.len()).entered();
 		self.prepared = None;
@@ -1024,7 +1024,7 @@ impl Canvas {
 		gpu: &Gpu,
 		recording: &Arc<Fragment>,
 		key: u64,
-		glyphs: &mut dyn GlyphSource,
+		glyphs: &mut GlyphPass<'_>,
 	) -> bool {
 		let scene = &recording.scene;
 		let same = self
@@ -1062,7 +1062,7 @@ impl Canvas {
 		sh: &mut Shared,
 		gpu: &Gpu,
 		scene: &Scene,
-		glyphs: &mut dyn GlyphSource,
+		glyphs: &mut GlyphPass<'_>,
 	) -> (bool, Option<(u64, PageSet)>) {
 		let mut prev = std::mem::take(&mut self.glyph_scratch);
 		std::mem::swap(&mut prev, &mut self.glyph_cmds);
@@ -2277,6 +2277,17 @@ pub struct Schedule {
 }
 
 impl Schedule {
+	/// Queues the atlas misses of every scheduled recording's scene in
+	/// placement order, so the first miss walks them all. It doesn't touch
+	/// pages or change atlas placement.
+	pub(crate) fn queue_rasters(&self, atlas: &mut Atlas) {
+		for id in &self.order {
+			if let Some(recording) = self.latest.get(id) {
+				atlas.queue_scene(&recording.scene);
+			}
+		}
+	}
+
 	/// Takes back the per-frame plan lists without discarding the graph.
 	fn clear_plans(&mut self) {
 		for level in &mut self.levels {
@@ -4129,7 +4140,7 @@ impl Fragments {
 		&mut self,
 		sh: &mut Shared,
 		gpu: &Gpu,
-		glyphs: &mut dyn GlyphSource,
+		glyphs: &mut GlyphPass<'_>,
 		schedule: &Schedule,
 	) {
 		for id in &schedule.order {
@@ -5192,7 +5203,7 @@ mod tests {
 	use glam::{Mat4, Vec3};
 
 	use super::*;
-	use crate::{GlyphImage, GlyphKey, Layer, Paint, Radii, Renderer};
+	use crate::{GlyphImage, GlyphKey, GlyphSource, Layer, Paint, Radii, Renderer};
 
 	struct NoGlyphs;
 
@@ -6395,9 +6406,19 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 			);
 			scene
 		};
-		canvas.prepare(sh, &gpu, &scene(1.0, 1.0, Rgba::WHITE), &mut NoGlyphs);
+		canvas.prepare(
+			sh,
+			&gpu,
+			&scene(1.0, 1.0, Rgba::WHITE),
+			&mut GlyphPass::serial(&mut NoGlyphs),
+		);
 		assert_eq!(sh.atlas.lookups(), 1);
-		canvas.prepare(sh, &gpu, &scene(2.0, 0.5, Rgba::BLACK), &mut NoGlyphs);
+		canvas.prepare(
+			sh,
+			&gpu,
+			&scene(2.0, 0.5, Rgba::BLACK),
+			&mut GlyphPass::serial(&mut NoGlyphs),
+		);
 		assert_eq!(
 			sh.atlas.lookups(),
 			1,
@@ -6428,22 +6449,22 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 		let mut canvas = Canvas::new(&gpu.device);
 		let id = FragmentId::next();
 		let recording = fragment(1, id);
-		canvas.prepare_recording(sh, &gpu, &recording, 7, &mut NoGlyphs);
+		canvas.prepare_recording(sh, &gpu, &recording, 7, &mut GlyphPass::serial(&mut NoGlyphs));
 		let hashes = canvas.hashes.cmd.clone();
 		assert_eq!(hashes.len(), recording.scene.cmds.len());
 		// A prepass that hashes again overwrites the mark.
 		let mark = |canvas: &mut Canvas| canvas.hashes.cmd[0] = !hashes[0];
 		mark(&mut canvas);
-		canvas.prepare_recording(sh, &gpu, &recording, 7, &mut NoGlyphs);
+		canvas.prepare_recording(sh, &gpu, &recording, 7, &mut GlyphPass::serial(&mut NoGlyphs));
 		assert_eq!(canvas.hashes.cmd[0], !hashes[0], "the same recording is not hashed again");
-		canvas.prepare_recording(sh, &gpu, &recording, 8, &mut NoGlyphs);
+		canvas.prepare_recording(sh, &gpu, &recording, 8, &mut GlyphPass::serial(&mut NoGlyphs));
 		assert_eq!(canvas.hashes.cmd, hashes, "new image contents hash it again");
 		mark(&mut canvas);
 		let copy = fragment(1, id);
-		canvas.prepare_recording(sh, &gpu, &copy, 8, &mut NoGlyphs);
+		canvas.prepare_recording(sh, &gpu, &copy, 8, &mut GlyphPass::serial(&mut NoGlyphs));
 		assert_eq!(canvas.hashes.cmd, hashes, "another recording of the same content is hashed");
 		mark(&mut canvas);
-		canvas.prepare(sh, &gpu, &copy.scene, &mut NoGlyphs);
+		canvas.prepare(sh, &gpu, &copy.scene, &mut GlyphPass::serial(&mut NoGlyphs));
 		assert_eq!(canvas.hashes.cmd, hashes, "a scene without identity is always hashed");
 	}
 

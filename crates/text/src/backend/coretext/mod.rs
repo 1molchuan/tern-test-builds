@@ -37,7 +37,11 @@ use objc2_core_text::{
 use smallvec::SmallVec;
 use stencil_hash::HashMap;
 
+#[cfg(target_os = "macos")]
+pub use self::raster::prefetch_rasterization;
 pub use self::raster::{glyph_mask, rasterize};
+#[cfg(feature = "gfx")]
+pub use self::raster::{prepare_raster, rasterize_prepared};
 use super::shared::SharedFaces;
 use crate::fonts::{
 	Face, FaceData, FaceId, FaceStyle, FontInstance, FontSystem, Presentation, SYSTEM_MONO,

@@ -27,11 +27,15 @@ mod shared;
 
 #[cfg(not(coretext))]
 pub use advances::Advances;
+#[cfg(all(coretext, target_os = "macos"))]
+pub use coretext::prefetch_rasterization;
 #[cfg(coretext)]
 pub use coretext::{
 	Advances, FaceHandle, SizedHandle, drawable_fallback, fallback, glyph_mask,
 	installed_generation, prefetch_families, rasterize, register_font_folder, system,
 };
+#[cfg(all(coretext, feature = "gfx"))]
+pub use coretext::{prepare_raster, rasterize_prepared};
 #[cfg(dwrite)]
 pub use dwrite::{
 	FaceHandle, Installed, SizedHandle, fallback, glyph_mask, installed_generation, rasterize,

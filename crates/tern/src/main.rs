@@ -287,6 +287,18 @@ fn main() -> ExitCode {
 			// A restart's wait for its predecessor and the claim of the launches
 			// in the launch timing.
 			stencil_window::perf::launch_mark("instance");
+			// Warm the provider-backed CoreText path Tern's bundled UI face uses.
+			#[cfg(target_os = "macos")]
+			if command
+				.as_deref()
+				.is_none_or(|cmd| !is_command_line(cmd) || matches!(cmd, "shot" | "serve"))
+				&& let Some(face) = stencil_theme_geist::GEIST
+					.fonts
+					.iter()
+					.find(|face| face.family == "Geist")
+			{
+				stencil_ui::text::prefetch_rasterization(face.data);
+			}
 			#[cfg(unix)]
 			stencil_os::open_files::raise();
 			stencil_tern::view::app::main()

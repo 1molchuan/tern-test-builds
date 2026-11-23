@@ -66,6 +66,8 @@ mod shape;
 #[cfg(feature = "svg")]
 mod svg;
 
+#[cfg(all(target_os = "macos", coretext))]
+pub use backend::prefetch_rasterization;
 #[cfg(coretext)]
 pub use backend::{prefetch_families, register_font_folder};
 pub use bidi::Direction;
@@ -84,3 +86,8 @@ pub use raster::{FontSmoothing, GlyphBitmap, GlyphKey, GlyphMask, TextSnap};
 pub use registrations::FontRegistrations;
 #[cfg(feature = "svg")]
 pub use svg::SvgFonts;
+
+/// No-op on macOS's pure-Rust backend, which needs no CoreText
+/// initialization before rasterizing glyphs.
+#[cfg(all(target_os = "macos", not(coretext)))]
+pub const fn prefetch_rasterization(_data: &'static [u8]) {}

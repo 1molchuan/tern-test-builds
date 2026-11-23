@@ -391,6 +391,20 @@ pub struct GlyphImage {
 pub trait GlyphSource {
 	/// Bitmap for `key`, or `None` for glyphs with no ink (spaces).
 	fn rasterize(&mut self, key: GlyphKey) -> Option<GlyphImage>;
+
+	/// Whether [`rasterize_batch`](Self::rasterize_batch) generally costs less
+	/// than rasterizing many keys one by one.
+	fn supports_parallel_rasterization(&self) -> bool {
+		false
+	}
+
+	/// Fills each result with the same bitmap as [`rasterize`](Self::rasterize)
+	/// without reordering jobs.
+	fn rasterize_batch(&mut self, jobs: &mut [(GlyphKey, Option<GlyphImage>)]) {
+		for (key, image) in jobs {
+			*image = self.rasterize(*key);
+		}
+	}
 }
 
 /// A positioned glyph.

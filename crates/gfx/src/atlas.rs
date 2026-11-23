@@ -2,12 +2,14 @@
 //! and page-granular LRU eviction. Each array starts small and grows toward
 //! its page count as glyphs fill it ([`Sheet::grow`]).
 
+use std::collections::hash_map::Entry;
+
 use stencil_hash::HashMap;
 
 use crate::{
 	Gpu,
 	gpu::{self, Format, TextureCopy, TextureDesc, TextureWrite, Uses},
-	scene::{GlyphKey, GlyphSource},
+	scene::{GlyphImage, GlyphKey, GlyphSource, Scene},
 };
 
 /// Atlas page edge in texels.
@@ -246,23 +248,69 @@ impl Sheet {
 	}
 }
 
+/// A frame's glyph misses, gathered for batched rasterization. Collects the
+/// misses (through `collect`) only when placement encounters its first miss.
+pub(crate) struct GlyphPass<'a> {
+	source:  &'a mut dyn GlyphSource,
+	collect: Option<&'a mut dyn FnMut(&mut Atlas)>,
+}
+
+impl<'a> GlyphPass<'a> {
+	/// A pass over `source`, collecting the frame's misses with `collect` when
+	/// the source can rasterize them in parallel.
+	pub(crate) fn new(
+		source: &'a mut dyn GlyphSource,
+		collect: &'a mut dyn FnMut(&mut Atlas),
+	) -> Self {
+		let collect = source.supports_parallel_rasterization().then_some(collect);
+		Self { source, collect }
+	}
+
+	/// A pass over `source` that never collects, for test preparations.
+	#[cfg(test)]
+	pub(crate) const fn serial(source: &'a mut dyn GlyphSource) -> Self {
+		Self { source, collect: None }
+	}
+
+	/// Rasterizes `key`, collecting (and rasterizing the batch) on the first
+	/// miss if collecting. Another page eviction can expose misses after
+	/// collection.
+	fn rasterize(&mut self, atlas: &mut Atlas, key: GlyphKey) -> Option<GlyphImage> {
+		if let Some(collect) = self.collect.take() {
+			collect(atlas);
+			atlas.rasterize_queued(self.source);
+		}
+		match atlas.batch_keys.remove(&key) {
+			Some(at) => atlas.batch[at].1.take(),
+			None => self.source.rasterize(key),
+		}
+	}
+}
+
 /// Glyph cache over the A8 and RGBA atlases, filled lazily from a
 /// [`GlyphSource`].
 #[derive(Debug)]
 pub struct Atlas {
-	mono:     Sheet,
-	color:    Sheet,
-	glyphs:   HashMap<u64, Option<GlyphSlot>>,
+	mono:       Sheet,
+	color:      Sheet,
+	glyphs:     HashMap<u64, Option<GlyphSlot>>,
+	/// Keys of the glyphs whose CPU rasters are pending in [`Self::batch`],
+	/// each its index there. Slots and uploads happen only when `get` visits
+	/// them.
+	batch_keys: HashMap<GlyphKey, usize>,
+	/// Rasters gathered for a batch, `None` until a source fills it: the
+	/// counterpart of [`Self::batch_keys`], indexed by its values.
+	batch:      Vec<(GlyphKey, Option<GlyphImage>)>,
 	/// Bumped whenever placed glyphs move or vanish (page eviction, clear):
 	/// slots read under one epoch stay valid while it lasts.
-	epoch:    u64,
+	epoch:      u64,
 	/// Bumped whenever a sheet grows into a new texture: bindings made
 	/// under an earlier count sample the old textures.
-	textures: u64,
+	textures:   u64,
 	/// Glyphs that found no room (every page in use this frame) so far.
-	unplaced: u64,
+	unplaced:   u64,
 	#[cfg(test)]
-	lookups:  usize,
+	lookups:    usize,
 }
 
 /// A glyph key as the frame's prepass left it ([`Atlas::lookup`]).
@@ -305,6 +353,8 @@ impl Atlas {
 			mono:                 sheet(Format::R8, geo.mono_pages),
 			color:                sheet(Format::Rgba8, geo.color_pages),
 			glyphs:               HashMap::default(),
+			batch_keys:           HashMap::default(),
+			batch:                Vec::new(),
 			epoch:                0,
 			textures:             0,
 			unplaced:             0,
@@ -406,6 +456,46 @@ impl Atlas {
 		self.lookups
 	}
 
+	/// Queues a scene's absent glyphs through [`Self::queue_raster`].
+	pub(crate) fn queue_scene(&mut self, scene: &Scene) {
+		for (_, run) in scene.glyph_runs() {
+			for glyph in run {
+				self.queue_raster(glyph.key);
+			}
+		}
+	}
+
+	/// Queues an absent glyph once, without touching or allocating atlas pages.
+	fn queue_raster(&mut self, key: GlyphKey) {
+		if self.glyphs.contains_key(&key.0) {
+			return;
+		}
+		let next = self.batch.len();
+		if let Entry::Vacant(entry) = self.batch_keys.entry(key) {
+			entry.insert(next);
+			self.batch.push((key, None));
+		}
+	}
+
+	/// Rasterizes the queued keys through `source`, unless there are too few:
+	/// short runs do not pay for a dispatch, so below 32 it clears them
+	/// instead, letting [`Self::get`] rasterize each on its own.
+	fn rasterize_queued(&mut self, source: &mut dyn GlyphSource) {
+		if self.batch.len() >= 32 {
+			let _span =
+				tracing::trace_span!("glyph_raster_batch", glyphs = self.batch.len()).entered();
+			source.rasterize_batch(&mut self.batch);
+		} else {
+			self.clear_rasters();
+		}
+	}
+
+	/// Drops every pending raster and its key.
+	pub(crate) fn clear_rasters(&mut self) {
+		self.batch_keys.clear();
+		self.batch.clear();
+	}
+
 	/// What [`Self::get`] did with `key`, read-only (planning after the
 	/// frame's glyph prepass).
 	pub fn lookup(&self, key: GlyphKey) -> Lookup {
@@ -421,7 +511,7 @@ impl Atlas {
 	pub fn get(
 		&mut self,
 		gpu: &Gpu,
-		source: &mut dyn GlyphSource,
+		glyphs: &mut GlyphPass<'_>,
 		key: GlyphKey,
 		frame: u64,
 	) -> Option<GlyphSlot> {
@@ -439,7 +529,7 @@ impl Atlas {
 			sheet.pages[slot.page as usize].last_used = frame;
 			return Some(slot);
 		}
-		let Some(img) = source.rasterize(key) else {
+		let Some(img) = glyphs.rasterize(self, key) else {
 			self.glyphs.insert(key.0, None);
 			return None;
 		};

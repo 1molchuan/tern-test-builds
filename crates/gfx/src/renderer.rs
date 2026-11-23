@@ -35,7 +35,7 @@ use stencil_hash::HashMap;
 
 use crate::{
 	Gpu, Presented, RenderOptions, Surface,
-	atlas::{Atlas, AtlasGeometry},
+	atlas::{Atlas, AtlasGeometry, GlyphPass},
 	canvas::{
 		Access, Canvas, Compose, Encoding, Env, FragViews, Fragments, Piece, Published, Recorded,
 		Recycler, Rendered, View,
@@ -1354,10 +1354,22 @@ fn plan_into(
 	let bounds = crate::Rect::new(0.0, 0.0, px[0] as f32 / scale, px[1] as f32 / scale);
 	let schedule = fragments.schedule(sh, &gpu.device, scene, bounds, scale, compose);
 	let shared = shared_mut(sh);
-	fragments.prepare(shared, gpu, glyphs, &schedule);
+	// Defer raster collection to the first atlas miss: until one occurs
+	// there is nothing to rasterize, so collection costs nothing; when one
+	// does, the whole scene's rasters are queued at once.
+	let mut collect = |atlas: &mut Atlas| {
+		schedule.queue_rasters(atlas);
+		atlas.queue_scene(scene);
+	};
+	let mut glyphs = GlyphPass::new(glyphs, &mut collect);
+	// Placement still uses the original serial page-touch order, so the
+	// parallel rasterization only changes when the glyphs are drawn, not the
+	// layout they end up in.
+	fragments.prepare(shared, gpu, &mut glyphs, &schedule);
 	// It plans with write access whatever it draws.
 	canvas.prepare_paths(shared, gpu, scene, scale);
-	canvas.prepare(shared, gpu, scene, glyphs);
+	canvas.prepare(shared, gpu, scene, &mut glyphs);
+	shared.atlas.clear_rasters();
 	drop(span);
 	let start = web_time::Instant::now();
 	let mut rendered = fragments.render(sh, gpu, &schedule, stamp, encoding);

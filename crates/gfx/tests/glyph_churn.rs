@@ -1,13 +1,17 @@
 //! Glyph pixels survive font-key churn, atlas eviction and retained layers.
 
+use std::sync::Arc;
+
 use glam::{Mat4, Vec3};
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{
-	AtlasGeometry, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, Gpu, Image, Layer, Paint, Rect,
-	Renderer, Scene,
+	AtlasGeometry, Fragment, FragmentId, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, Gpu,
+	Image, Layer, Paint, Rect, Renderer, Scene,
 };
 
 struct Glyphs;
+
+const INKLESS: GlyphKey = GlyphKey(u64::MAX);
 
 fn key(font: u32, glyph: u32) -> GlyphKey {
 	GlyphKey((u64::from(font) << 32) | (u64::from(glyph) << 8) | u64::from(font & 3))
@@ -33,6 +37,9 @@ const fn ink(key: GlyphKey, x: u32, y: u32) -> bool {
 
 impl GlyphSource for Glyphs {
 	fn rasterize(&mut self, key: GlyphKey) -> Option<GlyphImage> {
+		if key == INKLESS {
+			return None;
+		}
 		let (width, height, left, top, color) = metrics(key);
 		let mut data = Vec::new();
 		for y in 0..height {
@@ -121,6 +128,76 @@ fn reused_glyph_runs_follow_their_evicted_glyphs() {
 			assert_row(&image, frame, 1, frame + 1, 0);
 		}
 	}
+}
+
+/// Records the keys handed to a batch rasterization so callers can check the
+/// job order and that per-glyph rasterization was bypassed.
+#[derive(Default)]
+struct Batched {
+	keys:    Vec<GlyphKey>,
+	singles: usize,
+}
+
+impl GlyphSource for Batched {
+	fn rasterize(&mut self, key: GlyphKey) -> Option<GlyphImage> {
+		self.singles += 1;
+		Glyphs.rasterize(key)
+	}
+
+	fn supports_parallel_rasterization(&self) -> bool {
+		true
+	}
+
+	fn rasterize_batch(&mut self, jobs: &mut [(GlyphKey, Option<GlyphImage>)]) {
+		assert!(self.keys.is_empty(), "batch rasterization ran twice");
+		self.keys.extend(jobs.iter().map(|(key, _)| *key));
+		for (key, image) in jobs.iter_mut().rev() {
+			*image = Glyphs.rasterize(*key);
+		}
+	}
+}
+
+/// A single batch rasterizes a fragment's glyphs and the root's together,
+/// without changing the rendered pixels relative to per-glyph rasterization.
+#[test]
+fn one_glyph_batch_spans_fragments_and_root_without_changing_pixels() {
+	let gpu = Gpu::new().expect("Metal device");
+	let row = |scene: &mut Scene, glyphs: std::ops::Range<u32>, y: f32| {
+		let glyphs: Vec<_> = glyphs
+			.map(|glyph| key(0, glyph))
+			.chain([INKLESS])
+			.enumerate()
+			.map(|(i, key)| GlyphInstance { key, x: 8.0 + 12.0 * i as f32, y })
+			.collect();
+		scene.glyphs(&glyphs, &Paint::Solid(Rgba::BLACK));
+	};
+	let mut recording = Scene::new();
+	row(&mut recording, 0..20, 16.0);
+	let fragment = Arc::new(Fragment {
+		id:      FragmentId::next(),
+		version: 1,
+		size:    [288.0, 24.0],
+		scene:   recording,
+	});
+	let mut scene = Scene::new();
+	scene.fragment(Rect::new(0.0, 0.0, 288.0, 24.0), &fragment);
+	row(&mut scene, 18..40, 42.0);
+	let expected =
+		Renderer::new(&gpu).render_to_image(&gpu, &scene, &mut Glyphs, 288, 52, 1.0, Rgba::WHITE);
+	let mut source = Batched::default();
+	let mut renderer = Renderer::new(&gpu);
+	let actual = renderer.render_to_image(&gpu, &scene, &mut source, 288, 52, 1.0, Rgba::WHITE);
+	assert!(actual.pixels == expected.pixels, "batch changed the pixels");
+	assert_eq!(
+		source.keys,
+		(0..20)
+			.map(|glyph| key(0, glyph))
+			.chain([INKLESS])
+			.chain((20..40).map(|glyph| key(0, glyph)))
+			.collect::<Vec<_>>()
+	);
+	let _ = renderer.render_to_image(&gpu, &scene, &mut source, 288, 52, 1.0, Rgba::WHITE);
+	assert_eq!(source.singles, 0);
 }
 
 /// Asserts row `row` shows font `face`'s six glyphs, shifted `dx` px, on

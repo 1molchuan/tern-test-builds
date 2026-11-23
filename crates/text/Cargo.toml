@@ -30,6 +30,7 @@ stencil-color.workspace = true
 stencil-gfx = { workspace = true, optional = true }
 # OpenType SVG glyphs of the portable and DirectWrite backends.
 stencil-image = { workspace = true, optional = true }
+stencil-thread.workspace = true
 thiserror.workspace = true
 tiny-skia = { workspace = true, optional = true }
 tracing.workspace = true
@@ -41,7 +42,6 @@ xutf.workspace = true
 
 [target.'cfg(not(any(target_os = "macos", target_os = "ios")))'.dependencies]
 stencil-image.workspace = true
-stencil-thread.workspace = true
 tiny-skia.workspace = true
 
 # The portable backend's index of the font directories.
