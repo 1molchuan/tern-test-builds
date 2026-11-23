@@ -1,12 +1,9 @@
-//! A presented page's frames as the frame channel's thread shows them
+//! A presented page's frames as the frame channel's thread receives them
 //! (macOS). The thread that reads a host's Mach channel ([`mach::receive`])
-//! keeps each page's buffers, and shows a frame on the page's screen as it
-//! arrives ([`Screen::show_now`]), handing the buffer it replaced back to
-//! the host from there: a frame does not wait for the main thread. What it
-//! cannot do there goes to the main thread ([`Left`]): a frame while the
-//! main thread holds the screen (it grabs frames, or has a change of the
-//! screen's layer uncommitted), and word that a navigation's first frame
-//! is on screen ([`WebViewEvent::Painted`](crate::WebViewEvent::Painted)).
+//! keeps each page's buffers and leaves each frame to the main thread
+//! ([`Left`]), which hands it to the app to draw; a frame of a page with
+//! nowhere to show goes back to the host at once. The host destroying a
+//! buffer reaches the page's presenter from here ([`Screen::gone`]).
 
 use std::{
 	collections::HashMap,
@@ -20,17 +17,11 @@ use std::{
 use parking_lot::Mutex;
 
 use super::mach;
-use crate::mac::wpe::{Screen, ShowNow, Surface};
+use crate::mac::wpe::{Screen, Surface};
 
 /// The presenter's key of buffer `buffer` of block `block`.
 pub(super) const fn key(block: u64, buffer: u32) -> usize {
 	((block as usize) << 32) | buffer as usize
-}
-
-/// Hands GPU buffer `key` back to its host: the host may draw into it
-/// again. Whether the host was told.
-pub(super) fn release(key: usize) -> bool {
-	mach::released((key >> 32) as u32, key as u32)
 }
 
 /// A buffer the host draws a page's frames into.
@@ -137,34 +128,18 @@ pub(super) fn arrived(blocks: &Blocks, event: mach::Event, at: Instant) -> Optio
 }
 
 impl Frames {
-	/// Shows the frame of block `block` in buffer `buffer`, which arrived
-	/// at `at`, on the frame thread: on the page's screen, the buffer it
-	/// replaces going back to the host; what is left for the main thread.
-	/// A frame of a page not presented, of no web view, or in a buffer
+	/// Takes the frame of block `block` in buffer `buffer`, which arrived
+	/// at `at`, on the frame thread: left to the main thread to hand to the
+	/// app. A frame of a page not presented, of no web view, or in a buffer
 	/// unknown here goes back at once.
 	fn show(&self, block: u32, buffer: u32, at: Instant) -> Option<Left> {
-		let surface = self
-			.buffers
-			.lock()
-			.get(&buffer)
-			.map(|known| Surface(known.surface.0.clone()));
-		let screen = self.screen.lock().clone();
-		let (Some(surface), Some(screen), true) =
-			(surface, screen, self.shown.load(Ordering::Acquire))
-		else {
+		let known = self.buffers.lock().contains_key(&buffer);
+		let bound = self.screen.lock().is_some();
+		if !(known && bound && self.shown.load(Ordering::Acquire)) {
 			mach::released(block, buffer);
 			return None;
-		};
-		match screen.show_now(key(u64::from(block), buffer), &surface) {
-			ShowNow::Deferred => return Some(Left::Frame { block, buffer, at }),
-			ShowNow::Shown(Some(replaced)) => {
-				release(replaced);
-			},
-			ShowNow::Shown(None) => {},
 		}
-		self
-			.painted(block, at, "frames")
-			.then_some(Left::Painted { block })
+		Some(Left::Frame { block, buffer, at })
 	}
 
 	/// Where its frames show from now on: the screen of the web view it
@@ -209,8 +184,8 @@ impl Frames {
 		Some((Surface(known.surface.0.clone()), known.width, known.height))
 	}
 
-	/// The host destroyed buffer `buffer` of block `block`: the screen
-	/// keeps showing it, without handing it back.
+	/// The host destroyed buffer `buffer` of block `block`: the app may keep
+	/// drawing it, and nothing hands it back.
 	fn gone(&self, block: u64, buffer: u32) {
 		let known = self.buffers.lock().remove(&buffer);
 		if let (Some(_), Some(screen)) = (known, self.screen.lock().as_ref()) {

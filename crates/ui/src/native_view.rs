@@ -13,9 +13,11 @@
 //! with (animations included), `pointer-events` (`none`: clicks reach the
 //! document under it; `-stencil-wheel` keeps the wheel with the view and lets
 //! the rest through), the paint order (views stack like their elements
-//! paint), and the elements marked as holes painting above it
+//! paint), the elements marked as holes painting above it
 //! ([`Document::set_native_hole`]), which the view does not cover (a
-//! terminal floating over a page).
+//! terminal floating over a page), and what else paints above it over it
+//! ([`NativeLayer::occluders`]: a menu, a dialog, a floating card), so no
+//! element ever has to be listed for a view to make way.
 //!
 //! What a view reports reaches its element as [`EventKind::Native`] (with
 //! [`Event::native`]) through [`Ui::native_event`], bubbling like other
@@ -109,10 +111,28 @@ pub struct NativeLayer {
 	/// The holes painting above it that overlap what shows: indices into the
 	/// holes [`Document::native_layers`] filled.
 	pub holes:       Range<usize>,
+	/// What paints above it over part of what shows, as boxes (indices into
+	/// the boxes [`Document::native_layers`] filled, after the holes): those
+	/// with a background, border, shadow, outline, backdrop filter, text or
+	/// painted content, other than the element's own content, the holes and
+	/// later views' elements (a box inside another listed is left out). A
+	/// view drawn above the document would hide them, so it has to make way
+	/// while any is there; one the document draws itself takes no input
+	/// there.
+	pub occluders:   Range<usize>,
+}
+
+impl NativeLayer {
+	/// Whether anything paints above it over what shows
+	/// ([`Self::occluders`]).
+	pub const fn occluded(&self) -> bool {
+		self.occluders.start < self.occluders.end
+	}
 }
 
 /// An element marked as a hole ([`Document::set_native_hole`]) a native view
-/// does not cover ([`NativeLayer::holes`]), in viewport CSS px.
+/// does not cover ([`NativeLayer::holes`]), or a box painting over it
+/// ([`NativeLayer::occluders`]), in viewport CSS px.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeHole {
 	/// What shows of its box through transforms (`[x, y, w, h]`).
@@ -313,7 +333,7 @@ mod tests {
 		(doc, stage, page)
 	}
 
-	/// `doc`'s layers and holes.
+	/// `doc`'s layers and holes (with the occluders).
 	fn derive(doc: &mut Document) -> (Vec<NativeLayer>, Vec<NativeHole>) {
 		let (mut layers, mut holes) = (Vec::new(), Vec::new());
 		doc.native_layers(&mut layers, &mut holes);
@@ -403,6 +423,50 @@ mod tests {
 		assert!(layers[0].holes.is_empty(), "painting above them, nothing cuts it");
 		doc.remove(over);
 		assert!(!doc.is_native_hole(over), "a removed element is no hole");
+	}
+
+	#[test]
+	fn whatever_paints_above_and_overlaps_occludes() {
+		let (mut doc, stage, page) = scene("position:absolute;left:0;top:0;width:200px;height:200px");
+		let child = doc.create(Tag::Div);
+		doc.set_style(child, "position:absolute;inset:0;background:#fff");
+		doc.append(page, child);
+		assert!(!derive(&mut doc).0[0].occluded(), "its own content is under it");
+		let above = |doc: &mut Document, css: &str| {
+			let node = doc.create(Tag::Div);
+			doc.set_style(node, css);
+			doc.append(stage, node);
+			node
+		};
+		let shell = above(&mut doc, "position:absolute;inset:0");
+		assert!(!derive(&mut doc).0[0].occluded(), "a box painting nothing covers nothing");
+		let beside = above(
+			&mut doc,
+			"position:absolute;left:250px;top:0;width:100px;height:100px;background:#000",
+		);
+		assert!(!derive(&mut doc).0[0].occluded(), "beside it");
+		doc.set_style(beside, "position:absolute;left:150px;top:0;width:100px;height:100px");
+		assert!(!derive(&mut doc).0[0].occluded(), "transparent");
+		doc.append_text(beside, "menu");
+		assert!(derive(&mut doc).0[0].occluded(), "its text paints over the page");
+		doc.set_style(
+			beside,
+			"position:absolute;left:150px;top:0;width:100px;height:100px;opacity:0",
+		);
+		assert!(!derive(&mut doc).0[0].occluded(), "faded out");
+		doc.set_native_hole(beside, true);
+		doc.set_style(beside, "position:absolute;left:150px;top:0;width:100px;height:100px");
+		assert!(!derive(&mut doc).0[0].occluded(), "a hole cuts through instead");
+		doc.remove(beside);
+		let card = doc.create(Tag::Div);
+		doc.set_style(card, "position:absolute;left:20px;top:20px;width:50px;height:50px;border:1px solid red");
+		doc.append(shell, card);
+		let (layers, boxes) = derive(&mut doc);
+		let cover = &boxes[layers[0].occluders.clone()];
+		assert_eq!(cover.len(), 1, "a bordered card inside a bare shell");
+		assert_eq!(cover[0].rect, [20.0, 20.0, 52.0, 52.0], "its border box");
+		doc.set_style(page, "position:absolute;left:0;top:0;width:200px;height:200px;z-index:1");
+		assert!(!derive(&mut doc).0[0].occluded(), "painting above it all, nothing covers it");
 	}
 
 	#[test]

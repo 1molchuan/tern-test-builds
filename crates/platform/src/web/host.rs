@@ -516,6 +516,15 @@ impl Host {
 		false
 	}
 
+	/// Whether web view `id`'s page shows in the app's own scene (its frames
+	/// come as [`WebViewEvent::Frame`](crate::WebViewEvent::Frame), its view
+	/// only takes input): no, every page here shows in a view of its own
+	/// above the app's.
+	#[cfg(feature = "webview")]
+	pub const fn webview_in_scene(&self, _id: crate::WebViewId) -> bool {
+		false
+	}
+
 	/// The `timeStamp` of the DOM event being handled (seconds on
 	/// [`now`](Self::now)'s clock), `None` outside one.
 	pub fn event_time(&self) -> Option<f64> {

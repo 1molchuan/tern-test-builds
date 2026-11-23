@@ -1111,6 +1111,15 @@ impl Host {
 		true
 	}
 
+	/// Whether web view `id`'s page shows in the app's own scene (its frames
+	/// come as [`WebViewEvent::Frame`](crate::WebViewEvent::Frame), its view
+	/// only takes input): no, every page here shows in a view of its own
+	/// above the app's.
+	#[cfg(feature = "webview")]
+	pub const fn webview_in_scene(&self, _id: crate::WebViewId) -> bool {
+		false
+	}
+
 	/// The time of the input message being handled (seconds on
 	/// [`now`](Self::now)'s clock): `GetMessageTime`, aged against the tick
 	/// count.

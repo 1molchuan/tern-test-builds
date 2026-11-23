@@ -537,6 +537,8 @@
 	padding-bottom: 2px;
 }
 .nbo-web-page {
+	/* the containing block of the web view's screen (stencil_webview) */
+	position: relative;
 	display: flex;
 	align-items: center;
 	justify-content: center;

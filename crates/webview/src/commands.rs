@@ -243,6 +243,8 @@ pub fn webviews_json(doc: &mut Document) -> Json {
 				}),
 				"frozen": slot.as_ref().is_some_and(|s| s.frozen),
 				"standIn": slot.as_ref().is_some_and(|s| s.stand_in),
+				"covered": slot.as_ref().is_some_and(|s| s.covered),
+				"inScene": slot.as_ref().is_some_and(|s| s.in_scene),
 			})
 		})
 		.collect()

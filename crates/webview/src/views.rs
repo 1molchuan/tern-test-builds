@@ -14,6 +14,21 @@
 //! transaction the window presents that frame in, so a page never moves a
 //! frame ahead of the chrome drawn around it.
 //!
+//! A page something painting above it overlaps ([`WebLayer::occluders`]) is
+//! covered ([`WebSlot::covered`](crate::WebSlot::covered)): a shown page that
+//! takes stills keeps showing until a fresh still arrives (at most
+//! [`COVER_WAIT_MS`]), so the cover starts from the page as it last showed;
+//! the element's screen ([`crate::screen`]) then draws it blurred and, from
+//! the frame after (once that frame painted the still), the native view stays
+//! out of sight, live where it was, until nothing overlaps it any more.
+//!
+//! A page the host draws in the document ([`Host::webview_in_scene`]: its
+//! engine renders offscreen and each frame reaches the element's screen) is
+//! never covered nor stood in for: the document draws it wherever and
+//! however its element shows. Its native view stays placed for input alone,
+//! its holes widened by the boxes painting over it ([`WebLayer::occluders`]),
+//! so the pointer there reaches the document.
+//!
 //! Frozen views ([`WebDocument::set_web_frozen`]) stay where they were,
 //! invisible and taking no input, while the document draws a still. On hosts
 //! that cannot show a web view transformed or translucent ([`Caps`]), such
@@ -28,11 +43,16 @@
 
 use stencil_platform::{Host, Rect, Size, WebInspector, WebViewHole, WebViewId, WebViewLook};
 use stencil_ui::{
-	Document, NativeHole, NodeId,
+	Document, ImageKey, NativeHole, NodeId,
 	css::{Keyword, Property},
 };
 
-use crate::{WebDocument, WebLayer, WebNeeds, WebProfile, WebProxy, convert, slot};
+use crate::{WebDocument, WebLayer, WebNeeds, WebProfile, WebProxy, convert, screen, slot};
+
+/// How long a shown page keeps showing once something painting above it
+/// overlaps it, while its still is on the way (ms): past it, the page is
+/// covered with the still it had (or none).
+pub const COVER_WAIT_MS: f64 = 150.0;
 
 /// How often a stand-in still is refreshed while a page shows as one (ms):
 /// a transformed or translucent page on a host that cannot show it so. A
@@ -152,6 +172,28 @@ impl WebLook {
 	}
 }
 
+/// Where covering a page stands ([`crate::WebSlot::covered`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Cover {
+	/// Nothing painting above it overlaps it.
+	Off,
+	/// Something overlaps it since `since` (document ms): the page keeps
+	/// showing until a still other than `before` (the one it had) arrives,
+	/// or [`COVER_WAIT_MS`] pass.
+	Waiting {
+		/// When the overlap started.
+		since:  f64,
+		/// The still the slot had then.
+		before: Option<ImageKey>,
+	},
+	/// Covered: the screen draws the still; `painted` once a frame painted
+	/// it, from when the native view stays out of sight.
+	On {
+		/// A frame painted the still since the page was covered.
+		painted: bool,
+	},
+}
+
 /// One slot's native web view.
 struct Live {
 	/// The element it fills.
@@ -180,6 +222,11 @@ struct Live {
 	/// cannot transform web views: when the next still is due (document
 	/// ms).
 	stand_in: Option<f64>,
+	/// Whether something painting above it covers it.
+	cover:    Cover,
+	/// Its page shows in the document ([`Host::webview_in_scene`]): the
+	/// view only takes input.
+	in_scene: bool,
 }
 
 /// Whether every frame's geometry commit went out with that frame's
@@ -383,10 +430,22 @@ impl Views {
 						frozen: false,
 						freeze: false,
 						stand_in: None,
+						cover: Cover::Off,
+						in_scene: host.webview_in_scene(id),
 					});
 					doc.set_web_stills(node, host.webview_stills());
+					doc.set_web_in_scene(node, host.webview_in_scene(id));
 					placing = true;
 				},
+			}
+		}
+		// A page whose engine failed may move to one that draws above the
+		// document (the system's), and back.
+		for live in &mut self.live {
+			let in_scene = host.webview_in_scene(live.id);
+			if in_scene != live.in_scene {
+				live.in_scene = in_scene;
+				doc.set_web_in_scene(live.node, in_scene);
 			}
 		}
 		for profile in slot::take_clears(doc) {
@@ -407,7 +466,8 @@ impl Views {
 	/// changed. `caps`: whether the host can show a web view transformed
 	/// and translucent; a page it cannot show as the element shows is a
 	/// still instead (refreshed every [`STAND_IN_REFRESH_MS`] from `now`,
-	/// document ms).
+	/// document ms). A page something paints over is covered (see the
+	/// [module docs](self)).
 	pub fn stage(&mut self, doc: &mut Document, caps: Caps, now: f64) -> bool {
 		self.frame += 1;
 		if self.live.is_empty() {
@@ -420,9 +480,16 @@ impl Views {
 			let Some(live) = self.live.iter_mut().find(|l| l.node == layer.node) else {
 				continue;
 			};
-			let holes = &self.holes[layer.holes.clone()];
-			let unshowable = (!caps.transforms && layer.transform.is_some())
-				|| (!caps.alpha && layer.alpha < 1.0 && !layer.frozen);
+			// A page the document draws takes no input where anything paints
+			// over it: its holes and the boxes over it (listed after them).
+			let holes = if live.in_scene {
+				&self.holes[layer.holes.start..layer.occluders.end]
+			} else {
+				&self.holes[layer.holes.clone()]
+			};
+			let unshowable = !live.in_scene
+				&& ((!caps.transforms && layer.transform.is_some())
+					|| (!caps.alpha && layer.alpha < 1.0 && !layer.frozen));
 			let stand_in = unshowable && layer.rect.is_some();
 			// Out of sight but live: invisible at the window's origin, which
 			// only a host showing pages translucent can do (else it hides).
@@ -439,16 +506,35 @@ impl Views {
 				doc.web_snapshot(live.node);
 				live.stand_in = Some(now + STAND_IN_REFRESH_MS);
 			}
+			let slot = doc.web_slot(live.node);
+			let still = slot.and_then(|s| s.still).map(|(key, _)| key);
+			let stills = slot.is_some_and(|s| s.stills);
+			live.cover = match (layer.occluded() && !live.in_scene, live.cover) {
+				(false, _) => Cover::Off,
+				(true, Cover::Off) if live.shown && !live.frozen && stills => {
+					doc.web_snapshot(live.node);
+					Cover::Waiting { since: now, before: still }
+				},
+				(true, Cover::Waiting { since, before })
+					if still == before && now < since + COVER_WAIT_MS =>
+				{
+					Cover::Waiting { since, before }
+				},
+				(true, Cover::Off | Cover::Waiting { .. }) => Cover::On { painted: false },
+				(true, Cover::On { .. }) => Cover::On { painted: true },
+			};
+			doc.set_web_covered(live.node, matches!(live.cover, Cover::On { .. }));
+			screen::sync(doc, live.node);
 			live.show = rect.is_some() && !stand_in;
-			live.freeze = layer.frozen;
+			live.freeze = layer.frozen || live.cover == Cover::On { painted: true };
 			if let Some(rect) = rect.filter(|_| live.show) {
-				if layer.frozen && live.shown {
+				if live.freeze && live.shown {
 					// Where it was: the still moves instead.
 					live.next.clone_from(&live.look);
 				} else if !live.next.matches(layer, rect, holes) {
 					live.next.assign(layer, rect, holes);
 				}
-				if layer.frozen {
+				if live.freeze {
 					// Out of sight but live, so it can still take a snapshot
 					// and shows its current page the moment it thaws.
 					live.next.alpha = 0.0;
@@ -509,10 +595,30 @@ impl Views {
 		}
 	}
 
-	/// When the next stand-in still is due (document ms), while a page
-	/// shows as one.
-	pub fn still_due(&self) -> Option<f64> {
-		self.live.iter().filter_map(|l| l.stand_in).reduce(f64::min)
+	/// When the next frame is due for the views' own sake (document ms): a
+	/// stand-in still to refresh, a cover whose wait for a still runs out,
+	/// or a cover whose still the next frame paints (`now`).
+	pub fn due(&self, now: f64) -> Option<f64> {
+		self.live
+			.iter()
+			.flat_map(|l| {
+				let cover = match l.cover {
+					Cover::Off | Cover::On { painted: true } => None,
+					Cover::Waiting { since, .. } => Some(since + COVER_WAIT_MS),
+					Cover::On { painted: false } => Some(now),
+				};
+				[l.stand_in, cover]
+			})
+			.flatten()
+			.reduce(f64::min)
+	}
+
+	/// Whether a page waits for a still to cover it with: a still arriving
+	/// needs a frame.
+	pub fn covering(&self) -> bool {
+		self.live
+			.iter()
+			.any(|l| matches!(l.cover, Cover::Waiting { .. }))
 	}
 
 	/// The transactional geometry evidence so far; `None` before a frame
@@ -617,4 +723,128 @@ fn offstage(doc: &Document, node: NodeId) -> Option<[f32; 4]> {
 /// `[x, y, w, h]` in CSS px as the host's rectangle (view points).
 const fn host_rect([x, y, w, h]: [f32; 4]) -> Rect {
 	Rect::new(x, y, w, h)
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_ui::{
+		Tag,
+		gfx::{ImageData, ImageFormat},
+	};
+
+	use super::*;
+	use crate::WebEvent;
+
+	const CAPS: Caps = Caps { transforms: true, alpha: true };
+
+	/// A 400×300 document whose page element (200×200 at the origin) has a
+	/// shown native view taking stills, and its views.
+	fn scene() -> (Document, NodeId, NodeId, Views) {
+		let mut doc = Document::new();
+		doc.set_viewport(400.0, 300.0, 1.0);
+		let body = doc.body();
+		doc.set_style(body, "margin:0;position:relative");
+		let page = doc.create(Tag::Div);
+		doc.set_style(page, "position:absolute;left:0;top:0;width:200px;height:200px");
+		doc.append(body, page);
+		doc.embed_web(page, "https://a.dev/");
+		doc.set_web_stills(page, true);
+		let look = WebLook {
+			rect:        Rect::new(0.0, 0.0, 200.0, 200.0),
+			size:        Size::new(200.0, 200.0),
+			transform:   None,
+			zoom:        1.0,
+			page_zoom:   1.0,
+			radius:      [0.0; 4],
+			clip:        None,
+			alpha:       1.0,
+			interactive: true,
+			wheel:       true,
+			scrollbars:  true,
+			isolated:    false,
+			escapes:     false,
+			holes:       Vec::new(),
+		};
+		let mut views = Views::default();
+		views.live.push(Live {
+			node: page,
+			id: WebViewId(1),
+			profile: WebProfile::Default,
+			proxy: None,
+			needs: WebNeeds::Basic,
+			shown: true,
+			next: look.clone(),
+			look,
+			show: true,
+			frozen: false,
+			freeze: false,
+			stand_in: None,
+			cover: Cover::Off,
+			in_scene: false,
+		});
+		let menu = doc.create(Tag::Div);
+		doc.set_style(menu, "display:none");
+		doc.append(body, menu);
+		(doc, page, menu, views)
+	}
+
+	/// Stages a frame at `now`, as pushed: whether the page is covered and
+	/// whether its native view is out of sight.
+	fn frame(doc: &mut Document, views: &mut Views, page: NodeId, now: f64) -> (bool, bool) {
+		views.stage(doc, CAPS, now);
+		let live = &mut views.live[0];
+		live.shown = live.show;
+		live.frozen = live.freeze;
+		let covered = doc.web_slot(page).is_some_and(|s| s.covered);
+		(covered, live.freeze)
+	}
+
+	/// The page's still arrives.
+	fn still(doc: &mut Document, page: NodeId) {
+		let key = doc.add_image(ImageData {
+			width:  2,
+			height: 2,
+			format: ImageFormat::Rgba8Premul,
+			bytes:  vec![255; 16],
+		});
+		slot::take_in(doc, page, &WebEvent::Snapshot { key, size: [2, 2] });
+	}
+
+	#[test]
+	fn a_page_something_paints_over_shows_until_its_still_then_hides_behind_it() {
+		let (mut doc, page, menu, mut views) = scene();
+		assert_eq!(frame(&mut doc, &mut views, page, 0.0), (false, false));
+		doc.set_style(
+			menu,
+			"position:absolute;left:150px;top:10px;width:120px;height:80px;background:#fff",
+		);
+		assert_eq!(frame(&mut doc, &mut views, page, 10.0), (false, false), "it waits for a still");
+		assert!(doc.take_web_requests(page).snapshot, "and asks for one");
+		still(&mut doc, page);
+		assert_eq!(
+			frame(&mut doc, &mut views, page, 20.0),
+			(true, false),
+			"covered: the next frame paints the still while the page still shows"
+		);
+		let screen = doc.children(page).last().copied();
+		assert!(screen.is_some_and(|s| doc.has_class(s, "web-screen")), "over the element");
+		assert_eq!(
+			frame(&mut doc, &mut views, page, 30.0),
+			(true, true),
+			"then the page goes out of sight"
+		);
+		doc.set_style(menu, "display:none");
+		assert_eq!(frame(&mut doc, &mut views, page, 40.0), (false, false), "back at once");
+	}
+
+	#[test]
+	fn without_a_still_in_time_the_page_is_covered_with_what_it_had() {
+		let (mut doc, page, menu, mut views) = scene();
+		frame(&mut doc, &mut views, page, 0.0);
+		doc.set_style(menu, "position:absolute;left:0;top:0;width:400px;height:300px;background:rgba(0,0,0,.4)");
+		frame(&mut doc, &mut views, page, 10.0);
+		assert_eq!(views.due(10.0), Some(10.0 + COVER_WAIT_MS));
+		assert_eq!(frame(&mut doc, &mut views, page, 10.0 + COVER_WAIT_MS), (true, false));
+		assert_eq!(frame(&mut doc, &mut views, page, 20.0 + COVER_WAIT_MS), (true, true));
+	}
 }

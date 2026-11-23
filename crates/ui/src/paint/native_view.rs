@@ -1,17 +1,19 @@
 //! Native view slots as the paint order sees them
 //! ([`Document::native_layers`]): where each view shows, the ancestors'
 //! overflow clip, the opacity it composites with, whether it takes pointer
-//! input, and the holes painting above it.
+//! input, the holes painting above it, and whether anything else painting
+//! above it covers what shows of it ([`NativeLayer::occluded`]).
 
 use glam::{Mat4, Vec3};
 
 use super::{
 	convert, geometry,
+	look::Look,
 	order::{Item, NO_CLIP, Plan},
 	plan,
 };
 use crate::{
-	Document, NativeHole, NativeLayer, NodeId,
+	Document, NativeHole, NativeLayer, Node, NodeId, Tag,
 	css::{Keyword, Property},
 	gfx,
 };
@@ -132,6 +134,8 @@ fn fill(
 				.filter(|(after, hole)| *after > at && overlaps(&seen, &hole.rect))
 				.map(|(_, hole)| *hole),
 		);
+		let start_cover = holes.len();
+		occluders(doc, plan, at, node, &seen, holes);
 		let n = doc.node(node);
 		let (transform, zoom) = transform(plan, at);
 		layers.push(NativeLayer {
@@ -146,9 +150,74 @@ fn fill(
 			interactive,
 			wheel: interactive || convert::wheel_only(style),
 			scrollbars: !style.is(Property::ScrollbarWidth, Keyword::None),
-			holes: start..holes.len(),
+			holes: start..start_cover,
+			occluders: start_cover..holes.len(),
 		});
 	}
+}
+
+/// Appends to `out` what of each box painting after slot `slot` (item
+/// `at`) covers part of `seen`, what shows of it (a box inside another one
+/// listed is left out): a box that paints something of its own
+/// ([`paints`]), shows (not invisible, not faded out, not clipped away) and
+/// is neither inside the slot's element (its own content, which the view
+/// covers), nor inside an element marked as a hole (which the view does not
+/// cover), nor inside a later slot's element (whose own view stacks above
+/// it). Overlay scrollbars are no cover.
+fn occluders(
+	doc: &Document,
+	plan: &Plan,
+	at: usize,
+	slot: NodeId,
+	seen: &gfx::Rect,
+	out: &mut Vec<NativeHole>,
+) {
+	let views = &doc.native_views;
+	let start = out.len();
+	for (i, item) in plan.items[at + 1..].iter().enumerate() {
+		let Item::Box { node, .. } = *item else {
+			continue;
+		};
+		let item_at = at + 1 + i;
+		if !paints(doc.node(node)) {
+			continue;
+		}
+		let Some(rect) = shown(doc, plan, item_at)
+			.and_then(|(rect, _)| visible(rect, clip(plan, item_at)))
+			.filter(|rect| rect.intersects(seen))
+		else {
+			continue;
+		};
+		let inside = |o: &NativeHole| {
+			let [x, y, w, h] = o.rect;
+			rect.x >= x && rect.y >= y && rect.x + rect.w <= x + w && rect.y + rect.h <= y + h
+		};
+		if out[start..].iter().any(inside)
+			|| doc.inclusive_ancestors(node).any(|a| {
+				a == slot || views.holes.contains(&a) || views.slots.iter().any(|s| s.node == a)
+			}) || alpha(doc, node) <= 0.0
+		{
+			continue;
+		}
+		let radius = radius(doc, node).map(|r| r * scale(plan, item_at));
+		out.push(NativeHole { rect: xywh(rect), radius });
+	}
+}
+
+/// Whether box `n` paints something of its own: a background, border or
+/// box shadow, an outline, a backdrop filter, text, painted or SVG content,
+/// or a list marker.
+fn paints(n: &Node) -> bool {
+	let look = Look::of_node(n);
+	!look.hidden()
+		&& (look.decorated()
+			|| look.outline()
+			|| n.layout.inline.is_some()
+			|| !n.layout.anonymous.is_empty()
+			|| n.painted.is_some()
+			|| n.layout.symbol.is_some()
+			|| n.tag() == Some(Tag::Svg)
+			|| convert::has_filters(&n.style.computed, Property::BackdropFilter))
 }
 
 /// Element `node`'s slot, whose element does not show this frame.
@@ -166,6 +235,7 @@ const fn hidden(node: NodeId) -> NativeLayer {
 		wheel: true,
 		scrollbars: true,
 		holes: 0..0,
+		occluders: 0..0,
 	}
 }
 

@@ -746,9 +746,10 @@ fn find_next(app: &mut Tern, id: u64, text: &str) {
 	app.automation.web_calls().call(page, call);
 }
 
-/// Whether one of Tern's overlays covers the stage, where web views (which
-/// draw above the document) must not show.
-const fn covered(app: &Tern) -> bool {
+/// Whether one of Tern's overlays holds the keyboard over the stage, so no
+/// page may take it. (Where an overlay paints over a page, the window's
+/// driver covers that page by itself.)
+const fn overlay_open(app: &Tern) -> bool {
 	super::phone_sheet::is_open(app)
 		|| super::palette::is_open(app)
 		|| super::menus::is_open(app)
@@ -793,37 +794,31 @@ const fn sheet_covers(_: &Tern) -> bool {
 /// Applies Tern's policy to the web views on the stage before the window
 /// syncs them.
 ///
-/// While an overlay covers the stage, browser pages show their last frame,
-/// blurred ([`BrowserView::cover`]), and the other web views (files in the
-/// platform's reader, notebooks' interactive outputs) hide. Every one hides
-/// while the stage is away or another tab shows, except pages scripts
-/// drive, which stay live out of sight
-/// ([`super::automation::keep_live`]). Keyboard focus goes to the focused
-/// browser block's page unless its address field holds it, else back to
-/// the document. Browser pages zoom by the font size's `--tn-zoom` times
-/// the block's own page zoom.
+/// Every one hides while the stage is away or another tab shows, except
+/// pages scripts drive, which stay live out of sight
+/// ([`super::automation::keep_live`]); whatever paints over a page covers it
+/// by itself (the window's driver blurs its still in). Keyboard focus goes
+/// to the focused browser block's page unless its address field or an
+/// overlay holds it, else back to the document. Browser pages zoom by the
+/// font size's `--tn-zoom` times the block's own page zoom.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("browser_sync").entered();
-	let (covered, away) = (covered(app), away(app));
+	let (overlay, away) = (overlay_open(app), away(app));
 	let focus = app.session.focus_id();
 	let zoom = super::zoom::factor(app);
 	let Tern { ui, stage, session, .. } = app;
 	let root = stage.root();
-	for view in stage.webs_mut() {
-		view.cover(ui, covered && !away);
-	}
 	for i in 0..ui.native_slots().len() {
 		let page = ui.native_slots()[i].node;
 		if ui.web_slot(page).is_none() {
 			continue;
 		}
 		if ui.ancestors(page).any(|a| a == root) {
-			let browser = stage.webs().any(|(_, view)| view.page() == page);
-			ui.set_web_hidden(page, away || (covered && !browser));
+			ui.set_web_hidden(page, away);
 		}
 	}
 	for (id, view) in stage.webs() {
-		let want = !covered && !away && focus == Some(id) && ui.focused() != Some(view.field());
+		let want = !overlay && !away && focus == Some(id) && ui.focused() != Some(view.field());
 		ui.web_focus(view.page(), want);
 		let own = session
 			.pane(id)
@@ -836,7 +831,7 @@ pub fn sync(app: &mut Tern) {
 	// block (location, find) holds them.
 	for (id, view) in stage.files() {
 		if let Some(external) = view.external() {
-			let want = !covered
+			let want = !overlay
 				&& !away
 				&& focus == Some(id)
 				&& view.mode() == stencil_code::Mode::External

@@ -38,6 +38,7 @@ mod convert;
 mod extension;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod page_menu;
+mod screen;
 mod slot;
 mod views;
 

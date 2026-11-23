@@ -14,10 +14,11 @@
 //! the file, the view is **unavailable**, with a reason: the file view shows
 //! the External metadata card ("Open in default app") in its place.
 //!
-//! Policy stays with the app, as for browser blocks: a web view draws above
-//! everything, so the app hides [`ExternalView::page`] while its overlays
-//! cover it ([`stencil_webview::WebDocument::set_web_hidden`]) and says when
-//! the page takes keyboard focus ([`stencil_webview::WebDocument::web_focus`]).
+//! Policy stays with the app, as for browser blocks: it hides
+//! [`ExternalView::page`] where it must not show at all
+//! ([`stencil_webview::WebDocument::set_web_hidden`]; whatever paints over
+//! the page covers it by itself) and says when the page takes keyboard focus
+//! ([`stencil_webview::WebDocument::web_focus`]).
 //! The page taking focus itself (a click into it, which the native view keeps
 //! from the document) activates the block ([`EditorHost::activate`]). Motion
 //! the native view cannot follow (a picture-in-picture morph) is stood in for

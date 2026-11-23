@@ -15,10 +15,12 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- **Web pages in the canvas**: on macOS, browser blocks and file previews draw their pages as part of the window, so menus, popups and floating panes show over them and pages move, fade and zoom with their block
 - Tern processes streams of styled text, combining marks and images faster, with less CPU spent keeping the window up to date
 
 ### Fixed
 
+- A menu, popup or floating pane opened over a web page is no longer cut off by it; the page blurs behind it instead, and only while something actually covers it
 - A terminal flooding a slow window with output catches up without reconnecting the window or interrupting its other panes.
 
 ## 0.9.32

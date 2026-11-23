@@ -472,6 +472,8 @@
 	display: flex;
 }
 .ed-ext-page {
+	/* the containing block of the web view's screen (stencil_webview) */
+	position: relative;
 	flex: 1;
 	min-width: 0;
 	min-height: 0;

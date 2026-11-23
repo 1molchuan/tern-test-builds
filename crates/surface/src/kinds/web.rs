@@ -36,12 +36,12 @@
 //! px): one alone keeps the other on 16:10, both give that box; never wider
 //! than the column.
 //!
-//! **Above it.** A web view draws over everything the document draws. The
-//! host hides it under its own overlays
-//! ([`WebDocument::set_web_hidden`], which the view never sets); what the
-//! view itself floats over `main` — the dock's children, the layer's — are
-//! native holes while a page is live
-//! ([`stencil_ui::Document::set_native_hole`]).
+//! **Above it.** A web view draws over everything the document draws, so
+//! whatever paints over it covers the page with its still (the window's
+//! driver does, [`stencil_webview::WebSlot::covered`]); what the view itself
+//! floats over `main` — the dock's children, the layer's — are native holes
+//! while a page is live ([`stencil_ui::Document::set_native_hole`]), so the
+//! page stays live around them.
 //!
 //! DOM: `div.sf-web[.live][.still][.failed][.focused][.none] >
 //! div.sf-web-box[.fit][.tall] > (img.sf-web-sizer + div.sf-web-page >

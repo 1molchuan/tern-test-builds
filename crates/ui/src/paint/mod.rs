@@ -227,6 +227,14 @@ struct ListPaint {
 }
 
 impl PaintCx<'_> {
+	/// The node's `border-radius` per corner, fitted to its border box: what
+	/// a painter filling the box rounds its corners by
+	/// ([`gfx::Scene::image`]'s `radii`).
+	pub fn radii(&self) -> gfx::Radii {
+		let layout = &self.doc.node(self.node).layout;
+		convert::radii(self.style, layout.width, layout.height)
+	}
+
 	/// The renderer handle of a registered image, once uploaded.
 	pub fn image(&self, key: ImageKey) -> Option<gfx::ImageId> {
 		let id = self.doc.images.get(&key).and_then(|entry| entry.uploaded);

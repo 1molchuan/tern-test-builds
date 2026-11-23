@@ -11,6 +11,8 @@ pub enum WebIn {
 	Event(WebEvent),
 	/// A still, to register with the document first.
 	Still(platform::WebViewSnapshot),
+	/// A frame of a page that shows in the document, for its screen.
+	Frame(platform::WebFrame),
 	/// To the app ([`HasWebViews::web_report`](crate::HasWebViews::web_report)).
 	Report(WebReport),
 	/// The page's context menu, for the window to show (Linux, and ABKit's
@@ -41,6 +43,7 @@ pub fn web_event(event: platform::WebViewEvent) -> WebIn {
 		E::Scrolled { y, down } => WebEvent::Scrolled { y, down },
 		E::Painted => WebEvent::Painted,
 		E::Snapshot(still) => return WebIn::Still(still),
+		E::Frame(frame) => return WebIn::Frame(frame),
 		E::Answer { call, result } => return WebIn::Report(WebReport::Answer { call, result }),
 		E::Page(event) => return WebIn::Report(WebReport::Page(event)),
 		E::ContextMenu(menu) => return WebIn::Menu(menu),

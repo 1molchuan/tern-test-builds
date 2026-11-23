@@ -1382,6 +1382,17 @@ impl Host {
 		true
 	}
 
+	/// Whether web view `id`'s page shows in the app's own scene: its frames
+	/// come as [`WebViewEvent::Frame`](crate::WebViewEvent::Frame) for the app
+	/// to draw where the page's element shows, and its view only takes input
+	/// (where nothing paints over it: the look's holes). Pages WPE WebKit
+	/// draws (ABKit) do; `WKWebView`'s show in a view of their own above the
+	/// app's.
+	#[cfg(feature = "webview")]
+	pub fn webview_in_scene(&self, id: crate::WebViewId) -> bool {
+		self.wpe.has(id)
+	}
+
 	/// The timestamp of the input event being delivered (seconds on
 	/// [`now`](Self::now)'s clock: `NSEvent.timestamp`), `None` outside one.
 	pub fn event_time(&self) -> Option<f64> {

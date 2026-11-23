@@ -17,8 +17,13 @@
 //! window, the web an `<iframe>` over the canvas (cross-origin frames report
 //! no title, history or focus beyond the frame's own `focus`).
 //!
-//! A web view sits above everything the app draws, so the app hides it while
-//! its own overlays cover the area. Its [`WebViewLook`] mirrors the CSS of
+//! A web view sits above everything the app draws, so the app keeps it out
+//! of sight while anything it draws covers the area; a page that shows in
+//! the app's scene
+//! instead ([`Host::webview_in_scene`](crate::Host::webview_in_scene): WPE
+//! WebKit's on macOS) hands its frames to the app
+//! ([`WebViewEvent::Frame`]), its view only taking input where the look's
+//! holes leave it. Its [`WebViewLook`] mirrors the CSS of
 //! the element it fills (corner radii, the ancestors' clip, opacity, pointer
 //! input, holes for what floats above it);
 //! [`Host::order_webviews`](crate::Host::order_webviews) stacks views like
@@ -303,6 +308,11 @@ pub enum WebViewEvent {
 	/// The still [`Host::webview_snapshot`](crate::Host::webview_snapshot)
 	/// asked for.
 	Snapshot(WebViewSnapshot),
+	/// A new frame of a page that shows in the app's own scene
+	/// ([`Host::webview_in_scene`](crate::Host::webview_in_scene)): the app
+	/// draws it where the page's element shows; the page shows nowhere
+	/// else.
+	Frame(WebFrame),
 	/// The answer to [`Host::webview_call`](crate::Host::webview_call)
 	/// `call`.
 	#[cfg(feature = "webview-drive")]
@@ -355,6 +365,72 @@ pub enum WebInspector {
 	/// Nowhere in the app: for the user, where to inspect the page instead
 	/// (Safari on a Mac, the browser's developer tools) or why it cannot be.
 	Unavailable(String),
+}
+
+/// A frame of a page its engine drew offscreen
+/// ([`WebViewEvent::Frame`]). Cloning shares it: the first
+/// [`take`](Self::take) has its pixels.
+#[derive(Clone)]
+pub struct WebFrame(std::sync::Arc<parking_lot::Mutex<Option<WebPixels>>>);
+
+impl WebFrame {
+	/// A frame of `pixels`.
+	pub fn new(pixels: WebPixels) -> Self {
+		Self(std::sync::Arc::new(parking_lot::Mutex::new(Some(pixels))))
+	}
+
+	/// Its pixels, the first time.
+	pub fn take(&self) -> Option<WebPixels> {
+		self.0.lock().take()
+	}
+}
+
+impl PartialEq for WebFrame {
+	fn eq(&self, other: &Self) -> bool {
+		std::sync::Arc::ptr_eq(&self.0, &other.0)
+	}
+}
+
+impl std::fmt::Debug for WebFrame {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str("WebFrame")
+	}
+}
+
+/// A page frame's pixels ([`WebFrame`]).
+pub enum WebPixels {
+	/// Pixels copied out of the engine's memory.
+	Still(WebViewSnapshot),
+	/// The engine's GPU buffer: a 32-bit premultiplied BGRA `IOSurface`, top
+	/// row first, which the engine draws into again only once `release`
+	/// handed it back (macOS).
+	#[cfg(target_os = "macos")]
+	Surface {
+		/// The buffer.
+		surface: objc2_core_foundation::CFRetained<objc2_io_surface::IOSurfaceRef>,
+		/// Hands it back: drop it once nothing reads the buffer any more
+		/// (the GPU work drawing it completed).
+		release: WebRelease,
+	},
+}
+
+/// Hands a page frame's GPU buffer back to its engine as it drops
+/// ([`WebPixels::Surface`]): on whichever thread drops it, once.
+pub struct WebRelease(Option<Box<dyn FnOnce() + Send>>);
+
+impl WebRelease {
+	/// A release that runs `release`.
+	pub fn new(release: impl FnOnce() + Send + 'static) -> Self {
+		Self(Some(Box::new(release)))
+	}
+}
+
+impl Drop for WebRelease {
+	fn drop(&mut self) {
+		if let Some(release) = self.0.take() {
+			release();
+		}
+	}
 }
 
 /// A still of a web view's page, in device pixels.

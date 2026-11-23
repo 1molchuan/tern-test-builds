@@ -1214,7 +1214,9 @@ fn blocks(app: &Tern) -> Json {
 fn shown(app: &Tern, visible: &[u64], block: u64) -> bool {
 	(visible.contains(&block) || app.pip.on_screen(block))
 		&& app.stage.web(block).is_some_and(|view| {
-			!view.covered() && app.ui.web_slot(view.page()).is_some_and(|s| !s.hidden)
+			app.ui
+				.web_slot(view.page())
+				.is_some_and(|s| !s.hidden && !s.covered)
 		})
 }
 

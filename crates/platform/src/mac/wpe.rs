@@ -6,12 +6,17 @@
 //! [`super::webview::WebViews`]' own.
 //!
 //! A page renders offscreen in its web process and hands each frame over as
-//! shared memory. [`PageView`], a layer-backed view, shows the frames
-//! ([`Presenter`]) and takes the page's input from `AppKit`: the mouse and
+//! a GPU buffer (or shared memory). The frames go to the app
+//! ([`Presenter`], [`WebViewEvent::Frame`]), which draws them where the
+//! page's element shows, so the page stacks, clips, fades and transforms
+//! like the rest of its document ([`crate::Host::webview_in_scene`]); a page
+//! in a window of its own (a Web Inspector's) shows them in its view's
+//! layer. [`PageView`] takes the page's input from `AppKit`: the mouse and
 //! the wheel while the pointer is over it, the keyboard while it is first
 //! responder. It sits where a `WKWebView` would, in the same clipping
-//! container under the same look ([`Placement`]), so stacking, clips,
-//! corners, opacity, holes and transforms are the system engine's.
+//! container under the same look ([`Placement`]), drawing nothing, so the
+//! pointer reaches it where the page shows and the app's own view where the
+//! look's holes are (what the app paints over the page).
 //!
 //! By default, and with `STENCIL_WEBKIT=agent`, the engine runs in an
 //! `ABHost` child process ([`agent`]) and each web view is one of its
@@ -62,7 +67,10 @@ use std::{
 	ffi::c_void,
 	ptr::{self, NonNull},
 	rc::{Rc, Weak},
-	sync::{Arc, LazyLock, Once},
+	sync::{
+		Arc, LazyLock, Once,
+		atomic::{AtomicBool, Ordering},
+	},
 	time::Duration,
 };
 
@@ -80,12 +88,10 @@ use objc2_app_kit::{
 	NSTrackingAreaOptions, NSUnderlineStyle, NSUnderlineStyleAttributeName, NSView, NSWindow,
 	NSWindowDelegate, NSWindowStyleMask,
 };
-use objc2_core_foundation::{
-	CFData, CFRetained, CFRunLoop, CFRunLoopActivity, CFRunLoopObserver, kCFRunLoopCommonModes,
-};
+use objc2_core_foundation::{CFData, CFRetained};
 use objc2_core_graphics::{
 	CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage, CGImageAlphaInfo,
-	CGImageByteOrderInfo, kCGColorSpaceSRGB,
+	kCGColorSpaceSRGB,
 };
 use objc2_foundation::{
 	NSArray, NSAttributedString, NSAttributedStringKey, NSMutableAttributedString, NSNotification,
@@ -94,6 +100,7 @@ use objc2_foundation::{
 };
 use objc2_io_surface::{IOSurfaceLockOptions, IOSurfaceRef};
 use objc2_quartz_core::{CADisplayLink, CALayer, CAShapeLayer, CATransaction, kCAGravityResize};
+use stencil_hash::HashMap;
 use stencil_input::Held;
 use stencil_thread::Wake;
 
@@ -108,8 +115,8 @@ use super::{
 use crate::webengine::drive;
 use crate::{
 	ClipboardData, Cursor, EditCommand, Point64, PointerButton, Rect64, WebInspector, WebNav,
-	WebProxy, WebStore, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot, keycodes,
-	layers::pixels,
+	WebPixels, WebProxy, WebRelease, WebStore, WebViewEvent, WebViewId, WebViewLook,
+	WebViewSnapshot, keycodes,
 	webengine::{
 		self, Clipboard, Effects, Eraser, KeptProxy, KeptStore, Web, agent,
 		engine::{self, Buttons, Caps, Clock, Engine, Format, Frame, Input, Page, Shm, Sink, Tick},
@@ -264,318 +271,260 @@ unsafe impl Send for Surface {}
 // SAFETY: as above: what is read of it is read under its lock.
 unsafe impl Sync for Surface {}
 
-/// What a page's layer shows.
-enum Shown {
-	/// A copy of a shared-memory frame.
-	Image(CFRetained<CGImage>),
-	/// The engine's GPU buffer, as is.
-	Surface {
-		/// The buffer's key, for its release when another frame replaces
-		/// it; `None` once the engine destroyed the buffer.
-		key:     Option<usize>,
-		/// The surface (a reference of the presenter's own).
-		surface: Surface,
-	},
-}
-
-/// What [`Screen::show_now`] did with a frame.
-pub enum ShowNow {
-	/// It is on screen; the GPU buffer it replaced, if any, goes back to
-	/// the engine.
-	Shown(Option<usize>),
-	/// The main thread shows it: it reads frames, or holds the layer.
-	Deferred,
-}
-
-/// The layer a page's frames are the contents of.
-struct Layer(Retained<CALayer>);
-
-// SAFETY: Core Animation takes a layer's properties from any thread; the
-// thread that sets one off the main thread commits a transaction of its
-// own ([`Screen::show_now`]).
-#[expect(clippy::non_send_fields_in_send_ty, reason = "see the safety comment")]
-unsafe impl Send for Layer {}
-// SAFETY: as above.
-unsafe impl Sync for Layer {}
-
-/// What a page's view shows: a layer of its own filling the view, whose
-/// contents are the page's frames, and which frame that is. The main thread
-/// shows frames ([`Presenter::frame`]) and so may the thread an `ABHost`'s
-/// frames arrive on ([`Screen::show_now`]), without waiting for the main
-/// thread.
-///
-/// A transaction committed off the main thread carries every change made
-/// to the layers it changed, the main thread's uncommitted ones included
-/// (other layers' it leaves alone). So only frames go there, on a layer
-/// nothing else touches, and the main thread holds the layer
-/// ([`Screen::hold`]) while a change of its own to it waits for its
-/// commit: its resizes, and the frames it shows itself. Meanwhile frames
-/// wait for the main thread, as they do while it grabs them.
-///
-/// Commits take Core Animation's own locks in its order: the context lock
-/// before the transaction lock, as the run loop's flush of a commit does.
-/// So no commit here pre-takes `+[CATransaction lock]`: a commit elsewhere
-/// may hold the context lock while it waits for the transaction lock, and
-/// pre-taking it here inverts that order and deadlocks.
+/// What a page's presenter shares with an `ABHost`'s frame thread: whether
+/// frames are read for a still instead of going to the app
+/// ([`Presenter::grab`]), and the GPU buffers the host destroyed since the
+/// presenter last looked ([`Screen::gone`]).
+#[derive(Default)]
 pub struct Screen {
-	/// The layer.
-	layer: Layer,
-	/// What it shows, and who may show the next frame.
-	state: parking_lot::Mutex<ScreenState>,
+	/// Frames are read.
+	grabbed: AtomicBool,
+	/// Keys of buffers the host destroyed, for the presenter.
+	gone:    parking_lot::Mutex<Vec<usize>>,
 }
-
-/// What a [`Screen`] shows, and who may show the next frame.
-struct ScreenState {
-	/// The frame shown.
-	shown:   Option<Shown>,
-	/// The main thread reads frames instead of showing them
-	/// ([`Presenter::grab`]).
-	grabbed: bool,
-	/// The main thread changed the layer in a transaction not committed
-	/// yet.
-	held:    bool,
-}
-
-thread_local! {
-	/// The screens the main thread holds until its transaction commits.
-	static HELD: RefCell<Vec<std::sync::Weak<Screen>>> = const { RefCell::new(Vec::new()) };
-	/// The main run loop's observer that lets them go after each commit.
-	static RELEASER: RefCell<Option<CFRetained<CFRunLoopObserver>>> = const { RefCell::new(None) };
-}
-
-/// Where the main run loop's commit observer (Core Animation's,
-/// `kCFRunLoopBeforeWaiting` and `kCFRunLoopExit` at order 2000000) is
-/// followed: [`Screen::hold`]'s release runs after it.
-const AFTER_COMMIT: isize = 2_000_001;
 
 impl Screen {
-	/// A screen showing nothing yet, its layer for a view to take
-	/// ([`Screen::fill`]).
-	fn new() -> Arc<Self> {
-		let layer = CALayer::new();
-		// A frame fills the page's box, whatever it is scaled to.
-		// SAFETY: an immutable Core Animation constant.
-		layer.setContentsGravity(unsafe { kCAGravityResize });
-		let state = ScreenState { shown: None, grabbed: false, held: false };
-		Arc::new(Self { layer: Layer(layer), state: parking_lot::Mutex::new(state) })
-	}
-
-	/// Puts the layer in `view`'s, filling it (main thread).
-	fn fill(self: &Arc<Self>, view: &NSView) {
-		if let Some(own) = view.layer() {
-			own.addSublayer(&self.layer.0);
-		}
-		self.fit(view.bounds());
-	}
-
-	/// Holds the layer for the main thread until its transaction commits:
-	/// frames wait for it meanwhile.
-	fn hold(self: &Arc<Self>, state: &mut ScreenState) {
-		if std::mem::replace(&mut state.held, true) {
-			return;
-		}
-		HELD.with_borrow_mut(|held| held.push(Arc::downgrade(self)));
-		RELEASER.with_borrow_mut(|releaser| {
-			if releaser.is_some() {
-				return;
-			}
-			let release = block2::RcBlock::new(|_: *mut CFRunLoopObserver, _: CFRunLoopActivity| {
-				for screen in HELD.take().iter().filter_map(std::sync::Weak::upgrade) {
-					screen.state.lock().held = false;
-				}
-			});
-			let activities = CFRunLoopActivity::BeforeWaiting | CFRunLoopActivity::Exit;
-			// SAFETY: the default allocator; the block lives as long as the
-			// observer, which repeats on the main run loop.
-			let observer = unsafe {
-				CFRunLoopObserver::with_handler(None, activities.0, true, AFTER_COMMIT, Some(&*release))
-			};
-			if let (Some(observer), Some(main)) = (observer, CFRunLoop::main()) {
-				// SAFETY: an immutable Core Foundation constant.
-				main.add_observer(Some(&observer), unsafe { kCFRunLoopCommonModes });
-				*releaser = Some(observer);
-			}
-		});
-	}
-
-	/// Fits the layer to `bounds`, the view's (main thread).
-	fn fit(self: &Arc<Self>, bounds: NSRect) {
-		let mut state = self.state.lock();
-		if self.layer.0.frame() != bounds {
-			self.hold(&mut state);
-			CATransaction::begin();
-			CATransaction::setDisableActions(true);
-			self.layer.0.setFrame(bounds);
-			CATransaction::commit();
-		}
-	}
-
-	/// Makes `shown` the layer's contents in the main thread's transaction;
-	/// the buffer it replaces, to hand back.
-	fn put(self: &Arc<Self>, shown: Shown) -> Option<usize> {
-		let mut state = self.state.lock();
-		self.hold(&mut state);
-		let contents: &AnyObject = match &shown {
-			Shown::Image(image) => image.as_ref(),
-			Shown::Surface { surface, .. } => surface.0.as_ref(),
-		};
-		CATransaction::begin();
-		CATransaction::setDisableActions(true);
-		// SAFETY: a layer takes a `CGImage` or an `IOSurface` as its
-		// contents.
-		unsafe { self.layer.0.setContents(Some(contents)) };
-		CATransaction::commit();
-		replace(&mut state, shown)
-	}
-
-	/// Shows `surface`, GPU buffer `key`, at once from any thread, in a
-	/// transaction of its own, unless the main thread is to show it.
-	pub fn show_now(&self, key: usize, surface: &Surface) -> ShowNow {
-		let mut state = self.state.lock();
-		if state.grabbed || state.held {
-			return ShowNow::Deferred;
-		}
-		objc2::rc::autoreleasepool(|_| {
-			CATransaction::begin();
-			CATransaction::setDisableActions(true);
-			// SAFETY: a layer takes an `IOSurface` as its contents.
-			unsafe { self.layer.0.setContents(Some(surface.0.as_ref())) };
-			CATransaction::commit();
-		});
-		let surface = Surface(surface.0.clone());
-		ShowNow::Shown(replace(&mut state, Shown::Surface { key: Some(key), surface }))
-	}
-
-	/// Whether the main thread reads frames instead of showing them
-	/// ([`Presenter::grab`]).
+	/// Whether the main thread reads frames instead of handing them to the
+	/// app ([`Presenter::grab`]).
 	pub fn grabbing(&self) -> bool {
-		self.state.lock().grabbed
+		self.grabbed.load(Ordering::Acquire)
 	}
 
-	/// The engine destroyed GPU buffer `key`: the layer keeps its surface,
-	/// and there is nothing to release for it any more.
-	pub fn gone(&self, gone: usize) {
-		if let Some(Shown::Surface { key, .. }) = &mut self.state.lock().shown
-			&& *key == Some(gone)
-		{
-			*key = None;
-		}
+	/// The host destroyed GPU buffer `key` (from any thread): the app's
+	/// release of it hands nothing back, even once the key names another
+	/// buffer.
+	pub fn gone(&self, key: usize) {
+		self.gone.lock().push(key);
 	}
 }
 
-/// Keeps `shown` as what `state`'s layer shows: the GPU buffer it replaces,
-/// to hand back to the engine.
-fn replace(state: &mut ScreenState, shown: Shown) -> Option<usize> {
-	let new = match &shown {
-		Shown::Surface { key, .. } => *key,
-		Shown::Image(_) => None,
-	};
-	match state.shown.replace(shown) {
-		Some(Shown::Surface { key: Some(old), .. }) if Some(old) != new => Some(old),
-		_ => None,
-	}
+/// The latest frame handed to the app, kept for stills.
+enum Shown {
+	/// A copy of a shared-memory frame.
+	Still(WebViewSnapshot),
+	/// The engine's GPU buffer (a reference of the presenter's own).
+	Surface(Surface),
 }
 
-/// Where a page shows: its frames as the contents of its view's screen.
+/// Where a page's frames go: to the app, which draws them where the page
+/// shows ([`WebViewEvent::Frame`]), the page's view only taking its input;
+/// or, for a page in a window of its own (a Web Inspector's), into its
+/// view's layer ([`PageIvars::layer`]).
+///
+/// A GPU buffer handed to the app goes back to the engine once the app's
+/// release of it runs (its GPU work drawing it completed), on the main
+/// thread. Each one handed out gets a number ([`Presenter::out`]): a
+/// release whose number no longer stands (the engine destroyed the buffer
+/// meanwhile, and may reuse its key for another) hands nothing back.
 pub struct Presenter {
 	/// The view.
 	view:   Retained<PageView>,
-	/// Its screen.
+	/// Whether frames are read instead, shared with the frame thread.
 	screen: Arc<Screen>,
 	/// The page's rectangle (view points).
-	page:   Rect64,
+	page:   DRect,
 	/// Frames are read instead of shown until one of this aspect (width
 	/// over height) comes ([`grab`](Self::grab)).
 	grab:   Option<f64>,
+	/// The latest frame handed to the app.
+	shown:  Option<Shown>,
+	/// The GPU buffers the app holds, by key: the number each was handed
+	/// out as.
+	out:    HashMap<usize, u64>,
+	/// GPU buffers handed out so far.
+	handed: u64,
+	/// What hands back the GPU buffer a window of its own shows.
+	kept:   Option<WebRelease>,
 }
 
 impl Presenter {
 	/// The page's rectangle (view points).
-	pub const fn page(&self) -> Rect64 {
+	pub const fn page(&self) -> DRect {
 		self.page
 	}
 
-	/// The screen frames show on, which an `ABHost`'s frame thread shows
-	/// them on too.
+	/// Whether frames are read instead, which an `ABHost`'s frame thread
+	/// asks too.
 	pub fn screen(&self) -> Arc<Screen> {
 		Arc::clone(&self.screen)
 	}
 
-	/// Reads the page's next frames instead of showing them (the one shown
-	/// stays) until one of `aspect` (width over height, within 2 px) comes,
-	/// which goes out as [`Effects::grabbed`]; `None` shows frames again.
+	/// Reads the page's next frames instead of handing them to the app (the
+	/// one it has stays) until one of `aspect` (width over height, within 2
+	/// px) comes, which goes out as [`Effects::grabbed`]; `None` hands
+	/// frames on again.
 	pub fn grab(&mut self, aspect: Option<f64>) {
 		self.grab = aspect;
-		self.screen.state.lock().grabbed = aspect.is_some();
+		self.screen.grabbed.store(aspect.is_some(), Ordering::Release);
 	}
 
-	/// Shows a new frame of the page (or reads it, [`grab`](Self::grab)).
+	/// Takes a new frame of the page, of web view `web`: what to ask of the
+	/// page, and the pixels to hand to the app (none while it reads frames).
 	/// The page may draw its next at once: the engine paces itself.
-	pub fn frame(&mut self, frame: Frame<'_>) -> Effects {
+	pub fn frame(&mut self, frame: Frame<'_>, web: &Weak<Web>) -> (Effects, Option<WebPixels>) {
 		let _span = tracing::trace_span!("web_present").entered();
+		self.forget_gone();
 		let mut effects = Effects { frame_done: true, ..Effects::default() };
 		let fits = |width: u32, height: u32, aspect: f64| {
 			(f64::from(width) - aspect * f64::from(height)).abs() <= 2.0
 		};
-		match frame {
+		let pixels = match frame {
 			Frame::Shm(shm) => {
 				if let Some(aspect) = self.grab {
 					effects.grabbed = fits(shm.width, shm.height, aspect).then(|| shm.still());
-				} else if let Some(image) = image(&shm) {
-					effects.release.extend(self.screen.put(Shown::Image(image)));
+					None
+				} else {
+					let still = shm.still();
+					self.shown = Some(Shown::Still(still.clone()));
+					Some(WebPixels::Still(still))
 				}
 			},
 			Frame::IoSurface(frame) => {
 				// SAFETY: the engine's live surface; the presenter keeps a
 				// reference of its own.
 				let surface = NonNull::new(frame.surface.cast::<IOSurfaceRef>())
-					.map(|surface| Surface(unsafe { CFRetained::retain(surface) }));
+					.map(|surface| unsafe { CFRetained::retain(surface) });
 				match (surface, self.grab) {
 					(Some(surface), None) => {
-						let shown = Shown::Surface { key: Some(frame.key), surface };
-						effects.release.extend(self.screen.put(shown));
+						self.handed += 1;
+						self.out.insert(frame.key, self.handed);
+						self.shown = Some(Shown::Surface(Surface(surface.clone())));
+						let release = give_back(web, frame.key, self.handed);
+						Some(WebPixels::Surface { surface, release })
 					},
 					(surface, grab) => {
-						// Read (or unusable), not shown: the engine has it back.
+						// Read (or unusable), not handed on: the engine has it
+						// back.
 						if let (Some(surface), Some(aspect)) = (surface, grab)
 							&& fits(frame.width, frame.height, aspect)
 						{
-							effects.grabbed = still(&surface.0);
+							effects.grabbed = still(&surface);
 						}
 						effects.release.push(frame.key);
+						None
 					},
 				}
 			},
 			// The engine has no `linux-dmabuf` buffers here.
-			Frame::Dmabuf(_) => {},
-		}
-		effects
-	}
-
-	/// The engine destroyed GPU buffer `key`: the layer keeps its surface,
-	/// and there is nothing to release for it any more.
-	pub fn gone(&self, gone: usize) {
-		self.screen.gone(gone);
-	}
-
-	/// The GPU buffer the layer shows, which the engine gets back when the
-	/// page closes.
-	pub fn held(&self) -> Vec<usize> {
-		match self.screen.state.lock().shown {
-			Some(Shown::Surface { key: Some(key), .. }) => vec![key],
-			_ => Vec::new(),
+			Frame::Dmabuf(_) => None,
+		};
+		match (self.view.ivars().layer.clone(), pixels) {
+			(Some(layer), Some(pixels)) => {
+				self.show(&layer, pixels);
+				(effects, None)
+			},
+			(_, pixels) => (effects, pixels),
 		}
 	}
 
-	/// A still of the frame shown; `None` before the first. (Read while
-	/// the frame stays: no other replaces it, and its buffer is not drawn
-	/// into again, meanwhile.)
+	/// Shows `pixels` as the contents of `layer`, a window of its own's: the
+	/// GPU buffer it showed before goes back.
+	fn show(&mut self, layer: &CALayer, pixels: WebPixels) {
+		CATransaction::begin();
+		CATransaction::setDisableActions(true);
+		match pixels {
+			WebPixels::Still(still) => {
+				if let Some(image) = image(&still) {
+					let contents: &AnyObject = image.as_ref();
+					// SAFETY: a layer takes a `CGImage` as its contents.
+					unsafe { layer.setContents(Some(contents)) };
+					self.kept = None;
+				}
+			},
+			WebPixels::Surface { surface, release } => {
+				let contents: &AnyObject = surface.as_ref();
+				// SAFETY: a layer takes an `IOSurface` as its contents.
+				unsafe { layer.setContents(Some(contents)) };
+				self.kept = Some(release);
+			},
+		}
+		CATransaction::commit();
+	}
+
+	/// The engine destroyed GPU buffer `key`: the app's release of it hands
+	/// nothing back.
+	pub fn gone(&mut self, gone: usize) {
+		self.out.remove(&gone);
+	}
+
+	/// Forgets the buffers the host destroyed since the last look
+	/// ([`Screen::gone`]).
+	fn forget_gone(&mut self) {
+		let gone = std::mem::take(&mut *self.screen.gone.lock());
+		for key in gone {
+			self.out.remove(&key);
+		}
+	}
+
+	/// The app is done with GPU buffer `key`, handed out as number `n`:
+	/// whether it goes back to the engine (it still stands).
+	fn back(&mut self, key: usize, n: u64) -> bool {
+		self.forget_gone();
+		if self.out.get(&key) == Some(&n) {
+			self.out.remove(&key);
+			true
+		} else {
+			false
+		}
+	}
+
+	/// A still of the latest frame; `None` before the first. (A GPU buffer
+	/// handed out last is not drawn into again until the app hands it back,
+	/// which it does only once a newer frame replaced it.)
 	pub fn snapshot(&self) -> Option<WebViewSnapshot> {
-		match self.screen.state.lock().shown.as_ref()? {
-			Shown::Image(image) => pixels(image),
-			Shown::Surface { surface, .. } => still(&surface.0),
+		match self.shown.as_ref()? {
+			Shown::Still(still) => Some(still.clone()),
+			Shown::Surface(surface) => still(&surface.0),
 		}
 	}
+}
+
+/// `still`'s pixels as an image for a layer.
+fn image(still: &WebViewSnapshot) -> Option<CFRetained<CGImage>> {
+	let stride = still.width as usize * 4;
+	let data = CFData::from_bytes(still.rgba.get(..stride * still.height as usize)?);
+	let provider = CGDataProvider::with_cf_data(Some(&data))?;
+	// SAFETY: immutable CoreGraphics color-space name constant.
+	let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
+	// RGBA in memory, alpha premultiplied, last.
+	let info = CGBitmapInfo(CGImageAlphaInfo::PremultipliedLast.0);
+	// SAFETY: `data` holds `height` rows of `stride` bytes of 32-bit pixels
+	// in `space`, and the provider keeps it alive.
+	unsafe {
+		CGImage::new(
+			still.width as usize,
+			still.height as usize,
+			8,
+			32,
+			stride,
+			Some(&space),
+			info,
+			Some(&provider),
+			std::ptr::null(),
+			false,
+			CGColorRenderingIntent::RenderingIntentDefault,
+		)
+	}
+}
+
+/// What hands GPU buffer `key` of web view `web`, handed out as number `n`,
+/// back to its engine once the app is done with it: on the main thread,
+/// after the turn the app let go of it in (it may hold the page's
+/// presenter meanwhile).
+fn give_back(web: &Weak<Web>, key: usize, n: u64) -> WebRelease {
+	let web = MainThreadBound::new(web.clone(), MainThreadMarker::new().expect("frames reach the main thread"));
+	WebRelease::new(move || {
+		DispatchQueue::main().exec_async(move || {
+			let Some(mtm) = MainThreadMarker::new() else {
+				return;
+			};
+			if let Some(web) = web.get(mtm).upgrade()
+				&& web.present.borrow_mut().back(key, n)
+			{
+				web.with_page(|page| page.release(key));
+			}
+		});
+	})
 }
 
 /// `surface`'s pixels as a still, read under its lock.
@@ -605,40 +554,6 @@ fn still(surface: &IOSurfaceRef) -> Option<WebViewSnapshot> {
 	still
 }
 
-/// `shm`'s pixels as an image for a layer (copied: the frame's memory is
-/// the engine's again once the call returns).
-fn image(shm: &Shm<'_>) -> Option<CFRetained<CGImage>> {
-	let rows = shm.stride as usize * shm.height as usize;
-	let data = CFData::from_bytes(shm.data.get(..rows)?);
-	let provider = CGDataProvider::with_cf_data(Some(&data))?;
-	// SAFETY: immutable CoreGraphics color-space name constant.
-	let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
-	// Blue first in memory: 32-bit little-endian pixels, alpha (or the
-	// unused byte) in the high one.
-	let alpha = match shm.format {
-		Format::Argb8888 => CGImageAlphaInfo::PremultipliedFirst,
-		Format::Xrgb8888 => CGImageAlphaInfo::NoneSkipFirst,
-	};
-	let info = CGBitmapInfo(alpha.0 | CGImageByteOrderInfo::Order32Little.0);
-	// SAFETY: `data` holds `height` rows of `stride` bytes of 32-bit pixels
-	// in `space`, and the provider keeps it alive.
-	unsafe {
-		CGImage::new(
-			shm.width as usize,
-			shm.height as usize,
-			8,
-			32,
-			shm.stride as usize,
-			Some(&space),
-			info,
-			Some(&provider),
-			std::ptr::null(),
-			false,
-			CGColorRenderingIntent::RenderingIntentDefault,
-		)
-	}
-}
-
 // ---------------------------------------------------------------- view
 
 /// Instance variables of [`PageView`].
@@ -655,8 +570,13 @@ pub struct PageIvars {
 	/// The primary button is down for a ⌃-click, which the page gets as
 	/// the secondary button's (its context click).
 	context_click: Cell<bool>,
-	/// Where its frames show, filling it.
+	/// Whether its frames are read for a still instead, shared with an
+	/// `ABHost`'s frame thread.
 	screen:        Arc<Screen>,
+	/// The layer filling it whose contents are the page's frames, when the
+	/// page shows in a window of its own (a Web Inspector's); `None` for an
+	/// app's page, whose frames the app draws.
+	layer:         Option<Retained<CALayer>>,
 	/// The input method's composition in the page.
 	ime:           Composer,
 }
@@ -744,7 +664,12 @@ define_class!(
 		fn set_frame_size(&self, size: NSSize) {
 			// SAFETY: NSView's own implementation, with its argument.
 			let () = unsafe { msg_send![super(self), setFrameSize: size] };
-			self.ivars().screen.fit(self.bounds());
+			if let Some(layer) = self.ivars().layer.as_ref() {
+				CATransaction::begin();
+				CATransaction::setDisableActions(true);
+				layer.setFrame(self.bounds());
+				CATransaction::commit();
+			}
 		}
 
 		#[unsafe(method(acceptsFirstMouse:))]
@@ -1198,21 +1123,33 @@ impl Edit {
 }
 
 impl PageView {
-	/// A view for the frames of the page reporting to `target`.
-	fn open(target: Target, mtm: MainThreadMarker) -> Retained<Self> {
+	/// A view taking the input of the page reporting to `target`, showing
+	/// its frames too when `own` (a window of its own; else the app draws
+	/// them).
+	fn open(target: Target, own: bool, mtm: MainThreadMarker) -> Retained<Self> {
+		let layer = own.then(|| {
+			let layer = CALayer::new();
+			// A frame fills the page's box, whatever it is scaled to.
+			// SAFETY: an immutable Core Animation constant.
+			layer.setContentsGravity(unsafe { kCAGravityResize });
+			layer
+		});
 		let this = mtm.alloc::<Self>().set_ivars(PageIvars {
 			target,
 			web: RefCell::new(Weak::new()),
 			buttons: Cell::new(0),
 			cursor: Cell::new(Cursor::Default),
 			context_click: Cell::new(false),
-			screen: Screen::new(),
+			screen: Arc::default(),
+			layer,
 			ime: Composer::new(),
 		});
 		// SAFETY: `initWithFrame:` is NSView's designated initializer.
 		let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
 		this.setWantsLayer(true);
-		this.ivars().screen.fill(&this);
+		if let (Some(own), Some(layer)) = (this.layer(), this.ivars().layer.as_ref()) {
+			own.addSublayer(layer);
+		}
 		let options = NSTrackingAreaOptions::MouseMoved
 			| NSTrackingAreaOptions::CursorUpdate
 			| NSTrackingAreaOptions::MouseEnteredAndExited
@@ -1743,7 +1680,7 @@ impl Inspector {
 		window.setRestorable(false);
 		window.setTitle(&NSString::from_str(title));
 		window.setMinSize(NSSize::new(480.0, 320.0));
-		let view = PageView::open(Target::detached(id), mtm);
+		let view = PageView::open(Target::detached(id), true, mtm);
 		window.setContentView(Some(&view));
 		let rect = Rect64 {
 			x:      0.0,
@@ -1786,8 +1723,7 @@ impl Inspector {
 
 impl Drop for Inspector {
 	fn drop(&mut self) {
-		let held = self.web.present.borrow().held();
-		self.web.close(held);
+		self.web.close(Vec::new());
 		self.window.setDelegate(None);
 		self.window.close();
 	}
@@ -1893,6 +1829,10 @@ fn web(
 			screen: view.ivars().screen.clone(),
 			page:   rect,
 			grab:   None,
+			shown:  None,
+			out:    HashMap::default(),
+			handed: 0,
+			kept:   None,
 		}),
 		visible: Cell::new(true),
 		layout: Cell::new((0, 0, 0.0)),
@@ -2109,8 +2049,7 @@ impl Entry {
 	fn close(&self) {
 		drop(self.inspector.take());
 		focus(&self.view, &self.target, false);
-		let held = self.web.present.borrow().held();
-		self.web.close(held);
+		self.web.close(Vec::new());
 		self.frame.removeFromSuperview();
 	}
 }
@@ -2179,7 +2118,7 @@ impl Views {
 		let tilt = NSView::initWithFrame(view.mtm().alloc(), NSRect::ZERO);
 		tilt.setWantsLayer(true);
 		frame.addSubview(&tilt);
-		let page_view = PageView::open(target.clone(), view.mtm());
+		let page_view = PageView::open(target.clone(), false, view.mtm());
 		tilt.addSubview(&page_view);
 		let rank = self
 			.0
@@ -2636,22 +2575,28 @@ fn report(web: &Rc<Web>, target: &Target, address: &Rc<RefCell<String>>) -> Repo
 }
 
 /// Where `web`'s frames go: its presenter, then its page for what the
-/// presenter asks back.
+/// presenter asks back, then the app for the pixels it draws.
 fn sink(web: &Rc<Web>) -> Sink {
-	let screen = web.present.borrow().screen();
+	let (screen, target) = {
+		let present = web.present.borrow();
+		(present.screen(), present.view.ivars().target.clone())
+	};
 	let web = Rc::downgrade(web);
 	let gone = web.clone();
 	Sink {
 		frame: Box::new(move |frame| {
-			let Some(web) = web.upgrade() else {
+			let Some(strong) = web.upgrade() else {
 				return;
 			};
-			let effects = web.present.borrow_mut().frame(frame);
-			web.apply(effects);
+			let (effects, pixels) = strong.present.borrow_mut().frame(frame, &web);
+			strong.apply(effects);
+			if let Some(pixels) = pixels {
+				target.report(WebViewEvent::Frame(crate::WebFrame::new(pixels)));
+			}
 		}),
 		gone: Box::new(move |key| {
 			if let Some(web) = gone.upgrade() {
-				web.present.borrow().gone(key);
+				web.present.borrow_mut().gone(key);
 			}
 		}),
 		screen,

@@ -143,9 +143,10 @@ pub struct Sink {
 	pub frame:  Box<dyn Fn(Frame<'_>)>,
 	/// The engine destroyed the GPU buffer with this key.
 	pub gone:   Box<dyn Fn(usize)>,
-	/// Where the frames show, which an `ABHost`'s frame thread shows them
-	/// on itself ([`agent`]); the frames that thread leaves to the main
-	/// thread still come through [`frame`](Self::frame).
+	/// What the presenter shares with an `ABHost`'s frame thread
+	/// ([`agent`]): whether frames are read for a still, and the buffers the
+	/// host destroyed; the frames that thread receives come through
+	/// [`frame`](Self::frame) on the main thread.
 	#[cfg(target_os = "macos")]
 	pub screen: std::sync::Arc<crate::mac::wpe::Screen>,
 }

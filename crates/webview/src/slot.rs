@@ -37,6 +37,20 @@
 //! ([`Document::set_native_hole`](stencil_ui::Document::set_native_hole)),
 //! which the view does not cover (a terminal floating over a page).
 //!
+//! Where the host's engine draws pages offscreen, a page shows in the
+//! document itself ([`WebSlot::in_scene`]): the element's screen draws each
+//! frame, so the page stacks, clips, fades and transforms like the rest of
+//! the document. Elsewhere it shows in a native view above the document, and
+//! anything else the document paints above the page that overlaps it (a
+//! menu, a dialog, a floating card: [`WebLayer::occluders`]) would show under
+//! the native view, so the driver covers the page while it lasts
+//! ([`WebSlot::covered`]): the native view stays live out of sight and the
+//! element's screen draws the page's still, blurred. Apps list nothing for
+//! this; the paint order decides. The screen is a child the driver keeps
+//! last in the element (`div.web-screen`, absolutely positioned over it, so
+//! the element is its containing block): it draws the page's frames, or the
+//! covered page's still, over the element's own content.
+//!
 //! Motion a native view cannot follow (scaling, cropping) shows a still of
 //! the page instead: [`WebDocument::web_snapshot`] asks for one, which
 //! arrives as [`WebEvent::Snapshot`] (an image registered with the
@@ -225,6 +239,20 @@ pub struct WebLayer {
 	/// The holes painting above it that overlap what shows: indices into
 	/// the holes [`WebDocument::web_layers`] filled.
 	pub holes:       Range<usize>,
+	/// What the document paints above it over what shows, as boxes
+	/// ([`NativeLayer::occluders`]; indices into the holes
+	/// [`WebDocument::web_layers`] filled): drivers cover a page drawn above
+	/// the document with its still ([`WebSlot::covered`]) while any is there,
+	/// and keep the pointer from a page the document draws there.
+	pub occluders:   Range<usize>,
+}
+
+impl WebLayer {
+	/// Whether anything paints above it over what shows
+	/// ([`Self::occluders`]).
+	pub const fn occluded(&self) -> bool {
+		self.occluders.start < self.occluders.end
+	}
 }
 
 /// Where a page keeps its cookies, storage and caches
@@ -294,6 +322,21 @@ pub struct WebSlot {
 	/// web views cannot be): it hides the view and delivers fresh stills
 	/// ([`WebEvent::Snapshot`]) while this lasts.
 	pub stand_in:  bool,
+	/// The driver covers the page with its still, blurred, because something
+	/// the document paints above it overlaps it ([`WebLayer::occluders`]),
+	/// which the native view would hide: the view stays live out of sight
+	/// meanwhile. Without a still the element's own content shows.
+	pub covered:   bool,
+	/// The page shows in the document itself: its engine draws it offscreen
+	/// and the element's screen draws its latest frame ([`Self::frame`]),
+	/// so it stacks, clips, fades and transforms like any content and is
+	/// never covered; its native view only takes input where nothing paints
+	/// over it. Set by the window's driver, on hosts whose engine allows it.
+	pub in_scene:  bool,
+	/// The latest frame of a page that shows in the document
+	/// ([`Self::in_scene`]): its image and device pixel size. The slot owns
+	/// it.
+	pub frame:     Option<(ImageKey, [u32; 2])>,
 	/// Its native view takes stills of the page: [`WebDocument::web_snapshot`]
 	/// answers, unless the capture fails (set by the window's driver as it
 	/// makes the view, on hosts that take them; never headless or on the
@@ -346,6 +389,9 @@ pub struct WebSlot {
 	/// The pixels kept, until the app takes them
 	/// ([`WebDocument::take_web_capture`]).
 	captured:      Option<WebCapture>,
+	/// The element's screen ([`crate::screen`]), once the driver made it,
+	/// and whether it is styled blurred.
+	pub(crate) screen: Option<(NodeId, bool)>,
 }
 
 /// A still's pixels kept for the app ([`WebDocument::web_capture`]).
@@ -378,6 +424,9 @@ impl WebSlot {
 			hidden: false,
 			frozen: false,
 			stand_in: false,
+			covered: false,
+			in_scene: false,
+			frame: None,
 			stills: false,
 			still: None,
 			focused: false,
@@ -395,6 +444,7 @@ impl WebSlot {
 			inspect: false,
 			capture: None,
 			captured: None,
+			screen: None,
 		}
 	}
 
@@ -414,7 +464,7 @@ impl NativeView for WebSlot {
 	}
 
 	fn removed(self: Box<Self>, doc: &mut Document) {
-		if let Some((key, _)) = self.still {
+		for (key, _) in self.still.into_iter().chain(self.frame) {
 			doc.remove_image(key);
 		}
 	}
@@ -456,6 +506,8 @@ struct WebState {
 pub trait WebDocument {
 	/// Gives element `node` a web view showing `url`, or points its web view
 	/// there (a blank `url` changes nothing: the page has nowhere to go yet).
+	/// The element is positioned (`position: relative` or other than
+	/// `static`): its screen fills it ([`crate::screen`]).
 	fn embed_web(&mut self, node: NodeId, url: &str);
 
 	/// Keeps element `node`'s page in `profile`'s store, giving the element
@@ -565,6 +617,16 @@ pub trait WebDocument {
 	/// Marks element `node`'s page as shown by a still the driver keeps
 	/// fresh ([`WebSlot::stand_in`]); its element repaints.
 	fn set_web_stand_in(&mut self, node: NodeId, stand_in: bool);
+
+	/// Marks element `node`'s page as covered by its still, which something
+	/// painting above it overlaps ([`WebSlot::covered`]); its screen
+	/// repaints. The driver's own call: apps read the flag.
+	fn set_web_covered(&mut self, node: NodeId, covered: bool);
+
+	/// Marks element `node`'s page as one that shows in the document
+	/// ([`WebSlot::in_scene`]), or no longer (its last frame goes); its
+	/// screen repaints. The window's driver, as the host says.
+	fn set_web_in_scene(&mut self, node: NodeId, in_scene: bool);
 
 	/// Marks element `node`'s page as one whose native view takes stills
 	/// ([`WebSlot::stills`]): the window's driver, as it makes the view.
@@ -700,9 +762,13 @@ impl WebDocument for Document {
 	}
 
 	fn unembed_web(&mut self, node: NodeId) {
-		if self.web_slot(node).is_none() {
+		let Some(slot) = self.web_slot(node) else {
 			return;
+		};
+		if let Some((screen, _)) = slot.screen {
+			self.remove(screen);
 		}
+		self.set_web_in_scene(node, false);
 		self.release_web_still(node);
 		tracing::debug!(id = ?node, "web view slot removed");
 		self.unembed_native(node);
@@ -754,6 +820,27 @@ impl WebDocument for Document {
 			slot.stand_in = stand_in;
 			self.mark_paint(node);
 		}
+	}
+
+	fn set_web_covered(&mut self, node: NodeId, covered: bool) {
+		if let Some(slot) = slot_mut(self, node)
+			&& slot.covered != covered
+		{
+			slot.covered = covered;
+			crate::screen::repaint(self, node);
+		}
+	}
+
+	fn set_web_in_scene(&mut self, node: NodeId, in_scene: bool) {
+		let Some(slot) = slot_mut(self, node).filter(|s| s.in_scene != in_scene) else {
+			return;
+		};
+		slot.in_scene = in_scene;
+		let frame = if in_scene { None } else { slot.frame.take() };
+		if let Some((key, _)) = frame {
+			self.remove_image(key);
+		}
+		crate::screen::repaint(self, node);
 	}
 
 	fn set_web_stills(&mut self, node: NodeId, stills: bool) {
@@ -816,6 +903,7 @@ impl WebDocument for Document {
 					escapes:     slot.escapes,
 					frozen:      slot.frozen,
 					holes:       layer.holes,
+					occluders:   layer.occluders,
 				},
 				_ => hidden(slot),
 			});
@@ -870,6 +958,7 @@ const fn hidden(slot: &WebSlot) -> WebLayer {
 		frozen: false,
 		offstage,
 		holes: 0..0,
+		occluders: 0..0,
 	}
 }
 
@@ -962,6 +1051,9 @@ pub fn take_in(doc: &mut Document, node: NodeId, event: &WebEvent) -> bool {
 	}
 	if let Some(old) = replaced {
 		doc.remove_image(old);
+	}
+	if matches!(event, WebEvent::Snapshot { .. }) {
+		crate::screen::repaint(doc, node);
 	}
 	true
 }

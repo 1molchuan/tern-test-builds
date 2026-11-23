@@ -30,7 +30,7 @@ use crate::page_menu::{PageAction, PageMenu};
 use crate::{
 	HasWebViews, WebDocument, WebEvent, WebReport, WebService,
 	convert::{self, WebIn},
-	slot,
+	screen, slot,
 	views::{Caps, Views},
 };
 
@@ -95,12 +95,25 @@ impl<D: Doc> Extension<D> for WebViews {
 
 	fn host_event(
 		&mut self,
-		_host: Option<&mut Host>,
+		host: Option<&mut Host>,
 		mut doc: Lent<'_>,
 		event: Event,
 	) -> Result<bool, Event> {
 		match event {
-			Event::WebView { id, event } => Ok(self.web_event(&mut doc, id, event)),
+			Event::WebView { id, event } => {
+				// A page's frame draws with the window's next; the still a
+				// cover waits for covers the page in the frame after.
+				let redraw = match &event {
+					WebViewEvent::Frame(_) => true,
+					WebViewEvent::Snapshot(_) => self.views.covering(),
+					_ => false,
+				};
+				let took = self.web_event(&mut doc, id, event);
+				if redraw && let Some(host) = host {
+					host.request_frame();
+				}
+				Ok(took)
+			},
 			other => Err(other),
 		}
 	}
@@ -111,7 +124,7 @@ impl<D: Doc> Extension<D> for WebViews {
 
 	fn present(&mut self, host: &mut Host, now: f64) {
 		self.views.push(host);
-		if let Some(due) = self.views.still_due() {
+		if let Some(due) = self.views.due(now) {
 			host.request_frame_after(((due - now) / 1000.0).max(0.0));
 		}
 	}
@@ -280,6 +293,12 @@ impl WebViews {
 			// No page asks elsewhere: the other hosts' engines show their own.
 			#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 			WebIn::Menu(_) => return false,
+			WebIn::Frame(frame) => {
+				if let Some(pixels) = frame.take() {
+					screen::show(doc.ui(), node, pixels);
+				}
+				return true;
+			},
 			WebIn::Still(still) => {
 				slot::keep_capture(doc.ui(), node, &still);
 				let size = [still.width, still.height];
