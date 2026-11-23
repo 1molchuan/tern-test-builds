@@ -160,7 +160,7 @@ impl Daemon {
 			keep_open: false,
 			// Its source's style, unless a window said since that the user
 			// turned the native prompt off.
-			prompt: source.prompt.filter(|_| self.defaults.native_prompt),
+			prompt: source.prompt.filter(|_| self.defaults.looks.native_prompt),
 			plugin: None,
 			// The fork shares its source's tab, and so its sandbox.
 			limits: source.limits,

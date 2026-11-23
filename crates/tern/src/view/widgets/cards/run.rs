@@ -268,10 +268,10 @@ impl Parts {
 		ui.on(f.stop, EventKind::Click, |app: &mut Tern, _: &mut Event| interrupt(app));
 		ui.on(f.output, EventKind::Click, |app: &mut Tern, _: &mut Event| {
 			let at = app.session.focused().and_then(|p| {
-				let row = if p.running.is_some() {
-					p.run_mark.and_then(|(_, row)| row)
+				let row = if p.commands.running.is_some() {
+					p.commands.run_mark.and_then(|(_, row)| row)
 				} else {
-					p.ran.front().and_then(|r| r.row)
+					p.commands.ran.front().and_then(|r| r.row)
 				};
 				row.map(|row| (p.id, row))
 			});
@@ -281,7 +281,8 @@ impl Parts {
 		});
 		ui.on(f.copy, EventKind::Click, |app: &mut Tern, _: &mut Event| {
 			let line = app.session.focused().and_then(|p| {
-				p.running
+				p.commands
+					.running
 					.as_ref()
 					.map(|r| r.line.clone())
 					.filter(|l| !l.trim().is_empty())
@@ -436,8 +437,8 @@ fn read(cx: &Cx<'_>) -> Model {
 	};
 	// The pane's history, else (a last command set outside the shell's
 	// reports) that one, its time unknown: now.
-	let last = pane.ran.front().map(past).or_else(|| {
-		pane.last.as_ref().map(|l| {
+	let last = pane.commands.ran.front().map(past).or_else(|| {
+		pane.commands.last.as_ref().map(|l| {
 			past(&Ran {
 				line:   l.line.clone(),
 				status: l.status,
@@ -447,9 +448,9 @@ fn read(cx: &Cx<'_>) -> Model {
 			})
 		})
 	});
-	let (now, skip) = match (&pane.running, last) {
+	let (now, skip) = match (&pane.commands.running, last) {
 		(Some(run), _) => {
-			let (at, row) = pane.run_mark.unwrap_or((cx.now, None));
+			let (at, row) = pane.commands.run_mark.unwrap_or((cx.now, None));
 			let live = Live {
 				line:     run.line.trim().to_owned(),
 				started:  clock_time(at),
@@ -465,6 +466,7 @@ fn read(cx: &Cx<'_>) -> Model {
 		(None, None) => return Model::Other,
 	};
 	let earlier = pane
+		.commands
 		.ran
 		.iter()
 		.skip(skip)
@@ -472,7 +474,7 @@ fn read(cx: &Cx<'_>) -> Model {
 		.take(crate::session::RAN - 1)
 		.map(past)
 		.collect();
-	let ready = pane.running.is_none() && pane.exited.is_none();
+	let ready = pane.commands.running.is_none() && pane.exited.is_none();
 	Model::Shell(Shell { now, earlier, ready })
 }
 
@@ -609,7 +611,8 @@ fn earlier_into(ui: &mut Ui<Tern>, p: &Parts, earlier: &[Past], ready: bool) {
 
 /// Pane `p`'s last command line, unless empty.
 fn last_line(p: &Pane) -> Option<String> {
-	p.last
+	p.commands
+		.last
 		.as_ref()
 		.map(|l| l.line.trim().to_owned())
 		.filter(|l| !l.is_empty())
@@ -621,7 +624,7 @@ fn run_again(app: &mut Tern, pane: u64, line: &str) {
 	let Some(p) = app.session.pane_mut(pane) else {
 		return;
 	};
-	if p.running.is_some() || p.exited.is_some() {
+	if p.commands.running.is_some() || p.exited.is_some() {
 		return;
 	}
 	let Some(term) = p.term.as_mut() else {

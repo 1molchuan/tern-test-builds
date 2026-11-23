@@ -40,7 +40,7 @@ pub struct Sheets {
 /// each Ready plugin with styles as `plugin:<host slot>:<id>:styles`, those
 /// gone removed.
 pub fn sync_css(app: &mut Tern) {
-	let version = app.session.plugin_version;
+	let version = app.session.plugin.version;
 	if app.plugin_sheets.version == Some(version) {
 		return;
 	}
@@ -53,6 +53,7 @@ pub fn sync_css(app: &mut Tern) {
 		.filter(|h| h.id != LOCAL || !RUNTIME_OWNS_LOCAL)
 	{
 		let styled = host
+			.plugins
 			.catalog
 			.plugins
 			.iter()
@@ -81,7 +82,7 @@ pub fn sync_css(app: &mut Tern) {
 
 /// Does what host plugins asked of the window since the last poll.
 pub fn effects(app: &mut Tern) {
-	let effects = app.session.take_plugin_effects();
+	let effects = app.session.out.take_plugin_effects();
 	if effects.is_empty() {
 		return;
 	}

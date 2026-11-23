@@ -121,8 +121,8 @@ pub fn build(app: &mut Tern) {
 			id: h.id,
 			name: h.name.clone(),
 			address: h.address().to_owned(),
-			state: h.state.clone(),
-			identity: h.identity.as_ref().map(ToString::to_string),
+			state: h.link.state.clone(),
+			identity: h.link.identity.as_ref().map(ToString::to_string),
 			local: h.is_local(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			service: h.service(),

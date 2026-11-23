@@ -296,7 +296,7 @@ fn wheel(app: &mut Tern, ev: &mut Event) {
 	let Some(n) = isize::try_from(listed.len()).ok().filter(|&n| n > 0) else {
 		return;
 	};
-	let at = listed.iter().position(|&i| i == app.session.active);
+	let at = listed.iter().position(|&i| i == app.session.nav.active);
 	let to = match at.and_then(|a| isize::try_from(a).ok()) {
 		Some(from) => (from + if step > 0.0 { 1 } else { -1 }).rem_euclid(n),
 		None if step > 0.0 => 0,
@@ -361,7 +361,7 @@ fn heads(s: &Session) -> Vec<Head> {
 		.map(|h| Head {
 			host:  h.id,
 			name:  h.name.clone(),
-			state: h.state.clone(),
+			state: h.link.state.clone(),
 			local: h.is_local(),
 		})
 		.collect()
@@ -416,7 +416,7 @@ fn groups(
 						color: tab.color,
 						limits: tab.limits,
 						hits,
-						on: current && i == s.active,
+						on: current && i == s.nav.active,
 						picked: picked.contains(&tab.id),
 						deck,
 						rest: s.tab_rest(tab),
@@ -1193,7 +1193,7 @@ mod tests {
 			assert!(app.ui.rect(head).h >= 20.0, "no group is squeezed");
 		}
 
-		let (space, active) = (app.session.space, app.session.active);
+		let (space, active) = (app.session.space, app.session.nav.active);
 		let bounds = app.ui.rect(list);
 		let rows = app.vtabs.rows.clone();
 		let (tab, row) = rows
@@ -1227,7 +1227,7 @@ mod tests {
 		input(&mut app, InputEvent::PointerUp { x, y: y - 120.0, button, pointer, mods });
 		app.render();
 		assert_eq!(
-			(app.session.space, app.session.active),
+			(app.session.space, app.session.nav.active),
 			(space, active),
 			"the pan selected nothing"
 		);
@@ -1238,13 +1238,8 @@ mod tests {
 		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 		input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
 		app.render();
-		let index = app
-			.session
-			.tabs
-			.iter()
-			.position(|t| t.id == tab)
-			.expect("the tab");
-		assert_eq!(app.session.active, index, "the tap selected the row's tab");
+		let index = app.session.tab_index(tab).expect("the tab");
+		assert_eq!(app.session.nav.active, index, "the tap selected the row's tab");
 	}
 
 	/// With the setting on, a trackpad swipe down the list selects the next
@@ -1277,7 +1272,7 @@ mod tests {
 		};
 
 		app.session.settings.wheel_tabs = true;
-		let first = app.session.active;
+		let first = app.session.nav.active;
 		let shown = app.vtabs.shown.as_ref().expect("shown");
 		let order: Vec<usize> = shown
 			.groups
@@ -1290,16 +1285,16 @@ mod tests {
 			.expect("active listed");
 		let rest = app.ui.node(list).scroll[1];
 		swipe(&mut app);
-		assert_eq!(app.session.active, order[at + 1], "one swipe moved one tab down");
+		assert_eq!(app.session.nav.active, order[at + 1], "one swipe moved one tab down");
 		assert_eq!(app.ui.node(list).scroll[1], rest, "the swipe did not scroll the list");
 
 		wheel(&mut app, -100.0, false, ScrollPhase::None);
-		assert_eq!(app.session.active, first, "a notch up went back");
+		assert_eq!(app.session.nav.active, first, "a notch up went back");
 
 		app.session.settings.wheel_tabs = false;
 		let rest = app.ui.node(list).scroll[1];
 		swipe(&mut app);
-		assert_eq!(app.session.active, first, "off, the swipe selected nothing");
+		assert_eq!(app.session.nav.active, first, "off, the swipe selected nothing");
 		assert!(app.ui.node(list).scroll[1] > rest, "off, the swipe scrolled the list");
 	}
 
@@ -1331,11 +1326,11 @@ mod tests {
 		let (fifth, _) = rows[4];
 		assert_ne!(app.session.tabs[fifth].space, last, "the fifth row is not the current session's");
 		keys::run(&mut app, Action::Tab(4));
-		assert_eq!(app.session.active, fifth);
+		assert_eq!(app.session.nav.active, fifth);
 		assert_eq!(app.session.space, app.session.tabs[fifth].space, "the session followed");
 		assert_eq!(numbers(&app), rows, "switching sessions renumbered nothing");
 		keys::run(&mut app, Action::LastTab);
-		assert_eq!(Some(app.session.active), rows.last().map(|r| r.0));
+		assert_eq!(Some(app.session.nav.active), rows.last().map(|r| r.0));
 		assert_eq!(app.session.space, last);
 
 		// Off: only the current session's rows are numbered, from one.
@@ -1350,13 +1345,13 @@ mod tests {
 			own.iter().enumerate().map(|(n, &i)| (i, Some(n))).collect();
 		assert_eq!(numbered, expected);
 		keys::run(&mut app, Action::Tab(0));
-		assert_eq!(app.session.active, own[0]);
+		assert_eq!(app.session.nav.active, own[0]);
 
 		// Along the top only the current session's tabs show: the setting
 		// waits for the side tabs.
 		app.session.settings.global_tab_numbers = true;
 		app.session.settings.tabs = TabOrientation::Horizontal;
 		keys::run(&mut app, Action::Tab(1));
-		assert_eq!(app.session.active, own[1]);
+		assert_eq!(app.session.nav.active, own[1]);
 	}
 }

@@ -226,7 +226,7 @@ pub const fn is_settled(app: &Tern) -> bool {
 /// pane is gone or ended and dismisses one whose pane lost focus.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("completion_sync").entered();
-	for event in std::mem::take(&mut app.session.completions) {
+	for event in app.session.out.take_completions() {
 		match event {
 			Completing::Asked { pane, request } => open(app, pane, request),
 			Completing::Moved(pane) => {

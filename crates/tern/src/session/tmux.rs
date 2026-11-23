@@ -157,7 +157,7 @@ impl Session {
 	pub fn tmux_window(&self, pane: u64, window: u32) {
 		if let Some(client) = self
 			.host(hosts::host_of(pane))
-			.and_then(|h| h.client.as_ref())
+			.and_then(|h| h.link.client.as_ref())
 		{
 			client.tmux_window(hosts::native(pane), window);
 		}
@@ -169,7 +169,7 @@ impl Session {
 	pub fn tmux_select(&self, id: u64) {
 		if let Some(client) = self
 			.host(hosts::host_of(id))
-			.and_then(|h| h.client.as_ref())
+			.and_then(|h| h.link.client.as_ref())
 		{
 			client.tmux_pane(hosts::native(id));
 		}

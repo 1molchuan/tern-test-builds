@@ -37,7 +37,7 @@
 //! from the model's directory on the same host, or from the same revision.
 //!
 //! A file a frame names is read as it arrives ([`poll`] takes
-//! [`Session::take_named_media`](crate::session::Session::take_named_media)),
+//! [`Outbox::take_named_media`](crate::session::Outbox::take_named_media)),
 //! in panes out of sight too, and its bytes kept ([`Kept`]); a slot that goes
 //! while its surface stays (virtualized away, its node removed) keeps the
 //! bytes it showed. When the node's slot mounts asking for the same file,
@@ -541,14 +541,14 @@ pub(super) fn place(app: &Tern, pane: u64) -> Result<(HostId, PathBuf), String> 
 		.session
 		.pane(pane)
 		.ok_or_else(|| String::from("Its pane closed"))?;
-	let Some(name) = p.cwd_host.as_deref() else {
-		return Ok((hosts::host_of(pane), p.cwd.clone()));
+	let Some(name) = p.dir.host.as_deref() else {
+		return Ok((hosts::host_of(pane), p.dir.path.clone()));
 	};
 	let attached = app.session.hosts();
 	attached
 		.iter()
 		.find(|host| hosts::names_machine_of(attached, host.id, name))
-		.map(|host| (host.id, p.cwd.clone()))
+		.map(|host| (host.id, p.dir.path.clone()))
 		.ok_or_else(|| format!("It is on {name}, which is not attached to Tern"))
 }
 
@@ -935,7 +935,7 @@ fn arrived(app: &mut Tern, id: u64, blob: Blob) {
 /// answered: found repositories, read objects and model siblings (after
 /// [`crate::session::Session::poll`], which drains them).
 pub fn poll(app: &mut Tern) {
-	for (pane, named) in app.session.take_named_media() {
+	for (pane, named) in app.session.out.take_named_media() {
 		snap(app, pane, named);
 	}
 	let waiting: Vec<(u64, Load, bool)> = app

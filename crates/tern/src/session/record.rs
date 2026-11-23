@@ -23,10 +23,10 @@ impl Session {
 				host:      h.id,
 				name:      h.name.clone(),
 				address:   h.address().to_owned(),
-				client:    h.client.as_ref().map(Client::recording_number),
-				level:     h.client.as_ref().map(Client::level),
-				next:      h.next,
-				structure: h.published.clone(),
+				client:    h.link.client.as_ref().map(Client::recording_number),
+				level:     h.link.client.as_ref().map(Client::level),
+				next:      h.ids.next,
+				structure: h.ids.published.clone(),
 			})
 			.collect();
 		let panes = self
@@ -37,14 +37,14 @@ impl Session {
 				let host = host_of(p.id);
 				let daemon = self
 					.host(host)
-					.and_then(|h| h.client.clone())
+					.and_then(|h| h.link.client.clone())
 					.filter(|c| c.level() >= SAVE_LEVEL);
 				Some(StartPane {
 					id: p.id,
 					host,
 					native: native(p.id),
 					title: p.label(),
-					cwd: p.cwd.clone(),
+					cwd: p.dir.path.clone(),
 					cols: usize::from(screen.cols()),
 					rows: usize::from(screen.rows()),
 					exited: p.exited,

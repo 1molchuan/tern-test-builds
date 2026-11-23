@@ -66,7 +66,7 @@ impl UserData for BoardCx<'_> {
 					opened.push(json!({"pane":lua_id(pane.id), "path":board.path, "open":true}));
 				}
 				if hosts::on_this_machine(hosts::host_of(pane.id)) {
-					dirs.insert(pane.cwd.clone());
+					dirs.insert(pane.dir.path.clone());
 				}
 			}
 			let (send, recv) = flume::bounded(1);
@@ -188,7 +188,7 @@ fn path_in(app: &Tern, text: &str) -> mlua::Result<PathBuf> {
 		if !hosts::on_this_machine(hosts::host_of(pane.id)) {
 			return Err(mlua::Error::runtime("use an absolute local board path from a remote pane"));
 		}
-		pane.cwd.join(path)
+		pane.dir.path.join(path)
 	};
 	Ok(std::fs::canonicalize(&path).unwrap_or(path))
 }

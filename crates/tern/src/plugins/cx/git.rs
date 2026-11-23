@@ -126,7 +126,7 @@ fn directory(app: &Tern, target: Value) -> mlua::Result<PathBuf> {
 			.ok_or_else(|| mlua::Error::runtime("git: no such pane"))?;
 		Ok(pane
 			.git()
-			.map_or_else(|| pane.cwd.clone(), |g| g.root.clone()))
+			.map_or_else(|| pane.dir.path.clone(), |g| g.root.clone()))
 	};
 	match target {
 		Value::Integer(id) => pane(app_id(id)),
@@ -160,7 +160,7 @@ fn directory(app: &Tern, target: Value) -> mlua::Result<PathBuf> {
 				let base = app
 					.session
 					.focused()
-					.map_or_else(|| app.session.start_dir(), |p| p.cwd.clone());
+					.map_or_else(|| app.session.start_dir(), |p| p.dir.path.clone());
 				Ok(base.join(path))
 			}
 		},

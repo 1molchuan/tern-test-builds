@@ -219,7 +219,7 @@ fn can(app: &Tern, way: Way) -> bool {
 /// The index of the tab a swipe `way` shows, unless it is the active one.
 fn destination(app: &Tern, way: Way) -> Option<usize> {
 	let s = &app.session;
-	s.cycled_tab(way.step()).filter(|&i| i != s.active)
+	s.cycled_tab(way.step()).filter(|&i| i != s.nav.active)
 }
 
 /// Claims a swipe `way`: lands the last one, names the destination and

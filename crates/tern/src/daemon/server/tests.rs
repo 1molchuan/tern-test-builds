@@ -2730,7 +2730,7 @@ fn a_preset_panes_bar_is_computed_by_the_daemon_and_reaches_every_window_and_new
 	let rainbow = PromptConfig { style: PromptStyle::Rainbow, ..config };
 	daemon.note(Note::Request(1, Request::PromptPreview(Some(rainbow.clone()))));
 	daemon.note(Note::Request(1, Request::PromptConfig(rainbow.clone())));
-	assert!(daemon.defaults.preview.is_none());
+	assert!(daemon.defaults.looks.preview.is_none());
 	assert_eq!(daemon.panes[&pane].prompt, Some(PromptStyle::Rainbow));
 	assert_eq!(says(), line(&rainbow));
 
@@ -2769,16 +2769,16 @@ fn a_network_window_leaves_the_looks_to_this_machines_window() {
 	daemon.note(Note::Request(2, Request::PromptConfig(PromptConfig::default())));
 	daemon.note(Note::Request(2, Request::PromptPreview(Some(PromptConfig::default()))));
 	daemon.note(Note::Request(2, Request::Scrollback { lines: 100 }));
-	assert_eq!(daemon.defaults.prompt, lean);
-	assert!(daemon.defaults.preview.is_none());
-	assert_eq!(daemon.defaults.scrollback, 5_000);
+	assert_eq!(daemon.defaults.looks.prompt, lean);
+	assert!(daemon.defaults.looks.preview.is_none());
+	assert_eq!(daemon.defaults.looks.scrollback, 5_000);
 
 	// Once no window of this machine is attached, the phone's apply.
 	daemon.note(Note::Gone(1));
 	daemon.note(Note::Request(2, Request::PromptConfig(PromptConfig::default())));
 	daemon.note(Note::Request(2, Request::Scrollback { lines: 100 }));
-	assert_eq!(daemon.defaults.prompt, PromptConfig::default());
-	assert_eq!(daemon.defaults.scrollback, 100);
+	assert_eq!(daemon.defaults.looks.prompt, PromptConfig::default());
+	assert_eq!(daemon.defaults.looks.scrollback, 100);
 }
 
 #[cfg(unix)]

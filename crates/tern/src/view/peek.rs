@@ -816,7 +816,7 @@ fn select_active(app: &mut Tern) {
 			.position(|b| b.tab == tab && b.pane == focus)
 			.or_else(|| p.blocks.iter().position(|b| b.tab == tab))
 	} else {
-		p.cards.iter().position(|c| c.index == s.active)
+		p.cards.iter().position(|c| c.index == s.nav.active)
 	};
 	app.peek.select(at.unwrap_or(0));
 	mark_selected(app);
@@ -1295,7 +1295,7 @@ fn sync_machines(app: &mut Tern) {
 		ui.toggle_class(group.machine, "off", host.is_none());
 		if let Some(host) = host {
 			ui.set_text(group.name, &host.name);
-			super::hosts::set_dot(ui, group.dot, &host.state);
+			super::hosts::set_dot(ui, group.dot, &host.link.state);
 		}
 	}
 }
@@ -1465,7 +1465,7 @@ fn block_click(app: &mut Tern, pane: u64, ev: &mut Event) {
 		return;
 	};
 	let tab = app.peek.blocks[at].tab;
-	let Some(index) = app.session.tabs.iter().position(|t| t.id == tab) else {
+	let Some(index) = app.session.tab_index(tab) else {
 		return;
 	};
 	if opens(app, at, index, ev) {
@@ -1509,7 +1509,7 @@ fn sync_cluster(app: &mut Tern, cluster: &mut Cluster, size: [f32; 2]) {
 		color: tab.color,
 		blocks: cluster.blocks,
 		size,
-		active: cluster.index == s.active,
+		active: cluster.index == s.nav.active,
 	};
 	if cluster.key.as_ref() == Some(&key) {
 		return;
@@ -1539,8 +1539,7 @@ fn sync_cluster(app: &mut Tern, cluster: &mut Cluster, size: [f32; 2]) {
 /// image.
 fn sync_block(app: &mut Tern, block: &mut Block, rect: [f32; 4]) {
 	let s = &app.session;
-	let (Some(pane), Some(tab)) = (s.pane(block.pane), s.tabs.iter().find(|t| t.id == block.tab))
-	else {
+	let (Some(pane), Some(tab)) = (s.pane(block.pane), s.tab_by_id(block.tab)) else {
 		return;
 	};
 	let deck = deck::Deck::pane(s, pane);
@@ -1548,7 +1547,7 @@ fn sync_block(app: &mut Tern, block: &mut Block, rect: [f32; 4]) {
 		title: deck.beside(pane.label()),
 		tab: s.tab_title(tab),
 		rect,
-		alert: pane.alert.is_some(),
+		alert: pane.signals.alert.is_some(),
 		cur: s.tab().is_some_and(|t| t.id == tab.id) && tab.focus == block.pane,
 		deck,
 	};
@@ -1601,7 +1600,7 @@ fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 		panes,
 		focus: tab.focus,
 		alert: s.tab_alert(tab).is_some(),
-		active: card.index == s.active,
+		active: card.index == s.nav.active,
 		deck,
 	};
 	if card.key.as_ref() == Some(&key) {
@@ -1801,11 +1800,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		.blocks
 		.iter()
 		.map(|b| {
-			let tab = s
-				.tabs
-				.iter()
-				.find(|t| t.id == b.tab)
-				.map(|t| s.tab_title(t));
+			let tab = s.tab_by_id(b.tab).map(|t| s.tab_title(t));
 			let title = s.pane(b.pane).map(crate::session::Pane::label);
 			serde_json::json!({ "tab": tab, "title": title })
 		})

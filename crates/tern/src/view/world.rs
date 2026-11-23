@@ -697,7 +697,7 @@ impl scenario::World for World {
 			Self::Tab(TabOp::Next) => s.cycle_tab(1),
 			Self::Tab(TabOp::Prev) => s.cycle_tab(-1),
 			Self::Tab(TabOp::Close) => {
-				let active = s.active;
+				let active = s.nav.active;
 				s.close_tab(active);
 			},
 			Self::Tab(TabOp::Select(n)) => s.select_tab(n.get() - 1),
@@ -869,7 +869,7 @@ impl scenario::World for World {
 					"viewport": [app.ui.viewport.w, app.ui.viewport.h],
 					"scale": app.ui.scale,
 					"theme": format!("{:?}", app.theme).to_lowercase(),
-					"active_tab": s.active,
+					"active_tab": s.nav.active,
 					"focused": s.focus_id().map(|id| id.to_string()),
 					"settings": serde_json::to_value(&s.settings).map_err(|e| failed(e.to_string()))?,
 				});
@@ -1059,10 +1059,10 @@ fn shows_prompt(p: &crate::session::Pane) -> bool {
 	// A shell (the pane runs no command of its own) that marked a prompt or a
 	// command. A block's program that only printed marks (`feed`'s stand-in)
 	// draws no prompt again.
-	let marks = p.command.is_none()
-		&& p.running.is_none()
+	let marks = p.agent.command.is_none()
+		&& p.commands.running.is_none()
 		&& !screen.surfaces().listening()
-		&& (p.command_generation > 0 || screen.at_prompt() || screen.redraws_prompt());
+		&& (p.commands.generation > 0 || screen.at_prompt() || screen.redraws_prompt());
 	if !marks {
 		return p.at_prompt();
 	}
@@ -1111,7 +1111,7 @@ fn restart_blink(app: &mut Tern) {
 fn git_read(app: &Tern) -> bool {
 	app.session
 		.focused()
-		.is_none_or(|p| app.session.git.settled(&p.cwd))
+		.is_none_or(|p| app.session.git.settled(&p.dir.path))
 }
 
 /// Whether the path under the pointer has been checked for existence.
@@ -1214,7 +1214,7 @@ fn finished(app: &Tern) -> bool {
 		.filter_map(|id| s.pane(id))
 		.all(|p| {
 			let prompt = || {
-				if p.command_generation > 0 {
+				if p.commands.generation > 0 {
 					p.term
 						.as_ref()
 						.is_some_and(|t| t.screen().shell_prompt_ready())
@@ -1222,7 +1222,7 @@ fn finished(app: &Tern) -> bool {
 					p.at_prompt()
 				}
 			};
-			!p.alive() || !p.body.is_program() || (p.running.is_none() && prompt())
+			!p.alive() || !p.body.is_program() || (p.commands.running.is_none() && prompt())
 		})
 }
 
@@ -1313,8 +1313,12 @@ pub(super) fn type_line(app: &mut Tern, id: u64, line: &str, done: bool) -> bool
 	let Some(pane) = app.session.pane_mut(id) else {
 		return false;
 	};
-	let typed =
-		Typed { pane: id, before: pane.command_generation, command: pane.running.is_none(), done };
+	let typed = Typed {
+		pane: id,
+		before: pane.commands.generation,
+		command: pane.commands.running.is_none(),
+		done,
+	};
 	let Some(term) = pane.term.as_mut() else {
 		return false;
 	};
@@ -1343,21 +1347,21 @@ pub(super) fn ran(app: &Tern) -> bool {
 		.term
 		.as_ref()
 		.is_some_and(|term| term.screen().shell_prompt_ready());
-	let started = pane.command_generation > typed.before;
-	if started && pane.finished_generation == Some(pane.command_generation) && prompt {
+	let started = pane.commands.generation > typed.before;
+	if started && pane.commands.finished == Some(pane.commands.generation) && prompt {
 		let watched = crate::session::hosts::host_of(pane.id) == crate::session::hosts::LOCAL
 			&& app
 				.session
 				.tab()
 				.is_some_and(|t| t.visible().contains(&pane.id));
-		return !watched || app.session.git.settled(&pane.cwd);
+		return !watched || app.session.git.settled(&pane.dir.path);
 	}
 	if typed.done || !deadline(app) {
 		return false;
 	}
 	// A shell that marks its prompts starts the line as a command: the
 	// deadline counts once it did, however long it took to read it.
-	let marks = pane.command_generation > 0 || prompt;
+	let marks = pane.commands.generation > 0 || prompt;
 	started || !typed.command || !marks
 }
 
@@ -2144,7 +2148,7 @@ impl Tern {
 					"title": s.tab_title(t),
 					"color": t.color.map(TabColor::key),
 					"panes": t.root.leaves().len(),
-					"active": i == s.active,
+					"active": i == s.nav.active,
 					"zoomed": t.zoomed,
 					"busy": s.tab_busy(t),
 					"alert": alert(s.tab_alert(t)),
@@ -2155,7 +2159,7 @@ impl Tern {
 			json!({
 				"id": p.id,
 				"label": p.label(),
-				"cwd": display_path(&p.cwd),
+				"cwd": display_path(&p.dir.path),
 				"git": s.git_of(p.id).map(|g| json!({
 					"branch": g.branch,
 					"ahead": g.ahead,
@@ -2165,9 +2169,9 @@ impl Tern {
 					"untracked": g.untracked,
 					"conflicted": g.conflicted,
 				})),
-				"running": p.running.as_ref().map(|r| r.line.clone()),
+				"running": p.commands.running.as_ref().map(|r| r.line.clone()),
 				"busy": p.busy(),
-				"last": p.last.as_ref().map(|l| json!({ "line": l.line, "status": l.status })),
+				"last": p.commands.last.as_ref().map(|l| json!({ "line": l.line, "status": l.status })),
 				"exited": p.exited,
 				"error": p.error,
 				"prompt": p.at_prompt(),

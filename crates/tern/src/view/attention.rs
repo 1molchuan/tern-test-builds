@@ -905,7 +905,7 @@ fn open_pane(app: &mut Tern, pane: u64) {
 
 /// Puts `text` on the clipboard.
 fn copy(app: &mut Tern, text: String) {
-	app.session.clipboard = Some(text);
+	app.session.out.copy(text);
 	touch::haptic(app, Haptic::Selection);
 	app.render();
 }
@@ -1000,7 +1000,7 @@ fn entry_page(app: &mut Tern, page: NodeId, row: &Row) {
 		.filter(|l| !l.is_empty())
 		.or_else(|| {
 			pane
-				.and_then(|p| p.last.as_ref())
+				.and_then(|p| p.commands.last.as_ref())
 				.filter(|_| matches!(row.alert, Alert::Done(_)))
 				.map(|l| l.line.clone())
 		});
@@ -1221,7 +1221,7 @@ fn sync_sight(app: &mut Tern) {
 		return;
 	}
 	let s = &app.session;
-	let now = s.focused().map(|p| (p.id, p.turns));
+	let now = s.focused().map(|p| (p.id, p.signals.turns));
 	let was = std::mem::replace(&mut app.attention.sight, now);
 	if let (Some((pane, turns)), Some((before, then))) = (now, was)
 		&& pane == before

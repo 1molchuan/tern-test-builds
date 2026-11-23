@@ -124,7 +124,7 @@ pub fn events(app: &mut Tern, events: &[crate::plugins::Event]) {
 		if line.is_empty() {
 			continue;
 		}
-		let Some(dir) = app.session.pane(*pane).map(|p| p.cwd.clone()) else {
+		let Some(dir) = app.session.pane(*pane).map(|p| p.dir.path.clone()) else {
 			continue;
 		};
 		record(&mut app.history.log, Entry {
@@ -192,7 +192,7 @@ fn build(app: &mut Tern, page: NodeId, pane: u64) {
 	let place = app
 		.session
 		.pane(pane)
-		.map_or_default(|p| (host_of(pane), p.cwd.clone()));
+		.map_or_default(|p| (host_of(pane), p.dir.path.clone()));
 	let here = folder_label(app, pane);
 	let ui = &mut app.ui;
 	let r = ui!(ui, page =>

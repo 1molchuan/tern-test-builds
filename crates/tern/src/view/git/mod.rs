@@ -834,7 +834,7 @@ fn refuse(app: &mut Tern, error: String) {
 		app.render();
 		return;
 	}
-	app.session.toasts.push(Toast {
+	app.session.out.toast(Toast {
 		level: ToastLevel::Info,
 		text:  String::from(CANNOT_OPEN),
 		sub:   error,
@@ -859,19 +859,19 @@ pub fn pane_dir(app: &Tern) -> Result<Place, String> {
 		.session
 		.focused()
 		.ok_or_else(|| String::from("no pane has focus"))?;
-	let Some(name) = pane.cwd_host.as_deref() else {
-		return Ok(Place::new(hosts::host_of(pane.id), pane.cwd.clone()));
+	let Some(name) = pane.dir.host.as_deref() else {
+		return Ok(Place::new(hosts::host_of(pane.id), pane.dir.path.clone()));
 	};
 	let attached = app.session.hosts();
 	attached
 		.iter()
 		.find(|host| hosts::names_machine_of(attached, host.id, name))
-		.map(|host| Place::new(host.id, pane.cwd.clone()))
+		.map(|host| Place::new(host.id, pane.dir.path.clone()))
 		.ok_or_else(|| {
 			format!(
 				"{} is on {name}, which is not attached to Tern: attach it as a host to open its \
 				 repositories",
-				pane.cwd.display()
+				pane.dir.path.display()
 			)
 		})
 }
@@ -1254,7 +1254,11 @@ mod tests {
 		let mut app = app_in(link);
 		open(&mut app);
 		let root = Place::local(dunce::canonicalize(&repo).expect("its real path"));
-		assert!(block_for(&app, &root).is_some(), "no block; toasts: {:?}", app.session.toasts);
+		assert!(
+			block_for(&app, &root).is_some(),
+			"no block; toasts: {:?}",
+			app.session.out.take_toasts()
+		);
 	}
 
 	#[test]
@@ -1265,7 +1269,7 @@ mod tests {
 		let pane = app.session.focus_id().expect("a pane");
 		// The shell reported it over ssh, from a machine Tern is not
 		// attached to: the same path here is another directory.
-		app.session.pane_mut(pane).expect("the pane").cwd_host = Some(String::from("devbox.invalid"));
+		app.session.pane_mut(pane).expect("the pane").dir.host = Some(String::from("devbox.invalid"));
 		let why = pane_dir(&app).expect_err("not a directory here");
 		assert!(why.contains("devbox.invalid"), "names the machine: {why}");
 		assert_eq!(focused_root(&app), None, "the Files tabs do not follow it here either");

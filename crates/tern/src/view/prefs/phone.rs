@@ -141,16 +141,16 @@ pub(super) fn nav_row(app: &mut Tern, page: Page, row: NodeId) {
 	let hosts = app.session.hosts();
 	let connected: Vec<&str> = hosts
 		.iter()
-		.filter(|h| h.state == HostState::Connected && !(h.is_local() && cfg!(not(hosts))))
+		.filter(|h| h.link.state == HostState::Connected && !(h.is_local() && cfg!(not(hosts))))
 		.map(|h| h.name.as_str())
 		.collect();
 	let verify = hosts
 		.iter()
-		.filter(|h| matches!(h.state, HostState::Verify(_)))
+		.filter(|h| matches!(h.link.state, HostState::Verify(_)))
 		.count();
 	let failed = hosts
 		.iter()
-		.filter(|h| matches!(h.state, HostState::Failed(_)))
+		.filter(|h| matches!(h.link.state, HostState::Failed(_)))
 		.count();
 	let sub = match connected.as_slice() {
 		[] => String::from("No computer connected"),

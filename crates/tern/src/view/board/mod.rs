@@ -489,7 +489,7 @@ fn more_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 			MenuItem::new("Copy path")
 				.lead(Icon::Copy)
 				.on_click(move |app: &mut Tern| {
-					app.session.clipboard = Some(path.to_string_lossy().into_owned());
+					app.session.out.copy(path.to_string_lossy().into_owned());
 					app.render();
 				}),
 		);
@@ -560,7 +560,7 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 		return false;
 	};
 	let mark = if card.done() { 'x' } else { ' ' };
-	app.session.clipboard = Some(format!("- [{mark}] {}", card.text));
+	app.session.out.copy(format!("- [{mark}] {}", card.text));
 	app.render();
 	true
 }
@@ -621,7 +621,7 @@ pub fn open(app: &mut Tern) {
 	let focused = app
 		.session
 		.focused()
-		.map(|p| (hosts::host_of(p.id), p.cwd.clone()));
+		.map(|p| (hosts::host_of(p.id), p.dir.path.clone()));
 	let host = focused
 		.as_ref()
 		.map_or_else(|| app.session.current_host(), |(host, _)| *host);

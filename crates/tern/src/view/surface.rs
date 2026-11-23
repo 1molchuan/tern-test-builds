@@ -2938,7 +2938,7 @@ fn listener(app: &mut Tern) -> Result<Option<u64>, CommandError> {
 		StandIn::Listening => Ok(Some(id)),
 		StandIn::Starting => Ok(None),
 		StandIn::Absent => {
-			pane.command = Some(String::from(STAND_IN));
+			pane.agent.command = Some(String::from(STAND_IN));
 			app.session.restart(id);
 			Ok(None)
 		},
@@ -2977,7 +2977,7 @@ const STAND_IN: &str =
 impl StandIn {
 	/// Where `pane` is.
 	fn of(pane: &Pane) -> Self {
-		if pane.command.as_deref() != Some(STAND_IN) {
+		if pane.agent.command.as_deref() != Some(STAND_IN) {
 			return Self::Absent;
 		}
 		let set_up = pane.alive()

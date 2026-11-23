@@ -194,7 +194,7 @@ mod tests {
 			.find(|h| h.address() == address)
 			.expect("the host is added");
 		assert_eq!(host.name, "Paired workstation");
-		assert_eq!(host.state, HostState::Connecting);
+		assert_eq!(host.link.state, HostState::Connecting);
 		let hosts = app.session.hosts().len();
 		assert!(open_url(&mut app, "tern://pair?v=1&id=nope"), "a broken code is still ours");
 		assert_eq!(app.session.hosts().len(), hosts, "and adds nothing");

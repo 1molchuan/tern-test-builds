@@ -297,7 +297,7 @@ impl Session {
 		let Some(p) = self.pane_mut(pane) else {
 			return;
 		};
-		p.alert = Some(alert);
+		p.signals.alert = Some(alert);
 		self.inbox.push(pane, alert, detail);
 		self.call_parked(pane, alert);
 		self.version += 1;
@@ -317,7 +317,7 @@ impl Session {
 		self.inbox.dismiss(seq);
 		let latest = self.inbox.latest(pane);
 		if let Some(p) = self.pane_mut(pane) {
-			p.alert = latest;
+			p.signals.alert = latest;
 		}
 		self.version += 1;
 	}
@@ -371,7 +371,7 @@ impl Session {
 		for pane in panes {
 			let latest = self.inbox.latest(pane);
 			if let Some(p) = self.pane_mut(pane) {
-				p.alert = latest;
+				p.signals.alert = latest;
 			}
 		}
 		self.version += 1;
@@ -381,7 +381,7 @@ impl Session {
 	pub fn clear_inbox(&mut self) {
 		self.inbox.clear();
 		for pane in &mut self.panes {
-			pane.alert = None;
+			pane.signals.alert = None;
 		}
 		self.version += 1;
 	}
@@ -455,12 +455,12 @@ mod tests {
 		assert_eq!(s.space, 1);
 		assert_eq!(s.inbox.len(), 2, "a jump alone reads nothing");
 		s.seen();
-		assert_eq!(s.pane(first).and_then(|p| p.alert), None);
+		assert_eq!(s.pane(first).and_then(|p| p.signals.alert), None);
 		assert_eq!(s.inbox.entries().iter().map(|e| e.pane).collect::<Vec<_>>(), [second]);
 		// Clear all drops the rest and every mark.
 		s.clear_inbox();
 		assert!(s.inbox.is_empty());
-		assert_eq!(s.pane(second).and_then(|p| p.alert), None);
+		assert_eq!(s.pane(second).and_then(|p| p.signals.alert), None);
 	}
 
 	#[test]
@@ -472,7 +472,7 @@ mod tests {
 		s.record(id, Alert::Done(1), String::from("cargo test · exit 1"));
 		let top = s.inbox.entries()[0].seq;
 		s.dismiss_entry(top);
-		assert_eq!(s.pane(id).and_then(|p| p.alert), Some(Alert::Bell));
+		assert_eq!(s.pane(id).and_then(|p| p.signals.alert), Some(Alert::Bell));
 		s.close_pane(id);
 		assert!(s.inbox.is_empty());
 	}
@@ -534,12 +534,12 @@ mod tests {
 		let taken = s.mute_tab(tab, true);
 		assert_eq!(taken.len(), 1);
 		assert!(s.inbox.is_empty());
-		assert_eq!(s.pane(id).and_then(|p| p.alert), None);
+		assert_eq!(s.pane(id).and_then(|p| p.signals.alert), None);
 		s.record(id, Alert::Bell, String::new());
 		assert!(s.inbox.is_empty(), "muted");
 		s.mute_tab(tab, false);
 		s.restore_entries(taken);
-		assert_eq!(s.pane(id).and_then(|p| p.alert), Some(Alert::Done(1)));
+		assert_eq!(s.pane(id).and_then(|p| p.signals.alert), Some(Alert::Done(1)));
 		s.record(id, Alert::Bell, String::new());
 		assert_eq!(s.inbox.len(), 2);
 	}

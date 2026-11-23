@@ -154,7 +154,7 @@ pub fn names_machine_of(hosts: &[Host], host: HostId, name: &str) -> bool {
 	hosts
 		.iter()
 		.filter(|h| h.id == host)
-		.filter_map(|h| h.identity.as_ref()?.hops.last())
+		.filter_map(|h| h.link.identity.as_ref()?.hops.last())
 		.any(|hop| !hop.host.is_empty() && same_host(name, &hop.host))
 }
 
@@ -260,105 +260,71 @@ pub struct StartTab {
 #[derive(Debug)]
 pub struct Host {
 	/// Its slot.
-	pub id:               HostId,
+	pub id:            HostId,
 	/// What the views call it: the display name the user gave it, else the
 	/// host name.
-	pub name:             String,
+	pub name:          String,
 	/// Where it is.
-	pub kind:             HostKind,
-	/// Its connection.
-	pub state:            HostState,
-	/// When its link tries again while [`HostState::Reconnecting`]: the
-	/// client waits out its backoff after reporting an attempt
-	/// ([`retry_wait`]); `None` otherwise. Once past, an attempt is under
-	/// way.
-	pub retry_at:         Option<Instant>,
-	/// Who acts there: the identity chain the daemon reported.
-	pub identity:         Option<Identity>,
-	/// The next id of its block (daemon numbering).
-	pub(super) next:      u64,
-	/// The structure last published to its daemon (JSON).
-	pub(super) published: String,
-	/// What this window knows of the structure its daemon keeps: the edits
-	/// it publishes go in over that one ([`super::layout_sync`]).
-	pub(super) sync:      super::layout_sync::LayoutSync,
+	pub kind:          HostKind,
+	/// Its connection ([`HostLink`]).
+	pub link:          HostLink,
+	/// Its id block and published structure ([`HostIds`]).
+	pub(super) ids:    HostIds,
 	/// The space shown last on it (for switching back to the host).
-	pub(super) space:     Option<u64>,
+	pub(super) space:  Option<u64>,
 	/// Show its sessions once attached (added from the palette, or the
 	/// host the window showed before a relaunch).
-	pub(super) show:      Option<Show>,
+	pub(super) show:   Option<Show>,
 	/// Where its first session opens when its daemon kept nothing (a
 	/// kicked-off project); taken once it attaches.
-	pub(super) start:     Option<Start>,
-	/// A round trip standing in for its link's (automation: an in-process
-	/// daemon's link has none; goldens set one to show predictive echo).
-	pub(super) rtt:       Option<Duration>,
-	/// From when its programs' output is held back, as if the link stalled
-	/// (automation: goldens show typing whose echo is still on its way).
-	pub(super) held:      Option<Instant>,
-	/// Its daemon; `None` while connecting, after a failure or (local)
-	/// without a daemon.
-	pub(super) client:    Option<Client>,
+	pub(super) start:  Option<Start>,
 	/// Its repositories' link, kept across its connections: a new one
 	/// reattaches it ([`Session::link_git`]).
-	pub(super) git:       Option<GitLink>,
-	/// Its plugins, as its daemon (or, for this machine without one, the
-	/// window's own host runtime) reported them.
-	pub catalog:          Catalog,
-	/// Its plugins' lens claims, shared with every screen mirroring one of
-	/// its panes and updated in place when its catalog changes.
-	pub(super) rules:     Rules,
-	/// The lenses its mirrored screens run: its claims, then the built-in
-	/// lenses the window leaves on.
-	pub(super) lenses:    Arc<Lenses>,
-	/// Bumped whenever its catalog changes.
-	pub plugin_version:   u64,
-	/// The widgets its plugins' host halves offer the widget bar, with
-	/// what each shows now, as its daemon (or, for this machine without one,
-	/// the window's own host runtime) last told.
-	pub widgets:          Vec<HostWidget>,
+	pub(super) git:    Option<GitLink>,
+	/// Its plugins ([`HostPlugins`]).
+	pub plugins:       HostPlugins,
 	/// How to reach it (remote hosts).
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(super) spec:      Option<HostSpec>,
+	pub(super) spec:   Option<HostSpec>,
 	/// Whether [`Self::name`] is a display name the user gave it (kept over
 	/// the name its identity suggests).
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(super) named:     bool,
+	pub(super) named:  bool,
 	/// The window key its daemon took this window as, as its last welcome
 	/// said (remote hosts): it may hand the window sessions it kept under
 	/// another key ([`Session::connect_host`], [`Session::close_remote`]).
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(super) key:       Option<String>,
+	pub(super) key:    Option<String>,
 	/// The window of its own the user chose for this window to show there
 	/// ([`Session::show_host_window`]): asked for over [`Self::key`] and
 	/// this window's own key, and never closed with this window (another
 	/// window, there or elsewhere, owns it).
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(super) picked:    Option<String>,
+	pub(super) picked: Option<String>,
 	/// A reconnecting cloud host's lifecycle worker and displayed link.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	cloud_resume:         CloudResume,
+	cloud_resume:      CloudResume,
 	/// Its last connection attempt failed in a way setting the machine up
 	/// over SSH may fix (no answer, refused, nothing to log in with): the
 	/// Add remote host dialog offers that.
-	pub settable:         bool,
+	pub settable:      bool,
 	/// Its last connection attempt was refused because the host presented
 	/// this key (`SHA256:…`) instead of the pinned one: the user may trust it.
-	pub changed_key:      Option<String>,
+	pub changed_key:   Option<String>,
 	/// What its Tern service is, standing in for what its link heard
 	/// (automation: goldens show a host's version without a network).
-	pub(super) staged:    Option<Service>,
+	pub(super) staged: Option<Service>,
 	/// Its own host preferences, once the Settings screen asked for them
 	/// (remote hosts; [`Session::ask_host_prefs`]).
-	pub prefs:            Option<super::host_prefs::HostPrefs>,
+	pub prefs:         Option<super::host_prefs::HostPrefs>,
 	/// The hosts its machine saved and shares, as its daemon last said
 	/// them (remote hosts; [`Session::shared_hosts`]).
-	pub(super) shared:    Vec<SharedHost>,
+	pub(super) shared: Vec<SharedHost>,
 	/// The user asked for its current connection attempt (added it,
 	/// Retry, trusted its key): a failure says why even when its notices
 	/// are off ([`Session::host_notices`]). Taken as the attempt ends.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(super) asked:     bool,
+	pub(super) asked:  bool,
 }
 
 /// What to show once a host attaches.
@@ -374,32 +340,270 @@ pub(super) enum Show {
 	At(u64, Option<u64>),
 }
 
-impl Host {
-	/// This machine, before its daemon attaches; ids start at `next`, and
-	/// its screens run the built-in lenses `builtin` leaves on.
-	pub(super) fn local(next: u64, builtin: Registry) -> Self {
+/// A host's connection: its state, its daemon client and who acts there.
+#[derive(Debug)]
+pub struct HostLink {
+	/// Its connection.
+	pub state:         HostState,
+	/// When its link tries again while [`HostState::Reconnecting`]: the
+	/// client waits out its backoff after reporting an attempt
+	/// ([`retry_wait`]); `None` otherwise. Once past, an attempt is under
+	/// way.
+	pub retry_at:      Option<Instant>,
+	/// Who acts there: the identity chain the daemon reported.
+	pub identity:      Option<Identity>,
+	/// A round trip standing in for its link's (automation: an in-process
+	/// daemon's link has none; goldens set one to show predictive echo).
+	pub(super) rtt:    Option<Duration>,
+	/// From when its programs' output is held back, as if the link stalled
+	/// (automation: goldens show typing whose echo is still on its way).
+	pub(super) held:   Option<Instant>,
+	/// Its daemon; `None` while connecting, after a failure or (local)
+	/// without a daemon.
+	pub(super) client: Option<Client>,
+}
+
+/// A host's id block and the structure the window last published there.
+#[derive(Debug)]
+pub(super) struct HostIds {
+	/// The next id of its block (daemon numbering).
+	pub(super) next:      u64,
+	/// The structure last published to its daemon (JSON).
+	pub(super) published: String,
+	/// What this window knows of the structure its daemon keeps: the edits
+	/// it publishes go in over that one ([`super::layout_sync`]).
+	pub(super) sync:      super::layout_sync::LayoutSync,
+}
+
+/// A host's plugins: its catalog, lens claims and widgets.
+#[derive(Debug)]
+pub struct HostPlugins {
+	/// Its plugins, as its daemon (or, for this machine without one, the
+	/// window's own host runtime) reported them.
+	pub catalog:       Catalog,
+	/// Its plugins' lens claims, shared with every screen mirroring one of
+	/// its panes and updated in place when its catalog changes.
+	pub(super) rules:  Rules,
+	/// The lenses its mirrored screens run: its claims, then the built-in
+	/// lenses the window leaves on.
+	pub(super) lenses: Arc<Lenses>,
+	/// Bumped whenever its catalog changes.
+	pub version:       u64,
+	/// The widgets its plugins' host halves offer the widget bar, with
+	/// what each shows now, as its daemon (or, for this machine without one,
+	/// the window's own host runtime) last told.
+	pub widgets:       Vec<HostWidget>,
+}
+
+impl HostLink {
+	/// A link in `state` with no daemon attached yet; `identity`: who acts
+	/// there, when known before its daemon says.
+	const fn new(state: HostState, identity: Option<Identity>) -> Self {
+		Self { state, retry_at: None, identity, rtt: None, held: None, client: None }
+	}
+
+	/// Its daemon's client while attached.
+	pub(super) const fn client(&self) -> Option<&Client> {
+		self.client.as_ref()
+	}
+
+	/// Whether its daemon is attached.
+	pub(super) const fn attached(&self) -> bool {
+		self.client.is_some()
+	}
+
+	/// Whether its last connection attempt failed.
+	pub(super) const fn failed(&self) -> bool {
+		matches!(self.state, HostState::Failed(_))
+	}
+
+	/// Whether it is on its way: connecting (or resuming) with no daemon
+	/// attached yet.
+	const fn arriving(&self) -> bool {
+		self.client.is_none() && matches!(self.state, HostState::Connecting | HostState::Resuming)
+	}
+
+	/// Its round trip: the one stood in for it, else its client's measured
+	/// one.
+	fn round_trip(&self) -> Option<Duration> {
+		self.rtt.or_else(|| self.client.as_ref()?.rtt())
+	}
+
+	/// Holds its output back once `after` has passed from now (`None`:
+	/// releases it), as if the link stalled.
+	fn hold(&mut self, after: Option<Duration>) {
+		self.held = after.map(|after| Instant::now() + after);
+	}
+
+	/// Whether its output is held back at `now`.
+	fn holds(&self, now: Instant) -> bool {
+		self.held.is_some_and(|at| now >= at)
+	}
+
+	/// Attaches `client`, whose daemon reported `identity`: connected, and a
+	/// client it replaces detached.
+	pub(super) fn attach(&mut self, client: Client, identity: Identity) {
+		self.identity = Some(identity);
+		self.state = HostState::Connected;
+		if let Some(old) = self.client.replace(client) {
+			old.detach();
+		}
+	}
+
+	/// Its daemon went away: its client goes, and a remote link that had
+	/// not failed already failed as closed (a retry reattaches it).
+	pub(super) fn lose(&mut self, remote: bool) {
+		self.client = None;
+		if remote && !self.failed() {
+			self.state = HostState::Failed(String::from("the connection closed"));
+		}
+	}
+
+	/// Has its client hold what is typed into its panes while the link is
+	/// lost (stalled, reconnecting or failed: the views count it and offer
+	/// to drop it), and send it once the link is back.
+	fn hold_input(&self) {
+		if let Some(client) = &self.client {
+			client.hold_input(self.state.retryable());
+		}
+	}
+
+	/// Puts it in `state`, with no retry scheduled.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn set_state(&mut self, state: HostState) {
+		self.state = state;
+		self.retry_at = None;
+	}
+
+	/// Has a reconnecting link try again `after` from now; false when it is
+	/// not reconnecting.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn retry_in(&mut self, after: Duration) -> bool {
+		if !matches!(self.state, HostState::Reconnecting { .. }) {
+			return false;
+		}
+		self.retry_at = Some(Instant::now() + after);
+		true
+	}
+
+	/// The client ended its backoff: the next attempt starts now. False when
+	/// it waited for none.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn retry_now(&mut self) -> bool {
+		if self.retry_at.is_none() {
+			return false;
+		}
+		self.retry_at = Some(Instant::now());
+		true
+	}
+}
+
+impl HostIds {
+	/// A block whose next id is `next`, with nothing published yet.
+	fn new(next: u64) -> Self {
+		Self { next, published: String::new(), sync: super::layout_sync::LayoutSync::default() }
+	}
+
+	/// Hands out the next id of its block (daemon numbering).
+	pub(super) const fn take(&mut self) -> u64 {
+		let id = self.next;
+		self.next += 1;
+		id
+	}
+
+	/// Its daemon's welcome said its block goes on from `next`: ids the
+	/// window handed out already stay taken.
+	pub(super) fn continue_at(&mut self, next: u64) {
+		self.next = self.next.max(next);
+	}
+
+	/// Its daemon's welcome kept structure `kept` (JSON) for this window,
+	/// which made `own` of it: both are what the daemon holds now.
+	pub(super) fn welcomed(&mut self, kept: String, own: String) {
+		self.sync.welcomed(kept.clone(), own);
+		self.published = kept;
+	}
+
+	/// Whether its daemon holds structure `json` already: the window
+	/// published it last, or it is what the window made of the welcome's.
+	pub(super) fn holds(&self, json: &str) -> bool {
+		json == self.published || self.sync.as_welcomed(json)
+	}
+
+	/// Sends structure `json` to its daemon through `client` when it is not
+	/// the one published last: as an edit over the structure the daemon
+	/// last kept when it swaps layouts ([`Client::swaps_layouts`]; refused
+	/// when another client's came in first, which the window makes its
+	/// edit again over as it takes it), else whole.
+	pub(super) fn publish(&mut self, client: &Client, json: String) {
+		if json == self.published {
+			return;
+		}
+		if client.swaps_layouts() {
+			let edit = client.publish_over(self.sync.revision, json.clone());
+			self.sync.sent(edit, json.clone());
+		} else {
+			client.publish(json.clone());
+		}
+		self.published = json;
+	}
+
+	/// The window took another client's structure at `revision` and makes
+	/// `own` of it: what it would publish now, so nothing goes back.
+	pub(super) fn took(&mut self, revision: u64, own: String) {
+		self.sync.took(revision, own.clone());
+		self.published = own;
+	}
+
+	/// The window took another client's structure `json` at `revision` and
+	/// made its own edits again over it: they go out with the next publish.
+	pub(super) fn rebased(&mut self, revision: u64, json: String) {
+		self.sync.took(revision, json);
+		self.published.clear();
+	}
+}
+
+impl HostPlugins {
+	/// No plugins yet: its screens run the built-in lenses `builtin` leaves
+	/// on.
+	fn new(builtin: Registry) -> Self {
 		let rules = Rules::default();
 		Self {
 			lenses: Lenses::mirror(rules.clone(), builtin),
 			rules,
 			catalog: Catalog::default(),
-			plugin_version: 0,
+			version: 0,
 			widgets: Vec::new(),
+		}
+	}
+
+	/// Makes `catalog` its own: its lens claims follow at once and its
+	/// version bumps. False when it is its catalog already.
+	pub(super) fn change_catalog(&mut self, catalog: Catalog) -> bool {
+		if self.catalog == catalog {
+			return false;
+		}
+		self.rules.set(catalog.clone());
+		self.catalog = catalog;
+		self.version += 1;
+		true
+	}
+}
+
+impl Host {
+	/// This machine, before its daemon attaches; ids start at `next`, and
+	/// its screens run the built-in lenses `builtin` leaves on.
+	pub(super) fn local(next: u64, builtin: Registry) -> Self {
+		Self {
+			plugins: HostPlugins::new(builtin),
 			id: LOCAL,
 			name: crate::daemon::identity::hostname(),
 			kind: HostKind::Local,
-			state: HostState::Connected,
-			retry_at: None,
-			identity: Some(Identity::local()),
-			next,
-			published: String::new(),
-			sync: super::layout_sync::LayoutSync::default(),
+			link: HostLink::new(HostState::Connected, Some(Identity::local())),
+			ids: HostIds::new(next),
 			space: None,
 			show: None,
 			start: None,
-			rtt: None,
-			held: None,
-			client: None,
 			git: None,
 			#[cfg(not(target_arch = "wasm32"))]
 			spec: None,
@@ -436,7 +640,7 @@ impl Host {
 		self
 			.staged
 			.clone()
-			.or_else(|| self.client.as_ref().and_then(Client::service))
+			.or_else(|| self.link.client().and_then(Client::service))
 	}
 
 	/// How to update it, while attached and running a Tern older than this
@@ -760,12 +964,10 @@ impl Session {
 	/// computer).
 	pub fn returning(&self) -> Option<&Host> {
 		self.arriving().or_else(|| {
-			self.hosts.iter().find(|h| {
-				!h.is_local()
-					&& h.client.is_none()
-					&& h.show.is_some()
-					&& matches!(h.state, HostState::Failed(_))
-			})
+			self
+				.hosts
+				.iter()
+				.find(|h| !h.is_local() && !h.link.attached() && h.show.is_some() && h.link.failed())
 		})
 	}
 
@@ -775,11 +977,7 @@ impl Session {
 	/// before a relaunch, or one just added). `None` while none is on its
 	/// way.
 	pub fn arriving(&self) -> Option<&Host> {
-		let on_its_way = |h: &&Host| {
-			!h.is_local()
-				&& h.client.is_none()
-				&& matches!(h.state, HostState::Connecting | HostState::Resuming)
-		};
+		let on_its_way = |h: &&Host| !h.is_local() && h.link.arriving();
 		self
 			.hosts
 			.iter()
@@ -801,11 +999,7 @@ impl Session {
 
 	/// Host `id`'s measured round-trip time, or its automation override.
 	pub fn host_rtt(&self, id: HostId) -> Option<Duration> {
-		let host = self.host(id).filter(|h| !h.is_local())?;
-		if let Some(rtt) = host.rtt {
-			return Some(rtt);
-		}
-		host.client.as_ref()?.rtt()
+		self.host(id).filter(|h| !h.is_local())?.link.round_trip()
 	}
 
 	/// Stands `rtt` in for remote host `id`'s link round trip (`None`: the
@@ -813,7 +1007,7 @@ impl Session {
 	/// goldens set one to show predictive echo.
 	pub fn set_host_rtt(&mut self, id: HostId, rtt: Option<Duration>) {
 		if let Some(host) = self.host_mut(id).filter(|h| !h.is_local()) {
-			host.rtt = rtt;
+			host.link.rtt = rtt;
 			self.touch();
 		}
 	}
@@ -824,7 +1018,7 @@ impl Session {
 	/// Automation: goldens show typing whose echo is still on its way.
 	pub fn hold_host(&mut self, id: HostId, after: Option<Duration>) {
 		if let Some(host) = self.host_mut(id).filter(|h| !h.is_local()) {
-			host.held = after.map(|after| Instant::now() + after);
+			host.link.hold(after);
 			self.touch();
 		}
 	}
@@ -832,7 +1026,10 @@ impl Session {
 	/// Whether every hold [`Self::hold_host`] asked for is in force.
 	pub fn holds_in_force(&self) -> bool {
 		let now = Instant::now();
-		self.hosts.iter().all(|h| h.held.is_none_or(|at| now >= at))
+		self
+			.hosts
+			.iter()
+			.all(|h| h.link.held.is_none() || h.link.holds(now))
 	}
 
 	/// The hosts whose output is held back now ([`Self::hold_host`]).
@@ -841,7 +1038,7 @@ impl Session {
 		self
 			.hosts
 			.iter()
-			.filter(|h| h.held.is_some_and(|at| now >= at))
+			.filter(|h| h.link.holds(now))
 			.map(|h| h.id)
 			.collect()
 	}
@@ -864,14 +1061,14 @@ impl Session {
 	/// pane browses its trees through it, pickers through [`Self::source_on`]).
 	pub fn files_client(&self, host: HostId) -> Option<Client> {
 		(!on_this_machine(host))
-			.then(|| self.host(host).and_then(|h| h.client.clone()))
+			.then(|| self.host(host).and_then(|h| h.link.client().cloned()))
 			.flatten()
 	}
 
 	/// Host `host`'s daemon client while attached, this machine's too: a
 	/// screen block's display is shared by the daemon of its pane's host.
 	pub fn screen_client(&self, host: HostId) -> Option<&Client> {
-		self.host(host).and_then(|h| h.client.as_ref())
+		self.host(host).and_then(|h| h.link.client())
 	}
 
 	/// Makes this machine's next fresh ids start at `next`, as a daemon
@@ -879,7 +1076,7 @@ impl Session {
 	#[cfg(test)]
 	pub(crate) fn continue_ids_at(&mut self, next: u64) {
 		if let Some(h) = self.host_mut(LOCAL) {
-			h.next = next;
+			h.ids.next = next;
 		}
 	}
 
@@ -888,9 +1085,7 @@ impl Session {
 		let Some(h) = self.host_mut(host) else {
 			return 0;
 		};
-		let id = h.next;
-		h.next += 1;
-		tagged(host, id)
+		tagged(host, h.ids.take())
 	}
 
 	/// The spaces of host `host`, in switcher order.
@@ -972,7 +1167,7 @@ impl Session {
 		self.spaces.retain(|s| host_of(s.id) != id);
 		self.tabs.retain(|t| host_of(t.id) != id);
 		self.panes.retain(|p| host_of(p.id) != id);
-		self.recent.retain(|&s, _| host_of(s) != id);
+		self.nav.recent.retain(|&s, _| host_of(s) != id);
 		if self.spaces.is_empty() {
 			let space = self.id_on(LOCAL);
 			self.spaces.push(Space {
@@ -995,8 +1190,8 @@ impl Session {
 			let space = local.unwrap_or(self.spaces[0].id);
 			self.space = space;
 			self.switch_space(space);
-		} else if let Some(index) = shown.and_then(|t| self.tabs.iter().position(|x| x.id == t)) {
-			self.active = index;
+		} else if let Some(index) = shown.and_then(|t| self.tab_index(t)) {
+			self.nav.active = index;
 		}
 		self.touch();
 	}
@@ -1015,15 +1210,6 @@ fn set_listed(list: &mut Vec<String>, item: &str, on: bool) -> bool {
 	true
 }
 
-/// Holds what is typed into `host`'s panes while its link is lost (stalled,
-/// reconnecting or failed: the views count it and offer to drop it), and
-/// sends it once the link is back.
-fn hold_input(host: &Host) {
-	if let Some(client) = &host.client {
-		client.hold_input(host.state.retryable());
-	}
-}
-
 /// Where a new remote session starts: the acting user's home (the daemon
 /// expands `~`).
 pub(super) fn remote_home() -> PathBuf {
@@ -1038,20 +1224,20 @@ impl Session {
 		let Some(host) = self.host(id) else {
 			return false;
 		};
-		let back = link == LinkState::Connected && host.state != HostState::Stalled;
+		let back = link == LinkState::Connected && host.link.state != HostState::Stalled;
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		self.resume_reconnecting_host(id, &link);
 		let host = self.host_mut(id).expect("the host remains registered");
-		host.retry_at = retry_at(&link, Instant::now());
+		host.link.retry_at = retry_at(&link, Instant::now());
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		{
-			host.state = host.cloud_resume.link_changed(link);
+			host.link.state = host.cloud_resume.link_changed(link);
 		}
 		#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 		{
-			host.state = link_state(link);
+			host.link.state = link_state(link);
 		}
-		hold_input(host);
+		host.link.hold_input();
 		// The daemon reached again may be another build: git follows it.
 		if back {
 			self.link_git(id);
@@ -1075,14 +1261,14 @@ impl Session {
 		let Some(host) = self.hosts.iter_mut().find(|h| h.id == id) else {
 			return;
 		};
-		if let (Some(client), Some(git)) = (&host.client, &host.git)
+		if let (Some(client), Some(git)) = (host.link.client(), &host.git)
 			&& self.repos.linked(id)
 			&& git.reattach(client)
 		{
 			return;
 		}
 		let name = host.name.as_str();
-		let link = match &host.client {
+		let link = match host.link.client() {
 			Some(c) if c.runs_git() => Ok(c.git_link(name)),
 			Some(_) => {
 				let old = crate::view::hosts::too_old(name, "open git blocks on it");
@@ -1211,7 +1397,7 @@ impl Session {
 		if let Some(id) = found
 			&& self
 				.host(id)
-				.is_some_and(|h| h.state == HostState::Connected)
+				.is_some_and(|h| h.link.state == HostState::Connected)
 		{
 			self.switch_host(id);
 			self.touch();
@@ -1252,12 +1438,12 @@ impl Session {
 		let Some(spec) = host.spec.clone() else {
 			return;
 		};
-		host.state = HostState::Connecting;
+		host.link.state = HostState::Connecting;
 		host.settable = false;
 		host.changed_key = None;
 		host.asked = true;
-		let tx = self.attempts.tx.clone();
-		let wake = self.wake.clone();
+		let tx = self.daemon.attempts.tx.clone();
+		let wake = self.wakes.wake.clone();
 		let options = remote::Options {
 			window: self.window_key.clone(),
 			pair: Some(link.secret.clone()),
@@ -1300,7 +1486,7 @@ impl Session {
 	fn paired(&mut self, id: HostId, name: &str) {
 		self.rename_host(id, name);
 		self.switch_host(id);
-		self.toasts.push(Toast {
+		self.out.toasts.push(Toast {
 			level: stencil_kit::ToastLevel::Success,
 			text:  format!("Paired with {name}"),
 			sub:   String::new(),
@@ -1343,7 +1529,7 @@ impl Session {
 		if let Some(h) = self.host_mut(id)
 			&& !h.named
 			&& h.spec.as_ref().is_some_and(|s| s.endpoint_id().is_some())
-			&& let Some(hop) = h.identity.as_ref().and_then(|i| i.hops.last())
+			&& let Some(hop) = h.link.identity.as_ref().and_then(|i| i.hops.last())
 			&& !hop.host.is_empty()
 		{
 			h.name = format!("{}@{}", hop.user, hop.host);
@@ -1373,7 +1559,7 @@ impl Session {
 		}
 		if !ephemeral && let Err(error) = remote::rename_host(&spec, Some(name)) {
 			tracing::warn!(host = id, error = %error, "cannot save remote host name");
-			self.toasts.push(Toast {
+			self.out.toasts.push(Toast {
 				level: stencil_kit::ToastLevel::Error,
 				text:  String::from("Could not save the host's name"),
 				sub:   error.to_string(),
@@ -1395,29 +1581,17 @@ impl Session {
 		let id = (1..=HostId::MAX)
 			.find(|slot| self.host(*slot).is_none())
 			.ok_or_else(|| String::from("too many hosts"))?;
-		let rules = Rules::default();
 		self.hosts.push(Host {
 			id,
-			lenses: Lenses::mirror(rules.clone(), self.lenses.clone()),
-			rules,
-			catalog: Catalog::default(),
-			plugin_version: 0,
-			widgets: Vec::new(),
+			plugins: HostPlugins::new(self.lenses.clone()),
 			named: name.is_some(),
 			name: name.unwrap_or_else(|| spec.name()),
 			kind: HostKind::Remote(spec.to_string()),
-			state: HostState::Connecting,
-			retry_at: None,
-			identity: None,
-			next: 1,
-			published: String::new(),
-			sync: super::layout_sync::LayoutSync::default(),
+			link: HostLink::new(HostState::Connecting, None),
+			ids: HostIds::new(1),
 			space: None,
 			show,
 			start: None,
-			rtt: None,
-			held: None,
-			client: None,
 			git: None,
 			spec: Some(spec),
 			key: None,
@@ -1440,14 +1614,14 @@ impl Session {
 	pub fn held_keys(&self, pane: u64) -> u32 {
 		self
 			.remote_host_of(pane)
-			.and_then(|h| h.client.as_ref())
+			.and_then(|h| h.link.client())
 			.map_or(0, |c| c.held_keys(native(pane)))
 	}
 
 	/// Forgets the keys typed into remote pane `pane` while its host's link
 	/// is lost: they never reach its program.
 	pub fn drop_held(&mut self, pane: u64) {
-		if let Some(client) = self.remote_host_of(pane).and_then(|h| h.client.as_ref()) {
+		if let Some(client) = self.remote_host_of(pane).and_then(|h| h.link.client()) {
 			client.drop_held(native(pane));
 			self.touch();
 		}
@@ -1457,9 +1631,8 @@ impl Session {
 	/// goldens show link states an in-process daemon never goes through).
 	pub fn set_host_state(&mut self, id: HostId, state: HostState) {
 		if let Some(host) = self.host_mut(id).filter(|h| !h.is_local()) {
-			host.state = state;
-			host.retry_at = None;
-			hold_input(host);
+			host.link.set_state(state);
+			host.link.hold_input();
 			self.touch();
 		}
 	}
@@ -1468,11 +1641,7 @@ impl Session {
 	/// reported an attempt with that backoff (automation: goldens show the
 	/// countdown without a network).
 	pub fn set_host_retry(&mut self, id: HostId, after: Duration) {
-		if let Some(host) = self
-			.host_mut(id)
-			.filter(|h| matches!(h.state, HostState::Reconnecting { .. }))
-		{
-			host.retry_at = Some(Instant::now() + after);
+		if self.host_mut(id).is_some_and(|h| h.link.retry_in(after)) {
 			self.touch();
 		}
 	}
@@ -1492,6 +1661,7 @@ impl Session {
 		};
 		let result = Err(ConnectError::Denied(Box::new(denial)));
 		let _ = self
+			.daemon
 			.attempts
 			.tx
 			.send(Attempt::Paired { host: id, result, name });
@@ -1502,7 +1672,7 @@ impl Session {
 	/// this machine reports a local chain).
 	pub fn set_host_identity(&mut self, id: HostId, identity: Identity) {
 		if let Some(host) = self.host_mut(id) {
-			host.identity = Some(identity);
+			host.link.identity = Some(identity);
 			self.touch();
 		}
 	}
@@ -1522,16 +1692,16 @@ impl Session {
 		let Some(host) = self.host(id) else {
 			return;
 		};
-		let (HostState::Verify(fingerprint), Some(spec)) = (&host.state, &host.spec) else {
+		let (HostState::Verify(fingerprint), Some(spec)) = (&host.link.state, &host.spec) else {
 			return;
 		};
 		if let Err(error) = remote::trust(spec, fingerprint) {
 			tracing::warn!(host = id, error = %error, "cannot pin remote host key");
 			let name = host.name.clone();
 			if let Some(host) = self.host_mut(id) {
-				host.state = HostState::Failed(format!("could not pin its key: {error}"));
+				host.link.state = HostState::Failed(format!("could not pin its key: {error}"));
 			}
-			self.toasts.push(Toast {
+			self.out.toasts.push(Toast {
 				level: stencil_kit::ToastLevel::Error,
 				text:  format!("Could not trust {name}"),
 				sub:   error.to_string(),
@@ -1556,7 +1726,7 @@ impl Session {
 		if let Err(error) = remote::trust(&spec, &fingerprint) {
 			tracing::warn!(host = id, error = %error, "cannot pin changed remote host key");
 			let name = host.name.clone();
-			self.toasts.push(Toast {
+			self.out.toasts.push(Toast {
 				level: stencil_kit::ToastLevel::Error,
 				text:  format!("Could not trust {name}'s new key"),
 				sub:   error.to_string(),
@@ -1572,21 +1742,18 @@ impl Session {
 	/// stalled or reconnecting on a fresh connection at once
 	/// ([`Client::reconnect`]).
 	pub fn retry_host(&mut self, id: HostId) {
-		let Some(host) = self.host(id) else {
+		let Some(host) = self.host_mut(id) else {
 			return;
 		};
-		if matches!(host.state, HostState::Failed(_)) {
+		if host.link.failed() {
 			self.connect_asked(id);
-		} else if host.state.retryable()
-			&& let Some(client) = &host.client
+		} else if host.link.state.retryable()
+			&& let Some(client) = host.link.client()
 		{
 			tracing::debug!(host = id, "remote reconnect requested");
 			client.reconnect();
 			// The client ends its wait: the next attempt starts now.
-			if let Some(host) = self.host_mut(id)
-				&& host.retry_at.is_some()
-			{
-				host.retry_at = Some(Instant::now());
+			if host.link.retry_now() {
 				self.touch();
 			}
 		}
@@ -1606,7 +1773,7 @@ impl Session {
 			&& let Err(error) = remote::add_host(spec)
 		{
 			tracing::warn!(host = id, error = %error, "cannot remember remote host");
-			self.toasts.push(Toast {
+			self.out.toasts.push(Toast {
 				level: stencil_kit::ToastLevel::Error,
 				text:  String::from("Could not remember the host"),
 				sub:   error.to_string(),
@@ -1621,10 +1788,7 @@ impl Session {
 	/// (automation: goldens show the dialog's offer without a network).
 	#[cfg(hosts)]
 	pub fn offer_setup(&mut self, id: HostId) {
-		if let Some(host) = self
-			.host_mut(id)
-			.filter(|h| matches!(h.state, HostState::Failed(_)))
-		{
+		if let Some(host) = self.host_mut(id).filter(|h| h.link.failed()) {
 			host.settable = true;
 			self.touch();
 		}
@@ -1666,7 +1830,7 @@ impl Session {
 		let Some(spec) = host.spec.clone() else {
 			return;
 		};
-		host.state = HostState::Connecting;
+		host.link.state = HostState::Connecting;
 		host.settable = false;
 		host.changed_key = None;
 		if host.picked.is_none() && !ephemeral {
@@ -1675,8 +1839,8 @@ impl Session {
 		// The window of the host the user picked, else the sessions the
 		// host gave this window last time, else its own.
 		let window = host.picked.clone().or_else(|| host.key.clone());
-		let tx = self.attempts.tx.clone();
-		let wake = self.wake.clone();
+		let tx = self.daemon.attempts.tx.clone();
+		let wake = self.wakes.wake.clone();
 		let options = remote::Options { window: window.unwrap_or(own), ..remote::Options::default() };
 		// A host through the relay: the link to it comes up while the
 		// connection gets ready (at launch, for every restored host).
@@ -1741,8 +1905,8 @@ impl Session {
 	) -> Result<crate::daemon::client::AttentionFeed, &'static str> {
 		let client = self
 			.host(id)
-			.filter(|h| !h.is_local() && h.state == HostState::Connected)
-			.and_then(|h| h.client.as_ref())
+			.filter(|h| !h.is_local() && h.link.state == HostState::Connected)
+			.and_then(|h| h.link.client())
 			.ok_or("It isn't connected.")?;
 		client
 			.attend()
@@ -1768,7 +1932,7 @@ impl Session {
 			.clone()
 			.or_else(|| host.key.clone())
 			.unwrap_or_else(|| own.clone());
-		if shown == key && host.client.is_some() {
+		if shown == key && host.link.attached() {
 			self.switch_host(id);
 			self.touch();
 			return;
@@ -1777,9 +1941,9 @@ impl Session {
 		host.picked = (key != own).then_some(key);
 		host.key = None;
 		host.show = Some(Show::Saved);
-		host.published.clear();
+		host.ids.published.clear();
 		let (spec, picked) = (host.spec.clone(), host.picked.clone());
-		if let Some(client) = host.client.take() {
+		if let Some(client) = host.link.client.take() {
 			client.detach();
 		}
 		self.drop_host_state(id);
@@ -1832,8 +1996,8 @@ impl Session {
 		let address = spec.to_string();
 		resume.in_flight = Some(started);
 		resume.last_attempt = Some(started);
-		let tx = self.attempts.tx.clone();
-		let wake = self.wake.clone();
+		let tx = self.daemon.attempts.tx.clone();
+		let wake = self.wakes.wake.clone();
 		let secrets = stencil_secrets::secrets();
 		let spawned =
 			stencil_thread::Builder::new("tern-resume", stencil_thread::Qos::User).spawn(move || {
@@ -1866,7 +2030,7 @@ impl Session {
 		let Some(host) = self.host_mut(id) else {
 			return;
 		};
-		if !host.cloud_resume.finish(started, &mut host.state) {
+		if !host.cloud_resume.finish(started, &mut host.link.state) {
 			return;
 		}
 		match result {
@@ -1884,7 +2048,7 @@ impl Session {
 		if let Some(host) = self.host(id) {
 			let name = host.name.clone();
 			self.disconnect_host(id);
-			self.toasts.push(Toast {
+			self.out.toasts.push(Toast {
 				level: stencil_kit::ToastLevel::Error,
 				text:  format!("{name} is gone; its cloud machine was discarded"),
 				sub:   String::new(),
@@ -1971,7 +2135,7 @@ impl Session {
 			&& let Err(error) = remote::remove_host(spec)
 		{
 			tracing::warn!(host = id, error = %error, "cannot forget remote host");
-			self.toasts.push(Toast {
+			self.out.toasts.push(Toast {
 				level: stencil_kit::ToastLevel::Error,
 				text:  format!("Could not forget {}", host.name),
 				sub:   error.to_string(),
@@ -2011,7 +2175,7 @@ impl Session {
 		};
 		if let Err(error) = remote::move_host(spec, place) {
 			tracing::warn!(host = id, error = %error, "cannot reorder saved hosts");
-			self.toasts.push(Toast {
+			self.out.toasts.push(Toast {
 				level: stencil_kit::ToastLevel::Error,
 				text:  format!("Could not move {}", self.hosts[to].name),
 				sub:   error.to_string(),
@@ -2029,7 +2193,7 @@ impl Session {
 		let at = self.hosts.iter().position(|h| h.id == id)?;
 		let mut host = self.hosts.remove(at);
 		tracing::info!(host = id, "remote daemon detached");
-		if let Some(client) = host.client.take() {
+		if let Some(client) = host.link.client.take() {
 			client.detach();
 		}
 		Some(host)
@@ -2084,7 +2248,7 @@ impl Session {
 	/// Applies finished connection attempts; true when any finished.
 	pub(super) fn poll_attempts(&mut self) -> bool {
 		let mut attempts: Vec<Attempt> = Vec::new();
-		while let Ok(attempt) = self.attempts.rx.try_recv() {
+		while let Ok(attempt) = self.daemon.attempts.rx.try_recv() {
 			attempts.push(attempt);
 		}
 		let changed = !attempts.is_empty();
@@ -2096,8 +2260,8 @@ impl Session {
 				Attempt::Resuming { host, started } => {
 					if let Some(h) = self.host_mut(host) {
 						match started {
-							Some(started) => h.cloud_resume.resuming(started, &mut h.state),
-							None => h.state = HostState::Resuming,
+							Some(started) => h.cloud_resume.resuming(started, &mut h.link.state),
+							None => h.link.state = HostState::Resuming,
 						}
 					}
 					continue;
@@ -2147,7 +2311,7 @@ impl Session {
 							named.map_or(Ok(()), |name| remote::rename_host(&spec, Some(&name)))
 						}) {
 						tracing::warn!(host, error = %error, "cannot remember remote host");
-						self.toasts.push(Toast {
+						self.out.toasts.push(Toast {
 							level: stencil_kit::ToastLevel::Error,
 							text:  String::from("Could not remember the host"),
 							sub:   error.to_string(),
@@ -2173,9 +2337,9 @@ impl Session {
 					);
 					let why = String::from("the computer refused the pairing code");
 					if let Some(h) = self.host_mut(host) {
-						h.state = HostState::Failed(why);
+						h.link.state = HostState::Failed(why);
 					}
-					self.toasts.push(Toast {
+					self.out.toasts.push(Toast {
 						level: stencil_kit::ToastLevel::Error,
 						text:  String::from("Your computer refused this code"),
 						sub:   String::from(
@@ -2187,7 +2351,7 @@ impl Session {
 				},
 				Err(ConnectError::UnknownHost { fingerprint }) => {
 					if let Some(h) = self.host_mut(host) {
-						h.state = HostState::Verify(fingerprint);
+						h.link.state = HostState::Verify(fingerprint);
 					}
 				},
 				Err(error) => {
@@ -2370,7 +2534,7 @@ fn host_failed(session: &mut Session, id: HostId, error: String) {
 	let Some(host) = session.host_mut(id) else {
 		return;
 	};
-	host.state = HostState::Failed(error.clone());
+	host.link.state = HostState::Failed(error.clone());
 	let asked = std::mem::take(&mut host.asked);
 	let name = host.name.clone();
 	let address = host.address().to_owned();
@@ -2378,7 +2542,7 @@ fn host_failed(session: &mut Session, id: HostId, error: String) {
 		session.touch();
 		return;
 	}
-	session.toasts.push(Toast {
+	session.out.toasts.push(Toast {
 		level: stencil_kit::ToastLevel::Error,
 		text:  format!("Could not connect to {name}"),
 		sub:   error,
@@ -2387,499 +2551,4 @@ fn host_failed(session: &mut Session, id: HostId, error: String) {
 }
 
 #[cfg(test)]
-mod tests {
-	use super::*;
-
-	/// A host that cannot be reached says so unless its notices are off
-	/// (all hosts', or that one's); a connection the user asked for says
-	/// why it failed either way, once.
-	#[test]
-	#[cfg(not(target_arch = "wasm32"))]
-	fn unreachable_hosts_stay_quiet_unless_the_user_asked() {
-		let mut s =
-			Session::new(crate::settings::Settings::default(), std::path::PathBuf::from("/tmp"), true);
-		let unreachable = || {
-			ConnectError::Unreachable(remote::Unreachable {
-				ways:    Vec::new(),
-				timeout: Some(Duration::from_secs(10)),
-				why:     String::from("timed out"),
-			})
-		};
-		// Returns whether a failed attempt on `host` left a notice.
-		let fail = |s: &mut Session, host: HostId| {
-			s.toasts.clear();
-			s.attempts
-				.tx
-				.send(Attempt::Finished { host, result: Err(unreachable()) })
-				.expect("sent");
-			assert!(s.poll_attempts(), "the attempt landed");
-			assert!(matches!(s.host(host).expect("the host").state, HostState::Failed(_)));
-			!s.toasts.is_empty()
-		};
-		let loud = s.stage_host("me@loud").expect("a host");
-		let quiet = s.stage_host("me@quiet").expect("a host");
-		s.set_host_quiet("me@quiet", true);
-		assert!(fail(&mut s, loud), "notices are on");
-		assert!(!fail(&mut s, quiet), "this host's notices are quiet");
-
-		s.host_mut(quiet).expect("the host").asked = true;
-		assert!(fail(&mut s, quiet), "the user asked for this attempt");
-		assert!(!fail(&mut s, quiet), "the next one is the host's own again");
-
-		s.set_host_quiet("me@quiet", false);
-		s.settings.host_notices = false;
-		assert!(!fail(&mut s, loud), "every host's notices are off");
-		assert!(!fail(&mut s, quiet), "every host's notices are off");
-		s.host_mut(loud).expect("the host").asked = true;
-		assert!(fail(&mut s, loud), "the user asked for this attempt");
-	}
-
-	/// The hosts a host's machine shares are offered once each, by the
-	/// first host sharing them and under the name it gave, but not those
-	/// saved here or in the window already.
-	#[test]
-	#[cfg(not(target_arch = "wasm32"))]
-	fn shared_hosts_leave_out_those_saved_or_shown_here() {
-		let dir = tempfile::tempdir().expect("a config directory");
-		// SAFETY: nextest runs each test in a process of its own; nothing
-		// else reads the environment here.
-		unsafe { std::env::set_var(crate::settings::CONFIG_DIR_ENV, dir.path()) };
-		std::fs::write(dir.path().join("hosts"), "me@alpha\n").expect("a hosts file");
-		let mut s =
-			Session::new(crate::settings::Settings::default(), std::path::PathBuf::from("/tmp"), true);
-		s.ephemeral = false;
-		let desk = s.stage_host("me@desk").expect("a host");
-		let laptop = s.stage_host("me@laptop").expect("a host");
-		let host = |address: &str, name: Option<&str>| SharedHost {
-			address: address.to_owned(),
-			name:    name.map(str::to_owned),
-		};
-		s.hear_shared_hosts(desk, vec![
-			host("me@alpha", Some("Alpha")),
-			host("me@laptop", None),
-			host("root@gamma:9000", Some("Gamma")),
-			host("not a host", None),
-			host("me@delta:8376", None),
-		]);
-		s.hear_shared_hosts(laptop, vec![host("me@delta", Some("Delta")), host("me@desk", None)]);
-		s.hear_shared_hosts(LOCAL, vec![host("me@local-only", None)]);
-		assert_eq!(s.shared_hosts(), [
-			Offered {
-				from:    desk,
-				address: String::from("root@gamma:9000"),
-				name:    String::from("Gamma"),
-			},
-			Offered {
-				from:    desk,
-				address: String::from("me@delta"),
-				name:    String::from("delta"),
-			},
-		]);
-		// Saved here since: no longer offered.
-		remote::add_host(&"me@delta".parse().expect("a spec")).expect("saved");
-		let left: Vec<String> = s.shared_hosts().into_iter().map(|o| o.address).collect();
-		assert_eq!(left, ["root@gamma:9000"]);
-	}
-
-	/// Retry on a remote pane whose host this window has no connection to
-	/// is the host's to answer: the pane is not restarted (which would only
-	/// say again that the host is not connected) and keeps its card until
-	/// the host's daemon hands its program back.
-	#[test]
-	#[cfg(not(target_arch = "wasm32"))]
-	fn retrying_a_pane_on_an_unconnected_host_leaves_it_to_the_host() {
-		let mut s =
-			Session::new(crate::settings::Settings::default(), std::path::PathBuf::from("/tmp"), true);
-		let host = s.stage_host("me@example.com").expect("a host");
-		s.new_space_on(host, None);
-		let pane = s
-			.panes
-			.iter()
-			.find(|p| host_of(p.id) == host)
-			.expect("a pane there")
-			.id;
-		let lost = String::from("Lost the connection to example.com");
-		s.pane_mut(pane).expect("the pane").error = Some(lost.clone());
-		// Still connecting: nothing to ask again, and nothing to restart.
-		s.retry(pane);
-		assert_eq!(s.pane(pane).expect("the pane").error, Some(lost));
-		assert_eq!(s.host(host).expect("the host").state, HostState::Connecting);
-	}
-
-	/// The welcome over a hostless device's own session says which host is
-	/// on its way only while one connects without having attached: once it
-	/// failed, it is how to connect a computer again.
-	#[test]
-	#[cfg(not(target_arch = "wasm32"))]
-	fn a_host_is_arriving_only_while_it_first_connects() {
-		let mut s =
-			Session::new(crate::settings::Settings::default(), std::path::PathBuf::from("/tmp"), true);
-		assert!(s.arriving().is_none(), "no host added");
-		let host = s.stage_host("me@example.com").expect("a host");
-		assert_eq!(s.arriving().map(|h| h.id), Some(host));
-		s.set_host_state(host, HostState::Resuming);
-		assert_eq!(s.arriving().map(|h| h.id), Some(host), "a cloud machine waking");
-		s.set_host_state(host, HostState::Failed(String::from("timed out")));
-		assert!(s.arriving().is_none(), "it gave up");
-	}
-
-	/// Moving a host reorders the window's hosts and the hosts file alike;
-	/// the ends and this machine stay put, and disconnecting keeps it saved.
-	#[test]
-	#[cfg(not(target_arch = "wasm32"))]
-	fn moving_a_host_reorders_hosts_and_the_saved_list() {
-		let dir = tempfile::tempdir().expect("a config directory");
-		// SAFETY: nextest runs each test in a process of its own; nothing
-		// else reads the environment here.
-		unsafe { std::env::set_var(crate::settings::CONFIG_DIR_ENV, dir.path()) };
-		std::fs::write(dir.path().join("hosts"), "me@alpha\nme@beta\n").expect("a hosts file");
-		let mut s =
-			Session::new(crate::settings::Settings::default(), std::path::PathBuf::from("/tmp"), true);
-		s.ephemeral = false;
-		let alpha = s.stage_host("me@alpha").expect("a host");
-		let beta = s.stage_host("me@beta").expect("a host");
-		let order = |s: &Session| s.hosts().iter().map(|h| h.id).collect::<Vec<_>>();
-		let saved = || {
-			remote::hosts()
-				.into_iter()
-				.map(|h| h.spec.to_string())
-				.collect::<Vec<_>>()
-		};
-		assert_eq!(order(&s), [LOCAL, alpha, beta]);
-		assert!(!s.can_move_host(alpha, true), "this machine stays first");
-		assert!(!s.can_move_host(beta, false), "the last host stays last");
-		assert!(!s.can_move_host(LOCAL, false), "this machine does not move");
-
-		s.move_host(beta, true);
-		assert_eq!(order(&s), [LOCAL, beta, alpha]);
-		assert_eq!(saved(), ["me@beta", "me@alpha"]);
-		s.move_host(beta, false);
-		assert_eq!(order(&s), [LOCAL, alpha, beta]);
-		assert_eq!(saved(), ["me@alpha", "me@beta"]);
-
-		s.detach_host(alpha);
-		assert_eq!(order(&s), [LOCAL, beta]);
-		assert_eq!(saved(), ["me@alpha", "me@beta"], "a disconnected host stays saved");
-	}
-
-	#[test]
-	fn a_reconnecting_link_tries_again_after_its_backoff() {
-		let now = Instant::now();
-		let attempt = |attempt| LinkState::Reconnecting { attempt, error: String::new() };
-		assert_eq!(retry_at(&attempt(1), now), Some(now), "the first attempt follows at once");
-		let third = retry_at(&attempt(3), now).expect("a reconnecting link tries again");
-		let wait = third.duration_since(now);
-		assert!(wait >= Duration::from_millis(400) && wait <= Duration::from_millis(500), "{wait:?}");
-		assert_eq!(retry_at(&LinkState::Connected, now), None);
-		assert_eq!(retry_at(&LinkState::Failed(String::from("refused")), now), None);
-	}
-
-	#[test]
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	fn reconnect_resume_requires_cloud_idle_worker_and_cooldown() {
-		let now = Instant::now();
-		let link = LinkState::Reconnecting { attempt: 1, error: String::from("paused") };
-		assert!(cloud_resume_due(Some(true), false, None, &link, now));
-		assert!(!cloud_resume_due(Some(false), false, None, &link, now));
-		assert!(
-			cloud_resume_due(None, false, None, &link, now),
-			"look up unknown records off-thread",
-		);
-		assert!(!cloud_resume_due(Some(true), true, None, &link, now));
-
-		let last = Some(now);
-		let before = now + Duration::from_millis(29_999);
-		let due = now + Duration::from_secs(30);
-		assert!(!cloud_resume_due(Some(true), false, last, &link, before));
-		assert!(cloud_resume_due(Some(true), false, last, &link, due));
-		assert!(!cloud_resume_due(Some(true), true, last, &link, due));
-		for link in
-			[LinkState::Connected, LinkState::Stalled, LinkState::Failed(String::from("refused"))]
-		{
-			assert!(!cloud_resume_due(Some(true), false, None, &link, due));
-		}
-	}
-
-	#[test]
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	fn reconnecting_displays_resuming_until_link_returns() {
-		let started = Instant::now();
-		let mut resume = CloudResume {
-			in_flight: Some(started),
-			last_attempt: Some(started),
-			..CloudResume::default()
-		};
-		let mut state = resume
-			.link_changed(LinkState::Reconnecting { attempt: 1, error: String::from("paused") });
-		assert!(matches!(state, HostState::Reconnecting { attempt: 1, .. }));
-		resume.resuming(started, &mut state);
-		assert_eq!(state, HostState::Resuming);
-		for attempt in 2..=12 {
-			state = resume
-				.link_changed(LinkState::Reconnecting { attempt, error: String::from("still waking") });
-			assert_eq!(state, HostState::Resuming);
-		}
-
-		state = resume.link_changed(LinkState::Connected);
-		assert_eq!(state, HostState::Connected);
-		assert!(!resume.resuming);
-		assert!(resume.in_flight.is_some(), "a live worker still owns the single-flight slot");
-		// A delayed lifecycle notification must not hide the connected link.
-		resume.resuming(started, &mut state);
-		assert_eq!(state, HostState::Connected);
-		assert!(resume.finish(started, &mut state));
-		assert_eq!(state, HostState::Connected);
-		assert!(resume.in_flight.is_none());
-
-		state = resume.link_changed(LinkState::Reconnecting {
-			attempt: 1,
-			error:   String::from("another outage"),
-		});
-		assert!(matches!(state, HostState::Reconnecting { attempt: 1, .. }));
-		resume.resuming(started, &mut state);
-		assert!(matches!(state, HostState::Reconnecting { attempt: 1, .. }));
-	}
-
-	#[test]
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	fn finished_resume_restores_latest_attempt_and_ignores_stale_workers() {
-		let started = Instant::now();
-		let mut resume = CloudResume {
-			in_flight: Some(started),
-			last_attempt: Some(started),
-			..CloudResume::default()
-		};
-		let mut state = resume
-			.link_changed(LinkState::Reconnecting { attempt: 1, error: String::from("paused") });
-		let stale = started + Duration::from_secs(1);
-		resume.resuming(stale, &mut state);
-		assert!(matches!(state, HostState::Reconnecting { .. }));
-		assert!(!resume.finish(stale, &mut state));
-		assert_eq!(resume.in_flight, Some(started));
-
-		resume.resuming(started, &mut state);
-		state = resume
-			.link_changed(LinkState::Reconnecting { attempt: 3, error: String::from("latest") });
-		assert_eq!(state, HostState::Resuming);
-		assert!(resume.finish(started, &mut state));
-		assert_eq!(state, HostState::Reconnecting { attempt: 3, error: String::from("latest") });
-		assert!(!cloud_resume_due(
-			Some(true),
-			resume.in_flight.is_some(),
-			resume.last_attempt,
-			&LinkState::Reconnecting { attempt: 4, error: String::new() },
-			started + Duration::from_secs(29),
-		));
-	}
-
-	#[test]
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	fn running_cloud_needs_no_lifecycle_change() {
-		assert_eq!(
-			recover_cloud(
-				Ok(stencil_e2b::State::Running),
-				|| panic!("running machines do not show Resuming"),
-				|| panic!("running machines do not need waking"),
-				|| panic!("running machines are not forgotten"),
-			)
-			.unwrap(),
-			ResumeAction::Retry,
-		);
-	}
-
-	#[test]
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	fn resume_state_table() {
-		use stencil_e2b::{Error, State};
-		assert_eq!(resume_decision(Ok(State::Paused)).unwrap(), ResumeAction::Resume);
-		assert_eq!(resume_decision(Ok(State::Running)).unwrap(), ResumeAction::Retry);
-		assert_eq!(resume_decision(Err(Error::NotFound)).unwrap(), ResumeAction::Gone);
-		assert!(matches!(resume_decision(Err(Error::Unauthorized)), Err(Error::Unauthorized)));
-	}
-
-	#[test]
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	fn resume_failure_does_not_forget() {
-		assert!(
-			recover_cloud(
-				Ok(stencil_e2b::State::Paused),
-				|| {},
-				|| Err(stencil_e2b::Error::Unauthorized),
-				|| panic!("authorization failures do not forget machines"),
-			)
-			.is_err()
-		);
-	}
-
-	#[test]
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	fn paused_cloud_wakes_once_and_gone_cloud_forgets_record() {
-		use std::{
-			cell::Cell,
-			sync::atomic::{AtomicU64, Ordering},
-		};
-
-		use stencil_e2b::{Error, State};
-
-		use crate::cloud::{
-			machines::{Machine, ProviderId, Sent, SentCheckout, SentTab, Store},
-			tab::Layout,
-		};
-		static NEXT: AtomicU64 = AtomicU64::new(0);
-		let path = std::env::temp_dir().join(format!(
-			"tern-resume-{}-{}.json",
-			std::process::id(),
-			NEXT.fetch_add(1, Ordering::Relaxed),
-		));
-		let mut store = Store::at(path.clone()).unwrap();
-		let machine = Machine {
-			provider:  ProviderId::Stencil,
-			sandbox:   "sandbox".into(),
-			host:      "host".into(),
-			name:      "checkout".into(),
-			checkouts: vec![SentCheckout {
-				root: "/checkout".into(),
-				dir:  "~/checkout".into(),
-				sent: Sent {
-					branch:   None,
-					head:     "a".into(),
-					index:    "b".into(),
-					worktree: "c".into(),
-				},
-			}],
-			tab:       SentTab {
-				name:   None,
-				color:  None,
-				layout: Layout::Pane(0),
-				focus:  0,
-				panes:  Vec::new(),
-			},
-		};
-		store.upsert(machine.clone()).unwrap();
-		let connects = Cell::new(0);
-		let resuming = Cell::new(false);
-		let action = recover_cloud(
-			Ok(State::Paused),
-			|| resuming.set(true),
-			|| {
-				connects.update(|n| n + 1);
-				Ok(())
-			},
-			|| {
-				store
-					.remove(&machine.provider, &machine.sandbox)
-					.map_err(|e| e.to_string())
-			},
-		)
-		.unwrap();
-		assert_eq!(action, ResumeAction::Resume);
-		assert!(resuming.get());
-		assert_eq!(connects.get(), 1);
-		assert_eq!(store.records().len(), 1);
-		let action = recover_cloud(
-			Err(Error::NotFound),
-			|| panic!("gone machines do not resume"),
-			|| panic!("gone machines do not connect"),
-			|| {
-				store
-					.remove(&machine.provider, &machine.sandbox)
-					.map_err(|e| e.to_string())
-			},
-		)
-		.unwrap();
-		assert_eq!(action, ResumeAction::Gone);
-		assert!(Store::at(path.clone()).unwrap().records().is_empty());
-		std::fs::remove_file(path).unwrap();
-	}
-
-	#[test]
-	fn a_shells_directory_is_on_the_machine_its_daemon_connection_reached() {
-		use crate::daemon::identity::{Hop, Identity, Method};
-		let mut devbox = Host::local(1, Registry::default());
-		devbox.id = 3;
-		devbox.identity = Some(Identity {
-			hops: vec![
-				Hop::new("me", Method::Local, "", "laptop", "me"),
-				Hop::new("SHA256:k me@laptop", Method::SshKey, "10.0.0.2", "devbox", "me"),
-			],
-		});
-		let hosts = [devbox];
-		// A remote host's (or a browser tab's) shell on that machine: the
-		// Files root follows it.
-		assert!(names_machine_of(&hosts, 3, "devbox.lan"));
-		// An ssh hop inside it: another machine, whose paths are not there.
-		assert!(!names_machine_of(&hosts, 3, "other"));
-		assert!(!names_machine_of(&hosts, 3, "laptop"), "not the chain's origin");
-		assert!(!names_machine_of(&hosts, 4, "devbox"), "only that host's machine");
-	}
-
-	/// A pairing refused before any key was challenged blames the code;
-	/// one refused after it (the code was taken, the login failed) or a
-	/// computer that never answered says what happened instead.
-	#[test]
-	#[cfg(not(target_arch = "wasm32"))]
-	fn a_pairing_failure_blames_the_code_only_when_the_host_took_no_key() {
-		let mut s =
-			Session::new(crate::settings::Settings::default(), std::path::PathBuf::from("/tmp"), true);
-		let denied = |stage| {
-			ConnectError::Denied(Box::new(remote::Denial {
-				user: Some(String::from("you")),
-				keys: Vec::new(),
-				tailscale: false,
-				stage,
-				reason: String::from("permission denied"),
-			}))
-		};
-		let cases = [
-			("you@one.example", denied(remote::DenialStage::Hello), "Your computer refused this code"),
-			(
-				"you@two.example",
-				denied(remote::DenialStage::Session { user: Some(String::from("you")), why: None }),
-				"Could not connect to ",
-			),
-			(
-				"you@three.example",
-				ConnectError::Unreachable(remote::Unreachable {
-					ways:    Vec::new(),
-					timeout: Some(Duration::from_secs(10)),
-					why:     String::from("timed out"),
-				}),
-				"Could not connect to ",
-			),
-		];
-		for (address, error, says) in cases {
-			let host = s.stage_host(address).expect("a host");
-			let name = String::from("studio");
-			s.attempts
-				.tx
-				.send(Attempt::Paired { host, result: Err(error), name })
-				.expect("sent");
-			s.toasts.clear();
-			assert!(s.poll_attempts(), "{address}: the attempt landed");
-			let toast = s.toasts.last().expect("a toast");
-			assert!(toast.text.starts_with(says), "{address}: {:?}", toast.text);
-			assert!(
-				matches!(s.host(host).expect("the host").state, HostState::Failed(_)),
-				"{address}"
-			);
-		}
-	}
-
-	#[test]
-	fn tagged_ids_round_trip_and_name_their_host() {
-		let id = tagged(3, 1 << 32 | 7);
-		assert_eq!(host_of(id), 3);
-		assert_eq!(native(id), 1 << 32 | 7);
-		assert_eq!(tagged(LOCAL, 42), 42, "local ids are the daemon's own");
-		assert_eq!(host_of(42), LOCAL);
-	}
-
-	#[test]
-	fn host_names_match_ignoring_case_and_domain() {
-		assert!(same_host("Box.lan", "box.lan"));
-		assert!(same_host("box", "box.lan"));
-		assert!(same_host("box.lan", "BOX"));
-		assert!(!same_host("box.lan", "box.home"));
-		assert!(!same_host("boxer", "box"));
-	}
-}
+mod tests;

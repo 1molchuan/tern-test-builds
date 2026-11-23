@@ -101,7 +101,7 @@ pub fn build(app: &mut Tern) {
 	let host = app
 		.session
 		.host(LOCAL)
-		.map_or_default(|h| h.catalog.plugins.clone());
+		.map_or_default(|h| h.plugins.catalog.plugins.clone());
 	let entries = merge(&host, &app.plugins.loaded());
 	if entries.is_empty() {
 		let ui = &mut app.ui;
@@ -116,8 +116,8 @@ pub fn build(app: &mut Tern) {
 		.session
 		.hosts()
 		.iter()
-		.filter(|h| h.id != LOCAL && !h.catalog.plugins.is_empty())
-		.map(|h| (h.name.clone(), h.catalog.plugins.clone()))
+		.filter(|h| h.id != LOCAL && !h.plugins.catalog.plugins.is_empty())
+		.map(|h| (h.name.clone(), h.plugins.catalog.plugins.clone()))
 		.collect();
 	for (name, plugins) in remotes {
 		let sec = section(app, &name);

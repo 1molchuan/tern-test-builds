@@ -483,7 +483,7 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 			let cwd = app
 				.session
 				.pane(owner)
-				.map_or_else(|| app.session.start_dir(), |p| p.cwd.clone());
+				.map_or_else(|| app.session.start_dir(), |p| p.dir.path.clone());
 			let profile = app
 				.session
 				.new_page_profile(&cwd, crate::session::hosts::host_of(owner));

@@ -4780,7 +4780,7 @@ fn relative_base(app: &Tern, file: &FileRef) -> PathBuf {
 	app.session
 		.focused()
 		.filter(|p| p.file().is_none())
-		.map(|p| p.cwd.clone())
+		.map(|p| p.dir.path.clone())
 		.or_else(|| crate::gitinfo::root_of(&file.path))
 		.unwrap_or_else(|| file.dir())
 }
@@ -4844,7 +4844,8 @@ pub(super) fn openers(app: &Tern, file: &FileRef) -> Vec<(String, String)> {
 		return Vec::new();
 	};
 	app.session.host(file.host).map_or_default(|h| {
-		h.catalog
+		h.plugins
+			.catalog
 			.openers(&name)
 			.into_iter()
 			.map(|(entry, block)| (format!("{}.{}", entry.id, block.id), block.title.clone()))
@@ -5114,7 +5115,7 @@ pub fn link_path(app: &Tern, id: u64, url: &str) -> Option<(PathBuf, Option<u32>
 	let cwd = app
 		.session
 		.pane(id)
-		.map_or_else(|| home.clone(), |p| p.cwd.clone());
+		.map_or_else(|| home.clone(), |p| p.dir.path.clone());
 	let mut path = PathBuf::new();
 	crate::pathlink::resolve_in(&mut path, host, &written, &cwd, &home);
 	Some((path, line, col))
@@ -5132,7 +5133,7 @@ pub(crate) fn resolve(app: &Tern, file: &FileRef) -> PathBuf {
 	resolve_at(file.host, &file.path, || {
 		app.session
 			.focused()
-			.map_or_else(crate::session::home_dir, |p| p.cwd.clone())
+			.map_or_else(crate::session::home_dir, |p| p.dir.path.clone())
 	})
 }
 

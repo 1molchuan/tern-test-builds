@@ -133,9 +133,9 @@ pub fn start(
 	}
 	let id = app.session.new_agent(cwd, command, placement);
 	let pane = app.session.pane_mut(id).expect("new agent");
-	pane.agent_prompt = Some(prompt);
-	pane.agent_pending = true;
-	pane.carly_turn = carly;
+	pane.agent.prompt = Some(prompt);
+	pane.agent.pending = true;
+	pane.agent.carly_turn = carly;
 	poll(&mut app.session);
 	Ok(id)
 }
@@ -161,7 +161,7 @@ fn ready(pane: &Pane, prompt: &str) -> Result<Option<Delivery>, String> {
 	};
 	let surfaces = term.screen().surfaces();
 	let omp = surfaces.app() == Some("omp")
-		|| pane.command.as_deref().is_some_and(|command| {
+		|| pane.agent.command.as_deref().is_some_and(|command| {
 			crate::program::Program::of_line(command) == crate::program::Program::Omp
 		});
 	if let Some(surface) = surfaces.live() {
@@ -213,33 +213,34 @@ pub fn poll(session: &mut Session) -> bool {
 	let mut changed = false;
 	for pane in &mut session.panes {
 		if exited(pane) {
-			changed |= pane.agent_prompt.is_some()
-				|| pane.agent_pending
-				|| pane.agent_error.is_some()
-				|| pane.carly_turn;
-			pane.agent_prompt = None;
-			pane.agent_pending = false;
-			pane.agent_error = None;
-			pane.carly_turn = false;
+			changed |= pane.agent.prompt.is_some()
+				|| pane.agent.pending
+				|| pane.agent.error.is_some()
+				|| pane.agent.carly_turn;
+			pane.agent.prompt = None;
+			pane.agent.pending = false;
+			pane.agent.error = None;
+			pane.agent.carly_turn = false;
 			continue;
 		}
 		let Some(prompt) = pane
-			.agent_prompt
+			.agent
+			.prompt
 			.as_deref()
-			.filter(|_| pane.agent_error.is_none())
+			.filter(|_| pane.agent.error.is_none())
 		else {
 			continue;
 		};
 		match ready(pane, prompt) {
 			Ok(Some(delivery)) => {
-				let prompt = pane.agent_prompt.take().expect("queued prompt");
+				let prompt = pane.agent.prompt.take().expect("queued prompt");
 				type_prompt(pane, &prompt, delivery);
 				changed = true;
 			},
 			Err(error) => {
-				pane.agent_error = Some(error);
-				pane.agent_pending = false;
-				pane.carly_turn = false;
+				pane.agent.error = Some(error);
+				pane.agent.pending = false;
+				pane.agent.carly_turn = false;
 				changed = true;
 			},
 			Ok(None) => {},
@@ -263,17 +264,17 @@ pub fn submit(app: &mut Tern, id: u64, prompt: &str) -> Result<(), String> {
 	if exited(pane) {
 		return Err(String::from("agent has exited"));
 	}
-	if let Some(error) = &pane.agent_error {
+	if let Some(error) = &pane.agent.error {
 		return Err(error.clone());
 	}
-	if pane.agent_prompt.is_some() || pane.agent_pending {
+	if pane.agent.prompt.is_some() || pane.agent.pending {
 		return Err(String::from("agent already has a pending prompt"));
 	}
 	if let Some(delivery) = ready(pane, prompt)? {
 		type_prompt(pane, prompt, delivery);
 	} else {
-		pane.agent_prompt = Some(prompt.to_owned());
-		pane.agent_pending = true;
+		pane.agent.prompt = Some(prompt.to_owned());
+		pane.agent.pending = true;
 	}
 	Ok(())
 }
@@ -287,7 +288,7 @@ pub fn submit(app: &mut Tern, id: u64, prompt: &str) -> Result<(), String> {
 pub fn ask(app: &mut Tern, id: u64, prompt: &str, carly: bool) -> Result<(), String> {
 	submit(app, id, prompt)?;
 	if carly && let Some(pane) = app.session.pane_mut(id) {
-		pane.carly_turn = true;
+		pane.agent.carly_turn = true;
 	}
 	Ok(())
 }
@@ -302,7 +303,7 @@ fn type_prompt(pane: &mut Pane, prompt: &str, delivery: Delivery) {
 			term.write(b"\r");
 		},
 	}
-	pane.agent_pending = true;
+	pane.agent.pending = true;
 }
 
 /// Which sessions an agent inspection includes.
@@ -329,7 +330,7 @@ pub fn pane_info(app: &Tern, pane: &Pane) -> Json {
 	value["host"] = json!(hosts::host_of(pane.id));
 	value["session"] = json!(app.session.pane_space(pane.id));
 	value["alive"] = json!(pane.alive());
-	value["agent_command"] = json!(pane.command);
+	value["agent_command"] = json!(pane.agent.command);
 	value["progress"] = pane.progress().as_ref().map_or(
 		Json::Null,
 		|(state, percent)| json!({ "state": format!("{state:?}").to_lowercase(), "percent": percent }),

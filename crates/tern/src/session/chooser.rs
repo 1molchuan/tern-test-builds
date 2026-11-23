@@ -48,7 +48,7 @@ impl Session {
 			return;
 		}
 		self.focus(id);
-		self.choosing = Some(id);
+		self.nav.choosing = Some(id);
 	}
 
 	/// The choice ran. When focus left the chooser without a block taking
@@ -56,13 +56,13 @@ impl Session {
 	/// chooser closes; while it keeps focus (a dialog or a host still to
 	/// answer), it waits on.
 	pub fn settle_choice(&mut self) {
-		let Some(id) = self.choosing else {
+		let Some(id) = self.nav.choosing else {
 			return;
 		};
 		if self.focus_id() == Some(id) {
 			return;
 		}
-		self.choosing = None;
+		self.nav.choosing = None;
 		if self.pane(id).is_some() {
 			tracing::debug!(id, "block chooser closed: its choice was open already");
 			self.close_pane(id);
@@ -74,18 +74,18 @@ impl Session {
 	/// has focus in a tab and is on `pane`'s host; whether it did. A block
 	/// placed after focus moved on ends the wait: the chooser stays.
 	pub(super) fn take_choice(&mut self, pane: u64) -> bool {
-		let Some(id) = self.choosing else {
+		let Some(id) = self.nav.choosing else {
 			return false;
 		};
 		if self.focus_id() != Some(id) {
-			self.choosing = None;
+			self.nav.choosing = None;
 			return false;
 		}
 		if self.tab_of(id).is_none() || hosts::host_of(id) != hosts::host_of(pane) {
 			return false;
 		}
 		tracing::debug!(chooser = id, pane, "chosen block took the chooser's place");
-		self.choosing = None;
+		self.nav.choosing = None;
 		self.swap_pane(id, pane);
 		self.touch();
 		true
@@ -119,7 +119,7 @@ mod tests {
 		chooser(&s);
 		s.new_tab_in(PathBuf::from("/usr"));
 		let first = chooser(&s);
-		assert_eq!(s.focused().map(|p| p.cwd.clone()), Some(PathBuf::from("/usr")));
+		assert_eq!(s.focused().map(|p| p.dir.path.clone()), Some(PathBuf::from("/usr")));
 		s.split_in(Axis::Row, PathBuf::from("/var"));
 		let second = chooser(&s);
 		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![first, second]));
@@ -128,8 +128,8 @@ mod tests {
 		s.new_block(BlockKind::Shell);
 		s.settle_choice();
 		let shell = s.focused().expect("the shell");
-		assert!(shell.body.is_program() && shell.command.is_none());
-		assert_eq!(shell.cwd, PathBuf::from("/var"), "it starts where the chooser stood");
+		assert!(shell.body.is_program() && shell.agent.command.is_none());
+		assert_eq!(shell.dir.path, PathBuf::from("/var"), "it starts where the chooser stood");
 		let shell = shell.id;
 		assert!(s.pane(second).is_none(), "the chooser ended");
 		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![first, shell]), "in its slot");
@@ -146,7 +146,7 @@ mod tests {
 		s.settle_choice();
 		assert_eq!(s.tabs.len(), tabs, "no tab of its own");
 		let agent = s.focused().expect("the agent");
-		assert_eq!(agent.command.as_deref(), Some(crate::settings::DEFAULT_AGENT));
+		assert_eq!(agent.agent.command.as_deref(), Some(crate::settings::DEFAULT_AGENT));
 		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![agent.id]));
 	}
 
@@ -195,8 +195,8 @@ mod tests {
 		assert!(s.pane(id).is_none());
 		let pane = s.focused().expect("the launched block");
 		assert!(pane.body.is_program());
-		assert_eq!(pane.command.as_deref(), Some("htop"));
-		assert_eq!(pane.cwd, PathBuf::from("/usr"));
+		assert_eq!(pane.agent.command.as_deref(), Some("htop"));
+		assert_eq!(pane.dir.path, PathBuf::from("/usr"));
 		assert_eq!(s.tabs.len(), 1, "the launch opened no second tab");
 	}
 }

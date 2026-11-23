@@ -76,14 +76,15 @@ use stencil_files::{proto as fs, worker::Worker};
 use stencil_lens::Registry;
 use stencil_screen::{Failure, FailureKind, proto as screen};
 use stencil_term::{
-	CellSize, Inbox, MouseEvent, PromptConfig, PromptStyle, RelayedBlob, RelayedImage,
-	ShellIntegration, ShellState, SpawnOptions, SurfaceClock, SurfaceEnv, Tee, Terminal, Theme,
+	CellSize, Inbox, MouseEvent, PromptStyle, RelayedBlob, RelayedImage, ShellIntegration,
+	ShellState, SpawnOptions, SurfaceClock, SurfaceEnv, Tee, Terminal,
 };
 
 use super::{
 	QUICK_WINDOW,
 	identity::{IDENTITY_ENV, Identity, PANE_ENV, PANE_SOCKET_ENV, WINDOW_KEY_ENV},
 	json,
+	looks::Looks,
 	outbox::{Budget, Outbox, SharedFrame},
 	process,
 	relay::Relay,
@@ -434,32 +435,15 @@ struct Daemon {
 /// What every pane's screen gets: the user's settings until a window says
 /// otherwise.
 struct ScreenDefaults {
-	/// The colors programs get.
-	theme:         Theme,
-	/// What the screens tell programs in the surface `hello` (the daemon's
-	/// screens answer it), and whether new panes' shells get
-	/// `TERN_LENSES`/`TERN_COMPLETE`: the user's settings until a window
-	/// says ([`Request::Surfaces`]; kept in the state file).
-	surfaces:      SurfaceEnv,
+	/// How every pane's screen looks and behaves ([`Looks`]).
+	looks:  Looks,
 	/// A window said [`Self::surfaces`] (or the state file kept what one
 	/// said): saved with the state, overriding the settings next start.
-	told:          bool,
-	/// Lines of scrollback each pane keeps: the user's `scrollback_lines`
-	/// setting, then what a window says ([`Request::Scrollback`]).
-	scrollback:    usize,
+	told:   bool,
 	/// The built-in lenses every pane's screen runs, with the ones turned off:
 	/// the user's `lenses_disabled` setting, then what a window says
 	/// ([`Request::Lenses`]).
-	lenses:        Registry,
-	/// A shell's fork keeps its native prompt: true until a window says the
-	/// user turned native prompts off ([`Request::NativePrompt`]).
-	native_prompt: bool,
-	/// How Tern-rendered prompts look: the user's settings until a window
-	/// says ([`Request::PromptConfig`]); every native prompt takes it.
-	prompt:        PromptConfig,
-	/// A window's preview of a config ([`Request::PromptPreview`]), shown
-	/// instead of [`Self::prompt`] while set.
-	preview:       Option<PromptConfig>,
+	lenses: Registry,
 }
 
 /// When the daemon idles out, stops, restarts or becomes another build.
@@ -684,10 +668,10 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	// Panes started before any window says (restored ones, scripts') follow
 	// the settings.
 	let settings = Settings::load();
-	daemon.defaults.surfaces = surfaces_of(&settings);
-	daemon.defaults.scrollback = settings.scrollback_lines;
+	daemon.defaults.looks.surfaces = surfaces_of(&settings);
+	daemon.defaults.looks.scrollback = settings.scrollback_lines;
 	daemon.defaults.lenses.set_off(&settings.lenses_disabled);
-	daemon.defaults.prompt = settings.prompt_config();
+	daemon.defaults.looks.prompt = settings.prompt_config();
 	// Control files of panes an earlier daemon ran: those handed over or
 	// restored below get theirs again.
 	daemon.prompts.clear_files();
@@ -944,14 +928,9 @@ impl Daemon {
 				sizing:     HashMap::new(),
 			},
 			defaults: ScreenDefaults {
-				theme:         Theme::default(),
-				surfaces:      surfaces_of(&Settings::default()),
-				told:          false,
-				scrollback:    profile::SCROLLBACK_LINES,
-				lenses:        Registry::default(),
-				native_prompt: true,
-				prompt:        PromptConfig::default(),
-				preview:       None,
+				looks:  Looks { surfaces: surfaces_of(&Settings::default()), ..Looks::default() },
+				told:   false,
+				lenses: Registry::default(),
 			},
 			socket: socket.to_path_buf(),
 			local: Identity::local(),
@@ -2185,25 +2164,27 @@ impl Daemon {
 				tracing::debug!(client = from, "network window's look ignored");
 			},
 			Request::Theme(theme) => {
-				self.defaults.theme = *theme;
+				self.defaults.looks.theme = *theme;
 				self.saves.dirty = true;
 				for pane in self.panes.values_mut() {
-					pane.term.respond(|s| s.set_theme(self.defaults.theme));
+					pane
+						.term
+						.respond(|s| s.set_theme(self.defaults.looks.theme));
 				}
 			},
 			Request::Scrollback { lines } => {
-				self.defaults.scrollback = usize::try_from(lines).unwrap_or(usize::MAX);
+				self.defaults.looks.scrollback = usize::try_from(lines).unwrap_or(usize::MAX);
 				for pane in self.panes.values_mut() {
 					pane
 						.term
 						.screen_mut()
-						.set_scrollback_lines(self.defaults.scrollback);
+						.set_scrollback_lines(self.defaults.looks.scrollback);
 				}
 			},
 			Request::Lenses { off } => {
 				self.defaults.lenses.set_off(&off);
 			},
-			Request::NativePrompt(on) => self.defaults.native_prompt = on,
+			Request::NativePrompt(on) => self.defaults.looks.native_prompt = on,
 			Request::HostSettings { patch } => self.host_settings(from, patch.as_deref()),
 			Request::SharedHosts => self.shared_hosts(from),
 			Request::WidgetAction { plugin, widget, row, act } => {
@@ -2230,8 +2211,8 @@ impl Daemon {
 					fold_lines,
 					no_tray,
 				};
-				self.saves.dirty |= !self.defaults.told || surfaces != self.defaults.surfaces;
-				self.defaults.surfaces = surfaces;
+				self.saves.dirty |= !self.defaults.told || surfaces != self.defaults.looks.surfaces;
+				self.defaults.looks.surfaces = surfaces;
 				self.defaults.told = true;
 				self.apply_screen_env();
 			},
@@ -2608,8 +2589,8 @@ impl Daemon {
 	/// window too old to draw it is attached ([`Self::tray_blind`]).
 	fn screen_env(&self) -> SurfaceEnv {
 		SurfaceEnv {
-			no_tray: self.defaults.surfaces.no_tray || self.tray_blind(),
-			..self.defaults.surfaces
+			no_tray: self.defaults.looks.surfaces.no_tray || self.tray_blind(),
+			..self.defaults.looks.surfaces
 		}
 	}
 
@@ -3203,8 +3184,8 @@ impl Daemon {
 			profile::blob_dir_var(),
 		];
 		env.extend(crate::settings::pane_vars(
-			self.defaults.surfaces.lenses,
-			self.defaults.surfaces.complete,
+			self.defaults.looks.surfaces.lenses,
+			self.defaults.looks.surfaces.complete,
 		));
 		// A host preference: this machine's own switch.
 		env.push(crate::settings::acp_var(&settings.agents));
@@ -3244,8 +3225,8 @@ impl Daemon {
 					.theme
 					.as_deref()
 					.copied()
-					.unwrap_or(self.defaults.theme),
-				self.defaults.scrollback,
+					.unwrap_or(self.defaults.looks.theme),
+				self.defaults.looks.scrollback,
 				self.lenses_for(spawn.pane),
 			),
 			shell_integration: spawn

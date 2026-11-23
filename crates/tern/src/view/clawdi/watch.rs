@@ -98,7 +98,7 @@ impl Watched {
 	fn baseline(pane: &Pane, busy: bool) -> Self {
 		let mut watched = Self {
 			working: busy,
-			turns:   pane.turns,
+			turns:   pane.signals.turns,
 			waiting: None,
 			overlay: None,
 			doc:     None,
@@ -111,10 +111,10 @@ impl Watched {
 
 	/// Adds what changed in `pane` since the last look to `news`.
 	fn look(&mut self, pane: &Pane, busy: bool, news: &mut Vec<AgentNews>) {
-		if pane.turns > self.turns {
+		if pane.signals.turns > self.turns {
 			news.push(AgentNews::Finished { agent: name(pane), title: title(pane) });
 		}
-		self.turns = pane.turns;
+		self.turns = pane.signals.turns;
 		let was = self.waiting;
 		self.read(pane, busy || self.working, Some(&mut *news));
 		if let Some(ask) = self.waiting
@@ -164,7 +164,10 @@ impl Watched {
 		let mut edits = Vec::new();
 		tools(doc, main, since.unwrap_or(0), &mut self.tools, &mut edits);
 		if let (Some(news), Some(_), true, false) = (news, since, busy, edits.is_empty()) {
-			news.push(AgentNews::Edited { cwd: Some(pane.cwd.to_string_lossy().into_owned()), edits });
+			news.push(AgentNews::Edited {
+				cwd: Some(pane.dir.path.to_string_lossy().into_owned()),
+				edits,
+			});
 		}
 	}
 }

@@ -248,7 +248,7 @@ fn deliver_canvas_action(
 	} else if window::canvas_action(app, &canvas.owner, &payload) {
 		return;
 	}
-	app.session.toasts.push(crate::session::Toast {
+	app.session.out.toast(crate::session::Toast {
 		level: stencil_kit::ToastLevel::Info,
 		text:  format!("Nothing handles “{act}” here"),
 		sub:   String::new(),
@@ -306,7 +306,7 @@ pub fn canvas_event(app: &mut Tern, pane: u64, event: serde_json::Value) {
 	};
 	let field = |key: &str| meta.get(key).and_then(Value::as_str).unwrap_or_default();
 	if field("owner") != "carly" {
-		app.session.toasts.push(crate::session::Toast {
+		app.session.out.toast(crate::session::Toast {
 			level: stencil_kit::ToastLevel::Info,
 			text:  format!("Nothing handles “{act}” here"),
 			sub:   String::new(),
@@ -677,11 +677,12 @@ fn styles(words: &[impl AsRef<str>]) -> Vec<crate::widgets::Style> {
 pub fn widgets(app: &crate::view::Tern) -> Vec<WidgetDecl> {
 	let mut decls = app.plugins.widgets();
 	for host in app.session.hosts() {
-		for w in &host.widgets {
+		for w in &host.plugins.widgets {
 			if decls.iter().any(|d| d.plugin == w.plugin && d.id == w.id) {
 				continue;
 			}
 			let plugin_name = host
+				.plugins
 				.catalog
 				.plugins
 				.iter()
@@ -719,6 +720,7 @@ pub fn widget(
 		return app.plugins.widget(plugin, widget, pane);
 	}
 	widget_host(app, plugin, widget, pane)?
+		.plugins
 		.widgets
 		.iter()
 		.find(|w| w.plugin == plugin && w.id == widget)?
@@ -739,6 +741,7 @@ fn widget_host<'a>(
 	let focused = pane.map(|p| crate::session::hosts::host_of(p.pane));
 	let offers = |host: &&crate::session::hosts::Host| {
 		host
+			.plugins
 			.widgets
 			.iter()
 			.any(|w| w.plugin == plugin && w.id == widget)
@@ -785,7 +788,7 @@ pub fn widget_action(
 	if app.plugins.offers(plugin, &action.widget) {
 		#[cfg(not(target_arch = "wasm32"))]
 		if !window::widget_action(app, plugin, &action) {
-			app.session.toasts.push(crate::session::Toast {
+			app.session.out.toast(crate::session::Toast {
 				level: stencil_kit::ToastLevel::Info,
 				text:  format!("Nothing handles “{}” here", action.act),
 				sub:   String::new(),
@@ -879,7 +882,7 @@ impl TabInput {
 			position: s.tab_number(tab.id).unwrap_or_default(),
 			pane:     tab.focus,
 			name:     tab.name.clone(),
-			cwd:      focus.map_or_default(|p| p.cwd.to_string_lossy().into_owned()),
+			cwd:      focus.map_or_default(|p| p.dir.path.to_string_lossy().into_owned()),
 			program:  focus.map_or_default(Pane::program_name),
 			title:    focus.map_or_default(Pane::label),
 			panes:    tab.root.leaves().len(),
@@ -916,7 +919,7 @@ impl WinInput {
 				.map_or_default(|x| x.name.clone()),
 			tab:   s.tab().map(|t| s.tab_title(t)),
 			pane:  focus.map(|p| p.id),
-			cwd:   focus.map(|p| p.cwd.to_string_lossy().into_owned()),
+			cwd:   focus.map(|p| p.dir.path.to_string_lossy().into_owned()),
 			tabs:  s.space_tabs(s.space).len(),
 		}
 	}
@@ -981,7 +984,7 @@ impl PaneInput {
 		let tab = session.tab_of(pane.id).map(|at| &session.tabs[at]);
 		Self {
 			pane:      pane.id,
-			cwd:       pane.cwd.to_string_lossy().into_owned(),
+			cwd:       pane.dir.path.to_string_lossy().into_owned(),
 			program:   pane.program_name(),
 			title:     pane.label(),
 			busy:      pane.busy(),
@@ -992,16 +995,18 @@ impl PaneInput {
 			parked:    session.parked(pane.id),
 			at_prompt: pane.at_prompt(),
 			running:   pane
+				.commands
 				.running
 				.as_ref()
 				.map(|run| (run.line.clone(), run.started)),
 			last:      pane
+				.commands
 				.last
 				.as_ref()
 				.map(|last| (last.line.clone(), last.status, last.took.as_millis())),
 			exited:    pane.exited,
 			error:     pane.error.clone(),
-			alert:     pane.alert.is_some(),
+			alert:     pane.signals.alert.is_some(),
 			url:       pane.page().map(|page| page.url.clone()),
 			path:      path.map(|path| path.to_string_lossy().into_owned()),
 			block:     pane.plugin.as_ref().map(|plugin| plugin.kind.clone()),
@@ -1198,6 +1203,6 @@ pub fn set_wake(_: &mut Tern, _: stencil_thread::Wake) {}
 /// Drops the session's events (no handler hears them here); no timer runs.
 #[cfg(target_arch = "wasm32")]
 pub fn poll(app: &mut Tern) -> Option<web_time::Instant> {
-	app.session.plugin_events.clear();
+	app.session.plugin.events.clear();
 	None
 }

@@ -52,7 +52,7 @@ pub fn chip_label(session: &Session, id: u64) -> Option<String> {
 fn choices(session: &Session, id: u64, current: &Store) -> Vec<Store> {
 	let mut stores = vec![Store::Shared];
 	if let Some(pane) = session.pane(id) {
-		let folder = session.folder_store(&pane.cwd, host_of(id));
+		let folder = session.folder_store(&pane.dir.path, host_of(id));
 		let in_repo = match &folder {
 			Store::Repository { host: None, root } => root.join(".git").exists(),
 			_ => true,

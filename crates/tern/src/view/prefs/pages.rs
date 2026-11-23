@@ -1326,7 +1326,7 @@ fn value(app: &mut Tern, sec: NodeId, label: &str, hint: &str, text: &str) {
 
 /// Puts `text` on the clipboard and says so.
 pub(super) fn copy(app: &mut Tern, text: &str) {
-	app.session.clipboard = Some(text.to_owned());
+	app.session.out.copy(text.to_owned());
 	stencil_kit::toast(&mut app.ui, "Copied", text);
 	app.render();
 }

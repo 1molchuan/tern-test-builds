@@ -50,7 +50,7 @@ pub fn poll(app: &mut Tern) {
 		.take_opens()
 		.into_iter()
 		.map(|i| (hosts::LOCAL, i));
-	let relayed = app.session.take_relayed_opens();
+	let relayed = app.session.out.take_relayed_opens();
 	for (host, incoming) in own.chain(relayed).collect::<Vec<_>>() {
 		answer(app, host, incoming);
 	}

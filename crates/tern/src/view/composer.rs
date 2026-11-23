@@ -325,11 +325,11 @@ pub fn published(app: &Tern, id: u64) -> bool {
 pub fn sending(app: &mut Tern, id: u64, input: Sending<'_>) {
 	if let Sending::Key(key, mods) = input
 		&& let Some(pane) = app.session.pane_mut(id)
-		&& pane.carly_turn
-		&& pane.agent_prompt.is_none()
+		&& pane.agent.carly_turn
+		&& pane.agent.prompt.is_none()
 		&& submits_prompt(pane, key, mods)
 	{
-		pane.carly_turn = false;
+		pane.agent.carly_turn = false;
 		app.screens_stale = true;
 	}
 	let sent = match input {

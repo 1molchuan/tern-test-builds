@@ -100,6 +100,7 @@ pub fn entries(app: &Tern) -> Vec<Entry> {
 	let s = &app.session;
 	if let Some(host) = s.host(s.current_host()) {
 		let ready = host
+			.plugins
 			.catalog
 			.plugins
 			.iter()

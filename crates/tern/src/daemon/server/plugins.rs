@@ -184,8 +184,8 @@ impl Daemon {
 					.theme
 					.as_deref()
 					.copied()
-					.unwrap_or(self.defaults.theme),
-				self.defaults.scrollback,
+					.unwrap_or(self.defaults.looks.theme),
+				self.defaults.looks.scrollback,
 				plugins.lenses_for(spawn.pane, self.defaults.lenses.clone()),
 			);
 			let mut screen = Screen::with_config(spawn.cols, spawn.rows, config);

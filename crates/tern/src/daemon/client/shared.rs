@@ -234,15 +234,10 @@ pub(super) struct SessionState {
 	/// What panes' programs were typed while the session holds input
 	/// ([`Client::hold_input`]): kept here, counted, until the link is back.
 	pub(super) held:      Held,
-	/// What the window last told the daemon's screens ([`Client::surfaces`]):
-	/// the screens this connection hands out follow it.
-	pub(super) surfaces:  stencil_term::SurfaceEnv,
-	/// The prompt config the window last gave ([`Client::prompt_config`]):
-	/// panes it starts take it ([`Client::spawn`]).
-	pub(super) prompt:    PromptConfig,
-	/// The preview the window shows ([`Client::prompt_preview`]): panes it
-	/// starts meanwhile take it ([`Client::spawn`]).
-	pub(super) preview:   Option<PromptConfig>,
+	/// The look the window last told the daemon ([`Client::theme`] and
+	/// the rest): the screens this connection hands out take its surfaces
+	/// and shown prompt ([`Client::spawn`], [`Client::take_terminal`]).
+	pub(super) looks:     Looks,
 	/// The daemon's machine as its last welcome said: the most a tab's
 	/// resource ceilings can be there.
 	pub(super) room:      Option<Room>,

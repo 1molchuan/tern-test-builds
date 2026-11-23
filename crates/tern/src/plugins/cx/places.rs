@@ -221,7 +221,7 @@ impl UserData for HostsCx<'_> {
 		methods.add_method("trust", |_, cx, (spec, fingerprint): (LuaValue, String)| {
 			let mut app = borrow(&cx.app)?;
 			let id = resolve_host(&app, spec)?;
-			match app.session.host(id).map(|h| &h.state) {
+			match app.session.host(id).map(|h| &h.link.state) {
 				Some(HostState::Verify(expected)) if expected == &fingerprint => {
 					app.session.trust_host(id);
 					Ok(())
@@ -269,7 +269,7 @@ impl UserData for HostsCx<'_> {
 #[cfg(hosts)]
 fn wait_connected(lua: &mlua::Lua, app: &mut Tern, id: HostId) -> mlua::Result<mlua::AnyUserData> {
 	crate::plugins::pending::hold(lua, app, "host", None, move |app, _| {
-		match app.session.host(id).map(|h| &h.state) {
+		match app.session.host(id).map(|h| &h.link.state) {
 			Some(HostState::Connected) => Some(host_row(app, id)),
 			Some(HostState::Failed(error)) => Some(Err(error.clone())),
 			None => Some(Err(String::from("host disconnected"))),
@@ -453,7 +453,7 @@ mod tests {
 
 /// Refuses creating/switching panes on a host whose connection is not ready.
 fn connected(app: &Tern, id: HostId) -> Result<(), String> {
-	match app.session.host(id).map(|h| &h.state) {
+	match app.session.host(id).map(|h| &h.link.state) {
 		Some(HostState::Connected) => Ok(()),
 		Some(state) => Err(state.describe()),
 		None => Err(String::from("host disconnected")),

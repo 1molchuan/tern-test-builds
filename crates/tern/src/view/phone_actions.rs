@@ -281,7 +281,7 @@ fn unpark(app: &mut Tern, pane: u64, tab: u64, lone: bool) {
 		app.render();
 		return;
 	}
-	if let Some(at) = app.session.tabs.iter().position(|t| t.id == tab) {
+	if let Some(at) = app.session.tab_index(tab) {
 		app.session.select_tab(at);
 	}
 	park::deal(app, pane);
@@ -408,13 +408,7 @@ fn limits_text(limits: Limits) -> String {
 /// step the host has room for); what they say applies as the page is left
 /// ([`guard::limit`], which asks before ending busy programs).
 fn limits_page(app: &mut Tern, tab: u64) {
-	let Some(was) = app
-		.session
-		.tabs
-		.iter()
-		.find(|t| t.id == tab)
-		.map(|t| t.limits)
-	else {
+	let Some(was) = app.session.tab_by_id(tab).map(|t| t.limits) else {
 		return;
 	};
 	let room = app.session.limits_room(tab);

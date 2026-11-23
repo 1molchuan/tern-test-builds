@@ -252,16 +252,14 @@ fn meter(repo: &RepoSession) -> Meter {
 /// the plain "Committed abc1234" note becomes a toast offering Push; a
 /// failure keeps the draft (its error toast says why).
 fn committed(app: &mut Tern, sheet: Sheet) {
-	let Some(at) = app
+	let Some(note) = app
 		.session
-		.toasts
-		.iter()
-		.position(|t| t.text.starts_with("Committed ") || t.text.starts_with("Amended "))
+		.out
+		.take_toast(|t| t.text.starts_with("Committed ") || t.text.starts_with("Amended "))
 	else {
 		touch::haptic(app, Haptic::Error);
 		return;
 	};
-	let note = app.session.toasts.remove(at);
 	touch::haptic(app, Haptic::Success);
 	spread(app, sheet, false);
 	let Some(repo) = sheet.repo(app) else {

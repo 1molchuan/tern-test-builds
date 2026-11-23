@@ -77,7 +77,7 @@ impl Session {
 			return None;
 		}
 		let g = self.glimpse()?;
-		self.take_glimpse(self.active, g.pane)?;
+		self.take_glimpse(self.nav.active, g.pane)?;
 		self.put(Some(g.owner), g.pane, how);
 		tracing::debug!(id = g.pane, ?how, "glimpse kept");
 		Some(g.pane)
@@ -190,7 +190,7 @@ impl Session {
 			}
 		}
 		let held = self.tabs.iter().find_map(|t| t.glimpse.map(|g| g.pane));
-		let gone = std::mem::replace(&mut self.glimpsed, held).filter(|&p| {
+		let gone = std::mem::replace(&mut self.nav.glimpsed, held).filter(|&p| {
 			Some(p) != held && self.pane(p).is_some() && self.tab_of(p).is_none() && !self.parked(p)
 		});
 		if let Some(gone) = gone {
@@ -360,7 +360,7 @@ mod tests {
 		let (mut s, ..) = two();
 		s.new_tab();
 		let g = glimpse(&mut s, "one.rs");
-		s.close_tab(s.active);
+		s.close_tab(s.nav.active);
 		assert!(s.pane(g).is_none());
 	}
 

@@ -41,7 +41,7 @@ pub fn host_info(app: &Tern, host: &Host) -> Value {
 		HostKind::Local => ("local", None),
 		HostKind::Remote(address) => ("remote", Some(address)),
 	};
-	let (state, detail) = match &host.state {
+	let (state, detail) = match &host.link.state {
 		HostState::Connecting => ("connecting", Value::Null),
 		HostState::Resuming => ("resuming", Value::Null),
 		HostState::Connected => ("connected", Value::Null),
@@ -53,7 +53,7 @@ pub fn host_info(app: &Tern, host: &Host) -> Value {
 		HostState::Failed(error) => ("failed", json!({ "error": error })),
 	};
 	json!({ "id": host.id, "name": host.name, "kind": kind, "address": address,
-		"state": state, "detail": detail, "identity": host.identity,
+		"state": state, "detail": detail, "identity": host.link.identity,
 		"current": host.id == app.session.current_host() })
 }
 

@@ -1160,6 +1160,7 @@ fn block_items(app: &Tern) -> Vec<Item> {
 	let mut out = Vec::new();
 	if let Some(host) = s.host(s.current_host()) {
 		let ready = host
+			.plugins
 			.catalog
 			.plugins
 			.iter()
@@ -1501,7 +1502,7 @@ fn decorate(app: &mut Tern, list: stencil_kit::ListboxHandle<Tern>) {
 				app.ui.clear_children(ic);
 				app.ui.add_class(ic, "deck");
 				super::deck::mount(&mut app.ui, ic, &super::deck::Deck::pane(&app.session, pane), None);
-				if pane.alert.is_some()
+				if pane.signals.alert.is_some()
 					&& let Some(label) = app.ui.children(root).get(1).copied()
 				{
 					ui!(&mut app.ui, label => <span class="tn-pl-dot" role="img" aria-label="Needs attention" title="Needs attention"/>);
@@ -1741,7 +1742,7 @@ fn start_walk(app: &mut Tern) {
 		return;
 	};
 	let root = pane.file().map_or_else(
-		|| pane.cwd.clone(),
+		|| pane.dir.path.clone(),
 		|b| crate::gitinfo::root_of(&b.file.path).unwrap_or_else(|| b.file.dir()),
 	);
 	if app.palette.walk.as_ref().is_some_and(|(r, _)| *r == root) {
@@ -1870,7 +1871,7 @@ fn path_items(app: &Tern, query: &str) -> Vec<Item> {
 	let full = match path.strip_prefix("~/") {
 		Some(rest) => home.join(rest),
 		None if Path::new(path).is_absolute() => PathBuf::from(path),
-		None => pane.cwd.join(path),
+		None => pane.dir.path.join(path),
 	};
 	let exists = if crate::session::hosts::on_this_machine(host) {
 		std::fs::metadata(&full).is_ok_and(|m| m.is_file())
@@ -1915,7 +1916,7 @@ fn start_search(app: &mut Tern) {
 	let asked = app.session.focused().map(|pane| {
 		let dir = match pane.file() {
 			Some(b) if !b.is_note() => b.file.dir(),
-			_ => pane.cwd.clone(),
+			_ => pane.dir.path.clone(),
 		};
 		(crate::session::hosts::host_of(pane.id), dir, query)
 	});

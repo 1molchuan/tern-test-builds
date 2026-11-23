@@ -947,7 +947,7 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, x: f32, y: f32) {
 /// ([`crate::limits::allow_helper`]).
 fn limit_rows(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	let s = &app.session;
-	let Some(tab) = s.tabs.iter().find(|t| t.id == id) else {
+	let Some(tab) = s.tab_by_id(id) else {
 		return Vec::new();
 	};
 	let (limits, local) = (tab.limits, host_of(tab.space) == LOCAL);
@@ -1140,13 +1140,7 @@ fn ram_text(mib: NonZeroU32) -> String {
 
 /// Starts the limit sliders' draft for tab `id` in open menu `menu`.
 fn draft(app: &mut Tern, menu: MenuHandle, id: u64) {
-	let Some(was) = app
-		.session
-		.tabs
-		.iter()
-		.find(|t| t.id == id)
-		.map(|t| t.limits)
-	else {
+	let Some(was) = app.session.tab_by_id(id).map(|t| t.limits) else {
 		return;
 	};
 	app.menus.draft = Some(Draft {
@@ -1161,7 +1155,7 @@ fn draft(app: &mut Tern, menu: MenuHandle, id: u64) {
 
 /// Opens an overview card's menu without activating its tab or session.
 pub fn overview_tab(app: &mut Tern, id: u64, anchor: NodeId, x: f32, y: f32) {
-	let Some(tab) = app.session.tabs.iter().find(|t| t.id == id) else {
+	let Some(tab) = app.session.tab_by_id(id) else {
 		return;
 	};
 	let destinations: Vec<MenuItem<Tern>> = app
@@ -1231,7 +1225,7 @@ pub fn rename(app: &mut Tern) {
 /// Opens the shared rename field for a tab, active or not, at its card.
 fn rename_tab(app: &mut Tern, id: u64, anchor: NodeId) {
 	close(app);
-	let Some(tab) = app.session.tabs.iter().find(|t| t.id == id) else {
+	let Some(tab) = app.session.tab_by_id(id) else {
 		return;
 	};
 	let current = app.session.tab_title(tab);

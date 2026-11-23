@@ -610,10 +610,10 @@ pub fn focus_rows(app: &mut Tern) {
 pub fn here(app: &Tern) -> Option<NodeIx> {
 	let root = app.session.files.root()?;
 	let pane = app.session.focused()?;
-	if pane.cwd_host.is_some() || hosts::host_of(pane.id) != root.key.host || pane.file().is_some() {
+	if pane.dir.host.is_some() || hosts::host_of(pane.id) != root.key.host || pane.file().is_some() {
 		return None;
 	}
-	let rel = rel_of(&root.key.path, &pane.cwd)?;
+	let rel = rel_of(&root.key.path, &pane.dir.path)?;
 	let (node, exact) = root.tree.nearest(&rel);
 	(exact || node != root.tree.root()).then_some(node)
 }
@@ -981,11 +981,11 @@ fn sync_head(app: &mut Tern) {
 			live: root.live,
 			git: root.summary.clone(),
 			offline: host
-				.is_some_and(|h| !matches!(h.state, crate::session::hosts::HostState::Connected)),
+				.is_some_and(|h| !matches!(h.link.state, crate::session::hosts::HostState::Connected)),
 			unreported: app
 				.session
 				.focused()
-				.is_some_and(|p| p.body.is_program() && !p.cwd_reported),
+				.is_some_and(|p| p.body.is_program() && !p.dir.reported),
 		}
 	};
 	if app.tree.head.as_ref() == Some(&key) {
@@ -1489,7 +1489,7 @@ pub fn reveal_cwd(app: &mut Tern) {
 	let Some(pane) = app.session.focused() else {
 		return;
 	};
-	let (host, dir) = (hosts::host_of(pane.id), pane.cwd.clone());
+	let (host, dir) = (hosts::host_of(pane.id), pane.dir.path.clone());
 	reveal_path(app, host, &dir, true);
 }
 

@@ -364,7 +364,7 @@ impl Automation {
 pub fn run(app: &mut Tern) {
 	let _span = tracing::trace_span!("automation_batch").entered();
 	forget_gone(app);
-	for BrowserCall { caller, json } in app.session.take_browser_calls() {
+	for BrowserCall { caller, json } in app.session.out.take_browser_calls() {
 		let to = To::Script(caller);
 		let op = serde_json::from_str::<Json>(&json).unwrap_or(Json::Null);
 		if let Some(answer) = execute(app, &to, &op) {

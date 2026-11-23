@@ -27,7 +27,7 @@ pub fn rows(app: &Tern) -> Vec<Value> {
 	// The palette's "New <title> block" rows for the current host's blocks.
 	let s = &app.session;
 	if let Some(host) = s.host(s.current_host()) {
-		for entry in host.catalog.ready() {
+		for entry in host.plugins.catalog.ready() {
 			for block in entry.blocks.iter().filter(|block| block.palette) {
 				rows.push(json!({ "id": format!("{BLOCK}{}.{}", entry.id, block.id),
 					"label": format!("New {} block", block.title), "group": entry.name,
@@ -112,7 +112,7 @@ pub fn run_command(app: &mut Tern, id: &str) -> Result<String, String> {
 			},
 			Command::CloseTab => {
 				if app.session.tab().is_some() {
-					app.session.close_tab(app.session.active);
+					app.session.close_tab(app.session.nav.active);
 				}
 			},
 			Command::CloseSession => app.session.close_space(app.session.space),

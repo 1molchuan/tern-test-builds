@@ -476,7 +476,7 @@ pub fn warm_link(app: &mut Tern, id: u64, url: &str) {
 	let Some(pane) = app.session.pane(id) else {
 		return;
 	};
-	let profile = app.session.new_page_profile(&pane.cwd, host);
+	let profile = app.session.new_page_profile(&pane.dir.path, host);
 	app.ui.warm_web(&profile, url);
 }
 

@@ -105,7 +105,7 @@ impl Session {
 	/// then the built-in lenses this window leaves on.
 	pub(super) fn host_lenses(&self, host: HostId) -> Arc<dyn stencil_term::Lenses> {
 		match self.host(host) {
-			Some(h) => Arc::clone(&h.lenses) as Arc<dyn stencil_term::Lenses>,
+			Some(h) => Arc::clone(&h.plugins.lenses) as Arc<dyn stencil_term::Lenses>,
 			None => Arc::new(self.lenses.clone()),
 		}
 	}
@@ -115,7 +115,9 @@ impl Session {
 	pub fn plugin_pane(&self, host: HostId, kind: &str, args: Vec<String>) -> Option<PluginPane> {
 		if kind == stencil_plugins::catalog::CANVAS {
 			let machine = self.host(host)?;
-			if (host != hosts::LOCAL || machine.client.is_some()) && !machine.catalog.canvas {
+			if (host != hosts::LOCAL || machine.link.client.is_some())
+				&& !machine.plugins.catalog.canvas
+			{
 				return None;
 			}
 			return Some(PluginPane {
@@ -125,7 +127,7 @@ impl Session {
 				icon: String::from("sparkle"),
 			});
 		}
-		let (_, block) = self.host(host)?.catalog.block(kind)?;
+		let (_, block) = self.host(host)?.plugins.catalog.block(kind)?;
 		Some(PluginPane {
 			kind: kind.to_owned(),
 			args,
@@ -185,8 +187,8 @@ impl Session {
 	/// Writes a canvas envelope once its terminal transport exists.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) fn write_canvas(&mut self, pane: u64, bytes: Vec<u8>) {
-		self.pending_canvas.push((pane, bytes));
-		self.wake.wake();
+		self.plugin.pending_canvas.push((pane, bytes));
+		self.wakes.wake.wake();
 	}
 
 	/// Queues action `event` for canvas `pane`, delivered as its click would
@@ -196,8 +198,8 @@ impl Session {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) fn queue_canvas_action(&mut self, pane: u64, event: serde_json::Value) {
 		let canvas = crate::plugins::cx::canvas::get(self, pane);
-		self.canvas_actions.push((pane, event, canvas));
-		self.wake.wake();
+		self.out.canvas_actions.push((pane, event, canvas));
+		self.wakes.wake.wake();
 	}
 
 	/// Takes the queued canvas actions whose canvas this window can read
@@ -211,7 +213,7 @@ impl Session {
 		use crate::plugins::cx::canvas;
 
 		let mut ready = Vec::new();
-		for (pane, event, known) in std::mem::take(&mut self.canvas_actions) {
+		for (pane, event, known) in std::mem::take(&mut self.out.canvas_actions) {
 			if self
 				.pane(pane)
 				.and_then(|p| p.plugin.as_ref())
@@ -223,7 +225,7 @@ impl Session {
 			// no canvas at all.
 			match canvas::get(self, pane) {
 				Some(now) => ready.push((pane, event, known.unwrap_or(now))),
-				None => self.canvas_actions.push((pane, event, known)),
+				None => self.out.canvas_actions.push((pane, event, known)),
 			}
 		}
 		ready
@@ -233,6 +235,7 @@ impl Session {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) fn queued_canvas(&self, pane: u64) -> impl Iterator<Item = &[u8]> {
 		self
+			.plugin
 			.pending_canvas
 			.iter()
 			.filter_map(move |(id, bytes)| (*id == pane).then_some(bytes.as_slice()))
@@ -240,12 +243,12 @@ impl Session {
 
 	/// Flushes pending canvas input, dropping envelopes for closed panes.
 	pub(super) fn flush_canvas(&mut self) {
-		for (pane, bytes) in std::mem::take(&mut self.pending_canvas) {
+		for (pane, bytes) in std::mem::take(&mut self.plugin.pending_canvas) {
 			if let Some(p) = self.pane_mut(pane) {
 				if let Some(term) = p.term.as_mut() {
 					term.write(&bytes);
 				} else {
-					self.pending_canvas.push((pane, bytes));
+					self.plugin.pending_canvas.push((pane, bytes));
 				}
 			}
 		}
@@ -266,7 +269,7 @@ impl Session {
 			let name = self.host(host).map_or("this host", |h| h.name.as_str());
 			tracing::warn!(host, kind, "no plugin block type for a route decision");
 			let sub = format!("No plugin on {name} defines block type {kind}");
-			self.toasts.push(Toast {
+			self.out.toasts.push(Toast {
 				level: ToastLevel::Error,
 				text: String::from("Could not open the block"),
 				sub,
@@ -295,7 +298,7 @@ impl Session {
 	/// this machine's reload reaches the window's plugins too.
 	pub(super) fn hear_reload(&mut self, host: HostId, json: &str, plugin: &str) {
 		if host == hosts::LOCAL {
-			self.window_reload = Some(match self.window_reload.take() {
+			self.out.window_reload = Some(match self.out.window_reload.take() {
 				// Two different reloads before the window got to them.
 				Some(pending) if pending != plugin => String::new(),
 				_ => plugin.to_owned(),
@@ -304,21 +307,16 @@ impl Session {
 		self.hear_catalog(host, Some(json));
 	}
 
-	/// The plugin this machine's daemon reloaded since the last call (empty:
-	/// all of them; `None`: none): the window's plugins reload the same.
-	pub const fn take_window_reload(&mut self) -> Option<String> {
-		self.window_reload.take()
-	}
-
 	/// Makes `catalog` host `host`'s: its mirrored screens' claims follow at
 	/// once, and its problems are announced.
 	fn set_catalog(&mut self, host: HostId, catalog: Catalog) {
 		let Some(h) = self.host_mut(host) else {
 			return;
 		};
-		if h.catalog == catalog {
+		if !h.plugins.change_catalog(catalog) {
 			return;
 		}
+		let catalog = &h.plugins.catalog;
 		let failed = catalog.plugins.iter().filter_map(|e| match &e.status {
 			Status::Failed(error) => Some(error.as_str()),
 			Status::Ready | Status::Disabled => None,
@@ -338,12 +336,9 @@ impl Session {
 			sub:   first.lines().next().unwrap_or_default().to_owned(),
 			pane:  None,
 		});
-		h.rules.set(catalog.clone());
-		h.catalog = catalog;
-		h.plugin_version += 1;
 		tracing::debug!(host, "plugin catalog changed");
-		self.toasts.extend(toast);
-		self.plugin_version += 1;
+		self.out.toasts.extend(toast);
+		self.plugin.version += 1;
 		self.touch();
 	}
 
@@ -368,6 +363,7 @@ impl Session {
 	/// the block shows ([`Self::retry_lens_views`]); true when it showed.
 	fn put_lens_view(&mut self, pane: u64, block: u32, view: Option<Value>) -> bool {
 		self
+			.plugin
 			.pending_views
 			.retain(|v| (v.pane, v.block) != (pane, block));
 		let Some(key) = SurfaceId::new(block) else {
@@ -377,6 +373,7 @@ impl Session {
 			return screen.set_lens_view(key, view);
 		}
 		self
+			.plugin
 			.pending_views
 			.push(PendingView { pane, block, view, since: Instant::now() });
 		false
@@ -396,11 +393,11 @@ impl Session {
 	/// those older than [`VIEW_WAIT`] at `now` and those of gone panes. True
 	/// when one showed.
 	pub(super) fn retry_lens_views(&mut self, now: Instant) -> bool {
-		if self.pending_views.is_empty() {
+		if self.plugin.pending_views.is_empty() {
 			return false;
 		}
 		let mut shown = false;
-		for pending in std::mem::take(&mut self.pending_views) {
+		for pending in std::mem::take(&mut self.plugin.pending_views) {
 			if self.pane(pending.pane).is_none()
 				|| now.saturating_duration_since(pending.since) >= VIEW_WAIT
 			{
@@ -410,7 +407,7 @@ impl Session {
 			let key = SurfaceId::new(pending.block);
 			match key.and_then(|key| self.lens_screen(pending.pane, key).map(|s| (key, s))) {
 				Some((key, screen)) => shown |= screen.set_lens_view(key, pending.view),
-				None => self.pending_views.push(pending),
+				None => self.plugin.pending_views.push(pending),
 			}
 		}
 		shown
@@ -421,6 +418,7 @@ impl Session {
 	pub(super) fn hear_effects(&mut self, json: &str) {
 		match serde_json::from_str::<Vec<Effect>>(json) {
 			Ok(effects) => self
+				.out
 				.plugin_effects
 				.extend(effects.into_iter().map(|e| (None, e))),
 			Err(error) => tracing::warn!(error = %error, "cannot decode plugin effects"),
@@ -440,14 +438,8 @@ impl Session {
 	/// Makes `widgets` the ones host `host`'s plugins' host halves offer.
 	pub(super) fn set_host_widgets(&mut self, host: HostId, widgets: Vec<HostWidget>) {
 		if let Some(h) = self.host_mut(host) {
-			h.widgets = widgets;
+			h.plugins.widgets = widgets;
 		}
-	}
-
-	/// What host plugins asked of the window since the last call, with the
-	/// pane each came from when known, oldest first.
-	pub fn take_plugin_effects(&mut self) -> Vec<(Option<u64>, Effect)> {
-		std::mem::take(&mut self.plugin_effects)
 	}
 
 	/// Pane `pane`'s lens block `block` heard user event `event` (JSON) from
@@ -456,13 +448,13 @@ impl Session {
 	/// its state).
 	pub fn block_event(&self, pane: u64, block: u32, event: String) {
 		let host = hosts::host_of(pane);
-		if let Some(client) = self.host(host).and_then(|h| h.client.as_ref()) {
+		if let Some(client) = self.host(host).and_then(|h| h.link.client.as_ref()) {
 			client.block_event(hosts::native(pane), block, event);
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			return;
 		}
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		if let Some(local) = &self.plugins
+		if let Some(local) = &self.plugin.local
 			&& host == LOCAL
 		{
 			let seed = SurfaceId::new(block)
@@ -478,7 +470,7 @@ impl Session {
 	/// ([`crate::daemon::client::Client::runs_widget_actions`]), or this
 	/// machine's plugins run here.
 	pub fn runs_widget_actions(&self, host: HostId) -> bool {
-		match self.host(host).and_then(|h| h.client.as_ref()) {
+		match self.host(host).and_then(|h| h.link.client.as_ref()) {
 			Some(client) => client.runs_widget_actions(),
 			None => {
 				cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))
@@ -496,12 +488,12 @@ impl Session {
 		plugin: &str,
 		action: stencil_plugins::widget::WidgetAction,
 	) {
-		if let Some(client) = self.host(host).and_then(|h| h.client.as_ref()) {
+		if let Some(client) = self.host(host).and_then(|h| h.link.client.as_ref()) {
 			client.widget_action(plugin, action);
 			return;
 		}
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		if let Some(local) = &self.plugins
+		if let Some(local) = &self.plugin.local
 			&& host == hosts::LOCAL
 		{
 			local.runtime.widget_action(plugin, action, None);
@@ -512,14 +504,14 @@ impl Session {
 	/// catalogs arrive as updates); this machine's runtime here reloads (or
 	/// starts again, when the plugins directory moved).
 	pub fn reload_plugins(&mut self) {
-		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
+		for client in self.hosts.iter().filter_map(|h| h.link.client.as_ref()) {
 			client.reload_plugins();
 		}
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		{
 			let paths = crate::plugins::paths();
 			let switches = crate::plugins::switches_for(self);
-			if let Some(local) = &mut self.plugins
+			if let Some(local) = &mut self.plugin.local
 				&& paths == local.paths
 			{
 				if local.runtime.reload(switches) {
@@ -534,11 +526,11 @@ impl Session {
 				.filter(|p| p.plugin.is_some() && hosts::host_of(p.id) == LOCAL && p.term.is_some())
 				.map(|p| p.id)
 				.collect();
-			self.plugins = None;
+			self.plugin.local = None;
 			if !self.attached() {
 				self.set_host_widgets(LOCAL, Vec::new());
 				self.start_local_plugins();
-				if self.plugins.is_none() {
+				if self.plugin.local.is_none() {
 					self.hear_local_catalog(Catalog::default());
 				}
 			}
@@ -569,11 +561,11 @@ impl Session {
 		let Some(paths) = crate::plugins::paths() else {
 			return;
 		};
-		let wake = self.wake.clone();
+		let wake = self.wakes.wake.clone();
 		let switches = crate::plugins::switches_for(self);
-		let runtime = Runtime::load(paths.clone(), switches, wake, self.plugin_clock.clone());
+		let runtime = Runtime::load(paths.clone(), switches, wake, self.plugin.clock.clone());
 		let catalog = runtime.catalog().clone();
-		self.plugins = Some(Local {
+		self.plugin.local = Some(Local {
 			runtime,
 			paths: Some(paths),
 			inboxes: HashMap::new(),
@@ -585,10 +577,10 @@ impl Session {
 	/// This machine's plugins here, started on first use.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	fn local_plugins(&mut self) -> Option<&mut Local> {
-		if self.plugins.is_none() {
+		if self.plugin.local.is_none() {
 			self.start_local_plugins();
 		}
-		self.plugins.as_mut()
+		self.plugin.local.as_mut()
 	}
 
 	/// The lenses of pane `id` running here: its plugins' claims run on
@@ -639,16 +631,17 @@ impl Session {
 	/// runtime here.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub(super) fn start_block_here(&mut self, id: u64, plugin: &PluginPane, cwd: &Path) {
-		let (colors, scrollback, surfaces) = (self.colors, self.scrollback, self.surface_env);
+		let (colors, scrollback, surfaces) =
+			(self.looks.theme, self.looks.scrollback, self.looks.surfaces);
 		let builtin = self.lenses.clone();
 		let panes = self.pane_infos_here(Some(id));
 		if plugin.kind == stencil_plugins::catalog::CANVAS
 			&& self.local_plugins().is_none()
-			&& self.wake_ready
+			&& self.wakes.ready
 		{
-			let runtime = Runtime::native(self.wake.clone(), self.plugin_clock.clone());
+			let runtime = Runtime::native(self.wakes.wake.clone(), self.plugin.clock.clone());
 			let catalog = runtime.catalog().clone();
-			self.plugins =
+			self.plugin.local =
 				Some(Local { runtime, paths: None, inboxes: HashMap::new(), states: HashMap::new() });
 			self.hear_local_catalog(catalog);
 		}
@@ -687,7 +680,7 @@ impl Session {
 			Err(error) => {
 				tracing::warn!(id, kind = plugin.kind, error, "cannot start plugin block");
 				pane.error = Some(error.clone());
-				self.toasts.push(Toast {
+				self.out.toasts.push(Toast {
 					level: ToastLevel::Error,
 					text:  String::from("Could not start the block"),
 					sub:   error,
@@ -703,7 +696,7 @@ impl Session {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) fn sync_panes_here(&self) {
 		#[cfg(hosts)]
-		if let Some(local) = &self.plugins {
+		if let Some(local) = &self.plugin.local {
 			local.runtime.set_panes(self.pane_infos_here(None));
 		}
 	}
@@ -719,13 +712,13 @@ impl Session {
 			.filter(|p| hosts::host_of(p.id) == LOCAL && (p.term.is_some() || Some(p.id) == starting))
 			.map(|p| PaneInfo {
 				pane:    p.id,
-				cwd:     Some(p.cwd.to_string_lossy().into_owned()),
+				cwd:     Some(p.dir.path.to_string_lossy().into_owned()),
 				program: p
 					.plugin
 					.as_ref()
 					.map_or_else(|| p.program_name(), |b| b.kind.clone()),
 				title:   p.label(),
-				busy:    p.running.is_some() && p.exited.is_none(),
+				busy:    p.commands.running.is_some() && p.exited.is_none(),
 			})
 			.collect()
 	}
@@ -737,8 +730,8 @@ impl Session {
 	/// without one, and in a window, whose plugins run on real time.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub fn tick_plugin_clock(&self, now_ms: f64) -> Option<f64> {
-		self.plugin_clock.set(now_ms);
-		self.plugin_clock.next_due_ms()
+		self.plugin.clock.set(now_ms);
+		self.plugin.clock.next_due_ms()
 	}
 
 	/// Whether host-half work a headless session's plugin clock made due is
@@ -747,7 +740,7 @@ impl Session {
 	/// block's output still parsed in the background). Never in a window.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub fn plugin_clock_work(&self) -> bool {
-		self.plugin_clock.is_manual() && (self.plugin_clock.behind() || self.plugin_output_pending())
+		self.plugin.clock.is_manual() && (self.plugin.clock.behind() || self.plugin_output_pending())
 	}
 
 	/// Whether this machine's plugins here have nothing under way: every
@@ -756,7 +749,7 @@ impl Session {
 	/// timers or for the world.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub fn plugins_quiet(&self) -> bool {
-		self.plugins.as_ref().is_none_or(|l| l.runtime.quiet()) && !self.plugin_output_pending()
+		self.plugin.local.as_ref().is_none_or(|l| l.runtime.quiet()) && !self.plugin_output_pending()
 	}
 
 	/// Whether this machine's plugins here wait on a headless session's
@@ -766,9 +759,13 @@ impl Session {
 	/// waiting for work that is not coming. Never in a window.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub fn plugins_wait_for_clock(&self) -> bool {
-		self.plugin_clock.next_due_ms().is_some()
-			&& !self.plugin_clock.behind()
-			&& self.plugins.as_ref().is_some_and(|l| l.runtime.quiet())
+		self.plugin.clock.next_due_ms().is_some()
+			&& !self.plugin.clock.behind()
+			&& self
+				.plugin
+				.local
+				.as_ref()
+				.is_some_and(|l| l.runtime.quiet())
 			&& !self.plugin_output_pending()
 	}
 
@@ -777,7 +774,11 @@ impl Session {
 	/// background.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	fn plugin_output_pending(&self) -> bool {
-		self.plugins.as_ref().is_some_and(|l| l.runtime.has_outs())
+		self
+			.plugin
+			.local
+			.as_ref()
+			.is_some_and(|l| l.runtime.has_outs())
 			|| self
 				.panes
 				.iter()
@@ -790,9 +791,13 @@ impl Session {
 	pub(super) fn poll_plugins(&mut self) -> bool {
 		#[cfg(hosts)]
 		{
-			let stale = self.plugins.as_ref().is_some_and(|l| l.runtime.stale());
+			let stale = self
+				.plugin
+				.local
+				.as_ref()
+				.is_some_and(|l| l.runtime.stale());
 			let switches = stale.then(|| crate::plugins::switches_for(self));
-			let Some(local) = &mut self.plugins else {
+			let Some(local) = &mut self.plugin.local else {
 				return false;
 			};
 			let reloaded = switches
@@ -824,14 +829,19 @@ impl Session {
 		match out {
 			Out::LensView { pane, block, view } => return self.put_lens_view(pane, block, view),
 			Out::PaneBytes { pane, bytes } => {
-				if let Some(inbox) = self.plugins.as_ref().and_then(|l| l.inboxes.get(&pane)) {
+				if let Some(inbox) = self
+					.plugin
+					.local
+					.as_ref()
+					.and_then(|l| l.inboxes.get(&pane))
+				{
 					inbox.push_bytes(bytes.into());
 				}
 			},
 			// The block's link reports the status; the poll reaps it.
 			Out::PaneExit { pane, status } => tracing::debug!(id = pane, status, "plugin block ended"),
 			Out::PaneState { pane, state } => {
-				if let Some(local) = &mut self.plugins {
+				if let Some(local) = &mut self.plugin.local {
 					local.states.insert(pane, state);
 				}
 			},
@@ -842,6 +852,7 @@ impl Session {
 					Target::All => None,
 				};
 				self
+					.out
 					.plugin_effects
 					.extend(effects.into_iter().map(|e| (pane, e)));
 				return true;
@@ -852,7 +863,7 @@ impl Session {
 				}
 			},
 			Out::Widgets => {
-				let widgets = self.plugins.as_ref().map(|l| l.runtime.widgets());
+				let widgets = self.plugin.local.as_ref().map(|l| l.runtime.widgets());
 				if let Some(widgets) = widgets.filter(|_| !self.attached()) {
 					self.set_host_widgets(LOCAL, widgets);
 					return true;
@@ -878,18 +889,18 @@ impl Session {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		{
 			use crate::plugins::Event;
-			let Some(local) = self.plugins.as_ref().filter(|_| !self.attached()) else {
+			let Some(local) = self.plugin.local.as_ref().filter(|_| !self.attached()) else {
 				return;
 			};
 			let here = |pane: u64| hosts::host_of(pane) == LOCAL;
-			for event in self.plugin_events.get(heard..).unwrap_or_default() {
+			for event in self.plugin.events.get(heard..).unwrap_or_default() {
 				let hook = match event {
 					Event::CommandStarted { pane, line } => HostEvent::CommandStarted {
 						pane: *pane,
 						line: line.clone(),
 						cwd:  self
 							.pane(*pane)
-							.map(|p| p.cwd.to_string_lossy().into_owned()),
+							.map(|p| p.dir.path.to_string_lossy().into_owned()),
 					},
 					Event::CommandFinished { pane, line, status, took_ms } => {
 						HostEvent::CommandFinished {
@@ -999,13 +1010,13 @@ mod tests {
 		let (mut s, id, inbox) = mirrored();
 		let view = json!({"k": "text", "p": {"text": "hi"}}).to_string();
 		assert!(!s.hear_lens_view(id, 1, Some(view.clone())), "no block yet");
-		assert_eq!(s.pending_views.len(), 1);
+		assert_eq!(s.plugin.pending_views.len(), 1);
 		// A newer view for the block replaces the waiting one.
 		assert!(!s.hear_lens_view(id, 1, Some(view)));
-		assert_eq!(s.pending_views.len(), 1);
+		assert_eq!(s.plugin.pending_views.len(), 1);
 		inbox.push(b"\x1b]133;C;cmdline=tern-hello\\ a\x07one\r\n");
 		s.poll();
-		assert!(s.pending_views.is_empty(), "shown once the block arrived");
+		assert!(s.plugin.pending_views.is_empty(), "shown once the block arrived");
 		assert_eq!(native(&s, id).as_deref(), Some("hi"));
 		// With the block there, a view shows at once.
 		let bye = json!({"k": "text", "p": {"text": "bye"}}).to_string();
@@ -1018,24 +1029,24 @@ mod tests {
 		let (mut s, id, _inbox) = mirrored();
 		assert!(!s.hear_lens_view(id, 7, None));
 		assert!(!s.retry_lens_views(Instant::now()));
-		assert_eq!(s.pending_views.len(), 1, "still waiting");
+		assert_eq!(s.plugin.pending_views.len(), 1, "still waiting");
 		assert!(!s.retry_lens_views(Instant::now() + VIEW_WAIT));
-		assert!(s.pending_views.is_empty(), "dropped after the wait");
+		assert!(s.plugin.pending_views.is_empty(), "dropped after the wait");
 
 		assert!(!s.hear_lens_view(id, 7, None));
 		s.close_pane(id);
 		assert!(!s.retry_lens_views(Instant::now()));
-		assert!(s.pending_views.is_empty(), "dropped with its pane");
+		assert!(s.plugin.pending_views.is_empty(), "dropped with its pane");
 	}
 
 	#[test]
 	fn a_bad_view_or_catalog_is_ignored() {
 		let (mut s, id, _inbox) = mirrored();
 		assert!(!s.hear_lens_view(id, 1, Some(String::from("{"))));
-		assert!(s.pending_views.is_empty());
-		let before = s.plugin_version;
+		assert!(s.plugin.pending_views.is_empty());
+		let before = s.plugin.version;
 		s.hear_catalog(super::LOCAL, Some("not json"));
-		assert_eq!(s.plugin_version, before);
+		assert_eq!(s.plugin.version, before);
 	}
 
 	#[test]
@@ -1051,14 +1062,17 @@ mod tests {
 		};
 		let json = catalog.to_json();
 		s.hear_catalog(super::LOCAL, Some(&json));
-		assert_eq!(s.plugin_version, 1);
+		assert_eq!(s.plugin.version, 1);
 		assert_eq!(
-			s.toasts.last().map(|t| (t.text.as_str(), t.sub.as_str())),
+			s.out
+				.toasts
+				.last()
+				.map(|t| (t.text.as_str(), t.sub.as_str())),
 			Some(("1 plugin has problems", "host.luau:3: boom"))
 		);
-		let toasts = s.toasts.len();
+		let toasts = s.out.toasts.len();
 		s.hear_catalog(super::LOCAL, Some(&json));
-		assert_eq!((s.plugin_version, s.toasts.len()), (1, toasts), "unchanged: nothing new");
+		assert_eq!((s.plugin.version, s.out.toasts.len()), (1, toasts), "unchanged: nothing new");
 	}
 
 	fn routing_session() -> (Session, u8, u64, u64) {
@@ -1242,7 +1256,7 @@ mod tests {
 			(native(over), native(local)),
 			(native(top), native(over))
 		]);
-		s.close_tab(s.active);
+		s.close_tab(s.nav.active);
 		for pane in [local, over, top, beside] {
 			assert!(s.pane(pane).is_none(), "nothing left in the deck");
 		}

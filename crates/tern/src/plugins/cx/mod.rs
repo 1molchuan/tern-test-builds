@@ -300,12 +300,9 @@ impl UserData for Cx<'_> {
 			|_, cx, (level_name, text, sub): (String, String, Option<String>)| {
 				let level = level(&level_name)?;
 				let mut app = borrow(&cx.app)?;
-				app.session.toasts.push(Toast {
-					level,
-					text,
-					sub: sub.unwrap_or_default(),
-					pane: None,
-				});
+				app.session
+					.out
+					.toast(Toast { level, text, sub: sub.unwrap_or_default(), pane: None });
 				Ok(())
 			},
 		);

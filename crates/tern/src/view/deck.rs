@@ -100,7 +100,7 @@ impl Mark {
 			Some(State::Done) if current => Some(Self::Done),
 			_ => p.busy().then_some(Self::Working),
 		};
-		let seen = p.alert.map(|alert| match alert {
+		let seen = p.signals.alert.map(|alert| match alert {
 			Alert::Waiting => Self::Waiting,
 			Alert::Failed | Alert::Exited(_) => Self::Failed,
 			Alert::Done(status) if status != 0 => Self::Failed,

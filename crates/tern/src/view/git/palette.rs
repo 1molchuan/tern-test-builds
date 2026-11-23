@@ -1273,7 +1273,7 @@ pub fn choose(app: &mut Tern, action: Action) {
 			let place = super::focused_root(app)
 				.or_else(|| {
 					let pane = app.session.focused()?;
-					Some(Place::new(hosts::host_of(pane.id), pane.cwd.clone()))
+					Some(Place::new(hosts::host_of(pane.id), pane.dir.path.clone()))
 				})
 				.unwrap_or_else(|| Place::local(crate::session::home_dir()));
 			let form = if action == Action::CloneRepo {

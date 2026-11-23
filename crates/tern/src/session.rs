@@ -64,6 +64,7 @@ use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::{
 	attention::{self, AttentionState},
+	daemon::looks::Looks,
 	layout::{self, Axis, Dir, Floor, Node, Place},
 	limits::{Limits, Room, TabLimits},
 	plugins::TurnEnd,
@@ -119,921 +120,6 @@ pub enum Landing {
 	Edge(Dir),
 }
 
-/// A command the shell reported started (OSC 133;C).
-#[derive(Clone, Debug)]
-pub struct Running {
-	/// The command line (empty when the shell sent none).
-	pub line:    String,
-	/// When it started, on the clock durations are measured on
-	/// ([`stencil_time::clock::instant`]).
-	pub started: Instant,
-}
-
-/// A command the shell reported finished (OSC 133;D).
-#[derive(Clone, Debug)]
-pub struct Finished {
-	/// The command line.
-	pub line:   String,
-	/// Its exit status.
-	pub status: i32,
-	/// How long it ran.
-	pub took:   Duration,
-}
-
-/// A command a pane ran, as its history keeps it ([`Pane::ran`]).
-#[derive(Clone, Debug)]
-pub struct Ran {
-	/// The command line.
-	pub line:   String,
-	/// Its exit status.
-	pub status: i32,
-	/// How long it ran.
-	pub took:   Duration,
-	/// When it finished, on the wall clock ([`stencil_time::clock::now`]).
-	pub at:     jiff::Timestamp,
-	/// Where its output starts in the pane's scrollback
-	/// ([`stencil_term::Screen::command_row`]).
-	pub row:    Option<u64>,
-}
-
-/// How many finished commands a pane's history keeps ([`Pane::ran`]).
-pub const RAN: usize = 9;
-
-/// Something a pane did while nobody was looking.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Alert {
-	/// It rang the bell.
-	Bell,
-	/// A long command finished with this status.
-	Done(i32),
-	/// The program exited with this (failing) status.
-	Exited(i32),
-	/// A program waits on the user: it says it is blocked (OSC 7501), or,
-	/// not reporting its status, sent a notification (OSC 9/99/777).
-	Waiting,
-	/// Its program says it finished a piece of work (OSC 7501 `done`).
-	Finished,
-	/// Its program says it failed and stopped (OSC 7501 `error`).
-	Failed,
-}
-
-impl Alert {
-	/// Whether it calls a parked pane back for attention (anything but a
-	/// bell): its card moves to the deck's calling stack ([`park`]).
-	pub const fn is_calling(self) -> bool {
-		!matches!(self, Self::Bell)
-	}
-}
-
-/// What a block shows: its own program, a web page, a file, the machine's
-/// processes, a repository, a database, a notebook, a task board, a
-/// host's display or the conversation with Carly.
-pub enum Body {
-	/// A program on a pseudoterminal (a shell or agent block).
-	Program,
-	/// A browser block's page; such a pane runs no program.
-	Browser(Page),
-	/// A file block ([`file`]); such a pane runs no program.
-	File(Box<FileBlock>),
-	/// A task-manager block ([`procs`]); such a pane runs no program.
-	Procs(ProcsBlock),
-	/// A git block ([`git`]); such a pane runs no program. Only desktop
-	/// windows show its repository; elsewhere it stands as a card.
-	Git(git::GitBlock),
-	/// A SQLite block ([`sqlite`]); such a pane runs no program.
-	Sqlite(Box<SqliteBlock>),
-	/// A notebook block ([`notebook`]); such a pane runs no program (its
-	/// kernel is each window's).
-	Notebook(Box<NotebookBlock>),
-	/// A board block ([`board`]); such a pane runs no program (the loaded
-	/// board and its document are each window's).
-	Board(Box<BoardBlock>),
-	/// A canvas block ([`canvas`]); such a pane runs no program (the
-	/// editor and its undo history are each window's).
-	Canvas(Box<CanvasBlock>),
-	/// A screen block ([`screen`]); such a pane runs no program (the
-	/// session with its host is each window's).
-	Screen(ScreenBlock),
-	/// A profile block ([`profiler`]); such a pane runs no program (the
-	/// recording and the loaded profile are each window's).
-	Profile(Box<ProfileBlock>),
-	/// A Carly block ([`carly`]); such a pane runs no program (the
-	/// conversation is each window's Carly).
-	Carly,
-	/// A chooser block ([`chooser`]): what a new tab or split opens while
-	/// [`Settings::new_blocks`] asks; such a pane runs no program.
-	Chooser,
-}
-
-impl Body {
-	/// Whether the block runs a program of its own.
-	pub const fn is_program(&self) -> bool {
-		matches!(self, Self::Program)
-	}
-
-	/// The glyph lists of blocks show for it: a terminal, a globe, the
-	/// file's type, the activity trace.
-	pub fn icon(&self) -> stencil_tern_icons::Icon {
-		match self {
-			Self::Program => stencil_tern_icons::Icon::Terminal,
-			Self::Browser(_) => stencil_tern_icons::Icon::Globe,
-			Self::File(block) => block.glyph().icon(),
-			Self::Procs(_) => stencil_tern_icons::Icon::Activity,
-			Self::Git(_) => stencil_tern_icons::Icon::Branch,
-			Self::Sqlite(_) => stencil_tern_icons::Icon::Database,
-			Self::Notebook(_) => stencil_tern_icons::Icon::AppPython,
-			Self::Board(_) => stencil_tern_icons::Icon::Kanban,
-			Self::Canvas(_) => stencil_tern_icons::Icon::Sketch,
-			Self::Screen(_) => stencil_tern_icons::Icon::Monitor,
-			Self::Profile(_) => stencil_tern_icons::Icon::Flame,
-			Self::Carly => stencil_tern_icons::Icon::Message,
-			Self::Chooser => stencil_tern_icons::Icon::Plus,
-		}
-	}
-}
-
-/// One block: a program on a pseudoterminal, a web page (a browser block),
-/// a file (a file block), the processes (a task-manager block) or another
-/// block kind (git, SQLite, notebook, board): its [`Body`].
-pub struct Pane {
-	/// Stable id (the view's grid key).
-	pub id:                  u64,
-	/// The program, `None` before it starts, after it exits or when it
-	/// could not start.
-	pub term:                Option<Terminal>,
-	/// The working directory: where it started, then what the shell reports
-	/// (OSC 7), or, with no shell reporting it (an agent), where its daemon
-	/// sees its program work.
-	pub cwd:                 PathBuf,
-	/// The host that reported `cwd` when it isn't this machine (`ssh` in the
-	/// pane, or a remote host's shell): `cwd` names a directory there.
-	pub cwd_host:            Option<String>,
-	/// The shell reported its directory (OSC 7) at least once; otherwise
-	/// `cwd` is where it started or where its program moved.
-	pub cwd_reported:        bool,
-	/// The title the program set (OSC 0/2), empty when none. The running
-	/// command's first surface clears it: until then it is the shell's.
-	pub title:               String,
-	/// The running command opened a surface (a program speaking the surface
-	/// protocol); a new command resets it.
-	pub surfaced:            bool,
-	/// Monotonic identity of the latest shell-reported command start.
-	pub command_generation:  u64,
-	/// Identity of the command in `last`, never inferred from its text.
-	pub finished_generation: Option<u64>,
-	/// The command running now.
-	pub running:             Option<Running>,
-	/// The last command that finished.
-	pub last:                Option<Finished>,
-	/// The commands that finished, newest first ([`Self::last`] the first),
-	/// at most [`RAN`]: the Last command widget's card lists them.
-	pub ran:                 VecDeque<Ran>,
-	/// When the running command started, on the wall clock, and where its
-	/// output starts in the scrollback ([`stencil_term::Screen::command_row`]).
-	pub run_mark:            Option<(jiff::Timestamp, Option<u64>)>,
-	/// The program exited with this status (the pane stays to show it).
-	pub exited:              Option<i32>,
-	/// Why the program could not start.
-	pub error:               Option<String>,
-	/// The newest unseen [`Alert`] (the inbox keeps the rest).
-	pub alert:               Option<Alert>,
-	/// Bells rung so far (the view flashes when it grows).
-	pub bells:               u32,
-	/// Pieces of work its program said it finished so far (OSC 7501
-	/// `done`; the view closes the edge ring when it grows).
-	pub turns:               u32,
-	/// When its program's status ([`Pane::state`]) last changed
-	/// ([`stencil_time::clock::now`]: pinned in headless runs); `None` before
-	/// it said any or once it cleared it. The Agents widget's card tells how
-	/// long each agent has been working or waiting.
-	pub state_since:         Option<jiff::Timestamp>,
-	/// Progress the program reported (OSC 9;4): state and percent.
-	pub progress:            Option<(ProgressState, u8)>,
-	/// The running command reported its status or progress at least once,
-	/// so what it says, not its lifetime, says whether it works
-	/// ([`Pane::busy`]).
-	pub reports:             bool,
-	/// What an agent block runs through the login shell; `None` for a
-	/// shell block.
-	pub command:             Option<String>,
-	/// An agent prompt queued or submitted before its program said it took
-	/// it up (working or blocked).
-	pub agent_pending:       bool,
-	/// A window-owned agent prompt, handed to its program once input is ready.
-	pub agent_prompt:        Option<String>,
-	/// Why a queued prompt cannot be delivered; reported by agent list/wait.
-	pub agent_error:         Option<String>,
-	/// Carly prompted the agent's turn, queued or under way. A user prompt or
-	/// the program leaving work clears it ([`Pane::carly_working`]).
-	pub carly_turn:          bool,
-	/// The omp session file its daemon listed it with (`omp_session_file`)
-	/// as the window attached, or again after its link came back, or that
-	/// the window it moved from knew: what an omp that reported its session
-	/// before this window saw its output runs (`Pane::omp_session`).
-	pub listed_omp_session:  Option<String>,
-	/// Chat session handle tracked from OSC 1337 user variables across OSC 133
-	/// command boundaries (`shell_events`).
-	handles:                 shell_events::HandleTracker,
-	/// The exited program's screen, its surfaces closed (kept to draw the
-	/// transcript it left without its live parts).
-	pub ended:               Option<Terminal>,
-	/// What it shows.
-	pub body:                Body,
-	/// The note attached to it (`note:<id>`, [`Session::pane_note`]):
-	/// the structure names it, so it outlives every block showing it.
-	pub note:                Option<String>,
-	/// The plugin block it runs in place of a program ([`Body::Program`]
-	/// still: its host runs the block like a program).
-	pub plugin:              Option<PluginPane>,
-	/// What the tmux client running in it shows, as its daemon reports
-	/// ([`tmux`]); `None` while none runs there.
-	pub tmux:                Option<tmux::Tmux>,
-	/// Its program exiting with status 0 ends its whole session (`tern new
-	/// … --end-on-success`); the structure keeps it.
-	pub end_on_success:      bool,
-	/// Whether `title` only names `cwd` ([`echoes_dir`]) as last worked out,
-	/// with what it was worked out from: it reads the home directory and
-	/// this machine's name, which a frame asking every pane's label must
-	/// not do again while title and directory hold.
-	echo:                    RefCell<Option<Echo>>,
-	/// What the views outside its surface views last saw of its program's
-	/// surfaces ([`Session::poll`]).
-	surface_facts:           Option<SurfaceFacts>,
-}
-
-/// What views other than a pane's surface views read of its program's
-/// surfaces: the live surface, its title (the pane's label), the program's
-/// name, whether it listens and whether it speaks omp. A surface frame
-/// changing none of them changes only the pane's screen ([`Session::poll`]).
-#[derive(Debug, PartialEq, Eq)]
-struct SurfaceFacts {
-	/// The live surface.
-	live:      Option<stencil_term::SurfaceId>,
-	/// Its title.
-	title:     Option<String>,
-	/// The program's name.
-	app:       Option<String>,
-	/// The program listens.
-	listening: bool,
-	/// The live surface speaks omp.
-	omp:       bool,
-}
-
-impl SurfaceFacts {
-	/// What `surfaces` show now.
-	fn of(surfaces: &stencil_term::Surfaces) -> Self {
-		let live = surfaces.live();
-		Self {
-			live:      live.map(stencil_term::Surface::key),
-			title:     live
-				.and_then(stencil_term::Surface::title)
-				.map(str::to_owned),
-			app:       surfaces.app().map(str::to_owned),
-			listening: surfaces.listening(),
-			omp:       live.is_some_and(stencil_term::Surface::speaks_omp),
-		}
-	}
-
-	/// Whether `surfaces` still show these, without allocating.
-	fn holds(&self, surfaces: &stencil_term::Surfaces) -> bool {
-		let live = surfaces.live();
-		self.live == live.map(stencil_term::Surface::key)
-			&& self.title.as_deref() == live.and_then(stencil_term::Surface::title)
-			&& self.app.as_deref() == surfaces.app()
-			&& self.listening == surfaces.listening()
-			&& self.omp == live.is_some_and(stencil_term::Surface::speaks_omp)
-	}
-}
-
-/// A [`Pane::program_title`] verdict on whether a title only names the
-/// pane's directory, and the fields it read.
-struct Echo {
-	/// The title.
-	title:    String,
-	/// The directory.
-	cwd:      PathBuf,
-	/// The host that reported the directory.
-	cwd_host: Option<String>,
-	/// The title only names the directory.
-	echoes:   bool,
-}
-
-impl Pane {
-	/// A block about to start in `cwd`, running `command` (`None`: the
-	/// shell).
-	const fn new(id: u64, cwd: PathBuf, command: Option<String>) -> Self {
-		Self {
-			id,
-			command,
-			agent_pending: false,
-			agent_prompt: None,
-			agent_error: None,
-			carly_turn: false,
-			listed_omp_session: None,
-			handles: shell_events::HandleTracker::new(),
-			term: None,
-			cwd,
-			cwd_host: None,
-			cwd_reported: false,
-			title: String::new(),
-			surfaced: false,
-			running: None,
-			command_generation: 0,
-			finished_generation: None,
-			last: None,
-			ran: VecDeque::new(),
-			run_mark: None,
-			exited: None,
-			error: None,
-			alert: None,
-			bells: 0,
-			turns: 0,
-			state_since: None,
-			progress: None,
-			reports: false,
-			ended: None,
-			body: Body::Program,
-			note: None,
-			plugin: None,
-			tmux: None,
-			end_on_success: false,
-			echo: RefCell::new(None),
-			surface_facts: None,
-		}
-	}
-
-	/// A browser block showing `page`, in `cwd` (the directory of the pane
-	/// it opened beside).
-	fn browser(id: u64, cwd: PathBuf, page: Page) -> Self {
-		Self { body: Body::Browser(page), ..Self::new(id, cwd, None) }
-	}
-
-	/// A file block showing `block`'s file, in the file's directory.
-	fn file_block(id: u64, block: FileBlock) -> Self {
-		let cwd = block.file.dir();
-		Self { body: Body::File(Box::new(block)), ..Self::new(id, cwd, None) }
-	}
-
-	/// Every program status record, including completed work after exit.
-	pub fn statuses(&self) -> Option<&Records> {
-		Some(
-			self
-				.term
-				.as_ref()
-				.or(self.ended.as_ref())?
-				.screen()
-				.status(),
-		)
-	}
-
-	/// The record its program says most with (OSC 7501, or its `OSC 9;4`
-	/// progress standing in: [`stencil_term::status`]), also after it
-	/// exited.
-	pub fn status(&self) -> Option<&Record> {
-		self.statuses()?.current()
-	}
-
-	/// The current report's app for program icons, inherited from its
-	/// nearest ancestor; old completions no longer name the next command.
-	pub fn status_app(&self) -> Option<&str> {
-		let records = self.statuses().filter(|r| r.reported())?;
-		records.app(records.current()?)
-	}
-
-	/// What its program says it is doing ([`Pane::status`]).
-	pub fn state(&self) -> Option<State> {
-		self.status().map(|r| r.state)
-	}
-
-	/// Progress for pane chrome and inspection: OSC 7501 takes precedence
-	/// over legacy progress, including when it clears or omits a percentage.
-	pub fn progress(&self) -> Option<(ProgressState, u8)> {
-		let records = self.statuses();
-		if !records.is_some_and(Records::reported) {
-			return self.progress;
-		}
-		let record = records?.current()?;
-		let state = match record.state {
-			State::Working if record.progress.is_some() => ProgressState::Set,
-			State::Working => ProgressState::Indeterminate,
-			State::Blocked => ProgressState::Paused,
-			State::Error => ProgressState::Error,
-			State::Idle | State::Done => return None,
-		};
-		Some((state, record.progress.unwrap_or(0)))
-	}
-
-	/// Whether its program says it is mid-work: working, or blocked on the
-	/// user.
-	pub fn working(&self) -> bool {
-		self.state().is_some_and(State::under_way)
-	}
-
-	/// Whether it works: while the running command reports its status (omp
-	/// rests between turns), whether that says it is mid-work; else whether a
-	/// command runs at all.
-	pub fn busy(&self) -> bool {
-		self.working() || (self.running.is_some() && !self.reports)
-	}
-
-	/// Whether its agent works on the prompt Carly handed it: the turn is
-	/// hers ([`Pane::carly_turn`]), delivered, and its program says it is
-	/// mid-work. The view gives it the edge glow (stage.css `.tn-glow`).
-	pub fn carly_working(&self) -> bool {
-		self.carly_turn && self.agent_prompt.is_none() && self.working()
-	}
-
-	/// Whether it is an agent, however it started: an agent block (it runs
-	/// [`Pane::command`]), or a shell running omp or Hermes now, typed at its
-	/// prompt by the user or Carly. They are known by their surface `hello` or
-	/// the running command line, never by a title that may outlive it. Agents
-	/// wear the Agent chip, and Carly prompts them through `cx.agents` (both
-	/// speak omp's chat vocabulary and the TSP `send` feature), as is any
-	/// program whose live surface is a chat. A plugin block is one exactly
-	/// while its live surface is a chat.
-	pub fn is_agent(&self) -> bool {
-		if !self.body.is_program() {
-			return false;
-		}
-		if self.plugin.is_some() {
-			return self.chat_surface();
-		}
-		if self.command.is_some() {
-			return true;
-		}
-		let hello = self
-			.term
-			.as_ref()
-			.and_then(|t| t.screen().surfaces().app())
-			.is_some_and(|app| program::Program::named(&app.to_lowercase()).is_chat_agent());
-		hello
-			|| self.chat_surface()
-			|| self
-				.running
-				.as_ref()
-				.is_some_and(|r| program::Program::of_line(&r.line).is_chat_agent())
-	}
-
-	/// Whether its live surface is a chat session
-	/// ([`stencil_term::Surface::chat`]).
-	fn chat_surface(&self) -> bool {
-		self.term.as_ref().is_some_and(|t| {
-			t.screen()
-				.surfaces()
-				.live()
-				.is_some_and(stencil_term::Surface::chat)
-		})
-	}
-
-	/// Carly typed a prompt into it and submitted it (`send_input`,
-	/// `cx:run`): on an agent the turn is hers, as through `cx.agents:ask`,
-	/// so it glows while it works on it ([`Pane::carly_working`]).
-	pub fn carly_prompted(&mut self) {
-		if self.is_agent() {
-			self.agent_pending = true;
-			self.carly_turn = true;
-		}
-	}
-
-	/// Whether closing it ends more than an idle shell: its program is alive
-	/// and runs a command or names itself something other than a shell (an
-	/// editor that set its title). A program that reports its status, omp
-	/// (which rests between turns, also before this window saw a report) and
-	/// a plugin block count only while they say they are mid-work: an agent
-	/// that finished its turn is idle. A program whose open surface says
-	/// `closable:true` never counts.
-	pub fn runs_program(&self) -> bool {
-		use program::Program;
-		if !self.body.is_program()
-			|| self.exited.is_some()
-			|| self.error.is_some()
-			|| self
-				.term
-				.as_ref()
-				.is_some_and(|t| t.screen().surfaces().closable())
-		{
-			return false;
-		}
-		if self.plugin.is_some() {
-			return self.working();
-		}
-		let program = Program::of(self);
-		if self.reports || program == Program::Omp || self.chat_surface() {
-			return self.working();
-		}
-		self.running.is_some() || self.command.is_some() || program != Program::Shell
-	}
-
-	/// A browser block's page.
-	pub const fn page(&self) -> Option<&Page> {
-		match &self.body {
-			Body::Browser(page) => Some(page),
-			_ => None,
-		}
-	}
-
-	/// A browser block's page, mutably.
-	pub const fn page_mut(&mut self) -> Option<&mut Page> {
-		match &mut self.body {
-			Body::Browser(page) => Some(page),
-			_ => None,
-		}
-	}
-
-	/// A file block's state.
-	pub fn file(&self) -> Option<&FileBlock> {
-		match &self.body {
-			Body::File(file) => Some(file),
-			_ => None,
-		}
-	}
-
-	/// A file block's state, mutably.
-	pub fn file_mut(&mut self) -> Option<&mut FileBlock> {
-		match &mut self.body {
-			Body::File(file) => Some(file),
-			_ => None,
-		}
-	}
-
-	/// The title the program set, unless it only restates the working
-	/// directory (a shell's `user@host:~/dir`), which the crumbs already show.
-	///
-	/// A program speaking the surface protocol (omp) names its session in
-	/// the title, so that title stands even when it reads like a directory,
-	/// and until it sets one the title its surface opened with stands in.
-	pub fn title(&self) -> Option<&str> {
-		match &self.body {
-			Body::Browser(web) => return Some(web.title.trim()).filter(|t| !t.is_empty()),
-			Body::File(file) => return Some(file.name()),
-			Body::Procs(_) => return Some(procs::TITLE),
-			Body::Git(block) => return Some(block.name()),
-			Body::Sqlite(block) => return Some(block.name()),
-			Body::Notebook(block) => return Some(block.name()),
-			Body::Board(block) => return Some(block.name()),
-			Body::Canvas(_) => return Some(canvas::TITLE),
-			Body::Screen(_) => return Some(screen::TITLE),
-			Body::Profile(block) => return Some(&block.process),
-			Body::Carly => return Some(carly::TITLE),
-			Body::Chooser => return Some(chooser::TITLE),
-			Body::Program => {},
-		}
-		self
-			.program_title()
-			.or_else(|| self.plugin.as_ref().map(|p| p.title.as_str()))
-	}
-
-	/// The card form of its [`title`](Self::title) (an omp session's
-	/// `🧪 FLAKY: Fix flaky park tests`), whose icon its Deck tile wears.
-	pub fn mark(&self) -> Option<mark::Mark<'_>> {
-		self.title().and_then(mark::Mark::of)
-	}
-
-	/// The glyph lists of blocks show for it: its body's, or a plugin
-	/// block's own icon.
-	pub fn icon(&self) -> stencil_tern_icons::Icon {
-		match &self.plugin {
-			Some(plugin) => {
-				stencil_surface::icons::named(&plugin.icon).unwrap_or(stencil_tern_icons::Icon::Puzzle)
-			},
-			None => self.body.icon(),
-		}
-	}
-
-	/// [`Self::title`] of a pane running a program.
-	fn program_title(&self) -> Option<&str> {
-		let title = self.title.trim();
-		let surfaces = self
-			.term
-			.as_ref()
-			.map(|t| t.screen().surfaces())
-			.filter(|s| s.listening());
-		if let Some(surfaces) = surfaces {
-			return Some(title).filter(|t| !t.is_empty()).or_else(|| {
-				surfaces
-					.live()
-					.and_then(|s| s.title())
-					.map(str::trim)
-					.filter(|t| !t.is_empty())
-			});
-		}
-		// The machine `cwd` is on: the host that reported it, else this one
-		// (a remote host's pane, whose machine the pane doesn't know, takes
-		// any).
-		if title.is_empty() {
-			return None;
-		}
-		let mut echo = self.echo.borrow_mut();
-		let echoes = match &*echo {
-			Some(e) if e.title == self.title && e.cwd == self.cwd && e.cwd_host == self.cwd_host => {
-				e.echoes
-			},
-			_ => {
-				let here = hosts::on_this_machine(hosts::host_of(self.id));
-				let names_cwd_host = |name: &str| match self.cwd_host.as_deref() {
-					Some(host) => hosts::same_host(name, host),
-					None => !here || hosts::names_this_machine(name),
-				};
-				let echoes = echoes_dir(title, &self.cwd, names_cwd_host);
-				*echo = Some(Echo {
-					title: self.title.clone(),
-					cwd: self.cwd.clone(),
-					cwd_host: self.cwd_host.clone(),
-					echoes,
-				});
-				echoes
-			},
-		};
-		(!echoes).then_some(title)
-	}
-
-	/// The session file of the omp it runs: the one omp reported since this
-	/// window saw its output (the OSC 1337 user variable
-	/// [`OMP_SESSION_VAR`](crate::daemon::OMP_SESSION_VAR)), else the one its
-	/// daemon listed it with ([`Pane::listed_omp_session`]); `None` when
-	/// neither said one.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	pub fn omp_session(&self) -> Option<&str> {
-		if let Some(shell_events::SessionHandle::Omp { file, .. }) = &self.handles.handle {
-			return Some(file.as_str());
-		}
-		self
-			.term
-			.as_ref()
-			.and_then(|t| {
-				t.screen()
-					.user_vars()
-					.iter()
-					.find(|(name, _)| name == shell_events::OMP_SESSION_VAR)
-			})
-			.and_then(|(_, file)| shell_events::parse_omp_session(file))
-			.or(self.listed_omp_session.as_deref())
-	}
-
-	/// Whether the pane shows an omp chat: its program's live surface speaks
-	/// omp's dialect ([`stencil_term::Surface::speaks_omp`]).
-	pub fn shows_omp(&self) -> bool {
-		self
-			.term
-			.as_ref()
-			.and_then(|t| t.screen().surfaces().live())
-			.is_some_and(stencil_term::Surface::speaks_omp)
-	}
-
-	/// What to call the pane: the program's [`title`](Self::title), else the
-	/// running command, else an agent block's program, else the working
-	/// directory's name.
-	pub fn label(&self) -> String {
-		if let Some(title) = self.title() {
-			return title.to_owned();
-		}
-		if let Some(web) = self.page() {
-			return web.site();
-		}
-		if let Some(run) = self.running.as_ref().filter(|r| !r.line.is_empty()) {
-			return run.line.clone();
-		}
-		if let Some(program) = self
-			.command
-			.as_deref()
-			.and_then(|c| c.split_whitespace().next())
-		{
-			return program.to_owned();
-		}
-		dir_name(&self.cwd)
-	}
-
-	/// What a window title calls the pane (the studio layout's tabs and
-	/// headers): the program's own
-	/// [`title`](Self::title) when it set one, else its directory as `place`
-	/// names it ([`place::Place::label`]) and the program — `~/Apps/web -
-	/// zsh` at a prompt, `~: btop - btop` while a command runs.
-	pub fn caption(&self, place: &str) -> String {
-		if let Some(title) = self.title() {
-			return title.to_owned();
-		}
-		if let Some(web) = self.page() {
-			return web.site();
-		}
-		let base = |word: &str| word.rsplit('/').next().unwrap_or(word).to_owned();
-		if let Some(line) = self
-			.running
-			.as_ref()
-			.map(|r| r.line.as_str())
-			.filter(|l| !l.is_empty())
-		{
-			let program = base(line.split_whitespace().next().unwrap_or(line));
-			return format!("{place}: {line} - {program}");
-		}
-		let program = self
-			.command
-			.as_deref()
-			.and_then(|c| c.split_whitespace().next())
-			.unwrap_or_else(|| profile::shell());
-		if program.is_empty() {
-			return place.to_owned();
-		}
-		format!("{place} - {}", base(program))
-	}
-
-	/// The name of the program in front: the running command's, else the
-	/// block's command's, else the login shell's (`cargo`, `zsh`).
-	pub fn program_name(&self) -> String {
-		self
-			.front_word()
-			.unwrap_or_else(|| word_base(profile::shell()))
-			.to_owned()
-	}
-
-	/// [`Self::program_name`] of a terminal block, borrowed (`cargo`,
-	/// `codex`, `zsh` at the prompt); `None` in a block that runs no program
-	/// (a file, git or browser block).
-	pub fn command_word(&self) -> Option<&str> {
-		if !matches!(self.body, Body::Program) {
-			return None;
-		}
-		Some(
-			self
-				.front_word()
-				.unwrap_or_else(|| word_base(profile::shell())),
-		)
-		.filter(|word| !word.is_empty())
-	}
-
-	/// The running command's name, else the block's command's.
-	fn front_word(&self) -> Option<&str> {
-		self
-			.running
-			.as_ref()
-			.map(|r| r.line.as_str())
-			.filter(|l| !l.is_empty())
-			.or(self.command.as_deref())
-			.and_then(|l| l.split_whitespace().next())
-			.map(word_base)
-	}
-
-	/// The arguments the block's shell `program` runs with: its
-	/// [`profile::login_args`] (none for an empty program, whose daemon adds
-	/// its own), then the agent command through it when there is one
-	/// ([`profile::command_args`]).
-	pub fn args(&self, program: &str) -> Vec<String> {
-		let mut args = profile::login_args(program);
-		if let Some(command) = &self.command {
-			args.extend(profile::command_args(program, command));
-		}
-		args
-	}
-
-	/// Whether a program runs (or is about to start) in the pane.
-	pub const fn alive(&self) -> bool {
-		self.exited.is_none() && self.error.is_none()
-	}
-
-	/// Whether the program is settled for tests and scenarios: a shell shows
-	/// its prompt, or a program speaking the surface protocol (omp) listens,
-	/// which draws no prompt on the grid.
-	pub fn at_prompt(&self) -> bool {
-		self.term.as_ref().is_some_and(|t| {
-			let screen = t.screen();
-			screen.surfaces().listening()
-				|| screen
-					.cursor()
-					.is_some_and(|(row, col)| col > 0 && !screen.runs(row).is_empty())
-		})
-	}
-}
-
-/// A named session ("session" in the UI): a group of tabs. The tab bar
-/// and next/previous tab only see the current one's tabs; ⌘1–9 too, unless
-/// [`Session::numbers_globally`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Space {
-	/// Stable id.
-	pub id:     u64,
-	/// What the user calls it ("drifting cedar").
-	pub name:   String,
-	/// Its own random key (128 bits, hex), made when it is created and kept
-	/// in the published structure: what names its browser blocks' website
-	/// data store ([`webdata`]), so the store outlives restarts and renames
-	/// and no later session shares it.
-	pub key:    String,
-	/// Locked by the user: closing it, its tabs or its blocks is refused
-	/// (`view::guard`), so a stray ⌘W cannot end its programs.
-	pub locked: bool,
-	/// Folded in the vertical tab list: its group shows only its head.
-	pub folded: bool,
-	/// The session's note (`note:<id>`, [`Session::session_note`]): the
-	/// structure names it, so it outlives every block showing it.
-	pub note:   Option<String>,
-	/// Its parked panes (the deck): out of every tab, their programs still
-	/// running ([`park`]).
-	pub park:   Park,
-}
-
-/// A tab: panes in a split tree.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Tab {
-	/// Stable id.
-	pub id:      u64,
-	/// The [`Space`] it belongs to.
-	pub space:   u64,
-	/// The name the user gave it.
-	pub name:    Option<String>,
-	/// The color the user labeled it with (the tab menu's swatches).
-	pub color:   Option<TabColor>,
-	/// The resource ceilings its panes start under (the tab menu's
-	/// sliders): each runs in the tab's sandbox ([`crate::limits`]).
-	pub limits:  Limits,
-	/// The split tree.
-	pub root:    Node,
-	/// The focused pane.
-	pub focus:   u64,
-	/// The focused pane (or a focused `PiP`'s owner) fills the tab.
-	pub zoomed:  bool,
-	/// Blocks floating over the tree, each bound to a leaf
-	/// ([`crate::layout::Pip`], `session::pip`).
-	pub pips:    Vec<crate::layout::Pip>,
-	/// The block shown over the whole tab for a look, in no split
-	/// (`session::glimpse`).
-	pub glimpse: Option<Glimpse>,
-}
-
-impl Tab {
-	/// The blocks drawn: the tree's panes ([`Tab::laid`]), the `PiPs` over
-	/// them that are not stashed and the glimpse.
-	pub fn visible(&self) -> Vec<u64> {
-		let laid = self.laid();
-		let pips: Vec<u64> = self
-			.pips
-			.iter()
-			.filter(|p| p.stashed.is_none() && laid.contains(&p.owner))
-			.map(|p| p.pane)
-			.collect();
-		let mut out = laid;
-		out.extend(pips);
-		out.extend(self.glimpse.map(|g| g.pane));
-		out
-	}
-}
-
-/// A tab's color label, picked from the tab menu: a dot beside its title
-/// and a tint on its fill wherever the tab shows (`styles/tabs.css`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-#[allow(missing_docs, reason = "each variant is the color it names")]
-pub enum TabColor {
-	Red,
-	Orange,
-	Yellow,
-	Green,
-	Teal,
-	Blue,
-	Purple,
-	Pink,
-}
-
-impl TabColor {
-	/// Every color, in swatch order.
-	pub const ALL: [Self; 8] = [
-		Self::Red,
-		Self::Orange,
-		Self::Yellow,
-		Self::Green,
-		Self::Teal,
-		Self::Blue,
-		Self::Purple,
-		Self::Pink,
-	];
-
-	/// Its key: the stylesheets' `data-tc` value, as the structure saves it.
-	pub const fn key(self) -> &'static str {
-		match self {
-			Self::Red => "red",
-			Self::Orange => "orange",
-			Self::Yellow => "yellow",
-			Self::Green => "green",
-			Self::Teal => "teal",
-			Self::Blue => "blue",
-			Self::Purple => "purple",
-			Self::Pink => "pink",
-		}
-	}
-
-	/// What the swatch is called.
-	pub const fn label(self) -> &'static str {
-		match self {
-			Self::Red => "Red",
-			Self::Orange => "Orange",
-			Self::Yellow => "Yellow",
-			Self::Green => "Green",
-			Self::Teal => "Teal",
-			Self::Blue => "Blue",
-			Self::Purple => "Purple",
-			Self::Pink => "Pink",
-		}
-	}
-}
-
 /// What a pane the window's plugins open runs (`cx.layout`'s `launch`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Launch {
@@ -1045,51 +131,6 @@ pub struct Launch {
 	pub block:   Option<PluginBlock>,
 }
 
-/// A toast the view shows next.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Toast {
-	/// Kind.
-	pub level: ToastLevel,
-	/// Headline.
-	pub text:  String,
-	/// Detail (mono).
-	pub sub:   String,
-	/// The pane it is about: clicking the toast focuses it.
-	pub pane:  Option<u64>,
-}
-
-/// Shell completion traffic for the window's popover
-/// ([`crate::view::complete`], [`stencil_term::completion`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Completing {
-	/// The focused pane's shell asked, and the request was acked.
-	Asked {
-		/// The pane.
-		pane:    u64,
-		/// Its candidates.
-		request: stencil_term::completion::Request,
-	},
-	/// Pane `.0`'s shell moved on (a command started or finished): its
-	/// completion widget is gone, so an open popover closes unanswered.
-	Moved(u64),
-	/// Pane `pane`'s widget for request `id` stopped waiting on its own
-	/// (input reached it): a popover showing that request closes unanswered.
-	Ended {
-		/// The pane.
-		pane: u64,
-		/// The request.
-		id:   u64,
-	},
-	/// Pane `pane`'s widget answered the popover's filter with the
-	/// candidates it matches.
-	Found {
-		/// The pane.
-		pane:  u64,
-		/// The candidates, for request `found.id`.
-		found: stencil_term::completion::Found,
-	},
-}
-
 /// Everything Tern shows.
 pub struct Session {
 	/// Named sessions, in the order the switcher lists them (never empty).
@@ -1099,9 +140,8 @@ pub struct Session {
 	/// Open tabs of every space (may be empty: the panel shows the empty
 	/// state).
 	pub tabs:              Vec<Tab>,
-	/// The active tab's index; [`Self::tab`] is `None` when it is out of
-	/// range or belongs to another space.
-	pub active:            usize,
+	/// Where the window is and where it was.
+	pub nav:               Nav,
 	/// Every pane of every tab.
 	pub panes:             Vec<Pane>,
 	/// Last measured tab area in logical pixels, for automatic placement;
@@ -1111,85 +151,25 @@ pub struct Session {
 	pub settings:          Settings,
 	/// omp's themes and its choice among them ([`Self::theme`]).
 	pub themes:            crate::themes::Themes,
-	/// Toasts to show, oldest first.
-	pub toasts:            Vec<Toast>,
-	/// Text a program copied (OSC 52) for the view to put on the clipboard.
-	pub clipboard:         Option<String>,
-	/// Text a program copied (OSC 52) for the view to make the primary
-	/// selection (Linux).
-	pub primary:           Option<String>,
-	/// Text programs asked to copy under [`Permission::Ask`], by pane and
-	/// target, oldest first, for the view to confirm.
-	pub copy_asks:         Vec<(u64, ClipboardTarget, String)>,
+	/// What the session queued for the view ([`Outbox`]).
+	pub out:               Outbox,
 	/// [`Settings::notification_filters`], parsed.
 	filters:               NotificationFilters,
-	/// Completion requests and prompt changes for the view, oldest first.
-	pub completions:       Vec<Completing>,
-	/// Browser automation ops the daemons relayed, oldest first, for the
-	/// view to run ([`Self::take_browser_calls`]).
-	browser_calls:         Vec<web::BrowserCall>,
-	/// `tern open` requests the daemons relayed, by host, oldest first, for
-	/// the view to run ([`Self::take_relayed_opens`]).
+	/// This machine's daemon as the window knows it ([`LocalDaemon`]).
 	#[cfg(not(target_arch = "wasm32"))]
-	relayed_opens:         Vec<(hosts::HostId, crate::daemon::open::Incoming)>,
-	/// The owning view consumes relayed opens ([`Self::enable_open_routes`]).
-	#[cfg(not(target_arch = "wasm32"))]
-	open_routes:           bool,
-	/// Where control lines this machine's daemon relayed go, for the window
-	/// to run (the control source [`Self::enable_control_routes`] made);
-	/// `None` until the owning view runs them.
-	#[cfg(not(target_arch = "wasm32"))]
-	control_calls:         Option<flume::Sender<stencil_harness::control::Request>>,
-	/// The owning view starts Tern again when a restart asks
-	/// ([`Self::enable_relaunch`]).
-	#[cfg(not(target_arch = "wasm32"))]
-	relaunches:            bool,
-	/// This machine's daemon asked for a restart since the view last
-	/// looked ([`Self::take_relaunch`]).
-	#[cfg(not(target_arch = "wasm32"))]
-	relaunch:              bool,
-	/// This machine's daemon said it stops for its user since the view last
-	/// looked ([`Self::take_quit`]).
-	#[cfg(not(target_arch = "wasm32"))]
-	quit:                  bool,
-	/// This machine's daemon said it stops for its user: it is not
-	/// redialled when it goes, until the window attaches to one again.
-	#[cfg(not(target_arch = "wasm32"))]
-	stopped:               bool,
-	/// What the tray asked this window to show since the view last looked
-	/// ([`Self::take_shows`]).
-	#[cfg(not(target_arch = "wasm32"))]
-	shows:                 Vec<crate::daemon::wire::Show>,
-	/// Remote hosts whose own settings say they update automatically, as
-	/// their first answer since attaching said
-	/// ([`Self::take_auto_updates`]).
-	auto_updates:          Vec<hosts::HostId>,
+	pub daemon:            LocalDaemon,
 	/// The window has key focus.
 	pub window_focused:    bool,
 	/// The window draws a split tab one pane at a time, the focused one, as
 	/// a zoom would (the phone shell; `view::stage::sync` says so): what
 	/// [`Self::drawn`] counts as in sight.
 	pub solo:              bool,
-	/// The colors programs see ([`Session::set_colors`]).
-	colors:                stencil_term::Theme,
-	/// Lines of scrollback the panes keep, as told to the daemons
-	/// ([`Settings::scrollback_lines`], applied by
-	/// [`Self::apply_scrollback`]).
-	scrollback:            usize,
-	/// Whether shells draw native prompts, as told to the daemons
-	/// ([`Settings::native_prompt`], applied by
-	/// [`Self::apply_native_prompt`]).
-	native_prompt:         bool,
+	/// How every screen looks and behaves, as told to the daemons ([`Looks`]).
+	looks:                 Looks,
 	/// The built-in lenses every screen here runs, with the ones turned off
 	/// as told to the daemons ([`Settings::lenses_disabled`], applied by
 	/// [`Self::apply_lenses`]).
 	lenses:                stencil_lens::Registry,
-	/// How Tern-rendered prompts look, as told to the daemons and applied
-	/// here ([`Settings::prompt_config`], [`Self::apply_prompt_config`]).
-	prompt_config:         stencil_term::PromptConfig,
-	/// How Tern-rendered prompts look while the user hovers a choice
-	/// ([`Self::preview_prompt`]); `None`: as [`Self::prompt_config`].
-	prompt_preview:        Option<stencil_term::PromptConfig>,
 	/// The prompt engine of the panes whose programs run in this process.
 	prompts:               prompt::Prompts,
 	/// Bumped on every change views render.
@@ -1207,22 +187,8 @@ pub struct Session {
 	/// The machines the spaces run on, this one first ([`hosts`]): each
 	/// with its daemon client and id block.
 	hosts:                 Vec<hosts::Host>,
-	/// Connection workers report here.
-	#[cfg(not(target_arch = "wasm32"))]
-	attempts:              hosts::Attempts,
-	/// Remote hosts to reconnect to once the wake exists (a relaunch).
-	#[cfg(not(target_arch = "wasm32"))]
-	restore:               Option<hosts::Restore>,
-	/// Wakes the window when a terminal has output.
-	wake:                  Wake,
-	/// The window has installed its wake and may start programs.
-	wake_ready:            bool,
-	/// Routes background results to their owning consumers.
-	pub(crate) woken:      Option<Woken>,
-	/// A wake to poll after [`BACKLOG_POLL`] is on its way
-	/// ([`Self::poll_backlog_later`]).
-	#[cfg(not(target_arch = "wasm32"))]
-	backlog_poll:          Arc<AtomicBool>,
+	/// How background work wakes the window ([`Wakes`]).
+	pub(crate) wakes:      Wakes,
 	/// Where this window started: where tabs start when no pane has a
 	/// directory to inherit and no start folder is set ([`Self::local_home`]).
 	home:                  PathBuf,
@@ -1233,63 +199,18 @@ pub struct Session {
 	/// the commands to run there (`None`: a new tab's block), for this
 	/// machine's daemon to give tabs when it replaces the fresh one.
 	launch:                Vec<(PathBuf, Option<String>)>,
-	/// The tab each space showed last (space id → tab id).
-	recent:                HashMap<u64, u64>,
-	/// The spaces this window showed, least recently first, each once: the
-	/// window goes back to the last of them when the space it shows ends
-	/// ([`Self::came_from`]).
-	visited:               Vec<u64>,
 	/// State of the random space-name generator (fixed for ephemeral
 	/// sessions, so headless runs name spaces alike).
 	names:                 u64,
-	/// A daemon was started at boot; [`Self::set_wake`] connects to it.
-	#[cfg(not(target_arch = "wasm32"))]
-	daemon_starting:       bool,
-	/// This machine's daemon left the window's hello unanswered before the
-	/// window had its wake; [`Self::set_wake`] waits for it
-	/// ([`Self::wait_for_daemon`]).
-	#[cfg(not(target_arch = "wasm32"))]
-	daemon_silent:         bool,
-	/// This machine's daemon is an older build the user has not yet chosen
-	/// to replace or keep ([`Self::replace_daemon`],
-	/// [`Self::keep_stale_daemon`]); this machine's panes wait for the answer.
-	#[cfg(not(target_arch = "wasm32"))]
-	pub stale_daemon:      Option<crate::daemon::client::Stale>,
-	/// The build of this machine's attached daemon, as its welcome said
-	/// (`None`: a development build; [`Self::daemon_outdated`]).
-	#[cfg(not(target_arch = "wasm32"))]
-	daemon_build:          Option<String>,
-	/// The protocol level of this machine's attached daemon, from its
-	/// welcome (0 until attached; [`Self::daemon_outdated`]).
-	#[cfg(not(target_arch = "wasm32"))]
-	daemon_version:        u32,
-	/// This machine's attached daemon process holds another code identity
-	/// than this window, as it was when it attached
-	/// ([`Self::daemon_other_identity`]).
-	#[cfg(target_os = "macos")]
-	daemon_stale_identity: bool,
-	/// This machine's daemon is not asked for until
-	/// [`Self::resume_daemon`] ([`Self::defer_daemon`]); this machine's
-	/// panes wait for it.
-	#[cfg(not(target_arch = "wasm32"))]
-	daemon_deferred:       bool,
 	/// Redialling this machine's lost daemon, the window size the structure
 	/// keeps, who else is attached to each host ([`attach`]).
 	attached:              attach::Attached,
-	/// The tab shown at the last change (tab id), for
-	/// [`Self::show_previous_tab`].
-	shown_tab:             Option<u64>,
-	/// The tab shown before it (tab id).
-	previous_tab:          Option<u64>,
 	/// What panes did out of sight, newest first ([`crate::inbox`]).
 	pub inbox:             crate::inbox::Inbox,
 	/// The next render plays the melt over the window's last frame
 	/// ([`crate::view::melt`]): the current session closed, or the daemon
 	/// went away.
 	pub melt:              bool,
-	/// What programs learn in the surface `hello`
-	/// ([`Self::set_surface_view`]).
-	surface_env:           stencil_term::SurfaceEnv,
 	/// Origin of the surface clock; `None` (ephemeral sessions) keeps it
 	/// at 0 so headless runs stay deterministic.
 	clock_origin:          Option<Instant>,
@@ -1314,80 +235,265 @@ pub struct Session {
 	/// local command finished, a clone or init completed), so answers
 	/// cached per directory ([`crate::view::git::focused_root`]) are dropped.
 	checkout_epoch:        u64,
-	/// Where `tern open` in the panes this process runs reaches the window
-	/// (started with the first of them).
-	#[cfg(not(target_arch = "wasm32"))]
-	opens:                 Option<crate::daemon::open::Listener>,
-	/// What happened since the window's plugins last heard, oldest first
-	/// ([`crate::plugins::poll`] drains it after the render).
-	pub plugin_events:     Vec<crate::plugins::Event>,
-	/// The focused pane the last [`crate::plugins::Event::Focus`] named.
-	plugin_focus:          Option<u64>,
-	/// The panes focused, least recently first (the focused one last):
-	/// [`Self::focus_dir`] goes back to the one focus came from.
-	focused:               Vec<u64>,
-	/// The tabs the user closed, oldest first, to reopen ([`closed`]).
-	closed:                Vec<ClosedTab>,
-	/// Bumped whenever a host's plugin catalog changes (the palette's block
-	/// rows and the plugins' style sheets follow).
-	pub plugin_version:    u64,
-	/// The icons this window's plugins chose for programs
-	/// (`tern.chrome.program_icon`: program key or command name, icon),
-	/// first registered first; [`Self::set_plugin_icons`] keeps it.
-	pub plugin_icons:      Vec<(String, stencil_tern_icons::Icon)>,
-	/// Lens views that arrived before their block ([`plugin`]), retried
-	/// on every poll for a while.
-	pending_views:         Vec<plugin::PendingView>,
-	/// Canvas envelopes waiting for their pane's terminal transport.
-	pending_canvas:        Vec<(u64, Vec<u8>)>,
-	/// Canvas actions window Lua sent with `cx.session:event`, delivered
-	/// like clicks once the call returns ([`crate::plugins::poll`]), with
-	/// the canvas as the sender left it (`None`: nothing readable yet).
-	#[cfg(not(target_arch = "wasm32"))]
-	canvas_actions: Vec<(u64, serde_json::Value, Option<stencil_plugins::block::canvas::Canvas>)>,
-	/// What host plugins asked of the window (toasts, opens, copies), with
-	/// the pane they came from when known, oldest first
-	/// ([`Self::take_plugin_effects`]).
-	plugin_effects:        Vec<(Option<u64>, stencil_plugins::effect::Effect)>,
-	/// This machine's daemon broadcast its plugin catalog: the window's
-	/// plugins reload too, the one named or all when empty
-	/// ([`Self::take_window_reload`]).
-	window_reload:         Option<String>,
-	/// Files `media` nodes named since the last [`Self::take_named_media`],
-	/// with their pane, oldest first.
-	named_media:           Vec<(u64, stencil_term::NamedMedia)>,
-	/// Blocks opened over a pane ([`file::Where::Over`]), each with the
-	/// parked pane that goes back into its slot when it closes
-	/// ([`Self::open_over`]).
-	covers:                Vec<(u64, u64)>,
-	/// The glimpse a tab showed at the last [`Self::touch`], to end it
-	/// should its tab go without it ([`Self::settle_glimpse`]).
-	glimpsed:              Option<u64>,
-	/// Where a new block that would split the focused pane, or a new tab,
-	/// lands instead: the New tab button and its block strip run a command
-	/// with it set (`view::addstrip::open_block`), for a tab of its own after
-	/// the last or a pane's side the block was dropped on. Blocks that open
-	/// later (after a dialog or a host's answer) still open beside.
-	pub landing:           Landing,
-	/// The chooser block whose choice is opening: the next block placed
-	/// while it has focus takes its place ([`Self::take_choice`]).
-	choosing:              Option<u64>,
+	/// The window's plugins as the session feeds them ([`PluginState`]).
+	pub plugin:            PluginState,
 	/// This machine's home directory ([`home_dir`]) as the environment
 	/// named it when the session started: [`Self::place`] names every
 	/// shown pane's directory against it each frame, and reading the
 	/// environment takes its lock. Nothing changes it under a running
 	/// session (what sets `HOME` does so before one starts).
 	user_home:             PathBuf,
+}
+
+/// Where the window is and where it was: the active tab, what each space
+/// and the user showed last, closed tabs to reopen, and where blocks land.
+pub struct Nav {
+	/// The active tab's index; [`Self::tab`] is `None` when it is out of
+	/// range or belongs to another space.
+	pub active:   usize,
+	/// The tab each space showed last (space id → tab id).
+	recent:       HashMap<u64, u64>,
+	/// The spaces this window showed, least recently first, each once: the
+	/// window goes back to the last of them when the space it shows ends
+	/// ([`Self::came_from`]).
+	visited:      Vec<u64>,
+	/// The tab shown at the last change (tab id), for
+	/// [`Self::show_previous_tab`].
+	shown_tab:    Option<u64>,
+	/// The tab shown before it (tab id).
+	previous_tab: Option<u64>,
+	/// The panes focused, least recently first (the focused one last):
+	/// [`Self::focus_dir`] goes back to the one focus came from.
+	focused:      Vec<u64>,
+	/// The tabs the user closed, oldest first, to reopen ([`closed`]).
+	closed:       Vec<ClosedTab>,
+	/// Blocks opened over a pane ([`file::Where::Over`]), each with the
+	/// parked pane that goes back into its slot when it closes
+	/// ([`Self::open_over`]).
+	covers:       Vec<(u64, u64)>,
+	/// The glimpse a tab showed at the last [`Self::touch`], to end it
+	/// should its tab go without it ([`Self::settle_glimpse`]).
+	glimpsed:     Option<u64>,
+	/// Where a new block that would split the focused pane, or a new tab,
+	/// lands instead: the New tab button and its block strip run a command
+	/// with it set (`view::addstrip::open_block`), for a tab of its own after
+	/// the last or a pane's side the block was dropped on. Blocks that open
+	/// later (after a dialog or a host's answer) still open beside.
+	pub landing:  Landing,
+	/// The chooser block whose choice is opening: the next block placed
+	/// while it has focus takes its place ([`Self::take_choice`]).
+	choosing:     Option<u64>,
+}
+
+/// This machine's daemon as the window knows it: starting, silent, stale,
+/// deferred or stopped, its build and level, and the routes the window runs
+/// for it.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct LocalDaemon {
+	/// The owning view consumes relayed opens ([`Self::enable_open_routes`]).
+	open_routes:    bool,
+	/// Where control lines this machine's daemon relayed go, for the window
+	/// to run (the control source [`Self::enable_control_routes`] made);
+	/// `None` until the owning view runs them.
+	control_calls:  Option<flume::Sender<stencil_harness::control::Request>>,
+	/// The owning view starts Tern again when a restart asks
+	/// ([`Self::enable_relaunch`]).
+	relaunches:     bool,
+	/// This machine's daemon said it stops for its user: it is not
+	/// redialled when it goes, until the window attaches to one again.
+	stopped:        bool,
+	/// Connection workers report here.
+	attempts:       hosts::Attempts,
+	/// Remote hosts to reconnect to once the wake exists (a relaunch).
+	restore:        Option<hosts::Restore>,
+	/// A daemon was started at boot; [`Session::set_wake`] connects to it.
+	starting:       bool,
+	/// This machine's daemon left the window's hello unanswered before the
+	/// window had its wake; [`Session::set_wake`] waits for it
+	/// ([`Session::wait_for_daemon`]).
+	silent:         bool,
+	/// This machine's daemon is an older build the user has not yet chosen
+	/// to replace or keep ([`Session::replace_daemon`],
+	/// [`Session::keep_stale_daemon`]); this machine's panes wait for the
+	/// answer.
+	pub stale:      Option<crate::daemon::client::Stale>,
+	/// The build of this machine's attached daemon, as its welcome said
+	/// (`None`: a development build; [`Session::daemon_outdated`]).
+	build:          Option<String>,
+	/// The protocol level of this machine's attached daemon, from its
+	/// welcome (0 until attached; [`Session::daemon_outdated`]).
+	version:        u32,
+	/// This machine's attached daemon process holds another code identity
+	/// than this window, as it was when it attached
+	/// ([`Session::daemon_other_identity`]).
+	#[cfg(target_os = "macos")]
+	stale_identity: bool,
+	/// This machine's daemon is not asked for until
+	/// [`Session::resume_daemon`] ([`Session::defer_daemon`]); this machine's
+	/// panes wait for it.
+	deferred:       bool,
+	/// Where `tern open` in the panes this process runs reaches the window
+	/// (started with the first of them).
+	opens:          Option<crate::daemon::open::Listener>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl LocalDaemon {
+	/// Whether this machine's panes wait on it: an older build awaits the
+	/// user's answer ([`Session::replace_daemon`]), or it is not asked for
+	/// yet ([`Session::defer_daemon`]).
+	const fn holds_panes(&self) -> bool {
+		self.stale.is_some() || self.deferred
+	}
+
+	/// Takes in what its welcome through `client` said: its build and
+	/// protocol level, and (macOS) whether its process holds another code
+	/// identity than this window. Attached, it is redialled again once it
+	/// goes, whatever it said before.
+	fn attached(
+		&mut self,
+		build: Option<String>,
+		version: u32,
+		client: &crate::daemon::client::Client,
+	) {
+		self.build = build;
+		self.version = version;
+		#[cfg(target_os = "macos")]
+		{
+			self.stale_identity = crate::commit().is_some() && client.runs_other_identity();
+		}
+		#[cfg(not(target_os = "macos"))]
+		let _ = client;
+		self.stopped = false;
+	}
+
+	/// Whether it speaks an older protocol level than this window, or is
+	/// another packaged build than this packaged window's.
+	fn older(&self) -> bool {
+		use crate::daemon::wire;
+		match self.version.cmp(&wire::VERSION) {
+			std::cmp::Ordering::Less => true,
+			std::cmp::Ordering::Equal => {
+				crate::commit().is_some_and(|own| self.build.as_deref() != Some(own))
+			},
+			std::cmp::Ordering::Greater => false,
+		}
+	}
+
+	/// Whether it speaks no newer protocol level than this window:
+	/// restarting a newer one would downgrade it.
+	const fn not_newer(&self) -> bool {
+		self.version <= crate::daemon::wire::VERSION
+	}
+
+	/// Whether restarting it makes it this build in place, its programs
+	/// running on
+	/// ([`client::upgrades_in_place`](crate::daemon::client::upgrades_in_place)).
+	const fn upgrades_in_place(&self) -> bool {
+		crate::daemon::client::upgrades_in_place(self.version)
+	}
+
+	/// Whether it tells its panes' processes and clients
+	/// ([`crate::daemon::wire::PROCS_LEVEL`]).
+	const fn lists_procs(&self) -> bool {
+		self.version >= crate::daemon::wire::PROCS_LEVEL
+	}
+
+	/// The saved structure showed `shown` last: a restore of the remote
+	/// hosts, when one is asked for, shows it again.
+	fn restore_shown(&mut self, shown: Option<hosts::Shown>) {
+		self.restore = self.restore.take().map(|_| hosts::Restore { shown });
+	}
+
+	/// Has the owning view take the opens it relays; false when it does
+	/// already.
+	const fn enable_open_routes(&mut self) -> bool {
+		if self.open_routes {
+			return false;
+		}
+		self.open_routes = true;
+		true
+	}
+
+	/// Makes the window's control source for the control lines it relays:
+	/// the lines arrive on the receiver returned. `None` when they flow
+	/// already.
+	fn enable_control_routes(
+		&mut self,
+	) -> Option<flume::Receiver<stencil_harness::control::Request>> {
+		if self.control_calls.is_some() {
+			return None;
+		}
+		let (calls, lines) = flume::unbounded();
+		self.control_calls = Some(calls);
+		Some(lines)
+	}
+
+	/// Has the window start Tern again when a restart it relays asks;
+	/// false when it does already.
+	const fn enable_relaunch(&mut self) -> bool {
+		if self.relaunches {
+			return false;
+		}
+		self.relaunches = true;
+		true
+	}
+
+	/// The `tern open` requests the panes this process runs made since the
+	/// last call.
+	fn take_opens(&self) -> Vec<crate::daemon::open::Incoming> {
+		self
+			.opens
+			.as_ref()
+			.map_or_default(crate::daemon::open::Listener::take)
+	}
+}
+
+/// The window's plugins as the session feeds them: events they have yet to
+/// hear, their icons and catalog version, what waits for its block, and the
+/// host halves run here.
+pub struct PluginState {
+	/// What happened since the window's plugins last heard, oldest first
+	/// ([`crate::plugins::poll`] drains it after the render).
+	pub events:     Vec<crate::plugins::Event>,
+	/// The focused pane the last [`crate::plugins::Event::Focus`] named.
+	focus:          Option<u64>,
+	/// Bumped whenever a host's plugin catalog changes (the palette's block
+	/// rows and the plugins' style sheets follow).
+	pub version:    u64,
+	/// The icons this window's plugins chose for programs
+	/// (`tern.chrome.program_icon`: program key or command name, icon),
+	/// first registered first; [`Self::set_plugin_icons`] keeps it.
+	pub icons:      Vec<(String, stencil_tern_icons::Icon)>,
+	/// Lens views that arrived before their block ([`plugin`]), retried
+	/// on every poll for a while.
+	pending_views:  Vec<plugin::PendingView>,
+	/// Canvas envelopes waiting for their pane's terminal transport.
+	pending_canvas: Vec<(u64, Vec<u8>)>,
 	/// The host halves of this machine's plugins, run here while no daemon
 	/// runs this machine's panes (started with the first pane that runs
 	/// here).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	plugins:               Option<plugin::Local>,
+	local:          Option<plugin::Local>,
 	/// What the timers of those host halves read: real time, or in an
 	/// ephemeral (headless) session its virtual time, which its frames move
 	/// ([`Self::tick_plugin_clock`]).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	plugin_clock:          Clock,
+	clock:          Clock,
+}
+
+/// How background work wakes the window.
+pub(crate) struct Wakes {
+	/// Wakes the window when a terminal has output.
+	wake:             Wake,
+	/// The window has installed its wake and may start programs.
+	ready:            bool,
+	/// Routes background results to their owning consumers.
+	pub(crate) woken: Option<Woken>,
+	/// A wake to poll after [`BACKLOG_POLL`] is on its way
+	/// ([`Self::poll_backlog_later`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	backlog_poll:     Arc<AtomicBool>,
 }
 
 impl Session {
@@ -1448,43 +554,86 @@ impl Session {
 			}],
 			space: 1,
 			tabs: Vec::new(),
-			active: 0,
+			nav: Nav {
+				active:       0,
+				recent:       HashMap::new(),
+				visited:      Vec::new(),
+				shown_tab:    None,
+				previous_tab: None,
+				focused:      Vec::new(),
+				closed:       Vec::new(),
+				covers:       Vec::new(),
+				glimpsed:     None,
+				landing:      Landing::Beside,
+				choosing:     None,
+			},
 			panes: Vec::new(),
 			stage_size: [1.0, 1.0],
 			settings,
 			themes,
-			toasts: Vec::new(),
-			clipboard: None,
-			primary: None,
-			copy_asks: Vec::new(),
+			out: Outbox {
+				toasts: Vec::new(),
+				clipboard: None,
+				primary: None,
+				copy_asks: Vec::new(),
+				completions: Vec::new(),
+				browser_calls: Vec::new(),
+				#[cfg(not(target_arch = "wasm32"))]
+				relayed_opens: Vec::new(),
+				#[cfg(not(target_arch = "wasm32"))]
+				relaunch: false,
+				#[cfg(not(target_arch = "wasm32"))]
+				quit: false,
+				#[cfg(not(target_arch = "wasm32"))]
+				shows: Vec::new(),
+				auto_updates: Vec::new(),
+				#[cfg(not(target_arch = "wasm32"))]
+				canvas_actions: Vec::new(),
+				plugin_effects: Vec::new(),
+				window_reload: None,
+				named_media: Vec::new(),
+			},
 			filters: NotificationFilters::default(),
-			completions: Vec::new(),
-			browser_calls: Vec::new(),
 			#[cfg(not(target_arch = "wasm32"))]
-			relayed_opens: Vec::new(),
-			#[cfg(not(target_arch = "wasm32"))]
-			open_routes: false,
-			#[cfg(not(target_arch = "wasm32"))]
-			control_calls: None,
-			#[cfg(not(target_arch = "wasm32"))]
-			relaunches: false,
-			#[cfg(not(target_arch = "wasm32"))]
-			relaunch: false,
-			#[cfg(not(target_arch = "wasm32"))]
-			quit: false,
-			#[cfg(not(target_arch = "wasm32"))]
-			stopped: false,
-			#[cfg(not(target_arch = "wasm32"))]
-			shows: Vec::new(),
-			auto_updates: Vec::new(),
+			daemon: LocalDaemon {
+				open_routes: false,
+				control_calls: None,
+				relaunches: false,
+				stopped: false,
+				attempts: hosts::Attempts::default(),
+				restore: None,
+				starting: false,
+				silent: false,
+				stale: None,
+				build: None,
+				version: 0,
+				#[cfg(target_os = "macos")]
+				stale_identity: false,
+				deferred: false,
+				opens: None,
+			},
 			window_focused: true,
 			solo: false,
-			colors: stencil_term::Theme::default(),
-			scrollback,
-			native_prompt,
+			looks: Looks {
+				theme: stencil_term::Theme::default(),
+				scrollback,
+				native_prompt,
+				prompt: prompt_config,
+				preview: None,
+				surfaces: stencil_term::SurfaceEnv {
+					enabled: native_surfaces,
+					dark: true,
+					reduce_motion: false,
+					// The system's clock, read once; headless runs keep 24-hour so
+					// they stay deterministic.
+					hour12: !ephemeral && stencil_platform::hour12().unwrap_or(false),
+					lenses: command_lenses,
+					complete: native_completion,
+					fold_lines,
+					no_tray,
+				},
+			},
 			lenses: lenses.clone(),
-			prompt_config,
-			prompt_preview: None,
 			prompts: prompt::Prompts::default(),
 			version: 0,
 			ephemeral,
@@ -1492,52 +641,20 @@ impl Session {
 			private_home: home,
 			window_key: String::new(),
 			hosts: vec![hosts::Host::local(2, lenses)],
-			#[cfg(not(target_arch = "wasm32"))]
-			attempts: hosts::Attempts::default(),
-			#[cfg(not(target_arch = "wasm32"))]
-			restore: None,
-			wake: Wake::Noop,
-			wake_ready: false,
-			woken: None,
-			#[cfg(not(target_arch = "wasm32"))]
-			backlog_poll: Arc::default(),
+			wakes: Wakes {
+				wake: Wake::Noop,
+				ready: false,
+				woken: None,
+				#[cfg(not(target_arch = "wasm32"))]
+				backlog_poll: Arc::default(),
+			},
 			home: dir,
 			fresh: None,
 			launch: Vec::new(),
-			recent: HashMap::new(),
-			visited: Vec::new(),
 			names,
-			#[cfg(not(target_arch = "wasm32"))]
-			daemon_starting: false,
-			#[cfg(not(target_arch = "wasm32"))]
-			daemon_silent: false,
-			#[cfg(not(target_arch = "wasm32"))]
-			stale_daemon: None,
-			#[cfg(not(target_arch = "wasm32"))]
-			daemon_build: None,
-			#[cfg(not(target_arch = "wasm32"))]
-			daemon_version: 0,
-			#[cfg(target_os = "macos")]
-			daemon_stale_identity: false,
-			#[cfg(not(target_arch = "wasm32"))]
-			daemon_deferred: false,
 			attached: attach::Attached::default(),
-			shown_tab: None,
-			previous_tab: None,
 			inbox: crate::inbox::Inbox::new(!ephemeral),
 			melt: false,
-			surface_env: stencil_term::SurfaceEnv {
-				enabled: native_surfaces,
-				dark: true,
-				reduce_motion: false,
-				// The system's clock, read once; headless runs keep 24-hour so
-				// they stay deterministic.
-				hour12: !ephemeral && stencil_platform::hour12().unwrap_or(false),
-				lenses: command_lenses,
-				complete: native_completion,
-				fold_lines,
-				no_tray,
-			},
 			clock_origin: (!ephemeral).then(Instant::now),
 			git: crate::gitinfo::GitInfo::default(),
 			pulls: crate::pulls::Pulls::default(),
@@ -1551,34 +668,23 @@ impl Session {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			agents: crate::agents::Agents::default(),
 			checkout_epoch: 0,
-			#[cfg(not(target_arch = "wasm32"))]
-			opens: None,
-			plugin_events: Vec::new(),
-			plugin_focus: None,
-			focused: Vec::new(),
-			closed: Vec::new(),
-			plugin_version: 0,
-			plugin_icons: Vec::new(),
-			pending_views: Vec::new(),
-			pending_canvas: Vec::new(),
-			#[cfg(not(target_arch = "wasm32"))]
-			canvas_actions: Vec::new(),
-			plugin_effects: Vec::new(),
-			window_reload: None,
-			named_media: Vec::new(),
-			covers: Vec::new(),
-			glimpsed: None,
-			landing: Landing::Beside,
-			choosing: None,
-			user_home: home_dir(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-			plugins: None,
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-			plugin_clock: if ephemeral {
-				Clock::manual()
-			} else {
-				Clock::default()
+			plugin: PluginState {
+				events:         Vec::new(),
+				focus:          None,
+				version:        0,
+				icons:          Vec::new(),
+				pending_views:  Vec::new(),
+				pending_canvas: Vec::new(),
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+				local:          None,
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+				clock:          if ephemeral {
+					Clock::manual()
+				} else {
+					Clock::default()
+				},
 			},
+			user_home: home_dir(),
 		};
 		session.new_tab();
 		session.fresh = session.focus_id();
@@ -1605,12 +711,12 @@ impl Session {
 		let mut chooser = None;
 		match fresh {
 			Some(pane) if self.launch.is_empty() => {
-				pane.cwd.clone_from(&cwd);
+				pane.dir.path.clone_from(&cwd);
 				if command.is_some() {
 					if pane.is_chooser() {
 						chooser = Some(pane.id);
 					} else {
-						pane.command.clone_from(&command);
+						pane.agent.command.clone_from(&command);
 					}
 				}
 			},
@@ -1630,35 +736,37 @@ impl Session {
 	/// Whether the window has installed its wake.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) const fn wake_ready(&self) -> bool {
-		self.wake_ready
+		self.wakes.ready
 	}
 
 	/// Installs source routes on this session and its attached clients.
 	pub(crate) fn set_woken(&mut self, woken: Woken) {
-		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
+		for client in self.clients() {
 			client.set_woken(woken.clone());
 		}
 		self.repos.set_wake(woken.tagged(Source::Git));
-		self.woken = Some(woken);
+		self.wakes.woken = Some(woken);
 	}
 
 	/// Routes terminal output wakes to `wake` and starts every pane waiting
 	/// for it.
 	pub fn set_wake(&mut self, wake: Wake) {
 		let wake = self
+			.wakes
 			.woken
 			.as_ref()
 			.map_or(wake, |woken| woken.tagged(Source::Session));
 		#[cfg(not(target_arch = "wasm32"))]
 		self.finish_attach();
-		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
-			if let Some(woken) = &self.woken {
+		for client in self.clients() {
+			if let Some(woken) = &self.wakes.woken {
 				client.set_woken(woken.clone());
 			} else {
 				client.set_wake(wake.clone());
 			}
 		}
 		let git_wake = self
+			.wakes
 			.woken
 			.as_ref()
 			.map_or_else(|| wake.clone(), |woken| woken.tagged(Source::Git));
@@ -1678,14 +786,14 @@ impl Session {
 		if !self.ephemeral {
 			self.agents.start(wake.clone(), &self.settings.agents);
 		}
-		self.wake = wake;
-		self.wake_ready = true;
+		self.wakes.wake = wake;
+		self.wakes.ready = true;
 		#[cfg(not(target_arch = "wasm32"))]
-		if std::mem::take(&mut self.daemon_silent) {
+		if std::mem::take(&mut self.daemon.silent) {
 			self.wait_for_daemon();
 		}
 		#[cfg(not(target_arch = "wasm32"))]
-		if let Some(restore) = self.restore.take()
+		if let Some(restore) = self.daemon.restore.take()
 			&& self.settings.reconnect_hosts
 		{
 			self.restore_hosts(restore);
@@ -1719,7 +827,7 @@ impl Session {
 	/// first of them shown.
 	#[cfg(not(hosts))]
 	pub fn remote_only(&mut self) {
-		self.restore.get_or_insert_default();
+		self.daemon.restore.get_or_insert_default();
 	}
 
 	/// A fresh id on the current space's host.
@@ -1731,8 +839,8 @@ impl Session {
 	/// ([`Self::plugin_icons`]); a change redraws the views that show
 	/// programs' icons.
 	pub fn set_plugin_icons(&mut self, icons: Vec<(String, stencil_tern_icons::Icon)>) {
-		if self.plugin_icons != icons {
-			self.plugin_icons = icons;
+		if self.plugin.icons != icons {
+			self.plugin.icons = icons;
 			self.touch();
 		}
 	}
@@ -1745,11 +853,11 @@ impl Session {
 		pane: &Pane,
 		program: crate::program::Program,
 	) -> Option<stencil_tern_icons::Icon> {
-		if self.plugin_icons.is_empty() && self.settings.program_icons.is_empty() {
+		if self.plugin.icons.is_empty() && self.settings.program_icons.is_empty() {
 			return None;
 		}
 		crate::program::chosen_icon(
-			&self.plugin_icons,
+			&self.plugin.icons,
 			&self.settings.program_icons,
 			program,
 			pane.command_word(),
@@ -1771,33 +879,40 @@ impl Session {
 		for space in &mut self.spaces {
 			space.park.retain(|id| panes.iter().any(|p| p.id == id));
 		}
-		self.focused.retain(|&id| panes.iter().any(|p| p.id == id));
+		self
+			.nav
+			.focused
+			.retain(|&id| panes.iter().any(|p| p.id == id));
 		if let Some(focus) = self.tab().map(|t| t.focus)
-			&& self.focused.last() != Some(&focus)
+			&& self.nav.focused.last() != Some(&focus)
 		{
-			self.focused.retain(|&id| id != focus);
-			self.focused.push(focus);
+			self.nav.focused.retain(|&id| id != focus);
+			self.nav.focused.push(focus);
 		}
 		let shown = self.tab().map(|t| t.id);
-		if shown != self.shown_tab {
-			if self.shown_tab.is_some() {
-				self.previous_tab = self.shown_tab;
+		if shown != self.nav.shown_tab {
+			if self.nav.shown_tab.is_some() {
+				self.nav.previous_tab = self.nav.shown_tab;
 			}
-			self.shown_tab = shown;
+			self.nav.shown_tab = shown;
 		}
 		let spaces = &self.spaces;
-		self.visited.retain(|id| spaces.iter().any(|s| s.id == *id));
-		if self.visited.last() != Some(&self.space) {
+		self
+			.nav
+			.visited
+			.retain(|id| spaces.iter().any(|s| s.id == *id));
+		if self.nav.visited.last() != Some(&self.space) {
 			let space = self.space;
-			self.visited.retain(|&id| id != space);
-			self.visited.push(space);
+			self.nav.visited.retain(|&id| id != space);
+			self.nav.visited.push(space);
 		}
 		let focus = self.tab().map(|t| (t.focus, t.id));
-		if focus.map(|(pane, _)| pane) != self.plugin_focus {
-			self.plugin_focus = focus.map(|(pane, _)| pane);
+		if focus.map(|(pane, _)| pane) != self.plugin.focus {
+			self.plugin.focus = focus.map(|(pane, _)| pane);
 			if let Some((pane, tab)) = focus {
 				self
-					.plugin_events
+					.plugin
+					.events
 					.push(crate::plugins::Event::Focus { pane, tab });
 			}
 		}
@@ -1807,7 +922,10 @@ impl Session {
 
 	/// The active tab (`None` when the current space has none).
 	pub fn tab(&self) -> Option<&Tab> {
-		self.tabs.get(self.active).filter(|t| t.space == self.space)
+		self
+			.tabs
+			.get(self.nav.active)
+			.filter(|t| t.space == self.space)
 	}
 
 	/// Whether the window draws pane `id`: a block of the active tab
@@ -1827,7 +945,10 @@ impl Session {
 	/// The active tab, mutably.
 	fn tab_mut(&mut self) -> Option<&mut Tab> {
 		let space = self.space;
-		self.tabs.get_mut(self.active).filter(|t| t.space == space)
+		self
+			.tabs
+			.get_mut(self.nav.active)
+			.filter(|t| t.space == space)
 	}
 
 	/// Pane `id`.
@@ -1864,7 +985,7 @@ impl Session {
 	/// directory).
 	fn checkout(&self, pane: &Pane) -> Option<&crate::gitinfo::Checkout> {
 		(hosts::host_of(pane.id) == hosts::LOCAL && !pane.is_carly())
-			.then(|| self.git.get(&pane.cwd))
+			.then(|| self.git.get(&pane.dir.path))
 			.flatten()
 	}
 
@@ -1875,7 +996,7 @@ impl Session {
 		if pane.is_carly() {
 			return place::Place::default();
 		}
-		place::Place::of(&pane.cwd, &self.user_home, self.checkout(pane))
+		place::Place::of(&pane.dir.path, &self.user_home, self.checkout(pane))
 	}
 
 	/// Tells the pull request reader ([`crate::pulls`]) which branches the
@@ -1902,7 +1023,7 @@ impl Session {
 					return None;
 				}
 				let branch = self.checkout(pane)?.summary.branch.clone()?;
-				Some((pane.cwd.clone(), branch))
+				Some((pane.dir.path.clone(), branch))
 			})
 			.collect();
 		self.pulls.watch(keys);
@@ -1920,7 +1041,7 @@ impl Session {
 				self
 					.pane(id)
 					.filter(|p| !p.is_carly())
-					.map(|p| p.cwd.clone())
+					.map(|p| p.dir.path.clone())
 			})
 			.collect();
 		self.git.watch(dirs);
@@ -2021,7 +1142,7 @@ impl Session {
 		tab.blocks()
 			.iter()
 			.filter_map(|&id| self.pane(id))
-			.find_map(|p| p.alert)
+			.find_map(|p| p.signals.alert)
 	}
 
 	/// Whether any of tab `tab`'s panes is [busy](Pane::busy).
@@ -2045,7 +1166,7 @@ impl Session {
 	/// [`Self::local_home`] (the remote user's home on a remote host).
 	pub(crate) fn start_dir(&self) -> PathBuf {
 		match self.focused() {
-			Some(pane) => pane.cwd.clone(),
+			Some(pane) => pane.dir.path.clone(),
 			None if self.current_host() == hosts::LOCAL => self.local_home(),
 			None => hosts::remote_home(),
 		}
@@ -2123,7 +1244,7 @@ impl Session {
 		let id = self.id_on(host);
 		tracing::debug!(id, host, path = %cwd.display(), "pane created");
 		self.push_pane(Pane { plugin, ..Pane::new(id, cwd, command) });
-		if self.wake_ready {
+		if self.wakes.ready {
 			let limits = into.and_then(|at| self.tab_limits(at));
 			self.start_in(id, limits);
 		}
@@ -2141,7 +1262,8 @@ impl Session {
 	/// kind: every block that ends with `pane_closed` starts with this.
 	fn created(&mut self, id: u64) {
 		self
-			.plugin_events
+			.plugin
+			.events
 			.push(crate::plugins::Event::PaneCreated { pane: id });
 	}
 
@@ -2166,26 +1288,26 @@ impl Session {
 	/// (one before [`crate::daemon::wire::LIMITS_LEVEL`]) starts nothing:
 	/// the pane says why.
 	fn start_in(&mut self, id: u64, limits: Option<TabLimits>) {
-		if !self.wake_ready {
+		if !self.wakes.ready {
 			return;
 		}
-		let colors = self.colors;
-		let scrollback = self.scrollback;
-		let surfaces = self.surface_env;
+		let colors = self.looks.theme;
+		let scrollback = self.looks.scrollback;
+		let surfaces = self.looks.surfaces;
 		let prompt = self.settings.prompt();
 		let host = hosts::host_of(id);
 		let here = hosts::on_this_machine(host);
 		// Where this machine's panes run waits on the stale daemon's answer,
 		// on a deferred daemon and on a silent one.
 		#[cfg(not(target_arch = "wasm32"))]
-		if here && (self.stale_daemon.is_some() || self.daemon_deferred || self.awaiting_daemon()) {
+		if here && (self.daemon.holds_panes() || self.awaiting_daemon()) {
 			return;
 		}
 		let daemon = self
 			.hosts
 			.iter()
 			.find(|h| h.id == host)
-			.and_then(|h| h.client.as_ref());
+			.and_then(|h| h.link.client());
 		let lenses = self.host_lenses(host);
 		let unreachable = !here && daemon.is_none();
 		let name = self.host(host).map_or_default(|h| h.name.clone());
@@ -2193,7 +1315,7 @@ impl Session {
 		let program = self.settings.shell_program();
 		let expected = self
 			.pane(id)
-			.and_then(|p| self.expected_shell_bar(prompt, host, &p.cwd));
+			.and_then(|p| self.expected_shell_bar(prompt, host, &p.dir.path));
 		let (cols, rows) = self.start_size(id);
 		let Some(pane) = self.panes.iter_mut().find(|p| p.id == id) else {
 			return;
@@ -2233,8 +1355,8 @@ impl Session {
 			return;
 		}
 		// A remote directory is the remote daemon's to resolve.
-		let cwd = if !here || pane.cwd.is_dir() {
-			pane.cwd.clone()
+		let cwd = if !here || pane.dir.path.is_dir() {
+			pane.dir.path.clone()
 		} else {
 			home_dir()
 		};
@@ -2245,7 +1367,7 @@ impl Session {
 		let args = pane.args(&program);
 		// A shell block's first prompt shows at once and takes what is typed
 		// before the shell is up.
-		let shell = pane.command.is_none() && pane.plugin.is_none();
+		let shell = pane.agent.command.is_none() && pane.plugin.is_none();
 		if let Some(daemon) = daemon {
 			let spawn = crate::daemon::wire::Spawn {
 				pane: hosts::native(id),
@@ -2341,14 +1463,14 @@ impl Session {
 		limits: Option<TabLimits>,
 	) {
 		let _span = tracing::debug_span!("pane_spawn", id, program, path = %cwd.display()).entered();
-		let wake = self.wake.clone();
+		let wake = self.wakes.wake.clone();
 		let (cols, rows) = self.start_size(id);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		if let Some(plugin) = self.pane(id).and_then(|p| p.plugin.clone()) {
 			self.start_block_here(id, &plugin, cwd);
 			return;
 		}
-		let surfaces = self.surface_env;
+		let surfaces = self.looks.surfaces;
 		let mut env = self.open_env(id);
 		env.push(profile::blob_dir_var());
 		env.extend(crate::settings::pane_vars(
@@ -2400,7 +1522,7 @@ impl Session {
 			cwd,
 			cols,
 			rows,
-			config: profile::config(self.colors, self.scrollback, lenses),
+			config: profile::config(self.looks.theme, self.looks.scrollback, lenses),
 			shell_integration: native
 				.map_or(ShellIntegration::Enabled, ShellIntegration::NativePrompt),
 			base_env: base_env.as_deref(),
@@ -2420,7 +1542,7 @@ impl Session {
 				}
 				// A shell block's first prompt shows at once and takes what is
 				// typed before the shell is up.
-				if pane.command.is_none() {
+				if pane.agent.command.is_none() {
 					if let Some(bar) = expected {
 						term.screen_mut().expect_shell_bar(bar);
 					}
@@ -2436,7 +1558,7 @@ impl Session {
 				self.prompts.close(id);
 				let text = error.to_string();
 				pane.error = Some(text.clone());
-				self.toasts.push(Toast {
+				self.out.toasts.push(Toast {
 					level: ToastLevel::Error,
 					text:  String::from("Could not start the shell"),
 					sub:   text,
@@ -2495,7 +1617,7 @@ impl Session {
 		let at = self.tab_of(target)?;
 		let cwd = match launch.cwd {
 			Some(cwd) => cwd,
-			None => self.pane(target)?.cwd.clone(),
+			None => self.pane(target)?.dir.path.clone(),
 		};
 		let host = hosts::host_of(target);
 		let plugin = match launch.block {
@@ -2641,12 +1763,13 @@ impl Session {
 	fn add_tab(&mut self, id: u64, space: u64, pane: u64) {
 		tracing::debug!(id, space, pane, "tab created");
 		self
-			.plugin_events
+			.plugin
+			.events
 			.push(crate::plugins::Event::TabCreated { tab: id });
 		let at = self
 			.tab()
-			.filter(|t| t.space == space && self.landing != Landing::Tab)
-			.map_or(self.tabs.len(), |_| self.active + 1);
+			.filter(|t| t.space == space && self.nav.landing != Landing::Tab)
+			.map_or(self.tabs.len(), |_| self.nav.active + 1);
 		self.tabs.insert(at, Tab {
 			id,
 			space,
@@ -2659,7 +1782,7 @@ impl Session {
 			pips: Vec::new(),
 			glimpse: None,
 		});
-		self.active = at;
+		self.nav.active = at;
 	}
 
 	/// Splits the focused pane along `axis`; the new block (what
@@ -2678,7 +1801,7 @@ impl Session {
 			self.new_tab_in(cwd);
 			return;
 		};
-		let pane = self.add_new_block(self.current_host(), cwd, Some(self.active));
+		let pane = self.add_new_block(self.current_host(), cwd, Some(self.nav.active));
 		let split = self.id();
 		if let Some(tab) = self.tab_mut() {
 			tab.root.split(focus, pane, split, axis);
@@ -2772,7 +1895,7 @@ impl Session {
 		if tab.focus == old {
 			tab.focus = new;
 		}
-		for (block, _) in &mut self.covers {
+		for (block, _) in &mut self.nav.covers {
 			if *block == old {
 				*block = new;
 			}
@@ -2789,7 +1912,7 @@ impl Session {
 	pub fn set_window_focused(&mut self, focused: bool) {
 		let back = focused && !self.window_focused;
 		self.window_focused = focused;
-		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
+		for client in self.clients() {
 			client.focus(focused);
 			if back && cfg!(not(hosts)) {
 				client.check_link();
@@ -2802,7 +1925,7 @@ impl Session {
 	/// a browser) may have taken them while this one kept its focus
 	/// ([`crate::daemon::client::Client::acted`]).
 	pub fn acted(&self) {
-		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
+		for client in self.clients() {
 			client.acted();
 		}
 	}
@@ -2847,8 +1970,10 @@ impl Session {
 		let focus = self.focus_id();
 		// The block joins the active tab unless it opens a tab of its own.
 		let into = focus
-			.filter(|_| !matches!(placement, AgentPlacement::NewTab) && self.landing != Landing::Tab)
-			.map(|_| self.active);
+			.filter(|_| {
+				!matches!(placement, AgentPlacement::NewTab) && self.nav.landing != Landing::Tab
+			})
+			.map(|_| self.nav.active);
 		let pane = self.add_block(cwd, command, into);
 		match placement {
 			AgentPlacement::NewTab if focus.is_some() => {
@@ -2885,9 +2010,9 @@ impl Session {
 			.pane(id)
 			.filter(|p| {
 				p.body.is_program()
-					&& p.command.is_none()
+					&& p.agent.command.is_none()
 					&& p.alive()
-					&& p.running.is_none()
+					&& p.commands.running.is_none()
 					&& p.term.as_ref().is_some_and(|t| t.screen().at_prompt())
 			})
 			.map(|p| p.id)
@@ -2909,7 +2034,7 @@ impl Session {
 			return;
 		}
 		let id = self.id();
-		let landing = self.landing;
+		let landing = self.nav.landing;
 		// Beside a PiP or the glimpse means beside the leaf under it.
 		let focus = focus
 			.filter(|_| landing != Landing::Tab)
@@ -2933,8 +2058,8 @@ impl Session {
 	/// their cards from the decks.
 	fn end(&mut self, ids: &[u64]) {
 		tracing::debug!(count = ids.len(), "panes closed");
-		if self.choosing.is_some_and(|c| ids.contains(&c)) {
-			self.choosing = None;
+		if self.nav.choosing.is_some_and(|c| ids.contains(&c)) {
+			self.nav.choosing = None;
 		}
 		for &id in ids {
 			if self
@@ -2942,14 +2067,16 @@ impl Session {
 				.is_some_and(|p| p.term.is_some() && p.is_agent())
 			{
 				self
-					.plugin_events
+					.plugin
+					.events
 					.push(crate::plugins::Event::AgentFinished { pane: id, end: TurnEnd::Closed });
 			}
 			if self.pane(id).is_some_and(|p| p.body.is_program()) {
 				self.kill(id);
 			}
 			self
-				.plugin_events
+				.plugin
+				.events
 				.push(crate::plugins::Event::PaneClosed { pane: id });
 		}
 		self.panes.retain(|p| !ids.contains(&p.id));
@@ -2957,6 +2084,7 @@ impl Session {
 			space.park.retain(|id| !ids.contains(&id));
 		}
 		self
+			.nav
 			.covers
 			.retain(|(block, under)| !ids.contains(block) && !ids.contains(under));
 	}
@@ -2982,17 +2110,14 @@ impl Session {
 	fn keeps_open(&self, id: u64) -> bool {
 		self
 			.host(hosts::host_of(id))
-			.and_then(|h| h.client.as_ref())
+			.and_then(|h| h.link.client())
 			.is_some_and(|client| client.keeps_open(hosts::native(id)))
 	}
 
 	/// Ends pane `id`'s program in its host's daemon (a local program ends
 	/// with its terminal).
 	fn kill(&self, id: u64) {
-		if let Some(client) = self
-			.host(hosts::host_of(id))
-			.and_then(|h| h.client.as_ref())
-		{
+		if let Some(client) = self.host(hosts::host_of(id)).and_then(|h| h.link.client()) {
 			client.kill(hosts::native(id));
 		}
 	}
@@ -3036,11 +2161,12 @@ impl Session {
 		let tab = self.tabs.remove(index);
 		tracing::debug!(id = tab.id, "tab closed");
 		self
-			.plugin_events
+			.plugin
+			.events
 			.push(crate::plugins::Event::TabClosed { tab: tab.id });
-		if self.active > index {
-			self.active -= 1;
-		} else if self.active == index {
+		if self.nav.active > index {
+			self.nav.active -= 1;
+		} else if self.nav.active == index {
 			// The next tab of the same space takes its place, else the
 			// previous one.
 			let next = self.tabs[index..]
@@ -3050,7 +2176,7 @@ impl Session {
 			let previous = self.tabs[..index]
 				.iter()
 				.rposition(|t| t.space == tab.space);
-			self.active = next.or(previous).unwrap_or(0);
+			self.nav.active = next.or(previous).unwrap_or(0);
 		}
 		tab
 	}
@@ -3068,8 +2194,8 @@ impl Session {
 		pane.term = None;
 		pane.exited = None;
 		pane.error = None;
-		pane.running = None;
-		pane.progress = None;
+		pane.commands.running = None;
+		pane.signals.progress = None;
 		pane.title.clear();
 		pane.surfaced = false;
 		self.start(id);
@@ -3087,7 +2213,7 @@ impl Session {
 		#[cfg(not(target_arch = "wasm32"))]
 		{
 			let host = hosts::host_of(id);
-			if host != hosts::LOCAL && self.host(host).is_some_and(|h| h.client.is_none()) {
+			if host != hosts::LOCAL && self.host(host).is_some_and(|h| !h.link.attached()) {
 				tracing::debug!(id, host, "pane retry reconnects its host");
 				self.retry_host(host);
 				return;
@@ -3156,7 +2282,7 @@ impl Session {
 		if let Some(id) = self.focus_id()
 			&& let Some(pane) = self.pane_mut(id)
 		{
-			pane.alert = None;
+			pane.signals.alert = None;
 			self.inbox.clear_pane(id);
 		}
 	}
@@ -3198,7 +2324,7 @@ impl Session {
 	/// when the space has no other tab.
 	pub fn cross_tab(&mut self, dir: Dir) -> bool {
 		let step = if dir.forward() { 1 } else { -1 };
-		let Some(index) = self.cycled_tab(step).filter(|&i| i != self.active) else {
+		let Some(index) = self.cycled_tab(step).filter(|&i| i != self.nav.active) else {
 			return false;
 		};
 		self.select_tab(index);
@@ -3210,6 +2336,7 @@ impl Session {
 	/// never had it.
 	pub fn focus_recency(&self, id: u64) -> usize {
 		self
+			.nav
 			.focused
 			.iter()
 			.rposition(|&f| f == id)
@@ -3252,7 +2379,7 @@ impl Session {
 
 	/// Gives tab `id`'s panes equal shares, as far as `floor` lets them.
 	pub fn equalize(&mut self, id: u64, floor: Floor) {
-		if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
+		if let Some(tab) = self.tab_by_id_mut(id) {
 			tab.root.equalize(floor);
 		}
 		self.touch();
@@ -3293,7 +2420,7 @@ impl Session {
 			self.remember();
 			self.space = space;
 		}
-		self.active = index;
+		self.nav.active = index;
 	}
 
 	/// Activates tab `index` (an index into [`Self::tabs`]; a tab of another
@@ -3358,7 +2485,7 @@ impl Session {
 	/// Where the active tab sits among the current space's tabs, with them.
 	fn space_position(&self) -> (Vec<usize>, Option<usize>) {
 		let tabs = self.space_tabs(self.space);
-		let at = tabs.iter().position(|&i| i == self.active);
+		let at = tabs.iter().position(|&i| i == self.nav.active);
 		(tabs, at)
 	}
 
@@ -3390,7 +2517,7 @@ impl Session {
 			.flat_map(|space| self.space_tabs(space.id))
 			.collect();
 		let n = isize::try_from(tabs.len()).ok().filter(|&n| n > 0)?;
-		let at = tabs.iter().position(|&i| i == self.active);
+		let at = tabs.iter().position(|&i| i == self.nav.active);
 		let from = at.and_then(|a| isize::try_from(a).ok()).unwrap_or(0);
 		let to = usize::try_from((from + step).rem_euclid(n)).unwrap_or(0);
 		tabs.get(to).copied()
@@ -3414,7 +2541,7 @@ impl Session {
 		};
 		let from = isize::try_from(at).unwrap_or(0);
 		let to = usize::try_from((from + step).rem_euclid(n)).unwrap_or(0);
-		let id = self.tabs[self.active].id;
+		let id = self.tabs[self.nav.active].id;
 		self.move_tab_to(id, to);
 	}
 
@@ -3422,7 +2549,7 @@ impl Session {
 	/// space's tabs, the others keeping their order and the active tab
 	/// staying active (a tab dragged in a tab list).
 	pub fn move_tab_to(&mut self, id: u64, nth: usize) {
-		let Some(space) = self.tabs.iter().find(|t| t.id == id).map(|t| t.space) else {
+		let Some(space) = self.tab_by_id(id).map(|t| t.space) else {
 			return;
 		};
 		let slots = self.space_tabs(space);
@@ -3433,7 +2560,7 @@ impl Session {
 		if from == to {
 			return;
 		}
-		let active = self.tabs.get(self.active).map(|t| t.id);
+		let active = self.tabs.get(self.nav.active).map(|t| t.id);
 		// The space's tabs may sit between other spaces' in `tabs`: the
 		// moved one steps along its own slots only.
 		if from < to {
@@ -3445,8 +2572,8 @@ impl Session {
 				self.tabs.swap(slots[k], slots[k + 1]);
 			}
 		}
-		if let Some(at) = active.and_then(|a| self.tabs.iter().position(|t| t.id == a)) {
-			self.active = at;
+		if let Some(at) = active.and_then(|a| self.tab_index(a)) {
+			self.nav.active = at;
 		}
 		self.touch();
 	}
@@ -3458,7 +2585,7 @@ impl Session {
 	/// Returns false for a missing tab or space, the same space, or
 	/// another host (programs cannot move machines).
 	pub fn move_tab_to_space(&mut self, id: u64, space: u64) -> bool {
-		let Some(at) = self.tabs.iter().position(|t| t.id == id) else {
+		let Some(at) = self.tab_index(id) else {
 			return false;
 		};
 		let from = self.tabs[at].space;
@@ -3477,11 +2604,9 @@ impl Session {
 		let mut tab = self.tabs.remove(at);
 		tab.space = space;
 		self.tabs.push(tab);
-		self.active = active
-			.and_then(|id| self.tabs.iter().position(|t| t.id == id))
-			.unwrap_or(0);
-		if self.recent.get(&from) == Some(&id) {
-			self.recent.remove(&from);
+		self.nav.active = active.and_then(|id| self.tab_index(id)).unwrap_or(0);
+		if self.nav.recent.get(&from) == Some(&id) {
+			self.nav.recent.remove(&from);
 		}
 		self.touch();
 		true
@@ -3532,7 +2657,7 @@ impl Session {
 	/// Notes which tab the current space shows, for switching back.
 	fn remember(&mut self) {
 		if let Some(id) = self.tab().map(|t| t.id) {
-			self.recent.insert(self.space, id);
+			self.nav.recent.insert(self.space, id);
 		}
 	}
 
@@ -3546,11 +2671,12 @@ impl Session {
 			self.space = id;
 		}
 		let recent = self
+			.nav
 			.recent
 			.get(&id)
-			.and_then(|&tab| self.tabs.iter().position(|t| t.id == tab));
+			.and_then(|&tab| self.tab_index(tab));
 		if let Some(index) = recent.or_else(|| self.space_tabs(id).first().copied()) {
-			self.active = index;
+			self.nav.active = index;
 		}
 		self.touch();
 	}
@@ -3665,7 +2791,7 @@ impl Session {
 		}
 		let parked: Vec<u64> = self.spaces[at].park.cards().collect();
 		self.end(&parked);
-		self.recent.remove(&id);
+		self.nav.recent.remove(&id);
 		if self.spaces.len() == 1 {
 			self.touch();
 			return;
@@ -3680,7 +2806,8 @@ impl Session {
 			self.switch_space(next);
 		}
 		self
-			.plugin_events
+			.plugin
+			.events
 			.push(crate::plugins::Event::SessionEnded { session: id, name: gone.name, shown });
 		self.touch();
 	}
@@ -3713,6 +2840,7 @@ impl Session {
 	/// most recently before it that is still there.
 	fn came_from(&self, gone: u64) -> Option<u64> {
 		self
+			.nav
 			.visited
 			.iter()
 			.rev()
@@ -3725,10 +2853,10 @@ impl Session {
 	/// pick switches back), then the rest most recently shown first; spaces
 	/// never shown last.
 	pub fn switcher_rank(&self, id: u64) -> usize {
-		let Some(age) = self.visited.iter().rev().position(|&v| v == id) else {
+		let Some(age) = self.nav.visited.iter().rev().position(|&v| v == id) else {
 			return usize::MAX;
 		};
-		let current = self.visited.iter().rev().position(|&v| v == self.space);
+		let current = self.nav.visited.iter().rev().position(|&v| v == self.space);
 		match current {
 			Some(0) if age <= 1 => 1 - age,
 			_ => age,
@@ -3764,7 +2892,7 @@ impl Session {
 			.map(str::trim)
 			.filter(|n| !n.is_empty())
 			.map(str::to_owned);
-		if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
+		if let Some(tab) = self.tab_by_id_mut(id) {
 			tab.name = name;
 		}
 		self.touch();
@@ -3772,7 +2900,7 @@ impl Session {
 
 	/// Labels tab `id` with `color` (`None`: back to none).
 	pub fn color_tab(&mut self, id: u64, color: Option<TabColor>) {
-		if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
+		if let Some(tab) = self.tab_by_id_mut(id) {
 			tab.color = color;
 		}
 		self.touch();
@@ -3808,7 +2936,7 @@ impl Session {
 	pub fn limits_room(&self, id: u64) -> Result<Room, String> {
 		let host = hosts::host_of(id);
 		let name = self.host(host).map_or_default(|h| h.name.clone());
-		match self.host(host).and_then(|h| h.client.as_ref()) {
+		match self.host(host).and_then(|h| h.link.client()) {
 			Some(client) if client.runs_limits() => client
 				.room()
 				.ok_or_else(|| format!("{name} runs no programs")),
@@ -3857,16 +2985,17 @@ impl Session {
 	/// The wake for `source`, falling back to the headless session's wake.
 	pub(crate) fn waker_for(&self, source: Source) -> Wake {
 		self
+			.wakes
 			.woken
 			.as_ref()
-			.map_or_else(|| self.wake.clone(), |woken| woken.tagged(source))
+			.map_or_else(|| self.wakes.wake.clone(), |woken| woken.tagged(source))
 	}
 
 	/// The tab shown before the current one (Show previous tab), while it
 	/// is open.
 	pub fn previous_tab(&self) -> Option<usize> {
-		let id = self.previous_tab?;
-		self.tabs.iter().position(|t| t.id == id)
+		let id = self.nav.previous_tab?;
+		self.tab_index(id)
 	}
 
 	/// Shows the tab shown before the current one (switching sessions when
@@ -3905,10 +3034,11 @@ impl Session {
 		if tab.root == Node::Leaf(pane) {
 			let gone = self.tabs.remove(at);
 			self
-				.plugin_events
+				.plugin
+				.events
 				.push(crate::plugins::Event::TabClosed { tab: gone.id });
-			if self.active > at {
-				self.active -= 1;
+			if self.nav.active > at {
+				self.nav.active -= 1;
 			}
 			return carried;
 		}
@@ -4105,7 +3235,8 @@ impl Session {
 		};
 		let id = self.id_on(hosts::host_of(pane));
 		self
-			.plugin_events
+			.plugin
+			.events
 			.push(crate::plugins::Event::TabCreated { tab: id });
 		self.tabs.push(Tab {
 			id,
@@ -4137,7 +3268,7 @@ impl Session {
 				.map_or_else(|| String::from("?"), |h| h.name.clone())
 		};
 		let sub = format!("{} → {}", name(from), name(to));
-		self.toasts.push(Toast {
+		self.out.toasts.push(Toast {
 			level: ToastLevel::Info,
 			text: String::from("Panes can't move to another host"),
 			sub,
@@ -4184,78 +3315,12 @@ impl Session {
 			.map_or(SurfaceClock::Fixed(0), SurfaceClock::realtime_since)
 	}
 
-	/// What the surface `hello` tells programs.
-	pub const fn surface_env(&self) -> stencil_term::SurfaceEnv {
-		self.surface_env
-	}
-
-	/// Follows the window's appearance and Reduce Motion for program
-	/// surfaces, with the surface settings: every screen (and the daemons')
-	/// answers `hello` with them, and programs with an open surface get
-	/// `theme`/`motion` events when they flip, and a `features` event when
-	/// the agents tray is turned on or off.
-	pub fn set_surface_view(&mut self, dark: bool, reduce_motion: bool) {
-		let env = stencil_term::SurfaceEnv {
-			enabled: self.settings.native_surfaces,
-			dark,
-			reduce_motion,
-			hour12: self.surface_env.hour12,
-			lenses: self.settings.command_lenses,
-			complete: self.settings.native_completion,
-			fold_lines: NonZeroU32::new(self.settings.fold_output_lines),
-			no_tray: !self.settings.agents_tray,
-		};
-		let was = self.surface_env;
-		if env == was {
-			return;
-		}
-		self.surface_env = env;
-		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
-			client.surfaces(env);
-		}
-		// Daemons from this level tell their programs whether the tray is
-		// there themselves: they also hide it from a window too old to draw
-		// it, which this window's mirror does not know of.
-		let told: Vec<hosts::HostId> = self
-			.hosts
-			.iter()
-			.filter(|h| {
-				h.client
-					.as_ref()
-					.is_some_and(|c| c.level() >= crate::daemon::wire::FEATURES_LEVEL)
-			})
-			.map(|h| h.id)
-			.collect();
-		for (id, term) in self
-			.panes
-			.iter_mut()
-			.filter_map(|p| Some((p.id, p.term.as_mut()?)))
-		{
-			let tells = !told.contains(&hosts::host_of(id));
-			term.respond(|screen| {
-				screen.set_surface_env(env);
-				// Dropped by the screen unless a program listens.
-				if env.dark != was.dark {
-					screen.surface_event(&serde_json::json!({"ev": "theme", "dark": env.dark}));
-				}
-				if env.reduce_motion != was.reduce_motion {
-					screen
-						.surface_event(&serde_json::json!({"ev": "motion", "reduce": env.reduce_motion}));
-				}
-				if tells && env.no_tray != was.no_tray {
-					let features = screen.surface_features();
-					screen.surface_event(&serde_json::json!({"ev": "features", "features": features}));
-				}
-			});
-		}
-	}
-
 	/// Turns native program surfaces on or off and saves it; off, programs
 	/// asking from now on paint cells.
 	pub fn toggle_native_surfaces(&mut self) {
 		self.settings.native_surfaces = !self.settings.native_surfaces;
 		self.save_settings();
-		let stencil_term::SurfaceEnv { dark, reduce_motion, .. } = self.surface_env;
+		let stencil_term::SurfaceEnv { dark, reduce_motion, .. } = self.looks.surfaces;
 		self.set_surface_view(dark, reduce_motion);
 	}
 
@@ -4320,27 +3385,6 @@ impl Session {
 		self.save_settings();
 	}
 
-	/// The terminal colors programs see now ([`Self::set_colors`]).
-	pub const fn colors(&self) -> &stencil_term::Theme {
-		&self.colors
-	}
-
-	/// Switches every program (and those started later) to `colors`, the
-	/// applied theme variant's ([`profile::theme`]); programs that asked
-	/// get a color-scheme report when it flips between light and dark.
-	pub fn set_colors(&mut self, colors: stencil_term::Theme) {
-		if self.colors == colors {
-			return;
-		}
-		self.colors = colors;
-		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
-			client.theme(colors);
-		}
-		for term in self.panes.iter_mut().filter_map(|p| p.term.as_mut()) {
-			term.respond(|screen| screen.set_theme(colors));
-		}
-	}
-
 	// ---------------------------------------------------------- settings
 
 	/// Sets the terminal font size (clamped) and saves it; an interface
@@ -4383,11 +3427,12 @@ impl Session {
 	pub fn omp_profile(&self, id: u64) -> Option<String> {
 		let pane = self.pane(id)?;
 		let line = pane
+			.commands
 			.running
 			.as_ref()
 			.map(|r| r.line.as_str())
 			.filter(|l| !l.is_empty())
-			.or(pane.command.as_deref())?;
+			.or(pane.agent.command.as_deref())?;
 		crate::themes::profile_of(line)
 	}
 
@@ -4396,7 +3441,7 @@ impl Session {
 	pub fn pull_of(&self, id: u64) -> Option<&crate::pulls::Pull> {
 		let pane = self.pane(id)?;
 		let branch = self.checkout(pane)?.summary.branch.as_deref()?;
-		self.pulls.get(&pane.cwd, branch)
+		self.pulls.get(&pane.dir.path, branch)
 	}
 
 	/// What pane `id`'s omp chat shows in its composer bar beside its
@@ -4547,50 +3592,8 @@ impl Session {
 			return;
 		}
 		let source = crate::themes::Source::find(&self.settings.omp_dir);
-		let wake = self.wake_ready.then(|| self.wake.clone());
+		let wake = self.wakes.ready.then(|| self.wakes.wake.clone());
 		self.themes.set_source(source, wake);
-	}
-
-	/// Applies a changed [`Settings::scrollback_lines`]: every pane (its
-	/// screen here and its daemon's) keeps that many lines from now on, a
-	/// lower cap dropping the oldest at once.
-	fn apply_scrollback(&mut self) {
-		let lines = self.settings.scrollback_lines;
-		if lines == self.scrollback {
-			return;
-		}
-		self.scrollback = lines;
-		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
-			client.scrollback(lines);
-		}
-		for term in self.panes.iter_mut().filter_map(|p| p.term.as_mut()) {
-			term.screen_mut().set_scrollback_lines(lines);
-		}
-	}
-
-	/// Applies a changed [`Settings::native_prompt`]: every daemon forks
-	/// shells with or without their native prompt from now on.
-	fn apply_native_prompt(&mut self) {
-		let on = self.settings.native_prompt;
-		if on == self.native_prompt {
-			return;
-		}
-		self.native_prompt = on;
-		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
-			client.native_prompt(on);
-		}
-	}
-
-	/// Applies a changed [`Settings::lenses_disabled`]: every pane (its
-	/// screen here and its daemon's) leaves those built-in lenses off from
-	/// its next command on.
-	fn apply_lenses(&self) {
-		if !self.lenses.set_off(&self.settings.lenses_disabled) {
-			return;
-		}
-		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
-			client.lenses(self.settings.lenses_disabled.clone());
-		}
 	}
 
 	/// Whether the session leaves no files behind (headless ones): settings
@@ -4605,7 +3608,7 @@ impl Session {
 		settings.clamp();
 		self.settings = settings;
 		self.save_settings();
-		let stencil_term::SurfaceEnv { dark, reduce_motion, .. } = self.surface_env;
+		let stencil_term::SurfaceEnv { dark, reduce_motion, .. } = self.looks.surfaces;
 		self.set_surface_view(dark, reduce_motion);
 	}
 
@@ -4625,9 +3628,9 @@ impl Session {
 		if self.ephemeral {
 			return;
 		}
-		if let Err(error) = self.settings.save(self.wake.clone()) {
+		if let Err(error) = self.settings.save(self.wakes.wake.clone()) {
 			tracing::error!(error = %error, "cannot save session settings");
-			self.toasts.push(unsaved_toast(error.to_string()));
+			self.out.toasts.push(unsaved_toast(error.to_string()));
 		}
 	}
 
@@ -4659,6 +3662,7 @@ impl Session {
 	#[cfg(not(target_arch = "wasm32"))]
 	fn parse_wake(&self) -> Option<Wake> {
 		self
+			.wakes
 			.woken
 			.as_ref()
 			.map(|woken| woken.tagged(Source::Session))
@@ -4707,492 +3711,19 @@ impl Session {
 	/// way.
 	#[cfg(not(target_arch = "wasm32"))]
 	fn poll_backlog_later(&self) {
-		let Some(woken) = &self.woken else {
+		let Some(woken) = &self.wakes.woken else {
 			return;
 		};
-		if !self.backlogged() || self.backlog_poll.swap(true, Ordering::AcqRel) {
+		if !self.backlogged() || self.wakes.backlog_poll.swap(true, Ordering::AcqRel) {
 			return;
 		}
-		let armed = Arc::clone(&self.backlog_poll);
+		let armed = Arc::clone(&self.wakes.backlog_poll);
 		let wake = woken.tagged(Source::Session);
 		stencil_io::io(stencil_thread::Qos::User).spawn(async move {
 			tokio::time::sleep(BACKLOG_POLL).await;
 			armed.store(false, Ordering::Release);
 			wake.wake();
 		});
-	}
-
-	/// The files `media` nodes named since the last call, with their pane,
-	/// oldest first: [`crate::view::surface_media`] reads them right away
-	/// (in panes out of sight too), so they show as they were when named.
-	pub fn take_named_media(&mut self) -> Vec<(u64, stencil_term::NamedMedia)> {
-		std::mem::take(&mut self.named_media)
-	}
-
-	/// Parses queued output of every pane, handles what the programs asked
-	/// for and notices exits; says what changed.
-	pub fn poll(&mut self) -> Polled {
-		let _span = tracing::trace_span!("session_poll", panes = self.panes.len()).entered();
-		#[cfg(not(target_arch = "wasm32"))]
-		let daemon_changed =
-			self.poll_attempts() | self.apply_daemon() | self.poll_plugins() | self.poll_prompts();
-		#[cfg(target_arch = "wasm32")]
-		let daemon_changed = self.apply_daemon() | self.poll_prompts();
-		self.flush_canvas();
-		let heard = self.plugin_events.len();
-		let visible: Vec<u64> = self.tab().map_or_default(Tab::visible);
-		let focus = self.window_focused.then(|| self.focus_id()).flatten();
-		let clock = self.surface_clock();
-		let mut changed = daemon_changed;
-		let mut screens = false;
-		let mut exits = Vec::new();
-		// Agent turns that ended: pane, how.
-		let mut turn_ends = Vec::new();
-		let mut toasts = Vec::new();
-		let mut clipboard = None;
-		let mut primary = None;
-		enum AlertChange {
-			New(u64, Alert, Option<String>),
-			Refresh(u64, Alert, String),
-		}
-		let mut alerts = Vec::new();
-		let held = self.held_hosts();
-		let clipboard_policy = self.settings.clipboard_policy();
-		let hyperlinks = self.settings.hyperlinks != Permission::Deny;
-		#[cfg(not(target_arch = "wasm32"))]
-		let parsed = self.parse_wake();
-		for pane in &mut self.panes {
-			let Some(term) = pane.term.as_mut() else {
-				continue;
-			};
-			if held.contains(&hosts::host_of(pane.id)) {
-				continue;
-			}
-			term.set_surface_clock(clock);
-			#[cfg(not(target_arch = "wasm32"))]
-			if let Some(wake) = &parsed {
-				term.parse_in_background(wake.clone());
-			}
-			term.set_visible(visible.contains(&pane.id));
-			let screen = term.screen_mut();
-			screen.set_clipboard_policy(clipboard_policy);
-			screen.set_allow_hyperlinks(hyperlinks);
-			let listened = term.screen().surfaces().listening();
-			screens |= term.pump();
-			let events = term.events();
-			let seen = focus == Some(pane.id);
-			#[cfg(not(target_arch = "wasm32"))]
-			let local = hosts::on_this_machine(hosts::host_of(pane.id));
-			// A streamed surface frame (not the command's first surface) is
-			// the pane's screen alone unless it changed what other views
-			// read of the surfaces (below); every other event is state.
-			let mut streamed = false;
-			use shell_events::{HandleVar, ShellEvent};
-			for event in events {
-				let classified = shell_events::classify_event(event);
-				if matches!(classified, ShellEvent::SurfaceChanged(_))
-					&& (pane.surfaced || !term.screen().surfaces().listening())
-				{
-					streamed = true;
-					continue;
-				}
-				changed = true;
-				match classified {
-					ShellEvent::HandleVar(var) => {
-						let cleared_omp = matches!(var, HandleVar::OmpSession(None));
-						pane.handles.apply_var(var);
-						if cleared_omp {
-							pane.listed_omp_session = None;
-						}
-					},
-					ShellEvent::Bell => {
-						pane.bells += 1;
-						if !seen {
-							alerts.push(AlertChange::New(pane.id, Alert::Bell, None));
-						}
-					},
-					ShellEvent::TitleChanged { title } => {
-						self
-							.plugin_events
-							.push(crate::plugins::Event::Title { pane: pane.id, title: title.clone() });
-						pane.title = title;
-					},
-					ShellEvent::CwdChanged { path, host } => {
-						pane.cwd_reported = true;
-						let Some(path) = path else {
-							continue;
-						};
-						let at = hosts::host_of(pane.id);
-						pane.cwd_host = host.filter(|h| !hosts::names_machine_of(&self.hosts, at, h));
-						self.plugin_events.push(crate::plugins::Event::Cwd {
-							pane: pane.id,
-							path: path.to_string_lossy().into_owned(),
-						});
-						// A new directory is read as it comes into sight
-						// (`watch_git` below).
-						pane.cwd = path;
-						self.prompts.observe(pane.id, &pane.cwd, None, false);
-					},
-					// A pane running here (a mirror's shell is the daemon's
-					// to observe).
-					ShellEvent::PromptState { state, new_prompt } => {
-						self
-							.prompts
-							.observe(pane.id, &pane.cwd, Some(state), new_prompt);
-					},
-					ShellEvent::CommandStarted { cmdline } => {
-						pane.handles.command_started();
-						self.completions.push(Completing::Moved(pane.id));
-						self
-							.plugin_events
-							.push(crate::plugins::Event::CommandStarted {
-								pane: pane.id,
-								line: cmdline.clone(),
-							});
-						pane.command_generation = pane
-							.command_generation
-							.checked_add(1)
-							.expect("shell command generation exhausted");
-						pane.running =
-							Some(Running { line: cmdline, started: stencil_time::clock::instant() });
-						pane.run_mark = Some((stencil_time::clock::now(), term.screen().command_row()));
-						pane.surfaced = false;
-						pane.reports = false;
-					},
-					ShellEvent::SurfaceChanged(_)
-						if !pane.surfaced && term.screen().surfaces().listening() =>
-					{
-						pane.surfaced = true;
-						// The command's first surface: the title so far is the
-						// shell's (zsh's preexec sets the command line), so the
-						// surface's own title stands in until the program sets
-						// one. A screen restored with open surfaces had them
-						// before this window saw the command start.
-						if !listened {
-							pane.title.clear();
-						}
-					},
-					ShellEvent::CommandFinished { exit_status, .. } => {
-						let _ = pane.handles.command_finished();
-						self.completions.push(Completing::Moved(pane.id));
-						// A program that died mid-work leaves its progress up.
-						pane.reports = false;
-						pane.progress = None;
-						let Some(run) = pane.running.take() else {
-							continue;
-						};
-						// The command may have committed, staged or checked out.
-						#[cfg(not(target_arch = "wasm32"))]
-						if local {
-							self.git.refresh(&pane.cwd);
-							#[cfg(hosts)]
-							{
-								// It may also have made or removed a checkout.
-								self.checkout_epoch += 1;
-								if let Some(root) = crate::gitinfo::root_of(&pane.cwd) {
-									self.repos.refresh(&stencil_git::repos::Place::local(root));
-								}
-							}
-						}
-						// On another host: the repository found holding the
-						// directory there; a directory found outside one is
-						// looked at again, as the command may have made one.
-						if !hosts::runs_git_here(hosts::host_of(pane.id)) {
-							use stencil_git::{repo::RepoSession, repos::Place};
-							let dir = Place::new(hosts::host_of(pane.id), pane.cwd.clone());
-							self.repos.retry(&dir);
-							if let Some(root) = self.repos.holding(&dir).map(RepoSession::location) {
-								self.repos.refresh(&root);
-							}
-						}
-						let took = stencil_time::clock::since(run.started);
-						self
-							.plugin_events
-							.push(crate::plugins::Event::CommandFinished {
-								pane:    pane.id,
-								line:    run.line.clone(),
-								status:  exit_status,
-								took_ms: u64::try_from(took.as_millis()).unwrap_or(u64::MAX),
-							});
-						if took >= LONG_COMMAND && !seen {
-							let detail = crate::inbox::done_detail(&run.line, exit_status, Some(took));
-							alerts.push(AlertChange::New(pane.id, Alert::Done(exit_status), Some(detail)));
-							toasts.push(finished_toast(pane.id, &run.line, exit_status, took));
-						}
-						pane.finished_generation = Some(pane.command_generation);
-						pane.ran.push_front(Ran {
-							line: run.line.clone(),
-							status: exit_status,
-							took,
-							at: stencil_time::clock::now(),
-							row: pane.run_mark.take().and_then(|(_, row)| row),
-						});
-						pane.ran.truncate(RAN);
-						pane.last = Some(Finished { line: run.line, status: exit_status, took });
-					},
-					ShellEvent::Notification(n) => {
-						let shown = self.settings.notifications
-							&& !self
-								.filters
-								.drops(&self.settings.notification_filters, &n, &mut toasts);
-						if !shown {
-							continue;
-						}
-						let (text, sub) = attention::notice_text(n);
-						// A program reporting its status says when it waits
-						// or finished (`Event::Status`); its notices only toast.
-						let alert = AttentionState::of_notice(term.screen())
-							.and_then(AttentionState::alert)
-							.filter(|_| !seen);
-						if let Some(alert) = alert {
-							let detail = attention::notice_line(&text, &sub);
-							alerts.push(AlertChange::New(pane.id, alert, Some(detail)));
-						}
-						toasts.push(Toast { level: ToastLevel::Info, text, sub, pane: Some(pane.id) });
-					},
-					ShellEvent::Other(Event::Progress { state, percent }) => {
-						pane.progress = (state != ProgressState::Unset).then_some((state, percent));
-						pane.reports = true;
-					},
-					ShellEvent::Status(Update { record, entered }) => {
-						pane.reports |= record.is_some();
-						let (state, msg) = record.map_or_default(|r| {
-							let state = r.state;
-							let text = attention::status_text(r);
-							(Some(state), (!text.is_empty()).then_some(text))
-						});
-						if !entered {
-							if let Some(alert) = AttentionState::of(state).alert().filter(|_| !seen) {
-								alerts.push(AlertChange::Refresh(pane.id, alert, msg.unwrap_or_default()));
-							}
-							continue;
-						}
-						pane.state_since = state.map(|_| stencil_time::clock::now());
-						if state.is_some_and(State::under_way) {
-							// The agent took up the prompt handed to it.
-							if pane.agent_prompt.is_none() {
-								pane.agent_pending = false;
-							}
-						} else if !pane.agent_pending {
-							// Carly's turn ends when the agent leaves work
-							// after taking her prompt.
-							pane.carly_turn = false;
-						}
-						if state == Some(State::Done) {
-							pane.turns += 1;
-						}
-						let end = match state {
-							Some(State::Done) => Some(TurnEnd::Done),
-							Some(State::Error) => Some(TurnEnd::Failed),
-							_ => None,
-						};
-						// With a prompt waiting, the agent is about to work
-						// again: the turn that ended is not the one asked for.
-						if let Some(end) = end
-							&& pane.agent_prompt.is_none()
-							&& !pane.agent_pending
-						{
-							turn_ends.push((pane.id, end));
-						}
-						let alert = AttentionState::of(state).alert();
-						if let Some(alert) = alert.filter(|_| !seen) {
-							alerts.push(AlertChange::New(pane.id, alert, msg));
-						}
-					},
-					// Only Linux has a primary selection.
-					ShellEvent::Other(Event::ClipboardWrite { target, data })
-						if target == ClipboardTarget::Clipboard || cfg!(target_os = "linux") =>
-					{
-						let text = data
-							.into_iter()
-							.find(|(mime, _)| mime.starts_with("text/plain"))
-							.and_then(|(_, bytes)| String::from_utf8(bytes).ok());
-						// A write already under way when the setting turned
-						// to Never still arrives.
-						match (self.settings.clipboard_write, text, target) {
-							(Permission::Allow, text @ Some(_), ClipboardTarget::Clipboard) => {
-								clipboard = text;
-							},
-							(Permission::Allow, text @ Some(_), ClipboardTarget::PrimarySelection) => {
-								primary = text;
-							},
-							(Permission::Ask, Some(text), _) => {
-								self.copy_asks.push((pane.id, target, text));
-							},
-							_ => {},
-						}
-					},
-					ShellEvent::ClipboardRead(request) => {
-						term.respond(|s| s.clipboard_read_denied(&request));
-					},
-					ShellEvent::ClipboardPermission(request) => {
-						term
-							.respond(|s| s.resolve_clipboard_permission(&request, PermissionAnswer::Deny));
-					},
-					// Only the window showing the focused pane answers (the
-					// daemon never does); unanswered, the widget falls back to
-					// the shell's own listing.
-					ShellEvent::Other(Event::Completion(request))
-						if seen && self.settings.native_completion =>
-					{
-						term.write(&stencil_term::completion::ack(request.id));
-						self
-							.completions
-							.push(Completing::Asked { pane: pane.id, request });
-					},
-					ShellEvent::Other(Event::CompletionEnded(id)) if seen => {
-						self
-							.completions
-							.push(Completing::Ended { pane: pane.id, id });
-					},
-					ShellEvent::Other(Event::CompletionFound(found)) if seen => {
-						self
-							.completions
-							.push(Completing::Found { pane: pane.id, found });
-					},
-					ShellEvent::TransferRequest(request) => {
-						term.respond(|s| s.permit_transfer(&request.id, false));
-					},
-					ShellEvent::Other(Event::MediaNamed(named)) => {
-						self.named_media.push((pane.id, named))
-					},
-					ShellEvent::CloseNotification(_)
-					| ShellEvent::SurfaceChanged(_)
-					| ShellEvent::Other(_) => {},
-				}
-			}
-			if streamed {
-				let surfaces = term.screen().surfaces();
-				if pane
-					.surface_facts
-					.as_ref()
-					.is_some_and(|f| f.holds(surfaces))
-				{
-					screens = true;
-				} else {
-					pane.surface_facts = Some(SurfaceFacts::of(surfaces));
-					changed = true;
-				}
-			}
-			if let Some(status) = term.exit_status() {
-				term.screen_mut().close_live_surfaces();
-				term.screen_mut().program_exited();
-				pane.ended = pane.term.take();
-				pane.running = None;
-				pane.title.clear();
-				pane.progress = None;
-				exits.push((pane.id, status));
-				changed = true;
-			}
-		}
-		screens |= self.pump_mirrors(&visible, &held, clock);
-		for (pane, end) in turn_ends {
-			// Only an agent's turns: other programs report status too.
-			if self.pane(pane).is_some_and(Pane::is_agent) {
-				self
-					.plugin_events
-					.push(crate::plugins::Event::AgentFinished { pane, end });
-			}
-		}
-		changed |= crate::plugins::ops::agents::poll(self);
-		self.hook_here(heard, &exits);
-		screens |= self.retry_lens_views(Instant::now());
-		for (id, status) in exits {
-			tracing::debug!(id, status, "pane program exited");
-			if self.pane(id).is_some_and(Pane::is_agent) {
-				self
-					.plugin_events
-					.push(crate::plugins::Event::AgentFinished { pane: id, end: TurnEnd::Exited });
-			}
-			if self.end_session_on_success(id, status) {
-				continue;
-			}
-			let kept = self.keeps_open(id);
-			// In sight (drawn in the window that has the keys), the pane's own
-			// card says how it ended: a toast would say it twice.
-			let in_sight = status != 0 && self.window_focused && self.drawn(id);
-			if status == 0 && !kept {
-				self.close_pane(id);
-			} else if let Some(place) = self.pane(id).map(|p| self.place(p).label)
-				&& let Some(pane) = self.pane_mut(id)
-			{
-				pane.exited = Some(status);
-				pane.agent_prompt = None;
-				pane.agent_pending = false;
-				pane.agent_error = None;
-				pane.carly_turn = false;
-				// A kept-open pane whose program succeeded just stays to be read.
-				if status == 0 {
-					continue;
-				}
-				if focus != Some(id) {
-					alerts.push(AlertChange::New(
-						id,
-						Alert::Exited(status),
-						Some(crate::inbox::exited_detail(status, &place)),
-					));
-				}
-				if in_sight {
-					continue;
-				}
-				let what = if pane.plugin.is_some() {
-					"Block"
-				} else {
-					"Shell"
-				};
-				toasts.push(Toast {
-					level: ToastLevel::Error,
-					text:  format!("{what} exited with {status}"),
-					sub:   place,
-					pane:  Some(id),
-				});
-			}
-		}
-		for change in alerts {
-			match change {
-				AlertChange::New(id, alert, detail) => {
-					let detail = detail
-						.or_else(|| self.pane(id).map(Pane::label))
-						.unwrap_or_default();
-					self.record(id, alert, detail);
-				},
-				AlertChange::Refresh(id, alert, detail) => self.inbox.refresh(id, alert, detail),
-			}
-		}
-		if clipboard.is_some() {
-			self.clipboard = clipboard;
-		}
-		if primary.is_some() {
-			self.primary = primary;
-		}
-		#[cfg(not(target_arch = "wasm32"))]
-		if let Some(error) = crate::settings::save_failure() {
-			toasts.push(unsaved_toast(error));
-			changed = true;
-		}
-		self.toasts.extend(toasts);
-		// Routed windows drain git independently; headless sessions still
-		// get every result through this full poll.
-		let git_changed = self.woken.is_none() && self.poll_git();
-		changed |= git_changed;
-		changed |= self.themes.poll();
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		{
-			changed |= self.agents.poll();
-		}
-		self.release_screens();
-		#[cfg(not(target_arch = "wasm32"))]
-		self.poll_backlog_later();
-		if changed {
-			if !git_changed {
-				self.touch();
-			}
-			Polled::State
-		} else if screens {
-			Polled::Screens
-		} else {
-			Polled::Nothing
-		}
 	}
 }
 
@@ -5234,24 +3765,23 @@ impl NotificationFilters {
 	}
 }
 
-/// What [`Session::poll`] changed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Polled {
-	/// Nothing.
-	Nothing,
-	/// Only panes' screens: output without events, exits or other state.
-	Screens,
-	/// The session's state (and maybe screens too).
-	State,
-}
-
 mod arrangement;
+mod looks;
+mod outbox;
+mod pane;
+mod poll;
+mod tab;
 #[cfg(not(target_arch = "wasm32"))]
 pub use arrangement::Shown;
 pub use arrangement::{
 	Arrange, Arranged, Arrangement, Float, Grouping, Rest, TabArrangement, TabGroup, TabLayout,
 	TabSpec, TabTree,
 };
+pub use outbox::{Completing, Outbox, Toast};
+use pane::SurfaceFacts;
+pub use pane::{Alert, Body, Finished, Pane, RAN, Ran, Running};
+pub use poll::Polled;
+pub use tab::{Space, Tab, TabColor};
 pub(crate) mod attach;
 pub mod board;
 pub mod canvas;
@@ -5479,1385 +4009,4 @@ pub fn dir_name(path: &Path) -> String {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
-	use std::sync::Arc;
-
-	use super::*;
-
-	/// A session whose shells never start (no wake).
-	fn session() -> Session {
-		Session::new(Settings::default(), PathBuf::from("/tmp"), true)
-	}
-
-	#[test]
-	fn an_agent_guards_closing_only_mid_turn() {
-		let running = |line: &str| Some(Running { line: line.into(), started: Instant::now() });
-		let said = |report: &[u8]| {
-			let mut screen = stencil_term::Screen::new(80, 24);
-			screen.feed(report);
-			Some(Terminal::remote(screen, Played, &stencil_term::Inbox::new()))
-		};
-		let mut omp = Pane::new(1, PathBuf::from("/tmp"), Some(String::from("omp")));
-		omp.running = running("omp");
-		assert!(!omp.runs_program(), "omp between turns, before any report");
-		omp.term = said(b"\x1b]7501;state=working:app=omp\x07");
-		assert!(omp.runs_program(), "omp mid-turn");
-		omp.term = said(b"\x1b]7501;state=done:app=omp\x07");
-		assert!(!omp.runs_program(), "omp done with its turn");
-
-		let mut build = Pane::new(2, PathBuf::from("/tmp"), None);
-		build.running = running("sleep 100");
-		assert!(build.runs_program(), "a command that never reports");
-		build.reports = true;
-		assert!(!build.runs_program(), "a reporting command with its progress cleared");
-	}
-
-	#[test]
-	fn a_plugin_block_is_an_agent_only_as_a_chat_and_guards_closing_only_mid_work() {
-		let shown = |frames: &[&str]| {
-			let config = stencil_term::Config { surfaces: true, ..stencil_term::Config::default() };
-			let mut screen = stencil_term::Screen::with_config(80, 24, config);
-			for frame in frames {
-				screen.feed(frame.as_bytes());
-			}
-			Some(Terminal::remote(screen, Played, &stencil_term::Inbox::new()))
-		};
-		let mut block = Pane::new(1, PathBuf::from("/tmp"), None);
-		block.plugin = Some(PluginPane {
-			kind:  String::from("demo.chat"),
-			args:  Vec::new(),
-			title: String::from("Chat"),
-			icon:  String::from("puzzle"),
-		});
-		block.term = shown(&["\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"screen\"}\x1b\\"]);
-		assert!(!block.is_agent(), "a block whose surface is no chat");
-		block.term = shown(&["\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"screen\",\"chat\":true}\x1b\\"]);
-		assert!(block.is_agent(), "a chat block");
-		assert!(!block.runs_program(), "a block that reported nothing");
-		block.term = shown(&[
-			"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"screen\",\"chat\":true}\x1b\\",
-			"\x1b]7501;state=working\x07",
-		]);
-		assert!(block.runs_program(), "a block mid-work");
-		block.term = shown(&[
-			"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"screen\",\"chat\":true}\x1b\\",
-			"\x1b]7501;state=done\x07",
-		]);
-		assert!(!block.runs_program(), "a block done with its work");
-	}
-
-	#[test]
-	fn a_closable_surface_lets_its_pane_close_without_asking() {
-		let opened = |body: &str| {
-			let config = stencil_term::Config { surfaces: true, ..stencil_term::Config::default() };
-			let mut screen = stencil_term::Screen::with_config(80, 24, config);
-			screen.feed(format!("\x1b_tsp;o;{body}\x1b\\").as_bytes());
-			Some(Terminal::remote(screen, Played, &stencil_term::Inbox::new()))
-		};
-		let mut app = Pane::new(1, PathBuf::from("/tmp"), None);
-		app.running = Some(Running { line: "viewer".into(), started: Instant::now() });
-		app.term = opened(r#"{"id":"s1","mode":"screen"}"#);
-		assert!(app.runs_program(), "a surface program guards closing by default");
-		app.term = opened(r#"{"id":"s1","mode":"screen","closable":true}"#);
-		assert!(!app.runs_program(), "closable:true closes without asking");
-		let term = app.term.as_mut().expect("a terminal");
-		term.screen_mut().feed(b"\x1b_tsp;x;{\"id\":\"s1\"}\x1b\\");
-		assert!(app.runs_program(), "the program guards again once that surface closes");
-	}
-
-	#[test]
-	fn splits_focus_the_new_pane_and_close_back_to_the_previous() {
-		let mut s = session();
-		let first = s.focus_id().expect("a pane");
-		s.split(Axis::Row);
-		let second = s.focus_id().expect("a pane");
-		assert_ne!(first, second);
-		s.split(Axis::Column);
-		let third = s.focus_id().expect("a pane");
-		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![first, second, third]));
-		assert!(s.focus_dir(Dir::Left));
-		assert_eq!(s.focus_id(), Some(first));
-		s.focus(third);
-		s.close_focused();
-		assert_eq!(s.focus_id(), Some(second));
-		assert_eq!(s.panes.len(), 2);
-	}
-
-	#[test]
-	fn focus_left_then_right_returns_to_the_pane_it_left_at_a_t_junction() {
-		let mut s = session();
-		let left = s.focus_id().expect("a pane");
-		s.split(Axis::Row);
-		let top = s.focus_id().expect("a pane");
-		s.split(Axis::Column);
-		let bottom = s.focus_id().expect("a pane");
-		assert!(s.focus_dir(Dir::Left));
-		assert_eq!(s.focus_id(), Some(left));
-		assert!(s.focus_dir(Dir::Right));
-		assert_eq!(s.focus_id(), Some(bottom));
-		s.focus(top);
-		assert!(s.focus_dir(Dir::Left));
-		assert!(s.focus_dir(Dir::Right));
-		assert_eq!(s.focus_id(), Some(top));
-	}
-
-	#[test]
-	fn crossing_tabs_lands_on_the_block_along_the_edge_it_enters() {
-		let mut s = session();
-		assert!(!s.cross_tab(Dir::Right), "a lone tab has nowhere to go");
-		let left = s.focus_id().expect("a pane");
-		s.split(Axis::Row);
-		let right = s.focus_id().expect("a pane");
-		s.new_tab();
-		let first = s.focus_id().expect("a pane");
-		s.split(Axis::Row);
-		s.split(Axis::Column);
-		s.select_tab(0);
-		s.focus(left);
-		assert!(s.cross_tab(Dir::Right));
-		assert_eq!(s.focus_id(), Some(first), "the next tab's block along its left edge");
-		assert!(s.cross_tab(Dir::Left));
-		assert_eq!(s.focus_id(), Some(right), "the edge it comes in from, not the tab's focus");
-		assert!(s.cross_tab(Dir::Left), "wraps past the first tab");
-		assert_eq!(s.active, 1);
-	}
-
-	#[test]
-	fn new_tabs_and_splits_open_the_chosen_kind_and_explicit_blocks_keep_theirs() {
-		let settings =
-			Settings { new_blocks: crate::settings::NewBlocks::Agent, ..Settings::default() };
-		let mut s = Session::new(settings, PathBuf::from("/tmp"), true);
-		let command = |s: &Session| s.focused().and_then(|p| p.command.clone());
-		let agent = Some(String::from(crate::settings::DEFAULT_AGENT));
-		assert_eq!(command(&s), agent, "the first tab");
-		s.new_tab();
-		assert_eq!(command(&s), agent);
-		s.split(Axis::Column);
-		assert_eq!(command(&s), agent);
-		s.new_block(BlockKind::Shell);
-		assert_eq!(command(&s), None, "New shell block ignores the setting");
-		// A blank agent command leaves new tabs to the shell.
-		s.settings.agent_command = String::from("  ");
-		s.new_tab();
-		assert_eq!(command(&s), None);
-	}
-
-	#[test]
-	fn panes_with_nothing_to_inherit_start_in_the_start_folder() {
-		let tmp = tempfile::tempdir().expect("tmp");
-		let code = tmp.path().join("code");
-		let project = tmp.path().join("project");
-		std::fs::create_dir(&code).expect("code");
-		std::fs::create_dir(&project).expect("project");
-		let settings =
-			Settings { start_folder: code.to_string_lossy().into_owned(), ..Settings::default() };
-		let mut s = Session::new(settings, PathBuf::from("/tmp"), true);
-		let cwd = |s: &Session| s.focused().map(|p| p.cwd.clone());
-		// A new session's first tab has no pane to inherit from.
-		s.new_space(None);
-		assert_eq!(cwd(&s), Some(code.clone()));
-		// ⌘T and splits keep the focused pane's folder.
-		let focus = s.focus_id().expect("a pane");
-		s.pane_mut(focus).expect("pane").cwd.clone_from(&project);
-		s.new_tab();
-		assert_eq!(cwd(&s), Some(project.clone()));
-		s.split(Axis::Row);
-		assert_eq!(cwd(&s), Some(project));
-		// New tabs set to the start folder go there whatever is focused.
-		s.settings.new_tabs = TabDir::Home;
-		s.new_tab();
-		assert_eq!(cwd(&s), Some(code));
-		// A start folder that is gone starts at home.
-		s.settings.start_folder = tmp.path().join("gone").to_string_lossy().into_owned();
-		s.new_space(None);
-		assert_eq!(cwd(&s), Some(home_dir()));
-		// None set: where the window started, as before.
-		s.settings.start_folder.clear();
-		s.new_space(None);
-		assert_eq!(cwd(&s), Some(PathBuf::from("/tmp")));
-	}
-
-	#[test]
-	fn stay_holds_presses_on_other_sessions_tabs_only() {
-		let mut s = session();
-		let here = s.active;
-		s.new_space(None);
-		let there = s.active;
-		s.new_tab();
-		let beside = s.active;
-		let current = s.space;
-		// Back in the first session, its tab and the other session's.
-		s.select_tab(here);
-		assert!(!s.holds_press(there), "Switch, the default, never holds");
-		s.settings.cross_session_click = CrossSessionClick::Stay;
-		assert!(s.holds_press(there));
-		assert!(!s.holds_press(here), "the current session's tabs still select");
-		assert!(!s.holds_press(usize::MAX));
-		// A deliberate choice still switches, and the session it lands in
-		// is the current one: its tabs select again.
-		s.select_tab(there);
-		assert_eq!(s.space, current);
-		assert!(!s.holds_press(beside));
-		assert!(s.holds_press(here));
-	}
-
-	/// A shell session whose agent blocks open by `placement`.
-	fn placing(placement: AgentPlacement) -> Session {
-		let settings = Settings { agent_placement: placement, ..Settings::default() };
-		Session::new(settings, PathBuf::from("/tmp"), true)
-	}
-
-	#[test]
-	fn split_placement_opens_the_agent_beside_the_focused_pane() {
-		let mut s = placing(AgentPlacement::Split);
-		let shell = s.focus_id().expect("a pane");
-		s.new_block(BlockKind::Agent);
-		let agent = s.focus_id().expect("a pane");
-		assert_eq!(s.tabs.len(), 1);
-		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![shell, agent]));
-		assert!(s.focused().is_some_and(|p| p.command.is_some()));
-	}
-
-	#[test]
-	fn new_tab_placement_opens_the_agent_in_a_tab_of_its_own() {
-		let mut s = placing(AgentPlacement::NewTab);
-		let shell = s.focus_id().expect("a pane");
-		s.new_block(BlockKind::Agent);
-		let agent = s.focus_id().expect("a pane");
-		assert_eq!(s.tabs.len(), 2);
-		assert_eq!(s.active, 1);
-		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![agent]));
-		assert_eq!(s.tabs[0].root.leaves(), vec![shell]);
-		// A shell block still splits.
-		s.new_block(BlockKind::Shell);
-		assert_eq!(s.tabs.len(), 2);
-	}
-
-	/// Gives pane `id` a terminal that has shown `output` (its far end
-	/// discards input).
-	fn showing(s: &mut Session, id: u64, output: &str) {
-		let inbox = stencil_term::Inbox::new();
-		let screen = stencil_term::Screen::with_config(
-			80,
-			24,
-			profile::config(
-				stencil_term::Theme::default(),
-				profile::SCROLLBACK_LINES,
-				Arc::new(stencil_lens::Registry::default()),
-			),
-		);
-		s.pane_mut(id).expect("the pane").term = Some(Terminal::remote(screen, Played, &inbox));
-		inbox.push(output.as_bytes());
-		s.poll();
-	}
-
-	#[test]
-	fn replace_placement_takes_an_idle_lone_shells_place_and_splits_otherwise() {
-		/// A prompt shell integration marked.
-		const PROMPT: &str = "\x1b]133;A\x07$ ";
-		// After an agent opens in a session whose lone shell showed
-		// `output`: the tab's panes, the shell, the agent, and whether the
-		// shell is gone.
-		let open = |output: &str| {
-			let mut s = placing(AgentPlacement::ReplaceIfAlone);
-			let shell = s.focus_id().expect("a pane");
-			showing(&mut s, shell, output);
-			s.new_block(BlockKind::Agent);
-			let agent = s.focus_id().expect("a pane");
-			assert!(s.focused().is_some_and(|p| p.command.is_some()), "the agent has focus");
-			(s.tab().map(|t| t.root.leaves()), shell, agent, s.pane(shell).is_none())
-		};
-
-		let (leaves, _, agent, ended) = open(PROMPT);
-		assert_eq!(leaves, Some(vec![agent]));
-		assert!(ended, "the idle shell ended");
-
-		// A shell running a command is never replaced…
-		let (leaves, shell, agent, ended) = open(&format!("{PROMPT}\x1b]133;C;cmdline=vim\x07"));
-		assert_eq!(leaves, Some(vec![shell, agent]));
-		assert!(!ended);
-		// …nor one without shell integration, which never says it runs one.
-		let (leaves, shell, agent, ended) = open("$ ");
-		assert_eq!(leaves, Some(vec![shell, agent]));
-		assert!(!ended);
-
-		// Nor is an idle shell sharing its tab.
-		let mut s = placing(AgentPlacement::ReplaceIfAlone);
-		s.split(Axis::Row);
-		let before = s.tab().map_or_default(|t| t.root.leaves());
-		for &id in &before {
-			showing(&mut s, id, PROMPT);
-		}
-		s.new_block(BlockKind::Agent);
-		let after = s.tab().map_or_default(|t| t.root.leaves());
-		assert_eq!(after.len(), before.len() + 1);
-		assert!(before.iter().all(|id| after.contains(id)));
-	}
-
-	#[test]
-	fn closing_the_last_pane_closes_its_tab_and_keeps_a_valid_active_index() {
-		let mut s = session();
-		s.new_tab();
-		s.new_tab();
-		assert_eq!(s.active, 2);
-		s.close_focused();
-		assert_eq!((s.tabs.len(), s.active), (2, 1));
-		s.select_tab(0);
-		s.close_focused();
-		assert_eq!((s.tabs.len(), s.active), (1, 0));
-		s.close_focused();
-		assert!(s.tabs.is_empty());
-		assert!(s.panes.is_empty());
-		assert!(s.focused().is_none());
-		// Splitting with nothing open opens a tab instead.
-		s.split(Axis::Row);
-		assert_eq!(s.tabs.len(), 1);
-	}
-
-	#[test]
-	fn a_new_tab_opens_right_of_the_active_one_and_the_plus_buttons_last() {
-		let mut s = session();
-		let home = s.space;
-		s.new_tab();
-		s.new_space(None);
-		let ids = |s: &Session| s.tabs.iter().map(|t| t.id).collect::<Vec<_>>();
-		let [first, second, theirs] = ids(&s)[..] else {
-			panic!("three tabs");
-		};
-		s.switch_space(home);
-		s.select_tab(0);
-		s.new_tab();
-		let new = s.tab().expect("the new tab").id;
-		assert_eq!(ids(&s), [first, new, second, theirs]);
-		assert_eq!(s.active, 1);
-
-		s.select_tab(0);
-		s.landing = Landing::Tab;
-		s.new_tab();
-		s.landing = Landing::Beside;
-		let plus = s.tab().expect("the + tab").id;
-		assert_eq!(ids(&s), [first, new, second, theirs, plus]);
-		assert_eq!(s.active, 4);
-	}
-
-	#[test]
-	fn what_a_program_says_it_does_marks_it_out_of_sight_in_place_of_its_notices() {
-		/// A completion notification (OSC 99, its type `completion`
-		/// base64-encoded as kitty's protocol has it).
-		const COMPLETE: &str = "\x1b]99;t=Y29tcGxldGlvbg==;Complete\x1b\\";
-		let mut s = session();
-		let agent = s.focus_id().expect("a pane");
-		s.split(Axis::Row);
-		let other = s.focus_id().expect("a pane");
-		let mut feeds = Vec::new();
-		for id in [agent, other] {
-			let feed = stencil_term::Inbox::new();
-			let screen = stencil_term::Screen::new(80, 24);
-			s.pane_mut(id).expect("the pane").term = Some(Terminal::remote(screen, Played, &feed));
-			feeds.push(feed);
-		}
-		let play = |s: &mut Session, pane: usize, output: &str| {
-			feeds[pane].push(output.as_bytes());
-			s.poll();
-		};
-		// omp on the left reports its status (OSC 7501); the program on the
-		// right only its progress (OSC 9;4).
-		play(&mut s, 0, "\x1b]133;A\x07$ \x1b]133;C;cmdline=omp\x07");
-		play(&mut s, 1, "\x1b]133;A\x07$ \x1b]133;C;cmdline=claude\x07");
-		s.focus(agent);
-		let turns = |s: &Session| s.pane(agent).map_or_default(|p| p.turns);
-		let entries = |s: &Session| {
-			s.inbox
-				.entries()
-				.iter()
-				.map(|e| (e.pane, e.alert, e.detail.clone()))
-				.collect::<Vec<_>>()
-		};
-		// In sight, finished work counts but marks nothing.
-		play(&mut s, 0, "\x1b]7501;state=working:app=omp\x07");
-		assert!(s.pane(agent).is_some_and(Pane::busy));
-		play(&mut s, 0, &format!("\x1b]7501;state=done:app=omp\x07{COMPLETE}"));
-		assert_eq!((turns(&s), s.inbox.len()), (1, 0));
-		assert!(!s.pane(agent).is_some_and(Pane::busy), "done is not running");
-		// Out of sight (the window in the background) each state it enters
-		// marks it with its message; its notices add nothing.
-		s.set_window_focused(false);
-		play(&mut s, 0, "\x1b]7501;state=working:app=omp\x07");
-		play(&mut s, 0, "\x1b]7501;state=blocked:kind=permission:app=omp:msg=QWxsb3cgZWRpdD8=\x07");
-		play(&mut s, 0, &format!("\x1b]7501;state=error:app=omp:msg=QnVpbGQgZmFpbGVk\x07{COMPLETE}"));
-		assert_eq!(turns(&s), 1, "failing is not finishing");
-		assert_eq!(s.tabs.first().and_then(|t| s.tab_alert(t)), Some(Alert::Failed));
-		assert_eq!(entries(&s), [
-			(agent, Alert::Failed, String::from("Build failed")),
-			(agent, Alert::Waiting, String::from("Allow edit?")),
-		]);
-		// Progress standing in for a status never says it finished; the
-		// program's notice is what waits.
-		play(&mut s, 1, "\x1b]9;4;3\x07");
-		assert!(s.pane(other).is_some_and(Pane::working));
-		play(&mut s, 1, &format!("\x1b]9;4;0\x07{COMPLETE}"));
-		assert_eq!(s.pane(other).map(|p| p.turns), Some(0));
-		assert_eq!(entries(&s).first(), Some(&(other, Alert::Waiting, String::from("Complete"))));
-	}
-
-	#[test]
-	fn program_status_refreshes_attention_and_progress_without_repeating_completion() {
-		let mut s = session();
-		let id = s.focus_id().expect("a pane");
-		let feed = stencil_term::Inbox::new();
-		s.pane_mut(id).expect("the pane").term =
-			Some(Terminal::remote(stencil_term::Screen::new(80, 24), Played, &feed));
-		s.set_window_focused(false);
-		let play = |s: &mut Session, report: &str| {
-			feed.push(format!("\x1b]7501;{report}\x07").as_bytes());
-			s.poll();
-		};
-		play(&mut s, "state=working:app=terraform:progress=25");
-		assert_eq!(s.pane(id).and_then(Pane::progress), Some((ProgressState::Set, 25)));
-		feed.push(b"\x1b]9;4;1;95\x07");
-		s.poll();
-		assert_eq!(s.pane(id).and_then(Pane::progress), Some((ProgressState::Set, 25)));
-		play(&mut s, "state=working:app=terraform");
-		assert_eq!(s.pane(id).and_then(Pane::progress), Some((ProgressState::Indeterminate, 0)));
-		play(&mut s, "state=blocked:kind=permission:app=terraform:progress=60:msg=QWxsb3cgZWRpdD8=");
-		let first = s.inbox.entries()[0].seq;
-		play(&mut s, "state=blocked:kind=question:app=terraform:progress=75:msg=QWxsb3cgcnVuPw==");
-		let entry = &s.inbox.entries()[0];
-		assert_eq!((entry.seq, entry.count, entry.detail.as_str()), (first, 1, "Allow run?"));
-		assert_eq!(s.pane(id).and_then(Pane::progress), Some((ProgressState::Paused, 75)));
-		play(&mut s, "state=blocked:id=build/test:title=VGVzdHM=:msg=UmV0cnk/");
-		assert_eq!(program::Program::of(s.pane(id).expect("the pane")), program::Program::Terraform);
-		assert_eq!(
-			(s.inbox.entries()[0].count, s.inbox.entries()[0].detail.as_str()),
-			(2, "Tests: Retry?")
-		);
-		play(&mut s, "state=clear:id=build");
-		assert_eq!(
-			(s.inbox.entries()[0].count, s.inbox.entries()[0].detail.as_str()),
-			(3, "Allow run?")
-		);
-		play(&mut s, "state=done:msg=UmVhZHk=");
-		let first = s.inbox.entries()[0].seq;
-		play(&mut s, "state=done:msg=UmVhZHkgdG8gcmV2aWV3");
-		let entry = &s.inbox.entries()[0];
-		assert_eq!((entry.seq, entry.count, entry.detail.as_str()), (first, 1, "Ready to review"));
-		assert_eq!(s.pane(id).map(|p| p.turns), Some(1));
-		assert_eq!(s.pane(id).and_then(Pane::progress), None);
-		play(&mut s, "state=clear");
-		assert_eq!(s.pane(id).and_then(Pane::progress), None, "legacy progress stays superseded");
-		feed
-			.push(b"\x1b]7501;state=blocked:msg=Rmlyc3Q/\x07\x1b]7501;state=blocked:msg=TmV4dD8=\x07");
-		s.poll();
-		let entry = &s.inbox.entries()[0];
-		assert_eq!(entry.detail, "Next?", "one output batch keeps the latest question");
-	}
-
-	#[test]
-	fn an_agent_turn_ends_for_plugins_unless_a_prompt_waits_for_it() {
-		let mut s = session();
-		let agent = s.focus_id().expect("a pane");
-		s.split(Axis::Row);
-		let other = s.focus_id().expect("a pane");
-		let mut feeds = Vec::new();
-		for id in [agent, other] {
-			let feed = stencil_term::Inbox::new();
-			let screen = stencil_term::Screen::new(80, 24);
-			s.pane_mut(id).expect("the pane").term = Some(Terminal::remote(screen, Played, &feed));
-			feeds.push(feed);
-		}
-		let play = |s: &mut Session, pane: usize, output: &str| {
-			feeds[pane].push(output.as_bytes());
-			s.poll();
-		};
-		let ended = |s: &mut Session| -> Vec<(u64, TurnEnd)> {
-			s.plugin_events
-				.drain(..)
-				.filter_map(|event| match event {
-					crate::plugins::Event::AgentFinished { pane, end } => Some((pane, end)),
-					_ => None,
-				})
-				.collect()
-		};
-		play(&mut s, 0, "\x1b]133;A\x07$ \x1b]133;C;cmdline=omp\x07");
-		play(&mut s, 1, "\x1b]133;A\x07$ \x1b]133;C;cmdline=make\x07");
-		play(&mut s, 0, "\x1b]7501;state=working:app=omp\x07");
-		play(&mut s, 0, "\x1b]7501;state=done:app=omp\x07");
-		assert_eq!(ended(&mut s), [(agent, TurnEnd::Done)]);
-		// Other programs report their status too.
-		play(&mut s, 1, "\x1b]7501;state=working\x07");
-		play(&mut s, 1, "\x1b]7501;state=done\x07");
-		assert_eq!(ended(&mut s), []);
-		// Asked again mid-turn: the turn under way ends before the agent
-		// takes the prompt up, which is no answer to it.
-		play(&mut s, 0, "\x1b]7501;state=working:app=omp\x07");
-		s.pane_mut(agent).expect("the agent").agent_pending = true;
-		play(&mut s, 0, "\x1b]7501;state=done:app=omp\x07");
-		assert_eq!(ended(&mut s), []);
-		play(&mut s, 0, "\x1b]7501;state=working:app=omp\x07");
-		play(&mut s, 0, "\x1b]7501;state=error:app=omp\x07");
-		assert_eq!(ended(&mut s), [(agent, TurnEnd::Failed)]);
-		s.close_pane(agent);
-		assert_eq!(ended(&mut s), [(agent, TurnEnd::Closed)]);
-	}
-
-	#[test]
-	fn zoom_needs_several_panes_and_ends_when_focus_moves() {
-		let mut s = session();
-		s.toggle_zoom();
-		assert!(!s.tab().is_some_and(|t| t.zoomed));
-		s.split(Axis::Row);
-		s.toggle_zoom();
-		assert_eq!(s.tab().map(Tab::visible).map(|v| v.len()), Some(1));
-		s.focus_cycle(1);
-		assert!(!s.tab().is_some_and(|t| t.zoomed));
-	}
-
-	#[test]
-	fn focusing_a_pane_switches_to_its_tab_and_seeing_it_clears_its_alert() {
-		let mut s = session();
-		let first = s.focus_id().expect("a pane");
-		s.new_tab();
-		if let Some(p) = s.pane_mut(first) {
-			p.alert = Some(Alert::Bell);
-		}
-		assert_eq!(s.tabs.first().and_then(|t| s.tab_alert(t)), Some(Alert::Bell));
-		s.focus(first);
-		assert_eq!(s.active, 0);
-		assert_eq!(s.pane(first).and_then(|p| p.alert), Some(Alert::Bell), "a hop keeps it");
-		s.seen();
-		assert_eq!(s.pane(first).and_then(|p| p.alert), None);
-	}
-
-	#[test]
-	fn moving_a_tabs_only_pane_into_another_tab_closes_the_empty_tab() {
-		let mut s = session();
-		let first = s.focus_id().expect("a pane");
-		s.new_tab();
-		s.split(Axis::Row);
-		let moved = s.focus_id().expect("a pane");
-		// A split pane breaks out into a tab of its own, then goes back.
-		assert!(s.move_pane_to_new_tab(moved));
-		assert_eq!(s.tabs.len(), 3);
-		assert!(!s.move_pane_to_new_tab(moved));
-		assert!(s.move_pane_to_tab(first, 2));
-		s.focus(first);
-		assert_eq!(s.tabs.len(), 2);
-		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![moved, first]));
-		assert_eq!(s.focus_id(), Some(first));
-		assert_eq!(s.panes.len(), 3);
-		assert!(!s.move_pane(first, first, Place::Swap));
-	}
-
-	#[test]
-	fn panes_move_into_other_sessions_on_their_host_only() {
-		let mut s = session();
-		let home = s.space;
-		s.split(Axis::Row);
-		let moved = s.focus_id().expect("a pane");
-		let other = s.new_space(Some(String::from("other")));
-		let theirs = s.focus_id().expect("a pane");
-		s.switch_space(home);
-		// A split pane breaks out into a new last tab of the other session.
-		assert!(s.move_pane_to_space(moved, other));
-		assert_eq!(s.space, home, "core move does not reveal");
-		s.focus(moved);
-		assert_eq!(s.space, other);
-		assert_eq!(s.focus_id(), Some(moved));
-		assert_eq!(s.space_tabs(other).len(), 2);
-		assert_eq!(s.space_tabs(home).len(), 1);
-		// A tab's only pane takes its tab (name and all) back home.
-		let index = s.active;
-		s.tabs[index].name = Some(String::from("named"));
-		assert!(s.move_pane_to_space(moved, home));
-		assert_eq!(s.space, other, "core move does not reveal");
-		s.focus(moved);
-		assert_eq!(s.space, home);
-		assert_eq!(s.tab().and_then(|t| t.name.as_deref()), Some("named"));
-		assert_eq!(s.space_tabs(other).len(), 1);
-		assert!(!s.move_pane_to_space(moved, home), "already its tab in that session");
-		// Switching back shows the other session's own tab, not the one gone.
-		s.switch_space(other);
-		assert_eq!(s.focus_id(), Some(theirs));
-		// Another host's session and tabs refuse it, with a toast.
-		let remote = hosts::tagged(1, 50);
-		s.spaces.push(Space {
-			id:     remote,
-			name:   String::from("far"),
-			key:    webdata::space_key(),
-			locked: false,
-			folded: false,
-			note:   None,
-			park:   Park::default(),
-		});
-		s.tabs.push(Tab {
-			id:      hosts::tagged(1, 51),
-			space:   remote,
-			name:    None,
-			color:   None,
-			limits:  Limits::NONE,
-			root:    Node::Leaf(hosts::tagged(1, 52)),
-			focus:   hosts::tagged(1, 52),
-			zoomed:  false,
-			pips:    Vec::new(),
-			glimpse: None,
-		});
-		let before = s.tabs.len();
-		s.toasts.clear();
-		assert!(!s.move_pane_to_space(theirs, remote));
-		assert!(!s.move_pane_to_tab(theirs, before - 1));
-		assert_eq!(s.tabs.len(), before);
-		assert_eq!(s.focus_id(), Some(theirs));
-		assert_eq!(s.toasts.len(), 2);
-	}
-
-	#[test]
-	fn show_previous_tab_toggles_between_the_last_two() {
-		let mut s = session();
-		s.new_tab();
-		s.new_tab();
-		s.select_tab(0);
-		assert!(s.show_previous_tab());
-		assert_eq!(s.active, 2);
-		assert!(s.show_previous_tab());
-		assert_eq!(s.active, 0);
-		s.close_tab(2);
-		assert!(!s.show_previous_tab());
-	}
-
-	#[test]
-	fn moving_a_tab_wraps_and_keeps_it_active() {
-		let mut s = session();
-		s.new_tab();
-		s.new_tab();
-		let ids = |s: &Session| s.tabs.iter().map(|t| t.id).collect::<Vec<_>>();
-		let before = ids(&s);
-		s.move_tab(1);
-		assert_eq!(ids(&s), [before[2], before[0], before[1]]);
-		assert_eq!(s.active, 0);
-		s.move_tab(-1);
-		assert_eq!(ids(&s), before);
-		assert_eq!(s.active, 2);
-	}
-
-	#[test]
-	fn moving_a_tab_to_a_place_steps_over_its_own_session_only_and_keeps_the_active_tab() {
-		let mut s = session();
-		let first = s.space;
-		s.new_tab();
-		let second = s.new_space(Some(String::from("api")));
-		s.new_tab();
-		s.switch_space(first);
-		// Its third tab comes after the other session's in `tabs`.
-		s.new_tab();
-		let ids = |s: &Session, space: u64| {
-			s.space_tabs(space)
-				.iter()
-				.map(|&i| s.tabs[i].id)
-				.collect::<Vec<_>>()
-		};
-		let (a, b) = (ids(&s, first), ids(&s, second));
-		let others: Vec<usize> = s.space_tabs(second);
-		s.select_numbered_tab(1);
-		s.move_tab_to(a[0], 2);
-		assert_eq!(ids(&s, first), [a[1], a[2], a[0]]);
-		assert_eq!(ids(&s, second), b);
-		assert_eq!(s.space_tabs(second), others);
-		assert_eq!(s.tab().map(|t| t.id), Some(a[1]));
-		s.move_tab_to(a[0], 0);
-		assert_eq!(ids(&s, first), a);
-		// Past the end lands last.
-		s.move_tab_to(a[1], 9);
-		assert_eq!(ids(&s, first), [a[0], a[2], a[1]]);
-		assert_eq!(s.tab().map(|t| t.id), Some(a[1]));
-	}
-
-	#[test]
-	fn moving_a_whole_tab_keeps_its_panes_and_the_other_active_tab() {
-		let mut s = session();
-		let source = s.space;
-		s.split(Axis::Row);
-		let floating = s.focus_id().unwrap();
-		assert!(s.float(floating, None, None));
-		s.split(Axis::Column);
-		s.rename_tab(Some("server"));
-		let id = s.tab().unwrap().id;
-		s.color_tab(id, Some(TabColor::Teal));
-		let mut moved = s.tab().unwrap().clone();
-		let destination = s.new_space(Some(String::from("website")));
-		let active = s.tab().unwrap().id;
-		moved.space = destination;
-
-		assert!(s.move_tab_to_space(id, destination));
-		assert_eq!(s.tab().unwrap().id, active);
-		assert_eq!(s.tabs.last(), Some(&moved));
-		for pane in moved.blocks() {
-			assert_eq!(s.pane_space(pane), Some(destination));
-			assert!(s.pane(pane).is_some());
-		}
-		s.switch_space(source);
-		assert!(s.tab().is_none(), "the emptied session must not recall the moved tab");
-		s.switch_space(destination);
-		assert_eq!(s.tab().unwrap().id, active);
-	}
-
-	#[test]
-	fn moving_the_active_tab_selects_a_source_neighbor_or_leaves_it_empty() {
-		let mut s = session();
-		let source = s.space;
-		let first = s.tab().unwrap().id;
-		s.new_tab();
-		let second = s.tab().unwrap().id;
-		s.new_tab();
-		let third = s.tab().unwrap().id;
-		let destination = s.new_space(None);
-		s.switch_space(source);
-		s.select_numbered_tab(1);
-
-		assert!(s.move_tab_to_space(second, destination));
-		assert_eq!(s.space, source);
-		assert_eq!(s.tab().unwrap().id, third, "prefer the next source tab");
-		assert!(s.move_tab_to_space(third, destination));
-		assert_eq!(s.tab().unwrap().id, first, "fall back to the previous source tab");
-		assert!(s.move_tab_to_space(first, destination));
-		assert_eq!(s.space, source);
-		assert!(s.tab().is_none());
-	}
-
-	#[test]
-	fn empty_sessions_close_once_asked_but_locked_parked_and_last_ones_stay() {
-		let mut s = session();
-		let ids = |s: &Session| s.spaces.iter().map(|sp| sp.id).collect::<Vec<_>>();
-		let first = s.space;
-		let locked = s.new_space(Some(String::from("locked")));
-		s.set_locked(locked, true);
-		s.close_tab(s.active);
-		let parked = s.new_space(Some(String::from("parked")));
-		let pane = s.focus_id().unwrap();
-		assert!(s.park_pane(pane));
-		let shown = s.new_space(Some(String::from("shown")));
-		s.close_tab(s.active);
-		s.close_empty_spaces();
-		assert_eq!(ids(&s), [first, locked, parked, shown], "off by default");
-
-		s.settings.close_empty_sessions = true;
-		s.close_empty_spaces();
-		assert_eq!(ids(&s), [first, locked, parked]);
-		assert_eq!(s.space, parked, "back to the session shown before");
-
-		// Of sessions all empty, the one shown stays.
-		s.set_locked(locked, false);
-		s.close_pane(pane);
-		s.switch_space(first);
-		s.close_tab(s.active);
-		s.close_empty_spaces();
-		assert_eq!((ids(&s), s.space), (vec![first], first));
-	}
-
-	#[test]
-	fn moving_a_tab_rejects_missing_same_and_cross_host_destinations() {
-		let mut s = session();
-		let id = s.tab().unwrap().id;
-		let remote = hosts::tagged(1, 50);
-		s.spaces.push(Space {
-			id:     remote,
-			name:   String::from("remote"),
-			key:    webdata::space_key(),
-			locked: false,
-			folded: false,
-			note:   None,
-			park:   Park::default(),
-		});
-		let before = s.tabs.clone();
-		assert!(!s.move_tab_to_space(id, s.space));
-		assert!(!s.move_tab_to_space(id, u64::MAX));
-		assert!(!s.move_tab_to_space(u64::MAX, remote));
-		assert!(!s.move_tab_to_space(id, remote));
-		assert_eq!(s.tabs, before);
-		assert_eq!(s.tab().unwrap().id, id);
-	}
-
-	#[test]
-	fn tab_titles_prefer_the_name_then_the_pane() {
-		let mut s = session();
-		let id = s.focus_id().expect("a pane");
-		let title = |s: &Session| s.tab().map_or_default(|t| s.tab_title(t));
-		assert_eq!(title(&s), "tmp");
-		if let Some(p) = s.pane_mut(id) {
-			p.title = String::from("vim notes.md");
-		}
-		assert_eq!(title(&s), "vim notes.md");
-		s.rename_tab(Some("  build "));
-		assert_eq!(title(&s), "build");
-		s.rename_tab(Some(" "));
-		assert_eq!(title(&s), "vim notes.md");
-	}
-
-	#[test]
-	fn tab_rest_names_the_blocks_the_title_leaves_out() {
-		let mut s = session();
-		let first = s.focus_id().expect("a pane");
-		s.split(Axis::Row);
-		let second = s.focus_id().expect("a pane");
-		for (id, title) in [(first, "omp: review"), (second, "omp: fix")] {
-			s.pane_mut(id).expect("the pane").title = title.to_owned();
-		}
-		let rest = |s: &Session| s.tab().map_or_default(|t| s.tab_rest(t));
-		// The title names the focused pane; the other goes by its own title.
-		assert_eq!(rest(&s), ["omp: review"]);
-		s.focus(first);
-		assert_eq!(rest(&s), ["omp: fix"]);
-		// A name stands for no pane: every one is listed, in reading order.
-		s.rename_tab(Some("work"));
-		assert_eq!(rest(&s), ["omp: review", "omp: fix"]);
-	}
-
-	#[test]
-	fn shell_titles_that_restate_the_directory_fall_back_to_its_name() {
-		let mut s = session();
-		let id = s.focus_id().expect("a pane");
-		let label = |s: &mut Session, title: &str| {
-			let p = s.pane_mut(id).expect("the pane");
-			p.title = title.to_owned();
-			p.label()
-		};
-		// The shell on studio reported /tmp.
-		s.pane_mut(id).expect("the pane").cwd_host = Some(String::from("studio.lan"));
-		assert_eq!(label(&mut s, "can@studio:/tmp"), "tmp");
-		assert_eq!(label(&mut s, "can@studio: /tmp"), "tmp");
-		assert_eq!(label(&mut s, "/tmp"), "tmp");
-		assert_eq!(label(&mut s, "tmp"), "tmp");
-		assert_eq!(label(&mut s, "can@studio:/tmp/other"), "can@studio:/tmp/other");
-		assert_eq!(label(&mut s, "vim: notes.md"), "vim: notes.md");
-		// Another machine's /tmp is another directory.
-		assert_eq!(label(&mut s, "can@build:/tmp"), "can@build:/tmp");
-		// An ssh that reports no directory: its `~` isn't this machine's home.
-		let p = s.pane_mut(id).expect("the pane");
-		(p.cwd, p.cwd_host) = (home_dir(), None);
-		assert_eq!(label(&mut s, "can@far.invalid: ~"), "can@far.invalid: ~");
-		if let Some(me) = stencil_sys::user::host_name() {
-			assert_eq!(label(&mut s, &format!("can@{me}: ~")), "~");
-		}
-	}
-
-	/// The far end of a pane whose output the test plays (here, and in the
-	/// view's tests): input goes nowhere.
-	pub struct Played;
-
-	impl stencil_term::Link for Played {
-		fn write(&mut self, _: &[u8]) {}
-
-		fn resize(&mut self, _: u16, _: u16, _: u16, _: u16) {}
-
-		fn paste(&mut self, _: &str, _: Vec<(String, Vec<u8>)>) {}
-
-		fn exit_status(&mut self) -> Option<i32> {
-			None
-		}
-
-		fn clear(&mut self) {}
-	}
-
-	#[test]
-	fn a_surface_program_is_not_named_after_the_command_line_that_started_it() {
-		let mut s = session();
-		let id = s.focus_id().expect("a pane");
-		let inbox = stencil_term::Inbox::new();
-		let screen = stencil_term::Screen::with_config(
-			80,
-			24,
-			profile::config(
-				stencil_term::Theme::default(),
-				profile::SCROLLBACK_LINES,
-				Arc::new(stencil_lens::Registry::default()),
-			),
-		);
-		s.pane_mut(id).expect("the pane").term = Some(Terminal::remote(screen, Played, &inbox));
-		let play = |s: &mut Session, output: &str| {
-			inbox.push(output.as_bytes());
-			s.poll();
-			s.pane(id).map_or_default(Pane::label)
-		};
-		let tsp = |verb: &str, body: serde_json::Value| format!("\x1b_tsp;{verb};{body}\x1b\\");
-		let open =
-			|id: &str| tsp("o", serde_json::json!({"id": id, "mode": "inline", "title": "omp"}));
-		let close = tsp("x", serde_json::json!({"id": "s:1", "keep": true}));
-		// zsh's preexec: the command starts and the shell titles the pane
-		// with its line.
-		let preexec = "\x1b]133;C;cmdline=bun\\ cli.ts\x07\x1b]2;bun cli.ts\x07";
-		assert_eq!(play(&mut s, preexec), "bun cli.ts");
-		// omp opens its surface before it titles the session: the
-		// surface's title stands in.
-		assert_eq!(play(&mut s, &open("s:1")), "omp");
-		assert_eq!(play(&mut s, "\x1b]0;Ack path refactor\x07"), "Ack path refactor");
-		// A stop/start cycle in the same command (an external editor)
-		// keeps the program's title, even one set just before its surface
-		// is adopted.
-		let stop = format!("{close}\x1b]0;π > Ack path refactor\x07");
-		assert_eq!(play(&mut s, &stop), "π > Ack path refactor");
-		let adopt = tsp("o", serde_json::json!({"id": "s:1", "mode": "inline", "adopt": true}));
-		let resume = format!("\x1b]0;Ack path refactor\x07{adopt}");
-		assert_eq!(play(&mut s, &resume), "Ack path refactor");
-		// The next command's first surface drops its shell title again.
-		let exit = format!("{close}\x1b]133;D;0\x07\x1b]2;/tmp\x07");
-		assert_eq!(play(&mut s, &exit), "tmp");
-		assert_eq!(play(&mut s, preexec), "bun cli.ts");
-		assert_eq!(play(&mut s, &open("s:2")), "omp");
-	}
-
-	#[test]
-	fn a_streamed_surface_frame_changes_the_pane_screen_not_the_session() {
-		let mut s = session();
-		let id = s.focus_id().expect("a pane");
-		let inbox = stencil_term::Inbox::new();
-		let screen = stencil_term::Screen::with_config(
-			80,
-			24,
-			profile::config(
-				stencil_term::Theme::default(),
-				profile::SCROLLBACK_LINES,
-				Arc::new(stencil_lens::Registry::default()),
-			),
-		);
-		s.pane_mut(id).expect("the pane").term = Some(Terminal::remote(screen, Played, &inbox));
-		let play = |s: &mut Session, output: &str| {
-			inbox.push(output.as_bytes());
-			s.poll()
-		};
-		let tsp = |verb: &str, body: serde_json::Value| format!("\x1b_tsp;{verb};{body}\x1b\\");
-		let frame = |seq: u64, ops: serde_json::Value| {
-			tsp("f", serde_json::json!({"sf": "s:1", "s": seq, "ops": ops}))
-		};
-		play(&mut s, "\x1b]133;C;cmdline=omp\x07");
-		let open = tsp("o", serde_json::json!({"id": "s:1", "mode": "inline", "title": "omp"}));
-		assert_eq!(play(&mut s, &open), Polled::State, "the command's first surface");
-		let add = serde_json::json!([["add", "main", "s:1", null,
-			{"id": "main", "k": "col", "c": [{"id": "t", "k": "text", "p": {"text": "a"}}]}]]);
-		assert_eq!(play(&mut s, &frame(1, add)), Polled::State, "what the views read is noted");
-		let version = s.version;
-		let set = |text: &str| serde_json::json!([["set", "t", {"text": text}]]);
-		for (seq, text) in [(2, "b"), (3, "c")] {
-			assert_eq!(play(&mut s, &frame(seq, set(text))), Polled::Screens, "frame {seq}");
-		}
-		assert_eq!(s.version, version, "a streamed frame publishes nothing");
-		// Another event in the same poll is state.
-		let rang = format!("{}\x07", frame(4, set("d")));
-		assert_eq!(play(&mut s, &rang), Polled::State);
-	}
-
-	#[test]
-	fn tab_navigation_stays_inside_the_current_space() {
-		let mut s = session();
-		s.new_tab();
-		let first_space = s.space;
-		let first_tabs: Vec<u64> = s
-			.space_tabs(first_space)
-			.iter()
-			.map(|&i| s.tabs[i].id)
-			.collect();
-		let second = s.new_space(Some(String::from("api")));
-		s.new_tab();
-		s.new_tab();
-		let second_tabs: Vec<u64> = s.space_tabs(second).iter().map(|&i| s.tabs[i].id).collect();
-		assert_eq!(second_tabs.len(), 3);
-		let active_id = |s: &Session| s.tab().map(|t| t.id);
-		// Cycling wraps within the space, never into the other one.
-		for _ in 0..4 {
-			s.cycle_tab(1);
-			assert!(second_tabs.contains(&active_id(&s).expect("a tab")));
-		}
-		s.select_numbered_tab(0);
-		assert_eq!(active_id(&s), Some(second_tabs[0]));
-		s.select_numbered_tab(5);
-		assert_eq!(active_id(&s), Some(second_tabs[0]));
-		// Moving a tab reorders only its space's tabs.
-		s.move_tab(-1);
-		let moved: Vec<u64> = s.space_tabs(second).iter().map(|&i| s.tabs[i].id).collect();
-		assert_eq!(moved, [second_tabs[1], second_tabs[2], second_tabs[0]]);
-		assert_eq!(active_id(&s), Some(second_tabs[0]));
-		// Switching back lands on the tab the space showed last.
-		s.switch_space(first_space);
-		assert_eq!(active_id(&s), Some(first_tabs[1]));
-		s.select_numbered_tab(0);
-		s.switch_space(second);
-		assert_eq!(active_id(&s), Some(second_tabs[0]));
-		// Selecting another space's tab by index switches to its space.
-		let other = s.space_tabs(first_space)[0];
-		s.select_tab(other);
-		assert_eq!(s.space, first_space);
-	}
-
-	#[test]
-	fn tab_navigation_across_sessions_runs_on_into_the_next_and_wraps() {
-		let mut s = session();
-		s.new_tab();
-		let first = s.space;
-		let second = s.new_space(Some(String::from("api")));
-		s.new_tab();
-		let ids = |s: &Session, space: u64| -> Vec<u64> {
-			s.space_tabs(space).iter().map(|&i| s.tabs[i].id).collect()
-		};
-		let (a, b) = (ids(&s, first), ids(&s, second));
-		let all: Vec<u64> = a.iter().chain(&b).copied().collect();
-		assert_eq!(all.len(), 4);
-		s.select_tab(s.space_tabs(first)[0]);
-		let active = |s: &Session| (s.space, s.tab().map(|t| t.id));
-		// Forwards: through the first session, on into the second, back round.
-		for step in 1..=4 {
-			s.cycle_tab_across(1);
-			let id = all[step % 4];
-			let space = if a.contains(&id) { first } else { second };
-			assert_eq!(active(&s), (space, Some(id)), "step {step}");
-		}
-		// Backwards from the first tab: the last session's last tab.
-		s.cycle_tab_across(-1);
-		assert_eq!(active(&s), (second, Some(b[1])));
-		s.cycle_tab_across(-1);
-		s.cycle_tab_across(-1);
-		assert_eq!(active(&s), (first, Some(a[1])));
-	}
-
-	#[test]
-	fn closing_the_current_space_moves_to_its_neighbor_and_ends_its_panes() {
-		let mut s = session();
-		let default = s.space;
-		let a = s.new_space(Some(String::from("a")));
-		let b = s.new_space(Some(String::from("b")));
-		s.split(Axis::Row);
-		let panes = s.panes.len();
-		s.switch_space(a);
-		s.close_space(a);
-		assert_eq!(s.space, b, "the next space takes over");
-		assert!(s.tab().is_some_and(|t| t.space == b));
-		assert_eq!(s.panes.len(), panes - 1);
-		s.close_space(b);
-		assert_eq!(s.space, default, "the last one falls back to the previous");
-		assert!(s.tab().is_some_and(|t| t.space == default));
-		s.close_space(default);
-		assert_eq!(s.spaces.len(), 1, "the only space stays, empty");
-		assert!(s.tabs.is_empty() && s.panes.is_empty() && s.tab().is_none());
-		s.rename_space(default, String::from("  "));
-		assert_eq!(s.current_space().name, DEFAULT_SPACE);
-		s.rename_space(default, String::from(" work "));
-		assert_eq!(s.current_space().name, "work");
-	}
-
-	#[test]
-	fn moving_a_space_reorders_the_switcher_and_keeps_the_current_one() {
-		let mut s = session();
-		let first = s.space;
-		let a = s.new_space(Some(String::from("a")));
-		let b = s.new_space(Some(String::from("b")));
-		let order = |s: &Session| s.spaces.iter().map(|sp| sp.id).collect::<Vec<_>>();
-		s.move_space_to(b, 0);
-		assert_eq!(order(&s), [b, first, a]);
-		assert_eq!(s.space, b, "the current session stays current");
-		// Past the end lands last.
-		s.move_space_to(b, 9);
-		assert_eq!(order(&s), [first, a, b]);
-		s.move_space(first, -1);
-		assert_eq!(order(&s), [a, b, first], "up from the top wraps to the bottom");
-		s.move_space(a, 1);
-		assert_eq!(order(&s), [b, a, first]);
-		let version = s.version;
-		s.move_space_to(a, 1);
-		assert_eq!(s.version, version, "staying put changes nothing");
-	}
-
-	#[test]
-	fn only_closing_the_shown_space_melts_the_window() {
-		let mut s = session();
-		let shown = s.space;
-		let other = s.new_space(Some(String::from("other")));
-		s.switch_space(shown);
-		s.close_space(other);
-		assert!(!s.melt, "a space out of sight closes in place");
-		assert_eq!(s.space, shown);
-		s.close_space(shown);
-		assert!(s.melt);
-	}
-
-	/// The `session_ended` events since the last look: (session, shown).
-	fn ended(s: &mut Session) -> Vec<(u64, bool)> {
-		s.plugin_events
-			.drain(..)
-			.filter_map(|e| match e {
-				crate::plugins::Event::SessionEnded { session, shown, .. } => Some((session, shown)),
-				_ => None,
-			})
-			.collect()
-	}
-
-	#[test]
-	fn switchers_list_spaces_most_recently_shown_first() {
-		let mut s = session();
-		let a = s.new_space(Some(String::from("a")));
-		let b = s.new_space(Some(String::from("b")));
-		let c = s.new_space(Some(String::from("c")));
-		s.switch_space(a);
-		s.switch_space(b);
-		s.switch_space(c);
-		let mut ids: Vec<u64> = s.spaces.iter().map(|x| x.id).collect();
-		ids.sort_by_key(|&id| s.switcher_rank(id));
-		assert_eq!(ids[..4], [b, c, a, ids[3]], "previous, current, then older");
-		assert_ne!(ids[3], c);
-	}
-
-	#[test]
-	fn closing_the_shown_space_goes_back_to_the_one_shown_before_it() {
-		let mut s = session();
-		let first = s.space;
-		let a = s.new_space(Some(String::from("a")));
-		let b = s.new_space(Some(String::from("b")));
-		let c = s.new_space(Some(String::from("c")));
-		s.switch_space(a);
-		s.switch_space(c);
-		ended(&mut s);
-		s.close_space(c);
-		assert_eq!(s.space, a, "back where the user came from, not c's neighbour b");
-		assert!(s.tab().is_some_and(|t| t.space == a));
-		assert_eq!(ended(&mut s), [(c, true)]);
-		s.switch_space(first);
-		s.switch_space(b);
-		s.close_space(first);
-		assert_eq!(s.space, b, "a space out of sight goes without a switch");
-		assert_eq!(ended(&mut s), [(first, false)]);
-		// The space shown before b is gone: the one before that.
-		s.close_space(b);
-		assert_eq!(s.space, a);
-		assert_eq!(ended(&mut s), [(b, true)]);
-		// The only space stays, empty: it did not end.
-		s.close_space(a);
-		assert_eq!(s.spaces.len(), 1);
-		assert!(ended(&mut s).is_empty());
-	}
-
-	#[test]
-	fn a_block_ending_on_success_ends_its_session_only_when_it_succeeds() {
-		let mut s = session();
-		let home = s.space;
-		let other = s.new_space(Some(String::from("other")));
-		let work = s.new_space(Some(String::from("work")));
-		let run = s.focus_id().expect("work's first block");
-		s.pane_mut(run).expect("the block").end_on_success = true;
-		s.split(Axis::Row);
-		let beside = s.focus_id().expect("the split");
-		s.switch_space(home);
-		s.switch_space(work);
-		ended(&mut s);
-		assert!(!s.end_session_on_success(run, 1), "a failure leaves the session");
-		assert!(!s.end_session_on_success(run, 130), "so does a signal");
-		assert!(!s.end_session_on_success(beside, 0), "only the marked block ends it");
-		s.set_locked(work, true);
-		assert!(!s.end_session_on_success(run, 0), "a locked session stays");
-		s.set_locked(work, false);
-		assert!(s.space_of(work).is_some() && s.pane(run).is_some());
-		assert!(ended(&mut s).is_empty());
-		assert!(s.end_session_on_success(run, 0));
-		assert!(s.space_of(work).is_none());
-		assert!(s.pane(run).is_none() && s.pane(beside).is_none(), "its blocks end with it");
-		assert_eq!(s.space, home, "back to the session shown before, not its neighbour");
-		assert!(s.space_of(other).is_some());
-		assert_eq!(ended(&mut s), [(work, true)]);
-	}
-
-	#[test]
-	fn random_space_names_are_two_words_distinct_and_fixed_when_ephemeral() {
-		let names = |s: &mut Session| {
-			(0..6)
-				.map(|_| {
-					let id = s.new_space(None);
-					s.space_of(id).map_or_default(|x| x.name.clone())
-				})
-				.collect::<Vec<_>>()
-		};
-		let first = names(&mut session());
-		assert_eq!(first, names(&mut session()), "headless sessions name spaces alike");
-		assert_eq!(session().current_space().name, DEFAULT_SPACE);
-		for (i, name) in first.iter().enumerate() {
-			assert_eq!(name.split(' ').count(), 2, "{name}");
-			assert!(!first[..i].contains(name), "{name} repeats");
-		}
-	}
-
-	/// A limited tab's programs start in its sandbox: its restarted pane
-	/// and a split into it do, a new tab's pane doesn't, and lifting the
-	/// limits restarts them unconfined. A daemon that would ignore the
-	/// limits starts nothing there and the pane says why.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	#[test]
-	fn a_limited_tabs_panes_start_in_its_sandbox() {
-		use std::num::{NonZeroU16, NonZeroU32};
-
-		use crate::daemon::{
-			client::{self, Welcome},
-			identity::Identity,
-			wire::{LIMITS_LEVEL, Request},
-		};
-
-		let attached = |level| {
-			let room = Room { cpus: 8, memory_mib: 16_384 };
-			let (client, sent) = client::recording(level, Some(room));
-			let welcome = Welcome {
-				ids:      1 << 20,
-				layout:   None,
-				identity: Identity::local(),
-				conn:     1,
-				build:    None,
-				version:  level,
-				plugins:  None,
-				window:   Some(String::new()),
-			};
-			let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
-			let mut s = Session::new(settings, std::env::temp_dir(), true);
-			s.attach(client, welcome);
-			s.set_wake(Wake::Noop);
-			(s, sent)
-		};
-		let spawns = |sent: &parking_lot::Mutex<Vec<Request>>| -> Vec<(u64, Option<TabLimits>)> {
-			let sent = sent.lock();
-			let spawns = sent.iter().filter_map(|r| match r {
-				Request::Spawn(spawn) => Some((spawn.pane, spawn.limits)),
-				_ => None,
-			});
-			spawns.collect()
-		};
-		let limits = Limits { cpus: NonZeroU16::new(2), memory_mib: NonZeroU32::new(4096) };
-
-		let (mut s, sent) = attached(LIMITS_LEVEL);
-		let (tab, first) = s.tab().map(|t| (t.id, t.focus)).expect("a tab");
-		assert_eq!(s.limits_room(tab), Ok(Room { cpus: 8, memory_mib: 16_384 }));
-		sent.lock().clear();
-		s.limit_tab(tab, limits);
-		s.split(Axis::Row);
-		let split = s.focus_id().expect("a split");
-		s.new_tab_in(std::env::temp_dir());
-		let other = s.focus_id().expect("a new tab's pane");
-		let confined = Some(TabLimits { tab: hosts::native(tab), limits });
-		assert_eq!(spawns(&sent), [
-			(hosts::native(first), confined),
-			(hosts::native(split), confined),
-			(hosts::native(other), None),
-		]);
-		sent.lock().clear();
-		s.limit_tab(tab, Limits::NONE);
-		let lifted = spawns(&sent);
-		assert_eq!(lifted, [(hosts::native(first), None), (hosts::native(split), None)]);
-
-		let (mut s, sent) = attached(LIMITS_LEVEL - 1);
-		let (tab, first) = s.tab().map(|t| (t.id, t.focus)).expect("a tab");
-		assert!(s.limits_room(tab).is_err(), "an older daemon has no room to give");
-		sent.lock().clear();
-		s.limit_tab(tab, limits);
-		assert!(spawns(&sent).is_empty(), "nothing starts unconfined");
-		assert!(s.pane(first).is_some_and(|p| p.error.is_some()), "the pane says why");
-	}
-
-	/// A daemon of the pull level sends no screen with its welcome: a
-	/// window launching against it (a relaunch, Tern's restart) takes the
-	/// panes its structure names for the programs it runs, never for panes
-	/// to start (a `Spawn` of a running pane's id hung up every agent in
-	/// them once). Each takes its screen as it comes; one the daemon runs
-	/// no more starts, as at a launch against a daemon that pushes.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	#[test]
-	fn a_launch_never_starts_the_panes_its_daemon_runs() {
-		use bytes::Bytes;
-
-		use crate::daemon::{
-			client::{self, Client, Welcome},
-			identity::Identity,
-			wire::{PULL_LEVEL, Reply, Request},
-		};
-
-		// The structure the daemon kept: a tab with one shell.
-		let kept = session();
-		let pane = kept.focus_id().expect("a pane");
-		let native = hosts::native(pane);
-		let layout = serde_json::to_string(&kept.structure(hosts::LOCAL)).expect("a structure");
-		let launch = |level| -> (Session, Client, Arc<parking_lot::Mutex<Vec<Request>>>) {
-			let (client, sent) = client::recording(level, None);
-			let welcome = Welcome {
-				ids:      1 << 20,
-				layout:   Some(layout.clone()),
-				identity: Identity::local(),
-				conn:     1,
-				build:    None,
-				version:  level,
-				plugins:  None,
-				window:   Some(String::new()),
-			};
-			let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
-			let mut s = Session::new(settings, std::env::temp_dir(), true);
-			s.attach(client.clone(), welcome);
-			s.set_wake(Wake::Noop);
-			(s, client, sent)
-		};
-		let started = |sent: &parking_lot::Mutex<Vec<Request>>| {
-			sent
-				.lock()
-				.iter()
-				.any(|r| matches!(r, Request::Spawn(spawn) if spawn.pane == native))
-		};
-		let synced = |gone| Reply::Synced {
-			pane: native,
-			seq: 0,
-			lines: 0,
-			replayed: false,
-			gone,
-			generation: 0,
-		};
-
-		// It runs there: its screen is asked for and shows.
-		let (mut s, client, sent) = launch(PULL_LEVEL);
-		assert!(!started(&sent), "the running pane is not started again");
-		assert!(s.pane(pane).is_some_and(|p| p.term.is_none() && p.alive()), "it waits");
-		client.hear(Reply::Panes { epoch: 1, panes: vec![native] });
-		s.poll();
-		let asked = sent
-			.lock()
-			.iter()
-			.any(|r| matches!(r, Request::Sync { pane: p, .. } if *p == native));
-		assert!(asked, "its screen is asked for");
-		let screen = stencil_term::Screen::with_config(80, 24, stencil_term::Config::default());
-		client.hear(Reply::Snapshot {
-			pane:      native,
-			cols:      80,
-			rows:      24,
-			exited:    None,
-			keep_open: false,
-			screen:    Bytes::from(screen.save()),
-		});
-		client.hear(synced(false));
-		s.poll();
-		assert!(s.pane(pane).is_some_and(|p| p.term.is_some()), "it shows its screen");
-		assert!(!started(&sent));
-
-		// The daemon lists the panes it runs without it: it starts here.
-		let (mut s, client, sent) = launch(PULL_LEVEL);
-		client.hear(Reply::Panes { epoch: 1, panes: Vec::new() });
-		s.poll();
-		assert!(started(&sent), "a pane the daemon doesn't run starts");
-
-		// Gone as its screen is asked for: it starts here.
-		let (mut s, client, sent) = launch(PULL_LEVEL);
-		client.hear(Reply::Panes { epoch: 1, panes: vec![native] });
-		s.poll();
-		assert!(!started(&sent));
-		client.hear(synced(true));
-		s.poll();
-		assert!(started(&sent), "a pane the daemon found gone starts");
-
-		// A daemon that pushes sent its screens with the welcome: none came
-		// for the pane, so it runs no such pane and the pane starts.
-		let (_, _, sent) = launch(PULL_LEVEL - 1);
-		assert!(started(&sent));
-	}
-
-	#[test]
-	fn durations_read_at_every_scale() {
-		assert_eq!(duration(Duration::from_millis(850)), "850ms");
-		assert_eq!(duration(Duration::from_millis(12_340)), "12.3s");
-		assert_eq!(duration(Duration::from_secs(245)), "4m 05s");
-		assert_eq!(duration(Duration::from_mins(62)), "1h 02m");
-	}
-}
+pub(crate) mod tests;

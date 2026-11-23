@@ -1801,7 +1801,7 @@ impl Command {
 				let s = &app.session;
 				cfg!(not(target_arch = "wasm32"))
 					&& s.host(s.current_host()).is_some_and(|h| {
-						!h.is_local() && h.state == crate::session::hosts::HostState::Connected
+						!h.is_local() && h.link.state == crate::session::hosts::HostState::Connected
 					})
 			},
 			Self::ReopenClosedTab => app.session.closed_tabs().next().is_some(),

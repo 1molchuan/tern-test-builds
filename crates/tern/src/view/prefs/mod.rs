@@ -576,8 +576,8 @@ impl PrefsApp for Tern {
 					format!(
 						"{} {:?} {:?} {:?} {update:?} {:?}",
 						h.address(),
-						h.state,
-						h.identity.as_ref().map(ToString::to_string),
+						h.link.state,
+						h.link.identity.as_ref().map(ToString::to_string),
 						h.service(),
 						h.shared(),
 					),
@@ -587,7 +587,7 @@ impl PrefsApp for Tern {
 		let attached = self.session.attached();
 		let git = (self.prefs.kit.page() == Some(Page::Git) || !self.prefs.kit.query().is_empty())
 			.then(|| git::key(self));
-		let plugins = (self.session.plugin_version, self.plugins.version());
+		let plugins = (self.session.plugin.version, self.plugins.version());
 		let tasks = super::carly::tasks::digest(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		let agents = self.session.agents.rev();

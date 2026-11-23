@@ -378,7 +378,7 @@ fn rows(s: &Session, now: Timestamp) -> Vec<Row> {
 		.iter()
 		.enumerate()
 		.filter(|(_, p)| p.is_agent())
-		.map(|(at, p)| (row(s, p, now, focused == Some(p.id)), p.state_since, at))
+		.map(|(at, p)| (row(s, p, now, focused == Some(p.id)), p.signals.since, at))
 		.collect();
 	rows.sort_by(|(a, sa, ia), (b, sb, ib)| {
 		let by_time = if a.group.under_way() {
@@ -425,7 +425,7 @@ fn row(s: &Session, p: &Pane, now: Timestamp, here: bool) -> Row {
 	let progress = record
 		.filter(|r| r.state.under_way())
 		.and_then(|r| r.progress);
-	let elapsed = p.state_since.map(|since| span(group, since, now));
+	let elapsed = p.signals.since.map(|since| span(group, since, now));
 	let at = [progress.map(|n| format!("{n}%")), elapsed]
 		.into_iter()
 		.flatten()
@@ -437,7 +437,7 @@ fn row(s: &Session, p: &Pane, now: Timestamp, here: bool) -> Row {
 /// What a failed agent pane's line says without a message from its
 /// program: how it exited, else that it failed.
 fn failed(p: &Pane) -> String {
-	match (p.exited, p.alert) {
+	match (p.exited, p.signals.alert) {
 		(Some(status), _) | (_, Some(Alert::Exited(status) | Alert::Done(status))) => {
 			format!("Exited with {status}")
 		},

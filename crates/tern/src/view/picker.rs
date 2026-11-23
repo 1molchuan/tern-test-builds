@@ -513,7 +513,7 @@ pub fn open_browse(app: &mut Tern, kind: Browse) {
 	let Some(pane) = app.session.focused() else {
 		return;
 	};
-	let (origin, id) = (pane.cwd.clone(), pane.id);
+	let (origin, id) = (pane.dir.path.clone(), pane.id);
 	let host = app.session.remote_host_of(id).map(|h| h.name.clone());
 	let (icon, label, placeholder) = match kind {
 		Browse::Goto => (Icon::Folder, "Go to directory", "Go to a directory"),

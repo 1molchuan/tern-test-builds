@@ -78,8 +78,8 @@ impl Daemon {
 				self.saves.store.save(StateUpdate::Full(State {
 					next_block: self.windows.next_block,
 					layouts:    BTreeMap::new(),
-					theme:      self.defaults.theme,
-					surfaces:   self.defaults.told.then_some(self.defaults.surfaces),
+					theme:      self.defaults.looks.theme,
+					surfaces:   self.defaults.told.then_some(self.defaults.looks.surfaces),
 					panes:      Vec::new(),
 				}));
 				self.saves.saved(now, true);
@@ -110,8 +110,8 @@ impl Daemon {
 		self.saves.store.save(StateUpdate::Delta(StateDelta {
 			next_block: self.windows.next_block,
 			layouts: self.windows.layouts.clone(),
-			theme: self.defaults.theme,
-			surfaces: self.defaults.told.then_some(self.defaults.surfaces),
+			theme: self.defaults.looks.theme,
+			surfaces: self.defaults.told.then_some(self.defaults.looks.surfaces),
 			live_ids,
 			dirty_panes,
 		}));
@@ -133,8 +133,8 @@ impl Daemon {
 		self.saves.release().then(|| State {
 			next_block: self.windows.next_block,
 			layouts:    BTreeMap::new(),
-			theme:      self.defaults.theme,
-			surfaces:   self.defaults.told.then_some(self.defaults.surfaces),
+			theme:      self.defaults.looks.theme,
+			surfaces:   self.defaults.told.then_some(self.defaults.looks.surfaces),
 			panes:      Vec::new(),
 		})
 	}
@@ -196,8 +196,8 @@ impl Daemon {
 		State {
 			next_block: self.windows.next_block,
 			layouts: self.windows.layouts.clone(),
-			theme: self.defaults.theme,
-			surfaces: self.defaults.told.then_some(self.defaults.surfaces),
+			theme: self.defaults.looks.theme,
+			surfaces: self.defaults.told.then_some(self.defaults.looks.surfaces),
 			panes,
 		}
 	}
@@ -223,10 +223,10 @@ impl Daemon {
 		tracing::info!(count = saved.panes.len(), "restoring daemon panes");
 		self.saves.hold();
 		self.windows.skip_to(saved.next_block);
-		self.defaults.theme = saved.theme;
+		self.defaults.looks.theme = saved.theme;
 		// The restored shells get what the last window said.
 		if let Some(surfaces) = saved.surfaces {
-			self.defaults.surfaces = surfaces;
+			self.defaults.looks.surfaces = surfaces;
 			self.defaults.told = true;
 		}
 		let (mut restored, mut lost) = (Vec::new(), Vec::new());
@@ -282,7 +282,11 @@ impl Daemon {
 		}
 		let seed = state::seed(
 			&pane,
-			profile::config(self.defaults.theme, self.defaults.scrollback, self.mirror_lenses()),
+			profile::config(
+				self.defaults.looks.theme,
+				self.defaults.looks.scrollback,
+				self.mirror_lenses(),
+			),
 		);
 		let restore = pane.omp_restore;
 		let handle = pane.acp_session.map(Handle::Acp).or_else(|| {

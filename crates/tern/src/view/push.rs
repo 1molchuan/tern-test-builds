@@ -382,7 +382,7 @@ fn grace(agents: &AgentSettings, hosts: &[Host], panes: &[Pane]) -> bool {
 		&& panes.iter().any(|pane| {
 			pane.busy()
 				&& hosts.iter().any(|h| {
-					h.id == host_of(pane.id) && !h.is_local() && h.state == HostState::Connected
+					h.id == host_of(pane.id) && !h.is_local() && h.link.state == HostState::Connected
 				})
 		})
 }
@@ -491,7 +491,7 @@ pub fn poll(app: &mut Tern) {
 /// Host `host`'s connection while it is attached and remote.
 fn link<'a>(session: &'a Session, host: &Host) -> Option<&'a crate::daemon::client::Client> {
 	let attached =
-		!host.is_local() && matches!(host.state, HostState::Connected | HostState::Stalled);
+		!host.is_local() && matches!(host.link.state, HostState::Connected | HostState::Stalled);
 	attached.then(|| session.screen_client(host.id)).flatten()
 }
 
@@ -630,7 +630,7 @@ fn reach(session: &Session, address: &str, saved: impl FnOnce() -> bool) -> Reac
 	if link(session, host).is_some() {
 		return Reach::Attached(host.id);
 	}
-	match host.state {
+	match host.link.state {
 		HostState::Connecting | HostState::Resuming | HostState::Verify(_) => Reach::Coming,
 		_ => Reach::Down,
 	}
@@ -688,7 +688,7 @@ fn reconnecting(session: &Session, address: &str) -> bool {
 	session
 		.hosts()
 		.iter()
-		.any(|h| h.address() == address && matches!(h.state, HostState::Reconnecting { .. }))
+		.any(|h| h.address() == address && matches!(h.link.state, HostState::Reconnecting { .. }))
 }
 
 /// Follows the waiting click as far as it goes now: opens its host's
@@ -1017,7 +1017,7 @@ mod tests {
 		fn run(s: &mut Session, pane: u64, on: bool) {
 			let running =
 				on.then(|| Running { line: String::from("omp"), started: Instant::now() });
-			s.pane_mut(pane).expect("the pane").running = running;
+			s.pane_mut(pane).expect("the pane").commands.running = running;
 		}
 
 		let settings = crate::settings::Settings::default();

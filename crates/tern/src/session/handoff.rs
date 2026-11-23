@@ -74,7 +74,7 @@ impl Session {
 			&& p.tmux.is_none()
 			&& self
 				.host(hosts::LOCAL)
-				.and_then(|h| h.client.as_ref())
+				.and_then(|h| h.link.client.as_ref())
 				.is_some_and(crate::daemon::client::Client::hands_off)
 	}
 
@@ -83,13 +83,14 @@ impl Session {
 	/// ([`Session::can_hand_off`]), and no block lies over it (a glimpse, a
 	/// block opened over one of its panes).
 	pub fn can_hand_off_tab(&self, tab: u64) -> bool {
-		let Some(t) = self.tabs.iter().find(|t| t.id == tab) else {
+		let Some(t) = self.tab_by_id(tab) else {
 			return false;
 		};
 		let blocks = t.blocks();
 		t.glimpse.is_none()
 			&& blocks.iter().all(|&id| self.can_hand_off(id))
 			&& !self
+				.nav
 				.covers
 				.iter()
 				.any(|(block, under)| blocks.contains(block) || blocks.contains(under))
@@ -154,7 +155,7 @@ impl Session {
 		if !self.can_hand_off_tab(tab) {
 			return None;
 		}
-		let at = self.tabs.iter().position(|t| t.id == tab)?;
+		let at = self.tab_index(tab)?;
 		tracing::debug!(id = tab, "tab released to another window");
 		let Tab { id, name, color, limits, root, focus, zoomed, pips, .. } = self.remove_tab(at);
 		let shape = Shape { id, name, color, limits, root, focus, zoomed, pips };
@@ -174,6 +175,7 @@ impl Session {
 	/// and plugins told it closed here.
 	fn let_go_pane(&mut self, pane: u64) -> Option<Pane> {
 		self
+			.nav
 			.covers
 			.retain(|&(block, under)| block != pane && under != pane);
 		let at = self.panes.iter().position(|p| p.id == pane)?;
@@ -182,12 +184,13 @@ impl Session {
 		// screen starts without it.
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		{
-			moving.listed_omp_session = moving.omp_session().map(str::to_owned);
+			moving.agent.listed_omp_session = moving.omp_session().map(str::to_owned);
 		}
 		moving.term = None;
 		self.let_go(pane);
 		self
-			.plugin_events
+			.plugin
+			.events
 			.push(crate::plugins::Event::PaneClosed { pane });
 		Some(moving)
 	}
@@ -228,7 +231,7 @@ impl Session {
 			self.focus(pane.id);
 			return;
 		}
-		let Some(daemon) = self.host(hosts::LOCAL).and_then(|h| h.client.as_ref()) else {
+		let Some(daemon) = self.host(hosts::LOCAL).and_then(|h| h.link.client.as_ref()) else {
 			tracing::warn!(
 				panes = panes.len(),
 				"no daemon here to show the panes handed over: they run on unseen"
@@ -271,7 +274,8 @@ impl Session {
 		let (id, focus) = (tab.id, tab.focus);
 		tracing::debug!(id, space, "tab created for panes handed over");
 		self
-			.plugin_events
+			.plugin
+			.events
 			.push(crate::plugins::Event::TabCreated { tab: id });
 		self.tabs.push(tab);
 		self.focus(focus);
@@ -375,7 +379,7 @@ mod tests {
 		assert!(quick.release_pane(kept).is_none(), "gone from here");
 		let fresh = quick.focus_id().expect("a fresh shell in its place");
 		assert_ne!(fresh, kept);
-		assert!(quick.pane(fresh).is_some_and(|p| p.command.is_none()));
+		assert!(quick.pane(fresh).is_some_and(|p| p.agent.command.is_none()));
 		assert!(touched(&quick_sent, hosts::native(fresh)), "the fresh shell starts");
 		assert!(!published(&quick_sent).contains(&native));
 		quick.poll();

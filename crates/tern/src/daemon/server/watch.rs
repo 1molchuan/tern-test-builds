@@ -578,8 +578,8 @@ impl Daemon {
 	fn tmux_shadow(&mut self, id: u64, tmux: u32, start: &[u8]) {
 		let pane = self.tmux_id();
 		let config = profile::daemon_config(
-			self.defaults.theme,
-			self.defaults.scrollback,
+			self.defaults.looks.theme,
+			self.defaults.looks.scrollback,
 			self.mirror_lenses(),
 		);
 		let env = self.screen_env();

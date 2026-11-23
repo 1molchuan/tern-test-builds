@@ -1001,7 +1001,7 @@ pub fn fit(app: &mut Tern) {
 		// Copies show no Run.
 		let me = surface::PaneCx {
 			id,
-			dir: pane.cwd.clone(),
+			dir: pane.dir.path.clone(),
 			focused: focus == id,
 			caption: &caption,
 			place: None,

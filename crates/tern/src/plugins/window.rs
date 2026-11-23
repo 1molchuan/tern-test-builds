@@ -1160,7 +1160,7 @@ fn agent_states(app: &mut Tern, events: &mut Vec<Event>) {
 /// toasts.
 fn with<R>(app: &mut Tern, render: bool, f: impl FnOnce(&Window, &mut Tern) -> R) -> R {
 	let window = std::mem::take(&mut app.plugins);
-	let (version, toasts) = (app.session.version, app.session.toasts.len());
+	let (version, toasts) = (app.session.version, app.session.out.toasts_queued());
 	let out = f(&window, app);
 	let inner = std::mem::replace(&mut app.plugins, window);
 	app.plugins.reload_asked |= inner.reload_asked;
@@ -1171,7 +1171,7 @@ fn with<R>(app: &mut Tern, render: bool, f: impl FnOnce(&Window, &mut Tern) -> R
 	if render && app.plugins.live && app.plugins.reload_asked {
 		reload(app);
 	}
-	if render && (app.session.version != version || app.session.toasts.len() != toasts) {
+	if render && (app.session.version != version || app.session.out.toasts_queued() != toasts) {
 		app.plugins.redraw = false;
 		app.render();
 	} else if render && std::mem::take(&mut app.plugins.redraw) {
@@ -1208,7 +1208,7 @@ fn settle(app: &mut Tern) {
 		crate::view::keys::apply(app);
 	}
 	// The stand-in of a call in progress ([`with`]) has none to give.
-	if app.plugins.live && app.session.plugin_icons != app.plugins.program_icons {
+	if app.plugins.live && app.session.plugin.icons != app.plugins.program_icons {
 		app.session
 			.set_plugin_icons(app.plugins.program_icons.clone());
 	}
@@ -1249,7 +1249,7 @@ fn invoke<R>(
 		Ok(out) => Some(out),
 		Err(failure) => {
 			if let Some(toast) = toast(plugin, &failure) {
-				app.session.toasts.push(toast);
+				app.session.out.toast(toast);
 			}
 			None
 		},
@@ -1334,7 +1334,7 @@ fn start(
 		start_package(app, &mut window, package, &paths, &switches, &vm_wake, &mut toasts);
 	}
 	if window.failed != prior {
-		app.session.toasts.extend(toasts);
+		app.session.out.toast_all(toasts);
 	}
 	tracing::debug!(count = window.plugins.len(), "plugin window halves loaded");
 	window.problems.clone_from(&installed.problems);
@@ -1438,7 +1438,7 @@ pub fn reload_one(app: &mut Tern, id: &str) {
 	window.plugins.sort_by(|a, b| a.vm.id().cmp(b.vm.id()));
 	// The same failure as before is not toasted again.
 	if window.failed.iter().find(|(f, _)| f == id) != failed_before.as_ref() {
-		app.session.toasts.extend(toasts);
+		app.session.out.toast_all(toasts);
 	}
 	window.rebuild();
 	app.plugins = window;
@@ -1824,7 +1824,7 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 		reload(app);
 	}
 	let failures = app.plugins.failures.take();
-	let mut events = std::mem::take(&mut app.session.plugin_events);
+	let mut events = std::mem::take(&mut app.session.plugin.events);
 	agent_states(app, &mut events);
 	crate::view::carly::tasks::events(app, &events);
 	crate::view::term_history::events(app, &events);
@@ -1868,7 +1868,7 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 		super::deliver_canvas_action(app, pane, &canvas, &event);
 	}
 	if !failures.is_empty() {
-		app.session.toasts.extend(failures);
+		app.session.out.toast_all(failures);
 		app.render();
 	}
 	let deadline = app
@@ -2114,7 +2114,7 @@ mod tests {
 		app.plugins = Window { plugins: vec![alpha, beta], live: true, ..Window::default() };
 		app.plugins.rebuild();
 		settle(&mut app);
-		assert_eq!(app.session.plugin_icons, [
+		assert_eq!(app.session.plugin.icons, [
 			(String::from("codex"), stencil_tern_icons::Icon::ProviderOpenai),
 			(String::from("npm"), stencil_tern_icons::Icon::Box),
 		]);

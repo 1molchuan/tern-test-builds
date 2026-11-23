@@ -76,9 +76,7 @@ pub fn open(app: &mut Tern, target: &str, how: Option<&str>) -> Result<(), Strin
 pub fn select_tab(app: &mut Tern, id: u64) -> Result<(), String> {
 	let index = app
 		.session
-		.tabs
-		.iter()
-		.position(|tab| tab.id == id)
+		.tab_index(id)
 		.ok_or_else(|| format!("no tab {id}"))?;
 	app.session.select_tab(index);
 	Ok(())

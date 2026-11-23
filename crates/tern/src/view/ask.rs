@@ -160,10 +160,10 @@ enum Ask {
 }
 
 /// Asks about the clipboard writes programs made under Ask
-/// ([`crate::session::Session::copy_asks`]). A pane with a question open
+/// ([`crate::session::Outbox::take_copy_asks`]). A pane with a question open
 /// has its later writes dropped, so what is confirmed is what was shown.
 pub fn sync(app: &mut Tern) {
-	for (pane, target, text) in std::mem::take(&mut app.session.copy_asks) {
+	for (pane, target, text) in app.session.out.take_copy_asks() {
 		if app.asks.copying.contains(&pane) {
 			continue;
 		}
@@ -770,7 +770,7 @@ mod tests {
 		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
 		let pane = app.session.focus_id().expect("a pane");
 		let pane = app.session.pane_mut(pane).expect("the pane");
-		pane.running =
+		pane.commands.running =
 			Some(Running { line: String::from("sleep 300"), started: web_time::Instant::now() });
 		assert!(pane.runs_program());
 		app
@@ -847,7 +847,12 @@ mod tests {
 		for (policy, asks) in [(ConfirmClose::RunningPrograms, false), (ConfirmClose::Always, true)] {
 			let mut idle = sleeping(policy);
 			let pane = idle.session.focus_id().expect("a pane");
-			idle.session.pane_mut(pane).expect("the pane").running = None;
+			idle
+				.session
+				.pane_mut(pane)
+				.expect("the pane")
+				.commands
+				.running = None;
 			Command::Quit.run(&mut idle);
 			let open = idle.system.dialogs().count();
 			assert_eq!((idle.quit, open), (!asks, usize::from(asks)), "{policy:?}");

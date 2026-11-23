@@ -191,8 +191,8 @@ fn pick_folder(app: &mut Tern) {
 	let here = app.session.start_dir();
 	let mut dirs: Vec<PathBuf> = here.ancestors().take(5).map(PathBuf::from).collect();
 	for pane in &app.session.panes {
-		if !dirs.contains(&pane.cwd) {
-			dirs.push(pane.cwd.clone());
+		if !dirs.contains(&pane.dir.path) {
+			dirs.push(pane.dir.path.clone());
 		}
 	}
 	let chosen = folder(app);
@@ -248,9 +248,9 @@ fn launch(app: &mut Tern, dir: Option<PathBuf>, command: Option<String>, in_tab:
 			s.split_at(focus, Dir::Right, launch);
 		},
 		None => {
-			s.landing = Landing::Tab;
+			s.nav.landing = Landing::Tab;
 			s.new_tab_with(launch);
-			s.landing = Landing::Beside;
+			s.nav.landing = Landing::Beside;
 		},
 	}
 	app.render();
@@ -259,11 +259,11 @@ fn launch(app: &mut Tern, dir: Option<PathBuf>, command: Option<String>, in_tab:
 /// Runs block `command` with the block it opens landing in a tab of its
 /// own, or beside the focused pane.
 fn block(app: &mut Tern, command: Command, in_tab: bool) {
-	app.session.landing = if in_tab {
+	app.session.nav.landing = if in_tab {
 		Landing::Beside
 	} else {
 		Landing::Tab
 	};
 	command.run(app);
-	app.session.landing = Landing::Beside;
+	app.session.nav.landing = Landing::Beside;
 }

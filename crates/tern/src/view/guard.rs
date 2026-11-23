@@ -185,7 +185,7 @@ pub fn perform(app: &mut Tern, target: Target) -> bool {
 		Target::Tab(_) | Target::Space(_) if super::file::guard_close(app, target) => return false,
 		Target::Tab(id) => {
 			let s = &mut app.session;
-			if let Some(index) = s.tabs.iter().position(|t| t.id == id) {
+			if let Some(index) = s.tab_index(id) {
 				s.close_tab(index);
 			}
 		},
@@ -224,7 +224,7 @@ fn locked(app: &Tern, target: Target) -> Option<u64> {
 	let s = &app.session;
 	let space = match target {
 		Target::Pane(id) => s.pane_space(id)?,
-		Target::Tab(id) => s.tabs.iter().find(|t| t.id == id)?.space,
+		Target::Tab(id) => s.tab_by_id(id)?.space,
 		Target::Space(id) => id,
 		Target::Window if super::windows::close_ends_sessions(app) => {
 			return s.spaces.iter().map(|sp| sp.id).find(|&id| s.is_locked(id));
@@ -251,11 +251,7 @@ pub(super) fn blocks(app: &Tern, target: Target) -> Vec<u64> {
 	let s = &app.session;
 	match target {
 		Target::Pane(id) => vec![id],
-		Target::Tab(id) => s
-			.tabs
-			.iter()
-			.find(|t| t.id == id)
-			.map_or_default(|t| t.blocks()),
+		Target::Tab(id) => s.tab_by_id(id).map_or_default(|t| t.blocks()),
 		Target::Space(id) => s
 			.tabs
 			.iter()

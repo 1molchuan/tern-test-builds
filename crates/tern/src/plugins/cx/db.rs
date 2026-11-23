@@ -97,7 +97,7 @@ impl UserData for DbCx<'_> {
 			} else {
 				app.session
 					.focused()
-					.map_or_else(crate::session::home_dir, |p| p.cwd.clone())
+					.map_or_else(crate::session::home_dir, |p| p.dir.path.clone())
 					.join(path)
 			};
 			let host = app

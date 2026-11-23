@@ -280,12 +280,12 @@ impl Session {
 	/// How native prompts look on every terminal now: the preview while
 	/// one is shown ([`Self::preview_prompt`]), else the settings'.
 	pub(super) fn shown_prompt(&self) -> &PromptConfig {
-		self.prompt_preview.as_ref().unwrap_or(&self.prompt_config)
+		self.looks.preview.as_ref().unwrap_or(&self.looks.prompt)
 	}
 
 	/// Whether a prompt preview is shown ([`Self::preview_prompt`]).
 	pub const fn prompt_previewing(&self) -> bool {
-		self.prompt_preview.is_some()
+		self.looks.preview.is_some()
 	}
 
 	/// Shows native prompts as `preview` says on every terminal (every
@@ -294,12 +294,12 @@ impl Session {
 	/// their next prompt on. `None` goes back to the settings' config; so
 	/// does saving the settings ([`Self::apply_prompt_config`]).
 	pub fn preview_prompt(&mut self, preview: Option<PromptConfig>) {
-		if preview == self.prompt_preview {
+		if preview == self.looks.preview {
 			return;
 		}
-		self.prompt_preview = preview;
-		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
-			client.prompt_preview(self.prompt_preview.clone());
+		self.looks.preview = preview;
+		for client in self.clients() {
+			client.prompt_preview(self.looks.preview.clone());
 		}
 		self.show_prompt();
 	}
@@ -311,13 +311,13 @@ impl Session {
 	/// on.
 	pub(super) fn apply_prompt_config(&mut self) {
 		let config = self.settings.prompt_config();
-		if config == self.prompt_config && self.prompt_preview.is_none() {
+		if config == self.looks.prompt && self.looks.preview.is_none() {
 			return;
 		}
-		self.prompt_config = config;
-		self.prompt_preview = None;
-		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
-			client.prompt_config(self.prompt_config.clone());
+		self.looks.prompt = config;
+		self.looks.preview = None;
+		for client in self.clients() {
+			client.prompt_config(self.looks.prompt.clone());
 		}
 		self.show_prompt();
 	}

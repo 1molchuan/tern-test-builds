@@ -589,18 +589,18 @@ pub fn wanted(session: &Session) -> Option<(HostId, PathBuf, bool)> {
 		// A note has no folder: keep the last root.
 		return (!file.file.is_note()).then(|| (file.file.host, file.file.dir(), false));
 	}
-	if pane.cwd_host.is_some() {
+	if pane.dir.host.is_some() {
 		// The shell reports a directory on another machine (ssh): keep
 		// the last root.
 		return None;
 	}
-	if !pane.cwd.has_root() {
+	if !pane.dir.path.has_root() {
 		// `~` until the shell reports where it is (a browser tab, a remote
 		// host: the home is the daemon's to resolve). `has_root`, not
 		// `is_absolute`: wasm32 paths have no absolute form.
 		return None;
 	}
-	Some((host, pane.cwd.clone(), false))
+	Some((host, pane.dir.path.clone(), false))
 }
 
 /// Follows the active tab: resolves the focused block's project (cached,
@@ -685,7 +685,8 @@ pub(crate) fn host_identity(session: &Session, host: HostId) -> String {
 		return String::from("local");
 	}
 	session.host(host).map_or_default(|h| {
-		h.identity
+		h.link
+			.identity
 			.as_ref()
 			.map_or_else(|| h.address().to_owned(), ToString::to_string)
 	})

@@ -36,12 +36,17 @@ pub fn status(s: &Session) -> Status {
 		place:   s.place(p),
 		git:     s.git_of(p.id).cloned(),
 		running: p
+			.commands
 			.running
 			.as_ref()
 			.map(|r| r.line.clone())
 			.filter(|l| !l.is_empty()),
 		busy:    p.busy(),
-		last:    p.last.as_ref().map(|l| (l.status, duration(l.took))),
+		last:    p
+			.commands
+			.last
+			.as_ref()
+			.map(|l| (l.status, duration(l.took))),
 		lines:   p.term.as_ref().map_or_default(|t| t.screen().history_len()),
 		size:    p
 			.term

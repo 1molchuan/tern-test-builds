@@ -234,7 +234,8 @@ impl Nav {
 					.focus_id()
 					.and_then(|id| s.pane_mut(id))
 					.ok_or_else(|| fail("no pane has focus"))?;
-				pane.running = Some(Running { line: line.clone(), started: Instant::now() });
+				pane.commands.running =
+					Some(Running { line: line.clone(), started: Instant::now() });
 				s.settings_changed();
 			},
 			Self::DragPane(n) => return drag_pane(app, leaf(app, *n)?, None),

@@ -609,9 +609,9 @@ impl Digest {
 	/// says, when it shows one.
 	pub(super) fn of(s: &Session, p: &Pane, read: Option<&Chat>, now: Timestamp) -> Self {
 		let group = Group::of(p);
-		let since = p.state_since.or_else(|| match group {
-			Group::Working => p.run_mark.map(|(at, _)| at),
-			_ => p.ran.front().map(|ran| ran.at),
+		let since = p.signals.since.or_else(|| match group {
+			Group::Working => p.commands.run_mark.map(|(at, _)| at),
+			_ => p.commands.ran.front().map(|ran| ran.at),
 		});
 		let (head, percent, line) = doing(s, p, read, group);
 		let (trail, calls) = match read {
@@ -636,7 +636,7 @@ impl Digest {
 
 /// A shell's trail: the commands it ran, oldest first, then the one running.
 fn commands(p: &Pane) -> Vec<Tick> {
-	let ran = p.ran.iter().rev().map(|ran| Tick {
+	let ran = p.commands.ran.iter().rev().map(|ran| Tick {
 		reach: Reach::Run,
 		went:  if ran.status == 0 {
 			Went::Well
@@ -645,6 +645,7 @@ fn commands(p: &Pane) -> Vec<Tick> {
 		},
 	});
 	let running = p
+		.commands
 		.running
 		.as_ref()
 		.map(|_| Tick { reach: Reach::Run, went: Went::Running });
@@ -666,10 +667,11 @@ fn doing(s: &Session, p: &Pane, read: Option<&Chat>, group: Group) -> (String, O
 	// A shell's command: the one running, else the last one.
 	let command = || {
 		let line = p
+			.commands
 			.running
 			.as_ref()
 			.map(|run| &run.line)
-			.or_else(|| p.last.as_ref().map(|last| &last.line))?;
+			.or_else(|| p.commands.last.as_ref().map(|last| &last.line))?;
 		(!line.is_empty()).then(|| format!("$ {line}"))
 	};
 	// What the inbox keeps of what happened there unseen.

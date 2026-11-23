@@ -264,7 +264,7 @@ pub(super) fn writable(app: &mut Tern, id: u64) -> bool {
 		return true;
 	};
 	let name = name_of(app, id);
-	app.session.toasts.push(Toast {
+	app.session.out.toast(Toast {
 		level: ToastLevel::Error,
 		text:  format!("Can't change {name}"),
 		sub:   why,
@@ -277,7 +277,7 @@ pub(super) fn writable(app: &mut Tern, id: u64) -> bool {
 /// keeps it, and the next change saves again).
 fn save_failed(app: &mut Tern, id: u64, why: &str) {
 	let name = name_of(app, id);
-	app.session.toasts.push(Toast {
+	app.session.out.toast(Toast {
 		level: ToastLevel::Error,
 		text:  format!("Couldn't save {name}"),
 		sub:   why.to_owned(),
@@ -389,7 +389,7 @@ pub(super) fn settle(app: &mut Tern, id: u64) -> bool {
 			if created {
 				let name = name_of(app, id);
 				let sub = file_of(app, id).map_or_default(|f| crate::session::display_path(&f.path));
-				app.session.toasts.push(Toast {
+				app.session.out.toast(Toast {
 					level: ToastLevel::Success,
 					text: format!("Created {name}"),
 					sub,
@@ -535,7 +535,7 @@ pub(super) fn catch_up(app: &mut Tern, id: u64) {
 pub(super) fn open_dialog(app: &mut Tern) {
 	let (host, dir) = app.session.focused().map_or_else(
 		|| (app.session.current_host(), None),
-		|p| (hosts::host_of(p.id), Some(p.cwd.clone())),
+		|p| (hosts::host_of(p.id), Some(p.dir.path.clone())),
 	);
 	let markdown = vec![String::from("md"), String::from("markdown")];
 	pathask::ask(

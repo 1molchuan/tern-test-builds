@@ -81,7 +81,7 @@ fn links_from_outside_tern_ask_before_they_act() {
 	assert_eq!(tabs(&mut session), before + 1, "Resume opens one tab");
 	let app = session.app();
 	let pane = app.session.focus_id().expect("the new tab's pane");
-	let command = app.session.pane(pane).and_then(|p| p.command.clone());
+	let command = app.session.pane(pane).and_then(|p| p.agent.command.clone());
 	assert!(
 		command
 			.as_deref()

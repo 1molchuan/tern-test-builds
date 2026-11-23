@@ -58,6 +58,7 @@ impl Session {
 			.filter(|h| !h.is_local())
 			.ok_or("No such remote host; inspect object=hosts lists them.")?;
 		let client = h
+			.link
 			.client
 			.as_ref()
 			.ok_or_else(|| format!("{} is not connected.", h.name))?;
@@ -91,13 +92,6 @@ impl Session {
 		}
 	}
 
-	/// Remote hosts that update automatically (their own Update
-	/// automatically on), each once per connection: the window updates them
-	/// when they run an older Tern (`view::hosts::update::auto`).
-	pub fn take_auto_updates(&mut self) -> Vec<HostId> {
-		std::mem::take(&mut self.auto_updates)
-	}
-
 	/// Host `host`'s daemon said its host preferences (`json`), with why its
 	/// last patch was refused (`error`, empty when it applied).
 	pub(super) fn hear_host_prefs(&mut self, host: HostId, json: &str, error: String) {
@@ -122,7 +116,7 @@ impl Session {
 			},
 		};
 		if updates {
-			self.auto_updates.push(host);
+			self.out.auto_updates.push(host);
 		}
 		self.touch();
 	}

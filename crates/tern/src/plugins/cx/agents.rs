@@ -160,19 +160,19 @@ pub fn state(pane: &Pane) -> &'static str {
 	if exited(pane) {
 		return "exited";
 	}
-	if pane.agent_error.is_some() || pane.state() == Some(State::Blocked) {
+	if pane.agent.error.is_some() || pane.state() == Some(State::Blocked) {
 		return "waiting_input";
 	}
 	let chat = chat(pane);
 	if chat.is_some_and(|surface| surface.doc().has_blocking_overlay()) {
 		return "waiting_input";
 	}
-	if pane.agent_prompt.is_some()
-		|| pane.agent_pending
+	if pane.agent.prompt.is_some()
+		|| pane.agent.pending
 		|| pane.working()
-		|| (!pane.reports
+		|| (!pane.commands.reports
 			&& chat.is_none()
-			&& pane.command.as_deref().is_some_and(|command| {
+			&& pane.agent.command.as_deref().is_some_and(|command| {
 				crate::program::Program::of_line(command) != crate::program::Program::Omp
 			})
 			&& pane.busy())
@@ -228,10 +228,10 @@ impl UserData for AgentsCx<'_> {
 				if let Some(id) = value["session"].as_u64() {
 					value["session"] = lua_id(id).into();
 				}
-				value["command"] = json!(pane.command);
+				value["command"] = json!(pane.agent.command);
 				value["model"] = json!(model);
 				value["state"] = state(pane).into();
-				value["delivery_error"] = json!(pane.agent_error);
+				value["delivery_error"] = json!(pane.agent.error);
 				value["last_message"] = json!(last_message(pane));
 				list.push(wire::from_json(lua, &value)?)?;
 			}
@@ -360,7 +360,7 @@ fn wait_idle(
 	let awaiting_submission = app
 		.session
 		.pane(id)
-		.is_some_and(|pane| pane.agent_pending || pane.agent_prompt.is_some());
+		.is_some_and(|pane| pane.agent.pending || pane.agent.prompt.is_some());
 	let previous_reply = if awaiting_submission {
 		app.session
 			.pane(id)
@@ -373,7 +373,7 @@ fn wait_idle(
 		let Some(pane) = app.session.pane(id) else {
 			return Some(Err(String::from("agent is gone")));
 		};
-		if let Some(error) = &pane.agent_error {
+		if let Some(error) = &pane.agent.error {
 			return Some(Err(error.clone()));
 		}
 		match state(pane) {
@@ -381,7 +381,7 @@ fn wait_idle(
 				let message = last_message(pane);
 				if awaiting_submission
 					&& (chat(pane).is_some()
-						|| pane.command.as_deref().is_some_and(|command| {
+						|| pane.agent.command.as_deref().is_some_and(|command| {
 							crate::program::Program::of_line(command) == crate::program::Program::Omp
 						}))
 					&& (last_reply(pane).map(Node::id) == previous_reply.as_deref() || message.is_none())
@@ -700,7 +700,7 @@ mod tests {
 		submit(&mut app, asking, "hello").expect("queued");
 		assert!(input.lock().is_empty(), "an asking composer takes no prompt");
 		let pane = app.session.pane(asking).expect("agent");
-		assert_eq!(pane.agent_prompt.as_deref(), Some("hello"));
+		assert_eq!(pane.agent.prompt.as_deref(), Some("hello"));
 	}
 
 	#[test]
@@ -798,7 +798,7 @@ mod tests {
 		drop(lua);
 		let id = app.session.focus_id().expect("agent");
 		assert_eq!(
-			app.session.pane(id).expect("agent").agent_prompt.as_deref(),
+			app.session.pane(id).expect("agent").agent.prompt.as_deref(),
 			Some("first\nsecond")
 		);
 		assert!(!poll(&mut app.session));
@@ -813,14 +813,14 @@ mod tests {
 		assert_ne!(editor.props().get("readonly").and_then(Json::as_bool), Some(true));
 		assert_ne!(editor.props().get("disabled").and_then(Json::as_bool), Some(true));
 		assert_eq!(editor.props().get("sendable").and_then(Json::as_bool), Some(false));
-		assert_eq!(pane.agent_prompt.as_deref(), Some("first\nsecond"));
-		assert!(pane.agent_pending && pane.agent_error.is_none());
+		assert_eq!(pane.agent.prompt.as_deref(), Some("first\nsecond"));
+		assert!(pane.agent.pending && pane.agent.error.is_none());
 		sendability(&mut app.session, id, 100, true);
 		assert!(poll(&mut app.session));
 		assert_eq!(*input.lock(), event("first\nsecond"));
 		assert!(!poll(&mut app.session));
 		assert_eq!(*input.lock(), event("first\nsecond"));
-		assert!(app.session.pane(id).expect("agent").agent_prompt.is_none());
+		assert!(app.session.pane(id).expect("agent").agent.prompt.is_none());
 		assert_eq!(state(app.session.pane(id).expect("agent")), "working");
 		assert!(
 			submit(&mut app, id, "too soon")
@@ -829,10 +829,10 @@ mod tests {
 		);
 		feed(&mut app.session, id, b"\x1b]9;4;0\x07");
 		app.session.poll();
-		assert!(app.session.pane(id).expect("agent").agent_pending, "idle report is not acceptance");
+		assert!(app.session.pane(id).expect("agent").agent.pending, "idle report is not acceptance");
 		feed(&mut app.session, id, b"\x1b]9;4;3\x07\x1b]9;4;0\x07");
 		app.session.poll();
-		assert!(!app.session.pane(id).expect("agent").agent_pending);
+		assert!(!app.session.pane(id).expect("agent").agent.pending);
 		assert_eq!(state(app.session.pane(id).expect("agent")), "idle");
 	}
 
@@ -861,18 +861,18 @@ mod tests {
 		assert!(!poll(&mut app.session));
 		assert!(input.lock().is_empty());
 		assert_eq!(
-			app.session.pane(id).expect("agent").agent_prompt.as_deref(),
+			app.session.pane(id).expect("agent").agent.prompt.as_deref(),
 			Some("ask first\nask second")
 		);
 		feed(&mut app.session, id, b"\x1b]9;4;3\x07\x1b]9;4;0\x07");
 		app.session.poll();
-		assert!(app.session.pane(id).expect("agent").agent_pending);
+		assert!(app.session.pane(id).expect("agent").agent.pending);
 		editability(&mut app.session, id, 101, false);
 		assert!(poll(&mut app.session));
 		assert_eq!(*input.lock(), event("ask first\nask second"));
 		assert!(!poll(&mut app.session));
 		assert_eq!(*input.lock(), event("ask first\nask second"));
-		assert!(app.session.pane(id).expect("agent").agent_pending);
+		assert!(app.session.pane(id).expect("agent").agent.pending);
 		assert_eq!(state(app.session.pane(id).expect("agent")), "working");
 	}
 
@@ -901,15 +901,15 @@ mod tests {
 		assert!(!poll(&mut app.session));
 		assert!(input.lock().is_empty());
 		let pane = app.session.pane(id).expect("agent");
-		assert_eq!(pane.agent_prompt.as_deref(), Some("  ask first\nask second  "));
-		assert!(pane.agent_pending && pane.agent_error.is_none());
+		assert_eq!(pane.agent.prompt.as_deref(), Some("  ask first\nask second  "));
+		assert!(pane.agent.pending && pane.agent.error.is_none());
 		sendability(&mut app.session, id, 100, true);
 		assert!(poll(&mut app.session));
 		assert_eq!(*input.lock(), event("  ask first\nask second  "));
 		assert!(!poll(&mut app.session));
 		assert_eq!(*input.lock(), event("  ask first\nask second  "));
 		let pane = app.session.pane(id).expect("agent");
-		assert!(pane.agent_prompt.is_none() && pane.agent_pending && pane.agent_error.is_none());
+		assert!(pane.agent.prompt.is_none() && pane.agent.pending && pane.agent.error.is_none());
 		assert_eq!(state(pane), "working");
 	}
 
@@ -926,25 +926,26 @@ mod tests {
 				.contains("update omp")
 		);
 		let pane = app.session.pane_mut(id).expect("agent");
-		pane.agent_prompt = Some(String::from("start\nprompt"));
-		pane.agent_pending = true;
+		pane.agent.prompt = Some(String::from("start\nprompt"));
+		pane.agent.pending = true;
 		assert!(poll(&mut app.session));
 		let pane = app.session.pane(id).expect("agent");
 		assert!(
 			pane
-				.agent_error
+				.agent
+				.error
 				.as_deref()
 				.expect("delivery error")
 				.contains("update omp")
 		);
-		assert_eq!(pane.agent_prompt.as_deref(), Some("start\nprompt"));
+		assert_eq!(pane.agent.prompt.as_deref(), Some("start\nprompt"));
 		assert_eq!(state(pane), "waiting_input");
 		assert!(!poll(&mut app.session));
 		assert!(input.lock().is_empty());
 		app.session.pane_mut(id).expect("agent").exited = Some(1);
 		assert!(poll(&mut app.session));
 		let pane = app.session.pane(id).expect("agent");
-		assert!(pane.agent_prompt.is_none() && pane.agent_error.is_none() && !pane.agent_pending);
+		assert!(pane.agent.prompt.is_none() && pane.agent.error.is_none() && !pane.agent.pending);
 	}
 
 	#[test]
@@ -961,7 +962,7 @@ mod tests {
 			Some(stencil_term::Terminal::remote(screen, Input(std::sync::Arc::clone(&input)), &inbox));
 		submit(&mut app, id, "generic\nprompt").expect("PTY prompt");
 		assert_eq!(&*input.lock(), b"generic\nprompt\r");
-		assert!(app.session.pane(id).expect("agent").agent_pending);
+		assert!(app.session.pane(id).expect("agent").agent.pending);
 	}
 
 	#[test]
@@ -982,8 +983,11 @@ mod tests {
 		.expect("home launches");
 		let home_id: i64 = lua.globals().get("home_agent").expect("home id");
 		let child_id: i64 = lua.globals().get("child_agent").expect("child id");
-		assert_eq!(app.session.pane(app_id(home_id)).expect("home").cwd, home);
-		assert_eq!(app.session.pane(app_id(child_id)).expect("child").cwd, home.join("work/project"));
+		assert_eq!(app.session.pane(app_id(home_id)).expect("home").dir.path, home);
+		assert_eq!(
+			app.session.pane(app_id(child_id)).expect("child").dir.path,
+			home.join("work/project")
+		);
 		let remote: hosts::HostId = 1;
 		assert_eq!(
 			crate::plugins::ops::layout::launch_dir(remote, Some(Path::new("~/work")), Path::new("")),
@@ -1022,11 +1026,11 @@ mod tests {
 			.session
 			.new_agent(PathBuf::from("/tmp"), String::from("omp"), None);
 		fixture(&mut app.session, pane);
-		app.session.pane_mut(pane).expect("agent").agent_pending = true;
+		app.session.pane_mut(pane).expect("agent").agent.pending = true;
 		let data = wait_idle(vm.lua(), &mut app, pane, 30_000).expect("wait");
 		let id = data.borrow::<Awaitable>().expect("awaitable").id;
 		assert!(vm.outcome(id).is_none(), "submitted input is not idle");
-		app.session.pane_mut(pane).expect("agent").agent_pending = false;
+		app.session.pane_mut(pane).expect("agent").agent.pending = false;
 		feed(&mut app.session, pane, b"\x1b]7501;state=blocked:kind=question\x07");
 		crate::plugins::pending::poll(&mut app);
 		assert!(vm.outcome(id).is_none(), "waiting for user input is not idle");
@@ -1070,12 +1074,12 @@ mod tests {
 		};
 		assert_eq!(&*answer.to_str().expect("text"), "new reply");
 
-		app.session.pane_mut(pane).expect("agent").agent_error = Some(String::from("update omp"));
+		app.session.pane_mut(pane).expect("agent").agent.error = Some(String::from("update omp"));
 		let data = wait_idle(vm.lua(), &mut app, pane, 30_000).expect("delivery wait");
 		let id = data.borrow::<Awaitable>().expect("awaitable").id;
 		assert!(matches!(vm.outcome(id), Some(Err(error)) if error == "update omp"));
-		app.session.pane_mut(pane).expect("agent").agent_error = None;
-		app.session.pane_mut(pane).expect("agent").agent_pending = true;
+		app.session.pane_mut(pane).expect("agent").agent.error = None;
+		app.session.pane_mut(pane).expect("agent").agent.pending = true;
 		let data = wait_idle(vm.lua(), &mut app, pane, 0).expect("wait");
 		let id = data.borrow::<Awaitable>().expect("awaitable").id;
 		assert!(matches!(vm.outcome(id), Some(Err(error)) if error == "agent_wait timed out"));
@@ -1099,9 +1103,9 @@ mod tests {
 			state(session.pane(id).expect("agent"))
 		};
 		assert_eq!(said(&mut session, b""), "idle");
-		session.pane_mut(id).expect("agent").agent_pending = true;
+		session.pane_mut(id).expect("agent").agent.pending = true;
 		assert_eq!(said(&mut session, b""), "working");
-		session.pane_mut(id).expect("agent").agent_pending = false;
+		session.pane_mut(id).expect("agent").agent.pending = false;
 		assert_eq!(said(&mut session, b"\x1b]7501;state=working:app=omp\x07"), "working");
 		assert_eq!(said(&mut session, b"\x1b]7501;state=blocked:app=omp\x07"), "waiting_input");
 		assert_eq!(said(&mut session, b"\x1b]7501;state=done:app=omp\x07"), "idle");
@@ -1159,11 +1163,11 @@ mod tests {
 		app.session.new_block(crate::settings::BlockKind::Shell);
 		let id = app.session.focus_id().expect("shell");
 		let shell = app.session.pane_mut(id).expect("shell");
-		assert!(shell.command.is_none());
+		assert!(shell.agent.command.is_none());
 		// A title outlives the program that set it: it names no agent.
 		shell.title = String::from("omp");
 		shell.carly_prompted();
-		assert!(!shell.carly_turn, "typing into a shell is no agent's turn");
+		assert!(!shell.agent.carly_turn, "typing into a shell is no agent's turn");
 		assert_eq!(crate::view::read::kind(shell), "terminal");
 		// omp started at the prompt says hello over the surface protocol.
 		fixture(&mut app.session, id);

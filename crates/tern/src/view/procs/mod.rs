@@ -954,7 +954,7 @@ fn connect(app: &mut Tern, host: HostId) {
 		None if matches!(feed.source, Source::None) => {
 			let state = session
 				.host(host)
-				.map_or_else(|| String::from("not connected"), |h| h.state.describe());
+				.map_or_else(|| String::from("not connected"), |h| h.link.state.describe());
 			feed.note = Some(format!("{}: {state}", name()));
 		},
 		None => {},

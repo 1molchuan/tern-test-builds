@@ -119,7 +119,7 @@ impl Daemon {
 			panes,
 			listener,
 			lock,
-			scrollback: u64::try_from(self.defaults.scrollback).unwrap_or(u64::MAX),
+			scrollback: u64::try_from(self.defaults.looks.scrollback).unwrap_or(u64::MAX),
 			open_files: stencil_os::open_files::inherited(),
 			children: records(&children),
 		};
@@ -223,12 +223,12 @@ impl Daemon {
 		self.adopt_children(adopted(children));
 		tracing::info!(count = panes.len(), "taking over daemon panes");
 		self.windows.skip_to(state.next_block);
-		self.defaults.theme = state.theme;
+		self.defaults.looks.theme = state.theme;
 		if let Some(surfaces) = state.surfaces {
-			self.defaults.surfaces = surfaces;
+			self.defaults.looks.surfaces = surfaces;
 			self.defaults.told = true;
 		}
-		self.defaults.scrollback = usize::try_from(scrollback).unwrap_or(usize::MAX);
+		self.defaults.looks.scrollback = usize::try_from(scrollback).unwrap_or(usize::MAX);
 		self.windows.layouts = state.layouts;
 		// The image before saved its state file too.
 		self.saves.hold();
@@ -341,7 +341,8 @@ impl Daemon {
 	/// Pane `saved`'s screen and scrollback as they were, its commands read
 	/// by `lenses` (the pane's: the same rules as before the handoff).
 	fn screen_of(&self, saved: &PaneState, lenses: Arc<dyn Lenses>) -> Screen {
-		let config = profile::daemon_config(self.defaults.theme, self.defaults.scrollback, lenses);
+		let config =
+			profile::daemon_config(self.defaults.looks.theme, self.defaults.looks.scrollback, lenses);
 		let mut screen = Screen::restore(&saved.screen, config.clone()).unwrap_or_else(|_| {
 			tracing::warn!(id = saved.pane, "cannot read a handed-over screen");
 			Screen::with_config(saved.cols, saved.rows, config)

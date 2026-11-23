@@ -193,12 +193,16 @@ fn items(app: &Tern) -> Vec<Item> {
 					HostKind::Local => String::from("this computer"),
 					HostKind::Remote(address) => address.clone(),
 				},
-				user:    h.identity.as_ref().map(|i| format!("@{}", i.acting().user)),
+				user:    h
+					.link
+					.identity
+					.as_ref()
+					.map(|i| format!("@{}", i.acting().user)),
 				counts:  (sessions.len(), tabs),
 				status:  if h.changed_key.is_some() {
-					(String::from("Its key changed"), super::phone::link(&h.state).1)
+					(String::from("Its key changed"), super::phone::link(&h.link.state).1)
 				} else {
-					status(&h.state, h.is_local())
+					status(&h.link.state, h.is_local())
 				},
 				current: s.current_host() == h.id,
 				remote:  !h.is_local(),
@@ -515,7 +519,7 @@ fn menu(app: &mut Tern, id: HostId) {
 	let (name, remote) = (host.name.clone(), !host.is_local());
 	let changed = host.changed_key.is_some();
 	#[cfg(not(target_arch = "wasm32"))]
-	let connected = host.state == HostState::Connected;
+	let connected = host.link.state == HostState::Connected;
 	phone_sheet::open(
 		app,
 		Spec::new(name)

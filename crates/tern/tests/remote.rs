@@ -1632,7 +1632,10 @@ fn a_git_block_opened_in_a_remote_window_reads_the_hosts_repository_through_its_
 	let pane = app.session.focus_id().expect("the host's shell");
 	run_and_report_dir(&mut app, pane, &format!("cd '{}'", repo.display()));
 	view_until(&mut app, "the shell in the repository", |app| {
-		app.session.pane(pane).filter(|p| p.cwd == repo).map(|_| ())
+		app.session
+			.pane(pane)
+			.filter(|p| p.dir.path == repo)
+			.map(|_| ())
 	});
 
 	// New git block, as the palette and its shortcut run it.

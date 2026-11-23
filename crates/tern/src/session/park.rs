@@ -231,7 +231,7 @@ impl Session {
 	fn calling(&self, pane: u64) -> bool {
 		self
 			.pane(pane)
-			.and_then(|p| p.alert)
+			.and_then(|p| p.signals.alert)
 			.is_some_and(Alert::is_calling)
 	}
 
@@ -307,7 +307,8 @@ impl Session {
 			let id = self.id_on(host);
 			tracing::debug!(id, pane, space, "tab created");
 			self
-				.plugin_events
+				.plugin
+				.events
 				.push(crate::plugins::Event::TabCreated { tab: id });
 			self.tabs.push(Tab {
 				id,
@@ -401,7 +402,7 @@ impl Session {
 		if let Some(park) = self.park_mut(space) {
 			park.push(target, calling);
 		}
-		self.covers.push((id, target));
+		self.nav.covers.push((id, target));
 		self.focus(id);
 	}
 
@@ -410,6 +411,7 @@ impl Session {
 	/// pane it came from).
 	pub fn covered(&self, id: u64) -> Option<u64> {
 		self
+			.nav
 			.covers
 			.iter()
 			.find(|&&(block, _)| block == id)
@@ -438,10 +440,10 @@ impl Session {
 	/// that pane left the deck (dealt or closed) or `id` left the split tree
 	/// (parked or floating): `id` then closes as any block does.
 	pub(super) fn uncover(&mut self, id: u64) -> bool {
-		let Some(at) = self.covers.iter().position(|&(block, _)| block == id) else {
+		let Some(at) = self.nav.covers.iter().position(|&(block, _)| block == id) else {
 			return false;
 		};
-		let (_, under) = self.covers.remove(at);
+		let (_, under) = self.nav.covers.remove(at);
 		let Some(at) = self
 			.tab_of(id)
 			.filter(|&at| self.tabs[at].root.contains(id))
@@ -469,6 +471,7 @@ impl Session {
 		let mut covering = Vec::new();
 		while let Some(block) = self.tabs.get(index).and_then(|tab| {
 			self
+				.nav
 				.covers
 				.iter()
 				.rev()
@@ -655,7 +658,7 @@ mod tests {
 		s.record(b, Alert::Finished, String::new());
 		assert_eq!(s.park().calling, [b, a], "a calling card keeps its place");
 		s.clear_inbox();
-		assert_eq!(s.pane(b).and_then(|p| p.alert), None);
+		assert_eq!(s.pane(b).and_then(|p| p.signals.alert), None);
 		assert_eq!(s.park().calling, [b, a], "seen, it stays in stack 2");
 		assert!(s.park().calls(b));
 	}
@@ -692,7 +695,7 @@ mod tests {
 			(c, Rect { x: 0.0, y: 0.75, w: 1.0, h: 0.25 }),
 		]);
 		assert_eq!(s.focus_id(), Some(a));
-		assert_eq!(s.pane(a).and_then(|p| p.alert), None);
+		assert_eq!(s.pane(a).and_then(|p| p.signals.alert), None);
 		assert!(s.inbox.entries().iter().all(|e| e.pane != a));
 		assert!(s.park().is_empty());
 		assert!(!s.deal(a), "no longer parked");
@@ -743,7 +746,7 @@ mod tests {
 
 		// Onto a tab or a session, as a dragged pane goes there.
 		assert!(s.park_pane(b));
-		let first = s.active;
+		let first = s.nav.active;
 		s.new_tab();
 		assert!(s.move_pane_to_tab(b, first));
 		assert_eq!(s.tabs[first].root.leaves(), [a, b, c]);

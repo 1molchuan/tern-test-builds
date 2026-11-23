@@ -136,6 +136,7 @@ fn read(cx: &Cx<'_>) -> Option<State> {
 	let pane: &Pane = cx.facts.and_then(|f| cx.app.session.pane(f.pane))?;
 	pane.term.as_ref()?;
 	let mut done: Vec<Done> = pane
+		.commands
 		.ran
 		.iter()
 		.take(SLOTS)
@@ -143,7 +144,7 @@ fn read(cx: &Cx<'_>) -> Option<State> {
 		.collect();
 	// A last command set outside the shell's reports.
 	if done.is_empty()
-		&& let Some(last) = &pane.last
+		&& let Some(last) = &pane.commands.last
 	{
 		done.push(Done {
 			line:   last.line.trim().to_owned(),
@@ -151,7 +152,7 @@ fn read(cx: &Cx<'_>) -> Option<State> {
 			took:   last.took,
 		});
 	}
-	let running = pane.running.as_ref().map(|r| {
+	let running = pane.commands.running.as_ref().map(|r| {
 		let progress = match pane.progress() {
 			Some((ProgressState::Set | ProgressState::Error | ProgressState::Paused, pct)) => {
 				Some(pct.min(100))

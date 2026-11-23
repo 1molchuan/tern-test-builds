@@ -689,7 +689,7 @@ fn via(
 /// directory when inside it) and followed by a space; focus and the
 /// keyboard stay as they are.
 fn insert(app: &mut Tern, pane: u64, path: &Path) {
-	let Some(cwd) = app.session.pane(pane).map(|p| p.cwd.clone()) else {
+	let Some(cwd) = app.session.pane(pane).map(|p| p.dir.path.clone()) else {
 		return;
 	};
 	let mut text = crate::browse::insert_text(&cwd, &[path.to_path_buf()]);

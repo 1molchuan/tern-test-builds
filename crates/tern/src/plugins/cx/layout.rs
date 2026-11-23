@@ -168,7 +168,7 @@ fn terminal_location(
 	cwd: Option<&Path>,
 ) -> Result<(hosts::HostId, PathBuf), String> {
 	let pane = anchor.and_then(|id| session.pane(id));
-	let host = match pane.and_then(|pane| pane.cwd_host.as_deref()) {
+	let host = match pane.and_then(|pane| pane.dir.host.as_deref()) {
 		Some(name) => session
 			.hosts()
 			.iter()
@@ -184,7 +184,7 @@ fn terminal_location(
 	};
 	let path = match cwd {
 		Some(path) => launch_dir(host, Some(path), Path::new("")),
-		None => pane.map_or_else(|| Session::shell_home(host), |pane| pane.cwd.clone()),
+		None => pane.map_or_else(|| Session::shell_home(host), |pane| pane.dir.path.clone()),
 	};
 	Ok((host, path))
 }
@@ -282,7 +282,7 @@ mod tests {
 		let settings = Settings { new_tabs: TabDir::Home, ..Settings::default() };
 		let mut session = Session::new(settings, PathBuf::from("/home"), true);
 		let focus = session.focus_id().unwrap();
-		session.pane_mut(focus).unwrap().cwd = PathBuf::from("/project");
+		session.pane_mut(focus).unwrap().dir.path = PathBuf::from("/project");
 		assert_eq!(
 			terminal_location(&session, Some(focus), None).unwrap(),
 			(hosts::LOCAL, PathBuf::from("/project"))
@@ -290,7 +290,7 @@ mod tests {
 		let remote = session.stage_host("developer@devbox").unwrap();
 		session.switch_host(remote);
 		let remote_focus = session.focus_id().unwrap();
-		session.pane_mut(remote_focus).unwrap().cwd = PathBuf::from("/srv/project");
+		session.pane_mut(remote_focus).unwrap().dir.path = PathBuf::from("/srv/project");
 		assert_eq!(
 			terminal_location(&session, Some(remote_focus), None).unwrap(),
 			(remote, PathBuf::from("/srv/project"))
@@ -309,13 +309,13 @@ mod tests {
 			)],
 		});
 		session.focus(focus);
-		session.pane_mut(focus).unwrap().cwd_host = Some("devbox".into());
+		session.pane_mut(focus).unwrap().dir.host = Some("devbox".into());
 		assert_eq!(
 			terminal_location(&session, Some(focus), None).unwrap(),
 			(remote, PathBuf::from("/project")),
 			"SSH-hop directory retains its machine"
 		);
-		session.pane_mut(focus).unwrap().cwd_host = Some("unattached.invalid".into());
+		session.pane_mut(focus).unwrap().dir.host = Some("unattached.invalid".into());
 		assert!(terminal_location(&session, Some(focus), None).is_err());
 	}
 
@@ -339,21 +339,21 @@ mod tests {
 					"developer",
 				)],
 			});
-			session.pane_mut(focus).unwrap().cwd_host = Some("devbox".into());
+			session.pane_mut(focus).unwrap().dir.host = Some("devbox".into());
 			let mut app = Tern::new(session);
 			run(&mut app, code).unwrap();
 			let launched: Vec<_> = app
 				.session
 				.panes
 				.iter()
-				.filter(|p| p.command.as_deref() == Some("ls"))
+				.filter(|p| p.agent.command.as_deref() == Some("ls"))
 				.collect();
 			assert!(!launched.is_empty(), "{code}");
 			assert!(launched.iter().all(|p| hosts::host_of(p.id) == remote), "{code}");
 			assert!(
 				launched
 					.iter()
-					.all(|p| p.cwd == Path::new("~/project") || p.cwd == Path::new("~")),
+					.all(|p| p.dir.path == Path::new("~/project") || p.dir.path == Path::new("~")),
 				"{code}"
 			);
 		}
@@ -363,7 +363,7 @@ mod tests {
 	fn carly_launch_failure_is_atomic_and_plugin_defaults_stay_unchanged() {
 		let mut session = Session::new(Settings::default(), PathBuf::from("/home"), true);
 		let focus = session.focus_id().unwrap();
-		session.pane_mut(focus).unwrap().cwd_host = Some("unattached.invalid".into());
+		session.pane_mut(focus).unwrap().dir.host = Some("unattached.invalid".into());
 		let mut launch = Launch::default();
 		assert!(
 			prepare_launch(&session, &Caller::Plugin("test".into()), Some(focus), &mut launch)

@@ -324,7 +324,7 @@ pub fn land(app: &mut Tern, command: Command, pane: u64, dir: Dir) {
 /// Runs `command` with the block or tab it opens landing at `landing` rather
 /// than beside the focused pane or right of the active tab.
 fn open_block(app: &mut Tern, command: Command, landing: Landing) {
-	app.session.landing = landing;
+	app.session.nav.landing = landing;
 	command.run(app);
-	app.session.landing = Landing::Beside;
+	app.session.nav.landing = Landing::Beside;
 }

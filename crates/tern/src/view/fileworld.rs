@@ -848,7 +848,7 @@ fn target(app: &Tern) -> Option<u64> {
 /// The current tab's file blocks, with when each was focused.
 fn blocks(app: &Tern) -> Vec<(u64, u64)> {
 	let s = &app.session;
-	s.tabs.get(s.active).map_or_default(|tab| {
+	s.tabs.get(s.nav.active).map_or_default(|tab| {
 		tab.root
 			.leaves()
 			.into_iter()

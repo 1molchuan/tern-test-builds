@@ -79,7 +79,10 @@ impl Session {
 		let closed = ClosedTab {
 			id: tab.id,
 			title: self.tab_title(tab),
-			cwd: self.pane(focus).map(|p| p.cwd.clone()).unwrap_or_default(),
+			cwd: self
+				.pane(focus)
+				.map(|p| p.dir.path.clone())
+				.unwrap_or_default(),
 			space: tab.space,
 			nth,
 			name: tab.name.clone(),
@@ -91,15 +94,16 @@ impl Session {
 			pips: tab.pips.clone(),
 			panes,
 		};
-		if self.closed.len() == KEPT {
-			self.closed.remove(0);
+		if self.nav.closed.len() == KEPT {
+			self.nav.closed.remove(0);
 		}
-		self.closed.push(closed);
+		self.nav.closed.push(closed);
 	}
 
 	/// The closed tabs that can reopen now, the most recently closed first.
 	pub fn closed_tabs(&self) -> impl Iterator<Item = &ClosedTab> {
 		self
+			.nav
 			.closed
 			.iter()
 			.rev()
@@ -123,13 +127,14 @@ impl Session {
 	/// False when there is none to reopen.
 	pub fn reopen_closed_tab(&mut self, id: Option<u64>) -> bool {
 		let at = self
+			.nav
 			.closed
 			.iter()
 			.rposition(|c| id.is_none_or(|id| c.id == id) && self.reopen_space(c).is_some());
 		let Some(at) = at else {
 			return false;
 		};
-		let closed = self.closed.remove(at);
+		let closed = self.nav.closed.remove(at);
 		let Some(space) = self.reopen_space(&closed) else {
 			return false;
 		};
@@ -163,8 +168,8 @@ impl Session {
 			.or_else(|| tabs.last().map(|&at| at + 1))
 			.unwrap_or(self.tabs.len());
 		// The shown tab stays the one shown until the reopened one shows.
-		if self.active >= index {
-			self.active += 1;
+		if self.nav.active >= index {
+			self.nav.active += 1;
 		}
 		self.tabs.insert(index, Tab {
 			id: tab,
@@ -179,7 +184,8 @@ impl Session {
 			glimpse: None,
 		});
 		self
-			.plugin_events
+			.plugin
+			.events
 			.push(crate::plugins::Event::TabCreated { tab });
 		for id in programs {
 			self.start(id);
@@ -225,7 +231,7 @@ mod tests {
 				.root
 				.leaves()
 				.iter()
-				.map(|&id| s.pane(id).expect("a pane").cwd.clone())
+				.map(|&id| s.pane(id).expect("a pane").dir.path.clone())
 				.collect();
 			let focus = tab.root.leaves().iter().position(|&id| id == tab.focus);
 			(cwds, focus, tab.name.clone(), tab.color, s.tab_title(tab))
@@ -245,7 +251,7 @@ mod tests {
 		assert!(s.reopen_closed_tab(None));
 		assert_eq!(s.tabs.len(), before);
 		assert_eq!(s.panes.len(), panes);
-		assert_eq!(s.active, closed_at, "back in its place, and shown");
+		assert_eq!(s.nav.active, closed_at, "back in its place, and shown");
 		assert_eq!(shape(&s, closed_at), was);
 		assert_eq!(s.closed_tabs().count(), 0);
 		assert!(!s.reopen_closed_tab(None), "nothing left to reopen");
@@ -274,9 +280,9 @@ mod tests {
 		s.close_space(other);
 		assert_eq!(s.space, home);
 		assert!(s.reopen_closed_tab(None));
-		assert_eq!(s.focused().map(|p| p.cwd.clone()), Some(PathBuf::from("/etc")));
+		assert_eq!(s.focused().map(|p| p.dir.path.clone()), Some(PathBuf::from("/etc")));
 		assert_eq!(s.tab().map(|t| t.space), Some(home));
 		assert!(s.reopen_closed_tab(None));
-		assert_eq!(s.focused().map(|p| p.cwd.clone()), Some(PathBuf::from("/usr")));
+		assert_eq!(s.focused().map(|p| p.dir.path.clone()), Some(PathBuf::from("/usr")));
 	}
 }

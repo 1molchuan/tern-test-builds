@@ -68,7 +68,7 @@ pub fn offered(app: &Tern, id: HostId) -> Option<Upgrade> {
 	let host = app
 		.session
 		.host(id)
-		.filter(|h| h.state == HostState::Connected)?;
+		.filter(|h| h.link.state == HostState::Connected)?;
 	let upgrade = host.upgrade()?;
 	match status(app, id) {
 		Some(Status::Running(_) | Status::Installed(_)) => None,

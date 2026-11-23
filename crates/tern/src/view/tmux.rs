@@ -278,7 +278,7 @@ pub(super) fn sync(
 		};
 		let me = PaneCx {
 			id:       overlay.id,
-			dir:      pane.cwd.clone(),
+			dir:      pane.dir.path.clone(),
 			focused:  focused && active,
 			caption:  &caption,
 			place:    None,
@@ -412,7 +412,7 @@ pub(super) fn fit(
 		}
 		let me = PaneCx {
 			id:       overlay.id,
-			dir:      pane.cwd.clone(),
+			dir:      pane.dir.path.clone(),
 			focused:  focused && spot.active,
 			caption:  &caption,
 			place:    None,
@@ -454,7 +454,7 @@ pub(super) fn tick(
 		frames |= overlay.grid.tick(ui, Some(&mut *term), window);
 		let me = PaneCx {
 			id:       overlay.id,
-			dir:      pane.cwd.clone(),
+			dir:      pane.dir.path.clone(),
 			focused:  focused && active,
 			caption:  &caption,
 			place:    None,

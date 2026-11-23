@@ -197,9 +197,9 @@ impl Facts {
 			let screen = t.screen();
 			screen.history_len() + usize::from(screen.rows())
 		});
-		let blocks = pane.is_some_and(|p| p.running.is_some() || p.last.is_some());
+		let blocks = pane.is_some_and(|p| p.commands.running.is_some() || p.commands.last.is_some());
 		let shell = pane
-			.and_then(|p| p.command.as_deref())
+			.and_then(|p| p.agent.command.as_deref())
 			.and_then(|c| c.split_whitespace().next())
 			.map(|c| c.rsplit('/').next().unwrap_or(c).to_owned())
 			.or_else(|| {
@@ -209,7 +209,7 @@ impl Facts {
 			})
 			.unwrap_or_else(|| String::from("shell"));
 		let running = pane
-			.and_then(|p| p.running.as_ref())
+			.and_then(|p| p.commands.running.as_ref())
 			.map(|r| r.line.clone())
 			.filter(|l| !l.is_empty());
 		Self {

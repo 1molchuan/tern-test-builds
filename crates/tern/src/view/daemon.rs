@@ -73,7 +73,7 @@ pub fn ask(app: &mut Tern) {
 	if app.daemon_asking {
 		return;
 	}
-	if app.session.stale_daemon.is_none() {
+	if app.session.daemon.stale.is_none() {
 		return;
 	}
 	#[cfg(hosts)]

@@ -316,7 +316,7 @@ impl Files {
 				let at = app
 					.session
 					.focused()
-					.map(|p| (crate::session::hosts::host_of(p.id), p.cwd.join(rel)))
+					.map(|p| (crate::session::hosts::host_of(p.id), p.dir.path.join(rel)))
 					.ok_or_else(|| fail(String::from("no focused pane")))?;
 				files::phone::open_at(app, at.0, &at.1);
 				return Ok(Settle::Until { done: page_settled, then: SETTLED_MS });
@@ -497,7 +497,7 @@ fn enter(
 		.focus_id()
 		.ok_or_else(|| fail(String::from("no focused block")))?;
 	if let Some(pane) = app.session.pane_mut(id) {
-		pane.cwd.clone_from(&dir);
+		pane.dir.path.clone_from(&dir);
 	}
 	app.session.files.expect.clear();
 	files::set_open(app, true);
@@ -539,7 +539,7 @@ fn entered(app: &Tern) -> bool {
 			!pane.alive()
 				|| pane.term.as_ref().is_none_or(|term| {
 					let screen = term.screen();
-					screen.cwd() == Some(pane.cwd.as_path()) && screen.shell_prompt_ready()
+					screen.cwd() == Some(pane.dir.path.as_path()) && screen.shell_prompt_ready()
 				})
 		})
 }

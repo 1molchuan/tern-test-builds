@@ -246,7 +246,7 @@ fn lost(app: &Tern) -> Option<(&Host, u64)> {
 	let s = &app.session;
 	let pane = s.focus_id()?;
 	let host = s.remote_host_of(pane)?;
-	host.state.retryable().then_some((host, pane))
+	host.link.state.retryable().then_some((host, pane))
 }
 
 /// Brings the lost link's word up to date (each render, and each second
@@ -254,7 +254,7 @@ fn lost(app: &Tern) -> Option<(&Host, u64)> {
 pub fn sync(app: &mut Tern) {
 	sync_cold(app);
 	let now = app.ui.now;
-	let found = lost(app).map(|(h, pane)| (h.id, h.name.clone(), h.state.clone(), pane));
+	let found = lost(app).map(|(h, pane)| (h.id, h.name.clone(), h.link.state.clone(), pane));
 	let Some((host, name, state, pane)) = found else {
 		if app.link.since.take().is_some() {
 			// Back: a retry that brought it back says so.
@@ -644,12 +644,16 @@ fn sync_cold(app: &mut Tern) {
 		id:      h.id,
 		name:    h.name.clone(),
 		address: h.address().to_owned(),
-		state:   match &h.state {
+		state:   match &h.link.state {
 			HostState::Failed(error) => error.clone(),
 			state => state.describe(),
 		},
-		failed:  matches!(h.state, HostState::Failed(_)),
-		who:     h.identity.as_ref().map(|i| format!("@{}", i.acting().user)),
+		failed:  matches!(h.link.state, HostState::Failed(_)),
+		who:     h
+			.link
+			.identity
+			.as_ref()
+			.map(|i| format!("@{}", i.acting().user)),
 	});
 	if app.link.cold == want {
 		return;
@@ -691,7 +695,7 @@ fn sync_cold(app: &mut Tern) {
 /// Retry now: a host that failed to come back connects again.
 fn cold_retry(app: &mut Tern) {
 	let Some(host) = cold_host(&app.session)
-		.filter(|h| matches!(h.state, HostState::Failed(_)))
+		.filter(|h| matches!(h.link.state, HostState::Failed(_)))
 		.map(|h| h.id)
 	else {
 		return;

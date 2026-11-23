@@ -356,7 +356,7 @@ pub(super) fn root(app: &Tern) -> Option<PathBuf> {
 	app.session
 		.focused()
 		.filter(|p| hosts::host_of(p.id) == hosts::LOCAL)
-		.and_then(|p| gitinfo::root_of(&p.cwd))
+		.and_then(|p| gitinfo::root_of(&p.dir.path))
 }
 
 /// Whether the sheet can open: the focused pane is a local checkout, and

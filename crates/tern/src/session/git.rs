@@ -195,7 +195,7 @@ impl super::Session {
 		tracing::debug!(id, path = %root.display(), depth, "git block navigated");
 		let was = std::mem::replace(&mut block.root, root.clone());
 		block.back.push(was);
-		pane.cwd = root;
+		pane.dir.path = root;
 		self.touch();
 	}
 
@@ -214,7 +214,7 @@ impl super::Session {
 		}
 		tracing::debug!(id, path = %root.display(), "git block moved to its worktree root");
 		block.root.clone_from(&root);
-		pane.cwd = root;
+		pane.dir.path = root;
 		self.touch();
 	}
 
@@ -231,7 +231,7 @@ impl super::Session {
 		};
 		tracing::debug!(id, path = %root.display(), depth = block.back.len(), "git block went back");
 		block.root.clone_from(&root);
-		pane.cwd = root;
+		pane.dir.path = root;
 		self.touch();
 	}
 
@@ -308,6 +308,7 @@ impl super::Session {
 		let notes = self.repos.notes.take_fresh();
 		let noted = !notes.is_empty();
 		self
+			.out
 			.toasts
 			.extend(notes.into_iter().map(|note| super::Toast {
 				level: match note.level {

@@ -259,7 +259,7 @@ pub fn return_tab(app: &mut Tern, id: u64, discard: bool) {
 	if app.cloud.job.is_some() || app.cloud.back.is_some() {
 		return;
 	}
-	let Some(tab) = app.session.tabs.iter().find(|t| t.id == id) else {
+	let Some(tab) = app.session.tab_by_id(id) else {
 		return;
 	};
 	let host = hosts::host_of(tab.space);
@@ -308,7 +308,7 @@ pub fn return_tab(app: &mut Tern, id: u64, discard: bool) {
 /// pane in a git checkout.
 fn plan(app: &Tern, id: u64) -> Option<Plan> {
 	let s = &app.session;
-	let tab = s.tabs.iter().find(|t| t.id == id)?;
+	let tab = s.tab_by_id(id)?;
 	let home = crate::session::home_dir();
 	tab::plan(
 		&tab.root,
@@ -320,18 +320,19 @@ fn plan(app: &Tern, id: u64) -> Option<Plan> {
 		|id| {
 			let pane = s.pane(id)?;
 			// A shell inside `ssh` reports the other machine's directories.
-			let cwd = if pane.cwd_host.is_some() {
+			let cwd = if pane.dir.host.is_some() {
 				home.clone()
 			} else {
-				pane.cwd.clone()
+				pane.dir.path.clone()
 			};
 			let program = if pane.body.is_program() {
 				pane
+					.commands
 					.running
 					.as_ref()
 					.map(|r| r.line.clone())
 					.filter(|line| !line.trim().is_empty())
-					.or_else(|| pane.command.clone())
+					.or_else(|| pane.agent.command.clone())
 					// omp's conversation travels.
 					.filter(|_| pane.program_name() != "omp")
 			} else {
@@ -713,7 +714,7 @@ fn end_panes(app: &mut Tern, ended: &[Ended]) {
 			continue;
 		};
 		// An agent block would start a new omp: a shell comes back instead.
-		pane.command = None;
+		pane.agent.command = None;
 		app.session.restart(end.pane);
 	}
 }
@@ -860,7 +861,7 @@ pub fn poll(app: &mut Tern) {
 			.iter()
 			.filter(|m| m.provider == lease.provider)
 			.filter(|m| {
-				host_of_machine(&app.session, m).is_some_and(|h| h.state == HostState::Connected)
+				host_of_machine(&app.session, m).is_some_and(|h| h.link.state == HostState::Connected)
 			})
 			.map(|m| m.sandbox.clone())
 			.collect();
@@ -911,7 +912,7 @@ fn poll_back(app: &mut Tern) -> bool {
 			},
 			BackEvent::Complete => {
 				if let Some((id, discard, machine)) = app.cloud.returning.take() {
-					if let Some(index) = app.session.tabs.iter().position(|t| t.id == id) {
+					if let Some(index) = app.session.tab_index(id) {
 						app.session.drop_tab(index);
 					}
 					if discard {
@@ -1087,7 +1088,7 @@ pub fn adopt(app: &mut Tern, ready: Ready, sent: Option<u64>) {
 				tab:  Some(tab),
 			});
 			// The tab lives on the machine now.
-			if let Some(index) = sent.and_then(|t| app.session.tabs.iter().position(|x| x.id == t)) {
+			if let Some(index) = sent.and_then(|t| app.session.tab_index(t)) {
 				app.session.drop_tab(index);
 			}
 		},

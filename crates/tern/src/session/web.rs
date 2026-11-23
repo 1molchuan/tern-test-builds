@@ -86,12 +86,7 @@ impl Session {
 		json: String,
 	) {
 		let caller = Caller { host, call, conn, client: client.clone() };
-		self.browser_calls.push(BrowserCall { caller, json });
-	}
-
-	/// The browser ops relayed since the last call, oldest first.
-	pub fn take_browser_calls(&mut self) -> Vec<BrowserCall> {
-		std::mem::take(&mut self.browser_calls)
+		self.out.browser_calls.push(BrowserCall { caller, json });
 	}
 
 	/// Answers the browser op `to` describes with `json`, over the
@@ -101,7 +96,7 @@ impl Session {
 	pub fn answer_browser(&self, to: &Caller, json: String) {
 		let current = self
 			.host(to.host)
-			.and_then(|h| h.client.as_ref())
+			.and_then(|h| h.link.client.as_ref())
 			.is_some_and(|client| client.same(&to.client) && client.conn_id() == to.conn);
 		if current {
 			to.client.answer_browser(to.call, json);
@@ -141,7 +136,7 @@ impl Session {
 		self.tab_of(by)?;
 		let cwd = self
 			.pane(by)
-			.map_or_else(|| self.start_dir(), |p| p.cwd.clone());
+			.map_or_else(|| self.start_dir(), |p| p.dir.path.clone());
 		let focus = self.focus_id();
 		let id = self.id_on(super::hosts::host_of(by));
 		self.push_pane(Pane::browser(id, cwd, page));
@@ -184,7 +179,7 @@ impl Session {
 		let owner = self.tab()?.focused_leaf();
 		let cwd = self
 			.pane(owner)
-			.map_or_else(|| self.start_dir(), |p| p.cwd.clone());
+			.map_or_else(|| self.start_dir(), |p| p.dir.path.clone());
 		let host = super::hosts::host_of(owner);
 		let page = Page { profile: self.new_page_profile(&cwd, host), ..Page::new(url.to_owned()) };
 		let id = self.id_on(host);
@@ -208,7 +203,7 @@ impl Session {
 		let owner = self.pip(over).map_or(over, |p| p.owner);
 		let cwd = self
 			.pane(owner)
-			.map_or_else(|| self.start_dir(), |p| p.cwd.clone());
+			.map_or_else(|| self.start_dir(), |p| p.dir.path.clone());
 		let id = self.id_on(super::hosts::host_of(owner));
 		let id = self.new_pip(Pane::browser(id, cwd, page), owner, Some(corner))?;
 		self.created(id);
@@ -231,7 +226,7 @@ impl Session {
 			return None;
 		}
 		let host = self.host(host)?;
-		let proxy = host.client.as_ref()?.page_proxy()?;
+		let proxy = host.link.client.as_ref()?.page_proxy()?;
 		let realm = host.address().to_owned();
 		let proxy = WebProxy { realm, port: proxy.port, user: proxy.user, password: proxy.password };
 		Some((host.name.clone(), proxy))
@@ -330,9 +325,9 @@ mod tests {
 		let mut s = Session::new(crate::settings::Settings::default(), std::env::temp_dir(), true);
 		let shell = s.focus_id().expect("the first tab has a pane");
 		let tabs = s.tabs.len();
-		s.landing = crate::session::Landing::Tab;
+		s.nav.landing = crate::session::Landing::Tab;
 		let web = s.new_browser("", Where::Beside);
-		s.landing = crate::session::Landing::Beside;
+		s.nav.landing = crate::session::Landing::Beside;
 		assert_eq!(s.tabs.len(), tabs + 1);
 		assert_eq!(s.tab().expect("a tab is active").root.leaves(), [web]);
 		assert!(s.tabs.iter().any(|t| t.root.leaves() == [shell]), "the shell stays unsplit");
@@ -343,7 +338,8 @@ mod tests {
 		let mut s = Session::new(crate::settings::Settings::default(), std::env::temp_dir(), true);
 		let shell = s.focus_id().expect("the first tab has a pane");
 		let created = |s: &Session| -> Vec<u64> {
-			s.plugin_events
+			s.plugin
+				.events
 				.iter()
 				.filter_map(|event| match event {
 					crate::plugins::Event::PaneCreated { pane } => Some(*pane),

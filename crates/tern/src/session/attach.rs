@@ -31,12 +31,12 @@
 //! who else is attached there ([`Session::peers`]); tabs another client
 //! changed are counted ([`Session::peer_changes`]) for the tab bar to flash.
 
-#[cfg(not(target_arch = "wasm32"))]
-use std::{cmp::Ordering, sync::Arc, thread, time::Duration};
 use std::{
 	collections::{HashMap, HashSet, VecDeque},
 	panic::AssertUnwindSafe,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use std::{sync::Arc, thread, time::Duration};
 
 use bytes::Bytes;
 use flume::Receiver;
@@ -49,11 +49,9 @@ use stencil_thread::Wake;
 use stencil_webview::WebProfile;
 use web_time::Instant;
 
-#[cfg(not(target_arch = "wasm32"))]
-use super::hosts::Restore;
 use super::{
 	DEFAULT_SPACE, Node, Pane, Park, PathBuf, Session, Space, Tab, TabColor, Toast,
-	hosts::{self, HostId, HostState, LOCAL, Show, Shown, host_of, native, tagged},
+	hosts::{self, HostId, LOCAL, Show, Shown, host_of, native, tagged},
 	layout_sync, profile,
 };
 // A browser tab redials the address it came from (it cannot start a daemon).
@@ -156,6 +154,123 @@ impl StartupWindows {
 	}
 }
 
+/// The window's size and place: as it is, as it opened, and its floor.
+#[derive(Default)]
+struct WindowGeometry {
+	/// The window's content size in points, as the structure keeps it.
+	size:        Option<(u32, u32)>,
+	/// The window frame's top-left corner in screen points, as the
+	/// structure keeps it.
+	at:          Option<(i32, i32)>,
+	/// Whether the window is maximized (zoomed), as the structure keeps
+	/// it.
+	zoomed:      bool,
+	/// The size the saved structure opens the window at, until the view
+	/// applies it.
+	open_size:   Option<(u32, u32)>,
+	/// Where the saved structure opens the window (its frame's top-left
+	/// corner), until the view applies it.
+	open_at:     Option<(i32, i32)>,
+	/// Whether the saved structure opens the window maximized, until the
+	/// view applies it.
+	open_zoomed: bool,
+	/// The smallest size the structure keeps and reopens the window at
+	/// ([`Session::set_min_window`]); `None`: [`MIN_WINDOW`].
+	min_size:    Option<(u32, u32)>,
+}
+
+impl WindowGeometry {
+	/// Whether `size` (points) can be the window's content size: at least
+	/// its smallest ([`Self::min_size`], else [`MIN_WINDOW`]) either way.
+	const fn fits(&self, (width, height): (u32, u32)) -> bool {
+		let (least_w, least_h) = match self.min_size {
+			Some(min) => min,
+			None => MIN_WINDOW,
+		};
+		width >= least_w && height >= least_h
+	}
+
+	/// The saved structure opens the window at content size `size`, its
+	/// frame's top-left corner at `at`, maximized when `zoomed`, once the
+	/// view applies it ([`Self::take_open`]).
+	const fn opens_at(&mut self, size: Option<(u32, u32)>, at: Option<(i32, i32)>, zoomed: bool) {
+		self.open_size = size;
+		self.open_at = at;
+		self.open_zoomed = zoomed;
+	}
+
+	/// Whether the view has yet to apply where the saved structure opens
+	/// the window.
+	const fn opening(&self) -> bool {
+		self.open_size.is_some() || self.open_at.is_some() || self.open_zoomed
+	}
+
+	/// Remembers the window at content size `size`, its frame's top-left
+	/// corner at `at` (`None`: where it was) and maximized as `zoomed`
+	/// (`None`: as it was); true when that changed what the structure
+	/// keeps. A size below the smallest, or one before the view applied the
+	/// opening geometry, is not kept.
+	fn remember(&mut self, size: (u32, u32), at: Option<(i32, i32)>, zoomed: Option<bool>) -> bool {
+		if !self.fits(size) || self.opening() {
+			return false;
+		}
+		let at = at.or(self.at);
+		let zoomed = zoomed.unwrap_or(self.zoomed);
+		if self.size == Some(size) && self.at == at && self.zoomed == zoomed {
+			return false;
+		}
+		self.size = Some(size);
+		self.at = at;
+		self.zoomed = zoomed;
+		true
+	}
+
+	/// Where the saved structure opens the window, once, as
+	/// [`Session::take_open_place`] says; what it applies is remembered.
+	fn take_open(&mut self) -> Place {
+		let size = self.open_size.take().filter(|&size| self.fits(size));
+		let at = self.open_at.take();
+		let zoomed = std::mem::take(&mut self.open_zoomed);
+		if size.is_some() {
+			self.size = size;
+		}
+		if at.is_some() {
+			self.at = at;
+		}
+		if zoomed {
+			self.zoomed = true;
+		}
+		Place {
+			size: size.map(|(w, h)| (f64::from(w), f64::from(h))),
+			at: at.map(|(x, y)| (f64::from(x), f64::from(y))),
+			zoomed,
+		}
+	}
+
+	/// The content size the structure keeps: the opening one until the
+	/// view applies it, else the window's.
+	const fn kept_size(&self) -> Option<(u32, u32)> {
+		match self.open_size {
+			Some(size) => Some(size),
+			None => self.size,
+		}
+	}
+
+	/// The frame's top-left corner the structure keeps: the opening one
+	/// until the view applies it, else the window's.
+	const fn kept_at(&self) -> Option<(i32, i32)> {
+		match self.open_at {
+			Some(at) => Some(at),
+			None => self.at,
+		}
+	}
+
+	/// Whether the structure keeps the window maximized: it opens or is so.
+	const fn kept_zoomed(&self) -> bool {
+		self.open_zoomed || self.zoomed
+	}
+}
+
 /// The window's side of its daemons beyond the structure: redialling this
 /// machine's, the window's size and place, who else is attached.
 #[derive(Default)]
@@ -163,26 +278,8 @@ pub(super) struct Attached {
 	/// A worker redialling this machine's daemon, which went away or has
 	/// not answered yet ([`Redial::awaited`]).
 	redial:                Option<Redial>,
-	/// The window's content size in points, as the structure keeps it.
-	size:                  Option<(u32, u32)>,
-	/// The window frame's top-left corner in screen points, as the
-	/// structure keeps it.
-	at:                    Option<(i32, i32)>,
-	/// Whether the window is maximized (zoomed), as the structure keeps
-	/// it.
-	zoomed:                bool,
-	/// The size the saved structure opens the window at, until the view
-	/// applies it.
-	open_size:             Option<(u32, u32)>,
-	/// Where the saved structure opens the window (its frame's top-left
-	/// corner), until the view applies it.
-	open_at:               Option<(i32, i32)>,
-	/// Whether the saved structure opens the window maximized, until the
-	/// view applies it.
-	open_zoomed:           bool,
-	/// The smallest size the structure keeps and reopens the window at
-	/// ([`Session::set_min_window`]); `None`: [`MIN_WINDOW`].
-	min_size:              Option<(u32, u32)>,
+	/// The window's size and place ([`WindowGeometry`]).
+	geometry:              WindowGeometry,
 	/// Who else is attached to each host.
 	presence:              HashMap<HostId, Presence>,
 	/// How often another client changed each tab (tagged id).
@@ -505,8 +602,8 @@ impl SavedPane {
 	pub(crate) fn of(p: &Pane, id: u64) -> Self {
 		Self {
 			id,
-			cwd: p.cwd.clone(),
-			command: p.command.clone(),
+			cwd: p.dir.path.clone(),
+			command: p.agent.command.clone(),
 			browser: p.page().map(|w| w.url.clone()),
 			profile: p.page().and_then(|w| match &w.profile {
 				WebProfile::Named(name) => Some(name.clone()),
@@ -611,7 +708,7 @@ impl Session {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn attach_daemon(&mut self) {
 		let _span = tracing::debug_span!("daemon_handshake").entered();
-		self.restore.get_or_insert_default();
+		self.daemon.restore.get_or_insert_default();
 		// A launch while another window here shows this key opens a window
 		// of its own, as New Window does (one another machine's window shows
 		// it mirrors); a restart's replacement takes its predecessor's.
@@ -620,7 +717,7 @@ impl Session {
 			// An older daemon that hung up is offered for replacement, given
 			// a process to replace.
 			Err(ConnectError::Stale(stale)) if stale.pid.is_some() => {
-				self.stale_daemon = Some(stale);
+				self.daemon.stale = Some(stale);
 			},
 			// A daemon that hung up holds the socket: one started now would
 			// only wait for it.
@@ -631,7 +728,7 @@ impl Session {
 			// it, as one started now would.
 			Err(ConnectError::Silent) => self.wait_for_daemon(),
 			Err(ConnectError::Failed(_)) => match Client::launch() {
-				Ok(()) => self.daemon_starting = true,
+				Ok(()) => self.daemon.starting = true,
 				Err(error) => self.no_daemon(&error),
 			},
 		}
@@ -653,7 +750,7 @@ impl Session {
 	pub fn join_daemon(&mut self, attach: Attach) -> Result<(), ConnectError> {
 		let _span = tracing::debug_span!("daemon_handshake").entered();
 		let (client, welcome) = Client::connect_running(&self.window_key, attach)?;
-		self.restore.get_or_insert_default();
+		self.daemon.restore.get_or_insert_default();
 		self.attach(client, welcome);
 		Ok(())
 	}
@@ -664,10 +761,7 @@ impl Session {
 	/// open into stays.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub const fn local_settled(&self) -> bool {
-		self.wake_ready
-			&& !self.daemon_deferred
-			&& self.stale_daemon.is_none()
-			&& !self.awaiting_daemon()
+		self.wakes.ready && !self.daemon.holds_panes() && !self.awaiting_daemon()
 	}
 
 	/// Whether the window waits for this machine's daemon to open its
@@ -687,8 +781,8 @@ impl Session {
 	/// [`Session::set_wake`] starts the wait.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) fn wait_for_daemon(&mut self) {
-		if !self.wake_ready {
-			self.daemon_silent = true;
+		if !self.wakes.ready {
+			self.daemon.silent = true;
 			return;
 		}
 		tracing::info!(within = ?AWAIT, "session daemon silent; waiting for it");
@@ -696,13 +790,13 @@ impl Session {
 		self.attached.redial = Some(Redial {
 			awaited: true,
 			..redial_with(
-				self.wake.clone(),
+				self.wakes.wake.clone(),
 				move || Client::connect_running(&window, attach),
 				|| relaunch(crate::daemon::held(), Client::launch),
 				Some(Instant::now() + AWAIT),
 			)
 		});
-		self.toasts.push(Toast {
+		self.out.toasts.push(Toast {
 			level: ToastLevel::Info,
 			text:  String::from("Waiting for the session daemon"),
 			sub:   String::from("It is busy · this window's sessions open once it answers"),
@@ -722,7 +816,7 @@ impl Session {
 		!self.attached.closed
 			&& self.local_settled()
 			&& self.attached.redial.is_none()
-			&& self.host(LOCAL).is_none_or(|h| h.client.is_none())
+			&& self.host(LOCAL).is_none_or(|h| !h.link.attached())
 	}
 
 	/// Holds [`Session::attach_daemon`] back until [`Session::resume_daemon`]
@@ -731,7 +825,7 @@ impl Session {
 	/// disk image busy). This machine's panes wait meanwhile.
 	#[cfg(target_os = "macos")]
 	pub const fn defer_daemon(&mut self) {
-		self.daemon_deferred = true;
+		self.daemon.deferred = true;
 	}
 
 	/// Attaches to this machine's daemon after [`Session::defer_daemon`]:
@@ -741,15 +835,15 @@ impl Session {
 	/// waiting panes).
 	#[cfg(target_os = "macos")]
 	pub fn resume_daemon(&mut self) {
-		if !std::mem::take(&mut self.daemon_deferred) {
+		if !std::mem::take(&mut self.daemon.deferred) {
 			return;
 		}
 		self.attach_daemon();
-		if !self.wake_ready {
+		if !self.wakes.ready {
 			return;
 		}
 		self.finish_attach();
-		if let Some(restore) = self.restore.take()
+		if let Some(restore) = self.daemon.restore.take()
 			&& self.settings.reconnect_hosts
 		{
 			self.restore_hosts(restore);
@@ -761,7 +855,7 @@ impl Session {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) fn finish_attach(&mut self) {
 		let _span = tracing::debug_span!("daemon_launched_handshake").entered();
-		if !std::mem::take(&mut self.daemon_starting) {
+		if !std::mem::take(&mut self.daemon.starting) {
 			return;
 		}
 		match Client::connect_launched(&self.window_key, self.boot_attach()) {
@@ -778,7 +872,7 @@ impl Session {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn replace_daemon(&mut self) {
 		let _span = tracing::debug_span!("daemon_replace").entered();
-		if self.stale_daemon.take().is_none() {
+		if self.daemon.stale.take().is_none() {
 			return;
 		}
 		let (window, attach) = (self.window_key.as_str(), self.boot_attach());
@@ -807,14 +901,7 @@ impl Session {
 	/// restart: it would downgrade.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn daemon_outdated(&self) -> bool {
-		let older = match self.daemon_version.cmp(&wire::VERSION) {
-			Ordering::Less => true,
-			Ordering::Equal => {
-				crate::commit().is_some_and(|own| self.daemon_build.as_deref() != Some(own))
-			},
-			Ordering::Greater => false,
-		};
-		older && self.daemon_restartable()
+		self.daemon.older() && self.daemon_restartable()
 	}
 
 	/// Whether [`Session::restart_daemon`] may run: this window is attached
@@ -825,7 +912,7 @@ impl Session {
 	/// available for them.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn daemon_restartable(&self) -> bool {
-		self.daemon_version <= wire::VERSION && self.host(LOCAL).is_some_and(|h| h.client.is_some())
+		self.daemon.not_newer() && self.attached()
 	}
 
 	/// Whether this machine's attached daemon process holds another code
@@ -837,7 +924,7 @@ impl Session {
 	/// when it may not be restarted ([`Session::daemon_restartable`]).
 	#[cfg(target_os = "macos")]
 	pub fn daemon_other_identity(&self) -> bool {
-		self.daemon_stale_identity && self.daemon_restartable()
+		self.daemon.stale_identity && self.daemon_restartable()
 	}
 
 	/// Whether restarting this machine's attached daemon
@@ -847,10 +934,10 @@ impl Session {
 	/// (`Client::moves_to_agent`, which asks launchd).
 	#[cfg(target_os = "macos")]
 	pub fn daemon_restart_keeps_programs(&self) -> bool {
-		crate::daemon::client::upgrades_in_place(self.daemon_version)
+		self.daemon.upgrades_in_place()
 			&& !self
 				.host(LOCAL)
-				.and_then(|h| h.client.as_ref())
+				.and_then(|h| h.link.client())
 				.is_some_and(Client::moves_to_agent)
 	}
 
@@ -859,7 +946,7 @@ impl Session {
 	/// in place ([`client::upgrades_in_place`](crate::daemon::client::upgrades_in_place)).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
 	pub const fn daemon_restart_keeps_programs(&self) -> bool {
-		crate::daemon::client::upgrades_in_place(self.daemon_version)
+		self.daemon.upgrades_in_place()
 	}
 
 	/// Whether restarting this machine's attached daemon
@@ -872,10 +959,10 @@ impl Session {
 	/// blocks while it answers.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn daemon_restart_loses_nothing(&self) -> bool {
-		if self.attached.reopen.has_others() || self.daemon_version < wire::PROCS_LEVEL {
+		if self.attached.reopen.has_others() || !self.daemon.lists_procs() {
 			return false;
 		}
-		let Some(client) = self.host(LOCAL).and_then(|h| h.client.as_ref()) else {
+		let Some(client) = self.host(LOCAL).and_then(|h| h.link.client()) else {
 			return false;
 		};
 		let Ok(inspect) = client.inspect() else {
@@ -907,9 +994,9 @@ impl Session {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn restart_daemon(&mut self, programs: Programs) -> Option<String> {
 		let _span = tracing::debug_span!("daemon_restart", ?programs).entered();
-		let client = self.host(LOCAL).and_then(|h| h.client.clone())?;
+		let client = self.host(LOCAL).and_then(|h| h.link.client().cloned())?;
 		let mut kept = None;
-		match client.restart_local(&self.window_key, self.daemon_version, programs) {
+		match client.restart_local(&self.window_key, self.daemon.version, programs) {
 			Ok((client, welcome, restart)) => {
 				self.drop_terminals(LOCAL, "The session daemon restarted");
 				self.join_host(LOCAL, client, welcome, true);
@@ -919,7 +1006,7 @@ impl Session {
 						"agents and editors started again · other panes restarted as shells"
 					},
 				};
-				self.toasts.push(Toast {
+				self.out.toasts.push(Toast {
 					level: ToastLevel::Success,
 					text:  String::from("Restarted the session daemon"),
 					sub:   String::from(sub),
@@ -928,7 +1015,7 @@ impl Session {
 			},
 			Err(RestartError::Kept(why)) => {
 				tracing::warn!(why = %why, "session daemon kept running its build");
-				self.toasts.push(Toast {
+				self.out.toasts.push(Toast {
 					level: ToastLevel::Error,
 					text:  String::from("The session daemon couldn't become this build in place"),
 					sub:   format!("{why} · every program kept running"),
@@ -938,7 +1025,7 @@ impl Session {
 			},
 			Err(RestartError::Failed(error)) => {
 				tracing::warn!(error = %error, "cannot restart session daemon");
-				self.toasts.push(Toast {
+				self.out.toasts.push(Toast {
 					level: ToastLevel::Error,
 					text:  String::from("Couldn't restart the session daemon"),
 					sub:   error,
@@ -954,7 +1041,7 @@ impl Session {
 	/// programs run in the window.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn keep_stale_daemon(&mut self) {
-		if let Some(stale) = self.stale_daemon.take() {
+		if let Some(stale) = self.daemon.stale.take() {
 			self.no_daemon(&stale.reason);
 		}
 		self.start_waiting();
@@ -964,7 +1051,7 @@ impl Session {
 	#[cfg(not(target_arch = "wasm32"))]
 	fn no_daemon(&mut self, error: &str) {
 		tracing::warn!(error, "session daemon unavailable; running programs in window");
-		self.toasts.push(Toast {
+		self.out.toasts.push(Toast {
 			level: ToastLevel::Info,
 			text:  String::from("Ephemeral:"),
 			sub:   error.to_owned(),
@@ -989,24 +1076,18 @@ impl Session {
 	/// after it went away (keep what the window shows, as for another
 	/// window's change).
 	fn join_host(&mut self, host: HostId, client: Client, welcome: Welcome, rejoin: bool) {
-		if let Some(woken) = &self.woken {
+		if let Some(woken) = &self.wakes.woken {
 			client.set_woken(woken.clone());
 		} else {
-			client.set_wake(self.wake.clone());
+			client.set_wake(self.wakes.wake.clone());
 		}
-		// Panes its scripts start from now on get this window's settings,
-		// and every pane its scrollback cap. A browser tab is a guest of the
-		// machine serving it, whose own settings its daemon has: its page's
-		// would turn that machine's prompts and panes to the defaults.
+		// Panes its scripts start from now on get this window's colors and
+		// settings, and every pane its scrollback cap. A browser tab is a
+		// guest of the machine serving it, whose own settings its daemon
+		// has: its page's would turn that machine's prompts and panes to the
+		// defaults.
 		if !cfg!(target_arch = "wasm32") {
-			client.surfaces(self.surface_env);
-			client.scrollback(self.scrollback);
-			client.lenses(self.settings.lenses_disabled.clone());
-			client.native_prompt(self.native_prompt);
-			client.prompt_config(self.prompt_config.clone());
-			if self.prompt_preview.is_some() {
-				client.prompt_preview(self.prompt_preview.clone());
-			}
+			self.tell_looks(&client);
 		}
 		// Scripts on this machine send their browser ops to its desktop
 		// windows: those that drive pages (macOS, Linux, Windows) run them,
@@ -1020,7 +1101,7 @@ impl Session {
 		// Only a view that consumes opens takes them away from the daemon's
 		// structure-edit path; a session alone cannot answer relayed calls.
 		#[cfg(not(target_arch = "wasm32"))]
-		if self.open_routes {
+		if self.daemon.open_routes {
 			client.take_opens();
 		}
 		// What its machine saved and shares, for this window to offer
@@ -1035,13 +1116,9 @@ impl Session {
 		self.offer_relaunch(host, &client);
 		#[cfg(not(target_arch = "wasm32"))]
 		if host == LOCAL {
-			self.daemon_build = welcome.build;
-			self.daemon_version = welcome.version;
-			#[cfg(target_os = "macos")]
-			{
-				self.daemon_stale_identity = crate::commit().is_some() && client.runs_other_identity();
-			}
-			self.daemon_attached();
+			self
+				.daemon
+				.attached(welcome.build, welcome.version, &client);
 		}
 		// The key this machine's daemon took the window for: a fresh window
 		// whose key another window shows gets one of its own. A remote host
@@ -1058,22 +1135,18 @@ impl Session {
 		{
 			self.window_key = key;
 		}
-		let reattach = rejoin || self.host(host).is_some_and(|h| h.client.is_some());
+		let reattach = rejoin || self.host(host).is_some_and(|h| h.link.attached());
 		let Some(h) = self.host_mut(host) else {
 			client.detach();
 			return;
 		};
-		h.next = h.next.max(welcome.ids);
-		h.identity = Some(welcome.identity);
-		h.state = HostState::Connected;
+		h.ids.continue_at(welcome.ids);
+		h.link.attach(client, welcome.identity);
 		#[cfg(not(target_arch = "wasm32"))]
 		if let Some(given) = &given {
 			h.key = Some(given.clone());
 		}
 		let show = h.show.take();
-		if let Some(old) = h.client.replace(client) {
-			old.detach();
-		}
 		#[cfg(not(target_arch = "wasm32"))]
 		if let Some(given) = &given {
 			self.picked_gone(host, given);
@@ -1113,7 +1186,7 @@ impl Session {
 				.as_mut()
 				.map_or_else(Vec::new, |s| std::mem::take(&mut s.windows));
 			if self.attached.reopen.welcome(&self.window_key, kept) {
-				self.toasts.push(Toast {
+				self.out.toasts.push(Toast {
 					level: ToastLevel::Info,
 					text:  String::from("Only one saved window was opened"),
 					sub:   String::from(
@@ -1131,8 +1204,7 @@ impl Session {
 			&& !rejoin
 			&& let Some(structure) = &mut saved
 		{
-			let shown = structure.shown.take();
-			self.restore = self.restore.take().map(|_| Restore { shown });
+			self.daemon.restore_shown(structure.shown.take());
 		}
 		let saved = saved.filter(|s| !s.spaces.is_empty());
 		let mode = match show {
@@ -1145,15 +1217,16 @@ impl Session {
 		match saved {
 			Some(structure) => {
 				if host == LOCAL && !rejoin {
-					self.attached.open_size = structure.window;
-					self.attached.open_at = structure.window_at;
-					self.attached.open_zoomed = structure.window_zoomed;
+					self.attached.geometry.opens_at(
+						structure.window,
+						structure.window_at,
+						structure.window_zoomed,
+					);
 				}
 				self.adopt(host, structure, mode);
 				let own = serde_json::to_string(&self.structure(host)).unwrap_or_default();
 				if let Some(h) = self.host_mut(host) {
-					h.published = welcome.layout.unwrap_or_default();
-					h.sync.welcomed(h.published.clone(), own);
+					h.ids.welcomed(welcome.layout.unwrap_or_default(), own);
 				}
 				// The kept sessions replaced the fresh tab: what the launch
 				// asked for opens among them.
@@ -1166,7 +1239,7 @@ impl Session {
 			},
 			None => {
 				if let Some(h) = self.host_mut(host) {
-					h.sync.welcomed(String::new(), String::new());
+					h.ids.sync.welcomed(String::new(), String::new());
 				}
 				self.fresh_host(host, mode);
 			},
@@ -1185,7 +1258,7 @@ impl Session {
 			let local = |id: &u64| host_of(*id) == LOCAL;
 			self.panes.retain(|p| !local(&p.id));
 			self.tabs.retain(|t| !local(&t.id));
-			self.recent.retain(|s, _| !local(s));
+			self.nav.recent.retain(|s, _| !local(s));
 			self.spaces.retain(|s| !local(&s.id));
 			self.fresh = None;
 			launch = std::mem::take(&mut self.launch);
@@ -1222,9 +1295,7 @@ impl Session {
 			self.switch_space(id);
 		} else {
 			self.space = current;
-			self.active = shown
-				.and_then(|t| self.tabs.iter().position(|x| x.id == t))
-				.unwrap_or(0);
+			self.nav.active = shown.and_then(|t| self.tab_index(t)).unwrap_or(0);
 			self.touch();
 		}
 	}
@@ -1241,11 +1312,7 @@ impl Session {
 			self.open_tab(space, home);
 			return;
 		};
-		let leaves = self
-			.tabs
-			.iter()
-			.find(|t| t.id == tab)
-			.map_or_default(|t| t.root.leaves());
+		let leaves = self.tab_by_id(tab).map_or_default(|t| t.root.leaves());
 		for (&pane, typed) in leaves.iter().zip(&sent.typed) {
 			if let Some(line) = typed
 				&& let Some(term) = self.pane_mut(pane).and_then(|p| p.term.as_mut())
@@ -1255,7 +1322,7 @@ impl Session {
 			}
 		}
 		if let Some(&focus) = leaves.get(sent.focus)
-			&& let Some(at) = self.tabs.iter().position(|t| t.id == tab)
+			&& let Some(at) = self.tab_index(tab)
 		{
 			self.tabs[at].focus = focus;
 		}
@@ -1350,7 +1417,7 @@ impl Session {
 			// window's: it stays.
 			#[cfg(not(target_arch = "wasm32"))]
 			if host.picked.is_some() {
-				if let Some(client) = host.client.take() {
+				if let Some(client) = host.link.client.take() {
 					client.detach();
 				}
 				continue;
@@ -1358,10 +1425,10 @@ impl Session {
 			#[cfg(not(target_arch = "wasm32"))]
 			if let Some(spec) = host.spec.clone() {
 				let key = host.key.clone().unwrap_or_else(|| key.clone());
-				Self::close_remote(spec, key, host.client.take());
+				Self::close_remote(spec, key, host.link.client.take());
 				continue;
 			}
-			if let Some(client) = host.client.take() {
+			if let Some(client) = host.link.client.take() {
 				client.close_window();
 				client.detach();
 			}
@@ -1387,7 +1454,7 @@ impl Session {
 		{
 			client.detach();
 		}
-		if let Some(client) = self.host_mut(LOCAL).and_then(|h| h.client.take()) {
+		if let Some(client) = self.host_mut(LOCAL).and_then(|h| h.link.client.take()) {
 			client.detach();
 		}
 		self.attached.closed = true;
@@ -1395,13 +1462,14 @@ impl Session {
 
 	/// Whether this machine's programs run in its daemon.
 	pub fn attached(&self) -> bool {
-		self.host(LOCAL).is_some_and(|h| h.client.is_some())
+		self.host(LOCAL).is_some_and(|h| h.link.attached())
 	}
 
 	/// Host `host`'s structure in its daemon's ids.
 	pub(super) fn structure(&self, host: HostId) -> Structure {
 		let on = |id: u64| host_of(id) == host;
 		let mut recent: Vec<(u64, u64)> = self
+			.nav
 			.recent
 			.iter()
 			.filter(|(s, _)| on(**s))
@@ -1420,7 +1488,7 @@ impl Session {
 		let active = if here {
 			self.tab().map(|t| t.id)
 		} else {
-			space.and_then(|s| self.recent.get(&s).copied())
+			space.and_then(|s| self.nav.recent.get(&s).copied())
 		};
 		let shown = (host == LOCAL && !here)
 			.then(|| {
@@ -1488,6 +1556,7 @@ impl Session {
 				.collect(),
 			recent,
 			covers: self
+				.nav
 				.covers
 				.iter()
 				.filter(|&&(block, under)| on(block) && on(under))
@@ -1496,12 +1565,12 @@ impl Session {
 			shown,
 			reveal: None,
 			window: (host == LOCAL)
-				.then(|| self.attached.open_size.or(self.attached.size))
+				.then(|| self.attached.geometry.kept_size())
 				.flatten(),
 			window_at: (host == LOCAL)
-				.then(|| self.attached.open_at.or(self.attached.at))
+				.then(|| self.attached.geometry.kept_at())
 				.flatten(),
-			window_zoomed: host == LOCAL && (self.attached.open_zoomed || self.attached.zoomed),
+			window_zoomed: host == LOCAL && self.attached.geometry.kept_zoomed(),
 			windows: Vec::new(),
 		}
 	}
@@ -1516,7 +1585,7 @@ impl Session {
 		let ids: Vec<HostId> = self
 			.hosts
 			.iter()
-			.filter(|h| h.client.is_some())
+			.filter(|h| h.link.attached())
 			.map(|h| h.id)
 			.collect();
 		for id in ids {
@@ -1530,20 +1599,8 @@ impl Session {
 			let Some(host) = self.host_mut(id) else {
 				continue;
 			};
-			if json != host.published
-				&& let Some(client) = &host.client
-			{
-				// An edit of the structure the daemon last kept for this
-				// window: refused when another client's came in first,
-				// which this window makes its edit again over as it takes
-				// it (`Update::Layout`).
-				if client.swaps_layouts() {
-					let edit = client.publish_over(host.sync.revision, json.clone());
-					host.sync.sent(edit, json.clone());
-				} else {
-					client.publish(json.clone());
-				}
-				host.published = json;
+			if let Some(client) = host.link.client() {
+				host.ids.publish(client, json);
 			}
 		}
 		// A tab or focus change re-orders the screens to come at once.
@@ -1562,17 +1619,17 @@ impl Session {
 	/// publish yet.
 	fn unkept(&self, host: HostId) -> Option<(Structure, Structure)> {
 		let h = self.host(host)?;
-		if !h.client.as_ref().is_some_and(Client::swaps_layouts) {
+		if !h.link.client().is_some_and(Client::swaps_layouts) {
 			return None;
 		}
 		let mine = self.structure(host);
-		if !h.sync.waiting() {
+		if !h.ids.sync.waiting() {
 			let json = serde_json::to_string(&mine).ok()?;
-			if json == h.published || h.sync.as_welcomed(&json) {
+			if h.ids.holds(&json) {
 				return None;
 			}
 		}
-		Some((h.sync.kept(), mine))
+		Some((h.ids.sync.kept(), mine))
 	}
 
 	/// Remembers the remote host whose session the window shows, so the next
@@ -1584,7 +1641,7 @@ impl Session {
 		}
 		let Some(address) = self
 			.host(host_of(self.space))
-			.filter(|h| h.client.is_some())
+			.filter(|h| h.link.attached())
 			.map(|h| h.address())
 			.filter(|a| !a.is_empty() && *a != self.attached.last_shown)
 			.map(str::to_owned)
@@ -1606,12 +1663,12 @@ impl Session {
 			tracing::trace_span!("session_restore", host, tabs = s.tabs.len(), panes = s.panes.len())
 				.entered();
 		tracing::debug!(host, tabs = s.tabs.len(), panes = s.panes.len(), "session layout adopted");
-		let Some(daemon) = self.host(host).and_then(|h| h.client.clone()) else {
+		let Some(daemon) = self.host(host).and_then(|h| h.link.client().cloned()) else {
 			return;
 		};
 		let tag = |id: u64| tagged(host, id);
 		let shown = self.tab().map(|t| t.id);
-		let config = profile::config(self.colors, self.scrollback, self.host_lenses(host));
+		let config = profile::config(self.looks.theme, self.looks.scrollback, self.host_lenses(host));
 		let mut old: Vec<Pane> = self
 			.panes
 			.extract_if(.., |p| host_of(p.id) == host)
@@ -1719,16 +1776,17 @@ impl Session {
 		// The covers come with the structure: a block another window or a
 		// script closed gave its pane back there.
 		let known: HashSet<u64> = self.panes.iter().map(|p| p.id).collect();
-		self.covers.retain(|&(block, _)| host_of(block) != host);
-		self.covers.extend(
+		self.nav.covers.retain(|&(block, _)| host_of(block) != host);
+		self.nav.covers.extend(
 			s.covers
 				.into_iter()
 				.map(|(block, under)| (tag(block), tag(under)))
 				.filter(|(block, under)| known.contains(block) && known.contains(under)),
 		);
 		if mode != Adopt::Update {
-			self.recent.retain(|&x, _| host_of(x) != host);
+			self.nav.recent.retain(|&x, _| host_of(x) != host);
 			self
+				.nav
 				.recent
 				.extend(s.recent.into_iter().map(|(x, t)| (tag(x), tag(t))));
 		}
@@ -1764,13 +1822,14 @@ impl Session {
 				.iter()
 				.position(|t| t.id == id && t.space == space)
 		}) {
-			Some(index) => self.active = index,
+			Some(index) => self.nav.active = index,
 			None => self.switch_space(space),
 		}
 		for (id, name) in before {
 			if self.space_of(id).is_none() {
 				self
-					.plugin_events
+					.plugin
+					.events
 					.push(crate::plugins::Event::SessionEnded { session: id, name, shown: id == was });
 			}
 		}
@@ -1837,7 +1896,7 @@ impl Session {
 			1 => String::from("Couldn't restore a block"),
 			n => format!("Couldn't restore {n} blocks"),
 		};
-		self.toasts.push(Toast {
+		self.out.toasts.push(Toast {
 			level: ToastLevel::Error,
 			text,
 			sub: labels.join("; "),
@@ -1855,29 +1914,32 @@ impl Session {
 		};
 		let label = self.panes.remove(at).label();
 		let host = host_of(id);
-		if let Some(client) = self.host(host).and_then(|h| h.client.as_ref()) {
+		if let Some(client) = self.host(host).and_then(|h| h.link.client()) {
 			client.forget(native(id));
 		}
 		self.uncover(id);
 		self
+			.nav
 			.covers
 			.retain(|&(block, under)| block != id && under != id);
 		let shown = self.tab().map(|t| t.id);
 		let closed = self.drop_missing_leaves(host);
 		for &(tab, _) in &closed {
 			self
-				.plugin_events
+				.plugin
+				.events
 				.push(crate::plugins::Event::TabClosed { tab });
 		}
 		self.settle_parks(host);
 		self.rescue_orphans(host, shown);
 		self.refill_spaces(&closed);
-		match shown.and_then(|t| self.tabs.iter().position(|x| x.id == t)) {
-			Some(index) => self.active = index,
+		match shown.and_then(|t| self.tab_index(t)) {
+			Some(index) => self.nav.active = index,
 			None => self.switch_space(self.space),
 		}
 		self
-			.plugin_events
+			.plugin
+			.events
 			.push(crate::plugins::Event::PaneClosed { pane: id });
 		self.note_skipped(&[label]);
 		self.touch();
@@ -1888,7 +1950,7 @@ impl Session {
 	/// connection keeps no mirror of it any more, and no screen, scrollback
 	/// page or start waits for it here.
 	pub(super) fn let_go(&mut self, id: u64) {
-		if let Some(client) = self.host(host_of(id)).and_then(|h| h.client.as_ref()) {
+		if let Some(client) = self.host(host_of(id)).and_then(|h| h.link.client()) {
 			client.forget(native(id));
 		}
 		self.attached.histories.retain(|(pane, _)| *pane != id);
@@ -1903,7 +1965,7 @@ impl Session {
 		let ids: Vec<HostId> = self
 			.hosts
 			.iter()
-			.filter(|h| h.client.is_some())
+			.filter(|h| h.link.attached())
 			.map(|h| h.id)
 			.collect();
 		let (order, shown) = self.sync_order();
@@ -1937,7 +1999,7 @@ impl Session {
 		let shown = order.len();
 		order.extend(self.park().newest());
 		let mut near = self.space_tabs(self.space);
-		near.sort_by_key(|&i| i.abs_diff(self.active));
+		near.sort_by_key(|&i| i.abs_diff(self.nav.active));
 		for i in near {
 			add(&mut order, &self.tabs[i]);
 		}
@@ -1954,7 +2016,7 @@ impl Session {
 	/// the first `shown` on screen) ([`Client::prioritize`]).
 	fn prioritize(&self, order: &[u64], shown: usize) {
 		for host in &self.hosts {
-			let Some(client) = &host.client else {
+			let Some(client) = host.link.client() else {
 				continue;
 			};
 			let of_host = |ids: &[u64]| -> Vec<u64> {
@@ -1986,8 +2048,8 @@ impl Session {
 			let held = screen.history_len();
 			let top = screen.display_offset() > 0 && screen.display_offset() == held;
 			if top
-				&& held < self.scrollback
-				&& let Some(client) = self.host(host_of(id)).and_then(|h| h.client.as_ref())
+				&& held < self.looks.scrollback
+				&& let Some(client) = self.host(host_of(id)).and_then(|h| h.link.client())
 			{
 				client.want_history(native(id));
 			}
@@ -2033,7 +2095,7 @@ impl Session {
 	pub(super) fn screen_due(&self, id: u64) -> bool {
 		self
 			.host(host_of(id))
-			.and_then(|h| h.client.as_ref())
+			.and_then(|h| h.link.client())
 			.is_some_and(|client| client.screen_due(native(id)))
 	}
 
@@ -2134,13 +2196,13 @@ impl Session {
 		restored: &mut Restored,
 	) -> bool {
 		let _span = tracing::trace_span!("daemon_updates", host).entered();
-		let Some(daemon) = self.host(host).and_then(|h| h.client.clone()) else {
+		let Some(daemon) = self.host(host).and_then(|h| h.link.client().cloned()) else {
 			return false;
 		};
 		let tag = |id: u64| tagged(host, id);
 		let updates = daemon.updates();
 		let mut changed = !updates.is_empty();
-		let config = profile::config(self.colors, self.scrollback, self.host_lenses(host));
+		let config = profile::config(self.looks.theme, self.looks.scrollback, self.host_lenses(host));
 		// tmux pane mirrors whose screen arrived after the view named them.
 		for mirror in self
 			.panes
@@ -2223,22 +2285,16 @@ impl Session {
 						});
 						if let Some(h) = self.host_mut(host) {
 							match own {
-								Ok(own) if !rebased => {
-									h.sync.took(revision, own.clone());
-									h.published = own;
-								},
+								Ok(own) if !rebased => h.ids.took(revision, own),
 								// Its edits made again go out with the next
 								// publish.
-								_ => {
-									h.sync.took(revision, json);
-									h.published = String::new();
-								},
+								_ => h.ids.rebased(revision, json),
 							}
 						}
 					} else if let Some(h) = self.host_mut(host) {
 						// Not taken (it has no session): this window's next
 						// edit goes over it.
-						h.sync.took(revision, json);
+						h.ids.sync.took(revision, json);
 					}
 				},
 				Update::LayoutSwapped { id, swapped, revision } => {
@@ -2246,7 +2302,7 @@ impl Session {
 						tracing::debug!(host, id, revision, "daemon kept another client's layout");
 					}
 					if let Some(h) = self.host_mut(host) {
-						h.sync.answered(id, swapped, revision);
+						h.ids.sync.answered(id, swapped, revision);
 					}
 				},
 				Update::Failed { pane, error } => {
@@ -2259,7 +2315,7 @@ impl Session {
 							what = "block";
 						}
 					}
-					self.toasts.push(Toast {
+					self.out.toasts.push(Toast {
 						level: ToastLevel::Error,
 						text:  format!("Could not start the {what}"),
 						sub:   error,
@@ -2309,9 +2365,9 @@ impl Session {
 					if host == LOCAL {
 						#[cfg(not(target_arch = "wasm32"))]
 						{
-							self.relaunch = false;
+							self.out.relaunch = false;
 						}
-						self.toasts.push(Toast {
+						self.out.toasts.push(Toast {
 							level: ToastLevel::Error,
 							text:  String::from("Couldn't restart Tern"),
 							sub:   error,
@@ -2357,7 +2413,7 @@ impl Session {
 			}
 		}
 		// After the updates: a lost host has no screens to give.
-		if self.host(host).is_some_and(|h| h.client.is_some()) {
+		if self.host(host).is_some_and(|h| h.link.attached()) {
 			changed |= self.restore_screens(host, &daemon, &config, order, shown, restored);
 			changed |= self.start_gone(host, &daemon);
 		}
@@ -2372,25 +2428,22 @@ impl Session {
 		let Some(h) = self.host_mut(host) else {
 			return;
 		};
-		h.client = None;
+		let local = host == LOCAL;
+		h.link.lose(!local);
 		// Asked again from the next daemon (perhaps another build).
 		h.prefs = None;
 		let name = h.name.clone();
 		let address = h.address().to_owned();
-		let local = host == LOCAL;
-		if !local && !matches!(h.state, HostState::Failed(_)) {
-			h.state = HostState::Failed(String::from("the connection closed"));
-		}
 		self.melt |= local;
 		self.attached.presence.remove(&host);
 		if local {
 			// A browser tab always attaches as the first window.
 			#[cfg(target_arch = "wasm32")]
-			let redial = Some(Redial { rx: redial(self.wake.clone()) });
+			let redial = Some(Redial { rx: redial(self.wakes.wake.clone()) });
 			// One its user stopped stays stopped.
 			#[cfg(not(target_arch = "wasm32"))]
-			let redial =
-				(!self.daemon_stopped()).then(|| redial(self.wake.clone(), self.window_key.clone()));
+			let redial = (!self.daemon_stopped())
+				.then(|| redial(self.wakes.wake.clone(), self.window_key.clone()));
 			self.attached.redial = redial;
 		}
 		let error = if local {
@@ -2422,6 +2475,7 @@ impl Session {
 			)
 		};
 		self
+			.out
 			.toasts
 			.push(Toast { level: ToastLevel::Error, text, sub, pane: None });
 		self.touch();
@@ -2444,7 +2498,7 @@ impl Session {
 				.is_some_and(stencil_term::Terminal::is_remote)
 			{
 				pane.term = None;
-				pane.running = None;
+				pane.commands.running = None;
 				pane.error = Some(error.to_owned());
 			}
 			// The daemon watching its tmux client is gone with its mirrors.
@@ -2468,7 +2522,7 @@ impl Session {
 		};
 		self.attached.redial = None;
 		self.join_host(LOCAL, client, welcome, true);
-		self.toasts.push(Toast {
+		self.out.toasts.push(Toast {
 			level: ToastLevel::Success,
 			text:  String::from("Reconnected"),
 			sub:   String::from("The session daemon is back"),
@@ -2496,7 +2550,7 @@ impl Session {
 			Some((client, welcome)) => {
 				tracing::info!("session daemon answered");
 				self.attach(client, welcome);
-				self.toasts.push(Toast {
+				self.out.toasts.push(Toast {
 					level: ToastLevel::Success,
 					text:  String::from("The session daemon answered"),
 					sub:   String::from("This window's sessions are open"),
@@ -2516,7 +2570,7 @@ impl Session {
 	/// panes are (from the same worker: the structure may name where they
 	/// were) and their programs move to ([`Session::hear_moved`]).
 	fn watch(&mut self, host: HostId) {
-		let Some(client) = self.host(host).and_then(|h| h.client.clone()) else {
+		let Some(client) = self.host(host).and_then(|h| h.link.client().cloned()) else {
 			return;
 		};
 		let feed = client.subscribe(
@@ -2539,7 +2593,7 @@ impl Session {
 	/// the answer arrives on the receiver, which closes when there is none.
 	fn inspect_later(&self, host: HostId, client: Client) -> Option<Receiver<Inspect>> {
 		let (tx, rx) = flume::unbounded();
-		let wake = self.wake.clone();
+		let wake = self.wakes.wake.clone();
 		let spawned = stencil_thread::Builder::new("tern-presence", stencil_thread::Qos::User).spawn(
 			move || {
 				if let Ok(inspect) = client.inspect().inspect_err(|error| {
@@ -2559,7 +2613,7 @@ impl Session {
 	/// Asks host `host`'s daemon again where its panes are: its link came
 	/// back, and the moves it announced meanwhile were lost.
 	fn relist(&mut self, host: HostId) {
-		let Some(client) = self.host(host).and_then(|h| h.client.clone()) else {
+		let Some(client) = self.host(host).and_then(|h| h.link.client().cloned()) else {
 			return;
 		};
 		let Some(p) = self.attached.presence.get(&host) else {
@@ -2638,7 +2692,7 @@ impl Session {
 			.collect();
 		for (id, file) in omp {
 			if let Some(pane) = self.pane_mut(id) {
-				pane.listed_omp_session = file;
+				pane.agent.listed_omp_session = file;
 			}
 		}
 		for (pane, cwd, followed) in dirs {
@@ -2717,17 +2771,18 @@ impl Session {
 			.filter(|h| !hosts::names_machine_of(&self.hosts, hosts::host_of(id), h))
 			.map(str::to_owned);
 		let back_to_own = own.and_then(|s| s.cwd()) == Some(path.as_path());
-		if pane.cwd == path || (pane.cwd_reported && !followed && !back_to_own) {
+		if pane.dir.path == path || (pane.dir.reported && !followed && !back_to_own) {
 			return false;
 		}
 		let Some(pane) = self.pane_mut(id) else {
 			return false;
 		};
 		tracing::debug!(id, path = %cwd, followed, "pane directory followed its program");
-		pane.cwd = path;
-		pane.cwd_host = own_host;
+		pane.dir.path = path;
+		pane.dir.host = own_host;
 		self
-			.plugin_events
+			.plugin
+			.events
 			.push(crate::plugins::Event::Cwd { pane: id, path: cwd });
 		true
 	}
@@ -2826,24 +2881,7 @@ impl Session {
 			reason = "whole points; screens never reach `i32`'s limits"
 		)]
 		let at = at.map(|(x, y)| (x.round() as i32, y.round() as i32));
-		let pending = self.attached.open_size.is_some()
-			|| self.attached.open_at.is_some()
-			|| self.attached.open_zoomed;
-		if !self.fits(size) || pending {
-			return false;
-		}
-		let at = at.or(self.attached.at);
-		let zoomed = zoomed.unwrap_or(self.attached.zoomed);
-		if self.attached.size == Some(size)
-			&& self.attached.at == at
-			&& self.attached.zoomed == zoomed
-		{
-			return false;
-		}
-		self.attached.size = Some(size);
-		self.attached.at = at;
-		self.attached.zoomed = zoomed;
-		true
+		self.attached.geometry.remember(size, at, zoomed)
 	}
 
 	/// Where the saved structure opens the window, once: its content size
@@ -2855,45 +2893,14 @@ impl Session {
 	/// none (an older build's): the window opens where the system puts it.
 	/// Zoomed when the window was maximized: the view maximizes it there.
 	pub fn take_open_place(&mut self) -> Place {
-		let size = self
-			.attached
-			.open_size
-			.take()
-			.filter(|&size| self.fits(size));
-		let at = self.attached.open_at.take();
-		let zoomed = std::mem::take(&mut self.attached.open_zoomed);
-		if size.is_some() {
-			self.attached.size = size;
-		}
-		if at.is_some() {
-			self.attached.at = at;
-		}
-		if zoomed {
-			self.attached.zoomed = true;
-		}
-		Place {
-			size: size.map(|(w, h)| (f64::from(w), f64::from(h))),
-			at: at.map(|(x, y)| (f64::from(x), f64::from(y))),
-			zoomed,
-		}
+		self.attached.geometry.take_open()
 	}
 
 	/// Keeps and reopens window sizes down to `min` (points) instead of
 	/// [`MIN_WINDOW`]: the quick terminal's card may be smaller than any
 	/// window (`view::quick`).
 	pub const fn set_min_window(&mut self, min: (u32, u32)) {
-		self.attached.min_size = Some(min);
-	}
-
-	/// Whether `size` (points) can be this window's content size: at least
-	/// its smallest ([`Session::set_min_window`], else [`MIN_WINDOW`]) either
-	/// way.
-	const fn fits(&self, (width, height): (u32, u32)) -> bool {
-		let (least_w, least_h) = match self.attached.min_size {
-			Some(min) => min,
-			None => MIN_WINDOW,
-		};
-		width >= least_w && height >= least_h
+		self.attached.geometry.min_size = Some(min);
 	}
 }
 
@@ -3039,7 +3046,7 @@ fn restore_pane(
 	if saved.restored {
 		// Restored after the daemon crashed: a login shell runs
 		// there now, and ↵ after it exits restarts that.
-		pane.command = None;
+		pane.agent.command = None;
 	}
 	pane.note = saved.note;
 	pane.end_on_success = saved.end_on_success;
@@ -3112,10 +3119,10 @@ fn seed(pane: &mut Pane) {
 	if let Some(screen) = pane.term.as_ref().map(stencil_term::Terminal::screen) {
 		screen.title().clone_into(&mut pane.title);
 		if let Some(cwd) = screen.cwd() {
-			pane.cwd = cwd.to_path_buf();
+			pane.dir.path = cwd.to_path_buf();
 		}
-		pane.progress = screen.progress();
-		pane.reports |= pane.progress.is_some() || !screen.status().is_empty();
+		pane.signals.progress = screen.progress();
+		pane.commands.reports |= pane.signals.progress.is_some() || !screen.status().is_empty();
 	}
 }
 
@@ -3217,1189 +3224,4 @@ fn redial_with(
 }
 
 #[cfg(test)]
-mod tests {
-	use super::*;
-
-	/// A remote host whose connection drops says so unless its notices are
-	/// off (that host's, or every host's); its status says it either way.
-	#[test]
-	#[cfg(not(target_arch = "wasm32"))]
-	fn a_lost_host_says_so_only_with_its_notices_on() {
-		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
-		let lost = |s: &mut Session, address: &str| {
-			let host = s.stage_host(address).expect("a host");
-			s.toasts.clear();
-			s.lose_host(host);
-			assert!(matches!(s.host(host).expect("the host").state, HostState::Failed(_)));
-			!s.toasts.is_empty()
-		};
-		assert!(lost(&mut s, "me@one"), "notices are on");
-		s.set_host_quiet("me@two", true);
-		assert!(!lost(&mut s, "me@two"), "this host's notices are quiet");
-		s.settings.host_notices = false;
-		assert!(!lost(&mut s, "me@three"), "every host's notices are off");
-	}
-
-	#[test]
-	fn browser_blocks_round_trip_and_older_structures_read_as_terminals() {
-		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
-		let shell = s.focus_id().expect("the first tab has a pane");
-		let web = s.new_browser("https://example.com/", crate::session::file::Where::Beside);
-		assert!(s.set_page_zoom(web, 1.5), "a pinch zoomed the page");
-		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
-		let back: Structure = serde_json::from_str(&json).expect("structure parses");
-		let kinds: Vec<(u64, Option<&str>, Option<f32>)> = back
-			.panes
-			.iter()
-			.map(|p| (p.id, p.browser.as_deref(), p.zoom))
-			.collect();
-		assert_eq!(kinds, [
-			(native(shell), None, None),
-			(native(web), Some("https://example.com/"), Some(1.5))
-		]);
-		// A terminal pane writes no browser field, so structures without
-		// browser blocks read the same everywhere.
-		let old = r#"{"id":1,"cwd":"/tmp","command":null}"#;
-		let pane: SavedPane = serde_json::from_str(old).expect("an older pane parses");
-		assert_eq!(pane.browser, None);
-		assert!(
-			!json
-				.contains(&format!(r#""id":{},"cwd":"/tmp","command":null,"browser""#, native(shell)))
-		);
-	}
-
-	#[test]
-	fn browser_stores_and_session_keys_round_trip_and_older_structures_read_shared() {
-		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
-		let private = s.new_browser("https://a.example/", crate::session::file::Where::Beside);
-		let named = s.new_browser("https://b.example/", crate::session::file::Where::Beside);
-		let shared = s.new_browser("https://c.example/", crate::session::file::Where::Beside);
-		assert!(s.set_page_profile(private, WebProfile::Private));
-		assert!(s.set_page_profile(named, WebProfile::Named(String::from("Work"))));
-		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
-		let back: Structure = serde_json::from_str(&json).expect("structure parses");
-		let profile = |id: u64| {
-			back
-				.panes
-				.iter()
-				.find(|p| p.id == native(id))
-				.map(SavedPane::web_profile)
-		};
-		assert_eq!(profile(private), Some(WebProfile::Private));
-		assert_eq!(profile(named), Some(WebProfile::Named(String::from("Work"))));
-		assert_eq!(profile(shared), Some(WebProfile::Default));
-		// Only a private block writes `private`; a shared one writes neither.
-		assert_eq!(json.matches(r#""private":true"#).count(), 1);
-		assert!(!json.contains(r#""private":false"#));
-		let key = &s.current_space().key;
-		assert_eq!(back.spaces[0].key, *key, "the session's key travels");
-		// Older structures name no store and have no session keys.
-		let old: SavedPane =
-			serde_json::from_str(r#"{"id":1,"cwd":"/tmp","command":null,"browser":"https://x/"}"#)
-				.expect("an older pane parses");
-		assert_eq!(old.web_profile(), WebProfile::Default);
-		let old: SavedSpace =
-			serde_json::from_str(r#"{"id":1,"name":"work"}"#).expect("an older session parses");
-		assert!(old.key.is_empty());
-	}
-
-	/// A session attached as window `2` to a daemon of its own on a socket
-	/// in `dir`, its panes starting `/bin/sh`.
-	fn attached(dir: &std::path::Path) -> Session {
-		use std::time::{Duration, Instant};
-
-		use crate::daemon::wire::ClientKind;
-
-		let socket = crate::daemon::private_socket(dir);
-		let served = socket.clone();
-		stencil_thread::Builder::new("tern-test-daemon", stencil_thread::Qos::User)
-			.spawn(move || crate::daemon::serve(&served))
-			.expect("daemon thread");
-		let deadline = Instant::now() + Duration::from_secs(5);
-		let (client, welcome) = loop {
-			match Client::connect_as(&socket, ClientKind::Window, "2") {
-				Ok(attached) => break attached,
-				Err(error) => assert!(Instant::now() < deadline, "no daemon: {error}"),
-			}
-			thread::sleep(Duration::from_millis(5));
-		};
-		let settings = crate::settings::Settings {
-			shell: String::from("/bin/sh"),
-			..crate::settings::Settings::default()
-		};
-		let mut s = Session::new(settings, dir.to_path_buf(), true);
-		s.set_window_key(String::from("2"));
-		s.attach(client, welcome);
-		s
-	}
-
-	/// Two windows showing one browser block each run its page with their
-	/// own cookies: one follows where the other sent the block, never where
-	/// the other's page went on its own (Google's consent page bounced both
-	/// back and forth for good).
-	#[test]
-	fn a_mirrored_browser_block_follows_sends_not_where_the_other_page_went() {
-		let dir = tempfile::tempdir().expect("tmp");
-		let mut s = attached(dir.path());
-		let search = "https://www.google.com/search?q=tern";
-		let web = s.new_browser(search, crate::session::file::Where::Beside);
-		let page = |s: &Session| {
-			s.pane(web)
-				.and_then(Pane::page)
-				.cloned()
-				.expect("the block")
-		};
-		let relay = |s: &Session, url: &str, sent: u64, private: bool| {
-			let mut relayed = s.structure(LOCAL);
-			for pane in relayed.panes.iter_mut().filter(|p| p.id == native(web)) {
-				pane.browser = Some(url.to_owned());
-				pane.sent = sent;
-				pane.private = private;
-			}
-			relayed
-		};
-		// The other window, without the consent cookie, landed on the
-		// consent page and then on the endpoint its Accept posted to.
-		let sent = page(&s).sent;
-		for url in ["https://consent.google.com/ml?continue=x", "https://consent.google.com/save"] {
-			s.adopt(LOCAL, relay(&s, url, sent, false), Adopt::Update);
-			assert_eq!(page(&s).url, search, "{url} stays the other window's");
-		}
-		// It was sent to another address in another store: this one follows.
-		s.adopt(LOCAL, relay(&s, "https://example.com/", sent + 1, true), Adopt::Update);
-		let followed = page(&s);
-		assert_eq!(
-			(followed.url.as_str(), &followed.profile, followed.sent),
-			("https://example.com/", &WebProfile::Private, sent + 1)
-		);
-		// A window that had not seen that send yet publishes its older page.
-		s.adopt(LOCAL, relay(&s, search, sent, false), Adopt::Update);
-		assert_eq!(page(&s), followed, "an older send never wins");
-	}
-
-	#[test]
-	fn adopting_keeps_session_keys_and_keys_older_sessions() {
-		let dir = tempfile::tempdir().expect("tmp");
-		let mut s = attached(dir.path());
-		let key = s.current_space().key.clone();
-		assert_eq!(key.len(), 32);
-		// Another window runs a Tern that keeps no session keys.
-		let mut relayed = s.structure(LOCAL);
-		for space in &mut relayed.spaces {
-			space.key.clear();
-		}
-		s.adopt(LOCAL, relayed.clone(), Adopt::Update);
-		assert_eq!(s.current_space().key, key, "a session keeps the key it had");
-		// A session first seen without a key gets one, published with it.
-		for space in &mut s.spaces {
-			space.key.clear();
-		}
-		s.adopt(LOCAL, relayed, Adopt::Update);
-		let fresh = s.current_space().key.clone();
-		assert!(fresh.len() == 32 && fresh != key);
-		let published = s.structure(LOCAL);
-		assert!(published.spaces.iter().all(|x| !x.key.is_empty()));
-	}
-
-	/// A safe start (#113): a saved structure one of whose panes panics as
-	/// it restores brings the others back; the bad one leaves its split, a
-	/// tab of it alone closes, and a toast names it.
-	#[test]
-	fn a_pane_whose_restore_panics_is_skipped_and_the_others_restore() {
-		use crate::session::file::Where;
-
-		let dir = tempfile::tempdir().expect("tmp");
-		let mut s = attached(dir.path());
-		let shell = s.focus_id().expect("the first tab has a pane");
-		let web = s.new_browser("https://a.example/", Where::Beside);
-		let bad = s.new_browser("https://bad.example/", Where::Beside);
-		let lone = s.new_browser("https://lone.example/", Where::Tab);
-		let saved = s.structure(LOCAL);
-		let local_tabs = |s: &Session| s.tabs.iter().filter(|t| host_of(t.id) == LOCAL).count();
-		assert_eq!(local_tabs(&s), 2);
-		let toasted = |s: &Session, sub: &str| {
-			s.toasts
-				.iter()
-				.any(|t| t.text == "Couldn't restore a block" && t.sub == sub)
-		};
-
-		crate::unwind::trip("adopt", bad);
-		s.adopt(LOCAL, saved.clone(), Adopt::Show(Show::Saved));
-		assert!(s.pane(bad).is_none(), "the pane that panicked is skipped");
-		for id in [shell, web, lone] {
-			assert!(s.pane(id).is_some(), "pane {id} restores");
-		}
-		let at = s.tab_of(shell).expect("the split's tab restores");
-		let tab = &s.tabs[at];
-		assert_eq!(tab.root.leaves(), [shell, web], "the bad leaf leaves the split");
-		assert!(tab.holds(tab.focus), "focus moves off the skipped pane");
-		assert_eq!(local_tabs(&s), 2);
-		assert!(toasted(&s, "Browser block https://bad.example/"));
-
-		// A tab whose only pane panics closes; the pane skipped before is
-		// back, its restore no longer failing.
-		crate::unwind::trip("adopt", lone);
-		s.adopt(LOCAL, saved, Adopt::Show(Show::Saved));
-		assert!(s.pane(lone).is_none());
-		assert!(s.pane(bad).is_some());
-		assert_eq!(s.tab_of(lone), None);
-		assert_eq!(local_tabs(&s), 1, "the lone pane's tab closes");
-		assert!(s.tab().is_some(), "a tab still shows");
-		assert!(toasted(&s, "Browser block https://lone.example/"));
-	}
-
-	/// A session whose every pane panics as it restores keeps a fresh tab:
-	/// none is left, or published, without a tab.
-	#[test]
-	fn a_session_whose_only_pane_fails_to_restore_keeps_a_fresh_tab() {
-		let dir = tempfile::tempdir().expect("tmp");
-		let mut s = attached(dir.path());
-		let space = s.new_space(Some(String::from("solo")));
-		let only = s.focus_id().expect("its first tab has a pane");
-		let saved = s.structure(LOCAL);
-
-		crate::unwind::trip("adopt", only);
-		s.adopt(LOCAL, saved, Adopt::Show(Show::Saved));
-		assert!(s.pane(only).is_none(), "the pane that panicked is skipped");
-		assert!(s.space_of(space).is_some(), "the session stays");
-		let tabs: Vec<&Tab> = s.tabs.iter().filter(|t| t.space == space).collect();
-		assert_eq!(tabs.len(), 1, "a fresh tab in place of the closed one");
-		assert!(!tabs[0].root.leaves().contains(&only));
-		assert!(s.pane(tabs[0].focus).is_some(), "its pane exists");
-		let published = s.structure(LOCAL);
-		for x in &published.spaces {
-			assert!(
-				published.tabs.iter().any(|t| t.space == x.id),
-				"session {} is published with a tab",
-				x.name
-			);
-		}
-	}
-
-	#[test]
-	fn a_shells_own_directory_gives_way_only_to_a_followed_tmux_one() {
-		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
-		let id = s.focus_id().expect("the first tab has a pane");
-		s.pane_mut(id).expect("the pane").cwd_reported = true;
-		assert!(!s.hear_moved(id, String::from("/srv"), false), "the shell's report stands");
-		assert!(s.hear_moved(id, String::from("/home/me/repo"), true), "tmux's pane is followed");
-		assert_eq!(s.pane(id).expect("the pane").cwd, PathBuf::from("/home/me/repo"));
-		assert!(!s.hear_moved(id, String::from("/home/me/repo"), true), "unchanged");
-	}
-
-	#[test]
-	fn stopping_the_daemon_spares_only_resting_panes() {
-		use crate::daemon::{
-			identity::Identity,
-			wire::{PaneInfo, Proc, ProcessInfo},
-		};
-
-		let pane = |program: &str, args: &[&str]| PaneInfo {
-			pane:             1,
-			program:          String::from(program),
-			args:             args.iter().map(|a| (*a).to_owned()).collect(),
-			cwd:              String::from("/tmp"),
-			cols:             80,
-			rows:             24,
-			width:            0,
-			height:           0,
-			exited:           None,
-			identity:         Identity::local(),
-			keep_open:        false,
-			title:            String::new(),
-			followed:         false,
-			omp_session_file: None,
-			quiet_ms:         0,
-			working:          false,
-		};
-		let proc = |pid: u32, name: &str| Proc {
-			pid,
-			name: String::from(name),
-			argv: vec![String::from(name)],
-			cwd: None,
-		};
-		let running = |child: &str, front: Option<(u32, &str)>| ProcessInfo {
-			pane:       1,
-			child:      Some(proc(10, child)),
-			group:      front.map(|(pid, _)| pid),
-			foreground: front.map(|(pid, name)| proc(pid, name)),
-		};
-		let zsh = pane("/bin/zsh", &["-l"]);
-		let at_prompt = running("zsh", Some((10, "zsh")));
-		assert!(rests(&zsh, Some(&at_prompt)), "a shell at its prompt");
-		assert!(!rests(&zsh, Some(&running("zsh", Some((11, "cargo"))))), "a command in front");
-		assert!(!rests(&zsh, None), "the daemon could not say");
-		assert!(!rests(&zsh, Some(&running("zsh", None))), "no foreground known");
-		let ended =
-			ProcessInfo { pane: 1, child: None, group: None, foreground: None };
-		assert!(rests(&zsh, Some(&ended)), "its program ended");
-		let pwsh = pane(r"C:\Program Files\PowerShell\7\pwsh.exe", &["-NoLogo"]);
-		assert!(rests(&pwsh, Some(&running("pwsh.exe", Some((10, "pwsh.exe"))))));
-		let powershell = pane("powershell.exe", &["-NoLogo"]);
-		let prompt = running("powershell.exe", Some((10, "powershell.exe")));
-		assert!(rests(&powershell, Some(&prompt)));
-		// `tern -e htop`: the shell became htop, or runs a command of its own.
-		let command = pane("/bin/zsh", &["-l", "-c", "htop"]);
-		assert!(!rests(&command, Some(&running("htop", Some((10, "htop"))))));
-		assert!(!rests(&command, Some(&at_prompt)));
-		// omp between turns resumes; mid-turn, or from a daemon that can't
-		// tell, it would be cut off.
-		let omp_front = running("zsh", Some((11, "omp")));
-		let omp = PaneInfo {
-			omp_session_file: Some(String::from("/s.jsonl")),
-			quiet_ms: 4000,
-			..zsh.clone()
-		};
-		assert!(rests(&omp, Some(&omp_front)));
-		assert!(!rests(&PaneInfo { working: true, ..omp.clone() }, Some(&omp_front)));
-		assert!(!rests(&PaneInfo { quiet_ms: 0, ..omp.clone() }, Some(&omp_front)));
-		assert!(!rests(&PaneInfo { omp_session_file: None, ..omp }, Some(&omp_front)));
-		let exited = PaneInfo { exited: Some(0), ..zsh };
-		assert!(rests(&exited, None), "an ended pane loses nothing");
-	}
-
-	/// A move the feed held when the link dropped is older than the
-	/// inspection asked once it came back, which says where the pane went
-	/// meanwhile; a move the feed tells after the question is newer than the
-	/// answer; and the first inspection, answering late, is older than both.
-	#[test]
-	fn a_move_buffered_before_an_outage_gives_way_to_the_inspection_after_it() {
-		use crate::daemon::{identity::Identity, wire::PaneInfo};
-
-		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
-		let id = s.focus_id().expect("the first tab has a pane");
-		let (host, pane) = (hosts::host_of(id), hosts::native(id));
-		let (first, listed) = flume::unbounded();
-		s.attached
-			.presence
-			.insert(host, Presence { listed: Some(listed), ..Presence::default() });
-		let moved = |cwd: &str| Event::CwdChanged { pane, cwd: String::from(cwd), followed: false };
-		let inspect = |cwd: &str| Inspect {
-			layout:   None,
-			panes:    vec![PaneInfo {
-				pane,
-				program: String::from("/bin/sh"),
-				args: Vec::new(),
-				cwd: String::from(cwd),
-				cols: 80,
-				rows: 24,
-				width: 0,
-				height: 0,
-				exited: None,
-				identity: Identity::local(),
-				keep_open: false,
-				title: String::new(),
-				followed: false,
-				omp_session_file: None,
-				quiet_ms: 0,
-				working: false,
-			}],
-			clients:  Vec::new(),
-			revision: 0,
-		};
-		let cwd = |s: &Session| s.pane(id).expect("the pane").cwd.clone();
-
-		// Moved to /a before the outage, unread; to /b during it.
-		let (second, relisted) = flume::unbounded();
-		s.ask_again(host, vec![moved("/a")], |_| Some(relisted));
-		assert_eq!(cwd(&s), PathBuf::from("/a"));
-		second.send(inspect("/b")).expect("send");
-		assert!(s.hear_host(host));
-		assert_eq!(cwd(&s), PathBuf::from("/b"), "the inspection after the outage stands");
-
-		// Asked again, then moved to /c: the feed's move beats the answer.
-		let (third, relisted) = flume::unbounded();
-		s.ask_again(host, Vec::new(), |_| Some(relisted));
-		assert!(s.hear_events(host, vec![moved("/c")]));
-		third.send(inspect("/b")).expect("send");
-		s.hear_host(host);
-		assert_eq!(cwd(&s), PathBuf::from("/c"), "the move after the question stands");
-
-		// The first inspection, answering only now, is the oldest of all.
-		first.send(inspect("/old")).expect("send");
-		s.hear_host(host);
-		assert_eq!(cwd(&s), PathBuf::from("/c"), "the first answer is stale");
-	}
-
-	#[test]
-	fn plugin_blocks_round_trip_through_the_structure() {
-		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
-		let shell = s.focus_id().expect("a pane");
-		s.split(crate::layout::Axis::Row);
-		let block = s.focus_id().expect("the split");
-		let plugin = super::super::PluginPane {
-			kind:  String::from("hello.counter"),
-			args:  vec![String::from("3")],
-			title: String::from("Counter"),
-			icon:  String::from("puzzle"),
-		};
-		s.pane_mut(block).expect("the block").plugin = Some(plugin.clone());
-		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
-		let back: Structure = serde_json::from_str(&json).expect("structure parses");
-		let saved = |id: u64| {
-			back
-				.panes
-				.iter()
-				.find(|p| p.id == native(id))
-				.expect("saved")
-		};
-		assert_eq!(saved(block).plugin.as_ref(), Some(&plugin));
-		assert_eq!(saved(shell).plugin, None);
-		// Only plugin blocks write the field, so older readers see the rest
-		// unchanged and older structures read as terminals.
-		assert_eq!(json.matches(r#""plugin":"#).count(), 1);
-		let old = r#"{"id":1,"cwd":"/tmp","command":null}"#;
-		let pane: SavedPane = serde_json::from_str(old).expect("an older pane parses");
-		assert_eq!(pane.plugin, None);
-	}
-
-	#[test]
-	fn notebook_blocks_round_trip_through_the_structure() {
-		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
-		let id = s
-			.new_notebook(
-				super::super::file::FileRef::local("/work/a.ipynb"),
-				super::super::file::Where::Default,
-			)
-			.expect("opens");
-		s.set_notebook_python(id, Some(PathBuf::from("/work/.venv/bin/python")));
-		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
-		let back: Structure = serde_json::from_str(&json).expect("structure parses");
-		let saved = back
-			.panes
-			.iter()
-			.find(|p| p.id == native(id))
-			.expect("the block is saved");
-		assert_eq!(saved.notebook.as_ref(), s.pane(id).and_then(Pane::notebook));
-		assert!(
-			back
-				.panes
-				.iter()
-				.filter(|p| p.id != native(id))
-				.all(|p| p.notebook.is_none())
-		);
-	}
-
-	#[test]
-	fn board_blocks_round_trip_through_the_structure() {
-		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
-		let id = s
-			.new_board(LOCAL, PathBuf::from("/work/TODO.md"), super::super::file::Where::Default)
-			.expect("a block");
-		s.set_board_view(id, super::super::board::View::List);
-		s.set_board_hide_done(id, true);
-		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
-		let back: Structure = serde_json::from_str(&json).expect("structure parses");
-		let saved = back
-			.panes
-			.iter()
-			.find(|p| p.id == native(id))
-			.expect("the block is saved");
-		assert_eq!(saved.board.as_ref(), s.pane(id).and_then(Pane::board));
-		assert!(
-			back
-				.panes
-				.iter()
-				.filter(|p| p.id != native(id))
-				.all(|p| p.board.is_none())
-		);
-	}
-
-	#[test]
-	fn canvas_blocks_round_trip_through_the_structure_and_name_their_canvas() {
-		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
-		let id = s
-			.new_canvas(super::super::file::Where::Beside)
-			.expect("this machine is attached");
-		s.set_canvas_camera(id, super::super::canvas::Camera { x: -40.0, y: 12.5, zoom: 0.5 });
-		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
-		let back: Structure = serde_json::from_str(&json).expect("structure parses");
-		let saved = back
-			.panes
-			.iter()
-			.find(|p| p.id == native(id))
-			.expect("the block is saved");
-		let block = s.pane(id).and_then(Pane::canvas).expect("a canvas block");
-		assert_eq!(saved.canvas.as_ref(), Some(block));
-		assert!(
-			back
-				.panes
-				.iter()
-				.filter(|p| p.id != native(id))
-				.all(|p| p.canvas.is_none())
-		);
-		// The host's orphan sweep keeps what the structure names.
-		let canvas_id = crate::canvas::canvas_id(&block.canvas).expect("a canvas name");
-		assert_eq!(crate::canvas::canvas_ids_in(&json), [canvas_id]);
-	}
-
-	#[test]
-	fn a_minimized_window_keeps_its_last_place_and_a_saved_one_opens_once() {
-		let new = || Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
-		let kept = |s: &Session| {
-			let structure = s.structure(LOCAL);
-			(structure.window, structure.window_at)
-		};
-		// A minimized window measures 0×0 (on Windows it also sits far off
-		// screen); neither may reach the structure the daemon keeps for every
-		// later launch.
-		let mut s = new();
-		assert!(!s.set_window_place((0.0, 0.0), Some((-32000.0, -32000.0)), Some(false)));
-		assert!(!s.set_window_place((1280.0, 100.0), None, None));
-		assert_eq!(kept(&s), (None, None));
-		assert!(s.set_window_place((1280.0, 800.0), Some((1920.4, -120.6)), Some(false)));
-		assert_eq!(kept(&s), (Some((1280, 800)), Some((1920, -121))));
-		// Minimized as it quits: where it was before stays.
-		assert!(!s.set_window_place((0.0, 0.0), Some((-32000.0, -32000.0)), Some(false)));
-		// A size change alone keeps the corner last read.
-		assert!(s.set_window_place((1100.0, 700.0), None, None));
-		assert_eq!(kept(&s), (Some((1100, 700)), Some((1920, -121))));
-
-		// A structure an older build saved with such a size: the window opens
-		// at its default size and keeps its own from then on.
-		let mut s = new();
-		s.attached.open_size = Some((0, 0));
-		assert_eq!(s.take_open_place(), Place::default());
-		assert!(s.set_window_place((1100.0, 700.0), None, None));
-		assert_eq!(kept(&s), (Some((1100, 700)), None));
-
-		// Until the view applies the saved place, the window's own (where it
-		// opened by default) does not replace it.
-		let mut s = new();
-		s.attached.open_size = Some((900, 600));
-		s.attached.open_at = Some((2000, 40));
-		assert!(!s.set_window_place((1280.0, 800.0), Some((320.0, 120.0)), Some(false)));
-		assert_eq!(kept(&s), (Some((900, 600)), Some((2000, 40))));
-		let saved =
-			Place { size: Some((900.0, 600.0)), at: Some((2000.0, 40.0)), zoomed: false };
-		assert_eq!(s.take_open_place(), saved);
-		assert_eq!(s.take_open_place(), Place::default(), "once");
-		assert_eq!(kept(&s), (Some((900, 600)), Some((2000, 40))));
-	}
-
-	#[test]
-	fn a_maximized_window_reopens_maximized_where_it_restores_to() {
-		let new = || Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
-		let saved = |s: &Session| {
-			let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
-			let back: Structure = serde_json::from_str(&json).expect("structure parses");
-			(json, back)
-		};
-		let mut s = new();
-		assert!(s.set_window_place((1100.0, 700.0), Some((200.0, 80.0)), Some(false)));
-		// A structure that never kept the flag (an older build's) opens the
-		// window as it was: not maximized.
-		let (json, back) = saved(&s);
-		assert!(!json.contains("window_zoomed"), "{json}");
-		assert!(!back.window_zoomed);
-
-		// Quit maximized: the place it restores to and the flag.
-		assert!(s.set_window_place((1100.0, 700.0), Some((200.0, 80.0)), Some(true)));
-		assert!(!s.set_window_place((1100.0, 700.0), Some((200.0, 80.0)), Some(true)));
-		// The size each turn reads leaves the flag alone.
-		assert!(!s.set_window_place((1100.0, 700.0), None, None));
-		let (_, back) = saved(&s);
-		assert_eq!(
-			(back.window, back.window_at, back.window_zoomed),
-			(Some((1100, 700)), Some((200, 80)), true)
-		);
-
-		// The next launch: the window opens there, maximized, once.
-		let mut s = new();
-		s.attached.open_size = back.window;
-		s.attached.open_at = back.window_at;
-		s.attached.open_zoomed = back.window_zoomed;
-		assert!(saved(&s).1.window_zoomed, "kept until the view applies it");
-		assert!(!s.set_window_place((1280.0, 800.0), Some((0.0, 0.0)), Some(false)));
-		let place =
-			Place { size: Some((1100.0, 700.0)), at: Some((200.0, 80.0)), zoomed: true };
-		assert_eq!(s.take_open_place(), place);
-		assert_eq!(s.take_open_place(), Place::default(), "once");
-		assert!(saved(&s).1.window_zoomed);
-		// Restored before it quits: the flag goes.
-		assert!(s.set_window_place((1100.0, 700.0), Some((200.0, 80.0)), Some(false)));
-		assert!(!saved(&s).1.window_zoomed);
-	}
-
-	#[test]
-	fn session_and_block_notes_round_trip_and_are_named() {
-		let new = || Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
-		let shown = |s: &Session, id: u64| s.pane(id).and_then(Pane::file).map(|b| b.file.clone());
-		let mut s = new();
-		let shell = s.focus_id().expect("a shell pane");
-		let block = s.pane_note().expect("attached");
-		assert_eq!(s.pane_note(), None, "a note has no note of its own");
-		s.focus(shell);
-		let first = s.session_note().expect("attached");
-		let session = shown(&s, first).expect("a note block");
-		// Another tab reaches the same note; asking again in a tab showing
-		// it focuses that block.
-		s.new_tab();
-		let other = s.session_note().expect("attached");
-		assert_ne!(other, first);
-		assert_eq!(shown(&s, other).as_ref(), Some(&session));
-		assert_eq!(s.session_note(), Some(other));
-
-		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
-		let mut ids = crate::files::hub::note_ids_in(&json);
-		ids.sort();
-		ids.dedup();
-		let mut want: Vec<String> = [&session, &shown(&s, block).expect("note")]
-			.iter()
-			.map(|f| {
-				crate::files::wire::note_id(f.path.to_str().unwrap())
-					.unwrap()
-					.to_owned()
-			})
-			.collect();
-		want.sort();
-		assert_eq!(ids, want, "reconcile keeps both notes");
-
-		let back: Structure = serde_json::from_str(&json).expect("structure parses");
-		let space = back
-			.spaces
-			.iter()
-			.find(|x| x.id == native(s.space))
-			.and_then(|x| x.note.as_deref());
-		assert_eq!(space, session.path.to_str());
-		let pane = back
-			.panes
-			.iter()
-			.find(|p| p.id == native(shell))
-			.and_then(|p| p.note.clone());
-		assert!(pane.is_some());
-		assert_eq!(pane, s.pane(shell).and_then(|p| p.note.clone()));
-		let old = r#"{"id":1,"name":"work"}"#;
-		let saved: SavedSpace = serde_json::from_str(old).expect("an older session parses");
-		assert_eq!(saved.note, None);
-	}
-
-	#[test]
-	fn tab_colors_round_trip_and_older_tabs_read_uncolored() {
-		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
-		s.color_tab(s.tabs[0].id, Some(TabColor::Teal));
-		s.new_tab();
-		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
-		let back: Structure = serde_json::from_str(&json).expect("structure parses");
-		let colors: Vec<Option<TabColor>> = back.tabs.iter().map(|t| t.color).collect();
-		assert_eq!(colors, [Some(TabColor::Teal), None]);
-		let old = r#"{"id":1,"space":1,"name":null,"root":{"Leaf":1},"focus":1,"zoomed":false}"#;
-		let tab: SavedTab = serde_json::from_str(old).expect("an older tab parses");
-		assert_eq!(tab.color, None);
-	}
-
-	/// A tab's resource ceilings outlive the window in its structure (the
-	/// daemon's scripts split under them); an unlimited tab writes none, and
-	/// older tabs read unlimited.
-	#[test]
-	fn tab_limits_round_trip_and_older_tabs_read_unlimited() {
-		use std::num::NonZeroU32;
-
-		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
-		let limits = Limits { cpus: None, memory_mib: NonZeroU32::new(2048) };
-		s.limit_tab(s.tabs[0].id, limits);
-		s.new_tab();
-		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
-		assert_eq!(json.matches(r#""limits""#).count(), 1, "{json}");
-		let back: Structure = serde_json::from_str(&json).expect("structure parses");
-		let saved: Vec<Limits> = back.tabs.iter().map(|t| t.limits).collect();
-		assert_eq!(saved, [limits, Limits::NONE]);
-		let old = r#"{"id":1,"space":1,"name":null,"root":{"Leaf":1},"focus":1,"zoomed":false}"#;
-		let tab: SavedTab = serde_json::from_str(old).expect("an older tab parses");
-		assert!(tab.limits.is_none());
-	}
-
-	#[test]
-	fn session_locks_round_trip_and_older_sessions_read_unlocked() {
-		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
-		let first = s.space;
-		s.set_locked(first, true);
-		s.new_space(Some(String::from("open")));
-		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
-		let back: Structure = serde_json::from_str(&json).expect("structure parses");
-		let locks: Vec<bool> = back.spaces.iter().map(|x| x.locked).collect();
-		assert_eq!(locks, [true, false]);
-		let old: SavedSpace =
-			serde_json::from_str(r#"{"id":1,"name":"work"}"#).expect("an older session parses");
-		assert!(!old.locked);
-	}
-
-	#[test]
-	fn session_folds_round_trip_and_older_sessions_read_unfolded() {
-		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
-		let first = s.space;
-		s.new_space(Some(String::from("open")));
-		s.set_folded(first, true);
-		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
-		let back: Structure = serde_json::from_str(&json).expect("structure parses");
-		let folds: Vec<bool> = back.spaces.iter().map(|x| x.folded).collect();
-		assert_eq!(folds, [true, false]);
-		let old: SavedSpace =
-			serde_json::from_str(r#"{"id":1,"name":"work"}"#).expect("an older session parses");
-		assert!(!old.folded);
-	}
-
-	/// Parked panes keep both stacks, in order, through the structure a
-	/// window adopts, and are no orphans to rescue; older sessions read with
-	/// an empty deck, and an empty deck writes nothing.
-	#[test]
-	fn parked_panes_round_trip_in_both_stacks() {
-		use crate::{layout::Axis, session::Alert};
-
-		let dir = tempfile::tempdir().expect("tmp");
-		let mut s = attached(dir.path());
-		let mut panes = vec![s.focus_id().expect("a pane")];
-		for _ in 0..3 {
-			s.split(Axis::Row);
-			panes.push(s.focus_id().expect("a split"));
-		}
-		let empty = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
-		assert!(!empty.contains(r#""park""#), "an empty deck writes nothing");
-		for &pane in &panes[..3] {
-			assert!(s.park_pane(pane));
-		}
-		s.record(panes[1], Alert::Waiting, String::from("Allow edit?"));
-		let park = s.park().clone();
-		assert_eq!(park.quiet, [panes[0], panes[2]]);
-		assert_eq!(park.calling, [panes[1]]);
-		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
-		let back: Structure = serde_json::from_str(&json).expect("structure parses");
-		let saved = back
-			.spaces
-			.iter()
-			.find(|x| x.id == native(s.space))
-			.map(|x| x.park.clone());
-		assert_eq!(saved, Some(park.filter_map(|id| Some(native(id)))));
-		// Adopted as another window's change, over a deck that lost them.
-		for space in &mut s.spaces {
-			space.park = Park::default();
-		}
-		s.adopt(LOCAL, back, Adopt::Update);
-		assert_eq!(s.park(), &park);
-		assert!(s.tabs.iter().all(|t| t.pips.is_empty()), "parked panes are no orphans");
-		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![panes[3]]));
-		let old: SavedSpace =
-			serde_json::from_str(r#"{"id":1,"name":"work"}"#).expect("an older session parses");
-		assert!(old.park.is_empty());
-	}
-
-	/// A window closed for good leaves this machine's daemon at once, so the
-	/// other windows' presence (and `tern inspect`) stop listing it.
-	#[test]
-	fn a_window_closed_for_good_leaves_its_daemon() {
-		use std::time::{Duration, Instant};
-
-		use crate::daemon::wire::ClientKind;
-
-		let dir = tempfile::tempdir().expect("tmp");
-		let socket = crate::daemon::private_socket(dir.path());
-		let served = socket.clone();
-		stencil_thread::Builder::new("tern-test-daemon", stencil_thread::Qos::User)
-			.spawn(move || crate::daemon::serve(&served))
-			.expect("daemon thread");
-		let deadline = Instant::now() + Duration::from_secs(5);
-		let connect = |kind, key: &str| loop {
-			match Client::connect_as(&socket, kind, key) {
-				Ok(attached) => break attached,
-				Err(error) => assert!(Instant::now() < deadline, "no daemon: {error}"),
-			}
-			thread::sleep(Duration::from_millis(5));
-		};
-		let (client, welcome) = connect(ClientKind::Window, "2");
-		let conn = client.conn_id();
-		let settings = crate::settings::Settings {
-			shell: String::from("/bin/sh"),
-			..crate::settings::Settings::default()
-		};
-		let mut s = Session::new(settings, dir.path().to_path_buf(), true);
-		s.set_window_key(String::from("2"));
-		s.attach(client, welcome);
-		let (script, _) = connect(ClientKind::Cli, "");
-		let attached = || {
-			let inspect = script.inspect().expect("inspect");
-			inspect.clients.iter().any(|c| c.conn == conn)
-		};
-		assert!(attached());
-		s.close_window();
-		let deadline = Instant::now() + Duration::from_secs(5);
-		while attached() {
-			assert!(Instant::now() < deadline, "the closed window is still attached");
-			thread::sleep(Duration::from_millis(10));
-		}
-	}
-
-	/// The update report: a window quitting with the app leaves this
-	/// machine's daemon at once, keeping its sessions, so a launch while
-	/// that Tern tears down (its process not gone yet) takes the first
-	/// window's key and sessions instead of a key of its own.
-	#[test]
-	#[cfg(not(target_arch = "wasm32"))]
-	fn a_quitting_window_leaves_its_daemon_and_a_launch_takes_its_sessions() {
-		use std::time::{Duration, Instant};
-
-		use crate::daemon::wire::ClientKind;
-
-		let dir = tempfile::tempdir().expect("tmp");
-		let socket = crate::daemon::private_socket(dir.path());
-		let served = socket.clone();
-		stencil_thread::Builder::new("tern-test-daemon", stencil_thread::Qos::User)
-			.spawn(move || crate::daemon::serve(&served))
-			.expect("daemon thread");
-		let deadline = Instant::now() + Duration::from_secs(5);
-		let (client, welcome) = loop {
-			match Client::connect_window(&socket, "", Attach::Fresh) {
-				Ok(attached) => break attached,
-				Err(error) => assert!(Instant::now() < deadline, "no daemon: {error}"),
-			}
-			thread::sleep(Duration::from_millis(5));
-		};
-		assert_eq!(welcome.window.as_deref(), Some(""));
-		let conn = client.conn_id();
-		let settings = crate::settings::Settings {
-			shell: String::from("/bin/sh"),
-			..crate::settings::Settings::default()
-		};
-		let mut s = Session::new(settings, dir.path().to_path_buf(), true);
-		s.attach(client, welcome);
-		let (script, _) = Client::connect_as(&socket, ClientKind::Cli, "").expect("a script");
-		let attached = || {
-			let inspect = script.inspect().expect("inspect");
-			inspect.clients.iter().any(|c| c.conn == conn)
-		};
-		// While it shows the first key, a launch gets a key of its own.
-		let (beside, welcome) =
-			Client::connect_window(&socket, "", Attach::Fresh).expect("a launch beside it");
-		assert_eq!(welcome.window.as_deref(), Some("2"));
-		beside.close_window();
-		beside.detach();
-		// It quits: gone from the daemon while its process lives on.
-		s.leave_daemon();
-		assert!(!s.attached());
-		let deadline = Instant::now() + Duration::from_secs(5);
-		while attached() {
-			assert!(Instant::now() < deadline, "the quitting window is still attached");
-			thread::sleep(Duration::from_millis(10));
-		}
-		// The next launch takes the first key, and with it what it kept.
-		let (_launch, welcome) =
-			Client::connect_window(&socket, "", Attach::Fresh).expect("the next launch");
-		assert_eq!(welcome.window.as_deref(), Some(""));
-	}
-
-	/// A window closed for good while this machine's daemon is being
-	/// redialled (between its loss and the redial's answer) is closed there
-	/// once the redial reaches it, so no launch reopens its sessions; the
-	/// other window stays.
-	#[test]
-	fn a_window_closed_while_its_daemon_is_redialled_is_closed_there() {
-		use std::time::{Duration, Instant};
-
-		use crate::daemon::wire::ClientKind;
-
-		let dir = tempfile::tempdir().expect("tmp");
-		let socket = crate::daemon::private_socket(dir.path());
-		let served = socket.clone();
-		stencil_thread::Builder::new("tern-test-daemon", stencil_thread::Qos::User)
-			.spawn(move || crate::daemon::serve(&served))
-			.expect("daemon thread");
-		let connect = |kind, key: &str| {
-			let deadline = Instant::now() + Duration::from_secs(5);
-			loop {
-				match Client::connect_as(&socket, kind, key) {
-					Ok(attached) => break attached,
-					Err(error) => assert!(Instant::now() < deadline, "no daemon: {error}"),
-				}
-				thread::sleep(Duration::from_millis(5));
-			}
-		};
-		let eventually = |what: &str, done: &dyn Fn() -> bool| {
-			let deadline = Instant::now() + Duration::from_secs(5);
-			while !done() {
-				assert!(Instant::now() < deadline, "{what}");
-				thread::sleep(Duration::from_millis(10));
-			}
-		};
-		let (other, _) = connect(ClientKind::Window, "");
-		let (client, welcome) = connect(ClientKind::Window, "2");
-		let lost_conn = client.conn_id();
-		let settings = crate::settings::Settings {
-			shell: String::from("/bin/sh"),
-			..crate::settings::Settings::default()
-		};
-		let mut s = Session::new(settings, dir.path().to_path_buf(), true);
-		s.set_window_key(String::from("2"));
-		s.attach(client, welcome);
-		s.publish();
-		let (script, _) = connect(ClientKind::Cli, "");
-		let attached = |conn: u64| {
-			let inspect = script.inspect().expect("inspect");
-			inspect.clients.iter().any(|c| c.conn == conn)
-		};
-		// What the daemon keeps for window 2: a launch would reopen it.
-		let kept = || {
-			let (probe, welcome) = connect(ClientKind::Cli, "2");
-			probe.detach();
-			welcome.layout.is_some()
-		};
-		eventually("window 2's structure kept", &kept);
-		// The daemon went away: the window redials it.
-		let lost = s
-			.host_mut(LOCAL)
-			.and_then(|h| h.client.take())
-			.expect("attached");
-		lost.detach();
-		eventually("the lost connection gone", &|| !attached(lost_conn));
-		let dial = socket.clone();
-		s.attached.redial = Some(redial_with(
-			Wake::Noop,
-			move || Client::connect_window(&dial, "2", Attach::Restore).map_err(ConnectError::from),
-			|| {},
-			None,
-		));
-		s.close_window();
-		eventually("window 2 closed for good", &|| !kept());
-		assert!(attached(other.conn_id()), "the other window stays");
-	}
-
-	/// A window waiting for a silent daemon runs nothing of its own
-	/// meanwhile and opens the daemon's sessions once it answers; a wait
-	/// that runs out runs the window's programs here.
-	#[test]
-	fn a_window_waits_for_a_silent_daemon_before_running_programs_itself() {
-		use std::{
-			sync::atomic::{AtomicBool, Ordering},
-			time::{Duration, Instant},
-		};
-
-		let dir = tempfile::tempdir().expect("tmp");
-		let socket = crate::daemon::private_socket(dir.path());
-		let served = socket.clone();
-		stencil_thread::Builder::new("tern-test-daemon", stencil_thread::Qos::User)
-			.spawn(move || crate::daemon::serve(&served))
-			.expect("daemon thread");
-		let new = || {
-			let settings = crate::settings::Settings {
-				shell: String::from("/bin/sh"),
-				..crate::settings::Settings::default()
-			};
-			Session::new(settings, dir.path().to_path_buf(), true)
-		};
-		fn waiting(
-			s: &mut Session,
-			dial: impl FnMut() -> Result<(Client, Welcome), ConnectError> + Send + 'static,
-			until: Option<Instant>,
-		) {
-			s.attached.redial =
-				Some(Redial { awaited: true, ..redial_with(Wake::Noop, dial, || {}, until) });
-			s.set_wake(Wake::Noop);
-		}
-		let settle = |s: &mut Session| {
-			let deadline = Instant::now() + Duration::from_secs(10);
-			while !s.poll_redial() {
-				assert!(Instant::now() < deadline, "the wait never ended");
-				thread::sleep(Duration::from_millis(10));
-			}
-		};
-		let started = |s: &Session| {
-			s.panes
-				.iter()
-				.filter(|p| p.body.is_program())
-				.all(|p| p.term.is_some())
-		};
-
-		let silent = Arc::new(AtomicBool::new(true));
-		let mut s = new();
-		let (quiet, dial) = (Arc::clone(&silent), socket.clone());
-		waiting(
-			&mut s,
-			move || {
-				if quiet.load(Ordering::Relaxed) {
-					return Err(ConnectError::Silent);
-				}
-				Client::connect_window(&dial, "", Attach::Fresh).map_err(ConnectError::from)
-			},
-			None,
-		);
-		assert!(!s.panes.iter().any(|p| p.term.is_some()), "nothing runs in the window");
-		assert!(!s.local_settled());
-		silent.store(false, Ordering::Relaxed);
-		settle(&mut s);
-		assert!(s.host(LOCAL).is_some_and(|h| h.client.is_some()), "the daemon attached");
-		assert!(s.local_settled());
-		assert!(started(&s), "its panes run at the daemon");
-
-		let mut s = new();
-		waiting(&mut s, || Err(ConnectError::Silent), Some(Instant::now()));
-		settle(&mut s);
-		assert!(s.host(LOCAL).is_none_or(|h| h.client.is_none()));
-		assert!(started(&s), "the window runs them itself");
-	}
-
-	#[test]
-	fn startup_windows_share_one_limit_across_restart_and_daemon_state() {
-		let previous = || (2..=5).map(|n| n.to_string()).collect();
-		let kept = |end| {
-			(4..=end)
-				.map(|n| n.to_string())
-				.chain([String::new()])
-				.collect()
-		};
-
-		let mut normal = StartupWindows::Awaiting(previous());
-		assert!(!normal.welcome("", kept(8)));
-		assert_eq!(normal.take(), ["2", "3", "4", "5", "6", "7", "8"]);
-
-		let mut large = StartupWindows::Awaiting(previous());
-		assert!(large.welcome("", kept(9)));
-		assert!(large.take().is_empty(), "only the launch window should open");
-		assert!(large.has_others(), "the unseen sessions must survive a daemon upgrade");
-
-		for mut window in [normal, large, StartupWindows::Inactive] {
-			window.welcome("2", vec![String::new()]);
-			assert!(window.take().is_empty(), "no second wave on attach or reconnect");
-		}
-	}
-
-	/// A restart's replacement shows the windows that quit, the first
-	/// window's first, taking each key as it is: while the Tern that quit
-	/// still shows it at the daemon (its leaving not seen yet), the
-	/// replacement gets that window's sessions, where a launch would get a
-	/// window of its own.
-	#[test]
-	fn a_restart_takes_the_windows_that_quit_even_before_they_left() {
-		use std::time::{Duration, Instant};
-
-		use crate::daemon::wire::ClientKind;
-
-		let new = || Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
-		let launch = new();
-		assert_eq!(launch.boot_attach(), Attach::Fresh, "a launch opens afresh");
-		let mut s = new();
-		s.restore_windows(vec![String::from("2"), String::new(), String::from("4")]);
-		assert_eq!(s.window_key(), "", "the first window's key first");
-		assert_eq!(s.boot_attach(), Attach::Restore);
-		assert!(s.take_reopen().is_empty(), "wait for the daemon before opening siblings");
-
-		let dir = tempfile::tempdir().expect("tmp");
-		let socket = crate::daemon::private_socket(dir.path());
-		let served = socket.clone();
-		stencil_thread::Builder::new("tern-test-daemon", stencil_thread::Qos::User)
-			.spawn(move || crate::daemon::serve(&served))
-			.expect("daemon thread");
-		let deadline = Instant::now() + Duration::from_secs(5);
-		let (quitting, welcome) = loop {
-			match Client::connect_window(&socket, "2", Attach::Fresh) {
-				Ok(attached) => break attached,
-				Err(error) => assert!(Instant::now() < deadline, "no daemon: {error}"),
-			}
-			thread::sleep(Duration::from_millis(5));
-		};
-		let id = welcome.ids + 1;
-		quitting.publish(format!(r#"{{"panes":[{{"id":{id}}}]}}"#));
-		let kept = || {
-			let (probe, welcome) = Client::connect_as(&socket, ClientKind::Cli, "2").expect("probe");
-			probe.detach();
-			welcome.layout.is_some()
-		};
-		while !kept() {
-			assert!(Instant::now() < deadline, "window 2's structure kept");
-			thread::sleep(Duration::from_millis(10));
-		}
-		let (client, welcome) =
-			Client::connect_window(&socket, s.window_key(), s.boot_attach()).expect("main attaches");
-		s.attach(client, welcome);
-		assert_eq!(s.take_reopen(), ["2", "4"]);
-		assert!(s.take_reopen().is_empty(), "the restore is consumed once");
-		// The Tern that quit still shows window 2.
-		let (_, fresh) =
-			Client::connect_window(&socket, "2", launch.boot_attach()).expect("a launch attaches");
-		assert_ne!(fresh.window.as_deref(), Some("2"), "a launch opens a window of its own");
-		let mut s = new();
-		s.restore_windows(vec![String::from("2")]);
-		let (client, welcome) =
-			Client::connect_window(&socket, s.window_key(), s.boot_attach()).expect("attaches");
-		assert_eq!(welcome.window.as_deref(), Some("2"));
-		assert!(welcome.layout.is_some(), "with the sessions it kept");
-		s.attach(client, welcome);
-		assert_eq!(s.window_key(), "2");
-		drop(quitting);
-	}
-
-	#[test]
-	fn a_redial_starts_the_daemon_again_unless_its_user_stopped_it() {
-		let launched = std::cell::Cell::new(0);
-		let launch = || {
-			launched.set(launched.get() + 1);
-			Ok(())
-		};
-		relaunch(true, launch);
-		assert_eq!(launched.get(), 0, "held: only opening Tern starts it");
-		relaunch(false, launch);
-		assert_eq!(launched.get(), 1);
-	}
-
-	#[test]
-	fn a_launch_takes_the_fresh_tab_and_survives_the_daemon_replacing_it() {
-		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/home"), true);
-		let shown = |s: &Session| -> Vec<(PathBuf, Option<String>)> {
-			let panes = s.tabs.iter().filter_map(|t| s.pane(t.focus));
-			panes.map(|p| (p.cwd.clone(), p.command.clone())).collect()
-		};
-		s.launch_in(PathBuf::from("/a"), None);
-		assert_eq!(shown(&s), [(PathBuf::from("/a"), None)], "the fresh tab moved, no second tab");
-		s.launch_in(PathBuf::from("/b"), Some(String::from("htop")));
-		let both = [(PathBuf::from("/a"), None), (PathBuf::from("/b"), Some(String::from("htop")))];
-		assert_eq!(shown(&s), both, "a later one opens beside it");
-		// A daemon that kept nothing replaces the fresh tab: the launch's
-		// tabs, not one at home.
-		s.fresh_host(LOCAL, Adopt::Show(Show::Saved));
-		assert_eq!(shown(&s), both);
-		// Launched, a folder opens a tab of its own.
-		s.launch_in(PathBuf::from("/c"), None);
-		assert_eq!(shown(&s).len(), 3);
-	}
-
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	#[test]
-	fn a_sent_tab_opens_with_its_splits_sizes_focus_name_and_color() {
-		use crate::{
-			cloud::tab::Layout,
-			layout::{Axis, Split},
-		};
-		let split = |id, axis, ratio, a, b| {
-			Node::Split(Split { id, axis, ratio, a: Box::new(a), b: Box::new(b) })
-		};
-		let sent = split(
-			1,
-			Axis::Row,
-			0.3,
-			split(2, Axis::Column, 0.6, Node::Leaf(11), Node::Leaf(12)),
-			Node::Leaf(13),
-		);
-		let (layout, _) = Layout::of(&sent);
-		let spec = layout.spec(Some(String::from("work")), &mut |n| super::super::Launch {
-			cwd: Some(PathBuf::from(format!("/m/{n}"))),
-			..super::super::Launch::default()
-		});
-		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
-		let before = s.tabs.len();
-		s.open_sent(s.space, PathBuf::from("/tmp"), &hosts::StartTab {
-			spec,
-			typed: vec![None, None, None],
-			focus: 1,
-			color: Some(TabColor::Teal),
-		});
-		assert_eq!(s.tabs.len(), before + 1);
-		let tab = s.tabs.last().expect("the sent tab").clone();
-		let (opened, leaves) = Layout::of(&tab.root);
-		assert_eq!(opened, layout, "the same splits and sizes, leaves in the same order");
-		let cwds: Vec<PathBuf> = leaves
-			.iter()
-			.map(|&id| s.pane(id).expect("a pane").cwd.clone())
-			.collect();
-		assert_eq!(cwds, [PathBuf::from("/m/0"), PathBuf::from("/m/1"), PathBuf::from("/m/2")]);
-		assert_eq!(tab.focus, leaves[1]);
-		assert_eq!(tab.name.as_deref(), Some("work"));
-		assert_eq!(tab.color, Some(TabColor::Teal));
-	}
-}
+mod tests;

@@ -251,7 +251,7 @@ pub fn open_here(app: &mut Tern) {
 	let host = hosts::host_of(pane.id);
 	let at = match pane.file() {
 		Some(f) => (f.file.host, f.file.path.clone()),
-		None => (host, pane.cwd.clone()),
+		None => (host, pane.dir.path.clone()),
 	};
 	open_at(app, at.0, &at.1);
 }

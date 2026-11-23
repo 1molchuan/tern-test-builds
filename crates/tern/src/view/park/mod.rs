@@ -76,7 +76,7 @@ impl Suit {
 
 	/// Pane `p`'s suit.
 	fn of(p: &Pane) -> Self {
-		match p.alert {
+		match p.signals.alert {
 			Some(Alert::Exited(_) | Alert::Failed) => Self::Failed,
 			Some(Alert::Done(status)) if status != 0 => Self::Failed,
 			Some(Alert::Done(_) | Alert::Waiting | Alert::Finished) => Self::Calling,
@@ -136,7 +136,7 @@ impl Look {
 
 /// Pane `p`'s state in words.
 fn status(p: &Pane) -> String {
-	match p.alert {
+	match p.signals.alert {
 		Some(Alert::Waiting) => String::from("waiting for you"),
 		Some(Alert::Finished) => String::from("finished"),
 		Some(Alert::Failed) => String::from("failed"),
@@ -144,6 +144,7 @@ fn status(p: &Pane) -> String {
 		Some(Alert::Done(status)) => format!("failed · {status}"),
 		Some(Alert::Exited(status)) => format!("exited {status}"),
 		Some(Alert::Bell) | None if p.busy() => p
+			.commands
 			.running
 			.as_ref()
 			.map(|r| r.line.clone())
@@ -809,7 +810,7 @@ mod tests {
 		};
 		app.session
 			.record(b, Alert::Waiting, String::from("Allow the edit?"));
-		app.session.pane_mut(c).expect("parked").running = Some(crate::session::Running {
+		app.session.pane_mut(c).expect("parked").commands.running = Some(crate::session::Running {
 			line:    String::from("cargo build"),
 			started: stencil_time::clock::instant(),
 		});

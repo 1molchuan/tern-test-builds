@@ -208,7 +208,7 @@ pub(super) fn asks_ahead(agents: &AgentSettings, hosts: &[Host]) -> bool {
 	(agents.notify_needs_attention || agents.notify_turn_finished)
 		&& hosts
 			.iter()
-			.any(|h| !h.is_local() && h.state == HostState::Connected)
+			.any(|h| !h.is_local() && h.link.state == HostState::Connected)
 }
 
 /// The channel `alert`'s notification is filed under: Needs you (urgent)

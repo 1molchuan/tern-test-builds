@@ -767,7 +767,7 @@ pub fn finish(app: &Tern, wait: &Wait, now: Instant) -> Option<Answer> {
 	}
 	let mut out = String::new();
 	if finished {
-		if let Some(last) = &pane.last {
+		if let Some(last) = &pane.commands.last {
 			let _ = writeln!(
 				out,
 				"`{}` finished with status {} in {:.1}s.",
@@ -776,7 +776,7 @@ pub fn finish(app: &Tern, wait: &Wait, now: Instant) -> Option<Answer> {
 				last.took.as_secs_f32()
 			);
 		}
-	} else if pane.running.is_some() {
+	} else if pane.commands.running.is_some() {
 		let _ = writeln!(
 			out,
 			"Still running after {:.1}s.",
@@ -798,8 +798,8 @@ pub fn settle(app: &Tern, pane: u64, ms: u64) -> Result<Wait, String> {
 		pane,
 		started,
 		deadline: started + Duration::from_millis(ms).min(MAX_WAIT),
-		settle: if block.running.is_some() && block.command_generation > 0 {
-			Settle::Finished(block.command_generation - 1)
+		settle: if block.commands.running.is_some() && block.commands.generation > 0 {
+			Settle::Finished(block.commands.generation - 1)
 		} else {
 			Settle::Deadline
 		},
@@ -826,13 +826,13 @@ pub fn context(app: &mut Tern, target: Option<u64>) -> String {
 		.find(|x| x.id == s.space)
 		.map_or_default(|x| x.name.as_str());
 	let tabs = s.space_tabs(s.space);
-	if let Some(at) = tabs.iter().position(|&i| i == s.active) {
+	if let Some(at) = tabs.iter().position(|&i| i == s.nav.active) {
 		let _ = writeln!(
 			out,
 			"Window: session \"{space}\", tab {} of {} \"{}\"",
 			at + 1,
 			tabs.len(),
-			s.tab_title(&s.tabs[s.active])
+			s.tab_title(&s.tabs[s.nav.active])
 		);
 	}
 	out.push_str("Window outline:\n");
@@ -903,7 +903,7 @@ fn outline(app: &Tern, out: &mut String) {
 				s.tab_number(tab.id).unwrap_or_default(),
 				tab.id,
 				s.tab_title(tab),
-				if index == s.active && tab.space == s.space {
+				if index == s.nav.active && tab.space == s.space {
 					" (active)"
 				} else {
 					""
@@ -977,10 +977,15 @@ pub fn describe(app: &Tern, pane: &Pane) -> String {
 			let _ = write!(out, " · {}", display_path(&g.root));
 		},
 		Body::Program if pane.plugin.is_none() => {
-			let _ = write!(out, " · {}", display_path(&pane.cwd));
-			if let Some(run) = pane.running.as_ref().filter(|r| !r.line.is_empty()) {
+			let _ = write!(out, " · {}", display_path(&pane.dir.path));
+			if let Some(run) = pane
+				.commands
+				.running
+				.as_ref()
+				.filter(|r| !r.line.is_empty())
+			{
 				let _ = write!(out, " · running `{}`", run.line);
-			} else if let Some(last) = &pane.last {
+			} else if let Some(last) = &pane.commands.last {
 				let _ = write!(out, " · last `{}` exited {}", last.line, last.status);
 			}
 			if let Some(status) = pane.exited {
@@ -993,13 +998,13 @@ pub fn describe(app: &Tern, pane: &Pane) -> String {
 		// This conversation, which works nowhere in particular.
 		Body::Carly => {},
 		_ => {
-			let _ = write!(out, " · {}", display_path(&pane.cwd));
+			let _ = write!(out, " · {}", display_path(&pane.dir.path));
 		},
 	}
 	if app.session.is_pip(pane.id) {
 		out.push_str(" · floating");
 	}
-	if pane.alert.is_some() {
+	if pane.signals.alert.is_some() {
 		out.push_str(" · needs attention");
 	}
 	out
@@ -1080,7 +1085,7 @@ fn inspect(app: &Tern, args: &Value) -> Answer {
 					json!({
 						"id": tab.id, "session": tab.space, "host": hosts::host_of(tab.id),
 						"position": s.tab_number(tab.id), "title": s.tab_title(tab), "name": tab.name,
-						"color": tab.color.map(|color| color.key()), "active": index == s.active,
+						"color": tab.color.map(|color| color.key()), "active": index == s.nav.active,
 						"focused": tab.focus, "zoomed": tab.zoomed, "layout": tab.root,
 						"floating": tab.pips, "panes": tab.blocks(), "visible": tab.visible(),
 					})
@@ -1379,7 +1384,7 @@ fn send_input(app: &mut Tern, args: &Value) -> Outcome {
 	};
 	let label = describe(app, pane);
 	let settle = if submit {
-		Settle::Finished(pane.command_generation)
+		Settle::Finished(pane.commands.generation)
 	} else {
 		Settle::Deadline
 	};
@@ -1458,7 +1463,7 @@ fn tail_of(text: &str, lines: usize) -> String {
 
 /// A completion belongs to this submission only if its start came later.
 fn command_finished(pane: &Pane, before: u64) -> bool {
-	pane.running.is_none() && pane.finished_generation.is_some_and(|id| id > before)
+	pane.commands.running.is_none() && pane.commands.finished.is_some_and(|id| id > before)
 }
 
 #[cfg(test)]
@@ -1603,9 +1608,9 @@ mod tests {
 		);
 		let id = session.focus_id().unwrap();
 		let pane = session.pane_mut(id).unwrap();
-		pane.command_generation = 7;
-		pane.finished_generation = Some(7);
-		pane.last = Some(crate::session::Finished {
+		pane.commands.generation = 7;
+		pane.commands.finished = Some(7);
+		pane.commands.last = Some(crate::session::Finished {
 			line:   "same command".into(),
 			status: 130,
 			took:   Duration::from_secs(2),
@@ -1621,13 +1626,14 @@ mod tests {
 		let now = started + MIN_SETTLE;
 		assert!(finish(&app, &wait, now).is_none(), "predecessor finished during prompt hook");
 		let pane = app.session.pane_mut(id).unwrap();
-		pane.command_generation = 8;
-		pane.running = Some(crate::session::Running { line: "same command".into(), started });
+		pane.commands.generation = 8;
+		pane.commands.running =
+			Some(crate::session::Running { line: "same command".into(), started });
 		assert!(finish(&app, &wait, now).is_none());
 		let pane = app.session.pane_mut(id).unwrap();
-		pane.running = None;
-		pane.finished_generation = Some(8);
-		pane.last.as_mut().unwrap().status = 0;
+		pane.commands.running = None;
+		pane.commands.finished = Some(8);
+		pane.commands.last.as_mut().unwrap().status = 0;
 		let answer = finish(&app, &wait, now).unwrap();
 		assert!(!answer.error);
 		assert!(answer.text.contains("status 0"), "same text and duration, different lifecycle");
@@ -1667,7 +1673,7 @@ mod tests {
 		let mut app = command_app();
 		let failed = app.session.focus_id().unwrap();
 		app.session.rename_tab(Some("Build"));
-		app.session.pane_mut(failed).unwrap().last = Some(crate::session::Finished {
+		app.session.pane_mut(failed).unwrap().commands.last = Some(crate::session::Finished {
 			line:   "false".into(),
 			status: 1,
 			took:   Duration::from_secs(1),
@@ -1675,7 +1681,7 @@ mod tests {
 		app.session.new_tab();
 		app.session.rename_tab(Some("Workers"));
 		let running = app.session.focus_id().unwrap();
-		app.session.pane_mut(running).unwrap().running =
+		app.session.pane_mut(running).unwrap().commands.running =
 			Some(crate::session::Running { line: "sleep 3600".into(), started: Instant::now() });
 		app.session.split(crate::layout::Axis::Row);
 		let parked = app.session.focus_id().unwrap();
@@ -1696,7 +1702,7 @@ mod tests {
 	fn request_context_leaves_out_agent_screens() {
 		let mut app = command_app();
 		let pane = app.session.focus_id().unwrap();
-		app.session.pane_mut(pane).unwrap().running =
+		app.session.pane_mut(pane).unwrap().commands.running =
 			Some(crate::session::Running { line: "omp".into(), started: Instant::now() });
 		let text = context(&mut app, Some(pane));
 		assert!(text.contains("an agent session; its transcript is not shared"), "{text}");
@@ -1732,7 +1738,7 @@ mod tests {
 	fn open_focuses_a_block_in_another_tab_and_switches_tabs() {
 		let mut app = command_app();
 		let first = app.session.focus_id().unwrap();
-		let first_tab = app.session.active;
+		let first_tab = app.session.nav.active;
 		app.session.new_tab();
 		let second = app.session.focus_id().unwrap();
 		assert_ne!(first, second);
@@ -1740,7 +1746,7 @@ mod tests {
 		let answer = direct_call(&mut app, "open", json!({ "block": first.to_string() }));
 		assert!(!answer.error, "{}", answer.text);
 		assert_eq!(app.session.focus_id(), Some(first));
-		assert_eq!(app.session.active, first_tab);
+		assert_eq!(app.session.nav.active, first_tab);
 
 		let answer = direct_call(&mut app, "open", json!({ "tab": "2" }));
 		assert!(!answer.error, "{}", answer.text);
@@ -1778,8 +1784,8 @@ mod tests {
 		let id = reply["block"].as_u64().expect("block id");
 		let pane = app.session.pane(id).expect("agent block");
 		assert_eq!(super::super::super::read::kind(pane), "agent");
-		assert_eq!(pane.agent_prompt.as_deref(), Some("fix the build"));
-		assert!(pane.agent_pending && pane.carly_turn);
+		assert_eq!(pane.agent.prompt.as_deref(), Some("fix the build"));
+		assert!(pane.agent.pending && pane.agent.carly_turn);
 		assert_eq!(app.session.focus_id(), Some(id));
 
 		let busy = direct_call(

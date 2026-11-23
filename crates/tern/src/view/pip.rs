@@ -2282,7 +2282,7 @@ fn sync_tabs(app: &mut Tern, tabs: &[Stashed], prev: &[Placed]) {
 			let pane = app.session.pane(t.pane);
 			let name = pane.map_or_default(|p| p.label());
 			let glyph = pane.map_or(Icon::Terminal, crate::session::Pane::icon);
-			let alert = pane.is_some_and(|p| p.alert.is_some());
+			let alert = pane.is_some_and(|p| p.signals.alert.is_some());
 			let ui = &mut app.ui;
 			ui.clear_children(node);
 			let chev = if t.side == Side::Right {
@@ -2871,7 +2871,7 @@ fn note_moved(app: &mut Tern, id: u64, docked: Option<(u64, Dir)>) {
 		},
 		(None, None) => return,
 	};
-	app.session.plugin_events.push(event);
+	app.session.plugin.events.push(event);
 }
 
 /// The press ended without a release (canceled, capture lost): the card
@@ -3981,7 +3981,8 @@ mod tests {
 		let tab = app.session.tab().expect("a tab").id;
 		let moved = |app: &mut Tern| -> Vec<Event> {
 			app.session
-				.plugin_events
+				.plugin
+				.events
 				.drain(..)
 				.filter(|e| matches!(e, Event::FloatMoved { .. }))
 				.collect()

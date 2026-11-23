@@ -228,7 +228,7 @@ pub fn send(app: &mut Tern) {
 
 /// Pastes `snippet` into agent block `pane`'s prompt and focuses it there.
 pub fn deliver(app: &mut Tern, pane: u64, snippet: &Snippet) {
-	let Some(cwd) = app.session.pane(pane).map(|p| p.cwd.clone()) else {
+	let Some(cwd) = app.session.pane(pane).map(|p| p.dir.path.clone()) else {
 		return;
 	};
 	let text = snippet.prompt(hosts::host_of(pane), &cwd);

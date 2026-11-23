@@ -346,7 +346,7 @@ impl HostBrain {
 			},
 			// A session waits for the link to come back.
 			None if self.session.is_none() => {
-				self.notice = Some(match host.state {
+				self.notice = Some(match host.link.state {
 					HostState::Failed(_) => Notice::Offline(self.name.clone()),
 					_ => Notice::Connecting(self.name.clone()),
 				});

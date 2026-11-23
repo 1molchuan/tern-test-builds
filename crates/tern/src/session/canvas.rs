@@ -104,7 +104,7 @@ impl Session {
 		let cwd = self
 			.focused()
 			.filter(|p| super::hosts::host_of(p.id) == host)
-			.map_or_else(|| self.start_dir(), |p| p.cwd.clone());
+			.map_or_else(|| self.start_dir(), |p| p.dir.path.clone());
 		let focus = self.focus_id();
 		let id = self.id_on(host);
 		self.push_pane(Pane::canvas_block(id, cwd, block));

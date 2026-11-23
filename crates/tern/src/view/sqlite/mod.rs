@@ -962,7 +962,7 @@ fn connect(app: &mut Tern, id: u64) -> bool {
 		None => {
 			let state = session
 				.host(host)
-				.map_or_else(|| String::from("Not connected"), |h| h.state.describe());
+				.map_or_else(|| String::from("Not connected"), |h| h.link.state.describe());
 			view.phase = Phase::Unhosted(
 				format!("{name} isn't connected"),
 				format!("{state}. The database opens once {name} is back."),

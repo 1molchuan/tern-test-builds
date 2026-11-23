@@ -151,13 +151,7 @@ pub fn attach(ui: &mut Ui<Tern>, host: NodeId, list: List) {
 /// A press on tab `tab` in `list`: a primary one (not ⌃ on a Mac, not a
 /// finger or a pen that touches as one) arms a drag.
 pub fn arm(app: &mut Tern, list: List, tab: u64, ev: &Event) {
-	let Some(space) = app
-		.session
-		.tabs
-		.iter()
-		.find(|t| t.id == tab)
-		.map(|t| t.space)
-	else {
+	let Some(space) = app.session.tab_by_id(tab).map(|t| t.space) else {
 		return;
 	};
 	start(app, list, What::Tab, tab, space, ev);

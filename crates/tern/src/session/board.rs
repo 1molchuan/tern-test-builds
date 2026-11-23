@@ -218,7 +218,7 @@ mod tests {
 		let first = s
 			.new_board(LOCAL, path.clone(), Where::Default)
 			.expect("a block");
-		assert_eq!(s.pane(first).map(|p| p.cwd.clone()), Some(PathBuf::from("/work")));
+		assert_eq!(s.pane(first).map(|p| p.dir.path.clone()), Some(PathBuf::from("/work")));
 		let other = s.new_board(LOCAL, PathBuf::from("/work/b.md"), Where::Default);
 		assert_ne!(other, Some(first));
 		assert_eq!(s.new_board(LOCAL, path.clone(), Where::Default), Some(first));

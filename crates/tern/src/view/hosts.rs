@@ -377,7 +377,7 @@ pub(super) fn set_dot(ui: &mut stencil_ui::Ui<Tern>, dot: NodeId, state: &HostSt
 
 /// The title of a host control: name, state, then the action.
 fn host_title(host: &Host, action: &str) -> String {
-	format!("{} · {} · {action}", host.name, host.state.describe())
+	format!("{} · {} · {action}", host.name, host.link.state.describe())
 }
 
 /// Shows the current session's host on the buttons (hidden on this
@@ -385,7 +385,7 @@ fn host_title(host: &Host, action: &str) -> String {
 pub fn sync(app: &mut Tern) {
 	let s = &app.session;
 	let current = s.host(s.current_host()).filter(|h| !h.is_local());
-	let next = Shown(current.map(|h| (h.name.clone(), h.state.clone())));
+	let next = Shown(current.map(|h| (h.name.clone(), h.link.state.clone())));
 	if app.hosts.shown.as_ref() != Some(&next) {
 		let title = current.map_or_default(|h| host_title(h, "Host details"));
 		let h = &app.hosts;
@@ -776,9 +776,9 @@ fn render_popover(app: &mut Tern) {
 	};
 	let next = Card {
 		name:     host.name.clone(),
-		state:    host.state.clone(),
+		state:    host.link.state.clone(),
 		address:  host.address().to_owned(),
-		chain:    host.identity.clone(),
+		chain:    host.link.identity.clone(),
 		local:    host.is_local(),
 		named:    app.session.named(host),
 		current:  app.session.current_host() == id,
@@ -1054,7 +1054,7 @@ pub fn pick(app: &mut Tern, id: HostId) {
 		&& app
 			.session
 			.host(id)
-			.is_some_and(|h| matches!(h.state, HostState::Failed(_)))
+			.is_some_and(|h| matches!(h.link.state, HostState::Failed(_)))
 		&& app.session.host_spaces(id).is_empty()
 	{
 		app.session.retry_host(id);
@@ -1307,7 +1307,7 @@ pub fn describe(app: &Tern, host: &Host) -> String {
 	} else {
 		""
 	};
-	let state = match &host.state {
+	let state = match &host.link.state {
 		HostState::Connected if host.is_local() => String::from(hosts::THIS_MACHINE_LABEL),
 		state => state.describe(),
 	};
@@ -1561,7 +1561,7 @@ fn copy_print(app: &mut Tern) {
 		.dialog
 		.pending
 		.and_then(|id| app.session.host(id))
-		.map(|h| h.state.clone())
+		.map(|h| h.link.state.clone())
 	else {
 		return;
 	};
@@ -2033,7 +2033,7 @@ fn primary(app: &Tern) -> Primary {
 	let failed = d
 		.pending
 		.and_then(|id| app.session.host(id))
-		.is_some_and(|h| h.settable && matches!(h.state, HostState::Failed(_)));
+		.is_some_and(|h| h.settable && matches!(h.link.state, HostState::Failed(_)));
 	let picked = ssh_named(app).is_some();
 	if failed {
 		Primary::SetUpInstead
@@ -2105,7 +2105,7 @@ fn cancel_dialog(app: &mut Tern) {
 			&& app
 				.session
 				.host(id)
-				.is_some_and(|h| h.state != HostState::Connected)
+				.is_some_and(|h| h.link.state != HostState::Connected)
 		{
 			app.session.disconnect_host(id);
 		}
@@ -2132,7 +2132,7 @@ fn dialog_key(app: &mut Tern, ev: &mut Event) {
 				.dialog
 				.pending
 				.and_then(|id| app.session.host(id))
-				.is_some_and(|h| matches!(h.state, HostState::Verify(_)));
+				.is_some_and(|h| matches!(h.link.state, HostState::Verify(_)));
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			if !verifying && setup::showing(app) {
 				setup::enter(app);
@@ -2232,7 +2232,7 @@ fn sync_dialog(app: &mut Tern) {
 	let pending = app.hosts.dialog.pending;
 	let state_now = pending
 		.and_then(|id| app.session.host(id))
-		.map(|h| h.state.clone());
+		.map(|h| h.link.state.clone());
 	// The phone keeps the verify step while the trust it started connects,
 	// its pill saying Connecting….
 	let trusting = app.hosts.dialog.sheet.is_some_and(|s| s.trusting)
@@ -2242,7 +2242,7 @@ fn sync_dialog(app: &mut Tern) {
 	setup::sync(app, verifying);
 	let setting_up = setting_up(app);
 	let host = pending.and_then(|id| app.session.host(id));
-	let next = (pending, host.map(|h| h.state.clone()), setting_up);
+	let next = (pending, host.map(|h| h.link.state.clone()), setting_up);
 	if app.hosts.dialog.shown.as_ref() == Some(&next) {
 		return;
 	}
@@ -2346,7 +2346,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		serde_json::json!({
 			"address": address(app),
 			"host": host.map(|h| h.name.clone()),
-			"state": host.map(|h| h.state.describe()),
+			"state": host.map(|h| h.link.state.describe()),
 			"peers": app.hosts.dialog.found.len(),
 			"ssh": app.hosts.dialog.ssh.len(),
 			"primary": primary(app).label(),
@@ -2358,9 +2358,9 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		"hosts": app.session.hosts().iter().map(|h| serde_json::json!({
 			"name": h.name,
 			"address": h.address(),
-			"state": h.state.describe(),
+			"state": h.link.state.describe(),
 			"sessions": app.session.host_spaces(h.id).len(),
-			"identity": h.identity.as_ref().map(ToString::to_string),
+			"identity": h.link.identity.as_ref().map(ToString::to_string),
 			"tern": h.service().map(|s| s.version),
 			"update": update_state(app, h.id),
 		})).collect::<Vec<_>>(),

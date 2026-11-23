@@ -123,10 +123,10 @@ impl Shown {
 			tab:          s.tab().map(|t| t.id),
 			focus:        s.focus_id(),
 			zoomed:       s.tab().is_some_and(|t| t.zoomed),
-			events:       s.plugin_events.len(),
-			plugin_focus: s.plugin_focus,
-			previous:     s.previous_tab,
-			recent:       s.recent.get(&s.space).copied(),
+			events:       s.plugin.events.len(),
+			plugin_focus: s.plugin.focus,
+			previous:     s.nav.previous_tab,
+			recent:       s.nav.recent.get(&s.space).copied(),
 		}
 	}
 
@@ -134,43 +134,44 @@ impl Shown {
 	pub(crate) fn restore(self, s: &mut Session) {
 		s.space = self.space;
 		if self.tab.is_none() {
-			s.active = s.tabs.len();
+			s.nav.active = s.tabs.len();
 		} else if let Some(at) = self
 			.tab
-			.and_then(|id| s.tabs.iter().position(|t| t.id == id))
+			.and_then(|id| s.tab_index(id))
 			.filter(|at| s.tabs[*at].space == self.space)
 		{
-			s.active = at;
+			s.nav.active = at;
 			let tab = &mut s.tabs[at];
 			if let Some(focus) = self.focus.filter(|id| tab.holds(*id)) {
 				tab.focus = focus;
 				tab.zoomed = self.zoomed;
 			}
 		} else if let Some(at) = s.tabs.iter().position(|t| t.space == self.space) {
-			s.active = at;
+			s.nav.active = at;
 		} else {
-			s.active = s.tabs.len();
+			s.nav.active = s.tabs.len();
 		}
 		let mut at = 0;
-		s.plugin_events.retain(|event| {
+		s.plugin.events.retain(|event| {
 			let keep = at < self.events || !matches!(event, crate::plugins::Event::Focus { .. });
 			at += 1;
 			keep
 		});
 		let focus = s.tab().map(|t| (t.focus, t.id));
-		s.plugin_focus = focus.map(|(pane, _)| pane);
-		if s.plugin_focus != self.plugin_focus
+		s.plugin.focus = focus.map(|(pane, _)| pane);
+		if s.plugin.focus != self.plugin_focus
 			&& let Some((pane, tab)) = focus
 		{
-			s.plugin_events
+			s.plugin
+				.events
 				.push(crate::plugins::Event::Focus { pane, tab });
 		}
-		s.shown_tab = s.tab().map(|t| t.id);
-		s.previous_tab = self.previous;
+		s.nav.shown_tab = s.tab().map(|t| t.id);
+		s.nav.previous_tab = self.previous;
 		if let Some(tab) = self.recent {
-			s.recent.insert(self.space, tab);
+			s.nav.recent.insert(self.space, tab);
 		} else {
-			s.recent.remove(&self.space);
+			s.nav.recent.remove(&self.space);
 		}
 		s.note_host_space();
 	}
@@ -256,7 +257,7 @@ pub struct TabArrangement {
 impl Session {
 	/// The one-based position of tab `id` in its session.
 	pub fn tab_number(&self, id: u64) -> Option<usize> {
-		let tab = self.tabs.iter().find(|t| t.id == id)?;
+		let tab = self.tab_by_id(id)?;
 		self
 			.tabs
 			.iter()
@@ -303,7 +304,7 @@ impl Session {
 
 	/// Reads tab `id`'s tree without internal split ids.
 	pub fn tree(&self, id: u64) -> Option<TabLayout> {
-		let tab = self.tabs.iter().find(|t| t.id == id)?;
+		let tab = self.tab_by_id(id)?;
 		Some(TabLayout {
 			tab:    id,
 			root:   TabTree::of(&tab.root),
@@ -380,7 +381,7 @@ impl Session {
 			})
 			.or_else(|| self.tabs.iter().position(|t| t.space == self.space));
 		if let Some(at) = at {
-			self.active = at;
+			self.nav.active = at;
 			self.space = self.tabs[at].space;
 			if let Some(focus) = focus {
 				self.tabs[at].focus = focus;
@@ -394,14 +395,16 @@ impl Session {
 		for tab in &self.tabs {
 			if !next.iter().any(|t| t.id == tab.id) {
 				self
-					.plugin_events
+					.plugin
+					.events
 					.push(crate::plugins::Event::TabClosed { tab: tab.id });
 			}
 		}
 		for tab in next {
 			if !self.tabs.iter().any(|t| t.id == tab.id) {
 				self
-					.plugin_events
+					.plugin
+					.events
 					.push(crate::plugins::Event::TabCreated { tab: tab.id });
 			}
 		}
@@ -517,7 +520,7 @@ impl Session {
 					.max_by_key(|t| {
 						(
 							group.blocks.iter().filter(|id| t.holds(**id)).count(),
-							std::cmp::Reverse(self.tabs.iter().position(|old| old.id == t.id)),
+							std::cmp::Reverse(self.tab_index(t.id)),
 						)
 					})
 					.filter(|t| group.blocks.is_empty() || group.blocks.iter().any(|p| t.holds(*p)))
@@ -650,14 +653,14 @@ impl Session {
 			self.unpark(id);
 		}
 		if let Some(at) = focused.and_then(|id| self.tab_of(id)) {
-			self.active = at;
+			self.nav.active = at;
 			self.space = self.tabs[at].space;
 			self.tabs[at].focus = focused.expect("focused block");
-		} else if let Some(at) = shown.and_then(|id| self.tabs.iter().position(|t| t.id == id)) {
-			self.active = at;
+		} else if let Some(at) = shown.and_then(|id| self.tab_index(id)) {
+			self.nav.active = at;
 		}
 		for (id, _) in groups.iter().filter(|(_, g)| g.name.is_some()) {
-			let Some(at) = self.tabs.iter().position(|t| t.id == *id) else {
+			let Some(at) = self.tab_index(*id) else {
 				continue;
 			};
 			let label = self.pane(self.tabs[at].focused_leaf()).map(Pane::label);
@@ -810,10 +813,10 @@ mod tests {
 		let (mut s, panes) = three();
 		let shown = s.tab().expect("shown").id;
 		let space = s.space;
-		s.pane_mut(panes[0]).expect("pane").alert = Some(Alert::Bell);
+		s.pane_mut(panes[0]).expect("pane").signals.alert = Some(Alert::Bell);
 		assert!(s.move_pane(panes[0], panes[2], Place::Edge(Dir::Down)));
 		assert_eq!((s.space, s.tab().expect("shown").id), (space, shown));
-		assert_eq!(s.pane(panes[0]).and_then(|p| p.alert), Some(Alert::Bell));
+		assert_eq!(s.pane(panes[0]).and_then(|p| p.signals.alert), Some(Alert::Bell));
 		let to = s.tab_of(panes[0]).expect("destination");
 		assert_eq!(s.tabs[to].focus, panes[0]);
 		assert!(s.move_pane(panes[0], panes[2], Place::Float(Corner::TopRight)));
@@ -821,9 +824,9 @@ mod tests {
 		assert_eq!(s.tabs[s.tab_of(panes[2]).expect("destination")].focus, panes[2]);
 		let other = s.new_space(Some(String::from("other")));
 		s.focus(panes[3]);
-		let active = s.active;
+		let active = s.nav.active;
 		assert!(s.move_pane_to_space(panes[0], other));
-		assert_eq!((s.space, s.active), (space, active));
+		assert_eq!((s.space, s.nav.active), (space, active));
 	}
 
 	#[test]
@@ -893,13 +896,7 @@ mod tests {
 		let (tab, missing) = s.build_tab(s.space, &spec);
 		assert!(missing.is_empty());
 		let layout = s.tree(tab.expect("tab")).expect("tree");
-		let leaves = s
-			.tabs
-			.iter()
-			.find(|t| t.id == layout.tab)
-			.expect("tab")
-			.root
-			.leaves();
+		let leaves = s.tab_by_id(layout.tab).expect("tab").root.leaves();
 		assert_eq!(layout.root, TabTree::Split {
 			axis:  Axis::Column,
 			ratio: 0.3,
@@ -980,7 +977,8 @@ mod tests {
 			before_panes
 		);
 		assert!(
-			s.plugin_events
+			s.plugin
+				.events
 				.iter()
 				.any(|e| matches!(e, crate::plugins::Event::TabClosed { .. }))
 		);

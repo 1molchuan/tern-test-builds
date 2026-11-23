@@ -635,7 +635,7 @@ fn find(app: &mut Tern) -> Option<Over> {
 		let pane = session.pane(over.pane)?;
 		// A directory on yet another machine (ssh from the pane): nothing
 		// here can reach its files.
-		if pane.cwd_host.is_some() {
+		if pane.dir.host.is_some() {
 			return None;
 		}
 		let host = hosts::host_of(pane.id);
@@ -676,7 +676,7 @@ fn find(app: &mut Tern) -> Option<Over> {
 		} else {
 			Path::new("~")
 		};
-		pathlink::resolve_in(&mut t.path, host, &links.written, &pane.cwd, home);
+		pathlink::resolve_in(&mut t.path, host, &links.written, &pane.dir.path, home);
 		let cells = &links.row.cells;
 		*t = Target {
 			on: true,
@@ -1119,7 +1119,7 @@ fn fit_pane(app: &mut Tern, id: u64, root: NodeId) {
 		cols:    screen.cols(),
 		rows:    screen.rows(),
 	};
-	if m.scan != Some(key) || m.cwd != pane.cwd {
+	if m.scan != Some(key) || m.cwd != pane.dir.path {
 		let host = hosts::host_of(id);
 		// Another machine's `~` stays as written: its hub expands it.
 		let home = if hosts::on_this_machine(host) {
@@ -1129,9 +1129,9 @@ fn fit_pane(app: &mut Tern, id: u64, root: NodeId) {
 		};
 		// A directory on yet another machine (ssh from the pane): its paths
 		// link nothing; URLs still do.
-		let cwd = pane.cwd_host.is_none().then_some(pane.cwd.as_path());
+		let cwd = pane.dir.host.is_none().then_some(pane.dir.path.as_path());
 		scan(&mut m.marks, line, written, screen, key, host, cwd, home);
-		m.cwd.clone_from(&pane.cwd);
+		m.cwd.clone_from(&pane.dir.path);
 		m.scan = Some(key);
 		m.place = None;
 		#[cfg(not(target_arch = "wasm32"))]

@@ -753,7 +753,7 @@ fn sync_hello(app: &mut Tern) {
 	let waits = super::link::cold_host(&app.session)
 		.filter(|_| greets)
 		.map(|h| {
-			let failed = matches!(h.state, crate::session::hosts::HostState::Failed(_));
+			let failed = matches!(h.link.state, crate::session::hosts::HostState::Failed(_));
 			(h.name.clone(), failed)
 		});
 	if waits == app.phone.waits {
@@ -824,7 +824,7 @@ fn who(app: &Tern) -> Who {
 	let name = account::signed_in_as(app).map_or_else(
 		|| {
 			host
-				.and_then(|h| h.identity.as_ref())
+				.and_then(|h| h.link.identity.as_ref())
 				.map(|i| i.acting().user.clone())
 				.or_else(|| host.map(|h| h.name.clone()))
 				.unwrap_or_default()
@@ -1040,7 +1040,7 @@ fn sheet(app: &Tern) -> Sheet {
 						run: s
 							.pane(tab.focus)
 							.filter(|p| p.busy())
-							.and_then(|p| p.running.as_ref())
+							.and_then(|p| p.commands.running.as_ref())
 							.map(|r| r.line.clone())
 							.filter(|l| !l.is_empty()),
 						mark: mark(s, tab),
@@ -1067,13 +1067,13 @@ fn sheet(app: &Tern) -> Sheet {
 		who: who(app),
 		host: host.map_or_default(|h| h.name.clone()),
 		user: host
-			.and_then(|h| h.identity.as_ref())
+			.and_then(|h| h.link.identity.as_ref())
 			.map(|i| format!("@{}", i.acting().user)),
 		link: host.filter(|h| !h.is_local()).map(|h| {
-			let (words, tone) = link(&h.state);
-			(words, tone, h.state.describe())
+			let (words, tone) = link(&h.link.state);
+			(words, tone, h.link.state.describe())
 		}),
-		retry: host.is_some_and(|h| !h.is_local() && h.state.retryable()),
+		retry: host.is_some_and(|h| !h.is_local() && h.link.state.retryable()),
 		counts: [tabs.len(), spaces.len(), running],
 		needs: s.inbox.len(),
 		spaces,
@@ -1466,12 +1466,7 @@ fn paint_cards(app: &mut Tern, spaces: NodeId) {
 		let Some(shot) = app.ui.children(card).first().copied() else {
 			continue;
 		};
-		let focus = app
-			.session
-			.tabs
-			.iter()
-			.find(|t| t.id == tab)
-			.map(|t| t.focus);
+		let focus = app.session.tab_by_id(tab).map(|t| t.focus);
 		let thumb = focus
 			.and_then(|pane| app.thumbs.pane_painter(tab, pane))
 			.or_else(|| app.thumbs.painter(tab));
@@ -1545,13 +1540,7 @@ fn fold(app: &mut Tern, id: u64) {
 /// Parks tab `id`'s panes (its row's swipe): they wait in Parked for
 /// later, and the tab goes.
 fn park_tab(app: &mut Tern, id: u64) {
-	let Some(leaves) = app
-		.session
-		.tabs
-		.iter()
-		.find(|t| t.id == id)
-		.map(|t| t.root.leaves())
-	else {
+	let Some(leaves) = app.session.tab_by_id(id).map(|t| t.root.leaves()) else {
 		return;
 	};
 	park_panes(app, &leaves);

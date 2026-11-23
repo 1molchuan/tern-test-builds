@@ -194,6 +194,7 @@ impl Program {
 			return Self::Agent;
 		}
 		let running = pane
+			.commands
 			.running
 			.as_ref()
 			.map(|r| r.line.trim())
@@ -206,7 +207,7 @@ impl Program {
 		}
 		let titled = pane.title().map_or(Self::Other, Self::of_line);
 		match titled {
-			Self::Other if pane.running.is_some() => Self::Other,
+			Self::Other if pane.commands.running.is_some() => Self::Other,
 			Self::Other => Self::Shell,
 			program => program,
 		}
@@ -643,12 +644,14 @@ fn last_component(word: &str) -> String {
 /// `Claude Code`); a shell or a bare path names the directory.
 pub fn tidy(pane: &Pane) -> String {
 	let source = pane
+		.commands
 		.running
 		.as_ref()
 		.map(|r| r.line.trim())
 		.filter(|l| !l.is_empty())
 		.or_else(|| Some(pane.title.trim()).filter(|t| !t.is_empty()));
-	let label = source.map_or_else(|| dir_name(&pane.cwd), |text| tidy_text(text, &pane.cwd));
+	let label =
+		source.map_or_else(|| dir_name(&pane.dir.path), |text| tidy_text(text, &pane.dir.path));
 	ellipsize(&label)
 }
 

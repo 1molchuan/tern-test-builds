@@ -55,6 +55,7 @@ pub use super::wire::Depth;
 use super::wire::{ClientKind, DecodeError};
 use super::{
 	identity::Identity,
+	looks::Looks,
 	omp::OmpFailure,
 	wire::{
 		self, Event, Events, Inspect, ProcessInfo, PushGrant, Reply, Request, Spawn, Summary, Until,
@@ -1175,12 +1176,12 @@ impl Client {
 		};
 		// The daemon's screen takes the config shown now; its values follow.
 		let (surfaces, prompt) = {
-			let session = self.shared.session.lock();
+			let looks = &self.shared.session.lock().looks;
 			let shown = spawn
 				.prompt
 				.is_some()
-				.then(|| session.preview.as_ref().unwrap_or(&session.prompt).clone());
-			(session.surfaces, shown)
+				.then(|| looks.preview.as_ref().unwrap_or(&looks.prompt).clone());
+			(looks.surfaces, shown)
 		};
 		let mut screen = Screen::with_config(spawn.cols, spawn.rows, config);
 		screen.set_surface_env(surfaces);
@@ -1207,7 +1208,7 @@ impl Client {
 		};
 		let mut screen = Screen::restore(&screen, config.clone())
 			.unwrap_or_else(|_| Screen::with_config(size.0, size.1, config));
-		screen.set_surface_env(self.shared.session.lock().surfaces);
+		screen.set_surface_env(self.shared.session.lock().looks.surfaces);
 		if let Some(news) = news {
 			news.apply(&mut screen);
 		}
@@ -1304,9 +1305,9 @@ impl Client {
 	/// from now on, ending any preview ([`Client::prompt_preview`]).
 	pub fn prompt_config(&self, config: PromptConfig) {
 		{
-			let mut session = self.shared.session.lock();
-			session.prompt.clone_from(&config);
-			session.preview = None;
+			let looks = &mut self.shared.session.lock().looks;
+			looks.prompt.clone_from(&config);
+			looks.preview = None;
 		}
 		self.shared.send(&Request::PromptConfig(config));
 	}
@@ -1315,7 +1316,13 @@ impl Client {
 	/// meanwhile) as `preview` says, without it being the config
 	/// ([`Client::prompt_config`]); `None` ends the preview.
 	pub fn prompt_preview(&self, preview: Option<PromptConfig>) {
-		self.shared.session.lock().preview.clone_from(&preview);
+		self
+			.shared
+			.session
+			.lock()
+			.looks
+			.preview
+			.clone_from(&preview);
 		self.shared.send(&Request::PromptPreview(preview));
 	}
 
@@ -1998,6 +2005,7 @@ impl Client {
 
 	/// Gives every program these colors.
 	pub fn theme(&self, theme: stencil_term::Theme) {
+		self.shared.session.lock().looks.theme = theme;
 		self.shared.send(&Request::Theme(Box::new(theme)));
 	}
 
@@ -2006,7 +2014,7 @@ impl Client {
 	/// connection hands out from now on ([`Client::spawn`],
 	/// [`Client::take_terminal`]) follow the same settings.
 	pub fn surfaces(&self, env: stencil_term::SurfaceEnv) {
-		self.shared.session.lock().surfaces = env;
+		self.shared.session.lock().looks.surfaces = env;
 		let stencil_term::SurfaceEnv {
 			enabled,
 			dark,
@@ -2038,6 +2046,7 @@ impl Client {
 	/// Says whether shells draw native prompt bars (the window's setting):
 	/// off, the daemon forks a shell without its prompt.
 	pub fn native_prompt(&self, on: bool) {
+		self.shared.session.lock().looks.native_prompt = on;
 		self.shared.send(&Request::NativePrompt(on));
 	}
 
@@ -2068,6 +2077,7 @@ impl Client {
 	/// Has every pane of the daemon keep at most `lines` lines of
 	/// scrollback, those started later too.
 	pub fn scrollback(&self, lines: usize) {
+		self.shared.session.lock().looks.scrollback = lines;
 		let lines = u64::try_from(lines).unwrap_or(u64::MAX);
 		self.shared.send(&Request::Scrollback { lines });
 	}

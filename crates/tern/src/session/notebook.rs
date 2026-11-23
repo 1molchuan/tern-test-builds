@@ -286,7 +286,7 @@ mod tests {
 		let first = s
 			.new_notebook(FileRef::local(path.clone()), Where::Default)
 			.expect("opens");
-		assert_eq!(s.pane(first).map(|p| p.cwd.clone()), Some(PathBuf::from("/work")));
+		assert_eq!(s.pane(first).map(|p| p.dir.path.clone()), Some(PathBuf::from("/work")));
 		let shell = s.new_notebook(FileRef::local("/work/b.ipynb"), Where::Default);
 		let shell = shell.expect("opens");
 		assert_ne!(shell, first);

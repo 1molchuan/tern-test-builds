@@ -354,16 +354,16 @@ impl CwdCard {
 		let host = s
 			.remote_host_of(pane.id)
 			.map(|h| h.name.clone())
-			.or_else(|| pane.cwd_host.clone());
-		let local = hosts::on_this_machine(on) && pane.cwd_host.is_none();
+			.or_else(|| pane.dir.host.clone());
+		let local = hosts::on_this_machine(on) && pane.dir.host.is_none();
 		let place = s.place(pane);
 		let git = s.git_of(pane.id).cloned();
 		if local {
 			let ask = Ask {
 				pane:    pane.id,
-				dir:     pane.cwd.clone(),
-				last:    pane.last.as_ref().map(|l| (l.status, l.took)),
-				running: pane.running.is_some(),
+				dir:     pane.dir.path.clone(),
+				last:    pane.commands.last.as_ref().map(|l| (l.status, l.took)),
+				running: pane.commands.running.is_some(),
 				git:     git.clone(),
 			};
 			if self.asked.as_ref() != Some(&ask) {
@@ -376,9 +376,13 @@ impl CwdCard {
 				self.waiting = false;
 			}
 		}
-		let listing = self.listing.as_ref().filter(|l| local && l.dir == pane.cwd);
+		let listing = self
+			.listing
+			.as_ref()
+			.filter(|l| local && l.dir == pane.dir.path);
 		let name = pane
-			.cwd
+			.dir
+			.path
 			.file_name()
 			.map_or_else(|| place.path.clone(), |n| n.to_string_lossy().into_owned());
 		let kinds = match listing.map(|l| &l.read) {
@@ -389,7 +393,8 @@ impl CwdCard {
 			name:     repo.name.clone(),
 			worktree: repo.worktree.clone(),
 			at:       pane
-				.cwd
+				.dir
+				.path
 				.strip_prefix(&repo.root)
 				.map_or_default(|p| p.display().to_string()),
 		});
@@ -400,7 +405,7 @@ impl CwdCard {
 			kinds,
 			host,
 			local,
-			crumbs: crumbs(&pane.cwd, &place.path),
+			crumbs: crumbs(&pane.dir.path, &place.path),
 			on,
 			repo,
 			git,
@@ -819,7 +824,7 @@ fn focused_dir(app: &Tern) -> Option<(HostId, PathBuf)> {
 	app.session
 		.focused()
 		.filter(|p| !p.is_carly())
-		.map(|p| (hosts::host_of(p.id), p.cwd.clone()))
+		.map(|p| (hosts::host_of(p.id), p.dir.path.clone()))
 }
 
 /// Copy path: the focused pane's folder on the clipboard, the button

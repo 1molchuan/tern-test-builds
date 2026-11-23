@@ -193,7 +193,7 @@ pub(super) fn staged(app: &mut Tern, id: u64) {
 		.map_or_else(|| file.path.display().to_string(), |n| n.to_string_lossy().into_owned());
 	let fail = |app: &mut Tern, why: String| {
 		touch::haptic(app, Haptic::Error);
-		app.session.toasts.push(Toast {
+		app.session.out.toast(Toast {
 			level: ToastLevel::Error,
 			text:  format!("Couldn't stage {name}"),
 			sub:   why,
@@ -236,7 +236,7 @@ pub(super) fn staged(app: &mut Tern, id: u64) {
 		}
 	}
 	touch::haptic(app, Haptic::Success);
-	app.session.toasts.push(Toast {
+	app.session.out.toast(Toast {
 		level: ToastLevel::Success,
 		text:  format!("{name} resolved · staged"),
 		sub:   String::new(),

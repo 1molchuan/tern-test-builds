@@ -361,7 +361,7 @@ pub fn call(
 					if failure.tripped
 						&& let Some(toast) = toast(p, &failure)
 					{
-						app.session.toasts.push(toast);
+						app.session.out.toast(toast);
 					}
 					state.borrow_mut().finished = true;
 					Err(failure.first_line().to_owned())
@@ -759,7 +759,7 @@ mod tests {
 		let first = crate::plugins::cx::agents::state(h.app.session.pane(id).expect("agent"));
 		assert!(first != "working" && first != "exited", "{first}");
 		assert_eq!(seen(&h), "");
-		h.app.session.pane_mut(id).expect("agent").agent_pending = true;
+		h.app.session.pane_mut(id).expect("agent").agent.pending = true;
 		look(&mut h);
 		look(&mut h);
 		let pane = crate::plugins::ops::lua_id(id);

@@ -63,7 +63,7 @@ fn fill(app: &mut Tern, page: NodeId) {
 		.enumerate()
 		.filter_map(|(i, &id)| {
 			let p = s.pane(id)?;
-			let sub = match p.running.as_ref().filter(|_| p.busy()) {
+			let sub = match p.commands.running.as_ref().filter(|_| p.busy()) {
 				Some(run) => format!("{} of {n} · {}", i + 1, run.line),
 				None => format!("{} of {n} · {}", i + 1, s.place(p).label),
 			};

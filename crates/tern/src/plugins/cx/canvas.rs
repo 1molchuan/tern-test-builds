@@ -296,7 +296,7 @@ pub(super) fn session_methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &m
 			}))?)?;
 		}
 		if let Some(host) = app.session.host(app.session.current_host()) {
-			for entry in host.catalog.ready() {
+			for entry in host.plugins.catalog.ready() {
 				for block in &entry.blocks {
 					out.push(lua.to_value(&json!({"kind": format!("{}.{}", entry.id, block.id),
 						"title": block.title, "icon": block.icon, "palette": block.palette}))?)?;

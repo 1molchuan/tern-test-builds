@@ -1059,7 +1059,7 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 				app.session.adopt_pane(handoff);
 			}
 			for tab in surplus {
-				if let Some(at) = app.session.tabs.iter().position(|t| t.id == tab) {
+				if let Some(at) = app.session.tab_index(tab) {
 					app.session.close_tab(at);
 				}
 			}
@@ -1075,8 +1075,8 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 			let dir = app
 				.session
 				.focused()
-				.filter(|p| p.cwd_host.is_none())
-				.map(|p| p.cwd.clone())
+				.filter(|p| p.dir.host.is_none())
+				.map(|p| p.dir.path.clone())
 				.filter(|dir| dir.is_dir())
 				.unwrap_or_else(|| app.session.settings.start_folder_dir());
 			match open(host, key, dir, Attach::Fresh) {

@@ -423,7 +423,7 @@ pub fn canvas_action(app: &mut Tern, event: &serde_json::Value) -> bool {
 		match result {
 			Ok(value) => !matches!(value, Value::Nil | Value::Boolean(false)),
 			Err(error) => {
-				app.session.toasts.push(crate::session::Toast {
+				app.session.out.toast(crate::session::Toast {
 					level: stencil_kit::ToastLevel::Error,
 					text:  String::from("Carly: canvas action failed"),
 					sub:   error.to_string(),

@@ -671,6 +671,7 @@ mod json;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod keepalive;
 pub(crate) mod legacy;
+pub mod looks;
 pub mod notebook;
 pub mod omp;
 #[cfg(not(target_arch = "wasm32"))]

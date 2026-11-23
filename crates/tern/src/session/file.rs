@@ -1117,7 +1117,7 @@ impl Session {
 			};
 			if let Some(path) = path {
 				block.file = FileRef { host: to.host, path };
-				pane.cwd = block.file.dir();
+				pane.dir.path = block.file.dir();
 				moved.push(id);
 			}
 		}
@@ -1134,14 +1134,14 @@ impl Session {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) fn open_env(&mut self, pane: u64) -> Vec<(String, String)> {
 		use crate::daemon::open::{Listener, WINDOW_PANE_ENV, WINDOW_SOCKET_ENV};
-		if self.opens.is_none() {
-			self.opens = Listener::start(self.waker_for(Source::Open))
+		if self.daemon.opens.is_none() {
+			self.daemon.opens = Listener::start(self.waker_for(Source::Open))
 				.inspect_err(|error| {
 					tracing::warn!(error = %error, "cannot start window file-open listener");
 				})
 				.ok();
 		}
-		self.opens.as_ref().map_or_default(|opens| {
+		self.daemon.opens.as_ref().map_or_default(|opens| {
 			vec![
 				(String::from(WINDOW_SOCKET_ENV), opens.socket().to_string_lossy().into_owned()),
 				(String::from(WINDOW_PANE_ENV), pane.to_string()),
@@ -1153,10 +1153,7 @@ impl Session {
 	/// call.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn take_opens(&self) -> Vec<crate::daemon::open::Incoming> {
-		self
-			.opens
-			.as_ref()
-			.map_or_default(crate::daemon::open::Listener::take)
+		self.daemon.take_opens()
 	}
 
 	/// Enables relay routing once a view owns this session and consumes
@@ -1165,11 +1162,10 @@ impl Session {
 	/// the requests to the daemon's structure-edit path.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) fn enable_open_routes(&mut self) {
-		if self.open_routes {
+		if !self.daemon.enable_open_routes() {
 			return;
 		}
-		self.open_routes = true;
-		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
+		for client in self.hosts.iter().filter_map(|h| h.link.client.as_ref()) {
 			client.take_opens();
 		}
 	}
@@ -1197,15 +1193,11 @@ impl Session {
 			},
 		};
 		request.pane = request.pane.map(|p| hosts::tagged(host, p));
-		self.relayed_opens.push((host, Incoming { request, reply }));
+		self
+			.out
+			.relayed_opens
+			.push((host, Incoming { request, reply }));
 		self.waker_for(Source::Open).wake();
-	}
-
-	/// The `tern open` requests the daemons relayed since the last call,
-	/// with the host each came from.
-	#[cfg(not(target_arch = "wasm32"))]
-	pub fn take_relayed_opens(&mut self) -> Vec<(HostId, crate::daemon::open::Incoming)> {
-		std::mem::take(&mut self.relayed_opens)
 	}
 
 	/// The daemon client of every attached host, for the file hub links
@@ -1214,7 +1206,7 @@ impl Session {
 		self
 			.hosts
 			.iter()
-			.filter_map(|h| Some((h.id, h.client.clone()?)))
+			.filter_map(|h| Some((h.id, h.link.client.clone()?)))
 			.collect()
 	}
 
@@ -1258,7 +1250,7 @@ impl Session {
 		let Some(pane) = self.pane_mut(id) else {
 			return;
 		};
-		pane.cwd = file.dir();
+		pane.dir.path = file.dir();
 		if let Body::File(block) = &mut pane.body {
 			block.show(file, rendered);
 		}
@@ -1285,7 +1277,7 @@ impl Session {
 		block.preview = preview;
 		let mut pane = Pane::file_block(id, block);
 		if note {
-			pane.cwd = self.start_dir();
+			pane.dir.path = self.start_dir();
 		}
 		self.push_pane(pane);
 		id
@@ -1524,12 +1516,12 @@ mod tests {
 	fn a_file_open_in_another_tab_is_revealed_there() {
 		let mut s = session();
 		let a = open(&mut s, "/tmp/a.md", Where::Tab);
-		let first = s.active;
+		let first = s.nav.active;
 		s.new_tab();
-		assert_ne!(s.active, first);
+		assert_ne!(s.nav.active, first);
 		let again = open(&mut s, "/tmp/a.md", Where::Default);
 		assert_eq!(again, Opened { id: a.id, fresh: false });
-		assert_eq!(s.active, first);
+		assert_eq!(s.nav.active, first);
 		assert_eq!(s.active_file(), Some(FileRef::local("/tmp/a.md")));
 	}
 
@@ -1619,7 +1611,7 @@ mod tests {
 	fn a_note_opens_rendered_beside_the_focus_and_is_never_taken_over() {
 		let mut s = session();
 		let shell = s.focus_id().expect("a shell pane");
-		let cwd = s.pane(shell).expect("shell").cwd.clone();
+		let cwd = s.pane(shell).expect("shell").dir.path.clone();
 		let note = s.new_note().expect("this machine is attached");
 		assert_eq!(s.focus_id(), Some(note));
 		assert_eq!(s.tab().expect("tab").root.leaves(), [shell, note]);
@@ -1627,7 +1619,7 @@ mod tests {
 		let block = pane.file().expect("file block");
 		assert!(block.is_note());
 		assert_eq!((block.kind, block.mode), (Kind::Markdown, Mode::Rendered));
-		assert_eq!(pane.cwd, cwd, "a note works where its neighbor does");
+		assert_eq!(pane.dir.path, cwd, "a note works where its neighbor does");
 		assert_eq!(pane.label(), UNTITLED_NOTE);
 		// Opening a file keeps the note and splits instead.
 		let file = open(&mut s, "/tmp/a.rs", Where::Default);

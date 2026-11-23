@@ -283,7 +283,7 @@ pub fn tab_rows(app: &Tern, space: u64) -> Vec<TabRow> {
 					cwd
 				},
 				panes,
-				on: i == s.active,
+				on: i == s.nav.active,
 				picked: picked.contains(&t.id),
 				deck,
 				rest: s.tab_rest(t),
@@ -582,7 +582,7 @@ fn pick(app: &mut Tern, index: usize, mods: Modifiers) -> bool {
 		.last()
 		.copied()
 		.filter(|_| id == active)
-		.and_then(|next| app.session.tabs.iter().position(|t| t.id == next));
+		.and_then(|next| app.session.tab_index(next));
 	app.tabbar.picked = ids;
 	match next {
 		Some(index) => select(app, index),
@@ -659,7 +659,7 @@ pub fn anchor(app: &Tern) -> NodeId {
 	}
 	s.space_tabs(s.space)
 		.iter()
-		.position(|&i| i == s.active)
+		.position(|&i| i == s.nav.active)
 		.and_then(|at| app.tabbar.items.get(at).map(|item| item.root))
 		.unwrap_or(app.tabbar.tabs)
 }

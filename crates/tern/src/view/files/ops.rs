@@ -781,7 +781,7 @@ pub fn insert_paths(app: &mut Tern) {
 		app.system.beep();
 		return;
 	};
-	let Some(cwd) = app.session.pane(id).map(|p| p.cwd.clone()) else {
+	let Some(cwd) = app.session.pane(id).map(|p| p.dir.path.clone()) else {
 		return;
 	};
 	let mut text = crate::browse::insert_text(&cwd, &paths);
@@ -803,7 +803,7 @@ pub fn cd_here(app: &mut Tern) {
 	let Some(pane) = app.session.pane(id) else {
 		return;
 	};
-	if pane.running.is_some() || !pane.at_prompt() {
+	if pane.commands.running.is_some() || !pane.at_prompt() {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Info,
@@ -812,7 +812,7 @@ pub fn cd_here(app: &mut Tern) {
 		);
 		return;
 	}
-	let line = format!("cd {}\r", crate::browse::insert_text(&pane.cwd, &[dir]));
+	let line = format!("cd {}\r", crate::browse::insert_text(&pane.dir.path, &[dir]));
 	if let Some(term) = app.session.pane_mut(id).and_then(|p| p.term.as_mut()) {
 		term.write(line.as_bytes());
 	}

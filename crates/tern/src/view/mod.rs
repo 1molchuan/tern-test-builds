@@ -1054,7 +1054,7 @@ impl Tern {
 		daemon::renew(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		self.session.toast_repo_notes();
-		for toast in std::mem::take(&mut self.session.toasts) {
+		for toast in self.session.out.take_toasts() {
 			match toast.pane {
 				// The pane's banner says it already.
 				Some(id) if banners::shows(self, id) => {},
@@ -1071,10 +1071,10 @@ impl Tern {
 				None => stencil_kit::toast_level(&mut self.ui, toast.level, &toast.text, &toast.sub),
 			}
 		}
-		if let Some(text) = self.session.clipboard.take() {
+		if let Some(text) = self.session.out.take_clipboard() {
 			self.ui.copy(text);
 		}
-		if let Some(text) = self.session.primary.take() {
+		if let Some(text) = self.session.out.take_primary() {
 			self.ui.set_primary_selection(text);
 		}
 		ask::sync(self);
@@ -1315,12 +1315,12 @@ impl Tern {
 		if sources.has(Source::Prefs) {
 			prefs::poll(self);
 		}
-		match self.session.take_window_reload() {
+		match self.session.out.take_window_reload() {
 			Some(plugin) if !plugin.is_empty() => crate::plugins::reload_one(self, &plugin),
 			Some(_) => crate::plugins::reload(self),
 			None => {},
 		}
-		let auto_updates = self.session.take_auto_updates();
+		let auto_updates = self.session.out.take_auto_updates();
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		for host in auto_updates {
 			hosts::update::auto(self, host);
@@ -1329,17 +1329,17 @@ impl Tern {
 		let _ = auto_updates;
 		// `tern restart`: Restart Tern.
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		if self.session.take_relaunch() {
+		if self.session.out.take_relaunch() {
 			update::relaunch(self);
 		}
 		// The sessions were stopped at the tray or with `tern daemon stop`:
 		// Quit Tern, which keeps them.
 		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-		if self.session.take_quit() {
+		if self.session.out.take_quit() {
 			self.quit = true;
 		}
 		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-		for what in self.session.take_shows() {
+		for what in self.session.out.take_shows() {
 			windows::tray_asked(self, what);
 		}
 		self.wake_for_sync();
@@ -1714,7 +1714,7 @@ pub(crate) fn routed_link(app: &mut Tern, id: u64, url: &str, mods: stencil_ui::
 		},
 		Some(Decision::Block { kind, args }) => {
 			let (host, cwd) = match app.session.pane(id) {
-				Some(pane) => (crate::session::hosts::host_of(id), Some(pane.cwd.clone())),
+				Some(pane) => (crate::session::hosts::host_of(id), Some(pane.dir.path.clone())),
 				None => (app.session.current_host(), None),
 			};
 			if cwd.is_some() {
@@ -1753,7 +1753,7 @@ pub(crate) fn follow_link(
 	};
 	if let Some((path, line, col)) = target {
 		if written && crate::session::hosts::on_this_machine(host) && !path.exists() {
-			app.session.toasts.push(crate::session::Toast {
+			app.session.out.toast(crate::session::Toast {
 				level: stencil_kit::ToastLevel::Error,
 				text:  String::from("File not found"),
 				sub:   path.display().to_string(),

@@ -477,14 +477,14 @@ fn host_name(app: &Tern, host: HostId) -> String {
 /// Whether host `host`'s daemon can take a session now.
 fn reach(app: &Tern, host: HostId) -> Reach {
 	if app.session.screen_client(host).is_some() || hosts_here(app, host) {
-		return match app.session.host(host).map(|h| &h.state) {
+		return match app.session.host(host).map(|h| &h.link.state) {
 			Some(state @ (HostState::Reconnecting { .. } | HostState::Failed(_))) => {
 				Reach::Lost(state.describe())
 			},
 			_ => Reach::Ready,
 		};
 	}
-	match app.session.host(host).map(|h| &h.state) {
+	match app.session.host(host).map(|h| &h.link.state) {
 		Some(state) if host != hosts::LOCAL => Reach::Lost(state.describe()),
 		_ => Reach::Lost(String::from("Reconnecting to the session daemon…")),
 	}

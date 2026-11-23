@@ -84,8 +84,9 @@ pub fn here(session: &Session, pane: u64) -> bool {
 	cfg!(all(unix, hosts))
 		&& hosts::on_this_machine(hosts::host_of(pane))
 		&& session.pane(pane).is_some_and(|p| {
-			p.cwd_host.is_none()
+			p.dir.host.is_none()
 				&& p
+					.commands
 					.running
 					.as_ref()
 					.is_none_or(|r| Program::of_line(&r.line) != Program::Ssh)
@@ -107,7 +108,7 @@ pub fn start(
 ) {
 	#[cfg(all(unix, hosts))]
 	if here(&app.session, pane)
-		&& let Some(base) = app.session.pane(pane).map(|p| p.cwd.clone())
+		&& let Some(base) = app.session.pane(pane).map(|p| p.dir.path.clone())
 	{
 		let cwd = match named {
 			Some(named) => {

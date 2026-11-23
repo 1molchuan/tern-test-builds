@@ -357,6 +357,7 @@ fn squeeze(path: &str) -> String {
 /// command runs in it.
 fn shell_name(pane: &Pane) -> String {
 	let program = pane
+		.agent
 		.command
 		.as_deref()
 		.and_then(|c| c.split_whitespace().next())
@@ -405,7 +406,7 @@ fn running(app: &Tern, id: u64) -> bool {
 			&& p.plugin.is_none()
 			&& p.term.is_some()
 			&& p.exited.is_none()
-			&& p.running.is_some()
+			&& p.commands.running.is_some()
 			&& !p.surfaced
 			&& p.tmux.is_none()
 			&& !p.is_agent()
@@ -431,7 +432,7 @@ fn sync_stop(app: &mut Tern, running: Option<u64>) {
 	if app.term_run.stop.is_none() && !mount_stop(app, id) {
 		return;
 	}
-	let now = app.session.pane(id).map(|p| p.command_generation);
+	let now = app.session.pane(id).map(|p| p.commands.generation);
 	let Some(stop) = &mut app.term_run.stop else {
 		return;
 	};
@@ -740,7 +741,7 @@ fn kill(app: &mut Tern, id: u64, group: u32) {
 		);
 		return;
 	}
-	let now = app.session.pane(id).map(|p| p.command_generation);
+	let now = app.session.pane(id).map(|p| p.commands.generation);
 	if let Some(stop) = app.term_run.stop.as_mut().filter(|s| s.pane == id) {
 		stop.gone = now;
 	}

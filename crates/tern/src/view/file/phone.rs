@@ -583,6 +583,7 @@ fn origin_label(pane: &Pane) -> String {
 		return block.name().to_owned();
 	}
 	if let Some(program) = pane
+		.agent
 		.command
 		.as_deref()
 		.and_then(|c| c.split_whitespace().next())
@@ -591,7 +592,7 @@ fn origin_label(pane: &Pane) -> String {
 	{
 		return program.to_owned();
 	}
-	crate::session::dir_name(&pane.cwd)
+	crate::session::dir_name(&pane.dir.path)
 }
 
 #[cfg(test)]

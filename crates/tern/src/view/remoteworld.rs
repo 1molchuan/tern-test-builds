@@ -546,7 +546,7 @@ fn dialed(app: &Tern) -> bool {
 	app.session
 		.hosts()
 		.iter()
-		.all(|h| h.state != HostState::Connecting)
+		.all(|h| h.link.state != HostState::Connecting)
 }
 
 /// Whether every pane's screen took the output that reached it: what a
@@ -621,7 +621,7 @@ fn loopback(app: &mut Tern, address: &str) -> Result<bool, String> {
 			Err(_) => std::thread::sleep(Duration::from_millis(5)),
 		}
 	};
-	let start = app.session.focused().map(|p| p.cwd.clone());
+	let start = app.session.focused().map(|p| p.dir.path.clone());
 	let id = app.session.attach_client(address, client, welcome)?;
 	let pane = app
 		.session
@@ -646,7 +646,7 @@ fn peer_join(app: &mut Tern, from: &str, identity: &str) -> Result<(), String> {
 
 	let id = app.session.current_host();
 	let host = app.session.host(id).ok_or("no current host")?;
-	let user = match &host.identity {
+	let user = match &host.link.identity {
 		Some(chain) => chain.acting().user.clone(),
 		None => identity.split('@').next().unwrap_or(identity).to_owned(),
 	};

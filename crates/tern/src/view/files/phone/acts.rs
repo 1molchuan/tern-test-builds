@@ -517,7 +517,7 @@ pub fn insert(app: &mut Tern, rels: &[Vec<u8>], button: bool) {
 		.iter()
 		.filter_map(|r| super::abs(app, r).map(|(_, p)| p))
 		.collect();
-	let Some(cwd) = app.session.pane(pane).map(|p| p.cwd.clone()) else {
+	let Some(cwd) = app.session.pane(pane).map(|p| p.dir.path.clone()) else {
 		return;
 	};
 	if paths.is_empty() {
@@ -541,7 +541,7 @@ fn cd(app: &mut Tern, dir: &std::path::Path) {
 	let Some(pane) = app.session.pane(id) else {
 		return;
 	};
-	if pane.running.is_some() || !pane.at_prompt() {
+	if pane.commands.running.is_some() || !pane.at_prompt() {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			stencil_kit::ToastLevel::Info,
@@ -550,7 +550,7 @@ fn cd(app: &mut Tern, dir: &std::path::Path) {
 		);
 		return;
 	}
-	let line = format!("cd {}\r", crate::browse::insert_text(&pane.cwd, &[dir.to_path_buf()]));
+	let line = format!("cd {}\r", crate::browse::insert_text(&pane.dir.path, &[dir.to_path_buf()]));
 	if let Some(term) = app.session.pane_mut(id).and_then(|p| p.term.as_mut()) {
 		term.write(line.as_bytes());
 	}

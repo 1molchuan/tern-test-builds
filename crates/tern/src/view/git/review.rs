@@ -680,7 +680,7 @@ fn agent_for(app: &Tern, root: &Place) -> Option<u64> {
 			&& app
 				.session
 				.pane(pane)
-				.is_some_and(|p| pathlink::below(&p.cwd, &root.root).is_some())
+				.is_some_and(|p| pathlink::below(&p.dir.path, &root.root).is_some())
 	})
 }
 
@@ -701,7 +701,7 @@ pub(in crate::view::git) fn ask_agent(
 	let agent = agent_for(app, &root);
 	let cwd = agent
 		.and_then(|pane| app.session.pane(pane))
-		.map_or_else(|| root.root.clone(), |p| p.cwd.clone());
+		.map_or_else(|| root.root.clone(), |p| p.dir.path.clone());
 	let text = prompt(cwd.as_path());
 	if app.session.glimpse().is_some_and(|g| g.pane == id) {
 		app.session.keep_glimpse(Where::Default);

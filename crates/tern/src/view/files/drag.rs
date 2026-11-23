@@ -703,7 +703,7 @@ fn pane_edge(app: &mut Tern, pane: u64, body: NodeId, ev: &Event) -> Option<Dir>
 /// else the paths typed at its prompt, shell-quoted, a space after
 /// ([`browse::insert_text`]). `None` when the pane is gone.
 pub fn paths_text(app: &Tern, pane: u64, paths: &[PathBuf]) -> Option<String> {
-	let cwd = &app.session.pane(pane)?.cwd;
+	let cwd = &app.session.pane(pane)?.dir.path;
 	Some(if has_surface(app, pane) {
 		browse::attach_text(cwd, paths)
 	} else {
@@ -853,7 +853,7 @@ fn pane_drop(app: &mut Tern, pane: u64, body: NodeId, ev: &mut Event) {
 		// read them typed.
 		let files: Vec<PathBuf> = paths
 			.iter()
-			.map(|path| crate::pathlink::join(&p.cwd, path))
+			.map(|path| crate::pathlink::join(&p.dir.path, path))
 			.collect();
 		let dir = edge.unwrap_or(Dir::Right);
 		if open_files(app, host, &files, |last| last.map_or(first, |l| Where::Split(l, dir))) {

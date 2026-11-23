@@ -710,8 +710,8 @@ fn read(app: &mut Tern) -> Vec<Seen> {
 					hand.reads.len() - 1
 				});
 			let read = &mut hand.reads[at];
-			if read.cwd != p.cwd {
-				read.cwd.clone_from(&p.cwd);
+			if read.cwd != p.dir.path {
+				read.cwd.clone_from(&p.dir.path);
 				read.version = None;
 			}
 			if read.version != Some(doc.version()) {

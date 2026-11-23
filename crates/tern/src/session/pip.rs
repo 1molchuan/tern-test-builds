@@ -238,7 +238,7 @@ impl Session {
 			.count();
 		if n == MANY {
 			let name = self.pane(owner).map_or_default(Pane::label);
-			self.toasts.push(Toast {
+			self.out.toasts.push(Toast {
 				level: stencil_kit::ToastLevel::Info,
 				text:  format!("{n} pictures in picture over {name}"),
 				sub:   stash_hint(&crate::view::keymap::shown_label(
@@ -421,7 +421,7 @@ impl Session {
 				tab.focus = front;
 				tab.zoomed = false;
 				let name = self.pane(front).map_or_default(Pane::label);
-				self.toasts.push(Toast {
+				self.out.toasts.push(Toast {
 					level: stencil_kit::ToastLevel::Info,
 					text:  format!("Kept {name} as a block"),
 					sub:   String::from(why),
@@ -497,7 +497,7 @@ impl Session {
 		}
 		let n = orphans.len();
 		tracing::debug!(host, count = n, "orphan panes rescued as floating panes");
-		self.toasts.push(Toast {
+		self.out.toasts.push(Toast {
 			level: stencil_kit::ToastLevel::Info,
 			text:  if n == 1 {
 				String::from("Kept a block as a picture in picture")
@@ -626,7 +626,7 @@ mod tests {
 		let c = s.focus_id().expect("third");
 		assert!(s.float(c, Some(b), None));
 		s.new_tab();
-		let other = s.active;
+		let other = s.nav.active;
 		assert!(s.move_pane_to_tab(b, other));
 		let tab = &s.tabs[other];
 		assert!(tab.root.contains(b));

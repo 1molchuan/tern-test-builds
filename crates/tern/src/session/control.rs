@@ -20,12 +20,8 @@ impl Session {
 	/// once it runs control lines and adds the lines it returns as its
 	/// window's control source (`None` once they flow already).
 	pub(crate) fn enable_control_routes(&mut self) -> Option<flume::Receiver<Request>> {
-		if self.control_calls.is_some() {
-			return None;
-		}
-		let (calls, lines) = flume::unbounded();
-		self.control_calls = Some(calls);
-		if let Some(client) = self.host(LOCAL).and_then(|h| h.client.as_ref()) {
+		let lines = self.daemon.enable_control_routes()?;
+		if let Some(client) = self.host(LOCAL).and_then(|h| h.link.client()) {
 			client.take_controls();
 		}
 		Some(lines)
@@ -34,7 +30,7 @@ impl Session {
 	/// Tells this machine's daemon, as host `host` attaches through
 	/// `client`, that this window runs control lines when it does.
 	pub(super) fn offer_controls(&self, host: HostId, client: &Client) {
-		if host == LOCAL && self.control_calls.is_some() {
+		if host == LOCAL && self.daemon.control_calls.is_some() {
 			client.take_controls();
 		}
 	}
@@ -55,7 +51,7 @@ impl Session {
 			tracing::warn!(host, call, "dropped a control line from a remote host");
 			return;
 		}
-		let Some(calls) = &self.control_calls else {
+		let Some(calls) = &self.daemon.control_calls else {
 			let why = "the window does not run commands yet".to_owned();
 			client.answer_control(call, stencil_harness::control::reply(Err(why)));
 			return;

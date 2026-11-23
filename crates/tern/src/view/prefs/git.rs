@@ -136,7 +136,7 @@ mod retention_tests {
 		super::super::open(&mut app, Some(super::super::Page::Git));
 		let root = |app: &Tern| retained_root(app).map(|p| p.root);
 		assert_eq!(root(&app), Some(a));
-		app.session.pane_mut(pane).unwrap().cwd = b.clone();
+		app.session.pane_mut(pane).unwrap().dir.path = b.clone();
 		assert_eq!(root(&app), Some(b.clone()), "do not pin stale focus");
 		super::super::open(&mut app, Some(super::super::Page::General));
 		assert_eq!(retained_root(&app), None, "leaving Git releases the checkout");

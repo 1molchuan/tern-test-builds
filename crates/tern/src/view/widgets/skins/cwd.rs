@@ -64,7 +64,7 @@ pub fn face(cx: &Cx<'_>, style: &str) -> Face {
 	let host = s
 		.remote_host_of(pane.id)
 		.map(|h| h.name.clone())
-		.or_else(|| pane.cwd_host.clone());
+		.or_else(|| pane.dir.host.clone());
 	let icon = if host.is_some() {
 		Icon::Server
 	} else if place.path == "~" {
@@ -81,7 +81,7 @@ pub fn face(cx: &Cx<'_>, style: &str) -> Face {
 		.text(host.unwrap_or_default());
 	let ico = El::icon("wg-ico wg-cwd-ico", Glyph::Icon(icon));
 	let els = match style {
-		"repo" => match repo(cx, &pane.cwd) {
+		"repo" => match repo(cx, &pane.dir.path) {
 			Some((name, at)) => vec![
 				ico,
 				tag,

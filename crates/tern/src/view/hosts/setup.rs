@@ -180,7 +180,7 @@ pub(super) fn start_typed(app: &mut Tern) {
 		&& app
 			.session
 			.host(id)
-			.is_some_and(|h| h.state != HostState::Connected)
+			.is_some_and(|h| h.link.state != HostState::Connected)
 	{
 		app.session.disconnect_host(id);
 	}
@@ -386,7 +386,7 @@ pub(super) fn sync(app: &mut Tern, hidden: bool) {
 	let pending = app.hosts.dialog.pending;
 	let state = pending
 		.and_then(|id| app.session.host(id))
-		.map(|h| h.state.clone());
+		.map(|h| h.link.state.clone());
 	if let Some(run) = app.hosts.dialog.setup.run.as_mut()
 		&& run.view.done
 	{

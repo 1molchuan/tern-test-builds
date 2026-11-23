@@ -1468,7 +1468,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		crash: None,
 		bells: 0,
 		ripple: None,
-		turns: app.session.pane(id).map_or_default(|p| p.turns),
+		turns: app.session.pane(id).map_or_default(|p| p.signals.turns),
 		finish: None,
 		head: None,
 		shown: None,
@@ -1661,15 +1661,7 @@ pub(super) fn lag(app: &mut Tern) {
 		return;
 	};
 	let floats = |t: &Tab| !t.pips.is_empty();
-	if now.id == was
-		|| floats(now)
-		|| app
-			.session
-			.tabs
-			.iter()
-			.find(|t| t.id == was)
-			.is_none_or(floats)
-	{
+	if now.id == was || floats(now) || app.session.tab_by_id(was).is_none_or(floats) {
 		return;
 	}
 	let due = app.ui.now + LAG_MS;
@@ -1701,7 +1693,7 @@ fn shown(app: &Tern) -> Option<&Tab> {
 	app.stage
 		.lag
 		.as_ref()
-		.and_then(|lag| app.session.tabs.iter().find(|t| t.id == lag.tab))
+		.and_then(|lag| app.session.tab_by_id(lag.tab))
 		.or_else(|| app.session.tab())
 }
 
@@ -1844,7 +1836,7 @@ fn fit_warm(app: &mut Tern, cx: &super::surface::Cx) {
 			let caption = pane.label();
 			let me = super::surface::PaneCx {
 				id: w.pane,
-				dir: pane.cwd.clone(),
+				dir: pane.dir.path.clone(),
 				focused: look.typed == Some(w.pane),
 				caption: &caption,
 				place: place.as_ref(),
@@ -2129,7 +2121,7 @@ pub fn sync(app: &mut Tern) {
 			if let Some(pane) = session.pane_mut(view.id) {
 				// A turn that ends out of sight marks the tab, not the
 				// pane's edge once its tab shows.
-				view.turns = pane.turns;
+				view.turns = pane.signals.turns;
 				if let Some(term) = pane.term.as_mut() {
 					super::surface::hide(&mut view.surfaces, term);
 				}
@@ -2184,7 +2176,7 @@ pub fn sync(app: &mut Tern) {
 			let caption = pane.label();
 			let me = super::surface::PaneCx {
 				id: view.id,
-				dir: pane.cwd.clone(),
+				dir: pane.dir.path.clone(),
 				focused: worn.typed == Some(view.id),
 				caption: &caption,
 				place: (!worn.places).then_some(&place),
@@ -2224,8 +2216,8 @@ pub fn sync(app: &mut Tern) {
 		// focused pane of the focused window) closes its edge ring; in sight,
 		// the glow just fades. A new turn under the glow ends the ring. Out
 		// of sight (warming up), it marks the tab, as for any hidden pane.
-		if pane.turns != view.turns {
-			view.turns = pane.turns;
+		if pane.signals.turns != view.turns {
+			view.turns = pane.signals.turns;
 			if !(on && window_focused) && warming.is_none() {
 				finish(ui, view);
 			}
@@ -2235,8 +2227,8 @@ pub fn sync(app: &mut Tern) {
 		ui.toggle_class(view.root, "working", pane.carly_working());
 		ui.toggle_class(view.root, "zoomed", zoomed);
 		// A bell rung out of sight ripples once the pane shows.
-		if pane.bells > view.bells && warming.is_none() {
-			view.bells = pane.bells;
+		if pane.signals.bells > view.bells && warming.is_none() {
+			view.bells = pane.signals.bells;
 			let cursor = pane
 				.term
 				.as_ref()
@@ -2943,10 +2935,11 @@ fn sync_head(
 		size,
 		busy: pane.busy(),
 		failed: pane
+			.commands
 			.last
 			.as_ref()
 			.map(|l| l.status)
-			.filter(|&s| s != 0 && pane.running.is_none()),
+			.filter(|&s| s != 0 && pane.commands.running.is_none()),
 		zoomed,
 		float,
 		lone,
@@ -3189,7 +3182,7 @@ fn wait_of(session: &Session, id: u64) -> Option<Wait> {
 		.pane(id)
 		.filter(|p| p.body.is_program() && p.alive())?;
 	let screen = pane.term.is_none();
-	let link = matches!(host.state, HostState::Stalled | HostState::Reconnecting { .. });
+	let link = matches!(host.link.state, HostState::Stalled | HostState::Reconnecting { .. });
 	(screen || link).then(|| Wait { host: host.name.clone(), screen, link })
 }
 
@@ -3491,11 +3484,11 @@ pub fn fit(app: &mut Tern) {
 			typed == Some(pane.id),
 			run_code,
 			pane.term.is_some(),
-			&pane.cwd,
-			&pane.cwd_host,
+			&pane.dir.path,
+			&pane.dir.host,
 			&pane.title,
-			&pane.command,
-			pane.running.as_ref().map(|run| run.line.as_str()),
+			&pane.agent.command,
+			pane.commands.running.as_ref().map(|run| run.line.as_str()),
 		)
 			.hash(&mut hash);
 		hash.finish()
@@ -3563,7 +3556,7 @@ pub fn fit(app: &mut Tern) {
 			let caption = pane.label();
 			let me = super::surface::PaneCx {
 				id: view.id,
-				dir: pane.cwd.clone(),
+				dir: pane.dir.path.clone(),
 				focused,
 				caption: &caption,
 				place: place.as_ref(),
@@ -3725,7 +3718,7 @@ pub fn tick(app: &mut Tern) -> bool {
 			let caption = pane.label();
 			let me = super::surface::PaneCx {
 				id: view.id,
-				dir: pane.cwd.clone(),
+				dir: pane.dir.path.clone(),
 				focused: typed == Some(view.id),
 				caption: &caption,
 				place: place.as_ref(),
@@ -4013,7 +4006,7 @@ mod tests {
 		Ui::handle_input(&mut app, press);
 		app.render();
 		Ui::handle_input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
-		assert_eq!(app.session.active, 1, "the new tab shows");
+		assert_eq!(app.session.nav.active, 1, "the new tab shows");
 		let pane = app.session.focus_id().expect("the new tab's pane");
 		let Tern { ui, stage, .. } = &mut app;
 		assert!(stage.grid_mut(pane).is_some_and(|g| g.focused(ui)), "its grid has the keys");
