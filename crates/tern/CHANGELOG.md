@@ -23,6 +23,10 @@ versions (`src/changelog.rs`).
 
 - Programs in your sessions keep the privacy permissions you gave Tern (Accessibility, Full Disk Access and others) after the Tern window that started the sessions quits, restarts to update or was opened from another terminal
 
+#### Linux
+
+- Windows drawn with OpenGL on Wayland (Intel GPUs by default) show their content again instead of only the desktop behind them
+
 #### Windows
 
 - Tern no longer piles up drawing work while Windows briefly stops showing its frames, which could freeze or blank the screen for seconds

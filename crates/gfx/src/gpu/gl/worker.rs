@@ -1408,6 +1408,21 @@ impl Worker {
 			if let Err(e) = self.current.swap_interval(swap.interval) {
 				tracing::debug!(error = %e, interval = swap.interval, "setting the swap interval failed");
 			}
+			if !self.features.dialect.es {
+				// A context made without a config takes the default draw
+				// buffer from the first surface it is made current with (Mesa,
+				// after `EGL_MESA_configless_context`). This one went current
+				// with none, so Mesa leaves desktop GL drawing to the front
+				// buffer, which a Wayland window never shows: the blit would
+				// miss the back buffer the swap attaches (transparent or
+				// garbage).
+				// SAFETY: the context is current on this thread with the
+				// window's surface as its default framebuffer.
+				unsafe {
+					self.gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, None);
+					self.gl.draw_buffer(glow::BACK);
+				}
+			}
 		}
 		let (surface_size, buffer_age) = if damage.is_some() {
 			(self.current.surface_size(window), self.current.buffer_age(window))

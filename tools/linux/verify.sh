@@ -25,6 +25,11 @@
 #      screenshots the result (OUT_DIR/live/main-maximized.png,
 #      OUT_DIR/weston-maximized.png: square, no shadow;
 #      OUT_DIR/weston-minimized.png: the bare desktop);
+#   4b. relaunches `tern` with OpenGL (llvmpipe, STENCIL_GPU_API=gl) on the
+#      same Weston and checks that its window shows the frame it renders:
+#      its shot (OUT_DIR/live/main-gl.png) must be found in the compositor
+#      screenshot (OUT_DIR/weston-gl.png); PASS or FAIL in
+#      OUT_DIR/wayland-gl-check.txt, and a FAIL makes the script exit non-zero;
 #   5. writes the logs (build, weston, tern, the window's state, and the
 #      decoration, frame and blur requests of the protocol log in
 #      wayland.log) to OUT_DIR;
@@ -93,6 +98,7 @@ weston_pid=
 xvfb_pid=
 wm_pid=
 x11_running=0
+wayland_failed=0
 # Stops the windows, their pane daemon and whatever server they ran on.
 stop_tern() {
 	pkill -f "$tern --control" 2>/dev/null || true
@@ -191,6 +197,44 @@ wait 1000
 EOF
 "$tern" ctl --control /tmp/tern.sock --file /tmp/minimize.txt | tee -a "$out/csd.jsonl"
 screenshot minimized
+stop_tern
+
+# OpenGL (llvmpipe) on the same compositor: the window must show what it
+# renders, which its control-channel shot proves (a context first made
+# current without a surface once drew into the front buffer, which a Wayland
+# window never shows: garbage on llvmpipe, transparent on Intel). The shot's
+# top-left quarter (tab strip, prompt and glass) is searched for in the
+# compositor screenshot at an eighth of the size: the window keeps the size
+# and placement the earlier steps left, so it can run off the output's right
+# and bottom edges, but Weston keeps its top-left corner on it. The window
+# scores an RMSE near 0.02, garbage or an empty window above 0.25.
+echo "== tern on weston with OpenGL"
+STENCIL_GPU_API=gl "$tern" --control /tmp/tern-gl.sock --out "$out/live" >"$out/tern-gl.log" 2>&1 &
+for _ in $(seq 300); do
+	[[ -S /tmp/tern-gl.sock ]] && break
+	sleep 0.1
+done
+[[ -S /tmp/tern-gl.sock ]] || { echo "tern (OpenGL) did not open its control socket"; cat "$out/tern-gl.log"; exit 1; }
+cat >/tmp/gl.txt <<'EOF'
+ready
+wait 1500
+ready
+shot main-gl
+EOF
+"$tern" ctl --control /tmp/tern-gl.sock --file /tmp/gl.txt | tee "$out/gl.jsonl"
+sleep 1
+screenshot gl
+gl_png=$(grep -o '"png":"[^"]*"' "$out/gl.jsonl" | tail -n 1 | cut -d'"' -f4)
+convert "$out/weston-gl.png" -resize 12.5% /tmp/gl-desktop.png
+convert "$gl_png" -crop 50%x50%+0+0 +repage -resize 12.5% /tmp/gl-window.png
+gl_rmse=$(compare -metric RMSE -subimage-search /tmp/gl-desktop.png /tmp/gl-window.png null: 2>&1 |
+	sed -nE 's/.*\(([0-9.e-]+)\).*/\1/p' || true)
+if [[ -n "$gl_rmse" ]] && awk -v e="$gl_rmse" 'BEGIN { exit !(e < 0.08) }'; then
+	echo "PASS opengl window shows its frame (rmse $gl_rmse)" | tee "$out/wayland-gl-check.txt"
+else
+	echo "FAIL opengl window shows its frame (rmse ${gl_rmse:-none}; weston-gl.png)" | tee "$out/wayland-gl-check.txt"
+	wayland_failed=1
+fi
 
 # The X11 run gets a fresh window and pane daemon, with no Wayland server
 # left to pick.
@@ -561,7 +605,12 @@ fi
 
 echo "== done: $out"
 ls -R "$out" | head -n 80 || true
+if ((wayland_failed > 0)); then
+	cat "$out/wayland-gl-check.txt"
+fi
 if ((x11_failed > 0)); then
 	echo "$x11_failed X11 check(s) failed"
+fi
+if ((wayland_failed + x11_failed > 0)); then
 	exit 1
 fi

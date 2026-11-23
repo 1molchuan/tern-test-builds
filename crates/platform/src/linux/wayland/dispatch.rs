@@ -3,7 +3,10 @@
 //! the window the object belongs to (its user data is the window id) or to
 //! the seat and output state.
 
-use std::rc::Rc;
+use std::{
+	rc::Rc,
+	sync::atomic::{AtomicBool, Ordering},
+};
 
 #[cfg(feature = "webview")]
 use wayland_client::protocol::wl_buffer;
@@ -796,7 +799,17 @@ impl Dispatch<WlKeyboard, ()> for State {
 				let keymap = if format == WEnum::Value(wl_keyboard::KeymapFormat::XkbV1) {
 					Keyboard::from_keymap(fd, size)
 				} else {
-					tracing::warn!(?format, "the compositor sent no xkb keymap");
+					// A compositor may repeat `no_keymap` (wlroots does on every
+					// change of its seat's keyboard): say so once.
+					static REPORTED: AtomicBool = AtomicBool::new(false);
+					if REPORTED.swap(true, Ordering::Relaxed) {
+						tracing::debug!(?format, "the compositor sent no xkb keymap");
+					} else {
+						tracing::warn!(
+							?format,
+							"the compositor sent no xkb keymap: keys follow a fallback layout"
+						);
+					}
 					None
 				};
 				// The compositor's modifier masks are for its own keymap: a

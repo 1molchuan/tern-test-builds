@@ -308,7 +308,8 @@ pub struct Swap {
 	pub texture:  Option<Arc<TextureInner>>,
 	/// The swap interval its pacing asks for.
 	pub interval: i32,
-	/// The interval was not set on the EGL surface yet.
+	/// The interval (and on desktop GL the back buffer as the draw buffer)
+	/// was not set on the window surface yet.
 	pub pending:  bool,
 	/// Alpha is ignored: the window's alpha is kept at 1.
 	pub opaque:   bool,
