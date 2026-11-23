@@ -183,6 +183,22 @@ const BARE_OVER: usize = 64 << 10;
 /// snapshot makes it page in again, so only a longer one is worth saving
 /// the screen to compare.
 const CHEAP_REPLAY: usize = 64 << 10;
+
+/// Per-pane unacknowledged byte credit granted to each `CREDIT_LEVEL` viewer.
+/// Bounds in-flight mirror memory per pane while keeping high-throughput
+/// streaming saturated.
+const PANE_CREDIT: u64 = 4 << 20;
+/// Maximum aggregate unacknowledged pane-stream bytes across all panes of one
+/// `CREDIT_LEVEL` viewer (kept well below the 16 MiB transport outbox cap so
+/// pane floods cannot exhaust the connection budget).
+const CLIENT_PANE_CREDIT: u64 = 8 << 20;
+/// Ordinary outbox headroom reserved for control/non-pane replies when sending
+/// pane-stream frames to a `CREDIT_LEVEL` viewer; hitting this pauses the pane
+/// instead of closing the connection.
+const PANE_OUTBOX_HEADROOM: usize = 4 << 20;
+/// Minimum returned credit required before resuming a paused pane, avoiding
+/// thrashing between pause and checkpoint on tiny trickle parses.
+const PANE_RESUME_CREDIT: u64 = 1 << 20;
 /// Largest request decoded inline without monopolizing the shared IO driver.
 const INLINE_DECODE: usize = 64 << 10;
 /// Most Files tree sessions one client may keep open.
@@ -731,100 +747,123 @@ impl Pane {
 /// One connection: a window, a script, or a client on another machine.
 struct Client {
 	/// Its byte-budgeted reply queue, shared with its workers.
-	tx:         Outbox,
+	tx:             Outbox,
 	/// It said hello with the right version.
-	ready:      bool,
+	ready:          bool,
 	/// The protocol level its hello gave ([`wire::VERSION`] of its build).
-	version:    u32,
+	version:        u32,
 	/// Who it is: what the network service verified, else the daemon's
 	/// own user.
-	identity:   Identity,
+	identity:       Identity,
 	/// What it is (a hello the network service stamped is remote).
-	kind:       ClientKind,
+	kind:           ClientKind,
 	/// When it said hello, in milliseconds since the Unix epoch.
-	since:      u64,
+	since:          u64,
 	/// The events it hears.
-	events:     Events,
+	events:         Events,
 	/// Its Files tree sessions' engines by session id.
-	fs:         HashMap<u64, Worker>,
+	fs:             HashMap<u64, Worker>,
 	/// Its screen sharing sessions by session id.
-	screens:    HashMap<u64, Screen>,
+	screens:        HashMap<u64, Screen>,
 	/// Its git sessions' engines by session id.
-	gits:       HashMap<u64, GitWorker>,
+	gits:           HashMap<u64, GitWorker>,
 	/// Its process sessions by session id.
-	procs:      HashMap<u64, ProcsFeed>,
+	procs:          HashMap<u64, ProcsFeed>,
 	/// The recording each of its profile sessions follows, by session id
 	/// ([`MAX_PROFILES`] at most).
-	profiles:   HashMap<u64, super::profile::Key>,
+	profiles:       HashMap<u64, super::profile::Key>,
 	/// Its repository finds running ([`MAX_GIT_FINDS`] at most).
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
-	finds:      Arc<GitFinds>,
+	finds:          Arc<GitFinds>,
 	/// Its git sessions' avatar fetcher, once one asked.
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
-	avatars:    Option<GitAvatars>,
+	avatars:        Option<GitAvatars>,
 	/// Its omp sessions' posts by session id.
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
-	omps:       HashMap<u64, Arc<OmpPosts>>,
+	omps:           HashMap<u64, Arc<OmpPosts>>,
 	/// Its omp posts in flight, across its sessions ([`MAX_OMP_POSTS`] at
 	/// most).
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
-	posting:    Arc<std::sync::atomic::AtomicUsize>,
+	posting:        Arc<std::sync::atomic::AtomicUsize>,
 	/// Its notebook sessions by session id.
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
-	notebooks:  HashMap<u64, notebooks::Session>,
+	notebooks:      HashMap<u64, notebooks::Session>,
 	/// Its SQLite sessions' feeds ([`sqlite::Feeds`]) by session id.
-	sqlites:    HashMap<u64, u64>,
+	sqlites:        HashMap<u64, u64>,
 	/// A local window that runs browser ops ([`Request::Browsers`]).
-	browsers:   bool,
+	browsers:       bool,
 	/// A window that takes relayed opens ([`Request::Opens`]).
-	opens:      bool,
+	opens:          bool,
 	/// A local window that runs relayed control lines
 	/// ([`Request::Controls`]).
-	controls:   bool,
+	controls:       bool,
 	/// A local window that starts Tern again when a restart asks
 	/// ([`Request::Relaunches`]).
-	relaunches: bool,
+	relaunches:     bool,
 	/// The process at the other end, where the system says: a restart ends
 	/// it when the window hangs ([`restart`]).
-	pid:        Option<u32>,
+	pid:            Option<u32>,
 	/// The window key it shows or scripts (empty: the first window).
-	window:     String,
+	window:         String,
 	/// The next id of the block its welcome gave it, for what the daemon
 	/// makes on its behalf (a JSON script's forks).
-	next_id:    u64,
+	next_id:        u64,
 	/// It spawned a block or sent a layout, which may name ids of its block:
 	/// a script that did neither hands the block back when it leaves.
-	spent:      bool,
+	spent:          bool,
 	/// The newest revision of its key's structure it is known to hold: the
 	/// one its welcome carried, or the one its last structure kept got
 	/// ([`Request::SwapLayout`]). An edit it sends goes in over that one
 	/// even when its `base` is older: a window that sends edits one after
 	/// another before hearing back builds each over its own last.
-	known:      u64,
+	known:          u64,
 	/// A JSON script ([`json`]): it says only hello and its ops, so it hears
 	/// only its welcome and their answers, through [`Self::frame`] (forks
 	/// through [`json::fork_answer`]).
-	json:       bool,
+	json:           bool,
 	/// Its window closed for good ([`Request::CloseWindow`]): it no longer
 	/// shows its key, though its connection has not ended yet.
-	closed:     bool,
+	closed:         bool,
 	/// The size it last asked for each pane (cols, rows, pixel width and
 	/// height), applied or not: the panes take them when its sizes come to
 	/// apply ([`Daemon::take_sizes`]).
-	sizes:      HashMap<u64, (u16, u16, u16, u16)>,
+	sizes:          HashMap<u64, (u16, u16, u16, u16)>,
 	/// The panes whose mirror it brought into sync ([`Request::Sync`]), if
 	/// it pulls its screens ([`Client::pulls`]): only theirs reach it.
-	synced:     stencil_hash::HashSet<u64>,
+	synced:         stencil_hash::HashSet<u64>,
+	/// Per-pane flow-control state for [`wire::CREDIT_LEVEL`] windows:
+	/// unacknowledged bytes sent to each pane and whether the pane is paused
+	/// waiting for credit / outbox headroom before replaying or checkpointing.
+	pane_flow:      HashMap<u64, PaneFlow>,
+	/// Sum of [`PaneFlow::in_flight`] across every pane of this client.
+	pane_in_flight: u64,
+	/// A checkpoint or asset larger than a pane's ordinary window.
+	pane_bulk:      Option<u64>,
 	/// The panes it shows now, as it last said ([`Request::Shown`]).
-	shown:      Vec<u64>,
+	shown:          Vec<u64>,
 	/// It follows what the panes ask of their user
 	/// ([`Request::Attention`]).
-	attention:  bool,
+	attention:      bool,
 	/// Its app left the front ([`Request::Presence`]) and has not come
 	/// back: its user looks at nothing here, so what the panes ask is
 	/// pushed.
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
-	away:       bool,
+	away:           bool,
+}
+
+/// Per-pane flow-control state for one [`wire::CREDIT_LEVEL`] viewer.
+#[derive(Clone, Copy, Debug, Default)]
+struct PaneFlow {
+	/// Output/blob/image bytes sent to this viewer's mirror and not yet
+	/// acknowledged via [`Request::PaneCredit`].
+	in_flight:   u64,
+	/// When `Some(seq)`, live delivery for this pane is paused (last `seq`
+	/// delivered before pausing) because credit or outbox headroom ran out;
+	/// once credit returns, the daemon catches this pane up via replay or a
+	/// live checkpoint without dropping the connection.
+	paused_at:   Option<u64>,
+	/// A frame after the last output marker already reached the viewer.
+	prefix_sent: bool,
 }
 
 impl Client {
@@ -835,9 +874,106 @@ impl Client {
 		self.version >= wire::PULL_LEVEL && self.kind.is_window()
 	}
 
+	/// A window that speaks per-pane parsed-byte credit
+	/// ([`wire::CREDIT_LEVEL`]).
+	fn metered(&self) -> bool {
+		self.version >= wire::CREDIT_LEVEL && self.kind.is_window() && !self.json
+	}
+
 	/// Whether pane `pane`'s replies reach it (when it shows the pane).
 	fn hears(&self, pane: u64) -> bool {
 		!self.pulls() || self.synced.contains(&pane)
+	}
+
+	/// Whether pane `pane` is currently paused on flow control for this viewer.
+	fn pane_paused(&self, pane: u64) -> bool {
+		self
+			.pane_flow
+			.get(&pane)
+			.is_some_and(|flow| flow.paused_at.is_some())
+	}
+
+	/// Resets per-pane flow-control accounting for `pane` after a fresh
+	/// snapshot or pane start (the mirror starts with a fresh empty inbox).
+	fn reset_pane_flow(&mut self, pane: u64) {
+		self.forget_pane_flow(pane);
+		if self.metered() {
+			self.pane_flow.insert(pane, PaneFlow::default());
+		}
+	}
+
+	/// Drops per-pane flow-control tracking when `pane` leaves this client.
+	fn forget_pane_flow(&mut self, pane: u64) {
+		if let Some(flow) = self.pane_flow.remove(&pane) {
+			if self.pane_bulk == Some(pane) {
+				self.pane_bulk = None;
+			} else {
+				self.pane_in_flight -= flow.in_flight;
+			}
+		}
+	}
+
+	/// Charges `bytes` of in-flight pane stream data to `pane`.
+	fn charge_pane(&mut self, pane: u64, bytes: u64) {
+		if bytes == 0 || !self.metered() {
+			return;
+		}
+		let flow = self.pane_flow.entry(pane).or_default();
+		flow.in_flight = flow.in_flight.saturating_add(bytes);
+		if bytes > PANE_CREDIT {
+			self.pane_bulk = Some(pane);
+		} else {
+			self.pane_in_flight += bytes;
+		}
+	}
+
+	/// Returns `bytes` of parsed credit for `pane`.
+	fn credit_pane(&mut self, pane: u64, bytes: u64) {
+		if bytes == 0 || !self.metered() {
+			return;
+		}
+		let Some(flow) = self.pane_flow.get_mut(&pane) else {
+			return;
+		};
+		let delta = bytes.min(flow.in_flight);
+		flow.in_flight -= delta;
+		if self.pane_bulk == Some(pane) {
+			if flow.in_flight == 0 {
+				self.pane_bulk = None;
+			}
+		} else {
+			self.pane_in_flight -= delta;
+		}
+	}
+
+	/// Whether a `bytes`-sized pane stream payload fits within this viewer's
+	/// per-pane and aggregate credit windows (always admitting a single payload
+	/// when the pane has zero in-flight bytes so large single frames still make
+	/// forward progress).
+	fn has_pane_credit(&self, pane: u64, bytes: u64) -> bool {
+		let in_flight = self.pane_flow.get(&pane).map_or(0, |f| f.in_flight);
+		if bytes > PANE_CREDIT {
+			return in_flight == 0 && self.pane_bulk.is_none();
+		}
+		self.pane_bulk != Some(pane)
+			&& in_flight.saturating_add(bytes) <= PANE_CREDIT
+			&& self.pane_in_flight.saturating_add(bytes) <= CLIENT_PANE_CREDIT
+	}
+
+	/// Whether a paused pane `pane` now has enough credit and outbox headroom
+	/// to resume live delivery.
+	fn can_resume_pane(&self, pane: u64) -> bool {
+		// Finish everything from the old inbox before replacing it. Its final
+		// credit must never be mistaken for consumption of the new stream.
+		let pane_ready = self.pane_flow.get(&pane).is_none_or(|f| f.in_flight == 0);
+		let total_ready =
+			CLIENT_PANE_CREDIT.saturating_sub(self.pane_in_flight) >= PANE_RESUME_CREDIT;
+		let outbox_ready = self.tx.ordinary_used()
+			<= self
+				.tx
+				.ordinary_limit()
+				.saturating_sub(PANE_OUTBOX_HEADROOM);
+		pane_ready && total_ready && outbox_ready
 	}
 
 	/// What [`Request::Inspect`] and client events tell about it.
@@ -1347,7 +1483,7 @@ async fn connection(
 		tokio::select! {
 			biased;
 			() = budget.overflowed() => {
-				tracing::debug!(id, "daemon client reply budget exceeded");
+				tracing::warn!(id, "daemon client reply budget exceeded");
 				true
 			},
 			() = drain => false,
@@ -1809,46 +1945,121 @@ impl Daemon {
 
 	/// Sends `reply` to every welcomed window (not scripts) of window key
 	/// `window` except `skip`.
-	fn broadcast(&self, reply: &Reply, skip: Option<u64>, window: &str) {
+	fn broadcast(&mut self, reply: &Reply, skip: Option<u64>, window: &str) {
 		self.broadcast_at(reply, skip, window, |_| true);
 	}
 
 	/// [`Daemon::broadcast`] to only the windows whose protocol level
 	/// `level` admits, for a reply older windows get in another form.
 	fn broadcast_at(
-		&self,
+		&mut self,
 		reply: &Reply,
 		skip: Option<u64>,
 		window: &str,
 		level: impl Fn(u32) -> bool,
 	) {
-		Self::broadcast_frame(&self.clients, reply, &OnceCell::new(), skip, window, level);
+		let pane_seq = match reply.route() {
+			Some(Route::Pane(pane)) => self.panes.get(&pane).map(|p| p.seq).unwrap_or(0),
+			_ => 0,
+		};
+		Self::broadcast_frame(
+			&mut self.clients,
+			reply,
+			&OnceCell::new(),
+			skip,
+			window,
+			pane_seq,
+			level,
+		);
 	}
 
 	/// [`Daemon::broadcast_at`] of `reply` as `frame`, framed when it is
 	/// still empty. A pane's reply reaches a window that pulls its screens
 	/// only once that pane is in sync there ([`Client::hears`]).
+	///
+	/// For [`wire::CREDIT_LEVEL`] windows, pane-stream replies are bounded by
+	/// per-pane/aggregate parsed-byte credit and outbox headroom: when a
+	/// viewer lags behind on a pane, only that pane pauses (recording its last
+	/// delivered `seq`) instead of terminating the connection, and catches up
+	/// cleanly once credit returns.
 	fn broadcast_frame(
-		clients: &HashMap<u64, Client>,
+		clients: &mut HashMap<u64, Client>,
 		reply: &Reply,
 		frame: &OnceCell<Option<SharedFrame>>,
 		skip: Option<u64>,
 		window: &str,
+		pane_seq: u64,
 		level: impl Fn(u32) -> bool,
 	) {
 		let pane = match reply.route() {
 			Some(Route::Pane(pane)) => Some(pane),
 			_ => None,
 		};
+		let metered_stream = matches!(
+			reply,
+			Reply::Output { .. }
+				| Reply::Blob { .. }
+				| Reply::Image { .. }
+				| Reply::PasswordInput { .. }
+				| Reply::Tmux { .. }
+				| Reply::KeepOpen { .. }
+				| Reply::PromptValues { .. }
+				| Reply::PromptConfig { .. }
+				| Reply::LensView { .. }
+				| Reply::Exited { .. }
+		);
+		let receipt = OnceCell::new();
 		for (&id, client) in clients {
-			if client.ready
+			if !(client.ready
 				&& client.kind.is_window()
 				&& client.window == window
 				&& Some(id) != skip
 				&& level(client.version)
-				&& pane.is_none_or(|pane| client.hears(pane))
-				&& let Some(frame) = frame.get_or_init(|| shared_frame(reply, usize::MAX))
+				&& pane.is_none_or(|pane| client.hears(pane)))
 			{
+				continue;
+			}
+			if let Some(pane) = pane
+				&& client.metered()
+				&& metered_stream
+			{
+				if client.pane_paused(pane) {
+					continue;
+				}
+				let Some(frame) =
+					frame.get_or_init(|| shared_frame(reply, wire::MAX_FRAME + size_of::<u32>()))
+				else {
+					client.pane_flow.entry(pane).or_default().paused_at = Some(u64::MAX);
+					continue;
+				};
+				let charge = pane_charge(frame);
+				let sent = client.has_pane_credit(pane, charge)
+					&& receipt
+						.get_or_init(|| pane_receipt(pane, charge))
+						.as_ref()
+						.is_some_and(|ack| {
+							client
+								.tx
+								.try_send_pane_batch(&[frame.clone(), ack.clone()], PANE_OUTBOX_HEADROOM)
+								.is_ok()
+						});
+				let flow = client.pane_flow.entry(pane).or_default();
+				if sent {
+					flow.prefix_sent = !matches!(reply, Reply::Output { .. });
+					client.charge_pane(pane, charge);
+				} else {
+					// Replay is safe only when the window didn't already take
+					// any of the frames after the last Output marker.
+					let last = match reply {
+						Reply::Output { seq, .. } => seq.saturating_sub(1),
+						_ => pane_seq,
+					};
+					flow.paused_at = Some(if flow.prefix_sent { u64::MAX } else { last });
+					tracing::debug!(id, pane, "pane output paused for a slow mirror");
+				}
+				continue;
+			}
+			if let Some(frame) = frame.get_or_init(|| shared_frame(reply, usize::MAX)) {
 				let _ = client.tx.send_frame(frame.clone());
 			}
 		}
@@ -1987,7 +2198,7 @@ impl Daemon {
 		};
 		let log = level(wire::PULL_LEVEL) && reply.route() == Some(Route::Pane(pane));
 		let frame = OnceCell::new();
-		Self::broadcast_frame(&self.clients, reply, &frame, None, &p.window, level);
+		Self::broadcast_frame(&mut self.clients, reply, &frame, None, &p.window, p.seq, level);
 		if log {
 			let output = matches!(reply, Reply::Output { .. });
 			// Reuse the live frame. Without a listener, don't build one
@@ -2053,7 +2264,11 @@ impl Daemon {
 			// saved.
 			let reaping = self.panes.values().any(|p| !p.open && p.exited.is_none());
 			// Idle waits wake it when they may hold.
-			let timeout = if reaping || self.relaid {
+			let paused = self
+				.clients
+				.values()
+				.any(|c| c.pane_flow.values().any(|f| f.paused_at.is_some()));
+			let timeout = if reaping || self.relaid || paused {
 				50
 			} else {
 				self.idle_wait().map_or(1000, |ms| ms.min(1000))
@@ -2106,6 +2321,7 @@ impl Daemon {
 				checked = Instant::now();
 			}
 			self.pump_due();
+			self.resume_paused_panes();
 			self.reap();
 			if followed.elapsed() >= FOLLOW_EVERY {
 				self.follow_dirs();
@@ -2969,6 +3185,9 @@ impl Daemon {
 					closed: false,
 					sizes: HashMap::new(),
 					synced: stencil_hash::HashSet::default(),
+					pane_flow: HashMap::new(),
+					pane_in_flight: 0,
+					pane_bulk: None,
 					shown: Vec::new(),
 					attention: false,
 					#[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -3205,6 +3424,10 @@ impl Daemon {
 			Request::Kill { pane } if self.is_shadow(pane) => {},
 			Request::Kill { pane } => {
 				if self.panes.remove(&pane).is_some() {
+					for client in self.clients.values_mut() {
+						client.synced.remove(&pane);
+						client.forget_pane_flow(pane);
+					}
 					self.prompts.close(pane);
 					self.dirty = true;
 					self.emit(&Event::PaneClosed { pane, by: from });
@@ -3353,6 +3576,7 @@ impl Daemon {
 			#[cfg(any(target_os = "ios", target_os = "android"))]
 			Request::PushRevoke { .. } | Request::Presence { .. } => {},
 			Request::Sync { pane, epoch, have } => self.sync(from, pane, epoch, have),
+			Request::PaneCredit { pane, bytes } => self.pane_credit(from, pane, bytes),
 			Request::HistoryPage { pane, before, max, generation } => {
 				self.history_page(from, pane, before, max, generation);
 			},
@@ -4760,9 +4984,11 @@ impl Daemon {
 		let Some(p) = self.panes.get(&pane) else {
 			return;
 		};
+		let window = p.window.clone();
 		for client in self.clients.values_mut() {
-			if client.ready && client.pulls() && client.window == p.window && level(client.version) {
+			if client.ready && client.pulls() && client.window == window && level(client.version) {
 				client.synced.insert(pane);
+				client.reset_pane_flow(pane);
 			}
 		}
 		let screen = p.term.screen();
@@ -4782,8 +5008,8 @@ impl Daemon {
 			gone: false,
 			generation: screen.history_generation(),
 		};
-		self.broadcast_at(&blank, skip, &p.window, &level);
-		self.broadcast_at(&synced, skip, &p.window, |version| {
+		self.broadcast_at(&blank, skip, &window, &level);
+		self.broadcast_at(&synced, skip, &window, |version| {
 			version >= wire::PULL_LEVEL && level(version)
 		});
 	}
@@ -4801,6 +5027,11 @@ impl Daemon {
 	/// snapshot starts the paging over in the pane's numbering now (the
 	/// `Synced`'s `generation`).
 	fn sync(&mut self, from: u64, pane: u64, epoch: u64, have: Option<u64>) {
+		self.sync_pane(from, pane, epoch, have, false);
+	}
+
+	/// Sends one complete replay or checkpoint to a mirror.
+	fn sync_pane(&mut self, from: u64, pane: u64, epoch: u64, have: Option<u64>, resuming: bool) {
 		let clock = self.clock();
 		let current = self.epoch;
 		let Some(client) = self.clients.get(&from) else {
@@ -4821,11 +5052,30 @@ impl Daemon {
 		let Some(p) = self.panes.get_mut(&pane) else {
 			return;
 		};
-		// Replays are the protobuf frames windows got.
+		// A fresh inbox cannot replace one still holding paid-for frames.
+		if client.metered()
+			&& client
+				.pane_flow
+				.get(&pane)
+				.is_some_and(|flow| flow.in_flight != 0)
+		{
+			if let Some(client) = self.clients.get_mut(&from) {
+				client.pane_flow.entry(pane).or_default().paused_at = Some(u64::MAX);
+			}
+			return;
+		}
 		let have = have.filter(|_| !client.json);
 		p.term.set_surface_clock(clock);
 		let numbering = p.term.screen().history_generation();
 		p.sent.numbered(p.seq, numbering);
+		let live_checkpoint = client.version >= wire::CREDIT_LEVEL;
+		let save_screen = |screen: &stencil_term::Screen| {
+			if live_checkpoint {
+				screen.save_live()
+			} else {
+				screen.save()
+			}
+		};
 		let mut saved = None;
 		let replay = p
 			.sent
@@ -4833,47 +5083,162 @@ impl Daemon {
 			.filter(|frames| {
 				let size: usize = frames.clone().map(SharedFrame::len).sum();
 				size <= CHEAP_REPLAY || {
-					let screen = p.term.screen().save();
+					if live_checkpoint && !p.term.screen().can_save_live() {
+						return true;
+					}
+					let screen = save_screen(p.term.screen());
 					let cheaper = size < screen.len();
 					saved = Some(screen);
 					cheaper
 				}
 			});
+		let mut frames = Vec::new();
 		let replayed = replay.is_some();
 		let screen = p.term.screen();
-		let (lines, generation) = if let Some(frames) = replay {
-			for frame in frames {
-				if client.tx.send_frame(frame.clone()).is_err() {
-					return;
-				}
-			}
+		let (lines, generation) = if let Some(replay) = replay {
+			frames.extend(replay.cloned());
 			(0, 0)
 		} else {
-			let screen_bytes = saved.unwrap_or_else(|| screen.save());
-			if !client.send(&Reply::Snapshot {
+			if live_checkpoint && !screen.can_save_live() {
+				if let Some(client) = self.clients.get_mut(&from) {
+					client.pane_flow.entry(pane).or_default().paused_at = Some(u64::MAX);
+				}
+				return;
+			}
+			let mut screen_bytes = Bytes::from(saved.unwrap_or_else(|| save_screen(screen)));
+			if client.metered() && screen_bytes.len() > wire::MAX_FRAME / 2 {
+				if screen_bytes.len() > wire::MAX_CHECKPOINT {
+					tracing::warn!(from, pane, "terminal checkpoint exceeds its size limit");
+					return;
+				}
+				const PART: usize = 32 << 20;
+				for start in (0..screen_bytes.len()).step_by(PART) {
+					let bytes = screen_bytes.slice(start..(start + PART).min(screen_bytes.len()));
+					let Some(frame) =
+						shared_frame(&Reply::CheckpointPart { pane, bytes }, wire::MAX_FRAME)
+					else {
+						return;
+					};
+					frames.push(frame);
+				}
+				screen_bytes = Bytes::new();
+			}
+			let snapshot = Reply::Snapshot {
 				pane,
 				cols: screen.cols(),
 				rows: screen.rows(),
 				exited: p.exited,
 				keep_open: p.keep_open,
-				screen: Bytes::from(screen_bytes),
-			}) || !client.send(&Reply::PasswordInput { pane, on: p.password_input() })
-			{
+				screen: screen_bytes,
+			};
+			let Some(frame) = shared_frame(&snapshot, wire::MAX_FRAME + size_of::<u32>()) else {
+				tracing::warn!(from, pane, "terminal checkpoint exceeds the daemon frame limit");
 				return;
-			}
-			if let Some(view) = view
-				&& !client.send(&view)
-			{
-				return;
-			}
+			};
+			frames.push(frame);
+			let password = Reply::PasswordInput { pane, on: p.password_input() };
+			frames.extend(framed(&password).map(SharedFrame::from));
+			frames.extend(view.as_ref().and_then(framed).map(SharedFrame::from));
 			(scrollback_end(screen), numbering)
 		};
 		let synced = Reply::Synced { pane, seq: p.seq, lines, replayed, gone: false, generation };
-		if client.send(&synced)
-			&& let Some(client) = self.clients.get_mut(&from)
-		{
+		let Some(done) = framed(&synced) else {
+			return;
+		};
+		frames.push(done.into());
+		let mut charge = 0;
+		let sent = if client.metered() {
+			charge = frames.iter().map(pane_charge).sum();
+			client.has_pane_credit(pane, charge)
+				&& pane_receipt(pane, charge).is_some_and(|receipt| {
+					frames.push(receipt);
+					client
+						.tx
+						.try_send_pane_batch(&frames, PANE_OUTBOX_HEADROOM)
+						.is_ok()
+				})
+		} else {
+			frames
+				.into_iter()
+				.all(|frame| client.tx.send_frame(frame).is_ok())
+		};
+		if sent && let Some(client) = self.clients.get_mut(&from) {
 			client.synced.insert(pane);
+			if let Some(flow) = client.pane_flow.get_mut(&pane) {
+				flow.paused_at = None;
+				flow.prefix_sent = false;
+			}
+			client.charge_pane(pane, charge);
 			tracing::debug!(id = from, pane, replayed, "pane synced");
+		} else if !resuming
+			&& let Some(client) = self.clients.get_mut(&from)
+			&& client.metered()
+		{
+			client.pane_flow.entry(pane).or_default().paused_at = Some(have.unwrap_or(u64::MAX));
+		}
+	}
+
+	/// Handles [`Request::PaneCredit`] from client `from`: returns parsed-byte
+	/// credit for `pane` and resumes paused panes that now have room.
+	fn pane_credit(&mut self, from: u64, pane: u64, bytes: u64) {
+		let Some(client) = self.clients.get_mut(&from) else {
+			return;
+		};
+		client.credit_pane(pane, bytes);
+		self.resume_paused_for(from);
+	}
+
+	/// Resumes paused panes across every metered viewer whose credit and
+	/// outbox headroom have recovered.
+	fn resume_paused_panes(&mut self) {
+		let clients: Vec<u64> = self
+			.clients
+			.iter()
+			.filter(|(_, c)| c.pane_flow.values().any(|f| f.paused_at.is_some()))
+			.map(|(&id, _)| id)
+			.collect();
+		for id in clients {
+			self.resume_paused_for(id);
+		}
+	}
+
+	/// Resumes paused panes of client `from` (shown panes first) once credit
+	/// and outbox headroom allow.
+	fn resume_paused_for(&mut self, from: u64) {
+		let Some(client) = self.clients.get(&from) else {
+			return;
+		};
+		if !client.metered() {
+			return;
+		}
+		let mut paused: Vec<(bool, u64, u64)> = client
+			.pane_flow
+			.iter()
+			.filter_map(|(&pane, flow)| {
+				let seq = flow.paused_at?;
+				let shown = client.shown.contains(&pane);
+				Some((!shown, pane, seq))
+			})
+			.collect();
+		if paused.is_empty() {
+			return;
+		}
+		paused.sort_unstable();
+		let epoch = self.epoch;
+		for (_, pane, have) in paused {
+			let Some(client) = self.clients.get(&from) else {
+				return;
+			};
+			if !client.can_resume_pane(pane) {
+				continue;
+			}
+			if !self.panes.contains_key(&pane) {
+				if let Some(client) = self.clients.get_mut(&from) {
+					client.forget_pane_flow(pane);
+				}
+				continue;
+			}
+			self.sync_pane(from, pane, epoch, (have != u64::MAX).then_some(have), true);
 		}
 	}
 
@@ -5038,6 +5403,9 @@ impl Daemon {
 				continue;
 			}
 			client.synced.retain(|pane| !moved.contains(pane));
+			for &pane in moved {
+				client.forget_pane_flow(pane);
+			}
 			let tmux = watch::takes_tmux(client.version);
 			let panes = self
 				.panes
@@ -5228,6 +5596,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Put { .. } => "put",
 		Request::Capture { .. } => "capture",
 		Request::PaneSave { .. } => "pane_save",
+		Request::PaneCredit { .. } => "pane_credit",
 		Request::Key { .. } => "key",
 		Request::Mouse { .. } => "mouse",
 		Request::Paste { .. } => "paste",
@@ -5683,6 +6052,16 @@ fn framed(reply: &Reply) -> Option<Bytes> {
 		.ok()
 }
 
+/// Accounts for both payload ownership and small frame descriptors.
+fn pane_charge(frame: &SharedFrame) -> u64 {
+	(frame.len().max(256) + 256) as u64
+}
+
+/// The ordered boundary after which the mirror can return its reservation.
+fn pane_receipt(pane: u64, bytes: u64) -> Option<SharedFrame> {
+	framed(&Reply::PaneReceipt { pane, bytes }).map(SharedFrame::from)
+}
+
 /// The frame shared among a pane's listeners and replay, if it fits `limit`.
 fn shared_frame(reply: &Reply, limit: usize) -> Option<SharedFrame> {
 	reply
@@ -6079,19 +6458,109 @@ mod tests {
 		rx
 	}
 
-	/// The replies waiting on `rx`.
+	/// The application replies waiting on `rx`.
 	pub(super) fn heard(rx: &Frames) -> Vec<Reply> {
-		let mut replies = Vec::new();
-		while let Ok(frame) = rx.try_recv() {
+		received(rx)
+			.filter(|reply| !matches!(reply, Reply::PaneReceipt { .. }))
+			.collect()
+	}
+
+	fn received(rx: &Frames) -> impl Iterator<Item = Reply> {
+		rx.try_iter().map(|frame| {
 			let bytes = frame.into_bytes();
 			let mut stream = bytes.as_ref();
 			let payload = wire::read_frame(&mut stream).expect("one whole frame");
 			assert!(stream.is_empty(), "one frame per message");
-			replies.push(Reply::decode(Bytes::from(payload)).expect("decodes"));
-		}
-		replies
+			Reply::decode(Bytes::from(payload)).expect("decodes")
+		})
 	}
 
+	#[test]
+	fn metered_mirror_recovers_on_the_same_connection_after_replay_and_eviction() {
+		let (_, notes) = channel().unwrap();
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		fed_pane(&mut daemon, 7, "");
+		fed_pane(&mut daemon, 8, "");
+		let slow = hello_at(&mut daemon, 1, wire::CREDIT_LEVEL);
+		let fast = hello_at(&mut daemon, 2, wire::CREDIT_LEVEL);
+		heard(&slow);
+		heard(&fast);
+		let epoch = daemon.epoch;
+		let read = |rx: &Frames, pane| {
+			let mut replies = Vec::new();
+			let mut credit = 0;
+			for reply in received(rx) {
+				match reply {
+					Reply::PaneReceipt { pane: id, bytes } if id == pane => credit += bytes,
+					other => replies.push(other),
+				}
+			}
+			(replies, credit)
+		};
+		for (id, rx) in [(1, &slow), (2, &fast)] {
+			daemon.sync(id, 7, epoch, None);
+			let (_, bytes) = read(rx, 7);
+			daemon.pane_credit(id, 7, bytes);
+		}
+		daemon.sync(1, 8, epoch, None);
+		let (_, bytes) = read(&slow, 8);
+		daemon.pane_credit(1, 8, bytes);
+
+		let mut output = Vec::from(b"\x1b]6;".as_slice());
+		output.resize(48 << 10, b'x');
+		output.push(b'\x07');
+		for evict in [false, true] {
+			let mut held = 0;
+			for _ in 0..128 {
+				written(&mut daemon, 7, &output);
+				let (_, bytes) = read(&slow, 7);
+				held += bytes;
+				let (replies, bytes) = read(&fast, 7);
+				assert_eq!(outputs(&replies).len(), 1, "the other viewer stays current");
+				daemon.pane_credit(2, 7, bytes);
+				if daemon.clients[&1].pane_paused(7) {
+					break;
+				}
+			}
+			assert!(daemon.clients[&1].pane_paused(7), "withholding credit pauses that pane");
+			if evict {
+				for _ in 0..32 {
+					written(&mut daemon, 7, &output);
+					let (_, bytes) = read(&fast, 7);
+					daemon.pane_credit(2, 7, bytes);
+				}
+			}
+			written(&mut daemon, 8, b"other pane");
+			daemon.request(1, Request::Inspect { id: 9 });
+			let (replies, bytes) = read(&slow, 8);
+			assert!(matches!(replies.as_slice(), [Reply::Output { pane: 8, .. }, Reply::Inspect {
+				id: 9,
+				..
+			}]));
+			daemon.pane_credit(1, 8, bytes);
+			daemon.pane_credit(1, 7, held);
+			let (replies, bytes) = read(&slow, 7);
+			assert!(
+				replies
+					.iter()
+					.any(|r| matches!(r, Reply::Synced { pane: 7, replayed, .. } if *replayed != evict))
+			);
+			assert_eq!(
+				replies
+					.iter()
+					.any(|r| matches!(r, Reply::Snapshot { pane: 7, .. })),
+				evict
+			);
+			assert!(bytes != 0, "catch-up still spends credit");
+			daemon.pane_credit(1, 7, bytes);
+			written(&mut daemon, 7, b"tail");
+			for (id, rx) in [(1, &slow), (2, &fast)] {
+				let (replies, bytes) = read(rx, 7);
+				assert_eq!(outputs(&replies).last().unwrap().1.as_ref(), b"tail");
+				daemon.pane_credit(id, 7, bytes);
+			}
+		}
+	}
 	#[tokio::test]
 	async fn a_stalled_window_disconnects_mid_frame_while_its_peer_keeps_receiving_output() {
 		use tokio::io::{AsyncReadExt as _, duplex};

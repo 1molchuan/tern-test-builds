@@ -12,11 +12,14 @@ use flume::{Receiver, Sender};
 use parking_lot::Mutex;
 use tokio::sync::Notify;
 
-use super::wire::MAX_FRAME;
+use super::wire::MAX_CHECKPOINT;
 
 /// Ordinary output, separate from the allowance for large snapshots and
 /// images so their following sync/control replies still have room.
 const BACKLOG: usize = 16 << 20;
+/// A single large frame uses the bulk allowance instead of crowding out
+/// control.
+const BULK_FRAME: usize = 8 << 20;
 /// Even a tiny frame occupies a channel entry and owns a buffer handle.
 const MIN_CHARGE: usize = 256;
 
@@ -35,6 +38,12 @@ struct Account {
 	wake:  Notify,
 }
 
+impl Account {
+	fn is_bulk(&self, size: usize) -> bool {
+		size > self.limit.min(BULK_FRAME)
+	}
+}
+
 /// The capacity shared by all outgoing lanes of one connection.
 #[derive(Debug)]
 pub(crate) struct Budget(Arc<Account>);
@@ -46,10 +55,10 @@ impl Default for Budget {
 }
 
 impl Budget {
-	/// Large replies (including pieces of one snapshot) can together occupy
-	/// one maximum-sized wire frame, in addition to `bytes` of ordinary output.
+	/// A large checkpoint and its framing use a separate allowance from
+	/// ordinary replies, including control traffic.
 	pub(super) fn new(bytes: usize) -> Self {
-		Self::with_limits(bytes, MAX_FRAME + size_of::<u32>())
+		Self::with_limits(bytes, MAX_CHECKPOINT + (1 << 20))
 	}
 
 	fn with_limits(limit: usize, bulk: usize) -> Self {
@@ -107,6 +116,67 @@ impl Outbox {
 
 	/// Enqueues the whole frame as one ordered entry and charges both parts.
 	pub(super) fn send_frame(&self, bytes: SharedFrame) -> Result<(), SendError> {
+		self.enqueue(bytes)
+	}
+
+	/// Reserves a pane's complete replay or checkpoint before queuing any
+	/// of it, so a retry cannot send part of a stream twice.
+	pub(super) fn try_send_pane_batch(
+		&self,
+		frames: &[SharedFrame],
+		headroom: usize,
+	) -> Result<(), SendError> {
+		let tx = self.0.tx.lock();
+		let tx = tx.as_ref().ok_or(SendError::Closed)?;
+		let account = &self.0.account;
+		let mut ordinary = 0;
+		let mut large = 0;
+		for frame in frames {
+			let size = frame.len().max(MIN_CHARGE);
+			if account.is_bulk(size) {
+				large += size;
+			} else {
+				ordinary += size;
+			}
+		}
+		{
+			let mut usage = account.usage.lock();
+			if usage.full
+				|| ordinary
+					> account
+						.limit
+						.saturating_sub(headroom)
+						.saturating_sub(usage.bytes)
+				|| large > account.bulk.saturating_sub(usage.large)
+			{
+				return Err(SendError::Full);
+			}
+			usage.bytes += ordinary;
+			usage.large += large;
+		}
+		let mut closed = false;
+		for bytes in frames.iter().cloned() {
+			let size = bytes.len().max(MIN_CHARGE);
+			let charge = Charge { account: Arc::clone(account), size };
+			// If the receiver left, failed sends release each reservation
+			// as the frame is dropped.
+			closed |= tx.send(Frame { bytes, _charge: charge }).is_err();
+		}
+		(!closed).ok_or(SendError::Closed)
+	}
+
+	/// How many ordinary output bytes are currently queued/in-flight on this
+	/// viewer's connection.
+	pub(super) fn ordinary_used(&self) -> usize {
+		self.0.account.usage.lock().bytes
+	}
+
+	/// The connection's ordinary byte budget limit.
+	pub(super) fn ordinary_limit(&self) -> usize {
+		self.0.account.limit
+	}
+
+	fn enqueue(&self, bytes: SharedFrame) -> Result<(), SendError> {
 		let tx = self.0.tx.lock();
 		let tx = tx.as_ref().ok_or(SendError::Closed)?;
 		let account = &self.0.account;
@@ -116,12 +186,12 @@ impl Outbox {
 			if usage.full {
 				return Err(SendError::Full);
 			}
-			let (held, limit) = if size > account.limit {
+			let (held, limit) = if account.is_bulk(size) {
 				(&mut usage.large, account.bulk)
 			} else {
 				(&mut usage.bytes, account.limit)
 			};
-			if size > limit - *held {
+			if size > limit.saturating_sub(*held) {
 				usage.full = true;
 				drop(usage);
 				account.wake.notify_waiters();
@@ -210,7 +280,7 @@ struct Charge {
 impl Drop for Charge {
 	fn drop(&mut self) {
 		let mut usage = self.account.usage.lock();
-		if self.size > self.account.limit {
+		if self.account.is_bulk(self.size) {
 			usage.large -= self.size;
 		} else {
 			usage.bytes -= self.size;

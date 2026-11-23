@@ -374,6 +374,11 @@ pub(crate) struct Parser {
 	state:                State,
 	/// Partial UTF-8 character.
 	utf8:                 Utf8Decoder,
+	/// Raw bytes of the partial UTF-8 character in `utf8` (0..=3 bytes), for
+	/// snapshotting mid-character.
+	utf8_bytes:           [u8; 3],
+	/// Valid prefix length in `utf8_bytes`.
+	utf8_len:             u8,
 	/// CSI sequence being accumulated.
 	csi:                  CsiBuilder,
 	/// `ESC` intermediates collected so far.
@@ -781,6 +786,8 @@ impl Parser {
 		let mut parser = Self {
 			state:                State::Normal,
 			utf8:                 Utf8Decoder::new(),
+			utf8_bytes:           [0; 3],
+			utf8_len:             0,
 			csi:                  CsiBuilder::default(),
 			esc_intermediates:    [0; MAX_INTERMEDIATES],
 			n_esc_intermediates:  0,
@@ -802,9 +809,195 @@ impl Parser {
 	/// Whether the output so far stopped inside an escape sequence or a
 	/// character: more of it must follow before the program can wait for
 	/// input (a prompt never ends mid-sequence).
-	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) fn mid_sequence(&self) -> bool {
 		self.state != State::Normal || self.utf8.is_pending()
+	}
+
+	/// Serializes unfinished escape or UTF-8 state for a live mirror
+	/// checkpoint; `None` at a clean byte boundary.
+	pub(crate) fn save_state(&self) -> Option<crate::pb::term::ParserState> {
+		use crate::pb::term as pb;
+		if !self.mid_sequence() {
+			return None;
+		}
+		// `advance_tee` holds back an ESC or APC string in progress until it
+		// completes (or turns out not to be an APC), so the bytes of that
+		// unfinished ESC/APC have NOT been emitted on the mirror stream yet
+		// and WILL be emitted once the sequence closes. Restoring the parser
+		// mid-ESC or mid-APC would cause the mirror to parse those bytes twice.
+		if matches!(self.state, State::Esc | State::Str(StrKind::Apc)) {
+			return None;
+		}
+		let (mode, string_kind) = match self.state {
+			State::Normal => (pb::ParserMode::Normal, pb::StringKind::Unspecified),
+			State::Esc => (pb::ParserMode::Esc, pb::StringKind::Unspecified),
+			State::Csi => (pb::ParserMode::Csi, pb::StringKind::Unspecified),
+			State::Str(kind) => (pb::ParserMode::String, match kind {
+				StrKind::Osc => pb::StringKind::Osc,
+				StrKind::Dcs => pb::StringKind::Dcs,
+				StrKind::Apc => pb::StringKind::Apc,
+				StrKind::Pm => pb::StringKind::Pm,
+				StrKind::Sos => pb::StringKind::Sos,
+			}),
+		};
+		let csi_phase = match self.csi.phase {
+			CsiPhase::Start => pb::CsiPhase::Start,
+			CsiPhase::Body => pb::CsiPhase::Body,
+			CsiPhase::Post => pb::CsiPhase::Post,
+		};
+		let nvalues = usize::from(self.csi.params.nvalues);
+		let ngroups = usize::from(self.csi.params.ngroups);
+		Some(pb::ParserState {
+			mode:                 mode as i32,
+			string_kind:          string_kind as i32,
+			utf8:                 self.utf8_bytes[..usize::from(self.utf8_len)].to_vec(),
+			esc_intermediates:    self.esc_intermediate_bytes().to_vec(),
+			csi_phase:            csi_phase as i32,
+			csi_leader:           self.csi.leader.map(u32::from),
+			csi_values:           if self.state == State::Csi {
+				self.csi.params.values[..nvalues].to_vec()
+			} else {
+				Vec::new()
+			},
+			csi_starts:           if self.state == State::Csi {
+				self.csi.params.starts[..=ngroups]
+					.iter()
+					.map(|&s| u32::from(s))
+					.collect()
+			} else {
+				Vec::new()
+			},
+			csi_intermediates:    if self.state == State::Csi {
+				self.csi.intermediate_bytes().to_vec()
+			} else {
+				Vec::new()
+			},
+			csi_digits:           u32::from(self.csi.digits),
+			csi_acc:              self.csi.acc,
+			csi_len:              self.csi.len,
+			string_body:          if matches!(self.state, State::Str(_)) {
+				self.string.clone()
+			} else {
+				Vec::new()
+			},
+			string_ends_with_esc: matches!(self.state, State::Str(_)) && self.string_ends_with_esc,
+		})
+	}
+
+	/// Restores unfinished escape or UTF-8 state saved by [`Self::save_state`].
+	pub(crate) fn restore_state(&mut self, saved: crate::pb::term::ParserState) -> bool {
+		use crate::pb::term as pb;
+		*self = Self::new();
+		let Ok(mode) = pb::ParserMode::try_from(saved.mode) else {
+			return false;
+		};
+		self.state = match mode {
+			pb::ParserMode::Normal => State::Normal,
+			pb::ParserMode::Esc => State::Esc,
+			pb::ParserMode::Csi => State::Csi,
+			pb::ParserMode::String => {
+				let Ok(kind) = pb::StringKind::try_from(saved.string_kind) else {
+					return false;
+				};
+				let kind = match kind {
+					pb::StringKind::Osc => StrKind::Osc,
+					pb::StringKind::Dcs => StrKind::Dcs,
+					pb::StringKind::Apc => StrKind::Apc,
+					pb::StringKind::Pm => StrKind::Pm,
+					pb::StringKind::Sos => StrKind::Sos,
+					pb::StringKind::Unspecified => return false,
+				};
+				State::Str(kind)
+			},
+		};
+		if saved.utf8.len() > self.utf8_bytes.len() {
+			return false;
+		}
+		for &b in &saved.utf8 {
+			if !matches!(self.utf8.push(b), Utf8Step::Pending) {
+				return false;
+			}
+			self.utf8_bytes[usize::from(self.utf8_len)] = b;
+			self.utf8_len += 1;
+		}
+		if saved.esc_intermediates.len() > MAX_INTERMEDIATES {
+			return false;
+		}
+		for (dst, &b) in self
+			.esc_intermediates
+			.iter_mut()
+			.zip(&saved.esc_intermediates)
+		{
+			*dst = b;
+		}
+		self.n_esc_intermediates = saved.esc_intermediates.len() as u8;
+		if self.state == State::Csi {
+			let Ok(phase) = pb::CsiPhase::try_from(saved.csi_phase) else {
+				return false;
+			};
+			self.csi.phase = match phase {
+				pb::CsiPhase::Start => CsiPhase::Start,
+				pb::CsiPhase::Body => CsiPhase::Body,
+				pb::CsiPhase::Post => CsiPhase::Post,
+			};
+			self.csi.leader = match saved.csi_leader {
+				Some(leader) => {
+					let Ok(leader) = u8::try_from(leader) else {
+						return false;
+					};
+					Some(leader)
+				},
+				None => None,
+			};
+			if saved.csi_values.len() > MAX_CSI_PARAMS
+				|| saved.csi_starts.first() != Some(&0)
+				|| saved.csi_starts.len() > MAX_CSI_PARAMS + 1
+				|| saved.csi_intermediates.len() > MAX_INTERMEDIATES
+			{
+				return false;
+			}
+			for (dst, &v) in self.csi.params.values.iter_mut().zip(&saved.csi_values) {
+				*dst = v;
+			}
+			self.csi.params.nvalues = saved.csi_values.len() as u16;
+			let mut prev = 0u16;
+			for (i, &s) in saved.csi_starts.iter().enumerate() {
+				let Ok(s) = u16::try_from(s) else {
+					return false;
+				};
+				if (i > 0 && s <= prev) || usize::from(s) > saved.csi_values.len() {
+					return false;
+				}
+				self.csi.params.starts[i] = s;
+				prev = s;
+			}
+			self.csi.params.ngroups = (saved.csi_starts.len() - 1) as u16;
+			for (dst, &b) in self
+				.csi
+				.intermediates
+				.iter_mut()
+				.zip(&saved.csi_intermediates)
+			{
+				*dst = b;
+			}
+			self.csi.n_intermediates = saved.csi_intermediates.len() as u8;
+			let Ok(digits) = u8::try_from(saved.csi_digits) else {
+				return false;
+			};
+			if digits > MAX_CSI_DIGITS || saved.csi_acc >= 10_u64.pow(u32::from(digits)) {
+				return false;
+			}
+			self.csi.digits = digits;
+			self.csi.acc = saved.csi_acc;
+			self.csi.len = saved.csi_len.min(MAX_ESCAPE_CODE_LENGTH as u32);
+		} else if matches!(self.state, State::Str(_)) {
+			if saved.string_body.len() > MAX_ESCAPE_CODE_LENGTH {
+				return false;
+			}
+			self.string = saved.string_body;
+			self.string_ends_with_esc = saved.string_ends_with_esc;
+		}
+		true
 	}
 
 	/// Parses `bytes`, keeping partial sequences and partial UTF-8 for the
@@ -959,6 +1152,7 @@ impl Parser {
 				let was_pending = self.utf8.is_pending();
 				match self.utf8.push(byte) {
 					Utf8Step::Char(character) => {
+						self.utf8_len = 0;
 						if character == DEL {
 							// Dropped: neither text nor a control.
 						} else if (character as u32) < 0x20 {
@@ -968,8 +1162,15 @@ impl Parser {
 						}
 						break;
 					},
-					Utf8Step::Pending => break,
+					Utf8Step::Pending => {
+						if usize::from(self.utf8_len) < self.utf8_bytes.len() {
+							self.utf8_bytes[usize::from(self.utf8_len)] = byte;
+							self.utf8_len += 1;
+						}
+						break;
+					},
 					Utf8Step::Reject => {
+						self.utf8_len = 0;
 						self.print.push(REPLACEMENT);
 						if !was_pending {
 							break;
@@ -1421,6 +1622,7 @@ impl Parser {
 
 	/// Replaces an incomplete UTF-8 sequence with U+FFFD.
 	fn flush_pending_utf8(&mut self) {
+		self.utf8_len = 0;
 		if self.utf8.abandon() {
 			self.print.push(REPLACEMENT);
 		}

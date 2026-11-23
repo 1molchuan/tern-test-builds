@@ -490,13 +490,13 @@ pub fn connect_with(spec: &HostSpec, options: &Options) -> Result<(Client, Welco
 	let (pinned, seen) = (link.pinned.clone(), Arc::clone(&link.seen));
 	let (tx, rx) = mpsc::unbounded_channel();
 	let (retry, retries) = mpsc::unbounded_channel();
-	let shared = Arc::new(Shared::new(Box::new(Remote {
+	let shared = Arc::new(Shared::new(Remote {
 		tx,
 		queued: Arc::clone(&link.queued),
 		rtt: Arc::clone(&link.rtt),
 		retry,
 		tunnels: Arc::clone(&link.tunnels),
-	})));
+	}));
 	let (first_tx, first_rx) = flume::bounded(1);
 	let weak = Arc::downgrade(&shared);
 	stencil_thread::Builder::new(format!("tern-remote-{}", spec.name()), stencil_thread::Qos::User)
@@ -2540,13 +2540,13 @@ mod tests {
 		let (tx, mut rx) = mpsc::unbounded_channel();
 		let rtt = Arc::new(AtomicU64::new(0));
 		let (retry, _) = mpsc::unbounded_channel();
-		let shared = Arc::new(Shared::new(Box::new(Remote {
+		let shared = Arc::new(Shared::new(Remote {
 			tx,
 			queued: Arc::new(BoundedQueue::new(SEND_BUDGET)),
 			rtt,
 			retry,
 			tunnels: Arc::default(),
-		})));
+		}));
 		shared.welcomed(0, wire::GIT_LEVEL, None);
 		let client = Client::from_shared(Arc::clone(&shared));
 		let engine = client
@@ -2755,13 +2755,13 @@ mod tests {
 		let (tx, _) = mpsc::unbounded_channel();
 		let (retry, mut asked) = mpsc::unbounded_channel();
 		let rtt = Arc::new(AtomicU64::new(0));
-		let shared = Arc::new(Shared::new(Box::new(Remote {
+		let shared = Arc::new(Shared::new(Remote {
 			tx,
 			queued: Arc::new(BoundedQueue::new(SEND_BUDGET)),
 			rtt,
 			retry,
 			tunnels: Arc::default(),
-		})));
+		}));
 		let client = Client::from_shared(shared);
 		let runtime = tokio::runtime::Builder::new_current_thread()
 			.enable_time()
@@ -2786,13 +2786,13 @@ mod tests {
 		let (tx, _) = mpsc::unbounded_channel();
 		let (retry, mut asked) = mpsc::unbounded_channel();
 		let rtt = Arc::new(AtomicU64::new(0));
-		let shared = Arc::new(Shared::new(Box::new(Remote {
+		let shared = Arc::new(Shared::new(Remote {
 			tx,
 			queued: Arc::new(BoundedQueue::new(SEND_BUDGET)),
 			rtt,
 			retry,
 			tunnels: Arc::default(),
-		})));
+		}));
 		let client = Client::from_shared(shared);
 		let runtime = tokio::runtime::Builder::new_current_thread()
 			.enable_time()

@@ -89,15 +89,17 @@ impl Parsed {
 		}
 	}
 
-	/// Parses output in order, yielding to the owner between chunks.
+	/// Parses in order, returning whether the screen changed and any credit
+	/// reached after processing the preceding output and assets.
 	fn parse(
 		&mut self,
 		chunk: usize,
 		mut stop: impl FnMut() -> bool,
 		mut tee: Option<&mut Tee>,
-	) -> bool {
+	) -> (bool, u64) {
 		let _span = tracing::trace_span!("pty_parse").entered();
 		let mut changed = false;
+		let mut consumed = 0;
 		while let Some(next) = self.backlog.front_mut() {
 			match next {
 				Output::Bytes(bytes) => {
@@ -115,8 +117,11 @@ impl Parsed {
 						self.screen.store_relayed_blob(blob);
 						changed = true;
 					},
-					Some(Output::Image(image)) => self.screen.queue_relayed_image(image),
-					_ => unreachable!("the next item is a relayed asset"),
+					Some(Output::Image(image)) => {
+						self.screen.queue_relayed_image(image);
+					},
+					Some(Output::Credit(bytes)) => consumed += bytes,
+					_ => unreachable!("byte chunks are handled above"),
 				},
 			}
 			if stop() {
@@ -128,7 +133,7 @@ impl Parsed {
 		if self.backlog.is_empty() && self.backlog.capacity() > 1024 {
 			self.backlog = VecDeque::new();
 		}
-		changed
+		(changed, consumed)
 	}
 }
 
@@ -272,7 +277,10 @@ impl Lease {
 		let state = self.get_mut();
 		state.take(inbox);
 		let deadline = Instant::now() + PARSE_BUDGET;
-		state.parse(PARSE_CHUNK, || Instant::now() >= deadline, tee)
+		let (changed, consumed) = state.parse(PARSE_CHUNK, || Instant::now() >= deadline, tee);
+		let drained = !state.backlogged() && !inbox.pending();
+		inbox.note_consumed(consumed, drained);
+		changed
 	}
 
 	/// Ends the owner's turn: a job that parked while the owner held the
@@ -411,7 +419,7 @@ impl Job {
 			}
 			let deadline = Instant::now() + JOB_SLICE;
 			let stop = || self.waits.load(Ordering::Relaxed) || Instant::now() >= deadline;
-			let parsed = state.parse(JOB_CHUNK, stop, None);
+			let (parsed, consumed) = state.parse(JOB_CHUNK, stop, None);
 			if parsed {
 				// Set under the lock, so the owner's pump finds the output in
 				// the screen.
@@ -422,6 +430,8 @@ impl Job {
 			// A waiting owner takes the state before this job can again: the
 			// job parks at the top of the loop.
 			self.let_go();
+			let drained = !more && !self.inbox.pending();
+			self.inbox.note_consumed(consumed, drained);
 			if parsed {
 				self.tell();
 			}

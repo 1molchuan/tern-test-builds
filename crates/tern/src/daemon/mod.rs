@@ -254,8 +254,15 @@
 //!
 //! Each connection has a byte limit on queued replies, including writes in
 //! progress. The remote service shares its limit across that viewer's streams.
-//! A viewer over the limit is disconnected rather than skipping frames or
-//! blocking other viewers; its window reconnects and syncs as above.
+//! Windows at [`wire::CREDIT_LEVEL`] (63) additionally flow-control each pane
+//! stream with byte reservations ([`wire::Reply::PaneReceipt`]). The mirror
+//! returns credit only after parsing through the receipt. When a pane
+//! outruns the viewer, only its delivery pauses; it catches up via replay or
+//! a live checkpoint. Ordinary credit is bounded per pane and per viewer;
+//! one exceptional asset or checkpoint may use the viewer's bulk allowance.
+//! An older viewer, or a wedged transport that
+//! overflows the connection budget on non-pane traffic, is disconnected and
+//! reconnects and syncs as above.
 //!
 //! A pane's screen that meets an `image` node naming a blob it lacks reads
 //! it from the blob cache of the pane's machine, and then relays it like

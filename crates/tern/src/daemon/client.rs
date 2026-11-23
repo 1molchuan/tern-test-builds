@@ -1927,6 +1927,11 @@ enum WakeRoute {
 	Routed(Woken),
 }
 
+/// Parsed pane bytes accumulated before sending a [`Request::PaneCredit`]
+/// batch back to the daemon (256 KiB gives ~16 round trips per 4 MiB credit
+/// window without per-frame chatter).
+const CREDIT_RETURN_STEP: u64 = 256 << 10;
+
 /// State shared by the client, its reader and every link.
 pub(super) struct Shared {
 	/// Where requests go.
@@ -1935,6 +1940,8 @@ pub(super) struct Shared {
 	inboxes:       Mutex<HashMap<u64, Inbox>>,
 	/// Screens waiting for a terminal.
 	pending:       Mutex<HashMap<u64, Pending>>,
+	/// Split checkpoints awaiting the snapshot that seals them.
+	checkpoint:    Mutex<HashMap<u64, (usize, Vec<Bytes>)>>,
 	/// Exit statuses by pane.
 	exits:         Mutex<HashMap<u64, i32>>,
 	/// Updates for the session.
@@ -2058,12 +2065,13 @@ impl std::fmt::Debug for Shared {
 
 impl Shared {
 	/// State for a connection whose requests go through `transport`.
-	pub(super) fn new(transport: Box<dyn Transport>) -> Self {
+	pub(super) fn new(transport: impl Transport + 'static) -> Self {
 		Self {
 			recording: crate::record::client_number(),
-			transport,
+			transport: Box::new(transport),
 			inboxes: Mutex::new(HashMap::new()),
 			pending: Mutex::new(HashMap::new()),
+			checkpoint: Mutex::new(HashMap::new()),
 			exits: Mutex::new(HashMap::new()),
 			updates: Mutex::new(Vec::new()),
 			sizes: Mutex::new(HashMap::new()),
@@ -2137,6 +2145,30 @@ impl Shared {
 	fn send(&self, request: &Request) {
 		crate::record::request(self.recording, request);
 		self.transport.send(request);
+	}
+
+	/// Creates a pane [`Inbox`] that returns [`Request::PaneCredit`] batches
+	/// once output bytes are actually parsed into the mirror's screen.
+	fn pane_inbox(self: &Arc<Self>, pane: u64) -> Inbox {
+		if self.level.load(Ordering::Relaxed) < wire::CREDIT_LEVEL {
+			return Inbox::new();
+		}
+		let shared = Arc::downgrade(self);
+		let generation = self.pull.lock().generation();
+		let pending = AtomicU64::new(0);
+		Inbox::with_on_consumed(move |bytes, drained| {
+			let total = pending.fetch_add(bytes, Ordering::Relaxed) + bytes;
+			if (drained || total >= CREDIT_RETURN_STEP)
+				&& total != 0
+				&& let Some(shared) = shared.upgrade()
+			{
+				let bytes = pending.swap(0, Ordering::Relaxed);
+				if bytes > 0 && shared.pull.lock().generation() == generation {
+					let request = Request::PaneCredit { pane, bytes };
+					shared.transport.send_pull(&request, generation);
+				}
+			}
+		})
 	}
 
 	/// Runs `step` on the sync scheduler, then sends what it asked for (the
@@ -2245,14 +2277,14 @@ impl Shared {
 	/// or a reconnect re-sending a pane the window already shows, which
 	/// becomes an [`Update::Resync`]).
 	fn snapshot(
-		&self,
+		self: &Arc<Self>,
 		pane: u64,
 		(cols, rows): (u16, u16),
 		exited: Option<i32>,
 		keep_open: bool,
 		screen: Bytes,
 	) {
-		let inbox = Inbox::new();
+		let inbox = self.pane_inbox(pane);
 		let known = self.inboxes.lock().insert(pane, inbox.clone()).is_some();
 		// The screen carries what the engine sent before it.
 		self.prompts.lock().remove(&pane);
@@ -2272,7 +2304,7 @@ impl Shared {
 	}
 
 	/// Applies one message from the daemon.
-	pub(super) fn apply(&self, reply: Reply) {
+	pub(super) fn apply(self: &Arc<Self>, reply: Reply) {
 		crate::record::reply(self.recording, &reply);
 		let _span = tracing::trace_span!(
 			"daemon_reply",
@@ -2281,6 +2313,8 @@ impl Shared {
 		.entered();
 		let source = match &reply {
 			Reply::Output { .. }
+			| Reply::PaneReceipt { .. }
+			| Reply::CheckpointPart { .. }
 			| Reply::Blob { .. }
 			| Reply::Image { .. }
 			| Reply::Snapshot { .. }
@@ -2327,7 +2361,8 @@ impl Shared {
 				if seq != 0 {
 					self.pull.lock().output(pane, seq);
 				}
-				if let Some(inbox) = self.inboxes.lock().get(&pane) {
+				let inbox = self.inboxes.lock().get(&pane).cloned();
+				if let Some(inbox) = inbox {
 					inbox.push_bytes(bytes);
 					// Its terminal's job wakes the window once it parsed it.
 					if inbox.parses_in_background() {
@@ -2335,13 +2370,24 @@ impl Shared {
 					}
 				}
 			},
+			Reply::PaneReceipt { pane, bytes } => {
+				let inbox = self.inboxes.lock().get(&pane).cloned();
+				if let Some(inbox) = inbox {
+					inbox.push_credit(bytes);
+				} else {
+					// The pane closed before its receipt arrived.
+					self.schedule(|_, out| out.push(Request::PaneCredit { pane, bytes }));
+				}
+			},
 			Reply::Blob { pane, id, mime, bytes } => {
-				if let Some(inbox) = self.inboxes.lock().get(&pane) {
+				let inbox = self.inboxes.lock().get(&pane).cloned();
+				if let Some(inbox) = inbox {
 					inbox.push_blob(RelayedBlob { id, mime, bytes: Arc::from(&*bytes) });
 				}
 			},
 			Reply::Image { pane, serial, command, width, height, opaque, pixels } => {
-				if let Some(inbox) = self.inboxes.lock().get(&pane) {
+				let inbox = self.inboxes.lock().get(&pane).cloned();
+				if let Some(inbox) = inbox {
 					inbox.push_image(RelayedImage {
 						serial,
 						command: Vec::from(command),
@@ -2354,7 +2400,35 @@ impl Shared {
 					});
 				}
 			},
-			Reply::Snapshot { pane, cols, rows, exited, keep_open, screen } => {
+			Reply::CheckpointPart { pane, bytes } => {
+				let mut checkpoints = self.checkpoint.lock();
+				// At most one split checkpoint can spend bulk credit on a
+				// connection. A partial transfer never replaces the mirror.
+				if checkpoints.is_empty() || checkpoints.contains_key(&pane) {
+					let (size, parts) = checkpoints.entry(pane).or_default();
+					if bytes.len() <= wire::MAX_CHECKPOINT.saturating_sub(*size) {
+						*size += bytes.len();
+						parts.push(bytes);
+					} else {
+						*size = wire::MAX_CHECKPOINT;
+						parts.clear();
+						tracing::warn!(pane, "oversized terminal checkpoint");
+					}
+				}
+			},
+			Reply::Snapshot { pane, cols, rows, exited, keep_open, mut screen } => {
+				if let Some((size, parts)) = self.checkpoint.lock().remove(&pane)
+					&& screen.is_empty()
+				{
+					if parts.is_empty() {
+						return;
+					}
+					let mut joined = Vec::with_capacity(size);
+					for part in parts {
+						joined.extend_from_slice(&part);
+					}
+					screen = Bytes::from(joined);
+				}
 				self.snapshot(pane, (cols, rows), exited, keep_open, screen);
 			},
 			Reply::History { pane, bytes, top, more, generation, .. } => {
@@ -2565,6 +2639,7 @@ impl Shared {
 	/// connection dropped; the daemon forgot them), and forgets which panes
 	/// waited for a password: that comes again with the next welcome.
 	pub(super) fn end_pending(&self, error: &str) {
+		self.checkpoint.lock().clear();
 		self.passwords.lock().clear();
 		self.pull.lock().lost();
 		for (_, listing) in self.listings.lock().drain() {
@@ -3328,7 +3403,7 @@ impl Client {
 		else {
 			return Err(io::Error::new(io::ErrorKind::InvalidData, "the daemon did not say hello"));
 		};
-		let shared = Arc::new(Shared::new(Box::new(Socket::open(stream.try_clone()?, SEND_BUDGET)?)));
+		let shared = Arc::new(Shared::new(Socket::open(stream.try_clone()?, SEND_BUDGET)?));
 		shared.welcomed(conn, version, room);
 		#[cfg(target_os = "macos")]
 		if let Some(pid) = peer {
@@ -3397,7 +3472,7 @@ impl Client {
 	/// what [`Client::replay`] gives it: a `tern record` recording played
 	/// back (`session-replay`). What it sends goes nowhere.
 	pub fn replaying(level: u32) -> Self {
-		let shared = Arc::new(Shared::new(Box::new(Silent)));
+		let shared = Arc::new(Shared::new(Silent));
 		shared.welcomed(1, level, None);
 		Self { shared }
 	}
@@ -3440,7 +3515,7 @@ impl Client {
 	/// (blank until output arrives), with the screen settings the window
 	/// last gave ([`Client::surfaces`]).
 	pub fn spawn(&self, spawn: Spawn, config: Config) -> Terminal {
-		let inbox = Inbox::new();
+		let inbox = self.shared.pane_inbox(spawn.pane);
 		self.shared.inboxes.lock().insert(spawn.pane, inbox.clone());
 		let mut screen = Screen::with_config(spawn.cols, spawn.rows, config);
 		screen.set_surface_env(*self.shared.surfaces.lock());
@@ -3549,6 +3624,7 @@ impl Client {
 		self.shared.inboxes.lock().remove(&pane);
 		self.shared.pull.lock().forget(pane);
 		self.shared.pending.lock().remove(&pane);
+		self.shared.checkpoint.lock().remove(&pane);
 		self.shared.sizes.lock().remove(&pane);
 		self.shared.kept.lock().remove(&pane);
 		self.shared.passwords.lock().remove(&pane);
@@ -6371,7 +6447,7 @@ impl Transport for Recorder {
 #[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))))]
 pub(crate) fn recording(level: u32, room: Option<Room>) -> (Client, Arc<Mutex<Vec<Request>>>) {
 	let sent = Arc::new(Mutex::new(Vec::new()));
-	let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+	let shared = Arc::new(Shared::new(Recorder(Arc::clone(&sent))));
 	shared.welcomed(0, level, room);
 	(Client::from_shared(shared), sent)
 }
@@ -6776,7 +6852,7 @@ mod tests {
 	fn a_restart_keeping_programs_never_stops_a_daemon_that_cannot_hand_over() {
 		let sent = Arc::new(Mutex::new(Vec::new()));
 		let shared = Arc::new_cyclic(|this| {
-			Shared::new(Box::new(Refusing { sent: Arc::clone(&sent), shared: this.clone() }))
+			Shared::new(Refusing { sent: Arc::clone(&sent), shared: this.clone() })
 		});
 		shared.welcomed(0, wire::VERSION, None);
 		let client = Client::from_shared(shared);
@@ -6804,7 +6880,7 @@ mod tests {
 			json: serde_json::to_string(&OmpReply::Posted { ticket, result }).unwrap(),
 		};
 		let sent = Arc::new(Mutex::new(Vec::new()));
-		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		let shared = Arc::new(Shared::new(Recorder(Arc::clone(&sent))));
 		let client = Client::from_shared(Arc::clone(&shared));
 		let mut session = client.omp_session();
 		let body = serde_json::json!({ "model": "@smol" });
@@ -6828,7 +6904,7 @@ mod tests {
 
 		// A redial: tickets 1 and 4 were in flight on the old connection.
 		let moved = Arc::new(Mutex::new(Vec::new()));
-		let next = Client::from_shared(Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&moved))))));
+		let next = Client::from_shared(Arc::new(Shared::new(Recorder(Arc::clone(&moved)))));
 		session.reattach(&next);
 		let mut lost = session.drain();
 		lost.sort_by_key(|(ticket, _)| *ticket);
@@ -6850,7 +6926,7 @@ mod tests {
 	/// Only a daemon at [`wire::CARLY_LEVEL`] hosts Carly.
 	#[test]
 	fn runs_carly_only_from_its_level() {
-		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::default()))));
+		let shared = Arc::new(Shared::new(Recorder(Arc::default())));
 		let client = Client::from_shared(Arc::clone(&shared));
 		shared.level.store(wire::CARLY_LEVEL - 1, Ordering::Relaxed);
 		assert!(client.runs_omp());
@@ -6897,7 +6973,7 @@ mod tests {
 			seq,
 		};
 		let sent = Arc::new(Mutex::new(Vec::new()));
-		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		let shared = Arc::new(Shared::new(Recorder(Arc::clone(&sent))));
 		shared.level.store(wire::NOTEBOOK_LEVEL, Ordering::Relaxed);
 		let client = Client::from_shared(Arc::clone(&shared));
 		assert!(client.runs_notebooks());
@@ -6926,7 +7002,7 @@ mod tests {
 		// The link drops; one more request is made meanwhile.
 		session.send(&NotebookRequest::Kernel(execute(4)));
 		let moved = Arc::new(Mutex::new(Vec::new()));
-		let next = Client::from_shared(Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&moved))))));
+		let next = Client::from_shared(Arc::new(Shared::new(Recorder(Arc::clone(&moved)))));
 		next
 			.shared
 			.level
@@ -6971,7 +7047,7 @@ mod tests {
 	#[test]
 	fn below_the_notebook_level_nothing_is_sent() {
 		let sent = Arc::new(Mutex::new(Vec::new()));
-		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		let shared = Arc::new(Shared::new(Recorder(Arc::clone(&sent))));
 		shared
 			.level
 			.store(wire::NOTEBOOK_LEVEL - 1, Ordering::Relaxed);
@@ -7009,7 +7085,7 @@ mod tests {
 	/// A client at the SQLite level recording what it sends.
 	fn sqlite_client() -> (Client, Arc<Mutex<Vec<Request>>>) {
 		let sent = Arc::new(Mutex::new(Vec::new()));
-		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		let shared = Arc::new(Shared::new(Recorder(Arc::clone(&sent))));
 		shared.level.store(wire::SQLITE_LEVEL, Ordering::Relaxed);
 		(Client::from_shared(shared), sent)
 	}
@@ -7173,7 +7249,7 @@ mod tests {
 		};
 		let events = |seq| CarlyReply::Events { seq, events: Vec::new(), state: State::default() };
 		let sent = Arc::new(Mutex::new(Vec::new()));
-		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		let shared = Arc::new(Shared::new(Recorder(Arc::clone(&sent))));
 		let client = Client::from_shared(Arc::clone(&shared));
 		let mut session = client.omp_session();
 		let open = Open {
@@ -7191,7 +7267,7 @@ mod tests {
 		assert_eq!(session.take_agent(), [events(1), events(2)]);
 
 		let moved = Arc::new(Mutex::new(Vec::new()));
-		let next = Client::from_shared(Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&moved))))));
+		let next = Client::from_shared(Arc::new(Shared::new(Recorder(Arc::clone(&moved)))));
 		session.reattach(&next);
 		let Some(Request::Omp { json, .. }) = moved.lock().first().cloned() else {
 			panic!("no open sent again");
@@ -7213,7 +7289,7 @@ mod tests {
 		use stencil_term::{Layout, PromptStyle, Values};
 
 		let sent = Arc::new(Mutex::new(Vec::new()));
-		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		let shared = Arc::new(Shared::new(Recorder(Arc::clone(&sent))));
 		let client = Client::from_shared(Arc::clone(&shared));
 		let mut config = PromptConfig { style: PromptStyle::Lean, ..PromptConfig::default() };
 		config.parts.layout = Some(Layout { left: vec![String::from("vcs")], right: vec![] });
@@ -7293,7 +7369,7 @@ mod tests {
 		use super::super::git::GitRequest;
 
 		let sent = Arc::new(Mutex::new(Vec::new()));
-		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		let shared = Arc::new(Shared::new(Recorder(Arc::clone(&sent))));
 		shared.welcomed(0, super::super::wire::GIT_LEVEL, None);
 		let link = Client::from_shared(Arc::clone(&shared)).git_link("box");
 		let found = Arc::new(Mutex::new(None));
@@ -7369,7 +7445,7 @@ mod tests {
 		use super::super::git::{GitReply, GitRequest};
 
 		let sent = Arc::new(Mutex::new(Vec::new()));
-		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		let shared = Arc::new(Shared::new(Recorder(Arc::clone(&sent))));
 		shared.welcomed(0, super::super::wire::GIT_LEVEL, None);
 		let link = Client::from_shared(Arc::clone(&shared)).git_link("box");
 		let engine = link.open(Path::new("/srv/x"), GitConfig::default());
@@ -7412,7 +7488,7 @@ mod tests {
 	#[test]
 	fn a_reconnect_to_a_daemon_without_git_sends_it_none() {
 		let sent = Arc::new(Mutex::new(Vec::new()));
-		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		let shared = Arc::new(Shared::new(Recorder(Arc::clone(&sent))));
 		shared.welcomed(0, super::super::wire::GIT_LEVEL, None);
 		let link = Client::from_shared(Arc::clone(&shared)).git_link("box");
 		let engine = link.open(Path::new("/srv/x"), GitConfig::default());
@@ -7433,7 +7509,7 @@ mod tests {
 		use stencil_git::repos::Create;
 
 		let sent = Arc::new(Mutex::new(Vec::new()));
-		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		let shared = Arc::new(Shared::new(Recorder(Arc::clone(&sent))));
 		shared.welcomed(0, super::super::wire::GIT_HOST_LEVEL - 1, None);
 		let link = Client::from_shared(Arc::clone(&shared)).git_link("box");
 		let created = Arc::new(Mutex::new(None));
@@ -7473,7 +7549,7 @@ mod tests {
 		use super::super::git::GitRequest;
 
 		let sent = Arc::new(Mutex::new(Vec::new()));
-		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		let shared = Arc::new(Shared::new(Recorder(Arc::clone(&sent))));
 		shared.welcomed(0, super::super::wire::GIT_BLOB_LEVEL - 1, None);
 		let link = Client::from_shared(Arc::clone(&shared)).git_link("box");
 		let engine = link.open(Path::new("/srv/x"), GitConfig::default());
@@ -7514,7 +7590,7 @@ mod tests {
 		use super::super::git::GitRequest;
 
 		let sent = Arc::new(Mutex::new(Vec::new()));
-		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		let shared = Arc::new(Shared::new(Recorder(Arc::clone(&sent))));
 		shared.welcomed(0, super::super::wire::GIT_PEEK_LEVEL - 1, None);
 		let link = Client::from_shared(Arc::clone(&shared)).git_link("box");
 		let engine = link.open(Path::new("/srv/x"), GitConfig::default());
@@ -7557,7 +7633,7 @@ mod tests {
 		use super::super::git::{GitReply, GitRequest};
 
 		let sent = Arc::new(Mutex::new(Vec::new()));
-		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		let shared = Arc::new(Shared::new(Recorder(Arc::clone(&sent))));
 		shared.welcomed(0, super::super::wire::GIT_HOST_LEVEL, None);
 		let link = Client::from_shared(Arc::clone(&shared)).git_link("box");
 		link.avatar("a@example.com", None);
@@ -7615,7 +7691,7 @@ mod tests {
 		use super::super::git::{GitReply, GitRequest};
 
 		let old_sent = Arc::new(Mutex::new(Vec::new()));
-		let old = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&old_sent)))));
+		let old = Arc::new(Shared::new(Recorder(Arc::clone(&old_sent))));
 		old.welcomed(0, super::super::wire::GIT_HOST_LEVEL, None);
 		let link = Client::from_shared(Arc::clone(&old)).git_link("box");
 		let engine = link.open(Path::new("/srv/x"), GitConfig::default());
@@ -7627,7 +7703,7 @@ mod tests {
 		assert_eq!(engine.drain(), vec![(op, lost)]);
 
 		let sent = Arc::new(Mutex::new(Vec::new()));
-		let new = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		let new = Arc::new(Shared::new(Recorder(Arc::clone(&sent))));
 		new.welcomed(0, super::super::wire::GIT_HOST_LEVEL, None);
 		assert!(link.reattach(&Client::from_shared(Arc::clone(&new))));
 		let again = git_sent(&sent);
@@ -7675,7 +7751,7 @@ mod tests {
 		use std::path::PathBuf;
 
 		let sent = Arc::new(Mutex::new(Vec::new()));
-		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		let shared = Arc::new(Shared::new(Recorder(Arc::clone(&sent))));
 		let tree = Client::from_shared(Arc::clone(&shared)).fs_session();
 		let sent_fs = || -> Vec<fs::Request> {
 			let mut sent = sent.lock();

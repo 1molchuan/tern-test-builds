@@ -782,6 +782,14 @@ message Request {
     uint64 id = 1;
     uint64 pane = 2;
   }
+  // Returns `bytes` of parsed pane-stream credit for `pane` (level 63): the
+  // daemon bounds unacknowledged pane output per viewer and pauses a pane
+  // whose credit runs out instead of disconnecting the window; when credit
+  // returns, the daemon replays or checkpoints that pane.
+  message PaneCredit {
+    uint64 pane = 1;
+    uint64 bytes = 2;
+  }
 
   oneof kind {
     Hello hello = 1;
@@ -884,6 +892,8 @@ message Request {
     PaneSave pane_save = 73;
     // Level 62.
     SwapLayout swap_layout = 74;
+    // Level 63.
+    PaneCredit pane_credit = 75;
   }
   // 71: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
   reserved 23, 29, 71;
@@ -1156,6 +1166,9 @@ message Reply {
     // daemons): one more than its previous `Output`'s, which a
     // `Request.Sync` resumes from.
     uint64 seq = 3;
+    // These records travel on Output's pane lane even through older relays.
+    uint64 receipt = 4;
+    bool checkpoint_part = 5;
   }
   // The panes of the window's key it may sync (level 42), right after the
   // `Welcome` (whose `panes` is then 0), and `epoch`, this daemon's run: a
@@ -1586,6 +1599,7 @@ message Reply {
     bool opaque = 6;
     bytes pixels = 7;
   }
+
   // The answer to `Request.SharedHosts` (level 54): the machine's saved
   // hosts, in its order, but those it keeps to itself (its
   // `private_hosts` setting). No keys or secrets: a device connecting to

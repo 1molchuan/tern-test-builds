@@ -39,10 +39,9 @@
 //! the next until it changes or leaves, so the store writes each page once
 //! and [`join_history`] puts the snapshot back together.
 //!
-//! Lines use the packing in [`super::pack`]. Not carried: images, user
-//! marks, program palette overrides, pushed titles, the viewport's scroll
-//! position (each mirror keeps its own) and the pager history past the
-//! scrollback.
+//! Lines use the packing in [`super::pack`]. Ordinary snapshots omit images;
+//! live mirror checkpoints include them. Neither carries user marks or the
+//! viewport's scroll position.
 
 use std::{collections::VecDeque, sync::Arc};
 
@@ -82,6 +81,24 @@ impl Screen {
 		pb::Screen::from(self).encode_to_vec()
 	}
 
+	/// Whether the screen can be sent to a live mirror without losing an
+	/// unfinished graphics upload or a held synchronized frame.
+	#[must_use]
+	pub fn can_save_live(&self) -> bool {
+		!self.synchronized()
+			&& !self.graphics_main.upload_pending()
+			&& !self.graphics_alt.upload_pending()
+	}
+
+	/// [`Self::save`] with the parser and graphics needed to continue the
+	/// imageless output stream. Take only when [`Self::can_save_live`] holds.
+	#[must_use]
+	pub fn save_live(&self) -> Vec<u8> {
+		let _span =
+			tracing::trace_span!("screen_snapshot_live", cols = self.cols, rows = self.rows).entered();
+		message(self, true, true).encode_to_vec()
+	}
+
 	/// [`Screen::save`] without the TSP surfaces: the grid and every other
 	/// piece of state, small however much a surface holds. A session daemon
 	/// sends it to a network window that waits for every pane's screen
@@ -90,7 +107,7 @@ impl Screen {
 	pub fn save_bare(&self) -> Vec<u8> {
 		let _span =
 			tracing::trace_span!("screen_snapshot_bare", cols = self.cols, rows = self.rows).entered();
-		message(self, false).encode_to_vec()
+		message(self, false, false).encode_to_vec()
 	}
 
 	/// A screen from [`Screen::save`] bytes, with `config` (the scrollback
@@ -319,19 +336,41 @@ impl Screen {
 			..Bars::default()
 		};
 		s.restore_surfaces(m.surfaces_next, &m.surfaces, true);
+		if m.cell_width > 0 && m.cell_height > 0 {
+			let cell = crate::CellSize::new(m.cell_width, m.cell_height);
+			s.cell_px = cell;
+			s.graphics_cell_px = cell;
+		}
+		if let Some(graphics) = m.graphics_main
+			&& !s.graphics_main.restore_snapshot(graphics)
+		{
+			return Err(Corrupt);
+		}
+		if let Some(graphics) = m.graphics_alt
+			&& !s.graphics_alt.restore_snapshot(graphics)
+		{
+			return Err(Corrupt);
+		}
+		// Restored after surfaces (which replay through the parser) so any
+		// unfinished escape/UTF-8 sequence stays intact for the next output.
+		if let Some(parser) = m.parser
+			&& !s.parser.restore_state(parser)
+		{
+			return Err(Corrupt);
+		}
 		Ok(s)
 	}
 }
 
 impl From<&Screen> for pb::Screen {
 	fn from(s: &Screen) -> Self {
-		message(s, true)
+		message(s, true, false)
 	}
 }
 
 /// `s` as a snapshot message, its surfaces' rebuilding TSP messages only
-/// when `surfaces`.
-fn message(s: &Screen, surfaces: bool) -> pb::Screen {
+/// when `surfaces`, and its live parser/graphics state only when `live`.
+fn message(s: &Screen, surfaces: bool, live: bool) -> pb::Screen {
 	let (progress, percent) = s.progress().unwrap_or_default();
 	let (status, status_reported, status_mapped) = s.status.save();
 	pb::Screen {
@@ -399,6 +438,11 @@ fn message(s: &Screen, surfaces: bool) -> pb::Screen {
 			.as_ref()
 			.map(|fresh| fresh.bar.json().to_owned()),
 		fresh_prompt_cwd: s.bars.fresh.as_ref().map(|fresh| fresh.cwd.clone()),
+		parser: live.then(|| s.parser.save_state()).flatten(),
+		graphics_main: live.then(|| s.graphics_main.save_snapshot()).flatten(),
+		graphics_alt: live.then(|| s.graphics_alt.save_snapshot()).flatten(),
+		cell_width: if live { s.cell_px.width } else { 0 },
+		cell_height: if live { s.cell_px.height } else { 0 },
 	}
 }
 
@@ -854,6 +898,39 @@ mod tests {
 				.any(|c| copy.hyperlink(c.link()) == Some("https://stencil.so"))
 		);
 		assert_eq!(copy.save(), s.save());
+	}
+
+	#[test]
+	fn live_snapshot_preserves_mid_sequence_parser_and_graphics() {
+		let mut host = Screen::with_config(20, 4, Config::default());
+		host.set_cell_size(crate::CellSize::new(10, 20));
+		// Upload and place a 10x20 RGB image on the main screen.
+		let rgb = vec![0x40u8; 10 * 20 * 3];
+		let b64 =
+			stencil_encoding::base64::Engine::encode(&*stencil_encoding::base64::STANDARD, &rgb);
+		let cmd = format!("\x1b_Ga=T,f=24,i=7,s=10,v=20,q=2;{b64}\x1b\\");
+		host.feed(cmd.as_bytes());
+		assert_eq!(host.layers().len(), 1);
+		// Stop mid-CSI (bold + red fg) AND verify restored mirror parses the rest
+		// identically.
+		host.feed(b"\x1b[1;31");
+		let snap_csi = host.save_live();
+		let mut mirror_csi = Screen::restore(&snap_csi, Config::default()).expect("restores");
+		assert_eq!(mirror_csi.layers().len(), 1);
+		assert_eq!(mirror_csi.layers()[0].image_id, host.layers()[0].image_id);
+		host.feed(b"mOK");
+		mirror_csi.feed(b"mOK");
+		assert_eq!(seen(&mirror_csi), seen(&host));
+		assert_eq!(mirror_csi.save(), host.save());
+
+		// Also verify mid-UTF-8 continuity ('€' = E2 82 AC).
+		host.feed(&[0xe2, 0x82]);
+		let snap_utf8 = host.save_live();
+		let mut mirror_utf8 = Screen::restore(&snap_utf8, Config::default()).expect("restores");
+		host.feed(&[0xac]);
+		mirror_utf8.feed(&[0xac]);
+		assert_eq!(seen(&mirror_utf8), seen(&host));
+		assert!(mirror_utf8.scrollback_text().contains('€'), "{:?}", mirror_utf8.scrollback_text());
 	}
 
 	#[test]

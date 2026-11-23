@@ -19,7 +19,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
-- Tern uses less memory and is less likely to disconnect when a command floods the terminal with output.
+- A terminal flooding a slow window with output catches up without reconnecting the window or interrupting its other panes.
 
 ## 0.9.32
 

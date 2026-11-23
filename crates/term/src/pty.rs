@@ -263,18 +263,33 @@ impl Link for Silent {
 #[cfg(not(target_arch = "wasm32"))]
 const CLEAR: &[u8] = b"\x1b[H\x1b[2J\x1b[3J";
 
+/// Callback invoked with `(parsed_bytes, drained)` after a parse turn
+/// (`drained` is true when both the parser's backlog and the inbox queue are
+/// now empty, letting the caller flush any sub-threshold credit).
+type ConsumedHook = Arc<dyn Fn(u64, bool) + Send + Sync>;
+
 /// Program output waiting to be parsed by a [`Terminal::remote`] terminal.
 ///
 /// The thread receiving it pushes, then wakes the UI, which pumps; or, for a
 /// terminal parsing in the background ([`Terminal::parse_in_background`]),
 /// the push starts its job.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Inbox {
-	queue: Arc<Mutex<VecDeque<Output>>>,
+	queue:    Arc<Mutex<VecDeque<Output>>>,
+	/// Called after output/blob/image bytes are parsed into the screen.
+	consumed: Option<ConsumedHook>,
 	/// The job parsing this output in the background, while its terminal
 	/// lives.
 	#[cfg(not(target_arch = "wasm32"))]
-	job:   Arc<Mutex<std::sync::Weak<parse::Job>>>,
+	job:      Arc<Mutex<std::sync::Weak<parse::Job>>>,
+}
+
+impl std::fmt::Debug for Inbox {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Inbox")
+			.field("queued", &self.queue.lock().len())
+			.finish_non_exhaustive()
+	}
 }
 
 /// One item of a mirror's output stream. Assets precede the bytes using them.
@@ -283,6 +298,7 @@ enum Output {
 	Bytes(Bytes),
 	Blob(RelayedBlob),
 	Image(RelayedImage),
+	Credit(u64),
 }
 
 impl Inbox {
@@ -290,6 +306,32 @@ impl Inbox {
 	#[must_use]
 	pub fn new() -> Self {
 		Self::default()
+	}
+
+	/// Invokes `on_consumed` with the credit parsed through in stream order.
+	/// The second argument tells the caller when no queued output remains.
+	#[must_use]
+	pub fn with_on_consumed(on_consumed: impl Fn(u64, bool) + Send + Sync + 'static) -> Self {
+		Self {
+			queue: Arc::default(),
+			consumed: Some(Arc::new(on_consumed)),
+			#[cfg(not(target_arch = "wasm32"))]
+			job: Arc::default(),
+		}
+	}
+
+	/// Queues a receipt to return only after the parser takes earlier items.
+	pub fn push_credit(&self, bytes: u64) {
+		self.enqueue(Output::Credit(bytes));
+	}
+
+	/// Returns credit for receipts the parser reached in stream order.
+	pub(super) fn note_consumed(&self, bytes: u64, drained: bool) {
+		if (bytes > 0 || drained)
+			&& let Some(hook) = &self.consumed
+		{
+			hook(bytes, drained);
+		}
 	}
 
 	/// Copies borrowed output into the queue; use [`Self::push_bytes`] for owned
@@ -313,7 +355,9 @@ impl Inbox {
 				// Freeze/thaw preserves the coalesced buffer's spare capacity.
 				// Don't keep a large wire frame alive just for a small slice.
 				let old = std::mem::take(last);
-				let mut buf = old.try_into_mut().unwrap_or_else(|old| BytesMut::from(old.as_ref()));
+				let mut buf = old
+					.try_into_mut()
+					.unwrap_or_else(|old| BytesMut::from(old.as_ref()));
 				buf.extend_from_slice(&bytes);
 				*last = buf.freeze();
 			} else {

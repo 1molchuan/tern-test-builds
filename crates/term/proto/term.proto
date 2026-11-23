@@ -251,6 +251,136 @@ message Screen {
   // (`Screen::fresh_prompt_bar`); absent without one.
   optional string fresh_prompt_bar = 43;
   optional string fresh_prompt_cwd = 44;
+  // Mid-sequence parser state (live mirror checkpoints): when set, the
+  // restored screen resumes parsing an unfinished UTF-8 or escape sequence
+  // from the very next byte. Unset in disk state files and at clean
+  // boundaries.
+  ParserState parser = 45;
+  // Kitty graphics state for the main and alternate screen buffers (live
+  // mirror checkpoints; unset in disk state files).
+  Graphics graphics_main = 46;
+  Graphics graphics_alt = 47;
+  // Cell pixel dimensions the graphics placements were laid out at (0: unset).
+  uint32 cell_width = 48;
+  uint32 cell_height = 49;
+}
+
+// Which part of a CSI sequence a `ParserState` is accumulating.
+enum CsiPhase {
+  CSI_PHASE_START = 0;
+  CSI_PHASE_BODY = 1;
+  CSI_PHASE_POST = 2;
+}
+
+// Which string sequence a `ParserState` is accumulating.
+enum StringKind {
+  STRING_KIND_UNSPECIFIED = 0;
+  STRING_KIND_OSC = 1;
+  STRING_KIND_DCS = 2;
+  STRING_KIND_APC = 3;
+  STRING_KIND_PM = 4;
+  STRING_KIND_SOS = 5;
+}
+
+// Where a `ParserState` is in the VT grammar.
+enum ParserMode {
+  PARSER_MODE_NORMAL = 0;
+  PARSER_MODE_ESC = 1;
+  PARSER_MODE_CSI = 2;
+  PARSER_MODE_STRING = 3;
+}
+
+// Unfinished VT/UTF-8 parser state so a mirror checkpoint taken mid-sequence
+// parses the bytes that follow identically to a continuous stream.
+message ParserState {
+  ParserMode mode = 1;
+  StringKind string_kind = 2;
+  // Incomplete leading/continuation UTF-8 bytes (0..=3 bytes).
+  bytes utf8 = 3;
+  // `ESC` intermediate bytes.
+  bytes esc_intermediates = 4;
+  // CSI state (valid when `mode == PARSER_MODE_CSI`).
+  CsiPhase csi_phase = 5;
+  optional uint32 csi_leader = 6;
+  repeated uint32 csi_values = 7;
+  repeated uint32 csi_starts = 8;
+  bytes csi_intermediates = 9;
+  uint32 csi_digits = 10;
+  uint64 csi_acc = 11;
+  uint32 csi_len = 12;
+  // String body accumulated so far (valid when `mode == PARSER_MODE_STRING`).
+  bytes string_body = 13;
+  bool string_ends_with_esc = 14;
+}
+
+// Kitty graphics animation state (`graphics::AnimationState`).
+enum AnimationState {
+  ANIMATION_STATE_STOPPED = 0;
+  ANIMATION_STATE_LOADING = 1;
+  ANIMATION_STATE_RUNNING = 2;
+}
+
+// One frame of a kitty graphics image.
+message GraphicsFrame {
+  uint32 id = 1;
+  // RGBA8 pixels (`width * height * 4` bytes), LZ4-compressed with size prefix.
+  bytes pixels_lz4 = 2;
+  bool is_opaque = 3;
+  uint32 gap = 4;
+  bool transient = 5;
+}
+
+// One placement of a kitty graphics image.
+message GraphicsPlacement {
+  uint64 internal_id = 1;
+  uint32 client_id = 2;
+  float src_x = 3;
+  float src_y = 4;
+  float src_width = 5;
+  float src_height = 6;
+  uint32 num_cols = 7;
+  uint32 num_rows = 8;
+  uint32 effective_num_cols = 9;
+  uint32 effective_num_rows = 10;
+  uint32 cell_x_offset = 11;
+  uint32 cell_y_offset = 12;
+  sint32 z_index = 13;
+  sint32 start_row = 14;
+  sint32 start_column = 15;
+  optional uint64 parent_image = 16;
+  optional uint64 parent_placement = 17;
+  sint32 parent_offset_x = 18;
+  sint32 parent_offset_y = 19;
+  uint64 cell_of = 20;
+  bool is_virtual = 21;
+}
+
+// One stored kitty graphics image.
+message GraphicsImage {
+  uint64 internal_id = 1;
+  uint32 client_id = 2;
+  uint32 client_number = 3;
+  uint32 width = 4;
+  uint32 height = 5;
+  GraphicsFrame root_frame = 6;
+  repeated GraphicsFrame frames = 7;
+  bool root_frame_data_loaded = 8;
+  repeated GraphicsPlacement placements = 9;
+  uint64 ref_id_counter = 10;
+  uint32 frame_id_counter = 11;
+  uint64 atime = 12;
+  uint32 current_frame_index = 13;
+  AnimationState animation_state = 14;
+  uint32 current_loop = 15;
+  uint32 max_loops = 16;
+  uint32 animation_duration = 17;
+}
+
+// Kitty graphics state for one screen buffer (`graphics::Graphics`).
+message Graphics {
+  uint64 image_id_counter = 1;
+  uint64 clock = 2;
+  repeated GraphicsImage images = 3;
 }
 
 // The exit status a finished command's prompt bar keeps (`RowBar::status`),

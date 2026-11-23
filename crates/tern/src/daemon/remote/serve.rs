@@ -2498,10 +2498,8 @@ struct Lanes {
 	/// dropped rather than opening their stream again (a client never reuses
 	/// a session id).
 	closed:  HashSet<u64>,
-	/// Whether the client takes pane screens after the welcome
-	/// ([`wire::LATE_SNAPSHOTS`]), as its hello said: only then does
-	/// scrollback get a stream of its own; an older client's may follow a
-	/// screen sent twice, so it stays behind the second on the pane's stream.
+	/// Whether pages travel independently of the pane's stream. Older
+	/// handshake snapshots and metered checkpoints order pages with the pane.
 	history: bool,
 	/// The panes the client shows ([`Request::Shown`]): their streams go
 	/// ahead of the other panes'. None until it says (a client before
@@ -2511,8 +2509,11 @@ struct Lanes {
 
 impl Lanes {
 	/// Notes the protocol level `version` of the client's hello.
-	const fn greeted(&mut self, version: u32) {
-		self.history = version >= wire::LATE_SNAPSHOTS;
+	fn greeted(&mut self, version: u32) {
+		// In-place checkpoints replace a mirror's history. Use the same
+		// ordered stream for their pages so an earlier page cannot overtake
+		// its replacement checkpoint.
+		self.history = (wire::LATE_SNAPSHOTS..wire::CREDIT_LEVEL).contains(&version);
 	}
 
 	/// The stream `route` takes to this client: an older client's

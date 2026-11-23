@@ -113,10 +113,8 @@ impl Replay {
 			.map(|frames| frames.cloned().collect())
 	}
 
-	/// The frames sent after output `have`, oldest first, when the canonical
-	/// [`sync::plan_resume`] check admits a replay for `(current_epoch,
-	/// current_seq)` from `(have_epoch, have)`; `None` when a fresh snapshot
-	/// is required.
+	/// Frames sent after output `have`, oldest first, or `None` if the mirror
+	/// needs a snapshot ([`sync::plan_resume`]).
 	pub(super) fn since_for(
 		&self,
 		current_epoch: u64,

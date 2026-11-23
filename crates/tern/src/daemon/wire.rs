@@ -159,13 +159,27 @@ use crate::{
 /// programs when the surface feature `tray` comes or goes (a `features`
 /// event), and leave it out while a window below [`AGENTS_TRAY_LEVEL`] is
 /// attached ([`FEATURES_LEVEL`]).
+/// 63: per-pane flow control ([`Request::PaneCredit`], [`CREDIT_LEVEL`]) and
+/// lossless live mirror checkpoints (unfinished parser state and kitty
+/// graphics in [`Reply::Snapshot`]): a pane that outruns a viewer pauses and
+/// catches up in place instead of disconnecting the connection.
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 62;
+pub const VERSION: u32 = 63;
+
+/// The first level whose windows return parsed-byte credit per pane
+/// ([`Request::PaneCredit`]) and whose daemons bound in-flight pane output
+/// per viewer, pausing and checkpointing only a lagging pane instead of
+/// dropping the connection.
+pub const CREDIT_LEVEL: u32 = 63;
+
+/// Maximum encoded size of one split live checkpoint, including both graphics
+/// buffers.
+pub(super) const MAX_CHECKPOINT: usize = 1 << 30;
 
 /// The first level whose daemons answer [`Request::SwapLayout`] and give
 /// the revision of the structure they keep ([`Inspect::revision`],
@@ -1062,6 +1076,16 @@ pub enum Request {
 		/// The pane.
 		pane: u64,
 	},
+	/// Returns `bytes` of parsed pane-stream credit for `pane`
+	/// ([`CREDIT_LEVEL`]): sent once the window's mirror parses output, so
+	/// the daemon bounds unacknowledged output per pane and pauses/resyncs
+	/// only a lagging pane without closing the connection.
+	PaneCredit {
+		/// The pane.
+		pane:  u64,
+		/// Bytes parsed into the mirror since the previous credit return.
+		bytes: u64,
+	},
 }
 
 /// A host a machine saved and shares ([`Reply::SharedHosts`]): where it is
@@ -1932,6 +1956,20 @@ pub enum Reply {
 		opaque:  bool,
 		/// RGBA8 pixels.
 		pixels:  Bytes,
+	},
+	/// A piece of a large checkpoint; an empty [`Self::Snapshot`] seals it.
+	CheckpointPart {
+		/// Pane whose stream carries this piece.
+		pane:  u64,
+		/// The next bytes of the checkpoint, in order.
+		bytes: Bytes,
+	},
+	/// Credit to return after applying the preceding pane frames.
+	PaneReceipt {
+		/// Pane whose stream carries this receipt.
+		pane:  u64,
+		/// Bytes the daemon reserved for the batch.
+		bytes: u64,
 	},
 	/// Pane `pane`'s program exited.
 	Exited {
@@ -3773,6 +3811,9 @@ impl From<&Request> for pb::Request {
 				})
 			},
 			&Request::PaneSave { id, pane } => Kind::PaneSave(request::PaneSave { id, pane }),
+			&Request::PaneCredit { pane, bytes } => {
+				Kind::PaneCredit(request::PaneCredit { pane, bytes })
+			},
 		};
 		Self { kind: Some(kind) }
 	}
@@ -3961,6 +4002,7 @@ impl TryFrom<pb::Request> for Request {
 				Self::WidgetAction { plugin: m.plugin, widget: m.widget, row: m.row, act: m.act }
 			},
 			Kind::PaneSave(m) => Self::PaneSave { id: m.id, pane: m.pane },
+			Kind::PaneCredit(m) => Self::PaneCredit { pane: m.pane, bytes: m.bytes },
 		})
 	}
 }
@@ -4054,9 +4096,12 @@ impl From<&Reply> for pb::Reply {
 					generation: *generation,
 				})
 			},
-			Reply::Output { pane, bytes, seq } => {
-				Kind::Output(reply::Output { pane: *pane, bytes: bytes.clone(), seq: *seq })
-			},
+			Reply::Output { pane, bytes, seq } => Kind::Output(reply::Output {
+				pane: *pane,
+				bytes: bytes.clone(),
+				seq: *seq,
+				..Default::default()
+			}),
 			Reply::Blob { pane, id, mime, bytes } => Kind::Blob(reply::Blob {
 				pane:  *pane,
 				id:    id.clone(),
@@ -4074,6 +4119,15 @@ impl From<&Reply> for pb::Reply {
 					pixels:  pixels.clone(),
 				})
 			},
+			&Reply::PaneReceipt { pane, bytes } => {
+				Kind::Output(reply::Output { pane, receipt: bytes, ..Default::default() })
+			},
+			Reply::CheckpointPart { pane, bytes } => Kind::Output(reply::Output {
+				pane: *pane,
+				bytes: bytes.clone(),
+				checkpoint_part: true,
+				..Default::default()
+			}),
 			&Reply::Exited { pane, status } => Kind::Exited(reply::Exited { pane, status }),
 			Reply::Layout { json, revision } => {
 				Kind::Layout(reply::Layout { json: json.clone(), revision: *revision })
@@ -4254,6 +4308,10 @@ impl TryFrom<pb::Reply> for Reply {
 				more:       m.more,
 				generation: m.generation,
 			},
+			Kind::Output(m) if m.checkpoint_part => {
+				Self::CheckpointPart { pane: m.pane, bytes: m.bytes }
+			},
+			Kind::Output(m) if m.receipt != 0 => Self::PaneReceipt { pane: m.pane, bytes: m.receipt },
 			Kind::Output(m) => Self::Output { pane: m.pane, bytes: m.bytes, seq: m.seq },
 			Kind::Blob(m) => Self::Blob { pane: m.pane, id: m.id, mime: m.mime, bytes: m.bytes },
 			Kind::Image(m) => Self::Image {
@@ -4402,6 +4460,10 @@ impl Reply {
 		// Reply.blob/Blob.bytes in daemon.proto. Their byte strings are
 		// last, so prost still writes all the other fields as usual.
 		match msg.kind.as_mut() {
+			Some(reply::Kind::Output(output)) if output.checkpoint_part => {
+				let bytes = std::mem::take(&mut output.bytes);
+				frame_with_tail(4, output, 2, bytes, limit)
+			},
 			Some(reply::Kind::Image(image)) if !image.pixels.is_empty() => {
 				let pixels = std::mem::take(&mut image.pixels);
 				frame_with_tail(37, image, 7, pixels, limit)
@@ -4449,6 +4511,8 @@ impl Reply {
 			| Self::Blob { pane, .. }
 			| Self::Image { pane, .. }
 			| Self::Output { pane, .. }
+			| Self::PaneReceipt { pane, .. }
+			| Self::CheckpointPart { pane, .. }
 			| Self::Exited { pane, .. }
 			| Self::Failed { pane, .. }
 			| Self::KeepOpen { pane, .. }
@@ -5040,6 +5104,7 @@ mod tests {
 				act:    String::from("stop"),
 			},
 			Request::PaneSave { id: 4, pane: u64::MAX },
+			Request::PaneCredit { pane: 4, bytes: 1 << 20 },
 		];
 		for message in requests {
 			let mut stream = Vec::new();

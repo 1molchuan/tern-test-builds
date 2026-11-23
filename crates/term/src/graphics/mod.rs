@@ -356,6 +356,215 @@ impl Graphics {
 		outcome
 	}
 
+	/// Whether a continuation command still needs the current upload buffers.
+	pub(crate) const fn upload_pending(&self) -> bool {
+		self.loading.loading_for.is_some()
+	}
+
+	/// Serializes stored images, frames and placements for a live mirror
+	/// checkpoint; `None` when no image is stored.
+	pub(crate) fn save_snapshot(&self) -> Option<crate::pb::term::Graphics> {
+		use crate::pb::term as pb;
+		if self.images.is_empty() {
+			return None;
+		}
+		let encode_frame = |frame: &Frame| pb::GraphicsFrame {
+			id:         frame.id,
+			pixels_lz4: if frame.data.is_empty() {
+				Vec::new()
+			} else {
+				lz4_flex::compress_prepend_size(&frame.data)
+			},
+			is_opaque:  frame.is_opaque,
+			gap:        frame.gap,
+			transient:  frame.transient,
+		};
+		let images = self
+			.images
+			.values()
+			.map(|img| pb::GraphicsImage {
+				internal_id:            img.internal_id,
+				client_id:              img.client_id,
+				client_number:          img.client_number,
+				width:                  img.width,
+				height:                 img.height,
+				root_frame:             Some(encode_frame(&img.root_frame)),
+				frames:                 img.frames.iter().map(encode_frame).collect(),
+				root_frame_data_loaded: img.root_frame_data_loaded,
+				placements:             img
+					.placements
+					.values()
+					.map(|p| pb::GraphicsPlacement {
+						internal_id:        p.internal_id,
+						client_id:          p.client_id,
+						src_x:              p.src_x,
+						src_y:              p.src_y,
+						src_width:          p.src_width,
+						src_height:         p.src_height,
+						num_cols:           p.num_cols,
+						num_rows:           p.num_rows,
+						effective_num_cols: p.effective_num_cols,
+						effective_num_rows: p.effective_num_rows,
+						cell_x_offset:      p.cell_x_offset,
+						cell_y_offset:      p.cell_y_offset,
+						z_index:            p.z_index,
+						start_row:          p.start_row,
+						start_column:       p.start_column,
+						parent_image:       p.parent.map(|(img, _)| img),
+						parent_placement:   p.parent.map(|(_, pl)| pl),
+						parent_offset_x:    p.parent_offset.0,
+						parent_offset_y:    p.parent_offset.1,
+						cell_of:            p.cell_of,
+						is_virtual:         p.is_virtual,
+					})
+					.collect(),
+				ref_id_counter:         img.ref_id_counter,
+				frame_id_counter:       img.frame_id_counter,
+				atime:                  img.atime,
+				current_frame_index:    img.current_frame_index,
+				animation_state:        match img.animation_state {
+					AnimationState::Stopped => pb::AnimationState::Stopped,
+					AnimationState::Loading => pb::AnimationState::Loading,
+					AnimationState::Running => pb::AnimationState::Running,
+				} as i32,
+				current_loop:           img.current_loop,
+				max_loops:              img.max_loops,
+				animation_duration:     img.animation_duration,
+			})
+			.collect();
+		Some(pb::Graphics { image_id_counter: self.image_id_counter, clock: self.clock, images })
+	}
+
+	/// Restores graphics state saved by [`Self::save_snapshot`].
+	pub(crate) fn restore_snapshot(&mut self, saved: crate::pb::term::Graphics) -> bool {
+		use crate::pb::term as pb;
+		let mut restored = Self::new();
+		restored.storage_limit = self.storage_limit;
+		restored.image_id_counter = saved.image_id_counter;
+		restored.clock = saved.clock;
+		for img in saved.images {
+			if img.internal_id == 0
+				|| img.width > MAX_IMAGE_DIMENSION
+				|| img.height > MAX_IMAGE_DIMENSION
+			{
+				return false;
+			}
+			let expected_bytes = (img.width as usize)
+				.checked_mul(img.height as usize)
+				.and_then(|px| px.checked_mul(4));
+			let Some(expected_bytes) = expected_bytes else {
+				return false;
+			};
+			let mut storage = restored.storage_limit.saturating_sub(restored.used_storage);
+			let mut decode_frame = |f: pb::GraphicsFrame| -> Option<Frame> {
+				let data = if f.pixels_lz4.is_empty() {
+					Arc::default()
+				} else {
+					let (size, compressed) = f.pixels_lz4.split_first_chunk::<4>()?;
+					if usize::try_from(u32::from_le_bytes(*size)).ok()? != expected_bytes {
+						return None;
+					}
+					storage = storage.checked_sub(storage_for(img.width, img.height, f.is_opaque))?;
+					let raw = lz4_flex::decompress(compressed, expected_bytes).ok()?;
+					if raw.len() != expected_bytes {
+						return None;
+					}
+					frame_pixels(raw)
+				};
+				Some(Frame {
+					id: f.id,
+					data,
+					is_opaque: f.is_opaque,
+					gap: f.gap,
+					transient: f.transient,
+				})
+			};
+			let Some(root_frame) = img.root_frame.and_then(&mut decode_frame) else {
+				return false;
+			};
+			let mut frames = Vec::with_capacity(img.frames.len());
+			for f in img.frames {
+				let Some(f) = decode_frame(f) else {
+					return false;
+				};
+				frames.push(f);
+			}
+			let mut placements = std::collections::BTreeMap::new();
+			for p in img.placements {
+				if p.internal_id == 0 {
+					return false;
+				}
+				let parent = match (p.parent_image, p.parent_placement) {
+					(Some(img_id), Some(pl_id)) => Some((img_id, pl_id)),
+					(None, None) => None,
+					_ => return false,
+				};
+				placements.insert(p.internal_id, Placement {
+					internal_id: p.internal_id,
+					client_id: p.client_id,
+					src_x: p.src_x,
+					src_y: p.src_y,
+					src_width: p.src_width,
+					src_height: p.src_height,
+					num_cols: p.num_cols,
+					num_rows: p.num_rows,
+					effective_num_cols: p.effective_num_cols,
+					effective_num_rows: p.effective_num_rows,
+					cell_x_offset: p.cell_x_offset,
+					cell_y_offset: p.cell_y_offset,
+					z_index: p.z_index,
+					start_row: p.start_row,
+					start_column: p.start_column,
+					parent,
+					parent_offset: (p.parent_offset_x, p.parent_offset_y),
+					cell_of: p.cell_of,
+					is_virtual: p.is_virtual,
+				});
+			}
+			let Ok(anim_state) = pb::AnimationState::try_from(img.animation_state) else {
+				return false;
+			};
+			let mut used_storage = if root_frame.data.is_empty() {
+				0
+			} else {
+				storage_for(img.width, img.height, root_frame.is_opaque)
+			};
+			for f in &frames {
+				if !f.data.is_empty() {
+					used_storage =
+						used_storage.saturating_add(storage_for(img.width, img.height, f.is_opaque));
+				}
+			}
+			let mut image = Image::new(img.internal_id);
+			image.client_id = img.client_id;
+			image.client_number = img.client_number;
+			image.width = img.width;
+			image.height = img.height;
+			image.root_frame = root_frame;
+			image.frames = frames;
+			image.root_frame_data_loaded = img.root_frame_data_loaded;
+			image.placements = placements;
+			image.ref_id_counter = img.ref_id_counter;
+			image.frame_id_counter = img.frame_id_counter;
+			image.atime = img.atime;
+			image.used_storage = used_storage;
+			image.current_frame_index = img.current_frame_index;
+			image.animation_state = match anim_state {
+				pb::AnimationState::Stopped => AnimationState::Stopped,
+				pb::AnimationState::Loading => AnimationState::Loading,
+				pb::AnimationState::Running => AnimationState::Running,
+			};
+			image.current_loop = img.current_loop;
+			image.max_loops = img.max_loops;
+			image.animation_duration = img.animation_duration;
+			restored.used_storage = restored.used_storage.saturating_add(used_storage);
+			restored.images.insert(img.internal_id, image);
+		}
+		restored.touch();
+		*self = restored;
+		true
+	}
+
 	/// The image a direct upload stored ([`UploadState::Stored`]) as a
 	/// [`RelayedImage`] numbered `serial`, for a host to relay to its mirrors
 	/// in place of the upload that started with the control data `command`.
