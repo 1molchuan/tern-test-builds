@@ -39,9 +39,11 @@
 //!   given (tracked as it is written). Free per draw.
 //! - **Passes** set their attachments, clear, and at their end resolve
 //!   (`ResolveSubresource`), discard (`DiscardView`) what is not kept, and
-//!   unbind what they bound, so the next pass can render into what this one
-//!   sampled. Shaders and fixed-function state stay bound across passes until
-//!   they change or the context is cleared.
+//!   unbind the views and constant buffers they bound, so the next pass can
+//!   render into what this one sampled, and no stream another thread maps for
+//!   its next write is bound while some other replay draws (Direct3D 11 forbids
+//!   drawing with a mapped resource bound). Shaders and fixed-function state
+//!   stay bound across passes until they change or the context is cleared.
 //! - **Shaders** go through naga's HLSL writer and FXC ([`fxc`]), compiled once
 //!   per process and kept on disk ([`crate::set_shader_cache`]); pipelines are
 //!   built on several threads at once.
@@ -51,7 +53,11 @@
 //!   Pacing and frame-latency changes reuse the back buffers when possible.
 //! - **Waiting** signals a fence under the context lock, then waits without it.
 //!   Drivers without fences use an event query, flushed once before polling.
-//!   Completed timestamps are read after either wait.
+//!   Completed timestamps are read after either wait. Every submission signals
+//!   the fence (or ends an event query) too, and one that finds 16 submissions
+//!   still in flight waits for the oldest first: presents are paced by the
+//!   swapchain, but nothing else would bound the work submitted without one,
+//!   since streams and writes never wait for the GPU.
 //! - **Readback** on WARP reuses one bounded staging texture for reads of the
 //!   same format and size.
 //! - **Device removal**, from whatever call reports it, marks the device lost

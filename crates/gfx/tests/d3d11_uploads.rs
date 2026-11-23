@@ -130,6 +130,99 @@ fn uploads_do_not_change_draws_already_submitted() {
 }
 
 #[test]
+fn submissions_past_the_backlog_wait_and_keep_what_each_one_read() {
+	// Three times the submissions the backend lets the GPU fall behind,
+	// none presenting: each rewrites the uniform stream it draws with (its
+	// buffer renamed by the map, then unbound as its pass ends), so each
+	// pixel shows the value of its own submission.
+	const FRAMES: u32 = 48;
+	let device = device();
+	let mark = device.faults().mark();
+	let shader = device.shader(
+		"frame shade",
+		"
+		@group(0) @binding(0) var<uniform> shade: vec4u;
+
+		@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+			let p = array(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+			return vec4f(p[i], 0.0, 1.0);
+		}
+		@fragment fn ps() -> @location(0) vec4f {
+			return vec4f(shade) / 255.0;
+		}
+	",
+	);
+	let layout = device.layout(&LayoutDesc {
+		label:  "frame shade",
+		groups: &[&[Entry {
+			binding: 0,
+			stages:  Stages::Fragment,
+			kind:    EntryKind::Uniform { size: 16, dynamic: false },
+		}]],
+	});
+	let pipe = device.pipeline(&PipelineDesc {
+		label:             "frame shade",
+		layout:            &layout,
+		shader:            &shader,
+		vertex:            "vs",
+		fragment:          "ps",
+		constants:         &[],
+		buffers:           &[],
+		topology:          Topology::Triangles,
+		cull:              Cull::None,
+		format:            Format::Rgba8,
+		blend:             None,
+		depth:             None,
+		samples:           1,
+		alpha_to_coverage: false,
+	});
+	let mut shade = device.stream("frame shade", 16, BufferUses::UNIFORM);
+	let bindings = device.bindings(&layout, 0, &[Bind::stream(&shade, 0, 16)]);
+	let target = device.texture(&TextureDesc::new(
+		"frame",
+		Format::Rgba8,
+		[1, 1],
+		Uses::TARGET | Uses::COPY_SRC,
+	));
+	let frames = device.texture(&TextureDesc::new(
+		"frames",
+		Format::Rgba8,
+		[FRAMES, 1],
+		Uses::COPY_DST | Uses::COPY_SRC,
+	));
+	for frame in 0..FRAMES {
+		let texel = [frame, 255 - frame, frame * 2, 255];
+		assert!(shade.write(16, |bytes| {
+			for (word, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(texel) {
+				*word = value.to_le_bytes();
+			}
+		}));
+		let mut commands = device.commands();
+		{
+			let mut pass = commands.pass(&PassDesc::new("frame", &target, Load::Clear([0.0; 4])));
+			pass.pipeline(&pipe);
+			pass.bind(0, &bindings, &[]);
+			pass.draw(0..3, 0..1);
+		}
+		commands.copy(&TextureCopy {
+			src:    &target,
+			src_at: [0; 2],
+			dst:    &frames,
+			dst_at: [frame, 0],
+			size:   [1, 1],
+			layers: 1,
+		});
+		device.submit([commands], None);
+	}
+	device.wait();
+	assert_eq!(device.faults().take_since(mark), None);
+	let expected: Vec<u8> = (0..FRAMES)
+		.flat_map(|frame| [frame as u8, (255 - frame) as u8, (frame * 2) as u8, 255])
+		.collect();
+	assert_eq!(device.read_texture(&frames, [0, 0, FRAMES, 1]), expected);
+}
+
+#[test]
 fn readback_preserves_pixels_when_the_extent_or_format_changes() {
 	let device = device();
 	let mark = device.faults().mark();

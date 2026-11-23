@@ -1,9 +1,12 @@
 //! The device ([`Device`]): what every handle of it shares ([`Shared`]),
 //! writes, readback, submission and device removal.
 
-use std::sync::{
-	Arc,
-	atomic::{AtomicBool, Ordering},
+use std::{
+	sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	},
+	time::Duration,
 };
 
 use parking_lot::Mutex;
@@ -32,7 +35,7 @@ use windows::{
 use super::{
 	Direct3D11,
 	commands::{Commands, Pool},
-	context::Immediate,
+	context::{Backlog, Immediate},
 	pipeline::{self, Layout, Pipeline, Shader},
 	resources::{self, Bindings, Buffer, Sampler, Texture},
 	stopwatch::Stopwatch,
@@ -273,13 +276,15 @@ impl Readback {
 pub struct Device(pub(super) Arc<Shared>);
 
 impl Device {
-	/// Replays `commands` and presents `present`, under the context's lock.
+	/// Replays `commands` and presents `present`, under the context's lock,
+	/// once the GPU is close enough behind ([`Self::throttle`]).
 	fn run(
 		&self,
 		commands: impl IntoIterator<Item = Commands>,
 		present: Option<Drawable>,
 	) -> Result<(), Error> {
 		let shared = &*self.0;
+		self.throttle();
 		let mut guard = shared.immediate.lock();
 		let immediate = &mut *guard;
 		if shared.gone() {
@@ -290,6 +295,7 @@ impl Device {
 			immediate.replay(shared, &commands);
 		}
 		immediate.close_stamps();
+		immediate.mark_submission(shared);
 		match present {
 			Some(drawable) => surface::present(shared, &drawable)?,
 			// SAFETY: hands the replayed work to the GPU.
@@ -297,6 +303,38 @@ impl Device {
 		}
 		shared.log_messages();
 		Ok(())
+	}
+
+	/// Waits until the GPU ran all but the last few submissions
+	/// ([`Immediate::backlog`]): for a fence without the context's lock, for
+	/// an event query polling it under the lock. A failed fence wait gives
+	/// the fence up for event queries, as [`backend::Device::wait`] does.
+	fn throttle(&self) {
+		let shared = &*self.0;
+		loop {
+			let backlog = {
+				let mut immediate = shared.immediate.lock();
+				if shared.gone() {
+					return;
+				}
+				immediate.backlog()
+			};
+			match backlog {
+				Backlog::Clear => return,
+				Backlog::Fence(point) => {
+					if let Err(error) = point.wait() {
+						let mut immediate = shared.immediate.lock();
+						immediate.disable_fence();
+						if REMOVALS.iter().any(|(removal, _)| *removal == error.code()) {
+							shared.lose();
+							return;
+						}
+						tracing::debug!(%error, "D3D11 fence wait failed; using event queries");
+					}
+				},
+				Backlog::Query => std::thread::sleep(Duration::from_micros(250)),
+			}
+		}
 	}
 }
 

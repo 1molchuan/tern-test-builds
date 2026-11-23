@@ -19,6 +19,10 @@ versions (`src/changelog.rs`).
 
 - Japanese, Chinese, Korean and other input methods work in web pages on macOS, as do accented letters typed with dead keys and the emoji picker
 
+#### Windows
+
+- Tern no longer piles up drawing work while Windows briefly stops showing its frames, which could freeze or blank the screen for seconds
+
 #### Plugins
 
 - A plugin's window half no longer fails to load in a window macOS has put to sleep (hidden behind another, App Nap) or on a busy machine

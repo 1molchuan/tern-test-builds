@@ -2,6 +2,7 @@
 //! commands on it.
 
 use std::{
+	collections::VecDeque,
 	ffi::c_void,
 	mem::MaybeUninit,
 	ops::Range,
@@ -40,6 +41,18 @@ use crate::gpu::types::{Error, MAX_DYNAMIC, MAX_VERTEX_BUFFERS};
 
 /// Nothing, for every resource register of a stage.
 static NO_VIEWS: [Option<ID3D11ShaderResourceView>; 128] = [const { None }; 128];
+
+/// Nothing, for every constant buffer register of a stage.
+static NO_BUFFERS: [Option<ID3D11Buffer>; REGISTERS[0] as usize] =
+	[const { None }; REGISTERS[0] as usize];
+
+/// Submissions the GPU may be behind: the next waits until it ran the oldest
+/// ([`Immediate::backlog`]). Presents are paced by the swapchain's frame
+/// latency; this bounds the work submitted without one (passes submitted
+/// ahead of a present, frames that wait for no drawable, a window whose
+/// waitable stopped answering), which nothing else holds back: streams and
+/// writes never wait for the GPU.
+const BACKLOG: usize = 16;
 
 /// A group's staged COM pointers, with one mask per shader stage. A slot
 /// absent from a stage's mask must not be passed to D3D11 for that stage.
@@ -130,6 +143,26 @@ impl FencePoint {
 	}
 }
 
+/// The end of one submission's work, by which to tell the GPU ran it.
+#[derive(Debug)]
+enum Submitted {
+	/// The fence value signaled after it.
+	Fence(u64),
+	/// An event query ended after it, on drivers without a fence.
+	Query(ID3D11Query),
+}
+
+/// What a submission waits for first ([`Immediate::backlog`]).
+pub(super) enum Backlog {
+	/// Fewer than [`BACKLOG`] submissions are in flight.
+	Clear,
+	/// The oldest submission's fence point, to wait for without the lock.
+	Fence(FencePoint),
+	/// The oldest submission's event query, polled under the lock: try
+	/// again a little later.
+	Query,
+}
+
 /// The immediate context and what lives with it. Whatever touches the
 /// context holds the device's one lock on this, without a timeout.
 #[derive(Debug)]
@@ -152,26 +185,34 @@ pub(super) struct Immediate {
 	/// WARP's staging target for repeated synchronous reads.
 	pub readback:        Option<Readback>,
 	stamps:              Stamps,
-	/// Uninitialized until the first explicit wait; `Some(None)` uses queries.
+	/// Uninitialized until the first submission or wait; `Some(None)` uses
+	/// queries.
 	fence:               Option<Option<Fence>>,
 	/// Ends [`Self::wait_query`] on drivers without a fence.
 	event:               Option<ID3D11Query>,
+	/// The submissions the GPU may not have run yet, oldest first.
+	submitted:           VecDeque<Submitted>,
+	/// Event queries of submissions the GPU ran, for reuse.
+	free_events:         Vec<ID3D11Query>,
 }
 
 /// What a replay has set for the pass being replayed.
 #[derive(Default)]
 struct State<'a> {
-	pass:     Option<&'a Begin>,
-	pipeline: Option<&'a Pipeline>,
+	pass:      Option<&'a Begin>,
+	pipeline:  Option<&'a Pipeline>,
 	/// The vertex buffer and offset of each slot.
-	vertex:   [Option<(&'a Buffer, u32)>; MAX_VERTEX_BUFFERS],
+	vertex:    [Option<(&'a Buffer, u32)>; MAX_VERTEX_BUFFERS],
 	/// Slots to set again before the next draw.
-	dirty:    u8,
+	dirty:     u8,
 	/// The index buffer.
-	index:    Option<&'a Buffer>,
+	index:     Option<&'a Buffer>,
 	/// Per stage (vertex, fragment): one past the last resource register
 	/// set in the pass.
-	views:    [u32; 2],
+	views:     [u32; 2],
+	/// Per stage: one past the last constant buffer register set in the
+	/// pass.
+	constants: [u32; 2],
 }
 
 impl Immediate {
@@ -201,6 +242,8 @@ impl Immediate {
 			stamps: Stamps::default(),
 			fence: None,
 			event: None,
+			submitted: VecDeque::with_capacity(BACKLOG + 1),
+			free_events: Vec::new(),
 		}
 	}
 
@@ -413,6 +456,18 @@ impl Immediate {
 				match stage {
 					0 if views > 0 => self.context.VSSetShaderResources(0, none),
 					1 if views > 0 => self.context.PSSetShaderResources(0, none),
+					_ => {},
+				}
+			}
+			// A stream's constant buffer left bound would still be bound
+			// when a planning thread maps it to write the next frame,
+			// while another thread's replay draws: Direct3D 11 forbids a
+			// draw with a mapped resource bound.
+			for (stage, &buffers) in state.constants.iter().enumerate() {
+				let none = Some(&NO_BUFFERS[..buffers as usize]);
+				match stage {
+					0 if buffers > 0 => self.context.VSSetConstantBuffers(0, none),
+					1 if buffers > 0 => self.context.PSSetConstantBuffers(0, none),
 					_ => {},
 				}
 			}
@@ -667,6 +722,7 @@ impl Immediate {
 					);
 				}
 				for slots in constants.runs(stage) {
+					state.constants[stage] = state.constants[stage].max(slots.end as u32);
 					let start = slots.start;
 					let count = slots.len() as u32;
 					if shared.offsetting {
@@ -790,6 +846,85 @@ impl Immediate {
 	/// Uses queries for future waits after a fence call fails.
 	pub(super) fn disable_fence(&mut self) {
 		self.fence = Some(None);
+	}
+
+	/// Marks the end of the work replayed so far, which the caller's
+	/// present or flush hands to the GPU, for [`Self::backlog`].
+	pub(super) fn mark_submission(&mut self, shared: &Shared) {
+		if let Some(fence) = self
+			.fence
+			.get_or_insert_with(|| Fence::new(shared, &self.context))
+		{
+			fence.value += 1;
+			// SAFETY: this context and fence belong to the same device; the
+			// caller holds the immediate-context lock.
+			match unsafe { fence.context.Signal(&fence.raw, fence.value) } {
+				Ok(()) => {
+					self.submitted.push_back(Submitted::Fence(fence.value));
+					return;
+				},
+				Err(error) => {
+					tracing::debug!(%error, "D3D11 fence signal failed; using event queries");
+					self.disable_fence();
+				},
+			}
+		}
+		let event = match self.free_events.pop() {
+			Some(event) => event,
+			None => match stopwatch::query(&shared.device, D3D11_QUERY_EVENT) {
+				Ok(event) => event,
+				Err(error) => {
+					shared.raise("submission query", &error);
+					return;
+				},
+			},
+		};
+		// SAFETY: an event query not in flight.
+		unsafe { self.context.End(&event) };
+		self.submitted.push_back(Submitted::Query(event));
+	}
+
+	/// Whether the GPU ran `submitted`, or can no longer tell (a lost
+	/// device, a fence given up), which waits no longer.
+	fn ran(&self, submitted: &Submitted) -> bool {
+		match submitted {
+			Submitted::Fence(value) => match &self.fence {
+				// SAFETY: a live fence; a lost device completes every value
+				// (`u64::MAX`).
+				Some(Some(fence)) => (unsafe { fence.raw.GetCompletedValue() }) >= *value,
+				_ => true,
+			},
+			Submitted::Query(event) => {
+				!matches!(stopwatch::result::<BOOL>(&self.context, event), Ok(None))
+			},
+		}
+	}
+
+	/// Forgets the submissions the GPU ran, then what to wait for before
+	/// another one: nothing while fewer than [`BACKLOG`] are in flight, else
+	/// the oldest, flushed so that it reaches the GPU (an occluded present
+	/// may not flush).
+	pub(super) fn backlog(&mut self) -> Backlog {
+		while let Some(oldest) = self.submitted.front() {
+			if !self.ran(oldest) {
+				break;
+			}
+			if let Some(Submitted::Query(event)) = self.submitted.pop_front() {
+				self.free_events.push(event);
+			}
+		}
+		if self.submitted.len() < BACKLOG {
+			return Backlog::Clear;
+		}
+		// SAFETY: the caller holds the immediate-context lock.
+		unsafe { self.context.Flush() };
+		match (self.submitted.front(), &self.fence) {
+			(Some(Submitted::Fence(value)), Some(Some(fence))) => {
+				Backlog::Fence(FencePoint { raw: fence.raw.clone(), value: *value })
+			},
+			(Some(Submitted::Query(_)), _) => Backlog::Query,
+			_ => Backlog::Clear,
+		}
 	}
 
 	/// Closes the timestamp batch from this submission.
