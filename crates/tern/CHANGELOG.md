@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
-- Tern processes output with combining marks, repeated styling and cursor moves faster
+- Tern processes streams of styled text, combining marks and images faster, with less CPU spent keeping the window up to date
 
 ### Fixed
 

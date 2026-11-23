@@ -343,7 +343,10 @@ impl View {
 		let total = self.in_flight.saturating_add(bytes);
 		ordinary.saturating_add(bytes) <= PANE_CREDIT
 			&& total <= CLIENT_PANE_CREDIT
-			&& self.bulk.as_ref().is_none_or(|bulk| total + bulk.relay <= RELAY_PANE_LIMIT)
+			&& self
+				.bulk
+				.as_ref()
+				.is_none_or(|bulk| total + bulk.relay <= RELAY_PANE_LIMIT)
 	}
 
 	/// Whether paused `pane` has its old inbox acknowledged and the total
@@ -353,7 +356,9 @@ impl View {
 		// credit must never be mistaken for consumption of the new stream.
 		self.in_flight(pane) == 0
 			&& CLIENT_PANE_CREDIT.saturating_sub(self.in_flight) >= PANE_RESUME_CREDIT
-			&& self.flow(pane).and_then(|flow| flow.wait_bulk)
+			&& self
+				.flow(pane)
+				.and_then(|flow| flow.wait_bulk)
 				.is_none_or(|relay| self.has_bulk(relay))
 	}
 }
@@ -372,7 +377,7 @@ pub(super) struct PaneFlow {
 	/// A bulk catch-up couldn't reserve credit. Remember only its ordinary
 	/// relay footprint, not the serialized checkpoint; don't rebuild it
 	/// every daemon turn while the same reservation is unavailable.
-	wait_bulk: Option<u64>,
+	wait_bulk:              Option<u64>,
 	/// A frame after the last output marker already reached the viewer.
 	pub(super) prefix_sent: bool,
 }
@@ -460,7 +465,12 @@ impl Client {
 			}
 			return false;
 		}
-		if self.conn.tx.try_send_pane_batch(frames, PANE_OUTBOX_HEADROOM).is_err() {
+		if self
+			.conn
+			.tx
+			.try_send_pane_batch(frames, PANE_OUTBOX_HEADROOM)
+			.is_err()
+		{
 			return false;
 		}
 		self.view.charge(pane, bytes, relay);

@@ -3441,9 +3441,44 @@ fn ordinary_relay_frames_in_a_bulk_still_leave_room_for_other_panes_and_control(
 		assert!(client.send_pane_batch(pane, ordinary, [&output].into_iter()));
 	}
 	rx.try_iter().for_each(drop);
-	assert!(!client.send_pane_batch(7, bulk, group.iter().copied()),
-		"also account for ordinary traffic sent before the group");
+	assert!(
+		!client.send_pane_batch(7, bulk, group.iter().copied()),
+		"also account for ordinary traffic sent before the group"
+	);
 	assert!(rx.is_empty(), "admit none of a group that would overflow the relay");
+}
+
+#[test]
+fn a_checkpoint_can_restore_an_image_larger_than_one_wire_frame() {
+	use stencil_encoding::base64::{Engine as _, STANDARD};
+
+	const FRAME: usize = 128;
+	let mut screen = stencil_term::Screen::new(20, 4);
+	let pixels: Vec<u8> = (0..32 * 32 * 4).map(|n| (n % 251) as u8).collect();
+	let image = format!("\x1b_Ga=t,i=1,q=2,f=32,s=32,v=32;{}\x1b\\", STANDARD.encode(&pixels));
+	screen.feed(image.as_bytes());
+	let checkpoint = Bytes::from(screen.save_live());
+	assert!(checkpoint.len() > FRAME);
+	let mut parts = Vec::new();
+	assert!(
+		checkpoint_body(&mut parts, 7, checkpoint.clone(), FRAME, checkpoint.len() - 1).is_none()
+	);
+	assert!(parts.is_empty(), "check the aggregate limit before framing the first part");
+	let body = checkpoint_body(&mut parts, 7, checkpoint.clone(), FRAME, checkpoint.len()).unwrap();
+	assert!(body.is_empty() && parts.len() > 1);
+	let (tx, rx) = Budget::default().channel();
+	assert!(parts.iter().all(|part| part.len() <= FRAME));
+	tx.try_send_pane_batch(&parts, 0).unwrap();
+	let mut saved = Vec::new();
+	for reply in received(&rx) {
+		let Reply::CheckpointPart { pane: 7, bytes } = reply else {
+			panic!("split checkpoint")
+		};
+		saved.extend_from_slice(&bytes);
+	}
+	assert_eq!(saved.as_slice(), checkpoint.as_ref());
+	let restored = stencil_term::Screen::restore(&saved, Default::default()).unwrap();
+	assert_eq!(restored.graphics_images()[0].pixels, screen.graphics_images()[0].pixels);
 }
 
 #[tokio::test]
@@ -3453,14 +3488,25 @@ async fn an_unencodable_image_disconnects_pre_credit_viewers_before_its_referenc
 	// Exercise the wire size check with a small ceiling rather than
 	// allocating 256 MiB just for an over-limit image.
 	let image = Reply::Image {
-		pane: 1, serial: 2, command: Bytes::new(), width: 8, height: 8,
-		opaque: false, pixels: Bytes::from(vec![0; 8 * 8 * 4]),
+		pane:    1,
+		serial:  2,
+		command: Bytes::new(),
+		width:   8,
+		height:  8,
+		opaque:  false,
+		pixels:  Bytes::from(vec![0; 8 * 8 * 4]),
 	};
 	let missing = shared_frame(&image, 256);
 	assert!(missing.is_none());
-	let output = shared_frame(&Reply::Output {
-		pane: 1, seq: 3, bytes: Bytes::from_static(b"\x1b_tern;img;2\x1b\\"), credit: 0,
-	}, 256);
+	let output = shared_frame(
+		&Reply::Output {
+			pane:   1,
+			seq:    3,
+			bytes:  Bytes::from_static(b"\x1b_tern;img;2\x1b\\"),
+			credit: 0,
+		},
+		256,
+	);
 	assert!(output.is_some());
 	let prefix = shared_frame(&image, 1024);
 	assert!(prefix.is_some());

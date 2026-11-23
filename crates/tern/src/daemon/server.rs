@@ -3034,7 +3034,11 @@ impl Daemon {
 			let screen_bytes = Bytes::from(saved.unwrap_or_else(|| save_screen(screen)));
 			let screen_bytes = if client.metered() {
 				let Some(body) = checkpoint_body(
-					&mut frames, pane, screen_bytes, wire::MAX_FRAME, wire::MAX_CHECKPOINT,
+					&mut frames,
+					pane,
+					screen_bytes,
+					wire::MAX_FRAME,
+					wire::MAX_CHECKPOINT,
 				) else {
 					tracing::warn!(from, pane, "terminal checkpoint exceeds its size limit");
 					client.conn.tx.disconnect();
@@ -3076,7 +3080,9 @@ impl Daemon {
 				client.send_pane_batch(pane, charge, frames.iter())
 			})
 		} else {
-			frames.into_iter().all(|frame| client.conn.tx.send_frame(frame).is_ok())
+			frames
+				.into_iter()
+				.all(|frame| client.conn.tx.send_frame(frame).is_ok())
 		};
 		if sent {
 			client.view.resumed(pane);

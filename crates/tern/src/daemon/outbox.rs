@@ -246,7 +246,11 @@ impl SharedFrame {
 	/// may therefore still use ordinary space at the relay.
 	pub(super) fn relay_ordinary_bytes(&self) -> u64 {
 		let payload = self.len() - size_of::<u32>();
-		if payload > BULK_FRAME { 0 } else { payload.max(MIN_CHARGE) as u64 }
+		if payload > BULK_FRAME {
+			0
+		} else {
+			payload.max(MIN_CHARGE) as u64
+		}
 	}
 
 	/// The remote service reads whole frames off its daemon socket, so its
