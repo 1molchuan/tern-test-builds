@@ -22,7 +22,12 @@
 //! window of the script's key shows that block.
 //!
 //! Every operation has taken effect in the daemon when it returns, so the
-//! next script (or the next command line) sees it.
+//! next script (or the next command line) sees it. Edits from several
+//! scripts at once all land: the daemon takes an edited structure only
+//! over the one it was edited from, and a script whose structure another
+//! client replaced meanwhile makes its edit again over that one
+//! ([`Client::swap_layout`]); one that no longer applies there fails,
+//! ending the blocks started for it.
 //!
 //! A script works on one window's structure and blocks: the window key it
 //! connects with ([`Script::connect_here_in`]: the window whose sessions
@@ -72,6 +77,12 @@ pub const MEMORY_DB: &str = ":memory:";
 /// How long [`Script::reload_plugins`] waits for the daemon's new catalog
 /// (each host entry may run for 2 s as it loads).
 const PLUGIN_RELOAD: Duration = Duration::from_secs(60);
+
+/// How long a structure edit goes again over other clients' structures
+/// that keep coming in before it gives up ([`Script::commit`]). Each round
+/// one client's edit goes in, so only a crowd of scripts editing at once,
+/// or a window publishing on every frame, makes one go again for long.
+const SWAP_WITHIN: Duration = Duration::from_secs(10);
 
 /// The socket scripts reach: `$TERN_DAEMON_SOCKET`, else the daemon of the
 /// pane this runs in, else the user's ([`super::socket_path`]).
@@ -256,6 +267,9 @@ pub struct Block {
 	/// A Carly block.
 	#[serde(skip_serializing_if = "std::ops::Not::not")]
 	pub carly:          bool,
+	/// A chooser block: a new tab or split asking which block to open.
+	#[serde(skip_serializing_if = "std::ops::Not::not")]
+	pub chooser:        bool,
 	/// Columns.
 	pub cols:           u16,
 	/// Rows.
@@ -344,6 +358,9 @@ impl Block {
 		if let Some(process) = &self.profile {
 			return format!("{} of {process}", crate::session::profiler::TITLE);
 		}
+		if self.chooser {
+			return String::from(crate::session::chooser::TITLE);
+		}
 		basename(&self.program)
 	}
 }
@@ -427,6 +444,9 @@ pub struct Script {
 	/// Canonical layout JSON (with `reveal: None`) already on the daemon,
 	/// used to skip redundant `Request::Layout` publishes when nothing changed.
 	published_layout: Option<String>,
+	/// The daemon's revision of the structure as loaded or published last
+	/// ([`Inspect::revision`]): edits go in only over it.
+	revision:         u64,
 }
 
 impl Script {
@@ -529,6 +549,7 @@ impl Script {
 			held: false,
 			plugins: welcome.plugins,
 			published_layout: None,
+			revision: 0,
 		};
 		script.reload()?;
 		Ok(script)
@@ -570,6 +591,7 @@ impl Script {
 	/// Applies an [`Inspect`] snapshot from the daemon into this script.
 	fn apply_inspect(&mut self, inspect: Inspect) {
 		self.held = inspect.layout.is_some();
+		self.revision = inspect.revision;
 		self.structure = inspect
 			.layout
 			.as_deref()
@@ -712,6 +734,7 @@ impl Script {
 				.and_then(|p| p.profiler.as_ref())
 				.map(|b| b.process.clone()),
 			carly: saved.is_some_and(|p| p.carly),
+			chooser: saved.is_some_and(|p| p.chooser),
 			cols: info.map_or_default(|p| p.cols),
 			rows: info.map_or_default(|p| p.rows),
 			exited: info.and_then(|p| p.exited),
@@ -905,6 +928,7 @@ impl Script {
 			screen: None,
 			profiler: None,
 			carly: false,
+			chooser: false,
 			restored: false,
 			note: None,
 			plugin: None,
@@ -917,66 +941,140 @@ impl Script {
 		self.block(pane, None).cwd
 	}
 
-	/// Publishes the edited structure, after checking the blocks started
-	/// for it did start (`started`), then ends `ended`'s programs and loads
-	/// what runs again.
+	/// Edits the structure with `edit` and publishes it, after checking the
+	/// blocks started for it (`started`) did start; what `edit` returned.
+	///
+	/// The daemon takes the edited structure only over the one it was
+	/// edited from ([`Script::publish`]). When another client's came in
+	/// meanwhile (two `tern new tab` at once), that one loads and `edit`
+	/// goes again over it, so neither change is lost; `edit` checks again
+	/// what it needs (the block it splits may have closed meanwhile). An
+	/// edit that fails ends the programs started for it: none is left
+	/// running in no tab.
 	///
 	/// # Errors
-	/// When a program could not start (nothing is published then) or the
-	/// daemon does not answer.
-	fn commit(&mut self, started: bool, ended: &[u64]) -> io::Result<()> {
-		let fresh = if started {
+	/// When a program could not start or `edit` fails (nothing is published
+	/// then), other clients' structures kept coming in for
+	/// [`SWAP_WITHIN`], or the daemon does not answer.
+	fn commit<T>(
+		&mut self,
+		started: &[u64],
+		mut edit: impl FnMut(&mut Self) -> io::Result<T>,
+	) -> io::Result<T> {
+		if !started.is_empty() {
 			// A failed start is answered before this question.
-			let inspect = self.client.inspect()?;
+			let inspect = match self.client.inspect() {
+				Ok(inspect) => inspect,
+				Err(error) => return Err(self.abandon(started, error)),
+			};
 			let failed = self.client.updates().into_iter().find_map(|u| match u {
 				Update::Failed { error, .. } => Some(error),
 				_ => None,
 			});
 			if let Some(error) = failed {
-				self.apply_inspect(inspect);
-				return Err(io::Error::other(format!("the program could not start: {error}")));
+				let error = io::Error::other(format!("the program could not start: {error}"));
+				return Err(self.abandon(started, error));
 			}
-			Some(inspect)
-		} else {
-			None
-		};
-		let had_reveal = self.structure.reveal.is_some();
-		let json = serde_json::to_string(&self.structure).map_err(io::Error::other)?;
-		let layout_changed = had_reveal || self.published_layout.as_deref() != Some(json.as_str());
-		if layout_changed {
-			self.client.publish(json.clone());
-			self.held = true;
-			if had_reveal {
-				self.structure.reveal = None;
-				self.published_layout = serde_json::to_string(&self.structure).ok();
-			} else {
-				self.published_layout = Some(json);
+			// The blocks started are among the panes from now on.
+			self.held = inspect.layout.is_some();
+			self.panes = inspect.panes;
+			self.clients = inspect.clients;
+		}
+		let deadline = Instant::now() + SWAP_WITHIN;
+		loop {
+			let done = match edit(self) {
+				Ok(done) => done,
+				Err(error) => return Err(self.abandon(started, error)),
+			};
+			match self.publish() {
+				Ok(true) => return Ok(done),
+				// Another client's structure came in since this one loaded:
+				// the edit goes again over that one.
+				Ok(false) if Instant::now() < deadline => {
+					if let Err(error) = self.reload() {
+						return Err(self.abandon(started, error));
+					}
+				},
+				Ok(false) => {
+					let error = io::Error::new(
+						io::ErrorKind::TimedOut,
+						"other clients kept changing the sessions, so this change was not made",
+					);
+					return Err(self.abandon(started, error));
+				},
+				Err(error) => return Err(self.abandon(started, error)),
 			}
 		}
+	}
+
+	/// Publishes the edited structure when it changed: to go in only over
+	/// the revision it was loaded at ([`Client::swap_layout`]), or, to a
+	/// daemon before [`wire::SWAP_LEVEL`], as a window does, waiting until
+	/// the daemon has it. False when another client's structure came in
+	/// since it was loaded (the daemon keeps that one).
+	///
+	/// # Errors
+	/// When the daemon does not answer.
+	fn publish(&mut self) -> io::Result<bool> {
+		let had_reveal = self.structure.reveal.is_some();
+		let json = serde_json::to_string(&self.structure).map_err(io::Error::other)?;
+		if !had_reveal && self.published_layout.as_deref() == Some(json.as_str()) {
+			return Ok(true);
+		}
+		if self.client.swaps_layouts() {
+			match self.client.swap_layout(self.revision, json.clone())? {
+				Some(revision) => self.revision = revision,
+				None => return Ok(false),
+			}
+			// Another window's structure that names no block is not kept
+			// (revision 0).
+			self.held = self.revision != 0;
+		} else {
+			self.client.publish(json.clone());
+			// Fence the published layout on the daemon and refresh the pane
+			// and client lists without re-decoding the structure just
+			// serialized.
+			let inspect = self.client.inspect()?;
+			self.held = inspect.layout.is_some();
+			self.panes = inspect.panes;
+			self.clients = inspect.clients;
+		}
+		if had_reveal {
+			self.structure.reveal = None;
+			self.published_layout = serde_json::to_string(&self.structure).ok();
+		} else {
+			self.published_layout = Some(json);
+		}
+		Ok(true)
+	}
+
+	/// Ends the programs of blocks `ended`, which the published structure
+	/// no longer holds, and loads what runs again.
+	///
+	/// # Errors
+	/// When the daemon does not answer.
+	fn end(&mut self, ended: &[u64]) -> io::Result<()> {
 		// Windows drop the blocks from the structure before their
 		// programs end.
 		for &pane in ended {
 			self.client.kill(pane);
 		}
-		if !layout_changed && !started && ended.is_empty() {
-			return Ok(());
+		self.reload()
+	}
+
+	/// Gives up an edit that failed with `error`: ends the programs started
+	/// for it (`started`), so none is left running in no tab, and loads
+	/// what runs again in place of the half-edited structure. Returns
+	/// `error`.
+	fn abandon(&mut self, started: &[u64], error: io::Error) -> io::Error {
+		for &pane in started {
+			self.client.kill(pane);
 		}
-		if !ended.is_empty() {
-			return self.reload();
+		// Also waits until the daemon ended them: the command exits next.
+		if let Err(reload) = self.reload() {
+			tracing::debug!(error = %reload, "cannot load the daemon's state after a failed edit");
 		}
-		if layout_changed {
-			// Fence the published layout on the daemon and refresh pane/client
-			// lists without re-decoding the structure we just serialized.
-			let inspect = self.client.inspect()?;
-			self.held = inspect.layout.is_some();
-			self.panes = inspect.panes;
-			self.clients = inspect.clients;
-		} else if let Some(inspect) = fresh {
-			self.held = inspect.layout.is_some();
-			self.panes = inspect.panes;
-			self.clients = inspect.clients;
-		}
-		Ok(())
+		error
 	}
 
 	/// Waits until the daemon applied everything sent so far.
@@ -1000,17 +1098,23 @@ impl Script {
 		let tab = self.id();
 		let pane = self.start(launch, String::from("~"), None);
 		let block = pane.id;
-		self.structure.spaces.push(SavedSpace {
-			id:     session,
-			name:   name.to_owned(),
-			key:    crate::session::webdata::space_key(),
-			locked: false,
-			folded: false,
-			note:   None,
-			park:   Park::default(),
-		});
-		self.structure.open_tab(session, tab, pane);
-		self.commit(true, &[])?;
+		let key = crate::session::webdata::space_key();
+		self.commit(&[block], |s| {
+			if s.structure.spaces.iter().any(|x| x.name == name) {
+				return Err(invalid(format!("a session is already called `{name}`")));
+			}
+			s.structure.spaces.push(SavedSpace {
+				id:     session,
+				name:   name.to_owned(),
+				key:    key.clone(),
+				locked: false,
+				folded: false,
+				note:   None,
+				park:   Park::default(),
+			});
+			s.structure.open_tab(session, tab, pane.clone());
+			Ok(())
+		})?;
 		Ok(Created { session, tab, block })
 	}
 
@@ -1020,8 +1124,8 @@ impl Script {
 	/// # Errors
 	/// When the daemon does not answer.
 	pub fn kill_session(&mut self, session: u64) -> io::Result<()> {
-		let ended = self.structure.remove_session(session);
-		self.commit(false, &ended)
+		let ended = self.commit(&[], |s| Ok(s.structure.remove_session(session)))?;
+		self.end(&ended)
 	}
 
 	/// Renames session `session`.
@@ -1033,14 +1137,16 @@ impl Script {
 		if name.is_empty() {
 			return Err(invalid("a session needs a name"));
 		}
-		let space = self
-			.structure
-			.spaces
-			.iter_mut()
-			.find(|s| s.id == session)
-			.ok_or_else(|| invalid("no such session"))?;
-		name.clone_into(&mut space.name);
-		self.commit(false, &[])
+		self.commit(&[], |s| {
+			let space = s
+				.structure
+				.spaces
+				.iter_mut()
+				.find(|x| x.id == session)
+				.ok_or_else(|| invalid("no such session"))?;
+			name.clone_into(&mut space.name);
+			Ok(())
+		})
 	}
 
 	/// Opens a tab in session `session` running `launch` (by default in
@@ -1059,8 +1165,14 @@ impl Script {
 		let tab = self.id();
 		let pane = self.start(launch, cwd, None);
 		let block = pane.id;
-		self.structure.open_tab(session, tab, pane);
-		self.commit(true, &[])?;
+		self.commit(&[block], |s| {
+			// Another client may have ended the session meanwhile.
+			if s.structure.spaces.iter().all(|x| x.id != session) {
+				return Err(invalid("no such session"));
+			}
+			s.structure.open_tab(session, tab, pane.clone());
+			Ok(())
+		})?;
 		Ok(Created { session, tab, block })
 	}
 
@@ -1090,8 +1202,21 @@ impl Script {
 		let new = self.start(launch, cwd, limits);
 		let block = new.id;
 		let split = self.id();
-		self.structure.split(pane, new, split, axis);
-		self.commit(true, &[])?;
+		self.commit(&[block], |s| {
+			// Another client may have closed, moved or floated the block
+			// meanwhile: then it does not split.
+			let at = s.structure.tab_of(pane).ok_or_else(|| not_in_tab(pane))?;
+			if s.structure.tabs[at].pip(pane).is_some() {
+				return Err(invalid("a picture in picture does not split; dock it first"));
+			}
+			if s.structure.tabs[at].id != tab {
+				return Err(invalid(format!("block {pane} moved to another tab meanwhile")));
+			}
+			if !s.structure.split(pane, new.clone(), split, axis) {
+				return Err(not_in_tab(pane));
+			}
+			Ok(())
+		})?;
 		Ok(Created { session, tab, block })
 	}
 
@@ -1103,8 +1228,11 @@ impl Script {
 	/// # Errors
 	/// When the daemon does not answer.
 	pub fn close(&mut self, pane: u64) -> io::Result<()> {
-		self.structure.close(pane);
-		self.commit(false, &[pane])
+		self.commit(&[], |s| {
+			s.structure.close(pane);
+			Ok(())
+		})?;
+		self.end(&[pane])
 	}
 
 	/// Moves block `pane` to `to` (a tab it leaves empty closes).
@@ -1113,14 +1241,20 @@ impl Script {
 	/// When either block is in no tab, or it cannot go there.
 	pub fn move_block(&mut self, pane: u64, to: Move) -> io::Result<()> {
 		let id = self.id();
-		let moved = match to {
-			Move::Beside(dir, target) => self.structure.move_beside(pane, target, dir, id),
-			Move::Tab(number) => self.structure.move_to_tab(pane, number, id),
-			Move::NewTab => self.structure.move_to_new_tab(pane, id),
-			Move::Window { key, tab } => return self.move_to_window(pane, &key, tab),
-		};
-		moved.map_err(invalid)?;
-		self.commit(false, &[])
+		match to {
+			Move::Beside(dir, target) => self.commit(&[], |s| {
+				s.structure
+					.move_beside(pane, target, dir, id)
+					.map_err(invalid)
+			}),
+			Move::Tab(number) => {
+				self.commit(&[], |s| s.structure.move_to_tab(pane, number, id).map_err(invalid))
+			},
+			Move::NewTab => {
+				self.commit(&[], |s| s.structure.move_to_new_tab(pane, id).map_err(invalid))
+			},
+			Move::Window { key, tab } => self.move_to_window(pane, &key, tab),
+		}
 	}
 
 	/// Moves block `pane` (with `tab`, its whole tab) into a new tab of
@@ -1146,15 +1280,27 @@ impl Script {
 		to.check_window(key)?;
 		let new_tab = to.id();
 		let new_space = to.id();
-		let (moved, panes) = if tab {
-			self.structure.take_tab(pane)
-		} else {
-			self.structure.take_block(pane, new_tab)
-		}
-		.map_err(invalid)?;
-		to.structure.land_tab(moved, panes, new_space);
-		to.commit(false, &[])?;
-		self.commit(false, &[])
+		let take = |s: &mut Structure| {
+			if tab {
+				s.take_tab(pane)
+			} else {
+				s.take_block(pane, new_tab)
+			}
+		};
+		let (moved, panes) = take(&mut self.structure.clone()).map_err(invalid)?;
+		to.commit(&[], |there| {
+			there
+				.structure
+				.land_tab(moved.clone(), panes.clone(), new_space);
+			Ok(())
+		})?;
+		self.commit(&[], |s| {
+			// Taken out by another client meanwhile: nothing left to take.
+			if s.structure.tab_of(pane).is_none() {
+				return Ok(());
+			}
+			take(&mut s.structure).map(drop).map_err(invalid)
+		})
 	}
 
 	/// Floats block `pane` as a picture in picture over block `over` (a
@@ -1168,11 +1314,11 @@ impl Script {
 	/// its tab's only block.
 	pub fn pip(&mut self, pane: u64, over: Option<u64>, corner: Option<Corner>) -> io::Result<()> {
 		let raised = self.id();
-		self
-			.structure
-			.float(pane, over, corner, raised)
-			.map_err(invalid)?;
-		self.commit(false, &[])
+		self.commit(&[], |s| {
+			s.structure
+				.float(pane, over, corner, raised)
+				.map_err(invalid)
+		})
 	}
 
 	/// Docks picture in picture `pane` back into its tab's split; it takes
@@ -1185,8 +1331,7 @@ impl Script {
 	/// When `pane` is in no tab or does not float.
 	pub fn dock(&mut self, pane: u64, dir: Option<Dir>) -> io::Result<()> {
 		let split = self.id();
-		self.structure.dock(pane, dir, split).map_err(invalid)?;
-		self.commit(false, &[])
+		self.commit(&[], |s| s.structure.dock(pane, dir, split).map_err(invalid))
 	}
 
 	/// Names block `pane`'s tab (`None` or blank: back to its block's
@@ -1195,15 +1340,12 @@ impl Script {
 	/// # Errors
 	/// When `pane` is in no tab.
 	pub fn rename_tab(&mut self, pane: u64, name: Option<&str>) -> io::Result<()> {
-		let at = self
-			.structure
-			.tab_of(pane)
-			.ok_or_else(|| not_in_tab(pane))?;
-		self.structure.tabs[at].name = name
-			.map(str::trim)
-			.filter(|n| !n.is_empty())
-			.map(str::to_owned);
-		self.commit(false, &[])
+		let name = name.map(str::trim).filter(|n| !n.is_empty());
+		self.commit(&[], |s| {
+			let at = s.structure.tab_of(pane).ok_or_else(|| not_in_tab(pane))?;
+			s.structure.tabs[at].name = name.map(str::to_owned);
+			Ok(())
+		})
 	}
 
 	/// Focuses block `pane` in its tab and shows that tab: the windows of
@@ -1212,10 +1354,13 @@ impl Script {
 	/// # Errors
 	/// When `pane` is in no tab.
 	pub fn focus(&mut self, pane: u64) -> io::Result<()> {
-		if !self.structure.focus(pane) {
-			return Err(not_in_tab(pane));
-		}
-		self.commit(false, &[])
+		self.commit(&[], |s| {
+			if s.structure.focus(pane) {
+				Ok(())
+			} else {
+				Err(not_in_tab(pane))
+			}
+		})
 	}
 
 	/// Types `command` and Enter into block `pane`.
@@ -1364,11 +1509,26 @@ impl Script {
 		place: open::Place,
 		near: Option<u64>,
 	) -> io::Result<Vec<u64>> {
-		use open::Place as P;
-		if place == P::Preview && files.len() > 1 {
+		if place == open::Place::Preview && files.len() > 1 {
 			return Err(invalid("a preview shows one file"));
 		}
 		let settings = crate::settings::Settings::load();
+		self.commit(&[], |s| s.place_files(files, place, near, &settings))
+	}
+
+	/// Puts `files` in file blocks in the structure as [`Script::open`]
+	/// says; the blocks, in the order of `files`.
+	///
+	/// # Errors
+	/// When a database a file names does not read.
+	fn place_files(
+		&mut self,
+		files: &[Target],
+		place: open::Place,
+		near: Option<u64>,
+		settings: &crate::settings::Settings,
+	) -> io::Result<Vec<u64>> {
+		use open::Place as P;
 		let rendered = settings.files.markdown_rendered;
 		let s = &self.structure;
 		let anchor = near
@@ -1482,6 +1642,7 @@ impl Script {
 				screen: None,
 				profiler: None,
 				carly: false,
+				chooser: false,
 				restored: false,
 				note: None,
 				plugin: None,
@@ -1496,7 +1657,6 @@ impl Script {
 		{
 			self.structure.focus(first);
 		}
-		self.commit(false, &[])?;
 		Ok(blocks)
 	}
 
@@ -1514,15 +1674,16 @@ impl Script {
 		place: open::Place,
 		near: Option<u64>,
 	) -> io::Result<u64> {
-		let s = &self.structure;
-		let anchor = near
-			.filter(|&p| s.tab_of(p).is_some())
-			.or_else(|| s.shown_tab_of(s.space).map(|at| s.tabs[at].focus));
 		let block = database_block(Path::new(&db.path), db.read_only, db.startup.clone())?;
-		let (id, _) = self.place_database(block, place, anchor, None);
-		self.structure.focus(id);
-		self.commit(false, &[])?;
-		Ok(id)
+		self.commit(&[], |script| {
+			let s = &script.structure;
+			let anchor = near
+				.filter(|&p| s.tab_of(p).is_some())
+				.or_else(|| s.shown_tab_of(s.space).map(|at| s.tabs[at].focus));
+			let (id, _) = script.place_database(block.clone(), place, anchor, None);
+			script.structure.focus(id);
+			Ok(id)
+		})
 	}
 
 	/// Puts SQLite `block` where `place` says (after `last` in a batch,
@@ -1578,6 +1739,7 @@ impl Script {
 			screen: None,
 			profiler: None,
 			carly: false,
+			chooser: false,
 			restored: false,
 			note: None,
 			plugin: None,
@@ -1634,6 +1796,7 @@ impl Script {
 			screen: None,
 			profiler: None,
 			carly: false,
+			chooser: false,
 			restored: false,
 			note: None,
 			plugin: None,
@@ -1690,6 +1853,7 @@ impl Script {
 			screen: None,
 			profiler: Some(block),
 			carly: false,
+			chooser: false,
 			restored: false,
 			note: None,
 			plugin: None,
@@ -1797,11 +1961,13 @@ impl Script {
 			if self.viewed() {
 				seen = true;
 			} else if seen || startup.is_some_and(|at| Instant::now() >= at) {
-				for w in watches.iter() {
-					self.structure.close(w.block);
-					discarded |= w.dirty();
-				}
-				self.commit(false, &[])?;
+				discarded |= watches.iter().any(Watch::dirty);
+				self.commit(&[], |s| {
+					for w in watches.iter() {
+						s.structure.close(w.block);
+					}
+					Ok(())
+				})?;
 				return Ok(discarded);
 			}
 			// Out of time for the window: the next look gives up on it (a
@@ -2711,6 +2877,7 @@ mod tests {
 			screen: None,
 			profiler: None,
 			carly: false,
+			chooser: false,
 			restored: false,
 			note: None,
 			plugin: None,

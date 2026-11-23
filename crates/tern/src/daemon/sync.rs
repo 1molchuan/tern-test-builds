@@ -263,7 +263,7 @@ mod tests {
 		assert!(!gate.is_shown(1));
 
 		// Unrelated replies pass straight through while history waits.
-		let ping = Reply::Layout(String::from("{}"));
+		let ping = Reply::Layout { json: String::from("{}"), revision: 0 };
 		gate.pass(ping.clone(), |r| applied.push(r));
 		assert_eq!(applied.as_slice(), std::slice::from_ref(&ping));
 

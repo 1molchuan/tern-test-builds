@@ -348,8 +348,28 @@ pub enum Update {
 		/// The scrollback snapshot.
 		bytes: Bytes,
 	},
-	/// Another window changed the structure (JSON).
-	Layout(String),
+	/// Another client changed the structure.
+	Layout {
+		/// The structure (JSON).
+		json:     String,
+		/// Its revision ([`wire::Reply::Layout`]): the `base` of the next
+		/// [`Client::publish_over`]. 0 from a daemon before
+		/// [`wire::SWAP_LEVEL`], or with a reconnected link's welcome (the
+		/// daemon then knows the window holds it).
+		revision: u64,
+	},
+	/// The daemon's answer to the window's structure `id`
+	/// ([`Client::publish_over`]): whether it kept it, and the revision of
+	/// the structure it keeps now.
+	LayoutSwapped {
+		/// The structure's id ([`Client::publish_over`]).
+		id:       u64,
+		/// The daemon kept it; false: another client's came in first, which
+		/// the window hears before this answer.
+		swapped:  bool,
+		/// The revision of the structure the daemon keeps.
+		revision: u64,
+	},
 	/// A pane's program could not start.
 	Failed {
 		/// The pane.
@@ -2162,7 +2182,8 @@ impl Shared {
 	pub(super) fn push(&self, update: Update) {
 		let (source, extra) = match &update {
 			Update::History { .. }
-			| Update::Layout(_)
+			| Update::Layout { .. }
+			| Update::LayoutSwapped { .. }
 			| Update::Failed { .. }
 			| Update::Resync { .. }
 			| Update::BrowserCall { .. }
@@ -2265,7 +2286,8 @@ impl Shared {
 			| Reply::Snapshot { .. }
 			| Reply::History { .. }
 			| Reply::Exited { .. }
-			| Reply::Layout(_)
+			| Reply::Layout { .. }
+			| Reply::LayoutSwapped { .. }
 			| Reply::Failed { .. }
 			| Reply::KeepOpen { .. }
 			| Reply::PasswordInput { .. }
@@ -2342,7 +2364,7 @@ impl Shared {
 			Reply::Exited { pane, status } => {
 				self.exits.lock().insert(pane, status);
 			},
-			Reply::Layout(json) => self.push(Update::Layout(json)),
+			Reply::Layout { json, revision } => self.push(Update::Layout { json, revision }),
 			Reply::Failed { pane, error } => self.push(Update::Failed { pane, error }),
 			Reply::Dir { id, root, entries, done, error } => {
 				let Some(listing) = self.listings.lock().get(&id).cloned() else {
@@ -2377,6 +2399,17 @@ impl Shared {
 				self.push(Update::HostSettings { settings, error });
 			},
 			Reply::SharedHosts(hosts) => self.push(Update::SharedHosts(hosts)),
+			// A script waits for its answer (`Client::swap_layout`); a
+			// window hears it among its updates (`Client::publish_over`).
+			Reply::LayoutSwapped { id, swapped, revision } => {
+				let waiting = self.answers.lock().remove(&id);
+				match waiting {
+					Some(answer) => {
+						let _ = answer.send(Reply::LayoutSwapped { id, swapped, revision });
+					},
+					None => self.push(Update::LayoutSwapped { id, swapped, revision }),
+				}
+			},
 			Reply::Inspect { id, .. }
 			| Reply::Process { id, .. }
 			| Reply::Put { id, .. }
@@ -4183,6 +4216,41 @@ impl Client {
 	/// Publishes the structure (JSON) for the daemon to keep and relay.
 	pub fn publish(&self, json: String) {
 		self.shared.send(&Request::Layout(json));
+	}
+
+	/// Whether the daemon (as its last welcome said) takes a structure only
+	/// over the one it was edited from ([`Client::swap_layout`],
+	/// [`wire::SWAP_LEVEL`]); a replayed recording, which answers nothing,
+	/// never does.
+	pub fn swaps_layouts(&self) -> bool {
+		self.shared.transport.answers()
+			&& self.shared.level.load(Ordering::Relaxed) >= wire::SWAP_LEVEL
+	}
+
+	/// Publishes structure `json`, edited from the one the daemon had at
+	/// revision `base` ([`Inspect::revision`]), as [`Client::publish`]
+	/// does, only while the daemon still has that one
+	/// ([`Request::SwapLayout`]): its revision now, `None` when another
+	/// client's came in since and nothing changed.
+	///
+	/// # Errors
+	/// When the daemon does not answer in time or the connection drops.
+	pub fn swap_layout(&self, base: u64, json: String) -> io::Result<Option<u64>> {
+		match self.ask(|id| Request::SwapLayout { id, base, json }, Some(QUERY))? {
+			Reply::LayoutSwapped { swapped: true, revision, .. } => Ok(Some(revision)),
+			Reply::LayoutSwapped { swapped: false, .. } => Ok(None),
+			_ => Err(unexpected()),
+		}
+	}
+
+	/// A window's [`Client::swap_layout`] that does not wait: publishes
+	/// structure `json`, edited from the one of revision `base`, and
+	/// returns its id; the answer comes among the updates
+	/// ([`Update::LayoutSwapped`]).
+	pub fn publish_over(&self, base: u64, json: String) -> u64 {
+		let id = self.shared.next_query.fetch_add(1, Ordering::Relaxed);
+		self.shared.send(&Request::SwapLayout { id, base, json });
+		id
 	}
 
 	/// Gives every program these colors.
@@ -6519,7 +6587,9 @@ mod tests {
 		client.set_wake(stencil_thread::Wake::new(move || {
 			counted.fetch_add(1, Ordering::Relaxed);
 		}));
-		client.shared.push(Update::Layout(String::new()));
+		client
+			.shared
+			.push(Update::Layout { json: String::new(), revision: 0 });
 		client.shared.wake();
 		assert_eq!(signals.load(Ordering::Relaxed), 2);
 

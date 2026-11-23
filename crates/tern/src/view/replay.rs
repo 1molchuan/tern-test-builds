@@ -204,8 +204,8 @@ fn replies(bytes: &[u8]) -> Result<HashMap<u64, VecDeque<(f64, Reply)>>, String>
 }
 
 /// Whether the playback gives `reply`: not the answers to the recorded
-/// window's own screen and page requests, nor what would quit, relaunch or
-/// drive this process.
+/// window's own screen, page and structure requests, nor what would quit,
+/// relaunch or drive this process.
 const fn played(reply: &Reply) -> bool {
 	!matches!(
 		reply,
@@ -213,6 +213,7 @@ const fn played(reply: &Reply) -> bool {
 			| Reply::Synced { .. }
 			| Reply::Welcome { .. }
 			| Reply::PaneSaved { .. }
+			| Reply::LayoutSwapped { .. }
 			| Reply::Quit
 			| Reply::Relaunch
 			| Reply::ControlCall { .. }

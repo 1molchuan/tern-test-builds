@@ -284,8 +284,13 @@
 //! programs; closing a window while others stay open kills its key's,
 //! `CloseWindow`; quitting only disconnects), clear a pane (`Clear`: the
 //! daemon's screen and every window's, through the pane's output), publish
-//! the structure (`Layout`, relayed to the other windows of its key so they
-//! stay live) and the theme.
+//! the structure and the theme. A structure (`SwapLayout`, `Layout` from
+//! older windows) is relayed to the other windows of its key so they stay
+//! live, with its revision; the daemon keeps it only over the revision the
+//! window last took or had kept, and refuses it when another client's came
+//! in meanwhile, which the window hears first and makes its own edits
+//! again over (`session::layout_sync`), so a window and a command editing
+//! at once both land.
 //! Sizes follow the window of each key the user worked in last: a window
 //! that gains focus, or is typed or pressed in, says
 //! [`Request::Focus`](wire::Request::Focus), and the panes take the sizes
@@ -333,10 +338,14 @@
 //! `tern wait`, `tern capture`, `tern events` … do ([`cli`]): it names
 //! blocks by id, `@focused`, title or program, and edits the structure the
 //! way a window does (the split tree's own algorithms), publishing it as
-//! `Layout`; the daemon relays it and every attached window adopts it live,
-//! so a block a script splits off shows in every window at once. A
-//! structure may name a pane windows should show (`tern focus`), which
-//! they do once as they adopt it.
+//! `SwapLayout`: the daemon keeps it only over the structure the script
+//! edited (the revision `Inspect` gave), else answers that another
+//! client's came in meanwhile, which the script loads and edits again, so
+//! two commands editing at once (`tern new tab` twice) both land. The
+//! daemon relays it and every attached window adopts it live, so a block a
+//! script splits off shows in every window at once. A structure may name a
+//! pane windows should show (`tern focus`), which they do once as they
+//! adopt it.
 //!
 //! # Attention
 //!

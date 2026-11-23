@@ -292,6 +292,19 @@ message Request {
   message Layout {
     string json = 1;
   }
+  // The structure as a script or window edited it from the one it took at
+  // revision `base` (level 62: `Reply.Inspect`, a relayed `Reply.Layout`),
+  // answered by `Reply.LayoutSwapped`: kept and relayed as a `Layout` is
+  // only while the client's window key's structure is still at that
+  // revision, or at the one the client's own last kept edit got, so no
+  // client writes its edit over another's it has not taken. A client sends
+  // it only to daemons at level 62 or later.
+  message SwapLayout {
+    // The client's id for the answer.
+    uint64 id = 1;
+    uint64 base = 2;
+    string json = 3;
+  }
   // The window gained focus: sizes follow it from now on.
   message Focus {}
   // The window closes for good, not as the app quits (level 16): unless
@@ -869,6 +882,8 @@ message Request {
     WidgetAction widget_action = 72;
     // Level 60.
     PaneSave pane_save = 73;
+    // Level 62.
+    SwapLayout swap_layout = 74;
   }
   // 71: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
   reserved 23, 29, 71;
@@ -1201,9 +1216,12 @@ message Reply {
     uint64 pane = 1;
     sint32 status = 2;
   }
-  // Another window changed the structure (JSON).
+  // Another client changed the structure (JSON).
   message Layout {
     string json = 1;
+    // Its revision (level 62; see `Reply.Inspect`): the `base` of the
+    // window's next `Request.SwapLayout`. 0 from an older daemon.
+    uint64 revision = 2;
   }
   // A pane's program could not start.
   message Failed {
@@ -1240,6 +1258,19 @@ message Reply {
     optional string layout = 2;
     repeated PaneInfo panes = 3;
     repeated ClientInfo clients = 4;
+    // The revision of `layout` (level 62), which changes with each
+    // structure the daemon keeps for the window key: the `base` of a
+    // `Request.SwapLayout` editing it. 0: none kept, or an older daemon.
+    uint64 revision = 5;
+  }
+  // The answer to `Request.SwapLayout` (level 62).
+  message LayoutSwapped {
+    uint64 id = 1;
+    // The daemon kept the structure; false: another client's came in
+    // since revision `base`, and nothing changed.
+    bool swapped = 2;
+    // The revision of the window key's structure now.
+    uint64 revision = 3;
   }
   // The answer to `Request.Process`.
   message Process {
@@ -1655,6 +1686,8 @@ message Reply {
     SharedHosts shared_hosts = 58;
     // Level 60.
     PaneSaved pane_saved = 60;
+    // Level 62.
+    LayoutSwapped layout_swapped = 61;
   }
   // 59: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
   reserved 17, 21, 59;

@@ -147,16 +147,53 @@ use crate::{
 /// ([`Reply::Restart`]'s `failed`, [`RELAUNCHED_LEVEL`]).
 /// 59: windows hand a click on a button of a plugin's widget card to the
 /// plugin's host half ([`Request::WidgetAction`], [`WIDGET_ACTION_LEVEL`]).
+/// 60: daemons answer [`Request::PaneSave`] ([`SAVE_LEVEL`]), and windows
+/// draw omp's agents tray ([`AGENTS_TRAY_LEVEL`]).
 /// 61: git sessions read review sources, a branch against its base or
 /// commits (`stencil_git::worker::Job::Review`, [`GIT_REVIEW_LEVEL`]), and
 /// working-tree files and committed changes carry their stamps.
+/// 62: a script's or window's structure goes in only over the one it
+/// edited ([`Request::SwapLayout`], [`Reply::LayoutSwapped`],
+/// [`Inspect::revision`], [`Reply::Layout`]'s `revision`,
+/// [`SWAP_LEVEL`]); daemons tell their panes'
+/// programs when the surface feature `tray` comes or goes (a `features`
+/// event), and leave it out while a window below [`AGENTS_TRAY_LEVEL`] is
+/// attached ([`FEATURES_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 61;
+pub const VERSION: u32 = 62;
+
+/// The first level whose daemons answer [`Request::SwapLayout`] and give
+/// the revision of the structure they keep ([`Inspect::revision`],
+/// [`Reply::Layout`]'s `revision`): a script's or window's structure edit
+/// goes in only over the structure it edited, and is made again over
+/// another client's that came in meanwhile. An older daemon ignores the
+/// request, so a client publishes to it as before ([`Request::Layout`]),
+/// the last structure in winning.
+pub const SWAP_LEVEL: u32 = 62;
+
+/// The first level whose windows draw omp's agents tray (the surface
+/// feature `tray`, a `col` with role `omp.tray` in a surface's dock).
+///
+/// An older one draws the tray as a plain column of every card, finished
+/// ones included, over the transcript, so while one is attached (a phone
+/// not yet updated, say) the daemon's screens leave `tray` out of what they
+/// tell programs, which then show their running work themselves.
+pub const AGENTS_TRAY_LEVEL: u32 = 60;
+
+/// The first level whose daemons tell their panes' programs themselves
+/// when the surface feature `tray` comes or goes (a `features` event): from
+/// the windows' Agents tray setting, and the windows attached
+/// ([`AGENTS_TRAY_LEVEL`]).
+///
+/// A window tells an older one's programs through its mirrors of their
+/// panes, and one of this level's not: its mirror, which knows only its own
+/// setting, could put back the tray a window too old to draw it hides.
+pub const FEATURES_LEVEL: u32 = 62;
 
 /// The first level whose daemons answer [`Request::PaneSave`]: `tern
 /// record` takes each pane's whole scrollback from them, an older one's
@@ -494,6 +531,21 @@ pub enum Request {
 	/// the daemon but for its `panes` ids, JSON): kept as the structure of
 	/// the sender's window key and relayed to that key's other windows.
 	Layout(String),
+	/// The structure as a script or window edited it from the one it took
+	/// at revision `base` ([`Inspect::revision`], [`Reply::Layout`]'s
+	/// `revision`), answered by [`Reply::LayoutSwapped`] ([`SWAP_LEVEL`]):
+	/// kept and relayed as a [`Request::Layout`] only while the sender's
+	/// window key's structure is still at that revision, or at the one the
+	/// sender's own last kept edit got, so no client writes its edit over
+	/// another's it has not taken.
+	SwapLayout {
+		/// The client's id for the answer.
+		id:   u64,
+		/// The revision the edit started from.
+		base: u64,
+		/// The structure (JSON).
+		json: String,
+	},
 	/// Programs should get these colors (boxed: a request is otherwise a
 	/// few words).
 	Theme(Box<Theme>),
@@ -1063,7 +1115,8 @@ pub enum Show {
 	/// Open a new window.
 	NewWindow,
 	/// Reopen the window of this key, whose sessions the daemon keeps while
-	/// no window shows them ([`Summary::kept`]).
+	/// no window shows them ([`Summary::kept`]); told to a window that shows
+	/// it, bring that window forward.
 	Window(String),
 	/// Open the settings.
 	Settings,
@@ -1343,11 +1396,16 @@ impl Event {
 pub struct Inspect {
 	/// The sessions, tabs and splits as a window last published them.
 	#[serde(serialize_with = "raw_json")]
-	pub layout:  Option<String>,
+	pub layout:   Option<String>,
 	/// Every pane.
-	pub panes:   Vec<PaneInfo>,
+	pub panes:    Vec<PaneInfo>,
 	/// Every client that said hello.
-	pub clients: Vec<ClientInfo>,
+	pub clients:  Vec<ClientInfo>,
+	/// The revision of `layout`, which changes with each structure the
+	/// daemon keeps for the window key: the `base` of a
+	/// [`Request::SwapLayout`] editing it. 0: none kept, or a daemon before
+	/// [`SWAP_LEVEL`].
+	pub revision: u64,
 }
 
 /// One pane in an [`Inspect`].
@@ -1882,8 +1940,15 @@ pub enum Reply {
 		/// Its exit status.
 		status: i32,
 	},
-	/// Another window changed the structure (JSON).
-	Layout(String),
+	/// Another client changed the structure.
+	Layout {
+		/// The structure (JSON).
+		json:     String,
+		/// Its revision ([`Inspect::revision`]): the `base` of the window's
+		/// next [`Request::SwapLayout`]. 0 from a daemon before
+		/// [`SWAP_LEVEL`].
+		revision: u64,
+	},
 	/// Pane `pane`'s program could not start.
 	Failed {
 		/// The pane.
@@ -1953,6 +2018,16 @@ pub enum Reply {
 		id:      u64,
 		/// What runs.
 		inspect: Inspect,
+	},
+	/// The answer to [`Request::SwapLayout`] `id` ([`SWAP_LEVEL`]).
+	LayoutSwapped {
+		/// The request.
+		id:       u64,
+		/// The daemon kept the structure; false: another client's came in
+		/// since the revision the edit started from, and nothing changed.
+		swapped:  bool,
+		/// The revision of the window key's structure now.
+		revision: u64,
 	},
 	/// The answer to [`Request::Process`] `id`.
 	Process {
@@ -3364,6 +3439,7 @@ impl From<(u64, &Inspect)> for reply::Inspect {
 			layout: inspect.layout.clone(),
 			panes: inspect.panes.iter().map(pb::PaneInfo::from).collect(),
 			clients: inspect.clients.iter().map(pb::ClientInfo::from).collect(),
+			revision: inspect.revision,
 		}
 	}
 }
@@ -3373,17 +3449,18 @@ impl TryFrom<reply::Inspect> for (u64, Inspect) {
 
 	fn try_from(pb: reply::Inspect) -> Result<Self, DecodeError> {
 		Ok((pb.id, Inspect {
-			layout:  pb.layout,
-			panes:   pb
+			layout:   pb.layout,
+			panes:    pb
 				.panes
 				.into_iter()
 				.map(PaneInfo::try_from)
 				.collect::<Result<_, _>>()?,
-			clients: pb
+			clients:  pb
 				.clients
 				.into_iter()
 				.map(ClientInfo::try_from)
 				.collect::<Result<_, _>>()?,
+			revision: pb.revision,
 		}))
 	}
 }
@@ -3490,6 +3567,9 @@ impl From<&Request> for pb::Request {
 			},
 			&Request::TmuxPane { pane } => Kind::TmuxPane(request::TmuxPane { pane }),
 			Request::Layout(json) => Kind::Layout(request::Layout { json: json.clone() }),
+			Request::SwapLayout { id, base, json } => {
+				Kind::SwapLayout(request::SwapLayout { id: *id, base: *base, json: json.clone() })
+			},
 			Request::Theme(theme) => Kind::Theme(pb::Theme::from(&**theme)),
 			Request::Focus => Kind::Focus(request::Focus {}),
 			Request::CloseWindow => Kind::CloseWindow(request::CloseWindow {}),
@@ -3725,6 +3805,7 @@ impl TryFrom<pb::Request> for Request {
 			Kind::TmuxWindow(m) => Self::TmuxWindow { pane: m.pane, window: m.window },
 			Kind::TmuxPane(m) => Self::TmuxPane { pane: m.pane },
 			Kind::Layout(m) => Self::Layout(m.json),
+			Kind::SwapLayout(m) => Self::SwapLayout { id: m.id, base: m.base, json: m.json },
 			Kind::Theme(m) => Self::Theme(Box::new(m.try_into()?)),
 			Kind::Focus(_) => Self::Focus,
 			Kind::CloseWindow(_) => Self::CloseWindow,
@@ -3994,7 +4075,9 @@ impl From<&Reply> for pb::Reply {
 				})
 			},
 			&Reply::Exited { pane, status } => Kind::Exited(reply::Exited { pane, status }),
-			Reply::Layout(json) => Kind::Layout(reply::Layout { json: json.clone() }),
+			Reply::Layout { json, revision } => {
+				Kind::Layout(reply::Layout { json: json.clone(), revision: *revision })
+			},
 			Reply::Failed { pane, error } => {
 				Kind::Failed(reply::Failed { pane: *pane, error: error.clone() })
 			},
@@ -4020,6 +4103,9 @@ impl From<&Reply> for pb::Reply {
 				Kind::PromptConfig(reply::PromptConfig { pane: *pane, json: json_of(config) })
 			},
 			Reply::Inspect { id, inspect } => Kind::Inspect(reply::Inspect::from((*id, inspect))),
+			&Reply::LayoutSwapped { id, swapped, revision } => {
+				Kind::LayoutSwapped(reply::LayoutSwapped { id, swapped, revision })
+			},
 			Reply::Process { id, process } => Kind::Process(reply::Process::from((*id, process))),
 			&Reply::Put { id } => Kind::Put(reply::Put { id }),
 			Reply::Capture { id, text } => {
@@ -4180,7 +4266,7 @@ impl TryFrom<pb::Reply> for Reply {
 				pixels:  m.pixels,
 			},
 			Kind::Exited(m) => Self::Exited { pane: m.pane, status: m.status },
-			Kind::Layout(m) => Self::Layout(m.json),
+			Kind::Layout(m) => Self::Layout { json: m.json, revision: m.revision },
 			Kind::Failed(m) => Self::Failed { pane: m.pane, error: m.error },
 			Kind::Dir(m) => Self::Dir {
 				id:      m.id,
@@ -4204,6 +4290,9 @@ impl TryFrom<pb::Reply> for Reply {
 			Kind::Inspect(m) => {
 				let (id, inspect) = m.try_into()?;
 				Self::Inspect { id, inspect }
+			},
+			Kind::LayoutSwapped(m) => {
+				Self::LayoutSwapped { id: m.id, swapped: m.swapped, revision: m.revision }
 			},
 			Kind::Process(m) => {
 				let (id, process) = m.into();
@@ -4694,6 +4783,8 @@ mod tests {
 			Request::HostSettings { patch: Some(String::new()) },
 			Request::HostSettings { patch: Some(String::from("{\"shell\":\"fish\"}")) },
 			Request::Layout(String::from("{\"spaces\":[]}")),
+			Request::SwapLayout { id: 3, base: 0, json: String::from("{\"spaces\":[]}") },
+			Request::SwapLayout { id: u64::MAX, base: u64::MAX, json: String::from("{}") },
 			Request::Theme(Box::new(theme())),
 			Request::Theme(Box::default()),
 			Request::Focus,
@@ -5098,7 +5189,8 @@ mod tests {
 				pixels:  Bytes::new(),
 			},
 			Reply::Exited { pane: 2, status: 130 },
-			Reply::Layout(String::from("{}")),
+			Reply::Layout { json: String::from("{}"), revision: 0 },
+			Reply::Layout { json: String::from("{\"spaces\":[]}"), revision: 7 },
 			Reply::Failed { pane: 2, error: String::from("no such file") },
 			Reply::Dir {
 				id:      3,
@@ -5151,8 +5243,8 @@ mod tests {
 			Reply::Inspect {
 				id:      1,
 				inspect: Inspect {
-					layout:  Some(String::from("{\"spaces\":[]}")),
-					panes:   vec![PaneInfo {
+					layout:   Some(String::from("{\"spaces\":[]}")),
+					panes:    vec![PaneInfo {
 						pane:             2,
 						program:          String::from("/bin/zsh"),
 						args:             vec![String::from("-l")],
@@ -5170,7 +5262,7 @@ mod tests {
 						quiet_ms:         1_500,
 						working:          true,
 					}],
-					clients: vec![
+					clients:  vec![
 						ClientInfo {
 							conn:     1,
 							identity: Identity::local(),
@@ -5186,12 +5278,15 @@ mod tests {
 							window:   Some(String::from("2")),
 						},
 					],
+					revision: 41,
 				},
 			},
 			Reply::Inspect {
 				id:      2,
-				inspect: Inspect { layout: None, panes: vec![], clients: vec![] },
+				inspect: Inspect { layout: None, panes: vec![], clients: vec![], revision: 0 },
 			},
+			Reply::LayoutSwapped { id: 3, swapped: true, revision: 42 },
+			Reply::LayoutSwapped { id: 4, swapped: false, revision: u64::MAX },
 			Reply::Put { id: 9 },
 			Reply::Process {
 				id:      3,
@@ -6135,9 +6230,10 @@ mod tests {
 	#[test]
 	fn inspect_json_embeds_the_structure_as_json() {
 		let inspect = Inspect {
-			layout:  Some(String::from("{\"spaces\":[1]}")),
-			panes:   Vec::new(),
-			clients: Vec::new(),
+			layout:   Some(String::from("{\"spaces\":[1]}")),
+			panes:    Vec::new(),
+			clients:  Vec::new(),
+			revision: 1,
 		};
 		let json = serde_json::to_value(&inspect).expect("serializes");
 		assert_eq!(json["layout"]["spaces"][0], 1);

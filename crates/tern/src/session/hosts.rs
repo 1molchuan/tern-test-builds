@@ -279,6 +279,9 @@ pub struct Host {
 	pub(super) next:      u64,
 	/// The structure last published to its daemon (JSON).
 	pub(super) published: String,
+	/// What this window knows of the structure its daemon keeps: the edits
+	/// it publishes go in over that one ([`super::layout_sync`]).
+	pub(super) sync:      super::layout_sync::LayoutSync,
 	/// The space shown last on it (for switching back to the host).
 	pub(super) space:     Option<u64>,
 	/// Show its sessions once attached (added from the palette, or the
@@ -390,6 +393,7 @@ impl Host {
 			identity: Some(Identity::local()),
 			next,
 			published: String::new(),
+			sync: super::layout_sync::LayoutSync::default(),
 			space: None,
 			show: None,
 			start: None,
@@ -1407,6 +1411,7 @@ impl Session {
 			identity: None,
 			next: 1,
 			published: String::new(),
+			sync: super::layout_sync::LayoutSync::default(),
 			space: None,
 			show,
 			start: None,

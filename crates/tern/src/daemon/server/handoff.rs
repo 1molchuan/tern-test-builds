@@ -327,6 +327,7 @@ impl Daemon {
 		for layout in self.layouts.values_mut() {
 			*layout = super::without_panes(layout, &lost);
 		}
+		self.revise_all();
 		// A descriptor no saved pane names (none should) closes.
 		for pane in held.into_values() {
 			// SAFETY: as above.

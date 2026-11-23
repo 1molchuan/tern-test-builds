@@ -821,7 +821,7 @@ fn an_omp_forks_into_a_focused_block_beside_it_that_runs_its_command_on_a_fork()
 	);
 	eventually("the window shown the fork", || {
 		window.updates().into_iter().find_map(|u| match u {
-			Update::Layout(layout) => serde_json::from_str::<serde_json::Value>(&layout)
+			Update::Layout { json: layout, .. } => serde_json::from_str::<serde_json::Value>(&layout)
 				.ok()
 				.filter(|l| l["reveal"] == fork),
 			_ => None,
@@ -1683,7 +1683,7 @@ fn two_windows_showing_different_tabs_do_not_echo_each_others_structure() {
 		watcher
 			.updates()
 			.iter()
-			.filter(|u| matches!(u, Update::Layout(_)))
+			.filter(|u| matches!(u, Update::Layout { .. }))
 			.count()
 	};
 	let mut layouts = 0;

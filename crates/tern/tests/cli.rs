@@ -2,9 +2,10 @@
 //! split`, `tern move`, `tern run`, `tern wait`, `tern capture`, `tern
 //! events` and `tern open` against a real `tern daemon` on a temporary
 //! socket, with a stand-in window that publishes a structure and adopts the
-//! ones the commands publish, and with a real window session that must show
-//! what the commands add and keep it when it publishes again; and `tern
-//! plugin` on a temporary plugins directory with no daemon.
+//! ones the commands publish (edits made at once all landing), and with a
+//! real window session that must show what the commands add and keep it
+//! when it publishes again; and `tern plugin` on a temporary plugins
+//! directory with no daemon.
 #![cfg(unix)]
 
 mod checkout;
@@ -23,9 +24,10 @@ use stencil_term::Config;
 use stencil_tern::{
 	daemon::{
 		client::{Client, Update, Welcome},
-		script::Script,
+		script::{Launch, Script},
 		wire::{ClientKind, Spawn},
 	},
+	layout::Axis,
 	session::{Session, Tab},
 	settings::Settings,
 	view::Tern,
@@ -123,7 +125,7 @@ fn next_layout(window: &Client) -> Value {
 	let deadline = Instant::now() + Duration::from_secs(10);
 	loop {
 		let layout = window.updates().into_iter().find_map(|u| match u {
-			Update::Layout(json) => Some(json),
+			Update::Layout { json, .. } => Some(json),
 			_ => None,
 		});
 		if let Some(json) = layout {
@@ -367,6 +369,146 @@ fn commands_edit_the_structure_every_window_follows_and_drive_blocks() {
 	assert_eq!(blocks_of(&here), [json!(shell)], "{here:#}");
 }
 
+/// A script connected to the daemon on `socket` for the first window,
+/// having loaded what runs there.
+fn script(socket: &Path) -> Script {
+	Script::connect_in(socket, "").expect("the script connects")
+}
+
+/// The blocks `tern ls` lists in tabs, in id order, and those it lists in
+/// none (`detached`).
+fn placed(socket: &Path) -> (Vec<u64>, Vec<u64>) {
+	let ls = json_of(socket, &["ls", "--json"]);
+	let ids = |blocks: &Value| -> Vec<u64> {
+		blocks
+			.as_array()
+			.into_iter()
+			.flatten()
+			.filter_map(|b| b["id"].as_u64())
+			.collect()
+	};
+	let mut tabbed: Vec<u64> = ls["sessions"]
+		.as_array()
+		.into_iter()
+		.flatten()
+		.flat_map(|s| s["tabs"].as_array().into_iter().flatten())
+		.flat_map(|t| ids(&t["blocks"]))
+		.collect();
+	tabbed.sort_unstable();
+	(tabbed, ids(&ls["detached"]))
+}
+
+#[test]
+fn structure_edits_made_at_once_all_land() {
+	let d = daemon("swap");
+	let (window, welcome) = connect(&d.socket);
+	let (session, tab, shell) = (welcome.ids, welcome.ids + 1, welcome.ids + 2);
+	let tmp = std::env::temp_dir().to_string_lossy().into_owned();
+	window.start(Spawn {
+		pane:      shell,
+		cwd:       tmp.clone(),
+		program:   String::from("/bin/sh"),
+		args:      vec![String::from("-i")],
+		cols:      80,
+		rows:      24,
+		theme:     None,
+		keep_open: false,
+		prompt:    None,
+		plugin:    None,
+		limits:    None,
+	});
+	window.publish(
+		json!({
+			"spaces": [{ "id": session, "name": "work" }],
+			"space": session,
+			"tabs": [{
+				"id": tab, "space": session, "name": null, "root": { "Leaf": shell },
+				"focus": shell, "zoomed": false,
+			}],
+			"active": tab,
+			"panes": [{ "id": shell, "cwd": tmp, "command": null }],
+			"recent": [],
+		})
+		.to_string(),
+	);
+	window.inspect().expect("the daemon answers");
+	let launch = Launch { command: Some(String::from("sleep 60")), ..Launch::default() };
+
+	// Two scripts load the same structure, then each opens a tab: the
+	// second edited a structure the first replaced, so its tab goes in over
+	// the first's instead of in place of it.
+	let (mut a, mut b) = (script(&d.socket), script(&d.socket));
+	let one = a.new_tab(session, &launch).expect("a tab");
+	let two = b.new_tab(session, &launch).expect("another tab");
+	// So do splits of blocks in different tabs.
+	let (mut a, mut b) = (script(&d.socket), script(&d.socket));
+	let right = a.split(one.block, Axis::Row, &launch).expect("a split");
+	let down = b
+		.split(two.block, Axis::Column, &launch)
+		.expect("another split");
+	let mut want = vec![shell, one.block, two.block, right.block, down.block];
+	want.sort_unstable();
+	assert_eq!(placed(&d.socket), (want.clone(), Vec::new()));
+
+	// A split of a block another script closed meanwhile fails, and the
+	// block started for it does not run on in no tab.
+	let (mut a, mut b) = (script(&d.socket), script(&d.socket));
+	b.close(down.block).expect("the close");
+	let error = a
+		.split(down.block, Axis::Row, &launch)
+		.expect_err("the block is gone");
+	assert!(
+		error
+			.to_string()
+			.contains(&format!("block {} is in no tab", down.block)),
+		"{error}"
+	);
+	want.retain(|&id| id != down.block);
+	assert_eq!(placed(&d.socket), (want.clone(), Vec::new()));
+	let inspect = json_of(&d.socket, &["inspect", "--json"]);
+	let mut running: Vec<u64> = inspect["panes"]
+		.as_array()
+		.expect("panes")
+		.iter()
+		.filter_map(|p| p["pane"].as_u64())
+		.collect();
+	running.sort_unstable();
+	assert_eq!(running, want, "{inspect:#}");
+
+	// Commands run at once, as separate processes: every tab and split
+	// they report lands, round after round.
+	let (one, two) = (one.block.to_string(), two.block.to_string());
+	let new_tab = ["new", "tab", "--json", "--", "sleep", "60"];
+	let split_right = ["split", one.as_str(), "right", "--json", "--", "sleep", "60"];
+	let split_down = ["split", two.as_str(), "down", "--json", "--", "sleep", "60"];
+	let commands: [&[&str]; 6] = [&new_tab, &new_tab, &new_tab, &new_tab, &split_right, &split_down];
+	for round in 0..3 {
+		let children: Vec<Child> = commands
+			.iter()
+			.map(|args| {
+				command(&d.socket, args)
+					.stdout(Stdio::piped())
+					.stderr(Stdio::piped())
+					.spawn()
+					.expect("tern runs")
+			})
+			.collect();
+		for (child, args) in children.into_iter().zip(&commands) {
+			let output = child.wait_with_output().expect("tern ends");
+			assert!(
+				output.status.success(),
+				"round {round}: tern {args:?} failed ({}): {}",
+				output.status,
+				String::from_utf8_lossy(&output.stderr)
+			);
+			let created: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+			want.push(created["block"].as_u64().expect("the block made"));
+		}
+		want.sort_unstable();
+		assert_eq!(placed(&d.socket), (want.clone(), Vec::new()), "round {round}");
+	}
+}
+
 /// Waits until `window` hears that Tern restarts.
 fn hears_relaunch(window: &Client) {
 	eventually("the window hears the restart", || {
@@ -542,6 +684,46 @@ fn a_real_window_shows_a_scripted_split_and_keeps_it_when_it_publishes() {
 	}
 	assert_eq!(listed(&d.socket), [shell, new, kept]);
 	assert!(ok(&d.socket, &["capture", &kept.to_string()]).contains("kept-42"));
+}
+
+#[test]
+fn a_window_edit_and_a_command_made_at_once_both_land() {
+	let d = daemon("window-race");
+	let (mut session, shell) = window(&d.socket);
+	let mut script = script(&d.socket);
+	let work = script.shown_session().expect("the window's session");
+	// The window splits its block, and before it publishes that, a command
+	// opens a tab.
+	session.split(Axis::Row);
+	let split = session
+		.tab()
+		.map_or_default(Tab::visible)
+		.into_iter()
+		.find(|&id| id != shell)
+		.expect("the split's block");
+	let launch = Launch { command: Some(String::from("sleep 60")), ..Launch::default() };
+	let tab = script.new_tab(work, &launch).expect("the command's tab");
+	// The window's structure, made before it heard of that tab, does not go
+	// in over it: the window takes the tab, makes its split again over it
+	// and publishes both.
+	session.publish();
+	let mut want = vec![shell, split, tab.block];
+	want.sort_unstable();
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		frame(&mut session);
+		let (tabbed, detached) = placed(&d.socket);
+		if tabbed == want && detached.is_empty() {
+			break;
+		}
+		assert!(Instant::now() < deadline, "the daemon holds {tabbed:?}, and {detached:?} in no tab");
+		thread::sleep(Duration::from_millis(20));
+	}
+	// The window shows both as well.
+	assert_eq!(session.tabs.len(), 2);
+	assert!(session.pane(split).is_some() && session.pane(tab.block).is_some());
+	let shown: Vec<u64> = session.tabs.iter().flat_map(|t| t.root.leaves()).collect();
+	assert!(shown.contains(&split) && shown.contains(&tab.block), "{shown:?}");
 }
 
 /// A window session attached to the daemon on `socket`, showing its first

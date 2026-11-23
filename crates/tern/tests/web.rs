@@ -375,7 +375,7 @@ fn next_layout(window: &Client) -> Value {
 	let deadline = Instant::now() + Duration::from_secs(10);
 	loop {
 		let layout = window.updates().into_iter().find_map(|u| match u {
-			Update::Layout(json) => Some(json),
+			Update::Layout { json, .. } => Some(json),
 			_ => None,
 		});
 		if let Some(json) = layout {

@@ -1670,7 +1670,7 @@ impl Link {
 					}
 					let state = shared.upgrade()?;
 					if let Some(layout) = welcome.layout {
-						state.push(Update::Layout(layout));
+						state.push(Update::Layout { json: layout, revision: 0 });
 					}
 					if state.focused() {
 						state.claim_sizes();
