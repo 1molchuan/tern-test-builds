@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.31
+
 ### Added
 
 - **Fuller menu bar**: File, Shell and View menus for tabs, splits, zoom and Find on macOS, also on Windows with Settings › Appearance › System title bar on; menu shortcuts work on Linux
