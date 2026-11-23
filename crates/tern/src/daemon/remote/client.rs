@@ -1675,15 +1675,7 @@ impl Link {
 					if state.focused() {
 						state.claim_sizes();
 					}
-					state.resubscribe();
-					state.reopen_trees();
-					state.reopen_gits();
-					state.reopen_screens();
-					state.reopen_procs();
-					state.reopen_profiles();
-					state.reopen_omps();
-					state.reopen_notebooks();
-					state.reopen_sqlites();
+					state.reconnected();
 					timing.log("remote client reconnected");
 					state.push(Update::Link(LinkState::Connected));
 					state.wake();
@@ -2563,7 +2555,7 @@ mod tests {
 			matches!(drained[..], [(t, Event::Done { result: Err(_), .. })] if t == op),
 			"{drained:?}"
 		);
-		shared.reopen_gits();
+		shared.reconnected();
 		let sent = written(&mut rx, &shared);
 		assert_eq!(sent.len(), 2, "{sent:?}");
 		assert!(matches!(sent[0], GitRequest::Open { ticket, .. } if ticket == open), "{sent:?}");

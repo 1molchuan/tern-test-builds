@@ -1,0 +1,1198 @@
+//! What a connection shares between its [`Client`], the reader feeding it
+//! replies and every session on it ([`Shared`]): lock-free facts about the
+//! connection ([`ConnMeta`]), what it keeps per pane ([`Panes`]), the
+//! session's queues and settings ([`SessionState`]) and the sessions of
+//! each subsystem ([`Subsystems`]), each domain behind one lock.
+
+use stencil_hash::HashMap;
+
+use super::*;
+
+/// A pane's screen that arrived before the session built its terminal.
+pub(super) struct Pending {
+	/// [`Screen::save`] bytes.
+	pub(super) screen: Bytes,
+	/// The screen's size.
+	pub(super) size:   (u16, u16),
+	/// Where its output queues meanwhile.
+	pub(super) inbox:  Inbox,
+}
+
+/// A headless client's callback or the window's source-tagged wake routes.
+pub(super) enum WakeRoute {
+	/// Signals a consumer that drains every queue.
+	Plain(stencil_thread::Wake),
+	/// Marks each queue's consumer before signaling the window.
+	Routed(Woken),
+}
+
+/// Parsed pane bytes accumulated before sending a [`Request::PaneCredit`]
+/// batch back to the daemon (256 KiB gives ~16 round trips per 4 MiB credit
+/// window without per-frame chatter).
+const CREDIT_RETURN_STEP: u64 = 256 << 10;
+
+/// Sessions of one kind on a connection, by the id the wire carries (from 1).
+pub(super) struct Registry<T> {
+	/// The id the next session gets (ids are never reused on a connection).
+	next: u64,
+	/// The sessions by id.
+	map:  HashMap<u64, T>,
+}
+
+impl<T> Default for Registry<T> {
+	fn default() -> Self {
+		Self { next: 1, map: HashMap::default() }
+	}
+}
+
+impl<T> Registry<T> {
+	/// Allocates an id without inserting anything under it.
+	pub(super) const fn next_id(&mut self) -> u64 {
+		let id = self.next;
+		self.next += 1;
+		id
+	}
+
+	/// Keeps `value` under a fresh id, which it returns.
+	pub(super) fn insert(&mut self, value: T) -> u64 {
+		let id = self.next_id();
+		self.map.insert(id, value);
+		id
+	}
+
+	/// The session of id `id`.
+	pub(super) fn get(&self, id: u64) -> Option<&T> {
+		self.map.get(&id)
+	}
+
+	/// Forgets the session of id `id`, returning it.
+	pub(super) fn remove(&mut self, id: u64) -> Option<T> {
+		self.map.remove(&id)
+	}
+
+	/// Takes every session out, with its id.
+	pub(super) fn drain(&mut self) -> impl Iterator<Item = (u64, T)> + '_ {
+		self.map.drain()
+	}
+
+	/// Forgets every session.
+	pub(super) fn clear(&mut self) {
+		self.map.clear();
+	}
+
+	/// Every session with its id, cloned out so the lock can go before they
+	/// act.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn cloned(&self) -> Vec<(u64, T)>
+	where
+		T: Clone,
+	{
+		self
+			.map
+			.iter()
+			.map(|(&id, value)| (id, value.clone()))
+			.collect()
+	}
+}
+
+/// Every session registry of a connection.
+pub(super) struct Subsystems {
+	/// Listings in flight.
+	pub(super) listings:    Registry<Arc<Mutex<Listed>>>,
+	/// Where the answers to questions in flight go, by request id (also
+	/// the ids of requests whose answers come among the updates).
+	pub(super) answers:     Registry<Sender<Reply>>,
+	/// Files tree sessions.
+	pub(super) trees:       Registry<Arc<Tree>>,
+	/// Screen sharing sessions.
+	pub(super) screens:     Registry<Arc<Shown>>,
+	/// Process sessions.
+	pub(super) procs:       Registry<Arc<Sampled>>,
+	/// Profile sessions.
+	pub(super) profiles:    Registry<Arc<Followed>>,
+	/// omp sessions.
+	pub(super) omps:        Registry<Arc<OmpInbox>>,
+	/// Notebook sessions.
+	pub(super) notebooks:   Registry<Arc<NotebookTrack>>,
+	/// SQLite sessions.
+	pub(super) sqlites:     Registry<Arc<SqliteTrack>>,
+	/// The window's git sessions with this daemon (a line a
+	/// [`GitLink::reattach`] moved here from an earlier connection).
+	pub(super) git:         Arc<GitLine>,
+	/// The link is down: SQLite ops fail at once until
+	/// [`Shared::reconnected`].
+	pub(super) sqlite_down: bool,
+}
+
+impl Default for Subsystems {
+	fn default() -> Self {
+		Self {
+			listings:    Registry::default(),
+			answers:     Registry::default(),
+			trees:       Registry::default(),
+			screens:     Registry::default(),
+			procs:       Registry::default(),
+			profiles:    Registry::default(),
+			omps:        Registry::default(),
+			notebooks:   Registry::default(),
+			sqlites:     Registry::default(),
+			git:         Arc::new(GitLine::new()),
+			sqlite_down: false,
+		}
+	}
+}
+
+/// What any thread reads of the connection without taking a lock.
+pub(super) struct ConnMeta {
+	/// The connection's id at the daemon, from the last welcome.
+	pub(super) conn:     AtomicU64,
+	/// The daemon's protocol level as its last welcome said.
+	pub(super) level:    AtomicU32,
+	/// The window has focus (its sizes apply).
+	pub(super) focused:  AtomicBool,
+	/// The daemon said [`Reply::Quit`], or a local connection to it ended
+	/// ([`Client::quit_requested`]).
+	pub(super) quit:     AtomicBool,
+	/// The link said [`LinkState::Stalled`] last: its next
+	/// [`LinkState::Connected`] is the same connection answering again, not
+	/// one the file link must resume on.
+	pub(super) stalled:  AtomicBool,
+	/// This phone's app left the front ([`Client::presence`]): said again
+	/// to each connection a reconnected link reaches, which would take it
+	/// for active.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) away:     AtomicBool,
+	/// [`Panes::pull`]'s generation, stored under the panes lock whenever it
+	/// can change, so pane credit and the link's queue check it without
+	/// that lock.
+	pub(super) pull_gen: AtomicU64,
+}
+
+/// What the connection keeps of one pane.
+#[derive(Default)]
+pub(super) struct PaneState {
+	/// Where its output queues.
+	pub(super) inbox:    Option<Inbox>,
+	/// Its screen, waiting for a terminal.
+	pub(super) pending:  Option<Pending>,
+	/// Its program's exit status.
+	pub(super) exit:     Option<i32>,
+	/// The last size it asked for: cols, rows, pixel width and height.
+	pub(super) size:     Option<(u16, u16, u16, u16)>,
+	/// What the daemon's prompt engine sent for it since the session last
+	/// took it ([`Client::take_prompt`]) or its screen came.
+	pub(super) prompt:   Option<PromptNews>,
+	/// It stays after its program exits.
+	pub(super) kept:     bool,
+	/// Its program waits for a password.
+	pub(super) password: bool,
+}
+
+/// What the connection keeps per pane, and which screens to pull next.
+#[derive(Default)]
+pub(super) struct Panes {
+	/// Each pane's state.
+	pub(super) map:        HashMap<u64, PaneState>,
+	/// The split checkpoint awaiting the snapshot that seals it: its pane,
+	/// its size so far and its parts.
+	pub(super) checkpoint: Option<(u64, usize, Vec<Bytes>)>,
+	/// Which pane screens and scrollback pages to pull next
+	/// ([`wire::PULL_LEVEL`]).
+	pub(super) pull:       pull::Pull,
+}
+
+impl Panes {
+	/// Pane `pane`'s output queue.
+	fn inbox(&self, pane: u64) -> Option<Inbox> {
+		self.map.get(&pane).and_then(|state| state.inbox.clone())
+	}
+
+	/// Whether pane `pane`'s screen came and waits for a terminal.
+	pub(super) fn waits(&self, pane: u64) -> bool {
+		self
+			.map
+			.get(&pane)
+			.is_some_and(|state| state.pending.is_some())
+	}
+}
+
+/// The session's queues, feeds and the settings the window last gave.
+#[derive(Default)]
+pub(super) struct SessionState {
+	/// Updates for the session.
+	pub(super) updates:   Vec<Update>,
+	/// What panes' programs were typed while the session holds input
+	/// ([`Client::hold_input`]): kept here, counted, until the link is back.
+	pub(super) held:      Held,
+	/// What the window last told the daemon's screens ([`Client::surfaces`]):
+	/// the screens this connection hands out follow it.
+	pub(super) surfaces:  stencil_term::SurfaceEnv,
+	/// The prompt config the window last gave ([`Client::prompt_config`]):
+	/// panes it starts take it ([`Client::spawn`]).
+	pub(super) prompt:    PromptConfig,
+	/// The preview the window shows ([`Client::prompt_preview`]): panes it
+	/// starts meanwhile take it ([`Client::spawn`]).
+	pub(super) preview:   Option<PromptConfig>,
+	/// The daemon's machine as its last welcome said: the most a tab's
+	/// resource ceilings can be there.
+	pub(super) room:      Option<Room>,
+	/// What the remote host's Tern service said it is at the link's last
+	/// login ([`Client::service`]); unset over a local socket.
+	pub(super) service:   Option<crate::daemon::remote::Service>,
+	/// The events subscribed to and where they go.
+	pub(super) feed:      Option<(Events, Sender<Event>)>,
+	/// Where the panes' attention summaries go while they are followed
+	/// ([`Client::attend`]).
+	pub(super) attention: Option<Sender<Summary>>,
+	/// Where file hub replies and link news go (`crate::files::client`).
+	pub(super) files:     Option<crate::files::client::LinkSink>,
+	/// Where canvas hub replies and link news go (`crate::canvas::client`).
+	pub(super) canvases:  Option<crate::canvas::client::LinkSink>,
+}
+
+/// State shared by the client, its reader and every link.
+pub(in crate::daemon) struct Shared {
+	/// Where requests go.
+	pub(super) transport:  Box<dyn Transport>,
+	/// Its number in a `tern record` recording ([`crate::record`]), kept
+	/// across reconnects.
+	pub(super) recording:  u64,
+	/// The daemon's process, as the local socket's peer said at the
+	/// handshake (unset over a network link), for
+	/// [`Client::moves_to_agent`].
+	#[cfg(target_os = "macos")]
+	pub(super) daemon_pid: std::sync::OnceLock<u32>,
+	/// The headless callback or the window's source-tagged wake routes.
+	pub(super) wakes:      Mutex<Option<WakeRoute>>,
+	/// What any thread reads without a lock.
+	pub(super) meta:       ConnMeta,
+	/// What the connection keeps per pane.
+	pub(super) panes:      Mutex<Panes>,
+	/// The session's queues, feeds and settings.
+	pub(super) session:    Mutex<SessionState>,
+	/// Every session registry ([`Shared::subsystems`]).
+	subsystems:            Mutex<Subsystems>,
+}
+
+impl std::fmt::Debug for Shared {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Shared").finish_non_exhaustive()
+	}
+}
+
+impl Shared {
+	/// State for a connection whose requests go through `transport`.
+	pub(in crate::daemon) fn new(transport: impl Transport + 'static) -> Self {
+		let panes = Panes::default();
+		let pull_gen = AtomicU64::new(panes.pull.generation());
+		Self {
+			recording: crate::record::client_number(),
+			transport: Box::new(transport),
+			#[cfg(target_os = "macos")]
+			daemon_pid: std::sync::OnceLock::new(),
+			wakes: Mutex::new(None),
+			meta: ConnMeta {
+				conn: AtomicU64::new(0),
+				level: AtomicU32::new(0),
+				focused: AtomicBool::new(true),
+				quit: AtomicBool::new(false),
+				stalled: AtomicBool::new(false),
+				#[cfg(not(target_arch = "wasm32"))]
+				away: AtomicBool::new(false),
+				pull_gen,
+			},
+			panes: Mutex::new(panes),
+			session: Mutex::default(),
+			subsystems: Mutex::default(),
+		}
+	}
+
+	/// The connection's session registries, locked (never held while a
+	/// track acts, a request goes out or a callback runs).
+	pub(super) fn subsystems(&self) -> parking_lot::MutexGuard<'_, Subsystems> {
+		self.subsystems.lock()
+	}
+
+	/// The daemon's protocol level as its last welcome said.
+	pub(super) fn level(&self) -> u32 {
+		self.meta.level.load(Ordering::Relaxed)
+	}
+
+	/// Notes what the remote host's service said it is at a login (each
+	/// reconnect may reach another build).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(in crate::daemon) fn serviced(&self, service: crate::daemon::remote::Service) {
+		self.session.lock().service = Some(service);
+		self.mark(Source::All);
+	}
+
+	/// Notes the connection id, the daemon's protocol level and its
+	/// machine's room a welcome gave (a reconnected link gets a new id, and
+	/// may reach another build).
+	pub(in crate::daemon) fn welcomed(&self, conn: u64, version: u32, room: Option<Room>) {
+		self.meta.conn.store(conn, Ordering::Relaxed);
+		self.meta.level.store(version, Ordering::Relaxed);
+		self.session.lock().room = room;
+		self.schedule(|pull, out| pull.welcomed(version, out));
+		self.mark(Source::All);
+	}
+
+	/// Sends a request.
+	pub(in crate::daemon) fn send(&self, request: &Request) {
+		crate::record::request(self.recording, request);
+		self.transport.send(request);
+	}
+
+	/// Sends git `request`, made in git epoch `epoch`
+	/// ([`Transport::send_git`]).
+	pub(super) fn send_git(&self, request: &Request, epoch: u64) {
+		crate::record::request(self.recording, request);
+		self.transport.send_git(request, epoch);
+	}
+
+	/// Creates a pane [`Inbox`] that returns [`Request::PaneCredit`] batches
+	/// once output bytes are actually parsed into the mirror's screen.
+	pub(super) fn pane_inbox(self: &Arc<Self>, pane: u64) -> Inbox {
+		if self.level() < wire::CREDIT_LEVEL {
+			return Inbox::new();
+		}
+		let shared = Arc::downgrade(self);
+		let generation = self.meta.pull_gen.load(Ordering::Relaxed);
+		let pending = AtomicU64::new(0);
+		Inbox::with_on_consumed(move |bytes, drained| {
+			let total = pending.fetch_add(bytes, Ordering::Relaxed) + bytes;
+			if (drained || total >= CREDIT_RETURN_STEP)
+				&& total != 0
+				&& let Some(shared) = shared.upgrade()
+			{
+				let bytes = pending.swap(0, Ordering::Relaxed);
+				if bytes > 0 && shared.meta.pull_gen.load(Ordering::Relaxed) == generation {
+					let request = Request::PaneCredit { pane, bytes };
+					shared.transport.send_pull(&request, generation);
+				}
+			}
+		})
+	}
+
+	/// Runs `step` on the sync scheduler, then sends what it asked for (the
+	/// panes are not locked meanwhile).
+	pub(super) fn schedule(&self, step: impl FnOnce(&mut pull::Pull, &mut Vec<Request>)) {
+		let mut out = Vec::new();
+		let generation = {
+			let mut panes = self.panes.lock();
+			step(&mut panes.pull, &mut out);
+			let generation = panes.pull.generation();
+			self.meta.pull_gen.store(generation, Ordering::Relaxed);
+			generation
+		};
+		for request in &out {
+			crate::record::request(self.recording, request);
+			self.transport.send_pull(request, generation);
+		}
+	}
+
+	/// Whether a sync request made for connection `generation` may still go
+	/// out: the link has not dropped since.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(in crate::daemon) fn pull_current(&self, generation: u64) -> bool {
+		self.meta.pull_gen.load(Ordering::Relaxed) == generation
+	}
+
+	/// Marks queued news without signaling the window.
+	pub(super) fn mark(&self, source: Source) {
+		if let Some(WakeRoute::Routed(woken)) = self.wakes.lock().as_ref() {
+			woken.mark(source);
+		}
+	}
+
+	/// Signals queued news whose consumers were already marked.
+	pub(in crate::daemon) fn wake(&self) {
+		match self.wakes.lock().as_ref() {
+			Some(WakeRoute::Plain(wake)) => wake.wake(),
+			Some(WakeRoute::Routed(woken)) => woken.wake(),
+			None => {},
+		}
+	}
+
+	/// Queues an update for the session (the file link hears when the
+	/// connection is back or gone for good).
+	pub(in crate::daemon) fn push(&self, update: Update) {
+		let (source, extra) = match &update {
+			Update::History { .. }
+			| Update::Layout { .. }
+			| Update::LayoutSwapped { .. }
+			| Update::Failed { .. }
+			| Update::Resync { .. }
+			| Update::BrowserCall { .. }
+			| Update::ControlCall { .. }
+			| Update::Relaunch
+			| Update::RestartFailed(_)
+			| Update::Quit
+			| Update::Show(_)
+			| Update::Plugins { .. }
+			| Update::HostSettings { .. }
+			| Update::SharedHosts(_)
+			| Update::LensView { .. }
+			| Update::Effects(_)
+			| Update::Widgets(_)
+			| Update::Prompt { .. }
+			| Update::Tmux { .. } => (Source::Session, None),
+			Update::OpenCall { .. } => (Source::Session, Some(Source::Open)),
+			_ => (Source::All, None),
+		};
+		match update {
+			Update::Link(LinkState::Stalled) => self.meta.stalled.store(true, Ordering::Relaxed),
+			Update::Link(LinkState::Reconnecting { .. }) => {
+				self.meta.stalled.store(false, Ordering::Relaxed);
+			},
+			Update::Link(LinkState::Connected)
+				if !self.meta.stalled.swap(false, Ordering::Relaxed) =>
+			{
+				self.link_news(crate::files::client::Inbound::Up, crate::canvas::client::Inbound::Up);
+			},
+			Update::Lost => {
+				self.link_news(
+					crate::files::client::Inbound::Lost,
+					crate::canvas::client::Inbound::Lost,
+				);
+			},
+			_ => {},
+		}
+		self.session.lock().updates.push(update);
+		self.mark(source);
+		if let Some(source) = extra {
+			self.mark(source);
+		}
+	}
+
+	/// Hands `inbound` to the file link, if one listens.
+	fn file(&self, inbound: crate::files::client::Inbound) {
+		let sink = self.session.lock().files.clone();
+		if let Some(sink) = sink {
+			sink(inbound);
+		}
+	}
+
+	/// Hands `inbound` to the canvas link, if one listens.
+	fn canvas(&self, inbound: crate::canvas::client::Inbound) {
+		let sink = self.session.lock().canvases.clone();
+		if let Some(sink) = sink {
+			sink(inbound);
+		}
+	}
+
+	/// Tells the file link `files` and the canvas link `canvases` of the
+	/// connection, those that listen.
+	fn link_news(
+		&self,
+		files: crate::files::client::Inbound,
+		canvases: crate::canvas::client::Inbound,
+	) {
+		let (file, canvas) = {
+			let session = self.session.lock();
+			(session.files.clone(), session.canvases.clone())
+		};
+		if let Some(sink) = file {
+			sink(files);
+		}
+		if let Some(sink) = canvas {
+			sink(canvases);
+		}
+	}
+
+	/// Pane `pane`'s output queue.
+	fn inbox(&self, pane: u64) -> Option<Inbox> {
+		self.panes.lock().inbox(pane)
+	}
+
+	/// Sets pane `pane`'s flag `flag` picks when `on`, else clears it
+	/// (clearing adds no entry for a pane the connection does not know).
+	fn set_flag(&self, pane: u64, on: bool, flag: impl FnOnce(&mut PaneState) -> &mut bool) {
+		let mut panes = self.panes.lock();
+		if on {
+			*flag(panes.map.entry(pane).or_default()) = true;
+		} else if let Some(state) = panes.map.get_mut(&pane) {
+			*flag(state) = false;
+		}
+	}
+
+	/// Files a snapshot (from the handshake, a pane another window started,
+	/// or a reconnect re-sending a pane the window already shows, which
+	/// becomes an [`Update::Resync`]).
+	fn snapshot(
+		self: &Arc<Self>,
+		pane: u64,
+		(cols, rows): (u16, u16),
+		exited: Option<i32>,
+		keep_open: bool,
+		screen: Bytes,
+	) {
+		let inbox = self.pane_inbox(pane);
+		let (known, waiting) = {
+			let mut panes = self.panes.lock();
+			panes.pull.snapshot(pane);
+			let state = panes.map.entry(pane).or_default();
+			let known = state.inbox.replace(inbox.clone()).is_some();
+			// The screen carries what the engine sent before it.
+			state.prompt = None;
+			if let Some(status) = exited {
+				state.exit = Some(status);
+			}
+			state.kept = keep_open;
+			let pending = Pending { screen, size: (cols, rows), inbox };
+			(known, state.pending.replace(pending).is_some())
+		};
+		if known && !waiting {
+			self.push(Update::Resync { pane });
+		}
+	}
+
+	/// Applies one message from the daemon.
+	pub(in crate::daemon) fn apply(self: &Arc<Self>, reply: Reply) {
+		crate::record::reply(self.recording, &reply);
+		let _span = tracing::trace_span!(
+			"daemon_reply",
+			kind = ?std::mem::discriminant(&reply)
+		)
+		.entered();
+		let source = match &reply {
+			Reply::Output { .. }
+			| Reply::PaneReceipt { .. }
+			| Reply::CheckpointPart { .. }
+			| Reply::Blob { .. }
+			| Reply::Image { .. }
+			| Reply::Snapshot { .. }
+			| Reply::History { .. }
+			| Reply::Exited { .. }
+			| Reply::Layout { .. }
+			| Reply::LayoutSwapped { .. }
+			| Reply::Failed { .. }
+			| Reply::KeepOpen { .. }
+			| Reply::PasswordInput { .. }
+			| Reply::Tmux { .. }
+			| Reply::PromptValues { .. }
+			| Reply::PromptConfig { .. }
+			| Reply::Plugins { id: 0, .. }
+			| Reply::BrowserCall { .. }
+			| Reply::ControlCall { .. }
+			| Reply::Relaunch
+			| Reply::RestartFailed { .. }
+			| Reply::Quit
+			| Reply::Show(_)
+			| Reply::LensView { .. }
+			| Reply::Effects { .. }
+			| Reply::Widgets { .. }
+			| Reply::OpenCall { .. }
+			| Reply::Panes { .. }
+			| Reply::Synced { .. } => Source::Session,
+			Reply::Dir { .. } => Source::Browse,
+			Reply::Fs { .. } => Source::FileTree,
+			Reply::Git { .. } => Source::Git,
+			Reply::Procs { .. } => Source::Procs,
+			Reply::Profile { .. } => Source::Profiles,
+			Reply::Omp { .. } => Source::Carly,
+			Reply::Notebook { .. } => Source::Notebooks,
+			Reply::Sqlite { .. } => Source::Sqlite,
+			Reply::Screen { .. } => Source::Screen,
+			Reply::File(_) => Source::Files,
+			Reply::Canvas(_) => Source::Canvases,
+			Reply::Open { .. } => Source::Open,
+			_ => Source::All,
+		};
+		match reply {
+			Reply::Output { pane, bytes, seq } => {
+				let inbox = {
+					let mut panes = self.panes.lock();
+					// A daemon before the pull level counts nothing.
+					if seq != 0 {
+						panes.pull.output(pane, seq);
+					}
+					panes.inbox(pane)
+				};
+				if let Some(inbox) = inbox {
+					inbox.push_bytes(bytes);
+					// Its terminal's job wakes the window once it parsed it.
+					if inbox.parses_in_background() {
+						return;
+					}
+				}
+			},
+			Reply::PaneReceipt { pane, bytes } => match self.inbox(pane) {
+				Some(inbox) => inbox.push_credit(bytes),
+				// The pane closed before its receipt arrived.
+				None => self.schedule(|_, out| out.push(Request::PaneCredit { pane, bytes })),
+			},
+			Reply::Blob { pane, id, mime, bytes } => {
+				if let Some(inbox) = self.inbox(pane) {
+					inbox.push_blob(RelayedBlob { id, mime, bytes: Arc::from(&*bytes) });
+				}
+			},
+			Reply::Image { pane, serial, command, width, height, opaque, pixels } => {
+				if let Some(inbox) = self.inbox(pane) {
+					inbox.push_image(RelayedImage {
+						serial,
+						command: Vec::from(command),
+						width,
+						height,
+						opaque,
+						// The frame's pixels: at most one copy, out of the frame
+						// the reply was decoded from.
+						pixels: Arc::new(Vec::from(pixels)),
+					});
+				}
+			},
+			Reply::CheckpointPart { pane, bytes } => {
+				let mut panes = self.panes.lock();
+				// At most one split checkpoint can spend bulk credit on a
+				// connection. A partial transfer never replaces the mirror.
+				let (of, size, parts) = panes
+					.checkpoint
+					.get_or_insert_with(|| (pane, 0, Vec::new()));
+				if *of == pane {
+					if bytes.len() <= wire::MAX_CHECKPOINT.saturating_sub(*size) {
+						*size += bytes.len();
+						parts.push(bytes);
+					} else {
+						*size = wire::MAX_CHECKPOINT;
+						parts.clear();
+						tracing::warn!(pane, "oversized terminal checkpoint");
+					}
+				}
+			},
+			Reply::Snapshot { pane, cols, rows, exited, keep_open, mut screen } => {
+				let checkpoint = self.panes.lock().checkpoint.take_if(|(of, ..)| *of == pane);
+				if let Some((_, size, parts)) = checkpoint
+					&& screen.is_empty()
+				{
+					if parts.is_empty() {
+						return;
+					}
+					let mut joined = Vec::with_capacity(size);
+					for part in parts {
+						joined.extend_from_slice(&part);
+					}
+					screen = Bytes::from(joined);
+				}
+				self.snapshot(pane, (cols, rows), exited, keep_open, screen);
+			},
+			Reply::History { pane, bytes, top, more, generation, .. } => {
+				self.push(Update::History { pane, bytes });
+				self.schedule(|pull, out| pull.paged(pane, (top, generation), more, out));
+			},
+			Reply::Exited { pane, status } => {
+				self.panes.lock().map.entry(pane).or_default().exit = Some(status);
+			},
+			Reply::Layout { json, revision } => self.push(Update::Layout { json, revision }),
+			Reply::Failed { pane, error } => self.push(Update::Failed { pane, error }),
+			Reply::Dir { id, root, entries, done, error } => {
+				let listing = self.subsystems().listings.get(id).cloned();
+				if let Some(listing) = listing {
+					listing.lock().receive(entries, root, done, error);
+					if done {
+						self.subsystems().listings.remove(id);
+					}
+				}
+			},
+			Reply::KeepOpen { pane, on } => self.set_flag(pane, on, |state| &mut state.kept),
+			Reply::PasswordInput { pane, on } => {
+				self.set_flag(pane, on, |state| &mut state.password);
+			},
+			Reply::Tmux { pane, view } => self.push(Update::Tmux { pane, view }),
+			Reply::PromptValues { pane, values } => {
+				let mut panes = self.panes.lock();
+				panes
+					.map
+					.entry(pane)
+					.or_default()
+					.prompt
+					.get_or_insert_default()
+					.values = Some(values);
+				drop(panes);
+				self.push(Update::Prompt { pane });
+			},
+			Reply::PromptConfig { pane, config } => {
+				let mut panes = self.panes.lock();
+				panes
+					.map
+					.entry(pane)
+					.or_default()
+					.prompt
+					.get_or_insert_default()
+					.config = Some(config);
+				drop(panes);
+				self.push(Update::Prompt { pane });
+			},
+			Reply::Plugins { id: 0, catalog, plugin } => {
+				self.push(Update::Plugins { catalog, plugin });
+			},
+			Reply::HostSettings { settings, error } => {
+				self.push(Update::HostSettings { settings, error });
+			},
+			Reply::SharedHosts(hosts) => self.push(Update::SharedHosts(hosts)),
+			// A script waits for its answer (`Client::swap_layout`); a
+			// window hears it among its updates (`Client::publish_over`).
+			Reply::LayoutSwapped { id, swapped, revision } => {
+				let waiting = self.subsystems().answers.remove(id);
+				match waiting {
+					Some(answer) => {
+						let _ = answer.send(Reply::LayoutSwapped { id, swapped, revision });
+					},
+					None => self.push(Update::LayoutSwapped { id, swapped, revision }),
+				}
+			},
+			Reply::Inspect { id, .. }
+			| Reply::Process { id, .. }
+			| Reply::Put { id, .. }
+			| Reply::Capture { id, .. }
+			| Reply::PaneSaved { id, .. }
+			| Reply::Waited { id, .. }
+			| Reply::Error { id, .. }
+			| Reply::Browser { id, .. }
+			| Reply::Control { id, .. }
+			| Reply::Shutdown { id, .. }
+			| Reply::Shown { id, .. }
+			| Reply::PushGrant { id, .. }
+			| Reply::Plugins { id, .. } => {
+				let answer = self.subsystems().answers.remove(id);
+				if let Some(answer) = answer {
+					let _ = answer.send(reply);
+				}
+			},
+			// Syncs of panes the window holds no mirror of wait for its
+			// first order ([`Client::prioritize`]): this comes before it
+			// adopted the layout the welcome carried.
+			Reply::Panes { epoch, panes } => {
+				self.schedule(|pull, out| pull.listed(epoch, panes, out));
+			},
+			Reply::Synced { pane, seq, lines, replayed, gone, generation } => {
+				self.schedule(|pull, out| {
+					pull.synced(pane, (seq, lines, generation), replayed, gone, out);
+				});
+			},
+			// A restart answers at once, then (as [`Reply::Error`]) when the
+			// daemon could not hand itself over: [`Client::restart`] forgets it.
+			Reply::Restart { id, .. } => {
+				let answer = self.subsystems().answers.get(id).cloned();
+				if let Some(answer) = answer {
+					let _ = answer.send(reply);
+				}
+			},
+			// A relayed open answers more than once: its [`RelayedOpen`]
+			// forgets the call.
+			Reply::Open { id, .. } => {
+				let answer = self.subsystems().answers.get(id).cloned();
+				if answer.is_some_and(|answer| answer.send(reply).is_err()) {
+					self.subsystems().answers.remove(id);
+				}
+				// Generic open answers may also have non-window consumers.
+				self.mark(Source::All);
+			},
+			Reply::Attention(summary) => {
+				let feed = self.session.lock().attention.clone();
+				// Nobody reads the feed any more: stop the daemon sending it
+				// (unless a newer feed took its place meanwhile).
+				if let Some(tx) = feed
+					&& tx.send(summary).is_err()
+				{
+					let mut session = self.session.lock();
+					let ours = session
+						.attention
+						.as_ref()
+						.is_some_and(|now| now.same_channel(&tx));
+					if ours {
+						session.attention = None;
+					}
+					drop(session);
+					if ours {
+						self.send(&Request::Attention { on: false });
+					}
+				} else {
+					// A window's picker lists the host's windows from it.
+					self.mark(Source::Picker);
+				}
+			},
+			Reply::Event(event) => {
+				let feed = self.session.lock().feed.as_ref().map(|(_, tx)| tx.clone());
+				// Nobody reads the feed any more: stop the daemon sending it
+				// (unless a newer feed took its place meanwhile).
+				if let Some(tx) = feed
+					&& tx.send(event).is_err()
+				{
+					let mut session = self.session.lock();
+					let ours = session
+						.feed
+						.as_ref()
+						.is_some_and(|(_, now)| now.same_channel(&tx));
+					if ours {
+						session.feed = None;
+					}
+					drop(session);
+					if ours {
+						self.send(&Request::Subscribe { events: Events::NONE });
+					}
+				}
+			},
+			Reply::Fs { id, event } => {
+				let tree = self.subsystems().trees.get(id).cloned();
+				if let Some(tree) = tree {
+					tree.file(event);
+				}
+			},
+			Reply::Git { id, json } => self.git_line().reply(id, &json),
+			Reply::Procs { id, json } => {
+				let sampled = self.subsystems().procs.get(id).cloned();
+				if let Some(sampled) = sampled {
+					sampled.file(id, &json);
+				}
+			},
+			Reply::Profile { id, json } => {
+				let followed = self.subsystems().profiles.get(id).cloned();
+				if let Some(followed) = followed {
+					followed.file(id, &json);
+				}
+			},
+			Reply::Omp { id, json } => {
+				let inbox = self.subsystems().omps.get(id).cloned();
+				if let Some(inbox) = inbox {
+					inbox.file(id, &json);
+				}
+			},
+			Reply::Notebook { id, json } => {
+				let track = self.subsystems().notebooks.get(id).cloned();
+				if let Some(track) = track {
+					track.file(self, id, &json);
+				}
+			},
+			Reply::Sqlite { id, json } => {
+				let track = self.subsystems().sqlites.get(id).cloned();
+				if let Some(track) = track {
+					track.file(self, id, &json);
+				}
+			},
+			Reply::Screen { id, event } => {
+				let shown = self.subsystems().screens.get(id).cloned();
+				if let Some(shown) = shown {
+					shown.file(event);
+				}
+			},
+			Reply::File(reply) => self.file(crate::files::client::Inbound::Reply(reply)),
+			Reply::Canvas(reply) => self.canvas(crate::canvas::client::Inbound::Reply(reply)),
+			Reply::BrowserCall { call, json } => {
+				let conn = self.meta.conn.load(Ordering::Relaxed);
+				self.push(Update::BrowserCall { call, json, conn });
+			},
+			Reply::ControlCall { call, line } => {
+				let conn = self.meta.conn.load(Ordering::Relaxed);
+				self.push(Update::ControlCall { call, line, conn });
+			},
+			Reply::Relaunch => self.push(Update::Relaunch),
+			Reply::RestartFailed { error } => self.push(Update::RestartFailed(error)),
+			// A tray reading its summaries hears through their feed ending,
+			// as when the connection does.
+			Reply::Quit => {
+				self.meta.quit.store(true, Ordering::Relaxed);
+				self.session.lock().attention = None;
+				self.push(Update::Quit);
+			},
+			Reply::Show(what) => self.push(Update::Show(what)),
+			Reply::LensView { pane, block, view } => self.push(Update::LensView { pane, block, view }),
+			Reply::Effects { effects } => self.push(Update::Effects(effects)),
+			Reply::Widgets { widgets } => self.push(Update::Widgets(widgets)),
+			Reply::OpenCall { call, request } => self.push(Update::OpenCall { call, request }),
+			Reply::Welcome { .. } | Reply::Identity(_) => {},
+		}
+		self.mark(source);
+	}
+
+	/// Ends every listing and question in flight with `error` (the
+	/// connection dropped; the daemon forgot them), and forgets which panes
+	/// waited for a password: that comes again with the next welcome.
+	pub(in crate::daemon) fn end_pending(&self, error: &str) {
+		{
+			let mut panes = self.panes.lock();
+			panes.checkpoint = None;
+			for state in panes.map.values_mut() {
+				state.password = false;
+			}
+			panes.pull.lost();
+			let generation = panes.pull.generation();
+			self.meta.pull_gen.store(generation, Ordering::Relaxed);
+		}
+		let (listings, git) = {
+			let mut subsystems = self.subsystems();
+			let listings: Vec<_> = subsystems
+				.listings
+				.drain()
+				.map(|(_, listing)| listing)
+				.collect();
+			// Dropping the senders wakes the askers.
+			subsystems.answers.clear();
+			subsystems.sqlite_down = true;
+			(listings, Arc::clone(&subsystems.git))
+		};
+		for listing in listings {
+			listing.lock().fail(error);
+		}
+		// Edits queue until the link is back.
+		self.link_news(crate::files::client::Inbound::Down, crate::canvas::client::Inbound::Down);
+		git.end();
+		self.mark(Source::All);
+	}
+
+	/// The window's git sessions on this connection.
+	pub(super) fn git_line(&self) -> Arc<GitLine> {
+		Arc::clone(&self.subsystems().git)
+	}
+
+	/// Whether SQLite ops fail at once: the link is down until
+	/// [`Shared::reconnected`].
+	pub(super) fn sqlite_down(&self) -> bool {
+		self.subsystems().sqlite_down
+	}
+
+	/// Whether a git request sent in `epoch` may still go out: the link has
+	/// not dropped since.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(in crate::daemon) fn git_current(&self, epoch: u64) -> bool {
+		self.git_line().current(epoch)
+	}
+
+	/// Whether the daemon runs git sessions.
+	pub(in crate::daemon) fn runs_git(&self) -> bool {
+		self.level() >= wire::GIT_LEVEL
+	}
+
+	/// Whether the daemon creates repositories, fetches avatars and reads
+	/// AI staging units for git sessions.
+	pub(in crate::daemon) fn runs_git_host(&self) -> bool {
+		self.level() >= wire::GIT_HOST_LEVEL
+	}
+
+	/// Whether the daemon reads stored files for git sessions' media
+	/// viewers.
+	pub(in crate::daemon) fn runs_git_blob(&self) -> bool {
+		self.level() >= wire::GIT_BLOB_LEVEL
+	}
+
+	/// Whether the daemon reads diff previews for git sessions.
+	pub(in crate::daemon) fn runs_git_peek(&self) -> bool {
+		self.level() >= wire::GIT_PEEK_LEVEL
+	}
+
+	/// Whether the daemon reads review sources (a branch against its base,
+	/// commits) for git sessions.
+	pub(in crate::daemon) fn runs_git_review(&self) -> bool {
+		self.level() >= wire::GIT_REVIEW_LEVEL
+	}
+
+	/// Ends the event feed (the connection is gone): git finds fail, but a
+	/// browser tab's wait for the redial's [`GitLink::reattach`], which
+	/// always follows.
+	pub(in crate::daemon) fn end_feed(&self) {
+		{
+			let mut session = self.session.lock();
+			session.feed = None;
+			session.attention = None;
+		}
+		let line = self.git_line();
+		if cfg!(target_arch = "wasm32") {
+			line.end();
+		} else {
+			line.lose();
+		}
+		self.mark(Source::All);
+	}
+
+	/// Picks everything up again on the daemon connection a reconnected
+	/// link reached, which knows none of it: subscribes again to the events
+	/// and summaries followed before (and says the app is away when it is),
+	/// lets SQLite ops through again, then has every session reconnect in
+	/// turn (Files trees, git, screens, processes, profiles, omp, notebooks,
+	/// SQLite: each track re-sends what its engine needs).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(in crate::daemon) fn reconnected(&self) {
+		let (events, attending) = {
+			let session = self.session.lock();
+			(session.feed.as_ref().map(|(events, _)| *events), session.attention.is_some())
+		};
+		if let Some(events) = events {
+			self.send(&Request::Subscribe { events });
+		}
+		if attending {
+			self.send(&Request::Attention { on: true });
+		}
+		if self.level() >= wire::PUSH_LEVEL && self.meta.away.load(Ordering::Relaxed) {
+			self.send(&Request::Presence { active: false });
+		}
+		let (trees, git, screens, procs, profiles, omps, notebooks, sqlites) = {
+			let mut subsystems = self.subsystems();
+			subsystems.sqlite_down = false;
+			(
+				subsystems.trees.cloned(),
+				Arc::clone(&subsystems.git),
+				subsystems.screens.cloned(),
+				subsystems.procs.cloned(),
+				subsystems.profiles.cloned(),
+				subsystems.omps.cloned(),
+				subsystems.notebooks.cloned(),
+				subsystems.sqlites.cloned(),
+			)
+		};
+		for (id, tree) in trees {
+			tree.reconnect(self, id);
+		}
+		git.reopen(self);
+		for (id, shown) in screens {
+			shown.reconnect(self, id);
+		}
+		for (id, sampled) in procs {
+			sampled.reconnect(self, id);
+		}
+		for (id, followed) in profiles {
+			followed.reconnect(self, id);
+		}
+		for (id, inbox) in omps {
+			inbox.reconnect(self, id);
+		}
+		for (id, track) in notebooks {
+			track.reconnect(self, id);
+		}
+		for (id, track) in sqlites {
+			track.reconnect(self, id);
+		}
+		self.mark(Source::All);
+	}
+
+	/// Tells the daemon this window is focused and resends its sizes, which
+	/// then apply (on focus, and after a reconnect).
+	pub(in crate::daemon) fn claim_sizes(&self) {
+		self.send(&Request::Focus);
+		let sizes: Vec<_> = self
+			.panes
+			.lock()
+			.map
+			.iter()
+			.filter_map(|(&pane, state)| Some((pane, state.size?)))
+			.collect();
+		for (pane, (cols, rows, width, height)) in sizes {
+			self.send(&Request::Resize { pane, cols, rows, width, height });
+		}
+	}
+
+	/// Whether the window has focus.
+	pub(in crate::daemon) fn focused(&self) -> bool {
+		self.meta.focused.load(Ordering::Relaxed)
+	}
+}
+
+/// Input held while a link is lost ([`Client::hold_input`]).
+#[derive(Debug, Default)]
+pub(super) struct Held {
+	/// Holding.
+	pub(super) on:    bool,
+	/// Each pane typed into meanwhile, in the order it first was: the bytes
+	/// and how many writes (keys, pastes) made them.
+	pub(super) panes: Vec<(u64, Vec<u8>, u32)>,
+}
+
+impl Held {
+	/// Keeps `bytes` written to pane `pane`.
+	pub(super) fn keep(&mut self, pane: u64, bytes: &[u8]) {
+		match self.panes.iter_mut().find(|(p, ..)| *p == pane) {
+			Some((_, kept, keys)) => {
+				kept.extend_from_slice(bytes);
+				*keys += 1;
+			},
+			None => self.panes.push((pane, bytes.to_vec(), 1)),
+		}
+	}
+}
+
+/// A remote pane's link: input and sizes go to the daemon, the exit status
+/// comes from it.
+pub(super) struct PaneLink {
+	/// The pane.
+	pub(super) pane:   u64,
+	/// The connection.
+	pub(super) shared: Arc<Shared>,
+}
+
+impl Link for PaneLink {
+	fn write(&mut self, bytes: &[u8]) {
+		{
+			let mut session = self.shared.session.lock();
+			if session.held.on {
+				session.held.keep(self.pane, bytes);
+				return;
+			}
+		}
+		self
+			.shared
+			.send(&Request::Input { pane: self.pane, bytes: Bytes::copy_from_slice(bytes) });
+	}
+
+	fn resize(&mut self, cols: u16, rows: u16, width: u16, height: u16) {
+		self
+			.shared
+			.panes
+			.lock()
+			.map
+			.entry(self.pane)
+			.or_default()
+			.size = Some((cols, rows, width, height));
+		if self.shared.focused() {
+			self
+				.shared
+				.send(&Request::Resize { pane: self.pane, cols, rows, width, height });
+		}
+	}
+
+	fn paste(&mut self, text: &str, flavors: Vec<(String, Vec<u8>)>) {
+		let flavors = flavors
+			.into_iter()
+			.map(|(mime, data)| (mime, Bytes::from(data)))
+			.collect();
+		self
+			.shared
+			.send(&Request::Paste { pane: self.pane, text: text.to_owned(), flavors });
+	}
+
+	fn exit_status(&mut self) -> Option<i32> {
+		self
+			.shared
+			.panes
+			.lock()
+			.map
+			.get(&self.pane)
+			.and_then(|state| state.exit)
+	}
+
+	fn clear(&mut self) {
+		self.shared.send(&Request::Clear { pane: self.pane });
+	}
+
+	fn password_input(&self) -> bool {
+		self
+			.shared
+			.panes
+			.lock()
+			.map
+			.get(&self.pane)
+			.is_some_and(|state| state.password)
+	}
+
+	/// Asks the daemon, which answers with [`Reply::Blob`]s; an older one
+	/// would ignore the request, so it is not sent.
+	fn want_blobs(&mut self, ids: Vec<String>) {
+		if self.shared.level() >= wire::BLOBS_LEVEL {
+			tracing::debug!(pane = self.pane, ids = ids.len(), "asking the daemon for blobs");
+			self.shared.send(&Request::Blobs { pane: self.pane, ids });
+		}
+	}
+
+	/// A daemon at [`wire::SURFACE_SIZE_LEVEL`] tells the program's surfaces
+	/// the size it gives the program, whichever window's that is.
+	fn sizes_surfaces(&self) -> bool {
+		self.shared.level() >= wire::SURFACE_SIZE_LEVEL
+	}
+}
