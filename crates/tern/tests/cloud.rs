@@ -11,7 +11,7 @@
 //! is unpacked in its pane's folder and `sent.json` says where. Every git
 //! and tern here runs with the throwaway home as `HOME` and its own global
 //! config, so apply's `--global` writes stay in the test.
-#![cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#![cfg(all(unix, hosts))]
 
 use std::{
 	ffi::OsString,

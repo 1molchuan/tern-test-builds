@@ -1878,7 +1878,7 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 		.flat_map(|p| p.vm.next_deadline().into_iter().chain(p.vm.pause_end()))
 		.chain(app.plugins.agents_due)
 		.min();
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	let deadline = deadline
 		.into_iter()
 		.chain(carly::deadline(&app.plugins))

@@ -446,11 +446,11 @@ pub(in crate::daemon) fn prepare_dir(dir: &Path) -> io::Result<()> {
 /// [`strict`]: stencil_os::strict
 #[cfg(unix)]
 fn own_group_only(meta: &std::fs::Metadata, me: libc::uid_t) -> bool {
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	{
 		meta.uid() == me && stencil_os::strict::foreign_writers(meta, me).is_none()
 	}
-	#[cfg(any(target_os = "ios", target_os = "android"))]
+	#[cfg(not(hosts))]
 	{
 		let _ = (meta, me);
 		false

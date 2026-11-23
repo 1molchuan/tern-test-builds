@@ -360,7 +360,7 @@ fn read(dir: &Path) -> Vec<Entry> {
 ///
 /// # Errors
 /// When its metadata cannot be read.
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(all(unix, hosts))]
 fn private(file: &std::fs::File) -> io::Result<bool> {
 	use std::os::unix::fs::MetadataExt as _;
 	let meta = file.metadata()?;

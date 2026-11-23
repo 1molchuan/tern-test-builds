@@ -141,10 +141,7 @@ pub(super) fn nav_row(app: &mut Tern, page: Page, row: NodeId) {
 	let hosts = app.session.hosts();
 	let connected: Vec<&str> = hosts
 		.iter()
-		.filter(|h| {
-			h.state == HostState::Connected
-				&& !(h.is_local() && cfg!(any(target_os = "ios", target_os = "android")))
-		})
+		.filter(|h| h.state == HostState::Connected && !(h.is_local() && cfg!(not(hosts))))
 		.map(|h| h.name.as_str())
 		.collect();
 	let verify = hosts

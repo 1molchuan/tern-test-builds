@@ -99,7 +99,7 @@ pub fn options() -> WindowOptions {
 		// An iOS window has no desktop behind it. Elsewhere the material is
 		// macOS's vibrancy, Windows' Acrylic, or on Linux a translucent
 		// surface the compositor blurs where it can.
-		material: (!cfg!(any(target_os = "ios", target_os = "android"))).then_some(Material::Hud),
+		material: (!cfg!(not(hosts))).then_some(Material::Hud),
 		// The tab bar is the title bar everywhere: Linux and Windows get
 		// Tern's own window controls unless the settings pick the system's
 		// title bar ([`super::csd`]).
@@ -1348,7 +1348,7 @@ impl Tern {
 			}
 			// The window runs to the screen's foot, under the home indicator,
 			// its content keeping out of its reach.
-			#[cfg(any(target_os = "ios", target_os = "android"))]
+			#[cfg(not(hosts))]
 			{
 				host.set_under_home_indicator(true);
 				set_home_indicator(self, host.home_indicator());

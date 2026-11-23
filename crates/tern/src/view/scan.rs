@@ -835,7 +835,7 @@ impl Painted for Feed {
 	}
 }
 
-#[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(all(test, hosts))]
 mod tests {
 	use super::*;
 

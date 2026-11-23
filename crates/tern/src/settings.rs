@@ -1882,7 +1882,7 @@ pub struct FileSettings {
 
 /// Whether this build is the phone client (iOS, Android): its file
 /// defaults read and save as a phone wants.
-const PHONE: bool = cfg!(any(target_os = "ios", target_os = "android"));
+const PHONE: bool = cfg!(not(hosts));
 
 impl Default for FileSettings {
 	fn default() -> Self {

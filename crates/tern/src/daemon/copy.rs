@@ -14,7 +14,7 @@
 //! clipboard as it does in a pane on that machine. Panes the host's own
 //! windows start keep the host's tools.
 
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(all(unix, hosts))]
 use std::path::{Path, PathBuf};
 use std::{
 	fs,
@@ -23,7 +23,7 @@ use std::{
 
 use stencil_encoding::base64::{Engine as _, STANDARD};
 
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(all(unix, hosts))]
 use super::identity::{Identity, Method};
 
 /// The OSC 52 escape code setting the clipboard to `text`.
@@ -67,7 +67,7 @@ fn terminal() -> io::Result<fs::File> {
 /// [`crate::managed::pane_path`]), when that identity came through a remote
 /// connection. Nothing for a window on this machine, or when the folder
 /// can't be written.
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(all(unix, hosts))]
 pub(super) fn remote_pbcopy(
 	env: &mut Vec<(String, String)>,
 	base: Option<&[(String, String)]>,
@@ -83,7 +83,7 @@ pub(super) fn remote_pbcopy(
 
 /// Whether `identity` acts here through a remote connection rather than at
 /// a window on this machine.
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(all(unix, hosts))]
 fn remote(identity: &Identity) -> bool {
 	identity.acting().method != Method::Local
 }
@@ -91,7 +91,7 @@ fn remote(identity: &Identity) -> bool {
 /// The folder holding Tern's `pbcopy`, written once a daemon run (the
 /// executable may have moved with an update since the last); `None` when
 /// it can't be.
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(all(unix, hosts))]
 fn shims() -> Option<&'static PathBuf> {
 	static DIR: std::sync::LazyLock<Option<PathBuf>> = std::sync::LazyLock::new(|| {
 		let dir = super::state::state_dir()?.join("remote-bin");
@@ -110,7 +110,7 @@ fn shims() -> Option<&'static PathBuf> {
 /// The `pbcopy` script running `exe copy`: it reads standard input as
 /// `pbcopy` does, and ignores `pbcopy`'s options (`-pboard`), which name
 /// the host's pasteboards.
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(all(unix, hosts))]
 fn shim_script(exe: &Path) -> String {
 	let quoted = exe.to_string_lossy().replace('\'', r"'\''");
 	format!(
@@ -121,7 +121,7 @@ fn shim_script(exe: &Path) -> String {
 
 /// Writes executable `name` holding `script` into `dir` (made if missing),
 /// replacing it at once; one that already holds it stays.
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(all(unix, hosts))]
 fn write_shim(dir: &Path, name: &str, script: &str) -> io::Result<()> {
 	use std::os::unix::fs::PermissionsExt as _;
 
@@ -136,7 +136,7 @@ fn write_shim(dir: &Path, name: &str, script: &str) -> io::Result<()> {
 	fs::rename(&staged, &path)
 }
 
-#[cfg(all(test, unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(all(test, unix, hosts))]
 mod tests {
 	use super::*;
 

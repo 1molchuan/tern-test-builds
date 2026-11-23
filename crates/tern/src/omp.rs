@@ -49,7 +49,7 @@ pub fn carly_command() -> Result<std::process::Command, String> {
 /// windows (a phone, a browser tab): a missing omp is named as this
 /// machine's, which the window asking runs nothing of, as git's AI help on a
 /// host says it.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 pub fn hosted_carly_command() -> Result<std::process::Command, String> {
 	carly_command().map_err(|_| {
 		format!(

@@ -748,13 +748,13 @@ fn kill(app: &mut Tern, id: u64, group: u32) {
 }
 
 /// SIGKILL to process group `group` on this machine.
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(all(unix, hosts))]
 fn signal_kill(group: u32) -> std::io::Result<()> {
 	stencil_sys::process::signal_group(group, stencil_sys::process::Signal::Kill)
 }
 
 /// This platform signals no process group.
-#[cfg(not(all(unix, not(any(target_os = "ios", target_os = "android")))))]
+#[cfg(not(all(unix, hosts)))]
 fn signal_kill(_group: u32) -> std::io::Result<()> {
 	Err(std::io::ErrorKind::Unsupported.into())
 }
@@ -762,7 +762,7 @@ fn signal_kill(_group: u32) -> std::io::Result<()> {
 /// The process in front of pane `id`'s terminal, where this machine can
 /// signal it: a pane of this machine's daemon (or an in-process terminal).
 /// `None` for a remote pane: Kill stays hidden.
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(all(unix, hosts))]
 fn front(app: &Tern, id: u64) -> Option<Front> {
 	use crate::session::hosts;
 	if !hosts::on_this_machine(hosts::host_of(id)) {
@@ -784,7 +784,7 @@ fn front(app: &Tern, id: u64) -> Option<Front> {
 /// The pid Kill names for process `pid`: a fixed one while the harness pins
 /// the clock (headless runs), so shots match whatever pid the system gave
 /// it. Kill still signals the real process group.
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(all(unix, hosts))]
 fn shown_pid(pid: u32) -> u32 {
 	/// What a headless run shows: any pid that looks like one.
 	const PINNED: u32 = 41_207;
@@ -796,7 +796,7 @@ fn shown_pid(pid: u32) -> u32 {
 }
 
 /// No process here can be signaled: Kill stays hidden.
-#[cfg(not(all(unix, not(any(target_os = "ios", target_os = "android")))))]
+#[cfg(not(all(unix, hosts)))]
 const fn front(_app: &Tern, _id: u64) -> Option<Front> {
 	None
 }

@@ -219,7 +219,7 @@ pub(super) struct Attached {
 	/// as remembered for the next launch
 	/// ([`crate::daemon::remote::set_last_shown`]): a
 	/// phone keeps no local structure naming it.
-	#[cfg(any(target_os = "ios", target_os = "android"))]
+	#[cfg(not(hosts))]
 	pub(super) last_shown: String,
 }
 
@@ -1549,7 +1549,7 @@ impl Session {
 		// A tab or focus change re-orders the screens to come at once.
 		let (order, shown) = self.sync_order();
 		self.prioritize(&order, shown);
-		#[cfg(any(target_os = "ios", target_os = "android"))]
+		#[cfg(not(hosts))]
 		self.remember_shown_host();
 	}
 
@@ -1577,7 +1577,7 @@ impl Session {
 
 	/// Remembers the remote host whose session the window shows, so the next
 	/// launch shows it again ([`Session::restore_hosts`]).
-	#[cfg(any(target_os = "ios", target_os = "android"))]
+	#[cfg(not(hosts))]
 	fn remember_shown_host(&mut self) {
 		if self.ephemeral {
 			return;

@@ -113,7 +113,7 @@ const HOLD_MS: f64 = 350.0;
 
 /// Whether this build is the iOS or Android app, whose Keyboard page leads
 /// with the key row over the software keyboard ([`keyboard`]).
-const MOBILE: bool = cfg!(any(target_os = "ios", target_os = "android"));
+const MOBILE: bool = cfg!(not(hosts));
 
 /// What holds the window see-through ([`peek`]).
 #[derive(Default)]

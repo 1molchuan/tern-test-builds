@@ -495,7 +495,7 @@ impl From<pb::Service> for Service {
 	}
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 impl From<&crate::update::Offer> for Build {
 	fn from(offer: &crate::update::Offer) -> Self {
 		Self {
@@ -511,7 +511,7 @@ impl From<&crate::update::Offer> for Build {
 	}
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 impl From<Build> for crate::update::Offer {
 	fn from(b: Build) -> Self {
 		Self {

@@ -13,7 +13,7 @@
 //! host load their pages this way ([`super::pages`]).
 
 use std::io;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 use std::time::Duration;
 
 use noq::{RecvStream, SendStream};
@@ -23,15 +23,15 @@ use tokio::{
 	net::TcpStream,
 };
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 use super::access::Forward;
 use super::proto::{self, Open, Opened};
 
 /// How long the host waits for a stream's [`Open`] frame.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 const OPEN_WAIT: Duration = Duration::from_secs(10);
 /// How long the host tries one address before the next.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
 
 /// Opens a stream on `conn` to `host`'s TCP `port`, connected from the
@@ -59,7 +59,7 @@ pub(super) async fn open(
 ///
 /// # Errors
 /// When the connection ends.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 pub(super) async fn accept(conn: &Conn, forward: Forward) -> io::Result<()> {
 	loop {
 		let (send, recv) = conn.accept_bi().await.map_err(io::Error::other)?;
@@ -72,7 +72,7 @@ pub(super) async fn accept(conn: &Conn, forward: Forward) -> io::Result<()> {
 
 /// Serves one stream the client opened: reads its [`Open`], connects as
 /// `forward` allows, answers, then carries the connection.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 async fn serve(mut send: SendStream, mut recv: RecvStream, forward: Forward) {
 	let open = match tokio::time::timeout(OPEN_WAIT, proto::read_open(&mut recv)).await {
 		Ok(Ok(open)) => open,
@@ -104,7 +104,7 @@ async fn serve(mut send: SendStream, mut recv: RecvStream, forward: Forward) {
 
 /// Connects to `host`'s TCP `port` at the first of its addresses `forward`
 /// allows that answers; `Err` says why not, for the client.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 async fn dial(host: &str, port: u16, forward: Forward) -> Result<TcpStream, String> {
 	if forward == Forward::Off {
 		return Err(String::from("this host's access policy forwards no connections"));

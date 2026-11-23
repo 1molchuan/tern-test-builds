@@ -3,7 +3,7 @@
 //! stand-in window follows live and pushes events, and a client speaking
 //! the wire protocol over `/wire` is a window of the same daemon, whose
 //! hosted Carly parks, resumes and moves between tabs.
-#![cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#![cfg(all(unix, hosts))]
 
 use std::{
 	collections::VecDeque,

@@ -604,17 +604,17 @@ pub(super) enum Attempt {
 	/// it calls `name`.
 	Paired { host: HostId, result: Result<(Client, Welcome), ConnectError>, name: String },
 	/// The provider is waking the paused machine.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	Resuming { host: HostId, started: Option<Instant> },
 	/// A lifecycle check finished; the client still owns reconnecting.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	ResumeFinished {
 		host:    HostId,
 		started: Instant,
 		result:  Result<Option<ResumeAction>, String>,
 	},
 	/// The provider no longer has this machine.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	Gone { host: HostId, started: Option<Instant> },
 }
 
@@ -1422,7 +1422,7 @@ impl Session {
 			spec: Some(spec),
 			key: None,
 			picked: None,
-			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			#[cfg(hosts)]
 			cloud_resume: CloudResume::default(),
 			settable: false,
 			changed_key: None,
@@ -1599,7 +1599,7 @@ impl Session {
 	///
 	/// # Errors
 	/// When every host slot is taken.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	pub fn add_set_up_host(&mut self, spec: &HostSpec, name: &str) -> Result<HostId, String> {
 		let id = self.add_host(&spec.to_string())?;
 		if !self.ephemeral
@@ -1619,7 +1619,7 @@ impl Session {
 
 	/// Marks failed host `id` as one setting up over SSH may fix
 	/// (automation: goldens show the dialog's offer without a network).
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	pub fn offer_setup(&mut self, id: HostId) {
 		if let Some(host) = self
 			.host_mut(id)
@@ -1633,7 +1633,7 @@ impl Session {
 	/// Opens a tab on this machine running shell command line `command`
 	/// in the start folder (home unless set), switching to this machine's
 	/// sessions first when another host's show.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	pub fn open_here(&mut self, command: String) {
 		self.switch_host(LOCAL);
 		let home = self.local_home();
@@ -1681,13 +1681,13 @@ impl Session {
 		// A host through the relay: the link to it comes up while the
 		// connection gets ready (at launch, for every restored host).
 		remote::warm_relay(&spec, &options);
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		let secrets = stencil_secrets::secrets();
 		let spawned =
 			stencil_thread::Builder::new("tern-connect", stencil_thread::Qos::User).spawn(move || {
 				let _span = tracing::debug_span!("remote_handshake", host = id).entered();
 				let mut result = remote::connect_with(&spec, &options);
-				#[cfg(not(any(target_os = "ios", target_os = "android")))]
+				#[cfg(hosts)]
 				if matches!(&result, Err(ConnectError::Unreachable(_))) {
 					match resume_cloud(
 						&spec.to_string(),
@@ -1815,7 +1815,7 @@ impl Session {
 	}
 
 	/// Checks a dropped link's cloud lifecycle without replacing its client.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	fn resume_reconnecting_host(&mut self, id: HostId, link: &LinkState) {
 		let Some(host) = self.host_mut(id) else {
 			return;
@@ -1856,7 +1856,7 @@ impl Session {
 	}
 
 	/// Releases a lifecycle worker, retaining the client's latest link state.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	fn finish_cloud_resume(
 		&mut self,
 		id: HostId,
@@ -1879,7 +1879,7 @@ impl Session {
 	}
 
 	/// Forgets a saved host whose provider has discarded its machine.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	fn cloud_host_gone(&mut self, id: HostId) {
 		if let Some(host) = self.host(id) {
 			let name = host.name.clone();
@@ -2046,7 +2046,7 @@ impl Session {
 		// iOS keeps no local structure naming the session shown: the host
 		// shown last shows its own saved one (else the first, when that host
 		// was forgotten since).
-		#[cfg(any(target_os = "ios", target_os = "android"))]
+		#[cfg(not(hosts))]
 		let first = {
 			let last = remote::last_shown().unwrap_or_default();
 			let at = saved
@@ -2066,9 +2066,9 @@ impl Session {
 				.as_ref()
 				.filter(|shown| shown.host == address)
 				.map(|shown| Show::At(shown.space, shown.tab));
-			#[cfg(any(target_os = "ios", target_os = "android"))]
+			#[cfg(not(hosts))]
 			let show = show.or_else(|| (i == first).then_some(Show::Saved));
-			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			#[cfg(hosts)]
 			let _ = i;
 			let id = match self.register_host(spec, name, show) {
 				Ok(id) => id,
@@ -2092,7 +2092,7 @@ impl Session {
 			let (host, result, paired) = match attempt {
 				Attempt::Finished { host, result } => (host, result, None),
 				Attempt::Paired { host, result, name } => (host, result, Some(name)),
-				#[cfg(not(any(target_os = "ios", target_os = "android")))]
+				#[cfg(hosts)]
 				Attempt::Resuming { host, started } => {
 					if let Some(h) = self.host_mut(host) {
 						match started {
@@ -2102,12 +2102,12 @@ impl Session {
 					}
 					continue;
 				},
-				#[cfg(not(any(target_os = "ios", target_os = "android")))]
+				#[cfg(hosts)]
 				Attempt::ResumeFinished { host, started, result } => {
 					self.finish_cloud_resume(host, started, result);
 					continue;
 				},
-				#[cfg(not(any(target_os = "ios", target_os = "android")))]
+				#[cfg(hosts)]
 				Attempt::Gone { host, started } => {
 					if let Some(started) = started {
 						self.finish_cloud_resume(host, started, Ok(Some(ResumeAction::Gone)));
@@ -2136,7 +2136,7 @@ impl Session {
 					// iOS runs nothing locally: its placeholder session (a pane
 					// explaining that shells run on hosts) goes once one attaches;
 					// it comes back only when no host's session is left.
-					#[cfg(any(target_os = "ios", target_os = "android"))]
+					#[cfg(not(hosts))]
 					if self.spaces.iter().any(|s| host_of(s.id) != LOCAL) {
 						self.drop_host_state(LOCAL);
 					}

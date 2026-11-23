@@ -1717,7 +1717,7 @@ impl Session {
 	/// iOS, where no daemon runs on the device: the remote hosts the last
 	/// launch used reconnect once the wake exists ([`Self::set_wake`]), the
 	/// first of them shown.
-	#[cfg(any(target_os = "ios", target_os = "android"))]
+	#[cfg(not(hosts))]
 	pub fn remote_only(&mut self) {
 		self.restore.get_or_insert_default();
 	}
@@ -2199,7 +2199,7 @@ impl Session {
 			return;
 		};
 		// iOS runs no programs of its own: this device's panes wait for a host.
-		#[cfg(any(target_os = "ios", target_os = "android"))]
+		#[cfg(not(hosts))]
 		if host == hosts::LOCAL {
 			let keys = crate::view::keymap::shown_label(&crate::view::keymap::Action::Run(
 				crate::view::commands::Command::AddRemoteHost,
@@ -2390,7 +2390,7 @@ impl Session {
 			.collect();
 		let base_env = stencil_login::env::pane(program, &args);
 		// Tern's omp, once installed, is the `omp` every pane runs.
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		crate::managed::pane_path(&mut env, base_env.as_deref());
 		let launcher: Vec<&str> = sandbox.iter().map(String::as_str).collect();
 		let options = SpawnOptions {
@@ -2791,7 +2791,7 @@ impl Session {
 		self.window_focused = focused;
 		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
 			client.focus(focused);
-			if back && cfg!(any(target_os = "ios", target_os = "android")) {
+			if back && cfg!(not(hosts)) {
 				client.check_link();
 			}
 		}
@@ -4885,7 +4885,7 @@ impl Session {
 						#[cfg(not(target_arch = "wasm32"))]
 						if local {
 							self.git.refresh(&pane.cwd);
-							#[cfg(not(any(target_os = "ios", target_os = "android")))]
+							#[cfg(hosts)]
 							{
 								// It may also have made or removed a checkout.
 								self.checkout_epoch += 1;

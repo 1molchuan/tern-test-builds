@@ -597,7 +597,7 @@ pub fn set_wake(app: &mut Tern, wake: Wake) {
 fn home(app: &Tern) -> Option<crate::session::hosts::HostId> {
 	use crate::session::hosts;
 
-	if cfg!(any(target_os = "ios", target_os = "android")) {
+	if cfg!(not(hosts)) {
 		app.session
 			.hosts()
 			.iter()
@@ -2105,7 +2105,7 @@ pub fn state(app: &Tern) -> Value {
 	})
 }
 
-#[cfg(all(test, unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(all(test, unix, hosts))]
 mod tests {
 	use std::sync::Arc;
 

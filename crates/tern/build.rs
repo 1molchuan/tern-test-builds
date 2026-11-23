@@ -53,6 +53,17 @@ fn main() {
 	exports();
 	web_shell();
 	cloud();
+	hosts();
+}
+
+/// Sets `cfg(hosts)` on every target but iOS and Android, the ones where Tern
+/// runs programs and hosts sessions for windows (what
+/// `not(any(target_os = "ios", target_os = "android"))` spelled before).
+fn hosts() {
+	println!("cargo::rustc-check-cfg=cfg(hosts)");
+	if env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os != "ios" && os != "android") {
+		println!("cargo::rustc-cfg=hosts");
+	}
 }
 
 /// Sets `cfg(cloud)` when the `cloud` feature is on and the target is a

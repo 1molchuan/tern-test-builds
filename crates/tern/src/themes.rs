@@ -180,7 +180,7 @@ pub struct Theme {
 /// Android `<home>/Documents/Themes` (the Files app's "On My iPhone › Tern ›
 /// Themes", beside Plugins); `None` without either directory.
 pub fn folder() -> Option<PathBuf> {
-	if cfg!(any(target_os = "ios", target_os = "android")) {
+	if cfg!(not(hosts)) {
 		return stencil_sys::user::home().map(|home| home.join("Documents").join("Themes"));
 	}
 	crate::settings::config_dir().map(|dir| dir.join("themes"))

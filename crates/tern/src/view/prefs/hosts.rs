@@ -263,7 +263,7 @@ fn toggles(app: &mut Tern, acts: NodeId, address: &str, name: &str) {
 	ui.set_attr(r, "aria-label", label);
 	ui.set_attr(r, "title", title);
 	// Only a desktop serves its sessions: a phone is a client.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	{
 		let private = app.session.host_private(address);
 		let (label, title) = if private {

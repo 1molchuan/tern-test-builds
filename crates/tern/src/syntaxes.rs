@@ -18,7 +18,7 @@ use std::path::PathBuf;
 /// `<home>/Documents/Syntaxes` (the Files app's "On My iPhone › Tern
 /// › Syntaxes", beside Themes and Plugins).
 pub fn folder() -> Option<PathBuf> {
-	if cfg!(any(target_os = "ios", target_os = "android")) {
+	if cfg!(not(hosts)) {
 		return stencil_sys::user::home().map(|home| home.join("Documents").join("Syntaxes"));
 	}
 	crate::settings::config_dir().map(|dir| dir.join("syntaxes"))

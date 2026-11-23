@@ -354,7 +354,7 @@ mod install;
 // What a Windows user service has for launchd and systemd.
 #[cfg(windows)]
 mod control;
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(all(unix, hosts))]
 mod login;
 // "Connect from mobile": the link every client reads; offers on the
 // serving side.
@@ -363,7 +363,7 @@ pub mod pair;
 // Browser blocks' pages through the host: the proxy on this machine.
 #[cfg(not(target_arch = "wasm32"))]
 mod pages;
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(all(unix, hosts))]
 mod pam;
 #[cfg(not(target_arch = "wasm32"))]
 mod profile;
@@ -390,7 +390,7 @@ mod update;
 // Updating a host resolves its build with this machine's Stencil sign-in.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod upgrade;
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(all(unix, hosts))]
 mod utmp;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -424,7 +424,7 @@ pub fn main() -> ExitCode {
 	// keep; without this they would be a throwaway in-memory store's. The
 	// service's side (`doctor --host`, perhaps under sudo) has no business
 	// there.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	if command == "setup"
 		|| (command == "update" && !rest.is_empty())
 		|| (command == "doctor" && rest.first().is_none_or(|a| a != "--host"))
@@ -433,24 +433,24 @@ pub fn main() -> ExitCode {
 	}
 	match command {
 		// From a client to a host; without one, this machine's own service.
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		"update" if !rest.is_empty() => upgrade::main(rest),
-		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+		#[cfg(all(unix, hosts))]
 		"boot" => boot::main(rest),
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		"serve" => serve::main(rest),
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		"host-key" => serve::host_key_main(rest),
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		"install" => install::main(rest),
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		"update" => update::main(rest),
-		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+		#[cfg(all(unix, hosts))]
 		"login" => login::main(rest),
 		"trust" => trust_main(rest),
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		"setup" => setup::main(rest),
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		"doctor" => doctor::main(rest),
 		"hosts" => {
 			for SavedHost { spec, name } in hosts() {
@@ -531,7 +531,7 @@ pub(super) fn ensure_sharing_on() -> Result<(), &'static str> {
 ///
 /// # Errors
 /// Why the peer is not admitted (for the log).
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(all(unix, hosts))]
 pub(super) fn tailnet_identity(
 	access: &std::path::Path,
 	peer: std::net::SocketAddr,

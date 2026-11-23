@@ -203,9 +203,9 @@ fn load(source: &Source) -> Result<Vec<PremulBitmap>, String> {
 			let bytes = read(path).map_err(|e| format!("{}: {e}", path.display()))?;
 			levels(&bytes)
 		},
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		Source::Url(url) => fetch(url),
-		#[cfg(any(target_os = "ios", target_os = "android"))]
+		#[cfg(not(hosts))]
 		Source::Url(url) => Err(format!("{url}: not fetched on iOS")),
 	}
 }

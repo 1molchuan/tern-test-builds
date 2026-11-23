@@ -47,7 +47,7 @@ mod layout;
 pub mod layout_ext;
 mod notebook;
 pub mod places;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 pub mod procs;
 mod read;
 mod screen;
@@ -125,7 +125,7 @@ pub const SPACES: &[Space] = &[
 	Space { name: "screen", luau: "ScreenCx" },
 	Space { name: "actions", luau: "ActionsCx" },
 	Space { name: "agents", luau: "AgentsCx" },
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	Space { name: "procs", luau: "ProcsCx" },
 ];
 
@@ -160,7 +160,7 @@ fn space<'scope, 'env>(
 		"screen" => scope.create_userdata(screen::ScreenCx { app }),
 		"actions" => scope.create_userdata(actions::ActionsCx { app }),
 		"agents" => scope.create_userdata(agents::AgentsCx { app, caller }),
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		"procs" => scope.create_userdata(procs::ProcsCx { app }),
 		_ => Err(mlua::Error::runtime(format!("no cx namespace `{name}`"))),
 	}

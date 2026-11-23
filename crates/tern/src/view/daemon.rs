@@ -76,7 +76,7 @@ pub fn ask(app: &mut Tern) {
 	if app.session.stale_daemon.is_none() {
 		return;
 	}
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	if crate::update::restarted() {
 		app.session.replace_daemon();
 		app.render();
@@ -114,7 +114,7 @@ pub fn ask(app: &mut Tern) {
 /// than this window's, and this window is the build installed (a window an
 /// update left behind would downgrade it).
 pub fn outdated(app: &Tern) -> bool {
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	if super::update::behind(app) {
 		return false;
 	}
@@ -129,7 +129,7 @@ pub fn outdated(app: &Tern) -> bool {
 ///
 /// [`Session::daemon_restartable`]: crate::session::Session::daemon_restartable
 pub fn restartable(app: &Tern) -> bool {
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	if super::update::behind(app) {
 		return false;
 	}
@@ -217,9 +217,9 @@ pub fn offer(app: &mut Tern) {
 		return;
 	}
 	let keeps_programs = app.session.daemon_restart_keeps_programs();
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	let restarted = crate::update::restarted();
-	#[cfg(any(target_os = "ios", target_os = "android"))]
+	#[cfg(not(hosts))]
 	let restarted = false;
 	let session = &app.session;
 	let packaged = crate::commit().is_some();

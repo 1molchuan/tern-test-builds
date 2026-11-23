@@ -94,12 +94,12 @@ fn start_transfer(app: &mut Tern, host: HostId, transfer: Transfer, mut reply: R
 		reply.send(&Reply::Failed { error });
 		return;
 	}
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	match transfer {
 		Transfer::Download { files } => super::transfer::download(app, host, files, Some(reply)),
 		Transfer::Upload { dir } => super::transfer::pick_upload(app, host, dir, Some(reply)),
 	}
-	#[cfg(any(target_os = "ios", target_os = "android"))]
+	#[cfg(not(hosts))]
 	{
 		let _ = (app, transfer);
 		let error = String::from("Tern on a phone or tablet can't transfer files");

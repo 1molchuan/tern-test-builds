@@ -165,7 +165,7 @@ fn list(app: &mut Tern) {
 		.collect();
 	let mut first = None;
 	// iOS and Android only connect: no sessions of their own to list.
-	if cfg!(not(any(target_os = "ios", target_os = "android")))
+	if cfg!(hosts)
 		&& let Some(local) = items.iter().find(|h| h.local)
 	{
 		let rows = section(app, "Your computer");

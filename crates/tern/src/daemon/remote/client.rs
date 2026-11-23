@@ -539,9 +539,9 @@ pub(super) fn preferred_keys(source: &KeySource) -> Vec<PrivateKey> {
 /// machine authorizes it).
 fn device_key() -> Option<PrivateKey> {
 	let secrets = stencil_secrets::secrets();
-	#[cfg(any(target_os = "ios", target_os = "android"))]
+	#[cfg(not(hosts))]
 	let key = crate::device::key(&secrets).map(Some);
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	let key = crate::device::stored(&secrets);
 	key.inspect_err(|error| tracing::debug!(error = %error, "device key unavailable"))
 		.ok()
@@ -2493,7 +2493,7 @@ async fn welcome(session: &mut Session, shared: &Weak<Shared>) -> Result<Welcome
 	}
 }
 
-#[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(all(test, hosts))]
 mod tests {
 	use std::path::Path;
 

@@ -115,7 +115,7 @@ pub struct Notices {
 	/// these ([`own`]).
 	shown:  Vec<u64>,
 	/// Permission to notify was asked for ahead ([`asks_ahead`]).
-	#[cfg(any(target_os = "ios", target_os = "android"))]
+	#[cfg(not(hosts))]
 	asked:  bool,
 }
 
@@ -128,7 +128,7 @@ pub const fn mount(app: &mut Tern) {
 /// that [`posts_here`] lets through, oldest first (so a pane's newest
 /// stays).
 pub fn sync(app: &mut Tern) {
-	#[cfg(any(target_os = "ios", target_os = "android"))]
+	#[cfg(not(hosts))]
 	if !app.notices.asked && asks_ahead(&app.session.settings.agents, app.session.hosts()) {
 		app.notices.asked = true;
 		app.system.request_notifications();

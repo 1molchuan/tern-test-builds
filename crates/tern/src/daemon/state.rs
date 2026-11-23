@@ -646,7 +646,7 @@ pub(super) fn typed_reopen(
 /// as syntax ([`plain_in_every_shell`]). `None` otherwise, and for a file
 /// that is no [`session_file`]. The file may be on another host: whether it
 /// is on disk is the caller's to check.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 pub fn typed_resume(shell: Option<&str>, file: &str) -> Option<String> {
 	let handle = Handle::Omp { file: session_file(file)?.to_owned(), restore: false };
 	let reopen = Reopen::Resume;
@@ -664,14 +664,14 @@ pub fn typed_resume(shell: Option<&str>, file: &str) -> Option<String> {
 
 /// Whether `file` is a path as hosts other than Windows write them: rooted
 /// at `/`, and no drive in a `file:` URL's form (`/C:/x`).
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 fn posix_path(file: &str) -> bool {
 	file.starts_with('/') && crate::pathlink::windows_absolute(file).is_none()
 }
 
 /// Whether `word` reaches a command as itself unquoted in every shell:
 /// only ASCII letters, digits and `/ \ : . _ -`.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 fn plain_in_every_shell(word: &str) -> bool {
 	word
 		.chars()
@@ -1029,7 +1029,7 @@ impl Store {
 	/// (`super::push`), with their secrets: `<state file>.push`, a file of
 	/// its own because the state file is rewritten whole, comes and goes
 	/// with the panes and may be read by other tools ([`read_state`]).
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	pub(super) fn push_grants(&self) -> Option<PathBuf> {
 		Some(self.path.as_ref()?.with_added_extension("push"))
 	}

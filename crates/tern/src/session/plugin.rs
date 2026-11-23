@@ -596,7 +596,7 @@ impl Session {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) fn lenses_here(&mut self, id: u64) -> Arc<dyn stencil_term::Lenses> {
 		let builtin = self.lenses.clone();
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		if let Some(local) = self.local_plugins() {
 			return local.runtime.lenses_for(id, builtin);
 		}
@@ -615,7 +615,7 @@ impl Session {
 		cwd: &mut PathBuf,
 		env: &mut Vec<(String, String)>,
 	) {
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		if let Some(local) = self.local_plugins() {
 			let mut spec = SpawnSpec {
 				program: std::mem::take(program),
@@ -631,7 +631,7 @@ impl Session {
 				*cwd = dir;
 			}
 		}
-		#[cfg(any(target_os = "ios", target_os = "android"))]
+		#[cfg(not(hosts))]
 		let _ = (program, args, cwd, env);
 	}
 
@@ -702,7 +702,7 @@ impl Session {
 	/// (`tern.pane.list()`).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) fn sync_panes_here(&self) {
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		if let Some(local) = &self.plugins {
 			local.runtime.set_panes(self.pane_infos_here(None));
 		}
@@ -788,7 +788,7 @@ impl Session {
 	/// when their directory changed); true when the session changed.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) fn poll_plugins(&mut self) -> bool {
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		{
 			let stale = self.plugins.as_ref().is_some_and(|l| l.runtime.stale());
 			let switches = stale.then(|| crate::plugins::switches_for(self));
@@ -813,7 +813,7 @@ impl Session {
 			}
 			changed
 		}
-		#[cfg(any(target_os = "ios", target_os = "android"))]
+		#[cfg(not(hosts))]
 		false
 	}
 

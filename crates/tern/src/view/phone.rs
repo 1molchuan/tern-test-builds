@@ -92,10 +92,10 @@ use crate::{
 
 /// Whether this build is the phone client: its compact windows take the
 /// shell.
-const CLIENT: bool = cfg!(any(target_os = "ios", target_os = "android"));
+const CLIENT: bool = cfg!(not(hosts));
 /// Whether this build runs no programs of its own
 /// ([`crate::limits::this_room`]): its sessions wait for a host.
-const HOSTLESS: bool = cfg!(any(target_os = "ios", target_os = "android"));
+const HOSTLESS: bool = cfg!(not(hosts));
 /// The widest window that takes the shell (px): an iPhone in portrait, an
 /// iPad's Slide Over.
 const COMPACT: f32 = 600.0;

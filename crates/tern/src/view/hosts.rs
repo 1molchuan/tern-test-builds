@@ -210,7 +210,7 @@ struct Dialog {
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	setup:    setup::Panel,
 	/// iOS: the row showing this device's public key, once built.
-	#[cfg(any(target_os = "ios", target_os = "android"))]
+	#[cfg(not(hosts))]
 	device:   Option<NodeId>,
 	/// The kit dialog while it is mounted.
 	handle:   Option<stencil_kit::DialogHandle>,
@@ -1643,7 +1643,7 @@ fn open_titled(app: &mut Tern, address: &str, title: &str) {
 	if !app.session.is_ephemeral() {
 		discover(app);
 	}
-	#[cfg(any(target_os = "ios", target_os = "android"))]
+	#[cfg(not(hosts))]
 	show_device_key(app);
 	render_peers(app);
 	render_ssh(app);
@@ -1654,7 +1654,7 @@ fn open_titled(app: &mut Tern, address: &str, title: &str) {
 /// iOS: shows this device's public key (the line the host's
 /// `authorized_keys` needs) under the address fields, with a Copy button;
 /// built the first time the dialog opens.
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(not(hosts))]
 fn show_device_key(app: &mut Tern) {
 	if app.hosts.dialog.device.is_some() {
 		return;
@@ -1718,9 +1718,9 @@ fn discover(app: &mut Tern) {
 		stencil_thread::Builder::new("tern-discover", stencil_thread::Qos::User).spawn(move || {
 			let _span = tracing::debug_span!("host_discovery").entered();
 			tracing::debug!("host discovery started");
-			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			#[cfg(hosts)]
 			let ssh = stencil_net::proof::ssh_config::ssh_hosts(&crate::session::home_dir());
-			#[cfg(any(target_os = "ios", target_os = "android"))]
+			#[cfg(not(hosts))]
 			let ssh = Vec::new();
 			let _ = tx.send(Found::Ssh(ssh));
 			wake.wake();
@@ -1758,7 +1758,7 @@ pub fn poll(app: &mut Tern) {
 			Found::Peers(peers) => set_peers(app, peers),
 		}
 	}
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	{
 		setup::poll(app);
 		update::poll(app);

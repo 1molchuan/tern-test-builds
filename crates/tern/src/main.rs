@@ -168,7 +168,7 @@ fn main() -> ExitCode {
 		unsafe { stencil_tern::gpu::prepare_environment(window, headless) };
 	}
 	trace(command.as_deref());
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	stencil_tern::update::take_restart_marker();
 	// Panes keep the relocations Tern honors (its settings directory and
 	// daemon socket), so a `tern` run in one finds the same; a macOS Tern
@@ -186,7 +186,7 @@ fn main() -> ExitCode {
 	// `PATH`, where `/usr/bin/git` is the Xcode shim. The login's fallback
 	// (the Nix profiles on Linux) comes last, for a login shell that never
 	// answers.
-	#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+	#[cfg(all(unix, hosts))]
 	stencil_vcs::git::program::set_login_path(
 		stencil_login::env::shell_path,
 		stencil_login::env::fallback_path,
@@ -233,29 +233,29 @@ fn main() -> ExitCode {
 			stencil_os::open_files::raise();
 			stencil_tern::daemon::remote::main()
 		},
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		Some("web") => {
 			#[cfg(unix)]
 			stencil_os::open_files::raise();
 			stencil_tern::daemon::web::main()
 		},
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		Some("--version" | "-V") => {
 			println!("tern {}", stencil_tern::this_build());
 			ExitCode::SUCCESS
 		},
 		Some("whoami") => stencil_tern::daemon::whoami(),
-		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+		#[cfg(all(unix, hosts))]
 		Some("ssh") => stencil_tern::ssh::main(),
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		Some("cloud") => stencil_tern::cloud::main(),
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		Some("acp") => stencil_tern::acp::main(),
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		Some("sandbox") => stencil_tern::sandbox::main(),
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		Some("__complete") => stencil_tern::completion::main(),
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		Some(stencil_tern::crash::COMMAND) => stencil_tern::crash::main(),
 		Some(command) if stencil_tern::daemon::cli::handles(command) => {
 			stencil_tern::daemon::cli::main()
@@ -264,7 +264,7 @@ fn main() -> ExitCode {
 			// A restart's duplicate (the window that quit started Tern more
 			// than once) leaves the window to the first, which opens once
 			// the Tern that quit is gone.
-			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			#[cfg(hosts)]
 			{
 				if stencil_tern::update::superseded() {
 					return ExitCode::SUCCESS;
@@ -345,7 +345,7 @@ fn trace(command: Option<&str>) {
 		Some("sandbox") => {},
 		// The crash report sender logs to a file of its own and writes no
 		// crash report: one that crashed would start another sender.
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		Some(stencil_tern::crash::COMMAND) => {
 			init(stencil_trace::Config::new("Tern", "tern-crash-report"));
 		},

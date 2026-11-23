@@ -389,7 +389,7 @@ pub enum World {
 	#[op(flatten)]
 	Permissions(super::permissions::Script),
 	/// Auto update ([`super::update::Script`]).
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	#[op(flatten)]
 	Update(super::update::Script),
 	/// Send to cloud's pill ([`super::cloud::Script`]).
@@ -963,7 +963,7 @@ impl scenario::World for World {
 			Self::Account(script) => return script.run(app),
 			#[cfg(target_os = "macos")]
 			Self::Permissions(script) => return Ok(script.run(app)),
-			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			#[cfg(hosts)]
 			Self::Update(script) => return script.run(app),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Cloud(script) => return script.run(app),
@@ -1617,7 +1617,7 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	let Launch { file, command, .. } = launch;
 	let dir = dunce::canonicalize(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
 	// Where this Tern is installed, before an update could rename it.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	if !headless {
 		crate::update::locate();
 	}
@@ -1631,7 +1631,7 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	// and process monitors the synthetic process table, in this process or
 	// through an in-process daemon: never the screen or the processes of the
 	// machine these runs happen on.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	if headless {
 		stencil_screen::source::force_synthetic();
 		stencil_procs::force_synthetic();
@@ -1642,7 +1642,7 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	let integrate = !headless && (cfg!(windows) || settings.desktop_integration);
 	let mut session = Session::new(settings, dir.clone(), headless);
 	// A restart's replacement shows the windows that quit, as they were.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	if !headless {
 		session.restore_windows(crate::update::restored_windows().unwrap_or_default());
 	}
@@ -1671,7 +1671,7 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	if integrate {
 		crate::firstrun::integrate(crate::firstrun::Integration::Refresh);
 	}
-	#[cfg(any(target_os = "ios", target_os = "android"))]
+	#[cfg(not(hosts))]
 	if !headless {
 		session.remote_only();
 	}
@@ -1680,10 +1680,10 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	stencil_window::perf::launch_mark("ui");
 	// Offscreen frames have no desktop behind them to show through (nor do
 	// iOS windows).
-	if !headless && !cfg!(any(target_os = "ios", target_os = "android")) {
+	if !headless && !cfg!(not(hosts)) {
 		stencil_kit::set_glass(&mut app.ui);
 	}
-	#[cfg(any(target_os = "ios", target_os = "android"))]
+	#[cfg(not(hosts))]
 	if !headless {
 		ios_launch(&mut app);
 	}
@@ -1704,7 +1704,7 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	}
 	// A desktop window may sign in to a Stencil account (shots, goldens and
 	// `serve` never do).
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	if !headless {
 		super::account::launch(&mut app);
 		// A desktop window manages omp once the user asks.
@@ -2076,7 +2076,7 @@ fn register_fonts() {
 /// makes or loads its own) and publishes its public half beside the
 /// settings. Until a host is added, the window shows how to connect one
 /// (`phone`'s welcome).
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(not(hosts))]
 fn ios_launch(app: &mut Tern) {
 	let secrets = stencil_secrets::secrets();
 	let key = match std::env::var_os(DEVICE_KEY_ENV) {
@@ -2285,7 +2285,7 @@ impl Tern {
 		}
 		state["faces"] = Value::Object(faces);
 		state["tabs_out"] = json!(super::sidebar::out(self));
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		{
 			state["update"] = super::update::state(self);
 		}
